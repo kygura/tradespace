@@ -117,7 +117,7 @@ export async function scan(opts: { fetch?: Fetch; now?: number; config?: Config;
       if (!idea.repeat) next.sent[key] = { t: now, entry: idea.entry };
       report.ideas.push(idea);
     } else {
-      const why = idea.rr < cfg.minRR ? `R:R ${idea.rr} under ${cfg.minRR}` : "beyond the idea cap";
+      const why = idea.rr < cfg.minRR ? `R:R ${idea.rr.toFixed(2)}, under ${cfg.minRR}` : "beyond the idea cap";
       report.watch.push({ ...idea, why });
     }
   }

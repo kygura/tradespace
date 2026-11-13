@@ -64,4 +64,4 @@ Three ways, cheapest first:
 
 ## Output
 
-`out/latest.json` is a `Report` (`src/types.ts`): `ideas`, `watch`, per-coin `signals` and `features`, and a `venues` line saying which sources answered. `samples/` holds a run's output.
+`out/latest.json` is a `Report` (`src/types.ts`): `ideas`, `watch`, per-coin `signals` and `features`, and a `venues` line saying which sources answered. `samples/` holds the first live run (13 Nov 2026, from GitHub Actions: Binance and Bybit refused the US runner, Hyperliquid and OKX answered).

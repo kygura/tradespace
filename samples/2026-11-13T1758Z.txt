@@ -1,0 +1,36 @@
+perp-radar · 2026-11-13T17:58:47.844Z
+venues: hyperliquid=ok  binance=✗ (fapi.binance.com 451)  bybit=✗ (api.bybit.com 403)  okx=ok
+
+coin      mark        4h      24h    ret24z  range z  fund APR  fund z  OI 4h   OI 24h  regime
+BTC           68918    -0.9%    -4.1%     -3.0     -5.0       11%    +0.0   +0.6%    -5.5%  long_liquidation
+ETH            1938    -1.4%    -3.9%     -2.1     -2.9        9%    -0.1   -1.7%    +2.1%  new_shorts
+HYPE         72.521    -2.1%    +2.0%     +0.8     +0.8       10%    -0.2   -0.7%    -1.6%  short_covering
+SOL          79.975    -1.8%    -2.0%     -0.6     -1.4       11%    +1.0   -1.0%    +0.3%  new_shorts
+LIT           3.212    -4.6%    +1.2%     +0.2     -0.2       11%    +0.2     —        —    —
+ZEC           947.5    -1.9%    +0.6%     +0.2     -0.6       11%    +0.0   -4.7%    -6.4%  short_covering
+XPL         0.04968    -2.1%    +1.2%     +0.7     -0.1       11%    +0.0     —        —    —
+kPEPE      0.004494    -1.4%    +3.3%     +0.7     -0.4       11%    +0.6     —        —    —
+NEAR          3.501    -2.2%    +3.0%     +0.7     -0.1       11%    +0.0   +2.2%    +5.7%  new_longs
+PUMP       0.003478    -0.6%    +2.7%     +0.7     +0.4       11%    +0.0   -2.9%    -1.0%  short_covering
+XMR           527.8    -1.9%    -1.2%     -0.5     -2.5        9%    -0.4     —        —    —
+XRP           1.020    -1.2%    -1.0%     -0.3     -1.0        6%    -0.2   +1.0%    -0.2%  flat
+
+IDEAS (1)
+BTC LONG · fade extension · R:R 2.5 · score 6.34
+  entry 68918  stop 67116  target 73500
+  Stretched down and already off the extreme; mean reversion to the 72h midpoint.
+  · Extreme move: 24h -4.1% (-3.0σ), 4h -0.9% (-1.7σ), -5.0σ from the 72h range
+  invalid: Acceptance below 67115.9 (24h low − 0.5 ATR).
+
+WATCH
+  ETH long fade extension · R:R 2.0 · R:R 1.98 under 2
+  SOL long fade extension · R:R 1.1 · R:R 1.13 under 2
+  XMR long fade extension · R:R 0.7 · R:R 0.7 under 2
+  LIT long fade extension · R:R 0.4 · R:R 0.36 under 2
+
+SIGNALS
+  BTC: Extreme move: 24h -4.1% (-3.0σ), 4h -0.9% (-1.7σ), -5.0σ from the 72h range
+  ETH: Extreme move: 24h -3.9% (-2.1σ), 4h -1.4% (-2.2σ), -2.9σ from the 72h range
+  SOL: Extreme move: 24h -2.0% (-0.6σ), 4h -1.8% (-2.3σ), -1.4σ from the 72h range
+  LIT: Extreme move: 24h +1.2% (+0.2σ), 4h -4.6% (-2.2σ), -0.2σ from the 72h range
+  XMR: Extreme move: 24h -1.2% (-0.5σ), 4h -1.9% (-2.0σ), -2.5σ from the 72h range
