@@ -49,7 +49,7 @@ export function renderReport(r: Report): string {
   }
   if (r.watch.length) {
     out.push("WATCH");
-    for (const w of r.watch) out.push(`  ${w.coin} ${w.side} ${w.setup.replace(/_/g, " ")} · ${w.why}`);
+    for (const w of r.watch) out.push(`  ${w.coin} ${w.side} ${w.setup.replace(/_/g, " ")} · entry ${px(w.entry)} stop ${px(w.stop)} target ${px(w.target)} · ${w.why}`);
   }
   const hot = Object.entries(r.signals).filter(([, s]) => s.length);
   if (hot.length) {
