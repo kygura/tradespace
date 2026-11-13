@@ -1,0 +1,92 @@
+export type Bar = { t: number; o: number; h: number; l: number; c: number; v: number };
+/** Open interest in coin units (contracts × size), so a price move alone never reads as an OI change. */
+export type OiPoint = { t: number; oi: number };
+
+export type Venue = "hyperliquid" | "binance" | "bybit" | "okx";
+
+export type FundingQuote = { venue: Venue; /** Annualized percent. */ apr: number; /** Raw rate per interval. */ rate: number; intervalH: number };
+
+export type HlCtx = {
+  coin: string;
+  mark: number;
+  oracle: number;
+  /** Hourly funding rate. */
+  funding: number;
+  /** Open interest in coins. */
+  oi: number;
+  dayNtlVlm: number;
+  prevDayPx: number;
+  maxLeverage: number;
+};
+
+export type LiqSummary = { venue: Venue; windowMin: number; longUsd: number; shortUsd: number; count: number };
+
+export type CoinData = {
+  coin: string;
+  ctx: HlCtx;
+  bars1h: Bar[];
+  /** Hourly funding rates, oldest first. */
+  fundingHist: number[];
+  oiHist: { venue: Venue; points: OiPoint[] } | null;
+  funding: FundingQuote[];
+  liq: LiqSummary | null;
+};
+
+export type Signal = {
+  kind: "price_deviation" | "oi_collapse" | "funding_extreme" | "funding_divergence" | "squeeze_loading" | "liq_flush";
+  /** The class it counts toward for confluence. */
+  source: "price" | "positioning" | "flow";
+  /** Signed: + means the reading points up (price stretched up, funding positive, OI up). */
+  z: number | null;
+  text: string;
+};
+
+export type Features = {
+  mark: number;
+  ret4hPct: number | null;
+  ret24hPct: number | null;
+  ret4hZ: number | null;
+  ret24hZ: number | null;
+  rangeZ: number | null;
+  range72h: { lo: number; hi: number; mid: number } | null;
+  hi24h: number | null;
+  lo24h: number | null;
+  atr1h: number | null;
+  fundingApr: number;
+  fundingZ: number | null;
+  fundingSpreadApr: number | null;
+  oiChg4h: number | null;
+  oiChg24h: number | null;
+  oiChg4hZ: number | null;
+  oiSource: Venue | "hl-state" | null;
+  /** price/OI quadrant over 24h. */
+  regime: "new_longs" | "new_shorts" | "short_covering" | "long_liquidation" | "flat" | null;
+  dayVolumeUsd: number;
+  oiUsd: number;
+};
+
+export type Idea = {
+  coin: string;
+  side: "long" | "short";
+  setup: "fade_extension" | "flush_reversion" | "squeeze_exhaustion" | "short_squeeze_loading" | "long_squeeze_loading";
+  thesis: string;
+  entry: number;
+  stop: number;
+  target: number;
+  rr: number;
+  invalidation: string;
+  signals: Signal[];
+  score: number;
+  /** Same coin, side and setup already reported in the last 12h at a similar entry. */
+  repeat?: boolean;
+};
+
+export type Report = {
+  generatedAt: string;
+  venues: Record<string, string>;
+  universe: string[];
+  ideas: Idea[];
+  watch: Array<Omit<Idea, "score"> & { score: number; why: string }>;
+  signals: Record<string, Signal[]>;
+  features: Record<string, Features>;
+};

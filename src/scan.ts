@@ -1,0 +1,126 @@
+// One scan: pull the market, compute features and signals, build and rank ideas. No filesystem here, so it also
+// runs in a browser (bun run build:browser) or a serverless function.
+import { DEFAULT_CONFIG, type Config } from "./config.ts";
+import { computeFeatures } from "./features.ts";
+import { pool, settle, type Fetch } from "./http.ts";
+import { buildIdeas } from "./setups.ts";
+import { detectSignals } from "./signals.ts";
+import { binanceFunding, binanceOiHistory } from "./sources/binance.ts";
+import { bybitFunding, bybitOiHistory } from "./sources/bybit.ts";
+import { hlCandles, hlContexts, hlFundingHistory } from "./sources/hyperliquid.ts";
+import { okxFunding, okxLiquidations, okxOiHistory } from "./sources/okx.ts";
+import { binanceSymbol, bybitSymbol } from "./sources/symbols.ts";
+import type { CoinData, FundingQuote, HlCtx, Idea, Report, Venue } from "./types.ts";
+
+export type State = {
+  /** Hyperliquid OI per coin at the last run: the OI fallback when no CEX history answers. */
+  hlOi: Record<string, { t: number; oi: number }>;
+  /** Ideas already reported, so a repeat inside 12h is marked and not pushed again. */
+  sent: Record<string, { t: number; entry: number }>;
+};
+export const emptyState = (): State => ({ hlOi: {}, sent: {} });
+
+const REPEAT_MS = 12 * 3_600_000;
+/** Hourly history per coin: 45 days gives the 24h-return z about 44 independent days to stand on. */
+const HISTORY_DAYS = 45;
+
+/** The day's emerging perps: liquid, not in the core list, ranked by the size of the 24h move or the funding. */
+export function pickEmerging(ctxs: HlCtx[], cfg: Config): string[] {
+  const core = new Set(cfg.core);
+  return ctxs
+    .filter((c) => !core.has(c.coin) && c.dayNtlVlm >= cfg.emergingMinVolumeUsd && c.prevDayPx > 0)
+    .map((c) => ({ coin: c.coin, s: Math.max(Math.abs(c.mark / c.prevDayPx - 1) / 0.1, Math.abs(c.funding * 24 * 365 * 100) / 100) }))
+    .sort((a, b) => b.s - a.s)
+    .slice(0, cfg.emergingSlots)
+    .map((x) => x.coin);
+}
+
+export async function scan(opts: { fetch?: Fetch; now?: number; config?: Config; state?: State; coins?: string[] } = {}): Promise<{ report: Report; state: State }> {
+  const f = opts.fetch ?? fetch;
+  const now = opts.now ?? Date.now();
+  const cfg = opts.config ?? DEFAULT_CONFIG;
+  const prev = opts.state ?? emptyState();
+  const venues: Record<string, string> = {};
+
+  const ctxs = await hlContexts(f);
+  venues.hyperliquid = "ok";
+  const byCoin = new Map(ctxs.map((c) => [c.coin, c]));
+  const wanted = opts.coins ?? [...cfg.core, ...pickEmerging(ctxs, cfg)];
+  const universe = wanted.filter((c) => byCoin.has(c));
+  for (const c of wanted) if (!byCoin.has(c)) venues[`missing:${c}`] = "not listed on Hyperliquid";
+
+  const [bin, byb] = await Promise.all([settle(binanceFunding(f)), settle(bybitFunding(f))]);
+  venues.binance = bin.ok ? "ok" : bin.error;
+  venues.bybit = byb.ok ? "ok" : byb.error;
+  let okxOk = 0;
+  let okxErr = "";
+
+  const data = await pool(universe, 4, async (coin): Promise<CoinData> => {
+    const ctx = byCoin.get(coin)!;
+    const [bars, fh] = await Promise.all([hlCandles(coin, "1h", HISTORY_DAYS * 24, f, now), settle(hlFundingHistory(coin, 7 * 24, f, now))]);
+
+    // OI history: the first venue that answers, in order of depth.
+    let oiHist: CoinData["oiHist"] = null;
+    for (const [venue, get] of [
+      ["binance", () => binanceOiHistory(coin, 168, f)],
+      ["bybit", () => bybitOiHistory(coin, 168, f)],
+      ["okx", () => okxOiHistory(coin, bars, f)],
+    ] as Array<[Venue, () => Promise<{ t: number; oi: number }[]>]>) {
+      if ((venue === "binance" && !bin.ok) || (venue === "bybit" && !byb.ok)) continue;
+      const r = await settle(get());
+      if (r.ok && r.value.length >= 6) {
+        oiHist = { venue, points: r.value };
+        break;
+      }
+    }
+
+    const funding: FundingQuote[] = [{ venue: "hyperliquid", rate: ctx.funding, intervalH: 1, apr: ctx.funding * 24 * 365 * 100 }];
+    if (bin.ok) {
+      const q = bin.value.get(binanceSymbol(coin));
+      if (q) funding.push(q);
+    }
+    if (byb.ok) {
+      const q = byb.value.get(bybitSymbol(coin));
+      if (q) funding.push(q);
+    }
+    const [okf, liq] = await Promise.all([settle(okxFunding(coin, f)), settle(okxLiquidations(coin, ctx.mark, f, now))]);
+    if (okf.ok) {
+      funding.push(okf.value);
+      okxOk++;
+    } else okxErr = okf.error;
+
+    return { coin, ctx, bars1h: bars, fundingHist: fh.ok ? fh.value : [], oiHist, funding, liq: liq.ok ? liq.value : null };
+  });
+  venues.okx = okxOk ? "ok" : okxErr || "no data";
+
+  const report: Report = { generatedAt: new Date(now).toISOString(), venues, universe, ideas: [], watch: [], signals: {}, features: {} };
+  const next: State = { hlOi: { ...prev.hlOi }, sent: Object.fromEntries(Object.entries(prev.sent).filter(([, v]) => now - v.t < REPEAT_MS)) };
+  const candidates: Idea[] = [];
+
+  for (const d of data) {
+    const feats = computeFeatures(d, now, prev.hlOi[d.coin]);
+    const sigs = detectSignals(feats, cfg, d.liq);
+    report.features[d.coin] = feats;
+    report.signals[d.coin] = sigs;
+    next.hlOi[d.coin] = { t: now, oi: d.ctx.oi };
+    const best = buildIdeas(d.coin, feats, sigs, cfg)[0];
+    if (best) candidates.push(best);
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  for (const idea of candidates) {
+    if (idea.rr >= cfg.minRR && report.ideas.length < cfg.maxIdeas) {
+      const key = `${idea.coin}:${idea.side}:${idea.setup}`;
+      const seen = next.sent[key];
+      const atr = report.features[idea.coin]?.atr1h ?? 0;
+      idea.repeat = !!seen && Math.abs(seen.entry - idea.entry) < atr;
+      if (!idea.repeat) next.sent[key] = { t: now, entry: idea.entry };
+      report.ideas.push(idea);
+    } else {
+      const why = idea.rr < cfg.minRR ? `R:R ${idea.rr} under ${cfg.minRR}` : "beyond the idea cap";
+      report.watch.push({ ...idea, why });
+    }
+  }
+  report.watch = report.watch.slice(0, 5);
+  return { report, state: next };
+}

@@ -1,0 +1,48 @@
+name: scan
+
+# Manual by default, to keep Actions minutes near zero. One run takes about a minute.
+# To run it on a schedule, uncomment the cron below: "13 */6 * * *" is four runs a day (00:13, 06:13, 12:13, 18:13 UTC),
+# roughly 120 minutes a month. Note that GitHub's runners are in the US, where Binance and Bybit refuse the requests;
+# the scan then works from Hyperliquid and OKX alone and says so in its venues line.
+on:
+  workflow_dispatch:
+  # schedule:
+  #   - cron: "13 */6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scan
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Restore state from the previous run
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: perp-radar-state-${{ github.run_id }}
+          restore-keys: perp-radar-state-
+      - name: Scan
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: bun run src/cli.ts --notify | tee scan.txt
+      - name: Save state
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: perp-radar-state-${{ github.run_id }}
+      - name: Summary
+        run: |
+          { echo '```'; cat scan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scan-${{ github.run_id }}
+          path: out/
+          retention-days: 7

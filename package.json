@@ -1,0 +1,17 @@
+{
+  "name": "perp-radar",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Proactive crypto perps radar: extreme price deviations, OI collapses, funding extremes and squeezes, scored into asymmetric setups with invalidation and R:R.",
+  "scripts": {
+    "scan": "bun run src/cli.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "build:browser": "bun build src/scan.ts --target browser --outfile dist/scan.browser.js"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.6.0"
+  }
+}

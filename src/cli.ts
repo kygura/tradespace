@@ -1,0 +1,58 @@
+#!/usr/bin/env bun
+// perp-radar CLI.
+//   bun run scan                      table + ideas, writes out/latest.json and out/<timestamp>.json
+//   bun run scan --json               print the report as JSON only
+//   bun run scan --coins BTC,ETH,SOL  scan just these coins
+//   bun run scan --notify             push fresh ideas to ntfy (NTFY_TOPIC)
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { DEFAULT_CONFIG } from "./config.ts";
+import { alertText, renderReport } from "./format.ts";
+import { scan, emptyState, type State } from "./scan.ts";
+
+const args = process.argv.slice(2);
+const flag = (n: string) => args.includes(`--${n}`);
+const opt = (n: string) => {
+  const i = args.indexOf(`--${n}`);
+  return i >= 0 ? args[i + 1] : undefined;
+};
+
+const STATE = "state/state.json";
+const OUT = opt("out") ?? "out";
+
+function loadState(): State {
+  try {
+    return existsSync(STATE) ? { ...emptyState(), ...JSON.parse(readFileSync(STATE, "utf8")) } : emptyState();
+  } catch {
+    return emptyState();
+  }
+}
+
+async function notify(title: string, body: string): Promise<string> {
+  const topic = process.env.NTFY_TOPIC?.trim();
+  if (!topic) return "skipped (NTFY_TOPIC not set)";
+  const server = (process.env.NTFY_SERVER?.trim() || "https://ntfy.sh").replace(/\/+$/, "");
+  const r = await fetch(`${server}/${encodeURIComponent(topic)}`, {
+    method: "POST",
+    headers: { Title: title.replace(/[^\x20-\x7e]/g, "").slice(0, 200), Priority: "4", Tags: "chart_with_upwards_trend" },
+    body,
+  });
+  return r.ok ? "sent" : `failed (${r.status})`;
+}
+
+const coins = opt("coins")?.split(",").map((s) => s.trim()).filter(Boolean);
+const { report, state } = await scan({ config: DEFAULT_CONFIG, state: loadState(), coins });
+
+mkdirSync("state", { recursive: true });
+writeFileSync(STATE, JSON.stringify(state));
+mkdirSync(OUT, { recursive: true });
+const json = JSON.stringify(report, null, 2);
+writeFileSync(`${OUT}/latest.json`, json);
+writeFileSync(`${OUT}/${report.generatedAt.replace(/[:.]/g, "-")}.json`, json);
+
+if (flag("json")) console.log(json);
+else console.log(renderReport(report));
+
+if (flag("notify")) {
+  const a = alertText(report);
+  console.error(a ? `ntfy: ${await notify(a.title, a.body)}` : "ntfy: nothing fresh to push");
+}

@@ -1,0 +1,50 @@
+// Universe and thresholds. Everything the scanner decides on lives here, so a tweak is one edit.
+
+/** The majors that are always scanned (Hyperliquid coin names). */
+export const CORE = ["BTC", "ETH", "HYPE", "SOL", "LIT", "ZEC", "XPL"] as const;
+
+export type Config = {
+  core: string[];
+  /** Extra slots for the day's emerging tokens, picked from the liquid Hyperliquid perps by the size of their 24h move. */
+  emergingSlots: number;
+  /** A perp needs this much 24h notional volume (USD) to be an emerging candidate. */
+  emergingMinVolumeUsd: number;
+  /** Max ideas reported per run. */
+  maxIdeas: number;
+  /** Ideas below this reward:risk go to the watchlist instead. */
+  minRR: number;
+  thresholds: {
+    /** |z| of the 24h or 4h return against the coin's own history. */
+    returnZ: number;
+    /** |z| of the last close against the 72h range (median, MAD sigma). */
+    rangeZ: number;
+    /** OI collapse: drop over 24h (fraction) or over 4h. */
+    oiDrop24h: number;
+    oiDrop4h: number;
+    /** OI build that counts as positioning loading up (24h, fraction). */
+    oiBuild24h: number;
+    /** Funding counts as extreme at this annualized % on Hyperliquid, or at this robust z vs its 7d history. */
+    fundingAprExtreme: number;
+    fundingZ: number;
+    /** Cross-venue funding spread (annualized %) that counts as a divergence. */
+    fundingSpreadApr: number;
+  };
+};
+
+export const DEFAULT_CONFIG: Config = {
+  core: [...CORE],
+  emergingSlots: 5,
+  emergingMinVolumeUsd: 25_000_000,
+  maxIdeas: 3,
+  minRR: 2,
+  thresholds: {
+    returnZ: 2,
+    rangeZ: 2.5,
+    oiDrop24h: 0.1,
+    oiDrop4h: 0.06,
+    oiBuild24h: 0.05,
+    fundingAprExtreme: 40,
+    fundingZ: 2.5,
+    fundingSpreadApr: 25,
+  },
+};
