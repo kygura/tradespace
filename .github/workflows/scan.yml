@@ -1,13 +1,13 @@
 name: scan
 
-# Manual by default, to keep Actions minutes near zero. One run takes about a minute.
-# To run it on a schedule, uncomment the cron below: "13 */6 * * *" is four runs a day (00:13, 06:13, 12:13, 18:13 UTC),
-# roughly 120 minutes a month. Note that GitHub's runners are in the US, where Binance and Bybit refuse the requests;
-# the scan then works from Hyperliquid and OKX alone and says so in its venues line.
+# Four runs a day at 09:13, 13:13, 17:13 and 21:13 UTC (Canary time in winter; an hour later on the clock in summer),
+# about a minute each, roughly 120 Actions minutes a month. Also runnable by hand (Run workflow).
+# GitHub's runners are in the US, where Binance and Bybit refuse the requests; the scan then works from Hyperliquid
+# and OKX alone and says so in its venues line.
 on:
   workflow_dispatch:
-  # schedule:
-  #   - cron: "13 */6 * * *"
+  schedule:
+    - cron: "13 9,13,17,21 * * *"
 
 permissions:
   contents: read

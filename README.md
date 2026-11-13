@@ -60,7 +60,7 @@ Three ways, cheapest first:
 
 1. **The Claude routine** that already runs at 9:13, 13:13, 17:13 and 21:13 (Canary time) can run this scan and post what it finds.
 2. **Your own machine**: cron `13 */6 * * * cd perp-radar && bun run scan --notify`.
-3. **GitHub Actions**: `.github/workflows/scan.yml` is manual only (Run workflow). Uncomment its cron for four runs a day, about 120 Actions minutes a month. Add `NTFY_TOPIC` as a repo secret to get pushes.
+3. **GitHub Actions** (on): `.github/workflows/scan.yml` runs at 09:13, 13:13, 17:13 and 21:13 UTC, about 120 Actions minutes a month, and can also be started by hand. Each run's table is in the run's summary and its JSON in the run's artifact. Add `NTFY_TOPIC` as a repo secret to get pushes.
 
 ## Output
 
