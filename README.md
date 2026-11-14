@@ -1,6 +1,6 @@
 # perp-radar
 
-A proactive radar for crypto perps. Every run it reads public market data, looks for the dislocations that make an asymmetric trade, and proposes at most three ideas, each with an entry, a structural invalidation, a target and the R:R between them. It never places orders and needs no keys.
+A proactive radar for crypto perps. Every run it reads public market data, looks for the dislocations that make an asymmetric trade, and proposes at most three ideas, each with an entry, a structural invalidation, a target and the R:R between them. The scanner itself never places orders and needs no keys. An optional executor (below) can send the most extreme ideas to a Propr account; it is a dry run until you switch it on.
 
 It is the scanner half of [hypertrade](https://github.com/kygura/hypertrade) pulled out on its own: the same Hyperliquid calls, robust statistics (median, MAD sigma) and score shape (surprise × confluence), without the server, database or UI.
 
@@ -62,6 +62,40 @@ Three ways, cheapest first:
 2. **Your own machine**: cron `13 */6 * * * cd perp-radar && bun run scan --notify`.
 3. **GitHub Actions** (on): `.github/workflows/scan.yml` runs at 09:13, 13:13, 17:13 and 21:13 UTC, about 120 Actions minutes a month, and can also be started by hand. Each run's table is in the run's summary and its JSON in the run's artifact. Add `NTFY_TOPIC` as a repo secret to get pushes.
 
+## Propr executor (dry run by default)
+
+`bun run scan --execute` hands the run's ideas to `src/exec/`. It keeps only long shots, sizes them against your Propr account and sends a market entry with its stop-loss and take-profit in one bracket (one request, one `orderGroupId`, Propr API docs: propr.xyz/developers). Until you switch it on, it only writes the exact request it would send.
+
+**Long-shot filter** (`src/exec/config.ts`): an idea from the radar's list, not a repeat, with a signal at |z| ≥ 3 (the radar starts at 2), R:R ≥ 2.5 at the live price, and ≥ $20M open interest and $25M daily volume on Hyperliquid. One order per run at most.
+
+**Guards**, all checked again on every run; any one failing means no order:
+
+| Guard | Default |
+|---|---|
+| Risk per trade | 0.5% of balance (`PROPR_RISK_PCT`, capped at 1%) |
+| New entries per UTC day, manual ones included | 2 (hard max 3) |
+| Open positions on the account | 2 (hard max 4) |
+| Leverage | 3x and never above what Propr's `/leverage-limits/effective` allows for the coin; a cap shrinks the size |
+| Stop distance | 0.3% to 8% of price; stop and take-profit always attached, reduce-only |
+| Daily loss (3% of the 00:00 UTC balance, on equity) | the worst case (every open stop plus this one, stop slipping 1.5x, fees both ways) must leave 1% of the day-start balance above the floor |
+| Static drawdown (6% of the starting balance, on equity) | the same worst case must leave 1.5% of the starting balance above the floor |
+| Daily halt | no new trade once half the daily limit is used |
+| Other positions | any open position without a full stop blocks all trading; no second trade on a coin already open (no merging, no hedging) |
+| Stale signal | skipped if the live price moved more than 0.3 ATR from the scan's entry |
+| Refused stop | if Propr fills the entry but refuses the stop, the position is closed at market at once |
+| Idempotency | intent ids are derived from the scan, so a re-run can't send the same order twice |
+
+**Modes**: `KILLED` if repo variable `PROPR_KILL` is `true` (no Propr call at all). `LIVE` only when repo variable `PROPR_LIVE` is exactly `true` **and** secret `PROPR_API_KEY` **and** repo variable `PROPR_ACCOUNT_ID` are all set, and that account is an active one. Anything else is `DRY RUN`: with the key it reads the account (GET only), without it it simulates a $25,000 account (`PROPR_SIM_BALANCE`).
+
+The key is read only from the environment, sent only in the `X-API-Key` header to `api.propr.xyz` or `api.beta.propr.xyz`, and scrubbed from every message. What the executor did or would do goes into the run summary, `out/latest.json` (`execution`) and the ntfy push.
+
+### Going live
+
+1. Propr app → Settings → generate the API key. GitHub → this repo → Settings → Secrets and variables → Actions → **New repository secret** `PROPR_API_KEY`.
+2. Same page, Variables tab: `PROPR_ACCOUNT_ID` (the `urn:prp-account:...` of the account to trade, from the Propr dashboard or `GET /challenge-attempts?status=active`) and `PROPR_STARTING_BALANCE` (e.g. `25000`; used if Propr's answer doesn't carry it).
+3. Leave `PROPR_LIVE` unset for a run or two: the summary then shows your real account and the exact orders it would send.
+4. Set variable `PROPR_LIVE` to `true`. Turn it off again by deleting it or setting `PROPR_KILL` to `true`.
+
 ## Output
 
-`out/latest.json` is a `Report` (`src/types.ts`): `ideas`, `watch`, per-coin `signals` and `features`, and a `venues` line saying which sources answered. `samples/` holds the first live run (13 Nov 2026, from GitHub Actions: Binance and Bybit refused the US runner, Hyperliquid and OKX answered).
+`out/latest.json` is a `Report` (`src/types.ts`): `ideas`, `watch`, per-coin `signals` and `features`, a `venues` line saying which sources answered, and with `--execute` the executor's `execution` block. `samples/` holds the first live run (13 Nov 2026, from GitHub Actions: Binance and Bybit refused the US runner, Hyperliquid and OKX answered).

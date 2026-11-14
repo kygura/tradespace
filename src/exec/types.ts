@@ -1,0 +1,86 @@
+// Shapes shared by the Propr executor. Nothing here touches the network.
+
+export type Mode = "dry_run" | "live" | "killed";
+
+/** One open position as the guards see it: how much more it can lose if its stop fills. */
+export type OpenPosition = {
+  coin: string;
+  side: "long" | "short";
+  qty: number;
+  entry: number;
+  mark: number;
+  /** Trigger of its protective stop, or null when it has none (then the account is treated as unprotected). */
+  stop: number | null;
+};
+
+/** The account as the guards see it. Simulated in dry run when no key is set. */
+export type AccountSnapshot = {
+  source: "propr" | "simulated";
+  accountId: string | null;
+  /** Balance the challenge or funded account started at; the static drawdown floor hangs off it. */
+  startingBalance: number;
+  /** Realized balance now. */
+  balance: number;
+  /** Balance + unrealized P&L: what Propr checks both limits against. */
+  equity: number;
+  /** Balance at 00:00 UTC (Propr's daily-loss anchor). Never lower than the real one: see estimateDayStart. */
+  dayStartBalance: number;
+  positions: OpenPosition[];
+  /** New entries (market or limit, not reduce-only) placed on the account since 00:00 UTC. */
+  entriesToday: number;
+  /** Max leverage the firm allows per coin right now (Propr's /leverage-limits/effective). */
+  firmLeverage: { defaultMax: number; overrides: Record<string, number> };
+};
+
+export type OrderPlan = {
+  coin: string;
+  side: "long" | "short";
+  setup: string;
+  qty: number;
+  /** Live price the size was computed at. */
+  entry: number;
+  stop: number;
+  target: number;
+  rr: number;
+  notionalUsd: number;
+  leverage: number;
+  riskUsd: number;
+  /** Risk with the stop slipping by the configured factor, plus fees both ways. */
+  worstLossUsd: number;
+  /** Equity left above each limit if this trade and every open stop all fill at their worst. */
+  roomAfter: { dailyUsd: number; floorUsd: number };
+};
+
+export type Decision = {
+  coin: string;
+  side: "long" | "short";
+  setup: string;
+  status: "placed" | "would_place" | "skipped" | "failed";
+  reasons: string[];
+  plan?: OrderPlan;
+  /** The exact request body sent (live) or that would be sent (dry run). */
+  request?: unknown;
+  /** Order ids and statuses Propr answered with (live only). */
+  result?: Array<{ type: string; orderId?: string; status?: string }>;
+};
+
+export type ExecutionReport = {
+  mode: Mode;
+  /** Why the mode is what it is (missing key, kill switch, live flag off...). */
+  modeReason: string;
+  at: string;
+  account?: {
+    source: AccountSnapshot["source"];
+    startingBalance: number;
+    balance: number;
+    equity: number;
+    dayStartBalance: number;
+    dailyFloor: number;
+    drawdownFloor: number;
+    openPositions: number;
+    entriesToday: number;
+  };
+  /** Set when the run stopped before looking at ideas (account unreadable, halted for the day...). */
+  halted?: string;
+  decisions: Decision[];
+};
