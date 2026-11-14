@@ -264,6 +264,25 @@ async function placeLive(client: ProprClient, a: AccountSnapshot, plan: OrderPla
   return { status: "placed", reasons, result };
 }
 
+/** The ladder every idea would get, filtered or not, with every reason it wouldn't be sent. Pure: sends nothing. */
+export function previewPlans(report: Report, screened: Array<{ i: Report["ideas"][number]; why: string[] }>, account: AccountSnapshot, mids: Record<string, number>, cfg: ExecConfig): Decision[] {
+  return screened.map(({ i, why }) => {
+    const d: Decision = { coin: i.coin, side: i.side, setup: i.setup, status: "skipped", reasons: [...why], auto: !why.length };
+    const sz = report.sizeDecimals?.[i.coin];
+    const f = report.features[i.coin];
+    if (sz == null || !f) {
+      d.reasons.push("size decimals unknown for the coin");
+      return d;
+    }
+    const { plan, reasons } = planOrder({ idea: i, features: f, livePx: mids[i.coin] ?? NaN, szDecimals: sz, account, cfg });
+    d.plan = plan;
+    d.reasons.push(...reasons, ...accountReasons(account, cfg));
+    d.reasons = [...new Set(d.reasons)];
+    if (plan && !d.reasons.length) d.status = "would_place";
+    return d;
+  });
+}
+
 export async function runExecutor(opts: { report: Report; env: Env; fetch?: Fetch; now?: number; cfg?: ExecConfig }): Promise<ExecutionReport> {
   const env = opts.env;
   const f = opts.fetch ?? fetch;
@@ -279,8 +298,9 @@ export async function runExecutor(opts: { report: Report; env: Env; fetch?: Fetc
     for (const i of shots) rep.decisions.push({ coin: i.coin, side: i.side, setup: i.setup, status: "skipped", reasons: ["kill switch on"] });
     return rep;
   }
-  // Live runs always look at the account, to tidy up resting ladder rungs; a dry run only does when there's an idea.
-  if (!shots.length && mode !== "live") return rep;
+  // Live runs always look at the account, to tidy up resting ladder rungs; a dry run only does when there's an idea
+  // (any idea, so every one gets a preview).
+  if (!opts.report.ideas.length && mode !== "live") return rep;
 
   let base: string;
   try {
@@ -327,13 +347,15 @@ export async function runExecutor(opts: { report: Report; env: Env; fetch?: Fetc
     openPositions: account.positions.length,
     entriesToday: account.entriesToday,
   };
-  if (!shots.length) return rep;
+  if (!opts.report.ideas.length) return rep;
 
   const mids = await settle(hlMids(f));
   if (!mids.ok) {
-    rep.halted = `no live Hyperliquid price (${mids.error}), nothing sent`;
+    if (shots.length) rep.halted = `no live Hyperliquid price (${mids.error}), nothing sent`;
     return rep;
   }
+  rep.previews = previewPlans(opts.report, screened, account, mids.value, cfg);
+  if (!shots.length) return rep;
 
   let sent = 0;
   for (const idea of shots) {
