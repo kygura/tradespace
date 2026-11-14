@@ -146,6 +146,47 @@ describe("sizing and per-trade guards", () => {
   });
 });
 
+describe("leverage and conviction", () => {
+  const tight = idea({ stop: 68704, target: 75000, rr: 29 });
+  test("Propr's 10x is reachable, never past it", () => {
+    expect(execConfigFromEnv({ PROPR_MAX_LEVERAGE: "25" }).risk.maxLeverage).toBe(10);
+    expect(execConfigFromEnv({ PROPR_MAX_LEVERAGE: "0.2" }).risk.maxLeverage).toBe(1);
+    expect(execConfigFromEnv({}).risk.maxLeverage).toBe(3);
+    const c = execConfigFromEnv({ PROPR_HIGH_CONVICTION_RISK_PCT: "3", PROPR_HIGH_CONVICTION_LEVERAGE: "12", PROPR_HIGH_CONVICTION_SIGMA: "1" });
+    expect(c.conviction).toEqual({ minSurprise: 3, minRR: 3, riskPct: 1, maxLeverage: 10 });
+  });
+  test("a tight stop at 1% risk is held at the 3x ceiling, and reaches 3.3x with a 10x ceiling", () => {
+    const k = { ...DEFAULT_EXEC.risk, riskPct: 1 };
+    const at3 = plan({ idea: tight, cfg: { ...SINGLE, risk: k } }).plan!;
+    expect(at3.sizedBy).toBe("ceiling");
+    expect(at3.leverage).toBeLessThanOrEqual(3);
+    const at10 = plan({ idea: tight, cfg: { ...SINGLE, risk: { ...k, maxLeverage: 10 } } }).plan!;
+    expect(at10.sizedBy).toBe("risk");
+    expect(at10.leverage).toBeGreaterThan(3.2);
+  });
+  test("the firm's own cap for the coin still binds under a 10x ceiling", () => {
+    const p = plan({ idea: tight, account: acct({ firmLeverage: { defaultMax: 2, overrides: {} } }), cfg: { ...SINGLE, risk: { ...DEFAULT_EXEC.risk, riskPct: 1, maxLeverage: 10 } } }).plan!;
+    expect(p.sizedBy).toBe("ceiling");
+    expect(p.leverage).toBeLessThanOrEqual(2);
+  });
+  test("high-conviction ideas take their own risk; the rest keep the base", () => {
+    const conv = { ...DEFAULT_EXEC.conviction, riskPct: 1 };
+    const hi = plan({ idea: idea({ target: 75000 }), cfg: { ...SINGLE, conviction: conv } }).plan!;
+    expect(hi.conviction).toBe("high");
+    expect(hi.riskPct).toBe(1);
+    expect(hi.riskUsd).toBeGreaterThan(249);
+    const base = plan({ cfg: { ...SINGLE, conviction: conv } }).plan!;
+    expect(base.conviction).toBe("base");
+    expect(base.riskPct).toBe(0.5);
+  });
+  test("with nothing set, a high-conviction idea is sized like any other", () => {
+    const p = plan({ idea: idea({ target: 75000 }) }).plan!;
+    expect(p.conviction).toBe("high");
+    expect(p.riskPct).toBe(0.5);
+    expect(p.riskUsd).toBeLessThanOrEqual(125);
+  });
+});
+
 describe("ladder", () => {
   test("five equal rungs from the live price to the 24h low, same $125 at risk if all fill", () => {
     const { plan: p, reasons } = ladder();
@@ -204,12 +245,12 @@ describe("ladder", () => {
     expect(p.leverage).toBeLessThanOrEqual(0.2);
     expect(p.leverage).toBeGreaterThan(0.19);
   });
-  test("a per-coin leverage wins over the general one, and nothing goes past 3x", () => {
+  test("a per-coin leverage wins over the general one, and nothing goes past 10x", () => {
     const lev = { mode: "total" as const, x: 0.2, byCoin: { BTC: 3 } };
     expect(ladder({ cfg: { ...DEFAULT_EXEC, ladder: { ...DEFAULT_EXEC.ladder, leverage: lev } } }).plan!.sizedBy).toBe("risk");
     const c = execConfigFromEnv({ PROPR_LADDER_LEVERAGE: "10", PROPR_LADDER_LEVERAGE_BY_COIN: "btc:9, sol:0.5, junk" });
-    expect(c.ladder.leverage.x).toBe(3);
-    expect(c.ladder.leverage.byCoin).toEqual({ BTC: 3, SOL: 0.5 });
+    expect(c.ladder.leverage.x).toBe(10);
+    expect(c.ladder.leverage.byCoin).toEqual({ BTC: 9, SOL: 0.5 });
   });
   test("ladder settings from repo variables, clamped", () => {
     const c = execConfigFromEnv({ PROPR_LADDER_RUNGS: "50", PROPR_LADDER_RUNGS_BY_COIN: "BTC:8,LIT=0,ETH:4.7", PROPR_LADDER_LEVERAGE: "1.5", PROPR_LADDER_LEVERAGE_MODE: "per-rung" });

@@ -25,7 +25,7 @@ export type ExecConfig = {
     maxEntriesPerDay: number;
     /** Open positions on the account, manual ones included (hard max 4). */
     maxOpenPositions: number;
-    /** Our own leverage ceiling, under the firm's. */
+    /** Our own leverage ceiling, under the firm's per-coin cap (Propr lets you pick 1x up to 10x). Default 3, hard max 10. */
     maxLeverage: number;
     /** Stops closer than this (% of price) are refused: tiny stops make huge sizes. */
     minStopPct: number;
@@ -43,6 +43,14 @@ export type ExecConfig = {
     haltDailyUsedShare: number;
     /** Skip an idea when the live price has moved more than this many 1h ATRs from the scan's entry. */
     maxDriftAtr: number;
+  };
+  /** High-conviction ideas (the most extreme dislocations with the best R:R) can carry more risk and more leverage than
+   * the rest. Null = same as the base risk and ceiling, so nothing changes until you set them. */
+  conviction: {
+    minSurprise: number;
+    minRR: number;
+    riskPct: number | null;
+    maxLeverage: number | null;
   };
   /** Entries laddered across the stall zone instead of one fill at the live price. */
   ladder: {
@@ -105,6 +113,7 @@ export const DEFAULT_EXEC: ExecConfig = {
     haltDailyUsedShare: 0.5,
     maxDriftAtr: 0.3,
   },
+  conviction: { minSurprise: 4, minRR: 3, riskPct: null, maxLeverage: null },
   ladder: {
     rungs: 5,
     rungsByCoin: {},
@@ -171,6 +180,16 @@ export function execConfigFromEnv(env: Record<string, string | undefined>, base:
   if (dd != null) c.firm.maxDrawdownPct = clamp(dd, 1, 10);
   const daily = num(env, "PROPR_DAILY_LOSS_PCT");
   if (daily != null) c.firm.dailyLossPct = clamp(daily, 1, 5);
+  const maxLev = num(env, "PROPR_MAX_LEVERAGE");
+  if (maxLev != null) c.risk.maxLeverage = clamp(maxLev, 1, 10);
+  const hiSigma = num(env, "PROPR_HIGH_CONVICTION_SIGMA");
+  if (hiSigma != null) c.conviction.minSurprise = clamp(hiSigma, c.filter.minSurprise, 10);
+  const hiRR = num(env, "PROPR_HIGH_CONVICTION_RR");
+  if (hiRR != null) c.conviction.minRR = clamp(hiRR, c.filter.minRR, 10);
+  const hiRisk = num(env, "PROPR_HIGH_CONVICTION_RISK_PCT");
+  if (hiRisk != null) c.conviction.riskPct = clamp(hiRisk, 0.05, 1);
+  const hiLev = num(env, "PROPR_HIGH_CONVICTION_LEVERAGE");
+  if (hiLev != null) c.conviction.maxLeverage = clamp(hiLev, 1, 10);
   const rungs = num(env, "PROPR_LADDER_RUNGS");
   if (rungs != null) c.ladder.rungs = clamp(Math.floor(rungs), 1, 20);
   const rungsCoin = byCoin(env, "PROPR_LADDER_RUNGS_BY_COIN", 1, 20, true);
@@ -178,8 +197,8 @@ export function execConfigFromEnv(env: Record<string, string | undefined>, base:
   const levMode = env.PROPR_LADDER_LEVERAGE_MODE?.trim().toLowerCase().replace("-", "_");
   if (levMode === "per_rung" || levMode === "total") c.ladder.leverage.mode = levMode;
   const lev = num(env, "PROPR_LADDER_LEVERAGE");
-  if (lev != null && lev > 0) c.ladder.leverage.x = clamp(lev, 0.05, c.risk.maxLeverage);
-  const levCoin = byCoin(env, "PROPR_LADDER_LEVERAGE_BY_COIN", 0.05, c.risk.maxLeverage, false);
+  if (lev != null && lev > 0) c.ladder.leverage.x = clamp(lev, 0.05, 10);
+  const levCoin = byCoin(env, "PROPR_LADDER_LEVERAGE_BY_COIN", 0.05, 10, false);
   if (levCoin) c.ladder.leverage.byCoin = levCoin;
   const ttl = num(env, "PROPR_LADDER_TTL_HOURS");
   if (ttl != null) c.ladder.ttlHours = clamp(ttl, 1, 24);

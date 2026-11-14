@@ -54,6 +54,10 @@ export type OrderPlan = {
   rungs: Rung[];
   /** What set the size: the risk budget, your ladder leverage setting, or the 3x / firm ceiling. */
   sizedBy: "risk" | "leverage" | "ceiling";
+  /** High conviction = the most extreme dislocations with the best R:R; they may carry their own risk and ceiling. */
+  conviction: "base" | "high";
+  /** Risk % the plan was sized at. */
+  riskPct: number;
   /** Average entry and R:R if every rung fills. */
   avgEntry: number;
   rrAvg: number;

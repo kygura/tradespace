@@ -183,8 +183,9 @@ async function firmLeverage(base: string, f: Fetch, cfg: ExecConfig): Promise<Ac
     })(),
   );
   if (!r.ok || !(r.value.defaultMax > 0)) return cfg.firm.fallbackLeverage;
-  // What Propr answers, capped at 10x; our own maxLeverage (3x) sits under it anyway.
-  return { defaultMax: Math.min(r.value.defaultMax, 10), overrides: r.value.overrides ?? {} };
+  // What Propr answers, capped at 10x (its own top setting); our maxLeverage sits under it.
+  const overrides = Object.fromEntries(Object.entries(r.value.overrides ?? {}).map(([k, v]) => [k, Math.min(Number(v) || 0, 10)]));
+  return { defaultMax: Math.min(r.value.defaultMax, 10), overrides };
 }
 
 export type LadderRequest = { orderGroupId: string; orders: ProprOrderRequest[] };
@@ -214,7 +215,9 @@ const BAD = ["rejected", "cancelled", "expired"];
 
 async function placeLive(client: ProprClient, a: AccountSnapshot, plan: OrderPlan, reqs: LadderRequest[]): Promise<Pick<Decision, "status" | "reasons" | "result">> {
   const accountId = a.accountId!;
-  // Margin: cross, with leverage high enough for the whole ladder but never above our cap.
+  // Margin: cross, with Propr's leverage setting at the lowest whole number that fits the whole ladder. On cross margin
+  // the setting only decides how much margin the position locks; what keeps it far from liquidation is its size against
+  // the account, which the risk sizing keeps small.
   const needed = Math.max(1, Math.ceil(plan.notionalUsd / Math.max(1, a.equity)));
   const mc = await client.marginConfig(accountId, plan.coin);
   if ((n(mc.leverage) ?? 0) < needed || mc.marginMode !== "cross") await client.setLeverage(accountId, mc.configId, plan.coin, needed);

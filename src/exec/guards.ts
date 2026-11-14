@@ -140,8 +140,12 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
   const rr = Math.abs(target - entry) / stopDist;
   if (rr < cfg.filter.minRR) r.push(`R:R ${rr.toFixed(2)} at the live price, under ${cfg.filter.minRR}`);
 
-  const riskBudget = (k.riskPct / 100) * Math.min(a.balance, a.equity);
-  const levCap = Math.min(k.maxLeverage, firmMaxLeverage(a, idea.coin));
+  const C = cfg.conviction;
+  const high = surprise(idea) >= C.minSurprise && rr >= C.minRR;
+  const riskPct = high && C.riskPct != null ? C.riskPct : k.riskPct;
+  const ceiling = high && C.maxLeverage != null ? C.maxLeverage : k.maxLeverage;
+  const riskBudget = (riskPct / 100) * Math.min(a.balance, a.equity);
+  const levCap = Math.min(ceiling, firmMaxLeverage(a, idea.coin));
   const edge = ladderEdge(idea.side, entry, stop, idea.zone, atr, cfg);
   const zoneWide = Math.abs(entry - edge) >= Math.max(L.minZoneAtr * atr, entry * 0.001);
 
@@ -188,6 +192,8 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
     target,
     rr: r2(rr),
     sizedBy,
+    conviction: high ? "high" : "base",
+    riskPct,
     rungs: prices.map((px, i) => ({ px, qty: each, market: i === 0 && (L.firstAtMarket || prices.length === 1) })),
     avgEntry: roundPx(avgEntry, szDecimals),
     rrAvg: r2(rrAvg),
