@@ -1,5 +1,16 @@
 // Human-readable output: the CLI table and the alert text pushed to a phone.
+import type { MarketRegime } from "./regime.ts";
 import type { Idea, Report } from "./types.ts";
+
+/** The regime block: one headline, one line per lead coin, the stance and the prop line. */
+export function regimeLines(m: MarketRegime): string[] {
+  const out = [`REGIME · ${m.label.replace("_", " ")}${m.zone && m.label === "range" ? ` (${m.zone})` : ""} · change risk ${m.changeRisk.score} ${m.changeRisk.band}${m.changeRisk.lean !== "none" ? `, lean ${m.changeRisk.lean}` : ""}`];
+  for (const a of Object.values(m.assets)) out.push(`  ${a.summary}`);
+  if (m.cycle) out.push(`  hl-cycles: Vector ${m.cycle.vectorState?.replace(/_/g, " ") ?? "—"}${m.cycle.wocPhase ? `, WoC ${m.cycle.wocPhase}` : ""}${m.cycle.htfPhase ? `, HTF ${m.cycle.htfPhase}` : ""}`);
+  out.push(`  stance: ${m.stance.text}`, `  prop: ${m.prop}`);
+  for (const d of m.changeRisk.drivers) out.push(`  · ${d}`);
+  return out;
+}
 
 const px = (x: number) => (x >= 1000 ? x.toFixed(0) : x >= 100 ? x.toFixed(1) : x >= 1 ? x.toFixed(3) : x.toPrecision(4));
 const pct = (x: number | null) => (x == null ? "  —  " : `${x >= 0 ? "+" : ""}${x.toFixed(1)}%`);
@@ -12,6 +23,7 @@ export function ideaLines(i: Idea): string[] {
     `  ${i.thesis}`,
     ...i.signals.map((s) => `  · ${s.text}`),
     `  invalid: ${i.invalidation}`,
+    ...(i.regime ? [`  regime: ${i.regime.note}`] : []),
   ];
 }
 
@@ -41,6 +53,7 @@ export function renderReport(r: Report): string {
     );
   }
   out.push("");
+  if (r.regime) out.push(...regimeLines(r.regime), "");
   if (r.ideas.length) {
     out.push(`IDEAS (${r.ideas.length})`);
     for (const i of r.ideas) out.push(...ideaLines(i), "");
@@ -65,7 +78,7 @@ export function alertText(r: Report): { title: string; body: string } | null {
   if (!fresh.length) return null;
   const title = `perp-radar: ${fresh.map((i) => `${i.coin} ${i.side}`).join(", ")}`;
   const body = fresh
-    .map((i) => `${i.coin} ${i.side.toUpperCase()} (${i.setup.replace(/_/g, " ")}) R:R ${i.rr.toFixed(1)}\nentry ${px(i.entry)} · stop ${px(i.stop)} · target ${px(i.target)}\n${i.signals.map((s) => s.text).join("; ")}`)
-    .join("\n\n");
+    .map((i) => `${i.coin} ${i.side.toUpperCase()} (${i.setup.replace(/_/g, " ")}) R:R ${i.rr.toFixed(1)}\nentry ${px(i.entry)} · stop ${px(i.stop)} · target ${px(i.target)}\n${i.signals.map((s) => s.text).join("; ")}${i.regime ? `\n${i.regime.note}` : ""}`)
+    .join("\n\n") + (r.regime ? `\n\nRegime: ${r.regime.label.replace("_", " ")}${r.regime.zone && r.regime.label === "range" ? ` (${r.regime.zone})` : ""}, change risk ${r.regime.changeRisk.score}` : "");
   return { title, body };
 }

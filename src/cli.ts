@@ -2,7 +2,7 @@
 // perp-radar CLI.
 //   bun run scan                      table + ideas, writes out/latest.json and out/<timestamp>.json
 //   bun run scan --json               print the report as JSON only
-//   bun run scan --coins BTC,ETH,SOL  scan just these coins
+//   bun run scan --coins BTC,ETH,SOL  scan just these coins (the regime still reads the core coins)
 //   bun run scan --notify             push fresh ideas to ntfy (NTFY_TOPIC)
 //   bun run scan --execute            run the Propr executor on the ideas (dry run unless PROPR_LIVE=true, see README)
 //   bun run scan --publish            send the run to the Trading Desk page's table (needs SUPABASE_URL and
@@ -46,7 +46,10 @@ async function notify(title: string, body: string): Promise<string> {
 }
 
 const coins = opt("coins")?.split(",").map((s) => s.trim()).filter(Boolean);
-const { report, state } = await scan({ config: DEFAULT_CONFIG, state: loadState(), coins });
+// The regime's cycle overlay comes from hl-cycles' static site; HL_CYCLES_URL=off skips it.
+const cycleEnv = process.env.HL_CYCLES_URL?.trim();
+const cycleUrl = cycleEnv === "off" ? null : cycleEnv || undefined;
+const { report, state } = await scan({ config: DEFAULT_CONFIG, state: loadState(), coins, cycleUrl });
 let settingsNote = "repo variables";
 if (flag("execute")) {
   const page = flag("publish") ? await fetchPageSettings(process.env) : null;

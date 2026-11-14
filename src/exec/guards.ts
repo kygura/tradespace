@@ -142,7 +142,12 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
 
   // Conviction slides risk and leverage from the base toward their full-conviction values; size stays risk-capped.
   const conviction = convictionScore(cfg, surprise(idea), rr);
-  const { riskPct, leverage: chosen } = convictionTerms(cfg, idea.coin, 1, conviction);
+  const terms = convictionTerms(cfg, idea.coin, 1, conviction);
+  // The higher-timeframe regime can only shrink a trade, never grow it: a lower risk share and a lower Propr leverage
+  // cap (which also lowers the notional ceiling below), e.g. 2x through capitulation and bottoming.
+  const chosen = Math.min(terms.leverage, Math.max(1, idea.regime?.maxLeverage ?? Infinity));
+  const regimeScale = Math.min(1, Math.max(0, idea.regime?.riskScale ?? 1));
+  const riskPct = Math.round(terms.riskPct * regimeScale * 1000) / 1000;
   const riskBudget = (riskPct / 100) * Math.min(a.balance, a.equity);
   const firmCap = firmMaxLeverage(a, idea.coin);
   const levCap = Math.min(chosen, firmCap);
