@@ -43,7 +43,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           PROPR_API_KEY: ${{ secrets.PROPR_API_KEY }}
           PROPR_ACCOUNT_ID: ${{ vars.PROPR_ACCOUNT_ID }}
-          PROPR_LIVE: ${{ vars.PROPR_LIVE }}
+          PROPR_LIVE: "false" # test run: forced dry run
           PROPR_KILL: ${{ vars.PROPR_KILL }}
           PROPR_STARTING_BALANCE: ${{ vars.PROPR_STARTING_BALANCE }}
           PROPR_RISK_PCT: ${{ vars.PROPR_RISK_PCT }}
