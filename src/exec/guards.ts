@@ -90,14 +90,38 @@ export type PlanInput = {
   cfg: ExecConfig;
 };
 
-/** Size the idea at the live price and run every per-trade guard. */
+/** Far edge of the ladder: the setup's level, pulled back so the last rung keeps room before the stop. */
+export function ladderEdge(side: "long" | "short", entry: number, stop: number, zone: number | undefined, atr: number, cfg: ExecConfig): number {
+  const L = cfg.ladder;
+  const dist = Math.abs(entry - stop);
+  const gap = Math.max(L.minStopGapShare * dist, L.minStopGapAtr * atr);
+  const raw = zone ?? (entry + stop) / 2;
+  if (side === "long") return Math.min(entry, Math.max(raw, stop + gap));
+  return Math.max(entry, Math.min(raw, stop - gap));
+}
+
+/** Rung prices from the live price to the edge, evenly spaced, rounded to Hyperliquid's price rules. */
+export function ladderPrices(entry: number, edge: number, n: number, szDecimals: number): number[] {
+  if (n <= 1 || entry === edge) return [entry];
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const p = i === 0 ? entry : roundPx(entry + ((edge - entry) * i) / (n - 1), szDecimals);
+    if (!out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
+/** Size the idea as a ladder at the live price and run every per-trade guard. If every rung fills and the stop is hit,
+ * the loss is the same budget a single entry would risk: equal quantity per rung, sized on the sum of the distances. */
 export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] } {
   const { idea, features: f, livePx, szDecimals, account: a, cfg } = x;
   const k = cfg.risk;
+  const L = cfg.ladder;
   const r: string[] = [];
   const long = idea.side === "long";
 
   if (a.positions.some((p) => p.coin === idea.coin)) r.push(`a ${idea.coin} position is already open`);
+  if (a.working.includes(idea.coin)) r.push(`entry orders on ${idea.coin} are already resting`);
   if (!(livePx > 0)) return { reasons: [...r, "no live price"] };
 
   const atr = f.atr1h ?? 0;
@@ -118,20 +142,34 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
 
   const riskBudget = (k.riskPct / 100) * Math.min(a.balance, a.equity);
   const levCap = Math.min(k.maxLeverage, firmMaxLeverage(a, idea.coin));
-  const qtyByRisk = riskBudget / stopDist;
-  const qtyByLev = (levCap * a.equity) / entry;
-  const qty = floorQty(Math.min(qtyByRisk, qtyByLev), szDecimals);
-  const notional = qty * entry;
-  if (!(qty > 0) || notional < 11) r.push(`size ${qty} (${usd(notional)}) under the $11 minimum order`);
+  const edge = ladderEdge(idea.side, entry, stop, idea.zone, atr, cfg);
+  const zoneWide = Math.abs(entry - edge) >= Math.max(L.minZoneAtr * atr, entry * 0.001);
 
-  const riskUsd = qty * stopDist;
+  // Fewer rungs when the zone is narrow or a rung would fall under the order minimum.
+  let prices: number[] = [entry];
+  let each = 0;
+  for (let n = zoneWide ? L.rungs : 1; n >= 1; n--) {
+    prices = ladderPrices(entry, edge, n, szDecimals);
+    const sumDist = prices.reduce((s, p) => s + Math.abs(p - stop), 0);
+    const sumPx = prices.reduce((s, p) => s + p, 0);
+    each = floorQty(Math.min(riskBudget / sumDist, (levCap * a.equity) / sumPx), szDecimals);
+    if (prices.every((p) => each * p >= L.minRungUsd)) break;
+  }
+  const qty = floorQty(each * prices.length, szDecimals);
+  const notional = prices.reduce((s, p) => s + each * p, 0);
+  if (!(each > 0) || prices.some((p) => each * p < L.minRungUsd)) r.push(`size ${each} per rung (${usd(each * prices[prices.length - 1]!)}) under the $${L.minRungUsd} minimum order`);
+
+  const riskUsd = prices.reduce((s, p) => s + each * Math.abs(p - stop), 0);
+  const avgEntry = prices.reduce((s, p) => s + p, 0) / prices.length;
+  const rrAvg = Math.abs(target - avgEntry) / Math.abs(avgEntry - stop);
   const worst = riskUsd * k.stopSlipFactor + 2 * notional * (k.feePct / 100);
-  const others = openRisk(a);
+  const others = openRisk(a) + a.pendingRisk;
   const dailyRoom = a.equity - others - worst - dailyFloor(a, cfg);
   const floorRoom = a.equity - others - worst - drawdownFloor(a, cfg);
   if (dailyRoom < a.dayStartBalance * (k.dailyBufferPct / 100)) r.push(`worst case leaves ${usd(dailyRoom)} above the daily-loss floor, needs ${usd(a.dayStartBalance * (k.dailyBufferPct / 100))}`);
   if (floorRoom < a.startingBalance * (k.floorBufferPct / 100)) r.push(`worst case leaves ${usd(floorRoom)} above the drawdown floor, needs ${usd(a.startingBalance * (k.floorBufferPct / 100))}`);
 
+  const r2 = (v: number) => Math.round(v * 100) / 100;
   const plan: OrderPlan = {
     coin: idea.coin,
     side: idea.side,
@@ -140,12 +178,15 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
     entry,
     stop,
     target,
-    rr: Math.round(rr * 100) / 100,
-    notionalUsd: Math.round(notional * 100) / 100,
-    leverage: Math.round((notional / a.equity) * 100) / 100,
-    riskUsd: Math.round(riskUsd * 100) / 100,
-    worstLossUsd: Math.round(worst * 100) / 100,
+    rr: r2(rr),
+    rungs: prices.map((px, i) => ({ px, qty: each, market: i === 0 && (L.firstAtMarket || prices.length === 1) })),
+    avgEntry: roundPx(avgEntry, szDecimals),
+    rrAvg: r2(rrAvg),
+    notionalUsd: r2(notional),
+    leverage: r2(notional / a.equity),
+    riskUsd: r2(riskUsd),
+    worstLossUsd: r2(worst),
     roomAfter: { dailyUsd: Math.round(dailyRoom), floorUsd: Math.round(floorRoom) },
   };
-  return r.length ? { plan, reasons: r } : { plan, reasons: [] };
+  return { plan, reasons: r };
 }

@@ -77,6 +77,9 @@ export type Idea = {
   target: number;
   rr: number;
   invalidation: string;
+  /** The structural level the setup leans on (24h low/high, 72h range edge): where price is expected to stall.
+   * The executor ladders entries between the live price and this level, with the stop beyond it. */
+  zone?: number;
   signals: Signal[];
   score: number;
   /** Same coin, side and setup already reported in the last 12h at a similar entry. */

@@ -1,5 +1,5 @@
-// The Propr executor: takes a scan report, keeps only the long shots, sizes them against the account and either
-// logs the exact order (dry run, the default) or sends it with its stop and take-profit in one bracket (live).
+// The Propr executor: takes a scan report, keeps only the long shots, ladders them across the stall zone and either
+// logs the exact orders (dry run, the default) or sends each rung with its own stop and take-profit (live).
 //
 // Live needs all three: PROPR_LIVE=true, PROPR_API_KEY and PROPR_ACCOUNT_ID. Anything missing means dry run.
 // PROPR_KILL=true stops everything, including dry runs that would read the account.
@@ -11,7 +11,7 @@ import { execConfigFromEnv, type ExecConfig } from "./config.ts";
 import { accountReasons, dailyFloor, drawdownFloor, longShotReasons, planOrder } from "./guards.ts";
 import { ProprClient, ProprError, proprBaseUrl, scrub, type ProprOrderRequest } from "./propr.ts";
 import type { AccountSnapshot, Decision, ExecutionReport, Mode, OpenPosition, OrderPlan } from "./types.ts";
-import { ulid } from "./ulid.ts";
+import { isLadderId, ladderId, ulidTime } from "./ulid.ts";
 
 type Env = Record<string, string | undefined>;
 const truthy = (v: string | undefined) => ["1", "true", "yes", "on"].includes((v ?? "").trim().toLowerCase());
@@ -55,8 +55,12 @@ export function estimateDayStart(balance: number, acct: Record<string, unknown>,
   return Math.max(balance, balance - realizedToday, field ?? 0);
 }
 
+const OPEN = ["open", "pending", "partially_filled"];
+const isEntry = (o: Record<string, unknown>) => (o.type === "market" || o.type === "limit") && o.reduceOnly !== true;
+const isOpen = (o: Record<string, unknown>) => OPEN.includes(String(o.status));
+
 function readPositions(rawPos: Array<Record<string, string>>, rawOrders: Array<Record<string, unknown>>): OpenPosition[] {
-  const stops = rawOrders.filter((o) => (o.type === "stop_market" || o.type === "stop_limit") && o.reduceOnly === true && ["open", "pending", "partially_filled"].includes(String(o.status)));
+  const stops = rawOrders.filter((o) => (o.type === "stop_market" || o.type === "stop_limit") && o.reduceOnly === true && isOpen(o));
   return rawPos
     .filter((p) => (n(p.quantity) ?? 0) !== 0 && p.status !== "closed")
     .map((p) => {
@@ -65,14 +69,42 @@ function readPositions(rawPos: Array<Record<string, string>>, rawOrders: Array<R
       const coin = p.base || p.asset || "?";
       const mine = stops.filter((o) => (o.positionId && o.positionId === p.positionId) || (o.base === coin && o.positionSide === side));
       const covered = mine.reduce((s, o) => s + Math.abs(n(o.quantity) ?? 0), 0);
-      // The farthest stop is the worst case; a stop that covers less than the whole position leaves it unprotected.
+      // The farthest stop is the worst case; stops that cover less than the whole position leave it unprotected.
+      // Ladder rungs each carry a stop for their own quantity, so together they cover the merged position.
       const triggers = mine.map((o) => n(o.triggerPrice)).filter((x): x is number => x != null);
       const stop = covered >= qty * 0.99 && triggers.length ? (side === "long" ? Math.min(...triggers) : Math.max(...triggers)) : null;
       return { coin, side, qty, entry: n(p.entryPrice) ?? 0, mark: n(p.markPrice) ?? n(p.entryPrice) ?? 0, stop } as OpenPosition;
     });
 }
 
-export async function readAccount(client: ProprClient, env: Env, now: number, leverage: AccountSnapshot["firmLeverage"]): Promise<AccountSnapshot> {
+/** Unfilled ladder rungs: what they'd lose at their own stop if they all filled. */
+export function pendingLadderRisk(orders: Array<Record<string, unknown>>): number {
+  let total = 0;
+  for (const e of orders.filter((o) => isEntry(o) && isOpen(o) && isLadderId(o.intentId))) {
+    const stop = orders.find((o) => o.orderGroupId && o.orderGroupId === e.orderGroupId && o.type === "stop_market");
+    const px = n(e.price);
+    const trig = n(stop?.triggerPrice);
+    const left = Math.abs(n(e.quantity) ?? 0) - Math.abs(n(e.cumulativeQuantity) ?? 0);
+    if (px == null || trig == null) return Infinity;
+    total += Math.max(0, left) * Math.abs(px - trig);
+  }
+  return total;
+}
+
+/** Entries today: each of your own entry orders counts once, a whole ladder of the executor's counts once. */
+export function countEntriesToday(orders: Array<Record<string, unknown>>, now: number): number {
+  const since = utcMidnight(now);
+  const ladders = new Set<string>();
+  let manual = 0;
+  for (const o of orders) {
+    if (!isEntry(o) || o.status === "rejected" || !(Date.parse(String(o.createdAt ?? "")) >= since)) continue;
+    if (isLadderId(o.intentId)) ladders.add(`${String(o.intentId).slice(0, 10)}:${o.base}`);
+    else manual++;
+  }
+  return manual + ladders.size;
+}
+
+export async function readAccount(client: ProprClient, env: Env, now: number, leverage: AccountSnapshot["firmLeverage"]): Promise<AccountSnapshot & { orders: Array<Record<string, unknown>> }> {
   const attempts = await client.activeAttempts();
   const wanted = env.PROPR_ACCOUNT_ID?.trim();
   const attempt = wanted ? attempts.find((a) => a.accountId === wanted) : attempts[0];
@@ -88,10 +120,6 @@ export async function readAccount(client: ProprClient, env: Env, now: number, le
   const detected = firstNum(attempt, ["initialBalance", "startingBalance", "accountSize"]) ?? firstNum(challenge, ["initialBalance", "startingBalance", "accountSize"]);
   const fromEnv = n(env.PROPR_STARTING_BALANCE?.trim() || undefined);
   if (detected == null && fromEnv == null) throw new Error("starting balance unknown: set PROPR_STARTING_BALANCE");
-  const since = utcMidnight(now);
-  const entriesToday = orders.filter(
-    (o) => (o.type === "market" || o.type === "limit") && o.reduceOnly !== true && Date.parse(String(o.createdAt ?? "")) >= since && o.status !== "rejected",
-  ).length;
   return {
     source: "propr",
     accountId,
@@ -100,14 +128,50 @@ export async function readAccount(client: ProprClient, env: Env, now: number, le
     equity,
     dayStartBalance: estimateDayStart(balance, acct, trades, now),
     positions: readPositions(pos, orders),
-    entriesToday,
+    entriesToday: countEntriesToday(orders, now),
+    pendingRisk: pendingLadderRisk(orders),
+    working: [...new Set(orders.filter((o) => isEntry(o) && isOpen(o)).map((o) => String(o.base ?? o.asset)))],
     firmLeverage: leverage,
+    orders,
   };
 }
 
 export function simulatedAccount(env: Env, leverage: AccountSnapshot["firmLeverage"]): AccountSnapshot {
   const b = n(env.PROPR_SIM_BALANCE?.trim() || undefined) ?? n(env.PROPR_STARTING_BALANCE?.trim() || undefined) ?? 25_000;
-  return { source: "simulated", accountId: null, startingBalance: b, balance: b, equity: b, dayStartBalance: b, positions: [], entriesToday: 0, firmLeverage: leverage };
+  return { source: "simulated", accountId: null, startingBalance: b, balance: b, equity: b, dayStartBalance: b, positions: [], entriesToday: 0, pendingRisk: 0, working: [], firmLeverage: leverage };
+}
+
+/** Ladder housekeeping, live only, every run. Unfilled rungs of the executor's ladders are cancelled when the trade is
+ * over (some rung filled, the position is gone: the stop or target hit) or when the ladder is older than its TTL. Once
+ * the position is gone the ladder's leftover stops and targets go too. Your own orders are never touched. */
+export async function sweepLadders(client: ProprClient, accountId: string, orders: Array<Record<string, unknown>>, positions: OpenPosition[], now: number, cfg: ExecConfig): Promise<string[]> {
+  const out: string[] = [];
+  const ladders = new Map<string, Array<Record<string, unknown>>>();
+  for (const o of orders) {
+    if (!isLadderId(o.intentId)) continue;
+    const key = `${String(o.intentId).slice(0, 10)}:${o.base}`;
+    ladders.set(key, [...(ladders.get(key) ?? []), o]);
+  }
+  for (const [key, list] of ladders) {
+    const coin = key.split(":")[1]!;
+    const side = list[0]?.positionSide;
+    const hasPos = positions.some((p) => p.coin === coin && p.side === side);
+    const anyFilled = list.some((o) => isEntry(o) && (o.status === "filled" || (n(o.cumulativeQuantity) ?? 0) > 0));
+    const ageH = (now - ulidTime(key.slice(0, 10))) / 3_600_000;
+    const done = anyFilled && !hasPos;
+    const stale = ageH >= cfg.ladder.ttlHours;
+    if (!done && !stale) continue;
+    const victims = list.filter((o) => isOpen(o) && (isEntry(o) || !hasPos));
+    if (!victims.length) continue;
+    let cancelled = 0;
+    for (const o of victims) {
+      const r = await settle(client.cancelOrder(accountId, String(o.orderId)));
+      if (r.ok) cancelled++;
+      else out.push(`could not cancel a ${coin} ${String(o.type)} order (${scrub(r.error)})`);
+    }
+    out.push(`${coin}: ${cancelled} resting order${cancelled === 1 ? "" : "s"} cancelled, ${done ? "the trade is closed" : `the ladder is ${ageH.toFixed(1)}h old`}`);
+  }
+  return out;
 }
 
 async function firmLeverage(base: string, f: Fetch, cfg: ExecConfig): Promise<AccountSnapshot["firmLeverage"]> {
@@ -123,49 +187,77 @@ async function firmLeverage(base: string, f: Fetch, cfg: ExecConfig): Promise<Ac
   return { defaultMax: Math.min(r.value.defaultMax, 10), overrides: r.value.overrides ?? {} };
 }
 
-/** The bracket: market entry plus reduce-only stop and take-profit, one request, one orderGroupId. */
-export function bracketRequest(plan: OrderPlan, accountId: string, seed: string, now: number): { orderGroupId: string; orders: ProprOrderRequest[] } {
+export type LadderRequest = { orderGroupId: string; orders: ProprOrderRequest[] };
+
+/** One request per rung (Propr takes one entry per request): the entry plus a reduce-only stop and take-profit for that
+ * rung's quantity, in one orderGroupId, so each rung is protected the moment it fills. All rungs share the stop and
+ * target. The first rung is a market order (unless turned off), the rest are resting limits. */
+export function ladderRequests(plan: OrderPlan, accountId: string, seed: string, now: number): LadderRequest[] {
   const long = plan.side === "long";
-  const common = { accountId, exchange: "hyperliquid" as const, positionSide: plan.side, productType: "perp" as const, asset: plan.coin, base: plan.coin, quote: "USDC" as const, quantity: String(plan.qty), closePosition: false };
-  return {
-    orderGroupId: ulid(now, `${seed}:group`),
-    orders: [
-      { ...common, intentId: ulid(now, `${seed}:entry`), type: "market", side: long ? "buy" : "sell", timeInForce: "IOC", reduceOnly: false },
-      { ...common, intentId: ulid(now, `${seed}:stop`), type: "stop_market", side: long ? "sell" : "buy", timeInForce: "GTC", triggerPrice: String(plan.stop), reduceOnly: true },
-      { ...common, intentId: ulid(now, `${seed}:tp`), type: "take_profit_market", side: long ? "sell" : "buy", timeInForce: "GTC", triggerPrice: String(plan.target), reduceOnly: true },
-    ],
-  };
+  return plan.rungs.map((r, i) => {
+    const common = { accountId, exchange: "hyperliquid" as const, positionSide: plan.side, productType: "perp" as const, asset: plan.coin, base: plan.coin, quote: "USDC" as const, quantity: String(r.qty), closePosition: false };
+    const entry: ProprOrderRequest = r.market
+      ? { ...common, intentId: ladderId(now, seed, i, "entry"), type: "market", side: long ? "buy" : "sell", timeInForce: "IOC", reduceOnly: false }
+      : { ...common, intentId: ladderId(now, seed, i, "entry"), type: "limit", side: long ? "buy" : "sell", timeInForce: "GTC", price: String(r.px), reduceOnly: false };
+    return {
+      orderGroupId: ladderId(now, seed, i, "group"),
+      orders: [
+        entry,
+        { ...common, intentId: ladderId(now, seed, i, "stop"), type: "stop_market", side: long ? "sell" : "buy", timeInForce: "GTC", triggerPrice: String(plan.stop), reduceOnly: true },
+        { ...common, intentId: ladderId(now, seed, i, "tp"), type: "take_profit_market", side: long ? "sell" : "buy", timeInForce: "GTC", triggerPrice: String(plan.target), reduceOnly: true },
+      ],
+    };
+  });
 }
 
-async function placeLive(client: ProprClient, a: AccountSnapshot, plan: OrderPlan, req: ReturnType<typeof bracketRequest>): Promise<Pick<Decision, "status" | "reasons" | "result">> {
+const BAD = ["rejected", "cancelled", "expired"];
+
+async function placeLive(client: ProprClient, a: AccountSnapshot, plan: OrderPlan, reqs: LadderRequest[]): Promise<Pick<Decision, "status" | "reasons" | "result">> {
   const accountId = a.accountId!;
-  // Margin: cross, with leverage high enough for the notional but never above our cap.
+  // Margin: cross, with leverage high enough for the whole ladder but never above our cap.
   const needed = Math.max(1, Math.ceil(plan.notionalUsd / Math.max(1, a.equity)));
   const mc = await client.marginConfig(accountId, plan.coin);
   if ((n(mc.leverage) ?? 0) < needed || mc.marginMode !== "cross") await client.setLeverage(accountId, mc.configId, plan.coin, needed);
 
-  const out = await client.createOrders(accountId, req);
-  const byIntent = new Map(out.map((o) => [String(o.intentId), o]));
-  const result = req.orders.map((o) => {
-    const r = byIntent.get(o.intentId);
-    return { type: o.type, orderId: r?.orderId as string | undefined, status: r?.status as string | undefined };
-  });
-  const [entry, stop, tp] = result;
-  if (!entry?.status || entry.status === "rejected" || entry.status === "cancelled" || entry.status === "expired") {
-    return { status: "failed", reasons: [`entry not filled (${entry?.status ?? "no answer"})`], result };
+  const result: NonNullable<Decision["result"]> = [];
+  const reasons: string[] = [];
+  let live = 0;
+  for (const [i, req] of reqs.entries()) {
+    const out = await settle(client.createOrders(accountId, req));
+    if (!out.ok) {
+      reasons.push(`rung ${i + 1} not sent (${scrub(out.error)})`);
+      if (i === 0) return { status: "failed", reasons, result };
+      continue;
+    }
+    const byIntent = new Map(out.value.map((o) => [String(o.intentId), o]));
+    const rows = req.orders.map((o) => {
+      const r = byIntent.get(o.intentId);
+      return { type: `${o.type} ${i + 1}`, orderId: r?.orderId as string | undefined, status: r?.status as string | undefined };
+    });
+    result.push(...rows);
+    const [entry, stop, tp] = rows;
+    if (!entry?.status || BAD.includes(entry.status)) {
+      reasons.push(`rung ${i + 1} entry ${entry?.status ?? "not answered"}`);
+      if (i === 0) return { status: "failed", reasons, result };
+      continue;
+    }
+    if (!stop?.status || BAD.includes(stop.status)) {
+      if (req.orders[0]!.type === "market") {
+        // A filled rung without its stop is never left open: close the position at market straight away.
+        const close: ProprOrderRequest = { ...req.orders[0]!, intentId: ladderId(Date.now(), req.orderGroupId, i, "entry"), side: plan.side === "long" ? "sell" : "buy", reduceOnly: true, closePosition: true };
+        const c = await settle(client.createOrders(accountId, { orders: [close] }));
+        reasons.push(c.ok ? "stop was refused, position closed at market" : `stop was refused and the emergency close failed (${c.error}): CLOSE ${plan.coin} BY HAND`);
+        return { status: "failed", reasons, result };
+      }
+      // A resting rung whose stop was refused is pulled before it can fill.
+      const c = entry.orderId ? await settle(client.cancelOrder(accountId, entry.orderId)) : null;
+      reasons.push(`rung ${i + 1} stop refused, ${c?.ok ? "its entry was cancelled" : `its entry could not be cancelled: CANCEL THE ${plan.coin} LIMIT AT ${plan.rungs[i]!.px} BY HAND`}`);
+      continue;
+    }
+    if (!tp?.status || BAD.includes(tp.status)) reasons.push(`rung ${i + 1} take-profit refused; its stop is in place`);
+    live++;
   }
-  const stopOk = stop?.status && !["rejected", "cancelled", "expired"].includes(stop.status);
-  if (!stopOk) {
-    // A position without its stop is never left open: close it at market straight away.
-    const close: ProprOrderRequest = { ...req.orders[0]!, intentId: ulid(Date.now(), `${req.orderGroupId}:emergency-close`), side: plan.side === "long" ? "sell" : "buy", reduceOnly: true, closePosition: true };
-    const c = await settle(client.createOrders(accountId, { orders: [close] }));
-    return {
-      status: "failed",
-      reasons: [c.ok ? "stop was refused, position closed at market" : `stop was refused and the emergency close failed (${c.error}): CLOSE ${plan.coin} BY HAND`],
-      result,
-    };
-  }
-  const reasons = tp?.status && !["rejected", "cancelled", "expired"].includes(tp.status) ? [] : ["take-profit was refused; stop is in place"];
+  if (live < reqs.length) reasons.push(`${live} of ${reqs.length} rungs working`);
   return { status: "placed", reasons, result };
 }
 
@@ -184,7 +276,8 @@ export async function runExecutor(opts: { report: Report; env: Env; fetch?: Fetc
     for (const i of shots) rep.decisions.push({ coin: i.coin, side: i.side, setup: i.setup, status: "skipped", reasons: ["kill switch on"] });
     return rep;
   }
-  if (!shots.length) return rep;
+  // Live runs always look at the account, to tidy up resting ladder rungs; a dry run only does when there's an idea.
+  if (!shots.length && mode !== "live") return rep;
 
   let base: string;
   try {
@@ -203,7 +296,19 @@ export async function runExecutor(opts: { report: Report; env: Env; fetch?: Fetc
       if (h.status !== "OK" || s.core !== "OK") throw new Error(`Propr health ${h.status}/${s.core}`);
     }
     const lev = await firmLeverage(base, f, cfg);
-    account = client ? await readAccount(client, env, now, lev) : simulatedAccount(env, lev);
+    if (client) {
+      const read = await readAccount(client, env, now, lev);
+      const { orders, ...snap } = read;
+      account = snap;
+      if (mode === "live") {
+        rep.sweep = await sweepLadders(client, snap.accountId!, orders, snap.positions, now, cfg);
+        if (rep.sweep.length) {
+          const again = await readAccount(client, env, now, lev);
+          const { orders: _o, ...fresh } = again;
+          account = fresh;
+        }
+      }
+    } else account = simulatedAccount(env, lev);
   } catch (e) {
     rep.halted = scrub(`account not readable, nothing sent: ${e instanceof ProprError || e instanceof Error ? e.message : String(e)}`);
     return rep;
@@ -219,6 +324,7 @@ export async function runExecutor(opts: { report: Report; env: Env; fetch?: Fetc
     openPositions: account.positions.length,
     entriesToday: account.entriesToday,
   };
+  if (!shots.length) return rep;
 
   const mids = await settle(hlMids(f));
   if (!mids.ok) {
@@ -231,6 +337,7 @@ export async function runExecutor(opts: { report: Report; env: Env; fetch?: Fetc
     const d: Decision = { coin: idea.coin, side: idea.side, setup: idea.setup, status: "skipped", reasons: [] };
     rep.decisions.push(d);
     const acctWhy = accountReasons(account, cfg);
+    if (account.pendingRisk === Infinity) acctWhy.push("a resting ladder rung has no stop");
     if (sent >= cfg.filter.maxPerRun) acctWhy.push(`run cap of ${cfg.filter.maxPerRun} order reached`);
     if (acctWhy.length) {
       d.reasons = acctWhy;
@@ -248,13 +355,13 @@ export async function runExecutor(opts: { report: Report; env: Env; fetch?: Fetc
       continue;
     }
     const seed = `${account.accountId ?? "sim"}:${idea.coin}:${idea.side}:${idea.setup}:${opts.report.generatedAt}`;
-    const req = bracketRequest(plan, account.accountId ?? "<your account id>", seed, now);
-    d.request = req;
+    const reqs = ladderRequests(plan, account.accountId ?? "<your account id>", seed, now);
+    d.request = reqs;
     if (mode !== "live") {
       d.status = "would_place";
     } else {
       try {
-        Object.assign(d, await placeLive(client!, account, plan, req));
+        Object.assign(d, await placeLive(client!, account, plan, reqs));
       } catch (e) {
         d.status = "failed";
         d.reasons = [scrub(e instanceof Error ? e.message : String(e))];
@@ -262,7 +369,15 @@ export async function runExecutor(opts: { report: Report; env: Env; fetch?: Fetc
     }
     if (d.status === "placed" || d.status === "would_place") {
       sent++;
-      account = { ...account, entriesToday: account.entriesToday + 1, positions: [...account.positions, { coin: plan.coin, side: plan.side, qty: plan.qty, entry: plan.entry, mark: plan.entry, stop: plan.stop }] };
+      const first = plan.rungs[0]!;
+      const restRisk = plan.rungs.slice(1).reduce((s, r) => s + r.qty * Math.abs(r.px - plan.stop), 0);
+      account = {
+        ...account,
+        entriesToday: account.entriesToday + 1,
+        pendingRisk: account.pendingRisk + restRisk,
+        working: [...account.working, plan.coin],
+        positions: [...account.positions, { coin: plan.coin, side: plan.side, qty: first.qty, entry: first.px, mark: first.px, stop: plan.stop }],
+      };
     }
   }
   return rep;

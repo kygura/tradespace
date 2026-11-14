@@ -26,22 +26,36 @@ export type AccountSnapshot = {
   /** Balance at 00:00 UTC (Propr's daily-loss anchor). Never lower than the real one: see estimateDayStart. */
   dayStartBalance: number;
   positions: OpenPosition[];
-  /** New entries (market or limit, not reduce-only) placed on the account since 00:00 UTC. */
+  /** New entries placed on the account since 00:00 UTC; a whole ladder counts as one. */
   entriesToday: number;
+  /** What the executor's unfilled ladder rungs would lose if they all filled and stopped out. */
+  pendingRisk: number;
+  /** Coins with an entry order still resting (a ladder at work, or a limit of yours): no new idea on them. */
+  working: string[];
   /** Max leverage the firm allows per coin right now (Propr's /leverage-limits/effective). */
   firmLeverage: { defaultMax: number; overrides: Record<string, number> };
 };
+
+export type Rung = { px: number; qty: number; market: boolean };
 
 export type OrderPlan = {
   coin: string;
   side: "long" | "short";
   setup: string;
+  /** Total quantity if every rung fills. */
   qty: number;
-  /** Live price the size was computed at. */
+  /** Live price the size was computed at; the first rung. */
   entry: number;
   stop: number;
   target: number;
+  /** R:R from the first rung (the worst fill). */
   rr: number;
+  /** Entries from the live price to the far edge of the zone, equal quantity each. One rung = a single entry. */
+  rungs: Rung[];
+  /** Average entry and R:R if every rung fills. */
+  avgEntry: number;
+  rrAvg: number;
+  /** Notional, leverage and risk if every rung fills. */
   notionalUsd: number;
   leverage: number;
   riskUsd: number;
@@ -80,6 +94,8 @@ export type ExecutionReport = {
     openPositions: number;
     entriesToday: number;
   };
+  /** Ladder housekeeping done before new ideas (live only): rungs cancelled and why. */
+  sweep?: string[];
   /** Set when the run stopped before looking at ideas (account unreadable, halted for the day...). */
   halted?: string;
   decisions: Decision[];

@@ -44,6 +44,23 @@ export type ExecConfig = {
     /** Skip an idea when the live price has moved more than this many 1h ATRs from the scan's entry. */
     maxDriftAtr: number;
   };
+  /** Entries laddered across the stall zone instead of one fill at the live price. */
+  ladder: {
+    /** Rungs from the live price to the setup's level (1 = a single entry, as before; hard max 8). */
+    rungs: number;
+    /** First rung fills at market so a move that never comes back is not missed; the rest rest as limits. */
+    firstAtMarket: boolean;
+    /** Last rung keeps at least this share of the entry-to-stop distance between it and the stop. */
+    minStopGapShare: number;
+    /** ...and at least this many 1h ATRs. */
+    minStopGapAtr: number;
+    /** A zone narrower than this many 1h ATRs is not worth splitting: one entry instead. */
+    minZoneAtr: number;
+    /** Unfilled rungs are cancelled on the first run after this many hours (hard max 24). */
+    ttlHours: number;
+    /** Smallest rung in dollars (Hyperliquid's order minimum is about $10). */
+    minRungUsd: number;
+  };
   firm: {
     /** Propr 1-Step: 3% daily from the 00:00 UTC balance, 6% static floor (Classic), both on equity. */
     dailyLossPct: number;
@@ -77,6 +94,15 @@ export const DEFAULT_EXEC: ExecConfig = {
     haltDailyUsedShare: 0.5,
     maxDriftAtr: 0.3,
   },
+  ladder: {
+    rungs: 5,
+    firstAtMarket: true,
+    minStopGapShare: 0.2,
+    minStopGapAtr: 0.25,
+    minZoneAtr: 0.25,
+    ttlHours: 8,
+    minRungUsd: 11,
+  },
   firm: {
     dailyLossPct: 3,
     maxDrawdownPct: 6,
@@ -106,5 +132,11 @@ export function execConfigFromEnv(env: Record<string, string | undefined>, base:
   if (dd != null) c.firm.maxDrawdownPct = clamp(dd, 1, 10);
   const daily = num(env, "PROPR_DAILY_LOSS_PCT");
   if (daily != null) c.firm.dailyLossPct = clamp(daily, 1, 5);
+  const rungs = num(env, "PROPR_LADDER_RUNGS");
+  if (rungs != null) c.ladder.rungs = clamp(Math.floor(rungs), 1, 8);
+  const ttl = num(env, "PROPR_LADDER_TTL_HOURS");
+  if (ttl != null) c.ladder.ttlHours = clamp(ttl, 1, 24);
+  const mkt = env.PROPR_LADDER_FIRST_AT_MARKET?.trim().toLowerCase();
+  if (mkt === "false" || mkt === "0" || mkt === "no") c.ladder.firstAtMarket = false;
   return c;
 }

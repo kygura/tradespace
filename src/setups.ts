@@ -19,7 +19,7 @@ function finish(d: Draft, f: Features, signals: Signal[]): Idea | null {
   const reward = d.side === "long" ? d.target - d.entry : d.entry - d.target;
   if (!(risk > 0) || !(reward > 0)) return null;
   const rr = reward / risk;
-  return { ...d, stop: round(stop, 6), target: round(d.target, 6), entry: round(d.entry, 6), rr: round(rr, 2), signals, score: scoreIdea(signals, rr) };
+  return { ...d, ...(d.zone != null ? { zone: round(d.zone, 6) } : {}), stop: round(stop, 6), target: round(d.target, 6), entry: round(d.entry, 6), rr: round(rr, 2), signals, score: scoreIdea(signals, rr) };
 }
 
 /**
@@ -63,8 +63,8 @@ export function buildIdeas(coin: string, f: Features, signals: Signal[], cfg: Co
       const why = [crowded ? "funding crowded the same way" : null, oiUp ? "OI built into the move" : null, rejecting ? "already off the extreme" : null].filter(Boolean).join(", ");
       push(
         up
-          ? { coin, side: "short", setup: "fade_extension", entry: e, stop: f.hi24h + 0.5 * atr, target: f.range72h.mid, thesis: `Stretched up and ${why}; mean reversion to the 72h midpoint.`, invalidation: `Acceptance above ${fmt(f.hi24h + 0.5 * atr)} (24h high + 0.5 ATR).` }
-          : { coin, side: "long", setup: "fade_extension", entry: e, stop: f.lo24h - 0.5 * atr, target: f.range72h.mid, thesis: `Stretched down and ${why}; mean reversion to the 72h midpoint.`, invalidation: `Acceptance below ${fmt(f.lo24h - 0.5 * atr)} (24h low − 0.5 ATR).` },
+          ? { coin, side: "short", setup: "fade_extension", entry: e, zone: f.hi24h, stop: f.hi24h + 0.5 * atr, target: f.range72h.mid, thesis: `Stretched up and ${why}; mean reversion to the 72h midpoint.`, invalidation: `Acceptance above ${fmt(f.hi24h + 0.5 * atr)} (24h high + 0.5 ATR).` }
+          : { coin, side: "long", setup: "fade_extension", entry: e, zone: f.lo24h, stop: f.lo24h - 0.5 * atr, target: f.range72h.mid, thesis: `Stretched down and ${why}; mean reversion to the 72h midpoint.`, invalidation: `Acceptance below ${fmt(f.lo24h - 0.5 * atr)} (24h low − 0.5 ATR).` },
       );
     }
   }
@@ -73,18 +73,18 @@ export function buildIdeas(coin: string, f: Features, signals: Signal[], cfg: Co
   if (collapse && f.ret24hPct != null) {
     const half = 0.5 * (f.hi24h - f.lo24h);
     if (f.ret24hPct < 0) {
-      push({ coin, side: "long", setup: "flush_reversion", entry: e, stop: f.lo24h - 0.5 * atr, target: f.lo24h + half, thesis: "Longs flushed (price down, OI collapsing); the forced selling is spent, half of the day's range retraces.", invalidation: `New low under ${fmt(f.lo24h - 0.5 * atr)} after the flush.` });
+      push({ coin, side: "long", setup: "flush_reversion", entry: e, zone: f.lo24h, stop: f.lo24h - 0.5 * atr, target: f.lo24h + half, thesis: "Longs flushed (price down, OI collapsing); the forced selling is spent, half of the day's range retraces.", invalidation: `New low under ${fmt(f.lo24h - 0.5 * atr)} after the flush.` });
     } else {
-      push({ coin, side: "short", setup: "squeeze_exhaustion", entry: e, stop: f.hi24h + 0.5 * atr, target: f.hi24h - half, thesis: "Shorts squeezed out (price up, OI collapsing); without fresh buyers the squeeze gives back half the range.", invalidation: `New high above ${fmt(f.hi24h + 0.5 * atr)} with OI rebuilding.` });
+      push({ coin, side: "short", setup: "squeeze_exhaustion", entry: e, zone: f.hi24h, stop: f.hi24h + 0.5 * atr, target: f.hi24h - half, thesis: "Shorts squeezed out (price up, OI collapsing); without fresh buyers the squeeze gives back half the range.", invalidation: `New high above ${fmt(f.hi24h + 0.5 * atr)} with OI rebuilding.` });
     }
   }
 
   // 3. Squeeze loading: one side keeps adding and paying funding while price refuses to move their way.
   if (squeeze && f.range72h) {
     if ((squeeze.z ?? 0) > 0) {
-      push({ coin, side: "long", setup: "short_squeeze_loading", entry: e, stop: f.range72h.lo - 0.25 * atr, target: f.range72h.hi, thesis: "Shorts adding and paying funding while price holds; a push through the range high forces them out.", invalidation: `Loss of the 72h range low ${fmt(f.range72h.lo)}.` });
+      push({ coin, side: "long", setup: "short_squeeze_loading", entry: e, zone: f.range72h.lo, stop: f.range72h.lo - 0.25 * atr, target: f.range72h.hi, thesis: "Shorts adding and paying funding while price holds; a push through the range high forces them out.", invalidation: `Loss of the 72h range low ${fmt(f.range72h.lo)}.` });
     } else {
-      push({ coin, side: "short", setup: "long_squeeze_loading", entry: e, stop: f.range72h.hi + 0.25 * atr, target: f.range72h.lo, thesis: "Longs adding and paying hot funding while price stalls; a break of the range low forces them out.", invalidation: `Break above the 72h range high ${fmt(f.range72h.hi)}.` });
+      push({ coin, side: "short", setup: "long_squeeze_loading", entry: e, zone: f.range72h.hi, stop: f.range72h.hi + 0.25 * atr, target: f.range72h.lo, thesis: "Longs adding and paying hot funding while price stalls; a break of the range low forces them out.", invalidation: `Break above the 72h range high ${fmt(f.range72h.hi)}.` });
     }
   }
 

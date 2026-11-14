@@ -64,7 +64,11 @@ Three ways, cheapest first:
 
 ## Propr executor (dry run by default)
 
-`bun run scan --execute` hands the run's ideas to `src/exec/`. It keeps only long shots, sizes them against your Propr account and sends a market entry with its stop-loss and take-profit in one bracket (one request, one `orderGroupId`, Propr API docs: propr.xyz/developers). Until you switch it on, it only writes the exact request it would send.
+`bun run scan --execute` hands the run's ideas to `src/exec/`. It keeps only long shots, sizes them against your Propr account and ladders the entry across the zone where price should stall (Propr API docs: propr.xyz/developers). Until you switch it on, it only writes the exact requests it would send.
+
+**Ladder** (`cfg.ladder`): 5 equal rungs, evenly spaced from the live price to the setup's level (the 24h low or high, or the 72h range edge for the squeeze setups), with the one stop beyond that level. The first rung goes in at market so a move that never comes back isn't missed; the rest rest as GTC limits. Each rung is its own request: the entry plus a reduce-only stop and take-profit for that rung's size, in one `orderGroupId`, so every rung is protected the moment it fills. All rungs share the stop and the target. The quantity per rung is the risk budget divided by the sum of every rung's distance to the stop, so if all five fill and the stop is hit you lose the same 0.5% a single entry would; if only the first fills you lose about a fifth of it. The last rung keeps at least 20% of the entry-to-stop distance (and 0.25 ATR) before the stop. A zone narrower than 0.25 ATR is one entry; rungs drop until each clears the $11 order minimum. Settings: `PROPR_LADDER_RUNGS` (1 to 8, 1 = single entry), `PROPR_LADDER_TTL_HOURS` (default 8, max 24), `PROPR_LADDER_FIRST_AT_MARKET=false` for limits only.
+
+**Housekeeping** (live only, every run, before any new idea): once a ladder's trade is over (a rung filled and the position is gone), its resting rungs and leftover stops and targets are cancelled; once a ladder is older than its TTL, its unfilled rungs are cancelled and the stops of filled ones stay. Only the executor's own orders are touched: their intent ids carry the tag `PRX` after the timestamp. Between runs (up to about 4 hours) resting rungs can still fill, each with its own stop.
 
 **Long-shot filter** (`src/exec/config.ts`): an idea from the radar's list, not a repeat, with a signal at |z| ≥ 3 (the radar starts at 2), R:R ≥ 2.5 at the live price, and ≥ $20M open interest and $25M daily volume on Hyperliquid. One order per run at most.
 
@@ -72,17 +76,17 @@ Three ways, cheapest first:
 
 | Guard | Default |
 |---|---|
-| Risk per trade | 0.5% of balance (`PROPR_RISK_PCT`, capped at 1%) |
-| New entries per UTC day, manual ones included | 2 (hard max 3) |
+| Risk per trade | 0.5% of balance if every rung fills (`PROPR_RISK_PCT`, capped at 1%) |
+| New entries per UTC day, manual ones included | 2 (hard max 3); a whole ladder counts as one |
 | Open positions on the account | 2 (hard max 4) |
 | Leverage | 3x and never above what Propr's `/leverage-limits/effective` allows for the coin; a cap shrinks the size |
 | Stop distance | 0.3% to 8% of price; stop and take-profit always attached, reduce-only |
-| Daily loss (3% of the 00:00 UTC balance, on equity) | the worst case (every open stop plus this one, stop slipping 1.5x, fees both ways) must leave 1% of the day-start balance above the floor |
+| Daily loss (3% of the 00:00 UTC balance, on equity) | the worst case (every open stop, every resting rung of other ladders, plus this whole ladder filled, stop slipping 1.5x, fees both ways) must leave 1% of the day-start balance above the floor |
 | Static drawdown (6% of the starting balance, on equity) | the same worst case must leave 1.5% of the starting balance above the floor |
 | Daily halt | no new trade once half the daily limit is used |
-| Other positions | any open position without a full stop blocks all trading; no second trade on a coin already open (no merging, no hedging) |
+| Other positions | any open position without a full stop blocks all trading; no second trade on a coin already open or with entry orders resting (no merging, no hedging) |
 | Stale signal | skipped if the live price moved more than 0.3 ATR from the scan's entry |
-| Refused stop | if Propr fills the entry but refuses the stop, the position is closed at market at once |
+| Refused stop | if Propr fills the market rung but refuses its stop, the position is closed at market at once; a resting rung whose stop is refused is cancelled |
 | Idempotency | intent ids are derived from the scan, so a re-run can't send the same order twice |
 
 **Modes**: `KILLED` if repo variable `PROPR_KILL` is `true` (no Propr call at all). `LIVE` only when repo variable `PROPR_LIVE` is exactly `true` **and** secret `PROPR_API_KEY` **and** repo variable `PROPR_ACCOUNT_ID` are all set, and that account is an active one. Anything else is `DRY RUN`: with the key it reads the account (GET only), without it it simulates a $25,000 account (`PROPR_SIM_BALANCE`).

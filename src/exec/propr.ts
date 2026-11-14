@@ -121,6 +121,17 @@ export class ProprClient {
       body: { exchange: "hyperliquid", asset, marginMode: "cross", leverage },
     });
   }
+  /** POST /accounts/{id}/orders/{orderId}/cancel. True when cancelled, false when it was already filled, cancelled or
+   * expired (Propr answers 400 then, which is safe to ignore). */
+  async cancelOrder(accountId: string, orderId: string): Promise<boolean> {
+    try {
+      await this.req<unknown>("POST", `/accounts/${encodeURIComponent(accountId)}/orders/${encodeURIComponent(orderId)}/cancel`);
+      return true;
+    } catch (e) {
+      if (e instanceof ProprError && e.status === 400) return false;
+      throw e;
+    }
+  }
   /** POST /accounts/{id}/orders. Several orders need a top-level orderGroupId; one entry per request. */
   async createOrders(accountId: string, body: { orderGroupId?: string; orders: ProprOrderRequest[] }) {
     return rows(await this.req<Rows<Record<string, unknown>>>("POST", `/accounts/${encodeURIComponent(accountId)}/orders`, { body }));
