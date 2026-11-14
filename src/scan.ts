@@ -93,7 +93,8 @@ export async function scan(opts: { fetch?: Fetch; now?: number; config?: Config;
   });
   venues.okx = okxOk ? "ok" : okxErr || "no data";
 
-  const report: Report = { generatedAt: new Date(now).toISOString(), venues, universe, ideas: [], watch: [], signals: {}, features: {} };
+  const sizeDecimals = Object.fromEntries(universe.map((c) => [c, byCoin.get(c)!.szDecimals]).filter(([, v]) => v != null)) as Record<string, number>;
+  const report: Report = { generatedAt: new Date(now).toISOString(), venues, universe, sizeDecimals, ideas: [], watch: [], signals: {}, features: {} };
   const next: State = { hlOi: { ...prev.hlOi }, sent: Object.fromEntries(Object.entries(prev.sent).filter(([, v]) => now - v.t < REPEAT_MS)) };
   const candidates: Idea[] = [];
 

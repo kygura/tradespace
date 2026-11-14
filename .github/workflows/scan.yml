@@ -29,10 +29,25 @@ jobs:
           path: state
           key: perp-radar-state-${{ github.run_id }}
           restore-keys: perp-radar-state-
-      - name: Scan
+      - name: Scan and Propr executor
+        # The executor is a dry run unless all three are set: repo variable PROPR_LIVE=true, secret PROPR_API_KEY
+        # and repo variable PROPR_ACCOUNT_ID. Repo variable PROPR_KILL=true stops it entirely. See README.
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
-        run: bun run src/cli.ts --notify | tee scan.txt
+          PROPR_API_KEY: ${{ secrets.PROPR_API_KEY }}
+          PROPR_ACCOUNT_ID: ${{ vars.PROPR_ACCOUNT_ID }}
+          PROPR_LIVE: ${{ vars.PROPR_LIVE }}
+          PROPR_KILL: ${{ vars.PROPR_KILL }}
+          PROPR_STARTING_BALANCE: ${{ vars.PROPR_STARTING_BALANCE }}
+          PROPR_RISK_PCT: ${{ vars.PROPR_RISK_PCT }}
+          PROPR_LADDER_RUNGS: ${{ vars.PROPR_LADDER_RUNGS }}
+          PROPR_LADDER_RUNGS_BY_COIN: ${{ vars.PROPR_LADDER_RUNGS_BY_COIN }}
+          PROPR_LADDER_LEVERAGE: ${{ vars.PROPR_LADDER_LEVERAGE }}
+          PROPR_LADDER_LEVERAGE_MODE: ${{ vars.PROPR_LADDER_LEVERAGE_MODE }}
+          PROPR_LADDER_LEVERAGE_BY_COIN: ${{ vars.PROPR_LADDER_LEVERAGE_BY_COIN }}
+          PROPR_LADDER_TTL_HOURS: ${{ vars.PROPR_LADDER_TTL_HOURS }}
+          PROPR_LADDER_FIRST_AT_MARKET: ${{ vars.PROPR_LADDER_FIRST_AT_MARKET }}
+        run: bun run src/cli.ts --notify --execute | tee scan.txt
       - name: Save state
         uses: actions/cache/save@v4
         with:

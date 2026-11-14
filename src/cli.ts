@@ -4,9 +4,12 @@
 //   bun run scan --json               print the report as JSON only
 //   bun run scan --coins BTC,ETH,SOL  scan just these coins
 //   bun run scan --notify             push fresh ideas to ntfy (NTFY_TOPIC)
+//   bun run scan --execute            run the Propr executor on the ideas (dry run unless PROPR_LIVE=true, see README)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { DEFAULT_CONFIG } from "./config.ts";
 import { alertText, renderReport } from "./format.ts";
+import { executionAlert, renderExecution } from "./exec/format.ts";
+import { runExecutor } from "./exec/execute.ts";
 import { scan, emptyState, type State } from "./scan.ts";
 
 const args = process.argv.slice(2);
@@ -41,6 +44,7 @@ async function notify(title: string, body: string): Promise<string> {
 
 const coins = opt("coins")?.split(",").map((s) => s.trim()).filter(Boolean);
 const { report, state } = await scan({ config: DEFAULT_CONFIG, state: loadState(), coins });
+if (flag("execute")) report.execution = await runExecutor({ report, env: process.env });
 
 mkdirSync("state", { recursive: true });
 writeFileSync(STATE, JSON.stringify(state));
@@ -50,9 +54,11 @@ writeFileSync(`${OUT}/latest.json`, json);
 writeFileSync(`${OUT}/${report.generatedAt.replace(/[:.]/g, "-")}.json`, json);
 
 if (flag("json")) console.log(json);
-else console.log(renderReport(report));
+else console.log(renderReport(report) + (report.execution ? `\n\n${renderExecution(report.execution)}` : ""));
 
 if (flag("notify")) {
   const a = alertText(report);
   console.error(a ? `ntfy: ${await notify(a.title, a.body)}` : "ntfy: nothing fresh to push");
+  const x = report.execution ? executionAlert(report.execution) : null;
+  if (x) console.error(`ntfy (propr): ${await notify(x.title, x.body)}`);
 }

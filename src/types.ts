@@ -17,6 +17,8 @@ export type HlCtx = {
   dayNtlVlm: number;
   prevDayPx: number;
   maxLeverage: number;
+  /** Size decimals on Hyperliquid (order quantity step = 10^-szDecimals). */
+  szDecimals?: number;
 };
 
 export type LiqSummary = { venue: Venue; windowMin: number; longUsd: number; shortUsd: number; count: number };
@@ -75,6 +77,9 @@ export type Idea = {
   target: number;
   rr: number;
   invalidation: string;
+  /** The structural level the setup leans on (24h low/high, 72h range edge): where price is expected to stall.
+   * The executor ladders entries between the live price and this level, with the stop beyond it. */
+  zone?: number;
   signals: Signal[];
   score: number;
   /** Same coin, side and setup already reported in the last 12h at a similar entry. */
@@ -83,8 +88,12 @@ export type Idea = {
 
 export type Report = {
   generatedAt: string;
+  /** What the Propr executor did or would do with this run's ideas (only with --execute). */
+  execution?: import("./exec/types.ts").ExecutionReport;
   venues: Record<string, string>;
   universe: string[];
+  /** Hyperliquid size decimals per scanned coin (order quantity step). */
+  sizeDecimals?: Record<string, number>;
   ideas: Idea[];
   watch: Array<Omit<Idea, "score"> & { score: number; why: string }>;
   signals: Record<string, Signal[]>;
