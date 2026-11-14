@@ -9,6 +9,7 @@ import { binanceFunding, binanceOiHistory } from "./sources/binance.ts";
 import { bybitFunding, bybitOiHistory } from "./sources/bybit.ts";
 import { hlCandles, hlContexts, hlFundingHistory } from "./sources/hyperliquid.ts";
 import { okxFunding, okxLiquidations, okxOiHistory } from "./sources/okx.ts";
+import { applyRegime, assetRegime, DEFAULT_HL_CYCLES_URL, fetchCycle, marketRegime, type AssetRegime, type CycleOverlay, type MarketRegime } from "./regime.ts";
 import { binanceSymbol, bybitSymbol } from "./sources/symbols.ts";
 import type { CoinData, FundingQuote, HlCtx, Idea, Report, Venue } from "./types.ts";
 
@@ -23,6 +24,27 @@ export const emptyState = (): State => ({ hlOi: {}, sent: {} });
 const REPEAT_MS = 12 * 3_600_000;
 /** Hourly history per coin: 45 days gives the 24h-return z about 44 independent days to stand on. */
 const HISTORY_DAYS = 45;
+/** Daily history per core coin for the regime: about 14 months, enough for a 365-day low and a 200-day average. */
+const REGIME_DAYS = 420;
+
+/** The higher-timeframe regime from Hyperliquid daily candles of the core coins, plus hl-cycles' cycle read when its
+ * static site answers. Never throws: a coin without daily data is left out, and no data at all returns null. */
+export async function readRegime(coins: string[], f: Fetch, now: number, cycleUrl: string | null, venues: Record<string, string>): Promise<MarketRegime | null> {
+  const cyc = cycleUrl ? await settle(fetchCycle(cycleUrl, f as typeof fetch)) : null;
+  const cycle: CycleOverlay | null = cyc?.ok ? cyc.value : null;
+  venues.hl_cycles = !cycleUrl ? "off" : cyc?.ok ? (cycle?.vectorState ? "ok" : "no regime in payload") : cyc?.error ?? "no data";
+  const assets: Record<string, AssetRegime> = {};
+  const errs: string[] = [];
+  await pool(coins, 4, async (coin) => {
+    const r = await settle(hlCandles(coin, "1d", REGIME_DAYS * 24, f, now));
+    if (!r.ok) return void errs.push(`${coin}: ${r.error}`);
+    // Drop today's unfinished bar so the regime reads closed days only.
+    const bars = r.value.filter((b) => b.t + 86_400_000 <= now);
+    if (bars.length >= 150) assets[coin] = assetRegime(coin, bars, cycle);
+  });
+  venues.daily = Object.keys(assets).length ? (errs.length ? `partial (${errs[0]})` : "ok") : errs[0] ?? "too little history";
+  return marketRegime(assets, cycle);
+}
 
 /** The day's emerging perps: liquid, not in the core list, ranked by the size of the 24h move or the funding. */
 export function pickEmerging(ctxs: HlCtx[], cfg: Config): string[] {
@@ -35,7 +57,9 @@ export function pickEmerging(ctxs: HlCtx[], cfg: Config): string[] {
     .map((x) => x.coin);
 }
 
-export async function scan(opts: { fetch?: Fetch; now?: number; config?: Config; state?: State; coins?: string[] } = {}): Promise<{ report: Report; state: State }> {
+export async function scan(
+  opts: { fetch?: Fetch; now?: number; config?: Config; state?: State; coins?: string[]; /** hl-cycles site, null to skip. */ cycleUrl?: string | null; /** false skips the regime read. */ regime?: boolean } = {},
+): Promise<{ report: Report; state: State }> {
   const f = opts.fetch ?? fetch;
   const now = opts.now ?? Date.now();
   const cfg = opts.config ?? DEFAULT_CONFIG;
@@ -92,9 +116,10 @@ export async function scan(opts: { fetch?: Fetch; now?: number; config?: Config;
     return { coin, ctx, bars1h: bars, fundingHist: fh.ok ? fh.value : [], oiHist, funding, liq: liq.ok ? liq.value : null };
   });
   venues.okx = okxOk ? "ok" : okxErr || "no data";
+  const regime = opts.regime === false ? null : await readRegime(cfg.core.filter((c) => byCoin.has(c)), f, now, opts.cycleUrl === undefined ? DEFAULT_HL_CYCLES_URL : opts.cycleUrl, venues);
 
   const sizeDecimals = Object.fromEntries(universe.map((c) => [c, byCoin.get(c)!.szDecimals]).filter(([, v]) => v != null)) as Record<string, number>;
-  const report: Report = { generatedAt: new Date(now).toISOString(), venues, universe, sizeDecimals, ideas: [], watch: [], signals: {}, features: {} };
+  const report: Report = { generatedAt: new Date(now).toISOString(), venues, universe, sizeDecimals, ideas: [], watch: [], signals: {}, features: {}, regime };
   const next: State = { hlOi: { ...prev.hlOi }, sent: Object.fromEntries(Object.entries(prev.sent).filter(([, v]) => now - v.t < REPEAT_MS)) };
   const candidates: Idea[] = [];
 
@@ -104,7 +129,9 @@ export async function scan(opts: { fetch?: Fetch; now?: number; config?: Config;
     report.features[d.coin] = feats;
     report.signals[d.coin] = sigs;
     next.hlOi[d.coin] = { t: now, oi: d.ctx.oi };
-    const best = buildIdeas(d.coin, feats, sigs, cfg)[0];
+    // The regime reweights every idea before the best one per coin is chosen, so location can change the pick.
+    const ideas = buildIdeas(d.coin, feats, sigs, cfg).map((i) => (regime ? applyRegime(i, regime) : i)).sort((a, b) => b.score - a.score);
+    const best = ideas[0];
     if (best) candidates.push(best);
   }
 

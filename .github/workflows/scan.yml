@@ -34,6 +34,9 @@ jobs:
         # and repo variable PROPR_ACCOUNT_ID. Repo variable PROPR_KILL=true stops it entirely. See README.
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          # hl-cycles' static site for the regime's cycle overlay (Vector, WoC, HTF phase). Defaults to the GitHub Pages
+          # site; set the repo variable to your Vercel URL to use that instead, or to "off" to skip it.
+          HL_CYCLES_URL: ${{ vars.HL_CYCLES_URL }}
           # Trading Desk feed (optional): each run goes to the page's table and the executor takes the page's settings.
           # Off until both are set. See README, "Trading Desk feed".
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}

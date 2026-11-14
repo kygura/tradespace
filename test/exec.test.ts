@@ -593,3 +593,20 @@ describe("previews for the Trading Desk", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("regime limits", () => {
+  const reg = (riskScale: number, maxLeverage: number) => ({ label: "capitulation" as const, zone: null, fit: "neutral" as const, weight: 1, riskScale, maxLeverage, note: "" });
+  test("the regime scales risk down and caps Propr leverage", () => {
+    const base = plan().plan!;
+    const cut = plan({ idea: idea({ regime: reg(0.5, 2) }) }).plan!;
+    expect(cut.riskPct).toBeCloseTo(base.riskPct * 0.5, 3);
+    expect(cut.proprLeverage).toBeLessThanOrEqual(2);
+    expect(cut.leverage).toBeLessThanOrEqual(2);
+  });
+  test("a regime scale above 1 is ignored", () => {
+    const base = plan().plan!;
+    const up = plan({ idea: idea({ regime: reg(3, 50) }) }).plan!;
+    expect(up.riskPct).toBe(base.riskPct);
+    expect(up.proprLeverage).toBe(base.proprLeverage);
+  });
+});

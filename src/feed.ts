@@ -107,8 +107,28 @@ export function feedRow(report: Report, settingsNote: string) {
   return {
     generated_at: report.generatedAt,
     mode: report.execution?.mode ?? null,
-    report: { generatedAt: report.generatedAt, venues: report.venues, ideas: report.ideas, watch, features, execution: report.execution ?? null, settings: settingsNote },
+    report: { generatedAt: report.generatedAt, venues: report.venues, ideas: report.ideas, watch, features, execution: report.execution ?? null, settings: settingsNote, regime: regimeRow(report) },
   };
+}
+
+/** The regime as the page shows it: the market read and one compact line per core coin (no history arrays). */
+export function regimeRow(report: Report) {
+  const m = report.regime;
+  if (!m) return null;
+  const assets: Record<string, unknown> = {};
+  for (const [c, a] of Object.entries(m.assets))
+    assets[c] = {
+      label: a.label,
+      since: a.since,
+      close: a.close,
+      range: a.range ? { lo: a.range.lo, hi: a.range.hi, pos: Math.round(a.range.pos * 1000) / 1000, zone: a.range.zone, ageDays: a.range.ageDays, widthPct: Math.round(a.range.widthPct) } : null,
+      leg: a.swings.leg,
+      medianLegPct: a.swings.medianLegPct,
+      medianLegDays: a.swings.medianLegDays,
+      changeRisk: a.changeRisk,
+      summary: a.summary,
+    };
+  return { asOf: m.asOf, label: m.label, zone: m.zone, lead: m.lead, changeRisk: m.changeRisk, stance: m.stance, prop: m.prop, headline: m.headline, cycle: m.cycle, assets };
 }
 
 /** Sends the run to the page's table. Returns a one-line status for the log. */

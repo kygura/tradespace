@@ -84,6 +84,8 @@ export type Idea = {
   score: number;
   /** Same coin, side and setup already reported in the last 12h at a similar entry. */
   repeat?: boolean;
+  /** How the idea sits against the higher-timeframe regime (src/regime.ts): score weight, risk scale, one-line note. */
+  regime?: import("./regime.ts").IdeaRegime;
 };
 
 export type Report = {
@@ -98,4 +100,6 @@ export type Report = {
   watch: Array<Omit<Idea, "score"> & { score: number; why: string }>;
   signals: Record<string, Signal[]>;
   features: Record<string, Features>;
+  /** The higher-timeframe regime this run read (null when daily candles were unavailable). */
+  regime?: import("./regime.ts").MarketRegime | null;
 };

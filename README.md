@@ -62,6 +62,30 @@ Three ways, cheapest first:
 2. **Your own machine**: cron `13 */6 * * * cd perp-radar && bun run scan --notify`.
 3. **GitHub Actions** (on): `.github/workflows/scan.yml` runs at 09:13, 13:13, 17:13 and 21:13 UTC, about 120 Actions minutes a month, and can also be started by hand. Each run's table is in the run's summary and its JSON in the run's artifact. Add `NTFY_TOPIC` as a repo secret to get pushes.
 
+## Regime
+
+Every run also reads the higher-timeframe regime (`src/regime.ts`), so ideas are judged by where the market sits, not only by what moved today.
+
+- **Structure, per core coin**, from about 14 months of Hyperliquid daily candles: zigzag swing pivots (threshold from the coin's own volatility, 12–30%), the current range (grown back from the two latest pivots while each older one lands inside the band or within 20% of its height, never taller than 2.2×), where the close sits in it (lower 40% "low", upper 40% "high", 3% beyond a bound "below"/"above"), and the open leg against the median leg size and duration.
+- **Label**: `capitulation` (a fresh 365-day low below the range with forced selling: 30-day drop ≥ 20%, volatility in its top 20%, or a 50% drawdown), `bottoming` (the base after it), `range`, `trend_up`, `trend_down`, or `unclear`. The market label reads BTC and ETH and takes the more cautious of the two.
+- **Change risk** (0–100, with a lean): range age, closeness to a bound, days spent testing it, lower lows inside the range, how mature the leg into the bound is, volatility compression, and hl-cycles' Vector regime when its site answers.
+- **Cycle overlay**: hl-cycles' `api/vector.json` and `api/overview.json` (Vector state, Wall-of-Cost phase, HTF phase, Compass). Repo variable `HL_CYCLES_URL` points at the site (default the GitHub Pages one; `off` skips it). A failure only drops the overlay.
+
+What it changes:
+
+| Regime | Longs | Shorts | Risk | Propr leverage cap |
+|---|---|---|---|---|
+| Range, low | ×1.25 | ×0.75 | ×1 (×0.75 if the low is under pressure) | 10x (5x under pressure) |
+| Range, middle | ×1 | ×1 | ×0.9 | 5x |
+| Range, high | ×0.8 | ×1.2 | ×1 | 5x |
+| Capitulation | ×0.9 | ×1 | ×0.5 | 2x |
+| Bottoming | ×1.2 | ×0.8 | ×0.75 | 2x |
+| Uptrend / downtrend | ×1.2 / ×0.7 | ×0.7 / ×1.2 | ×1 / ×0.75 | 5x / 3x |
+
+The multipliers weight each idea's score (mean-reversion setups get another ×1.1 in a range), so location can change which idea a coin offers and which three make the cut. The leverage cap is for ideas with the regime; neutral ideas get half of it and ideas against it 3x at most, always under the firm's own cap. The executor applies the risk scale and the leverage cap and can only make a trade smaller. Breakout's leverage is fixed per coin, so there the regime works through size alone.
+
+The report, the ntfy alert and the Trading Desk feed (`report.regime`) carry the read; each idea gets a `regime` note.
+
 ## Propr executor (dry run by default)
 
 `bun run scan --execute` hands the run's ideas to `src/exec/`. It keeps only long shots, sizes them against your Propr account and ladders the entry across the zone where price should stall (Propr API docs: propr.xyz/developers). Until you switch it on, it only writes the exact requests it would send.
