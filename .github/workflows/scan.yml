@@ -34,6 +34,10 @@ jobs:
         # and repo variable PROPR_ACCOUNT_ID. Repo variable PROPR_KILL=true stops it entirely. See README.
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          # Trading Desk feed (optional): each run goes to the page's table and the executor takes the page's settings.
+          # Off until both are set. See README, "Trading Desk feed".
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           PROPR_API_KEY: ${{ secrets.PROPR_API_KEY }}
           PROPR_ACCOUNT_ID: ${{ vars.PROPR_ACCOUNT_ID }}
           PROPR_LIVE: ${{ vars.PROPR_LIVE }}
@@ -53,7 +57,7 @@ jobs:
           PROPR_LADDER_LEVERAGE_BY_COIN: ${{ vars.PROPR_LADDER_LEVERAGE_BY_COIN }}
           PROPR_LADDER_TTL_HOURS: ${{ vars.PROPR_LADDER_TTL_HOURS }}
           PROPR_LADDER_FIRST_AT_MARKET: ${{ vars.PROPR_LADDER_FIRST_AT_MARKET }}
-        run: bun run src/cli.ts --notify --execute | tee scan.txt
+        run: bun run src/cli.ts --notify --execute --publish | tee scan.txt
       - name: Save state
         uses: actions/cache/save@v4
         with:

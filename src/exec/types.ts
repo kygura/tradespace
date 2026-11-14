@@ -84,6 +84,8 @@ export type Decision = {
   request?: unknown;
   /** Order ids and statuses Propr answered with (live only). */
   result?: Array<{ type: string; orderId?: string; status?: string }>;
+  /** Previews only: the idea passes the long-shot filter, so the executor itself would take it. */
+  auto?: boolean;
 };
 
 export type ExecutionReport = {
@@ -107,4 +109,7 @@ export type ExecutionReport = {
   /** Set when the run stopped before looking at ideas (account unreadable, halted for the day...). */
   halted?: string;
   decisions: Decision[];
+  /** The ladder the executor would build for every idea of the run, filtered out or not, against the account as it
+   * stood before this run's orders. Nothing here is sent; `decisions` is what the executor did. */
+  previews?: Decision[];
 };

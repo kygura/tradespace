@@ -539,14 +539,15 @@ describe("executor end to end", () => {
     expect(calls.filter((c) => c.method === "POST" && c.url.includes("propr"))).toHaveLength(0);
   });
 
-  test("no long shot: a dry run never contacts Propr; a live run only reads and tidies, never opens", async () => {
+  test("no long shot: a dry run only reads public prices and limits (for the previews); a live run only reads and tidies, never opens", async () => {
     const dry = fakeNet();
     const d = await runExecutor({ report: report({ ideas: [idea({ rr: 2.1 })] }), env: {}, fetch: dry.f, now: NOW });
-    expect(dry.calls).toHaveLength(0);
+    expect(dry.calls.every((c) => c.method === "GET" || c.url.includes("hyperliquid"))).toBe(true);
+    expect(dry.calls.some((c) => c.headers["x-api-key"])).toBe(false);
     expect(d.decisions[0]!.status).toBe("skipped");
     const live = fakeNet();
     await runExecutor({ report: report({ ideas: [idea({ rr: 2.1 })] }), env: LIVE, fetch: live.f, now: NOW });
-    expect(live.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+    expect(live.calls.filter((c) => c.method === "POST" && !c.url.includes("hyperliquid"))).toHaveLength(0);
   });
 
   test("live: a resting rung whose stop is refused is cancelled before it can fill", async () => {
@@ -557,5 +558,38 @@ describe("executor end to end", () => {
     const d = e.decisions.find((x) => x.coin === "BTC")!;
     expect(d.status).toBe("placed");
     expect(d.reasons.join()).toContain("1 of 5 rungs working");
+  });
+});
+
+describe("previews for the Trading Desk", () => {
+  test("every idea gets a ladder, the filtered one says why, and nothing extra is sent", async () => {
+    const { f, calls } = fakeNet();
+    const e = await runExecutor({ report: report(), env: {}, fetch: f, now: NOW });
+    expect(e.previews).toHaveLength(2);
+    const btc = e.previews!.find((d) => d.coin === "BTC")!;
+    expect(btc.auto).toBe(true);
+    expect(btc.status).toBe("would_place");
+    expect(btc.plan!.rungs.length).toBeGreaterThan(1);
+    const eth = e.previews!.find((d) => d.coin === "ETH")!;
+    expect(eth.auto).toBe(false);
+    expect(eth.status).toBe("skipped");
+    expect(eth.plan).toBeDefined();
+    expect(eth.reasons.join(" ")).toContain("not extreme enough");
+    expect(calls.filter((c) => c.method !== "GET" && !c.url.includes("hyperliquid"))).toHaveLength(0);
+  });
+
+  test("a run whose ideas are all filtered still previews them", async () => {
+    const { f } = fakeNet();
+    const e = await runExecutor({ report: report({ ideas: [idea({ rr: 2.1 })] }), env: {}, fetch: f, now: NOW });
+    expect(e.decisions.every((d) => d.status === "skipped")).toBe(true);
+    expect(e.previews).toHaveLength(1);
+    expect(e.previews![0]!.plan).toBeDefined();
+  });
+
+  test("no ideas, dry run: no account read, no previews", async () => {
+    const { f, calls } = fakeNet();
+    const e = await runExecutor({ report: report({ ideas: [] }), env: {}, fetch: f, now: NOW });
+    expect(e.previews).toBeUndefined();
+    expect(calls).toHaveLength(0);
   });
 });
