@@ -46,8 +46,19 @@ export type ExecConfig = {
   };
   /** Entries laddered across the stall zone instead of one fill at the live price. */
   ladder: {
-    /** Rungs from the live price to the setup's level (1 = a single entry, as before; hard max 8). */
+    /** Rungs from the live price to the setup's level (1 = a single entry; hard max 20). */
     rungs: number;
+    /** Rung count for a given coin, over `rungs` (e.g. { BTC: 8, LIT: 3 }). */
+    rungsByCoin: Record<string, number>;
+    /** Optional leverage cap on the ladder, under the 3x ceiling and the firm's cap. Null = sized by risk only. */
+    leverage: {
+      /** "total": x is the whole ladder's leverage if every rung fills. "per_rung": x is each rung's own leverage, so the
+       * whole ladder can reach rungs × x. */
+      mode: "total" | "per_rung";
+      x: number | null;
+      /** Leverage for a given coin, in the same mode, over `x`. */
+      byCoin: Record<string, number>;
+    };
     /** First rung fills at market so a move that never comes back is not missed; the rest rest as limits. */
     firstAtMarket: boolean;
     /** Last rung keeps at least this share of the entry-to-stop distance between it and the stop. */
@@ -96,6 +107,8 @@ export const DEFAULT_EXEC: ExecConfig = {
   },
   ladder: {
     rungs: 5,
+    rungsByCoin: {},
+    leverage: { mode: "total", x: null, byCoin: {} },
     firstAtMarket: true,
     minStopGapShare: 0.2,
     minStopGapAtr: 0.25,
@@ -119,6 +132,32 @@ function num(env: Record<string, string | undefined>, key: string): number | nul
   return Number.isFinite(n) ? n : null;
 }
 
+/** "BTC:8, sol:3" → { BTC: 8, SOL: 3 }, each value clamped; bad pairs are dropped. */
+function byCoin(env: Record<string, string | undefined>, key: string, lo: number, hi: number, int: boolean): Record<string, number> | null {
+  const v = env[key]?.trim();
+  if (!v) return null;
+  const out: Record<string, number> = {};
+  for (const part of v.split(/[,;\s]+/)) {
+    const m = /^([A-Za-z0-9]+)[:=]([0-9.]+)$/.exec(part.trim());
+    if (!m) continue;
+    const n = Number(m[2]);
+    if (!Number.isFinite(n)) continue;
+    out[m[1]!.toUpperCase()] = clamp(int ? Math.floor(n) : n, lo, hi);
+  }
+  return out;
+}
+
+/** Rungs for a coin: its own setting, else the general one. */
+export const rungsFor = (cfg: ExecConfig, coin: string) => cfg.ladder.rungsByCoin[coin] ?? cfg.ladder.rungs;
+
+/** The ladder's leverage cap if every rung fills, given how many rungs it has. Null = no cap beyond the ceiling. */
+export function ladderLeverage(cfg: ExecConfig, coin: string, rungs: number): number | null {
+  const L = cfg.ladder.leverage;
+  const x = L.byCoin[coin] ?? L.x;
+  if (x == null) return null;
+  return L.mode === "per_rung" ? x * rungs : x;
+}
+
 /** Defaults with the few allowed overrides applied, each clamped to a safe range. */
 export function execConfigFromEnv(env: Record<string, string | undefined>, base: ExecConfig = DEFAULT_EXEC): ExecConfig {
   const c: ExecConfig = structuredClone(base);
@@ -133,7 +172,15 @@ export function execConfigFromEnv(env: Record<string, string | undefined>, base:
   const daily = num(env, "PROPR_DAILY_LOSS_PCT");
   if (daily != null) c.firm.dailyLossPct = clamp(daily, 1, 5);
   const rungs = num(env, "PROPR_LADDER_RUNGS");
-  if (rungs != null) c.ladder.rungs = clamp(Math.floor(rungs), 1, 8);
+  if (rungs != null) c.ladder.rungs = clamp(Math.floor(rungs), 1, 20);
+  const rungsCoin = byCoin(env, "PROPR_LADDER_RUNGS_BY_COIN", 1, 20, true);
+  if (rungsCoin) c.ladder.rungsByCoin = rungsCoin;
+  const levMode = env.PROPR_LADDER_LEVERAGE_MODE?.trim().toLowerCase().replace("-", "_");
+  if (levMode === "per_rung" || levMode === "total") c.ladder.leverage.mode = levMode;
+  const lev = num(env, "PROPR_LADDER_LEVERAGE");
+  if (lev != null && lev > 0) c.ladder.leverage.x = clamp(lev, 0.05, c.risk.maxLeverage);
+  const levCoin = byCoin(env, "PROPR_LADDER_LEVERAGE_BY_COIN", 0.05, c.risk.maxLeverage, false);
+  if (levCoin) c.ladder.leverage.byCoin = levCoin;
   const ttl = num(env, "PROPR_LADDER_TTL_HOURS");
   if (ttl != null) c.ladder.ttlHours = clamp(ttl, 1, 24);
   const mkt = env.PROPR_LADDER_FIRST_AT_MARKET?.trim().toLowerCase();

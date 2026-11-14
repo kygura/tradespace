@@ -177,6 +177,47 @@ describe("ladder", () => {
     expect(p!.rungs.every((r) => r.qty * r.px >= 11)).toBe(true);
     expect(reasons).toEqual([]);
   });
+  test("rung count is configurable, in general and per coin", () => {
+    const L = DEFAULT_EXEC.ladder;
+    expect(ladder({ cfg: { ...DEFAULT_EXEC, ladder: { ...L, rungs: 3 } } }).plan!.rungs).toHaveLength(3);
+    const p = ladder({ cfg: { ...DEFAULT_EXEC, ladder: { ...L, rungs: 3, rungsByCoin: { BTC: 8 } } } }).plan!;
+    expect(p.rungs).toHaveLength(8);
+    expect(p.riskUsd).toBeLessThanOrEqual(125);
+    expect(p.riskUsd).toBeGreaterThan(124);
+  });
+  test("leverage set for the whole ladder caps its size", () => {
+    const base = ladder().plan!;
+    expect(base.sizedBy).toBe("risk");
+    const lev = { mode: "total" as const, x: 0.2, byCoin: {} };
+    const { plan: p, reasons } = ladder({ cfg: { ...DEFAULT_EXEC, ladder: { ...DEFAULT_EXEC.ladder, leverage: lev } } });
+    expect(reasons).toEqual([]);
+    expect(p!.sizedBy).toBe("leverage");
+    expect(p!.leverage).toBeLessThanOrEqual(0.2);
+    expect(p!.leverage).toBeGreaterThan(0.19);
+    expect(p!.riskUsd).toBeLessThan(base.riskUsd);
+  });
+  test("leverage set per rung caps each rung, so the ladder reaches rungs × x", () => {
+    const lev = { mode: "per_rung" as const, x: 0.04, byCoin: {} };
+    const p = ladder({ cfg: { ...DEFAULT_EXEC, ladder: { ...DEFAULT_EXEC.ladder, leverage: lev } } }).plan!;
+    expect(p.rungs).toHaveLength(5);
+    expect(p.sizedBy).toBe("leverage");
+    expect(p.leverage).toBeLessThanOrEqual(0.2);
+    expect(p.leverage).toBeGreaterThan(0.19);
+  });
+  test("a per-coin leverage wins over the general one, and nothing goes past 3x", () => {
+    const lev = { mode: "total" as const, x: 0.2, byCoin: { BTC: 3 } };
+    expect(ladder({ cfg: { ...DEFAULT_EXEC, ladder: { ...DEFAULT_EXEC.ladder, leverage: lev } } }).plan!.sizedBy).toBe("risk");
+    const c = execConfigFromEnv({ PROPR_LADDER_LEVERAGE: "10", PROPR_LADDER_LEVERAGE_BY_COIN: "btc:9, sol:0.5, junk" });
+    expect(c.ladder.leverage.x).toBe(3);
+    expect(c.ladder.leverage.byCoin).toEqual({ BTC: 3, SOL: 0.5 });
+  });
+  test("ladder settings from repo variables, clamped", () => {
+    const c = execConfigFromEnv({ PROPR_LADDER_RUNGS: "50", PROPR_LADDER_RUNGS_BY_COIN: "BTC:8,LIT=0,ETH:4.7", PROPR_LADDER_LEVERAGE: "1.5", PROPR_LADDER_LEVERAGE_MODE: "per-rung" });
+    expect(c.ladder.rungs).toBe(20);
+    expect(c.ladder.rungsByCoin).toEqual({ BTC: 8, LIT: 1, ETH: 4 });
+    expect(c.ladder.leverage).toEqual({ mode: "per_rung", x: 1.5, byCoin: {} });
+    expect(execConfigFromEnv({}).ladder.leverage.x).toBeNull();
+  });
   test("resting entries on the coin block a second ladder", () => {
     expect(ladder({ account: acct({ working: ["BTC"] }) }).reasons.join()).toContain("already resting");
   });

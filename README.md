@@ -66,7 +66,19 @@ Three ways, cheapest first:
 
 `bun run scan --execute` hands the run's ideas to `src/exec/`. It keeps only long shots, sizes them against your Propr account and ladders the entry across the zone where price should stall (Propr API docs: propr.xyz/developers). Until you switch it on, it only writes the exact requests it would send.
 
-**Ladder** (`cfg.ladder`): 5 equal rungs, evenly spaced from the live price to the setup's level (the 24h low or high, or the 72h range edge for the squeeze setups), with the one stop beyond that level. The first rung goes in at market so a move that never comes back isn't missed; the rest rest as GTC limits. Each rung is its own request: the entry plus a reduce-only stop and take-profit for that rung's size, in one `orderGroupId`, so every rung is protected the moment it fills. All rungs share the stop and the target. The quantity per rung is the risk budget divided by the sum of every rung's distance to the stop, so if all five fill and the stop is hit you lose the same 0.5% a single entry would; if only the first fills you lose about a fifth of it. The last rung keeps at least 20% of the entry-to-stop distance (and 0.25 ATR) before the stop. A zone narrower than 0.25 ATR is one entry; rungs drop until each clears the $11 order minimum. Settings: `PROPR_LADDER_RUNGS` (1 to 8, 1 = single entry), `PROPR_LADDER_TTL_HOURS` (default 8, max 24), `PROPR_LADDER_FIRST_AT_MARKET=false` for limits only.
+**Ladder** (`cfg.ladder`): equal rungs (5 by default), evenly spaced from the live price to the setup's level (the 24h low or high, or the 72h range edge for the squeeze setups), with the one stop beyond that level. The first rung goes in at market so a move that never comes back isn't missed; the rest rest as GTC limits. Each rung is its own request: the entry plus a reduce-only stop and take-profit for that rung's size, in one `orderGroupId`, so every rung is protected the moment it fills. All rungs share the stop and the target. The quantity per rung is the risk budget divided by the sum of every rung's distance to the stop, so if all five fill and the stop is hit you lose the same 0.5% a single entry would; if only the first fills you lose about a fifth of it. The last rung keeps at least 20% of the entry-to-stop distance (and 0.25 ATR) before the stop. A zone narrower than 0.25 ATR is one entry; rungs drop until each clears the $11 order minimum. Settings (repo variables):
+
+| Variable | What it sets |
+|---|---|
+| `PROPR_LADDER_RUNGS` | rungs for every coin, 1 to 20 (default 5; 1 = a single entry) |
+| `PROPR_LADDER_RUNGS_BY_COIN` | rungs for some coins, over the general one: `BTC:8,LIT:3` |
+| `PROPR_LADDER_LEVERAGE` | optional leverage cap, 0.05 to 3 (unset = sized by risk only) |
+| `PROPR_LADDER_LEVERAGE_MODE` | `total` (default): the cap is for the whole ladder filled; `per_rung`: the cap is each rung's own, so the ladder can reach rungs × x |
+| `PROPR_LADDER_LEVERAGE_BY_COIN` | leverage for some coins, same mode: `BTC:2,SOL:1` |
+| `PROPR_LADDER_TTL_HOURS` | hours before unfilled rungs are cancelled, default 8, max 24 |
+| `PROPR_LADDER_FIRST_AT_MARKET` | `false` for limits only |
+
+The size is always the smallest of three: the risk budget (0.5%), your leverage setting, and the 3x / firm ceiling. Leverage can only shrink a ladder, never push it past the risk budget; the run log says which one set the size (`sized by risk | leverage | ceiling`). At 0.5% risk a typical 1.5% stop works out to about 0.33x, so a leverage setting above that changes nothing unless `PROPR_RISK_PCT` goes up.
 
 **Housekeeping** (live only, every run, before any new idea): once a ladder's trade is over (a rung filled and the position is gone), its resting rungs and leftover stops and targets are cancelled; once a ladder is older than its TTL, its unfilled rungs are cancelled and the stops of filled ones stay. Only the executor's own orders are touched: their intent ids carry the tag `PRX` after the timestamp. Between runs (up to about 4 hours) resting rungs can still fill, each with its own stop.
 

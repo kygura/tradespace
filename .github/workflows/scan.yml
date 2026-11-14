@@ -40,6 +40,13 @@ jobs:
           PROPR_KILL: ${{ vars.PROPR_KILL }}
           PROPR_STARTING_BALANCE: ${{ vars.PROPR_STARTING_BALANCE }}
           PROPR_RISK_PCT: ${{ vars.PROPR_RISK_PCT }}
+          PROPR_LADDER_RUNGS: ${{ vars.PROPR_LADDER_RUNGS }}
+          PROPR_LADDER_RUNGS_BY_COIN: ${{ vars.PROPR_LADDER_RUNGS_BY_COIN }}
+          PROPR_LADDER_LEVERAGE: ${{ vars.PROPR_LADDER_LEVERAGE }}
+          PROPR_LADDER_LEVERAGE_MODE: ${{ vars.PROPR_LADDER_LEVERAGE_MODE }}
+          PROPR_LADDER_LEVERAGE_BY_COIN: ${{ vars.PROPR_LADDER_LEVERAGE_BY_COIN }}
+          PROPR_LADDER_TTL_HOURS: ${{ vars.PROPR_LADDER_TTL_HOURS }}
+          PROPR_LADDER_FIRST_AT_MARKET: ${{ vars.PROPR_LADDER_FIRST_AT_MARKET }}
         run: bun run src/cli.ts --notify --execute | tee scan.txt
       - name: Save state
         uses: actions/cache/save@v4

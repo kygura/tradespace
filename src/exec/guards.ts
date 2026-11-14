@@ -1,7 +1,7 @@
 // The guards. Pure functions: an idea, the live price and the account in, a sized order plan or the reasons it was
 // refused out. Every check that fails is a reason; any reason means no order.
 import type { Features, Idea } from "../types.ts";
-import type { ExecConfig } from "./config.ts";
+import { ladderLeverage, rungsFor, type ExecConfig } from "./config.ts";
 import type { AccountSnapshot, OrderPlan } from "./types.ts";
 
 const usd = (x: number) => `$${Math.round(x).toLocaleString("en-US")}`;
@@ -145,14 +145,22 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
   const edge = ladderEdge(idea.side, entry, stop, idea.zone, atr, cfg);
   const zoneWide = Math.abs(entry - edge) >= Math.max(L.minZoneAtr * atr, entry * 0.001);
 
-  // Fewer rungs when the zone is narrow or a rung would fall under the order minimum.
+  // Fewer rungs when the zone is narrow or a rung would fall under the order minimum. The size is the smallest of
+  // three: the risk budget, the 3x / firm ceiling, and the leverage you set for the ladder (if any).
   let prices: number[] = [entry];
   let each = 0;
-  for (let n = zoneWide ? L.rungs : 1; n >= 1; n--) {
+  let sizedBy: OrderPlan["sizedBy"] = "risk";
+  for (let n = zoneWide ? rungsFor(cfg, idea.coin) : 1; n >= 1; n--) {
     prices = ladderPrices(entry, edge, n, szDecimals);
     const sumDist = prices.reduce((s, p) => s + Math.abs(p - stop), 0);
     const sumPx = prices.reduce((s, p) => s + p, 0);
-    each = floorQty(Math.min(riskBudget / sumDist, (levCap * a.equity) / sumPx), szDecimals);
+    const set = ladderLeverage(cfg, idea.coin, prices.length);
+    const byRisk = riskBudget / sumDist;
+    const byCeiling = (levCap * a.equity) / sumPx;
+    const bySet = set == null ? Infinity : (Math.min(set, levCap) * a.equity) / sumPx;
+    const raw = Math.min(byRisk, byCeiling, bySet);
+    sizedBy = raw === byRisk ? "risk" : raw === bySet ? "leverage" : "ceiling";
+    each = floorQty(raw, szDecimals);
     if (prices.every((p) => each * p >= L.minRungUsd)) break;
   }
   const qty = floorQty(each * prices.length, szDecimals);
@@ -179,6 +187,7 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
     stop,
     target,
     rr: r2(rr),
+    sizedBy,
     rungs: prices.map((px, i) => ({ px, qty: each, market: i === 0 && (L.firstAtMarket || prices.length === 1) })),
     avgEntry: roundPx(avgEntry, szDecimals),
     rrAvg: r2(rrAvg),

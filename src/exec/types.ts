@@ -52,6 +52,8 @@ export type OrderPlan = {
   rr: number;
   /** Entries from the live price to the far edge of the zone, equal quantity each. One rung = a single entry. */
   rungs: Rung[];
+  /** What set the size: the risk budget, your ladder leverage setting, or the 3x / firm ceiling. */
+  sizedBy: "risk" | "leverage" | "ceiling";
   /** Average entry and R:R if every rung fills. */
   avgEntry: number;
   rrAvg: number;
