@@ -1,7 +1,7 @@
 // The guards. Pure functions: an idea, the live price and the account in, a sized order plan or the reasons it was
 // refused out. Every check that fails is a reason; any reason means no order.
 import type { Features, Idea } from "../types.ts";
-import { ladderLeverage, rungsFor, type ExecConfig } from "./config.ts";
+import { convictionScore, convictionTerms, rungsFor, type ExecConfig } from "./config.ts";
 import type { AccountSnapshot, OrderPlan } from "./types.ts";
 
 const usd = (x: number) => `$${Math.round(x).toLocaleString("en-US")}`;
@@ -140,12 +140,12 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
   const rr = Math.abs(target - entry) / stopDist;
   if (rr < cfg.filter.minRR) r.push(`R:R ${rr.toFixed(2)} at the live price, under ${cfg.filter.minRR}`);
 
-  const C = cfg.conviction;
-  const high = surprise(idea) >= C.minSurprise && rr >= C.minRR;
-  const riskPct = high && C.riskPct != null ? C.riskPct : k.riskPct;
-  const ceiling = high && C.maxLeverage != null ? C.maxLeverage : k.maxLeverage;
+  // Conviction slides risk and leverage from the base toward their full-conviction values; size stays risk-capped.
+  const conviction = convictionScore(cfg, surprise(idea), rr);
+  const { riskPct, leverage: chosen } = convictionTerms(cfg, idea.coin, 1, conviction);
   const riskBudget = (riskPct / 100) * Math.min(a.balance, a.equity);
-  const levCap = Math.min(ceiling, firmMaxLeverage(a, idea.coin));
+  const firmCap = firmMaxLeverage(a, idea.coin);
+  const levCap = Math.min(chosen, firmCap);
   const edge = ladderEdge(idea.side, entry, stop, idea.zone, atr, cfg);
   const zoneWide = Math.abs(entry - edge) >= Math.max(L.minZoneAtr * atr, entry * 0.001);
 
@@ -158,7 +158,7 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
     prices = ladderPrices(entry, edge, n, szDecimals);
     const sumDist = prices.reduce((s, p) => s + Math.abs(p - stop), 0);
     const sumPx = prices.reduce((s, p) => s + p, 0);
-    const set = ladderLeverage(cfg, idea.coin, prices.length);
+    const set = convictionTerms(cfg, idea.coin, prices.length, conviction).ladder;
     const byRisk = riskBudget / sumDist;
     const byCeiling = (levCap * a.equity) / sumPx;
     const bySet = set == null ? Infinity : (Math.min(set, levCap) * a.equity) / sumPx;
@@ -192,13 +192,15 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
     target,
     rr: r2(rr),
     sizedBy,
-    conviction: high ? "high" : "base",
+    conviction,
     riskPct,
     rungs: prices.map((px, i) => ({ px, qty: each, market: i === 0 && (L.firstAtMarket || prices.length === 1) })),
     avgEntry: roundPx(avgEntry, szDecimals),
     rrAvg: r2(rrAvg),
     notionalUsd: r2(notional),
     leverage: r2(notional / a.equity),
+    // Propr's per-coin setting: the conviction-chosen leverage, never under what the ladder needs or over the firm cap.
+    proprLeverage: Math.max(Math.max(1, Math.ceil(notional / a.equity)), Math.min(Math.round(chosen), Math.floor(firmCap))),
     riskUsd: r2(riskUsd),
     worstLossUsd: r2(worst),
     roomAfter: { dailyUsd: Math.round(dailyRoom), floorUsd: Math.round(floorRoom) },

@@ -75,14 +75,16 @@ Three ways, cheapest first:
 | `PROPR_LADDER_LEVERAGE` | optional leverage cap, 0.05 to 3 (unset = sized by risk only) |
 | `PROPR_LADDER_LEVERAGE_MODE` | `total` (default): the cap is for the whole ladder filled; `per_rung`: the cap is each rung's own, so the ladder can reach rungs × x |
 | `PROPR_LADDER_LEVERAGE_BY_COIN` | leverage for some coins, same mode: `BTC:2,SOL:1` |
-| `PROPR_MAX_LEVERAGE` | the leverage ceiling, 1 to 10 (default 3); Propr's own cap per coin still applies |
-| `PROPR_HIGH_CONVICTION_SIGMA`, `PROPR_HIGH_CONVICTION_RR` | what counts as high conviction: at least this extreme (default 4σ) and this R:R (default 3) |
-| `PROPR_HIGH_CONVICTION_RISK_PCT` | risk for high-conviction ideas, up to 1% (unset = the base risk) |
-| `PROPR_HIGH_CONVICTION_LEVERAGE` | leverage ceiling for high-conviction ideas, 1 to 10 (unset = the base ceiling) |
+| `PROPR_LEVERAGE` (or `PROPR_MAX_LEVERAGE`) | the default leverage, 1 to 10 (default 3): the size ceiling and the leverage set on Propr at the lowest conviction; Propr's own cap per coin still applies |
+| `PROPR_HIGH_CONVICTION_SIGMA`, `PROPR_HIGH_CONVICTION_RR` | where conviction is full: this extreme (default 6σ) and this R:R (default 5) |
+| `PROPR_HIGH_CONVICTION_RISK_PCT` | risk at full conviction, up to 1% (unset = the base risk) |
+| `PROPR_HIGH_CONVICTION_LEVERAGE` | leverage at full conviction, 1 to 10 (unset = the default leverage) |
 | `PROPR_LADDER_TTL_HOURS` | hours before unfilled rungs are cancelled, default 8, max 24 |
 | `PROPR_LADDER_FIRST_AT_MARKET` | `false` for limits only |
 
-**Leverage on Propr.** Propr lets you set leverage per coin from 1x up to its cap (the app, or `PUT /margin-config`). With a stop on every trade, exposure is risk ÷ stop distance (0.5% ÷ 1.5% = 0.33x), so the ceiling only binds on tight stops or higher risk: 10x means a 0.1% stop at 1% risk. Before each live ladder the executor sets the coin's margin to cross at the lowest whole leverage that fits the ladder; on cross margin that setting decides how much margin the position locks, and the small size keeps liquidation far past the stop.
+**Conviction.** Every idea gets a score from 0 to 1: half from how extreme its signal is (from the filter's 3σ up to `PROPR_HIGH_CONVICTION_SIGMA`) and half from its R:R (from 2.5 up to `PROPR_HIGH_CONVICTION_RR`). Risk and leverage slide in a straight line from the default (score 0) to the full-conviction values (score 1), and a ladder leverage you set is lifted toward the full-conviction leverage the same way. A 5σ signal at R:R 2.5 scores 0.33, so with 0.5% base risk, 1% full risk, 3x default and 10x full leverage it trades at 0.67% risk and about 5x. The size is still capped by the risk budget, so more leverage only matters on tight stops; the leverage the plan chooses is what the executor sets on Propr for the coin.
+
+**Leverage on Propr.** Propr lets you set leverage per coin from 1x up to its cap (the app, or `PUT /margin-config`). With a stop on every trade, exposure is risk ÷ stop distance (0.5% ÷ 1.5% = 0.33x), so the ceiling only binds on tight stops or higher risk: 10x means a 0.1% stop at 1% risk. Before each live ladder the executor sets the coin's margin to cross at the leverage the plan chose from its conviction (never under what the ladder needs, never over the firm's cap); on cross margin that setting decides how much margin the position locks, and the small size keeps liquidation far past the stop.
 
 The size is always the smallest of three: the risk budget (0.5%), your leverage setting, and the 3x / firm ceiling. Leverage can only shrink a ladder, never push it past the risk budget; the run log says which one set the size (`sized by risk | leverage | ceiling`). At 0.5% risk a typical 1.5% stop works out to about 0.33x, so a leverage setting above that changes nothing unless `PROPR_RISK_PCT` goes up.
 
@@ -97,7 +99,7 @@ The size is always the smallest of three: the risk budget (0.5%), your leverage 
 | Risk per trade | 0.5% of balance if every rung fills (`PROPR_RISK_PCT`, capped at 1%) |
 | New entries per UTC day, manual ones included | 2 (hard max 3); a whole ladder counts as one |
 | Open positions on the account | 2 (hard max 4) |
-| Leverage | 3x by default, settable up to 10x (`PROPR_MAX_LEVERAGE`), and never above what Propr's `/leverage-limits/effective` allows for the coin; a cap shrinks the size |
+| Leverage | 3x by default, settable up to 10x (`PROPR_LEVERAGE`), rising with conviction up to `PROPR_HIGH_CONVICTION_LEVERAGE`, and never above what Propr's `/leverage-limits/effective` allows for the coin; a cap shrinks the size |
 | Stop distance | 0.3% to 8% of price; stop and take-profit always attached, reduce-only |
 | Daily loss (3% of the 00:00 UTC balance, on equity) | the worst case (every open stop, every resting rung of other ladders, plus this whole ladder filled, stop slipping 1.5x, fees both ways) must leave 1% of the day-start balance above the floor |
 | Static drawdown (6% of the starting balance, on equity) | the same worst case must leave 1.5% of the starting balance above the floor |

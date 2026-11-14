@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_EXEC, execConfigFromEnv } from "../src/exec/config.ts";
+import { convictionScore, DEFAULT_EXEC, execConfigFromEnv } from "../src/exec/config.ts";
 import { countEntriesToday, estimateDayStart, ladderRequests, pendingLadderRisk, resolveMode, runExecutor, sweepLadders } from "../src/exec/execute.ts";
 import { executionAlert, renderExecution } from "../src/exec/format.ts";
 import { accountReasons, floorQty, ladderEdge, longShotReasons, openRisk, planOrder, roundPx } from "../src/exec/guards.ts";
@@ -153,7 +153,7 @@ describe("leverage and conviction", () => {
     expect(execConfigFromEnv({ PROPR_MAX_LEVERAGE: "0.2" }).risk.maxLeverage).toBe(1);
     expect(execConfigFromEnv({}).risk.maxLeverage).toBe(3);
     const c = execConfigFromEnv({ PROPR_HIGH_CONVICTION_RISK_PCT: "3", PROPR_HIGH_CONVICTION_LEVERAGE: "12", PROPR_HIGH_CONVICTION_SIGMA: "1" });
-    expect(c.conviction).toEqual({ minSurprise: 3, minRR: 3, riskPct: 1, maxLeverage: 10 });
+    expect(c.conviction).toEqual({ minSurprise: 3.5, minRR: 5, riskPct: 1, maxLeverage: 10 });
   });
   test("a tight stop at 1% risk is held at the 3x ceiling, and reaches 3.3x with a 10x ceiling", () => {
     const k = { ...DEFAULT_EXEC.risk, riskPct: 1 };
@@ -169,21 +169,48 @@ describe("leverage and conviction", () => {
     expect(p.sizedBy).toBe("ceiling");
     expect(p.leverage).toBeLessThanOrEqual(2);
   });
-  test("high-conviction ideas take their own risk; the rest keep the base", () => {
-    const conv = { ...DEFAULT_EXEC.conviction, riskPct: 1 };
-    const hi = plan({ idea: idea({ target: 75000 }), cfg: { ...SINGLE, conviction: conv } }).plan!;
-    expect(hi.conviction).toBe("high");
-    expect(hi.riskPct).toBe(1);
-    expect(hi.riskUsd).toBeGreaterThan(249);
-    const base = plan({ cfg: { ...SINGLE, conviction: conv } }).plan!;
-    expect(base.conviction).toBe("base");
-    expect(base.riskPct).toBe(0.5);
+  const full = idea({ target: 78000, signals: [{ kind: "price_deviation", source: "price", z: -6.5, text: "Extreme move" }] });
+  const conv = { ...DEFAULT_EXEC.conviction, riskPct: 1, maxLeverage: 10 };
+  test("conviction scores σ and R:R from the filter's minimum to full", () => {
+    expect(convictionScore(DEFAULT_EXEC, 3, 2.5)).toBe(0);
+    expect(convictionScore(DEFAULT_EXEC, 6, 5)).toBe(1);
+    expect(convictionScore(DEFAULT_EXEC, 9, 9)).toBe(1);
+    expect(convictionScore(DEFAULT_EXEC, 4.5, 2.5)).toBe(0.25);
+    expect(plan({ idea: full }).plan!.conviction).toBe(1);
+    expect(plan().plan!.conviction).toBeCloseTo(0.34, 2);
   });
-  test("with nothing set, a high-conviction idea is sized like any other", () => {
-    const p = plan({ idea: idea({ target: 75000 }) }).plan!;
-    expect(p.conviction).toBe("high");
+  test("risk and leverage slide from the base to the full-conviction values", () => {
+    const hi = plan({ idea: full, cfg: { ...SINGLE, conviction: conv } }).plan!;
+    expect(hi.riskPct).toBe(1);
+    expect(hi.proprLeverage).toBe(10);
+    const mid = plan({ idea: idea({ target: 75000 }), cfg: { ...SINGLE, conviction: conv } }).plan!;
+    expect(mid.conviction).toBeCloseTo(0.51, 2);
+    expect(mid.riskPct).toBeCloseTo(0.76, 2);
+    expect(mid.proprLeverage).toBe(7);
+    const base = plan({ idea: idea({ signals: [{ kind: "price_deviation", source: "price", z: -3, text: "x" }] }), cfg: { ...SINGLE, conviction: conv } }).plan!;
+    expect(base.riskPct).toBeCloseTo(0.5 + 0.5 * base.conviction, 1);
+  });
+  test("the firm's cap still holds Propr's setting under full conviction", () => {
+    const p = plan({ idea: { ...full, coin: "LIT" }, account: acct({ firmLeverage: { defaultMax: 2, overrides: {} } }), cfg: { ...SINGLE, conviction: conv } }).plan!;
+    expect(p.proprLeverage).toBe(2);
+  });
+  test("with nothing set, conviction changes nothing: base risk and the default leverage", () => {
+    const p = plan({ idea: full }).plan!;
+    expect(p.conviction).toBe(1);
     expect(p.riskPct).toBe(0.5);
     expect(p.riskUsd).toBeLessThanOrEqual(125);
+    expect(p.proprLeverage).toBe(3);
+  });
+  test("conviction lifts the ladder leverage you set toward the full-conviction level", () => {
+    const L = { ...DEFAULT_EXEC.ladder, rungs: 1, leverage: { mode: "total" as const, x: 0.1, byCoin: {} } };
+    const lo = plan({ cfg: { ...SINGLE, ladder: L } }).plan!;
+    const hi = plan({ idea: full, cfg: { ...SINGLE, ladder: L, conviction: { ...DEFAULT_EXEC.conviction, maxLeverage: 10 } } }).plan!;
+    expect(lo.sizedBy).toBe("leverage");
+    expect(lo.leverage).toBeLessThanOrEqual(0.1);
+    expect(hi.sizedBy).toBe("risk");
+  });
+  test("PROPR_LEVERAGE sets the default leverage", () => {
+    expect(execConfigFromEnv({ PROPR_LEVERAGE: "2" }).risk.maxLeverage).toBe(2);
   });
 });
 
@@ -421,6 +448,7 @@ function fakeNet(opts: { stopStatus?: string; limitStopStatus?: string } = {}) {
     if (path.endsWith("/positions")) return json({ data: [] });
     if (path.endsWith("/trades")) return json({ data: [] });
     if (path.endsWith("/margin-config/BTC")) return json({ configId: "urn:prp-margin-config:X", leverage: "1", marginMode: "cross" });
+    if (path.includes("/margin-config/") && method === "PUT") return json({ configId: "urn:prp-margin-config:X", leverage: String(body.leverage), marginMode: body.marginMode });
     if (path.endsWith("/orders") && method === "GET") return json({ data: [] });
     if (path.endsWith("/cancel") && method === "POST") return json({}, 201);
     if (path.endsWith("/orders") && method === "POST") {
@@ -486,6 +514,8 @@ describe("executor end to end", () => {
     expect(posts[0]!.body.orders.map((o: any) => o.type)).toEqual(["market", "stop_market", "take_profit_market"]);
     expect(posts[4]!.body.orders.map((o: any) => o.type)).toEqual(["limit", "stop_market", "take_profit_market"]);
     expect(posts[0]!.headers["x-api-key"]).toBe(KEY);
+    const put = calls.find((c) => c.method === "PUT" && c.url.includes("margin-config"))!;
+    expect(put.body).toMatchObject({ asset: "BTC", marginMode: "cross", leverage: 3 });
     expect(e.decisions.find((d) => d.coin === "BTC")!.status).toBe("placed");
     expect(JSON.stringify(e)).not.toContain(KEY);
     expect(renderExecution(e)).not.toContain(KEY);

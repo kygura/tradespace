@@ -215,12 +215,12 @@ const BAD = ["rejected", "cancelled", "expired"];
 
 async function placeLive(client: ProprClient, a: AccountSnapshot, plan: OrderPlan, reqs: LadderRequest[]): Promise<Pick<Decision, "status" | "reasons" | "result">> {
   const accountId = a.accountId!;
-  // Margin: cross, with Propr's leverage setting at the lowest whole number that fits the whole ladder. On cross margin
-  // the setting only decides how much margin the position locks; what keeps it far from liquidation is its size against
-  // the account, which the risk sizing keeps small.
-  const needed = Math.max(1, Math.ceil(plan.notionalUsd / Math.max(1, a.equity)));
+  // Margin: cross, with Propr's leverage setting at the level the plan chose from its conviction (never under what the
+  // whole ladder needs). On cross margin the setting only decides how much margin the position locks; what keeps it far
+  // from liquidation is its size against the account, which the risk sizing keeps small.
+  const want = plan.proprLeverage;
   const mc = await client.marginConfig(accountId, plan.coin);
-  if ((n(mc.leverage) ?? 0) < needed || mc.marginMode !== "cross") await client.setLeverage(accountId, mc.configId, plan.coin, needed);
+  if (n(mc.leverage) !== want || mc.marginMode !== "cross") await client.setLeverage(accountId, mc.configId, plan.coin, want);
 
   const result: NonNullable<Decision["result"]> = [];
   const reasons: string[] = [];

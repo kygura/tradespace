@@ -54,8 +54,8 @@ export type OrderPlan = {
   rungs: Rung[];
   /** What set the size: the risk budget, your ladder leverage setting, or the 3x / firm ceiling. */
   sizedBy: "risk" | "leverage" | "ceiling";
-  /** High conviction = the most extreme dislocations with the best R:R; they may carry their own risk and ceiling. */
-  conviction: "base" | "high";
+  /** Conviction from 0 to 1 (signal σ and R:R between the filter's minimum and full); risk and leverage slide with it. */
+  conviction: number;
   /** Risk % the plan was sized at. */
   riskPct: number;
   /** Average entry and R:R if every rung fills. */
@@ -64,6 +64,8 @@ export type OrderPlan = {
   /** Notional, leverage and risk if every rung fills. */
   notionalUsd: number;
   leverage: number;
+  /** Leverage to set on Propr for this coin (cross margin): the conviction-chosen level, at least what the size needs. */
+  proprLeverage: number;
   riskUsd: number;
   /** Risk with the stop slipping by the configured factor, plus fees both ways. */
   worstLossUsd: number;
