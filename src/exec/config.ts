@@ -44,12 +44,17 @@ export type ExecConfig = {
     /** Skip an idea when the live price has moved more than this many 1h ATRs from the scan's entry. */
     maxDriftAtr: number;
   };
-  /** High-conviction ideas (the most extreme dislocations with the best R:R) can carry more risk and more leverage than
-   * the rest. Null = same as the base risk and ceiling, so nothing changes until you set them. */
+  /** Each idea gets a conviction score from 0 to 1: half from how extreme its signal is (from the filter's minimum σ up to
+   * `minSurprise`) and half from its R:R (from the filter's minimum up to `minRR`). Risk and leverage slide from the base
+   * (score 0) to the values here (score 1). Null = same as the base, so nothing changes until you set them. */
   conviction: {
+    /** σ at which the signal half of the score is full. */
     minSurprise: number;
+    /** R:R at which the R:R half of the score is full. */
     minRR: number;
+    /** Risk % at full conviction. */
     riskPct: number | null;
+    /** Leverage at full conviction: the size ceiling and the leverage set on Propr. */
     maxLeverage: number | null;
   };
   /** Entries laddered across the stall zone instead of one fill at the live price. */
@@ -113,7 +118,7 @@ export const DEFAULT_EXEC: ExecConfig = {
     haltDailyUsedShare: 0.5,
     maxDriftAtr: 0.3,
   },
-  conviction: { minSurprise: 4, minRR: 3, riskPct: null, maxLeverage: null },
+  conviction: { minSurprise: 6, minRR: 5, riskPct: null, maxLeverage: null },
   ladder: {
     rungs: 5,
     rungsByCoin: {},
@@ -180,12 +185,12 @@ export function execConfigFromEnv(env: Record<string, string | undefined>, base:
   if (dd != null) c.firm.maxDrawdownPct = clamp(dd, 1, 10);
   const daily = num(env, "PROPR_DAILY_LOSS_PCT");
   if (daily != null) c.firm.dailyLossPct = clamp(daily, 1, 5);
-  const maxLev = num(env, "PROPR_MAX_LEVERAGE");
+  const maxLev = num(env, "PROPR_LEVERAGE") ?? num(env, "PROPR_MAX_LEVERAGE");
   if (maxLev != null) c.risk.maxLeverage = clamp(maxLev, 1, 10);
   const hiSigma = num(env, "PROPR_HIGH_CONVICTION_SIGMA");
-  if (hiSigma != null) c.conviction.minSurprise = clamp(hiSigma, c.filter.minSurprise, 10);
+  if (hiSigma != null) c.conviction.minSurprise = clamp(hiSigma, c.filter.minSurprise + 0.5, 10);
   const hiRR = num(env, "PROPR_HIGH_CONVICTION_RR");
-  if (hiRR != null) c.conviction.minRR = clamp(hiRR, c.filter.minRR, 10);
+  if (hiRR != null) c.conviction.minRR = clamp(hiRR, c.filter.minRR + 0.5, 10);
   const hiRisk = num(env, "PROPR_HIGH_CONVICTION_RISK_PCT");
   if (hiRisk != null) c.conviction.riskPct = clamp(hiRisk, 0.05, 1);
   const hiLev = num(env, "PROPR_HIGH_CONVICTION_LEVERAGE");
@@ -205,4 +210,27 @@ export function execConfigFromEnv(env: Record<string, string | undefined>, base:
   const mkt = env.PROPR_LADDER_FIRST_AT_MARKET?.trim().toLowerCase();
   if (mkt === "false" || mkt === "0" || mkt === "no") c.ladder.firstAtMarket = false;
   return c;
+}
+
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/** Conviction from 0 to 1: the mean of how far the signal's σ and the R:R sit between the filter's minimum and full. */
+export function convictionScore(cfg: ExecConfig, sigma: number, rr: number): number {
+  const C = cfg.conviction;
+  const F = cfg.filter;
+  const s = clamp01((sigma - F.minSurprise) / Math.max(0.01, C.minSurprise - F.minSurprise));
+  const r = clamp01((rr - F.minRR) / Math.max(0.01, C.minRR - F.minRR));
+  return Math.round(((s + r) / 2) * 100) / 100;
+}
+
+/** Risk %, leverage and ladder leverage for a score: each slides from the base to its full-conviction value. */
+export function convictionTerms(cfg: ExecConfig, coin: string, rungs: number, score: number) {
+  const C = cfg.conviction;
+  const k = cfg.risk;
+  const riskPct = Math.round(lerp(k.riskPct, C.riskPct ?? k.riskPct, score) * 100) / 100;
+  const leverage = Math.round(lerp(k.maxLeverage, C.maxLeverage ?? k.maxLeverage, score) * 100) / 100;
+  const set = ladderLeverage(cfg, coin, rungs);
+  const ladder = set == null ? null : lerp(set, Math.max(set, C.maxLeverage ?? set), score);
+  return { riskPct, leverage, ladder };
 }

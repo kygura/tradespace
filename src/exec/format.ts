@@ -7,7 +7,7 @@ const usd = (x: number) => `$${Math.round(x).toLocaleString("en-US")}`;
 const MODE: Record<ExecutionReport["mode"], string> = { dry_run: "DRY RUN", live: "LIVE", killed: "KILLED" };
 
 function line(d: Decision): string[] {
-  const head = `${d.coin} ${d.side.toUpperCase()} (${d.setup.replace(/_/g, " ")}${d.plan?.conviction === "high" ? ", high conviction" : ""})`;
+  const head = `${d.coin} ${d.side.toUpperCase()} (${d.setup.replace(/_/g, " ")}${d.plan ? `, conviction ${d.plan.conviction.toFixed(2)}` : ""})`;
   const p = d.plan;
   const verb = p ? (p.side === "long" ? "buy" : "sell") : "";
   const entries = !p
@@ -16,7 +16,7 @@ function line(d: Decision): string[] {
       ? `${verb} ${p.qty} ${p.coin} at market`
       : `${verb} ${p.qty} ${p.coin} in ${p.rungs.length} rungs of ${p.rungs[0]!.qty} from ${px(p.rungs[0]!.px)} to ${px(p.rungs[p.rungs.length - 1]!.px)} (${p.rungs[0]!.market ? "first at market" : "all limits"}, average ${px(p.avgEntry)})`;
   const order = p
-    ? `${entries} (~${usd(p.notionalUsd)}, ${p.leverage}x if all fill, sized by ${p.sizedBy} at ${p.riskPct}% risk), stop ${px(p.stop)}, target ${px(p.target)}, R:R ${p.rr}${p.rungs.length > 1 ? ` from the first rung, ${p.rrAvg} if all fill` : ""}, risk ${usd(p.riskUsd)} if all fill (worst ${usd(p.worstLossUsd)})`
+    ? `${entries} (~${usd(p.notionalUsd)}, ${p.leverage}x if all fill, Propr set to ${p.proprLeverage}x, sized by ${p.sizedBy} at ${p.riskPct}% risk), stop ${px(p.stop)}, target ${px(p.target)}, R:R ${p.rr}${p.rungs.length > 1 ? ` from the first rung, ${p.rrAvg} if all fill` : ""}, risk ${usd(p.riskUsd)} if all fill (worst ${usd(p.worstLossUsd)})`
     : "";
   switch (d.status) {
     case "placed":
