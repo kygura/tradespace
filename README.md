@@ -144,6 +144,37 @@ The key is read only from the environment, sent only in the `X-API-Key` header t
 3. Leave `PROPR_LIVE` unset for a run or two: the summary then shows your real account and the exact orders it would send.
 4. Set variable `PROPR_LIVE` to `true`. Turn it off again by deleting it or setting `PROPR_KILL` to `true`.
 
+## Trading journal (pre-trade gate)
+
+A small web app for the journal and its hard limits: `bun run journal`, then open http://127.0.0.1:8787. One JSON file
+holds everything (`data/journal.json`); no database.
+
+- **Gate:** every trade gets GO or BLOCK before it can be logged, with the size, units and leverage for both accounts.
+  A blocked trade can only be recorded as an attempt; one already on the exchange can be logged with "I already entered
+  it" (two taps) and is marked as against the gate. Limits sit under "Limits": tighter values apply at once, looser ones
+  24 hours later. Defaults: R:R ≥ 2 (1.95 passes), 0.5% risk on Breakout and 0.75% on Propr for BTC/ETH/SOL (0.7× other
+  majors, 0.5× alts, halved below −4%), open risk ≤ 1% per account, one alt at a time, day stop −1.5% or 2 losses, week
+  stop −3%, 30 minutes after a loss, each firm's daily limit, floor, leverage and size caps, the regime's risk and
+  Propr leverage caps, and no position offsetting one on the other firm.
+- **Propr:** with `PROPR_API_KEY` set, the server reads the account every minute (balance, equity, positions, their
+  stops and targets, fills) and mirrors positions into the journal: new ones are added and gated, rows he logged first
+  are linked, closed ones are closed from their fills. It uses only Propr's read endpoints; the journal never places,
+  changes or cancels an order. Room to the daily limit and the floor comes from Propr's own equity.
+- **Breakout:** typed by hand (one line or the fields), or from a screenshot: drop, paste or pick it, Claude reads the
+  position into the fields (`ANTHROPIC_API_KEY`), he checks them, and the gate runs as for a typed trade.
+- **Regime:** the scanner's own read (Hyperliquid daily candles plus hl-cycles), refreshed hourly. It can only lower risk
+  and cap Propr leverage.
+
+### Run it on the Hetzner box
+
+1. Install Bun, clone the repo to `/opt/perp-radar` as a `perp` user, run `bun install`, create `/opt/perp-radar/data`.
+2. Put the secrets in `/etc/perp-radar/journal.env` (`chmod 600`): `JOURNAL_PASSWORD`, `PROPR_API_KEY`,
+   `ANTHROPIC_API_KEY`, and `PROPR_ACCOUNT_ID` if there is more than one Propr account. GitHub secrets don't reach the
+   box, so `PROPR_API_KEY` has to be set here too. See `.env.example` for the rest.
+3. `deploy/journal.service` runs it under systemd on 127.0.0.1:8787; `deploy/Caddyfile.example` puts HTTPS in front.
+   Without a password the server refuses to listen anywhere but localhost.
+4. Back up `data/journal.json` (it is the whole journal).
+
 ## Trading Desk feed
 
 The Trading Desk page opens on **Today**: every idea of today's runs with the ladder the executor would build for it (rungs, size, stop, target, R:R, Propr leverage, risk in dollars), marked **Auto** when it passes the long-shot filter and would be sent in agentic mode. Its settings (risk, leverage, rungs, ladder leverage, TTL, entries a day, pause) are saved by the page and read by the executor at the start of each run, over the repo variables.

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trading Journal</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <header class="top">
+    <div>
+      <h1>Journal</h1>
+      <p id="regime" class="muted">Reading the regime…</p>
+    </div>
+    <div class="sync">
+      <span id="sync-state" class="muted"></span>
+      <button id="sync" class="ghost" hidden>Sync Propr</button>
+    </div>
+  </header>
+
+  <section id="accounts" class="accounts" aria-label="Accounts"></section>
+
+  <section class="card" aria-labelledby="new-h">
+    <h2 id="new-h">New trade</h2>
+    <p class="muted small">One line works: <code>propr eth long 1850 sl 1810 tp 1940 5x</code>. Spanish numbers are fine. Leave risk empty to size at your cap. Or drop, paste or pick a screenshot.</p>
+    <input id="line" class="line" autocomplete="off" spellcheck="false" placeholder="breakout btc long 91.200 sl 90.400 tp 93.000">
+    <div class="grid">
+      <label>Account<select id="f-account"><option value="propr">Propr</option><option value="breakout">Breakout</option></select></label>
+      <label>Coin<input id="f-pair" autocomplete="off" placeholder="BTC"></label>
+      <label>Side<select id="f-side"><option value="long">Long</option><option value="short">Short</option></select></label>
+      <label>Entry<input id="f-entry" inputmode="decimal"></label>
+      <label>Stop<input id="f-stop" inputmode="decimal"></label>
+      <label>Target<input id="f-target" inputmode="decimal"></label>
+      <label>Risk %<input id="f-risk" inputmode="decimal" placeholder="cap"></label>
+      <label id="lev-wrap">Propr leverage<input id="f-lev" inputmode="decimal" placeholder="auto"></label>
+    </div>
+    <div id="drop" class="drop" tabindex="0">
+      <span id="drop-text">Screenshot of the position: drop it here, paste it, or <button id="pick" class="link" type="button">pick a file</button>.</span>
+      <input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+    </div>
+    <p id="shot-state" class="muted small" hidden></p>
+    <div id="gate" class="gate" hidden></div>
+    <div class="actions">
+      <button id="add-open" disabled>Log as open</button>
+      <button id="add-plan" class="ghost" disabled>Save as planned</button>
+      <button id="add-override" class="danger ghost" hidden>I already entered it</button>
+      <span id="add-state" class="muted small" aria-live="polite"></span>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="open-h">
+    <h2 id="open-h">Open and planned</h2>
+    <div id="open"></div>
+  </section>
+
+  <section class="card" aria-labelledby="hist-h">
+    <h2 id="hist-h">Closed</h2>
+    <p id="stats" class="muted"></p>
+    <div id="closed"></div>
+  </section>
+
+  <section class="card" aria-labelledby="log-h">
+    <h2 id="log-h">Gate log</h2>
+    <p id="log-lede" class="muted"></p>
+    <div id="gatelog"></div>
+  </section>
+
+  <details class="card">
+    <summary><h2>Limits: what blocks a trade</h2></summary>
+    <ul id="rules" class="rules"></ul>
+    <p class="muted small">Tighter values apply at once. Anything looser waits 24 hours.</p>
+    <div class="grid">
+      <label>Risk Breakout %<input id="g-riskBreakout" inputmode="decimal"></label>
+      <label>Risk Propr %<input id="g-riskPropr" inputmode="decimal"></label>
+      <label>Open risk %<input id="g-openRisk" inputmode="decimal"></label>
+      <label>Day stop %<input id="g-dayLossPct" inputmode="decimal"></label>
+      <label>Losses a day<input id="g-dayLosses" inputmode="numeric"></label>
+      <label>Week stop %<input id="g-weekLossPct" inputmode="decimal"></label>
+      <label>Min R:R<input id="g-minRR" inputmode="decimal"></label>
+      <label>Cooldown min<input id="g-cooldownMin" inputmode="numeric"></label>
+      <label class="check"><input id="g-oneAlt" type="checkbox"> One alt at a time</label>
+    </div>
+    <div class="actions"><button id="g-save" class="ghost">Save limits</button><span id="g-state" class="muted small"></span></div>
+  </details>
+
+  <details class="card">
+    <summary><h2>Accounts and payouts</h2></summary>
+    <div id="acct-forms"></div>
+    <h3>Payouts</h3>
+    <div class="grid">
+      <label>Account<select id="p-account"><option value="breakout">Breakout</option><option value="propr">Propr</option></select></label>
+      <label>Net USD<input id="p-net" inputmode="decimal"></label>
+      <label>Date<input id="p-date" type="date"></label>
+    </div>
+    <div class="actions"><button id="p-add" class="ghost">Add payout</button></div>
+    <div id="payouts"></div>
+  </details>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

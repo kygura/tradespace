@@ -174,7 +174,7 @@ export async function sweepLadders(client: ProprClient, accountId: string, order
   return out;
 }
 
-async function firmLeverage(base: string, f: Fetch, cfg: ExecConfig): Promise<AccountSnapshot["firmLeverage"]> {
+export async function firmLeverage(base: string, f: Fetch, cfg: ExecConfig): Promise<AccountSnapshot["firmLeverage"]> {
   const r = await settle(
     (async () => {
       const res = await f(`${base}/leverage-limits/effective`, { signal: AbortSignal.timeout(10_000) });

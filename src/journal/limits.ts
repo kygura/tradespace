@@ -1,0 +1,98 @@
+// His own hard limits. Tightening applies at once; loosening waits 24 hours, so a limit can't be talked down in the
+// heat of a trade.
+
+export type Limits = {
+  /** Risk per trade on majors, % of the account. Other alts take 0.7× or 0.5× of it; halved below −4%. */
+  riskBreakout: number;
+  riskPropr: number;
+  /** Total risk open on one account, %. */
+  openRisk: number;
+  /** Own day stop: % lost, or this many losing trades, per account. */
+  dayLossPct: number;
+  dayLosses: number;
+  /** Own week stop, % per account (weeks start Monday 00:00 UTC). */
+  weekLossPct: number;
+  /** Planned reward to risk; 0.05 under it still passes (1.98 against 2). */
+  minRR: number;
+  /** Minutes with no new entry after a losing trade closes, either account. */
+  cooldownMin: number;
+  /** One alt (anything but BTC, ETH, SOL) open at a time across both accounts. */
+  oneAlt: boolean;
+};
+
+export const LIMITS_DEFAULT: Limits = { riskBreakout: 0.5, riskPropr: 0.75, openRisk: 1, dayLossPct: 1.5, dayLosses: 2, weekLossPct: 3, minRR: 2, cooldownMin: 30, oneAlt: true };
+export const RR_SLACK = 0.05;
+export const LOOSEN_DELAY_MS = 24 * 3_600_000;
+
+type NumKey = Exclude<keyof Limits, "oneAlt">;
+/** key, min, max, integer, which way is tighter */
+const NUM: Array<[NumKey, number, number, boolean, "down" | "up"]> = [
+  ["riskBreakout", 0.05, 2, false, "down"],
+  ["riskPropr", 0.05, 2, false, "down"],
+  ["openRisk", 0.1, 3, false, "down"],
+  ["dayLossPct", 0.25, 3, false, "down"],
+  ["dayLosses", 1, 5, true, "down"],
+  ["weekLossPct", 0.5, 6, false, "down"],
+  ["minRR", 1, 5, false, "up"],
+  ["cooldownMin", 0, 240, true, "up"],
+];
+
+export type GateDoc = { limits: Limits; pending: { limits: Limits; effectiveAt: string } | null; updatedAt: string | null };
+export const GATE_DOC_DEFAULT: GateDoc = { limits: { ...LIMITS_DEFAULT }, pending: null, updatedAt: null };
+
+export function cleanLimits(raw: unknown): Limits {
+  const o: Limits = { ...LIMITS_DEFAULT };
+  if (!raw || typeof raw !== "object") return o;
+  const r = raw as Record<string, unknown>;
+  for (const [k, lo, hi, int] of NUM) {
+    const n = typeof r[k] === "number" ? (r[k] as number) : Number(r[k]);
+    if (r[k] == null || r[k] === "" || !Number.isFinite(n)) continue;
+    o[k] = Math.min(hi, Math.max(lo, int ? Math.round(n) : n));
+  }
+  if (typeof r.oneAlt === "boolean") o.oneAlt = r.oneAlt;
+  return o;
+}
+
+/** The limits in force now: a pending loosening counts once its time has come. */
+export function limitsNow(doc: GateDoc, now: number): Limits {
+  const p = doc.pending;
+  if (p && Date.parse(p.effectiveAt) <= now) return cleanLimits(p.limits);
+  return cleanLimits(doc.limits);
+}
+
+/** A pending loosening still waiting, or null. */
+export const pendingLoosen = (doc: GateDoc, now: number) => (doc.pending && Date.parse(doc.pending.effectiveAt) > now ? doc.pending : null);
+
+/** Is `want` looser than `cur` on any limit? */
+export function isLooser(cur: Limits, want: Limits): boolean {
+  for (const [k, , , , dir] of NUM) if (dir === "down" ? want[k] > cur[k] + 1e-9 : want[k] < cur[k] - 1e-9) return true;
+  return cur.oneAlt && !want.oneAlt;
+}
+
+/** Save new limits: every tighter value applies at once; if anything loosens, the whole set waits 24 hours. */
+export function saveLimits(doc: GateDoc, raw: unknown, now: number): { doc: GateDoc; applied: "now" | "in 24h" } {
+  const cur = limitsNow(doc, now);
+  const want = cleanLimits(raw);
+  const at = new Date(now).toISOString();
+  if (!isLooser(cur, want)) return { doc: { limits: want, pending: null, updatedAt: at }, applied: "now" };
+  // Tighter parts apply now; the full set (with the looser parts) lands after the delay.
+  const tight: Limits = { ...cur };
+  for (const [k, , , , dir] of NUM) tight[k] = dir === "down" ? Math.min(cur[k], want[k]) : Math.max(cur[k], want[k]);
+  tight.oneAlt = cur.oneAlt || want.oneAlt;
+  return { doc: { limits: tight, pending: { limits: want, effectiveAt: new Date(now + LOOSEN_DELAY_MS).toISOString() }, updatedAt: at }, applied: "in 24h" };
+}
+
+/** The rules as plain sentences, for the page. */
+export function rulesText(G: Limits): string[] {
+  return [
+    "A stop on the right side of the entry, and a target.",
+    `R:R of ${G.minRR} or more; a hair under (0.05) still passes.`,
+    `Risk per trade: ${G.riskBreakout}% on Breakout, ${G.riskPropr}% on Propr for BTC, ETH and SOL. Other majors 0.7× that, other alts 0.5×. Halved once an account is down 4%, and the regime can lower it.`,
+    `Open risk at most ${G.openRisk}% per account${G.oneAlt ? ", and one alt open at a time" : ""}.`,
+    `Day stop at −${G.dayLossPct}% or ${G.dayLosses} losses, week stop at −${G.weekLossPct}%, per account.`,
+    G.cooldownMin > 0 ? `${G.cooldownMin} minutes with no new entry after a losing trade closes.` : "No cooldown after a loss.",
+    "Each firm's daily loss limit and floor must survive the stop, and size stays inside each firm's leverage and size caps.",
+    "Propr leverage stays inside the regime's cap.",
+    "No position that offsets one open on the other firm.",
+  ];
+}

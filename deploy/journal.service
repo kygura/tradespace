@@ -1,0 +1,22 @@
+# systemd unit for the trading journal. Copy to /etc/systemd/system/journal.service, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now journal
+# Secrets live in /etc/perp-radar/journal.env (chmod 600), never in the repo.
+[Unit]
+Description=perp-radar trading journal
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=perp
+WorkingDirectory=/opt/perp-radar
+EnvironmentFile=/etc/perp-radar/journal.env
+ExecStart=/home/perp/.bun/bin/bun run src/journal/server.ts
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/perp-radar/data
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
