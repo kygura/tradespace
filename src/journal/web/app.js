@@ -140,7 +140,7 @@ function renderAccountForms() {
         <label>Size $<input data-k="size" value="${a.size}" inputmode="numeric"></label>
         <label>Plan<select data-k="plan">${["classic", "pro", "turbo"].map((p) => `<option value="${p}"${a.plan === p ? " selected" : ""}>${p[0].toUpperCase() + p.slice(1)}</option>`).join("")}</select></label>
         <label>Split %<input data-k="split" value="${a.split}" inputmode="numeric"></label>
-        <label>Stage<select data-k="stage"><option value="eval"${a.stage === "eval" ? " selected" : ""}>Evaluation</option><option value="funded"${a.stage === "funded" ? " selected" : ""}>Funded</option></select></label>
+        <label>Stage<select data-k="stage">${[["eval", "Evaluation"], ["passed", "Passed, funding pending"], ["funded", "Funded"]].map(([v, l]) => `<option value="${v}"${a.stage === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
       </div><div class="actions"><button class="ghost" data-save="${id}">Save ${id === "breakout" ? "Breakout" : "Propr"}</button></div>`;
     })
     .join("");
@@ -159,6 +159,7 @@ function renderAll(force) {
   renderLog();
   renderLimits();
   renderAccountForms();
+  if (typeof renderDesk === "function") renderDesk();
 }
 
 // ---------- the draft and its gate ----------

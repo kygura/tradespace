@@ -177,7 +177,10 @@ describe("app (Vercel shape)", () => {
     expect((await s.json()).storage).toBe("memory");
     const page = await app(req("/api/server?__path=/"));
     expect(page.headers.get("content-type")).toContain("text/html");
-    expect(await page.text()).toContain("<title>Trading Journal</title>");
+    const html = await page.text();
+    expect(html).toContain("<title>Trading Desk</title>");
+    for (const t of ["tab-today", "tab-journal", "tab-accounts", "/desk.js"]) expect(html).toContain(t);
+    expect((await app(req("/api/server?__path=/desk.js"))).headers.get("content-type")).toContain("javascript");
   });
   test("the password guards everything", async () => {
     const { app } = make({ JOURNAL_PASSWORD: "pw" });
@@ -209,6 +212,66 @@ describe("app (Vercel shape)", () => {
   });
 });
 
+describe("desk (Today and Accounts)", () => {
+  const regime = async (_env: Record<string, string | undefined>, now: number) => ({ at: now, m: null, error: "offline in tests" });
+  const req = (path: string, init?: RequestInit) => new Request("https://j.example" + path, init);
+  const run = (at: string, coin: string) => ({
+    generated_at: at,
+    mode: "dry_run",
+    report: {
+      generatedAt: at,
+      ideas: [{ coin, side: "long", setup: "fade_extension", entry: 1, stop: 0.9, target: 1.3, rr: 3 }],
+      execution: {
+        mode: "dry_run",
+        modeReason: "live flag off",
+        at,
+        decisions: [{ coin, side: "long", setup: "fade_extension", status: "would_place", reasons: [], request: { secret: "body" }, result: [{ type: "x" }] }],
+        previews: [{ coin, side: "long", setup: "fade_extension", status: "would_place", reasons: [], auto: true, request: { secret: "body" } }],
+      },
+      regime: null,
+    },
+  });
+
+  test("Today reads the scan's runs from the store, newest first, without order bodies", async () => {
+    const kv = new MemoryKv();
+    await kv.set("feed:runs", [run("2026-11-15T17:13:00Z", "BTC"), run("2026-11-15T13:13:00Z", "ETH")]);
+    const app = createApp({ env: {}, journal: new Journal(kv), readRegimeFn: regime, waitMs: 2000 });
+    const body = await (await app(req("/api/today"))).json();
+    expect(body.runs.map((r: any) => r.report.ideas[0].coin)).toEqual(["BTC", "ETH"]);
+    expect(body.settings).toBeNull();
+    const ex = body.runs[0].report.execution;
+    expect(ex.decisions[0].request).toBeUndefined();
+    expect(ex.decisions[0].result).toBeUndefined();
+    expect(ex.previews[0].request).toBeUndefined();
+    expect(ex.previews[0].auto).toBe(true);
+  });
+
+  test("desk settings are cleaned and saved where the scan reads them", async () => {
+    const kv = new MemoryKv();
+    const app = createApp({ env: {}, journal: new Journal(kv), readRegimeFn: regime, waitMs: 2000 });
+    const r = await app(req("/api/desk-settings", { method: "PUT", body: JSON.stringify({ riskPct: "0,4", leverage: 25, rungs: "", paused: true, junk: 1, ladderLeverageMode: "nope" }) }));
+    expect(r.status).toBe(200);
+    const saved = (await kv.get("desk:settings")) as { settings: Record<string, unknown>; updatedAt: string };
+    expect(saved.settings).toEqual({ riskPct: 0.4, leverage: 10, paused: true });
+    expect(typeof saved.updatedAt).toBe("string");
+    expect((await (await app(req("/api/today"))).json()).settings.settings.riskPct).toBe(0.4);
+  });
+
+  test("a cross-site write to the desk settings is refused", async () => {
+    const app = createApp({ env: {}, journal: new Journal(new MemoryKv()), readRegimeFn: regime, waitMs: 2000 });
+    const r = await app(req("/api/desk-settings", { method: "PUT", headers: { origin: "https://evil.example" }, body: "{}" }));
+    expect(r.status).toBe(403);
+  });
+
+  test("an account can be marked passed, funding pending", async () => {
+    const app = createApp({ env: {}, journal: new Journal(new MemoryKv()), readRegimeFn: regime, waitMs: 2000 });
+    const r = await app(req("/api/accounts/propr", { method: "PUT", body: JSON.stringify({ stage: "passed" }) }));
+    const st = (await r.json()).state;
+    expect(st.accounts.propr.stage).toBe("passed");
+    expect(st.stats.propr.label).toContain("passed, funding pending");
+  });
+});
+
 describe("redis store", () => {
   test("GET and SET over the REST API, one JSON value per key", async () => {
     const db = new Map<string, string>();
@@ -225,6 +288,14 @@ describe("redis store", () => {
     expect((await j.read()).accounts.breakout.size).toBe(25_000);
     expect(calls[2]![0]).toBe("SET");
     expect(calls[2]![1]).toBe("perp-radar:journal");
+  });
+  test("LRANGE for the scan's runs, parsed item by item", async () => {
+    const f = (async (_url: string, init: RequestInit) => {
+      const args = JSON.parse(String(init.body)) as string[];
+      expect(args).toEqual(["LRANGE", "perp-radar:feed:runs", "0", "7"]);
+      return new Response(JSON.stringify({ result: [JSON.stringify({ a: 1 }), JSON.stringify({ a: 2 })] }));
+    }) as unknown as typeof fetch;
+    expect(await new RedisKv("https://r.example", "t", "perp-radar:", f).list("feed:runs", 8)).toEqual([{ a: 1 }, { a: 2 }]);
   });
   test("on Vercel without Redis it says so instead of writing files that vanish", () => {
     expect(() => kvFromEnv({ VERCEL: "1" })).toThrow("Upstash Redis");

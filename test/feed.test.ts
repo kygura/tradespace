@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { execConfigFromEnv } from "../src/exec/config.ts";
 import { resolveMode } from "../src/exec/execute.ts";
-import { feedRow, feedTarget, fetchPageSettings, mergeSettings, publishReport, settingsToEnv } from "../src/feed.ts";
+import { REDIS_KEYS, cleanDeskSettings, feedRow, feedTarget, fetchPageSettings, mergeSettings, publishReport, redisTarget, settingsToEnv } from "../src/feed.ts";
 import type { Report } from "../src/types.ts";
 
 const KEY = "sb_secret_TESTKEY_never_print_me";
@@ -102,5 +102,72 @@ describe("publish", () => {
     expect(msg).toContain("404");
     expect(msg).not.toContain(KEY);
     expect(await publishReport(report(), {}, "x", ok)).toContain("skipped");
+  });
+});
+
+describe("redis feed (the Trading Desk web app)", () => {
+  const TOKEN = "upstash_TESTTOKEN_never_print_me";
+  const RENV = { KV_REST_API_URL: "https://able-cat-123.upstash.io", KV_REST_API_TOKEN: TOKEN };
+
+  test("only https *.upstash.io hosts", () => {
+    expect(redisTarget({})).toBeNull();
+    expect(redisTarget({ ...RENV, KV_REST_API_URL: "http://able-cat-123.upstash.io" })).toBeNull();
+    expect(redisTarget({ ...RENV, KV_REST_API_URL: "https://able-cat-123.upstash.io.evil.com" })).toBeNull();
+    expect(redisTarget({ ...RENV, KV_REST_API_URL: "https://evil.example" })).toBeNull();
+    expect(redisTarget(RENV)).toEqual({ url: "https://able-cat-123.upstash.io", key: TOKEN });
+    expect(redisTarget({ UPSTASH_REDIS_REST_URL: RENV.KV_REST_API_URL, UPSTASH_REDIS_REST_TOKEN: TOKEN })).not.toBeNull();
+  });
+
+  test("publish pushes the run and trims the list in one pipeline", async () => {
+    const seen: Array<{ url: string; body: any }> = [];
+    const f = (async (u: any, init?: RequestInit) => {
+      seen.push({ url: String(u), body: JSON.parse(String(init!.body)) });
+      return new Response(JSON.stringify([{ result: 1 }, { result: "OK" }]));
+    }) as typeof fetch;
+    expect(await publishReport(report(), RENV, "desk", f)).toBe("redis sent");
+    expect(seen[0]!.url).toBe("https://able-cat-123.upstash.io/pipeline");
+    const [push, trim] = seen[0]!.body;
+    expect(push[0]).toBe("LPUSH");
+    expect(push[1]).toBe(REDIS_KEYS.runs);
+    expect(JSON.parse(push[2]).report.ideas[0].coin).toBe("BTC");
+    expect(trim).toEqual(["LTRIM", REDIS_KEYS.runs, "0", "27"]);
+    const both = await publishReport(report(), { ...RENV, ...ENV }, "desk", (async () => new Response("[]")) as any);
+    expect(both).toContain("redis");
+    expect(both).toContain("supabase");
+  });
+
+  test("a failed publish never prints the token", async () => {
+    const out = await publishReport(report(), RENV, "desk", (async () => {
+      throw new Error(`refused ${TOKEN}`);
+    }) as any);
+    expect(out).toContain("failed");
+    expect(out).not.toContain(TOKEN);
+  });
+
+  test("settings come from the desk's saved doc in Redis", async () => {
+    const doc = { settings: { riskPct: 0.3, rungs: 6, paused: true }, updatedAt: "2026-11-15T18:00:00Z" };
+    const f = (async (u: any, init?: RequestInit) => {
+      expect(String(u)).toBe("https://able-cat-123.upstash.io");
+      expect(JSON.parse(String(init!.body))).toEqual(["GET", REDIS_KEYS.settings]);
+      return new Response(JSON.stringify({ result: JSON.stringify(doc) }));
+    }) as typeof fetch;
+    const s = await fetchPageSettings({ ...RENV, ...ENV }, f);
+    expect(s.env).toEqual({ PROPR_RISK_PCT: "0.3", PROPR_LADDER_RUNGS: "6", PROPR_KILL: "true" });
+    expect(s.updatedAt).toBe(doc.updatedAt);
+    const none = await fetchPageSettings(RENV, (async () => new Response(JSON.stringify({ result: null }))) as any);
+    expect(none.env).toEqual({});
+  });
+
+  test("the desk's settings are cleaned the same way the executor reads them", () => {
+    expect(cleanDeskSettings({ riskPct: "0,4", leverage: 25, rungs: 7.9, maxEntriesPerDay: 9, firstAtMarket: false, paused: "yes", ladderLeverageMode: "per_rung", junk: 1 })).toEqual({
+      riskPct: 0.4,
+      leverage: 10,
+      rungs: 7,
+      maxEntriesPerDay: 3,
+      firstAtMarket: false,
+      ladderLeverageMode: "per_rung",
+    });
+    expect(cleanDeskSettings(null)).toEqual({});
+    expect(cleanDeskSettings([1])).toEqual({});
   });
 });

@@ -37,8 +37,11 @@ jobs:
           # hl-cycles' static site for the regime's cycle overlay (Vector, WoC, HTF phase). Defaults to the GitHub Pages
           # site; set the repo variable to your Vercel URL to use that instead, or to "off" to skip it.
           HL_CYCLES_URL: ${{ vars.HL_CYCLES_URL }}
-          # Trading Desk feed (optional): each run goes to the page's table and the executor takes the page's settings.
-          # Off until both are set. See README, "Trading Desk feed".
+          # Trading Desk feed (optional): each run goes to the desk and the executor takes the desk's settings.
+          # Upstash Redis is the journal web app's store (same URL and token as its Vercel project); Supabase is the
+          # claude.ai page's. Each is off until both of its settings are set. See README, "Trading Desk feed".
+          KV_REST_API_URL: ${{ vars.KV_REST_API_URL }}
+          KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           PROPR_API_KEY: ${{ secrets.PROPR_API_KEY }}

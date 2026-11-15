@@ -13,6 +13,8 @@ import { mergePositions, readPropr } from "./propr-sync.ts";
 import { readRegimeNow, regimeFit, regimeStale } from "./regime.ts";
 import type { Journal, JournalData, Meta, RegimeCache } from "./store.ts";
 import { newId, parseLine, parseNum } from "./util.ts";
+import { cleanDeskSettings, feedRow } from "../feed.ts";
+import type { Report } from "../types.ts";
 import { MAX_IMAGE_BYTES, readScreenshot } from "./vision.ts";
 
 type Env = Record<string, string | undefined>;
@@ -26,7 +28,7 @@ export type AppDeps = {
   waitMs?: number;
 };
 
-const WEB_FILES = { "/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/style.css": "style.css" } as Record<string, string>;
+const WEB_FILES = { "/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/desk.js": "desk.js", "/style.css": "style.css" } as Record<string, string>;
 const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
 
 /** The page's files: next to this module locally, under the project root in a Vercel bundle (includeFiles). */
@@ -189,6 +191,28 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     }
   }
 
+  // ---------- Today: the scan's last runs, as it wrote them ----------
+
+  type FeedRow = ReturnType<typeof feedRow>;
+  /** Drops the request bodies and order ids from the executor's block; the page shows plans, not payloads. */
+  const slimRun = (r: FeedRow) => {
+    const ex = r.report?.execution;
+    const strip = (d: Record<string, unknown>) => {
+      const { request: _q, result: _r, ...rest } = d;
+      return rest;
+    };
+    return ex ? { ...r, report: { ...r.report, execution: { ...ex, decisions: (ex.decisions ?? []).map(strip), previews: (ex.previews ?? []).map(strip) } } } : r;
+  };
+
+  async function todayRuns(): Promise<{ runs: FeedRow[]; source: string }> {
+    const runs = (await journal.kv.list("feed:runs", 8)) as FeedRow[];
+    if (runs.length || journal.kv.kind !== "file") return { runs, source: journal.kv.kind === "redis" ? "feed" : journal.kv.kind };
+    // Local runs with no feed: the last scan on this machine (bun run scan writes out/latest.json).
+    const p = join(process.cwd(), "out/latest.json");
+    if (!existsSync(p)) return { runs: [], source: "none" };
+    return { runs: [feedRow(JSON.parse(readFileSync(p, "utf8")) as Report, "local scan")], source: "local scan" };
+  }
+
   /** The path asked for. On Vercel every path is rewritten to /api/server?__path=/<path>. */
   function pathOf(url: URL): string {
     const p = url.searchParams.get("__path");
@@ -211,6 +235,17 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     if (method === "GET" && path === "/api/state") {
       await freshen();
       return json(await fullState());
+    }
+
+    if (method === "GET" && path === "/api/today") {
+      const { runs, source } = await todayRuns();
+      return json({ runs: runs.map(slimRun), source, settings: (await journal.kv.get("desk:settings")) ?? null });
+    }
+
+    if (method === "PUT" && path === "/api/desk-settings") {
+      const doc = { settings: cleanDeskSettings(await req.json()), updatedAt: new Date().toISOString() };
+      await journal.kv.set("desk:settings", doc);
+      return json({ settings: doc });
     }
 
     if (method === "POST" && path === "/api/gate") {
@@ -348,7 +383,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         if (b.plan && DD[b.plan]) a.plan = b.plan;
         const split = parseNum(b.split);
         if (Number.isFinite(split) && split >= 50 && split <= 100) a.split = split;
-        if (b.stage === "eval" || b.stage === "funded") a.stage = b.stage;
+        if (b.stage === "eval" || b.stage === "passed" || b.stage === "funded") a.stage = b.stage;
         if (b.since === null || (typeof b.since === "string" && Number.isFinite(Date.parse(b.since)))) a.since = b.since;
         d.accounts[id] = a;
       });

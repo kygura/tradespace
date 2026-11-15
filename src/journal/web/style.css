@@ -105,3 +105,29 @@ th.l, td.l { text-align: left; }
 .rules { margin: 0 0 8px; padding-left: 20px; }
 .empty { color: var(--muted); font-size: 14px; }
 @media (max-width: 520px) { .acct dl { font-size: 13px; } h1 { font-size: 22px; } }
+
+/* Trading Desk: tabs and the Today / Accounts cards */
+.tabs { display: flex; gap: 6px; margin: 4px 0 6px; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 999px; width: fit-content; max-width: 100%; overflow-x: auto; }
+.tabs button { background: transparent; color: var(--muted); border: 0; padding: 7px 18px; }
+.tabs button[aria-selected="true"] { background: var(--go-bg); color: var(--ink); }
+.card.soft { background: var(--go-bg); border-color: transparent; }
+.hdrow { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.hdrow h2 { margin: 0; }
+.grow { flex: 1; }
+button.slim { padding: 4px 12px; font-size: 13px; }
+.idea { border-top: 1px solid var(--line); padding: 14px 0; }
+.idea:first-child { border-top: 0; }
+.idea .hd { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.idea .hd b { font-size: 16px; }
+.idea p { margin: 6px 0; }
+.idea .lv { font-variant-numeric: tabular-nums; }
+.idea .ladder { font-size: 13px; color: var(--muted); margin: 6px 0; }
+.pill.soft { background: var(--line); color: var(--muted); }
+.reg-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.reg-row span { font-size: 13px; background: var(--card); border-radius: 999px; padding: 2px 10px; }
+tr.hl td { background: var(--go-bg); }
+tr.done td { color: var(--muted); }
+.tiles.soft div { background: var(--card); }
+.idea .row { display: flex; gap: 8px; margin-top: 8px; }
+#pace-table td, #plan-table td.l { white-space: normal; min-width: 110px; }
+#pace-table td:first-child { min-width: 150px; font-weight: 500; }

@@ -269,7 +269,7 @@ export function computeStats(j: Journal, rows: Row[], G: Limits, now: number, pr
     out[id] = {
       id,
       firm: NAME[id],
-      label: `$${Math.round(size).toLocaleString("en-US")} · ${PLANS[c.plan]} · ${c.split}% split · ${c.stage === "funded" ? "funded" : "evaluation"}`,
+      label: `$${Math.round(size).toLocaleString("en-US")} · ${PLANS[c.plan]} · ${c.split}% split · ${c.stage === "funded" ? "funded" : c.stage === "passed" ? "passed, funding pending" : "evaluation"}`,
       size,
       plan: c.plan,
       dd,

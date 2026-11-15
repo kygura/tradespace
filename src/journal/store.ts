@@ -1,5 +1,6 @@
 // Where the journal is kept. Two keys: "journal" (accounts, trades, payouts, limits) and "journal:meta" (the last Propr
-// read and the last regime read, so a fresh serverless instance doesn't start blind).
+// read and the last regime read, so a fresh serverless instance doesn't start blind). The scan writes two more that the
+// Today tab reads: "feed:runs" (its last runs, newest first) and the desk's executor settings, "desk:settings".
 //   On Vercel: Upstash Redis over its REST API (KV_REST_API_URL / KV_REST_API_TOKEN, which the Vercel Marketplace
 //   integration sets, or UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN). One small JSON value per key.
 //   Locally: JSON files (JOURNAL_DATA, default data/journal.json, plus data/journal.meta.json), written to a temp file
@@ -36,6 +37,8 @@ export interface Kv {
   readonly kind: "redis" | "file" | "memory";
   get(key: string): Promise<unknown>;
   set(key: string, value: unknown): Promise<void>;
+  /** The newest n items of a list the scan writes (LPUSH, newest first). */
+  list(key: string, n: number): Promise<unknown[]>;
 }
 
 export class RedisKv implements Kv {
@@ -59,6 +62,10 @@ export class RedisKv implements Kv {
   async set(key: string, value: unknown) {
     await this.#cmd(["SET", this.prefix + key, JSON.stringify(value)]);
   }
+  async list(key: string, n: number) {
+    const v = await this.#cmd(["LRANGE", this.prefix + key, "0", String(Math.max(0, n - 1))]);
+    return Array.isArray(v) ? v.flatMap((x) => (typeof x === "string" ? [JSON.parse(x)] : [])) : [];
+  }
 }
 
 export class FileKv implements Kv {
@@ -77,6 +84,10 @@ export class FileKv implements Kv {
     writeFileSync(`${p}.tmp`, JSON.stringify(value, null, 2));
     renameSync(`${p}.tmp`, p);
   }
+  async list(key: string, n: number) {
+    const v = await this.get(key);
+    return Array.isArray(v) ? v.slice(0, n) : [];
+  }
 }
 
 export class MemoryKv implements Kv {
@@ -88,6 +99,10 @@ export class MemoryKv implements Kv {
   }
   async set(key: string, value: unknown) {
     this.m.set(key, JSON.stringify(value));
+  }
+  async list(key: string, n: number) {
+    const v = await this.get(key);
+    return Array.isArray(v) ? v.slice(0, n) : [];
   }
 }
 

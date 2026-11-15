@@ -22,9 +22,9 @@ export const RESET_OFFSET: Record<AcctId, number> = { breakout: 30 * 60_000, pro
 export const FEE: Record<AcctId, number> = { breakout: 0.08, propr: 0.09 };
 export const DAY = 86_400_000;
 
-export type Account = { size: number; plan: Plan; split: number; stage: "eval" | "funded"; since: string | null };
+export type Account = { size: number; plan: Plan; split: number; stage: "eval" | "passed" | "funded"; since: string | null };
 export const ACCOUNT_DEFAULT: Record<AcctId, Account> = {
-  breakout: { size: 10_000, plan: "pro", split: 90, stage: "eval", since: null },
+  breakout: { size: 10_000, plan: "pro", split: 90, stage: "passed", since: null },
   propr: { size: 10_000, plan: "classic", split: 80, stage: "eval", since: null },
 };
 

@@ -144,11 +144,20 @@ The key is read only from the environment, sent only in the `X-API-Key` header t
 3. Leave `PROPR_LIVE` unset for a run or two: the summary then shows your real account and the exact orders it would send.
 4. Set variable `PROPR_LIVE` to `true`. Turn it off again by deleting it or setting `PROPR_KILL` to `true`.
 
-## Trading journal (pre-trade gate)
+## Trading Desk web app (Today, journal and pre-trade gate, accounts)
 
-A small web app for the journal and its hard limits. It runs on Vercel as one function (`api/server.ts`, Bun runtime),
-with the journal kept in Upstash Redis; locally, `bun run journal` serves it on http://127.0.0.1:8787 from JSON files in
+A small password-protected web app with three tabs. It runs on Vercel as one function (`api/server.ts`, Bun runtime),
+with everything kept in Upstash Redis; locally, `bun run journal` serves it on http://127.0.0.1:8787 from JSON files in
 `data/`.
+
+- **Today:** the regime, the last 24 hours of scan ideas (one per coin, side and setup, newest kept) with the ladder the
+  executor would build for each and whether it would take it, and the auto-trader settings. "Gate it" puts an idea in
+  the journal's form and runs the gate. It reads only what the scan stored (see Trading Desk feed below): one Redis read
+  when the tab opens or on Refresh, nothing in the background.
+- **Journal:** the gate, open and closed trades and the gate log, as below.
+- **Accounts:** where each account stands (evaluation, passed with funding pending, funded), the $10K to $100K plan on
+  both firms with the current stage and the payouts the next rung needs, the regime pace table with the current regime
+  highlighted, the budget route and cheaper ways to buy, plus account settings and payouts.
 
 - **Gate:** every trade gets GO or BLOCK before it can be logged, with the size, units and leverage for both accounts.
   A blocked trade can only be recorded as an attempt; one already on the exchange can be logged with "I already entered
@@ -189,7 +198,12 @@ The Trading Desk page opens on **Today**: every idea of today's runs with the la
 
 The page can only retune or pause the executor. It never sees or sets `PROPR_LIVE`, `PROPR_API_KEY` or `PROPR_ACCOUNT_ID`; its pause can turn the kill switch on, never off; every value is clamped to the same ranges as the repo variables.
 
-Off until both are set:
+The scan sends each run to every target that's set:
+
+- **Upstash Redis (the web app):** repo variable `KV_REST_API_URL` (`https://<name>.upstash.io`; nothing else is
+  accepted) and repo secret `KV_REST_API_TOKEN`, the same values as the Vercel project's Upstash store. The last 28 runs
+  are kept (`perp-radar:feed:runs`), and the settings saved on the Today tab (`perp-radar:desk:settings`) are read first.
+- **Supabase (the claude.ai Trading Desk artifact):** off until both are set:
 
 1. Run `sql/trading-desk-feed.sql` once in the Supabase project the page reads (hypertrade's). Two tables, RLS on with no policies, so only the service role and the SQL editor reach them; runs older than 14 days are pruned.
 2. Repo variable `SUPABASE_URL` (`https://<ref>.supabase.co`; nothing else is accepted) and repo secret `SUPABASE_SERVICE_ROLE_KEY`.
