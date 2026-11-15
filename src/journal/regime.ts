@@ -1,31 +1,30 @@
 // The regime read the gate uses: the scanner's own higher-timeframe read (Hyperliquid daily candles plus hl-cycles),
-// refreshed hourly. It can only lower risk and cap Propr's leverage; it never raises anything.
+// refreshed hourly and kept in the store with the journal. It can only lower risk and cap Propr's leverage; it never
+// raises anything.
 import { CORE } from "../config.ts";
 import { DEFAULT_HL_CYCLES_URL, regimeFor, stanceFor, type MarketRegime } from "../regime.ts";
 import { readRegime } from "../scan.ts";
 import type { RegimeFit } from "./engine.ts";
+import type { RegimeCache } from "./store.ts";
 
 const TTL_MS = 3_600_000;
-let cache: { at: number; m: MarketRegime | null; error: string | null } | null = null;
-let inflight: Promise<void> | null = null;
+const RETRY_MS = 5 * 60_000;
 
-export function refreshRegime(env: Record<string, string | undefined>, now = Date.now()): Promise<void> {
-  if (inflight) return inflight;
+/** One fresh read. Never throws: a failed read comes back with its reason and no regime. */
+export async function readRegimeNow(env: Record<string, string | undefined>, now = Date.now(), fetchFn: typeof fetch = fetch): Promise<RegimeCache> {
   const url = env.HL_CYCLES_URL?.trim();
   const cycleUrl = url === "off" ? null : url || DEFAULT_HL_CYCLES_URL;
   const venues: Record<string, string> = {};
-  inflight = readRegime([...CORE], fetch, now, cycleUrl, venues)
-    .then((m) => void (cache = { at: Date.now(), m, error: m ? null : venues.daily && venues.daily !== "ok" ? venues.daily : "not enough daily history" }))
-    .catch((e) => void (cache = { at: Date.now(), m: cache?.m ?? null, error: e instanceof Error ? e.message : String(e) }))
-    .finally(() => (inflight = null));
-  return inflight;
+  try {
+    const m = await readRegime([...CORE], fetchFn, now, cycleUrl, venues);
+    return { at: now, m, error: m ? null : venues.daily && venues.daily !== "ok" ? venues.daily : "not enough daily history" };
+  } catch (e) {
+    return { at: now, m: null, error: e instanceof Error ? e.message : String(e) };
+  }
 }
 
-/** The cached read; starts a refresh in the background when it's older than an hour. */
-export function currentRegime(env: Record<string, string | undefined>): { m: MarketRegime | null; at: number | null; error: string | null } {
-  if (!cache || Date.now() - cache.at > (cache.m ? TTL_MS : 5 * 60_000)) void refreshRegime(env);
-  return { m: cache?.m ?? null, at: cache?.at ?? null, error: cache?.error ?? null };
-}
+/** Hourly, or five minutes after a failed read. */
+export const regimeStale = (c: RegimeCache | null, now = Date.now()) => !c || now - c.at > (c.m ? TTL_MS : RETRY_MS);
 
 /** The same weighting the executor gives an idea, for a trade he types (no setup bonus). */
 export function regimeFit(m: MarketRegime | null, coin: string, side: "long" | "short"): RegimeFit | null {

@@ -1,5 +1,0 @@
-# Caddy in front of the journal: HTTPS certificates are automatic. Point a DNS name at the box first.
-# The journal itself asks for JOURNAL_PASSWORD; keep it listening on 127.0.0.1 so only Caddy reaches it.
-journal.example.com {
-	reverse_proxy 127.0.0.1:8787
-}

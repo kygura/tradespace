@@ -4,7 +4,7 @@
 export const VISION_MODEL_DEFAULT = "claude-sonnet-5-5";
 const API = "https://api.anthropic.com/v1/messages";
 const TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
 export type ReadFields = {
   firm: "breakout" | "propr" | null;
@@ -50,7 +50,7 @@ export async function readScreenshot(image: Uint8Array, mediaType: string, env: 
   const key = env.ANTHROPIC_API_KEY?.trim();
   if (!key) throw new Error("ANTHROPIC_API_KEY is not set on the server");
   if (!TYPES.has(mediaType)) throw new Error("Send a PNG, JPEG, WebP or GIF screenshot");
-  if (image.byteLength > MAX_IMAGE_BYTES) throw new Error("Screenshot over 5 MB");
+  if (image.byteLength > MAX_IMAGE_BYTES) throw new Error("Screenshot over 4 MB");
   const r = await fetchFn(API, {
     method: "POST",
     headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },

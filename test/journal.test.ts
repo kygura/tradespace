@@ -5,6 +5,8 @@ import { GATE_DOC_DEFAULT, LIMITS_DEFAULT, limitsNow, saveLimits } from "../src/
 import { mergePositions } from "../src/journal/propr-sync.ts";
 import { parseLine, parseNum } from "../src/journal/util.ts";
 import { cleanFields, readScreenshot } from "../src/journal/vision.ts";
+import { createApp, type AppDeps } from "../src/journal/app.ts";
+import { Journal, MemoryKv, RedisKv, kvFromEnv } from "../src/journal/store.ts";
 
 const NOW = Date.UTC(2026, 10, 16, 12, 0);
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -157,5 +159,74 @@ describe("screenshot", () => {
     expect(sent.tool_choice).toEqual({ type: "tool", name: "record_position" });
     expect(out).toMatchObject({ pair: "ETH", side: "short", stop: 1890 });
     await expect(readScreenshot(new Uint8Array([1]), "image/png", {}, f)).rejects.toThrow("ANTHROPIC_API_KEY");
+  });
+});
+
+describe("app (Vercel shape)", () => {
+  const regime = async (_env: Record<string, string | undefined>, now: number) => ({ at: now, m: null, error: "offline in tests" });
+  const make = (env: Record<string, string | undefined> = {}, extra: Partial<AppDeps> = {}) => {
+    const journal = new Journal(new MemoryKv());
+    return { journal, app: createApp({ env, journal, readRegimeFn: regime, waitMs: 2000, ...extra }) };
+  };
+  const req = (path: string, init?: RequestInit) => new Request("https://j.example" + path, init);
+
+  test("paths rewritten to /api/server reach the right route, and the page is served", async () => {
+    const { app } = make();
+    const s = await app(req("/api/server?__path=/api/state"));
+    expect(s.status).toBe(200);
+    expect((await s.json()).storage).toBe("memory");
+    const page = await app(req("/api/server?__path=/"));
+    expect(page.headers.get("content-type")).toContain("text/html");
+    expect(await page.text()).toContain("<title>Trading Journal</title>");
+  });
+  test("the password guards everything", async () => {
+    const { app } = make({ JOURNAL_PASSWORD: "pw" });
+    expect((await app(req("/api/state"))).status).toBe(401);
+    const ok = await app(req("/api/state", { headers: { authorization: "Basic " + btoa("x:pw") } }));
+    expect(ok.status).toBe(200);
+  });
+  test("a logged trade is saved in the store and gated", async () => {
+    const { app, journal } = make();
+    const r = await app(req("/api/trades", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ line: "propr eth long 1850 sl 1810 tp 1940", kind: "open" }) }));
+    expect((await r.json()).saved).toBe("open");
+    const blocked = await app(req("/api/trades", { method: "POST", body: JSON.stringify({ line: "propr eth long 1850 tp 1940", kind: "open" }) }));
+    expect((await blocked.json()).saved).toBe("blocked");
+    const d = await journal.read();
+    expect(d.trades.map((t) => t.status)).toEqual(["open", "blocked"]);
+  });
+  test("a page load reads Propr when due, keeps the read, and doesn't read again within the minute", async () => {
+    let reads = 0;
+    const readProprFn = (async () => {
+      reads++;
+      return { live: { readAt: new Date().toISOString(), accountId: "a", startingBalance: 10_000, balance: 10_050, equity: 10_050, dayStartBalance: 10_000, openRiskUsd: 0, unprotected: [], firmLeverage: 5 }, positions: [], fills: [] };
+    }) as unknown as AppDeps["readProprFn"];
+    const { app, journal } = make({ PROPR_API_KEY: "k" }, { readProprFn });
+    await app(req("/api/state"));
+    await app(req("/api/state"));
+    expect(reads).toBe(1);
+    expect((await journal.meta()).propr.live?.equity).toBe(10_050);
+    expect((await journal.meta()).regime?.error).toBe("offline in tests");
+  });
+});
+
+describe("redis store", () => {
+  test("GET and SET over the REST API, one JSON value per key", async () => {
+    const db = new Map<string, string>();
+    const calls: string[][] = [];
+    const f = (async (_url: string, init: RequestInit) => {
+      const args = JSON.parse(String(init.body)) as string[];
+      calls.push(args);
+      if (args[0] === "SET") db.set(args[1]!, args[2]!);
+      return new Response(JSON.stringify({ result: args[0] === "GET" ? (db.get(args[1]!) ?? null) : "OK" }));
+    }) as unknown as typeof fetch;
+    const j = new Journal(new RedisKv("https://r.example", "t", "perp-radar:", f));
+    expect((await j.read()).trades).toEqual([]);
+    await j.update((d) => void (d.accounts.breakout.size = 25_000));
+    expect((await j.read()).accounts.breakout.size).toBe(25_000);
+    expect(calls[2]![0]).toBe("SET");
+    expect(calls[2]![1]).toBe("perp-radar:journal");
+  });
+  test("on Vercel without Redis it says so instead of writing files that vanish", () => {
+    expect(() => kvFromEnv({ VERCEL: "1" })).toThrow("Upstash Redis");
   });
 });

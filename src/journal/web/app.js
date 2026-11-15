@@ -261,6 +261,23 @@ async function addTrade(kind) {
 
 // ---------- screenshot ----------
 
+// The server takes up to 4 MB. Big or huge screenshots are scaled to 2000 px on the long side first; the numbers stay
+// readable at that size.
+async function shrink(file) {
+  const MAX_SIDE = 2000;
+  const bmp = await createImageBitmap(file).catch(() => null);
+  if (!bmp) return file;
+  const scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+  if (scale === 1 && file.size <= 3.5 * 1024 * 1024) return file;
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * scale);
+  c.height = Math.round(bmp.height * scale);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  let blob = await new Promise((r) => c.toBlob(r, "image/png"));
+  if (!blob || blob.size > 3.5 * 1024 * 1024) blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.9));
+  return blob ? new File([blob], "shot." + (blob.type === "image/png" ? "png" : "jpg"), { type: blob.type }) : file;
+}
+
 async function readShot(file) {
   if (!file || !file.type.startsWith("image/")) return;
   if (!S.vision) {
@@ -268,11 +285,11 @@ async function readShot(file) {
     $("shot-state").textContent = "Screenshot reading is off: ANTHROPIC_API_KEY isn't set on the server.";
     return;
   }
-  const fd = new FormData();
-  fd.append("image", file);
   $("shot-state").hidden = false;
   $("shot-state").textContent = "Reading the screenshot…";
   try {
+    const fd = new FormData();
+    fd.append("image", await shrink(file));
     const { fields: f } = await api("/api/screenshot", { method: "POST", body: fd });
     setFields({ account: f.firm || $("f-account").value, pair: f.pair || "", side: f.side || $("f-side").value, entry: f.entry ?? "", stop: f.stop ?? "", target: f.target ?? "", risk_pct: "", leverage: f.leverage ?? "" });
     source = "screenshot";
@@ -406,5 +423,7 @@ async function refresh() {
     $("sync-state").textContent = e.message;
   }
 }
+// Once a minute while the page is in front (each load reads Propr when due); at once when it comes back.
 refresh();
-setInterval(refresh, 30_000);
+setInterval(() => document.visibilityState === "visible" && refresh(), 60_000);
+document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && refresh());

@@ -146,8 +146,9 @@ The key is read only from the environment, sent only in the `X-API-Key` header t
 
 ## Trading journal (pre-trade gate)
 
-A small web app for the journal and its hard limits: `bun run journal`, then open http://127.0.0.1:8787. One JSON file
-holds everything (`data/journal.json`); no database.
+A small web app for the journal and its hard limits. It runs on Vercel as one function (`api/server.ts`, Bun runtime),
+with the journal kept in Upstash Redis; locally, `bun run journal` serves it on http://127.0.0.1:8787 from JSON files in
+`data/`.
 
 - **Gate:** every trade gets GO or BLOCK before it can be logged, with the size, units and leverage for both accounts.
   A blocked trade can only be recorded as an attempt; one already on the exchange can be logged with "I already entered
@@ -156,24 +157,31 @@ holds everything (`data/journal.json`); no database.
   majors, 0.5× alts, halved below −4%), open risk ≤ 1% per account, one alt at a time, day stop −1.5% or 2 losses, week
   stop −3%, 30 minutes after a loss, each firm's daily limit, floor, leverage and size caps, the regime's risk and
   Propr leverage caps, and no position offsetting one on the other firm.
-- **Propr:** with `PROPR_API_KEY` set, the server reads the account every minute (balance, equity, positions, their
-  stops and targets, fills) and mirrors positions into the journal: new ones are added and gated, rows he logged first
-  are linked, closed ones are closed from their fills. It uses only Propr's read endpoints; the journal never places,
-  changes or cancels an order. Room to the daily limit and the floor comes from Propr's own equity.
+- **Propr:** with `PROPR_API_KEY` set, opening or refreshing the page reads the account when the last read is over a
+  minute old (balance, equity, positions, their stops and targets, fills) and mirrors positions into the journal: new
+  ones are added and gated, rows he logged first are linked, closed ones are closed from their fills. "Sync Propr" reads
+  it at once. It uses only Propr's read endpoints; the journal never places, changes or cancels an order. Room to the
+  daily limit and the floor comes from Propr's own equity. There is no background poller: a position opened and closed
+  while the page is shut is picked up from its fills on the next load.
 - **Breakout:** typed by hand (one line or the fields), or from a screenshot: drop, paste or pick it, Claude reads the
-  position into the fields (`ANTHROPIC_API_KEY`), he checks them, and the gate runs as for a typed trade.
-- **Regime:** the scanner's own read (Hyperliquid daily candles plus hl-cycles), refreshed hourly. It can only lower risk
-  and cap Propr leverage.
+  position into the fields (`ANTHROPIC_API_KEY`), he checks them, and the gate runs as for a typed trade. Screenshots
+  over 2000 px are scaled down in the browser (the function takes up to 4 MB).
+- **Regime:** the scanner's own read (Hyperliquid daily candles plus hl-cycles), read hourly on page load and kept with
+  the journal. It can only lower risk and cap Propr leverage.
 
-### Run it on the Hetzner box
+### Deploy on Vercel (free plan)
 
-1. Install Bun, clone the repo to `/opt/perp-radar` as a `perp` user, run `bun install`, create `/opt/perp-radar/data`.
-2. Put the secrets in `/etc/perp-radar/journal.env` (`chmod 600`): `JOURNAL_PASSWORD`, `PROPR_API_KEY`,
-   `ANTHROPIC_API_KEY`, and `PROPR_ACCOUNT_ID` if there is more than one Propr account. GitHub secrets don't reach the
-   box, so `PROPR_API_KEY` has to be set here too. See `.env.example` for the rest.
-3. `deploy/journal.service` runs it under systemd on 127.0.0.1:8787; `deploy/Caddyfile.example` puts HTTPS in front.
-   Without a password the server refuses to listen anywhere but localhost.
-4. Back up `data/journal.json` (it is the whole journal).
+1. Vercel → Add New → Project → import `kygura/perp-radar`. Leave the framework as Other; `vercel.json` sets the Bun
+   runtime, the single function and the routes.
+2. In the new project, Storage → Upstash for Redis → create the free database and connect it. That sets
+   `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
+3. Settings → Environment Variables: `JOURNAL_PASSWORD` (the page asks for it; any user name), `PROPR_API_KEY`,
+   `ANTHROPIC_API_KEY`, and `PROPR_ACCOUNT_ID` if there is more than one Propr account. Redeploy.
+4. Open the production URL. Without `JOURNAL_PASSWORD` or Redis the function answers with what's missing and serves
+   nothing else.
+
+Free-tier fit: one function call per page load (once a minute while the tab is in front, none while it's hidden) and a
+few Redis commands each, well under Upstash's free monthly allowance.
 
 ## Trading Desk feed
 
