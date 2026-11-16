@@ -56,18 +56,20 @@ bun test
 
 ## Alerts every 4–8 hours
 
-Three ways, cheapest first:
+Four ways, cheapest first:
 
 1. **The Claude routine** that already runs at 9:13, 13:13, 17:13 and 21:13 (Canary time) can run this scan and post what it finds.
 2. **Your own machine**: cron `13 */6 * * * cd perp-radar && bun run scan --notify`.
-3. **GitHub Actions** (by hand only): `.github/workflows/scan.yml` runs when started from the Actions tab (Run workflow). Its schedule moved to the Hetzner box. Each run's table is in the run's summary and its JSON in the run's artifact. Add `NTFY_TOPIC` as a repo secret to get pushes.
-4. **The Hetzner box, next to Hypertrade**: `src/scheduler.ts` in a small container, same four UTC slots. See the next section. This is the way to go while Actions is out of minutes on this private repo.
+3. **GitHub Actions** (on): `.github/workflows/scan.yml` runs at 09:13, 13:13, 17:13 and 21:13 UTC, about 120 Actions minutes a month, and can also be started by hand. Each run's table is in the run's summary and its JSON in the run's artifact. Add `NTFY_TOPIC` as a repo secret to get pushes.
+4. **A server (optional)**: `src/scheduler.ts` in a small container, same four UTC slots. See the next section. Use it only instead of Actions, never alongside it, or every slot runs twice and sends duplicate alerts.
 
-## Scan on the Hetzner box (Coolify)
+## Scan on the Hetzner box (Coolify), optional
 
-`bun run scheduler` stays up and runs `bun run src/cli.ts --notify --execute --publish` at 09:13, 13:13, 17:13 and 21:13 UTC, the same run Actions made: state in `state/`, the Today feed to Upstash, pushes to ntfy, the Propr executor (dry run unless `PROPR_LIVE` says otherwise). Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on the CX23 with Hypertrade.
+Actions runs the scan today. Deploy this only if you move the scan off Actions, and then drop the `schedule:` trigger from `.github/workflows/scan.yml` (keep `workflow_dispatch`) in the same change.
 
-In Coolify, on the project that holds Hypertrade:
+`bun run scheduler` stays up and runs `bun run src/cli.ts --notify --execute --publish` at 09:13, 13:13, 17:13 and 21:13 UTC, the same run Actions made: state in `state/`, the Today feed to Upstash, pushes to ntfy, the Propr executor (dry run unless `PROPR_LIVE` says otherwise). Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
+
+In Coolify:
 
 1. **New resource → Private repository (GitHub App)**, repo `kygura/perp-radar`, branch `main`, build pack **Dockerfile**, Dockerfile location `/deploy/scan.Dockerfile`, base directory `/`.
 2. No domain and no port: it serves nothing. Turn Coolify's HTTP health check off; the image has its own (the scheduler's heartbeat in `state/scheduler.json`).
@@ -76,8 +78,6 @@ In Coolify, on the project that holds Hypertrade:
 5. For the first deploy add `SCAN_ON_START=1` to see a run at once in the logs (`scan: exit 0`), then remove it.
 
 Optional: `SCAN_TIMES` (UTC, comma-separated, default `09:13,13:13,17:13,21:13`), `SCAN_ARGS` (default `--notify --execute --publish`), `SCAN_TIMEOUT_SECONDS` (300), `SCAN_KEEP_REPORTS` (timestamped files kept in `out/`, 56).
-
-`.github/workflows/scan.yml` no longer has a schedule, so the box is the only thing running the four daily scans; the workflow can still be started by hand.
 
 ## Regime
 
