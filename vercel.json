@@ -4,7 +4,15 @@
   "bunVersion": "1.4.x",
   "outputDirectory": "vercel-static",
   "functions": {
-    "api/server.ts": { "includeFiles": "src/journal/web/**", "maxDuration": 30 }
+    "api/server.ts": {
+      "includeFiles": "src/journal/web/**",
+      "maxDuration": 30
+    }
   },
-  "rewrites": [{ "source": "/:path*", "destination": "/api/server?__path=/:path*" }]
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/api/server?__path=/$1"
+    }
+  ]
 }
