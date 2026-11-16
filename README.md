@@ -60,8 +60,8 @@ Five ways, cheapest first:
 
 1. **The Claude routine** that already runs at 9:13, 13:13, 17:13 and 21:13 (Canary time) can run this scan and post what it finds.
 2. **Your own machine**: cron `13 */6 * * * cd tradespace && bun run scan --notify`.
-3. **Fly.io** (primary, on): `src/scheduler.ts` on one small Fly Machine runs the four UTC slots. See "Scan on Fly.io".
-4. **GitHub Actions** (backup, off): `.github/workflows/scan.yml` keeps the same schedule, but it only runs when the repository variable `SCAN_RUNNER` is `actions`. Its **Run workflow** button always works. Each run's table is in the run's summary and its JSON in the run's artifact. See "Switching runners".
+3. **GitHub Actions** (default): `.github/workflows/scan.yml` runs the four UTC slots unless the repository variable `SCAN_RUNNER` is `fly`. Its **Run workflow** button always works. Each run's table is in the run's summary and its JSON in the run's artifact. From GitHub's US runners Binance and Bybit refuse the requests, so a run reads Hyperliquid and OKX only.
+4. **Fly.io** (fallback): `src/scheduler.ts` on one small Fly Machine runs the same slots from Frankfurt, all four venues. It covers the scan while Actions minutes are used up (until they reset on 1 December) or Actions is down. See "Scan on Fly.io" and "Switching runners".
 5. **A server**: the same scheduler in a container next to other services (Hetzner section below). Run the scheduler in one place only, or every slot runs twice and sends duplicate alerts.
 
 ## Scan on Fly.io
@@ -76,34 +76,33 @@ First deploy, from the repo root:
 4. `fly secrets set` with the scan's settings (the values the Actions secrets and variables had): `KV_REST_API_URL`, `KV_REST_API_TOKEN`, `NTFY_TOPIC`, `PROPR_API_KEY`, `PROPR_ACCOUNT_ID`, any `PROPR_*` tuning, `HL_CYCLES_URL` if set, and `SCAN_ON_START=1` for the first check.
 5. `fly deploy`
 6. `fly logs`: expect `scan: exit 0` and `Trading Desk feed: sent`, then `fly secrets unset SCAN_ON_START`.
+7. `gh variable set SCAN_RUNNER --body fly --repo kygura/tradespace`, so the Actions schedule stands down while Fly runs.
 
 If the Machine runs out of memory (`Out of memory` in `fly logs`), `fly scale memory 512` (about $3.69 a month).
 
 ## Switching runners
 
-Fly.io and GitHub Actions run the same scan on the same four slots. Only one of them should be on, or each slot runs twice and sends duplicate alerts.
+GitHub Actions and Fly.io run the same scan on the same four slots. Only one of them should be on, or each slot runs twice and sends duplicate alerts. `SCAN_RUNNER` decides for Actions; `fly scale count` decides for Fly.
 
-To move the scan to Actions (Fly down, or from 1 December when Actions minutes reset):
-
-```
-fly scale count 0 --app tradespace
-gh variable set SCAN_RUNNER --body actions --repo kygura/tradespace
-```
-
-Actions also needs the scan's settings as repository secrets and variables (README "Trading Desk feed" and the env block in `scan.yml`).
-
-To move it back to Fly.io:
+Hand the scan to Fly.io (Actions minutes used up, or Actions down):
 
 ```
-gh variable delete SCAN_RUNNER --repo kygura/tradespace
+gh variable set SCAN_RUNNER --body fly --repo kygura/tradespace
 fly scale count 1 --app tradespace
 ```
 
-Each run on Actions bills at least one minute, so four a day is about 120 of the 2,000 free minutes a month. The scan state does not move between the two: each keeps its own (`state/` on the Fly volume, the Actions cache), so the first run after a switch may resend an alert the other already sent.
+Hand it back to Actions (the default, for example when the minutes reset on 1 December):
+
+```
+fly scale count 0 --app tradespace
+gh variable delete SCAN_RUNNER --repo kygura/tradespace
+```
+
+A stopped Fly app keeps its volume (about $0.15 a month) and starts again with `fly scale count 1`. Actions needs the scan's settings as repository secrets and variables (README "Trading Desk feed" and the env block in `scan.yml`). Each Actions run bills at least one minute, so four a day is about 120 of the 2,000 free minutes a month. The scan state does not move between the two: each keeps its own (`state/` on the Fly volume, the Actions cache), so the first run after a switch may resend an alert the other already sent.
 
 ## Scan on the Hetzner box (Coolify), optional
 
-Fly.io runs the scan today. Deploy this only if you move the scan here, and then stop the Fly app (`fly scale count 0`) in the same step.
+Deploy this only if you move the scan here, and in the same step stop the other runner (`fly scale count 0`, or `SCAN_RUNNER=fly` with Fly stopped, so Actions stands down).
 
 `bun run scheduler` stays up and runs `bun run src/cli.ts --notify --execute --publish` at 09:13, 13:13, 17:13 and 21:13 UTC, the same run Actions made: state in `state/`, the Today feed to Upstash, pushes to ntfy, the Propr executor (dry run unless `PROPR_LIVE` says otherwise). Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
 

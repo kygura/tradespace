@@ -1,9 +1,9 @@
 name: scan
 
-# Backup runner. Fly.io is the primary home of the four daily runs (09:13, 13:13, 17:13 and 21:13 UTC; fly.toml and
-# README "Scan on Fly.io"). The schedule below only runs when the repository variable SCAN_RUNNER is "actions";
-# otherwise each scheduled job is skipped before it starts and uses no Actions minutes. Run workflow always works.
-# Switch one way or the other in a single step (README "Switching runners") so a slot never runs twice.
+# Default runner for the four daily runs (09:13, 13:13, 17:13 and 21:13 UTC). The schedule runs unless the repository
+# variable SCAN_RUNNER is "fly", which hands the slots to the Fly.io Machine (fly.toml, README "Scan on Fly.io"); with
+# it set, each scheduled job is skipped before it starts and uses no Actions minutes. Run workflow always works.
+# Switch in a single step each way (README "Switching runners") so a slot never runs twice.
 # GitHub's runners are in the US, where Binance and Bybit refuse the requests; a run from here works from
 # Hyperliquid and OKX alone and says so in its venues line.
 on:
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   scan:
-    if: github.event_name == 'workflow_dispatch' || vars.SCAN_RUNNER == 'actions'
+    if: github.event_name == 'workflow_dispatch' || vars.SCAN_RUNNER != 'fly'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

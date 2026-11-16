@@ -1,4 +1,5 @@
-# The scan on Fly.io (README, "Scan on Fly.io"). One small Machine, no ports: src/scheduler.ts runs the scan at
+# The scan's fallback runner on Fly.io (README, "Scan on Fly.io"); GitHub Actions is the default. When this runs, set
+# the repository variable SCAN_RUNNER=fly so Actions stands down. One small Machine, no ports: src/scheduler.ts runs at
 # 09:13, 13:13, 17:13 and 21:13 UTC and keeps its state on the volume. The Trading Desk web app stays on Vercel.
 # The app name must be unique on Fly; change it here if `fly apps create` says it is taken.
 app = "tradespace"
