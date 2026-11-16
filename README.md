@@ -163,9 +163,11 @@ The key is read only from the environment, sent only in the `X-API-Key` header t
 
 ## Trading Desk web app (Today, journal and pre-trade gate, accounts)
 
-A small password-protected web app with three tabs. It runs on Vercel as one function (`api/server.ts`, Bun runtime),
-with everything kept in Upstash Redis; locally, `bun run journal` serves it on http://127.0.0.1:8787 from JSON files in
-`data/`.
+A password-protected API (`src/journal/app.ts`, `/api/*`) for the desk. It runs on Vercel as one function
+(`api/server.ts`, Bun runtime), with everything kept in Upstash Redis; locally, `bun run journal` serves it on
+http://127.0.0.1:8787 from JSON files in `data/`. The frontend is being rebuilt from `docs/frontend-spec.md`; until then
+`/` shows a placeholder. Sign-in is `POST /api/login {password}`, which sets a 30-day session cookie; scripts can still
+send Basic auth. What the desk covers:
 
 - **Today:** the regime, the last 24 hours of scan ideas (one per coin, side and setup, newest kept) with the ladder the
   executor would build for each and whether it would take it, and the auto-trader settings. "Gate it" puts an idea in
@@ -197,11 +199,11 @@ with everything kept in Upstash Redis; locally, `bun run journal` serves it on h
 
 ### Deploy on Vercel (free plan)
 
-1. Vercel → Add New → Project → import `kygura/perp-radar`. Leave the framework as Other; `vercel.json` sets the Bun
+1. Vercel → Add New → Project → import `kygura/tradespace`. Leave the framework as Other; `vercel.json` sets the Bun
    runtime, the single function and the routes.
 2. In the new project, Storage → Upstash for Redis → create the free database and connect it. That sets
    `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
-3. Settings → Environment Variables: `JOURNAL_PASSWORD` (the page asks for it; any user name), `PROPR_API_KEY`,
+3. Settings → Environment Variables: `JOURNAL_PASSWORD` (the sign-in password), `PROPR_API_KEY`,
    `ANTHROPIC_API_KEY`, and `PROPR_ACCOUNT_ID` if there is more than one Propr account. Redeploy.
 4. Open the production URL. Without `JOURNAL_PASSWORD` or Redis the function answers with what's missing and serves
    nothing else.

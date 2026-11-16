@@ -5,14 +5,13 @@
   "outputDirectory": "vercel-static",
   "functions": {
     "api/server.ts": {
-      "includeFiles": "src/journal/web/**",
       "maxDuration": 30
     }
   },
   "rewrites": [
     {
-      "source": "/(.*)",
-      "destination": "/api/server?__path=/$1"
+      "source": "/api/(.*)",
+      "destination": "/api/server?__path=/api/$1"
     }
   ]
 }

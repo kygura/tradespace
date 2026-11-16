@@ -1,9 +1,9 @@
-// The journal's HTTP app: one fetch handler for the page and its API. src/journal/server.ts runs it locally and
+// The journal's HTTP API: one fetch handler for /api/*. The frontend is built separately (docs/frontend-spec.md). src/journal/server.ts runs it locally and
 // api/server.ts runs it as one Vercel Function. Nothing here places, changes or cancels an order.
 //
 // No timers: the Propr read (every 60 s at most) and the regime read (hourly) run when the page asks for its state and
 // they're due, and their results are kept in the store, so a cold instance starts from the last read.
-import { timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
@@ -28,17 +28,10 @@ export type AppDeps = {
   waitMs?: number;
 };
 
-const WEB_FILES = { "/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/desk.js": "desk.js", "/style.css": "style.css" } as Record<string, string>;
-const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
-
-/** The page's files: next to this module locally, under the project root in a Vercel bundle (includeFiles). */
-function webFile(name: string): string | null {
-  for (const dir of [join(import.meta.dir, "web"), join(process.cwd(), "src/journal/web")]) {
-    const p = join(dir, name);
-    if (existsSync(p)) return readFileSync(p, "utf8");
-  }
-  return null;
-}
+const SESSION_COOKIE = "desk_session";
+const SESSION_DAYS = 30;
+/** Reachable without a session. */
+const PUBLIC_API = new Set(["/api/login", "/api/session"]);
 
 function toDraft(b: Record<string, unknown>): { draft: Draft | null; filled: Record<string, unknown>; missing: string[] } {
   const p = typeof b.line === "string" && b.line.trim() ? parseLine(b.line) : {};
@@ -169,14 +162,66 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
   const bad = (msg: string, status = 400) => json({ error: msg }, status);
 
+  const safeEqual = (x: string, y: string) => {
+    const a = Buffer.from(x);
+    const b = Buffer.from(y);
+    return a.length === b.length && timingSafeEqual(a, b);
+  };
+
+  // A signed session cookie: "<expiry seconds>.<HMAC of it keyed by the password>". No server-side state, and changing
+  // JOURNAL_PASSWORD signs everyone out.
+  const sign = (exp: number) => createHmac("sha256", PASSWORD).update("desk-session:" + exp).digest("base64url");
+
+  function cookieOf(req: Request, name: string): string | null {
+    for (const part of (req.headers.get("cookie") ?? "").split(";")) {
+      const i = part.indexOf("=");
+      if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+    }
+    return null;
+  }
+
+  function sessionOk(req: Request): boolean {
+    const v = cookieOf(req, SESSION_COOKIE);
+    if (!v) return false;
+    const [e, sig] = v.split(".");
+    const exp = Number(e);
+    if (!sig || !Number.isInteger(exp) || exp * 1000 < Date.now()) return false;
+    return safeEqual(sig, sign(exp));
+  }
+
+  function setSession(req: Request, value: string, maxAge: number): string {
+    const secure = new URL(req.url).protocol === "https:" || req.headers.get("x-forwarded-proto") === "https";
+    return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+  }
+
+  /** The page's session cookie, or Basic auth for scripts and curl. */
   function authed(req: Request): boolean {
     if (!PASSWORD) return true;
+    if (sessionOk(req)) return true;
     const h = req.headers.get("authorization") ?? "";
     if (!h.startsWith("Basic ")) return false;
     const pass = Buffer.from(h.slice(6), "base64").toString("utf8").split(":").slice(1).join(":");
-    const a = Buffer.from(pass);
-    const b = Buffer.from(PASSWORD);
-    return a.length === b.length && timingSafeEqual(a, b);
+    return safeEqual(pass, PASSWORD);
+  }
+
+  const noContent = (cookie: string) => new Response(null, { status: 204, headers: { "set-cookie": cookie, "cache-control": "no-store" } });
+
+  /** POST /api/login {password}, POST /api/logout, GET /api/session; null for any other path. */
+  async function signIn(req: Request, path: string): Promise<Response | null> {
+    if (path === "/api/session" && req.method === "GET") return json({ authed: authed(req), passwordRequired: !!PASSWORD });
+    if (path === "/api/login" && req.method === "POST") {
+      if (!sameOrigin(req)) return bad("Cross-origin sign-in refused", 403);
+      if (!PASSWORD) return json({ authed: true });
+      const b = (await req.json().catch(() => ({}))) as { password?: unknown };
+      if (!safeEqual(String(b.password ?? ""), PASSWORD)) {
+        await new Promise((r) => setTimeout(r, 800));
+        return bad("Wrong password", 401);
+      }
+      const exp = Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400;
+      return noContent(setSession(req, `${exp}.${sign(exp)}`, SESSION_DAYS * 86400));
+    }
+    if (path === "/api/logout" && req.method === "POST") return noContent(setSession(req, "", 0));
+    return null;
   }
 
   /** Writes must come from this page: same origin when the browser sends one. */
@@ -184,7 +229,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     const o = req.headers.get("origin");
     if (!o) return true;
     try {
-      const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
+      const host = req.headers.get("x-forwarded-host") || req.headers.get("host") || new URL(req.url).host;
       return new URL(o).host === host;
     } catch {
       return false;
@@ -223,13 +268,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   async function route(req: Request): Promise<Response> {
     const path = pathOf(new URL(req.url));
     const method = req.method;
-    if (method === "GET" && WEB_FILES[path]) {
-      const name = WEB_FILES[path]!;
-      const body = webFile(name);
-      if (body == null) return bad("Page files missing from this build", 500);
-      return new Response(body, { headers: { "content-type": TYPES[name.split(".").pop()!]!, "cache-control": "no-store" } });
-    }
-    if (!path.startsWith("/api/")) return bad("Not found", 404);
+    if (!path.startsWith("/api/")) return bad("Not found: this server only answers /api/*", 404);
     if (method !== "GET" && !sameOrigin(req)) return bad("Cross-origin write refused", 403);
 
     if (method === "GET" && path === "/api/state") {
@@ -430,8 +469,12 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   }
 
   return async (req: Request) => {
-    if (!authed(req)) return new Response("Sign in", { status: 401, headers: { "www-authenticate": 'Basic realm="journal", charset="UTF-8"' } });
     try {
+      const path = pathOf(new URL(req.url));
+      const auth = await signIn(req, path);
+      if (auth) return auth;
+      // A plain 401, never a Basic prompt: the frontend shows its own sign-in.
+      if (!authed(req) && !PUBLIC_API.has(path)) return bad("Sign in", 401);
       return await route(req);
     } catch (e) {
       return bad(e instanceof Error ? e.message : String(e), 500);
