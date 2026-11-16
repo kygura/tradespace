@@ -1,0 +1,144 @@
+# Desk frontend: build spec
+
+A prompt for Claude Code, run in a local checkout of `kygura/tradespace` with `kygura/hypertrade` checked out next to it
+(`../hypertrade`). Paste this file, or point Claude Code at it, and let it build the whole thing.
+
+## Goal
+
+Rebuild the Trading Desk frontend from scratch as a proper trading app with real charts, ported from hypertrade's UI and
+in hypertrade's look. The old frontend (plain HTML and two JS files) is gone from this repo; the backend is now an API
+only (`src/journal/app.ts`, `/api/*`). Nothing in the backend's behaviour changes for this work, except the one
+endpoint allowed below.
+
+**Look:** hypertrade's design system, as it is: its tokens (`../hypertrade/src/ui/index.css` `@theme` block and
+`src/ui/themes/*.css`), its default theme (Hyperdash), its theme switcher, Geist and Geist Mono self-hosted, and its
+components. Read `../hypertrade/design-systems/hyperdash/DESIGN.md` before writing any UI. Port components by copying
+them and trimming what tradespace doesn't use; don't restyle them and don't invent a second visual language. The desk
+should feel like a page of hypertrade.
+
+**Desk theme (keep the old desk's warm look):** add one more theme next to hypertrade's, id `desk`, label `DESK`,
+short `DSK`, in `web/src/ui/themes/desk.css` under `:root[data-theme='desk']`, following hypertrade's theme contract
+(`src/ui/themes/README.md`): only contract tokens in the token block, structural hooks under the same selector.
+Hyperdash stays the default; Desk is a choice in the switcher. Unlike hypertrade's themes it follows the system's
+light or dark setting, as the old page did: light values in the block, dark values in an
+`@media (prefers-color-scheme: dark)` block under the same selector, and `scheme: 'system'` in the registry (teach
+`applyTheme` to set `color-scheme: light dark` and the `<meta theme-color>` from the current scheme for that value).
+The old page's values, taken from its `style.css` (still at `git show 9c81e87:src/journal/web/style.css`):
+
+| Old token | Light | Dark | Maps to |
+| :--- | :--- | :--- | :--- |
+| `--bg` | `#f7f3ec` | `#1f1d1a` | `--color-body`, `--color-panel-alt`, `--color-input` |
+| `--card` | `#fffdf8` | `#282521` | `--color-panel`, `--color-panel-header`, `--color-elevated` |
+| `--ink` | `#2f2a24` | `#ece6dc` | `--color-text-primary`, `--color-equity` |
+| `--muted` | `#7d7468` | `#a59c8f` | `--color-text-secondary`, `--color-text-muted` |
+| `--line` | `#e7dfd2` | `#3a362f` | `--color-border`, `--color-selected`, `--color-mom-zero` |
+| `--accent` | `#5b7f6a` | `#8db49b` | `--color-accent`, `--color-primary`, `--color-focus` |
+| `--accent-ink` | `#ffffff` | `#1f1d1a` | `--color-on-accent`, `--color-on-primary` |
+| `--go` | `#3f7a55` | `#8fc7a1` | `--color-green`, `--color-green-text` |
+| `--go-bg` | `#e6f1e8` | `#26362b` | `--color-green-bg`, `--seg-active` |
+| `--block` | `#a8483e` | `#e39a8f` | `--color-red`, `--color-red-text`, `--color-drawdown-line` |
+| `--block-bg` | `#f7e5e1` | `#3d2724` | `--color-red-bg` |
+| `--warn` | `#9a6b1e` | `#d8b26a` | `--color-amber` |
+
+Derive the rest from those (hover and active as `--ink` at 4% and 8%, `--color-border-subtle` as `--line` at 60%,
+amber, info, momentum and drawdown washes as the hue at 10 to 45%), and check text contrast is at least 4.5:1 on
+`--card` in both schemes. Shape and type as the old page: `--radius-panel: 14px`, `--radius-control: 10px`, pill
+buttons, tabs and segmented control (`--seg-radius: 999px`, a padded well with the active pill in `--go-bg`), no
+panel shadow, roomier density (`--panel-pad: 18px`, `--row-h: 32px`, `--gutter: 14px`). Running text in
+`ui-rounded, "SF Pro Rounded", system-ui, sans-serif` at 15px, labels and controls in sentence case with no tracking;
+numbers stay in Geist Mono with tabular figures. Charts read their colours from the tokens, so they follow the theme.
+
+## Stack (same as hypertrade)
+
+Vite, React 19, TypeScript strict, Tailwind 4 (`@tailwindcss/vite`), react-router 7, `lightweight-charts` for price
+charts, `recharts` for equity, drawdown and distributions, `geist` for fonts. Bun for scripts. No other UI library.
+
+## Where it lives
+
+- `web/` holds the app: `web/index.html`, `web/src/**`. One Vite config at the repo root (`vite.config.ts`, `root: "web"`,
+  `build.outDir: "../vercel-static"`, `emptyOutDir: true`). Keep `vercel-static/robots.txt` by putting it in
+  `web/public/`.
+- Scripts in the root `package.json`: `dev:web` (Vite, proxying `/api` to `http://127.0.0.1:8787`), `build:web`
+  (typecheck plus `vite build`), and keep `journal` (the API locally: `bun run journal`).
+- `tsconfig.json`: add `web` with the DOM lib in a separate `tsconfig.web.json` so the server's Bun types stay as they are.
+- `vercel.json`: add `"buildCommand": "bun run build:web"` and `"installCommand": "bun install"`. Keep the function, the
+  `/api/(.*)` rewrite and `outputDirectory: "vercel-static"`. Add an SPA fallback after it:
+  `{ "source": "/((?!api/).*)", "destination": "/index.html" }`.
+- Delete `vercel-static/index.html` (the placeholder); the build writes the real one.
+
+## API (already built; read `src/journal/app.ts` for every field)
+
+All JSON, same origin, session cookie (`credentials: "same-origin"`). Any 401 means signed out: show the sign-in screen.
+
+- `GET /api/session` → `{ authed, passwordRequired }`. Public.
+- `POST /api/login` `{ password }` → 204 and an HttpOnly cookie for 30 days; 401 on a wrong password. Public.
+- `POST /api/logout` → 204, clears the cookie.
+- `GET /api/state` → the whole desk: `accounts`, `limits`, `pending` (limit changes waiting their 24 h), `rules`,
+  `rows` (trades, newest first, with computed R:R, R, P&L), `stats` (per account: firm, balance, progress to target,
+  day and week P&L, open risk, room to daily limit and floor), `payouts`, `propr` (enabled, last read, error, live
+  account), `regime` (`headline`, `label`, `asOf`) or `regimeError`, `vision` (screenshot reading on), `storage`.
+  Reading it may trigger a Propr read (at most once a minute) and a regime read (hourly).
+- `GET /api/today` → `{ runs, source, settings }`: the scan's last runs (ideas with the executor's ladder) and the
+  auto-trader settings.
+- `PUT /api/desk-settings` → saves auto-trader settings.
+- `POST /api/gate` `{ line | fields }` → `{ draft, missing, gate }`: GO/BLOCK with reasons and size. Never logs.
+- `POST /api/trades` `{ line | fields, kind }` → logs (gated; blocked ones are kept as attempts).
+- `DELETE /api/trades/:id`, `POST /api/trades/:id/fill | close | cancel | edit`.
+- `PUT /api/limits`, `PUT /api/accounts/:breakout|propr`, `POST /api/payouts`, `DELETE /api/payouts/:id`.
+- `POST /api/propr/sync` → reads Propr now.
+- `POST /api/screenshot` (multipart `image`, up to 4 MB) → `{ fields }` read from a Breakout screenshot.
+
+Every write returns `{ state }` (or more); replace the client state with it instead of re-fetching.
+
+The feature set the old page had is the floor: see `README.md` "Trading Desk web app" and the old files in git
+(`git show 9c81e87:src/journal/web/app.js`, `desk.js`, `index.html`). Everything there must still be reachable.
+
+**One backend addition is allowed:** `GET /api/candles?coin=BTC&tf=15m|1h|4h|1d&limit=` returning OHLCV bars from
+Hyperliquid's public `candleSnapshot`, read-only, cached in memory per instance for 30 s, behind the same session. Reuse
+the Hyperliquid client the scanner already has (`src/`), add a test next to the existing ones in `test/`.
+
+## Screens
+
+Hypertrade's app shell (`AppShell`, `SectionTabs`, `Panel`, `MetricStat`, `StatCell`, `Badge`, `Segmented`,
+`DataTable`, `HowToRead`, `state` for loading/empty/error). Desktop first, works at 375 px.
+
+1. **Sign-in.** One password field and a button, in a centered panel. No user name. A wrong password says so inline.
+   Hidden `username` input with `autocomplete="username"` so password managers save it.
+2. **Today** (default). Regime headline as a strip at the top. Today's ideas as a table (coin, side, setup, entry
+   ladder, stop, target, R:R, size, Auto badge); selecting one opens its **price chart** (ported `MarketChart`,
+   lightweight-charts candles plus volume) with the ladder rungs, stop and target drawn as price lines. "Gate it" sends
+   it to the Journal's gate. Auto-trader settings in a collapsible panel.
+3. **Journal.** The gate as the first panel: one line input (Spanish numbers like `91.200` are 91200), the fields, the
+   screenshot drop when `vision` is on, the GO/BLOCK verdict with reasons, size, units and leverage for both accounts,
+   and the log buttons (including "I already entered it", two taps). Open and planned trades as cards, each with its
+   price chart and entry, stop and target lines. Closed trades in a `DataTable`. The gate log (blocked and
+   entered-against-gate).
+4. **Performance** (new). Per account and combined: **equity curve** from closed trades (ported `EquityChart`, without
+   benchmarks or the fan), **drawdown** (ported `DrawdownChart`), **R-multiple distribution** (recharts bar chart),
+   win rate, average R, expectancy, profit factor, best and worst trade, longest losing streak, P&L by coin and by
+   weekday. All computed client-side from `state.rows` in pure functions with tests.
+5. **Accounts.** Each account's stage and progress to target as `MetricStat`s with a progress bar, day and week P&L
+   against their stops as meters (ported `LeanBar`), open risk, room to the daily limit and the floor, the $10K to
+   $100K plan, payouts, account settings, limits (with the 24 h pending loosen shown), Propr sync status and its error.
+
+Header: tradespace name, Propr sync state with a Sync button, theme switcher, sign out.
+
+## Rules
+
+- Port, don't redesign: copy hypertrade components and tokens, then trim. Keep hypertrade's file comments that say
+  where a component came from.
+- No order is ever placed from the frontend: the desk reads Propr and logs to the journal only.
+- Numbers in Geist Mono with tabular figures; P&L green/red from the tokens; never colour alone (sign and text too).
+- Every chart gets hypertrade's `HowToRead` guide under it.
+- Pure helpers (stats, equity, drawdown, R buckets, number parsing) in `web/src/lib/`, tested with `bun test`.
+- Poll `/api/state` once a minute while the tab is visible, never while hidden (the old page's behaviour, and it keeps
+  Vercel and Upstash on the free tier).
+
+## Done when
+
+- `bun test`, `bun run build:web` and `bunx tsc -p .` pass; the old 133 backend tests still pass.
+- `bun run journal` plus `bun run dev:web` gives a working desk locally with data in `data/`.
+- A Vercel preview deploy serves the app at `/`, the API at `/api/*`, and signs in with `JOURNAL_PASSWORD`.
+- Every feature of the old page is reachable, and Performance shows the charts above.
+- The switcher offers Desk, and Desk looks right in both system light and dark mode.
+- Open a PR against `main` with screenshots of each screen at desktop and 375 px, in Hyperdash and in Desk light and dark.

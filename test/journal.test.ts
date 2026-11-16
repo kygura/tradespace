@@ -170,23 +170,44 @@ describe("app (Vercel shape)", () => {
   };
   const req = (path: string, init?: RequestInit) => new Request("https://j.example" + path, init);
 
-  test("paths rewritten to /api/server reach the right route, and the page is served", async () => {
+  test("paths rewritten to /api/server reach the right route; nothing outside /api/ is served", async () => {
     const { app } = make();
     const s = await app(req("/api/server?__path=/api/state"));
     expect(s.status).toBe(200);
     expect((await s.json()).storage).toBe("memory");
-    const page = await app(req("/api/server?__path=/"));
-    expect(page.headers.get("content-type")).toContain("text/html");
-    const html = await page.text();
-    expect(html).toContain("<title>Trading Desk</title>");
-    for (const t of ["tab-today", "tab-journal", "tab-accounts", "/desk.js"]) expect(html).toContain(t);
-    expect((await app(req("/api/server?__path=/desk.js"))).headers.get("content-type")).toContain("javascript");
+    expect((await app(req("/api/server?__path=/"))).status).toBe(404);
   });
-  test("the password guards everything", async () => {
+  test("the password guards everything, with a plain 401 and no Basic prompt", async () => {
     const { app } = make({ JOURNAL_PASSWORD: "pw" });
-    expect((await app(req("/api/state"))).status).toBe(401);
+    const no = await app(req("/api/state"));
+    expect(no.status).toBe(401);
+    expect(no.headers.get("www-authenticate")).toBeNull();
     const ok = await app(req("/api/state", { headers: { authorization: "Basic " + btoa("x:pw") } }));
     expect(ok.status).toBe(200);
+  });
+  test("sign-in sets a session cookie the API accepts", async () => {
+    const { app } = make({ JOURNAL_PASSWORD: "pw" });
+    expect(await (await app(req("/api/session"))).json()).toEqual({ authed: false, passwordRequired: true });
+    const login = (pw: string, origin = "https://j.example") =>
+      app(req("/api/server?__path=/api/login", { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ password: pw }) }));
+    expect((await login("nope")).status).toBe(401);
+    expect((await login("pw", "https://evil.example")).status).toBe(403);
+    const ok = await login("pw");
+    expect(ok.status).toBe(204);
+    const cookie = ok.headers.get("set-cookie")!;
+    for (const flag of ["HttpOnly", "Secure", "SameSite=Lax"]) expect(cookie).toContain(flag);
+    const session = cookie.split(";")[0]!;
+    const withCookie = (path: string) => app(req(path, { headers: { cookie: session } }));
+    expect((await withCookie("/api/state")).status).toBe(200);
+    expect(await (await withCookie("/api/session")).json()).toEqual({ authed: true, passwordRequired: true });
+    const [name, value] = session.split("=");
+    const tampered = `${name}=${value!.slice(0, -1)}${value!.endsWith("A") ? "B" : "A"}`;
+    expect((await app(req("/api/state", { headers: { cookie: tampered } }))).status).toBe(401);
+    expect((await app(req("/api/state", { headers: { cookie: "desk_session=1.x" } }))).status).toBe(401);
+    const out = await app(req("/api/logout", { method: "POST", headers: { cookie: session } }));
+    expect(out.headers.get("set-cookie")).toContain("Max-Age=0");
+    // A new password signs everyone out.
+    expect((await make({ JOURNAL_PASSWORD: "changed" }).app(req("/api/state", { headers: { cookie: session } }))).status).toBe(401);
   });
   test("a logged trade is saved in the store and gated", async () => {
     const { app, journal } = make();
