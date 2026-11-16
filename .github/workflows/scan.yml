@@ -1,13 +1,11 @@
 name: scan
 
-# Four runs a day at 09:13, 13:13, 17:13 and 21:13 UTC (Canary time in winter; an hour later on the clock in summer),
-# about a minute each, roughly 120 Actions minutes a month. Also runnable by hand (Run workflow).
-# GitHub's runners are in the US, where Binance and Bybit refuse the requests; the scan then works from Hyperliquid
-# and OKX alone and says so in its venues line.
+# Run by hand only (Run workflow). The four daily runs (09:13, 13:13, 17:13 and 21:13 UTC) moved to Fly.io
+# (fly.toml, README "Scan on Fly.io"); a schedule here as well would run every slot twice and send duplicate alerts.
+# GitHub's runners are in the US, where Binance and Bybit refuse the requests; a run from here works from
+# Hyperliquid and OKX alone and says so in its venues line.
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "13 9,13,17,21 * * *"
 
 permissions:
   contents: read

@@ -56,16 +56,32 @@ bun test
 
 ## Alerts every 4–8 hours
 
-Four ways, cheapest first:
+Five ways, cheapest first:
 
 1. **The Claude routine** that already runs at 9:13, 13:13, 17:13 and 21:13 (Canary time) can run this scan and post what it finds.
 2. **Your own machine**: cron `13 */6 * * * cd perp-radar && bun run scan --notify`.
-3. **GitHub Actions** (on): `.github/workflows/scan.yml` runs at 09:13, 13:13, 17:13 and 21:13 UTC, about 120 Actions minutes a month, and can also be started by hand. Each run's table is in the run's summary and its JSON in the run's artifact. Add `NTFY_TOPIC` as a repo secret to get pushes.
-4. **A server (optional)**: `src/scheduler.ts` in a small container, same four UTC slots. See the next section. Use it only instead of Actions, never alongside it, or every slot runs twice and sends duplicate alerts.
+3. **GitHub Actions** (by hand): `.github/workflows/scan.yml` has only its **Run workflow** button now. Each run's table is in the run's summary and its JSON in the run's artifact.
+4. **Fly.io** (on): `src/scheduler.ts` on one small Fly Machine runs the four UTC slots. See the next section.
+5. **A server**: the same scheduler in a container next to other services (Hetzner section below). Run the scheduler in one place only, or every slot runs twice and sends duplicate alerts.
+
+## Scan on Fly.io
+
+`fly.toml` and `deploy/fly.Dockerfile` run `src/scheduler.ts` on one Machine in Frankfurt (shared-cpu-1x, 256 MB, about $2.34 a month with the 1 GB volume). It serves nothing and has no ports; the scan's state lives on the `scan_state` volume at `/app/state`. From Frankfurt Binance and Bybit answer, so a run reads all four venues. The Trading Desk web app stays on Vercel.
+
+First deploy, from the repo root:
+
+1. `fly auth login` (or `fly auth signup`).
+2. `fly apps create perp-radar-scan` (if the name is taken, pick another and change `app` in `fly.toml`).
+3. `fly volumes create scan_state --size 1 --region fra`
+4. `fly secrets set` with the scan's settings (the values the Actions secrets and variables had): `KV_REST_API_URL`, `KV_REST_API_TOKEN`, `NTFY_TOPIC`, `PROPR_API_KEY`, `PROPR_ACCOUNT_ID`, any `PROPR_*` tuning, `HL_CYCLES_URL` if set, and `SCAN_ON_START=1` for the first check.
+5. `fly deploy`
+6. `fly logs`: expect `scan: exit 0` and `Trading Desk feed: sent`, then `fly secrets unset SCAN_ON_START`.
+
+If the Machine runs out of memory (`Out of memory` in `fly logs`), `fly scale memory 512` (about $3.69 a month).
 
 ## Scan on the Hetzner box (Coolify), optional
 
-Actions runs the scan today. Deploy this only if you move the scan off Actions, and then drop the `schedule:` trigger from `.github/workflows/scan.yml` (keep `workflow_dispatch`) in the same change.
+Fly.io runs the scan today. Deploy this only if you move the scan here, and then stop the Fly app (`fly scale count 0`) in the same step.
 
 `bun run scheduler` stays up and runs `bun run src/cli.ts --notify --execute --publish` at 09:13, 13:13, 17:13 and 21:13 UTC, the same run Actions made: state in `state/`, the Today feed to Upstash, pushes to ntfy, the Propr executor (dry run unless `PROPR_LIVE` says otherwise). Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
 
