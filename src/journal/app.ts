@@ -1,0 +1,440 @@
+// The journal's HTTP app: one fetch handler for the page and its API. src/journal/server.ts runs it locally and
+// api/server.ts runs it as one Vercel Function. Nothing here places, changes or cancels an order.
+//
+// No timers: the Propr read (every 60 s at most) and the regime read (hourly) run when the page asks for its state and
+// they're due, and their results are kept in the store, so a cold instance starts from the last read.
+import { timingSafeEqual } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
+import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type Trade } from "./engine.ts";
+import { limitsNow, pendingLoosen, rulesText, saveLimits } from "./limits.ts";
+import { mergePositions, readPropr } from "./propr-sync.ts";
+import { readRegimeNow, regimeFit, regimeStale } from "./regime.ts";
+import type { Journal, JournalData, Meta, RegimeCache } from "./store.ts";
+import { newId, parseLine, parseNum } from "./util.ts";
+import { cleanDeskSettings, feedRow } from "../feed.ts";
+import type { Report } from "../types.ts";
+import { MAX_IMAGE_BYTES, readScreenshot } from "./vision.ts";
+
+type Env = Record<string, string | undefined>;
+export type AppDeps = {
+  env: Env;
+  journal: Journal;
+  /** Stand-ins for tests. */
+  readProprFn?: typeof readPropr;
+  readRegimeFn?: (env: Env, now: number) => Promise<RegimeCache>;
+  /** How long a page load waits for a due Propr or regime read before answering with the last one. */
+  waitMs?: number;
+};
+
+const WEB_FILES = { "/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/desk.js": "desk.js", "/style.css": "style.css" } as Record<string, string>;
+const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
+
+/** The page's files: next to this module locally, under the project root in a Vercel bundle (includeFiles). */
+function webFile(name: string): string | null {
+  for (const dir of [join(import.meta.dir, "web"), join(process.cwd(), "src/journal/web")]) {
+    const p = join(dir, name);
+    if (existsSync(p)) return readFileSync(p, "utf8");
+  }
+  return null;
+}
+
+function toDraft(b: Record<string, unknown>): { draft: Draft | null; filled: Record<string, unknown>; missing: string[] } {
+  const p = typeof b.line === "string" && b.line.trim() ? parseLine(b.line) : {};
+  const num = (k: string, alt?: number) => {
+    const v = b[k];
+    if (v != null && v !== "") {
+      const x = parseNum(v);
+      return Number.isFinite(x) ? x : null;
+    }
+    return alt ?? null;
+  };
+  const account: AcctId = b.account === "breakout" || b.account === "propr" ? b.account : (p.account ?? "propr");
+  const pair = String(b.pair || p.pair || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const entry = num("entry", p.entry);
+  const stop = num("stop", p.stop);
+  const target = num("target", p.tp);
+  const side = b.side === "long" || b.side === "short" ? b.side : (p.side ?? (entry != null && stop != null ? (stop < entry ? "long" : "short") : "long"));
+  const filled = { account, pair, side, entry, stop, target, risk_pct: num("risk_pct", p.riskPct), leverage: num("leverage", p.lev), order: b.order ?? p.order ?? null };
+  const missing = [!pair && "pair", entry == null && "entry"].filter(Boolean) as string[];
+  if (missing.length) return { draft: null, filled, missing };
+  return { draft: { account, pair, side, entry: entry!, stop, target, risk_pct: filled.risk_pct, leverage: filled.leverage }, filled, missing };
+}
+
+export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
+  const { env, journal } = deps;
+  const readP = deps.readProprFn ?? readPropr;
+  const readR = deps.readRegimeFn ?? readRegimeNow;
+  const WAIT = deps.waitMs ?? 8000;
+  const PASSWORD = env.JOURNAL_PASSWORD?.trim() || "";
+  const proprOn = !!env.PROPR_API_KEY?.trim();
+  const SYNC_MS = Math.max(30, Number(env.JOURNAL_PROPR_SYNC_SECONDS) || 60) * 1000;
+
+  // ---------- state ----------
+
+  function context(d: JournalData, meta: Meta, now = Date.now()) {
+    const G = limitsNow(d.gate, now);
+    const rows = computeRows(d, G);
+    const p = meta.propr;
+    const live = p.live && p.at && now - p.at < 10 * 60_000 ? p.live : null;
+    const stats = computeStats(d, rows, G, now, live);
+    return { d, G, rows, stats, live, reg: meta.regime, now };
+  }
+
+  function stamp(g: ReturnType<typeof gateCheck>, acct: AcctId, override: boolean, by: GateStamp["by"], now: number): GateStamp {
+    const m = g.per[acct];
+    return { verdict: m.go ? "go" : "block", reasons: m.blocks.slice(0, 12), override, by, checked_at: new Date(now).toISOString(), regime: g.regime?.note ?? null };
+  }
+
+  function gateFor(d: JournalData, meta: Meta, draft: Draft, now = Date.now()) {
+    const c = context(d, meta, now);
+    return gateCheck(draft, { rows: c.rows, stats: c.stats, G: c.G, now, regime: regimeFit(c.reg?.m ?? null, draft.pair, draft.side), propr: c.live });
+  }
+
+  function state(d: JournalData, meta: Meta) {
+    const c = context(d, meta);
+    const pend = pendingLoosen(c.d.gate, c.now);
+    const p = meta.propr;
+    return {
+      now: new Date(c.now).toISOString(),
+      accounts: c.d.accounts,
+      limits: c.G,
+      pending: pend,
+      rules: rulesText(c.G),
+      rows: c.rows.slice().reverse(),
+      stats: c.stats,
+      payouts: c.d.payouts,
+      propr: { enabled: proprOn, readAt: p.live?.readAt ?? null, error: p.error, last: p.last, live: p.live ? { ...p.live, openRiskUsd: Number.isFinite(p.live.openRiskUsd) ? p.live.openRiskUsd : null } : null },
+      regime: c.reg?.m ? { headline: c.reg.m.headline, label: c.reg.m.label, asOf: c.reg.m.asOf } : null,
+      regimeError: c.reg?.error ?? null,
+      vision: !!env.ANTHROPIC_API_KEY?.trim(),
+      storage: journal.kv.kind,
+    };
+  }
+
+  const fullState = async () => state(await journal.read(), await journal.meta());
+
+  // ---------- Propr and regime reads, when due ----------
+
+  let syncing: Promise<void> | null = null;
+  function syncPropr(): Promise<void> {
+    if (!proprOn) return Promise.resolve();
+    if (syncing) return syncing;
+    syncing = (async () => {
+      const now = Date.now();
+      try {
+        const r = await readP(env, now);
+        const meta = await journal.meta();
+        meta.propr = { ...meta.propr, live: r.live, at: now };
+        const res = await journal.update((d) =>
+          mergePositions(d.trades, r.positions, r.fills, r.live.startingBalance, now, (t) => {
+            const g = gateFor(d, meta, { account: "propr", pair: t.pair, side: t.side, entry: t.entry!, stop: t.stop, target: t.target, risk_pct: t.risk_pct, leverage: t.leverage }, now);
+            const s = stamp(g, "propr", false, "propr-sync", now);
+            return { ...s, override: s.verdict === "block" };
+          }),
+        );
+        await journal.updateMeta((m) => void (m.propr = { live: r.live, at: now, triedAt: now, error: null, last: res }));
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        await journal.updateMeta((m) => void (m.propr = { ...m.propr, triedAt: now, error: msg })).catch(() => {});
+      }
+    })().finally(() => (syncing = null));
+    return syncing;
+  }
+
+  let reading: Promise<void> | null = null;
+  function refreshRegime(): Promise<void> {
+    if (reading) return reading;
+    reading = readR(env, Date.now())
+      .then((c) => journal.updateMeta((m) => void (m.regime = c.m || !m.regime?.m ? c : { ...m.regime, error: c.error })))
+      .catch(() => {})
+      .finally(() => (reading = null));
+    return reading;
+  }
+
+  /** Start whatever is due and wait for it a few seconds; past that, answer with the last reads. */
+  async function freshen(forcePropr = false) {
+    const now = Date.now();
+    const meta = await journal.meta();
+    const jobs: Promise<void>[] = [];
+    if (regimeStale(meta.regime, now)) jobs.push(refreshRegime());
+    const last = Math.max(meta.propr.at ?? 0, meta.propr.triedAt ?? 0);
+    if (proprOn && (forcePropr || now - last > SYNC_MS)) jobs.push(syncPropr());
+    if (jobs.length) await Promise.race([Promise.all(jobs), new Promise((r) => setTimeout(r, forcePropr ? WAIT * 2 : WAIT))]);
+  }
+
+  // ---------- HTTP ----------
+
+  const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+  const bad = (msg: string, status = 400) => json({ error: msg }, status);
+
+  function authed(req: Request): boolean {
+    if (!PASSWORD) return true;
+    const h = req.headers.get("authorization") ?? "";
+    if (!h.startsWith("Basic ")) return false;
+    const pass = Buffer.from(h.slice(6), "base64").toString("utf8").split(":").slice(1).join(":");
+    const a = Buffer.from(pass);
+    const b = Buffer.from(PASSWORD);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  /** Writes must come from this page: same origin when the browser sends one. */
+  function sameOrigin(req: Request): boolean {
+    const o = req.headers.get("origin");
+    if (!o) return true;
+    try {
+      const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
+      return new URL(o).host === host;
+    } catch {
+      return false;
+    }
+  }
+
+  // ---------- Today: the scan's last runs, as it wrote them ----------
+
+  type FeedRow = ReturnType<typeof feedRow>;
+  /** Drops the request bodies and order ids from the executor's block; the page shows plans, not payloads. */
+  const slimRun = (r: FeedRow) => {
+    const ex = r.report?.execution;
+    const strip = (d: Record<string, unknown>) => {
+      const { request: _q, result: _r, ...rest } = d;
+      return rest;
+    };
+    return ex ? { ...r, report: { ...r.report, execution: { ...ex, decisions: (ex.decisions ?? []).map(strip), previews: (ex.previews ?? []).map(strip) } } } : r;
+  };
+
+  async function todayRuns(): Promise<{ runs: FeedRow[]; source: string }> {
+    const runs = (await journal.kv.list("feed:runs", 8)) as FeedRow[];
+    if (runs.length || journal.kv.kind !== "file") return { runs, source: journal.kv.kind === "redis" ? "feed" : journal.kv.kind };
+    // Local runs with no feed: the last scan on this machine (bun run scan writes out/latest.json).
+    const p = join(process.cwd(), "out/latest.json");
+    if (!existsSync(p)) return { runs: [], source: "none" };
+    return { runs: [feedRow(JSON.parse(readFileSync(p, "utf8")) as Report, "local scan")], source: "local scan" };
+  }
+
+  /** The path asked for. On Vercel every path is rewritten to /api/server?__path=/<path>. */
+  function pathOf(url: URL): string {
+    const p = url.searchParams.get("__path");
+    if (p != null) return "/" + p.replace(/^\/+/, "");
+    return url.pathname.replace(/^\/api\/server(?=\/|$)/, "") || "/";
+  }
+
+  async function route(req: Request): Promise<Response> {
+    const path = pathOf(new URL(req.url));
+    const method = req.method;
+    if (method === "GET" && WEB_FILES[path]) {
+      const name = WEB_FILES[path]!;
+      const body = webFile(name);
+      if (body == null) return bad("Page files missing from this build", 500);
+      return new Response(body, { headers: { "content-type": TYPES[name.split(".").pop()!]!, "cache-control": "no-store" } });
+    }
+    if (!path.startsWith("/api/")) return bad("Not found", 404);
+    if (method !== "GET" && !sameOrigin(req)) return bad("Cross-origin write refused", 403);
+
+    if (method === "GET" && path === "/api/state") {
+      await freshen();
+      return json(await fullState());
+    }
+
+    if (method === "GET" && path === "/api/today") {
+      const { runs, source } = await todayRuns();
+      return json({ runs: runs.map(slimRun), source, settings: (await journal.kv.get("desk:settings")) ?? null });
+    }
+
+    if (method === "PUT" && path === "/api/desk-settings") {
+      const doc = { settings: cleanDeskSettings(await req.json()), updatedAt: new Date().toISOString() };
+      await journal.kv.set("desk:settings", doc);
+      return json({ settings: doc });
+    }
+
+    if (method === "POST" && path === "/api/gate") {
+      const b = (await req.json()) as Record<string, unknown>;
+      const { draft, filled, missing } = toDraft(b);
+      if (!draft) return json({ draft: filled, missing, gate: null });
+      return json({ draft: filled, missing, gate: gateFor(await journal.read(), await journal.meta(), draft) });
+    }
+
+    if (method === "POST" && path === "/api/trades") {
+      const b = (await req.json()) as Record<string, unknown>;
+      const { draft, filled, missing } = toDraft(b);
+      if (!draft) return bad(`Missing ${missing.join(" and ")}`);
+      let kind = String(b.kind || "open");
+      if (!["open", "planned", "attempt", "override"].includes(kind)) return bad("Unknown kind");
+      const meta = await journal.meta();
+      const now = Date.now();
+      const t = await journal.update((d) => {
+        // Gated against the journal as saved, inside the same change, so two quick taps can't both slip through.
+        const g = gateFor(d, meta, draft, now);
+        const m = g.per[draft.account];
+        if ((kind === "open" || kind === "planned") && !m.go) kind = "attempt";
+        const t: Trade = {
+          id: newId(),
+          account: draft.account,
+          pair: draft.pair,
+          side: draft.side,
+          order: (["market", "limit", "stop"].includes(String(filled.order)) ? filled.order : null) as Trade["order"],
+          entry: draft.entry,
+          stop: draft.stop,
+          target: draft.target,
+          risk_pct: m.risk,
+          leverage: draft.account === "propr" ? m.setLev : null,
+          status: kind === "attempt" ? "blocked" : kind === "planned" ? "planned" : "open",
+          exit: null,
+          result_pct: null,
+          opened: new Date(now).toISOString(),
+          closed: null,
+          source: b.source === "screenshot" ? "screenshot" : "manual",
+          propr_key: null,
+          line: typeof b.line === "string" ? b.line.slice(0, 300) : "",
+          note: typeof b.note === "string" ? b.note.slice(0, 500) : "",
+          gate: stamp(g, draft.account, kind === "override", "app", now),
+        };
+        d.trades.push(t);
+        return t;
+      });
+      return json({ saved: t.status, id: t.id, state: await fullState() });
+    }
+
+    const tm = /^\/api\/trades\/([A-Za-z0-9]+)(?:\/(fill|close|cancel|edit))?$/.exec(path);
+    if (tm) {
+      const [, id, act] = tm;
+      const missing = Symbol("missing");
+      const find = (d: JournalData) => d.trades.find((y) => y.id === id);
+      if (method === "DELETE" && !act) {
+        const ok = await journal.update((d) => {
+          if (!find(d)) return false;
+          d.trades = d.trades.filter((x) => x.id !== id);
+          return true;
+        });
+        return ok ? json({ state: await fullState() }) : bad("No such trade", 404);
+      }
+      if (method !== "POST") return bad("Method not allowed", 405);
+      const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+      const now = Date.now();
+      if (act === "fill") {
+        const meta = await journal.meta();
+        const r = await journal.update((d) => {
+          const x = find(d);
+          if (!x) return missing;
+          if (x.status !== "planned") return "Only a planned trade can be filled";
+          const g = gateFor(d, meta, { account: x.account, pair: x.pair, side: x.side, entry: x.entry!, stop: x.stop, target: x.target, risk_pct: x.risk_pct, leverage: x.leverage }, now);
+          const s = stamp(g, x.account, !g.per[x.account].go, "app", now);
+          x.status = "open";
+          x.opened = new Date(now).toISOString();
+          x.gate = s;
+          return { blocked: !g.per[x.account].go, reasons: s.reasons };
+        });
+        if (r === missing) return bad("No such trade", 404);
+        if (typeof r === "string") return bad(r);
+        return json({ ...r, state: await fullState() });
+      }
+      if (act === "close") {
+        const exit = parseNum(b.exit);
+        const resPct = b.result_pct != null && b.result_pct !== "" ? parseNum(b.result_pct) : NaN;
+        const resUsd = b.result_usd != null && b.result_usd !== "" ? parseNum(b.result_usd) : NaN;
+        if (!Number.isFinite(exit) && !Number.isFinite(resPct) && !Number.isFinite(resUsd)) return bad("Give the exit price or the result");
+        const r = await journal.update((d) => {
+          const x = find(d);
+          if (!x) return missing;
+          if (x.status !== "open") return "Only an open trade can be closed";
+          const size = { ...ACCOUNT_DEFAULT[x.account], ...d.accounts[x.account] }.size;
+          x.status = "closed";
+          x.exit = Number.isFinite(exit) ? exit : null;
+          x.result_pct = Number.isFinite(resPct) ? resPct : Number.isFinite(resUsd) ? Math.round((resUsd / size) * 100 * 1000) / 1000 : null;
+          x.closed = new Date(now).toISOString();
+          return null;
+        });
+        if (r === missing) return bad("No such trade", 404);
+        if (typeof r === "string") return bad(r);
+        return json({ state: await fullState() });
+      }
+      if (act === "cancel" || act === "edit") {
+        const ok = await journal.update((d) => {
+          const x = find(d);
+          if (!x) return false;
+          // Edit is notes only: prices and risk are what the gate judged, so they stay as logged.
+          if (act === "cancel") x.status = "cancelled";
+          else x.note = String(b.note ?? "").slice(0, 500);
+          return true;
+        });
+        return ok ? json({ state: await fullState() }) : bad("No such trade", 404);
+      }
+    }
+
+    if (method === "PUT" && path === "/api/limits") {
+      const b = await req.json();
+      const res = await journal.update((d) => {
+        const r = saveLimits(d.gate, b, Date.now());
+        d.gate = r.doc;
+        return r.applied;
+      });
+      return json({ applied: res, state: await fullState() });
+    }
+
+    const am = /^\/api\/accounts\/(breakout|propr)$/.exec(path);
+    if (am && method === "PUT") {
+      const id = am[1] as AcctId;
+      const b = (await req.json()) as Partial<Account>;
+      await journal.update((d) => {
+        const a = { ...ACCOUNT_DEFAULT[id], ...d.accounts[id] };
+        const size = parseNum(b.size);
+        if (Number.isFinite(size) && size >= 1000 && size <= 500_000) a.size = size;
+        if (b.plan && DD[b.plan]) a.plan = b.plan;
+        const split = parseNum(b.split);
+        if (Number.isFinite(split) && split >= 50 && split <= 100) a.split = split;
+        if (b.stage === "eval" || b.stage === "passed" || b.stage === "funded") a.stage = b.stage;
+        if (b.since === null || (typeof b.since === "string" && Number.isFinite(Date.parse(b.since)))) a.since = b.since;
+        d.accounts[id] = a;
+      });
+      return json({ state: await fullState() });
+    }
+
+    if (method === "POST" && path === "/api/payouts") {
+      const b = (await req.json()) as Record<string, unknown>;
+      const net = parseNum(b.net_usd);
+      const account = b.account === "breakout" ? "breakout" : "propr";
+      if (!Number.isFinite(net) || net <= 0) return bad("Net payout in USD");
+      const date = typeof b.date === "string" && Number.isFinite(Date.parse(b.date)) ? b.date : new Date().toISOString();
+      await journal.update((d) => void d.payouts.push({ id: newId(), date, account, net_usd: net, note: String(b.note ?? "").slice(0, 200) }));
+      return json({ state: await fullState() });
+    }
+    const pm = /^\/api\/payouts\/([A-Za-z0-9]+)$/.exec(path);
+    if (pm && method === "DELETE") {
+      await journal.update((d) => void (d.payouts = d.payouts.filter((p) => p.id !== pm[1])));
+      return json({ state: await fullState() });
+    }
+
+    if (method === "POST" && path === "/api/propr/sync") {
+      if (!proprOn) return bad("PROPR_API_KEY is not set on the server");
+      await freshen(true);
+      return json({ state: await fullState() });
+    }
+
+    if (method === "POST" && path === "/api/screenshot") {
+      const len = Number(req.headers.get("content-length") || 0);
+      if (len > MAX_IMAGE_BYTES + 64 * 1024) return bad("Screenshot over 4 MB", 413);
+      const form = await req.formData();
+      const f = form.get("image");
+      if (!(f instanceof File)) return bad("No image");
+      if (f.size > MAX_IMAGE_BYTES) return bad("Screenshot over 4 MB", 413);
+      try {
+        const fields = await readScreenshot(new Uint8Array(await f.arrayBuffer()), f.type, env);
+        return json({ fields });
+      } catch (e) {
+        return bad(e instanceof Error ? e.message : String(e), 502);
+      }
+    }
+
+    return bad("Not found", 404);
+  }
+
+  return async (req: Request) => {
+    if (!authed(req)) return new Response("Sign in", { status: 401, headers: { "www-authenticate": 'Basic realm="journal", charset="UTF-8"' } });
+    try {
+      return await route(req);
+    } catch (e) {
+      return bad(e instanceof Error ? e.message : String(e), 500);
+    }
+  };
+}

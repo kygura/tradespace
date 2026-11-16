@@ -144,13 +144,66 @@ The key is read only from the environment, sent only in the `X-API-Key` header t
 3. Leave `PROPR_LIVE` unset for a run or two: the summary then shows your real account and the exact orders it would send.
 4. Set variable `PROPR_LIVE` to `true`. Turn it off again by deleting it or setting `PROPR_KILL` to `true`.
 
+## Trading Desk web app (Today, journal and pre-trade gate, accounts)
+
+A small password-protected web app with three tabs. It runs on Vercel as one function (`api/server.ts`, Bun runtime),
+with everything kept in Upstash Redis; locally, `bun run journal` serves it on http://127.0.0.1:8787 from JSON files in
+`data/`.
+
+- **Today:** the regime, the last 24 hours of scan ideas (one per coin, side and setup, newest kept) with the ladder the
+  executor would build for each and whether it would take it, and the auto-trader settings. "Gate it" puts an idea in
+  the journal's form and runs the gate. It reads only what the scan stored (see Trading Desk feed below): one Redis read
+  when the tab opens or on Refresh, nothing in the background.
+- **Journal:** the gate, open and closed trades and the gate log, as below.
+- **Accounts:** where each account stands (evaluation, passed with funding pending, funded), the $10K to $100K plan on
+  both firms with the current stage and the payouts the next rung needs, the regime pace table with the current regime
+  highlighted, the budget route and cheaper ways to buy, plus account settings and payouts.
+
+- **Gate:** every trade gets GO or BLOCK before it can be logged, with the size, units and leverage for both accounts.
+  A blocked trade can only be recorded as an attempt; one already on the exchange can be logged with "I already entered
+  it" (two taps) and is marked as against the gate. Limits sit under "Limits": tighter values apply at once, looser ones
+  24 hours later. Defaults: R:R ≥ 2 (1.95 passes), 0.5% risk on Breakout and 0.75% on Propr for BTC/ETH/SOL (0.7× other
+  majors, 0.5× alts, halved below −4%), open risk ≤ 1% per account, one alt at a time, day stop −1.5% or 2 losses, week
+  stop −3%, 30 minutes after a loss, each firm's daily limit, floor, leverage and size caps, the regime's risk and
+  Propr leverage caps, and no position offsetting one on the other firm.
+- **Propr:** with `PROPR_API_KEY` set, opening or refreshing the page reads the account when the last read is over a
+  minute old (balance, equity, positions, their stops and targets, fills) and mirrors positions into the journal: new
+  ones are added and gated, rows he logged first are linked, closed ones are closed from their fills. "Sync Propr" reads
+  it at once. It uses only Propr's read endpoints; the journal never places, changes or cancels an order. Room to the
+  daily limit and the floor comes from Propr's own equity. There is no background poller: a position opened and closed
+  while the page is shut is picked up from its fills on the next load.
+- **Breakout:** typed by hand (one line or the fields), or from a screenshot: drop, paste or pick it, Claude reads the
+  position into the fields (`ANTHROPIC_API_KEY`), he checks them, and the gate runs as for a typed trade. Screenshots
+  over 2000 px are scaled down in the browser (the function takes up to 4 MB).
+- **Regime:** the scanner's own read (Hyperliquid daily candles plus hl-cycles), read hourly on page load and kept with
+  the journal. It can only lower risk and cap Propr leverage.
+
+### Deploy on Vercel (free plan)
+
+1. Vercel → Add New → Project → import `kygura/perp-radar`. Leave the framework as Other; `vercel.json` sets the Bun
+   runtime, the single function and the routes.
+2. In the new project, Storage → Upstash for Redis → create the free database and connect it. That sets
+   `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
+3. Settings → Environment Variables: `JOURNAL_PASSWORD` (the page asks for it; any user name), `PROPR_API_KEY`,
+   `ANTHROPIC_API_KEY`, and `PROPR_ACCOUNT_ID` if there is more than one Propr account. Redeploy.
+4. Open the production URL. Without `JOURNAL_PASSWORD` or Redis the function answers with what's missing and serves
+   nothing else.
+
+Free-tier fit: one function call per page load (once a minute while the tab is in front, none while it's hidden) and a
+few Redis commands each, well under Upstash's free monthly allowance.
+
 ## Trading Desk feed
 
 The Trading Desk page opens on **Today**: every idea of today's runs with the ladder the executor would build for it (rungs, size, stop, target, R:R, Propr leverage, risk in dollars), marked **Auto** when it passes the long-shot filter and would be sent in agentic mode. Its settings (risk, leverage, rungs, ladder leverage, TTL, entries a day, pause) are saved by the page and read by the executor at the start of each run, over the repo variables.
 
 The page can only retune or pause the executor. It never sees or sets `PROPR_LIVE`, `PROPR_API_KEY` or `PROPR_ACCOUNT_ID`; its pause can turn the kill switch on, never off; every value is clamped to the same ranges as the repo variables.
 
-Off until both are set:
+The scan sends each run to every target that's set:
+
+- **Upstash Redis (the web app):** repo variable `KV_REST_API_URL` (`https://<name>.upstash.io`; nothing else is
+  accepted) and repo secret `KV_REST_API_TOKEN`, the same values as the Vercel project's Upstash store. The last 28 runs
+  are kept (`perp-radar:feed:runs`), and the settings saved on the Today tab (`perp-radar:desk:settings`) are read first.
+- **Supabase (the claude.ai Trading Desk artifact):** off until both are set:
 
 1. Run `sql/trading-desk-feed.sql` once in the Supabase project the page reads (hypertrade's). Two tables, RLS on with no policies, so only the service role and the SQL editor reach them; runs older than 14 days are pruned.
 2. Repo variable `SUPABASE_URL` (`https://<ref>.supabase.co`; nothing else is accepted) and repo secret `SUPABASE_SERVICE_ROLE_KEY`.

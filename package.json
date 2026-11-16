@@ -8,7 +8,8 @@
     "scan": "bun run src/cli.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "build:browser": "bun build src/scan.ts --target browser --outfile dist/scan.browser.js"
+    "build:browser": "bun build src/scan.ts --target browser --outfile dist/scan.browser.js",
+    "journal": "bun run src/journal/server.ts"
   },
   "devDependencies": {
     "@types/bun": "latest",

@@ -3,3 +3,4 @@ dist/
 state/
 out/
 .env
+data/

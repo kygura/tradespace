@@ -1,0 +1,303 @@
+import { describe, expect, test } from "bun:test";
+import { ACCOUNT_DEFAULT } from "../src/journal/firms.ts";
+import { computeRows, computeStats, gateCheck, type Draft, type Trade } from "../src/journal/engine.ts";
+import { GATE_DOC_DEFAULT, LIMITS_DEFAULT, limitsNow, saveLimits } from "../src/journal/limits.ts";
+import { mergePositions } from "../src/journal/propr-sync.ts";
+import { parseLine, parseNum } from "../src/journal/util.ts";
+import { cleanFields, readScreenshot } from "../src/journal/vision.ts";
+import { createApp, type AppDeps } from "../src/journal/app.ts";
+import { Journal, MemoryKv, RedisKv, kvFromEnv } from "../src/journal/store.ts";
+
+const NOW = Date.UTC(2026, 10, 16, 12, 0);
+const iso = (ms: number) => new Date(ms).toISOString();
+const G = LIMITS_DEFAULT;
+
+function trade(over: Partial<Trade>): Trade {
+  return {
+    id: Math.random().toString(36).slice(2),
+    account: "propr",
+    pair: "ETH",
+    side: "long",
+    order: null,
+    entry: 1850,
+    stop: 1810,
+    target: 1940,
+    risk_pct: 0.5,
+    leverage: null,
+    status: "open",
+    exit: null,
+    result_pct: null,
+    opened: iso(NOW - 3_600_000),
+    closed: null,
+    source: "manual",
+    propr_key: null,
+    line: "",
+    note: "",
+    gate: null,
+    ...over,
+  };
+}
+
+function check(trades: Trade[], d: Partial<Draft>, now = NOW) {
+  const j = { accounts: structuredClone(ACCOUNT_DEFAULT), trades, payouts: [] };
+  const rows = computeRows(j, G);
+  const stats = computeStats(j, rows, G, now);
+  const draft: Draft = { account: "propr", pair: "ETH", side: "long", entry: 1850, stop: 1810, target: 1940, risk_pct: null, leverage: null, ...d };
+  return gateCheck(draft, { rows, stats, G, now, regime: null, propr: null });
+}
+
+describe("gate", () => {
+  test("a clean ETH long is GO on both accounts, sized at the cap", () => {
+    const g = check([], {});
+    expect(g.per.propr.go).toBe(true);
+    expect(g.per.breakout.go).toBe(true);
+    expect(g.per.propr.risk).toBe(0.75);
+    expect(g.per.breakout.riskUsd).toBe(50); // Breakout $10K Pro at 0.5%
+    expect(Math.round(g.per.propr.notional!)).toBe(3469);
+    expect(g.per.propr.setLev).toBe(1);
+  });
+  test("no stop or a thin R:R blocks", () => {
+    expect(check([], { stop: null }).per.propr.blocks[0]).toContain("No stop");
+    expect(check([], { target: 1870 }).per.propr.go).toBe(false);
+    expect(check([], { target: 1928.4 }).per.propr.go).toBe(true); // R:R 1.96, inside the 0.05 slack
+  });
+  test("risk over the cap blocks", () => {
+    expect(check([], { risk_pct: 1 }).per.propr.blocks.join(" ")).toContain("over your 0.75% cap");
+  });
+  test("a tight stop that needs more than Breakout's 5x on ETH blocks there", () => {
+    const g = check([], { stop: 1849, target: 1853 });
+    expect(g.per.breakout.blocks.join(" ")).toContain("over Breakout's 5x");
+  });
+  test("two losses stop the day, and a fresh loss starts the cooldown", () => {
+    const loss = (min: number) => trade({ status: "closed", exit: 1810, closed: iso(NOW - min * 60_000), opened: iso(NOW - (min + 30) * 60_000) });
+    const g = check([loss(120), loss(10)], {});
+    const r = g.per.propr.blocks.join(" ");
+    expect(r).toContain("Cooling off");
+    expect(r).toContain("Day stopped");
+  });
+  test("one alt at a time, and no offsetting position across firms", () => {
+    const alt = check([trade({ pair: "HYPE", entry: 40, stop: 38, target: 45, risk_pct: 0.2 })], { pair: "ZEC", entry: 500, stop: 480, target: 560 });
+    expect(alt.per.breakout.blocks.join(" ")).toContain("One alt at a time");
+    const g = check([trade({ account: "breakout", side: "short", entry: 1860, stop: 1890, target: 1790, risk_pct: 0.25 })], {});
+    expect(g.per.propr.blocks.join(" ")).toContain("offsets your open ETH short");
+  });
+  test("Propr leverage under what the size needs blocks", () => {
+    const g = check([], { stop: 1840, target: 1880, leverage: 1 });
+    expect(g.per.propr.blocks.join(" ")).toContain("needs");
+  });
+  test("the regime lowers the cap and caps Propr leverage", () => {
+    const j = { accounts: structuredClone(ACCOUNT_DEFAULT), trades: [], payouts: [] };
+    const rows = computeRows(j, G);
+    const stats = computeStats(j, rows, G, NOW);
+    const g = gateCheck({ account: "propr", pair: "ETH", side: "long", entry: 1850, stop: 1848, target: 1870, risk_pct: null, leverage: null }, { rows, stats, G, now: NOW, regime: { riskScale: 0.5, maxLeverage: 2, fit: "against", note: "" }, propr: null });
+    expect(g.per.propr.cap).toBe(0.375);
+    expect(g.per.propr.blocks.join(" ")).toContain("regime's 2x");
+  });
+});
+
+describe("limits", () => {
+  test("tightening applies now, loosening waits 24h", () => {
+    const tight = saveLimits(GATE_DOC_DEFAULT, { ...LIMITS_DEFAULT, riskPropr: 0.5 }, NOW);
+    expect(tight.applied).toBe("now");
+    expect(limitsNow(tight.doc, NOW).riskPropr).toBe(0.5);
+    const loose = saveLimits(GATE_DOC_DEFAULT, { ...LIMITS_DEFAULT, riskPropr: 1.5, minRR: 2.5 }, NOW);
+    expect(loose.applied).toBe("in 24h");
+    expect(limitsNow(loose.doc, NOW).riskPropr).toBe(0.75);
+    expect(limitsNow(loose.doc, NOW).minRR).toBe(2.5);
+    expect(limitsNow(loose.doc, NOW + 25 * 3_600_000).riskPropr).toBe(1.5);
+  });
+});
+
+describe("parsing", () => {
+  test("Spanish numbers and one-line trades", () => {
+    expect(parseNum("91.200")).toBe(91200);
+    expect(parseNum("1,5")).toBe(1.5);
+    expect(parseLine("breakout btc long 91.200 sl 90.400 tp 93.000")).toMatchObject({ account: "breakout", pair: "BTC", side: "long", entry: 91200, stop: 90400, tp: 93000 });
+    expect(parseLine("propr eth short 1850 1890 1770 5x 0,5%")).toMatchObject({ account: "propr", pair: "ETH", side: "short", entry: 1850, stop: 1890, tp: 1770, lev: 5, riskPct: 0.5 });
+  });
+});
+
+describe("propr sync", () => {
+  const pos = { key: "p1", coin: "ETH", side: "long" as const, qty: 2, entry: 1850, mark: 1860, stop: 1810, target: 1940, opened: iso(NOW - 60_000) };
+  const stamp = () => ({ verdict: "go" as const, reasons: [], override: false, by: "propr-sync" as const, checked_at: iso(NOW), regime: null });
+  test("adds a position it hasn't seen, with risk from its stop", () => {
+    const trades: Trade[] = [];
+    const r = mergePositions(trades, [pos], [], 10_000, NOW, stamp);
+    expect(r.added).toEqual(["ETH"]);
+    expect(trades[0]!.risk_pct).toBe(0.8);
+    expect(trades[0]!.source).toBe("propr");
+  });
+  test("links a row he logged himself instead of adding a second", () => {
+    const trades = [trade({ status: "planned" })];
+    const r = mergePositions(trades, [pos], [], 10_000, NOW, stamp);
+    expect(r.added).toEqual([]);
+    expect(trades).toHaveLength(1);
+    expect(trades[0]!.status).toBe("open");
+    expect(trades[0]!.propr_key).toBe("p1");
+  });
+  test("closes a row whose position is gone, from the closing fills", () => {
+    const trades = [trade({ propr_key: "p1", source: "propr" })];
+    const fills = [{ base: "ETH", price: "1940", quantity: "2", realizedPnl: "180", fee: "3", executedAt: iso(NOW - 1000) }];
+    const r = mergePositions(trades, [], fills, 10_000, NOW, stamp);
+    expect(r.closed).toEqual(["ETH"]);
+    expect(trades[0]!.exit).toBe(1940);
+    expect(trades[0]!.result_pct).toBe(1.77);
+  });
+});
+
+describe("screenshot", () => {
+  test("cleans the model's fields", () => {
+    expect(cleanFields({ firm: "breakout", pair: "btc-usdt", side: "long", entry: 91200, stop: "x", target: null, notes: 3 })).toMatchObject({ firm: "breakout", pair: "BTC", side: "long", entry: 91200, stop: null, target: null, notes: "" });
+  });
+  test("sends one forced tool call and returns its fields", async () => {
+    let sent: any = null;
+    const f = (async (_url: string, init: RequestInit) => {
+      sent = JSON.parse(String(init.body));
+      return new Response(JSON.stringify({ content: [{ type: "tool_use", name: "record_position", input: { firm: "breakout", pair: "ETH", side: "short", entry: 1850, stop: 1890, target: 1770 } }] }));
+    }) as unknown as typeof fetch;
+    const out = await readScreenshot(new Uint8Array([1, 2, 3]), "image/png", { ANTHROPIC_API_KEY: "k" }, f);
+    expect(sent.tool_choice).toEqual({ type: "tool", name: "record_position" });
+    expect(out).toMatchObject({ pair: "ETH", side: "short", stop: 1890 });
+    await expect(readScreenshot(new Uint8Array([1]), "image/png", {}, f)).rejects.toThrow("ANTHROPIC_API_KEY");
+  });
+});
+
+describe("app (Vercel shape)", () => {
+  const regime = async (_env: Record<string, string | undefined>, now: number) => ({ at: now, m: null, error: "offline in tests" });
+  const make = (env: Record<string, string | undefined> = {}, extra: Partial<AppDeps> = {}) => {
+    const journal = new Journal(new MemoryKv());
+    return { journal, app: createApp({ env, journal, readRegimeFn: regime, waitMs: 2000, ...extra }) };
+  };
+  const req = (path: string, init?: RequestInit) => new Request("https://j.example" + path, init);
+
+  test("paths rewritten to /api/server reach the right route, and the page is served", async () => {
+    const { app } = make();
+    const s = await app(req("/api/server?__path=/api/state"));
+    expect(s.status).toBe(200);
+    expect((await s.json()).storage).toBe("memory");
+    const page = await app(req("/api/server?__path=/"));
+    expect(page.headers.get("content-type")).toContain("text/html");
+    const html = await page.text();
+    expect(html).toContain("<title>Trading Desk</title>");
+    for (const t of ["tab-today", "tab-journal", "tab-accounts", "/desk.js"]) expect(html).toContain(t);
+    expect((await app(req("/api/server?__path=/desk.js"))).headers.get("content-type")).toContain("javascript");
+  });
+  test("the password guards everything", async () => {
+    const { app } = make({ JOURNAL_PASSWORD: "pw" });
+    expect((await app(req("/api/state"))).status).toBe(401);
+    const ok = await app(req("/api/state", { headers: { authorization: "Basic " + btoa("x:pw") } }));
+    expect(ok.status).toBe(200);
+  });
+  test("a logged trade is saved in the store and gated", async () => {
+    const { app, journal } = make();
+    const r = await app(req("/api/trades", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ line: "propr eth long 1850 sl 1810 tp 1940", kind: "open" }) }));
+    expect((await r.json()).saved).toBe("open");
+    const blocked = await app(req("/api/trades", { method: "POST", body: JSON.stringify({ line: "propr eth long 1850 tp 1940", kind: "open" }) }));
+    expect((await blocked.json()).saved).toBe("blocked");
+    const d = await journal.read();
+    expect(d.trades.map((t) => t.status)).toEqual(["open", "blocked"]);
+  });
+  test("a page load reads Propr when due, keeps the read, and doesn't read again within the minute", async () => {
+    let reads = 0;
+    const readProprFn = (async () => {
+      reads++;
+      return { live: { readAt: new Date().toISOString(), accountId: "a", startingBalance: 10_000, balance: 10_050, equity: 10_050, dayStartBalance: 10_000, openRiskUsd: 0, unprotected: [], firmLeverage: 5 }, positions: [], fills: [] };
+    }) as unknown as AppDeps["readProprFn"];
+    const { app, journal } = make({ PROPR_API_KEY: "k" }, { readProprFn });
+    await app(req("/api/state"));
+    await app(req("/api/state"));
+    expect(reads).toBe(1);
+    expect((await journal.meta()).propr.live?.equity).toBe(10_050);
+    expect((await journal.meta()).regime?.error).toBe("offline in tests");
+  });
+});
+
+describe("desk (Today and Accounts)", () => {
+  const regime = async (_env: Record<string, string | undefined>, now: number) => ({ at: now, m: null, error: "offline in tests" });
+  const req = (path: string, init?: RequestInit) => new Request("https://j.example" + path, init);
+  const run = (at: string, coin: string) => ({
+    generated_at: at,
+    mode: "dry_run",
+    report: {
+      generatedAt: at,
+      ideas: [{ coin, side: "long", setup: "fade_extension", entry: 1, stop: 0.9, target: 1.3, rr: 3 }],
+      execution: {
+        mode: "dry_run",
+        modeReason: "live flag off",
+        at,
+        decisions: [{ coin, side: "long", setup: "fade_extension", status: "would_place", reasons: [], request: { secret: "body" }, result: [{ type: "x" }] }],
+        previews: [{ coin, side: "long", setup: "fade_extension", status: "would_place", reasons: [], auto: true, request: { secret: "body" } }],
+      },
+      regime: null,
+    },
+  });
+
+  test("Today reads the scan's runs from the store, newest first, without order bodies", async () => {
+    const kv = new MemoryKv();
+    await kv.set("feed:runs", [run("2026-11-15T17:13:00Z", "BTC"), run("2026-11-15T13:13:00Z", "ETH")]);
+    const app = createApp({ env: {}, journal: new Journal(kv), readRegimeFn: regime, waitMs: 2000 });
+    const body = await (await app(req("/api/today"))).json();
+    expect(body.runs.map((r: any) => r.report.ideas[0].coin)).toEqual(["BTC", "ETH"]);
+    expect(body.settings).toBeNull();
+    const ex = body.runs[0].report.execution;
+    expect(ex.decisions[0].request).toBeUndefined();
+    expect(ex.decisions[0].result).toBeUndefined();
+    expect(ex.previews[0].request).toBeUndefined();
+    expect(ex.previews[0].auto).toBe(true);
+  });
+
+  test("desk settings are cleaned and saved where the scan reads them", async () => {
+    const kv = new MemoryKv();
+    const app = createApp({ env: {}, journal: new Journal(kv), readRegimeFn: regime, waitMs: 2000 });
+    const r = await app(req("/api/desk-settings", { method: "PUT", body: JSON.stringify({ riskPct: "0,4", leverage: 25, rungs: "", paused: true, junk: 1, ladderLeverageMode: "nope" }) }));
+    expect(r.status).toBe(200);
+    const saved = (await kv.get("desk:settings")) as { settings: Record<string, unknown>; updatedAt: string };
+    expect(saved.settings).toEqual({ riskPct: 0.4, leverage: 10, paused: true });
+    expect(typeof saved.updatedAt).toBe("string");
+    expect((await (await app(req("/api/today"))).json()).settings.settings.riskPct).toBe(0.4);
+  });
+
+  test("a cross-site write to the desk settings is refused", async () => {
+    const app = createApp({ env: {}, journal: new Journal(new MemoryKv()), readRegimeFn: regime, waitMs: 2000 });
+    const r = await app(req("/api/desk-settings", { method: "PUT", headers: { origin: "https://evil.example" }, body: "{}" }));
+    expect(r.status).toBe(403);
+  });
+
+  test("an account can be marked passed, funding pending", async () => {
+    const app = createApp({ env: {}, journal: new Journal(new MemoryKv()), readRegimeFn: regime, waitMs: 2000 });
+    const r = await app(req("/api/accounts/propr", { method: "PUT", body: JSON.stringify({ stage: "passed" }) }));
+    const st = (await r.json()).state;
+    expect(st.accounts.propr.stage).toBe("passed");
+    expect(st.stats.propr.label).toContain("passed, funding pending");
+  });
+});
+
+describe("redis store", () => {
+  test("GET and SET over the REST API, one JSON value per key", async () => {
+    const db = new Map<string, string>();
+    const calls: string[][] = [];
+    const f = (async (_url: string, init: RequestInit) => {
+      const args = JSON.parse(String(init.body)) as string[];
+      calls.push(args);
+      if (args[0] === "SET") db.set(args[1]!, args[2]!);
+      return new Response(JSON.stringify({ result: args[0] === "GET" ? (db.get(args[1]!) ?? null) : "OK" }));
+    }) as unknown as typeof fetch;
+    const j = new Journal(new RedisKv("https://r.example", "t", "perp-radar:", f));
+    expect((await j.read()).trades).toEqual([]);
+    await j.update((d) => void (d.accounts.breakout.size = 25_000));
+    expect((await j.read()).accounts.breakout.size).toBe(25_000);
+    expect(calls[2]![0]).toBe("SET");
+    expect(calls[2]![1]).toBe("perp-radar:journal");
+  });
+  test("LRANGE for the scan's runs, parsed item by item", async () => {
+    const f = (async (_url: string, init: RequestInit) => {
+      const args = JSON.parse(String(init.body)) as string[];
+      expect(args).toEqual(["LRANGE", "perp-radar:feed:runs", "0", "7"]);
+      return new Response(JSON.stringify({ result: [JSON.stringify({ a: 1 }), JSON.stringify({ a: 2 })] }));
+    }) as unknown as typeof fetch;
+    expect(await new RedisKv("https://r.example", "t", "perp-radar:", f).list("feed:runs", 8)).toEqual([{ a: 1 }, { a: 2 }]);
+  });
+  test("on Vercel without Redis it says so instead of writing files that vanish", () => {
+    expect(() => kvFromEnv({ VERCEL: "1" })).toThrow("Upstash Redis");
+  });
+});

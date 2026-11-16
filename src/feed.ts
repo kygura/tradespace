@@ -1,6 +1,8 @@
-// The Trading Desk feed: each run's ideas and the executor's plan for every one of them go to a Supabase table the
-// Trading Desk page reads ("Today" screen), and the executor's settings can come from the page instead of repo
-// variables. Both are off unless SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are set (repo variable + secret).
+// The Trading Desk feed: each run's ideas and the executor's plan for every one of them go where the Trading Desk reads
+// them ("Today" screen), and the executor's settings can come from the desk instead of repo variables.
+//   Upstash Redis (the journal web app's store): KV_REST_API_URL (repo variable) + KV_REST_API_TOKEN (secret).
+//   Supabase (the claude.ai page): SUPABASE_URL (repo variable) + SUPABASE_SERVICE_ROLE_KEY (secret).
+// Either, both or neither; each is off unless both of its settings are set. Settings come from Redis when it's set.
 //
 // The page can only tighten or retune the executor: it never sees or sets PROPR_LIVE, PROPR_API_KEY or
 // PROPR_ACCOUNT_ID, and its "paused" switch can only turn the kill switch on.
@@ -42,6 +44,23 @@ const NUMERIC: Array<{ field: string; env: string; lo: number; hi: number; int?:
   { field: "maxEntriesPerDay", env: "PROPR_MAX_ENTRIES_PER_DAY", lo: 0, hi: 3, int: true },
 ];
 
+/** What the desk saves: known fields only, clamped to the same ranges, booleans kept as booleans. */
+export function cleanDeskSettings(raw: unknown): Record<string, number | string | boolean> {
+  const out: Record<string, number | string | boolean> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  const s = raw as Record<string, unknown>;
+  for (const k of NUMERIC) {
+    const v = s[k.field];
+    if (v == null || v === "") continue;
+    const n = typeof v === "number" ? v : typeof v === "string" ? Number(v.replace(",", ".")) : NaN;
+    if (Number.isFinite(n)) out[k.field] = Math.min(k.hi, Math.max(k.lo, k.int ? Math.floor(n) : n));
+  }
+  if (s.ladderLeverageMode === "total" || s.ladderLeverageMode === "per_rung") out.ladderLeverageMode = s.ladderLeverageMode;
+  if (typeof s.firstAtMarket === "boolean") out.firstAtMarket = s.firstAtMarket;
+  if (typeof s.paused === "boolean") out.paused = s.paused;
+  return out;
+}
+
 /** The page's settings row as env overrides. Unknown fields and bad values are dropped, never guessed. */
 export function settingsToEnv(raw: unknown): Record<string, string> {
   const out: Record<string, string> = {};
@@ -75,6 +94,8 @@ export type PageSettings = { env: Record<string, string>; updatedAt: string | nu
 
 /** Reads the page's settings row. Any failure means repo variables only, and says why. */
 export async function fetchPageSettings(env: Env, f: Fetch = fetch): Promise<PageSettings> {
+  const rt = redisTarget(env);
+  if (rt) return fetchRedisSettings(rt, f);
   const t = feedTarget(env);
   if (!t) return { env: {}, updatedAt: null, note: "repo variables (feed off)" };
   try {
@@ -131,10 +152,18 @@ export function regimeRow(report: Report) {
   return { asOf: m.asOf, label: m.label, zone: m.zone, lead: m.lead, changeRisk: m.changeRisk, stance: m.stance, prop: m.prop, headline: m.headline, cycle: m.cycle, assets };
 }
 
-/** Sends the run to the page's table. Returns a one-line status for the log. */
+/** Sends the run to every target that's set. Returns a one-line status for the log. */
 export async function publishReport(report: Report, env: Env, settingsNote: string, f: Fetch = fetch): Promise<string> {
-  const t = feedTarget(env);
-  if (!t) return "skipped (SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not set)";
+  const rt = redisTarget(env);
+  const sb = feedTarget(env);
+  if (!rt && !sb) return "skipped (neither KV_REST_API_URL + KV_REST_API_TOKEN nor SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY set)";
+  const out: string[] = [];
+  if (rt) out.push(`redis ${await publishRedis(report, rt, settingsNote, f)}`);
+  if (sb) out.push(`supabase ${await publishSupabase(report, sb, settingsNote, f)}`);
+  return out.length === 1 && !rt ? out[0]!.replace(/^supabase /, "") : out.join(", ");
+}
+
+async function publishSupabase(report: Report, t: FeedTarget, settingsNote: string, f: Fetch): Promise<string> {
   try {
     const r = await f(`${t.url}/rest/v1/perp_radar_runs`, {
       method: "POST",
@@ -148,5 +177,63 @@ export async function publishReport(report: Report, env: Env, settingsNote: stri
     return `failed (${r.status}${body ? `: ${body}` : ""})`;
   } catch (err) {
     return `failed (${scrubKey(err instanceof Error ? err.message : String(err), t)})`;
+  }
+}
+
+// ---------- Upstash Redis (the journal web app) ----------
+
+/** Keys the web app reads; the app's store adds the same "perp-radar:" prefix. */
+export const REDIS_KEYS = { runs: "perp-radar:feed:runs", settings: "perp-radar:desk:settings" } as const;
+/** Runs kept: four a day for a week. */
+export const REDIS_RUNS_KEPT = 28;
+
+/** Only https Upstash hosts, so the token can't be sent anywhere else by a typo in the variable. */
+export function redisTarget(env: Env): FeedTarget | null {
+  const raw = env.KV_REST_API_URL?.trim() || env.UPSTASH_REDIS_REST_URL?.trim();
+  const key = env.KV_REST_API_TOKEN?.trim() || env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  if (!raw || !key) return null;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" || !/^[a-z0-9-]+\.upstash\.io$/i.test(u.hostname)) return null;
+  return { url: `https://${u.hostname}`, key };
+}
+
+async function redisCall(t: FeedTarget, path: string, body: unknown, f: Fetch): Promise<unknown> {
+  const r = await f(`${t.url}${path}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${t.key}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
+  const text = await r.text().catch(() => "");
+  if (!r.ok) throw new Error(`${r.status}${text ? `: ${text.slice(0, 200)}` : ""}`);
+  return text ? JSON.parse(text) : null;
+}
+
+async function publishRedis(report: Report, t: FeedTarget, settingsNote: string, f: Fetch): Promise<string> {
+  try {
+    const row = JSON.stringify(feedRow(report, settingsNote));
+    const res = (await redisCall(t, "/pipeline", [["LPUSH", REDIS_KEYS.runs, row], ["LTRIM", REDIS_KEYS.runs, "0", String(REDIS_RUNS_KEPT - 1)]], f)) as Array<{ error?: string }> | null;
+    const err = res?.find((x) => x?.error)?.error;
+    return err ? `failed (${scrubKey(err, t)})` : "sent";
+  } catch (err) {
+    return `failed (${scrubKey(err instanceof Error ? err.message : String(err), t)})`;
+  }
+}
+
+async function fetchRedisSettings(t: FeedTarget, f: Fetch): Promise<PageSettings> {
+  try {
+    const res = (await redisCall(t, "", ["GET", REDIS_KEYS.settings], f)) as { result?: string | null } | null;
+    if (!res?.result) return { env: {}, updatedAt: null, note: "repo variables (no settings saved on the desk)" };
+    const doc = JSON.parse(res.result) as { settings?: unknown; updatedAt?: string };
+    const e = settingsToEnv(doc.settings);
+    return { env: e, updatedAt: doc.updatedAt ?? null, note: Object.keys(e).length ? `desk settings (saved ${doc.updatedAt ?? "?"})` : "repo variables (desk settings empty)" };
+  } catch (err) {
+    return { env: {}, updatedAt: null, note: `repo variables (settings unreadable: ${scrubKey(err instanceof Error ? err.message : String(err), t)})` };
   }
 }

@@ -1,0 +1,148 @@
+// Where the journal is kept. Two keys: "journal" (accounts, trades, payouts, limits) and "journal:meta" (the last Propr
+// read and the last regime read, so a fresh serverless instance doesn't start blind). The scan writes two more that the
+// Today tab reads: "feed:runs" (its last runs, newest first) and the desk's executor settings, "desk:settings".
+//   On Vercel: Upstash Redis over its REST API (KV_REST_API_URL / KV_REST_API_TOKEN, which the Vercel Marketplace
+//   integration sets, or UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN). One small JSON value per key.
+//   Locally: JSON files (JOURNAL_DATA, default data/journal.json, plus data/journal.meta.json), written to a temp file
+//   and renamed so a crash never leaves half a file.
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { ACCOUNT_DEFAULT, type Account, type AcctId } from "./firms.ts";
+import { GATE_DOC_DEFAULT, cleanLimits, type GateDoc } from "./limits.ts";
+import type { Payout, ProprLive, Trade } from "./engine.ts";
+import type { MarketRegime } from "../regime.ts";
+
+export type JournalData = { version: 1; accounts: Record<AcctId, Account>; trades: Trade[]; payouts: Payout[]; gate: GateDoc };
+
+export type ProprCache = { live: ProprLive | null; at: number | null; triedAt: number | null; error: string | null; last: { added: string[]; updated: string[]; closed: string[] } | null };
+export type RegimeCache = { at: number; m: MarketRegime | null; error: string | null };
+export type Meta = { propr: ProprCache; regime: RegimeCache | null };
+
+export const fresh = (): JournalData => ({ version: 1, accounts: structuredClone(ACCOUNT_DEFAULT), trades: [], payouts: [], gate: structuredClone(GATE_DOC_DEFAULT) });
+export const freshMeta = (): Meta => ({ propr: { live: null, at: null, triedAt: null, error: null, last: null }, regime: null });
+
+export function normalize(raw: Partial<JournalData> | null | undefined): JournalData {
+  const d = fresh();
+  if (!raw) return d;
+  for (const id of ["breakout", "propr"] as AcctId[]) d.accounts[id] = { ...d.accounts[id], ...(raw.accounts?.[id] ?? {}) };
+  d.trades = Array.isArray(raw.trades) ? raw.trades : [];
+  d.payouts = Array.isArray(raw.payouts) ? raw.payouts : [];
+  if (raw.gate) d.gate = { limits: cleanLimits(raw.gate.limits), pending: raw.gate.pending ? { limits: cleanLimits(raw.gate.pending.limits), effectiveAt: raw.gate.pending.effectiveAt } : null, updatedAt: raw.gate.updatedAt ?? null };
+  return d;
+}
+
+const normalizeMeta = (raw: Partial<Meta> | null | undefined): Meta => ({ ...freshMeta(), ...(raw ?? {}), propr: { ...freshMeta().propr, ...(raw?.propr ?? {}) } });
+
+export interface Kv {
+  readonly kind: "redis" | "file" | "memory";
+  get(key: string): Promise<unknown>;
+  set(key: string, value: unknown): Promise<void>;
+  /** The newest n items of a list the scan writes (LPUSH, newest first). */
+  list(key: string, n: number): Promise<unknown[]>;
+}
+
+export class RedisKv implements Kv {
+  readonly kind = "redis" as const;
+  constructor(
+    readonly url: string,
+    readonly token: string,
+    readonly prefix = "perp-radar:",
+    readonly fetchFn: typeof fetch = fetch,
+  ) {}
+  async #cmd(args: string[]): Promise<unknown> {
+    const r = await this.fetchFn(this.url.replace(/\/+$/, ""), { method: "POST", headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" }, body: JSON.stringify(args) });
+    const body = (await r.json().catch(() => ({}))) as { result?: unknown; error?: string };
+    if (!r.ok || body.error) throw new Error(`Storage error: ${body.error || r.status}`);
+    return body.result ?? null;
+  }
+  async get(key: string) {
+    const v = await this.#cmd(["GET", this.prefix + key]);
+    return typeof v === "string" ? JSON.parse(v) : null;
+  }
+  async set(key: string, value: unknown) {
+    await this.#cmd(["SET", this.prefix + key, JSON.stringify(value)]);
+  }
+  async list(key: string, n: number) {
+    const v = await this.#cmd(["LRANGE", this.prefix + key, "0", String(Math.max(0, n - 1))]);
+    return Array.isArray(v) ? v.flatMap((x) => (typeof x === "string" ? [JSON.parse(x)] : [])) : [];
+  }
+}
+
+export class FileKv implements Kv {
+  readonly kind = "file" as const;
+  constructor(readonly journalPath: string) {}
+  #path(key: string) {
+    return key === "journal" ? this.journalPath : this.journalPath.replace(/(\.json)?$/, `.${key.replace(/^journal:/, "")}.json`);
+  }
+  async get(key: string) {
+    const p = this.#path(key);
+    return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : null;
+  }
+  async set(key: string, value: unknown) {
+    const p = this.#path(key);
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(`${p}.tmp`, JSON.stringify(value, null, 2));
+    renameSync(`${p}.tmp`, p);
+  }
+  async list(key: string, n: number) {
+    const v = await this.get(key);
+    return Array.isArray(v) ? v.slice(0, n) : [];
+  }
+}
+
+export class MemoryKv implements Kv {
+  readonly kind = "memory" as const;
+  readonly m = new Map<string, string>();
+  async get(key: string) {
+    const v = this.m.get(key);
+    return v == null ? null : JSON.parse(v);
+  }
+  async set(key: string, value: unknown) {
+    this.m.set(key, JSON.stringify(value));
+  }
+  async list(key: string, n: number) {
+    const v = await this.get(key);
+    return Array.isArray(v) ? v.slice(0, n) : [];
+  }
+}
+
+/** Redis when its env is set; files otherwise, except on Vercel, where files vanish and that's an error. */
+export function kvFromEnv(env: Record<string, string | undefined>): Kv {
+  const url = (env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL || "").trim();
+  const token = (env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN || "").trim();
+  if (url && token) return new RedisKv(url, token);
+  if (env.VERCEL) throw new Error("No storage: add Upstash Redis to this Vercel project (Storage tab), then redeploy.");
+  return new FileKv(env.JOURNAL_DATA?.trim() || "data/journal.json");
+}
+
+/** The journal and its meta on top of a Kv. Changes in one instance run one after another. */
+export class Journal {
+  #chain: Promise<unknown> = Promise.resolve();
+  constructor(readonly kv: Kv) {}
+  async read(): Promise<JournalData> {
+    return normalize((await this.kv.get("journal")) as Partial<JournalData> | null);
+  }
+  async meta(): Promise<Meta> {
+    return normalizeMeta((await this.kv.get("journal:meta")) as Partial<Meta> | null);
+  }
+  /** Read, apply a change, save it. */
+  update<T>(fn: (d: JournalData) => T): Promise<T> {
+    const run = this.#chain.then(async () => {
+      const d = await this.read();
+      const out = fn(d);
+      await this.kv.set("journal", d);
+      return out;
+    });
+    this.#chain = run.catch(() => {});
+    return run;
+  }
+  updateMeta(fn: (m: Meta) => void): Promise<void> {
+    const run = this.#chain.then(async () => {
+      const m = await this.meta();
+      fn(m);
+      await this.kv.set("journal:meta", m);
+    });
+    this.#chain = run.catch(() => {});
+    return run;
+  }
+}
