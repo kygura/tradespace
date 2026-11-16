@@ -1,13 +1,11 @@
 name: scan
 
-# Four runs a day at 09:13, 13:13, 17:13 and 21:13 UTC (Canary time in winter; an hour later on the clock in summer),
-# about a minute each, roughly 120 Actions minutes a month. Also runnable by hand (Run workflow).
+# By hand only (Run workflow). The four daily runs (09:13, 13:13, 17:13, 21:13 UTC) now happen on the Hetzner box:
+# see src/scheduler.ts and the README section "Scan on the Hetzner box (Coolify)".
 # GitHub's runners are in the US, where Binance and Bybit refuse the requests; the scan then works from Hyperliquid
 # and OKX alone and says so in its venues line.
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "13 9,13,17,21 * * *"
 
 permissions:
   contents: read

@@ -60,7 +60,7 @@ Three ways, cheapest first:
 
 1. **The Claude routine** that already runs at 9:13, 13:13, 17:13 and 21:13 (Canary time) can run this scan and post what it finds.
 2. **Your own machine**: cron `13 */6 * * * cd perp-radar && bun run scan --notify`.
-3. **GitHub Actions** (on): `.github/workflows/scan.yml` runs at 09:13, 13:13, 17:13 and 21:13 UTC, about 120 Actions minutes a month, and can also be started by hand. Each run's table is in the run's summary and its JSON in the run's artifact. Add `NTFY_TOPIC` as a repo secret to get pushes.
+3. **GitHub Actions** (by hand only): `.github/workflows/scan.yml` runs when started from the Actions tab (Run workflow). Its schedule moved to the Hetzner box. Each run's table is in the run's summary and its JSON in the run's artifact. Add `NTFY_TOPIC` as a repo secret to get pushes.
 4. **The Hetzner box, next to Hypertrade**: `src/scheduler.ts` in a small container, same four UTC slots. See the next section. This is the way to go while Actions is out of minutes on this private repo.
 
 ## Scan on the Hetzner box (Coolify)
@@ -77,7 +77,7 @@ In Coolify, on the project that holds Hypertrade:
 
 Optional: `SCAN_TIMES` (UTC, comma-separated, default `09:13,13:13,17:13,21:13`), `SCAN_ARGS` (default `--notify --execute --publish`), `SCAN_TIMEOUT_SECONDS` (300), `SCAN_KEEP_REPORTS` (timestamped files kept in `out/`, 56).
 
-Once the box has made its first scheduled run, drop the `schedule:` trigger from `.github/workflows/scan.yml` (keep `workflow_dispatch`) so the two don't both run when Actions comes back.
+`.github/workflows/scan.yml` no longer has a schedule, so the box is the only thing running the four daily scans; the workflow can still be started by hand.
 
 ## Regime
 
