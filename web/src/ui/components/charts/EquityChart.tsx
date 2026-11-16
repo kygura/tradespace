@@ -49,15 +49,15 @@ export function EquityChart({ equity, start, height = 300 }: { equity: Point[]; 
             domain={['dataMin', 'dataMax']}
             scale="time"
             tickFormatter={fmtChartDate}
-            tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }}
+            tick={{ fontSize: 13, fill: 'var(--color-text-secondary)' }}
             stroke="var(--color-border)"
           />
           <YAxis
             domain={['auto', 'auto']}
             tickFormatter={usdCompact}
-            tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }}
+            tick={{ fontSize: 13, fill: 'var(--color-text-secondary)' }}
             stroke="var(--color-border)"
-            width={56}
+            width={64}
           />
           <Tooltip
             labelFormatter={(ts: number) => new Date(ts).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'}
@@ -66,7 +66,7 @@ export function EquityChart({ equity, start, height = 300 }: { equity: Point[]; 
               background: 'var(--color-panel)',
               border: '1px solid var(--color-border)',
               borderRadius: 'var(--radius-control)',
-              fontSize: 13,
+              fontSize: 14,
             }}
           />
           <ReferenceLine y={start} stroke="var(--color-bench-usdc)" strokeDasharray="4 3" />

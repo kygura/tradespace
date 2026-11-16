@@ -4,7 +4,7 @@ import { Segmented } from './Segmented'
 
 // ThemeSwitcher — segmented toggle in the top bar. Full theme names from xl
 // up, short codes below. The choice persists per browser
-// (themes/registry.ts). Tradespace change: with four themes the segmented
+// (themes/registry.ts). Tradespace change: with three themes the segmented
 // row does not fit a phone's top bar, so below md it is a native select.
 
 const OPTIONS = THEMES.map((t) => ({

@@ -637,3 +637,119 @@ details[open] > summary .fold-mark::after {
 .badge {
   white-space: nowrap;
 }
+
+/* ── Comfortable reading (tradespace) ─────────────────────────────────
+   hypertrade's themes are tuned for a dense terminal. The desk is read, not
+   scanned, so every theme here gets a larger type scale and looser density.
+   One block for all themes: it comes last and matches :root[data-theme], so
+   it outranks each theme's own scale and density without editing the ported
+   theme files. Spacing utilities are rem-based, so the root size loosens
+   them all at once. */
+html {
+  font-size: 18px;
+}
+:root[data-theme] {
+  --base-font-size: 16px;
+  --text-2xs: 13px;
+  --text-xs: 14px;
+  --text-sm: 15px;
+  --text-md: 16px;
+  --text-base: 17px;
+  --text-lg: 21px;
+  --text-xl: 28px;
+
+  --gutter: 18px;
+  --panel-pad: 18px;
+  --cell-x: 12px;
+  --cell-y: 8px;
+  --row-h: 42px;
+  --control-sm: 32px;
+  --control-md: 38px;
+  --control-lg: 46px;
+  --tap-min: 32px;
+  --subnav-h: 64px;
+}
+@media (pointer: coarse) {
+  :root[data-theme] {
+    --cell-y: 10px;
+    --row-h: 46px;
+    --control-sm: 38px;
+    --control-md: 44px;
+    --control-lg: 48px;
+    --tap-min: 44px;
+  }
+}
+:root[data-theme] body {
+  line-height: 1.55;
+}
+:root[data-theme] .label {
+  font-size: 14px;
+}
+:root[data-theme] .panel-header {
+  padding: 12px 18px;
+  min-height: 48px;
+}
+:root[data-theme] .panel-title {
+  font-size: 16px;
+  line-height: 1.3;
+}
+:root[data-theme] .btn {
+  font-size: 15px;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+:root[data-theme] .badge {
+  font-size: 13px;
+  line-height: 18px;
+  padding: 2px 8px;
+}
+:root[data-theme] .seg-item {
+  font-size: 14px;
+  padding: 0 12px;
+}
+:root[data-theme] .dt {
+  font-size: 16px;
+}
+:root[data-theme] .dt th {
+  font-size: 13px;
+  line-height: 18px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+:root[data-theme] .dt td {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+:root[data-theme] input,
+:root[data-theme] select,
+:root[data-theme] textarea {
+  font-size: 16px;
+  padding: 8px 12px;
+}
+:root[data-theme] .src-tag {
+  font-size: 12px;
+  padding: 2px 6px;
+}
+:root[data-theme] .metric {
+  gap: 6px;
+}
+:root[data-theme] .app-nav-link {
+  font-size: 15px;
+}
+:root[data-theme] .app-tab span:last-child {
+  font-size: 12px;
+}
+/* Desk keeps its own card look on top of the comfort scale. */
+:root[data-theme='desk'] {
+  --panel-pad: 20px;
+}
+:root[data-theme='desk'] .panel-header {
+  padding: 18px 20px 0;
+  min-height: 0;
+}
+:root[data-theme='desk'] .panel-title {
+  font-size: 18px;
+}
+:root[data-theme='desk'] details:not([open]) > summary.panel-header {
+  padding-bottom: 18px;
+}

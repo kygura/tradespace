@@ -2,12 +2,12 @@ import { useEffect, useState } from 'react'
 import { Badge, Button, EmptyBlock, FoldPanel, HowToRead, LeanBar, MetricStat, PageContainer, Panel, PanelBody, PanelHeader, type Term } from '../components'
 import { api, errText } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
-import { PACE, PLAN, paceKey, planStage, pnlFromRoom, regimeTitle, stopLean } from '../../lib/ideas'
+import { PLAN, planStage, pnlFromRoom, stopLean } from '../../lib/ideas'
 import { ago, fmt, pct, signClass, usd, when } from '../../lib/num'
 import type { Account, AcctId, AcctState, DeskState, Limits } from '../../lib/types'
 
-// Accounts: where each account stands against its target and its stops, the $10K to $100K plan, the regime pace,
-// payouts, account settings and the limits the gate enforces.
+// Accounts: where each account stands against its target and its stops, the $10K to $100K plan,
+// payouts and the limits the gate enforces. Each account's size, plan, split, stage and firm rules are edited on its card.
 
 const IDS: AcctId[] = ['propr', 'breakout']
 const FIRM: Record<AcctId, string> = { breakout: 'Breakout', propr: 'Propr' }
@@ -24,19 +24,11 @@ const ACCT_TERMS: readonly Term[] = [
 ]
 
 export function Accounts({ state }: { state: DeskState }) {
-  const { today, loadToday } = useDesk()
-  // The pace table places the regime from the scan feed; one read when the screen opens (no polling).
-  useEffect(() => {
-    loadToday()
-  }, [loadToday])
-
   const a = state.accounts
   const passed = IDS.filter((id) => a[id].stage === 'passed')
   const paid = state.payouts.reduce((t, p) => t + (Number(p.net_usd) || 0), 0)
   const stage = planStage(a)
   const next = PLAN[stage]
-  const feedRegime = today?.runs[0]?.report?.regime ?? null
-  const pace = paceKey(feedRegime)
   const p = state.propr
 
   return (
@@ -63,7 +55,7 @@ export function Accounts({ state }: { state: DeskState }) {
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-[var(--gutter)] items-start">
         {IDS.map((id) => (
-          <AccountCard key={id} s={state.stats[id]} acct={a[id]} limits={state.limits} />
+          <AccountCard key={id} id={id} s={state.stats[id]} acct={a[id]} limits={state.limits} />
         ))}
       </div>
       <Panel>
@@ -143,51 +135,6 @@ export function Accounts({ state }: { state: DeskState }) {
         </PanelBody>
       </Panel>
 
-      {/* Regime and pace */}
-      <Panel>
-        <PanelHeader title="Regime and pace" />
-        <PanelBody>
-          <p className="m-0 px-[var(--panel-pad)] py-2 text-sm text-text-muted">
-            {feedRegime
-              ? `Now: ${regimeTitle(feedRegime)}${pace ? '' : ' (no row for it; trade smaller and only the cleanest extremes)'}.`
-              : state.regime
-                ? `Now: ${state.regime.headline}`
-                : 'The regime hasn’t been read yet, so no row is marked.'}
-          </p>
-          <div className="table-scroll">
-            <table className="dt w-full text-sm border-collapse" style={{ minWidth: 760 }}>
-              <thead>
-                <tr className="border-b border-border">
-                  {['Regime', 'Evaluations', 'Propr leverage', 'Breakout', 'Higher-timeframe exposure'].map((h) => (
-                    <th key={h} className="px-2 py-1.5 label text-left">
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {PACE.map((row) => (
-                  <tr key={row.key} className={`border-b border-border-subtle align-top ${row.key === pace ? 'bg-green-bg' : ''}`} aria-current={row.key === pace ? 'true' : undefined}>
-                    <td className="px-2 py-1.5 font-medium text-text-primary">
-                      {row.regime}
-                      {row.key === pace ? ' · now' : ''}
-                    </td>
-                    <td className="px-2 py-1.5">{row.evals}</td>
-                    <td className="px-2 py-1.5">{row.propr}</td>
-                    <td className="px-2 py-1.5">{row.breakout}</td>
-                    <td className="px-2 py-1.5">{row.htf}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="m-0 p-[var(--panel-pad)] text-sm text-text-muted max-w-[100ch]">
-            Pace: Propr passes at about 60 trades, Breakout at about 110. At about 20 trades a month that’s 3 months on Propr and 5 to 6 on Breakout.
-            The lever is more range-low trades a month, not more risk.
-          </p>
-        </PanelBody>
-      </Panel>
-
       {/* Budget route */}
       <FoldPanel title="Budget route">
         <div className="table-scroll">
@@ -227,17 +174,7 @@ export function Accounts({ state }: { state: DeskState }) {
         </div>
       </FoldPanel>
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-[var(--gutter)] items-start">
-        <Payouts state={state} />
-        <Panel>
-          <PanelHeader title="Account settings" />
-          <PanelBody className="p-[var(--panel-pad)] flex flex-col gap-4">
-            {IDS.map((id) => (
-              <AccountForm key={id} id={id} acct={a[id]} />
-            ))}
-          </PanelBody>
-        </Panel>
-      </div>
+      <Payouts state={state} />
 
       <LimitsPanel state={state} />
     </PageContainer>
@@ -259,7 +196,8 @@ function Meter({ label, pnl, stop, note }: { label: string; pnl: number; stop: n
   )
 }
 
-function AccountCard({ s, acct, limits }: { s: AcctState; acct: Account; limits: Limits }) {
+function AccountCard({ id, s, acct, limits }: { id: AcctId; s: AcctState; acct: Account; limits: Limits }) {
+  const [editing, setEditing] = useState(false)
   const prog = s.target_usd > 0 ? Math.max(0, Math.min(1, s.progress_usd / s.target_usd)) : 0
   const dayPnl = pnlFromRoom(s.own_day_room, limits.dayLossPct, s.open_risk)
   const weekPnl = pnlFromRoom(s.week_room, limits.weekLossPct, s.open_risk)
@@ -268,6 +206,9 @@ function AccountCard({ s, acct, limits }: { s: AcctState; acct: Account; limits:
       <PanelHeader title={s.firm}>
         <Badge tone={acct.stage === 'funded' ? 'green' : acct.stage === 'passed' ? 'info' : 'gray'}>{STAGE[acct.stage]}</Badge>
         <Badge tone="gray">{s.source === 'propr' ? 'Live from Propr' : 'From the journal'}</Badge>
+        <Button tier="ghost" aria-expanded={editing} onClick={() => setEditing((v) => !v)}>
+          {editing ? 'Done' : 'Edit'}
+        </Button>
       </PanelHeader>
       <PanelBody>
         <div className="grid grid-cols-2 md:grid-cols-3">
@@ -286,9 +227,14 @@ function AccountCard({ s, acct, limits }: { s: AcctState; acct: Account; limits:
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 border-t border-border">
           <MetricStat label="Open risk" value={`${fmt(s.open_risk)}%`} delta={`cap ${limits.openRisk}%`} deltaPositive={s.open_risk > limits.openRisk ? false : null} />
-          <MetricStat label="Room to daily limit" value={usd(s.daily_room_usd)} delta="firm’s 3% a day" />
+          <MetricStat label="Room to daily limit" value={usd(s.daily_room_usd)} delta={`firm’s ${fmt(s.daily)}% a day`} />
           <MetricStat label={`Room to the ${s.dd}% floor`} value={usd(s.floor_room_usd)} delta={`floor at ${usd(s.floor_usd)}`} />
         </div>
+        {editing && (
+          <div className="p-[var(--panel-pad)] border-t border-border">
+            <AccountForm id={id} acct={acct} s={s} />
+          </div>
+        )}
         {(s.unprotected.length > 0 || s.halved) && (
           <div className="px-3 py-2 border-t border-border flex flex-col gap-1 text-sm text-red-text" role="alert">
             {s.unprotected.length > 0 && <span>No stop on {s.unprotected.join(', ')}.</span>}
@@ -389,17 +335,36 @@ function Payouts({ state }: { state: DeskState }) {
 
 // ---------- account settings ----------
 
-function AccountForm({ id, acct }: { id: AcctId; acct: Account }) {
+const RULES: { key: 'target_pct' | 'floor_pct' | 'daily_pct'; label: string; now: (s: AcctState) => number; range: string }[] = [
+  { key: 'target_pct', label: 'Profit target %', now: (s) => s.tgt, range: '1 to 100' },
+  { key: 'floor_pct', label: 'Max loss (floor) %', now: (s) => s.dd, range: '0.5 to 50' },
+  { key: 'daily_pct', label: 'Daily loss limit %', now: (s) => s.daily, range: '0.5 to 50' },
+]
+
+type AcctFormState = { size: string; plan: Account['plan']; split: string; stage: Account['stage']; target_pct: string; floor_pct: string; daily_pct: string }
+const formOf = (a: Account): AcctFormState => ({
+  size: String(a.size),
+  plan: a.plan,
+  split: String(a.split),
+  stage: a.stage,
+  target_pct: a.target_pct != null ? String(a.target_pct) : '',
+  floor_pct: a.floor_pct != null ? String(a.floor_pct) : '',
+  daily_pct: a.daily_pct != null ? String(a.daily_pct) : '',
+})
+
+/** Everything the card above states about the account: its size, plan, split and stage, and the firm's rules for it. */
+function AccountForm({ id, acct, s }: { id: AcctId; acct: Account; s: AcctState }) {
   const { setState } = useDesk()
-  const [form, setForm] = useState({ size: String(acct.size), plan: acct.plan, split: String(acct.split), stage: acct.stage })
+  const [form, setForm] = useState(() => formOf(acct))
   const [dirty, setDirty] = useState(false)
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
+  const key = JSON.stringify(formOf(acct))
   useEffect(() => {
-    if (!dirty) setForm({ size: String(acct.size), plan: acct.plan, split: String(acct.split), stage: acct.stage })
+    if (!dirty) setForm(formOf(acct))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [acct.size, acct.plan, acct.split, acct.stage])
-  const edit = (patch: Partial<typeof form>) => {
+  }, [key])
+  const edit = (patch: Partial<AcctFormState>) => {
     setForm((f) => ({ ...f, ...patch }))
     setDirty(true)
     setStatus(null)
@@ -410,11 +375,16 @@ function AccountForm({ id, acct }: { id: AcctId; acct: Account }) {
       const res = await api<{ state: DeskState }>(`/api/accounts/${id}`, { method: 'PUT', body: form })
       setDirty(false)
       setState(res.state)
-      const now = res.state.accounts[id]
-      // The server keeps the old value when one is out of range, so say so rather than "Saved".
-      const kept = String(now.size) !== form.size.trim() || String(now.split) !== form.split.trim()
-      setForm({ size: String(now.size), plan: now.plan, split: String(now.split), stage: now.stage })
-      setStatus(kept ? { text: 'Saved, but size must be $1,000 to $500,000 and split 50 to 100; the out-of-range value was left as it was.', error: true } : { text: 'Saved.' })
+      const saved = formOf(res.state.accounts[id])
+      // The server keeps the old value when one is out of range, so say which rather than "Saved".
+      const num = (x: string) => (x.trim() === '' ? '' : String(Number(x.trim().replace(',', '.'))))
+      const kept = (['size', 'split', 'target_pct', 'floor_pct', 'daily_pct'] as const).filter((k) => num(form[k]) !== num(saved[k]))
+      setForm(saved)
+      setStatus(
+        kept.length
+          ? { text: `Saved, except ${kept.map((k) => k.replace('_pct', ' %').replace('_', ' ')).join(', ')}: out of range, so left as it was. Size is $1,000 to $500,000, split 50 to 100, target 1 to 100, floor and daily limit 0.5 to 50.`, error: true }
+          : { text: 'Saved. The card and the gate use these now.' },
+      )
     } catch (e) {
       setStatus({ text: `Not saved: ${errText(e)}`, error: true })
     } finally {
@@ -422,8 +392,7 @@ function AccountForm({ id, acct }: { id: AcctId; acct: Account }) {
     }
   }
   return (
-    <div className="flex flex-col gap-2">
-      <span className="text-md font-medium text-text-primary">{FIRM[id]}</span>
+    <div className="flex flex-col gap-3">
       <div className="field-grid">
         <label className="field">
           <span className="label">Size $</span>
@@ -438,7 +407,7 @@ function AccountForm({ id, acct }: { id: AcctId; acct: Account }) {
           </select>
         </label>
         <label className="field">
-          <span className="label">Split %</span>
+          <span className="label">Profit split %</span>
           <input value={form.split} onChange={(e) => edit({ split: e.target.value })} inputMode="numeric" />
         </label>
         <label className="field">
@@ -449,10 +418,20 @@ function AccountForm({ id, acct }: { id: AcctId; acct: Account }) {
             <option value="funded">Funded</option>
           </select>
         </label>
+        {RULES.map((r) => (
+          <label key={r.key} className="field">
+            <span className="label">{r.label}</span>
+            <input value={form[r.key]} onChange={(e) => edit({ [r.key]: e.target.value })} inputMode="decimal" placeholder={form[r.key] === '' && acct[r.key] == null ? `${fmt(r.now(s))} (plan default)` : 'plan default'} title={`${r.range}. Empty uses the plan’s default.`} />
+          </label>
+        ))}
       </div>
+      <p className="m-0 text-sm text-text-muted max-w-[80ch]">
+        Target, floor and daily limit are the firm’s rules for this account. Leave one empty to use the {cap(form.plan)} plan’s usual figure; type your
+        firm’s own when it differs. The gate blocks against these.
+      </p>
       <div className="flex flex-wrap items-center gap-3">
-        <Button tier="ghost" onClick={save} disabled={busy}>
-          Save {FIRM[id]}
+        <Button tier="neutral" onClick={save} disabled={busy || !dirty}>
+          {busy ? 'Saving…' : `Save ${FIRM[id]}`}
         </Button>
         <span aria-live="polite" className={`text-sm ${status?.error ? 'text-red-text' : 'text-text-secondary'}`}>
           {status?.text}

@@ -1,6 +1,6 @@
 # Themes
 
-The desk ships hypertrade's three looks plus one of its own (ported from hypertrade's `src/ui/themes/`). The token defaults in `../index.css` are
+The desk ships three looks: hypertrade's Hyperdash and trade[xyz], and one of its own, Desk (ported from hypertrade's `src/ui/themes/`). Hyperion, hypertrade's third, is not in the switcher; its values remain as the base tokens the themes override. The token defaults in `../index.css` are
 Hyperion (docs/design/README.md); every other look is a **theme**: one CSS file scoped to
 `:root[data-theme='<id>']` that only redefines tokens from the contract
 below. No component forks, no per-theme JSX.
@@ -9,7 +9,6 @@ below. No component forks, no per-theme JSX.
 |---|---|---|
 | `hyperdash` (default) | `hyperdash.css` | `design-systems/hyperdash/` |
 | `tradexyz` | `tradexyz.css` | `design-systems/tradexyz/` |
-| `hyperion` | `../index.css` (the unscoped defaults) | `docs/design/README.md` |
 | `desk` | `desk.css` | the old desk page (`git show 9c81e87:src/journal/web/style.css`); follows the system's light or dark setting |
 
 `registry.ts` lists themes (`DEFAULT_THEME` picks the default), applies

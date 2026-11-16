@@ -22,7 +22,25 @@ export const RESET_OFFSET: Record<AcctId, number> = { breakout: 30 * 60_000, pro
 export const FEE: Record<AcctId, number> = { breakout: 0.08, propr: 0.09 };
 export const DAY = 86_400_000;
 
-export type Account = { size: number; plan: Plan; split: number; stage: "eval" | "passed" | "funded"; since: string | null };
+export type Account = {
+  size: number;
+  plan: Plan;
+  split: number;
+  stage: "eval" | "passed" | "funded";
+  since: string | null;
+  /** The firm's own rules for this account, in % of its size, when they differ from the plan's usual ones. Null or
+   * missing = the plan's default (TGT, DD, DAILY_PCT). */
+  target_pct?: number | null;
+  floor_pct?: number | null;
+  daily_pct?: number | null;
+};
+
+/** The rules an account runs under: what was set for it, else its plan's defaults. */
+export function rulesOf(a: Pick<Account, "plan" | "target_pct" | "floor_pct" | "daily_pct">): { tgt: number; dd: number; daily: number } {
+  const plan: Plan = DD[a.plan] ? a.plan : "classic";
+  const own = (x: number | null | undefined, fallback: number) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : fallback);
+  return { tgt: own(a.target_pct, TGT[plan]), dd: own(a.floor_pct, DD[plan]), daily: own(a.daily_pct, DAILY_PCT) };
+}
 export const ACCOUNT_DEFAULT: Record<AcctId, Account> = {
   breakout: { size: 10_000, plan: "pro", split: 90, stage: "passed", since: null },
   propr: { size: 10_000, plan: "classic", split: 80, stage: "eval", since: null },

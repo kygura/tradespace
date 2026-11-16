@@ -18,7 +18,7 @@ export interface ThemeDef {
   fonts?: string[]
 }
 
-export type ThemeId = 'hyperion' | 'hyperdash' | 'tradexyz' | 'desk'
+export type ThemeId = 'hyperdash' | 'tradexyz' | 'desk'
 
 export const THEMES: readonly ThemeDef[] = [
   {
@@ -37,8 +37,7 @@ export const THEMES: readonly ThemeDef[] = [
       'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=Hanken+Grotesk:wght@300;400;500&display=swap',
     ],
   },
-  // The token defaults in index.css (docs/design/README.md); no theme file.
-  { id: 'hyperion', label: 'HYPERION', short: 'HYP', scheme: 'dark' },
+  // Hyperion (hypertrade's token defaults in index.css) is not offered here: the desk ships three looks.
   // The old desk page's warm look (desk.css). Follows the system's light or dark setting; system fonts only.
   { id: 'desk', label: 'DESK', short: 'DSK', scheme: 'system' },
 ]
@@ -112,8 +111,6 @@ function applyTheme(id: ThemeId, persist = true) {
   const def = themeDef(id)
   current = def.id
   const root = document.documentElement
-  // Hyperion is the unscoped token defaults, so its attribute matches no
-  // theme file; setting it anyway keeps "which theme" inspectable.
   root.setAttribute('data-theme', def.id)
   root.style.colorScheme = def.scheme === 'system' ? 'light dark' : def.scheme
   syncThemeColor()

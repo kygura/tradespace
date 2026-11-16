@@ -4,8 +4,7 @@ import { LazyMount } from '../components/LazyMount'
 import { MarketChart, type PriceLevel } from '../components/charts/MarketChart'
 import { api, errText } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
-import type { Interval } from '../../lib/hl'
-import { useMids } from '../../lib/hooks'
+import { useMids, useStoredTf } from '../../lib/hooks'
 import { fmt, pct, px, rMult, signClass, usd, usdSigned, when } from '../../lib/num'
 import type { AcctId, DeskState, DraftFields, GateResponse, Row } from '../../lib/types'
 
@@ -446,7 +445,7 @@ function OpenTrades({ state }: { state: DeskState }) {
 
 function TradeCard({ r, mid }: { r: Row; mid: number | null }) {
   const { setState } = useDesk()
-  const [tf, setTf] = useState<Interval>('1h')
+  const [tf, setTf] = useStoredTf()
   const [exit, setExit] = useState('')
   const [resultUsd, setResultUsd] = useState('')
   const [note, setNote] = useState(r.note)
@@ -503,7 +502,7 @@ function TradeCard({ r, mid }: { r: Row; mid: number | null }) {
 
       <LazyMount minHeight={300}>
         <div className="border-t border-border">
-          <MarketChart coin={r.pair} tf={tf} onTfChange={setTf} lines={levelsOf(r)} funding={false} height={220} title={`${r.pair} price`} guide={false} />
+          <MarketChart coin={r.pair} tf={tf} onTfChange={setTf} lines={levelsOf(r)} funding={false} height={220} title="price" guide={false} />
         </div>
       </LazyMount>
 
