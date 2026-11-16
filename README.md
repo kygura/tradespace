@@ -163,7 +163,7 @@ The key is read only from the environment, sent only in the `X-API-Key` header t
 
 ## Trading Desk web app (Today, journal and pre-trade gate, accounts)
 
-A small password-protected web app with three tabs. It runs on Vercel as one function (`api/server.ts`, Bun runtime),
+A small password-protected web app with four tabs. It runs on Vercel as one function (`api/server.ts`, Bun runtime),
 with everything kept in Upstash Redis; locally, `bun run journal` serves it on http://127.0.0.1:8787 from JSON files in
 `data/`.
 
@@ -208,6 +208,32 @@ with everything kept in Upstash Redis; locally, `bun run journal` serves it on h
 
 Free-tier fit: one function call per page load (once a minute while the tab is in front, none while it's hidden) and a
 few Redis commands each, well under Upstash's free monthly allowance.
+
+## Branches (portfolio what-ifs)
+
+The desk's fourth tab, folded in from hypertrade's Assets & Branches. A branch is a named allocation you could have
+held: coins and weights, a rebalance rule (never, weekly, monthly, or when a weight drifts 5 points), optional shorts
+and leverage per leg, optional DCA from the stablecoin sleeve, and an optional forward projection. "Save and run"
+replays it on daily candles from its start date and shows the equity curve against holding BTC and holding USDC, the
+fall from the peak, final value, CAGR, deepest fall and the gap to both benchmarks. Nothing is traded.
+
+- **Engine** (`src/branches/sim.ts`): hypertrade's `sim/engine.ts` and `sim/montecarlo.ts` unchanged, with their tests
+  (`test/branches.test.ts`). Daily grid from BTC's candles; USDC and USDT are a constant $1; perp legs liquidate at a
+  100% margin loss on the day's low (long) or high (short) and ignore funding, fees and slippage; DCA is
+  self-financing, so CAGR stays honest. The projection is GBM on one blended asset (weights × your return and
+  volatility, no correlation), 500 paths at most, seeded so a re-run gives the same fan.
+- **Config** (`src/branches/config.ts`): the same shape and limits as hypertrade's `BranchConfigSchema`, checked by
+  hand (this package has no runtime dependencies), so a branch exported from hypertrade loads here as it is.
+- **Candles** (`src/branches/candles.ts`): Hyperliquid daily bars, then Binance spot `<COIN>USDT` from
+  `data-api.binance.vision` below a coin's Hyperliquid history (kPEPE-style coins scaled by 1000). The replay card says
+  where Binance filled in. Nothing is cached: a run fetches what it needs, three coins at a time.
+- **Storage**: the desk's own store (Redis on Vercel, `data/` locally): `branches` for the list, `branch-result-<id>`
+  for each branch's last run. Editing a branch's config drops its last run.
+- **API** (same password and same-origin rule as the rest of the desk): `GET/POST /api/branches`,
+  `GET/PUT/DELETE /api/branches/:id`, `POST /api/branches/:id/run`. A coin with no candles on either venue is a 422
+  naming it.
+
+Not ported: hypertrade's chat mode that turns a sentence into branches (it needs its LLM loop) and its candle database.
 
 ## Trading Desk feed
 

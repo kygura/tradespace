@@ -23,6 +23,7 @@
     <button role="tab" id="tab-today" data-tab="today" aria-selected="true">Today</button>
     <button role="tab" id="tab-journal" data-tab="journal" aria-selected="false">Journal</button>
     <button role="tab" id="tab-accounts" data-tab="accounts" aria-selected="false">Accounts</button>
+    <button role="tab" id="tab-branches" data-tab="branches" aria-selected="false">Branches</button>
   </nav>
 
   <!-- Today: the scan's latest runs, read from the feed the GitHub Action writes. -->
@@ -189,8 +190,75 @@
       <div id="payouts"></div>
     </details>
   </div>
+
+  <!-- Branches: allocation strategies replayed on daily candles against holding BTC and holding USDC. -->
+  <div class="panel" id="p-branches" role="tabpanel" aria-labelledby="tab-branches" hidden>
+    <section class="card" aria-labelledby="br-h">
+      <div class="hdrow">
+        <h2 id="br-h">Branches</h2>
+        <span class="grow"></span>
+        <button id="br-new" class="ghost slim">New branch</button>
+      </div>
+      <p class="muted small">A branch is an allocation you could have held: weights, a rebalance rule, optional shorts, leverage and DCA. It is replayed on daily candles against holding BTC and holding USDC, and can be projected forward under return and volatility you set. Nothing is traded.</p>
+      <div id="br-list"><p class="empty">Loading…</p></div>
+    </section>
+
+    <section class="card" id="br-edit" aria-labelledby="be-h" hidden>
+      <div class="hdrow"><h2 id="be-h">New branch</h2><span class="grow"></span><button id="be-close" class="link" type="button">Back to the list</button></div>
+      <div class="grid">
+        <label>Name<input id="be-name" autocomplete="off" placeholder="60/40 ETH and USDC"></label>
+        <label>Start date<input id="be-start" type="date"></label>
+        <label>Starting capital $<input id="be-capital" inputmode="decimal"></label>
+        <label>Rebalance<select id="be-rebalance"><option value="none">Never</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="threshold5pct">When a weight drifts 5 points</option></select></label>
+      </div>
+      <label class="wide">Note<input id="be-desc" autocomplete="off" placeholder="optional"></label>
+
+      <h3>Allocations <span id="be-sum" class="muted small"></span></h3>
+      <div class="rows"><div class="r head small muted"><span>Coin</span><span>Weight %</span><span>Side</span><span>Leverage</span><span></span></div></div>
+      <div id="be-allocs" class="rows"></div>
+      <button id="be-add-alloc" class="link" type="button">Add a coin</button>
+
+      <h3>DCA</h3>
+      <p class="muted small">Each period moves the amount from the USDC (then USDT) sleeve into the coin, until the sleeve runs out. No outside cash is added. Use it with rebalance Never.</p>
+      <div class="rows"><div class="r head small muted"><span>Coin</span><span>$ each time</span><span>Every</span><span></span><span></span></div></div>
+      <div id="be-dca" class="rows"></div>
+      <button id="be-add-dca" class="link" type="button">Add a DCA leg</button>
+
+      <h3><label class="check"><input id="be-scn" type="checkbox"> Forward projection</label></h3>
+      <div id="be-scn-box" hidden>
+        <p class="muted small">Monte Carlo from the replay's final value, one blended asset per branch (weights × your assumptions, no correlation between coins). Skipped for coins with no assumption.</p>
+        <div class="grid">
+          <label>Days ahead<input id="be-horizon" inputmode="numeric"></label>
+          <label>Paths (max 500)<input id="be-paths" inputmode="numeric"></label>
+        </div>
+        <div class="rows"><div class="r head small muted"><span>Coin</span><span>Return %/yr</span><span>Volatility %/yr</span><span></span><span></span></div></div>
+        <div id="be-assume" class="rows"></div>
+        <button id="be-add-assume" class="link" type="button">Add an assumption</button>
+      </div>
+
+      <div class="actions">
+        <button id="be-run">Save and run</button>
+        <button id="be-save" class="ghost">Save</button>
+        <button id="be-del" class="danger ghost" hidden>Delete</button>
+        <span id="be-state" class="muted small" aria-live="polite"></span>
+      </div>
+    </section>
+
+    <section class="card" id="br-result" aria-labelledby="br-rh" hidden>
+      <div class="hdrow"><h2 id="br-rh">Replay</h2><span class="grow"></span><span id="br-when" class="muted small"></span></div>
+      <p id="br-line"></p>
+      <div id="br-stats" class="tiles"></div>
+      <div class="legend small"><span class="k-branch">Branch</span><span class="k-btc">Hold BTC</span><span class="k-usdc">Hold USDC</span><span class="k-fan" id="br-fan-key" hidden>Projection, 10th to 90th percentile</span></div>
+      <div id="br-equity" class="chart"></div>
+      <h3>Fall from the peak</h3>
+      <div id="br-dd" class="chart small-chart"></div>
+      <p id="br-notes" class="muted small"></p>
+      <p class="muted small">Historical simulation on daily closes. Perp legs ignore funding, fees and slippage and are liquidated at a 100% margin loss on the day's low or high. Not a forecast.</p>
+    </section>
+  </div>
 </main>
 <script src="/app.js"></script>
 <script src="/desk.js"></script>
+<script src="/branches.js"></script>
 </body>
 </html>

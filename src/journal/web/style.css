@@ -131,3 +131,30 @@ tr.done td { color: var(--muted); }
 .idea .row { display: flex; gap: 8px; margin-top: 8px; }
 #pace-table td, #plan-table td.l { white-space: normal; min-width: 110px; }
 #pace-table td:first-child { min-width: 150px; font-weight: 500; }
+
+/* Branches */
+label.wide { margin-top: 10px; }
+.rows .r { display: grid; grid-template-columns: minmax(80px, 1.2fr) minmax(70px, 1fr) minmax(80px, 1fr) minmax(70px, 1fr) auto; gap: 8px; align-items: center; margin: 6px 0; }
+.rows .r button { padding: 4px 10px; }
+.branch { border-top: 1px solid var(--line); padding: 12px 0; cursor: pointer; }
+.branch:first-child { border-top: 0; }
+.branch .hd { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.branch:hover b { color: var(--accent); }
+.chart svg { display: block; width: 100%; height: auto; }
+.chart text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .grid-l { stroke: var(--line); stroke-width: 1; }
+.chart .s-branch { stroke: var(--accent); stroke-width: 2; fill: none; }
+.chart .s-btc { stroke: var(--warn); stroke-width: 1.5; fill: none; }
+.chart .s-usdc { stroke: var(--muted); stroke-width: 1; fill: none; stroke-dasharray: 4 3; }
+.chart .s-dd { stroke: var(--block); stroke-width: 1.5; fill: var(--block-bg); }
+.chart .s-fan { fill: var(--accent); opacity: 0.18; stroke: none; }
+.chart .s-med { stroke: var(--accent); stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); margin: 10px 0 4px; }
+.legend span::before { content: ""; display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.k-branch::before { background: var(--accent); }
+.k-btc::before { background: var(--warn); }
+.k-usdc::before { background: var(--muted); }
+.k-fan::before { background: var(--accent); opacity: 0.35; height: 8px !important; }
+.rows .r.head { margin-bottom: -2px; }
+.rows .r.head span:last-child { width: 34px; }
+@media (max-width: 520px) { .rows .r.head { display: none; } .rows .r { grid-template-columns: 1fr 1fr; } .rows .r button { justify-self: start; } }

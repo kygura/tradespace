@@ -16,6 +16,10 @@ import { newId, parseLine, parseNum } from "./util.ts";
 import { cleanDeskSettings, feedRow } from "../feed.ts";
 import type { Report } from "../types.ts";
 import { MAX_IMAGE_BYTES, readScreenshot } from "./vision.ts";
+import { normalizeCoins, parseBranchConfig } from "../branches/config.ts";
+import { loadCandles } from "../branches/candles.ts";
+import { NoPriceDataError, runBranch } from "../branches/sim.ts";
+import { Branches } from "../branches/store.ts";
 
 type Env = Record<string, string | undefined>;
 export type AppDeps = {
@@ -24,11 +28,13 @@ export type AppDeps = {
   /** Stand-ins for tests. */
   readProprFn?: typeof readPropr;
   readRegimeFn?: (env: Env, now: number) => Promise<RegimeCache>;
+  /** Daily candles for a branch replay; tests pass fixtures. */
+  loadCandlesFn?: typeof loadCandles;
   /** How long a page load waits for a due Propr or regime read before answering with the last one. */
   waitMs?: number;
 };
 
-const WEB_FILES = { "/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/desk.js": "desk.js", "/style.css": "style.css" } as Record<string, string>;
+const WEB_FILES = { "/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/desk.js": "desk.js", "/branches.js": "branches.js", "/style.css": "style.css" } as Record<string, string>;
 const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
 
 /** The page's files: next to this module locally, under the project root in a Vercel bundle (includeFiles). */
@@ -39,6 +45,8 @@ function webFile(name: string): string | null {
   }
   return null;
 }
+
+const branchName = (x: unknown) => (typeof x === "string" && x.trim() ? x.trim().slice(0, 120) : null);
 
 function toDraft(b: Record<string, unknown>): { draft: Draft | null; filled: Record<string, unknown>; missing: string[] } {
   const p = typeof b.line === "string" && b.line.trim() ? parseLine(b.line) : {};
@@ -66,6 +74,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const { env, journal } = deps;
   const readP = deps.readProprFn ?? readPropr;
   const readR = deps.readRegimeFn ?? readRegimeNow;
+  const candlesFor = deps.loadCandlesFn ?? loadCandles;
+  const branches = new Branches(journal.kv);
   const WAIT = deps.waitMs ?? 8000;
   const PASSWORD = env.JOURNAL_PASSWORD?.trim() || "";
   const proprOn = !!env.PROPR_API_KEY?.trim();
@@ -409,6 +419,64 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (!proprOn) return bad("PROPR_API_KEY is not set on the server");
       await freshen(true);
       return json({ state: await fullState() });
+    }
+
+    // ---------- Branches: allocation strategies replayed on daily candles ----------
+
+    if (path === "/api/branches" && method === "GET") return json(await branches.list());
+    if (path === "/api/branches" && method === "POST") {
+      const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+      const name = branchName(b?.name);
+      if (!name) return bad("Give the branch a name");
+      const c = parseBranchConfig(b?.config);
+      if (!c.ok) return bad(c.error);
+      return json(await branches.create(name, normalizeCoins(c.config)), 201);
+    }
+    const bm = /^\/api\/branches\/([A-Za-z0-9]+)(\/run)?$/.exec(path);
+    if (bm) {
+      const [, id, run] = bm as unknown as [string, string, string | undefined];
+      if (run) {
+        if (method !== "POST") return bad("Method not allowed", 405);
+        const br = await branches.get(id);
+        if (!br) return bad("No such branch", 404);
+        const c = parseBranchConfig(br.config);
+        if (!c.ok) return bad(`Stored config is invalid: ${c.error}`, 422);
+        const now = Date.now();
+        const { candles, notes } = await candlesFor(c.config, now);
+        let result;
+        try {
+          result = runBranch(c.config, candles, now);
+        } catch (e) {
+          if (e instanceof NoPriceDataError) return bad(e.message, 422);
+          throw e;
+        }
+        const out = { computed_at: new Date(now).toISOString(), result, notes };
+        // Saved only if the branch wasn't edited while it ran.
+        if ((await branches.get(id))?.updated_at === br.updated_at) await branches.saveResult(id, out);
+        return json(out);
+      }
+      if (method === "GET") {
+        const [br, last] = await Promise.all([branches.get(id), branches.result(id)]);
+        return br ? json({ ...br, result: last }) : bad("No such branch", 404);
+      }
+      if (method === "PUT") {
+        const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+        const patch: { name?: string; config?: ReturnType<typeof normalizeCoins> } = {};
+        if (b?.name !== undefined) {
+          const name = branchName(b.name);
+          if (!name) return bad("Give the branch a name");
+          patch.name = name;
+        }
+        if (b?.config !== undefined) {
+          const c = parseBranchConfig(b.config);
+          if (!c.ok) return bad(c.error);
+          patch.config = normalizeCoins(c.config);
+        }
+        const br = await branches.update(id, patch);
+        return br ? json(br) : bad("No such branch", 404);
+      }
+      if (method === "DELETE") return (await branches.remove(id)) ? json({ ok: true }) : bad("No such branch", 404);
+      return bad("Method not allowed", 405);
     }
 
     if (method === "POST" && path === "/api/screenshot") {

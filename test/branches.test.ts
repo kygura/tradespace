@@ -1,0 +1,586 @@
+// Branches: the engine and Monte Carlo tests are hypertrade's (src/server/sim/*.test.ts), ported as they were.
+import { describe, expect, test } from "bun:test";
+import { simulate, NoPriceDataError, runMonteCarlo, type DailyClose } from "../src/branches/sim.ts";
+import { normalizeCoins, parseBranchConfig, type BranchConfig } from "../src/branches/config.ts";
+import { binanceDaily, loadCandles } from "../src/branches/candles.ts";
+import { createApp } from "../src/journal/app.ts";
+import { Journal, MemoryKv } from "../src/journal/store.ts";
+
+const DAY = 86400000;
+const d0 = Date.parse("2024-01-01");
+const d1 = d0 + DAY;
+const d2 = d0 + 2 * DAY;
+
+function candles(prices: number[], start = d0): DailyClose[] {
+  return prices.map((c, i) => ({ ts: start + i * DAY, c }));
+}
+
+describe("simulate", () => {
+  test("single-asset buy-and-hold equity curve", () => {
+    const config: BranchConfig = {
+      startDate: "2024-01-01",
+      initialCapitalUsd: 1000,
+      allocations: [{ coin: "BTC", weightPct: 100 }],
+      rebalance: "none",
+    };
+    const result = simulate(config, { BTC: candles([100, 110, 121]) });
+
+    expect(result.equity).toEqual([
+      { ts: d0, value: 1000 },
+      { ts: d1, value: 1100 },
+      { ts: d2, value: 1210 },
+    ]);
+    // portfolio *is* 100% BTC, so it tracks the BTC benchmark exactly.
+    expect(result.benchmarks.btc).toEqual(result.equity);
+    expect(result.stats.finalValue).toBe(1210);
+    expect(result.stats.vsBtcPct).toBeCloseTo(0, 6);
+    expect(result.stats.vsUsdcPct).toBeCloseTo(21, 6);
+  });
+
+  test("60/40 two-asset monthly rebalance (hand-computable 3-point series)", () => {
+    const jan31 = Date.parse("2024-01-31");
+    const feb01 = Date.parse("2024-02-01");
+    const feb02 = Date.parse("2024-02-02");
+    const config: BranchConfig = {
+      startDate: "2024-01-31",
+      initialCapitalUsd: 1000,
+      allocations: [
+        { coin: "ETH", weightPct: 60 },
+        { coin: "USDC", weightPct: 40 },
+      ],
+      rebalance: "monthly",
+    };
+    const result = simulate(config, {
+      // flat BTC candles: only needed to derive the grid + benchmark.
+      BTC: [
+        { ts: jan31, c: 100 },
+        { ts: feb01, c: 100 },
+        { ts: feb02, c: 100 },
+      ],
+      ETH: [
+        { ts: jan31, c: 100 },
+        { ts: feb01, c: 110 },
+        { ts: feb02, c: 121 },
+      ],
+    });
+
+    expect(result.equity[0]!.value).toBeCloseTo(1000, 6);
+    expect(result.equity[1]!.value).toBeCloseTo(1060, 6); // month rolls over -> rebalance
+    expect(result.equity[2]!.value).toBeCloseTo(1123.6, 6); // same month -> no rebalance
+  });
+
+  test("60/40 two-asset weekly rebalance (hand-computable 3-point series)", () => {
+    // Weekly buckets are epoch-anchored (floor(ts / 7 days)), and the Unix
+    // epoch was a Thursday, so the bucket boundary falls on Thu 00:00 UTC.
+    // 2024-01-03 is a Wednesday and 2024-01-04 is the following Thursday,
+    // so the rebalance fires crossing day0->day1 here — same timing as the
+    // monthly test above, so the expected values are identical.
+    const jan03 = Date.parse("2024-01-03");
+    const jan04 = Date.parse("2024-01-04");
+    const jan05 = Date.parse("2024-01-05");
+    const config: BranchConfig = {
+      startDate: "2024-01-03",
+      initialCapitalUsd: 1000,
+      allocations: [
+        { coin: "ETH", weightPct: 60 },
+        { coin: "USDC", weightPct: 40 },
+      ],
+      rebalance: "weekly",
+    };
+    const result = simulate(config, {
+      BTC: [
+        { ts: jan03, c: 100 },
+        { ts: jan04, c: 100 },
+        { ts: jan05, c: 100 },
+      ],
+      ETH: [
+        { ts: jan03, c: 100 },
+        { ts: jan04, c: 110 },
+        { ts: jan05, c: 121 },
+      ],
+    });
+
+    expect(result.equity[0]!.value).toBeCloseTo(1000, 6);
+    expect(result.equity[1]!.value).toBeCloseTo(1060, 6); // Wed->Thu crosses the epoch-week boundary -> rebalance
+    expect(result.equity[2]!.value).toBeCloseTo(1123.6, 6); // still Thursday's week -> no rebalance
+  });
+
+  test("threshold5pct rebalance triggers only once drift exceeds 5pp", () => {
+    const config: BranchConfig = {
+      startDate: "2024-01-01",
+      initialCapitalUsd: 1000,
+      allocations: [
+        { coin: "BTC", weightPct: 50 },
+        { coin: "USDC", weightPct: 50 },
+      ],
+      rebalance: "threshold5pct",
+    };
+    const result = simulate(config, { BTC: candles([100, 116, 130, 143]) });
+
+    expect(result.equity[1]!.value).toBeCloseTo(1080, 6); // 3.7pp drift, no rebalance
+    expect(result.equity[2]!.value).toBeCloseTo(1150, 6); // 6.5pp drift -> rebalances (total unchanged)
+    expect(result.equity[3]!.value).toBeCloseTo(1207.5, 6); // post-rebalance qty carries fwd
+    expect(result.equity[3]!.value).not.toBeCloseTo(1215, 1); // naive (unrebalanced) hold value
+  });
+
+  test("max drawdown on a known series", () => {
+    const config: BranchConfig = {
+      startDate: "2024-01-01",
+      initialCapitalUsd: 100,
+      allocations: [{ coin: "BTC", weightPct: 100 }],
+      rebalance: "none",
+    };
+    const result = simulate(config, { BTC: candles([100, 120, 90, 110, 80, 150]) });
+    expect(result.stats.maxDrawdownPct).toBeCloseTo(33.3333333, 5);
+  });
+
+  test("CAGR over an exact 2-year span", () => {
+    const twoYearsLater = d0 + 730 * DAY;
+    const config: BranchConfig = {
+      startDate: "2024-01-01",
+      initialCapitalUsd: 1000,
+      allocations: [{ coin: "BTC", weightPct: 100 }],
+      rebalance: "none",
+    };
+    const result = simulate(config, {
+      BTC: [
+        { ts: d0, c: 100 },
+        { ts: twoYearsLater, c: 121 },
+      ],
+    });
+    expect(result.stats.cagrPct).toBeCloseTo(10, 6);
+  });
+
+  test("stablecoin allocation stays flat $1 and benchmarks compute independently", () => {
+    const config: BranchConfig = {
+      startDate: "2024-01-01",
+      initialCapitalUsd: 500,
+      allocations: [{ coin: "USDC", weightPct: 100 }],
+      rebalance: "none",
+    };
+    const result = simulate(config, { BTC: candles([100, 200, 50]) });
+
+    expect(result.equity).toEqual([
+      { ts: d0, value: 500 },
+      { ts: d1, value: 500 },
+      { ts: d2, value: 500 },
+    ]);
+    expect(result.benchmarks.btc).toEqual([
+      { ts: d0, value: 500 },
+      { ts: d1, value: 1000 },
+      { ts: d2, value: 250 },
+    ]);
+    expect(result.benchmarks.usdc).toEqual([
+      { ts: d0, value: 500 },
+      { ts: d1, value: 500 },
+      { ts: d2, value: 500 },
+    ]);
+  });
+
+  test("allocation coin with an empty candle series fails fast instead of corrupting the result with NaN", () => {
+    const config: BranchConfig = {
+      startDate: "2024-01-01",
+      initialCapitalUsd: 1000,
+      allocations: [
+        { coin: "BTC", weightPct: 50 },
+        { coin: "ETH", weightPct: 50 },
+      ],
+      rebalance: "none",
+    };
+    // ETH resolves to [] — e.g. both backfill sources failed for it.
+    expect(() => simulate(config, { BTC: candles([100, 110]), ETH: [] })).toThrow(NoPriceDataError);
+    expect(() => simulate(config, { BTC: candles([100, 110]) })).toThrow(NoPriceDataError);
+  });
+
+  test("before a coin's first candle its first close is used (flat backward extrapolation)", () => {
+    const config: BranchConfig = { startDate: "2024-01-01", initialCapitalUsd: 1000, allocations: [{ coin: "ETH", weightPct: 100 }], rebalance: "none" };
+    const result = simulate(config, { BTC: candles([100, 100, 100]), ETH: [{ ts: d0 + 2 * DAY, c: 50 }] });
+    expect(result.equity.map((p) => p.value)).toEqual([1000, 1000, 1000]);
+  });
+
+  test("missing-candle-day carries forward the last known close", () => {
+    const d3 = d0 + 3 * DAY;
+    const config: BranchConfig = {
+      startDate: "2024-01-01",
+      initialCapitalUsd: 1000,
+      allocations: [{ coin: "ETH", weightPct: 100 }],
+      rebalance: "none",
+    };
+    const result = simulate(config, {
+      BTC: candles([100, 100, 100, 100]), // defines the 4-day grid
+      ETH: [
+        { ts: d0, c: 100 },
+        // d1 missing -> carry forward 100
+        { ts: d2, c: 100 },
+        { ts: d3, c: 110 },
+      ],
+    });
+
+    expect(result.equity).toEqual([
+      { ts: d0, value: 1000 },
+      { ts: d1, value: 1000 },
+      { ts: d2, value: 1000 },
+      { ts: d3, value: 1100 },
+    ]);
+  });
+});
+
+describe("simulate — perp legs and DCA", () => {
+  const flatBtc = (n: number, start = d0) => candles(Array(n).fill(100), start);
+
+  test("explicit long/1x allocation is a spot leg: identical to the old shape", () => {
+    const base: BranchConfig = {
+      startDate: "2024-01-01",
+      initialCapitalUsd: 1000,
+      allocations: [{ coin: "BTC", weightPct: 50 }, { coin: "USDC", weightPct: 50 }],
+      rebalance: "threshold5pct",
+    };
+    const explicit: BranchConfig = {
+      ...base,
+      allocations: [{ coin: "BTC", weightPct: 50, side: "long", leverage: 1 }, { coin: "USDC", weightPct: 50 }],
+    };
+    const btc = { BTC: candles([100, 116, 130, 143]) };
+    expect(simulate(explicit, btc)).toEqual(simulate(base, btc));
+  });
+
+  test("short 1x gains when price falls", () => {
+    const config: BranchConfig = {
+      startDate: "2024-01-01",
+      initialCapitalUsd: 1000,
+      allocations: [{ coin: "ETH", weightPct: 100, side: "short" }],
+      rebalance: "none",
+    };
+    const r = simulate(config, { BTC: flatBtc(3), ETH: candles([100, 90, 80]) });
+    // pnl = -1 * 1000 * (px/100 - 1)
+    expect(r.equity.map((p) => p.value)).toEqual([1000, 1100, 1200]);
+  });
+
+  test("long 3x pnl is 3x the price move on the margin", () => {
+    const config: BranchConfig = {
+      startDate: "2024-01-01",
+      initialCapitalUsd: 1000,
+      allocations: [{ coin: "ETH", weightPct: 100, leverage: 3 }],
+      rebalance: "none",
+    };
+    const r = simulate(config, { BTC: flatBtc(3), ETH: candles([100, 110, 105]) });
+    expect(r.equity[1]!.value).toBeCloseTo(1300, 6); // 1000 + 3000 * 0.10
+    expect(r.equity[2]!.value).toBeCloseTo(1150, 6); // 1000 + 3000 * 0.05
+  });
+
+  test("long 3x is liquidated by the intraday low even though the close recovers, and stays 0", () => {
+    const config: BranchConfig = {
+      startDate: "2024-01-01",
+      initialCapitalUsd: 1000,
+      allocations: [{ coin: "ETH", weightPct: 50, leverage: 3 }, { coin: "USDC", weightPct: 50 }],
+      rebalance: "none",
+    };
+    const r = simulate(config, {
+      BTC: flatBtc(3),
+      ETH: [
+        { ts: d0, c: 100, l: 50 }, // day-0 low precedes entry at the close: ignored
+        { ts: d1, c: 100, l: 66 }, // 500 + 1500 * (66/100 - 1) = -10 -> liquidated
+        { ts: d2, c: 120 }, // would be 500 + 1500 * 0.2 = 800 unliquidated
+      ],
+    });
+    expect(r.equity.map((p) => p.value)).toEqual([1000, 500, 500]);
+  });
+
+  test("short 2x is liquidated via the intraday high (exactly 100% margin loss)", () => {
+    const config: BranchConfig = {
+      startDate: "2024-01-01",
+      initialCapitalUsd: 1000,
+      allocations: [{ coin: "ETH", weightPct: 50, side: "short", leverage: 2 }, { coin: "USDC", weightPct: 50 }],
+      rebalance: "none",
+    };
+    const r = simulate(config, {
+      BTC: flatBtc(3),
+      ETH: [
+        { ts: d0, c: 100 },
+        { ts: d1, c: 100, h: 150 }, // 500 - 1000 * 0.5 = 0 -> liquidated
+        { ts: d2, c: 50 }, // would be 500 + 1000 * 0.5 = 1000 unliquidated
+      ],
+    });
+    expect(r.equity.map((p) => p.value)).toEqual([1000, 500, 500]);
+  });
+
+  test("a rebalance re-funds a liquidated leg at the current price", () => {
+    const jan31 = Date.parse("2024-01-31");
+    const feb01 = Date.parse("2024-02-01");
+    const feb02 = Date.parse("2024-02-02");
+    const config: BranchConfig = {
+      startDate: "2024-01-31",
+      initialCapitalUsd: 1000,
+      allocations: [{ coin: "ETH", weightPct: 50, leverage: 3 }, { coin: "USDC", weightPct: 50 }],
+      rebalance: "monthly",
+    };
+    const r = simulate(config, {
+      BTC: flatBtc(3, jan31),
+      ETH: [
+        { ts: jan31, c: 100 },
+        { ts: feb01, c: 100, l: 66 }, // liquidated -> 500 left, then month rolls -> margin 250 @ 100, USDC 250
+        { ts: feb02, c: 110 }, // 250 + 750 * 0.1 + 250
+      ],
+    });
+    expect(r.equity[1]!.value).toBeCloseTo(500, 6);
+    expect(r.equity[2]!.value).toBeCloseTo(575, 6);
+  });
+
+  test("weekly DCA moves USDC into ETH (not in allocations), partial last buy, then stops", () => {
+    // Epoch weeks roll over on Thursdays: Wed Jan 3 is day 0, each later point is a Thursday.
+    const ts = ["2024-01-03", "2024-01-04", "2024-01-11", "2024-01-18", "2024-01-25", "2024-02-01"].map(Date.parse);
+    const config: BranchConfig = {
+      startDate: "2024-01-03",
+      initialCapitalUsd: 250,
+      allocations: [{ coin: "USDC", weightPct: 100 }],
+      rebalance: "none",
+      dca: [{ coin: "ETH", amountUsd: 100, every: "weekly" }],
+    };
+    const ethPx = [100, 100, 200, 50, 100, 200];
+    const r = simulate(config, {
+      BTC: ts.map((t) => ({ ts: t, c: 100 })),
+      ETH: ts.map((t, i) => ({ ts: t, c: ethPx[i]! })),
+    });
+    // Equity is marked before that day's buy (a buy at the close doesn't change value).
+    // Jan 4: buy 1 ETH @100 (USDC 150). Jan 11: 150+200=350, buy 0.5 @200 (USDC 50).
+    // Jan 18: 50+75=125, partial buy 50 -> 1 ETH @50 (USDC 0). Jan 25: 2.5*100.
+    // Feb 1: 2.5*200 = 500 — an over-buy on an empty sleeve would show 600.
+    expect(r.equity.map((p) => p.value)).toEqual([250, 250, 350, 125, 250, 500]);
+  });
+
+  test("DCA coin without candle data fails fast with NoPriceDataError", () => {
+    const config: BranchConfig = {
+      startDate: "2024-01-01",
+      initialCapitalUsd: 1000,
+      allocations: [{ coin: "USDC", weightPct: 100 }],
+      rebalance: "none",
+      dca: [{ coin: "SOL", amountUsd: 100, every: "monthly" }],
+    };
+    expect(() => simulate(config, { BTC: flatBtc(2) })).toThrow(NoPriceDataError);
+  });
+
+  test("monthly rebalance leaves DCA-only coins alone (no value created from nothing)", () => {
+    const ts = ["2024-01-31", "2024-02-01", "2024-03-01", "2024-04-01"].map(Date.parse);
+    const config: BranchConfig = {
+      startDate: "2024-01-31",
+      initialCapitalUsd: 1000,
+      allocations: [{ coin: "USDC", weightPct: 100 }],
+      rebalance: "monthly",
+      dca: [{ coin: "ETH", amountUsd: 100, every: "monthly" }],
+    };
+    const flat = ts.map((t) => ({ ts: t, c: 100 }));
+    const r = simulate(config, { BTC: flat, ETH: flat });
+    expect(r.equity.map((p) => p.value)).toEqual([1000, 1000, 1000, 1000]);
+  });
+
+  test("DCA falls back to the USDT sleeve once USDC is exhausted", () => {
+    const ts = ["2024-01-31", "2024-02-01", "2024-03-01", "2024-04-01"].map(Date.parse);
+    const config: BranchConfig = {
+      startDate: "2024-01-31",
+      initialCapitalUsd: 200,
+      allocations: [{ coin: "USDC", weightPct: 25 }, { coin: "USDT", weightPct: 75 }],
+      rebalance: "none",
+      dca: [{ coin: "ETH", amountUsd: 100, every: "monthly" }],
+    };
+    const ethPx = [100, 100, 100, 200];
+    const r = simulate(config, { BTC: ts.map((t) => ({ ts: t, c: 100 })), ETH: ts.map((t, i) => ({ ts: t, c: ethPx[i]! })) });
+    // Feb: 50 USDC + 50 USDT -> 1 ETH. Mar: 100 USDT -> 1 ETH (sleeve empty). Apr: 2 ETH @200 = 400.
+    expect(r.equity.at(-1)!.value).toBeCloseTo(400, 6);
+  });
+
+  test("liquidation without l/h falls back to the close", () => {
+    const config: BranchConfig = {
+      startDate: "2024-01-01",
+      initialCapitalUsd: 1000,
+      allocations: [{ coin: "ETH", weightPct: 50, leverage: 2 }, { coin: "USDC", weightPct: 50 }],
+      rebalance: "none",
+    };
+    const r = simulate(config, { BTC: flatBtc(3), ETH: candles([100, 40, 100]) });
+    expect(r.equity.map((p) => p.value)).toEqual([1000, 500, 500]);
+  });
+
+  test("a startDate after the last candle is an error, not a flat result", () => {
+    const config: BranchConfig = {
+      startDate: "2030-01-01",
+      initialCapitalUsd: 1000,
+      allocations: [{ coin: "BTC", weightPct: 100 }],
+      rebalance: "none",
+    };
+    expect(() => simulate(config, { BTC: flatBtc(3) })).toThrow("no price history in range");
+  });
+});
+
+describe("runMonteCarlo", () => {
+  const allocations = [{ coin: "ETH", weightPct: 100 }];
+  const scenario = { horizonDays: 30, assumptions: [{ coin: "ETH", annualReturnPct: 40, annualVolPct: 70 }], paths: 200 };
+  const startTs = Date.parse("2024-01-01");
+
+  test("is deterministic for a given seed", () => {
+    const a = runMonteCarlo(scenario, allocations, 1000, startTs, 42);
+    const b = runMonteCarlo(scenario, allocations, 1000, startTs, 42);
+    expect(a).toEqual(b);
+  });
+
+  test("differs for a different seed", () => {
+    const a = runMonteCarlo(scenario, allocations, 1000, startTs, 1);
+    const b = runMonteCarlo(scenario, allocations, 1000, startTs, 2);
+    expect(a.median.at(-1)!.value).not.toBeCloseTo(b.median.at(-1)!.value, 6);
+  });
+
+  test("curves span horizonDays+1 points anchored at the starting value", () => {
+    const r = runMonteCarlo(scenario, allocations, 1000, startTs, 7);
+    expect(r.median).toHaveLength(31);
+    expect(r.p10).toHaveLength(31);
+    expect(r.p90).toHaveLength(31);
+    expect(r.median[0]).toEqual({ ts: startTs, value: 1000 });
+    expect(r.p10[0]).toEqual({ ts: startTs, value: 1000 });
+    expect(r.p90[0]).toEqual({ ts: startTs, value: 1000 });
+    expect(r.median[1]!.ts).toBe(startTs + DAY);
+  });
+
+  test("p10 <= median <= p90 at every step past day 0", () => {
+    const r = runMonteCarlo(scenario, allocations, 1000, startTs, 99);
+    for (let i = 1; i < r.median.length; i++) {
+      expect(r.p10[i]!.value).toBeLessThanOrEqual(r.median[i]!.value);
+      expect(r.median[i]!.value).toBeLessThanOrEqual(r.p90[i]!.value);
+    }
+  });
+
+  test("caps paths at 500 regardless of requested count", () => {
+    const r = runMonteCarlo({ ...scenario, paths: 5000 }, allocations, 1000, startTs, 3);
+    expect(r.median).toHaveLength(31); // doesn't blow up / still produces a valid curve
+  });
+});
+
+describe("parseBranchConfig", () => {
+  const base = { startDate: "2024-01-01", initialCapitalUsd: 10000, allocations: [{ coin: "ETH", weightPct: 60 }, { coin: "USDC", weightPct: 40 }], rebalance: "monthly" };
+
+  test("takes hypertrade's shape, with perp legs, DCA and a scenario", () => {
+    const raw = { ...base, description: "x", allocations: [{ coin: "SOL", weightPct: 30, side: "long", leverage: 3 }, { coin: "USDC", weightPct: 70 }], dca: [{ coin: "ETH", amountUsd: 100, every: "weekly" }], scenario: { horizonDays: 90, paths: 200, assumptions: [{ coin: "SOL", annualReturnPct: 40, annualVolPct: 80 }] } };
+    const r = parseBranchConfig(raw);
+    expect(r).toEqual({ ok: true, config: raw as BranchConfig });
+  });
+
+  test.each([
+    [{ ...base, startDate: "soon" }, "startDate"],
+    [{ ...base, rebalance: "daily" }, "rebalance"],
+    [{ ...base, initialCapitalUsd: 0 }, "initialCapitalUsd"],
+    [{ ...base, allocations: [{ coin: "USDC", weightPct: 100, side: "short" }] }, "stablecoins"],
+    [{ ...base, allocations: [{ coin: "ETH", weightPct: 100, leverage: 51 }] }, "leverage"],
+    [{ ...base, allocations: [{ coin: "ETH/USD", weightPct: 100 }] }, "coin"],
+    [{ ...base, allocations: [{ coin: "ETH", weightPct: 100, extra: 1 }] }, "unknown field"],
+    [{ ...base, allocations: Array(11).fill({ coin: "ETH", weightPct: 1 }) }, "at most 10"],
+    [{ ...base, scenario: { horizonDays: 4000, paths: 10, assumptions: [] } }, "horizonDays"],
+    [{ ...base, dca: [{ coin: "ETH", amountUsd: 10, every: "daily" }] }, "every"],
+  ])("refuses %#", (raw, why) => {
+    const r = parseBranchConfig(raw);
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error).toContain(why);
+  });
+
+  test("normalizeCoins uppercases plain coins and leaves kPEPE and dex:COIN alone", () => {
+    const c = normalizeCoins({ ...(base as BranchConfig), allocations: [{ coin: "eth", weightPct: 50 }, { coin: "kPEPE", weightPct: 25 }, { coin: "xyz:TSLA", weightPct: 25 }], dca: [{ coin: "sol", amountUsd: 1, every: "weekly" }] });
+    expect(c.allocations.map((a) => a.coin)).toEqual(["ETH", "kPEPE", "xyz:TSLA"]);
+    expect(c.dca![0]!.coin).toBe("SOL");
+  });
+});
+
+/** A fetch that answers Hyperliquid's candleSnapshot and Binance's klines from fixed daily closes. */
+function fakeMarkets(hl: Record<string, [number, number]>, binance: Record<string, [number, number]>, calls: string[] = []) {
+  const days = ([from, to]: [number, number], lo: number, hi: number) => {
+    const out: number[] = [];
+    for (let t = Math.max(from, lo); t <= Math.min(to, hi); t += DAY) out.push(t);
+    return out;
+  };
+  return (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    calls.push(u);
+    if (u.includes("binance")) {
+      const q = new URL(u).searchParams;
+      const range = binance[q.get("symbol")!.replace(/USDT$/, "")];
+      if (!range) return new Response(JSON.stringify({ code: -1121 }), { status: 400 });
+      const ts = days(range, +q.get("startTime")!, +q.get("endTime")!).slice(0, +q.get("limit")!);
+      return Response.json(ts.map((t) => [t, "1", "2", "0.5", "1", "9"]));
+    }
+    const { req } = JSON.parse(String(init!.body));
+    const range = hl[req.coin];
+    return Response.json(range ? days(range, req.startTime, req.endTime).map((t) => ({ t, h: "120", l: "80", c: "100" })) : []);
+  }) as typeof fetch;
+}
+
+describe("loadCandles", () => {
+  const start = Date.parse("2022-01-01");
+  const listed = Date.parse("2023-06-01");
+  const now = Date.parse("2024-01-01");
+  const cfg = (coins: string[]): BranchConfig => ({ startDate: "2022-01-01", initialCapitalUsd: 1000, allocations: coins.map((coin) => ({ coin, weightPct: 100 / coins.length })), rebalance: "none" });
+
+  test("Hyperliquid alone when it covers the start; stables never fetched", async () => {
+    const calls: string[] = [];
+    const r = await loadCandles(cfg(["BTC", "USDC"]), now, fakeMarkets({ BTC: [start - DAY, now] }, {}, calls));
+    expect(Object.keys(r.candles)).toEqual(["BTC"]);
+    expect(r.candles.BTC![0]).toEqual({ ts: start - DAY, c: 100, l: 80, h: 120 });
+    expect(r.notes).toEqual([]);
+    expect(calls.some((u) => u.includes("binance"))).toBe(false);
+  });
+
+  test("Binance spot fills below the listing, paged, with no overlap; kPEPE scaled by 1000", async () => {
+    const r = await loadCandles(cfg(["kPEPE"]), now, fakeMarkets({ BTC: [start - DAY, now], kPEPE: [listed, now] }, { PEPE: [start - DAY, now] }));
+    const s = r.candles.kPEPE!;
+    expect(s[0]!.ts).toBe(start - DAY);
+    expect(s.every((b, i) => i === 0 || b.ts - s[i - 1]!.ts === DAY)).toBe(true); // contiguous: > 1000 days of Binance, then HL
+    expect(s.find((b) => b.ts === listed - DAY)!.c).toBe(1000);
+    expect(s.find((b) => b.ts === listed)!.c).toBe(100);
+    expect(r.notes).toEqual(["kPEPE: Binance spot from 2021-12-31, Hyperliquid from 2023-06-01"]);
+  });
+
+  test("a coin with no Binance market keeps Hyperliquid's history only", async () => {
+    expect(await binanceDaily("NEW", start, listed, fakeMarkets({}, {}))).toEqual([]);
+    expect(await binanceDaily("xyz:TSLA", start, listed, fakeMarkets({}, {}))).toEqual([]);
+    const r = await loadCandles(cfg(["NEW"]), now, fakeMarkets({ BTC: [start - DAY, now], NEW: [listed, now] }, {}));
+    expect(r.candles.NEW![0]!.ts).toBe(listed);
+  });
+});
+
+describe("branches API", () => {
+  const T0 = Date.parse("2024-01-01");
+  const fixture = { BTC: candles([100, 110, 121], T0), ETH: candles([10, 9, 12], T0) };
+  const app = () => createApp({ env: {}, journal: new Journal(new MemoryKv()), loadCandlesFn: async () => ({ candles: fixture, notes: ["n"] }) });
+  const call = (f: (r: Request) => Promise<Response>, method: string, path: string, body?: unknown) =>
+    f(new Request("http://x" + path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) })).then(async (r) => ({ status: r.status, body: (await r.json()) as any }));
+  const config = { startDate: "2024-01-01", initialCapitalUsd: 1000, allocations: [{ coin: "eth", weightPct: 50 }, { coin: "USDC", weightPct: 50 }], rebalance: "none" };
+
+  test("create, run, read back, edit (which drops the run), delete", async () => {
+    const f = app();
+    const made = await call(f, "POST", "/api/branches", { name: " Half ETH ", config });
+    expect(made.status).toBe(201);
+    expect(made.body.name).toBe("Half ETH");
+    expect(made.body.config.allocations[0].coin).toBe("ETH");
+    const id = made.body.id;
+
+    const run = await call(f, "POST", `/api/branches/${id}/run`);
+    expect(run.status).toBe(200);
+    expect(run.body.result.stats.finalValue).toBeCloseTo(1100, 6); // 50 ETH-units of $ go 10 → 12, 500 USDC flat
+    expect(run.body.notes).toEqual(["n"]);
+
+    const got = await call(f, "GET", `/api/branches/${id}`);
+    expect(got.body.result.result.stats.finalValue).toBeCloseTo(1100, 6);
+    expect((await call(f, "GET", "/api/branches")).body).toHaveLength(1);
+
+    await call(f, "PUT", `/api/branches/${id}`, { config: { ...config, rebalance: "weekly" } });
+    const edited = await call(f, "GET", `/api/branches/${id}`);
+    expect(edited.body.config.rebalance).toBe("weekly");
+    expect(edited.body.result).toBe(null);
+
+    expect((await call(f, "DELETE", `/api/branches/${id}`)).status).toBe(200);
+    expect((await call(f, "GET", `/api/branches/${id}`)).status).toBe(404);
+  });
+
+  test("a bad config or name is refused; a coin without candles is a 422 naming it", async () => {
+    const f = app();
+    expect((await call(f, "POST", "/api/branches", { name: "x", config: { ...config, rebalance: "daily" } })).body.error).toContain("rebalance");
+    expect((await call(f, "POST", "/api/branches", { name: " ", config })).status).toBe(400);
+    const made = await call(f, "POST", "/api/branches", { name: "x", config: { ...config, allocations: [{ coin: "SOL", weightPct: 100 }] } });
+    const run = await call(f, "POST", `/api/branches/${made.body.id}/run`);
+    expect(run.status).toBe(422);
+    expect(run.body.error).toBe("no price data for SOL");
+  });
+});

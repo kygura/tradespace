@@ -4,7 +4,7 @@
 
 // ---------- tabs ----------
 
-const TABS = ["today", "journal", "accounts"];
+const TABS = ["today", "journal", "accounts", "branches"];
 let tab = "today";
 try {
   const saved = localStorage.getItem("desk-tab");
@@ -21,6 +21,7 @@ function showTab(t) {
     localStorage.setItem("desk-tab", t);
   } catch {}
   if (t === "today" && Date.now() - todayAt > 5 * 60_000) loadToday();
+  if (t === "branches" && typeof loadBranches === "function") loadBranches(); // branches.js, loaded after this file
 }
 document.querySelector(".tabs").addEventListener("click", (e) => {
   const b = e.target.closest("[data-tab]");
