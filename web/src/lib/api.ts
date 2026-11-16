@@ -28,7 +28,14 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
     throw new ApiError("Can't reach the desk's API. Check the connection and try again.", 0)
   }
   if (r.status === 204) return undefined as T
-  const body = (await r.json().catch(() => ({}))) as { error?: string }
+  // The function answers in plain text when it can't start (no JOURNAL_PASSWORD, no storage): keep its words.
+  const raw = await r.text().catch(() => '')
+  let body: { error?: string } = {}
+  try {
+    body = raw ? (JSON.parse(raw) as { error?: string }) : {}
+  } catch {
+    if (!r.ok && raw.length < 300 && !raw.trimStart().startsWith('<')) body = { error: raw.trim() }
+  }
   if (r.status === 401 && path !== '/api/login') onSignedOut?.()
   if (!r.ok) throw new ApiError(body.error || r.statusText || `Request failed (${r.status})`, r.status)
   return body as T

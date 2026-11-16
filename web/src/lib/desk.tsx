@@ -12,6 +12,8 @@ export type Handoff = Partial<Record<keyof DraftFields, string | number | null>>
 
 interface Desk {
   session: Session
+  /** Why the API couldn't be reached, in the server's words when it answered. */
+  sessionError: string | null
   passwordRequired: boolean
   state: DeskState | null
   stateError: string | null
@@ -44,6 +46,7 @@ const TODAY_MAX_AGE_MS = 5 * 60_000
 
 export function DeskProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session>('checking')
+  const [sessionError, setSessionError] = useState<string | null>(null)
   const [passwordRequired, setPasswordRequired] = useState(true)
   const [state, setStateRaw] = useState<DeskState | null>(null)
   const [stateError, setStateError] = useState<string | null>(null)
@@ -62,7 +65,10 @@ export function DeskProvider({ children }: { children: ReactNode }) {
         setPasswordRequired(s.passwordRequired)
         setSession(s.authed ? 'in' : 'out')
       },
-      () => setSession('unreachable'),
+      (e: unknown) => {
+        setSessionError(e instanceof ApiError && e.status > 0 ? e.message : null)
+        setSession('unreachable')
+      },
     )
   }, [])
 
@@ -124,6 +130,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Desk>(
     () => ({
       session,
+      sessionError,
       passwordRequired,
       state,
       stateError,
@@ -148,7 +155,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       },
       retrySession: checkSession,
     }),
-    [session, passwordRequired, state, stateError, setState, refresh, refreshCount, today, todayError, todayLoading, loadToday, handoff, checkSession],
+    [session, sessionError, passwordRequired, state, stateError, setState, refresh, refreshCount, today, todayError, todayLoading, loadToday, handoff, checkSession],
   )
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

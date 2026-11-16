@@ -29,7 +29,7 @@ function WithState({ children }: { children: (state: DeskState) => ReactNode }) 
 }
 
 function Root() {
-  const { session, retrySession } = useDesk()
+  const { session, sessionError, retrySession } = useDesk()
   if (session === 'checking') {
     return (
       <div className="flex items-center justify-center px-4" style={{ minHeight: '100dvh' }}>
@@ -42,7 +42,11 @@ function Root() {
   if (session === 'unreachable') {
     return (
       <div className="flex items-center justify-center px-4" style={{ minHeight: '100dvh' }}>
-        <OfflineBlock title="The desk’s API isn’t answering" message="Locally, start it with: bun run journal. Then retry." onRetry={retrySession} />
+        <OfflineBlock
+          title={sessionError ? 'The desk’s API can’t start' : 'The desk’s API isn’t answering'}
+          message={sessionError ?? 'Locally, start it with: bun run journal. Then retry.'}
+          onRetry={retrySession}
+        />
       </div>
     )
   }
