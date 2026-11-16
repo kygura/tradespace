@@ -1,7 +1,7 @@
 # The scan on Fly.io (README, "Scan on Fly.io"). One small Machine, no ports: src/scheduler.ts runs the scan at
 # 09:13, 13:13, 17:13 and 21:13 UTC and keeps its state on the volume. The Trading Desk web app stays on Vercel.
 # The app name must be unique on Fly; change it here if `fly apps create` says it is taken.
-app = "perp-radar-scan"
+app = "tradespace"
 # Frankfurt: Binance and Bybit answer from the EU (from GitHub's US runners they refuse the scan's requests).
 primary_region = "fra"
 swap_size_mb = 256

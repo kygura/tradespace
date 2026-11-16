@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// perp-radar CLI.
+// tradespace CLI.
 //   bun run scan                      table + ideas, writes out/latest.json and out/<timestamp>.json
 //   bun run scan --json               print the report as JSON only
 //   bun run scan --coins BTC,ETH,SOL  scan just these coins (the regime still reads the core coins)

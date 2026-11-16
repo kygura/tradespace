@@ -46,7 +46,7 @@ export class RedisKv implements Kv {
   constructor(
     readonly url: string,
     readonly token: string,
-    readonly prefix = "perp-radar:",
+    readonly prefix = "perp-radar:", // pre-rename name, kept so existing data stays readable
     readonly fetchFn: typeof fetch = fetch,
   ) {}
   async #cmd(args: string[]): Promise<unknown> {

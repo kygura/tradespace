@@ -1,4 +1,4 @@
-# perp-radar
+# tradespace
 
 A proactive radar for crypto perps. Every run it reads public market data, looks for the dislocations that make an asymmetric trade, and proposes at most three ideas, each with an entry, a structural invalidation, a target and the R:R between them. The scanner itself never places orders and needs no keys. An optional executor (below) can send the most extreme ideas to a Propr account; it is a dry run until you switch it on.
 
@@ -59,9 +59,9 @@ bun test
 Five ways, cheapest first:
 
 1. **The Claude routine** that already runs at 9:13, 13:13, 17:13 and 21:13 (Canary time) can run this scan and post what it finds.
-2. **Your own machine**: cron `13 */6 * * * cd perp-radar && bun run scan --notify`.
-3. **GitHub Actions** (by hand): `.github/workflows/scan.yml` has only its **Run workflow** button now. Each run's table is in the run's summary and its JSON in the run's artifact.
-4. **Fly.io** (on): `src/scheduler.ts` on one small Fly Machine runs the four UTC slots. See the next section.
+2. **Your own machine**: cron `13 */6 * * * cd tradespace && bun run scan --notify`.
+3. **Fly.io** (primary, on): `src/scheduler.ts` on one small Fly Machine runs the four UTC slots. See "Scan on Fly.io".
+4. **GitHub Actions** (backup, off): `.github/workflows/scan.yml` keeps the same schedule, but it only runs when the repository variable `SCAN_RUNNER` is `actions`. Its **Run workflow** button always works. Each run's table is in the run's summary and its JSON in the run's artifact. See "Switching runners".
 5. **A server**: the same scheduler in a container next to other services (Hetzner section below). Run the scheduler in one place only, or every slot runs twice and sends duplicate alerts.
 
 ## Scan on Fly.io
@@ -71,13 +71,35 @@ Five ways, cheapest first:
 First deploy, from the repo root:
 
 1. `fly auth login` (or `fly auth signup`).
-2. `fly apps create perp-radar-scan` (if the name is taken, pick another and change `app` in `fly.toml`).
+2. `fly apps create tradespace` (if the name is taken, pick another and change `app` in `fly.toml`).
 3. `fly volumes create scan_state --size 1 --region fra`
 4. `fly secrets set` with the scan's settings (the values the Actions secrets and variables had): `KV_REST_API_URL`, `KV_REST_API_TOKEN`, `NTFY_TOPIC`, `PROPR_API_KEY`, `PROPR_ACCOUNT_ID`, any `PROPR_*` tuning, `HL_CYCLES_URL` if set, and `SCAN_ON_START=1` for the first check.
 5. `fly deploy`
 6. `fly logs`: expect `scan: exit 0` and `Trading Desk feed: sent`, then `fly secrets unset SCAN_ON_START`.
 
 If the Machine runs out of memory (`Out of memory` in `fly logs`), `fly scale memory 512` (about $3.69 a month).
+
+## Switching runners
+
+Fly.io and GitHub Actions run the same scan on the same four slots. Only one of them should be on, or each slot runs twice and sends duplicate alerts.
+
+To move the scan to Actions (Fly down, or from 1 December when Actions minutes reset):
+
+```
+fly scale count 0 --app tradespace
+gh variable set SCAN_RUNNER --body actions --repo kygura/tradespace
+```
+
+Actions also needs the scan's settings as repository secrets and variables (README "Trading Desk feed" and the env block in `scan.yml`).
+
+To move it back to Fly.io:
+
+```
+gh variable delete SCAN_RUNNER --repo kygura/tradespace
+fly scale count 1 --app tradespace
+```
+
+Each run on Actions bills at least one minute, so four a day is about 120 of the 2,000 free minutes a month. The scan state does not move between the two: each keeps its own (`state/` on the Fly volume, the Actions cache), so the first run after a switch may resend an alert the other already sent.
 
 ## Scan on the Hetzner box (Coolify), optional
 
@@ -87,7 +109,7 @@ Fly.io runs the scan today. Deploy this only if you move the scan here, and then
 
 In Coolify:
 
-1. **New resource → Private repository (GitHub App)**, repo `kygura/perp-radar`, branch `main`, build pack **Dockerfile**, Dockerfile location `/deploy/scan.Dockerfile`, base directory `/`.
+1. **New resource → Private repository (GitHub App)**, repo `kygura/tradespace`, branch `main`, build pack **Dockerfile**, Dockerfile location `/deploy/scan.Dockerfile`, base directory `/`.
 2. No domain and no port: it serves nothing. Turn Coolify's HTTP health check off; the image has its own (the scheduler's heartbeat in `state/scheduler.json`).
 3. **Persistent storage**: a volume mounted at `/app/state`, so cooldowns and seen ideas survive redeploys.
 4. **Environment variables**: copy them from the repo's Actions secrets and variables. `KV_REST_API_URL` and `KV_REST_API_TOKEN` (the Today feed), `NTFY_TOPIC`, `HL_CYCLES_URL`, `PROPR_API_KEY`, `PROPR_ACCOUNT_ID` and any `PROPR_*` tuning you set (`PROPR_LIVE`, `PROPR_KILL`, `PROPR_RISK_PCT`, `PROPR_LEVERAGE`, the `PROPR_LADDER_*` and `PROPR_HIGH_CONVICTION_*` ones). `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` only if you still feed the claude.ai artifact.
@@ -213,7 +235,7 @@ with everything kept in Upstash Redis; locally, `bun run journal` serves it on h
 
 ### Deploy on Vercel (free plan)
 
-1. Vercel → Add New → Project → import `kygura/perp-radar`. Leave the framework as Other; `vercel.json` sets the Bun
+1. Vercel → Add New → Project → import `kygura/tradespace`. Leave the framework as Other; `vercel.json` sets the Bun
    runtime, the single function and the routes.
 2. In the new project, Storage → Upstash for Redis → create the free database and connect it. That sets
    `KV_REST_API_URL` and `KV_REST_API_TOKEN`.

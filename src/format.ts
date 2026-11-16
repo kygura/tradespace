@@ -29,7 +29,7 @@ export function ideaLines(i: Idea): string[] {
 
 export function renderReport(r: Report): string {
   const out: string[] = [];
-  out.push(`perp-radar · ${r.generatedAt}`);
+  out.push(`tradespace · ${r.generatedAt}`);
   out.push(`venues: ${Object.entries(r.venues).map(([k, v]) => `${k}=${v === "ok" ? "ok" : `✗ (${v})`}`).join("  ")}`);
   out.push("");
   out.push("coin      mark        4h      24h    ret24z  range z  fund APR  fund z  OI 4h   OI 24h  regime");
@@ -76,7 +76,7 @@ export function renderReport(r: Report): string {
 export function alertText(r: Report): { title: string; body: string } | null {
   const fresh = r.ideas.filter((i) => !i.repeat);
   if (!fresh.length) return null;
-  const title = `perp-radar: ${fresh.map((i) => `${i.coin} ${i.side}`).join(", ")}`;
+  const title = `tradespace: ${fresh.map((i) => `${i.coin} ${i.side}`).join(", ")}`;
   const body = fresh
     .map((i) => `${i.coin} ${i.side.toUpperCase()} (${i.setup.replace(/_/g, " ")}) R:R ${i.rr.toFixed(1)}\nentry ${px(i.entry)} · stop ${px(i.stop)} · target ${px(i.target)}\n${i.signals.map((s) => s.text).join("; ")}${i.regime ? `\n${i.regime.note}` : ""}`)
     .join("\n\n") + (r.regime ? `\n\nRegime: ${r.regime.label.replace("_", " ")}${r.regime.zone && r.regime.label === "range" ? ` (${r.regime.zone})` : ""}, change risk ${r.regime.changeRisk.score}` : "");

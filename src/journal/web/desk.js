@@ -135,7 +135,7 @@ function renderToday() {
     $("td-lede").textContent = "";
     $("td-ideas").innerHTML =
       T?.source === "redis" || T?.source === "feed"
-        ? `<p class="empty">No scan has reached the desk yet. In perp-radar's GitHub settings, add the repository variable <code>KV_REST_API_URL</code> and the secret <code>KV_REST_API_TOKEN</code> (the same values Vercel's Upstash Redis shows). The next scan fills this.</p>`
+        ? `<p class="empty">No scan has reached the desk yet. In tradespace's GitHub settings, add the repository variable <code>KV_REST_API_URL</code> and the secret <code>KV_REST_API_TOKEN</code> (the same values Vercel's Upstash Redis shows). The next scan fills this.</p>`
         : `<p class="empty">No scan yet on this machine: run <code>bun run scan</code>.</p>`;
     return;
   }

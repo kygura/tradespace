@@ -182,7 +182,8 @@ async function publishSupabase(report: Report, t: FeedTarget, settingsNote: stri
 
 // ---------- Upstash Redis (the journal web app) ----------
 
-/** Keys the web app reads; the app's store adds the same "perp-radar:" prefix. */
+/** Keys the web app reads; the app's store adds the same "perp-radar:" prefix. The prefix keeps the old name on
+ * purpose: the stored journal, feed and settings live under it, and renaming it would orphan them. */
 export const REDIS_KEYS = { runs: "perp-radar:feed:runs", settings: "perp-radar:desk:settings" } as const;
 /** Runs kept: four a day for a week. */
 export const REDIS_RUNS_KEPT = 28;
