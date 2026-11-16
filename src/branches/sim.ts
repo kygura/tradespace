@@ -339,11 +339,16 @@ export function runMonteCarlo(
   return { median, p10, p90 };
 }
 
-export type SimResult = BranchResult & { montecarlo?: MonteCarloResult };
+export type SimResult = BranchResult & { montecarlo?: MonteCarloResult; warnings: string[] };
 
-/** Replay plus, when the branch has a scenario, the Monte Carlo fan from its final value. May throw NoPriceDataError. */
+export const PERP_PROJECTION_SKIPPED = "Projection skipped: the Monte Carlo models unlevered long-only portfolios, and this branch has a short or levered leg.";
+
+/** Replay plus, when the branch has a scenario, the Monte Carlo fan from its final value. The fan blends weights as if
+ * every leg were unlevered spot, so a branch with a short or levered leg gets a warning instead of a fan that would
+ * understate its range (hypertrade's intent adapter does the same). May throw NoPriceDataError. */
 export function runBranch(config: BranchConfig, candles: Record<string, DailyClose[]>, now: number): SimResult {
-  const result = simulate(config, candles);
+  const result = { ...simulate(config, candles), warnings: [] as string[] };
   if (!config.scenario) return result;
+  if (config.allocations.some(isPerp)) return { ...result, warnings: [PERP_PROJECTION_SKIPPED] };
   return { ...result, montecarlo: runMonteCarlo(config.scenario, config.allocations, result.stats.finalValue, now) };
 }

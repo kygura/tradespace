@@ -221,7 +221,8 @@ fall from the peak, final value, CAGR, deepest fall and the gap to both benchmar
   (`test/branches.test.ts`). Daily grid from BTC's candles; USDC and USDT are a constant $1; perp legs liquidate at a
   100% margin loss on the day's low (long) or high (short) and ignore funding, fees and slippage; DCA is
   self-financing, so CAGR stays honest. The projection is GBM on one blended asset (weights × your return and
-  volatility, no correlation), 500 paths at most, seeded so a re-run gives the same fan.
+  volatility, no correlation), 500 paths at most, seeded so a re-run gives the same fan. It models unlevered long-only
+  portfolios, so a branch with a short or levered leg skips it and the run says so (`result.warnings`).
 - **Config** (`src/branches/config.ts`): the same shape and limits as hypertrade's `BranchConfigSchema`, checked by
   hand (this package has no runtime dependencies), so a branch exported from hypertrade loads here as it is.
 - **Candles** (`src/branches/candles.ts`): Hyperliquid daily bars, then Binance spot `<COIN>USDT` from

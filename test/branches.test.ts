@@ -1,6 +1,6 @@
 // Branches: the engine and Monte Carlo tests are hypertrade's (src/server/sim/*.test.ts), ported as they were.
 import { describe, expect, test } from "bun:test";
-import { simulate, NoPriceDataError, runMonteCarlo, type DailyClose } from "../src/branches/sim.ts";
+import { simulate, NoPriceDataError, runBranch, runMonteCarlo, PERP_PROJECTION_SKIPPED, type DailyClose } from "../src/branches/sim.ts";
 import { normalizeCoins, parseBranchConfig, type BranchConfig } from "../src/branches/config.ts";
 import { binanceDaily, loadCandles } from "../src/branches/candles.ts";
 import { createApp } from "../src/journal/app.ts";
@@ -448,6 +448,30 @@ describe("runMonteCarlo", () => {
   test("caps paths at 500 regardless of requested count", () => {
     const r = runMonteCarlo({ ...scenario, paths: 5000 }, allocations, 1000, startTs, 3);
     expect(r.median).toHaveLength(31); // doesn't blow up / still produces a valid curve
+  });
+});
+
+describe("runBranch", () => {
+  const T0 = Date.parse("2024-01-01");
+  const data = { BTC: candles([100, 110, 121], T0), ETH: candles([10, 9, 12], T0) };
+  const scenario = { horizonDays: 30, paths: 50, assumptions: [{ coin: "ETH", annualReturnPct: 40, annualVolPct: 70 }] };
+  const cfg = (eth: BranchConfig["allocations"][number]): BranchConfig => ({ startDate: "2024-01-01", initialCapitalUsd: 1000, allocations: [eth, { coin: "USDC", weightPct: 50 }], rebalance: "none", scenario });
+
+  test("an unlevered long-only branch gets its projection and no warning", () => {
+    const r = runBranch(cfg({ coin: "ETH", weightPct: 50 }), data, T0);
+    expect(r.montecarlo?.median).toHaveLength(31);
+    expect(r.warnings).toEqual([]);
+  });
+
+  test.each([[{ side: "short" as const }], [{ leverage: 3 }]])("a perp leg %p skips the projection with a warning; the replay still runs", (leg) => {
+    const r = runBranch(cfg({ coin: "ETH", weightPct: 50, ...leg }), data, T0);
+    expect(r.montecarlo).toBeUndefined();
+    expect(r.warnings).toEqual([PERP_PROJECTION_SKIPPED]);
+    expect(r.equity).toHaveLength(3);
+  });
+
+  test("an explicit long 1x leg is spot, so the projection runs", () => {
+    expect(runBranch(cfg({ coin: "ETH", weightPct: 50, side: "long", leverage: 1 }), data, T0).montecarlo).toBeDefined();
   });
 });
 

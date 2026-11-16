@@ -115,6 +115,7 @@ function renderEditor() {
   $("be-del").hidden = !BE.id;
   $("be-state").textContent = "";
   weightSum();
+  perpHint();
 }
 
 function weightSum() {
@@ -180,8 +181,17 @@ $("br-edit").addEventListener("click", (e) => {
   }
 });
 $("be-allocs").addEventListener("input", weightSum);
+$("be-allocs").addEventListener("change", perpHint);
+$("be-allocs").addEventListener("input", perpHint);
+
+/** The projection only models unlevered long-only branches; say so in the editor before the run does. */
+function perpHint() {
+  const perp = readRows("be-allocs").some((a) => a.side === "short" || parseNum(a.leverage) > 1);
+  $("be-scn-perp").hidden = !(perp && $("be-scn").checked);
+}
 $("be-scn").onchange = () => {
   $("be-scn-box").hidden = !$("be-scn").checked;
+  perpHint();
   if ($("be-scn").checked && !$("be-assume").children.length)
     for (const a of readRows("be-allocs")) if (a.coin && !/^USD[CT]$/i.test(a.coin)) $("be-assume").insertAdjacentHTML("beforeend", assumeRow({ coin: a.coin.toUpperCase() }));
 };
@@ -279,6 +289,7 @@ function renderResult(run) {
   let peak = -Infinity;
   const dd = r.equity.map((p) => ((peak = Math.max(peak, p.value)), { ts: p.ts, value: peak > 0 ? ((p.value - peak) / peak) * 100 : 0 }));
   $("br-dd").innerHTML = lineChart([{ pts: dd, cls: "s-dd", area: true }], { h: 120, zeroTop: true });
+  $("br-warn").innerHTML = (r.warnings || []).map((w) => `<p class="neg small">${esc(w)}</p>`).join("");
   $("br-notes").textContent = run.notes?.length ? "History below Hyperliquid's listing: " + run.notes.join("; ") + "." : "";
 }
 

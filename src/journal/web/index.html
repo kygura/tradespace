@@ -226,6 +226,7 @@
 
       <h3><label class="check"><input id="be-scn" type="checkbox"> Forward projection</label></h3>
       <div id="be-scn-box" hidden>
+        <p id="be-scn-perp" class="neg small" hidden>This branch has a short or levered leg, so the run will skip the projection: the Monte Carlo only models unlevered long-only portfolios.</p>
         <p class="muted small">Monte Carlo from the replay's final value, one blended asset per branch (weights × your assumptions, no correlation between coins). Skipped for coins with no assumption.</p>
         <div class="grid">
           <label>Days ahead<input id="be-horizon" inputmode="numeric"></label>
@@ -247,6 +248,7 @@
     <section class="card" id="br-result" aria-labelledby="br-rh" hidden>
       <div class="hdrow"><h2 id="br-rh">Replay</h2><span class="grow"></span><span id="br-when" class="muted small"></span></div>
       <p id="br-line"></p>
+      <div id="br-warn"></div>
       <div id="br-stats" class="tiles"></div>
       <div class="legend small"><span class="k-branch">Branch</span><span class="k-btc">Hold BTC</span><span class="k-usdc">Hold USDC</span><span class="k-fan" id="br-fan-key" hidden>Projection, 10th to 90th percentile</span></div>
       <div id="br-equity" class="chart"></div>
