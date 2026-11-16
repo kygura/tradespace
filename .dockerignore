@@ -1,0 +1,14 @@
+node_modules
+.git
+.github
+dist
+out
+state
+data
+samples
+sql
+vercel-static
+api
+test
+.env
+*.md
