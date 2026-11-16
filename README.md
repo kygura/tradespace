@@ -71,7 +71,7 @@ Five ways, cheapest first:
 First deploy, from the repo root:
 
 1. `fly auth login` (or `fly auth signup`).
-2. `fly apps create tradespace` (if the name is taken, pick another and change `app` in `fly.toml`).
+2. `fly apps create tradespace-scan` (if the name is taken, pick another and change `app` in `fly.toml`).
 3. `fly volumes create scan_state --size 1 --region fra`
 4. `fly secrets set` with the scan's settings (the values the Actions secrets and variables had): `KV_REST_API_URL`, `KV_REST_API_TOKEN`, `NTFY_TOPIC`, `PROPR_API_KEY`, `PROPR_ACCOUNT_ID`, any `PROPR_*` tuning, `HL_CYCLES_URL` if set, and `SCAN_ON_START=1` for the first check.
 5. `fly deploy`
@@ -88,13 +88,13 @@ Hand the scan to Fly.io (Actions minutes used up, or Actions down):
 
 ```
 gh variable set SCAN_RUNNER --body fly --repo kygura/tradespace
-fly scale count 1 --app tradespace
+fly scale count 1 --app tradespace-scan
 ```
 
 Hand it back to Actions (the default, for example when the minutes reset on 1 December):
 
 ```
-fly scale count 0 --app tradespace
+fly scale count 0 --app tradespace-scan
 gh variable delete SCAN_RUNNER --repo kygura/tradespace
 ```
 
