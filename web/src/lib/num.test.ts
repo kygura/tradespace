@@ -15,6 +15,8 @@ describe("parseNum", () => {
   test("plain decimals stay decimals", () => {
     expect(parseNum("1850.5")).toBe(1850.5);
     expect(parseNum("0.25")).toBe(0.25);
+    expect(parseNum("0.105")).toBe(0.105);
+    expect(parseNum("0,045")).toBe(0.045);
     expect(parseNum(42)).toBe(42);
   });
   test("currency signs and spaces are dropped; rubbish is NaN", () => {

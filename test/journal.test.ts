@@ -112,6 +112,13 @@ describe("parsing", () => {
   test("Spanish numbers and one-line trades", () => {
     expect(parseNum("91.200")).toBe(91200);
     expect(parseNum("1,5")).toBe(1.5);
+    // A leading zero is never a thousands group: sub-dollar prices with three decimals stay decimals.
+    expect(parseNum("0.105")).toBe(0.105);
+    expect(parseNum("0,105")).toBe(0.105);
+    expect(parseNum("0.045")).toBe(0.045);
+    expect(parseNum("1.234.567")).toBe(1234567);
+    expect(parseNum("1,234")).toBe(1234);
+    expect(parseNum("1.850")).toBe(1850);
     expect(parseLine("breakout btc long 91.200 sl 90.400 tp 93.000")).toMatchObject({ account: "breakout", pair: "BTC", side: "long", entry: 91200, stop: 90400, tp: 93000 });
     expect(parseLine("propr eth short 1850 1890 1770 5x 0,5%")).toMatchObject({ account: "propr", pair: "ETH", side: "short", entry: 1850, stop: 1890, tp: 1770, lev: 5, riskPct: 0.5 });
   });

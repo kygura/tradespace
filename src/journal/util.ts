@@ -14,8 +14,10 @@ export function parseNum(raw: unknown): number {
   const hasDot = s.includes(".");
   const hasComma = s.includes(",");
   if (hasDot && hasComma) s = s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
-  else if (hasComma) s = /^\d{1,3}(,\d{3})+$/.test(s) ? s.replace(/,/g, "") : s.replace(",", ".");
-  else if (hasDot && /^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
+  // A lone separator followed by three digits groups thousands (91.200 is 91200), unless the first group starts with
+  // a zero: 0.105 and 0,105 are decimals.
+  else if (hasComma) s = /^[1-9]\d{0,2}(,\d{3})+$/.test(s) ? s.replace(/,/g, "") : s.replace(",", ".");
+  else if (hasDot && /^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
   const n = Number(s);
   return Number.isFinite(n) ? n : NaN;
 }
