@@ -1,0 +1,482 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router'
+import { Badge, Button, DataTable, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, SkeletonRows, type Column, type Term } from '../components'
+import { MarketChart, type PriceLevel } from '../components/charts/MarketChart'
+import { api, errText } from '../../lib/api'
+import { useDesk } from '../../lib/desk'
+import { fundingAprPct, type Interval, type Market } from '../../lib/hl'
+import { useMarkets } from '../../lib/hooks'
+import { ladderRungs, regimeTitle, todayIdeas, type IdeaRow } from '../../lib/ideas'
+import { ago, fmt, pct, px, signClass, usd, usdCompact, when } from '../../lib/num'
+import type { DeskSettings, TodayFeed } from '../../lib/types'
+
+// Today: the regime, his markets from Hyperliquid, the selected coin's chart, the scan's ideas and the auto-trader
+// settings. Markets and the chart need nothing but Hyperliquid; the regime and the ideas show when they're there.
+
+const UNIVERSE = ['BTC', 'ETH', 'HYPE', 'SOL', 'LIT', 'ZEC', 'XPL']
+const COINS_KEY = 'tradespace.coins'
+
+function loadCoins(): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(COINS_KEY) ?? '[]')
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 30) : []
+  } catch {
+    return []
+  }
+}
+
+function saveCoins(coins: string[]) {
+  try {
+    localStorage.setItem(COINS_KEY, JSON.stringify(coins))
+  } catch {
+    // blocked storage: the added coins last for this visit
+  }
+}
+
+const MODE: Record<string, { label: string; tone: 'gray' | 'green' | 'red' }> = { dry_run: { label: 'dry run', tone: 'gray' }, live: { label: 'live', tone: 'green' }, killed: { label: 'paused', tone: 'red' } }
+
+const MARKET_TERMS: readonly Term[] = [
+  ['Price', 'Hyperliquid’s mark price for the perp, in USD.'],
+  ['24 h', 'the mark against the price 24 hours ago, in percent.'],
+  ['Funding / h', 'the current hourly funding rate. Positive means longs pay shorts each hour; negative means shorts pay longs.'],
+  ['Funding / yr', 'the same hourly rate held for a year (× 24 × 365). It moves every hour, so it is a rate, not a forecast.'],
+  ['Open interest', 'the dollar value of all open contracts on Hyperliquid (contracts × mark).'],
+  ['Volume 24 h', 'dollars traded on Hyperliquid in the last 24 hours.'],
+]
+
+export function Today() {
+  const { state, today, todayError, todayLoading, loadToday, gateIt, setTodaySettings } = useDesk()
+  const navigate = useNavigate()
+  const markets = useMarkets()
+  const [extra, setExtra] = useState(loadCoins)
+  const [coin, setCoin] = useState('BTC')
+  const [ideaKey, setIdeaKey] = useState<string | null>(null)
+  const [tf, setTf] = useState<Interval>('1h')
+  const [add, setAdd] = useState('')
+  const [addError, setAddError] = useState<string | null>(null)
+
+  useEffect(() => {
+    loadToday()
+  }, [loadToday])
+
+  const runs = today?.runs ?? []
+  const latest = runs[0]
+  const ideas = useMemo(() => todayIdeas(runs), [runs])
+  const picked = ideas.find((x) => x.key === ideaKey) ?? null
+
+  const coins = useMemo(() => [...UNIVERSE, ...extra.filter((c) => !UNIVERSE.includes(c))], [extra])
+  const rows = useMemo(() => {
+    const by = new Map((markets.data ?? []).map((m) => [m.coin, m]))
+    return coins.map((c) => by.get(c)).filter((m): m is Market => m != null)
+  }, [markets.data, coins])
+  const missing = markets.data ? coins.filter((c) => !rows.some((m) => m.coin === c)) : []
+
+  const addCoin = (e: React.FormEvent) => {
+    e.preventDefault()
+    const want = add.trim()
+    if (!want) return
+    if (!markets.data) return setAddError('Hyperliquid’s list hasn’t loaded yet. Try again in a moment.')
+    const hit = markets.data.find((m) => m.coin.toLowerCase() === want.toLowerCase())
+    if (!hit) return setAddError(`Hyperliquid lists no perp called ${want.toUpperCase()}. Use its ticker there, such as DOGE or kPEPE.`)
+    if (!coins.includes(hit.coin)) {
+      const next = [...extra, hit.coin]
+      setExtra(next)
+      saveCoins(next)
+    }
+    setAdd('')
+    setAddError(null)
+    setCoin(hit.coin)
+    setIdeaKey(null)
+  }
+
+  const removeCoin = (c: string) => {
+    const next = extra.filter((x) => x !== c)
+    setExtra(next)
+    saveCoins(next)
+    if (coin === c) setCoin('BTC')
+  }
+
+  const levels: PriceLevel[] | undefined = picked
+    ? [
+        ...ladderRungs(picked.idea, picked.preview?.plan).map((p, i, all) => ({ price: p, label: all.length > 1 ? `Entry ${i + 1}` : 'Entry', kind: 'entry' as const })),
+        { price: picked.idea.stop, label: 'Stop', kind: 'stop' as const },
+        { price: picked.idea.target, label: 'Target', kind: 'target' as const },
+      ]
+    : undefined
+
+  const marketCols: Column<Market>[] = [
+    {
+      key: 'coin',
+      label: 'Coin',
+      priority: 1,
+      sortValue: (m) => m.coin,
+      render: (m) => (
+        <span className="inline-flex items-center gap-2">
+          <span className="font-medium text-text-primary">{m.coin}</span>
+          {!UNIVERSE.includes(m.coin) && (
+            <button
+              type="button"
+              className="link-btn text-xs"
+              aria-label={`Remove ${m.coin} from the list`}
+              onClick={(e) => {
+                e.stopPropagation()
+                removeCoin(m.coin)
+              }}
+            >
+              remove
+            </button>
+          )}
+        </span>
+      ),
+    },
+    { key: 'px', label: 'Price', priority: 1, align: 'right', sortValue: (m) => m.mark, render: (m) => px(m.mark) },
+    { key: 'chg', label: '24 h', priority: 1, align: 'right', sortValue: (m) => m.changePct, render: (m) => <span className={signClass(m.changePct)}>{pct(m.changePct)}</span> },
+    { key: 'fh', label: 'Funding / h', priority: 3, align: 'right', sortValue: (m) => m.funding, render: (m) => <span className={signClass(m.funding)}>{pct(m.funding * 100, 4)}</span> },
+    { key: 'fy', label: 'Funding / yr', priority: 2, align: 'right', sortValue: (m) => m.funding, render: (m) => <span className={signClass(m.funding)}>{pct(fundingAprPct(m.funding), 1)}</span> },
+    { key: 'oi', label: 'Open interest', priority: 3, align: 'right', sortValue: (m) => m.oiUsd, render: (m) => usdCompact(m.oiUsd) },
+    { key: 'vol', label: 'Volume 24 h', priority: 4, align: 'right', sortValue: (m) => m.volumeUsd, render: (m) => usdCompact(m.volumeUsd) },
+  ]
+
+  const sendToGate = (x: IdeaRow) => {
+    const i = x.idea
+    gateIt({ account: 'propr', pair: i.coin, side: i.side, entry: i.entry, stop: i.stop, target: i.target, risk_pct: null, leverage: x.preview?.plan?.proprLeverage ?? null })
+    navigate('/journal')
+  }
+
+  const ideaCols: Column<IdeaRow>[] = [
+    { key: 'coin', label: 'Coin', priority: 1, render: (x) => <span className="font-medium text-text-primary">{x.idea.coin}</span> },
+    { key: 'side', label: 'Side', priority: 1, render: (x) => <Badge tone={x.idea.side === 'long' ? 'green' : 'red'}>{x.idea.side === 'long' ? '▲ Long' : '▼ Short'}</Badge> },
+    { key: 'setup', label: 'Setup', priority: 3, render: (x) => String(x.idea.setup).replace(/_/g, ' ') },
+    {
+      key: 'entry',
+      label: 'Entry ladder',
+      priority: 1,
+      align: 'right',
+      render: (x) => {
+        const r = ladderRungs(x.idea, x.preview?.plan)
+        return r.length > 1 ? `${r.length} × ${px(r[0])} → ${px(r[r.length - 1])}` : px(r[0])
+      },
+    },
+    { key: 'stop', label: 'Stop', priority: 2, align: 'right', render: (x) => px(x.idea.stop) },
+    { key: 'target', label: 'Target', priority: 2, align: 'right', render: (x) => px(x.idea.target) },
+    { key: 'rr', label: 'R:R', priority: 1, align: 'right', render: (x) => fmt(x.preview?.plan?.rrAvg ?? x.idea.rr) },
+    {
+      key: 'size',
+      label: 'Size',
+      priority: 3,
+      align: 'right',
+      render: (x) => {
+        const p = x.preview?.plan
+        return p?.notionalUsd != null ? `${usd(p.notionalUsd)} · ${usd(p.riskUsd)} at risk` : '—'
+      },
+    },
+    { key: 'auto', label: 'Auto-trader', priority: 2, render: (x) => <AutoBadge x={x} /> },
+    {
+      key: 'gate',
+      label: '',
+      priority: 1,
+      align: 'right',
+      render: (x) => (
+        <Button
+          tier="ghost"
+          onClick={(e) => {
+            e.stopPropagation()
+            sendToGate(x)
+          }}
+        >
+          Gate it
+        </Button>
+      ),
+    },
+  ]
+
+  const ex = latest?.report?.execution
+  const mode = MODE[ex?.mode ?? latest?.mode ?? '']
+  const feedRegime = latest?.report?.regime ?? null
+
+  return (
+    <PageContainer className="py-3 flex flex-col gap-[var(--gutter)]">
+      {/* Regime strip */}
+      <Panel>
+        <div className="p-[var(--panel-pad)] flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="label">Regime</span>
+            {feedRegime ? (
+              <>
+                <span className="text-base font-medium text-text-primary">{regimeTitle(feedRegime)}</span>
+                {feedRegime.asOf && <span className="text-xs text-text-secondary">as of {when(feedRegime.asOf)}</span>}
+              </>
+            ) : state?.regime ? (
+              <span className="text-xs text-text-secondary">as of {when(state.regime.asOf)}</span>
+            ) : null}
+          </div>
+          <p className="m-0 text-md text-text-primary max-w-[110ch]">
+            {feedRegime?.stance?.text ??
+              feedRegime?.headline ??
+              state?.regime?.headline ??
+              (state?.regimeError ? `Regime not read yet (${state.regimeError}), so its caps aren’t applied.` : state ? 'Regime not read yet, so its caps aren’t applied.' : 'Reading the regime…')}
+          </p>
+          {feedRegime?.prop && <p className="m-0 text-sm text-text-muted max-w-[110ch]">{feedRegime.prop}</p>}
+          {feedRegime && (
+            <div className="flex flex-wrap gap-1.5">
+              {feedRegime.stance?.riskScale != null && <Badge tone="gray">Risk ×{fmt(feedRegime.stance.riskScale)}</Badge>}
+              {feedRegime.stance?.maxLeverage != null && <Badge tone="gray">Propr up to {fmt(feedRegime.stance.maxLeverage, 0)}x</Badge>}
+              {feedRegime.changeRisk?.band && (
+                <Badge tone={feedRegime.changeRisk.band === 'high' ? 'amber' : 'gray'}>
+                  Change risk {feedRegime.changeRisk.band}
+                  {feedRegime.changeRisk.lean && feedRegime.changeRisk.lean !== 'none' ? `, leaning ${feedRegime.changeRisk.lean}` : ''}
+                </Badge>
+              )}
+            </div>
+          )}
+        </div>
+      </Panel>
+
+      {/* Markets + chart */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-[var(--gutter)] items-start">
+        <Panel className="xl:col-span-6">
+          <PanelHeader title="Markets">
+            <span className="src-tag src-tag--hl">Hyperliquid</span>
+          </PanelHeader>
+          <PanelBody>
+            {markets.error && markets.data && <ErrorBlock message={`Showing the last read. ${markets.error}`} onRetry={markets.refetch} />}
+            {markets.data ? (
+              <DataTable columns={marketCols} rows={rows} rowKey={(m) => m.coin} sortable onRowClick={(m) => (setCoin(m.coin), setIdeaKey(null))} isSelected={(m) => m.coin === coin} />
+            ) : markets.loading ? (
+              <SkeletonRows rows={5} />
+            ) : (
+              <ErrorBlock message={`Couldn’t read Hyperliquid: ${markets.error ?? 'no answer'}.`} onRetry={markets.refetch} />
+            )}
+            {missing.length > 0 && <p className="m-0 px-[var(--panel-pad)] pt-2 text-xs text-text-secondary">Not listed on Hyperliquid right now: {missing.join(', ')}.</p>}
+            <form onSubmit={addCoin} className="flex flex-wrap items-end gap-2 p-[var(--panel-pad)]">
+              <label className="field" style={{ maxWidth: 200 }}>
+                <span className="label">Add a coin</span>
+                <input value={add} onChange={(e) => (setAdd(e.target.value), setAddError(null))} placeholder="DOGE" autoComplete="off" spellCheck={false} aria-invalid={addError ? true : undefined} aria-describedby={addError ? 'add-coin-error' : undefined} />
+              </label>
+              <Button tier="ghost" type="submit" disabled={!add.trim()}>
+                Add
+              </Button>
+              {addError && (
+                <p id="add-coin-error" role="alert" className="m-0 basis-full text-sm text-red-text">
+                  {addError}
+                </p>
+              )}
+            </form>
+            <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={MARKET_TERMS}>
+              Your coins as Hyperliquid quotes them now, refreshed every 30 seconds while this tab is open. Select a row to chart it; added coins are
+              kept in this browser.
+            </HowToRead>
+          </PanelBody>
+        </Panel>
+
+        <Panel className="xl:col-span-6">
+          <MarketChart coin={coin} tf={tf} onTfChange={setTf} lines={levels} title={picked ? `${coin} · ${picked.idea.side} idea` : coin} />
+        </Panel>
+      </div>
+
+      {/* Ideas */}
+      <Panel>
+        <PanelHeader title="Scan ideas">
+          {mode && <Badge tone={mode.tone}>Auto-trader {mode.label}</Badge>}
+          <Button tier="ghost" onClick={() => loadToday(true)} disabled={todayLoading}>
+            {todayLoading ? 'Reading…' : 'Refresh'}
+          </Button>
+        </PanelHeader>
+        <PanelBody>
+          {todayError && <ErrorBlock message={`Couldn’t read the scan feed: ${todayError}`} onRetry={() => loadToday(true)} />}
+          {!today && !todayError ? (
+            <SkeletonRows />
+          ) : !latest ? (
+            !todayError && (
+              <EmptyBlock
+                label={
+                  today?.source === 'redis' || today?.source === 'feed'
+                    ? 'No scan ideas are in yet. The markets and charts above come straight from Hyperliquid and don’t need the scan. To fill this, give the scan’s GitHub Action the repository variable KV_REST_API_URL and the secret KV_REST_API_TOKEN.'
+                    : 'No scan ideas are in yet. The markets and charts above come straight from Hyperliquid and don’t need the scan. To fill this on this machine, run: bun run scan.'
+                }
+              />
+            )
+          ) : (
+            <>
+              <p className="m-0 px-[var(--panel-pad)] py-2 text-sm text-text-muted">
+                Last scan {ago(latest.generated_at)} ({when(latest.generated_at)}).{' '}
+                {ideas.length ? `${ideas.length} idea${ideas.length === 1 ? '' : 's'} in the last 24 hours.` : 'No idea cleared the filters in the last 24 hours.'}
+                {ex?.halted ? ` Auto-trader stopped: ${ex.halted}` : ''}
+              </p>
+              {ideas.length === 0 ? (
+                <EmptyBlock label="Nothing to trade from the radar right now. That’s a fine answer in the middle of a range." />
+              ) : (
+                <DataTable
+                  columns={ideaCols}
+                  rows={ideas}
+                  rowKey={(x) => x.key}
+                  onRowClick={(x) => {
+                    setIdeaKey(x.key)
+                    setCoin(x.idea.coin)
+                    window.scrollTo({ top: 0, behavior: 'smooth' })
+                  }}
+                  isSelected={(x) => x.key === ideaKey}
+                />
+              )}
+              {picked && <IdeaDetail x={picked} />}
+              <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={IDEA_TERMS}>
+                What the scan found in the last 24 hours, one row per coin, side and setup. Select a row to draw its entries, stop and target on the
+                chart above. “Gate it” fills the Journal’s form with the idea and checks it against your limits; nothing is sent to an exchange from
+                this page.
+              </HowToRead>
+            </>
+          )}
+        </PanelBody>
+      </Panel>
+
+      <AutoSettings doc={today?.settings ?? null} onSaved={setTodaySettings} />
+    </PageContainer>
+  )
+}
+
+const IDEA_TERMS: readonly Term[] = [
+  ['Entry ladder', 'the orders the auto-trader would place: how many, from the first price to the last. One price when it planned no ladder.'],
+  ['R:R', 'reward to risk: distance to the target over distance to the stop, from the average entry when there is a ladder.'],
+  ['Size', 'the position’s dollar value if every order fills, and what it loses at the stop.'],
+  ['Auto-trader', 'whether the auto-trader would take the idea on Propr, has placed it, or skips it (select the row for its reasons).'],
+]
+
+function AutoBadge({ x }: { x: IdeaRow }) {
+  const d = x.decision
+  const p = x.preview
+  if (d && (d.status === 'placed' || d.status === 'would_place')) return <Badge tone="green">{d.status === 'placed' ? 'Auto: placed on Propr' : 'Auto: would place'}</Badge>
+  if (p?.auto) return <Badge tone="green">Auto: would take it</Badge>
+  if (p?.reasons?.length) return <Badge tone="gray">Auto: skips it</Badge>
+  return <span className="text-text-secondary">—</span>
+}
+
+function IdeaDetail({ x }: { x: IdeaRow }) {
+  const i = x.idea
+  const p = x.preview?.plan
+  const rungs = p?.rungs ?? []
+  return (
+    <div className="px-[var(--panel-pad)] py-3 border-t border-border flex flex-col gap-1.5 text-sm">
+      <div className="flex flex-wrap items-baseline gap-2">
+        <span className="text-md font-medium text-text-primary">
+          {i.coin} {i.side}
+        </span>
+        <span className="text-text-secondary">
+          {String(i.setup).replace(/_/g, ' ')} · {ago(x.at)}
+        </span>
+      </div>
+      <p className="m-0 tabular text-text-primary">
+        Entry {px(i.entry)} · stop {px(i.stop)} · target {px(i.target)} · R:R {fmt(i.rr)}
+      </p>
+      {i.thesis && <p className="m-0 text-text-muted max-w-[110ch]">{i.thesis}</p>}
+      {i.regime?.note && <p className="m-0 text-text-secondary max-w-[110ch]">{i.regime.note}</p>}
+      {p && (
+        <p className="m-0 tabular text-text-secondary">
+          {rungs.length} order{rungs.length === 1 ? '' : 's'}
+          {rungs.length > 1 ? ` from ${px(rungs[0]?.px)} to ${px(rungs[rungs.length - 1]?.px)}` : ''}
+          {p.avgEntry ? `, average ${px(p.avgEntry)}` : ''}
+          {p.rrAvg ? `, R:R ${fmt(p.rrAvg)}` : ''} · Propr {fmt(p.proprLeverage ?? p.leverage, 1)}x · {usd(p.riskUsd)} at risk ({fmt(p.riskPct)}%)
+        </p>
+      )}
+      {!x.preview?.auto && x.preview?.reasons?.length ? <p className="m-0 text-text-secondary">Auto-trader skips it: {x.preview.reasons.join(' · ')}</p> : null}
+    </div>
+  )
+}
+
+// ---------- auto-trader settings ----------
+
+const AS_NUM: { key: string; label: string; placeholder: string; mode: 'decimal' | 'numeric' }[] = [
+  { key: 'riskPct', label: 'Risk per trade %', placeholder: 'default', mode: 'decimal' },
+  { key: 'rungs', label: 'Orders per trade', placeholder: 'default', mode: 'numeric' },
+  { key: 'leverage', label: 'Propr leverage (1–10x)', placeholder: 'default', mode: 'decimal' },
+  { key: 'highRiskPct', label: 'Risk at full conviction %', placeholder: 'same', mode: 'decimal' },
+  { key: 'highLeverage', label: 'Leverage at full conviction', placeholder: 'same', mode: 'decimal' },
+  { key: 'ladderLeverage', label: 'Ladder leverage cap', placeholder: 'none', mode: 'decimal' },
+  { key: 'ttlHours', label: 'Orders live for (h)', placeholder: 'default', mode: 'decimal' },
+  { key: 'maxEntriesPerDay', label: 'New trades a day (0–3)', placeholder: 'default', mode: 'numeric' },
+]
+
+function AutoSettings({ doc, onSaved }: { doc: TodayFeed['settings']; onSaved: (s: TodayFeed['settings']) => void }) {
+  const fromDoc = (s: DeskSettings | undefined) => ({
+    nums: Object.fromEntries(AS_NUM.map((f) => [f.key, s?.[f.key] != null ? String(s[f.key]) : ''])) as Record<string, string>,
+    mode: typeof s?.ladderLeverageMode === 'string' ? s.ladderLeverageMode : '',
+    firstAtMarket: s?.firstAtMarket !== false,
+    paused: s?.paused === true,
+  })
+  const [form, setForm] = useState(() => fromDoc(doc?.settings))
+  const [dirty, setDirty] = useState(false)
+  const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  // Take the server's values when they arrive or change, unless he's mid-edit.
+  useEffect(() => {
+    if (!dirty) setForm(fromDoc(doc?.settings))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc])
+
+  const edit = (patch: Partial<typeof form>) => {
+    setForm((f) => ({ ...f, ...patch }))
+    setDirty(true)
+    setStatus(null)
+  }
+
+  const save = async () => {
+    const body: Record<string, unknown> = { ...form.nums, firstAtMarket: form.firstAtMarket, paused: form.paused }
+    if (form.mode) body.ladderLeverageMode = form.mode
+    setSaving(true)
+    setStatus(null)
+    try {
+      const res = await api<{ settings: NonNullable<TodayFeed['settings']> }>('/api/desk-settings', { method: 'PUT', body })
+      setDirty(false)
+      setForm(fromDoc(res.settings.settings))
+      onSaved(res.settings)
+      setStatus({ text: 'Saved. The next scan uses these.' })
+    } catch (e) {
+      setStatus({ text: `Not saved: ${errText(e)}`, error: true })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <FoldPanel title="Auto-trader settings">
+      <div className="p-[var(--panel-pad)] flex flex-col gap-3">
+        <p className="m-0 text-sm text-text-muted max-w-[90ch]">
+          These size the ladders above and the auto-trader’s next run on Propr. Going live stays a repo setting; pausing here can only stop it. Empty
+          fields use the repo’s defaults.
+        </p>
+        <div className="field-grid">
+          {AS_NUM.map((f) => (
+            <label key={f.key} className="field">
+              <span className="label">{f.label}</span>
+              <input inputMode={f.mode} placeholder={f.placeholder} value={form.nums[f.key] ?? ''} onChange={(e) => edit({ nums: { ...form.nums, [f.key]: e.target.value } })} />
+            </label>
+          ))}
+          <label className="field">
+            <span className="label">Cap applies to</span>
+            <select value={form.mode} onChange={(e) => edit({ mode: e.target.value })}>
+              <option value="">Default</option>
+              <option value="total">Whole ladder</option>
+              <option value="per_rung">Each order</option>
+            </select>
+          </label>
+        </div>
+        <div className="flex flex-wrap gap-x-5 gap-y-2">
+          <label className="inline-flex items-center gap-2 text-md">
+            <input type="checkbox" checked={form.firstAtMarket} onChange={(e) => edit({ firstAtMarket: e.target.checked })} /> First order at market
+          </label>
+          <label className="inline-flex items-center gap-2 text-md">
+            <input type="checkbox" checked={form.paused} onChange={(e) => edit({ paused: e.target.checked })} /> Pause the auto-trader
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button tier="neutral" onClick={save} disabled={saving}>
+            {saving ? 'Saving…' : 'Save settings'}
+          </Button>
+          <span aria-live="polite" className={`text-sm ${status?.error ? 'text-red-text' : 'text-text-secondary'}`}>
+            {status?.text ?? (doc?.updatedAt ? `Saved ${ago(doc.updatedAt)}.` : 'Using the repo’s defaults.')}
+          </span>
+        </div>
+      </div>
+    </FoldPanel>
+  )
+}

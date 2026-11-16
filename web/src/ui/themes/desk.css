@@ -1,0 +1,400 @@
+/* Desk theme — the old Trading Desk page's warm look, kept as a choice next
+   to hypertrade's themes. Values from the old page's style.css
+   (git show 9c81e87:src/journal/web/style.css): --bg, --card, --ink,
+   --muted, --line, --accent, --go, --block, --warn and their tints.
+   Scoped to :root[data-theme='desk']; only redefines contract tokens
+   (themes/README.md) plus looks on the structural hook classes.
+
+   Unlike hypertrade's themes it follows the system: light values in the
+   block, dark values in the prefers-color-scheme block under the same
+   selector (registry scheme 'system').
+
+   Contrast on the card surface, light / dark: ink 14.0 / 12.3, muted
+   4.5 / 5.6, go 5.0 / 7.9, block 5.6 / 6.7, warn 4.6 / 7.6, info 5.9 / 8.5.
+   The one value moved off the old page: the primary button fill in light
+   is #567a65, not --accent #5b7f6a, so its white label clears 4.5:1 (4.8;
+   it was 4.48), and ghost button labels use it too (4.7 on the card). */
+
+:root[data-theme='desk'] {
+  /* ── Surfaces (--bg / --card) ────────────────────────────────────── */
+  --color-body: #f7f3ec;
+  --color-panel: #fffdf8;
+  --color-panel-alt: #f7f3ec;
+  --color-elevated: #fffdf8;
+  --color-panel-header: #fffdf8;
+  --color-topbar: #fffdf8;
+  --color-input: #f7f3ec;
+  --color-hover: rgba(47, 42, 36, 0.04); /* --ink 4% */
+  --color-active: rgba(47, 42, 36, 0.08); /* --ink 8% */
+  --color-selected: #e7dfd2; /* --line */
+
+  /* ── Hairlines (--line) ──────────────────────────────────────────── */
+  --color-border: #e7dfd2;
+  --color-border-subtle: rgba(231, 223, 210, 0.6);
+
+  /* ── Text (--ink / --muted) ──────────────────────────────────────── */
+  --color-text-primary: #2f2a24;
+  --color-text-muted: #7d7468;
+  --color-text-secondary: #7d7468;
+  --color-text-disabled: rgba(47, 42, 36, 0.38);
+
+  /* ── Brand (--accent / --accent-ink) ─────────────────────────────── */
+  --color-accent: #5b7f6a;
+  --color-on-accent: #ffffff;
+  --color-primary: #567a65;
+  --color-primary-hover: #4d6f5b;
+  --color-on-primary: #ffffff;
+
+  /* ── Semantic (--go / --block / --warn) ──────────────────────────── */
+  --color-green: #3f7a55;
+  --color-green-text: #3f7a55;
+  --color-green-bg: #e6f1e8;
+  --color-red: #a8483e;
+  --color-red-text: #a8483e;
+  --color-red-bg: #f7e5e1;
+  --color-red-accent: #a8483e;
+  --color-amber: #9a6b1e;
+  --color-amber-bg: rgba(154, 107, 30, 0.12);
+  --color-info: #35688c;
+  --color-info-bg: rgba(53, 104, 140, 0.12);
+  --color-flash-up: rgba(63, 122, 85, 0.22);
+  --color-flash-down: rgba(168, 72, 62, 0.22);
+
+  /* ── Overlay / focus / scrollbar ─────────────────────────────────── */
+  --color-scrim: rgba(47, 42, 36, 0.45);
+  --color-focus: #5b7f6a;
+  --shadow-overlay: 0 8px 32px rgba(47, 42, 36, 0.18);
+  --color-scrollbar: rgba(47, 42, 36, 0.18);
+  --color-scrollbar-hover: rgba(47, 42, 36, 0.3);
+  --color-src-hl: #5b7f6a;
+
+  /* ── Momentum ramp (the hue at 22% and 45%; neutral = --line) ────── */
+  --color-mom-neg2: rgba(168, 72, 62, 0.45);
+  --color-mom-neg1: rgba(168, 72, 62, 0.22);
+  --color-mom-zero: #e7dfd2;
+  --color-mom-pos1: rgba(63, 122, 85, 0.22);
+  --color-mom-pos2: rgba(63, 122, 85, 0.45);
+
+  /* ── Chart series ────────────────────────────────────────────────── */
+  --color-proj-line: #35688c;
+  --color-proj-band: rgba(53, 104, 140, 0.12);
+  --color-bench-btc: #9a6b1e;
+  --color-bench-usdc: #7d7468;
+  --color-equity: #2f2a24;
+  --color-drawdown-fill: rgba(168, 72, 62, 0.18);
+  --color-drawdown-line: #a8483e;
+
+  /* ── Type: rounded system face for words, Geist Mono for numbers ─── */
+  --font-sans: ui-rounded, 'SF Pro Rounded', system-ui, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, monospace;
+  --font-display: ui-rounded, 'SF Pro Rounded', system-ui, sans-serif;
+  --font-control: ui-rounded, 'SF Pro Rounded', system-ui, sans-serif;
+  --base-font-size: 15px;
+
+  --label-case: none;
+  --label-tracking: 0em;
+  --label-weight: 400;
+  --control-case: none;
+  --control-tracking: 0em;
+  --control-weight: 500;
+
+  /* ── Shape & depth ───────────────────────────────────────────────── */
+  --radius-panel: 14px;
+  --radius-control: 10px;
+  --radius-badge: 999px;
+  --shadow-panel: none;
+
+  /* ── Density: roomier than Hyperdash ─────────────────────────────── */
+  --gutter: 14px;
+  --panel-pad: 18px;
+  --cell-x: 8px;
+  --cell-y: 6px;
+  --row-h: 32px;
+  --control-sm: 30px;
+  --control-md: 36px;
+  --control-lg: 42px;
+  --tap-min: 30px;
+  --topbar-h: 56px;
+  --subnav-h: 60px;
+
+  /* ── Segmented: the old tab strip. A padded well on the card, the
+     checked item a pill in --go-bg. */
+  --seg-track: #fffdf8;
+  --seg-border: #e7dfd2;
+  --seg-divider: transparent;
+  --seg-pad: 4px;
+  --seg-gap: 4px;
+  --seg-radius: 999px;
+  --seg-active: #e6f1e8;
+  --seg-active-text: #2f2a24;
+  --seg-active-shadow: none;
+
+  color-scheme: light dark;
+  scrollbar-color: rgba(47, 42, 36, 0.18) transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='desk'] {
+    --color-body: #1f1d1a;
+    --color-panel: #282521;
+    --color-panel-alt: #1f1d1a;
+    --color-elevated: #282521;
+    --color-panel-header: #282521;
+    --color-topbar: #282521;
+    --color-input: #1f1d1a;
+    --color-hover: rgba(236, 230, 220, 0.04);
+    --color-active: rgba(236, 230, 220, 0.08);
+    --color-selected: #3a362f;
+
+    --color-border: #3a362f;
+    --color-border-subtle: rgba(58, 54, 47, 0.6);
+
+    --color-text-primary: #ece6dc;
+    --color-text-muted: #a59c8f;
+    --color-text-secondary: #a59c8f;
+    --color-text-disabled: rgba(236, 230, 220, 0.38);
+
+    --color-accent: #8db49b;
+    --color-on-accent: #1f1d1a;
+    --color-primary: #8db49b;
+    --color-primary-hover: #9cc0a9;
+    --color-on-primary: #1f1d1a;
+
+    --color-green: #8fc7a1;
+    --color-green-text: #8fc7a1;
+    --color-green-bg: #26362b;
+    --color-red: #e39a8f;
+    --color-red-text: #e39a8f;
+    --color-red-bg: #3d2724;
+    --color-red-accent: #e39a8f;
+    --color-amber: #d8b26a;
+    --color-amber-bg: rgba(216, 178, 106, 0.12);
+    --color-info: #8fb8d6;
+    --color-info-bg: rgba(143, 184, 214, 0.12);
+    --color-flash-up: rgba(143, 199, 161, 0.22);
+    --color-flash-down: rgba(227, 154, 143, 0.22);
+
+    --color-scrim: rgba(0, 0, 0, 0.6);
+    --color-focus: #8db49b;
+    --shadow-overlay: 0 8px 32px rgba(0, 0, 0, 0.5);
+    --color-scrollbar: rgba(236, 230, 220, 0.18);
+    --color-scrollbar-hover: rgba(236, 230, 220, 0.3);
+    --color-src-hl: #8db49b;
+
+    --color-mom-neg2: rgba(227, 154, 143, 0.45);
+    --color-mom-neg1: rgba(227, 154, 143, 0.22);
+    --color-mom-zero: #3a362f;
+    --color-mom-pos1: rgba(143, 199, 161, 0.22);
+    --color-mom-pos2: rgba(143, 199, 161, 0.45);
+
+    --color-proj-line: #8fb8d6;
+    --color-proj-band: rgba(143, 184, 214, 0.12);
+    --color-bench-btc: #d8b26a;
+    --color-bench-usdc: #a59c8f;
+    --color-equity: #ece6dc;
+    --color-drawdown-fill: rgba(227, 154, 143, 0.18);
+    --color-drawdown-line: #e39a8f;
+
+    --seg-track: #282521;
+    --seg-border: #3a362f;
+    --seg-active: #26362b;
+    --seg-active-text: #ece6dc;
+
+    scrollbar-color: rgba(236, 230, 220, 0.18) transparent;
+  }
+}
+
+@media (pointer: coarse) {
+  :root[data-theme='desk'] {
+    --cell-y: 10px;
+    --row-h: 40px;
+    --control-sm: 34px;
+    --control-md: 40px;
+    --control-lg: 44px;
+    --tap-min: 44px;
+  }
+}
+
+/* ── Structural hooks ──────────────────────────────────────────────── */
+
+/* Top bar: on the card, sentence-case wordmark, nav as the old pill tabs. */
+:root[data-theme='desk'] .app-topbar {
+  padding-left: 16px;
+  padding-right: 16px;
+}
+:root[data-theme='desk'] .app-wordmark {
+  text-transform: none;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+:root[data-theme='desk'] .app-topbar .app-wordmark {
+  font-size: 18px;
+}
+:root[data-theme='desk'] .app-wordmark-dot {
+  border-radius: 999px;
+}
+:root[data-theme='desk'] .app-nav {
+  gap: 4px;
+  margin-left: 24px;
+  margin-right: auto;
+}
+:root[data-theme='desk'] .app-nav-link {
+  font-size: 14px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  border-bottom: 0;
+  color: var(--color-text-secondary);
+}
+:root[data-theme='desk'] .app-nav-link:hover {
+  color: var(--color-text-primary);
+}
+:root[data-theme='desk'] .app-nav-link[aria-current='page'] {
+  background: var(--color-green-bg);
+  color: var(--color-text-primary);
+  border-bottom: 0;
+}
+:root[data-theme='desk'] .app-tab {
+  border-top-width: 0;
+}
+:root[data-theme='desk'] .app-tab[aria-current='page'] {
+  color: var(--color-green-text);
+}
+:root[data-theme='desk'] .tab-active {
+  border-bottom: 0;
+}
+
+/* Panels: the old cards. No header strip: a 17px title sits on the card. */
+:root[data-theme='desk'] .panel-header {
+  padding: 16px 18px 0;
+  border-bottom: 0;
+  min-height: 0;
+}
+:root[data-theme='desk'] .panel-title {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--color-text-primary);
+}
+:root[data-theme='desk'] .label {
+  font-size: 13px;
+}
+:root[data-theme='desk'] .metric-value {
+  font-weight: 500;
+}
+
+/* Buttons: pills. neutral = filled accent, ghost = accent outline,
+   danger = block outline. */
+:root[data-theme='desk'] .btn {
+  border-radius: 999px;
+  font-size: 14px;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+:root[data-theme='desk'] .btn:disabled {
+  opacity: 0.45;
+}
+:root[data-theme='desk'] .btn--neutral {
+  border-color: var(--color-primary);
+}
+:root[data-theme='desk'] .btn--neutral:hover:not(:disabled) {
+  border-color: var(--color-primary-hover);
+}
+:root[data-theme='desk'] .btn--neutral:disabled {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+:root[data-theme='desk'] .btn--ghost {
+  border-color: var(--color-accent);
+  color: var(--color-primary);
+}
+:root[data-theme='desk'] .btn--ghost:disabled {
+  border-color: var(--color-accent);
+  color: var(--color-primary);
+}
+:root[data-theme='desk'] .btn--danger {
+  border-color: var(--color-red);
+}
+:root[data-theme='desk'] .btn--danger:disabled {
+  border-color: var(--color-red);
+  color: var(--color-red-text);
+}
+
+/* Badges: the old pills and tags. */
+:root[data-theme='desk'] .badge {
+  padding: 1px 8px;
+  font-size: 12px;
+  font-weight: 400;
+}
+:root[data-theme='desk'] .badge--gray {
+  background: var(--color-border);
+}
+:root[data-theme='desk'] .status-dot {
+  border-radius: 999px;
+}
+
+/* Tables: 12px muted heads, tabular cells, a hairline per row. */
+:root[data-theme='desk'] .dt {
+  font-size: 14px;
+}
+:root[data-theme='desk'] .dt th {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px var(--cell-x);
+  white-space: nowrap;
+}
+:root[data-theme='desk'] .dt td {
+  padding-left: var(--cell-x);
+  padding-right: var(--cell-x);
+}
+:root[data-theme='desk'] .dt tbody tr {
+  border-bottom-color: var(--color-border);
+}
+
+/* Inputs: on the page colour, accent focus ring. */
+:root[data-theme='desk'] input,
+:root[data-theme='desk'] select,
+:root[data-theme='desk'] textarea {
+  padding: 8px 10px;
+  font-size: 15px;
+}
+:root[data-theme='desk'] input:focus,
+:root[data-theme='desk'] select:focus,
+:root[data-theme='desk'] textarea:focus {
+  border-color: var(--color-accent);
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+:root[data-theme='desk'] .seg-item {
+  font-size: 14px;
+  padding: 0 14px;
+}
+:root[data-theme='desk'] .seg-item:hover:not(:disabled):not([aria-checked='true']) {
+  background: transparent;
+}
+
+:root[data-theme='desk'] .src-tag {
+  border-radius: 999px;
+  text-transform: none;
+  letter-spacing: 0;
+  border-color: var(--color-border);
+}
+
+:root[data-theme='desk'] ::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+}
+:root[data-theme='desk'] details:not([open]) > summary.panel-header {
+  padding-bottom: 16px;
+}
+
+/* Column heads are words: the rounded face, not the numbers' mono. */
+:root[data-theme='desk'] .dt th {
+  font-family: var(--font-sans);
+}
+
+/* Meter track: --card on --card would vanish, so the track is --line. */
+:root[data-theme='desk'] .lean-bar {
+  background: var(--color-border);
+  border-radius: 999px;
+  overflow: hidden;
+}

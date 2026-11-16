@@ -1,0 +1,639 @@
+/* Ported from hypertrade (src/ui/index.css): tokens, density, base rules and
+   component classes as they are there. Additions for the desk are at the end. */
+@import 'tailwindcss';
+
+/* Theme overrides — see src/ui/themes/README.md. Each file scopes itself to
+   :root[data-theme='<id>'] and only redefines tokens declared below. */
+@import './themes/hyperdash.css';
+@import './themes/tradexyz.css';
+@import './themes/desk.css';
+
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('../../../node_modules/geist/dist/fonts/geist-mono/GeistMono-Variable.woff2')
+    format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Geist (sans) is the default theme's reading face: running text, labels and
+   controls. Self-hosted from the geist package like Geist Mono. */
+@font-face {
+  font-family: 'Geist';
+  src: url('../../../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2')
+    format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  /* ── Hyperion base palette, verbatim ─────────────────────────── */
+  --color-body: #100e0a;
+  --color-panel: #111111;
+  --color-panel-alt: #0d0d0d;
+  --color-elevated: #191613;
+  --color-hover: rgba(255, 255, 255, 0.04);
+  --color-border: rgba(255, 255, 255, 0.08);
+  --color-border-subtle: rgba(255, 255, 255, 0.04);
+  --color-text-primary: #ffffff;
+  --color-text-secondary: #928d86;
+  --color-text-muted: #d5d1cd;
+  --color-green: #38a67c;
+  --color-red: #bc263e;
+  --color-red-accent: #ed3602;
+  --color-amber: #ffb800;
+
+  /* ── Hyperion additive layer, verbatim (meanings preserved) ──── */
+  --color-green-text: #38a67c;
+  --color-red-text: #e8677d;
+  --color-info: #6ea8d8;
+  --color-text-disabled: #5c5751;
+  --color-active: rgba(255, 255, 255, 0.08);
+  --color-selected: rgba(255, 255, 255, 0.06);
+  --color-scrim: rgba(0, 0, 0, 0.55);
+  --color-focus: rgba(255, 255, 255, 0.9);
+  --color-green-bg: rgba(56, 166, 124, 0.12);
+  --color-red-bg: rgba(188, 38, 62, 0.12);
+  --color-amber-bg: rgba(255, 184, 0, 0.1);
+  --color-info-bg: rgba(110, 168, 216, 0.1);
+  --color-flash-up: rgba(56, 166, 124, 0.22);
+  --color-flash-down: rgba(188, 38, 62, 0.22);
+  --shadow-overlay: 0 8px 32px rgba(0, 0, 0, 0.6);
+
+  /* ── HYPERTRADE additions ────────────────────────────────────── */
+
+  /* Source attribution (stolen from Night Desk's hyperliquid jade).
+     Used ONLY on 8.5-10px provenance tags: HL / CG / FRED / ROUTINE. */
+  --color-src-hl: #58b89a;
+
+  /* Sector momentum ramp — 5 diverging buckets over momentum ∈ [-1, 1].
+     Cell BACKGROUNDS for the mindshare grid; text on them is always
+     text-primary and every cell carries the signed number (color is never
+     the sole signal). Bucket edges: -0.5, -0.15, +0.15, +0.5. */
+  --color-mom-neg2: rgba(188, 38, 62, 0.45);
+  --color-mom-neg1: rgba(188, 38, 62, 0.22);
+  --color-mom-zero: #191613; /* = elevated */
+  --color-mom-pos1: rgba(56, 166, 124, 0.22);
+  --color-mom-pos2: rgba(56, 166, 124, 0.45);
+
+  /* Projection / benchmark chart colors (§9.3). Projections are info-blue
+     so speculation never wears the green/red of realized PnL. */
+  --color-proj-line: #6ea8d8; /* median monte-carlo path */
+  --color-proj-band: rgba(110, 168, 216, 0.12); /* p10–p90 fill */
+  --color-bench-btc: #ffb800; /* HODL-BTC benchmark line */
+  --color-bench-usdc: #928d86; /* 100%-USDC benchmark line */
+  --color-equity: #ffffff; /* the branch's own curve */
+  --color-drawdown-fill: rgba(188, 38, 62, 0.18);
+  --color-drawdown-line: #bc263e;
+
+  /* Cycle phases (/cycles, ported from hl-cycles), in cycle order around a
+     hue wheel: blue, green, gold, orange, violet, crimson. Any two can share
+     a border, so the set is validated all-pairs on the dark panel surfaces
+     (normal-vision dE >= 18, CVD dE >= 8); lightness is spread on purpose to
+     get there, and crimson sits under 3:1 so it always ships with its label. */
+  --color-ph-accumulation: #64a8ff;
+  --color-ph-expansion: #1d9a6c;
+  --color-ph-euphoria: #f7d45a;
+  --color-ph-distribution: #e8741c;
+  --color-ph-markdown: #9a5ce6;
+  --color-ph-capitulation: #b8183f;
+  /* Past-cycle lines on the analog chart, oldest first (the live cycle is
+     text-primary). Validated all-pairs on the dark panel surface. */
+  --color-cyc-1: #3987e5;
+  --color-cyc-2: #d95926;
+  --color-cyc-3: #199e70;
+  /* BTC Vector regime (/vector, ported from hl-cycles DESIGN §14.3): risk-off
+     reds, risk-on blues, strength is lightness. Deliberately not green/red: a
+     regime is a reading, not PnL. All four pass 4.5:1 as text on the dark
+     panels. The compass band ramp (low → high) reuses them with a grey middle. */
+  --color-regime-strong-off: #f66a6a;
+  --color-regime-mild-off: #f0a894;
+  --color-regime-mild-on: #a9b7f7;
+  --color-regime-strong-on: #7484f5;
+  --color-band-mid: #9aa3ad;
+
+  /* ── Type scale (closed set; raised two steps from Hyperion §2.4 for legibility) ───────── */
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-base: 15px;
+  --text-lg: 18px;
+  --text-xl: 24px;
+  /* Scale classes set font-size only: Tailwind's default per-size line-heights are cleared so rows inherit the body's 1.5. */
+  --text-xs--line-height: initial;
+  --text-sm--line-height: initial;
+  --text-base--line-height: initial;
+  --text-lg--line-height: initial;
+  --text-xl--line-height: initial;
+
+  --font-mono: 'Geist Mono', ui-monospace, monospace;
+  --font-sans: 'Geist Mono', ui-monospace, monospace;
+
+  /* ── Theme contract (src/ui/themes/README.md) ────────────────── */
+  /* Every value below reproduces the Hyperion look exactly; a theme
+     overrides them under :root[data-theme='<id>']. */
+
+  /* Fonts: sans = running UI text, mono = numerics/tables, display = the
+     wordmark and view titles, control = button/tab/badge labels. */
+  --font-display: 'Geist Mono', ui-monospace, monospace;
+  --font-control: 'Geist Mono', ui-monospace, monospace;
+
+  /* Brand accent: active tab rule, wordmark dot, focus of attention. */
+  --color-accent: #ed3602;
+  --color-on-accent: #ffffff;
+
+  /* Primary (neutral-tier) button fill. */
+  --color-primary: #191613;
+  --color-primary-hover: rgba(255, 255, 255, 0.04);
+  --color-on-primary: #ffffff;
+
+  /* Surfaces that used to borrow panel-alt. */
+  --color-panel-header: #0d0d0d;
+  --color-topbar: #0d0d0d;
+  --color-input: #0d0d0d;
+  --color-scrollbar: rgba(255, 255, 255, 0.08);
+  --color-scrollbar-hover: rgba(255, 255, 255, 0.16);
+
+  /* Shape. rounded-panel / rounded-control / rounded-badge utilities. */
+  --radius-panel: 0px;
+  --radius-control: 0px;
+  --radius-badge: 0px;
+
+  --shadow-panel: none;
+}
+
+:root {
+  /* Density scale — desktop values (Hyperion §2.5). */
+  --gutter: 12px;
+  --panel-pad: 8px;
+  --cell-x: 8px;
+  --cell-y: 4px;
+  --row-h: 24px; /* NEW: named so mobile can override it */
+  --control-sm: 22px;
+  --control-md: 26px;
+  --control-lg: 32px;
+  --tap-min: 24px; /* NEW: minimum interactive target */
+  --topbar-h: 40px; /* themes override; sticky offsets derive from it */
+  --subnav-h: 52px; /* sticky sub-tab row under the top bar */
+
+  /* Label treatment (theme contract). Hyperion: uppercase, tracked. */
+  --label-case: uppercase;
+  --label-tracking: 0.06em;
+  --label-weight: 500;
+  --control-case: uppercase;
+  --control-tracking: 0.05em;
+  --control-weight: 400;
+  --base-font-size: 14px;
+
+  /* Segmented control (theme contract). Hyperion: a hairline box of
+     divided cells, checked cell filled. Themes turn it into a padded well
+     with a lifted pill by setting pad/radius/track and clearing the divider. */
+  --seg-track: transparent;
+  --seg-border: var(--color-border);
+  --seg-divider: var(--color-border);
+  --seg-pad: 0px;
+  --seg-gap: 0px;
+  --seg-radius: 0px;
+  --seg-active: var(--color-selected);
+  --seg-active-text: var(--color-text-primary);
+  --seg-active-shadow: none;
+
+  color-scheme: dark;
+}
+
+/* Coarse pointers (phones, tablets): the density scale relaxes. Desktop
+   numbers are the default; this single media query is the entire "touch
+   mode" — components read the variables, never re-derive sizes. */
+@media (pointer: coarse) {
+  :root {
+    --cell-y: 10px; /* rows become ≥40px */
+    --row-h: 40px;
+    --control-sm: 32px;
+    --control-md: 40px;
+    --control-lg: 44px;
+    --tap-min: 44px;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--color-body);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--base-font-size);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  /* CHANGED from Hyperion: pages scroll. overflow-x stays clipped so a
+     wide table can never cause page-level horizontal scroll (§4.4). */
+  overflow-x: hidden;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Square by default. In the base layer so the rounded-panel/-control/-badge
+   utilities (and the .panel/input rules below) can re-round per theme;
+   every radius token defaults to 0 so Hyperion stays square. */
+@layer base {
+  * {
+    border-radius: 0;
+  }
+}
+
+.mono,
+.tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+.label {
+  text-transform: var(--label-case);
+  letter-spacing: var(--label-tracking);
+  font-weight: var(--label-weight);
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.panel {
+  background: var(--color-panel);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-panel-header);
+  flex-shrink: 0;
+  /* follow the panel's corner inside its 1px border */
+  border-radius: max(0px, calc(var(--radius-panel) - 1px)) max(0px, calc(var(--radius-panel) - 1px)) 0 0;
+}
+
+.panel-title {
+  text-transform: var(--label-case);
+  letter-spacing: calc(var(--label-tracking) + 0.02em);
+  font-weight: var(--label-weight);
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+}
+
+/* Wide-content escape hatch: any table wider than its panel scrolls inside
+   this wrapper, never the page (§4.4). */
+.table-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Scrollbar — Hyperion verbatim */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-scrollbar);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-scrollbar-hover);
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+input,
+select,
+textarea {
+  font-family: var(--font-mono);
+  background: var(--color-input);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  color: var(--color-text-primary);
+  padding: 6px 8px;
+  font-size: 14px;
+  min-height: var(--control-md);
+  outline: none;
+}
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--color-text-secondary);
+}
+
+.tab-active {
+  border-bottom: 2px solid var(--color-accent);
+  color: var(--color-text-primary);
+}
+
+/* Segmented control (components/Segmented.tsx). Item height is derived so
+   the whole control is exactly --control-sm / --control-md tall. */
+.seg {
+  display: inline-flex;
+  align-items: stretch;
+  flex-shrink: 0;
+  padding: var(--seg-pad);
+  gap: var(--seg-gap);
+  background: var(--seg-track);
+  border: 1px solid var(--seg-border);
+  border-radius: var(--seg-radius);
+}
+.seg-item {
+  --seg-h: var(--control-sm);
+  height: calc(var(--seg-h) - 2 * var(--seg-pad) - 2px);
+  min-width: 0;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  font-family: var(--font-control);
+  font-size: 12px;
+  font-weight: var(--control-weight);
+  text-transform: var(--control-case);
+  letter-spacing: var(--control-tracking);
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: max(0px, calc(var(--seg-radius) - var(--seg-pad) - 1px));
+  transition:
+    color 100ms,
+    background-color 100ms;
+}
+.seg--md .seg-item {
+  --seg-h: var(--control-md);
+}
+.seg-item + .seg-item {
+  box-shadow: -1px 0 0 var(--seg-divider);
+}
+.seg-item:hover:not(:disabled):not([aria-checked='true']) {
+  color: var(--color-text-primary);
+  background: var(--color-hover);
+}
+.seg-item[aria-checked='true'] {
+  color: var(--seg-active-text);
+  background: var(--seg-active);
+  box-shadow: var(--seg-active-shadow);
+}
+.seg-item[aria-checked='true'][data-tone='green'] {
+  color: var(--color-green-text);
+  background: var(--color-green-bg);
+}
+.seg-item[aria-checked='true'][data-tone='red'] {
+  color: var(--color-red-text);
+  background: var(--color-red-bg);
+}
+.seg-item:disabled {
+  color: var(--color-text-disabled);
+  cursor: not-allowed;
+}
+.seg-item:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Source-attribution tag (Night Desk import, restyled square) */
+.src-tag {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  border: 1px solid var(--color-border-subtle);
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+.src-tag--hl {
+  color: var(--color-src-hl);
+  border-color: rgba(88, 184, 154, 0.25);
+}
+
+/* AnimatedDigits, tick flash, pulse — Hyperion verbatim */
+.digit-cell {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: baseline;
+  line-height: 1em;
+}
+.digit-slot {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform, opacity;
+}
+@keyframes digit-enter {
+  from {
+    transform: translateY(-85%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@keyframes digit-exit {
+  from {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(85%);
+    opacity: 0;
+  }
+}
+.digit-in {
+  animation: digit-enter 220ms ease-out both;
+}
+.digit-out {
+  animation: digit-exit 220ms ease-out both;
+}
+
+@keyframes flash-up {
+  from {
+    background-color: var(--color-flash-up);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+@keyframes flash-down {
+  from {
+    background-color: var(--color-flash-down);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+.flash-up {
+  animation: flash-up 220ms linear;
+}
+.flash-down {
+  animation: flash-down 220ms linear;
+}
+
+@keyframes pulse-opacity {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+.pulse-label {
+  animation: pulse-opacity 1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .digit-in,
+  .digit-out,
+  .flash-up,
+  .flash-down,
+  .pulse-label {
+    animation: none !important;
+  }
+}
+
+/* ── Tradespace additions ─────────────────────────────────────────────
+   Small classes the desk needs that hypertrade has no component for. Looks
+   come from the contract tokens only, so every theme carries them. */
+
+/* Progress to a target: a 6px track with one fill (the old page's .bar). */
+.progress {
+  height: 6px;
+  background: var(--color-border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.progress > i {
+  display: block;
+  height: 100%;
+  background: var(--color-accent);
+}
+
+/* The gate's verdict box: tinted by GO or BLOCK, the word always printed. */
+.verdict {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  padding: var(--panel-pad);
+}
+.verdict--go {
+  background: var(--color-green-bg);
+  border-color: transparent;
+}
+.verdict--block {
+  background: var(--color-red-bg);
+  border-color: transparent;
+}
+
+/* Screenshot drop zone. */
+.drop {
+  border: 1.5px dashed var(--color-border);
+  border-radius: var(--radius-control);
+  padding: 14px;
+  text-align: center;
+  color: var(--color-text-secondary);
+}
+.drop--over {
+  border-color: var(--color-accent);
+  background: var(--color-green-bg);
+}
+
+/* A form field: label over its control. */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.field > input,
+.field > select {
+  width: 100%;
+  min-width: 0;
+}
+.field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+input[type='checkbox'] {
+  min-height: 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  accent-color: var(--color-accent);
+}
+.link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--color-text-secondary);
+  text-decoration: underline;
+  font-size: inherit;
+}
+.link-btn:hover {
+  color: var(--color-text-primary);
+}
+code {
+  font-family: var(--font-mono);
+  background: var(--color-hover);
+  border-radius: var(--radius-badge);
+  padding: 1px 5px;
+  font-size: 0.92em;
+}
+details > summary.panel-header {
+  cursor: pointer;
+  list-style: none;
+}
+details > summary.panel-header::-webkit-details-marker {
+  display: none;
+}
+details:not([open]) > summary.panel-header {
+  border-bottom: 0;
+  border-radius: max(0px, calc(var(--radius-panel) - 1px));
+}
+.fold-mark::after {
+  content: '›';
+}
+details[open] > summary .fold-mark::after {
+  content: '⌄';
+}
+
+.badge {
+  white-space: nowrap;
+}

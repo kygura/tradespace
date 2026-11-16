@@ -1,0 +1,76 @@
+// Number parsing and printing for the desk. parseNum is the server's own (Spanish and English separators), so a
+// number typed here reads the same on both sides.
+export { parseNum } from '../../../src/journal/util.ts'
+
+export const MINUS = '−'
+const DASH = '—'
+const ok = (x: number | null | undefined): x is number => x != null && Number.isFinite(x)
+
+/** 1,234.5: up to `d` decimals, no trailing zeros. */
+export function fmt(x: number | null | undefined, d = 2): string {
+  return ok(x) ? x.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: 0 }) : DASH
+}
+
+/** Whole dollars with a typographic minus: −$1,204. */
+export function usd(x: number | null | undefined): string {
+  return ok(x) ? (x < 0 ? MINUS + '$' : '$') + Math.abs(Math.round(x)).toLocaleString('en-US') : DASH
+}
+
+/** Signed whole dollars: +$120, −$80, $0. */
+export function usdSigned(x: number | null | undefined): string {
+  if (!ok(x)) return DASH
+  const r = Math.round(x)
+  return (r > 0 ? '+' : r < 0 ? MINUS : '') + '$' + Math.abs(r).toLocaleString('en-US')
+}
+
+/** $1.45B, $13.2M, $2.8K. */
+export function usdCompact(x: number | null | undefined): string {
+  if (!ok(x)) return DASH
+  const a = Math.abs(x)
+  const sign = x < 0 ? MINUS : ''
+  if (a >= 1e9) return `${sign}$${(a / 1e9).toFixed(2)}B`
+  if (a >= 1e6) return `${sign}$${(a / 1e6).toFixed(1)}M`
+  if (a >= 1e3) return `${sign}$${(a / 1e3).toFixed(1)}K`
+  return `${sign}$${a.toFixed(0)}`
+}
+
+/** A percent that is already in percent units, signed: +1.2%, −0.4%. */
+export function pct(x: number | null | undefined, d = 2): string {
+  if (!ok(x)) return DASH
+  return (x > 0 ? '+' : x < 0 ? MINUS : '') + fmt(Math.abs(x), d) + '%'
+}
+
+/** R multiples, signed: +1.8R, −1R. */
+export function rMult(x: number | null | undefined, d = 2): string {
+  if (!ok(x)) return DASH
+  return (x > 0 ? '+' : x < 0 ? MINUS : '') + fmt(Math.abs(x), d) + 'R'
+}
+
+/** A price at up to 6 significant digits. */
+export function px(x: number | null | undefined): string {
+  return ok(x) ? x.toLocaleString('en-US', { maximumSignificantDigits: 6 }) : DASH
+}
+
+/** Tailwind text class for a signed value; zero and missing are neutral. */
+export function signClass(n: number | null | undefined): string {
+  if (!ok(n) || n === 0) return 'text-text-secondary'
+  return n > 0 ? 'text-green-text' : 'text-red-text'
+}
+
+export function ago(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return ''
+  const s = (now - Date.parse(iso)) / 1000
+  if (!Number.isFinite(s)) return ''
+  return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'
+}
+
+export function when(iso: string | null | undefined): string {
+  return iso ? new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
+}
+
+/** `2026-09-23 08:05 UTC`; the input back when it does not parse. */
+export function fmtUtcStamp(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toISOString().replace('T', ' ').slice(0, 16) + ' UTC'
+}

@@ -1,0 +1,183 @@
+// Performance maths, all from the journal's closed rows (state.rows). Pure: rows in, numbers out.
+//
+// R is each trade's realized R multiple. Equity is in dollars: the accounts' starting sizes plus each closed trade's
+// P&L, in closing order. A row with no P&L (closed with no exit or result) is left out of the dollar figures and a
+// row with no R (no stop) out of the R figures; the counts say so.
+import type { AcctId, Row } from './types'
+
+export type Scope = 'all' | AcctId
+
+export interface Point {
+  ts: number
+  value: number
+}
+
+const num = (x: number | null | undefined): x is number => x != null && Number.isFinite(x)
+
+/** Closed rows of the scope, oldest close first. */
+export function closedRows(rows: readonly Row[], scope: Scope = 'all'): Row[] {
+  return rows
+    .filter((r) => r.status === 'closed' && r.closed != null && Number.isFinite(Date.parse(r.closed)) && (scope === 'all' || r.account === scope))
+    .sort((a, b) => Date.parse(a.closed!) - Date.parse(b.closed!))
+}
+
+/** Account value after each closed trade, starting at `start` just before the first one. */
+export function equityCurve(rows: readonly Row[], start: number, scope: Scope = 'all'): Point[] {
+  const closed = closedRows(rows, scope).filter((r) => num(r.pnl_usd))
+  if (closed.length === 0) return []
+  let v = start
+  const out: Point[] = [{ ts: Date.parse(closed[0]!.opened ?? closed[0]!.closed!) || Date.parse(closed[0]!.closed!), value: start }]
+  for (const r of closed) {
+    v += r.pnl_usd!
+    const ts = Date.parse(r.closed!)
+    // Two closes in the same millisecond keep the later value.
+    if (out[out.length - 1]!.ts >= ts) out.push({ ts: out[out.length - 1]!.ts + 1, value: v })
+    else out.push({ ts, value: v })
+  }
+  return out
+}
+
+/** Percent below the running high at each point; 0 at a new high, never above 0. */
+export function drawdown(equity: readonly Point[]): Point[] {
+  let peak = -Infinity
+  return equity.map((p) => {
+    if (p.value > peak) peak = p.value
+    return { ts: p.ts, value: peak > 0 ? ((p.value - peak) / peak) * 100 : 0 }
+  })
+}
+
+/** The deepest drawdown as a positive percent. */
+export function maxDrawdownPct(equity: readonly Point[]): number {
+  return Math.abs(Math.min(0, ...drawdown(equity).map((p) => p.value)))
+}
+
+export interface RBucket {
+  /** Printed on the axis: "< −2", "−1 to 0", "≥ 3". */
+  label: string
+  /** Inclusive lower edge, exclusive upper edge. */
+  lo: number
+  hi: number
+  count: number
+  /** Losing bucket (upper edge at or below zero). */
+  loss: boolean
+}
+
+const R_EDGES = [-2, -1, 0, 1, 2, 3]
+const edge = (x: number) => (x < 0 ? '−' + Math.abs(x) : String(x))
+
+/** Trades per R range: under −2, then one R wide up to 3, then 3 and over. A trade at exactly 0R counts as 0 to 1. */
+export function rBuckets(rs: readonly number[]): RBucket[] {
+  const out: RBucket[] = []
+  out.push({ label: `< ${edge(R_EDGES[0]!)}`, lo: -Infinity, hi: R_EDGES[0]!, count: 0, loss: true })
+  for (let i = 0; i < R_EDGES.length - 1; i++) {
+    const lo = R_EDGES[i]!
+    const hi = R_EDGES[i + 1]!
+    out.push({ label: `${edge(lo)} to ${edge(hi)}`, lo, hi, count: 0, loss: hi <= 0 })
+  }
+  out.push({ label: `≥ ${R_EDGES[R_EDGES.length - 1]}`, lo: R_EDGES[R_EDGES.length - 1]!, hi: Infinity, count: 0, loss: false })
+  for (const r of rs) {
+    if (!Number.isFinite(r)) continue
+    const b = out.find((x) => r >= x.lo && r < x.hi)
+    if (b) b.count++
+  }
+  return out
+}
+
+export interface PerfStats {
+  closed: number
+  /** Closed trades with an R (they had a stop). */
+  withR: number
+  wins: number
+  losses: number
+  /** Percent of closed trades with a result above zero; null with none. */
+  winRate: number | null
+  avgR: number | null
+  totalR: number | null
+  avgWinR: number | null
+  avgLossR: number | null
+  /** Average R per trade: win rate × average win + loss rate × average loss. Equals avgR; kept under its usual name. */
+  expectancyR: number | null
+  /** Gross profit over gross loss, in dollars; null with no losses or no profit data. */
+  profitFactor: number | null
+  pnlUsd: number
+  best: Row | null
+  worst: Row | null
+  longestLosingStreak: number
+}
+
+/** The result used to call a trade a win or a loss: dollars when known, else R. */
+const outcome = (r: Row): number | null => (num(r.pnl_usd) ? r.pnl_usd : num(r.realized_r) ? r.realized_r : null)
+
+export function perfStats(rows: readonly Row[], scope: Scope = 'all'): PerfStats {
+  const closed = closedRows(rows, scope)
+  const rs = closed.map((r) => r.realized_r).filter(num)
+  const judged = closed.map((r) => ({ r, o: outcome(r) })).filter((x): x is { r: Row; o: number } => x.o != null)
+  const wins = judged.filter((x) => x.o > 0)
+  const losses = judged.filter((x) => x.o < 0)
+  const mean = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null)
+  const winR = rs.filter((x) => x > 0)
+  const lossR = rs.filter((x) => x < 0)
+  const usdRows = closed.filter((r) => num(r.pnl_usd))
+  const grossWin = usdRows.filter((r) => r.pnl_usd! > 0).reduce((t, r) => t + r.pnl_usd!, 0)
+  const grossLoss = usdRows.filter((r) => r.pnl_usd! < 0).reduce((t, r) => t - r.pnl_usd!, 0)
+  let streak = 0
+  let longest = 0
+  for (const x of judged) {
+    streak = x.o < 0 ? streak + 1 : 0
+    if (streak > longest) longest = streak
+  }
+  const byUsd = [...usdRows].sort((a, b) => a.pnl_usd! - b.pnl_usd!)
+  const avgR = mean(rs)
+  return {
+    closed: closed.length,
+    withR: rs.length,
+    wins: wins.length,
+    losses: losses.length,
+    winRate: judged.length ? (wins.length / judged.length) * 100 : null,
+    avgR,
+    totalR: rs.length ? rs.reduce((x, y) => x + y, 0) : null,
+    avgWinR: mean(winR),
+    avgLossR: mean(lossR),
+    expectancyR: avgR,
+    profitFactor: grossLoss > 0 && usdRows.length ? grossWin / grossLoss : null,
+    pnlUsd: usdRows.reduce((t, r) => t + r.pnl_usd!, 0),
+    best: byUsd.length ? byUsd[byUsd.length - 1]! : null,
+    worst: byUsd.length ? byUsd[0]! : null,
+    longestLosingStreak: longest,
+  }
+}
+
+export interface Group {
+  key: string
+  trades: number
+  wins: number
+  pnlUsd: number
+  totalR: number
+}
+
+function groupBy(rows: Row[], keyOf: (r: Row) => string): Map<string, Group> {
+  const m = new Map<string, Group>()
+  for (const r of rows) {
+    const key = keyOf(r)
+    const g = m.get(key) ?? { key, trades: 0, wins: 0, pnlUsd: 0, totalR: 0 }
+    g.trades++
+    if ((outcome(r) ?? 0) > 0) g.wins++
+    if (num(r.pnl_usd)) g.pnlUsd += r.pnl_usd
+    if (num(r.realized_r)) g.totalR += r.realized_r
+    m.set(key, g)
+  }
+  return m
+}
+
+/** P&L per coin, biggest absolute P&L first. */
+export function byCoin(rows: readonly Row[], scope: Scope = 'all'): Group[] {
+  return [...groupBy(closedRows(rows, scope), (r) => r.pair).values()].sort((a, b) => Math.abs(b.pnlUsd) - Math.abs(a.pnlUsd) || a.key.localeCompare(b.key))
+}
+
+export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
+
+/** P&L per weekday of the close (UTC), Monday first; all seven days, empty ones at zero. */
+export function byWeekday(rows: readonly Row[], scope: Scope = 'all'): Group[] {
+  const m = groupBy(closedRows(rows, scope), (r) => WEEKDAYS[(new Date(r.closed!).getUTCDay() + 6) % 7]!)
+  return WEEKDAYS.map((d) => m.get(d) ?? { key: d, trades: 0, wins: 0, pnlUsd: 0, totalR: 0 })
+}
