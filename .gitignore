@@ -4,3 +4,4 @@ state/
 out/
 .env
 data/
+vercel-static/

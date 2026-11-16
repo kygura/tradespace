@@ -163,24 +163,50 @@ The key is read only from the environment, sent only in the `X-API-Key` header t
 
 ## Trading Desk web app (Today, journal and pre-trade gate, accounts)
 
-A password-protected API (`src/journal/app.ts`, `/api/*`) for the desk. It runs on Vercel as one function
-(`api/server.ts`, Bun runtime), with everything kept in Upstash Redis; locally, `bun run journal` serves it on
-http://127.0.0.1:8787 from JSON files in `data/`. The frontend is being rebuilt from `docs/frontend-spec.md`; until then
-`/` shows a placeholder. Sign-in is `POST /api/login {password}`, which sets a 30-day session cookie; scripts can still
-send Basic auth. What the desk covers:
+The desk is a password-protected API (`src/journal/app.ts`, `/api/*`) and a React app in `web/` (Vite, React 19,
+Tailwind 4, lightweight-charts and Recharts), ported from hypertrade's UI: its tokens, themes and components, plus a
+`Desk` theme that keeps the old page's warm look and follows the system's light or dark setting. On Vercel the API runs
+as one function (`api/server.ts`, Bun runtime) with everything kept in Upstash Redis, and `bun run build:web` builds the
+app into `vercel-static/`. Sign-in is one password (`POST /api/login`, a 30-day session cookie); scripts can still send
+Basic auth.
 
-- **Today:** the regime, the last 24 hours of scan ideas (one per coin, side and setup, newest kept) with the ladder the
-  executor would build for each and whether it would take it, and the auto-trader settings. "Gate it" puts an idea in
+Locally, in two terminals:
+
+```bash
+bun run journal
+```
+
+```bash
+bun run dev:web
+```
+
+The first serves the API on http://127.0.0.1:8787 from JSON files in `data/`; the second serves the app on
+http://localhost:5173 and proxies `/api` to it. `bun run build:web` typechecks and builds; `bun test` runs the backend
+tests and the app's pure helpers (`web/src/lib/*.test.ts`).
+
+Market data comes straight from Hyperliquid's public info API in the browser (`web/src/lib/hl.ts`: markets, mids,
+candles, funding), with no key and no call to any other project of ours; the newest candle streams over Hyperliquid's
+websocket, which closes while the tab is hidden. With Propr unset, the scan feed empty and screenshot reading off, every
+screen still loads. What the desk covers:
+
+- **Performance:** per account and combined, from the journal's closed trades: equity curve, drawdown, R-multiple
+  distribution, win rate, average R, expectancy, profit factor, best and worst trade, longest losing streak, and P&L by
+  coin and by weekday. Worked out in the browser (`web/src/lib/perf.ts`).
+- **Today:** the regime, a markets table for his coins (price, 24 h change, funding, open interest, volume; any
+  Hyperliquid coin can be added and is kept in the browser), the selected coin's price chart with a funding strip, the
+  last 24 hours of scan ideas (one per coin, side and setup, newest kept) with the ladder the executor would build for
+  each and whether it would take it, drawn on the chart when selected, and the auto-trader settings. "Gate it" puts an idea in
   the journal's form and runs the gate. It reads only what the scan stored (see Trading Desk feed below): one Redis read
   when the tab opens or on Refresh, nothing in the background.
-- **Journal:** the gate, open and closed trades and the gate log, as below.
+- **Journal:** the gate, open and planned trades as cards with their price chart and entry, stop and target lines,
+  closed trades and the gate log, as below.
 - **Accounts:** where each account stands (evaluation, passed with funding pending, funded), the $10K to $100K plan on
   both firms with the current stage and the payouts the next rung needs, the regime pace table with the current regime
-  highlighted, the budget route and cheaper ways to buy, plus account settings and payouts.
+  highlighted, the budget route and cheaper ways to buy, plus account settings, payouts and the limits.
 
 - **Gate:** every trade gets GO or BLOCK before it can be logged, with the size, units and leverage for both accounts.
   A blocked trade can only be recorded as an attempt; one already on the exchange can be logged with "I already entered
-  it" (two taps) and is marked as against the gate. Limits sit under "Limits": tighter values apply at once, looser ones
+  it" (two taps) and is marked as against the gate. Limits sit on Accounts: tighter values apply at once, looser ones
   24 hours later. Defaults: R:R ≥ 2 (1.95 passes), 0.5% risk on Breakout and 0.75% on Propr for BTC/ETH/SOL (0.7× other
   majors, 0.5× alts, halved below −4%), open risk ≤ 1% per account, one alt at a time, day stop −1.5% or 2 losses, week
   stop −3%, 30 minutes after a loss, each firm's daily limit, floor, leverage and size caps, the regime's risk and
@@ -200,7 +226,7 @@ send Basic auth. What the desk covers:
 ### Deploy on Vercel (free plan)
 
 1. Vercel → Add New → Project → import `kygura/tradespace`. Leave the framework as Other; `vercel.json` sets the Bun
-   runtime, the single function and the routes.
+   runtime, the build (`bun run build:web`), the single function and the routes.
 2. In the new project, Storage → Upstash for Redis → create the free database and connect it. That sets
    `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
 3. Settings → Environment Variables: `JOURNAL_PASSWORD` (the sign-in password), `PROPR_API_KEY`,

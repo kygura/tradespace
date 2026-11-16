@@ -16,6 +16,7 @@
   "include": [
     "src",
     "test",
-    "api"
+    "api",
+    "web/src/lib/*.test.ts"
   ]
 }
