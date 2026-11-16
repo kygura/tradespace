@@ -93,9 +93,40 @@ Every write returns `{ state }` (or more); replace the client state with it inst
 The feature set the old page had is the floor: see `README.md` "Trading Desk web app" and the old files in git
 (`git show 9c81e87:src/journal/web/app.js`, `desk.js`, `index.html`). Everything there must still be reachable.
 
-**One backend addition is allowed:** `GET /api/candles?coin=BTC&tf=15m|1h|4h|1d&limit=` returning OHLCV bars from
-Hyperliquid's public `candleSnapshot`, read-only, cached in memory per instance for 30 s, behind the same session. Reuse
-the Hyperliquid client the scanner already has (`src/`), add a test next to the existing ones in `test/`.
+## Market data: self-contained, free sources only
+
+The app gets every piece of market data it shows itself, from free public sources with no keys, accounts or paid
+plans. It must not depend on hypertrade, its Supabase, the perp-radar scan or any other project of ours to render: with
+only the API above and the internet, every screen works. Hypertrade is a source of components to copy at build time,
+never a runtime dependency.
+
+**Hyperliquid's public info API** (`POST https://api.hyperliquid.xyz/info`, JSON, no auth) is the main source. Write a
+small typed client in `web/src/lib/hl.ts`, modelled on `src/sources/hyperliquid.ts` and hypertrade's `hl-client.ts`,
+using these read-only request types:
+
+- `metaAndAssetCtxs`: universe with mark, oracle, funding, open interest, 24 h notional volume and previous day price.
+  One call fills the whole markets table.
+- `allMids`: live mids for the header ticker and P&L on open trades, refreshed every 15 s while the tab is visible.
+- `candleSnapshot` (`{ coin, interval, startTime, endTime }`, intervals 15m, 1h, 4h, 1d): OHLCV for every price chart.
+- `fundingHistory` (`{ coin, startTime }`): funding chart per coin.
+- `l2Book` (`{ coin }`): optional book depth beside the chart.
+- Live updates are optional: Hyperliquid's WebSocket (`wss://api.hyperliquid.xyz/ws`, `allMids` and `candle`
+  subscriptions) may replace polling on the chart in view; close the socket when the tab is hidden.
+
+Call Hyperliquid straight from the browser. First check that it answers a cross-origin request from the dev server.
+Only if it doesn't, add one read-only pass-through, `POST /api/hl`, which forwards a body whose `type` is in the list
+above, caches answers in memory for 15 s (candles 30 s), sits behind the same session, and has a test in `test/`. That
+pass-through is the only backend change allowed. Either way, cache responses in memory on the client and never ask
+more than the charts on screen need, so the free limits are never near.
+
+**Other free sources the app may use:** the regime headline already in `/api/state` (it comes from hl-cycles on GitHub
+Pages, free). Nothing else unless it is free with no key.
+
+**What stays outside, and is optional:** the journal, limits and accounts (our own API, required), Propr balances (his
+account; when Propr isn't set up or errors, Accounts shows the journal's own numbers and says Propr isn't connected),
+the scan's ideas from `/api/today` (shown when present; when empty, Today still works from Hyperliquid data and says no
+scan ideas are in yet), and screenshot reading (`vision`, uses a paid key; hide the drop zone when it is off). None of
+these may block a screen from loading.
 
 ## Screens
 
@@ -104,7 +135,10 @@ Hypertrade's app shell (`AppShell`, `SectionTabs`, `Panel`, `MetricStat`, `StatC
 
 1. **Sign-in.** One password field and a button, in a centered panel. No user name. A wrong password says so inline.
    Hidden `username` input with `autocomplete="username"` so password managers save it.
-2. **Today** (default). Regime headline as a strip at the top. Today's ideas as a table (coin, side, setup, entry
+2. **Today** (default). Regime headline as a strip at the top. A **markets** table for his universe (BTC, ETH, HYPE,
+   SOL, LIT, ZEC, XPL, plus a box to add any Hyperliquid coin, kept in `localStorage`): price, 24 h change, funding
+   (hourly and annualised), open interest in dollars, 24 h volume, all from `metaAndAssetCtxs`. Selecting a coin opens its
+   price chart with a funding strip under it. Under that, the scan's ideas, when there are any, as a table (coin, side, setup, entry
    ladder, stop, target, R:R, size, Auto badge); selecting one opens its **price chart** (ported `MarketChart`,
    lightweight-charts candles plus volume) with the ladder rungs, stop and target drawn as price lines. "Gate it" sends
    it to the Journal's gate. Auto-trader settings in a collapsible panel.
@@ -131,6 +165,8 @@ Header: tradespace name, Propr sync state with a Sync button, theme switcher, si
 - Numbers in Geist Mono with tabular figures; P&L green/red from the tokens; never colour alone (sign and text too).
 - Every chart gets hypertrade's `HowToRead` guide under it.
 - Pure helpers (stats, equity, drawdown, R buckets, number parsing) in `web/src/lib/`, tested with `bun test`.
+- Market data only from Hyperliquid's public API (see Market data); no keys in the frontend, no paid source, no
+  runtime call to hypertrade or any other project of ours.
 - Poll `/api/state` once a minute while the tab is visible, never while hidden (the old page's behaviour, and it keeps
   Vercel and Upstash on the free tier).
 
@@ -139,6 +175,7 @@ Header: tradespace name, Propr sync state with a Sync button, theme switcher, si
 - `bun test`, `bun run build:web` and `bunx tsc -p .` pass; the old 133 backend tests still pass.
 - `bun run journal` plus `bun run dev:web` gives a working desk locally with data in `data/`.
 - A Vercel preview deploy serves the app at `/`, the API at `/api/*`, and signs in with `JOURNAL_PASSWORD`.
+- With Propr unset, the scan feed empty and vision off, every screen still loads and shows Hyperliquid data.
 - Every feature of the old page is reachable, and Performance shows the charts above.
 - The switcher offers Desk, and Desk looks right in both system light and dark mode.
 - Open a PR against `main` with screenshots of each screen at desktop and 375 px, in Hyperdash and in Desk light and dark.
