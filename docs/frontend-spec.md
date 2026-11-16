@@ -16,6 +16,38 @@ components. Read `../hypertrade/design-systems/hyperdash/DESIGN.md` before writi
 them and trimming what tradespace doesn't use; don't restyle them and don't invent a second visual language. The desk
 should feel like a page of hypertrade.
 
+**Desk theme (keep the old desk's warm look):** add one more theme next to hypertrade's, id `desk`, label `DESK`,
+short `DSK`, in `web/src/ui/themes/desk.css` under `:root[data-theme='desk']`, following hypertrade's theme contract
+(`src/ui/themes/README.md`): only contract tokens in the token block, structural hooks under the same selector.
+Hyperdash stays the default; Desk is a choice in the switcher. Unlike hypertrade's themes it follows the system's
+light or dark setting, as the old page did: light values in the block, dark values in an
+`@media (prefers-color-scheme: dark)` block under the same selector, and `scheme: 'system'` in the registry (teach
+`applyTheme` to set `color-scheme: light dark` and the `<meta theme-color>` from the current scheme for that value).
+The old page's values, taken from its `style.css` (still at `git show 9c81e87:src/journal/web/style.css`):
+
+| Old token | Light | Dark | Maps to |
+| :--- | :--- | :--- | :--- |
+| `--bg` | `#f7f3ec` | `#1f1d1a` | `--color-body`, `--color-panel-alt`, `--color-input` |
+| `--card` | `#fffdf8` | `#282521` | `--color-panel`, `--color-panel-header`, `--color-elevated` |
+| `--ink` | `#2f2a24` | `#ece6dc` | `--color-text-primary`, `--color-equity` |
+| `--muted` | `#7d7468` | `#a59c8f` | `--color-text-secondary`, `--color-text-muted` |
+| `--line` | `#e7dfd2` | `#3a362f` | `--color-border`, `--color-selected`, `--color-mom-zero` |
+| `--accent` | `#5b7f6a` | `#8db49b` | `--color-accent`, `--color-primary`, `--color-focus` |
+| `--accent-ink` | `#ffffff` | `#1f1d1a` | `--color-on-accent`, `--color-on-primary` |
+| `--go` | `#3f7a55` | `#8fc7a1` | `--color-green`, `--color-green-text` |
+| `--go-bg` | `#e6f1e8` | `#26362b` | `--color-green-bg`, `--seg-active` |
+| `--block` | `#a8483e` | `#e39a8f` | `--color-red`, `--color-red-text`, `--color-drawdown-line` |
+| `--block-bg` | `#f7e5e1` | `#3d2724` | `--color-red-bg` |
+| `--warn` | `#9a6b1e` | `#d8b26a` | `--color-amber` |
+
+Derive the rest from those (hover and active as `--ink` at 4% and 8%, `--color-border-subtle` as `--line` at 60%,
+amber, info, momentum and drawdown washes as the hue at 10 to 45%), and check text contrast is at least 4.5:1 on
+`--card` in both schemes. Shape and type as the old page: `--radius-panel: 14px`, `--radius-control: 10px`, pill
+buttons, tabs and segmented control (`--seg-radius: 999px`, a padded well with the active pill in `--go-bg`), no
+panel shadow, roomier density (`--panel-pad: 18px`, `--row-h: 32px`, `--gutter: 14px`). Running text in
+`ui-rounded, "SF Pro Rounded", system-ui, sans-serif` at 15px, labels and controls in sentence case with no tracking;
+numbers stay in Geist Mono with tabular figures. Charts read their colours from the tokens, so they follow the theme.
+
 ## Stack (same as hypertrade)
 
 Vite, React 19, TypeScript strict, Tailwind 4 (`@tailwindcss/vite`), react-router 7, `lightweight-charts` for price
@@ -108,4 +140,5 @@ Header: tradespace name, Propr sync state with a Sync button, theme switcher, si
 - `bun run journal` plus `bun run dev:web` gives a working desk locally with data in `data/`.
 - A Vercel preview deploy serves the app at `/`, the API at `/api/*`, and signs in with `JOURNAL_PASSWORD`.
 - Every feature of the old page is reachable, and Performance shows the charts above.
-- Open a PR against `main` with screenshots of each screen at desktop and 375 px.
+- The switcher offers Desk, and Desk looks right in both system light and dark mode.
+- Open a PR against `main` with screenshots of each screen at desktop and 375 px, in Hyperdash and in Desk light and dark.
