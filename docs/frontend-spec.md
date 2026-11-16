@@ -87,6 +87,13 @@ All JSON, same origin, session cookie (`credentials: "same-origin"`). Any 401 me
 - `PUT /api/limits`, `PUT /api/accounts/:breakout|propr`, `POST /api/payouts`, `DELETE /api/payouts/:id`.
 - `POST /api/propr/sync` → reads Propr now.
 - `POST /api/screenshot` (multipart `image`, up to 4 MB) → `{ fields }` read from a Breakout screenshot.
+- `GET /api/branches` → saved branches (`id`, `name`, `config`, `created_at`, `updated_at`). `POST /api/branches`
+  `{ name, config }` → 201 with the branch. `GET /api/branches/:id` → the branch plus `result` (its last run or null).
+  `PUT /api/branches/:id` `{ name?, config? }` (a changed config clears the last run), `DELETE /api/branches/:id`.
+  `POST /api/branches/:id/run` → `{ computed_at, result, notes }`: `result` is `{ equity, benchmarks: { btc, usdc },
+  stats: { finalValue, cagrPct, maxDrawdownPct, vsBtcPct, vsUsdcPct }, montecarlo?: { median, p10, p90 }, warnings }`
+  (points are `{ ts, value }`), `notes` says where Binance filled history below Hyperliquid's. 400 names the bad
+  field, 422 names a coin with no candles. `config` is hypertrade's `BranchConfig` (`src/branches/config.ts`).
 
 Every write returns `{ state }` (or more); replace the client state with it instead of re-fetching.
 
@@ -155,6 +162,16 @@ Hypertrade's app shell (`AppShell`, `SectionTabs`, `Panel`, `MetricStat`, `StatC
    against their stops as meters (ported `LeanBar`), open risk, room to the daily limit and the floor, the $10K to
    $100K plan, payouts, account settings, limits (with the 24 h pending loosen shown), Propr sync status and its error.
 
+6. **Branches** (ported from hypertrade's `/branches` and `/branches/:id`: `pages/Branches.tsx`, `BranchDetail.tsx`,
+   `components/branches/*`, `components/charts/EquityChart.tsx` and `FanChart.tsx`). A list with each branch's
+   allocations, rebalance and start; NEW BRANCH. The detail: the editor (allocation table with coin, weight, side and
+   leverage; rebalance; start date and capital; DCA legs; scenario with horizon, paths and per-coin return and
+   volatility), RUN, and the result: equity against HODL BTC and USDC with the Monte Carlo fan when present, drawdown,
+   the stats row, `warnings` in hypertrade's `LabWarnings` style (a branch with a short or levered leg gets no fan and
+   says why), `notes`, and the line "Historical simulation on daily candles. Perp legs ignore funding, fees and
+   slippage. Not financial advice." Formatting helpers from `components/branches/format.ts` go in `web/src/lib/` with
+   their tests.
+
 Header: tradespace name, Propr sync state with a Sync button, theme switcher, sign out.
 
 ## Rules
@@ -176,6 +193,7 @@ Header: tradespace name, Propr sync state with a Sync button, theme switcher, si
 - `bun run journal` plus `bun run dev:web` gives a working desk locally with data in `data/`.
 - A Vercel preview deploy serves the app at `/`, the API at `/api/*`, and signs in with `JOURNAL_PASSWORD`.
 - With Propr unset, the scan feed empty and vision off, every screen still loads and shows Hyperliquid data.
-- Every feature of the old page is reachable, and Performance shows the charts above.
+- Every feature of the old page is reachable, Performance shows the charts above, and a branch can be created, run
+  and re-opened with its last result.
 - The switcher offers Desk, and Desk looks right in both system light and dark mode.
 - Open a PR against `main` with screenshots of each screen at desktop and 375 px, in Hyperdash and in Desk light and dark.
