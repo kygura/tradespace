@@ -7,12 +7,15 @@
 //   bun run scan --execute            run the Propr executor on the ideas (dry run unless PROPR_LIVE=true, see README)
 //   bun run scan --publish            send the run to the Trading Desk page's table (needs SUPABASE_URL and
 //                                     SUPABASE_SERVICE_ROLE_KEY); with --execute, the page's saved settings apply too
+//   bun run scan --routine            fire the Claude routine when the run has an event worth a look (src/routine.ts;
+//                                     needs CLAUDE_ROUTINE_URL and CLAUDE_ROUTINE_TOKEN)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { DEFAULT_CONFIG } from "./config.ts";
 import { alertText, renderReport } from "./format.ts";
 import { executionAlert, renderExecution } from "./exec/format.ts";
 import { fetchPageSettings, mergeSettings, publishReport } from "./feed.ts";
 import { runExecutor } from "./exec/execute.ts";
+import { fireRoutine } from "./routine.ts";
 import { scan, emptyState, type State } from "./scan.ts";
 
 const args = process.argv.slice(2);
@@ -74,4 +77,9 @@ if (flag("notify")) {
   console.error(a ? `ntfy: ${await notify(a.title, a.body)}` : "ntfy: nothing fresh to push");
   const x = report.execution ? executionAlert(report.execution) : null;
   if (x) console.error(`ntfy (propr): ${await notify(x.title, x.body)}`);
+}
+
+if (flag("routine")) {
+  const f = await fireRoutine(report, process.env);
+  console.error(`Claude routine: ${f.status}, ${f.detail}${f.sessionUrl ? ` (${f.sessionUrl})` : ""}`);
 }

@@ -2,7 +2,7 @@
 // Times are UTC wall-clock "HH:MM", the same slots GitHub Actions used (09:13, 13:13, 17:13, 21:13).
 
 export const DEFAULT_SCAN_TIMES = "09:13,13:13,17:13,21:13";
-export const DEFAULT_SCAN_ARGS = "--notify --execute --publish";
+export const DEFAULT_SCAN_ARGS = "--notify --execute --publish --routine";
 
 /** Minutes after UTC midnight, sorted and de-duplicated. Throws on anything that isn't HH:MM. */
 export function parseTimes(spec: string): number[] {
@@ -33,7 +33,7 @@ export function nextRun(now: number, times: number[]): number {
   return midnight + 86_400_000 + (times[0] ?? 0) * 60_000;
 }
 
-/** "--notify --execute --publish" → argv. Whitespace-separated; no quoting needed for these flags. */
+/** "--notify --execute --publish --routine" → argv. Whitespace-separated; no quoting needed for these flags. */
 export function parseArgs(spec: string): string[] {
   return spec.split(/\s+/).filter(Boolean);
 }
