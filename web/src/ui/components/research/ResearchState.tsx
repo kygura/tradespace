@@ -6,8 +6,8 @@ import { ago, when } from '../../../lib/num'
 import { modelName } from '../../../lib/research'
 import type { Research, ResearchKind } from './useResearch'
 
-// The parts the desk note and the weekly review share: what to show before there's anything to read, the generation
-// button and its quiet status line, the "written by" line, and the reading guide's fixed sentence.
+// The parts the desk note and the weekly review share: what to show before there's anything to read, the review's
+// button and the quiet status line, the "written by" line, and the reading guide's fixed sentence.
 
 /** The sentence every research panel's reading guide carries. */
 export const RESEARCH_CAVEAT = 'It is written by Claude and may be wrong: check the sources and your own numbers. It never places, changes or cancels anything.'
@@ -29,26 +29,27 @@ export function ResearchGate({ r, empty, children }: { r: Research; empty: strin
   )
 }
 
-const WORDS: Record<ResearchKind, { button: string; writing: string; elsewhere: string }> = {
+const REVIEW_BUTTON = 'Run the review'
+
+const WORDS: Record<ResearchKind, { writing: string; elsewhere: string }> = {
   note: {
-    button: 'Write a fresh note',
     writing: 'Writing the note… this takes a minute or two.',
-    elsewhere: 'A note is being written by another run. It shows here when it’s done.',
+    elsewhere: 'Today’s note is being written. It shows here when it’s done.',
   },
   review: {
-    button: 'Run the review',
     writing: 'Running the review… this takes a minute or two.',
     elsewhere: 'A review is being written by another run. It shows here when it’s done.',
   },
 }
 
-/** The quiet button in the panel header. Off while research is unavailable or a run is going. */
-export function GenerateButton({ r, kind }: { r: Research; kind: ResearchKind }) {
+/** The review's quiet button in the panel header. Off while research is unavailable or a run is going. The daily note
+ *  has none: it arrives on its schedule only. */
+export function GenerateButton({ r, kind }: { r: Research; kind: 'review' }) {
   const can = r.avail === 'ok' && !!r.feed?.enabled
   if (!can) return null
   return (
     <Button tier="ghost" onClick={() => void r.generate(kind)} disabled={r.busy[kind]}>
-      {WORDS[kind].button}
+      {REVIEW_BUTTON}
     </Button>
   )
 }

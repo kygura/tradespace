@@ -3,7 +3,7 @@ import { MetricStat } from '../MetricStat'
 import { Panel, PanelBody, PanelHeader } from '../Panel'
 import type { Term } from '../HowToRead'
 import { fmt, rMult, signClass } from '../../../lib/num'
-import { winRatePct } from '../../../lib/research'
+import { BY_RESEARCH_LABEL, winRatePct } from '../../../lib/research'
 import type { ReviewGroup, WeeklyReview } from '../../../lib/types'
 import { GenerateButton, GenerateStatus, ResearchGate, ResearchGuide, WrittenBy } from './ResearchState'
 import type { Research } from './useResearch'
@@ -19,6 +19,7 @@ const REVIEW_TERMS: readonly Term[] = [
   ['Overrides', 'positions recorded as “I already entered it” rather than placed from a plan.'],
   ['Against the regime', 'trades whose side went against the regime’s lean when they were opened.'],
   ['Against your thesis', 'trades whose side went against the thesis you had written for the coin.'],
+  ['By plan research', 'closed trades grouped by what the research said about their plan when it was written: supported, challenged, mixed, or none.'],
   ['Evidence', 'the trades, notes or numbers a finding rests on.'],
 ]
 
@@ -56,6 +57,10 @@ function ReviewBody({ review }: { review: WeeklyReview }) {
     { id: 'regime', key: 'Against the regime', trades: n.against_regime?.trades ?? 0, total_r: n.against_regime?.total_r ?? 0 },
     { id: 'thesis', key: 'Against your thesis', trades: n.against_thesis?.trades ?? 0, total_r: n.against_thesis?.total_r ?? 0 },
   ]
+  // Absent on an older server: then the table isn't shown at all.
+  const byResearch: (ReviewGroup & { id: string })[] | null = n.by_research
+    ? n.by_research.map((g) => ({ id: g.key, key: BY_RESEARCH_LABEL[g.key] ?? g.key, trades: g.trades, total_r: g.total_r }))
+    : null
   return (
     <div className="flex flex-col">
       <p className="m-0 px-[var(--panel-pad)] pt-3 text-sm text-text-muted">Week of {n.week_start}, both accounts.</p>
@@ -69,7 +74,7 @@ function ReviewBody({ review }: { review: WeeklyReview }) {
         <MetricStat label="Overrides" value={String(n.overrides ?? 0)} />
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-x-[var(--gutter)] border-t border-border">
+      <div className={`grid grid-cols-1 gap-x-[var(--gutter)] border-t border-border ${byResearch ? 'lg:grid-cols-2 2xl:grid-cols-4' : 'lg:grid-cols-3'}`}>
         <SmallTable title="By coin">
           <DataTable columns={groupCols('Coin')} rows={n.by_coin ?? []} rowKey={(g) => g.key} emptyLabel={<Quiet>No closed trades this week.</Quiet>} />
         </SmallTable>
@@ -79,6 +84,11 @@ function ReviewBody({ review }: { review: WeeklyReview }) {
         <SmallTable title="Against the context">
           <DataTable columns={groupCols('Trades')} rows={context} rowKey={(g) => g.id} />
         </SmallTable>
+        {byResearch && (
+          <SmallTable title="By plan research">
+            <DataTable columns={groupCols('Research')} rows={byResearch} rowKey={(g) => g.id} emptyLabel={<Quiet>No closed trades this week.</Quiet>} />
+          </SmallTable>
+        )}
       </div>
 
       <div className="flex flex-col gap-3 p-[var(--panel-pad)] border-t border-border">

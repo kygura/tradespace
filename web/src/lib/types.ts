@@ -40,6 +40,13 @@ export interface Plan {
   checks?: PlanChecks | null
   /** The journal trade it became, once placed. */
   trade_id?: string | null
+  /** Claude's research on this plan (docs/research-spec.md, plan research). Absent on an older server. */
+  research?: PlanResearch | null
+  research_status?: PlanResearchStatus
+  /** Why the last research run didn't finish, when `research_status` is "failed". */
+  research_error?: string | null
+  /** How many research runs this plan has had; a failed one can be tried again while this is under 2. */
+  research_attempts?: number
 }
 
 export interface CoinCooldown {
@@ -247,6 +254,26 @@ export interface ReviewGroup {
   total_r: number
 }
 
+export type ResearchStance = 'supports' | 'challenges' | 'mixed'
+export type PlanResearchStatus = 'none' | 'running' | 'done' | 'failed'
+
+/** POST /api/plans/:id/research: one coin and side, researched once, stored on the plan. Advice only. */
+export interface PlanResearch {
+  created: string
+  model: string
+  /** 2–3 sentences on the setup as it stands. */
+  summary: string
+  /** What changed since his thesis was written, or "No thesis for this coin." */
+  since_thesis: string
+  /** Up to 4 things that would prove the plan wrong, beyond the stop. */
+  against: string[]
+  /** Whether funding and open interest lean with or against this side. */
+  positioning: string
+  stance: ResearchStance
+  sources: Source[]
+  usage: { input_tokens: number; output_tokens: number; web_searches: number }
+}
+
 export interface ReviewNumbers {
   week_start: string
   trades: number
@@ -261,6 +288,8 @@ export interface ReviewNumbers {
   plans: { saved: number; placed: number; refused: number }
   stop_outs: number
   overrides: number
+  /** Closed trades grouped by their plan's research stance. Absent on an older server. */
+  by_research?: { key: ResearchStance | 'none'; trades: number; total_r: number }[]
 }
 
 export interface Finding {

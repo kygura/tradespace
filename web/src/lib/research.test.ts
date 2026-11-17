@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { allSources, coinOf, fitLabel, generationError, invalidationText, isStale, noteSources, planThesisFit, readThesisForm, sourceHost, thesisCoins, thesisFor, thesisForm, thesisSummary, todayUtc, winRatePct } from './research'
-import type { Thesis } from './types'
+import { allSources, anyResearchRunning, canRetryResearch, needsResearch, nextNoteAt, noNoteYet, planResearchError, planResearchView, RESEARCH_POLL_MAX_MS, shouldPollResearch, stanceLabel, coinOf, fitLabel, generationError, invalidationText, isStale, noteSources, planThesisFit, readThesisForm, sourceHost, thesisCoins, thesisFor, thesisForm, thesisSummary, todayUtc, winRatePct } from './research'
+import type { PlanResearch, Thesis } from './types'
 
 const NOW = Date.parse('2026-11-17T10:00:00Z')
 const eth: Thesis = { coin: 'ETH', bias: 'short', text: 'Lower highs since the summer.', invalidation: 1950, review_by: '2026-11-30', updated: '2026-11-10T08:00:00Z' }
@@ -140,4 +140,98 @@ describe('thesis form', () => {
 test('win rate from counts', () => {
   expect(winRatePct({ trades: 4, wins: 1 })).toBe(25)
   expect(winRatePct({ trades: 0, wins: 0 })).toBeNull()
+})
+
+describe('next desk note', () => {
+  const utcTime = (ms: number) => new Date(ms).toISOString().slice(11, 16)
+  const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+  const plus2 = (ms: number) => utcTime(ms + 2 * 3_600_000)
+  const plus2Day = (ms: number) => utcDay(ms + 2 * 3_600_000)
+
+  test('today’s 07:13 UTC before it, tomorrow’s from it on', () => {
+    expect(new Date(nextNoteAt(Date.parse('2026-11-17T05:00:00Z'))).toISOString()).toBe('2026-11-17T07:13:00.000Z')
+    expect(new Date(nextNoteAt(Date.parse('2026-11-17T07:13:00Z'))).toISOString()).toBe('2026-11-18T07:13:00.000Z')
+    expect(new Date(nextNoteAt(NOW)).toISOString()).toBe('2026-11-18T07:13:00.000Z')
+    expect(new Date(nextNoteAt(Date.parse('2026-12-31T23:59:00Z'))).toISOString()).toBe('2027-01-01T07:13:00.000Z')
+  })
+  test('the empty line names UTC, and the viewer’s time when it differs', () => {
+    expect(noNoteYet(Date.parse('2026-11-17T05:00:00Z'), utcTime, utcDay)).toBe('No note yet. The next one arrives at 07:13 UTC today.')
+    expect(noNoteYet(NOW, utcTime, utcDay)).toBe('No note yet. The next one arrives at 07:13 UTC tomorrow.')
+    expect(noNoteYet(NOW, plus2, plus2Day)).toBe('No note yet. The next one arrives at 07:13 UTC (09:13 your time) tomorrow.')
+    // 23:30 UTC is 01:30 the next day at UTC+2: the note at 09:13 local is still "today" for the viewer.
+    expect(noNoteYet(Date.parse('2026-11-17T23:30:00Z'), plus2, plus2Day)).toBe('No note yet. The next one arrives at 07:13 UTC (09:13 your time) today.')
+  })
+  test('the default formatter gives a 24 h time', () => {
+    expect(noNoteYet(NOW)).toMatch(/^No note yet\. The next one arrives at 07:13 UTC( \(\d\d:\d\d your time\))? (today|tomorrow)\.$/)
+  })
+})
+
+describe('plan research', () => {
+  const res: PlanResearch = {
+    created: '2026-11-17T10:00:00Z',
+    model: 'claude-opus-5-5',
+    summary: 'ETH is pressing the range high.',
+    since_thesis: 'No thesis for this coin.',
+    against: ['A daily close back under 1,850.'],
+    positioning: 'Funding is flat; open interest rising with price.',
+    stance: 'challenges',
+    sources: [{ title: 'News', url: 'https://example.com/a' }],
+    usage: { input_tokens: 1, output_tokens: 1, web_searches: 1 },
+  }
+
+  test('stance in words', () => {
+    expect(stanceLabel('supports')).toBe('Research supports the plan')
+    expect(stanceLabel('challenges')).toBe('Research challenges the plan')
+    expect(stanceLabel('mixed')).toBe('Research is mixed')
+    expect(stanceLabel('bullish')).toBe('Research is mixed')
+    expect(stanceLabel(undefined)).toBe('Research is mixed')
+  })
+
+  test('an older server’s plan (no research fields) shows nothing', () => {
+    expect(planResearchView({})).toEqual({ kind: 'hidden' })
+    expect(planResearchView(undefined)).toEqual({ kind: 'hidden' })
+    expect(planResearchView({ research_status: 'none', research: null })).toEqual({ kind: 'hidden' })
+  })
+  test('running, while asked or on the server', () => {
+    expect(planResearchView({}, true)).toEqual({ kind: 'running' })
+    expect(planResearchView({ research_status: 'running' })).toEqual({ kind: 'running' })
+  })
+  test('done shows the research; a local message shows when nothing else does', () => {
+    expect(planResearchView({ research_status: 'done', research: res }, false, 'x')).toEqual({ kind: 'done' })
+    expect(planResearchView({}, false, 'Plan research isn’t available')).toEqual({ kind: 'message', text: 'Plan research isn’t available' })
+  })
+  test('failed: the error, and one retry', () => {
+    expect(planResearchView({ research_status: 'failed', research_error: 'timeout', research_attempts: 1 })).toEqual({ kind: 'failed', error: 'timeout', retry: true })
+    expect(planResearchView({ research_status: 'failed', research_error: 'timeout', research_attempts: 2 })).toEqual({ kind: 'failed', error: 'timeout', retry: false })
+    expect(planResearchView({ research_status: 'failed' })).toEqual({ kind: 'failed', error: 'the research call failed.', retry: true })
+    expect(canRetryResearch({ research_status: 'done', research_attempts: 1 })).toBe(false)
+  })
+  test('placing a draft asks for research only when it has none', () => {
+    expect(needsResearch({})).toBe(true)
+    expect(needsResearch({ research_status: 'none', research: null })).toBe(true)
+    expect(needsResearch({ research_status: 'running' })).toBe(false)
+    expect(needsResearch({ research_status: 'failed' })).toBe(false)
+    expect(needsResearch({ research_status: 'done', research: res })).toBe(false)
+    expect(needsResearch(undefined)).toBe(false)
+  })
+  test('calm words when the ask doesn’t start', () => {
+    expect(planResearchError(404, 'Not Found')).toMatch(/isn’t available on this server/)
+    expect(planResearchError(503, null)).toMatch(/ANTHROPIC_API_KEY/)
+    expect(planResearchError(409, 'running')).toBeNull()
+    expect(planResearchError(502, 'failed')).toBeNull()
+    expect(planResearchError(0, 'Can’t reach the desk’s API.')).toBe('Research didn’t start: Can’t reach the desk’s API.')
+    expect(planResearchError(500, '')).toBe('Research didn’t start.')
+  })
+
+  test('polls only while something runs, for at most 4 minutes', () => {
+    const t0 = Date.parse('2026-11-17T10:00:00Z')
+    expect(anyResearchRunning([{ research_status: 'done' }, { research_status: 'running' }])).toBe(true)
+    expect(anyResearchRunning([{}, { research_status: 'failed' }])).toBe(false)
+    expect(anyResearchRunning(undefined)).toBe(false)
+    expect(shouldPollResearch([{ research_status: 'done' }], 0, t0, t0 + 1000)).toBe(false)
+    expect(shouldPollResearch([{ research_status: 'running' }], 0, t0, t0 + 1000)).toBe(true)
+    expect(shouldPollResearch([], 1, t0, t0 + 1000)).toBe(true)
+    expect(shouldPollResearch([{ research_status: 'running' }], 0, t0, t0 + RESEARCH_POLL_MAX_MS)).toBe(false)
+    expect(shouldPollResearch([{ research_status: 'running' }], 0, null, t0)).toBe(false)
+  })
 })

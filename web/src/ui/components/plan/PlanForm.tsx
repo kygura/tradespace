@@ -8,8 +8,10 @@ import { useDesk } from '../../../lib/desk'
 import { prefersReducedMotion } from '../../../lib/ease'
 import { fmt, parseNum, px, usd } from '../../../lib/num'
 import { lockFor, sizeLadderToRisk, timeLeft } from '../../../lib/position'
+import { planResearchView } from '../../../lib/research'
 import type { AcctId, DeskState, GateResponse, PlanBody, PlanChecks, PlanMath, Side } from '../../../lib/types'
 import { ThesisFitLine } from '../research/ThesisFitLine'
+import { PlanResearchView } from '../research/PlanResearchView'
 import { cleanLadder, planMath, stopValid } from '../../../../../src/journal/plan-math.ts'
 
 export const FIRM: Record<AcctId, string> = { breakout: 'Breakout', propr: 'Propr' }
@@ -107,7 +109,7 @@ async function shrink(file: File): Promise<File> {
 }
 
 export function PlanForm({ state, now }: { state: DeskState; now: number }) {
-  const { setState, refreshCount, handoff } = useDesk()
+  const { setState, refreshCount, handoff, researchPlan } = useDesk()
   const [f, setF] = useState<Form>(BLANK)
   const [line, setLine] = useState('')
   const [source, setSource] = useState<'manual' | 'screenshot'>('manual')
@@ -120,6 +122,8 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null)
   const [shot, setShot] = useState<{ text: string; error?: boolean } | null>(null)
   const [over, setOver] = useState(false)
+  // The plan just saved, whose research lands under the numbers (docs/research-spec.md, research per plan).
+  const [saved, setSaved] = useState<{ id: string; pair: string; side: Side } | null>(null)
   const seq = useRef(0)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lineTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -326,6 +330,11 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
     try {
       const r = await plans.save({ ...body, note: f.note.trim() || undefined, place: mode !== 'draft', filled: mode === 'filled' || undefined })
       setState(r.state)
+      // Research the plan once, draft, placed or refused. Fire and forget: saving and placing never wait on it.
+      if (r.plan?.id) {
+        setSaved({ id: r.plan.id, pair: r.plan.pair ?? body.pair, side: r.plan.side ?? body.side })
+        researchPlan(r.plan.id)
+      }
       const blocks = r.checks?.blocks ?? r.plan?.checks?.blocks ?? []
       setStatus(
         r.saved === 'placed'
@@ -524,6 +533,7 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
           )}
           {checking && hasRung && !!body.pair && <p className="m-0 text-xs text-text-secondary">Checking the plan…</p>}
         </div>
+        {saved && <SavedPlanResearch saved={saved} state={state} />}
 
         <div className="flex flex-wrap items-center gap-2">
           <Button tier="neutral" disabled={!canPlace} onClick={() => void save('place')}>
@@ -551,5 +561,20 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
         </p>
       </PanelBody>
     </Panel>
+  )
+}
+
+/** The research for the plan just saved, once there's something to say. */
+function SavedPlanResearch({ saved, state }: { saved: { id: string; pair: string; side: Side }; state: DeskState }) {
+  const { researchPending, researchMessage } = useDesk()
+  const plan = state.plans?.find((p) => p.id === saved.id)
+  if (planResearchView(plan, !!researchPending[saved.id], researchMessage[saved.id] ?? null).kind === 'hidden') return null
+  return (
+    <section aria-live="polite" className="flex flex-col gap-2 border-t border-border-subtle pt-3">
+      <span className="label">
+        Research on the {saved.pair} {saved.side} plan just saved
+      </span>
+      <PlanResearchView planId={saved.id} plan={plan} />
+    </section>
   )
 }

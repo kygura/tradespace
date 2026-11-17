@@ -3,8 +3,9 @@ import { ApiError, errText, research } from '../../../lib/api'
 import { generationError } from '../../../lib/research'
 import type { ResearchFeed } from '../../../lib/types'
 
-// GET /api/research when the screen mounts and again after a generation; never polled. An older server (404, or an
-// answer without `enabled`) reads as "unavailable", which the panels say calmly.
+// GET /api/research when the screen mounts and again after a review run; never polled. An older server (404, or an
+// answer without `enabled`) reads as "unavailable", which the panels say calmly. Only the weekly review can be run on
+// demand; the daily note arrives on its schedule (docs/research-spec.md, "no on-demand note").
 
 export type ResearchAvail = 'loading' | 'ok' | 'unavailable' | 'error'
 export type ResearchKind = 'note' | 'review'
@@ -14,11 +15,11 @@ export interface Research {
   avail: ResearchAvail
   error: string | null
   reload: () => Promise<void>
-  /** A generation this tab asked for is running. */
+  /** A review this tab asked for is running. */
   busy: Record<ResearchKind, boolean>
-  /** Why the last generation this tab asked for didn't write anything. */
+  /** Why the last review this tab asked for didn't write anything. */
   message: Record<ResearchKind, string | null>
-  generate: (kind: ResearchKind) => Promise<void>
+  generate: (kind: 'review') => Promise<void>
 }
 
 export function useResearch(): Research {
@@ -63,14 +64,14 @@ export function useResearch(): Research {
   }, [reload])
 
   const generate = useCallback(
-    async (kind: ResearchKind) => {
+    async (kind: 'review') => {
       setBusy((b) => ({ ...b, [kind]: true }))
       setMessage((m) => ({ ...m, [kind]: null }))
       try {
-        const r = kind === 'note' ? await research.note() : await research.review()
+        const r = await research.review()
         if (!alive.current) return
-        const fresh = kind === 'note' ? (r as { note?: ResearchFeed['note'] }).note : (r as { review?: ResearchFeed['review'] }).review
-        if (fresh) setFeed((f) => (f ? { ...f, [kind]: fresh } : f))
+        const fresh = r?.review
+        if (fresh) setFeed((f) => (f ? { ...f, review: fresh } : f))
       } catch (e) {
         if (!alive.current) return
         const status = e instanceof ApiError ? e.status : 0

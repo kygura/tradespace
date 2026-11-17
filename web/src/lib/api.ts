@@ -1,5 +1,5 @@
 // The desk's own API (src/journal/app.ts): JSON, same origin, session cookie. Any 401 means signed out.
-import type { DeskNote, DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, ThesisBody, WeeklyReview } from './types'
+import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, ThesisBody, WeeklyReview } from './types'
 
 export class ApiError extends Error {
   constructor(
@@ -63,9 +63,15 @@ export const plans = {
   place: (id: string) => api<PlanSaveResponse>(`/api/plans/${encodeURIComponent(id)}/place`, { method: 'POST', body: {} }),
   /** Removes a draft; a placed plan stays. */
   remove: (id: string) => api<{ state: DeskState }>(`/api/plans/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /**
+   * Researches a saved plan once (docs/research-spec.md, plan research): a minute or two. 409 while running or done,
+   * 503 when research is off, 502 when the run failed (the plan says why), 404 on an older server. The answer's
+   * fields are read defensively: `state` when the server sends it, otherwise the desk refreshes.
+   */
+  research: (id: string) => api<{ plan?: Plan; state?: DeskState }>(`/api/plans/${encodeURIComponent(id)}/research`, { method: 'POST', body: {} }),
 }
 
-// ---- Research (docs/research-spec.md): his theses, the daily desk note and the weekly review. ----
+// ---- Research (docs/research-spec.md): his theses, the daily desk note (read only) and the weekly review. ----
 
 export const theses = {
   /** Writes (or replaces) his thesis for a coin. */
@@ -76,8 +82,7 @@ export const theses = {
 export const research = {
   /** The latest note and review. An older server answers 404. */
   get: () => api<ResearchFeed>('/api/research'),
-  /** Writes a fresh note now (a minute or two). 409 while one runs, 429 when the last is recent, 503 when off. */
-  note: () => api<{ note: DeskNote }>('/api/research/note', { method: 'POST', body: {} }),
-  /** Runs the weekly review now. Same answers as `note`. */
+  /** Runs the weekly review now (a minute or two). 409 while one runs, 429 when the last is recent, 503 when off. The
+   *  daily note has no button: it arrives on its schedule only. */
   review: () => api<{ review: WeeklyReview }>('/api/research/review', { method: 'POST', body: {} }),
 }

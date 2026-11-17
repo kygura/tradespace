@@ -1,13 +1,16 @@
-// Recent plans, placed or not, with their numbers. A draft can be placed (if it passes the checks now) or deleted.
+// Recent plans, placed or not, with their numbers and their research (collapsed). A draft can be placed (if it
+// passes the checks now) or deleted.
 import { useState } from 'react'
 import { Badge, Button, EmptyBlock, Panel, PanelBody, PanelHeader } from '..'
 import { errText, plans as plansApi } from '../../../lib/api'
 import { useDesk } from '../../../lib/desk'
 import { fmt, px, when } from '../../../lib/num'
+import { needsResearch } from '../../../lib/research'
 import { lockFor, timeLeft } from '../../../lib/position'
 import type { DeskState, Plan, PlanStatus } from '../../../lib/types'
 import { planMath } from '../../../../../src/journal/plan-math.ts'
 import { FIRM, PlanNumbers, mathCtx, withShares } from './PlanForm'
+import { PlanResearchView } from '../research/PlanResearchView'
 
 const STATUS: Record<PlanStatus, { label: string; tone: 'gray' | 'info' | 'neutral' }> = {
   draft: { label: 'Draft', tone: 'gray' },
@@ -50,7 +53,7 @@ export function PlansList({ state, now }: { state: DeskState; now: number }) {
 }
 
 function PlanItem({ p, state, now }: { p: Plan; state: DeskState; now: number }) {
-  const { setState } = useDesk()
+  const { setState, researchPlan } = useDesk()
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null)
   const m = p.checks?.math ? withShares(p.checks.math) : planMath(p, mathCtx(state, p.account))
@@ -65,6 +68,8 @@ function PlanItem({ p, state, now }: { p: Plan; state: DeskState; now: number })
     try {
       const r = await plansApi.place(p.id)
       setState(r.state)
+      // Research once per plan, never awaited: a draft saved before research existed gets it when placed.
+      if (r.saved === 'placed' && needsResearch(r.plan ?? p)) researchPlan(p.id)
       if (r.saved !== 'placed') setMsg({ text: `Not placed. ${(r.checks?.blocks ?? r.plan?.checks?.blocks ?? []).join(' ')}` })
     } catch (e) {
       setMsg({ text: `Not placed: ${errText(e)}`, error: true })
@@ -97,6 +102,7 @@ function PlanItem({ p, state, now }: { p: Plan; state: DeskState; now: number })
       </div>
       {m && <PlanNumbers m={m} pair={p.pair} />}
       {p.note && <p className="m-0 text-sm text-text-secondary">{p.note}</p>}
+      <PlanResearchView planId={p.id} plan={p} collapsed />
       {p.status === 'refused' && (p.checks?.blocks ?? []).length > 0 && <p className="m-0 text-sm text-text-secondary">Why it wasn’t placed: {p.checks!.blocks.join(' ')}</p>}
       {open && (
         <div className="flex flex-wrap items-center gap-2">

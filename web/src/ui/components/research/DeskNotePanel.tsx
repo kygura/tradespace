@@ -2,13 +2,15 @@ import { Link } from 'react-router'
 import { Badge } from '../Badge'
 import { Panel, PanelBody, PanelHeader } from '../Panel'
 import type { Term } from '../HowToRead'
-import { allSources, fitLabel, isStale, noteSources, thesisFor, thesisSummary, todayUtc, type NumberedSource } from '../../../lib/research'
+import { allSources, fitLabel, isStale, nextNoteLine, noNoteYet, noteSources, thesisFor, thesisSummary, todayUtc, type NumberedSource } from '../../../lib/research'
 import type { CoinNote, DeskNote, Thesis } from '../../../lib/types'
-import { GenerateButton, GenerateStatus, ResearchGate, ResearchGuide, WrittenBy } from './ResearchState'
+import { GenerateStatus, ResearchGate, ResearchGuide, WrittenBy } from './ResearchState'
 import type { Research } from './useResearch'
 
 // Today's "Desk note" (docs/research-spec.md, Desk): Claude's short read per coin from the desk's own data and a web
-// search, set against his theses, with its sources. Read when Today opens and after a fresh note; never polled.
+// search, set against his theses, with its sources. Written on a schedule (07:13 UTC) only: there is no button to
+// ask for one, since an on-demand market read invites the impulse the calm desk slows down. Read when Today opens;
+// never polled.
 
 const NOTE_TERMS: readonly Term[] = [
   ['Agrees / Disagrees / Mixed', 'whether the read lines up with the thesis you wrote for the coin. “No thesis” when you haven’t written one.'],
@@ -22,16 +24,14 @@ export function DeskNotePanel({ r, theses }: { r: Research; theses: Thesis[] | u
   const note = r.feed?.note ?? null
   return (
     <Panel>
-      <PanelHeader title="Desk note">
-        <GenerateButton r={r} kind="note" />
-      </PanelHeader>
+      <PanelHeader title="Desk note" />
       <PanelBody>
         <GenerateStatus r={r} kind="note" />
-        <ResearchGate r={r} empty="No note yet today. Nothing to read.">
+        <ResearchGate r={r} empty={noNoteYet()}>
           {note ? <NoteBody note={note} theses={theses} /> : null}
         </ResearchGate>
         <ResearchGuide terms={NOTE_TERMS}>
-          A short read per coin, written once a day (or when you ask) by Claude from the desk’s own data (the regime, Hyperliquid funding,
+          A short read per coin, written once a day at 07:13 UTC by Claude from the desk’s own data (the regime, Hyperliquid funding,
           open interest and moves, the scan’s ideas, your open trades and theses) and a web search for news and catalysts.
         </ResearchGuide>
       </PanelBody>
@@ -44,7 +44,7 @@ function NoteBody({ note, theses }: { note: DeskNote; theses: Thesis[] | undefin
   const sources = allSources(note.sources)
   return (
     <div className="flex flex-col gap-3 p-[var(--panel-pad)]">
-      {older && <p className="m-0 text-sm text-text-secondary">This note is from an earlier day; today’s hasn’t been written yet.</p>}
+      {older && <p className="m-0 text-sm text-text-secondary">This note is from an earlier day. {nextNoteLine()}</p>}
       {note.summary && <p className="m-0 text-md text-text-primary max-w-[110ch]">{note.summary}</p>}
       {note.coins?.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-[var(--gutter)]">
