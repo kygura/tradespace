@@ -1,4 +1,4 @@
-// What the desk knows, gathered for Claude: the regime read (and the hl-cycles overlay), Hyperliquid funding / OI /
+// What the desk knows, gathered for Claude: the regime read (and the cycle overlay), Hyperliquid funding / OI /
 // 24 h move for the universe, the scan's latest ideas (read the way /api/today reads them), open trades and theses.
 // Never throws for a missing piece: each one comes back null with the reason, and the note says what it lacked.
 import { CORE } from "../config.ts";
@@ -6,6 +6,7 @@ import { regimeRow } from "../feed.ts";
 import { hlContexts } from "../sources/hyperliquid.ts";
 import type { Fetch } from "../http.ts";
 import type { HlCtx, Report } from "../types.ts";
+import type { CycleCache } from "../cycle/index.ts";
 import type { MarketRegime } from "../regime.ts";
 import { computeRows } from "../journal/engine.ts";
 import { limitsNow } from "../journal/limits.ts";
@@ -36,7 +37,7 @@ export type ContextDeps = {
   fetchFn?: Fetch;
   /** Stand-ins for tests. */
   hlContextsFn?: (f?: Fetch) => Promise<HlCtx[]>;
-  readRegimeFn?: (env: Env, now: number) => Promise<RegimeCache>;
+  readRegimeFn?: (env: Env, now: number, cycle?: CycleCache | null) => Promise<RegimeCache>;
 };
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -45,8 +46,9 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
 export async function regimeRead(stored: RegimeCache | null, deps: Pick<ContextDeps, "env" | "now" | "readRegimeFn">): Promise<RegimeCache | null> {
   let reg = stored;
   if (regimeStale(reg, deps.now)) {
-    const fresh = await (deps.readRegimeFn ?? readRegimeNow)(deps.env, deps.now).catch((e) => ({ at: deps.now, m: null, error: String(e) }) as RegimeCache);
+    const fresh = await (deps.readRegimeFn ?? readRegimeNow)(deps.env, deps.now, stored?.cycle ?? null).catch((e) => ({ at: deps.now, m: null, error: String(e) }) as RegimeCache);
     if (fresh.m) reg = fresh;
+    else if (reg && fresh.cycle) reg = { ...reg, cycle: fresh.cycle };
     else if (!reg) reg = fresh;
   }
   return reg;

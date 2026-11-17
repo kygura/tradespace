@@ -38,10 +38,9 @@ function loadState(): State {
 }
 
 const coins = opt("coins")?.split(",").map((s) => s.trim()).filter(Boolean);
-// The regime's cycle overlay comes from hl-cycles' static site; HL_CYCLES_URL=off skips it.
-const cycleEnv = process.env.HL_CYCLES_URL?.trim();
-const cycleUrl = cycleEnv === "off" ? null : cycleEnv || undefined;
-const { report, state } = await scan({ config: DEFAULT_CONFIG, state: loadState(), coins, cycleUrl });
+// The regime's cycle overlay is computed once a UTC day and kept in the state file; CYCLE=off skips it.
+const cycle = process.env.CYCLE?.trim().toLowerCase() !== "off";
+const { report, state } = await scan({ config: DEFAULT_CONFIG, state: loadState(), coins, cycle, env: process.env });
 let settingsNote = "repo variables";
 if (flag("execute")) {
   const page = flag("publish") ? await fetchPageSettings(process.env) : null;

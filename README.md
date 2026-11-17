@@ -78,7 +78,7 @@ In Coolify:
 1. **New resource → Private repository (GitHub App)**, repo `kygura/perp-radar`, branch `main`, build pack **Dockerfile**, Dockerfile location `/deploy/scan.Dockerfile`, base directory `/`.
 2. No domain and no port: it serves nothing. Turn Coolify's HTTP health check off; the image has its own (the scheduler's heartbeat in `state/scheduler.json`).
 3. **Persistent storage**: a volume mounted at `/app/state`, so cooldowns and seen ideas survive redeploys.
-4. **Environment variables**: copy them from the repo's Actions secrets and variables. `KV_REST_API_URL` and `KV_REST_API_TOKEN` (the Today feed), `NTFY_TOPIC`, `HL_CYCLES_URL`, `CLAUDE_ROUTINE_URL` and `CLAUDE_ROUTINE_TOKEN` (see docs/routine.md), `PROPR_API_KEY`, `PROPR_ACCOUNT_ID` and any `PROPR_*` tuning you set (`PROPR_LIVE`, `PROPR_KILL`, `PROPR_RISK_PCT`, `PROPR_LEVERAGE`, the `PROPR_LADDER_*` and `PROPR_HIGH_CONVICTION_*` ones). `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` only if you still feed the claude.ai artifact.
+4. **Environment variables**: copy them from the repo's Actions secrets and variables. `KV_REST_API_URL` and `KV_REST_API_TOKEN` (the Today feed), `NTFY_TOPIC`, `CYCLE` and `BGEOMETRICS_TOKEN` (both optional, see Cycle overlay below), `CLAUDE_ROUTINE_URL` and `CLAUDE_ROUTINE_TOKEN` (see docs/routine.md), `PROPR_API_KEY`, `PROPR_ACCOUNT_ID` and any `PROPR_*` tuning you set (`PROPR_LIVE`, `PROPR_KILL`, `PROPR_RISK_PCT`, `PROPR_LEVERAGE`, the `PROPR_LADDER_*` and `PROPR_HIGH_CONVICTION_*` ones). `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` only if you still feed the claude.ai artifact.
 5. For the first deploy add `SCAN_ON_START=1` to see a run at once in the logs (`scan: exit 0`), then remove it.
 
 Optional: `SCAN_TIMES` (UTC, comma-separated, default `09:13,13:13,17:13,21:13`), `SCAN_ARGS` (default `--notify --execute --publish --routine`), `SCAN_TIMEOUT_SECONDS` (300), `SCAN_KEEP_REPORTS` (timestamped files kept in `out/`, 56).
@@ -89,8 +89,8 @@ Every run also reads the higher-timeframe regime (`src/regime.ts`), so ideas are
 
 - **Structure, per core coin**, from about 14 months of Hyperliquid daily candles: zigzag swing pivots (threshold from the coin's own volatility, 12–30%), the current range (grown back from the two latest pivots while each older one lands inside the band or within 20% of its height, never taller than 2.2×), where the close sits in it (lower 40% "low", upper 40% "high", 3% beyond a bound "below"/"above"), and the open leg against the median leg size and duration.
 - **Label**: `capitulation` (a fresh 365-day low below the range with forced selling: 30-day drop ≥ 20%, volatility in its top 20%, or a 50% drawdown), `bottoming` (the base after it), `range`, `trend_up`, `trend_down`, or `unclear`. The market label reads BTC and ETH and takes the more cautious of the two.
-- **Change risk** (0–100, with a lean): range age, closeness to a bound, days spent testing it, lower lows inside the range, how mature the leg into the bound is, volatility compression, and hl-cycles' Vector regime when its site answers.
-- **Cycle overlay**: hl-cycles' `api/vector.json` and `api/overview.json` (Vector state, Wall-of-Cost phase, HTF phase, Compass). Repo variable `HL_CYCLES_URL` points at the site (default the GitHub Pages one; `off` skips it). A failure only drops the overlay.
+- **Change risk** (0–100, with a lean): range age, closeness to a bound, days spent testing it, lower lows inside the range, how mature the leg into the bound is, volatility compression, and the Vector regime of the cycle overlay when it is available.
+- **Cycle overlay**: the Vector state, Wall-of-Cost phase and HTF phase, computed in `src/cycle/` (a port of the hl-cycles model, with no runtime dependency). It reads three public sources: CoinMetrics community API (BTC daily price and realized cap), bitcoin-data.com (STH realized price, True Market Mean, STH-SOPR and ETF flow, four calls; the keyless quota is 15 a day, and `BGEOMETRICS_TOKEN` is sent as `?token=` when set) and DefiLlama (total stablecoin supply). The result is fetched once per UTC day and kept in the scan state (`state/state.json`, or the store key `scan:state`) and in the journal's regime record, so the page does not spend the quota. `CYCLE=off` skips it. A failure keeps the last overlay and records the error under `venues.cycle`. The Compass score is not computed.
 
 What it changes:
 
@@ -224,7 +224,7 @@ screen still loads. What the desk covers:
 - **Breakout:** typed by hand (one line or the fields), or from a screenshot: drop, paste or pick it, Claude reads the
   position into the fields (`ANTHROPIC_API_KEY`), he checks them, and the gate runs as for a typed trade. Screenshots
   over 2000 px are scaled down in the browser (the function takes up to 4 MB).
-- **Regime:** the scanner's own read (Hyperliquid daily candles plus hl-cycles), read hourly on page load and kept with
+- **Regime:** the scanner's own read (Hyperliquid daily candles plus the cycle overlay), read hourly on page load and kept with
   the journal. It can only lower risk and cap Propr leverage.
 
 ### Calm desk

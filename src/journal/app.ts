@@ -9,6 +9,7 @@ import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
 import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type Trade } from "./engine.ts";
 import { limitsNow, pendingLoosen, rulesText, saveLimits } from "./limits.ts";
 import { mergePositions, readPropr } from "./propr-sync.ts";
+import { newerCache, type CycleCache } from "../cycle/index.ts";
 import { readRegimeNow, regimeFit, regimeStale } from "./regime.ts";
 import type { Journal, JournalData, Meta, RegimeCache } from "./store.ts";
 import { newId, parseLine, parseNum } from "./util.ts";
@@ -39,7 +40,7 @@ export type AppDeps = {
   journal: Journal;
   /** Stand-ins for tests. */
   readProprFn?: typeof readPropr;
-  readRegimeFn?: (env: Env, now: number) => Promise<RegimeCache>;
+  readRegimeFn?: (env: Env, now: number, cycle?: CycleCache | null) => Promise<RegimeCache>;
   /** Daily candles for a branch replay; tests pass fixtures. Default: fetched, with completed days kept in the store. */
   loadCandlesFn?: typeof loadCandles;
   /** Stand-ins for the research desk's Claude call, Hyperliquid read and regime read (tests). */
@@ -224,8 +225,14 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   let reading: Promise<void> | null = null;
   function refreshRegime(): Promise<void> {
     if (reading) return reading;
-    reading = readR(env, Date.now())
-      .then((c) => journal.updateMeta((m) => void (m.regime = c.m || !m.regime?.m ? c : { ...m.regime, error: c.error })))
+    reading = journal
+      .meta()
+      .then(async (meta) => {
+        // The scheduled scan keeps its own cycle cache in the store; use whichever is newer, so one fetch a day serves both.
+        const scanned = ((await journal.kv.get("scan:state").catch(() => null)) as { cycle?: CycleCache } | null)?.cycle;
+        return readR(env, Date.now(), newerCache(meta.regime?.cycle, scanned));
+      })
+      .then((c) => journal.updateMeta((m) => void (m.regime = c.m || !m.regime?.m ? c : { ...m.regime, error: c.error, cycle: c.cycle ?? m.regime.cycle })))
       .catch(() => {})
       .finally(() => (reading = null));
     return reading;

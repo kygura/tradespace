@@ -15,7 +15,7 @@ import type { CoinNote, DeskNote, Source } from "./types.ts";
 export const NOTE_SYSTEM = `You write the daily desk note for one discretionary crypto perps trader who trades prop-firm accounts. The desk's rule is calm: research informs a written plan; it never places one, and it describes the plan and the facts, not the market's urgency.
 
 The user turn is the desk's own data as JSON:
-- regime: the higher-timeframe market read (label, range zone, change risk, stance, per-coin summaries) and the hl-cycles cycle overlay; regime_note says why it is missing, if it is.
+- regime: the higher-timeframe market read (label, range zone, change risk, stance, per-coin summaries) and the cycle overlay; regime_note says why it is missing, if it is.
 - market: Hyperliquid mark price, 24 h move %, funding (annualized %), open interest and 24 h volume per coin; market_note names gaps.
 - scan: the scanner's latest ideas (setup, entry, stop, target, R:R, regime note).
 - open_trades: his open and planned journal trades.

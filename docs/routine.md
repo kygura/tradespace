@@ -82,7 +82,8 @@ Vercel project environment variables:
 | `CRON_SECRET` | The schedule. Vercel sends it as `Authorization: Bearer`; without it the route answers 503. |
 | `CLAUDE_ROUTINE_URL`, `CLAUDE_ROUTINE_TOKEN` | Firing the routine, from the schedule or the button. |
 | `NTFY_TOPIC` | Pushes for fresh ideas (optional). |
-| `HL_CYCLES_URL` | The regime's cycle overlay (optional, `off` skips it). |
+| `CYCLE` | `off` skips the regime's cycle overlay (optional). The overlay is computed locally once a UTC day. |
+| `BGEOMETRICS_TOKEN` | A bitcoin-data.com key for the overlay (optional, sent as `?token=`). |
 | `CRON_EXECUTE` | `true` runs the Propr executor in the scheduled scan, by its own rules (dry run unless `PROPR_LIVE=true`). Unset: no orders from the server. |
 | `ROUTINE_MIN_SCORE` | The score bar for idea events (optional, default 4). |
 

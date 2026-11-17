@@ -8,7 +8,7 @@ plan, it never places one, and its copy describes the plan, not the market's urg
 1. **Your thesis.** Per coin: bias (long, short, neutral), a short written thesis, an invalidation price, a review-by
    date. Written by you, stored in the journal. The plan form says when a plan goes against your own thesis (advice,
    never a block). A thesis past its review date is marked stale.
-2. **Daily desk note.** Once a day (and on demand), Claude reads the desk's own data — regime and hl-cycles overlay,
+2. **Daily desk note.** Once a day (and on demand), Claude reads the desk's own data — regime and cycle overlay,
    Hyperliquid funding / OI / 24 h moves for the universe, the scan's latest ideas, open trades, your theses — searches
    the web for news and catalysts, and writes a short note per coin: what's going on, whether it agrees with your
    thesis, catalysts, risks, with sources linked.

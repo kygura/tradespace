@@ -38,7 +38,8 @@ jobs:
           KV_REST_API_URL: ${{ secrets.KV_REST_API_URL || vars.KV_REST_API_URL }}
           KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
           RESEARCH_MODEL: ${{ vars.RESEARCH_MODEL }}
-          HL_CYCLES_URL: ${{ vars.HL_CYCLES_URL }}
+          CYCLE: ${{ vars.CYCLE }}
+          BGEOMETRICS_TOKEN: ${{ secrets.BGEOMETRICS_TOKEN }}
           KIND: ${{ github.event.inputs.kind || (github.event.schedule == '43 7 * * 1' && 'review') || 'note' }}
         run: |
           if [ -z "$KV_REST_API_URL" ] || [ -z "$KV_REST_API_TOKEN" ]; then

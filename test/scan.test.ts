@@ -132,6 +132,24 @@ describe("scan end to end on a fake exchange", () => {
     expect(state.hlOi.BTC?.oi).toBe(100);
     expect(report.signals.PUMPY!.length).toBeGreaterThan(0);
   });
+
+  test("the cycle overlay: skipped with cycle false, otherwise kept in the state and reused within the UTC day", async () => {
+    const cfg = { ...DEFAULT_CONFIG, core: ["BTC"], emergingSlots: 1 };
+    const off = await scan({ fetch: fakeFetch, now: NOW, config: cfg, cycle: false });
+    expect(off.report.venues.cycle).toBe("off");
+    expect(off.state.cycle).toBeUndefined();
+    const first = await scan({ fetch: fakeFetch, now: NOW, config: cfg });
+    expect(first.report.venues.cycle).toContain("451");
+    expect(first.state.cycle?.at).toBe(NOW);
+    expect(first.state.cycle?.error).toContain("451");
+    const seen: string[] = [];
+    const counting = (async (u: RequestInfo | URL, init?: RequestInit) => (seen.push(String(u)), fakeFetch(u, init))) as typeof fetch;
+    const prev = { ...first.state, cycle: { at: NOW, overlay: null, error: null } };
+    const again = await scan({ fetch: counting, now: NOW + H, config: cfg, state: prev });
+    expect(again.report.venues.cycle).toBe(`cached ${new Date(NOW).toISOString().slice(0, 10)}`);
+    expect(seen.some((u) => u.includes("coinmetrics") || u.includes("bitcoin-data"))).toBe(false);
+    expect(again.state.cycle).toBe(prev.cycle);
+  });
 });
 
 describe("hyperliquid parsing on a recorded metaAndAssetCtxs answer (from hypertrade's fixtures)", () => {

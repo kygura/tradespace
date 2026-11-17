@@ -1,8 +1,9 @@
-// The regime read the gate uses: the scanner's own higher-timeframe read (Hyperliquid daily candles plus hl-cycles),
+// The regime read the gate uses: the scanner's own higher-timeframe read (Hyperliquid daily candles plus the cycle overlay from src/cycle/),
 // refreshed hourly and kept in the store with the journal. It can only lower risk and cap Propr's leverage; it never
 // raises anything.
 import { CORE } from "../config.ts";
-import { DEFAULT_HL_CYCLES_URL, regimeFor, stanceFor, type MarketRegime } from "../regime.ts";
+import { refreshCycle, type CycleCache } from "../cycle/index.ts";
+import { regimeFor, stanceFor, type MarketRegime } from "../regime.ts";
 import { readRegime } from "../scan.ts";
 import type { RegimeFit } from "./engine.ts";
 import type { RegimeCache } from "./store.ts";
@@ -10,16 +11,20 @@ import type { RegimeCache } from "./store.ts";
 const TTL_MS = 3_600_000;
 const RETRY_MS = 5 * 60_000;
 
-/** One fresh read. Never throws: a failed read comes back with its reason and no regime. */
-export async function readRegimeNow(env: Record<string, string | undefined>, now = Date.now(), fetchFn: typeof fetch = fetch): Promise<RegimeCache> {
-  const url = env.HL_CYCLES_URL?.trim();
-  const cycleUrl = url === "off" ? null : url || DEFAULT_HL_CYCLES_URL;
+/**
+ * One fresh read. Never throws: a failed read comes back with its reason and no regime. `cycle` is the last cycle cache
+ * the caller has (the journal meta's, or the scan's from the store, whichever is newer): the overlay is refetched only
+ * when it is from an earlier UTC day, so the page does not spend bitcoin-data's daily quota. CYCLE=off skips it.
+ */
+export async function readRegimeNow(env: Record<string, string | undefined>, now = Date.now(), cycle: CycleCache | null = null, fetchFn: typeof fetch = fetch): Promise<RegimeCache> {
   const venues: Record<string, string> = {};
+  const off = env.CYCLE?.trim().toLowerCase() === "off";
   try {
-    const m = await readRegime([...CORE], fetchFn, now, cycleUrl, venues);
-    return { at: now, m, error: m ? null : venues.daily && venues.daily !== "ok" ? venues.daily : "not enough daily history" };
+    const next = off ? cycle : await refreshCycle(cycle, { fetch: fetchFn, env, now });
+    const m = await readRegime([...CORE], fetchFn, now, next?.overlay ?? null, venues);
+    return { at: now, m, error: m ? null : venues.daily && venues.daily !== "ok" ? venues.daily : "not enough daily history", cycle: next };
   } catch (e) {
-    return { at: now, m: null, error: e instanceof Error ? e.message : String(e) };
+    return { at: now, m: null, error: e instanceof Error ? e.message : String(e), cycle };
   }
 }
 

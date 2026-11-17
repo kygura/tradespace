@@ -1,7 +1,7 @@
 // Market regime: where each major sits in its higher-timeframe structure (range, trend, capitulation, bottoming) and how
-// close that structure is to changing. Pure functions over daily bars, plus an optional cycle overlay read from
-// hl-cycles (its Vector regime, Wall-of-Cost phase and HTF phase), so the scanner, the Trading Desk and the prop plan
-// all read one state.
+// close that structure is to changing. Pure functions over daily bars, plus an optional cycle overlay (the Vector regime,
+// Wall-of-Cost phase and HTF phase, computed in src/cycle/), so the scanner, the Trading Desk and the prop plan all read
+// one state.
 //
 // The idea is the swing structure a trader draws by hand: zigzag pivots on the daily chart, a range that starts at the
 // first pivot after the last trend leg, the legs inside it (size, duration), and where today's price sits between its
@@ -62,7 +62,7 @@ export type AssetRegime = {
   summary: string;
 };
 
-/** hl-cycles' read of the cycle, as published in its static api/*.json. */
+/** The cycle read: Vector regime, Wall-of-Cost phase and HTF phase, computed by src/cycle/ (a port of the hl-cycles model). */
 export type CycleOverlay = {
   vectorState: "strong_risk_on" | "mild_risk_on" | "mild_risk_off" | "strong_risk_off" | null;
   vectorSince: string | null;
@@ -368,9 +368,9 @@ export function changeRisk(p: Point, close: number, leg: Leg | null, cycle: Cycl
   }
   if (cycle) {
     const s = cycle.vectorState === "strong_risk_off" ? 1 : cycle.vectorState === "mild_risk_off" ? 0.5 : 0;
-    add(0.1, s, `hl-cycles Vector reads ${cycle.vectorState?.replace(/_/g, " ")}`, "down");
+    add(0.1, s, `Cycle Vector reads ${cycle.vectorState?.replace(/_/g, " ")}`, "down");
     const on = cycle.vectorState === "strong_risk_on" ? 1 : cycle.vectorState === "mild_risk_on" ? 0.5 : 0;
-    add(0.05, on, `hl-cycles Vector reads ${cycle.vectorState?.replace(/_/g, " ")}`, "up");
+    add(0.05, on, `Cycle Vector reads ${cycle.vectorState?.replace(/_/g, " ")}`, "up");
   }
   const s = Math.round(Math.min(100, score * 100));
   return {
@@ -505,7 +505,7 @@ export function marketRegime(assets: Record<string, AssetRegime>, cycle: CycleOv
     drivers: [...new Set(leads.flatMap((a) => a.changeRisk.drivers.map((d) => `${a.coin}: ${d}`)))].slice(0, 5),
   };
   const stance = stanceFor(label, zone, changeRisk);
-  const cyc = cycle?.vectorState ? ` hl-cycles Vector ${cycle.vectorState.replace(/_/g, " ")}${cycle.wocPhase ? `, WoC ${cycle.wocPhase}` : ""}.` : "";
+  const cyc = cycle?.vectorState ? ` Cycle Vector ${cycle.vectorState.replace(/_/g, " ")}${cycle.wocPhase ? `, WoC ${cycle.wocPhase}` : ""}.` : "";
   const headline = `${LABEL_WORD[label][0]!.toUpperCase()}${LABEL_WORD[label].slice(1)}${zone && label === "range" ? `, ${ZONE_WORD[zone]}` : ""}. ${leads.map((a) => a.summary).join(" ")}${cyc}`;
   return { asOf: primary.asOf, lead: leads.map((a) => a.coin), label, zone, changeRisk, stance, headline, prop: propLine(label, zone, changeRisk), assets, cycle };
 }
@@ -536,32 +536,3 @@ export function applyRegime(idea: Idea, m: MarketRegime): Idea {
   const note = `${r.own ? idea.coin : "market"} ${where}: ${fit === "with" ? "with the regime" : fit === "against" ? "against the regime" : "neutral"}${riskScale < 1 ? `, risk ×${riskScale.toFixed(2)}` : ""}, Propr leverage ≤${maxLeverage}x`;
   return { ...idea, score: idea.score * weight, regime: { label: r.label, zone: r.zone, fit, weight, riskScale: Math.round(riskScale * 100) / 100, maxLeverage, note } };
 }
-
-// ---------- hl-cycles overlay ----------
-
-/** hl-cycles publishes vector.json and overview.json as static files. Any failure returns null, never throws. */
-export async function fetchCycle(base: string, f: typeof fetch): Promise<CycleOverlay | null> {
-  const root = base.replace(/\/+$/, "");
-  const get = async (p: string) => {
-    const r = await f(`${root}/api/${p}`, { signal: AbortSignal.timeout(10_000), redirect: "follow" });
-    if (!r.ok) throw new Error(`${p} ${r.status}`);
-    return (await r.json()) as any;
-  };
-  const [v, o] = await Promise.all([get("vector.json"), get("overview.json").catch(() => null)]);
-  const states = ["strong_risk_on", "mild_risk_on", "mild_risk_off", "strong_risk_off"];
-  const state = states.includes(v?.regime?.state) ? v.regime.state : null;
-  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
-  const head = Array.isArray(v?.compass?.headline) ? v.compass.headline : null;
-  return {
-    vectorState: state,
-    vectorSince: num(v?.regime?.since) != null ? iso(v.regime.since) : null,
-    riskOff: num(v?.regime?.riskOff),
-    wocPhase: typeof v?.wocPhase === "string" ? v.wocPhase : null,
-    htfPhase: typeof o?.htf?.phase === "string" ? o.htf.phase : null,
-    compass: num(v?.compass?.score) ?? (head ? num(head[head.length - 1]) : null),
-    asOf: num(v?.asOf) != null ? iso(v.asOf) : null,
-    source: root,
-  };
-}
-
-export const DEFAULT_HL_CYCLES_URL = "https://kygura.github.io/hl-cycles";

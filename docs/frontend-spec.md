@@ -129,8 +129,8 @@ above, caches answers in memory for 15 s (candles 30 s), sits behind the same se
 pass-through is the only backend change allowed. Either way, cache responses in memory on the client and never ask
 more than the charts on screen need, so the free limits are never near.
 
-**Other free sources the app may use:** the regime headline already in `/api/state` (it comes from hl-cycles on GitHub
-Pages, free). Nothing else unless it is free with no key.
+**Other free sources the app may use:** the regime headline already in `/api/state` (its cycle part is computed in
+`src/cycle/` from free public data). Nothing else unless it is free with no key.
 
 **What stays outside, and is optional:** the journal, limits and accounts (our own API, required), Propr balances (his
 account; when Propr isn't set up or errors, Accounts shows the journal's own numbers and says Propr isn't connected),

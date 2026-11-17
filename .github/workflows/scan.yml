@@ -34,9 +34,10 @@ jobs:
         # and repo variable PROPR_ACCOUNT_ID. Repo variable PROPR_KILL=true stops it entirely. See README.
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
-          # hl-cycles' static site for the regime's cycle overlay (Vector, WoC, HTF phase). Defaults to the GitHub Pages
-          # site; set the repo variable to your Vercel URL to use that instead, or to "off" to skip it.
-          HL_CYCLES_URL: ${{ vars.HL_CYCLES_URL }}
+          # The regime's cycle overlay (Vector, WoC, HTF phase) is computed here once a UTC day and kept in the cached
+          # state file. Set the repo variable CYCLE to "off" to skip it. BGEOMETRICS_TOKEN is an optional bitcoin-data key.
+          CYCLE: ${{ vars.CYCLE }}
+          BGEOMETRICS_TOKEN: ${{ secrets.BGEOMETRICS_TOKEN }}
           # Trading Desk feed (optional): each run goes to the desk and the executor takes the desk's settings.
           # Upstash Redis is the journal web app's store (same URL and token as its Vercel project); Supabase is the
           # claude.ai page's. Each is off until both of its settings are set. See README, "Trading Desk feed".
