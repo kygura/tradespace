@@ -24,7 +24,8 @@ import { Branches } from "../branches/store.ts";
 import { parseThesisInput, cleanCoin } from "./thesis.ts";
 import { LockedError, generate, researchEnabled, type ResearchDeps } from "../research/run.ts";
 import { ResearchStore } from "../research/store.ts";
-import { ResearchError } from "../research/claude.ts";
+import { ResearchError, researchModel, sdkStream } from "../research/claude.ts";
+import { parseTurns, simChat } from "../branches/chat.ts";
 import { planView, researchPlan } from "../research/plan.ts";
 
 type Env = Record<string, string | undefined>;
@@ -643,6 +644,21 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const c = parseBranchConfig(b?.config);
       if (!c.ok) return bad(c.error);
       return json(await branches.create(name, normalizeCoins(c.config)), 201);
+    }
+    // Simulate chat: Claude turns his words into branch configs and explains the replays (src/branches/chat.ts).
+    if (path === "/api/branches/chat") {
+      if (method !== "POST") return bad("Method not allowed", 405);
+      if (!researchOn) return json({ enabled: false, error: "Simulate chat is off: ANTHROPIC_API_KEY is not set on the server." }, 503);
+      const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+      const turns = parseTurns(b?.messages);
+      if ("error" in turns) return bad(turns.error);
+      try {
+        const call = researchDeps?.messagesStream ?? sdkStream(env.ANTHROPIC_API_KEY!.trim());
+        return json(await simChat(turns, { call, model: researchModel(env), loadCandles: candlesFor, now: Date.now }));
+      } catch (e) {
+        if (e instanceof ResearchError) return bad(e.message, 502);
+        throw e;
+      }
     }
     const bm = /^\/api\/branches\/([A-Za-z0-9]+)(\/run)?$/.exec(path);
     if (bm) {

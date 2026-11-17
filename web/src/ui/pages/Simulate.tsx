@@ -1,0 +1,294 @@
+import { useEffect, useRef, useState } from 'react'
+import { Badge, Button, DataTable, EmptyBlock, ErrorBlock, PageContainer, Panel, PanelBody, PanelHeader, Segmented, SkeletonRows, StatCell, type Column } from '../components'
+import { DrawdownChart } from '../components/charts/DrawdownChart'
+import { PathChart } from '../components/charts/PathChart'
+import { ApiError, errText } from '../../lib/api'
+import { fmt, pct, signClass, usd } from '../../lib/num'
+import { EXAMPLES, legsText, loadThread, moveRows, pathsOf, returnPct, saveBranch, simChat, storeThread, type ChatTurn, type SimBranch, type SimRun } from '../../lib/sim'
+
+// Simulate: he describes a portfolio idea in words, Claude turns it into 1-4 branches, the engine replays them on daily
+// candles (src/branches/chat.ts). Each answer carries its runs: the paths side by side, then one path in full (curve
+// against holding BTC and USDC, drawdown, moves, months, warnings). SAVE AS BRANCH keeps a path; nothing else writes.
+
+const LETTERS = 'ABCD'
+/** Signed percent, one decimal: +12.3%, −20.1%. */
+const pct1 = (n: number) => pct(n, 1)
+/** Unsigned percent for magnitudes such as volatility. */
+const plain = (n: number) => `${fmt(n, 1)}%`
+
+const COLUMNS: Column<SimBranch & { letter: string }>[] = [
+  { key: 'name', label: 'Path', priority: 1, render: (b) => `${b.letter} · ${b.name}` },
+  { key: 'final', label: 'Final', priority: 3, align: 'right', render: (b) => (b.result ? usd(b.result.stats.finalValue) : '—') },
+  { key: 'ret', label: 'Return', priority: 1, align: 'right', render: (b) => (b.result ? <span className={signClass(returnPct(b))}>{pct1(returnPct(b))}</span> : '—') },
+  { key: 'dd', label: 'Max DD', priority: 1, align: 'right', render: (b) => (b.result ? pct1(-b.result.stats.maxDrawdownPct) : '—') },
+  { key: 'vol', label: 'Vol', priority: 3, align: 'right', render: (b) => (b.result ? plain(b.result.stats.volPct) : '—') },
+  { key: 'sharpe', label: 'Sharpe', priority: 3, align: 'right', render: (b) => (b.result ? b.result.stats.sharpe.toFixed(2) : '—') },
+  { key: 'ldd', label: 'Longest DD', priority: 3, align: 'right', render: (b) => (b.result ? `${b.result.stats.longestDrawdownDays}d` : '—') },
+  { key: 'btc', label: 'vs BTC', priority: 3, align: 'right', render: (b) => (b.result ? <span className={signClass(b.result.stats.vsBtcPct)}>{pct1(b.result.stats.vsBtcPct)}</span> : '—') },
+]
+
+function SaveButton({ branch }: { branch: SimBranch }) {
+  const [state, setState] = useState<'idle' | 'saving' | 'saved' | string>('idle')
+  if (state === 'saved') return <span className="text-xs text-text-secondary">Saved to branches</span>
+  return (
+    <span className="flex items-center gap-2">
+      <Button
+        tier="ghost"
+        disabled={state === 'saving'}
+        onClick={async () => {
+          setState('saving')
+          try {
+            await saveBranch(branch.name, branch.config)
+            setState('saved')
+          } catch (e) {
+            setState(errText(e))
+          }
+        }}
+      >
+        {state === 'saving' ? 'Saving…' : 'Save as branch'}
+      </Button>
+      {state !== 'idle' && state !== 'saving' && <span className="text-xs text-red-text">{state}</span>}
+    </span>
+  )
+}
+
+function BranchDetail({ branch }: { branch: SimBranch }) {
+  const r = branch.result
+  const c = branch.config
+  const moves = moveRows(c, r?.moves)
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1 text-sm">
+        <div className="text-text-primary">
+          {moves.length ? 'Start: ' : ''}
+          {legsText(c.allocations)}
+        </div>
+        {moves.length > 0 && (
+          <ol className="flex flex-col gap-0.5">
+            {moves.map((m, i) => (
+              <li key={i} className="flex flex-wrap items-baseline gap-x-2">
+                <span className={`tabular ${m.filled ? 'text-text-primary' : 'text-text-muted line-through'}`}>{m.when}</span>
+                {m.note && <span className="text-text-secondary">{m.note}</span>}
+                <span className="text-text-primary">→ {m.holdings}</span>
+                {m.valueUsd !== undefined && <span className="text-xs text-text-secondary tabular">{usd(m.valueUsd)}</span>}
+                {m.window && <span className="text-xs text-text-muted">{m.window}</span>}
+              </li>
+            ))}
+          </ol>
+        )}
+        <div className="text-xs text-text-secondary">
+          From {c.startDate}
+          {c.endDate ? ` to ${c.endDate}` : ' to today'} · {usd(c.initialCapitalUsd)} · rebalance {c.rebalance}
+        </div>
+      </div>
+      {branch.error && <ErrorBlock message={branch.error} />}
+      {r && (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            <StatCell label="CAGR">
+              <span className={signClass(r.stats.cagrPct)}>{pct1(r.stats.cagrPct)}</span>
+            </StatCell>
+            <StatCell label="Vol">{plain(r.stats.volPct)}</StatCell>
+            <StatCell label="Sharpe / Sortino">
+              {r.stats.sharpe.toFixed(2)} / {r.stats.sortino.toFixed(2)}
+            </StatCell>
+            <StatCell label="Calmar">{r.stats.calmar.toFixed(2)}</StatCell>
+            <StatCell label="Longest DD">{r.stats.longestDrawdownDays}d</StatCell>
+          </div>
+          <PathChart result={r} />
+          <div>
+            <div className="text-xs text-text-secondary mb-1">Drawdown · max {pct1(-r.stats.maxDrawdownPct)}</div>
+            <DrawdownChart equity={r.equity} height={110} />
+          </div>
+          {r.monthly.length > 0 && (
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular">
+              {r.monthly.map((m) => (
+                <span key={m.month}>
+                  <span className="text-text-secondary">{m.month}</span> <span className={signClass(m.returnPct)}>{pct1(m.returnPct)}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+      {branch.warnings.length > 0 && (
+        <ul className="flex flex-col gap-0.5 text-xs text-text-secondary list-disc pl-4">
+          {branch.warnings.map((w, i) => (
+            <li key={i}>{w}</li>
+          ))}
+        </ul>
+      )}
+      {!branch.error && (
+        <div>
+          <SaveButton branch={branch} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function RunCard({ run }: { run: SimRun }) {
+  const [pick, setPick] = useState(0)
+  const rows = run.branches.map((b, i) => ({ ...b, letter: LETTERS[i]! }))
+  const branch = run.branches[pick] ?? run.branches[0]!
+  return (
+    <Panel>
+      <PanelHeader title={run.title}>
+        <Badge tone="gray">Historical simulation</Badge>
+      </PanelHeader>
+      <PanelBody className="p-3 flex flex-col gap-3">
+        {run.assumptions.length > 0 && (
+          <ul className="flex flex-col gap-0.5 text-xs text-text-secondary list-disc pl-4">
+            {run.assumptions.map((a, i) => (
+              <li key={i}>{a}</li>
+            ))}
+          </ul>
+        )}
+        {rows.length > 1 && (
+          <DataTable columns={COLUMNS} rows={rows} rowKey={(b) => b.letter} onRowClick={(b) => setPick(LETTERS.indexOf(b.letter))} isSelected={(b) => b.letter === LETTERS[pick]} />
+        )}
+        {rows.length > 1 && (
+          <Segmented label="path" size="sm" value={pick} onChange={setPick} options={rows.map((b, i) => ({ value: i, label: b.letter, title: b.name }))} />
+        )}
+        {rows.length === 1 && (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <StatCell label="Final">{branch.result ? usd(branch.result.stats.finalValue) : '—'}</StatCell>
+            <StatCell label="Return">{branch.result ? <span className={signClass(returnPct(branch))}>{pct1(returnPct(branch))}</span> : '—'}</StatCell>
+            <StatCell label="Max DD">{branch.result ? pct1(-branch.result.stats.maxDrawdownPct) : '—'}</StatCell>
+            <StatCell label="vs BTC">{branch.result ? <span className={signClass(branch.result.stats.vsBtcPct)}>{pct1(branch.result.stats.vsBtcPct)}</span> : '—'}</StatCell>
+          </div>
+        )}
+        <BranchDetail key={pick} branch={branch} />
+      </PanelBody>
+    </Panel>
+  )
+}
+
+export function Simulate() {
+  const [turns, setTurns] = useState<ChatTurn[]>(loadThread)
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<{ message: string; off: boolean } | null>(null)
+  const end = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    storeThread(turns)
+  }, [turns])
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })
+  }, [turns.length, busy])
+
+  async function ask(thread: ChatTurn[]) {
+    setBusy(true)
+    setError(null)
+    try {
+      const out = await simChat(thread)
+      setTurns([...thread, { role: 'assistant', text: out.reply, runs: out.runs, paths: pathsOf(out.runs) }])
+    } catch (e) {
+      setError({ message: errText(e), off: e instanceof ApiError && e.status === 503 })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function send(text = draft) {
+    const q = text.trim()
+    if (!q || busy) return
+    // A failed question is replaced, not stacked: the thread must alternate.
+    const base = turns.at(-1)?.role === 'user' ? turns.slice(0, -1) : turns
+    const thread: ChatTurn[] = [...base, { role: 'user', text: q }]
+    setTurns(thread)
+    setDraft('')
+    void ask(thread)
+  }
+
+  const pending = !busy && turns.at(-1)?.role === 'user'
+
+  return (
+    <PageContainer className="py-3 flex flex-col gap-[var(--gutter)]">
+      <Panel>
+        <PanelHeader title="Simulate">
+          {turns.length > 0 && (
+            <Button tier="ghost" disabled={busy} onClick={() => (setTurns([]), setError(null))}>
+              New thread
+            </Button>
+          )}
+        </PanelHeader>
+        <PanelBody className="p-3 flex flex-col gap-2 text-sm text-text-secondary">
+          <p>
+            Describe a portfolio or a positioning in words: starting size, coins, leverage, when you'd enter and exit. Claude turns it into paths, the desk replays them
+            on daily candles, and you get the curve, drawdown, volatility and month-by-month result. Follow-ups edit the last paths (“same but 2x”, “without the October exit”).
+          </p>
+          {turns.length === 0 && (
+            <div className="flex flex-col gap-1.5">
+              {EXAMPLES.map((e) => (
+                <button key={e} type="button" className="text-left text-text-primary hover:underline" onClick={() => send(e)} disabled={busy}>
+                  {e}
+                </button>
+              ))}
+            </div>
+          )}
+        </PanelBody>
+      </Panel>
+
+      {turns.map((t, i) =>
+        t.role === 'user' ? (
+          <div key={i} className="self-end max-w-[85%] border border-border px-3 py-2 text-sm text-text-primary whitespace-pre-wrap">
+            {t.text}
+          </div>
+        ) : (
+          <div key={i} className="flex flex-col gap-[var(--gutter)]">
+            {(t.runs ?? []).map((r) => (
+              <RunCard key={r.id} run={r} />
+            ))}
+            {t.text && <div className="text-sm text-text-primary whitespace-pre-wrap leading-relaxed">{t.text}</div>}
+          </div>
+        ),
+      )}
+
+      {busy && (
+        <Panel>
+          <PanelHeader title="Simulating…" />
+          <PanelBody className="p-3">
+            <SkeletonRows rows={3} />
+          </PanelBody>
+        </Panel>
+      )}
+      {error && (
+        <ErrorBlock message={error.message} onRetry={pending && !error.off ? () => void ask(turns) : undefined} />
+      )}
+      {turns.length === 0 && !busy && !error && <EmptyBlock label="No simulations yet. Pick an example or write your own below." />}
+
+      <form
+        className="flex flex-col gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          send()
+        }}
+      >
+        <textarea
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault()
+              send()
+            }
+          }}
+          rows={3}
+          maxLength={4000}
+          className="w-full"
+          placeholder={turns.length ? 'Follow up: same but 2x, add a mid-April entry, end in September…' : 'Start with $2.5M in cash in 2025, buy the April bottom with 2-3x on BTC and ETH…'}
+          disabled={busy}
+        />
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs text-text-muted">Historical simulation on daily candles. No fees or funding; perp legs liquidate only at 100% margin loss.</span>
+          <Button tier="neutral" type="submit" disabled={busy || !draft.trim()}>
+            {busy ? 'Simulating…' : 'Simulate'}
+          </Button>
+        </div>
+      </form>
+      <div ref={end} />
+    </PageContainer>
+  )
+}

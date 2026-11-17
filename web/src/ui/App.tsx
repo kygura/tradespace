@@ -11,8 +11,10 @@ import { Theses } from './pages/Theses'
 
 // Performance pulls in Recharts: its own chunk, fetched when the screen first opens.
 const Performance = lazy(() => import('./pages/Performance').then((m) => ({ default: m.Performance })))
+// Simulate also draws with Recharts.
+const Simulate = lazy(() => import('./pages/Simulate').then((m) => ({ default: m.Simulate })))
 
-// The desk: sign-in, then five screens under hypertrade's app shell. The session is a cookie the API sets; any 401
+// The desk: sign-in, then six screens under hypertrade's app shell. The session is a cookie the API sets; any 401
 // drops back to the sign-in screen (lib/api.ts).
 
 /** A screen that needs the journal's state: skeleton while it loads, the server's error if it can't. */
@@ -68,6 +70,14 @@ function Root() {
                 </Suspense>
               )}
             </WithState>
+          }
+        />
+        <Route
+          path="/simulate"
+          element={
+            <Suspense fallback={<PageContainer className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
+              <Simulate />
+            </Suspense>
           }
         />
         <Route path="/accounts" element={<WithState>{(s) => <Accounts state={s} />}</WithState>} />

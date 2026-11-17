@@ -286,7 +286,10 @@ Part of the desk API, folded in from hypertrade's Assets & Branches; its screen 
 is a named allocation you could have held: coins and weights, a rebalance rule (never, weekly, monthly, or when a
 weight drifts 5 points), optional shorts and leverage per leg, optional DCA from the stablecoin sleeve, and an optional
 forward projection. A run replays it on daily candles from its start date and returns the equity curve against holding
-BTC and holding USDC, final value, CAGR, deepest fall and the gap to both benchmarks. Nothing is traded.
+BTC and holding USDC, final value, CAGR, deepest fall, volatility, Sharpe, Sortino, Calmar, the longest stretch under
+water, calendar-month returns and the gap to both benchmarks. A branch can also carry dated moves (`schedule`): sit in
+cash, buy on a date or on the lowest close in a window (hindsight timing, flagged as such), scale out on later dates;
+`endDate` stops the replay. Nothing is traded.
 
 - **Engine** (`src/branches/sim.ts`): hypertrade's `sim/engine.ts` and `sim/montecarlo.ts` unchanged, with their tests
   (`test/branches.test.ts`). Daily grid from BTC's candles; USDC and USDT are a constant $1; perp legs liquidate at a
@@ -304,8 +307,18 @@ BTC and holding USDC, final value, CAGR, deepest fall and the gap to both benchm
 - **API** (same session and same-origin rule as the rest of the desk): `GET/POST /api/branches`,
   `GET/PUT/DELETE /api/branches/:id`, `POST /api/branches/:id/run`. A coin with no candles on either venue is a 422
   naming it.
+- **Simulate chat** (`src/branches/chat.ts`, the **Simulate** screen): he describes a portfolio or a positioning in
+  words ("start with $2.5M in cash in 2025, buy the April bottom with 2-3x on BTC, ETH and HYPE, be out by October")
+  and Claude turns it into 1-4 branches through one tool, `simulate_paths`, the same contract as hypertrade's SIMULATE
+  mode. The tool input is Claude's output, so it is checked by hand like a saved config before anything runs; a bad
+  input goes back to Claude as a tool error. Per branch the adapter normalizes weights, sorts moves, moves a start or a
+  move to a coin's first candle and says so, and adds the perp and hindsight warnings. Claude gets the numbers, never
+  the curves; the page gets the full runs. Follow-ups edit the last paths (the page sends them back with the thread).
+  `POST /api/branches/chat` `{ messages: [{ role, text, paths? }] }` → `{ reply, runs }`; at most 4 tool rounds per
+  question; 503 without `ANTHROPIC_API_KEY`, 502 when the Claude call fails. Model: `RESEARCH_MODEL`, as research.
+  Nothing is saved unless he presses SAVE AS BRANCH on a path. The thread lives in his browser only.
 
-Not ported: hypertrade's chat mode that turns a sentence into branches (it needs its LLM loop) and its candle database.
+Not ported: hypertrade's candle database and its costs, cash flows, rolling starts and bootstrap projection.
 
 ## Trading Desk feed
 
