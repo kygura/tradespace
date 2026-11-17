@@ -175,6 +175,13 @@ Hypertrade's app shell (`AppShell`, `SectionTabs`, `Panel`, `MetricStat`, `StatC
    slippage. Not financial advice." Formatting helpers from `components/branches/format.ts` go in `web/src/lib/` with
    their tests.
 
+7. **Simulate** (`/simulate`, built: `pages/Simulate.tsx`). A chat thread over `POST /api/branches/chat`: example
+   prompts when empty, his messages, and per answer one card per `simulate_paths` run: title, assumptions, the paths
+   side by side (return and max drawdown on a phone; final, volatility, Sharpe, longest drawdown and vs BTC wider),
+   then the picked path in full: start holdings and scheduled moves with fill dates, CAGR / vol / Sharpe / Sortino /
+   Calmar / longest drawdown, the curve against holding BTC and USDC with the moves marked, drawdown, month returns,
+   warnings and SAVE AS BRANCH. A 503 says the chat is off (no `ANTHROPIC_API_KEY`).
+
 Header: tradespace name, Propr sync state with a Sync button, theme switcher, sign out.
 
 ## Rules

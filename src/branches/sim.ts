@@ -19,6 +19,20 @@ interface BranchStats {
   maxDrawdownPct: number;
   vsBtcPct: number;
   vsUsdcPct: number;
+  /** Annualized (365 d) volatility of daily returns. */
+  volPct: number;
+  /** Annualized mean / stdev of daily returns, zero risk-free rate. */
+  sharpe: number;
+  sortino: number;
+  /** CAGR / max drawdown; 0 when there was no drawdown. */
+  calmar: number;
+  /** Longest stretch below a previous high, in days (open at the end counts). */
+  longestDrawdownDays: number;
+}
+
+export interface MonthlyReturn {
+  month: string; // YYYY-MM
+  returnPct: number;
 }
 
 /** A scheduled move as filled: index into config.schedule, the day, the portfolio value right after. */
@@ -32,6 +46,8 @@ export interface BranchResult {
   equity: EquityPoint[];
   benchmarks: { btc: EquityPoint[]; usdc: EquityPoint[] };
   stats: BranchStats;
+  /** Calendar-month returns (UTC); the first month runs from the start. */
+  monthly: MonthlyReturn[];
   /** Scheduled moves that fell inside the replay, in fill order. Only with a schedule. */
   moves?: ExecutedMove[];
 }
@@ -292,6 +308,48 @@ function maxDrawdownPct(equity: EquityPoint[]): number {
   return worst * 100;
 }
 
+/** Annualized vol, Sharpe and Sortino of daily returns (365-day year, zero risk-free rate). Same as hypertrade's. */
+export function riskStats(equity: EquityPoint[]): { volPct: number; sharpe: number; sortino: number } {
+  const r: number[] = [];
+  for (let i = 1; i < equity.length; i++) r.push(equity[i - 1]!.value > 0 ? equity[i]!.value / equity[i - 1]!.value - 1 : 0);
+  const n = r.length;
+  if (n < 2) return { volPct: 0, sharpe: 0, sortino: 0 };
+  const mean = r.reduce((a, x) => a + x, 0) / n;
+  const sd = Math.sqrt(r.reduce((a, x) => a + (x - mean) ** 2, 0) / (n - 1));
+  const down = Math.sqrt(r.reduce((a, x) => a + Math.min(0, x) ** 2, 0) / n);
+  const ann = Math.sqrt(365);
+  return { volPct: sd * ann * 100, sharpe: sd > 0 ? (mean / sd) * ann : 0, sortino: down > 0 ? (mean / down) * ann : 0 };
+}
+
+/** Longest run, in days, from a high until the value first gets back to it (or the end). */
+export function longestDrawdownDays(points: EquityPoint[]): number {
+  let peak = -Infinity;
+  let peakTs = points[0]?.ts ?? 0;
+  let longest = 0;
+  for (const p of points) {
+    if (p.value >= peak) {
+      peak = p.value;
+      peakTs = p.ts;
+    } else longest = Math.max(longest, (p.ts - peakTs) / DAY_MS);
+  }
+  return Math.round(longest);
+}
+
+/** Calendar-month returns (UTC) of a value curve; the first month runs from the first point. */
+export function monthlyReturns(points: EquityPoint[]): MonthlyReturn[] {
+  const out: MonthlyReturn[] = [];
+  let open = points[0]?.value;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i]!;
+    const month = new Date(p.ts).toISOString().slice(0, 7);
+    const next = points[i + 1];
+    if (next && new Date(next.ts).toISOString().slice(0, 7) === month) continue;
+    out.push({ month, returnPct: open && open > 0 ? (p.value / open - 1) * 100 : 0 });
+    open = p.value;
+  }
+  return out;
+}
+
 function cagrPct(initial: number, final: number, firstTs: number, lastTs: number): number {
   const days = (lastTs - firstTs) / DAY_MS;
   if (days <= 0 || initial <= 0) return 0;
@@ -317,17 +375,23 @@ export function simulate(config: BranchConfig, candlesByCoin: Record<string, Dai
   const finalValue = equity.at(-1)?.value ?? config.initialCapitalUsd;
   const btcFinal = btc.at(-1)?.value ?? config.initialCapitalUsd;
   const usdcFinal = usdc.at(-1)?.value ?? config.initialCapitalUsd;
+  const cagr = grid.length > 1 ? cagrPct(config.initialCapitalUsd, finalValue, grid[0]!, grid.at(-1)!) : 0;
+  const maxDd = maxDrawdownPct(equity);
 
   return {
     equity,
     benchmarks: { btc, usdc },
     stats: {
       finalValue,
-      cagrPct: grid.length > 1 ? cagrPct(config.initialCapitalUsd, finalValue, grid[0]!, grid.at(-1)!) : 0,
-      maxDrawdownPct: maxDrawdownPct(equity),
+      cagrPct: cagr,
+      maxDrawdownPct: maxDd,
       vsBtcPct: btcFinal > 0 ? (finalValue / btcFinal - 1) * 100 : 0,
       vsUsdcPct: usdcFinal > 0 ? (finalValue / usdcFinal - 1) * 100 : 0,
+      ...riskStats(equity),
+      calmar: maxDd > 0 ? cagr / maxDd : 0,
+      longestDrawdownDays: longestDrawdownDays(equity),
     },
+    monthly: monthlyReturns(equity),
     ...(scheduled && { moves: scheduled.moves }),
   };
 }

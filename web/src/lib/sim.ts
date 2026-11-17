@@ -1,0 +1,144 @@
+// Simulate chat (src/branches/chat.ts): the thread, the calls and the pure helpers the page renders with.
+import { api } from './api'
+
+export interface Pt {
+  ts: number
+  value: number
+}
+export interface Allocation {
+  coin: string
+  weightPct: number
+  side?: 'long' | 'short'
+  leverage?: number
+}
+export interface ScheduleStep {
+  date: string
+  until?: string
+  at?: 'low' | 'high'
+  ref?: string
+  allocations: Allocation[]
+  note?: string
+}
+/** The server's BranchConfig (src/branches/config.ts); the page only reads it and sends it back. */
+export interface BranchConfig {
+  description?: string
+  startDate: string
+  endDate?: string
+  initialCapitalUsd: number
+  allocations: Allocation[]
+  rebalance: 'none' | 'monthly' | 'weekly' | 'threshold5pct'
+  schedule?: ScheduleStep[]
+  dca?: { coin: string; amountUsd: number; every: 'weekly' | 'monthly' }[]
+  scenario?: unknown
+}
+export interface SimStats {
+  finalValue: number
+  cagrPct: number
+  maxDrawdownPct: number
+  vsBtcPct: number
+  vsUsdcPct: number
+  volPct: number
+  sharpe: number
+  sortino: number
+  calmar: number
+  longestDrawdownDays: number
+}
+export interface SimResult {
+  equity: Pt[]
+  benchmarks: { btc: Pt[]; usdc: Pt[] }
+  stats: SimStats
+  monthly: { month: string; returnPct: number }[]
+  moves?: { step: number; date: string; valueUsd: number }[]
+  montecarlo?: { median: Pt[]; p10: Pt[]; p90: Pt[] }
+  warnings: string[]
+}
+export interface SimBranch {
+  name: string
+  config: BranchConfig
+  result?: SimResult
+  warnings: string[]
+  error?: string
+}
+export interface SimRun {
+  id: string
+  title: string
+  assumptions: string[]
+  branches: SimBranch[]
+}
+export interface ChatTurn {
+  role: 'user' | 'assistant'
+  text: string
+  /** Assistant turns: the paths it ran, sent back so follow-ups can edit them. */
+  paths?: { name: string; config: BranchConfig }[]
+  /** Assistant turns: the runs to draw. Kept on the page only, never sent. */
+  runs?: SimRun[]
+}
+
+export const EXAMPLES = [
+  'Start with $2.5M in cash on 2025-01-01. Buy the March–April bottom with reasonable leverage in BTC, ETH and HYPE, scale out over the summer and be fully out by October. Show volatility and max drawdown.',
+  'Compare 60/40 BTC/USDC rebalanced monthly against 100% BTC since 2024.',
+  'What if I had shorted ETH at 2x from the 2025 August high until the end of the year?',
+]
+
+/** Paths sent back with an assistant turn: every branch that ran, at most 8. */
+export function pathsOf(runs: SimRun[]): ChatTurn['paths'] {
+  const out = runs.flatMap((r) => r.branches.filter((b) => !b.error).map((b) => ({ name: b.name, config: b.config })))
+  return out.slice(0, 8)
+}
+
+/** The thread as the server takes it: role, text and paths, without the drawn runs. */
+export function wireTurns(turns: ChatTurn[]) {
+  return turns.map(({ role, text, paths }) => ({ role, text, ...(paths?.length && { paths }) }))
+}
+
+export const simChat = (turns: ChatTurn[]) => api<{ reply: string; runs: SimRun[] }>('/api/branches/chat', { body: { messages: wireTurns(turns) } })
+export const saveBranch = (name: string, config: BranchConfig) => api<{ id: string }>('/api/branches', { body: { name, config } })
+
+/** "35 BTC 3× / 20 ETH SHORT / 45 USDC". */
+export function legsText(allocations: Allocation[]): string {
+  if (!allocations.length) return '—'
+  return allocations
+    .map((a) => `${Math.round(a.weightPct)} ${a.coin}${a.side === 'short' ? ' SHORT' : ''}${(a.leverage ?? 1) > 1 ? ` ${a.leverage}×` : ''}`)
+    .join(' / ')
+}
+
+/** One row per scheduled move: the fill date (else the asked date), the hindsight window, the label and the holdings after. */
+export function moveRows(config: BranchConfig, filled: SimResult['moves'] = []) {
+  const at = new Map(filled.map((m) => [m.step, m]))
+  return (config.schedule ?? []).map((s, i) => ({
+    when: at.get(i)?.date ?? s.date,
+    filled: at.has(i),
+    valueUsd: at.get(i)?.valueUsd,
+    window: s.until ? `${s.at === 'high' ? 'high' : 'low'} of ${s.ref ?? 'BTC'}, ${s.date} → ${s.until}` : undefined,
+    note: s.note,
+    holdings: legsText(s.allocations),
+  }))
+}
+
+export const returnPct = (b: SimBranch) => (b.result ? (b.result.stats.finalValue / b.config.initialCapitalUsd - 1) * 100 : 0)
+
+/** Branch, BTC and USDC on one row per day, for one chart. */
+export function curveRows(r: SimResult): { ts: number; value: number; btc?: number; usdc?: number }[] {
+  const btc = new Map(r.benchmarks.btc.map((p) => [p.ts, p.value]))
+  const usdc = new Map(r.benchmarks.usdc.map((p) => [p.ts, p.value]))
+  return r.equity.map((p) => ({ ts: p.ts, value: p.value, btc: btc.get(p.ts), usdc: usdc.get(p.ts) }))
+}
+
+const KEY = 'tradespace.simulate.thread'
+/** The thread survives a reload in this browser only (a convenience, never the record). */
+export function loadThread(): ChatTurn[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY) ?? '[]')
+    return Array.isArray(v) ? (v as ChatTurn[]) : []
+  } catch {
+    return []
+  }
+}
+export function storeThread(turns: ChatTurn[]) {
+  try {
+    if (turns.length) localStorage.setItem(KEY, JSON.stringify(turns))
+    else localStorage.removeItem(KEY)
+  } catch {
+    // Full or blocked storage: the thread just won't survive a reload.
+  }
+}

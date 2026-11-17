@@ -22,6 +22,7 @@ export const NAV = [
   { to: '/theses', label: 'Theses', tab: 'Theses', glyph: '¶' },
   { to: '/journal', label: 'Journal', tab: 'Journal', glyph: '✎' },
   { to: '/performance', label: 'Performance', tab: 'Perf', glyph: '◢' },
+  { to: '/simulate', label: 'Simulate', tab: 'Sim', glyph: '⑂' },
   { to: '/accounts', label: 'Accounts', tab: 'Accts', glyph: '◉' },
 ]
 
