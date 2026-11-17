@@ -7,13 +7,13 @@ import type { Journal } from "../journal/store.ts";
 import { newId } from "../journal/util.ts";
 import type { MarketRegime } from "../regime.ts";
 import { FALLBACK_BETA, MAX_TOKENS, ResearchError, cachedSystem, parseJsonOutput, runToEnd, strings, type MessagesStream } from "./claude.ts";
-import { againstRegime, againstThesis, lossClusters, reviewNumbers, reviewWeek, weekTrades } from "./numbers.ts";
+import { againstRegime, againstThesis, lossClusters, researchStance, reviewNumbers, reviewWeek, weekTrades } from "./numbers.ts";
 import type { Finding, ReviewNumbers, WeeklyReview } from "./types.ts";
 
 export const REVIEW_SYSTEM = `You review one week of a discretionary crypto perps trader's journal. He trades prop-firm accounts and keeps a calm desk: every order starts as a written plan with a stop, risk is capped per trade, and a stop-out starts a cooldown.
 
 The user turn is JSON:
-- numbers: the week's figures, computed by code from the journal. R is profit or loss in units of the risk taken; win_rate is a fraction. by_coin and by_weekday group closed trades; against_regime and against_thesis are trades taken against the regime read or against his own written thesis; plans counts plans written, placed and refused by the checks; stop_outs and overrides (entries logged against the gate) count rule friction.
+- numbers: the week's figures, computed by code from the journal. R is profit or loss in units of the risk taken; win_rate is a fraction. by_coin and by_weekday group closed trades; by_research groups closed trades by the stance Claude's research took on the plan they came from (supports, challenges, mixed; none when the trade had no researched plan); against_regime and against_thesis are trades taken against the regime read or against his own written thesis; plans counts plans written, placed and refused by the checks; stop_outs and overrides (entries logged against the gate) count rule friction.
 - clusters: how losses bunched together (longest losing streak, losses entered within 24 hours of the previous loss).
 - trades: the week's closed trades with entry, stop, target, exit, R, P&L %, the gate's verdict and his notes.
 - plans: the week's written plans with their status, the reasons a refused one was refused, and notes.
@@ -25,6 +25,7 @@ Write:
 
 Rules:
 - Reason only from the numbers and trades given. Do not bring in market news, prices or events from outside this data, and do not invent trades or figures.
+- Once the sample allows it (a few trades in both the challenges and the supports groups), say whether trades the research challenged did worse than the ones it supported; with fewer, leave it out or say it is too early to tell.
 - With few trades, say the sample is small and keep conclusions tentative. With no trades, say so plainly and keep the lists short or empty.
 - No market calls and no buy or sell suggestions. Calm, plain, specific wording; no exclamation marks, no praise or blame language.
 Reply with the JSON object only.`;
@@ -82,10 +83,11 @@ export async function reviewInput(journal: Journal, now: number, regimeArg?: Mar
       gate: r.gate ? { verdict: r.gate.verdict, override: r.gate.override, regime: r.gate.regime } : null,
       against_regime: againstRegime(r, regime),
       against_thesis: againstThesis(r, d.theses),
+      research: researchStance(r, d.plans),
       flags: r.flags,
       note: r.note,
     })),
-    plans: plans.map((p) => ({ coin: p.pair, side: p.side, created: p.created, status: p.status, rungs: p.ladder.length, stop: p.stop, target: p.target, refused_for: p.status === "refused" ? p.checks.blocks.slice(0, 6) : [], note: p.note })),
+    plans: plans.map((p) => ({ coin: p.pair, side: p.side, created: p.created, status: p.status, rungs: p.ladder.length, stop: p.stop, target: p.target, refused_for: p.status === "refused" ? p.checks.blocks.slice(0, 6) : [], note: p.note, research: p.research_status === "done" && p.research ? { stance: p.research.stance, summary: p.research.summary } : null })),
     theses: d.theses.map((t) => ({ coin: t.coin, bias: t.bias, text: t.text, invalidation: t.invalidation, review_by: t.review_by })),
     regime: regime?.headline ?? null,
   };

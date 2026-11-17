@@ -11,7 +11,7 @@ import { dirname } from "node:path";
 import { ACCOUNT_DEFAULT, type Account, type AcctId } from "./firms.ts";
 import { GATE_DOC_DEFAULT, cleanLimits, type GateDoc } from "./limits.ts";
 import type { Payout, ProprLive, Trade } from "./engine.ts";
-import type { Plan } from "./plan.ts";
+import { normalizePlans, type Plan } from "./plan.ts";
 import { normalizeTheses, type Thesis } from "./thesis.ts";
 import type { MarketRegime } from "../regime.ts";
 
@@ -31,7 +31,7 @@ export function normalize(raw: Partial<JournalData> | null | undefined): Journal
   for (const id of ["breakout", "propr"] as AcctId[]) d.accounts[id] = { ...d.accounts[id], ...(raw.accounts?.[id] ?? {}) };
   d.trades = Array.isArray(raw.trades) ? raw.trades : [];
   d.payouts = Array.isArray(raw.payouts) ? raw.payouts : [];
-  d.plans = Array.isArray(raw.plans) ? raw.plans : [];
+  d.plans = normalizePlans(raw.plans);
   d.theses = normalizeTheses(raw.theses);
   if (raw.gate) d.gate = { limits: cleanLimits(raw.gate.limits), pending: raw.gate.pending ? { limits: cleanLimits(raw.gate.pending.limits), effectiveAt: raw.gate.pending.effectiveAt } : null, updatedAt: raw.gate.updatedAt ?? null };
   return d;

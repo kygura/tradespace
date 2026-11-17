@@ -9,6 +9,7 @@ import { cleanLadder, planMath, stopValid, type PlanMath, type Rung } from "./pl
 import { cooldownBlocks, type CooldownView } from "./cooldown.ts";
 import { ACCT_ROOM_EPS, parseNum } from "./util.ts";
 import { thesisFit, type Thesis, type ThesisFit } from "./thesis.ts";
+import type { PlanResearch, PlanResearchStatus } from "../research/types.ts";
 
 /** `thesis`: how the plan sits against his own thesis for the coin. Advice only: never in `blocks`, never changes `ok`. */
 export type PlanChecks = { math: PlanMath | null; blocks: string[]; ok: boolean; gate: GateResult | null; thesis: ThesisFit };
@@ -29,7 +30,39 @@ export type Plan = {
   trade_id: string | null;
   /** The checks as they stood when the plan was saved or last placed. */
   checks: PlanChecks;
+  /** Claude's research of this plan (src/research/plan.ts): advice only, once per plan. */
+  research: PlanResearch | null;
+  research_status: PlanResearchStatus;
+  /** Why the last attempt failed (status "failed"), else null. */
+  research_error: string | null;
+  /** Attempts started (at most 2: the first and one retry). */
+  research_attempts: number;
+  /** When the current or last attempt started (ISO); a "running" one older than 6 minutes counts as failed. */
+  research_started: string | null;
 };
+
+/** The research fields of a plan that has none yet. */
+export const NO_RESEARCH = { research: null, research_status: "none", research_error: null, research_attempts: 0, research_started: null } as const satisfies Pick<Plan, "research" | "research_status" | "research_error" | "research_attempts" | "research_started">;
+
+const STATUSES: readonly PlanResearchStatus[] = ["none", "running", "done", "failed"];
+
+/** Stored plans with the research fields filled in (older plans have none). */
+export function normalizePlans(raw: unknown): Plan[] {
+  if (!Array.isArray(raw)) return [];
+  return (raw as Array<Partial<Plan> | null>).filter((p): p is Partial<Plan> => !!p && typeof p === "object").map((p) => {
+    const research = p.research && typeof p.research === "object" ? p.research : null;
+    let status: PlanResearchStatus = STATUSES.includes(p.research_status as PlanResearchStatus) ? p.research_status! : "none";
+    if (status === "done" && !research) status = "none";
+    return {
+      ...(p as Plan),
+      research,
+      research_status: status,
+      research_error: typeof p.research_error === "string" ? p.research_error : null,
+      research_attempts: typeof p.research_attempts === "number" && p.research_attempts >= 0 ? Math.floor(p.research_attempts) : status === "none" ? 0 : 1,
+      research_started: typeof p.research_started === "string" ? p.research_started : null,
+    };
+  });
+}
 
 const fx = (x: number, d = 2) => x.toFixed(d).replace(/\.?0+$/, "");
 

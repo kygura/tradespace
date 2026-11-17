@@ -239,19 +239,30 @@ so a reload or a cold instance keeps them, and there is no override. Code: `src/
 
 Research informs a plan; it never places one (`docs/research-spec.md`). He writes a thesis per coin (bias, text,
 invalidation, review-by; `PUT`/`DELETE /api/theses/:coin`), and the plan check adds a `thesis` line (with, against,
-neutral, none, or stale past its review-by date): advice, never a block. A **desk note** (daily, and from the desk's
-button) has Claude (`claude-opus-5-5`, override `RESEARCH_MODEL`) read the regime, Hyperliquid funding / OI / 24 h move,
-the scan's latest ideas, open trades and theses, search the web (up to 8 searches) and write a calm note per coin with
-its sources. A **weekly review** (Mondays, and on demand) computes the week's numbers in code
-(`src/research/numbers.ts`) and has Claude write findings with evidence from those numbers and the trades only.
-Both are saved to KV (`research:note(s)`, `research:review(s)`), one at a time (409 while one runs), and the button
-waits 30 minutes between runs (429). Without `ANTHROPIC_API_KEY` research is off (503 on the buttons).
+neutral, none, or stale past its review-by date): advice, never a block. A **desk note** (daily, on its schedule
+only: there is no button, since an on-demand market read invites the impulse the desk slows down) has Claude
+(`claude-opus-5-5`, override `RESEARCH_MODEL`) read the regime, Hyperliquid funding / OI / 24 h move, the scan's latest
+ideas, open trades and theses, search the web (up to 8 searches) and write a calm note per coin with its sources. A
+**weekly review** (Mondays, and from its button) computes the week's numbers in code (`src/research/numbers.ts`,
+including `by_research`: closed trades grouped by their plan's research stance) and has Claude write findings with
+evidence from those numbers and the trades only. Both are saved to KV (`research:note(s)`, `research:review(s)`), one
+at a time (409 while one runs); the review button waits 30 minutes between runs (429). Without `ANTHROPIC_API_KEY`
+research is off (503).
+
+**Plan research** (`src/research/plan.ts`). After a plan is saved, the desk calls `POST /api/plans/:id/research`:
+Claude researches that one coin and side (web search, up to 5; the regime, the coin's funding / OI / 24 h move, his
+thesis, the plan's ladder, stop, target and note) and answers with a summary, what changed since the thesis, up to 4
+things that would prove the plan wrong beyond the stop, positioning, a stance (`supports`, `challenges`, `mixed`,
+relative to his own reasons) and sources (only URLs the search returned). Stored on the plan (`research`,
+`research_status` none / running / done / failed, `research_error`). Once per plan: 409 while running or done, 404 for
+an unknown plan, 503 without the key, 502 on a failed call (status `failed`; one retry, two attempts in all). A
+`running` one older than 6 minutes counts as failed. Advice only: never a block, never changes the checks.
 
 - `bun run research note` / `bun run research review` writes one from the command line.
 - `.github/workflows/research.yml` runs the note at 07:13 UTC daily and the review at 07:43 UTC on Mondays. Repo
   secrets: `ANTHROPIC_API_KEY`, `KV_REST_API_URL`, `KV_REST_API_TOKEN`.
 - Rough cost at Opus 5.5 prices ($4 / $20 per million tokens in / out, plus $10 per 1,000 searches): a note is about
-  $0.30–0.60, a review about $0.05–0.25.
+  $0.30–0.60, a review about $0.05–0.25, a plan's research about $0.15–0.40.
 
 Code: `src/research/`, `src/journal/thesis.ts`.
 

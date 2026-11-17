@@ -67,7 +67,7 @@ export const NOTE_SCHEMA = {
 
 export const CONVERT_SYSTEM = `You convert a trader's research notes into a fixed JSON shape. Keep the notes' wording, tone and facts; add nothing that is not in them. For each coin in the universe give read (2 to 4 sentences), thesis_fit ("agrees", "disagrees", "mixed", or "no_thesis" when the theses list has none for the coin), catalysts, risks and source_urls (only URLs from the sources list, copied exactly). If the notes say nothing about a coin, its read is "No news found." with empty lists. Reply with the JSON object only.`;
 
-export const WEB_SEARCH = { type: "web_search_20260209" as const, name: "web_search" as const, max_uses: 8 };
+export const WEB_SEARCH: WebSearchTool = { type: "web_search_20260209", name: "web_search", max_uses: 8 };
 
 /** Canonical form for deduping: lower-case host, no fragment, no trailing slash. */
 export function normUrl(u: string): string {
@@ -138,52 +138,88 @@ export function buildNote(raw: unknown, found: Source[], ctx: DeskContext): Pick
 
 export type NoteDeps = { call: MessagesStream; model: string; now: number };
 
-/** Writes one note from the gathered context. Throws ResearchError on refusal, cut-off or unusable output. */
-export async function writeNote(ctx: DeskContext, deps: NoteDeps): Promise<DeskNote> {
+export type WebSearchTool = { type: "web_search_20260209"; name: "web_search"; max_uses: number };
+
+/** One research request with web search and a JSON schema answer, shared by the desk note and plan research. */
+export type SearchJsonSpec = {
+  /** The system prompt; "Reply with the JSON object only." is added for the one-call path. */
+  system: string;
+  schema: Record<string, unknown>;
+  /** The user turn (the gathered data as JSON). */
+  user: string;
+  search: WebSearchTool;
+  effort: "low" | "medium" | "high";
+  /** Fallback, first call: appended to the user turn to ask for plain text. */
+  textAsk: string;
+  /** Fallback, second call: the converter's system prompt and its user turn from the found sources and the text. */
+  convertSystem: string;
+  convertInput: (sources: Source[], text: string) => unknown;
+};
+export type SearchJsonResult = { raw: unknown; sources: Source[]; usage: { input_tokens: number; output_tokens: number; web_searches: number } };
+
+/** One streamed call with the web search tool and a JSON schema output. If the API refuses that combination (400), two
+ * calls: research with web search as plain text, then a short call without tools that converts it to the schema.
+ * `sources` are every search result seen (deduped); callers keep only the ones Claude cites. */
+export async function searchToJson(spec: SearchJsonSpec, deps: { call: MessagesStream; model: string }): Promise<SearchJsonResult> {
   const base = {
     model: deps.model,
     max_tokens: MAX_TOKENS,
     betas: [FALLBACK_BETA],
     fallbacks: "default" as const,
-    tools: [WEB_SEARCH],
+    tools: [spec.search],
   };
-  const userJson = JSON.stringify(ctx);
-  let raw: unknown;
-  let blocks: BetaContentBlock[];
-  let usage: DeskNote["usage"];
   try {
     const r = await runToEnd(deps.call, {
       ...base,
-      system: cachedSystem(`${NOTE_SYSTEM}\n${NOTE_JSON_ONLY}`),
-      output_config: { effort: "medium", format: { type: "json_schema", schema: NOTE_SCHEMA as unknown as Record<string, unknown> } },
-      messages: [{ role: "user", content: userJson }],
+      system: cachedSystem(`${spec.system}\n${NOTE_JSON_ONLY}`),
+      output_config: { effort: spec.effort, format: { type: "json_schema", schema: spec.schema } },
+      messages: [{ role: "user", content: spec.user }],
     } satisfies BetaMessageStreamParams);
-    blocks = r.blocks;
-    usage = r.usage;
-    raw = parseJsonOutput(r.final.content);
+    const raw = parseJsonOutput(r.final.content);
+    return { raw, sources: extractSources(r.blocks), usage: r.usage };
   } catch (e) {
     // The API refused web search with a JSON schema in one request: research as text, then convert.
     if (!(e instanceof ResearchError) || e.code !== "api" || !(e.cause instanceof Anthropic.BadRequestError)) throw e;
-    const r = await runToEnd(deps.call, {
-      ...base,
-      system: cachedSystem(NOTE_SYSTEM),
-      output_config: { effort: "medium" },
-      messages: [{ role: "user", content: `${userJson}\n\nWrite the note as plain text: one section per coin with read, thesis fit, catalysts, risks and the source URLs, then the summary and watch lines.` }],
-    });
-    blocks = r.blocks;
-    const text = r.final.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
-    const conv = await runToEnd(deps.call, {
-      model: deps.model,
-      max_tokens: 16_000,
-      betas: [FALLBACK_BETA],
-      fallbacks: "default",
-      system: cachedSystem(CONVERT_SYSTEM),
-      output_config: { effort: "low", format: { type: "json_schema", schema: NOTE_SCHEMA as unknown as Record<string, unknown> } },
-      messages: [{ role: "user", content: JSON.stringify({ universe: ctx.universe, theses: ctx.theses.map((t) => ({ coin: t.coin, bias: t.bias })), sources: extractSources(blocks), notes: text }) }],
-    });
-    usage = { input_tokens: r.usage.input_tokens + conv.usage.input_tokens, output_tokens: r.usage.output_tokens + conv.usage.output_tokens, web_searches: r.usage.web_searches };
-    raw = parseJsonOutput(conv.final.content);
   }
-  const body = buildNote(raw, extractSources(blocks), ctx);
-  return { id: newId(), created: new Date(deps.now).toISOString(), model: deps.model, ...body, usage };
+  const r = await runToEnd(deps.call, {
+    ...base,
+    system: cachedSystem(spec.system),
+    output_config: { effort: spec.effort },
+    messages: [{ role: "user", content: `${spec.user}\n\n${spec.textAsk}` }],
+  });
+  const sources = extractSources(r.blocks);
+  const text = r.final.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
+  const conv = await runToEnd(deps.call, {
+    model: deps.model,
+    max_tokens: 16_000,
+    betas: [FALLBACK_BETA],
+    fallbacks: "default",
+    system: cachedSystem(spec.convertSystem),
+    output_config: { effort: "low", format: { type: "json_schema", schema: spec.schema } },
+    messages: [{ role: "user", content: JSON.stringify(spec.convertInput(sources, text)) }],
+  });
+  return {
+    raw: parseJsonOutput(conv.final.content),
+    sources,
+    usage: { input_tokens: r.usage.input_tokens + conv.usage.input_tokens, output_tokens: r.usage.output_tokens + conv.usage.output_tokens, web_searches: r.usage.web_searches },
+  };
+}
+
+/** Writes one note from the gathered context. Throws ResearchError on refusal, cut-off or unusable output. */
+export async function writeNote(ctx: DeskContext, deps: NoteDeps): Promise<DeskNote> {
+  const r = await searchToJson(
+    {
+      system: NOTE_SYSTEM,
+      schema: NOTE_SCHEMA as unknown as Record<string, unknown>,
+      user: JSON.stringify(ctx),
+      search: WEB_SEARCH,
+      effort: "medium",
+      textAsk: "Write the note as plain text: one section per coin with read, thesis fit, catalysts, risks and the source URLs, then the summary and watch lines.",
+      convertSystem: CONVERT_SYSTEM,
+      convertInput: (sources, notes) => ({ universe: ctx.universe, theses: ctx.theses.map((t) => ({ coin: t.coin, bias: t.bias })), sources, notes }),
+    },
+    deps,
+  );
+  const body = buildNote(r.raw, r.sources, ctx);
+  return { id: newId(), created: new Date(deps.now).toISOString(), model: deps.model, ...body, usage: r.usage };
 }

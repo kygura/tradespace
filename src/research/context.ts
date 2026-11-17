@@ -41,17 +41,32 @@ export type ContextDeps = {
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 
+/** The regime: the last read in the store; a fresh one when it's due (the CLI runs where no page has asked lately). */
+export async function regimeRead(stored: RegimeCache | null, deps: Pick<ContextDeps, "env" | "now" | "readRegimeFn">): Promise<RegimeCache | null> {
+  let reg = stored;
+  if (regimeStale(reg, deps.now)) {
+    const fresh = await (deps.readRegimeFn ?? readRegimeNow)(deps.env, deps.now).catch((e) => ({ at: deps.now, m: null, error: String(e) }) as RegimeCache);
+    if (fresh.m) reg = fresh;
+    else if (!reg) reg = fresh;
+  }
+  return reg;
+}
+
+/** One coin's Hyperliquid line: mark, 24 h move, funding annualized, OI and volume in USD. */
+export const marketLine = (coin: string, c: HlCtx): MarketLine => ({
+  coin,
+  mark: c.mark,
+  move_24h_pct: c.prevDayPx > 0 ? r2((c.mark / c.prevDayPx - 1) * 100) : null,
+  funding_apr_pct: r2(c.funding * 24 * 365 * 100),
+  oi_usd: Math.round(c.oi * c.mark),
+  volume_24h_usd: Math.round(c.dayNtlVlm),
+});
+
 export async function gatherContext(deps: ContextDeps): Promise<{ ctx: DeskContext; regime: MarketRegime | null }> {
   const { journal, now } = deps;
   const [d, meta, runs] = await Promise.all([journal.read(), journal.meta(), readRuns(journal.kv, 1).catch(() => ({ runs: [], source: "none" }))]);
 
-  // Regime: the last read in the store; a fresh one when it's due (the CLI runs where no page has asked lately).
-  let reg = meta.regime;
-  if (regimeStale(reg, now)) {
-    const fresh = await (deps.readRegimeFn ?? readRegimeNow)(deps.env, now).catch((e) => ({ at: now, m: null, error: String(e) }) as RegimeCache);
-    if (fresh.m) reg = fresh;
-    else if (!reg) reg = fresh;
-  }
+  const reg = await regimeRead(meta.regime, deps);
   const m = reg?.m ?? null;
 
   const theses = d.theses.map((t) => ({ ...t, stale: thesisStale(t, now) }));
@@ -71,7 +86,7 @@ export async function gatherContext(deps: ContextDeps): Promise<{ ctx: DeskConte
     market = universe.flatMap((coin) => {
       const c = by.get(coin);
       if (!c) return [];
-      return [{ coin, mark: c.mark, move_24h_pct: c.prevDayPx > 0 ? r2((c.mark / c.prevDayPx - 1) * 100) : null, funding_apr_pct: r2(c.funding * 24 * 365 * 100), oi_usd: Math.round(c.oi * c.mark), volume_24h_usd: Math.round(c.dayNtlVlm) }];
+      return [marketLine(coin, c)];
     });
     const missing = universe.filter((c) => !by.has(c));
     if (missing.length) market_note = `Not listed on Hyperliquid: ${missing.join(", ")}.`;

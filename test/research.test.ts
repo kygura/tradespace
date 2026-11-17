@@ -233,6 +233,7 @@ describe("review numbers", () => {
         { key: "Mon", trades: 1, total_r: 2.25 },
         { key: "Tue", trades: 2, total_r: -2 },
       ],
+      by_research: [{ key: "none", trades: 3, total_r: 0.25 }],
       against_regime: { trades: 1, total_r: -1 },
       against_thesis: { trades: 2, total_r: -2 },
       plans: { saved: 3, placed: 1, refused: 1 },
@@ -241,9 +242,36 @@ describe("review numbers", () => {
     });
   });
 
+  test("by_research groups closed trades by their plan's research stance", () => {
+    const res = (stance: string) => ({ research: { stance }, research_status: "done" });
+    const ps = [
+      { id: "ps", created: at(0), status: "placed", ...res("supports") },
+      { id: "pc", created: at(0), status: "placed", ...res("challenges") },
+      // Research still running: counts as none.
+      { id: "pr", created: at(0), status: "placed", research: null, research_status: "running" },
+    ] as unknown as Plan[];
+    const rs = computeRows(
+      normalize({
+        trades: [
+          T({ id: "s1", plan_id: "ps", opened: at(0, 9), closed: at(0, 15), exit: 1940 }),
+          T({ id: "c1", plan_id: "pc", opened: at(1, 9), closed: at(1, 12), exit: 1810 }),
+          T({ id: "c2", plan_id: "pc", opened: at(1, 13), closed: at(1, 15), exit: 1810 }),
+          T({ id: "r1", plan_id: "pr", opened: at(2, 9), closed: at(2, 12), exit: 1810 }),
+          T({ id: "n1", opened: at(2, 13), closed: at(2, 15), exit: 1940 }),
+        ],
+      }),
+      LIMITS_DEFAULT,
+    );
+    expect(reviewNumbers(rs, ps, emptyCooldown(), [], null, W).by_research).toEqual([
+      { key: "supports", trades: 1, total_r: 2.25 },
+      { key: "challenges", trades: 2, total_r: -2 },
+      { key: "none", trades: 2, total_r: 1.25 },
+    ]);
+  });
+
   test("an empty week has nulls, not zeros, where nothing can be said", () => {
     const n = reviewNumbers([], [], emptyCooldown(), [], null, W);
-    expect(n).toMatchObject({ trades: 0, wins: 0, win_rate: null, total_r: null, avg_r: null, by_coin: [], by_weekday: [] });
+    expect(n).toMatchObject({ trades: 0, wins: 0, win_rate: null, total_r: null, avg_r: null, by_coin: [], by_weekday: [], by_research: [] });
   });
 
   test("loss clusters", () => {
@@ -416,6 +444,7 @@ describe("weekly review", () => {
     expect(NOTE_SYSTEM).toContain("No news found.");
     expect(NOTE_SYSTEM).toContain("No financial advice");
     expect(REVIEW_SYSTEM).toContain("Reason only from the numbers and trades given");
+    expect(REVIEW_SYSTEM).toContain("trades the research challenged did worse");
   });
 });
 
@@ -435,42 +464,53 @@ describe("research endpoints", () => {
   test("off without a key: 503 on writes, enabled:false on reads and in state", async () => {
     const { app } = make({});
     expect(await (await app(req("/api/research"))).json()).toEqual({ enabled: false, note: null, review: null, running: { note: false, review: false } });
-    const r = await app(req("/api/research/note", "POST"));
+    const r = await app(req("/api/research/review", "POST"));
     expect(r.status).toBe(503);
     expect((await r.json()).enabled).toBe(false);
-    expect((await app(req("/api/research/review", "POST"))).status).toBe(503);
     expect((await (await app(req("/api/state"))).json()).research).toEqual({ enabled: false, note: null, review: null });
   });
 
-  test("writes a note, then 429 inside 30 minutes; state and GET show it", async () => {
+  const okReview = () => msg([text(JSON.stringify({ findings: [], keep_doing: [], change: [] }))]);
+
+  test("the on-demand note is gone: POST /api/research/note is a 404 and writes nothing", async () => {
     let n = 0;
-    const { app } = make({ ANTHROPIC_API_KEY: "k" }, async () => (n++, okNote()));
-    const r = await app(req("/api/research/note", "POST"));
+    const { app, kv } = make({ ANTHROPIC_API_KEY: "k" }, async () => (n++, okNote()));
+    expect((await app(req("/api/research/note", "POST"))).status).toBe(404);
+    expect(n).toBe(0);
+    expect(await kv.get(RESEARCH_KEYS.note)).toBeNull();
+    // The scheduled path still writes it, and GET and state show it.
+    const deps = { env: { ANTHROPIC_API_KEY: "k" }, journal: new Journal(kv), messagesStream: async () => okNote(), hlContextsFn: async () => [], readRegimeFn: async (_e: unknown, now: number) => ({ at: now, m: null, error: "off" }) };
+    const note = await generate("note", deps, NOW);
+    expect((await (await app(req("/api/research"))).json()).note.id).toBe(note.id);
+    expect((await (await app(req("/api/state"))).json()).research.note).toEqual({ id: note.id, created: note.created });
+  });
+
+  test("writes a review, then 429 inside 30 minutes; state and GET show it", async () => {
+    let n = 0;
+    const { app } = make({ ANTHROPIC_API_KEY: "k" }, async () => (n++, okReview()));
+    const r = await app(req("/api/research/review", "POST"));
     expect(r.status).toBe(200);
-    const { note } = await r.json();
-    expect(note.coins).toHaveLength(3);
+    const { review } = await r.json();
     const g = await (await app(req("/api/research"))).json();
-    expect(g).toMatchObject({ enabled: true, note: { id: note.id }, review: null, running: { note: false, review: false } });
-    expect((await (await app(req("/api/state"))).json()).research).toEqual({ enabled: true, note: { id: note.id, created: note.created }, review: null });
-    const again = await app(req("/api/research/note", "POST"));
+    expect(g).toMatchObject({ enabled: true, note: null, review: { id: review.id }, running: { note: false, review: false } });
+    expect((await (await app(req("/api/state"))).json()).research).toEqual({ enabled: true, note: null, review: { id: review.id, created: review.created } });
+    const again = await app(req("/api/research/review", "POST"));
     expect(again.status).toBe(429);
     const body = await again.json();
     expect(body.retry_at).toBe(iso(NOW + 30 * 60_000));
     expect(body.error).toContain("12:30 UTC");
     expect(n).toBe(1);
-    // Past the gap it can run again.
     setSystemTime(new Date(NOW + 31 * 60_000));
-    expect((await app(req("/api/research/note", "POST"))).status).toBe(200);
+    expect((await app(req("/api/research/review", "POST"))).status).toBe(200);
   });
 
   test("409 while one is running (stale after 6 minutes)", async () => {
-    const { app, kv } = make({ ANTHROPIC_API_KEY: "k" }, async () => okNote());
-    await kv.set(RESEARCH_KEYS.lock("note"), { startedAt: iso(NOW - 60_000) });
-    const r = await app(req("/api/research/note", "POST"));
-    expect(r.status).toBe(409);
-    expect((await (await app(req("/api/research"))).json()).running).toEqual({ note: true, review: false });
-    await kv.set(RESEARCH_KEYS.lock("note"), { startedAt: iso(NOW - 7 * 60_000) });
-    expect((await app(req("/api/research/note", "POST"))).status).toBe(200);
+    const { app, kv } = make({ ANTHROPIC_API_KEY: "k" }, async () => okReview());
+    await kv.set(RESEARCH_KEYS.lock("review"), { startedAt: iso(NOW - 60_000) });
+    expect((await app(req("/api/research/review", "POST"))).status).toBe(409);
+    expect((await (await app(req("/api/research"))).json()).running).toEqual({ note: false, review: true });
+    await kv.set(RESEARCH_KEYS.lock("review"), { startedAt: iso(NOW - 7 * 60_000) });
+    expect((await app(req("/api/research/review", "POST"))).status).toBe(200);
   });
 
   test("a concurrent second request gets 409", async () => {
@@ -478,11 +518,11 @@ describe("research endpoints", () => {
     const gate = new Promise<void>((r) => (release = r));
     const { app } = make({ ANTHROPIC_API_KEY: "k" }, async () => {
       await gate;
-      return okNote();
+      return okReview();
     });
-    const first = app(req("/api/research/note", "POST"));
+    const first = app(req("/api/research/review", "POST"));
     await new Promise((r) => setTimeout(r, 20));
-    expect((await app(req("/api/research/note", "POST"))).status).toBe(409);
+    expect((await app(req("/api/research/review", "POST"))).status).toBe(409);
     release();
     expect((await first).status).toBe(200);
   });
@@ -492,5 +532,189 @@ describe("research endpoints", () => {
     const r = await app(req("/api/research/review", "POST"));
     expect(r.status).toBe(502);
     expect((await r.json()).error).toContain("bio");
+  });
+});
+
+// ---------- plan research ----------
+
+describe("plan research", () => {
+  const PLAN_JSON = {
+    summary: "ETH sits at the range low the plan buys.",
+    since_thesis: "The upgrade vote was scheduled since the thesis was written.",
+    against: ["A daily close under 1800", "Funding turning sharply positive", "Vote delayed", "Range high rejects", "A fifth one"],
+    positioning: "Funding is mildly positive; open interest is flat.",
+    stance: "supports",
+    source_urls: ["https://news.example/eth/", "https://made-up.example/x", "https://NEWS.example/eth"],
+  };
+  const okPlan = (json: unknown = PLAN_JSON) =>
+    msg([
+      ...search("s1", [
+        { url: "https://news.example/eth", title: "ETH news" },
+        { url: "https://other.example/b", title: "Uncited" },
+      ]),
+      text(JSON.stringify(json)),
+    ]);
+  const hl: HlCtx[] = [{ coin: "ETH", mark: 1900, oracle: 1900, funding: 0.0000125, oi: 1000, dayNtlVlm: 5e6, prevDayPx: 1800, maxLeverage: 25 }];
+  const req = (path: string, method = "GET", body?: unknown) => new Request("https://j.example" + path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+  const make = (env: Record<string, string | undefined>, call?: MessagesStream) => {
+    const kv = new MemoryKv();
+    const journal = new Journal(kv);
+    const regime = async (_e: unknown, now: number) => ({ at: now, m: null, error: "offline" });
+    const app = createApp({ env, journal, readRegimeFn: regime, waitMs: 2000, research: { messagesStream: call, hlContextsFn: async () => hl } });
+    return { kv, journal, app };
+  };
+  const PLAN = { account: "propr", pair: "ETH", side: "long", ladder: [{ price: 1850, size: 1 }], stop: 1810, target: 1940, note: "Range low, funding calm" };
+  const savePlan = async (app: (r: Request) => Promise<Response>, body: unknown = PLAN) => (await (await app(req("/api/plans", "POST", body))).json()).plan as Plan;
+  const research = (app: (r: Request) => Promise<Response>, id: string) => app(req(`/api/plans/${id}/research`, "POST"));
+  const bad = () => new Anthropic.InternalServerError(500, { type: "error", error: { type: "api_error", message: "down" } }, "down", new Headers());
+
+  test("old plans read as never researched; a new plan starts at none", async () => {
+    const d = normalize({ plans: [{ id: "x", created: iso(NOW), status: "draft" }] } as never);
+    expect(d.plans[0]).toMatchObject({ research: null, research_status: "none", research_error: null, research_attempts: 0 });
+    const { app } = make({ ANTHROPIC_API_KEY: "k" });
+    expect(await savePlan(app)).toMatchObject({ research: null, research_status: "none", research_error: null });
+  });
+
+  test("researches the plan once: one coin, web search max 5, effort medium, sources only from the search", async () => {
+    const s = stub(okPlan());
+    const { app } = make({ ANTHROPIC_API_KEY: "k" }, s.call);
+    await app(req("/api/theses/ETH", "PUT", { bias: "long", text: "Range low holds", invalidation: 1700 }));
+    const plan = await savePlan(app);
+    const r = await research(app, plan.id);
+    expect(r.status).toBe(200);
+    const body = await r.json();
+
+    expect(s.calls).toHaveLength(1);
+    const p = s.calls[0]!;
+    expect(p.model).toBe("claude-opus-5-5");
+    expect(p.tools).toEqual([{ type: "web_search_20260209", name: "web_search", max_uses: 5 }]);
+    expect(p.output_config?.effort).toBe("medium");
+    expect(p.output_config?.format?.type).toBe("json_schema");
+    expect(p.betas).toEqual(["server-side-fallback-2026-07-01"]);
+    expect(p.fallbacks).toBe("default");
+    const sys = (p.system as Array<{ text: string }>)[0]!.text;
+    expect(sys).toContain("No news found.");
+    expect(sys).toContain("No financial advice");
+    expect(sys).toContain("his own reasons");
+    const ctx = JSON.parse(p.messages[0]!.content as string);
+    expect(ctx).toMatchObject({ coin: "ETH", side: "long", plan: { stop: 1810, target: 1940, note: "Range low, funding calm", ladder: [{ price: 1850, size: 1 }] }, thesis: { coin: "ETH", bias: "long", stale: false }, regime: null, regime_note: "offline" });
+    expect(ctx.market).toEqual({ coin: "ETH", mark: 1900, move_24h_pct: 5.56, funding_apr_pct: 10.95, oi_usd: 1_900_000, volume_24h_usd: 5_000_000 });
+
+    expect(body.research).toEqual({
+      created: iso(NOW),
+      model: "claude-opus-5-5",
+      summary: PLAN_JSON.summary,
+      since_thesis: PLAN_JSON.since_thesis,
+      against: PLAN_JSON.against.slice(0, 4),
+      positioning: PLAN_JSON.positioning,
+      stance: "supports",
+      sources: [{ title: "ETH news", url: "https://news.example/eth" }], // the invented and duplicate URLs are dropped
+      usage: { input_tokens: 1000, output_tokens: 200, web_searches: 1 },
+    });
+    const st = body.state.plans.find((x: Plan) => x.id === plan.id);
+    expect(st).toMatchObject({ research_status: "done", research_error: null, research_attempts: 1, research: { stance: "supports" } });
+    // Advice only: the checks are as saved.
+    expect(st.checks).toEqual(plan.checks);
+    // Once per plan.
+    expect((await research(app, plan.id)).status).toBe(409);
+    expect(s.calls).toHaveLength(1);
+  });
+
+  test("no thesis: the code says so; an unknown stance reads as mixed", async () => {
+    const { app } = make({ ANTHROPIC_API_KEY: "k" }, stub(okPlan({ ...PLAN_JSON, stance: "bullish", source_urls: [] })).call);
+    const plan = await savePlan(app);
+    const { research: r } = await (await research(app, plan.id)).json();
+    expect(r).toMatchObject({ since_thesis: "No thesis for this coin.", stance: "mixed", sources: [] });
+  });
+
+  test("404 unknown plan, 503 without a key", async () => {
+    const { app } = make({ ANTHROPIC_API_KEY: "k" }, stub().call);
+    expect((await research(app, "nope")).status).toBe(404);
+    const off = make({});
+    const plan = await savePlan(off.app);
+    const r = await research(off.app, plan.id);
+    expect(r.status).toBe(503);
+    expect((await r.json()).enabled).toBe(false);
+    expect((await off.journal.read()).plans[0]!.research_status).toBe("none");
+  });
+
+  test("409 while running: status is running during the call", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { app } = make({ ANTHROPIC_API_KEY: "k" }, async () => {
+      await gate;
+      return okPlan();
+    });
+    const plan = await savePlan(app);
+    const first = research(app, plan.id);
+    await new Promise((r) => setTimeout(r, 20));
+    const s = await (await app(req("/api/state"))).json();
+    expect(s.plans[0]).toMatchObject({ research_status: "running", research_started: iso(NOW) });
+    expect((await research(app, plan.id)).status).toBe(409);
+    release();
+    expect((await first).status).toBe(200);
+  });
+
+  test("a failed call is a 502 with status failed; one retry is allowed, then 409", async () => {
+    const refusal = msg([], "refusal", { stop_details: { type: "refusal", category: "cyber", explanation: null } as never });
+    const s = stub(refusal, bad());
+    const { app, journal } = make({ ANTHROPIC_API_KEY: "k" }, s.call);
+    const plan = await savePlan(app);
+    const r1 = await research(app, plan.id);
+    expect(r1.status).toBe(502);
+    const b1 = await r1.json();
+    expect(b1.error).toContain("cyber");
+    expect(b1.plan).toMatchObject({ research_status: "failed", research_attempts: 1, research: null });
+    expect(b1.plan.research_error).toContain("cyber");
+    const r2 = await research(app, plan.id);
+    expect(r2.status).toBe(502);
+    expect((await journal.read()).plans[0]).toMatchObject({ research_status: "failed", research_attempts: 2 });
+    const r3 = await research(app, plan.id);
+    expect(r3.status).toBe(409);
+    expect(s.calls).toHaveLength(2);
+  });
+
+  test("a failure then a successful retry", async () => {
+    const { app } = make({ ANTHROPIC_API_KEY: "k" }, stub(bad(), okPlan()).call);
+    const plan = await savePlan(app);
+    expect((await research(app, plan.id)).status).toBe(502);
+    const r = await research(app, plan.id);
+    expect(r.status).toBe(200);
+    expect((await r.json()).plan).toMatchObject({ research_status: "done", research_error: null, research_attempts: 2 });
+  });
+
+  test("a running research older than 6 minutes counts as failed and can be retried", async () => {
+    const { app, journal } = make({ ANTHROPIC_API_KEY: "k" }, stub(okPlan()).call);
+    const plan = await savePlan(app);
+    const setRunning = (ago: number) =>
+      journal.update((d) => {
+        const x = d.plans[0]!;
+        Object.assign(x, { research_status: "running", research_started: iso(NOW - ago), research_attempts: 1 });
+      });
+    await setRunning(60_000);
+    expect((await research(app, plan.id)).status).toBe(409);
+    await setRunning(7 * 60_000);
+    const s = await (await app(req("/api/state"))).json();
+    expect(s.plans[0].research_status).toBe("failed");
+    expect(s.plans[0].research_error).toContain("6 minutes");
+    const r = await research(app, plan.id);
+    expect(r.status).toBe(200);
+    expect((await r.json()).plan).toMatchObject({ research_status: "done", research_attempts: 2 });
+  });
+
+  test("falls back to research-as-text then a convert call when the API rejects the combination", async () => {
+    const rej = new Anthropic.BadRequestError(400, { type: "error", error: { type: "invalid_request_error", message: "no" } }, "no", new Headers());
+    const s = stub(rej, msg([...search("s1", [{ url: "https://news.example/eth", title: "ETH news" }]), text("Notes")]), msg([text(JSON.stringify(PLAN_JSON))]));
+    const { app } = make({ ANTHROPIC_API_KEY: "k" }, s.call);
+    await app(req("/api/theses/ETH", "PUT", { bias: "long", text: "Range" }));
+    const plan = await savePlan(app);
+    const { research: r } = await (await research(app, plan.id)).json();
+    expect(s.calls).toHaveLength(3);
+    expect(s.calls[1]!.output_config?.format).toBeUndefined();
+    expect(s.calls[1]!.tools).toEqual([{ type: "web_search_20260209", name: "web_search", max_uses: 5 }]);
+    expect(s.calls[2]!.tools).toBeUndefined();
+    expect(JSON.parse(s.calls[2]!.messages[0]!.content as string)).toMatchObject({ coin: "ETH", has_thesis: true, sources: [{ url: "https://news.example/eth" }] });
+    expect(r.sources).toEqual([{ title: "ETH news", url: "https://news.example/eth" }]);
+    expect(r.usage.input_tokens).toBe(2000);
   });
 });

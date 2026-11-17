@@ -6,7 +6,7 @@ import type { CooldownDoc } from "../journal/cooldown.ts";
 import type { Thesis } from "../journal/thesis.ts";
 import { regimeFit } from "../journal/regime.ts";
 import type { MarketRegime } from "../regime.ts";
-import type { Bucket, ReviewNumbers } from "./types.ts";
+import type { Bucket, ResearchStance, ReviewNumbers } from "./types.ts";
 
 const DAY = 86_400_000;
 export const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
@@ -58,6 +58,14 @@ export const againstThesis = (r: Row, theses: Thesis[]) => {
   return !!t && t.bias !== "neutral" && t.bias !== r.side;
 };
 
+export const RESEARCH_STANCE_ORDER = ["supports", "challenges", "mixed", "none"] as const;
+
+/** The research stance of the plan a trade came from; "none" without a plan or without finished research. */
+export function researchStance(r: Row, plans: Plan[]): ResearchStance | "none" {
+  const p = r.plan_id ? plans.find((x) => x.id === r.plan_id) : undefined;
+  return p?.research_status === "done" && p.research ? p.research.stance : "none";
+}
+
 function buckets(rows: Row[], key: (r: Row) => string, order?: readonly string[]): Bucket[] {
   const m = new Map<string, Bucket>();
   for (const r of rows) {
@@ -98,6 +106,7 @@ export function reviewNumbers(rows: Row[], plans: Plan[], cooldown: CooldownDoc,
     avg_r: totalR != null ? r2(totalR / withR.length) : null,
     by_coin: buckets(closed, (r) => r.pair),
     by_weekday: buckets(closed, (r) => WEEKDAYS[(new Date(ts(r.opened) ?? ts(r.closed)!).getUTCDay() + 6) % 7]!, WEEKDAYS),
+    by_research: buckets(closed, (r) => researchStance(r, plans), RESEARCH_STANCE_ORDER) as ReviewNumbers["by_research"],
     against_regime: sumR(closed.filter((r) => againstRegime(r, regime))),
     against_thesis: sumR(closed.filter((r) => againstThesis(r, theses))),
     plans: { saved: weekPlans.length, placed: weekPlans.filter((p) => p.status === "placed").length, refused: weekPlans.filter((p) => p.status === "refused").length },

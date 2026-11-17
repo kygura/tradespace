@@ -91,7 +91,7 @@ export class ResearchStore {
     if (cur?.startedAt === lock.startedAt) await this.kv.set(RESEARCH_KEYS.lock(kind), null);
   }
 
-  /** When the next on-demand run is allowed, or null when it is now. */
+  /** When the next button run (the review) is allowed, or null when it is now. */
   async tooSoon(kind: ResearchKind, now: number): Promise<{ last_created: string; retry_at: string } | null> {
     const l = await this.latest(kind);
     const at = l ? Date.parse(l.created) : NaN;

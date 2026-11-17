@@ -11,7 +11,7 @@ import { mergePositions, readPropr } from "./propr-sync.ts";
 import { readRegimeNow, regimeFit, regimeStale } from "./regime.ts";
 import type { Journal, JournalData, Meta, RegimeCache } from "./store.ts";
 import { newId, parseLine, parseNum } from "./util.ts";
-import { checkPlan, parsePlanInput, type Plan, type PlanChecks, type PlanInput } from "./plan.ts";
+import { NO_RESEARCH, checkPlan, parsePlanInput, type Plan, type PlanChecks, type PlanInput } from "./plan.ts";
 import { stopValid } from "./plan-math.ts";
 import { applyStops, cooldownView, emptyCooldown, readCooldown, recordStopOuts, type CooldownDoc } from "./cooldown.ts";
 import { cleanDeskSettings } from "../feed.ts";
@@ -25,6 +25,7 @@ import { parseThesisInput, cleanCoin } from "./thesis.ts";
 import { LockedError, generate, researchEnabled, type ResearchDeps } from "../research/run.ts";
 import { ResearchStore } from "../research/store.ts";
 import { ResearchError } from "../research/claude.ts";
+import { planView, researchPlan } from "../research/plan.ts";
 
 type Env = Record<string, string | undefined>;
 export type AppDeps = {
@@ -156,7 +157,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       stats: c.stats,
       payouts: c.d.payouts,
       theses: c.d.theses,
-      plans: c.d.plans.slice().sort((a, b) => b.created.localeCompare(a.created)).slice(0, 50),
+      plans: c.d.plans.slice().sort((a, b) => b.created.localeCompare(a.created)).slice(0, 50).map((p) => planView(p, c.now)),
       cooldown: cooldownView(cd, c.now),
       propr: { enabled: proprOn, readAt: p.live?.readAt ?? null, error: p.error, last: p.last, live: p.live ? { ...p.live, openRiskUsd: Number.isFinite(p.live.openRiskUsd) ? p.live.openRiskUsd : null } : null },
       regime: c.reg?.m ? { headline: c.reg.m.headline, label: c.reg.m.label, asOf: c.reg.m.asOf } : null,
@@ -386,6 +387,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
           status: b.place === true ? (checks.ok ? "placed" : "refused") : "draft",
           trade_id: null,
           checks,
+          ...NO_RESEARCH,
         };
         if (plan.status === "placed") {
           const t = tradeFromPlan(plan, checks, b.filled === true, now);
@@ -398,11 +400,23 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       return json({ plan, saved: plan.status, state: await fullState() });
     }
 
-    const plm = /^\/api\/plans\/([A-Za-z0-9]+)(\/place)?$/.exec(path);
+    const plm = /^\/api\/plans\/([A-Za-z0-9]+)(\/place|\/research)?$/.exec(path);
     if (plm) {
-      const [, id, place] = plm as unknown as [string, string, string | undefined];
+      const [, id, sub] = plm as unknown as [string, string, string | undefined];
+      const place = sub === "/place";
       const missing = Symbol("missing");
-      if (method === "DELETE" && !place) {
+      // Research this plan once (src/research/plan.ts). Advice only: never a block, never changes the checks.
+      if (sub === "/research") {
+        if (method !== "POST") return bad("Method not allowed", 405);
+        if (!(await journal.read()).plans.some((x) => x.id === id)) return bad("No such plan", 404);
+        if (!researchOn) return json({ enabled: false, error: "Research is off: ANTHROPIC_API_KEY is not set on the server." }, 503);
+        const out = await researchPlan(id, { env, journal, readRegimeFn: readR, ...(researchDeps ?? {}) }, Date.now());
+        if (out.kind === "missing") return bad("No such plan", 404);
+        if (out.kind === "blocked") return bad(out.error, out.status);
+        if (out.kind === "failed") return json({ error: out.error, plan: out.plan, state: await fullState() }, 502);
+        return json({ plan: out.plan, research: out.plan.research, state: await fullState() });
+      }
+      if (method === "DELETE" && !sub) {
         const r = await journal.update((d) => {
           const x = d.plans.find((y) => y.id === id);
           if (!x) return missing;
@@ -701,7 +715,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       return bad("Method not allowed", 405);
     }
 
-    // ---------- Research: the desk note and the weekly review ----------
+    // ---------- Research: the desk note (read only) and the weekly review ----------
 
     if (method === "GET" && path === "/api/research") {
       const now = Date.now();
@@ -709,19 +723,16 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       return json({ enabled: researchOn, note, review, running: { note: rn, review: rr } });
     }
 
-    const rm = /^\/api\/research\/(note|review)$/.exec(path);
-    if (rm) {
+    // The note is written on its schedule only (`bun run research note`); the review keeps its button.
+    if (path === "/api/research/review") {
       if (method !== "POST") return bad("Method not allowed", 405);
-      const kind = rm[1] as "note" | "review";
       if (!researchOn) return json({ enabled: false, error: "Research is off: ANTHROPIC_API_KEY is not set on the server." }, 503);
       const now = Date.now();
-      const what = kind === "note" ? "desk note" : "weekly review";
-      if (await research.running(kind, now)) return json({ error: `A ${what} is already being written.`, running: true }, 409);
-      const soon = await research.tooSoon(kind, now);
-      if (soon) return json({ error: `The last ${what} was written at ${soon.last_created.slice(11, 16)} UTC. The next one can be written from ${soon.retry_at.slice(11, 16)} UTC.`, ...soon }, 429);
+      if (await research.running("review", now)) return json({ error: "A weekly review is already being written.", running: true }, 409);
+      const soon = await research.tooSoon("review", now);
+      if (soon) return json({ error: `The last weekly review was written at ${soon.last_created.slice(11, 16)} UTC. The next one can be written from ${soon.retry_at.slice(11, 16)} UTC.`, ...soon }, 429);
       try {
-        const deps: ResearchDeps = { env, journal, readRegimeFn: readR, ...(researchDeps ?? {}) };
-        return kind === "note" ? json({ note: await generate("note", deps, now) }) : json({ review: await generate("review", deps, now) });
+        return json({ review: await generate("review", { env, journal, readRegimeFn: readR, ...(researchDeps ?? {}) }, now) });
       } catch (e) {
         if (e instanceof LockedError) return json({ error: e.message, running: true }, 409);
         if (e instanceof ResearchError) return bad(e.message, 502);

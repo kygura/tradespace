@@ -33,6 +33,8 @@ export type ReviewNumbers = {
   avg_r: number | null;
   by_coin: Bucket[];
   by_weekday: Bucket[];
+  /** Closed trades grouped by their plan's research stance; "none" when the trade had no researched plan. */
+  by_research: { key: ResearchStance | "none"; trades: number; total_r: number }[];
   against_regime: { trades: number; total_r: number };
   against_thesis: { trades: number; total_r: number };
   plans: { saved: number; placed: number; refused: number };
@@ -52,3 +54,23 @@ export type WeeklyReview = {
 };
 
 export type ResearchKind = "note" | "review";
+
+/** Plan research (docs/research-spec.md, "Change: no on-demand note, research per plan"): one per plan. */
+export type ResearchStance = "supports" | "challenges" | "mixed";
+export type PlanResearch = {
+  created: string;
+  model: string;
+  /** 2–3 sentences on the setup as it stands. */
+  summary: string;
+  /** What changed since his thesis was written, or "No thesis for this coin.". */
+  since_thesis: string;
+  /** Up to 4 concrete things that would prove the plan wrong, beyond the stop. */
+  against: string[];
+  /** Whether funding and open interest lean with or against this side. */
+  positioning: string;
+  stance: ResearchStance;
+  /** Only URLs that came back from the web search. */
+  sources: Source[];
+  usage: { input_tokens: number; output_tokens: number; web_searches: number };
+};
+export type PlanResearchStatus = "none" | "running" | "done" | "failed";
