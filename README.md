@@ -322,9 +322,17 @@ replay the same branch from every week of its history to show how much the start
   hand (this package has no runtime dependencies), so a branch exported from hypertrade loads here as it is.
 - **Candles** (`src/branches/candles.ts`): Hyperliquid daily bars, then Binance spot `<COIN>USDT` from
   `data-api.binance.vision` below a coin's Hyperliquid history (kPEPE-style coins scaled by 1000). The replay card says
-  where Binance filled in. Nothing is cached: a run fetches what it needs, three coins at a time.
+  where Binance filled in. Completed days are kept per coin in the desk's store (`cachedCandles`), so a later run only
+  fetches the days since the last one kept: one small Hyperliquid call per coin instead of the whole history (about
+  0.4 s instead of 3 s for four coins back to 2017). Today's bar is still forming, so it is fetched each time and never
+  kept; a start earlier than what is kept refetches that coin's whole range; a store that fails falls back to fetching.
+  One request reads each coin from the store once, however many paths it runs.
 - **Storage**: the desk's own store (Redis on Vercel, `data/` locally): `branches` for the list, `branch-result-<id>`
-  for each branch's last run. Editing a branch's config drops its last run.
+  for each branch's last run, `candles:1d:<COIN>` for each coin's completed daily bars (`[ts, close, low, high]`).
+  Editing a branch's config drops its last run. Candle cost on Upstash's free plan (250 MB, 500K commands and 10 GB
+  of bandwidth a month): about 120 KB per coin with history back to 2017 (25 KB for a coin listed in 2024), one read
+  per coin per question and at most one write per coin per day. Bandwidth is the limit to watch: a question over four
+  long-history coins reads about 400 KB, so even 30 such questions a day is under 0.4 GB a month.
 - **API** (same session and same-origin rule as the rest of the desk): `GET/POST /api/branches`,
   `GET/PUT/DELETE /api/branches/:id`, `POST /api/branches/:id/run`. A coin with no candles on either venue is a 422
   naming it.
@@ -340,7 +348,8 @@ replay the same branch from every week of its history to show how much the start
   question; 503 without `ANTHROPIC_API_KEY`, 502 when the Claude call fails. Model: `RESEARCH_MODEL`, as research.
   Nothing is saved unless he presses SAVE AS BRANCH on a path. The thread lives in his browser only.
 
-Not ported: hypertrade's candle database (a run fetches its candles each time).
+Different from hypertrade by design: the candle cache keeps completed daily bars per coin in the desk's Redis, filled
+when a run asks for them, instead of hypertrade's Postgres candle tables (every timeframe, kept warm by a cron backfill).
 
 ## Trading Desk feed
 
