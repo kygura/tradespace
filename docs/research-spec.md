@@ -86,3 +86,43 @@ type WeeklyReview = { id: string; created: string; model: string; numbers: Revie
   thesis, invalidation, review-by; stale ones marked.
 - **Plan form**: the thesis fit line under the plan's numbers.
 - **Performance**: a "Weekly review" panel: the numbers, findings with evidence, keep doing / change, "Run the review".
+
+## Change: no on-demand note, research per plan
+
+The "Write a fresh note" button is gone: an on-demand market read invites the impulse the calm desk slows down.
+The daily note arrives on its schedule only; with none yet, the panel says when the next one comes (07:13 UTC).
+`POST /api/research/note` is removed; `bun run research note` (the workflow) still writes it. The weekly review keeps
+its button.
+
+**Plan research.** Research happens at the one moment it matters: when a plan is written.
+
+- After a plan is saved (draft, placed or refused), the desk calls `POST /api/plans/:id/research`. Claude researches
+  that one coin and side with web search and the desk's data (regime, Hyperliquid funding / OI / 24 h for the coin,
+  your thesis, the plan's ladder, stop and target) and answers:
+  - `summary`: 2–3 sentences on the setup as it stands,
+  - `since_thesis`: what changed since your thesis was written (or "No thesis for this coin."),
+  - `against`: up to 4 concrete things that would prove the plan wrong, beyond the stop,
+  - `positioning`: whether funding and open interest lean with or against this side, in one or two sentences,
+  - `stance`: `"supports" | "challenges" | "mixed"`, the research's read of the plan relative to your own reasons,
+  - `sources`: links, only URLs that came back from the search.
+- Once per plan. Stored on the plan as `plan.research` (`PlanResearch | null`) and
+  `plan.research_status` (`"none" | "running" | "done" | "failed"`, with `research_error` on failure).
+  409 if running or done, 503 without a key, 502 on a failed call (status `failed`; it can be retried once more).
+- Advice only: never a block, never changes `checks.ok`, never delays placing.
+- Model and API as the note (Opus 5.5, `web_search_20260209` with `max_uses` 5, structured output, effort
+  `medium`, fallbacks, the same two-call fallback). About $0.15–0.40 per plan.
+
+```ts
+type PlanResearch = { created: string; model: string; summary: string; since_thesis: string; against: string[];
+  positioning: string; stance: "supports" | "challenges" | "mixed"; sources: Source[];
+  usage: { input_tokens: number; output_tokens: number; web_searches: number } };
+```
+
+**Review link.** `ReviewNumbers` gains `by_research: { key: "supports" | "challenges" | "mixed" | "none"; trades: number;
+total_r: number }[]` (closed trades grouped by their plan's research stance), and the review prompt is told to say
+whether trades the research challenged did worse, once the sample allows it.
+
+**Desk.** The plan form shows "Researching this plan…" after a save and the result under the plan's numbers when it
+lands (poll `/api/state` every 15 s while any plan is `running`, at most 4 minutes). Each plan in the plans list
+shows its research collapsed: stance as text, summary, against, positioning, sources. The Performance review shows
+the by-research table.
