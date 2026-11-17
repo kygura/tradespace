@@ -24,7 +24,8 @@ export type SimRun = { id: string; title: string; assumptions: string[]; branche
 /** One turn of the thread as the page keeps it. An assistant turn carries the paths it ran, so follow-ups can edit them. */
 export type ChatTurn = { role: "user" | "assistant"; text: string; paths?: { name: string; config: BranchConfig }[] };
 
-const PERP_CAVEAT = "perp legs: liquidation on daily lows/highs only, at 100% margin loss; no funding, fees or slippage";
+const PERP_CAVEAT = "perp legs: liquidation on daily lows/highs only, at 100% margin loss; no slippage";
+const COST_CAVEAT = "no fees, no funding charged (set costs to include them)";
 const fmt = (n: number) => String(Math.round(n * 100) / 100);
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
@@ -43,7 +44,7 @@ const allocationJson = {
 export const SIM_TOOL = {
   name: SIM_TOOL_NAME,
   description:
-    "Run 1-4 historical portfolio simulations (branches) on daily candles and compare them. Spot or perp legs, dated entries and exits (schedule), optional rebalancing, DCA and a forward Monte Carlo scenario. Returns per-branch stats; the full curves are shown to the user separately.",
+    "Run 1-4 historical portfolio simulations (branches) on daily candles and compare them. Spot or perp legs, dated entries and exits (schedule), optional rebalancing, DCA, trading fees and funding (costs) and a forward Monte Carlo scenario. Returns per-branch stats; the full curves are shown to the user separately.",
   input_schema: {
     type: "object" as const,
     additionalProperties: false,
@@ -90,6 +91,14 @@ export const SIM_TOOL = {
                       note: { type: "string", maxLength: 120, description: "Short label, e.g. \"buy the April low\"." },
                     },
                   },
+                },
+                costs: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["feeBps"],
+                  description:
+                    "Trading costs. feeBps is charged on every traded notional (entry, rebalance, DCA, scheduled moves; a move pays only on what changes). fundingAprPct is charged daily on perp notional out of margin (longs pay a positive rate, shorts receive it); flat for the whole run.",
+                  properties: { feeBps: { type: "number", minimum: 0, maximum: 500 }, fundingAprPct: { type: "number", minimum: -200, maximum: 200 } },
                 },
                 dca: {
                   type: "array",
@@ -142,7 +151,8 @@ Rules:
 - Dates are ISO. The question carries [current time ...]; resolve "since January" or "last year" against it.
 - Timed positioning ("buy the April bottom, sell in September") uses schedule: start in USDC (or the holdings before the first move), then one move per entry or exit. "Buy the bottom" of a period is a window (date..until, at low); "sell the top" is at high; a plain date otherwise. Scale out with several moves (e.g. 2/3 of the coins, then 1/3, then all USDC). Window fills are hindsight timing: say so, and when it helps add a branch with plain mid-window dates as the realistic case. Set endDate when the question is about a period. "Reasonable leverage" defaults to 2-3x on BTC and ETH and 1-2x on smaller coins such as HYPE; state it in assumptions.
 - Earlier assistant turns may end with a "[paths]" trailer holding each path's config. For follow-ups ("same but 5x", "without the exits"), modify those configs instead of re-guessing.
-- This engine charges no fees and no funding, and perp legs liquidate only at 100% margin loss on daily lows/highs. Mention it when leverage matters to the answer.
+- Include costs by default: feeBps 4.5 (Hyperliquid taker) and, when any leg is short or levered, fundingAprPct 10 unless he gives a rate. Put both in assumptions. Leave costs out only when he asks for a frictionless run. Funding is one flat rate for the whole run, not the historical series: say so when funding is a large share of the result.
+- Perp legs liquidate only at 100% margin loss on daily lows/highs and there is no slippage. Mention it when leverage matters to the answer.
 - Report volatility, max drawdown, longest drawdown, Sharpe and the month-by-month path when he asks how a position "would appear" or what it implies; compare branches side by side.
 - No financial advice: describe what the simulation shows, never tell him to buy, sell or size anything.
 - Be dense and specific: short paragraphs or tight bullets, numbers with units. No exclamation marks.`;
@@ -236,7 +246,10 @@ export async function runSimBranch(name: string, input: BranchConfig, deps: SimD
     if (!config.schedule) delete config.schedule;
 
     const phases = [config.allocations, ...(config.schedule ?? []).map((s) => s.allocations)];
-    if (phases.some((p) => p.some(isPerp))) warnings.push(PERP_CAVEAT);
+    if (phases.some((p) => p.some(isPerp))) {
+      warnings.push(PERP_CAVEAT);
+      if (!config.costs) warnings.push(COST_CAVEAT);
+    }
     const result = runBranch(config, candles, now);
     warnings.push(...result.warnings, ...notes);
     const filled = new Map((result.moves ?? []).map((m) => [m.step, m.date]));
@@ -274,6 +287,8 @@ export function compactOutcome(b: SimBranchOutcome) {
     sortino: round(s?.sortino),
     calmar: round(s?.calmar),
     vsBtcPct: round(s?.vsBtcPct),
+    feesUsd: s?.feesUsd ? round(s.feesUsd) : undefined,
+    fundingUsd: s?.fundingUsd ? round(s.fundingUsd) : undefined,
     moves: b.result?.moves?.map((m) => ({ note: b.config.schedule?.[m.step]?.note, date: m.date, valueUsd: round(m.valueUsd) })),
     monthly: b.config.schedule?.length ? b.result?.monthly.map((m) => `${m.month} ${round(m.returnPct)}%`) : undefined,
     projection: b.result?.montecarlo && {

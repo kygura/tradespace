@@ -78,7 +78,8 @@ function BranchDetail({ branch }: { branch: SimBranch }) {
         )}
         <div className="text-xs text-text-secondary">
           From {c.startDate}
-          {c.endDate ? ` to ${c.endDate}` : ' to today'} · {usd(c.initialCapitalUsd)} · rebalance {c.rebalance}
+          {c.endDate ? ` to ${c.endDate}` : ' to today'} · {usd(c.initialCapitalUsd)} · rebalance {c.rebalance} ·{' '}
+          {c.costs ? `fees ${c.costs.feeBps} bps${c.costs.fundingAprPct !== undefined ? `, funding ${c.costs.fundingAprPct}% a year` : ''}` : 'no fees or funding'}
         </div>
       </div>
       {branch.error && <ErrorBlock message={branch.error} />}
@@ -94,6 +95,12 @@ function BranchDetail({ branch }: { branch: SimBranch }) {
             </StatCell>
             <StatCell label="Calmar">{r.stats.calmar.toFixed(2)}</StatCell>
             <StatCell label="Longest DD">{r.stats.longestDrawdownDays}d</StatCell>
+            {c.costs && (
+              <>
+                <StatCell label="Fees">{usd(r.stats.feesUsd ?? 0)}</StatCell>
+                <StatCell label="Funding">{usd(r.stats.fundingUsd ?? 0)}</StatCell>
+              </>
+            )}
           </div>
           <PathChart result={r} />
           <div>
@@ -282,7 +289,7 @@ export function Simulate() {
           disabled={busy}
         />
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs text-text-muted">Historical simulation on daily candles. No fees or funding; perp legs liquidate only at 100% margin loss.</span>
+          <span className="text-xs text-text-muted">Historical simulation on daily candles. Funding is a flat rate, not history; perp legs liquidate only at 100% margin loss; no slippage.</span>
           <Button tier="neutral" type="submit" disabled={busy || !draft.trim()}>
             {busy ? 'Simulating…' : 'Simulate'}
           </Button>

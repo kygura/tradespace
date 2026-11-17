@@ -1,7 +1,7 @@
 // Simulate chat (src/branches/chat.ts): input checks, the per-branch adapter, the tool loop and the endpoint.
 import { describe, expect, test } from "bun:test";
 import type { BetaMessage, BetaMessageStreamParams } from "@anthropic-ai/sdk/resources/beta/messages/messages";
-import { MAX_TOOL_ROUNDS, parseSimInput, parseTurns, runSimBranch, simChat, SIM_TOOL, toMessages, type SimDeps } from "../src/branches/chat.ts";
+import { compactOutcome, MAX_TOOL_ROUNDS, parseSimInput, parseTurns, runSimBranch, simChat, SIM_TOOL, toMessages, type SimDeps } from "../src/branches/chat.ts";
 import { branchCoins } from "../src/branches/candles.ts";
 import type { BranchConfig } from "../src/branches/config.ts";
 import type { DailyClose } from "../src/branches/sim.ts";
@@ -98,10 +98,18 @@ describe("runSimBranch", () => {
     expect(b.error).toBeUndefined();
     expect(b.config.schedule!.map((s) => s.note)).toEqual(["buy the low", "out"]);
     expect(b.config.schedule![0]!.allocations.map((a) => a.weightPct)).toEqual([50, 50]);
-    for (const w of ["sorted", "normalized", "perp legs", '"buy the low" filled 2025-02-10, the lowest BTC close']) expect(b.warnings.some((x) => x.includes(w))).toBe(true);
+    for (const w of ["sorted", "normalized", "perp legs", "no fees, no funding", '"buy the low" filled 2025-02-10, the lowest BTC close']) expect(b.warnings.some((x) => x.includes(w))).toBe(true);
     expect(b.result!.moves!.map((m) => m.date)).toEqual(["2025-02-10", "2025-03-20"]);
     expect(b.result!.stats.volPct).toBeGreaterThan(0);
     expect(b.result!.monthly.length).toBe(4);
+  });
+
+  test("costs silence the fee caveat and reach Claude as totals", async () => {
+    const b = await runSimBranch("c", cfg({ costs: { feeBps: 4.5, fundingAprPct: 10 }, allocations: [{ coin: "BTC", weightPct: 100, leverage: 2 }] }), deps);
+    expect(b.warnings.some((w) => w.includes("no fees"))).toBe(false);
+    const c = compactOutcome(b);
+    expect(c.feesUsd).toBeGreaterThan(0);
+    expect(c.fundingUsd).toBeGreaterThan(0);
   });
 
   test("starts and moves wait for a coin's listing; bad branches fail alone", async () => {
