@@ -8,8 +8,10 @@ import type { Limits } from "./limits.ts";
 import { cleanLadder, planMath, stopValid, type PlanMath, type Rung } from "./plan-math.ts";
 import { cooldownBlocks, type CooldownView } from "./cooldown.ts";
 import { ACCT_ROOM_EPS, parseNum } from "./util.ts";
+import { thesisFit, type Thesis, type ThesisFit } from "./thesis.ts";
 
-export type PlanChecks = { math: PlanMath | null; blocks: string[]; ok: boolean; gate: GateResult | null };
+/** `thesis`: how the plan sits against his own thesis for the coin. Advice only: never in `blocks`, never changes `ok`. */
+export type PlanChecks = { math: PlanMath | null; blocks: string[]; ok: boolean; gate: GateResult | null; thesis: ThesisFit };
 
 export type PlanInput = { account: AcctId; pair: string; side: Side; ladder: Rung[]; stop: number | null; target: number | null; leverage?: number | null };
 
@@ -50,9 +52,9 @@ export function parsePlanInput(b: Record<string, unknown>): PlanInput {
   };
 }
 
-export type PlanCtx = { rows: Row[]; stats: Stats; G: Limits; now: number; regime: RegimeFit | null; propr: ProprLive | null; cooldown: CooldownView };
+export type PlanCtx = { rows: Row[]; stats: Stats; G: Limits; now: number; regime: RegimeFit | null; propr: ProprLive | null; cooldown: CooldownView; theses?: Thesis[] };
 
-/** The calm checks, then the gate's reasons for the plan's account. `ok` = no blocks. */
+/** The calm checks, then the gate's reasons for the plan's account. `ok` = no blocks. The thesis line is advice. */
 export function checkPlan(p: PlanInput, ctx: PlanCtx): PlanChecks {
   const { stats, G, now } = ctx;
   const st = stats[p.account];
@@ -83,5 +85,5 @@ export function checkPlan(p: PlanInput, ctx: PlanCtx): PlanChecks {
     blocks.push(...gate.per[p.account].blocks.filter((r) => !(stopLine(r) && blocks.some(stopLine))));
   }
   const uniq = [...new Set(blocks)];
-  return { math, blocks: uniq, ok: uniq.length === 0, gate };
+  return { math, blocks: uniq, ok: uniq.length === 0, gate, thesis: thesisFit(ctx.theses ?? [], p.pair, p.side, now) };
 }

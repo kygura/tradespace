@@ -12,16 +12,17 @@ import { ACCOUNT_DEFAULT, type Account, type AcctId } from "./firms.ts";
 import { GATE_DOC_DEFAULT, cleanLimits, type GateDoc } from "./limits.ts";
 import type { Payout, ProprLive, Trade } from "./engine.ts";
 import type { Plan } from "./plan.ts";
+import { normalizeTheses, type Thesis } from "./thesis.ts";
 import type { MarketRegime } from "../regime.ts";
 
-/** `plans`: every written plan, placed or not (src/journal/plan.ts). */
-export type JournalData = { version: 1; accounts: Record<AcctId, Account>; trades: Trade[]; payouts: Payout[]; plans: Plan[]; gate: GateDoc };
+/** `plans`: every written plan, placed or not (src/journal/plan.ts). `theses`: his own thesis per coin (src/journal/thesis.ts). */
+export type JournalData = { version: 1; accounts: Record<AcctId, Account>; trades: Trade[]; payouts: Payout[]; plans: Plan[]; theses: Thesis[]; gate: GateDoc };
 
 export type ProprCache = { live: ProprLive | null; at: number | null; triedAt: number | null; error: string | null; last: { added: string[]; updated: string[]; closed: string[] } | null };
 export type RegimeCache = { at: number; m: MarketRegime | null; error: string | null };
 export type Meta = { propr: ProprCache; regime: RegimeCache | null };
 
-export const fresh = (): JournalData => ({ version: 1, accounts: structuredClone(ACCOUNT_DEFAULT), trades: [], payouts: [], plans: [], gate: structuredClone(GATE_DOC_DEFAULT) });
+export const fresh = (): JournalData => ({ version: 1, accounts: structuredClone(ACCOUNT_DEFAULT), trades: [], payouts: [], plans: [], theses: [], gate: structuredClone(GATE_DOC_DEFAULT) });
 export const freshMeta = (): Meta => ({ propr: { live: null, at: null, triedAt: null, error: null, last: null }, regime: null });
 
 export function normalize(raw: Partial<JournalData> | null | undefined): JournalData {
@@ -31,6 +32,7 @@ export function normalize(raw: Partial<JournalData> | null | undefined): Journal
   d.trades = Array.isArray(raw.trades) ? raw.trades : [];
   d.payouts = Array.isArray(raw.payouts) ? raw.payouts : [];
   d.plans = Array.isArray(raw.plans) ? raw.plans : [];
+  d.theses = normalizeTheses(raw.theses);
   if (raw.gate) d.gate = { limits: cleanLimits(raw.gate.limits), pending: raw.gate.pending ? { limits: cleanLimits(raw.gate.pending.limits), effectiveAt: raw.gate.pending.effectiveAt } : null, updatedAt: raw.gate.updatedAt ?? null };
   return d;
 }

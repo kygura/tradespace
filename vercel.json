@@ -7,7 +7,7 @@
   "outputDirectory": "vercel-static",
   "functions": {
     "api/server.ts": {
-      "maxDuration": 30
+      "maxDuration": 300
     }
   },
   "rewrites": [

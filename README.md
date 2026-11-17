@@ -235,6 +235,26 @@ in one UTC day locks every new entry until the next daily reset (00:30 UTC). The
 so a reload or a cold instance keeps them, and there is no override. Code: `src/journal/plan.ts`,
 `src/journal/plan-math.ts`, `src/journal/cooldown.ts`.
 
+### Research
+
+Research informs a plan; it never places one (`docs/research-spec.md`). He writes a thesis per coin (bias, text,
+invalidation, review-by; `PUT`/`DELETE /api/theses/:coin`), and the plan check adds a `thesis` line (with, against,
+neutral, none, or stale past its review-by date): advice, never a block. A **desk note** (daily, and from the desk's
+button) has Claude (`claude-opus-5-5`, override `RESEARCH_MODEL`) read the regime, Hyperliquid funding / OI / 24 h move,
+the scan's latest ideas, open trades and theses, search the web (up to 8 searches) and write a calm note per coin with
+its sources. A **weekly review** (Mondays, and on demand) computes the week's numbers in code
+(`src/research/numbers.ts`) and has Claude write findings with evidence from those numbers and the trades only.
+Both are saved to KV (`research:note(s)`, `research:review(s)`), one at a time (409 while one runs), and the button
+waits 30 minutes between runs (429). Without `ANTHROPIC_API_KEY` research is off (503 on the buttons).
+
+- `bun run research note` / `bun run research review` writes one from the command line.
+- `.github/workflows/research.yml` runs the note at 07:13 UTC daily and the review at 07:43 UTC on Mondays. Repo
+  secrets: `ANTHROPIC_API_KEY`, `KV_REST_API_URL`, `KV_REST_API_TOKEN`.
+- Rough cost at Opus 5.5 prices ($4 / $20 per million tokens in / out, plus $10 per 1,000 searches): a note is about
+  $0.30–0.60, a review about $0.05–0.25.
+
+Code: `src/research/`, `src/journal/thesis.ts`.
+
 ### Deploy on Vercel (free plan)
 
 1. Vercel → Add New → Project → import `kygura/tradespace`. Leave the framework as Other; `vercel.json` sets the Bun

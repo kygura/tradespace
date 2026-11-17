@@ -156,16 +156,38 @@ describe("screenshot", () => {
   test("cleans the model's fields", () => {
     expect(cleanFields({ firm: "breakout", pair: "btc-usdt", side: "long", entry: 91200, stop: "x", target: null, notes: 3 })).toMatchObject({ firm: "breakout", pair: "BTC", side: "long", entry: 91200, stop: null, target: null, notes: "" });
   });
-  test("sends one forced tool call and returns its fields", async () => {
+  const message = (content: unknown[], stop_reason = "end_turn", extra: Record<string, unknown> = {}) =>
+    new Response(JSON.stringify({ id: "msg_1", type: "message", role: "assistant", model: "claude-sonnet-5-5", content, stop_reason, stop_sequence: null, stop_details: null, usage: { input_tokens: 10, output_tokens: 5 }, ...extra }), { headers: { "content-type": "application/json" } });
+  test("one SDK call with a JSON schema output (no forced tool choice) returns its fields", async () => {
     let sent: any = null;
-    const f = (async (_url: string, init: RequestInit) => {
-      sent = JSON.parse(String(init.body));
-      return new Response(JSON.stringify({ content: [{ type: "tool_use", name: "record_position", input: { firm: "breakout", pair: "ETH", side: "short", entry: 1850, stop: 1890, target: 1770 } }] }));
+    let url = "";
+    let headers: Headers | null = null;
+    const f = (async (u: string | URL | Request, init?: RequestInit) => {
+      url = String(u);
+      headers = new Headers(init?.headers);
+      sent = JSON.parse(String(init?.body));
+      return message([{ type: "text", text: JSON.stringify({ firm: "breakout", pair: "ETH", side: "short", entry: 1850, stop: 1890, target: 1770, size_units: null, size_usd: null, leverage: null, status: "open", exit: null, pnl_usd: null, notes: "" }) }]);
     }) as unknown as typeof fetch;
     const out = await readScreenshot(new Uint8Array([1, 2, 3]), "image/png", { ANTHROPIC_API_KEY: "k" }, f);
-    expect(sent.tool_choice).toEqual({ type: "tool", name: "record_position" });
+    expect(url).toContain("/v1/messages");
+    expect(headers!.get("x-api-key") ?? headers!.get("authorization")).toMatch(/^(Bearer )?k$/);
+    expect(headers!.get("anthropic-beta")).toContain("server-side-fallback-2026-07-01");
+    expect(sent.model).toBe("claude-sonnet-5-5");
+    expect(sent.tool_choice).toBeUndefined();
+    expect(sent.tools).toBeUndefined();
+    expect(sent.thinking).toBeUndefined();
+    expect(sent.fallbacks).toBe("default");
+    expect(sent.output_config.format.type).toBe("json_schema");
+    expect(sent.output_config.format.schema.additionalProperties).toBe(false);
+    expect(sent.messages[0].content[0]).toMatchObject({ type: "image", source: { type: "base64", media_type: "image/png" } });
     expect(out).toMatchObject({ pair: "ETH", side: "short", stop: 1890 });
     await expect(readScreenshot(new Uint8Array([1]), "image/png", {}, f)).rejects.toThrow("ANTHROPIC_API_KEY");
+  });
+  test("a refusal and an API error come back as plain errors", async () => {
+    const refuse = (async () => message([], "refusal", { stop_details: { type: "refusal", category: "cyber", explanation: null } })) as unknown as typeof fetch;
+    await expect(readScreenshot(new Uint8Array([1]), "image/png", { ANTHROPIC_API_KEY: "k" }, refuse)).rejects.toThrow("cyber");
+    const fail = (async () => new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "bad image" } }), { status: 400, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+    await expect(readScreenshot(new Uint8Array([1]), "image/png", { ANTHROPIC_API_KEY: "k" }, fail)).rejects.toThrow(/Claude API: 400/);
   });
 });
 

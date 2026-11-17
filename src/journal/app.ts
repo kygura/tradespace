@@ -4,8 +4,6 @@
 // No timers: the Propr read (every 60 s at most) and the regime read (hourly) run when the page asks for its state and
 // they're due, and their results are kept in the store, so a cold instance starts from the last read.
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
 import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type Trade } from "./engine.ts";
 import { limitsNow, pendingLoosen, rulesText, saveLimits } from "./limits.ts";
@@ -16,13 +14,17 @@ import { newId, parseLine, parseNum } from "./util.ts";
 import { checkPlan, parsePlanInput, type Plan, type PlanChecks, type PlanInput } from "./plan.ts";
 import { stopValid } from "./plan-math.ts";
 import { applyStops, cooldownView, emptyCooldown, readCooldown, recordStopOuts, type CooldownDoc } from "./cooldown.ts";
-import { cleanDeskSettings, feedRow } from "../feed.ts";
-import type { Report } from "../types.ts";
+import { cleanDeskSettings } from "../feed.ts";
+import { readRuns, type FeedRow } from "./today.ts";
 import { MAX_IMAGE_BYTES, readScreenshot } from "./vision.ts";
 import { normalizeCoins, parseBranchConfig } from "../branches/config.ts";
 import { loadCandles } from "../branches/candles.ts";
 import { NoPriceDataError, runBranch } from "../branches/sim.ts";
 import { Branches } from "../branches/store.ts";
+import { parseThesisInput, cleanCoin } from "./thesis.ts";
+import { LockedError, generate, researchEnabled, type ResearchDeps } from "../research/run.ts";
+import { ResearchStore } from "../research/store.ts";
+import { ResearchError } from "../research/claude.ts";
 
 type Env = Record<string, string | undefined>;
 export type AppDeps = {
@@ -33,6 +35,8 @@ export type AppDeps = {
   readRegimeFn?: (env: Env, now: number) => Promise<RegimeCache>;
   /** Daily candles for a branch replay; tests pass fixtures. */
   loadCandlesFn?: typeof loadCandles;
+  /** Stand-ins for the research desk's Claude call, Hyperliquid read and regime read (tests). */
+  research?: Omit<ResearchDeps, "env" | "journal">;
   /** How long a page load waits for a due Propr or regime read before answering with the last one. */
   waitMs?: number;
 };
@@ -70,12 +74,15 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const { env, journal } = deps;
   const readP = deps.readProprFn ?? readPropr;
   const readR = deps.readRegimeFn ?? readRegimeNow;
+  const researchDeps = deps.research;
   const candlesFor = deps.loadCandlesFn ?? loadCandles;
   const branches = new Branches(journal.kv);
   const WAIT = deps.waitMs ?? 8000;
   const PASSWORD = env.JOURNAL_PASSWORD?.trim() || "";
   const proprOn = !!env.PROPR_API_KEY?.trim();
   const SYNC_MS = Math.max(30, Number(env.JOURNAL_PROPR_SYNC_SECONDS) || 60) * 1000;
+  const research = new ResearchStore(journal.kv);
+  const researchOn = researchEnabled(env);
 
   // ---------- state ----------
 
@@ -102,7 +109,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   function planChecks(d: JournalData, meta: Meta, cd: CooldownDoc, p: PlanInput, now: number): PlanChecks {
     const c = context(d, meta, now);
     const cooldown = cooldownView(applyStops(cd, c.rows, c.G, now).doc, now);
-    return checkPlan(p, { rows: c.rows, stats: c.stats, G: c.G, now, regime: regimeFit(c.reg?.m ?? null, p.pair, p.side), propr: c.live, cooldown });
+    return checkPlan(p, { rows: c.rows, stats: c.stats, G: c.G, now, regime: regimeFit(c.reg?.m ?? null, p.pair, p.side), propr: c.live, cooldown, theses: d.theses });
   }
 
   /** A placed plan's journal trade: average entry, the stop's loss as risk, the ladder and the plan's id. */
@@ -148,6 +155,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       rows: c.rows.slice().reverse(),
       stats: c.stats,
       payouts: c.d.payouts,
+      theses: c.d.theses,
       plans: c.d.plans.slice().sort((a, b) => b.created.localeCompare(a.created)).slice(0, 50),
       cooldown: cooldownView(cd, c.now),
       propr: { enabled: proprOn, readAt: p.live?.readAt ?? null, error: p.error, last: p.last, live: p.live ? { ...p.live, openRiskUsd: Number.isFinite(p.live.openRiskUsd) ? p.live.openRiskUsd : null } : null },
@@ -165,7 +173,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   }
   async function fullState() {
     const d = await journal.read();
-    return state(d, await journal.meta(), await reconcile(d));
+    const [cd, note, review] = await Promise.all([reconcile(d), research.latest("note").catch(() => null), research.latest("review").catch(() => null)]);
+    return { ...state(d, await journal.meta(), cd), research: { enabled: researchOn, note, review } };
   }
 
   // ---------- Propr and regime reads, when due ----------
@@ -299,7 +308,6 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
 
   // ---------- Today: the scan's last runs, as it wrote them ----------
 
-  type FeedRow = ReturnType<typeof feedRow>;
   /** Drops the request bodies and order ids from the executor's block; the page shows plans, not payloads. */
   const slimRun = (r: FeedRow) => {
     const ex = r.report?.execution;
@@ -310,14 +318,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return ex ? { ...r, report: { ...r.report, execution: { ...ex, decisions: (ex.decisions ?? []).map(strip), previews: (ex.previews ?? []).map(strip) } } } : r;
   };
 
-  async function todayRuns(): Promise<{ runs: FeedRow[]; source: string }> {
-    const runs = (await journal.kv.list("feed:runs", 8)) as FeedRow[];
-    if (runs.length || journal.kv.kind !== "file") return { runs, source: journal.kv.kind === "redis" ? "feed" : journal.kv.kind };
-    // Local runs with no feed: the last scan on this machine (bun run scan writes out/latest.json).
-    const p = join(process.cwd(), "out/latest.json");
-    if (!existsSync(p)) return { runs: [], source: "none" };
-    return { runs: [feedRow(JSON.parse(readFileSync(p, "utf8")) as Report, "local scan")], source: "local scan" };
-  }
+  const todayRuns = () => readRuns(journal.kv, 8);
 
   /** The path asked for. On Vercel every path is rewritten to /api/server?__path=/<path>. */
   function pathOf(url: URL): string {
@@ -674,6 +675,58 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       }
       if (method === "DELETE") return (await branches.remove(id)) ? json({ ok: true }) : bad("No such branch", 404);
       return bad("Method not allowed", 405);
+    }
+
+    // ---------- Theses: his own, per coin ----------
+
+    const thm = /^\/api\/theses\/([^/]+)$/.exec(path);
+    if (thm) {
+      const coin = cleanCoin(decodeURIComponent(thm[1]!));
+      if (method === "PUT") {
+        const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!b || typeof b !== "object") return bad("Send the thesis as JSON");
+        const r = parseThesisInput(coin, b, Date.now());
+        if ("error" in r) return bad(r.error);
+        await journal.update((d) => void (d.theses = [...d.theses.filter((t) => t.coin !== r.thesis.coin), r.thesis].sort((x, y) => x.coin.localeCompare(y.coin))));
+        return json({ state: await fullState() });
+      }
+      if (method === "DELETE") {
+        const found = await journal.update((d) => {
+          const n = d.theses.length;
+          d.theses = d.theses.filter((t) => t.coin !== coin);
+          return d.theses.length !== n;
+        });
+        return found ? json({ state: await fullState() }) : bad("No thesis for that coin", 404);
+      }
+      return bad("Method not allowed", 405);
+    }
+
+    // ---------- Research: the desk note and the weekly review ----------
+
+    if (method === "GET" && path === "/api/research") {
+      const now = Date.now();
+      const [note, review, rn, rr] = await Promise.all([research.latestNote(), research.latestReview(), research.running("note", now), research.running("review", now)]);
+      return json({ enabled: researchOn, note, review, running: { note: rn, review: rr } });
+    }
+
+    const rm = /^\/api\/research\/(note|review)$/.exec(path);
+    if (rm) {
+      if (method !== "POST") return bad("Method not allowed", 405);
+      const kind = rm[1] as "note" | "review";
+      if (!researchOn) return json({ enabled: false, error: "Research is off: ANTHROPIC_API_KEY is not set on the server." }, 503);
+      const now = Date.now();
+      const what = kind === "note" ? "desk note" : "weekly review";
+      if (await research.running(kind, now)) return json({ error: `A ${what} is already being written.`, running: true }, 409);
+      const soon = await research.tooSoon(kind, now);
+      if (soon) return json({ error: `The last ${what} was written at ${soon.last_created.slice(11, 16)} UTC. The next one can be written from ${soon.retry_at.slice(11, 16)} UTC.`, ...soon }, 429);
+      try {
+        const deps: ResearchDeps = { env, journal, readRegimeFn: readR, ...(researchDeps ?? {}) };
+        return kind === "note" ? json({ note: await generate("note", deps, now) }) : json({ review: await generate("review", deps, now) });
+      } catch (e) {
+        if (e instanceof LockedError) return json({ error: e.message, running: true }, 409);
+        if (e instanceof ResearchError) return bad(e.message, 502);
+        throw e;
+      }
     }
 
     if (method === "POST" && path === "/api/screenshot") {

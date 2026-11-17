@@ -11,6 +11,7 @@
     "build:browser": "bun build src/scan.ts --target browser --outfile dist/scan.browser.js",
     "journal": "bun run src/journal/server.ts",
     "scheduler": "bun run src/scheduler.ts",
+    "research": "bun run src/research/cli.ts",
     "dev:web": "vite",
     "build:web": "tsc -p tsconfig.web.json && vite build"
   },
