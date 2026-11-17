@@ -56,25 +56,6 @@ export function planStage(a: Record<AcctId, Account>): number {
   return PLAN.reduce((s, p, i) => (p.has(a) ? i + 1 : s), 1)
 }
 
-export const PACE = [
-  { key: 'range-low', regime: 'Range, lower part', evals: 'Push: normal risk', propr: 'Up to 10x on high-conviction range-low longs, 3–5x otherwise', breakout: 'Normal size', htf: 'None; trade the swings' },
-  { key: 'range-low-fragile', regime: 'Range low under pressure', evals: 'Keep going, risk ×0.75, stops under the range low', propr: '5x at most', breakout: 'Size ×0.75', htf: 'None yet' },
-  { key: 'range-mid', regime: 'Range middle or upper part', evals: 'Clean extremes only; shorts and profit-taking near the top', propr: '3–5x', breakout: 'Normal or ×0.9', htf: 'None' },
-  { key: 'capitulation', regime: 'Capitulation', evals: 'Stop pushing: half risk or flat', propr: '1–2x', breakout: 'Half size or flat', htf: 'Start building in steps' },
-  { key: 'bottoming', regime: 'Bottoming', evals: 'Resume at moderate risk on higher lows', propr: '1–2x', breakout: '×0.75', htf: 'Hold; add on higher lows' },
-  { key: 'uptrend', regime: 'Uptrend', evals: 'With the trend', propr: '3–5x', breakout: 'Normal', htf: 'Hold' },
-] as const
-
-/** Which pace row the regime sits in; null when it has none. */
-export function paceKey(r: FeedRegime | null | undefined): string | null {
-  if (!r) return null
-  if (r.label === 'range') {
-    if (r.zone === 'low' || r.zone === 'below') return r.changeRisk?.band === 'high' && r.changeRisk?.lean === 'breakdown' ? 'range-low-fragile' : 'range-low'
-    return 'range-mid'
-  }
-  return ({ capitulation: 'capitulation', bottoming: 'bottoming', trend_up: 'uptrend' } as Record<string, string>)[r.label] ?? null
-}
-
 /** P&L so far against a stop, in % of the account, from the room the server reports: room = stop + P&L − open risk. */
 export function pnlFromRoom(roomPct: number, stopPct: number, openRiskPct: number): number {
   return Math.round((roomPct - stopPct + openRiskPct) * 100) / 100

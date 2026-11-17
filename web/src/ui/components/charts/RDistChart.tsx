@@ -25,19 +25,19 @@ export function RDistChart({ buckets, height = 220 }: { buckets: RBucket[]; heig
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={buckets} margin={{ top: 18, right: 8, left: 8, bottom: 4 }}>
-        <XAxis dataKey="label" tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }} stroke="var(--color-border)" interval={0} />
-        <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }} stroke="var(--color-border)" width={32} />
+        <XAxis dataKey="label" tick={{ fontSize: 13, fill: 'var(--color-text-secondary)' }} stroke="var(--color-border)" interval={0} />
+        <YAxis allowDecimals={false} tick={{ fontSize: 13, fill: 'var(--color-text-secondary)' }} stroke="var(--color-border)" width={36} />
         <Tooltip
           cursor={{ fill: 'var(--color-hover)' }}
           formatter={(v: number) => [`${v} trade${v === 1 ? '' : 's'}`, 'Count']}
           labelFormatter={(l: string) => `${l} R`}
-          contentStyle={{ background: 'var(--color-panel)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-control)', fontSize: 13 }}
+          contentStyle={{ background: 'var(--color-panel)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-control)', fontSize: 14 }}
         />
         <Bar dataKey="count" isAnimationActive={false}>
           {buckets.map((b) => (
             <Cell key={b.label} fill={b.loss ? 'var(--color-red)' : 'var(--color-green)'} />
           ))}
-          <LabelList dataKey="count" position="top" style={{ fontSize: 12, fill: 'var(--color-text-secondary)' }} />
+          <LabelList dataKey="count" position="top" style={{ fontSize: 13, fill: 'var(--color-text-secondary)' }} />
         </Bar>
       </BarChart>
     </ResponsiveContainer>

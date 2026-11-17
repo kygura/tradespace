@@ -201,8 +201,8 @@ screen still loads. What the desk covers:
 - **Journal:** the gate, open and planned trades as cards with their price chart and entry, stop and target lines,
   closed trades and the gate log, as below.
 - **Accounts:** where each account stands (evaluation, passed with funding pending, funded), the $10K to $100K plan on
-  both firms with the current stage and the payouts the next rung needs, the regime pace table with the current regime
-  highlighted, the budget route and cheaper ways to buy, plus account settings, payouts and the limits.
+  both firms with the current stage and the payouts the next rung needs, the budget route and cheaper ways to buy, plus payouts and the limits. Each account's size, plan, split, stage and the firm's own rules (profit target,
+  max-loss floor, daily loss limit) are edited on its card; empty rule fields use the plan's usual figures.
 
 - **Gate:** every trade gets GO or BLOCK before it can be logged, with the size, units and leverage for both accounts.
   A blocked trade can only be recorded as an attempt; one already on the exchange can be logged with "I already entered

@@ -434,6 +434,16 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         if (Number.isFinite(split) && split >= 50 && split <= 100) a.split = split;
         if (b.stage === "eval" || b.stage === "passed" || b.stage === "funded") a.stage = b.stage;
         if (b.since === null || (typeof b.since === "string" && Number.isFinite(Date.parse(b.since)))) a.since = b.since;
+        // The firm's own rules for this account. Empty or null goes back to the plan's default; out of range is ignored.
+        for (const [k, lo, hi] of [["target_pct", 1, 100], ["floor_pct", 0.5, 50], ["daily_pct", 0.5, 50]] as const) {
+          const v = (b as Record<string, unknown>)[k];
+          if (v === undefined) continue;
+          if (v === null || v === "") a[k] = null;
+          else {
+            const n = parseNum(v);
+            if (Number.isFinite(n) && n >= lo && n <= hi) a[k] = n;
+          }
+        }
         d.accounts[id] = a;
       });
       return json({ state: await fullState() });

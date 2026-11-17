@@ -1,7 +1,7 @@
 // React hooks over the Hyperliquid client: markets, mids, candles with funding. Polling runs only while the tab is
 // visible, and never asks for more than the charts on screen need.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { fundingPerBar, hlCandles, hlFunding, hlMarkets, hlMids, INTERVAL_MS, type Bar, type Interval, type Market } from './hl'
+import { fundingPerBar, hlCandles, hlFunding, hlMarkets, hlMids, INTERVAL_MS, INTERVALS, type Bar, type Interval, type Market } from './hl'
 
 export interface Loaded<T> {
   data: T | null
@@ -188,4 +188,27 @@ export function useCandles(coin: string, interval: Interval, withFunding: boolea
   }, [interval])
 
   return { ...state, reload: loadLatest, loadOlder, refreshHead, applyLive }
+}
+
+const TF_KEY = 'tradespace.chart.tf'
+
+/** The chart timeframe, remembered per browser so every chart opens on the one he last picked. */
+export function useStoredTf(): [Interval, (tf: Interval) => void] {
+  const [tf, setTf] = useState<Interval>(() => {
+    try {
+      const v = localStorage.getItem(TF_KEY)
+      return (INTERVALS as readonly string[]).includes(v ?? '') ? (v as Interval) : '1h'
+    } catch {
+      return '1h'
+    }
+  })
+  const set = useCallback((next: Interval) => {
+    setTf(next)
+    try {
+      localStorage.setItem(TF_KEY, next)
+    } catch {
+      // blocked storage: the choice lasts for this visit
+    }
+  }, [])
+  return [tf, set]
 }

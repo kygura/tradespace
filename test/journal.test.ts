@@ -291,6 +291,24 @@ describe("desk (Today and Accounts)", () => {
     expect(r.status).toBe(403);
   });
 
+  test("an account's target, floor and daily limit can be set, and go back to the plan's with an empty value", async () => {
+    const app = createApp({ env: {}, journal: new Journal(new MemoryKv()), readRegimeFn: regime, waitMs: 2000 });
+    const put = async (body: unknown) => (await (await app(req("/api/accounts/propr", { method: "PUT", body: JSON.stringify(body) }))).json()).state;
+    const before = (await put({ plan: "classic", size: 10000 })).stats.propr;
+    expect([before.tgt, before.dd, before.daily]).toEqual([10, 6, 3]);
+    const st = (await put({ target_pct: "8", floor_pct: 4, daily_pct: "2,5" })).stats.propr;
+    expect([st.tgt, st.dd, st.daily]).toEqual([8, 4, 2.5]);
+    expect(st.target_usd).toBe(800);
+    expect(st.floor_usd).toBe(9600);
+    expect(st.floor_room_usd).toBe(400);
+    expect(st.daily_room_usd).toBe(250);
+    // Out of range is ignored; empty restores the plan's default.
+    const kept = (await put({ target_pct: 0, floor_pct: 90 })).stats.propr;
+    expect([kept.tgt, kept.dd]).toEqual([8, 4]);
+    const back = (await put({ target_pct: "", floor_pct: null, daily_pct: "" })).stats.propr;
+    expect([back.tgt, back.dd, back.daily]).toEqual([10, 6, 3]);
+  });
+
   test("an account can be marked passed, funding pending", async () => {
     const app = createApp({ env: {}, journal: new Journal(new MemoryKv()), readRegimeFn: regime, waitMs: 2000 });
     const r = await app(req("/api/accounts/propr", { method: "PUT", body: JSON.stringify({ stage: "passed" }) }));

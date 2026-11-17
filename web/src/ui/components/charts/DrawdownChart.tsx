@@ -43,15 +43,15 @@ export function DrawdownChart({ equity, height = 120 }: { equity: Point[]; heigh
           domain={['dataMin', 'dataMax']}
           scale="time"
           tickFormatter={fmtChartDate}
-          tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }}
+          tick={{ fontSize: 13, fill: 'var(--color-text-secondary)' }}
           stroke="var(--color-border)"
         />
         <YAxis
           domain={['dataMin', 0]}
           tickFormatter={(v: number) => `${v.toFixed(1)}%`}
-          tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }}
+          tick={{ fontSize: 13, fill: 'var(--color-text-secondary)' }}
           stroke="var(--color-border)"
-          width={56}
+          width={64}
         />
         <Area
           dataKey="value"

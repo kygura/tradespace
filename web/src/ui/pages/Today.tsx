@@ -4,8 +4,8 @@ import { Badge, Button, DataTable, EmptyBlock, ErrorBlock, FoldPanel, HowToRead,
 import { MarketChart, type PriceLevel } from '../components/charts/MarketChart'
 import { api, errText } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
-import { fundingAprPct, type Interval, type Market } from '../../lib/hl'
-import { useMarkets } from '../../lib/hooks'
+import { fundingAprPct, type Market } from '../../lib/hl'
+import { useMarkets, useStoredTf } from '../../lib/hooks'
 import { ladderRungs, regimeTitle, todayIdeas, type IdeaRow } from '../../lib/ideas'
 import { ago, fmt, pct, px, signClass, usd, usdCompact, when } from '../../lib/num'
 import type { DeskSettings, TodayFeed } from '../../lib/types'
@@ -51,7 +51,7 @@ export function Today() {
   const [extra, setExtra] = useState(loadCoins)
   const [coin, setCoin] = useState('BTC')
   const [ideaKey, setIdeaKey] = useState<string | null>(null)
-  const [tf, setTf] = useState<Interval>('1h')
+  const [tf, setTf] = useStoredTf()
   const [add, setAdd] = useState('')
   const [addError, setAddError] = useState<string | null>(null)
 
@@ -270,7 +270,7 @@ export function Today() {
         </Panel>
 
         <Panel className="xl:col-span-6">
-          <MarketChart coin={coin} tf={tf} onTfChange={setTf} lines={levels} title={picked ? `${coin} · ${picked.idea.side} idea` : coin} />
+          <MarketChart coin={coin} tf={tf} onTfChange={setTf} lines={levels} title={picked ? `${picked.idea.side} idea` : undefined} />
         </Panel>
       </div>
 

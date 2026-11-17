@@ -8,9 +8,9 @@
 export const HL_INFO = 'https://api.hyperliquid.xyz/info'
 export const HL_WS = 'wss://api.hyperliquid.xyz/ws'
 
-export const INTERVALS = ['15m', '1h', '4h', '1d'] as const
+export const INTERVALS = ['5m', '15m', '1h', '4h', '1d', '1w'] as const
 export type Interval = (typeof INTERVALS)[number]
-export const INTERVAL_MS: Record<Interval, number> = { '15m': 900_000, '1h': 3_600_000, '4h': 14_400_000, '1d': 86_400_000 }
+export const INTERVAL_MS: Record<Interval, number> = { '5m': 300_000, '15m': 900_000, '1h': 3_600_000, '4h': 14_400_000, '1d': 86_400_000, '1w': 604_800_000 }
 
 export interface Bar {
   /** Open time, ms. */

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ladderRungs, paceKey, planStage, pnlFromRoom, regimeTitle, stopLean, todayIdeas } from "./ideas";
+import { ladderRungs, planStage, pnlFromRoom, regimeTitle, stopLean, todayIdeas } from "./ideas";
 import type { Idea, Run } from "./types";
 
 const idea = (coin: string, side: "long" | "short" = "long", setup = "range_low"): Idea => ({ coin, side, setup, entry: 100, stop: 98, target: 106, rr: 3 });
@@ -33,15 +33,9 @@ test("ladder rungs: the plan's prices, or the idea's entry when there is no ladd
   expect(ladderRungs(idea("BTC"), { rungs: [] })).toEqual([100]);
 });
 
-test("regime title and pace row", () => {
+test("regime title", () => {
   expect(regimeTitle({ label: "range", zone: "low" })).toBe("Range, low part");
   expect(regimeTitle({ label: "trend_up" })).toBe("Uptrend");
-  expect(paceKey({ label: "range", zone: "low" })).toBe("range-low");
-  expect(paceKey({ label: "range", zone: "low", changeRisk: { band: "high", lean: "breakdown" } })).toBe("range-low-fragile");
-  expect(paceKey({ label: "range", zone: "mid" })).toBe("range-mid");
-  expect(paceKey({ label: "capitulation" })).toBe("capitulation");
-  expect(paceKey({ label: "trend_down" })).toBeNull();
-  expect(paceKey(null)).toBeNull();
 });
 
 test("plan stage follows the account sizes", () => {

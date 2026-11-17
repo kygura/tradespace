@@ -1,7 +1,7 @@
 // The journal's maths and the pre-trade gate. Pure functions: the stored journal, the time and (when read) Propr's live
 // account in, rows, account state and GO/BLOCK out. Nothing here touches the network or places an order.
 import { ACCT_ROOM_EPS, round2 } from "./util.ts";
-import { ACCOUNT_DEFAULT, ACCTS, DAILY_PCT, DAY, DD, FEE, MAJORS, NAME, PLANS, RESET_OFFSET, TGT, firmCaps, tierOf, type Account, type AcctId, type Side, type Status } from "./firms.ts";
+import { ACCOUNT_DEFAULT, ACCTS, DAY, DD, FEE, MAJORS, NAME, PLANS, RESET_OFFSET, firmCaps, rulesOf, tierOf, type Account, type AcctId, type Side, type Status } from "./firms.ts";
 import { RR_SLACK, type Limits } from "./limits.ts";
 
 export type GateStamp = { verdict: "go" | "block"; reasons: string[]; override: boolean; by: "app" | "propr-sync"; checked_at: string; regime: string | null };
@@ -60,7 +60,7 @@ const mean = (a: number[]) => (a.length ? sum(a) / a.length : 0);
 
 const conf = (accounts: Record<AcctId, Account>, id: AcctId) => {
   const a = { ...ACCOUNT_DEFAULT[id], ...(accounts[id] ?? {}) };
-  return { ...a, plan: DD[a.plan] ? a.plan : "classic", sinceT: ts(a.since) };
+  return { ...a, plan: DD[a.plan] ? a.plan : "classic", sinceT: ts(a.since), ...rulesOf(a) };
 };
 
 const weekStart = (now: number) => {
@@ -139,7 +139,7 @@ export function computeRows(j: Journal, G: Limits): Row[] {
     return {
       bal,
       open,
-      dailyLimit: (DAILY_PCT / 100) * anchorBal,
+      dailyLimit: (C[acct].daily / 100) * anchorBal,
       dayPnl: sum(done.filter((o) => o.tClose! >= anchorT).map((o) => o.pnl!)),
       ownDayPnl: sum(today.map((o) => o.pnl!)),
       dayLosses: today.filter((o) => o.pnl! < 0).length,
@@ -150,7 +150,7 @@ export function computeRows(j: Journal, G: Limits): Row[] {
     const t = b.t;
     const c = C[t.account];
     const firm = NAME[t.account];
-    const dd = DD[c.plan];
+    const dd = c.dd;
     const flags: string[] = [];
     if (t.status !== "blocked") {
       if (!b.ok) flags.push("Stop on the wrong side or missing");
@@ -199,6 +199,8 @@ export type AcctState = {
   plan: string;
   dd: number;
   tgt: number;
+  /** The firm's daily loss limit, % of the day's starting balance. */
+  daily: number;
   balance_usd: number;
   bal_pct: number;
   daily_room_usd: number;
@@ -230,7 +232,7 @@ export function computeStats(j: Journal, rows: Row[], G: Limits, now: number, pr
   for (const id of ACCTS) {
     const c = conf(j.accounts, id);
     const S = c.size;
-    const dd = DD[c.plan];
+    const dd = c.dd;
     const mine = live.filter((r) => r.account === id && !r.prior);
     const closed = mine.filter((r) => r.status === "closed" && r.pnl_pct != null && ts(r.closed) != null);
     const pays = j.payouts
@@ -249,7 +251,7 @@ export function computeStats(j: Journal, rows: Row[], G: Limits, now: number, pr
     const ownDay = sum(today.map((r) => r.pnl_pct!));
     const weekPnl = sum(closed.filter((r) => ts(r.closed)! >= weekStart(now)).map((r) => r.pnl_pct!));
     let open = sum(mine.filter((r) => r.status === "open").map((r) => r.risk_pct ?? 0));
-    let dailyRoomUsd = ((DAILY_PCT / 100) * anchorBal + dayPnl - open) / 100 * S;
+    let dailyRoomUsd = ((c.daily / 100) * anchorBal + dayPnl - open) / 100 * S;
     let floorRoomUsd = ((dd + bal - open) / 100) * S;
     let source: AcctState["source"] = "journal";
     let unprotected: string[] = [];
@@ -259,7 +261,7 @@ export function computeStats(j: Journal, rows: Row[], G: Limits, now: number, pr
       const riskUsd = Number.isFinite(propr.openRiskUsd) ? propr.openRiskUsd : propr.equity;
       bal = (propr.balance / start - 1) * 100;
       open = Math.max(open, (riskUsd / start) * 100);
-      dailyRoomUsd = propr.equity - propr.dayStartBalance * (1 - DAILY_PCT / 100) - riskUsd;
+      dailyRoomUsd = propr.equity - propr.dayStartBalance * (1 - c.daily / 100) - riskUsd;
       floorRoomUsd = propr.equity - start * (1 - dd / 100) - riskUsd;
       unprotected = propr.unprotected;
       source = "propr";
@@ -273,13 +275,14 @@ export function computeStats(j: Journal, rows: Row[], G: Limits, now: number, pr
       size,
       plan: c.plan,
       dd,
-      tgt: TGT[c.plan],
+      tgt: c.tgt,
+      daily: c.daily,
       balance_usd: size * (1 + bal / 100),
       bal_pct: round2(bal) ?? 0,
       daily_room_usd: dailyRoomUsd,
       floor_room_usd: floorRoomUsd,
       floor_usd: size * (1 - dd / 100),
-      target_usd: (TGT[c.plan] / 100) * size,
+      target_usd: (c.tgt / 100) * size,
       progress_usd: (bal / 100) * size,
       own_day_room: round2(G.dayLossPct + ownDay - open) ?? 0,
       week_room: round2(G.weekLossPct + weekPnl - open) ?? 0,

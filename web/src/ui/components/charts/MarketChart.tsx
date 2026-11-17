@@ -38,9 +38,10 @@ import { alpha, css } from './theme'
 type Timeframe = Interval
 const TIMEFRAMES = INTERVALS
 // Minutes stay lowercase so 1m and 1M (month) never read alike.
-const TF_LABEL: Record<Timeframe, string> = { '15m': '15m', '1h': '1H', '4h': '4H', '1d': '1D' }
+const TF_LABEL: Record<Timeframe, string> = { '5m': '5m', '15m': '15m', '1h': '1H', '4h': '4H', '1d': '1D', '1w': '1W' }
+const TF_TITLE: Record<Timeframe, string> = { '5m': '5-minute candles', '15m': '15-minute candles', '1h': 'Hourly candles', '4h': '4-hour candles', '1d': 'Daily candles', '1w': 'Weekly candles' }
 // Inline style: the theme uppercases control labels, which would make 1m and 1M identical.
-const TF_OPTIONS = TIMEFRAMES.map((v) => ({ value: v, label: <span style={{ textTransform: 'none' }}>{TF_LABEL[v]}</span> }))
+const TF_OPTIONS = TIMEFRAMES.map((v) => ({ value: v, title: TF_TITLE[v], label: <span style={{ textTransform: 'none' }}>{TF_LABEL[v]}</span> }))
 
 type Overlay = 'vol' | 'funding'
 const OVERLAYS: { id: Overlay; label: string; title: string }[] = [
@@ -117,7 +118,7 @@ function fmtCompact(n: number): string {
 
 function fmtBarTime(ms: number, tf: Timeframe): string {
   const iso = new Date(ms).toISOString()
-  if (tf === '1d') return iso.slice(0, 10)
+  if (tf === '1d' || tf === '1w') return iso.slice(0, 10)
   return `${iso.slice(0, 10)} ${iso.slice(11, 16)}`
 }
 
@@ -149,7 +150,7 @@ export function MarketChart({
   lines,
   funding = true,
   height,
-  title = 'Chart',
+  title,
   guide = true,
 }: {
   coin: string
@@ -161,6 +162,7 @@ export function MarketChart({
   funding?: boolean
   /** Price pane height in px; default 340 desktop / 240 mobile. */
   height?: number
+  /** Words after the coin in the header, e.g. "price" or "long idea". */
   title?: string
   /** false hides the reading guide (the caller prints one for several charts). */
   guide?: boolean
@@ -211,7 +213,7 @@ export function MarketChart({
         background: { type: ColorType.Solid, color: 'transparent' },
         textColor: text,
         fontFamily: font,
-        fontSize: 12,
+        fontSize: 13,
         attributionLogo: false,
         panes: { separatorColor: border, separatorHoverColor: alpha(text, 0.2), enableResize: true },
       },
@@ -220,7 +222,7 @@ export function MarketChart({
       rightPriceScale: { borderColor: border },
       timeScale: {
         borderColor: border,
-        timeVisible: tf !== '1d',
+        timeVisible: tf !== '1d' && tf !== '1w',
         secondsVisible: false,
         rightOffset: 6,
         minBarSpacing: 0.2,
@@ -245,7 +247,7 @@ export function MarketChart({
         priceLineVisible: false,
       })
       chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } })
-      chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.06, bottom: 0.2 } })
+      chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.16, bottom: 0.2 } })
     }
 
     let pane = 1 // the funding strip, when on
@@ -389,77 +391,69 @@ export function MarketChart({
 
   return (
     <div className="flex flex-col">
-      <div className="panel-header flex-shrink-0 flex-wrap gap-2">
-        <span className="panel-title">{title}</span>
-        <div className="flex flex-wrap items-center gap-2">
-          <Segmented label="timeframe" options={TF_OPTIONS} value={tf} onChange={onTfChange} />
-          <div role="group" aria-label="chart panes" className="seg seg--sm">
-            {OVERLAYS.filter((o) => funding || o.id !== 'funding').map((o) => (
-              <button
-                key={o.id}
-                type="button"
-                role="checkbox"
-                aria-checked={overlays[o.id]}
-                title={o.title}
-                onClick={() => toggle(o.id)}
-                className="seg-item"
-              >
-                {o.label}
-              </button>
-            ))}
-            <button
-              type="button"
-              role="checkbox"
-              aria-checked={logScale}
-              title="Logarithmic price scale"
-              onClick={() => setLogScale((v) => !v)}
-              className="seg-item"
-            >
-              Log
+      <div className="panel-header flex-shrink-0">
+        <span className="panel-title">
+          {/* A ticker keeps its own case whatever the theme does to titles. */}
+          <span style={{ textTransform: 'none' }}>{coin}</span>
+          {title ? ` · ${title}` : ''}
+        </span>
+      </div>
+      {/* One toolbar row that never wraps: timeframes on the left, panes on the right; it scrolls sideways when narrow. */}
+      <div className="chart-toolbar flex-shrink-0 flex items-center justify-between gap-3 px-2 py-1.5 border-b border-border overflow-x-auto">
+        <Segmented label="timeframe" size="md" options={TF_OPTIONS} value={tf} onChange={onTfChange} />
+        <div role="group" aria-label="chart panes" className="seg seg--md">
+          {OVERLAYS.filter((o) => funding || o.id !== 'funding').map((o) => (
+            <button key={o.id} type="button" role="checkbox" aria-checked={overlays[o.id]} title={o.title} onClick={() => toggle(o.id)} className="seg-item">
+              {o.label}
             </button>
-          </div>
+          ))}
+          <button type="button" role="checkbox" aria-checked={logScale} title="Logarithmic price scale" onClick={() => setLogScale((v) => !v)} className="seg-item">
+            Log
+          </button>
         </div>
       </div>
 
-      <AsyncBody
-        loading={data.loading}
-        data={hasBars ? data : null}
-        error={data.error}
-        staleError={false}
-        skeleton={
-          <div className="flex flex-col gap-2 p-[var(--panel-pad)]">
-            <SkeletonRows />
-            <span className="text-xs text-text-secondary text-center pulse-label">Loading candles from Hyperliquid…</span>
-          </div>
-        }
-        empty={{ label: `Hyperliquid has no ${TF_LABEL[tf]} candles for ${coin}. Check the ticker: it must be a perp listed there.` }}
-        onRetry={data.reload}
-      >
-        {() => (
-        <>
-          {legendBar && <Legend coin={coin} tf={tf} {...legendBar} overlays={overlays} />}
-          <div className="relative">
-            <div
-              ref={containerRef}
-              className="w-full"
-              style={{ height: chartHeight(overlays, height) }}
-              role="img"
-              aria-label={`${coin} ${tf} price chart with ${OVERLAYS.filter((o) => overlays[o.id]).map((o) => o.title).join(', ')}`}
-            />
-            {data.loadingOlder && (
-              <span className="absolute left-2 top-1 text-xs text-text-secondary pulse-label">Loading history…</span>
-            )}
-          </div>
-          <Footnote first={data.bars[0]?.t ?? null} hasMore={data.hasMore} fundingFrom={data.fundingFrom} overlays={overlays} />
-          {guide && (
-            <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={lines?.length ? [...TERMS, ...LEVEL_TERMS] : TERMS}>
-              Price candles from Hyperliquid with volume{funding ? ' and a funding strip on the same time axis' : ''}.
-              {lines?.length ? ' The horizontal lines are this trade’s entry, stop and target.' : ' Look at where price moved while funding was far from zero.'}
-            </HowToRead>
+      {/* The body keeps the chart's height while candles load, so switching coin or timeframe moves nothing below it. */}
+      <div style={{ minHeight: chartHeight(overlays, height) }}>
+        <AsyncBody
+          loading={data.loading}
+          data={hasBars ? data : null}
+          error={data.error}
+          staleError={false}
+          skeleton={
+            <div className="flex flex-col gap-2 p-[var(--panel-pad)]">
+              <SkeletonRows />
+              <span className="text-xs text-text-secondary text-center pulse-label">Loading candles from Hyperliquid…</span>
+            </div>
+          }
+          empty={{ label: `Hyperliquid has no ${TF_LABEL[tf]} candles for ${coin}. Check the ticker: it must be a perp listed there.` }}
+          onRetry={data.reload}
+        >
+          {() => (
+            <>
+              <div className="relative">
+                <div
+                  ref={containerRef}
+                  className="w-full"
+                  style={{ height: chartHeight(overlays, height) }}
+                  role="img"
+                  aria-label={`${coin} ${tf} price chart with ${OVERLAYS.filter((o) => overlays[o.id]).map((o) => o.title).join(', ')}`}
+                />
+                {/* The readout sits over the chart: it changes on every mouse move, and in the flow it would push the page around. */}
+                {legendBar && <Legend coin={coin} tf={tf} {...legendBar} overlays={overlays} />}
+                {data.loadingOlder && <span className="absolute left-2 bottom-8 text-xs text-text-secondary pulse-label">Loading history…</span>}
+              </div>
+            </>
           )}
-        </>
-        )}
-      </AsyncBody>
+        </AsyncBody>
+      </div>
+      <Footnote first={data.bars[0]?.t ?? null} hasMore={data.hasMore} fundingFrom={data.fundingFrom} overlays={overlays} />
+      {guide && (
+        <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={lines?.length ? [...TERMS, ...LEVEL_TERMS] : TERMS}>
+          Price candles from Hyperliquid with volume{funding ? ' and a funding strip on the same time axis' : ''}.
+          {lines?.length ? ' The horizontal lines are this trade’s entry, stop and target.' : ' Look at where price moved while funding was far from zero.'}
+        </HowToRead>
+      )}
     </div>
   )
 }
@@ -485,14 +479,17 @@ function Legend({
 }) {
   const change = prev && prev.c > 0 ? (bar.c / prev.c - 1) * 100 : bar.o > 0 ? (bar.c / bar.o - 1) * 100 : 0
   const tone = change > 0 ? 'text-green-text' : change < 0 ? 'text-red-text' : 'text-text-secondary'
-  const cell = (label: string, value: string, cls = 'text-text-primary') => (
+  // Each value has a fixed width in tabular figures, so the row never re-wraps as the numbers change.
+  const cell = (label: string, value: string, cls = 'text-text-primary', ch = 8) => (
     <span className="whitespace-nowrap">
       <span className="text-text-secondary">{label} </span>
-      <span className={cls}>{value}</span>
+      <span className={`inline-block ${cls}`} style={{ minWidth: `${ch}ch` }}>
+        {value}
+      </span>
     </span>
   )
   return (
-    <div className="px-2 pt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs tabular">
+    <div className="chart-legend absolute left-0 top-0 z-10 pointer-events-none px-2 pt-1.5 pb-1 flex flex-wrap gap-x-2 gap-y-0.5 text-xs tabular bg-panel/80" style={{ maxWidth: 'calc(100% - 72px)' }}>
       <span className="text-text-secondary whitespace-nowrap">
         {coin}-PERP · {TF_LABEL[tf]} · {fmtBarTime(bar.t, tf)} UTC
       </span>
@@ -500,9 +497,9 @@ function Legend({
       {cell('H', fmtPrice(bar.h))}
       {cell('L', fmtPrice(bar.l))}
       {cell('C', fmtPrice(bar.c), tone)}
-      {cell('Δ', fmtPct(change, { sign: true }), tone)}
-      {overlays.vol && cell('Vol', fmtCompact(bar.v))}
-      {overlays.funding && cell('Funding', bar.f == null ? '--' : `${fmtPct(fundingAprPct(bar.f), { decimals: 1, sign: true })} APR`)}
+      {cell('Δ', fmtPct(change, { sign: true }), tone, 7)}
+      {overlays.vol && cell('Vol', fmtCompact(bar.v), undefined, 8)}
+      {overlays.funding && cell('Funding', bar.f == null ? '--' : `${fmtPct(fundingAprPct(bar.f), { decimals: 1, sign: true })} APR`, undefined, 11)}
     </div>
   )
 }
@@ -510,12 +507,15 @@ function Legend({
 function Footnote({ first, hasMore, fundingFrom, overlays }: { first: number | null; hasMore: boolean; fundingFrom: number | null; overlays: Record<Overlay, boolean> }) {
   const date = (ms: number) => new Date(ms).toISOString().slice(0, 10)
   const parts: string[] = []
-  if (first != null) parts.push(`Hyperliquid candles from ${date(first)}${hasMore ? ' · scroll left for more' : ' · full history'}`)
+  parts.push(first != null ? `Hyperliquid candles from ${date(first)}${hasMore ? ' · scroll left for more' : ' · full history'}` : 'Hyperliquid candles')
   if (overlays.funding) parts.push(fundingFrom != null ? `funding from ${date(fundingFrom)} (hourly, up to 1,500 hours back)` : 'funding loading')
+  // One line per part, each cut rather than wrapped, and always rendered: its height never changes with the data.
   return (
-    <div className="px-2 py-1.5 border-t border-border text-xs text-text-secondary flex flex-wrap gap-x-3 gap-y-0.5">
+    <div className="px-2 py-1.5 border-t border-border text-xs text-text-secondary flex flex-col md:flex-row gap-x-3 gap-y-0.5">
       {parts.map((p) => (
-        <span key={p}>{p}</span>
+        <span key={p} className="truncate">
+          {p}
+        </span>
       ))}
     </div>
   )
