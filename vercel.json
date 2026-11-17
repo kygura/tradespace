@@ -19,5 +19,12 @@
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
-  ]
+  ],
+  "schedules": {
+    "scan": {
+      "schedule": "13 9,13,17,21 * * *",
+      "path": "/api/cron/scan",
+      "requestMethod": "GET"
+    }
+  }
 }

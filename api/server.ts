@@ -1,6 +1,8 @@
 // The journal as one Vercel Function (Bun runtime, see vercel.json). Every path is rewritten here.
 // Set in the Vercel project: JOURNAL_PASSWORD (required), PROPR_API_KEY, ANTHROPIC_API_KEY, optionally PROPR_ACCOUNT_ID,
 // and Upstash Redis from the Storage tab (it sets KV_REST_API_URL and KV_REST_API_TOKEN).
+// The scheduled scan (vercel.json "schedules", GET /api/cron/scan) needs CRON_SECRET; it also reads NTFY_TOPIC,
+// HL_CYCLES_URL, CLAUDE_ROUTINE_URL and CLAUDE_ROUTINE_TOKEN, and runs the Propr executor only with CRON_EXECUTE=true.
 import { createApp } from "../src/journal/app.ts";
 import { Journal, kvFromEnv } from "../src/journal/store.ts";
 

@@ -10,7 +10,7 @@
 //
 // Env (all optional):
 //   SCAN_TIMES          UTC slots, default 09:13,13:13,17:13,21:13
-//   SCAN_ARGS           flags for src/cli.ts, default --notify --execute --publish
+//   SCAN_ARGS           flags for src/cli.ts, default --notify --execute --publish --routine
 //   SCAN_ON_START=1     also run once at boot (handy for the first check after a deploy)
 //   SCAN_TIMEOUT_SECONDS  kill a run after this long, default 300 (Actions used a 5-minute job timeout)
 //   SCAN_KEEP_REPORTS   timestamped reports to keep in out/, default 56 (two weeks at four a day)

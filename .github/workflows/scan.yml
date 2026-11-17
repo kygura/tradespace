@@ -44,6 +44,11 @@ jobs:
           KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          # Claude routine (optional): fires on a fresh idea at or above ROUTINE_MIN_SCORE, an order sent or failed, or a
+          # halted executor. Off until both are set. See docs/routine.md.
+          CLAUDE_ROUTINE_URL: ${{ vars.CLAUDE_ROUTINE_URL }}
+          CLAUDE_ROUTINE_TOKEN: ${{ secrets.CLAUDE_ROUTINE_TOKEN }}
+          ROUTINE_MIN_SCORE: ${{ vars.ROUTINE_MIN_SCORE }}
           PROPR_API_KEY: ${{ secrets.PROPR_API_KEY }}
           PROPR_ACCOUNT_ID: ${{ vars.PROPR_ACCOUNT_ID }}
           PROPR_LIVE: ${{ vars.PROPR_LIVE }}
@@ -63,7 +68,7 @@ jobs:
           PROPR_LADDER_LEVERAGE_BY_COIN: ${{ vars.PROPR_LADDER_LEVERAGE_BY_COIN }}
           PROPR_LADDER_TTL_HOURS: ${{ vars.PROPR_LADDER_TTL_HOURS }}
           PROPR_LADDER_FIRST_AT_MARKET: ${{ vars.PROPR_LADDER_FIRST_AT_MARKET }}
-        run: bun run src/cli.ts --notify --execute --publish | tee scan.txt
+        run: bun run src/cli.ts --notify --execute --publish --routine | tee scan.txt
       - name: Save state
         uses: actions/cache/save@v4
         with:
