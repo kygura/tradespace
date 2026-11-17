@@ -6,7 +6,7 @@ import type { Idea, Report } from "./types.ts";
 export function regimeLines(m: MarketRegime): string[] {
   const out = [`REGIME · ${m.label.replace("_", " ")}${m.zone && m.label === "range" ? ` (${m.zone})` : ""} · change risk ${m.changeRisk.score} ${m.changeRisk.band}${m.changeRisk.lean !== "none" ? `, lean ${m.changeRisk.lean}` : ""}`];
   for (const a of Object.values(m.assets)) out.push(`  ${a.summary}`);
-  if (m.cycle) out.push(`  hl-cycles: Vector ${m.cycle.vectorState?.replace(/_/g, " ") ?? "—"}${m.cycle.wocPhase ? `, WoC ${m.cycle.wocPhase}` : ""}${m.cycle.htfPhase ? `, HTF ${m.cycle.htfPhase}` : ""}`);
+  if (m.cycle) out.push(`  Cycle: Vector ${m.cycle.vectorState?.replace(/_/g, " ") ?? "n/a"}${m.cycle.wocPhase ? `, WoC ${m.cycle.wocPhase}` : ""}${m.cycle.htfPhase ? `, HTF ${m.cycle.htfPhase}` : ""}`);
   out.push(`  stance: ${m.stance.text}`, `  prop: ${m.prop}`);
   for (const d of m.changeRisk.drivers) out.push(`  · ${d}`);
   return out;

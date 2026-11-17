@@ -1,5 +1,6 @@
 // One research run, start to finish, for the HTTP endpoints and the CLI: take the lock, gather, ask Claude, save to KV,
 // release the lock.
+import type { CycleCache } from "../cycle/index.ts";
 import type { Fetch } from "../http.ts";
 import type { HlCtx } from "../types.ts";
 import type { Journal, RegimeCache } from "../journal/store.ts";
@@ -18,7 +19,7 @@ export type ResearchDeps = {
   /** Stand-ins for tests: the Claude call, Hyperliquid and the regime read. */
   messagesStream?: MessagesStream;
   hlContextsFn?: (f?: Fetch) => Promise<HlCtx[]>;
-  readRegimeFn?: (env: Env, now: number) => Promise<RegimeCache>;
+  readRegimeFn?: (env: Env, now: number, cycle?: CycleCache | null) => Promise<RegimeCache>;
 };
 
 export const researchEnabled = (env: Env) => !!env.ANTHROPIC_API_KEY?.trim();

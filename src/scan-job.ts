@@ -45,9 +45,8 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
   try {
     const raw = (await kv.get(STATE_KEY).catch(() => null)) as Partial<State> | null;
     const state: State = { ...emptyState(), ...(raw ?? {}) };
-    const cycleEnv = env.HL_CYCLES_URL?.trim();
-    const cycleUrl = cycleEnv === "off" ? null : cycleEnv || undefined;
-    const run = await (deps.scanFn ?? scan)({ config: DEFAULT_CONFIG, state, cycleUrl, fetch: f, now });
+    const cycle = env.CYCLE?.trim().toLowerCase() !== "off";
+    const run = await (deps.scanFn ?? scan)({ config: DEFAULT_CONFIG, state, cycle, env, fetch: f, now });
     const report = run.report;
     const log: string[] = [`scan: ${report.ideas.length} idea(s), ${report.watch.length} on watch`];
 

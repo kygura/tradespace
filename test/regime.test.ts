@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyRegime, assetRegime, changeRisk, classify, fetchCycle, findRange, marketRegime, stanceFor, zigzag } from "../src/regime.ts";
+import { applyRegime, assetRegime, changeRisk, classify, findRange, marketRegime, stanceFor, zigzag } from "../src/regime.ts";
 import { regimeRow } from "../src/feed.ts";
 import type { Bar, Idea, Report } from "../src/types.ts";
 
@@ -107,7 +107,7 @@ describe("classify and change risk", () => {
       htfPhase: null,
       compass: 30,
       asOf: null,
-      source: "test",
+      source: "tradespace",
     });
     expect(cr.lean).toBe("breakdown");
     expect(cr.band).toBe("high");
@@ -157,19 +157,25 @@ describe("ideas under the regime", () => {
   });
 });
 
-describe("hl-cycles overlay", () => {
-  test("reads the Vector state, WoC and HTF phase", async () => {
-    const f = (async (url: string) => {
-      const body = url.endsWith("vector.json")
-        ? { asOf: Date.UTC(2026, 10, 13), regime: { state: "strong_risk_off", since: Date.UTC(2026, 9, 31), riskOff: 1 }, wocPhase: "capitulation", compass: { headline: [40, 31] } }
-        : { htf: { phase: "expansion" } };
-      return new Response(JSON.stringify(body), { status: 200 });
-    }) as unknown as typeof fetch;
-    const c = (await fetchCycle("https://example.test/hl-cycles/", f))!;
-    expect(c.vectorState).toBe("strong_risk_off");
-    expect(c.wocPhase).toBe("capitulation");
-    expect(c.htfPhase).toBe("expansion");
-    expect(c.compass).toBe(31);
-    expect(c.vectorSince).toBe("2026-10-31");
+describe("cycle overlay in the market read", () => {
+  const bars = path(60000, [[100000, 40], [60000, 120], [80000, 48], [55000, 32], [90000, 81], [62000, 43]]);
+  const overlay = (vectorState: "strong_risk_on" | "strong_risk_off", extra = {}) => ({ vectorState, vectorSince: "2026-10-31", riskOff: 1, wocPhase: "capitulation", htfPhase: "expansion", compass: null, asOf: "2026-11-16", source: "tradespace", ...extra });
+  const read = (cycle: ReturnType<typeof overlay> | null) => marketRegime({ BTC: assetRegime("BTC", bars, cycle) }, cycle)!;
+
+  test("the headline names the Vector state and the Wall-of-Cost phase", () => {
+    const m = read(overlay("strong_risk_off"));
+    expect(m.cycle?.htfPhase).toBe("expansion");
+    expect(m.headline).toContain("Cycle Vector strong risk off, WoC capitulation.");
+    expect(read(null).headline).not.toContain("Cycle Vector");
+  });
+
+  test("only the Vector state moves change risk: risk-off adds a breakdown driver, risk-on a breakout one", () => {
+    const none = read(null);
+    const off = read(overlay("strong_risk_off"));
+    const on = read(overlay("strong_risk_on"));
+    expect(off.assets.BTC!.changeRisk.drivers.join(" ")).toContain("Cycle Vector reads strong risk off");
+    expect(on.assets.BTC!.changeRisk.drivers.join(" ")).toContain("Cycle Vector reads strong risk on");
+    expect(off.changeRisk.score).toBeGreaterThanOrEqual(none.changeRisk.score);
+    expect(read(overlay("strong_risk_off", { wocPhase: null, htfPhase: null, riskOff: null })).changeRisk).toEqual(off.changeRisk);
   });
 });
