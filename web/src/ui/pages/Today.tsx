@@ -8,13 +8,14 @@ import { fundingAprPct, type Market } from '../../lib/hl'
 import { prefersReducedMotion } from '../../lib/ease'
 import { useMarkets, useStoredTf } from '../../lib/hooks'
 import { ladderRungs, regimeTitle, todayIdeas, type IdeaRow } from '../../lib/ideas'
+import { UNIVERSE } from '../../lib/research'
+import { DeskNotePanel, useResearch } from '../components/research'
 import { ago, fmt, pct, px, signClass, usd, usdCompact, when } from '../../lib/num'
 import type { DeskSettings, TodayFeed } from '../../lib/types'
 
-// Today: the regime, his markets from Hyperliquid, the selected coin's chart, the scan's ideas and the auto-trader
+// Today: the regime, the desk note, his markets from Hyperliquid, the selected coin's chart, the scan's ideas and the auto-trader
 // settings. Markets and the chart need nothing but Hyperliquid; the regime and the ideas show when they're there.
 
-const UNIVERSE = ['BTC', 'ETH', 'HYPE', 'SOL', 'LIT', 'ZEC', 'XPL']
 const COINS_KEY = 'tradespace.coins'
 
 function loadCoins(): string[] {
@@ -55,6 +56,8 @@ export function Today() {
   const [tf, setTf] = useStoredTf()
   const [add, setAdd] = useState('')
   const [addError, setAddError] = useState<string | null>(null)
+  // The desk note: read once when Today opens and after a fresh note is written, never polled.
+  const research = useResearch()
 
   useEffect(() => {
     loadToday()
@@ -247,6 +250,8 @@ export function Today() {
           )}
         </div>
       </Panel>
+
+      <DeskNotePanel r={research} theses={state?.theses} />
 
       {/* Markets + chart */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-[var(--gutter)] items-start">

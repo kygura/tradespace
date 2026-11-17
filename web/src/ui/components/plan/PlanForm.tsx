@@ -9,6 +9,7 @@ import { prefersReducedMotion } from '../../../lib/ease'
 import { fmt, parseNum, px, usd } from '../../../lib/num'
 import { lockFor, sizeLadderToRisk, timeLeft } from '../../../lib/position'
 import type { AcctId, DeskState, GateResponse, PlanBody, PlanChecks, PlanMath, Side } from '../../../lib/types'
+import { ThesisFitLine } from '../research/ThesisFitLine'
 import { cleanLadder, planMath, stopValid } from '../../../../../src/journal/plan-math.ts'
 
 export const FIRM: Record<AcctId, string> = { breakout: 'Breakout', propr: 'Propr' }
@@ -495,6 +496,7 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
         <div className="flex flex-col gap-3 border-t border-border-subtle pt-3" role="status" aria-live="polite">
           {m ? <PlanNumbers m={m} pair={body.pair || 'coin'} /> : <p className="m-0 text-sm text-text-secondary">{hint}</p>}
           {m && hint && <p className="m-0 text-sm text-text-secondary">{hint}</p>}
+          <ThesisFitLine state={state} pair={body.pair} side={body.side} server={checking ? null : checks?.thesis} now={now} />
           {lock && (
             <p className="m-0 text-sm text-text-primary">
               {lock.kind === 'day' ? 'New entries rest on every coin' : `New entries on ${body.pair} rest`}
