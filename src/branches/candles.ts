@@ -1,7 +1,7 @@
 // Daily candles for a branch replay. Hyperliquid's daily bars first (the latest 5000, so about 13 years, but nothing
 // before a coin's listing); below the listing, Binance spot <COIN>USDT from data-api.binance.vision (the keyless
-// market-data mirror, not geo-blocked like api.binance.com). Same order hypertrade's candle sync uses, without its
-// database: a run fetches what it needs and keeps nothing.
+// market-data mirror, not geo-blocked like api.binance.com). Same order hypertrade's candle sync uses. The desk caches
+// completed days in its store (cachedCandles below), so a run only fetches the days since the last one it kept.
 import { getJson, pool, postJson, type Fetch } from "../http.ts";
 import { hlUrl } from "../sources/hyperliquid.ts";
 import { STABLES, type BranchConfig } from "./config.ts";
@@ -59,18 +59,95 @@ export type Loaded = { candles: Record<string, DailyClose[]>; notes: string[] };
 /** Daily bars for every coin the branch needs, from its start date to now. A coin neither venue has comes back empty
  * (the replay then fails on it by name). `notes` says where Binance filled history below Hyperliquid's listing. */
 export async function loadCandles(config: BranchConfig, now = Date.now(), fetchFn?: Fetch): Promise<Loaded> {
+  return loadWith(config, (coin, from) => fetchCoinDaily(coin, from, now, fetchFn));
+}
+
+/** One coin's daily bars from `from` to `now`: Hyperliquid, then Binance below its listing (with a note saying so). */
+export async function fetchCoinDaily(coin: string, from: number, now: number, fetchFn?: Fetch): Promise<{ bars: DailyClose[]; note?: string }> {
+  const hl = await hlDaily(coin, from, now, fetchFn).catch(() => [] as DailyClose[]);
+  const floor = hl[0]?.ts ?? now;
+  if (floor - from <= 2 * DAY) return { bars: hl };
+  const older = await binanceDaily(coin, from, floor, fetchFn).catch(() => [] as DailyClose[]);
+  if (!older.length) return { bars: hl };
+  return { bars: [...older, ...hl], note: `${coin}: Binance spot from ${day(older[0]!.ts)}${hl.length ? `, Hyperliquid from ${day(floor)}` : ""}` };
+}
+
+type CoinLoader = (coin: string, from: number) => Promise<{ bars: DailyClose[]; note?: string }>;
+
+async function loadWith(config: BranchConfig, one: CoinLoader): Promise<Loaded> {
   const from = Date.parse(config.startDate) - DAY; // a bar before the start, so day 0 has a close to carry
   const coins = branchCoins(config);
-  const notes: string[] = [];
-  const series = await pool(coins, 3, async (coin) => {
-    const hl = await hlDaily(coin, from, now, fetchFn).catch(() => [] as DailyClose[]);
-    const floor = hl[0]?.ts ?? now;
-    if (floor - from <= 2 * DAY) return hl;
-    const older = await binanceDaily(coin, from, floor, fetchFn).catch(() => [] as DailyClose[]);
-    if (older.length) notes.push(`${coin}: Binance spot from ${day(older[0]!.ts)}${hl.length ? `, Hyperliquid from ${day(floor)}` : ""}`);
-    return [...older, ...hl];
-  });
-  return { candles: Object.fromEntries(coins.map((c, i) => [c, series[i]!])), notes };
+  const got = await pool(coins, 3, (coin) => one(coin, from));
+  return { candles: Object.fromEntries(coins.map((c, i) => [c, got[i]!.bars])), notes: got.flatMap((g) => (g.note ? [g.note] : [])) };
+}
+
+// ---------- the desk's candle cache ----------
+
+/** What the store keeps per coin: completed daily bars from `from` on, compact ([ts, close, low, high]). */
+interface CacheEntry {
+  v: 1;
+  /** The earliest day asked for when the series was fetched: anything the venues have from here on is in `bars`. */
+  from: number;
+  bars: [number, number, number, number][];
+  note?: string;
+}
+
+export const candleKey = (coin: string) => `candles:1d:${coin}`;
+/** Upstash's free plan refuses a request over 10 MB; a series this big is not kept (none is near it). */
+const MAX_ENTRY_BYTES = 8_000_000;
+
+const toEntry = (from: number, bars: DailyClose[], note?: string): CacheEntry => ({
+  v: 1,
+  from,
+  bars: bars.map((b) => [b.ts, b.c, b.l ?? b.c, b.h ?? b.c]),
+  ...(note && { note }),
+});
+const fromEntry = (e: CacheEntry): DailyClose[] => e.bars.map(([ts, c, l, h]) => ({ ts, c, l, h }));
+const isEntry = (x: unknown): x is CacheEntry => !!x && typeof x === "object" && (x as CacheEntry).v === 1 && Array.isArray((x as CacheEntry).bars);
+
+/** The store calls the cache needs (the desk's Kv has them). */
+export interface CandleStore {
+  get(key: string): Promise<unknown>;
+  set(key: string, value: unknown): Promise<void>;
+}
+
+/**
+ * A loadCandles that keeps completed daily bars per coin in the desk's store. On a hit it fetches only the days from
+ * the last kept one to now (Hyperliquid, then Binance for a coin Hyperliquid no longer lists); on a miss, or a start
+ * before what is kept, it fetches the whole range as loadCandles does. Today's bar is still forming, so it is returned
+ * but never kept. A write happens only when a new day completed. Within one loader a coin is read from the store
+ * once, so a question that runs several paths reads each coin one time. A store that fails falls back to fetching.
+ */
+export function cachedCandles(store: CandleStore, fetchFn?: Fetch) {
+  const memo = new Map<string, CacheEntry>();
+  return async (config: BranchConfig, now = Date.now()): Promise<Loaded> => {
+    const today = Math.floor(now / DAY) * DAY;
+    const keep = async (coin: string, e: CacheEntry, changed: boolean) => {
+      memo.set(coin, e);
+      if (!changed || JSON.stringify(e).length > MAX_ENTRY_BYTES) return;
+      await store.set(candleKey(coin), e).catch(() => {});
+    };
+    return loadWith(config, async (coin, from) => {
+      let entry = memo.get(coin);
+      if (!entry) {
+        const raw = await store.get(candleKey(coin)).catch(() => null);
+        if (isEntry(raw)) entry = raw;
+      }
+      if (!entry || entry.from > from) {
+        const full = await fetchCoinDaily(coin, from, now, fetchFn);
+        await keep(coin, toEntry(from, full.bars.filter((b) => b.ts < today), full.note), true);
+        return full;
+      }
+      const kept = fromEntry(entry);
+      const last = kept.at(-1)?.ts ?? from;
+      let tail = await hlDaily(coin, last, now, fetchFn).catch(() => [] as DailyClose[]);
+      if (!tail.length) tail = await binanceDaily(coin, last, now + DAY, fetchFn).catch(() => [] as DailyClose[]);
+      const bars = [...kept.filter((b) => b.ts < (tail[0]?.ts ?? Infinity)), ...tail];
+      const done = bars.filter((b) => b.ts < today);
+      await keep(coin, toEntry(entry.from, done, entry.note), (done.at(-1)?.ts ?? 0) > last);
+      return { bars: bars.filter((b) => b.ts >= from), note: entry.note };
+    });
+  };
 }
 
 const day = (ts: number) => new Date(ts).toISOString().slice(0, 10);

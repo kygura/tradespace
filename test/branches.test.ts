@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { simulate, NoPriceDataError, resolveSchedule, runBranch, runMonteCarlo, PERP_PROJECTION_SKIPPED, type DailyClose } from "../src/branches/sim.ts";
 import { normalizeCoins, parseBranchConfig, type BranchConfig } from "../src/branches/config.ts";
-import { binanceDaily, branchCoins, loadCandles } from "../src/branches/candles.ts";
+import { binanceDaily, branchCoins, cachedCandles, candleKey, loadCandles } from "../src/branches/candles.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
 
@@ -1004,5 +1004,71 @@ describe("runBranch projections", () => {
       const bad = parseBranchConfig({ ...ok, scenario: { ...sc, ...extra } });
       expect(!bad.ok && bad.error).toContain(msg);
     }
+  });
+});
+
+describe("cachedCandles", () => {
+  const start = Date.parse("2022-01-01");
+  const listed = Date.parse("2023-06-01");
+  const day1 = Date.parse("2024-01-01") + 15 * 3_600_000; // mid-day: today's bar is still forming
+  const cfg = (coins: string[], startDate = "2022-01-01"): BranchConfig => ({ startDate, initialCapitalUsd: 1000, allocations: coins.map((coin) => ({ coin, weightPct: 100 / coins.length })), rebalance: "none" });
+  const markets = (calls: string[]) => fakeMarkets({ BTC: [start - 400 * DAY, day1], kPEPE: [listed, day1] }, { PEPE: [start - 400 * DAY, day1] }, calls);
+  /** A store that counts its calls. */
+  const counting = () => {
+    const kv = new MemoryKv();
+    const n = { get: 0, set: 0 };
+    return { n, kv, store: { get: (k: string) => (n.get++, kv.get(k)), set: (k: string, v: unknown) => (n.set++, kv.set(k, v)) } };
+  };
+
+  test("same answer as loadCandles; completed days kept, today's bar returned but not kept", async () => {
+    const { store, kv, n } = counting();
+    const plain = await loadCandles(cfg(["kPEPE"]), day1, markets([]));
+    const cached = await cachedCandles(store, markets([]))(cfg(["kPEPE"]), day1);
+    expect(cached).toEqual(plain);
+    expect(n.set).toBe(2); // BTC and kPEPE
+    const kept = (await kv.get(candleKey("kPEPE"))) as { bars: number[][]; note: string };
+    expect(kept.bars.at(-1)![0]).toBe(Date.parse("2023-12-31"));
+    expect(cached.candles.kPEPE!.at(-1)!.ts).toBe(Date.parse("2024-01-01"));
+    expect(kept.note).toContain("Binance spot");
+  });
+
+  test("a later run fetches only the tail from Hyperliquid and writes only when a day completed", async () => {
+    const { store, n } = counting();
+    await cachedCandles(store, markets([]))(cfg(["kPEPE"]), day1);
+    n.set = 0;
+    const calls: string[] = [];
+    const sameDay = await cachedCandles(store, markets(calls))(cfg(["kPEPE"]), day1 + 3_600_000);
+    expect(calls.some((u) => u.includes("binance"))).toBe(false); // no history refetch
+    expect(calls).toHaveLength(2); // one small Hyperliquid call per coin
+    expect(n.set).toBe(0);
+    expect(sameDay.notes[0]).toContain("Binance spot"); // the note survives from the store
+    const nextDay = await cachedCandles(store, fakeMarkets({ BTC: [start - 400 * DAY, day1 + DAY], kPEPE: [listed, day1 + DAY] }, {}))(cfg(["kPEPE"]), day1 + DAY);
+    expect(n.set).toBe(2);
+    expect(nextDay.candles.kPEPE!.at(-1)!.ts).toBe(Date.parse("2024-01-02"));
+  });
+
+  test("a start before what is kept refetches the whole range", async () => {
+    const { store, kv } = counting();
+    await cachedCandles(store, markets([]))(cfg(["BTC"], "2023-01-01"), day1);
+    expect(((await kv.get(candleKey("BTC"))) as { from: number }).from).toBe(Date.parse("2023-01-01") - DAY);
+    const r = await cachedCandles(store, markets([]))(cfg(["BTC"]), day1);
+    expect(r.candles.BTC![0]!.ts).toBe(start - DAY);
+    // The kept series now reaches back to the earlier start, so the next run from there is a hit.
+    expect(((await kv.get(candleKey("BTC"))) as { from: number }).from).toBe(start - DAY);
+  });
+
+  test("one loader reads each coin from the store once, however many paths run", async () => {
+    const { store, n } = counting();
+    await cachedCandles(store, markets([]))(cfg(["BTC"]), day1);
+    n.get = 0;
+    const load = cachedCandles(store, markets([]));
+    for (let i = 0; i < 3; i++) await load(cfg(["BTC"]), day1);
+    expect(n.get).toBe(1);
+  });
+
+  test("a failing store falls back to fetching", async () => {
+    const broken = { get: async () => Promise.reject(new Error("down")), set: async () => Promise.reject(new Error("down")) };
+    const r = await cachedCandles(broken, markets([]))(cfg(["BTC"]), day1);
+    expect(r).toEqual(await loadCandles(cfg(["BTC"]), day1, markets([])));
   });
 });

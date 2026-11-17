@@ -18,7 +18,7 @@ import { cleanDeskSettings } from "../feed.ts";
 import { readRuns, type FeedRow } from "./today.ts";
 import { MAX_IMAGE_BYTES, readScreenshot } from "./vision.ts";
 import { normalizeCoins, parseBranchConfig } from "../branches/config.ts";
-import { loadCandles } from "../branches/candles.ts";
+import { cachedCandles, type loadCandles } from "../branches/candles.ts";
 import { NoPriceDataError, runBranch } from "../branches/sim.ts";
 import { Branches } from "../branches/store.ts";
 import { parseThesisInput, cleanCoin } from "./thesis.ts";
@@ -35,7 +35,7 @@ export type AppDeps = {
   /** Stand-ins for tests. */
   readProprFn?: typeof readPropr;
   readRegimeFn?: (env: Env, now: number) => Promise<RegimeCache>;
-  /** Daily candles for a branch replay; tests pass fixtures. */
+  /** Daily candles for a branch replay; tests pass fixtures. Default: fetched, with completed days kept in the store. */
   loadCandlesFn?: typeof loadCandles;
   /** Stand-ins for the research desk's Claude call, Hyperliquid read and regime read (tests). */
   research?: Omit<ResearchDeps, "env" | "journal">;
@@ -77,7 +77,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const readP = deps.readProprFn ?? readPropr;
   const readR = deps.readRegimeFn ?? readRegimeNow;
   const researchDeps = deps.research;
-  const candlesFor = deps.loadCandlesFn ?? loadCandles;
+  // One loader per request: it reads each coin from the store once, however many paths the request runs.
+  const candleLoader = () => deps.loadCandlesFn ?? cachedCandles(journal.kv);
   const branches = new Branches(journal.kv);
   const WAIT = deps.waitMs ?? 8000;
   const PASSWORD = env.JOURNAL_PASSWORD?.trim() || "";
@@ -654,7 +655,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if ("error" in turns) return bad(turns.error);
       try {
         const call = researchDeps?.messagesStream ?? sdkStream(env.ANTHROPIC_API_KEY!.trim());
-        return json(await simChat(turns, { call, model: researchModel(env), loadCandles: candlesFor, now: Date.now }));
+        return json(await simChat(turns, { call, model: researchModel(env), loadCandles: candleLoader(), now: Date.now }));
       } catch (e) {
         if (e instanceof ResearchError) return bad(e.message, 502);
         throw e;
@@ -670,7 +671,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         const c = parseBranchConfig(br.config);
         if (!c.ok) return bad(`Stored config is invalid: ${c.error}`, 422);
         const now = Date.now();
-        const { candles, notes } = await candlesFor(c.config, now);
+        const { candles, notes } = await candleLoader()(c.config, now);
         let result;
         try {
           result = runBranch(c.config, candles, now);
