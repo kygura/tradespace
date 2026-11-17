@@ -4,8 +4,6 @@
 // No timers: the Propr read (every 60 s at most) and the regime read (hourly) run when the page asks for its state and
 // they're due, and their results are kept in the store, so a cold instance starts from the last read.
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
 import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type Trade } from "./engine.ts";
 import { limitsNow, pendingLoosen, rulesText, saveLimits } from "./limits.ts";
@@ -13,13 +11,21 @@ import { mergePositions, readPropr } from "./propr-sync.ts";
 import { readRegimeNow, regimeFit, regimeStale } from "./regime.ts";
 import type { Journal, JournalData, Meta, RegimeCache } from "./store.ts";
 import { newId, parseLine, parseNum } from "./util.ts";
-import { cleanDeskSettings, feedRow } from "../feed.ts";
-import type { Report } from "../types.ts";
+import { NO_RESEARCH, checkPlan, parsePlanInput, type Plan, type PlanChecks, type PlanInput } from "./plan.ts";
+import { stopValid } from "./plan-math.ts";
+import { applyStops, cooldownView, emptyCooldown, readCooldown, recordStopOuts, type CooldownDoc } from "./cooldown.ts";
+import { cleanDeskSettings } from "../feed.ts";
+import { readRuns, type FeedRow } from "./today.ts";
 import { MAX_IMAGE_BYTES, readScreenshot } from "./vision.ts";
 import { normalizeCoins, parseBranchConfig } from "../branches/config.ts";
 import { loadCandles } from "../branches/candles.ts";
 import { NoPriceDataError, runBranch } from "../branches/sim.ts";
 import { Branches } from "../branches/store.ts";
+import { parseThesisInput, cleanCoin } from "./thesis.ts";
+import { LockedError, generate, researchEnabled, type ResearchDeps } from "../research/run.ts";
+import { ResearchStore } from "../research/store.ts";
+import { ResearchError } from "../research/claude.ts";
+import { planView, researchPlan } from "../research/plan.ts";
 
 type Env = Record<string, string | undefined>;
 export type AppDeps = {
@@ -30,6 +36,8 @@ export type AppDeps = {
   readRegimeFn?: (env: Env, now: number) => Promise<RegimeCache>;
   /** Daily candles for a branch replay; tests pass fixtures. */
   loadCandlesFn?: typeof loadCandles;
+  /** Stand-ins for the research desk's Claude call, Hyperliquid read and regime read (tests). */
+  research?: Omit<ResearchDeps, "env" | "journal">;
   /** How long a page load waits for a due Propr or regime read before answering with the last one. */
   waitMs?: number;
 };
@@ -67,12 +75,15 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const { env, journal } = deps;
   const readP = deps.readProprFn ?? readPropr;
   const readR = deps.readRegimeFn ?? readRegimeNow;
+  const researchDeps = deps.research;
   const candlesFor = deps.loadCandlesFn ?? loadCandles;
   const branches = new Branches(journal.kv);
   const WAIT = deps.waitMs ?? 8000;
   const PASSWORD = env.JOURNAL_PASSWORD?.trim() || "";
   const proprOn = !!env.PROPR_API_KEY?.trim();
   const SYNC_MS = Math.max(30, Number(env.JOURNAL_PROPR_SYNC_SECONDS) || 60) * 1000;
+  const research = new ResearchStore(journal.kv);
+  const researchOn = researchEnabled(env);
 
   // ---------- state ----------
 
@@ -95,7 +106,44 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return gateCheck(draft, { rows: c.rows, stats: c.stats, G: c.G, now, regime: regimeFit(c.reg?.m ?? null, draft.pair, draft.side), propr: c.live });
   }
 
-  function state(d: JournalData, meta: Meta) {
+  /** The calm checks for a plan against the journal as saved; losing closes not yet in the cooldown count too. */
+  function planChecks(d: JournalData, meta: Meta, cd: CooldownDoc, p: PlanInput, now: number): PlanChecks {
+    const c = context(d, meta, now);
+    const cooldown = cooldownView(applyStops(cd, c.rows, c.G, now).doc, now);
+    return checkPlan(p, { rows: c.rows, stats: c.stats, G: c.G, now, regime: regimeFit(c.reg?.m ?? null, p.pair, p.side), propr: c.live, cooldown, theses: d.theses });
+  }
+
+  /** A placed plan's journal trade: average entry, the stop's loss as risk, the ladder and the plan's id. */
+  function tradeFromPlan(plan: Plan, checks: PlanChecks, filled: boolean, now: number): Trade {
+    const g = checks.gate!;
+    const m = g.per[plan.account];
+    return {
+      id: newId(),
+      account: plan.account,
+      pair: plan.pair,
+      side: plan.side,
+      order: filled ? null : "limit",
+      entry: checks.math!.avgEntry,
+      stop: plan.stop,
+      target: plan.target,
+      risk_pct: Math.round(checks.math!.lossPct! * 1000) / 1000,
+      leverage: plan.account === "propr" ? m.setLev : null,
+      status: filled ? "open" : "planned",
+      exit: null,
+      result_pct: null,
+      opened: new Date(now).toISOString(),
+      closed: null,
+      source: "manual",
+      propr_key: null,
+      line: "",
+      note: plan.note,
+      gate: { verdict: "go", reasons: [], override: false, by: "app", checked_at: new Date(now).toISOString(), regime: g.regime?.note ?? null },
+      ladder: plan.ladder,
+      plan_id: plan.id,
+    };
+  }
+
+  function state(d: JournalData, meta: Meta, cd: CooldownDoc = emptyCooldown()) {
     const c = context(d, meta);
     const pend = pendingLoosen(c.d.gate, c.now);
     const p = meta.propr;
@@ -108,6 +156,9 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       rows: c.rows.slice().reverse(),
       stats: c.stats,
       payouts: c.d.payouts,
+      theses: c.d.theses,
+      plans: c.d.plans.slice().sort((a, b) => b.created.localeCompare(a.created)).slice(0, 50).map((p) => planView(p, c.now)),
+      cooldown: cooldownView(cd, c.now),
       propr: { enabled: proprOn, readAt: p.live?.readAt ?? null, error: p.error, last: p.last, live: p.live ? { ...p.live, openRiskUsd: Number.isFinite(p.live.openRiskUsd) ? p.live.openRiskUsd : null } : null },
       regime: c.reg?.m ? { headline: c.reg.m.headline, label: c.reg.m.label, asOf: c.reg.m.asOf } : null,
       regimeError: c.reg?.error ?? null,
@@ -116,7 +167,16 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     };
   }
 
-  const fullState = async () => state(await journal.read(), await journal.meta());
+  /** Catch any losing close not yet in the cooldown (whatever closed it), then read the state. */
+  async function reconcile(d: JournalData, now = Date.now()): Promise<CooldownDoc> {
+    const G = limitsNow(d.gate, now);
+    return recordStopOuts(journal.kv, computeRows(d, G), G, now);
+  }
+  async function fullState() {
+    const d = await journal.read();
+    const [cd, note, review] = await Promise.all([reconcile(d), research.latest("note").catch(() => null), research.latest("review").catch(() => null)]);
+    return { ...state(d, await journal.meta(), cd), research: { enabled: researchOn, note, review } };
+  }
 
   // ---------- Propr and regime reads, when due ----------
 
@@ -138,6 +198,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
           }),
         );
         await journal.updateMeta((m) => void (m.propr = { live: r.live, at: now, triedAt: now, error: null, last: res }));
+        if (res.closed.length) await reconcile(await journal.read(), now);
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         await journal.updateMeta((m) => void (m.propr = { ...m.propr, triedAt: now, error: msg })).catch(() => {});
@@ -248,7 +309,6 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
 
   // ---------- Today: the scan's last runs, as it wrote them ----------
 
-  type FeedRow = ReturnType<typeof feedRow>;
   /** Drops the request bodies and order ids from the executor's block; the page shows plans, not payloads. */
   const slimRun = (r: FeedRow) => {
     const ex = r.report?.execution;
@@ -259,14 +319,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return ex ? { ...r, report: { ...r.report, execution: { ...ex, decisions: (ex.decisions ?? []).map(strip), previews: (ex.previews ?? []).map(strip) } } } : r;
   };
 
-  async function todayRuns(): Promise<{ runs: FeedRow[]; source: string }> {
-    const runs = (await journal.kv.list("feed:runs", 8)) as FeedRow[];
-    if (runs.length || journal.kv.kind !== "file") return { runs, source: journal.kv.kind === "redis" ? "feed" : journal.kv.kind };
-    // Local runs with no feed: the last scan on this machine (bun run scan writes out/latest.json).
-    const p = join(process.cwd(), "out/latest.json");
-    if (!existsSync(p)) return { runs: [], source: "none" };
-    return { runs: [feedRow(JSON.parse(readFileSync(p, "utf8")) as Report, "local scan")], source: "local scan" };
-  }
+  const todayRuns = () => readRuns(journal.kv, 8);
 
   /** The path asked for. On Vercel every path is rewritten to /api/server?__path=/<path>. */
   function pathOf(url: URL): string {
@@ -304,19 +357,127 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       return json({ draft: filled, missing, gate: gateFor(await journal.read(), await journal.meta(), draft) });
     }
 
+    // ---------- Plans: an order is only ever a written plan that passed the calm checks ----------
+
+    if (method === "POST" && path === "/api/plans/check") {
+      const p = parsePlanInput((await req.json().catch(() => ({}))) as Record<string, unknown>);
+      const now = Date.now();
+      return json({ checks: planChecks(await journal.read(), await journal.meta(), await readCooldown(journal.kv, now), p, now) });
+    }
+
+    if (method === "POST" && path === "/api/plans") {
+      const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+      const p = parsePlanInput(b);
+      const now = Date.now();
+      const meta = await journal.meta();
+      const cd = await readCooldown(journal.kv, now);
+      // Checked and saved in one change, so two quick taps can't both pass.
+      const plan = await journal.update((d) => {
+        const checks = planChecks(d, meta, cd, p, now);
+        const plan: Plan = {
+          id: newId(),
+          created: new Date(now).toISOString(),
+          account: p.account,
+          pair: p.pair,
+          side: p.side,
+          ladder: p.ladder,
+          stop: p.stop,
+          target: p.target,
+          note: typeof b.note === "string" ? b.note.slice(0, 500) : "",
+          status: b.place === true ? (checks.ok ? "placed" : "refused") : "draft",
+          trade_id: null,
+          checks,
+          ...NO_RESEARCH,
+        };
+        if (plan.status === "placed") {
+          const t = tradeFromPlan(plan, checks, b.filled === true, now);
+          d.trades.push(t);
+          plan.trade_id = t.id;
+        }
+        d.plans.push(plan);
+        return plan;
+      });
+      return json({ plan, saved: plan.status, state: await fullState() });
+    }
+
+    const plm = /^\/api\/plans\/([A-Za-z0-9]+)(\/place|\/research)?$/.exec(path);
+    if (plm) {
+      const [, id, sub] = plm as unknown as [string, string, string | undefined];
+      const place = sub === "/place";
+      const missing = Symbol("missing");
+      // Research this plan once (src/research/plan.ts). Advice only: never a block, never changes the checks.
+      if (sub === "/research") {
+        if (method !== "POST") return bad("Method not allowed", 405);
+        if (!(await journal.read()).plans.some((x) => x.id === id)) return bad("No such plan", 404);
+        if (!researchOn) return json({ enabled: false, error: "Research is off: ANTHROPIC_API_KEY is not set on the server." }, 503);
+        const out = await researchPlan(id, { env, journal, readRegimeFn: readR, ...(researchDeps ?? {}) }, Date.now());
+        if (out.kind === "missing") return bad("No such plan", 404);
+        if (out.kind === "blocked") return bad(out.error, out.status);
+        if (out.kind === "failed") return json({ error: out.error, plan: out.plan, state: await fullState() }, 502);
+        return json({ plan: out.plan, research: out.plan.research, state: await fullState() });
+      }
+      if (method === "DELETE" && !sub) {
+        const r = await journal.update((d) => {
+          const x = d.plans.find((y) => y.id === id);
+          if (!x) return missing;
+          if (x.status === "placed") return "A placed plan stays in the journal.";
+          d.plans = d.plans.filter((y) => y.id !== id);
+          return null;
+        });
+        if (r === missing) return bad("No such plan", 404);
+        if (typeof r === "string") return bad(r);
+        return json({ state: await fullState() });
+      }
+      if (method === "POST" && place) {
+        const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+        const now = Date.now();
+        const meta = await journal.meta();
+        const cd = await readCooldown(journal.kv, now);
+        const r = await journal.update((d) => {
+          const x = d.plans.find((y) => y.id === id);
+          if (!x) return missing;
+          if (x.status === "placed") return "This plan is already placed.";
+          const checks = planChecks(d, meta, cd, { account: x.account, pair: x.pair, side: x.side, ladder: x.ladder, stop: x.stop, target: x.target }, now);
+          x.checks = checks;
+          if (!checks.ok) {
+            x.status = "refused";
+            return structuredClone(x);
+          }
+          const t = tradeFromPlan(x, checks, b.filled === true, now);
+          d.trades.push(t);
+          x.status = "placed";
+          x.trade_id = t.id;
+          return structuredClone(x);
+        });
+        if (r === missing) return bad("No such plan", 404);
+        if (typeof r === "string") return bad(r);
+        return json({ plan: r, saved: r.status, state: await fullState() });
+      }
+      return bad("Method not allowed", 405);
+    }
+
     if (method === "POST" && path === "/api/trades") {
       const b = (await req.json()) as Record<string, unknown>;
       const { draft, filled, missing } = toDraft(b);
       if (!draft) return bad(`Missing ${missing.join(" and ")}`);
       let kind = String(b.kind || "open");
       if (!["open", "planned", "attempt", "override"].includes(kind)) return bad("Unknown kind");
+      // "I already entered it" is a fact, not an order, but it still needs a stop.
+      if (kind === "override" && !stopValid(draft.side, [{ price: draft.entry, size: 1 }], draft.stop)) return bad("An entry logged against the gate still needs a stop on the right side of the entry.");
       const meta = await journal.meta();
       const now = Date.now();
+      const cd = await readCooldown(journal.kv, now);
       const t = await journal.update((d) => {
         // Gated against the journal as saved, inside the same change, so two quick taps can't both slip through.
         const g = gateFor(d, meta, draft, now);
         const m = g.per[draft.account];
-        if ((kind === "open" || kind === "planned") && !m.go) kind = "attempt";
+        // The calm checks too, with the single entry as a one-rung ladder sized at the risk given or the cap, so this
+        // form can't route around a written plan.
+        const dist = draft.stop != null ? Math.abs(draft.entry - draft.stop) : 0;
+        const accountSize = context(d, meta, now).stats[draft.account].size;
+        const units = dist > 0 ? (accountSize * m.risk) / 100 / dist : 1;
+        const calm = planChecks(d, meta, cd, { account: draft.account, pair: draft.pair, side: draft.side, ladder: [{ price: draft.entry, size: units }], stop: draft.stop, target: draft.target, leverage: draft.leverage }, now);
+        if ((kind === "open" || kind === "planned") && (!m.go || !calm.ok)) kind = "attempt";
         const t: Trade = {
           id: newId(),
           account: draft.account,
@@ -337,7 +498,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
           propr_key: null,
           line: typeof b.line === "string" ? b.line.slice(0, 300) : "",
           note: typeof b.note === "string" ? b.note.slice(0, 500) : "",
-          gate: stamp(g, draft.account, kind === "override", "app", now),
+          gate: { ...stamp(g, draft.account, kind === "override", "app", now), ...(calm.ok ? {} : { verdict: "block" as const, reasons: calm.blocks.slice(0, 12) }) },
         };
         d.trades.push(t);
         return t;
@@ -396,6 +557,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         });
         if (r === missing) return bad("No such trade", 404);
         if (typeof r === "string") return bad(r);
+        // A loss starts the cooldown (fullState would catch it too; this makes the write explicit).
+        await reconcile(await journal.read(), now);
         return json({ state: await fullState() });
       }
       if (act === "cancel" || act === "edit") {
@@ -526,6 +689,55 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       }
       if (method === "DELETE") return (await branches.remove(id)) ? json({ ok: true }) : bad("No such branch", 404);
       return bad("Method not allowed", 405);
+    }
+
+    // ---------- Theses: his own, per coin ----------
+
+    const thm = /^\/api\/theses\/([^/]+)$/.exec(path);
+    if (thm) {
+      const coin = cleanCoin(decodeURIComponent(thm[1]!));
+      if (method === "PUT") {
+        const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!b || typeof b !== "object") return bad("Send the thesis as JSON");
+        const r = parseThesisInput(coin, b, Date.now());
+        if ("error" in r) return bad(r.error);
+        await journal.update((d) => void (d.theses = [...d.theses.filter((t) => t.coin !== r.thesis.coin), r.thesis].sort((x, y) => x.coin.localeCompare(y.coin))));
+        return json({ state: await fullState() });
+      }
+      if (method === "DELETE") {
+        const found = await journal.update((d) => {
+          const n = d.theses.length;
+          d.theses = d.theses.filter((t) => t.coin !== coin);
+          return d.theses.length !== n;
+        });
+        return found ? json({ state: await fullState() }) : bad("No thesis for that coin", 404);
+      }
+      return bad("Method not allowed", 405);
+    }
+
+    // ---------- Research: the desk note (read only) and the weekly review ----------
+
+    if (method === "GET" && path === "/api/research") {
+      const now = Date.now();
+      const [note, review, rn, rr] = await Promise.all([research.latestNote(), research.latestReview(), research.running("note", now), research.running("review", now)]);
+      return json({ enabled: researchOn, note, review, running: { note: rn, review: rr } });
+    }
+
+    // The note is written on its schedule only (`bun run research note`); the review keeps its button.
+    if (path === "/api/research/review") {
+      if (method !== "POST") return bad("Method not allowed", 405);
+      if (!researchOn) return json({ enabled: false, error: "Research is off: ANTHROPIC_API_KEY is not set on the server." }, 503);
+      const now = Date.now();
+      if (await research.running("review", now)) return json({ error: "A weekly review is already being written.", running: true }, 409);
+      const soon = await research.tooSoon("review", now);
+      if (soon) return json({ error: `The last weekly review was written at ${soon.last_created.slice(11, 16)} UTC. The next one can be written from ${soon.retry_at.slice(11, 16)} UTC.`, ...soon }, 429);
+      try {
+        return json({ review: await generate("review", { env, journal, readRegimeFn: readR, ...(researchDeps ?? {}) }, now) });
+      } catch (e) {
+        if (e instanceof LockedError) return json({ error: e.message, running: true }, 409);
+        if (e instanceof ResearchError) return bad(e.message, 502);
+        throw e;
+      }
     }
 
     if (method === "POST" && path === "/api/screenshot") {

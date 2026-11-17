@@ -50,7 +50,6 @@ reproduce Hyperion exactly.
 | `--color-green`, `--color-green-text`, `--color-green-bg` | up / positive |
 | `--color-red`, `--color-red-text`, `--color-red-bg`, `--color-red-accent` | down / negative / danger |
 | `--color-amber`, `--color-amber-bg`, `--color-info`, `--color-info-bg` | warning, informational; info also marks model inference (HYP claims, LLM-proposed edges) |
-| `--color-flash-up`, `--color-flash-down` | tick flash |
 | `--color-scrim`, `--color-focus`, `--shadow-overlay` | modal scrim, focus ring, overlay shadow |
 | `--color-scrollbar`, `--color-scrollbar-hover` | scrollbar thumb |
 | `--color-src-hl` | Hyperliquid provenance tag |
@@ -94,3 +93,10 @@ under its own selector (`:root[data-theme='<id>'] .btn--neutral { … }`):
 Keep the Hyperion rules that are about meaning, not looks: color is never the
 only signal, projections never use green/red, text contrast ≥ 4.5:1 for body
 text on its surface.
+
+Calm desk rules (`docs/calm-desk-spec.md` §4, enforced by
+`web/src/lib/calm.test.ts`): the green/red, momentum and drawdown tokens are
+muted (OKLCH chroma ≤ 0.10) and the up/down text tokens clear 4.5:1 on
+`--color-panel`; there is no tick-flash token. Transitions and animations are
+300 ms or longer, eased (`--ease-calm`), never infinite, and off under
+`prefers-reduced-motion`.

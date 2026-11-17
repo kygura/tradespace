@@ -15,6 +15,7 @@ import {
 } from 'lightweight-charts'
 import { fundingAprPct, INTERVALS, type Interval } from '../../../lib/hl'
 import { useCandles, type ChartBar } from '../../../lib/hooks'
+import { PRICE_CADENCE_MS } from '../../../lib/ease'
 import { useHlReconnect, useHlSubscription, type WsCandle } from '../../../lib/hlWs'
 import { px as fmtPrice } from '../../../lib/num'
 import { useScheme, useTheme } from '../../themes/registry'
@@ -28,7 +29,8 @@ import { alpha, css } from './theme'
 // one chart that isn't Recharts: it has to hold thousands of bars,
 // pan/zoom, and stack panes on one time axis. Panes: price + volume, and a
 // funding APR strip. Scrolling left pages in older history; the newest bar
-// streams live over Hyperliquid's websocket.
+// follows Hyperliquid's websocket, batched to one update every few seconds
+// (calm desk: no per-tick movement).
 //
 // Trimmed for the desk: candles and funding come straight from Hyperliquid's
 // public API (lib/hl.ts), so there is one source and no open-interest or
@@ -63,7 +65,7 @@ const fmtPct = (v: number, o: { decimals?: number; sign?: boolean } = {}) => {
 }
 
 const TERMS: readonly Term[] = [
-  ['Candles', 'One bar per timeframe step, in UTC. Green closed at or above its open, red below. The newest bar updates live.'],
+  ['Candles', 'One bar per timeframe step, in UTC. Green closed at or above its open, red below. The newest bar updates every few seconds.'],
   ['O H L C · Δ', 'In the readout: open, high, low and close of the bar under the cursor (the latest bar otherwise). Δ is the close against the previous bar\'s close.'],
   ['Volume', 'Bars at the bottom of the price pane: amount traded in the bar, in coins, coloured like its candle.'],
   ['Funding', 'Its own strip under the price: the mean hourly funding rate during the bar, scaled to a yearly percent. Green above zero means longs paid shorts; red below zero means shorts paid longs.'],
@@ -202,8 +204,8 @@ export function MarketChart({
     if (!el || !hasBars) return
     const text = css('--color-text-secondary', '#928d86')
     const border = css('--color-border', 'rgba(255,255,255,0.08)')
-    const up = css('--color-green', '#38a67c')
-    const down = css('--color-red', '#bc263e')
+    const up = css('--color-green', '#6ea788')
+    const down = css('--color-red', '#c58484')
     const primary = css('--color-text-primary', '#ffffff')
     const font = css('--font-mono', 'ui-monospace, monospace')
 
@@ -340,9 +342,12 @@ export function MarketChart({
       (prev.len === bars.length || (prev.len + 1 === bars.length && prev.last < last))
 
     if (liveOnly) {
-      const b = bars[bars.length - 1]!
-      s.candle.update({ time: sec(b.t), open: b.o, high: b.h, low: b.l, close: b.c })
-      s.vol?.update({ time: sec(b.t), value: b.v, color: volColor(b) })
+      // A batch can close one bar and open the next: settle the closed bar (still the series' last) before adding the new one.
+      const fresh = bars.length > prev.len ? bars.slice(-2) : bars.slice(-1)
+      for (const b of fresh) {
+        s.candle.update({ time: sec(b.t), open: b.o, high: b.h, low: b.l, close: b.c })
+        s.vol?.update({ time: sec(b.t), value: b.v, color: volColor(b) })
+      }
     } else {
       const ts = chart.timeScale()
       const keep =
@@ -369,10 +374,15 @@ export function MarketChart({
     pushed.current = { version: chartVersion, generation: data.generation, first, last, len: bars.length, funded: data.fundingFrom != null }
   }, [data.bars, data.generation, data.hasMore, data.fundingFrom, chartVersion])
 
-  // ── live: newest bar over the websocket; refetch the head after a drop ──
-  useHlSubscription<WsCandle>(coin ? { type: 'candle', coin, interval: tf } : null, (c) => {
-    data.applyLive({ t: c.t, o: Number(c.o), h: Number(c.h), l: Number(c.l), c: Number(c.c), v: Number(c.v) })
-  })
+  // ── live: newest bar over the websocket, one batch per PRICE_CADENCE_MS (the latest value of each bar, so a bar
+  // that closes inside a window keeps its close); refetch the head after a drop ──
+  useHlSubscription<WsCandle>(
+    coin ? { type: 'candle', coin, interval: tf } : null,
+    (c) => {
+      data.applyLive({ t: c.t, o: Number(c.o), h: Number(c.h), l: Number(c.l), c: Number(c.c), v: Number(c.v) })
+    },
+    { everyMs: PRICE_CADENCE_MS, keyOf: (c) => c.t },
+  )
   useHlReconnect(data.refreshHead)
 
   const legendBar = useMemo(() => {
@@ -423,7 +433,7 @@ export function MarketChart({
           skeleton={
             <div className="flex flex-col gap-2 p-[var(--panel-pad)]">
               <SkeletonRows />
-              <span className="text-xs text-text-secondary text-center pulse-label">Loading candles from Hyperliquid…</span>
+              <span className="text-xs text-text-secondary text-center busy-label">Loading candles from Hyperliquid…</span>
             </div>
           }
           empty={{ label: `Hyperliquid has no ${TF_LABEL[tf]} candles for ${coin}. Check the ticker: it must be a perp listed there.` }}
@@ -441,7 +451,7 @@ export function MarketChart({
                 />
                 {/* The readout sits over the chart: it changes on every mouse move, and in the flow it would push the page around. */}
                 {legendBar && <Legend coin={coin} tf={tf} {...legendBar} overlays={overlays} />}
-                {data.loadingOlder && <span className="absolute left-2 bottom-8 text-xs text-text-secondary pulse-label">Loading history…</span>}
+                {data.loadingOlder && <span className="absolute left-2 bottom-8 text-xs text-text-secondary busy-label">Loading history…</span>}
               </div>
             </>
           )}

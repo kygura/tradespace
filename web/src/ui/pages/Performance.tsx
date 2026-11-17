@@ -7,8 +7,10 @@ import { RDistChart, RDistGuide } from '../components/charts/RDistChart'
 import { fmt, pct, rMult, signClass, usd, usdSigned } from '../../lib/num'
 import { byCoin, byWeekday, closedRows, equityCurve, maxDrawdownPct, perfStats, rBuckets, type Group, type Scope } from '../../lib/perf'
 import type { DeskState, Row } from '../../lib/types'
+import { WeeklyReviewPanel, useResearch } from '../components/research'
 
-// Performance: everything here is worked out in the browser from the journal's closed trades (lib/perf.ts).
+// Performance: everything here is worked out in the browser from the journal's closed trades (lib/perf.ts), except the
+// weekly review at the bottom, which the server writes (docs/research-spec.md).
 
 const TABS = [
   { to: '/performance/all', label: 'Combined', short: 'Both' },
@@ -48,6 +50,9 @@ export function Performance({ state }: { state: DeskState }) {
     }
   }, [state.rows, state.stats, scope])
 
+  // The weekly review: read once when the screen opens and after a run, never polled.
+  const research = useResearch()
+
   if (!scope || !calc) return <Navigate to="/performance/all" replace />
   const s = calc.stats
 
@@ -56,7 +61,7 @@ export function Performance({ state }: { state: DeskState }) {
       <SectionTabs label="account" tabs={TABS} />
       {s.closed === 0 ? (
         <Panel>
-          <EmptyBlock label={`No closed trades on ${NAME[scope]} yet. Close a trade in the Journal and its result shows here.`} />
+          <EmptyBlock label={`No closed trades on ${NAME[scope]} yet. Nothing to review; results show here once a trade closes.`} />
         </Panel>
       ) : (
         <>
@@ -123,6 +128,7 @@ export function Performance({ state }: { state: DeskState }) {
           </div>
         </>
       )}
+      <WeeklyReviewPanel r={research} />
     </PageContainer>
   )
 }

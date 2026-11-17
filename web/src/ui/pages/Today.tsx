@@ -1,19 +1,21 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { Badge, Button, DataTable, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, SkeletonRows, type Column, type Term } from '../components'
+import { Badge, Button, DataTable, EasedNumber, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, SkeletonRows, type Column, type Term } from '../components'
 import { MarketChart, type PriceLevel } from '../components/charts/MarketChart'
 import { api, errText } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
 import { fundingAprPct, type Market } from '../../lib/hl'
+import { prefersReducedMotion } from '../../lib/ease'
 import { useMarkets, useStoredTf } from '../../lib/hooks'
 import { ladderRungs, regimeTitle, todayIdeas, type IdeaRow } from '../../lib/ideas'
+import { UNIVERSE } from '../../lib/research'
+import { DeskNotePanel, useResearch } from '../components/research'
 import { ago, fmt, pct, px, signClass, usd, usdCompact, when } from '../../lib/num'
 import type { DeskSettings, TodayFeed } from '../../lib/types'
 
-// Today: the regime, his markets from Hyperliquid, the selected coin's chart, the scan's ideas and the auto-trader
+// Today: the regime, the desk note, his markets from Hyperliquid, the selected coin's chart, the scan's ideas and the auto-trader
 // settings. Markets and the chart need nothing but Hyperliquid; the regime and the ideas show when they're there.
 
-const UNIVERSE = ['BTC', 'ETH', 'HYPE', 'SOL', 'LIT', 'ZEC', 'XPL']
 const COINS_KEY = 'tradespace.coins'
 
 function loadCoins(): string[] {
@@ -45,7 +47,7 @@ const MARKET_TERMS: readonly Term[] = [
 ]
 
 export function Today() {
-  const { state, today, todayError, todayLoading, loadToday, gateIt, setTodaySettings } = useDesk()
+  const { state, today, todayError, todayLoading, loadToday, writePlan, setTodaySettings } = useDesk()
   const navigate = useNavigate()
   const markets = useMarkets()
   const [extra, setExtra] = useState(loadCoins)
@@ -54,6 +56,8 @@ export function Today() {
   const [tf, setTf] = useStoredTf()
   const [add, setAdd] = useState('')
   const [addError, setAddError] = useState<string | null>(null)
+  // The desk note: read once when Today opens and after a fresh note is written, never polled.
+  const research = useResearch()
 
   useEffect(() => {
     loadToday()
@@ -129,7 +133,7 @@ export function Today() {
         </span>
       ),
     },
-    { key: 'px', label: 'Price', priority: 1, align: 'right', sortValue: (m) => m.mark, render: (m) => px(m.mark) },
+    { key: 'px', label: 'Price', priority: 1, align: 'right', sortValue: (m) => m.mark, render: (m) => <EasedNumber value={m.mark} /> },
     { key: 'chg', label: '24 h', priority: 1, align: 'right', sortValue: (m) => m.changePct, render: (m) => <span className={signClass(m.changePct)}>{pct(m.changePct)}</span> },
     { key: 'fh', label: 'Funding / h', priority: 3, align: 'right', sortValue: (m) => m.funding, render: (m) => <span className={signClass(m.funding)}>{pct(m.funding * 100, 4)}</span> },
     { key: 'fy', label: 'Funding / yr', priority: 2, align: 'right', sortValue: (m) => m.funding, render: (m) => <span className={signClass(m.funding)}>{pct(fundingAprPct(m.funding), 1)}</span> },
@@ -137,9 +141,24 @@ export function Today() {
     { key: 'vol', label: 'Volume 24 h', priority: 4, align: 'right', sortValue: (m) => m.volumeUsd, render: (m) => usdCompact(m.volumeUsd) },
   ]
 
-  const sendToGate = (x: IdeaRow) => {
+  // "Write a plan": the idea's ladder, stop and target go into the Journal's plan form. Nothing is saved or placed
+  // until he does it there.
+  const toPlan = (x: IdeaRow) => {
     const i = x.idea
-    gateIt({ account: 'propr', pair: i.coin, side: i.side, entry: i.entry, stop: i.stop, target: i.target, risk_pct: null, leverage: x.preview?.plan?.proprLeverage ?? null })
+    const p = x.preview?.plan
+    const prices = ladderRungs(i, p)
+    const given = (p?.rungs ?? []).filter((r) => Number.isFinite(r.px) && r.px > 0)
+    const sizes = given.length === prices.length && given.every((r) => r.qty != null && r.qty > 0) ? given.map((r) => r.qty as number) : null
+    const even = p?.qty != null && p.qty > 0 ? p.qty / prices.length : null
+    writePlan({
+      account: 'propr',
+      pair: i.coin,
+      side: i.side,
+      ladder: prices.map((price, k) => ({ price, size: sizes?.[k] ?? even })),
+      stop: i.stop,
+      target: i.target,
+      note: String(i.setup).replace(/_/g, ' '),
+    })
     navigate('/journal')
   }
 
@@ -181,10 +200,10 @@ export function Today() {
           tier="ghost"
           onClick={(e) => {
             e.stopPropagation()
-            sendToGate(x)
+            toPlan(x)
           }}
         >
-          Gate it
+          Write a plan
         </Button>
       ),
     },
@@ -232,6 +251,8 @@ export function Today() {
         </div>
       </Panel>
 
+      <DeskNotePanel r={research} theses={state?.theses} />
+
       {/* Markets + chart */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-[var(--gutter)] items-start">
         <Panel className="xl:col-span-6">
@@ -263,8 +284,8 @@ export function Today() {
               )}
             </form>
             <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={MARKET_TERMS}>
-              Your coins as Hyperliquid quotes them now, refreshed every 30 seconds while this tab is open. Select a row to chart it; added coins are
-              kept in this browser.
+              Your coins as Hyperliquid quotes them, refreshed every 30 seconds while this tab is open; a new price eases into place. Select a
+              row to chart it; added coins are kept in this browser.
             </HowToRead>
           </PanelBody>
         </Panel>
@@ -313,7 +334,7 @@ export function Today() {
                   onRowClick={(x) => {
                     setIdeaKey(x.key)
                     setCoin(x.idea.coin)
-                    window.scrollTo({ top: 0, behavior: 'smooth' })
+                    window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
                   }}
                   isSelected={(x) => x.key === ideaKey}
                 />
@@ -321,8 +342,8 @@ export function Today() {
               {picked && <IdeaDetail x={picked} />}
               <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={IDEA_TERMS}>
                 What the scan found in the last 24 hours, one row per coin, side and setup. Select a row to draw its entries, stop and target on the
-                chart above. “Gate it” fills the Journal’s form with the idea and checks it against your limits; nothing is sent to an exchange from
-                this page.
+                chart above. “Write a plan” copies the idea’s ladder, stop and target into the Journal’s plan form, where you check the numbers and
+                save it. Nothing is saved or sent from this page.
               </HowToRead>
             </>
           )}

@@ -40,26 +40,26 @@
   --color-text-primary: #ffffff;
   --color-text-secondary: #928d86;
   --color-text-muted: #d5d1cd;
-  --color-green: #38a67c;
-  --color-red: #bc263e;
-  --color-red-accent: #ed3602;
+  /* Up/down muted for the calm desk (docs/calm-desk-spec.md §4); Hyperion's
+     were #38a67c / #bc263e. */
+  --color-green: #6ea788;
+  --color-red: #c58484;
+  --color-red-accent: #c58484;
   --color-amber: #ffb800;
 
   /* ── Hyperion additive layer, verbatim (meanings preserved) ──── */
-  --color-green-text: #38a67c;
-  --color-red-text: #e8677d;
+  --color-green-text: #6ea788;
+  --color-red-text: #c58484;
   --color-info: #6ea8d8;
   --color-text-disabled: #5c5751;
   --color-active: rgba(255, 255, 255, 0.08);
   --color-selected: rgba(255, 255, 255, 0.06);
   --color-scrim: rgba(0, 0, 0, 0.55);
   --color-focus: rgba(255, 255, 255, 0.9);
-  --color-green-bg: rgba(56, 166, 124, 0.12);
-  --color-red-bg: rgba(188, 38, 62, 0.12);
+  --color-green-bg: rgba(110, 167, 136, 0.12);
+  --color-red-bg: rgba(197, 132, 132, 0.12);
   --color-amber-bg: rgba(255, 184, 0, 0.1);
   --color-info-bg: rgba(110, 168, 216, 0.1);
-  --color-flash-up: rgba(56, 166, 124, 0.22);
-  --color-flash-down: rgba(188, 38, 62, 0.22);
   --shadow-overlay: 0 8px 32px rgba(0, 0, 0, 0.6);
 
   /* ── HYPERTRADE additions ────────────────────────────────────── */
@@ -72,11 +72,11 @@
      Cell BACKGROUNDS for the mindshare grid; text on them is always
      text-primary and every cell carries the signed number (color is never
      the sole signal). Bucket edges: -0.5, -0.15, +0.15, +0.5. */
-  --color-mom-neg2: rgba(188, 38, 62, 0.45);
-  --color-mom-neg1: rgba(188, 38, 62, 0.22);
+  --color-mom-neg2: rgba(197, 132, 132, 0.4);
+  --color-mom-neg1: rgba(197, 132, 132, 0.2);
   --color-mom-zero: #191613; /* = elevated */
-  --color-mom-pos1: rgba(56, 166, 124, 0.22);
-  --color-mom-pos2: rgba(56, 166, 124, 0.45);
+  --color-mom-pos1: rgba(110, 167, 136, 0.2);
+  --color-mom-pos2: rgba(110, 167, 136, 0.4);
 
   /* Projection / benchmark chart colors (§9.3). Projections are info-blue
      so speculation never wears the green/red of realized PnL. */
@@ -85,8 +85,8 @@
   --color-bench-btc: #ffb800; /* HODL-BTC benchmark line */
   --color-bench-usdc: #928d86; /* 100%-USDC benchmark line */
   --color-equity: #ffffff; /* the branch's own curve */
-  --color-drawdown-fill: rgba(188, 38, 62, 0.18);
-  --color-drawdown-line: #bc263e;
+  --color-drawdown-fill: rgba(197, 132, 132, 0.18);
+  --color-drawdown-line: #c58484;
 
   /* Cycle phases (/cycles, ported from hl-cycles), in cycle order around a
      hue wheel: blue, green, gold, orange, violet, crimson. Any two can share
@@ -163,6 +163,11 @@
   --radius-badge: 0px;
 
   --shadow-panel: none;
+
+  /* Motion (calm desk §4): every Tailwind transition-* utility without its
+     own duration-* gets a slow, eased default. */
+  --default-transition-duration: 400ms;
+  --default-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 :root {
@@ -200,6 +205,9 @@
   --seg-active: var(--color-selected);
   --seg-active-text: var(--color-text-primary);
   --seg-active-shadow: none;
+
+  /* The one easing curve for the desk's own transitions: a soft ease-out. */
+  --ease-calm: cubic-bezier(0.22, 1, 0.36, 1);
 
   color-scheme: dark;
 }
@@ -391,8 +399,8 @@ textarea:focus {
   border: 0;
   border-radius: max(0px, calc(var(--seg-radius) - var(--seg-pad) - 1px));
   transition:
-    color 100ms,
-    background-color 100ms;
+    color 400ms var(--ease-calm),
+    background-color 400ms var(--ease-calm);
 }
 .seg--md .seg-item {
   --seg-h: var(--control-md);
@@ -440,92 +448,37 @@ textarea:focus {
   border-color: rgba(88, 184, 154, 0.25);
 }
 
-/* AnimatedDigits, tick flash, pulse — Hyperion verbatim */
-.digit-cell {
-  position: relative;
-  display: inline-block;
-  overflow: hidden;
-  vertical-align: baseline;
-  line-height: 1em;
-}
-.digit-slot {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  will-change: transform, opacity;
-}
-@keyframes digit-enter {
+/* Calm motion (docs/calm-desk-spec.md §4). Hyperion's AnimatedDigits roll,
+   tick flash and infinite pulse are gone: prices ease into place in JS
+   (lib/ease.ts, EasedNumber) every few seconds, and nothing on the desk
+   blinks, flashes or loops. Every transition or animation here is 300 ms or
+   longer, eased, and finite (web/src/lib/calm.test.ts enforces it). */
+
+/* Busy or loading text: fades in once, then stays still. */
+@keyframes calm-fade-in {
   from {
-    transform: translateY(-85%);
-    opacity: 0;
+    opacity: 0.35;
   }
   to {
-    transform: translateY(0);
     opacity: 1;
   }
 }
-@keyframes digit-exit {
-  from {
-    transform: translateY(0);
-    opacity: 1;
-  }
-  to {
-    transform: translateY(85%);
-    opacity: 0;
-  }
+.busy-label {
+  animation: calm-fade-in 600ms var(--ease-calm) both;
 }
-.digit-in {
-  animation: digit-enter 220ms ease-out both;
-}
-.digit-out {
-  animation: digit-exit 220ms ease-out both;
+/* Skeleton bars (state.tsx): a still placeholder that fades in once. */
+.skeleton-bar {
+  animation: calm-fade-in 600ms var(--ease-calm) both;
 }
 
-@keyframes flash-up {
-  from {
-    background-color: var(--color-flash-up);
-  }
-  to {
-    background-color: transparent;
-  }
-}
-@keyframes flash-down {
-  from {
-    background-color: var(--color-flash-down);
-  }
-  to {
-    background-color: transparent;
-  }
-}
-.flash-up {
-  animation: flash-up 220ms linear;
-}
-.flash-down {
-  animation: flash-down 220ms linear;
-}
-
-@keyframes pulse-opacity {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.5;
-  }
-}
-.pulse-label {
-  animation: pulse-opacity 1s ease-in-out infinite;
-}
-
+/* Reduced motion: no animation or transition anywhere. */
 @media (prefers-reduced-motion: reduce) {
-  .digit-in,
-  .digit-out,
-  .flash-up,
-  .flash-down,
-  .pulse-label {
+  *,
+  *::before,
+  *::after {
     animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
   }
 }
 

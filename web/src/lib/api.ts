@@ -1,4 +1,5 @@
 // The desk's own API (src/journal/app.ts): JSON, same origin, session cookie. Any 401 means signed out.
+import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, ThesisBody, WeeklyReview } from './types'
 
 export class ApiError extends Error {
   constructor(
@@ -42,3 +43,46 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
 }
 
 export const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Request failed')
+
+// ---- Plans (docs/calm-desk-spec.md §2): the only way an entry reaches the journal as planned or open. ----
+
+export interface PlanSaveResponse {
+  plan: Plan
+  /** "placed" (a journal trade now exists), "draft" (not asked to place) or "refused" (asked, checks failed). */
+  saved: 'placed' | 'draft' | 'refused'
+  state: DeskState
+  checks?: PlanChecks
+}
+
+export const plans = {
+  /** The plan's numbers and blocks. Never saves. */
+  check: (b: PlanBody) => api<{ checks: PlanChecks }>('/api/plans/check', { body: b }),
+  /** Always saves the plan; with `place`, also logs the trade when the checks pass. */
+  save: (b: PlanBody & { note?: string; place?: boolean; filled?: boolean }) => api<PlanSaveResponse>('/api/plans', { body: b }),
+  /** Places a saved draft if it passes the checks now. */
+  place: (id: string) => api<PlanSaveResponse>(`/api/plans/${encodeURIComponent(id)}/place`, { method: 'POST', body: {} }),
+  /** Removes a draft; a placed plan stays. */
+  remove: (id: string) => api<{ state: DeskState }>(`/api/plans/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /**
+   * Researches a saved plan once (docs/research-spec.md, plan research): a minute or two. 409 while running or done,
+   * 503 when research is off, 502 when the run failed (the plan says why), 404 on an older server. The answer's
+   * fields are read defensively: `state` when the server sends it, otherwise the desk refreshes.
+   */
+  research: (id: string) => api<{ plan?: Plan; state?: DeskState }>(`/api/plans/${encodeURIComponent(id)}/research`, { method: 'POST', body: {} }),
+}
+
+// ---- Research (docs/research-spec.md): his theses, the daily desk note (read only) and the weekly review. ----
+
+export const theses = {
+  /** Writes (or replaces) his thesis for a coin. */
+  save: (coin: string, b: ThesisBody) => api<{ state: DeskState }>(`/api/theses/${encodeURIComponent(coin)}`, { method: 'PUT', body: b }),
+  remove: (coin: string) => api<{ state: DeskState }>(`/api/theses/${encodeURIComponent(coin)}`, { method: 'DELETE' }),
+}
+
+export const research = {
+  /** The latest note and review. An older server answers 404. */
+  get: () => api<ResearchFeed>('/api/research'),
+  /** Runs the weekly review now (a minute or two). 409 while one runs, 429 when the last is recent, 503 when off. The
+   *  daily note has no button: it arrives on its schedule only. */
+  review: () => api<{ review: WeeklyReview }>('/api/research/review', { method: 'POST', body: {} }),
+}

@@ -1,0 +1,52 @@
+name: research
+
+# The research desk (docs/research-spec.md): the desk note daily at 07:13 UTC, the weekly journal review on Mondays at
+# 07:43 UTC, and either one by hand (Run workflow). Each run is one Claude call (the note also searches the web) and
+# writes to the desk's Upstash store, where the journal web app reads it.
+# Repo secrets: ANTHROPIC_API_KEY, KV_REST_API_URL, KV_REST_API_TOKEN (KV_REST_API_URL may also be a repo variable,
+# as the scan workflow has it). Optional repo variable RESEARCH_MODEL (default claude-opus-5-5).
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: "What to write"
+        type: choice
+        options: [note, review]
+        default: note
+  schedule:
+    - cron: "13 7 * * *"
+    - cron: "43 7 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: research-${{ github.event.inputs.kind || github.event.schedule }}
+  cancel-in-progress: false
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Write
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          KV_REST_API_URL: ${{ secrets.KV_REST_API_URL || vars.KV_REST_API_URL }}
+          KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
+          RESEARCH_MODEL: ${{ vars.RESEARCH_MODEL }}
+          HL_CYCLES_URL: ${{ vars.HL_CYCLES_URL }}
+          KIND: ${{ github.event.inputs.kind || (github.event.schedule == '43 7 * * 1' && 'review') || 'note' }}
+        run: |
+          if [ -z "$KV_REST_API_URL" ] || [ -z "$KV_REST_API_TOKEN" ]; then
+            echo "KV_REST_API_URL and KV_REST_API_TOKEN are needed: without them the result would go to a file the runner throws away." >&2
+            exit 1
+          fi
+          bun run research "$KIND" | tee research.txt
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f research.txt ]; then { echo '```'; cat research.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; fi

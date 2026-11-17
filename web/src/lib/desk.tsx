@@ -1,14 +1,25 @@
 // The desk's client state: the session, /api/state (polled once a minute while the tab is visible, never while
-// hidden) and /api/today (read when Today opens, at most every 5 minutes, or on Refresh). Every write returns the new
-// state, which replaces this one; nothing is re-fetched after a write.
+// hidden; every 15 s while a plan's research runs, for at most 4 minutes) and /api/today (read when Today opens, at
+// most every 5 minutes, or on Refresh). Every write returns the new state, which replaces this one; nothing is
+// re-fetched after a write, except after plan research, which may answer without one.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { api, ApiError, errText, setSignedOutHandler } from './api'
-import type { DeskState, DraftFields, TodayFeed } from './types'
+import { api, ApiError, errText, plans as plansApi, setSignedOutHandler } from './api'
+import { anyResearchRunning, planResearchError, RESEARCH_POLL_MS, shouldPollResearch } from './research'
+import type { AcctId, DeskState, Side, TodayFeed } from './types'
 
 export type Session = 'checking' | 'in' | 'out' | 'unreachable'
 
-/** A draft handed to the Journal's gate from another screen ("Gate it"). */
-export type Handoff = Partial<Record<keyof DraftFields, string | number | null>> & { n: number }
+/** A plan handed to the Journal's plan form from another screen ("Write a plan"). Sizes may be blank. */
+export interface PlanHandoff {
+  account: AcctId
+  pair: string
+  side: Side
+  ladder: { price: number; size: number | null }[]
+  stop: number | null
+  target: number | null
+  note?: string
+  n: number
+}
 
 interface Desk {
   session: Session
@@ -19,18 +30,24 @@ interface Desk {
   stateError: string | null
   setState: (s: DeskState) => void
   refresh: () => Promise<void>
-  /** Bumps on every state refresh from the server, so the gate can re-check an open draft. */
+  /** Bumps on every state refresh from the server, so the plan form can re-check what's on screen. */
   refreshCount: number
   today: TodayFeed | null
   todayError: string | null
   todayLoading: boolean
   loadToday: (force?: boolean) => void
   setTodaySettings: (s: TodayFeed['settings']) => void
-  handoff: Handoff | null
-  gateIt: (d: Omit<Handoff, 'n'>) => void
+  handoff: PlanHandoff | null
+  writePlan: (d: Omit<PlanHandoff, 'n'>) => void
   signedIn: () => void
   signOut: () => Promise<void>
   retrySession: () => void
+  /** Asks the server to research a saved plan (docs/research-spec.md). Fire and forget: never awaited by a save. */
+  researchPlan: (planId: string) => void
+  /** Plans this tab asked to research and hasn't heard back on. */
+  researchPending: Record<string, true>
+  /** Why this tab's ask didn't start, per plan (an older server, research off). */
+  researchMessage: Record<string, string>
 }
 
 const Ctx = createContext<Desk | null>(null)
@@ -54,7 +71,11 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [today, setToday] = useState<TodayFeed | null>(null)
   const [todayError, setTodayError] = useState<string | null>(null)
   const [todayLoading, setTodayLoading] = useState(false)
-  const [handoff, setHandoff] = useState<Handoff | null>(null)
+  const [handoff, setHandoff] = useState<PlanHandoff | null>(null)
+  const [researchPending, setResearchPending] = useState<Record<string, true>>({})
+  const [researchMessage, setResearchMessage] = useState<Record<string, string>>({})
+  const [pollEpoch, setPollEpoch] = useState(0)
+  const pollSince = useRef<number | null>(null)
   const todayAt = useRef(0)
   const todayBusy = useRef(false)
 
@@ -108,6 +129,54 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     }
   }, [session, refresh])
 
+  // Plan research: while a plan's research runs (here or in another tab), read the state every 15 s so the result
+  // lands, and stop after 4 minutes or when none is running. No polling otherwise.
+  const plansRef = useRef(state?.plans)
+  plansRef.current = state?.plans
+  const pendingN = Object.keys(researchPending).length
+  const pendingRef = useRef(pendingN)
+  pendingRef.current = pendingN
+  const researchActive = session === 'in' && (anyResearchRunning(state?.plans) || pendingN > 0)
+  useEffect(() => {
+    if (!researchActive) {
+      pollSince.current = null
+      return
+    }
+    pollSince.current ??= Date.now()
+    const timer = setInterval(() => {
+      if (!shouldPollResearch(plansRef.current, pendingRef.current, pollSince.current, Date.now())) return clearInterval(timer)
+      if (document.visibilityState === 'visible') void refresh()
+    }, RESEARCH_POLL_MS)
+    return () => clearInterval(timer)
+  }, [researchActive, pollEpoch, refresh])
+
+  const researchPlan = useCallback(
+    (planId: string) => {
+      const drop = <T,>(rec: Record<string, T>) => {
+        const next = { ...rec }
+        delete next[planId]
+        return next
+      }
+      setResearchPending((p) => ({ ...p, [planId]: true }))
+      setResearchMessage(drop)
+      // A new ask starts a fresh 4-minute window.
+      pollSince.current = Date.now()
+      setPollEpoch((n) => n + 1)
+      plansApi
+        .research(planId)
+        .then(
+          (r) => (r?.state ? setState(r.state) : refresh()),
+          (e: unknown) => {
+            const text = planResearchError(e instanceof ApiError ? e.status : 0, e instanceof ApiError ? e.message : errText(e))
+            if (text) setResearchMessage((m) => ({ ...m, [planId]: text }))
+            return refresh()
+          },
+        )
+        .finally(() => setResearchPending(drop))
+    },
+    [refresh, setState],
+  )
+
   const loadToday = useCallback((force = false) => {
     if (todayBusy.current || (!force && Date.now() - todayAt.current < TODAY_MAX_AGE_MS)) return
     todayBusy.current = true
@@ -143,7 +212,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       loadToday,
       setTodaySettings: (settings) => setToday((t) => ({ runs: t?.runs ?? [], source: t?.source ?? 'none', settings })),
       handoff,
-      gateIt: (d) => setHandoff((h) => ({ ...d, n: (h?.n ?? 0) + 1 })),
+      writePlan: (d) => setHandoff((h) => ({ ...d, n: (h?.n ?? 0) + 1 })),
       signedIn: () => setSession('in'),
       signOut: async () => {
         await api('/api/logout', { method: 'POST' }).catch(() => {})
@@ -154,8 +223,29 @@ export function DeskProvider({ children }: { children: ReactNode }) {
         checkSession()
       },
       retrySession: checkSession,
+      researchPlan,
+      researchPending,
+      researchMessage,
     }),
-    [session, sessionError, passwordRequired, state, stateError, setState, refresh, refreshCount, today, todayError, todayLoading, loadToday, handoff, checkSession],
+    [
+      session,
+      sessionError,
+      passwordRequired,
+      state,
+      stateError,
+      setState,
+      refresh,
+      refreshCount,
+      today,
+      todayError,
+      todayLoading,
+      loadToday,
+      handoff,
+      checkSession,
+      researchPlan,
+      researchPending,
+      researchMessage,
+    ],
   )
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

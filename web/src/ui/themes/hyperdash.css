@@ -40,19 +40,21 @@
   --color-on-primary: #ffffff;
 
   /* ── Semantic ────────────────────────────────────────────────────── */
-  --color-green: #5cc09b; /* fg-green (green-7) */
-  --color-green-text: #5cc09b;
-  --color-green-bg: rgba(92, 192, 155, 0.14);
-  --color-red: #d44b62; /* fg-red (rose-7) — fills, candles, dots */
-  --color-red-text: #da6479; /* rose-6: fg-red is 4.3:1 on panel, rose-6 is 5.2:1 */
-  --color-red-bg: rgba(212, 75, 98, 0.14);
-  --color-red-accent: #fd4612;
+  /* Calm desk (docs/calm-desk-spec.md §4): Hyperdash's green-7 #5cc09b and
+     rose-7 #d44b62 are swapped for the Desk theme's mood, a muted sage and a
+     dusty clay (OKLCH chroma ≤ 0.08). Contrast on the panel: up 8.1:1, down
+     6.5:1, so one value serves text, fills, candles and dots. */
+  --color-green: #81ba9b;
+  --color-green-text: #81ba9b;
+  --color-green-bg: rgba(129, 186, 155, 0.12);
+  --color-red: #cc8b88;
+  --color-red-text: #cc8b88;
+  --color-red-bg: rgba(204, 139, 136, 0.12);
+  --color-red-accent: #cc8b88;
   --color-amber: #ffd230; /* fg-yellow (yellow-7) */
   --color-amber-bg: rgba(255, 210, 48, 0.1);
   --color-info: #5897d7; /* fg-blue (blue-7) */
   --color-info-bg: rgba(88, 151, 215, 0.12);
-  --color-flash-up: rgba(92, 192, 155, 0.18);
-  --color-flash-down: rgba(212, 75, 98, 0.18);
 
   /* ── Overlay / focus / scrollbar ─────────────────────────────────── */
   --color-scrim: rgba(0, 0, 0, 0.72); /* modal-scrim black-alpha-13 */
@@ -64,11 +66,11 @@
   --color-src-hl: #3dcdb1; /* teal-7 */
 
   /* ── Momentum ramp (chart-heatmap scale; text on it stays white) ─── */
-  --color-mom-neg2: #841d2e; /* rose-11 */
-  --color-mom-neg1: #51141e; /* rose-13 */
+  --color-mom-neg2: #623233; /* muted clay; white text 10.4:1 */
+  --color-mom-neg1: #482425;
   --color-mom-zero: #262422; /* gray-13 */
-  --color-mom-pos1: #1c4837; /* green-13 */
-  --color-mom-pos2: #297558; /* green-11 */
+  --color-mom-pos1: #1c3d2c;
+  --color-mom-pos2: #28523c; /* muted sage; white text 8.9:1 */
 
   /* ── Chart series (projections stay blue, never green/red) ──────── */
   --color-proj-line: #5897d7; /* fg-blue */
@@ -76,8 +78,8 @@
   --color-bench-btc: #efbb00; /* chart-yellow (yellow-9) */
   --color-bench-usdc: #928d86;
   --color-equity: #ffffff;
-  --color-drawdown-fill: rgba(212, 75, 98, 0.16);
-  --color-drawdown-line: #d44b62;
+  --color-drawdown-fill: rgba(204, 139, 136, 0.16);
+  --color-drawdown-line: #cc8b88;
 
   /* ── Type ────────────────────────────────────────────────────────── */
   /* One sans family for text, numbers (tnum) and controls: no monospace in
@@ -190,7 +192,7 @@
   padding-bottom: 0;
   color: var(--color-text-secondary);
   border-bottom: 0;
-  transition: color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  transition: color 400ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 :root[data-theme='hyperdash'] .app-nav-link:hover {
   color: var(--color-text-muted);
@@ -248,11 +250,11 @@
   padding-left: 12px;
   padding-right: 12px;
   transition:
-    background-color 150ms cubic-bezier(0.4, 0, 0.2, 1),
-    color 150ms cubic-bezier(0.4, 0, 0.2, 1),
-    border-color 150ms cubic-bezier(0.4, 0, 0.2, 1),
-    box-shadow 150ms cubic-bezier(0.4, 0, 0.2, 1),
-    transform 150ms cubic-bezier(0.4, 0, 0.2, 1);
+    background-color 400ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 400ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 400ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 400ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 400ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 :root[data-theme='hyperdash'] .btn:active:not(:disabled) {
   transform: scale(0.98);
@@ -282,13 +284,13 @@
   background: transparent;
 }
 :root[data-theme='hyperdash'] .btn--danger {
-  background: #51141e; /* btn-red-bg rose-13 */
+  background: #482425; /* muted clay */
   border-color: transparent;
-  color: #f5d2d8; /* btn-red-fg rose-2, 10.3:1 */
+  color: #ecd8d6; /* 10.9:1 */
 }
 :root[data-theme='hyperdash'] .btn--danger:hover:not(:disabled) {
-  background: #391017; /* rose-14 */
-  color: #da6479;
+  background: #3a2323;
+  color: var(--color-red-text);
 }
 :root[data-theme='hyperdash'] .btn--danger:disabled {
   background: transparent;
@@ -342,7 +344,7 @@
   padding-right: 12px;
 }
 :root[data-theme='hyperdash'] .dt tbody tr {
-  transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background-color 400ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Provenance tag: mono caps chip, rounded like Hyperdash's "TX"/"LIVE" tags. */
@@ -371,8 +373,8 @@
   font-size: 13px;
   padding: 0 10px;
   transition:
-    color 150ms cubic-bezier(0.4, 0, 0.2, 1),
-    background-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+    color 400ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 400ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 :root[data-theme='hyperdash'] .seg-item:hover:not(:disabled):not([aria-checked='true']) {
   color: var(--color-text-muted);

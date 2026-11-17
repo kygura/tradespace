@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router'
 import { Button } from './Button'
+import { EasedNumber } from './EasedNumber'
 import { StatusDot, type DotStatus } from './Badge'
 import { ThemeSwitcher } from './ThemeSwitcher'
 import { api, errText } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
 import { useMids } from '../../lib/hooks'
-import { ago, px } from '../../lib/num'
+import { ago } from '../../lib/num'
 import type { DeskState } from '../../lib/types'
 
 // Ported from hypertrade (src/ui/components/AppShell.tsx).
@@ -18,6 +19,7 @@ import type { DeskState } from '../../lib/types'
 
 export const NAV = [
   { to: '/today', label: 'Today', tab: 'Today', glyph: '≋' },
+  { to: '/theses', label: 'Theses', tab: 'Theses', glyph: '¶' },
   { to: '/journal', label: 'Journal', tab: 'Journal', glyph: '✎' },
   { to: '/performance', label: 'Performance', tab: 'Perf', glyph: '◢' },
   { to: '/accounts', label: 'Accounts', tab: 'Accts', glyph: '◉' },
@@ -94,7 +96,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span className="hidden 2xl:flex items-center gap-3 text-xs tabular text-text-secondary" title="Hyperliquid mid prices, refreshed every 15 seconds">
               {TICKER.map((c) => (
                 <span key={c} className="whitespace-nowrap">
-                  {c} <span className="text-text-primary">{px(mids[c])}</span>
+                  {c} <EasedNumber className="text-text-primary" value={mids[c]} />
                 </span>
               ))}
             </span>

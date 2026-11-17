@@ -3,18 +3,19 @@ import { Button } from './Button'
 import { StatusDot } from './Badge'
 import { fmtUtcStamp } from '../../lib/num'
 
-// Ported from hypertrade (src/ui/components/state.tsx), unchanged apart from the import path.
+// Ported from hypertrade (src/ui/components/state.tsx). Calm desk (docs/calm-desk-spec.md §4, §5): skeletons are still
+// bars that fade in once (no pulse), and the empty, offline and error states read calmly.
 // State vocabulary — docs/design/README.md §6. Named patterns referenced by name from
 // every API-backed surface (see §13 state → view matrix). Loading is
 // SkeletonRows only and must resolve to data, EmptyBlock, or ErrorBlock —
 // never stay pending forever. No spinners anywhere.
 
-// SkeletonRows (first load) — gray pulse bars of decreasing width. Pass
+// SkeletonRows (first load) — still gray bars of decreasing width that fade in once. Pass
 // `colSpan` to render as <tr>/<td> rows inside a <table> body; omit it for a
 // block panel and it renders plain divs instead.
 export function SkeletonRows({ rows = 3, colSpan }: { rows?: number; colSpan?: number }) {
   const bars = Array.from({ length: rows }, (_, i) => (
-    <div key={i} className="h-3 bg-elevated pulse-label" style={{ width: `${55 - i * 8}%` }} />
+    <div key={i} className="h-3 bg-elevated skeleton-bar" style={{ width: `${55 - i * 8}%` }} />
   ))
   if (colSpan != null) {
     return (
@@ -55,8 +56,8 @@ export function EmptyBlock({
 
 // OfflineBlock (API unreachable, no cached data). Never a spinner.
 export function OfflineBlock({
-  title = 'API UNREACHABLE',
-  message = 'check your connection and retry',
+  title = 'Can’t reach the desk',
+  message = 'Nothing is lost. Try again whenever you like.',
   onRetry,
   compact = false,
 }: {
@@ -73,7 +74,7 @@ export function OfflineBlock({
       <span className="text-xs text-text-secondary">{message}</span>
       {onRetry && (
         <Button tier="ghost" onClick={onRetry}>
-          RETRY
+          Try again
         </Button>
       )}
     </div>
@@ -81,7 +82,7 @@ export function OfflineBlock({
 }
 
 // ErrorBlock (request failed with a message) — the verbatim server string,
-// never paraphrased.
+// never paraphrased, in the soft down tint; one quiet retry beside it.
 export function ErrorBlock({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <div
@@ -91,7 +92,7 @@ export function ErrorBlock({ message, onRetry }: { message: string; onRetry?: ()
       <span className="text-left">{message}</span>
       {onRetry && (
         <Button tier="ghost" onClick={onRetry} className="flex-shrink-0">
-          RETRY
+          Try again
         </Button>
       )}
     </div>
@@ -147,7 +148,7 @@ export function AsyncBody<T>({
 }: AsyncBodyProps<T>) {
   const offlineText = typeof offline === 'string' && offline ? offline : offlineMessage
   if (data != null) {
-    const stale = staleError ? (error ?? (typeof offline === 'string' ? offline : offline ? (offlineMessage ?? 'api unreachable') : null)) : null
+    const stale = staleError ? (error ?? (typeof offline === 'string' ? offline : offline ? (offlineMessage ?? 'Can’t reach the desk. Showing the last read.') : null)) : null
     const none = empty && (isEmpty ? isEmpty(data) : Array.isArray(data) && data.length === 0)
     return (
       <>

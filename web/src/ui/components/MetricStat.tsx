@@ -1,6 +1,7 @@
 // Ported from hypertrade (src/ui/components/MetricStat.tsx).
 // MetricStat — docs/design/README.md §10.2/§11. One metrics-strip cell: label / value /
 // signed delta with z30 eyebrow (amber when |z| >= 2 — an unusual reading).
+import type { ReactNode } from 'react'
 
 export function MetricStat({
   label,
@@ -10,7 +11,7 @@ export function MetricStat({
   z30,
 }: {
   label: string
-  value: string
+  value: ReactNode
   delta?: string | null
   deltaPositive?: boolean | null
   z30?: number | null

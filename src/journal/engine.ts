@@ -3,6 +3,7 @@
 import { ACCT_ROOM_EPS, round2 } from "./util.ts";
 import { ACCOUNT_DEFAULT, ACCTS, DAY, DD, FEE, MAJORS, NAME, PLANS, RESET_OFFSET, firmCaps, rulesOf, tierOf, type Account, type AcctId, type Side, type Status } from "./firms.ts";
 import { RR_SLACK, type Limits } from "./limits.ts";
+import type { Rung } from "./plan-math.ts";
 
 export type GateStamp = { verdict: "go" | "block"; reasons: string[]; override: boolean; by: "app" | "propr-sync"; checked_at: string; regime: string | null };
 
@@ -31,6 +32,9 @@ export type Trade = {
   line: string;
   note: string;
   gate: GateStamp | null;
+  /** The plan's entry ladder and the plan it came from, when placed from a written plan. */
+  ladder?: Rung[] | null;
+  plan_id?: string | null;
 };
 
 export type Payout = { id: string; date: string; account: AcctId; net_usd: number; note: string };

@@ -43,7 +43,9 @@ export function pct(x: number | null | undefined, d = 2): string {
 /** R multiples, signed: +1.8R, −1R. */
 export function rMult(x: number | null | undefined, d = 2): string {
   if (!ok(x)) return DASH
-  return (x > 0 ? '+' : x < 0 ? MINUS : '') + fmt(Math.abs(x), d) + 'R'
+  // Sign from the rounded value, so −0.01R at one decimal reads 0R, not −0R.
+  const r = Number(x.toFixed(d))
+  return (r > 0 ? '+' : r < 0 ? MINUS : '') + fmt(Math.abs(x), d) + 'R'
 }
 
 /** A price at up to 6 significant digits. */

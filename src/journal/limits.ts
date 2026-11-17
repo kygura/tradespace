@@ -18,9 +18,13 @@ export type Limits = {
   cooldownMin: number;
   /** One alt (anything but BTC, ETH, SOL) open at a time across both accounts. */
   oneAlt: boolean;
+  /** Most a written plan may lose at its stop, at full fill, % of the account. */
+  planRiskPct: number;
+  /** Hours with no new entry on a coin after it stops out. */
+  coinCooldownHours: number;
 };
 
-export const LIMITS_DEFAULT: Limits = { riskBreakout: 0.5, riskPropr: 0.75, openRisk: 1, dayLossPct: 1.5, dayLosses: 2, weekLossPct: 3, minRR: 2, cooldownMin: 30, oneAlt: true };
+export const LIMITS_DEFAULT: Limits = { riskBreakout: 0.5, riskPropr: 0.75, openRisk: 1, dayLossPct: 1.5, dayLosses: 2, weekLossPct: 3, minRR: 2, cooldownMin: 30, oneAlt: true, planRiskPct: 1, coinCooldownHours: 4 };
 export const RR_SLACK = 0.05;
 export const LOOSEN_DELAY_MS = 24 * 3_600_000;
 
@@ -35,6 +39,8 @@ const NUM: Array<[NumKey, number, number, boolean, "down" | "up"]> = [
   ["weekLossPct", 0.5, 6, false, "down"],
   ["minRR", 1, 5, false, "up"],
   ["cooldownMin", 0, 240, true, "up"],
+  ["planRiskPct", 0.1, 2, false, "down"],
+  ["coinCooldownHours", 0, 48, true, "up"],
 ];
 
 export type GateDoc = { limits: Limits; pending: { limits: Limits; effectiveAt: string } | null; updatedAt: string | null };
@@ -91,6 +97,10 @@ export function rulesText(G: Limits): string[] {
     `Open risk at most ${G.openRisk}% per account${G.oneAlt ? ", and one alt open at a time" : ""}.`,
     `Day stop at −${G.dayLossPct}% or ${G.dayLosses} losses, week stop at −${G.weekLossPct}%, per account.`,
     G.cooldownMin > 0 ? `${G.cooldownMin} minutes with no new entry after a losing trade closes.` : "No cooldown after a loss.",
+    `Every order comes from a written plan with a stop, and the plan loses at most ${G.planRiskPct}% of the account at its stop, fully filled.`,
+    G.coinCooldownHours > 0
+      ? `A stop-out locks that coin for ${G.coinCooldownHours} hours; a second stop-out in a day locks every new entry until the next daily reset.`
+      : "No coin lock after a stop-out; a second stop-out in a day still locks every new entry until the next daily reset.",
     "Each firm's daily loss limit and floor must survive the stop, and size stays inside each firm's leverage and size caps.",
     "Propr leverage stays inside the regime's cap.",
     "No position that offsets one open on the other firm.",

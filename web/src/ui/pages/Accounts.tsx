@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Badge, Button, EmptyBlock, FoldPanel, HowToRead, LeanBar, MetricStat, PageContainer, Panel, PanelBody, PanelHeader, type Term } from '../components'
+import { Badge, Button, EmptyBlock, FoldPanel, HowToRead, LeanBar, MetricStat, PageContainer, Panel, PanelBody, PanelHeader, Reveal, type Term } from '../components'
 import { api, errText } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
 import { PLAN, planStage, pnlFromRoom, stopLean } from '../../lib/ideas'
@@ -19,7 +19,7 @@ const ACCT_TERMS: readonly Term[] = [
   ['Progress to target', 'profit so far against the profit the plan asks for. The bar fills as it gets closer.'],
   ['Day and week P&L', 'closed P&L for the firm’s day and for the week (from Monday 00:00 UTC), in percent of the account. The bar runs from your own stop on the left to the same distance in profit on the right; the tick is zero.'],
   ['Open risk', 'what every open trade on the account loses if all their stops fill, against your cap.'],
-  ['Room to daily limit', 'dollars the account can still lose today before the firm’s own daily loss limit, after open stops.'],
+  ['Room to daily limit', 'dollars the account can still lose today before the firm’s own daily loss limit, after open stops. Read from Propr it moves with open trades, so it shows on tap and hides again after a few seconds.'],
   ['Room to floor', 'dollars above the firm’s maximum-loss floor, after open stops.'],
 ]
 
@@ -205,7 +205,7 @@ function AccountCard({ id, s, acct, limits }: { id: AcctId; s: AcctState; acct: 
     <Panel>
       <PanelHeader title={s.firm}>
         <Badge tone={acct.stage === 'funded' ? 'green' : acct.stage === 'passed' ? 'info' : 'gray'}>{STAGE[acct.stage]}</Badge>
-        <Badge tone="gray">{s.source === 'propr' ? 'Live from Propr' : 'From the journal'}</Badge>
+        <Badge tone="gray">{s.source === 'propr' ? 'From Propr' : 'From the journal'}</Badge>
         <Button tier="ghost" aria-expanded={editing} onClick={() => setEditing((v) => !v)}>
           {editing ? 'Done' : 'Edit'}
         </Button>
@@ -227,8 +227,9 @@ function AccountCard({ id, s, acct, limits }: { id: AcctId; s: AcctState; acct: 
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 border-t border-border">
           <MetricStat label="Open risk" value={`${fmt(s.open_risk)}%`} delta={`cap ${limits.openRisk}%`} deltaPositive={s.open_risk > limits.openRisk ? false : null} />
-          <MetricStat label="Room to daily limit" value={usd(s.daily_room_usd)} delta={`firm’s ${fmt(s.daily)}% a day`} />
-          <MetricStat label={`Room to the ${s.dd}% floor`} value={usd(s.floor_room_usd)} delta={`floor at ${usd(s.floor_usd)}`} />
+          {/* From Propr these rooms are equity-based, so they move with open trades' unrealized P&L: shown on tap only (calm desk §1). */}
+          <MetricStat label="Room to daily limit" value={s.source === 'propr' ? <Reveal label="Room to daily limit">{usd(s.daily_room_usd)}</Reveal> : usd(s.daily_room_usd)} delta={`firm’s ${fmt(s.daily)}% a day`} />
+          <MetricStat label={`Room to the ${s.dd}% floor`} value={s.source === 'propr' ? <Reveal label={`Room to the ${s.dd}% floor`}>{usd(s.floor_room_usd)}</Reveal> : usd(s.floor_room_usd)} delta={`floor at ${usd(s.floor_usd)}`} />
         </div>
         {editing && (
           <div className="p-[var(--panel-pad)] border-t border-border">

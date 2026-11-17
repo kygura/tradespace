@@ -223,6 +223,49 @@ screen still loads. What the desk covers:
 - **Regime:** the scanner's own read (Hyperliquid daily candles plus hl-cycles), read hourly on page load and kept with
   the journal. It can only lower risk and cap Propr leverage.
 
+### Calm desk
+
+An order is only ever a written plan (`docs/calm-desk-spec.md`): coin, side, a ladder of entries, stop and target.
+`POST /api/plans/check` runs the calm checks (a stop, the stop's loss at most `planRiskPct` of the account, default 1%,
+the day's possible loss inside the own day stop and the firm's daily limit, no cooldown) and then the gate;
+`POST /api/plans` saves every plan, placed or not, and a placed one becomes a `planned` (or `open`) journal trade with
+its ladder. The old trade form goes through the same checks, and "I already entered it" still needs a stop. A trade that
+closes at a loss, by hand or from a Propr sync, locks that coin for `coinCooldownHours` (default 4); a second stop-out
+in one UTC day locks every new entry until the next daily reset (00:30 UTC). The locks live in KV (`journal:cooldown`),
+so a reload or a cold instance keeps them, and there is no override. Code: `src/journal/plan.ts`,
+`src/journal/plan-math.ts`, `src/journal/cooldown.ts`.
+
+### Research
+
+Research informs a plan; it never places one (`docs/research-spec.md`). He writes a thesis per coin (bias, text,
+invalidation, review-by; `PUT`/`DELETE /api/theses/:coin`), and the plan check adds a `thesis` line (with, against,
+neutral, none, or stale past its review-by date): advice, never a block. A **desk note** (daily, on its schedule
+only: there is no button, since an on-demand market read invites the impulse the desk slows down) has Claude
+(`claude-opus-5-5`, override `RESEARCH_MODEL`) read the regime, Hyperliquid funding / OI / 24 h move, the scan's latest
+ideas, open trades and theses, search the web (up to 8 searches) and write a calm note per coin with its sources. A
+**weekly review** (Mondays, and from its button) computes the week's numbers in code (`src/research/numbers.ts`,
+including `by_research`: closed trades grouped by their plan's research stance) and has Claude write findings with
+evidence from those numbers and the trades only. Both are saved to KV (`research:note(s)`, `research:review(s)`), one
+at a time (409 while one runs); the review button waits 30 minutes between runs (429). Without `ANTHROPIC_API_KEY`
+research is off (503).
+
+**Plan research** (`src/research/plan.ts`). After a plan is saved, the desk calls `POST /api/plans/:id/research`:
+Claude researches that one coin and side (web search, up to 5; the regime, the coin's funding / OI / 24 h move, his
+thesis, the plan's ladder, stop, target and note) and answers with a summary, what changed since the thesis, up to 4
+things that would prove the plan wrong beyond the stop, positioning, a stance (`supports`, `challenges`, `mixed`,
+relative to his own reasons) and sources (only URLs the search returned). Stored on the plan (`research`,
+`research_status` none / running / done / failed, `research_error`). Once per plan: 409 while running or done, 404 for
+an unknown plan, 503 without the key, 502 on a failed call (status `failed`; one retry, two attempts in all). A
+`running` one older than 6 minutes counts as failed. Advice only: never a block, never changes the checks.
+
+- `bun run research note` / `bun run research review` writes one from the command line.
+- `.github/workflows/research.yml` runs the note at 07:13 UTC daily and the review at 07:43 UTC on Mondays. Repo
+  secrets: `ANTHROPIC_API_KEY`, `KV_REST_API_URL`, `KV_REST_API_TOKEN`.
+- Rough cost at Opus 5.5 prices ($4 / $20 per million tokens in / out, plus $10 per 1,000 searches): a note is about
+  $0.30–0.60, a review about $0.05–0.25, a plan's research about $0.15–0.40.
+
+Code: `src/research/`, `src/journal/thesis.ts`.
+
 ### Deploy on Vercel (free plan)
 
 1. Vercel → Add New → Project → import `kygura/tradespace`. Leave the framework as Other; `vercel.json` sets the Bun
