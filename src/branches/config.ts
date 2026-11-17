@@ -30,7 +30,12 @@ export type BranchConfig = {
   /** Dated moves after the start, applied in date order. */
   schedule?: ScheduleStep[];
   costs?: Costs;
+  /** External cash on a schedule: positive adds money at the target weights, negative withdraws pro rata. */
+  cashflow?: Cashflow;
+  /** Length of the rolling start-date windows; default 365/90/30 (the longest that fits twice), 0 turns them off. */
+  rollingWindowDays?: number;
 };
+export type Cashflow = { amountUsd: number; every: "weekly" | "monthly" };
 
 const REBALANCE: Rebalance[] = ["none", "monthly", "weekly", "threshold5pct"];
 const COIN = /^([A-Za-z0-9]+:)?[A-Za-z0-9]+$/;
@@ -95,6 +100,15 @@ export function parseBranchConfig(raw: unknown): { ok: true; config: BranchConfi
       rebalance: o.rebalance as Rebalance,
     };
     if (o.endDate !== undefined) config.endDate = date(o.endDate, "endDate");
+    if (o.cashflow !== undefined && o.cashflow !== null) {
+      const c = obj(o.cashflow, "cashflow");
+      only(c, ["amountUsd", "every"], "cashflow");
+      const amountUsd = num(c.amountUsd, "cashflow.amountUsd", -1e12, 1e12);
+      if (amountUsd === 0) throw new Bad("cashflow.amountUsd: must not be 0");
+      if (c.every !== "weekly" && c.every !== "monthly") throw new Bad("cashflow.every: weekly or monthly");
+      config.cashflow = { amountUsd, every: c.every };
+    }
+    if (o.rollingWindowDays !== undefined && o.rollingWindowDays !== null) config.rollingWindowDays = int(o.rollingWindowDays, "rollingWindowDays", 0, 1825);
     if (o.costs !== undefined && o.costs !== null) {
       const c = obj(o.costs, "costs");
       only(c, ["feeBps", "fundingAprPct"], "costs");

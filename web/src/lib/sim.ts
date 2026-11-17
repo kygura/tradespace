@@ -30,6 +30,8 @@ export interface BranchConfig {
   schedule?: ScheduleStep[]
   dca?: { coin: string; amountUsd: number; every: 'weekly' | 'monthly' }[]
   costs?: { feeBps: number; fundingAprPct?: number }
+  cashflow?: { amountUsd: number; every: 'weekly' | 'monthly' }
+  rollingWindowDays?: number
   scenario?: unknown
 }
 export interface SimStats {
@@ -46,6 +48,14 @@ export interface SimStats {
   /** Absent on results from before costs existed. */
   feesUsd?: number
   fundingUsd?: number
+  twrPct?: number
+  netFlowUsd?: number
+}
+export interface SimRolling {
+  windowDays: number
+  stepDays: number
+  points: { ts: number; returnPct: number; vsBtcPct: number; maxDrawdownPct: number }[]
+  summary: { n: number; positivePct: number; beatBtcPct: number; p10: number; median: number; p90: number; worst: number; best: number }
 }
 export interface SimResult {
   equity: Pt[]
@@ -53,6 +63,8 @@ export interface SimResult {
   stats: SimStats
   monthly: { month: string; returnPct: number }[]
   moves?: { step: number; date: string; valueUsd: number }[]
+  twr?: Pt[]
+  rolling?: SimRolling
   montecarlo?: { median: Pt[]; p10: Pt[]; p90: Pt[] }
   warnings: string[]
 }

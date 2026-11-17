@@ -32,6 +32,18 @@ interface BranchStats {
   feesUsd: number;
   /** Funding paid by perp legs (negative = received; config.costs.fundingAprPct). */
   fundingUsd: number;
+  /** Time-weighted return: growth with external cash flows taken out. */
+  twrPct: number;
+  /** External cash in minus cash out over the run. */
+  netFlowUsd: number;
+}
+
+/** The same strategy started on many past dates and held for windowDays each. */
+export interface RollingResult {
+  windowDays: number;
+  stepDays: number;
+  points: { ts: number; returnPct: number; vsBtcPct: number; maxDrawdownPct: number }[];
+  summary: { n: number; positivePct: number; beatBtcPct: number; p10: number; median: number; p90: number; worst: number; best: number };
 }
 
 export interface MonthlyReturn {
@@ -50,8 +62,12 @@ export interface BranchResult {
   equity: EquityPoint[];
   benchmarks: { btc: EquityPoint[]; usdc: EquityPoint[] };
   stats: BranchStats;
-  /** Calendar-month returns (UTC); the first month runs from the start. */
+  /** Calendar-month returns (UTC); the first month runs from the start. Time-weighted with a cashflow. */
   monthly: MonthlyReturn[];
+  /** Growth of the starting capital with cash flows taken out; only present with a cashflow. */
+  twr?: EquityPoint[];
+  /** Rolling start-date windows; absent for scheduled branches, rollingWindowDays 0 or too short a history. */
+  rolling?: RollingResult;
   /** Scheduled moves that fell inside the replay, in fill order. Only with a schedule. */
   moves?: ExecutedMove[];
 }
@@ -139,13 +155,18 @@ function shouldRebalance(mode: BranchConfig["rebalance"], prevTs: number, ts: nu
  */
 interface RunOptions {
   costs?: BranchConfig["costs"];
+  cashflow?: BranchConfig["cashflow"];
   /** Replaces the default entry fee (fee rate x the whole target notional): a scheduled move pays only on what changes. */
   entryFeeUsd?: number;
 }
 
 interface PortfolioRun {
   equity: EquityPoint[];
+  /** Time-weighted unit index: 1 at the start (less the entry fee), cash flows taken out. */
+  index: number[];
   feesUsd: number;
+  /** External cash in minus cash out. */
+  netFlowUsd: number;
   /** Funding paid by perp legs (negative = received). */
   fundingUsd: number;
   /** Signed notional per coin on the last day (spot and longs positive, shorts negative); stables left out. */
@@ -161,8 +182,9 @@ function runPortfolio(
   dca: NonNullable<BranchConfig["dca"]> = [],
   opts: RunOptions = {},
 ): PortfolioRun {
-  const out: PortfolioRun = { equity: [], feesUsd: 0, fundingUsd: 0, exposure: new Map() };
+  const out: PortfolioRun = { equity: [], index: [], feesUsd: 0, netFlowUsd: 0, fundingUsd: 0, exposure: new Map() };
   if (grid.length === 0) return out;
+  const cashflow = opts.cashflow;
   const price = (coin: string, ts: number) => priceAt(coin, ts, candlesByCoin[coin]);
   const t0 = grid[0]!;
   const feeRate = (opts.costs?.feeBps ?? 0) / 10000;
@@ -200,6 +222,7 @@ function runPortfolio(
   };
 
   let prevTs = t0;
+  let prevValue = 0;
   for (const ts of grid) {
     if (ts !== t0) {
       // Funding accrues on the open notional for the days since the last grid point; it comes out of margin.
@@ -282,7 +305,47 @@ function runPortfolio(
       qty.set(d.coin, qty.get(d.coin)! + (spent - fee) / price(d.coin, ts));
     }
 
+    // External cash: a contribution is invested at the target weights (perp legs realize and re-enter,
+    // like a rebalance); a withdrawal sells the same fraction of every holding. Fees come out of the flow.
+    let flow = 0;
+    if (cashflow && shouldRebalance(cashflow.every, prevTs, ts)) {
+      if (cashflow.amountUsd > 0) {
+        const fee = feeRate * exposure * cashflow.amountUsd;
+        const net = cashflow.amountUsd - fee;
+        allocations.forEach((a, i) => {
+          const leg = legs[i];
+          const add = (a.weightPct / 100) * net;
+          if (leg) {
+            const px = price(a.coin, ts);
+            leg.margin = Math.max(0, legEquity(leg, px)) + add;
+            leg.entryPx = px;
+          } else qty.set(a.coin, qty.get(a.coin)! + add / price(a.coin, ts));
+        });
+        flow = cashflow.amountUsd;
+        value += net;
+        out.feesUsd += fee;
+      } else if (value > 0) {
+        const gross = Math.min(-cashflow.amountUsd, value);
+        const f = gross / value;
+        let sold = 0;
+        allocations.forEach((_, i) => (sold += notional(i, ts) * f));
+        for (const c of dcaOnly) sold += qty.get(c)! * price(c, ts) * f;
+        const fee = Math.min(gross, feeRate * sold);
+        for (const [c, q] of qty) qty.set(c, q * (1 - f));
+        for (const leg of legs) if (leg) leg.margin *= 1 - f;
+        flow = -(gross - fee);
+        value -= gross;
+        out.feesUsd += fee;
+      }
+      out.netFlowUsd += flow;
+    }
+
     out.equity.push({ ts, value });
+    const prevIndex = out.index.at(-1);
+    out.index.push(
+      prevIndex === undefined ? (initialCapitalUsd > 0 ? capital / initialCapitalUsd : 0) : prevValue > 0 ? prevIndex * ((value - flow) / prevValue) : prevIndex,
+    );
+    prevValue = value;
     prevTs = ts;
   }
   const last = grid.at(-1)!;
@@ -341,7 +404,10 @@ function runScheduled(config: BranchConfig, grid: number[], candlesByCoin: Recor
     else phases.push(p);
   }
   const equity: EquityPoint[] = [];
+  const index: number[] = [];
   const moves: ExecutedMove[] = [];
+  let netFlowUsd = 0;
+  let scale = 1; // the stitched index on the day the phase starts, before the move
   const feeRate = (opts.costs?.feeBps ?? 0) / 10000;
   let feesUsd = 0;
   let fundingUsd = 0;
@@ -351,7 +417,10 @@ function runScheduled(config: BranchConfig, grid: number[], candlesByCoin: Recor
     const slice = grid.slice(ph.from, (phases[k + 1]?.from ?? grid.length - 1) + 1);
     if (capital <= 0) {
       // Wiped out: nothing left to move. The slice's first day is the previous phase's last point.
-      for (const ts of slice.slice(1)) equity.push({ ts, value: 0 });
+      for (const ts of slice.slice(1)) {
+        equity.push({ ts, value: 0 });
+        index.push(0);
+      }
       return;
     }
     // A move pays the fee rate on the change in signed notional per coin: keeping a position open costs nothing.
@@ -367,15 +436,22 @@ function runScheduled(config: BranchConfig, grid: number[], candlesByCoin: Recor
       entryFeeUsd = feeRate * turnover;
     }
     const run = runPortfolio(ph.allocations, config.rebalance, capital, slice, candlesByCoin, config.dca, { ...opts, entryFeeUsd });
-    if (k > 0) equity.pop(); // the move day: replaced by the value after the move
+    if (k > 0) {
+      // The move day: replaced by the value after the move.
+      equity.pop();
+      index.pop();
+    }
     if (ph.step !== undefined) moves.push({ step: ph.step, date: new Date(slice[0]!).toISOString().slice(0, 10), valueUsd: run.equity[0]!.value });
     equity.push(...run.equity);
+    index.push(...run.index.map((v) => v * scale));
+    scale = index.at(-1)!;
+    netFlowUsd += run.netFlowUsd;
     feesUsd += run.feesUsd;
     fundingUsd += run.fundingUsd;
     capital = run.equity.at(-1)!.value;
     prevExposure = run.exposure;
   });
-  return { equity, moves, feesUsd, fundingUsd };
+  return { equity, index, moves, feesUsd, fundingUsd, netFlowUsd };
 }
 
 /** What the branch holds at the end: the last scheduled move's allocations, else the starting ones. */
@@ -453,22 +529,29 @@ export function simulate(config: BranchConfig, candlesByCoin: Record<string, Dai
   const grid = buildGrid(candlesByCoin, startMs, config.endDate ? Date.parse(config.endDate) : Infinity);
   if (grid.length === 0) throw new NoPriceDataError("BTC", "no price history in range");
 
-  const opts: RunOptions = { costs: config.costs };
+  const opts: RunOptions = { costs: config.costs, cashflow: config.cashflow };
   const scheduled = config.schedule?.length ? runScheduled(config, grid, candlesByCoin, opts) : undefined;
   const run = scheduled ?? runPortfolio(config.allocations, config.rebalance, config.initialCapitalUsd, grid, candlesByCoin, config.dca, opts);
   const equity = run.equity;
   // The benchmarks pay the same fee rate (no funding: they hold spot), so "vs BTC" compares like with like.
-  const bench = { costs: config.costs && { feeBps: config.costs.feeBps } };
+  // They get the same cash flows too.
+  const bench = { costs: config.costs && { feeBps: config.costs.feeBps }, cashflow: config.cashflow };
   const btc = runPortfolio([{ coin: "BTC", weightPct: 100 }], "none", config.initialCapitalUsd, grid, candlesByCoin, [], bench).equity;
   const usdc = runPortfolio([{ coin: "USDC", weightPct: 100 }], "none", config.initialCapitalUsd, grid, candlesByCoin, [], bench).equity;
 
   const finalValue = equity.at(-1)?.value ?? config.initialCapitalUsd;
   const btcFinal = btc.at(-1)?.value ?? config.initialCapitalUsd;
   const usdcFinal = usdc.at(-1)?.value ?? config.initialCapitalUsd;
-  const cagr = grid.length > 1 ? cagrPct(config.initialCapitalUsd, finalValue, grid[0]!, grid.at(-1)!) : 0;
-  const maxDd = maxDrawdownPct(equity);
+  const cap = config.initialCapitalUsd;
+  // With external cash the curve mixes performance and deposits: growth stats come from the time-weighted index.
+  const twr = config.cashflow ? run.index.map((v, i) => ({ ts: grid[i]!, value: v * cap })) : undefined;
+  const growth = twr ?? equity;
+  const finalIndex = run.index.at(-1) ?? 1;
+  const cagr = grid.length < 2 ? 0 : twr ? cagrPct(1, finalIndex, grid[0]!, grid.at(-1)!) : cagrPct(cap, finalValue, grid[0]!, grid.at(-1)!);
+  const maxDd = maxDrawdownPct(growth);
+  const spanDays = grid.length > 1 ? (grid.at(-1)! - grid[0]!) / DAY_MS : 0;
 
-  return {
+  const result: BranchResult = {
     equity,
     benchmarks: { btc, usdc },
     stats: {
@@ -477,14 +560,82 @@ export function simulate(config: BranchConfig, candlesByCoin: Record<string, Dai
       maxDrawdownPct: maxDd,
       vsBtcPct: btcFinal > 0 ? (finalValue / btcFinal - 1) * 100 : 0,
       vsUsdcPct: usdcFinal > 0 ? (finalValue / usdcFinal - 1) * 100 : 0,
-      ...riskStats(equity),
+      twrPct: (finalIndex - 1) * 100,
+      ...riskStats(growth),
       calmar: maxDd > 0 ? cagr / maxDd : 0,
-      longestDrawdownDays: longestDrawdownDays(equity),
+      longestDrawdownDays: longestDrawdownDays(growth),
       feesUsd: run.feesUsd,
       fundingUsd: run.fundingUsd,
+      netFlowUsd: run.netFlowUsd,
     },
-    monthly: monthlyReturns(equity),
+    monthly: monthlyReturns(growth),
+    ...(twr && { twr }),
     ...(scheduled && { moves: scheduled.moves }),
+  };
+  // Scheduled moves sit on fixed dates, so replaying the config from other start dates means nothing.
+  if (scheduled) return result;
+  const rolling = rollingWindows(config, candlesByCoin, grid, config.rollingWindowDays ?? defaultRollingWindow(spanDays));
+  if (rolling) result.rolling = rolling;
+  return result;
+}
+
+function quantile(sorted: number[], p: number): number {
+  return sorted[Math.floor(p * (sorted.length - 1))]!;
+}
+
+/** Window length when the config does not set one: the longest of 365/90/30 days that fits twice in the history. */
+export function defaultRollingWindow(spanDays: number): number {
+  return [365, 90, 30].find((w) => spanDays >= 2 * w) ?? 0;
+}
+
+const MAX_ROLLING_STARTS = 260;
+
+/**
+ * Re-runs the strategy from every stepDays-th day of the grid, each held windowDays, and reports the time-weighted
+ * return of each start against holding BTC over the same window. Windows overlap, so the starts are not independent
+ * samples. Same as hypertrade's.
+ */
+function rollingWindows(config: BranchConfig, candlesByCoin: Record<string, DailyClose[]>, grid: number[], windowDays: number): RollingResult | undefined {
+  if (windowDays <= 0 || grid.length < 2) return undefined;
+  const last = grid.at(-1)!;
+  const window = windowDays * DAY_MS;
+  const starts = grid.filter((ts) => ts + window <= last);
+  if (starts.length < 2) return undefined;
+  const step = Math.max(7, Math.ceil(starts.length / MAX_ROLLING_STARTS));
+  const btc = (ts: number) => priceAt("BTC", ts, candlesByCoin.BTC);
+  const opts: RunOptions = { costs: config.costs, cashflow: config.cashflow };
+  const points: RollingResult["points"] = [];
+  let end = 0;
+  for (let i = 0; i < starts.length; i += step) {
+    const from = starts[i]!;
+    while (end + 1 < grid.length && grid[end + 1]! <= from + window) end++;
+    const slice = grid.slice(i, end + 1); // starts is a prefix of grid, so index i is `from`
+    const run = runPortfolio(config.allocations, config.rebalance, config.initialCapitalUsd, slice, candlesByCoin, config.dca, opts);
+    const growth = run.index.at(-1)!;
+    const btcGrowth = btc(slice.at(-1)!) / btc(from);
+    points.push({
+      ts: from,
+      returnPct: (growth - 1) * 100,
+      vsBtcPct: btcGrowth > 0 ? (growth / btcGrowth - 1) * 100 : 0,
+      maxDrawdownPct: maxDrawdownPct(run.index.map((v, k) => ({ ts: slice[k]!, value: v }))),
+    });
+  }
+  const sorted = points.map((p) => p.returnPct).sort((a, b) => a - b);
+  const n = points.length;
+  return {
+    windowDays,
+    stepDays: step,
+    points,
+    summary: {
+      n,
+      positivePct: (points.filter((p) => p.returnPct > 0).length / n) * 100,
+      beatBtcPct: (points.filter((p) => p.vsBtcPct > 0).length / n) * 100,
+      p10: quantile(sorted, 0.1),
+      median: quantile(sorted, 0.5),
+      p90: quantile(sorted, 0.9),
+      worst: sorted[0]!,
+      best: sorted.at(-1)!,
+    },
   };
 }
 
@@ -536,6 +687,8 @@ export function runMonteCarlo(
   initialValueUsd: number,
   startTs: number,
   seed = 1,
+  /** Continues the branch's deposits or withdrawals forward (no fees); a path that runs out stays at 0. */
+  cashflow?: BranchConfig["cashflow"],
 ): MonteCarloResult {
   const byCoin = new Map(scenario.assumptions.map((a) => [a.coin, a]));
   let annualReturnPct = 0;
@@ -561,6 +714,9 @@ export function runMonteCarlo(
     for (let p = 0; p < paths; p++) {
       const z = nextGaussian(rand);
       day[p] = prev[p]! * Math.exp((mu - 0.5 * sigma * sigma) * dt + sigma * Math.sqrt(dt) * z);
+    }
+    if (cashflow && shouldRebalance(cashflow.every, startTs + (d - 1) * DAY_MS, startTs + d * DAY_MS)) {
+      for (let p = 0; p < paths; p++) day[p] = Math.max(0, day[p]! + cashflow.amountUsd);
     }
     values.push(day);
   }
@@ -590,5 +746,5 @@ export function runBranch(config: BranchConfig, candles: Record<string, DailyClo
   if (!config.scenario) return result;
   const phases = [config.allocations, ...(config.schedule ?? []).map((s) => s.allocations)];
   if (phases.some((p) => p.some(isPerp))) return { ...result, warnings: [PERP_PROJECTION_SKIPPED] };
-  return { ...result, montecarlo: runMonteCarlo(config.scenario, finalAllocations(config), result.stats.finalValue, now) };
+  return { ...result, montecarlo: runMonteCarlo(config.scenario, finalAllocations(config), result.stats.finalValue, now, 1, config.cashflow) };
 }

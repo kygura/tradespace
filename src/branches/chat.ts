@@ -92,6 +92,20 @@ export const SIM_TOOL = {
                     },
                   },
                 },
+                cashflow: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["amountUsd", "every"],
+                  description:
+                    "External money on a schedule: positive adds cash at the target weights, negative withdraws the same fraction of every holding. Continues into the projection. Return stats are then time-weighted (twrPct, CAGR, drawdown, vol) while finalValue and netFlowUsd show the wealth.",
+                  properties: { amountUsd: { type: "number" }, every: { type: "string", enum: ["weekly", "monthly"] } },
+                },
+                rollingWindowDays: {
+                  type: "integer",
+                  minimum: 0,
+                  maximum: 1825,
+                  description: "Length of the rolling start-date windows (the same strategy started on every week of the history). Default: 365/90/30 days, whichever fits twice; 0 turns it off. Not computed for branches with a schedule.",
+                },
                 costs: {
                   type: "object",
                   additionalProperties: false,
@@ -150,6 +164,8 @@ Rules:
 - Weights are percent of the portfolio's value and should sum to 100. A perp leg's weight is its margin; leverage multiplies the notional.
 - Dates are ISO. The question carries [current time ...]; resolve "since January" or "last year" against it.
 - Timed positioning ("buy the April bottom, sell in September") uses schedule: start in USDC (or the holdings before the first move), then one move per entry or exit. "Buy the bottom" of a period is a window (date..until, at low); "sell the top" is at high; a plain date otherwise. Scale out with several moves (e.g. 2/3 of the coins, then 1/3, then all USDC). Window fills are hindsight timing: say so, and when it helps add a branch with plain mid-window dates as the realistic case. Set endDate when the question is about a period. "Reasonable leverage" defaults to 2-3x on BTC and ETH and 1-2x on smaller coins such as HYPE; state it in assumptions.
+- Wealth questions ("if I add $5k a month", "can I withdraw $20k a month") use cashflow. With a cashflow, quote twrPct and cagrPct for performance and finalValue and netFlowUsd for wealth; they answer different questions.
+- "rolling" says how the same strategy did from every past start date over a fixed window: quote its median and worst, and the share of starts that made money and that beat BTC, when timing luck matters ("was I just lucky with the start date?").
 - Earlier assistant turns may end with a "[paths]" trailer holding each path's config. For follow-ups ("same but 5x", "without the exits"), modify those configs instead of re-guessing.
 - Include costs by default: feeBps 4.5 (Hyperliquid taker) and, when any leg is short or levered, fundingAprPct 10 unless he gives a rate. Put both in assumptions. Leave costs out only when he asks for a frictionless run. Funding is one flat rate for the whole run, not the historical series: say so when funding is a large share of the result.
 - Perp legs liquidate only at 100% margin loss on daily lows/highs and there is no slippage. Mention it when leverage matters to the answer.
@@ -287,6 +303,17 @@ export function compactOutcome(b: SimBranchOutcome) {
     sortino: round(s?.sortino),
     calmar: round(s?.calmar),
     vsBtcPct: round(s?.vsBtcPct),
+    twrPct: b.config.cashflow ? round(s?.twrPct) : undefined,
+    netFlowUsd: s?.netFlowUsd ? round(s.netFlowUsd) : undefined,
+    rolling: b.result?.rolling && {
+      windowDays: b.result.rolling.windowDays,
+      starts: b.result.rolling.summary.n,
+      medianPct: round(b.result.rolling.summary.median),
+      worstPct: round(b.result.rolling.summary.worst),
+      bestPct: round(b.result.rolling.summary.best),
+      positivePct: round(b.result.rolling.summary.positivePct),
+      beatBtcPct: round(b.result.rolling.summary.beatBtcPct),
+    },
     feesUsd: s?.feesUsd ? round(s.feesUsd) : undefined,
     fundingUsd: s?.fundingUsd ? round(s.fundingUsd) : undefined,
     moves: b.result?.moves?.map((m) => ({ note: b.config.schedule?.[m.step]?.note, date: m.date, valueUsd: round(m.valueUsd) })),
