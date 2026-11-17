@@ -16,6 +16,7 @@ import { executionAlert, renderExecution } from "./exec/format.ts";
 import { fetchPageSettings, mergeSettings, publishReport } from "./feed.ts";
 import { runExecutor } from "./exec/execute.ts";
 import { fireRoutine } from "./routine.ts";
+import { notify } from "./notify.ts";
 import { scan, emptyState, type State } from "./scan.ts";
 
 const args = process.argv.slice(2);
@@ -34,18 +35,6 @@ function loadState(): State {
   } catch {
     return emptyState();
   }
-}
-
-async function notify(title: string, body: string): Promise<string> {
-  const topic = process.env.NTFY_TOPIC?.trim();
-  if (!topic) return "skipped (NTFY_TOPIC not set)";
-  const server = (process.env.NTFY_SERVER?.trim() || "https://ntfy.sh").replace(/\/+$/, "");
-  const r = await fetch(`${server}/${encodeURIComponent(topic)}`, {
-    method: "POST",
-    headers: { Title: title.replace(/[^\x20-\x7e]/g, "").slice(0, 200), Priority: "4", Tags: "chart_with_upwards_trend" },
-    body,
-  });
-  return r.ok ? "sent" : `failed (${r.status})`;
 }
 
 const coins = opt("coins")?.split(",").map((s) => s.trim()).filter(Boolean);
@@ -74,9 +63,9 @@ if (flag("publish")) console.error(`Trading Desk feed: ${await publishReport(rep
 
 if (flag("notify")) {
   const a = alertText(report);
-  console.error(a ? `ntfy: ${await notify(a.title, a.body)}` : "ntfy: nothing fresh to push");
+  console.error(a ? `ntfy: ${await notify(a.title, a.body, process.env)}` : "ntfy: nothing fresh to push");
   const x = report.execution ? executionAlert(report.execution) : null;
-  if (x) console.error(`ntfy (propr): ${await notify(x.title, x.body)}`);
+  if (x) console.error(`ntfy (propr): ${await notify(x.title, x.body, process.env)}`);
 }
 
 if (flag("routine")) {

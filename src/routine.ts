@@ -15,7 +15,8 @@ import type { Idea, Report } from "./types.ts";
 type Env = Record<string, string | undefined>;
 
 export type RoutineEvent =
-  | { kind: "idea"; coin: string; side: Idea["side"]; setup: Idea["setup"]; score: number; rr: number; idea: Idea }
+  /** `asked`: sent from the desk's button, not by the rules, so score and repeat were not checked. */
+  | { kind: "idea"; coin: string; side: Idea["side"]; setup: Idea["setup"]; score: number; rr: number; idea: Idea; asked?: true }
   | { kind: "order_placed" | "order_failed"; coin: string; side: Decision["side"]; setup: string; decision: Decision }
   | { kind: "executor_halted"; reason: string };
 
@@ -44,8 +45,11 @@ export function routineConfigFromEnv(env: Env): RoutineConfig {
   };
 }
 
+/** What the routine needs from a run: a full Report, or the slimmer row the desk's feed keeps. */
+export type RoutineReport = Pick<Report, "generatedAt" | "ideas"> & { features: Record<string, unknown>; execution?: Report["execution"] | null; regime?: unknown };
+
 /** The run's events, by fixed rules only. Same report in, same events out. */
-export function routineEvents(report: Report, cfg: RoutineConfig = DEFAULT_ROUTINE): RoutineEvent[] {
+export function routineEvents(report: RoutineReport, cfg: RoutineConfig = DEFAULT_ROUTINE): RoutineEvent[] {
   const out: RoutineEvent[] = [];
   const ex = report.execution;
   // Money moved or should have: these come first.
@@ -61,7 +65,7 @@ export function routineEvents(report: Report, cfg: RoutineConfig = DEFAULT_ROUTI
 }
 
 /** The text the routine receives: a one-line header it can route on, then the events and their context as JSON. */
-export function routineText(report: Report, events: RoutineEvent[]): string {
+export function routineText(report: RoutineReport, events: RoutineEvent[]): string {
   const head = `tradespace ${report.generatedAt}: ${events.map(label).join(", ")}`;
   const coins = [...new Set(events.flatMap((e) => ("coin" in e ? [e.coin] : [])))];
   const body = {
@@ -82,7 +86,7 @@ export function routineText(report: Report, events: RoutineEvent[]): string {
 function label(e: RoutineEvent): string {
   switch (e.kind) {
     case "idea":
-      return `idea ${e.coin} ${e.side} score ${e.score.toFixed(1)}`;
+      return `${e.asked ? "asked" : "idea"} ${e.coin} ${e.side} score ${e.score.toFixed(1)}`;
     case "order_placed":
       return `placed ${e.coin} ${e.side}`;
     case "order_failed":
@@ -94,12 +98,19 @@ function label(e: RoutineEvent): string {
 
 export type FireResult = { status: "skipped" | "sent" | "failed"; detail: string; sessionUrl?: string };
 
-/** POST the events to the routine's API trigger. Never throws: the scan's own output matters more than the relay. */
-export async function fireRoutine(report: Report, env: Env, fetchFn: Fetch = fetch): Promise<FireResult> {
+/** One idea, asked about from the desk: the rules' score and repeat checks don't apply. */
+export function askedEvent(idea: Idea): RoutineEvent {
+  return { kind: "idea", coin: idea.coin, side: idea.side, setup: idea.setup, score: idea.score, rr: idea.rr, idea, asked: true };
+}
+
+export const routineEnabled = (env: Env) => !!(env.CLAUDE_ROUTINE_URL?.trim() && env.CLAUDE_ROUTINE_TOKEN?.trim());
+
+/** POST the events to the routine's API trigger. Never throws: the scan's own output matters more than the relay.
+ * `events` defaults to the run's events by the fixed rules. */
+export async function fireRoutine(report: RoutineReport, env: Env, fetchFn: Fetch = fetch, events = routineEvents(report, routineConfigFromEnv(env))): Promise<FireResult> {
   const url = env.CLAUDE_ROUTINE_URL?.trim();
   const token = env.CLAUDE_ROUTINE_TOKEN?.trim();
   if (!url || !token) return { status: "skipped", detail: "CLAUDE_ROUTINE_URL or CLAUDE_ROUTINE_TOKEN not set" };
-  const events = routineEvents(report, routineConfigFromEnv(env));
   if (!events.length) return { status: "skipped", detail: "no event this run" };
   try {
     const r = await fetchFn(url, {

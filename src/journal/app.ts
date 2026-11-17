@@ -1,5 +1,6 @@
 // The journal's HTTP API: one fetch handler for /api/*. The frontend is built separately (docs/frontend-spec.md). src/journal/server.ts runs it locally and
-// api/server.ts runs it as one Vercel Function. Nothing here places, changes or cancels an order.
+// api/server.ts runs it as one Vercel Function. Nothing here places, changes or cancels an order, with one opt-in
+// exception: the scheduled scan (GET /api/cron/scan) runs the Propr executor when CRON_EXECUTE=true.
 //
 // No timers: the Propr read (every 60 s at most) and the regime read (hourly) run when the page asks for its state and
 // they're due, and their results are kept in the store, so a cold instance starts from the last read.
@@ -26,6 +27,10 @@ import { LockedError, generate, researchEnabled, type ResearchDeps } from "../re
 import { ResearchStore } from "../research/store.ts";
 import { ResearchError, researchModel, sdkStream } from "../research/claude.ts";
 import { parseTurns, simChat } from "../branches/chat.ts";
+import { runScanJob, type ScanJobDeps } from "../scan-job.ts";
+import { askedEvent, fireRoutine, routineEnabled } from "../routine.ts";
+import type { Fetch } from "../http.ts";
+import type { Idea } from "../types.ts";
 import { planView, researchPlan } from "../research/plan.ts";
 
 type Env = Record<string, string | undefined>;
@@ -41,7 +46,14 @@ export type AppDeps = {
   research?: Omit<ResearchDeps, "env" | "journal">;
   /** How long a page load waits for a due Propr or regime read before answering with the last one. */
   waitMs?: number;
+  /** Stand-ins for the scheduled scan's scan, executor and network (tests). */
+  scanJob?: Omit<ScanJobDeps, "env" | "kv">;
+  /** The fetch the "Ask Claude" button's routine call uses (tests). */
+  routineFetch?: Fetch;
 };
+
+/** One "Ask Claude" per this many ms: the routine allows 30 fires an hour. */
+export const ASK_GAP_MS = 60_000;
 
 const SESSION_COOKIE = "desk_session";
 const SESSION_DAYS = 30;
@@ -757,6 +769,29 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       }
     }
 
+    // ---------- Claude routine: ask about one idea from the scan feed ----------
+
+    if (path === "/api/routine") {
+      if (method === "GET") return json({ enabled: routineEnabled(env) });
+      if (method !== "POST") return bad("Method not allowed", 405);
+      if (!routineEnabled(env)) return json({ enabled: false, error: "The Claude routine is off: set CLAUDE_ROUTINE_URL and CLAUDE_ROUTINE_TOKEN on the server." }, 503);
+      const b = (await req.json().catch(() => ({}))) as { coin?: unknown; side?: unknown; setup?: unknown };
+      const coin = typeof b.coin === "string" ? b.coin.trim().toUpperCase() : "";
+      if (!coin) return bad("Which idea? Send coin, side and setup.");
+      const now = Date.now();
+      const last = (await journal.kv.get("routine:asked").catch(() => null)) as { at?: number } | null;
+      if (last?.at && now - last.at < ASK_GAP_MS) return json({ error: `Claude was asked ${Math.round((now - last.at) / 1000)} s ago. Ask again in a minute.` }, 429);
+      const { runs } = await todayRuns();
+      const match = (i: Idea) => i.coin === coin && (b.side == null || i.side === b.side) && (b.setup == null || i.setup === b.setup);
+      const run = runs.find((r) => (r.report?.ideas ?? []).some(match));
+      const idea = run?.report.ideas.find(match);
+      if (!run || !idea) return bad("That idea isn't in the scan's recent runs.", 404);
+      await journal.kv.set("routine:asked", { at: now });
+      const res = await fireRoutine(run.report, env, deps.routineFetch ?? fetch, [askedEvent(idea)]);
+      if (res.status !== "sent") return json({ error: `The routine didn't start: ${res.detail}` }, 502);
+      return json({ sessionUrl: res.sessionUrl ?? null });
+    }
+
     if (method === "POST" && path === "/api/screenshot") {
       const len = Number(req.headers.get("content-length") || 0);
       if (len > MAX_IMAGE_BYTES + 64 * 1024) return bad("Screenshot over 4 MB", 413);
@@ -775,9 +810,22 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return bad("Not found", 404);
   }
 
+  async function cronScan(req: Request): Promise<Response> {
+    const secret = env.CRON_SECRET?.trim();
+    if (!secret) return bad("Set CRON_SECRET on the server to run the scheduled scan.", 503);
+    if (!safeEqual(req.headers.get("authorization") ?? "", `Bearer ${secret}`)) return bad("Unauthorized", 401);
+    if (req.method !== "GET" && req.method !== "POST") return bad("Method not allowed", 405);
+    const res = await runScanJob({ env, kv: journal.kv, ...(deps.scanJob ?? {}) });
+    if (res.status === "busy") return json({ status: "busy", startedAt: res.startedAt }, 409);
+    console.log(res.log.join("\n"));
+    return json({ status: "done", generatedAt: res.report.generatedAt, ideas: res.report.ideas.length, log: res.log });
+  }
+
   return async (req: Request) => {
     try {
       const path = pathOf(new URL(req.url));
+      // Vercel's schedule calls this with CRON_SECRET as a bearer token; it never has a session.
+      if (path === "/api/cron/scan") return await cronScan(req);
       const auth = await signIn(req, path);
       if (auth) return auth;
       // A plain 401, never a Basic prompt: the frontend shows its own sign-in.

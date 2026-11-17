@@ -399,6 +399,65 @@ function IdeaDetail({ x }: { x: IdeaRow }) {
         </p>
       )}
       {!x.preview?.auto && x.preview?.reasons?.length ? <p className="m-0 text-text-secondary">Auto-trader skips it: {x.preview.reasons.join(' · ')}</p> : null}
+      <AskClaude key={x.key} x={x} />
+    </div>
+  )
+}
+
+// "Ask Claude": starts the Claude routine on this one idea (POST /api/routine). The token stays on the server; the
+// routine reads the news and the regime and sends its verdict to the phone. Hidden when the server has no routine set.
+let routineOn: Promise<boolean> | null = null
+const routineEnabled = () =>
+  (routineOn ??= api<{ enabled: boolean }>('/api/routine')
+    .then((r) => r.enabled)
+    .catch(() => {
+      routineOn = null
+      return false
+    }))
+
+function AskClaude({ x }: { x: IdeaRow }) {
+  const [on, setOn] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [res, setRes] = useState<{ url?: string | null; error?: string } | null>(null)
+  useEffect(() => {
+    let live = true
+    void routineEnabled().then((v) => live && setOn(v))
+    return () => {
+      live = false
+    }
+  }, [])
+  if (!on) return null
+  const ask = async () => {
+    setBusy(true)
+    setRes(null)
+    try {
+      const r = await api<{ sessionUrl: string | null }>('/api/routine', { body: { coin: x.idea.coin, side: x.idea.side, setup: x.idea.setup } })
+      setRes({ url: r.sessionUrl })
+    } catch (e) {
+      setRes({ error: errText(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 pt-1">
+      <Button tier="neutral" onClick={ask} disabled={busy || (res != null && !res.error)}>
+        {busy ? 'Starting…' : 'Ask Claude'}
+      </Button>
+      {res?.error && <span className="text-red-text">{res.error}</span>}
+      {res && !res.error && (
+        <span className="text-text-secondary">
+          Claude is reading it. The verdict goes to your phone.
+          {res.url && (
+            <>
+              {' '}
+              <a className="underline" href={res.url} target="_blank" rel="noreferrer">
+                Open the session
+              </a>
+            </>
+          )}
+        </span>
+      )}
     </div>
   )
 }

@@ -56,7 +56,7 @@ bun test
 
 ## Claude routine on events
 
-`--routine` fires a Claude routine through its API trigger, but only when the run has something worth a look: a fresh idea at or above `ROUTINE_MIN_SCORE` (default 4), a Propr order sent or refused, or the executor halted. The rules are fixed code (`src/routine.ts`); the routine does the reading and writing. Off until `CLAUDE_ROUTINE_URL` and `CLAUDE_ROUTINE_TOKEN` are set. Setup, payload and a starting prompt: `docs/routine.md`.
+`--routine` fires a Claude routine through its API trigger, but only when the run has something worth a look: a fresh idea at or above `ROUTINE_MIN_SCORE` (default 4), a Propr order sent or refused, or the executor halted. The rules are fixed code (`src/routine.ts`); the routine does the reading and writing. Off until `CLAUDE_ROUTINE_URL` and `CLAUDE_ROUTINE_TOKEN` are set. The desk's Vercel function can run the same scan on a Vercel schedule (`GET /api/cron/scan`) and has an Ask Claude button on each idea; the token stays on the server. Setup, payload and the routine's prompt: `docs/routine.md`.
 
 ## Alerts every 4–8 hours
 

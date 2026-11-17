@@ -61,6 +61,34 @@ The scan workflow and the scheduler already pass `--routine`. Without both setti
 Locally: `CLAUDE_ROUTINE_URL=... CLAUDE_ROUTINE_TOKEN=... bun run scan --routine`. To test the routine without a
 scan, use **Run now** on claude.ai and paste a payload as the run's text.
 
+## On the desk server (Vercel)
+
+The scan does not need GitHub Actions. The journal's Vercel function runs it on a Vercel schedule
+(`vercel.json`, `schedules.scan`: 09:13, 13:13, 17:13 and 21:13 UTC) at `GET /api/cron/scan`, the same run as
+`--notify --publish --routine`. The scan's state lives in the desk's Upstash store (`scan:state`), next to the feed
+the Today tab reads.
+
+The desk also has an **Ask Claude** button on a selected idea (Today, Scan ideas). It posts to `POST /api/routine`,
+which needs a signed-in session, finds the idea in the feed's recent runs and fires the routine on that one idea,
+marked `asked` (score and repeat are not checked). One ask per minute. The button is hidden while the routine is
+not set on the server.
+
+The token stays on the server in both cases. The browser never sees it.
+
+Vercel project environment variables:
+
+| Variable | Needed for |
+|---|---|
+| `CRON_SECRET` | The schedule. Vercel sends it as `Authorization: Bearer`; without it the route answers 503. |
+| `CLAUDE_ROUTINE_URL`, `CLAUDE_ROUTINE_TOKEN` | Firing the routine, from the schedule or the button. |
+| `NTFY_TOPIC` | Pushes for fresh ideas (optional). |
+| `HL_CYCLES_URL` | The regime's cycle overlay (optional, `off` skips it). |
+| `CRON_EXECUTE` | `true` runs the Propr executor in the scheduled scan, by its own rules (dry run unless `PROPR_LIVE=true`). Unset: no orders from the server. |
+| `ROUTINE_MIN_SCORE` | The score bar for idea events (optional, default 4). |
+
+Run the scan in one place only. If the GitHub Actions schedule comes back, remove `schedules.scan` from
+`vercel.json` in the same change, or every slot runs twice and the routine fires twice.
+
 ## How routines run
 
 - Triggers: Schedule, API and GitHub event. One routine can hold several, so a daily schedule can be added next to
