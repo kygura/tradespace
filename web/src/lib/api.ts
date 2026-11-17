@@ -1,5 +1,5 @@
 // The desk's own API (src/journal/app.ts): JSON, same origin, session cookie. Any 401 means signed out.
-import type { DeskState, Plan, PlanBody, PlanChecks } from './types'
+import type { DeskNote, DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, ThesisBody, WeeklyReview } from './types'
 
 export class ApiError extends Error {
   constructor(
@@ -63,4 +63,21 @@ export const plans = {
   place: (id: string) => api<PlanSaveResponse>(`/api/plans/${encodeURIComponent(id)}/place`, { method: 'POST', body: {} }),
   /** Removes a draft; a placed plan stays. */
   remove: (id: string) => api<{ state: DeskState }>(`/api/plans/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+}
+
+// ---- Research (docs/research-spec.md): his theses, the daily desk note and the weekly review. ----
+
+export const theses = {
+  /** Writes (or replaces) his thesis for a coin. */
+  save: (coin: string, b: ThesisBody) => api<{ state: DeskState }>(`/api/theses/${encodeURIComponent(coin)}`, { method: 'PUT', body: b }),
+  remove: (coin: string) => api<{ state: DeskState }>(`/api/theses/${encodeURIComponent(coin)}`, { method: 'DELETE' }),
+}
+
+export const research = {
+  /** The latest note and review. An older server answers 404. */
+  get: () => api<ResearchFeed>('/api/research'),
+  /** Writes a fresh note now (a minute or two). 409 while one runs, 429 when the last is recent, 503 when off. */
+  note: () => api<{ note: DeskNote }>('/api/research/note', { method: 'POST', body: {} }),
+  /** Runs the weekly review now. Same answers as `note`. */
+  review: () => api<{ review: WeeklyReview }>('/api/research/review', { method: 'POST', body: {} }),
 }

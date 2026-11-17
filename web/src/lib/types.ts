@@ -16,6 +16,9 @@ export interface PlanChecks {
   blocks: string[]
   ok: boolean
   gate: GateResult | null
+  /** How the plan sits against his own thesis for the coin. Advice only: never in `blocks`, never changes `ok`. Absent on
+   *  an older server. */
+  thesis?: ThesisCheck | null
 }
 
 export type PlanStatus = 'draft' | 'placed' | 'refused'
@@ -85,6 +88,10 @@ export interface DeskState {
   plans?: Plan[]
   /** Active cooldowns only. Absent on an older server. */
   cooldown?: Cooldown | null
+  /** His theses, one per coin. Absent on an older server. */
+  theses?: Thesis[]
+  /** Whether research is on and when the latest note and review were written. Absent on an older server. */
+  research?: ResearchStatus | null
 }
 
 export interface DraftFields {
@@ -173,4 +180,117 @@ export interface TodayFeed {
   runs: Run[]
   source: string
   settings: { settings: DeskSettings; updatedAt: string } | null
+}
+
+// ---- Research (docs/research-spec.md) ----
+
+export type ThesisBias = 'long' | 'short' | 'neutral'
+
+/** His own view on a coin, written by him and stored in the journal. */
+export interface Thesis {
+  coin: string
+  bias: ThesisBias
+  text: string
+  invalidation: number | null
+  /** YYYY-MM-DD. */
+  review_by: string | null
+  /** ISO time it was last saved. */
+  updated: string
+}
+
+export interface ThesisBody {
+  bias: ThesisBias
+  text: string
+  invalidation?: number | null
+  review_by?: string | null
+}
+
+export type PlanThesisFit = 'with' | 'against' | 'neutral' | 'none' | 'stale'
+
+export interface ThesisCheck {
+  fit: PlanThesisFit
+  note: string
+}
+
+export interface Source {
+  title: string
+  url: string
+}
+
+export type NoteFit = 'agrees' | 'disagrees' | 'mixed' | 'no_thesis'
+
+export interface CoinNote {
+  coin: string
+  /** 2–4 sentences. */
+  read: string
+  thesis_fit: NoteFit
+  catalysts: string[]
+  risks: string[]
+  /** Indexes into DeskNote.sources. */
+  sources: number[]
+}
+
+export interface DeskNote {
+  id: string
+  created: string
+  model: string
+  summary: string
+  coins: CoinNote[]
+  watch: string[]
+  sources: Source[]
+  usage: { input_tokens: number; output_tokens: number; web_searches: number }
+}
+
+export interface ReviewGroup {
+  key: string
+  trades: number
+  total_r: number
+}
+
+export interface ReviewNumbers {
+  week_start: string
+  trades: number
+  wins: number
+  win_rate: number | null
+  total_r: number | null
+  avg_r: number | null
+  by_coin: ReviewGroup[]
+  by_weekday: ReviewGroup[]
+  against_regime: { trades: number; total_r: number }
+  against_thesis: { trades: number; total_r: number }
+  plans: { saved: number; placed: number; refused: number }
+  stop_outs: number
+  overrides: number
+}
+
+export interface Finding {
+  title: string
+  detail: string
+  evidence: string[]
+}
+
+export interface WeeklyReview {
+  id: string
+  created: string
+  model: string
+  numbers: ReviewNumbers
+  findings: Finding[]
+  keep_doing: string[]
+  change: string[]
+  usage: { input_tokens: number; output_tokens: number }
+}
+
+/** The research summary inside /api/state. */
+export interface ResearchStatus {
+  enabled: boolean
+  note: { id: string; created: string } | null
+  review: { id: string; created: string } | null
+}
+
+/** GET /api/research. */
+export interface ResearchFeed {
+  enabled: boolean
+  note: DeskNote | null
+  review: WeeklyReview | null
+  running?: { note: boolean; review: boolean }
 }
