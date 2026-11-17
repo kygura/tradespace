@@ -21,10 +21,19 @@ interface BranchStats {
   vsUsdcPct: number;
 }
 
+/** A scheduled move as filled: index into config.schedule, the day, the portfolio value right after. */
+export interface ExecutedMove {
+  step: number;
+  date: string; // YYYY-MM-DD
+  valueUsd: number;
+}
+
 export interface BranchResult {
   equity: EquityPoint[];
   benchmarks: { btc: EquityPoint[]; usdc: EquityPoint[] };
   stats: BranchStats;
+  /** Scheduled moves that fell inside the replay, in fill order. Only with a schedule. */
+  moves?: ExecutedMove[];
 }
 
 const DAY_MS = 86400000;
@@ -81,10 +90,10 @@ function legEquity(leg: PerpLeg, px: number): number {
 }
 
 /** Builds the daily grid the simulation runs on: BTC's own candle timestamps
- * (BTC is always fetched for the benchmark) filtered to >= startDate. */
-function buildGrid(candlesByCoin: Record<string, DailyClose[]>, startMs: number): number[] {
+ * (BTC is always fetched for the benchmark) filtered to startDate..endDate. */
+function buildGrid(candlesByCoin: Record<string, DailyClose[]>, startMs: number, endMs = Infinity): number[] {
   const btc = candlesByCoin.BTC ?? [];
-  return btc.map((c) => c.ts).filter((ts) => ts >= startMs);
+  return btc.map((c) => c.ts).filter((ts) => ts >= startMs && ts <= endMs);
 }
 
 function shouldRebalance(mode: BranchConfig["rebalance"], prevTs: number, ts: number): boolean {
@@ -202,6 +211,77 @@ function runPortfolio(
   return equity;
 }
 
+/** The grid index each scheduled step fills on, or undefined when its window has no day in the grid.
+ * A plain step fills on the first grid day at or after `date`; a step with `until` on the lowest (or highest)
+ * close of `ref` between `date` and `until`, the earliest such day on a tie. */
+export function resolveSchedule(
+  schedule: NonNullable<BranchConfig["schedule"]>,
+  candlesByCoin: Record<string, DailyClose[]>,
+  grid: number[],
+): (number | undefined)[] {
+  return schedule.map((s) => {
+    const from = Date.parse(s.date);
+    if (!s.until) {
+      const i = grid.findIndex((ts) => ts >= from);
+      return i < 0 ? undefined : i;
+    }
+    const to = Date.parse(s.until);
+    const ref = s.ref ?? "BTC";
+    const sign = s.at === "high" ? -1 : 1;
+    let best: number | undefined;
+    let bestPx = Infinity;
+    grid.forEach((ts, i) => {
+      if (ts < from || ts > to) return;
+      const px = sign * priceAt(ref, ts, candlesByCoin[ref]);
+      if (px < bestPx) {
+        bestPx = px;
+        best = i;
+      }
+    });
+    return best;
+  });
+}
+
+/** Runs the starting allocations, then each filled move's, on its slice of the grid. A phase runs up to and including
+ * the day of the next move, so that close values the old holdings and the next phase starts from that value. A move on
+ * day 0 replaces the starting allocations; of two on one day the later step wins. */
+function runScheduled(config: BranchConfig, grid: number[], candlesByCoin: Record<string, DailyClose[]>) {
+  const filled = resolveSchedule(config.schedule!, candlesByCoin, grid);
+  const phases: { from: number; allocations: Allocation[]; step?: number }[] = [{ from: 0, allocations: config.allocations }];
+  const order = filled
+    .map((from, step) => ({ from, step }))
+    .filter((p): p is { from: number; step: number } => p.from !== undefined)
+    .sort((a, b) => a.from - b.from || a.step - b.step);
+  for (const { from, step } of order) {
+    const p = { from, allocations: config.schedule![step]!.allocations, step };
+    if (phases.at(-1)!.from === from) phases[phases.length - 1] = p;
+    else phases.push(p);
+  }
+  const equity: EquityPoint[] = [];
+  const moves: ExecutedMove[] = [];
+  let capital = config.initialCapitalUsd;
+  phases.forEach((ph, k) => {
+    const slice = grid.slice(ph.from, (phases[k + 1]?.from ?? grid.length - 1) + 1);
+    if (capital <= 0) {
+      // Wiped out: nothing left to move. The slice's first day is the previous phase's last point.
+      for (const ts of slice.slice(1)) equity.push({ ts, value: 0 });
+      return;
+    }
+    const run = runPortfolio(ph.allocations, config.rebalance, capital, slice, candlesByCoin, config.dca);
+    if (k > 0) equity.pop(); // the move day: replaced by the value after the move
+    if (ph.step !== undefined) moves.push({ step: ph.step, date: new Date(slice[0]!).toISOString().slice(0, 10), valueUsd: run[0]!.value });
+    equity.push(...run);
+    capital = run.at(-1)!.value;
+  });
+  return { equity, moves };
+}
+
+/** What the branch holds at the end: the last scheduled move's allocations, else the starting ones. */
+export function finalAllocations(config: BranchConfig): Allocation[] {
+  const last = [...(config.schedule ?? [])].sort((a, b) => Date.parse(a.date) - Date.parse(b.date)).at(-1);
+  return last?.allocations ?? config.allocations;
+}
+
 function maxDrawdownPct(equity: EquityPoint[]): number {
   let peak = -Infinity;
   let worst = 0;
@@ -219,16 +299,18 @@ function cagrPct(initial: number, final: number, firstTs: number, lastTs: number
 }
 
 export function simulate(config: BranchConfig, candlesByCoin: Record<string, DailyClose[]>): BranchResult {
-  for (const coin of [...config.allocations.map((a) => a.coin), ...(config.dca ?? []).map((d) => d.coin)]) {
+  const moveCoins = (config.schedule ?? []).flatMap((s) => [...s.allocations.map((a) => a.coin), ...(s.until ? [s.ref ?? "BTC"] : [])]);
+  for (const coin of [...config.allocations.map((a) => a.coin), ...(config.dca ?? []).map((d) => d.coin), ...moveCoins]) {
     if (STABLES.has(coin)) continue;
     if (!candlesByCoin[coin] || candlesByCoin[coin]!.length === 0) throw new NoPriceDataError(coin);
   }
 
   const startMs = Date.parse(config.startDate);
-  const grid = buildGrid(candlesByCoin, startMs);
+  const grid = buildGrid(candlesByCoin, startMs, config.endDate ? Date.parse(config.endDate) : Infinity);
   if (grid.length === 0) throw new NoPriceDataError("BTC", "no price history in range");
 
-  const equity = runPortfolio(config.allocations, config.rebalance, config.initialCapitalUsd, grid, candlesByCoin, config.dca);
+  const scheduled = config.schedule?.length ? runScheduled(config, grid, candlesByCoin) : undefined;
+  const equity = scheduled?.equity ?? runPortfolio(config.allocations, config.rebalance, config.initialCapitalUsd, grid, candlesByCoin, config.dca);
   const btc = runPortfolio([{ coin: "BTC", weightPct: 100 }], "none", config.initialCapitalUsd, grid, candlesByCoin);
   const usdc = runPortfolio([{ coin: "USDC", weightPct: 100 }], "none", config.initialCapitalUsd, grid, candlesByCoin);
 
@@ -246,6 +328,7 @@ export function simulate(config: BranchConfig, candlesByCoin: Record<string, Dai
       vsBtcPct: btcFinal > 0 ? (finalValue / btcFinal - 1) * 100 : 0,
       vsUsdcPct: usdcFinal > 0 ? (finalValue / usdcFinal - 1) * 100 : 0,
     },
+    ...(scheduled && { moves: scheduled.moves }),
   };
 }
 
@@ -349,6 +432,7 @@ export const PERP_PROJECTION_SKIPPED = "Projection skipped: the Monte Carlo mode
 export function runBranch(config: BranchConfig, candles: Record<string, DailyClose[]>, now: number): SimResult {
   const result = { ...simulate(config, candles), warnings: [] as string[] };
   if (!config.scenario) return result;
-  if (config.allocations.some(isPerp)) return { ...result, warnings: [PERP_PROJECTION_SKIPPED] };
-  return { ...result, montecarlo: runMonteCarlo(config.scenario, config.allocations, result.stats.finalValue, now) };
+  const phases = [config.allocations, ...(config.schedule ?? []).map((s) => s.allocations)];
+  if (phases.some((p) => p.some(isPerp))) return { ...result, warnings: [PERP_PROJECTION_SKIPPED] };
+  return { ...result, montecarlo: runMonteCarlo(config.scenario, finalAllocations(config), result.stats.finalValue, now) };
 }
