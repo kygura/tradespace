@@ -309,9 +309,15 @@ replay the same branch from every week of its history to show how much the start
 - **Rolling starts**: the branch re-run from every 7th day of the grid (wider past 260 starts), each held
   `rollingWindowDays` (default the longest of 365/90/30 that fits twice; 0 turns it off). Per start the time-weighted
   return, vs BTC and max drawdown; a summary with the median, p10/p90, worst, best, share positive and share beating
-  BTC. Windows overlap, so starts are not independent. Off for a branch with scheduled moves (their dates are fixed). The projection is GBM on one blended asset (weights × your return and
-  volatility, no correlation), 500 paths at most, seeded so a re-run gives the same fan. It models unlevered long-only
-  portfolios, so a branch with a short or levered leg skips it and the run says so (`result.warnings`).
+  BTC. Windows overlap, so starts are not independent. Off for a branch with scheduled moves (their dates are fixed).
+- **Projection**: from the end of the replay, two ways (hypertrade's `montecarlo.ts` as it is). `gbm` (default) is one blended asset from your return and volatility per coin (no
+  correlation) and fits unlevered long-only branches only, so a short or levered branch skips it and the run says so.
+  `bootstrap` strings together random `blockDays` blocks (default 10) of the branch's own simulated daily returns, so
+  perp legs, fees, funding and fat tails carry over as they happened; it needs 60 days of history and can only replay
+  what the history contains. Both continue the cash flow, draw 500 paths at most, are seeded so a re-run gives the same
+  fan, and report a summary: what has been put in by the horizon, p10 / median / p90 end values, the share ending below
+  what was put in, the share at or above `targetUsd`, and the share that ran out (withdrawals). The Simulate page draws
+  it as a fan (p10–p90 and p25–p75 bands, median) with those odds.
 - **Config** (`src/branches/config.ts`): the same shape and limits as hypertrade's `BranchConfigSchema`, checked by
   hand (this package has no runtime dependencies), so a branch exported from hypertrade loads here as it is.
 - **Candles** (`src/branches/candles.ts`): Hyperliquid daily bars, then Binance spot `<COIN>USDT` from
@@ -334,7 +340,7 @@ replay the same branch from every week of its history to show how much the start
   question; 503 without `ANTHROPIC_API_KEY`, 502 when the Claude call fails. Model: `RESEARCH_MODEL`, as research.
   Nothing is saved unless he presses SAVE AS BRANCH on a path. The thread lives in his browser only.
 
-Not ported: hypertrade's candle database and bootstrap projection.
+Not ported: hypertrade's candle database (a run fetches its candles each time).
 
 ## Trading Desk feed
 

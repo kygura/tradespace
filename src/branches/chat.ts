@@ -129,10 +129,14 @@ export const SIM_TOOL = {
                   type: "object",
                   additionalProperties: false,
                   required: ["horizonDays", "assumptions", "paths"],
-                  description: "Forward Monte Carlo fan from today from typed return and volatility assumptions. Only for unlevered long-only branches (skipped otherwise).",
+                  description:
+                    "Forward Monte Carlo fan from the end of the replay. method gbm (default) uses the typed assumptions and only fits unlevered long-only branches (skipped otherwise); method bootstrap resamples blocks of the branch's own simulated daily returns (assumptions may be []), so it covers perp legs, fees and funding, and needs 60 days of history. A cashflow continues into it.",
                   properties: {
                     horizonDays: { type: "integer", minimum: 1, maximum: 3650 },
                     paths: { type: "integer", minimum: 1 },
+                    method: { type: "string", enum: ["gbm", "bootstrap"] },
+                    blockDays: { type: "integer", minimum: 1, maximum: 90, description: "bootstrap block length, default 10" },
+                    targetUsd: { type: "number", exclusiveMinimum: 0, description: "Reports the share of paths ending at or above it." },
                     assumptions: {
                       type: "array",
                       items: {
@@ -166,6 +170,7 @@ Rules:
 - Timed positioning ("buy the April bottom, sell in September") uses schedule: start in USDC (or the holdings before the first move), then one move per entry or exit. "Buy the bottom" of a period is a window (date..until, at low); "sell the top" is at high; a plain date otherwise. Scale out with several moves (e.g. 2/3 of the coins, then 1/3, then all USDC). Window fills are hindsight timing: say so, and when it helps add a branch with plain mid-window dates as the realistic case. Set endDate when the question is about a period. "Reasonable leverage" defaults to 2-3x on BTC and ETH and 1-2x on smaller coins such as HYPE; state it in assumptions.
 - Wealth questions ("if I add $5k a month", "can I withdraw $20k a month") use cashflow. With a cashflow, quote twrPct and cagrPct for performance and finalValue and netFlowUsd for wealth; they answer different questions.
 - "rolling" says how the same strategy did from every past start date over a fixed window: quote its median and worst, and the share of starts that made money and that beat BTC, when timing luck matters ("was I just lucky with the start date?").
+- For "what could happen" or "where could this be in a year" questions add a scenario. Prefer method bootstrap (it replays the branch's own history, including perp legs and costs; 300-500 paths); use gbm only when he gives return and volatility assumptions. Quote the projection as a spread (p10 / median / p90, the share ending below what was put in, the share reaching his target, the share that ran out), never a single number, and say it can only replay what the history contains.
 - Earlier assistant turns may end with a "[paths]" trailer holding each path's config. For follow-ups ("same but 5x", "without the exits"), modify those configs instead of re-guessing.
 - Include costs by default: feeBps 4.5 (Hyperliquid taker) and, when any leg is short or levered, fundingAprPct 10 unless he gives a rate. Put both in assumptions. Leave costs out only when he asks for a frictionless run. Funding is one flat rate for the whole run, not the historical series: say so when funding is a large share of the result.
 - Perp legs liquidate only at 100% margin loss on daily lows/highs and there is no slippage. Mention it when leverage matters to the answer.
@@ -318,10 +323,16 @@ export function compactOutcome(b: SimBranchOutcome) {
     fundingUsd: s?.fundingUsd ? round(s.fundingUsd) : undefined,
     moves: b.result?.moves?.map((m) => ({ note: b.config.schedule?.[m.step]?.note, date: m.date, valueUsd: round(m.valueUsd) })),
     monthly: b.config.schedule?.length ? b.result?.monthly.map((m) => `${m.month} ${round(m.returnPct)}%`) : undefined,
-    projection: b.result?.montecarlo && {
-      median: round(b.result.montecarlo.median.at(-1)?.value),
-      p10: round(b.result.montecarlo.p10.at(-1)?.value),
-      p90: round(b.result.montecarlo.p90.at(-1)?.value),
+    projection: b.result?.montecarlo?.summary && {
+      method: b.result.montecarlo.summary.method,
+      horizonDays: b.config.scenario?.horizonDays,
+      investedUsd: round(b.result.montecarlo.summary.investedUsd),
+      p10: round(b.result.montecarlo.summary.finalP10),
+      median: round(b.result.montecarlo.summary.finalMedian),
+      p90: round(b.result.montecarlo.summary.finalP90),
+      lossPct: round(b.result.montecarlo.summary.lossPct),
+      targetPct: round(b.result.montecarlo.summary.targetPct),
+      depletedPct: round(b.result.montecarlo.summary.depletedPct),
     },
     warnings: b.warnings,
     error: b.error,

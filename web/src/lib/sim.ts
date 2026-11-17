@@ -32,7 +32,7 @@ export interface BranchConfig {
   costs?: { feeBps: number; fundingAprPct?: number }
   cashflow?: { amountUsd: number; every: 'weekly' | 'monthly' }
   rollingWindowDays?: number
-  scenario?: unknown
+  scenario?: { horizonDays: number; paths: number; method?: 'gbm' | 'bootstrap'; blockDays?: number; targetUsd?: number; assumptions: unknown[] }
 }
 export interface SimStats {
   finalValue: number
@@ -65,7 +65,14 @@ export interface SimResult {
   moves?: { step: number; date: string; valueUsd: number }[]
   twr?: Pt[]
   rolling?: SimRolling
-  montecarlo?: { median: Pt[]; p10: Pt[]; p90: Pt[] }
+  montecarlo?: {
+    median: Pt[]
+    p10: Pt[]
+    p90: Pt[]
+    p25?: Pt[]
+    p75?: Pt[]
+    summary?: { method: 'gbm' | 'bootstrap'; investedUsd: number; finalP10: number; finalMedian: number; finalP90: number; lossPct: number; targetPct?: number; depletedPct?: number }
+  }
   warnings: string[]
 }
 export interface SimBranch {
@@ -138,6 +145,16 @@ export function curveRows(r: SimResult): { ts: number; value: number; btc?: numb
   const btc = new Map(r.benchmarks.btc.map((p) => [p.ts, p.value]))
   const usdc = new Map(r.benchmarks.usdc.map((p) => [p.ts, p.value]))
   return r.equity.map((p) => ({ ts: p.ts, value: p.value, btc: btc.get(p.ts), usdc: usdc.get(p.ts) }))
+}
+
+/** The projection as chart rows: the outer (p10–p90) and inner (p25–p75, when present) bands and the median. */
+export function fanRows(mc: NonNullable<SimResult['montecarlo']>) {
+  return mc.median.map((m, i) => ({
+    ts: m.ts,
+    median: m.value,
+    outer: [mc.p10[i]!.value, mc.p90[i]!.value] as [number, number],
+    ...(mc.p25 && mc.p75 && { inner: [mc.p25[i]!.value, mc.p75[i]!.value] as [number, number] }),
+  }))
 }
 
 const KEY = 'tradespace.simulate.thread'

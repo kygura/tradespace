@@ -121,6 +121,14 @@ describe("runSimBranch", () => {
     expect(JSON.stringify(c)).not.toContain('"points"');
   });
 
+  test("a bootstrap projection reaches Claude as its summary", async () => {
+    const b = await runSimBranch("p", cfg({ allocations: [{ coin: "ETH", weightPct: 100, leverage: 2 }], scenario: { horizonDays: 30, paths: 50, assumptions: [], method: "bootstrap", targetUsd: 2000 } }), deps);
+    expect(b.error).toBeUndefined();
+    const c = compactOutcome(b);
+    expect(c.projection).toMatchObject({ method: "bootstrap", horizonDays: 30, p10: expect.any(Number), median: expect.any(Number), p90: expect.any(Number), lossPct: expect.any(Number), targetPct: expect.any(Number) });
+    expect(JSON.stringify(c)).not.toContain('"p25"');
+  });
+
   test("starts and moves wait for a coin's listing; bad branches fail alone", async () => {
     const listed = new Date(t0 + 30 * DAY).toISOString().slice(0, 10);
     const start = await runSimBranch("s", cfg({ allocations: [{ coin: "HYPE", weightPct: 100 }] }), deps);

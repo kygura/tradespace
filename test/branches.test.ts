@@ -865,7 +865,7 @@ describe("cash flows", () => {
 
   test("the projection keeps the withdrawals going; a path that runs out stays at 0", () => {
     const now = Date.parse("2024-03-15");
-    const mc = runMonteCarlo({ horizonDays: 120, paths: 50, assumptions: [] }, [{ coin: "USDC", weightPct: 100 }], 1000, now, 1, { amountUsd: -300, every: "monthly" });
+    const mc = runMonteCarlo({ horizonDays: 120, paths: 50, assumptions: [] }, [{ coin: "USDC", weightPct: 100 }], 1000, now, 1, { cashflow: { amountUsd: -300, every: "monthly" } });
     expect(mc.median.at(-1)!.value).toBe(0);
     expect(mc.p90.at(-1)!.value).toBe(0);
   });
@@ -915,5 +915,94 @@ describe("rolling starts", () => {
   test("rollingWindowDays 0 turns it off; too short a history skips it", () => {
     expect(simulate({ ...config, rollingWindowDays: 0 }, { BTC: btc }).rolling).toBeUndefined();
     expect(simulate(config, { BTC: btc.slice(0, 40) }).rolling).toBeUndefined();
+  });
+});
+
+// Bootstrap projection and its summary: hypertrade's fixtures (src/server/sim/montecarlo.test.ts there).
+describe("runMonteCarlo: bootstrap and cash flows", () => {
+  const startTs = Date.parse("2024-01-31");
+  const allocations = [{ coin: "ETH", weightPct: 100 }];
+
+  test("bootstrap replays the history: a constant daily return gives one deterministic path", () => {
+    const history = Array(100).fill(0.001);
+    const r = runMonteCarlo({ horizonDays: 30, assumptions: [], paths: 50, method: "bootstrap", blockDays: 7 }, allocations, 1000, startTs, 1, { history });
+    expect(r.p10.at(-1)!.value).toBeCloseTo(1000 * 1.001 ** 30, 9);
+    expect(r.p90.at(-1)!.value).toBeCloseTo(1000 * 1.001 ** 30, 9);
+    expect(r.summary!.method).toBe("bootstrap");
+    expect(r.summary!.lossPct).toBe(0);
+  });
+
+  test("bootstrap blocks only draw returns from the history", () => {
+    const history = Array.from({ length: 120 }, (_, i) => (i % 2 ? 0.05 : -0.04));
+    const r = runMonteCarlo({ horizonDays: 1, assumptions: [], paths: 200, method: "bootstrap", blockDays: 1 }, allocations, 100, startTs, 3, { history });
+    for (const q of [r.p10, r.p25!, r.median, r.p75!, r.p90]) expect([96, 105]).toContainEqual(expect.closeTo(q.at(-1)!.value, 9));
+  });
+
+  test("bootstrap refuses a history shorter than the minimum", () => {
+    expect(() => runMonteCarlo({ horizonDays: 5, assumptions: [], paths: 5, method: "bootstrap" }, allocations, 1000, startTs, 1, { history: [0.01] })).toThrow();
+  });
+
+  test("contributions add on the calendar schedule and count as invested", () => {
+    const r = runMonteCarlo({ horizonDays: 29, assumptions: [], paths: 10, targetUsd: 1100 }, allocations, 1000, startTs, 1, {
+      cashflow: { amountUsd: 100, every: "monthly" },
+    });
+    expect(r.median.at(-1)!.value).toBeCloseTo(1100, 9);
+    expect(r.summary!.investedUsd).toBe(1100);
+    expect(r.summary!.lossPct).toBe(0);
+    expect(r.summary!.targetPct).toBe(100);
+    expect(r.summary!.depletedPct).toBeUndefined();
+  });
+
+  test("withdrawals larger than the pot deplete every path and stay at 0", () => {
+    const r = runMonteCarlo({ horizonDays: 90, assumptions: [], paths: 10 }, allocations, 1000, startTs, 1, { cashflow: { amountUsd: -400, every: "monthly" } });
+    expect(r.median.at(-1)!.value).toBe(0);
+    expect(r.summary!.depletedPct).toBe(100);
+  });
+
+  test("p25/p75 sit inside p10/p90", () => {
+    const r = runMonteCarlo({ horizonDays: 60, assumptions: [{ coin: "ETH", annualReturnPct: 20, annualVolPct: 80 }], paths: 300 }, allocations, 1000, startTs, 5);
+    for (let i = 1; i < r.median.length; i++) {
+      expect(r.p10[i]!.value).toBeLessThanOrEqual(r.p25![i]!.value);
+      expect(r.p25![i]!.value).toBeLessThanOrEqual(r.median[i]!.value);
+      expect(r.median[i]!.value).toBeLessThanOrEqual(r.p75![i]!.value);
+      expect(r.p75![i]!.value).toBeLessThanOrEqual(r.p90[i]!.value);
+    }
+  });
+});
+
+describe("runBranch projections", () => {
+  const t0 = Date.parse("2024-01-01");
+  const up = Array.from({ length: 200 }, (_, i) => ({ ts: t0 + i * DAY, c: 100 * 1.002 ** i, l: 100 * 1.002 ** i, h: 100 * 1.002 ** i }));
+  const levered: BranchConfig = { startDate: "2024-01-01", initialCapitalUsd: 1000, allocations: [{ coin: "BTC", weightPct: 100, leverage: 2 }], rebalance: "none" };
+  const boot = { horizonDays: 30, paths: 50, assumptions: [], method: "bootstrap" as const };
+
+  test("bootstrap covers a levered branch; gbm still skips it", () => {
+    const b = runBranch({ ...levered, scenario: boot }, { BTC: up }, t0 + 199 * DAY);
+    expect(b.warnings).toEqual([]);
+    expect(b.montecarlo!.summary!.method).toBe("bootstrap");
+    // Every resampled day is the 2x path's own +0.4%ish return: the whole fan sits above today's value.
+    expect(b.montecarlo!.summary!.finalP10).toBeGreaterThan(b.stats.finalValue);
+    expect(runBranch({ ...levered, scenario: { ...boot, method: "gbm" } }, { BTC: up }, t0).warnings).toEqual([PERP_PROJECTION_SKIPPED]);
+  });
+
+  test("too short a history skips the bootstrap with a reason", () => {
+    const b = runBranch({ ...levered, scenario: boot }, { BTC: up.slice(0, 30) }, t0);
+    expect(b.montecarlo).toBeUndefined();
+    expect(b.warnings[0]).toContain("at least 60 days");
+  });
+
+  test("config: method, blockDays and targetUsd parse; bad values are named", () => {
+    const ok = { startDate: "2024-01-01", initialCapitalUsd: 1, allocations: [], rebalance: "none" };
+    const sc = { horizonDays: 30, paths: 10, assumptions: [] };
+    const good = parseBranchConfig({ ...ok, scenario: { ...sc, method: "bootstrap", blockDays: 14, targetUsd: 5000 } });
+    expect(good.ok && good.config.scenario).toEqual({ ...sc, method: "bootstrap", blockDays: 14, targetUsd: 5000 });
+    for (const [extra, msg] of [
+      [{ method: "hist" }, "scenario.method"],
+      [{ blockDays: 120 }, "scenario.blockDays"],
+      [{ targetUsd: -5 }, "scenario.targetUsd"],
+    ] as const) {
+      const bad = parseBranchConfig({ ...ok, scenario: { ...sc, ...extra } });
+      expect(!bad.ok && bad.error).toContain(msg);
+    }
   });
 });

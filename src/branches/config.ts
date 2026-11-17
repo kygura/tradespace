@@ -9,7 +9,16 @@ export const isPerp = (a: { side?: string; leverage?: number }) => a.side === "s
 export type Rebalance = "none" | "monthly" | "weekly" | "threshold5pct";
 export type Allocation = { coin: string; weightPct: number; side?: "long" | "short"; leverage?: number };
 export type Dca = { coin: string; amountUsd: number; every: "weekly" | "monthly" };
-export type Scenario = { horizonDays: number; assumptions: { coin: string; annualReturnPct: number; annualVolPct: number }[]; paths: number };
+/** Forward projection. method "gbm" (default) draws from the typed assumptions; "bootstrap" resamples blocks of
+ * `blockDays` of the branch's own simulated daily returns. targetUsd reports the share of paths ending at or above it. */
+export type Scenario = {
+  horizonDays: number;
+  assumptions: { coin: string; annualReturnPct: number; annualVolPct: number }[];
+  paths: number;
+  method?: "gbm" | "bootstrap";
+  blockDays?: number;
+  targetUsd?: number;
+};
 /** A dated move: at that day's close the whole portfolio is closed (perp legs realize) and re-opened at
  * `allocations`, weights as percent of the value then. With `until`, it fills instead on the day between `date` and
  * `until` where `ref` (default BTC) closes lowest (`at` "low", the default) or highest: hindsight timing. */
@@ -151,7 +160,7 @@ export function parseBranchConfig(raw: unknown): { ok: true; config: BranchConfi
     }
     if (o.scenario !== undefined && o.scenario !== null) {
       const s = obj(o.scenario, "scenario");
-      only(s, ["horizonDays", "assumptions", "paths"], "scenario");
+      only(s, ["horizonDays", "assumptions", "paths", "method", "blockDays", "targetUsd"], "scenario");
       config.scenario = {
         // Capped because the Monte Carlo run is synchronous: no deadline can interrupt it.
         horizonDays: int(s.horizonDays, "scenario.horizonDays", 1, 3650),
@@ -164,6 +173,15 @@ export function parseBranchConfig(raw: unknown): { ok: true; config: BranchConfi
           return { coin: a.coin, annualReturnPct: num(a.annualReturnPct, `${w}.annualReturnPct`), annualVolPct: num(a.annualVolPct, `${w}.annualVolPct`) };
         }),
       };
+    }
+    if (config.scenario) {
+      const s = o.scenario as Record<string, unknown>;
+      if (s.method !== undefined) {
+        if (s.method !== "gbm" && s.method !== "bootstrap") throw new Bad("scenario.method: gbm or bootstrap");
+        config.scenario.method = s.method;
+      }
+      if (s.blockDays !== undefined) config.scenario.blockDays = int(s.blockDays, "scenario.blockDays", 1, 90);
+      if (s.targetUsd !== undefined) config.scenario.targetUsd = num(s.targetUsd, "scenario.targetUsd", Number.MIN_VALUE, 1e13);
     }
     return { ok: true, config };
   } catch (e) {
