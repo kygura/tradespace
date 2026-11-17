@@ -289,12 +289,17 @@ forward projection. A run replays it on daily candles from its start date and re
 BTC and holding USDC, final value, CAGR, deepest fall, volatility, Sharpe, Sortino, Calmar, the longest stretch under
 water, calendar-month returns and the gap to both benchmarks. A branch can also carry dated moves (`schedule`): sit in
 cash, buy on a date or on the lowest close in a window (hindsight timing, flagged as such), scale out on later dates;
-`endDate` stops the replay. Nothing is traded.
+`endDate` stops the replay. Optional `costs` charge a fee on every traded notional and a flat funding rate on perp
+legs; the run reports both. Nothing is traded.
 
 - **Engine** (`src/branches/sim.ts`): hypertrade's `sim/engine.ts` and `sim/montecarlo.ts` unchanged, with their tests
   (`test/branches.test.ts`). Daily grid from BTC's candles; USDC and USDT are a constant $1; perp legs liquidate at a
-  100% margin loss on the day's low (long) or high (short) and ignore funding, fees and slippage; DCA is
-  self-financing, so CAGR stays honest. The projection is GBM on one blended asset (weights × your return and
+  100% margin loss on the day's low (long) or high (short); DCA is self-financing, so CAGR stays honest. Costs, when
+  set: `feeBps` on the entry, on the turnover back to target at a rebalance, on each DCA buy and on what a scheduled
+  move changes (keeping a position costs nothing); `fundingAprPct` accrues daily on each perp leg's notional out of
+  its margin (longs pay a positive rate, shorts receive). One flat rate, not Hyperliquid's funding history, and no
+  slippage. The BTC and USDC benchmarks pay the same fee rate, so "vs BTC" compares like with like. Same arithmetic
+  and fixtures as hypertrade's engine. The projection is GBM on one blended asset (weights × your return and
   volatility, no correlation), 500 paths at most, seeded so a re-run gives the same fan. It models unlevered long-only
   portfolios, so a branch with a short or levered leg skips it and the run says so (`result.warnings`).
 - **Config** (`src/branches/config.ts`): the same shape and limits as hypertrade's `BranchConfigSchema`, checked by
@@ -310,7 +315,8 @@ cash, buy on a date or on the lowest close in a window (hindsight timing, flagge
 - **Simulate chat** (`src/branches/chat.ts`, the **Simulate** screen): he describes a portfolio or a positioning in
   words ("start with $2.5M in cash in 2025, buy the April bottom with 2-3x on BTC, ETH and HYPE, be out by October")
   and Claude turns it into 1-4 branches through one tool, `simulate_paths`, the same contract as hypertrade's SIMULATE
-  mode. The tool input is Claude's output, so it is checked by hand like a saved config before anything runs; a bad
+  mode. Claude includes costs by default (4.5 bps taker fee; 10% a year funding on perp legs unless he gives a rate)
+  and lists them in the assumptions. The tool input is Claude's output, so it is checked by hand like a saved config before anything runs; a bad
   input goes back to Claude as a tool error. Per branch the adapter normalizes weights, sorts moves, moves a start or a
   move to a coin's first candle and says so, and adds the perp and hindsight warnings. Claude gets the numbers, never
   the curves; the page gets the full runs. Follow-ups edit the last paths (the page sends them back with the thread).
@@ -318,7 +324,7 @@ cash, buy on a date or on the lowest close in a window (hindsight timing, flagge
   question; 503 without `ANTHROPIC_API_KEY`, 502 when the Claude call fails. Model: `RESEARCH_MODEL`, as research.
   Nothing is saved unless he presses SAVE AS BRANCH on a path. The thread lives in his browser only.
 
-Not ported: hypertrade's candle database and its costs, cash flows, rolling starts and bootstrap projection.
+Not ported: hypertrade's candle database, cash flows, rolling starts and bootstrap projection.
 
 ## Trading Desk feed
 

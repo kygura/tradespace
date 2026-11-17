@@ -28,6 +28,10 @@ interface BranchStats {
   calmar: number;
   /** Longest stretch below a previous high, in days (open at the end counts). */
   longestDrawdownDays: number;
+  /** Trading fees paid (config.costs.feeBps). */
+  feesUsd: number;
+  /** Funding paid by perp legs (negative = received; config.costs.fundingAprPct). */
+  fundingUsd: number;
 }
 
 export interface MonthlyReturn {
@@ -133,6 +137,21 @@ function shouldRebalance(mode: BranchConfig["rebalance"], prevTs: number, ts: nu
  * grid, applying `rebalance` and `dca`. Reused for both the branch's own
  * allocations and single-asset benchmark curves (weight 100%, rebalance "none").
  */
+interface RunOptions {
+  costs?: BranchConfig["costs"];
+  /** Replaces the default entry fee (fee rate x the whole target notional): a scheduled move pays only on what changes. */
+  entryFeeUsd?: number;
+}
+
+interface PortfolioRun {
+  equity: EquityPoint[];
+  feesUsd: number;
+  /** Funding paid by perp legs (negative = received). */
+  fundingUsd: number;
+  /** Signed notional per coin on the last day (spot and longs positive, shorts negative); stables left out. */
+  exposure: Map<string, number>;
+}
+
 function runPortfolio(
   allocations: Allocation[],
   rebalance: BranchConfig["rebalance"],
@@ -140,19 +159,28 @@ function runPortfolio(
   grid: number[],
   candlesByCoin: Record<string, DailyClose[]>,
   dca: NonNullable<BranchConfig["dca"]> = [],
-): EquityPoint[] {
-  if (grid.length === 0) return [];
+  opts: RunOptions = {},
+): PortfolioRun {
+  const out: PortfolioRun = { equity: [], feesUsd: 0, fundingUsd: 0, exposure: new Map() };
+  if (grid.length === 0) return out;
   const price = (coin: string, ts: number) => priceAt(coin, ts, candlesByCoin[coin]);
   const t0 = grid[0]!;
+  const feeRate = (opts.costs?.feeBps ?? 0) / 10000;
+  const fundingPerDay = (opts.costs?.fundingAprPct ?? 0) / 100 / 365;
+  // Traded notional per $ of capital put to work at the target weights (stables are cash, not a trade).
+  const exposure = allocations.reduce((s, a) => s + (STABLES.has(a.coin) ? 0 : (a.weightPct / 100) * (a.leverage ?? 1)), 0);
+  const entryFee = Math.min(initialCapitalUsd, opts.entryFeeUsd ?? feeRate * exposure * initialCapitalUsd);
+  const capital = initialCapitalUsd - entryFee;
+  out.feesUsd += entryFee;
 
   // qty[coin] in units of the asset for spot legs; USD is tracked as a "coin" priced at 1.
   const qty = new Map(
-    allocations.filter((a) => !isPerp(a)).map((a) => [a.coin, ((a.weightPct / 100) * initialCapitalUsd) / price(a.coin, t0)]),
+    allocations.filter((a) => !isPerp(a)).map((a) => [a.coin, ((a.weightPct / 100) * capital) / price(a.coin, t0)]),
   );
   // Perp leg state, parallel to `allocations` (null = spot leg).
   const legs: (PerpLeg | null)[] = allocations.map((a) =>
     isPerp(a)
-      ? { margin: (a.weightPct / 100) * initialCapitalUsd, entryPx: price(a.coin, t0), sign: a.side === "short" ? -1 : 1, lev: a.leverage ?? 1 }
+      ? { margin: (a.weightPct / 100) * capital, entryPx: price(a.coin, t0), sign: a.side === "short" ? -1 : 1, lev: a.leverage ?? 1 }
       : null,
   );
   // DCA targets not already held as spot: held as spot from their first buy.
@@ -163,15 +191,31 @@ function runPortfolio(
     const leg = legs[i], coin = allocations[i]!.coin;
     return leg ? Math.max(0, legEquity(leg, price(coin, ts))) : qty.get(coin)! * price(coin, ts);
   };
+  // Current notional of a leg (what a trade back to target is measured against).
+  const notional = (i: number, ts: number) => {
+    const leg = legs[i], coin = allocations[i]!.coin;
+    if (STABLES.has(coin)) return 0;
+    if (!leg) return qty.get(coin)! * price(coin, ts);
+    return legEquity(leg, price(coin, ts)) > 0 ? leg.margin * leg.lev * (price(coin, ts) / leg.entryPx) : 0;
+  };
 
-  const equity: EquityPoint[] = [];
   let prevTs = t0;
   for (const ts of grid) {
-    // Liquidation on the day's adverse extreme (low for longs, high for
-    // shorts) when the candle has it, else the close. Skipped on day 0: the
-    // legs enter at that day's close, after its low/high happened. A zeroed
-    // margin keeps the leg at 0 until a rebalance re-funds it.
     if (ts !== t0) {
+      // Funding accrues on the open notional for the days since the last grid point; it comes out of margin.
+      if (fundingPerDay !== 0) {
+        const days = (ts - prevTs) / DAY_MS;
+        legs.forEach((leg, i) => {
+          if (!leg || leg.margin <= 0) return;
+          const cost = leg.sign * notional(i, ts) * fundingPerDay * days;
+          leg.margin -= cost;
+          out.fundingUsd += cost;
+        });
+      }
+      // Liquidation on the day's adverse extreme (low for longs, high for
+      // shorts) when the candle has it, else the close. Skipped on day 0: the
+      // legs enter at that day's close, after its low/high happened. A zeroed
+      // margin keeps the leg at 0 until a rebalance re-funds it.
       legs.forEach((leg, i) => {
         if (!leg) return;
         const c = candleAt(ts, candlesByCoin[allocations[i]!.coin]);
@@ -194,13 +238,25 @@ function runPortfolio(
       allocations.some((a, i) => Math.abs(holding(i, ts) / base - a.weightPct / 100) > 0.05);
 
     if (drifted || thresholdBreached) {
+      // Fee on the notional actually traded back to target, then the targets are set on what is left.
+      let target = base;
+      if (feeRate > 0) {
+        let turnover = 0;
+        allocations.forEach((a, i) => {
+          if (!STABLES.has(a.coin)) turnover += Math.abs((a.weightPct / 100) * base * (a.leverage ?? 1) - notional(i, ts));
+        });
+        const fee = Math.min(base, feeRate * turnover);
+        target = base - fee;
+        value -= fee;
+        out.feesUsd += fee;
+      }
       // Perp legs realize their PnL into the total and re-enter at today's price.
       allocations.forEach((a, i) => {
         const leg = legs[i];
         if (leg) {
-          leg.margin = (a.weightPct / 100) * base;
+          leg.margin = (a.weightPct / 100) * target;
           leg.entryPx = price(a.coin, ts);
-        } else qty.set(a.coin, ((a.weightPct / 100) * base) / price(a.coin, ts));
+        } else qty.set(a.coin, ((a.weightPct / 100) * target) / price(a.coin, ts));
       });
     }
 
@@ -218,13 +274,24 @@ function runPortfolio(
         qty.set(s, qty.get(s)! - take);
         spent += take;
       }
-      qty.set(d.coin, qty.get(d.coin)! + spent / price(d.coin, ts));
+      const fee = feeRate * spent;
+      if (fee > 0) {
+        value -= fee;
+        out.feesUsd += fee;
+      }
+      qty.set(d.coin, qty.get(d.coin)! + (spent - fee) / price(d.coin, ts));
     }
 
-    equity.push({ ts, value });
+    out.equity.push({ ts, value });
     prevTs = ts;
   }
-  return equity;
+  const last = grid.at(-1)!;
+  const add = (coin: string, n: number) => out.exposure.set(coin, (out.exposure.get(coin) ?? 0) + n);
+  allocations.forEach((a, i) => {
+    if (!STABLES.has(a.coin)) add(a.coin, (legs[i]?.sign ?? 1) * notional(i, last));
+  });
+  for (const c of dcaOnly) add(c, qty.get(c)! * price(c, last));
+  return out;
 }
 
 /** The grid index each scheduled step fills on, or undefined when its window has no day in the grid.
@@ -261,7 +328,7 @@ export function resolveSchedule(
 /** Runs the starting allocations, then each filled move's, on its slice of the grid. A phase runs up to and including
  * the day of the next move, so that close values the old holdings and the next phase starts from that value. A move on
  * day 0 replaces the starting allocations; of two on one day the later step wins. */
-function runScheduled(config: BranchConfig, grid: number[], candlesByCoin: Record<string, DailyClose[]>) {
+function runScheduled(config: BranchConfig, grid: number[], candlesByCoin: Record<string, DailyClose[]>, opts: RunOptions) {
   const filled = resolveSchedule(config.schedule!, candlesByCoin, grid);
   const phases: { from: number; allocations: Allocation[]; step?: number }[] = [{ from: 0, allocations: config.allocations }];
   const order = filled
@@ -275,6 +342,10 @@ function runScheduled(config: BranchConfig, grid: number[], candlesByCoin: Recor
   }
   const equity: EquityPoint[] = [];
   const moves: ExecutedMove[] = [];
+  const feeRate = (opts.costs?.feeBps ?? 0) / 10000;
+  let feesUsd = 0;
+  let fundingUsd = 0;
+  let prevExposure: Map<string, number> | undefined;
   let capital = config.initialCapitalUsd;
   phases.forEach((ph, k) => {
     const slice = grid.slice(ph.from, (phases[k + 1]?.from ?? grid.length - 1) + 1);
@@ -283,13 +354,28 @@ function runScheduled(config: BranchConfig, grid: number[], candlesByCoin: Recor
       for (const ts of slice.slice(1)) equity.push({ ts, value: 0 });
       return;
     }
-    const run = runPortfolio(ph.allocations, config.rebalance, capital, slice, candlesByCoin, config.dca);
+    // A move pays the fee rate on the change in signed notional per coin: keeping a position open costs nothing.
+    let entryFeeUsd: number | undefined;
+    if (prevExposure) {
+      const target = new Map<string, number>();
+      for (const a of ph.allocations) {
+        if (STABLES.has(a.coin)) continue;
+        target.set(a.coin, (target.get(a.coin) ?? 0) + (a.side === "short" ? -1 : 1) * (a.weightPct / 100) * capital * (a.leverage ?? 1));
+      }
+      let turnover = 0;
+      for (const c of new Set([...target.keys(), ...prevExposure.keys()])) turnover += Math.abs((target.get(c) ?? 0) - (prevExposure.get(c) ?? 0));
+      entryFeeUsd = feeRate * turnover;
+    }
+    const run = runPortfolio(ph.allocations, config.rebalance, capital, slice, candlesByCoin, config.dca, { ...opts, entryFeeUsd });
     if (k > 0) equity.pop(); // the move day: replaced by the value after the move
-    if (ph.step !== undefined) moves.push({ step: ph.step, date: new Date(slice[0]!).toISOString().slice(0, 10), valueUsd: run[0]!.value });
-    equity.push(...run);
-    capital = run.at(-1)!.value;
+    if (ph.step !== undefined) moves.push({ step: ph.step, date: new Date(slice[0]!).toISOString().slice(0, 10), valueUsd: run.equity[0]!.value });
+    equity.push(...run.equity);
+    feesUsd += run.feesUsd;
+    fundingUsd += run.fundingUsd;
+    capital = run.equity.at(-1)!.value;
+    prevExposure = run.exposure;
   });
-  return { equity, moves };
+  return { equity, moves, feesUsd, fundingUsd };
 }
 
 /** What the branch holds at the end: the last scheduled move's allocations, else the starting ones. */
@@ -367,10 +453,14 @@ export function simulate(config: BranchConfig, candlesByCoin: Record<string, Dai
   const grid = buildGrid(candlesByCoin, startMs, config.endDate ? Date.parse(config.endDate) : Infinity);
   if (grid.length === 0) throw new NoPriceDataError("BTC", "no price history in range");
 
-  const scheduled = config.schedule?.length ? runScheduled(config, grid, candlesByCoin) : undefined;
-  const equity = scheduled?.equity ?? runPortfolio(config.allocations, config.rebalance, config.initialCapitalUsd, grid, candlesByCoin, config.dca);
-  const btc = runPortfolio([{ coin: "BTC", weightPct: 100 }], "none", config.initialCapitalUsd, grid, candlesByCoin);
-  const usdc = runPortfolio([{ coin: "USDC", weightPct: 100 }], "none", config.initialCapitalUsd, grid, candlesByCoin);
+  const opts: RunOptions = { costs: config.costs };
+  const scheduled = config.schedule?.length ? runScheduled(config, grid, candlesByCoin, opts) : undefined;
+  const run = scheduled ?? runPortfolio(config.allocations, config.rebalance, config.initialCapitalUsd, grid, candlesByCoin, config.dca, opts);
+  const equity = run.equity;
+  // The benchmarks pay the same fee rate (no funding: they hold spot), so "vs BTC" compares like with like.
+  const bench = { costs: config.costs && { feeBps: config.costs.feeBps } };
+  const btc = runPortfolio([{ coin: "BTC", weightPct: 100 }], "none", config.initialCapitalUsd, grid, candlesByCoin, [], bench).equity;
+  const usdc = runPortfolio([{ coin: "USDC", weightPct: 100 }], "none", config.initialCapitalUsd, grid, candlesByCoin, [], bench).equity;
 
   const finalValue = equity.at(-1)?.value ?? config.initialCapitalUsd;
   const btcFinal = btc.at(-1)?.value ?? config.initialCapitalUsd;
@@ -390,6 +480,8 @@ export function simulate(config: BranchConfig, candlesByCoin: Record<string, Dai
       ...riskStats(equity),
       calmar: maxDd > 0 ? cagr / maxDd : 0,
       longestDrawdownDays: longestDrawdownDays(equity),
+      feesUsd: run.feesUsd,
+      fundingUsd: run.fundingUsd,
     },
     monthly: monthlyReturns(equity),
     ...(scheduled && { moves: scheduled.moves }),

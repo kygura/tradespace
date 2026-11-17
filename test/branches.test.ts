@@ -702,3 +702,92 @@ describe("schedule", () => {
     }
   });
 });
+
+// Costs: hypertrade's hand-computed fixtures (src/server/sim/backtest.test.ts there), so both engines charge the same.
+describe("costs", () => {
+  const jan31 = Date.parse("2024-01-31");
+  const feb01 = Date.parse("2024-02-01");
+  const feb02 = Date.parse("2024-02-02");
+  const series = (pts: [number, number][]): DailyClose[] => pts.map(([ts, c]) => ({ ts, c }));
+  const flat = (tss: number[]) => series(tss.map((ts) => [ts, 100]));
+
+  test("entry fee on the traded notional only; the BTC benchmark pays it too", () => {
+    const r = simulate(
+      { startDate: "2024-01-31", initialCapitalUsd: 1000, allocations: [{ coin: "BTC", weightPct: 100 }], rebalance: "none", costs: { feeBps: 10 } },
+      { BTC: series([[jan31, 100], [feb01, 110]]) },
+    );
+    expect(r.equity[0]!.value).toBeCloseTo(999, 9);
+    expect(r.equity[1]!.value).toBeCloseTo(1098.9, 9);
+    expect(r.stats.feesUsd).toBeCloseTo(1, 9);
+    expect(r.stats.vsBtcPct).toBeCloseTo(0, 9);
+  });
+
+  test("rebalance pays the fee on the turnover back to target", () => {
+    // entry: 1% of 500 ETH = 5, so 995 in: 4.975 ETH + 497.5 USDC.
+    // Feb 1: ETH 120 -> 597 + 497.5 = 1094.5; target 547.25 ETH, turnover 49.75, fee 0.4975.
+    const r = simulate(
+      {
+        startDate: "2024-01-31",
+        initialCapitalUsd: 1000,
+        allocations: [{ coin: "ETH", weightPct: 50 }, { coin: "USDC", weightPct: 50 }],
+        rebalance: "monthly",
+        costs: { feeBps: 100 },
+      },
+      { BTC: flat([jan31, feb01, feb02]), ETH: series([[jan31, 100], [feb01, 120], [feb02, 120]]) },
+    );
+    expect(r.equity[1]!.value).toBeCloseTo(1094.0025, 9);
+    expect(r.equity[2]!.value).toBeCloseTo(1094.0025, 9);
+    expect(r.stats.feesUsd).toBeCloseTo(5.4975, 9);
+  });
+
+  test("funding: a long pays on its notional each day, a short receives", () => {
+    // 36.5% APR = 0.1%/day on 2x notional: 2000 -> 2.000, then 1996 -> 1.996.
+    const base = { startDate: "2024-01-31", initialCapitalUsd: 1000, rebalance: "none" as const, costs: { feeBps: 0, fundingAprPct: 36.5 } };
+    const candles = { BTC: flat([jan31, feb01, feb02]), ETH: flat([jan31, feb01, feb02]) };
+    const long = simulate({ ...base, allocations: [{ coin: "ETH", weightPct: 100, leverage: 2 }] }, candles);
+    expect(long.equity.map((p) => p.value)).toEqual([1000, 998, expect.closeTo(996.004, 9)]);
+    expect(long.stats.fundingUsd).toBeCloseTo(3.996, 9);
+    const short = simulate({ ...base, allocations: [{ coin: "ETH", weightPct: 100, side: "short", leverage: 2 }] }, candles);
+    expect(short.equity[2]!.value).toBeCloseTo(1004.004, 9);
+    expect(short.stats.fundingUsd).toBeCloseTo(-4.004, 9);
+  });
+
+  test("a scheduled move pays only on the change in notional", () => {
+    // Same fixture as hypertrade's schedule test. In: turnover 1000, fee 10 -> 19.8 BTC. At 150: 2970. Out: fee 29.7.
+    const t0 = Date.parse("2025-01-01");
+    const d = (i: number) => new Date(t0 + i * DAY).toISOString().slice(0, 10);
+    const BTC: DailyClose[] = [100, 80, 50, 100, 150, 120].map((c, i) => ({ ts: t0 + i * DAY, c }));
+    const base: BranchConfig = { startDate: d(0), initialCapitalUsd: 1000, allocations: [{ coin: "USDC", weightPct: 100 }], rebalance: "none", costs: { feeBps: 100 } };
+    const r = simulate(
+      { ...base, schedule: [{ date: d(2), allocations: [{ coin: "BTC", weightPct: 100 }] }, { date: d(4), allocations: [{ coin: "USDC", weightPct: 100 }] }] },
+      { BTC },
+    );
+    expect(r.equity.map((p) => Math.round(p.value * 100) / 100)).toEqual([1000, 1000, 990, 1980, 2940.3, 2940.3]);
+    expect(r.stats.feesUsd).toBeCloseTo(39.7, 9);
+    // Halving the position trades half of it: at 100, 1980 of BTC -> 990 target, fee 9.9.
+    const half = simulate(
+      { ...base, schedule: [{ date: d(2), allocations: [{ coin: "BTC", weightPct: 100 }] }, { date: d(3), allocations: [{ coin: "BTC", weightPct: 50 }, { coin: "USDC", weightPct: 50 }] }] },
+      { BTC },
+    );
+    expect(half.equity[3]!.value).toBeCloseTo(1970.1, 9);
+  });
+
+  test("no costs: totals are zero and parse rejects bad costs", () => {
+    const r = simulate(
+      { startDate: "2024-01-31", initialCapitalUsd: 1000, allocations: [{ coin: "BTC", weightPct: 100 }], rebalance: "monthly" },
+      { BTC: series([[jan31, 100], [feb01, 110]]) },
+    );
+    expect([r.stats.feesUsd, r.stats.fundingUsd]).toEqual([0, 0]);
+    const ok = { startDate: "2024-01-01", initialCapitalUsd: 1, allocations: [], rebalance: "none" };
+    const good = parseBranchConfig({ ...ok, costs: { feeBps: 4.5, fundingAprPct: 10 } });
+    expect(good.ok && good.config.costs).toEqual({ feeBps: 4.5, fundingAprPct: 10 });
+    for (const [costs, msg] of [
+      [{ feeBps: 600 }, "costs.feeBps"],
+      [{ fundingAprPct: 10 }, "costs.feeBps"],
+      [{ feeBps: 1, slippage: 2 }, "unknown field slippage"],
+    ] as const) {
+      const bad = parseBranchConfig({ ...ok, costs });
+      expect(!bad.ok && bad.error).toContain(msg);
+    }
+  });
+});

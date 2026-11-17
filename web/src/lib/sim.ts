@@ -29,6 +29,7 @@ export interface BranchConfig {
   rebalance: 'none' | 'monthly' | 'weekly' | 'threshold5pct'
   schedule?: ScheduleStep[]
   dca?: { coin: string; amountUsd: number; every: 'weekly' | 'monthly' }[]
+  costs?: { feeBps: number; fundingAprPct?: number }
   scenario?: unknown
 }
 export interface SimStats {
@@ -42,6 +43,9 @@ export interface SimStats {
   sortino: number
   calmar: number
   longestDrawdownDays: number
+  /** Absent on results from before costs existed. */
+  feesUsd?: number
+  fundingUsd?: number
 }
 export interface SimResult {
   equity: Pt[]

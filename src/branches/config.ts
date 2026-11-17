@@ -14,6 +14,9 @@ export type Scenario = { horizonDays: number; assumptions: { coin: string; annua
  * `allocations`, weights as percent of the value then. With `until`, it fills instead on the day between `date` and
  * `until` where `ref` (default BTC) closes lowest (`at` "low", the default) or highest: hindsight timing. */
 export type ScheduleStep = { date: string; until?: string; at?: "low" | "high"; ref?: string; allocations: Allocation[]; note?: string };
+/** Trading costs: feeBps on every traded notional (entry, rebalance, DCA, scheduled moves); fundingAprPct charged
+ * daily on perp notional out of margin (longs pay a positive rate, shorts receive it). Hypertrade's CostsSchema. */
+export type Costs = { feeBps: number; fundingAprPct?: number };
 export type BranchConfig = {
   description?: string;
   startDate: string;
@@ -26,6 +29,7 @@ export type BranchConfig = {
   dca?: Dca[];
   /** Dated moves after the start, applied in date order. */
   schedule?: ScheduleStep[];
+  costs?: Costs;
 };
 
 const REBALANCE: Rebalance[] = ["none", "monthly", "weekly", "threshold5pct"];
@@ -91,6 +95,12 @@ export function parseBranchConfig(raw: unknown): { ok: true; config: BranchConfi
       rebalance: o.rebalance as Rebalance,
     };
     if (o.endDate !== undefined) config.endDate = date(o.endDate, "endDate");
+    if (o.costs !== undefined && o.costs !== null) {
+      const c = obj(o.costs, "costs");
+      only(c, ["feeBps", "fundingAprPct"], "costs");
+      config.costs = { feeBps: num(c.feeBps, "costs.feeBps", 0, 500) };
+      if (c.fundingAprPct !== undefined) config.costs.fundingAprPct = num(c.fundingAprPct, "costs.fundingAprPct", -200, 200);
+    }
     if (o.schedule !== undefined) {
       config.schedule = list(o.schedule, "schedule", 12).map((x, i) => {
         const w = `schedule[${i}]`;
