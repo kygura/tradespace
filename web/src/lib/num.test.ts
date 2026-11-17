@@ -47,6 +47,7 @@ describe("printing", () => {
     expect(pct(0)).toBe("0%");
     expect(rMult(1.8)).toBe("+1.8R");
     expect(rMult(-1)).toBe("−1R");
+    expect(rMult(-0.01, 1)).toBe("0R");
     expect(rMult(undefined)).toBe("—");
   });
   test("prices keep six significant digits", () => {
