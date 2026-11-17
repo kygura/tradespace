@@ -1,10 +1,64 @@
 // The API's shapes (src/journal/app.ts). The journal's own types are imported as types only, so the page and the
 // server can't drift; the scan feed's rows are typed loosely, as the old page read them.
 import type { AcctState, GateResult, Payout, ProprLive, Row, Stats } from '../../../src/journal/engine.ts'
-import type { Account, AcctId, Plan, Side } from '../../../src/journal/firms.ts'
+import type { Account, AcctId, Plan as FirmPlan, Side } from '../../../src/journal/firms.ts'
 import type { Limits } from '../../../src/journal/limits.ts'
+import type { PlanMath, Rung } from '../../../src/journal/plan-math.ts'
 
-export type { AcctState, GateResult, Payout, Row, Stats, Account, AcctId, Plan, Side, Limits }
+export type { AcctState, GateResult, Payout, Row, Stats, Account, AcctId, FirmPlan, Side, Limits, PlanMath, Rung }
+
+// ---- Plans and cooldown (docs/calm-desk-spec.md) ----
+
+/** What POST /api/plans/check answers: the plan's numbers and every reason it can't be placed now. */
+export interface PlanChecks {
+  math: PlanMath | null
+  /** Plain sentences; empty when the plan passes. */
+  blocks: string[]
+  ok: boolean
+  gate: GateResult | null
+}
+
+export type PlanStatus = 'draft' | 'placed' | 'refused'
+
+/** A written plan, saved whether or not it was placed. Fields past the body are read defensively. */
+export interface Plan {
+  id: string
+  account: AcctId
+  pair: string
+  side: Side
+  ladder: Rung[]
+  stop: number | null
+  target: number | null
+  note?: string
+  status: PlanStatus
+  /** ISO time it was written. */
+  created?: string
+  /** The checks as they stood when it was last saved or placed. */
+  checks?: PlanChecks | null
+  /** The journal trade it became, once placed. */
+  trade_id?: string | null
+}
+
+export interface CoinCooldown {
+  pair: string
+  until: string
+  tradeId: string
+}
+
+/** Active entry locks after a loss: per coin, or every coin until the daily reset. */
+export interface Cooldown {
+  coins: CoinCooldown[]
+  day: { until: string; tradeIds: string[] } | null
+}
+
+export interface PlanBody {
+  account: AcctId
+  pair: string
+  side: Side
+  ladder: Rung[]
+  stop: number | null
+  target: number | null
+}
 
 export interface DeskState {
   now: string
@@ -27,6 +81,10 @@ export interface DeskState {
   regimeError: string | null
   vision: boolean
   storage: string
+  /** Newest first, last 50. Absent on an older server. */
+  plans?: Plan[]
+  /** Active cooldowns only. Absent on an older server. */
+  cooldown?: Cooldown | null
 }
 
 export interface DraftFields {

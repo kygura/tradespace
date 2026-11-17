@@ -3,12 +3,21 @@
 // state, which replaces this one; nothing is re-fetched after a write.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, ApiError, errText, setSignedOutHandler } from './api'
-import type { DeskState, DraftFields, TodayFeed } from './types'
+import type { AcctId, DeskState, Side, TodayFeed } from './types'
 
 export type Session = 'checking' | 'in' | 'out' | 'unreachable'
 
-/** A draft handed to the Journal's gate from another screen ("Gate it"). */
-export type Handoff = Partial<Record<keyof DraftFields, string | number | null>> & { n: number }
+/** A plan handed to the Journal's plan form from another screen ("Write a plan"). Sizes may be blank. */
+export interface PlanHandoff {
+  account: AcctId
+  pair: string
+  side: Side
+  ladder: { price: number; size: number | null }[]
+  stop: number | null
+  target: number | null
+  note?: string
+  n: number
+}
 
 interface Desk {
   session: Session
@@ -19,15 +28,15 @@ interface Desk {
   stateError: string | null
   setState: (s: DeskState) => void
   refresh: () => Promise<void>
-  /** Bumps on every state refresh from the server, so the gate can re-check an open draft. */
+  /** Bumps on every state refresh from the server, so the plan form can re-check what's on screen. */
   refreshCount: number
   today: TodayFeed | null
   todayError: string | null
   todayLoading: boolean
   loadToday: (force?: boolean) => void
   setTodaySettings: (s: TodayFeed['settings']) => void
-  handoff: Handoff | null
-  gateIt: (d: Omit<Handoff, 'n'>) => void
+  handoff: PlanHandoff | null
+  writePlan: (d: Omit<PlanHandoff, 'n'>) => void
   signedIn: () => void
   signOut: () => Promise<void>
   retrySession: () => void
@@ -54,7 +63,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [today, setToday] = useState<TodayFeed | null>(null)
   const [todayError, setTodayError] = useState<string | null>(null)
   const [todayLoading, setTodayLoading] = useState(false)
-  const [handoff, setHandoff] = useState<Handoff | null>(null)
+  const [handoff, setHandoff] = useState<PlanHandoff | null>(null)
   const todayAt = useRef(0)
   const todayBusy = useRef(false)
 
@@ -143,7 +152,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       loadToday,
       setTodaySettings: (settings) => setToday((t) => ({ runs: t?.runs ?? [], source: t?.source ?? 'none', settings })),
       handoff,
-      gateIt: (d) => setHandoff((h) => ({ ...d, n: (h?.n ?? 0) + 1 })),
+      writePlan: (d) => setHandoff((h) => ({ ...d, n: (h?.n ?? 0) + 1 })),
       signedIn: () => setSession('in'),
       signOut: async () => {
         await api('/api/logout', { method: 'POST' }).catch(() => {})

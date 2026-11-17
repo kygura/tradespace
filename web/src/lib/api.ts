@@ -1,4 +1,5 @@
 // The desk's own API (src/journal/app.ts): JSON, same origin, session cookie. Any 401 means signed out.
+import type { DeskState, Plan, PlanBody, PlanChecks } from './types'
 
 export class ApiError extends Error {
   constructor(
@@ -42,3 +43,24 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
 }
 
 export const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Request failed')
+
+// ---- Plans (docs/calm-desk-spec.md §2): the only way an entry reaches the journal as planned or open. ----
+
+export interface PlanSaveResponse {
+  plan: Plan
+  /** "placed" (a journal trade now exists), "draft" (not asked to place) or "refused" (asked, checks failed). */
+  saved: 'placed' | 'draft' | 'refused'
+  state: DeskState
+  checks?: PlanChecks
+}
+
+export const plans = {
+  /** The plan's numbers and blocks. Never saves. */
+  check: (b: PlanBody) => api<{ checks: PlanChecks }>('/api/plans/check', { body: b }),
+  /** Always saves the plan; with `place`, also logs the trade when the checks pass. */
+  save: (b: PlanBody & { note?: string; place?: boolean; filled?: boolean }) => api<PlanSaveResponse>('/api/plans', { body: b }),
+  /** Places a saved draft if it passes the checks now. */
+  place: (id: string) => api<PlanSaveResponse>(`/api/plans/${encodeURIComponent(id)}/place`, { method: 'POST', body: {} }),
+  /** Removes a draft; a placed plan stays. */
+  remove: (id: string) => api<{ state: DeskState }>(`/api/plans/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+}
