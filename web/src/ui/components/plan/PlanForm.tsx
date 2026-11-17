@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Badge, Button, Panel, PanelBody, PanelHeader, StatCell } from '..'
 import { ApiError, api, errText, plans } from '../../../lib/api'
 import { useDesk } from '../../../lib/desk'
+import { prefersReducedMotion } from '../../../lib/ease'
 import { fmt, parseNum, px, usd } from '../../../lib/num'
 import { lockFor, sizeLadderToRisk, timeLeft } from '../../../lib/position'
 import type { AcctId, DeskState, GateResponse, PlanBody, PlanChecks, PlanMath, Side } from '../../../lib/types'
@@ -199,7 +200,7 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
     setStatus(null)
     setF(next)
     void runCheck(next)
-    panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    panelRef.current?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' })
   }, [handoff, runCheck])
 
   // The one-line parser fills a single-rung plan; the size stays as it was.

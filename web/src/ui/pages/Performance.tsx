@@ -56,7 +56,7 @@ export function Performance({ state }: { state: DeskState }) {
       <SectionTabs label="account" tabs={TABS} />
       {s.closed === 0 ? (
         <Panel>
-          <EmptyBlock label={`No closed trades on ${NAME[scope]} yet. Close a trade in the Journal and its result shows here.`} />
+          <EmptyBlock label={`No closed trades on ${NAME[scope]} yet. Nothing to review; results show here once a trade closes.`} />
         </Panel>
       ) : (
         <>

@@ -5,6 +5,7 @@ import { MarketChart, type PriceLevel } from '../components/charts/MarketChart'
 import { api, errText } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
 import { fundingAprPct, type Market } from '../../lib/hl'
+import { prefersReducedMotion } from '../../lib/ease'
 import { useMarkets, useStoredTf } from '../../lib/hooks'
 import { ladderRungs, regimeTitle, todayIdeas, type IdeaRow } from '../../lib/ideas'
 import { ago, fmt, pct, px, signClass, usd, usdCompact, when } from '../../lib/num'
@@ -328,7 +329,7 @@ export function Today() {
                   onRowClick={(x) => {
                     setIdeaKey(x.key)
                     setCoin(x.idea.coin)
-                    window.scrollTo({ top: 0, behavior: 'smooth' })
+                    window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
                   }}
                   isSelected={(x) => x.key === ideaKey}
                 />

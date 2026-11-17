@@ -11,6 +11,9 @@
 
    Contrast on the card surface, light / dark: ink 14.0 / 12.3, muted
    4.5 / 5.6, go 5.0 / 7.9, block 5.6 / 6.7, warn 4.6 / 7.6, info 5.9 / 8.5.
+   Go and block in light are #3c7250 and #94554b, not the old page's #3f7a55
+   and #a8483e: go now clears 4.5:1 on its own tint too, block is less
+   saturated (docs/calm-desk-spec.md §4; checked in web/src/lib/calm.test.ts).
    The one value moved off the old page: the primary button fill in light
    is #567a65, not --accent #5b7f6a, so its white label clears 4.5:1 (4.8;
    it was 4.48), and ghost button labels use it too (4.7 on the card). */
@@ -46,19 +49,18 @@
   --color-on-primary: #ffffff;
 
   /* ── Semantic (--go / --block / --warn) ──────────────────────────── */
-  --color-green: #3f7a55;
-  --color-green-text: #3f7a55;
+  --color-green: #3c7250;
+  --color-green-text: #3c7250;
   --color-green-bg: #e6f1e8;
-  --color-red: #a8483e;
-  --color-red-text: #a8483e;
+  /* Calm desk: --block #a8483e (chroma 0.13) softened to a clay at 0.086. */
+  --color-red: #94554b;
+  --color-red-text: #94554b;
   --color-red-bg: #f7e5e1;
-  --color-red-accent: #a8483e;
+  --color-red-accent: #94554b;
   --color-amber: #9a6b1e;
   --color-amber-bg: rgba(154, 107, 30, 0.12);
   --color-info: #35688c;
   --color-info-bg: rgba(53, 104, 140, 0.12);
-  --color-flash-up: rgba(63, 122, 85, 0.22);
-  --color-flash-down: rgba(168, 72, 62, 0.22);
 
   /* ── Overlay / focus / scrollbar ─────────────────────────────────── */
   --color-scrim: rgba(47, 42, 36, 0.45);
@@ -69,11 +71,11 @@
   --color-src-hl: #5b7f6a;
 
   /* ── Momentum ramp (the hue at 22% and 45%; neutral = --line) ────── */
-  --color-mom-neg2: rgba(168, 72, 62, 0.45);
-  --color-mom-neg1: rgba(168, 72, 62, 0.22);
+  --color-mom-neg2: rgba(148, 85, 75, 0.45);
+  --color-mom-neg1: rgba(148, 85, 75, 0.22);
   --color-mom-zero: #e7dfd2;
-  --color-mom-pos1: rgba(63, 122, 85, 0.22);
-  --color-mom-pos2: rgba(63, 122, 85, 0.45);
+  --color-mom-pos1: rgba(60, 114, 80, 0.22);
+  --color-mom-pos2: rgba(60, 114, 80, 0.45);
 
   /* ── Chart series ────────────────────────────────────────────────── */
   --color-proj-line: #35688c;
@@ -81,8 +83,8 @@
   --color-bench-btc: #9a6b1e;
   --color-bench-usdc: #7d7468;
   --color-equity: #2f2a24;
-  --color-drawdown-fill: rgba(168, 72, 62, 0.18);
-  --color-drawdown-line: #a8483e;
+  --color-drawdown-fill: rgba(148, 85, 75, 0.18);
+  --color-drawdown-line: #94554b;
 
   /* ── Type: rounded system face for words, Geist Mono for numbers ─── */
   --font-sans: ui-rounded, 'SF Pro Rounded', system-ui, sans-serif;
@@ -171,8 +173,6 @@
     --color-amber-bg: rgba(216, 178, 106, 0.12);
     --color-info: #8fb8d6;
     --color-info-bg: rgba(143, 184, 214, 0.12);
-    --color-flash-up: rgba(143, 199, 161, 0.22);
-    --color-flash-down: rgba(227, 154, 143, 0.22);
 
     --color-scrim: rgba(0, 0, 0, 0.6);
     --color-focus: #8db49b;

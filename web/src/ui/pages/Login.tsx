@@ -66,7 +66,7 @@ export function Login() {
           )}
 
           <Button tier="neutral" type="submit" disabled={submitting} className="w-full" style={{ height: 'var(--control-lg)' }}>
-            <span className={submitting ? 'pulse-label' : undefined}>{submitting ? 'Signing in…' : 'Sign in'}</span>
+            <span className={submitting ? 'busy-label' : undefined}>{submitting ? 'Signing in…' : 'Sign in'}</span>
           </Button>
         </div>
       </form>
