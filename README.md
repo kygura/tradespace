@@ -290,7 +290,8 @@ BTC and holding USDC, final value, CAGR, deepest fall, volatility, Sharpe, Sorti
 water, calendar-month returns and the gap to both benchmarks. A branch can also carry dated moves (`schedule`): sit in
 cash, buy on a date or on the lowest close in a window (hindsight timing, flagged as such), scale out on later dates;
 `endDate` stops the replay. Optional `costs` charge a fee on every traded notional and a flat funding rate on perp
-legs; the run reports both. Nothing is traded.
+legs; the run reports both. An optional `cashflow` adds or withdraws money every week or month, and rolling starts
+replay the same branch from every week of its history to show how much the start date mattered. Nothing is traded.
 
 - **Engine** (`src/branches/sim.ts`): hypertrade's `sim/engine.ts` and `sim/montecarlo.ts` unchanged, with their tests
   (`test/branches.test.ts`). Daily grid from BTC's candles; USDC and USDT are a constant $1; perp legs liquidate at a
@@ -299,7 +300,16 @@ legs; the run reports both. Nothing is traded.
   move changes (keeping a position costs nothing); `fundingAprPct` accrues daily on each perp leg's notional out of
   its margin (longs pay a positive rate, shorts receive). One flat rate, not Hyperliquid's funding history, and no
   slippage. The BTC and USDC benchmarks pay the same fee rate, so "vs BTC" compares like with like. Same arithmetic
-  and fixtures as hypertrade's engine. The projection is GBM on one blended asset (weights × your return and
+  and fixtures as hypertrade's engine.
+- **Cash flows**: `cashflow: { amountUsd, every }` on the rebalance bucket boundaries. A deposit is invested at the
+  target weights (perp legs realize and re-enter); a withdrawal sells the same fraction of every holding and stops
+  when the pot is empty. The benchmarks get the same flows. Growth stats then come from a time-weighted index (flows
+  taken out): `twrPct`, CAGR, max drawdown, vol, Sharpe, Sortino, longest drawdown and the monthly returns, plus
+  `twr` (that index in dollars) and `netFlowUsd`. The projection keeps the flows going (no fees forward).
+- **Rolling starts**: the branch re-run from every 7th day of the grid (wider past 260 starts), each held
+  `rollingWindowDays` (default the longest of 365/90/30 that fits twice; 0 turns it off). Per start the time-weighted
+  return, vs BTC and max drawdown; a summary with the median, p10/p90, worst, best, share positive and share beating
+  BTC. Windows overlap, so starts are not independent. Off for a branch with scheduled moves (their dates are fixed). The projection is GBM on one blended asset (weights × your return and
   volatility, no correlation), 500 paths at most, seeded so a re-run gives the same fan. It models unlevered long-only
   portfolios, so a branch with a short or levered leg skips it and the run says so (`result.warnings`).
 - **Config** (`src/branches/config.ts`): the same shape and limits as hypertrade's `BranchConfigSchema`, checked by
@@ -324,7 +334,7 @@ legs; the run reports both. Nothing is traded.
   question; 503 without `ANTHROPIC_API_KEY`, 502 when the Claude call fails. Model: `RESEARCH_MODEL`, as research.
   Nothing is saved unless he presses SAVE AS BRANCH on a path. The thread lives in his browser only.
 
-Not ported: hypertrade's candle database, cash flows, rolling starts and bootstrap projection.
+Not ported: hypertrade's candle database and bootstrap projection.
 
 ## Trading Desk feed
 

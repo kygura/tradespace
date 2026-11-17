@@ -791,3 +791,129 @@ describe("costs", () => {
     }
   });
 });
+
+// Cash flows and rolling starts: hypertrade's hand-computed fixtures (src/server/sim/backtest.test.ts there).
+describe("cash flows", () => {
+  const jan31 = Date.parse("2024-01-31");
+  const feb01 = Date.parse("2024-02-01");
+  const feb02 = Date.parse("2024-02-02");
+  const mar01 = Date.parse("2024-03-01");
+  const series = (pts: [number, number][]): DailyClose[] => pts.map(([ts, c]) => ({ ts, c }));
+  const flat = (tss: number[]) => series(tss.map((ts) => [ts, 100]));
+
+  test("a monthly contribution is invested at the target weights; growth stats are time-weighted", () => {
+    // Feb 1: 10 BTC at 110 = 1100, +100 buys 0.909 BTC -> 1200. Feb 2: 10.909 x 121 = 1320. TWR: 1.1 x 1.1 = 1.21.
+    const r = simulate(
+      { startDate: "2024-01-31", initialCapitalUsd: 1000, allocations: [{ coin: "BTC", weightPct: 100 }], rebalance: "none", cashflow: { amountUsd: 100, every: "monthly" } },
+      { BTC: series([[jan31, 100], [feb01, 110], [feb02, 121]]) },
+    );
+    expect(r.equity.map((p) => p.value)).toEqual([1000, 1200, expect.closeTo(1320, 9)]);
+    expect(r.stats.twrPct).toBeCloseTo(21, 9);
+    expect(r.stats.netFlowUsd).toBe(100);
+    // The BTC benchmark gets the same deposits, so a 100% BTC branch ties it.
+    expect(r.stats.vsBtcPct).toBeCloseTo(0, 9);
+    expect(r.twr!.at(-1)!.value).toBeCloseTo(1210, 9);
+  });
+
+  test("withdrawals sell pro rata, stop at zero, and do not count as a drawdown", () => {
+    const r = simulate(
+      { startDate: "2024-01-31", initialCapitalUsd: 1000, allocations: [{ coin: "USDC", weightPct: 100 }], rebalance: "none", cashflow: { amountUsd: -600, every: "monthly" } },
+      { BTC: flat([jan31, feb01, mar01]) },
+    );
+    expect(r.equity.map((p) => p.value)).toEqual([1000, 400, 0]);
+    expect(r.stats.netFlowUsd).toBe(-1000);
+    expect(r.stats.twrPct).toBeCloseTo(0, 9);
+    expect(r.stats.maxDrawdownPct).toBe(0);
+  });
+
+  test("a withdrawal pays the fee on what it sells", () => {
+    // entry fee 5 -> 995 in; Feb 1 sells 200/995 of everything: BTC notional 497.5 x 0.201 = 100, fee 1.
+    const r = simulate(
+      {
+        startDate: "2024-01-31",
+        initialCapitalUsd: 1000,
+        allocations: [{ coin: "BTC", weightPct: 50 }, { coin: "USDC", weightPct: 50 }],
+        rebalance: "none",
+        costs: { feeBps: 100 },
+        cashflow: { amountUsd: -200, every: "monthly" },
+      },
+      { BTC: flat([jan31, feb01]) },
+    );
+    expect(r.equity[1]!.value).toBeCloseTo(795, 9);
+    expect(r.stats.netFlowUsd).toBeCloseTo(-199, 9);
+    expect(r.stats.feesUsd).toBeCloseTo(6, 9);
+  });
+
+  test("a deposit across a scheduled move: the index chains through the move", () => {
+    // USDC until Feb 1 (deposit 100 lands that day: 1100, index 1), then all BTC at 100; Feb 2 at 110: 1210, TWR +10%.
+    const r = simulate(
+      {
+        startDate: "2024-01-31",
+        initialCapitalUsd: 1000,
+        allocations: [{ coin: "USDC", weightPct: 100 }],
+        rebalance: "none",
+        cashflow: { amountUsd: 100, every: "monthly" },
+        schedule: [{ date: "2024-02-01", allocations: [{ coin: "BTC", weightPct: 100 }] }],
+      },
+      { BTC: series([[jan31, 100], [feb01, 100], [feb02, 110]]) },
+    );
+    expect(r.equity.map((p) => Math.round(p.value * 100) / 100)).toEqual([1000, 1100, 1210]);
+    expect(r.stats.twrPct).toBeCloseTo(10, 9);
+    expect(r.stats.netFlowUsd).toBe(100);
+    expect(r.rolling).toBeUndefined();
+  });
+
+  test("the projection keeps the withdrawals going; a path that runs out stays at 0", () => {
+    const now = Date.parse("2024-03-15");
+    const mc = runMonteCarlo({ horizonDays: 120, paths: 50, assumptions: [] }, [{ coin: "USDC", weightPct: 100 }], 1000, now, 1, { amountUsd: -300, every: "monthly" });
+    expect(mc.median.at(-1)!.value).toBe(0);
+    expect(mc.p90.at(-1)!.value).toBe(0);
+  });
+
+  test("config: cashflow and rollingWindowDays parse with hypertrade's limits", () => {
+    const ok = { startDate: "2024-01-01", initialCapitalUsd: 1, allocations: [], rebalance: "none" };
+    const good = parseBranchConfig({ ...ok, cashflow: { amountUsd: -2000, every: "monthly" }, rollingWindowDays: 90 });
+    expect(good.ok && [good.config.cashflow, good.config.rollingWindowDays]).toEqual([{ amountUsd: -2000, every: "monthly" }, 90]);
+    for (const [extra, msg] of [
+      [{ cashflow: { amountUsd: 0, every: "monthly" } }, "must not be 0"],
+      [{ cashflow: { amountUsd: 5, every: "daily" } }, "cashflow.every"],
+      [{ rollingWindowDays: 3000 }, "rollingWindowDays"],
+      [{ rollingWindowDays: 1.5 }, "whole number"],
+    ] as const) {
+      const bad = parseBranchConfig({ ...ok, ...extra });
+      expect(!bad.ok && bad.error).toContain(msg);
+    }
+  });
+});
+
+describe("rolling starts", () => {
+  const t0 = Date.parse("2022-01-01");
+  // 800 days of BTC compounding 0.1% a day.
+  const btc = Array.from({ length: 800 }, (_, i) => ({ ts: t0 + i * DAY, c: 100 * 1.001 ** i }));
+  const config: BranchConfig = { startDate: "2022-01-01", initialCapitalUsd: 1000, allocations: [{ coin: "BTC", weightPct: 100 }], rebalance: "none" };
+
+  test("defaults to 365-day windows every 7 days when the history fits two of them", () => {
+    const r = simulate(config, { BTC: btc });
+    expect(r.rolling!.windowDays).toBe(365);
+    expect(r.rolling!.stepDays).toBe(7);
+    expect(r.rolling!.summary.n).toBe(Math.ceil((800 - 365) / 7));
+    for (const p of r.rolling!.points) {
+      expect(p.returnPct).toBeCloseTo((1.001 ** 365 - 1) * 100, 6);
+      expect(p.vsBtcPct).toBeCloseTo(0, 6);
+      expect(p.maxDrawdownPct).toBe(0);
+    }
+    expect(r.rolling!.summary.positivePct).toBe(100);
+  });
+
+  test("a USDC branch never beats a rising BTC in any window", () => {
+    const r = simulate({ ...config, allocations: [{ coin: "USDC", weightPct: 100 }], rollingWindowDays: 90 }, { BTC: btc });
+    expect(r.rolling!.windowDays).toBe(90);
+    expect(r.rolling!.summary.beatBtcPct).toBe(0);
+    expect(r.rolling!.summary.median).toBe(0);
+  });
+
+  test("rollingWindowDays 0 turns it off; too short a history skips it", () => {
+    expect(simulate({ ...config, rollingWindowDays: 0 }, { BTC: btc }).rolling).toBeUndefined();
+    expect(simulate(config, { BTC: btc.slice(0, 40) }).rolling).toBeUndefined();
+  });
+});

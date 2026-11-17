@@ -78,7 +78,8 @@ function BranchDetail({ branch }: { branch: SimBranch }) {
         )}
         <div className="text-xs text-text-secondary">
           From {c.startDate}
-          {c.endDate ? ` to ${c.endDate}` : ' to today'} · {usd(c.initialCapitalUsd)} · rebalance {c.rebalance} ·{' '}
+          {c.endDate ? ` to ${c.endDate}` : ' to today'} · {usd(c.initialCapitalUsd)}
+          {c.cashflow && ` ${c.cashflow.amountUsd > 0 ? '+' : '−'}${usd(Math.abs(c.cashflow.amountUsd))} ${c.cashflow.every}`} · rebalance {c.rebalance} ·{' '}
           {c.costs ? `fees ${c.costs.feeBps} bps${c.costs.fundingAprPct !== undefined ? `, funding ${c.costs.fundingAprPct}% a year` : ''}` : 'no fees or funding'}
         </div>
       </div>
@@ -95,6 +96,14 @@ function BranchDetail({ branch }: { branch: SimBranch }) {
             </StatCell>
             <StatCell label="Calmar">{r.stats.calmar.toFixed(2)}</StatCell>
             <StatCell label="Longest DD">{r.stats.longestDrawdownDays}d</StatCell>
+            {c.cashflow && (
+              <>
+                <StatCell label="Time-weighted">
+                  <span className={signClass(r.stats.twrPct ?? 0)}>{pct1(r.stats.twrPct ?? 0)}</span>
+                </StatCell>
+                <StatCell label="Net cash in">{usd(r.stats.netFlowUsd ?? 0)}</StatCell>
+              </>
+            )}
             {c.costs && (
               <>
                 <StatCell label="Fees">{usd(r.stats.feesUsd ?? 0)}</StatCell>
@@ -107,6 +116,26 @@ function BranchDetail({ branch }: { branch: SimBranch }) {
             <div className="text-xs text-text-secondary mb-1">Drawdown · max {pct1(-r.stats.maxDrawdownPct)}</div>
             <DrawdownChart equity={r.equity} height={110} />
           </div>
+          {r.rolling && (
+            <div className="flex flex-col gap-1.5">
+              <div className="text-xs text-text-secondary">
+                Rolling starts · the same path started on {r.rolling.summary.n} past dates (every {r.rolling.stepDays}d), each held {r.rolling.windowDays}d
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                <StatCell label="Median">
+                  <span className={signClass(r.rolling.summary.median)}>{pct1(r.rolling.summary.median)}</span>
+                </StatCell>
+                <StatCell label="Worst / best">
+                  <span className={signClass(r.rolling.summary.worst)}>{pct1(r.rolling.summary.worst)}</span> / <span className={signClass(r.rolling.summary.best)}>{pct1(r.rolling.summary.best)}</span>
+                </StatCell>
+                <StatCell label="p10 / p90">
+                  {pct1(r.rolling.summary.p10)} / {pct1(r.rolling.summary.p90)}
+                </StatCell>
+                <StatCell label="Made money">{plain(r.rolling.summary.positivePct)}</StatCell>
+                <StatCell label="Beat BTC">{plain(r.rolling.summary.beatBtcPct)}</StatCell>
+              </div>
+            </div>
+          )}
           {r.monthly.length > 0 && (
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular">
               {r.monthly.map((m) => (

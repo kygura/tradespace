@@ -112,6 +112,15 @@ describe("runSimBranch", () => {
     expect(c.fundingUsd).toBeGreaterThan(0);
   });
 
+  test("cash flows and rolling starts reach Claude as summaries", async () => {
+    const b = await runSimBranch("w", cfg({ allocations: [{ coin: "ETH", weightPct: 100 }], cashflow: { amountUsd: 100, every: "monthly" }, rollingWindowDays: 30 }), deps);
+    const c = compactOutcome(b);
+    expect(c.netFlowUsd).toBe(300);
+    expect(c.twrPct).toBeCloseTo(b.result!.stats.twrPct, 1);
+    expect(c.rolling).toMatchObject({ windowDays: 30, starts: expect.any(Number), medianPct: expect.any(Number), beatBtcPct: expect.any(Number) });
+    expect(JSON.stringify(c)).not.toContain('"points"');
+  });
+
   test("starts and moves wait for a coin's listing; bad branches fail alone", async () => {
     const listed = new Date(t0 + 30 * DAY).toISOString().slice(0, 10);
     const start = await runSimBranch("s", cfg({ allocations: [{ coin: "HYPE", weightPct: 100 }] }), deps);
