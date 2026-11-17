@@ -93,7 +93,10 @@ All JSON, same origin, session cookie (`credentials: "same-origin"`). Any 401 me
   `POST /api/branches/:id/run` → `{ computed_at, result, notes }`: `result` is `{ equity, benchmarks: { btc, usdc },
   stats: { finalValue, cagrPct, maxDrawdownPct, vsBtcPct, vsUsdcPct }, montecarlo?: { median, p10, p90 }, warnings }`
   (points are `{ ts, value }`), `notes` says where Binance filled history below Hyperliquid's. 400 names the bad
-  field, 422 names a coin with no candles. `config` is hypertrade's `BranchConfig` (`src/branches/config.ts`).
+  field, 422 names a coin with no candles. `config` is hypertrade's `BranchConfig` (`src/branches/config.ts`),
+  including `endDate` and `schedule` (dated moves: at the day's close the book is re-opened at the move's allocations;
+  with `until`/`at` the move fills on the window's lowest or highest `ref` close, hindsight timing). A scheduled
+  branch's `result` also carries `moves: [{ step, date, valueUsd }]`, the day each move filled and the value after it.
 
 Every write returns `{ state }` (or more); replace the client state with it instead of re-fetching.
 
@@ -166,7 +169,7 @@ Hypertrade's app shell (`AppShell`, `SectionTabs`, `Panel`, `MetricStat`, `StatC
    `components/branches/*`, `components/charts/EquityChart.tsx` and `FanChart.tsx`). A list with each branch's
    allocations, rebalance and start; NEW BRANCH. The detail: the editor (allocation table with coin, weight, side and
    leverage; rebalance; start date and capital; DCA legs; scenario with horizon, paths and per-coin return and
-   volatility), RUN, and the result: equity against HODL BTC and USDC with the Monte Carlo fan when present, drawdown,
+   volatility; end date; the scheduled moves with their fill dates, removable), RUN, and the result: equity against HODL BTC and USDC with the Monte Carlo fan when present, drawdown,
    the stats row, `warnings` in hypertrade's `LabWarnings` style (a branch with a short or levered leg gets no fan and
    says why), `notes`, and the line "Historical simulation on daily candles. Perp legs ignore funding, fees and
    slippage. Not financial advice." Formatting helpers from `components/branches/format.ts` go in `web/src/lib/` with

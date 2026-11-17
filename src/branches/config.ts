@@ -10,14 +10,22 @@ export type Rebalance = "none" | "monthly" | "weekly" | "threshold5pct";
 export type Allocation = { coin: string; weightPct: number; side?: "long" | "short"; leverage?: number };
 export type Dca = { coin: string; amountUsd: number; every: "weekly" | "monthly" };
 export type Scenario = { horizonDays: number; assumptions: { coin: string; annualReturnPct: number; annualVolPct: number }[]; paths: number };
+/** A dated move: at that day's close the whole portfolio is closed (perp legs realize) and re-opened at
+ * `allocations`, weights as percent of the value then. With `until`, it fills instead on the day between `date` and
+ * `until` where `ref` (default BTC) closes lowest (`at` "low", the default) or highest: hindsight timing. */
+export type ScheduleStep = { date: string; until?: string; at?: "low" | "high"; ref?: string; allocations: Allocation[]; note?: string };
 export type BranchConfig = {
   description?: string;
   startDate: string;
+  /** Last day of the replay; default today. */
+  endDate?: string;
   initialCapitalUsd: number;
   allocations: Allocation[];
   rebalance: Rebalance;
   scenario?: Scenario;
   dca?: Dca[];
+  /** Dated moves after the start, applied in date order. */
+  schedule?: ScheduleStep[];
 };
 
 const REBALANCE: Rebalance[] = ["none", "monthly", "weekly", "threshold5pct"];
@@ -38,6 +46,10 @@ const int = (x: unknown, where: string, min: number, max: number) => {
   if (!Number.isInteger(n)) throw new Bad(`${where}: expected a whole number`);
   return n;
 };
+const date = (x: unknown, where: string): string => {
+  if (typeof x !== "string" || Number.isNaN(Date.parse(x))) throw new Bad(`${where}: invalid date`);
+  return x;
+};
 const coin = (x: unknown, where: string): string => {
   if (typeof x !== "string" || x.length > 24 || !COIN.test(x)) throw new Bad(`${where}: invalid coin name`);
   return x;
@@ -52,8 +64,8 @@ const only = (o: Record<string, unknown>, keys: string[], where: string) => {
   if (extra.length) throw new Bad(`${where}: unknown field ${extra.join(", ")}`);
 };
 
-function allocation(x: unknown, i: number): Allocation {
-  const w = `allocations[${i}]`;
+function allocation(x: unknown, i: number, prefix = ""): Allocation {
+  const w = `${prefix}allocations[${i}]`;
   const o = obj(x, w);
   only(o, ["coin", "weightPct", "side", "leverage"], w);
   const a: Allocation = { coin: coin(o.coin, `${w}.coin`), weightPct: num(o.weightPct, `${w}.weightPct`, 0) };
@@ -75,9 +87,31 @@ export function parseBranchConfig(raw: unknown): { ok: true; config: BranchConfi
     const config: BranchConfig = {
       startDate: o.startDate,
       initialCapitalUsd: num(o.initialCapitalUsd, "initialCapitalUsd", Number.MIN_VALUE, 1e12),
-      allocations: list(o.allocations, "allocations", 10).map(allocation),
+      allocations: list(o.allocations, "allocations", 10).map((a, i) => allocation(a, i)),
       rebalance: o.rebalance as Rebalance,
     };
+    if (o.endDate !== undefined) config.endDate = date(o.endDate, "endDate");
+    if (o.schedule !== undefined) {
+      config.schedule = list(o.schedule, "schedule", 12).map((x, i) => {
+        const w = `schedule[${i}]`;
+        const s = obj(x, w);
+        only(s, ["date", "until", "at", "ref", "allocations", "note"], w);
+        const allocs = list(s.allocations, `${w}.allocations`, 10);
+        if (allocs.length === 0) throw new Bad(`${w}.allocations: at least one`);
+        const step: ScheduleStep = { date: date(s.date, `${w}.date`), allocations: allocs.map((a, j) => allocation(a, j, `${w}.`)) };
+        if (s.until !== undefined) step.until = date(s.until, `${w}.until`);
+        if (s.at !== undefined) {
+          if (s.at !== "low" && s.at !== "high") throw new Bad(`${w}.at: low or high`);
+          step.at = s.at;
+        }
+        if (s.ref !== undefined) step.ref = coin(s.ref, `${w}.ref`);
+        if (s.note !== undefined) {
+          if (typeof s.note !== "string" || s.note.length > 120) throw new Bad(`${w}.note: text up to 120 characters`);
+          step.note = s.note;
+        }
+        return step;
+      });
+    }
     if (o.description !== undefined) {
       if (typeof o.description !== "string") throw new Bad("description: expected text");
       config.description = o.description.slice(0, 2000);
@@ -121,6 +155,7 @@ export function normalizeCoins(c: BranchConfig): BranchConfig {
     ...c,
     allocations: c.allocations.map((a) => ({ ...a, coin: up(a.coin) })),
     dca: c.dca?.map((d) => ({ ...d, coin: up(d.coin) })),
+    schedule: c.schedule?.map((s) => ({ ...s, allocations: s.allocations.map((a) => ({ ...a, coin: up(a.coin) })), ...(s.ref && { ref: up(s.ref) }) })),
     scenario: c.scenario && { ...c.scenario, assumptions: c.scenario.assumptions.map((a) => ({ ...a, coin: up(a.coin) })) },
   };
 }

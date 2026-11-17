@@ -1,8 +1,8 @@
 // Branches: the engine and Monte Carlo tests are hypertrade's (src/server/sim/*.test.ts), ported as they were.
 import { describe, expect, test } from "bun:test";
-import { simulate, NoPriceDataError, runBranch, runMonteCarlo, PERP_PROJECTION_SKIPPED, type DailyClose } from "../src/branches/sim.ts";
+import { simulate, NoPriceDataError, resolveSchedule, runBranch, runMonteCarlo, PERP_PROJECTION_SKIPPED, type DailyClose } from "../src/branches/sim.ts";
 import { normalizeCoins, parseBranchConfig, type BranchConfig } from "../src/branches/config.ts";
-import { binanceDaily, loadCandles } from "../src/branches/candles.ts";
+import { binanceDaily, branchCoins, loadCandles } from "../src/branches/candles.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
 
@@ -606,5 +606,99 @@ describe("branches API", () => {
     const run = await call(f, "POST", `/api/branches/${made.body.id}/run`);
     expect(run.status).toBe(422);
     expect(run.body.error).toBe("no price data for SOL");
+  });
+});
+
+// Scheduled moves and endDate: the same fixtures as hypertrade's src/server/sim/schedule.test.ts, less the cost cases.
+describe("schedule", () => {
+  const t0 = Date.parse("2025-01-01");
+  const d = (i: number) => new Date(t0 + i * DAY).toISOString().slice(0, 10);
+  const BTC: DailyClose[] = [100, 80, 50, 100, 150, 120].map((c, i) => ({ ts: t0 + i * DAY, c, l: c, h: c }));
+  const base = (o: Partial<BranchConfig> = {}): BranchConfig => ({
+    startDate: d(0),
+    initialCapitalUsd: 1000,
+    allocations: [{ coin: "USDC", weightPct: 100 }],
+    rebalance: "none",
+    ...o,
+  });
+  const values = (r: { equity: { value: number }[] }) => r.equity.map((p) => Math.round(p.value * 100) / 100);
+  const inAndOut = (lev?: number): BranchConfig["schedule"] => [
+    { date: d(2), allocations: [{ coin: "BTC", weightPct: 100, ...(lev && { leverage: lev }) }] },
+    { date: d(4), allocations: [{ coin: "USDC", weightPct: 100 }] },
+  ];
+
+  test("cash, buy on a date, sell on a date", () => {
+    const r = simulate(base({ schedule: inAndOut() }), { BTC });
+    expect(values(r)).toEqual([1000, 1000, 1000, 2000, 3000, 3000]);
+    expect(r.moves).toEqual([
+      { step: 0, date: d(2), valueUsd: 1000 },
+      { step: 1, date: d(4), valueUsd: 3000 },
+    ]);
+    expect(r.stats.maxDrawdownPct).toBe(0);
+  });
+
+  test("hindsight windows fill on the low and the high", () => {
+    const schedule: BranchConfig["schedule"] = [
+      { date: d(0), until: d(3), allocations: [{ coin: "BTC", weightPct: 100 }] },
+      { date: d(3), until: d(5), at: "high", allocations: [{ coin: "USDC", weightPct: 100 }] },
+    ];
+    expect(resolveSchedule(schedule, { BTC }, BTC.map((c) => c.ts))).toEqual([2, 4]);
+    expect(values(simulate(base({ schedule }), { BTC }))).toEqual([1000, 1000, 1000, 2000, 3000, 3000]);
+  });
+
+  test("a levered leg between moves", () => {
+    expect(values(simulate(base({ schedule: inAndOut(2) }), { BTC }))).toEqual([1000, 1000, 1000, 3000, 5000, 5000]);
+  });
+
+  test("a move on day 0 replaces the start; a wiped-out leg stays at zero", () => {
+    const r = simulate(base({ schedule: [{ date: d(0), allocations: [{ coin: "BTC", weightPct: 100 }] }] }), { BTC });
+    expect(values(r)).toEqual([1000, 800, 500, 1000, 1500, 1200]);
+    expect(r.moves).toEqual([{ step: 0, date: d(0), valueUsd: 1000 }]);
+    const wiped = simulate(
+      base({ allocations: [{ coin: "BTC", weightPct: 100, leverage: 10 }], schedule: [{ date: d(3), allocations: [{ coin: "BTC", weightPct: 100 }] }] }),
+      { BTC },
+    );
+    expect(values(wiped)).toEqual([1000, 0, 0, 0, 0, 0]);
+  });
+
+  test("endDate stops the replay", () => {
+    const r = simulate(base({ endDate: d(3), allocations: [{ coin: "BTC", weightPct: 100 }], schedule: [{ date: d(4), allocations: [{ coin: "USDC", weightPct: 100 }] }] }), { BTC });
+    expect(values(r)).toEqual([1000, 800, 500, 1000]);
+    expect(r.moves).toEqual([]);
+  });
+
+  test("a levered move skips the projection; an unlevered schedule projects from its last holdings", () => {
+    const scenario = { horizonDays: 10, paths: 20, assumptions: [{ coin: "BTC", annualReturnPct: 50, annualVolPct: 60 }] };
+    expect(runBranch(base({ scenario, schedule: inAndOut(2) }), { BTC }, t0).warnings).toEqual([PERP_PROJECTION_SKIPPED]);
+    // Ends in cash: no return, no spread.
+    const mc = runBranch(base({ scenario, schedule: inAndOut() }), { BTC }, t0).montecarlo!;
+    expect(mc.p10.at(-1)!.value).toBeCloseTo(3000, 6);
+    expect(mc.p90.at(-1)!.value).toBeCloseTo(3000, 6);
+  });
+
+  test("config: parses hypertrade's schedule and endDate, rejects bad moves, normalizes their coins", () => {
+    const raw = {
+      ...base(),
+      endDate: "2025-12-31",
+      schedule: [{ date: "2025-03-01", until: "2025-04-30", at: "low", ref: "eth", note: "buy the low", allocations: [{ coin: "hype", weightPct: 100, leverage: 2 }] }],
+    };
+    const c = parseBranchConfig(raw);
+    expect(c.ok && c.config.schedule![0]!.until).toBe("2025-04-30");
+    expect(c.ok && c.config.endDate).toBe("2025-12-31");
+    const n = normalizeCoins((c as { config: BranchConfig }).config);
+    expect(n.schedule![0]!.allocations[0]!.coin).toBe("HYPE");
+    expect(n.schedule![0]!.ref).toBe("ETH");
+    expect(branchCoins(n)).toEqual(["BTC", "HYPE", "ETH"]);
+    for (const [bad, msg] of [
+      [{ ...raw, endDate: "nope" }, "endDate"],
+      [{ ...raw, schedule: [{ date: "2025-03-01", allocations: [] }] }, "schedule[0].allocations"],
+      [{ ...raw, schedule: [{ date: "2025-03-01", at: "mid", allocations: [{ coin: "BTC", weightPct: 100 }] }] }, "schedule[0].at"],
+      [{ ...raw, schedule: [{ date: "2025-03-01", when: 1, allocations: [{ coin: "BTC", weightPct: 100 }] }] }, "unknown field when"],
+      [{ ...raw, schedule: [{ date: "2025-03-01", allocations: [{ coin: "USDC", weightPct: 100, leverage: 2 }] }] }, "stablecoins"],
+    ] as const) {
+      const r = parseBranchConfig(bad);
+      expect(r.ok).toBe(false);
+      expect(!r.ok && r.error).toContain(msg);
+    }
   });
 });

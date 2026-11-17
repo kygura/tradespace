@@ -10,9 +10,11 @@ import type { DailyClose } from "./sim.ts";
 const DAY = 86_400_000;
 const BINANCE_KLINES = "https://data-api.binance.vision/api/v3/klines";
 
-/** Every non-stable coin a branch needs, BTC always (the grid and the benchmark). */
+/** Every non-stable coin a branch needs (allocations, DCA, scheduled moves and their reference coins), BTC always
+ * (the grid and the benchmark). */
 export function branchCoins(c: BranchConfig): string[] {
-  return [...new Set(["BTC", ...c.allocations.map((a) => a.coin), ...(c.dca ?? []).map((d) => d.coin)])].filter((x) => !STABLES.has(x));
+  const moves = (c.schedule ?? []).flatMap((s) => [...s.allocations.map((a) => a.coin), ...(s.until ? [s.ref ?? "BTC"] : [])]);
+  return [...new Set(["BTC", ...c.allocations.map((a) => a.coin), ...(c.dca ?? []).map((d) => d.coin), ...moves])].filter((x) => !STABLES.has(x));
 }
 
 export async function hlDaily(coin: string, from: number, to: number, fetchFn?: Fetch): Promise<DailyClose[]> {
