@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, DataTable, EmptyBlock, ErrorBlock, PageContainer, Panel, PanelBody, PanelHeader, Segmented, SkeletonRows, StatCell, type Column } from '../components'
 import { DrawdownChart } from '../components/charts/DrawdownChart'
 import { PathChart } from '../components/charts/PathChart'
+import { ProjectionChart } from '../components/charts/ProjectionChart'
 import { ApiError, errText } from '../../lib/api'
 import { fmt, pct, signClass, usd } from '../../lib/num'
 import { EXAMPLES, legsText, loadThread, moveRows, pathsOf, returnPct, saveBranch, simChat, storeThread, type ChatTurn, type SimBranch, type SimRun } from '../../lib/sim'
@@ -116,6 +117,28 @@ function BranchDetail({ branch }: { branch: SimBranch }) {
             <div className="text-xs text-text-secondary mb-1">Drawdown · max {pct1(-r.stats.maxDrawdownPct)}</div>
             <DrawdownChart equity={r.equity} height={110} />
           </div>
+          {r.montecarlo && c.scenario && (
+            <div className="flex flex-col gap-1.5">
+              <div className="text-xs text-text-secondary">
+                Projection · {r.montecarlo.summary?.method === 'bootstrap' ? `resampling this path's own daily returns in ${c.scenario.blockDays ?? 10}-day blocks` : 'from the typed return and volatility assumptions'} ·{' '}
+                {c.scenario.horizonDays}d from the end of the replay · {Math.min(c.scenario.paths, 500)} paths. A spread of outcomes, not a forecast.
+              </div>
+              <ProjectionChart mc={r.montecarlo} />
+              {r.montecarlo.summary && (
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                  <StatCell label="p10 / median / p90">
+                    {usd(r.montecarlo.summary.finalP10)} / {usd(r.montecarlo.summary.finalMedian)} / {usd(r.montecarlo.summary.finalP90)}
+                  </StatCell>
+                  <StatCell label="Put in by then">{usd(r.montecarlo.summary.investedUsd)}</StatCell>
+                  <StatCell label="Ends below that">{plain(r.montecarlo.summary.lossPct)}</StatCell>
+                  {r.montecarlo.summary.targetPct !== undefined && (
+                    <StatCell label={`Reaches ${usd(c.scenario.targetUsd ?? 0)}`}>{plain(r.montecarlo.summary.targetPct)}</StatCell>
+                  )}
+                  {r.montecarlo.summary.depletedPct !== undefined && <StatCell label="Runs out">{plain(r.montecarlo.summary.depletedPct)}</StatCell>}
+                </div>
+              )}
+            </div>
+          )}
           {r.rolling && (
             <div className="flex flex-col gap-1.5">
               <div className="text-xs text-text-secondary">

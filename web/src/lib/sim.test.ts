@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { curveRows, legsText, moveRows, pathsOf, returnPct, wireTurns, type BranchConfig, type SimBranch, type SimRun } from './sim'
+import { curveRows, fanRows, legsText, moveRows, pathsOf, returnPct, wireTurns, type BranchConfig, type SimBranch, type SimRun } from './sim'
 
 const config: BranchConfig = {
   startDate: '2025-01-01',
@@ -46,4 +46,10 @@ describe('sim helpers', () => {
       { role: 'assistant', text: 'b', paths: [{ name: 'ok', config }] },
     ])
   })
+})
+
+test('fan rows pair the bands per day, inner only when present', () => {
+  const pt = (v: number) => [{ ts: 1, value: v }]
+  expect(fanRows({ median: pt(5), p10: pt(1), p90: pt(9), p25: pt(3), p75: pt(7) })).toEqual([{ ts: 1, median: 5, outer: [1, 9], inner: [3, 7] }])
+  expect(fanRows({ median: pt(5), p10: pt(1), p90: pt(9) })).toEqual([{ ts: 1, median: 5, outer: [1, 9] }])
 })
