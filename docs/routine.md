@@ -33,7 +33,7 @@ tradespace 2026-11-17T09:13:00.000Z: placed HYPE long, idea BTC long score 6.3
 
 ## The routine
 
-Created on claude.ai as **tradespace event reader**, id `trig_01XYmgZ4MZWToa4JgpNrBtFn`. It has no schedule of its
+Created on claude.ai as **tradespace events**, id `trig_01XYmgZ4MZWToa4JgpNrBtFn`. It has no schedule of its
 own: it runs only when the scan fires it. Each fire starts a fresh cloud session, and the end summary goes to the
 owner's phone as a push.
 
@@ -48,7 +48,7 @@ https://api.anthropic.com/v1/claude_code/routines/trig_01XYmgZ4MZWToa4JgpNrBtFn/
 Three steps happen in the claude.ai web UI, because the API trigger and its token cannot be managed from the CLI or
 from a cloud session:
 
-1. Open claude.ai/code/routines, edit **tradespace event reader**, and under Advanced settings add the repository
+1. Open claude.ai/code/routines, edit **tradespace events**, and under Advanced settings add the repository
    `kygura/tradespace` (cloned from its default branch at the start of every run).
 2. In the Trigger row, click **+**, choose **API**, and click **Generate token**. The token is shown once.
    Regenerating it revokes the old one; deleting it removes the API trigger.
