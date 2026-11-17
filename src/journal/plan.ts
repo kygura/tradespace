@@ -1,0 +1,87 @@
+// Plan before button: a written plan (coin, side, ladder, stop, target) is checked here before it can become a journal
+// trade. The calm checks come first (a stop, risk under `planRiskPct`, the day's possible loss inside the own day stop
+// and the firm's daily limit, no cooldown), then the gate's own reasons for that account. Pure: the app passes the
+// journal's rows and stats, the cooldown and the time.
+import { ACCOUNT_DEFAULT, NAME, type AcctId, type Side } from "./firms.ts";
+import { gateCheck, type GateResult, type ProprLive, type RegimeFit, type Row, type Stats } from "./engine.ts";
+import type { Limits } from "./limits.ts";
+import { cleanLadder, planMath, stopValid, type PlanMath, type Rung } from "./plan-math.ts";
+import { cooldownBlocks, type CooldownView } from "./cooldown.ts";
+import { ACCT_ROOM_EPS, parseNum } from "./util.ts";
+
+export type PlanChecks = { math: PlanMath | null; blocks: string[]; ok: boolean; gate: GateResult | null };
+
+export type PlanInput = { account: AcctId; pair: string; side: Side; ladder: Rung[]; stop: number | null; target: number | null; leverage?: number | null };
+
+export type Plan = {
+  id: string;
+  created: string;
+  account: AcctId;
+  pair: string;
+  side: Side;
+  ladder: Rung[];
+  stop: number | null;
+  target: number | null;
+  note: string;
+  status: "draft" | "placed" | "refused";
+  trade_id: string | null;
+  /** The checks as they stood when the plan was saved or last placed. */
+  checks: PlanChecks;
+};
+
+const fx = (x: number, d = 2) => x.toFixed(d).replace(/\.?0+$/, "");
+
+const numOrNull = (v: unknown) => {
+  if (v == null || v === "") return null;
+  const x = parseNum(v);
+  return Number.isFinite(x) ? x : null;
+};
+
+/** A plan from a request body; anything unusable comes back empty or null, for the checks to name. */
+export function parsePlanInput(b: Record<string, unknown>): PlanInput {
+  const ladder = cleanLadder(Array.isArray(b.ladder) ? b.ladder.map((r) => ({ price: numOrNull((r as Rung | null)?.price), size: numOrNull((r as Rung | null)?.size) })) : []);
+  return {
+    account: b.account === "breakout" ? "breakout" : "propr",
+    pair: String(b.pair ?? "").toUpperCase().replace(/[^A-Z0-9]/g, ""),
+    side: b.side === "short" ? "short" : "long",
+    ladder,
+    stop: numOrNull(b.stop),
+    target: numOrNull(b.target),
+  };
+}
+
+export type PlanCtx = { rows: Row[]; stats: Stats; G: Limits; now: number; regime: RegimeFit | null; propr: ProprLive | null; cooldown: CooldownView };
+
+/** The calm checks, then the gate's reasons for the plan's account. `ok` = no blocks. */
+export function checkPlan(p: PlanInput, ctx: PlanCtx): PlanChecks {
+  const { stats, G, now } = ctx;
+  const st = stats[p.account];
+  const size = st?.size ?? ACCOUNT_DEFAULT[p.account].size;
+  const ownDayRoomUsd = (st.own_day_room / 100) * size;
+  const math = planMath({ side: p.side, ladder: p.ladder, stop: p.stop, target: p.target }, { account: size, dayRoomUsd: Math.min(st.daily_room_usd, ownDayRoomUsd), ddRoomUsd: st.floor_room_usd });
+  const blocks: string[] = [];
+  if (!p.pair) blocks.push("No coin. Name the coin first.");
+  if (!math) blocks.push("No entries. Add at least one price and size to the ladder.");
+  const hasStop = stopValid(p.side, p.ladder, p.stop);
+  if (p.stop == null || !Number.isFinite(p.stop)) blocks.push("No stop. Write one before this can be placed.");
+  else if (math && !hasStop) blocks.push(`The stop is on the wrong side of the entries for a ${p.side}.`);
+  if (math?.lossPct != null && math.lossPct > G.planRiskPct + 1e-9) blocks.push(`Risk ${fx(math.lossPct)}% is over your ${G.planRiskPct}% per-trade cap.`);
+  if (math?.lossUsd != null) {
+    // Same wording as the gate's, so the two collapse into one line.
+    if (math.lossUsd > ownDayRoomUsd + ACCT_ROOM_EPS) blocks.push(`Its stop would take your day past −${G.dayLossPct}%.`);
+    if (math.lossUsd > st.daily_room_usd + ACCT_ROOM_EPS) blocks.push(`Its stop would break ${NAME[p.account]}'s daily loss limit ($${Math.round(Math.max(0, st.daily_room_usd)).toLocaleString("en-US")} left).`);
+  }
+  if (p.pair) blocks.push(...cooldownBlocks(ctx.cooldown, p.pair, now));
+  let gate: GateResult | null = null;
+  if (math && p.pair) {
+    gate = gateCheck(
+      { account: p.account, pair: p.pair, side: p.side, entry: math.avgEntry, stop: p.stop, target: p.target, risk_pct: math.lossPct, leverage: p.leverage ?? null },
+      { rows: ctx.rows, stats, G, now, regime: ctx.regime, propr: ctx.propr },
+    );
+    // The stop is already named above; the gate's own stop line would only repeat it.
+    const stopLine = (r: string) => r.startsWith("No stop.") || r.startsWith("The stop is on the wrong side");
+    blocks.push(...gate.per[p.account].blocks.filter((r) => !(stopLine(r) && blocks.some(stopLine))));
+  }
+  const uniq = [...new Set(blocks)];
+  return { math, blocks: uniq, ok: uniq.length === 0, gate };
+}

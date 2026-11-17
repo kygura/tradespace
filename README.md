@@ -223,6 +223,18 @@ screen still loads. What the desk covers:
 - **Regime:** the scanner's own read (Hyperliquid daily candles plus hl-cycles), read hourly on page load and kept with
   the journal. It can only lower risk and cap Propr leverage.
 
+### Calm desk
+
+An order is only ever a written plan (`docs/calm-desk-spec.md`): coin, side, a ladder of entries, stop and target.
+`POST /api/plans/check` runs the calm checks (a stop, the stop's loss at most `planRiskPct` of the account, default 1%,
+the day's possible loss inside the own day stop and the firm's daily limit, no cooldown) and then the gate;
+`POST /api/plans` saves every plan, placed or not, and a placed one becomes a `planned` (or `open`) journal trade with
+its ladder. The old trade form goes through the same checks, and "I already entered it" still needs a stop. A trade that
+closes at a loss, by hand or from a Propr sync, locks that coin for `coinCooldownHours` (default 4); a second stop-out
+in one UTC day locks every new entry until the next daily reset (00:30 UTC). The locks live in KV (`journal:cooldown`),
+so a reload or a cold instance keeps them, and there is no override. Code: `src/journal/plan.ts`,
+`src/journal/plan-math.ts`, `src/journal/cooldown.ts`.
+
 ### Deploy on Vercel (free plan)
 
 1. Vercel → Add New → Project → import `kygura/tradespace`. Leave the framework as Other; `vercel.json` sets the Bun
