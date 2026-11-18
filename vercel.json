@@ -25,6 +25,11 @@
       "schedule": "13 9,13,17,21 * * *",
       "path": "/api/cron/scan",
       "requestMethod": "GET"
+    },
+    "session-end": {
+      "schedule": "7 * * * *",
+      "path": "/api/cron/session-end",
+      "requestMethod": "GET"
     }
   }
 }

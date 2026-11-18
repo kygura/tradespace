@@ -1,6 +1,7 @@
 // The journal's HTTP API: one fetch handler for /api/*. The frontend is built separately (docs/frontend-spec.md). src/journal/server.ts runs it locally and
-// api/server.ts runs it as one Vercel Function. Nothing here places, changes or cancels an order, with one opt-in
-// exception: the scheduled scan (GET /api/cron/scan) runs the Propr executor when CRON_EXECUTE=true.
+// api/server.ts runs it as one Vercel Function. The desk's own routes never place, change or cancel an order. Two
+// opt-in exceptions: the scheduled scan (GET /api/cron/scan) runs the Propr executor when CRON_EXECUTE=true, and the agent
+// API (src/agent/api.ts: /api/v1/*, /api/mcp) trades for keys holding trade:execute, behind src/core/risk.ts.
 //
 // No timers: the Propr read (every 60 s at most) and the regime read (hourly) run when the page asks for its state and
 // they're due, and their results are kept in the store, so a cold instance starts from the last read.
@@ -33,6 +34,7 @@ import { askedEvent, fireRoutine, routineEnabled } from "../routine.ts";
 import type { Fetch } from "../http.ts";
 import type { Idea } from "../types.ts";
 import { planView, researchPlan } from "../research/plan.ts";
+import { createAgentApi, type AgentDeps } from "../agent/api.ts";
 
 type Env = Record<string, string | undefined>;
 export type AppDeps = {
@@ -51,6 +53,8 @@ export type AppDeps = {
   scanJob?: Omit<ScanJobDeps, "env" | "kv">;
   /** The fetch the "Ask Claude" button's routine call uses (tests). */
   routineFetch?: Fetch;
+  /** Stand-ins for the agent API's edit pass, network and clock (tests). */
+  agent?: Omit<AgentDeps, "env" | "kv">;
 };
 
 /** One "Ask Claude" per this many ms: the routine allows 30 fires an hour. */
@@ -99,6 +103,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const SYNC_MS = Math.max(30, Number(env.JOURNAL_PROPR_SYNC_SECONDS) || 60) * 1000;
   const research = new ResearchStore(journal.kv);
   const researchOn = researchEnabled(env);
+  // The agent API (REST /api/v1/*, MCP /api/mcp, cron /api/cron/session-end) authenticates with its own bearer keys.
+  const agentApi = createAgentApi({ env, kv: journal.kv, ...(deps.agent ?? {}) });
 
   // ---------- state ----------
 
@@ -833,6 +839,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const path = pathOf(new URL(req.url));
       // Vercel's schedule calls this with CRON_SECRET as a bearer token; it never has a session.
       if (path === "/api/cron/scan") return await cronScan(req);
+      const agent = await agentApi(req, path);
+      if (agent) return agent;
       const auth = await signIn(req, path);
       if (auth) return auth;
       // A plain 401, never a Basic prompt: the frontend shows its own sign-in.

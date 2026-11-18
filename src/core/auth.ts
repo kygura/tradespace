@@ -1,0 +1,93 @@
+// Agent API keys and the audit log. Keys are bearer tokens "tsk_<id>_<secret>"; only a SHA-256 of the whole key is
+// stored (the key carries 192 random bits, so a fast hash is enough), under "agent:keys". A key that can place trades
+// (trade:execute) holds trade scopes only, so it is always a separate key handed out on purpose.
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import type { Kv } from "../journal/store.ts";
+
+export const SCOPES = ["journal:read", "journal:write", "trade:read", "trade:execute"] as const;
+export type Scope = (typeof SCOPES)[number];
+
+export type ApiKey = { id: string; name: string; hash: string; scopes: Scope[]; created_at: string; revoked_at: string | null; last_used_at?: string | null };
+export type KeyView = Omit<ApiKey, "hash">;
+
+const KEYS = "agent:keys";
+const AUDIT = "agent:audit";
+export const AUDIT_MAX = 5000;
+
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+const view = ({ hash: _h, ...k }: ApiKey): KeyView => k;
+
+export function checkScopes(scopes: string[]): Scope[] {
+  const out = [...new Set(scopes.map((s) => s.trim()).filter(Boolean))];
+  const bad = out.filter((s) => !SCOPES.includes(s as Scope));
+  if (bad.length) throw new Error(`unknown scope ${bad.join(", ")}; use ${SCOPES.join(", ")}`);
+  if (!out.length) throw new Error("give at least one scope");
+  if (out.includes("trade:execute") && out.some((s) => s.startsWith("journal:"))) throw new Error("trade:execute goes on its own key: trade:read and trade:execute only");
+  return out as Scope[];
+}
+
+export class KeyStore {
+  constructor(readonly kv: Kv) {}
+  async all(): Promise<ApiKey[]> {
+    const v = await this.kv.get(KEYS);
+    return Array.isArray(v) ? (v as ApiKey[]) : [];
+  }
+  async list(): Promise<KeyView[]> {
+    return (await this.all()).map(view);
+  }
+  /** A new key. The plain key is returned once and never stored. */
+  async create(name: string, scopes: string[], now = Date.now()): Promise<{ key: string; record: KeyView }> {
+    const clean = name.trim().toLowerCase().replace(/[^a-z0-9_.\-]/g, "-").slice(0, 40);
+    if (!clean) throw new Error("name the key after the agent that will hold it, e.g. claude");
+    const sc = checkScopes(scopes);
+    const id = randomBytes(5).toString("hex");
+    const key = `tsk_${id}_${randomBytes(24).toString("base64url")}`;
+    const rec: ApiKey = { id, name: clean, hash: sha(key), scopes: sc, created_at: new Date(now).toISOString(), revoked_at: null };
+    await this.kv.set(KEYS, [...(await this.all()), rec]);
+    return { key, record: view(rec) };
+  }
+  async revoke(id: string, now = Date.now()): Promise<boolean> {
+    const all = await this.all();
+    const k = all.find((x) => x.id === id);
+    if (!k || k.revoked_at) return false;
+    k.revoked_at = new Date(now).toISOString();
+    await this.kv.set(KEYS, all);
+    return true;
+  }
+  /** The live key behind an Authorization header, or null. */
+  async verify(header: string | null): Promise<KeyView | null> {
+    const m = /^Bearer\s+(tsk_([0-9a-f]{10})_[A-Za-z0-9_\-]{20,})\s*$/.exec(header ?? "");
+    if (!m) return null;
+    const rec = (await this.all()).find((k) => k.id === m[2]);
+    if (!rec || rec.revoked_at) return null;
+    const a = Buffer.from(sha(m[1]!), "hex");
+    const b = Buffer.from(rec.hash, "hex");
+    return a.length === b.length && timingSafeEqual(a, b) ? view(rec) : null;
+  }
+}
+
+export type AuditRow = { at: string; key_id: string | null; key_name: string | null; via: "rest" | "mcp" | "cron"; tool: string; args: unknown; ok: boolean; status: number; result: unknown; ms: number };
+
+const SECRET_KEYS = /key|token|secret|password|authorization/i;
+/** Args and results as stored: secret-looking fields dropped, long text cut, the whole row kept small. */
+export function redact(x: unknown, depth = 0): unknown {
+  if (x == null || typeof x === "number" || typeof x === "boolean") return x;
+  if (typeof x === "string") return x.replace(/pk_(live|test)_[A-Za-z0-9_\-]+/g, "pk_***").replace(/tsk_[0-9a-f]{10}_[A-Za-z0-9_\-]+/g, "tsk_***").slice(0, 2000);
+  if (depth > 6) return "…";
+  if (Array.isArray(x)) return x.slice(0, 50).map((v) => redact(v, depth + 1));
+  if (typeof x === "object") return Object.fromEntries(Object.entries(x as Record<string, unknown>).map(([k, v]) => [k, SECRET_KEYS.test(k) && typeof v === "string" ? "***" : redact(v, depth + 1)]));
+  return String(x);
+}
+
+export async function audit(kv: Kv, row: AuditRow): Promise<void> {
+  let result = redact(row.result);
+  if (JSON.stringify(result ?? null).length > 8000) result = { truncated: true, preview: JSON.stringify(result).slice(0, 8000) };
+  try {
+    await kv.push(AUDIT, { ...row, args: redact(row.args), result }, AUDIT_MAX);
+  } catch (e) {
+    // The call already happened; a failed log line must not turn it into an error. It still reaches the function log.
+    console.error("audit log write failed:", e instanceof Error ? e.message : e, JSON.stringify({ ...row, result: undefined }));
+  }
+}
+
+export const readAudit = (kv: Kv, n = 100) => kv.list(AUDIT, n);

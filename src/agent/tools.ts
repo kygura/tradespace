@@ -1,0 +1,184 @@
+// The agent API's tools: one list that both the REST routes (src/agent/rest.ts) and the MCP server (src/agent/mcp.ts)
+// call. Each tool names its scope and its input schema and hands off to src/core; no business logic lives here.
+import type { Fetch } from "../http.ts";
+import type { Kv } from "../journal/store.ts";
+import type { Scope } from "../core/auth.ts";
+import { KINDS, NotFound, parseAddInput, parseSearch, type AgentJournal } from "../core/journal.ts";
+import { placeLadder, proprAccount, proprCancel, proprClose, proprOrders, proprPositions, type Caller, type TradeCtx } from "../core/propr.ts";
+import { InputError } from "../core/risk.ts";
+
+export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number };
+export type Tool = {
+  name: string;
+  title: string;
+  description: string;
+  scope: Scope;
+  inputSchema: Record<string, unknown>;
+  /** True for tools that only read (MCP annotation). */
+  readOnly: boolean;
+  run: (args: Record<string, unknown>, ctx: ToolCtx) => Promise<unknown>;
+};
+
+const str = (description: string) => ({ type: "string", description });
+const num = (description: string) => ({ type: "number", description });
+const strs = (description: string) => ({ type: "array", items: { type: "string" }, description });
+const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
+const trade = (c: ToolCtx): TradeCtx => c;
+
+const ENTRY_FIELDS = {
+  kind: { type: "string", enum: [...KINDS], description: "lesson, market_note, trade_review or thesis" },
+  raw: str("The notes, as written. Kept untouched in `raw`; the edit pass writes `body` from them."),
+  title: str("Optional short, plain title. The edit pass may tighten it."),
+  assets: strs('Coins the entry is about, e.g. ["BTC","HYPE"].'),
+  tags: strs("Free-form tags: regime, narrative, sizing, timing, levels..."),
+  period: str("The market period the entry is about, e.g. 2026-03..2026-11."),
+  linked_trades: strs("Propr or Breakout trade or order ids."),
+  status: { type: "string", enum: ["draft", "published"], description: "Default draft." },
+  edit: { type: "boolean", description: "Run the LLM edit pass (default true). False saves the raw text as the body." },
+};
+
+export const TOOLS: Tool[] = [
+  {
+    name: "journal_add_entry",
+    title: "Add a journal entry",
+    description:
+      "Write a lesson, market note, trade review or thesis into the trading journal. The raw notes are kept and an edit pass writes a clean body in the author's voice. Existing entries are searched first: if a near-duplicate exists the call returns it (status \"duplicate\") instead of saving, and you call again with on_duplicate \"append\", \"merge\" or \"create\" and duplicate_of set to its id.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: obj(
+      {
+        ...ENTRY_FIELDS,
+        source: str('"agent:<name>" or "human". Defaults to agent:<the key\'s name>.'),
+        on_duplicate: { type: "string", enum: ["ask", "append", "merge", "create"], description: "What to do with a near-duplicate. Default ask." },
+        duplicate_of: str("The entry to append to or merge into (from a duplicate answer)."),
+      },
+      ["kind", "raw"],
+    ),
+    run: (a, c) => c.journal.add(parseAddInput(a, `agent:${c.caller.name}`)),
+  },
+  {
+    name: "journal_update_entry",
+    title: "Update a journal entry",
+    description: "Change an entry's fields. A new `raw` goes through the edit pass again and replaces the body (unless edit is false); a `body` sent alone replaces the edited text as written. Use status \"published\" to publish a draft.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: obj({ id: str("Entry id (je_...)."), ...ENTRY_FIELDS, body: str("Markdown body, written by hand.") }, ["id"]),
+    run: (a, c) => {
+      const { id, ...rest } = a;
+      if (typeof id !== "string" || !id) throw new InputError("id: the entry to update");
+      return c.journal.update(id, rest);
+    },
+  },
+  {
+    name: "journal_search",
+    title: "Search the journal",
+    description: "Find entries by words, tags, assets, kind and status. Every tag and asset given must match. Newest first when there is no query.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({
+      q: str("Words to look for in the title, body and raw notes."),
+      tags: strs("All of these tags."),
+      assets: strs("All of these assets."),
+      kind: { type: "string", enum: [...KINDS] },
+      status: { type: "string", enum: ["draft", "published"] },
+      source: str("agent:<name> or human"),
+      limit: { type: "integer", minimum: 1, maximum: 100, description: "Default 20." },
+    }),
+    run: (a, c) => c.journal.search(parseSearch(a)),
+  },
+  {
+    name: "journal_get_entry",
+    title: "Read a journal entry",
+    description: "One entry by id, with its raw notes.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({ id: str("Entry id (je_...).") }, ["id"]),
+    run: async (a, c) => {
+      const e = await c.journal.get(String(a.id ?? ""));
+      if (!e) throw new NotFound(`no entry ${String(a.id)}`);
+      return e;
+    },
+  },
+  {
+    name: "journal_link_trade",
+    title: "Link trades to an entry",
+    description: "Attach Propr or Breakout trade or order ids to an entry.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: obj({ id: str("Entry id (je_...)."), trade_ids: strs("Trade or order ids to link.") }, ["id", "trade_ids"]),
+    run: (a, c) => c.journal.linkTrades(String(a.id ?? ""), a.trade_ids),
+  },
+  {
+    name: "propr_account",
+    title: "Propr account",
+    description: "Balance, equity, room to the daily-loss and max-drawdown limits, open risk, and the server's trading guards (risk cap, leverage cap, session end, kill switch).",
+    scope: "trade:read",
+    readOnly: true,
+    inputSchema: obj({}),
+    run: (_a, c) => proprAccount(trade(c)),
+  },
+  {
+    name: "propr_positions",
+    title: "Propr positions",
+    description: "Open positions with their stops and targets.",
+    scope: "trade:read",
+    readOnly: true,
+    inputSchema: obj({}),
+    run: (_a, c) => proprPositions(trade(c)),
+  },
+  {
+    name: "propr_orders",
+    title: "Propr orders",
+    description: "Open orders, optionally for one symbol. `agent` marks orders placed through this API.",
+    scope: "trade:read",
+    readOnly: true,
+    inputSchema: obj({ symbol: str("e.g. BTC") }),
+    run: (a, c) => proprOrders(trade(c), typeof a.symbol === "string" ? a.symbol : null),
+  },
+  {
+    name: "propr_place_ladder",
+    title: "Place a limit ladder on Propr",
+    description:
+      "Scale into a zone with N post-only limit orders spread evenly from range_high to range_low, each with its own reduce-only stop and optional targets. Size comes from the risk and the distance to the stop. Dry run by default: the answer shows the exact orders, size, risk in USD and R:R. The server refuses: a missing stop or one inside the range, risk over its per-trade cap, leverage over its cap, rungs that would cross the current price, new risk near the daily-loss or drawdown limit, entries after the session end, and anything while trading is switched off. A live ladder writes a trade_review draft to the journal with your reason.",
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj(
+      {
+        symbol: str("Hyperliquid perp, e.g. BTC"),
+        side: { type: "string", enum: ["long", "short"] },
+        range_low: num("Low edge of the entry zone."),
+        range_high: num("High edge of the entry zone."),
+        orders: { type: "integer", minimum: 1, maximum: 20, description: "How many limit orders across the zone." },
+        total_risk_usd: num("Loss at the stop if every order fills, in USD. Give this or risk_pct."),
+        risk_pct: num("Loss at the stop if every order fills, % of equity. Give this or total_risk_usd."),
+        stop: num("Stop loss: under range_low for a long, over range_high for a short. Required."),
+        targets: { type: "array", items: { type: "number" }, maxItems: 4, description: "Take-profit prices; each rung's size is split across them." },
+        leverage: num("Most leverage the ladder may use if every order fills (and the setting on Propr)."),
+        dry_run: { type: "boolean", description: "Default true. False sends the orders." },
+        reason: str("The thesis: why this zone, why now. Required; it goes into the journal's trade review."),
+      },
+      ["symbol", "side", "range_low", "range_high", "orders", "stop", "leverage", "reason"],
+    ),
+    run: (a, c) => placeLadder(trade(c), a),
+  },
+  {
+    name: "propr_cancel",
+    title: "Cancel Propr orders",
+    description: "Cancel one order (order_id) or every open order on a symbol. Stops and targets of an open position are kept. Dry run by default.",
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj({ symbol: str("e.g. BTC"), order_id: str("One order to cancel; omit to cancel all on the symbol."), dry_run: { type: "boolean", description: "Default true." } }, ["symbol"]),
+    run: (a, c) => proprCancel(trade(c), a),
+  },
+  {
+    name: "propr_close",
+    title: "Close a Propr position",
+    description: "Close a position at market, reduce-only, then cancel its leftover stops and targets. Dry run by default.",
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj({ symbol: str("e.g. BTC"), side: { type: "string", enum: ["long", "short"], description: "Needed only if both sides are open." }, dry_run: { type: "boolean", description: "Default true." } }, ["symbol"]),
+    run: (a, c) => proprClose(trade(c), a),
+  },
+];
+
+export const toolByName = (name: string) => TOOLS.find((t) => t.name === name) ?? null;

@@ -36,7 +36,7 @@ export type ProprOrderRequest = {
   side: "buy" | "sell";
   positionSide: "long" | "short";
   productType: "perp";
-  timeInForce: "IOC" | "GTC";
+  timeInForce: "IOC" | "GTC" | "GTX";
   asset: string;
   base: string;
   quote: "USDC";

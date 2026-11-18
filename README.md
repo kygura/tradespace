@@ -284,6 +284,74 @@ Code: `src/research/`, `src/journal/thesis.ts`.
 Free-tier fit: one function call per page load (once a minute while the tab is in front, none while it's hidden) and a
 few Redis commands each, well under Upstash's free monthly allowance.
 
+## Agent API (journal and Propr execution)
+
+One API for agents, served by the same Vercel function: REST under `/api/v1/*` and an MCP server (Streamable HTTP,
+stateless, JSON responses) at `/api/mcp`. Both call the same tools (`src/agent/tools.ts`), which hand off to
+`src/core/`: `journal.ts` (entries, duplicate check, search), `editor.ts` (the edit pass), `propr.ts` (Propr through the
+repo's client) and `risk.ts` (the guards, pure functions).
+
+**Keys.** Bearer keys `tsk_...`, stored as SHA-256 hashes in the store with scopes `journal:read`, `journal:write`,
+`trade:read`, `trade:execute`. A key with `trade:execute` holds trade scopes only, so it is always a separate key.
+Every call (key, tool, args, result, time) goes to the audit log (`agent:audit`, newest 5,000).
+
+```bash
+bun run agent key create claude journal:read,journal:write
+bun run agent key create trader trade:read,trade:execute
+bun run agent key list | revoke <id>
+bun run agent audit 20
+```
+
+Against production, run them with the Redis env (`vercel env pull`). In Claude, add the MCP server
+`https://<your deployment>/api/mcp` with the header `Authorization: Bearer tsk_...`.
+
+| MCP tool | REST | scope |
+|---|---|---|
+| `journal_add_entry` | `POST /api/v1/journal` | journal:write |
+| `journal_update_entry` | `PATCH /api/v1/journal/:id` | journal:write |
+| `journal_search` | `GET /api/v1/journal?q=&tags=&assets=&kind=&status=` | journal:read |
+| `journal_get_entry` | `GET /api/v1/journal/:id` | journal:read |
+| `journal_link_trade` | `POST /api/v1/journal/:id/trades` | journal:write |
+| `propr_account` | `GET /api/v1/propr/account` | trade:read |
+| `propr_positions`, `propr_orders` | `GET /api/v1/propr/positions`, `/orders?symbol=` | trade:read |
+| `propr_place_ladder` | `POST /api/v1/propr/ladder` | trade:execute |
+| `propr_cancel`, `propr_close` | `POST /api/v1/propr/cancel`, `/close` | trade:execute |
+
+`GET /api/v1/tools` lists them with their input schemas.
+
+**Journal.** Entries (`lesson`, `market_note`, `trade_review`, `thesis`) keep the notes as sent in `raw`; one Claude
+call writes `title` and `body` in his voice under the style rules in `src/core/editor.ts` (no dashes, no "isn't X, it's
+Y", no invented skeptic, no closing kicker, one idea, concrete levels and periods), with one retry if a lint still finds
+a banned pattern. `edit: false` skips it; without `ANTHROPIC_API_KEY` the raw text is saved and the answer says so.
+Before saving, entries are compared word by word; a near-duplicate comes back as `status: "duplicate"`, and the caller
+repeats the call with `on_duplicate` `append`, `merge` or `create` and `duplicate_of`. Seed the first lessons with
+`bun run agent seed` (into the store) or `bun run agent seed --url https://... --key tsk_...` (over REST).
+
+**Execution.** `propr_place_ladder` takes `symbol, side, range_low, range_high, orders, total_risk_usd | risk_pct,
+stop, targets[], leverage, dry_run, reason` and spreads N post-only (GTX) limits evenly across the range. Each rung is
+one request with its reduce-only stop and a reduce-only take-profit per target, so a filled rung is protected at once.
+Size comes from the risk over the summed distances to the stop. The answer shows the exact requests, the size, the risk
+in USD and the R:R to each target from the average and the worst fill. A live ladder writes a `trade_review` draft
+linked to its order ids, with `reason` as its raw notes. `propr_cancel` keeps the stops of an open position;
+`propr_close` is a reduce-only market close. All three are dry runs unless `dry_run: false`.
+
+Guards (server side, env only, nothing the caller sends loosens them):
+
+| Guard | Rule |
+|---|---|
+| Stop | required; under `range_low` for a long, over `range_high` for a short |
+| Risk | at most `MAX_RISK_PCT` of equity (default 1%) |
+| Leverage | at most `MAX_LEVERAGE` (default 5) and Propr's cap for the coin; a size that needs more than the `leverage` asked is refused |
+| Order types | entries are post-only limits; rungs that would cross the current price are refused; market orders only for stops and closes |
+| Prop rules | refused when open risk, resting entries and this ladder at their stops would leave less than `RULE_BUFFER_PCT` (default 1%) above the daily-loss or max-drawdown floor; any position or entry without a stop blocks new risk |
+| Session | after `SESSION_END` (Atlantic/Canary) no new entries; the hourly cron (`/api/cron/session-end`, `CRON_SECRET`) cancels unfilled entries once that day and writes a `market_note` draft listing open positions |
+| Kill switch | `TRADING_ENABLED=false` blocks every trade:execute call; live orders need `TRADING_ENABLED=true` |
+| Dry run | the default for every execute tool |
+| R:R | reported, never a reason to refuse |
+
+Without `PROPR_API_KEY`, dry runs size against a simulated $25,000 account (`PROPR_SIM_BALANCE`). Agent orders carry
+`AGT` in their intentId, so the scan's executor (`PRX`) never sweeps them and they never sweep the executor's.
+
 ## Branches (portfolio what-ifs)
 
 Part of the desk API, folded in from hypertrade's Assets & Branches; its screen is in `docs/frontend-spec.md`. A branch

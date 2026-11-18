@@ -1,0 +1,135 @@
+// The agent API: REST under /api/v1/* and an MCP server at /api/mcp, both on bearer API keys, both calling the same
+// tools (src/agent/tools.ts), every call written to the audit log. Plus the session-end cron (/api/cron/session-end).
+// Mounted by src/journal/app.ts ahead of the desk's own password session.
+import { timingSafeEqual } from "node:crypto";
+import { KeyStore, audit, type KeyView } from "../core/auth.ts";
+import { claudeEditor, type EditFn } from "../core/editor.ts";
+import { AgentJournal, NotFound } from "../core/journal.ts";
+import { Refused, sessionEndSweep } from "../core/propr.ts";
+import { InputError } from "../core/risk.ts";
+import type { Fetch } from "../http.ts";
+import type { Kv } from "../journal/store.ts";
+import { handleMcp } from "./mcp.ts";
+import { TOOLS, toolByName, type Tool } from "./tools.ts";
+
+export type AgentDeps = {
+  env: Record<string, string | undefined>;
+  kv: Kv;
+  /** Stand-ins for tests: the edit pass, the network for Propr and Hyperliquid, the clock. */
+  editor?: EditFn | null;
+  fetch?: Fetch;
+  now?: () => number;
+};
+
+const json = (x: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...extra } });
+
+const safeEqual = (x: string, y: string) => {
+  const a = Buffer.from(x);
+  const b = Buffer.from(y);
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+
+/** REST route → tool and its arguments. */
+function restRoute(method: string, path: string, url: URL, body: () => Promise<Record<string, unknown>>): Promise<{ tool: string; args: Record<string, unknown> } | null> | null {
+  const q = () => {
+    const o: Record<string, unknown> = {};
+    for (const [k, v] of url.searchParams) if (k !== "__path") o[k] = v;
+    return o;
+  };
+  const m = /^\/api\/v1\/journal(?:\/([^/]+))?(\/trades)?\/?$/.exec(path);
+  if (m) {
+    const [, id, trades] = m;
+    if (!id && method === "GET") return Promise.resolve({ tool: "journal_search", args: q() });
+    if (!id && method === "POST") return body().then((b) => ({ tool: "journal_add_entry", args: b }));
+    if (id && !trades && method === "GET") return Promise.resolve({ tool: "journal_get_entry", args: { id: decodeURIComponent(id) } });
+    if (id && !trades && method === "PATCH") return body().then((b) => ({ tool: "journal_update_entry", args: { ...b, id: decodeURIComponent(id) } }));
+    if (id && trades && method === "POST") return body().then((b) => ({ tool: "journal_link_trade", args: { ...b, id: decodeURIComponent(id) } }));
+    return null;
+  }
+  const p = /^\/api\/v1\/propr\/(account|positions|orders|ladder|cancel|close)\/?$/.exec(path);
+  if (p) {
+    const what = p[1]!;
+    if (method === "GET" && ["account", "positions", "orders"].includes(what)) return Promise.resolve({ tool: `propr_${what}`, args: q() });
+    if (method === "POST" && what === "ladder") return body().then((b) => ({ tool: "propr_place_ladder", args: b }));
+    if (method === "POST" && (what === "cancel" || what === "close")) return body().then((b) => ({ tool: `propr_${what}`, args: b }));
+  }
+  return null;
+}
+
+export function createAgentApi(deps: AgentDeps): (req: Request, path: string) => Promise<Response | null> {
+  const { env, kv } = deps;
+  const keys = new KeyStore(kv);
+  const editor = deps.editor === undefined ? claudeEditor(env) : deps.editor;
+  const journal = new AgentJournal(kv, editor, deps.now ?? Date.now);
+
+  async function invoke(tool: Tool, args: Record<string, unknown>, key: KeyView | null, via: "rest" | "mcp" | "cron") {
+    const t0 = Date.now();
+    let status = 200;
+    let out: unknown;
+    if (key && !key.scopes.includes(tool.scope)) {
+      status = 403;
+      out = { error: `this key lacks ${tool.scope}` };
+    } else {
+      try {
+        out = await tool.run(args, { env, kv, journal, caller: { keyId: key?.id ?? "system", name: key?.name ?? "system" }, fetch: deps.fetch, now: deps.now });
+        const st = (out as { status?: unknown } | null)?.status;
+        if (st === "refused") status = 422;
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        status = e instanceof InputError ? 400 : e instanceof NotFound ? 404 : e instanceof Refused ? 409 : 502;
+        out = { error: msg };
+        if (status === 502) console.error(`agent tool ${tool.name}:`, msg);
+      }
+    }
+    await audit(kv, { at: new Date(deps.now?.() ?? Date.now()).toISOString(), key_id: key?.id ?? null, key_name: key?.name ?? null, via, tool: tool.name, args, ok: status < 400, status, result: out, ms: Date.now() - t0 });
+    return { ok: status < 400, status, body: out };
+  }
+
+  async function sessionCron(req: Request): Promise<Response> {
+    const secret = env.CRON_SECRET?.trim();
+    if (!secret) return json({ error: "Set CRON_SECRET on the server to run the session-end sweep." }, 503);
+    if (!safeEqual(req.headers.get("authorization") ?? "", `Bearer ${secret}`)) return json({ error: "Unauthorized" }, 401);
+    const t0 = Date.now();
+    try {
+      const r = await sessionEndSweep({ env, kv, journal, fetch: deps.fetch, now: deps.now, caller: { keyId: "cron", name: "session-end" } });
+      if (r.status !== "skipped") await audit(kv, { at: new Date().toISOString(), key_id: null, key_name: "cron", via: "cron", tool: "session_end_sweep", args: {}, ok: true, status: 200, result: r, ms: Date.now() - t0 });
+      return json(r);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      await audit(kv, { at: new Date().toISOString(), key_id: null, key_name: "cron", via: "cron", tool: "session_end_sweep", args: {}, ok: false, status: 502, result: { error: msg }, ms: Date.now() - t0 });
+      return json({ error: msg }, 502);
+    }
+  }
+
+  return async (req, path) => {
+    if (path === "/api/cron/session-end") return sessionCron(req);
+    const isMcp = path === "/api/mcp" || path === "/api/mcp/";
+    if (!isMcp && !path.startsWith("/api/v1/") && path !== "/api/v1") return null;
+
+    const key = await keys.verify(req.headers.get("authorization"));
+    if (!key) return json({ error: "Send a valid API key: Authorization: Bearer tsk_..." }, 401, { "www-authenticate": 'Bearer realm="tradespace"' });
+
+    if (isMcp) return handleMcp(req, key, (tool, args) => invoke(tool, args, key, "mcp"));
+
+    const url = new URL(req.url);
+    if (req.method === "GET" && (path === "/api/v1" || path === "/api/v1/" || path === "/api/v1/tools")) {
+      return json({ key: { id: key.id, name: key.name, scopes: key.scopes }, tools: TOOLS.map((t) => ({ name: t.name, scope: t.scope, allowed: key.scopes.includes(t.scope), description: t.description, input: t.inputSchema })) });
+    }
+    let parsed: { tool: string; args: Record<string, unknown> } | null;
+    try {
+      const r = restRoute(req.method, path, url, async () => {
+        const b = await req.json().catch(() => {
+          throw new InputError("send a JSON object body");
+        });
+        if (!b || typeof b !== "object" || Array.isArray(b)) throw new InputError("send a JSON object body");
+        return b as Record<string, unknown>;
+      });
+      parsed = r ? await r : null;
+    } catch (e) {
+      return json({ error: e instanceof Error ? e.message : String(e) }, 400);
+    }
+    if (!parsed) return json({ error: `No route ${req.method} ${path}` }, 404);
+    const r = await invoke(toolByName(parsed.tool)!, parsed.args, key, "rest");
+    return json(r.body, r.status);
+  };
+}
