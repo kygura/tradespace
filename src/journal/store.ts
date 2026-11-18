@@ -47,6 +47,14 @@ export interface Kv {
   set(key: string, value: unknown): Promise<void>;
   /** The newest n items of a list the scan writes (LPUSH, newest first). */
   list(key: string, n: number): Promise<unknown[]>;
+  /** Add to the front of a list and keep only its newest `max` items (the agent API's audit log). */
+  push(key: string, value: unknown, max: number): Promise<void>;
+}
+
+/** push() for stores that keep a list as one JSON array. */
+async function pushArray(kv: Pick<Kv, "get" | "set">, key: string, value: unknown, max: number) {
+  const v = await kv.get(key);
+  await kv.set(key, [value, ...(Array.isArray(v) ? v : [])].slice(0, max));
 }
 
 export class RedisKv implements Kv {
@@ -74,6 +82,10 @@ export class RedisKv implements Kv {
     const v = await this.#cmd(["LRANGE", this.prefix + key, "0", String(Math.max(0, n - 1))]);
     return Array.isArray(v) ? v.flatMap((x) => (typeof x === "string" ? [JSON.parse(x)] : [])) : [];
   }
+  async push(key: string, value: unknown, max: number) {
+    await this.#cmd(["LPUSH", this.prefix + key, JSON.stringify(value)]);
+    await this.#cmd(["LTRIM", this.prefix + key, "0", String(Math.max(0, max - 1))]);
+  }
 }
 
 export class FileKv implements Kv {
@@ -96,6 +108,9 @@ export class FileKv implements Kv {
     const v = await this.get(key);
     return Array.isArray(v) ? v.slice(0, n) : [];
   }
+  push(key: string, value: unknown, max: number) {
+    return pushArray(this, key, value, max);
+  }
 }
 
 export class MemoryKv implements Kv {
@@ -111,6 +126,9 @@ export class MemoryKv implements Kv {
   async list(key: string, n: number) {
     const v = await this.get(key);
     return Array.isArray(v) ? v.slice(0, n) : [];
+  }
+  push(key: string, value: unknown, max: number) {
+    return pushArray(this, key, value, max);
   }
 }
 
