@@ -12,8 +12,10 @@ export type Limits = {
   dayLosses: number;
   /** Own week stop, % per account (weeks start Monday 00:00 UTC). */
   weekLossPct: number;
-  /** Planned reward to risk; 0.05 under it still passes (1.98 against 2). */
+  /** Planned reward to risk for full size. Under it the risk cap shrinks linearly, down to 0 at rrFloor. */
   minRR: number;
+  /** Hard floor: an R:R under this blocks. */
+  rrFloor: number;
   /** Minutes with no new entry after a losing trade closes, either account. */
   cooldownMin: number;
   /** One alt (anything but BTC, ETH, SOL) open at a time across both accounts. */
@@ -24,8 +26,7 @@ export type Limits = {
   coinCooldownHours: number;
 };
 
-export const LIMITS_DEFAULT: Limits = { riskBreakout: 0.5, riskPropr: 0.75, openRisk: 1, dayLossPct: 1.5, dayLosses: 2, weekLossPct: 3, minRR: 2, cooldownMin: 30, oneAlt: true, planRiskPct: 1, coinCooldownHours: 4 };
-export const RR_SLACK = 0.05;
+export const LIMITS_DEFAULT: Limits = { riskBreakout: 0.5, riskPropr: 0.75, openRisk: 1, dayLossPct: 1.5, dayLosses: 2, weekLossPct: 3, minRR: 2, rrFloor: 1.2, cooldownMin: 30, oneAlt: true, planRiskPct: 1, coinCooldownHours: 4 };
 export const LOOSEN_DELAY_MS = 24 * 3_600_000;
 
 type NumKey = Exclude<keyof Limits, "oneAlt">;
@@ -38,6 +39,7 @@ const NUM: Array<[NumKey, number, number, boolean, "down" | "up"]> = [
   ["dayLosses", 1, 5, true, "down"],
   ["weekLossPct", 0.5, 6, false, "down"],
   ["minRR", 1, 5, false, "up"],
+  ["rrFloor", 0.5, 5, false, "up"],
   ["cooldownMin", 0, 240, true, "up"],
   ["planRiskPct", 0.1, 2, false, "down"],
   ["coinCooldownHours", 0, 48, true, "up"],
@@ -56,6 +58,7 @@ export function cleanLimits(raw: unknown): Limits {
     o[k] = Math.min(hi, Math.max(lo, int ? Math.round(n) : n));
   }
   if (typeof r.oneAlt === "boolean") o.oneAlt = r.oneAlt;
+  o.rrFloor = Math.min(o.rrFloor, o.minRR);
   return o;
 }
 
@@ -88,11 +91,21 @@ export function saveLimits(doc: GateDoc, raw: unknown, now: number): { doc: Gate
   return { doc: { limits: tight, pending: { limits: want, effectiveAt: new Date(now + LOOSEN_DELAY_MS).toISOString() }, updatedAt: at }, applied: "in 24h" };
 }
 
+/**
+ * Share of the risk cap a trade gets at this R:R: 0 at rrFloor, 1 at minRR and above, linear between. A 1.98 against
+ * a 2 costs a few percent of size, never the trade. Null R:R (no target) is handled by the gate, not here.
+ */
+export function rrScale(rr: number, G: Pick<Limits, "minRR" | "rrFloor">): number {
+  if (rr >= G.minRR) return 1;
+  const span = G.minRR - G.rrFloor;
+  return span > 0 ? Math.max(0, (rr - G.rrFloor) / span) : 0;
+}
+
 /** The rules as plain sentences, for the page. */
 export function rulesText(G: Limits): string[] {
   return [
     "A stop on the right side of the entry, and a target.",
-    `R:R of ${G.minRR} or more; a hair under (0.05) still passes.`,
+    `Full size from an R:R of ${G.minRR}; under it the risk cap shrinks in step, to nothing at ${G.rrFloor}. Under ${G.rrFloor} is blocked.`,
     `Risk per trade: ${G.riskBreakout}% on Breakout, ${G.riskPropr}% on Propr for BTC, ETH and SOL. Other majors 0.7× that, other alts 0.5×. Halved once an account is down 4%, and the regime can lower it.`,
     `Open risk at most ${G.openRisk}% per account${G.oneAlt ? ", and one alt open at a time" : ""}.`,
     `Day stop at −${G.dayLossPct}% or ${G.dayLosses} losses, week stop at −${G.weekLossPct}%, per account.`,

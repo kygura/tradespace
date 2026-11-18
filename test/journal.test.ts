@@ -59,7 +59,15 @@ describe("gate", () => {
   test("no stop or a thin R:R blocks", () => {
     expect(check([], { stop: null }).per.propr.blocks[0]).toContain("No stop");
     expect(check([], { target: 1870 }).per.propr.go).toBe(false);
-    expect(check([], { target: 1928.4 }).per.propr.go).toBe(true); // R:R 1.96, inside the 0.05 slack
+  });
+  test("R:R under full size shrinks the cap instead of blocking", () => {
+    const g = check([], { target: 1928.4 }); // R:R 1.96 → (1.96 − 1.2) / 0.8 = 95% of the cap
+    expect(g.per.propr.go).toBe(true);
+    expect(g.rrScale).toBeCloseTo(0.95, 2);
+    expect(g.per.propr.risk).toBeCloseTo(0.713, 3);
+    expect(check([], { target: 1910 }).per.propr.risk).toBeCloseTo(0.28, 2); // R:R 1.5 → 37.5%
+    expect(check([], { target: 1910, risk_pct: 0.5 }).per.propr.blocks.join(" ")).toContain("at R:R 1.5");
+    expect(check([], { target: 1890 }).per.propr.blocks.join(" ")).toContain("under your 1.2 floor"); // R:R 1.0
   });
   test("risk over the cap blocks", () => {
     expect(check([], { risk_pct: 1 }).per.propr.blocks.join(" ")).toContain("over your 0.75% cap");

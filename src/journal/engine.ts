@@ -2,7 +2,7 @@
 // account in, rows, account state and GO/BLOCK out. Nothing here touches the network or places an order.
 import { ACCT_ROOM_EPS, round2 } from "./util.ts";
 import { ACCOUNT_DEFAULT, ACCTS, DAY, DD, FEE, MAJORS, NAME, PLANS, RESET_OFFSET, firmCaps, rulesOf, tierOf, type Account, type AcctId, type Side, type Status } from "./firms.ts";
-import { RR_SLACK, type Limits } from "./limits.ts";
+import { rrScale, type Limits } from "./limits.ts";
 import type { Rung } from "./plan-math.ts";
 
 export type GateStamp = { verdict: "go" | "block"; reasons: string[]; override: boolean; by: "app" | "propr-sync"; checked_at: string; regime: string | null };
@@ -171,7 +171,7 @@ export function computeRows(j: Journal, G: Limits): Row[] {
       }
       if (b.ok && t.target == null) flags.push("No target");
       else if (b.plannedRr != null && b.plannedRr <= 0) flags.push("Target on the wrong side");
-      else if (b.plannedRr != null && b.plannedRr < G.minRR - RR_SLACK) flags.push(`Plan R:R under ${G.minRR}`);
+      else if (b.plannedRr != null && b.plannedRr < G.rrFloor) flags.push(`Plan R:R under ${G.rrFloor}`);
       if (t.gate?.override) flags.push("Entered against the gate");
       const caps = firmCaps(t.account, t.pair);
       if (b.lever != null && b.lever > caps.lev + 1e-9) flags.push(`Size needs more than ${caps.lev}x on ${firm}`);
@@ -328,7 +328,8 @@ export function computeStats(j: Journal, rows: Row[], G: Limits, now: number, pr
 export type Draft = { account: AcctId; pair: string; side: Side; entry: number; stop: number | null; target: number | null; risk_pct: number | null; leverage: number | null };
 
 export type GateAcct = { risk: number; cap: number; riskUsd: number; notional: number | null; units: number | null; levNeed: number | null; firmLev: number; setLev: number | null; blocks: string[]; go: boolean };
-export type GateResult = { rr: number | null; stopPct: number | null; regime: RegimeFit | null; per: Record<AcctId, GateAcct> };
+/** rrScale: share of the risk cap the R:R allows (1 at minRR and above). */
+export type GateResult = { rr: number | null; rrScale: number; stopPct: number | null; regime: RegimeFit | null; per: Record<AcctId, GateAcct> };
 
 const fx = (x: number, d = 2) => x.toFixed(d).replace(/\.?0+$/, "");
 const usd = (x: number) => `$${Math.round(x).toLocaleString("en-US")}`;
@@ -346,7 +347,8 @@ export function gateCheck(t: Draft, ctx: { rows: Row[]; stats: Stats; G: Limits;
   if (t.stop == null || !Number.isFinite(t.stop)) common.push("No stop. Every trade needs one before it can be sized.");
   else if (!okStop) common.push(`The stop is on the wrong side of the entry for a ${t.side}.`);
   if (okStop && rr == null) common.push("No target, so the R:R can't be checked.");
-  else if (rr != null && rr < G.minRR - RR_SLACK) common.push(`R:R is ${fx(rr)}, under your ${G.minRR}.`);
+  else if (rr != null && rr < G.rrFloor) common.push(`R:R is ${fx(rr)}, under your ${G.rrFloor} floor.`);
+  const scale = rr != null && rr >= G.rrFloor ? rrScale(rr, G) : 1;
   const last = stats.all.last_loss_t;
   if (G.cooldownMin > 0 && last != null && now - last < G.cooldownMin * 60_000) common.push(`Cooling off after a loss: ${Math.ceil((G.cooldownMin * 60_000 - (now - last)) / 60_000)} min to go.`);
   if (G.oneAlt && t.pair && !MAJORS.includes(t.pair)) {
@@ -358,7 +360,7 @@ export function gateCheck(t: Draft, ctx: { rows: Row[]; stats: Stats; G: Limits;
     const st = stats[id];
     const blocks: string[] = [];
     if (st.unprotected.length) blocks.push(`Open ${st.unprotected.join(", ")} on ${NAME[id]} has no stop. Set one first.`);
-    const cap = Math.round(riskCap(G, id, t.pair, st.halved) * (rg ? rg.riskScale : 1) * 1000) / 1000;
+    const cap = Math.round(riskCap(G, id, t.pair, st.halved) * (rg ? rg.riskScale : 1) * scale * 1000) / 1000;
     const risk = t.risk_pct != null && Number.isFinite(t.risk_pct) ? t.risk_pct : cap;
     const riskUsd = (st.size * risk) / 100;
     const notional = okStop ? riskUsd / (stopPct! / 100) : null;
@@ -366,7 +368,7 @@ export function gateCheck(t: Draft, ctx: { rows: Row[]; stats: Stats; G: Limits;
     const levNeed = notional != null ? notional / st.size : null;
     const caps = firmCaps(id, t.pair, ctx.propr?.firmLeverage);
     if (!(risk > 0)) blocks.push("Risk has to be above 0.");
-    if (risk > cap + 1e-9) blocks.push(`Risk ${fx(risk)}% is over your ${cap}% cap for ${t.pair}${rg && rg.riskScale < 1 ? " in this regime" : ""}.`);
+    if (risk > cap + 1e-9) blocks.push(`Risk ${fx(risk)}% is over your ${cap}% cap for ${t.pair}${rg && rg.riskScale < 1 ? " in this regime" : ""}${scale < 1 ? ` at R:R ${fx(rr!)}` : ""}.`);
     if (st.today_losses >= G.dayLosses) blocks.push(`Day stopped: ${st.today_losses} losses today.`);
     else if (st.own_day_room - risk < -1e-9) blocks.push(`Its stop would take your day past −${G.dayLossPct}%.`);
     if (st.week_room - risk < -1e-9) blocks.push(`Its stop would take your week past −${G.weekLossPct}%.`);
@@ -390,5 +392,5 @@ export function gateCheck(t: Draft, ctx: { rows: Row[]; stats: Stats; G: Limits;
     const all = common.concat(blocks);
     per[id] = { risk, cap, riskUsd, notional, units, levNeed, firmLev: caps.lev, setLev, blocks: all, go: all.length === 0 };
   }
-  return { rr, stopPct, regime: rg, per };
+  return { rr, rrScale: scale, stopPct, regime: rg, per };
 }
