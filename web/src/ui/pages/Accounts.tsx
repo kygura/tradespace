@@ -451,7 +451,8 @@ const LIMIT_FIELDS: { key: Exclude<keyof Limits, 'oneAlt'>; label: string; mode:
   { key: 'dayLossPct', label: 'Day stop %', mode: 'decimal' },
   { key: 'dayLosses', label: 'Losses a day', mode: 'numeric' },
   { key: 'weekLossPct', label: 'Week stop %', mode: 'decimal' },
-  { key: 'minRR', label: 'Min R:R', mode: 'decimal' },
+  { key: 'minRR', label: 'Full-size R:R', mode: 'decimal' },
+  { key: 'rrFloor', label: 'R:R floor', mode: 'decimal' },
   { key: 'cooldownMin', label: 'Cooldown min', mode: 'numeric' },
 ]
 
