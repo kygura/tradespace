@@ -27,6 +27,7 @@ import { Branches } from "../branches/store.ts";
 import { parseThesisInput, cleanCoin } from "./thesis.ts";
 import { LockedError, generate, researchEnabled, type ResearchDeps } from "../research/run.ts";
 import { ResearchStore } from "../research/store.ts";
+import { IntelStore } from "../intel/store.ts";
 import { ResearchError, researchModel, sdkStream } from "../research/claude.ts";
 import { parseTurns, simChat } from "../branches/chat.ts";
 import { runScanJob, type ScanJobDeps } from "../scan-job.ts";
@@ -102,6 +103,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const proprOn = !!env.PROPR_API_KEY?.trim();
   const SYNC_MS = Math.max(30, Number(env.JOURNAL_PROPR_SYNC_SECONDS) || 60) * 1000;
   const research = new ResearchStore(journal.kv);
+  const intel = new IntelStore(journal.kv);
   const researchOn = researchEnabled(env);
   // The agent API (REST /api/v1/*, MCP /api/mcp, cron /api/cron/session-end) authenticates with its own bearer keys.
   const agentApi = createAgentApi({ env, kv: journal.kv, ...(deps.agent ?? {}) });
@@ -755,6 +757,13 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         return found ? json({ state: await fullState() }) : bad("No thesis for that coin", 404);
       }
       return bad("Method not allowed", 405);
+    }
+
+    // ---------- Intel: the living regime thesis (read only; rewritten on its schedule, `bun run intel update`) ----------
+
+    if (method === "GET" && path === "/api/intel") {
+      const [thesis, history] = await Promise.all([intel.thesis(), intel.history()]);
+      return json({ enabled: researchOn, thesis, history: history.slice(0, 60) });
     }
 
     // ---------- Research: the desk note (read only) and the weekly review ----------

@@ -1,4 +1,5 @@
 // The desk's own API (src/journal/app.ts): JSON, same origin, session cookie. Any 401 means signed out.
+import type { HistoryEntry, RegimeThesis } from '../../../src/intel/core/types.ts'
 import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, ThesisBody, WeeklyReview } from './types'
 
 export class ApiError extends Error {
@@ -85,4 +86,17 @@ export const research = {
   /** Runs the weekly review now (a minute or two). 409 while one runs, 429 when the last is recent, 503 when off. The
    *  daily note has no button: it arrives on its schedule only. */
   review: () => api<{ review: WeeklyReview }>('/api/research/review', { method: 'POST', body: {} }),
+}
+
+// ---- Intel (docs/intel-spec.md): the living regime thesis, read only; rewritten on its schedule. ----
+
+export interface IntelFeed {
+  enabled: boolean
+  thesis: RegimeThesis | null
+  history: HistoryEntry[]
+}
+
+export const intel = {
+  /** 404 on a server from before the thesis existed. */
+  get: () => api<IntelFeed>('/api/intel'),
 }

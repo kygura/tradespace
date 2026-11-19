@@ -14,6 +14,8 @@ import { readRegimeNow, regimeFit, regimeStale } from "../journal/regime.ts";
 import type { Journal, RegimeCache } from "../journal/store.ts";
 import { thesisStale, type Thesis } from "../journal/thesis.ts";
 import { readRuns } from "../journal/today.ts";
+import { IntelStore } from "../intel/store.ts";
+import type { RegimeThesis } from "../intel/core/types.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -28,7 +30,22 @@ export type DeskContext = {
   scan: { generated_at: string; ideas: Array<Record<string, unknown>> } | null;
   open_trades: Array<Record<string, unknown>>;
   theses: Array<Thesis & { stale: boolean }>;
+  /** The living regime thesis (src/intel/), compact; absent when none has been written. */
+  regime_thesis?: ReturnType<typeof compactThesis> | null;
 };
+
+/** The regime thesis as the desk note reads it: the call, its lines and levels, the field's lean. */
+export const compactThesis = (t: RegimeThesis) => ({
+  version: t.version,
+  created: t.created,
+  phase: t.phase,
+  stance: t.stance,
+  conviction: t.conviction,
+  tldr: t.tldr,
+  lines: t.lines,
+  key_levels: t.key_levels.map((k) => ({ metric: k.metric, level: k.level, status: k.status })),
+  field: { score: t.consensus.score, label: t.consensus.label, agreement: t.consensus.agreement },
+});
 
 export type ContextDeps = {
   journal: Journal;
@@ -66,7 +83,12 @@ export const marketLine = (coin: string, c: HlCtx): MarketLine => ({
 
 export async function gatherContext(deps: ContextDeps): Promise<{ ctx: DeskContext; regime: MarketRegime | null }> {
   const { journal, now } = deps;
-  const [d, meta, runs] = await Promise.all([journal.read(), journal.meta(), readRuns(journal.kv, 1).catch(() => ({ runs: [], source: "none" }))]);
+  const [d, meta, runs, thesis] = await Promise.all([
+    journal.read(),
+    journal.meta(),
+    readRuns(journal.kv, 1).catch(() => ({ runs: [], source: "none" })),
+    new IntelStore(journal.kv).thesis().catch(() => null),
+  ]);
 
   const reg = await regimeRead(meta.regime, deps);
   const m = reg?.m ?? null;
@@ -119,6 +141,7 @@ export async function gatherContext(deps: ContextDeps): Promise<{ ctx: DeskConte
         regime_fit: regimeFit(m, r.pair, r.side)?.fit ?? null,
       })),
       theses,
+      regime_thesis: thesis ? compactThesis(thesis) : null,
     },
   };
 }

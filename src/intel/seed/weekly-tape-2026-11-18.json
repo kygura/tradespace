@@ -1,0 +1,78 @@
+{
+  "created": "2026-11-18T20:05:00Z",
+  "phase": "Breakdown into capitulation, testing the August block",
+  "stance": "defensive",
+  "conviction": "medium",
+  "tldr": "BTC broke below $70K on Nov 13 and hit about $62K on Nov 15, its lowest since July, with roughly $2B liquidated in a day; it is back near $62.7K, at the bottom of the bounce range. Glassnode's Week 46 calls it capitulation: realized losses reached a level seen only near the 2018, 2020, 2022 and early-2023 lows, and buyers absorbed the selling in the $62K-$66K block built at the August low. A daily close below $62K opens the $58.5K June low and the $53.7K Realized Price; reclaiming the $74.1K short-term holder cost basis would confirm a bottom. Demand is still thin: ETFs about -$2.1B since Nov 5, stablecoin supply shrinking, miners selling, and a 10Y above 5% with a December hike about 95% priced.",
+  "macro": "A Fed still hiking into firm inflation. October PPI ran 6.5% y/y, the highest since November 2022; after the minutes of the Oct 27-28 meeting, CME FedWatch prices about 95% for a 25bp December hike and about 5% for 50bp, from a 3.75%-4.00% funds rate. The 10Y closed about 5.10% on Nov 17 (2Y about 4.81%) and DXY hit a 19-month high near 103.5. Glassnode adds a mechanism: the 3-month bill yield is up about 45bp in 90 days, and stablecoin supply tends to shrink when bill yields rise. Nvidia beat after its CEO change and lifted futures while BTC did not follow.",
+  "alts": "No altseason; alts are washing out. ETH fell about 14.5% on the week to a $1,710-$1,729 low and sits near $1,754, with a seventh straight week of ETH fund outflows. Only 6% of the top 100 alts trade above their 50-day average and 21% above the 200-day; since 2023 the deepest washouts came within days of a local BTC low, though the 200-day share has not reached past floors. BTC dominance is about 58%-60%. Fear & Greed hit 10 and sits at 11.",
+  "key_levels": [
+    { "metric": "BTC short-term holder cost basis", "level": "$74.1K (was $75.6K)", "price": 74100, "meaning": "Average cost of coins held under 155 days; Glassnode's bottom confirmation if reclaimed", "status": "lost, far above price", "sources": ["glassnode"], "as_of": "2026-11-17" },
+    { "metric": "BTC True Market Mean", "level": "$77.5K", "price": 77500, "meaning": "Average cost of active investors; structural line $73K-$76K", "status": "lost, distant", "sources": ["glassnode"], "as_of": "2026-11-10" },
+    { "metric": "August cost-basis block", "level": "$62K-$66K", "price": 62000, "meaning": "Holds about a fifth of STH coins and grew about 66K BTC on the heaviest selling days", "status": "holding, being tested", "sources": ["glassnode"], "as_of": "2026-11-17" },
+    { "metric": "Long-liquidation cluster", "level": "$59.5K-$62.2K", "price": 60500, "meaning": "Largest remaining long cluster; Binance's biggest bid level since August sits near $60K", "status": "upper edge touched Nov 15", "sources": ["glassnode", "coinglass"], "as_of": "2026-11-17" },
+    { "metric": "June low", "level": "$58.5K", "price": 58500, "meaning": "Next support if a daily close lands below $62K", "status": "untested", "sources": ["glassnode"], "as_of": "2026-11-17" },
+    { "metric": "Realized Price", "level": "$53.7K", "price": 53700, "meaning": "Aggregate cost basis of all coins; options price about a one-in-three chance of settling below it by September 2027", "status": "untested", "sources": ["glassnode", "deribit"], "as_of": "2026-11-17" },
+    { "metric": "ETF and treasury cost bases", "level": "ETF ~$81.5K, treasuries ~$80.2K, Strategy ~$75.4K", "price": 81500, "meaning": "Where the structural buyers break even", "status": "all underwater", "sources": ["glassnode", "weekly-tape"], "as_of": "2026-11-18" },
+    { "metric": "Short-liquidation cluster", "level": "~$87.5K", "price": 87500, "meaning": "Fuel for a squeeze if price recovers", "status": "far above", "sources": ["glassnode"], "as_of": "2026-11-17" },
+    { "metric": "US 10-year yield", "level": "~5.10%", "price": null, "meaning": "The macro constraint; above 5% on 27 closes this year", "status": "holding above 5%", "sources": ["treasury"], "as_of": "2026-11-17" }
+  ],
+  "lines": [
+    { "kind": "bull_confirm", "text": "A reclaim of the $74.1K short-term holder cost basis confirms a bottom is forming.", "price": 74100 },
+    { "kind": "bear_trigger", "text": "A daily close below $62K opens the $58.5K June low and then the $53.7K Realized Price.", "price": 62000 },
+    { "kind": "invalidation", "text": "Losing $53.7K would mean the August block failed and the cycle low is not in.", "price": 53700 }
+  ],
+  "scenarios": [
+    { "name": "Base swept, then held", "probability": 0.4, "path": "A sweep of $58K-$61K in the 2-3 weeks after the Anthropic listing, with a low around early December, then a range rebuild", "trigger": "Bids at $60K absorb a flush; Coinbase premium turns positive" },
+    { "name": "Relief rally into supply", "probability": 0.3, "path": "Bounce to $68K-$71K that sells into overhead supply", "trigger": "ETF outflows stop and funding stays flat" },
+    { "name": "Deeper capitulation", "probability": 0.2, "path": "Slide to $50K-$55K toward the Realized Price", "trigger": "Daily close below $58.5K with equities and yields risk-off" },
+    { "name": "Squeeze higher", "probability": 0.1, "path": "Short squeeze toward the $74K cost basis", "trigger": "Macro relief, shorts crowded" }
+  ],
+  "source_reads": [
+    { "source": "glassnode", "name": "Glassnode (Week On-chain 46, Capitulation Meets Support)", "kind": "onchain_research", "lean": 0, "confidence": 0.85, "claim": "Capitulation-level realized losses and flushed leverage look like past local bottoms, and the $62K-$66K block absorbed the selling, but broad demand is still missing; $74.1K confirms, a close under $62K opens $58.5K and $53.7K.", "url": "https://research.glassnode.com/the-week-onchain-week-46-2026/", "as_of": "2026-11-17" },
+    { "source": "farside", "name": "US spot ETF flows", "kind": "flows", "lean": -1, "confidence": 0.7, "claim": "About -$2.6B over the ten trading days to Nov 13 and about -$2.1B since Nov 5; ETF holders sit underwater near an $81.5K average entry.", "url": null, "as_of": "2026-11-17" },
+    { "source": "defillama", "name": "DefiLlama stablecoins", "kind": "flows", "lean": -1, "confidence": 0.7, "claim": "Supply $288.87B on Nov 16, -$4.14B on the week and -4.2% over 90 days as bill yields rise.", "url": null, "as_of": "2026-11-16" },
+    { "source": "treasury", "name": "Rates and the Fed (Treasury curve, CME FedWatch)", "kind": "macro", "lean": -2, "confidence": 0.8, "claim": "10Y about 5.10%, DXY at a 19-month high, a December hike about 95% priced and some officials open to 50bp.", "url": null, "as_of": "2026-11-18" },
+    { "source": "coinglass", "name": "Liquidations (CoinGlass)", "kind": "derivatives", "lean": 0, "confidence": 0.6, "claim": "About $2B liquidated on Nov 15, about 87% longs; most longs above $62K are gone, which lowers forced-selling risk above the $59.5K-$62.2K cluster.", "url": null, "as_of": "2026-11-15" },
+    { "source": "coinbase-premium", "name": "Coinbase premium", "kind": "sentiment", "lean": -1, "confidence": 0.6, "claim": "Briefly positive over the weekend of the low, then back to a small discount: US spot demand has not returned.", "url": null, "as_of": "2026-11-18" },
+    { "source": "fear-greed", "name": "Fear & Greed", "kind": "sentiment", "lean": 0, "confidence": 0.5, "claim": "Extreme fear at 10-11, a contrarian floor signal that has not marked the low on its own this year.", "url": null, "as_of": "2026-11-18" },
+    { "source": "web:news", "name": "Web reporting (miners, treasuries, ETH funds)", "kind": "news", "lean": -1, "confidence": 0.6, "claim": "MARA and Riot sold about 28K BTC to fund data centers, Strategy's buying slowed to 485 BTC, and MSCI confirmed Strategy's deletion after Nov 30.", "url": null, "as_of": "2026-11-18" },
+    { "source": "weekly-tape", "name": "The Weekly Tape (his notes)", "kind": "own_notes", "lean": -1, "confidence": 0.6, "claim": "Downgraded to breakdown into capitulation; web search pushed back on Glassnode's buying-at-the-low tone.", "url": null, "as_of": "2026-11-18" }
+  ],
+  "agreement_notes": "Glassnode and the liquidation data agree that leverage has been flushed and that the $62K-$66K block is real support. The flow and macro sources disagree with any early-bottom read: ETFs are still selling, stablecoin supply is shrinking, the premium slipped back to a discount and the Fed is still hiking. The Weekly Tape sides with the flows against Glassnode's tone.",
+  "catalysts": [
+    { "date": "2026-11-19", "event": "Anthropic (ANT) starts trading on Nasdaq", "why": "A mega IPO that can pull risk capital from crypto for weeks", "status": "upcoming" },
+    { "date": "2026-11-27", "event": "Deribit monthly options expiry", "why": "Max pain about $80K, far above spot", "status": "upcoming" },
+    { "date": "2026-11-30", "event": "MSCI deletion of Strategy takes effect", "why": "Forced index selling of MSTR", "status": "upcoming" },
+    { "date": "2026-12-09", "event": "FOMC decision", "why": "A 25bp hike is about 95% priced; 50bp would be a shock", "status": "upcoming" },
+    { "date": "2026-12-10", "event": "November CPI", "why": "Sets the path for January and March hikes", "status": "upcoming" },
+    { "date": "2026-12-25", "event": "Deribit quarterly options expiry", "why": "Largest expiry of the quarter; max pain about $76K", "status": "upcoming" },
+    { "date": "2026-12-27", "event": "LIT team and investor cliff unlock", "why": "50% of supply unlocks, then vests linearly", "status": "upcoming" }
+  ],
+  "narratives": [
+    { "name": "AI-agent payments and AI compute tokens", "read": "The few green tokens in a crash week (Pieverse, Pearl) were thin or story-driven." },
+    { "name": "Miners pivoting to AI data centers", "read": "Funding builds by selling BTC, a steady supply source while it lasts." },
+    { "name": "TradFi access to Hyperliquid perps", "read": "Still the structural story for HYPE, contingent on US regulators." }
+  ],
+  "changes": [
+    { "what": "Phase", "from": "Range-bound, floor giving way", "to": "Breakdown into capitulation, testing the August block", "because": "BTC broke $70K on Nov 13 and hit about $62K on Nov 15 with about $2B liquidated.", "sources": ["glassnode", "coinglass"] },
+    { "what": "STH cost basis", "from": "$75.6K", "to": "$74.1K", "because": "Glassnode Week 46.", "sources": ["glassnode"] }
+  ],
+  "changelog": "Seeded from the Weekly Tape of Nov 18. The read was downgraded to a breakdown into capitulation after BTC broke $70K and hit about $62K; Glassnode Week 46 calls it capitulation meeting support at the $62K-$66K block, while flows, the premium and macro say demand has not returned.",
+  "source_urls": ["https://research.glassnode.com/the-week-onchain-week-46-2026/"],
+  "history": [
+    { "created": "2026-11-11T20:00:00Z", "phase": "Range-bound, floor giving way", "stance": "defensive", "conviction": "medium", "changelog": "BTC fell from about $80.7K to about $72.8K on the AI-stock rout and a hot CPI, losing the STH cost basis and the True Market Mean. Glassnode Week 45, Running on Empty." },
+    { "created": "2026-11-04T20:00:00Z", "phase": "Floor tested and bought", "stance": "neutral", "conviction": "low", "changelog": "BTC dipped to about $75.6K on the Binance hack and the midterm sweep, then recovered to about $80.4K. Glassnode Week 44." },
+    { "created": "2026-10-28T20:00:00Z", "phase": "Boxed in, sitting on the floor", "stance": "neutral", "conviction": "low", "changelog": "Rejected near $84.8K, down to about $79.1K after ETF outflows; the Fed held with two hike dissents. Glassnode Week 43, Quiet Under $85K." },
+    { "created": "2026-10-21T20:00:00Z", "phase": "Boxed in, base tested and held", "stance": "neutral", "conviction": "low", "changelog": "Hot CPI and PPI swept BTC to about $79.7K; the $80K bids refilled and price recovered to $84.6K. Glassnode Week 42, Swept and Refilled." },
+    { "created": "2026-10-14T20:00:00Z", "phase": "Boxed in: breakout failed, base holds", "stance": "neutral", "conviction": "low", "changelog": "Downgraded one notch from a fading breakout; structure intact above the True Market Mean. Glassnode Week 41, Boxed In." },
+    { "created": "2026-10-07T20:00:00Z", "phase": "Breakout attempt fading on thin volume", "stance": "neutral", "conviction": "low", "changelog": "Spike to about $87K on a weak jobs report faded back to about $83.6K on thin volume." },
+    { "created": "2026-09-30T20:00:00Z", "phase": "Stalled breakout", "stance": "constructive", "conviction": "low", "changelog": "Slipped under the $84K hold level and a Binance ask wall; cost bases still held. Glassnode, Strength Meets a Wall." },
+    { "created": "2026-09-23T20:00:00Z", "phase": "Escape velocity", "stance": "constructive", "conviction": "medium", "changelog": "Short squeeze and about $1.3B of ETF inflows reclaimed the True Market Mean and turned the $84K-$85K zone into support." },
+    { "created": "2026-09-16T20:00:00Z", "phase": "Breakdown into thin support", "stance": "defensive", "conviction": "medium", "changelog": "BTC closed below the $76.7K True Market Mean after the Fed's first hike since 2023." },
+    { "created": "2026-09-09T20:00:00Z", "phase": "Testing the ceiling, still rejected", "stance": "neutral", "conviction": "low", "changelog": "A marginal higher high stopped short of the $83K-$86K band, then settled under $80K." },
+    { "created": "2026-09-02T20:00:00Z", "phase": "Range-bound", "stance": "neutral", "conviction": "low", "changelog": "Failed to test overhead supply and slid to $76K-$80K as the 10Y jumped to about 4.8% on the Iran escalation." },
+    { "created": "2026-08-26T20:00:00Z", "phase": "Recovery attempt testing overhead supply", "stance": "constructive", "conviction": "low", "changelog": "A record short-liquidation event drove a 26% rally from $62.9K to $81.3K; cost bases reclaimed." },
+    { "created": "2026-08-19T20:00:00Z", "phase": "Bottom-building, not bottom-confirmed", "stance": "neutral", "conviction": "low", "changelog": "The Weekly Tape's schema was set: regime read, key levels, Glassnode read, web enrichment, catalysts, plays." }
+  ]
+}
