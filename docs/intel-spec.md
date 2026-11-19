@@ -22,10 +22,22 @@ collect ──► fresh? ──► one Claude call (web search, up to 12) ──
    - **Feeds**: `INTEL_FEEDS`, more RSS/Atom feeds, comma-separated (recent items, summary only).
    - **The Weekly Tape**: when `NOTION_TOKEN` and `INTEL_NOTION_PAGE_ID` are set and the page is shared with that
      integration. His own synthesis, so it counts lightly (it repeats the sources it summarizes).
-   - **Market snapshot**: Deribit DVOL and option open interest (put/call, largest strikes), Fear & Greed, DefiLlama
-     stablecoin supply (7/30/90 days), CoinGecko dominance and market cap, Coinbase BTC-USD against the Hyperliquid
-     BTC perp mark (a rough premium; the perp has its own basis), Hyperliquid funding and OI for the core coins, and
-     the desk's own regime read.
+   - **Market snapshot**: the metrics Glassnode's reports quote, from free sources, reusing the desk's own clients
+     where it already has them, so the model can check a report's numbers against live ones:
+
+     | Metric | Source | Client |
+     |---|---|---|
+     | STH and LTH realized price, STH-SOPR, NUPL, spot ETF net flow | bitcoin-data.com (`BGEOMETRICS_TOKEN` optional; keyless is ~15 calls a day, shared with the cycle refresh) | `fetchBitcoinData` (cycle model) |
+     | Realized price, MVRV, realized cap change | CoinMetrics community API | new call, same API as the cycle model |
+     | Exchange in/outflows | CoinMetrics community, when the tier serves `FlowInExNtv`/`FlowOutExNtv`; otherwise web search | new |
+     | Funding by venue, OI change 24 h / 7 d, liquidations | Hyperliquid, Binance, Bybit, OKX | the scan's `src/sources/` clients |
+     | Liquidation clusters (heatmaps) | web search only (CoinGlass needs a paid key) | none |
+     | DVOL, option OI, put/call, 30-day skew and ATM vol | Deribit public API | existing, skew added |
+     | Bid and ask depth within 1/2/5% of the mid | Coinbase level-2 book, Hyperliquid `l2Book` | new |
+     | 2y and 10y yields, broad dollar | FRED keyless CSV | new |
+     | The week's US calendar (high and medium impact) | the free weekly JSON behind ForexFactory | new |
+     | Fear & Greed, stablecoin supply, dominance, Coinbase premium | alternative.me, DefiLlama, CoinGecko, Coinbase | existing |
+     | Structure and cycle overlay | the desk's regime read | existing |
 2. **Fresh?** Reports and notes count as new once (`intel:seen`); data snapshots are read every run. `--if-new`
    skips the call when no report or note is new (the Tuesday and Wednesday evening runs that catch Glassnode).
 3. **Rewrite** (`src/intel/core/prompt.ts`). The model gets the previous version, the last dozen changelog rows, the
@@ -45,10 +57,10 @@ collect ──► fresh? ──► one Claude call (web search, up to 12) ──
 
 | Kind | Default | Catalog examples |
 |---|---|---|
-| On-chain research | 0.8 | Glassnode 1.0 (reference), CryptoQuant 0.8, Checkonchain 0.75, bitcoin-data 0.6 |
-| Flows | 0.75 | Farside 0.85, CoinShares 0.7, DefiLlama 0.7 |
-| Derivatives | 0.7 | Deribit 0.65, Hyperliquid 0.6, CoinGlass 0.6, desk regime 0.6 |
-| Macro | 0.7 | CME FedWatch 0.75, Treasury 0.7 |
+| On-chain research | 0.8 | Glassnode 1.0 (reference), CryptoQuant 0.8, Checkonchain 0.75, bitcoin-data 0.7, CoinMetrics 0.7 |
+| Flows | 0.75 | Farside 0.85, CoinShares 0.7, DefiLlama 0.7, order book depth 0.45 |
+| Derivatives | 0.7 | Deribit 0.65, perp positioning 0.65, Hyperliquid 0.6, CoinGlass 0.6, desk regime 0.6 |
+| Macro | 0.7 | CME FedWatch 0.75, Treasury 0.7, FRED 0.7, US calendar 0.4 |
 | Analysts | 0.55 | K33 0.6, 10x / Galaxy / Wintermute 0.55 |
 | Sentiment | 0.45 | Coinbase premium 0.5, Fear & Greed 0.35, CoinGecko 0.3 |
 | News | 0.25 | CoinDesk, The Block 0.3 |

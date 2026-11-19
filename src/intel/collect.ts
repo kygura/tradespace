@@ -4,10 +4,27 @@
 //               Ghost sitemap, then this and last ISO week's URL guessed from the slug)
 //   feeds       INTEL_FEEDS: more RSS/Atom feeds, comma-separated (recent items, summary only)
 //   notion      the Weekly Tape page, when NOTION_TOKEN and INTEL_NOTION_PAGE_ID are set (his notes, counted lightly)
-//   market      one data snapshot per source: Deribit DVOL and options OI, Fear & Greed, DefiLlama stablecoin supply,
-//               CoinGecko dominance, Coinbase vs Hyperliquid BTC price, Hyperliquid funding/OI, the desk's regime read
-import { getJson, settle, type Fetch } from "../http.ts";
-import { hlContexts } from "../sources/hyperliquid.ts";
+//   market      one data snapshot per source, for the metrics Glassnode's reports lean on, from free sources and the
+//               desk's own clients (src/sources/, src/cycle/sources.ts) where it already has them:
+//                 on-chain    STH/LTH realized price, STH-SOPR, NUPL, spot ETF flows (bitcoin-data.com, as the cycle
+//                             model reads it); realized price, MVRV, realized cap change, exchange flows (CoinMetrics
+//                             community; exchange flows only if the tier serves them)
+//                 derivatives funding on Hyperliquid, Binance, Bybit and OKX, OI change, OKX liquidations (the scan's
+//                             clients); Deribit DVOL, option OI, put/call and 30-day skew
+//                 book        BTC bid and ask depth near the mid on Coinbase and Hyperliquid
+//                 macro       Treasury 2y and 10y and the broad dollar (FRED, keyless CSV), the week's US calendar
+//                 sentiment   Fear & Greed, DefiLlama stablecoin supply, CoinGecko dominance, Coinbase vs Hyperliquid
+//               plus the desk's regime read (structure and cycle overlay)
+import { getJson, postJson, settle, type Fetch } from "../http.ts";
+import { fetchBitcoinData } from "../cycle/sources.ts";
+import { oiChange } from "../features.ts";
+import { binanceFunding, binanceOiHistory } from "../sources/binance.ts";
+import { bybitFunding, bybitOiHistory } from "../sources/bybit.ts";
+import { hlContexts, hlUrl } from "../sources/hyperliquid.ts";
+import { okxFunding, okxLiquidations } from "../sources/okx.ts";
+import { binanceSymbol, bybitSymbol } from "../sources/symbols.ts";
+import type { FundingQuote, OiPoint, Venue } from "../types.ts";
+import { ONCHAIN_METRICS, bookDepth, cmValuation, depthLine, exchangeFlowRead, onchainRead, optionSkew, valuationRead, type Level, type OptionSummary, type Row } from "./core/metrics.ts";
 import type { HlCtx } from "../types.ts";
 import { CORE } from "../config.ts";
 import { regimeRow } from "../feed.ts";
@@ -205,7 +222,7 @@ async function deribit(fetchFn: Fetch, now: number): Promise<Snap> {
   const base = "https://www.deribit.com/api/v2/public";
   const [dvol, book] = await Promise.all([
     getJson<{ result: { data: [number, number, number, number, number][] } }>(`${base}/get_volatility_index_data?currency=BTC&start_timestamp=${now - 9 * DAY}&end_timestamp=${now}&resolution=86400`, {}, fetchFn),
-    getJson<{ result: { instrument_name: string; open_interest: number }[] }>(`${base}/get_book_summary_by_currency?currency=BTC&kind=option`, {}, fetchFn),
+    getJson<{ result: (OptionSummary & { open_interest: number })[] }>(`${base}/get_book_summary_by_currency?currency=BTC&kind=option`, {}, fetchFn),
   ]);
   const d = dvol.result.data;
   const last = d.at(-1)?.[4] ?? null;
@@ -223,13 +240,14 @@ async function deribit(fetchFn: Fetch, now: number): Promise<Snap> {
   }
   const top = [...byStrike.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${Number(k.slice(0, -1)) / 1000}K ${k.endsWith("P") ? "puts" : "calls"} ${Math.round(v).toLocaleString("en-US")} BTC`);
   const pc = calls > 0 ? r2(puts / calls) : null;
+  const skew = optionSkew(book.result, now);
   return {
     source: "deribit",
     kind: "derivatives",
-    title: "Deribit BTC options: DVOL and open interest",
+    title: "Deribit BTC options: DVOL, open interest and skew",
     url: null,
-    text: `BTC DVOL ${last ?? "n/a"}${weekAgo != null && last != null ? ` (a week ago ${weekAgo})` : ""}. Option open interest put/call ${pc ?? "n/a"} (${Math.round(puts).toLocaleString("en-US")} BTC puts, ${Math.round(calls).toLocaleString("en-US")} BTC calls). Largest strikes: ${top.join("; ") || "n/a"}.`,
-    data: { dvol: last, dvol_week_ago: weekAgo, put_call_oi: pc, put_oi_btc: Math.round(puts), call_oi_btc: Math.round(calls) },
+    text: `BTC DVOL ${last ?? "n/a"}${weekAgo != null && last != null ? ` (a week ago ${weekAgo})` : ""}. Option open interest put/call ${pc ?? "n/a"} (${Math.round(puts).toLocaleString("en-US")} BTC puts, ${Math.round(calls).toLocaleString("en-US")} BTC calls). Largest strikes: ${top.join("; ") || "n/a"}.${skew ? ` Skew: ${skew.text}` : ""}`,
+    data: { dvol: last, dvol_week_ago: weekAgo, put_call_oi: pc, put_oi_btc: Math.round(puts), call_oi_btc: Math.round(calls), ...(skew?.data ?? {}) },
   };
 }
 
@@ -294,6 +312,160 @@ async function coinbasePremium(fetchFn: Fetch, hlBtc: number | null): Promise<Sn
   };
 }
 
+// The cost-basis metrics Glassnode's reports quote, from bitcoin-data.com (the cycle model's source and client).
+// Keyless quota is about 15 calls a day, shared with the cycle refresh; BGEOMETRICS_TOKEN lifts it.
+async function onchain(fetchFn: Fetch, env: Env, price: number | null): Promise<{ snap: Snap | null; notes: string[] }> {
+  const r = await fetchBitcoinData(fetchFn, env.BGEOMETRICS_TOKEN?.trim() || undefined, ONCHAIN_METRICS);
+  const read = onchainRead(r.series as Record<string, Row[]>, price);
+  const notes = r.errors.map((e) => `bitcoin-data: ${e}`);
+  if (!read.text) return { snap: null, notes: notes.length ? notes : ["bitcoin-data returned nothing."] };
+  return { snap: { source: "bitcoin-data", kind: "onchain_research", title: "On-chain cost basis: STH/LTH realized price, STH-SOPR, NUPL, ETF flows", url: null, text: read.text, data: read.data }, notes };
+}
+
+const CM = "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?assets=btc&frequency=1d&page_size=45&paging_from=end";
+
+// Realized price, MVRV and realized cap from CoinMetrics' community API (the cycle model's source), and exchange
+// flows when the tier serves them (a separate call, so a refusal costs only that line).
+async function coinmetrics(fetchFn: Fetch): Promise<{ snap: Snap | null; notes: string[] }> {
+  const notes: string[] = [];
+  const [val, flow] = await Promise.all([
+    settle(getJson<unknown>(`${CM}&metrics=PriceUSD,CapMrktCurUSD,CapMVRVCur`, {}, fetchFn)),
+    settle(getJson<unknown>(`${CM}&metrics=FlowInExNtv,FlowOutExNtv`, {}, fetchFn)),
+  ]);
+  const v = val.ok ? valuationRead(cmValuation(val.value).rows) : null;
+  if (!val.ok) notes.push(`CoinMetrics valuation failed (${val.error}).`);
+  const f = flow.ok ? exchangeFlowRead(flow.value) : null;
+  if (!f) notes.push(`CoinMetrics exchange flows unavailable${flow.ok ? "" : ` (${flow.error})`}; exchange flows come from web search only.`);
+  if (!v && !f) return { snap: null, notes };
+  return {
+    snap: { source: "coinmetrics", kind: "onchain_research", title: "Realized price, MVRV and exchange flows (CoinMetrics community)", url: null, text: [v?.text, f?.text].filter(Boolean).join(" "), data: { ...(v?.data ?? {}), ...(f?.data ?? {}) } },
+    notes,
+  };
+}
+
+const POSITIONING_COINS = ["BTC", "ETH"] as const;
+
+// Funding across venues, OI change and liquidations for BTC and ETH, with the scan's own venue clients.
+async function positioning(fetchFn: Fetch, ctxs: HlCtx[], now: number): Promise<Snap> {
+  const [bin, byb] = await Promise.all([settle(binanceFunding(fetchFn)), settle(bybitFunding(fetchFn))]);
+  const lines: string[] = [];
+  const data: Record<string, number | string | null> = {};
+  for (const coin of POSITIONING_COINS) {
+    const ctx = ctxs.find((c) => c.coin === coin);
+    const quotes: FundingQuote[] = ctx ? [{ venue: "hyperliquid", rate: ctx.funding, intervalH: 1, apr: ctx.funding * 24 * 365 * 100 }] : [];
+    if (bin.ok) quotes.push(...[bin.value.get(binanceSymbol(coin))].filter((q): q is FundingQuote => !!q));
+    if (byb.ok) quotes.push(...[byb.value.get(bybitSymbol(coin))].filter((q): q is FundingQuote => !!q));
+    const [okf, liq] = await Promise.all([settle(okxFunding(coin, fetchFn)), ctx ? settle(okxLiquidations(coin, ctx.mark, fetchFn, now)) : Promise.resolve(null)]);
+    if (okf.ok) quotes.push(okf.value);
+    let oi: { venue: Venue; points: OiPoint[] } | null = null;
+    for (const [venue, get] of [
+      ["binance", () => binanceOiHistory(coin, 170, fetchFn)],
+      ["bybit", () => bybitOiHistory(coin, 170, fetchFn)],
+    ] as Array<[Venue, () => Promise<OiPoint[]>]>) {
+      const r = await settle(get());
+      if (r.ok && r.value.length >= 6) {
+        oi = { venue, points: r.value };
+        break;
+      }
+    }
+    const d1 = oi ? oiChange(oi.points, 24) : null;
+    const d7 = oi ? oiChange(oi.points, 7 * 24 - 2) : null;
+    const pct = (x: number | null) => (x == null ? "n/a" : `${r2(x * 100)}%`);
+    const parts = [`funding ${quotes.map((q) => `${q.venue} ${r2(q.apr)}%`).join(", ") || "n/a"} APR`];
+    if (oi) parts.push(`OI ${pct(d1)} over 24 h, ${pct(d7)} over 7 days (${oi.venue})`);
+    if (liq && liq.ok) parts.push(`OKX liquidations ${Math.round(liq.value.windowMin / 60)} h: longs $${r2(liq.value.longUsd / 1e6)}M, shorts $${r2(liq.value.shortUsd / 1e6)}M`);
+    lines.push(`${coin}: ${parts.join("; ")}`);
+    const lc = coin.toLowerCase();
+    const aprs = quotes.map((q) => q.apr);
+    data[`${lc}_funding_apr_mean`] = aprs.length ? r2(aprs.reduce((a, b) => a + b, 0) / aprs.length) : null;
+    data[`${lc}_oi_chg_24h_pct`] = d1 != null ? r2(d1 * 100) : null;
+    data[`${lc}_oi_chg_7d_pct`] = d7 != null ? r2(d7 * 100) : null;
+    data[`${lc}_liq_long_usd_m`] = liq && liq.ok ? r2(liq.value.longUsd / 1e6) : null;
+    data[`${lc}_liq_short_usd_m`] = liq && liq.ok ? r2(liq.value.shortUsd / 1e6) : null;
+  }
+  return { source: "perp-positioning", kind: "derivatives", title: "Perp positioning: funding by venue, OI change, liquidations", url: null, text: `${lines.join(". ")}.`, data };
+}
+
+// Bid and ask depth near the mid: where the resting bid sits that Glassnode's reports call out on Binance and others.
+async function orderBooks(fetchFn: Fetch): Promise<Snap> {
+  const [cb, hl] = await Promise.all([
+    settle(getJson<{ bids: [string, string, number][]; asks: [string, string, number][] }>("https://api.exchange.coinbase.com/products/BTC-USD/book?level=2", {}, fetchFn)),
+    settle(postJson<{ levels: [{ px: string; sz: string }[], { px: string; sz: string }[]] }>(hlUrl(), { type: "l2Book", coin: "BTC", nSigFigs: 3 }, fetchFn)),
+  ]);
+  const lv = (rows: Array<[string, string, ...unknown[]]>): Level[] => rows.map((r) => [Number(r[0]), Number(r[1])] as Level).filter(([p, q]) => p > 0 && q > 0);
+  const parts: string[] = [];
+  const data: Record<string, number | string | null> = {};
+  if (cb.ok) {
+    const d = bookDepth(lv(cb.value.bids), lv(cb.value.asks));
+    if (d) {
+      parts.push(depthLine("Coinbase BTC-USD", d));
+      for (const b of d.bands) data[`coinbase_bid_share_${b.pct}pct`] = b.bidShare;
+      data.coinbase_bids_2pct_usd_m = r2(d.bands[1]!.bidUsd / 1e6);
+    }
+  }
+  if (hl.ok) {
+    const side = (x: { px: string; sz: string }[]): Level[] => x.map((l) => [Number(l.px), Number(l.sz)] as Level);
+    const d = bookDepth(side(hl.value.levels[0]), side(hl.value.levels[1]), [0.01, 0.02]);
+    if (d) {
+      parts.push(depthLine("Hyperliquid BTC perp (20 levels, $100 buckets)", d));
+      data.hl_bid_share_2pct = d.bands[1]!.bidShare;
+    }
+  }
+  if (!parts.length) throw new Error(`no book (${[cb, hl].map((r) => (r.ok ? "empty" : r.error)).join("; ")})`);
+  return { source: "orderbook", kind: "flows", title: "BTC order book depth near the mid (Coinbase, Hyperliquid)", url: null, text: `${parts.join(". ")}.`, data };
+}
+
+/** FRED's keyless CSV for one series: the last value, and the values a week and a month before. */
+export function parseFredCsv(csv: string): Row[] {
+  const out: Row[] = [];
+  for (const line of csv.trim().split(/\r?\n/).slice(1)) {
+    const [d, v] = line.split(",");
+    const t = Date.parse(`${d}T00:00:00Z`);
+    const n = Number(v);
+    if (Number.isFinite(t) && v && v.trim() !== "." && Number.isFinite(n)) out.push({ t, v: n });
+  }
+  return out;
+}
+
+const FRED_SERIES = [
+  ["DGS2", "2y Treasury", "%"],
+  ["DGS10", "10y Treasury", "%"],
+  ["DTWEXBGS", "Broad dollar index", ""],
+] as const;
+
+async function fred(fetchFn: Fetch, now: number): Promise<Snap> {
+  const from = new Date(now - 45 * DAY).toISOString().slice(0, 10);
+  // One request per series; a missing series costs only its line.
+  const rows = await Promise.all(FRED_SERIES.map(async ([id]) => (await settle(getText(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}&cosd=${from}`, fetchFn).then(parseFredCsv))) as { ok: true; value: Row[] } | { ok: false; error: string }));
+  const parts: string[] = [];
+  const data: Record<string, number | string | null> = {};
+  FRED_SERIES.forEach(([id, label, unit], i) => {
+    const got = rows[i]!;
+    const r = got.ok ? got.value : [];
+    const last = r.at(-1);
+    if (!last) return;
+    const wk = r.filter((x) => x.t <= last.t - 7 * DAY).at(-1);
+    const mo = r.filter((x) => x.t <= last.t - 28 * DAY).at(-1);
+    parts.push(`${label} ${last.v}${unit} on ${new Date(last.t).toISOString().slice(0, 10)}${wk ? ` (${wk.v}${unit} a week before` : ""}${mo ? `, ${mo.v}${unit} a month before)` : wk ? ")" : ""}`);
+    data[id.toLowerCase()] = last.v;
+  });
+  if (!parts.length) throw new Error(`no FRED rows (${rows.map((x) => (x.ok ? "empty" : x.error)).join("; ")})`);
+  return { source: "fred", kind: "macro", title: "Treasury yields and the dollar (FRED)", url: null, text: `${parts.join("; ")}.`, data };
+}
+
+// The week's US economic calendar (high and medium impact), from the free weekly JSON behind ForexFactory's calendar.
+async function macroCalendar(fetchFn: Fetch, now: number): Promise<Snap> {
+  const rows = await getJson<Array<{ title: string; country: string; date: string; impact: string; forecast?: string; previous?: string }>>("https://nfs.faireconomy.media/ff_calendar_thisweek.json", {}, fetchFn);
+  const us = rows
+    .filter((r) => r.country === "USD" && (r.impact === "High" || r.impact === "Medium"))
+    .map((r) => ({ ...r, t: Date.parse(r.date) }))
+    .filter((r) => Number.isFinite(r.t))
+    .sort((a, b) => a.t - b.t);
+  if (!us.length) throw new Error("no US events this week");
+  const line = (r: (typeof us)[number]) => `${new Date(r.t).toISOString().slice(0, 16).replace("T", " ")} UTC ${r.title} (${r.impact}${r.forecast ? `, forecast ${r.forecast}` : ""}${r.previous ? `, previous ${r.previous}` : ""})${r.t < now ? " [out]" : ""}`;
+  return { source: "macro-calendar", kind: "macro", title: "This week's US economic calendar", url: null, text: `${us.slice(0, 14).map(line).join("; ")}.`, data: { events: us.length, next: us.find((r) => r.t >= now)?.title ?? null } };
+}
+
 function hyperliquid(ctxs: HlCtx[]): Snap {
   const want = new Set<string>(CORE);
   const lines = ctxs
@@ -328,12 +500,23 @@ export async function collectMarket(deps: CollectDeps): Promise<CollectResult> {
     ["DefiLlama", stablecoins(fetchFn)],
     ["CoinGecko", coingecko(fetchFn)],
     ["Coinbase", coinbasePremium(fetchFn, hlBtc)],
+    ["Order books", orderBooks(fetchFn)],
+    ["FRED", fred(fetchFn, deps.now)],
+    ["Macro calendar", macroCalendar(fetchFn, deps.now)],
   ];
+  if (hl.ok) jobs.push(["Perp positioning", positioning(fetchFn, hl.value, deps.now)]);
+  // Settle every job now so none rejects unobserved while the on-chain calls run.
+  const settled = jobs.map(([name, p]) => [name, settle(p)] as const);
+  const [oc, cm] = await Promise.all([onchain(fetchFn, deps.env, hlBtc), coinmetrics(fetchFn)]);
   const snaps: Snap[] = [];
   if (hl.ok) snaps.push(hyperliquid(hl.value));
   else notes.push(`Hyperliquid failed (${hl.error}).`);
-  for (const [name, p] of jobs) {
-    const r = await settle(p);
+  for (const x of [oc, cm]) {
+    if (x.snap) snaps.push(x.snap);
+    notes.push(...x.notes);
+  }
+  for (const [name, p] of settled) {
+    const r = await p;
     if (r.ok) snaps.push(r.value);
     else notes.push(`${name} failed (${r.error}).`);
   }

@@ -13,7 +13,8 @@ import { renderThesis } from "../src/intel/core/render.ts";
 import { sourceFor, weightFor } from "../src/intel/core/sources.ts";
 import { articleText, isoWeek, parseFeed, sitemapUrls, weekOnchainSlug } from "../src/intel/core/text.ts";
 import type { Evidence, SourceRead } from "../src/intel/core/types.ts";
-import { collectGlassnode, collectMarket, collectNotion } from "../src/intel/collect.ts";
+import { collectGlassnode, collectMarket, collectNotion, parseFredCsv } from "../src/intel/collect.ts";
+import { bookDepth, optionSkew } from "../src/intel/core/metrics.ts";
 import { seedThesis, updateThesis, type SeedFile } from "../src/intel/run.ts";
 import { INTEL_KEYS, IntelStore } from "../src/intel/store.ts";
 
@@ -281,11 +282,61 @@ describe("collectors", () => {
     const hl = async () => [{ coin: "BTC", mark: 62700, prevDayPx: 63000, funding: 0.00001, oi: 1000, dayNtlVlm: 1e9 } as never];
     const r = await collectMarket({ env: {}, now: NOW, fetchFn: f, hlContextsFn: hl });
     const by = Object.fromEntries(r.evidence.map((e) => [e.source, e]));
-    expect(Object.keys(by).sort()).toEqual(["coinbase-premium", "coingecko", "deribit", "fear-greed", "hyperliquid"]);
+    expect(Object.keys(by).sort()).toEqual(["coinbase-premium", "coingecko", "deribit", "fear-greed", "hyperliquid", "perp-positioning"]);
+    expect(by["perp-positioning"]!.text).toContain("BTC: funding hyperliquid 8.76% APR");
     expect(by.deribit!.data).toMatchObject({ dvol: 58, put_call_oi: 1.5 });
     expect(by["fear-greed"]!.text).toBe("Fear & Greed 11 (Extreme Fear), a week ago 26 (Fear).");
     expect(by["coinbase-premium"]!.data).toMatchObject({ premium_pct: -0.08 });
     expect(r.notes.join(" ")).toContain("DefiLlama failed");
+  });
+
+  test("market snapshot: the metrics Glassnode quotes, from free sources", async () => {
+    const day = (i: number) => Date.UTC(2026, 9, 1) + i * 86_400_000;
+    const bg = (key: string, v: (i: number) => number) => Array.from({ length: 40 }, (_, i) => ({ d: new Date(day(i)).toISOString().slice(0, 10), unixTs: String(day(i) / 1000), [key]: String(v(i)) }));
+    const cm = (rows: Record<string, string>[]) => ({ data: rows.map((r, i) => ({ asset: "btc", time: new Date(day(i)).toISOString(), ...r })) });
+    const f = fakeFetch({
+      "https://bitcoin-data.com/v1/sth-realized-price": bg("sthRealizedPrice", () => 74100),
+      "https://bitcoin-data.com/v1/lth-realized-price": bg("lthRealizedPrice", () => 38000),
+      "https://bitcoin-data.com/v1/sth-sopr": bg("sthSopr", (i) => (i === 39 ? 0.97 : 1.01)),
+      "https://bitcoin-data.com/v1/nupl": bg("nupl", () => 0.31),
+      "https://bitcoin-data.com/v1/etf-flow-btc": bg("etfFlow", () => -500),
+      "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?assets=btc&frequency=1d&page_size=45&paging_from=end&metrics=PriceUSD": cm(Array.from({ length: 40 }, () => ({ PriceUSD: "62000", CapMrktCurUSD: "1240000000000", CapMVRVCur: "1.24" }))),
+      "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?assets=btc&frequency=1d&page_size=45&paging_from=end&metrics=FlowIn": 403,
+      "https://api.exchange.coinbase.com/products/BTC-USD/book": { bids: [["62000", "10", 1], ["61000", "20", 1]], asks: [["62010", "5", 1], ["64000", "50", 1]] },
+      "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10": "observation_date,DGS10\n2026-10-20,4.40\n2026-11-11,4.55\n2026-11-18,4.61\n",
+      "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS2": "observation_date,DGS2\n2026-11-18,.\n",
+      "https://nfs.faireconomy.media/ff_calendar_thisweek.json": [{ title: "Core PCE Price Index m/m", country: "USD", date: "2026-11-25T08:30:00-05:00", impact: "High", forecast: "0.2%", previous: "0.3%" }, { title: "German Ifo", country: "EUR", date: "2026-11-24T04:00:00-05:00", impact: "High" }],
+    });
+    const hl = async () => [{ coin: "BTC", mark: 62000, prevDayPx: 63000, funding: 0.00001, oi: 1000, dayNtlVlm: 1e9 } as never];
+    const r = await collectMarket({ env: {}, now: NOW, fetchFn: f, hlContextsFn: hl });
+    const by = Object.fromEntries(r.evidence.map((e) => [e.source, e]));
+    expect(by["bitcoin-data"]!.data).toMatchObject({ sth_realized_price: 74100, lth_realized_price: 38000, sth_sopr: 0.97, nupl: 0.31, etf_flow_btc_7d: -3500 });
+    expect(by["bitcoin-data"]!.text).toContain("(price -16.33% vs it)");
+    expect(by.coinmetrics!.data).toMatchObject({ realized_price: 50000, mvrv: 1.24 });
+    expect(r.notes.join(" ")).toContain("exchange flows unavailable");
+    expect(by.orderbook!.data).toMatchObject({ coinbase_bids_2pct_usd_m: 1.84 });
+    expect(by.fred!.text).toContain("10y Treasury 4.61% on 2026-11-18 (4.55% a week before, 4.4% a month before)");
+    expect(by["macro-calendar"]!.text).toContain("Core PCE Price Index m/m (High, forecast 0.2%, previous 0.3%)");
+    expect(by["macro-calendar"]!.text).not.toContain("Ifo");
+  });
+
+  test("options skew: the expiry nearest 30 days, 10% out of the money each side", () => {
+    const now = Date.UTC(2026, 10, 19);
+    const u = 62000;
+    const rows = [
+      { instrument_name: "BTC-27NOV26-56000-P", mark_iv: 70, underlying_price: u },
+      { instrument_name: "BTC-25DEC26-56000-P", mark_iv: 58, underlying_price: u },
+      { instrument_name: "BTC-25DEC26-62000-P", mark_iv: 50, underlying_price: u },
+      { instrument_name: "BTC-25DEC26-62000-C", mark_iv: 48, underlying_price: u },
+      { instrument_name: "BTC-25DEC26-68000-C", mark_iv: 46, underlying_price: u },
+    ];
+    expect(optionSkew(rows, now)!.data).toMatchObject({ skew_expiry: "2026-12-25", skew_days: 36, atm_iv: 49, skew_put_minus_call: 12 });
+  });
+
+  test("book depth: notional within each band of the mid", () => {
+    const d = bookDepth([[99, 1], [97, 1], [90, 1]], [[101, 2], [104, 1]]);
+    expect(d!.bands.map((b) => [b.pct, b.bidUsd, b.askUsd])).toEqual([[1, 99, 202], [2, 99, 202], [5, 196, 306]]);
+    expect(parseFredCsv("DATE,X\n2026-11-01,.\n2026-11-02,1.5\n")).toEqual([{ t: Date.UTC(2026, 10, 2), v: 1.5 }]);
   });
 
   test("Notion: off without a token; the page's text when shared", async () => {

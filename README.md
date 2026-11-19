@@ -275,7 +275,9 @@ Code: `src/research/`, `src/journal/thesis.ts`.
 A living regime thesis (`docs/intel-spec.md`): one document about where the market sits, rewritten when new
 intelligence arrives, with a changelog of how each piece of intel moved it. Glassnode's weekly report is the
 reference; every other open source counts beside it (on-chain research, ETF and fund flows, stablecoin supply,
-options and funding, macro, desks and analysts, news, and his Weekly Tape when shared). Each source gets a read
+options and funding, macro, desks and analysts, news, and his Weekly Tape when shared). The collectors pull the
+metrics those reports quote (cost basis, SOPR, NUPL, MVRV, ETF and exchange flows, funding, OI, liquidations, skew,
+book depth, yields, the calendar), so the model checks report figures against live data. Each source gets a read
 (lean −2..+2 with its claim) and a weight from the catalog; the field's consensus is computed in code. Read only on the
 **Regime** screen (`GET /api/intel`), and the desk note reads it too.
 
