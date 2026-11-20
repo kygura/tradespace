@@ -5,7 +5,9 @@ import { scan } from "../src/scan.ts";
 import { buildIdeas, scoreIdea } from "../src/setups.ts";
 import { detectSignals } from "../src/signals.ts";
 import { atr, median, spanReturns, zRobust } from "../src/stats.ts";
-import type { Bar, CoinData } from "../src/types.ts";
+import { equalLevels, liqInWindow, liquidityLevels, resample, roundLevels, sweepOf, type LiqLevel } from "../src/levels.ts";
+import { hypertradeBoard } from "../src/sources/hypertrade.ts";
+import type { Bar, CoinData, Signal } from "../src/types.ts";
 
 const H = 3_600_000;
 const NOW = Date.UTC(2026, 10, 13, 18);
@@ -167,5 +169,143 @@ describe("hyperliquid parsing on a recorded metaAndAssetCtxs answer (from hypert
       expect(DEFAULT_CONFIG.core).not.toContain(c);
       expect(ctxs.find((x) => x.coin === c)!.dayNtlVlm).toBeGreaterThanOrEqual(1_000_000);
     }
+  });
+});
+
+describe("liquidity levels and sweeps", () => {
+  const T0 = Date.UTC(2026, 10, 1);
+  const H4 = 4 * H;
+  /** 4h bars walking linearly through `pts`, `per` bars per leg, wicks 0.1 past the body. */
+  function path(pts: number[], per = 6): Bar[] {
+    const out: Bar[] = [];
+    for (let k = 1; k < pts.length; k++) {
+      for (let j = 0; j < per; j++) {
+        const o = pts[k - 1]! + ((pts[k]! - pts[k - 1]!) * j) / per;
+        const c = pts[k - 1]! + ((pts[k]! - pts[k - 1]!) * (j + 1)) / per;
+        out.push({ t: T0 + out.length * H4, o, h: Math.max(o, c) + 0.1, l: Math.min(o, c) - 0.1, c, v: 1 });
+      }
+    }
+    return out;
+  }
+  const daily = (c4h: Bar[]) => {
+    const out: Bar[] = [];
+    for (let i = 0; i + 6 <= c4h.length; i += 6) {
+      const g = c4h.slice(i, i + 6);
+      out.push({ t: g[0]!.t, o: g[0]!.o, h: Math.max(...g.map((b) => b.h)), l: Math.min(...g.map((b) => b.l)), c: g.at(-1)!.c, v: 6 });
+    }
+    return out;
+  };
+
+  test("equal highs are found, and the levels on top of them merge into one", () => {
+    const c4h = path([90, 100, 90, 100.05, 89.95, 99.98, 90.5, 95]);
+    const c1d = daily(c4h);
+    const now = c4h.at(-1)!.t + H4;
+    const atr1d = atr(c1d, 5)!;
+    const eq = equalLevels(c4h, atr1d, now);
+    expect(eq.find((l) => l.side === "high")).toMatchObject({ source: "equal", touches: 3 });
+    expect(eq.find((l) => l.side === "high")!.px).toBeCloseTo(100.15, 6);
+    const highs = liquidityLevels({ mark: 95, c4h, c1d, atr1d, now }).filter((l) => l.side === "high");
+    const near100 = highs.filter((l) => Math.abs(l.px - 100) < 1);
+    expect(near100).toHaveLength(1);
+    expect(near100[0]!.source).toBe("equal");
+    expect(near100[0]!.touches).toBeGreaterThan(3); // the 4h range high, PDH and round 100 folded in
+    expect(near100[0]!.key).toBe("equal highs");
+  });
+
+  test("a close beyond the equal highs voids them", () => {
+    const c4h = path([90, 100, 90, 100.05, 89.95, 101, 95]);
+    expect(equalLevels(c4h, 2, c4h.at(-1)!.t + H4).filter((l) => l.side === "high")).toHaveLength(0);
+  });
+
+  test("round levels: the coarsest step within 1 ATR(1d), one per side", () => {
+    expect(roundLevels(87_420, 2_500).map((l) => [l.side, l.px])).toEqual([["high", 87_500], ["low", 85_000]]);
+    expect(roundLevels(151.3, 10).map((l) => [l.side, l.px])).toEqual([["high", 160], ["low", 150]]);
+    expect(roundLevels(0.4237, 0.03).map((l) => [l.side, l.px])).toEqual([["high", 0.45], ["low", 0.4]]);
+    expect(roundLevels(151.3, 0.5)).toEqual([]);
+  });
+
+  const lv = (px: number, source: LiqLevel["source"], side: LiqLevel["side"] = "low"): LiqLevel => ({ px, side, source, touches: 1, key: source.toUpperCase() });
+
+  test("a sweep through two levels picks the farthest one the wick reached", () => {
+    const s = sweepOf({ t: 0, o: 101, h: 102, l: 97, c: 101.5, v: 1 }, [lv(100, "range20"), lv(98, "pdl")], 2);
+    expect(s).toMatchObject({ side: "low", tf: "4h", reclaimed: true });
+    expect(s!.level.source).toBe("pdl");
+    expect(s!.depthAtr).toBeCloseTo(0.5, 9);
+    expect(s!.wickShare).toBeCloseTo(0.2, 9);
+  });
+
+  test("no sweep when the close is not back inside", () => {
+    expect(sweepOf({ t: 0, o: 101, h: 102, l: 97, c: 97.5, v: 1 }, [lv(100, "range20"), lv(98, "pdl")], 2)).toBeNull();
+    expect(sweepOf({ t: 0, o: 99, h: 101, l: 98, c: 100.5, v: 1 }, [lv(100, "pdh", "high")], 2)).toBeNull();
+  });
+
+  test("a low sweep of PDL on the last closed 4h bar becomes a flow signal and a long sweep_reclaim", () => {
+    const b = bars(100, 0, 6, 1);
+    const c1d = resample(b, 24 * H, NOW);
+    const pdl = c1d.at(-1)!.l;
+    const atr4h = atr(resample(b, H4, NOW).slice(0, -1), 14)!;
+    // 12:00–16:00 on the last day: wick 0.6 ATR(4h) under yesterday's low, close back above it and above the open.
+    const i12 = b.findIndex((x) => x.t === Date.UTC(2026, 10, 13, 12));
+    const open = pdl + 0.3 * atr4h;
+    b[i12] = { ...b[i12]!, o: open, h: open + 0.05, l: pdl - 0.6 * atr4h, c: pdl + 0.1 * atr4h };
+    for (let k = 1; k < 6; k++) {
+      const c = pdl + (0.1 + 0.15 * k) * atr4h;
+      b[i12 + k] = { ...b[i12 + k]!, o: b[i12 + k - 1]!.c, h: c + 0.02, l: b[i12 + k - 1]!.c - 0.02, c };
+    }
+    const liq = { venue: "okx" as const, windowMin: 600, longUsd: 2e6, shortUsd: 1e5, count: 9, events: [{ t: Date.UTC(2026, 10, 13, 13, 5), side: "long" as const, usd: 1.5e6 }, { t: Date.UTC(2026, 10, 13, 17), side: "long" as const, usd: 5e5 }, { t: Date.UTC(2026, 10, 13, 13), side: "short" as const, usd: 1e5 }] };
+    const f = computeFeatures(coin(b, { liq }), NOW);
+    expect(f.sweep).toMatchObject({ tf: "4h", side: "low", extreme: pdl - 0.6 * atr4h, liqUsd: 1.5e6 });
+    expect(f.sweep!.level.source).toBe("pdl");
+    expect(f.sweep!.depthAtr).toBeCloseTo(0.6, 1);
+    const s = detectSignals(f, DEFAULT_CONFIG, null).find((x) => x.kind === "liquidity_sweep")!;
+    expect(s.source).toBe("flow");
+    expect(s.z).toBeCloseTo(-f.sweep!.depthAtr, 9);
+    expect(s.text).toContain("4h swept PDL");
+    expect(s.text).toContain("closed back inside");
+    expect(s.text).toContain("OKX long liquidations $1.5M");
+    const idea = buildIdeas("TEST", f, [s], DEFAULT_CONFIG).find((i) => i.setup === "sweep_reclaim")!;
+    expect(idea.side).toBe("long");
+    expect(idea.stop).toBeLessThanOrEqual(f.sweep!.extreme - 0.25 * f.atr1h! + 1e-6);
+    expect([f.range72h!.mid, f.range72h!.hi].map((x) => Number(x.toFixed(6)))).toContain(idea.target);
+  });
+
+  test("sweep_reclaim: stop past the wick + 0.25 ATR (never inside the 0.75 ATR floor), midpoint target when it clears 2:1", () => {
+    const base = computeFeatures(coin(bars(100, 0, 6, 1)), NOW);
+    const sig: Signal = { kind: "liquidity_sweep", source: "flow", z: -0.5, text: "" };
+    const sweep = (side: "high" | "low", extreme: number, px: number) => ({ level: lv(px, side === "low" ? "pdl" : "pdh", side), tf: "4h" as const, side, depthAtr: 0.5, reclaimed: true, wickShare: 0.3, t: 0, spanMs: H4, extreme, atr: 1, liqUsd: null });
+    const f = { ...base, mark: 100, atr1h: 1, hi24h: 101, lo24h: 98, range72h: { lo: 95, hi: 110, mid: 102 } };
+    // Deep wick: mid gives 2 / 2.25 < 2:1, so the range high.
+    const deep = buildIdeas("TEST", { ...f, sweep: sweep("low", 98, 99) }, [sig], DEFAULT_CONFIG)[0]!;
+    expect(deep).toMatchObject({ setup: "sweep_reclaim", side: "long", stop: 97.75, target: 110, zone: 99 });
+    // Shallow wick: wick − 0.25 is inside the floor, so 0.75 ATR; the midpoint then clears 2:1.
+    const shallow = buildIdeas("TEST", { ...f, sweep: sweep("low", 99.8, 99.9) }, [sig], DEFAULT_CONFIG)[0]!;
+    expect(shallow).toMatchObject({ stop: 99.25, target: 102 });
+    // High sweep: short, stop over the wick, target the range low or midpoint.
+    const short = buildIdeas("TEST", { ...f, sweep: sweep("high", 100.5, 100.2) }, [{ ...sig, z: 0.5 }], DEFAULT_CONFIG)[0]!;
+    expect(short).toMatchObject({ side: "short", stop: 100.75, target: 95 });
+    // No liquidity_sweep signal, no setup.
+    expect(buildIdeas("TEST", { ...f, sweep: sweep("low", 98, 99) }, [], DEFAULT_CONFIG)).toEqual([]);
+  });
+
+  test("liquidations are summed inside the sweep bar on the swept side", () => {
+    const liq = { venue: "okx" as const, windowMin: 60, longUsd: 3, shortUsd: 4, count: 3, events: [{ t: 10, side: "long" as const, usd: 1 }, { t: 20, side: "long" as const, usd: 2 }, { t: 15, side: "short" as const, usd: 4 }] };
+    expect(liqInWindow(liq, "long", 10, 10)).toBe(1);
+    expect(liqInWindow(liq, "short", 0, 100)).toBe(4);
+    expect(liqInWindow({ ...liq, events: undefined }, "long", 0, 100)).toBeNull();
+  });
+
+  test("hypertrade's board: read with the bearer, nearest cluster attached to the signal text", async () => {
+    const seen: Array<{ url: string; auth: string | null }> = [];
+    const fake = (async (u: RequestInfo | URL, init?: RequestInit) => {
+      seen.push({ url: String(u), auth: new Headers(init?.headers).get("authorization") });
+      return new Response(JSON.stringify({ rows: [{ coin: "BTC", mark: 90_000, nearestLong: { priceLo: 85_100, priceHi: 85_300, distancePct: 5.2, notionalUsd: 3.2e6 }, nearestShort: null, coverage: {} }], asOf: "x" }));
+    }) as typeof fetch;
+    const board = await hypertradeBoard("https://ht.example/api/platform/", "tok", fake);
+    expect(seen).toEqual([{ url: "https://ht.example/api/platform/liqmap/board", auth: "Bearer tok" }]);
+    expect(board.get("BTC")!.nearestShort).toBeNull();
+    const base = computeFeatures(coin(bars(100, 0, 6, 1)), NOW);
+    const f = { ...base, sweep: { level: lv(87_420, "pdl"), tf: "4h" as const, side: "low" as const, depthAtr: 0.6, reclaimed: true, wickShare: 0.4, t: 0, spanMs: H4, extreme: 87_000, atr: 700, liqUsd: null, hypertrade: board.get("BTC")!.nearestLong } };
+    const s = detectSignals(f, DEFAULT_CONFIG, null).find((x) => x.kind === "liquidity_sweep")!;
+    expect(s.text).toBe("4h swept PDL 87,420 by 0.6 ATR, closed back inside; hypertrade: nearest long liq cluster 85,100–85,300 ($3.2M, 5.2% away)");
   });
 });

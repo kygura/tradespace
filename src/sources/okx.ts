@@ -58,17 +58,20 @@ export async function okxLiquidations(coin: string, mark: number, fetchFn?: Fetc
     shortUsd = 0,
     count = 0,
     oldest = now;
+  const events: NonNullable<LiqSummary["events"]> = [];
   for (const d of data) {
     for (const x of d.details) {
       const ts = Number(x.ts);
       if (ts < since) continue;
       const usd = Number(x.sz) * ctVal * (Number(x.bkPx) || mark);
       // A liquidated long is closed by a sell.
-      if (x.posSide === "long" || (x.posSide === "net" && x.side === "sell")) longUsd += usd;
+      const long = x.posSide === "long" || (x.posSide === "net" && x.side === "sell");
+      if (long) longUsd += usd;
       else shortUsd += usd;
+      events.push({ t: ts, side: long ? "long" : "short", usd });
       count++;
       oldest = Math.min(oldest, ts);
     }
   }
-  return { venue: "okx", windowMin: Math.round((now - oldest) / 60_000), longUsd, shortUsd, count };
+  return { venue: "okx", windowMin: Math.round((now - oldest) / 60_000), longUsd, shortUsd, count, events };
 }
