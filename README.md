@@ -14,6 +14,7 @@ It is the scanner half of [hypertrade](https://github.com/kygura/hypertrade) pul
 | Funding divergence | Spread of annualized funding across Hyperliquid, Binance, Bybit and OKX | ≥ 25% APR |
 | Squeeze loading | OI building ≥ 5% in 24h while the side adding pays funding and price refuses to move their way | funding ≤ −10% APR (shorts) or extreme positive (longs) |
 | Liquidation flush | OKX's public liquidation feed, one-sided | ≥ $1M, ≥ 80% one side |
+| Liquidity sweep | The last closed 4h or 1d bar (built from the 1h history) wicked through an obvious level and closed back inside: 20-bar 4h range, previous day and week high/low, the extremes of the daily history (up to 12 weeks), equal highs/lows (≥ 2 zigzag pivots within max(0.1 ATR(1d), 15 bp) in 30 days, no close beyond since) and the nearest round numbers. Levels within 0.1 ATR(1d) merge into the stronger one. z is the depth in ATR, counted as flow. The text adds OKX liquidations on the swept side inside that bar, and hypertrade's nearest liquidation cluster when `HYPERTRADE_URL` is set (`src/levels.ts`) | depth ≥ 0.25 ATR, ≥ 25% of the bar's range beyond the level, bar closed against the sweep |
 
 ## Setups
 
@@ -23,6 +24,7 @@ Signals become ideas only through a setup with a structural stop:
 - **flush_reversion**: price down and OI collapsing, so forced selling is spent. Long, stop under the flush low, target half the day's range back.
 - **squeeze_exhaustion**: price up and OI collapsing, shorts squeezed out. Short, stop over the high, target half the range back.
 - **short_squeeze_loading / long_squeeze_loading**: one side keeps adding and paying funding while price holds. Trade toward the other edge of the 72h range, stop beyond the opposite edge.
+- **sweep_reclaim**: a liquidity sweep. Long after a low sweep, short after a high one; stop beyond the wick + 0.25 ATR, target the 72h midpoint if that clears 2:1, else the far edge of the 72h range. Not in the Propr executor's setup list.
 
 Stops are never tighter than 0.75 ATR (1h), so a tight stop can't inflate R:R. Ideas under 2:1 go to the watchlist.
 
@@ -38,6 +40,8 @@ All public, read-only:
 
 - **Hyperliquid** (the backbone): marks, OI, funding, 45 days of 1h candles, 7 days of funding history.
 - **Binance, Bybit, OKX**: funding for the cross-venue spread; OI history from the first that answers (Binance, then Bybit, then OKX Rubik); OKX's liquidation feed.
+
+- **hypertrade** (optional): with `HYPERTRADE_URL` set to its `/api/platform` base (and `HYPERTRADE_TOKEN`, its read bearer, if it needs one), a scan that finds a liquidity sweep reads `GET /liqmap/board` once and attaches the nearest liquidation cluster on the swept side. The board carries no buckets, so the $ a sweep cleared is not computed. Without it, or when it fails (`venues.hypertrade`), nothing else changes.
 
 A venue that fails (Binance and Bybit refuse US IPs, for one) is listed in the report and the scan carries on. With no CEX OI history at all, OI change falls back to Hyperliquid's OI diffed against the previous run (`state/state.json`).
 

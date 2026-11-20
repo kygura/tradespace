@@ -88,5 +88,20 @@ export function buildIdeas(coin: string, f: Features, signals: Signal[], cfg: Co
     }
   }
 
+  // 4. Sweep reclaim: a wick cleared the stops resting beyond an obvious level and the bar closed back inside. Long after
+  // a low sweep, short after a high one; the stop sits past the wick, the target is the 72h midpoint when that clears
+  // the R:R bar, else the far edge of the range.
+  const sw = has("liquidity_sweep") ? f.sweep : null;
+  if (sw && f.range72h) {
+    const long = sw.side === "low";
+    const lvl = `${sw.tf} ${sw.level.key} ${fmt(sw.level.px)}`;
+    const base: Omit<Draft, "target"> = long
+      ? { coin, side: "long", setup: "sweep_reclaim", entry: e, zone: sw.level.px, stop: sw.extreme - 0.25 * atr, thesis: `Swept the ${lvl} and closed back above it; the stops under it are cleared, a reclaim trades back into the 72h range.`, invalidation: `Trade under the sweep low ${fmt(sw.extreme - 0.25 * atr)} (wick − 0.25 ATR).` }
+      : { coin, side: "short", setup: "sweep_reclaim", entry: e, zone: sw.level.px, stop: sw.extreme + 0.25 * atr, thesis: `Swept the ${lvl} and closed back below it; the stops over it are cleared, a rejection trades back into the 72h range.`, invalidation: `Trade over the sweep high ${fmt(sw.extreme + 0.25 * atr)} (wick + 0.25 ATR).` };
+    const tries = [f.range72h.mid, long ? f.range72h.hi : f.range72h.lo].map((target) => finish({ ...base, target }, f, signals)).filter((i): i is Idea => i != null);
+    const pick = tries.find((i) => i.rr >= cfg.minRR) ?? tries.sort((a, b) => b.rr - a.rr)[0];
+    if (pick) out.push(pick);
+  }
+
   return out.sort((a, b) => b.score - a.score);
 }

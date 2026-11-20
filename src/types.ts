@@ -21,7 +21,15 @@ export type HlCtx = {
   szDecimals?: number;
 };
 
-export type LiqSummary = { venue: Venue; windowMin: number; longUsd: number; shortUsd: number; count: number };
+export type LiqSummary = {
+  venue: Venue;
+  windowMin: number;
+  longUsd: number;
+  shortUsd: number;
+  count: number;
+  /** The individual fills, so a bar's window can be summed (src/levels.ts). */
+  events?: Array<{ t: number; side: "long" | "short"; usd: number }>;
+};
 
 export type CoinData = {
   coin: string;
@@ -35,7 +43,7 @@ export type CoinData = {
 };
 
 export type Signal = {
-  kind: "price_deviation" | "oi_collapse" | "funding_extreme" | "funding_divergence" | "squeeze_loading" | "liq_flush";
+  kind: "price_deviation" | "oi_collapse" | "funding_extreme" | "funding_divergence" | "squeeze_loading" | "liq_flush" | "liquidity_sweep";
   /** The class it counts toward for confluence. */
   source: "price" | "positioning" | "flow";
   /** Signed: + means the reading points up (price stretched up, funding positive, OI up). */
@@ -65,12 +73,14 @@ export type Features = {
   regime: "new_longs" | "new_shorts" | "short_covering" | "long_liquidation" | "flat" | null;
   dayVolumeUsd: number;
   oiUsd: number;
+  /** A liquidity sweep on the last closed 4h or 1d bar (src/levels.ts). */
+  sweep?: import("./levels.ts").SweepRead | null;
 };
 
 export type Idea = {
   coin: string;
   side: "long" | "short";
-  setup: "fade_extension" | "flush_reversion" | "squeeze_exhaustion" | "short_squeeze_loading" | "long_squeeze_loading";
+  setup: "fade_extension" | "flush_reversion" | "squeeze_exhaustion" | "short_squeeze_loading" | "long_squeeze_loading" | "sweep_reclaim";
   thesis: string;
   entry: number;
   stop: number;

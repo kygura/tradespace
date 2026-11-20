@@ -5,6 +5,8 @@ import type { Features, LiqSummary, Signal } from "./types.ts";
 
 const pct = (x: number, dp = 1) => `${x >= 0 ? "+" : ""}${x.toFixed(dp)}%`;
 const zs = (z: number) => `${z >= 0 ? "+" : ""}${z.toFixed(1)}σ`;
+const px = (x: number) => (x >= 1000 ? x.toLocaleString("en-US", { maximumFractionDigits: 0 }) : x >= 1 ? String(Number(x.toFixed(3))) : x.toPrecision(4));
+const usd = (x: number) => (x >= 1e6 ? `$${(x / 1e6).toFixed(1)}M` : `$${Math.round(x / 1e3)}k`);
 
 export function detectSignals(f: Features, cfg: Config, liq: LiqSummary | null): Signal[] {
   const t = cfg.thresholds;
@@ -71,6 +73,19 @@ export function detectSignals(f: Features, cfg: Config, liq: LiqSummary | null):
         text: `${side} liquidations $${(tot / 1e6).toFixed(1)}M on OKX over ${liq.windowMin} min (${Math.round(Math.max(share, 1 - share) * 100)}% ${side}s)`,
       });
     }
+  }
+
+  // A wick through an obvious level that closed back inside. + means it swept a high (price poked up), as for a deviation.
+  const sw = f.sweep;
+  if (sw) {
+    const liqSide = sw.side === "low" ? "long" : "short";
+    const bits = [
+      `${sw.tf} swept ${sw.level.key} ${px(sw.level.px)} by ${sw.depthAtr.toFixed(1)} ATR, closed back inside`,
+      sw.level.touches > 1 ? `${sw.level.touches} touches` : null,
+      sw.liqUsd ? `OKX ${liqSide} liquidations ${usd(sw.liqUsd)} in that bar` : null,
+      sw.hypertrade ? `hypertrade: nearest ${liqSide} liq cluster ${px(sw.hypertrade.priceLo)}–${px(sw.hypertrade.priceHi)} (${usd(sw.hypertrade.notionalUsd)}, ${sw.hypertrade.distancePct.toFixed(1)}% away)` : null,
+    ].filter(Boolean);
+    out.push({ kind: "liquidity_sweep", source: "flow", z: sw.side === "high" ? sw.depthAtr : -sw.depthAtr, text: bits.join("; ") });
   }
   return out;
 }
