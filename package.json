@@ -13,6 +13,7 @@
     "scheduler": "bun run src/scheduler.ts",
     "research": "bun run src/research/cli.ts",
     "intel": "bun run src/intel/cli.ts",
+    "eval": "bun run src/eval/cli.ts",
     "dev:web": "vite",
     "build:web": "tsc -p tsconfig.web.json && vite build",
     "agent": "bun run src/agent/cli.ts"

@@ -3,6 +3,7 @@
 // and Upstash Redis from the Storage tab (it sets KV_REST_API_URL and KV_REST_API_TOKEN).
 // The scheduled scan (vercel.json "schedules", GET /api/cron/scan) needs CRON_SECRET; it also reads NTFY_TOPIC,
 // CYCLE (off skips the cycle overlay), BGEOMETRICS_TOKEN, CLAUDE_ROUTINE_URL and CLAUDE_ROUTINE_TOKEN, and runs the Propr executor only with CRON_EXECUTE=true.
+// After the scan it refreshes the eval dataset once per UTC day (docs/eval.md); EVAL_REFRESH=off skips that.
 // The agent API (/api/v1/*, /api/mcp) reads TRADING_ENABLED, MAX_RISK_PCT, MAX_LEVERAGE, RULE_BUFFER_PCT, SESSION_END and
 // EDITOR_MODEL; the hourly GET /api/cron/session-end uses CRON_SECRET too.
 import { createApp } from "../src/journal/app.ts";

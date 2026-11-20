@@ -28,6 +28,9 @@ import { parseThesisInput, cleanCoin } from "./thesis.ts";
 import { LockedError, generate, researchEnabled, type ResearchDeps } from "../research/run.ts";
 import { ResearchStore } from "../research/store.ts";
 import { IntelStore } from "../intel/store.ts";
+import { maybeRefreshEval, type RefreshOptions } from "../eval/refresh.ts";
+import { evalFeed } from "../eval/service.ts";
+import { EvalStore } from "../eval/store.ts";
 import { ResearchError, researchModel, sdkStream } from "../research/claude.ts";
 import { parseTurns, simChat } from "../branches/chat.ts";
 import { runScanJob, type ScanJobDeps } from "../scan-job.ts";
@@ -56,6 +59,8 @@ export type AppDeps = {
   routineFetch?: Fetch;
   /** Stand-ins for the agent API's edit pass, network and clock (tests). */
   agent?: Omit<AgentDeps, "env" | "kv">;
+  /** Stand-ins for the eval refresh the scan's schedule runs after the scan (tests). */
+  evalRefresh?: Omit<RefreshOptions, "env" | "kv"> & { fn?: typeof maybeRefreshEval };
 };
 
 /** One "Ask Claude" per this many ms: the routine allows 30 fires an hour. */
@@ -104,6 +109,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const SYNC_MS = Math.max(30, Number(env.JOURNAL_PROPR_SYNC_SECONDS) || 60) * 1000;
   const research = new ResearchStore(journal.kv);
   const intel = new IntelStore(journal.kv);
+  const evalStore = new EvalStore(journal.kv);
   const researchOn = researchEnabled(env);
   // The agent API (REST /api/v1/*, MCP /api/mcp, cron /api/cron/session-end) authenticates with its own bearer keys.
   const agentApi = createAgentApi({ env, kv: journal.kv, ...(deps.agent ?? {}) });
@@ -768,6 +774,9 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
 
     // ---------- Research: the desk note (read only) and the weekly review ----------
 
+    // ---------- Eval: regime, path odds and tracked specs for BTC, ETH, HYPE (read only; refreshed after the daily scan) ----------
+    if (method === "GET" && path === "/api/eval") return json(await evalFeed(evalStore, new URL(req.url).searchParams));
+
     if (method === "GET" && path === "/api/research") {
       const now = Date.now();
       const [note, review, rn, rr] = await Promise.all([research.latestNote(), research.latestReview(), research.running("note", now), research.running("review", now)]);
@@ -839,6 +848,12 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     if (req.method !== "GET" && req.method !== "POST") return bad("Method not allowed", 405);
     const res = await runScanJob({ env, kv: journal.kv, ...(deps.scanJob ?? {}) });
     if (res.status === "busy") return json({ status: "busy", startedAt: res.startedAt }, 409);
+    // The eval dataset rides on this schedule (once per UTC day) until GitHub Actions takes the jobs back; EVAL_REFRESH=off skips it.
+    if (env.EVAL_REFRESH?.trim().toLowerCase() !== "off") {
+      const { fn, ...rest } = deps.evalRefresh ?? {};
+      const ev = await (fn ?? maybeRefreshEval)({ env, kv: journal.kv, fetch: deps.scanJob?.fetch, ...rest }).catch((e) => ({ status: "failed", notes: [e instanceof Error ? e.message : String(e)] }));
+      res.log.push(`eval: ${ev.status}${ev.notes.length ? ` (${ev.notes.slice(0, 4).join("; ")})` : ""}`);
+    }
     console.log(res.log.join("\n"));
     return json({ status: "done", generatedAt: res.report.generatedAt, ideas: res.report.ideas.length, log: res.log });
   }

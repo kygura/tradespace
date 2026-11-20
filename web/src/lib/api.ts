@@ -1,5 +1,6 @@
 // The desk's own API (src/journal/app.ts): JSON, same origin, session cookie. Any 401 means signed out.
 import type { HistoryEntry, RegimeThesis } from '../../../src/intel/core/types.ts'
+import type { EvalView } from '../../../src/eval/service.ts'
 import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, ThesisBody, WeeklyReview } from './types'
 
 export class ApiError extends Error {
@@ -99,4 +100,21 @@ export interface IntelFeed {
 export const intel = {
   /** 404 on a server from before the thesis existed. */
   get: () => api<IntelFeed>('/api/intel'),
+}
+
+// ---- Eval (docs/eval.md): path odds and tracked specs for BTC, ETH, HYPE, read only; refreshed after the daily scan. ----
+
+export interface EvalFeed {
+  view: EvalView | null
+  refreshedAt: string | null
+}
+
+export const evalApi = {
+  get: (horizon = 60, levels = '') => {
+    const q = new URLSearchParams()
+    if (horizon !== 60) q.set('horizon', String(horizon))
+    if (levels) q.set('levels', levels)
+    const qs = q.toString()
+    return api<EvalFeed>(`/api/eval${qs ? `?${qs}` : ''}`)
+  },
 }
