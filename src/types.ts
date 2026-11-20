@@ -86,6 +86,8 @@ export type Idea = {
   repeat?: boolean;
   /** How the idea sits against the higher-timeframe regime (src/regime.ts): score weight, risk scale, one-line note. */
   regime?: import("./regime.ts").IdeaRegime;
+  /** How the idea sits against hypertrade's Lab stance for the coin (src/lab.ts); a note, never a weight. Only with LAB_URL. */
+  lab?: import("./lab.ts").IdeaLab;
 };
 
 export type Report = {
@@ -102,4 +104,6 @@ export type Report = {
   features: Record<string, Features>;
   /** The higher-timeframe regime this run read (null when daily candles were unavailable). */
   regime?: import("./regime.ts").MarketRegime | null;
+  /** Hypertrade's Lab stance per core coin (src/lab.ts); absent without LAB_URL. */
+  lab?: Record<string, import("./lab.ts").LabStance>;
 };

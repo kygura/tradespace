@@ -84,6 +84,7 @@ Vercel project environment variables:
 | `NTFY_TOPIC` | Pushes for fresh ideas (optional). |
 | `CYCLE` | `off` skips the regime's cycle overlay (optional). The overlay is computed locally once a UTC day. |
 | `BGEOMETRICS_TOKEN` | A bitcoin-data.com key for the overlay (optional, sent as `?token=`). |
+| `LAB_URL`, `LAB_API_TOKEN` | Hypertrade's Lab stance per core coin, as a note on each idea (optional; README, "Lab stance"). |
 | `CRON_EXECUTE` | `true` runs the Propr executor in the scheduled scan, by its own rules (dry run unless `PROPR_LIVE=true`). Unset: no orders from the server. |
 | `ROUTINE_MIN_SCORE` | The score bar for idea events (optional, default 4). |
 

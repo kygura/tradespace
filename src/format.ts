@@ -24,6 +24,7 @@ export function ideaLines(i: Idea): string[] {
     ...i.signals.map((s) => `  · ${s.text}`),
     `  invalid: ${i.invalidation}`,
     ...(i.regime ? [`  regime: ${i.regime.note}`] : []),
+    ...(i.lab ? [`  lab: ${i.lab.note}`] : []),
   ];
 }
 

@@ -107,6 +107,10 @@ The multipliers weight each idea's score (mean-reversion setups get another ×1.
 
 The report, the ntfy alert and the Trading Desk feed (`report.regime`) carry the read; each idea gets a `regime` note.
 
+### Lab stance (optional)
+
+With `LAB_URL` set to a hypertrade deployment (and `LAB_API_TOKEN` to one of its `LAB_API_TOKEN` values), each run asks hypertrade's Lab whether long or short pays on each core coin (`POST /api/lab/tools/lab_stance`, hypertrade `docs/AUTORESEARCH.md`): the side whose catalogued rules fire today and earned a positive net daily return, out of sample, in today's daily trend. It is asked once per UTC day and kept in the scan state; a failure keeps the last answer and is recorded under `venues.lab`. The answer is in `report.lab` and each idea on those coins gets a `lab` note (`Lab 2026-11-19: long pays in a downtrending market (+4.2 bps/day, 2 rules), this idea is with it`). It is a note, never a weight: the stance is research on daily bars and the radar's ideas are intraday dislocations, so it changes no score, size or order. Unset, nothing is fetched (`venues.lab` is `off`).
+
 ## Propr executor (dry run by default)
 
 `bun run scan --execute` hands the run's ideas to `src/exec/`. It keeps only long shots, sizes them against your Propr account and ladders the entry across the zone where price should stall (Propr API docs: propr.xyz/developers). Until you switch it on, it only writes the exact requests it would send.

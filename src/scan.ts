@@ -10,6 +10,7 @@ import { bybitFunding, bybitOiHistory } from "./sources/bybit.ts";
 import { hlCandles, hlContexts, hlFundingHistory } from "./sources/hyperliquid.ts";
 import { okxFunding, okxLiquidations, okxOiHistory } from "./sources/okx.ts";
 import { refreshCycle, type CycleCache } from "./cycle/index.ts";
+import { ideaLab, readLab, type LabCache } from "./lab.ts";
 import { applyRegime, assetRegime, marketRegime, type AssetRegime, type CycleOverlay, type MarketRegime } from "./regime.ts";
 import { binanceSymbol, bybitSymbol } from "./sources/symbols.ts";
 import type { CoinData, FundingQuote, HlCtx, Idea, Report, Venue } from "./types.ts";
@@ -21,6 +22,8 @@ export type State = {
   sent: Record<string, { t: number; entry: number }>;
   /** The cycle overlay and when it was fetched, so the day's one fetch is reused by later runs (src/cycle/index.ts). */
   cycle?: CycleCache;
+  /** Hypertrade's Lab stances and the UTC day they were read (src/lab.ts); only with LAB_URL. */
+  lab?: LabCache;
 };
 export const emptyState = (): State => ({ hlOi: {}, sent: {} });
 
@@ -70,7 +73,7 @@ export function pickEmerging(ctxs: HlCtx[], cfg: Config): string[] {
 }
 
 export async function scan(
-  opts: { fetch?: Fetch; now?: number; config?: Config; state?: State; coins?: string[]; /** false skips the cycle overlay (default true). */ cycle?: boolean; /** Read for BGEOMETRICS_TOKEN. */ env?: Record<string, string | undefined>; /** false skips the regime read. */ regime?: boolean } = {},
+  opts: { fetch?: Fetch; now?: number; config?: Config; state?: State; coins?: string[]; /** false skips the cycle overlay (default true). */ cycle?: boolean; /** Read for BGEOMETRICS_TOKEN, LAB_URL and LAB_API_TOKEN. */ env?: Record<string, string | undefined>; /** false skips the regime read. */ regime?: boolean } = {},
 ): Promise<{ report: Report; state: State }> {
   const f = opts.fetch ?? fetch;
   const now = opts.now ?? Date.now();
@@ -131,9 +134,11 @@ export async function scan(
   const cycle = opts.regime === false ? (prev.cycle ?? null) : await readCycle(prev.cycle ?? null, opts.cycle !== false, f, now, opts.env ?? {}, venues);
   const regime = opts.regime === false ? null : await readRegime(cfg.core.filter((c) => byCoin.has(c)), f, now, cycle?.overlay ?? null, venues);
 
+  const lab = await readLab(prev.lab ?? null, cfg.core.filter((c) => byCoin.has(c)), f, now, opts.env ?? {}, venues);
+
   const sizeDecimals = Object.fromEntries(universe.map((c) => [c, byCoin.get(c)!.szDecimals]).filter(([, v]) => v != null)) as Record<string, number>;
-  const report: Report = { generatedAt: new Date(now).toISOString(), venues, universe, sizeDecimals, ideas: [], watch: [], signals: {}, features: {}, regime };
-  const next: State = { hlOi: { ...prev.hlOi }, sent: Object.fromEntries(Object.entries(prev.sent).filter(([, v]) => now - v.t < REPEAT_MS)), ...(cycle ? { cycle } : {}) };
+  const report: Report = { generatedAt: new Date(now).toISOString(), venues, universe, sizeDecimals, ideas: [], watch: [], signals: {}, features: {}, regime, ...(lab && Object.keys(lab.stances).length ? { lab: lab.stances } : {}) };
+  const next: State = { hlOi: { ...prev.hlOi }, sent: Object.fromEntries(Object.entries(prev.sent).filter(([, v]) => now - v.t < REPEAT_MS)), ...(cycle ? { cycle } : {}), ...(lab ? { lab } : {}) };
   const candidates: Idea[] = [];
 
   for (const d of data) {
@@ -143,7 +148,13 @@ export async function scan(
     report.signals[d.coin] = sigs;
     next.hlOi[d.coin] = { t: now, oi: d.ctx.oi };
     // The regime reweights every idea before the best one per coin is chosen, so location can change the pick.
-    const ideas = buildIdeas(d.coin, feats, sigs, cfg).map((i) => (regime ? applyRegime(i, regime) : i)).sort((a, b) => b.score - a.score);
+    const ideas = buildIdeas(d.coin, feats, sigs, cfg)
+      .map((i) => (regime ? applyRegime(i, regime) : i))
+      .map((i) => {
+        const note = ideaLab(i, lab);
+        return note ? { ...i, lab: note } : i;
+      })
+      .sort((a, b) => b.score - a.score);
     const best = ideas[0];
     if (best) candidates.push(best);
   }

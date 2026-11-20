@@ -38,6 +38,10 @@ jobs:
           # state file. Set the repo variable CYCLE to "off" to skip it. BGEOMETRICS_TOKEN is an optional bitcoin-data key.
           CYCLE: ${{ vars.CYCLE }}
           BGEOMETRICS_TOKEN: ${{ secrets.BGEOMETRICS_TOKEN }}
+          # Hypertrade's Lab stance per core coin (optional, src/lab.ts): a note on each idea, never a weight. Off until
+          # the repo variable LAB_URL is set; LAB_API_TOKEN is one of hypertrade's LAB_API_TOKEN values.
+          LAB_URL: ${{ vars.LAB_URL }}
+          LAB_API_TOKEN: ${{ secrets.LAB_API_TOKEN }}
           # Trading Desk feed (optional): each run goes to the desk and the executor takes the desk's settings.
           # Upstash Redis is the journal web app's store (same URL and token as its Vercel project); Supabase is the
           # claude.ai page's. Each is off until both of its settings are set. See README, "Trading Desk feed".
