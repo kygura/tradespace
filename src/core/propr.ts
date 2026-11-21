@@ -29,6 +29,7 @@ import {
   planLadder,
   riskConfigFromEnv,
   sessionReasons,
+  tradingEnabledReasons,
   type LadderInput,
   type LadderPlan,
   type RiskAccount,
@@ -68,7 +69,9 @@ type Conn = { base: string; client: ProprClient | null };
 
 /** The server's env with the desk's saved settings on top, exactly as the scan's executor gets it (src/feed.ts): the
  * desk's pause is PROPR_KILL here too, and its entries-a-day cap applies. The desk can never set the live flag, the
- * key or the account. An unreadable store throws: no trade call runs without knowing whether the desk is paused. */
+ * key or the account. An unreadable store throws: no new entry is planned or sent without knowing whether the desk is
+ * paused. Only entries read it: a cancel, a close and the session sweep run on the server's env alone, since nothing
+ * the desk can set (the pause, the executor's sizes and caps) applies to pulling orders or flattening. */
 async function withDesk(ctx: TradeCtx): Promise<TradeCtx> {
   const doc = (await ctx.kv.get("desk:settings")) as { settings?: unknown } | null;
   return { ...ctx, env: mergeSettings(ctx.env, settingsToEnv(doc?.settings)) };
@@ -145,7 +148,9 @@ const money = (x: number) => (Number.isFinite(x) ? Math.round(x * 100) / 100 : n
 
 /** Balance, equity, room to the prop rules, open risk, and the server's limits. */
 export async function proprAccount(ctx0: TradeCtx) {
-  const ctx = await withDesk(ctx0);
+  // A read: an unreadable settings store must not hide the account. The guards then say entries are refused.
+  const desk = await settle(withDesk(ctx0));
+  const ctx = desk.ok ? desk.value : ctx0;
   const now = ctx.now?.() ?? Date.now();
   const cfg = riskConfigFromEnv(ctx.env);
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
@@ -167,7 +172,7 @@ export async function proprAccount(ctx0: TradeCtx) {
     unprotected: s.positions.filter((p) => p.stop == null).map((p) => p.coin),
     open_positions: s.positions.length,
     resting_entries: s.orders.filter((o) => isEntry(o) && isOpen(o)).length,
-    guards: guardView(cfg, now),
+    guards: { ...guardView(cfg, now), ...(desk.ok ? {} : { live_orders_allowed: false, desk_settings: "unreadable: new entries are refused until the store answers" }) },
   };
 }
 
@@ -428,9 +433,12 @@ function reviewBody(x: LadderInput, p: LadderPlan, result: NonNullable<LadderRes
 
 // ---------- cancel and close ----------
 
+/** The gate for a cancel or a close. Not the kill switch and not the desk's pause: those stop new entries, and the
+ * operator who pauses must still be able to pull resting orders and flatten. TRADING_ENABLED, the key and the account
+ * id apply as they always did. */
 const liveGate = (ctx: TradeCtx, dry: boolean) => {
   const cfg = riskConfigFromEnv(ctx.env);
-  const r = [...killSwitchReasons(cfg, !dry), ...(dry ? [] : accountIdReasons(ctx.env))];
+  const r = [...tradingEnabledReasons(cfg, !dry), ...(dry ? [] : accountIdReasons(ctx.env))];
   if (r.length) throw new Refused(r.join("; "));
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
   if (!conn.client) throw new Refused("PROPR_API_KEY is not set on the server");
@@ -445,11 +453,10 @@ const sym = (v: unknown) => {
 
 /** Cancel one order, or every open order on a symbol. Stops and targets of an open position are kept unless the
  * position is gone, so a cancel never leaves a position without its stop. Dry run by default. */
-export async function proprCancel(ctx0: TradeCtx, b: Record<string, unknown>) {
+export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
   const symbol = sym(b.symbol);
   const orderId = typeof b.order_id === "string" && b.order_id.trim() ? b.order_id.trim() : null;
   const dry = parseDryRun(b.dry_run);
-  const ctx = await withDesk(ctx0);
   const conn = liveGate(ctx, dry);
   return dry ? cancel(ctx, conn, symbol, orderId, dry) : serial(ctx.env, () => cancel(ctx, conn, symbol, orderId, dry));
 }
@@ -477,11 +484,10 @@ async function cancel(ctx: TradeCtx, conn: Conn, symbol: string, orderId: string
 }
 
 /** Close a position at market, reduce-only, then pull its leftover stops and targets. Dry run by default. */
-export async function proprClose(ctx0: TradeCtx, b: Record<string, unknown>) {
+export async function proprClose(ctx: TradeCtx, b: Record<string, unknown>) {
   const symbol = sym(b.symbol);
   const side = b.side === "long" || b.side === "short" ? b.side : null;
   const dry = parseDryRun(b.dry_run);
-  const ctx = await withDesk(ctx0);
   const conn = liveGate(ctx, dry);
   return dry ? close(ctx, conn, symbol, side, dry) : serial(ctx.env, () => close(ctx, conn, symbol, side, dry));
 }
@@ -529,13 +535,14 @@ async function close(ctx: TradeCtx, conn: Conn, symbol: string, side: "long" | "
 const SWEEP_KEY = "agent:session-sweep";
 
 /** Run by the cron: after SESSION_END, once per local day, cancel every unfilled entry order and flag open positions in
- * the journal. Cancels only when live trading is on (TRADING_ENABLED=true); otherwise it only reports. The day counts
- * as swept only when every cancel went through: after a failed one the next cron run tries again. */
+ * the journal. Cancels only when live trading is on (TRADING_ENABLED=true) and the account is named; otherwise it only
+ * reports. The kill switch and the desk's pause do not stop it: it only pulls entries. The day counts as swept only
+ * when nothing is left to cancel: after a failed cancel, or a report-only run that left entries resting, the next cron
+ * run tries again. */
 /** Local time until which a run after midnight still sweeps the day before. */
 const SWEEP_CATCH_UP_UNTIL = "02:00";
 
-export async function sessionEndSweep(ctx0: TradeCtx) {
-  const ctx = await withDesk(ctx0);
+export async function sessionEndSweep(ctx: TradeCtx) {
   return serial(ctx.env, () => sweep(ctx));
 }
 
@@ -554,7 +561,7 @@ async function sweep(ctx: TradeCtx) {
   if (!conn.client) return { status: "skipped", reason: "PROPR_API_KEY is not set" };
   const s = await snapshot(ctx, conn, now);
   const entries = s.orders.filter((o) => isEntry(o) && isOpen(o));
-  const act = cfg.tradingEnabled === true && !cfg.killed && !accountIdReasons(ctx.env).length;
+  const act = cfg.tradingEnabled === true && !accountIdReasons(ctx.env).length;
   const cancelled: string[] = [];
   const failed: string[] = [];
   if (act)
@@ -578,8 +585,8 @@ async function sweep(ctx: TradeCtx) {
     });
     flagged = e.id;
   }
-  const complete = failed.length === 0;
+  const complete = failed.length === 0 && (act || entries.length === 0);
   await ctx.kv.set(SWEEP_KEY, { day, at: new Date(now).toISOString(), complete, journal_entry_id: flagged });
-  return { status: !act ? "report_only" : complete ? "swept" : "partial", day, unfilled_entries: entries.length, cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "nothing was cancelled: that needs TRADING_ENABLED=true, PROPR_ACCOUNT_ID and no kill switch" }) };
+  return { status: !act ? "report_only" : complete ? "swept" : "partial", day, unfilled_entries: entries.length, cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "nothing was cancelled: that needs TRADING_ENABLED=true and PROPR_ACCOUNT_ID" }) };
 }
 

@@ -25,8 +25,9 @@ type VenueOpts = { positions?: Row[]; orders?: Row[]; account?: Row; attempts?: 
 /** Hyperliquid and Propr, faked and stateful: posted orders rest as open and come back on the next read. */
 function fakeVenue(opts: VenueOpts = {}) {
   const sent: Sent[] = [];
-  const orders: Row[] = [...(opts.orders ?? [])];
-  const positions: Row[] = [...(opts.positions ?? [])];
+  // Copies: a cancel in one test must not reach the rows another test starts from.
+  const orders: Row[] = (opts.orders ?? []).map((o) => ({ ...o }));
+  const positions: Row[] = (opts.positions ?? []).map((p) => ({ ...p }));
   let seq = 0;
   const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
@@ -265,17 +266,6 @@ describe("agent ladders under the executor's account guards", () => {
     expect(reasons((await post("/api/v1/propr/ladder", btcLadder({ range_low: 88_950, range_high: 89_000, stop: 88_900 }))).body)).toMatch(/% away, under 0.3%/);
     expect(reasons((await post("/api/v1/propr/ladder", btcLadder({ stop: 80_000 }))).body)).toMatch(/% away, over 8%/);
   });
-  test("PROPR_KILL, the executor's kill switch, stops ladders (dry runs too), cancels and closes", async () => {
-    const net = fakeVenue({ orders: restingBtc });
-    const { post } = await setup({ ...LIVE_ENV, PROPR_KILL: "true" }, net);
-    const lad = await post("/api/v1/propr/ladder", solLadder());
-    expect(lad.status).toBe(422);
-    expect(reasons(lad.body)).toMatch(/kill switch/);
-    expect((await post("/api/v1/propr/ladder", solLadder({ dry_run: false }))).status).toBe(422);
-    expect((await post("/api/v1/propr/cancel", { symbol: "BTC", dry_run: false })).status).toBe(409);
-    expect((await post("/api/v1/propr/close", { symbol: "BTC", dry_run: false })).status).toBe(409);
-    expect(net.sent.filter((s) => s.url.includes("propr.xyz"))).toHaveLength(0);
-  });
   test("the desk's pause is the same kill switch", async () => {
     const kv = new MemoryKv();
     await kv.set("desk:settings", { settings: { paused: true }, updatedAt: new Date(NOW).toISOString() });
@@ -287,6 +277,82 @@ describe("agent ladders under the executor's account guards", () => {
     expect(net.posts()).toHaveLength(0);
     const acct = (await (await call("/api/v1/propr/account", tradeKey)).json()) as { guards: Record<string, unknown> };
     expect(acct.guards).toMatchObject({ trading_enabled: false, live_orders_allowed: false, max_entries_per_day: 2, max_open_positions: 2 });
+  });
+});
+
+describe("the kill switch, the desk's pause and an unreadable settings store stop entries, never the way out", () => {
+  class NoSettingsKv extends MemoryKv {
+    override async get(key: string) {
+      if (key === "desk:settings") throw new Error("Storage error: 503");
+      return super.get(key);
+    }
+  }
+  const paused = async () => {
+    const kv = new MemoryKv();
+    await kv.set("desk:settings", { settings: { paused: true }, updatedAt: new Date(NOW).toISOString() });
+    return kv;
+  };
+  const venue = () => fakeVenue({ orders: [...restingBtc, ethStop], positions: ethPosition });
+  const cases: Array<[string, Record<string, string>, () => Promise<MemoryKv>, number]> = [
+    ["PROPR_KILL=true", { PROPR_KILL: "true" }, async () => new MemoryKv(), 422],
+    ["the desk's pause", {}, paused, 422],
+    ["unreadable desk settings", {}, async () => new NoSettingsKv(), 502],
+  ];
+  for (const [name, extra, store, ladderStatus] of cases) {
+    test(`${name}: ladders are refused, dry runs too; cancel, close and the account read still work`, async () => {
+      const net = venue();
+      const { post, call, tradeKey } = await setup({ ...LIVE_ENV, ...extra }, net, await store());
+      for (const dry_run of [true, false]) {
+        const lad = await post("/api/v1/propr/ladder", solLadder({ dry_run }));
+        expect([dry_run, lad.status]).toEqual([dry_run, ladderStatus]);
+        expect(JSON.stringify(lad.body)).toMatch(ladderStatus === 422 ? /kill switch/ : /Storage error/);
+      }
+      expect(net.sent.filter((s) => s.url.includes("propr.xyz"))).toHaveLength(0);
+
+      const acct = await call("/api/v1/propr/account", tradeKey);
+      expect(acct.status).toBe(200);
+      expect(((await acct.json()) as { guards: Record<string, unknown> }).guards.live_orders_allowed).toBe(false);
+
+      const dryCancel = await post("/api/v1/propr/cancel", { symbol: "BTC" });
+      expect([dryCancel.status, dryCancel.body.status, dryCancel.body.would_cancel.map((o: Row) => o.order_id)]).toEqual([200, "dry_run", ["E1", "S1"]]);
+      const dryClose = await post("/api/v1/propr/close", { symbol: "ETH" });
+      expect([dryClose.status, dryClose.body.status, dryClose.body.request.reduceOnly]).toEqual([200, "dry_run", true]);
+      expect(net.posts()).toHaveLength(0);
+
+      // The one cancel that adds risk stays refused: a position's last stop.
+      const lastStop = await post("/api/v1/propr/cancel", { symbol: "ETH", order_id: "S2", dry_run: false });
+      expect(lastStop.status).toBe(409);
+      expect(lastStop.body.error).toMatch(/only stop/);
+
+      const cancel = await post("/api/v1/propr/cancel", { symbol: "BTC", dry_run: false });
+      expect([cancel.status, cancel.body.status, cancel.body.cancelled]).toEqual([200, "cancelled", ["E1", "S1"]]);
+      const close = await post("/api/v1/propr/close", { symbol: "ETH", dry_run: false });
+      expect(close.status).toBe(200);
+      const sentClose = net.posts().find((p) => p.url.endsWith("/orders"))!.body as { orders: Row[] };
+      expect(sentClose.orders).toHaveLength(1);
+      expect(sentClose.orders[0]).toMatchObject({ type: "market", side: "sell", base: "ETH", reduceOnly: true, closePosition: true });
+      expect(net.orders.filter((o) => o.status === "open" && o.reduceOnly !== true)).toHaveLength(0);
+    });
+    test(`${name}: the session-end sweep still cancels unfilled entries`, async () => {
+      const net = venue();
+      const { app } = await setup({ ...LIVE_ENV, ...extra, SESSION_END: "09:00", CRON_SECRET: "cs" }, net, await store());
+      const r = await app(new Request("https://desk.example/api/server?__path=/api/cron/session-end", { headers: { authorization: "Bearer cs" } }));
+      const body = (await r.json()) as Record<string, any>;
+      expect([r.status, body.status, body.cancelled]).toEqual([200, "swept", ["E1"]]);
+      expect(net.orders.find((o) => o.orderId === "E1")!.status).toBe("cancelled");
+      // Stops are not entries: the sweep leaves them.
+      expect(net.orders.find((o) => o.orderId === "S2")!.status).toBe("open");
+    });
+  }
+  test("TRADING_ENABLED still gates cancel and close as before: false refuses dry runs too, unset refuses live", async () => {
+    const off = await setup({ ...LIVE_ENV, TRADING_ENABLED: "false" }, venue());
+    expect((await off.post("/api/v1/propr/cancel", { symbol: "BTC" })).status).toBe(409);
+    expect((await off.post("/api/v1/propr/close", { symbol: "ETH" })).status).toBe(409);
+    const unset = await setup({ ...LIVE_ENV, TRADING_ENABLED: undefined }, venue());
+    expect((await unset.post("/api/v1/propr/cancel", { symbol: "BTC", dry_run: false })).status).toBe(409);
+    expect((await unset.post("/api/v1/propr/close", { symbol: "ETH", dry_run: false })).status).toBe(409);
+    expect((await unset.post("/api/v1/propr/cancel", { symbol: "BTC" })).body.status).toBe("dry_run");
+    expect(unset.net.posts()).toHaveLength(0);
   });
 });
 
@@ -416,6 +482,30 @@ describe("session-end sweep", () => {
     expect(((await kv.get("agent:journal")) as unknown[]).length).toBe(1);
     expect((await cron()).status).toBe("skipped");
     expect(net.orders.filter((o) => o.status === "open").map((o) => o.orderId)).toEqual(["S2"]);
+  });
+  test("a report-only run that left entries resting does not close the day: a later run that can act still sweeps", async () => {
+    const net = fakeVenue({ orders: [entry("E1", "BTC"), ethStop], positions: ethPosition });
+    const kv = new MemoryKv();
+    const cronOn = async (env: Record<string, string | undefined>) => {
+      const { app } = await setup({ ...LIVE_ENV, SESSION_END: "09:00", CRON_SECRET: "cs", ...env }, net, kv);
+      return (await (await app(new Request("https://desk.example/api/server?__path=/api/cron/session-end", { headers: { authorization: "Bearer cs" } }))).json()) as Record<string, any>;
+    };
+    const first = await cronOn({ TRADING_ENABLED: undefined });
+    expect([first.status, first.unfilled_entries, first.cancelled]).toEqual(["report_only", 1, []]);
+    expect(((await kv.get("agent:session-sweep")) as { complete: boolean }).complete).toBe(false);
+    const second = await cronOn({});
+    expect([second.status, second.cancelled]).toEqual(["swept", ["E1"]]);
+    // The note about the open position is written once across both runs.
+    expect(second.journal_entry_id).toBe(first.journal_entry_id);
+    expect(((await kv.get("agent:journal")) as unknown[]).length).toBe(1);
+    expect((await cronOn({})).status).toBe("skipped");
+  });
+  test("a report-only run with nothing to cancel closes the day", async () => {
+    const net = fakeVenue({ orders: [ethStop], positions: ethPosition });
+    const { app } = await setup({ ...LIVE_ENV, TRADING_ENABLED: undefined, SESSION_END: "09:00", CRON_SECRET: "cs" }, net);
+    const cron = async () => (await (await app(new Request("https://desk.example/api/server?__path=/api/cron/session-end", { headers: { authorization: "Bearer cs" } }))).json()) as Record<string, any>;
+    expect((await cron()).status).toBe("report_only");
+    expect((await cron()).status).toBe("skipped");
   });
   test("a session end the hourly cron misses before midnight is swept by the first run after it, once", async () => {
     // 23:50 Atlantic/Canary in November is 23:50 UTC; the cron's runs land at 23:07 and 00:07.

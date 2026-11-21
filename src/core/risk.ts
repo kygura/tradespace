@@ -28,8 +28,8 @@ export type RiskConfig = {
   feePct: number;
   /** Most rungs in one ladder. */
   maxOrders: number;
-  /** PROPR_KILL, the executor's kill switch (also the desk's pause): blocks every trade:execute call, like
-   * TRADING_ENABLED=false. */
+  /** PROPR_KILL, the executor's kill switch (also the desk's pause): blocks every new entry, dry runs included.
+   * Cancels, reduce-only closes and the session sweep still work under it. */
   killed: boolean;
   /** The scan executor's settings (src/exec/config.ts, PROPR_* env). Agent ladders run under its account and per-trade
    * guards too: entries a day, open positions, the daily halt, stop distance, stop slip in the worst case. */
@@ -85,12 +85,19 @@ export function riskConfigFromEnv(env: Record<string, string | undefined>): Risk
   return c;
 }
 
-/** The kill switch. `live` = the call would send orders. */
-export function killSwitchReasons(cfg: RiskConfig, live: boolean): string[] {
-  if (cfg.killed) return ["kill switch on (PROPR_KILL, or the desk is paused)"];
+/** TRADING_ENABLED alone: what every trade:execute call answers to, a cancel or a close included. `live` = the call
+ * would send orders. */
+export function tradingEnabledReasons(cfg: RiskConfig, live: boolean): string[] {
   if (cfg.tradingEnabled === false) return ["trading is switched off (TRADING_ENABLED=false)"];
   if (live && cfg.tradingEnabled !== true) return ["live orders need TRADING_ENABLED=true on the server; dry runs work without it"];
   return [];
+}
+
+/** The gate for new entries: the kill switch (PROPR_KILL, or the desk's pause), then TRADING_ENABLED. The kill switch
+ * stops entries only: a cancel, a reduce-only close and the session sweep pull risk, and must work while it is on. */
+export function killSwitchReasons(cfg: RiskConfig, live: boolean): string[] {
+  if (cfg.killed) return ["kill switch on (PROPR_KILL, or the desk is paused)"];
+  return tradingEnabledReasons(cfg, live);
 }
 
 /** "HH:MM" of `now` in a time zone. */

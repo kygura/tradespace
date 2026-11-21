@@ -372,7 +372,7 @@ Guards (server side, env only, nothing the caller sends loosens them):
 | Order types | entries are post-only limits; rungs that would cross the current price are refused; market orders only for stops and closes |
 | Prop rules | refused when open risk, resting entries and this ladder (its stop slipping 1.5x, fees both ways) would leave less than `RULE_BUFFER_PCT` (default 1%) above the daily-loss or max-drawdown floor; any position or entry without a stop blocks new risk |
 | Session | after `SESSION_END` (Atlantic/Canary) no new entries; the hourly cron (`/api/cron/session-end`, `CRON_SECRET`; a run in the first two hours after local midnight catches up a day that was not swept, so a late `SESSION_END` is not missed) cancels unfilled entries once that day and writes a `market_note` draft listing open positions |
-| Kill switch | `TRADING_ENABLED=false`, `PROPR_KILL=true` or the desk's pause block every trade:execute call; live orders need `TRADING_ENABLED=true` and `PROPR_ACCOUNT_ID` |
+| Kill switch | `PROPR_KILL=true` or the desk's pause block every new entry (ladders, dry runs included), and so does a desk settings store that cannot be read. They do not block pulling risk: cancel, the reduce-only close and the session-end sweep still work, and need only what they always did. `TRADING_ENABLED=false` blocks every trade:execute call; live orders need `TRADING_ENABLED=true` and `PROPR_ACCOUNT_ID` |
 | Dry run | the default for every execute tool |
 | R:R | reported, never a reason to refuse |
 
