@@ -60,3 +60,22 @@ describe("one schedule for the scan", () => {
     expect(code).toMatch(/^\s*workflow_dispatch:/m);
   });
 });
+
+describe("session-end schedule", () => {
+  const vercel = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8")) as { schedules: Record<string, { schedule: string }> };
+  const [minute, ...rest] = vercel.schedules["session-end"]!.schedule.split(" ");
+  const ticks = minute!.split(",").map(Number);
+
+  // The sweep (src/core/propr.ts) acts only between SESSION_END and local midnight, so the day's last tick decides which
+  // session ends are ever seen: hourly at :07 missed every SESSION_END after 23:07 and ran up to an hour late.
+  test("every hour, at most 5 minutes after any session end, last tick at :55 or later", () => {
+    expect(rest).toEqual(["*", "*", "*", "*"]);
+    expect(ticks.every((t) => Number.isInteger(t) && t >= 0 && t <= 59)).toBe(true);
+    for (let m = 0; m < 60; m++) {
+      const wait = Math.min(...ticks.map((t) => (t - m + 60) % 60));
+      expect(wait).toBeLessThanOrEqual(5);
+    }
+    expect(Math.max(...ticks)).toBeGreaterThanOrEqual(55);
+    expect(ticks).not.toContain(0);
+  });
+});
