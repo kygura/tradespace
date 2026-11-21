@@ -28,7 +28,22 @@ Signals become ideas only through a setup with a structural stop:
 
 Stops are never tighter than 0.75 ATR (1h), so a tight stop can't inflate R:R. Ideas under 2:1 go to the watchlist.
 
-**Score** = largest |z| among the coin's signals × confluence (1 + 0.25 per extra independent class among price, positioning and flow, capped at 1.5, as in hypertrade's `intel/diff.ts`) × R:R weight (rr / 2, capped at 1.5). Best idea per coin, top three per run. An idea already sent in the last 12h at a similar entry is marked `repeat` and not pushed again.
+**Score** = largest |z| among the coin's signals × confluence (1 + 0.25 per extra independent class among price, positioning and flow, capped at 1.5, as in hypertrade's `intel/diff.ts`). It measures how unusual the reading is, not how good the trade is. R:R is not in it: stop and target both come off the stretch, so the quoted R:R grows with the same move that makes the z, and in the replay the ideas quoted at the highest R:R reached their target least often. R:R is still shown and still gates (under 2:1 goes to the watchlist). Best idea per coin (the highest score among those that clear 2:1), top three per run. An idea already sent in the last 12h at a similar entry is marked `repeat` and not pushed again.
+
+### Replay
+
+`bun run replay` walks about 200 days of Hyperliquid 1h candles forward and reports what the scanner's own ideas did next. At each scan hour (9, 13, 17, 21 UTC) every coin is cut to what the scan would have seen (bars closed before that hour plus the hour's open as the mark), run through the same `computeFeatures`, `detectSignals`, `buildIdeas` and the scan's own ranking, cap and 12h repeat rule, and each fresh idea is graded on 1h bars: first touch of stop or target (the stop when one bar holds both), else the close after 72h, net of a 0.15% round-trip fee. Per setup and side it prints n, UTC-day clusters, hit rate, the breakeven hit rate at the mean quoted R:R, and the mean net R with a 95% interval that resamples whole days. Under 30 day clusters a row is marked insufficient. It prints numbers, not a verdict.
+
+```bash
+bun run replay                 # default list: the core coins plus nine liquid perps
+bun run replay --coins BTC,ETH --days 120 --fee 0.15 --horizon 72
+bun run replay --max-ideas 99  # lift the three-per-run cap
+bun run replay --write         # also rewrite src/replay-summary.json
+```
+
+`src/replay-summary.json` is the last committed run. Every idea in the table and in the push carries one line from it (`replay: n=…, hit …% vs …% breakeven, net …R […, …], … day clusters, price-only, window`), `replay: no evidence` for a setup the replay cannot fire, or `replay: not run` if the file is empty. Regenerate it after changing a setup, a threshold or the score.
+
+Limits, also printed with every run: it is price-only (funding flat, no OI, no liquidations), so only `fade_extension` (through "already off the extreme") and `sweep_reclaim` fire and the other setups have no evidence; no regime weighting; a fixed coin list instead of the day's emerging picks; one window; 72h outcomes overlap, so day clusters are not fully independent; entry at the hour's open with no slippage or funding.
 
 ## Universe
 

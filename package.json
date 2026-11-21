@@ -6,6 +6,7 @@
   "description": "Proactive crypto perps radar: extreme price deviations, OI collapses, funding extremes and squeezes, scored into asymmetric setups with invalidation and R:R.",
   "scripts": {
     "scan": "bun run src/cli.ts",
+    "replay": "bun run src/replay-cli.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.web.json",
     "build:browser": "bun build src/scan.ts --target browser --outfile dist/scan.browser.js",
