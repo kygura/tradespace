@@ -6,7 +6,7 @@
 //   integration sets, or UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN). One small JSON value per key.
 //   Locally: JSON files (JOURNAL_DATA, default data/journal.json, plus data/journal.meta.json), written to a temp file
 //   and renamed so a crash never leaves half a file.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { ACCOUNT_DEFAULT, type Account, type AcctId } from "./firms.ts";
 import { GATE_DOC_DEFAULT, cleanLimits, type GateDoc } from "./limits.ts";
@@ -49,7 +49,15 @@ export interface Kv {
   list(key: string, n: number): Promise<unknown[]>;
   /** Add to the front of a list and keep only its newest `max` items (the agent API's audit log). */
   push(key: string, value: unknown, max: number): Promise<void>;
+  /** Set only if the key does not exist, in one step (a lock): true when this call set it. The key is gone after
+   * `ttlMs`, so a holder that died never blocks for longer. A plain set() drops the expiry, and a key set to null still
+   * exists: free it with del(). */
+  setNx(key: string, value: unknown, ttlMs: number): Promise<boolean>;
+  del(key: string): Promise<void>;
 }
+
+/** Longest one storage call may take, so a hung store fails the request instead of holding it to the function's limit. */
+export const REDIS_TIMEOUT_MS = 10_000;
 
 /** push() for stores that keep a list as one JSON array. */
 async function pushArray(kv: Pick<Kv, "get" | "set">, key: string, value: unknown, max: number) {
@@ -66,7 +74,7 @@ export class RedisKv implements Kv {
     readonly fetchFn: typeof fetch = fetch,
   ) {}
   async #cmd(args: string[]): Promise<unknown> {
-    const r = await this.fetchFn(this.url.replace(/\/+$/, ""), { method: "POST", headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" }, body: JSON.stringify(args) });
+    const r = await this.fetchFn(this.url.replace(/\/+$/, ""), { method: "POST", headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" }, body: JSON.stringify(args), signal: AbortSignal.timeout(REDIS_TIMEOUT_MS) });
     const body = (await r.json().catch(() => ({}))) as { result?: unknown; error?: string };
     if (!r.ok || body.error) throw new Error(`Storage error: ${body.error || r.status}`);
     return body.result ?? null;
@@ -78,6 +86,12 @@ export class RedisKv implements Kv {
   async set(key: string, value: unknown) {
     await this.#cmd(["SET", this.prefix + key, JSON.stringify(value)]);
   }
+  async setNx(key: string, value: unknown, ttlMs: number) {
+    return (await this.#cmd(["SET", this.prefix + key, JSON.stringify(value), "NX", "PX", String(Math.max(1, Math.round(ttlMs)))])) === "OK";
+  }
+  async del(key: string) {
+    await this.#cmd(["DEL", this.prefix + key]);
+  }
   async list(key: string, n: number) {
     const v = await this.#cmd(["LRANGE", this.prefix + key, "0", String(Math.max(0, n - 1))]);
     return Array.isArray(v) ? v.flatMap((x) => (typeof x === "string" ? [JSON.parse(x)] : [])) : [];
@@ -88,15 +102,42 @@ export class RedisKv implements Kv {
   }
 }
 
+/** How FileKv writes a value that expires (setNx): this wrapper, in the key's own file. */
+const EXPIRES = "__expiresAt";
+const isExpiring = (v: unknown): v is { [EXPIRES]: number; value: unknown } => !!v && typeof v === "object" && typeof (v as Record<string, unknown>)[EXPIRES] === "number";
+
 export class FileKv implements Kv {
   readonly kind = "file" as const;
-  constructor(readonly journalPath: string) {}
+  constructor(
+    readonly journalPath: string,
+    readonly clock: () => number = Date.now,
+  ) {}
   #path(key: string) {
     return key === "journal" ? this.journalPath : this.journalPath.replace(/(\.json)?$/, `.${key.replace(/^journal:/, "")}.json`);
   }
   async get(key: string) {
     const p = this.#path(key);
-    return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : null;
+    if (!existsSync(p)) return null;
+    const v = JSON.parse(readFileSync(p, "utf8"));
+    if (!isExpiring(v)) return v;
+    return v[EXPIRES] > this.clock() ? v.value : null;
+  }
+  async setNx(key: string, value: unknown, ttlMs: number) {
+    const p = this.#path(key);
+    mkdirSync(dirname(p), { recursive: true });
+    // An expired value is cleared first; then "wx" creates the file only if it is not there, in one step.
+    const old = existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : null;
+    if (isExpiring(old) && old[EXPIRES] <= this.clock()) rmSync(p, { force: true });
+    try {
+      writeFileSync(p, JSON.stringify({ [EXPIRES]: this.clock() + ttlMs, value }), { flag: "wx" });
+      return true;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw e;
+    }
+  }
+  async del(key: string) {
+    rmSync(this.#path(key), { force: true });
   }
   async set(key: string, value: unknown) {
     const p = this.#path(key);
@@ -116,12 +157,27 @@ export class FileKv implements Kv {
 export class MemoryKv implements Kv {
   readonly kind = "memory" as const;
   readonly m = new Map<string, string>();
+  readonly expires = new Map<string, number>();
+  constructor(readonly clock: () => number = Date.now) {}
   async get(key: string) {
+    if ((this.expires.get(key) ?? Infinity) <= this.clock()) await this.del(key);
     const v = this.m.get(key);
     return v == null ? null : JSON.parse(v);
   }
   async set(key: string, value: unknown) {
     this.m.set(key, JSON.stringify(value));
+    this.expires.delete(key);
+  }
+  async setNx(key: string, value: unknown, ttlMs: number) {
+    if ((this.expires.get(key) ?? Infinity) <= this.clock()) this.m.delete(key);
+    if (this.m.has(key)) return false;
+    this.m.set(key, JSON.stringify(value));
+    this.expires.set(key, this.clock() + ttlMs);
+    return true;
+  }
+  async del(key: string) {
+    this.m.delete(key);
+    this.expires.delete(key);
   }
   async list(key: string, n: number) {
     const v = await this.get(key);

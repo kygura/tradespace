@@ -18,8 +18,9 @@ import type { Report } from "./types.ts";
 type Env = Record<string, string | undefined>;
 
 export const STATE_KEY = "scan:state";
-export const LOCK_KEY = "scan:lock";
-/** A run that started this long ago is taken as dead; its lock no longer holds. */
+/** Not "scan:lock": that key still holds the old lock's leftover `null` (set, never deleted), which would refuse every set-if-absent. */
+export const LOCK_KEY = "scan:run-lock";
+/** The lock expires in the store after this long, so a run that died (Vercel stops the function at 300 s) frees the next slot. */
 export const LOCK_STALE_MS = 6 * 60_000;
 
 export type ScanJobDeps = {
@@ -38,10 +39,12 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
   const { env, kv } = deps;
   const f = deps.fetch ?? fetch;
   const now = deps.now ?? Date.now();
-  // Best effort: the store has no compare-and-set, but two schedule calls minutes apart never race in practice.
-  const lock = (await kv.get(LOCK_KEY).catch(() => null)) as { startedAt?: number } | null;
-  if (lock?.startedAt && now - lock.startedAt < LOCK_STALE_MS) return { status: "busy", startedAt: new Date(lock.startedAt).toISOString() };
-  await kv.set(LOCK_KEY, { startedAt: now });
+  // Set-if-absent in one store call: of two deliveries of the same slot, exactly one gets the lock.
+  const mine = { startedAt: now, id: crypto.randomUUID() };
+  if (!(await kv.setNx(LOCK_KEY, mine, LOCK_STALE_MS))) {
+    const held = (await kv.get(LOCK_KEY).catch(() => null)) as { startedAt?: number } | null;
+    return { status: "busy", startedAt: new Date(held?.startedAt ?? now).toISOString() };
+  }
   try {
     const raw = (await kv.get(STATE_KEY).catch(() => null)) as Partial<State> | null;
     const state: State = { ...emptyState(), ...(raw ?? {}) };
@@ -68,6 +71,8 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     log.push(`routine: ${r.status}, ${r.detail}${r.sessionUrl ? ` (${r.sessionUrl})` : ""}`);
     return { status: "done", report, log };
   } finally {
-    await kv.set(LOCK_KEY, null).catch(() => {});
+    // Only our own lock: a run that outlived the expiry must not free the lock of the run that took over.
+    const held = (await kv.get(LOCK_KEY).catch(() => null)) as { id?: string } | null;
+    if (held?.id === mine.id) await kv.del(LOCK_KEY).catch(() => {});
   }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ASK_GAP_MS, createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
-import { LOCK_KEY, STATE_KEY, runScanJob } from "../src/scan-job.ts";
+import { LOCK_KEY, LOCK_STALE_MS, STATE_KEY, runScanJob } from "../src/scan-job.ts";
 import type { scan } from "../src/scan.ts";
 import type { Idea, Report } from "../src/types.ts";
 
@@ -68,12 +68,38 @@ describe("scheduled scan job", () => {
     expect(executed).toBe(true);
   });
 
-  test("a fresh lock means busy; a stale one is taken over", async () => {
+  test("the same slot delivered twice at once runs once", async () => {
     const kv = new MemoryKv();
-    await kv.set(LOCK_KEY, { startedAt: NOW - 60_000 });
-    expect((await runScanJob({ env: {}, kv, fetch: net().f, now: NOW, scanFn: fakeScan([]) })).status).toBe("busy");
-    await kv.set(LOCK_KEY, { startedAt: NOW - 7 * 60_000 });
-    expect((await runScanJob({ env: {}, kv, fetch: net().f, now: NOW, scanFn: fakeScan([]) })).status).toBe("done");
+    const seen: unknown[] = [];
+    const job = () => runScanJob({ env: {}, kv, fetch: net().f, now: NOW, scanFn: fakeScan([idea()], seen) });
+    const res = await Promise.all([job(), job()]);
+    expect(res.map((r) => r.status).sort()).toEqual(["busy", "done"]);
+    expect(seen.length).toBe(1);
+    const busy = res.find((r) => r.status === "busy");
+    if (busy?.status === "busy") expect(busy.startedAt).toBe(new Date(NOW).toISOString());
+  });
+
+  test("a held lock means busy; one whose holder died expires and is taken over", async () => {
+    let t = NOW;
+    const kv = new MemoryKv(() => t);
+    await kv.setNx(LOCK_KEY, { startedAt: NOW, id: "dead" }, LOCK_STALE_MS);
+    t = NOW + 60_000;
+    expect((await runScanJob({ env: {}, kv, fetch: net().f, now: t, scanFn: fakeScan([]) })).status).toBe("busy");
+    expect(await kv.get(LOCK_KEY)).toMatchObject({ id: "dead" });
+    t = NOW + LOCK_STALE_MS;
+    expect((await runScanJob({ env: {}, kv, fetch: net().f, now: t, scanFn: fakeScan([]) })).status).toBe("done");
+  });
+
+  test("a run that outlived its lock leaves the next run's lock alone", async () => {
+    let t = NOW;
+    const kv = new MemoryKv(() => t);
+    const slow = (async () => {
+      t = NOW + LOCK_STALE_MS + 1;
+      await kv.setNx(LOCK_KEY, { startedAt: t, id: "next" }, LOCK_STALE_MS);
+      return { report: report([]), state: { hlOi: {}, sent: {} } };
+    }) as unknown as typeof scan;
+    await runScanJob({ env: {}, kv, fetch: net().f, now: NOW, scanFn: slow });
+    expect(await kv.get(LOCK_KEY)).toMatchObject({ id: "next" });
   });
 
   test("the lock is released when the scan throws", async () => {
