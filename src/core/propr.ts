@@ -6,10 +6,11 @@
 // Agent orders carry the tag "AGT" in their intentId (the executor's own carry "PRX"), so neither touches the other's.
 import { DEFAULT_EXEC } from "../exec/config.ts";
 import { firmLeverage, readAccount, simulatedAccount } from "../exec/execute.ts";
-import { floorQty } from "../exec/guards.ts";
+import { accountReasons, floorQty } from "../exec/guards.ts";
 import { ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import type { AccountSnapshot } from "../exec/types.ts";
-import { isUlid, ulid } from "../exec/ulid.ts";
+import { AGENT_TAG, isAgentId, ulid } from "../exec/ulid.ts";
+import { mergeSettings, settingsToEnv } from "../feed.ts";
 import { settle, type Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import { hlContexts } from "../sources/hyperliquid.ts";
@@ -53,18 +54,28 @@ const coinOf = (o: Record<string, unknown>) => String(o.base ?? o.asset ?? "").t
 // ---------- ids ----------
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-export const AGENT_TAG = "AGT";
+export { AGENT_TAG, isAgentId };
 /** ULIDs for agent orders: deterministic from the seed (same request in the same minute = same ids, so Propr's
  * idempotency stops a double send), with "AGT" and the rung after the timestamp. */
 export function agentId(timeMs: number, seed: string, rung: number, role: string): string {
   const base = ulid(timeMs, `${seed}:${rung}:${role}`);
   return base.slice(0, 10) + AGENT_TAG + ALPHABET[rung % 32] + base.slice(14);
 }
-export const isAgentId = (id: unknown): id is string => typeof id === "string" && isUlid(id) && id.slice(10, 13) === AGENT_TAG;
 
 // ---------- reading ----------
 
 type Conn = { base: string; client: ProprClient | null };
+
+/** The server's env with the desk's saved settings on top, exactly as the scan's executor gets it (src/feed.ts): the
+ * desk's pause is PROPR_KILL here too, and its entries-a-day cap applies. The desk can never set the live flag, the
+ * key or the account. An unreadable store throws: no trade call runs without knowing whether the desk is paused. */
+async function withDesk(ctx: TradeCtx): Promise<TradeCtx> {
+  const doc = (await ctx.kv.get("desk:settings")) as { settings?: unknown } | null;
+  return { ...ctx, env: mergeSettings(ctx.env, settingsToEnv(doc?.settings)) };
+}
+
+/** Live calls trade the account named on the server, never "the first active one" (the executor's rule too). */
+const accountIdReasons = (env: Env) => (env.PROPR_ACCOUNT_ID?.trim() ? [] : ["live orders need PROPR_ACCOUNT_ID on the server"]);
 
 function connect(env: Env, f: Fetch): Conn {
   let base: string;
@@ -113,12 +124,13 @@ function openRisk(s: AccountSnapshot): number {
   return total;
 }
 
-const riskAccount = (s: Snapshot): RiskAccount => ({ equity: s.equity, balance: s.balance, startingBalance: s.startingBalance, dayStartBalance: s.dayStartBalance, openRiskUsd: openRisk(s), pendingRiskUsd: pendingEntryRisk(s.orders) });
+const riskAccount = (s: Snapshot): RiskAccount => ({ equity: s.equity, balance: s.balance, startingBalance: s.startingBalance, dayStartBalance: s.dayStartBalance, openRiskUsd: openRisk(s), pendingRiskUsd: pendingEntryRisk(s.orders), positions: s.positions, working: s.working });
 
 const money = (x: number) => (Number.isFinite(x) ? Math.round(x * 100) / 100 : null);
 
 /** Balance, equity, room to the prop rules, open risk, and the server's limits. */
-export async function proprAccount(ctx: TradeCtx) {
+export async function proprAccount(ctx0: TradeCtx) {
+  const ctx = await withDesk(ctx0);
   const now = ctx.now?.() ?? Date.now();
   const cfg = riskConfigFromEnv(ctx.env);
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
@@ -152,8 +164,10 @@ function guardView(cfg: RiskConfig, now: number) {
     session_end: cfg.sessionEnd ? `${cfg.sessionEnd} ${cfg.timeZone}` : null,
     local_time: `${localHHMM(now, cfg.timeZone)} ${cfg.timeZone}`,
     session_closed: pastSessionEnd(now, cfg),
-    trading_enabled: cfg.tradingEnabled !== false,
-    live_orders_allowed: cfg.tradingEnabled === true,
+    trading_enabled: cfg.tradingEnabled !== false && !cfg.killed,
+    live_orders_allowed: cfg.tradingEnabled === true && !cfg.killed,
+    max_entries_per_day: cfg.exec.risk.maxEntriesPerDay,
+    max_open_positions: cfg.exec.risk.maxOpenPositions,
   };
 }
 
@@ -266,8 +280,9 @@ async function market(symbol: string, f: Fetch): Promise<{ mid: number | null; s
   return { mid: c?.mark ?? null, szDecimals: c?.szDecimals ?? null, maxLeverage: c?.maxLeverage ?? null };
 }
 
-export async function placeLadder(ctx: TradeCtx, raw: Record<string, unknown>): Promise<LadderResult> {
+export async function placeLadder(ctx0: TradeCtx, raw: Record<string, unknown>): Promise<LadderResult> {
   const x: LadderInput = parseLadderInput(raw);
+  const ctx = await withDesk(ctx0);
   const now = ctx.now?.() ?? Date.now();
   const f = ctx.fetch ?? fetch;
   const cfg = riskConfigFromEnv(ctx.env);
@@ -275,8 +290,9 @@ export async function placeLadder(ctx: TradeCtx, raw: Record<string, unknown>): 
   const gate = [...killSwitchReasons(cfg, live), ...sessionReasons(now, cfg)];
   const conn = connect(ctx.env, f);
   if (live && !conn.client) gate.push("live orders need PROPR_API_KEY on the server");
+  if (live) gate.push(...accountIdReasons(ctx.env));
   const base: Omit<LadderResult, "status" | "reasons" | "plan"> = { mode: live ? "live" : "dry_run", account: { source: "none", equity: null, balance: null }, market: { symbol: x.symbol, mid: null, sz_decimals: null } };
-  if (gate.length && (cfg.tradingEnabled === false || live)) return { ...base, status: "refused", reasons: gate, plan: null };
+  if (gate.length && (live || killSwitchReasons(cfg, false).length)) return { ...base, status: "refused", reasons: gate, plan: null };
 
   const [s, m] = await Promise.all([snapshot(ctx, conn, now), market(x.symbol, f)]);
   base.account = { source: s.source, equity: money(s.equity), balance: money(s.balance) };
@@ -285,7 +301,8 @@ export async function placeLadder(ctx: TradeCtx, raw: Record<string, unknown>): 
 
   const firmMax = Math.min(s.firmLeverage.overrides[x.symbol] ?? s.firmLeverage.defaultMax, m.maxLeverage ?? 10);
   const { plan, reasons } = planLadder(x, riskAccount(s), { mid: m.mid, szDecimals: m.szDecimals, firmMaxLeverage: firmMax }, cfg);
-  const all = [...gate, ...reasons];
+  // The executor's account-level guards: entries a day, open positions, the daily halt, an unprotected position.
+  const all = [...gate, ...reasons, ...accountReasons(s, cfg.exec)];
   const opposite = s.positions.find((p) => p.coin === x.symbol && p.side !== x.side);
   if (opposite) all.push(`a ${opposite.side} ${x.symbol} position is open: no hedging against it`);
 
@@ -376,7 +393,7 @@ function reviewBody(x: LadderInput, p: LadderPlan, result: NonNullable<LadderRes
 
 const liveGate = (ctx: TradeCtx, dry: boolean) => {
   const cfg = riskConfigFromEnv(ctx.env);
-  const r = killSwitchReasons(cfg, !dry);
+  const r = [...killSwitchReasons(cfg, !dry), ...(dry ? [] : accountIdReasons(ctx.env))];
   if (r.length) throw new Refused(r.join("; "));
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
   if (!conn.client) throw new Refused("PROPR_API_KEY is not set on the server");
@@ -391,10 +408,11 @@ const sym = (v: unknown) => {
 
 /** Cancel one order, or every open order on a symbol. Stops and targets of an open position are kept unless the
  * position is gone, so a cancel never leaves a position without its stop. Dry run by default. */
-export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
+export async function proprCancel(ctx0: TradeCtx, b: Record<string, unknown>) {
   const symbol = sym(b.symbol);
   const orderId = typeof b.order_id === "string" && b.order_id.trim() ? b.order_id.trim() : null;
   const dry = parseDryRun(b.dry_run);
+  const ctx = await withDesk(ctx0);
   const conn = liveGate(ctx, dry);
   const s = await snapshot(ctx, conn, ctx.now?.() ?? Date.now());
   const open = s.orders.filter((o) => isOpen(o) && coinOf(o) === symbol);
@@ -418,10 +436,11 @@ export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
 }
 
 /** Close a position at market, reduce-only, then pull its leftover stops and targets. Dry run by default. */
-export async function proprClose(ctx: TradeCtx, b: Record<string, unknown>) {
+export async function proprClose(ctx0: TradeCtx, b: Record<string, unknown>) {
   const symbol = sym(b.symbol);
   const side = b.side === "long" || b.side === "short" ? b.side : null;
   const dry = parseDryRun(b.dry_run);
+  const ctx = await withDesk(ctx0);
   const conn = liveGate(ctx, dry);
   const now = ctx.now?.() ?? Date.now();
   const s = await snapshot(ctx, conn, now);
@@ -466,7 +485,8 @@ const SWEEP_KEY = "agent:session-sweep";
 
 /** Run by the cron: after SESSION_END, once per local day, cancel every unfilled entry order and flag open positions in
  * the journal. Cancels only when live trading is on (TRADING_ENABLED=true); otherwise it only reports. */
-export async function sessionEndSweep(ctx: TradeCtx) {
+export async function sessionEndSweep(ctx0: TradeCtx) {
+  const ctx = await withDesk(ctx0);
   const now = ctx.now?.() ?? Date.now();
   const cfg = riskConfigFromEnv(ctx.env);
   if (!cfg.sessionEnd) return { status: "skipped", reason: "SESSION_END is not set" };
@@ -478,7 +498,7 @@ export async function sessionEndSweep(ctx: TradeCtx) {
   if (!conn.client) return { status: "skipped", reason: "PROPR_API_KEY is not set" };
   const s = await snapshot(ctx, conn, now);
   const entries = s.orders.filter((o) => isEntry(o) && isOpen(o));
-  const act = cfg.tradingEnabled === true;
+  const act = cfg.tradingEnabled === true && !cfg.killed && !accountIdReasons(ctx.env).length;
   const cancelled: string[] = [];
   const failed: string[] = [];
   if (act)
@@ -502,6 +522,6 @@ export async function sessionEndSweep(ctx: TradeCtx) {
     flagged = e.id;
   }
   await ctx.kv.set(SWEEP_KEY, { day, at: new Date(now).toISOString() });
-  return { status: act ? "swept" : "report_only", day, unfilled_entries: entries.length, cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "TRADING_ENABLED is not true, so nothing was cancelled" }) };
+  return { status: act ? "swept" : "report_only", day, unfilled_entries: entries.length, cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "nothing was cancelled: that needs TRADING_ENABLED=true, PROPR_ACCOUNT_ID and no kill switch" }) };
 }
 

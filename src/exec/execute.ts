@@ -11,7 +11,7 @@ import { execConfigFromEnv, type ExecConfig } from "./config.ts";
 import { accountReasons, dailyFloor, drawdownFloor, longShotReasons, planOrder } from "./guards.ts";
 import { ProprClient, ProprError, proprBaseUrl, scrub, type ProprOrderRequest } from "./propr.ts";
 import type { AccountSnapshot, Decision, ExecutionReport, Mode, OpenPosition, OrderPlan } from "./types.ts";
-import { isLadderId, ladderId, ulidTime } from "./ulid.ts";
+import { isAgentId, isLadderId, ladderId, ulidTime } from "./ulid.ts";
 
 type Env = Record<string, string | undefined>;
 const truthy = (v: string | undefined) => ["1", "true", "yes", "on"].includes((v ?? "").trim().toLowerCase());
@@ -91,14 +91,14 @@ export function pendingLadderRisk(orders: Array<Record<string, unknown>>): numbe
   return total;
 }
 
-/** Entries today: each of your own entry orders counts once, a whole ladder of the executor's counts once. */
+/** Entries today: each of your own entry orders counts once, a whole ladder (the executor's or the agent API's) once. */
 export function countEntriesToday(orders: Array<Record<string, unknown>>, now: number): number {
   const since = utcMidnight(now);
   const ladders = new Set<string>();
   let manual = 0;
   for (const o of orders) {
     if (!isEntry(o) || o.status === "rejected" || !(Date.parse(String(o.createdAt ?? "")) >= since)) continue;
-    if (isLadderId(o.intentId)) ladders.add(`${String(o.intentId).slice(0, 10)}:${o.base}`);
+    if (isLadderId(o.intentId) || isAgentId(o.intentId)) ladders.add(`${String(o.intentId).slice(0, 13)}:${o.base}`);
     else manual++;
   }
   return manual + ladders.size;

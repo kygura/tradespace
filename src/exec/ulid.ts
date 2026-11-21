@@ -41,3 +41,8 @@ export function ulidTime(id: string): number {
 }
 
 export const isLadderId = (id: unknown): id is string => typeof id === "string" && isUlid(id) && id.slice(10, 13) === LADDER_TAG;
+
+/** The agent API's orders (src/core/propr.ts) carry "AGT" where the executor's carry "PRX", so neither sweeps the
+ * other's; the time part and rung sit in the same places, so a ladder of either kind groups the same way. */
+export const AGENT_TAG = "AGT";
+export const isAgentId = (id: unknown): id is string => typeof id === "string" && isUlid(id) && id.slice(10, 13) === AGENT_TAG;

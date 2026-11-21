@@ -3,7 +3,11 @@
 import { describe, expect, test } from "bun:test";
 import { KeyStore, readAudit } from "../src/core/auth.ts";
 import type { EditFn } from "../src/core/editor.ts";
-import { parseDryRun, InputError } from "../src/core/risk.ts";
+import { RISK_DEFAULTS, InputError, parseDryRun, parseLadderInput, planLadder, type RiskAccount } from "../src/core/risk.ts";
+import { DEFAULT_EXEC } from "../src/exec/config.ts";
+import { openRisk, planOrder } from "../src/exec/guards.ts";
+import type { AccountSnapshot } from "../src/exec/types.ts";
+import type { Features, Idea } from "../src/types.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
 
@@ -91,6 +95,11 @@ async function setup(env: Record<string, string | undefined> = {}, net = fakeVen
 
 /** A BTC long ladder under the faked 90,000 mark: 0.5% risk, stop about 2.4% under the top rung. */
 const btcLadder = (over: Record<string, unknown> = {}) => ({ symbol: "BTC", side: "long", range_low: 88_000, range_high: 89_000, orders: 3, risk_pct: 0.5, stop: 86_900, targets: [95_000], leverage: 3, reason: "shelf", ...over });
+/** The same on other coins (marks 3,000, 200, 40 and 0.2), so several ladders can rest at once. */
+const ethLadder = (over: Record<string, unknown> = {}) => btcLadder({ symbol: "ETH", range_low: 2_930, range_high: 2_960, stop: 2_890, targets: [3_200], ...over });
+const solLadder = (over: Record<string, unknown> = {}) => btcLadder({ symbol: "SOL", range_low: 195, range_high: 197, stop: 192, targets: [215], ...over });
+const hypeLadder = (over: Record<string, unknown> = {}) => btcLadder({ symbol: "HYPE", range_low: 39, range_high: 39.4, stop: 38.4, targets: [43], ...over });
+const dogeLadder = (over: Record<string, unknown> = {}) => btcLadder({ symbol: "DOGE", range_low: 0.195, range_high: 0.197, stop: 0.192, targets: [0.215], ...over });
 const toolCall = (id: number, name: string, args: Record<string, unknown>) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
 
 const restingBtc = [
@@ -112,7 +121,7 @@ describe("dry_run fails closed", () => {
   });
 
   for (const [what, path, body] of [
-    ["ladder", "/api/v1/propr/ladder", btcLadder()],
+    ["ladder", "/api/v1/propr/ladder", solLadder()],
     ["cancel", "/api/v1/propr/cancel", { symbol: "BTC" }],
     ["close", "/api/v1/propr/close", { symbol: "ETH" }],
   ] as const) {
@@ -138,10 +147,10 @@ describe("dry_run fails closed", () => {
     const net = fakeVenue({ orders: [...restingBtc, ethStop], positions: ethPosition });
     const { mcp } = await setup(LIVE_ENV, net);
     const calls = [
-      toolCall(1, "propr_place_ladder", { ...btcLadder(), dry_run: "True" }),
+      toolCall(1, "propr_place_ladder", { ...solLadder(), dry_run: "True" }),
       toolCall(2, "propr_cancel", { symbol: "BTC", dry_run: 1 }),
       toolCall(3, "propr_close", { symbol: "ETH", dry_run: "yes" }),
-      toolCall(4, "propr_place_ladder", { ...btcLadder(), dry_run: null }),
+      toolCall(4, "propr_place_ladder", { ...solLadder(), dry_run: null }),
     ];
     const out = (await mcp(calls)) as Array<{ id: number; result: { isError: boolean; content: Array<{ text: string }> } }>;
     const byId = (id: number) => out.find((o) => o.id === id)!.result;
@@ -154,3 +163,146 @@ describe("dry_run fails closed", () => {
   });
 });
 
+
+// ---------- the executor's guards on the agent path ----------
+
+const stopFor = (base: string, trigger: string, qty: string, id: string) => ({ orderId: id, type: "stop_market", reduceOnly: true, status: "open", base, positionSide: "long", triggerPrice: trigger, quantity: qty });
+const position = (base: string, qty: string, px: string) => ({ positionId: `P-${base}`, base, positionSide: "long", quantity: qty, entryPrice: px, markPrice: px, status: "open" });
+
+describe("parity: one trade through the agent's planLadder and the executor's planOrder", () => {
+  const PX = 89_000;
+  const snap = (over: Partial<AccountSnapshot> = {}): AccountSnapshot => ({ source: "propr", accountId: ACCOUNT, startingBalance: 25_000, balance: 25_000, equity: 25_000, dayStartBalance: 25_000, positions: [], entriesToday: 0, pendingRisk: 0, working: [], firmLeverage: { defaultMax: 5, overrides: {} }, ...over });
+  const SINGLE = { ...DEFAULT_EXEC, ladder: { ...DEFAULT_EXEC.ladder, rungs: 1 } };
+  /** The shared guards a set of reasons trips, whatever the wording around them. */
+  const shared = (reasons: string[]) =>
+    [
+      ["same_coin", /position is already open/],
+      ["working", /already resting/],
+      ["stop_min", /% away, under/],
+      ["stop_max", /% away, over/],
+      ["daily", /daily-loss/],
+    ]
+      .filter(([, re]) => reasons.some((r) => (re as RegExp).test(r)))
+      .map(([tag]) => tag as string);
+  function both(stop: number, a: AccountSnapshot) {
+    const target = 95_000;
+    const idea: Idea = { coin: "BTC", side: "long", setup: "fade_extension", thesis: "", entry: PX, stop, target, rr: 3, invalidation: "", signals: [{ kind: "price_deviation", source: "price", z: -5, text: "" }], score: 6 };
+    const exec = planOrder({ idea, features: { atr1h: 600 } as Features, livePx: PX, szDecimals: 5, account: a, cfg: SINGLE });
+    const x = parseLadderInput({ symbol: "BTC", side: "long", range_low: PX, range_high: PX, orders: 1, risk_pct: 0.5, stop, targets: [target], leverage: 3, reason: "parity" });
+    const ra: RiskAccount = { equity: a.equity, balance: a.balance, startingBalance: a.startingBalance, dayStartBalance: a.dayStartBalance, openRiskUsd: openRisk(a), pendingRiskUsd: a.pendingRisk, positions: a.positions, working: a.working };
+    const agent = planLadder(x, ra, { mid: null, szDecimals: 5, firmMaxLeverage: 5 }, RISK_DEFAULTS);
+    return { exec, agent, execTags: shared(exec.reasons), agentTags: shared(agent.reasons) };
+  }
+  const cases: Array<[string, number, Partial<AccountSnapshot>, string[]]> = [
+    ["a clean trade is taken by both", 87_000, {}, []],
+    ["a stop 0.22% away", 88_800, {}, ["stop_min"]],
+    ["a stop 9% away", 81_000, {}, ["stop_max"]],
+    ["a position already open on the coin", 87_000, { positions: [{ coin: "BTC", side: "long", qty: 0.001, entry: PX, mark: PX, stop: 88_000 }] }, ["same_coin"]],
+    ["entry orders resting on the coin, whatever the case of its name", 87_000, { working: ["btc"] }, ["working"]],
+    // Room to the daily floor is $430 and the buffer $250: the plain risk ($123 + fees) fits, 1.5x stop slip does not.
+    ["a worst case that only fits without stop slip", 87_000, { equity: 24_680 }, ["daily"]],
+  ];
+  for (const [name, stop, over, want] of cases)
+    test(name, () => {
+      const r = both(stop, snap(over));
+      expect(r.agentTags).toEqual(want);
+      expect(r.execTags).toEqual(want);
+      if (!want.length) expect([r.agent.reasons, r.exec.reasons]).toEqual([[], []]);
+    });
+  test("both size a risk % on the lower of balance and equity, and assume the same worst case", () => {
+    const r = both(87_000, snap({ balance: 20_000, equity: 25_000 }));
+    expect(r.agent.plan!.riskUsd).toBe(r.exec.plan!.riskUsd);
+    expect(r.agent.plan!.riskUsd).toBeLessThanOrEqual(100);
+    expect(r.agent.plan!.riskUsd).toBeGreaterThan(99);
+    expect(r.agent.plan!.worstLossUsd).toBe(r.exec.plan!.worstLossUsd);
+  });
+});
+
+describe("agent ladders under the executor's account guards", () => {
+  const reasons = (b: Record<string, any>) => (b.reasons as string[]).join("; ");
+
+  test("entries a day: a whole agent ladder counts once, and the third entry of the day is refused", async () => {
+    const net = fakeVenue();
+    const { post } = await setup(LIVE_ENV, net);
+    expect((await post("/api/v1/propr/ladder", btcLadder({ dry_run: false }))).body.status).toBe("placed");
+    // Three rungs resting, one entry: the second ladder still goes.
+    expect((await post("/api/v1/propr/ladder", ethLadder({ dry_run: false }))).body.status).toBe("placed");
+    const third = await post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
+    expect(third.status).toBe(422);
+    expect(reasons(third.body)).toMatch(/2 entries today, cap 2/);
+    expect(net.posts().filter((p) => p.url.endsWith("/orders"))).toHaveLength(6);
+  });
+  test("open-position cap", async () => {
+    const net = fakeVenue({ positions: [position("ETH", "1", "3000"), position("SOL", "10", "200")], orders: [stopFor("ETH", "2950", "1", "S-E"), stopFor("SOL", "195", "10", "S-S")] });
+    const { post } = await setup(LIVE_ENV, net);
+    const r = await post("/api/v1/propr/ladder", dogeLadder({ dry_run: false }));
+    expect(r.status).toBe(422);
+    expect(reasons(r.body)).toMatch(/2 positions open, cap 2/);
+    expect(net.posts()).toHaveLength(0);
+  });
+  test("daily halt once half the daily limit is used", async () => {
+    const net = fakeVenue({ account: { balance: "25000", marginBalance: "24600", totalUnrealizedPnl: "-400" } });
+    const { post } = await setup(LIVE_ENV, net);
+    const r = await post("/api/v1/propr/ladder", btcLadder({ dry_run: false }));
+    expect(reasons(r.body)).toMatch(/halted for the day/);
+    expect(net.posts()).toHaveLength(0);
+  });
+  test("no second ladder on a coin with entries resting or a position open", async () => {
+    const net = fakeVenue();
+    const { post } = await setup(LIVE_ENV, net);
+    expect((await post("/api/v1/propr/ladder", btcLadder({ dry_run: false }))).body.status).toBe("placed");
+    const again = await post("/api/v1/propr/ladder", btcLadder({ range_low: 87_500, range_high: 87_900, dry_run: false }));
+    expect(again.status).toBe(422);
+    expect(reasons(again.body)).toMatch(/entry orders on BTC are already resting/);
+    const open = fakeVenue({ positions: [position("ETH", "1", "3000")], orders: [stopFor("ETH", "2950", "1", "S-E")] });
+    const held = await (await setup(LIVE_ENV, open)).post("/api/v1/propr/ladder", ethLadder({ dry_run: false }));
+    expect(reasons(held.body)).toMatch(/a ETH position is already open/);
+    expect(open.posts()).toHaveLength(0);
+  });
+  test("stop distance: under 0.3% or over 8% of price is refused", async () => {
+    const { post } = await setup(LIVE_ENV);
+    expect(reasons((await post("/api/v1/propr/ladder", btcLadder({ range_low: 88_950, range_high: 89_000, stop: 88_900 }))).body)).toMatch(/% away, under 0.3%/);
+    expect(reasons((await post("/api/v1/propr/ladder", btcLadder({ stop: 80_000 }))).body)).toMatch(/% away, over 8%/);
+  });
+  test("PROPR_KILL, the executor's kill switch, stops ladders (dry runs too), cancels and closes", async () => {
+    const net = fakeVenue({ orders: restingBtc });
+    const { post } = await setup({ ...LIVE_ENV, PROPR_KILL: "true" }, net);
+    const lad = await post("/api/v1/propr/ladder", solLadder());
+    expect(lad.status).toBe(422);
+    expect(reasons(lad.body)).toMatch(/kill switch/);
+    expect((await post("/api/v1/propr/ladder", solLadder({ dry_run: false }))).status).toBe(422);
+    expect((await post("/api/v1/propr/cancel", { symbol: "BTC", dry_run: false })).status).toBe(409);
+    expect((await post("/api/v1/propr/close", { symbol: "BTC", dry_run: false })).status).toBe(409);
+    expect(net.sent.filter((s) => s.url.includes("propr.xyz"))).toHaveLength(0);
+  });
+  test("the desk's pause is the same kill switch", async () => {
+    const kv = new MemoryKv();
+    await kv.set("desk:settings", { settings: { paused: true }, updatedAt: new Date(NOW).toISOString() });
+    const net = fakeVenue();
+    const { post, call, tradeKey } = await setup(LIVE_ENV, net, kv);
+    const lad = await post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
+    expect(lad.status).toBe(422);
+    expect(reasons(lad.body)).toMatch(/kill switch/);
+    expect(net.posts()).toHaveLength(0);
+    const acct = (await (await call("/api/v1/propr/account", tradeKey)).json()) as { guards: Record<string, unknown> };
+    expect(acct.guards).toMatchObject({ trading_enabled: false, live_orders_allowed: false, max_entries_per_day: 2, max_open_positions: 2 });
+  });
+});
+
+describe("live calls need PROPR_ACCOUNT_ID", () => {
+  test("without it nothing live is sent to the first active account; dry runs still work", async () => {
+    const net = fakeVenue({ orders: [...restingBtc, ethStop], positions: ethPosition });
+    const { post } = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true" }, net);
+    const lad = await post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
+    expect(lad.status).toBe(422);
+    expect((lad.body.reasons as string[]).join()).toMatch(/PROPR_ACCOUNT_ID/);
+    for (const [path, body] of [["/api/v1/propr/cancel", { symbol: "BTC" }], ["/api/v1/propr/close", { symbol: "ETH" }]] as const) {
+      const r = await post(path, { ...body, dry_run: false });
+      expect(r.status).toBe(409);
+      expect(r.body.error).toMatch(/PROPR_ACCOUNT_ID/);
+      expect((await post(path, body)).body.status).toBe("dry_run");
+    }
+    expect((await post("/api/v1/propr/ladder", solLadder())).body.status).toBe("dry_run");
+    expect(net.posts()).toHaveLength(0);
+  });
+});
