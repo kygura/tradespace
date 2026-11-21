@@ -74,6 +74,21 @@ async function withDesk(ctx: TradeCtx): Promise<TradeCtx> {
   return { ...ctx, env: mergeSettings(ctx.env, settingsToEnv(doc?.settings)) };
 }
 
+const chains = new Map<string, Promise<unknown>>();
+/** One order-changing call at a time per account: each reads the account, checks its guards and sends its orders
+ * before the next one reads, so concurrent ladders cannot each pass a guard that only one of them fits under.
+ * In-process only: two server instances (two warm Vercel functions) can still race each other. */
+function serial<T>(env: Env, fn: () => Promise<T>): Promise<T> {
+  const key = `${env.PROPR_API_URL?.trim() ?? ""}|${env.PROPR_ACCOUNT_ID?.trim() ?? ""}`;
+  const run = (chains.get(key) ?? Promise.resolve()).then(fn, fn);
+  const tail = run.catch(() => {});
+  chains.set(key, tail);
+  void tail.then(() => {
+    if (chains.get(key) === tail) chains.delete(key);
+  });
+  return run;
+}
+
 /** Live calls trade the account named on the server, never "the first active one" (the executor's rule too). */
 const accountIdReasons = (env: Env) => (env.PROPR_ACCOUNT_ID?.trim() ? [] : ["live orders need PROPR_ACCOUNT_ID on the server"]);
 
@@ -283,6 +298,10 @@ async function market(symbol: string, f: Fetch): Promise<{ mid: number | null; s
 export async function placeLadder(ctx0: TradeCtx, raw: Record<string, unknown>): Promise<LadderResult> {
   const x: LadderInput = parseLadderInput(raw);
   const ctx = await withDesk(ctx0);
+  return x.dry_run ? ladder(ctx, x) : serial(ctx.env, () => ladder(ctx, x));
+}
+
+async function ladder(ctx: TradeCtx, x: LadderInput): Promise<LadderResult> {
   const now = ctx.now?.() ?? Date.now();
   const f = ctx.fetch ?? fetch;
   const cfg = riskConfigFromEnv(ctx.env);
@@ -414,6 +433,10 @@ export async function proprCancel(ctx0: TradeCtx, b: Record<string, unknown>) {
   const dry = parseDryRun(b.dry_run);
   const ctx = await withDesk(ctx0);
   const conn = liveGate(ctx, dry);
+  return dry ? cancel(ctx, conn, symbol, orderId, dry) : serial(ctx.env, () => cancel(ctx, conn, symbol, orderId, dry));
+}
+
+async function cancel(ctx: TradeCtx, conn: Conn, symbol: string, orderId: string | null, dry: boolean) {
   const s = await snapshot(ctx, conn, ctx.now?.() ?? Date.now());
   const open = s.orders.filter((o) => isOpen(o) && coinOf(o) === symbol);
   const hasPos = (side: unknown) => s.positions.some((p) => p.coin === symbol && p.side === side);
@@ -442,6 +465,10 @@ export async function proprClose(ctx0: TradeCtx, b: Record<string, unknown>) {
   const dry = parseDryRun(b.dry_run);
   const ctx = await withDesk(ctx0);
   const conn = liveGate(ctx, dry);
+  return dry ? close(ctx, conn, symbol, side, dry) : serial(ctx.env, () => close(ctx, conn, symbol, side, dry));
+}
+
+async function close(ctx: TradeCtx, conn: Conn, symbol: string, side: "long" | "short" | null, dry: boolean) {
   const now = ctx.now?.() ?? Date.now();
   const s = await snapshot(ctx, conn, now);
   const pos = s.positions.filter((p) => p.coin === symbol && (!side || p.side === side));
@@ -487,6 +514,10 @@ const SWEEP_KEY = "agent:session-sweep";
  * the journal. Cancels only when live trading is on (TRADING_ENABLED=true); otherwise it only reports. */
 export async function sessionEndSweep(ctx0: TradeCtx) {
   const ctx = await withDesk(ctx0);
+  return serial(ctx.env, () => sweep(ctx));
+}
+
+async function sweep(ctx: TradeCtx) {
   const now = ctx.now?.() ?? Date.now();
   const cfg = riskConfigFromEnv(ctx.env);
   if (!cfg.sessionEnd) return { status: "skipped", reason: "SESSION_END is not set" };

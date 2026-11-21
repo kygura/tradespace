@@ -62,7 +62,13 @@ export async function handleMcp(req: Request, key: KeyView, invoke: Invoke): Pro
     return new Response(JSON.stringify(rpcError(null, -32700, "Parse error")), { status: 400, headers });
   }
   const msgs = Array.isArray(body) ? body : [body];
-  const out = (await Promise.all(msgs.map((m) => one(m as Rpc, key, invoke)))).filter((x): x is object => x != null);
+  // One after another, in the order sent: calls in a batch that place or cancel orders must each see what the one
+  // before it did to the account.
+  const out: object[] = [];
+  for (const m of msgs) {
+    const r = await one(m as Rpc, key, invoke);
+    if (r != null) out.push(r);
+  }
   if (!out.length) return new Response(null, { status: 202 });
   return new Response(JSON.stringify(Array.isArray(body) ? out : out[0]), { status: 200, headers });
 }

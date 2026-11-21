@@ -306,3 +306,34 @@ describe("live calls need PROPR_ACCOUNT_ID", () => {
     expect(net.posts()).toHaveLength(0);
   });
 });
+
+describe("concurrent ladders cannot each pass an aggregate guard", () => {
+  // Five 0.5% ladders on five coins. Room to the daily floor is $750 and the buffer $250, so the fourth and fifth do
+  // not fit; read side by side, every one of them saw an empty account and all five were placed.
+  const five = () => [btcLadder, ethLadder, solLadder, hypeLadder, dogeLadder].map((l) => l({ dry_run: false }));
+  const ENV = { ...LIVE_ENV, PROPR_MAX_ENTRIES_PER_DAY: "3" };
+
+  test("five REST calls at once: the account is read, checked and traded one call at a time", async () => {
+    const net = fakeVenue();
+    const { post } = await setup(ENV, net);
+    const out = await Promise.all(five().map((b) => post("/api/v1/propr/ladder", b)));
+    const refused = out.filter((r) => r.body.status === "refused");
+    expect(out.filter((r) => r.body.status === "placed")).toHaveLength(3);
+    expect(refused).toHaveLength(2);
+    for (const r of refused) expect((r.body.reasons as string[]).join()).toMatch(/daily-loss limit/);
+    expect(net.posts().filter((p) => p.url.endsWith("/orders"))).toHaveLength(9);
+  });
+  test("one MCP batch of five: run in order, the fourth and fifth are refused", async () => {
+    const net = fakeVenue();
+    const { mcp } = await setup(ENV, net);
+    const out = (await mcp(five().map((b, i) => toolCall(i + 1, "propr_place_ladder", b)))) as Array<{ id: number; result: { content: Array<{ text: string }> } }>;
+    const status = [1, 2, 3, 4, 5].map((id) => JSON.parse(out.find((o) => o.id === id)!.result.content[0]!.text).status);
+    expect(status).toEqual(["placed", "placed", "placed", "refused", "refused"]);
+  });
+  test("with the default caps only two of the five are placed", async () => {
+    const net = fakeVenue();
+    const { post } = await setup(LIVE_ENV, net);
+    const out = await Promise.all(five().map((b) => post("/api/v1/propr/ladder", b)));
+    expect(out.filter((r) => r.body.status === "placed")).toHaveLength(2);
+  });
+});
