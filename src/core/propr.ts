@@ -531,6 +531,9 @@ const SWEEP_KEY = "agent:session-sweep";
 /** Run by the cron: after SESSION_END, once per local day, cancel every unfilled entry order and flag open positions in
  * the journal. Cancels only when live trading is on (TRADING_ENABLED=true); otherwise it only reports. The day counts
  * as swept only when every cancel went through: after a failed one the next cron run tries again. */
+/** Local time until which a run after midnight still sweeps the day before. */
+const SWEEP_CATCH_UP_UNTIL = "02:00";
+
 export async function sessionEndSweep(ctx0: TradeCtx) {
   const ctx = await withDesk(ctx0);
   return serial(ctx.env, () => sweep(ctx));
@@ -540,8 +543,11 @@ async function sweep(ctx: TradeCtx) {
   const now = ctx.now?.() ?? Date.now();
   const cfg = riskConfigFromEnv(ctx.env);
   if (!cfg.sessionEnd) return { status: "skipped", reason: "SESSION_END is not set" };
-  if (!pastSessionEnd(now, cfg)) return { status: "skipped", reason: `before the session end (${localHHMM(now, cfg.timeZone)} < ${cfg.sessionEnd} ${cfg.timeZone})` };
-  const day = localDay(now, cfg.timeZone);
+  // The cron is hourly and can run late, so a session end near midnight may see no run before the day turns.
+  // A run in the first hours of the next day sweeps for the day before, unless that day was already swept.
+  const catchUp = !pastSessionEnd(now, cfg) && localHHMM(now, cfg.timeZone) < SWEEP_CATCH_UP_UNTIL;
+  if (!pastSessionEnd(now, cfg) && !catchUp) return { status: "skipped", reason: `before the session end (${localHHMM(now, cfg.timeZone)} < ${cfg.sessionEnd} ${cfg.timeZone})` };
+  const day = localDay(catchUp ? now - 3 * 3_600_000 : now, cfg.timeZone);
   const last = (await ctx.kv.get(SWEEP_KEY)) as { day?: string; complete?: boolean; journal_entry_id?: string | null } | null;
   if (last?.day === day && last.complete !== false) return { status: "skipped", reason: `already swept for ${day}` };
   const conn = connect(ctx.env, ctx.fetch ?? fetch);

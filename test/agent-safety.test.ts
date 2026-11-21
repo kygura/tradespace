@@ -417,4 +417,19 @@ describe("session-end sweep", () => {
     expect((await cron()).status).toBe("skipped");
     expect(net.orders.filter((o) => o.status === "open").map((o) => o.orderId)).toEqual(["S2"]);
   });
+  test("a session end the hourly cron misses before midnight is swept by the first run after it, once", async () => {
+    // 23:50 Atlantic/Canary in November is 23:50 UTC; the cron's runs land at 23:07 and 00:07.
+    const net = fakeVenue({ orders: [entry("E1", "BTC"), ethStop], positions: ethPosition });
+    let now = Date.parse("2026-11-20T23:07:00Z");
+    const { app } = await setup({ ...LIVE_ENV, SESSION_END: "23:50", CRON_SECRET: "cs" }, net, new MemoryKv(), () => now);
+    const cron = async () => (await (await app(new Request("https://desk.example/api/server?__path=/api/cron/session-end", { headers: { authorization: "Bearer cs" } }))).json()) as Record<string, any>;
+    expect((await cron()).status).toBe("skipped");
+    now = Date.parse("2026-11-21T00:07:00Z");
+    const late = await cron();
+    expect([late.status, late.day, late.cancelled]).toEqual(["swept", "2026-11-20", ["E1"]]);
+    now = Date.parse("2026-11-21T01:07:00Z");
+    expect((await cron()).reason).toBe("already swept for 2026-11-20");
+    now = Date.parse("2026-11-21T03:07:00Z");
+    expect((await cron()).reason).toContain("before the session end");
+  });
 });
