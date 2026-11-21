@@ -29,6 +29,10 @@ export type LiqSummary = {
   count: number;
   /** The individual fills, so a bar's window can be summed (src/levels.ts). */
   events?: Array<{ t: number; side: "long" | "short"; usd: number }>;
+  /** Oldest fill the feed returned, at any age. With `full`, nothing before it is known. */
+  oldest?: number;
+  /** The feed returned a full page (OKX: 100 fills), so older fills exist that it did not return. */
+  full?: boolean;
 };
 
 export type CoinData = {
@@ -69,6 +73,9 @@ export type Features = {
   oiChg24h: number | null;
   oiChg4hZ: number | null;
   oiSource: Venue | "hl-state" | null;
+  /** With oiSource "hl-state": the hours actually between the two snapshots. Its change sits in the 4h slot (2–8h) or the
+   * 24h slot (8–36h) as it is, not rescaled, so the label alone overstates how precise the span is. */
+  oiSpanH?: number;
   /** price/OI quadrant over 24h. */
   regime: "new_longs" | "new_shorts" | "short_covering" | "long_liquidation" | "flat" | null;
   dayVolumeUsd: number;

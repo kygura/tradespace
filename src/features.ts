@@ -67,6 +67,7 @@ export function computeFeatures(d: CoinData, now: number, hlPrev?: HlOiPrev): Fe
   let oiChg24h: number | null = null;
   let oiChg4hZ: number | null = null;
   let oiSource: Features["oiSource"] = null;
+  let oiSpanH: number | undefined;
   if (d.oiHist && d.oiHist.points.length >= 6) {
     const pts = d.oiHist.points;
     oiChg4h = oiChange(pts, 4);
@@ -79,7 +80,10 @@ export function computeFeatures(d: CoinData, now: number, hlPrev?: HlOiPrev): Fe
     const chg = d.ctx.oi / hlPrev.oi - 1;
     if (ageH >= 2 && ageH <= 8) oiChg4h = chg;
     else if (ageH > 8 && ageH <= 36) oiChg24h = chg;
-    if (oiChg4h != null || oiChg24h != null) oiSource = "hl-state";
+    if (oiChg4h != null || oiChg24h != null) {
+      oiSource = "hl-state";
+      oiSpanH = Math.round(ageH * 10) / 10;
+    }
   }
 
   let regime: Features["regime"] = null;
@@ -107,6 +111,7 @@ export function computeFeatures(d: CoinData, now: number, hlPrev?: HlOiPrev): Fe
     oiChg24h,
     oiChg4hZ,
     oiSource,
+    ...(oiSpanH != null ? { oiSpanH } : {}),
     regime,
     dayVolumeUsd: d.ctx.dayNtlVlm,
     oiUsd: d.ctx.oi * mark,

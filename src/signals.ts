@@ -33,7 +33,7 @@ export function detectSignals(f: Features, cfg: Config, liq: LiqSummary | null):
     const chg = drop4 ? f.oiChg4h! : f.oiChg24h!;
     const z = f.oiChg4hZ != null && drop4 ? f.oiChg4hZ : chg / 0.05;
     const parts = [f.oiChg4h != null ? `4h ${pct(f.oiChg4h * 100)}` : null, f.oiChg24h != null ? `24h ${pct(f.oiChg24h * 100)}` : null].filter(Boolean);
-    out.push({ kind: "oi_collapse", source: "positioning", z, text: `OI collapse (${f.oiSource}): ${parts.join(", ")}` });
+    out.push({ kind: "oi_collapse", source: "positioning", z, text: `OI collapse (${f.oiSource}${f.oiSpanH != null ? `, Hyperliquid only, measured over ${f.oiSpanH}h` : ""}): ${parts.join(", ")}` });
   }
 
   const fundExtreme = Math.abs(f.fundingApr) >= t.fundingAprExtreme || (f.fundingZ != null && Math.abs(f.fundingZ) >= t.fundingZ);
@@ -82,7 +82,11 @@ export function detectSignals(f: Features, cfg: Config, liq: LiqSummary | null):
     const bits = [
       `${sw.tf} swept ${sw.level.key} ${px(sw.level.px)} by ${sw.depthAtr.toFixed(1)} ATR, closed back inside`,
       sw.level.touches > 1 ? `${sw.level.touches} touches` : null,
-      sw.liqUsd ? `OKX ${liqSide} liquidations ${usd(sw.liqUsd)} in that bar` : null,
+      sw.liqPartialMin != null
+        ? `OKX ${liqSide} liquidations in that bar unknown: its feed reaches back only ${sw.liqPartialMin} min${sw.liqUsd ? ` (${usd(sw.liqUsd)} in that span)` : ""}`
+        : sw.liqUsd
+          ? `OKX ${liqSide} liquidations ${usd(sw.liqUsd)} in that bar (OKX only)`
+          : null,
       sw.hypertrade ? `hypertrade: nearest ${liqSide} liq cluster ${px(sw.hypertrade.priceLo)}–${px(sw.hypertrade.priceHi)} (${usd(sw.hypertrade.notionalUsd)}, ${sw.hypertrade.distancePct.toFixed(1)}% away)` : null,
     ].filter(Boolean);
     out.push({ kind: "liquidity_sweep", source: "flow", z: sw.side === "high" ? sw.depthAtr : -sw.depthAtr, text: bits.join("; ") });

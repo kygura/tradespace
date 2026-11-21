@@ -16,7 +16,9 @@ export async function okxFunding(coin: string, fetchFn?: Fetch): Promise<Funding
   const [d] = await okx<Array<{ fundingRate: string; fundingTime: string; nextFundingTime: string }>>(`/api/v5/public/funding-rate?instId=${okxInst(coin)}`, fetchFn);
   if (!d) throw new Error("okx: no funding");
   const rate = Number(d.fundingRate);
-  const h = Math.round((Number(d.nextFundingTime) - Number(d.fundingTime)) / 3_600_000) || 8;
+  // A blank or missing nextFundingTime reads as 0 and would give a huge negative interval (and an APR near zero).
+  const gap = Math.round((Number(d.nextFundingTime) - Number(d.fundingTime)) / 3_600_000);
+  const h = gap >= 1 && gap <= 24 ? gap : 8;
   return { venue: "okx", rate, intervalH: h, apr: (rate / h) * 24 * 365 * 100 };
 }
 
@@ -42,7 +44,11 @@ async function contractValues(fetchFn?: Fetch): Promise<Map<string, number>> {
   return ctValCache;
 }
 
-/** Filled liquidations OKX publishes for the coin's USDT swap, summed over the span the feed covers (capped at 24h). */
+/** OKX answers at most this many fills per call, newest first. */
+export const OKX_LIQ_PAGE = 100;
+
+/** Filled liquidations OKX publishes for the coin's USDT swap, summed over the span the feed covers (capped at 24h). The
+ * feed is one page of the newest fills, so on a busy coin it reaches back minutes, not hours: `full` and `oldest` say so. */
 export async function okxLiquidations(coin: string, mark: number, fetchFn?: Fetch, now = Date.now()): Promise<LiqSummary> {
   const inst = okxInst(coin);
   const [ct, data] = await Promise.all([
@@ -59,9 +65,13 @@ export async function okxLiquidations(coin: string, mark: number, fetchFn?: Fetc
     count = 0,
     oldest = now;
   const events: NonNullable<LiqSummary["events"]> = [];
+  let raw = 0;
+  let oldestAny = now;
   for (const d of data) {
     for (const x of d.details) {
       const ts = Number(x.ts);
+      raw++;
+      if (Number.isFinite(ts)) oldestAny = Math.min(oldestAny, ts);
       if (ts < since) continue;
       const usd = Number(x.sz) * ctVal * (Number(x.bkPx) || mark);
       // A liquidated long is closed by a sell.
@@ -73,5 +83,5 @@ export async function okxLiquidations(coin: string, mark: number, fetchFn?: Fetc
       oldest = Math.min(oldest, ts);
     }
   }
-  return { venue: "okx", windowMin: Math.round((now - oldest) / 60_000), longUsd, shortUsd, count, events };
+  return { venue: "okx", windowMin: Math.round((now - oldest) / 60_000), longUsd, shortUsd, count, events, oldest: oldestAny, full: raw >= OKX_LIQ_PAGE };
 }

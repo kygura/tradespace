@@ -5,8 +5,9 @@ import { scan } from "../src/scan.ts";
 import { buildIdeas, scoreIdea } from "../src/setups.ts";
 import { detectSignals } from "../src/signals.ts";
 import { atr, median, spanReturns, zRobust } from "../src/stats.ts";
-import { equalLevels, liqInWindow, liquidityLevels, resample, roundLevels, sweepOf, type LiqLevel } from "../src/levels.ts";
+import { equalLevels, liqFeedShort, liqInWindow, liquidityLevels, resample, roundLevels, sweepOf, type LiqLevel } from "../src/levels.ts";
 import { hypertradeBoard } from "../src/sources/hypertrade.ts";
+import { OKX_LIQ_PAGE, okxFunding, okxLiquidations } from "../src/sources/okx.ts";
 import type { Bar, CoinData, Signal } from "../src/types.ts";
 
 const H = 3_600_000;
@@ -307,5 +308,69 @@ describe("liquidity levels and sweeps", () => {
     const f = { ...base, sweep: { level: lv(87_420, "pdl"), tf: "4h" as const, side: "low" as const, depthAtr: 0.6, reclaimed: true, wickShare: 0.4, t: 0, spanMs: H4, extreme: 87_000, atr: 700, liqUsd: null, hypertrade: board.get("BTC")!.nearestLong } };
     const s = detectSignals(f, DEFAULT_CONFIG, null).find((x) => x.kind === "liquidity_sweep")!;
     expect(s.text).toBe("4h swept PDL 87,420 by 0.6 ATR, closed back inside; hypertrade: nearest long liq cluster 85,100–85,300 ($3.2M, 5.2% away)");
+  });
+});
+
+describe("audit: OKX feeds are read for what they cover", () => {
+  const okxFake = (routes: Record<string, unknown>) =>
+    (async (u: RequestInfo | URL) => {
+      const url = String(u);
+      const hit = Object.entries(routes).find(([k]) => url.includes(k));
+      return new Response(JSON.stringify(hit ? hit[1] : { code: "1", msg: "no route", data: [] }), { status: 200 });
+    }) as typeof fetch;
+
+  test("funding: a blank nextFundingTime falls back to 8h instead of a negative interval", async () => {
+    const f = okxFake({ "funding-rate": { code: "0", msg: "", data: [{ fundingRate: "0.0001", fundingTime: "1795276800000", nextFundingTime: "" }] } });
+    const q = await okxFunding("BTC", f);
+    expect(q.intervalH).toBe(8);
+    expect(q.apr).toBeCloseTo(10.95, 2);
+  });
+
+  test("funding: a 4h venue interval is kept", async () => {
+    const f = okxFake({ "funding-rate": { code: "0", msg: "", data: [{ fundingRate: "0.0001", fundingTime: "1795276800000", nextFundingTime: String(1795276800000 + 4 * H) }] } });
+    expect((await okxFunding("BTC", f)).intervalH).toBe(4);
+  });
+
+  test("liquidations: a full page says so and gives its oldest fill", async () => {
+    const details = Array.from({ length: OKX_LIQ_PAGE }, (_, i) => ({ posSide: "long", side: "sell", sz: "10", bkPx: "50000", ts: String(NOW - i * 20_000) }));
+    const f = okxFake({ instruments: { code: "0", msg: "", data: [{ instId: "BTC-USDT-SWAP", ctVal: "0.01" }] }, "liquidation-orders": { code: "0", msg: "", data: [{ details }] } });
+    const l = await okxLiquidations("BTC", 50_000, f, NOW);
+    expect(l.full).toBe(true);
+    expect(l.oldest).toBe(NOW - (OKX_LIQ_PAGE - 1) * 20_000);
+    expect(l.longUsd).toBeCloseTo(OKX_LIQ_PAGE * 10 * 0.01 * 50_000, 6);
+    expect(liqFeedShort(l, NOW - H)).toBe(true);
+    expect(liqFeedShort({ ...l, full: false }, NOW - H)).toBe(false);
+  });
+
+  test("a sweep bar older than a full OKX page is not shown as that bar's liquidations", () => {
+    // Same 4h PDL sweep as above (12:00–16:00), but the feed is a full page that only reaches back to 17:30.
+    const b = bars(100, 0, 6, 1);
+    const c1d = resample(b, 24 * H, NOW);
+    const pdl = c1d.at(-1)!.l;
+    const atr4h = atr(resample(b, 4 * H, NOW).slice(0, -1), 14)!;
+    const i12 = b.findIndex((x) => x.t === Date.UTC(2026, 10, 13, 12));
+    const open = pdl + 0.3 * atr4h;
+    b[i12] = { ...b[i12]!, o: open, h: open + 0.05, l: pdl - 0.6 * atr4h, c: pdl + 0.1 * atr4h };
+    for (let k = 1; k < 6; k++) {
+      const c = pdl + (0.1 + 0.15 * k) * atr4h;
+      b[i12 + k] = { ...b[i12 + k]!, o: b[i12 + k - 1]!.c, h: c + 0.02, l: b[i12 + k - 1]!.c - 0.02, c };
+    }
+    const oldest = Date.UTC(2026, 10, 13, 17, 30);
+    const liq = { venue: "okx" as const, windowMin: 30, longUsd: 5e5, shortUsd: 0, count: 100, events: [{ t: oldest, side: "long" as const, usd: 5e5 }], oldest, full: true };
+    const f = computeFeatures(coin(b, { liq }), NOW);
+    expect(f.sweep).toMatchObject({ tf: "4h", side: "low", liqUsd: 0, liqPartialMin: 30 });
+    const s = detectSignals(f, DEFAULT_CONFIG, null).find((x) => x.kind === "liquidity_sweep")!;
+    expect(s.text).toContain("OKX long liquidations in that bar unknown: its feed reaches back only 30 min");
+    expect(s.text).not.toContain("$0k");
+  });
+});
+
+describe("audit: the Hyperliquid OI fallback says over what span it measured", () => {
+  test("a 7.5h diff lands in the 4h slot and the signal names the real span", () => {
+    const f = computeFeatures({ ...coin(bars(100)), oiHist: null, ctx: { ...coin(bars(100)).ctx, oi: 900 } }, NOW, { t: NOW - 7.5 * H, oi: 1000 });
+    expect(f).toMatchObject({ oiSource: "hl-state", oiSpanH: 7.5 });
+    expect(f.oiChg4h).toBeCloseTo(-0.1, 9);
+    const s = detectSignals(f, DEFAULT_CONFIG, null).find((x) => x.kind === "oi_collapse")!;
+    expect(s.text).toBe("OI collapse (hl-state, Hyperliquid only, measured over 7.5h): 4h -10.0%");
   });
 });

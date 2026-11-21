@@ -36,6 +36,8 @@ export type SweepRead = Sweep & {
   /** OKX liquidations on the swept side inside the sweep bar (low sweep: longs). Null without the feed. The feed only
    * reaches back as far as its last few hundred events, so an older bar can read short. */
   liqUsd: number | null;
+  /** The feed's page ends after the bar opened, so `liqUsd` is a floor, not the bar's total; minutes the feed reaches back. */
+  liqPartialMin?: number;
   /** hypertrade's nearest liquidation cluster on the swept side, when HYPERTRADE_URL answers. */
   hypertrade?: BoardCluster | null;
 };
@@ -182,6 +184,11 @@ export function liqInWindow(liq: LiqSummary | null, side: "long" | "short", t: n
   return liq.events.filter((e) => e.side === side && e.t >= t && e.t < t + span).reduce((a, e) => a + e.usd, 0);
 }
 
+/** True when the feed was a full page whose oldest fill is after `t`: fills before that exist but were not returned. */
+export function liqFeedShort(liq: LiqSummary | null, t: number): boolean {
+  return !!liq?.full && liq.oldest != null && liq.oldest > t;
+}
+
 /** Checks the last closed 1d bar, then the last closed 4h bar, against the levels standing before it. The daily sweep
  * wins when both swept. Shallow, small-wick or unreclaimed sweeps are ignored (MIN_SWEEP_ATR, MIN_WICK_SHARE). */
 export function sweepRead(bars1h: Bar[], now: number, liq: LiqSummary | null = null): SweepRead | null {
@@ -199,7 +206,16 @@ export function sweepRead(bars1h: Bar[], now: number, liq: LiqSummary | null = n
     const levels = liquidityLevels({ mark, c4h: c4h.filter((b) => b.t < bar.t), c1d: d1, atr1d, now: bar.t });
     const s = sweepOf(bar, levels, atrTf, tf);
     if (!s || s.depthAtr < MIN_SWEEP_ATR || s.wickShare < MIN_WICK_SHARE || !s.reclaimed) continue;
-    return { ...s, t: bar.t, spanMs: span, extreme: s.side === "high" ? bar.h : bar.l, atr: atrTf, liqUsd: liqInWindow(liq, s.side === "low" ? "long" : "short", bar.t, span) };
+    const short = liqFeedShort(liq, bar.t);
+    return {
+      ...s,
+      t: bar.t,
+      spanMs: span,
+      extreme: s.side === "high" ? bar.h : bar.l,
+      atr: atrTf,
+      liqUsd: liqInWindow(liq, s.side === "low" ? "long" : "short", bar.t, span),
+      ...(short ? { liqPartialMin: Math.max(0, Math.round((now - liq!.oldest!) / 60_000)) } : {}),
+    };
   }
   return null;
 }
