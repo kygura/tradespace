@@ -11,7 +11,7 @@ import { execConfigFromEnv, type ExecConfig } from "./config.ts";
 import { accountReasons, dailyFloor, drawdownFloor, longShotReasons, planOrder } from "./guards.ts";
 import { ProprClient, ProprError, proprBaseUrl, scrub, type ProprOrderRequest } from "./propr.ts";
 import type { AccountSnapshot, Decision, ExecutionReport, Mode, OpenPosition, OrderPlan } from "./types.ts";
-import { isAgentId, isLadderId, ladderId, ulidTime } from "./ulid.ts";
+import { LADDER_ID_BUCKET_MS, idBucket, isAgentId, isLadderId, ladderId, ulidTime } from "./ulid.ts";
 
 type Env = Record<string, string | undefined>;
 const truthy = (v: string | undefined) => ["1", "true", "yes", "on"].includes((v ?? "").trim().toLowerCase());
@@ -193,19 +193,19 @@ export type LadderRequest = { orderGroupId: string; orders: ProprOrderRequest[] 
 /** One request per rung (Propr takes one entry per request): the entry plus a reduce-only stop and take-profit for that
  * rung's quantity, in one orderGroupId, so each rung is protected the moment it fills. All rungs share the stop and
  * target. The first rung is a market order (unless turned off), the rest are resting limits. */
-export function ladderRequests(plan: OrderPlan, accountId: string, seed: string, now: number): LadderRequest[] {
+export function ladderRequests(plan: OrderPlan, accountId: string, seed: string, ladderTimeMs: number): LadderRequest[] {
   const long = plan.side === "long";
   return plan.rungs.map((r, i) => {
     const common = { accountId, exchange: "hyperliquid" as const, positionSide: plan.side, productType: "perp" as const, asset: plan.coin, base: plan.coin, quote: "USDC" as const, quantity: String(r.qty), closePosition: false };
     const entry: ProprOrderRequest = r.market
-      ? { ...common, intentId: ladderId(now, seed, i, "entry"), type: "market", side: long ? "buy" : "sell", timeInForce: "IOC", reduceOnly: false }
-      : { ...common, intentId: ladderId(now, seed, i, "entry"), type: "limit", side: long ? "buy" : "sell", timeInForce: "GTC", price: String(r.px), reduceOnly: false };
+      ? { ...common, intentId: ladderId(ladderTimeMs, seed, i, "entry"), type: "market", side: long ? "buy" : "sell", timeInForce: "IOC", reduceOnly: false }
+      : { ...common, intentId: ladderId(ladderTimeMs, seed, i, "entry"), type: "limit", side: long ? "buy" : "sell", timeInForce: "GTC", price: String(r.px), reduceOnly: false };
     return {
-      orderGroupId: ladderId(now, seed, i, "group"),
+      orderGroupId: ladderId(ladderTimeMs, seed, i, "group"),
       orders: [
         entry,
-        { ...common, intentId: ladderId(now, seed, i, "stop"), type: "stop_market", side: long ? "sell" : "buy", timeInForce: "GTC", triggerPrice: String(plan.stop), reduceOnly: true },
-        { ...common, intentId: ladderId(now, seed, i, "tp"), type: "take_profit_market", side: long ? "sell" : "buy", timeInForce: "GTC", triggerPrice: String(plan.target), reduceOnly: true },
+        { ...common, intentId: ladderId(ladderTimeMs, seed, i, "stop"), type: "stop_market", side: long ? "sell" : "buy", timeInForce: "GTC", triggerPrice: String(plan.stop), reduceOnly: true },
+        { ...common, intentId: ladderId(ladderTimeMs, seed, i, "tp"), type: "take_profit_market", side: long ? "sell" : "buy", timeInForce: "GTC", triggerPrice: String(plan.target), reduceOnly: true },
       ],
     };
   });
@@ -379,8 +379,10 @@ export async function runExecutor(opts: { report: Report; env: Env; fetch?: Fetc
       d.reasons = reasons;
       continue;
     }
-    const seed = `${account.accountId ?? "sim"}:${idea.coin}:${idea.side}:${idea.setup}:${opts.report.generatedAt}`;
-    const reqs = ladderRequests(plan, account.accountId ?? "<your account id>", seed, now);
+    // Ids from what the trade is (account, coin, side, setup) and the time bucket, not from this run's clock or the
+    // report's timestamp: a re-run inside the bucket sends the same intentIds and Propr answers with the same orders.
+    const seed = `${account.accountId ?? "sim"}:${idea.coin}:${idea.side}:${idea.setup}`;
+    const reqs = ladderRequests(plan, account.accountId ?? "<your account id>", seed, idBucket(now, LADDER_ID_BUCKET_MS));
     d.request = reqs;
     if (mode !== "live") {
       d.status = "would_place";

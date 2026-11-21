@@ -5,7 +5,7 @@ import { executionAlert, renderExecution } from "../src/exec/format.ts";
 import { accountReasons, floorQty, ladderEdge, longShotReasons, openRisk, planOrder, roundPx } from "../src/exec/guards.ts";
 import { ProprClient, proprBaseUrl, scrub } from "../src/exec/propr.ts";
 import type { AccountSnapshot } from "../src/exec/types.ts";
-import { isLadderId, isUlid, ladderId, ulid, ulidTime } from "../src/exec/ulid.ts";
+import { LADDER_ID_BUCKET_MS, idBucket, isLadderId, isUlid, ladderId, ulid, ulidTime } from "../src/exec/ulid.ts";
 import type { Features, Idea, Report } from "../src/types.ts";
 
 const NOW = Date.UTC(2026, 10, 14, 9, 13);
@@ -406,6 +406,13 @@ describe("order shape", () => {
     expect(isUlid(ulid(NOW, "a"))).toBe(true);
     expect(ulid(NOW, "a")).toBe(ulid(NOW, "a"));
     expect(ulid(NOW, "a")).not.toBe(ulid(NOW, "b"));
+    // The time part is in the id: the same seed a millisecond later is another id, unless the time is bucketed.
+    expect(ulid(NOW + 1, "a")).not.toBe(ulid(NOW, "a"));
+    const slot = idBucket(NOW, LADDER_ID_BUCKET_MS);
+    expect(idBucket(NOW + 1, LADDER_ID_BUCKET_MS)).toBe(slot);
+    expect(idBucket(slot + LADDER_ID_BUCKET_MS - 1, LADDER_ID_BUCKET_MS)).toBe(slot);
+    expect(idBucket(slot + LADDER_ID_BUCKET_MS, LADDER_ID_BUCKET_MS)).toBe(slot + LADDER_ID_BUCKET_MS);
+    expect(isUlid(ulid(slot, "a"))).toBe(true);
   });
   test("only Propr's own https hosts, and keys are scrubbed", () => {
     expect(proprBaseUrl(undefined)).toBe("https://api.propr.xyz/v1");
@@ -519,6 +526,24 @@ describe("executor end to end", () => {
     expect(e.decisions.find((d) => d.coin === "BTC")!.status).toBe("placed");
     expect(JSON.stringify(e)).not.toContain(KEY);
     expect(renderExecution(e)).not.toContain(KEY);
+  });
+
+  test("idempotency: a re-run of the slot sends the same intent ids, whatever its clock or the report's timestamp", async () => {
+    const ids = async (now: number, generatedAt: string) => {
+      const { f, calls } = fakeNet();
+      await runExecutor({ report: report({ generatedAt }), env: LIVE, fetch: f, now });
+      const posts = calls.filter((c) => c.method === "POST" && c.url.includes("propr"));
+      expect(posts).toHaveLength(5);
+      return posts.flatMap((p) => [p.body.orderGroupId, ...p.body.orders.map((o: any) => o.intentId)]);
+    };
+    const first = await ids(NOW, new Date(NOW).toISOString());
+    expect(first.every((id) => isUlid(id))).toBe(true);
+    expect(new Set(first).size).toBe(first.length);
+    // A retry a millisecond later, and a fresh scan of the same slot two minutes later.
+    expect(await ids(NOW + 1, new Date(NOW).toISOString())).toEqual(first);
+    expect(await ids(NOW + 90_000, new Date(NOW + 80_000).toISOString())).toEqual(first);
+    // The window: the next bucket is a new ladder.
+    expect(await ids(NOW + LADDER_ID_BUCKET_MS, new Date(NOW).toISOString())).not.toEqual(first);
   });
 
   test("live: a refused stop closes the position at market straight away", async () => {

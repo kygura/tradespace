@@ -156,7 +156,7 @@ The size is always the smallest of three: the risk budget (0.5%), your leverage 
 | Other positions | any open position without a full stop blocks all trading; no second trade on a coin already open or with entry orders resting (no merging, no hedging) |
 | Stale signal | skipped if the live price moved more than 0.3 ATR from the scan's entry |
 | Refused stop | if Propr fills the market rung but refuses its stop, the position is closed at market at once; a resting rung whose stop is refused is cancelled |
-| Idempotency | intent ids are derived from the scan, so a re-run can't send the same order twice |
+| Idempotency | intent ids come from the trade (account, coin, side, setup) and a 15-minute time bucket, so a re-run inside the same bucket sends the same ids and Propr returns the same orders. A re-run that crosses a bucket boundary gets new ids; by then the same-coin guard sees the first run's position or resting entries |
 
 **Modes**: `KILLED` if repo variable `PROPR_KILL` is `true` (no Propr call at all). `LIVE` only when repo variable `PROPR_LIVE` is exactly `true` **and** secret `PROPR_API_KEY` **and** repo variable `PROPR_ACCOUNT_ID` are all set, and that account is an active one. Anything else is `DRY RUN`: with the key it reads the account (GET only), without it it simulates a $25,000 account (`PROPR_SIM_BALANCE`).
 

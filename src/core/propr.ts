@@ -9,7 +9,7 @@ import { firmLeverage, readAccount, simulatedAccount } from "../exec/execute.ts"
 import { accountReasons, floorQty } from "../exec/guards.ts";
 import { ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import type { AccountSnapshot } from "../exec/types.ts";
-import { AGENT_TAG, isAgentId, ulid } from "../exec/ulid.ts";
+import { AGENT_ID_BUCKET_MS, AGENT_TAG, idBucket, isAgentId, ulid } from "../exec/ulid.ts";
 import { mergeSettings, settingsToEnv } from "../feed.ts";
 import { settle, type Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
@@ -55,8 +55,9 @@ const coinOf = (o: Record<string, unknown>) => String(o.base ?? o.asset ?? "").t
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export { AGENT_TAG, isAgentId };
-/** ULIDs for agent orders: deterministic from the seed (same request in the same minute = same ids, so Propr's
- * idempotency stops a double send), with "AGT" and the rung after the timestamp. */
+/** ULIDs for agent orders, with "AGT" and the rung after the timestamp. The same `timeMs` and seed give the same id:
+ * callers pass the minute bucket and the trade's identity, so the same ladder or close sent again within the clock
+ * minute carries the same ids and Propr's idempotency stops a double send. */
 export function agentId(timeMs: number, seed: string, rung: number, role: string): string {
   const base = ulid(timeMs, `${seed}:${rung}:${role}`);
   return base.slice(0, 10) + AGENT_TAG + ALPHABET[rung % 32] + base.slice(14);
@@ -330,8 +331,9 @@ async function ladder(ctx: TradeCtx, x: LadderInput): Promise<LadderResult> {
   const opposite = s.positions.find((p) => p.coin === x.symbol && p.side !== x.side);
   if (opposite) all.push(`a ${opposite.side} ${x.symbol} position is open: no hedging against it`);
 
-  const seed = `${ctx.caller.keyId}:${JSON.stringify(x)}:${Math.floor(now / 60_000)}`;
-  const requests = plan ? ladderRequests(plan, s.accountId ?? "<account id>", seed, now, m.szDecimals) : undefined;
+  // The trade's identity: account, coin, side and levels. Not the caller, the reason or the clock.
+  const seed = [s.accountId ?? "sim", x.symbol, x.side, x.range_low, x.range_high, x.orders, x.stop, x.targets.join("/")].join(":");
+  const requests = plan ? ladderRequests(plan, s.accountId ?? "<account id>", seed, idBucket(now, AGENT_ID_BUCKET_MS), m.szDecimals) : undefined;
   if (requests) all.push(...splitReasons(requests, cfg.minOrderUsd), ...orderTypeReasons(requests.flatMap((r) => r.orders)));
   const reasonsOut = [...new Set(all)];
   if (reasonsOut.length) return { ...base, status: "refused", reasons: reasonsOut, plan, requests };
@@ -494,7 +496,7 @@ async function close(ctx: TradeCtx, conn: Conn, symbol: string, side: "long" | "
   const p = pos[0]!;
   const close: ProprOrderRequest = {
     accountId: s.accountId!,
-    intentId: agentId(now, `${ctx.caller.keyId}:close:${symbol}:${p.side}:${Math.floor(now / 60_000)}`, 0, "close"),
+    intentId: agentId(idBucket(now, AGENT_ID_BUCKET_MS), `${s.accountId}:close:${symbol}:${p.side}`, 0, "close"),
     exchange: "hyperliquid",
     type: "market",
     side: p.side === "long" ? "sell" : "buy",

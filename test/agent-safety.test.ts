@@ -7,6 +7,7 @@ import { RISK_DEFAULTS, InputError, parseDryRun, parseLadderInput, planLadder, t
 import { DEFAULT_EXEC } from "../src/exec/config.ts";
 import { openRisk, planOrder } from "../src/exec/guards.ts";
 import type { AccountSnapshot } from "../src/exec/types.ts";
+import { isAgentId } from "../src/exec/ulid.ts";
 import type { Features, Idea } from "../src/types.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
@@ -373,5 +374,28 @@ describe("a journal failure after live orders does not hide the placement", () =
     expect(row.result).toMatchObject({ truncated: true, status: "placed", journal_error: "Storage error" });
     // 20 rungs of 6 orders is the most one ladder can place.
     expect(row.result.order_ids).toEqual(ids);
+  });
+});
+
+describe("idempotent ids", () => {
+  const ids = (b: Record<string, any>) => (b.requests as Array<{ orderGroupId: string; orders: Array<{ intentId: string }> }>).flatMap((r) => [r.orderGroupId, ...r.orders.map((o) => o.intentId)]);
+  const at = async (now: number, body: Record<string, unknown>, path = "/api/v1/propr/ladder") => (await (await setup(LIVE_ENV, fakeVenue({ positions: ethPosition, orders: [ethStop] }), new MemoryKv(), () => now)).post(path, body)).body;
+
+  test("the same ladder inside the clock minute carries the same ids, whoever sends it and whatever the reason says", async () => {
+    const first = ids(await at(NOW, btcLadder()));
+    expect(first).toHaveLength(12);
+    expect(first.every((id) => isAgentId(id))).toBe(true);
+    expect(new Set(first).size).toBe(12);
+    expect(ids(await at(NOW + 1, btcLadder()))).toEqual(first);
+    expect(ids(await at(NOW + 59_999, btcLadder({ reason: "sent again", dry_run: true })))).toEqual(first);
+    // Another trade, or the next minute, is another set of ids.
+    expect(ids(await at(NOW + 1, btcLadder({ stop: 86_800 })))).not.toEqual(first);
+    expect(ids(await at(NOW + 60_000, btcLadder()))).not.toEqual(first);
+  });
+  test("a close sent twice in the minute is one intent", async () => {
+    const a = await at(NOW, { symbol: "ETH" }, "/api/v1/propr/close");
+    const b = await at(NOW + 30_000, { symbol: "ETH" }, "/api/v1/propr/close");
+    expect(a.request.intentId).toBe(b.request.intentId);
+    expect((await at(NOW + 60_000, { symbol: "ETH" }, "/api/v1/propr/close")).request.intentId).not.toBe(a.request.intentId);
   });
 });
