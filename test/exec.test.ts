@@ -337,12 +337,13 @@ describe("ladder housekeeping (live only)", () => {
     reduceOnly: type !== "limit" && type !== "market",
     ...extra,
   });
-  function client(positionsNow: unknown[] = []) {
+  function client(positionsNow: unknown[] | "down" = []) {
     const cancelled: string[] = [];
     const f = (async (input: RequestInfo | URL) => {
       const path = decodeURIComponent(new URL(String(input)).pathname);
       const m = /orders\/(.+)\/cancel$/.exec(path);
       if (m) cancelled.push(m[1]!);
+      if (path.endsWith("/positions") && positionsNow === "down") return new Response(JSON.stringify({ message: "upstream down" }), { status: 503 });
       if (path.endsWith("/positions")) return new Response(JSON.stringify({ data: positionsNow }), { status: 200 });
       return new Response("{}", { status: 201 });
     }) as typeof fetch;
@@ -373,6 +374,51 @@ describe("ladder housekeeping (live only)", () => {
     const { c, cancelled } = client([{ positionId: "P", base: "BTC", positionSide: "long", quantity: "0.02", status: "open" }]);
     expect(await sweepLadders(c, "urn:prp-account:TEST", ladderOrders(true), [], NOW, DEFAULT_EXEC)).toEqual([]);
     expect(cancelled).toEqual([]);
+  });
+  test("a second positions read that fails agrees with nothing: no stop is cancelled", async () => {
+    const { c, cancelled } = client("down");
+    expect(await sweepLadders(c, "urn:prp-account:TEST", ladderOrders(true), [], NOW, DEFAULT_EXEC)).toEqual([]);
+    expect(cancelled).toEqual([]);
+  });
+  describe("an old all-limit ladder whose resting rung just filled", () => {
+    // Two hours old; rung 1 (a limit) filled a minute ago and the positions list has not caught up. Propr put only
+    // createdAt on the order: that is when the rung was placed, not when it filled.
+    const placed = new Date(T0).toISOString();
+    const lad = [o(0, "limit", "open", { createdAt: placed }), o(0, "stop_market", "open"), o(0, "take_profit_market", "open"), o(1, "limit", "filled", { createdAt: placed }), o(1, "stop_market", "open"), o(1, "take_profit_market", "open")];
+    const trade = (orderId: string, at: number) => ({ orderId, executedAt: new Date(at).toISOString(), realizedPnl: "0", fee: "0" });
+
+    test("no fill time anywhere: the stops and targets stay, and the run says so", async () => {
+      const { c, cancelled } = client();
+      const out = await sweepLadders(c, "urn:prp-account:TEST", lad, [], NOW, DEFAULT_EXEC, [trade("urn:prp-order:someone-else", NOW - 60_000)]);
+      expect(cancelled).toEqual([]);
+      expect(out.join()).toMatch(/BTC: stops and targets kept/);
+    });
+    test("a trade that names the order gives the fill time: inside the grace period nothing is cancelled", async () => {
+      const { c, cancelled } = client();
+      expect(await sweepLadders(c, "urn:prp-account:TEST", lad, [], NOW, DEFAULT_EXEC, [trade("urn:prp-order:1-limit", NOW - 60_000)])).toEqual([]);
+      expect(cancelled).toEqual([]);
+    });
+    test("a trade older than the grace period, and a second read that agrees: the ladder is tidied", async () => {
+      const { c, cancelled } = client();
+      const out = await sweepLadders(c, "urn:prp-account:TEST", lad, [], NOW, DEFAULT_EXEC, [trade("urn:prp-order:1-limit", NOW - 30 * 60_000)]);
+      expect(cancelled).toHaveLength(5);
+      expect(out.join()).toContain("trade is closed");
+    });
+    test("past its TTL the unfilled entries still go, the stops stay", async () => {
+      const { c, cancelled } = client();
+      await sweepLadders(c, "urn:prp-account:TEST", lad, [], NOW + 7 * 3_600_000, DEFAULT_EXEC);
+      expect(cancelled).toEqual(["urn:prp-order:0-limit"]);
+    });
+    test("a market rung with no stamp is taken as filled by the end of its id bucket, not at the bucket's start", async () => {
+      // Bucket 09:00, really placed 09:12, run at 09:13: twelve minutes after the bucket began is past a grace
+      // period counted from there, one minute after the placement is not.
+      const born = idBucket(NOW, LADDER_ID_BUCKET_MS);
+      const young = ladderOrders(true).map((x) => ({ ...x, intentId: ladderId(born, "s", Number(x.orderId.split(":")[2]![0]), x.type === "limit" || x.type === "market" ? "entry" : x.type === "stop_market" ? "stop" : "tp") }));
+      const { c, cancelled } = client();
+      expect(NOW - born).toBeGreaterThan(DEFAULT_EXEC.ladder.closedGraceMin * 60_000);
+      expect(await sweepLadders(c, "urn:prp-account:TEST", young, [], NOW, DEFAULT_EXEC)).toEqual([]);
+      expect(cancelled).toEqual([]);
+    });
   });
   test("a position spelled in another case than its orders is still the ladder's position", async () => {
     const { c, cancelled } = client();

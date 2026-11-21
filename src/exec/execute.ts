@@ -106,7 +106,7 @@ export function countEntriesToday(orders: Array<Record<string, unknown>>, now: n
   return manual + ladders.size;
 }
 
-export async function readAccount(client: ProprClient, env: Env, now: number, leverage: AccountSnapshot["firmLeverage"]): Promise<AccountSnapshot & { orders: Array<Record<string, unknown>> }> {
+export async function readAccount(client: ProprClient, env: Env, now: number, leverage: AccountSnapshot["firmLeverage"]): Promise<AccountSnapshot & { orders: Array<Record<string, unknown>>; trades: Array<Record<string, string>> }> {
   const attempts = await client.activeAttempts();
   const wanted = env.PROPR_ACCOUNT_ID?.trim();
   const attempt = wanted ? attempts.find((a) => a.accountId === wanted) : attempts[0];
@@ -135,6 +135,7 @@ export async function readAccount(client: ProprClient, env: Env, now: number, le
     working: [...new Set(orders.filter((o) => isEntry(o) && isOpen(o)).map((o) => String(o.base ?? o.asset)))],
     firmLeverage: leverage,
     orders,
+    trades,
   };
 }
 
@@ -147,8 +148,11 @@ export function simulatedAccount(env: Env, leverage: AccountSnapshot["firmLevera
  * over (some rung filled, the position is gone: the stop or target hit) or when the ladder is older than its TTL. Once
  * the position is gone the ladder's leftover stops and targets go too. Your own orders are never touched.
  * "Gone" after a fill is never taken from one read: the last fill must be older than the grace period and a second
- * read of the positions must agree, or the stops stay (an empty read right after a fill is lag, not a closed trade). */
-export async function sweepLadders(client: ProprClient, accountId: string, orders: Array<Record<string, unknown>>, positions: OpenPosition[], now: number, cfg: ExecConfig): Promise<string[]> {
+ * read of the positions must agree, or the stops stay (an empty read right after a fill is lag, not a closed trade).
+ * A second read that fails agrees with nothing. The fill time is the order's own update stamp, or the time of a trade
+ * that names the order (`trades`: today's, as readAccount fetched them); a market rung fills when it is created. A
+ * resting rung with none of those has an unknown fill time, and then the stops and targets stay for that run. */
+export async function sweepLadders(client: ProprClient, accountId: string, orders: Array<Record<string, unknown>>, positions: OpenPosition[], now: number, cfg: ExecConfig, trades: Array<Record<string, string>> = []): Promise<string[]> {
   const out: string[] = [];
   const ladders = new Map<string, Array<Record<string, unknown>>>();
   for (const o of orders) {
@@ -166,9 +170,24 @@ export async function sweepLadders(client: ProprClient, accountId: string, order
     const ageH = (now - born) / 3_600_000;
     let gone = !hasPos;
     if (anyFilled && gone) {
-      // Propr documents no fill time on an order: take the latest stamp it carries, never earlier than the ladder.
-      const lastFill = Math.max(born, ...filled.map((o) => Date.parse(String(o.updatedAt ?? o.filledAt ?? o.createdAt ?? ""))).filter(Number.isFinite));
-      if (now - lastFill < cfg.ladder.closedGraceMin * 60_000) gone = false;
+      // Propr documents no fill time on an order. An order's createdAt is not one: a resting rung fills long after it.
+      const time = (v: unknown) => {
+        const t = Date.parse(String(v ?? ""));
+        return Number.isFinite(t) ? t : null;
+      };
+      const fillTime = (o: Record<string, unknown>): number | null => {
+        const own = time(o.updatedAt ?? o.filledAt);
+        if (own != null) return own;
+        const traded = trades.filter((t) => t.orderId != null && t.orderId === o.orderId).map((t) => time(t.executedAt ?? t.createdAt)).filter((t): t is number => t != null);
+        if (traded.length) return Math.max(...traded);
+        // A market rung fills as it is created: by its own stamp, else no later than the end of the ladder's id bucket.
+        return o.type === "market" ? (time(o.createdAt) ?? born + LADDER_ID_BUCKET_MS) : null;
+      };
+      const fills = filled.map(fillTime);
+      if (fills.some((t) => t == null)) {
+        gone = false;
+        if (list.some((o) => isOpen(o) && !isEntry(o))) out.push(`${coin}: stops and targets kept, a filled rung carries no fill time, so a closed trade cannot be told from a lagging positions read: cancel them by hand if the trade is over`);
+      } else if (now - Math.max(born, ...(fills as number[])) < cfg.ladder.closedGraceMin * 60_000) gone = false;
       else {
         const again = await settle(client.positions(accountId));
         gone = again.ok && !again.value.some((p) => livePos(p) && sameCoin(p.base || p.asset, coin) && (p.positionSide === "short" ? "short" : "long") === side);
@@ -339,14 +358,14 @@ export async function runExecutor(opts: { report: Report; env: Env; fetch?: Fetc
     const lev = await firmLeverage(base, f, cfg);
     if (client) {
       const read = await readAccount(client, env, now, lev);
-      const { orders, ...snap } = read;
+      const { orders, trades, ...snap } = read;
       account = snap;
       let seen = orders;
       if (mode === "live") {
-        rep.sweep = await sweepLadders(client, snap.accountId!, orders, snap.positions, now, cfg);
+        rep.sweep = await sweepLadders(client, snap.accountId!, orders, snap.positions, now, cfg, trades);
         if (rep.sweep.length) {
           const again = await readAccount(client, env, now, lev);
-          const { orders: reread, ...fresh } = again;
+          const { orders: reread, trades: _t, ...fresh } = again;
           account = fresh;
           seen = reread;
         }
