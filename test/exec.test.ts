@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { convictionScore, DEFAULT_EXEC, execConfigFromEnv } from "../src/exec/config.ts";
-import { countEntriesToday, estimateDayStart, ladderRequests, pendingLadderRisk, resolveMode, runExecutor, sweepLadders } from "../src/exec/execute.ts";
+import { countEntriesToday, estimateDayStart, ladderRequests, pendingLadderRisk, readAccount, resolveMode, runExecutor, sweepLadders } from "../src/exec/execute.ts";
 import { executionAlert, renderExecution } from "../src/exec/format.ts";
 import { accountReasons, floorQty, ladderEdge, longShotReasons, openRisk, planOrder, roundPx } from "../src/exec/guards.ts";
 import { ProprClient, proprBaseUrl, scrub } from "../src/exec/propr.ts";
@@ -501,6 +501,58 @@ function fakeNet(opts: { stopStatus?: string; limitStopStatus?: string } = {}) {
   }) as typeof fetch;
   return { f, calls };
 }
+
+describe("Propr reader: every page, not the first", () => {
+  /** A Propr that pages by limit/offset and, like the real one, serves 20 rows when no limit is asked. */
+  function paged(lists: Record<string, Array<Record<string, unknown>>>) {
+    const urls: string[] = [];
+    const f = (async (input: RequestInfo | URL) => {
+      const u = new URL(String(input));
+      urls.push(u.pathname.replace("/v1", "") + u.search);
+      const name = Object.keys(lists).find((k) => u.pathname.endsWith(k));
+      if (!name) return new Response(JSON.stringify({ balance: "25000" }), { status: 200 });
+      const limit = Number(u.searchParams.get("limit") ?? 20);
+      const offset = Number(u.searchParams.get("offset") ?? 0);
+      const all = lists[name]!.filter((r) => !u.searchParams.get("status") || r.status === u.searchParams.get("status"));
+      return new Response(JSON.stringify({ data: all.slice(offset, offset + limit) }), { status: 200 });
+    }) as typeof fetch;
+    return { c: new ProprClient(KEY, undefined, f), urls };
+  }
+  const filler = (k: number) => Array.from({ length: k }, (_, i) => ({ orderId: `old-${i}`, type: "limit", status: "cancelled", base: "ETH", reduceOnly: false, createdAt: "2026-11-01T00:00:00Z" }));
+
+  test("an open stop behind 150 older orders is still found, so its position is not read as unprotected", async () => {
+    const stop = { orderId: "S", type: "stop_market", status: "open", base: "BTC", positionSide: "long", reduceOnly: true, quantity: "0.02", triggerPrice: "67000" };
+    const { c, urls } = paged({
+      "/challenge-attempts": [{ accountId: "urn:prp-account:TEST", status: "active", initialBalance: "25000" }],
+      "/positions": [{ positionId: "P", base: "BTC", positionSide: "long", quantity: "0.02", entryPrice: "68900", markPrice: "68900", status: "open" }],
+      "/orders": [...filler(150), stop],
+      "/trades": [],
+    });
+    expect(await c.orders("urn:prp-account:TEST")).toHaveLength(151);
+    expect(urls.filter((u) => u.includes("/orders?"))).toEqual(["/accounts/urn%3Aprp-account%3ATEST/orders?limit=100&offset=0", "/accounts/urn%3Aprp-account%3ATEST/orders?limit=100&offset=100"]);
+    const a = await readAccount(c, { PROPR_ACCOUNT_ID: "urn:prp-account:TEST" }, NOW, DEFAULT_EXEC.firm.fallbackLeverage);
+    expect(a.positions[0]!.stop).toBe(67000);
+    expect(accountReasons(a, DEFAULT_EXEC)).toEqual([]);
+  });
+  test("the account is found past the first page of attempts, and a passed (funded) one counts; failed ones do not", async () => {
+    const attempts = [...Array.from({ length: 120 }, (_, i) => ({ accountId: `urn:prp-account:OLD${i}`, status: "failed" })), { accountId: "urn:prp-account:FUNDED", status: "passed", initialBalance: "50000" }];
+    const { c } = paged({ "/challenge-attempts": attempts, "/positions": [], "/orders": [], "/trades": [] });
+    expect((await c.activeAttempts()).map((a) => a.accountId)).toEqual(["urn:prp-account:FUNDED"]);
+    expect((await readAccount(c, { PROPR_ACCOUNT_ID: "urn:prp-account:FUNDED" }, NOW, DEFAULT_EXEC.firm.fallbackLeverage)).startingBalance).toBe(50_000);
+  });
+  test("pages are bounded at ten, and trades stop at the start of the day", async () => {
+    const many = paged({ "/orders": filler(1500) });
+    expect(await many.c.orders("A")).toHaveLength(1000);
+    expect(many.urls).toHaveLength(10);
+    const day = Date.UTC(2026, 10, 14);
+    const trades = Array.from({ length: 450 }, (_, i) => ({ executedAt: new Date(NOW - i * 3 * 60_000).toISOString(), realizedPnl: "-1", fee: "0" }));
+    const t = paged({ "/trades": trades });
+    const got = await t.c.trades("A", day);
+    // 09:13 back to midnight at one trade every three minutes is 185 trades: two pages, not five.
+    expect(t.urls).toHaveLength(2);
+    expect(estimateDayStart(25_000, {}, got, NOW)).toBe(25_185);
+  });
+});
 
 describe("executor end to end", () => {
   test("dry run with no key: logs the exact ladder for BTC, skips ETH, sends nothing", async () => {

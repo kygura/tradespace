@@ -113,7 +113,7 @@ export async function readAccount(client: ProprClient, env: Env, now: number, le
   const attempt = wanted ? attempts.find((a) => a.accountId === wanted) : attempts[0];
   if (!attempt) throw new Error(wanted ? "PROPR_ACCOUNT_ID is not an active challenge or funded account" : "no active Propr account");
   const accountId = String(attempt.accountId);
-  const [acct, pos, orders, trades] = await Promise.all([client.account(accountId), client.positions(accountId), client.orders(accountId), client.trades(accountId)]);
+  const [acct, pos, orders, trades] = await Promise.all([client.account(accountId), client.positions(accountId), client.orders(accountId), client.trades(accountId, utcMidnight(now))]);
   const balance = firstNum(acct, ["balance"]);
   if (balance == null) throw new Error("account balance missing from Propr's answer");
   const upnl = firstNum(acct, ["totalUnrealizedPnl"]) ?? 0;
