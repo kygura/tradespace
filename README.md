@@ -64,18 +64,21 @@ bun test
 
 ## Alerts every 4–8 hours
 
-Four ways, cheapest first:
+Five ways, cheapest first:
 
 1. **The Claude routine** that already runs at 9:13, 13:13, 17:13 and 21:13 (Canary time) can run this scan and post what it finds.
 2. **Your own machine**: cron `13 */6 * * * cd perp-radar && bun run scan --notify`.
-3. **GitHub Actions** (on): `.github/workflows/scan.yml` runs at 09:13, 13:13, 17:13 and 21:13 UTC, about 120 Actions minutes a month, and can also be started by hand. Each run's table is in the run's summary and its JSON in the run's artifact. Add `NTFY_TOPIC` as a repo secret to get pushes.
-4. **A server (optional)**: `src/scheduler.ts` in a small container, same four UTC slots. See the next section. Use it only instead of Actions, never alongside it, or every slot runs twice and sends duplicate alerts.
+3. **The desk's server on Vercel** (on): `vercel.json`, `schedules.scan`, calls `GET /api/cron/scan` at 09:13, 13:13, 17:13 and 21:13 UTC, the same run as `--notify --publish --routine`, with the executor only when `CRON_EXECUTE=true`. Setup and variables: `docs/routine.md`, "On the desk server (Vercel)".
+4. **GitHub Actions** (by hand only): `.github/workflows/scan.yml` has no schedule; start it with Run workflow. The run's table is in its summary and its JSON in its artifact. It keeps its own repeat state, so a hand run can repeat an alert the server already sent.
+5. **A server (optional)**: `src/scheduler.ts` in a small container, same four UTC slots. See the next section.
+
+Schedule the scan in one place only. Each of these keeps its own repeat state (the desk's store, the Actions cache, the server's `state/` folder), so two schedules on the same slots send every alert twice, fire the routine twice, and with the executor live could place the same idea twice.
 
 ## Scan on the Hetzner box (Coolify), optional
 
-Actions runs the scan today. Deploy this only if you move the scan off Actions, and then drop the `schedule:` trigger from `.github/workflows/scan.yml` (keep `workflow_dispatch`) in the same change.
+Vercel runs the scan today. Deploy this only if you move the scan off Vercel, and then remove `schedules.scan` from `vercel.json` in the same change.
 
-`bun run scheduler` stays up and runs `bun run src/cli.ts --notify --execute --publish --routine` at 09:13, 13:13, 17:13 and 21:13 UTC, the same run Actions made: state in `state/`, the Today feed to Upstash, pushes to ntfy, the Propr executor (dry run unless `PROPR_LIVE` says otherwise). Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
+`bun run scheduler` stays up and runs `bun run src/cli.ts --notify --execute --publish --routine` at 09:13, 13:13, 17:13 and 21:13 UTC, the same run as the Actions workflow: state in `state/`, the Today feed to Upstash, pushes to ntfy, the Propr executor (dry run unless `PROPR_LIVE` says otherwise). Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
 
 In Coolify:
 
