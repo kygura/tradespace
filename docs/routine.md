@@ -85,7 +85,7 @@ Vercel project environment variables:
 | `NTFY_TOPIC` | Pushes for fresh ideas (optional). |
 | `CYCLE` | `off` skips the regime's cycle overlay (optional). The overlay is computed locally once a UTC day. |
 | `BGEOMETRICS_TOKEN` | A bitcoin-data.com key for the overlay (optional, sent as `?token=`). |
-| `CRON_EXECUTE` | `true` runs the Propr executor in the scheduled scan, by its own rules (dry run unless `PROPR_LIVE=true`). Unset: no orders from the server. |
+| `CRON_EXECUTE` | `true` runs the Propr executor in the scheduled scan, by its own rules (dry run unless `PROPR_LIVE=true`). Unset: no orders from the server. If the desk's saved settings cannot be read, the executor does not run that run and a push says so. |
 | `ROUTINE_MIN_SCORE` | The score bar for idea events (optional, default 4). |
 
 Run the scan in one place only. `.github/workflows/scan.yml` has no `schedule:` trigger (it runs by hand), and the

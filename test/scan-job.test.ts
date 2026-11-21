@@ -68,6 +68,70 @@ describe("scheduled scan job", () => {
     expect(executed).toBe(true);
   });
 
+  const placed = { mode: "live", modeReason: "x", at: "", decisions: [{ coin: "BTC", side: "long", setup: "fade_extension", status: "placed", reasons: [] }] };
+  const DESK = { KV_REST_API_URL: "https://able-cat-123.upstash.io", KV_REST_API_TOKEN: "t" };
+  /** net(), with Upstash answering the desk-settings read with `settings` (a Response, or a throw). */
+  function deskNet(settings: () => Response) {
+    const n = net();
+    const f = (async (url: string, init: RequestInit = {}) => (String(url) === DESK.KV_REST_API_URL ? (n.calls.push({ url: String(url), body: String(init.body ?? "") }), settings()) : n.f(url, init))) as unknown as typeof fetch;
+    return { f, calls: n.calls };
+  }
+
+  test("after the executor has run, a failing store stops nothing: the order is pushed, published and sent to the routine", async () => {
+    const kv = new MemoryKv();
+    const set = kv.set.bind(kv);
+    kv.set = async (key, value) => {
+      if (key === STATE_KEY) throw new Error("Storage error: 503");
+      return set(key, value);
+    };
+    const { f, calls } = deskNet(() => new Response(JSON.stringify({ result: null })));
+    const env = { ...ROUTINE, ...DESK, CRON_EXECUTE: "true", NTFY_TOPIC: "topic" };
+    const res = await runScanJob({ env, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: (async () => placed) as never });
+    expect(res.status).toBe("done");
+    if (res.status !== "done") return;
+    const ntfy = calls.filter((c) => c.url.startsWith("https://ntfy.sh/"));
+    expect(ntfy.some((c) => c.body.includes("SENT BTC LONG"))).toBe(true);
+    expect(ntfy.some((c) => c.body.includes("next run can repeat"))).toBe(true);
+    expect(calls.some((c) => c.url.endsWith("/pipeline") && c.body.includes("placed"))).toBe(true);
+    const routine = calls.find((c) => c.url.includes("/routines/"));
+    expect(JSON.parse(routine!.body).text).toContain("placed BTC long");
+    expect(res.log).toContain("state: FAILED (Storage error: 503)");
+    expect(res.log.findIndex((l) => l.startsWith("ntfy (propr): sent"))).toBeLessThan(res.log.findIndex((l) => l.startsWith("state:")));
+    expect(await kv.get(LOCK_KEY)).toBeNull();
+  });
+
+  test("an executor that throws is pushed as an error, and the scan's own alerts still go out", async () => {
+    const { f, calls } = net();
+    const boom = (async () => {
+      throw new Error("propr 502");
+    }) as never;
+    const kv = new MemoryKv();
+    const res = await runScanJob({ env: { CRON_EXECUTE: "true", NTFY_TOPIC: "topic" }, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: boom });
+    expect(res.status).toBe("done");
+    const bodies = calls.filter((c) => c.url.startsWith("https://ntfy.sh/")).map((c) => c.body);
+    expect(bodies.some((b) => b.includes("propr 502") && b.includes("check the Propr account"))).toBe(true);
+    expect(bodies.some((b) => b.includes("BTC LONG"))).toBe(true);
+    expect(await kv.get(STATE_KEY)).toMatchObject({ hlOi: { BTC: { oi: 1 } } });
+  });
+
+  test("desk settings that cannot be read: the executor does not run, and the run says so", async () => {
+    for (const down of [() => new Response("", { status: 503 }), () => Promise.reject(new Error("timeout")) as never]) {
+      const { f, calls } = deskNet(down);
+      let executed = false;
+      const env = { ...DESK, CRON_EXECUTE: "true", PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a", NTFY_TOPIC: "topic" };
+      const res = await runScanJob({ env, kv: new MemoryKv(), fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: (async () => ((executed = true), placed)) as never });
+      expect(executed).toBe(false);
+      expect(res.status).toBe("done");
+      if (res.status !== "done") return;
+      expect(res.report.execution).toBeUndefined();
+      expect(res.log.some((l) => l.startsWith("executor: not run, settings unreadable"))).toBe(true);
+      const ntfy = calls.filter((c) => c.url.startsWith("https://ntfy.sh/")).map((c) => c.body);
+      expect(ntfy.some((b) => b.includes("settings unreadable") && b.includes("No order was sent"))).toBe(true);
+      expect(ntfy.some((b) => b.includes("BTC LONG"))).toBe(true);
+      expect(calls.find((c) => c.url.endsWith("/pipeline"))!.body).toContain("settings unreadable");
+    }
+  });
+
   test("the same slot delivered twice at once runs once", async () => {
     const kv = new MemoryKv();
     const seen: unknown[] = [];

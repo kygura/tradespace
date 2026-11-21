@@ -3,11 +3,13 @@
 //
 // The Propr executor runs only when CRON_EXECUTE=true, and then by its own rules (a dry run unless PROPR_LIVE=true and
 // the key and account are set). Without CRON_EXECUTE the desk's server places no order.
+// It does not run when the desk's saved settings cannot be read (src/feed.ts, executorSettings): the run says so in its
+// log and a push, and the scan and its alerts go ahead.
 import { DEFAULT_CONFIG } from "./config.ts";
 import { alertText } from "./format.ts";
 import { executionAlert } from "./exec/format.ts";
 import { runExecutor } from "./exec/execute.ts";
-import { fetchPageSettings, mergeSettings, publishReport } from "./feed.ts";
+import { executorSettings, publishReport } from "./feed.ts";
 import type { Fetch } from "./http.ts";
 import type { Kv } from "./journal/store.ts";
 import { notify } from "./notify.ts";
@@ -53,22 +55,55 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     const report = run.report;
     const log: string[] = [`scan: ${report.ideas.length} idea(s), ${report.watch.length} on watch`];
 
+    const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
+    /** One reporting step. A step that throws is logged and the next ones still run; null logs nothing. */
+    const step = async (name: string, fn: () => Promise<string | null>) => {
+      try {
+        const out = await fn();
+        if (out != null) log.push(`${name}: ${out}`);
+        return true;
+      } catch (e) {
+        log.push(`${name}: FAILED (${why(e)})`);
+        return false;
+      }
+    };
+
     let settingsNote = "server variables";
+    /** The executor was due and did not run, or stopped part-way: pushed below, never only logged. */
+    let execProblem: { title: string; body: string } | null = null;
     if (env.CRON_EXECUTE?.trim().toLowerCase() === "true") {
-      const page = await fetchPageSettings(env, f);
-      settingsNote = page.note;
-      report.execution = await (deps.executorFn ?? runExecutor)({ report, env: mergeSettings(env, page.env), fetch: f, now });
-      log.push(`executor: ${report.execution.mode}, ${report.execution.decisions.length} decision(s)`);
+      try {
+        const settings = await executorSettings(env, f);
+        settingsNote = settings.note;
+        if (settings.env) {
+          report.execution = await (deps.executorFn ?? runExecutor)({ report, env: settings.env, fetch: f, now });
+          log.push(`executor: ${report.execution.mode}, ${report.execution.decisions.length} decision(s)`);
+        } else {
+          // Fail closed: without the saved settings the desk's pause and its tightened values are unknown.
+          execProblem = { title: "Propr executor not run", body: `${settings.note}. No order was sent this run; the scan and its alerts went ahead.` };
+          log.push(`executor: not run, ${settings.note}`);
+        }
+      } catch (e) {
+        execProblem = { title: "Propr executor error", body: `The executor stopped with: ${why(e)}. It may have sent orders before that: check the Propr account.` };
+        log.push(`executor: FAILED (${why(e)})`);
+      }
     } else log.push("executor: off (CRON_EXECUTE is not true)");
 
-    await kv.set(STATE_KEY, run.state);
-    log.push(`feed: ${await publishReport(report, env, settingsNote, f)}`);
-    const a = alertText(report);
-    log.push(`ntfy: ${a ? await notify(a.title, a.body, env, f) : "nothing fresh to push"}`);
-    const x = report.execution ? executionAlert(report.execution) : null;
-    if (x) log.push(`ntfy (propr): ${await notify(x.title, x.body, env, f)}`);
-    const r = await fireRoutine(report, env, f);
-    log.push(`routine: ${r.status}, ${r.detail}${r.sessionUrl ? ` (${r.sessionUrl})` : ""}`);
+    // The executor may have sent orders by now, so nothing below may stop the rest: each step is caught on its own, and
+    // the executor's own push goes first, ahead of the store and the feed.
+    const x = report.execution ? executionAlert(report.execution) : execProblem;
+    await step("ntfy (propr)", async () => (x ? notify(x.title, x.body, env, f) : null));
+    const saved = await step("state", async () => (await kv.set(STATE_KEY, run.state), null));
+    await step("feed", () => publishReport(report, env, settingsNote, f));
+    await step("ntfy", async () => {
+      const a = alertText(report);
+      return a ? notify(a.title, a.body, env, f) : "nothing fresh to push";
+    });
+    if (!saved) await step("ntfy (state)", () => notify("perp-radar: scan state not saved", "The store refused this run's state, so the next run can repeat this run's alerts.", env, f));
+    await step("routine", async () => {
+      const r = await fireRoutine(report, env, f);
+      return `${r.status}, ${r.detail}${r.sessionUrl ? ` (${r.sessionUrl})` : ""}`;
+    });
     return { status: "done", report, log };
   } finally {
     // Only our own lock: a run that outlived the expiry must not free the lock of the run that took over.

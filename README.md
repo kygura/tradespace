@@ -436,6 +436,8 @@ The Trading Desk page opens on **Today**: every idea of today's runs with the la
 
 The page can only retune or pause the executor. It never sees or sets `PROPR_LIVE`, `PROPR_API_KEY` or `PROPR_ACCOUNT_ID`; its pause can turn the kill switch on, never off; every value is clamped to the same ranges as the repo variables.
 
+If settings are kept on the desk but cannot be read at the start of a run (the store is down or answers with an error), the executor does not run at all that run: on the repo variables alone the pause and every tightened value would be lost. The scan, the feed and the idea alerts go ahead, and the run says `Propr executor not run: settings unreadable (...)` in its log and in a push. Nothing saved yet is not a failure: the repo variables apply. The settings are read on every `--execute` run, with or without `--publish`.
+
 The scan sends each run to every target that's set:
 
 - **Upstash Redis (the web app):** repo variable `KV_REST_API_URL` (`https://<name>.upstash.io`; nothing else is
@@ -446,7 +448,7 @@ The scan sends each run to every target that's set:
 1. Run `sql/trading-desk-feed.sql` once in the Supabase project the page reads (hypertrade's). Two tables, RLS on with no policies, so only the service role and the SQL editor reach them; runs older than 14 days are pruned.
 2. Repo variable `SUPABASE_URL` (`https://<ref>.supabase.co`; nothing else is accepted) and repo secret `SUPABASE_SERVICE_ROLE_KEY`.
 
-Each run then logs `Trading Desk feed: sent` and `Executor settings: page settings (saved ...)` or `repo variables (...)`. With `--execute`, `execution.previews` holds the ladder for every idea, filtered or not, against the account as it stood before the run's own orders; `execution.decisions` is still what the executor did. Previews read only public prices and Propr's public leverage limits (plus the account, read-only, when a key is set); they send nothing.
+Each run then logs `Trading Desk feed: sent` and `Executor settings: page settings (saved ...)`, `repo variables (...)` or `settings unreadable (...)`. With `--execute`, `execution.previews` holds the ladder for every idea, filtered or not, against the account as it stood before the run's own orders; `execution.decisions` is still what the executor did. Previews read only public prices and Propr's public leverage limits (plus the account, read-only, when a key is set); they send nothing.
 
 ## Output
 

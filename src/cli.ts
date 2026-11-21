@@ -4,16 +4,17 @@
 //   bun run scan --json               print the report as JSON only
 //   bun run scan --coins BTC,ETH,SOL  scan just these coins (the regime still reads the core coins)
 //   bun run scan --notify             push fresh ideas to ntfy (NTFY_TOPIC)
-//   bun run scan --execute            run the Propr executor on the ideas (dry run unless PROPR_LIVE=true, see README)
+//   bun run scan --execute            run the Propr executor on the ideas (dry run unless PROPR_LIVE=true, see README);
+//                                     the desk's saved settings apply, and if they cannot be read it does not run
 //   bun run scan --publish            send the run to the Trading Desk page's table (needs SUPABASE_URL and
-//                                     SUPABASE_SERVICE_ROLE_KEY); with --execute, the page's saved settings apply too
+//                                     SUPABASE_SERVICE_ROLE_KEY)
 //   bun run scan --routine            fire the Claude routine when the run has an event worth a look (src/routine.ts;
 //                                     needs CLAUDE_ROUTINE_URL and CLAUDE_ROUTINE_TOKEN)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { DEFAULT_CONFIG } from "./config.ts";
 import { alertText, renderReport } from "./format.ts";
 import { executionAlert, renderExecution } from "./exec/format.ts";
-import { fetchPageSettings, mergeSettings, publishReport } from "./feed.ts";
+import { executorSettings, publishReport } from "./feed.ts";
 import { runExecutor } from "./exec/execute.ts";
 import { fireRoutine } from "./routine.ts";
 import { notify } from "./notify.ts";
@@ -42,21 +43,33 @@ const coins = opt("coins")?.split(",").map((s) => s.trim()).filter(Boolean);
 const cycle = process.env.CYCLE?.trim().toLowerCase() !== "off";
 const { report, state } = await scan({ config: DEFAULT_CONFIG, state: loadState(), coins, cycle, env: process.env });
 let settingsNote = "repo variables";
+let execSkipped: string | null = null;
 if (flag("execute")) {
-  const page = flag("publish") ? await fetchPageSettings(process.env) : null;
-  if (page) settingsNote = page.note;
-  report.execution = await runExecutor({ report, env: page ? mergeSettings(process.env, page.env) : process.env });
+  // The desk's saved settings (pause included) are read on every executing run, with or without --publish. If they
+  // cannot be read the executor does not run: see executorSettings.
+  const settings = await executorSettings(process.env);
+  settingsNote = settings.note;
+  if (settings.env) report.execution = await runExecutor({ report, env: settings.env });
+  else execSkipped = `Propr executor not run: ${settings.note}. No order was sent this run.`;
 }
 
-mkdirSync("state", { recursive: true });
-writeFileSync(STATE, JSON.stringify(state));
-mkdirSync(OUT, { recursive: true });
 const json = JSON.stringify(report, null, 2);
-writeFileSync(`${OUT}/latest.json`, json);
-writeFileSync(`${OUT}/${report.generatedAt.replace(/[:.]/g, "-")}.json`, json);
+// The executor may have sent orders by now: a failed write must not stop the feed, the pushes and the routine below.
+try {
+  mkdirSync("state", { recursive: true });
+  writeFileSync(STATE, JSON.stringify(state));
+  mkdirSync(OUT, { recursive: true });
+  writeFileSync(`${OUT}/latest.json`, json);
+  writeFileSync(`${OUT}/${report.generatedAt.replace(/[:.]/g, "-")}.json`, json);
+} catch (e) {
+  console.error(`state/report not written (the next run can repeat this run's alerts): ${e instanceof Error ? e.message : String(e)}`);
+  process.exitCode = 1;
+}
 
 if (flag("json")) console.log(json);
 else console.log(renderReport(report) + (report.execution ? `\n\n${renderExecution(report.execution)}\nExecutor settings: ${settingsNote}` : ""));
+
+if (execSkipped) console.error(execSkipped);
 
 if (flag("publish")) console.error(`Trading Desk feed: ${await publishReport(report, process.env, settingsNote)}`);
 
@@ -65,6 +78,7 @@ if (flag("notify")) {
   console.error(a ? `ntfy: ${await notify(a.title, a.body, process.env)}` : "ntfy: nothing fresh to push");
   const x = report.execution ? executionAlert(report.execution) : null;
   if (x) console.error(`ntfy (propr): ${await notify(x.title, x.body, process.env)}`);
+  if (execSkipped) console.error(`ntfy (propr): ${await notify("Propr executor not run", execSkipped, process.env)}`);
 }
 
 if (flag("routine")) {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { execConfigFromEnv } from "../src/exec/config.ts";
 import { resolveMode } from "../src/exec/execute.ts";
-import { REDIS_KEYS, cleanDeskSettings, feedRow, feedTarget, fetchPageSettings, mergeSettings, publishReport, redisTarget, settingsToEnv } from "../src/feed.ts";
+import { REDIS_KEYS, cleanDeskSettings, feedRow, feedTarget, executorSettings, fetchPageSettings, mergeSettings, publishReport, redisTarget, settingsToEnv } from "../src/feed.ts";
 import type { Report } from "../src/types.ts";
 
 const KEY = "sb_secret_TESTKEY_never_print_me";
@@ -60,7 +60,7 @@ describe("page settings", () => {
     expect(cfg.risk.maxLeverage).toBe(5);
   });
 
-  test("fetch: row, empty, error, feed off; the key never leaks", async () => {
+  test("fetch: row, empty, error, feed off; the key never leaks; only a failed read is unreadable", async () => {
     const seen: Array<{ url: string; init?: RequestInit }> = [];
     const ok = (async (u: any, init?: RequestInit) => {
       seen.push({ url: String(u), init });
@@ -68,16 +68,38 @@ describe("page settings", () => {
     }) as typeof fetch;
     const s = await fetchPageSettings(ENV, ok);
     expect(s.env).toEqual({ PROPR_RISK_PCT: "0.4" });
+    expect(s.readable).toBe(true);
     expect(seen[0]!.url).toBe("https://abcdefgh.supabase.co/rest/v1/perp_radar_settings?id=eq.1&select=settings,updated_at");
     expect(seen[0]!.init!.redirect).toBe("error");
     const empty = await fetchPageSettings(ENV, (async () => new Response("[]")) as any);
     expect(empty.env).toEqual({});
+    expect(empty.readable).toBe(true);
     const boom = await fetchPageSettings(ENV, (async () => {
       throw new Error(`refused ${KEY}`);
     }) as any);
-    expect(boom.env).toEqual({});
+    expect(boom.readable).toBe(false);
+    expect(boom.note).toContain("settings unreadable");
     expect(boom.note).not.toContain(KEY);
-    expect((await fetchPageSettings({}, ok)).note).toContain("feed off");
+    expect((await fetchPageSettings(ENV, (async () => new Response("nope", { status: 500 })) as any)).readable).toBe(false);
+    expect((await fetchPageSettings(ENV, (async () => new Response("{}")) as any)).readable).toBe(false);
+    const off = await fetchPageSettings({}, ok);
+    expect(off.note).toContain("feed off");
+    expect(off.readable).toBe(true);
+  });
+
+  test("the executor gets no env when the saved settings cannot be read (the pause would be lost)", async () => {
+    const repo = { ...ENV, PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
+    const paused = (async () => new Response(JSON.stringify([{ settings: { paused: true, leverage: 2 }, updated_at: "2026-11-14T18:00:00Z" }]))) as any;
+    const ok = await executorSettings(repo, paused);
+    expect(resolveMode(ok.env!).mode).toBe("killed");
+    expect(ok.env!.PROPR_LEVERAGE).toBe("2");
+    for (const down of [async () => new Response("", { status: 503 }), async () => new Response("not json"), async () => Promise.reject(new Error("timeout"))]) {
+      const s = await executorSettings(repo, down as any);
+      expect(s.env).toBeNull();
+      expect(s.note).toContain("settings unreadable");
+    }
+    // Nothing is saved anywhere: the repo's own variables are the settings.
+    expect((await executorSettings({ PROPR_RISK_PCT: "0.5" }, paused)).env).toEqual({ PROPR_RISK_PCT: "0.5", PROPR_LIVE: undefined, PROPR_API_KEY: undefined, PROPR_ACCOUNT_ID: undefined, PROPR_API_URL: undefined });
   });
 });
 
@@ -156,6 +178,12 @@ describe("redis feed (the Trading Desk web app)", () => {
     expect(s.updatedAt).toBe(doc.updatedAt);
     const none = await fetchPageSettings(RENV, (async () => new Response(JSON.stringify({ result: null }))) as any);
     expect(none.env).toEqual({});
+    expect(none.readable).toBe(true);
+    for (const body of ["", "{}", JSON.stringify({ error: "WRONGPASS" }), JSON.stringify({ result: "{not json" }), JSON.stringify({ result: "null" })]) {
+      const bad = await fetchPageSettings(RENV, (async () => new Response(body)) as any);
+      expect(bad.readable).toBe(false);
+      expect(bad.note).not.toContain(TOKEN);
+    }
   });
 
   test("the desk's settings are cleaned the same way the executor reads them", () => {
