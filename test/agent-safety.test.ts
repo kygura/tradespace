@@ -5,10 +5,11 @@ import { KeyStore, audit, readAudit } from "../src/core/auth.ts";
 import type { EditFn } from "../src/core/editor.ts";
 import { RISK_DEFAULTS, InputError, parseDryRun, parseLadderInput, planLadder, type RiskAccount } from "../src/core/risk.ts";
 import { DEFAULT_EXEC } from "../src/exec/config.ts";
+import { runExecutor } from "../src/exec/execute.ts";
 import { openRisk, planOrder } from "../src/exec/guards.ts";
 import type { AccountSnapshot } from "../src/exec/types.ts";
 import { isAgentId } from "../src/exec/ulid.ts";
-import type { Features, Idea } from "../src/types.ts";
+import type { Features, Idea, Report } from "../src/types.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
 
@@ -409,6 +410,39 @@ describe("concurrent ladders cannot each pass an aggregate guard", () => {
     const out = (await mcp(five().map((b, i) => toolCall(i + 1, "propr_place_ladder", b)))) as Array<{ id: number; result: { content: Array<{ text: string }> } }>;
     const status = [1, 2, 3, 4, 5].map((id) => JSON.parse(out.find((o) => o.id === id)!.result.content[0]!.text).status);
     expect(status).toEqual(["placed", "placed", "placed", "refused", "refused"]);
+  });
+  test("one MCP batch runs in the order sent: a read after a ladder sees the ladder's orders", async () => {
+    // Not a second ladder: those would queue on the account's lock anyway. A read takes no lock, so only the batch's
+    // own order makes it wait.
+    const net = fakeVenue();
+    const { mcp } = await setup(LIVE_ENV, net);
+    const out = (await mcp([toolCall(1, "propr_place_ladder", btcLadder({ dry_run: false })), toolCall(2, "propr_orders", { symbol: "BTC" }), toolCall(3, "propr_cancel", { symbol: "BTC" })])) as Array<{ id: number; result: { content: Array<{ text: string }> } }>;
+    const body = (id: number) => JSON.parse(out.find((o) => o.id === id)!.result.content[0]!.text);
+    expect(out.map((o) => o.id)).toEqual([1, 2, 3]);
+    expect(body(1).status).toBe("placed");
+    expect(body(2).orders).toHaveLength(9);
+    expect(body(3).would_cancel).toHaveLength(9);
+  });
+  test("an agent ladder and the scan's executor take turns on the account: one entries-a-day slot, one of them placed", async () => {
+    const net = fakeVenue();
+    // The executor asks Hyperliquid for mids, the agent for contexts.
+    const f = (async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes("hyperliquid") && String(init?.body ?? "").includes("allMids") ? new Response(JSON.stringify({ BTC: "68930" })) : net.f(input, init)) as typeof fetch;
+    const env = { ...LIVE_ENV, PROPR_LIVE: "true", PROPR_MAX_ENTRIES_PER_DAY: "1" };
+    const { post } = await setup(env, { ...net, f });
+    const feats = { mark: 68918, ret4hPct: -0.9, ret24hPct: -4.1, ret4hZ: -1.7, ret24hZ: -3.0, rangeZ: -5.0, range72h: { lo: 66000, hi: 76000, mid: 73500 }, hi24h: 72000, lo24h: 67500, atr1h: 600, fundingApr: 11, fundingZ: 0, fundingSpreadApr: null, oiChg4h: 0.006, oiChg24h: -0.055, oiChg4hZ: null, oiSource: "okx", regime: "long_liquidation", dayVolumeUsd: 3e9, oiUsd: 2e9 } as Features;
+    const idea: Idea = { coin: "BTC", side: "long", setup: "fade_extension", thesis: "", entry: 68918, stop: 67116, target: 73500, rr: 2.54, invalidation: "", signals: [{ kind: "price_deviation", source: "price", z: -5.0, text: "" }], score: 6.34 };
+    const report: Report = { generatedAt: new Date(NOW).toISOString(), venues: {}, universe: ["BTC"], sizeDecimals: { BTC: 5 }, ideas: [idea], watch: [], signals: {}, features: { BTC: feats } };
+    // Alone, each of them is placed.
+    const alone = fakeVenue();
+    const aloneF = (async (input: RequestInfo | URL, init?: RequestInit) => (String(init?.body ?? "").includes("allMids") ? new Response(JSON.stringify({ BTC: "68930" })) : alone.f(input, init))) as typeof fetch;
+    expect((await runExecutor({ report, env, fetch: aloneF, now: NOW })).decisions[0]!.status).toBe("placed");
+
+    const [agent, exec] = await Promise.all([post("/api/v1/propr/ladder", ethLadder({ dry_run: false })), runExecutor({ report, env, fetch: f, now: NOW })]);
+    const placed = [agent.body.status === "placed", exec.decisions[0]!.status === "placed"];
+    expect(placed.filter(Boolean)).toHaveLength(1);
+    expect([agent.body.reasons, exec.decisions[0]!.reasons].flat().join()).toMatch(/1 entries today, cap 1/);
+    expect(new Set(net.orders.filter((o) => o.reduceOnly === false).map((o) => o.base)).size).toBe(1);
   });
   test("with the default caps only two of the five are placed", async () => {
     const net = fakeVenue();

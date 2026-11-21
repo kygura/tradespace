@@ -357,7 +357,8 @@ in USD and the R:R to each target from the average and the worst fill. A live la
 linked to its order ids, with `reason` as its raw notes. `propr_cancel` keeps the stops of an open position;
 `propr_close` is a reduce-only market close. All three are dry runs unless `dry_run` is exactly `false` (or the
 string `"false"`); any other value that is not `true` is a 400, never a live order. Live calls run one at a time per
-account inside one server instance (two instances can still race), and an MCP batch runs in the order sent. If the
+account inside one server instance, and the scan executor's live run takes the same turn (two instances can still
+race), and an MCP batch runs in the order sent. If the
 journal draft cannot be written after the orders went out, the answer is still the placed ladder, with `order_ids` and
 `journal_error`: do not send it again.
 

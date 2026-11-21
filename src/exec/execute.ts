@@ -9,6 +9,7 @@ import { hlMids } from "../sources/hyperliquid.ts";
 import type { Report } from "../types.ts";
 import { execConfigFromEnv, type ExecConfig } from "./config.ts";
 import { accountReasons, dailyFloor, drawdownFloor, longShotReasons, planOrder } from "./guards.ts";
+import { accountLock } from "./lock.ts";
 import { OPEN_ORDER_STATUSES, ProprClient, ProprError, pickAttempt, proprBaseUrl, scrub, type ProprOrderRequest } from "./propr.ts";
 import type { AccountSnapshot, Decision, ExecutionReport, Mode, OpenPosition, OrderPlan } from "./types.ts";
 import { LADDER_ID_BUCKET_MS, idBucket, isAgentId, isLadderId, ladderId, ulidTime } from "./ulid.ts";
@@ -323,7 +324,15 @@ export function previewPlans(report: Report, screened: Array<{ i: Report["ideas"
   });
 }
 
-export async function runExecutor(opts: { report: Report; env: Env; fetch?: Fetch; now?: number; cfg?: ExecConfig }): Promise<ExecutionReport> {
+type ExecutorOpts = { report: Report; env: Env; fetch?: Fetch; now?: number; cfg?: ExecConfig };
+
+/** A live run holds the account's lock (src/exec/lock.ts) from its account read to its last order, like every
+ * order-changing agent call: an agent ladder and the scan's executor in one process take turns. */
+export function runExecutor(opts: ExecutorOpts): Promise<ExecutionReport> {
+  return resolveMode(opts.env).mode === "live" ? accountLock(opts.env, () => execute(opts)) : execute(opts);
+}
+
+async function execute(opts: ExecutorOpts): Promise<ExecutionReport> {
   const env = opts.env;
   const f = opts.fetch ?? fetch;
   const now = opts.now ?? Date.now();

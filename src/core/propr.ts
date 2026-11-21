@@ -7,6 +7,7 @@
 import { DEFAULT_EXEC } from "../exec/config.ts";
 import { firmLeverage, readAccount, simulatedAccount } from "../exec/execute.ts";
 import { accountReasons, floorQty } from "../exec/guards.ts";
+import { accountLock as serial } from "../exec/lock.ts";
 import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import type { AccountSnapshot } from "../exec/types.ts";
 import { AGENT_ID_BUCKET_MS, AGENT_TAG, idBucket, isAgentId, ulid } from "../exec/ulid.ts";
@@ -76,21 +77,6 @@ async function withDesk(ctx: TradeCtx): Promise<TradeCtx> {
   const desk = await fetchDeskSettings(ctx.kv);
   if (!desk.readable) throw new Error(`desk ${desk.note}: no new entry without knowing whether the desk is paused`);
   return { ...ctx, env: mergeSettings(ctx.env, desk.env) };
-}
-
-const chains = new Map<string, Promise<unknown>>();
-/** One order-changing call at a time per account: each reads the account, checks its guards and sends its orders
- * before the next one reads, so concurrent ladders cannot each pass a guard that only one of them fits under.
- * In-process only: two server instances (two warm Vercel functions) can still race each other. */
-function serial<T>(env: Env, fn: () => Promise<T>): Promise<T> {
-  const key = `${env.PROPR_API_URL?.trim() ?? ""}|${env.PROPR_ACCOUNT_ID?.trim() ?? ""}`;
-  const run = (chains.get(key) ?? Promise.resolve()).then(fn, fn);
-  const tail = run.catch(() => {});
-  chains.set(key, tail);
-  void tail.then(() => {
-    if (chains.get(key) === tail) chains.delete(key);
-  });
-  return run;
 }
 
 /** Live calls trade the account named on the server, never "the first active one" (the executor's rule too). */
