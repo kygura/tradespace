@@ -22,6 +22,7 @@ import {
   localDay,
   localHHMM,
   orderTypeReasons,
+  parseDryRun,
   parseLadderInput,
   pastSessionEnd,
   planLadder,
@@ -382,7 +383,6 @@ const liveGate = (ctx: TradeCtx, dry: boolean) => {
   return conn;
 };
 
-const bool = (v: unknown, dflt: boolean) => (v === undefined ? dflt : v === true || v === "true");
 const sym = (v: unknown) => {
   const s = String(v ?? "").trim().toUpperCase();
   if (!/^[A-Z0-9:]{1,20}$/.test(s)) throw new InputError("symbol: a coin like BTC");
@@ -394,7 +394,7 @@ const sym = (v: unknown) => {
 export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
   const symbol = sym(b.symbol);
   const orderId = typeof b.order_id === "string" && b.order_id.trim() ? b.order_id.trim() : null;
-  const dry = bool(b.dry_run, true);
+  const dry = parseDryRun(b.dry_run);
   const conn = liveGate(ctx, dry);
   const s = await snapshot(ctx, conn, ctx.now?.() ?? Date.now());
   const open = s.orders.filter((o) => isOpen(o) && coinOf(o) === symbol);
@@ -421,7 +421,7 @@ export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
 export async function proprClose(ctx: TradeCtx, b: Record<string, unknown>) {
   const symbol = sym(b.symbol);
   const side = b.side === "long" || b.side === "short" ? b.side : null;
-  const dry = bool(b.dry_run, true);
+  const dry = parseDryRun(b.dry_run);
   const conn = liveGate(ctx, dry);
   const now = ctx.now?.() ?? Date.now();
   const s = await snapshot(ctx, conn, now);

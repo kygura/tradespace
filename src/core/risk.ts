@@ -113,6 +113,14 @@ export type LadderInput = {
 
 export class InputError extends Error {}
 
+/** `dry_run` as sent. Absent (or null) is a dry run; only the boolean false or the string "false" is live. Anything
+ * else ("False", 0, "no"...) is an input error, never a guess: a typo must not send orders. */
+export function parseDryRun(v: unknown): boolean {
+  if (v == null || v === true || v === "true") return true;
+  if (v === false || v === "false") return false;
+  throw new InputError("dry_run: true or false (default true; only false sends orders)");
+}
+
 const posNum = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN);
 
 /** A raw request body as a ladder input, or every problem with it. `dry_run` defaults to true. */
@@ -145,7 +153,12 @@ export function parseLadderInput(raw: Record<string, unknown>): LadderInput {
   if (!(leverage >= 1)) errs.push("leverage: 1 or more");
   const reason = typeof raw.reason === "string" ? raw.reason.trim() : "";
   if (!reason) errs.push("reason: the thesis for the trade (it goes into the journal's trade review)");
-  const dry = raw.dry_run === undefined ? true : raw.dry_run === true || raw.dry_run === "true";
+  let dry = true;
+  try {
+    dry = parseDryRun(raw.dry_run);
+  } catch (e) {
+    errs.push((e as Error).message);
+  }
   if (errs.length) throw new InputError(errs.join("; "));
   return { symbol, side: side!, range_low: low, range_high: high, orders, total_risk_usd: usd, risk_pct: pct, stop, targets, leverage, dry_run: dry, reason: reason.slice(0, 4000) };
 }
