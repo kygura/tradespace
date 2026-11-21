@@ -4,6 +4,7 @@ import { countEntriesToday, estimateDayStart, ladderRequests, pendingLadderRisk,
 import { executionAlert, renderExecution } from "../src/exec/format.ts";
 import { accountReasons, floorQty, ladderEdge, longShotReasons, openRisk, planOrder, roundPx } from "../src/exec/guards.ts";
 import { ProprClient, proprBaseUrl, scrub } from "../src/exec/propr.ts";
+import { fillsSince, readPropr } from "../src/journal/propr-sync.ts";
 import type { AccountSnapshot } from "../src/exec/types.ts";
 import { LADDER_ID_BUCKET_MS, idBucket, isLadderId, isUlid, ladderId, ulid, ulidTime } from "../src/exec/ulid.ts";
 import type { Features, Idea, Report } from "../src/types.ts";
@@ -576,7 +577,7 @@ function fakeNet(opts: { stopStatus?: string; limitStopStatus?: string; orders?:
 
 describe("Propr reader: every page, not the first", () => {
   /** A Propr that pages by limit/offset and, like the real one, serves 20 rows when no limit is asked. */
-  function paged(lists: Record<string, Array<Record<string, unknown>>>) {
+  function paged(lists: Record<string, Array<Record<string, unknown>>>, ignoreOffset = false) {
     const urls: string[] = [];
     const f = (async (input: RequestInfo | URL) => {
       const u = new URL(String(input));
@@ -584,11 +585,11 @@ describe("Propr reader: every page, not the first", () => {
       const name = Object.keys(lists).find((k) => u.pathname.endsWith(k));
       if (!name) return new Response(JSON.stringify({ balance: "25000" }), { status: 200 });
       const limit = Number(u.searchParams.get("limit") ?? 20);
-      const offset = Number(u.searchParams.get("offset") ?? 0);
+      const offset = ignoreOffset ? 0 : Number(u.searchParams.get("offset") ?? 0);
       const all = lists[name]!.filter((r) => !u.searchParams.get("status") || r.status === u.searchParams.get("status"));
       return new Response(JSON.stringify({ data: all.slice(offset, offset + limit) }), { status: 200 });
     }) as typeof fetch;
-    return { c: new ProprClient(KEY, undefined, f), urls };
+    return { c: new ProprClient(KEY, undefined, f), urls, f };
   }
   const filler = (k: number) => Array.from({ length: k }, (_, i) => ({ orderId: `old-${i}`, type: "limit", status: "cancelled", base: "ETH", reduceOnly: false, createdAt: "2026-11-01T00:00:00Z" }));
 
@@ -611,6 +612,58 @@ describe("Propr reader: every page, not the first", () => {
     const { c } = paged({ "/challenge-attempts": attempts, "/positions": [], "/orders": [], "/trades": [] });
     expect((await c.activeAttempts()).map((a) => a.accountId)).toEqual(["urn:prp-account:FUNDED"]);
     expect((await readAccount(c, { PROPR_ACCOUNT_ID: "urn:prp-account:FUNDED" }, NOW, DEFAULT_EXEC.firm.fallbackLeverage)).startingBalance).toBe(50_000);
+  });
+  test("with no PROPR_ACCOUNT_ID only an active challenge is picked; a passed or funded account has to be named", async () => {
+    const funded = { accountId: "urn:prp-account:FUNDED", status: "passed", initialBalance: "50000" };
+    const challenge = { accountId: "urn:prp-account:CHALLENGE", status: "active", initialBalance: "25000" };
+    const lists = { "/positions": [], "/orders": [], "/trades": [] };
+    const both = paged({ ...lists, "/challenge-attempts": [funded, challenge] });
+    expect((await readAccount(both.c, {}, NOW, DEFAULT_EXEC.firm.fallbackLeverage)).accountId).toBe("urn:prp-account:CHALLENGE");
+    expect((await readAccount(both.c, { PROPR_ACCOUNT_ID: "urn:prp-account:FUNDED" }, NOW, DEFAULT_EXEC.firm.fallbackLeverage)).accountId).toBe("urn:prp-account:FUNDED");
+    const only = paged({ ...lists, "/challenge-attempts": [funded] });
+    await expect(readAccount(only.c, {}, NOW, DEFAULT_EXEC.firm.fallbackLeverage)).rejects.toThrow("no active Propr account");
+    // The journal's sync picks the same way.
+    const sync = await readPropr({ PROPR_API_KEY: KEY }, NOW, undefined, both.f);
+    expect(sync.live.accountId).toBe("urn:prp-account:CHALLENGE");
+    await expect(readPropr({ PROPR_API_KEY: KEY }, NOW, undefined, only.f)).rejects.toThrow("no active Propr account");
+  });
+  test("an API that ignores offset does not hand the same rows back ten times: a stop is counted once", async () => {
+    // A stop for a tenth of the position among a hundred orders. Ten identical pages would add up to full cover.
+    const stop = { orderId: "S", type: "stop_market", status: "open", base: "BTC", positionSide: "long", reduceOnly: true, quantity: "0.002", triggerPrice: "67000" };
+    const { c, urls } = paged(
+      {
+        "/challenge-attempts": [{ accountId: "urn:prp-account:TEST", status: "active", initialBalance: "25000" }],
+        "/positions": [{ positionId: "P", base: "BTC", positionSide: "long", quantity: "0.02", entryPrice: "68900", markPrice: "68900", status: "open" }],
+        "/orders": [stop, ...filler(150)],
+        "/trades": Array.from({ length: 150 }, (_, i) => ({ tradeId: `T${i}`, orderId: "one order, many fills", executedAt: new Date(NOW - i * 1000).toISOString(), realizedPnl: "-1", fee: "0" })),
+      },
+      true,
+    );
+    expect(await c.orders("urn:prp-account:TEST")).toHaveLength(100);
+    // The second page brought nothing new, so there is no third.
+    expect(urls.filter((u) => u.includes("/orders?"))).toHaveLength(2);
+    const a = await readAccount(c, { PROPR_ACCOUNT_ID: "urn:prp-account:TEST" }, NOW, DEFAULT_EXEC.firm.fallbackLeverage);
+    expect(a.positions[0]!.stop).toBeNull();
+    expect(accountReasons(a, DEFAULT_EXEC).join()).toContain("without a stop");
+    // Trades are told apart by their own id, not their order's: the day's loss is counted once, fill by fill.
+    expect(a.dayStartBalance).toBe(25_100);
+  });
+  test("the journal's sync reads trades back to the start of the day or its oldest open row, not every page", async () => {
+    const trades = Array.from({ length: 450 }, (_, i) => ({ tradeId: `T${i}`, executedAt: new Date(NOW - i * 3 * 60_000).toISOString(), realizedPnl: "-1", fee: "0" }));
+    const lists = { "/challenge-attempts": [{ accountId: "urn:prp-account:TEST", status: "active", initialBalance: "25000" }], "/positions": [], "/orders": [], "/trades": trades };
+    const row = (over: Record<string, unknown>) => ({ account: "propr", status: "open", propr_key: "P", opened: new Date(NOW - 3_600_000).toISOString(), ...over }) as unknown as Parameters<typeof fillsSince>[0][number];
+    const midnight = Date.UTC(2026, 10, 14);
+    expect(fillsSince([], NOW)).toBe(midnight);
+    expect(fillsSince([row({})], NOW)).toBe(midnight);
+    const twoDays = NOW - 2 * 86_400_000;
+    expect(fillsSince([row({ opened: new Date(twoDays).toISOString() }), row({ status: "closed", opened: "2026-01-01T00:00:00Z" })], NOW)).toBe(twoDays);
+    expect(fillsSince([row({ opened: null })], NOW)).toBeUndefined();
+    const bounded = paged(lists);
+    await readPropr({ PROPR_API_KEY: KEY }, NOW, fillsSince([], NOW), bounded.f);
+    expect(bounded.urls.filter((u) => u.includes("/trades?"))).toHaveLength(2);
+    const unbounded = paged(lists);
+    await readPropr({ PROPR_API_KEY: KEY }, NOW, undefined, unbounded.f);
+    expect(unbounded.urls.filter((u) => u.includes("/trades?"))).toHaveLength(5);
   });
   test("pages are bounded at ten, and trades stop at the start of the day", async () => {
     const many = paged({ "/orders": filler(1500) });

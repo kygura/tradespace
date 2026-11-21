@@ -299,7 +299,7 @@ Code: `src/research/`, `src/journal/thesis.ts`.
 2. In the new project, Storage → Upstash for Redis → create the free database and connect it. That sets
    `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
 3. Settings → Environment Variables: `JOURNAL_PASSWORD` (the sign-in password), `PROPR_API_KEY`,
-   `ANTHROPIC_API_KEY`, and `PROPR_ACCOUNT_ID` if there is more than one Propr account. Redeploy.
+   `ANTHROPIC_API_KEY`, and `PROPR_ACCOUNT_ID` if there is more than one Propr account, or if the account is a passed or funded one (without the id only an active challenge is read). Redeploy.
 4. Open the production URL. Without `JOURNAL_PASSWORD` or Redis the function answers with what's missing and serves
    nothing else.
 
