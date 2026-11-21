@@ -399,3 +399,22 @@ describe("idempotent ids", () => {
     expect((await at(NOW + 60_000, { symbol: "ETH" }, "/api/v1/propr/close")).request.intentId).not.toBe(a.request.intentId);
   });
 });
+
+describe("session-end sweep", () => {
+  const entry = (id: string, base: string) => ({ orderId: id, type: "limit", reduceOnly: false, status: "open", base, positionSide: "long", price: "1", quantity: "1", orderGroupId: `G-${id}` });
+  test("a failed cancel leaves the day unswept: the next run tries again, and the note is written once", async () => {
+    let down = true;
+    const net = fakeVenue({ orders: [entry("E1", "BTC"), entry("E2", "SOL"), ethStop], positions: ethPosition, failCancel: (id) => down && id === "E2" });
+    const { app, kv } = await setup({ ...LIVE_ENV, SESSION_END: "09:00", CRON_SECRET: "cs" }, net);
+    const cron = async () => (await (await app(new Request("https://desk.example/api/server?__path=/api/cron/session-end", { headers: { authorization: "Bearer cs" } }))).json()) as Record<string, any>;
+    const first = await cron();
+    expect([first.status, first.cancelled, first.failed]).toEqual(["partial", ["E1"], ["E2"]]);
+    down = false;
+    const second = await cron();
+    expect([second.status, second.cancelled, second.failed]).toEqual(["swept", ["E2"], []]);
+    expect(second.journal_entry_id).toBe(first.journal_entry_id);
+    expect(((await kv.get("agent:journal")) as unknown[]).length).toBe(1);
+    expect((await cron()).status).toBe("skipped");
+    expect(net.orders.filter((o) => o.status === "open").map((o) => o.orderId)).toEqual(["S2"]);
+  });
+});

@@ -9,7 +9,7 @@ import { hlMids } from "../sources/hyperliquid.ts";
 import type { Report } from "../types.ts";
 import { execConfigFromEnv, type ExecConfig } from "./config.ts";
 import { accountReasons, dailyFloor, drawdownFloor, longShotReasons, planOrder } from "./guards.ts";
-import { ProprClient, ProprError, proprBaseUrl, scrub, type ProprOrderRequest } from "./propr.ts";
+import { OPEN_ORDER_STATUSES, ProprClient, ProprError, proprBaseUrl, scrub, type ProprOrderRequest } from "./propr.ts";
 import type { AccountSnapshot, Decision, ExecutionReport, Mode, OpenPosition, OrderPlan } from "./types.ts";
 import { LADDER_ID_BUCKET_MS, idBucket, isAgentId, isLadderId, ladderId, ulidTime } from "./ulid.ts";
 
@@ -55,9 +55,8 @@ export function estimateDayStart(balance: number, acct: Record<string, unknown>,
   return Math.max(balance, balance - realizedToday, field ?? 0);
 }
 
-const OPEN = ["open", "pending", "partially_filled"];
 const isEntry = (o: Record<string, unknown>) => (o.type === "market" || o.type === "limit") && o.reduceOnly !== true;
-const isOpen = (o: Record<string, unknown>) => OPEN.includes(String(o.status));
+const isOpen = (o: Record<string, unknown>) => OPEN_ORDER_STATUSES.includes(String(o.status));
 /** Orders and positions do not always spell a coin in the same case. */
 const sameCoin = (a: unknown, b: unknown) => String(a ?? "").toUpperCase() === String(b ?? "").toUpperCase();
 const livePos = (p: Record<string, string>) => (n(p.quantity) ?? 0) !== 0 && p.status !== "closed";

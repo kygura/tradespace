@@ -7,7 +7,7 @@
 import { DEFAULT_EXEC } from "../exec/config.ts";
 import { firmLeverage, readAccount, simulatedAccount } from "../exec/execute.ts";
 import { accountReasons, floorQty } from "../exec/guards.ts";
-import { ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
+import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import type { AccountSnapshot } from "../exec/types.ts";
 import { AGENT_ID_BUCKET_MS, AGENT_TAG, idBucket, isAgentId, ulid } from "../exec/ulid.ts";
 import { mergeSettings, settingsToEnv } from "../feed.ts";
@@ -46,8 +46,7 @@ const n = (x: unknown): number | null => {
   const v = typeof x === "string" ? Number(x) : typeof x === "number" ? x : NaN;
   return Number.isFinite(v) ? v : null;
 };
-const OPEN = ["open", "pending", "partially_filled", "new", "untriggered"];
-const isOpen = (o: Record<string, unknown>) => OPEN.includes(String(o.status));
+const isOpen = (o: Record<string, unknown>) => OPEN_ORDER_STATUSES.includes(String(o.status));
 const isEntry = (o: Record<string, unknown>) => (o.type === "market" || o.type === "limit") && o.reduceOnly !== true;
 const coinOf = (o: Record<string, unknown>) => String(o.base ?? o.asset ?? "").toUpperCase();
 
@@ -530,7 +529,8 @@ async function close(ctx: TradeCtx, conn: Conn, symbol: string, side: "long" | "
 const SWEEP_KEY = "agent:session-sweep";
 
 /** Run by the cron: after SESSION_END, once per local day, cancel every unfilled entry order and flag open positions in
- * the journal. Cancels only when live trading is on (TRADING_ENABLED=true); otherwise it only reports. */
+ * the journal. Cancels only when live trading is on (TRADING_ENABLED=true); otherwise it only reports. The day counts
+ * as swept only when every cancel went through: after a failed one the next cron run tries again. */
 export async function sessionEndSweep(ctx0: TradeCtx) {
   const ctx = await withDesk(ctx0);
   return serial(ctx.env, () => sweep(ctx));
@@ -542,8 +542,8 @@ async function sweep(ctx: TradeCtx) {
   if (!cfg.sessionEnd) return { status: "skipped", reason: "SESSION_END is not set" };
   if (!pastSessionEnd(now, cfg)) return { status: "skipped", reason: `before the session end (${localHHMM(now, cfg.timeZone)} < ${cfg.sessionEnd} ${cfg.timeZone})` };
   const day = localDay(now, cfg.timeZone);
-  const last = (await ctx.kv.get(SWEEP_KEY)) as { day?: string } | null;
-  if (last?.day === day) return { status: "skipped", reason: `already swept for ${day}` };
+  const last = (await ctx.kv.get(SWEEP_KEY)) as { day?: string; complete?: boolean; journal_entry_id?: string | null } | null;
+  if (last?.day === day && last.complete !== false) return { status: "skipped", reason: `already swept for ${day}` };
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
   if (!conn.client) return { status: "skipped", reason: "PROPR_API_KEY is not set" };
   const s = await snapshot(ctx, conn, now);
@@ -556,8 +556,9 @@ async function sweep(ctx: TradeCtx) {
       const r = await settle(conn.client.cancelOrder(s.accountId!, String(o.orderId)));
       (r.ok ? cancelled : failed).push(String(o.orderId));
     }
-  let flagged: string | null = null;
-  if (s.positions.length) {
+  // A retry after failed cancels does not write the day's note a second time.
+  let flagged: string | null = (last?.day === day ? last.journal_entry_id : null) ?? null;
+  if (s.positions.length && !flagged) {
     const lines = s.positions.map((p) => `- ${p.coin} ${p.side} ${p.qty} from ${p.entry}, mark ${p.mark}, stop ${p.stop ?? "NONE"}`);
     const e = await ctx.journal.addSystemDraft({
       kind: "market_note",
@@ -571,7 +572,8 @@ async function sweep(ctx: TradeCtx) {
     });
     flagged = e.id;
   }
-  await ctx.kv.set(SWEEP_KEY, { day, at: new Date(now).toISOString() });
-  return { status: act ? "swept" : "report_only", day, unfilled_entries: entries.length, cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "nothing was cancelled: that needs TRADING_ENABLED=true, PROPR_ACCOUNT_ID and no kill switch" }) };
+  const complete = failed.length === 0;
+  await ctx.kv.set(SWEEP_KEY, { day, at: new Date(now).toISOString(), complete, journal_entry_id: flagged });
+  return { status: !act ? "report_only" : complete ? "swept" : "partial", day, unfilled_entries: entries.length, cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "nothing was cancelled: that needs TRADING_ENABLED=true, PROPR_ACCOUNT_ID and no kill switch" }) };
 }
 

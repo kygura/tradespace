@@ -28,6 +28,10 @@ export function proprBaseUrl(raw: string | undefined): string {
   return `${u.origin}${u.pathname.replace(/\/+$/, "")}`;
 }
 
+/** Order statuses that mean "still working at the venue". One list for the executor, the agent API and the journal's
+ * Propr sync, so none of them misses a resting stop the others see. */
+export const OPEN_ORDER_STATUSES = ["open", "pending", "partially_filled", "new", "untriggered"];
+
 export type ProprOrderRequest = {
   accountId: string;
   intentId: string;

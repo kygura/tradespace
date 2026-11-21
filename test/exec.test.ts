@@ -386,6 +386,18 @@ describe("ladder housekeeping (live only)", () => {
     expect(await sweepLadders(c, "urn:prp-account:TEST", ladderOrders(true), pos, NOW, DEFAULT_EXEC)).toEqual([]);
     expect(cancelled).toEqual([]);
   });
+  test("a resting stop Propr reports as untriggered or new counts as the position's stop", async () => {
+    const stop = (status: string) => ({ orderId: "S", type: "stop_market", status, base: "BTC", positionSide: "long", reduceOnly: true, quantity: "0.02", triggerPrice: "67000" });
+    for (const status of ["untriggered", "new", "open"]) {
+      const f = (async (input: RequestInfo | URL) => {
+        const p = new URL(String(input)).pathname;
+        const data = p.endsWith("/challenge-attempts") ? [{ accountId: "A", status: "active", initialBalance: "25000" }] : p.endsWith("/positions") ? [{ positionId: "P", base: "BTC", positionSide: "long", quantity: "0.02", entryPrice: "68900", markPrice: "68900", status: "open" }] : p.endsWith("/orders") ? [stop(status)] : [];
+        return new Response(JSON.stringify(p.endsWith("/A") ? { balance: "25000" } : { data }), { status: 200 });
+      }) as typeof fetch;
+      const a = await readAccount(new ProprClient(KEY, undefined, f), { PROPR_ACCOUNT_ID: "A" }, NOW, DEFAULT_EXEC.firm.fallbackLeverage);
+      expect([status, a.positions[0]!.stop]).toEqual([status, 67000]);
+    }
+  });
   test("past its TTL with the trade open: only unfilled entries go, the stops stay", async () => {
     const { c, cancelled } = client();
     const pos = [{ coin: "BTC", side: "long" as const, qty: 0.02, entry: 68900, mark: 68500, stop: 67116 }];
