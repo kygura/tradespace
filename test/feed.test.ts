@@ -60,6 +60,13 @@ describe("page settings", () => {
     expect(cfg.risk.maxLeverage).toBe(5);
   });
 
+  test("the page can loosen as well as tighten: up to 10x, 1% risk and 3 entries a day over the defaults", () => {
+    const base = execConfigFromEnv({});
+    expect([base.risk.maxLeverage, base.risk.riskPct, base.risk.maxEntriesPerDay]).toEqual([3, 0.5, 2]);
+    const loose = execConfigFromEnv(mergeSettings({}, settingsToEnv({ leverage: 99, riskPct: 99, maxEntriesPerDay: 99 })));
+    expect([loose.risk.maxLeverage, loose.risk.riskPct, loose.risk.maxEntriesPerDay]).toEqual([10, 1, 3]);
+  });
+
   test("fetch: row, empty, error, feed off; the key never leaks; only a failed read is unreadable", async () => {
     const seen: Array<{ url: string; init?: RequestInit }> = [];
     const ok = (async (u: any, init?: RequestInit) => {

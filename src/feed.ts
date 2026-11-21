@@ -4,8 +4,10 @@
 //   Supabase (the claude.ai page): SUPABASE_URL (repo variable) + SUPABASE_SERVICE_ROLE_KEY (secret).
 // Either, both or neither; each is off unless both of its settings are set. Settings come from Redis when it's set.
 //
-// The page can only tighten or retune the executor: it never sees or sets PROPR_LIVE, PROPR_API_KEY or
-// PROPR_ACCOUNT_ID, and its "paused" switch can only turn the kill switch on.
+// The page retunes the executor inside fixed ranges, in either direction: it can loosen as well as tighten. Over the
+// defaults it can raise leverage from 3x to 10x, risk per trade from 0.5% to 1% and entries a day from 2 to 3 (NUMERIC
+// below; the same ranges the env variables are clamped to). What it cannot do: it never sees or sets PROPR_LIVE,
+// PROPR_API_KEY or PROPR_ACCOUNT_ID, and its "paused" switch can only turn the kill switch on.
 //
 // Saved settings that cannot be read stop the executor for that run (executorSettings): running on the env's defaults
 // would drop the pause switch and every value the desk had tightened.
@@ -83,8 +85,8 @@ export function settingsToEnv(raw: unknown): Record<string, string> {
   return out;
 }
 
-/** Repo env with the page's settings on top. The page can only turn the kill switch on, never off, and never touches
- * the live flag, key or account. */
+/** Repo env with the page's settings on top (they win, whether tighter or looser than the env's). The page can only
+ * turn the kill switch on, never off, and never touches the live flag, key or account. */
 export function mergeSettings(env: Env, page: Record<string, string>): Env {
   const merged: Env = { ...env, ...page };
   if (env.PROPR_KILL?.trim()) merged.PROPR_KILL = env.PROPR_KILL;
