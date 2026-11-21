@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { convictionScore, DEFAULT_EXEC, execConfigFromEnv } from "../src/exec/config.ts";
-import { countEntriesToday, estimateDayStart, ladderRequests, pendingLadderRisk, resolveMode, runExecutor, sweepLadders } from "../src/exec/execute.ts";
+import { countEntriesToday, estimateDayStart, ladderRequests, pendingLadderRisk, readAccount, resolveMode, runExecutor, sweepLadders } from "../src/exec/execute.ts";
 import { executionAlert, renderExecution } from "../src/exec/format.ts";
 import { accountReasons, floorQty, ladderEdge, longShotReasons, openRisk, planOrder, roundPx } from "../src/exec/guards.ts";
 import { ProprClient, proprBaseUrl, scrub } from "../src/exec/propr.ts";
 import type { AccountSnapshot } from "../src/exec/types.ts";
-import { isLadderId, isUlid, ladderId, ulid, ulidTime } from "../src/exec/ulid.ts";
+import { LADDER_ID_BUCKET_MS, idBucket, isLadderId, isUlid, ladderId, ulid, ulidTime } from "../src/exec/ulid.ts";
 import type { Features, Idea, Report } from "../src/types.ts";
 
 const NOW = Date.UTC(2026, 10, 14, 9, 13);
@@ -337,11 +337,13 @@ describe("ladder housekeeping (live only)", () => {
     reduceOnly: type !== "limit" && type !== "market",
     ...extra,
   });
-  function client() {
+  function client(positionsNow: unknown[] = []) {
     const cancelled: string[] = [];
     const f = (async (input: RequestInfo | URL) => {
-      const m = /orders\/(.+)\/cancel$/.exec(decodeURIComponent(new URL(String(input)).pathname));
+      const path = decodeURIComponent(new URL(String(input)).pathname);
+      const m = /orders\/(.+)\/cancel$/.exec(path);
       if (m) cancelled.push(m[1]!);
+      if (path.endsWith("/positions")) return new Response(JSON.stringify({ data: positionsNow }), { status: 200 });
       return new Response("{}", { status: 201 });
     }) as typeof fetch;
     return { c: new ProprClient(KEY, undefined, f), cancelled };
@@ -355,11 +357,46 @@ describe("ladder housekeeping (live only)", () => {
     expect(cancelled.sort()).toEqual(["urn:prp-order:0-stop_market", "urn:prp-order:0-take_profit_market", "urn:prp-order:1-limit", "urn:prp-order:1-stop_market", "urn:prp-order:1-take_profit_market"].sort());
     expect(out.join()).toContain("trade is closed");
   });
+  test("a fill with an empty positions read right after it is lag, not a closed trade: the stops stay", async () => {
+    // The ladder was placed a minute ago and its market rung filled; the positions list has not caught up.
+    const fresh = ladderOrders(true).map((x) => ({ ...x, intentId: ladderId(NOW - 60_000, "s", Number(x.orderId.split(":")[2]![0]), x.type === "limit" || x.type === "market" ? "entry" : x.type === "stop_market" ? "stop" : "tp") }));
+    const { c, cancelled } = client();
+    expect(await sweepLadders(c, "urn:prp-account:TEST", fresh, [], NOW, DEFAULT_EXEC)).toEqual([]);
+    expect(cancelled).toEqual([]);
+    // An old ladder whose resting rung filled a minute ago (the order's own stamp says so): the same.
+    const late = ladderOrders(true).map((x) => (x.orderId === "urn:prp-order:1-limit" ? { ...x, status: "filled", updatedAt: new Date(NOW - 60_000).toISOString() } : x));
+    const b = client();
+    expect(await sweepLadders(b.c, "urn:prp-account:TEST", late, [], NOW, DEFAULT_EXEC)).toEqual([]);
+    expect(b.cancelled).toEqual([]);
+  });
+  test("past the grace period a second read of the positions must agree before any stop is cancelled", async () => {
+    const { c, cancelled } = client([{ positionId: "P", base: "BTC", positionSide: "long", quantity: "0.02", status: "open" }]);
+    expect(await sweepLadders(c, "urn:prp-account:TEST", ladderOrders(true), [], NOW, DEFAULT_EXEC)).toEqual([]);
+    expect(cancelled).toEqual([]);
+  });
+  test("a position spelled in another case than its orders is still the ladder's position", async () => {
+    const { c, cancelled } = client();
+    const pos = [{ coin: "btc", side: "long" as const, qty: 0.02, entry: 68900, mark: 68500, stop: 67116 }];
+    expect(await sweepLadders(c, "urn:prp-account:TEST", ladderOrders(true), pos, NOW, DEFAULT_EXEC)).toEqual([]);
+    expect(cancelled).toEqual([]);
+  });
   test("trade still open and young: nothing is touched", async () => {
     const { c, cancelled } = client();
     const pos = [{ coin: "BTC", side: "long" as const, qty: 0.02, entry: 68900, mark: 68500, stop: 67116 }];
     expect(await sweepLadders(c, "urn:prp-account:TEST", ladderOrders(true), pos, NOW, DEFAULT_EXEC)).toEqual([]);
     expect(cancelled).toEqual([]);
+  });
+  test("a resting stop Propr reports as untriggered or new counts as the position's stop", async () => {
+    const stop = (status: string) => ({ orderId: "S", type: "stop_market", status, base: "BTC", positionSide: "long", reduceOnly: true, quantity: "0.02", triggerPrice: "67000" });
+    for (const status of ["untriggered", "new", "open"]) {
+      const f = (async (input: RequestInfo | URL) => {
+        const p = new URL(String(input)).pathname;
+        const data = p.endsWith("/challenge-attempts") ? [{ accountId: "A", status: "active", initialBalance: "25000" }] : p.endsWith("/positions") ? [{ positionId: "P", base: "BTC", positionSide: "long", quantity: "0.02", entryPrice: "68900", markPrice: "68900", status: "open" }] : p.endsWith("/orders") ? [stop(status)] : [];
+        return new Response(JSON.stringify(p.endsWith("/A") ? { balance: "25000" } : { data }), { status: 200 });
+      }) as typeof fetch;
+      const a = await readAccount(new ProprClient(KEY, undefined, f), { PROPR_ACCOUNT_ID: "A" }, NOW, DEFAULT_EXEC.firm.fallbackLeverage);
+      expect([status, a.positions[0]!.stop]).toEqual([status, 67000]);
+    }
   });
   test("past its TTL with the trade open: only unfilled entries go, the stops stay", async () => {
     const { c, cancelled } = client();
@@ -406,6 +443,13 @@ describe("order shape", () => {
     expect(isUlid(ulid(NOW, "a"))).toBe(true);
     expect(ulid(NOW, "a")).toBe(ulid(NOW, "a"));
     expect(ulid(NOW, "a")).not.toBe(ulid(NOW, "b"));
+    // The time part is in the id: the same seed a millisecond later is another id, unless the time is bucketed.
+    expect(ulid(NOW + 1, "a")).not.toBe(ulid(NOW, "a"));
+    const slot = idBucket(NOW, LADDER_ID_BUCKET_MS);
+    expect(idBucket(NOW + 1, LADDER_ID_BUCKET_MS)).toBe(slot);
+    expect(idBucket(slot + LADDER_ID_BUCKET_MS - 1, LADDER_ID_BUCKET_MS)).toBe(slot);
+    expect(idBucket(slot + LADDER_ID_BUCKET_MS, LADDER_ID_BUCKET_MS)).toBe(slot + LADDER_ID_BUCKET_MS);
+    expect(isUlid(ulid(slot, "a"))).toBe(true);
   });
   test("only Propr's own https hosts, and keys are scrubbed", () => {
     expect(proprBaseUrl(undefined)).toBe("https://api.propr.xyz/v1");
@@ -470,6 +514,58 @@ function fakeNet(opts: { stopStatus?: string; limitStopStatus?: string } = {}) {
   return { f, calls };
 }
 
+describe("Propr reader: every page, not the first", () => {
+  /** A Propr that pages by limit/offset and, like the real one, serves 20 rows when no limit is asked. */
+  function paged(lists: Record<string, Array<Record<string, unknown>>>) {
+    const urls: string[] = [];
+    const f = (async (input: RequestInfo | URL) => {
+      const u = new URL(String(input));
+      urls.push(u.pathname.replace("/v1", "") + u.search);
+      const name = Object.keys(lists).find((k) => u.pathname.endsWith(k));
+      if (!name) return new Response(JSON.stringify({ balance: "25000" }), { status: 200 });
+      const limit = Number(u.searchParams.get("limit") ?? 20);
+      const offset = Number(u.searchParams.get("offset") ?? 0);
+      const all = lists[name]!.filter((r) => !u.searchParams.get("status") || r.status === u.searchParams.get("status"));
+      return new Response(JSON.stringify({ data: all.slice(offset, offset + limit) }), { status: 200 });
+    }) as typeof fetch;
+    return { c: new ProprClient(KEY, undefined, f), urls };
+  }
+  const filler = (k: number) => Array.from({ length: k }, (_, i) => ({ orderId: `old-${i}`, type: "limit", status: "cancelled", base: "ETH", reduceOnly: false, createdAt: "2026-11-01T00:00:00Z" }));
+
+  test("an open stop behind 150 older orders is still found, so its position is not read as unprotected", async () => {
+    const stop = { orderId: "S", type: "stop_market", status: "open", base: "BTC", positionSide: "long", reduceOnly: true, quantity: "0.02", triggerPrice: "67000" };
+    const { c, urls } = paged({
+      "/challenge-attempts": [{ accountId: "urn:prp-account:TEST", status: "active", initialBalance: "25000" }],
+      "/positions": [{ positionId: "P", base: "BTC", positionSide: "long", quantity: "0.02", entryPrice: "68900", markPrice: "68900", status: "open" }],
+      "/orders": [...filler(150), stop],
+      "/trades": [],
+    });
+    expect(await c.orders("urn:prp-account:TEST")).toHaveLength(151);
+    expect(urls.filter((u) => u.includes("/orders?"))).toEqual(["/accounts/urn%3Aprp-account%3ATEST/orders?limit=100&offset=0", "/accounts/urn%3Aprp-account%3ATEST/orders?limit=100&offset=100"]);
+    const a = await readAccount(c, { PROPR_ACCOUNT_ID: "urn:prp-account:TEST" }, NOW, DEFAULT_EXEC.firm.fallbackLeverage);
+    expect(a.positions[0]!.stop).toBe(67000);
+    expect(accountReasons(a, DEFAULT_EXEC)).toEqual([]);
+  });
+  test("the account is found past the first page of attempts, and a passed (funded) one counts; failed ones do not", async () => {
+    const attempts = [...Array.from({ length: 120 }, (_, i) => ({ accountId: `urn:prp-account:OLD${i}`, status: "failed" })), { accountId: "urn:prp-account:FUNDED", status: "passed", initialBalance: "50000" }];
+    const { c } = paged({ "/challenge-attempts": attempts, "/positions": [], "/orders": [], "/trades": [] });
+    expect((await c.activeAttempts()).map((a) => a.accountId)).toEqual(["urn:prp-account:FUNDED"]);
+    expect((await readAccount(c, { PROPR_ACCOUNT_ID: "urn:prp-account:FUNDED" }, NOW, DEFAULT_EXEC.firm.fallbackLeverage)).startingBalance).toBe(50_000);
+  });
+  test("pages are bounded at ten, and trades stop at the start of the day", async () => {
+    const many = paged({ "/orders": filler(1500) });
+    expect(await many.c.orders("A")).toHaveLength(1000);
+    expect(many.urls).toHaveLength(10);
+    const day = Date.UTC(2026, 10, 14);
+    const trades = Array.from({ length: 450 }, (_, i) => ({ executedAt: new Date(NOW - i * 3 * 60_000).toISOString(), realizedPnl: "-1", fee: "0" }));
+    const t = paged({ "/trades": trades });
+    const got = await t.c.trades("A", day);
+    // 09:13 back to midnight at one trade every three minutes is 185 trades: two pages, not five.
+    expect(t.urls).toHaveLength(2);
+    expect(estimateDayStart(25_000, {}, got, NOW)).toBe(25_185);
+  });
+});
+
 describe("executor end to end", () => {
   test("dry run with no key: logs the exact ladder for BTC, skips ETH, sends nothing", async () => {
     const { f, calls } = fakeNet();
@@ -519,6 +615,24 @@ describe("executor end to end", () => {
     expect(e.decisions.find((d) => d.coin === "BTC")!.status).toBe("placed");
     expect(JSON.stringify(e)).not.toContain(KEY);
     expect(renderExecution(e)).not.toContain(KEY);
+  });
+
+  test("idempotency: a re-run of the slot sends the same intent ids, whatever its clock or the report's timestamp", async () => {
+    const ids = async (now: number, generatedAt: string) => {
+      const { f, calls } = fakeNet();
+      await runExecutor({ report: report({ generatedAt }), env: LIVE, fetch: f, now });
+      const posts = calls.filter((c) => c.method === "POST" && c.url.includes("propr"));
+      expect(posts).toHaveLength(5);
+      return posts.flatMap((p) => [p.body.orderGroupId, ...p.body.orders.map((o: any) => o.intentId)]);
+    };
+    const first = await ids(NOW, new Date(NOW).toISOString());
+    expect(first.every((id) => isUlid(id))).toBe(true);
+    expect(new Set(first).size).toBe(first.length);
+    // A retry a millisecond later, and a fresh scan of the same slot two minutes later.
+    expect(await ids(NOW + 1, new Date(NOW).toISOString())).toEqual(first);
+    expect(await ids(NOW + 90_000, new Date(NOW + 80_000).toISOString())).toEqual(first);
+    // The window: the next bucket is a new ladder.
+    expect(await ids(NOW + LADDER_ID_BUCKET_MS, new Date(NOW).toISOString())).not.toEqual(first);
   });
 
   test("live: a refused stop closes the position at market straight away", async () => {

@@ -159,7 +159,7 @@ The size is always the smallest of three: the risk budget (0.5%), your leverage 
 | Other positions | any open position without a full stop blocks all trading; no second trade on a coin already open or with entry orders resting (no merging, no hedging) |
 | Stale signal | skipped if the live price moved more than 0.3 ATR from the scan's entry |
 | Refused stop | if Propr fills the market rung but refuses its stop, the position is closed at market at once; a resting rung whose stop is refused is cancelled |
-| Idempotency | intent ids are derived from the scan, so a re-run can't send the same order twice |
+| Idempotency | intent ids come from the trade (account, coin, side, setup) and a 15-minute time bucket, so a re-run inside the same bucket sends the same ids and Propr returns the same orders. A re-run that crosses a bucket boundary gets new ids; by then the same-coin guard sees the first run's position or resting entries |
 
 **Modes**: `KILLED` if repo variable `PROPR_KILL` is `true` (no Propr call at all). `LIVE` only when repo variable `PROPR_LIVE` is exactly `true` **and** secret `PROPR_API_KEY` **and** repo variable `PROPR_ACCOUNT_ID` are all set, and that account is an active one. Anything else is `DRY RUN`: with the key it reads the account (GET only), without it it simulates a $25,000 account (`PROPR_SIM_BALANCE`).
 
@@ -340,19 +340,24 @@ one request with its reduce-only stop and a reduce-only take-profit per target, 
 Size comes from the risk over the summed distances to the stop. The answer shows the exact requests, the size, the risk
 in USD and the R:R to each target from the average and the worst fill. A live ladder writes a `trade_review` draft
 linked to its order ids, with `reason` as its raw notes. `propr_cancel` keeps the stops of an open position;
-`propr_close` is a reduce-only market close. All three are dry runs unless `dry_run: false`.
+`propr_close` is a reduce-only market close. All three are dry runs unless `dry_run` is exactly `false` (or the
+string `"false"`); any other value that is not `true` is a 400, never a live order. Live calls run one at a time per
+account inside one server instance (two instances can still race), and an MCP batch runs in the order sent. If the
+journal draft cannot be written after the orders went out, the answer is still the placed ladder, with `order_ids` and
+`journal_error`: do not send it again.
 
 Guards (server side, env only, nothing the caller sends loosens them):
 
 | Guard | Rule |
 |---|---|
 | Stop | required; under `range_low` for a long, over `range_high` for a short |
-| Risk | at most `MAX_RISK_PCT` of equity (default 1%) |
+| Risk | at most `MAX_RISK_PCT` of the lower of balance and equity (default 1%) |
+| Executor's guards | the same ones the scan's executor runs, from the same `PROPR_*` settings and the desk's: stop 0.3% to 8% from the farthest rung, 2 entries a UTC day (a ladder counts once) and 2 open positions, no new trade once half the daily limit is used, no second trade on a coin with a position or resting entries |
 | Leverage | at most `MAX_LEVERAGE` (default 5) and Propr's cap for the coin; a size that needs more than the `leverage` asked is refused |
 | Order types | entries are post-only limits; rungs that would cross the current price are refused; market orders only for stops and closes |
-| Prop rules | refused when open risk, resting entries and this ladder at their stops would leave less than `RULE_BUFFER_PCT` (default 1%) above the daily-loss or max-drawdown floor; any position or entry without a stop blocks new risk |
+| Prop rules | refused when open risk, resting entries and this ladder (its stop slipping 1.5x, fees both ways) would leave less than `RULE_BUFFER_PCT` (default 1%) above the daily-loss or max-drawdown floor; any position or entry without a stop blocks new risk |
 | Session | after `SESSION_END` (Atlantic/Canary) no new entries; the cron (`/api/cron/session-end`, `CRON_SECRET`, every 5 minutes, so within 5 minutes of the session end; a `SESSION_END` after 23:57 is never swept, because the sweep only looks between the session end and local midnight) cancels unfilled entries once that day and writes a `market_note` draft listing open positions |
-| Kill switch | `TRADING_ENABLED=false` blocks every trade:execute call; live orders need `TRADING_ENABLED=true` |
+| Kill switch | `TRADING_ENABLED=false`, `PROPR_KILL=true` or the desk's pause block every trade:execute call; live orders need `TRADING_ENABLED=true` and `PROPR_ACCOUNT_ID` |
 | Dry run | the default for every execute tool |
 | R:R | reported, never a reason to refuse |
 

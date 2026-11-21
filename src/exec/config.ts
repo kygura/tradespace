@@ -84,6 +84,9 @@ export type ExecConfig = {
     ttlHours: number;
     /** Smallest rung in dollars (Hyperliquid's order minimum is about $10). */
     minRungUsd: number;
+    /** A ladder with a fill and no position is only treated as closed (its stops and targets cancelled) this many
+     * minutes after its last fill: positions can lag a fill, and a stop pulled too early leaves a position bare. */
+    closedGraceMin: number;
   };
   firm: {
     /** Propr 1-Step: 3% daily from the 00:00 UTC balance, 6% static floor (Classic), both on equity. */
@@ -129,6 +132,7 @@ export const DEFAULT_EXEC: ExecConfig = {
     minZoneAtr: 0.25,
     ttlHours: 8,
     minRungUsd: 11,
+    closedGraceMin: 10,
   },
   firm: {
     dailyLossPct: 3,

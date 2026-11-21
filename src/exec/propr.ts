@@ -28,6 +28,10 @@ export function proprBaseUrl(raw: string | undefined): string {
   return `${u.origin}${u.pathname.replace(/\/+$/, "")}`;
 }
 
+/** Order statuses that mean "still working at the venue". One list for the executor, the agent API and the journal's
+ * Propr sync, so none of them misses a resting stop the others see. */
+export const OPEN_ORDER_STATUSES = ["open", "pending", "partially_filled", "new", "untriggered"];
+
 export type ProprOrderRequest = {
   accountId: string;
   intentId: string;
@@ -47,8 +51,12 @@ export type ProprOrderRequest = {
   closePosition: boolean;
 };
 
-type Rows<T> = { data?: T[] } | T[];
+type Rows<T> = { data?: T[]; total?: number } | T[];
 const rows = <T>(b: Rows<T>): T[] => (Array.isArray(b) ? b : (b.data ?? []));
+const PAGE = 100;
+const MAX_PAGES = 10;
+/** Challenge attempts that can trade: active challenges and passed (funded) ones. */
+const TRADABLE = new Set(["active", "passed", "funded"]);
 
 export class ProprClient {
   readonly #key: string;
@@ -88,6 +96,21 @@ export class ProprClient {
     return (await r.json()) as T;
   }
 
+  /** Every page of a list (limit/offset; Propr's default page is 20): until a short page, the reported total, or
+   * `until` says the rest is older than needed (lists come newest first). At most ten pages of a hundred. One page
+   * was not enough: an open order past the first hundred (a held position's stop) made the position look bare. */
+  private async all<T extends Record<string, unknown>>(path: string, params: Record<string, string | number | undefined> = {}, until?: (r: T) => boolean): Promise<T[]> {
+    const out: T[] = [];
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const b = await this.req<Rows<T>>("GET", path, { params: { ...params, limit: PAGE, offset: page * PAGE } });
+      const got = rows(b);
+      out.push(...got);
+      const total = Array.isArray(b) ? undefined : b.total;
+      if (got.length < PAGE || (total != null && out.length >= total) || (until && got.length && until(got[got.length - 1]!))) break;
+    }
+    return out;
+  }
+
   health() {
     return this.req<{ status: string }>("GET", "/health", { auth: false });
   }
@@ -97,21 +120,24 @@ export class ProprClient {
   leverageLimits() {
     return this.req<{ defaultMax: number; overrides?: Record<string, number> }>("GET", "/leverage-limits/effective", { auth: false });
   }
+  /** Challenge attempts that can trade (active, or passed and funded). */
   async activeAttempts() {
-    return rows(await this.req<Rows<Record<string, unknown>>>("GET", "/challenge-attempts", { params: { status: "active", limit: 20 } }));
+    return (await this.all<Record<string, unknown>>("/challenge-attempts")).filter((a) => TRADABLE.has(String(a.status)));
   }
   /** Balance, margin balance, unrealized P&L... (the SDK's get_account). */
   account(accountId: string) {
     return this.req<Record<string, unknown>>("GET", `/accounts/${encodeURIComponent(accountId)}`);
   }
-  async positions(accountId: string) {
-    return rows(await this.req<Rows<Record<string, string>>>("GET", `/accounts/${encodeURIComponent(accountId)}/positions`, { params: { status: "open", limit: 100 } }));
+  positions(accountId: string) {
+    return this.all<Record<string, string>>(`/accounts/${encodeURIComponent(accountId)}/positions`, { status: "open" });
   }
-  async orders(accountId: string, params: Record<string, string | number | undefined> = {}) {
-    return rows(await this.req<Rows<Record<string, unknown>>>("GET", `/accounts/${encodeURIComponent(accountId)}/orders`, { params: { limit: 100, ...params } }));
+  /** Every order (open ones can be days old: a held position's stop), up to a thousand. */
+  orders(accountId: string, params: Record<string, string | number | undefined> = {}) {
+    return this.all<Record<string, unknown>>(`/accounts/${encodeURIComponent(accountId)}/orders`, params);
   }
-  async trades(accountId: string) {
-    return rows(await this.req<Rows<Record<string, string>>>("GET", `/accounts/${encodeURIComponent(accountId)}/trades`, { params: { limit: 100 } }));
+  /** Trades, newest first; with `since`, only back to that time (the day's realized P&L). */
+  trades(accountId: string, since?: number) {
+    return this.all<Record<string, string>>(`/accounts/${encodeURIComponent(accountId)}/trades`, {}, since == null ? undefined : (r) => Date.parse(String(r.executedAt ?? r.createdAt ?? "")) < since);
   }
   marginConfig(accountId: string, asset: string) {
     return this.req<{ configId: string; leverage: string; marginMode: string }>("GET", `/accounts/${encodeURIComponent(accountId)}/margin-config/${encodeURIComponent(asset)}`);

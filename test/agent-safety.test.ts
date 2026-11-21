@@ -1,0 +1,420 @@
+// Execution safety on the agent path (REST and MCP): the cases an audit found failing open. Propr and Hyperliquid are
+// faked; the fake keeps the orders it is sent, so a second call sees what the first one placed.
+import { describe, expect, test } from "bun:test";
+import { KeyStore, audit, readAudit } from "../src/core/auth.ts";
+import type { EditFn } from "../src/core/editor.ts";
+import { RISK_DEFAULTS, InputError, parseDryRun, parseLadderInput, planLadder, type RiskAccount } from "../src/core/risk.ts";
+import { DEFAULT_EXEC } from "../src/exec/config.ts";
+import { openRisk, planOrder } from "../src/exec/guards.ts";
+import type { AccountSnapshot } from "../src/exec/types.ts";
+import { isAgentId } from "../src/exec/ulid.ts";
+import type { Features, Idea } from "../src/types.ts";
+import { createApp } from "../src/journal/app.ts";
+import { Journal, MemoryKv } from "../src/journal/store.ts";
+
+const NOW = Date.UTC(2026, 10, 18, 10, 0);
+const ACCOUNT = "urn:prp-account:T";
+const LIVE_ENV = { PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true", PROPR_ACCOUNT_ID: ACCOUNT };
+const COINS: Record<string, number> = { BTC: 90_000, ETH: 3_000, SOL: 200, HYPE: 40, DOGE: 0.2 };
+const SZ: Record<string, number> = { BTC: 5, ETH: 4, SOL: 2, HYPE: 2, DOGE: 0 };
+
+type Sent = { url: string; method: string; body: unknown };
+type Row = Record<string, unknown>;
+type VenueOpts = { positions?: Row[]; orders?: Row[]; account?: Row; attempts?: Row[]; failCancel?: (orderId: string) => boolean; clock?: () => number };
+
+/** Hyperliquid and Propr, faked and stateful: posted orders rest as open and come back on the next read. */
+function fakeVenue(opts: VenueOpts = {}) {
+  const sent: Sent[] = [];
+  const orders: Row[] = [...(opts.orders ?? [])];
+  const positions: Row[] = [...(opts.positions ?? [])];
+  let seq = 0;
+  const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    sent.push({ url, method, body });
+    const ok = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json" } });
+    if (url.includes("hyperliquid")) {
+      const names = Object.keys(COINS);
+      return ok([{ universe: names.map((name) => ({ name, maxLeverage: 40, szDecimals: SZ[name] })) }, names.map((c) => ({ markPx: String(COINS[c]), oraclePx: String(COINS[c]), funding: "0", openInterest: "1", dayNtlVlm: "1", prevDayPx: String(COINS[c]) }))]);
+    }
+    const u = new URL(url);
+    const path = decodeURIComponent(u.pathname).replace(/^\/v1/, "");
+    const page = (rows: Row[]) => {
+      const limit = Number(u.searchParams.get("limit") ?? 20);
+      const offset = Number(u.searchParams.get("offset") ?? 0);
+      return ok({ data: rows.slice(offset, offset + limit), total: rows.length });
+    };
+    if (path === "/leverage-limits/effective") return ok({ defaultMax: 5, overrides: {} });
+    if (path === "/health") return ok({ status: "OK" });
+    if (path === "/health/services") return ok({ core: "OK" });
+    if (path === "/challenge-attempts") return page(opts.attempts ?? [{ accountId: ACCOUNT, status: "active", initialBalance: 25000 }]);
+    if (/^\/accounts\/[^/]+$/.test(path)) return ok(opts.account ?? { balance: "25000", marginBalance: "25000", totalUnrealizedPnl: "0" });
+    if (path.endsWith("/positions")) return page(positions);
+    if (path.endsWith("/trades")) return page([]);
+    if (path.endsWith("/orders") && method === "GET") return page(orders);
+    if (path.endsWith("/orders") && method === "POST") {
+      const b = body as { orderGroupId?: string; orders: Row[] };
+      const made = b.orders.map((o) => ({ ...o, orderId: `urn:prp-order:${++seq}`, orderGroupId: b.orderGroupId, status: "open", createdAt: new Date(opts.clock?.() ?? NOW).toISOString() }));
+      orders.unshift(...made);
+      return ok({ data: made }, 201);
+    }
+    const c = /\/orders\/([^/]+)\/cancel$/.exec(path);
+    if (c) {
+      if (opts.failCancel?.(c[1]!)) return ok({ message: "upstream down" }, 503);
+      const o = orders.find((x) => x.orderId === c[1]);
+      if (o) o.status = "cancelled";
+      return ok({}, 201);
+    }
+    if (path.includes("/margin-config/") && method === "GET") return ok({ configId: "cfg1", leverage: "1", marginMode: "cross" });
+    if (path.includes("/margin-config/") && method === "PUT") return ok({});
+    return ok({ message: `unexpected ${method} ${path}` }, 404);
+  }) as typeof fetch;
+  const posts = () => sent.filter((s) => s.method === "POST" && s.url.includes("propr.xyz"));
+  return { f, sent, orders, positions, posts };
+}
+
+const stubEditor: EditFn = async (r) => ({ title: r.title ?? "Edited", body: r.raw, model: "stub", warnings: [] });
+
+async function setup(env: Record<string, string | undefined> = {}, net = fakeVenue(), kv: MemoryKv = new MemoryKv(), now: () => number = () => NOW) {
+  const ks = new KeyStore(kv);
+  const tradeKey = (await ks.create("trader", ["trade:read", "trade:execute"])).key;
+  const journalKey = (await ks.create("claude", ["journal:read", "journal:write"])).key;
+  const app = createApp({ env: { JOURNAL_PASSWORD: "pw", ...env }, journal: new Journal(kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), agent: { editor: stubEditor, fetch: net.f, now } });
+  const call = (path: string, key: string | null, init: RequestInit & { json?: unknown } = {}) =>
+    app(new Request(`https://desk.example/api/server?__path=${path}`, { ...init, headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(init.json ? { "content-type": "application/json" } : {}) }, body: init.json ? JSON.stringify(init.json) : init.body }));
+  const post = async (path: string, json: unknown) => {
+    const r = await call(path, tradeKey, { method: "POST", json });
+    return { status: r.status, body: (await r.json()) as Record<string, any> };
+  };
+  const mcp = async (msgs: unknown) => {
+    const r = await app(new Request("https://desk.example/api/mcp", { method: "POST", headers: { authorization: `Bearer ${tradeKey}`, "content-type": "application/json" }, body: JSON.stringify(msgs) }));
+    return (await r.json()) as any;
+  };
+  return { kv, app, call, post, mcp, tradeKey, journalKey, net };
+}
+
+/** A BTC long ladder under the faked 90,000 mark: 0.5% risk, stop about 2.4% under the top rung. */
+const btcLadder = (over: Record<string, unknown> = {}) => ({ symbol: "BTC", side: "long", range_low: 88_000, range_high: 89_000, orders: 3, risk_pct: 0.5, stop: 86_900, targets: [95_000], leverage: 3, reason: "shelf", ...over });
+/** The same on other coins (marks 3,000, 200, 40 and 0.2), so several ladders can rest at once. */
+const ethLadder = (over: Record<string, unknown> = {}) => btcLadder({ symbol: "ETH", range_low: 2_930, range_high: 2_960, stop: 2_890, targets: [3_200], ...over });
+const solLadder = (over: Record<string, unknown> = {}) => btcLadder({ symbol: "SOL", range_low: 195, range_high: 197, stop: 192, targets: [215], ...over });
+const hypeLadder = (over: Record<string, unknown> = {}) => btcLadder({ symbol: "HYPE", range_low: 39, range_high: 39.4, stop: 38.4, targets: [43], ...over });
+const dogeLadder = (over: Record<string, unknown> = {}) => btcLadder({ symbol: "DOGE", range_low: 0.195, range_high: 0.197, stop: 0.192, targets: [0.215], ...over });
+const toolCall = (id: number, name: string, args: Record<string, unknown>) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
+
+const restingBtc = [
+  { orderId: "E1", type: "limit", reduceOnly: false, status: "open", base: "BTC", positionSide: "long", price: "84000", quantity: "0.01", orderGroupId: "G1" },
+  { orderId: "S1", type: "stop_market", reduceOnly: true, status: "open", base: "BTC", positionSide: "long", triggerPrice: "83000", quantity: "0.01", orderGroupId: "G1" },
+];
+const ethPosition = [{ positionId: "P1", base: "ETH", positionSide: "long", quantity: "1", entryPrice: "3000", markPrice: "3000", status: "open" }];
+const ethStop = { orderId: "S2", type: "stop_market", reduceOnly: true, status: "open", base: "ETH", positionSide: "long", triggerPrice: "2950", quantity: "1" };
+
+describe("dry_run fails closed", () => {
+  // Every one of these used to be read as "not a dry run" and went live.
+  const NOT_FALSE: unknown[] = ["True", "TRUE", 1, "yes", "False", "FALSE", 0, "no", "", "0", [], {}];
+
+  test("parseDryRun: live only for false or \"false\"; absent or null is a dry run; the rest is an input error", () => {
+    expect(parseDryRun(false)).toBe(false);
+    expect(parseDryRun("false")).toBe(false);
+    for (const v of [undefined, null, true, "true"]) expect(parseDryRun(v)).toBe(true);
+    for (const v of NOT_FALSE) expect(() => parseDryRun(v)).toThrow(InputError);
+  });
+
+  for (const [what, path, body] of [
+    ["ladder", "/api/v1/propr/ladder", solLadder()],
+    ["cancel", "/api/v1/propr/cancel", { symbol: "BTC" }],
+    ["close", "/api/v1/propr/close", { symbol: "ETH" }],
+  ] as const) {
+    test(`REST ${what}: nothing but false sends an order`, async () => {
+      const net = fakeVenue({ orders: [...restingBtc, ethStop], positions: ethPosition });
+      const { post } = await setup(LIVE_ENV, net);
+      const nul = await post(path, { ...body, dry_run: null });
+      expect([nul.status, nul.body.status]).toEqual([200, "dry_run"]);
+      for (const v of NOT_FALSE) {
+        const r = await post(path, { ...body, dry_run: v });
+        expect([v, r.status]).toEqual([v, 400]);
+        expect(r.body.error).toMatch(/dry_run/);
+      }
+      expect(net.posts()).toHaveLength(0);
+      // And the one value that is live still is.
+      const live = await post(path, { ...body, dry_run: false });
+      expect(live.status).toBe(200);
+      expect(net.posts().length).toBeGreaterThan(0);
+    });
+  }
+
+  test("MCP: the same parsing, so \"True\" or 1 is an error and null is a dry run", async () => {
+    const net = fakeVenue({ orders: [...restingBtc, ethStop], positions: ethPosition });
+    const { mcp } = await setup(LIVE_ENV, net);
+    const calls = [
+      toolCall(1, "propr_place_ladder", { ...solLadder(), dry_run: "True" }),
+      toolCall(2, "propr_cancel", { symbol: "BTC", dry_run: 1 }),
+      toolCall(3, "propr_close", { symbol: "ETH", dry_run: "yes" }),
+      toolCall(4, "propr_place_ladder", { ...solLadder(), dry_run: null }),
+    ];
+    const out = (await mcp(calls)) as Array<{ id: number; result: { isError: boolean; content: Array<{ text: string }> } }>;
+    const byId = (id: number) => out.find((o) => o.id === id)!.result;
+    for (const id of [1, 2, 3]) {
+      expect(byId(id).isError).toBe(true);
+      expect(byId(id).content[0]!.text).toMatch(/dry_run/);
+    }
+    expect(JSON.parse(byId(4).content[0]!.text).status).toBe("dry_run");
+    expect(net.posts()).toHaveLength(0);
+  });
+});
+
+
+// ---------- the executor's guards on the agent path ----------
+
+const stopFor = (base: string, trigger: string, qty: string, id: string) => ({ orderId: id, type: "stop_market", reduceOnly: true, status: "open", base, positionSide: "long", triggerPrice: trigger, quantity: qty });
+const position = (base: string, qty: string, px: string) => ({ positionId: `P-${base}`, base, positionSide: "long", quantity: qty, entryPrice: px, markPrice: px, status: "open" });
+
+describe("parity: one trade through the agent's planLadder and the executor's planOrder", () => {
+  const PX = 89_000;
+  const snap = (over: Partial<AccountSnapshot> = {}): AccountSnapshot => ({ source: "propr", accountId: ACCOUNT, startingBalance: 25_000, balance: 25_000, equity: 25_000, dayStartBalance: 25_000, positions: [], entriesToday: 0, pendingRisk: 0, working: [], firmLeverage: { defaultMax: 5, overrides: {} }, ...over });
+  const SINGLE = { ...DEFAULT_EXEC, ladder: { ...DEFAULT_EXEC.ladder, rungs: 1 } };
+  /** The shared guards a set of reasons trips, whatever the wording around them. */
+  const shared = (reasons: string[]) =>
+    [
+      ["same_coin", /position is already open/],
+      ["working", /already resting/],
+      ["stop_min", /% away, under/],
+      ["stop_max", /% away, over/],
+      ["daily", /daily-loss/],
+    ]
+      .filter(([, re]) => reasons.some((r) => (re as RegExp).test(r)))
+      .map(([tag]) => tag as string);
+  function both(stop: number, a: AccountSnapshot) {
+    const target = 95_000;
+    const idea: Idea = { coin: "BTC", side: "long", setup: "fade_extension", thesis: "", entry: PX, stop, target, rr: 3, invalidation: "", signals: [{ kind: "price_deviation", source: "price", z: -5, text: "" }], score: 6 };
+    const exec = planOrder({ idea, features: { atr1h: 600 } as Features, livePx: PX, szDecimals: 5, account: a, cfg: SINGLE });
+    const x = parseLadderInput({ symbol: "BTC", side: "long", range_low: PX, range_high: PX, orders: 1, risk_pct: 0.5, stop, targets: [target], leverage: 3, reason: "parity" });
+    const ra: RiskAccount = { equity: a.equity, balance: a.balance, startingBalance: a.startingBalance, dayStartBalance: a.dayStartBalance, openRiskUsd: openRisk(a), pendingRiskUsd: a.pendingRisk, positions: a.positions, working: a.working };
+    const agent = planLadder(x, ra, { mid: null, szDecimals: 5, firmMaxLeverage: 5 }, RISK_DEFAULTS);
+    return { exec, agent, execTags: shared(exec.reasons), agentTags: shared(agent.reasons) };
+  }
+  const cases: Array<[string, number, Partial<AccountSnapshot>, string[]]> = [
+    ["a clean trade is taken by both", 87_000, {}, []],
+    ["a stop 0.22% away", 88_800, {}, ["stop_min"]],
+    ["a stop 9% away", 81_000, {}, ["stop_max"]],
+    ["a position already open on the coin", 87_000, { positions: [{ coin: "BTC", side: "long", qty: 0.001, entry: PX, mark: PX, stop: 88_000 }] }, ["same_coin"]],
+    ["entry orders resting on the coin, whatever the case of its name", 87_000, { working: ["btc"] }, ["working"]],
+    // Room to the daily floor is $430 and the buffer $250: the plain risk ($123 + fees) fits, 1.5x stop slip does not.
+    ["a worst case that only fits without stop slip", 87_000, { equity: 24_680 }, ["daily"]],
+  ];
+  for (const [name, stop, over, want] of cases)
+    test(name, () => {
+      const r = both(stop, snap(over));
+      expect(r.agentTags).toEqual(want);
+      expect(r.execTags).toEqual(want);
+      if (!want.length) expect([r.agent.reasons, r.exec.reasons]).toEqual([[], []]);
+    });
+  test("both size a risk % on the lower of balance and equity, and assume the same worst case", () => {
+    const r = both(87_000, snap({ balance: 20_000, equity: 25_000 }));
+    expect(r.agent.plan!.riskUsd).toBe(r.exec.plan!.riskUsd);
+    expect(r.agent.plan!.riskUsd).toBeLessThanOrEqual(100);
+    expect(r.agent.plan!.riskUsd).toBeGreaterThan(99);
+    expect(r.agent.plan!.worstLossUsd).toBe(r.exec.plan!.worstLossUsd);
+  });
+});
+
+describe("agent ladders under the executor's account guards", () => {
+  const reasons = (b: Record<string, any>) => (b.reasons as string[]).join("; ");
+
+  test("entries a day: a whole agent ladder counts once, and the third entry of the day is refused", async () => {
+    const net = fakeVenue();
+    const { post } = await setup(LIVE_ENV, net);
+    expect((await post("/api/v1/propr/ladder", btcLadder({ dry_run: false }))).body.status).toBe("placed");
+    // Three rungs resting, one entry: the second ladder still goes.
+    expect((await post("/api/v1/propr/ladder", ethLadder({ dry_run: false }))).body.status).toBe("placed");
+    const third = await post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
+    expect(third.status).toBe(422);
+    expect(reasons(third.body)).toMatch(/2 entries today, cap 2/);
+    expect(net.posts().filter((p) => p.url.endsWith("/orders"))).toHaveLength(6);
+  });
+  test("open-position cap", async () => {
+    const net = fakeVenue({ positions: [position("ETH", "1", "3000"), position("SOL", "10", "200")], orders: [stopFor("ETH", "2950", "1", "S-E"), stopFor("SOL", "195", "10", "S-S")] });
+    const { post } = await setup(LIVE_ENV, net);
+    const r = await post("/api/v1/propr/ladder", dogeLadder({ dry_run: false }));
+    expect(r.status).toBe(422);
+    expect(reasons(r.body)).toMatch(/2 positions open, cap 2/);
+    expect(net.posts()).toHaveLength(0);
+  });
+  test("daily halt once half the daily limit is used", async () => {
+    const net = fakeVenue({ account: { balance: "25000", marginBalance: "24600", totalUnrealizedPnl: "-400" } });
+    const { post } = await setup(LIVE_ENV, net);
+    const r = await post("/api/v1/propr/ladder", btcLadder({ dry_run: false }));
+    expect(reasons(r.body)).toMatch(/halted for the day/);
+    expect(net.posts()).toHaveLength(0);
+  });
+  test("no second ladder on a coin with entries resting or a position open", async () => {
+    const net = fakeVenue();
+    const { post } = await setup(LIVE_ENV, net);
+    expect((await post("/api/v1/propr/ladder", btcLadder({ dry_run: false }))).body.status).toBe("placed");
+    const again = await post("/api/v1/propr/ladder", btcLadder({ range_low: 87_500, range_high: 87_900, dry_run: false }));
+    expect(again.status).toBe(422);
+    expect(reasons(again.body)).toMatch(/entry orders on BTC are already resting/);
+    const open = fakeVenue({ positions: [position("ETH", "1", "3000")], orders: [stopFor("ETH", "2950", "1", "S-E")] });
+    const held = await (await setup(LIVE_ENV, open)).post("/api/v1/propr/ladder", ethLadder({ dry_run: false }));
+    expect(reasons(held.body)).toMatch(/a ETH position is already open/);
+    expect(open.posts()).toHaveLength(0);
+  });
+  test("stop distance: under 0.3% or over 8% of price is refused", async () => {
+    const { post } = await setup(LIVE_ENV);
+    expect(reasons((await post("/api/v1/propr/ladder", btcLadder({ range_low: 88_950, range_high: 89_000, stop: 88_900 }))).body)).toMatch(/% away, under 0.3%/);
+    expect(reasons((await post("/api/v1/propr/ladder", btcLadder({ stop: 80_000 }))).body)).toMatch(/% away, over 8%/);
+  });
+  test("PROPR_KILL, the executor's kill switch, stops ladders (dry runs too), cancels and closes", async () => {
+    const net = fakeVenue({ orders: restingBtc });
+    const { post } = await setup({ ...LIVE_ENV, PROPR_KILL: "true" }, net);
+    const lad = await post("/api/v1/propr/ladder", solLadder());
+    expect(lad.status).toBe(422);
+    expect(reasons(lad.body)).toMatch(/kill switch/);
+    expect((await post("/api/v1/propr/ladder", solLadder({ dry_run: false }))).status).toBe(422);
+    expect((await post("/api/v1/propr/cancel", { symbol: "BTC", dry_run: false })).status).toBe(409);
+    expect((await post("/api/v1/propr/close", { symbol: "BTC", dry_run: false })).status).toBe(409);
+    expect(net.sent.filter((s) => s.url.includes("propr.xyz"))).toHaveLength(0);
+  });
+  test("the desk's pause is the same kill switch", async () => {
+    const kv = new MemoryKv();
+    await kv.set("desk:settings", { settings: { paused: true }, updatedAt: new Date(NOW).toISOString() });
+    const net = fakeVenue();
+    const { post, call, tradeKey } = await setup(LIVE_ENV, net, kv);
+    const lad = await post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
+    expect(lad.status).toBe(422);
+    expect(reasons(lad.body)).toMatch(/kill switch/);
+    expect(net.posts()).toHaveLength(0);
+    const acct = (await (await call("/api/v1/propr/account", tradeKey)).json()) as { guards: Record<string, unknown> };
+    expect(acct.guards).toMatchObject({ trading_enabled: false, live_orders_allowed: false, max_entries_per_day: 2, max_open_positions: 2 });
+  });
+});
+
+describe("live calls need PROPR_ACCOUNT_ID", () => {
+  test("without it nothing live is sent to the first active account; dry runs still work", async () => {
+    const net = fakeVenue({ orders: [...restingBtc, ethStop], positions: ethPosition });
+    const { post } = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true" }, net);
+    const lad = await post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
+    expect(lad.status).toBe(422);
+    expect((lad.body.reasons as string[]).join()).toMatch(/PROPR_ACCOUNT_ID/);
+    for (const [path, body] of [["/api/v1/propr/cancel", { symbol: "BTC" }], ["/api/v1/propr/close", { symbol: "ETH" }]] as const) {
+      const r = await post(path, { ...body, dry_run: false });
+      expect(r.status).toBe(409);
+      expect(r.body.error).toMatch(/PROPR_ACCOUNT_ID/);
+      expect((await post(path, body)).body.status).toBe("dry_run");
+    }
+    expect((await post("/api/v1/propr/ladder", solLadder())).body.status).toBe("dry_run");
+    expect(net.posts()).toHaveLength(0);
+  });
+});
+
+describe("concurrent ladders cannot each pass an aggregate guard", () => {
+  // Five 0.5% ladders on five coins. Room to the daily floor is $750 and the buffer $250, so the fourth and fifth do
+  // not fit; read side by side, every one of them saw an empty account and all five were placed.
+  const five = () => [btcLadder, ethLadder, solLadder, hypeLadder, dogeLadder].map((l) => l({ dry_run: false }));
+  const ENV = { ...LIVE_ENV, PROPR_MAX_ENTRIES_PER_DAY: "3" };
+
+  test("five REST calls at once: the account is read, checked and traded one call at a time", async () => {
+    const net = fakeVenue();
+    const { post } = await setup(ENV, net);
+    const out = await Promise.all(five().map((b) => post("/api/v1/propr/ladder", b)));
+    const refused = out.filter((r) => r.body.status === "refused");
+    expect(out.filter((r) => r.body.status === "placed")).toHaveLength(3);
+    expect(refused).toHaveLength(2);
+    for (const r of refused) expect((r.body.reasons as string[]).join()).toMatch(/daily-loss limit/);
+    expect(net.posts().filter((p) => p.url.endsWith("/orders"))).toHaveLength(9);
+  });
+  test("one MCP batch of five: run in order, the fourth and fifth are refused", async () => {
+    const net = fakeVenue();
+    const { mcp } = await setup(ENV, net);
+    const out = (await mcp(five().map((b, i) => toolCall(i + 1, "propr_place_ladder", b)))) as Array<{ id: number; result: { content: Array<{ text: string }> } }>;
+    const status = [1, 2, 3, 4, 5].map((id) => JSON.parse(out.find((o) => o.id === id)!.result.content[0]!.text).status);
+    expect(status).toEqual(["placed", "placed", "placed", "refused", "refused"]);
+  });
+  test("with the default caps only two of the five are placed", async () => {
+    const net = fakeVenue();
+    const { post } = await setup(LIVE_ENV, net);
+    const out = await Promise.all(five().map((b) => post("/api/v1/propr/ladder", b)));
+    expect(out.filter((r) => r.body.status === "placed")).toHaveLength(2);
+  });
+});
+
+describe("a journal failure after live orders does not hide the placement", () => {
+  class NoJournalKv extends MemoryKv {
+    override async set(key: string, value: unknown) {
+      if (key === "agent:journal") throw new Error("Storage error: 503");
+      return super.set(key, value);
+    }
+  }
+  test("the answer is the placed ladder with its order ids and journal_error; the audit row carries the ids; a retry is refused", async () => {
+    const net = fakeVenue();
+    const { post, kv } = await setup(LIVE_ENV, net, new NoJournalKv());
+    const r = await post("/api/v1/propr/ladder", btcLadder({ orders: 5, dry_run: false }));
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe("placed");
+    expect(r.body.journal_error).toMatch(/Storage error/);
+    expect(r.body.journal_entry_id).toBeUndefined();
+    const placed = net.orders.map((o) => o.orderId).sort();
+    expect(placed).toHaveLength(15);
+    expect([...r.body.order_ids].sort()).toEqual(placed);
+    const row = ((await readAudit(kv, 5)) as Array<{ tool: string; ok: boolean; status: number; result: Record<string, any> }>)[0]!;
+    expect([row.tool, row.ok, row.status]).toEqual(["propr_place_ladder", true, 200]);
+    expect([...row.result.order_ids].sort()).toEqual(placed);
+    expect(row.result.journal_error).toMatch(/Storage error/);
+    // The caller sending it again does not double the position.
+    const again = await post("/api/v1/propr/ladder", btcLadder({ orders: 5, dry_run: false }));
+    expect(again.body.status).toBe("refused");
+    expect(net.orders).toHaveLength(15);
+  });
+  test("an answer too long for the audit log is cut, its order ids are not", async () => {
+    const kv = new MemoryKv();
+    const ids = Array.from({ length: 120 }, (_, i) => `urn:prp-order:${i}`);
+    await audit(kv, { at: "t", key_id: "k", key_name: "trader", via: "rest", tool: "propr_place_ladder", args: {}, ok: true, status: 200, result: { status: "placed", requests: Array.from({ length: 100 }, () => "x".repeat(500)), order_ids: ids, journal_error: "Storage error" }, ms: 1 });
+    const row = ((await readAudit(kv, 1)) as Array<{ result: Record<string, any> }>)[0]!;
+    expect(row.result).toMatchObject({ truncated: true, status: "placed", journal_error: "Storage error" });
+    // 20 rungs of 6 orders is the most one ladder can place.
+    expect(row.result.order_ids).toEqual(ids);
+  });
+});
+
+describe("idempotent ids", () => {
+  const ids = (b: Record<string, any>) => (b.requests as Array<{ orderGroupId: string; orders: Array<{ intentId: string }> }>).flatMap((r) => [r.orderGroupId, ...r.orders.map((o) => o.intentId)]);
+  const at = async (now: number, body: Record<string, unknown>, path = "/api/v1/propr/ladder") => (await (await setup(LIVE_ENV, fakeVenue({ positions: ethPosition, orders: [ethStop] }), new MemoryKv(), () => now)).post(path, body)).body;
+
+  test("the same ladder inside the clock minute carries the same ids, whoever sends it and whatever the reason says", async () => {
+    const first = ids(await at(NOW, btcLadder()));
+    expect(first).toHaveLength(12);
+    expect(first.every((id) => isAgentId(id))).toBe(true);
+    expect(new Set(first).size).toBe(12);
+    expect(ids(await at(NOW + 1, btcLadder()))).toEqual(first);
+    expect(ids(await at(NOW + 59_999, btcLadder({ reason: "sent again", dry_run: true })))).toEqual(first);
+    // Another trade, or the next minute, is another set of ids.
+    expect(ids(await at(NOW + 1, btcLadder({ stop: 86_800 })))).not.toEqual(first);
+    expect(ids(await at(NOW + 60_000, btcLadder()))).not.toEqual(first);
+  });
+  test("a close sent twice in the minute is one intent", async () => {
+    const a = await at(NOW, { symbol: "ETH" }, "/api/v1/propr/close");
+    const b = await at(NOW + 30_000, { symbol: "ETH" }, "/api/v1/propr/close");
+    expect(a.request.intentId).toBe(b.request.intentId);
+    expect((await at(NOW + 60_000, { symbol: "ETH" }, "/api/v1/propr/close")).request.intentId).not.toBe(a.request.intentId);
+  });
+});
+
+describe("session-end sweep", () => {
+  const entry = (id: string, base: string) => ({ orderId: id, type: "limit", reduceOnly: false, status: "open", base, positionSide: "long", price: "1", quantity: "1", orderGroupId: `G-${id}` });
+  test("a failed cancel leaves the day unswept: the next run tries again, and the note is written once", async () => {
+    let down = true;
+    const net = fakeVenue({ orders: [entry("E1", "BTC"), entry("E2", "SOL"), ethStop], positions: ethPosition, failCancel: (id) => down && id === "E2" });
+    const { app, kv } = await setup({ ...LIVE_ENV, SESSION_END: "09:00", CRON_SECRET: "cs" }, net);
+    const cron = async () => (await (await app(new Request("https://desk.example/api/server?__path=/api/cron/session-end", { headers: { authorization: "Bearer cs" } }))).json()) as Record<string, any>;
+    const first = await cron();
+    expect([first.status, first.cancelled, first.failed]).toEqual(["partial", ["E1"], ["E2"]]);
+    down = false;
+    const second = await cron();
+    expect([second.status, second.cancelled, second.failed]).toEqual(["swept", ["E2"], []]);
+    expect(second.journal_entry_id).toBe(first.journal_entry_id);
+    expect(((await kv.get("agent:journal")) as unknown[]).length).toBe(1);
+    expect((await cron()).status).toBe("skipped");
+    expect(net.orders.filter((o) => o.status === "open").map((o) => o.orderId)).toEqual(["S2"]);
+  });
+});

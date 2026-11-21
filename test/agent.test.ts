@@ -30,7 +30,7 @@ import { seedBodies } from "../src/agent/seed.ts";
 // 18 Nov 2026, 10:00 UTC = 10:00 in the Canaries (WET, UTC+0 in winter).
 const NOW = Date.UTC(2026, 10, 18, 10, 0);
 const cfg = (over: Partial<RiskConfig> = {}): RiskConfig => ({ ...RISK_DEFAULTS, ...over });
-const acct = (over: Partial<RiskAccount> = {}): RiskAccount => ({ equity: 25_000, balance: 25_000, startingBalance: 25_000, dayStartBalance: 25_000, openRiskUsd: 0, pendingRiskUsd: 0, ...over });
+const acct = (over: Partial<RiskAccount> = {}): RiskAccount => ({ equity: 25_000, balance: 25_000, startingBalance: 25_000, dayStartBalance: 25_000, openRiskUsd: 0, pendingRiskUsd: 0, positions: [], working: [], ...over });
 const BTC = { mid: 85_500, szDecimals: 5, firmMaxLeverage: 5 };
 const ladder = (over: Record<string, unknown> = {}) =>
   parseLadderInput({ symbol: "BTC", side: "short", range_low: 86_000, range_high: 87_000, orders: 5, risk_pct: 0.5, stop: 88_000, targets: [80_000], leverage: 3, reason: "86K supply shelf", ...over });
@@ -77,7 +77,10 @@ describe("risk: sizing", () => {
     expect(planLadder(ladder({ risk_pct: 1.5 }), acct(), BTC, cfg()).reasons.join()).toMatch(/over the per-trade cap of \$250/);
     expect(planLadder(ladder({ risk_pct: undefined, total_risk_usd: 300 }), acct(), BTC, cfg()).reasons.join()).toMatch(/per-trade cap/);
     expect(planLadder(ladder({ risk_pct: 1 }), acct(), BTC, cfg()).reasons).toEqual([]);
-    expect(planLadder(ladder({ risk_pct: 1.5 }), acct(), BTC, cfg({ maxRiskPct: 2 })).reasons).toEqual([]);
+    // Under a 2% cap 1.5% passes the per-trade cap; with the stop slipping 1.5x it no longer fits the daily buffer.
+    const big = planLadder(ladder({ risk_pct: 1.5 }), acct(), BTC, cfg({ maxRiskPct: 2 })).reasons.join();
+    expect(big).not.toMatch(/per-trade cap/);
+    expect(big).toMatch(/daily-loss limit/);
   });
   test("leverage: over MAX_LEVERAGE or the firm's cap is refused, and so is a size that needs more than asked", () => {
     expect(planLadder(ladder({ leverage: 6 }), acct(), { ...BTC, firmMaxLeverage: 10 }, cfg()).reasons.join()).toMatch(/over the cap of 5x/);
@@ -284,7 +287,7 @@ function fakeNet(opts: { positions?: unknown[]; orders?: unknown[] } = {}) {
     if (path === "/leverage-limits/effective") return ok({ defaultMax: 2, overrides: { BTC: 5 } });
     if (path === "/health") return ok({ status: "OK" });
     if (path === "/health/services") return ok({ core: "OK" });
-    if (path === "/challenge-attempts") return ok({ data: [{ accountId: "urn:prp-account:T", initialBalance: 25000 }] });
+    if (path === "/challenge-attempts") return ok({ data: [{ accountId: "urn:prp-account:T", status: "active", initialBalance: 25000 }] });
     if (/^\/accounts\/[^/]+$/.test(path)) return ok({ balance: "25000", marginBalance: "25000", totalUnrealizedPnl: "0" });
     if (path.endsWith("/positions")) return ok({ data: opts.positions ?? [] });
     if (path.endsWith("/trades")) return ok({ data: [] });
@@ -383,7 +386,7 @@ describe("REST /api/v1", () => {
   });
   test("live ladder: post-only rungs with stops are sent, and a trade_review draft is written to the journal", async () => {
     const net = fakeNet();
-    const { call, tradeKey, journalKey } = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true" }, net);
+    const { call, tradeKey, journalKey } = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true", PROPR_ACCOUNT_ID: "urn:prp-account:T" }, net);
     const r = await call("/api/v1/propr/ladder", tradeKey, { method: "POST", json: { symbol: "BTC", side: "long", range_low: 84000, range_high: 85000, orders: 3, risk_pct: 0.5, stop: 83000, targets: [92000], leverage: 3, dry_run: false, reason: "Stall zone under the 85K shelf." } });
     const b = (await r.json()) as { status: string; journal_entry_id: string; result: Array<{ role: string; status: string }> };
     expect(b.status).toBe("placed");
@@ -402,7 +405,7 @@ describe("REST /api/v1", () => {
     ];
     const positions = [{ positionId: "P1", base: "BTC", positionSide: "long", quantity: "0.02", entryPrice: "85000", markPrice: "85500", status: "open" }];
     const net = fakeNet({ orders, positions });
-    const { call, tradeKey } = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true" }, net);
+    const { call, tradeKey } = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true", PROPR_ACCOUNT_ID: "urn:prp-account:T" }, net);
     const dry = (await (await call("/api/v1/propr/cancel", tradeKey, { method: "POST", json: { symbol: "BTC" } })).json()) as { status: string; would_cancel: Array<{ order_id: string }>; kept: Array<{ order_id: string }> };
     expect(dry.status).toBe("dry_run");
     expect(dry.would_cancel.map((o) => o.order_id)).toEqual(["E1"]);
@@ -416,7 +419,7 @@ describe("REST /api/v1", () => {
     const orders = [{ orderId: "E1", type: "limit", reduceOnly: false, status: "open", base: "BTC", positionSide: "long", price: "84000", quantity: "0.01", orderGroupId: "G1" }];
     const positions = [{ positionId: "P1", base: "ETH", positionSide: "short", quantity: "1", entryPrice: "3000", markPrice: "2990", status: "open" }];
     const net = fakeNet({ orders, positions });
-    const { app, call, journalKey } = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true", SESSION_END: "09:00", CRON_SECRET: "cs" }, net);
+    const { app, call, journalKey } = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true", PROPR_ACCOUNT_ID: "urn:prp-account:T", SESSION_END: "09:00", CRON_SECRET: "cs" }, net);
     const cron = () => app(new Request("https://desk.example/api/server?__path=/api/cron/session-end", { headers: { authorization: "Bearer cs" } }));
     const r = (await (await cron()).json()) as { status: string; cancelled: string[]; journal_entry_id: string };
     expect(r.status).toBe("swept");

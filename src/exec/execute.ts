@@ -9,9 +9,9 @@ import { hlMids } from "../sources/hyperliquid.ts";
 import type { Report } from "../types.ts";
 import { execConfigFromEnv, type ExecConfig } from "./config.ts";
 import { accountReasons, dailyFloor, drawdownFloor, longShotReasons, planOrder } from "./guards.ts";
-import { ProprClient, ProprError, proprBaseUrl, scrub, type ProprOrderRequest } from "./propr.ts";
+import { OPEN_ORDER_STATUSES, ProprClient, ProprError, proprBaseUrl, scrub, type ProprOrderRequest } from "./propr.ts";
 import type { AccountSnapshot, Decision, ExecutionReport, Mode, OpenPosition, OrderPlan } from "./types.ts";
-import { isLadderId, ladderId, ulidTime } from "./ulid.ts";
+import { LADDER_ID_BUCKET_MS, idBucket, isAgentId, isLadderId, ladderId, ulidTime } from "./ulid.ts";
 
 type Env = Record<string, string | undefined>;
 const truthy = (v: string | undefined) => ["1", "true", "yes", "on"].includes((v ?? "").trim().toLowerCase());
@@ -55,19 +55,21 @@ export function estimateDayStart(balance: number, acct: Record<string, unknown>,
   return Math.max(balance, balance - realizedToday, field ?? 0);
 }
 
-const OPEN = ["open", "pending", "partially_filled"];
 const isEntry = (o: Record<string, unknown>) => (o.type === "market" || o.type === "limit") && o.reduceOnly !== true;
-const isOpen = (o: Record<string, unknown>) => OPEN.includes(String(o.status));
+const isOpen = (o: Record<string, unknown>) => OPEN_ORDER_STATUSES.includes(String(o.status));
+/** Orders and positions do not always spell a coin in the same case. */
+const sameCoin = (a: unknown, b: unknown) => String(a ?? "").toUpperCase() === String(b ?? "").toUpperCase();
+const livePos = (p: Record<string, string>) => (n(p.quantity) ?? 0) !== 0 && p.status !== "closed";
 
 function readPositions(rawPos: Array<Record<string, string>>, rawOrders: Array<Record<string, unknown>>): OpenPosition[] {
   const stops = rawOrders.filter((o) => (o.type === "stop_market" || o.type === "stop_limit") && o.reduceOnly === true && isOpen(o));
   return rawPos
-    .filter((p) => (n(p.quantity) ?? 0) !== 0 && p.status !== "closed")
+    .filter(livePos)
     .map((p) => {
       const qty = Math.abs(n(p.quantity) ?? 0);
       const side = p.positionSide === "short" ? "short" : "long";
       const coin = p.base || p.asset || "?";
-      const mine = stops.filter((o) => (o.positionId && o.positionId === p.positionId) || (o.base === coin && o.positionSide === side));
+      const mine = stops.filter((o) => (o.positionId && o.positionId === p.positionId) || (sameCoin(o.base, coin) && o.positionSide === side));
       const covered = mine.reduce((s, o) => s + Math.abs(n(o.quantity) ?? 0), 0);
       // The farthest stop is the worst case; stops that cover less than the whole position leave it unprotected.
       // Ladder rungs each carry a stop for their own quantity, so together they cover the merged position.
@@ -91,14 +93,14 @@ export function pendingLadderRisk(orders: Array<Record<string, unknown>>): numbe
   return total;
 }
 
-/** Entries today: each of your own entry orders counts once, a whole ladder of the executor's counts once. */
+/** Entries today: each of your own entry orders counts once, a whole ladder (the executor's or the agent API's) once. */
 export function countEntriesToday(orders: Array<Record<string, unknown>>, now: number): number {
   const since = utcMidnight(now);
   const ladders = new Set<string>();
   let manual = 0;
   for (const o of orders) {
     if (!isEntry(o) || o.status === "rejected" || !(Date.parse(String(o.createdAt ?? "")) >= since)) continue;
-    if (isLadderId(o.intentId)) ladders.add(`${String(o.intentId).slice(0, 10)}:${o.base}`);
+    if (isLadderId(o.intentId) || isAgentId(o.intentId)) ladders.add(`${String(o.intentId).slice(0, 13)}:${o.base}`);
     else manual++;
   }
   return manual + ladders.size;
@@ -110,7 +112,7 @@ export async function readAccount(client: ProprClient, env: Env, now: number, le
   const attempt = wanted ? attempts.find((a) => a.accountId === wanted) : attempts[0];
   if (!attempt) throw new Error(wanted ? "PROPR_ACCOUNT_ID is not an active challenge or funded account" : "no active Propr account");
   const accountId = String(attempt.accountId);
-  const [acct, pos, orders, trades] = await Promise.all([client.account(accountId), client.positions(accountId), client.orders(accountId), client.trades(accountId)]);
+  const [acct, pos, orders, trades] = await Promise.all([client.account(accountId), client.positions(accountId), client.orders(accountId), client.trades(accountId, utcMidnight(now))]);
   const balance = firstNum(acct, ["balance"]);
   if (balance == null) throw new Error("account balance missing from Propr's answer");
   const upnl = firstNum(acct, ["totalUnrealizedPnl"]) ?? 0;
@@ -143,7 +145,9 @@ export function simulatedAccount(env: Env, leverage: AccountSnapshot["firmLevera
 
 /** Ladder housekeeping, live only, every run. Unfilled rungs of the executor's ladders are cancelled when the trade is
  * over (some rung filled, the position is gone: the stop or target hit) or when the ladder is older than its TTL. Once
- * the position is gone the ladder's leftover stops and targets go too. Your own orders are never touched. */
+ * the position is gone the ladder's leftover stops and targets go too. Your own orders are never touched.
+ * "Gone" after a fill is never taken from one read: the last fill must be older than the grace period and a second
+ * read of the positions must agree, or the stops stay (an empty read right after a fill is lag, not a closed trade). */
 export async function sweepLadders(client: ProprClient, accountId: string, orders: Array<Record<string, unknown>>, positions: OpenPosition[], now: number, cfg: ExecConfig): Promise<string[]> {
   const out: string[] = [];
   const ladders = new Map<string, Array<Record<string, unknown>>>();
@@ -155,13 +159,25 @@ export async function sweepLadders(client: ProprClient, accountId: string, order
   for (const [key, list] of ladders) {
     const coin = key.split(":")[1]!;
     const side = list[0]?.positionSide;
-    const hasPos = positions.some((p) => p.coin === coin && p.side === side);
-    const anyFilled = list.some((o) => isEntry(o) && (o.status === "filled" || (n(o.cumulativeQuantity) ?? 0) > 0));
-    const ageH = (now - ulidTime(key.slice(0, 10))) / 3_600_000;
-    const done = anyFilled && !hasPos;
+    const hasPos = positions.some((p) => sameCoin(p.coin, coin) && p.side === side);
+    const filled = list.filter((o) => isEntry(o) && (o.status === "filled" || (n(o.cumulativeQuantity) ?? 0) > 0));
+    const anyFilled = filled.length > 0;
+    const born = ulidTime(key.slice(0, 10));
+    const ageH = (now - born) / 3_600_000;
+    let gone = !hasPos;
+    if (anyFilled && gone) {
+      // Propr documents no fill time on an order: take the latest stamp it carries, never earlier than the ladder.
+      const lastFill = Math.max(born, ...filled.map((o) => Date.parse(String(o.updatedAt ?? o.filledAt ?? o.createdAt ?? ""))).filter(Number.isFinite));
+      if (now - lastFill < cfg.ladder.closedGraceMin * 60_000) gone = false;
+      else {
+        const again = await settle(client.positions(accountId));
+        gone = again.ok && !again.value.some((p) => livePos(p) && sameCoin(p.base || p.asset, coin) && (p.positionSide === "short" ? "short" : "long") === side);
+      }
+    }
+    const done = anyFilled && gone;
     const stale = ageH >= cfg.ladder.ttlHours;
     if (!done && !stale) continue;
-    const victims = list.filter((o) => isOpen(o) && (isEntry(o) || !hasPos));
+    const victims = list.filter((o) => isOpen(o) && (isEntry(o) || gone));
     if (!victims.length) continue;
     let cancelled = 0;
     for (const o of victims) {
@@ -193,19 +209,19 @@ export type LadderRequest = { orderGroupId: string; orders: ProprOrderRequest[] 
 /** One request per rung (Propr takes one entry per request): the entry plus a reduce-only stop and take-profit for that
  * rung's quantity, in one orderGroupId, so each rung is protected the moment it fills. All rungs share the stop and
  * target. The first rung is a market order (unless turned off), the rest are resting limits. */
-export function ladderRequests(plan: OrderPlan, accountId: string, seed: string, now: number): LadderRequest[] {
+export function ladderRequests(plan: OrderPlan, accountId: string, seed: string, ladderTimeMs: number): LadderRequest[] {
   const long = plan.side === "long";
   return plan.rungs.map((r, i) => {
     const common = { accountId, exchange: "hyperliquid" as const, positionSide: plan.side, productType: "perp" as const, asset: plan.coin, base: plan.coin, quote: "USDC" as const, quantity: String(r.qty), closePosition: false };
     const entry: ProprOrderRequest = r.market
-      ? { ...common, intentId: ladderId(now, seed, i, "entry"), type: "market", side: long ? "buy" : "sell", timeInForce: "IOC", reduceOnly: false }
-      : { ...common, intentId: ladderId(now, seed, i, "entry"), type: "limit", side: long ? "buy" : "sell", timeInForce: "GTC", price: String(r.px), reduceOnly: false };
+      ? { ...common, intentId: ladderId(ladderTimeMs, seed, i, "entry"), type: "market", side: long ? "buy" : "sell", timeInForce: "IOC", reduceOnly: false }
+      : { ...common, intentId: ladderId(ladderTimeMs, seed, i, "entry"), type: "limit", side: long ? "buy" : "sell", timeInForce: "GTC", price: String(r.px), reduceOnly: false };
     return {
-      orderGroupId: ladderId(now, seed, i, "group"),
+      orderGroupId: ladderId(ladderTimeMs, seed, i, "group"),
       orders: [
         entry,
-        { ...common, intentId: ladderId(now, seed, i, "stop"), type: "stop_market", side: long ? "sell" : "buy", timeInForce: "GTC", triggerPrice: String(plan.stop), reduceOnly: true },
-        { ...common, intentId: ladderId(now, seed, i, "tp"), type: "take_profit_market", side: long ? "sell" : "buy", timeInForce: "GTC", triggerPrice: String(plan.target), reduceOnly: true },
+        { ...common, intentId: ladderId(ladderTimeMs, seed, i, "stop"), type: "stop_market", side: long ? "sell" : "buy", timeInForce: "GTC", triggerPrice: String(plan.stop), reduceOnly: true },
+        { ...common, intentId: ladderId(ladderTimeMs, seed, i, "tp"), type: "take_profit_market", side: long ? "sell" : "buy", timeInForce: "GTC", triggerPrice: String(plan.target), reduceOnly: true },
       ],
     };
   });
@@ -379,8 +395,10 @@ export async function runExecutor(opts: { report: Report; env: Env; fetch?: Fetc
       d.reasons = reasons;
       continue;
     }
-    const seed = `${account.accountId ?? "sim"}:${idea.coin}:${idea.side}:${idea.setup}:${opts.report.generatedAt}`;
-    const reqs = ladderRequests(plan, account.accountId ?? "<your account id>", seed, now);
+    // Ids from what the trade is (account, coin, side, setup) and the time bucket, not from this run's clock or the
+    // report's timestamp: a re-run inside the bucket sends the same intentIds and Propr answers with the same orders.
+    const seed = `${account.accountId ?? "sim"}:${idea.coin}:${idea.side}:${idea.setup}`;
+    const reqs = ladderRequests(plan, account.accountId ?? "<your account id>", seed, idBucket(now, LADDER_ID_BUCKET_MS));
     d.request = reqs;
     if (mode !== "live") {
       d.status = "would_place";

@@ -6,10 +6,11 @@
 // Agent orders carry the tag "AGT" in their intentId (the executor's own carry "PRX"), so neither touches the other's.
 import { DEFAULT_EXEC } from "../exec/config.ts";
 import { firmLeverage, readAccount, simulatedAccount } from "../exec/execute.ts";
-import { floorQty } from "../exec/guards.ts";
-import { ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
+import { accountReasons, floorQty } from "../exec/guards.ts";
+import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import type { AccountSnapshot } from "../exec/types.ts";
-import { isUlid, ulid } from "../exec/ulid.ts";
+import { AGENT_ID_BUCKET_MS, AGENT_TAG, idBucket, isAgentId, ulid } from "../exec/ulid.ts";
+import { mergeSettings, settingsToEnv } from "../feed.ts";
 import { settle, type Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import { hlContexts } from "../sources/hyperliquid.ts";
@@ -22,6 +23,7 @@ import {
   localDay,
   localHHMM,
   orderTypeReasons,
+  parseDryRun,
   parseLadderInput,
   pastSessionEnd,
   planLadder,
@@ -44,26 +46,51 @@ const n = (x: unknown): number | null => {
   const v = typeof x === "string" ? Number(x) : typeof x === "number" ? x : NaN;
   return Number.isFinite(v) ? v : null;
 };
-const OPEN = ["open", "pending", "partially_filled", "new", "untriggered"];
-const isOpen = (o: Record<string, unknown>) => OPEN.includes(String(o.status));
+const isOpen = (o: Record<string, unknown>) => OPEN_ORDER_STATUSES.includes(String(o.status));
 const isEntry = (o: Record<string, unknown>) => (o.type === "market" || o.type === "limit") && o.reduceOnly !== true;
 const coinOf = (o: Record<string, unknown>) => String(o.base ?? o.asset ?? "").toUpperCase();
 
 // ---------- ids ----------
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-export const AGENT_TAG = "AGT";
-/** ULIDs for agent orders: deterministic from the seed (same request in the same minute = same ids, so Propr's
- * idempotency stops a double send), with "AGT" and the rung after the timestamp. */
+export { AGENT_TAG, isAgentId };
+/** ULIDs for agent orders, with "AGT" and the rung after the timestamp. The same `timeMs` and seed give the same id:
+ * callers pass the minute bucket and the trade's identity, so the same ladder or close sent again within the clock
+ * minute carries the same ids and Propr's idempotency stops a double send. */
 export function agentId(timeMs: number, seed: string, rung: number, role: string): string {
   const base = ulid(timeMs, `${seed}:${rung}:${role}`);
   return base.slice(0, 10) + AGENT_TAG + ALPHABET[rung % 32] + base.slice(14);
 }
-export const isAgentId = (id: unknown): id is string => typeof id === "string" && isUlid(id) && id.slice(10, 13) === AGENT_TAG;
 
 // ---------- reading ----------
 
 type Conn = { base: string; client: ProprClient | null };
+
+/** The server's env with the desk's saved settings on top, exactly as the scan's executor gets it (src/feed.ts): the
+ * desk's pause is PROPR_KILL here too, and its entries-a-day cap applies. The desk can never set the live flag, the
+ * key or the account. An unreadable store throws: no trade call runs without knowing whether the desk is paused. */
+async function withDesk(ctx: TradeCtx): Promise<TradeCtx> {
+  const doc = (await ctx.kv.get("desk:settings")) as { settings?: unknown } | null;
+  return { ...ctx, env: mergeSettings(ctx.env, settingsToEnv(doc?.settings)) };
+}
+
+const chains = new Map<string, Promise<unknown>>();
+/** One order-changing call at a time per account: each reads the account, checks its guards and sends its orders
+ * before the next one reads, so concurrent ladders cannot each pass a guard that only one of them fits under.
+ * In-process only: two server instances (two warm Vercel functions) can still race each other. */
+function serial<T>(env: Env, fn: () => Promise<T>): Promise<T> {
+  const key = `${env.PROPR_API_URL?.trim() ?? ""}|${env.PROPR_ACCOUNT_ID?.trim() ?? ""}`;
+  const run = (chains.get(key) ?? Promise.resolve()).then(fn, fn);
+  const tail = run.catch(() => {});
+  chains.set(key, tail);
+  void tail.then(() => {
+    if (chains.get(key) === tail) chains.delete(key);
+  });
+  return run;
+}
+
+/** Live calls trade the account named on the server, never "the first active one" (the executor's rule too). */
+const accountIdReasons = (env: Env) => (env.PROPR_ACCOUNT_ID?.trim() ? [] : ["live orders need PROPR_ACCOUNT_ID on the server"]);
 
 function connect(env: Env, f: Fetch): Conn {
   let base: string;
@@ -112,12 +139,13 @@ function openRisk(s: AccountSnapshot): number {
   return total;
 }
 
-const riskAccount = (s: Snapshot): RiskAccount => ({ equity: s.equity, balance: s.balance, startingBalance: s.startingBalance, dayStartBalance: s.dayStartBalance, openRiskUsd: openRisk(s), pendingRiskUsd: pendingEntryRisk(s.orders) });
+const riskAccount = (s: Snapshot): RiskAccount => ({ equity: s.equity, balance: s.balance, startingBalance: s.startingBalance, dayStartBalance: s.dayStartBalance, openRiskUsd: openRisk(s), pendingRiskUsd: pendingEntryRisk(s.orders), positions: s.positions, working: s.working });
 
 const money = (x: number) => (Number.isFinite(x) ? Math.round(x * 100) / 100 : null);
 
 /** Balance, equity, room to the prop rules, open risk, and the server's limits. */
-export async function proprAccount(ctx: TradeCtx) {
+export async function proprAccount(ctx0: TradeCtx) {
+  const ctx = await withDesk(ctx0);
   const now = ctx.now?.() ?? Date.now();
   const cfg = riskConfigFromEnv(ctx.env);
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
@@ -151,8 +179,10 @@ function guardView(cfg: RiskConfig, now: number) {
     session_end: cfg.sessionEnd ? `${cfg.sessionEnd} ${cfg.timeZone}` : null,
     local_time: `${localHHMM(now, cfg.timeZone)} ${cfg.timeZone}`,
     session_closed: pastSessionEnd(now, cfg),
-    trading_enabled: cfg.tradingEnabled !== false,
-    live_orders_allowed: cfg.tradingEnabled === true,
+    trading_enabled: cfg.tradingEnabled !== false && !cfg.killed,
+    live_orders_allowed: cfg.tradingEnabled === true && !cfg.killed,
+    max_entries_per_day: cfg.exec.risk.maxEntriesPerDay,
+    max_open_positions: cfg.exec.risk.maxOpenPositions,
   };
 }
 
@@ -255,7 +285,12 @@ export type LadderResult = {
   plan: LadderPlan | null;
   requests?: RungRequest[];
   result?: Array<{ rung: number; role: string; order_id?: string; status?: string; error?: string }>;
+  /** Every order Propr accepted (entries, stops, targets), so the audit row and the caller have them even when the
+   * rest of the answer is cut or the journal write failed. */
+  order_ids?: string[];
   journal_entry_id?: string;
+  /** Set when the orders went out but the trade_review draft could not be written. The orders stand: do not retry. */
+  journal_error?: string;
 };
 
 async function market(symbol: string, f: Fetch): Promise<{ mid: number | null; szDecimals: number | null; maxLeverage: number | null }> {
@@ -265,8 +300,13 @@ async function market(symbol: string, f: Fetch): Promise<{ mid: number | null; s
   return { mid: c?.mark ?? null, szDecimals: c?.szDecimals ?? null, maxLeverage: c?.maxLeverage ?? null };
 }
 
-export async function placeLadder(ctx: TradeCtx, raw: Record<string, unknown>): Promise<LadderResult> {
+export async function placeLadder(ctx0: TradeCtx, raw: Record<string, unknown>): Promise<LadderResult> {
   const x: LadderInput = parseLadderInput(raw);
+  const ctx = await withDesk(ctx0);
+  return x.dry_run ? ladder(ctx, x) : serial(ctx.env, () => ladder(ctx, x));
+}
+
+async function ladder(ctx: TradeCtx, x: LadderInput): Promise<LadderResult> {
   const now = ctx.now?.() ?? Date.now();
   const f = ctx.fetch ?? fetch;
   const cfg = riskConfigFromEnv(ctx.env);
@@ -274,8 +314,9 @@ export async function placeLadder(ctx: TradeCtx, raw: Record<string, unknown>): 
   const gate = [...killSwitchReasons(cfg, live), ...sessionReasons(now, cfg)];
   const conn = connect(ctx.env, f);
   if (live && !conn.client) gate.push("live orders need PROPR_API_KEY on the server");
+  if (live) gate.push(...accountIdReasons(ctx.env));
   const base: Omit<LadderResult, "status" | "reasons" | "plan"> = { mode: live ? "live" : "dry_run", account: { source: "none", equity: null, balance: null }, market: { symbol: x.symbol, mid: null, sz_decimals: null } };
-  if (gate.length && (cfg.tradingEnabled === false || live)) return { ...base, status: "refused", reasons: gate, plan: null };
+  if (gate.length && (live || killSwitchReasons(cfg, false).length)) return { ...base, status: "refused", reasons: gate, plan: null };
 
   const [s, m] = await Promise.all([snapshot(ctx, conn, now), market(x.symbol, f)]);
   base.account = { source: s.source, equity: money(s.equity), balance: money(s.balance) };
@@ -284,12 +325,14 @@ export async function placeLadder(ctx: TradeCtx, raw: Record<string, unknown>): 
 
   const firmMax = Math.min(s.firmLeverage.overrides[x.symbol] ?? s.firmLeverage.defaultMax, m.maxLeverage ?? 10);
   const { plan, reasons } = planLadder(x, riskAccount(s), { mid: m.mid, szDecimals: m.szDecimals, firmMaxLeverage: firmMax }, cfg);
-  const all = [...gate, ...reasons];
+  // The executor's account-level guards: entries a day, open positions, the daily halt, an unprotected position.
+  const all = [...gate, ...reasons, ...accountReasons(s, cfg.exec)];
   const opposite = s.positions.find((p) => p.coin === x.symbol && p.side !== x.side);
   if (opposite) all.push(`a ${opposite.side} ${x.symbol} position is open: no hedging against it`);
 
-  const seed = `${ctx.caller.keyId}:${JSON.stringify(x)}:${Math.floor(now / 60_000)}`;
-  const requests = plan ? ladderRequests(plan, s.accountId ?? "<account id>", seed, now, m.szDecimals) : undefined;
+  // The trade's identity: account, coin, side and levels. Not the caller, the reason or the clock.
+  const seed = [s.accountId ?? "sim", x.symbol, x.side, x.range_low, x.range_high, x.orders, x.stop, x.targets.join("/")].join(":");
+  const requests = plan ? ladderRequests(plan, s.accountId ?? "<account id>", seed, idBucket(now, AGENT_ID_BUCKET_MS), m.szDecimals) : undefined;
   if (requests) all.push(...splitReasons(requests, cfg.minOrderUsd), ...orderTypeReasons(requests.flatMap((r) => r.orders)));
   const reasonsOut = [...new Set(all)];
   if (reasonsOut.length) return { ...base, status: "refused", reasons: reasonsOut, plan, requests };
@@ -333,9 +376,14 @@ export async function placeLadder(ctx: TradeCtx, raw: Record<string, unknown>): 
   if (working < requests!.length) notes.push(`${working} of ${requests!.length} rungs working`);
 
   let journalId: string | undefined;
+  let journalError: string | undefined;
+  const orderIds = result.flatMap((r) => (r.order_id ? [r.order_id] : []));
   if (working > 0) {
     const entryIds = result.filter((r) => r.role === "entry" && r.order_id).map((r) => r.order_id!);
-    const e = await ctx.journal.addSystemDraft({
+    // The orders are already at the venue. A journal failure must not turn this into an error the caller retries
+    // (a second ladder on top of the first): the placement is returned either way, with what went wrong.
+    const e = await settle(
+      ctx.journal.addSystemDraft({
       kind: "trade_review",
       title: `${x.symbol} ${x.side} ladder ${Math.min(...plan!.rungs.map((r) => r.px))} to ${Math.max(...plan!.rungs.map((r) => r.px))}`,
       body: reviewBody(x, plan!, result, notes, now),
@@ -344,10 +392,17 @@ export async function placeLadder(ctx: TradeCtx, raw: Record<string, unknown>): 
       tags: ["agent-ladder"],
       linked_trades: entryIds,
       source: `agent:${ctx.caller.name}`,
-    });
-    journalId = e.id;
+      }),
+    );
+    if (e.ok) journalId = e.value.id;
+    else {
+      journalError = scrub(e.error);
+      notes.push(`the orders are placed but the journal draft was not written (${journalError}): do not send the ladder again`);
+      console.error(`agent ladder placed without a journal entry (${journalError}): orders ${orderIds.join(", ")}`);
+    }
   }
-  return { ...base, status, reasons: notes, plan, requests, result, journal_entry_id: journalId };
+  // Ids first: the audit log keeps the start of a long answer.
+  return { ...base, status, reasons: notes, order_ids: orderIds, journal_entry_id: journalId, ...(journalError ? { journal_error: journalError } : {}), result, plan, requests };
 }
 
 function reviewBody(x: LadderInput, p: LadderPlan, result: NonNullable<LadderResult["result"]>, notes: string[], now: number): string {
@@ -375,14 +430,13 @@ function reviewBody(x: LadderInput, p: LadderPlan, result: NonNullable<LadderRes
 
 const liveGate = (ctx: TradeCtx, dry: boolean) => {
   const cfg = riskConfigFromEnv(ctx.env);
-  const r = killSwitchReasons(cfg, !dry);
+  const r = [...killSwitchReasons(cfg, !dry), ...(dry ? [] : accountIdReasons(ctx.env))];
   if (r.length) throw new Refused(r.join("; "));
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
   if (!conn.client) throw new Refused("PROPR_API_KEY is not set on the server");
   return conn;
 };
 
-const bool = (v: unknown, dflt: boolean) => (v === undefined ? dflt : v === true || v === "true");
 const sym = (v: unknown) => {
   const s = String(v ?? "").trim().toUpperCase();
   if (!/^[A-Z0-9:]{1,20}$/.test(s)) throw new InputError("symbol: a coin like BTC");
@@ -391,11 +445,16 @@ const sym = (v: unknown) => {
 
 /** Cancel one order, or every open order on a symbol. Stops and targets of an open position are kept unless the
  * position is gone, so a cancel never leaves a position without its stop. Dry run by default. */
-export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
+export async function proprCancel(ctx0: TradeCtx, b: Record<string, unknown>) {
   const symbol = sym(b.symbol);
   const orderId = typeof b.order_id === "string" && b.order_id.trim() ? b.order_id.trim() : null;
-  const dry = bool(b.dry_run, true);
+  const dry = parseDryRun(b.dry_run);
+  const ctx = await withDesk(ctx0);
   const conn = liveGate(ctx, dry);
+  return dry ? cancel(ctx, conn, symbol, orderId, dry) : serial(ctx.env, () => cancel(ctx, conn, symbol, orderId, dry));
+}
+
+async function cancel(ctx: TradeCtx, conn: Conn, symbol: string, orderId: string | null, dry: boolean) {
   const s = await snapshot(ctx, conn, ctx.now?.() ?? Date.now());
   const open = s.orders.filter((o) => isOpen(o) && coinOf(o) === symbol);
   const hasPos = (side: unknown) => s.positions.some((p) => p.coin === symbol && p.side === side);
@@ -418,11 +477,16 @@ export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
 }
 
 /** Close a position at market, reduce-only, then pull its leftover stops and targets. Dry run by default. */
-export async function proprClose(ctx: TradeCtx, b: Record<string, unknown>) {
+export async function proprClose(ctx0: TradeCtx, b: Record<string, unknown>) {
   const symbol = sym(b.symbol);
   const side = b.side === "long" || b.side === "short" ? b.side : null;
-  const dry = bool(b.dry_run, true);
+  const dry = parseDryRun(b.dry_run);
+  const ctx = await withDesk(ctx0);
   const conn = liveGate(ctx, dry);
+  return dry ? close(ctx, conn, symbol, side, dry) : serial(ctx.env, () => close(ctx, conn, symbol, side, dry));
+}
+
+async function close(ctx: TradeCtx, conn: Conn, symbol: string, side: "long" | "short" | null, dry: boolean) {
   const now = ctx.now?.() ?? Date.now();
   const s = await snapshot(ctx, conn, now);
   const pos = s.positions.filter((p) => p.coin === symbol && (!side || p.side === side));
@@ -431,7 +495,7 @@ export async function proprClose(ctx: TradeCtx, b: Record<string, unknown>) {
   const p = pos[0]!;
   const close: ProprOrderRequest = {
     accountId: s.accountId!,
-    intentId: agentId(now, `${ctx.caller.keyId}:close:${symbol}:${p.side}:${Math.floor(now / 60_000)}`, 0, "close"),
+    intentId: agentId(idBucket(now, AGENT_ID_BUCKET_MS), `${s.accountId}:close:${symbol}:${p.side}`, 0, "close"),
     exchange: "hyperliquid",
     type: "market",
     side: p.side === "long" ? "sell" : "buy",
@@ -465,20 +529,26 @@ export async function proprClose(ctx: TradeCtx, b: Record<string, unknown>) {
 const SWEEP_KEY = "agent:session-sweep";
 
 /** Run by the cron: after SESSION_END, once per local day, cancel every unfilled entry order and flag open positions in
- * the journal. Cancels only when live trading is on (TRADING_ENABLED=true); otherwise it only reports. */
-export async function sessionEndSweep(ctx: TradeCtx) {
+ * the journal. Cancels only when live trading is on (TRADING_ENABLED=true); otherwise it only reports. The day counts
+ * as swept only when every cancel went through: after a failed one the next cron run tries again. */
+export async function sessionEndSweep(ctx0: TradeCtx) {
+  const ctx = await withDesk(ctx0);
+  return serial(ctx.env, () => sweep(ctx));
+}
+
+async function sweep(ctx: TradeCtx) {
   const now = ctx.now?.() ?? Date.now();
   const cfg = riskConfigFromEnv(ctx.env);
   if (!cfg.sessionEnd) return { status: "skipped", reason: "SESSION_END is not set" };
   if (!pastSessionEnd(now, cfg)) return { status: "skipped", reason: `before the session end (${localHHMM(now, cfg.timeZone)} < ${cfg.sessionEnd} ${cfg.timeZone})` };
   const day = localDay(now, cfg.timeZone);
-  const last = (await ctx.kv.get(SWEEP_KEY)) as { day?: string } | null;
-  if (last?.day === day) return { status: "skipped", reason: `already swept for ${day}` };
+  const last = (await ctx.kv.get(SWEEP_KEY)) as { day?: string; complete?: boolean; journal_entry_id?: string | null } | null;
+  if (last?.day === day && last.complete !== false) return { status: "skipped", reason: `already swept for ${day}` };
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
   if (!conn.client) return { status: "skipped", reason: "PROPR_API_KEY is not set" };
   const s = await snapshot(ctx, conn, now);
   const entries = s.orders.filter((o) => isEntry(o) && isOpen(o));
-  const act = cfg.tradingEnabled === true;
+  const act = cfg.tradingEnabled === true && !cfg.killed && !accountIdReasons(ctx.env).length;
   const cancelled: string[] = [];
   const failed: string[] = [];
   if (act)
@@ -486,8 +556,9 @@ export async function sessionEndSweep(ctx: TradeCtx) {
       const r = await settle(conn.client.cancelOrder(s.accountId!, String(o.orderId)));
       (r.ok ? cancelled : failed).push(String(o.orderId));
     }
-  let flagged: string | null = null;
-  if (s.positions.length) {
+  // A retry after failed cancels does not write the day's note a second time.
+  let flagged: string | null = (last?.day === day ? last.journal_entry_id : null) ?? null;
+  if (s.positions.length && !flagged) {
     const lines = s.positions.map((p) => `- ${p.coin} ${p.side} ${p.qty} from ${p.entry}, mark ${p.mark}, stop ${p.stop ?? "NONE"}`);
     const e = await ctx.journal.addSystemDraft({
       kind: "market_note",
@@ -501,7 +572,8 @@ export async function sessionEndSweep(ctx: TradeCtx) {
     });
     flagged = e.id;
   }
-  await ctx.kv.set(SWEEP_KEY, { day, at: new Date(now).toISOString() });
-  return { status: act ? "swept" : "report_only", day, unfilled_entries: entries.length, cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "TRADING_ENABLED is not true, so nothing was cancelled" }) };
+  const complete = failed.length === 0;
+  await ctx.kv.set(SWEEP_KEY, { day, at: new Date(now).toISOString(), complete, journal_entry_id: flagged });
+  return { status: !act ? "report_only" : complete ? "swept" : "partial", day, unfilled_entries: entries.length, cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "nothing was cancelled: that needs TRADING_ENABLED=true, PROPR_ACCOUNT_ID and no kill switch" }) };
 }
 

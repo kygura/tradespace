@@ -2,7 +2,7 @@
 // (account, positions, orders, trades, leverage limits) and never places, changes or cancels anything.
 import { estimateDayStart, firmLeverage } from "../exec/execute.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
-import { ProprClient, proprBaseUrl, scrub } from "../exec/propr.ts";
+import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, scrub } from "../exec/propr.ts";
 import type { GateStamp, ProprLive, Trade } from "./engine.ts";
 import { newId } from "./util.ts";
 
@@ -17,7 +17,6 @@ const first = (o: Record<string, unknown> | undefined, keys: string[]) => {
   }
   return null;
 };
-const OPEN = ["open", "pending", "partially_filled", "new", "untriggered"];
 
 export type LivePosition = { key: string; coin: string; side: "long" | "short"; qty: number; entry: number; mark: number; stop: number | null; target: number | null; opened: string | null };
 
@@ -51,7 +50,7 @@ export async function readPropr(env: Record<string, string | undefined>, now: nu
     const start = first(attempt, ["initialBalance", "startingBalance", "accountSize"]) ?? first(challenge, ["initialBalance", "startingBalance", "accountSize"]) ?? n(env.PROPR_STARTING_BALANCE);
     if (start == null) throw new Error("starting balance unknown: set PROPR_STARTING_BALANCE");
 
-    const live = orders.filter((o) => o.reduceOnly === true && OPEN.includes(String(o.status)));
+    const live = orders.filter((o) => o.reduceOnly === true && OPEN_ORDER_STATUSES.includes(String(o.status)));
     const positions: LivePosition[] = pos
       .filter((p) => (n(p.quantity) ?? 0) !== 0 && p.status !== "closed")
       .map((p) => {
