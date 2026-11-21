@@ -517,6 +517,17 @@ export function regimeFor(coin: string, m: MarketRegime): { label: RegimeLabel; 
   return { label: m.label, zone: m.zone, risk: m.changeRisk, own: false };
 }
 
+/** In a market capitulation every trade is half size at most and 2x at most, whatever the coin's own structure says:
+ * a coin can read range-low while BTC and ETH capitulate, and its longs would otherwise get full size. */
+export const CAPITULATION_RISK_CAP = 0.5;
+export const CAPITULATION_MAX_LEVERAGE = 2;
+
+/** Applies the market-capitulation cap to a coin-level risk scale and leverage. */
+export function capForMarket(m: MarketRegime, riskScale: number, maxLeverage: number): { riskScale: number; maxLeverage: number; capped: boolean } {
+  if (m.label !== "capitulation") return { riskScale, maxLeverage, capped: false };
+  return { riskScale: Math.min(riskScale, CAPITULATION_RISK_CAP), maxLeverage: Math.min(maxLeverage, CAPITULATION_MAX_LEVERAGE), capped: riskScale > CAPITULATION_RISK_CAP || maxLeverage > CAPITULATION_MAX_LEVERAGE };
+}
+
 export type IdeaRegime = { label: RegimeLabel; zone: Zone | null; fit: "with" | "neutral" | "against"; weight: number; riskScale: number; maxLeverage: number; note: string };
 
 /** Weights an idea's score by the regime and attaches the regime read. Never raises risk. */
@@ -529,10 +540,14 @@ export function applyRegime(idea: Idea, m: MarketRegime): Idea {
   if (r.label === "capitulation" && idea.setup === "flush_reversion") weight *= 1.1;
   weight = Math.round(weight * 100) / 100;
   const fit: IdeaRegime["fit"] = weight >= 1.1 ? "with" : weight <= 0.9 ? "against" : "neutral";
-  const riskScale = Math.min(1, fit === "against" ? s.riskScale * 0.75 : s.riskScale);
   // Full leverage only for trades with the regime; neutral trades get half the ceiling, trades against it 3x at most.
-  const maxLeverage = fit === "with" ? s.maxLeverage : fit === "neutral" ? Math.max(2, Math.floor(s.maxLeverage / 2)) : Math.min(3, s.maxLeverage);
+  const cap = capForMarket(
+    m,
+    Math.min(1, fit === "against" ? s.riskScale * 0.75 : s.riskScale),
+    fit === "with" ? s.maxLeverage : fit === "neutral" ? Math.max(2, Math.floor(s.maxLeverage / 2)) : Math.min(3, s.maxLeverage),
+  );
+  const { riskScale, maxLeverage } = cap;
   const where = r.zone && r.label === "range" ? `range ${ZONE_WORD[r.zone]}` : LABEL_WORD[r.label];
-  const note = `${r.own ? idea.coin : "market"} ${where}: ${fit === "with" ? "with the regime" : fit === "against" ? "against the regime" : "neutral"}${riskScale < 1 ? `, risk ×${riskScale.toFixed(2)}` : ""}, Propr leverage ≤${maxLeverage}x`;
+  const note = `${r.own ? idea.coin : "market"} ${where}: ${fit === "with" ? "with the regime" : fit === "against" ? "against the regime" : "neutral"}${cap.capped ? ", market capitulating" : ""}${riskScale < 1 ? `, risk ×${riskScale.toFixed(2)}` : ""}, Propr leverage ≤${maxLeverage}x`;
   return { ...idea, score: idea.score * weight, regime: { label: r.label, zone: r.zone, fit, weight, riskScale: Math.round(riskScale * 100) / 100, maxLeverage, note } };
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ACCOUNT_DEFAULT } from "../src/journal/firms.ts";
 import { computeRows, computeStats, gateCheck, type Draft, type Trade } from "../src/journal/engine.ts";
-import { GATE_DOC_DEFAULT, LIMITS_DEFAULT, limitsNow, saveLimits } from "../src/journal/limits.ts";
+import { GATE_DOC_DEFAULT, LIMITS_DEFAULT, limitsNow, saveLimits, type Limits } from "../src/journal/limits.ts";
 import { mergePositions } from "../src/journal/propr-sync.ts";
 import { parseLine, parseNum } from "../src/journal/util.ts";
 import { cleanFields, readScreenshot } from "../src/journal/vision.ts";
@@ -10,7 +10,11 @@ import { Journal, MemoryKv, RedisKv, kvFromEnv } from "../src/journal/store.ts";
 
 const NOW = Date.UTC(2026, 10, 16, 12, 0);
 const iso = (ms: number) => new Date(ms).toISOString();
-const G = LIMITS_DEFAULT;
+// These gate tests were written against the old defaults (0.5% Breakout, R:R 2, day stop 1.5%). The shipped defaults now
+// follow his Trading Desk gate (0.2%, 3R, 0.4%) and are checked in "limits defaults agree with the desk gate".
+const LEGACY: Limits = { ...LIMITS_DEFAULT, riskBreakout: 0.5, dayLossPct: 1.5, minRR: 2 };
+const G = LEGACY;
+const LEGACY_DOC = { limits: LEGACY, pending: null, updatedAt: null };
 
 function trade(over: Partial<Trade>): Trade {
   return {
@@ -104,11 +108,15 @@ describe("gate", () => {
 });
 
 describe("limits", () => {
+  test("limits defaults agree with the desk gate: 0.2% Breakout risk, 3R, day stop 0.4% or 2 losses", () => {
+    expect(LIMITS_DEFAULT).toMatchObject({ riskBreakout: 0.2, minRR: 3, dayLossPct: 0.4, dayLosses: 2 });
+    expect(GATE_DOC_DEFAULT.limits.riskBreakout).toBe(0.2);
+  });
   test("tightening applies now, loosening waits 24h", () => {
-    const tight = saveLimits(GATE_DOC_DEFAULT, { ...LIMITS_DEFAULT, riskPropr: 0.5 }, NOW);
+    const tight = saveLimits(LEGACY_DOC, { ...LEGACY, riskPropr: 0.5 }, NOW);
     expect(tight.applied).toBe("now");
     expect(limitsNow(tight.doc, NOW).riskPropr).toBe(0.5);
-    const loose = saveLimits(GATE_DOC_DEFAULT, { ...LIMITS_DEFAULT, riskPropr: 1.5, minRR: 2.5 }, NOW);
+    const loose = saveLimits(LEGACY_DOC, { ...LEGACY, riskPropr: 1.5, minRR: 2.5 }, NOW);
     expect(loose.applied).toBe("in 24h");
     expect(limitsNow(loose.doc, NOW).riskPropr).toBe(0.75);
     expect(limitsNow(loose.doc, NOW).minRR).toBe(2.5);
@@ -202,7 +210,9 @@ describe("screenshot", () => {
 describe("app (Vercel shape)", () => {
   const regime = async (_env: Record<string, string | undefined>, now: number) => ({ at: now, m: null, error: "offline in tests" });
   const make = (env: Record<string, string | undefined> = {}, extra: Partial<AppDeps> = {}) => {
-    const journal = new Journal(new MemoryKv());
+    const kv = new MemoryKv();
+    kv.m.set("journal", JSON.stringify({ gate: LEGACY_DOC }));
+    const journal = new Journal(kv);
     return { journal, app: createApp({ env, journal, readRegimeFn: regime, waitMs: 2000, ...extra }) };
   };
   const req = (path: string, init?: RequestInit) => new Request("https://j.example" + path, init);

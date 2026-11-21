@@ -24,9 +24,19 @@ Signals become ideas only through a setup with a structural stop:
 - **flush_reversion**: price down and OI collapsing, so forced selling is spent. Long, stop under the flush low, target half the day's range back.
 - **squeeze_exhaustion**: price up and OI collapsing, shorts squeezed out. Short, stop over the high, target half the range back.
 - **short_squeeze_loading / long_squeeze_loading**: one side keeps adding and paying funding while price holds. Trade toward the other edge of the 72h range, stop beyond the opposite edge.
-- **sweep_reclaim**: a liquidity sweep. Long after a low sweep, short after a high one; stop beyond the wick + 0.25 ATR, target the 72h midpoint if that clears 2:1, else the far edge of the 72h range. Not in the Propr executor's setup list.
+- **sweep_reclaim**: a liquidity sweep. Long after a low sweep, short after a high one; stop beyond the wick + 0.25 ATR, target the 72h midpoint if that clears 3:1, else the far edge of the 72h range. Only an idea when the entry gate passes (below). Not in the Propr executor's setup list.
 
-Stops are never tighter than 0.75 ATR (1h), so a tight stop can't inflate R:R. Ideas under 2:1 go to the watchlist.
+Stops are never tighter than 0.75 ATR (1h), so a tight stop can't inflate R:R. Ideas under 3:1 (the Trading Desk gate's minimum) go to the watchlist.
+
+### Entry gate (`src/entry-gate.ts`)
+
+Every idea carries a gate read. A long never becomes an idea while an unswept long-liquidation pocket sits within 1 daily ATR below price (a short, under one above): it goes to the watchlist with the pocket and the reason, so the sweep comes first or the order goes beyond the pocket. A `sweep_reclaim` also needs all three of:
+
+- **Flush**: the last closed 4h or 1d bar swept an obvious level on the trade's side and closed back.
+- **Reset**: open interest down at least 4% over 4h or 24h, and funding at or under the ~11% APR baseline before a long (at or over 0 before a short).
+- **Reclaim**: the last closed 1h bar closed back beyond the swept level and price is still there (no 15m data is fetched).
+
+The Propr executor trades only ideas whose gate passes on all counts. Pockets are modelled from price levels (prior day/week lows, the 4h range, the 12-week extreme, equal lows; a lone round number does not count), because no free source publishes a liquidation map; the text says "single source" unless hypertrade's board (`HYPERTRADE_URL`) puts a cluster at the same price. OKX liquidation figures are one venue's partial feed and are labelled so.
 
 **Score** = largest |z| among the coin's signals × confluence (1 + 0.25 per extra independent class among price, positioning and flow, capped at 1.5, as in hypertrade's `intel/diff.ts`) × R:R weight (rr / 2, capped at 1.5). Best idea per coin, top three per run. An idea already sent in the last 12h at a similar entry is marked `repeat` and not pushed again.
 
@@ -115,7 +125,7 @@ The report, the ntfy alert and the Trading Desk feed (`report.regime`) carry the
 
 `bun run scan --execute` hands the run's ideas to `src/exec/`. It keeps only long shots, sizes them against your Propr account and ladders the entry across the zone where price should stall (Propr API docs: propr.xyz/developers). Until you switch it on, it only writes the exact requests it would send.
 
-**Ladder** (`cfg.ladder`): equal rungs (5 by default), evenly spaced from the live price to the setup's level (the 24h low or high, or the 72h range edge for the squeeze setups), with the one stop beyond that level. The first rung goes in at market so a move that never comes back isn't missed; the rest rest as GTC limits. Each rung is its own request: the entry plus a reduce-only stop and take-profit for that rung's size, in one `orderGroupId`, so every rung is protected the moment it fills. All rungs share the stop and the target. The quantity per rung is the risk budget divided by the sum of every rung's distance to the stop, so if all five fill and the stop is hit you lose the same 0.5% a single entry would; if only the first fills you lose about a fifth of it. The last rung keeps at least 20% of the entry-to-stop distance (and 0.25 ATR) before the stop. A zone narrower than 0.25 ATR is one entry; rungs drop until each clears the $11 order minimum. Settings (repo variables):
+**Ladder** (`cfg.ladder`): equal rungs (5 by default), evenly spaced from the live price to the setup's level (the 24h low or high, or the 72h range edge for the squeeze setups), with the one stop beyond that level. The first rung goes in at market so a move that never comes back isn't missed; the rest rest as GTC limits. Each rung is its own request: the entry plus a reduce-only stop and take-profit for that rung's size, in one `orderGroupId`, so every rung is protected the moment it fills. All rungs share the stop and the target. The quantity per rung is the risk budget divided by the sum of every rung's distance to the stop, so if all five fill and the stop is hit you lose the same 0.2% a single entry would; if only the first fills you lose about a fifth of it. The last rung keeps at least 20% of the entry-to-stop distance (and 0.25 ATR) before the stop. A zone narrower than 0.25 ATR is one entry; rungs drop until each clears the $11 order minimum. Settings (repo variables):
 
 | Variable | What it sets |
 |---|---|
@@ -135,17 +145,18 @@ The report, the ntfy alert and the Trading Desk feed (`report.regime`) carry the
 
 **Leverage on Propr.** Propr lets you set leverage per coin from 1x up to its cap (the app, or `PUT /margin-config`). With a stop on every trade, exposure is risk ÷ stop distance (0.5% ÷ 1.5% = 0.33x), so the ceiling only binds on tight stops or higher risk: 10x means a 0.1% stop at 1% risk. Before each live ladder the executor sets the coin's margin to cross at the leverage the plan chose from its conviction (never under what the ladder needs, never over the firm's cap); on cross margin that setting decides how much margin the position locks, and the small size keeps liquidation far past the stop.
 
-The size is always the smallest of three: the risk budget (0.5%), your leverage setting, and the 3x / firm ceiling. Leverage can only shrink a ladder, never push it past the risk budget; the run log says which one set the size (`sized by risk | leverage | ceiling`). At 0.5% risk a typical 1.5% stop works out to about 0.33x, so a leverage setting above that changes nothing unless `PROPR_RISK_PCT` goes up.
+The size is always the smallest of three: the risk budget (0.2%), your leverage setting, and the 3x / firm ceiling. Leverage can only shrink a ladder, never push it past the risk budget; the run log says which one set the size (`sized by risk | leverage | ceiling`). At 0.5% risk a typical 1.5% stop works out to about 0.33x, so a leverage setting above that changes nothing unless `PROPR_RISK_PCT` goes up.
 
 **Housekeeping** (live only, every run, before any new idea): once a ladder's trade is over (a rung filled and the position is gone), its resting rungs and leftover stops and targets are cancelled; once a ladder is older than its TTL, its unfilled rungs are cancelled and the stops of filled ones stay. Only the executor's own orders are touched: their intent ids carry the tag `PRX` after the timestamp. Between runs (up to about 4 hours) resting rungs can still fill, each with its own stop.
 
-**Long-shot filter** (`src/exec/config.ts`): an idea from the radar's list, not a repeat, with a signal at |z| ≥ 3 (the radar starts at 2), R:R ≥ 2.5 at the live price, and ≥ $20M open interest and $25M daily volume on Hyperliquid. One order per run at most.
+**Long-shot filter** (`src/exec/config.ts`): an idea from the radar's list, not a repeat, with a signal at |z| ≥ 3 (the radar starts at 2), R:R ≥ 3 at the live price, an entry gate that passes, and ≥ $20M open interest and $25M daily volume on Hyperliquid. One order per run at most.
 
 **Guards**, all checked again on every run; any one failing means no order:
 
 | Guard | Default |
 |---|---|
-| Risk per trade | 0.5% of balance if every rung fills (`PROPR_RISK_PCT`, capped at 1%) |
+| Risk per trade | 0.2% of balance if every rung fills (`PROPR_RISK_PCT`, capped at 1%) |
+| Own day stop | no new entry once 0.4% of the day-start balance is lost, or when this trade's stop would take the day past it (`PROPR_DAY_STOP_PCT`) |
 | New entries per UTC day, manual ones included | 2 (hard max 3); a whole ladder counts as one |
 | Open positions on the account | 2 (hard max 4) |
 | Leverage | 3x by default, settable up to 10x (`PROPR_LEVERAGE`), rising with conviction up to `PROPR_HIGH_CONVICTION_LEVERAGE`, and never above what Propr's `/leverage-limits/effective` allows for the coin; a cap shrinks the size |
@@ -215,8 +226,8 @@ screen still loads. What the desk covers:
 - **Gate:** every trade gets GO or BLOCK before it can be logged, with the size, units and leverage for both accounts.
   A blocked trade can only be recorded as an attempt; one already on the exchange can be logged with "I already entered
   it" (two taps) and is marked as against the gate. Limits sit on Accounts: tighter values apply at once, looser ones
-  24 hours later. Defaults: R:R ≥ 2 (1.95 passes), 0.5% risk on Breakout and 0.75% on Propr for BTC/ETH/SOL (0.7× other
-  majors, 0.5× alts, halved below −4%), open risk ≤ 1% per account, one alt at a time, day stop −1.5% or 2 losses, week
+  24 hours later. Defaults (his desk gate's figures): R:R ≥ 3, 0.2% risk on Breakout and 0.75% on Propr for BTC/ETH/SOL (0.7× other
+  majors, 0.5× alts, halved below −4%), open risk ≤ 1% per account, one alt at a time, day stop −0.4% or 2 losses, week
   stop −3%, 30 minutes after a loss, each firm's daily limit, floor, leverage and size caps, the regime's risk and
   Propr leverage caps, and no position offsetting one on the other firm.
 - **Propr:** with `PROPR_API_KEY` set, opening or refreshing the page reads the account when the last read is over a

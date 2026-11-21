@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { convictionScore, DEFAULT_EXEC, execConfigFromEnv } from "../src/exec/config.ts";
+import { convictionScore, DEFAULT_EXEC as SHIPPED, execConfigFromEnv, type ExecConfig } from "../src/exec/config.ts";
+import type { EntryGate } from "../src/entry-gate.ts";
 import { countEntriesToday, estimateDayStart, ladderRequests, pendingLadderRisk, resolveMode, runExecutor, sweepLadders } from "../src/exec/execute.ts";
 import { executionAlert, renderExecution } from "../src/exec/format.ts";
 import { accountReasons, floorQty, ladderEdge, longShotReasons, openRisk, planOrder, roundPx } from "../src/exec/guards.ts";
@@ -7,6 +8,11 @@ import { ProprClient, proprBaseUrl, scrub } from "../src/exec/propr.ts";
 import type { AccountSnapshot } from "../src/exec/types.ts";
 import { isLadderId, isUlid, ladderId, ulid, ulidTime } from "../src/exec/ulid.ts";
 import type { Features, Idea, Report } from "../src/types.ts";
+
+// The sizing math in this file was written at the old 0.5% risk / 2.5R / no own day stop. The shipped defaults now
+// follow the Trading Desk gate (0.2%, 3R, 0.4% day stop) and are tested on their own ("defaults agree with the gate").
+const DEFAULT_EXEC: ExecConfig = { ...SHIPPED, filter: { ...SHIPPED.filter, minRR: 2.5 }, risk: { ...SHIPPED.risk, riskPct: 0.5, dayStopPct: 3 } };
+const PASS: EntryGate = { side: "long", pocket: null, inPocket: false, flush: true, reset: true, reclaim: true, ok: true, missing: [] };
 
 const NOW = Date.UTC(2026, 10, 14, 9, 13);
 const KEY = "pk_live_TESTKEY_never_print_me";
@@ -48,6 +54,7 @@ const idea = (over: Partial<Idea> = {}): Idea => ({
   invalidation: "",
   signals: [{ kind: "price_deviation", source: "price", z: -5.0, text: "Extreme move" }],
   score: 6.34,
+  gate: PASS,
   ...over,
 });
 
@@ -473,7 +480,7 @@ function fakeNet(opts: { stopStatus?: string; limitStopStatus?: string } = {}) {
 describe("executor end to end", () => {
   test("dry run with no key: logs the exact ladder for BTC, skips ETH, sends nothing", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ report: report(), env: {}, fetch: f, now: NOW });
+    const e = await runExecutor({ cfg: execConfigFromEnv({}, DEFAULT_EXEC), report: report(), env: {}, fetch: f, now: NOW });
     expect(e.mode).toBe("dry_run");
     expect(e.account?.source).toBe("simulated");
     const btc = e.decisions.find((d) => d.coin === "BTC")!;
@@ -489,7 +496,7 @@ describe("executor end to end", () => {
 
   test("dry run with a key reads the account but never posts", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ report: report(), env: { PROPR_API_KEY: KEY }, fetch: f, now: NOW });
+    const e = await runExecutor({ cfg: execConfigFromEnv({}, DEFAULT_EXEC), report: report(), env: { PROPR_API_KEY: KEY }, fetch: f, now: NOW });
     expect(e.account?.source).toBe("propr");
     expect(e.decisions.find((d) => d.coin === "BTC")!.status).toBe("would_place");
     expect(calls.filter((c) => c.method !== "GET" && !c.url.includes("hyperliquid"))).toHaveLength(0);
@@ -498,7 +505,7 @@ describe("executor end to end", () => {
 
   test("kill switch: no network at all", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ report: report(), env: { PROPR_KILL: "true", PROPR_LIVE: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST" }, fetch: f, now: NOW });
+    const e = await runExecutor({ cfg: execConfigFromEnv({}, DEFAULT_EXEC), report: report(), env: { PROPR_KILL: "true", PROPR_LIVE: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST" }, fetch: f, now: NOW });
     expect(e.mode).toBe("killed");
     expect(calls).toHaveLength(0);
     expect(e.decisions.every((d) => d.status === "skipped")).toBe(true);
@@ -508,7 +515,7 @@ describe("executor end to end", () => {
 
   test("live: one request per rung, each with its stop and take-profit, key only in the header", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ report: report(), env: LIVE, fetch: f, now: NOW });
+    const e = await runExecutor({ cfg: execConfigFromEnv({}, DEFAULT_EXEC), report: report(), env: LIVE, fetch: f, now: NOW });
     const posts = calls.filter((c) => c.method === "POST" && c.url.includes("propr"));
     expect(posts).toHaveLength(5);
     expect(posts[0]!.body.orders.map((o: any) => o.type)).toEqual(["market", "stop_market", "take_profit_market"]);
@@ -523,7 +530,7 @@ describe("executor end to end", () => {
 
   test("live: a refused stop closes the position at market straight away", async () => {
     const { f, calls } = fakeNet({ stopStatus: "rejected" });
-    const e = await runExecutor({ report: report(), env: LIVE, fetch: f, now: NOW });
+    const e = await runExecutor({ cfg: execConfigFromEnv({}, DEFAULT_EXEC), report: report(), env: LIVE, fetch: f, now: NOW });
     const posts = calls.filter((c) => c.method === "POST" && c.url.includes("propr"));
     expect(posts).toHaveLength(2);
     expect(posts[1]!.body.orders[0]).toMatchObject({ type: "market", side: "sell", reduceOnly: true, closePosition: true });
@@ -534,25 +541,25 @@ describe("executor end to end", () => {
 
   test("live: an account id that isn't active halts without sending", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ report: report(), env: { ...LIVE, PROPR_ACCOUNT_ID: "urn:prp-account:OTHER" }, fetch: f, now: NOW });
+    const e = await runExecutor({ cfg: execConfigFromEnv({}, DEFAULT_EXEC), report: report(), env: { ...LIVE, PROPR_ACCOUNT_ID: "urn:prp-account:OTHER" }, fetch: f, now: NOW });
     expect(e.halted).toContain("not an active");
     expect(calls.filter((c) => c.method === "POST" && c.url.includes("propr"))).toHaveLength(0);
   });
 
   test("no long shot: a dry run only reads public prices and limits (for the previews); a live run only reads and tidies, never opens", async () => {
     const dry = fakeNet();
-    const d = await runExecutor({ report: report({ ideas: [idea({ rr: 2.1 })] }), env: {}, fetch: dry.f, now: NOW });
+    const d = await runExecutor({ cfg: execConfigFromEnv({}, DEFAULT_EXEC), report: report({ ideas: [idea({ rr: 2.1 })] }), env: {}, fetch: dry.f, now: NOW });
     expect(dry.calls.every((c) => c.method === "GET" || c.url.includes("hyperliquid"))).toBe(true);
     expect(dry.calls.some((c) => c.headers["x-api-key"])).toBe(false);
     expect(d.decisions[0]!.status).toBe("skipped");
     const live = fakeNet();
-    await runExecutor({ report: report({ ideas: [idea({ rr: 2.1 })] }), env: LIVE, fetch: live.f, now: NOW });
+    await runExecutor({ cfg: execConfigFromEnv({}, DEFAULT_EXEC), report: report({ ideas: [idea({ rr: 2.1 })] }), env: LIVE, fetch: live.f, now: NOW });
     expect(live.calls.filter((c) => c.method === "POST" && !c.url.includes("hyperliquid"))).toHaveLength(0);
   });
 
   test("live: a resting rung whose stop is refused is cancelled before it can fill", async () => {
     const { f, calls } = fakeNet({ limitStopStatus: "rejected" });
-    const e = await runExecutor({ report: report(), env: LIVE, fetch: f, now: NOW });
+    const e = await runExecutor({ cfg: execConfigFromEnv({}, DEFAULT_EXEC), report: report(), env: LIVE, fetch: f, now: NOW });
     const cancels = calls.filter((c) => c.url.endsWith("/cancel"));
     expect(cancels).toHaveLength(4);
     const d = e.decisions.find((x) => x.coin === "BTC")!;
@@ -564,7 +571,7 @@ describe("executor end to end", () => {
 describe("previews for the Trading Desk", () => {
   test("every idea gets a ladder, the filtered one says why, and nothing extra is sent", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ report: report(), env: {}, fetch: f, now: NOW });
+    const e = await runExecutor({ cfg: execConfigFromEnv({}, DEFAULT_EXEC), report: report(), env: {}, fetch: f, now: NOW });
     expect(e.previews).toHaveLength(2);
     const btc = e.previews!.find((d) => d.coin === "BTC")!;
     expect(btc.auto).toBe(true);
@@ -580,7 +587,7 @@ describe("previews for the Trading Desk", () => {
 
   test("a run whose ideas are all filtered still previews them", async () => {
     const { f } = fakeNet();
-    const e = await runExecutor({ report: report({ ideas: [idea({ rr: 2.1 })] }), env: {}, fetch: f, now: NOW });
+    const e = await runExecutor({ cfg: execConfigFromEnv({}, DEFAULT_EXEC), report: report({ ideas: [idea({ rr: 2.1 })] }), env: {}, fetch: f, now: NOW });
     expect(e.decisions.every((d) => d.status === "skipped")).toBe(true);
     expect(e.previews).toHaveLength(1);
     expect(e.previews![0]!.plan).toBeDefined();
@@ -588,7 +595,7 @@ describe("previews for the Trading Desk", () => {
 
   test("no ideas, dry run: no account read, no previews", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ report: report({ ideas: [] }), env: {}, fetch: f, now: NOW });
+    const e = await runExecutor({ cfg: execConfigFromEnv({}, DEFAULT_EXEC), report: report({ ideas: [] }), env: {}, fetch: f, now: NOW });
     expect(e.previews).toBeUndefined();
     expect(calls).toHaveLength(0);
   });

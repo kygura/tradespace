@@ -269,7 +269,7 @@ describe("liquidity levels and sweeps", () => {
     expect([f.range72h!.mid, f.range72h!.hi].map((x) => Number(x.toFixed(6)))).toContain(idea.target);
   });
 
-  test("sweep_reclaim: stop past the wick + 0.25 ATR (never inside the 0.75 ATR floor), midpoint target when it clears 2:1", () => {
+  test("sweep_reclaim: stop past the wick + 0.25 ATR (never inside the 0.75 ATR floor), midpoint target when it clears the R:R floor (3, the gate's)", () => {
     const base = computeFeatures(coin(bars(100, 0, 6, 1)), NOW);
     const sig: Signal = { kind: "liquidity_sweep", source: "flow", z: -0.5, text: "" };
     const sweep = (side: "high" | "low", extreme: number, px: number) => ({ level: lv(px, side === "low" ? "pdl" : "pdh", side), tf: "4h" as const, side, depthAtr: 0.5, reclaimed: true, wickShare: 0.3, t: 0, spanMs: H4, extreme, atr: 1, liqUsd: null });
@@ -277,9 +277,11 @@ describe("liquidity levels and sweeps", () => {
     // Deep wick: mid gives 2 / 2.25 < 2:1, so the range high.
     const deep = buildIdeas("TEST", { ...f, sweep: sweep("low", 98, 99) }, [sig], DEFAULT_CONFIG)[0]!;
     expect(deep).toMatchObject({ setup: "sweep_reclaim", side: "long", stop: 97.75, target: 110, zone: 99 });
-    // Shallow wick: wick − 0.25 is inside the floor, so 0.75 ATR; the midpoint then clears 2:1.
+    // Shallow wick: wick − 0.25 is inside the floor, so 0.75 ATR; the midpoint is then 2.67R, under the 3R floor, so the
+    // range high. At a 2R floor the midpoint would do.
     const shallow = buildIdeas("TEST", { ...f, sweep: sweep("low", 99.8, 99.9) }, [sig], DEFAULT_CONFIG)[0]!;
-    expect(shallow).toMatchObject({ stop: 99.25, target: 102 });
+    expect(shallow).toMatchObject({ stop: 99.25, target: 110 });
+    expect(buildIdeas("TEST", { ...f, sweep: sweep("low", 99.8, 99.9) }, [sig], { ...DEFAULT_CONFIG, minRR: 2 })[0]!).toMatchObject({ stop: 99.25, target: 102 });
     // High sweep: short, stop over the wick, target the range low or midpoint.
     const short = buildIdeas("TEST", { ...f, sweep: sweep("high", 100.5, 100.2) }, [{ ...sig, z: 0.5 }], DEFAULT_CONFIG)[0]!;
     expect(short).toMatchObject({ side: "short", stop: 100.75, target: 95 });
@@ -306,6 +308,6 @@ describe("liquidity levels and sweeps", () => {
     const base = computeFeatures(coin(bars(100, 0, 6, 1)), NOW);
     const f = { ...base, sweep: { level: lv(87_420, "pdl"), tf: "4h" as const, side: "low" as const, depthAtr: 0.6, reclaimed: true, wickShare: 0.4, t: 0, spanMs: H4, extreme: 87_000, atr: 700, liqUsd: null, hypertrade: board.get("BTC")!.nearestLong } };
     const s = detectSignals(f, DEFAULT_CONFIG, null).find((x) => x.kind === "liquidity_sweep")!;
-    expect(s.text).toBe("4h swept PDL 87,420 by 0.6 ATR, closed back inside; hypertrade: nearest long liq cluster 85,100–85,300 ($3.2M, 5.2% away)");
+    expect(s.text).toBe("4h swept PDL 87,420 by 0.6 ATR, closed back inside; hypertrade: nearest long liq cluster 85,100–85,300 ($3.2M, 5.2% away; modelled, single source)");
   });
 });

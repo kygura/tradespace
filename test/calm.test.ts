@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bu
 import { createApp, type AppDeps } from "../src/journal/app.ts";
 import { Journal, MemoryKv, normalize } from "../src/journal/store.ts";
 import { computeRows, type Row, type Trade } from "../src/journal/engine.ts";
-import { LIMITS_DEFAULT, cleanLimits, rulesText } from "../src/journal/limits.ts";
+import { LIMITS_DEFAULT, cleanLimits, rulesText, type Limits } from "../src/journal/limits.ts";
+// These gate tests were written against the old defaults (0.5% Breakout, R:R 2, day stop 1.5%). The shipped defaults now
+// follow his Trading Desk gate (0.2%, 3R, 0.4%) and are checked in "limits defaults agree with the desk gate".
+const LEGACY: Limits = { ...LIMITS_DEFAULT, riskBreakout: 0.5, dayLossPct: 1.5, minRR: 2 };
+
 import { COOLDOWN_KEY, applyStops, cooldownView, emptyCooldown, nextReset, recordStopOuts } from "../src/journal/cooldown.ts";
 
 const NOW = Date.UTC(2026, 10, 16, 12, 0);
@@ -12,6 +16,9 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 const regime = async (_env: Record<string, string | undefined>, now: number) => ({ at: now, m: null, error: "offline in tests" });
 const make = (kv = new MemoryKv(), extra: Partial<AppDeps> = {}) => {
+  // Seeded synchronously so no request can read the store before the legacy limits are in.
+  const cur = kv.m.get("journal");
+  if (!cur || !JSON.parse(cur).gate) kv.m.set("journal", JSON.stringify({ ...(cur ? JSON.parse(cur) : {}), gate: { limits: LEGACY, pending: null, updatedAt: null } }));
   const journal = new Journal(kv);
   return { kv, journal, app: createApp({ env: {}, journal, readRegimeFn: regime, waitMs: 2000, ...extra }) };
 };

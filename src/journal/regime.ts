@@ -3,7 +3,7 @@
 // raises anything.
 import { CORE } from "../config.ts";
 import { refreshCycle, type CycleCache } from "../cycle/index.ts";
-import { regimeFor, stanceFor, type MarketRegime } from "../regime.ts";
+import { capForMarket, regimeFor, stanceFor, type MarketRegime } from "../regime.ts";
 import { readRegime } from "../scan.ts";
 import type { RegimeFit } from "./engine.ts";
 import type { RegimeCache } from "./store.ts";
@@ -38,8 +38,10 @@ export function regimeFit(m: MarketRegime | null, coin: string, side: "long" | "
   const s = stanceFor(r.label, r.zone, r.risk);
   const w = Math.round((side === "long" ? s.long : s.short) * 100) / 100;
   const fit: RegimeFit["fit"] = w >= 1.1 ? "with" : w <= 0.9 ? "against" : "neutral";
-  const riskScale = Math.round(Math.min(1, fit === "against" ? s.riskScale * 0.75 : s.riskScale) * 100) / 100;
-  const maxLeverage = fit === "with" ? s.maxLeverage : fit === "neutral" ? Math.max(2, Math.floor(s.maxLeverage / 2)) : Math.min(3, s.maxLeverage);
+  // A market capitulation caps every coin at half risk and 2x, whatever its own structure reads.
+  const cap = capForMarket(m, Math.min(1, fit === "against" ? s.riskScale * 0.75 : s.riskScale), fit === "with" ? s.maxLeverage : fit === "neutral" ? Math.max(2, Math.floor(s.maxLeverage / 2)) : Math.min(3, s.maxLeverage));
+  const riskScale = Math.round(cap.riskScale * 100) / 100;
+  const maxLeverage = cap.maxLeverage;
   const where = r.label === "range" && r.zone ? `range, ${r.zone} part` : r.label.replace("_", " ");
   const note = `${r.own ? coin : "Market"} ${where}: ${fit === "with" ? "with the regime" : fit === "against" ? "against the regime" : "neutral"}${riskScale < 1 ? `, risk ×${riskScale.toFixed(2)}` : ""}, Propr leverage up to ${maxLeverage}x.`;
   return { riskScale, maxLeverage, fit, note };

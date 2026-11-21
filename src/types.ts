@@ -75,6 +75,11 @@ export type Features = {
   oiUsd: number;
   /** A liquidity sweep on the last closed 4h or 1d bar (src/levels.ts). */
   sweep?: import("./levels.ts").SweepRead | null;
+  /** Close of the last closed 1h bar (the reclaim check). */
+  close1h?: number | null;
+  /** The strongest unswept liquidation pocket within reach below and above price (src/entry-gate.ts). Modelled from
+   * price levels; `confirmed` only when a second source agrees. Undefined when not computed. */
+  pockets?: { below: import("./entry-gate.ts").Pocket | null; above: import("./entry-gate.ts").Pocket | null; atr1d: number | null };
 };
 
 export type Idea = {
@@ -96,6 +101,8 @@ export type Idea = {
   repeat?: boolean;
   /** How the idea sits against the higher-timeframe regime (src/regime.ts): score weight, risk scale, one-line note. */
   regime?: import("./regime.ts").IdeaRegime;
+  /** The entry gate (src/entry-gate.ts): pocket, flush, reset, reclaim. The executor trades only ideas with ok. */
+  gate?: import("./entry-gate.ts").EntryGate;
 };
 
 export type Report = {

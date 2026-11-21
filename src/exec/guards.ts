@@ -16,6 +16,10 @@ export function longShotReasons(i: Idea, f: Features | undefined, cfg: ExecConfi
   if (c.skipRepeats && i.repeat) r.push("already sent by the radar in the last 12h");
   if (!c.setups.includes(i.setup)) r.push(`setup ${i.setup} not enabled`);
   const s = surprise(i);
+  // The entry gate (src/entry-gate.ts): no unswept pocket in the way, and flush, reset and reclaim all seen. Without it
+  // a ladder's first rung at market is a buy inside the cluster.
+  if (!i.gate) r.push("no entry-gate read on the idea");
+  else if (!i.gate.ok) r.push(`entry gate: ${i.gate.missing.join("; ")}`);
   if (s < c.minSurprise) r.push(`not extreme enough (${s.toFixed(1)}σ, needs ${c.minSurprise}σ)`);
   if (i.rr < c.minRR) r.push(`R:R ${i.rr.toFixed(2)} under ${c.minRR}`);
   if (!f) r.push("no market features for the coin");
@@ -50,6 +54,7 @@ export function accountReasons(a: AccountSnapshot, cfg: ExecConfig): string[] {
   if (a.positions.length >= k.maxOpenPositions) r.push(`${a.positions.length} positions open, cap ${k.maxOpenPositions}`);
   const limit = a.dayStartBalance * (cfg.firm.dailyLossPct / 100);
   const used = Math.max(0, a.dayStartBalance - a.equity);
+  if (used >= a.dayStartBalance * (k.dayStopPct / 100)) r.push(`day stop: ${usd(used)} lost today, own stop ${k.dayStopPct}%`);
   if (limit > 0 && used >= k.haltDailyUsedShare * limit) r.push(`halted for the day: ${usd(used)} of the ${usd(limit)} daily limit used`);
   if (a.equity - dailyFloor(a, cfg) < a.dayStartBalance * (k.dailyBufferPct / 100)) r.push("equity inside the daily-loss buffer");
   if (a.equity - drawdownFloor(a, cfg) < a.startingBalance * (k.floorBufferPct / 100)) r.push("equity inside the drawdown-floor buffer");
@@ -183,6 +188,8 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
   const others = openRisk(a) + a.pendingRisk;
   const dailyRoom = a.equity - others - worst - dailyFloor(a, cfg);
   const floorRoom = a.equity - others - worst - drawdownFloor(a, cfg);
+  const usedToday = Math.max(0, a.dayStartBalance - a.equity);
+  if (usedToday + riskUsd > a.dayStartBalance * (k.dayStopPct / 100) + 1e-9) r.push(`its stop would take the day past the own ${k.dayStopPct}% day stop`);
   if (dailyRoom < a.dayStartBalance * (k.dailyBufferPct / 100)) r.push(`worst case leaves ${usd(dailyRoom)} above the daily-loss floor, needs ${usd(a.dayStartBalance * (k.dailyBufferPct / 100))}`);
   if (floorRoom < a.startingBalance * (k.floorBufferPct / 100)) r.push(`worst case leaves ${usd(floorRoom)} above the drawdown floor, needs ${usd(a.startingBalance * (k.floorBufferPct / 100))}`);
 

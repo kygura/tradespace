@@ -26,7 +26,7 @@ export type Limits = {
   coinCooldownHours: number;
 };
 
-export const LIMITS_DEFAULT: Limits = { riskBreakout: 0.5, riskPropr: 0.75, openRisk: 1, dayLossPct: 1.5, dayLosses: 2, weekLossPct: 3, minRR: 2, rrFloor: 1.2, cooldownMin: 30, oneAlt: true, planRiskPct: 1, coinCooldownHours: 4 };
+export const LIMITS_DEFAULT: Limits = { riskBreakout: 0.2, riskPropr: 0.75, openRisk: 1, dayLossPct: 0.4, dayLosses: 2, weekLossPct: 3, minRR: 3, rrFloor: 1.2, cooldownMin: 30, oneAlt: true, planRiskPct: 1, coinCooldownHours: 4 };
 export const LOOSEN_DELAY_MS = 24 * 3_600_000;
 
 type NumKey = Exclude<keyof Limits, "oneAlt">;

@@ -1,4 +1,5 @@
 // Per-coin features: pure, data in → numbers out.
+import { unsweptPockets } from "./entry-gate.ts";
 import { sweepRead } from "./levels.ts";
 import { aprFromHourly, atr, median, spanReturns, zRobust } from "./stats.ts";
 import type { CoinData, Features, OiPoint } from "./types.ts";
@@ -89,6 +90,11 @@ export function computeFeatures(d: CoinData, now: number, hlPrev?: HlOiPrev): Fe
     regime = Math.abs(p) < 1 && Math.abs(o) < 3 ? "flat" : p >= 0 ? (o >= 0 ? "new_longs" : "short_covering") : o >= 0 ? "new_shorts" : "long_liquidation";
   }
 
+  const sweep = sweepRead(bars, now, d.liq);
+  const closed1h = bars.filter((b) => b.t + H <= now).at(-1);
+  // The sweep's own wick is the pocket it flushed; levels further out on that side still count.
+  const pockets = unsweptPockets(bars, now, mark, sweep ? { [sweep.side === "low" ? "below" : "above"]: sweep.extreme } : {});
+
   return {
     mark,
     ret4hPct: ret4 == null ? null : (Math.exp(ret4) - 1) * 100,
@@ -110,6 +116,8 @@ export function computeFeatures(d: CoinData, now: number, hlPrev?: HlOiPrev): Fe
     regime,
     dayVolumeUsd: d.ctx.dayNtlVlm,
     oiUsd: d.ctx.oi * mark,
-    sweep: sweepRead(bars, now, d.liq),
+    sweep,
+    close1h: closed1h?.c ?? null,
+    pockets,
   };
 }

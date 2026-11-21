@@ -70,7 +70,7 @@ export function detectSignals(f: Features, cfg: Config, liq: LiqSummary | null):
         kind: "liq_flush",
         source: "positioning",
         z: share >= 0.8 ? -2 : 2,
-        text: `${side} liquidations $${(tot / 1e6).toFixed(1)}M on OKX over ${liq.windowMin} min (${Math.round(Math.max(share, 1 - share) * 100)}% ${side}s)`,
+        text: `${side} liquidations $${(tot / 1e6).toFixed(1)}M on OKX over ${liq.windowMin} min (${Math.round(Math.max(share, 1 - share) * 100)}% ${side}s; one venue, not cross-checked)`,
       });
     }
   }
@@ -82,8 +82,8 @@ export function detectSignals(f: Features, cfg: Config, liq: LiqSummary | null):
     const bits = [
       `${sw.tf} swept ${sw.level.key} ${px(sw.level.px)} by ${sw.depthAtr.toFixed(1)} ATR, closed back inside`,
       sw.level.touches > 1 ? `${sw.level.touches} touches` : null,
-      sw.liqUsd ? `OKX ${liqSide} liquidations ${usd(sw.liqUsd)} in that bar` : null,
-      sw.hypertrade ? `hypertrade: nearest ${liqSide} liq cluster ${px(sw.hypertrade.priceLo)}–${px(sw.hypertrade.priceHi)} (${usd(sw.hypertrade.notionalUsd)}, ${sw.hypertrade.distancePct.toFixed(1)}% away)` : null,
+      sw.liqUsd ? `OKX ${liqSide} liquidations ${usd(sw.liqUsd)} in that bar (OKX feed only, partial)` : null,
+      sw.hypertrade ? `hypertrade: nearest ${liqSide} liq cluster ${px(sw.hypertrade.priceLo)}–${px(sw.hypertrade.priceHi)} (${usd(sw.hypertrade.notionalUsd)}, ${sw.hypertrade.distancePct.toFixed(1)}% away; modelled, single source)` : null,
     ].filter(Boolean);
     out.push({ kind: "liquidity_sweep", source: "flow", z: sw.side === "high" ? sw.depthAtr : -sw.depthAtr, text: bits.join("; ") });
   }

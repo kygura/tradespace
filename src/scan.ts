@@ -11,6 +11,7 @@ import { hlCandles, hlContexts, hlFundingHistory } from "./sources/hyperliquid.t
 import { hypertradeBoard, type BoardRow } from "./sources/hypertrade.ts";
 import { okxFunding, okxLiquidations, okxOiHistory } from "./sources/okx.ts";
 import { refreshCycle, type CycleCache } from "./cycle/index.ts";
+import { crossCheck, entryGate, pocketText } from "./entry-gate.ts";
 import { applyRegime, assetRegime, marketRegime, type AssetRegime, type CycleOverlay, type MarketRegime } from "./regime.ts";
 import { binanceSymbol, bybitSymbol } from "./sources/symbols.ts";
 import type { CoinData, FundingQuote, HlCtx, Idea, Report, Venue } from "./types.ts";
@@ -136,29 +137,45 @@ export async function scan(
   const report: Report = { generatedAt: new Date(now).toISOString(), venues, universe, sizeDecimals, ideas: [], watch: [], signals: {}, features: {}, regime };
   const next: State = { hlOi: { ...prev.hlOi }, sent: Object.fromEntries(Object.entries(prev.sent).filter(([, v]) => now - v.t < REPEAT_MS)), ...(cycle ? { cycle } : {}) };
   const candidates: Idea[] = [];
+  const gated: Report["watch"] = [];
   // hypertrade's liquidation board, read once and only when a coin swept a level and HYPERTRADE_URL is set.
   const htUrl = opts.env?.HYPERTRADE_URL?.trim();
   let board: Map<string, BoardRow> | null | undefined;
 
   for (const d of data) {
     const feats = computeFeatures(d, now, prev.hlOi[d.coin]);
-    if (feats.sweep && htUrl) {
+    // hypertrade's board is the second source for pockets: one read per run, when a coin swept a level or has a pocket.
+    if (htUrl && (feats.sweep || feats.pockets?.below || feats.pockets?.above)) {
       if (board === undefined) {
         const r = await settle(hypertradeBoard(htUrl, opts.env?.HYPERTRADE_TOKEN?.trim() || undefined, f));
         venues.hypertrade = r.ok ? "ok" : r.error;
         board = r.ok ? r.value : null;
       }
       const row = board?.get(d.coin);
-      if (row) feats.sweep.hypertrade = feats.sweep.side === "low" ? row.nearestLong : row.nearestShort;
+      if (row && feats.sweep) feats.sweep.hypertrade = feats.sweep.side === "low" ? row.nearestLong : row.nearestShort;
+      if (row && feats.pockets) {
+        const P = feats.pockets;
+        feats.pockets = {
+          ...P,
+          below: crossCheck(P.below, row.nearestLong, feats.mark, P.atr1d, "below", "hypertrade map (modelled)"),
+          above: crossCheck(P.above, row.nearestShort, feats.mark, P.atr1d, "above", "hypertrade map (modelled)"),
+        };
+      }
     }
     const sigs = detectSignals(feats, cfg, d.liq);
     report.features[d.coin] = feats;
     report.signals[d.coin] = sigs;
     next.hlOi[d.coin] = { t: now, oi: d.ctx.oi };
     // The regime reweights every idea before the best one per coin is chosen, so location can change the pick.
-    const ideas = buildIdeas(d.coin, feats, sigs, cfg).map((i) => (regime ? applyRegime(i, regime) : i)).sort((a, b) => b.score - a.score);
-    const best = ideas[0];
+    // Every idea carries its entry gate. One inside an unswept pocket, or a sweep_reclaim without flush, reset and
+    // reclaim, never becomes an idea: it goes to the watchlist with the reason.
+    const ideas = buildIdeas(d.coin, feats, sigs, cfg)
+      .map((i) => (regime ? applyRegime(i, regime) : i))
+      .map((i) => ({ ...i, gate: entryGate(i.side, feats) }))
+      .sort((a, b) => b.score - a.score);
+    const best = ideas.find((i) => !gateBlock(i));
     if (best) candidates.push(best);
+    else if (ideas[0]) gated.push({ ...ideas[0], why: gateBlock(ideas[0])! });
   }
 
   candidates.sort((a, b) => b.score - a.score);
@@ -175,6 +192,16 @@ export async function scan(
       report.watch.push({ ...idea, why });
     }
   }
-  report.watch = report.watch.slice(0, 5);
+  report.watch = [...gated.sort((a, b) => b.score - a.score), ...report.watch].slice(0, 5);
   return { report, state: next };
+}
+
+/** Why the entry gate keeps an idea off the list, or null when it may fire. Any setup inside an unswept pocket is held
+ * back; a sweep_reclaim also needs flush, reset and reclaim. */
+export function gateBlock(i: Idea): string | null {
+  const g = i.gate;
+  if (!g) return null;
+  if (g.inPocket && g.pocket) return `gate: ${i.side} inside an unswept ${pocketText(g.pocket)}; wait for the sweep or put the order beyond it`;
+  if (i.setup === "sweep_reclaim" && !g.ok) return `gate: ${g.missing.join("; ")}`;
+  return null;
 }

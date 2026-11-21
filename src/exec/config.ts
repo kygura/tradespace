@@ -19,8 +19,11 @@ export type ExecConfig = {
     maxPerRun: number;
   };
   risk: {
-    /** Risk per trade, % of the current balance (hard max 1). */
+    /** Risk per trade, % of the current balance (hard max 1). Default 0.2, the Trading Desk gate's figure. */
     riskPct: number;
+    /** Own day stop: no new entry once the day's loss plus this trade's risk would pass this % of the day-start
+     * balance (the gate's dayLossPct, 0.4), well inside the firm's daily limit. */
+    dayStopPct: number;
     /** New entries per UTC day on the account, manual ones included (hard max 3). */
     maxEntriesPerDay: number;
     /** Open positions on the account, manual ones included (hard max 4). */
@@ -97,7 +100,7 @@ export type ExecConfig = {
 export const DEFAULT_EXEC: ExecConfig = {
   filter: {
     minSurprise: 3,
-    minRR: 2.5,
+    minRR: 3,
     skipRepeats: true,
     minOiUsd: 20_000_000,
     minDayVolumeUsd: 25_000_000,
@@ -105,7 +108,8 @@ export const DEFAULT_EXEC: ExecConfig = {
     maxPerRun: 1,
   },
   risk: {
-    riskPct: 0.5,
+    riskPct: 0.2,
+    dayStopPct: 0.4,
     maxEntriesPerDay: 2,
     maxOpenPositions: 2,
     maxLeverage: 3,
@@ -177,6 +181,8 @@ export function execConfigFromEnv(env: Record<string, string | undefined>, base:
   const c: ExecConfig = structuredClone(base);
   const risk = num(env, "PROPR_RISK_PCT");
   if (risk != null) c.risk.riskPct = clamp(risk, 0.05, 1);
+  const dayStop = num(env, "PROPR_DAY_STOP_PCT");
+  if (dayStop != null) c.risk.dayStopPct = clamp(dayStop, 0.1, 3);
   const perDay = num(env, "PROPR_MAX_ENTRIES_PER_DAY");
   if (perDay != null) c.risk.maxEntriesPerDay = clamp(Math.floor(perDay), 0, 3);
   const open = num(env, "PROPR_MAX_OPEN_POSITIONS");

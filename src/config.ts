@@ -36,7 +36,7 @@ export const DEFAULT_CONFIG: Config = {
   emergingSlots: 5,
   emergingMinVolumeUsd: 25_000_000,
   maxIdeas: 3,
-  minRR: 2,
+  minRR: 3,
   thresholds: {
     returnZ: 2,
     rangeZ: 2.5,
