@@ -58,16 +58,19 @@ export function estimateDayStart(balance: number, acct: Record<string, unknown>,
 const OPEN = ["open", "pending", "partially_filled"];
 const isEntry = (o: Record<string, unknown>) => (o.type === "market" || o.type === "limit") && o.reduceOnly !== true;
 const isOpen = (o: Record<string, unknown>) => OPEN.includes(String(o.status));
+/** Orders and positions do not always spell a coin in the same case. */
+const sameCoin = (a: unknown, b: unknown) => String(a ?? "").toUpperCase() === String(b ?? "").toUpperCase();
+const livePos = (p: Record<string, string>) => (n(p.quantity) ?? 0) !== 0 && p.status !== "closed";
 
 function readPositions(rawPos: Array<Record<string, string>>, rawOrders: Array<Record<string, unknown>>): OpenPosition[] {
   const stops = rawOrders.filter((o) => (o.type === "stop_market" || o.type === "stop_limit") && o.reduceOnly === true && isOpen(o));
   return rawPos
-    .filter((p) => (n(p.quantity) ?? 0) !== 0 && p.status !== "closed")
+    .filter(livePos)
     .map((p) => {
       const qty = Math.abs(n(p.quantity) ?? 0);
       const side = p.positionSide === "short" ? "short" : "long";
       const coin = p.base || p.asset || "?";
-      const mine = stops.filter((o) => (o.positionId && o.positionId === p.positionId) || (o.base === coin && o.positionSide === side));
+      const mine = stops.filter((o) => (o.positionId && o.positionId === p.positionId) || (sameCoin(o.base, coin) && o.positionSide === side));
       const covered = mine.reduce((s, o) => s + Math.abs(n(o.quantity) ?? 0), 0);
       // The farthest stop is the worst case; stops that cover less than the whole position leave it unprotected.
       // Ladder rungs each carry a stop for their own quantity, so together they cover the merged position.
@@ -143,7 +146,9 @@ export function simulatedAccount(env: Env, leverage: AccountSnapshot["firmLevera
 
 /** Ladder housekeeping, live only, every run. Unfilled rungs of the executor's ladders are cancelled when the trade is
  * over (some rung filled, the position is gone: the stop or target hit) or when the ladder is older than its TTL. Once
- * the position is gone the ladder's leftover stops and targets go too. Your own orders are never touched. */
+ * the position is gone the ladder's leftover stops and targets go too. Your own orders are never touched.
+ * "Gone" after a fill is never taken from one read: the last fill must be older than the grace period and a second
+ * read of the positions must agree, or the stops stay (an empty read right after a fill is lag, not a closed trade). */
 export async function sweepLadders(client: ProprClient, accountId: string, orders: Array<Record<string, unknown>>, positions: OpenPosition[], now: number, cfg: ExecConfig): Promise<string[]> {
   const out: string[] = [];
   const ladders = new Map<string, Array<Record<string, unknown>>>();
@@ -155,13 +160,25 @@ export async function sweepLadders(client: ProprClient, accountId: string, order
   for (const [key, list] of ladders) {
     const coin = key.split(":")[1]!;
     const side = list[0]?.positionSide;
-    const hasPos = positions.some((p) => p.coin === coin && p.side === side);
-    const anyFilled = list.some((o) => isEntry(o) && (o.status === "filled" || (n(o.cumulativeQuantity) ?? 0) > 0));
-    const ageH = (now - ulidTime(key.slice(0, 10))) / 3_600_000;
-    const done = anyFilled && !hasPos;
+    const hasPos = positions.some((p) => sameCoin(p.coin, coin) && p.side === side);
+    const filled = list.filter((o) => isEntry(o) && (o.status === "filled" || (n(o.cumulativeQuantity) ?? 0) > 0));
+    const anyFilled = filled.length > 0;
+    const born = ulidTime(key.slice(0, 10));
+    const ageH = (now - born) / 3_600_000;
+    let gone = !hasPos;
+    if (anyFilled && gone) {
+      // Propr documents no fill time on an order: take the latest stamp it carries, never earlier than the ladder.
+      const lastFill = Math.max(born, ...filled.map((o) => Date.parse(String(o.updatedAt ?? o.filledAt ?? o.createdAt ?? ""))).filter(Number.isFinite));
+      if (now - lastFill < cfg.ladder.closedGraceMin * 60_000) gone = false;
+      else {
+        const again = await settle(client.positions(accountId));
+        gone = again.ok && !again.value.some((p) => livePos(p) && sameCoin(p.base || p.asset, coin) && (p.positionSide === "short" ? "short" : "long") === side);
+      }
+    }
+    const done = anyFilled && gone;
     const stale = ageH >= cfg.ladder.ttlHours;
     if (!done && !stale) continue;
-    const victims = list.filter((o) => isOpen(o) && (isEntry(o) || !hasPos));
+    const victims = list.filter((o) => isOpen(o) && (isEntry(o) || gone));
     if (!victims.length) continue;
     let cancelled = 0;
     for (const o of victims) {
