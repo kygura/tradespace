@@ -114,12 +114,24 @@ describe("scheduled scan job", () => {
     expect(await kv.get(STATE_KEY)).toMatchObject({ hlOi: { BTC: { oi: 1 } } });
   });
 
-  test("desk settings that cannot be read: the executor does not run, and the run says so", async () => {
-    for (const down of [() => new Response("", { status: 503 }), () => Promise.reject(new Error("timeout")) as never]) {
-      const { f, calls } = deskNet(down);
+  class NoSettingsKv extends MemoryKv {
+    override async get(key: string) {
+      if (key === "desk:settings") throw new Error("Storage error: 503");
+      return super.get(key);
+    }
+  }
+  const malformed = async () => {
+    const kv = new MemoryKv();
+    await kv.set("desk:settings", "paused");
+    return kv;
+  };
+
+  test("desk settings that cannot be read, or are not the desk's object: the executor does not run, and the run says so", async () => {
+    for (const kv of [new NoSettingsKv(), await malformed()]) {
+      const { f, calls } = net();
       let executed = false;
       const env = { ...DESK, CRON_EXECUTE: "true", PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a", NTFY_TOPIC: "topic" };
-      const res = await runScanJob({ env, kv: new MemoryKv(), fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: (async () => ((executed = true), placed)) as never });
+      const res = await runScanJob({ env, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: (async () => ((executed = true), placed)) as never });
       expect(executed).toBe(false);
       expect(res.status).toBe("done");
       if (res.status !== "done") return;
@@ -129,6 +141,20 @@ describe("scheduled scan job", () => {
       expect(ntfy.some((b) => b.includes("settings unreadable") && b.includes("No order was sent"))).toBe(true);
       expect(ntfy.some((b) => b.includes("BTC LONG"))).toBe(true);
       expect(calls.find((c) => c.url.endsWith("/pipeline"))!.body).toContain("settings unreadable");
+    }
+  });
+
+  test("the desk's pause reaches the executor from the desk's own store, whatever the feed is pointed at", async () => {
+    // A store on a host the feed does not publish to, a file-store box with no KV variables, and Upstash.
+    for (const where of [{ KV_REST_API_URL: "https://redis.internal.example", KV_REST_API_TOKEN: "t" }, {}, DESK]) {
+      const kv = new MemoryKv();
+      await kv.set("desk:settings", { settings: { paused: true, maxEntriesPerDay: 1 }, updatedAt: new Date(NOW).toISOString() });
+      const seen: Array<Record<string, string | undefined>> = [];
+      const exec = (async (o: { env: Record<string, string | undefined> }) => (seen.push(o.env), { mode: "killed", modeReason: "x", at: "", decisions: [] })) as never;
+      const res = await runScanJob({ env: { ...where, CRON_EXECUTE: "true", PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" }, kv, fetch: net().f, now: NOW, scanFn: fakeScan([idea()]), executorFn: exec });
+      expect(seen).toHaveLength(1);
+      expect([seen[0]!.PROPR_KILL, seen[0]!.PROPR_MAX_ENTRIES_PER_DAY]).toEqual(["true", "1"]);
+      if (res.status === "done") expect(res.log.join()).not.toContain("feed off");
     }
   });
 

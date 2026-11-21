@@ -344,6 +344,19 @@ describe("the kill switch, the desk's pause and an unreadable settings store sto
       expect(net.orders.find((o) => o.orderId === "S2")!.status).toBe("open");
     });
   }
+  test("saved desk settings that are not the desk's object refuse ladders: malformed is not \"not paused\"", async () => {
+    for (const doc of ["paused", [], { settings: "paused" }]) {
+      const kv = new MemoryKv();
+      await kv.set("desk:settings", doc);
+      const net = venue();
+      const { post } = await setup(LIVE_ENV, net, kv);
+      const lad = await post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
+      expect([JSON.stringify(doc), lad.status]).toEqual([JSON.stringify(doc), 502]);
+      expect(lad.body.error).toMatch(/settings unreadable/);
+      expect(net.posts()).toHaveLength(0);
+      expect((await post("/api/v1/propr/cancel", { symbol: "BTC", dry_run: false })).body.status).toBe("cancelled");
+    }
+  });
   test("TRADING_ENABLED still gates cancel and close as before: false refuses dry runs too, unset refuses live", async () => {
     const off = await setup({ ...LIVE_ENV, TRADING_ENABLED: "false" }, venue());
     expect((await off.post("/api/v1/propr/cancel", { symbol: "BTC" })).status).toBe(409);

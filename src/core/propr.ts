@@ -10,7 +10,7 @@ import { accountReasons, floorQty } from "../exec/guards.ts";
 import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import type { AccountSnapshot } from "../exec/types.ts";
 import { AGENT_ID_BUCKET_MS, AGENT_TAG, idBucket, isAgentId, ulid } from "../exec/ulid.ts";
-import { mergeSettings, settingsToEnv } from "../feed.ts";
+import { fetchDeskSettings, mergeSettings } from "../feed.ts";
 import { settle, type Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import { hlContexts } from "../sources/hyperliquid.ts";
@@ -73,8 +73,9 @@ type Conn = { base: string; client: ProprClient | null };
  * paused. Only entries read it: a cancel, a close and the session sweep run on the server's env alone, since nothing
  * the desk can set (the pause, the executor's sizes and caps) applies to pulling orders or flattening. */
 async function withDesk(ctx: TradeCtx): Promise<TradeCtx> {
-  const doc = (await ctx.kv.get("desk:settings")) as { settings?: unknown } | null;
-  return { ...ctx, env: mergeSettings(ctx.env, settingsToEnv(doc?.settings)) };
+  const desk = await fetchDeskSettings(ctx.kv);
+  if (!desk.readable) throw new Error(`desk ${desk.note}: no new entry without knowing whether the desk is paused`);
+  return { ...ctx, env: mergeSettings(ctx.env, desk.env) };
 }
 
 const chains = new Map<string, Promise<unknown>>();

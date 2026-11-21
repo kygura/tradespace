@@ -16,6 +16,7 @@ import { alertText, renderReport } from "./format.ts";
 import { executionAlert, renderExecution } from "./exec/format.ts";
 import { executorSettings, publishReport } from "./feed.ts";
 import { runExecutor } from "./exec/execute.ts";
+import { kvFromEnv } from "./journal/store.ts";
 import { fireRoutine } from "./routine.ts";
 import { notify } from "./notify.ts";
 import { scan, emptyState, type State } from "./scan.ts";
@@ -47,7 +48,13 @@ let execSkipped: string | null = null;
 if (flag("execute")) {
   // The desk's saved settings (pause included) are read on every executing run, with or without --publish. If they
   // cannot be read the executor does not run: see executorSettings.
-  const settings = await executorSettings(process.env);
+  // Read from the desk's own store (Redis on any host, or the journal's files on this box): see kvFromEnv.
+  let settings: Awaited<ReturnType<typeof executorSettings>>;
+  try {
+    settings = await executorSettings(process.env, kvFromEnv(process.env));
+  } catch (e) {
+    settings = { env: null, note: `settings unreadable (${e instanceof Error ? e.message : String(e)})` };
+  }
   settingsNote = settings.note;
   if (settings.env) report.execution = await runExecutor({ report, env: settings.env });
   else execSkipped = `Propr executor not run: ${settings.note}. No order was sent this run.`;

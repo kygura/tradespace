@@ -3,6 +3,7 @@ import { execConfigFromEnv } from "../src/exec/config.ts";
 import { resolveMode } from "../src/exec/execute.ts";
 import { REDIS_KEYS, cleanDeskSettings, feedRow, feedTarget, executorSettings, fetchPageSettings, mergeSettings, publishReport, redisTarget, settingsToEnv } from "../src/feed.ts";
 import type { Report } from "../src/types.ts";
+import { MemoryKv } from "../src/journal/store.ts";
 
 const KEY = "sb_secret_TESTKEY_never_print_me";
 const ENV = { SUPABASE_URL: "https://abcdefgh.supabase.co", SUPABASE_SERVICE_ROLE_KEY: KEY };
@@ -97,16 +98,66 @@ describe("page settings", () => {
   test("the executor gets no env when the saved settings cannot be read (the pause would be lost)", async () => {
     const repo = { ...ENV, PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
     const paused = (async () => new Response(JSON.stringify([{ settings: { paused: true, leverage: 2 }, updated_at: "2026-11-14T18:00:00Z" }]))) as any;
-    const ok = await executorSettings(repo, paused);
+    const ok = await executorSettings(repo, new MemoryKv(), paused);
     expect(resolveMode(ok.env!).mode).toBe("killed");
     expect(ok.env!.PROPR_LEVERAGE).toBe("2");
     for (const down of [async () => new Response("", { status: 503 }), async () => new Response("not json"), async () => Promise.reject(new Error("timeout"))]) {
-      const s = await executorSettings(repo, down as any);
+      const s = await executorSettings(repo, new MemoryKv(), down as any);
       expect(s.env).toBeNull();
       expect(s.note).toContain("settings unreadable");
     }
     // Nothing is saved anywhere: the repo's own variables are the settings.
-    expect((await executorSettings({ PROPR_RISK_PCT: "0.5" }, paused)).env).toEqual({ PROPR_RISK_PCT: "0.5", PROPR_LIVE: undefined, PROPR_API_KEY: undefined, PROPR_ACCOUNT_ID: undefined, PROPR_API_URL: undefined });
+    expect((await executorSettings({ PROPR_RISK_PCT: "0.5" }, new MemoryKv(), paused)).env).toEqual({ PROPR_RISK_PCT: "0.5", PROPR_LIVE: undefined, PROPR_API_KEY: undefined, PROPR_ACCOUNT_ID: undefined, PROPR_API_URL: undefined });
+  });
+
+  describe("the desk's own store, whatever host or kind it is", () => {
+    const repo = { PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
+    const noNet = (async () => {
+      throw new Error("no network call is expected");
+    }) as any;
+    const withDoc = async (doc: unknown) => {
+      const kv = new MemoryKv();
+      await kv.set("desk:settings", doc);
+      return kv;
+    };
+    test("a pause saved in a store the feed does not publish to (not *.upstash.io, or files) still pauses the executor", async () => {
+      const kv = await withDoc({ settings: { paused: true, leverage: 2 }, updatedAt: "2026-11-15T18:00:00Z" });
+      // KV on another host: the feed's Upstash target is off, the desk's store is not.
+      const env = { ...repo, KV_REST_API_URL: "https://redis.internal.example", KV_REST_API_TOKEN: "t" };
+      expect(redisTarget(env)).toBeNull();
+      for (const e of [env, repo]) {
+        const s = await executorSettings(e, kv, noNet);
+        expect(resolveMode(s.env!).mode).toBe("killed");
+        expect(s.env!.PROPR_LEVERAGE).toBe("2");
+        expect(s.note).toBe("desk settings (saved 2026-11-15T18:00:00Z)");
+      }
+      const none = await executorSettings(repo, new MemoryKv(), noNet);
+      expect([resolveMode(none.env!).mode, none.note]).toEqual(["live", "repo variables (no settings saved on the desk)"]);
+    });
+    test("a store that throws, or a saved doc that is not the desk's object, is unreadable, never empty", async () => {
+      const down = { kind: "redis" as const, get: async () => Promise.reject(new Error("Storage error: 503 secret-token")) };
+      const s = await executorSettings({ ...repo, KV_REST_API_TOKEN: "secret-token" }, down, noNet);
+      expect([s.env, s.note]).toEqual([null, "settings unreadable (Storage error: 503 ***)"]);
+      for (const doc of ["paused", 7, true, [], [{ settings: { paused: true } }], { settings: "paused" }, { settings: [] }, { updatedAt: "x" }]) {
+        const bad = await executorSettings(repo, await withDoc(doc), noNet);
+        expect([JSON.stringify(doc), bad.env]).toEqual([JSON.stringify(doc), null]);
+        expect(bad.note).toContain("settings unreadable");
+      }
+      expect((await executorSettings(repo, await withDoc({ settings: {}, updatedAt: "x" }), noNet)).env).not.toBeNull();
+    });
+    test("with a file store and the Supabase page both set, a pause on either pauses and the desk's values win", async () => {
+      const page = (settings: unknown) => (async () => new Response(JSON.stringify([{ settings, updated_at: "2026-11-14T18:00:00Z" }]))) as any;
+      const both = { ...repo, ...ENV };
+      const a = await executorSettings(both, await withDoc({ settings: { leverage: 2 } }), page({ paused: true, leverage: 5, rungs: 4 }));
+      expect([resolveMode(a.env!).mode, a.env!.PROPR_LEVERAGE, a.env!.PROPR_LADDER_RUNGS]).toEqual(["killed", "2", "4"]);
+      const b = await executorSettings(both, await withDoc({ settings: { paused: true } }), page({ leverage: 5 }));
+      expect([resolveMode(b.env!).mode, b.env!.PROPR_LEVERAGE]).toEqual(["killed", "5"]);
+      const c = await executorSettings(both, new MemoryKv(), (async () => new Response("", { status: 503 })) as any);
+      expect(c.env).toBeNull();
+      // A Redis desk store is the only source, as before: the page is not asked.
+      const redis = { kind: "redis" as const, get: async () => ({ settings: { leverage: 3 } }) };
+      expect((await executorSettings(both, redis, noNet)).env!.PROPR_LEVERAGE).toBe("3");
+    });
   });
 });
 

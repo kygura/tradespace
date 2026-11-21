@@ -73,7 +73,8 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     let execProblem: { title: string; body: string } | null = null;
     if (env.CRON_EXECUTE?.trim().toLowerCase() === "true") {
       try {
-        const settings = await executorSettings(env, f);
+        // Through the desk's own store, the one its pause is saved to and the agent path reads.
+        const settings = await executorSettings(env, kv, f);
         settingsNote = settings.note;
         if (settings.env) {
           report.execution = await (deps.executorFn ?? runExecutor)({ report, env: settings.env, fetch: f, now });
