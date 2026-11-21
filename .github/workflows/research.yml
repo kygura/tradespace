@@ -24,6 +24,11 @@ concurrency:
   group: research-${{ github.event.inputs.kind || github.event.schedule }}
   cancel-in-progress: false
 
+# `bash -eo pipefail`, so a failed `bun run research | tee` fails the run instead of passing as green.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   research:
     runs-on: ubuntu-latest

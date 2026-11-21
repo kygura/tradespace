@@ -16,6 +16,12 @@ concurrency:
   group: scan
   cancel-in-progress: true
 
+# GitHub's default shell for `run` is `bash -e` without pipefail, so `cli.ts ... | tee scan.txt` would report a crashed
+# scan as a green run. `shell: bash` runs `bash -eo pipefail`.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   scan:
     runs-on: ubuntu-latest
@@ -41,7 +47,7 @@ jobs:
           # Trading Desk feed (optional): each run goes to the desk and the executor takes the desk's settings.
           # Upstash Redis is the journal web app's store (same URL and token as its Vercel project); Supabase is the
           # claude.ai page's. Each is off until both of its settings are set. See README, "Trading Desk feed".
-          KV_REST_API_URL: ${{ vars.KV_REST_API_URL }}
+          KV_REST_API_URL: ${{ secrets.KV_REST_API_URL || vars.KV_REST_API_URL }}
           KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -76,8 +82,9 @@ jobs:
           path: state
           key: perp-radar-state-${{ github.run_id }}
       - name: Summary
+        if: always()
         run: |
-          { echo '```'; cat scan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [ -f scan.txt ]; then { echo '```'; cat scan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; fi
       - uses: actions/upload-artifact@v4
         with:
           name: scan-${{ github.run_id }}
