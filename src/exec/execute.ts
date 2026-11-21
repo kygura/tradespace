@@ -93,6 +93,12 @@ export function pendingLadderRisk(orders: Array<Record<string, unknown>>): numbe
   return total;
 }
 
+/** What one ladder's orders share: the id's time part and tag, the coin and the side. Ids are bucketed in time, so the
+ * time part alone can be two ladders (a closed long and a live short on one coin in one bucket). The setup is hashed
+ * into the id's tail with the rung and the role, so it cannot be read back: two ladders on the same coin and side in
+ * one bucket still share a key. */
+const ladderKey = (o: Record<string, unknown>) => `${String(o.intentId).slice(0, 13)}:${String(o.base ?? o.asset ?? "").toUpperCase()}:${o.positionSide === "short" ? "short" : "long"}`;
+
 /** Entries today: each of your own entry orders counts once, a whole ladder (the executor's or the agent API's) once. */
 export function countEntriesToday(orders: Array<Record<string, unknown>>, now: number): number {
   const since = utcMidnight(now);
@@ -100,7 +106,7 @@ export function countEntriesToday(orders: Array<Record<string, unknown>>, now: n
   let manual = 0;
   for (const o of orders) {
     if (!isEntry(o) || o.status === "rejected" || !(Date.parse(String(o.createdAt ?? "")) >= since)) continue;
-    if (isLadderId(o.intentId) || isAgentId(o.intentId)) ladders.add(`${String(o.intentId).slice(0, 13)}:${o.base}`);
+    if (isLadderId(o.intentId) || isAgentId(o.intentId)) ladders.add(ladderKey(o));
     else manual++;
   }
   return manual + ladders.size;
@@ -157,12 +163,11 @@ export async function sweepLadders(client: ProprClient, accountId: string, order
   const ladders = new Map<string, Array<Record<string, unknown>>>();
   for (const o of orders) {
     if (!isLadderId(o.intentId)) continue;
-    const key = `${String(o.intentId).slice(0, 10)}:${o.base}`;
+    const key = ladderKey(o);
     ladders.set(key, [...(ladders.get(key) ?? []), o]);
   }
   for (const [key, list] of ladders) {
-    const coin = key.split(":")[1]!;
-    const side = list[0]?.positionSide;
+    const [, coin, side] = key.split(":") as [string, string, string];
     const hasPos = positions.some((p) => sameCoin(p.coin, coin) && p.side === side);
     const filled = list.filter((o) => isEntry(o) && (o.status === "filled" || (n(o.cumulativeQuantity) ?? 0) > 0));
     const anyFilled = filled.length > 0;

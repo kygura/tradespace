@@ -315,6 +315,9 @@ describe("ladder", () => {
     const lad = (rung: number) => ({ type: rung ? "limit" : "market", reduceOnly: false, status: "open", base: "BTC", createdAt: t, intentId: ladderId(NOW - 60_000, "x", rung, "entry") });
     const mine = { type: "limit", reduceOnly: false, status: "open", base: "ETH", createdAt: t, intentId: ulid(NOW, "manual") };
     expect(countEntriesToday([lad(0), lad(1), lad(2), mine], NOW)).toBe(2);
+    // Two ladders on one coin in one id bucket (a long that closed, then a short) are two entries, not one.
+    const other = (rung: number) => ({ ...lad(rung), positionSide: "short", intentId: ladderId(NOW - 60_000, "y", rung, "entry") });
+    expect(countEntriesToday([lad(0), lad(1), other(0), other(1)], NOW)).toBe(2);
   });
   test("pending risk: what unfilled rungs lose at their own stop; a rung with no stop is unknown risk", () => {
     const g = "G1";
@@ -419,6 +422,17 @@ describe("ladder housekeeping (live only)", () => {
       expect(await sweepLadders(c, "urn:prp-account:TEST", young, [], NOW, DEFAULT_EXEC)).toEqual([]);
       expect(cancelled).toEqual([]);
     });
+  });
+  test("two ladders on one coin in one id bucket are swept apart: a closed long does not take a live short's stop and target", async () => {
+    const short = (rung: number, type: string, status: string) => ({ ...o(rung, type, status), orderId: `urn:prp-order:short-${rung}-${type}`, positionSide: "short", intentId: ladderId(T0, "other setup", rung, type === "limit" || type === "market" ? "entry" : type === "stop_market" ? "stop" : "tp") });
+    const liveShort = [short(0, "market", "filled"), short(0, "stop_market", "open"), short(0, "take_profit_market", "open")];
+    const shortPos = { coin: "BTC", side: "short" as const, qty: 0.02, entry: 68900, mark: 68500, stop: 70000 };
+    // The second read shows the short too, and only the short.
+    const { c, cancelled } = client([{ positionId: "P", base: "BTC", positionSide: "short", quantity: "0.02", status: "open" }]);
+    const out = await sweepLadders(c, "urn:prp-account:TEST", [...ladderOrders(true), ...liveShort], [shortPos], NOW, DEFAULT_EXEC);
+    expect(cancelled.filter((id) => id.includes("short"))).toEqual([]);
+    expect(cancelled).toHaveLength(5);
+    expect(out).toHaveLength(1);
   });
   test("a position spelled in another case than its orders is still the ladder's position", async () => {
     const { c, cancelled } = client();
