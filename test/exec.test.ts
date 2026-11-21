@@ -474,7 +474,7 @@ const report = (over: Partial<Report> = {}): Report => ({
 });
 
 type Call = { method: string; url: string; body?: any; headers: Record<string, string> };
-function fakeNet(opts: { stopStatus?: string; limitStopStatus?: string } = {}) {
+function fakeNet(opts: { stopStatus?: string; limitStopStatus?: string; orders?: Array<Record<string, unknown>> } = {}) {
   const calls: Call[] = [];
   const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status });
   const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -493,7 +493,7 @@ function fakeNet(opts: { stopStatus?: string; limitStopStatus?: string } = {}) {
     if (path.endsWith("/trades")) return json({ data: [] });
     if (path.endsWith("/margin-config/BTC")) return json({ configId: "urn:prp-margin-config:X", leverage: "1", marginMode: "cross" });
     if (path.includes("/margin-config/") && method === "PUT") return json({ configId: "urn:prp-margin-config:X", leverage: String(body.leverage), marginMode: body.marginMode });
-    if (path.endsWith("/orders") && method === "GET") return json({ data: [] });
+    if (path.endsWith("/orders") && method === "GET") return json({ data: opts.orders ?? [] });
     if (path.endsWith("/cancel") && method === "POST") return json({}, 201);
     if (path.endsWith("/orders") && method === "POST") {
       const resting = body.orders.some((o: any) => o.type === "limit");
@@ -633,6 +633,30 @@ describe("executor end to end", () => {
     expect(await ids(NOW + 90_000, new Date(NOW + 80_000).toISOString())).toEqual(first);
     // The window: the next bucket is a new ladder.
     expect(await ids(NOW + LADDER_ID_BUCKET_MS, new Date(NOW).toISOString())).not.toEqual(first);
+  });
+
+  test("ids the account already carries are not sent again: a ladder that opened and closed in this slot is skipped, not reported as placed", async () => {
+    // Run one, to learn the slot's ids.
+    const one = fakeNet();
+    await runExecutor({ report: report(), env: LIVE, fetch: one.f, now: NOW });
+    const sent = one.calls.filter((c) => c.method === "POST" && c.url.includes("propr")).flatMap((p) => p.body.orders as Array<Record<string, unknown>>);
+    expect(sent).toHaveLength(15);
+    // The ladder filled and stopped out minutes later: every order is closed, the stop reads cancelled, no position.
+    const closed = sent.map((o, i) => ({ ...o, orderId: `urn:prp-order:old-${i}`, status: o.type === "market" ? "filled" : "cancelled", createdAt: new Date(NOW).toISOString(), updatedAt: new Date(NOW + 60_000).toISOString() }));
+    // A second run of the same slot with no memory of the first (separate repeat state): same idea, same bucket.
+    for (const env of [LIVE, { PROPR_API_KEY: KEY }]) {
+      const two = fakeNet({ orders: closed });
+      const e = await runExecutor({ report: report(), env, fetch: two.f, now: NOW + 90_000 });
+      const d = e.decisions.find((x) => x.coin === "BTC")!;
+      expect([d.status, d.reasons.join()]).toEqual(["skipped", expect.stringContaining("already sent in this slot")]);
+      // Nothing new, and above all no reduce-only market close off the old stop's "cancelled".
+      expect(two.calls.filter((c) => c.method !== "GET" && c.url.includes("propr"))).toHaveLength(0);
+      expect(executionAlert(e)?.title ?? "").not.toMatch(/sent|placed/i);
+    }
+    // The next slot is a new ladder.
+    const next = fakeNet({ orders: closed });
+    const e = await runExecutor({ report: report(), env: LIVE, fetch: next.f, now: NOW + LADDER_ID_BUCKET_MS });
+    expect(e.decisions.find((x) => x.coin === "BTC")!.status).toBe("placed");
   });
 
   test("live: a refused stop closes the position at market straight away", async () => {

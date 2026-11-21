@@ -57,7 +57,7 @@ const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export { AGENT_TAG, isAgentId };
 /** ULIDs for agent orders, with "AGT" and the rung after the timestamp. The same `timeMs` and seed give the same id:
  * callers pass the minute bucket and the trade's identity, so the same ladder or close sent again within the clock
- * minute carries the same ids and Propr's idempotency stops a double send. */
+ * minute carries the same ids. A ladder whose ids the account already carries is refused before anything is sent. */
 export function agentId(timeMs: number, seed: string, rung: number, role: string): string {
   const base = ulid(timeMs, `${seed}:${rung}:${role}`);
   return base.slice(0, 10) + AGENT_TAG + ALPHABET[rung % 32] + base.slice(14);
@@ -339,6 +339,10 @@ async function ladder(ctx: TradeCtx, x: LadderInput): Promise<LadderResult> {
   const seed = [s.accountId ?? "sim", x.symbol, x.side, x.range_low, x.range_high, x.orders, x.stop, x.targets.join("/")].join(":");
   const requests = plan ? ladderRequests(plan, s.accountId ?? "<account id>", seed, idBucket(now, AGENT_ID_BUCKET_MS), m.szDecimals) : undefined;
   if (requests) all.push(...splitReasons(requests, cfg.minOrderUsd), ...orderTypeReasons(requests.flatMap((r) => r.orders)));
+  // What Propr does with a repeated intentId is not relied on: a ladder whose ids the account already carries, in any
+  // status, is not sent again (it was sent this minute, even if it has since been cancelled or has filled and closed).
+  const carried = new Set(s.orders.map((o) => o.intentId));
+  if (requests?.some((r) => r.orders.some((o) => carried.has(o.intentId)))) all.push("already sent in this slot: the account carries this ladder's order ids (the same ladder within the clock minute)");
   const reasonsOut = [...new Set(all)];
   if (reasonsOut.length) return { ...base, status: "refused", reasons: reasonsOut, plan, requests };
   if (!live) return { ...base, status: "dry_run", reasons: [], plan, requests };

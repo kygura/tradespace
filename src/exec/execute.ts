@@ -329,6 +329,8 @@ export async function runExecutor(opts: { report: Report; env: Env; fetch?: Fetc
   const client = key ? new ProprClient(key, base, f) : null;
 
   let account: AccountSnapshot;
+  /** Every intentId the account's orders already carry, whatever their status. */
+  const sentIds = new Set<string>();
   try {
     if (mode === "live") {
       const [h, s] = await Promise.all([client!.health(), client!.healthServices()]);
@@ -339,14 +341,17 @@ export async function runExecutor(opts: { report: Report; env: Env; fetch?: Fetc
       const read = await readAccount(client, env, now, lev);
       const { orders, ...snap } = read;
       account = snap;
+      let seen = orders;
       if (mode === "live") {
         rep.sweep = await sweepLadders(client, snap.accountId!, orders, snap.positions, now, cfg);
         if (rep.sweep.length) {
           const again = await readAccount(client, env, now, lev);
-          const { orders: _o, ...fresh } = again;
+          const { orders: reread, ...fresh } = again;
           account = fresh;
+          seen = reread;
         }
       }
+      for (const o of seen) if (typeof o.intentId === "string") sentIds.add(o.intentId);
     } else account = simulatedAccount(env, lev);
   } catch (e) {
     rep.halted = scrub(`account not readable, nothing sent: ${e instanceof ProprError || e instanceof Error ? e.message : String(e)}`);
@@ -396,10 +401,16 @@ export async function runExecutor(opts: { report: Report; env: Env; fetch?: Fetc
       continue;
     }
     // Ids from what the trade is (account, coin, side, setup) and the time bucket, not from this run's clock or the
-    // report's timestamp: a re-run inside the bucket sends the same intentIds and Propr answers with the same orders.
+    // report's timestamp: a re-run inside the bucket builds the same intentIds. What Propr does with a repeated
+    // intentId is not relied on: an idea whose ids the account already carries, in any status, is not sent again
+    // (its ladder was sent in this slot, even if it has since filled and closed).
     const seed = `${account.accountId ?? "sim"}:${idea.coin}:${idea.side}:${idea.setup}`;
     const reqs = ladderRequests(plan, account.accountId ?? "<your account id>", seed, idBucket(now, LADDER_ID_BUCKET_MS));
     d.request = reqs;
+    if (reqs.some((r) => r.orders.some((o) => sentIds.has(o.intentId)))) {
+      d.reasons = [`already sent in this slot: the account carries this ladder's order ids (${idea.coin} ${idea.side} ${idea.setup}, one per ${LADDER_ID_BUCKET_MS / 60_000} minutes)`];
+      continue;
+    }
     if (mode !== "live") {
       d.status = "would_place";
     } else {

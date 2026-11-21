@@ -1,6 +1,7 @@
 // ULIDs for Propr's intentId and orderGroupId. An id is its time part (ms) plus a hash of the seed, so it only repeats
-// when both repeat. Callers that want Propr's idempotency (same intentId = same order) to stop a double send pass a
-// bucketed time (idBucket) and a seed made of the trade's identity, never the clock or a run's timestamp.
+// when both repeat. Callers that want a repeat to be recognisable pass a bucketed time (idBucket) and a seed made of the
+// trade's identity, never the clock or a run's timestamp, and refuse to send ids the account's orders already carry.
+// How Propr itself treats a repeated intentId is not verified, so nothing here relies on it.
 import { createHash } from "node:crypto";
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";

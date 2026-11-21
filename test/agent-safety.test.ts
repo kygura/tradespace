@@ -458,6 +458,20 @@ describe("idempotent ids", () => {
     expect(ids(await at(NOW + 1, btcLadder({ stop: 86_800 })))).not.toEqual(first);
     expect(ids(await at(NOW + 60_000, btcLadder()))).not.toEqual(first);
   });
+  test("a ladder whose ids the account already carries is refused, even when nothing of it is left resting", async () => {
+    const net = fakeVenue();
+    const { post } = await setup(LIVE_ENV, net);
+    expect((await post("/api/v1/propr/ladder", btcLadder({ dry_run: false }))).body.status).toBe("placed");
+    expect(net.orders).toHaveLength(9);
+    // Pulled within the minute: no resting entry and no position, so the same-coin guard has nothing to see.
+    for (const o of net.orders) o.status = "cancelled";
+    const again = await post("/api/v1/propr/ladder", btcLadder({ reason: "once more", dry_run: false }));
+    expect(again.status).toBe(422);
+    expect((again.body.reasons as string[]).join()).toMatch(/already sent in this slot/);
+    expect(net.orders).toHaveLength(9);
+    // Another trade on the coin is not the same ladder.
+    expect((await post("/api/v1/propr/ladder", btcLadder({ stop: 86_800, dry_run: false }))).body.status).toBe("placed");
+  });
   test("a close sent twice in the minute is one intent", async () => {
     const a = await at(NOW, { symbol: "ETH" }, "/api/v1/propr/close");
     const b = await at(NOW + 30_000, { symbol: "ETH" }, "/api/v1/propr/close");
