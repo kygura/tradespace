@@ -74,14 +74,20 @@ export function redact(x: unknown, depth = 0): unknown {
   if (x == null || typeof x === "number" || typeof x === "boolean") return x;
   if (typeof x === "string") return x.replace(/pk_(live|test)_[A-Za-z0-9_\-]+/g, "pk_***").replace(/tsk_[0-9a-f]{10}_[A-Za-z0-9_\-]+/g, "tsk_***").slice(0, 2000);
   if (depth > 6) return "…";
-  if (Array.isArray(x)) return x.slice(0, 50).map((v) => redact(v, depth + 1));
+  // 120 = the order ids of the largest ladder (20 rungs of 6 orders); the row as a whole is cut in audit().
+  if (Array.isArray(x)) return x.slice(0, 120).map((v) => redact(v, depth + 1));
   if (typeof x === "object") return Object.fromEntries(Object.entries(x as Record<string, unknown>).map(([k, v]) => [k, SECRET_KEYS.test(k) && typeof v === "string" ? "***" : redact(v, depth + 1)]));
   return String(x);
 }
 
 export async function audit(kv: Kv, row: AuditRow): Promise<void> {
   let result = redact(row.result);
-  if (JSON.stringify(result ?? null).length > 8000) result = { truncated: true, preview: JSON.stringify(result).slice(0, 8000) };
+  if (JSON.stringify(result ?? null).length > 8000) {
+    // A long answer is cut, but never what says which orders exist at the venue.
+    const r = (result && typeof result === "object" && !Array.isArray(result) ? result : {}) as Record<string, unknown>;
+    const keep = Object.fromEntries(["status", "order_ids", "order_id", "journal_error"].flatMap((k) => (r[k] === undefined ? [] : [[k, r[k]]])));
+    result = { truncated: true, ...keep, preview: JSON.stringify(result).slice(0, 8000) };
+  }
   try {
     await kv.push(AUDIT, { ...row, args: redact(row.args), result }, AUDIT_MAX);
   } catch (e) {

@@ -1,7 +1,7 @@
 // Execution safety on the agent path (REST and MCP): the cases an audit found failing open. Propr and Hyperliquid are
 // faked; the fake keeps the orders it is sent, so a second call sees what the first one placed.
 import { describe, expect, test } from "bun:test";
-import { KeyStore, readAudit } from "../src/core/auth.ts";
+import { KeyStore, audit, readAudit } from "../src/core/auth.ts";
 import type { EditFn } from "../src/core/editor.ts";
 import { RISK_DEFAULTS, InputError, parseDryRun, parseLadderInput, planLadder, type RiskAccount } from "../src/core/risk.ts";
 import { DEFAULT_EXEC } from "../src/exec/config.ts";
@@ -335,5 +335,43 @@ describe("concurrent ladders cannot each pass an aggregate guard", () => {
     const { post } = await setup(LIVE_ENV, net);
     const out = await Promise.all(five().map((b) => post("/api/v1/propr/ladder", b)));
     expect(out.filter((r) => r.body.status === "placed")).toHaveLength(2);
+  });
+});
+
+describe("a journal failure after live orders does not hide the placement", () => {
+  class NoJournalKv extends MemoryKv {
+    override async set(key: string, value: unknown) {
+      if (key === "agent:journal") throw new Error("Storage error: 503");
+      return super.set(key, value);
+    }
+  }
+  test("the answer is the placed ladder with its order ids and journal_error; the audit row carries the ids; a retry is refused", async () => {
+    const net = fakeVenue();
+    const { post, kv } = await setup(LIVE_ENV, net, new NoJournalKv());
+    const r = await post("/api/v1/propr/ladder", btcLadder({ orders: 5, dry_run: false }));
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe("placed");
+    expect(r.body.journal_error).toMatch(/Storage error/);
+    expect(r.body.journal_entry_id).toBeUndefined();
+    const placed = net.orders.map((o) => o.orderId).sort();
+    expect(placed).toHaveLength(15);
+    expect([...r.body.order_ids].sort()).toEqual(placed);
+    const row = ((await readAudit(kv, 5)) as Array<{ tool: string; ok: boolean; status: number; result: Record<string, any> }>)[0]!;
+    expect([row.tool, row.ok, row.status]).toEqual(["propr_place_ladder", true, 200]);
+    expect([...row.result.order_ids].sort()).toEqual(placed);
+    expect(row.result.journal_error).toMatch(/Storage error/);
+    // The caller sending it again does not double the position.
+    const again = await post("/api/v1/propr/ladder", btcLadder({ orders: 5, dry_run: false }));
+    expect(again.body.status).toBe("refused");
+    expect(net.orders).toHaveLength(15);
+  });
+  test("an answer too long for the audit log is cut, its order ids are not", async () => {
+    const kv = new MemoryKv();
+    const ids = Array.from({ length: 120 }, (_, i) => `urn:prp-order:${i}`);
+    await audit(kv, { at: "t", key_id: "k", key_name: "trader", via: "rest", tool: "propr_place_ladder", args: {}, ok: true, status: 200, result: { status: "placed", requests: Array.from({ length: 100 }, () => "x".repeat(500)), order_ids: ids, journal_error: "Storage error" }, ms: 1 });
+    const row = ((await readAudit(kv, 1)) as Array<{ result: Record<string, any> }>)[0]!;
+    expect(row.result).toMatchObject({ truncated: true, status: "placed", journal_error: "Storage error" });
+    // 20 rungs of 6 orders is the most one ladder can place.
+    expect(row.result.order_ids).toEqual(ids);
   });
 });

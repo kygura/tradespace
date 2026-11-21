@@ -285,7 +285,12 @@ export type LadderResult = {
   plan: LadderPlan | null;
   requests?: RungRequest[];
   result?: Array<{ rung: number; role: string; order_id?: string; status?: string; error?: string }>;
+  /** Every order Propr accepted (entries, stops, targets), so the audit row and the caller have them even when the
+   * rest of the answer is cut or the journal write failed. */
+  order_ids?: string[];
   journal_entry_id?: string;
+  /** Set when the orders went out but the trade_review draft could not be written. The orders stand: do not retry. */
+  journal_error?: string;
 };
 
 async function market(symbol: string, f: Fetch): Promise<{ mid: number | null; szDecimals: number | null; maxLeverage: number | null }> {
@@ -370,9 +375,14 @@ async function ladder(ctx: TradeCtx, x: LadderInput): Promise<LadderResult> {
   if (working < requests!.length) notes.push(`${working} of ${requests!.length} rungs working`);
 
   let journalId: string | undefined;
+  let journalError: string | undefined;
+  const orderIds = result.flatMap((r) => (r.order_id ? [r.order_id] : []));
   if (working > 0) {
     const entryIds = result.filter((r) => r.role === "entry" && r.order_id).map((r) => r.order_id!);
-    const e = await ctx.journal.addSystemDraft({
+    // The orders are already at the venue. A journal failure must not turn this into an error the caller retries
+    // (a second ladder on top of the first): the placement is returned either way, with what went wrong.
+    const e = await settle(
+      ctx.journal.addSystemDraft({
       kind: "trade_review",
       title: `${x.symbol} ${x.side} ladder ${Math.min(...plan!.rungs.map((r) => r.px))} to ${Math.max(...plan!.rungs.map((r) => r.px))}`,
       body: reviewBody(x, plan!, result, notes, now),
@@ -381,10 +391,17 @@ async function ladder(ctx: TradeCtx, x: LadderInput): Promise<LadderResult> {
       tags: ["agent-ladder"],
       linked_trades: entryIds,
       source: `agent:${ctx.caller.name}`,
-    });
-    journalId = e.id;
+      }),
+    );
+    if (e.ok) journalId = e.value.id;
+    else {
+      journalError = scrub(e.error);
+      notes.push(`the orders are placed but the journal draft was not written (${journalError}): do not send the ladder again`);
+      console.error(`agent ladder placed without a journal entry (${journalError}): orders ${orderIds.join(", ")}`);
+    }
   }
-  return { ...base, status, reasons: notes, plan, requests, result, journal_entry_id: journalId };
+  // Ids first: the audit log keeps the start of a long answer.
+  return { ...base, status, reasons: notes, order_ids: orderIds, journal_entry_id: journalId, ...(journalError ? { journal_error: journalError } : {}), result, plan, requests };
 }
 
 function reviewBody(x: LadderInput, p: LadderPlan, result: NonNullable<LadderResult["result"]>, notes: string[], now: number): string {
