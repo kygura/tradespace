@@ -543,7 +543,8 @@ async function sweep(ctx: TradeCtx) {
   if (!cfg.sessionEnd) return { status: "skipped", reason: "SESSION_END is not set" };
   // The cron is hourly and can run late, so a session end near midnight may see no run before the day turns.
   // A run in the first hours of the next day sweeps for the day before, unless that day was already swept.
-  const catchUp = !pastSessionEnd(now, cfg) && localHHMM(now, cfg.timeZone) < SWEEP_CATCH_UP_UNTIL;
+  // Not when SESSION_END itself falls inside those hours: then they are today's session, not yesterday's leftovers.
+  const catchUp = !pastSessionEnd(now, cfg) && localHHMM(now, cfg.timeZone) < SWEEP_CATCH_UP_UNTIL && cfg.sessionEnd >= SWEEP_CATCH_UP_UNTIL;
   if (!pastSessionEnd(now, cfg) && !catchUp) return { status: "skipped", reason: `before the session end (${localHHMM(now, cfg.timeZone)} < ${cfg.sessionEnd} ${cfg.timeZone})` };
   const day = localDay(catchUp ? now - 3 * 3_600_000 : now, cfg.timeZone);
   const last = (await ctx.kv.get(SWEEP_KEY)) as { day?: string; complete?: boolean; journal_entry_id?: string | null } | null;
@@ -551,7 +552,15 @@ async function sweep(ctx: TradeCtx) {
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
   if (!conn.client) return { status: "skipped", reason: "PROPR_API_KEY is not set" };
   const s = await snapshot(ctx, conn, now);
-  const entries = s.orders.filter((o) => isEntry(o) && isOpen(o));
+  const unfilled = s.orders.filter((o) => isEntry(o) && isOpen(o));
+  // Catching up sweeps yesterday's session: only entries placed before the local day turned. One placed since
+  // midnight belongs to today's session, and one with no creation time cannot be told apart, so both are left.
+  const today = localDay(now, cfg.timeZone);
+  const fromBefore = (o: Record<string, unknown>) => {
+    const at = Date.parse(String(o.createdAt ?? ""));
+    return Number.isFinite(at) && localDay(at, cfg.timeZone) < today;
+  };
+  const entries = catchUp ? unfilled.filter(fromBefore) : unfilled;
   const act = cfg.tradingEnabled === true && !accountIdReasons(ctx.env).length;
   const cancelled: string[] = [];
   const failed: string[] = [];
@@ -578,6 +587,6 @@ async function sweep(ctx: TradeCtx) {
   }
   const complete = failed.length === 0 && (act || entries.length === 0);
   await ctx.kv.set(SWEEP_KEY, { day, at: new Date(now).toISOString(), complete, journal_entry_id: flagged });
-  return { status: !act ? "report_only" : complete ? "swept" : "partial", day, unfilled_entries: entries.length, cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "nothing was cancelled: that needs TRADING_ENABLED=true and PROPR_ACCOUNT_ID" }) };
+  return { status: !act ? "report_only" : complete ? "swept" : "partial", day, unfilled_entries: entries.length, ...(catchUp ? { left_for_today: unfilled.length - entries.length } : {}), cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "nothing was cancelled: that needs TRADING_ENABLED=true and PROPR_ACCOUNT_ID" }) };
 }
 
