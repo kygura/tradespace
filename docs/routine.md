@@ -55,7 +55,8 @@ from a cloud session:
 3. Repo variable `CLAUDE_ROUTINE_URL` = the fire URL above. Repo secret `CLAUDE_ROUTINE_TOKEN` = the token.
    Optional repo variable `ROUTINE_MIN_SCORE`. On the Coolify box, the same names as environment variables.
 
-The scan workflow and the scheduler already pass `--routine`. Without both settings it logs
+The scheduled scan on the desk server fires the routine itself (below); the hand-run scan workflow and the server
+scheduler pass `--routine`. Without both settings it logs
 `Claude routine: skipped` and does nothing else.
 
 Locally: `CLAUDE_ROUTINE_URL=... CLAUDE_ROUTINE_TOKEN=... bun run scan --routine`. To test the routine without a
@@ -84,11 +85,13 @@ Vercel project environment variables:
 | `NTFY_TOPIC` | Pushes for fresh ideas (optional). |
 | `CYCLE` | `off` skips the regime's cycle overlay (optional). The overlay is computed locally once a UTC day. |
 | `BGEOMETRICS_TOKEN` | A bitcoin-data.com key for the overlay (optional, sent as `?token=`). |
-| `CRON_EXECUTE` | `true` runs the Propr executor in the scheduled scan, by its own rules (dry run unless `PROPR_LIVE=true`). Unset: no orders from the server. |
+| `CRON_EXECUTE` | `true` runs the Propr executor in the scheduled scan, by its own rules (dry run unless `PROPR_LIVE=true`). Unset: no orders from the server. If the desk's saved settings cannot be read, the executor does not run that run and a push says so. |
 | `ROUTINE_MIN_SCORE` | The score bar for idea events (optional, default 4). |
 
-Run the scan in one place only. If the GitHub Actions schedule comes back, remove `schedules.scan` from
-`vercel.json` in the same change, or every slot runs twice and the routine fires twice.
+Run the scan in one place only. `.github/workflows/scan.yml` has no `schedule:` trigger (it runs by hand), and the
+server scheduler (`src/scheduler.ts`, README) is not deployed next to this. Each keeps its own repeat state, so if a
+second schedule comes back, remove `schedules.scan` from `vercel.json` in the same change, or every slot alerts twice,
+fires the routine twice and, with the executor live, could place the same idea twice.
 
 ## How routines run
 

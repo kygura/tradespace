@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
-// Runs the scan on a server (the Hetzner box, next to Hypertrade) at fixed UTC times, in place of GitHub Actions.
+// Runs the scan on a server (the Hetzner box, next to Hypertrade) at fixed UTC times, in place of the desk's Vercel
+// schedule (vercel.json, "schedules.scan"). Never alongside it: each keeps its own repeat state, so every slot would
+// alert, fire the routine and run the executor twice.
 //
 //   bun run scheduler
 //

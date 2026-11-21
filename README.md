@@ -64,18 +64,21 @@ bun test
 
 ## Alerts every 4–8 hours
 
-Four ways, cheapest first:
+Five ways, cheapest first:
 
 1. **The Claude routine** that already runs at 9:13, 13:13, 17:13 and 21:13 (Canary time) can run this scan and post what it finds.
 2. **Your own machine**: cron `13 */6 * * * cd perp-radar && bun run scan --notify`.
-3. **GitHub Actions** (on): `.github/workflows/scan.yml` runs at 09:13, 13:13, 17:13 and 21:13 UTC, about 120 Actions minutes a month, and can also be started by hand. Each run's table is in the run's summary and its JSON in the run's artifact. Add `NTFY_TOPIC` as a repo secret to get pushes.
-4. **A server (optional)**: `src/scheduler.ts` in a small container, same four UTC slots. See the next section. Use it only instead of Actions, never alongside it, or every slot runs twice and sends duplicate alerts.
+3. **The desk's server on Vercel** (on): `vercel.json`, `schedules.scan`, calls `GET /api/cron/scan` at 09:13, 13:13, 17:13 and 21:13 UTC, the same run as `--notify --publish --routine`, with the executor only when `CRON_EXECUTE=true`. Setup and variables: `docs/routine.md`, "On the desk server (Vercel)".
+4. **GitHub Actions** (by hand only): `.github/workflows/scan.yml` has no schedule; start it with Run workflow. The run's table is in its summary and its JSON in its artifact. It keeps its own repeat state, so a hand run can repeat an alert the server already sent.
+5. **A server (optional)**: `src/scheduler.ts` in a small container, same four UTC slots. See the next section.
+
+Schedule the scan in one place only. Each of these keeps its own repeat state (the desk's store, the Actions cache, the server's `state/` folder), so two schedules on the same slots send every alert twice, fire the routine twice, and with the executor live could place the same idea twice.
 
 ## Scan on the Hetzner box (Coolify), optional
 
-Actions runs the scan today. Deploy this only if you move the scan off Actions, and then drop the `schedule:` trigger from `.github/workflows/scan.yml` (keep `workflow_dispatch`) in the same change.
+Vercel runs the scan today. Deploy this only if you move the scan off Vercel, and then remove `schedules.scan` from `vercel.json` in the same change.
 
-`bun run scheduler` stays up and runs `bun run src/cli.ts --notify --execute --publish --routine` at 09:13, 13:13, 17:13 and 21:13 UTC, the same run Actions made: state in `state/`, the Today feed to Upstash, pushes to ntfy, the Propr executor (dry run unless `PROPR_LIVE` says otherwise). Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
+`bun run scheduler` stays up and runs `bun run src/cli.ts --notify --execute --publish --routine` at 09:13, 13:13, 17:13 and 21:13 UTC, the same run as the Actions workflow: state in `state/`, the Today feed to Upstash, pushes to ntfy, the Propr executor (dry run unless `PROPR_LIVE` says otherwise). Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
 
 In Coolify:
 
@@ -348,7 +351,7 @@ Guards (server side, env only, nothing the caller sends loosens them):
 | Leverage | at most `MAX_LEVERAGE` (default 5) and Propr's cap for the coin; a size that needs more than the `leverage` asked is refused |
 | Order types | entries are post-only limits; rungs that would cross the current price are refused; market orders only for stops and closes |
 | Prop rules | refused when open risk, resting entries and this ladder at their stops would leave less than `RULE_BUFFER_PCT` (default 1%) above the daily-loss or max-drawdown floor; any position or entry without a stop blocks new risk |
-| Session | after `SESSION_END` (Atlantic/Canary) no new entries; the hourly cron (`/api/cron/session-end`, `CRON_SECRET`) cancels unfilled entries once that day and writes a `market_note` draft listing open positions |
+| Session | after `SESSION_END` (Atlantic/Canary) no new entries; the cron (`/api/cron/session-end`, `CRON_SECRET`, every 5 minutes, so within 5 minutes of the session end; a `SESSION_END` after 23:57 is never swept, because the sweep only looks between the session end and local midnight) cancels unfilled entries once that day and writes a `market_note` draft listing open positions |
 | Kill switch | `TRADING_ENABLED=false` blocks every trade:execute call; live orders need `TRADING_ENABLED=true` |
 | Dry run | the default for every execute tool |
 | R:R | reported, never a reason to refuse |
@@ -431,7 +434,9 @@ when a run asks for them, instead of hypertrade's Postgres candle tables (every 
 
 The Trading Desk page opens on **Today**: every idea of today's runs with the ladder the executor would build for it (rungs, size, stop, target, R:R, Propr leverage, risk in dollars), marked **Auto** when it passes the long-shot filter and would be sent in agentic mode. Its settings (risk, leverage, rungs, ladder leverage, TTL, entries a day, pause) are saved by the page and read by the executor at the start of each run, over the repo variables.
 
-The page can only retune or pause the executor. It never sees or sets `PROPR_LIVE`, `PROPR_API_KEY` or `PROPR_ACCOUNT_ID`; its pause can turn the kill switch on, never off; every value is clamped to the same ranges as the repo variables.
+The page retunes or pauses the executor, and retuning goes both ways: its values replace the repo variables whether they are tighter or looser. Inside the fixed ranges (`src/feed.ts`, the same ones the repo variables are clamped to) it can raise leverage from the default 3x up to 10x, risk per trade from 0.5% up to 1% and entries a day from 2 up to 3, as well as lower them. What it cannot do: it never sees or sets `PROPR_LIVE`, `PROPR_API_KEY` or `PROPR_ACCOUNT_ID`, and its pause can turn the kill switch on, never off.
+
+If settings are kept on the desk but cannot be read at the start of a run (the store is down or answers with an error), the executor does not run at all that run: on the repo variables alone the pause and every tightened value would be lost. The scan, the feed and the idea alerts go ahead, and the run says `Propr executor not run: settings unreadable (...)` in its log and in a push. Nothing saved yet is not a failure: the repo variables apply. The settings are read on every `--execute` run, with or without `--publish`.
 
 The scan sends each run to every target that's set:
 
@@ -443,7 +448,7 @@ The scan sends each run to every target that's set:
 1. Run `sql/trading-desk-feed.sql` once in the Supabase project the page reads (hypertrade's). Two tables, RLS on with no policies, so only the service role and the SQL editor reach them; runs older than 14 days are pruned.
 2. Repo variable `SUPABASE_URL` (`https://<ref>.supabase.co`; nothing else is accepted) and repo secret `SUPABASE_SERVICE_ROLE_KEY`.
 
-Each run then logs `Trading Desk feed: sent` and `Executor settings: page settings (saved ...)` or `repo variables (...)`. With `--execute`, `execution.previews` holds the ladder for every idea, filtered or not, against the account as it stood before the run's own orders; `execution.decisions` is still what the executor did. Previews read only public prices and Propr's public leverage limits (plus the account, read-only, when a key is set); they send nothing.
+Each run then logs `Trading Desk feed: sent` and `Executor settings: page settings (saved ...)`, `repo variables (...)` or `settings unreadable (...)`. With `--execute`, `execution.previews` holds the ladder for every idea, filtered or not, against the account as it stood before the run's own orders; `execution.decisions` is still what the executor did. Previews read only public prices and Propr's public leverage limits (plus the account, read-only, when a key is set); they send nothing.
 
 ## Output
 
