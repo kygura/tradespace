@@ -1,0 +1,21 @@
+# Fly.io app for the radar watch (docs/radar-watch.md). Run every command from the repo root (the build context):
+#   fly launch --no-deploy --copy-config --config deploy/fly.watch.toml --name <app-name>
+#   fly secrets set RADAR_GITHUB_TOKEN=... --config deploy/fly.watch.toml
+#   fly deploy --config deploy/fly.watch.toml --dockerfile deploy/watch.Dockerfile
+# Frankfurt, because Binance and Bybit refuse US addresses (GitHub's runners and Fly's US regions).
+app = "tradespace-radar-watch"
+primary_region = "fra"
+
+[build]
+  dockerfile = "deploy/watch.Dockerfile"
+
+[env]
+  RADAR_INTERVAL_SEC = "300"
+  RADAR_TZ = "Atlantic/Canary"
+  RADAR_QUIET = "23:00-09:00"
+  RADAR_WAKE_SEVERITY = "high"
+
+# No [http_service]: it serves nothing, and with no service Fly never stops the machine for being idle.
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

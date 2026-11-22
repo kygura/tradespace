@@ -1,0 +1,37 @@
+// One tick from fetched data to snapshot and events. Pure: raw data, zones and the previous state in; the snapshot,
+// the events and the next state out. Fetching and publishing live in collect.ts and publish.ts.
+import { measure, pushRing } from "./measure.ts";
+import { stepSweep } from "./sweep.ts";
+import { coinCandidates, dedupe, lastClosed, lineCandidates } from "./triggers.ts";
+import type { CoinRaw, CoinSnapshot, RadarEvent, WatchState, ZonesFile } from "./types.ts";
+
+export type Tick = { generatedAt: string; coins: Record<string, CoinSnapshot>; events: RadarEvent[]; state: WatchState };
+
+export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: number): Tick {
+  const state: WatchState = structuredClone(prev);
+  const coins: Record<string, CoinSnapshot> = {};
+  const cands: ReturnType<typeof coinCandidates> = [];
+  const liveZones = new Set<string>();
+  for (const raw of raws) {
+    const ring = pushRing(state.hlOi[raw.coin], now, raw.hlOi);
+    state.hlOi[raw.coin] = ring;
+    const base = measure(raw, ring, zones.zones, now);
+    const done: Record<string, Array<"a" | "b" | "c" | "abc">> = {};
+    const sweeps = zones.zones
+      .filter((z) => z.coin === raw.coin)
+      .map((z) => {
+        const key = `${raw.coin}|${z.id}`;
+        liveZones.add(key);
+        const s = stepSweep(state.sweeps[key], z, { now, bars15m: raw.bars15m, bars1h: raw.bars1h, ring, fundingApr: base.funding.hl });
+        state.sweeps[key] = s.machine;
+        if (s.done.length) done[z.id] = s.done;
+        return s.flags;
+      });
+    const snap: CoinSnapshot = { ...base, sweeps };
+    coins[raw.coin] = snap;
+    cands.push(...coinCandidates(snap, done, state), ...lineCandidates(zones.lines ?? [], raw.coin, lastClosed(raw.bars1h, now)));
+  }
+  // A zone removed from the file takes its machine with it.
+  for (const k of Object.keys(state.sweeps)) if (!liveZones.has(k) && raws.some((r) => k.startsWith(`${r.coin}|`))) delete state.sweeps[k];
+  return { generatedAt: new Date(now).toISOString(), coins, events: dedupe(cands, state, now), state };
+}

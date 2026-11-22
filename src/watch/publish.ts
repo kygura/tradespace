@@ -1,0 +1,105 @@
+// Where the feed lives: two branches of this repository, written through GitHub's REST API.
+//
+//   radar-data   written only by the watch: radar/latest.json (the snapshot, last 24h of events, venue health),
+//                radar/events.json (7 days of events) and radar/state.json (the machine state, so a restart without a
+//                volume picks up where it was). Each tick replaces the branch with one parentless commit, so the
+//                branch never grows a history.
+//   radar-zones  written only by the interpretation layer (Claude) or by hand: radar/zones.json, the zones and lines
+//                the watch measures against. Read every tick; a bad or missing file keeps the last good one.
+//
+// Two branches so the force-updated data commit can never overwrite a zones edit made a second earlier.
+import type { Fetch } from "../http.ts";
+import type { Line, RadarEvent, WatchState, Zone, ZonesFile } from "./types.ts";
+
+type Env = Record<string, string | undefined>;
+
+export type GhConfig = { repo: string; token: string; dataBranch: string; zonesBranch: string };
+
+export function ghConfig(env: Env): GhConfig | null {
+  const token = env.RADAR_GITHUB_TOKEN?.trim() || env.GITHUB_TOKEN?.trim();
+  if (!token) return null;
+  return { repo: env.RADAR_REPO?.trim() || "kygura/tradespace", token, dataBranch: env.RADAR_DATA_BRANCH?.trim() || "radar-data", zonesBranch: env.RADAR_ZONES_BRANCH?.trim() || "radar-zones" };
+}
+
+const API = "https://api.github.com";
+
+async function gh<T>(cfg: GhConfig, path: string, init: RequestInit, f: Fetch): Promise<{ status: number; body: T | null }> {
+  const r = await f(`${API}/repos/${cfg.repo}${path}`, {
+    ...init,
+    headers: { authorization: `Bearer ${cfg.token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "content-type": "application/json", ...(init.headers ?? {}) },
+    signal: AbortSignal.timeout(20_000),
+  });
+  const text = await r.text();
+  let body: T | null = null;
+  try {
+    body = text ? (JSON.parse(text) as T) : null;
+  } catch {
+    body = null;
+  }
+  return { status: r.status, body };
+}
+
+/** A file's text on a branch, or null when it is not there. */
+export async function readFile(cfg: GhConfig, branch: string, path: string, f: Fetch = fetch): Promise<string | null> {
+  const r = await f(`${API}/repos/${cfg.repo}/contents/${path}?ref=${encodeURIComponent(branch)}`, {
+    headers: { authorization: `Bearer ${cfg.token}`, accept: "application/vnd.github.raw", "x-github-api-version": "2022-11-28" },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`github ${r.status} reading ${branch}:${path}`);
+  return r.text();
+}
+
+/** Replace the data branch with one parentless commit holding `files`. */
+export async function publishFiles(cfg: GhConfig, files: Record<string, string>, message: string, f: Fetch = fetch): Promise<string> {
+  const tree = await gh<{ sha: string }>(cfg, "/git/trees", { method: "POST", body: JSON.stringify({ tree: Object.entries(files).map(([path, content]) => ({ path, mode: "100644", type: "blob", content })) }) }, f);
+  if (tree.status !== 201 || !tree.body) throw new Error(`github ${tree.status} creating tree`);
+  const commit = await gh<{ sha: string }>(cfg, "/git/commits", { method: "POST", body: JSON.stringify({ message, tree: tree.body.sha, parents: [] }) }, f);
+  if (commit.status !== 201 || !commit.body) throw new Error(`github ${commit.status} creating commit`);
+  const sha = commit.body.sha;
+  const upd = await gh(cfg, `/git/refs/heads/${cfg.dataBranch}`, { method: "PATCH", body: JSON.stringify({ sha, force: true }) }, f);
+  if (upd.status === 200) return sha;
+  const created = await gh(cfg, "/git/refs", { method: "POST", body: JSON.stringify({ ref: `refs/heads/${cfg.dataBranch}`, sha }) }, f);
+  if (created.status !== 201) throw new Error(`github ${upd.status}/${created.status} moving ${cfg.dataBranch}`);
+  return sha;
+}
+
+const num = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x > 0;
+const str = (x: unknown): x is string => typeof x === "string" && x.length > 0 && x.length <= 120;
+
+/** Parse radar/zones.json. Drops any zone or line that does not hold together and says why; throws only on non-JSON. */
+export function parseZones(text: string): { file: ZonesFile; dropped: string[] } {
+  const raw = JSON.parse(text) as { updatedAt?: unknown; zones?: unknown; lines?: unknown };
+  const dropped: string[] = [];
+  const zones: Zone[] = [];
+  for (const z of Array.isArray(raw.zones) ? (raw.zones as Array<Record<string, any>>) : []) {
+    const ok = str(z?.id) && str(z.coin) && str(z.label) && num(z.lo) && num(z.hi) && z.lo <= z.hi && (z.side === "long" || z.side === "short");
+    if (!ok) {
+      dropped.push(`zone ${String(z?.id)}`);
+      continue;
+    }
+    const o = z.order;
+    const order = o && num(o.entry) && num(o.stop) && num(o.target) ? { entry: o.entry, stop: o.stop, target: o.target, ...(num(o.size) ? { size: o.size } : {}), ...(num(o.riskUsd) ? { riskUsd: o.riskUsd } : {}) } : undefined;
+    zones.push({ id: z.id, coin: z.coin, label: z.label, lo: z.lo, hi: z.hi, side: z.side, ...(order ? { order } : {}), ...(str(z.sweepOdds) ? { sweepOdds: z.sweepOdds } : {}), ...(str(z.overshoot) ? { overshoot: z.overshoot } : {}), ...(typeof z.note === "string" ? { note: z.note.slice(0, 300) } : {}) });
+  }
+  const lines: Line[] = [];
+  for (const l of Array.isArray(raw.lines) ? (raw.lines as Array<Record<string, any>>) : []) {
+    const ok = str(l?.id) && str(l.coin) && str(l.label) && num(l.px) && (l.when === "close_above" || l.when === "close_below") && ["1h", "4h", "1d"].includes(l.tf);
+    if (!ok) {
+      dropped.push(`line ${String(l?.id)}`);
+      continue;
+    }
+    lines.push({ id: l.id, coin: l.coin, label: l.label, px: l.px, when: l.when, tf: l.tf });
+  }
+  return { file: { updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : undefined, zones, lines }, dropped };
+}
+
+export const EVENTS_KEEP_MS = 7 * 24 * 3_600_000;
+export const EVENTS_KEEP_MAX = 2_000;
+
+/** Rolling event log: new first, 7 days, at most 2,000. */
+export const rollEvents = (prev: RadarEvent[], fresh: RadarEvent[], now: number) =>
+  [...fresh, ...prev].filter((e) => now - Date.parse(e.t) <= EVENTS_KEEP_MS).slice(0, EVENTS_KEEP_MAX);
+
+/** The state as stored: the OI ring trimmed to what the next tick needs. */
+export const stateJson = (s: WatchState) => JSON.stringify(s);
