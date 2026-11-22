@@ -1,19 +1,15 @@
-// The MCP server at /api/mcp: Streamable HTTP, stateless, JSON responses only (no SSE stream, no session id), which
-// is all a serverless function can hold. Every request carries the bearer key. Implements initialize, ping, tools/list
-// and tools/call over the same tool list the REST routes use.
+// The MCP server at /api/mcp: Streamable HTTP, stateless, JSON responses only (src/mcp/rpc.ts), which is all a
+// serverless function can hold. Every request carries the bearer key. Lists and calls the same tools the REST routes use.
 import type { KeyView } from "../core/auth.ts";
+import { handleMcpRequest } from "../mcp/rpc.ts";
 import { TOOLS, type Tool } from "./tools.ts";
 
-export const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+export { SUPPORTED_VERSIONS } from "../mcp/rpc.ts";
 const SERVER = { name: "tradespace", title: "Tradespace journal and Propr execution", version: "1.0.0" };
 const INSTRUCTIONS =
   "Journal tools write and search his trading journal: search before adding, keep one idea per lesson, and pass the notes as raw (an edit pass cleans them). Propr tools read the prop account and place limit ladders under server-side risk limits; propr_place_ladder, propr_cancel and propr_close are dry runs unless dry_run is false.";
 
-type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
 export type Invoke = (tool: Tool, args: Record<string, unknown>) => Promise<{ ok: boolean; status: number; body: unknown }>;
-
-const rpcResult = (id: Rpc["id"], result: unknown) => ({ jsonrpc: "2.0", id: id ?? null, result });
-const rpcError = (id: Rpc["id"], code: number, message: string) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
 
 export const toolListing = (t: Tool) => ({
   name: t.name,
@@ -23,52 +19,17 @@ export const toolListing = (t: Tool) => ({
   annotations: { title: t.title, readOnlyHint: t.readOnly, destructiveHint: !t.readOnly && t.scope === "trade:execute", openWorldHint: t.scope.startsWith("trade:") },
 });
 
-async function one(msg: Rpc, key: KeyView, invoke: Invoke): Promise<object | null> {
-  if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return rpcError(msg?.id, -32600, "Invalid Request");
-  // Notifications (no id) get no answer.
-  if (msg.id === undefined) return null;
-  const p = msg.params ?? {};
-  switch (msg.method) {
-    case "initialize": {
-      const asked = typeof p.protocolVersion === "string" ? p.protocolVersion : "";
-      return rpcResult(msg.id, { protocolVersion: SUPPORTED_VERSIONS.includes(asked) ? asked : SUPPORTED_VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: SERVER, instructions: INSTRUCTIONS });
-    }
-    case "ping":
-      return rpcResult(msg.id, {});
-    case "tools/list":
-      // Only the tools this key can call.
-      return rpcResult(msg.id, { tools: TOOLS.filter((t) => key.scopes.includes(t.scope)).map(toolListing) });
-    case "tools/call": {
-      const tool = TOOLS.find((t) => t.name === p.name);
-      if (!tool) return rpcError(msg.id, -32602, `Unknown tool: ${String(p.name)}`);
-      const args = p.arguments && typeof p.arguments === "object" && !Array.isArray(p.arguments) ? (p.arguments as Record<string, unknown>) : {};
-      const r = await invoke(tool, args);
-      const text = JSON.stringify(r.body, null, 2);
-      return rpcResult(msg.id, { content: [{ type: "text", text }], ...(r.ok && r.body && typeof r.body === "object" && !Array.isArray(r.body) ? { structuredContent: r.body } : {}), isError: !r.ok });
-    }
-    default:
-      return rpcError(msg.id, -32601, `Method not found: ${msg.method}`);
-  }
-}
-
-export async function handleMcp(req: Request, key: KeyView, invoke: Invoke): Promise<Response> {
-  const headers = { "content-type": "application/json", "cache-control": "no-store" };
-  if (req.method === "GET" || req.method === "DELETE") return new Response(JSON.stringify(rpcError(null, -32000, "This server is stateless: POST JSON-RPC only, no SSE stream")), { status: 405, headers: { ...headers, allow: "POST" } });
-  if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return new Response(JSON.stringify(rpcError(null, -32700, "Parse error")), { status: 400, headers });
-  }
-  const msgs = Array.isArray(body) ? body : [body];
-  // One after another, in the order sent: calls in a batch that place or cancel orders must each see what the one
-  // before it did to the account.
-  const out: object[] = [];
-  for (const m of msgs) {
-    const r = await one(m as Rpc, key, invoke);
-    if (r != null) out.push(r);
-  }
-  if (!out.length) return new Response(null, { status: 202 });
-  return new Response(JSON.stringify(Array.isArray(body) ? out : out[0]), { status: 200, headers });
+export function handleMcp(req: Request, key: KeyView, invoke: Invoke): Promise<Response> {
+  const visible = () => TOOLS.filter((t) => key.scopes.includes(t.scope));
+  return handleMcpRequest(req, {
+    info: SERVER,
+    instructions: INSTRUCTIONS,
+    // Only the tools this key can call.
+    list: () => visible().map(toolListing),
+    call: async (name, args) => {
+      // Any tool by name: the invoke checks the key's scope and answers a refusal as a tool error.
+      const tool = TOOLS.find((t) => t.name === name);
+      return tool ? invoke(tool, args) : null;
+    },
+  });
 }

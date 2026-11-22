@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 // The radar watch (docs/radar-watch.md): an always-on service that measures every RADAR_INTERVAL_SEC (300) by fixed
-// code, serves what it measured over its own API, exports it to the radar-data branch, and wakes the interpretation
-// routine on an urgent event. It measures and exposes; it never sizes or places a trade.
+// code, serves what it measured over its own API and MCP server, exports it to the radar-data branch, and wakes the
+// interpretation routine on an urgent event. Its settings live in one store (the radar-control branch) that the MCP
+// tools, hand edits and the routine all share. It measures and exposes; it never sizes or places a trade.
 //
 //   bun run watch            loop forever and serve the API on PORT (the container's command)
 //   bun run watch --once     one tick, then exit (for any external cron; no API)
@@ -15,10 +16,12 @@ import type { MarketRegime } from "./regime.ts";
 import { readRegime } from "./scan.ts";
 import { createApi } from "./watch/api.ts";
 import { collect, type SlowCache } from "./watch/collect.ts";
-import { configView, defaultConfig, parseConfig, parseProfiles, type Profiles, type RadarConfig } from "./watch/config.ts";
+import { configView, defaultConfig, parseConfig, parseGoals, parseProfiles, type Goals, type Profiles, type RadarConfig } from "./watch/config.ts";
 import { historyRows, rollHistory, type HistoryRow } from "./watch/history.ts";
+import { createRadarMcp } from "./watch/mcp.ts";
 import { ghConfig, parseZones, publishFiles, readFile, rollEvents, stateJson } from "./watch/publish.ts";
 import { tick } from "./watch/run.ts";
+import { FileStore, GitStore, type ControlName, type ControlStore } from "./watch/store.ts";
 import { emptyWatchState, type RadarEvent, type WatchState, type ZonesFile } from "./watch/types.ts";
 import { wake, wakeConfig, wakeDecision } from "./watch/wake.ts";
 
@@ -31,7 +34,9 @@ const opt = (f: string) => {
 };
 const dry = flag("--dry");
 const once = dry || flag("--once");
-const coins = (opt("--coins") ?? env.RADAR_COINS ?? CORE.join(","))
+/** The deploy's watchlist; radar/config.json's watch.coins replaces it while set (the --coins flag wins over both). */
+const coinFlag = opt("--coins");
+const baseCoins = (coinFlag ?? env.RADAR_COINS ?? CORE.join(","))
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
@@ -44,6 +49,8 @@ const HEARTBEAT = "state/watch-heartbeat.json";
 const REGIME_TTL_MS = 60 * 60_000;
 
 const gh = dry ? null : ghConfig(env);
+// One settings store for everyone: the control branch when the watch can reach GitHub, a local folder otherwise.
+const store: ControlStore = gh ? new GitStore(gh) : new FileStore(env.RADAR_CONTROL_DIR?.trim() || "radar");
 // The desk's own store, for its stop-out cooldowns (calm-desk spec §3): Redis when KV_REST_API_URL is set, the
 // journal's file when JOURNAL_DATA is. Without either the watch runs without them.
 const deskKv: Kv | null = env.KV_REST_API_URL?.trim() || env.UPSTASH_REDIS_REST_URL?.trim() || env.JOURNAL_DATA?.trim() ? kvFromEnv(env) : null;
@@ -67,8 +74,10 @@ const control = {
   zones: { zones: [], lines: [] } as ZonesFile,
   config: defaultConfig() as RadarConfig,
   profiles: { accounts: [] } as Profiles,
-  notes: { zones: "none yet", config: "defaults", profiles: "none yet" } as Record<"zones" | "config" | "profiles", string>,
+  goals: { version: 0, entries: [] } as Goals,
+  notes: { zones: "none yet", config: "defaults", profiles: "none yet", goals: "none yet" } as Record<ControlName, string>,
 };
+const coins = () => (coinFlag ? baseCoins : (control.config.coins ?? baseCoins));
 const cache: SlowCache = {};
 let regime: { at: number; value: MarketRegime | null; note: string } | null = null;
 
@@ -89,24 +98,14 @@ if (gh) {
     log(`boot: could not read the data branch (${err instanceof Error ? err.message : err}); starting empty`);
   }
 } else if (!dry) {
-  log("RADAR_GITHUB_TOKEN not set: no branch export; control files read from RADAR_CONTROL_DIR");
-}
-
-async function readControlFile(name: "zones" | "config" | "profiles"): Promise<string | null> {
-  if (gh) return readFile(gh, gh.controlBranch, `radar/${name}.json`);
-  try {
-    return readFileSync(`${env.RADAR_CONTROL_DIR ?? "radar"}/${name}.json`, "utf8");
-  } catch {
-    return null;
-  }
+  log(`RADAR_GITHUB_TOKEN not set: no branch export; settings in ${store.where}`);
 }
 
 async function refreshControl() {
-  const where = gh ? gh.controlBranch : (env.RADAR_CONTROL_DIR ?? "radar");
-  const step = async (name: "zones" | "config" | "profiles", apply: (text: string) => string) => {
+  const step = async (name: ControlName, apply: (text: string) => string) => {
     try {
-      const text = await readControlFile(name);
-      control.notes[name] = text == null ? (name === "config" ? "defaults (no radar/config.json)" : `none (no radar/${name}.json on ${where})`) : apply(text);
+      const { text } = await store.read(name);
+      control.notes[name] = text == null ? (name === "config" ? "defaults (no radar/config.json)" : `none (no radar/${name}.json in ${store.where})`) : apply(text);
     } catch (err) {
       control.notes[name] = `kept the last good copy (${err instanceof Error ? err.message : err})`;
     }
@@ -128,6 +127,11 @@ async function refreshControl() {
       control.profiles = profiles;
       return `${profiles.accounts.length} accounts (updated ${profiles.updatedAt ?? "?"})${dropped(d)}`;
     }),
+    step("goals", (t) => {
+      const { goals, dropped: d } = parseGoals(t);
+      control.goals = goals;
+      return `${goals.entries.filter((g) => g.status === "active").length} active of ${goals.entries.length}, version ${goals.version}${dropped(d)}`;
+    }),
   ]);
 }
 
@@ -136,7 +140,7 @@ async function refreshRegime(now: number, venues: Record<string, string>) {
   if (regime && now - regime.at < REGIME_TTL_MS && Math.floor(regime.at / 86_400_000) === Math.floor(now / 86_400_000)) return;
   const v: Record<string, string> = {};
   try {
-    const value = await readRegime(coins, fetch, now, null, v);
+    const value = await readRegime(coins(), fetch, now, null, v);
     regime = { at: now, value, note: v.daily ?? "ok" };
   } catch (err) {
     regime = { at: now, value: regime?.value ?? null, note: `failed: ${err instanceof Error ? err.message : err}` };
@@ -147,7 +151,8 @@ async function refreshRegime(now: number, venues: Record<string, string>) {
 async function runTick() {
   const now = Date.now();
   await refreshControl();
-  const { raws, venues } = await collect(coins, env, cache, fetch, now);
+  const list = coins();
+  const { raws, venues } = await collect(list, env, cache, fetch, now);
   await refreshRegime(now, venues);
   let cooldown: CooldownView | null = null;
   if (deskKv) {
@@ -178,6 +183,8 @@ async function runTick() {
     config: configView(control.config),
     regime: regime?.value ?? null,
     profiles: control.profiles,
+    goals: control.goals.entries.filter((g) => g.status === "active"),
+    watchlist: list,
     cooldown,
     wake: woke,
     coins: t.coins,
@@ -203,7 +210,7 @@ async function runTick() {
     }
   }
   const failed = Object.entries(venues).filter(([, v]) => v !== "ok").map(([k]) => k);
-  log(`tick: ${raws.length}/${coins.length} coins, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}, wake: ${woke}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
+  log(`tick: ${raws.length}/${list.length} coins, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}, wake: ${woke}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
 }
 
 async function safeTick() {
@@ -220,20 +227,21 @@ if (once) {
 }
 
 const port = Number(env.PORT) || 8080;
-const api = createApi(
-  {
-    latest: () => latest,
-    events: () => events,
-    history: () => history,
-    control: () => ({ notes: control.notes, zones: control.zones, config: configView(control.config), profiles: control.profiles }),
+const settings = () => ({ notes: control.notes, watchlist: coins(), zones: control.zones, config: configView(control.config), profiles: control.profiles, goals: control.goals });
+const api = createApi({ latest: () => latest, events: () => events, history: () => history, control: settings }, { token: env.RADAR_API_TOKEN, intervalMs });
+const mcp = createRadarMcp({ store, latest: () => latest, events: () => events, history: () => history, settings, afterWrite: refreshControl }, { token: env.RADAR_API_TOKEN });
+const server = Bun.serve({
+  hostname: env.HOST?.trim() || "0.0.0.0",
+  port,
+  fetch: (req) => {
+    const p = new URL(req.url).pathname;
+    return p === "/mcp" || p.startsWith("/mcp/") ? mcp(req) : api(req);
   },
-  { token: env.RADAR_API_TOKEN, intervalMs },
-);
-const server = Bun.serve({ hostname: env.HOST?.trim() || "0.0.0.0", port, fetch: api });
+});
 
 let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => (stopping = true));
-log(`watch: ${coins.join(", ")} every ${intervalMs / 1000}s; API on :${server.port} (${env.RADAR_API_TOKEN?.trim() ? "on" : "off: set RADAR_API_TOKEN"}); export ${gh ? `${gh.repo}@${gh.dataBranch}` : "off"}`);
+log(`watch: every ${intervalMs / 1000}s; API and MCP on :${server.port} (${env.RADAR_API_TOKEN?.trim() ? "on" : "off: set RADAR_API_TOKEN"}); settings in ${store.where}; export ${gh ? `${gh.repo}@${gh.dataBranch}` : "off"}`);
 await safeTick();
 while (!stopping) {
   const next = Math.floor(Date.now() / intervalMs) * intervalMs + intervalMs + OFFSET_MS;
