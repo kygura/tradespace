@@ -1,6 +1,12 @@
 // Human-readable output: the CLI table and the alert text pushed to a phone.
 import type { MarketRegime } from "./regime.ts";
+import { replayLine, type ReplaySummary } from "./replay.ts";
+import summary from "./replay-summary.json" with { type: "json" };
 import type { Idea, Report } from "./types.ts";
+
+/** What the checked-in replay summary says about a setup (`bun run replay --write` regenerates the file). Counts and
+ * rates, never a verdict. */
+export const replayNote = (setup: Idea["setup"], s: ReplaySummary | null = summary as unknown as ReplaySummary): string => replayLine(setup, s);
 
 /** The regime block: one headline, one line per lead coin, the stance and the prop line. */
 export function regimeLines(m: MarketRegime): string[] {
@@ -23,6 +29,7 @@ export function ideaLines(i: Idea): string[] {
     `  ${i.thesis}`,
     ...i.signals.map((s) => `  · ${s.text}`),
     `  invalid: ${i.invalidation}`,
+    `  ${replayNote(i.setup)}`,
     ...(i.regime ? [`  regime: ${i.regime.note}`] : []),
   ];
 }
@@ -78,7 +85,7 @@ export function alertText(r: Report): { title: string; body: string } | null {
   if (!fresh.length) return null;
   const title = `perp-radar: ${fresh.map((i) => `${i.coin} ${i.side}`).join(", ")}`;
   const body = fresh
-    .map((i) => `${i.coin} ${i.side.toUpperCase()} (${i.setup.replace(/_/g, " ")}) R:R ${i.rr.toFixed(1)}\nentry ${px(i.entry)} · stop ${px(i.stop)} · target ${px(i.target)}\n${i.signals.map((s) => s.text).join("; ")}${i.regime ? `\n${i.regime.note}` : ""}`)
+    .map((i) => `${i.coin} ${i.side.toUpperCase()} (${i.setup.replace(/_/g, " ")}) R:R ${i.rr.toFixed(1)}\nentry ${px(i.entry)} · stop ${px(i.stop)} · target ${px(i.target)}\n${i.signals.map((s) => s.text).join("; ")}\n${replayNote(i.setup)}${i.regime ? `\n${i.regime.note}` : ""}`)
     .join("\n\n") + (r.regime ? `\n\nRegime: ${r.regime.label.replace("_", " ")}${r.regime.zone && r.regime.label === "range" ? ` (${r.regime.zone})` : ""}, change risk ${r.regime.changeRisk.score}` : "");
   return { title, body };
 }

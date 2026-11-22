@@ -19,19 +19,21 @@ function finish(d: Draft, f: Features, signals: Signal[]): Idea | null {
   const reward = d.side === "long" ? d.target - d.entry : d.entry - d.target;
   if (!(risk > 0) || !(reward > 0)) return null;
   const rr = reward / risk;
-  return { ...d, ...(d.zone != null ? { zone: round(d.zone, 6) } : {}), stop: round(stop, 6), target: round(d.target, 6), entry: round(d.entry, 6), rr: round(rr, 2), signals, score: scoreIdea(signals, rr) };
+  return { ...d, ...(d.zone != null ? { zone: round(d.zone, 6) } : {}), stop: round(stop, 6), target: round(d.target, 6), entry: round(d.entry, 6), rr: round(rr, 2), signals, score: scoreIdea(signals) };
 }
 
 /**
- * Score = surprise × confluence(k) × R:R weight, hypertrade's materiality shape:
+ * Score = surprise × confluence(k), hypertrade's materiality shape:
  *   surprise    largest |z| among the coin's signals
  *   confluence  1 + 0.25 per extra independent class (price, positioning, flow), capped at 1.5
- *   R:R weight  rr / 2, capped at 1.5 (a 2:1 idea weighs 1)
+ * R:R is not in it. Stop and target both come off the stretch, so the quoted R:R grows with the same move that makes the
+ * z, and in the replay (src/replay.ts) the ideas quoted at the highest R:R hit their target least often. `rr` stays its
+ * own field and the minRR gate still applies.
  */
-export function scoreIdea(signals: Signal[], rr: number): number {
+export function scoreIdea(signals: Signal[]): number {
   const surprise = Math.max(0, ...signals.map((s) => Math.abs(s.z ?? 0)));
   const k = new Set(signals.map((s) => s.source)).size;
-  return round(surprise * confluence(k) * Math.min(1.5, rr / 2), 3);
+  return round(surprise * confluence(k), 3);
 }
 
 const fmt = (x: number) => (x >= 100 ? x.toFixed(1) : x >= 1 ? x.toFixed(3) : x.toPrecision(4));

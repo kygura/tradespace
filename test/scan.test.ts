@@ -99,9 +99,12 @@ describe("features and signals", () => {
   });
 
   test("score grows with confluence", () => {
-    const one = scoreIdea([{ kind: "price_deviation", source: "price", z: 3, text: "" }], 2);
-    const two = scoreIdea([{ kind: "price_deviation", source: "price", z: 3, text: "" }, { kind: "funding_extreme", source: "flow", z: 1, text: "" }], 2);
+    const one = scoreIdea([{ kind: "price_deviation", source: "price", z: 3, text: "" }]);
+    const two = scoreIdea([{ kind: "price_deviation", source: "price", z: 3, text: "" }, { kind: "funding_extreme", source: "flow", z: 1, text: "" }]);
     expect(two).toBeGreaterThan(one);
+    // Surprise × confluence only: the quoted R:R is not in the score.
+    expect(one).toBe(3);
+    expect(two).toBe(3.75);
   });
 });
 

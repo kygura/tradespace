@@ -1,0 +1,141 @@
+{
+  "generatedAt": "2026-11-21T17:52:35.134Z",
+  "window": {
+    "from": "2026-06-17",
+    "to": "2026-11-18"
+  },
+  "coins": [
+    "BTC",
+    "ETH",
+    "HYPE",
+    "SOL",
+    "LIT",
+    "ZEC",
+    "XPL",
+    "kPEPE",
+    "NEAR",
+    "PUMP",
+    "XMR",
+    "XRP",
+    "DOGE",
+    "SUI",
+    "LINK",
+    "AVAX"
+  ],
+  "scans": 618,
+  "params": {
+    "scanHoursUtc": [
+      9,
+      13,
+      17,
+      21
+    ],
+    "historyDays": 45,
+    "horizonH": 72,
+    "feePct": 0.15,
+    "minClusters": 30,
+    "bootstrap": 2000,
+    "seed": 7,
+    "minRR": 2,
+    "maxIdeas": 3
+  },
+  "rows": [
+    {
+      "setup": "fade_extension",
+      "side": "all",
+      "n": 379,
+      "clusters": 117,
+      "hitRate": 0.177,
+      "meanRR": 3.92,
+      "breakevenHitRate": 0.203,
+      "meanNetR": -0.147,
+      "ci": [
+        -0.355,
+        0.084
+      ],
+      "insufficient": false
+    },
+    {
+      "setup": "fade_extension",
+      "side": "long",
+      "n": 160,
+      "clusters": 62,
+      "hitRate": 0.175,
+      "meanRR": 3.773,
+      "breakevenHitRate": 0.21,
+      "meanNetR": -0.237,
+      "ci": [
+        -0.521,
+        0.122
+      ],
+      "insufficient": false
+    },
+    {
+      "setup": "fade_extension",
+      "side": "short",
+      "n": 219,
+      "clusters": 76,
+      "hitRate": 0.178,
+      "meanRR": 4.027,
+      "breakevenHitRate": 0.199,
+      "meanNetR": -0.081,
+      "ci": [
+        -0.372,
+        0.293
+      ],
+      "insufficient": false
+    },
+    {
+      "setup": "sweep_reclaim",
+      "side": "all",
+      "n": 263,
+      "clusters": 118,
+      "hitRate": 0.171,
+      "meanRR": 3.395,
+      "breakevenHitRate": 0.228,
+      "meanNetR": -0.203,
+      "ci": [
+        -0.43,
+        0.033
+      ],
+      "insufficient": false
+    },
+    {
+      "setup": "sweep_reclaim",
+      "side": "long",
+      "n": 132,
+      "clusters": 68,
+      "hitRate": 0.106,
+      "meanRR": 3.445,
+      "breakevenHitRate": 0.225,
+      "meanNetR": -0.491,
+      "ci": [
+        -0.743,
+        -0.206
+      ],
+      "insufficient": false
+    },
+    {
+      "setup": "sweep_reclaim",
+      "side": "short",
+      "n": 131,
+      "clusters": 74,
+      "hitRate": 0.237,
+      "meanRR": 3.344,
+      "breakevenHitRate": 0.23,
+      "meanNetR": 0.087,
+      "ci": [
+        -0.282,
+        0.461
+      ],
+      "insufficient": false
+    }
+  ],
+  "limits": [
+    "price-only: funding is held flat and there is no OI or liquidation history, so only price_deviation -> fade_extension (through its 'already off the extreme' branch) and liquidity_sweep -> sweep_reclaim fire; flush_reversion, squeeze_exhaustion and the squeeze-loading setups have no evidence here",
+    "no regime weighting and no cycle overlay: every idea keeps weight 1",
+    "a fixed coin list, not the day's emerging picks",
+    "one window, one sample; 72h outcomes overlap, so UTC-day clusters are not fully independent",
+    "entry at the scan hour's open, 1h bars (the stop is taken first when stop and target fall inside one bar), no slippage and no funding paid"
+  ]
+}

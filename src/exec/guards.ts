@@ -80,6 +80,33 @@ export const floorQty = (q: number, szDecimals: number) => {
   return Math.floor(q * f + 1e-9) / f;
 };
 
+// ---- Per-trade guards shared by the executor (planOrder) and the agent API's ladders (src/core/risk.ts planLadder),
+// so both paths refuse the same trade for the same reason.
+
+/** No second trade on a coin with a position open or entry orders resting (no merging, no hedging). */
+export function sameCoinReasons(a: { positions: Array<{ coin: string }>; working: string[] }, coin: string): string[] {
+  const c = coin.toUpperCase();
+  const r: string[] = [];
+  if (a.positions.some((p) => p.coin.toUpperCase() === c)) r.push(`a ${coin} position is already open`);
+  if (a.working.some((w) => w.toUpperCase() === c)) r.push(`entry orders on ${coin} are already resting`);
+  return r;
+}
+
+/** Stop distance from the entry farthest from it, % of price: tiny stops make huge sizes, far ones are not a trade. */
+export function stopDistanceReasons(entry: number, stop: number, k: Pick<ExecConfig["risk"], "minStopPct" | "maxStopPct">): string[] {
+  const stopPct = (Math.abs(entry - stop) / entry) * 100;
+  const r: string[] = [];
+  if (stopPct < k.minStopPct) r.push(`stop ${stopPct.toFixed(2)}% away, under ${k.minStopPct}%`);
+  if (stopPct > k.maxStopPct) r.push(`stop ${stopPct.toFixed(2)}% away, over ${k.maxStopPct}%`);
+  return r;
+}
+
+/** What a risk % is a share of: the lower of balance and equity, so open losses shrink the next trade. */
+export const riskBase = (a: { balance: number; equity: number }) => Math.min(a.balance, a.equity);
+
+/** Loss if every rung fills and the stop slips by the configured factor (gaps), plus fees both ways. */
+export const worstCaseLoss = (riskUsd: number, notional: number, k: Pick<ExecConfig["risk"], "stopSlipFactor" | "feePct">) => riskUsd * k.stopSlipFactor + 2 * notional * (k.feePct / 100);
+
 export type PlanInput = {
   idea: Idea;
   features: Features;
@@ -120,8 +147,7 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
   const r: string[] = [];
   const long = idea.side === "long";
 
-  if (a.positions.some((p) => p.coin === idea.coin)) r.push(`a ${idea.coin} position is already open`);
-  if (a.working.includes(idea.coin)) r.push(`entry orders on ${idea.coin} are already resting`);
+  r.push(...sameCoinReasons(a, idea.coin));
   if (!(livePx > 0)) return { reasons: [...r, "no live price"] };
 
   const atr = f.atr1h ?? 0;
@@ -134,9 +160,7 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
   if (long ? !(stop < entry && target > entry) : !(stop > entry && target < entry)) return { reasons: [...r, "stop or target on the wrong side of the live price"] };
 
   const stopDist = Math.abs(entry - stop);
-  const stopPct = (stopDist / entry) * 100;
-  if (stopPct < k.minStopPct) r.push(`stop ${stopPct.toFixed(2)}% away, under ${k.minStopPct}%`);
-  if (stopPct > k.maxStopPct) r.push(`stop ${stopPct.toFixed(2)}% away, over ${k.maxStopPct}%`);
+  r.push(...stopDistanceReasons(entry, stop, k));
   const rr = Math.abs(target - entry) / stopDist;
   if (rr < cfg.filter.minRR) r.push(`R:R ${rr.toFixed(2)} at the live price, under ${cfg.filter.minRR}`);
 
@@ -148,7 +172,7 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
   const chosen = Math.min(terms.leverage, Math.max(1, idea.regime?.maxLeverage ?? Infinity));
   const regimeScale = Math.min(1, Math.max(0, idea.regime?.riskScale ?? 1));
   const riskPct = Math.round(terms.riskPct * regimeScale * 1000) / 1000;
-  const riskBudget = (riskPct / 100) * Math.min(a.balance, a.equity);
+  const riskBudget = (riskPct / 100) * riskBase(a);
   const firmCap = firmMaxLeverage(a, idea.coin);
   const levCap = Math.min(chosen, firmCap);
   const edge = ladderEdge(idea.side, entry, stop, idea.zone, atr, cfg);
@@ -179,7 +203,7 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
   const riskUsd = prices.reduce((s, p) => s + each * Math.abs(p - stop), 0);
   const avgEntry = prices.reduce((s, p) => s + p, 0) / prices.length;
   const rrAvg = Math.abs(target - avgEntry) / Math.abs(avgEntry - stop);
-  const worst = riskUsd * k.stopSlipFactor + 2 * notional * (k.feePct / 100);
+  const worst = worstCaseLoss(riskUsd, notional, k);
   const others = openRisk(a) + a.pendingRisk;
   const dailyRoom = a.equity - others - worst - dailyFloor(a, cfg);
   const floorRoom = a.equity - others - worst - drawdownFloor(a, cfg);
