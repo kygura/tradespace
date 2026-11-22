@@ -6,10 +6,30 @@ import type { CoinSnapshot, Line, RadarEvent, Severity, Side, WatchState } from 
 const M = 60_000;
 const H = 60 * M;
 
-export const TRIGGERS = {
+/** Starting values only. Every one can be changed without a deploy in radar/config.json on the control branch
+ * (src/watch/config.ts); moves are already measured against recent volatility (z), and the edge distance can be too. */
+export type Triggers = {
+  edgePct: number;
+  edgeRearmPct: number;
+  /** When set, the edge distance is this many 1h ATRs instead of edgePct (and the re-arm twice that). */
+  edgeAtr: number | null;
+  oiDropPct: number;
+  oiDropHighPct: number;
+  fundingApr: number;
+  fundingHighApr: number;
+  fundingSpreadApr: number;
+  moveZ: number;
+  moveHighZ: number;
+  liqUsd: number;
+  liqOneSided: number;
+  cooldownMs: Record<RadarEvent["kind"], number>;
+};
+
+export const DEFAULT_TRIGGERS: Triggers = {
   /** Edge alert when price is this close to a zone (%), re-armed once it is this far again. */
   edgePct: 1,
   edgeRearmPct: 2,
+  edgeAtr: null,
   /** OI drop in coins over 1h or 4h, %: medium at the first, high at the second. */
   oiDropPct: 4,
   oiDropHighPct: 10,
@@ -36,8 +56,16 @@ export const TRIGGERS = {
     liq_burst: 2 * H,
     line_close: 0, // keyed on the bar
     level_sweep: 0, // keyed on the bar
-  } satisfies Record<RadarEvent["kind"], number>,
-} as const;
+  },
+};
+/** The defaults, under the name the tests and docs use. */
+export const TRIGGERS = DEFAULT_TRIGGERS;
+
+/** The edge distance and re-arm distance for a coin, in %: ATR-relative when edgeAtr is set and ATR is known. */
+export function edgeBand(s: CoinSnapshot, cfg: Triggers): { near: number; rearm: number } {
+  if (cfg.edgeAtr != null && s.atrPct.h1 != null) return { near: cfg.edgeAtr * s.atrPct.h1, rearm: 2 * cfg.edgeAtr * s.atrPct.h1 };
+  return { near: cfg.edgePct, rearm: cfg.edgeRearmPct };
+}
 
 type Candidate = Omit<RadarEvent, "id" | "t"> & { key: string };
 
@@ -46,14 +74,15 @@ const pct = (x: number) => `${x > 0 ? "+" : ""}${x.toFixed(1)}%`;
 const usd = (x: number) => (x >= 1e6 ? `$${(x / 1e6).toFixed(1)}M` : `$${Math.round(x / 1e3)}k`);
 
 /** Candidate events for one coin. `sweepDone` holds this tick's sweep transitions per zone id. */
-export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<"a" | "b" | "c" | "abc">>, state: WatchState): Candidate[] {
+export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<"a" | "b" | "c" | "abc">>, state: WatchState, cfg: Triggers = DEFAULT_TRIGGERS): Candidate[] {
   const out: Candidate[] = [];
   const c = s.coin;
+  const band = edgeBand(s, cfg);
 
   for (const z of s.zones) {
     const k = `${c}|edge|${z.id}`;
-    if (state.edgeSpent[k] && z.distPct >= TRIGGERS.edgeRearmPct) delete state.edgeSpent[k];
-    if (!state.edgeSpent[k] && z.distPct <= TRIGGERS.edgePct) {
+    if (state.edgeSpent[k] && z.distPct >= band.rearm) delete state.edgeSpent[k];
+    if (!state.edgeSpent[k] && z.distPct <= band.near) {
       state.edgeSpent[k] = true;
       out.push({
         key: k,
@@ -84,25 +113,25 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
   }
 
   for (const [w, v] of [["1h", s.oi.h1], ["4h", s.oi.h4]] as const) {
-    if (v != null && v <= -TRIGGERS.oiDropPct) {
-      const high = v <= -TRIGGERS.oiDropHighPct;
+    if (v != null && v <= -cfg.oiDropPct) {
+      const high = v <= -cfg.oiDropHighPct;
       out.push({ key: `${c}|oi_drop|${w}|${high ? "high" : "med"}`, coin: c, kind: "oi_drop", severity: high ? "high" : "medium", text: `${c} OI ${pct(v)} in ${w} (price ${pct(w === "1h" ? s.chg.h1 ?? 0 : s.chg.h4 ?? 0)})`, facts: { window: w, oiPct: v, chg: s.chg, funding: s.funding.hl } });
     }
   }
 
   const fa = Math.abs(s.funding.hl);
-  if (fa >= TRIGGERS.fundingApr) {
+  if (fa >= cfg.fundingApr) {
     const side: Side = s.funding.hl > 0 ? "long" : "short";
-    const high = fa >= TRIGGERS.fundingHighApr;
+    const high = fa >= cfg.fundingHighApr;
     out.push({ key: `${c}|funding_extreme|${side}|${high ? "high" : "med"}`, coin: c, kind: "funding_extreme", severity: high ? "high" : "medium", side, text: `${c} Hyperliquid funding ${s.funding.hl.toFixed(0)}% APR (${side}s paying)`, facts: { funding: s.funding } });
   }
-  if (s.funding.spread != null && s.funding.spread >= TRIGGERS.fundingSpreadApr) {
+  if (s.funding.spread != null && s.funding.spread >= cfg.fundingSpreadApr) {
     out.push({ key: `${c}|funding_spread`, coin: c, kind: "funding_spread", severity: "low", text: `${c} funding spread ${s.funding.spread.toFixed(0)}% APR across venues`, facts: { funding: s.funding } });
   }
 
   for (const [w, z, chg] of [["15m", s.z.m15, s.chg.m15], ["1h", s.z.h1, s.chg.h1]] as const) {
-    if (z != null && Math.abs(z) >= TRIGGERS.moveZ) {
-      const high = Math.abs(z) >= TRIGGERS.moveHighZ;
+    if (z != null && Math.abs(z) >= cfg.moveZ) {
+      const high = Math.abs(z) >= cfg.moveHighZ;
       out.push({ key: `${c}|move_2sigma|${w}|${z > 0 ? "up" : "down"}`, coin: c, kind: "move_2sigma", severity: high ? "high" : "medium", text: `${c} last ${w} bar ${z.toFixed(1)}σ (${chg == null ? "n/a" : pct(chg)} over ${w})`, facts: { window: w, z, chg: s.chg } });
     }
   }
@@ -110,7 +139,7 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
   if (s.liq) {
     const tot = s.liq.long1h + s.liq.short1h;
     const longShare = tot > 0 ? s.liq.long1h / tot : 0;
-    if (tot >= TRIGGERS.liqUsd && Math.max(longShare, 1 - longShare) >= TRIGGERS.liqOneSided) {
+    if (tot >= cfg.liqUsd && Math.max(longShare, 1 - longShare) >= cfg.liqOneSided) {
       const side: Side = longShare >= 0.5 ? "long" : "short";
       out.push({ key: `${c}|liq_burst|${side}`, coin: c, kind: "liq_burst", severity: "medium", side, text: `${c} ${usd(tot)} ${s.liq.venue} liquidations in 1h, ${Math.round(Math.max(longShare, 1 - longShare) * 100)}% ${side}s`, facts: { liq: s.liq } });
     }
@@ -153,12 +182,12 @@ export function lastClosed(bars1h: Bar[], now: number, fresh = 30 * M): Record<L
 }
 
 /** Drop candidates inside their cooldown, stamp the rest, record them in state. Highest severity first. */
-export function dedupe(cands: Candidate[], state: WatchState, now: number): RadarEvent[] {
+export function dedupe(cands: Candidate[], state: WatchState, now: number, cfg: Triggers = DEFAULT_TRIGGERS): RadarEvent[] {
   const rank: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
   const out: RadarEvent[] = [];
   for (const { key, ...e } of cands) {
     const last = state.fired[key];
-    const cd = TRIGGERS.cooldownMs[e.kind];
+    const cd = cfg.cooldownMs[e.kind];
     if (last != null && (cd === 0 || now - last < cd)) continue;
     state.fired[key] = now;
     out.push({ id: `${now.toString(36)}-${out.length}`, t: new Date(now).toISOString(), ...e });

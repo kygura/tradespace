@@ -124,6 +124,7 @@ const snap = (over: Partial<CoinSnapshot> = {}): CoinSnapshot => ({
   t: new Date(T0).toISOString(),
   mark: 61_600,
   chg: { m15: 0.1, h1: 0.5, h4: 1, h24: 2 },
+  atrPct: { h1: 0.6, d1: 3 },
   z: { m15: 0.3, h1: 0.4 },
   funding: { hl: 5, binance: 4, bybit: 6, okx: 5, spread: 2 },
   oi: { hlCoins: 30_000, hlUsd: 1.8e9, hl: { h1: null, h4: null, h24: null }, cex: null, h1: 0.5, h4: 1, h24: 2 },
@@ -243,7 +244,7 @@ describe("zones file and publishing", () => {
       if (url.endsWith("/git/refs")) return ok(201, {});
       return ok(404, {});
     }) as unknown as typeof fetch;
-    const sha = await publishFiles({ repo: "kygura/tradespace", token: "t", dataBranch: "radar-data", zonesBranch: "radar-zones" }, { "radar/latest.json": "{}" }, "radar test", f);
+    const sha = await publishFiles({ repo: "kygura/tradespace", token: "t", dataBranch: "radar-data", controlBranch: "radar-control" }, { "radar/latest.json": "{}" }, "radar test", f);
     expect(sha).toBe("c1");
     expect(calls[1]!.body.parents).toEqual([]);
     expect(calls[2]!.body).toEqual({ sha: "c1", force: true });
@@ -281,7 +282,110 @@ describe("tick", () => {
     // Removing the zone drops its machine.
     expect(tick([raw], { zones: [], lines: [] }, t.state, now + 5 * M).state.sweeps["BTC|inner-top"]).toBeUndefined();
   });
+  test("a coin cooling down after a stop-out keeps its events but never wakes", () => {
+    const now = T0 + 20 * M;
+    const raw: CoinRaw = {
+      coin: "BTC", mark: 61_700, hlOi: 30_000, hlFundingHourly: 0, bars15m: flat15(T0 - 24 * H, 97, 61_700), bars1h: [],
+      funding: { binance: null, bybit: null, okx: null }, cexOi: null, cexOi1h: null,
+      longShort: { binanceAccounts: null, binanceTop: null, bybitAccounts: null }, taker: null, liq: null, tracked: null,
+    };
+    const cd = { coins: [{ pair: "BTC", until: new Date(now + 2 * H).toISOString(), tradeId: "t1" }], day: null };
+    const t = tick([raw], { zones: [shortZone], lines: [] }, emptyWatchState(), now, { cooldown: cd });
+    expect(t.events[0]!.blockedBy![0]).toContain("cooling down");
+    const high = { ...t.events[0]!, severity: "high" as const };
+    expect(wakeDecision([high], now, undefined, wakeConfig({})).reason).toBe("coin cooling down after a stop-out");
+    expect(tick([raw], { zones: [shortZone], lines: [] }, emptyWatchState(), now).events[0]!.blockedBy).toBeUndefined();
+  });
   test("thresholds stay where the plan set them", () => {
     expect([TRIGGERS.edgePct, TRIGGERS.oiDropPct, TRIGGERS.oiDropHighPct, SWEEP.resetPct]).toEqual([1, 4, 10, 4]);
+  });
+});
+
+describe("calm push", () => {
+  test("the watch's ntfy push is default priority with no tags; the scan's is unchanged", async () => {
+    const { notify } = await import("../src/notify.ts");
+    const seen: Array<Record<string, string>> = [];
+    const f = (async (_u: string, init: RequestInit) => {
+      seen.push(init.headers as Record<string, string>);
+      return new Response("", { status: 200 });
+    }) as unknown as typeof fetch;
+    await notify("t", "b", { NTFY_TOPIC: "x" }, f, { priority: "3", tags: "" });
+    await notify("t", "b", { NTFY_TOPIC: "x" }, f);
+    expect(seen[0]).toMatchObject({ Priority: "3" });
+    expect(seen[0]!.Tags).toBeUndefined();
+    expect(seen[1]).toMatchObject({ Priority: "4", Tags: "chart_with_upwards_trend" });
+  });
+});
+
+describe("config without a deploy", () => {
+  const { parseConfig, parseProfiles, configView } = require("../src/watch/config.ts") as typeof import("../src/watch/config.ts");
+  test("radar/config.json overrides thresholds, cooldowns, the sweep and the wake; bad values are named and dropped", () => {
+    const { config, dropped } = parseConfig(
+      JSON.stringify({
+        triggers: { edgePct: 0.6, edgeAtr: 1.5, oiDropPct: 3, moveZ: 0.01, cooldownMin: { oi_drop: 60, nope: 5 } },
+        sweep: { resetPct: 3, expireHours: 6, bogus: 1 },
+        wake: { minSeverity: "medium", quiet: null, minGapMin: 10 },
+      }),
+    );
+    expect(config.triggers).toMatchObject({ edgePct: 0.6, edgeAtr: 1.5, oiDropPct: 3, moveZ: 2 });
+    expect(config.triggers.cooldownMs.oi_drop).toBe(60 * M);
+    expect(config.sweep).toMatchObject({ resetPct: 3, expireMs: 6 * H });
+    expect(config.wake).toEqual({ minSeverity: "medium", quiet: null, minGapMin: 10 });
+    expect(dropped).toEqual(["triggers.moveZ", "triggers.cooldownMin.nope", "sweep.bogus"]);
+    expect(configView(config).triggers.cooldownMin.oi_drop).toBe(60);
+    // The defaults themselves are untouched.
+    expect(TRIGGERS.oiDropPct).toBe(4);
+  });
+  test("the wake from config.json wins over env, and null quiet means none", () => {
+    const { config } = parseConfig(JSON.stringify({ wake: { minSeverity: "medium", quiet: null } }));
+    const cfg = wakeConfig({ RADAR_WAKE_SEVERITY: "high", RADAR_QUIET: "23:00-09:00" }, config.wake);
+    expect(cfg.minSeverity).toBe("medium");
+    expect(isQuiet(Date.UTC(2026, 10, 22, 2), cfg)).toBe(false);
+  });
+  test("edge distance in ATRs follows volatility", () => {
+    const { config } = parseConfig(JSON.stringify({ triggers: { edgeAtr: 2 } }));
+    const st = emptyWatchState();
+    // 1.01% away; 2 × 0.6% ATR = 1.2% band: fires. With 0.4% ATR (0.8% band) it would not.
+    expect(coinCandidates(snap(), {}, st, config.triggers).map((e) => e.kind)).toEqual(["edge"]);
+    expect(coinCandidates(snap({ atrPct: { h1: 0.4, d1: 3 } }), {}, emptyWatchState(), config.triggers)).toEqual([]);
+  });
+  test("profiles keep any account with an id and a platform, as written", () => {
+    const { profiles, dropped } = parseProfiles(
+      JSON.stringify({ accounts: [{ id: "breakout-10k", platform: "breakout", size: 10000, riskPctPerTrade: 0.2 }, { platform: "propr" }] }),
+    );
+    expect(profiles.accounts).toEqual([{ id: "breakout-10k", platform: "breakout", size: 10000, riskPctPerTrade: 0.2 }]);
+    expect(dropped).toEqual(["account undefined"]);
+  });
+});
+
+describe("read API", () => {
+  const { createApi } = require("../src/watch/api.ts") as typeof import("../src/watch/api.ts");
+  const { historyRows, rollHistory } = require("../src/watch/history.ts") as typeof import("../src/watch/history.ts");
+  const now = T0 + 10 * M;
+  const ev = (id: string, coin: string, severity: RadarEvent["severity"], at: number): RadarEvent => ({ id, t: new Date(at).toISOString(), coin, kind: "edge", severity, text: "", facts: {} });
+  const hist = rollHistory([], historyRows({ BTC: snap(), ETH: { ...snap(), coin: "ETH" } }), T0);
+  const api = (token?: string) =>
+    createApi(
+      { latest: () => ({ generatedAt: new Date(T0).toISOString(), coins: {} }), events: () => [ev("b", "ETH", "high", T0), ev("a", "BTC", "low", T0 - H)], history: () => hist, control: () => ({ zones: [] }) },
+      { token, intervalMs: 5 * M, now: () => now },
+    );
+  const get = (path: string, auth?: string) => api("s3cret")(new Request(`http://x${path}`, auth ? { headers: { authorization: auth } } : {}));
+  test("health is open; everything else wants the bearer token, and is off without one", async () => {
+    expect(get("/healthz").status).toBe(200);
+    expect(api("s3cret")(new Request("http://x/healthz")).status).toBe(200);
+    expect(createApi({ latest: () => ({ generatedAt: new Date(T0 - H).toISOString() }), events: () => [], history: () => [], control: () => ({}) }, { token: "t", intervalMs: 5 * M, now: () => now })(new Request("http://x/healthz")).status).toBe(503);
+    expect(get("/v1/snapshot").status).toBe(401);
+    expect(get("/v1/snapshot", "Bearer wrong").status).toBe(401);
+    expect(get("/v1/snapshot", "Bearer s3cret").status).toBe(200);
+    expect(api(undefined)(new Request("http://x/v1/snapshot", { headers: { authorization: "Bearer x" } })).status).toBe(503);
+    expect(api("s3cret")(new Request("http://x/v1/snapshot", { method: "POST" })).status).toBe(405);
+  });
+  test("events filter by time, coin and severity; history by coin", async () => {
+    const r = await get(`/v1/events?min=medium`, "Bearer s3cret").json();
+    expect(r.events.map((e: RadarEvent) => e.id)).toEqual(["b"]);
+    const r2 = await get(`/v1/events?coin=btc&since=${new Date(T0 - 2 * H).toISOString()}`, "Bearer s3cret").json();
+    expect(r2.events.map((e: RadarEvent) => e.id)).toEqual(["a"]);
+    const h = await get("/v1/history?coin=ETH&hours=1", "Bearer s3cret").json();
+    expect(h.rows.map((x: { coin: string }) => x.coin)).toEqual(["ETH"]);
   });
 });

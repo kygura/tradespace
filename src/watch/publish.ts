@@ -1,24 +1,27 @@
 // Where the feed lives: two branches of this repository, written through GitHub's REST API.
 //
-//   radar-data   written only by the watch: radar/latest.json (the snapshot, last 24h of events, venue health),
-//                radar/events.json (7 days of events) and radar/state.json (the machine state, so a restart without a
-//                volume picks up where it was). Each tick replaces the branch with one parentless commit, so the
-//                branch never grows a history.
-//   radar-zones  written only by the interpretation layer (Claude) or by hand: radar/zones.json, the zones and lines
-//                the watch measures against. Read every tick; a bad or missing file keeps the last good one.
+//   radar-data     written only by the watch: radar/latest.json (the snapshot, regime, last 24h of events, venue
+//                  health), radar/events.json (7 days of events), radar/history.json (24h of compact rows) and
+//                  radar/state.json (the machine state, so a restart without a volume picks up where it was). Each
+//                  tick replaces the branch with one parentless commit, so the branch never grows a history.
+//   radar-control  written only by the interpretation layer (Claude) or by hand: radar/zones.json (zones and lines),
+//                  radar/config.json (thresholds and the wake) and radar/profiles.json (account profiles). Read every
+//                  tick; a bad or missing file keeps the last good one.
 //
-// Two branches so the force-updated data commit can never overwrite a zones edit made a second earlier.
+// Two branches so the force-updated data commit can never overwrite a control edit made a second earlier. The same data
+// is served by the watch's own API (api.ts); the branch is the export for readers that can only reach GitHub.
 import type { Fetch } from "../http.ts";
 import type { Line, RadarEvent, WatchState, Zone, ZonesFile } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
 
-export type GhConfig = { repo: string; token: string; dataBranch: string; zonesBranch: string };
+export type GhConfig = { repo: string; token: string; dataBranch: string; controlBranch: string };
 
 export function ghConfig(env: Env): GhConfig | null {
-  const token = env.RADAR_GITHUB_TOKEN?.trim() || env.GITHUB_TOKEN?.trim();
+  // Only its own variable: a GITHUB_TOKEN that happens to be in the environment must never make a dev run publish.
+  const token = env.RADAR_GITHUB_TOKEN?.trim();
   if (!token) return null;
-  return { repo: env.RADAR_REPO?.trim() || "kygura/tradespace", token, dataBranch: env.RADAR_DATA_BRANCH?.trim() || "radar-data", zonesBranch: env.RADAR_ZONES_BRANCH?.trim() || "radar-zones" };
+  return { repo: env.RADAR_REPO?.trim() || "kygura/tradespace", token, dataBranch: env.RADAR_DATA_BRANCH?.trim() || "radar-data", controlBranch: env.RADAR_CONTROL_BRANCH?.trim() || "radar-control" };
 }
 
 const API = "https://api.github.com";

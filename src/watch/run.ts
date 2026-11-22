@@ -3,11 +3,22 @@
 import { measure, pushRing } from "./measure.ts";
 import { stepSweep } from "./sweep.ts";
 import { coinCandidates, dedupe, lastClosed, lineCandidates } from "./triggers.ts";
+import { cooldownBlocks, type CooldownView } from "../journal/cooldown.ts";
+import { defaultConfig, type RadarConfig } from "./config.ts";
 import type { CoinRaw, CoinSnapshot, RadarEvent, WatchState, ZonesFile } from "./types.ts";
 
 export type Tick = { generatedAt: string; coins: Record<string, CoinSnapshot>; events: RadarEvent[]; state: WatchState };
 
-export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: number): Tick {
+export type TickOptions = {
+  /** Thresholds from radar/config.json; the defaults otherwise. */
+  config?: RadarConfig;
+  /** The desk's stop-out locks (src/journal/cooldown.ts), when its store is reachable. */
+  cooldown?: CooldownView | null;
+};
+
+export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: number, opts: TickOptions = {}): Tick {
+  const cfg = opts.config ?? defaultConfig();
+  const cooldown = opts.cooldown ?? null;
   const state: WatchState = structuredClone(prev);
   const coins: Record<string, CoinSnapshot> = {};
   const cands: ReturnType<typeof coinCandidates> = [];
@@ -22,16 +33,20 @@ export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: n
       .map((z) => {
         const key = `${raw.coin}|${z.id}`;
         liveZones.add(key);
-        const s = stepSweep(state.sweeps[key], z, { now, bars15m: raw.bars15m, bars1h: raw.bars1h, ring, fundingApr: base.funding.hl });
+        const s = stepSweep(state.sweeps[key], z, { now, bars15m: raw.bars15m, bars1h: raw.bars1h, ring, fundingApr: base.funding.hl }, cfg.sweep);
         state.sweeps[key] = s.machine;
         if (s.done.length) done[z.id] = s.done;
         return s.flags;
       });
     const snap: CoinSnapshot = { ...base, sweeps };
     coins[raw.coin] = snap;
-    cands.push(...coinCandidates(snap, done, state), ...lineCandidates(zones.lines ?? [], raw.coin, lastClosed(raw.bars1h, now)));
+    cands.push(...coinCandidates(snap, done, state, cfg.triggers), ...lineCandidates(zones.lines ?? [], raw.coin, lastClosed(raw.bars1h, now)));
   }
   // A zone removed from the file takes its machine with it.
   for (const k of Object.keys(state.sweeps)) if (!liveZones.has(k) && raws.some((r) => k.startsWith(`${r.coin}|`))) delete state.sweeps[k];
-  return { generatedAt: new Date(now).toISOString(), coins, events: dedupe(cands, state, now), state };
+  const events = dedupe(cands, state, now, cfg.triggers).map((e) => {
+    const blocks = cooldown ? cooldownBlocks(cooldown, e.coin, now) : [];
+    return blocks.length ? { ...e, blockedBy: blocks } : e;
+  });
+  return { generatedAt: new Date(now).toISOString(), coins, events, state };
 }

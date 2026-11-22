@@ -74,6 +74,8 @@ export type CoinSnapshot = {
   mark: number;
   /** % change over 15m, 1h, 4h, 24h. */
   chg: { m15: number | null; h1: number | null; h4: number | null; h24: number | null };
+  /** ATR(14) as % of mark on closed 1h and daily bars: the volatility unit regime-relative thresholds use. */
+  atrPct: { h1: number | null; d1: number | null };
   /** Robust z of the latest 15m and 1h returns against the coin's own recent ones. */
   z: { m15: number | null; h1: number | null };
   /** Annualized %. */
@@ -115,6 +117,8 @@ export type RadarEvent = {
   /** One line of facts. Never a verdict. */
   text: string;
   facts: Record<string, unknown>;
+  /** The desk's cooldown reasons when this coin is locked after a stop-out (calm-desk spec §3): shown, never woken on. */
+  blockedBy?: string[];
 };
 
 /** Kept between ticks (state/watch.json, mirrored on the data branch). */

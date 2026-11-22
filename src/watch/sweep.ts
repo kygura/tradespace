@@ -13,7 +13,10 @@ import type { SweepFlags, SweepMachine, Zone } from "./types.ts";
 const M = 60_000;
 const H = 60 * M;
 
-export const SWEEP = {
+export type SweepConfig = { resetPct: number; flatFundingApr: number; expireMs: number; peakLookbackMs: number };
+
+/** Starting values; radar/config.json overrides them (src/watch/config.ts). */
+export const DEFAULT_SWEEP: SweepConfig = {
   /** OI drop from the pre-sweep peak that counts as a reset, %. */
   resetPct: 4,
   /** |Hyperliquid funding| at or under this annualized % counts as flat. */
@@ -22,19 +25,20 @@ export const SWEEP = {
   expireMs: 12 * H,
   /** Window before a in which the OI peak is taken. */
   peakLookbackMs: 4 * H,
-} as const;
+};
+export const SWEEP = DEFAULT_SWEEP;
 
 export type SweepInput = { now: number; bars15m: Bar[]; bars1h: Bar[]; ring: OiPoint[]; fundingApr: number };
 export type SweepStep = { machine: SweepMachine; flags: SweepFlags; done: Array<"a" | "b" | "c" | "abc"> };
 
 const fresh = (z: Zone, now: number): SweepMachine => ({ zoneId: z.id, side: z.side, armedAt: null, extreme: null, oiPeak: null, oiLow: null, b: false, c: false, lastBarT: now });
 
-export function stepSweep(prev: SweepMachine | undefined, zone: Zone, i: SweepInput): SweepStep {
+export function stepSweep(prev: SweepMachine | undefined, zone: Zone, i: SweepInput, cfg: SweepConfig = DEFAULT_SWEEP): SweepStep {
   const short = zone.side === "short";
   // A new zone, or one whose side flipped, starts clean from now: history before it was drawn does not arm it.
   let m: SweepMachine = prev && prev.side === zone.side ? { ...prev } : fresh(zone, i.now);
   const done: SweepStep["done"] = [];
-  if (m.armedAt != null && i.now - m.armedAt > SWEEP.expireMs) m = fresh(zone, i.now);
+  if (m.armedAt != null && i.now - m.armedAt > cfg.expireMs) m = fresh(zone, i.now);
 
   const far = short ? zone.hi : zone.lo;
   const near = short ? zone.lo : zone.hi;
@@ -46,7 +50,7 @@ export function stepSweep(prev: SweepMachine | undefined, zone: Zone, i: SweepIn
     if (hit) {
       m.armedAt = hit.t;
       m.extreme = short ? hit.h : hit.l;
-      const before = i.ring.filter((p) => p.t >= hit.t - SWEEP.peakLookbackMs && p.t <= hit.t + 15 * M);
+      const before = i.ring.filter((p) => p.t >= hit.t - cfg.peakLookbackMs && p.t <= hit.t + 15 * M);
       m.oiPeak = before.length ? Math.max(...before.map((p) => p.oi)) : null;
       done.push("a");
     }
@@ -58,7 +62,7 @@ export function stepSweep(prev: SweepMachine | undefined, zone: Zone, i: SweepIn
     const after = i.ring.filter((p) => p.t >= m.armedAt!);
     if (after.length) m.oiLow = Math.min(m.oiLow ?? Infinity, ...after.map((p) => p.oi));
     const reset = m.oiPeak && m.oiLow != null ? (1 - m.oiLow / m.oiPeak) * 100 : null;
-    if (!m.b && reset != null && reset >= SWEEP.resetPct && Math.abs(i.fundingApr) <= SWEEP.flatFundingApr) {
+    if (!m.b && reset != null && reset >= cfg.resetPct && Math.abs(i.fundingApr) <= cfg.flatFundingApr) {
       m.b = true;
       done.push("b");
     }

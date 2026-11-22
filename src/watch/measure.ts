@@ -1,6 +1,6 @@
 // One coin's measurements from one tick's raw data. Pure: same inputs, same snapshot.
 import { sweepRead } from "../levels.ts";
-import { aprFromHourly, round, spanReturns, zRobust } from "../stats.ts";
+import { aprFromHourly, atr, round, spanReturns, zRobust } from "../stats.ts";
 import type { Bar, OiPoint } from "../types.ts";
 import { clustersOf, estimateMap } from "./clusters.ts";
 import type { CoinRaw, CoinSnapshot, Zone, ZoneRead } from "./types.ts";
@@ -54,6 +54,26 @@ export function zoneRead(z: Zone, mark: number): ZoneRead {
   return { id: z.id, label: z.label, side: z.side, lo: z.lo, hi: z.hi, distPct: round(dist * 100, 2), inside, order: z.order, sweepOdds: z.sweepOdds, overshoot: z.overshoot };
 }
 
+/** Closed daily bars (UTC days) built from 1h bars; a day missing hours is skipped. */
+export function dailyFrom1h(bars1h: Bar[], now: number): Bar[] {
+  const D = 86_400_000;
+  const days = new Map<number, Bar[]>();
+  for (const b of bars1h) {
+    const d = Math.floor(b.t / D) * D;
+    if (d + D > now) continue;
+    (days.get(d) ?? days.set(d, []).get(d)!).push(b);
+  }
+  return [...days.entries()]
+    .filter(([, bs]) => bs.length === 24)
+    .sort((a, b) => a[0] - b[0])
+    .map(([t, bs]) => ({ t, o: bs[0]!.o, h: Math.max(...bs.map((b) => b.h)), l: Math.min(...bs.map((b) => b.l)), c: bs.at(-1)!.c, v: bs.reduce((a, b) => a + b.v, 0) }));
+}
+
+const atrPctOf = (bars: Bar[], mark: number) => {
+  const a = atr(bars, 14);
+  return a == null || !(mark > 0) ? null : round((a / mark) * 100, 3);
+};
+
 export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: number): Omit<CoinSnapshot, "sweeps"> {
   const { mark } = raw;
   const hl = { h1: pctChange(ring, H, TOL.h1), h4: pctChange(ring, 4 * H, TOL.h4), h24: pctChange(ring, 24 * H, TOL.h24) };
@@ -69,10 +89,12 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
   };
   const liqSum = (ms: number, side: "long" | "short") => Math.round((raw.liq?.events ?? []).filter((e) => e.side === side && e.t >= now - ms).reduce((a, e) => a + e.usd, 0));
   const estimated = raw.cexOi1h?.length && raw.bars1h.length ? clustersOf(estimateMap(raw.bars1h.slice(-168), raw.cexOi1h, mark), mark) : null;
+  const closed1h = raw.bars1h.filter((b) => b.t + 3_600_000 <= now);
   return {
     coin: raw.coin,
     t: new Date(now).toISOString(),
     mark,
+    atrPct: { h1: atrPctOf(closed1h, mark), d1: atrPctOf(dailyFrom1h(raw.bars1h, now), mark) },
     chg: {
       m15: priceChange(raw.bars15m, mark, 15 * M, now),
       h1: priceChange(raw.bars15m, mark, H, now),
