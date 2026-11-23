@@ -8,6 +8,7 @@
 //
 // Both are parsed here and never throw on content: a bad file keeps the defaults (config) or nothing (profiles), and
 // the reason goes into the feed.
+import { DEFAULT_NARRATIVE, type NarrativeConfig } from "./narratives.ts";
 import { DEFAULT_SWEEP, type SweepConfig } from "./sweep.ts";
 import { DEFAULT_TRIGGERS, type Triggers } from "./triggers.ts";
 import type { RadarEvent, Severity } from "./types.ts";
@@ -15,9 +16,9 @@ import type { RadarEvent, Severity } from "./types.ts";
 const M = 60_000;
 
 export type WakeOverride = { minSeverity?: Severity; quiet?: string | null; minGapMin?: number };
-export type RadarConfig = { updatedAt?: string; triggers: Triggers; sweep: SweepConfig; wake: WakeOverride };
+export type RadarConfig = { updatedAt?: string; triggers: Triggers; sweep: SweepConfig; wake: WakeOverride; narratives: NarrativeConfig };
 
-export const defaultConfig = (): RadarConfig => ({ triggers: structuredClone(DEFAULT_TRIGGERS), sweep: structuredClone(DEFAULT_SWEEP), wake: {} });
+export const defaultConfig = (): RadarConfig => ({ triggers: structuredClone(DEFAULT_TRIGGERS), sweep: structuredClone(DEFAULT_SWEEP), wake: {}, narratives: { ...DEFAULT_NARRATIVE } });
 
 /** Allowed range for each numeric key. Wide enough for any regime, narrow enough that a typo can't silence the watch. */
 const TRIGGER_RANGE: Record<Exclude<keyof Triggers, "cooldownMs" | "edgeAtr">, [number, number]> = {
@@ -38,6 +39,14 @@ const SWEEP_RANGE: Record<"resetPct" | "flatFundingApr" | "expireHours" | "peakL
   flatFundingApr: [0, 500],
   expireHours: [1, 96],
   peakLookbackHours: [0.5, 48],
+};
+
+const NARRATIVE_RANGE: Record<keyof NarrativeConfig, [number, number]> = {
+  nearDays: [0, 90],
+  crowdLongApr: [0, 2000],
+  crowdShortApr: [-2000, 50],
+  crowdLsHigh: [1, 20],
+  crowdLsLow: [0.05, 1],
 };
 
 const inRange = (x: unknown, [lo, hi]: [number, number]): x is number => typeof x === "number" && Number.isFinite(x) && x >= lo && x <= hi;
@@ -75,6 +84,11 @@ export function parseConfig(text: string): { config: RadarConfig; dropped: strin
     else if (k === "peakLookbackHours") cfg.sweep.peakLookbackMs = v * 60 * M;
     else (cfg.sweep as Record<string, number>)[k] = v;
   }
+  for (const [k, v] of Object.entries(obj(raw.narratives))) {
+    const range = NARRATIVE_RANGE[k as keyof NarrativeConfig];
+    if (range && inRange(v, range)) cfg.narratives[k as keyof NarrativeConfig] = v;
+    else dropped.push(`narratives.${k}`);
+  }
   const w = obj(raw.wake);
   if ("minSeverity" in w) {
     if (w.minSeverity === "low" || w.minSeverity === "medium" || w.minSeverity === "high") cfg.wake.minSeverity = w.minSeverity;
@@ -104,6 +118,7 @@ export function configView(c: RadarConfig) {
     triggers: { ...rest, cooldownMin: Object.fromEntries(Object.entries(cooldownMs).map(([k, v]) => [k, v / M])) },
     sweep: { resetPct: c.sweep.resetPct, flatFundingApr: c.sweep.flatFundingApr, expireHours: c.sweep.expireMs / (60 * M), peakLookbackHours: c.sweep.peakLookbackMs / (60 * M) },
     wake: c.wake,
+    narratives: c.narratives,
   };
 }
 

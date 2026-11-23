@@ -314,6 +314,19 @@ describe("tick", () => {
     expect(wakeDecision([high], now, undefined, wakeConfig({})).reason).toBe("coin cooling down after a stop-out");
     expect(tick([raw], { zones: [shortZone], lines: [] }, emptyWatchState(), now).events[0]!.blockedBy).toBeUndefined();
   });
+  test("events carry the open narratives on their asset, and crowding against one fires", () => {
+    const now = T0 + 20 * M;
+    const raw: CoinRaw = {
+      coin: "BTC", mark: 61_700, hlOi: 30_000, hlFundingHourly: -0.00002, bars15m: flat15(T0 - 24 * H, 97, 61_700), bars1h: [],
+      funding: { binance: null, bybit: null, okx: null }, cexOi: null, cexOi1h: null,
+      longShort: { binanceAccounts: 0.7, binanceTop: null, bybitAccounts: null }, taker: null, liq: null, tracked: null,
+    };
+    const n = { slug: "cut", title: "Fed cut", status: "open" as const, outcome: "cut", odds: 0.9, assets: [{ symbol: "BTC", ifYes: "up" as const }], expectedBy: new Date(now + 24 * H).toISOString(), tells: [], history: [] };
+    const t = tick([raw], { zones: [shortZone], lines: [] }, emptyWatchState(), now, { narratives: [n] });
+    const edge = t.events.find((e) => e.kind === "edge")!;
+    expect(edge).toMatchObject({ alignment: "against", narratives: [{ slug: "cut", expected: "up", alignment: "against" }] });
+    expect(t.events.find((e) => e.kind === "narrative_crowded")).toMatchObject({ side: "long", severity: "high", alignment: "with" });
+  });
   test("thresholds stay where the plan set them", () => {
     expect([TRIGGERS.edgePct, TRIGGERS.oiDropPct, TRIGGERS.oiDropHighPct, SWEEP.resetPct]).toEqual([1, 4, 10, 4]);
   });

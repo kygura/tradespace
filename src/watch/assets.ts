@@ -1,0 +1,63 @@
+// What the watch tracks: radar/assets.json on the default branch, one entry per instrument, crypto or equity. Each
+// names where it trades (venues), its Hyperliquid market for the backbone data (mark, funding, OI, candles) and
+// whether the CEX perp data (Binance, Bybit, OKX funding, OI, long/short, taker flow, liquidations) applies.
+//
+// Equities come from Hyperliquid's HIP-3 markets, whose names carry the deployer's prefix ("xyz:NVDA"); the watch
+// asks each prefix's dex for its contexts. Without the file the watch tracks CORE, all crypto, as before.
+import { CORE } from "../config.ts";
+
+export type AssetClass = "crypto" | "equity";
+
+export type Asset = {
+  /** The id used everywhere else: events, signal file names, zones, narratives (BTC, NVDA). */
+  symbol: string;
+  class: AssetClass;
+  /** Where he can trade it (breakout, propr, hyperliquid, ...). Carried to the reader as written. */
+  venues: string[];
+  /** The Hyperliquid market for mark, funding, OI and candles: "BTC", or "xyz:NVDA" for a HIP-3 market. */
+  hl: string;
+  /** Binance, Bybit and OKX list a perp for it, so their funding, OI, long/short, flow and liquidations apply. */
+  cex: boolean;
+  note?: string;
+};
+
+export type AssetsFile = { updatedAt?: string; assets: Asset[] };
+
+/** The HIP-3 dex of a Hyperliquid market name ("xyz" for "xyz:NVDA"), or "" for the main perps. */
+export const hlDex = (hl: string): string => (hl.includes(":") ? hl.slice(0, hl.indexOf(":")) : "");
+
+/** Without radar/assets.json: CORE as crypto, with every source. */
+export const defaultAssets = (): Asset[] => CORE.map((s) => ({ symbol: s, class: "crypto" as const, venues: [], hl: s, cex: true }));
+
+const obj = (x: unknown): Record<string, unknown> => (x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : {});
+const SYMBOL = /^[A-Z0-9]{1,20}$/;
+const HL = /^([a-z0-9]{1,12}:)?[A-Za-z0-9]{1,20}$/;
+
+/** Parse radar/assets.json. Throws only on text that is not JSON; a bad entry is dropped and named. */
+export function parseAssets(text: string): { file: AssetsFile; dropped: string[] } {
+  const raw = obj(JSON.parse(text));
+  const dropped: string[] = [];
+  const seen = new Set<string>();
+  const assets: Asset[] = [];
+  for (const a of Array.isArray(raw.assets) ? raw.assets : []) {
+    const o = obj(a);
+    const symbol = typeof o.symbol === "string" ? o.symbol.trim().toUpperCase() : "";
+    const cls = o.class === "equity" ? "equity" : o.class === "crypto" || o.class == null ? "crypto" : null;
+    const hl = typeof o.hl === "string" ? o.hl.trim() : symbol;
+    if (!SYMBOL.test(symbol) || !cls || !HL.test(hl) || seen.has(symbol)) {
+      dropped.push(`asset ${String(o.symbol)}`);
+      continue;
+    }
+    seen.add(symbol);
+    assets.push({
+      symbol,
+      class: cls,
+      venues: (Array.isArray(o.venues) ? o.venues : []).filter((v): v is string => typeof v === "string").map((v) => v.trim().toLowerCase()).filter(Boolean),
+      hl,
+      // CEX sources default on for crypto on the main perps, off for equities and HIP-3 markets.
+      cex: typeof o.cex === "boolean" ? o.cex : cls === "crypto" && !hlDex(hl),
+      ...(typeof o.note === "string" && o.note.trim() ? { note: o.note.trim().slice(0, 200) } : {}),
+    });
+  }
+  return { file: { ...(typeof raw.updatedAt === "string" ? { updatedAt: raw.updatedAt.slice(0, 40) } : {}), assets }, dropped };
+}

@@ -1,0 +1,19 @@
+{
+  "updatedAt": "2026-11-23T16:30:00Z",
+  "assets": [
+    { "symbol": "BTC", "class": "crypto", "venues": ["breakout", "propr"], "hl": "BTC" },
+    { "symbol": "ETH", "class": "crypto", "venues": ["breakout", "propr"], "hl": "ETH" },
+    { "symbol": "HYPE", "class": "crypto", "venues": ["breakout", "propr"], "hl": "HYPE" },
+    { "symbol": "SOL", "class": "crypto", "venues": ["breakout", "propr"], "hl": "SOL" },
+    { "symbol": "LIT", "class": "crypto", "venues": ["breakout", "propr"], "hl": "LIT" },
+    { "symbol": "ZEC", "class": "crypto", "venues": ["breakout", "propr"], "hl": "ZEC" },
+    { "symbol": "XPL", "class": "crypto", "venues": ["breakout", "propr"], "hl": "XPL" },
+    { "symbol": "XYZ100", "class": "equity", "venues": ["propr", "breakout"], "hl": "xyz:XYZ100", "note": "Nasdaq-100 perp on trade.xyz" },
+    { "symbol": "SP500", "class": "equity", "venues": ["propr", "breakout"], "hl": "xyz:SP500", "note": "S&P 500 perp on trade.xyz" },
+    { "symbol": "NVDA", "class": "equity", "venues": ["propr"], "hl": "xyz:NVDA" },
+    { "symbol": "TSLA", "class": "equity", "venues": ["propr"], "hl": "xyz:TSLA" },
+    { "symbol": "AAPL", "class": "equity", "venues": ["propr"], "hl": "xyz:AAPL" },
+    { "symbol": "META", "class": "equity", "venues": ["propr"], "hl": "xyz:META" },
+    { "symbol": "GOOGL", "class": "equity", "venues": ["propr"], "hl": "xyz:GOOGL", "note": "Propr lists it as GOOG" }
+  ]
+}

@@ -86,6 +86,12 @@ and cooldown; the log keeps 7 days. The numbers below are the defaults; `config.
 | `liq_burst` | `liqUsd` ($1M) OKX liquidations in 1h, `liqOneSided` (80%) one side | medium | 2 h |
 | `line_close` | a closed 1h/4h/1d bar beyond a line in zones.json | high | once per bar |
 | `level_sweep` | the scan's level sweep on a closed bar | medium | once per bar |
+| `narrative_crowded` | an open narrative on the asset is nearing resolution and positioning is crowded the other way (below) | high when it's within 2 days or flagged and both funding and long/short agree, else medium | 6 h per narrative |
+
+Every event also carries `narratives` (the open ones on its asset, each with its odds, the move it expects and the
+event's `alignment` to it) and an overall `alignment`: `with` or `against` when every narrative with a view agrees,
+else `none`. Edges, sweeps, level sweeps, lines and 2σ moves have a direction; funding, OI and liquidation readings
+are positioning and get `none` (that's what `narrative_crowded` is for).
 
 ## Calm rules
 
@@ -98,14 +104,57 @@ From `docs/calm-desk-spec.md`:
   hours.
 - **Facts, not urgency** (§5): event texts state what was measured. No countdowns, no "act now".
 
+## Assets and narratives
+
+**`radar/assets.json`** is what the watch tracks: crypto and equities, one entry each. `hl` is the Hyperliquid market
+the backbone data comes from (mark, funding, OI, candles). Equities are HIP-3 markets named with their deployer's
+prefix (`xyz:NVDA`), and the watch asks each prefix's dex once per tick (`metaAndAssetCtxs` with `dex`). `cex` turns
+the Binance, Bybit and OKX sources on (default: crypto on the main perps); equities have it off, so their funding is
+Hyperliquid's only and long/short is unknown. `venues` is where you can trade it, passed to the reader. Without the
+file the watch tracks the CORE crypto list. `--coins BTC,NVDA` narrows it for a local run.
+
+Where stocks trade (checked 23 Nov 2026):
+- **Propr** lists 140+ crypto, stock, index, commodity and forex perps priced from Hyperliquid, including NVDA, TSLA,
+  AAPL, META, GOOG, SP500 and the Nasdaq-100. Its site doesn't name the HIP-3 dex; the tickers match trade.xyz's.
+- **Breakout** has no single stocks: crypto (liquidity from Bybit) plus the Nasdaq-100 (XYZ100), S&P 500 (SP500) and
+  commodities.
+- **trade.xyz** (dex `xyz`) is the main HIP-3 deployer for equities, with about 109 markets. Bybit, OKX and Binance
+  list stock perps too; the watch doesn't read them yet.
+
+**`narratives/<slug>.json`** is one pending outcome tied to assets. Research and the routine write and update these;
+the watch only reads them (re-reading a file only when it changes). `odds` is the chance `outcome` happens, `ifYes` is
+where each asset goes if it does, so the expected move is `ifYes` when odds are above 50% and the opposite below.
+`nearing: true` marks that a tell has shown. Append to `history` on every update; set `status` to `resolved` (with
+`resolvedAt` and `resolution`) or `dropped` when it's over.
+
+```json
+{
+  "slug": "fed-cut-dec",
+  "title": "Fed cuts 25bp in December",
+  "status": "open",
+  "outcome": "The Fed cuts 25bp at the December meeting",
+  "odds": 0.96,
+  "assets": [{ "symbol": "BTC", "ifYes": "up" }, { "symbol": "XYZ100", "ifYes": "up" }],
+  "expectedBy": "2026-12-10",
+  "tells": ["Fed speakers pre-committing", "CME FedWatch"],
+  "history": [{ "at": "2026-11-23", "note": "CME 96-97% for 25bp", "odds": 0.96 }]
+}
+```
+
+`narrative_crowded` fires when an open narrative is within `nearDays` (7) of `expectedBy`, past it, or flagged
+`nearing`, and positioning on the asset leans against the move it expects: for an expected rise, Hyperliquid funding at
+or below `crowdShortApr` (-5% APR) or Binance accounts long/short at or below `crowdLsLow` (0.9); for an expected fall,
+funding at or above `crowdLongApr` (30%) or long/short at or above `crowdLsHigh` (2.5). All five live under
+`narratives` in `radar/config.json`.
+
 ## Settings
 
-Three files in `radar/` on `main`, all optional. A bad entry is dropped and named in the tick's log; a file that is
+Four files in `radar/` on `main`, all optional (`assets.json` above). A bad entry is dropped and named in the tick's log; a file that is
 not JSON keeps the last good copy. Changing a setting is a commit, from GitHub's web editor, a checkout, or `gh` (what
 the routine uses). The commit history is the change log, and a revert undoes a change. In use within 5 minutes.
 
 ```bash
-F=radar/zones.json   # or config.json, profiles.json
+F=radar/zones.json   # or config.json, profiles.json, assets.json, or narratives/<slug>.json
 SHA=$(gh api "repos/kygura/tradespace/contents/$F" --jq .sha 2>/dev/null)   # empty when the file is new
 gh api -X PUT "repos/kygura/tradespace/contents/$F" -f message="radar: <why>" \
   -f content="$(base64 -w0 zones.json)" ${SHA:+-f sha=$SHA}
@@ -136,7 +185,8 @@ gh api -X PUT "repos/kygura/tradespace/contents/$F" -f message="radar: <why>" \
   "updatedAt": "2026-11-22T18:00:00Z",
   "triggers": { "edgeAtr": 1.5, "oiDropPct": 4, "moveZ": 2.5, "cooldownMin": { "oi_drop": 90 } },
   "sweep": { "resetPct": 4, "flatFundingApr": 10, "expireHours": 12, "peakLookbackHours": 4 },
-  "wake": { "minSeverity": "high", "quiet": "23:00-09:00", "minGapMin": 30 }
+  "wake": { "minSeverity": "high", "quiet": "23:00-09:00", "minGapMin": 30 },
+  "narratives": { "nearDays": 7, "crowdLongApr": 30, "crowdShortApr": -5, "crowdLsHigh": 2.5, "crowdLsLow": 0.9 }
 }
 ```
 
@@ -192,23 +242,28 @@ Proposed text for **tradespace events** (not applied):
 >    (`gh api repos/kygura/tradespace/contents/<path> -H 'Accept: application/vnd.github.raw'`). If you were started
 >    by hand, list today's folder (`gh api repos/kygura/tradespace/contents/signals/<YYYY-MM-DD> --jq '.[].path'`) and
 >    read the newest files.
-> 2. Each file holds the event, the coin's snapshot (price, ATR, funding, OI change, liquidations, nearest clusters,
->    zone distance and sweep flags), the regime and the account profiles.
-> 3. Size from the file, not from fixed rules: each account in `profiles` under the current `regime`. Use ATR and the
+> 2. Each file holds the event, the asset (class and venues), its snapshot (price, ATR, funding, OI change,
+>    liquidations, nearest clusters, zone distance and sweep flags), the open narratives on it, the regime and the
+>    account profiles. The event's `alignment` says whether it moves with or against those narratives.
+> 3. Weigh every signal against its narratives: a move with a narrative carries more weight; one against it needs a
+>    reason. A `narrative_crowded` event means the crowd is positioned against the expected outcome as it nears:
+>    check the narrative's tells yourself before trusting its odds. Update `narratives/<slug>.json` (odds, `nearing`,
+>    a `history` line, or `resolved`) whenever your research changes it, and add a narrative you find that isn't there.
+> 4. Size from the file, not from fixed rules: each account in `profiles` under the current `regime`. Use ATR and the
 >    clusters for stop and overshoot distance. When a profile is missing a number you need, say which and ask.
-> 4. Weigh the long and the short with the same rigour: the zone, distance, sweep flags (a/b/c), the nearest clusters
+> 5. Weigh the long and the short with the same rigour: the zone, distance, sweep flags (a/b/c), the nearest clusters
 >    with size, funding and OI change, the probability of a sweep and the expected overshoot, and per account one
 >    exact order per side worth taking (entry, stop, target, size, R:R), or why none fits. A full a/b/c sweep leads.
-> 5. An event with `blockedBy` is on a coin cooling down after a stop-out: say so and offer no order.
-> 6. If the range has moved, rewrite `radar/zones.json`; if a threshold is wrong for the regime, change
+> 6. An event with `blockedBy` is on a coin cooling down after a stop-out: say so and offer no order.
+> 7. If the range has moved, rewrite `radar/zones.json`; if a threshold is wrong for the regime, change
 >    `radar/config.json`. Commit with a message that says why, and say in your post what you changed. Never write in
 >    `signals/`, never place orders, never touch `PROPR_*`.
-> 7. Write calmly: what the numbers show and what the plan is. No "act now", no countdowns.
+> 8. Write calmly: what the numbers show and what the plan is. No "act now", no countdowns.
 
 ## Code
 
-`src/watch/collect.ts` (fetches), `measure.ts` (snapshot), `clusters.ts` (estimated map), `sweep.ts` (state
+`src/watch/assets.ts` (what it tracks), `narratives.ts` (confluence and `narrative_crowded`), `collect.ts` (fetches), `measure.ts` (snapshot), `clusters.ts` (estimated map), `sweep.ts` (state
 machine), `triggers.ts` (events and dedupe), `config.ts` (settings), `run.ts` (`tick`, pure), `publish.ts` (signal
 files and settings reads), `wake.ts` (routine trigger), `src/watch-cli.ts` (service). Deploy: `deploy/fly-watch.sh`,
 `fly.toml`, `deploy/watch.Dockerfile`. Fallback: `.github/workflows/watch.yml`. Tests:
-`test/watch.test.ts`.
+`test/watch.test.ts`, `test/assets.test.ts`, `test/narratives.test.ts`.

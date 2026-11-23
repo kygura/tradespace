@@ -56,6 +56,7 @@ export const DEFAULT_TRIGGERS: Triggers = {
     liq_burst: 2 * H,
     line_close: 0, // keyed on the bar
     level_sweep: 0, // keyed on the bar
+    narrative_crowded: 6 * H,
   },
 };
 /** The defaults, under the name the tests and docs use. */

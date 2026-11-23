@@ -68,8 +68,9 @@ export function wakeDecision(events: RadarEvent[], now: number, lastWake: number
 }
 
 export function wakeText(events: RadarEvent[], coins: Record<string, CoinSnapshot>, generatedAt: string, files: string[] = []): string {
-  const head = `radar ${generatedAt}: ${events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}${files.length ? `\nfiles: ${files.join(", ")}` : ""}`;
-  const body = { generatedAt, feed: "radar-data:radar/latest.json", events, coins: Object.fromEntries([...new Set(events.map((e) => e.coin))].map((c) => [c, coins[c]])) };
+  const tag = (e: RadarEvent) => (e.alignment && e.alignment !== "none" ? ` (${e.alignment} narrative)` : "");
+  const head = `radar ${generatedAt}: ${events.map((e) => `${e.severity} ${e.kind} ${e.coin}${tag(e)}`).join(", ")}${files.length ? `\nfiles: ${files.join(", ")}` : ""}`;
+  const body = { generatedAt, events, coins: Object.fromEntries([...new Set(events.map((e) => e.coin))].map((c) => [c, coins[c]])) };
   for (const b of [body, { ...body, coins: {} }]) {
     const t = `${head}\n\n${JSON.stringify(b)}`;
     if (t.length <= MAX_TEXT) return t;
