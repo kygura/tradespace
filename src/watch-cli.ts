@@ -6,8 +6,9 @@
 //   bun run watch            loop forever, with GET /healthz on PORT (the container's command)
 //   bun run watch --once     one tick, then exit (the GitHub Actions fallback; no server)
 //   bun run watch --dry      one tick, print the snapshot and events, write and wake nothing
+//   bun run watch --smoke    write one test file to signals/ and fire the routine once with a test text, then exit
 //   bun run watch --coins BTC,ETH
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { CORE } from "./config.ts";
 import { cooldownView, readCooldown, type CooldownView } from "./journal/cooldown.ts";
 import { kvFromEnv, type Kv } from "./journal/store.ts";
@@ -17,12 +18,35 @@ import { collect, type SlowCache } from "./watch/collect.ts";
 import { defaultConfig, parseConfig, parseProfiles, type Profiles, type RadarConfig } from "./watch/config.ts";
 import { ghConfig, parseZones, readFile, signalPath, stateJson, writeSignal } from "./watch/publish.ts";
 import { tick } from "./watch/run.ts";
+import { smoke } from "./watch/smoke.ts";
 import { emptyWatchState, type WatchState, type ZonesFile } from "./watch/types.ts";
 import { atOrAbove, wake, wakeConfig, wakeDecision } from "./watch/wake.ts";
 
 const env = process.env as Record<string, string | undefined>;
 const argv = process.argv.slice(2);
 const flag = (f: string) => argv.includes(f);
+if (flag("--smoke")) {
+  // Over `fly ssh console` the shell may not carry the app's secrets: take them from the running watch process.
+  const procEnv = (pid: string): Record<string, string> => {
+    try {
+      const lines = readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").filter((l) => l.includes("="));
+      return Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+    } catch {
+      return {};
+    }
+  };
+  let running: Record<string, string> = {};
+  try {
+    for (const pid of readdirSync("/proc").filter((d) => /^\d+$/.test(d) && d !== String(process.pid))) {
+      const cmd = (() => { try { return readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch { return ""; } })();
+      if (cmd.includes("watch-cli.ts") && !cmd.includes("--smoke")) running = { ...running, ...procEnv(pid) };
+    }
+  } catch {}
+  const pid1: Record<string, string> = { ...procEnv("1"), ...running };
+  const r = await smoke({ ...pid1, ...Object.fromEntries(Object.entries(env).filter(([, v]) => v)) });
+  console.log(`smoke: file ${r.file}; routine ${r.routine}`);
+  process.exit(r.ok ? 0 : 1);
+}
 const opt = (f: string) => {
   const i = argv.indexOf(f);
   return i >= 0 ? argv[i + 1] : undefined;

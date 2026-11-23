@@ -77,22 +77,25 @@ export function wakeText(events: RadarEvent[], coins: Record<string, CoinSnapsho
   return head.slice(0, MAX_TEXT);
 }
 
-export async function wake(events: RadarEvent[], coins: Record<string, CoinSnapshot>, generatedAt: string, env: Env, f: Fetch = fetch, files: string[] = []): Promise<{ routine: string; ntfy: string }> {
+/** POSTs text to the routine's fire endpoint, once (never retried). Returns "sent", "failed (...)" or "skipped (...)". */
+export async function postRoutine(text: string, env: Env, f: Fetch = fetch): Promise<string> {
   const { url, token } = routineTarget(env);
-  let routine = "skipped (RADAR_ROUTINE_TOKEN not set)";
-  if (token) {
-    try {
-      const r = await f(url, {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}`, "anthropic-beta": ROUTINE_BETA, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify({ text: wakeText(events, coins, generatedAt, files) }),
-        signal: AbortSignal.timeout(15_000),
-      });
-      routine = r.ok ? "sent" : `failed (${r.status})`;
-    } catch (e) {
-      routine = `failed (${e instanceof Error ? e.message : String(e)})`;
-    }
+  if (!token) return "skipped (RADAR_ROUTINE_TOKEN not set)";
+  try {
+    const r = await f(url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "anthropic-beta": ROUTINE_BETA, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({ text: text.slice(0, MAX_TEXT) }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    return r.ok ? "sent" : `failed (${r.status})`;
+  } catch (e) {
+    return `failed (${e instanceof Error ? e.message : String(e)})`;
   }
+}
+
+export async function wake(events: RadarEvent[], coins: Record<string, CoinSnapshot>, generatedAt: string, env: Env, f: Fetch = fetch, files: string[] = []): Promise<{ routine: string; ntfy: string }> {
+  const routine = await postRoutine(wakeText(events, coins, generatedAt, files), env, f);
   // One soft notice per wake (calm-desk spec §4): default priority, no tags, facts only.
   const ntfy = await notify(`Radar: ${events.map((e) => `${e.coin} ${e.kind}`).join(", ")}`, events.map((e) => e.text).join("\n"), env, f, { priority: "3", tags: "" });
   return { routine, ntfy };

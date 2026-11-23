@@ -20,4 +20,15 @@ SECRETS=()
 "$FLY" secrets unset RADAR_API_TOKEN --app "$APP" --stage >/dev/null 2>&1 || true
 
 "$FLY" deploy --app "$APP" --ha=false
-echo "Deployed. Watch it tick: $FLY logs --app $APP"
+
+# Smoke test 1: the first market tick has run (healthz turns 200 only after a tick succeeds).
+echo "Waiting for the first tick..."
+for i in $(seq 1 24); do
+  if curl -fsS "https://$APP.fly.dev/healthz" >/dev/null 2>&1; then echo "Tick OK: https://$APP.fly.dev/healthz"; break; fi
+  [ "$i" = 24 ] && { echo "No healthy tick after 4 minutes. Logs: $FLY logs --app $APP"; exit 1; }
+  sleep 10
+done
+
+# Smoke test 2: write signals/<today>/<time>-SMOKE-smoke.json on main and fire "tradespace events" once.
+"$FLY" ssh console --app "$APP" -C "bun /app/src/watch-cli.ts --smoke"
+echo "Done. The routine should start a session that says the trigger arrived. Logs: $FLY logs --app $APP"

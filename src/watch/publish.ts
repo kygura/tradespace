@@ -34,7 +34,7 @@ export async function readFile(cfg: GhConfig, branch: string, path: string, f: F
 }
 
 /** signals/2026-11-23/151200-BTC-edge.json for an event at 15:12:00 UTC. */
-export function signalPath(e: Pick<RadarEvent, "t" | "coin" | "kind">, dir = "signals"): string {
+export function signalPath(e: Pick<RadarEvent, "t" | "coin"> & { kind: string }, dir = "signals"): string {
   const iso = new Date(e.t).toISOString();
   return `${dir}/${iso.slice(0, 10)}/${iso.slice(11, 19).replaceAll(":", "")}-${e.coin.replace(/[^A-Za-z0-9]/g, "")}-${e.kind}.json`;
 }

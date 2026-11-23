@@ -375,3 +375,27 @@ describe("config without a deploy", () => {
     expect(dropped).toEqual(["account undefined"]);
   });
 });
+
+describe("smoke", () => {
+  test("writes one SMOKE file and fires the routine with a test text", async () => {
+    const { smoke } = await import("../src/watch/smoke.ts");
+    const calls: { url: string; body: string }[] = [];
+    const f = (async (url: string, init?: RequestInit) => {
+      calls.push({ url: String(url), body: String(init?.body ?? "") });
+      return new Response("{}", { status: String(url).includes("/contents/") ? 201 : 200 });
+    }) as unknown as typeof fetch;
+    const r = await smoke({ RADAR_GITHUB_TOKEN: "gh", CLAUDE_ROUTINE_TOKEN: "rt" }, f, Date.parse("2026-11-23T16:05:09Z"));
+    expect(r.ok).toBe(true);
+    expect(r.file).toBe("written signals/2026-11-23/160509-SMOKE-smoke.json");
+    expect(calls[0]!.url).toContain("/repos/kygura/tradespace/contents/signals/2026-11-23/160509-SMOKE-smoke.json");
+    expect(calls[1]!.url).toBe(DEFAULT_ROUTINE_URL);
+    expect(JSON.parse(calls[1]!.body).text).toContain("SMOKE TEST");
+  });
+
+  test("fails without tokens", async () => {
+    const { smoke } = await import("../src/watch/smoke.ts");
+    const r = await smoke({}, (async () => new Response("{}")) as unknown as typeof fetch);
+    expect(r.ok).toBe(false);
+    expect(r.routine).toContain("skipped");
+  });
+});
