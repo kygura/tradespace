@@ -1,0 +1,10 @@
+{
+  "updatedAt": "2026-11-23T17:05:00Z",
+  "accounts": [
+    { "id": "breakout-10k-turbo", "platform": "breakout", "label": "Breakout 10K Turbo", "size": 10000,
+      "balance": 9800, "floor": 9700, "floorType": "static, equity-based",
+      "riskUsdPerTrade": 20, "weeklyLossCapUsd": 40, "minRR": 3, "maxOpenTrades": 1,
+      "leverage": "BTC fixed 10x by the firm",
+      "notes": "Recovery mode until back over 10K. He places the orders; the reader only proposes them." }
+  ]
+}

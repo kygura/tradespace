@@ -1,0 +1,28 @@
+{
+  "updatedAt": "2026-11-23T17:05:00Z",
+  "source": "Range reset, Nov 22 2026 16:26 UTC (refreshed Nov 23 09:50 UTC)",
+  "zones": [
+    { "id": "btc-outer-top", "coin": "BTC", "label": "outer top", "lo": 64700, "hi": 66200, "side": "short",
+      "order": { "entry": 66200, "stop": 66900, "target": 64100, "size": 0.0286, "riskUsd": 20 },
+      "sweepOdds": "30-35% touch by Nov 30", "overshoot": "1.5-2.5% past 66.2K (to ~67.5K) if a sweep, not a breakout",
+      "note": "Short B. Cancel on a daily close over 66K." },
+    { "id": "btc-inner-top", "coin": "BTC", "label": "inner top", "lo": 62200, "hi": 63400, "side": "short",
+      "order": { "entry": 63300, "stop": 63950, "target": 61350, "size": 0.0308, "riskUsd": 20 },
+      "sweepOdds": "62.2K ~70% in 48h; 62.7-63.0K 55-60% this week; 63.4K ~45%", "overshoot": "2.3-3.8% past 63.0K = 64.4-65.4K on a strong squeeze",
+      "note": "Short A. Stop in the 63.4-64.7K gap. Live after 62.2K is swept and a 1h close back under 62K." },
+    { "id": "btc-inner-long", "coin": "BTC", "label": "inner long zone", "lo": 58400, "hi": 60350, "side": "long",
+      "sweepOdds": "60.0-60.35K ~60% in 48h; 58.4-58.75K ~45% this week",
+      "note": "No order pre-placed. A long forms only after 60.35K is swept with OI -4% and funding negative." },
+    { "id": "btc-lower-long", "coin": "BTC", "label": "lower long zone", "lo": 57000, "hi": 57800, "side": "long",
+      "sweepOdds": "~30% this week", "overshoot": "2.3-3.8% past 57.0K = 54.8-55.7K",
+      "note": "A stop inside 54.8-55.7K gets swept; Long A sits past the overshoot." },
+    { "id": "btc-floor", "coin": "BTC", "label": "range floor", "lo": 55100, "hi": 55800, "side": "long",
+      "order": { "entry": 55300, "stop": 54500, "target": 57700, "size": 0.025, "riskUsd": 20 },
+      "sweepOdds": "retest of 55.1K ~20%", "overshoot": "to 53.7-54.0K",
+      "note": "Long A. Best after OI drops 4%+ and funding goes flat or negative." }
+  ],
+  "lines": [
+    { "id": "btc-bull", "coin": "BTC", "label": "range break up", "px": 66000, "when": "close_above", "tf": "1d" },
+    { "id": "btc-bear", "coin": "BTC", "label": "range break down", "px": 53700, "when": "close_below", "tf": "1d" }
+  ]
+}
