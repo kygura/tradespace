@@ -2,12 +2,12 @@ import { describe, expect, test } from "bun:test";
 import type { Bar, OiPoint } from "../src/types.ts";
 import { bucketBounds, bucketIndex, clustersOf, estimateMap, liqPx } from "../src/watch/clusters.ts";
 import { pctChange, pushRing, zoneRead } from "../src/watch/measure.ts";
-import { ensureBranch, parseZones, publishFiles, rollEvents } from "../src/watch/publish.ts";
+import { parseZones, rollEvents, signalPath, writeSignal } from "../src/watch/publish.ts";
 import { tick } from "../src/watch/run.ts";
 import { stepSweep, SWEEP } from "../src/watch/sweep.ts";
 import { coinCandidates, dedupe, lastClosed, lineCandidates, TRIGGERS } from "../src/watch/triggers.ts";
 import { emptyWatchState, type CoinRaw, type CoinSnapshot, type RadarEvent, type Zone } from "../src/watch/types.ts";
-import { isQuiet, wakeConfig, wakeDecision, wakeText } from "../src/watch/wake.ts";
+import { DEFAULT_ROUTINE_URL, isQuiet, routineTarget, wake, wakeConfig, wakeDecision, wakeText } from "../src/watch/wake.ts";
 
 const M = 60_000;
 const H = 60 * M;
@@ -210,6 +210,23 @@ describe("wake", () => {
     expect(head).toBe("radar now: high sweep_abc BTC");
     expect(JSON.parse(json!).coins.BTC.mark).toBe(61_600);
   });
+  test("it targets the tradespace events routine with the scan's token unless told otherwise", async () => {
+    expect(routineTarget({})).toEqual({ url: DEFAULT_ROUTINE_URL, token: null });
+    expect(DEFAULT_ROUTINE_URL).toContain("trig_01XYmgZ4MZWToa4JgpNrBtFn");
+    expect(routineTarget({ CLAUDE_ROUTINE_TOKEN: "c" }).token).toBe("c");
+    expect(routineTarget({ CLAUDE_ROUTINE_TOKEN: "c", RADAR_ROUTINE_TOKEN: "r" }).token).toBe("r");
+    const sent: Array<{ url: string; headers: Record<string, string>; body: any }> = [];
+    const f = (async (url: string, init: RequestInit) => {
+      if (url.includes("anthropic")) sent.push({ url, headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)) });
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+    const r = await wake([ev("high")], { BTC: snap() }, "now", { CLAUDE_ROUTINE_TOKEN: "tok" }, f, ["signals/2026-11-23/151207-BTC-sweep_abc.json"]);
+    expect(r.routine).toBe("sent");
+    expect(sent[0]!.url).toBe(DEFAULT_ROUTINE_URL);
+    expect(sent[0]!.headers.authorization).toBe("Bearer tok");
+    expect(sent[0]!.body.text).toContain("files: signals/2026-11-23/151207-BTC-sweep_abc.json");
+    expect((await wake([ev("high")], { BTC: snap() }, "now", {}, f)).routine).toContain("skipped");
+  });
 });
 
 describe("zones file and publishing", () => {
@@ -232,47 +249,24 @@ describe("zones file and publishing", () => {
     const fresh: RadarEvent = { ...old, id: "f", t: new Date(T0).toISOString() };
     expect(rollEvents([keep, old], [fresh], T0).map((e) => e.id)).toEqual(["f", "k"]);
   });
-  test("publishFiles makes one parentless commit and force-moves the data branch", async () => {
+  test("a signal is one timestamped file under signals/, never overwritten", async () => {
+    const e = { t: "2026-11-23T15:12:07.000Z", coin: "BTC", kind: "edge" as const };
+    expect(signalPath(e)).toBe("signals/2026-11-23/151207-BTC-edge.json");
     const calls: Array<{ url: string; method: string; body: any }> = [];
+    let status = 201;
     const f = (async (url: string, init: RequestInit) => {
-      const body = init.body ? JSON.parse(String(init.body)) : null;
-      calls.push({ url, method: init.method ?? "GET", body });
-      const ok = (status: number, j: unknown) => new Response(JSON.stringify(j), { status });
-      if (url.endsWith("/git/trees")) return ok(201, { sha: "tree1" });
-      if (url.endsWith("/git/commits")) return ok(201, { sha: "c1" });
-      if (url.includes("/git/refs/heads/radar-data")) return ok(422, { message: "Reference does not exist" });
-      if (url.endsWith("/git/refs")) return ok(201, {});
-      return ok(404, {});
+      calls.push({ url, method: init.method ?? "GET", body: JSON.parse(String(init.body)) });
+      return new Response("{}", { status });
     }) as unknown as typeof fetch;
-    const sha = await publishFiles({ repo: "kygura/tradespace", token: "t", dataBranch: "radar-data", controlBranch: "radar-control" }, { "radar/latest.json": "{}" }, "radar test", f);
-    expect(sha).toBe("c1");
-    expect(calls[1]!.body.parents).toEqual([]);
-    expect(calls[2]!.body).toEqual({ sha: "c1", force: true });
-    expect(calls[3]!.body).toEqual({ ref: "refs/heads/radar-data", sha: "c1" });
-  });
-});
-
-describe("control branch", () => {
-  const cfg = { repo: "kygura/tradespace", token: "t", dataBranch: "radar-data", controlBranch: "radar-control" };
-  test("creates radar-control from the default branch when missing", async () => {
-    const calls: Array<{ url: string; method: string; body: any }> = [];
-    const f = (async (url: string, init: RequestInit) => {
-      calls.push({ url, method: init.method ?? "GET", body: init.body ? JSON.parse(String(init.body)) : null });
-      const ok = (status: number, j: unknown) => new Response(JSON.stringify(j), { status });
-      if (url.endsWith("/git/ref/heads/radar-control")) return ok(404, {});
-      if (url.endsWith("/repos/kygura/tradespace")) return ok(200, { default_branch: "main" });
-      if (url.endsWith("/git/ref/heads/main")) return ok(200, { object: { sha: "m1" } });
-      if (url.endsWith("/git/refs")) return ok(201, {});
-      return ok(500, {});
-    }) as unknown as typeof fetch;
-    expect(await ensureBranch(cfg, "radar-control", f)).toBe("created");
-    expect(calls.at(-1)!.body).toEqual({ ref: "refs/heads/radar-control", sha: "m1" });
-  });
-  test("leaves an existing branch alone", async () => {
-    let n = 0;
-    const f = (async () => (n++, new Response(JSON.stringify({ object: { sha: "x" } }), { status: 200 }))) as unknown as typeof fetch;
-    expect(await ensureBranch(cfg, "radar-control", f)).toBe("exists");
-    expect(n).toBe(1);
+    const cfg = { repo: "kygura/tradespace", token: "t", branch: "main", dir: "signals" };
+    expect(await writeSignal(cfg, signalPath(e), '{"a":1}', "signal: high edge BTC", f)).toBe("written");
+    expect(calls[0]!.method).toBe("PUT");
+    expect(calls[0]!.url).toBe("https://api.github.com/repos/kygura/tradespace/contents/signals/2026-11-23/151207-BTC-edge.json");
+    expect(calls[0]!.body.branch).toBe("main");
+    expect(calls[0]!.body.sha).toBeUndefined();
+    expect(Buffer.from(calls[0]!.body.content, "base64").toString()).toBe('{"a":1}');
+    status = 422;
+    expect(await writeSignal(cfg, signalPath(e), "{}", "again", f)).toBe("exists");
   });
 });
 
@@ -379,37 +373,5 @@ describe("config without a deploy", () => {
     );
     expect(profiles.accounts).toEqual([{ id: "breakout-10k", platform: "breakout", size: 10000, riskPctPerTrade: 0.2 }]);
     expect(dropped).toEqual(["account undefined"]);
-  });
-});
-
-describe("read API", () => {
-  const { createApi } = require("../src/watch/api.ts") as typeof import("../src/watch/api.ts");
-  const { historyRows, rollHistory } = require("../src/watch/history.ts") as typeof import("../src/watch/history.ts");
-  const now = T0 + 10 * M;
-  const ev = (id: string, coin: string, severity: RadarEvent["severity"], at: number): RadarEvent => ({ id, t: new Date(at).toISOString(), coin, kind: "edge", severity, text: "", facts: {} });
-  const hist = rollHistory([], historyRows({ BTC: snap(), ETH: { ...snap(), coin: "ETH" } }), T0);
-  const api = (token?: string) =>
-    createApi(
-      { latest: () => ({ generatedAt: new Date(T0).toISOString(), coins: {} }), events: () => [ev("b", "ETH", "high", T0), ev("a", "BTC", "low", T0 - H)], history: () => hist, control: () => ({ zones: [] }) },
-      { token, intervalMs: 5 * M, now: () => now },
-    );
-  const get = (path: string, auth?: string) => api("s3cret")(new Request(`http://x${path}`, auth ? { headers: { authorization: auth } } : {}));
-  test("health is open; everything else wants the bearer token, and is off without one", async () => {
-    expect(get("/healthz").status).toBe(200);
-    expect(api("s3cret")(new Request("http://x/healthz")).status).toBe(200);
-    expect(createApi({ latest: () => ({ generatedAt: new Date(T0 - H).toISOString() }), events: () => [], history: () => [], control: () => ({}) }, { token: "t", intervalMs: 5 * M, now: () => now })(new Request("http://x/healthz")).status).toBe(503);
-    expect(get("/v1/snapshot").status).toBe(401);
-    expect(get("/v1/snapshot", "Bearer wrong").status).toBe(401);
-    expect(get("/v1/snapshot", "Bearer s3cret").status).toBe(200);
-    expect(api(undefined)(new Request("http://x/v1/snapshot", { headers: { authorization: "Bearer x" } })).status).toBe(503);
-    expect(api("s3cret")(new Request("http://x/v1/snapshot", { method: "POST" })).status).toBe(405);
-  });
-  test("events filter by time, coin and severity; history by coin", async () => {
-    const r = await get(`/v1/events?min=medium`, "Bearer s3cret").json();
-    expect(r.events.map((e: RadarEvent) => e.id)).toEqual(["b"]);
-    const r2 = await get(`/v1/events?coin=btc&since=${new Date(T0 - 2 * H).toISOString()}`, "Bearer s3cret").json();
-    expect(r2.events.map((e: RadarEvent) => e.id)).toEqual(["a"]);
-    const h = await get("/v1/history?coin=ETH&hours=1", "Bearer s3cret").json();
-    expect(h.rows.map((x: { coin: string }) => x.coin)).toEqual(["ETH"]);
   });
 });

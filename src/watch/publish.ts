@@ -1,46 +1,26 @@
-// Where the feed lives: two branches of this repository, written through GitHub's REST API.
+// Where the signals live: one folder of this repository, one file per fired signal, committed through GitHub's REST API.
 //
-//   radar-data     written only by the watch: radar/latest.json (the snapshot, regime, last 24h of events, venue
-//                  health), radar/events.json (7 days of events), radar/history.json (24h of compact rows) and
-//                  radar/state.json (the machine state, so a restart without a volume picks up where it was). Each
-//                  tick replaces the branch with one parentless commit, so the branch never grows a history.
-//   radar-control  written only by the interpretation layer (Claude) or by hand: radar/zones.json (zones and lines),
-//                  radar/config.json (thresholds and the wake) and radar/profiles.json (account profiles). Read every
-//                  tick; a bad or missing file keeps the last good one.
+//   signals/<YYYY-MM-DD>/<HHMMSS>-<COIN>-<kind>.json   (UTC) the event, the coin's snapshot and the regime at that tick.
+//                  Written only when a signal fires; a quiet tick writes nothing.
+//   radar/zones.json, radar/config.json, radar/profiles.json   the settings, edited by commit (by Claude or by hand)
+//                  and read every tick; a bad or missing file keeps the last good one.
 //
-// Two branches so the force-updated data commit can never overwrite a control edit made a second earlier. The same data
-// is served by the watch's own API (api.ts); the branch is the export for readers that can only reach GitHub.
+// Both on the default branch. No other branch, no database.
 import type { Fetch } from "../http.ts";
 import type { Line, RadarEvent, WatchState, Zone, ZonesFile } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
 
-export type GhConfig = { repo: string; token: string; dataBranch: string; controlBranch: string };
+export type GhConfig = { repo: string; token: string; branch: string; dir: string };
 
 export function ghConfig(env: Env): GhConfig | null {
   // Only its own variable: a GITHUB_TOKEN that happens to be in the environment must never make a dev run publish.
   const token = env.RADAR_GITHUB_TOKEN?.trim();
   if (!token) return null;
-  return { repo: env.RADAR_REPO?.trim() || "kygura/tradespace", token, dataBranch: env.RADAR_DATA_BRANCH?.trim() || "radar-data", controlBranch: env.RADAR_CONTROL_BRANCH?.trim() || "radar-control" };
+  return { repo: env.RADAR_REPO?.trim() || "kygura/tradespace", token, branch: env.RADAR_BRANCH?.trim() || "main", dir: env.RADAR_SIGNALS_DIR?.trim() || "signals" };
 }
 
 const API = "https://api.github.com";
-
-async function gh<T>(cfg: GhConfig, path: string, init: RequestInit, f: Fetch): Promise<{ status: number; body: T | null }> {
-  const r = await f(`${API}/repos/${cfg.repo}${path}`, {
-    ...init,
-    headers: { authorization: `Bearer ${cfg.token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "content-type": "application/json", ...(init.headers ?? {}) },
-    signal: AbortSignal.timeout(20_000),
-  });
-  const text = await r.text();
-  let body: T | null = null;
-  try {
-    body = text ? (JSON.parse(text) as T) : null;
-  } catch {
-    body = null;
-  }
-  return { status: r.status, body };
-}
 
 /** A file's text on a branch, or null when it is not there. */
 export async function readFile(cfg: GhConfig, branch: string, path: string, f: Fetch = fetch): Promise<string | null> {
@@ -53,32 +33,23 @@ export async function readFile(cfg: GhConfig, branch: string, path: string, f: F
   return r.text();
 }
 
-/** Replace the data branch with one parentless commit holding `files`. */
-export async function publishFiles(cfg: GhConfig, files: Record<string, string>, message: string, f: Fetch = fetch): Promise<string> {
-  const tree = await gh<{ sha: string }>(cfg, "/git/trees", { method: "POST", body: JSON.stringify({ tree: Object.entries(files).map(([path, content]) => ({ path, mode: "100644", type: "blob", content })) }) }, f);
-  if (tree.status !== 201 || !tree.body) throw new Error(`github ${tree.status} creating tree`);
-  const commit = await gh<{ sha: string }>(cfg, "/git/commits", { method: "POST", body: JSON.stringify({ message, tree: tree.body.sha, parents: [] }) }, f);
-  if (commit.status !== 201 || !commit.body) throw new Error(`github ${commit.status} creating commit`);
-  const sha = commit.body.sha;
-  const upd = await gh(cfg, `/git/refs/heads/${cfg.dataBranch}`, { method: "PATCH", body: JSON.stringify({ sha, force: true }) }, f);
-  if (upd.status === 200) return sha;
-  const created = await gh(cfg, "/git/refs", { method: "POST", body: JSON.stringify({ ref: `refs/heads/${cfg.dataBranch}`, sha }) }, f);
-  if (created.status !== 201) throw new Error(`github ${upd.status}/${created.status} moving ${cfg.dataBranch}`);
-  return sha;
+/** signals/2026-11-23/151200-BTC-edge.json for an event at 15:12:00 UTC. */
+export function signalPath(e: Pick<RadarEvent, "t" | "coin" | "kind">, dir = "signals"): string {
+  const iso = new Date(e.t).toISOString();
+  return `${dir}/${iso.slice(0, 10)}/${iso.slice(11, 19).replaceAll(":", "")}-${e.coin.replace(/[^A-Za-z0-9]/g, "")}-${e.kind}.json`;
 }
 
-/** Create `branch` from the default branch when it is missing, so the reader can commit settings with no setup step. */
-export async function ensureBranch(cfg: GhConfig, branch: string, f: Fetch = fetch): Promise<"exists" | "created"> {
-  const got = await gh(cfg, `/git/ref/heads/${encodeURIComponent(branch)}`, { method: "GET" }, f);
-  if (got.status === 200) return "exists";
-  if (got.status !== 404) throw new Error(`github ${got.status} reading ${branch}`);
-  const repo = await gh<{ default_branch: string }>(cfg, "", { method: "GET" }, f);
-  const base = repo.body?.default_branch ?? "main";
-  const head = await gh<{ object: { sha: string } }>(cfg, `/git/ref/heads/${encodeURIComponent(base)}`, { method: "GET" }, f);
-  if (head.status !== 200 || !head.body) throw new Error(`github ${head.status} reading ${base}`);
-  const made = await gh(cfg, "/git/refs", { method: "POST", body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: head.body.object.sha }) }, f);
-  if (made.status === 201 || made.status === 422) return "created"; // 422: made a moment ago by someone else
-  throw new Error(`github ${made.status} creating ${branch}`);
+/** Commit one new file. "exists" when that path is already there (same signal written twice), never overwritten. */
+export async function writeSignal(cfg: GhConfig, path: string, content: string, message: string, f: Fetch = fetch): Promise<"written" | "exists"> {
+  const r = await f(`${API}/repos/${cfg.repo}/contents/${path}`, {
+    method: "PUT",
+    headers: { authorization: `Bearer ${cfg.token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "content-type": "application/json" },
+    body: JSON.stringify({ message, content: Buffer.from(content, "utf8").toString("base64"), branch: cfg.branch }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (r.status === 201 || r.status === 200) return "written";
+  if (r.status === 422) return "exists";
+  throw new Error(`github ${r.status} writing ${path}`);
 }
 
 const num = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x > 0;
