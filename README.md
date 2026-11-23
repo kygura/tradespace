@@ -77,6 +77,10 @@ bun test
 
 `--routine` fires a Claude routine through its API trigger, but only when the run has something worth a look: a fresh idea at or above `ROUTINE_MIN_SCORE` (default 4), a Propr order sent or refused, or the executor halted. The rules are fixed code (`src/routine.ts`); the routine does the reading and writing. Off until `CLAUDE_ROUTINE_URL` and `CLAUDE_ROUTINE_TOKEN` are set. The desk's Vercel function can run the same scan on a Vercel schedule (`GET /api/cron/scan`) and has an Ask Claude button on each idea; the token stays on the server. Setup, payload and the routine's prompt: `docs/routine.md`.
 
+## Radar watch (every 5 minutes)
+
+`bun run watch` is an always-on service that measures each coin every 5 minutes by fixed code (price and volatility, the scan's regime, funding per venue, OI change, long/short, taker flow, liquidations, nearest liquidation clusters, distance to zones, an a/b/c sweep machine per zone), marks threshold crossings as deduped events, serves it all over its own read API (`/v1/snapshot`, `/v1/events`, `/v1/history`, bearer token), exports it to the `radar-data` branch, and wakes a Claude routine on a high event. It holds no trading rules: thresholds, zones and account profiles come from files on the `radar-control` branch, changed without a deploy, and the reader sizes from the profiles and the regime. Events on a coin the desk has in cooldown never wake. It runs on Tradespace alone as a plain container (Fly now, anything later), never trades and never reads `PROPR_*`. Details, API, file formats, setup and the routine prompt: `docs/radar-watch.md`.
+
 ## Alerts every 4–8 hours
 
 Five ways, cheapest first:

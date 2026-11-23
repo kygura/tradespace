@@ -28,11 +28,19 @@ export async function bybitFunding(fetchFn?: Fetch): Promise<Map<string, Funding
   return out;
 }
 
-/** Hourly OI in coins, oldest first (Bybit caps the page at 200). */
-export async function bybitOiHistory(coin: string, limit = 168, fetchFn?: Fetch): Promise<OiPoint[]> {
+/** OI in coins, oldest first (Bybit caps the page at 200). Hourly by default; the radar watch reads 15min. */
+export async function bybitOiHistory(coin: string, limit = 168, fetchFn?: Fetch, interval: "5min" | "15min" | "1h" = "1h"): Promise<OiPoint[]> {
   const r = await bybit<{ list: Array<{ openInterest: string; timestamp: string }> }>(
-    `/v5/market/open-interest?category=linear&symbol=${bybitSymbol(coin)}&intervalTime=1h&limit=${Math.min(200, limit)}`,
+    `/v5/market/open-interest?category=linear&symbol=${bybitSymbol(coin)}&intervalTime=${interval}&limit=${Math.min(200, limit)}`,
     fetchFn,
   );
   return r.list.map((x) => ({ t: Number(x.timestamp), oi: Number(x.openInterest) })).filter((p) => p.oi > 0).sort((a, b) => a.t - b.t);
+}
+
+/** Latest buy/sell account ratio (long/short), or null. */
+export async function bybitLongShort(coin: string, fetchFn?: Fetch): Promise<number | null> {
+  const r = await bybit<{ list: Array<{ buyRatio: string; sellRatio: string }> }>(`/v5/market/account-ratio?category=linear&symbol=${bybitSymbol(coin)}&period=5min&limit=1`, fetchFn);
+  const x = r.list[0];
+  const b = Number(x?.buyRatio), s = Number(x?.sellRatio);
+  return b > 0 && s > 0 ? b / s : null;
 }
