@@ -164,7 +164,10 @@ One command, from a fresh clone:
 git clone https://github.com/kygura/tradespace.git ~/tradespace-watch && ~/tradespace-watch/deploy/fly-watch.sh
 ```
 
-It asks for two tokens (Enter keeps what Fly already has), stages them as Fly secrets and deploys one machine. By
+It asks for two tokens (Enter keeps what Fly already has), stages them as Fly secrets and deploys one machine. Then it
+smoke-tests: it waits for `/healthz` to turn 200 (the first market tick ran), then runs `--smoke` on the machine, which
+writes `signals/<date>/<time>-SMOKE-smoke.json` on main and fires the tradespace events routine once with a text marked
+as a test. It exits nonzero if either fails. By
 hand it's `fly deploy --ha=false` from the repo root: `fly.toml` sits there and names `deploy/watch.Dockerfile`.
 
 - `RADAR_GITHUB_TOKEN`: a fine-grained GitHub token for `kygura/tradespace` only, *Contents: read and write*.
