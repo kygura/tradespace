@@ -1,7 +1,7 @@
-// Between the hourly routine runs, an urgent event wakes the interpretation layer at once: one POST to a Claude
-// routine's API trigger (the same endpoint src/routine.ts fires), and optionally an ntfy push with the bare facts.
-// Never during quiet hours (the hourly routine picks the events up from the feed when they end), never more than once
-// per RADAR_WAKE_MIN_GAP_MIN, never retried (a retry starts a second session). Off until the URL and token are set.
+// A fired signal wakes the interpretation layer at once: one POST to the "tradespace events" routine's API trigger
+// (the same routine and token the scan fires, src/routine.ts), and optionally an ntfy push with the bare facts.
+// Never during quiet hours, never more than once per RADAR_WAKE_MIN_GAP_MIN, never retried (a retry starts a second
+// session). Off until the token is set (RADAR_ROUTINE_TOKEN, or the scan's CLAUDE_ROUTINE_TOKEN).
 import type { Fetch } from "../http.ts";
 import { notify } from "../notify.ts";
 import { MAX_TEXT, ROUTINE_BETA } from "../routine.ts";
@@ -13,6 +13,19 @@ type Env = Record<string, string | undefined>;
 export type WakeConfig = { minSeverity: Severity; quiet: { from: number; to: number } | null; tz: string; minGapMs: number };
 
 const RANK: Record<Severity, number> = { low: 0, medium: 1, high: 2 };
+
+/** The "tradespace events" routine (docs/routine.md). RADAR_ROUTINE_URL or CLAUDE_ROUTINE_URL overrides it. */
+export const DEFAULT_ROUTINE_URL = "https://api.anthropic.com/v1/claude_code/routines/trig_01XYmgZ4MZWToa4JgpNrBtFn/fire";
+
+/** The events at or above a severity: the ones that count as fired signals. */
+export const atOrAbove = (events: RadarEvent[], min: Severity) => events.filter((e) => RANK[e.severity] >= RANK[min]);
+
+export function routineTarget(env: Env): { url: string; token: string | null } {
+  return {
+    url: env.RADAR_ROUTINE_URL?.trim() || env.CLAUDE_ROUTINE_URL?.trim() || DEFAULT_ROUTINE_URL,
+    token: env.RADAR_ROUTINE_TOKEN?.trim() || env.CLAUDE_ROUTINE_TOKEN?.trim() || null,
+  };
+}
 
 /** Env first, then radar/config.json's `wake` over it (so it can change without a deploy). */
 export function wakeConfig(env: Env, over: WakeOverride = {}): WakeConfig {
@@ -45,7 +58,7 @@ export function isQuiet(now: number, cfg: WakeConfig): boolean {
 
 /** The events this tick should wake on, or a reason it won't. Pure. */
 export function wakeDecision(events: RadarEvent[], now: number, lastWake: number | undefined, cfg: WakeConfig): { wake: RadarEvent[]; reason: string } {
-  const at = events.filter((e) => RANK[e.severity] >= RANK[cfg.minSeverity]);
+  const at = atOrAbove(events, cfg.minSeverity);
   if (!at.length) return { wake: [], reason: `nothing at ${cfg.minSeverity} or above` };
   const due = at.filter((e) => !e.blockedBy?.length);
   if (!due.length) return { wake: [], reason: "coin cooling down after a stop-out" };
@@ -54,8 +67,8 @@ export function wakeDecision(events: RadarEvent[], now: number, lastWake: number
   return { wake: due, reason: "due" };
 }
 
-export function wakeText(events: RadarEvent[], coins: Record<string, CoinSnapshot>, generatedAt: string): string {
-  const head = `radar ${generatedAt}: ${events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}`;
+export function wakeText(events: RadarEvent[], coins: Record<string, CoinSnapshot>, generatedAt: string, files: string[] = []): string {
+  const head = `radar ${generatedAt}: ${events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}${files.length ? `\nfiles: ${files.join(", ")}` : ""}`;
   const body = { generatedAt, feed: "radar-data:radar/latest.json", events, coins: Object.fromEntries([...new Set(events.map((e) => e.coin))].map((c) => [c, coins[c]])) };
   for (const b of [body, { ...body, coins: {} }]) {
     const t = `${head}\n\n${JSON.stringify(b)}`;
@@ -64,23 +77,25 @@ export function wakeText(events: RadarEvent[], coins: Record<string, CoinSnapsho
   return head.slice(0, MAX_TEXT);
 }
 
-export async function wake(events: RadarEvent[], coins: Record<string, CoinSnapshot>, generatedAt: string, env: Env, f: Fetch = fetch): Promise<{ routine: string; ntfy: string }> {
-  const url = env.RADAR_ROUTINE_URL?.trim();
-  const token = env.RADAR_ROUTINE_TOKEN?.trim();
-  let routine = "skipped (RADAR_ROUTINE_URL or RADAR_ROUTINE_TOKEN not set)";
-  if (url && token) {
-    try {
-      const r = await f(url, {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}`, "anthropic-beta": ROUTINE_BETA, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify({ text: wakeText(events, coins, generatedAt) }),
-        signal: AbortSignal.timeout(15_000),
-      });
-      routine = r.ok ? "sent" : `failed (${r.status})`;
-    } catch (e) {
-      routine = `failed (${e instanceof Error ? e.message : String(e)})`;
-    }
+/** POSTs text to the routine's fire endpoint, once (never retried). Returns "sent", "failed (...)" or "skipped (...)". */
+export async function postRoutine(text: string, env: Env, f: Fetch = fetch): Promise<string> {
+  const { url, token } = routineTarget(env);
+  if (!token) return "skipped (RADAR_ROUTINE_TOKEN not set)";
+  try {
+    const r = await f(url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "anthropic-beta": ROUTINE_BETA, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({ text: text.slice(0, MAX_TEXT) }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    return r.ok ? "sent" : `failed (${r.status})`;
+  } catch (e) {
+    return `failed (${e instanceof Error ? e.message : String(e)})`;
   }
+}
+
+export async function wake(events: RadarEvent[], coins: Record<string, CoinSnapshot>, generatedAt: string, env: Env, f: Fetch = fetch, files: string[] = []): Promise<{ routine: string; ntfy: string }> {
+  const routine = await postRoutine(wakeText(events, coins, generatedAt, files), env, f);
   // One soft notice per wake (calm-desk spec §4): default priority, no tags, facts only.
   const ntfy = await notify(`Radar: ${events.map((e) => `${e.coin} ${e.kind}`).join(", ")}`, events.map((e) => e.text).join("\n"), env, f, { priority: "3", tags: "" });
   return { routine, ntfy };

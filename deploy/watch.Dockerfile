@@ -1,5 +1,5 @@
-# The radar watch (docs/radar-watch.md): one small always-on service that measures every 5 minutes, serves its read API
-# on $PORT (8080), and exports to the radar-data branch. Build context is the repo root. Plain container, env config
+# The radar watch (docs/radar-watch.md): one small always-on service that measures every 5 minutes, serves GET /healthz
+# on $PORT (8080), writes a file to signals/ on main when a signal fires and wakes the "tradespace events" routine. Build context is the repo root. Plain container, env config
 # only: runs the same on Fly.io, Railway, Coolify or any Docker host. Same image shape as scan.Dockerfile.
 FROM oven/bun:1.4.3
 WORKDIR /app
@@ -9,7 +9,7 @@ COPY --chown=bun:bun src ./src
 RUN mkdir -p state && chown bun:bun state
 ENV NODE_ENV=production
 USER bun
-# Optional volume at /app/state: without one, state is read back from the radar-data branch at boot.
+# State lives in /app/state. After a fresh start the first tick only learns, so old edges don't fire again.
 ENV PORT=8080
 EXPOSE 8080
 # Healthy = the loop wrote its heartbeat in the last 3 minutes (it writes one every 30 s between ticks). The platform's
