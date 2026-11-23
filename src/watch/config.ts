@@ -3,8 +3,6 @@
 //
 //   radar/config.json    thresholds (triggers, sweep) and the wake (severity, quiet hours, gap). Any key left out keeps
 //                        its default; a value out of range is dropped and named.
-//   radar/goals.json     his goals and standing notes in his words, each with a version and an author. The watch only
-//                        carries them to the reader: Claude turns them into zones, thresholds and profiles.
 //   radar/profiles.json  account profiles: platform, size, drawdown rules, leverage options, risk per trade, minimum
 //                        R:R. The watch never sizes or trades; it carries them to the reader with the regime.
 //
@@ -17,14 +15,9 @@ import type { RadarEvent, Severity } from "./types.ts";
 const M = 60_000;
 
 export type WakeOverride = { minSeverity?: Severity; quiet?: string | null; minGapMin?: number };
-/** `coins`: the watchlist; left out, the watch keeps RADAR_COINS (or the scan's core list). */
-export type RadarConfig = { updatedAt?: string; triggers: Triggers; sweep: SweepConfig; wake: WakeOverride; coins?: string[] };
+export type RadarConfig = { updatedAt?: string; triggers: Triggers; sweep: SweepConfig; wake: WakeOverride };
 
 export const defaultConfig = (): RadarConfig => ({ triggers: structuredClone(DEFAULT_TRIGGERS), sweep: structuredClone(DEFAULT_SWEEP), wake: {} });
-
-export const COIN_RE = /^[A-Z0-9]{1,15}$/;
-export const WATCHLIST_MAX = 25;
-const CONFIG_KEYS = new Set(["updatedAt", "triggers", "sweep", "wake", "watch"]);
 
 /** Allowed range for each numeric key. Wide enough for any regime, narrow enough that a typo can't silence the watch. */
 const TRIGGER_RANGE: Record<Exclude<keyof Triggers, "cooldownMs" | "edgeAtr">, [number, number]> = {
@@ -55,7 +48,6 @@ export function parseConfig(text: string): { config: RadarConfig; dropped: strin
   const raw = obj(JSON.parse(text));
   const cfg = defaultConfig();
   const dropped: string[] = [];
-  for (const k of Object.keys(raw)) if (!CONFIG_KEYS.has(k)) dropped.push(k);
   const t = obj(raw.triggers);
   for (const [k, v] of Object.entries(t)) {
     if (k === "cooldownMin") continue;
@@ -96,14 +88,6 @@ export function parseConfig(text: string): { config: RadarConfig; dropped: strin
     if (inRange(w.minGapMin, [0, 24 * 60])) cfg.wake.minGapMin = w.minGapMin;
     else dropped.push("wake.minGapMin");
   }
-  const watch = obj(raw.watch);
-  for (const k of Object.keys(watch)) if (k !== "coins") dropped.push(`watch.${k}`);
-  if ("coins" in watch) {
-    const c = watch.coins;
-    const list = Array.isArray(c) ? [...new Set(c.filter((x): x is string => typeof x === "string").map((x) => x.trim().toUpperCase()))] : [];
-    if (Array.isArray(c) && list.length && list.length <= WATCHLIST_MAX && list.length === c.length && list.every((x) => COIN_RE.test(x))) cfg.coins = list;
-    else dropped.push("watch.coins");
-  }
   if (cfg.triggers.edgeRearmPct < cfg.triggers.edgePct) {
     cfg.triggers.edgeRearmPct = 2 * cfg.triggers.edgePct;
     dropped.push("triggers.edgeRearmPct (below edgePct; set to twice it)");
@@ -120,7 +104,6 @@ export function configView(c: RadarConfig) {
     triggers: { ...rest, cooldownMin: Object.fromEntries(Object.entries(cooldownMs).map(([k, v]) => [k, v / M])) },
     sweep: { resetPct: c.sweep.resetPct, flatFundingApr: c.sweep.flatFundingApr, expireHours: c.sweep.expireMs / (60 * M), peakLookbackHours: c.sweep.peakLookbackMs / (60 * M) },
     wake: c.wake,
-    watch: { coins: c.coins ?? null },
   };
 }
 
@@ -152,31 +135,4 @@ export function parseProfiles(text: string): { profiles: Profiles; dropped: stri
     accounts.push(o as AccountProfile);
   }
   return { profiles: { ...(typeof raw.updatedAt === "string" ? { updatedAt: raw.updatedAt.slice(0, 40) } : {}), accounts }, dropped };
-}
-
-// ---------- goals and notes ----------
-
-/** One goal or standing note, in his words. `version` counts its own edits; the file's `version` counts every write. */
-export type Goal = { id: string; text: string; scope?: string; status: "active" | "done"; author: string; createdAt: string; updatedAt: string; version: number };
-export type Goals = { updatedAt?: string; version: number; entries: Goal[] };
-
-export const GOAL_TEXT_MAX = 1_000;
-export const GOALS_MAX = 50;
-
-/** Parse radar/goals.json, keeping every entry that holds together. */
-export function parseGoals(text: string): { goals: Goals; dropped: string[] } {
-  const raw = obj(JSON.parse(text));
-  const dropped: string[] = [];
-  const entries: Goal[] = [];
-  for (const e of Array.isArray(raw.entries) ? raw.entries : []) {
-    const o = obj(e);
-    const ok =
-      typeof o.id === "string" && /^[a-z0-9-]{1,40}$/.test(o.id) && typeof o.text === "string" && o.text.trim().length > 0 && o.text.length <= GOAL_TEXT_MAX && (o.status === "active" || o.status === "done") && typeof o.author === "string" && typeof o.createdAt === "string" && typeof o.updatedAt === "string" && Number.isInteger(o.version) && (o.scope === undefined || (typeof o.scope === "string" && o.scope.length <= 60));
-    if (!ok || entries.length >= GOALS_MAX) {
-      dropped.push(`goal ${String(o.id)}`);
-      continue;
-    }
-    entries.push(o as unknown as Goal);
-  }
-  return { goals: { ...(typeof raw.updatedAt === "string" ? { updatedAt: raw.updatedAt.slice(0, 40) } : {}), version: Number.isInteger(raw.version) ? (raw.version as number) : 0, entries }, dropped };
 }

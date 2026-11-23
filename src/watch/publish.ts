@@ -4,9 +4,9 @@
 //                  health), radar/events.json (7 days of events), radar/history.json (24h of compact rows) and
 //                  radar/state.json (the machine state, so a restart without a volume picks up where it was). Each
 //                  tick replaces the branch with one parentless commit, so the branch never grows a history.
-//   radar-control  the settings store (store.ts), written through the MCP tools or by hand: radar/zones.json,
-//                  radar/config.json (thresholds, the wake, the watchlist), radar/profiles.json and radar/goals.json.
-//                  Read every tick; a bad or missing file keeps the last good one.
+//   radar-control  written only by the interpretation layer (Claude) or by hand: radar/zones.json (zones and lines),
+//                  radar/config.json (thresholds and the wake) and radar/profiles.json (account profiles). Read every
+//                  tick; a bad or missing file keeps the last good one.
 //
 // Two branches so the force-updated data commit can never overwrite a control edit made a second earlier. The same data
 // is served by the watch's own API (api.ts); the branch is the export for readers that can only reach GitHub.
