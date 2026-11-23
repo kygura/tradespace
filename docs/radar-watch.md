@@ -36,7 +36,8 @@ tick and wake twice. Without an always-on host, `bun run watch --once` from any 
 
 ## Hooking up
 
-**API** (on the service; every `/v1` route wants `Authorization: Bearer $RADAR_API_TOKEN`, and is off without it):
+**API** (optional; on the service, every `/v1` route wants `Authorization: Bearer $RADAR_API_TOKEN`, and is off
+without it. The routine reads the `radar-data` branch instead, so nothing needs it):
 
 | Route | Returns |
 | --- | --- |
@@ -184,34 +185,27 @@ other field is passed to the reader as written. The values below are an example 
 
 ## Set up
 
-Nothing is deployed by this change. On Fly, from the repo root:
+On Fly, from the repo root. Two secrets:
 
-1. Two secrets to make: `RADAR_API_TOKEN`, any long random string (`openssl rand -hex 32`), which readers use for
-   the API; and `RADAR_GITHUB_TOKEN`, a fine-grained GitHub token for `kygura/tradespace` only with
-   *Contents: read and write*, for the export and the control files.
-2. Deploy:
+- `RADAR_GITHUB_TOKEN`: a fine-grained GitHub token for `kygura/tradespace` only, *Contents: read and write*. The
+  watch uses it to write `radar-data` each tick, read the settings on `radar-control`, and create `radar-control` on
+  first boot if it is missing.
+- `RADAR_ROUTINE_TOKEN`: on claude.ai, open the "Radar cripto horario" routine, add an **API** trigger and click
+  **Generate token** (shown once). The trigger URL is already in `deploy/fly.watch.toml`. Without this token the
+  watch still runs and exports; it just doesn't wake the routine.
 
-   ```bash
-   fly launch --no-deploy --copy-config --config deploy/fly.watch.toml --name tradespace-radar-watch
-   fly secrets set RADAR_API_TOKEN=<random> RADAR_GITHUB_TOKEN=<token> --config deploy/fly.watch.toml
-   fly deploy --config deploy/fly.watch.toml --dockerfile deploy/watch.Dockerfile --ha=false
-   fly logs --config deploy/fly.watch.toml   # one "tick:" line every 5 minutes
-   ```
+```bash
+fly launch --no-deploy --copy-config --config deploy/fly.watch.toml --name tradespace-radar-watch
+fly secrets set RADAR_GITHUB_TOKEN=<token> RADAR_ROUTINE_TOKEN=<token> --config deploy/fly.watch.toml
+fly deploy . --config deploy/fly.watch.toml --ha=false
+fly logs --config deploy/fly.watch.toml   # one "tick:" line every 5 minutes
+```
 
-3. Create the `radar-control` branch once, then add whichever of the three files you want (or let the reader write
-   them):
-
-   ```bash
-   gh api repos/kygura/tradespace/git/refs -f ref=refs/heads/radar-control \
-     -f sha="$(gh api repos/kygura/tradespace/git/ref/heads/main --jq .object.sha)"
-   ```
-4. Optional, each a `fly secrets set`:
-   - `RADAR_ROUTINE_URL` and `RADAR_ROUTINE_TOKEN`: add an **API** trigger to the "Radar cripto horario" routine on
-     claude.ai and click **Generate token** (shown once). The URL is
-     `https://api.anthropic.com/v1/claude_code/routines/<trigger id>/fire`. Without it the hourly run still reads
-     the events.
-   - `KV_REST_API_URL` and `KV_REST_API_TOKEN`: the desk's Upstash values, for its cooldowns. Read only.
-   - `NTFY_TOPIC` for a phone push; `HYPERTRADE_URL` and `HYPERTRADE_TOKEN` for tracked clusters.
+The `.` is the build context (the repo root, which the Dockerfile copies from). The Dockerfile path is in the config,
+relative to its folder, so no `--dockerfile` flag. A secret added later is another `fly secrets set`, which restarts
+the machine. Optional ones: `RADAR_API_TOKEN` turns on the read API below (nothing depends on it);
+`KV_REST_API_URL` and `KV_REST_API_TOKEN` (the desk's Upstash values, read only, for its cooldowns); `NTFY_TOPIC`
+for a phone push; `HYPERTRADE_URL` and `HYPERTRADE_TOKEN` for tracked clusters.
 
 Railway: new service from this repo, Dockerfile path `deploy/watch.Dockerfile`, the same variables, one replica,
 region EU West. Locally: `bun run watch --dry` prints one tick and sends nothing.

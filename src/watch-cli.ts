@@ -17,7 +17,7 @@ import { createApi } from "./watch/api.ts";
 import { collect, type SlowCache } from "./watch/collect.ts";
 import { configView, defaultConfig, parseConfig, parseProfiles, type Profiles, type RadarConfig } from "./watch/config.ts";
 import { historyRows, rollHistory, type HistoryRow } from "./watch/history.ts";
-import { ghConfig, parseZones, publishFiles, readFile, rollEvents, stateJson } from "./watch/publish.ts";
+import { ensureBranch, ghConfig, parseZones, publishFiles, readFile, rollEvents, stateJson } from "./watch/publish.ts";
 import { tick } from "./watch/run.ts";
 import { emptyWatchState, type RadarEvent, type WatchState, type ZonesFile } from "./watch/types.ts";
 import { wake, wakeConfig, wakeDecision } from "./watch/wake.ts";
@@ -73,6 +73,12 @@ const cache: SlowCache = {};
 let regime: { at: number; value: MarketRegime | null; note: string } | null = null;
 
 if (gh) {
+  // The settings branch must exist before the reader can commit to it; make it here so setup has no extra step.
+  try {
+    if ((await ensureBranch(gh, gh.controlBranch)) === "created") log(`boot: created ${gh.controlBranch} from the default branch`);
+  } catch (err) {
+    log(`boot: could not check ${gh.controlBranch} (${err instanceof Error ? err.message : err})`);
+  }
   // A fresh container has no volume state: pick it up from the last export.
   try {
     if (!loadJson(STATE)) {

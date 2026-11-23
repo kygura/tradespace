@@ -67,6 +67,20 @@ export async function publishFiles(cfg: GhConfig, files: Record<string, string>,
   return sha;
 }
 
+/** Create `branch` from the default branch when it is missing, so the reader can commit settings with no setup step. */
+export async function ensureBranch(cfg: GhConfig, branch: string, f: Fetch = fetch): Promise<"exists" | "created"> {
+  const got = await gh(cfg, `/git/ref/heads/${encodeURIComponent(branch)}`, { method: "GET" }, f);
+  if (got.status === 200) return "exists";
+  if (got.status !== 404) throw new Error(`github ${got.status} reading ${branch}`);
+  const repo = await gh<{ default_branch: string }>(cfg, "", { method: "GET" }, f);
+  const base = repo.body?.default_branch ?? "main";
+  const head = await gh<{ object: { sha: string } }>(cfg, `/git/ref/heads/${encodeURIComponent(base)}`, { method: "GET" }, f);
+  if (head.status !== 200 || !head.body) throw new Error(`github ${head.status} reading ${base}`);
+  const made = await gh(cfg, "/git/refs", { method: "POST", body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: head.body.object.sha }) }, f);
+  if (made.status === 201 || made.status === 422) return "created"; // 422: made a moment ago by someone else
+  throw new Error(`github ${made.status} creating ${branch}`);
+}
+
 const num = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x > 0;
 const str = (x: unknown): x is string => typeof x === "string" && x.length > 0 && x.length <= 120;
 

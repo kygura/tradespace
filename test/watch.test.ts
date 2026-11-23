@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Bar, OiPoint } from "../src/types.ts";
 import { bucketBounds, bucketIndex, clustersOf, estimateMap, liqPx } from "../src/watch/clusters.ts";
 import { pctChange, pushRing, zoneRead } from "../src/watch/measure.ts";
-import { parseZones, publishFiles, rollEvents } from "../src/watch/publish.ts";
+import { ensureBranch, parseZones, publishFiles, rollEvents } from "../src/watch/publish.ts";
 import { tick } from "../src/watch/run.ts";
 import { stepSweep, SWEEP } from "../src/watch/sweep.ts";
 import { coinCandidates, dedupe, lastClosed, lineCandidates, TRIGGERS } from "../src/watch/triggers.ts";
@@ -249,6 +249,30 @@ describe("zones file and publishing", () => {
     expect(calls[1]!.body.parents).toEqual([]);
     expect(calls[2]!.body).toEqual({ sha: "c1", force: true });
     expect(calls[3]!.body).toEqual({ ref: "refs/heads/radar-data", sha: "c1" });
+  });
+});
+
+describe("control branch", () => {
+  const cfg = { repo: "kygura/tradespace", token: "t", dataBranch: "radar-data", controlBranch: "radar-control" };
+  test("creates radar-control from the default branch when missing", async () => {
+    const calls: Array<{ url: string; method: string; body: any }> = [];
+    const f = (async (url: string, init: RequestInit) => {
+      calls.push({ url, method: init.method ?? "GET", body: init.body ? JSON.parse(String(init.body)) : null });
+      const ok = (status: number, j: unknown) => new Response(JSON.stringify(j), { status });
+      if (url.endsWith("/git/ref/heads/radar-control")) return ok(404, {});
+      if (url.endsWith("/repos/kygura/tradespace")) return ok(200, { default_branch: "main" });
+      if (url.endsWith("/git/ref/heads/main")) return ok(200, { object: { sha: "m1" } });
+      if (url.endsWith("/git/refs")) return ok(201, {});
+      return ok(500, {});
+    }) as unknown as typeof fetch;
+    expect(await ensureBranch(cfg, "radar-control", f)).toBe("created");
+    expect(calls.at(-1)!.body).toEqual({ ref: "refs/heads/radar-control", sha: "m1" });
+  });
+  test("leaves an existing branch alone", async () => {
+    let n = 0;
+    const f = (async () => (n++, new Response(JSON.stringify({ object: { sha: "x" } }), { status: 200 }))) as unknown as typeof fetch;
+    expect(await ensureBranch(cfg, "radar-control", f)).toBe("exists");
+    expect(n).toBe(1);
   });
 });
 

@@ -1,22 +1,25 @@
-# Fly.io app for the radar watch (docs/radar-watch.md). Run every command from the repo root (the build context):
-#   fly launch --no-deploy --copy-config --config deploy/fly.watch.toml --name <app-name>
-#   fly secrets set RADAR_API_TOKEN=... RADAR_GITHUB_TOKEN=... --config deploy/fly.watch.toml
-#   fly deploy --config deploy/fly.watch.toml --dockerfile deploy/watch.Dockerfile --ha=false   (one machine only)
+# Fly.io app for the radar watch (docs/radar-watch.md). From the repo root, the "." is the build context:
+#   fly launch --no-deploy --copy-config --config deploy/fly.watch.toml --name tradespace-radar-watch
+#   fly secrets set RADAR_GITHUB_TOKEN=... RADAR_ROUTINE_TOKEN=... --config deploy/fly.watch.toml
+#   fly deploy . --config deploy/fly.watch.toml --ha=false   (one machine only)
 # Frankfurt, because Binance and Bybit refuse US addresses (GitHub's runners and Fly's US regions). This file is the
 # only Fly-specific piece; on Railway or elsewhere, deploy deploy/watch.Dockerfile with the same variables.
 app = "tradespace-radar-watch"
 primary_region = "fra"
 
 [build]
-  dockerfile = "deploy/watch.Dockerfile"
+  # Relative to this file's folder (flyctl resolves it from here), so it is deploy/watch.Dockerfile.
+  dockerfile = "watch.Dockerfile"
 
 [env]
   RADAR_INTERVAL_SEC = "300"
   RADAR_TZ = "Atlantic/Canary"
   RADAR_QUIET = "23:00-09:00"
   RADAR_WAKE_SEVERITY = "high"
+  # The "Radar cripto horario" routine's API trigger: a fired signal POSTs here with RADAR_ROUTINE_TOKEN.
+  RADAR_ROUTINE_URL = "https://api.anthropic.com/v1/claude_code/routines/trig_01RwAKjQis6KFE1tkRg14Xt9/fire"
 
-# The read API. Always on: never stopped for being idle, one machine (two would tick and wake twice).
+# The read API (off unless RADAR_API_TOKEN is set; the routine reads radar-data instead). Always on: never stopped for being idle, one machine (two would tick and wake twice).
 [http_service]
   internal_port = 8080
   force_https = true
@@ -29,7 +32,7 @@ primary_region = "fra"
     path = "/healthz"
     interval = "60s"
     timeout = "5s"
-    grace_period = "120s"
+    grace_period = "60s"
 
 [[vm]]
   size = "shared-cpu-1x"
