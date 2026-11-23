@@ -2,7 +2,9 @@
 //
 //   signals/<YYYY-MM-DD>/<HHMMSS>-<COIN>-<kind>.json   (UTC) the event, the coin's snapshot and the regime at that tick.
 //                  Written only when a signal fires; a quiet tick writes nothing.
-//   radar/zones.json, radar/config.json, radar/profiles.json   the settings, edited by commit (by Claude or by hand)
+//   narratives/<slug>.json   open and resolved narratives (src/watch/narratives.ts), written by research and the
+//                  routine, read every tick.
+//   radar/zones.json, radar/config.json, radar/profiles.json, radar/assets.json   the settings, edited by commit (by Claude or by hand)
 //                  and read every tick; a bad or missing file keeps the last good one.
 //
 // Both on the default branch. No other branch, no database.
@@ -31,6 +33,18 @@ export async function readFile(cfg: GhConfig, branch: string, path: string, f: F
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`github ${r.status} reading ${branch}:${path}`);
   return r.text();
+}
+
+/** The files directly in a folder on a branch (name, path, sha), or [] when the folder is not there. */
+export async function listDir(cfg: GhConfig, branch: string, path: string, f: Fetch = fetch): Promise<Array<{ name: string; path: string; sha: string }>> {
+  const r = await f(`${API}/repos/${cfg.repo}/contents/${path}?ref=${encodeURIComponent(branch)}`, {
+    headers: { authorization: `Bearer ${cfg.token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (r.status === 404) return [];
+  if (!r.ok) throw new Error(`github ${r.status} listing ${branch}:${path}`);
+  const rows = (await r.json()) as Array<{ name: string; path: string; sha: string; type: string }>;
+  return Array.isArray(rows) ? rows.filter((x) => x.type === "file").map(({ name, path, sha }) => ({ name, path, sha })) : [];
 }
 
 /** signals/2026-11-23/151200-BTC-edge.json for an event at 15:12:00 UTC. */

@@ -110,7 +110,7 @@ export type RadarEvent = {
   id: string;
   t: string;
   coin: string;
-  kind: "edge" | "sweep_a" | "sweep_b" | "sweep_c" | "sweep_abc" | "oi_drop" | "funding_extreme" | "funding_spread" | "move_2sigma" | "liq_burst" | "line_close" | "level_sweep";
+  kind: "edge" | "sweep_a" | "sweep_b" | "sweep_c" | "sweep_abc" | "oi_drop" | "funding_extreme" | "funding_spread" | "move_2sigma" | "liq_burst" | "line_close" | "level_sweep" | "narrative_crowded";
   severity: Severity;
   side?: Side;
   zoneId?: string;
@@ -119,6 +119,10 @@ export type RadarEvent = {
   facts: Record<string, unknown>;
   /** The desk's cooldown reasons when this coin is locked after a stop-out (calm-desk spec §3): shown, never woken on. */
   blockedBy?: string[];
+  /** The open narratives on this asset (narratives/*.json) and whether this event's direction is with or against
+   * what they expect (src/watch/narratives.ts). */
+  narratives?: Array<{ slug: string; title: string; odds: number; expected: "up" | "down" | null; expectedBy: string | null; alignment: "with" | "against" | "none" }>;
+  alignment?: "with" | "against" | "none";
 };
 
 /** Kept between ticks (state/watch.json, mirrored on the data branch). */

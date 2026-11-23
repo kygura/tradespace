@@ -8,6 +8,7 @@ import { hypertradeBoard } from "../sources/hypertrade.ts";
 import { okxFunding, okxLiquidations } from "../sources/okx.ts";
 import { binanceSymbol, bybitSymbol } from "../sources/symbols.ts";
 import type { Bar, OiPoint } from "../types.ts";
+import { hlDex, type Asset } from "./assets.ts";
 import type { CoinRaw } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
@@ -16,7 +17,7 @@ type Env = Record<string, string | undefined>;
 export type SlowCache = Record<string, { t: number; bars1h: Bar[]; oi1h: OiPoint[] | null }>;
 const SLOW_TTL_MS = 15 * 60_000;
 
-export async function collect(coins: string[], env: Env, cache: SlowCache, f: Fetch = fetch, now = Date.now()): Promise<{ raws: CoinRaw[]; venues: Record<string, string> }> {
+export async function collect(assets: Asset[], env: Env, cache: SlowCache, f: Fetch = fetch, now = Date.now()): Promise<{ raws: CoinRaw[]; venues: Record<string, string> }> {
   const venues: Record<string, string> = {};
   const note = (k: string, r: { ok: boolean; error?: string }) => {
     if (!r.ok) venues[k] = `failed: ${r.error}`;
@@ -24,38 +25,54 @@ export async function collect(coins: string[], env: Env, cache: SlowCache, f: Fe
   };
   const ctxs = await hlContexts(f); // the backbone: without it there is no tick
   venues.hyperliquid = "ok";
+  // HIP-3 dexes (equities, indices) one call each; a dex that fails only drops its own assets.
+  for (const dex of [...new Set(assets.map((a) => hlDex(a.hl)).filter(Boolean))]) {
+    const r = await settle(hlContexts(f, dex));
+    note(`hyperliquid:${dex}`, r);
+    if (r.ok) ctxs.push(...r.value);
+  }
+  const anyCex = assets.some((a) => a.cex);
+  const off = Promise.resolve({ ok: false as const, error: "n/a" });
   const [bn, bb, board] = await Promise.all([
-    settle(binanceFunding(f)),
-    settle(bybitFunding(f)),
+    anyCex ? settle(binanceFunding(f)) : off,
+    anyCex ? settle(bybitFunding(f)) : off,
     env.HYPERTRADE_URL?.trim() ? settle(hypertradeBoard(env.HYPERTRADE_URL.trim(), env.HYPERTRADE_TOKEN?.trim(), f)) : Promise.resolve(null),
   ]);
-  note("binance", bn);
-  note("bybit", bb);
+  if (anyCex) {
+    note("binance", bn);
+    note("bybit", bb);
+  }
   if (board) note("hypertrade", board);
 
-  const raws = await pool(coins, 3, async (coin): Promise<CoinRaw | null> => {
-    const ctx = ctxs.find((c) => c.coin === coin);
+  const raws = await pool(assets, 3, async (asset): Promise<CoinRaw | null> => {
+    const coin = asset.symbol;
+    const hl = asset.hl;
+    const ctx = ctxs.find((c) => c.coin === hl);
     if (!ctx) {
-      venues[`hyperliquid:${coin}`] = "not listed";
+      venues[`hyperliquid:${hl}`] = "not listed";
       return null;
     }
+    // Assets without CEX perps (equities, HIP-3 markets) skip those sources instead of failing them every tick.
+    const skip = Promise.resolve({ ok: false as const, error: "n/a" });
+    const cex = asset.cex;
     const slow = cache[coin];
     // Refetched every 15 minutes and on every new hour, so the bar that just closed is always final.
     const slowFresh = slow && now - slow.t < SLOW_TTL_MS && Math.floor(slow.t / 3_600_000) === Math.floor(now / 3_600_000);
     const [b15, b1h, okxF, oiBn, ls, lsBb, taker, liq, oi1h] = await Promise.all([
-      settle(hlCandles(coin, "15m", 72, f, now)),
-      slowFresh ? Promise.resolve({ ok: true as const, value: slow.bars1h }) : settle(hlCandles(coin, "1h", 45 * 24, f, now)),
-      settle(okxFunding(coin, f)),
-      settle(binanceOiHistory(coin, 100, f, "15m")),
-      settle(binanceLongShort(coin, f)),
-      settle(bybitLongShort(coin, f)),
-      settle(binanceTakerFlow(coin, 48, f)),
-      settle(okxLiquidations(coin, ctx.mark, f, now)),
-      slowFresh ? Promise.resolve({ ok: true as const, value: slow.oi1h }) : settle(binanceOiHistory(coin, 168, f, "1h").catch(() => bybitOiHistory(coin, 168, f, "1h"))),
+      settle(hlCandles(hl, "15m", 72, f, now)),
+      slowFresh ? Promise.resolve({ ok: true as const, value: slow.bars1h }) : settle(hlCandles(hl, "1h", 45 * 24, f, now)),
+      cex ? settle(okxFunding(coin, f)) : skip,
+      cex ? settle(binanceOiHistory(coin, 100, f, "15m")) : skip,
+      cex ? settle(binanceLongShort(coin, f)) : skip,
+      cex ? settle(bybitLongShort(coin, f)) : skip,
+      cex ? settle(binanceTakerFlow(coin, 48, f)) : skip,
+      cex ? settle(okxLiquidations(coin, ctx.mark, f, now)) : skip,
+      !cex ? Promise.resolve({ ok: true as const, value: null }) : slowFresh ? Promise.resolve({ ok: true as const, value: slow.oi1h }) : settle(binanceOiHistory(coin, 168, f, "1h").catch(() => bybitOiHistory(coin, 168, f, "1h"))),
     ]);
-    for (const [k, r] of [["hyperliquid:15m", b15], ["hyperliquid:1h", b1h], ["okx", okxF], ["binance:oi", oiBn], ["binance:ls", ls], ["bybit:ls", lsBb], ["binance:taker", taker], ["okx:liq", liq], ["oi1h", oi1h]] as const) note(`${k}`, r);
+    const checked = [["hyperliquid:15m", b15], ["hyperliquid:1h", b1h], ...(cex ? ([["okx", okxF], ["binance:oi", oiBn], ["binance:ls", ls], ["bybit:ls", lsBb], ["binance:taker", taker], ["okx:liq", liq], ["oi1h", oi1h]] as const) : [])] as const;
+    for (const [k, r] of checked) note(`${k}`, r as { ok: boolean; error?: string });
     let cexOi: CoinRaw["cexOi"] = oiBn.ok && oiBn.value.length ? { venue: "binance", points: oiBn.value } : null;
-    if (!cexOi) {
+    if (!cexOi && cex) {
       const r = await settle(bybitOiHistory(coin, 100, f, "15min"));
       note("bybit:oi", r);
       if (r.ok && r.value.length) cexOi = { venue: "bybit", points: r.value };
@@ -71,8 +88,8 @@ export async function collect(coins: string[], env: Env, cache: SlowCache, f: Fe
       bars15m: b15.ok ? b15.value : [],
       bars1h,
       funding: {
-        binance: bn.ok ? bn.value.get(binanceSymbol(coin))?.apr ?? null : null,
-        bybit: bb.ok ? bb.value.get(bybitSymbol(coin))?.apr ?? null : null,
+        binance: cex && bn.ok ? bn.value.get(binanceSymbol(coin))?.apr ?? null : null,
+        bybit: cex && bb.ok ? bb.value.get(bybitSymbol(coin))?.apr ?? null : null,
         okx: okxF.ok ? okxF.value.apr : null,
       },
       cexOi,

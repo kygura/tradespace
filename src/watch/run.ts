@@ -5,6 +5,7 @@ import { stepSweep } from "./sweep.ts";
 import { coinCandidates, dedupe, lastClosed, lineCandidates } from "./triggers.ts";
 import { cooldownBlocks, type CooldownView } from "../journal/cooldown.ts";
 import { defaultConfig, type RadarConfig } from "./config.ts";
+import { narrativeCandidates, tagEvent, type Narrative } from "./narratives.ts";
 import type { CoinRaw, CoinSnapshot, RadarEvent, WatchState, ZonesFile } from "./types.ts";
 
 export type Tick = { generatedAt: string; coins: Record<string, CoinSnapshot>; events: RadarEvent[]; state: WatchState };
@@ -14,11 +15,14 @@ export type TickOptions = {
   config?: RadarConfig;
   /** The desk's stop-out locks (src/journal/cooldown.ts), when its store is reachable. */
   cooldown?: CooldownView | null;
+  /** narratives/*.json: every event is tagged with the open ones on its asset, and they feed narrative_crowded. */
+  narratives?: Narrative[];
 };
 
 export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: number, opts: TickOptions = {}): Tick {
   const cfg = opts.config ?? defaultConfig();
   const cooldown = opts.cooldown ?? null;
+  const narratives = opts.narratives ?? [];
   const state: WatchState = structuredClone(prev);
   const coins: Record<string, CoinSnapshot> = {};
   const cands: ReturnType<typeof coinCandidates> = [];
@@ -40,13 +44,18 @@ export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: n
       });
     const snap: CoinSnapshot = { ...base, sweeps };
     coins[raw.coin] = snap;
-    cands.push(...coinCandidates(snap, done, state, cfg.triggers), ...lineCandidates(zones.lines ?? [], raw.coin, lastClosed(raw.bars1h, now)));
+    cands.push(
+      ...coinCandidates(snap, done, state, cfg.triggers),
+      ...lineCandidates(zones.lines ?? [], raw.coin, lastClosed(raw.bars1h, now)),
+      ...narrativeCandidates(snap, narratives, now, cfg.narratives),
+    );
   }
   // A zone removed from the file takes its machine with it.
   for (const k of Object.keys(state.sweeps)) if (!liveZones.has(k) && raws.some((r) => k.startsWith(`${r.coin}|`))) delete state.sweeps[k];
   const events = dedupe(cands, state, now, cfg.triggers).map((e) => {
     const blocks = cooldown ? cooldownBlocks(cooldown, e.coin, now) : [];
-    return blocks.length ? { ...e, blockedBy: blocks } : e;
+    const tagged = tagEvent(e, narratives);
+    return blocks.length ? { ...tagged, blockedBy: blocks } : tagged;
   });
   return { generatedAt: new Date(now).toISOString(), coins, events, state };
 }

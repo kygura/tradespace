@@ -7,16 +7,17 @@
 //   bun run watch --once     one tick, then exit (the GitHub Actions fallback; no server)
 //   bun run watch --dry      one tick, print the snapshot and events, write and wake nothing
 //   bun run watch --smoke    write one test file to signals/ and fire the routine once with a test text, then exit
-//   bun run watch --coins BTC,ETH
+//   bun run watch --coins BTC,NVDA   only these symbols from radar/assets.json
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { CORE } from "./config.ts";
 import { cooldownView, readCooldown, type CooldownView } from "./journal/cooldown.ts";
 import { kvFromEnv, type Kv } from "./journal/store.ts";
 import type { MarketRegime } from "./regime.ts";
 import { readRegime } from "./scan.ts";
 import { collect, type SlowCache } from "./watch/collect.ts";
 import { defaultConfig, parseConfig, parseProfiles, type Profiles, type RadarConfig } from "./watch/config.ts";
-import { ghConfig, parseZones, readFile, signalPath, stateJson, writeSignal } from "./watch/publish.ts";
+import { defaultAssets, hlDex, parseAssets, type AssetsFile } from "./watch/assets.ts";
+import { parseNarrative, type Narrative } from "./watch/narratives.ts";
+import { ghConfig, listDir, parseZones, readFile, signalPath, stateJson, writeSignal } from "./watch/publish.ts";
 import { tick } from "./watch/run.ts";
 import { smoke } from "./watch/smoke.ts";
 import { emptyWatchState, type WatchState, type ZonesFile } from "./watch/types.ts";
@@ -53,10 +54,11 @@ const opt = (f: string) => {
 };
 const dry = flag("--dry");
 const once = dry || flag("--once");
-const coins = (opt("--coins") ?? env.RADAR_COINS ?? CORE.join(","))
-  .split(",")
-  .map((s) => s.trim())
-  .filter(Boolean);
+/** --coins or RADAR_COINS narrows radar/assets.json to these symbols (a dev convenience); unset tracks the whole list. */
+const only = (() => {
+  const raw = opt("--coins") ?? env.RADAR_COINS;
+  return raw ? new Set(raw.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean)) : null;
+})();
 const intervalMs = Math.max(60, Number(env.RADAR_INTERVAL_SEC) || 300) * 1000;
 /** Ticks land this long after each interval boundary, so a 15m bar that just closed is published. */
 const OFFSET_MS = 20_000;
@@ -89,14 +91,17 @@ const control = {
   zones: { zones: [], lines: [] } as ZonesFile,
   config: defaultConfig() as RadarConfig,
   profiles: { accounts: [] } as Profiles,
-  notes: { zones: "none yet", config: "defaults", profiles: "none yet" } as Record<"zones" | "config" | "profiles", string>,
+  assets: { assets: defaultAssets() } as AssetsFile,
+  notes: { assets: "CORE", zones: "none yet", config: "defaults", profiles: "none yet", narratives: "none yet" } as Record<"assets" | "zones" | "config" | "profiles" | "narratives", string>,
 };
 const cache: SlowCache = {};
 let regime: { at: number; value: MarketRegime | null; note: string } | null = null;
 
 if (!gh && !dry) log("RADAR_GITHUB_TOKEN not set: no signal files; settings read from RADAR_CONTROL_DIR");
 
-async function readControlFile(name: "zones" | "config" | "profiles"): Promise<string | null> {
+const active = () => control.assets.assets.filter((a) => !only || only.has(a.symbol));
+
+async function readControlFile(name: "assets" | "zones" | "config" | "profiles"): Promise<string | null> {
   if (gh) return readFile(gh, gh.branch, `radar/${name}.json`);
   try {
     return readFileSync(`${env.RADAR_CONTROL_DIR ?? "radar"}/${name}.json`, "utf8");
@@ -107,16 +112,24 @@ async function readControlFile(name: "zones" | "config" | "profiles"): Promise<s
 
 async function refreshControl() {
   const where = gh ? gh.branch : (env.RADAR_CONTROL_DIR ?? "radar");
-  const step = async (name: "zones" | "config" | "profiles", apply: (text: string) => string) => {
+  const step = async (name: "assets" | "zones" | "config" | "profiles", apply: (text: string) => string) => {
     try {
       const text = await readControlFile(name);
-      control.notes[name] = text == null ? (name === "config" ? "defaults (no radar/config.json)" : `none (no radar/${name}.json on ${where})`) : apply(text);
+      control.notes[name] = text == null ? (name === "config" ? "defaults (no radar/config.json)" : name === "assets" ? "CORE crypto (no radar/assets.json)" : `none (no radar/${name}.json on ${where})`) : apply(text);
     } catch (err) {
       control.notes[name] = `kept the last good copy (${err instanceof Error ? err.message : err})`;
     }
   };
   const dropped = (d: string[]) => (d.length ? `; dropped ${d.join(", ")}` : "");
   await Promise.all([
+    step("assets", (t) => {
+      const { file, dropped: d } = parseAssets(t);
+      // An empty or fully broken list would silence the watch: keep the last good one.
+      if (!file.assets.length) throw new Error(`no usable assets${dropped(d)}`);
+      control.assets = file;
+      const eq = file.assets.filter((a) => a.class === "equity").length;
+      return `${file.assets.length} assets, ${eq} equities (updated ${file.updatedAt ?? "?"})${dropped(d)}`;
+    }),
     step("zones", (t) => {
       const { file, dropped: d } = parseZones(t);
       control.zones = file;
@@ -135,12 +148,47 @@ async function refreshControl() {
   ]);
 }
 
+/** narratives/*.json, re-read only when a file's sha changes. A file that can't be parsed is named in the note. */
+const narrativeCache = new Map<string, { sha: string; n: Narrative | null; problem?: string }>();
+let narratives: Narrative[] = [];
+async function refreshNarratives(venues: Record<string, string>) {
+  try {
+    const problems: string[] = [];
+    if (gh) {
+      const files = (await listDir(gh, gh.branch, "narratives")).filter((x) => x.name.endsWith(".json"));
+      for (const k of [...narrativeCache.keys()]) if (!files.some((x) => x.path === k)) narrativeCache.delete(k);
+      for (const x of files) {
+        if (narrativeCache.get(x.path)?.sha === x.sha) continue;
+        const text = await readFile(gh, gh.branch, x.path);
+        const r = text == null ? { narrative: null, problem: "gone" } : parseNarrative(text, x.name.replace(/\.json$/, ""));
+        narrativeCache.set(x.path, { sha: x.sha, n: r.narrative, problem: r.problem });
+      }
+    } else {
+      const dir = env.RADAR_NARRATIVES_DIR ?? "narratives";
+      narrativeCache.clear();
+      for (const name of (() => { try { return readdirSync(dir); } catch { return []; } })().filter((x) => x.endsWith(".json"))) {
+        const r = parseNarrative(readFileSync(`${dir}/${name}`, "utf8"), name.replace(/\.json$/, ""));
+        narrativeCache.set(name, { sha: "", n: r.narrative, problem: r.problem });
+      }
+    }
+    narratives = [...narrativeCache.values()].flatMap((v) => (v.n ? [v.n] : []));
+    for (const v of narrativeCache.values()) if (v.problem) problems.push(v.problem);
+    const open = narratives.filter((n) => n.status === "open").length;
+    control.notes.narratives = `${open} open of ${narratives.length}${problems.length ? `; skipped ${problems.join(", ")}` : ""}`;
+  } catch (err) {
+    control.notes.narratives = `kept the last good set (${err instanceof Error ? err.message : err})`;
+    venues.narratives = "failed";
+  }
+}
+
 /** The higher-timeframe regime (src/regime.ts, the scan's own read), refreshed hourly. */
 async function refreshRegime(now: number, venues: Record<string, string>) {
   if (regime && now - regime.at < REGIME_TTL_MS && Math.floor(regime.at / 86_400_000) === Math.floor(now / 86_400_000)) return;
   const v: Record<string, string> = {};
   try {
-    const value = await readRegime(coins, fetch, now, null, v);
+    // The regime is the scan's crypto read on Hyperliquid's main perps.
+    const crypto = active().filter((a) => a.class === "crypto" && !hlDex(a.hl)).map((a) => a.hl);
+    const value = await readRegime(crypto, fetch, now, null, v);
     regime = { at: now, value, note: v.daily ?? "ok" };
   } catch (err) {
     regime = { at: now, value: regime?.value ?? null, note: `failed: ${err instanceof Error ? err.message : err}` };
@@ -151,8 +199,12 @@ async function refreshRegime(now: number, venues: Record<string, string>) {
 async function runTick() {
   const now = Date.now();
   await refreshControl();
-  const { raws, venues } = await collect(coins, env, cache, fetch, now);
+  const nvenues: Record<string, string> = {};
+  await refreshNarratives(nvenues);
+  const assets = active();
+  const { raws, venues } = await collect(assets, env, cache, fetch, now);
   await refreshRegime(now, venues);
+  Object.assign(venues, nvenues);
   let cooldown: CooldownView | null = null;
   if (deskKv) {
     try {
@@ -162,7 +214,7 @@ async function runTick() {
       venues.desk = `failed: ${err instanceof Error ? err.message : err}`;
     }
   }
-  const t = tick(raws, control.zones, state, now, { config: control.config, cooldown });
+  const t = tick(raws, control.zones, state, now, { config: control.config, cooldown, narratives });
   state = t.state;
   const wcfg = wakeConfig(env, control.config.wake);
   const fired = warm || dry ? atOrAbove(t.events, wcfg.minSeverity) : [];
@@ -176,7 +228,9 @@ async function runTick() {
   if (gh) {
     for (const e of fired) {
       const path = signalPath(e, gh.dir);
-      const body = JSON.stringify({ event: e, snapshot: t.coins[e.coin] ?? null, regime: regime?.value ?? null, profiles: control.profiles, generatedAt: t.generatedAt }, null, 2);
+      const onAsset = narratives.filter((n) => n.status === "open" && n.assets.some((a) => a.symbol === e.coin));
+      const asset = control.assets.assets.find((a) => a.symbol === e.coin) ?? null;
+      const body = JSON.stringify({ event: e, asset, snapshot: t.coins[e.coin] ?? null, narratives: onAsset, regime: regime?.value ?? null, profiles: control.profiles, generatedAt: t.generatedAt }, null, 2);
       try {
         await writeSignal(gh, path, body, `signal: ${e.severity} ${e.kind} ${e.coin}`);
         files.push(path);
@@ -196,7 +250,7 @@ async function runTick() {
   mkdirSync("state", { recursive: true });
   writeFileSync(STATE, stateJson(state));
   lastTickAt = now;
-  log(`tick: ${raws.length}/${coins.length} coins, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}, ${files.length} file(s), wake: ${woke}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
+  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}, ${files.length} file(s), wake: ${woke}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
 }
 
 async function safeTick() {
@@ -227,7 +281,8 @@ const server = Bun.serve({
 
 let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => (stopping = true));
-log(`watch: ${coins.join(", ")} every ${intervalMs / 1000}s; health on :${server.port}; signals ${gh ? `${gh.repo}@${gh.branch}/${gh.dir}` : "off"}`);
+await refreshControl();
+log(`watch: ${active().map((a) => a.symbol).join(", ")} every ${intervalMs / 1000}s; health on :${server.port}; signals ${gh ? `${gh.repo}@${gh.branch}/${gh.dir}` : "off"}`);
 await safeTick();
 while (!stopping) {
   const next = Math.floor(Date.now() / intervalMs) * intervalMs + intervalMs + OFFSET_MS;
