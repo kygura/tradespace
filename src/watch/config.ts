@@ -131,11 +131,12 @@ export type AccountProfile = {
   label?: string;
   [k: string]: unknown;
 };
-export type Profiles = { updatedAt?: string; accounts: AccountProfile[] };
+/** `plan`: the repo path of the account plan (roles, payout cadence), passed to the reader with every signal. */
+export type Profiles = { updatedAt?: string; plan?: string; accounts: AccountProfile[] };
 
 const PROFILE_MAX_BYTES = 4_000;
 
-/** Parse radar/profiles.json. Keeps every account with an id and a platform, as written (each up to 4 KB). */
+/** Parse radar/profiles.json. Keeps every account with an id and a platform, as written (each up to 4 KB), and the plan path. */
 export function parseProfiles(text: string): { profiles: Profiles; dropped: string[] } {
   const raw = obj(JSON.parse(text));
   const dropped: string[] = [];
@@ -149,5 +150,6 @@ export function parseProfiles(text: string): { profiles: Profiles; dropped: stri
     }
     accounts.push(o as AccountProfile);
   }
-  return { profiles: { ...(typeof raw.updatedAt === "string" ? { updatedAt: raw.updatedAt.slice(0, 40) } : {}), accounts }, dropped };
+  const plan = typeof raw.plan === "string" && raw.plan.length > 0 ? { plan: raw.plan.slice(0, 120) } : {};
+  return { profiles: { ...(typeof raw.updatedAt === "string" ? { updatedAt: raw.updatedAt.slice(0, 40) } : {}), ...plan, accounts }, dropped };
 }

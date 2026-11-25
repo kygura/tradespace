@@ -64,6 +64,8 @@ export function Accounts({ state }: { state: DeskState }) {
         </HowToRead>
       </Panel>
 
+      <RolesPanel />
+
       {/* Where you are + plan */}
       <Panel>
         <PanelHeader title="$10K to $100K on both firms" />
@@ -178,6 +180,59 @@ export function Accounts({ state }: { state: DeskState }) {
 
       <LimitsPanel state={state} />
     </PageContainer>
+  )
+}
+
+// ---------- roles ----------
+
+// The account plan (docs/account-plan.md, 25 Nov 2026): what each account is for. No sizing rules here; those come
+// from the profile, the regime and the setup.
+const ROLES: Array<[AcctId, string, string]> = [
+  ['breakout', 'The big swings, held for days. Profit stays here to compound.', 'Left to build; taken when the next rung or a need calls for it.'],
+  ['propr', 'Control trades: leverage chosen per position, laddered entries at dislocations.', 'Taken early and often, never left to build. Each one needs every position closed.'],
+]
+
+function RolesPanel() {
+  return (
+    <Panel>
+      <PanelHeader title="What each account is for" />
+      <PanelBody>
+        <div className="table-scroll">
+          <table className="dt w-full text-sm border-collapse" style={{ minWidth: 560 }}>
+            <thead>
+              <tr className="border-b border-border">
+                <th className="px-2 py-1.5 label text-left">Account</th>
+                <th className="px-2 py-1.5 label text-left">Role</th>
+                <th className="px-2 py-1.5 label text-left">Payouts</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ROLES.map(([id, role, payouts]) => (
+                <tr key={id} className="border-b border-border-subtle" style={{ height: 'var(--row-h)' }}>
+                  <td className="px-2 text-left">{FIRM[id]}</td>
+                  <td className="px-2 text-left">{role}</td>
+                  <td className="px-2 text-left">{payouts}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="p-[var(--panel-pad)] flex flex-col gap-2 text-sm">
+          <p className="m-0 text-text-primary max-w-[100ch]">
+            “It’s a double bind really, but it’s what we have, so we’ll have to run with it.” Propr lets you pick the leverage, but its reserve is
+            thin and unpublished, so profit leaves Propr fast and stays on Breakout.
+          </p>
+          <ul className="m-0 pl-5 list-disc text-text-muted">
+            <li>Longs and shorts on equal footing on both accounts.</li>
+            <li>Never opposite positions across the two accounts or against any outside venue: both firms ban it, correlated assets included.</li>
+            <li>
+              Propr Max: no core slot. Its daily limit caps a multi-day index hold near 0.5x Nasdaq or 0.75x S&amp;P, the regular challenges already
+              trade indices at 10x, and it can’t hedge the crypto book. Only a small weekend-dislocation account would fit.
+            </li>
+          </ul>
+        </div>
+      </PanelBody>
+    </Panel>
   )
 }
 
