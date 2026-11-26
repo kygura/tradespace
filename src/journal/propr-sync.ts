@@ -2,7 +2,8 @@
 // (account, positions, orders, trades, leverage limits) and never places, changes or cancels anything.
 import { estimateDayStart, firmLeverage } from "../exec/execute.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
-import { ProprClient, proprBaseUrl, scrub } from "../exec/propr.ts";
+import { OPEN_ORDER_STATUSES, ProprClient, pickAttempt, proprBaseUrl, scrub } from "../exec/propr.ts";
+import type { Fetch } from "../http.ts";
 import type { GateStamp, ProprLive, Trade } from "./engine.ts";
 import { newId } from "./util.ts";
 
@@ -17,30 +18,45 @@ const first = (o: Record<string, unknown> | undefined, keys: string[]) => {
   }
   return null;
 };
-const OPEN = ["open", "pending", "partially_filled", "new", "untriggered"];
 
 export type LivePosition = { key: string; coin: string; side: "long" | "short"; qty: number; entry: number; mark: number; stop: number | null; target: number | null; opened: string | null };
 
 /** Only the reads this app needs, so nothing else on the client can be reached from here. */
 type ReadOnlyPropr = Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades">;
 
-export async function readPropr(env: Record<string, string | undefined>, now: number): Promise<{ live: ProprLive; positions: LivePosition[]; fills: Array<Record<string, unknown>> }> {
+/** How far back the sync needs the account's trades: to the start of the UTC day (the day-start balance) and to the
+ * opening of the oldest journal row still open on Propr (its closing fills). Undefined when such a row has no usable
+ * opening time: then every trade the reader can page is read, as before. */
+export function fillsSince(trades: Trade[], now: number): number | undefined {
+  const d = new Date(now);
+  let since = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  for (const t of trades) {
+    if (t.account !== "propr" || t.status !== "open" || !t.propr_key) continue;
+    const opened = Date.parse(t.opened ?? "");
+    if (!Number.isFinite(opened)) return undefined;
+    since = Math.min(since, opened);
+  }
+  return since;
+}
+
+/** `since` bounds the trades read (see fillsSince); without it every page is walked. */
+export async function readPropr(env: Record<string, string | undefined>, now: number, since?: number, f: Fetch = fetch): Promise<{ live: ProprLive; positions: LivePosition[]; fills: Array<Record<string, unknown>> }> {
   const key = env.PROPR_API_KEY?.trim();
   if (!key) throw new Error("PROPR_API_KEY is not set");
   const base = proprBaseUrl(env.PROPR_API_URL);
-  const client: ReadOnlyPropr = new ProprClient(key, base);
+  const client: ReadOnlyPropr = new ProprClient(key, base, f);
   try {
     const attempts = await client.activeAttempts();
     const wanted = env.PROPR_ACCOUNT_ID?.trim();
-    const attempt = wanted ? attempts.find((a) => a.accountId === wanted) : attempts[0];
+    const attempt = pickAttempt(attempts, wanted);
     if (!attempt) throw new Error(wanted ? "PROPR_ACCOUNT_ID is not an active Propr account" : "no active Propr account");
     const accountId = String(attempt.accountId);
     const [acct, pos, orders, trades, lev] = await Promise.all([
       client.account(accountId),
       client.positions(accountId),
       client.orders(accountId),
-      client.trades(accountId),
-      firmLeverage(base, fetch, DEFAULT_EXEC),
+      client.trades(accountId, since),
+      firmLeverage(base, f, DEFAULT_EXEC),
     ]);
     const balance = first(acct, ["balance"]);
     if (balance == null) throw new Error("account balance missing from Propr's answer");
@@ -51,7 +67,7 @@ export async function readPropr(env: Record<string, string | undefined>, now: nu
     const start = first(attempt, ["initialBalance", "startingBalance", "accountSize"]) ?? first(challenge, ["initialBalance", "startingBalance", "accountSize"]) ?? n(env.PROPR_STARTING_BALANCE);
     if (start == null) throw new Error("starting balance unknown: set PROPR_STARTING_BALANCE");
 
-    const live = orders.filter((o) => o.reduceOnly === true && OPEN.includes(String(o.status)));
+    const live = orders.filter((o) => o.reduceOnly === true && OPEN_ORDER_STATUSES.includes(String(o.status)));
     const positions: LivePosition[] = pos
       .filter((p) => (n(p.quantity) ?? 0) !== 0 && p.status !== "closed")
       .map((p) => {

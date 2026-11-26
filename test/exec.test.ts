@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { convictionScore, DEFAULT_EXEC, execConfigFromEnv } from "../src/exec/config.ts";
-import { countEntriesToday, estimateDayStart, ladderRequests, pendingLadderRisk, resolveMode, runExecutor, sweepLadders } from "../src/exec/execute.ts";
+import { countEntriesToday, estimateDayStart, ladderRequests, pendingLadderRisk, readAccount, resolveMode, runExecutor, sweepLadders } from "../src/exec/execute.ts";
 import { executionAlert, renderExecution } from "../src/exec/format.ts";
 import { accountReasons, floorQty, ladderEdge, longShotReasons, openRisk, planOrder, roundPx } from "../src/exec/guards.ts";
 import { ProprClient, proprBaseUrl, scrub } from "../src/exec/propr.ts";
+import { fillsSince, readPropr } from "../src/journal/propr-sync.ts";
 import type { AccountSnapshot } from "../src/exec/types.ts";
-import { isLadderId, isUlid, ladderId, ulid, ulidTime } from "../src/exec/ulid.ts";
+import { LADDER_ID_BUCKET_MS, idBucket, isLadderId, isUlid, ladderId, ulid, ulidTime } from "../src/exec/ulid.ts";
 import type { Features, Idea, Report } from "../src/types.ts";
 
 const NOW = Date.UTC(2026, 10, 14, 9, 13);
@@ -315,6 +316,9 @@ describe("ladder", () => {
     const lad = (rung: number) => ({ type: rung ? "limit" : "market", reduceOnly: false, status: "open", base: "BTC", createdAt: t, intentId: ladderId(NOW - 60_000, "x", rung, "entry") });
     const mine = { type: "limit", reduceOnly: false, status: "open", base: "ETH", createdAt: t, intentId: ulid(NOW, "manual") };
     expect(countEntriesToday([lad(0), lad(1), lad(2), mine], NOW)).toBe(2);
+    // Two ladders on one coin in one id bucket (a long that closed, then a short) are two entries, not one.
+    const other = (rung: number) => ({ ...lad(rung), positionSide: "short", intentId: ladderId(NOW - 60_000, "y", rung, "entry") });
+    expect(countEntriesToday([lad(0), lad(1), other(0), other(1)], NOW)).toBe(2);
   });
   test("pending risk: what unfilled rungs lose at their own stop; a rung with no stop is unknown risk", () => {
     const g = "G1";
@@ -337,11 +341,14 @@ describe("ladder housekeeping (live only)", () => {
     reduceOnly: type !== "limit" && type !== "market",
     ...extra,
   });
-  function client() {
+  function client(positionsNow: unknown[] | "down" = []) {
     const cancelled: string[] = [];
     const f = (async (input: RequestInfo | URL) => {
-      const m = /orders\/(.+)\/cancel$/.exec(decodeURIComponent(new URL(String(input)).pathname));
+      const path = decodeURIComponent(new URL(String(input)).pathname);
+      const m = /orders\/(.+)\/cancel$/.exec(path);
       if (m) cancelled.push(m[1]!);
+      if (path.endsWith("/positions") && positionsNow === "down") return new Response(JSON.stringify({ message: "upstream down" }), { status: 503 });
+      if (path.endsWith("/positions")) return new Response(JSON.stringify({ data: positionsNow }), { status: 200 });
       return new Response("{}", { status: 201 });
     }) as typeof fetch;
     return { c: new ProprClient(KEY, undefined, f), cancelled };
@@ -355,11 +362,102 @@ describe("ladder housekeeping (live only)", () => {
     expect(cancelled.sort()).toEqual(["urn:prp-order:0-stop_market", "urn:prp-order:0-take_profit_market", "urn:prp-order:1-limit", "urn:prp-order:1-stop_market", "urn:prp-order:1-take_profit_market"].sort());
     expect(out.join()).toContain("trade is closed");
   });
+  test("a fill with an empty positions read right after it is lag, not a closed trade: the stops stay", async () => {
+    // The ladder was placed a minute ago and its market rung filled; the positions list has not caught up.
+    const fresh = ladderOrders(true).map((x) => ({ ...x, intentId: ladderId(NOW - 60_000, "s", Number(x.orderId.split(":")[2]![0]), x.type === "limit" || x.type === "market" ? "entry" : x.type === "stop_market" ? "stop" : "tp") }));
+    const { c, cancelled } = client();
+    expect(await sweepLadders(c, "urn:prp-account:TEST", fresh, [], NOW, DEFAULT_EXEC)).toEqual([]);
+    expect(cancelled).toEqual([]);
+    // An old ladder whose resting rung filled a minute ago (the order's own stamp says so): the same.
+    const late = ladderOrders(true).map((x) => (x.orderId === "urn:prp-order:1-limit" ? { ...x, status: "filled", updatedAt: new Date(NOW - 60_000).toISOString() } : x));
+    const b = client();
+    expect(await sweepLadders(b.c, "urn:prp-account:TEST", late, [], NOW, DEFAULT_EXEC)).toEqual([]);
+    expect(b.cancelled).toEqual([]);
+  });
+  test("past the grace period a second read of the positions must agree before any stop is cancelled", async () => {
+    const { c, cancelled } = client([{ positionId: "P", base: "BTC", positionSide: "long", quantity: "0.02", status: "open" }]);
+    expect(await sweepLadders(c, "urn:prp-account:TEST", ladderOrders(true), [], NOW, DEFAULT_EXEC)).toEqual([]);
+    expect(cancelled).toEqual([]);
+  });
+  test("a second positions read that fails agrees with nothing: no stop is cancelled", async () => {
+    const { c, cancelled } = client("down");
+    expect(await sweepLadders(c, "urn:prp-account:TEST", ladderOrders(true), [], NOW, DEFAULT_EXEC)).toEqual([]);
+    expect(cancelled).toEqual([]);
+  });
+  describe("an old all-limit ladder whose resting rung just filled", () => {
+    // Two hours old; rung 1 (a limit) filled a minute ago and the positions list has not caught up. Propr put only
+    // createdAt on the order: that is when the rung was placed, not when it filled.
+    const placed = new Date(T0).toISOString();
+    const lad = [o(0, "limit", "open", { createdAt: placed }), o(0, "stop_market", "open"), o(0, "take_profit_market", "open"), o(1, "limit", "filled", { createdAt: placed }), o(1, "stop_market", "open"), o(1, "take_profit_market", "open")];
+    const trade = (orderId: string, at: number) => ({ orderId, executedAt: new Date(at).toISOString(), realizedPnl: "0", fee: "0" });
+
+    test("no fill time anywhere: the stops and targets stay, and the run says so", async () => {
+      const { c, cancelled } = client();
+      const out = await sweepLadders(c, "urn:prp-account:TEST", lad, [], NOW, DEFAULT_EXEC, [trade("urn:prp-order:someone-else", NOW - 60_000)]);
+      expect(cancelled).toEqual([]);
+      expect(out.join()).toMatch(/BTC: stops and targets kept/);
+    });
+    test("a trade that names the order gives the fill time: inside the grace period nothing is cancelled", async () => {
+      const { c, cancelled } = client();
+      expect(await sweepLadders(c, "urn:prp-account:TEST", lad, [], NOW, DEFAULT_EXEC, [trade("urn:prp-order:1-limit", NOW - 60_000)])).toEqual([]);
+      expect(cancelled).toEqual([]);
+    });
+    test("a trade older than the grace period, and a second read that agrees: the ladder is tidied", async () => {
+      const { c, cancelled } = client();
+      const out = await sweepLadders(c, "urn:prp-account:TEST", lad, [], NOW, DEFAULT_EXEC, [trade("urn:prp-order:1-limit", NOW - 30 * 60_000)]);
+      expect(cancelled).toHaveLength(5);
+      expect(out.join()).toContain("trade is closed");
+    });
+    test("past its TTL the unfilled entries still go, the stops stay", async () => {
+      const { c, cancelled } = client();
+      await sweepLadders(c, "urn:prp-account:TEST", lad, [], NOW + 7 * 3_600_000, DEFAULT_EXEC);
+      expect(cancelled).toEqual(["urn:prp-order:0-limit"]);
+    });
+    test("a market rung with no stamp is taken as filled by the end of its id bucket, not at the bucket's start", async () => {
+      // Bucket 09:00, really placed 09:12, run at 09:13: twelve minutes after the bucket began is past a grace
+      // period counted from there, one minute after the placement is not.
+      const born = idBucket(NOW, LADDER_ID_BUCKET_MS);
+      const young = ladderOrders(true).map((x) => ({ ...x, intentId: ladderId(born, "s", Number(x.orderId.split(":")[2]![0]), x.type === "limit" || x.type === "market" ? "entry" : x.type === "stop_market" ? "stop" : "tp") }));
+      const { c, cancelled } = client();
+      expect(NOW - born).toBeGreaterThan(DEFAULT_EXEC.ladder.closedGraceMin * 60_000);
+      expect(await sweepLadders(c, "urn:prp-account:TEST", young, [], NOW, DEFAULT_EXEC)).toEqual([]);
+      expect(cancelled).toEqual([]);
+    });
+  });
+  test("two ladders on one coin in one id bucket are swept apart: a closed long does not take a live short's stop and target", async () => {
+    const short = (rung: number, type: string, status: string) => ({ ...o(rung, type, status), orderId: `urn:prp-order:short-${rung}-${type}`, positionSide: "short", intentId: ladderId(T0, "other setup", rung, type === "limit" || type === "market" ? "entry" : type === "stop_market" ? "stop" : "tp") });
+    const liveShort = [short(0, "market", "filled"), short(0, "stop_market", "open"), short(0, "take_profit_market", "open")];
+    const shortPos = { coin: "BTC", side: "short" as const, qty: 0.02, entry: 68900, mark: 68500, stop: 70000 };
+    // The second read shows the short too, and only the short.
+    const { c, cancelled } = client([{ positionId: "P", base: "BTC", positionSide: "short", quantity: "0.02", status: "open" }]);
+    const out = await sweepLadders(c, "urn:prp-account:TEST", [...ladderOrders(true), ...liveShort], [shortPos], NOW, DEFAULT_EXEC);
+    expect(cancelled.filter((id) => id.includes("short"))).toEqual([]);
+    expect(cancelled).toHaveLength(5);
+    expect(out).toHaveLength(1);
+  });
+  test("a position spelled in another case than its orders is still the ladder's position", async () => {
+    const { c, cancelled } = client();
+    const pos = [{ coin: "btc", side: "long" as const, qty: 0.02, entry: 68900, mark: 68500, stop: 67116 }];
+    expect(await sweepLadders(c, "urn:prp-account:TEST", ladderOrders(true), pos, NOW, DEFAULT_EXEC)).toEqual([]);
+    expect(cancelled).toEqual([]);
+  });
   test("trade still open and young: nothing is touched", async () => {
     const { c, cancelled } = client();
     const pos = [{ coin: "BTC", side: "long" as const, qty: 0.02, entry: 68900, mark: 68500, stop: 67116 }];
     expect(await sweepLadders(c, "urn:prp-account:TEST", ladderOrders(true), pos, NOW, DEFAULT_EXEC)).toEqual([]);
     expect(cancelled).toEqual([]);
+  });
+  test("a resting stop Propr reports as untriggered or new counts as the position's stop", async () => {
+    const stop = (status: string) => ({ orderId: "S", type: "stop_market", status, base: "BTC", positionSide: "long", reduceOnly: true, quantity: "0.02", triggerPrice: "67000" });
+    for (const status of ["untriggered", "new", "open"]) {
+      const f = (async (input: RequestInfo | URL) => {
+        const p = new URL(String(input)).pathname;
+        const data = p.endsWith("/challenge-attempts") ? [{ accountId: "A", status: "active", initialBalance: "25000" }] : p.endsWith("/positions") ? [{ positionId: "P", base: "BTC", positionSide: "long", quantity: "0.02", entryPrice: "68900", markPrice: "68900", status: "open" }] : p.endsWith("/orders") ? [stop(status)] : [];
+        return new Response(JSON.stringify(p.endsWith("/A") ? { balance: "25000" } : { data }), { status: 200 });
+      }) as typeof fetch;
+      const a = await readAccount(new ProprClient(KEY, undefined, f), { PROPR_ACCOUNT_ID: "A" }, NOW, DEFAULT_EXEC.firm.fallbackLeverage);
+      expect([status, a.positions[0]!.stop]).toEqual([status, 67000]);
+    }
   });
   test("past its TTL with the trade open: only unfilled entries go, the stops stay", async () => {
     const { c, cancelled } = client();
@@ -406,6 +504,13 @@ describe("order shape", () => {
     expect(isUlid(ulid(NOW, "a"))).toBe(true);
     expect(ulid(NOW, "a")).toBe(ulid(NOW, "a"));
     expect(ulid(NOW, "a")).not.toBe(ulid(NOW, "b"));
+    // The time part is in the id: the same seed a millisecond later is another id, unless the time is bucketed.
+    expect(ulid(NOW + 1, "a")).not.toBe(ulid(NOW, "a"));
+    const slot = idBucket(NOW, LADDER_ID_BUCKET_MS);
+    expect(idBucket(NOW + 1, LADDER_ID_BUCKET_MS)).toBe(slot);
+    expect(idBucket(slot + LADDER_ID_BUCKET_MS - 1, LADDER_ID_BUCKET_MS)).toBe(slot);
+    expect(idBucket(slot + LADDER_ID_BUCKET_MS, LADDER_ID_BUCKET_MS)).toBe(slot + LADDER_ID_BUCKET_MS);
+    expect(isUlid(ulid(slot, "a"))).toBe(true);
   });
   test("only Propr's own https hosts, and keys are scrubbed", () => {
     expect(proprBaseUrl(undefined)).toBe("https://api.propr.xyz/v1");
@@ -430,7 +535,7 @@ const report = (over: Partial<Report> = {}): Report => ({
 });
 
 type Call = { method: string; url: string; body?: any; headers: Record<string, string> };
-function fakeNet(opts: { stopStatus?: string; limitStopStatus?: string } = {}) {
+function fakeNet(opts: { stopStatus?: string; limitStopStatus?: string; orders?: Array<Record<string, unknown>> } = {}) {
   const calls: Call[] = [];
   const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status });
   const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -449,7 +554,7 @@ function fakeNet(opts: { stopStatus?: string; limitStopStatus?: string } = {}) {
     if (path.endsWith("/trades")) return json({ data: [] });
     if (path.endsWith("/margin-config/BTC")) return json({ configId: "urn:prp-margin-config:X", leverage: "1", marginMode: "cross" });
     if (path.includes("/margin-config/") && method === "PUT") return json({ configId: "urn:prp-margin-config:X", leverage: String(body.leverage), marginMode: body.marginMode });
-    if (path.endsWith("/orders") && method === "GET") return json({ data: [] });
+    if (path.endsWith("/orders") && method === "GET") return json({ data: opts.orders ?? [] });
     if (path.endsWith("/cancel") && method === "POST") return json({}, 201);
     if (path.endsWith("/orders") && method === "POST") {
       const resting = body.orders.some((o: any) => o.type === "limit");
@@ -469,6 +574,110 @@ function fakeNet(opts: { stopStatus?: string; limitStopStatus?: string } = {}) {
   }) as typeof fetch;
   return { f, calls };
 }
+
+describe("Propr reader: every page, not the first", () => {
+  /** A Propr that pages by limit/offset and, like the real one, serves 20 rows when no limit is asked. */
+  function paged(lists: Record<string, Array<Record<string, unknown>>>, ignoreOffset = false) {
+    const urls: string[] = [];
+    const f = (async (input: RequestInfo | URL) => {
+      const u = new URL(String(input));
+      urls.push(u.pathname.replace("/v1", "") + u.search);
+      const name = Object.keys(lists).find((k) => u.pathname.endsWith(k));
+      if (!name) return new Response(JSON.stringify({ balance: "25000" }), { status: 200 });
+      const limit = Number(u.searchParams.get("limit") ?? 20);
+      const offset = ignoreOffset ? 0 : Number(u.searchParams.get("offset") ?? 0);
+      const all = lists[name]!.filter((r) => !u.searchParams.get("status") || r.status === u.searchParams.get("status"));
+      return new Response(JSON.stringify({ data: all.slice(offset, offset + limit) }), { status: 200 });
+    }) as typeof fetch;
+    return { c: new ProprClient(KEY, undefined, f), urls, f };
+  }
+  const filler = (k: number) => Array.from({ length: k }, (_, i) => ({ orderId: `old-${i}`, type: "limit", status: "cancelled", base: "ETH", reduceOnly: false, createdAt: "2026-11-01T00:00:00Z" }));
+
+  test("an open stop behind 150 older orders is still found, so its position is not read as unprotected", async () => {
+    const stop = { orderId: "S", type: "stop_market", status: "open", base: "BTC", positionSide: "long", reduceOnly: true, quantity: "0.02", triggerPrice: "67000" };
+    const { c, urls } = paged({
+      "/challenge-attempts": [{ accountId: "urn:prp-account:TEST", status: "active", initialBalance: "25000" }],
+      "/positions": [{ positionId: "P", base: "BTC", positionSide: "long", quantity: "0.02", entryPrice: "68900", markPrice: "68900", status: "open" }],
+      "/orders": [...filler(150), stop],
+      "/trades": [],
+    });
+    expect(await c.orders("urn:prp-account:TEST")).toHaveLength(151);
+    expect(urls.filter((u) => u.includes("/orders?"))).toEqual(["/accounts/urn%3Aprp-account%3ATEST/orders?limit=100&offset=0", "/accounts/urn%3Aprp-account%3ATEST/orders?limit=100&offset=100"]);
+    const a = await readAccount(c, { PROPR_ACCOUNT_ID: "urn:prp-account:TEST" }, NOW, DEFAULT_EXEC.firm.fallbackLeverage);
+    expect(a.positions[0]!.stop).toBe(67000);
+    expect(accountReasons(a, DEFAULT_EXEC)).toEqual([]);
+  });
+  test("the account is found past the first page of attempts, and a passed (funded) one counts; failed ones do not", async () => {
+    const attempts = [...Array.from({ length: 120 }, (_, i) => ({ accountId: `urn:prp-account:OLD${i}`, status: "failed" })), { accountId: "urn:prp-account:FUNDED", status: "passed", initialBalance: "50000" }];
+    const { c } = paged({ "/challenge-attempts": attempts, "/positions": [], "/orders": [], "/trades": [] });
+    expect((await c.activeAttempts()).map((a) => a.accountId)).toEqual(["urn:prp-account:FUNDED"]);
+    expect((await readAccount(c, { PROPR_ACCOUNT_ID: "urn:prp-account:FUNDED" }, NOW, DEFAULT_EXEC.firm.fallbackLeverage)).startingBalance).toBe(50_000);
+  });
+  test("with no PROPR_ACCOUNT_ID only an active challenge is picked; a passed or funded account has to be named", async () => {
+    const funded = { accountId: "urn:prp-account:FUNDED", status: "passed", initialBalance: "50000" };
+    const challenge = { accountId: "urn:prp-account:CHALLENGE", status: "active", initialBalance: "25000" };
+    const lists = { "/positions": [], "/orders": [], "/trades": [] };
+    const both = paged({ ...lists, "/challenge-attempts": [funded, challenge] });
+    expect((await readAccount(both.c, {}, NOW, DEFAULT_EXEC.firm.fallbackLeverage)).accountId).toBe("urn:prp-account:CHALLENGE");
+    expect((await readAccount(both.c, { PROPR_ACCOUNT_ID: "urn:prp-account:FUNDED" }, NOW, DEFAULT_EXEC.firm.fallbackLeverage)).accountId).toBe("urn:prp-account:FUNDED");
+    const only = paged({ ...lists, "/challenge-attempts": [funded] });
+    await expect(readAccount(only.c, {}, NOW, DEFAULT_EXEC.firm.fallbackLeverage)).rejects.toThrow("no active Propr account");
+    // The journal's sync picks the same way.
+    const sync = await readPropr({ PROPR_API_KEY: KEY }, NOW, undefined, both.f);
+    expect(sync.live.accountId).toBe("urn:prp-account:CHALLENGE");
+    await expect(readPropr({ PROPR_API_KEY: KEY }, NOW, undefined, only.f)).rejects.toThrow("no active Propr account");
+  });
+  test("an API that ignores offset does not hand the same rows back ten times: a stop is counted once", async () => {
+    // A stop for a tenth of the position among a hundred orders. Ten identical pages would add up to full cover.
+    const stop = { orderId: "S", type: "stop_market", status: "open", base: "BTC", positionSide: "long", reduceOnly: true, quantity: "0.002", triggerPrice: "67000" };
+    const { c, urls } = paged(
+      {
+        "/challenge-attempts": [{ accountId: "urn:prp-account:TEST", status: "active", initialBalance: "25000" }],
+        "/positions": [{ positionId: "P", base: "BTC", positionSide: "long", quantity: "0.02", entryPrice: "68900", markPrice: "68900", status: "open" }],
+        "/orders": [stop, ...filler(150)],
+        "/trades": Array.from({ length: 150 }, (_, i) => ({ tradeId: `T${i}`, orderId: "one order, many fills", executedAt: new Date(NOW - i * 1000).toISOString(), realizedPnl: "-1", fee: "0" })),
+      },
+      true,
+    );
+    expect(await c.orders("urn:prp-account:TEST")).toHaveLength(100);
+    // The second page brought nothing new, so there is no third.
+    expect(urls.filter((u) => u.includes("/orders?"))).toHaveLength(2);
+    const a = await readAccount(c, { PROPR_ACCOUNT_ID: "urn:prp-account:TEST" }, NOW, DEFAULT_EXEC.firm.fallbackLeverage);
+    expect(a.positions[0]!.stop).toBeNull();
+    expect(accountReasons(a, DEFAULT_EXEC).join()).toContain("without a stop");
+    // Trades are told apart by their own id, not their order's: the day's loss is counted once, fill by fill.
+    expect(a.dayStartBalance).toBe(25_100);
+  });
+  test("the journal's sync reads trades back to the start of the day or its oldest open row, not every page", async () => {
+    const trades = Array.from({ length: 450 }, (_, i) => ({ tradeId: `T${i}`, executedAt: new Date(NOW - i * 3 * 60_000).toISOString(), realizedPnl: "-1", fee: "0" }));
+    const lists = { "/challenge-attempts": [{ accountId: "urn:prp-account:TEST", status: "active", initialBalance: "25000" }], "/positions": [], "/orders": [], "/trades": trades };
+    const row = (over: Record<string, unknown>) => ({ account: "propr", status: "open", propr_key: "P", opened: new Date(NOW - 3_600_000).toISOString(), ...over }) as unknown as Parameters<typeof fillsSince>[0][number];
+    const midnight = Date.UTC(2026, 10, 14);
+    expect(fillsSince([], NOW)).toBe(midnight);
+    expect(fillsSince([row({})], NOW)).toBe(midnight);
+    const twoDays = NOW - 2 * 86_400_000;
+    expect(fillsSince([row({ opened: new Date(twoDays).toISOString() }), row({ status: "closed", opened: "2026-01-01T00:00:00Z" })], NOW)).toBe(twoDays);
+    expect(fillsSince([row({ opened: null })], NOW)).toBeUndefined();
+    const bounded = paged(lists);
+    await readPropr({ PROPR_API_KEY: KEY }, NOW, fillsSince([], NOW), bounded.f);
+    expect(bounded.urls.filter((u) => u.includes("/trades?"))).toHaveLength(2);
+    const unbounded = paged(lists);
+    await readPropr({ PROPR_API_KEY: KEY }, NOW, undefined, unbounded.f);
+    expect(unbounded.urls.filter((u) => u.includes("/trades?"))).toHaveLength(5);
+  });
+  test("pages are bounded at ten, and trades stop at the start of the day", async () => {
+    const many = paged({ "/orders": filler(1500) });
+    expect(await many.c.orders("A")).toHaveLength(1000);
+    expect(many.urls).toHaveLength(10);
+    const day = Date.UTC(2026, 10, 14);
+    const trades = Array.from({ length: 450 }, (_, i) => ({ executedAt: new Date(NOW - i * 3 * 60_000).toISOString(), realizedPnl: "-1", fee: "0" }));
+    const t = paged({ "/trades": trades });
+    const got = await t.c.trades("A", day);
+    // 09:13 back to midnight at one trade every three minutes is 185 trades: two pages, not five.
+    expect(t.urls).toHaveLength(2);
+    expect(estimateDayStart(25_000, {}, got, NOW)).toBe(25_185);
+  });
+});
 
 describe("executor end to end", () => {
   test("dry run with no key: logs the exact ladder for BTC, skips ETH, sends nothing", async () => {
@@ -519,6 +728,48 @@ describe("executor end to end", () => {
     expect(e.decisions.find((d) => d.coin === "BTC")!.status).toBe("placed");
     expect(JSON.stringify(e)).not.toContain(KEY);
     expect(renderExecution(e)).not.toContain(KEY);
+  });
+
+  test("idempotency: a re-run of the slot sends the same intent ids, whatever its clock or the report's timestamp", async () => {
+    const ids = async (now: number, generatedAt: string) => {
+      const { f, calls } = fakeNet();
+      await runExecutor({ report: report({ generatedAt }), env: LIVE, fetch: f, now });
+      const posts = calls.filter((c) => c.method === "POST" && c.url.includes("propr"));
+      expect(posts).toHaveLength(5);
+      return posts.flatMap((p) => [p.body.orderGroupId, ...p.body.orders.map((o: any) => o.intentId)]);
+    };
+    const first = await ids(NOW, new Date(NOW).toISOString());
+    expect(first.every((id) => isUlid(id))).toBe(true);
+    expect(new Set(first).size).toBe(first.length);
+    // A retry a millisecond later, and a fresh scan of the same slot two minutes later.
+    expect(await ids(NOW + 1, new Date(NOW).toISOString())).toEqual(first);
+    expect(await ids(NOW + 90_000, new Date(NOW + 80_000).toISOString())).toEqual(first);
+    // The window: the next bucket is a new ladder.
+    expect(await ids(NOW + LADDER_ID_BUCKET_MS, new Date(NOW).toISOString())).not.toEqual(first);
+  });
+
+  test("ids the account already carries are not sent again: a ladder that opened and closed in this slot is skipped, not reported as placed", async () => {
+    // Run one, to learn the slot's ids.
+    const one = fakeNet();
+    await runExecutor({ report: report(), env: LIVE, fetch: one.f, now: NOW });
+    const sent = one.calls.filter((c) => c.method === "POST" && c.url.includes("propr")).flatMap((p) => p.body.orders as Array<Record<string, unknown>>);
+    expect(sent).toHaveLength(15);
+    // The ladder filled and stopped out minutes later: every order is closed, the stop reads cancelled, no position.
+    const closed = sent.map((o, i) => ({ ...o, orderId: `urn:prp-order:old-${i}`, status: o.type === "market" ? "filled" : "cancelled", createdAt: new Date(NOW).toISOString(), updatedAt: new Date(NOW + 60_000).toISOString() }));
+    // A second run of the same slot with no memory of the first (separate repeat state): same idea, same bucket.
+    for (const env of [LIVE, { PROPR_API_KEY: KEY }]) {
+      const two = fakeNet({ orders: closed });
+      const e = await runExecutor({ report: report(), env, fetch: two.f, now: NOW + 90_000 });
+      const d = e.decisions.find((x) => x.coin === "BTC")!;
+      expect([d.status, d.reasons.join()]).toEqual(["skipped", expect.stringContaining("already sent in this slot")]);
+      // Nothing new, and above all no reduce-only market close off the old stop's "cancelled".
+      expect(two.calls.filter((c) => c.method !== "GET" && c.url.includes("propr"))).toHaveLength(0);
+      expect(executionAlert(e)?.title ?? "").not.toMatch(/sent|placed/i);
+    }
+    // The next slot is a new ladder.
+    const next = fakeNet({ orders: closed });
+    const e = await runExecutor({ report: report(), env: LIVE, fetch: next.f, now: NOW + LADDER_ID_BUCKET_MS });
+    expect(e.decisions.find((x) => x.coin === "BTC")!.status).toBe("placed");
   });
 
   test("live: a refused stop closes the position at market straight away", async () => {

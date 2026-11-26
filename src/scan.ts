@@ -8,6 +8,7 @@ import { detectSignals } from "./signals.ts";
 import { binanceFunding, binanceOiHistory } from "./sources/binance.ts";
 import { bybitFunding, bybitOiHistory } from "./sources/bybit.ts";
 import { hlCandles, hlContexts, hlFundingHistory } from "./sources/hyperliquid.ts";
+import { hypertradeBoard, type BoardRow } from "./sources/hypertrade.ts";
 import { okxFunding, okxLiquidations, okxOiHistory } from "./sources/okx.ts";
 import { refreshCycle, type CycleCache } from "./cycle/index.ts";
 import { applyRegime, assetRegime, marketRegime, type AssetRegime, type CycleOverlay, type MarketRegime } from "./regime.ts";
@@ -58,6 +59,37 @@ export async function readRegime(coins: string[], f: Fetch, now: number, cycle: 
   return marketRegime(assets, cycle);
 }
 
+/** The coin's idea for a run: the highest score among those that clear minRR, else the highest score (it goes to the
+ * watchlist). A coin's ideas share their signals, so their scores tie unless the regime weights them; then the order
+ * buildIdeas made them in stands. R:R gates here, it does not rank. */
+export function bestIdea(ideas: Idea[], cfg: Config): Idea | undefined {
+  const ranked = [...ideas].sort((a, b) => b.score - a.score);
+  return ranked.find((i) => i.rr >= cfg.minRR) ?? ranked[0];
+}
+
+/** One run's candidates (one per coin) into the idea list and the watchlist: by score, minRR and the idea cap, with a
+ * repeat marked when the same coin, side and setup was reported inside 12h within one ATR of this entry. Returns the
+ * `sent` record for the next run. The replay (src/replay.ts) calls this too, so both paths rank and dedupe alike. */
+export function selectIdeas(candidates: Idea[], atrOf: (coin: string) => number, prevSent: State["sent"], now: number, cfg: Config): { ideas: Idea[]; watch: Report["watch"]; sent: State["sent"] } {
+  const sent = Object.fromEntries(Object.entries(prevSent).filter(([, v]) => now - v.t < REPEAT_MS));
+  const ideas: Idea[] = [];
+  const watch: Report["watch"] = [];
+  for (const c of [...candidates].sort((a, b) => b.score - a.score)) {
+    if (c.rr >= cfg.minRR && ideas.length < cfg.maxIdeas) {
+      const idea = { ...c };
+      const key = `${idea.coin}:${idea.side}:${idea.setup}`;
+      const seen = sent[key];
+      idea.repeat = !!seen && Math.abs(seen.entry - idea.entry) < atrOf(idea.coin);
+      if (!idea.repeat) sent[key] = { t: now, entry: idea.entry };
+      ideas.push(idea);
+    } else {
+      const why = c.rr < cfg.minRR ? `R:R ${c.rr.toFixed(2)}, under ${cfg.minRR}` : "beyond the idea cap";
+      watch.push({ ...c, why });
+    }
+  }
+  return { ideas, watch: watch.slice(0, 5), sent };
+}
+
 /** The day's emerging perps: liquid, not in the core list, ranked by the size of the 24h move or the funding. */
 export function pickEmerging(ctxs: HlCtx[], cfg: Config): string[] {
   const core = new Set(cfg.core);
@@ -70,7 +102,7 @@ export function pickEmerging(ctxs: HlCtx[], cfg: Config): string[] {
 }
 
 export async function scan(
-  opts: { fetch?: Fetch; now?: number; config?: Config; state?: State; coins?: string[]; /** false skips the cycle overlay (default true). */ cycle?: boolean; /** Read for BGEOMETRICS_TOKEN. */ env?: Record<string, string | undefined>; /** false skips the regime read. */ regime?: boolean } = {},
+  opts: { fetch?: Fetch; now?: number; config?: Config; state?: State; coins?: string[]; /** false skips the cycle overlay (default true). */ cycle?: boolean; /** Read for BGEOMETRICS_TOKEN, HYPERTRADE_URL and HYPERTRADE_TOKEN. */ env?: Record<string, string | undefined>; /** false skips the regime read. */ regime?: boolean } = {},
 ): Promise<{ report: Report; state: State }> {
   const f = opts.fetch ?? fetch;
   const now = opts.now ?? Date.now();
@@ -133,35 +165,35 @@ export async function scan(
 
   const sizeDecimals = Object.fromEntries(universe.map((c) => [c, byCoin.get(c)!.szDecimals]).filter(([, v]) => v != null)) as Record<string, number>;
   const report: Report = { generatedAt: new Date(now).toISOString(), venues, universe, sizeDecimals, ideas: [], watch: [], signals: {}, features: {}, regime };
-  const next: State = { hlOi: { ...prev.hlOi }, sent: Object.fromEntries(Object.entries(prev.sent).filter(([, v]) => now - v.t < REPEAT_MS)), ...(cycle ? { cycle } : {}) };
+  const next: State = { hlOi: { ...prev.hlOi }, sent: prev.sent, ...(cycle ? { cycle } : {}) };
   const candidates: Idea[] = [];
+  // hypertrade's liquidation board, read once and only when a coin swept a level and HYPERTRADE_URL is set.
+  const htUrl = opts.env?.HYPERTRADE_URL?.trim();
+  let board: Map<string, BoardRow> | null | undefined;
 
   for (const d of data) {
     const feats = computeFeatures(d, now, prev.hlOi[d.coin]);
+    if (feats.sweep && htUrl) {
+      if (board === undefined) {
+        const r = await settle(hypertradeBoard(htUrl, opts.env?.HYPERTRADE_TOKEN?.trim() || undefined, f));
+        venues.hypertrade = r.ok ? "ok" : r.error;
+        board = r.ok ? r.value : null;
+      }
+      const row = board?.get(d.coin);
+      if (row) feats.sweep.hypertrade = feats.sweep.side === "low" ? row.nearestLong : row.nearestShort;
+    }
     const sigs = detectSignals(feats, cfg, d.liq);
     report.features[d.coin] = feats;
     report.signals[d.coin] = sigs;
     next.hlOi[d.coin] = { t: now, oi: d.ctx.oi };
     // The regime reweights every idea before the best one per coin is chosen, so location can change the pick.
-    const ideas = buildIdeas(d.coin, feats, sigs, cfg).map((i) => (regime ? applyRegime(i, regime) : i)).sort((a, b) => b.score - a.score);
-    const best = ideas[0];
+    const best = bestIdea(buildIdeas(d.coin, feats, sigs, cfg).map((i) => (regime ? applyRegime(i, regime) : i)), cfg);
     if (best) candidates.push(best);
   }
 
-  candidates.sort((a, b) => b.score - a.score);
-  for (const idea of candidates) {
-    if (idea.rr >= cfg.minRR && report.ideas.length < cfg.maxIdeas) {
-      const key = `${idea.coin}:${idea.side}:${idea.setup}`;
-      const seen = next.sent[key];
-      const atr = report.features[idea.coin]?.atr1h ?? 0;
-      idea.repeat = !!seen && Math.abs(seen.entry - idea.entry) < atr;
-      if (!idea.repeat) next.sent[key] = { t: now, entry: idea.entry };
-      report.ideas.push(idea);
-    } else {
-      const why = idea.rr < cfg.minRR ? `R:R ${idea.rr.toFixed(2)}, under ${cfg.minRR}` : "beyond the idea cap";
-      report.watch.push({ ...idea, why });
-    }
-  }
-  report.watch = report.watch.slice(0, 5);
+  const picked = selectIdeas(candidates, (c) => report.features[c]?.atr1h ?? 0, prev.sent, now, cfg);
+  report.ideas = picked.ideas;
+  report.watch = picked.watch;
+  next.sent = picked.sent;
   return { report, state: next };
 }

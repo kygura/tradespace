@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { DEFAULT_SCAN_TIMES, filesToPrune, nextRun, parseArgs, parseTimes } from "../src/schedule.ts";
 
 const at = (iso: string) => Date.parse(iso);
@@ -41,5 +42,21 @@ describe("parseArgs and filesToPrune", () => {
     const names = ["latest.json", "2026-11-14T09-13-00-000Z.json", "2026-11-16T09-13-00-000Z.json", "2026-11-15T09-13-00-000Z.json", "notes.txt"];
     expect(filesToPrune(names, 2)).toEqual(["2026-11-14T09-13-00-000Z.json"]);
     expect(filesToPrune(names, 10)).toEqual([]);
+  });
+});
+
+describe("one schedule for the scan", () => {
+  const root = new URL("../", import.meta.url);
+  const vercel = JSON.parse(readFileSync(new URL("vercel.json", root), "utf8")) as { schedules?: Record<string, { schedule: string; path: string }> };
+  const workflow = readFileSync(new URL(".github/workflows/scan.yml", root), "utf8");
+
+  test("Vercel holds the four slots", () => {
+    expect(vercel.schedules?.scan).toMatchObject({ schedule: "13 9,13,17,21 * * *", path: "/api/cron/scan" });
+  });
+  test("the Actions workflow has no schedule of its own, and still runs by hand", () => {
+    const code = workflow.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
+    expect(code).not.toMatch(/^\s*schedule:/m);
+    expect(code).not.toMatch(/cron:/);
+    expect(code).toMatch(/^\s*workflow_dispatch:/m);
   });
 });

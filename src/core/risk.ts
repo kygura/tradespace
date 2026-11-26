@@ -1,7 +1,8 @@
 // Guardrails for agent-placed trades. Pure functions: a ladder request, the account and the market in, a sized plan or
 // the reasons it was refused out. Every limit comes from the server's environment; nothing the caller sends can loosen
 // one. R:R is reported, never used to refuse a trade.
-import { floorQty, roundPx } from "../exec/guards.ts";
+import { DEFAULT_EXEC, execConfigFromEnv, type ExecConfig } from "../exec/config.ts";
+import { floorQty, riskBase, roundPx, sameCoinReasons, stopDistanceReasons, worstCaseLoss } from "../exec/guards.ts";
 
 export type Side = "long" | "short";
 
@@ -27,6 +28,12 @@ export type RiskConfig = {
   feePct: number;
   /** Most rungs in one ladder. */
   maxOrders: number;
+  /** PROPR_KILL, the executor's kill switch (also the desk's pause): blocks every new entry, dry runs included.
+   * Cancels, reduce-only closes and the session sweep still work under it. */
+  killed: boolean;
+  /** The scan executor's settings (src/exec/config.ts, PROPR_* env). Agent ladders run under its account and per-trade
+   * guards too: entries a day, open positions, the daily halt, stop distance, stop slip in the worst case. */
+  exec: ExecConfig;
 };
 
 export const RISK_DEFAULTS: RiskConfig = {
@@ -41,9 +48,12 @@ export const RISK_DEFAULTS: RiskConfig = {
   minOrderUsd: 11,
   feePct: 0.075,
   maxOrders: 20,
+  killed: false,
+  exec: DEFAULT_EXEC,
 };
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const TRUTHY = ["1", "true", "yes", "on"];
 const numEnv = (env: Record<string, string | undefined>, k: string) => {
   const v = env[k]?.trim();
   if (!v) return null;
@@ -68,15 +78,26 @@ export function riskConfigFromEnv(env: Record<string, string | undefined>): Risk
   const tz = env.SESSION_TZ?.trim();
   if (tz) c.timeZone = tz;
   const t = env.TRADING_ENABLED?.trim().toLowerCase();
-  if (t) c.tradingEnabled = ["1", "true", "yes", "on"].includes(t);
+  if (t) c.tradingEnabled = TRUTHY.includes(t);
+  // The same test the executor's resolveMode makes (src/exec/execute.ts).
+  c.killed = TRUTHY.includes((env.PROPR_KILL ?? "").trim().toLowerCase());
+  c.exec = execConfigFromEnv(env);
   return c;
 }
 
-/** The kill switch. `live` = the call would send orders. */
-export function killSwitchReasons(cfg: RiskConfig, live: boolean): string[] {
+/** TRADING_ENABLED alone: what every trade:execute call answers to, a cancel or a close included. `live` = the call
+ * would send orders. */
+export function tradingEnabledReasons(cfg: RiskConfig, live: boolean): string[] {
   if (cfg.tradingEnabled === false) return ["trading is switched off (TRADING_ENABLED=false)"];
   if (live && cfg.tradingEnabled !== true) return ["live orders need TRADING_ENABLED=true on the server; dry runs work without it"];
   return [];
+}
+
+/** The gate for new entries: the kill switch (PROPR_KILL, or the desk's pause), then TRADING_ENABLED. The kill switch
+ * stops entries only: a cancel, a reduce-only close and the session sweep pull risk, and must work while it is on. */
+export function killSwitchReasons(cfg: RiskConfig, live: boolean): string[] {
+  if (cfg.killed) return ["kill switch on (PROPR_KILL, or the desk is paused)"];
+  return tradingEnabledReasons(cfg, live);
 }
 
 /** "HH:MM" of `now` in a time zone. */
@@ -113,6 +134,14 @@ export type LadderInput = {
 
 export class InputError extends Error {}
 
+/** `dry_run` as sent. Absent (or null) is a dry run; only the boolean false or the string "false" is live. Anything
+ * else ("False", 0, "no"...) is an input error, never a guess: a typo must not send orders. */
+export function parseDryRun(v: unknown): boolean {
+  if (v == null || v === true || v === "true") return true;
+  if (v === false || v === "false") return false;
+  throw new InputError("dry_run: true or false (default true; only false sends orders)");
+}
+
 const posNum = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN);
 
 /** A raw request body as a ladder input, or every problem with it. `dry_run` defaults to true. */
@@ -145,7 +174,12 @@ export function parseLadderInput(raw: Record<string, unknown>): LadderInput {
   if (!(leverage >= 1)) errs.push("leverage: 1 or more");
   const reason = typeof raw.reason === "string" ? raw.reason.trim() : "";
   if (!reason) errs.push("reason: the thesis for the trade (it goes into the journal's trade review)");
-  const dry = raw.dry_run === undefined ? true : raw.dry_run === true || raw.dry_run === "true";
+  let dry = true;
+  try {
+    dry = parseDryRun(raw.dry_run);
+  } catch (e) {
+    errs.push((e as Error).message);
+  }
   if (errs.length) throw new InputError(errs.join("; "));
   return { symbol, side: side!, range_low: low, range_high: high, orders, total_risk_usd: usd, risk_pct: pct, stop, targets, leverage, dry_run: dry, reason: reason.slice(0, 4000) };
 }
@@ -183,6 +217,9 @@ export type RiskAccount = {
   openRiskUsd: number;
   /** What resting entries would add if all filled and stopped; Infinity when one has no stop. */
   pendingRiskUsd: number;
+  /** Open positions and coins with an entry order resting: no second trade on either. */
+  positions: Array<{ coin: string }>;
+  working: string[];
 };
 
 export type RiskMarket = { mid: number | null; szDecimals: number; firmMaxLeverage: number };
@@ -205,7 +242,7 @@ export type LadderPlan = {
   /** Loss at the stop if every rung fills (from the rounded size). */
   riskUsd: number;
   riskPct: number;
-  /** Risk plus fees both ways. */
+  /** Risk with the stop slipping by the executor's factor (1.5x), plus fees both ways. */
   worstLossUsd: number;
   /** R:R to each target from the average entry and from the worst rung. Reported only. */
   rr: Array<{ target: number; fromAvg: number; fromWorst: number }>;
@@ -237,16 +274,20 @@ export function ruleBufferReasons(a: RiskAccount, cfg: RiskConfig, extraLoss: nu
  * out, so a dry run can show it next to the reasons it would be refused. */
 export function planLadder(x: LadderInput, a: RiskAccount, m: RiskMarket, cfg: RiskConfig): { plan: LadderPlan | null; reasons: string[] } {
   const reasons: string[] = [];
-  reasons.push(...stopReasons(x), ...targetReasons(x));
+  const k = cfg.exec.risk;
+  reasons.push(...stopReasons(x), ...targetReasons(x), ...sameCoinReasons(a, x.symbol));
   if (x.orders > cfg.maxOrders) reasons.push(`orders: at most ${cfg.maxOrders}`);
 
   const levCap = Math.min(cfg.maxLeverage, m.firmMaxLeverage);
   if (x.leverage > levCap) reasons.push(`leverage ${x.leverage}x is over the cap of ${levCap}x (server ${cfg.maxLeverage}x, Propr ${m.firmMaxLeverage}x for ${x.symbol})`);
 
   if (!(a.equity > 0)) return { plan: null, reasons: [...reasons, "account equity unreadable"] };
-  const budget = x.total_risk_usd ?? ((x.risk_pct ?? 0) / 100) * a.equity;
-  const maxBudget = (cfg.maxRiskPct / 100) * a.equity;
-  if (budget > maxBudget + 0.005) reasons.push(`risk $${r2(budget)} is over the per-trade cap of $${r2(maxBudget)} (${cfg.maxRiskPct}% of equity)`);
+  // Like the executor: a risk % is a share of the lower of balance and equity.
+  const base = riskBase(a);
+  if (!(base > 0)) return { plan: null, reasons: [...reasons, "account balance unreadable"] };
+  const budget = x.total_risk_usd ?? ((x.risk_pct ?? 0) / 100) * base;
+  const maxBudget = (cfg.maxRiskPct / 100) * base;
+  if (budget > maxBudget + 0.005) reasons.push(`risk $${r2(budget)} is over the per-trade cap of $${r2(maxBudget)} (${cfg.maxRiskPct}% of the lower of balance and equity)`);
 
   if (stopReasons(x).length) return { plan: null, reasons };
 
@@ -257,6 +298,9 @@ export function planLadder(x: LadderInput, a: RiskAccount, m: RiskMarket, cfg: R
     if (crossing.length) reasons.push(`limit-only entries: ${crossing.length} rung${crossing.length === 1 ? "" : "s"} (${crossing.join(", ")}) would cross the current price ${m.mid}; move the range ${x.side === "long" ? "under" : "over"} it`);
   }
   const stop = roundPx(x.stop, m.szDecimals);
+  // The rung farthest from the stop: the executor measures its stop distance from there too (its first rung).
+  const worstFill = x.side === "long" ? Math.max(...prices) : Math.min(...prices);
+  reasons.push(...stopDistanceReasons(worstFill, stop, k));
   const sumDist = prices.reduce((s, p) => s + Math.abs(p - stop), 0);
   const each = floorQty(budget / sumDist, m.szDecimals);
   const notional = prices.reduce((s, p) => s + each * p, 0);
@@ -266,12 +310,11 @@ export function planLadder(x: LadderInput, a: RiskAccount, m: RiskMarket, cfg: R
   const lev = notional / a.equity;
   if (lev > x.leverage + 1e-9) reasons.push(`the size needs ${r2(lev)}x, over the ${x.leverage}x asked for: a wider stop, less risk or more leverage (cap ${levCap}x)`);
 
-  const worst = riskUsd + 2 * notional * (cfg.feePct / 100);
+  const worst = worstCaseLoss(riskUsd, notional, { stopSlipFactor: k.stopSlipFactor, feePct: cfg.feePct });
   const room = ruleBufferReasons(a, cfg, worst);
   reasons.push(...room.reasons);
 
   const avg = prices.reduce((s, p) => s + p, 0) / prices.length;
-  const worstFill = x.side === "long" ? Math.max(...prices) : Math.min(...prices);
   const targets = x.targets.map((t) => roundPx(t, m.szDecimals));
   const plan: LadderPlan = {
     symbol: x.symbol,

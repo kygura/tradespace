@@ -257,14 +257,19 @@ describe("app (Vercel shape)", () => {
   });
   test("a page load reads Propr when due, keeps the read, and doesn't read again within the minute", async () => {
     let reads = 0;
-    const readProprFn = (async () => {
+    const sinces: unknown[] = [];
+    const readProprFn = (async (_env: unknown, _now: number, since?: number) => {
       reads++;
+      sinces.push(since);
       return { live: { readAt: new Date().toISOString(), accountId: "a", startingBalance: 10_000, balance: 10_050, equity: 10_050, dayStartBalance: 10_000, openRiskUsd: 0, unprotected: [], firmLeverage: 5 }, positions: [], fills: [] };
     }) as unknown as AppDeps["readProprFn"];
     const { app, journal } = make({ PROPR_API_KEY: "k" }, { readProprFn });
     await app(req("/api/state"));
     await app(req("/api/state"));
     expect(reads).toBe(1);
+    // The sync bounds its trades read: with no open Propr row, back to the start of the UTC day.
+    const d = new Date();
+    expect(sinces).toEqual([Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())]);
     expect((await journal.meta()).propr.live?.equity).toBe(10_050);
     expect((await journal.meta()).regime?.error).toBe("offline in tests");
   });

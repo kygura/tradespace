@@ -14,6 +14,7 @@ It is the scanner half of [hypertrade](https://github.com/kygura/hypertrade) pul
 | Funding divergence | Spread of annualized funding across Hyperliquid, Binance, Bybit and OKX | ≥ 25% APR |
 | Squeeze loading | OI building ≥ 5% in 24h while the side adding pays funding and price refuses to move their way | funding ≤ −10% APR (shorts) or extreme positive (longs) |
 | Liquidation flush | OKX's public liquidation feed, one-sided | ≥ $1M, ≥ 80% one side |
+| Liquidity sweep | The last closed 4h or 1d bar (built from the 1h history) wicked through an obvious level and closed back inside: 20-bar 4h range, previous day and week high/low, the extremes of the daily history (up to 12 weeks), equal highs/lows (≥ 2 zigzag pivots within max(0.1 ATR(1d), 15 bp) in 30 days, no close beyond since) and the nearest round numbers. Levels within 0.1 ATR(1d) merge into the stronger one. z is the depth in ATR, counted as flow. The text adds OKX liquidations on the swept side inside that bar, and hypertrade's nearest liquidation cluster when `HYPERTRADE_URL` is set (`src/levels.ts`) | depth ≥ 0.25 ATR, ≥ 25% of the bar's range beyond the level, bar closed against the sweep |
 
 ## Setups
 
@@ -23,10 +24,26 @@ Signals become ideas only through a setup with a structural stop:
 - **flush_reversion**: price down and OI collapsing, so forced selling is spent. Long, stop under the flush low, target half the day's range back.
 - **squeeze_exhaustion**: price up and OI collapsing, shorts squeezed out. Short, stop over the high, target half the range back.
 - **short_squeeze_loading / long_squeeze_loading**: one side keeps adding and paying funding while price holds. Trade toward the other edge of the 72h range, stop beyond the opposite edge.
+- **sweep_reclaim**: a liquidity sweep. Long after a low sweep, short after a high one; stop beyond the wick + 0.25 ATR, target the 72h midpoint if that clears 2:1, else the far edge of the 72h range. Not in the Propr executor's setup list.
 
 Stops are never tighter than 0.75 ATR (1h), so a tight stop can't inflate R:R. Ideas under 2:1 go to the watchlist.
 
-**Score** = largest |z| among the coin's signals × confluence (1 + 0.25 per extra independent class among price, positioning and flow, capped at 1.5, as in hypertrade's `intel/diff.ts`) × R:R weight (rr / 2, capped at 1.5). Best idea per coin, top three per run. An idea already sent in the last 12h at a similar entry is marked `repeat` and not pushed again.
+**Score** = largest |z| among the coin's signals × confluence (1 + 0.25 per extra independent class among price, positioning and flow, capped at 1.5, as in hypertrade's `intel/diff.ts`). It measures how unusual the reading is, not how good the trade is. R:R is not in it: stop and target both come off the stretch, so the quoted R:R grows with the same move that makes the z, and in the replay the ideas quoted at the highest R:R reached their target least often. R:R is still shown and still gates (under 2:1 goes to the watchlist). Best idea per coin (the highest score among those that clear 2:1), top three per run. An idea already sent in the last 12h at a similar entry is marked `repeat` and not pushed again.
+
+### Replay
+
+`bun run replay` walks about 200 days of Hyperliquid 1h candles forward and reports what the scanner's own ideas did next. At each scan hour (9, 13, 17, 21 UTC) every coin is cut to what the scan would have seen (bars closed before that hour plus the hour's open as the mark), run through the same `computeFeatures`, `detectSignals`, `buildIdeas` and the scan's own ranking, cap and 12h repeat rule, and each fresh idea is graded on 1h bars: first touch of stop or target (the stop when one bar holds both), else the close after 72h, net of a 0.15% round-trip fee. Per setup and side it prints n, UTC-day clusters, hit rate, the breakeven hit rate at the mean quoted R:R, and the mean net R with a 95% interval that resamples whole days. Under 30 day clusters a row is marked insufficient. It prints numbers, not a verdict.
+
+```bash
+bun run replay                 # default list: the core coins plus nine liquid perps
+bun run replay --coins BTC,ETH --days 120 --fee 0.15 --horizon 72
+bun run replay --max-ideas 99  # lift the three-per-run cap
+bun run replay --write         # also rewrite src/replay-summary.json
+```
+
+`src/replay-summary.json` is the last committed run. Every idea in the table and in the push carries one line from it (`replay: n=…, hit …% vs …% breakeven, net …R […, …], … day clusters, price-only, window`), `replay: no evidence` for a setup the replay cannot fire, or `replay: not run` if the file is empty. Regenerate it after changing a setup, a threshold or the score.
+
+Limits, also printed with every run: it is price-only (funding flat, no OI, no liquidations), so only `fade_extension` (through "already off the extreme") and `sweep_reclaim` fire and the other setups have no evidence; no regime weighting; a fixed coin list instead of the day's emerging picks; one window; 72h outcomes overlap, so day clusters are not fully independent; entry at the hour's open with no slippage or funding.
 
 ## Universe
 
@@ -38,6 +55,8 @@ All public, read-only:
 
 - **Hyperliquid** (the backbone): marks, OI, funding, 45 days of 1h candles, 7 days of funding history.
 - **Binance, Bybit, OKX**: funding for the cross-venue spread; OI history from the first that answers (Binance, then Bybit, then OKX Rubik); OKX's liquidation feed.
+
+- **hypertrade** (optional): with `HYPERTRADE_URL` set to its `/api/platform` base (and `HYPERTRADE_TOKEN`, its read bearer, if it needs one), a scan that finds a liquidity sweep reads `GET /liqmap/board` once and attaches the nearest liquidation cluster on the swept side. The board carries no buckets, so the $ a sweep cleared is not computed. Without it, or when it fails (`venues.hypertrade`), nothing else changes.
 
 A venue that fails (Binance and Bybit refuse US IPs, for one) is listed in the report and the scan carries on. With no CEX OI history at all, OI change falls back to Hyperliquid's OI diffed against the previous run (`state/state.json`).
 
@@ -58,20 +77,27 @@ bun test
 
 `--routine` fires a Claude routine through its API trigger, but only when the run has something worth a look: a fresh idea at or above `ROUTINE_MIN_SCORE` (default 4), a Propr order sent or refused, or the executor halted. The rules are fixed code (`src/routine.ts`); the routine does the reading and writing. Off until `CLAUDE_ROUTINE_URL` and `CLAUDE_ROUTINE_TOKEN` are set. The desk's Vercel function can run the same scan on a Vercel schedule (`GET /api/cron/scan`) and has an Ask Claude button on each idea; the token stays on the server. Setup, payload and the routine's prompt: `docs/routine.md`.
 
+## Radar watch (every 5 minutes)
+
+`bun run watch` is an always-on service (one Fly machine) that measures each coin every 5 minutes by fixed code (price and volatility, the scan's regime, funding per venue, OI change, long/short, taker flow, liquidations, nearest liquidation clusters, distance to zones, an a/b/c sweep machine per zone). When a signal fires it commits one timestamped file to `signals/` and wakes the "tradespace events" routine through its API trigger; a quiet tick writes nothing. Thresholds, zones and account profiles are files in `radar/`, changed by commit without a deploy. No database, no extra branch. `.github/workflows/watch.yml` runs the same tick when Fly is down. It never trades and never reads `PROPR_*`. Setup (one command), file formats and the routine prompt: `docs/radar-watch.md`.
+
 ## Alerts every 4–8 hours
 
-Four ways, cheapest first:
+Five ways, cheapest first:
 
 1. **The Claude routine** that already runs at 9:13, 13:13, 17:13 and 21:13 (Canary time) can run this scan and post what it finds.
 2. **Your own machine**: cron `13 */6 * * * cd perp-radar && bun run scan --notify`.
-3. **GitHub Actions** (on): `.github/workflows/scan.yml` runs at 09:13, 13:13, 17:13 and 21:13 UTC, about 120 Actions minutes a month, and can also be started by hand. Each run's table is in the run's summary and its JSON in the run's artifact. Add `NTFY_TOPIC` as a repo secret to get pushes.
-4. **A server (optional)**: `src/scheduler.ts` in a small container, same four UTC slots. See the next section. Use it only instead of Actions, never alongside it, or every slot runs twice and sends duplicate alerts.
+3. **The desk's server on Vercel** (on): `vercel.json`, `schedules.scan`, calls `GET /api/cron/scan` at 09:13, 13:13, 17:13 and 21:13 UTC, the same run as `--notify --publish --routine`, with the executor only when `CRON_EXECUTE=true`. Setup and variables: `docs/routine.md`, "On the desk server (Vercel)".
+4. **GitHub Actions** (by hand only): `.github/workflows/scan.yml` has no schedule; start it with Run workflow. The run's table is in its summary and its JSON in its artifact. It keeps its own repeat state, so a hand run can repeat an alert the server already sent.
+5. **A server (optional)**: `src/scheduler.ts` in a small container, same four UTC slots. See the next section.
+
+Schedule the scan in one place only. Each of these keeps its own repeat state (the desk's store, the Actions cache, the server's `state/` folder), so two schedules on the same slots send every alert twice, fire the routine twice, and with the executor live could place the same idea twice.
 
 ## Scan on the Hetzner box (Coolify), optional
 
-Actions runs the scan today. Deploy this only if you move the scan off Actions, and then drop the `schedule:` trigger from `.github/workflows/scan.yml` (keep `workflow_dispatch`) in the same change.
+Vercel runs the scan today. Deploy this only if you move the scan off Vercel, and then remove `schedules.scan` from `vercel.json` in the same change.
 
-`bun run scheduler` stays up and runs `bun run src/cli.ts --notify --execute --publish --routine` at 09:13, 13:13, 17:13 and 21:13 UTC, the same run Actions made: state in `state/`, the Today feed to Upstash, pushes to ntfy, the Propr executor (dry run unless `PROPR_LIVE` says otherwise). Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
+`bun run scheduler` stays up and runs `bun run src/cli.ts --notify --execute --publish --routine` at 09:13, 13:13, 17:13 and 21:13 UTC, the same run as the Actions workflow: state in `state/`, the Today feed to Upstash, pushes to ntfy, the Propr executor (dry run unless `PROPR_LIVE` says otherwise). Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
 
 In Coolify:
 
@@ -152,7 +178,7 @@ The size is always the smallest of three: the risk budget (0.5%), your leverage 
 | Other positions | any open position without a full stop blocks all trading; no second trade on a coin already open or with entry orders resting (no merging, no hedging) |
 | Stale signal | skipped if the live price moved more than 0.3 ATR from the scan's entry |
 | Refused stop | if Propr fills the market rung but refuses its stop, the position is closed at market at once; a resting rung whose stop is refused is cancelled |
-| Idempotency | intent ids are derived from the scan, so a re-run can't send the same order twice |
+| Idempotency | intent ids come from the trade (account, coin, side, setup) and a 15-minute time bucket, so a re-run inside the same bucket builds the same ids. Before sending, the executor looks for those ids among the account's orders (any status, the newest thousand) and skips the idea as `already sent in this slot` when one is there; the agent ladder does the same with its one-minute bucket. How Propr itself answers a repeated intentId is not verified and not relied on. A re-run that crosses a bucket boundary gets new ids; by then the same-coin guard sees the first run's position or resting entries, if they are still there |
 
 **Modes**: `KILLED` if repo variable `PROPR_KILL` is `true` (no Propr call at all). `LIVE` only when repo variable `PROPR_LIVE` is exactly `true` **and** secret `PROPR_API_KEY` **and** repo variable `PROPR_ACCOUNT_ID` are all set, and that account is an active one. Anything else is `DRY RUN`: with the key it reads the account (GET only), without it it simulates a $25,000 account (`PROPR_SIM_BALANCE`).
 
@@ -294,7 +320,7 @@ Code: `src/intel/` (`core/` is shared with Hypertrade).
 2. In the new project, Storage → Upstash for Redis → create the free database and connect it. That sets
    `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
 3. Settings → Environment Variables: `JOURNAL_PASSWORD` (the sign-in password), `PROPR_API_KEY`,
-   `ANTHROPIC_API_KEY`, and `PROPR_ACCOUNT_ID` if there is more than one Propr account. Redeploy.
+   `ANTHROPIC_API_KEY`, and `PROPR_ACCOUNT_ID` if there is more than one Propr account, or if the account is a passed or funded one (without the id only an active challenge is read). Redeploy.
 4. Open the production URL. Without `JOURNAL_PASSWORD` or Redis the function answers with what's missing and serves
    nothing else.
 
@@ -350,19 +376,25 @@ one request with its reduce-only stop and a reduce-only take-profit per target, 
 Size comes from the risk over the summed distances to the stop. The answer shows the exact requests, the size, the risk
 in USD and the R:R to each target from the average and the worst fill. A live ladder writes a `trade_review` draft
 linked to its order ids, with `reason` as its raw notes. `propr_cancel` keeps the stops of an open position;
-`propr_close` is a reduce-only market close. All three are dry runs unless `dry_run: false`.
+`propr_close` is a reduce-only market close. All three are dry runs unless `dry_run` is exactly `false` (or the
+string `"false"`); any other value that is not `true` is a 400, never a live order. Live calls run one at a time per
+account inside one server instance, and the scan executor's live run takes the same turn (two instances can still
+race), and an MCP batch runs in the order sent. If the
+journal draft cannot be written after the orders went out, the answer is still the placed ladder, with `order_ids` and
+`journal_error`: do not send it again.
 
 Guards (server side, env only, nothing the caller sends loosens them):
 
 | Guard | Rule |
 |---|---|
 | Stop | required; under `range_low` for a long, over `range_high` for a short |
-| Risk | at most `MAX_RISK_PCT` of equity (default 1%) |
+| Risk | at most `MAX_RISK_PCT` of the lower of balance and equity (default 1%) |
+| Executor's guards | the same ones the scan's executor runs, from the same `PROPR_*` settings and the desk's: stop 0.3% to 8% from the farthest rung, 2 entries a UTC day (a ladder counts once) and 2 open positions, no new trade once half the daily limit is used, no second trade on a coin with a position or resting entries |
 | Leverage | at most `MAX_LEVERAGE` (default 5) and Propr's cap for the coin; a size that needs more than the `leverage` asked is refused |
 | Order types | entries are post-only limits; rungs that would cross the current price are refused; market orders only for stops and closes |
-| Prop rules | refused when open risk, resting entries and this ladder at their stops would leave less than `RULE_BUFFER_PCT` (default 1%) above the daily-loss or max-drawdown floor; any position or entry without a stop blocks new risk |
-| Session | after `SESSION_END` (Atlantic/Canary) no new entries; the hourly cron (`/api/cron/session-end`, `CRON_SECRET`) cancels unfilled entries once that day and writes a `market_note` draft listing open positions |
-| Kill switch | `TRADING_ENABLED=false` blocks every trade:execute call; live orders need `TRADING_ENABLED=true` |
+| Prop rules | refused when open risk, resting entries and this ladder (its stop slipping 1.5x, fees both ways) would leave less than `RULE_BUFFER_PCT` (default 1%) above the daily-loss or max-drawdown floor; any position or entry without a stop blocks new risk |
+| Session | after `SESSION_END` (Atlantic/Canary) no new entries; the hourly cron (`/api/cron/session-end`, `CRON_SECRET`; a run in the first two hours after local midnight catches up a day that was not swept, so a late `SESSION_END` is not missed; the catch-up only cancels entries created before midnight, leaves one with no creation time, and does not run when `SESSION_END` is itself before 02:00) cancels unfilled entries once that day and writes a `market_note` draft listing open positions |
+| Kill switch | `PROPR_KILL=true` or the desk's pause block every new entry (ladders, dry runs included), and so does a desk settings store that cannot be read. They do not block pulling risk: cancel, the reduce-only close and the session-end sweep still work, and need only what they always did. `TRADING_ENABLED=false` blocks every trade:execute call; live orders need `TRADING_ENABLED=true` and `PROPR_ACCOUNT_ID` |
 | Dry run | the default for every execute tool |
 | R:R | reported, never a reason to refuse |
 
@@ -444,7 +476,11 @@ when a run asks for them, instead of hypertrade's Postgres candle tables (every 
 
 The Trading Desk page opens on **Today**: every idea of today's runs with the ladder the executor would build for it (rungs, size, stop, target, R:R, Propr leverage, risk in dollars), marked **Auto** when it passes the long-shot filter and would be sent in agentic mode. Its settings (risk, leverage, rungs, ladder leverage, TTL, entries a day, pause) are saved by the page and read by the executor at the start of each run, over the repo variables.
 
-The page can only retune or pause the executor. It never sees or sets `PROPR_LIVE`, `PROPR_API_KEY` or `PROPR_ACCOUNT_ID`; its pause can turn the kill switch on, never off; every value is clamped to the same ranges as the repo variables.
+The page retunes or pauses the executor, and retuning goes both ways: its values replace the repo variables whether they are tighter or looser. Inside the fixed ranges (`src/feed.ts`, the same ones the repo variables are clamped to) it can raise leverage from the default 3x up to 10x, risk per trade from 0.5% up to 1% and entries a day from 2 up to 3, as well as lower them. What it cannot do: it never sees or sets `PROPR_LIVE`, `PROPR_API_KEY` or `PROPR_ACCOUNT_ID`, and its pause can turn the kill switch on, never off.
+
+The executor reads them from the desk's own store, the one the page saves to and the agent API reads: Redis at `KV_REST_API_URL` on whatever host it is, or the journal's files (`JOURNAL_DATA`) on a box without Redis, so `bun run scan --execute` and `bun run scheduler` must see the same variables or files as the desk. With a file store, a Supabase page's row is read too, under the desk's values, and a pause on either one pauses.
+
+If settings are kept on the desk but cannot be read at the start of a run (the store is down or answers with an error, or what is saved is not the settings object the desk writes), the executor does not run at all that run: on the repo variables alone the pause and every tightened value would be lost. The scan, the feed and the idea alerts go ahead, and the run says `Propr executor not run: settings unreadable (...)` in its log and in a push. Nothing saved yet is not a failure: the repo variables apply. The settings are read on every `--execute` run, with or without `--publish`.
 
 The scan sends each run to every target that's set:
 
@@ -456,7 +492,7 @@ The scan sends each run to every target that's set:
 1. Run `sql/trading-desk-feed.sql` once in the Supabase project the page reads (hypertrade's). Two tables, RLS on with no policies, so only the service role and the SQL editor reach them; runs older than 14 days are pruned.
 2. Repo variable `SUPABASE_URL` (`https://<ref>.supabase.co`; nothing else is accepted) and repo secret `SUPABASE_SERVICE_ROLE_KEY`.
 
-Each run then logs `Trading Desk feed: sent` and `Executor settings: page settings (saved ...)` or `repo variables (...)`. With `--execute`, `execution.previews` holds the ladder for every idea, filtered or not, against the account as it stood before the run's own orders; `execution.decisions` is still what the executor did. Previews read only public prices and Propr's public leverage limits (plus the account, read-only, when a key is set); they send nothing.
+Each run then logs `Trading Desk feed: sent` and `Executor settings: page settings (saved ...)`, `repo variables (...)` or `settings unreadable (...)`. With `--execute`, `execution.previews` holds the ladder for every idea, filtered or not, against the account as it stood before the run's own orders; `execution.decisions` is still what the executor did. Previews read only public prices and Propr's public leverage limits (plus the account, read-only, when a key is set); they send nothing.
 
 ## Output
 

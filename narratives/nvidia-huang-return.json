@@ -1,0 +1,39 @@
+{
+  "slug": "nvidia-huang-return",
+  "title": "Nvidia readmits Jensen Huang as CEO",
+  "status": "resolved",
+  "outcome": "Nvidia's board readmits Jensen Huang as CEO",
+  "odds": 1,
+  "assets": [
+    {
+      "symbol": "NVDA",
+      "ifYes": "up",
+      "note": "Recovers the drop since Nov 16"
+    },
+    {
+      "symbol": "XYZ100",
+      "ifYes": "up",
+      "note": "Tech and the indices rise with it"
+    },
+    {
+      "symbol": "BTC",
+      "ifYes": "up",
+      "note": "Risk-on with tech"
+    }
+  ],
+  "expectedBy": "2026-11-23",
+  "tells": [
+    "Board meetings",
+    "Leaks",
+    "8-K filings"
+  ],
+  "resolvedAt": "2026-11-23",
+  "resolution": "The board readmitted him as CEO. NVDA rose as much as 33% at the open, recovering almost all of the drop since Nov 16; tech and the indices rose, and BTC touched 64.3K. Expected, but sooner than expected.",
+  "history": [
+    {
+      "at": "2026-11-23",
+      "note": "Resolved as expected, sooner than expected. Lesson: a binary narrative with an expected outcome can resolve early without warning; check its tells every day.",
+      "odds": 1
+    }
+  ]
+}

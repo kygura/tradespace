@@ -9,7 +9,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
 import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type Trade } from "./engine.ts";
 import { limitsNow, pendingLoosen, rulesText, saveLimits } from "./limits.ts";
-import { mergePositions, readPropr } from "./propr-sync.ts";
+import { fillsSince, mergePositions, readPropr } from "./propr-sync.ts";
 import { newerCache, type CycleCache } from "../cycle/index.ts";
 import { readRegimeNow, regimeFit, regimeStale } from "./regime.ts";
 import type { Journal, JournalData, Meta, RegimeCache } from "./store.ts";
@@ -216,7 +216,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     syncing = (async () => {
       const now = Date.now();
       try {
-        const r = await readP(env, now);
+        const r = await readP(env, now, fillsSince((await journal.read()).trades, now));
         const meta = await journal.meta();
         meta.propr = { ...meta.propr, live: r.live, at: now };
         const res = await journal.update((d) =>

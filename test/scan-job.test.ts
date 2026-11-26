@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ASK_GAP_MS, createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
-import { LOCK_KEY, STATE_KEY, runScanJob } from "../src/scan-job.ts";
+import { LOCK_KEY, LOCK_STALE_MS, STATE_KEY, runScanJob } from "../src/scan-job.ts";
 import type { scan } from "../src/scan.ts";
 import type { Idea, Report } from "../src/types.ts";
 
@@ -68,12 +68,128 @@ describe("scheduled scan job", () => {
     expect(executed).toBe(true);
   });
 
-  test("a fresh lock means busy; a stale one is taken over", async () => {
+  const placed = { mode: "live", modeReason: "x", at: "", decisions: [{ coin: "BTC", side: "long", setup: "fade_extension", status: "placed", reasons: [] }] };
+  const DESK = { KV_REST_API_URL: "https://able-cat-123.upstash.io", KV_REST_API_TOKEN: "t" };
+  /** net(), with Upstash answering the desk-settings read with `settings` (a Response, or a throw). */
+  function deskNet(settings: () => Response) {
+    const n = net();
+    const f = (async (url: string, init: RequestInit = {}) => (String(url) === DESK.KV_REST_API_URL ? (n.calls.push({ url: String(url), body: String(init.body ?? "") }), settings()) : n.f(url, init))) as unknown as typeof fetch;
+    return { f, calls: n.calls };
+  }
+
+  test("after the executor has run, a failing store stops nothing: the order is pushed, published and sent to the routine", async () => {
     const kv = new MemoryKv();
-    await kv.set(LOCK_KEY, { startedAt: NOW - 60_000 });
-    expect((await runScanJob({ env: {}, kv, fetch: net().f, now: NOW, scanFn: fakeScan([]) })).status).toBe("busy");
-    await kv.set(LOCK_KEY, { startedAt: NOW - 7 * 60_000 });
-    expect((await runScanJob({ env: {}, kv, fetch: net().f, now: NOW, scanFn: fakeScan([]) })).status).toBe("done");
+    const set = kv.set.bind(kv);
+    kv.set = async (key, value) => {
+      if (key === STATE_KEY) throw new Error("Storage error: 503");
+      return set(key, value);
+    };
+    const { f, calls } = deskNet(() => new Response(JSON.stringify({ result: null })));
+    const env = { ...ROUTINE, ...DESK, CRON_EXECUTE: "true", NTFY_TOPIC: "topic" };
+    const res = await runScanJob({ env, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: (async () => placed) as never });
+    expect(res.status).toBe("done");
+    if (res.status !== "done") return;
+    const ntfy = calls.filter((c) => c.url.startsWith("https://ntfy.sh/"));
+    expect(ntfy.some((c) => c.body.includes("SENT BTC LONG"))).toBe(true);
+    expect(ntfy.some((c) => c.body.includes("next run can repeat"))).toBe(true);
+    expect(calls.some((c) => c.url.endsWith("/pipeline") && c.body.includes("placed"))).toBe(true);
+    const routine = calls.find((c) => c.url.includes("/routines/"));
+    expect(JSON.parse(routine!.body).text).toContain("placed BTC long");
+    expect(res.log).toContain("state: FAILED (Storage error: 503)");
+    expect(res.log.findIndex((l) => l.startsWith("ntfy (propr): sent"))).toBeLessThan(res.log.findIndex((l) => l.startsWith("state:")));
+    expect(await kv.get(LOCK_KEY)).toBeNull();
+  });
+
+  test("an executor that throws is pushed as an error, and the scan's own alerts still go out", async () => {
+    const { f, calls } = net();
+    const boom = (async () => {
+      throw new Error("propr 502");
+    }) as never;
+    const kv = new MemoryKv();
+    const res = await runScanJob({ env: { CRON_EXECUTE: "true", NTFY_TOPIC: "topic" }, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: boom });
+    expect(res.status).toBe("done");
+    const bodies = calls.filter((c) => c.url.startsWith("https://ntfy.sh/")).map((c) => c.body);
+    expect(bodies.some((b) => b.includes("propr 502") && b.includes("check the Propr account"))).toBe(true);
+    expect(bodies.some((b) => b.includes("BTC LONG"))).toBe(true);
+    expect(await kv.get(STATE_KEY)).toMatchObject({ hlOi: { BTC: { oi: 1 } } });
+  });
+
+  class NoSettingsKv extends MemoryKv {
+    override async get(key: string) {
+      if (key === "desk:settings") throw new Error("Storage error: 503");
+      return super.get(key);
+    }
+  }
+  const malformed = async () => {
+    const kv = new MemoryKv();
+    await kv.set("desk:settings", "paused");
+    return kv;
+  };
+
+  test("desk settings that cannot be read, or are not the desk's object: the executor does not run, and the run says so", async () => {
+    for (const kv of [new NoSettingsKv(), await malformed()]) {
+      const { f, calls } = net();
+      let executed = false;
+      const env = { ...DESK, CRON_EXECUTE: "true", PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a", NTFY_TOPIC: "topic" };
+      const res = await runScanJob({ env, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: (async () => ((executed = true), placed)) as never });
+      expect(executed).toBe(false);
+      expect(res.status).toBe("done");
+      if (res.status !== "done") return;
+      expect(res.report.execution).toBeUndefined();
+      expect(res.log.some((l) => l.startsWith("executor: not run, settings unreadable"))).toBe(true);
+      const ntfy = calls.filter((c) => c.url.startsWith("https://ntfy.sh/")).map((c) => c.body);
+      expect(ntfy.some((b) => b.includes("settings unreadable") && b.includes("No order was sent"))).toBe(true);
+      expect(ntfy.some((b) => b.includes("BTC LONG"))).toBe(true);
+      expect(calls.find((c) => c.url.endsWith("/pipeline"))!.body).toContain("settings unreadable");
+    }
+  });
+
+  test("the desk's pause reaches the executor from the desk's own store, whatever the feed is pointed at", async () => {
+    // A store on a host the feed does not publish to, a file-store box with no KV variables, and Upstash.
+    for (const where of [{ KV_REST_API_URL: "https://redis.internal.example", KV_REST_API_TOKEN: "t" }, {}, DESK]) {
+      const kv = new MemoryKv();
+      await kv.set("desk:settings", { settings: { paused: true, maxEntriesPerDay: 1 }, updatedAt: new Date(NOW).toISOString() });
+      const seen: Array<Record<string, string | undefined>> = [];
+      const exec = (async (o: { env: Record<string, string | undefined> }) => (seen.push(o.env), { mode: "killed", modeReason: "x", at: "", decisions: [] })) as never;
+      const res = await runScanJob({ env: { ...where, CRON_EXECUTE: "true", PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" }, kv, fetch: net().f, now: NOW, scanFn: fakeScan([idea()]), executorFn: exec });
+      expect(seen).toHaveLength(1);
+      expect([seen[0]!.PROPR_KILL, seen[0]!.PROPR_MAX_ENTRIES_PER_DAY]).toEqual(["true", "1"]);
+      if (res.status === "done") expect(res.log.join()).not.toContain("feed off");
+    }
+  });
+
+  test("the same slot delivered twice at once runs once", async () => {
+    const kv = new MemoryKv();
+    const seen: unknown[] = [];
+    const job = () => runScanJob({ env: {}, kv, fetch: net().f, now: NOW, scanFn: fakeScan([idea()], seen) });
+    const res = await Promise.all([job(), job()]);
+    expect(res.map((r) => r.status).sort()).toEqual(["busy", "done"]);
+    expect(seen.length).toBe(1);
+    const busy = res.find((r) => r.status === "busy");
+    if (busy?.status === "busy") expect(busy.startedAt).toBe(new Date(NOW).toISOString());
+  });
+
+  test("a held lock means busy; one whose holder died expires and is taken over", async () => {
+    let t = NOW;
+    const kv = new MemoryKv(() => t);
+    await kv.setNx(LOCK_KEY, { startedAt: NOW, id: "dead" }, LOCK_STALE_MS);
+    t = NOW + 60_000;
+    expect((await runScanJob({ env: {}, kv, fetch: net().f, now: t, scanFn: fakeScan([]) })).status).toBe("busy");
+    expect(await kv.get(LOCK_KEY)).toMatchObject({ id: "dead" });
+    t = NOW + LOCK_STALE_MS;
+    expect((await runScanJob({ env: {}, kv, fetch: net().f, now: t, scanFn: fakeScan([]) })).status).toBe("done");
+  });
+
+  test("a run that outlived its lock leaves the next run's lock alone", async () => {
+    let t = NOW;
+    const kv = new MemoryKv(() => t);
+    const slow = (async () => {
+      t = NOW + LOCK_STALE_MS + 1;
+      await kv.setNx(LOCK_KEY, { startedAt: t, id: "next" }, LOCK_STALE_MS);
+      return { report: report([]), state: { hlOi: {}, sent: {} } };
+    }) as unknown as typeof scan;
+    await runScanJob({ env: {}, kv, fetch: net().f, now: NOW, scanFn: slow });
+    expect(await kv.get(LOCK_KEY)).toMatchObject({ id: "next" });
   });
 
   test("the lock is released when the scan throws", async () => {

@@ -12,8 +12,9 @@ type MetaAndCtxs = [
   Array<{ markPx: string; oraclePx: string; funding: string; openInterest: string; dayNtlVlm: string; prevDayPx: string }>,
 ];
 
-export async function hlContexts(fetchFn?: Fetch): Promise<HlCtx[]> {
-  const [meta, ctxs] = await postJson<MetaAndCtxs>(hlUrl(), { type: "metaAndAssetCtxs" }, fetchFn);
+/** Contexts for the main perps, or for one HIP-3 dex ("xyz"): its markets come back named "xyz:NVDA". */
+export async function hlContexts(fetchFn?: Fetch, dex = ""): Promise<HlCtx[]> {
+  const [meta, ctxs] = await postJson<MetaAndCtxs>(hlUrl(), dex ? { type: "metaAndAssetCtxs", dex } : { type: "metaAndAssetCtxs" }, fetchFn);
   const out: HlCtx[] = [];
   meta.universe.forEach((u, i) => {
     const c = ctxs[i];
@@ -21,7 +22,8 @@ export async function hlContexts(fetchFn?: Fetch): Promise<HlCtx[]> {
     const mark = Number(c.markPx);
     if (!(mark > 0)) return;
     out.push({
-      coin: u.name,
+      // HIP-3 universes already carry the prefix; add it if one ever doesn't, so names are always unique.
+      coin: dex && !u.name.includes(":") ? `${dex}:${u.name}` : u.name,
       mark,
       oracle: Number(c.oraclePx),
       funding: Number(c.funding),

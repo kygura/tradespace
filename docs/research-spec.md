@@ -126,3 +126,21 @@ whether trades the research challenged did worse, once the sample allows it.
 lands (poll `/api/state` every 15 s while any plan is `running`, at most 4 minutes). Each plan in the plans list
 shows its research collapsed: stance as text, summary, against, positioning, sources. The Performance review shows
 the by-research table.
+
+## Signal evidence: the replay and the score
+
+- **Replay** (`src/replay.ts`, `bun run replay`): a pure walk-forward of the scanner on Hyperliquid 1h candles. At
+  scan hour t a coin is the bars closed before t plus t's open; the ideas come from the live functions
+  (`computeFeatures`, `detectSignals`, `buildIdeas`, `bestIdea`, `selectIdeas`), so the replay cannot drift from the
+  scan (`test/replay.test.ts` holds the parity and no-lookahead checks). Fresh ideas are graded to stop, target or 72h
+  on 1h bars (stop first inside one bar), net of a 0.15% round-trip fee.
+- **Output**: per setup and side, n, UTC-day clusters, hit rate, breakeven hit rate at the mean quoted R:R, mean net R
+  and its 95% day-clustered bootstrap interval; `insufficient` under 30 clusters. Facts only.
+- **Summary file**: `bun run replay --write` rewrites `src/replay-summary.json`; `src/format.ts` quotes one line of it
+  under every idea (CLI table and push). No row for a setup reads `replay: no evidence`; an empty file reads
+  `replay: not run`. The numbers are never written by hand.
+- **Limits**: price-only (only `fade_extension` and `sweep_reclaim` fire), no regime weighting, fixed coin list, one
+  window, overlapping 72h outcomes.
+- **Score**: surprise × confluence. R:R was removed from it (it ranked ideas backwards in the replay); `rr` stays a
+  field and the minRR gate stays. Any note or review that reads `score` should treat it as "how unusual", not as
+  expected value.

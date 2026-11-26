@@ -2,11 +2,21 @@
 // them ("Today" screen), and the executor's settings can come from the desk instead of repo variables.
 //   Upstash Redis (the journal web app's store): KV_REST_API_URL (repo variable) + KV_REST_API_TOKEN (secret).
 //   Supabase (the claude.ai page): SUPABASE_URL (repo variable) + SUPABASE_SERVICE_ROLE_KEY (secret).
-// Either, both or neither; each is off unless both of its settings are set. Settings come from Redis when it's set.
+// Either, both or neither; each is off unless both of its settings are set.
 //
-// The page can only tighten or retune the executor: it never sees or sets PROPR_LIVE, PROPR_API_KEY or
-// PROPR_ACCOUNT_ID, and its "paused" switch can only turn the kill switch on.
+// The executor's settings are read through the store the desk saves them to ("desk:settings" in its Kv: Redis on any
+// host, or files), not through the feed's Upstash target, so a store the feed does not publish to still pauses the
+// executor. The Supabase page's row is read as well when that store is not Redis.
+//
+// The page retunes the executor inside fixed ranges, in either direction: it can loosen as well as tighten. Over the
+// defaults it can raise leverage from 3x to 10x, risk per trade from 0.5% to 1% and entries a day from 2 to 3 (NUMERIC
+// below; the same ranges the env variables are clamped to). What it cannot do: it never sees or sets PROPR_LIVE,
+// PROPR_API_KEY or PROPR_ACCOUNT_ID, and its "paused" switch can only turn the kill switch on.
+//
+// Saved settings that cannot be read stop the executor for that run (executorSettings): running on the env's defaults
+// would drop the pause switch and every value the desk had tightened.
 import type { Fetch } from "./http.ts";
+import type { Kv } from "./journal/store.ts";
 import type { Report } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
@@ -80,8 +90,8 @@ export function settingsToEnv(raw: unknown): Record<string, string> {
   return out;
 }
 
-/** Repo env with the page's settings on top. The page can only turn the kill switch on, never off, and never touches
- * the live flag, key or account. */
+/** Repo env with the page's settings on top (they win, whether tighter or looser than the env's). The page can only
+ * turn the kill switch on, never off, and never touches the live flag, key or account. */
 export function mergeSettings(env: Env, page: Record<string, string>): Env {
   const merged: Env = { ...env, ...page };
   if (env.PROPR_KILL?.trim()) merged.PROPR_KILL = env.PROPR_KILL;
@@ -90,28 +100,75 @@ export function mergeSettings(env: Env, page: Record<string, string>): Env {
   return merged;
 }
 
-export type PageSettings = { env: Record<string, string>; updatedAt: string | null; note: string };
+/** `readable` is false when settings are kept somewhere (Redis or Supabase is set) but the read failed: what is saved
+ * there, the pause switch included, is unknown. No feed, no saved row and an empty row are all readable. */
+export type PageSettings = { env: Record<string, string>; updatedAt: string | null; note: string; readable: boolean };
 
-/** Reads the page's settings row. Any failure means repo variables only, and says why. */
+const unreadable = (why: string): PageSettings => ({ env: {}, updatedAt: null, note: `settings unreadable (${why})`, readable: false });
+
+/** The key the desk saves its settings under, in its own store (src/journal/app.ts, PUT /api/desk/settings). */
+export const DESK_SETTINGS_KEY = "desk:settings";
+type DeskStore = Pick<Kv, "get" | "kind">;
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** The desk's saved settings, read from the store the desk writes them to. Nothing saved is readable (the repo's
+ * variables apply). A store that throws, or a saved doc that is not the object the desk writes, is unreadable: what
+ * was saved, the pause included, is then unknown, and it is not taken for "nothing saved". */
+export async function fetchDeskSettings(kv: DeskStore, secrets: Array<string | undefined> = []): Promise<PageSettings> {
+  try {
+    const doc = await kv.get(DESK_SETTINGS_KEY);
+    if (doc == null) return { env: {}, updatedAt: null, note: "repo variables (no settings saved on the desk)", readable: true };
+    if (!isObject(doc) || !isObject(doc.settings)) return unreadable("the saved desk settings are malformed");
+    const e = settingsToEnv(doc.settings);
+    const at = typeof doc.updatedAt === "string" ? doc.updatedAt : null;
+    return { env: e, updatedAt: at, note: Object.keys(e).length ? `desk settings (saved ${at ?? "?"})` : "repo variables (desk settings empty)", readable: true };
+  } catch (err) {
+    // The store's own error text, with the store's token taken out should it ever carry it.
+    let why = err instanceof Error ? err.message : String(err);
+    for (const x of secrets) if (x?.trim()) why = why.split(x.trim()).join("***");
+    return unreadable(why);
+  }
+}
+
+/** The env the executor runs on: the repo's with the saved settings on top. `env` is null when the saved settings could
+ * not be read; the caller must then not run the executor at all (fail closed), and `note` says why.
+ * `kv` is the desk's own store (the scan job's, or kvFromEnv for the CLI), the same one the agent path reads
+ * (src/core/propr.ts, withDesk). When it is not Redis and the Supabase page is set, that page's row is read too: its
+ * values sit under the desk's, and a pause on either one pauses. */
+export async function executorSettings(env: Env, kv: DeskStore, f: Fetch = fetch): Promise<{ env: Env | null; note: string }> {
+  let page = await fetchDeskSettings(kv, [env.KV_REST_API_TOKEN, env.UPSTASH_REDIS_REST_TOKEN]);
+  if (page.readable && kv.kind !== "redis" && feedTarget(env)) {
+    const sb = await fetchPageSettings({ SUPABASE_URL: env.SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY: env.SUPABASE_SERVICE_ROLE_KEY }, f);
+    if (!sb.readable) page = sb;
+    else if (Object.keys(sb.env).length) {
+      const kill = sb.env.PROPR_KILL === "true" || page.env.PROPR_KILL === "true";
+      page = { ...page, env: { ...sb.env, ...page.env, ...(kill ? { PROPR_KILL: "true" } : {}) }, note: Object.keys(page.env).length ? `${page.note}, over ${sb.note}` : sb.note };
+    }
+  }
+  return { env: page.readable ? mergeSettings(env, page.env) : null, note: page.note };
+}
+
+/** Reads the page's settings row. `readable: false` on any failure, with the reason in `note`. */
 export async function fetchPageSettings(env: Env, f: Fetch = fetch): Promise<PageSettings> {
   const rt = redisTarget(env);
   if (rt) return fetchRedisSettings(rt, f);
   const t = feedTarget(env);
-  if (!t) return { env: {}, updatedAt: null, note: "repo variables (feed off)" };
+  if (!t) return { env: {}, updatedAt: null, note: "repo variables (feed off)", readable: true };
   try {
     const r = await f(`${t.url}/rest/v1/perp_radar_settings?id=eq.1&select=settings,updated_at`, {
       headers: headers(t),
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
-    if (!r.ok) return { env: {}, updatedAt: null, note: `repo variables (settings unreadable: ${r.status})` };
+    if (!r.ok) return unreadable(String(r.status));
     const rows = (await r.json()) as Array<{ settings?: unknown; updated_at?: string }>;
+    if (!Array.isArray(rows)) return unreadable("unexpected reply");
     const row = rows[0];
-    if (!row) return { env: {}, updatedAt: null, note: "repo variables (no settings saved on the page)" };
+    if (!row) return { env: {}, updatedAt: null, note: "repo variables (no settings saved on the page)", readable: true };
     const e = settingsToEnv(row.settings);
-    return { env: e, updatedAt: row.updated_at ?? null, note: Object.keys(e).length ? `page settings (saved ${row.updated_at ?? "?"})` : "repo variables (page settings empty)" };
+    return { env: e, updatedAt: row.updated_at ?? null, note: Object.keys(e).length ? `page settings (saved ${row.updated_at ?? "?"})` : "repo variables (page settings empty)", readable: true };
   } catch (err) {
-    return { env: {}, updatedAt: null, note: `repo variables (settings unreadable: ${scrubKey(err instanceof Error ? err.message : String(err), t)})` };
+    return unreadable(scrubKey(err instanceof Error ? err.message : String(err), t));
   }
 }
 
@@ -229,11 +286,12 @@ async function publishRedis(report: Report, t: FeedTarget, settingsNote: string,
 async function fetchRedisSettings(t: FeedTarget, f: Fetch): Promise<PageSettings> {
   try {
     const res = (await redisCall(t, "", ["GET", REDIS_KEYS.settings], f)) as { result?: string | null } | null;
-    if (!res?.result) return { env: {}, updatedAt: null, note: "repo variables (no settings saved on the desk)" };
+    if (!res || typeof res !== "object" || !("result" in res)) return unreadable("unexpected reply");
+    if (res.result == null) return { env: {}, updatedAt: null, note: "repo variables (no settings saved on the desk)", readable: true };
     const doc = JSON.parse(res.result) as { settings?: unknown; updatedAt?: string };
     const e = settingsToEnv(doc.settings);
-    return { env: e, updatedAt: doc.updatedAt ?? null, note: Object.keys(e).length ? `desk settings (saved ${doc.updatedAt ?? "?"})` : "repo variables (desk settings empty)" };
+    return { env: e, updatedAt: doc.updatedAt ?? null, note: Object.keys(e).length ? `desk settings (saved ${doc.updatedAt ?? "?"})` : "repo variables (desk settings empty)", readable: true };
   } catch (err) {
-    return { env: {}, updatedAt: null, note: `repo variables (settings unreadable: ${scrubKey(err instanceof Error ? err.message : String(err), t)})` };
+    return unreadable(scrubKey(err instanceof Error ? err.message : String(err), t));
   }
 }
