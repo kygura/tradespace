@@ -232,9 +232,11 @@ as a test. It exits nonzero if either fails. By
 hand it's `fly deploy --ha=false` from the repo root: `fly.toml` sits there and names `deploy/watch.Dockerfile`.
 
 - `RADAR_GITHUB_TOKEN`: a fine-grained GitHub token for `kygura/tradespace` only, *Contents: read and write*.
-- `RADAR_ROUTINE_TOKEN`: the tradespace events routine's API token, the same value as `CLAUDE_ROUTINE_TOKEN` in the
-  Vercel project. If it's lost: claude.ai, the routine, its API trigger, **Generate token**, then update Vercel and
-  the repo secret `CLAUDE_ROUTINE_TOKEN` too.
+- `CLAUDE_ROUTINE_TOKEN`: the tradespace events routine's API token, the same name and value as on the Vercel project
+  and in the repo secrets. It used to be `RADAR_ROUTINE_TOKEN` here; the watch still reads that name as a fallback.
+  Generating a new token revokes the old one, so set the new one in all three places at once: claude.ai, the routine,
+  its API trigger, **Generate token**; then this script (or `fly secrets set CLAUDE_ROUTINE_TOKEN=...`), Vercel's
+  `CLAUDE_ROUTINE_TOKEN` plus a redeploy, and the repo secret `CLAUDE_ROUTINE_TOKEN`.
 
 The fallback workflow uses the repo secret `CLAUDE_ROUTINE_TOKEN` and the workflow's own `GITHUB_TOKEN`; nothing to
 set beyond that. Optional Fly secrets: `KV_REST_API_URL` and `KV_REST_API_TOKEN` (the desk's cooldowns, read only),

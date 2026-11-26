@@ -1,7 +1,8 @@
 // A fired signal wakes the interpretation layer at once: one POST to the "tradespace events" routine's API trigger
 // (the same routine and token the scan fires, src/routine.ts), and optionally an ntfy push with the bare facts.
 // Never during quiet hours, never more than once per RADAR_WAKE_MIN_GAP_MIN, never retried (a retry starts a second
-// session). Off until the token is set (RADAR_ROUTINE_TOKEN, or the scan's CLAUDE_ROUTINE_TOKEN).
+// session). Off until CLAUDE_ROUTINE_TOKEN is set (the same name and token as the scan's; the old RADAR_ROUTINE_TOKEN
+// is still read as a fallback until Fly's secrets are renamed).
 import type { Fetch } from "../http.ts";
 import { notify } from "../notify.ts";
 import { MAX_TEXT, ROUTINE_BETA } from "../routine.ts";
@@ -14,7 +15,7 @@ export type WakeConfig = { minSeverity: Severity; quiet: { from: number; to: num
 
 const RANK: Record<Severity, number> = { low: 0, medium: 1, high: 2 };
 
-/** The "tradespace events" routine (docs/routine.md). RADAR_ROUTINE_URL or CLAUDE_ROUTINE_URL overrides it. */
+/** The "tradespace events" routine (docs/routine.md). CLAUDE_ROUTINE_URL overrides it. */
 export const DEFAULT_ROUTINE_URL = "https://api.anthropic.com/v1/claude_code/routines/trig_01XYmgZ4MZWToa4JgpNrBtFn/fire";
 
 /** The events at or above a severity: the ones that count as fired signals. */
@@ -22,8 +23,8 @@ export const atOrAbove = (events: RadarEvent[], min: Severity) => events.filter(
 
 export function routineTarget(env: Env): { url: string; token: string | null } {
   return {
-    url: env.RADAR_ROUTINE_URL?.trim() || env.CLAUDE_ROUTINE_URL?.trim() || DEFAULT_ROUTINE_URL,
-    token: env.RADAR_ROUTINE_TOKEN?.trim() || env.CLAUDE_ROUTINE_TOKEN?.trim() || null,
+    url: env.CLAUDE_ROUTINE_URL?.trim() || env.RADAR_ROUTINE_URL?.trim() || DEFAULT_ROUTINE_URL,
+    token: env.CLAUDE_ROUTINE_TOKEN?.trim() || env.RADAR_ROUTINE_TOKEN?.trim() || null,
   };
 }
 
@@ -81,7 +82,7 @@ export function wakeText(events: RadarEvent[], coins: Record<string, CoinSnapsho
 /** POSTs text to the routine's fire endpoint, once (never retried). Returns "sent", "failed (...)" or "skipped (...)". */
 export async function postRoutine(text: string, env: Env, f: Fetch = fetch): Promise<string> {
   const { url, token } = routineTarget(env);
-  if (!token) return "skipped (RADAR_ROUTINE_TOKEN not set)";
+  if (!token) return "skipped (CLAUDE_ROUTINE_TOKEN not set)";
   try {
     const r = await f(url, {
       method: "POST",
