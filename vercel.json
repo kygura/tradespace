@@ -5,10 +5,11 @@
   "installCommand": "bun install",
   "buildCommand": "bun run build:web",
   "outputDirectory": "vercel-static",
-  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ':(exclude)signals' ':(exclude)radar' ':(exclude)narratives'",
+  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ':(exclude)signals' ':(exclude)radar'",
   "functions": {
     "api/server.ts": {
-      "maxDuration": 300
+      "maxDuration": 300,
+      "includeFiles": "narratives/**"
     }
   },
   "rewrites": [

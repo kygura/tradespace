@@ -14,6 +14,8 @@ import { refreshCycle, type CycleCache } from "./cycle/index.ts";
 import { applyRegime, assetRegime, marketRegime, type AssetRegime, type CycleOverlay, type MarketRegime } from "./regime.ts";
 import { binanceSymbol, bybitSymbol } from "./sources/symbols.ts";
 import type { CoinData, FundingQuote, HlCtx, Idea, Report, Venue } from "./types.ts";
+import type { LoadedNarratives } from "./narratives-load.ts";
+import { tagIdea } from "./watch/narratives.ts";
 
 export type State = {
   /** Hyperliquid OI per coin at the last run: the OI fallback when no CEX history answers. */
@@ -102,7 +104,7 @@ export function pickEmerging(ctxs: HlCtx[], cfg: Config): string[] {
 }
 
 export async function scan(
-  opts: { fetch?: Fetch; now?: number; config?: Config; state?: State; coins?: string[]; /** false skips the cycle overlay (default true). */ cycle?: boolean; /** Read for BGEOMETRICS_TOKEN, HYPERTRADE_URL and HYPERTRADE_TOKEN. */ env?: Record<string, string | undefined>; /** false skips the regime read. */ regime?: boolean } = {},
+  opts: { fetch?: Fetch; now?: number; config?: Config; state?: State; coins?: string[]; /** false skips the cycle overlay (default true). */ cycle?: boolean; /** Read for BGEOMETRICS_TOKEN, HYPERTRADE_URL and HYPERTRADE_TOKEN. */ env?: Record<string, string | undefined>; /** false skips the regime read. */ regime?: boolean; /** Open narratives (src/narratives-load.ts): each idea is tagged with the ones on its coin. */ narratives?: LoadedNarratives } = {},
 ): Promise<{ report: Report; state: State }> {
   const f = opts.fetch ?? fetch;
   const now = opts.now ?? Date.now();
@@ -165,6 +167,13 @@ export async function scan(
 
   const sizeDecimals = Object.fromEntries(universe.map((c) => [c, byCoin.get(c)!.szDecimals]).filter(([, v]) => v != null)) as Record<string, number>;
   const report: Report = { generatedAt: new Date(now).toISOString(), venues, universe, sizeDecimals, ideas: [], watch: [], signals: {}, features: {}, regime };
+  const ns = opts.narratives?.list ?? [];
+  if (opts.narratives) venues.narratives = opts.narratives.note;
+  // Narratives annotate an idea and change nothing else about it: a bias on the setup, never a filter or a weight.
+  const withNarratives = (i: Idea, fundingApr: number): Idea => {
+    const n = ns.length ? tagIdea(i, ns, fundingApr) : null;
+    return n ? { ...i, narratives: n } : i;
+  };
   const next: State = { hlOi: { ...prev.hlOi }, sent: prev.sent, ...(cycle ? { cycle } : {}) };
   const candidates: Idea[] = [];
   // hypertrade's liquidation board, read once and only when a coin swept a level and HYPERTRADE_URL is set.
@@ -188,7 +197,7 @@ export async function scan(
     next.hlOi[d.coin] = { t: now, oi: d.ctx.oi };
     // The regime reweights every idea before the best one per coin is chosen, so location can change the pick.
     const best = bestIdea(buildIdeas(d.coin, feats, sigs, cfg).map((i) => (regime ? applyRegime(i, regime) : i)), cfg);
-    if (best) candidates.push(best);
+    if (best) candidates.push(withNarratives(best, feats.fundingApr));
   }
 
   const picked = selectIdeas(candidates, (c) => report.features[c]?.atr1h ?? 0, prev.sent, now, cfg);

@@ -155,6 +155,19 @@ describe("scan end to end on a fake exchange", () => {
     expect(seen.some((u) => u.includes("coinmetrics") || u.includes("bitcoin-data"))).toBe(false);
     expect(again.state.cycle).toBe(prev.cycle);
   });
+  test("narratives annotate the ideas and change nothing else about them", async () => {
+    const cfg = { ...DEFAULT_CONFIG, core: ["BTC"], emergingSlots: 1 };
+    const n = (coin: string) => ({ slug: `n-${coin}`, title: `${coin} narrative`, status: "open" as const, outcome: "x", odds: 0.8, assets: [{ symbol: coin, ifYes: "up" as const }], tells: [], history: [] });
+    const plain = await scan({ fetch: fakeFetch, now: NOW, config: cfg, cycle: false });
+    const tagged = await scan({ fetch: fakeFetch, now: NOW, config: cfg, cycle: false, narratives: { list: [n("BTC"), n("PUMPY")], note: "2 open of 2 (test)" } });
+    expect(tagged.report.venues.narratives).toBe("2 open of 2 (test)");
+    const strip = (r: typeof plain.report) => [...r.ideas, ...r.watch].map(({ narratives, ...rest }) => rest);
+    expect(strip(tagged.report)).toEqual(strip(plain.report));
+    for (const i of [...tagged.report.ideas, ...tagged.report.watch]) {
+      expect(i.narratives?.tags.map((t) => t.slug)).toEqual([`n-${i.coin}`]);
+      expect(i.narratives?.alignment).toBe(i.side === "long" ? "with" : "against");
+    }
+  });
 });
 
 describe("hyperliquid parsing on a recorded metaAndAssetCtxs answer (from hypertrade's fixtures)", () => {

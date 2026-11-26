@@ -20,6 +20,7 @@ import { kvFromEnv } from "./journal/store.ts";
 import { fireRoutine } from "./routine.ts";
 import { notify } from "./notify.ts";
 import { scan, emptyState, type State } from "./scan.ts";
+import { loadNarratives } from "./narratives-load.ts";
 
 const args = process.argv.slice(2);
 const flag = (n: string) => args.includes(`--${n}`);
@@ -42,7 +43,8 @@ function loadState(): State {
 const coins = opt("coins")?.split(",").map((s) => s.trim()).filter(Boolean);
 // The regime's cycle overlay is computed once a UTC day and kept in the state file; CYCLE=off skips it.
 const cycle = process.env.CYCLE?.trim().toLowerCase() !== "off";
-const { report, state } = await scan({ config: DEFAULT_CONFIG, state: loadState(), coins, cycle, env: process.env });
+const narratives = await loadNarratives(process.env);
+const { report, state } = await scan({ config: DEFAULT_CONFIG, state: loadState(), coins, cycle, env: process.env, narratives });
 let settingsNote = "repo variables";
 let execSkipped: string | null = null;
 if (flag("execute")) {

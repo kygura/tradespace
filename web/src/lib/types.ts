@@ -131,6 +131,28 @@ export interface Idea {
   rr: number
   thesis?: string
   regime?: { note?: string } | null
+  /** The open narratives on this coin, as the scan read them (src/watch/narratives.ts, tagIdea). */
+  narratives?: IdeaNarratives | null
+}
+
+export type NarrativeAlignment = 'with' | 'against' | 'none'
+
+export interface IdeaNarrativeTag {
+  slug: string
+  title: string
+  outcome?: string
+  odds: number
+  expected: 'up' | 'down' | null
+  expectedBy: string | null
+  alignment: NarrativeAlignment
+  /** Where the crowd leans by funding against the move the narrative expects. */
+  crowd: 'with' | 'against' | null
+}
+
+export interface IdeaNarratives {
+  tags: IdeaNarrativeTag[]
+  alignment: NarrativeAlignment
+  note?: string
 }
 
 export interface LadderPlan {

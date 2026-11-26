@@ -31,6 +31,7 @@ export function ideaLines(i: Idea): string[] {
     `  invalid: ${i.invalidation}`,
     `  ${replayNote(i.setup)}`,
     ...(i.regime ? [`  regime: ${i.regime.note}`] : []),
+    ...(i.narratives ? [`  ${i.narratives.note}`] : []),
   ];
 }
 
@@ -85,7 +86,7 @@ export function alertText(r: Report): { title: string; body: string } | null {
   if (!fresh.length) return null;
   const title = `perp-radar: ${fresh.map((i) => `${i.coin} ${i.side}`).join(", ")}`;
   const body = fresh
-    .map((i) => `${i.coin} ${i.side.toUpperCase()} (${i.setup.replace(/_/g, " ")}) R:R ${i.rr.toFixed(1)}\nentry ${px(i.entry)} · stop ${px(i.stop)} · target ${px(i.target)}\n${i.signals.map((s) => s.text).join("; ")}\n${replayNote(i.setup)}${i.regime ? `\n${i.regime.note}` : ""}`)
+    .map((i) => `${i.coin} ${i.side.toUpperCase()} (${i.setup.replace(/_/g, " ")}) R:R ${i.rr.toFixed(1)}\nentry ${px(i.entry)} · stop ${px(i.stop)} · target ${px(i.target)}\n${i.signals.map((s) => s.text).join("; ")}\n${replayNote(i.setup)}${i.regime ? `\n${i.regime.note}` : ""}${i.narratives ? `\n${i.narratives.note}` : ""}`)
     .join("\n\n") + (r.regime ? `\n\nRegime: ${r.regime.label.replace("_", " ")}${r.regime.zone && r.regime.label === "range" ? ` (${r.regime.zone})` : ""}, change risk ${r.regime.changeRisk.score}` : "");
   return { title, body };
 }

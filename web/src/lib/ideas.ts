@@ -1,5 +1,5 @@
 // Today's ideas and the accounts plan, as the old desk page worked them out. Pure.
-import type { Account, AcctId, Decision, FeedRegime, Idea, LadderPlan, Preview, Run } from './types'
+import type { Account, AcctId, Decision, FeedRegime, Idea, IdeaNarrativeTag, IdeaNarratives, LadderPlan, Preview, Run } from './types'
 
 export interface IdeaRow {
   key: string
@@ -33,6 +33,25 @@ export function todayIdeas(runs: readonly Run[]): IdeaRow[] {
 export function ladderRungs(idea: Idea, plan?: LadderPlan): number[] {
   const rungs = (plan?.rungs ?? []).map((r) => r.px).filter((p) => Number.isFinite(p) && p > 0)
   return rungs.length ? rungs : [idea.entry]
+}
+
+/** The narrative column: the idea's overall stance, or null when no open narrative touches its coin. */
+export function narrativeBadge(n: IdeaNarratives | null | undefined): { label: string; tone: 'green' | 'red' | 'gray' } | null {
+  if (!n?.tags?.length) return null
+  const odds = n.tags.length === 1 ? ` ${Math.round(n.tags[0]!.odds * 100)}%` : ''
+  if (n.alignment === 'with') return { label: `With narrative${odds}`, tone: 'green' }
+  if (n.alignment === 'against') return { label: `Against narrative${odds}`, tone: 'red' }
+  return { label: n.tags.length > 1 ? 'Narratives split' : 'Narrative, no view', tone: 'gray' }
+}
+
+/** One line per narrative on the idea's detail: stance, title, odds, expected move and date, and the crowd. */
+export function narrativeLine(t: IdeaNarrativeTag): string {
+  const stance = t.alignment === 'with' ? 'With' : t.alignment === 'against' ? 'Against' : 'No view from'
+  const move = t.expected ? `, expects ${t.expected}` : ''
+  const by = t.expectedBy ? ` by ${t.expectedBy}` : ''
+  const long = t.expected === 'up'
+  const crowd = t.crowd === 'with' ? `. Crowd already ${long ? 'long' : 'short'} for it` : t.crowd === 'against' ? `. Crowd ${long ? 'short' : 'long'} against it` : ''
+  return `${stance} “${t.title}” (${Math.round(t.odds * 100)}%${move}${by})${crowd}`
 }
 
 export const REGIME_LABEL: Record<string, string> = { range: 'Range', trend_up: 'Uptrend', trend_down: 'Downtrend', capitulation: 'Capitulation', bottoming: 'Bottoming', unclear: 'No clear structure' }

@@ -191,3 +191,40 @@ export function narrativeCandidates(s: CoinSnapshot, ns: Narrative[], now: numbe
   }
   return out;
 }
+
+/** Which way the crowd leans on an asset, read from funding, against the move a narrative expects: "with" when the crowd
+ * is already positioned for that move, "against" when it is positioned the other way, null when it is not crowded. */
+export type Crowd = "with" | "against" | null;
+
+/** A scanner idea's view of one open narrative on its coin. */
+export type IdeaNarrativeTag = NarrativeTag & { outcome: string; crowd: Crowd };
+
+/** What a scanner idea carries about the open narratives on its coin. Information only: it never changes the score,
+ * the stop, the size or whether the idea is reported. */
+export type IdeaNarratives = { tags: IdeaNarrativeTag[]; alignment: Alignment; note: string };
+
+/** The crowd from Hyperliquid funding (annualized %), using the same thresholds as narrative_crowded. */
+export function crowdOn(expected: Direction | null, fundingApr: number | null | undefined, cfg: NarrativeConfig = DEFAULT_NARRATIVE): Crowd {
+  if (!expected || fundingApr == null || !Number.isFinite(fundingApr)) return null;
+  const crowded: Direction | null = fundingApr >= cfg.crowdLongApr ? "up" : fundingApr <= cfg.crowdShortApr ? "down" : null;
+  if (!crowded) return null;
+  return crowded === expected ? "with" : "against";
+}
+
+/** Tag a scanner idea with the open narratives on its coin: for each, whether the idea's side goes with or against the
+ * move the narrative expects, its odds and where the crowd leans. Null when no open narrative touches the coin. */
+export function tagIdea(idea: { coin: string; side: Side }, ns: Narrative[], fundingApr: number | null | undefined, cfg: NarrativeConfig = DEFAULT_NARRATIVE): IdeaNarratives | null {
+  const dir: Direction = idea.side === "long" ? "up" : "down";
+  const tags = openOn(ns, idea.coin).map((n): IdeaNarrativeTag => {
+    const expected = expectedMove(n, idea.coin);
+    const alignment: Alignment = expected ? (dir === expected ? "with" : "against") : "none";
+    return { slug: n.slug, title: n.title, outcome: n.outcome, odds: n.odds, expected, expectedBy: n.expectedBy ?? null, alignment, crowd: crowdOn(expected, fundingApr, cfg) };
+  });
+  if (!tags.length) return null;
+  const views = new Set(tags.map((t) => t.alignment).filter((a) => a !== "none"));
+  const alignment: Alignment = views.size === 1 ? [...views][0]! : "none";
+  const crowdWord = (t: IdeaNarrativeTag) => (t.crowd == null ? "" : t.crowd === "with" ? `, crowd already ${t.expected === "up" ? "long" : "short"} for it` : `, crowd ${t.expected === "up" ? "short" : "long"} against it`);
+  const one = (t: IdeaNarrativeTag) =>
+    `${t.alignment === "none" ? "no view on" : t.alignment} "${t.title}" (${Math.round(t.odds * 100)}%${t.expected ? `, expects ${t.expected}` : ""}${t.expectedBy ? ` by ${t.expectedBy}` : ""}${crowdWord(t)})`;
+  return { tags, alignment, note: `Narratives: ${tags.map(one).join("; ")}` };
+}

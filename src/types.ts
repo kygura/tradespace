@@ -96,6 +96,9 @@ export type Idea = {
   repeat?: boolean;
   /** How the idea sits against the higher-timeframe regime (src/regime.ts): score weight, risk scale, one-line note. */
   regime?: import("./regime.ts").IdeaRegime;
+  /** The open narratives on this coin (narratives/*.json): for each, whether this idea's side goes with or against the
+   * move it expects, its odds and where the crowd leans. Information only: it never changes score, stop or size. */
+  narratives?: import("./watch/narratives.ts").IdeaNarratives;
 };
 
 export type Report = {
