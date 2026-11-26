@@ -112,15 +112,18 @@ Year-end odds (market, 18:35 UTC): BTC touches <55K: Polymarket 47.5%, Kalshi 51
 Favoured: the short on rallies (first two rows together 75%, which matches this morning's thesis). Longs only at the
 realized-price zone or on the 62K reclaim. (speculation)
 
-### His open orders against this read
+### His planned orders against this read
 
-- **Short 62,800, stop 63,550, target 60,550** (Nov 25): entry sits well, above the 61.6–62.2K short clusters and the
-  62,006 level. The stop is below the Nov 23 high of 64,603, so a squeeze that sweeps the 62.2–64.6K stack takes it out
-  and then reverses. Options: stop above 64.8K at smaller size, or keep it and accept that risk. His call.
-- **Propr ladder 55.9 / 55.5 / 55.1K, stop 54.6K, target 59.4K** (Nov 24): the stop sits 500 below the 55,130 low,
-  where the stops of every long since Nov 21 sit. If the leg comes, this ladder fills and stops in the same move.
-  Same three options as this morning: treat it as a bounce trade, pull it, or move the ladder to 53.0–53.7K
-  (realized price) with the stop past 51.5K. Still open, his call.
+Neither order is live. His words (Nov 26, 19:03 UTC): "We are not live yet anyways". Both are plans, not resting orders.
+
+- **Short 62,800, stop 63,550, target 60,550** (planned Nov 25): entry sits well, above the 61.6–62.2K short clusters
+  and the 62,006 level. The stop is below the Nov 23 high of 64,603, so a squeeze that sweeps the 62.2–64.6K stack
+  takes it out and then reverses. Options: stop above 64.8K at smaller size, or keep it and accept that risk. His call.
+- **Propr ladder, moved (his pick, Nov 26 19:03 UTC: "Move the ladder"):** rungs 53.7K / 53.35K / 53.0K, the
+  realized-price zone (53.2K, Glassnode) and PR #36 support (53.7K). Stop 51.2K, past the ~51.5K long-liquidation
+  cluster rather than inside it. Target 59.4K, unchanged. Was 55.9 / 55.5 / 55.1K with stop 54.6K, which sat 500
+  under the 55,130 low where every long's stop since Nov 21 sits, so the leg would have filled and stopped it in one
+  move. Size per rung is his call.
 
 ## Scenarios: ETH
 
@@ -170,8 +173,9 @@ after that crowd is flushed. Breakout gives HYPE 3x fixed, so a Propr ladder fit
 
 ## Overnight
 
-The 08:00 UTC expiry lands before he is likely up, on a thin holiday tape. Orders resting overnight in the 61.6–62.8K
-zone or near 57.3K can fill on an expiry wick. Pull or widen them before bed, or let the radar flag the move instead.
+The 08:00 UTC expiry lands before he is likely up, on a thin holiday tape. Nothing is live now. Once orders go in,
+any resting overnight in the 61.6–62.8K zone or near 57.3K can fill on an expiry wick, so place them after the
+expiry or with stops that sit past the sweep zones, or let the radar flag the move instead.
 
 ## Signals that change the plan
 
