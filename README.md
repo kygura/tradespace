@@ -296,6 +296,23 @@ an unknown plan, 503 without the key, 502 on a failed call (status `failed`; one
 
 Code: `src/research/`, `src/journal/thesis.ts`.
 
+### Regime thesis (intel)
+
+A living regime thesis (`docs/intel-spec.md`): one document about where the market sits, rewritten when new
+intelligence arrives, with a changelog of how each piece of intel moved it. Glassnode's weekly report is the
+reference; every other open source counts beside it (on-chain research, ETF and fund flows, stablecoin supply,
+options and funding, macro, desks and analysts, news, and his Weekly Tape when shared). The collectors pull the
+metrics those reports quote (cost basis, SOPR, NUPL, MVRV, ETF and exchange flows, funding, OI, liquidations, skew,
+book depth, yields, the calendar), so the model checks report figures against live data. Each source gets a read
+(lean −2..+2 with its claim) and a weight from the catalog; the field's consensus is computed in code. Read only on the
+**Regime** screen (`GET /api/intel`), and the desk note reads it too.
+
+- `bun run intel update [--if-new]` rewrites it; `show`, `collect` and `seed` are the other commands.
+- `.github/workflows/intel.yml` runs daily at 06:53 UTC, plus `--if-new` on Tuesday and Wednesday evenings.
+  Same secrets as research; optional `NOTION_TOKEN` (secret), `INTEL_NOTION_PAGE_ID` and `INTEL_FEEDS` (variables).
+
+Code: `src/intel/` (`core/` is shared with Hypertrade).
+
 ### Deploy on Vercel (free plan)
 
 1. Vercel → Add New → Project → import `kygura/tradespace`. Leave the framework as Other; `vercel.json` sets the Bun

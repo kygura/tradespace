@@ -21,6 +21,7 @@ The user turn is the desk's own data as JSON:
 - open_trades: his open and planned journal trades.
 - theses: his own written thesis per coin: bias (long, short, neutral), text, invalidation price, review_by date; stale = past its review date.
 - universe: the coins this note covers.
+- regime_thesis: the desk's living regime thesis (phase, stance, the lines that change the call, key levels, how the field of sources leans), when one exists. Read each coin against it and say in the summary when the week's news pushes against it.
 
 What to do:
 1. Search the web for news and scheduled catalysts (listings, unlocks, upgrades, governance votes, macro dates, exchange or regulatory events) from about the last 48 hours and the coming week. Put coins with a thesis or an open trade first. You have up to 8 searches; cover several coins in one search where that works.

@@ -64,23 +64,24 @@ export function parseBgSeries(json: unknown): Row[] {
   return toRows(pairs);
 }
 
-export async function fetchBitcoinData(f: Fetch, token?: string): Promise<SourceResult> {
+/** `metrics` defaults to the cycle model's four; the regime thesis (src/intel/collect.ts) asks for its own. */
+export async function fetchBitcoinData(f: Fetch, token?: string, metrics: readonly string[] = BG_METRICS): Promise<SourceResult> {
   const series: SeriesMap = {};
   const errors: string[] = [];
-  for (let i = 0; i < BG_METRICS.length; i++) {
-    const metric = BG_METRICS[i]!;
+  for (let i = 0; i < metrics.length; i++) {
+    const metric = metrics[i]!;
     try {
       const res = await getRes(`${BG_BASE}/${metric}${token ? `?token=${encodeURIComponent(token)}` : ""}`, f, metric);
       const rows = parseBgSeries(await res.json());
       if (rows.length === 0) throw new Error(`${metric}: no rows`);
       series[metric] = rows;
-      if (res.headers.get("X-RateLimit-Remaining-Hour") === "0" && i < BG_METRICS.length - 1) {
-        errors.push(`bitcoin-data hourly quota exhausted; missing ${BG_METRICS.slice(i + 1).join(", ")}`);
+      if (res.headers.get("X-RateLimit-Remaining-Hour") === "0" && i < metrics.length - 1) {
+        errors.push(`bitcoin-data hourly quota exhausted; missing ${metrics.slice(i + 1).join(", ")}`);
         break;
       }
     } catch (err) {
       if ((err as HttpError).status === 429) {
-        errors.push(`bitcoin-data rate limited; missing ${BG_METRICS.slice(i).join(", ")}`);
+        errors.push(`bitcoin-data rate limited; missing ${metrics.slice(i).join(", ")}`);
         break;
       }
       errors.push(errText(err));

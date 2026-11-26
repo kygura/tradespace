@@ -8,13 +8,14 @@ import { Today } from './pages/Today'
 import { Journal } from './pages/Journal'
 import { Accounts } from './pages/Accounts'
 import { Theses } from './pages/Theses'
+import { Regime } from './pages/Regime'
 
 // Performance pulls in Recharts: its own chunk, fetched when the screen first opens.
 const Performance = lazy(() => import('./pages/Performance').then((m) => ({ default: m.Performance })))
 // Simulate also draws with Recharts.
 const Simulate = lazy(() => import('./pages/Simulate').then((m) => ({ default: m.Simulate })))
 
-// The desk: sign-in, then six screens under hypertrade's app shell. The session is a cookie the API sets; any 401
+// The desk: sign-in, then seven screens under hypertrade's app shell. The session is a cookie the API sets; any 401
 // drops back to the sign-in screen (lib/api.ts).
 
 /** A screen that needs the journal's state: skeleton while it loads, the server's error if it can't. */
@@ -58,6 +59,7 @@ function Root() {
     <AppShell>
       <Routes>
         <Route path="/today" element={<Today />} />
+        <Route path="/regime" element={<Regime />} />
         <Route path="/theses" element={<WithState>{(s) => <Theses state={s} />}</WithState>} />
         <Route path="/journal" element={<WithState>{(s) => <Journal state={s} />}</WithState>} />
         <Route

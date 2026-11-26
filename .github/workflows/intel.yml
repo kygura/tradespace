@@ -1,0 +1,71 @@
+name: intel
+
+# The living regime thesis (docs/intel-spec.md). Daily at 06:53 UTC, before the desk note, a full rewrite: collect
+# (Glassnode's weekly report and other posts, extra feeds, the Weekly Tape in Notion if shared, the market snapshot),
+# then one Claude call that searches the web across every open source and writes the next version. On Tuesdays and
+# Wednesdays at 18:23 UTC, when Glassnode's "Week On-chain" usually lands, a rewrite only if a new report is there.
+# By hand (Run workflow): update, update-if-new, or seed (writes v1 from src/intel/seed/, refused over an existing
+# thesis unless force is ticked).
+# Repo secrets: ANTHROPIC_API_KEY, KV_REST_API_URL, KV_REST_API_TOKEN (as the research workflow). Optional: secret
+# NOTION_TOKEN and variable INTEL_NOTION_PAGE_ID (the Weekly Tape, shared with that integration); variable INTEL_FEEDS
+# (more RSS/Atom feeds, comma-separated); variable RESEARCH_MODEL.
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: "What to run"
+        type: choice
+        options: [update, update-if-new, seed]
+        default: update
+      force:
+        description: "Seed over an existing thesis"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "53 6 * * *"
+    - cron: "23 18 * * 2,3"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: intel
+  cancel-in-progress: false
+
+jobs:
+  intel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Run
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          KV_REST_API_URL: ${{ secrets.KV_REST_API_URL || vars.KV_REST_API_URL }}
+          KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
+          RESEARCH_MODEL: ${{ vars.RESEARCH_MODEL }}
+          CYCLE: ${{ vars.CYCLE }}
+          BGEOMETRICS_TOKEN: ${{ secrets.BGEOMETRICS_TOKEN }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          INTEL_NOTION_PAGE_ID: ${{ vars.INTEL_NOTION_PAGE_ID }}
+          INTEL_FEEDS: ${{ vars.INTEL_FEEDS }}
+          INTEL_MARKDOWN: thesis.md
+          KIND: ${{ github.event.inputs.kind || (github.event.schedule == '23 18 * * 2,3' && 'update-if-new') || 'update' }}
+          FORCE: ${{ github.event.inputs.force && '--force' || '' }}
+        run: |
+          if [ -z "$KV_REST_API_URL" ] || [ -z "$KV_REST_API_TOKEN" ]; then
+            echo "KV_REST_API_URL and KV_REST_API_TOKEN are needed: without them the thesis would go to a file the runner throws away." >&2
+            exit 1
+          fi
+          case "$KIND" in
+            seed) bun run intel seed $FORCE | tee intel.txt ;;
+            update-if-new) bun run intel update --if-new | tee intel.txt ;;
+            *) bun run intel update | tee intel.txt ;;
+          esac
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f intel.txt ]; then { echo '```'; cat intel.txt; echo '```'; echo; } >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f thesis.md ]; then cat thesis.md >> "$GITHUB_STEP_SUMMARY"; fi
