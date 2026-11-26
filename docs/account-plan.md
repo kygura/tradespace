@@ -70,3 +70,51 @@ against our crypto plans.").
 
 Live numbers and open orders are in `radar/profiles.json`. Check them against the owner's latest word before sizing;
 he places every order himself.
+
+## Cycle-hold accounts: passed before the dip, held into the bull (added 26 Nov 2026)
+
+His words (Nov 26): "Get a high value account on proper or breakout or multiple ones, so that by the time we buy the
+dip, we have accounts that have passed an evaluation and we can hold positions for the upcoming bull cycle."
+This is the 14 Nov plan (10K → 100K per firm, evaluations passed before the capitulation) with the hold rules added.
+Leg-down odds and zones: `docs/theses/btc-next-leg-2026-11-26.md`.
+
+### Rules that decide whether a funded account can hold for months
+Propr read on propr.xyz/rules and /facts (26 Nov, rulebook v1.0.5). Breakout's own pages blocked the browser; its rules
+here come from breakoutprop.com/how-it-works plus three review sites (rules checked Sep 1 to Oct 28). The Breakout
+Funded Trader Agreement was not readable, so a hold or inactivity clause there is unverified.
+
+| | Breakout | Propr |
+|---|---|---|
+| Max hold time | None found; weekends allowed | None ("Hold positions over weekends") |
+| Inactivity closure | None found (agreement unread) | None; no inactivity fees |
+| Floor on funded | Static from start (Classic 6%, Pro 5%, Turbo 3%); profit stays as cushion | 1-Step static (6/5/3%) but back to start after every payout; 2-Step trails 8% from the high, capped at start |
+| Daily loss | 3% of the 00:30 UTC balance, on equity | 3% (1-Step) or 5% (2-Step) of the 00:00 UTC balance, on equity |
+| Holding cost | Financing 0.033% a day per open position (reviews; base not stated, ~12% a year if on notional) | Funding deducted from balance, uncapped |
+| Payout | Positions must be closed (two reviews); profit can stay | All positions closed; full profit sweep |
+| Cap | $200K combined (reviews; how-it-works says $100K) | $200K in challenges, $300K funded |
+| Grey areas | "Switching strategy after you're funded" banned (copygram, unverified) | "Exceedingly large swings in unrealized P&L" listed as farming; rules can change |
+
+### What that means (speculation, from the rules above)
+- The daily limit, not the floor, sets how big a hold can be. At the bottom BTC can move 10–15% in a day, so a hold
+  starts near 0.2–0.3x notional on a 6% Classic account (a 7–11% stop at 0.25x costs about 2–3%). Turbo (3% floor)
+  holds about 0.1x and is a trading account, not a hold account.
+- Account size is what makes the hold worth it. On a 200K Classic, 0.25x is about $50K of BTC; BTC from 48K to 120K
+  adds about $75K, roughly 37% of the account, before adding as the cushion grows.
+- Breakout is the hold account: static floor, profit stays and becomes cushion, so exposure can be added as the
+  position gains. Propr sweeps profit and resets the floor on every payout, so it stays the trading account whose
+  payouts buy the next evaluations (matches "Roles" above).
+- Propr Classic 2-Step ($200K for $1,499) is the widest funded room on Propr (8% trailing, 5% daily), but takes two
+  phases and still sweeps on payout.
+- Closing to take a payout ends the hold. Plan holds on Breakout so payouts come from the trading accounts.
+
+### Sequence (his orders, his purchases)
+1. Now, during the leg down: pass the running Propr 25K Turbo and trade Breakout 10K Turbo. The leg itself is the
+   evaluation trade: shorts into 61.7–66K, longs only at the zones in the thesis.
+2. Each payout buys the next Classic rung, never Turbo, toward a Breakout Classic 100K (×2 to the $200K cap) and
+   Propr Classic 100K–200K. List prices (Propr page 26 Nov; Breakout from how-it-works and reviews, which disagree):
+   Breakout Classic 50K $400–495, 100K $800–999 (90/10 split +20%); Propr Classic 50K $495, 100K $999, 200K $1,998;
+   Propr 2-Step 200K $1,499.
+3. Evaluations have no time limit on either firm, so a passed or half-passed account can wait for the dip.
+4. At 53K, 51.5K and 48K: open the cycle longs on the funded Classic accounts at 0.2–0.3x, stop in the gap near
+   44.6–45K, and add only as unrealized profit widens the room.
+5. Confirm the Breakout agreement has no hold, inactivity or strategy-change clause before the first cycle long.
