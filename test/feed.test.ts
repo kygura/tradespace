@@ -210,7 +210,7 @@ describe("redis feed (the Trading Desk web app)", () => {
     expect(push[0]).toBe("LPUSH");
     expect(push[1]).toBe(REDIS_KEYS.runs);
     expect(JSON.parse(push[2]).report.ideas[0].coin).toBe("BTC");
-    expect(trim).toEqual(["LTRIM", REDIS_KEYS.runs, "0", "27"]);
+    expect(trim).toEqual(["LTRIM", REDIS_KEYS.runs, "0", "55"]);
     const both = await publishReport(report(), { ...RENV, ...ENV }, "desk", (async () => new Response("[]")) as any);
     expect(both).toContain("redis");
     expect(both).toContain("supabase");

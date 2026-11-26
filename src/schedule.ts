@@ -1,7 +1,8 @@
 // Pure helpers for the server scheduler (src/scheduler.ts): parse the run times and find the next one.
-// Times are UTC wall-clock "HH:MM", the same slots GitHub Actions used (09:13, 13:13, 17:13, 21:13).
+// Times are UTC wall-clock "HH:MM", the same eight slots as the desk server's Vercel schedule: every 2 hours overnight
+// (01:05, 03:05, 05:05, 07:05), then every 4 hours by day (09:05, 13:05, 17:05, 21:05).
 
-export const DEFAULT_SCAN_TIMES = "09:13,13:13,17:13,21:13";
+export const DEFAULT_SCAN_TIMES = "01:05,03:05,05:05,07:05,09:05,13:05,17:05,21:05";
 export const DEFAULT_SCAN_ARGS = "--notify --execute --publish --routine";
 
 /** Minutes after UTC midnight, sorted and de-duplicated. Throws on anything that isn't HH:MM. */

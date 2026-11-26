@@ -87,9 +87,9 @@ Five ways, cheapest first:
 
 1. **The Claude routine** that already runs at 9:13, 13:13, 17:13 and 21:13 (Canary time) can run this scan and post what it finds.
 2. **Your own machine**: cron `13 */6 * * * cd perp-radar && bun run scan --notify`.
-3. **The desk's server on Vercel** (on): `vercel.json`, `schedules.scan`, calls `GET /api/cron/scan` at 09:13, 13:13, 17:13 and 21:13 UTC, the same run as `--notify --publish --routine`, with the executor only when `CRON_EXECUTE=true`. Setup and variables: `docs/routine.md`, "On the desk server (Vercel)".
+3. **The desk's server on Vercel** (on): `vercel.json`, `schedules.scan`, calls `GET /api/cron/scan` eight times a day: every 2 hours overnight (01:05, 03:05, 05:05, 07:05 UTC) and every 4 hours by day (09:05, 13:05, 17:05, 21:05 UTC), the same run as `--notify --publish --routine`, with the executor only when `CRON_EXECUTE=true`. Setup and variables: `docs/routine.md`, "On the desk server (Vercel)".
 4. **GitHub Actions** (by hand only): `.github/workflows/scan.yml` has no schedule; start it with Run workflow. The run's table is in its summary and its JSON in its artifact. It keeps its own repeat state, so a hand run can repeat an alert the server already sent.
-5. **A server (optional)**: `src/scheduler.ts` in a small container, same four UTC slots. See the next section.
+5. **A server (optional)**: `src/scheduler.ts` in a small container, same eight UTC slots. See the next section.
 
 Schedule the scan in one place only. Each of these keeps its own repeat state (the desk's store, the Actions cache, the server's `state/` folder), so two schedules on the same slots send every alert twice, fire the routine twice, and with the executor live could place the same idea twice.
 
@@ -97,7 +97,7 @@ Schedule the scan in one place only. Each of these keeps its own repeat state (t
 
 Vercel runs the scan today. Deploy this only if you move the scan off Vercel, and then remove `schedules.scan` from `vercel.json` in the same change.
 
-`bun run scheduler` stays up and runs `bun run src/cli.ts --notify --execute --publish --routine` at 09:13, 13:13, 17:13 and 21:13 UTC, the same run as the Actions workflow: state in `state/`, the Today feed to Upstash, pushes to ntfy, the Propr executor (dry run unless `PROPR_LIVE` says otherwise). Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
+`bun run scheduler` stays up and runs `bun run src/cli.ts --notify --execute --publish --routine` at the same eight UTC slots as Vercel (01:05, 03:05, 05:05, 07:05, 09:05, 13:05, 17:05, 21:05), the same run as the Actions workflow: state in `state/`, the Today feed to Upstash, pushes to ntfy, the Propr executor (dry run unless `PROPR_LIVE` says otherwise). Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
 
 In Coolify:
 
@@ -107,7 +107,7 @@ In Coolify:
 4. **Environment variables**: copy them from the repo's Actions secrets and variables. `KV_REST_API_URL` and `KV_REST_API_TOKEN` (the Today feed), `NTFY_TOPIC`, `CYCLE` and `BGEOMETRICS_TOKEN` (both optional, see Cycle overlay below), `CLAUDE_ROUTINE_URL` and `CLAUDE_ROUTINE_TOKEN` (see docs/routine.md), `PROPR_API_KEY`, `PROPR_ACCOUNT_ID` and any `PROPR_*` tuning you set (`PROPR_LIVE`, `PROPR_KILL`, `PROPR_RISK_PCT`, `PROPR_LEVERAGE`, the `PROPR_LADDER_*` and `PROPR_HIGH_CONVICTION_*` ones). `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` only if you still feed the claude.ai artifact.
 5. For the first deploy add `SCAN_ON_START=1` to see a run at once in the logs (`scan: exit 0`), then remove it.
 
-Optional: `SCAN_TIMES` (UTC, comma-separated, default `09:13,13:13,17:13,21:13`), `SCAN_ARGS` (default `--notify --execute --publish --routine`), `SCAN_TIMEOUT_SECONDS` (300), `SCAN_KEEP_REPORTS` (timestamped files kept in `out/`, 56).
+Optional: `SCAN_TIMES` (UTC, comma-separated, default `01:05,03:05,05:05,07:05,09:05,13:05,17:05,21:05`), `SCAN_ARGS` (default `--notify --execute --publish --routine`), `SCAN_TIMEOUT_SECONDS` (300), `SCAN_KEEP_REPORTS` (timestamped files kept in `out/`, 56).
 
 ## Regime
 
@@ -289,7 +289,7 @@ an unknown plan, 503 without the key, 502 on a failed call (status `failed`; one
 `running` one older than 6 minutes counts as failed. Advice only: never a block, never changes the checks.
 
 - `bun run research note` / `bun run research review` writes one from the command line.
-- `.github/workflows/research.yml` runs the note at 07:13 UTC daily and the review at 07:43 UTC on Mondays. Repo
+- `.github/workflows/research.yml` runs the note at 07:05 UTC daily and the review at 07:43 UTC on Mondays. Repo
   secrets: `ANTHROPIC_API_KEY`, `KV_REST_API_URL`, `KV_REST_API_TOKEN`.
 - Rough cost at Opus 5.5 prices ($4 / $20 per million tokens in / out, plus $10 per 1,000 searches): a note is about
   $0.30–0.60, a review about $0.05–0.25, a plan's research about $0.15–0.40.
