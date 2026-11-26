@@ -192,6 +192,8 @@ gh api -X PUT "repos/kygura/tradespace/contents/$F" -f message="radar: <why>" \
 
 **`radar/profiles.json`**: one entry per account the reader sizes for. Only `id` and `platform` are required; every
 other field is passed to the reader as written. The values below are an example of the shape, not the accounts' rules.
+A top-level `plan` names the account plan (`docs/account-plan.md`: each account's role and payout cadence), and
+the reader gets it with every signal.
 
 ```json
 {

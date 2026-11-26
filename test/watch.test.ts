@@ -387,6 +387,13 @@ describe("config without a deploy", () => {
     expect(profiles.accounts).toEqual([{ id: "breakout-10k", platform: "breakout", size: 10000, riskPctPerTrade: 0.2 }]);
     expect(dropped).toEqual(["account undefined"]);
   });
+  test("the repo's own profiles parse whole, with the plan path", async () => {
+    const text = await Bun.file(new URL("../radar/profiles.json", import.meta.url)).text();
+    const { profiles, dropped } = parseProfiles(text);
+    expect(dropped).toEqual([]);
+    expect(profiles.plan).toBe("docs/account-plan.md");
+    expect(profiles.accounts.map((a) => a.platform).sort()).toEqual(["breakout", "propr"]);
+  });
 });
 
 describe("smoke", () => {
