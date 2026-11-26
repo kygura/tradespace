@@ -3,6 +3,7 @@ import { Badge, EmptyBlock, ErrorBlock, HowToRead, SkeletonRows, LeanBar, PageCo
 import { errText, intel, type IntelFeed } from '../../lib/api'
 import { ago } from '../../lib/num'
 import type { RegimeThesis, Stance } from '../../../../src/intel/core/types.ts'
+import { EvalSection } from './Eval'
 
 // Regime (docs/intel-spec.md): the living regime thesis. One document about where the market sits, rewritten when new
 // intelligence arrives (Glassnode's weekly report as the reference, every other open source weighed beside it), with
@@ -77,6 +78,7 @@ export function Regime() {
           </PanelBody>
         </Panel>
       )}
+      <EvalSection />
       <HowToRead terms={TERMS}>
         One document about where the market sits, rewritten when new intelligence arrives. Glassnode is the reference; every other source counts beside it. It informs your plans and never places one.
       </HowToRead>

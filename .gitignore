@@ -5,3 +5,4 @@ out/
 .env
 data/
 vercel-static/
+.eval/
