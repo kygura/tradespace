@@ -147,6 +147,15 @@ or below `crowdShortApr` (-5% APR) or Binance accounts long/short at or below `c
 funding at or above `crowdLongApr` (30%) or long/short at or above `crowdLsHigh` (2.5). All five live under
 `narratives` in `radar/config.json`.
 
+**The scanner reads them too.** Each scan (`src/scan.ts`, the Vercel cron and the CLI) tags every idea with the open
+narratives on its coin (`tagIdea`): for each, whether the idea's side goes `with` or `against` the move it expects, its
+odds and date, and `crowd`, where Hyperliquid funding leans against that move (`with` when the crowd is already
+positioned for it, `against` when it leans the other way; the `crowdLongApr` and `crowdShortApr` defaults above). The
+Today page shows the stance as a column and one line per narrative on the selected idea. It is a bias on the setup and
+nothing more: it changes no score, stop, size or selection. The scan reads `narratives/` from GitHub when
+`RADAR_GITHUB_TOKEN` is set (fresh every run), otherwise from the copy deployed with the code; a commit to
+`narratives/` redeploys the Vercel project so that copy stays current. `venues.narratives` says which it read.
+
 ## Settings
 
 Four files in `radar/` on `main`, all optional (`assets.json` above). A bad entry is dropped and named in the tick's log; a file that is

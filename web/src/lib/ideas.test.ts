@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ladderRungs, planStage, pnlFromRoom, regimeTitle, stopLean, todayIdeas } from "./ideas";
+import { ladderRungs, narrativeBadge, narrativeLine, planStage, pnlFromRoom, regimeTitle, stopLean, todayIdeas } from "./ideas";
 import type { Idea, Run } from "./types";
 
 const idea = (coin: string, side: "long" | "short" = "long", setup = "range_low"): Idea => ({ coin, side, setup, entry: 100, stop: 98, target: 106, rr: 3 });
@@ -54,4 +54,20 @@ test("day P&L from the room the server reports, and its share of the stop", () =
   expect(stopLean(-3, 1.5)).toBe(-1);
   expect(stopLean(4, 1.5)).toBe(1);
   expect(stopLean(1, 0)).toBe(0);
+});
+
+describe("narratives on an idea", () => {
+  const tag = (over: object = {}) => ({ slug: "fed", title: "Fed cuts in December", odds: 0.9, expected: "up" as const, expectedBy: "2026-12-10", alignment: "with" as const, crowd: null, ...over });
+  test("badge: the overall stance, with the odds when there is one narrative", () => {
+    expect(narrativeBadge(undefined)).toBeNull();
+    expect(narrativeBadge({ tags: [], alignment: "none" })).toBeNull();
+    expect(narrativeBadge({ tags: [tag()], alignment: "with" })).toEqual({ label: "With narrative 90%", tone: "green" });
+    expect(narrativeBadge({ tags: [tag({ alignment: "against" })], alignment: "against" })).toEqual({ label: "Against narrative 90%", tone: "red" });
+    expect(narrativeBadge({ tags: [tag(), tag({ slug: "b", alignment: "against" })], alignment: "none" })).toEqual({ label: "Narratives split", tone: "gray" });
+  });
+  test("line: stance, title, odds, move, date and the crowd", () => {
+    expect(narrativeLine(tag())).toBe("With “Fed cuts in December” (90%, expects up by 2026-12-10)");
+    expect(narrativeLine(tag({ crowd: "with" }))).toBe("With “Fed cuts in December” (90%, expects up by 2026-12-10). Crowd already long for it");
+    expect(narrativeLine(tag({ alignment: "against", expected: "down", crowd: "against", expectedBy: null }))).toBe("Against “Fed cuts in December” (90%, expects down). Crowd long against it");
+  });
 });

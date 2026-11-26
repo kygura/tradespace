@@ -7,7 +7,7 @@ import { useDesk } from '../../lib/desk'
 import { fundingAprPct, type Market } from '../../lib/hl'
 import { prefersReducedMotion } from '../../lib/ease'
 import { useMarkets, useStoredTf } from '../../lib/hooks'
-import { ladderRungs, regimeTitle, todayIdeas, type IdeaRow } from '../../lib/ideas'
+import { ladderRungs, narrativeBadge, narrativeLine, regimeTitle, todayIdeas, type IdeaRow } from '../../lib/ideas'
 import { UNIVERSE } from '../../lib/research'
 import { DeskNotePanel, useResearch } from '../components/research'
 import { ago, fmt, pct, px, signClass, usd, usdCompact, when } from '../../lib/num'
@@ -189,6 +189,15 @@ export function Today() {
         return p?.notionalUsd != null ? `${usd(p.notionalUsd)} · ${usd(p.riskUsd)} at risk` : '—'
       },
     },
+    {
+      key: 'narrative',
+      label: 'Narrative',
+      priority: 2,
+      render: (x) => {
+        const b = narrativeBadge(x.idea.narratives)
+        return b ? <Badge tone={b.tone}>{b.label}</Badge> : <span className="text-text-secondary">—</span>
+      },
+    },
     { key: 'auto', label: 'Auto-trader', priority: 2, render: (x) => <AutoBadge x={x} /> },
     {
       key: 'gate',
@@ -359,6 +368,7 @@ const IDEA_TERMS: readonly Term[] = [
   ['Entry ladder', 'the orders the auto-trader would place: how many, from the first price to the last. One price when it planned no ladder.'],
   ['R:R', 'reward to risk: distance to the target over distance to the stop, from the average entry when there is a ladder.'],
   ['Size', 'the position’s dollar value if every order fills, and what it loses at the stop.'],
+  ['Narrative', 'whether the idea’s side goes with or against the open narratives on its coin, with their odds. A bias on the setup, never a filter: it changes no score, stop or size. Select the row for each narrative and where the crowd leans.'],
   ['Auto-trader', 'whether the auto-trader would take the idea on Propr, has placed it, or skips it (select the row for its reasons).'],
 ]
 
@@ -390,6 +400,11 @@ function IdeaDetail({ x }: { x: IdeaRow }) {
       </p>
       {i.thesis && <p className="m-0 text-text-muted max-w-[110ch]">{i.thesis}</p>}
       {i.regime?.note && <p className="m-0 text-text-secondary max-w-[110ch]">{i.regime.note}</p>}
+      {(i.narratives?.tags ?? []).map((t) => (
+        <p key={t.slug} className="m-0 text-text-secondary max-w-[110ch]">
+          {narrativeLine(t)}
+        </p>
+      ))}
       {p && (
         <p className="m-0 tabular text-text-secondary">
           {rungs.length} order{rungs.length === 1 ? '' : 's'}

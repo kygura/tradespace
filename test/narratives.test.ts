@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { parseConfig } from "../src/watch/config.ts";
-import { eventDirection, expectedMove, narrativeCandidates, nearing, parseNarrative, tagEvent, type Narrative } from "../src/watch/narratives.ts";
+import { crowdOn, eventDirection, expectedMove, narrativeCandidates, nearing, parseNarrative, tagEvent, tagIdea, type Narrative } from "../src/watch/narratives.ts";
+import { loadNarratives } from "../src/narratives-load.ts";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { zoneRead } from "../src/watch/measure.ts";
 import type { CoinSnapshot, RadarEvent } from "../src/watch/types.ts";
 
@@ -131,5 +135,72 @@ describe("narrative_crowded", () => {
     const { config, dropped } = parseConfig(JSON.stringify({ narratives: { nearDays: 14, crowdLsLow: 5 } }));
     expect(config.narratives.nearDays).toBe(14);
     expect(dropped).toEqual(["narratives.crowdLsLow"]);
+  });
+});
+
+describe("scanner ideas", () => {
+  test("tagIdea: with or against each open narrative on the coin, with odds; null when none touches it", () => {
+    const long = tagIdea({ coin: "BTC", side: "long" }, [nar()], 5);
+    expect(long?.alignment).toBe("with");
+    expect(long?.tags[0]).toMatchObject({ slug: "fed-cut-dec", odds: 0.9, expected: "up", alignment: "with", crowd: null });
+    expect(long?.note).toContain('with "Fed cuts 25bp in December" (90%, expects up');
+    expect(tagIdea({ coin: "BTC", side: "short" }, [nar()], 5)?.alignment).toBe("against");
+    expect(tagIdea({ coin: "ETH", side: "long" }, [nar()], 5)).toBeNull();
+    expect(tagIdea({ coin: "BTC", side: "long" }, [nar({ status: "resolved" })], 5)).toBeNull();
+  });
+
+  test("tagIdea: odds under 50% flip the expected move; split narratives give no overall stance", () => {
+    expect(tagIdea({ coin: "BTC", side: "short" }, [nar({ odds: 0.3 })], 5)?.alignment).toBe("with");
+    const split = tagIdea({ coin: "BTC", side: "long" }, [nar(), nar({ slug: "b", assets: [{ symbol: "BTC", ifYes: "down" }] })], 5);
+    expect(split?.tags.map((t) => t.alignment)).toEqual(["with", "against"]);
+    expect(split?.alignment).toBe("none");
+    expect(tagIdea({ coin: "BTC", side: "long" }, [nar({ odds: 0.5 })], 5)?.tags[0]?.alignment).toBe("none");
+  });
+
+  test("crowdOn: funding past the narrative_crowded thresholds, read against the expected move", () => {
+    expect(crowdOn("up", 40)).toBe("with");
+    expect(crowdOn("up", -8)).toBe("against");
+    expect(crowdOn("down", -8)).toBe("with");
+    expect(crowdOn("down", 40)).toBe("against");
+    expect(crowdOn("up", 10)).toBeNull();
+    expect(crowdOn(null, 40)).toBeNull();
+    const t = tagIdea({ coin: "BTC", side: "long" }, [nar()], 40)!;
+    expect(t.tags[0]?.crowd).toBe("with");
+    expect(t.note).toContain("crowd already long for it");
+  });
+});
+
+describe("loadNarratives", () => {
+  test("reads narratives/*.json from a folder without a token and names the files it skipped", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "narr-"));
+    writeFileSync(join(dir, "fed-cut-dec.json"), JSON.stringify(nar()));
+    writeFileSync(join(dir, "broken.json"), "{");
+    writeFileSync(join(dir, "notes.txt"), "ignored");
+    const r = await loadNarratives({ RADAR_NARRATIVES_DIR: dir });
+    expect(r.list.map((n) => n.slug)).toEqual(["fed-cut-dec"]);
+    expect(r.note).toBe("1 open of 1 (deployed copy); skipped not JSON");
+  });
+
+  test("with RADAR_GITHUB_TOKEN reads them from GitHub's default branch", async () => {
+    const seen: string[] = [];
+    const f = (async (u: RequestInfo | URL) => {
+      const url = String(u);
+      seen.push(url);
+      if (url.includes("/contents/narratives?")) return Response.json([{ name: "fed-cut-dec.json", path: "narratives/fed-cut-dec.json", sha: "a", type: "file" }]);
+      if (url.includes("/contents/narratives/fed-cut-dec.json")) return new Response(JSON.stringify(nar()));
+      return new Response("nope", { status: 404 });
+    }) as typeof fetch;
+    const r = await loadNarratives({ RADAR_GITHUB_TOKEN: "t", RADAR_NARRATIVES_DIR: "/nonexistent" }, f);
+    expect(r.list.map((n) => n.slug)).toEqual(["fed-cut-dec"]);
+    expect(r.note).toBe("1 open of 1 (github main)");
+    expect(seen.every((u) => u.includes("ref=main"))).toBe(true);
+  });
+
+  test("a GitHub failure falls back to the deployed copy", async () => {
+    const f = (async () => new Response("down", { status: 500 })) as unknown as typeof fetch;
+    const r = await loadNarratives({ RADAR_GITHUB_TOKEN: "t", RADAR_NARRATIVES_DIR: "/nonexistent" }, f);
+    expect(r.list).toEqual([]);
+    expect(r.note).toContain("none read");
+    expect(r.note).toContain("github 500");
   });
 });

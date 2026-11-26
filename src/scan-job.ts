@@ -12,6 +12,7 @@ import { runExecutor } from "./exec/execute.ts";
 import { executorSettings, publishReport } from "./feed.ts";
 import type { Fetch } from "./http.ts";
 import type { Kv } from "./journal/store.ts";
+import { loadNarratives } from "./narratives-load.ts";
 import { notify } from "./notify.ts";
 import { fireRoutine } from "./routine.ts";
 import { emptyState, scan, type State } from "./scan.ts";
@@ -32,6 +33,7 @@ export type ScanJobDeps = {
   now?: number;
   /** Stand-ins for tests. */
   scanFn?: typeof scan;
+  narrativesFn?: typeof loadNarratives;
   executorFn?: typeof runExecutor;
 };
 
@@ -51,7 +53,8 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     const raw = (await kv.get(STATE_KEY).catch(() => null)) as Partial<State> | null;
     const state: State = { ...emptyState(), ...(raw ?? {}) };
     const cycle = env.CYCLE?.trim().toLowerCase() !== "off";
-    const run = await (deps.scanFn ?? scan)({ config: DEFAULT_CONFIG, state, cycle, env, fetch: f, now });
+    const narratives = await (deps.narrativesFn ?? loadNarratives)(env, f).catch((e) => ({ list: [], note: `failed (${e instanceof Error ? e.message : String(e)})` }));
+    const run = await (deps.scanFn ?? scan)({ config: DEFAULT_CONFIG, state, cycle, env, fetch: f, now, narratives });
     const report = run.report;
     const log: string[] = [`scan: ${report.ideas.length} idea(s), ${report.watch.length} on watch`];
 
