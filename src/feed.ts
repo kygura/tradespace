@@ -241,8 +241,8 @@ async function publishSupabase(report: Report, t: FeedTarget, settingsNote: stri
 
 /** Keys the web app reads; the app's store adds the same "perp-radar:" prefix. */
 export const REDIS_KEYS = { runs: "perp-radar:feed:runs", settings: "perp-radar:desk:settings" } as const;
-/** Runs kept: four a day for a week. */
-export const REDIS_RUNS_KEPT = 28;
+/** Runs kept: eight a day for a week. */
+export const REDIS_RUNS_KEPT = 56;
 
 /** Only https Upstash hosts, so the token can't be sent anywhere else by a typo in the variable. */
 export function redisTarget(env: Env): FeedTarget | null {

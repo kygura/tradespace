@@ -65,9 +65,14 @@ scan, use **Run now** on claude.ai and paste a payload as the run's text.
 ## On the desk server (Vercel)
 
 The scan does not need GitHub Actions. The journal's Vercel function runs it on a Vercel schedule
-(`vercel.json`, `schedules.scan`: 09:13, 13:13, 17:13 and 21:13 UTC) at `GET /api/cron/scan`, the same run as
+(`vercel.json`, `schedules.scan`: 01:05, 03:05, 05:05, 07:05, 09:05, 13:05, 17:05 and 21:05 UTC) at `GET /api/cron/scan`, the same run as
 `--notify --publish --routine`. The scan's state lives in the desk's Upstash store (`scan:state`), next to the feed
 the Today tab reads.
+
+Timing: every 2 hours overnight and every 4 hours by day, matched to the Claude Duet radar runs at :28 past the same
+hours. The scan sits at :05 because Vercel's Hobby plan starts a schedule anywhere up to 15 minutes late (its jitter
+cannot be lowered there) and the function is stopped at 300 s, so even the latest scan has finished by :25, before
+the Duet routines that read its setups (:27 and :28). Keep any routine that reads the scan at :25 or later.
 
 The desk also has an **Ask Claude** button on a selected idea (Today, Scan ideas). It posts to `POST /api/routine`,
 which needs a signed-in session, finds the idea in the feed's recent runs and fires the routine on that one idea,

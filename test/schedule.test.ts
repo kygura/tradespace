@@ -5,8 +5,8 @@ import { DEFAULT_SCAN_TIMES, filesToPrune, nextRun, parseArgs, parseTimes } from
 const at = (iso: string) => Date.parse(iso);
 
 describe("parseTimes", () => {
-  test("default slots match the old Actions cron", () => {
-    expect(parseTimes(DEFAULT_SCAN_TIMES)).toEqual([9 * 60 + 13, 13 * 60 + 13, 17 * 60 + 13, 21 * 60 + 13]);
+  test("default slots: every 2 hours overnight, every 4 by day", () => {
+    expect(parseTimes(DEFAULT_SCAN_TIMES)).toEqual([1, 3, 5, 7, 9, 13, 17, 21].map((h) => h * 60 + 5));
   });
   test("sorts, dedupes and trims", () => {
     expect(parseTimes(" 21:13, 9:13,09:13 ,")).toEqual([553, 1273]);
@@ -21,16 +21,20 @@ describe("parseTimes", () => {
 describe("nextRun", () => {
   const slots = parseTimes(DEFAULT_SCAN_TIMES);
   test("later the same day", () => {
-    expect(nextRun(at("2026-11-16T10:00:00Z"), slots)).toBe(at("2026-11-16T13:13:00Z"));
+    expect(nextRun(at("2026-11-16T10:00:00Z"), slots)).toBe(at("2026-11-16T13:05:00Z"));
   });
   test("exactly on a slot moves to the next one", () => {
-    expect(nextRun(at("2026-11-16T13:13:00Z"), slots)).toBe(at("2026-11-16T17:13:00Z"));
+    expect(nextRun(at("2026-11-16T13:05:00Z"), slots)).toBe(at("2026-11-16T17:05:00Z"));
+  });
+  test("overnight slots come every 2 hours", () => {
+    expect(nextRun(at("2026-11-16T03:05:00Z"), slots)).toBe(at("2026-11-16T05:05:00Z"));
+    expect(nextRun(at("2026-11-16T08:00:00Z"), slots)).toBe(at("2026-11-16T09:05:00Z"));
   });
   test("after the last slot rolls to tomorrow", () => {
-    expect(nextRun(at("2026-11-16T22:00:00Z"), slots)).toBe(at("2026-11-17T09:13:00Z"));
+    expect(nextRun(at("2026-11-16T22:00:00Z"), slots)).toBe(at("2026-11-17T01:05:00Z"));
   });
   test("across a month end", () => {
-    expect(nextRun(at("2026-11-30T23:59:00Z"), slots)).toBe(at("2026-12-01T09:13:00Z"));
+    expect(nextRun(at("2026-11-30T23:59:00Z"), slots)).toBe(at("2026-12-01T01:05:00Z"));
   });
 });
 
@@ -50,8 +54,13 @@ describe("one schedule for the scan", () => {
   const vercel = JSON.parse(readFileSync(new URL("vercel.json", root), "utf8")) as { schedules?: Record<string, { schedule: string; path: string }> };
   const workflow = readFileSync(new URL(".github/workflows/scan.yml", root), "utf8");
 
-  test("Vercel holds the four slots", () => {
-    expect(vercel.schedules?.scan).toMatchObject({ schedule: "13 9,13,17,21 * * *", path: "/api/cron/scan" });
+  test("Vercel holds the eight slots", () => {
+    expect(vercel.schedules?.scan).toMatchObject({ schedule: "5 1,3,5,7,9,13,17,21 * * *", path: "/api/cron/scan" });
+  });
+  test("the server scheduler's default slots match Vercel's", () => {
+    const [min = "", hours = ""] = vercel.schedules!.scan!.schedule.split(" ");
+    const cron = hours.split(",").map((h) => Number(h) * 60 + Number(min));
+    expect(parseTimes(DEFAULT_SCAN_TIMES)).toEqual(cron);
   });
   test("the Actions workflow has no schedule of its own, and still runs by hand", () => {
     const code = workflow.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");

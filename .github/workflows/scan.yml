@@ -1,7 +1,7 @@
 name: scan
 
-# By hand only (Run workflow). The scheduled scan runs on the desk's server: vercel.json, "schedules.scan", at 09:13,
-# 13:13, 17:13 and 21:13 UTC (docs/routine.md). This workflow keeps its own repeat state (the Actions cache), apart from
+# By hand only (Run workflow). The scheduled scan runs on the desk's server: vercel.json, "schedules.scan", at 01:05,
+# 03:05, 05:05, 07:05, 09:05, 13:05, 17:05 and 21:05 UTC (docs/routine.md). This workflow keeps its own repeat state (the Actions cache), apart from
 # the server's, so a `schedule:` trigger here would alert, fire the routine and run the executor a second time for every
 # slot. Do not add one without removing "schedules.scan" from vercel.json in the same change (test/schedule.test.ts
 # checks). A hand run is a second run too: it can repeat an alert the server already sent.

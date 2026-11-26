@@ -24,7 +24,7 @@
   ],
   "schedules": {
     "scan": {
-      "schedule": "13 9,13,17,21 * * *",
+      "schedule": "5 1,3,5,7,9,13,17,21 * * *",
       "path": "/api/cron/scan",
       "requestMethod": "GET"
     },
