@@ -90,7 +90,8 @@ export async function postRoutine(text: string, env: Env, f: Fetch = fetch): Pro
       body: JSON.stringify({ text: text.slice(0, MAX_TEXT) }),
       signal: AbortSignal.timeout(15_000),
     });
-    return r.ok ? "sent" : `failed (${r.status})`;
+    if (r.ok) return "sent";
+    return `failed (${r.status} ${(await r.text().catch(() => "")).slice(0, 200)})`.replace(/ \)$/, ")");
   } catch (e) {
     return `failed (${e instanceof Error ? e.message : String(e)})`;
   }
