@@ -214,7 +214,8 @@ describe("wake", () => {
     expect(routineTarget({})).toEqual({ url: DEFAULT_ROUTINE_URL, token: null });
     expect(DEFAULT_ROUTINE_URL).toContain("trig_01XYmgZ4MZWToa4JgpNrBtFn");
     expect(routineTarget({ CLAUDE_ROUTINE_TOKEN: "c" }).token).toBe("c");
-    expect(routineTarget({ CLAUDE_ROUTINE_TOKEN: "c", RADAR_ROUTINE_TOKEN: "r" }).token).toBe("r");
+    expect(routineTarget({ CLAUDE_ROUTINE_TOKEN: "c", RADAR_ROUTINE_TOKEN: "r" }).token).toBe("c");
+    expect(routineTarget({ RADAR_ROUTINE_TOKEN: "r" }).token).toBe("r");
     const sent: Array<{ url: string; headers: Record<string, string>; body: any }> = [];
     const f = (async (url: string, init: RequestInit) => {
       if (url.includes("anthropic")) sent.push({ url, headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)) });

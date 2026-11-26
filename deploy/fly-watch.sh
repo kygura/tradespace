@@ -14,10 +14,13 @@ read -rsp "tradespace events routine token (the CLAUDE_ROUTINE_TOKEN value; Ente
 
 SECRETS=()
 [ -n "$GH" ] && SECRETS+=("RADAR_GITHUB_TOKEN=$GH")
-[ -n "$RT" ] && SECRETS+=("RADAR_ROUTINE_TOKEN=$RT")
+[ -n "$RT" ] && SECRETS+=("CLAUDE_ROUTINE_TOKEN=$RT")
 [ ${#SECRETS[@]} -gt 0 ] && "$FLY" secrets set "${SECRETS[@]}" --app "$APP" --stage >/dev/null
 # Left over from an earlier version that had a read API.
 "$FLY" secrets unset RADAR_API_TOKEN --app "$APP" --stage >/dev/null 2>&1 || true
+# The routine token used to be RADAR_ROUTINE_TOKEN here; it is CLAUDE_ROUTINE_TOKEN everywhere now. Drop the old name
+# only once the new one is set, so a run that keeps the current token keeps a working one.
+if [ -n "$RT" ]; then "$FLY" secrets unset RADAR_ROUTINE_TOKEN --app "$APP" --stage >/dev/null 2>&1 || true; fi
 
 "$FLY" deploy --app "$APP" --ha=false
 
