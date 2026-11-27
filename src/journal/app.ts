@@ -356,6 +356,19 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
 
   const todayRuns = () => readRuns(journal.kv, 8);
 
+  /** GET /api/radar/today?key=...&n=2: the scan's latest runs for the Claude radar routine, which can send a URL but
+   * no header or cookie. Read only, keyed by RADAR_READ_KEY (off, 503, until it is set), never the site password. */
+  async function radarToday(req: Request): Promise<Response> {
+    const want = env.RADAR_READ_KEY?.trim();
+    if (!want) return bad("Set RADAR_READ_KEY on the server to let the radar read the scans.", 503);
+    if (req.method !== "GET") return bad("Method not allowed", 405);
+    const url = new URL(req.url);
+    if (!safeEqual(url.searchParams.get("key") ?? "", want)) return bad("Unauthorized", 401);
+    const n = Math.min(8, Math.max(1, Math.floor(Number(url.searchParams.get("n")) || 2)));
+    const { runs, source } = await todayRuns();
+    return json({ readAt: new Date().toISOString(), source, runs: runs.slice(0, n).map(slimRun) });
+  }
+
   /** The path asked for. On Vercel every path is rewritten to /api/server?__path=/<path>. */
   function pathOf(url: URL): string {
     const p = url.searchParams.get("__path");
@@ -863,6 +876,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const path = pathOf(new URL(req.url));
       // Vercel's schedule calls this with CRON_SECRET as a bearer token; it never has a session.
       if (path === "/api/cron/scan") return await cronScan(req);
+      // The radar routine's read: its own key in the query string, ahead of the password gate.
+      if (path === "/api/radar/today") return await radarToday(req);
       const agent = await agentApi(req, path);
       if (agent) return agent;
       const auth = await signIn(req, path);

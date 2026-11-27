@@ -309,6 +309,23 @@ describe("desk (Today and Accounts)", () => {
     expect(ex.previews[0].auto).toBe(true);
   });
 
+  test("the radar reads the scan's runs with its own key, never with the site password", async () => {
+    const kv = new MemoryKv();
+    await kv.set("feed:runs", [run("2026-11-15T17:13:00Z", "BTC"), run("2026-11-15T13:13:00Z", "ETH"), run("2026-11-15T09:13:00Z", "SOL")]);
+    const off = createApp({ env: { JOURNAL_PASSWORD: "pw" }, journal: new Journal(kv), readRegimeFn: regime, waitMs: 2000 });
+    expect((await off(req("/api/radar/today?key=x"))).status).toBe(503);
+    const app = createApp({ env: { JOURNAL_PASSWORD: "pw", RADAR_READ_KEY: "k123" }, journal: new Journal(kv), readRegimeFn: regime, waitMs: 2000 });
+    expect((await app(req("/api/radar/today"))).status).toBe(401);
+    expect((await app(req("/api/radar/today?key=pw"))).status).toBe(401);
+    // The key opens this one read and nothing else.
+    expect((await app(req("/api/today?key=k123"))).status).toBe(401);
+    const body = await (await app(req("/api/radar/today?key=k123"))).json();
+    expect(body.runs.map((r: any) => r.report.ideas[0].coin)).toEqual(["BTC", "ETH"]);
+    expect(body.runs[0].report.execution.decisions[0].request).toBeUndefined();
+    const all = await (await app(req("/api/radar/today?key=k123&n=8"))).json();
+    expect(all.runs.length).toBe(3);
+  });
+
   test("desk settings are cleaned and saved where the scan reads them", async () => {
     const kv = new MemoryKv();
     const app = createApp({ env: {}, journal: new Journal(kv), readRegimeFn: regime, waitMs: 2000 });
