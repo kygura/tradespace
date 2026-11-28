@@ -1,0 +1,541 @@
+{
+  "event": {
+    "id": "mx0gq4k7-3",
+    "t": "2026-11-28T13:45:20.023Z",
+    "coin": "SOL",
+    "kind": "move_2sigma",
+    "severity": "high",
+    "text": "SOL last 15m bar -3.4σ (-0.7% over 15m)",
+    "facts": {
+      "window": "15m",
+      "z": -3.39,
+      "chg": {
+        "m15": -0.73,
+        "h1": -0.93,
+        "h4": -1.18,
+        "h24": -4.12
+      }
+    },
+    "narratives": [],
+    "alignment": "none"
+  },
+  "asset": {
+    "symbol": "SOL",
+    "class": "crypto",
+    "venues": [
+      "breakout",
+      "propr"
+    ],
+    "hl": "SOL",
+    "cex": true
+  },
+  "snapshot": {
+    "coin": "SOL",
+    "t": "2026-11-28T13:45:20.023Z",
+    "mark": 70.14,
+    "atrPct": {
+      "h1": 0.665,
+      "d1": 7.082
+    },
+    "chg": {
+      "m15": -0.73,
+      "h1": -0.93,
+      "h4": -1.18,
+      "h24": -4.12
+    },
+    "z": {
+      "m15": -3.39,
+      "h1": -0.15
+    },
+    "funding": {
+      "hl": -4.95,
+      "binance": 6.440790000000001,
+      "bybit": 7.7339850000000006,
+      "okx": 8.70776883915435,
+      "spread": 13.66
+    },
+    "oi": {
+      "hlCoins": 4076624.3400000003,
+      "hlUsd": 285934431,
+      "hl": {
+        "h1": -0.03,
+        "h4": 0.72,
+        "h24": -2.89
+      },
+      "cex": {
+        "venue": "binance",
+        "h1": 0.27,
+        "h4": 1.26,
+        "h24": 0.48
+      },
+      "h1": -0.03,
+      "h4": 0.72,
+      "h24": -2.89
+    },
+    "longShort": {
+      "binanceAccounts": 3.5188,
+      "binanceTop": 2.0947,
+      "bybitAccounts": 3.646840148698885
+    },
+    "takerBuyPct": {
+      "h1": 39.1,
+      "h4": 49.7
+    },
+    "liq": {
+      "venue": "okx",
+      "long1h": 72914,
+      "short1h": 0,
+      "long4h": 241456,
+      "short4h": 3139,
+      "windowMin": 397
+    },
+    "clusters": {
+      "tracked": null,
+      "estimated": {
+        "long": {
+          "priceLo": 69.91,
+          "priceHi": 70.08,
+          "distancePct": 0.08,
+          "notionalUsd": 941852
+        },
+        "short": {
+          "priceLo": 71.86,
+          "priceHi": 72.04,
+          "distancePct": 2.45,
+          "notionalUsd": 717711
+        },
+        "biggestLong": {
+          "priceLo": 64.06,
+          "priceHi": 64.22,
+          "distancePct": 8.44,
+          "notionalUsd": 1851113
+        },
+        "biggestShort": {
+          "priceLo": 80.2,
+          "priceHi": 80.4,
+          "distancePct": 14.34,
+          "notionalUsd": 3058361
+        }
+      }
+    },
+    "zones": [],
+    "levelSweep": null,
+    "sweeps": []
+  },
+  "narratives": [],
+  "regime": {
+    "asOf": "2026-11-27",
+    "lead": [
+      "BTC",
+      "ETH"
+    ],
+    "label": "range",
+    "zone": "low",
+    "changeRisk": {
+      "score": 38,
+      "band": "elevated",
+      "lean": "breakdown",
+      "drivers": [
+        "BTC: range is 294 days old",
+        "BTC: close sits 18% up the range, near the low",
+        "BTC: 2 lower lows inside the range",
+        "ETH: range is 294 days old",
+        "ETH: close sits 16% up the range, near the low"
+      ]
+    },
+    "stance": {
+      "long": 1.25,
+      "short": 0.75,
+      "riskScale": 1,
+      "maxLeverage": 10,
+      "text": "Range low: favour longs and mean reversion toward the middle and top; shorts only as quick fades."
+    },
+    "headline": "Range, lower part. BTC 59,897: range, 55,170–87,471 range, lower part (18%), up leg +9% in 6d. Change risk 37 (elevated, lean breakdown). ETH 1,662: range, 1,504–2,810 range, lower part (16%), down leg -41% in 67d. Change risk 38 (elevated, lean breakdown).",
+    "prop": "Range regime is the window to pass the evaluations: mean reversion from the bounds, normal risk. Propr leverage up to 10x only on high-conviction range-low entries; 3-5x otherwise.",
+    "assets": {
+      "HYPE": {
+        "coin": "HYPE",
+        "asOf": "2026-11-27",
+        "close": 63.486,
+        "label": "range",
+        "since": "2026-06-01",
+        "range": {
+          "lo": 51.081,
+          "hi": 97.999,
+          "widthPct": 91.85019870401909,
+          "startT": 1780272000000,
+          "ageDays": 179,
+          "testsLow": 6,
+          "testsHigh": 13,
+          "lowerLows": 1,
+          "higherHighs": 2,
+          "pos": 0.33367904342554167,
+          "zone": "low"
+        },
+        "swings": {
+          "thresholdPct": 29.8,
+          "count": 11,
+          "medianLegPct": 46.4,
+          "medianLegDays": 21,
+          "leg": {
+            "dir": "down",
+            "fromT": 1790121600000,
+            "fromPx": 97.999,
+            "pct": -35.21770630312554,
+            "days": 65,
+            "maturity": 0.7597026308228042
+          }
+        },
+        "trend": {
+          "sma50": 75.7168,
+          "sma200": 70.504245,
+          "sma200Slope30": 0.06967171703379282
+        },
+        "drawdown365": -0.3521770630312554,
+        "roc30": -0.2119414101290964,
+        "rv30": 0.8364369930375477,
+        "rv30Pct": 0.5163934426229508,
+        "changeRisk": {
+          "score": 16,
+          "band": "low",
+          "lean": "breakdown",
+          "drivers": [
+            "1 lower low inside the range"
+          ]
+        },
+        "summary": "HYPE 63.5: range, 51.1–98.0 range, lower part (33%), down leg -35% in 65d. Change risk 16 (low, lean breakdown)."
+      },
+      "SOL": {
+        "coin": "SOL",
+        "asOf": "2026-11-27",
+        "close": 71.642,
+        "label": "range",
+        "since": "2026-02-06",
+        "range": {
+          "lo": 60.062,
+          "hi": 124.95,
+          "widthPct": 108.03503046851586,
+          "startT": 1770336000000,
+          "ageDays": 294,
+          "testsLow": 0,
+          "testsHigh": 16,
+          "lowerLows": 1,
+          "higherHighs": 2,
+          "pos": 0.24067630952532312,
+          "zone": "low"
+        },
+        "swings": {
+          "thresholdPct": 18.5,
+          "count": 14,
+          "medianLegPct": 44.6,
+          "medianLegDays": 38,
+          "leg": {
+            "dir": "up",
+            "fromT": 1795219200000,
+            "fromPx": 64.875,
+            "pct": 10.430828516377645,
+            "days": 6,
+            "maturity": 0.23384339644923907
+          }
+        },
+        "trend": {
+          "sma50": 90.59043999999994,
+          "sma200": 87.80016499999998,
+          "sma200Slope30": -0.00951640857642111
+        },
+        "drawdown365": -0.5178869448183041,
+        "roc30": -0.30030276394179123,
+        "rv30": 0.6538301209531968,
+        "rv30Pct": 0.7049180327868853,
+        "changeRisk": {
+          "score": 27,
+          "band": "low",
+          "lean": "breakdown",
+          "drivers": [
+            "range is 294 days old",
+            "1 lower low inside the range"
+          ]
+        },
+        "summary": "SOL 71.6: range, 60.1–125.0 range, lower part (24%), up leg +10% in 6d. Change risk 27 (low, lean breakdown)."
+      },
+      "BTC": {
+        "coin": "BTC",
+        "asOf": "2026-11-27",
+        "close": 59897,
+        "label": "range",
+        "since": "2026-02-06",
+        "range": {
+          "lo": 55170,
+          "hi": 87471,
+          "widthPct": 58.54812398042415,
+          "startT": 1770336000000,
+          "ageDays": 294,
+          "testsLow": 3,
+          "testsHigh": 28,
+          "lowerLows": 2,
+          "higherHighs": 2,
+          "pos": 0.17836675335168312,
+          "zone": "low"
+        },
+        "swings": {
+          "thresholdPct": 13.9,
+          "count": 12,
+          "medianLegPct": 30.2,
+          "medianLegDays": 39,
+          "leg": {
+            "dir": "up",
+            "fromT": 1795219200000,
+            "fromPx": 55170,
+            "pct": 8.568062352727935,
+            "days": 6,
+            "maturity": 0.28341935789362
+          }
+        },
+        "trend": {
+          "sma50": 74315.6,
+          "sma200": 71847.725,
+          "sma200Slope30": -0.01693141261509168
+        },
+        "drawdown365": -0.3884878865532062,
+        "roc30": -0.263431670335346,
+        "rv30": 0.4695943357941988,
+        "rv30Pct": 0.7786885245901639,
+        "changeRisk": {
+          "score": 37,
+          "band": "elevated",
+          "lean": "breakdown",
+          "drivers": [
+            "range is 294 days old",
+            "close sits 18% up the range, near the low",
+            "2 lower lows inside the range"
+          ]
+        },
+        "summary": "BTC 59,897: range, 55,170–87,471 range, lower part (18%), up leg +9% in 6d. Change risk 37 (elevated, lean breakdown)."
+      },
+      "ETH": {
+        "coin": "ETH",
+        "asOf": "2026-11-27",
+        "close": 1661.8,
+        "label": "range",
+        "since": "2026-02-06",
+        "range": {
+          "lo": 1504.4,
+          "hi": 2809.5,
+          "widthPct": 86.75219356554106,
+          "startT": 1770336000000,
+          "ageDays": 294,
+          "testsLow": 1,
+          "testsHigh": 17,
+          "lowerLows": 1,
+          "higherHighs": 1,
+          "pos": 0.15931032939894105,
+          "zone": "low"
+        },
+        "swings": {
+          "thresholdPct": 20.2,
+          "count": 9,
+          "medianLegPct": 38.9,
+          "medianLegDays": 50,
+          "leg": {
+            "dir": "down",
+            "fromT": 1789948800000,
+            "fromPx": 2809.5,
+            "pct": -40.850685175298096,
+            "days": 67,
+            "maturity": 1.0499406350503244
+          }
+        },
+        "trend": {
+          "sma50": 2152.694,
+          "sma200": 2107.3595,
+          "sma200Slope30": -0.02413815698229982
+        },
+        "drawdown365": -0.518081373430386,
+        "roc30": -0.2953697421981004,
+        "rv30": 0.6575891669297227,
+        "rv30Pct": 0.7049180327868853,
+        "changeRisk": {
+          "score": 38,
+          "band": "elevated",
+          "lean": "breakdown",
+          "drivers": [
+            "range is 294 days old",
+            "close sits 16% up the range, near the low",
+            "1 lower low inside the range"
+          ]
+        },
+        "summary": "ETH 1,662: range, 1,504–2,810 range, lower part (16%), down leg -41% in 67d. Change risk 38 (elevated, lean breakdown)."
+      },
+      "LIT": {
+        "coin": "LIT",
+        "asOf": "2026-11-27",
+        "close": 2.6812,
+        "label": "unclear",
+        "since": "2026-11-21",
+        "range": null,
+        "swings": {
+          "thresholdPct": 30,
+          "count": 19,
+          "medianLegPct": 39.4,
+          "medianLegDays": 12,
+          "leg": {
+            "dir": "up",
+            "fromT": 1794787200000,
+            "fromPx": 2.3234,
+            "pct": 15.399845054661277,
+            "days": 11,
+            "maturity": 0.3911466138252627
+          }
+        },
+        "trend": {
+          "sma50": 3.062196,
+          "sma200": 2.722998649999998,
+          "sma200Slope30": 0.12059312286762336
+        },
+        "drawdown365": -0.5199971355938272,
+        "roc30": -0.087872087089641,
+        "rv30": 1.163160104597504,
+        "rv30Pct": 0.5576923076923077,
+        "changeRisk": {
+          "score": 0,
+          "band": "low",
+          "lean": "none",
+          "drivers": []
+        },
+        "summary": "LIT 2.68: no clear structure, up leg +15% in 11d. Change risk 0 (low)."
+      },
+      "ZEC": {
+        "coin": "ZEC",
+        "asOf": "2026-11-27",
+        "close": 735.65,
+        "label": "unclear",
+        "since": "2026-11-21",
+        "range": null,
+        "swings": {
+          "thresholdPct": 30,
+          "count": 24,
+          "medianLegPct": 51.4,
+          "medianLegDays": 16,
+          "leg": {
+            "dir": "up",
+            "fromT": 1795219200000,
+            "fromPx": 680,
+            "pct": 8.183823529411761,
+            "days": 6,
+            "maturity": 0.15912990196078425
+          }
+        },
+        "trend": {
+          "sma50": 1090.966,
+          "sma200": 816.1801999999999,
+          "sma200Slope30": 0.12557048721752828
+        },
+        "drawdown365": -0.5659882005899706,
+        "roc30": -0.43912015858493436,
+        "rv30": 1.1711151205657224,
+        "rv30Pct": 0.4098360655737705,
+        "changeRisk": {
+          "score": 0,
+          "band": "low",
+          "lean": "none",
+          "drivers": []
+        },
+        "summary": "ZEC 735.6: no clear structure, up leg +8% in 6d. Change risk 0 (low)."
+      },
+      "XPL": {
+        "coin": "XPL",
+        "asOf": "2026-11-27",
+        "close": 0.046856,
+        "label": "bottoming",
+        "since": "2026-11-25",
+        "range": null,
+        "swings": {
+          "thresholdPct": 30,
+          "count": 29,
+          "medianLegPct": 42.1,
+          "medianLegDays": 11,
+          "leg": {
+            "dir": "down",
+            "fromT": 1790294400000,
+            "fromPx": 0.12576,
+            "pct": -62.74173027989822,
+            "days": 63,
+            "maturity": 1.491120557738551
+          }
+        },
+        "trend": {
+          "sma50": 0.06418516000000002,
+          "sma200": 0.08207838000000005,
+          "sma200Slope30": -0.08695049295134172
+        },
+        "drawdown365": -0.7950664800559832,
+        "roc30": -0.390340376808577,
+        "rv30": 1.0705253749318362,
+        "rv30Pct": 0.3442622950819672,
+        "changeRisk": {
+          "score": 36,
+          "band": "elevated",
+          "lean": "breakout",
+          "drivers": [
+            "base forming after the low"
+          ]
+        },
+        "summary": "XPL 0.0469: bottoming, down leg -63% in 63d. Change risk 36 (elevated, lean breakout)."
+      }
+    },
+    "cycle": null
+  },
+  "profiles": {
+    "updatedAt": "2026-11-26T01:10:00Z",
+    "plan": "docs/account-plan.md",
+    "accounts": [
+      {
+        "id": "breakout-10k-turbo",
+        "platform": "breakout",
+        "label": "Breakout 10K Turbo",
+        "size": 10000,
+        "balance": 9800,
+        "floor": 9700,
+        "floorType": "static, equity-based",
+        "riskUsdPerTrade": 20,
+        "weeklyLossCapUsd": 40,
+        "minRR": 3,
+        "maxOpenTrades": 1,
+        "leverage": "fixed by the firm per coin: BTC 10x; ETH, SOL 5x; HYPE, ZEC, XPL 3x; LIT 2x",
+        "role": "Swings and quick wins. His words (Nov 25): \"Breakout remains the larger player for those insane swings\". Not the cycle-hold account, his words (Nov 26): \"breakout enforces high leverage\". Long-only while a Propr hold is open (no hedging across venues).",
+        "payouts": "Left to build; taken when the next plan rung or a need calls for it.",
+        "notes": "Recovery mode until back over 10K. He places the orders; the reader only proposes them."
+      },
+      {
+        "id": "propr-25k-turbo",
+        "platform": "propr",
+        "label": "Propr 25K Turbo",
+        "size": 25000,
+        "stage": "evaluation (bought Nov 24 2026)",
+        "target": "9% ($2,250)",
+        "floor": 24250,
+        "floorType": "static 3% from start, back to start after each payout",
+        "dailyLoss": "3% of the 00:00 UTC realized balance (open positions excluded); breach on equity",
+        "leverage": {
+          "adjustable": true,
+          "perPosition": true,
+          "max": {
+            "BTC": 10,
+            "ETH": 10,
+            "SOL": 10,
+            "SP500": 10,
+            "XYZ100": 10,
+            "gold": 8,
+            "otherCrypto": 2
+          }
+        },
+        "role": "Cycle-hold vehicle and control trades. His words (Nov 26): \"if you want to survive volatile regimes, we'll probably need proper\" (leverage set per position). Open loss on a hold is capped at the daily limit (3% 1-Step, 5% 2-Step) of the realized balance; open profit adds room. See docs/account-plan.md, 'Propr is the hold vehicle'.",
+        "payouts": "Trading accounts: taken early and often (his words: \"That's part of my plan too, to strain them a little bit.\"). A hold account pays out only at a cycle checkpoint or if the reserve read turns bad, since a payout needs all positions closed and resets the floor.",
+        "counterpartyRisk": "Thin, unpublished reserve. DefiLlama Nov 25: fees ~$1.3M a month, revenue after payouts ~$34K over 30 days, small loss in October. His words: \"its thin reserves make it riskier too. It's a double bind really\".",
+        "openOrders": "As of Nov 25 14:51 UTC: BTC long ladder 55,900 / 55,500 / 55,100, 0.2222 BTC each at 3x, stop 54,600, target 59,400. Confirm against his latest word before quoting.",
+        "notes": "Hedging across Propr accounts or against Breakout or any outside venue is banned, correlated assets included. He places the orders; the reader only proposes them."
+      }
+    ]
+  },
+  "generatedAt": "2026-11-28T13:45:20.023Z"
+}
