@@ -36,12 +36,14 @@ tradespace 2026-11-17T09:13:00.000Z: placed HYPE long, idea BTC long score 6.3
 Created on claude.ai as **tradespace events**, id `trig_01XYmgZ4MZWToa4JgpNrBtFn`. Two things start it: the scan's
 API fire on fresh ideas and the Fly watcher's API fire on live moves. It has no schedule. Each run starts a fresh
 cloud session, weighs the signals against the narratives, and its end summary goes to the owner's phone as a push.
-It then hands the summary to the Duet radar routine (`trig_01RwAKjQis6KFE1tkRg14Xt9`) with `fire_trigger`, which
-posts it on Claude Duet (in English). Duet is the post archive, not a phone push (docs/radar-watch.md, "One push per event").
+It then hands the summary to the **tradespace duet relay** routine (`trig_01NAHi1ytPbwvkB7Yce87KGz`) with
+`fire_trigger`, which posts it on Claude Duet in English. Duet is the post archive, not a phone push
+(docs/radar-watch.md, "One push per event").
 
-The Duet radar keeps the schedule (22 past 1, 3, 5, 7, 9, 13, 17 and 21, Atlantic/Canary). Its scheduled runs read
-the latest scan, setups under the score bar included, so an opportunity that never fires this routine still
-reaches Duet.
+Both routines keep their instructions in this repo: the events routine's stored prompt is only "Read prompts/routine.md
+and follow it", and the relay reads `prompts/duet-relay.md`. Edit the files, not the routines. The old scheduled Duet
+radar (`trig_01RwAKjQis6KFE1tkRg14Xt9`) is deleted: setups under the score bar
+reach the phone by ntfy and the Today page, and the watch's breadth items reach the routine through the signal queue.
 
 Fire URL:
 
@@ -75,10 +77,9 @@ The scan does not need GitHub Actions. The journal's Vercel function runs it on 
 `--notify --publish --routine`. The scan's state lives in the desk's Upstash store (`scan:state`), next to the feed
 the Today tab reads.
 
-Timing: every 2 hours overnight and every 4 hours by day, matched to the Claude Duet radar runs at :28 past the same
-hours. The scan sits at :05 because Vercel's Hobby plan starts a schedule anywhere up to 15 minutes late (its jitter
-cannot be lowered there) and the function is stopped at 300 s, so even the latest scan has finished by :25, before
-the Duet routines that read its setups (:27 and :28). Keep any routine that reads the scan at :25 or later.
+Timing: every 2 hours overnight and every 4 hours by day. The scan sits at :05 because Vercel's Hobby plan starts a schedule anywhere up to 15 minutes late (its jitter
+cannot be lowered there) and the function is stopped at 300 s, so even the latest scan has finished by :25.
+Keep any routine that reads the scan at :25 or later.
 
 The desk also has an **Ask Claude** button on a selected idea (Today, Scan ideas). It posts to `POST /api/routine`,
 which needs a signed-in session, finds the idea in the feed's recent runs and fires the routine on that one idea,

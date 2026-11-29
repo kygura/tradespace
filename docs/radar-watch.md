@@ -461,7 +461,7 @@ woken for.
 Duet is a reading surface, not a phone-push channel: at the end of every run with something to report the routine
 fires the Duet relay trigger once (`trig_01NAHi1ytPbwvkB7Yce87KGz`, never retried, text in English) so every post is
 archived there. It is the post archive, separate from the single phone push above, and it is not counted as a push
-for any event. The scheduled Duet radar runs that read the latest scan live outside this repo. Before this change an
+for any event. The relay's instructions are `prompts/duet-relay.md`. Before this change an
 event could reach the phone up to three times (ntfy, the routine's summary, the relay); now the phone gets one.
 Test coverage:
 `test/watch.test.ts` (wake fallback), `test/scan-job.test.ts` (ideas covered by the routine), `test/routine.test.ts`
