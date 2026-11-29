@@ -15,8 +15,7 @@ Code measures; Claude interprets.
 Settings, zones and narratives are files on `main`; the signals live in the desk's store (Upstash in production, the
 journal's JSON file locally), the only store. Thresholds are starting values that
 `radar/config.json` overrides without a deploy. Every fetcher is in `src/sources/`, the regime is the scan's own
-(`src/regime.ts`), and the cluster logic taken from hypertrade lives in `src/watch/clusters.ts`. Hypertrade's board is
-an optional extra (`HYPERTRADE_URL`), off by default.
+(`src/regime.ts`), and the cluster logic taken from hypertrade lives in `src/watch/clusters.ts`; nothing in the watch reads hypertrade.
 
 ## What runs where
 
@@ -26,7 +25,7 @@ an optional extra (`HYPERTRADE_URL`), off by default.
 | Fallback | `.github/workflows/watch.yml` | every 5 minutes; ticks only when the Fly app's `/healthz` doesn't answer 200 |
 | Signals | the queue `signals:queue` in the desk's store; with `RADAR_PUBLISH_GIT=1` also `signals/<YYYY-MM-DD>/<HHMMSS>-<COIN>-<kind>.json` on `main` | at most one write per tick |
 | Settings | `radar/zones.json`, `config.json`, `profiles.json` on `main` | read each tick |
-| Wake | the tradespace events routine's API trigger, plus ntfy if `NTFY_TOPIC` is set (never in quiet hours) | the wake policy below |
+| Wake | the tradespace events routine's API trigger; ntfy only when that wake did not go (never in quiet hours) | the wake policy below |
 | Cooldowns | read from the desk's store (Upstash), never written | on a tick that fired a signal, when `KV_REST_API_URL` is set |
 
 A fired signal is an event at or above `wake.minSeverity` (`RADAR_WAKE_SEVERITY`, default `medium`).
@@ -174,8 +173,7 @@ Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR
 - **Liquidation clusters**: nearest long and short cluster with its dollar size, and the biggest on each side.
   *Estimated* is computed here from public data: each hour's OI increase is placed at that hour's price, half long
   and half short, across a leverage mix at each leverage's liquidation price; cells price has since traded through
-  are cleared; OI that leaves shrinks every cell. A map of where stops probably rest, not a count. *Tracked*
-  (hypertrade's real positions) sits beside it when `HYPERTRADE_URL` is set.
+  are cleared; OI that leaves shrinks every cell. A map of where stops probably rest, not a count.
 - **Zones**: distance from mark to each zone in `radar/zones.json`, 0 inside.
 - **Sweep machine** per zone, both sides: **a** a 15m bar that opened on the near side trades through the far edge
   (extreme and overshoot kept); **b** OI falls by `sweep.resetPct` from its peak before a, with funding flat; **c** a
@@ -219,8 +217,9 @@ From `docs/calm-desk-spec.md`:
 - **Cooldown** (§3): with the desk's store set (`KV_REST_API_URL`, `KV_REST_API_TOKEN`), each tick reads the desk's
   stop-out locks (`journal:cooldown`). Events on a locked coin, or on any coin after two stop-outs in a day, stay in
   the queue with `blockedBy` (the desk's wording, with the time left) and never wake. No override.
-- **One soft notice** (§4): one wake per gap at most, one ntfy push at default priority with no tags, none in quiet
-  hours (where only a new high signal wakes the routine, flagged `quiet`).
+- **One soft notice** (§4): one wake per gap at most. The routine's summary is the phone push; the ntfy push (default
+  priority, no tags) goes out only when the wake did not go, and never in quiet hours (where only a new high signal
+  wakes the routine, flagged `quiet`).
 - **Facts, not urgency** (§5): event texts state what was measured. No countdowns, no "act now".
 
 ## Assets and narratives
@@ -360,14 +359,41 @@ hand it's `fly deploy --ha=false` from the repo root: `fly.toml` sits there and 
 The fallback workflow uses the repo secret `CLAUDE_ROUTINE_TOKEN` and the workflow's own `GITHUB_TOKEN`; nothing to
 set beyond that. Fly secrets `KV_REST_API_URL` and `KV_REST_API_TOKEN` (the desk's store: the signal queue, the
 cooldowns, the thesis ledger) are needed for any wake. Optional:
-`NTFY_TOPIC`, `HYPERTRADE_URL` and `HYPERTRADE_TOKEN`. Locally: `bun run watch --dry` prints one tick and writes
+`NTFY_TOPIC`. Locally: `bun run watch --dry` prints one tick and writes
 nothing.
+
+## One push per event
+
+Every path that can reach the owner's phone, and which one owns each event. The rule: one push per event, from one
+owner. The routine's final message is a phone push by design, so wherever the routine is woken for an event, ntfy
+stays silent for it; ntfy is the fallback when the wake did not go, and the sole owner of what the routine is never
+woken for.
+
+| Event | Owner (the one push) | Others, and when they stay silent |
+|---|---|---|
+| Watch signal batch (`radar` wake) | the routine's summary (`src/watch/wake.ts`) | ntfy `Radar: ...` only when the routine wake did not go (no token, refused); never in quiet hours |
+| Scan idea at or above `ROUTINE_MIN_SCORE`, not a repeat | the routine's summary (`src/routine.ts`, `routineEvents`) | ntfy `alertText` leaves it out when the routine fire was sent (`routineCovered`); pushes it if the fire failed or was skipped |
+| Scan idea below the bar, not a repeat | ntfy `alertText` (`src/scan-job.ts`, `src/cli.ts --notify`) | the routine is not woken for it |
+| Executor order sent, failed, would send, halted, or approval proposed (`approve COIN side`), executor not run | ntfy (`executionAlert`, `src/exec/format.ts`) | the routine is not woken for these alone; they ride in a wake that an idea started, as context, and the routine does not re-announce them |
+| Scan state not saved | ntfy | none |
+| Thesis claim broke (`src/thesis/recheck.ts`) | ntfy, once per break (durable alert mark) | the routine is not woken for it |
+| Idea the owner asked about from the desk | the routine's summary (the desk's button, `/api/routine`) | no ntfy |
+| Idle liveness wake | the routine's summary | no ntfy |
+
+Duet is a reading surface, not a phone-push channel: at the end of every run with something to report the routine
+fires the Duet relay trigger once (`trig_01NAHi1ytPbwvkB7Yce87KGz`, never retried, text in English) so every post is
+archived there. It is the post archive, separate from the single phone push above, and it is not counted as a push
+for any event. The scheduled Duet radar runs that read the latest scan live outside this repo. Before this change an
+event could reach the phone up to three times (ntfy, the routine's summary, the relay); now the phone gets one.
+Test coverage:
+`test/watch.test.ts` (wake fallback), `test/scan-job.test.ts` (ideas covered by the routine), `test/routine.test.ts`
+(executor events alone do not wake it, `routineCovered`).
 
 ## The routine's prompt
 
 The full prompt for **tradespace events** lives in [`prompts/routine.md`](../prompts/routine.md). The routine
 reads that file on each run, so it is the one copy: edit there to change what the routine does. It covers the
-watcher's wakes, the scan's wakes and the hand-off of each summary to the Duet relay; it has no schedule of its own. The brief's prompt sits beside it (`prompts/brief.md`).
+watcher's wakes and the scan's wakes; the hand-off of each summary to the Duet relay; it has no schedule of its own. The brief's prompt sits beside it (`prompts/brief.md`).
 
 ## Code
 

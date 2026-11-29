@@ -240,7 +240,7 @@ function snap(coin: string, over: Partial<CoinSnapshot> = {}): CoinSnapshot {
     oi: { hlCoins: 1, hlUsd: 100, hl: { h1: null, h4: null, h24: null }, cex: null, h1: -1, h4: -5, h24: 3 },
     longShort: { binanceAccounts: 1.8, binanceTop: null, bybitAccounts: null }, takerBuyPct: { h1: 55, h4: null },
     liq: { venue: "okx", long1h: 2_000_000, short1h: 0, long4h: 0, short4h: 0, windowMin: 60 },
-    clusters: { tracked: null, estimated: null }, zones: [], sweeps: [], levelSweep: null, ...over,
+    clusters: { estimated: null }, zones: [], sweeps: [], levelSweep: null, ...over,
   };
 }
 /** 1h bars ending at the last closed hour before NOW, closes from `closes` (oldest first). */

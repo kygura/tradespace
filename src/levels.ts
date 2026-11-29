@@ -21,9 +21,6 @@ export type LiqLevel = {
 
 export type Sweep = { level: LiqLevel; tf: "4h" | "1d"; side: "high" | "low"; depthAtr: number; reclaimed: boolean; wickShare: number };
 
-/** The nearest liquidation cluster on the swept side, from hypertrade's /liqmap/board (it publishes no buckets). */
-export type BoardCluster = { priceLo: number; priceHi: number; distancePct: number; notionalUsd: number };
-
 /** A sweep on the last closed 4h or 1d bar, with what the scan could confirm it with. */
 export type SweepRead = Sweep & {
   /** Sweep bar open time and its span. */
@@ -36,8 +33,6 @@ export type SweepRead = Sweep & {
   /** OKX liquidations on the swept side inside the sweep bar (low sweep: longs). Null without the feed. The feed only
    * reaches back as far as its last few hundred events, so an older bar can read short. */
   liqUsd: number | null;
-  /** hypertrade's nearest liquidation cluster on the swept side, when HYPERTRADE_URL answers. */
-  hypertrade?: BoardCluster | null;
 };
 
 /** What sweepRead counts: at least this deep (in the timeframe's ATR), with at least this share of the bar's range

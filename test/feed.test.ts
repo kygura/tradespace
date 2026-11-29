@@ -1,12 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { execConfigFromEnv } from "../src/exec/config.ts";
 import { resolveMode } from "../src/exec/execute.ts";
-import { REDIS_KEYS, cleanDeskSettings, feedRow, feedTarget, executorSettings, fetchPageSettings, mergeSettings, publishReport, redisTarget, settingsToEnv } from "../src/feed.ts";
+import { REDIS_KEYS, cleanDeskSettings, feedRow, executorSettings, fetchPageSettings, mergeSettings, publishReport, redisTarget, settingsToEnv } from "../src/feed.ts";
 import type { Report } from "../src/types.ts";
 import { MemoryKv } from "../src/journal/store.ts";
 
-const KEY = "sb_secret_TESTKEY_never_print_me";
-const ENV = { SUPABASE_URL: "https://abcdefgh.supabase.co", SUPABASE_SERVICE_ROLE_KEY: KEY };
 
 const report = (): Report => ({
   generatedAt: "2026-11-14T17:13:00.000Z",
@@ -19,17 +17,6 @@ const report = (): Report => ({
     BTC: { mark: 1, atr1h: 0.01 } as any,
     DOGE: { mark: 0.2 } as any,
   },
-});
-
-describe("feed target", () => {
-  test("off without both settings, and only https *.supabase.co", () => {
-    expect(feedTarget({})).toBeNull();
-    expect(feedTarget({ SUPABASE_URL: ENV.SUPABASE_URL })).toBeNull();
-    expect(feedTarget({ ...ENV, SUPABASE_URL: "http://abcdefgh.supabase.co" })).toBeNull();
-    expect(feedTarget({ ...ENV, SUPABASE_URL: "https://evil.example.com" })).toBeNull();
-    expect(feedTarget({ ...ENV, SUPABASE_URL: "https://abcdefgh.supabase.co.evil.com" })).toBeNull();
-    expect(feedTarget({ ...ENV, SUPABASE_URL: "https://abcdefgh.supabase.co/rest/v1" })).toEqual({ url: "https://abcdefgh.supabase.co", key: KEY });
-  });
 });
 
 describe("page settings", () => {
@@ -68,53 +55,23 @@ describe("page settings", () => {
     expect([loose.risk.maxLeverage, loose.risk.riskPct, loose.risk.maxEntriesPerDay]).toEqual([10, 1, 3]);
   });
 
-  test("fetch: row, empty, error, feed off; the key never leaks; only a failed read is unreadable", async () => {
-    const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const ok = (async (u: any, init?: RequestInit) => {
-      seen.push({ url: String(u), init });
-      return new Response(JSON.stringify([{ settings: { riskPct: 0.4 }, updated_at: "2026-11-14T18:00:00Z" }]));
-    }) as typeof fetch;
-    const s = await fetchPageSettings(ENV, ok);
-    expect(s.env).toEqual({ PROPR_RISK_PCT: "0.4" });
-    expect(s.readable).toBe(true);
-    expect(seen[0]!.url).toBe("https://abcdefgh.supabase.co/rest/v1/perp_radar_settings?id=eq.1&select=settings,updated_at");
-    expect(seen[0]!.init!.redirect).toBe("error");
-    const empty = await fetchPageSettings(ENV, (async () => new Response("[]")) as any);
-    expect(empty.env).toEqual({});
-    expect(empty.readable).toBe(true);
-    const boom = await fetchPageSettings(ENV, (async () => {
-      throw new Error(`refused ${KEY}`);
-    }) as any);
-    expect(boom.readable).toBe(false);
-    expect(boom.note).toContain("settings unreadable");
-    expect(boom.note).not.toContain(KEY);
-    expect((await fetchPageSettings(ENV, (async () => new Response("nope", { status: 500 })) as any)).readable).toBe(false);
-    expect((await fetchPageSettings(ENV, (async () => new Response("{}")) as any)).readable).toBe(false);
-    const off = await fetchPageSettings({}, ok);
-    expect(off.note).toContain("feed off");
-    expect(off.readable).toBe(true);
-  });
-
   test("the executor gets no env when the saved settings cannot be read (the pause would be lost)", async () => {
-    const repo = { ...ENV, PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
-    const paused = (async () => new Response(JSON.stringify([{ settings: { paused: true, leverage: 2 }, updated_at: "2026-11-14T18:00:00Z" }]))) as any;
-    const ok = await executorSettings(repo, new MemoryKv(), paused);
+    const repo = { PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
+    const kv = new MemoryKv();
+    await kv.set("desk:settings", { settings: { paused: true, leverage: 2 }, updatedAt: "2026-11-14T18:00:00Z" });
+    const ok = await executorSettings(repo, kv);
     expect(resolveMode(ok.env!).mode).toBe("killed");
     expect(ok.env!.PROPR_LEVERAGE).toBe("2");
-    for (const down of [async () => new Response("", { status: 503 }), async () => new Response("not json"), async () => Promise.reject(new Error("timeout"))]) {
-      const s = await executorSettings(repo, new MemoryKv(), down as any);
-      expect(s.env).toBeNull();
-      expect(s.note).toContain("settings unreadable");
-    }
+    const down = { kind: "redis" as const, get: async () => Promise.reject(new Error("timeout")) };
+    const s = await executorSettings(repo, down);
+    expect(s.env).toBeNull();
+    expect(s.note).toContain("settings unreadable");
     // Nothing is saved anywhere: the repo's own variables are the settings.
-    expect((await executorSettings({ PROPR_RISK_PCT: "0.5" }, new MemoryKv(), paused)).env).toEqual({ PROPR_RISK_PCT: "0.5", PROPR_LIVE: undefined, PROPR_API_KEY: undefined, PROPR_ACCOUNT_ID: undefined, PROPR_API_URL: undefined });
+    expect((await executorSettings({ PROPR_RISK_PCT: "0.5" }, new MemoryKv())).env).toEqual({ PROPR_RISK_PCT: "0.5", PROPR_LIVE: undefined, PROPR_API_KEY: undefined, PROPR_ACCOUNT_ID: undefined, PROPR_API_URL: undefined });
   });
 
   describe("the desk's own store, whatever host or kind it is", () => {
     const repo = { PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
-    const noNet = (async () => {
-      throw new Error("no network call is expected");
-    }) as any;
     const withDoc = async (doc: unknown) => {
       const kv = new MemoryKv();
       await kv.set("desk:settings", doc);
@@ -126,37 +83,24 @@ describe("page settings", () => {
       const env = { ...repo, KV_REST_API_URL: "https://redis.internal.example", KV_REST_API_TOKEN: "t" };
       expect(redisTarget(env)).toBeNull();
       for (const e of [env, repo]) {
-        const s = await executorSettings(e, kv, noNet);
+        const s = await executorSettings(e, kv);
         expect(resolveMode(s.env!).mode).toBe("killed");
         expect(s.env!.PROPR_LEVERAGE).toBe("2");
         expect(s.note).toBe("desk settings (saved 2026-11-15T18:00:00Z)");
       }
-      const none = await executorSettings(repo, new MemoryKv(), noNet);
+      const none = await executorSettings(repo, new MemoryKv());
       expect([resolveMode(none.env!).mode, none.note]).toEqual(["live", "repo variables (no settings saved on the desk)"]);
     });
     test("a store that throws, or a saved doc that is not the desk's object, is unreadable, never empty", async () => {
       const down = { kind: "redis" as const, get: async () => Promise.reject(new Error("Storage error: 503 secret-token")) };
-      const s = await executorSettings({ ...repo, KV_REST_API_TOKEN: "secret-token" }, down, noNet);
+      const s = await executorSettings({ ...repo, KV_REST_API_TOKEN: "secret-token" }, down);
       expect([s.env, s.note]).toEqual([null, "settings unreadable (Storage error: 503 ***)"]);
       for (const doc of ["paused", 7, true, [], [{ settings: { paused: true } }], { settings: "paused" }, { settings: [] }, { updatedAt: "x" }]) {
-        const bad = await executorSettings(repo, await withDoc(doc), noNet);
+        const bad = await executorSettings(repo, await withDoc(doc));
         expect([JSON.stringify(doc), bad.env]).toEqual([JSON.stringify(doc), null]);
         expect(bad.note).toContain("settings unreadable");
       }
-      expect((await executorSettings(repo, await withDoc({ settings: {}, updatedAt: "x" }), noNet)).env).not.toBeNull();
-    });
-    test("with a file store and the Supabase page both set, a pause on either pauses and the desk's values win", async () => {
-      const page = (settings: unknown) => (async () => new Response(JSON.stringify([{ settings, updated_at: "2026-11-14T18:00:00Z" }]))) as any;
-      const both = { ...repo, ...ENV };
-      const a = await executorSettings(both, await withDoc({ settings: { leverage: 2 } }), page({ paused: true, leverage: 5, rungs: 4 }));
-      expect([resolveMode(a.env!).mode, a.env!.PROPR_LEVERAGE, a.env!.PROPR_LADDER_RUNGS]).toEqual(["killed", "2", "4"]);
-      const b = await executorSettings(both, await withDoc({ settings: { paused: true } }), page({ leverage: 5 }));
-      expect([resolveMode(b.env!).mode, b.env!.PROPR_LEVERAGE]).toEqual(["killed", "5"]);
-      const c = await executorSettings(both, new MemoryKv(), (async () => new Response("", { status: 503 })) as any);
-      expect(c.env).toBeNull();
-      // A Redis desk store is the only source, as before: the page is not asked.
-      const redis = { kind: "redis" as const, get: async () => ({ settings: { leverage: 3 } }) };
-      expect((await executorSettings(both, redis, noNet)).env!.PROPR_LEVERAGE).toBe("3");
+      expect((await executorSettings(repo, await withDoc({ settings: {}, updatedAt: "x" }))).env).not.toBeNull();
     });
   });
 });
@@ -167,21 +111,6 @@ describe("publish", () => {
     expect(Object.keys(row.report.features)).toEqual(["BTC"]);
     expect(row.generated_at).toBe("2026-11-14T17:13:00.000Z");
     expect(row.mode).toBeNull();
-  });
-
-  test("posts one row; failures say why without the key", async () => {
-    let body: any;
-    const ok = (async (_u: any, init?: RequestInit) => {
-      body = JSON.parse(String(init!.body));
-      return new Response(null, { status: 201 });
-    }) as typeof fetch;
-    expect(await publishReport(report(), ENV, "page settings", ok)).toBe("sent");
-    expect(body.report.settings).toBe("page settings");
-    const bad = (async () => new Response(`no table ${KEY}`, { status: 404 })) as any;
-    const msg = await publishReport(report(), ENV, "x", bad);
-    expect(msg).toContain("404");
-    expect(msg).not.toContain(KEY);
-    expect(await publishReport(report(), {}, "x", ok)).toContain("skipped");
   });
 });
 
@@ -211,9 +140,7 @@ describe("redis feed (the Trading Desk web app)", () => {
     expect(push[1]).toBe(REDIS_KEYS.runs);
     expect(JSON.parse(push[2]).report.ideas[0].coin).toBe("BTC");
     expect(trim).toEqual(["LTRIM", REDIS_KEYS.runs, "0", "55"]);
-    const both = await publishReport(report(), { ...RENV, ...ENV }, "desk", (async () => new Response("[]")) as any);
-    expect(both).toContain("redis");
-    expect(both).toContain("supabase");
+    expect(await publishReport(report(), {}, "x", f)).toContain("skipped");
   });
 
   test("a failed publish never prints the token", async () => {
@@ -231,7 +158,7 @@ describe("redis feed (the Trading Desk web app)", () => {
       expect(JSON.parse(String(init!.body))).toEqual(["GET", REDIS_KEYS.settings]);
       return new Response(JSON.stringify({ result: JSON.stringify(doc) }));
     }) as typeof fetch;
-    const s = await fetchPageSettings({ ...RENV, ...ENV }, f);
+    const s = await fetchPageSettings(RENV, f);
     expect(s.env).toEqual({ PROPR_RISK_PCT: "0.3", PROPR_LADDER_RUNGS: "6", PROPR_KILL: "true" });
     expect(s.updatedAt).toBe(doc.updatedAt);
     const none = await fetchPageSettings(RENV, (async () => new Response(JSON.stringify({ result: null }))) as any);

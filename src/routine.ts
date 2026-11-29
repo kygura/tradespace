@@ -48,18 +48,21 @@ export function routineConfigFromEnv(env: Env): RoutineConfig {
 /** What the routine needs from a run: a full Report, or the slimmer row the desk's feed keeps. */
 export type RoutineReport = Pick<Report, "generatedAt" | "ideas"> & { features: Record<string, unknown>; execution?: Report["execution"] | null; regime?: unknown };
 
-/** The run's events, by fixed rules only. Same report in, same events out. */
+/** The run's events, by fixed rules only. Same report in, same events out. Executor events (an order sent, failed or
+ * waiting for approval, a halt) are pushed by ntfy (src/exec/format.ts, executionAlert), so they only ride along when
+ * a fresh idea wakes the routine: a wake for them alone would be a second phone push for the same event. */
 export function routineEvents(report: RoutineReport, cfg: RoutineConfig = DEFAULT_ROUTINE): RoutineEvent[] {
   const out: RoutineEvent[] = [];
   const ex = report.execution;
+  // Fresh ideas over the bar. `repeat` already holds back anything sent in the last 12h at a similar entry.
+  const ideas = report.ideas.filter((i) => !i.repeat && i.score >= cfg.minScore).sort((a, b) => b.score - a.score);
+  if (!ideas.length) return out;
   // Money moved or should have: these come first.
   if (ex?.halted) out.push({ kind: "executor_halted", reason: ex.halted });
   for (const d of ex?.decisions ?? []) {
     if (d.status === "placed" || d.status === "failed" || d.status === "proposed")
       out.push({ kind: d.status === "placed" ? "order_placed" : d.status === "proposed" ? "order_proposed" : "order_failed", coin: d.coin, side: d.side, setup: d.setup, decision: d });
   }
-  // Fresh ideas over the bar. `repeat` already holds back anything sent in the last 12h at a similar entry.
-  const ideas = report.ideas.filter((i) => !i.repeat && i.score >= cfg.minScore).sort((a, b) => b.score - a.score);
   for (const i of ideas) out.push({ kind: "idea", coin: i.coin, side: i.side, setup: i.setup, score: i.score, rr: i.rr, idea: i });
   return out.slice(0, cfg.maxEvents);
 }
@@ -132,4 +135,11 @@ export async function fireRoutine(report: RoutineReport, env: Env, fetchFn: Fetc
   } catch (e) {
     return { status: "failed", detail: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/** The ideas a sent routine wake carried: its summary is their phone push, so ntfy leaves them out (src/format.ts,
+ * alertText). Nothing is covered unless the fire was sent; ntfy is then the fallback for every fresh idea. */
+export function routineCovered(report: RoutineReport, env: Env, res: FireResult): Set<Idea> {
+  if (res.status !== "sent") return new Set();
+  return new Set(routineEvents(report, routineConfigFromEnv(env)).flatMap((e) => (e.kind === "idea" ? [e.idea] : [])));
 }

@@ -6,7 +6,6 @@ import { buildIdeas, scoreIdea } from "../src/setups.ts";
 import { detectSignals } from "../src/signals.ts";
 import { atr, median, spanReturns, zRobust } from "../src/stats.ts";
 import { equalLevels, liqInWindow, liquidityLevels, resample, roundLevels, sweepOf, type LiqLevel } from "../src/levels.ts";
-import { hypertradeBoard } from "../src/sources/hypertrade.ts";
 import type { Bar, CoinData, Signal } from "../src/types.ts";
 
 const H = 3_600_000;
@@ -308,20 +307,5 @@ describe("liquidity levels and sweeps", () => {
     expect(liqInWindow(liq, "long", 10, 10)).toBe(1);
     expect(liqInWindow(liq, "short", 0, 100)).toBe(4);
     expect(liqInWindow({ ...liq, events: undefined }, "long", 0, 100)).toBeNull();
-  });
-
-  test("hypertrade's board: read with the bearer, nearest cluster attached to the signal text", async () => {
-    const seen: Array<{ url: string; auth: string | null }> = [];
-    const fake = (async (u: RequestInfo | URL, init?: RequestInit) => {
-      seen.push({ url: String(u), auth: new Headers(init?.headers).get("authorization") });
-      return new Response(JSON.stringify({ rows: [{ coin: "BTC", mark: 90_000, nearestLong: { priceLo: 85_100, priceHi: 85_300, distancePct: 5.2, notionalUsd: 3.2e6 }, nearestShort: null, coverage: {} }], asOf: "x" }));
-    }) as typeof fetch;
-    const board = await hypertradeBoard("https://ht.example/api/platform/", "tok", fake);
-    expect(seen).toEqual([{ url: "https://ht.example/api/platform/liqmap/board", auth: "Bearer tok" }]);
-    expect(board.get("BTC")!.nearestShort).toBeNull();
-    const base = computeFeatures(coin(bars(100, 0, 6, 1)), NOW);
-    const f = { ...base, sweep: { level: lv(87_420, "pdl"), tf: "4h" as const, side: "low" as const, depthAtr: 0.6, reclaimed: true, wickShare: 0.4, t: 0, spanMs: H4, extreme: 87_000, atr: 700, liqUsd: null, hypertrade: board.get("BTC")!.nearestLong } };
-    const s = detectSignals(f, DEFAULT_CONFIG, null).find((x) => x.kind === "liquidity_sweep")!;
-    expect(s.text).toBe("4h swept PDL 87,420 by 0.6 ATR, closed back inside; hypertrade: nearest long liq cluster 85,100–85,300 ($3.2M, 5.2% away)");
   });
 });

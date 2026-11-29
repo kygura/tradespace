@@ -61,6 +61,23 @@ describe("scheduled scan job", () => {
     if (res.status === "done") expect(res.log).toContain("executor: off (CRON_EXECUTE is not true)");
   });
 
+  test("one phone push per idea: a routine wake that went covers its ideas, ntfy takes the rest or all when it failed", async () => {
+    const ntfyBodies = (calls: Array<{ url: string; body: string }>) => calls.filter((c) => c.url.startsWith("https://ntfy.sh/")).map((c) => c.body);
+    const ideas = [idea(), idea({ coin: "ETH", score: 1 })];
+    const sent = net();
+    await runScanJob({ env: { ...ROUTINE, NTFY_TOPIC: "t" }, kv: new MemoryKv(), fetch: sent.f, now: NOW, scanFn: fakeScan(ideas) });
+    const b = ntfyBodies(sent.calls);
+    expect(b.length).toBe(1);
+    expect([b[0]!.includes("BTC LONG"), b[0]!.includes("ETH LONG")]).toEqual([false, true]);
+    // Routine refused: ntfy is the fallback for every fresh idea.
+    const down = net();
+    const f = (async (url: string, init: RequestInit = {}) => (String(url).includes("/routines/") ? new Response("no", { status: 500 }) : down.f(url, init))) as unknown as typeof fetch;
+    await runScanJob({ env: { ...ROUTINE, NTFY_TOPIC: "t" }, kv: new MemoryKv(), fetch: f, now: NOW, scanFn: fakeScan(ideas) });
+    const all = ntfyBodies(down.calls);
+    expect(all.length).toBe(1);
+    expect([all[0]!.includes("BTC LONG"), all[0]!.includes("ETH LONG")]).toEqual([true, true]);
+  });
+
   test("runs the executor only with CRON_EXECUTE=true", async () => {
     let executed = false;
     const exec = (async () => ((executed = true), { mode: "dry_run", modeReason: "x", at: "", decisions: [] })) as never;

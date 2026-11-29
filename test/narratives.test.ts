@@ -37,7 +37,7 @@ const snap = (over: Partial<CoinSnapshot> = {}): CoinSnapshot => ({
   longShort: { binanceAccounts: 1.2, binanceTop: 1.1, bybitAccounts: 1.3 },
   takerBuyPct: { h1: 50, h4: 50 },
   liq: null,
-  clusters: { tracked: null, estimated: null },
+  clusters: { estimated: null },
   zones: [zoneRead({ id: "z", coin: "BTC", label: "z", lo: 62_000, hi: 63_000, side: "short" }, 61_600)],
   sweeps: [],
   levelSweep: null,

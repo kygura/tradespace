@@ -15,11 +15,11 @@ import type { Fetch } from "./http.ts";
 import type { Kv } from "./journal/store.ts";
 import { loadNarratives } from "./narratives-load.ts";
 import { notify } from "./notify.ts";
-import { fireRoutine } from "./routine.ts";
+import { fireRoutine, routineCovered } from "./routine.ts";
 import { emptyState, scan, type State } from "./scan.ts";
 import { bridgeIdeaNarratives } from "./thesis/bridge.ts";
 import { ThesisStore } from "./thesis/store.ts";
-import type { Report } from "./types.ts";
+import type { Idea, Report } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -80,7 +80,7 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     if (env.CRON_EXECUTE?.trim().toLowerCase() === "true") {
       try {
         // Through the desk's own store, the one its pause is saved to and the agent path reads.
-        const settings = await executorSettings(env, kv, f);
+        const settings = await executorSettings(env, kv);
         settingsNote = settings.note;
         if (settings.env) {
           // In approval mode (the default) a live order goes to the desk's queue in this same store.
@@ -103,15 +103,19 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     await step("ntfy (propr)", async () => (x ? notify(x.title, x.body, env, f) : null));
     const saved = await step("state", async () => (await kv.set(STATE_KEY, run.state), null));
     await step("feed", () => publishReport(report, env, settingsNote, f));
+    // One phone push per idea: a routine wake that went carries its ideas (its summary is the push), so ntfy only
+    // pushes the fresh ideas below the routine's bar, or all of them when the wake did not go.
+    let covered = new Set<Idea>();
+    await step("routine", async () => {
+      const r = await fireRoutine(report, env, f);
+      covered = routineCovered(report, env, r);
+      return `${r.status}, ${r.detail}${r.sessionUrl ? ` (${r.sessionUrl})` : ""}`;
+    });
     await step("ntfy", async () => {
-      const a = alertText(report);
+      const a = alertText(report, covered);
       return a ? notify(a.title, a.body, env, f) : "nothing fresh to push";
     });
     if (!saved) await step("ntfy (state)", () => notify("perp-radar: scan state not saved", "The store refused this run's state, so the next run can repeat this run's alerts.", env, f));
-    await step("routine", async () => {
-      const r = await fireRoutine(report, env, f);
-      return `${r.status}, ${r.detail}${r.sessionUrl ? ` (${r.sessionUrl})` : ""}`;
-    });
     // Narratives the scan tagged on an idea attach to the coin's open thesis (src/thesis/bridge.ts); never opens one.
     await step("theses", async () => {
       const n = await bridgeIdeaNarratives({ store: new ThesisStore(kv), now: () => new Date(now), log: (m) => log.push(`theses: ${m}`) }, report.ideas, new Date(now).toISOString());

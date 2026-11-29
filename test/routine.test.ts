@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_ROUTINE, fireRoutine, MAX_TEXT, ROUTINE_BETA, routineConfigFromEnv, routineEvents, routineText } from "../src/routine.ts";
+import { DEFAULT_ROUTINE, fireRoutine, MAX_TEXT, ROUTINE_BETA, routineConfigFromEnv, routineCovered, routineEvents, routineText } from "../src/routine.ts";
 import type { ExecutionReport } from "../src/exec/types.ts";
 import type { Idea, Report } from "../src/types.ts";
 
@@ -57,6 +57,20 @@ describe("routine events", () => {
       }),
     });
     expect(routineEvents(r).map((e) => e.kind)).toEqual(["executor_halted", "order_failed", "order_placed", "idea"]);
+  });
+
+  test("executor events alone never wake the routine: ntfy owns them, a wake would push twice", () => {
+    const r = report({ execution: exec({ halted: "x", decisions: [{ coin: "BTC", side: "long", setup: "fade_extension", status: "proposed", reasons: [] }] }) });
+    expect(routineEvents(r)).toEqual([]);
+    expect(routineEvents({ ...r, ideas: [idea()] }).map((e) => e.kind)).toEqual(["executor_halted", "order_proposed", "idea"]);
+  });
+
+  test("routineCovered: a sent wake covers the ideas it carried, anything else covers none", () => {
+    const hi = idea({ score: 6 });
+    const lo = idea({ coin: "ETH", score: 1 });
+    const r = report({ ideas: [hi, lo] });
+    expect([...routineCovered(r, {}, { status: "sent", detail: "" })]).toEqual([hi]);
+    for (const status of ["failed", "skipped"] as const) expect(routineCovered(r, {}, { status, detail: "" }).size).toBe(0);
   });
 
   test("capped per run", () => {
