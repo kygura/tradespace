@@ -4,9 +4,9 @@ Code measures; Claude interprets.
 
 - **The watch** (`bun run watch`, `src/watch/`): one Fly machine. Every 5 minutes it measures by fixed code and marks
   what crossed a threshold. Fired signals go to the **signal queue** in the desk's store, and the **tradespace events**
-  routine is woken through its API trigger with the whole unreviewed batch (the wake policy below). A tick with nothing
-  fired and nothing pending writes and reads nothing. It never sizes or places a trade and never reads or sets any
-  `PROPR_*` variable.
+  routine is woken through its API trigger with the whole unreviewed batch (the wake policy below). A quiet tick
+  (nothing fired, no open thesis) costs one store command. It never sizes or places a trade and never reads or sets
+  any `PROPR_*` variable.
 - **The reader** (the tradespace events routine, or Claude in any session): reads the unreviewed signals
   (`GET /api/v1/signals?unreviewed=1`) and the settings, decides, and acks what it reviewed. Risk, sizing and R:R live in the account profiles and the regime, not in the watch.
 - **Fallback**: `.github/workflows/watch.yml` checks the Fly app every 5 minutes and runs the same tick itself only
@@ -27,7 +27,7 @@ an optional extra (`HYPERTRADE_URL`), off by default.
 | Signals | the queue `signals:queue` in the desk's store; with `RADAR_PUBLISH_GIT=1` also `signals/<YYYY-MM-DD>/<HHMMSS>-<COIN>-<kind>.json` on `main` | at most one write per tick |
 | Settings | `radar/zones.json`, `config.json`, `profiles.json` on `main` | read each tick |
 | Wake | the tradespace events routine's API trigger, plus ntfy if `NTFY_TOPIC` is set (never in quiet hours) | the wake policy below |
-| Cooldowns | read from the desk's store (Upstash), never written | each tick, when `KV_REST_API_URL` is set |
+| Cooldowns | read from the desk's store (Upstash), never written | on a tick that fired a signal, when `KV_REST_API_URL` is set |
 
 A fired signal is an event at or above `wake.minSeverity` (`RADAR_WAKE_SEVERITY`, default `medium`).
 
@@ -37,38 +37,61 @@ A fired signal is an event at or above `wake.minSeverity` (`RADAR_WAKE_SEVERITY`
 thesis ledger's write): the watch appends, the routine and the desk ack.
 
 ```
-signals:queue  { items: [newest first, at most 500], regime, profiles, updatedAt }
+signals:queue  { items: [newest first, at most 500], regime, profiles, updatedAt, lastWakeAt, fired }
 item           { id: "2026-11-29T190020-BTC-move_2sigma", ts, severity, coin, kind, text, blocked, reviewedAt: null,
-                 payload: { event, asset, snapshot, narratives, generatedAt } }
+                 wakes, wokeAt, payload: { event, asset, snapshot, narratives, generatedAt } }
 ```
 
 The payload is what the signal file held; the regime and the account profiles, the same for every signal of a tick,
-sit once on the queue. The id is the old file name, so a signal appended twice is one item.
+sit once on the queue. The id is the old file name, so a signal appended twice is one item. `lastWakeAt` and each
+item's `wakes` (how many wakes carried it) and `wokeAt` are what the wake policy decides from; `fired` is the watch's
+dedupe marks as of its last append. They live on the queue, not on the machine's disk, so Fly after a deploy and the
+Actions fallback decide from the same record.
 
-KV commands per tick (the watch keeps the queue it last read or wrote): none when nothing fired and nothing is
-unreviewed; one `HGET` of the version while something is unreviewed (and one full read after an ack moved it); one
-`EVAL` (compare-and-set) for all of a tick's signals. A simulated day of 2026-11-29's 60 signals averages under one
-command a tick (`test/signal-queue.test.ts`). Each ack is a read and a write on the Vercel side. The watch logs, once an
-hour, the store commands it sent and the wakes (`budget <hour>: N kv command(s), M wake(s)`).
+Past 500 items, reviewed ones go first (oldest first); only when everything is unreviewed does the oldest medium go,
+before any high, and the watch logs how many. A write the store refuses keeps the tick's signals (and its wake record)
+in the watch's memory, at most 500 with the high ones kept first (a drop is logged), and the next tick writes them
+first.
+
+KV commands per tick (the watch keeps the queue it last read or wrote): one `EVAL` that reads the versions of the queue
+and of the thesis index together, every tick (so a write by the fallback or an ack is seen); the full read only when
+the queue's moved; one `EVAL` (compare-and-set) carrying all of a tick's signals and the wake it decided; one `GET` of
+the stop-out locks only on a tick that fired something. A quiet tick (nothing fired, no open thesis) is that one
+command. The thesis pass runs every tick while a thesis is open (its claims are checked against each tick's tape:
+about 2 commands plus one per subject and one per open thesis); with none open it runs only when the thesis index moved,
+and once an hour. A simulated day of 2026-11-29's 60 signals averages 1.2 commands a tick for the queue
+(`test/signal-queue.test.ts`, which also counts an idle tick). Each ack is a read and a write on the Vercel side. The
+watch logs, once an hour, the store commands it sent and the wakes (`budget <hour>: N kv command(s), M wake(s)`).
 
 Each tick `queueWake` (pure, `src/watch/wake.ts`) wakes the routine when:
 
-1. an unreviewed `high` signal arrived since the last wake and `RADAR_WAKE_MIN_GAP_MIN` (60) has passed; or
-2. an unreviewed signal has waited `RADAR_DRAIN_MAX_AGE_MIN` (60), counted from when it fired or from the last wake
-   that carried it, whichever is later, and the gap has passed (so a batch the routine never acked comes back once
-   per that age, not every tick); or
-3. there has been no wake for `RADAR_IDLE_WAKE_H` (6) hours and anything is unreviewed or a thesis is open
+1. an unreviewed `high` signal that no wake has carried yet, once `RADAR_WAKE_MIN_GAP_MIN` (60) has passed since the
+   last wake; this one also goes in quiet hours, flagged `quiet: true`;
+
+and outside quiet hours only, once the gap has passed:
+
+2. an unreviewed signal has waited `RADAR_DRAIN_MAX_AGE_MIN` (60) × 2 for each wake that already carried it, counted
+   from when it fired or from the last wake that carried it (60, 120, 240 minutes); after three carries it is left to
+   the idle wake, so a batch the routine never acks does not come back every hour; or
+3. a signal fired in quiet hours that no wake carried: the first tick after them drains it; or
+4. there has been no wake for `RADAR_IDLE_WAKE_H` (6) hours and anything is unreviewed or a thesis is open
    (`idle: true`, possibly an empty batch): the liveness check for a quiet market.
 
 A wake carries every unreviewed signal: one line each with its id, then `{generatedAt, quiet, idle, reason, ids}`.
-Quiet hours (`RADAR_QUIET`, 23:00–09:00 Canary) no longer hold a wake back: it goes with `quiet: true`, the routine
-does its work and holds the phone push for the morning, and the watch sends no ntfy. Signals on a coin cooling down
-after a stop-out ride along in the batch but never trigger a wake. A failed wake is never retried inside the tick; the
-next tick decides again from the queue, which still holds everything.
+Quiet hours (`RADAR_QUIET`, 23:00–09:00 Canary): the routine's final message is the phone push, so only a new high
+signal wakes it (he places orders while asleep, with stops set); everything else stays queued and goes at the first
+tick after, and the watch sends no ntfy. Signals on a coin cooling down after a stop-out ride along in the batch but
+never trigger a wake.
 
-On the 2026-11-29 day with the default 60-minute gap: as filed (all 60 high), 16 wakes and every signal carried within
-55 minutes; with 2-sigma moves as medium, 13 wakes within 65 minutes. `RADAR_WAKE_MIN_GAP_MIN=30` gives 21 wakes
-within 25 minutes on the as-filed day.
+The wake is recorded on the queue (in the same write as the tick's signals) before the routine is called. A definite
+failure (the routine answers 4xx/5xx, or is never reached) takes the record back, so the next tick decides again; a
+call that times out after 15 s counts as sent (it may well have started a session, and a duplicate costs a full run;
+anything it missed comes back through the drain and the idle wake). A wake is never retried inside the tick.
+
+On the 2026-11-29 day with the default 60-minute gap (the routine acking each batch a tick later): as filed (all 60
+high), 15 wakes, 5 of them high signals in quiet hours, every daytime signal carried within 50 minutes; with 2-sigma
+moves as medium, 13 wakes (4 in quiet hours) within 65 minutes. A routine that never acks: 16 and 14.
+`RADAR_WAKE_MIN_GAP_MIN=30` gives 20 wakes within 25 minutes on the as-filed day.
 
 The API, in the desk app: `GET /api/v1/signals?unreviewed=1&limit=50` (newest first; `brief=1` without payloads) and
 `POST /api/v1/signals/ack` `{"ids": [...]}` (answers `acked`, `already` and `unknown`; idempotent), for a `tsk_` key
@@ -78,8 +101,10 @@ with `journal:read` / `journal:write` or `THESIS_AGENT_KEY`. The desk's session 
 `RADAR_PUBLISH_GIT=1` also commits each signal as a file to `signals/` as before (one commit per signal on `main`;
 Vercel skips builds for commits that only touch `signals/` or `radar/`, `ignoreCommand` in `vercel.json`).
 
-A fresh container has no saved state, so its first tick only learns (otherwise every coin near an edge would look
-new and fire again). Run one machine: two would write and wake twice.
+A fresh container (every deploy) has no saved state on disk. Its first tick queues what it measures like any other;
+before it, the watch takes the dedupe marks stored with the queue (`fired`), so what is already queued does not fire
+again within its cooldown (an edge still near its zone more than 30 minutes after it fired may fire once more). The last wake is on the queue too.
+Run one machine: two would write and wake twice.
 
 Read the unreviewed signals:
 
@@ -146,7 +171,7 @@ From `docs/calm-desk-spec.md`:
   stop-out locks (`journal:cooldown`). Events on a locked coin, or on any coin after two stop-outs in a day, stay in
   the queue with `blockedBy` (the desk's wording, with the time left) and never wake. No override.
 - **One soft notice** (§4): one wake per gap at most, one ntfy push at default priority with no tags, none in quiet
-  hours (the wake itself goes, flagged `quiet`).
+  hours (where only a new high signal wakes the routine, flagged `quiet`).
 - **Facts, not urgency** (§5): event texts state what was measured. No countdowns, no "act now".
 
 ## Assets and narratives
@@ -298,7 +323,7 @@ watcher's wakes, the scan's wakes and the hand-off of each summary to the Duet r
 ## Code
 
 `src/watch/assets.ts` (what it tracks), `narratives.ts` (confluence and `narrative_crowded`), `collect.ts` (fetches), `measure.ts` (snapshot), `clusters.ts` (estimated map), `sweep.ts` (state
-machine), `triggers.ts` (events and dedupe), `config.ts` (settings), `run.ts` (`tick`, pure), `queue.ts` (signal queue), `publish.ts` (signal
+machine), `triggers.ts` (events and dedupe), `config.ts` (settings), `run.ts` (`tick`, pure), `queue.ts` (signal queue), `desk.ts` (a tick's store side: cooldown, queue, wake, thesis pass), `publish.ts` (signal
 files and settings reads), `wake.ts` (wake policy and routine trigger), `src/watch-cli.ts` (service). Deploy: `deploy/fly-watch.sh`,
 `fly.toml`, `deploy/watch.Dockerfile`. Fallback: `.github/workflows/watch.yml`. Tests:
 `test/watch.test.ts`, `test/signal-queue.test.ts`, `test/assets.test.ts`, `test/narratives.test.ts`.

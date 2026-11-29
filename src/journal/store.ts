@@ -59,6 +59,8 @@ export interface Kv {
   getVersioned(key: string): Promise<{ value: unknown; version: number }>;
   /** Only the version of a key written by setIfVersion (0 when absent): a cheap "has it moved?" without the value. */
   version(key: string): Promise<number>;
+  /** version() of several keys in one command (one EVAL on Redis): the watch's per-tick "has anything moved?". */
+  versions(keys: string[]): Promise<number[]>;
   /** Compare-and-set: writes `value` at version + 1 only if the key is still at `version` (0: absent), in one step.
    * False when another writer got there first: re-read and retry. The thesis ledger's only write (src/thesis/store.ts). */
   setIfVersion(key: string, version: number, value: unknown): Promise<boolean>;
@@ -66,6 +68,9 @@ export interface Kv {
 
 /** The Redis side of setIfVersion: a hash {v, doc}, checked and written in one Lua call (Upstash runs EVAL atomically). */
 export const CAS_SCRIPT = "local cur = redis.call('HGET', KEYS[1], 'v') if (cur or '0') ~= ARGV[1] then return 0 end redis.call('HSET', KEYS[1], 'v', ARGV[2], 'doc', ARGV[3]) return 1";
+
+/** versions() on Redis: each key's 'v' field, '0' when the key or field is missing (a nil would cut the reply short). */
+export const VERSIONS_SCRIPT = "local r = {} for i, k in ipairs(KEYS) do r[i] = redis.call('HGET', k, 'v') or '0' end return r";
 
 /** Longest one storage call may take, so a hung store fails the request instead of holding it to the function's limit. */
 export const REDIS_TIMEOUT_MS = 10_000;
@@ -118,6 +123,11 @@ export class RedisKv implements Kv {
   }
   async version(key: string) {
     return Number(await this.#cmd(["HGET", this.prefix + key, "v"])) || 0;
+  }
+  async versions(keys: string[]) {
+    if (!keys.length) return [];
+    const v = await this.#cmd(["EVAL", VERSIONS_SCRIPT, String(keys.length), ...keys.map((k) => this.prefix + k)]);
+    return keys.map((_, i) => (Array.isArray(v) ? Number(v[i]) || 0 : 0));
   }
   async setIfVersion(key: string, version: number, value: unknown) {
     return Number(await this.#cmd(["EVAL", CAS_SCRIPT, "1", this.prefix + key, String(version), String(version + 1), JSON.stringify(value)])) === 1;
@@ -186,6 +196,9 @@ export class FileKv implements Kv {
   async version(key: string) {
     return (await this.getVersioned(key)).version;
   }
+  versions(keys: string[]) {
+    return Promise.all(keys.map((k) => this.version(k)));
+  }
   /** Other processes (the watch, a dev server) may share the file: a lock file makes check-and-write one step. The lock
    * is written whole to a temp file and hard-linked into place (link fails if it exists), so no reader sees it empty. */
   async setIfVersion(key: string, version: number, value: unknown) {
@@ -251,19 +264,22 @@ export class MemoryKv implements Kv {
   push(key: string, value: unknown, max: number) {
     return pushArray(this, key, value, max);
   }
-  readonly versions = new Map<string, number>();
+  readonly vers = new Map<string, number>();
   async getVersioned(key: string) {
     const v = this.m.get(key);
-    return v == null ? { value: null, version: 0 } : { value: JSON.parse(v) as unknown, version: this.versions.get(key) ?? 0 };
+    return v == null ? { value: null, version: 0 } : { value: JSON.parse(v) as unknown, version: this.vers.get(key) ?? 0 };
   }
   async version(key: string) {
-    return this.m.has(key) ? (this.versions.get(key) ?? 0) : 0;
+    return this.m.has(key) ? (this.vers.get(key) ?? 0) : 0;
+  }
+  async versions(keys: string[]) {
+    return Promise.all(keys.map((k) => this.version(k)));
   }
   /** Check and write with no await between them: atomic within the process. */
   async setIfVersion(key: string, version: number, value: unknown) {
-    if ((this.m.has(key) ? (this.versions.get(key) ?? 0) : 0) !== version) return false;
+    if ((this.m.has(key) ? (this.vers.get(key) ?? 0) : 0) !== version) return false;
     this.m.set(key, JSON.stringify(value));
-    this.versions.set(key, version + 1);
+    this.vers.set(key, version + 1);
     return true;
   }
 }

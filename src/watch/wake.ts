@@ -1,11 +1,12 @@
 // The interpretation layer's wake: one POST to the "tradespace events" routine's API trigger (the same routine and token
 // the scan fires, src/routine.ts), and optionally an ntfy push with the bare facts. Every fired signal waits in the
 // queue (src/watch/queue.ts) until the routine acks it; a wake carries the whole unreviewed batch. queueWake (pure)
-// decides each tick: a new high signal once the minimum gap has passed, a signal left waiting RADAR_DRAIN_MAX_AGE_MIN,
-// or no wake for RADAR_IDLE_WAKE_H with anything to review. Quiet hours no longer hold the wake back; it says
-// `quiet: true` and the routine holds the phone push (and the watch its ntfy). Never retried inside a tick (a retry
-// starts a second session): the next tick decides again from the queue. Off until CLAUDE_ROUTINE_TOKEN is set (the old
-// RADAR_ROUTINE_TOKEN is still read as a fallback until Fly's secrets are renamed).
+// decides each tick: a new high signal once the minimum gap has passed, a signal left waiting RADAR_DRAIN_MAX_AGE_MIN
+// (doubled per wake that already carried it, three carries at most), what quiet hours held, or no wake for
+// RADAR_IDLE_WAKE_H with anything to review. In quiet hours only a new high signal wakes (the routine's final message is
+// the phone push, and he places orders overnight with stops set); the rest waits for the first tick after. Never
+// retried inside a tick (a retry starts a second session): the next tick decides again from the queue. Off until
+// CLAUDE_ROUTINE_TOKEN is set (the old RADAR_ROUTINE_TOKEN is still read as a fallback until Fly's secrets are renamed).
 import type { Fetch } from "../http.ts";
 import { notify } from "../notify.ts";
 import { MAX_TEXT, ROUTINE_BETA } from "../routine.ts";
@@ -67,32 +68,40 @@ export function isQuiet(now: number, cfg: WakeConfig): boolean {
 
 export type WakeCall = { wake: boolean; reason: string; quiet: boolean; idle: boolean; batch: QueuedSignal[] };
 
+/** Wakes that may carry one unacked signal before it is left to the idle wake. */
+export const MAX_CARRIES = 3;
+
 /**
  * Whether this tick wakes the routine, from the queue alone. Pure. `items` is the queue (newest first); the batch is
  * every unreviewed item. Blocked items (a coin cooling down after a stop-out) ride along but never trigger.
- *  a. an unreviewed `high` signal that arrived since the last wake, once RADAR_WAKE_MIN_GAP_MIN has passed;
- *  b. an unreviewed signal that has waited RADAR_DRAIN_MAX_AGE_MIN, counted from when it fired or from the last wake
- *     that carried it, whichever is later (so a batch the routine never acked is sent again, once per that age);
- *  c. no wake for RADAR_IDLE_WAKE_H while anything is unreviewed or a thesis is open (`idle: true`).
- * Quiet hours never block; they set `quiet`.
+ *  a. an unreviewed `high` signal no wake has carried yet, once RADAR_WAKE_MIN_GAP_MIN has passed (also in quiet hours,
+ *     flagged `quiet`);
+ *  then, outside quiet hours only, and once the gap has passed:
+ *  b. an unreviewed signal that has waited RADAR_DRAIN_MAX_AGE_MIN × 2^carries, from when it fired or from the last
+ *     wake that carried it (60, 120, 240 min); after MAX_CARRIES carries only the idle wake takes it again;
+ *  c. a signal that fired in quiet hours and no wake carried: the first tick after them drains it;
+ *  d. no wake for RADAR_IDLE_WAKE_H while anything is unreviewed or a thesis is open (`idle: true`).
  */
 export function queueWake(items: QueuedSignal[], now: number, lastWake: number | undefined, cfg: WakeConfig, openTheses = false): WakeCall {
   const batch = items.filter((x) => x.reviewedAt == null);
   const quiet = isQuiet(now, cfg);
   const no = (reason: string): WakeCall => ({ wake: false, reason, quiet, idle: false, batch: [] });
+  const yes = (reason: string, idle = false): WakeCall => ({ wake: true, reason, quiet, idle, batch });
   const since = lastWake ?? -Infinity;
   const gapOk = now - since >= cfg.minGapMs;
   const live = batch.filter((x) => !x.blocked);
-  const yes = (reason: string, idle = false): WakeCall => ({ wake: true, reason, quiet, idle, batch });
-  if (live.some((x) => x.severity === "high" && Date.parse(x.ts) > since)) {
-    if (gapOk) return yes("high signal");
-  }
-  const waited = Math.max(0, ...live.map((x) => now - Math.max(Date.parse(x.ts), since)));
-  if (live.length && waited >= cfg.drainMaxAgeMs && gapOk) return yes("drain: a signal waited the maximum age");
+  const carries = (x: QueuedSignal) => x.wakes ?? 0;
+  if (gapOk && live.some((x) => x.severity === "high" && !carries(x) && Date.parse(x.ts) > since)) return yes("high signal");
+  if (quiet) return no(batch.length || openTheses ? "quiet hours: only a new high signal wakes" : "nothing to review");
+  const from = (x: QueuedSignal) => (x.wokeAt ? Date.parse(x.wokeAt) : Date.parse(x.ts));
+  if (gapOk && live.some((x) => carries(x) < MAX_CARRIES && now - from(x) >= cfg.drainMaxAgeMs * 2 ** carries(x))) return yes("drain: a signal waited the maximum age");
+  if (gapOk && live.some((x) => !carries(x) && isQuiet(Date.parse(x.ts), cfg))) return yes("quiet hours over: signals held overnight");
   if (now - since >= cfg.idleMs && (batch.length || openTheses)) return yes("idle backstop", true);
   if (!batch.length) return no("nothing to review");
   if (!live.length) return no("only signals on coins cooling down after a stop-out");
-  return no(gapOk ? "waiting to drain" : "woke less than the minimum gap ago");
+  if (!gapOk) return no("woke less than the minimum gap ago");
+  if (live.every((x) => carries(x) >= MAX_CARRIES)) return no(`carried ${MAX_CARRIES} times; left to the idle wake`);
+  return no("waiting to drain");
 }
 
 /** One summary line per signal, ids included, then the flags and ids as JSON. The routine reads the full items from
@@ -113,7 +122,8 @@ export function wakeText(call: Pick<WakeCall, "batch" | "quiet" | "idle" | "reas
   return head.slice(0, MAX_TEXT);
 }
 
-/** POSTs text to the routine's fire endpoint, once (never retried). Returns "sent", "failed (...)" or "skipped (...)". */
+/** POSTs text to the routine's fire endpoint, once (never retried). Returns "sent", "timed out (...)" (no answer in
+ * 15 s: it may well have started a session), "failed (...)" (refused, or never reached) or "skipped (...)". */
 export async function postRoutine(text: string, env: Env, f: Fetch = fetch): Promise<string> {
   const { url, token } = routineTarget(env);
   if (!token) return "skipped (CLAUDE_ROUTINE_TOKEN not set)";
@@ -127,13 +137,19 @@ export async function postRoutine(text: string, env: Env, f: Fetch = fetch): Pro
     if (r.ok) return "sent";
     return `failed (${r.status} ${(await r.text().catch(() => "")).slice(0, 200)})`.replace(/ \)$/, ")");
   } catch (e) {
+    if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) return `timed out (${e.message})`;
     return `failed (${e instanceof Error ? e.message : String(e)})`;
   }
 }
 
+/** Whether a routine call may have started a session: sent, or timed out waiting for the answer. A wake is counted
+ * (and kept on the queue) unless it definitely did not go. */
+export const routineWent = (result: string) => result === "sent" || result.startsWith("timed out");
+
 export async function wake(call: WakeCall, generatedAt: string, env: Env, f: Fetch = fetch): Promise<{ routine: string; ntfy: string }> {
   const routine = await postRoutine(wakeText(call, generatedAt), env, f);
-  // One soft notice per wake (calm-desk spec §4): default priority, no tags, facts only, none in quiet hours.
+  // One soft notice per wake (calm-desk spec §4): default priority, no tags, facts only, none in quiet hours (a quiet
+  // wake is a high signal, and the routine's own summary is the push).
   const top = call.batch.slice(0, 6);
   const ntfy = call.quiet || !call.batch.length
     ? "skipped (quiet hours or idle check)"

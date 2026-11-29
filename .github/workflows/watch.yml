@@ -3,7 +3,9 @@ name: watch fallback
 # The radar watch runs on Fly (fly.toml). This is its fallback: every 5 minutes it asks the Fly app's
 # /healthz, and only when that does not answer 200 does it run one tick itself, which writes the same signal files and
 # wakes the same "tradespace events" routine (docs/radar-watch.md). While Fly is up it stops after one curl.
-# Its own state (OI ring, cooldowns) is kept in the Actions cache. GitHub's runners are in the US, where Binance and
+# Its own state (OI ring, cooldowns) is kept in the Actions cache; the last wake and the dedupe marks it shares with Fly
+# live on the signal queue in the desk's store, so a stale cache does not wake twice. The lowest severity queued is
+# left at its default (medium), as on Fly. GitHub's runners are in the US, where Binance and
 # Bybit refuse requests; the tick then works from Hyperliquid and OKX and says so in its venues line.
 on:
   schedule:

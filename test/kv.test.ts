@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CAS_SCRIPT, FileKv, MemoryKv, REDIS_TIMEOUT_MS, RedisKv, type Kv } from "../src/journal/store.ts";
+import { CAS_SCRIPT, FileKv, MemoryKv, REDIS_TIMEOUT_MS, RedisKv, VERSIONS_SCRIPT, type Kv } from "../src/journal/store.ts";
 import { fakeUpstash } from "./fixtures/upstash.ts";
 
 const stores: Array<[string, (clock: () => number) => Kv]> = [
@@ -77,6 +77,15 @@ for (const [name, make] of stores)
       expect(await kv.version("doc")).toBe(2);
     });
 
+    test("versions reads several keys' versions at once: 0 for an absent key", async () => {
+      const kv = make(() => 1000);
+      await kv.setIfVersion("a", 0, { n: 1 });
+      await kv.setIfVersion("a", 1, { n: 2 });
+      await kv.setIfVersion("b", 0, { n: 1 });
+      expect(await kv.versions(["a", "none", "b"])).toEqual([2, 0, 1]);
+      expect(await kv.versions([])).toEqual([]);
+    });
+
     test("two writers from the same version: exactly one wins", async () => {
       const kv = make(() => 1000);
       await kv.setIfVersion("doc", 0, { n: 0 });
@@ -137,6 +146,17 @@ describe("RedisKv", () => {
       server.kill();
       await server.exited;
     }
+  });
+
+  // Pinned like the CAS script: a nil HGET (missing key or field) becomes '0' so the reply array keeps its length.
+  test("versions is one EVAL of the store's version script, whatever the number of keys", async () => {
+    expect(VERSIONS_SCRIPT).toBe("local r = {} for i, k in ipairs(KEYS) do r[i] = redis.call('HGET', k, 'v') or '0' end return r");
+    const { f, inits } = fakeUpstash(() => 0);
+    const kv = new RedisKv("https://x.upstash.io", "t", "p:", f);
+    await kv.setIfVersion("a", 0, 1);
+    inits.length = 0;
+    expect(await kv.versions(["a", "b"])).toEqual([1, 0]);
+    expect(inits.map((i) => JSON.parse(String(i.body)))).toEqual([["EVAL", VERSIONS_SCRIPT, "2", "p:a", "p:b"]]);
   });
 
   test("the lock is one SET NX PX, and every call carries a timeout", async () => {

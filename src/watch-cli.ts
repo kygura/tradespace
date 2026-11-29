@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 // The radar watch (docs/radar-watch.md): an always-on service that measures every RADAR_INTERVAL_SEC (300) by fixed
 // code. Fired signals go to the signal queue in the desk's store (one write per tick; src/watch/queue.ts) and the
-// "tradespace events" routine is woken with the unreviewed batch by the queue's wake policy (src/watch/wake.ts). With
+// "tradespace events" routine is woken with the unreviewed batch by the queue's wake policy (src/watch/wake.ts); the
+// store side of a tick, thesis pass included, is src/watch/desk.ts. With
 // RADAR_PUBLISH_GIT=1 each signal is also committed as a file to signals/, as before. It measures; it never sizes or
 // places a trade.
 //
@@ -11,7 +12,6 @@
 //   bun run watch --smoke    write one test file to signals/ and fire the routine once with a test text, then exit
 //   bun run watch --coins BTC,NVDA   only these symbols from radar/assets.json
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { cooldownView, readCooldown, type CooldownView } from "./journal/cooldown.ts";
 import { kvFromEnv, type Kv } from "./journal/store.ts";
 import type { MarketRegime } from "./regime.ts";
 import { readRegime } from "./scan.ts";
@@ -23,10 +23,11 @@ import { ghConfig, listDir, parseZones, readFile, signalPath, stateJson, writeSi
 import { tick } from "./watch/run.ts";
 import { smoke } from "./watch/smoke.ts";
 import { emptyWatchState, type WatchState, type ZonesFile } from "./watch/types.ts";
-import { atOrAbove, isQuiet, queueWake, wake, wakeConfig } from "./watch/wake.ts";
-import { WatchQueue, toQueued, type SignalPayload } from "./watch/queue.ts";
+import { atOrAbove, wakeConfig } from "./watch/wake.ts";
+import { seedFired, type SignalPayload } from "./watch/queue.ts";
+import { WatchDesk, runThesisPass } from "./watch/desk.ts";
 import { tapeFromTick } from "./thesis/checks.ts";
-import { ntfyPush, thesisPass } from "./thesis/recheck.ts";
+import { ntfyPush } from "./thesis/recheck.ts";
 
 const env = process.env as Record<string, string | undefined>;
 const argv = process.argv.slice(2);
@@ -98,9 +99,7 @@ function logBudget(now: number) {
   Object.assign(budget, { hour, kv: 0, wakes: 0 });
 }
 const deskKv: Kv | null = env.KV_REST_API_URL?.trim() || env.UPSTASH_REDIS_REST_URL?.trim() || env.JOURNAL_DATA?.trim() ? countKv(kvFromEnv(env)) : null;
-const queue = deskKv ? new WatchQueue(deskKv) : null;
-/** Open theses as of the last thesis pass, for the idle backstop. */
-let openTheses = 0;
+const desk = deskKv ? new WatchDesk(deskKv, { env, fetch, log }) : null;
 
 function loadJson<T>(path: string): T | null {
   try {
@@ -110,10 +109,10 @@ function loadJson<T>(path: string): T | null {
   }
 }
 
-const saved = loadJson<WatchState>(STATE);
-let state: WatchState = saved ?? emptyWatchState();
-/** Without saved state (a fresh container) the first tick only learns: every edge would look new and fire again. */
-let warm = saved != null;
+let state: WatchState = loadJson<WatchState>(STATE) ?? emptyWatchState();
+/** A fresh process (a deploy, or the Actions fallback with a stale cache) takes the dedupe marks stored with the queue
+ * before its first tick, so it does not fire again what is already queued. Its first tick queues what it measures. */
+let seeded = false;
 let lastTickAt: number | null = null;
 
 /** What the readers control, from the control branch (or local files without a token). The last good copy stays. */
@@ -128,7 +127,7 @@ const cache: SlowCache = {};
 let regime: { at: number; value: MarketRegime | null; note: string } | null = null;
 
 if (!gh && !dry) log("RADAR_GITHUB_TOKEN not set: settings read from RADAR_CONTROL_DIR");
-if (!queue && !dry) log("no desk store (KV_REST_API_URL or JOURNAL_DATA): no signal queue, so nothing wakes the routine");
+if (!desk && !dry) log("no desk store (KV_REST_API_URL or JOURNAL_DATA): no signal queue, so nothing wakes the routine");
 
 const active = () => control.assets.assets.filter((a) => !only || only.has(a.symbol));
 
@@ -236,22 +235,28 @@ async function runTick() {
   const { raws, venues } = await collect(assets, env, cache, fetch, now);
   await refreshRegime(now, venues);
   Object.assign(venues, nvenues);
-  let cooldown: CooldownView | null = null;
-  if (deskKv) {
+  if (desk && !seeded && !dry) {
     try {
-      cooldown = cooldownView(await readCooldown(deskKv, now), now);
-      venues.desk = "ok";
+      state = { ...state, fired: seedFired(state.fired, (await desk.queue.load()).fired) };
+      seeded = true;
     } catch (err) {
-      venues.desk = `failed: ${err instanceof Error ? err.message : err}`;
+      log(`queue not read before the tick: ${err instanceof Error ? err.message : err}`);
     }
   }
-  const t = tick(raws, control.zones, state, now, { config: control.config, cooldown, narratives });
+  const t = tick(raws, control.zones, state, now, { config: control.config, narratives });
   state = t.state;
   const wcfg = wakeConfig(env, control.config.wake);
-  const fired = warm || dry ? atOrAbove(t.events, wcfg.minSeverity) : [];
+  // The stop-out locks, read only when something is to be queued.
+  let events = t.events;
+  if (desk) {
+    const c = await desk.cooldown(events, dry ? "low" : wcfg.minSeverity, now);
+    events = c.events;
+    if (c.note) venues.desk = c.note;
+  }
+  const fired = atOrAbove(events, wcfg.minSeverity);
   const failed = Object.entries(venues).filter(([, v]) => v !== "ok").map(([k]) => k);
   if (dry) {
-    console.log(JSON.stringify({ generatedAt: t.generatedAt, venues, control: control.notes, regime: regime?.value ?? null, cooldown, coins: t.coins, events: t.events, fired: fired.map((e) => signalPath(e)) }, null, 2));
+    console.log(JSON.stringify({ generatedAt: t.generatedAt, venues, control: control.notes, regime: regime?.value ?? null, coins: t.coins, events, fired: fired.map((e) => signalPath(e)) }, null, 2));
     return;
   }
   const payloads: SignalPayload[] = fired.map((e) => ({
@@ -275,50 +280,32 @@ async function runTick() {
       }
     }
   }
-  // The queue: this tick's signals in one write, then the wake policy on what is still unreviewed. A failed write or
-  // wake is not retried here; the next tick decides again.
-  let woke = warm ? "no desk store" : "warming up (no saved state)";
-  let queued = 0;
-  if (queue && warm) {
-    try {
-      const q = await queue.sync(payloads.map(toQueued), { regime: regime?.value ?? null, profiles: control.profiles, at: t.generatedAt });
-      queued = payloads.length;
-      const call = queueWake(q.items, now, state.lastWake, wcfg, openTheses > 0);
-      woke = call.reason;
-      if (call.wake) {
-        const r = await wake(call, t.generatedAt, env, fetch);
-        woke = `${call.reason}: ${call.batch.length} signal(s)${call.quiet ? ", quiet" : ""}, routine ${r.routine}, ntfy ${r.ntfy}`;
-        if (r.routine === "sent") {
-          state.lastWake = now;
-          budget.wakes += 1;
-        }
-      }
-    } catch (err) {
-      woke = `queue failed: ${err instanceof Error ? err.message : err}`;
-    }
-  }
-  // The thesis ledger (docs/THESIS.md), on the desk's store, after the wake so it never delays it: fired signals attach
-  // to open theses, then every open thesis is rechecked against this tick's tape; a break is pushed once (never in quiet
-  // hours, never without NTFY_TOPIC; the mark is set only after delivery). The pass has a budget; the rest waits a tick.
+  // The desk's store: this tick's signals and the wake in one write, the wake sent, then the thesis pass (docs/THESIS.md)
+  // after it so it never delays it: fired signals attach to open theses, every open thesis is rechecked against this
+  // tick's tape, a break is pushed once (never in quiet hours, never without NTFY_TOPIC). A failed wake is not retried
+  // here; the next tick decides again from the queue.
+  let woke = "no desk store";
   let theses = "off (no desk store)";
-  if (deskKv) {
+  const queued = desk ? payloads.length : 0;
+  if (desk) {
     try {
-      theses = await thesisPass({
-        kv: deskKv,
+      const d = await desk.tick({
         now,
-        tape: tapeFromTick(now, t.coins, raws, state.hlOi),
-        fired: queued ? fired : [],
-        dir: gh?.dir,
-        quiet: isQuiet(now, wcfg),
-        push: ntfyPush(env, fetch),
-        log,
-        onChecked: (n) => (openTheses = n),
+        generatedAt: t.generatedAt,
+        payloads,
+        cfg: wcfg,
+        regime: regime?.value ?? null,
+        profiles: control.profiles,
+        fired: state.fired,
+        theses: (quiet) => runThesisPass({ kv: deskKv!, now, tape: tapeFromTick(now, t.coins, raws, state.hlOi), fired, dir: gh?.dir, quiet, push: ntfyPush(env, fetch), log }),
       });
+      woke = d.woke;
+      theses = d.theses;
+      budget.wakes += d.wakes;
     } catch (err) {
-      theses = `failed: ${err instanceof Error ? err.message : err}`;
+      woke = `desk failed: ${err instanceof Error ? err.message : err}`;
     }
   }
-  warm = true;
   mkdirSync("state", { recursive: true });
   writeFileSync(STATE, stateJson(state));
   lastTickAt = now;
@@ -355,7 +342,7 @@ const server = Bun.serve({
 let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => (stopping = true));
 await refreshControl();
-log(`watch: ${active().map((a) => a.symbol).join(", ")} every ${intervalMs / 1000}s; health on :${server.port}; signals ${queue ? `queued in the desk store (${deskKv!.kind})` : "off"}${gh && publishGit ? ` and committed to ${gh.repo}@${gh.branch}/${gh.dir}` : ""}`);
+log(`watch: ${active().map((a) => a.symbol).join(", ")} every ${intervalMs / 1000}s; health on :${server.port}; signals ${desk ? `queued in the desk store (${deskKv!.kind})` : "off"}${gh && publishGit ? ` and committed to ${gh.repo}@${gh.branch}/${gh.dir}` : ""}`);
 await safeTick();
 while (!stopping) {
   const next = Math.floor(Date.now() / intervalMs) * intervalMs + intervalMs + OFFSET_MS;

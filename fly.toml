@@ -13,7 +13,6 @@ primary_region = "fra"
   RADAR_INTERVAL_SEC = "300"
   RADAR_TZ = "Atlantic/Canary"
   RADAR_QUIET = "23:00-09:00"
-  RADAR_WAKE_SEVERITY = "high"
 
 # Only GET /healthz (Fly's check, and the Actions fallback checks it). Never stopped for being idle; one machine.
 [http_service]

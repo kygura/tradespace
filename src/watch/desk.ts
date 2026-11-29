@@ -1,0 +1,111 @@
+// The watch tick's part on the desk's store (src/watch-cli.ts runs it after measuring): the stop-out locks, the signal
+// queue and its wake, and the thesis pass, each spending as few store commands as it can (the store and the routine
+// are on free tiers). A quiet tick (nothing fired, no open thesis) is one command: the versions of the queue and of the
+// thesis index together (Kv.versions). The cooldown is read only when something fired; the thesis pass runs every tick
+// while a thesis is open (its claims are checked against each tick's tape), and otherwise only when the ledger's index
+// moved, or once an hour.
+import { cooldownView, readCooldown } from "../journal/cooldown.ts";
+import type { Kv } from "../journal/store.ts";
+import type { Fetch } from "../http.ts";
+import { thesisPass, type RecheckOpenResult, type ThesisPassDeps } from "../thesis/recheck.ts";
+import { INDEX_KEY } from "../thesis/store.ts";
+import { WatchQueue, toQueued, type SignalPayload } from "./queue.ts";
+import { applyCooldown } from "./run.ts";
+import type { RadarEvent, Severity } from "./types.ts";
+import { atOrAbove, isQuiet, queueWake, routineWent, wake, type WakeCall, type WakeConfig } from "./wake.ts";
+
+type Env = Record<string, string | undefined>;
+
+/** `open`: theses open (checked or left for the next tick), null when the pass did not finish. `settled`: nothing open
+ * and nothing pending (no alert held or failed), so later ticks may skip the pass while the index stays put. */
+export type ThesisResult = { line: string; open: number | null; settled: boolean };
+
+/** The watch's thesis pass (src/thesis/recheck.ts) with what the desk's gate needs. */
+export async function runThesisPass(d: Omit<ThesisPassDeps, "onChecked">): Promise<ThesisResult> {
+  let res: { n: number; r: RecheckOpenResult } | null = null;
+  const line = await thesisPass({ ...d, onChecked: (n, r) => (res = { n, r }) });
+  const done = res as { n: number; r: RecheckOpenResult } | null;
+  return { line, open: done?.n ?? null, settled: !!done && done.n === 0 && !done.r.alerts && !done.r.deferred && !done.r.errors.length };
+}
+
+/** With nothing open, the pass still runs this often (an old-style thesis in the journal waiting to be migrated). */
+export const THESIS_IDLE_RECHECK_MS = 60 * 60_000;
+
+export type DeskTickInput = {
+  now: number;
+  generatedAt: string;
+  /** This tick's fired signals (at or above the queued severity), the cooldown already applied. */
+  payloads: SignalPayload[];
+  cfg: WakeConfig;
+  regime: unknown;
+  profiles: unknown;
+  /** The watch's dedupe marks after this tick, stored with the queue for the next fresh process. */
+  fired: Record<string, number>;
+  /** The thesis pass for this tick's tape; the desk decides whether it runs. */
+  theses?: (quiet: boolean) => Promise<ThesisResult>;
+};
+
+export type DeskTick = { queued: number; call: WakeCall | null; woke: string; wakes: number; theses: string };
+
+export class WatchDesk {
+  readonly queue: WatchQueue;
+  /** The last thesis pass: open count (for the idle wake), whether it found nothing to watch, the index version then. */
+  #thesis = { open: 0, settled: false, index: -1, at: -Infinity };
+
+  constructor(
+    readonly kv: Kv,
+    readonly deps: { env: Env; fetch: Fetch; log: (msg: string) => void },
+  ) {
+    this.queue = new WatchQueue(kv, deps.log);
+  }
+
+  /** The stop-out locks on the events, read only when one of them is queued (at or above `min`). `note` is null when
+   * nothing was read. */
+  async cooldown(events: RadarEvent[], min: Severity, now: number): Promise<{ events: RadarEvent[]; note: string | null }> {
+    if (!atOrAbove(events, min).length) return { events, note: null };
+    try {
+      return { events: applyCooldown(events, cooldownView(await readCooldown(this.kv, now), now), now), note: "ok" };
+    } catch (err) {
+      return { events, note: `failed: ${err instanceof Error ? err.message : err}` };
+    }
+  }
+
+  /** Queue the tick's signals, decide and send the wake (recorded on the queue before the call goes; taken back only
+   * when the routine definitely refused it), then the thesis pass when it is due. */
+  async tick(t: DeskTickInput): Promise<DeskTick> {
+    const s = await this.queue.sync(
+      t.payloads.map(toQueued),
+      { regime: t.regime, profiles: t.profiles, at: t.generatedAt, fired: t.fired },
+      { now: t.now, also: [INDEX_KEY], decide: (q) => queueWake(q.items, t.now, q.lastWakeAt ? Date.parse(q.lastWakeAt) : undefined, t.cfg, this.#thesis.open > 0) },
+    );
+    const call = s.call;
+    let woke = call?.reason ?? "no decision";
+    let wakes = 0;
+    if (call?.wake && s.wake) {
+      const r = await wake(call, t.generatedAt, this.deps.env, this.deps.fetch);
+      woke = `${call.reason}: ${call.batch.length} signal(s)${call.quiet ? ", quiet" : ""}, routine ${r.routine}, ntfy ${r.ntfy}`;
+      if (routineWent(r.routine)) wakes = 1;
+      else await this.queue.rollback(s.wake);
+    }
+    if (s.error) woke += `; queue not written (${s.error}), kept for the next tick`;
+
+    let theses = "off";
+    if (t.theses) {
+      const g = this.#thesis;
+      const index = s.versions[INDEX_KEY];
+      const due = !g.settled || index == null || index !== g.index || t.now - g.at >= THESIS_IDLE_RECHECK_MS;
+      if (!due) theses = "none open (ledger unchanged)";
+      else
+        try {
+          const r = await t.theses(isQuiet(t.now, t.cfg));
+          theses = r.line;
+          if (r.open != null) g.open = r.open;
+          Object.assign(g, { settled: r.settled, index: index ?? -1, at: t.now });
+        } catch (err) {
+          theses = `failed: ${err instanceof Error ? err.message : err}`;
+          g.settled = false;
+        }
+    }
+    return { queued: t.payloads.length, call, woke, wakes, theses };
+  }
+}

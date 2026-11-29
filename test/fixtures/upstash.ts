@@ -1,6 +1,6 @@
 // Upstash's REST API for the commands the store sends: one JSON array per POST, `{ result }` back. EVAL runs only the
-// store's own compare-and-set script (CAS_SCRIPT), with Redis's semantics: one step, nothing interleaves.
-import { CAS_SCRIPT } from "../../src/journal/store.ts";
+// store's own scripts (CAS_SCRIPT, VERSIONS_SCRIPT), with Redis's semantics: one step, nothing interleaves.
+import { CAS_SCRIPT, VERSIONS_SCRIPT } from "../../src/journal/store.ts";
 
 export function fakeUpstash(clock: () => number = Date.now) {
   const m = new Map<string, { v: string; exp: number }>();
@@ -39,6 +39,9 @@ export function fakeUpstash(clock: () => number = Date.now) {
         h.set(k, new Map([...(h.get(k) ?? []), ["v", next], ["doc", doc]]));
         result = 1;
       }
+    } else if (cmd === "EVAL" && key === VERSIONS_SCRIPT) {
+      // ["EVAL", script, numkeys, ...KEYS]: each key's v, "0" when missing. The script is pinned in test/kv.test.ts.
+      result = rest.slice(0, Number(val)).map((k) => h.get(k)?.get("v") ?? "0");
     } else return new Response(JSON.stringify({ error: `ERR unknown command ${cmd}` }), { status: 400 });
     return new Response(JSON.stringify({ result }));
   }) as unknown as typeof fetch;

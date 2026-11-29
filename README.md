@@ -79,15 +79,15 @@ bun test
 
 ## Radar watch (every 5 minutes)
 
-`bun run watch` is an always-on service (one Fly machine) that measures each coin every 5 minutes by fixed code (price and volatility, the scan's regime, funding per venue, OI change, long/short, taker flow, liquidations, nearest liquidation clusters, distance to zones, an a/b/c sweep machine per zone). Fired signals go to one capped queue in the desk's store (the journal's Upstash key `signals:queue`, at most one write per tick), and the "tradespace events" routine is woken with the whole unreviewed batch: on a new high signal (at most once per `RADAR_WAKE_MIN_GAP_MIN`), when a signal has waited `RADAR_DRAIN_MAX_AGE_MIN`, or after `RADAR_IDLE_WAKE_H` without a wake. The routine acks what it reviewed. Thresholds, zones and account profiles are files in `radar/`, changed by commit without a deploy. `.github/workflows/watch.yml` runs the same tick when Fly is down. It never trades and never reads `PROPR_*`. Setup (one command), file formats and the routine prompt: `docs/radar-watch.md`.
+`bun run watch` is an always-on service (one Fly machine) that measures each coin every 5 minutes by fixed code (price and volatility, the scan's regime, funding per venue, OI change, long/short, taker flow, liquidations, nearest liquidation clusters, distance to zones, an a/b/c sweep machine per zone). Fired signals go to one capped queue in the desk's store (the journal's Upstash key `signals:queue`, at most one write per tick), and the "tradespace events" routine is woken with the whole unreviewed batch: on a new high signal (at most once per `RADAR_WAKE_MIN_GAP_MIN`), when a signal has waited `RADAR_DRAIN_MAX_AGE_MIN`, or after `RADAR_IDLE_WAKE_H` without a wake; a batch never acked backs off (60, 120, 240 min, then only the idle wake), and in quiet hours only a high signal wakes. The routine acks what it reviewed. Thresholds, zones and account profiles are files in `radar/`, changed by commit without a deploy. `.github/workflows/watch.yml` runs the same tick when Fly is down. It never trades and never reads `PROPR_*`. Setup (one command), file formats and the routine prompt: `docs/radar-watch.md`.
 
 | Variable (Fly) | What it sets |
 |---|---|
 | `RADAR_WAKE_SEVERITY` | the lowest severity queued and so reviewed (default `medium`); `high` signals wake as soon as the gap allows |
 | `RADAR_WAKE_MIN_GAP_MIN` | minutes between two wakes (default 60) |
-| `RADAR_DRAIN_MAX_AGE_MIN` | longest a queued signal waits before it wakes the routine on its own (default 60) |
+| `RADAR_DRAIN_MAX_AGE_MIN` | longest a queued signal waits before it wakes the routine on its own (default 60), doubled for each wake that already carried it unacked |
 | `RADAR_IDLE_WAKE_H` | hours without a wake after which one is sent anyway, if anything is unreviewed or a thesis is open (default 6) |
-| `RADAR_QUIET` | the owner's night (default `23:00-09:00`, `RADAR_TZ` Atlantic/Canary): wakes still go, flagged `quiet`, and the phone push waits for the morning |
+| `RADAR_QUIET` | the owner's night (default `23:00-09:00`, `RADAR_TZ` Atlantic/Canary): only a new high signal wakes the routine (flagged `quiet`); everything else waits for the first tick after |
 | `RADAR_PUBLISH_GIT` | `1` also commits each signal as a file to `signals/` on main, as before the queue (off by default: each was a commit and a Vercel build) |
 
 ## Alerts every 4–8 hours
