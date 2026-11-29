@@ -83,7 +83,6 @@ export function rawAt(s: CoinSeries, now: number): CoinRaw | null {
     longShort: { binanceAccounts: null, binanceTop: null, bybitAccounts: null },
     taker: null,
     liq: null,
-    tracked: null,
   };
 }
 

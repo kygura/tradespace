@@ -76,7 +76,7 @@ function liveRaw(s: CoinSeries, now: number): CoinRaw {
     coin: s.coin, mark: b15.at(-1)!.c, hlOi: 0, hlFundingHourly: f.at(-1)!.r, bars15m: b15, bars1h: b1h,
     funding: { binance: null, bybit: null, okx: null }, cexOi: null, cexOi1h: null,
     fundingHist: f.filter((x) => x.t > now - 7 * D).map((x) => x.r),
-    longShort: { binanceAccounts: null, binanceTop: null, bybitAccounts: null }, taker: null, liq: null, tracked: null,
+    longShort: { binanceAccounts: null, binanceTop: null, bybitAccounts: null }, taker: null, liq: null,
   };
 }
 
