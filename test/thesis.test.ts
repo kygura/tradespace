@@ -607,6 +607,7 @@ describe("routes", () => {
     ["POST", "/api/v1/propr/cancel", {}],
     ["POST", "/api/v1/propr/close", {}],
     ["POST", "/api/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" }],
+    ["GET", "/api/v1/verdicts"],
   ];
 
   test("THESIS_AGENT_KEY lists, reads and revises theses as agent", async () => {

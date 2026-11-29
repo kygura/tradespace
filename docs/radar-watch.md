@@ -98,6 +98,43 @@ The API, in the desk app: `GET /api/v1/signals?unreviewed=1&limit=50` (newest fi
 with `journal:read` / `journal:write` or `THESIS_AGENT_KEY`. The desk's session has the same at `/api/signals` and
 `/api/signals/ack`; the Today page lists the queue, unreviewed first.
 
+## Verdicts
+
+The routine answers each signal it reviews with take, watch or pass (rubric in `prompts/routine.md`), sent with the
+ack: `{"ids": [...], "verdicts": {"<id>": {"verdict", "side", "kill", "target"?, "reason"}}}` (zod,
+`src/verdicts/ack.ts`; `kill` required for take and watch, `reason` one line of at most 200 characters, unknown
+fields refused). Before anything is written, code reads the live Hyperliquid mark (`allMids`, or `metaAndAssetCtxs`
+for a HIP-3 dex) and refuses a kill that is not below the mark for a long or above it for a short, a target on the
+wrong side, an id not in the queue, or a level with no mark: 422 `verdict_refused` with `errors` per id, and nothing
+acked or recorded. `THESIS_AGENT_KEY` writes verdicts this way only; it cannot read them back except as the `verdict`
+tag on queue items.
+
+```
+signals:verdicts  { items: [newest first, at most 1000], updatedAt }
+  item: { id, coin, kind, severity, ts, px, signalSide,          <- the signal it answers
+          verdict, side, kill, target, reason, at, mark }        <- the verdict, its time and the live mark then
+```
+
+One document beside the queue, written by compare-and-set, once per signal id (a second verdict is reported under
+`verdicts.already`, never overwritten). Each record carries its signal, so it outlives the queue's 500 items. Cost: an
+ack with verdicts adds a read and a write (two commands); an ack without them adds none. The verdict also goes on the
+queue item in the ack's own write. KV rather than a git file under `signals/`: the check against the live mark runs in
+the API (Vercel), which has no GitHub write token, and the routine never writes in `signals/`.
+
+Grading (`src/verdicts/grade.ts`, at read time, no LLM, nothing stored): `GET /api/v1/verdicts?graded=1&days=30`
+(`brief=1` for the summary only; tool `verdicts_list`, `journal:read`) and the desk's `/api/verdicts`. One Hyperliquid
+1h `candleSnapshot` per coin plus BTC, kept in the function's memory for 5 minutes. A verdict is graded from the ack
+on its own side (a pass on the side it passed on); every signal in the window, answered or not, is graded from its
+own time on the side its kind sets up (zones, sweeps, level sweeps: their side; liquidation bursts: the side flushed;
+funding extremes: against the side paying; 2-sigma moves and OI drops: against the move; line closes: the way they
+closed; funding spreads and crowded narratives: none, counted only). At 4h, 24h and 72h: the close of the last 1h bar
+closed by then, signed by the side, absolute and minus BTC's move. First touch, verdicts with a kill: the first closed
+1h bar after the ack, within 72h, reaching the kill or the target (the kill when one bar holds both; a gap fills at the
+open). Summary per verdict and per signal kind: n, UTC-day clusters, hit rate, mean over day means and a 95% t
+interval, null under 5 clusters. The Today page's Verdicts panel shows the 24h line of each. Limits: the bar holding
+the start is not read for touches; gross returns, no fees or funding; raw signals older than the queue's 500 items
+are graded only when a verdict answered them.
+
 `RADAR_PUBLISH_GIT=1` also commits each signal as a file to `signals/` as before (one commit per signal on `main`;
 Vercel skips builds for commits that only touch `signals/` or `radar/`, `ignoreCommand` in `vercel.json`).
 

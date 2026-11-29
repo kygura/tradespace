@@ -10,7 +10,6 @@
 // Each item's payload is the signal file's (event, asset, snapshot, narratives, generatedAt); the regime and the
 // account profiles are the same for every signal of a tick and sit once on the queue, not on each item, so 500 items
 // stay a few MB.
-import { InputError } from "../core/risk.ts";
 import type { Kv } from "../journal/store.ts";
 import type { RadarEvent, Severity } from "./types.ts";
 import type { WakeCall } from "./wake.ts";
@@ -29,6 +28,8 @@ export type QueuedSignal = {
   /** The coin was cooling down after a stop-out (event.blockedBy): carried in the batch, never wakes on its own. */
   blocked: boolean;
   reviewedAt: string | null;
+  /** The routine's verdict, set with the ack that recorded it (src/verdicts/ack.ts): the record itself is signals:verdicts. */
+  verdict?: "take" | "watch" | "pass";
   /** How many wakes carried it (absent: none), and when the last one went: the drain backs off per carry (wake.ts). */
   wakes?: number;
   wokeAt?: string | null;
@@ -306,16 +307,5 @@ export async function listSignals(kv: Kv, args: Record<string, unknown>) {
   return { items, unreviewed: pending.length, total: queue.items.length, regime: flag(args.brief) ? undefined : queue.regime, profiles: flag(args.brief) ? undefined : queue.profiles, updatedAt: queue.updatedAt };
 }
 
-export async function ackSignalIds(kv: Kv, args: Record<string, unknown>, now: number) {
-  const ids = args.ids;
-  if (!Array.isArray(ids) || !ids.length || ids.length > QUEUE_MAX || !ids.every((x) => typeof x === "string" && x.length > 0 && x.length <= 120)) {
-    throw new InputError(`send {"ids": [...]}: 1 to ${QUEUE_MAX} signal ids`);
-  }
-  const at = new Date(now).toISOString();
-  const r = await updateQueue(kv, (q) => {
-    const out = ackSignals(q, ids as string[], at);
-    // Nothing new to mark: no write, so the version (which the watch watches) stays put.
-    return { queue: out.acked.length ? out.queue : null, value: out };
-  });
-  return { acked: r.acked, already: r.already, unknown: r.unknown, reviewedAt: at };
-}
+/** The ack itself (with optional verdicts) is src/verdicts/ack.ts, outside the watch's import graph: the watch image
+ * installs no packages, and the ack's schema is zod. */

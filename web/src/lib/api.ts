@@ -1,6 +1,7 @@
 // The desk's own API (src/journal/app.ts): JSON, same origin, session cookie. Any 401 means signed out.
 import type { HistoryEntry, RegimeThesis } from '../../../src/intel/core/types.ts'
 import type { EvalView } from '../../../src/eval/service.ts'
+import type { VerdictsView } from '../../../src/verdicts/read.ts'
 import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, WeeklyReview } from './types'
 import type { LedgerThesis, ReviseBody, ThesisListItem, ThesisMemory, ThesisRevision, ThesisSubject } from './thesis'
 
@@ -88,6 +89,9 @@ export const thesisApi = {
 
 // ---- Radar signals: the watch's queue (docs/radar-watch.md), unreviewed until the routine acks them. Read only here. ----
 
+export type { VerdictsView }
+export type VerdictGroup = NonNullable<VerdictsView['summary']>['byVerdict'][number]
+
 export interface RadarSignal {
   id: string
   ts: string
@@ -97,6 +101,7 @@ export interface RadarSignal {
   text: string
   blocked: boolean
   reviewedAt: string | null
+  verdict?: 'take' | 'watch' | 'pass'
 }
 
 // ---- Propr approvals (src/exec/approvals.ts): orders the auto-trader proposed while the account is in approval mode. ----
@@ -124,6 +129,8 @@ export const proprApi = {
 
 export const signalsApi = {
   list: (limit = 50) => api<{ items: RadarSignal[]; unreviewed: number; total: number }>(`/api/signals?brief=1&limit=${limit}`),
+  /** The routine's verdicts and the raw signals, graded on Hyperliquid 1h candles; summary only. */
+  verdicts: (days = 30) => api<VerdictsView>(`/api/verdicts?graded=1&brief=1&days=${days}`),
 }
 
 export const research = {

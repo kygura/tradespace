@@ -10,6 +10,7 @@ import { InputError } from "../core/risk.ts";
 import type { Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import { thesisErrorResponse } from "../thesis/service.ts";
+import type { Candles } from "../verdicts/read.ts";
 import { handleMcp } from "./mcp.ts";
 import { TOOLS, toolByName, type Tool } from "./tools.ts";
 
@@ -20,6 +21,8 @@ export type AgentDeps = {
   editor?: EditFn | null;
   fetch?: Fetch;
   now?: () => number;
+  /** 1h candles for the verdict grading (tests); default Hyperliquid's. */
+  candles?: Candles;
 };
 
 const json = (x: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...extra } });
@@ -33,8 +36,8 @@ const safeEqual = (x: string, y: string) => {
 /**
  * THESIS_AGENT_KEY: an env-held bearer secret for the research routine, which reads it from the Vercel project at run
  * time (the RADAR_READ_KEY pattern) instead of holding a minted tsk_ key. It reaches the three REST thesis routes
- * (list, read, revise; author `agent`) and the two signal queue routes (list, ack) only: never close, never MCP, never
- * any other /api/v1 route, never a trade scope. Off when unset or shorter than THESIS_KEY_MIN characters.
+ * (list, read, revise; author `agent`) and the two signal queue routes (list, ack, the ack's verdicts included) only:
+ * never the verdicts read, never close, never MCP, never any other /api/v1 route, never a trade scope. Off when unset or shorter than THESIS_KEY_MIN characters.
  */
 export const THESIS_KEY_MIN = 32;
 const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack"]);
@@ -72,6 +75,7 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
   }
   if (/^\/api\/v1\/signals\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "signals_list", args: q() });
   if (/^\/api\/v1\/signals\/ack\/?$/.test(path) && method === "POST") return body().then((b) => ({ tool: "signals_ack", args: b }));
+  if (/^\/api\/v1\/verdicts\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "verdicts_list", args: q() });
   const p = /^\/api\/v1\/propr\/(account|positions|orders|ladder|cancel|close)\/?$/.exec(path);
   if (p) {
     const what = p[1]!;
@@ -97,7 +101,7 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
       out = { error: `this key lacks ${tool.scope}` };
     } else {
       try {
-        out = await tool.run(args, { env, kv, journal, caller: { keyId: key?.id ?? "system", name: key?.name ?? "system" }, fetch: deps.fetch, now: deps.now });
+        out = await tool.run(args, { env, kv, journal, caller: { keyId: key?.id ?? "system", name: key?.name ?? "system" }, fetch: deps.fetch, now: deps.now, candles: deps.candles });
         const st = (out as { status?: unknown } | null)?.status;
         if (st === "refused") status = 422;
         else if (tool.statusOf) status = tool.statusOf(out);

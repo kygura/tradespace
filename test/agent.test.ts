@@ -449,7 +449,7 @@ describe("MCP /api/mcp (official SDK client)", () => {
     const { app, journalKey, tradeKey, kv } = await setup();
     const j = await connect(journalKey, app);
     const jt = (await j.listTools()).tools.map((t) => t.name).sort();
-    expect(jt).toEqual(["journal_add_entry", "journal_get_entry", "journal_link_trade", "journal_search", "journal_update_entry", "signals_ack", "signals_list", "thesis_list", "thesis_read", "thesis_revise"]);
+    expect(jt).toEqual(["journal_add_entry", "journal_get_entry", "journal_link_trade", "journal_search", "journal_update_entry", "signals_ack", "signals_list", "thesis_list", "thesis_read", "thesis_revise", "verdicts_list"]);
     const added = await j.callTool({ name: "journal_add_entry", arguments: { kind: "lesson", raw: "Levels over stories.", tags: ["levels"] } });
     expect(added.isError).toBe(false);
     expect((added.structuredContent as { status: string }).status).toBe("created");

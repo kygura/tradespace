@@ -8,9 +8,12 @@ import { placeLadder, proprAccount, proprCancel, proprClose, proprOrders, proprP
 import { InputError } from "../core/risk.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
 import { thesisService } from "../thesis/service.ts";
-import { QUEUE_MAX, ackSignalIds, listSignals } from "../watch/queue.ts";
+import { ackSignalIds } from "../verdicts/ack.ts";
+import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts";
+import { REASON_MAX, VERDICTS } from "../verdicts/record.ts";
+import { QUEUE_MAX, listSignals } from "../watch/queue.ts";
 
-export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number };
+export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles };
 export type Tool = {
   name: string;
   title: string;
@@ -120,11 +123,40 @@ export const TOOLS: Tool[] = [
   {
     name: "signals_ack",
     title: "Ack radar signals",
-    description: "Marks signals reviewed after one research pass over them. Idempotent: ids already reviewed are listed under `already`, ids not in the queue under `unknown`.",
+    description:
+      "Marks signals reviewed after one research pass over them. Idempotent: ids already reviewed are listed under `already`, ids not in the queue under `unknown`. Optional `verdicts`: one per acked id, take, watch or pass with the side, the kill level (the price where the idea is wrong; required for take and watch) and an optional target, checked against the live Hyperliquid mark (a long's kill below it, a short's above). Any refused verdict refuses the whole ack (422, `errors` per id): nothing is acked or recorded. A verdict is written once per signal; a second one is listed under `verdicts.already`.",
     scope: "journal:write",
     readOnly: false,
-    inputSchema: obj({ ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: QUEUE_MAX } }, ["ids"]),
-    run: (a, c) => ackSignalIds(c.kv, a, (c.now ?? Date.now)()),
+    inputSchema: obj(
+      {
+        ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: QUEUE_MAX },
+        verdicts: {
+          type: "object",
+          description: "Signal id (one of ids) to its verdict.",
+          additionalProperties: obj(
+            {
+              verdict: { type: "string", enum: [...VERDICTS] },
+              side: { type: "string", enum: ["long", "short"], description: "The side the verdict is about (a pass too: the side passed on)." },
+              kill: num("Invalidation price: below the live mark for a long, above it for a short. Required for take and watch."),
+              target: num("Optional: above the mark for a long, below it for a short."),
+              reason: str(`One line, at most ${REASON_MAX} characters: the cause and why this verdict.`),
+            },
+            ["verdict", "side", "reason"],
+          ),
+        },
+      },
+      ["ids"],
+    ),
+    run: (a, c) => ackSignalIds(c.kv, a, (c.now ?? Date.now)(), { fetch: c.fetch }),
+  },
+  {
+    name: "verdicts_list",
+    title: "Graded verdicts",
+    description: `The routine's verdicts (take, watch, pass) and the raw signals of the last \`days\` (default ${VERDICT_DAYS.default}, at most ${VERDICT_DAYS.max}). With \`graded\`: each graded at read time on Hyperliquid 1h candles at 4h, 24h and 72h (returns as fractions, signed by the side, absolute and vs BTC), a verdict's first touch of kill vs target within 72h, and a summary per verdict and per signal kind (n, UTC-day clusters, hit rate, mean, 95% interval null under 5 clusters). \`brief\` leaves out the lists.`,
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({ days: { type: "integer", minimum: 1, maximum: VERDICT_DAYS.max }, graded: { type: "boolean" }, brief: { type: "boolean" } }),
+    run: (a, c) => gradedVerdicts(c.kv, a, { now: c.now?.(), fetch: c.fetch, candles: c.candles }),
   },
   {
     name: "journal_add_entry",
