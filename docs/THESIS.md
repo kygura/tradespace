@@ -140,7 +140,7 @@ tool error whose text carries the same `{error, code}` or `{error, field}`.
 
 **`THESIS_AGENT_KEY`** (env, at least 32 characters; off when unset or shorter): `Authorization: Bearer
 <THESIS_AGENT_KEY>` is accepted, compared in constant time, on the three REST thesis routes above and the two radar
-signal routes (`GET /api/v1/signals`, `POST /api/v1/signals/ack`, docs/radar-watch.md) and nowhere else. It
+signal routes (`GET /api/v1/signals`, `POST /api/v1/signals/ack`, docs/radar-watch.md) and the read-only macro block (`GET /api/v1/macro`, public data from `src/macro.ts`) and nowhere else. It
 lists, reads and revises as author `agent`, and is audited as `env:THESIS_AGENT_KEY`. Close answers 403
 `operator_only`; every other `/api/v1` route, `/api/v1/tools` and `/api/mcp` answer 403 `thesis_key_scope`; it never
 carries a trade scope. It exists so the research routine can read a plain variable from the Vercel project at run time

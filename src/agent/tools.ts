@@ -8,6 +8,7 @@ import { placeLadder, proprAccount, proprCancel, proprClose, proprOrders, proprP
 import { InputError } from "../core/risk.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
 import { thesisService } from "../thesis/service.ts";
+import { getMacro } from "../macro.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { REASON_MAX, VERDICTS } from "../verdicts/record.ts";
@@ -157,6 +158,16 @@ export const TOOLS: Tool[] = [
     readOnly: true,
     inputSchema: obj({ days: { type: "integer", minimum: 1, maximum: VERDICT_DAYS.max }, graded: { type: "boolean" }, brief: { type: "boolean" } }),
     run: (a, c) => gradedVerdicts(c.kv, a, { now: c.now?.(), fetch: c.fetch, candles: c.candles }),
+  },
+  {
+    name: "macro_read",
+    title: "Macro block",
+    description:
+      "The keyless macro block as code-computed numbers, so the routine does not web-search them: Fed policy and funding rates, the Treasury curve, Fed net liquidity, the dollar, HY spreads and VIX/MOVE, stablecoin supply, ECB/BoJ/M2, the last CPI and NFP, the next FOMC/CPI/NFP and Polymarket's FOMC odds. Every value carries its as-of date; changes and z-scores run over each series' own history. `lines` is the text, `tells` the risk-off count (on of those with inputs), `gaps` the sources that failed (a dead source is missing, never an error). Cached in-process for 30 minutes (`cachedAt` set when served from it); `fresh` refetches.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({ fresh: { type: "boolean", description: "Skip the 30-minute cache." } }),
+    run: (a, c) => getMacro(c.fetch ?? fetch, new Date(c.now?.() ?? Date.now()), a.fresh === true || a.fresh === "1" || a.fresh === "true"),
   },
   {
     name: "journal_add_entry",

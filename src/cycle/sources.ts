@@ -92,7 +92,7 @@ export async function fetchBitcoinData(f: Fetch, token?: string, metrics: readon
 
 // ---------- DefiLlama ----------
 
-const STABLES_URL = "https://stablecoins.llama.fi/stablecoincharts/all";
+export const STABLES_URL = "https://stablecoins.llama.fi/stablecoincharts/all";
 
 /** An array of {date: "<unix seconds>", totalCirculatingUSD: {peggedUSD, peggedEUR, ...}}; the total sums every peg's USD value. */
 export function parseStablecoins(json: unknown): SeriesMap {
