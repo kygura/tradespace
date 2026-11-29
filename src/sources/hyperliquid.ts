@@ -57,6 +57,14 @@ export async function hlFundingHistory(coin: string, hours: number, fetchFn?: Fe
   return (await hlFundingRows(coin, hours, fetchFn, now)).map((r) => r.rate);
 }
 
+/** One fundingHistory page from `start` (ms), oldest first: Hyperliquid answers at most 500 rows a call, so `full`
+ * means more may follow from the last row on. */
+export async function hlFundingPage(coin: string, start: number, fetchFn?: Fetch): Promise<{ rows: Array<{ t: number; r: number }>; full: boolean }> {
+  const rows = await postJson<Array<{ fundingRate: string; time: number }>>(hlUrl(), { type: "fundingHistory", coin, startTime: start }, fetchFn);
+  const list = Array.isArray(rows) ? rows : [];
+  return { rows: list.map((x) => ({ t: x.time, r: Number(x.fundingRate) })).filter((x) => Number.isFinite(x.r)).sort((a, b) => a.t - b.t), full: list.length >= 500 };
+}
+
 /** The markets of a dex ("" the main perps) at their open-interest cap, named as hlContexts names them. */
 export async function hlAtOiCap(fetchFn?: Fetch, dex = ""): Promise<string[]> {
   const names = await postJson<unknown>(hlUrl(), dex ? { type: "perpsAtOpenInterestCap", dex } : { type: "perpsAtOpenInterestCap" }, fetchFn);
