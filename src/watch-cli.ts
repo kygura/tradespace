@@ -12,12 +12,15 @@
 //   bun run watch --smoke    write one test file to signals/ and fire the routine once with a test text, then exit
 //   bun run watch --coins BTC,NVDA   only these symbols from radar/assets.json
 //   bun run watch replay [--days 60] [--coins BTC,ETH]   replay the price and funding triggers over Hyperliquid history
+//   bun run watch novelty [--days 365] [--coins BTC,ETH] replay the novelty detector over Hyperliquid daily history
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { kvFromEnv, type Kv } from "./journal/store.ts";
+import type { Bar, HlCtx } from "./types.ts";
 import type { MarketRegime } from "./regime.ts";
 import { readRegime } from "./scan.ts";
 import { collect, type SlowCache } from "./watch/collect.ts";
 import { breadthDue, breadthSweep, type BreadthState } from "./watch/breadth.ts";
+import { emptyNovelty, isNoveltyState, newerNovelty, noveltyDue, noveltyIo, noveltyStep, noveltyUniverse, NOVELTY_KEY, type NoveltyState } from "./watch/novelty.ts";
 import { hlAtOiCap } from "./sources/hyperliquid.ts";
 import { settle } from "./http.ts";
 import { defaultConfig, parseConfig, parseProfiles, type Profiles, type RadarConfig } from "./watch/config.ts";
@@ -26,7 +29,7 @@ import { parseNarrative, type Narrative } from "./watch/narratives.ts";
 import { ghConfig, listDir, parseZones, readFile, signalPath, stateJson, writeSignal } from "./watch/publish.ts";
 import { tick } from "./watch/run.ts";
 import { smoke } from "./watch/smoke.ts";
-import { emptyWatchState, type WatchState, type ZonesFile } from "./watch/types.ts";
+import { emptyWatchState, type RadarEvent, type WatchState, type ZonesFile } from "./watch/types.ts";
 import { atOrAbove, wakeConfig } from "./watch/wake.ts";
 import { seedFired, type SignalPayload } from "./watch/queue.ts";
 import { WatchDesk, runThesisPass } from "./watch/desk.ts";
@@ -39,6 +42,10 @@ const flag = (f: string) => argv.includes(f);
 if (argv[0] === "replay") {
   // The trigger replay (src/watch/replay.ts): reads Hyperliquid history, touches no state, wakes nothing.
   process.exit(await (await import("./watch/replay-cli.ts")).main(argv.slice(1)));
+}
+if (argv[0] === "novelty") {
+  // The novelty replay (src/watch/novelty-cli.ts): reads Hyperliquid history, touches no state, wakes nothing.
+  process.exit(await (await import("./watch/novelty-cli.ts")).main(argv.slice(1)));
 }
 if (flag("--smoke")) {
   // Over `fly ssh console` the shell may not carry the app's secrets: take them from the running watch process.
@@ -78,6 +85,7 @@ const intervalMs = Math.max(60, Number(env.RADAR_INTERVAL_SEC) || 300) * 1000;
 const OFFSET_MS = 20_000;
 const STATE = "state/watch.json";
 const HEARTBEAT = "state/watch-heartbeat.json";
+const NOVELTY_FILE = "state/novelty.json";
 const REGIME_TTL_MS = 60 * 60_000;
 
 const gh = dry ? null : ghConfig(env);
@@ -125,6 +133,46 @@ let seeded = false;
  * seeded from it by a fresh process. */
 let breadth: BreadthState | null = null;
 let lastTickAt: number | null = null;
+/** The novelty job's state (src/watch/novelty.ts): the funding caches, the cooldowns and the pass in progress. Kept in
+ * memory and in state/novelty.json (every tick it worked); the store's copy (NOVELTY_KEY) is read once per process, only
+ * when a pass is owed, and written once a day, when the pass ends. Candles of the pass in progress stay in memory. */
+let novelty: NoveltyState = (() => {
+  const x = loadJson<unknown>(NOVELTY_FILE);
+  return isNoveltyState(x) ? x : emptyNovelty();
+})();
+let noveltyRead = false;
+let noveltyUnsaved = false;
+const noveltyBars = new Map<string, Bar[]>();
+
+async function runNovelty(now: number, assets: ReturnType<typeof active>, markets: HlCtx[]): Promise<{ events: RadarEvent[]; note: string } | null> {
+  if (!deskKv || (!noveltyDue(novelty, now) && !noveltyUnsaved)) return null;
+  if (!noveltyRead) {
+    try {
+      const v = await deskKv.get(NOVELTY_KEY);
+      novelty = newerNovelty(novelty, isNoveltyState(v) ? v : null);
+      noveltyRead = true;
+    } catch (err) {
+      return { events: [], note: `store not read (${err instanceof Error ? err.message : err})` };
+    }
+  }
+  const r = await noveltyStep(novelty, () => noveltyUniverse(assets, markets), noveltyIo(fetch, () => now), now, noveltyBars);
+  novelty = r.state;
+  let note = r.note;
+  if (r.calls || r.finished) {
+    mkdirSync("state", { recursive: true });
+    writeFileSync(NOVELTY_FILE, JSON.stringify(novelty));
+  }
+  if (r.finished) noveltyUnsaved = true;
+  if (noveltyUnsaved) {
+    try {
+      await deskKv.set(NOVELTY_KEY, novelty);
+      noveltyUnsaved = false;
+    } catch (err) {
+      note += `; not stored (${err instanceof Error ? err.message : err}), retried next tick`;
+    }
+  }
+  return { events: r.events, note };
+}
 
 /** What the readers control, from the control branch (or local files without a token). The last good copy stays. */
 const control = {
@@ -280,12 +328,24 @@ async function runTick() {
     wide = b.events;
     wideNote = `${b.rows.length} markets, ${wide.length} flagged`;
   }
+  // The novelty job (src/watch/novelty.ts): once per closed UTC day, spread over ticks while its funding cache fills.
+  // Its items are low or medium and always queued, like the breadth sweep's.
+  let novel: RadarEvent[] = [];
+  let novelNote = "";
+  if (!dry) {
+    try {
+      const n = await runNovelty(now, assets, markets);
+      if (n) [novel, novelNote] = [n.events, n.note];
+    } catch (err) {
+      novelNote = `failed: ${err instanceof Error ? err.message : err}`;
+    }
+  }
   const failed = Object.entries(venues).filter(([, v]) => v !== "ok").map(([k]) => k);
   if (dry) {
     console.log(JSON.stringify({ generatedAt: t.generatedAt, venues, control: control.notes, regime: regime?.value ?? null, coins: t.coins, events, breadth: wide, fired: [...fired, ...wide].map((e) => signalPath(e)) }, null, 2));
     return;
   }
-  const payloads: SignalPayload[] = [...fired, ...wide].map((e) => ({
+  const payloads: SignalPayload[] = [...fired, ...wide, ...novel].map((e) => ({
     event: e,
     asset: control.assets.assets.find((a) => a.symbol === e.coin) ?? null,
     snapshot: t.coins[e.coin] ?? null,
@@ -337,7 +397,7 @@ async function runTick() {
   writeFileSync(STATE, stateJson(state));
   lastTickAt = now;
   logBudget(now);
-  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}${wideNote ? `, breadth ${wideNote}` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, theses: ${theses}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
+  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}${wideNote ? `, breadth ${wideNote}` : ""}${novelNote ? `, novelty ${novelNote}` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, theses: ${theses}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
 }
 
 async function safeTick() {

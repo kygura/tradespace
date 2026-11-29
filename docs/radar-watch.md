@@ -29,7 +29,7 @@ journal's JSON file locally), the only store. Thresholds are starting values tha
 | Cooldowns | read from the desk's store (Upstash), never written | on a tick that fired a signal, when `KV_REST_API_URL` is set |
 
 A fired signal is an event at or above `wake.minSeverity` (`RADAR_WAKE_SEVERITY`, default `medium`), plus the breadth
-sweep's items, which are `low` and always queued (below).
+sweep's and the novelty job's items, which are always queued (below).
 
 ## Signal queue and wake policy
 
@@ -62,7 +62,8 @@ about 2 commands plus one per subject and one per open thesis); with none open i
 and once an hour. A simulated day of 2026-11-29's 60 signals averages 1.2 commands a tick for the queue
 (`test/signal-queue.test.ts`, which also counts an idle tick). The breadth sweep adds no command of its own: its items
 and its state go in the tick's one compare-and-set, so it costs one write only on an hour whose sweep flags something
-new while nothing else is written (about 16 of the 24 hours on the replay below: ~0.06 commands a tick). Each ack is a read and a write on the Vercel side. The
+new while nothing else is written (about 16 of the 24 hours on the replay below: ~0.06 commands a tick). The novelty job
+reads and writes its own key once a day (below). Each ack is a read and a write on the Vercel side. The
 watch logs, once an hour, the store commands it sent and the wakes (`budget <hour>: N kv command(s), M wake(s)`).
 
 Each tick `queueWake` (pure, `src/watch/wake.ts`) wakes the routine when:
@@ -230,6 +231,54 @@ replayable): 44 items a day on average (29 to 53): 27 movers, 15 volume, 4 rank 
 about 16 of the 24 hourly sweeps flag something. The live cold start on 2026-11-29 flagged 11 movers and 1 market at
 its OI cap.
 
+## Novelty
+
+`src/watch/novelty.ts`, hypertrade's novelty detector (`src/server/platform/novelty.ts`, FEATURES.md §4) cut down to
+what Hyperliquid can feed: has this market ever been here? Once per closed UTC daily bar, every asset of
+`radar/assets.json` plus the 20 other markets with the most 24h volume (at least $1M, among the contexts the tick
+already read: main perps and the HIP-3 dexes the assets trade on) is read against its own whole daily history on
+Hyperliquid, the bar itself excluded. A market needs 365 closed daily bars; a feature needs 90 past values.
+
+| Family | Feature |
+| --- | --- |
+| price/activity | `ret(7)` 7-bar return; `rv5to60` 5-bar over 60-bar realised vol; `vol_x` the bar's volume over the mean of the prior 20 |
+| funding | `funding_apr(7)` mean hourly funding of the last 7 days as % APR (all 7 known); `funding_z90` the day's mean funding in sample sigmas of the prior 90 days (at least 60 known) |
+
+No OI family: Hyperliquid serves no OI history. A feature strictly beyond its all-history min or max (equal is not
+beyond) is a novelty, on either side. hypertrade's joint extreme (two families past their 1st/99th percentile) is not
+carried: only new extremes go out.
+
+One `novelty` item per market and bar: `low` with one feature beyond its history (queued, never a wake, like the
+breadth sweep's), `medium` with two or more (a joint extreme: it follows the drain rules like any medium). At most 3 a
+day, most features first, then the most 24h volume; a market that went out in the last 3 days is held back (the held
+ones are named in the tick's log, not queued). The item's time is the bar's close (00:00 UTC), so the same item queued
+twice is one. `facts`: `bar`, `hl`, `source` (`watch` or `breadth`), `features` (each with its value, the history's min
+and max and how many bars it was judged against), `families`. Facts only, never a direction.
+
+The job (`noveltyStep`) runs inside the tick. Each day it reads every market's daily candles (one `candleSnapshot`:
+Hyperliquid serves every daily bar in one call) and pages `fundingHistory` forward from where that market's cache ends:
+one page a market a day once warm, so about 35 calls a day. A market under 365 bars pages no funding. It spends at most
+6 Hyperliquid calls a tick (about 300 weight of the 1,200 a minute) and resumes the next tick; a refused read stops the
+tick and is tried 3 ticks before the market is skipped (candles) or judged on price (funding). A watch that was down for
+days judges only the newest closed bar.
+
+State: each market's daily mean funding since listing (rate × 1e9, one integer a day), the last bar done and the
+markets cooling down, under one store key, `watch:novelty` (about 84 KB for today's universe). It is read once per process, only when a pass
+is owed, and written once a day, when the pass ends (a failed write is retried next tick): 1 to 2 commands a day. The
+pass in progress lives in memory and in `state/novelty.json` (rewritten every tick it works), so a restart resumes it
+but a deploy, which brings a fresh disk, starts it again from the store's copy. A cold cache (a new store, or after
+`watch:novelty` is deleted) pages each market's whole funding history: 683 `fundingHistory` pages for today's 20 markets with a year of bars (62 for BTC), about 10 hours at 6 calls a tick. A market out of the universe for 30
+days is dropped from the cache.
+
+`bun run watch novelty [--days 365] [--coins BTC,ETH] [--gap-ms 1500]` replays the detector and the admission over the
+last days of Hyperliquid history for today's universe, paced under the weight budget, and prints items a day, by
+severity, market and feature. Today's top 20 stands in for every day's (survivorship). Replay of the 365 bars to 2026-11-28 (34 markets, 20 with
+365 bars by the last day): 100 hits (0.27 a day), 69 items queued (0.19 a day: 67 low, 2 medium), 31 held back by the
+cooldown or the cap, an item on 60 of 365 days, never more than 3 in a day. By feature: `funding_z90` 29,
+`funding_apr(7)` 12, `vol_x` 14, `ret(7)` 9, `rv5to60` 8; busiest XMR 14, ZEC 10, HYPE 7. The last 90 days: 0.22 a
+day. hypertrade measured about 0.4 to 0.8 pushes a day on a wider universe with OI features; here it is lower, with
+fewer markets old enough to judge and no OI family.
+
 ## What fires an event
 
 Each event has a kind, a severity, a one-line text of facts and the numbers behind it. Repeats are held back by key
@@ -250,6 +299,7 @@ and cooldown; the log keeps 7 days. The numbers below are the defaults; `config.
 | `line_close` | a closed 1h/4h/1d bar beyond a line in zones.json | high | once per bar |
 | `level_sweep` | the scan's level sweep on a closed bar | medium | once per bar |
 | `breadth` | the hourly breadth sweep flagged a market outside `radar/assets.json` (above) | low (never wakes) | each flag once per market per UTC day |
+| `novelty` | a closed daily bar set a price or funding feature beyond the market's whole history (above) | low with one feature (never wakes), medium with two or more | once per market per bar; 3 days per market; 3 a day |
 | `narrative_crowded` | an open narrative on the asset is nearing resolution and positioning is crowded the other way (below) | high when it's within 2 days or flagged and both funding and long/short agree, else medium | 6 h per narrative |
 
 Events with a numeric cut carry `pastCut`, how far past the cut of their severity they are (1 = at it; hypertrade's
@@ -476,7 +526,7 @@ watcher's wakes and the scan's wakes; the hand-off of each summary to the Duet r
 ## Code
 
 `src/watch/assets.ts` (what it tracks), `narratives.ts` (confluence and `narrative_crowded`), `collect.ts` (fetches), `measure.ts` (snapshot), `clusters.ts` (estimated map), `sweep.ts` (state
-machine), `trap.ts` (trap score), `breadth.ts` (breadth sweep), `triggers.ts` (events and dedupe), `config.ts` (settings), `run.ts` (`tick`, pure), `queue.ts` (signal queue), `desk.ts` (a tick's store side: cooldown, queue, wake, thesis pass), `publish.ts` (signal
+machine), `trap.ts` (trap score), `breadth.ts` (breadth sweep), `novelty.ts` and `novelty-cli.ts` (novelty job, `bun run watch novelty`), `triggers.ts` (events and dedupe), `config.ts` (settings), `run.ts` (`tick`, pure), `queue.ts` (signal queue), `desk.ts` (a tick's store side: cooldown, queue, wake, thesis pass), `publish.ts` (signal
 files and settings reads), `wake.ts` (wake policy and routine trigger), `src/watch-cli.ts` (service), `replay.ts` and `replay-cli.ts` (`bun run watch replay`). Deploy: `deploy/fly-watch.sh`,
 `fly.toml`, `deploy/watch.Dockerfile`. Fallback: `.github/workflows/watch.yml`. Tests:
-`test/watch.test.ts`, `test/watch-replay.test.ts`, `test/signal-queue.test.ts`, `test/breadth.test.ts`, `test/assets.test.ts`, `test/narratives.test.ts`.
+`test/watch.test.ts`, `test/watch-replay.test.ts`, `test/signal-queue.test.ts`, `test/breadth.test.ts`, `test/novelty.test.ts`, `test/assets.test.ts`, `test/narratives.test.ts`.
