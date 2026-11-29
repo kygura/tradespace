@@ -1,0 +1,23 @@
+{
+  "slug": "btc-one-more-leg-down",
+  "title": "BTC takes one more leg down",
+  "status": "open",
+  "horizon": "long",
+  "outcome": "BTC trades below the Nov 21 low of 55,130 before the next bull cycle starts",
+  "odds": 0.75,
+  "assets": [
+    { "symbol": "BTC", "ifYes": "down", "note": "Base case 48-53K (realized price and LTH cost basis), tail 41-45K" },
+    { "symbol": "ETH", "ifYes": "down", "note": "Follows BTC in a risk-off leg" }
+  ],
+  "window": "Weeks to months; the thesis holds until a daily close above 66K",
+  "tells": [
+    "Spot ETF outflows keep running at hundreds of millions a day",
+    "Dips bought with leverage: OI rising while price falls, Binance account L/S high",
+    "Coinbase premium stays negative",
+    "A daily close below 58.5K (June low) and then below 55,130",
+    "Against it: a daily close above 66K, ETF flows turning to inflows, funding going negative on a flush"
+  ],
+  "history": [
+    { "at": "2026-11-26", "note": "Seeded from docs/theses/btc-next-leg-2026-11-26.md: ~55% to 48-53K, ~20% to 41-45K, ~25% the Nov 21 low holds", "odds": 0.75 }
+  ]
+}

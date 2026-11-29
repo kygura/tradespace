@@ -246,8 +246,8 @@ nothing.
 ## The routine's prompt
 
 The full prompt for **tradespace events** lives in [`prompts/routine.md`](../prompts/routine.md). The routine
-reads that file on each run, so it is the one copy: edit there to change what the routine does. The other routines'
-prompts sit beside it (`prompts/radar.md`, `prompts/brief.md`).
+reads that file on each run, so it is the one copy: edit there to change what the routine does. It covers the
+watcher's wakes, the scan's wakes and its own scheduled runs. The brief's prompt sits beside it (`prompts/brief.md`).
 
 ## Code
 
