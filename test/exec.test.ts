@@ -713,7 +713,8 @@ describe("executor end to end", () => {
     expect(e.decisions.every((d) => d.status === "skipped")).toBe(true);
   });
 
-  const LIVE = { PROPR_LIVE: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST" };
+  // Automatic mode for this account; the approval path is tested in test/approvals.test.ts.
+  const LIVE = { PROPR_LIVE: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST", PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: "urn:prp-account:TEST" };
 
   test("live: one request per rung, each with its stop and take-profit, key only in the header", async () => {
     const { f, calls } = fakeNet();

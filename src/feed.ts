@@ -12,6 +12,8 @@
 // defaults it can raise leverage from 3x to 10x, risk per trade from 0.5% to 1% and entries a day from 2 to 3 (NUMERIC
 // below; the same ranges the env variables are clamped to). What it cannot do: it never sees or sets PROPR_LIVE,
 // PROPR_API_KEY or PROPR_ACCOUNT_ID, and its "paused" switch can only turn the kill switch on.
+// Its trade mode (src/exec/approvals.ts) is set here and only here: "auto" is saved bound to the account the server
+// trades, and anything else, or a mode from the server's env or the Supabase page, is approval.
 //
 // Saved settings that cannot be read stop the executor for that run (executorSettings): running on the env's defaults
 // would drop the pause switch and every value the desk had tightened.
@@ -54,8 +56,9 @@ const NUMERIC: Array<{ field: string; env: string; lo: number; hi: number; int?:
   { field: "maxEntriesPerDay", env: "PROPR_MAX_ENTRIES_PER_DAY", lo: 0, hi: 3, int: true },
 ];
 
-/** What the desk saves: known fields only, clamped to the same ranges, booleans kept as booleans. */
-export function cleanDeskSettings(raw: unknown): Record<string, number | string | boolean> {
+/** What the desk saves: known fields only, clamped to the same ranges, booleans kept as booleans. `accountId`: the
+ * account the server trades (PROPR_ACCOUNT_ID); "auto" is saved bound to it, and without one it is not saved. */
+export function cleanDeskSettings(raw: unknown, accountId?: string): Record<string, number | string | boolean> {
   const out: Record<string, number | string | boolean> = {};
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
   const s = raw as Record<string, unknown>;
@@ -68,6 +71,11 @@ export function cleanDeskSettings(raw: unknown): Record<string, number | string 
   if (s.ladderLeverageMode === "total" || s.ladderLeverageMode === "per_rung") out.ladderLeverageMode = s.ladderLeverageMode;
   if (typeof s.firstAtMarket === "boolean") out.firstAtMarket = s.firstAtMarket;
   if (typeof s.paused === "boolean") out.paused = s.paused;
+  const acct = accountId?.trim();
+  if (s.tradeMode === "auto" && acct) {
+    out.tradeMode = "auto";
+    out.tradeModeAccount = acct;
+  } else if (s.tradeMode === "auto" || s.tradeMode === "approval") out.tradeMode = "approval";
   return out;
 }
 
@@ -87,8 +95,14 @@ export function settingsToEnv(raw: unknown): Record<string, string> {
   if (s.ladderLeverageMode === "total" || s.ladderLeverageMode === "per_rung") out.PROPR_LADDER_LEVERAGE_MODE = s.ladderLeverageMode;
   if (s.firstAtMarket === false) out.PROPR_LADDER_FIRST_AT_MARKET = "false";
   if (s.paused === true) out.PROPR_KILL = "true";
+  if (s.tradeMode === "auto" && typeof s.tradeModeAccount === "string" && s.tradeModeAccount.trim()) {
+    out.PROPR_TRADE_MODE = "auto";
+    out.PROPR_TRADE_MODE_ACCOUNT = s.tradeModeAccount.trim();
+  }
   return out;
 }
+
+const MODE_KEYS = ["PROPR_TRADE_MODE", "PROPR_TRADE_MODE_ACCOUNT"];
 
 /** Repo env with the page's settings on top (they win, whether tighter or looser than the env's). The page can only
  * turn the kill switch on, never off, and never touches the live flag, key or account. */
@@ -97,6 +111,8 @@ export function mergeSettings(env: Env, page: Record<string, string>): Env {
   if (env.PROPR_KILL?.trim()) merged.PROPR_KILL = env.PROPR_KILL;
   if (page.PROPR_KILL === "true") merged.PROPR_KILL = "true";
   for (const k of ["PROPR_LIVE", "PROPR_API_KEY", "PROPR_ACCOUNT_ID", "PROPR_API_URL"]) merged[k] = env[k];
+  // The trade mode comes from the desk's saved settings only, never the server's env: nothing saved is approval.
+  for (const k of MODE_KEYS) merged[k] = page[k];
   return merged;
 }
 
@@ -139,6 +155,8 @@ export async function executorSettings(env: Env, kv: DeskStore, f: Fetch = fetch
   let page = await fetchDeskSettings(kv, [env.KV_REST_API_TOKEN, env.UPSTASH_REDIS_REST_TOKEN]);
   if (page.readable && kv.kind !== "redis" && feedTarget(env)) {
     const sb = await fetchPageSettings({ SUPABASE_URL: env.SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY: env.SUPABASE_SERVICE_ROLE_KEY }, f);
+    // The Supabase page cannot switch the desk to automatic: only the desk's owner session can.
+    for (const k of MODE_KEYS) delete sb.env[k];
     if (!sb.readable) page = sb;
     else if (Object.keys(sb.env).length) {
       const kill = sb.env.PROPR_KILL === "true" || page.env.PROPR_KILL === "true";

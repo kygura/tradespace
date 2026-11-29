@@ -3,10 +3,13 @@
 //
 // Live needs all three: PROPR_LIVE=true, PROPR_API_KEY and PROPR_ACCOUNT_ID. Anything missing means dry run.
 // PROPR_KILL=true stops everything, including dry runs that would read the account.
+// A live run sends only when the account's trade mode is "auto" (src/exec/approvals.ts); in "approval", the default, it
+// proposes each order to the desk's queue instead, and the owner's approval runs this executor again for that one idea.
 import type { Fetch } from "../http.ts";
 import { settle } from "../http.ts";
 import { hlMids } from "../sources/hyperliquid.ts";
 import type { Report } from "../types.ts";
+import { proposalTtlMs, tradeMode, type ProposalInput } from "./approvals.ts";
 import { execConfigFromEnv, type ExecConfig } from "./config.ts";
 import { accountReasons, dailyFloor, drawdownFloor, longShotReasons, planOrder } from "./guards.ts";
 import { accountLock } from "./lock.ts";
@@ -306,7 +309,7 @@ async function placeLive(client: ProprClient, a: AccountSnapshot, plan: OrderPla
 }
 
 /** The ladder every idea would get, filtered or not, with every reason it wouldn't be sent. Pure: sends nothing. */
-export function previewPlans(report: Report, screened: Array<{ i: Report["ideas"][number]; why: string[] }>, account: AccountSnapshot, mids: Record<string, number>, cfg: ExecConfig): Decision[] {
+export function previewPlans(report: ExecReport, screened: Array<{ i: Report["ideas"][number]; why: string[] }>, account: AccountSnapshot, mids: Record<string, number>, cfg: ExecConfig): Decision[] {
   return screened.map(({ i, why }) => {
     const d: Decision = { coin: i.coin, side: i.side, setup: i.setup, status: "skipped", reasons: [...why], auto: !why.length };
     const sz = report.sizeDecimals?.[i.coin];
@@ -324,7 +327,20 @@ export function previewPlans(report: Report, screened: Array<{ i: Report["ideas"
   });
 }
 
-type ExecutorOpts = { report: Report; env: Env; fetch?: Fetch; now?: number; cfg?: ExecConfig };
+/** What the executor reads from a scan report. */
+export type ExecReport = Pick<Report, "ideas" | "features" | "sizeDecimals">;
+
+type ExecutorOpts = {
+  report: ExecReport;
+  env: Env;
+  fetch?: Fetch;
+  now?: number;
+  cfg?: ExecConfig;
+  /** Where a live order goes in approval mode (the desk's queue). Without it, approval mode sends nothing (fail closed). */
+  propose?: (x: ProposalInput, now: number) => Promise<{ id: string; existing: boolean; expires: string }>;
+  /** Set by the owner's approval of a proposal for this account: send without proposing again. Any other account is refused. */
+  approved?: { accountId: string };
+};
 
 /** A live run holds the account's lock (src/exec/lock.ts) from its account read to its last order, like every
  * order-changing agent call: an agent ladder and the scan's executor in one process take turns. */
@@ -401,6 +417,7 @@ async function execute(opts: ExecutorOpts): Promise<ExecutionReport> {
     openPositions: account.positions.length,
     entriesToday: account.entriesToday,
   };
+  if (mode === "live") rep.tradeMode = opts.approved ? "approved" : tradeMode(env, account.accountId);
   if (!opts.report.ideas.length) return rep;
 
   const mids = await settle(hlMids(f));
@@ -446,6 +463,28 @@ async function execute(opts: ExecutorOpts): Promise<ExecutionReport> {
     }
     if (mode !== "live") {
       d.status = "would_place";
+    } else if (opts.approved && opts.approved.accountId !== account.accountId) {
+      d.reasons = ["approved for another Propr account than the one the server trades now"];
+      continue;
+    } else if (!opts.approved && rep.tradeMode !== "auto") {
+      // Approval mode: the order waits on the desk for the owner. Approving runs every guard again at the live price.
+      if (!opts.propose) {
+        d.reasons = ["approval mode and no approval queue on this run: nothing sent"];
+        continue;
+      }
+      try {
+        const p = await opts.propose({ accountId: account.accountId!, idea, features: opts.report.features[idea.coin]!, szDecimals: sz, plan, ttlMs: proposalTtlMs(cfg) }, now);
+        if (p.existing) {
+          d.reasons = [`already awaiting approval on the desk (until ${p.expires})`];
+          continue;
+        }
+        d.status = "proposed";
+        d.reasons = [`awaiting approval on the desk until ${p.expires}`];
+      } catch (e) {
+        d.status = "failed";
+        d.reasons = [`not proposed, nothing sent: ${scrub(e instanceof Error ? e.message : String(e))}`];
+        continue;
+      }
     } else {
       try {
         Object.assign(d, await placeLive(client!, account, plan, reqs));
@@ -454,7 +493,7 @@ async function execute(opts: ExecutorOpts): Promise<ExecutionReport> {
         d.reasons = [scrub(e instanceof Error ? e.message : String(e))];
       }
     }
-    if (d.status === "placed" || d.status === "would_place") {
+    if (d.status === "placed" || d.status === "would_place" || d.status === "proposed") {
       sent++;
       const first = plan.rungs[0]!;
       const restRisk = plan.rungs.slice(1).reduce((s, r) => s + r.qty * Math.abs(r.px - plan.stop), 0);

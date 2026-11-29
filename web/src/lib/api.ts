@@ -99,6 +99,29 @@ export interface RadarSignal {
   reviewedAt: string | null
 }
 
+// ---- Propr approvals (src/exec/approvals.ts): orders the auto-trader proposed while the account is in approval mode. ----
+
+export interface ProprProposal {
+  id: string
+  created: string
+  expires: string
+  accountId: string
+  coin: string
+  side: 'long' | 'short'
+  setup: string
+  plan: { qty: number; avgEntry: number; stop: number; target: number; rr: number; rrAvg: number; riskUsd: number; riskPct: number; notionalUsd: number; proprLeverage: number; rungs: Array<{ px: number; qty: number; market: boolean }> }
+  status: 'pending' | 'sending' | 'placed' | 'failed' | 'refused' | 'rejected' | 'expired'
+  decidedAt: string | null
+  reasons: string[]
+}
+
+export const proprApi = {
+  proposals: () => api<{ accountId: string | null; tradeMode: 'approval' | 'auto'; items: ProprProposal[] }>('/api/propr/proposals'),
+  /** Runs every guard again at the live price, then sends; a stale or failing proposal comes back refused with why. */
+  approve: (id: string) => api<{ proposal: ProprProposal | null }>(`/api/propr/proposals/${encodeURIComponent(id)}/approve`, { method: 'POST', body: {} }),
+  reject: (id: string) => api<{ proposal: ProprProposal }>(`/api/propr/proposals/${encodeURIComponent(id)}/reject`, { method: 'POST', body: {} }),
+}
+
 export const signalsApi = {
   list: (limit = 50) => api<{ items: RadarSignal[]; unreviewed: number; total: number }>(`/api/signals?brief=1&limit=${limit}`),
 }
