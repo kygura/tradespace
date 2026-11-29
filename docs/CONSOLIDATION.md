@@ -8,16 +8,17 @@ environment.
 
 Updated 2026-11-29. Every **port** row is now **ported**: the nine port-queue PRs landed (#51 LLM cap, #53 verdicts and
 grading, #54 residual gate and `crowded_asymmetry`, #55 macro, #58 breadth sweep and trap score, #59 trigger replay,
-and the novelty detector), alongside #52/#57 (per-account trade mode, agent ladders wait for approval) and #56 (the
-hypertrade and Supabase dependencies dropped, one push per event; §5 conflicts 5, 7 and 8). What is left:
+and the novelty detector), alongside #52/#57 (per-account trade mode, agent ladders wait for approval), #56 (the
+hypertrade and Supabase dependencies dropped; §5 conflicts 7 and 8), #60 (the Duet relay's instructions kept in the
+repo, the deleted Duet radar dropped), #61 (session-aware move z for equity perps, higher move cuts) and #62 (ntfy
+dropped: every owner event goes through the signal queue to the routine; §5 conflict 5). What is left:
 
 - The 20 **keep frozen** rows stay in hypertrade's git history, recoverable and not run. The ones that would come back
   first, and what blocks each: the liquidation and stop maps (an always-on crawler and a positions store, no fit for
   KV), the Lab rule search and catalogue (Postgres; the eval lab covers the question), the approve flow (DB).
 - Gaps named in **already equivalent** rows (no Propr near-stop alert, no MAE/MFE per trade, no spot-led/perp-led flow)
   are notes, not queued work.
-- Known follow-up, done separately: session-aware baselines for HIP-3 equity `move_2sigma` (the robust z
-  baselines in `src/watch/measure.ts` do not yet know equity market sessions).
+- The known follow-up, session-aware baselines for HIP-3 equity `move_2sigma`, landed in #61.
 
 ## 1. Purpose and constraints
 
@@ -103,7 +104,7 @@ tradespace relative to the repo root.
 | Watched HL address (read-only positions, fills) | `intel/positions.ts`, `readHlAccount` | — | low | none | **keep frozen** | Only relevant if the owner trades HL directly again *(inferred from docs/account-plan.md)*. |
 | Order copilot (NL to order intent, preview then confirm) | `intel/copilot.ts`, `order-resolve.ts` | agent API `propr_place_ladder` (dry run by default) | low | strong-tier LLM per order | **drop** | |
 | Telegram desk bot (approve/reject buttons, `/status`, `/kill`, `/ask`, `/digest`) | `desk/telegram.ts` | — | low | worker long-poll or webhook | **drop** | Not in use since 2026-11-18 per docs/EXTREMES-ROUTINE.md. |
-| Notifier (Telegram, Discord, webhook, ntfy, Claude routine channel) | `desk/notify.ts` | `src/watch/queue.ts` (signal queue) + `src/watch/wake.ts` (routine fire) | high | none | **already equivalent** | One push path is enough (§5). |
+| Notifier (Telegram, Discord, webhook, ntfy, Claude routine channel) | `desk/notify.ts` | `src/watch/queue.ts` (signal queue) + `src/watch/wake.ts` (routine fire) | high | none | **already equivalent** | One push path is enough (§5); since #62 every owner event goes through the queue to the routine, no ntfy. |
 | Journal (HL fills and paper round trips; session, hold, R, MAE/MFE, per-tag stats, weekly report) | `intel/journal.ts` | `src/journal/` (Propr sync, Breakout by hand or screenshot via `vision.ts`), `web/src/lib/perf.ts`, weekly review `src/research/review.ts` | med | none | **already equivalent** | tradespace lacks MAE/MFE per closed trade; add later from HL 1h candles if the weekly review wants it (*not queued*). |
 | Performance (equity, drawdown, R distribution, expectancy, by coin/weekday) | — | `web/src/lib/perf.ts` | high | none | tradespace-only | Listed so it is not mistaken for a gap. |
 
@@ -200,9 +201,9 @@ Ordered by value per cost. Each was one small PR; all nine are done (PR numbers 
 |---|---|---|
 | 1 | **Up to three Propr order sources on one account**: hypertrade desk venue (`DESK_VENUE=propr`, tag `PRD`, `desk/propr/ids.ts`), tradespace scan executor (`PRX`), tradespace agent ladder (`AGT`). Each sweeps only its own tag; hypertrade's desk refuses to trade while `PRX` orders exist, tradespace does not look for `PRD`. Firm-rule counters (entries per day, open positions) are account-wide. | Remove `PROPR_*` and set `DESK_VENUE` to paper (or unset) on every hypertrade deployment, and disable its schedulers (#4). Then only `PRX` and `AGT` remain, which tradespace already serializes per instance. *(Hypertrade's live env values were not checked.)* |
 | 2 | **Approval policy differs**: hypertrade sent every Propr entry and agent exit through manual approval (docs/PROPR.md); tradespace's executor places long shots automatically when `PROPR_LIVE=true` and `CRON_EXECUTE=true`. | Decide once and write it in `docs/account-plan.md`. If manual wins, keep `CRON_EXECUTE` off and let the routine propose ladders as dry runs. |
-| 3 | **More than one routine**: "Hypertrade alerts" (hypertrade `CLAUDE_ROUTINE_URL`), the hypertrade radar scheduled task, "tradespace events", "Trading brief diario" (`prompts/brief.md`), and the "Duet radar" that the events routine fires on every run (`prompts/routine.md` "Hand-off to Duet"). | Delete the hypertrade routine's API trigger and the radar task. Keep "tradespace events" as the one routine; fold the daily brief into it as a mode started by the watch's daily idle wake (`RADAR_IDLE_WAKE_H`, `src/watch/wake.ts`). The Duet hand-off doubles routine runs per wake: keep it only if Duet is the owner's chosen reading surface, else drop it. |
+| 3 | **More than one routine**: "Hypertrade alerts" (hypertrade `CLAUDE_ROUTINE_URL`), the hypertrade radar scheduled task, "tradespace events", "Trading brief diario" (`prompts/brief.md`), and the "Duet radar" that the events routine fires on every run (`prompts/routine.md` "Hand-off to Duet"). | Delete the hypertrade routine's API trigger and the radar task. Keep "tradespace events" as the one routine; fold the daily brief into it as a mode started by the watch's daily idle wake (`RADAR_IDLE_WAKE_H`, `src/watch/wake.ts`). The Duet hand-off doubles routine runs per wake: keep it only if Duet is the owner's chosen reading surface, else drop it. Since #60 the Duet radar is deleted and the Duet relay's instructions live in `prompts/duet-relay.md`. |
 | 4 | **hypertrade schedulers still on**: `.github/workflows/cron.yml` pings `/api/cron/run-due` every 15 min and `extremes-calibrate.yml` runs weekly against a prod with no database. | Disable both workflows (or delete their `schedule:`); also unset `CRON_IN_PROCESS` anywhere hypertrade still runs. Burns Actions minutes and could start a desk tick (#1). |
-| 5 | **Duplicate push paths**: tradespace's watch and scan each pushed the phone besides firing the routine, and the routine's summary reaches the phone and Duet. | Done: one channel, the routine's summary; every event goes through the signal queue (docs/radar-watch.md, "One push per event"). |
+| 5 | **Duplicate push paths**: tradespace's watch and scan each pushed the phone besides firing the routine, and the routine's summary reaches the phone and Duet. | Done: one channel, the routine's summary; every event goes through the signal queue (#62; docs/radar-watch.md, "One push per event"). |
 | 6 | **Two scanners with overlapping signals and several scan schedules**: the Fly watch (5 min) and the scan (Vercel `schedules.scan` 8×/day; `src/scheduler.ts`; `scan.yml`) both detect funding extremes and sweeps and both wake the routine. | Keep Vercel's scan schedule as the one scan path (README already says schedule it in one place), delete the Coolify/`scheduler.ts` route, and route scan ideas through the watch's queue rather than a separate wake. |
 | 7 | **`HYPERTRADE_URL` dependency**: tradespace reads hypertrade's liquidation board (`src/sources/hypertrade.ts`, watch "Tracked" clusters, scan sweep text). Prod has no DB or crawler, so it is empty or failing. | Unset `HYPERTRADE_URL`/`HYPERTRADE_TOKEN` on Fly and Vercel; remove the source in a later cleanup. |
 | 8 | **Supabase feed**: tradespace still writes the claude.ai Trading Desk artifact feed into hypertrade's Supabase (`sql/trading-desk-feed.sql`, `SUPABASE_URL`). | Drop it with the one-UI rule; unset the two variables. |
