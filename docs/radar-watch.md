@@ -158,7 +158,16 @@ curl -sS -H "Authorization: Bearer $KEY" "https://tradespace-projects-8bb1.verce
 Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR_COINS` or `--coins` to change it.
 
 - **Price**: Hyperliquid mark, change over 15m, 1h, 4h, 24h; the last 15m and 1h bar as a robust z-score; ATR(14) as
-  % of price on 1h and daily bars.
+  % of price on 1h and daily bars. Equities (`class: "equity"` in `radar/assets.json`) are read by US session, below.
+- **Session read for equities** (`measure.ts` `sessionBarZ`): HIP-3 equity perps trade around the clock but barely
+  move outside US hours (weekend 15m bars of a few bp), so a sigma over every bar is tiny and each open reads as a huge
+  z. For them a bar's z (own and residual) is judged only against comparable bars. In New York time, Mon–Fri: an
+  **opening** bar (the 9:30 and 9:45 15m bars, the 9:00 1h bar) is its gap from the prior 16:00 close against the gaps
+  of earlier openings (from 1h bars, to 10:00; `gapPct` on the snapshot and the event); any other bar, in session
+  (10:00–16:00) or off it (nights, weekends, earnings after the close), is its return against the regular-session bars
+  before it, flat and zero-volume bars left out. A baseline needs 20 bars or gaps (`SESSION_MIN`), else that z is
+  null (a 15m read the Monday after a Friday holiday; the 1h read still runs). DST is handled; US holidays and half
+  days are not modelled (their flat bars fall to the flat-bar filter). Crypto is read as before.
 - **Moves vs the market** (`moves`, hypertrade's `price_dislocation` math on the closed 1h bars the watch already
   holds): the 4h/24h/72h log return as a robust z of the coin's own same-length returns over 30 days; the 30-day beta
   of its 4h returns to its market (BTC for crypto, the Nasdaq-100 perp `XYZ100` for equities, `vs`); the residual
@@ -244,7 +253,7 @@ and cooldown; the log keeps 7 days. The numbers below are the defaults; `config.
 | `oi_drop` | OI down `oiDropPct` (4%) in 1h or 4h | high at `oiDropHighPct` (10%) | 2 h |
 | `funding_extreme` | funding `fundingApr` (40% APR) either way | high at `fundingHighApr` (100%) | 4 h |
 | `funding_spread` | venues `fundingSpreadApr` (25%) apart | low | 8 h |
-| `move_2sigma` | last 15m or 1h bar at `moveZ` (2σ) of its own recent moves | high at `moveHighZ` (3σ) **and**, for every coin but BTC and `XYZ100`, the same bar's residual vs its market at `moveResidHighZ` (2.4σ, same sign); medium needs `moveResidZ` (1.6σ); below it the move is low (the market carried it: one BTC event, not one per coin); without a residual, medium at most | 1 h |
+| `move_2sigma` | last 15m or 1h bar at `moveZ` (3σ) of its own recent moves (equities by session, above) | high at `moveHighZ` (5σ) **and**, for every coin but BTC and `XYZ100`, the same bar's residual vs its market at `moveResidHighZ` (4σ, same sign); medium needs `moveResidZ` (2.4σ); below it the move is low (the market carried it: one BTC event, not one per coin); without a residual, medium at most. Cuts set from the replay below | 1 h |
 | `crowded_asymmetry` | HL funding at the `crowdFundingPctile` (99th) of its 7 days and `crowdFundingZ` (5σ), at least `crowdMinApr` (75% APR); CEX OI at the `crowdOiPctile` (95th) of its 7 days; the 24h move in the crowd's direction at most `crowdMaxFollowZ` (0.5σ). Side against the crowd. hypertrade read 30 days of both | medium | 24 h |
 | `liq_burst` | `liqUsd` ($1M) OKX liquidations in 1h, `liqOneSided` (80%) one side | medium | 2 h |
 | `line_close` | a closed 1h/4h/1d bar beyond a line in zones.json | high | once per bar |
@@ -284,6 +293,23 @@ funding; 72h windows of adjacent days overlap, so read that column as looser tha
 What it cannot replay, and says so: `oi_drop` and `crowded_asymmetry` (HL has no OI history), `funding_spread` and
 `liq_burst` (CEX data), the zone kinds (`edge`, sweeps, `line_close`: zones.json is today's view) and
 `narrative_crowded`. A kind missing from the table is therefore not a quiet kind.
+
+**Move cuts, 30 days to 29 Nov 2026** (7 crypto, 7 equity perps; events per week). With 2σ/3σ cuts (residual
+1.6/2.4) and every bar in the baseline, `move_2sigma` fired ~430 high a week, 304 of them on equities, mostly at the
+US open after near-flat nights and weekends. Robust z of 15m and 1h returns is fat-tailed, so the cuts moved too:
+
+| read, cuts (own medium/high, residual medium/high) | crypto high | crypto medium | equity high | equity medium |
+|---|---|---|---|---|
+| every bar, 2/3, 1.6/2.4 (before) | 124.6 | 218.4 | 304.0 | 264.4 |
+| equities by session, 2/3, 1.6/2.4 | 124.6 | 218.4 | 60.2 | 101.5 |
+| every bar, 3/5, 2.4/4 | 32.4 | 101.5 | 131.1 | 199.5 |
+| equities by session, 3/5, 2.4/4 (defaults) | 32.4 | 101.5 | 13.1 | 49.9 |
+
+High is then ~45 a week (BTC 15, the rest 0–4 each). Every crypto move whose residual was past 6σ is still high or
+medium; the equity ones that fell away were opening and in-session bars that only looked large against the weekend.
+What remains high rode -0.14% at 4h [-0.49, 0.21] and -1.14% at 24h [-1.86, -0.42] (crypto -1.05% [-1.98, -0.12],
+equities -0.73% [-1.90, 0.44]): no edge riding it, some reversion at 24h on crypto. Cuts change in `radar/config.json`
+(`moveZ`, `moveHighZ`, `moveResidZ`, `moveResidHighZ`).
 
 `.github/workflows/watch-replay.yml` runs it weekly (Monday 05:17 UTC) and by hand, writing the report to the step
 summary. It prints facts; thresholds still change only by a commit to `radar/config.json`, and nothing applies itself.

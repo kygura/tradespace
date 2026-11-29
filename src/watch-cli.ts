@@ -21,7 +21,7 @@ import { breadthDue, breadthSweep, type BreadthState } from "./watch/breadth.ts"
 import { hlAtOiCap } from "./sources/hyperliquid.ts";
 import { settle } from "./http.ts";
 import { defaultConfig, parseConfig, parseProfiles, type Profiles, type RadarConfig } from "./watch/config.ts";
-import { defaultAssets, hlDex, marketsOf, parseAssets, type AssetsFile } from "./watch/assets.ts";
+import { defaultAssets, hlDex, marketsOf, parseAssets, sessionCoins, type AssetsFile } from "./watch/assets.ts";
 import { parseNarrative, type Narrative } from "./watch/narratives.ts";
 import { ghConfig, listDir, parseZones, readFile, signalPath, stateJson, writeSignal } from "./watch/publish.ts";
 import { tick } from "./watch/run.ts";
@@ -256,7 +256,7 @@ async function runTick() {
       log(`queue not read before the tick: ${err instanceof Error ? err.message : err}`);
     }
   }
-  const t = tick(raws, control.zones, state, now, { config: control.config, narratives, factors: marketsOf(assets) });
+  const t = tick(raws, control.zones, state, now, { config: control.config, narratives, factors: marketsOf(assets), session: sessionCoins(assets) });
   state = t.state;
   const wcfg = wakeConfig(env, control.config.wake);
   // The stop-out locks, read only when something is to be queued.

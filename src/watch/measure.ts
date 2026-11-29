@@ -49,6 +49,96 @@ function lastReturnZ(bars: Bar[], now: number, span: number): number | null {
   return z == null ? null : round(z, 2);
 }
 
+// ---------- session-aware bar z for equity perps ----------
+//
+// HIP-3 equity perps trade around the clock, but outside US hours they barely move (weekend 15m bars of a few bp), so
+// a robust sigma over every bar is tiny and each session open reads as a huge z. For an asset read by session, a bar's
+// z is judged only against comparable bars: an intraday or off-hours bar against regular-session bars (flat and
+// zero-volume bars left out), and an opening bar by its gap from the prior session close against the earlier opens'
+// gaps. US holidays and half days are not modelled; their flat bars mostly fall to the flat-bar filter.
+
+const D = 24 * H;
+/** Sigma floor for the session baselines, as lastReturnZ. */
+const SESSION_FLOOR = 1e-5;
+/** A session baseline needs this many bars or gaps: 24 regular 15m bars are one day, 72h of 15m bars hold a Friday. */
+export const SESSION_MIN = 20;
+
+const nthSunday = (y: number, month: number, n: number) => {
+  const first = Date.UTC(y, month, 1);
+  return first + (((7 - new Date(first).getUTCDay()) % 7) + 7 * (n - 1)) * D;
+};
+/** New York's offset from UTC at `t` (ms): -4h in US daylight time (2nd Sunday of March to 1st Sunday of November). */
+export function nyOffset(t: number): number {
+  const y = new Date(t).getUTCFullYear();
+  return t >= nthSunday(y, 2, 2) + 7 * H && t < nthSunday(y, 10, 1) + 6 * H ? -4 * H : -5 * H;
+}
+
+export type Session = "open" | "rth" | "off";
+/** Where the bar opened at `t` and `span` long sits in the US session (New York, Mon–Fri): "open" when it closes in the
+ * first 30 minutes after 9:30 (the 9:30 and 9:45 15m bars, the 9:00 1h bar), "rth" when it lies inside 10:00–16:00,
+ * "off" otherwise (nights, weekends). */
+export function sessionOf(t: number, span: number): Session {
+  const local = t + nyOffset(t);
+  const dow = new Date(local).getUTCDay();
+  if (dow === 0 || dow === 6) return "off";
+  const start = local - Math.floor(local / D) * D;
+  const end = start + span;
+  if (end > 9.5 * H && end <= 10 * H) return "open";
+  return start >= 10 * H && end <= 16 * H ? "rth" : "off";
+}
+
+/** The last 16:00 New York close on a weekday at or before `t` (UTC ms). */
+export function priorSessionClose(t: number): number {
+  const local = t + nyOffset(t);
+  let c = Math.floor(local / D) * D + 16 * H;
+  for (let dow = new Date(c).getUTCDay(); c > local || dow === 0 || dow === 6; dow = new Date(c).getUTCDay()) c -= D;
+  return c - nyOffset(c + 5 * H);
+}
+
+/** One series' closes for the session read: the window's bars (span), its 1h bars, and the window's bars that carry a
+ * trade (range and volume), by open time. */
+type SessionPx = { c: Map<number, number>; h: Map<number, number>; live: Set<number> };
+const sessionPx = (bars: Bar[], bars1h: Bar[], span: number, now: number): SessionPx => ({
+  c: closesOf(bars, span, now),
+  h: closesOf(bars1h, H, now),
+  live: new Set(bars.filter((b) => b.v > 0 && b.h > b.l).map((b) => b.t)),
+});
+/** Log move from the prior session close (an hourly close) to the close of the bar opened at `t` in `c`. */
+function gapOf(c: Map<number, number>, h: Map<number, number>, t: number): number | null {
+  const ref = h.get(priorSessionClose(t) - H);
+  const p = c.get(t);
+  return ref && p ? Math.log(p / ref) : null;
+}
+
+/** Robust z of the last closed bar for an asset read by session, net of `beta` × its market's when `mkt` is given (the
+ * residual), else its own. An opening bar is its gap from the prior close against the gaps of earlier openings (from
+ * 1h bars, which reach back far enough; the 1h opening closes at 10:00); any other bar is its return against the
+ * regular-session bars before it. `gap` is that opening gap in %, null for other bars. Pure. */
+export function sessionBarZ(own: Pick<CoinRaw, "bars1h">, bars: Bar[], now: number, span: number, mkt: { bars: Bar[]; bars1h: Bar[]; beta: number } | null = null): { z: number | null; gap: number | null } {
+  const a = sessionPx(bars, own.bars1h, span, now);
+  const m = mkt ? sessionPx(mkt.bars, mkt.bars1h, span, now) : null;
+  const ts = [...a.c.keys()].sort((x, y) => x - y);
+  const last = ts.at(-1);
+  if (last == null) return { z: null, gap: null };
+  const net = (y: number | null, x: () => number | null) => {
+    if (y == null || !m) return y;
+    const v = x();
+    return v == null ? null : y - mkt!.beta * v;
+  };
+  if (sessionOf(last, span) === "open") {
+    const g = gapOf(a.c, a.h, last);
+    const now0 = net(g, () => gapOf(m!.c, m!.h, last));
+    const hist = [...a.h.keys()].filter((t) => t < last && sessionOf(t, H) === "open").flatMap((t) => net(gapOf(a.h, a.h, t), () => gapOf(m!.h, m!.h, t)) ?? []);
+    const z = now0 == null ? null : zRobust(now0, hist, SESSION_FLOOR, SESSION_MIN);
+    return { z: z == null ? null : round(z, 2), gap: g == null ? null : round(Math.expm1(g) * 100, 2) };
+  }
+  const ret = (t: number) => net(logChg(a.c, t, span), () => logChg(m!.c, t, span));
+  const now0 = ret(last);
+  const base = ts.slice(0, -1).filter((t) => sessionOf(t, span) === "rth" && a.live.has(t) && (!m || m.live.has(t))).flatMap((t) => ret(t) ?? []);
+  const z = now0 == null ? null : zRobust(now0, base, SESSION_FLOOR, SESSION_MIN);
+  return { z: z == null ? null : round(z, 2), gap: null };
+}
+
 export function zoneRead(z: Zone, mark: number): ZoneRead {
   const inside = mark >= z.lo && mark <= z.hi;
   const dist = inside ? 0 : mark < z.lo ? (z.lo - mark) / mark : (mark - z.hi) / mark;
@@ -144,7 +234,7 @@ function barResidualZ(bars: Bar[], btc: Bar[], beta: number, now: number, span: 
 
 /** The coin's moves against its own history and against its market `vs` (null for a market itself), from that
  * market's bars (`btc`; null when it did not answer). Pure. */
-export function movesOf(raw: Pick<CoinRaw, "bars1h" | "bars15m">, btc: Pick<CoinRaw, "bars1h" | "bars15m"> | null, now: number, vs: string | null = btc ? FACTOR_COIN : null): Moves {
+export function movesOf(raw: Pick<CoinRaw, "bars1h" | "bars15m">, btc: Pick<CoinRaw, "bars1h" | "bars15m"> | null, now: number, vs: string | null = btc ? FACTOR_COIN : null, session = false): Moves {
   const nul = { h4: null, h24: null, h72: null };
   const out: Moves = { z: { ...nul }, vs, beta: null, residualPct: { ...nul }, residualZ: { ...nul }, barResidualZ: { m15: null, h1: null } };
   const c = closesOf(raw.bars1h, H, now);
@@ -169,7 +259,10 @@ export function movesOf(raw: Pick<CoinRaw, "bars1h" | "bars15m">, btc: Pick<Coin
     });
     if (rh.length >= MIN_SAMPLES) out.residualZ[w] = round(resid / robustSigma(rh, PRICE_FLOOR), 2);
   }
-  if (beta != null && btc) out.barResidualZ = { m15: barResidualZ(raw.bars15m, btc.bars15m, beta, now, 15 * M), h1: barResidualZ(raw.bars1h, btc.bars1h, beta, now, H) };
+  if (beta != null && btc && session) {
+    const mz = (bars: Bar[], mbars: Bar[], span: number) => sessionBarZ(raw, bars, now, span, { bars: mbars, bars1h: btc.bars1h, beta }).z;
+    out.barResidualZ = { m15: mz(raw.bars15m, btc.bars15m, 15 * M), h1: mz(raw.bars1h, btc.bars1h, H) };
+  } else if (beta != null && btc) out.barResidualZ = { m15: barResidualZ(raw.bars15m, btc.bars15m, beta, now, 15 * M), h1: barResidualZ(raw.bars1h, btc.bars1h, beta, now, H) };
   return out;
 }
 
@@ -186,8 +279,8 @@ export function crowdOf(fundingHourly: number, fundingHist: number[] | null | un
 }
 
 /** `market`: the coin the residual is read against and its raw this tick (raw null when it did not answer); null for a
- * market itself (BTC, the equity index). */
-export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: number, market: { coin: string; raw: CoinRaw | null } | null = null): Omit<CoinSnapshot, "sweeps"> {
+ * market itself (BTC, the equity index). `session`: the bar z is read by US session (sessionBarZ; equities). */
+export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: number, market: { coin: string; raw: CoinRaw | null } | null = null, session = false): Omit<CoinSnapshot, "sweeps"> {
   const { mark } = raw;
   const hl = { h1: pctChange(ring, H, TOL.h1), h4: pctChange(ring, 4 * H, TOL.h4), h24: pctChange(ring, 24 * H, TOL.h24) };
   const cexPts = raw.cexOi?.points ?? [];
@@ -203,7 +296,8 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
   const liqSum = (ms: number, side: "long" | "short") => Math.round((raw.liq?.events ?? []).filter((e) => e.side === side && e.t >= now - ms).reduce((a, e) => a + e.usd, 0));
   const estimated = raw.cexOi1h?.length && raw.bars1h.length ? clustersOf(estimateMap(raw.bars1h.slice(-168), raw.cexOi1h, mark), mark) : null;
   const closed1h = raw.bars1h.filter((b) => b.t + 3_600_000 <= now);
-  const moves = movesOf(raw, market?.raw ?? null, now, market?.coin ?? null);
+  const moves = movesOf(raw, market?.raw ?? null, now, market?.coin ?? null, session);
+  const sz = session ? { m15: sessionBarZ(raw, raw.bars15m, now, 15 * M), h1: sessionBarZ(raw, raw.bars1h, now, H) } : null;
   const oi = { h1: hl.h1 ?? cex?.h1 ?? null, h4: hl.h4 ?? cex?.h4 ?? null, h24: hl.h24 ?? cex?.h24 ?? null };
   return {
     coin: raw.coin,
@@ -216,7 +310,8 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
       h4: priceChange(raw.bars1h, mark, 4 * H, now),
       h24: priceChange(raw.bars1h, mark, 24 * H, now),
     },
-    z: { m15: lastReturnZ(raw.bars15m, now, 15 * M), h1: lastReturnZ(raw.bars1h, now, H) },
+    z: sz ? { m15: sz.m15.z, h1: sz.h1.z } : { m15: lastReturnZ(raw.bars15m, now, 15 * M), h1: lastReturnZ(raw.bars1h, now, H) },
+    ...(sz ? { gapPct: { m15: sz.m15.gap, h1: sz.h1.gap } } : {}),
     funding: { hl: hlApr, binance: raw.funding.binance, bybit: raw.funding.bybit, okx: raw.funding.okx, spread: venues.length > 1 ? round(Math.max(...venues) - Math.min(...venues), 2) : null },
     oi: {
       hlCoins: raw.hlOi,

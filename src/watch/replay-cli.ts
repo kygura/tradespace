@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { postJson, pool } from "../http.ts";
 import { hlCandles, hlUrl } from "../sources/hyperliquid.ts";
-import { marketsOf, parseAssets, defaultAssets } from "./assets.ts";
+import { marketsOf, parseAssets, defaultAssets, sessionCoins } from "./assets.ts";
 import { defaultConfig, parseConfig } from "./config.ts";
 import { renderReplay, replayWatch, summarize, type CoinSeries } from "./replay.ts";
 
@@ -67,7 +67,7 @@ export async function main(args: string[]): Promise<number> {
     console.error("watch replay: no Hyperliquid data" + (failed.length ? ` (${failed.join("; ")})` : ""));
     return 1;
   }
-  const run = replayWatch(series, { config, factors, from: now - days * D, to: now });
+  const run = replayWatch(series, { config, factors, session: sessionCoins(assets), from: now - days * D, to: now });
   const note = `thresholds: ${configText ? "radar/config.json" : "defaults (no radar/config.json)"}; 15m bars cover ${(Math.min(days * 24, 1250) / 24).toFixed(0)} days at most, hourly ticks before that`;
   console.log(renderReplay(summarize(run, series), note));
   for (const f of failed) console.error(`left out ${f}`);
