@@ -54,6 +54,14 @@ describe("parseNarrative", () => {
     expect(narrative?.assets).toEqual([{ symbol: "NVDA", ifYes: "up" }]);
   });
 
+  test("keeps a long or short horizon and drops any other value", () => {
+    const parse = (horizon: unknown) => parseNarrative(JSON.stringify({ odds: 0.6, assets: [{ symbol: "BTC", ifYes: "down" }], horizon }), "h").narrative;
+    expect(parse("long")?.horizon).toBe("long");
+    expect(parse("short")?.horizon).toBe("short");
+    expect(parse("medium")?.horizon).toBeUndefined();
+    expect(parse(undefined)?.horizon).toBeUndefined();
+  });
+
   test("names what is wrong instead of throwing", () => {
     expect(parseNarrative("{", "a").problem).toBe("not JSON");
     expect(parseNarrative(JSON.stringify({ odds: 2, assets: [{ symbol: "BTC", ifYes: "up" }] }), "a").problem).toContain("odds");
@@ -155,6 +163,14 @@ describe("scanner ideas", () => {
     expect(split?.tags.map((t) => t.alignment)).toEqual(["with", "against"]);
     expect(split?.alignment).toBe("none");
     expect(tagIdea({ coin: "BTC", side: "long" }, [nar({ odds: 0.5 })], 5)?.tags[0]?.alignment).toBe("none");
+  });
+
+  test("tagIdea and tagEvent carry the horizon, and the note names it", () => {
+    const idea = tagIdea({ coin: "BTC", side: "short" }, [nar({ horizon: "long", assets: [{ symbol: "BTC", ifYes: "down" }] })], 5);
+    expect(idea?.tags[0]?.horizon).toBe("long");
+    expect(idea?.note).toContain('with long-term "');
+    expect(tagIdea({ coin: "BTC", side: "long" }, [nar()], 5)?.tags[0]?.horizon).toBeNull();
+    expect(tagEvent(ev({ coin: "BTC", side: "long" }), [nar({ horizon: "short" })]).narratives[0]?.horizon).toBe("short");
   });
 
   test("crowdOn: funding past the narrative_crowded thresholds, read against the expected move", () => {

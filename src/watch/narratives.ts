@@ -12,6 +12,9 @@ const D = 86_400_000;
 
 export type Direction = "up" | "down";
 export type Alignment = "with" | "against" | "none";
+/** How far out a narrative plays: "long" for a cycle or regime thesis over weeks to months (it sets the lean and the
+ * account), "short" for a dated catalyst within about two weeks (it sets timing and conviction). */
+export type Horizon = "long" | "short";
 
 export type NarrativeAsset = {
   /** The asset's id in radar/assets.json (BTC, NVDA, ...). */
@@ -30,6 +33,8 @@ export type Narrative = {
   /** 0..1, the chance the outcome happens. */
   odds: number;
   assets: NarrativeAsset[];
+  /** Long or short horizon, when set. A label for the routine's weighing, never a filter. */
+  horizon?: Horizon;
   /** ISO date by which it should resolve, when there is one. */
   expectedBy?: string;
   /** Free text when there is no date ("before the Q4 earnings"). */
@@ -45,7 +50,7 @@ export type Narrative = {
 };
 
 /** What an event carries about the narratives on its asset. */
-export type NarrativeTag = { slug: string; title: string; odds: number; expected: Direction | null; expectedBy: string | null; alignment: Alignment };
+export type NarrativeTag = { slug: string; title: string; odds: number; horizon: Horizon | null; expected: Direction | null; expectedBy: string | null; alignment: Alignment };
 
 export type NarrativeConfig = {
   /** Within this many days of expectedBy (or past it, still open) a narrative counts as nearing resolution. */
@@ -63,6 +68,7 @@ export const DEFAULT_NARRATIVE: NarrativeConfig = { nearDays: 7, crowdLongApr: 3
 const obj = (x: unknown): Record<string, unknown> => (x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : {});
 const str = (x: unknown): string | undefined => (typeof x === "string" && x.trim() ? x.trim() : undefined);
 const isDir = (x: unknown): x is Direction => x === "up" || x === "down";
+const isHorizon = (x: unknown): x is Horizon => x === "long" || x === "short";
 
 /** Parse one narratives/<slug>.json. Never throws: a file that can't be used comes back as the reason. */
 export function parseNarrative(text: string, slugFromName?: string): { narrative: Narrative | null; problem?: string } {
@@ -91,6 +97,7 @@ export function parseNarrative(text: string, slugFromName?: string): { narrative
       outcome: str(raw.outcome) ?? "",
       odds,
       assets,
+      ...(isHorizon(raw.horizon) ? { horizon: raw.horizon } : {}),
       ...(expectedBy && Number.isFinite(Date.parse(expectedBy)) ? { expectedBy } : {}),
       ...(str(raw.window) ? { window: str(raw.window) } : {}),
       tells: (Array.isArray(raw.tells) ? raw.tells : []).filter((t): t is string => typeof t === "string"),
@@ -145,7 +152,7 @@ export function tagEvent<E extends RadarEvent>(e: E, ns: Narrative[]): E & { nar
   const tags = openOn(ns, e.coin).map((n): NarrativeTag => {
     const expected = expectedMove(n, e.coin);
     const alignment: Alignment = dir && expected ? (dir === expected ? "with" : "against") : "none";
-    return { slug: n.slug, title: n.title, odds: n.odds, expected, expectedBy: n.expectedBy ?? null, alignment };
+    return { slug: n.slug, title: n.title, odds: n.odds, horizon: n.horizon ?? null, expected, expectedBy: n.expectedBy ?? null, alignment };
   });
   const views = new Set(tags.map((t) => t.alignment).filter((a) => a !== "none"));
   const alignment: Alignment = views.size === 1 ? [...views][0]! : "none";
@@ -218,13 +225,13 @@ export function tagIdea(idea: { coin: string; side: Side }, ns: Narrative[], fun
   const tags = openOn(ns, idea.coin).map((n): IdeaNarrativeTag => {
     const expected = expectedMove(n, idea.coin);
     const alignment: Alignment = expected ? (dir === expected ? "with" : "against") : "none";
-    return { slug: n.slug, title: n.title, outcome: n.outcome, odds: n.odds, expected, expectedBy: n.expectedBy ?? null, alignment, crowd: crowdOn(expected, fundingApr, cfg) };
+    return { slug: n.slug, title: n.title, outcome: n.outcome, odds: n.odds, horizon: n.horizon ?? null, expected, expectedBy: n.expectedBy ?? null, alignment, crowd: crowdOn(expected, fundingApr, cfg) };
   });
   if (!tags.length) return null;
   const views = new Set(tags.map((t) => t.alignment).filter((a) => a !== "none"));
   const alignment: Alignment = views.size === 1 ? [...views][0]! : "none";
   const crowdWord = (t: IdeaNarrativeTag) => (t.crowd == null ? "" : t.crowd === "with" ? `, crowd already ${t.expected === "up" ? "long" : "short"} for it` : `, crowd ${t.expected === "up" ? "short" : "long"} against it`);
   const one = (t: IdeaNarrativeTag) =>
-    `${t.alignment === "none" ? "no view on" : t.alignment} "${t.title}" (${Math.round(t.odds * 100)}%${t.expected ? `, expects ${t.expected}` : ""}${t.expectedBy ? ` by ${t.expectedBy}` : ""}${crowdWord(t)})`;
+    `${t.alignment === "none" ? "no view on" : t.alignment} ${t.horizon ? `${t.horizon}-term ` : ""}"${t.title}" (${Math.round(t.odds * 100)}%${t.expected ? `, expects ${t.expected}` : ""}${t.expectedBy ? ` by ${t.expectedBy}` : ""}${crowdWord(t)})`;
   return { tags, alignment, note: `Narratives: ${tags.map(one).join("; ")}` };
 }

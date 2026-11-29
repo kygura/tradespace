@@ -121,7 +121,7 @@ export type RadarEvent = {
   blockedBy?: string[];
   /** The open narratives on this asset (narratives/*.json) and whether this event's direction is with or against
    * what they expect (src/watch/narratives.ts). */
-  narratives?: Array<{ slug: string; title: string; odds: number; expected: "up" | "down" | null; expectedBy: string | null; alignment: "with" | "against" | "none" }>;
+  narratives?: Array<{ slug: string; title: string; odds: number; horizon: "long" | "short" | null; expected: "up" | "down" | null; expectedBy: string | null; alignment: "with" | "against" | "none" }>;
   alignment?: "with" | "against" | "none";
 };
 
