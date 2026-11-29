@@ -3,7 +3,7 @@
 import { pool, settle, type Fetch } from "../http.ts";
 import { binanceFunding, binanceLongShort, binanceOiHistory, binanceTakerFlow } from "../sources/binance.ts";
 import { bybitFunding, bybitLongShort, bybitOiHistory } from "../sources/bybit.ts";
-import { hlCandles, hlContexts } from "../sources/hyperliquid.ts";
+import { hlCandles, hlContexts, hlFundingHistory } from "../sources/hyperliquid.ts";
 import { hypertradeBoard } from "../sources/hypertrade.ts";
 import { okxFunding, okxLiquidations } from "../sources/okx.ts";
 import { binanceSymbol, bybitSymbol } from "../sources/symbols.ts";
@@ -13,8 +13,9 @@ import type { CoinRaw } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
 
-/** Slow series kept between ticks in memory: 45 days of 1h bars and 7 days of hourly CEX OI change little in 5 minutes. */
-export type SlowCache = Record<string, { t: number; bars1h: Bar[]; oi1h: OiPoint[] | null }>;
+/** Slow series kept between ticks in memory: 45 days of 1h bars and 7 days of hourly CEX OI change little in 5 minutes;
+ * 7 days of hourly funding settle once an hour (`fundingHour`: the UTC hour it was read in). */
+export type SlowCache = Record<string, { t: number; bars1h: Bar[]; oi1h: OiPoint[] | null; fundingHist?: number[] | null; fundingHour?: number }>;
 const SLOW_TTL_MS = 15 * 60_000;
 
 export async function collect(assets: Asset[], env: Env, cache: SlowCache, f: Fetch = fetch, now = Date.now()): Promise<{ raws: CoinRaw[]; venues: Record<string, string> }> {
@@ -57,8 +58,11 @@ export async function collect(assets: Asset[], env: Env, cache: SlowCache, f: Fe
     const cex = asset.cex;
     const slow = cache[coin];
     // Refetched every 15 minutes and on every new hour, so the bar that just closed is always final.
-    const slowFresh = slow && now - slow.t < SLOW_TTL_MS && Math.floor(slow.t / 3_600_000) === Math.floor(now / 3_600_000);
-    const [b15, b1h, okxF, oiBn, ls, lsBb, taker, liq, oi1h] = await Promise.all([
+    const hour = Math.floor(now / 3_600_000);
+    const slowFresh = slow && now - slow.t < SLOW_TTL_MS && Math.floor(slow.t / 3_600_000) === hour;
+    // One fundingHistory call per coin per hour (168 rows: one page, ~29 of HL's 1,200 weight a minute).
+    const fhFresh = slow?.fundingHour === hour;
+    const [b15, b1h, okxF, oiBn, ls, lsBb, taker, liq, oi1h, fh] = await Promise.all([
       settle(hlCandles(hl, "15m", 72, f, now)),
       slowFresh ? Promise.resolve({ ok: true as const, value: slow.bars1h }) : settle(hlCandles(hl, "1h", 45 * 24, f, now)),
       cex ? settle(okxFunding(coin, f)) : skip,
@@ -68,8 +72,9 @@ export async function collect(assets: Asset[], env: Env, cache: SlowCache, f: Fe
       cex ? settle(binanceTakerFlow(coin, 48, f)) : skip,
       cex ? settle(okxLiquidations(coin, ctx.mark, f, now)) : skip,
       !cex ? Promise.resolve({ ok: true as const, value: null }) : slowFresh ? Promise.resolve({ ok: true as const, value: slow.oi1h }) : settle(binanceOiHistory(coin, 168, f, "1h").catch(() => bybitOiHistory(coin, 168, f, "1h"))),
+      fhFresh ? Promise.resolve({ ok: true as const, value: slow!.fundingHist ?? null }) : settle(hlFundingHistory(hl, 7 * 24, f, now)),
     ]);
-    const checked = [["hyperliquid:15m", b15], ["hyperliquid:1h", b1h], ...(cex ? ([["okx", okxF], ["binance:oi", oiBn], ["binance:ls", ls], ["bybit:ls", lsBb], ["binance:taker", taker], ["okx:liq", liq], ["oi1h", oi1h]] as const) : [])] as const;
+    const checked = [["hyperliquid:15m", b15], ["hyperliquid:1h", b1h], ["hyperliquid:funding", fh], ...(cex ? ([["okx", okxF], ["binance:oi", oiBn], ["binance:ls", ls], ["bybit:ls", lsBb], ["binance:taker", taker], ["okx:liq", liq], ["oi1h", oi1h]] as const) : [])] as const;
     for (const [k, r] of checked) note(`${k}`, r as { ok: boolean; error?: string });
     let cexOi: CoinRaw["cexOi"] = oiBn.ok && oiBn.value.length ? { venue: "binance", points: oiBn.value } : null;
     if (!cexOi && cex) {
@@ -78,7 +83,9 @@ export async function collect(assets: Asset[], env: Env, cache: SlowCache, f: Fe
       if (r.ok && r.value.length) cexOi = { venue: "bybit", points: r.value };
     }
     const bars1h = b1h.ok ? b1h.value : [];
-    if (b1h.ok && !slowFresh) cache[coin] = { t: now, bars1h, oi1h: oi1h.ok ? oi1h.value : null };
+    const fundingHist = fh.ok ? fh.value : null;
+    if (b1h.ok && !slowFresh) cache[coin] = { t: now, bars1h, oi1h: oi1h.ok ? oi1h.value : null, fundingHist, fundingHour: fh.ok ? hour : undefined };
+    else if (slow && fh.ok && !fhFresh) Object.assign(slow, { fundingHist, fundingHour: hour });
     const row = board?.ok ? board.value.get(coin) : undefined;
     return {
       coin,
@@ -94,6 +101,7 @@ export async function collect(assets: Asset[], env: Env, cache: SlowCache, f: Fe
       },
       cexOi,
       cexOi1h: oi1h.ok ? oi1h.value : null,
+      fundingHist,
       longShort: { binanceAccounts: ls.ok ? ls.value.accounts : null, binanceTop: ls.ok ? ls.value.topPositions : null, bybitAccounts: lsBb.ok ? lsBb.value : null },
       taker: taker.ok ? taker.value : null,
       liq: liq.ok ? liq.value : null,

@@ -1,6 +1,6 @@
 // One tick from fetched data to snapshot and events. Pure: raw data, zones and the previous state in; the snapshot,
 // the events and the next state out. Fetching and publishing live in collect.ts and publish.ts.
-import { measure, pushRing } from "./measure.ts";
+import { FACTOR_COIN, measure, pushRing } from "./measure.ts";
 import { stepSweep } from "./sweep.ts";
 import { coinCandidates, dedupe, lastClosed, lineCandidates } from "./triggers.ts";
 import { cooldownBlocks, type CooldownView } from "../journal/cooldown.ts";
@@ -17,6 +17,9 @@ export type TickOptions = {
   cooldown?: CooldownView | null;
   /** narratives/*.json: every event is tagged with the open ones on its asset, and they feed narrative_crowded. */
   narratives?: Narrative[];
+  /** The market each coin's moves are read net of (assets.ts marketsOf), null for a market itself. A coin left out is
+   * read against BTC (BTC itself against nothing). */
+  factors?: Record<string, string | null>;
 };
 
 export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: number, opts: TickOptions = {}): Tick {
@@ -27,10 +30,15 @@ export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: n
   const coins: Record<string, CoinSnapshot> = {};
   const cands: ReturnType<typeof coinCandidates> = [];
   const liveZones = new Set<string>();
+  // Each coin's move is also read net of its market's (measure.ts movesOf): BTC's for crypto unless told otherwise.
+  const marketOf = (coin: string) => {
+    const vs = opts.factors && coin in opts.factors ? (opts.factors[coin] ?? null) : coin === FACTOR_COIN ? null : FACTOR_COIN;
+    return vs == null || vs === coin ? null : { coin: vs, raw: raws.find((r) => r.coin === vs) ?? null };
+  };
   for (const raw of raws) {
     const ring = pushRing(state.hlOi[raw.coin], now, raw.hlOi);
     state.hlOi[raw.coin] = ring;
-    const base = measure(raw, ring, zones.zones, now);
+    const base = measure(raw, ring, zones.zones, now, marketOf(raw.coin));
     const done: Record<string, Array<"a" | "b" | "c" | "abc">> = {};
     const sweeps = zones.zones
       .filter((z) => z.coin === raw.coin)

@@ -1,9 +1,9 @@
 // One coin's measurements from one tick's raw data. Pure: same inputs, same snapshot.
 import { sweepRead } from "../levels.ts";
-import { aprFromHourly, atr, round, spanReturns, zRobust } from "../stats.ts";
+import { aprFromHourly, atr, median, robustSigma, round, spanReturns, zRobust } from "../stats.ts";
 import type { Bar, OiPoint } from "../types.ts";
 import { clustersOf, estimateMap } from "./clusters.ts";
-import type { CoinRaw, CoinSnapshot, Zone, ZoneRead } from "./types.ts";
+import type { CoinRaw, CoinSnapshot, Crowd, Moves, Zone, ZoneRead } from "./types.ts";
 
 const M = 60_000;
 const H = 60 * M;
@@ -74,7 +74,119 @@ const atrPctOf = (bars: Bar[], mark: number) => {
   return a == null || !(mark > 0) ? null : round((a / mark) * 100, 3);
 };
 
-export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: number): Omit<CoinSnapshot, "sweeps"> {
+// ---------- moves vs BTC: hypertrade's price_dislocation math (src/server/extremes/detect.ts) on closed 1h bars ----------
+
+/** The coin whose return the residual removes when nothing else is named (TickOptions.factors); judged on its own move. */
+export const FACTOR_COIN = "BTC";
+/** History the z baselines and the beta read. */
+const LOOKBACK_MS = 30 * 24 * H;
+/** A z or a beta needs at least this many history windows. */
+const MIN_SAMPLES = 40;
+const BETA_RANGE = [0, 2] as const;
+/** Robust sigma floor for log returns (0.01%), as hypertrade's price metric. */
+const PRICE_FLOOR = 1e-4;
+const WINDOWS = { h4: 4 * H, h24: 24 * H, h72: 72 * H } as const;
+
+/** Closes of the bars closed by `now`, by open time. */
+const closesOf = (bars: Bar[], span: number, now: number) => new Map(bars.filter((b) => b.t + span <= now && b.c > 0).map((b) => [b.t, b.c]));
+
+/** Log return from the close `ms` before the close of the bar opened at `t` to that close. */
+function logChg(c: Map<number, number>, t: number, ms: number): number | null {
+  const a = c.get(t - ms);
+  const b = c.get(t);
+  return a && b ? Math.log(b / a) : null;
+}
+
+/** Ends of the history windows of length `ms` before the one ending at `last`: non-overlapping up to 4h, 4h apart beyond. */
+function historyEnds(last: number, ms: number): number[] {
+  const out: number[] = [];
+  for (let end = last - ms; end - ms >= last - LOOKBACK_MS; end -= Math.min(ms, 4 * H)) out.push(end);
+  return out;
+}
+
+/** OLS beta of 4h coin returns on BTC's over the lookback, clamped; null below MIN_SAMPLES pairs. */
+function betaOf(c: Map<number, number>, b: Map<number, number>, last: number): number | null {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (let end = last; end - 4 * H >= last - LOOKBACK_MS; end -= 4 * H) {
+    const y = logChg(c, end, 4 * H);
+    const x = logChg(b, end, 4 * H);
+    if (x != null && y != null) xs.push(x), ys.push(y);
+  }
+  if (xs.length < MIN_SAMPLES) return null;
+  const mx = xs.reduce((a, v) => a + v, 0) / xs.length;
+  const my = ys.reduce((a, v) => a + v, 0) / ys.length;
+  let cov = 0;
+  let vx = 0;
+  for (let i = 0; i < xs.length; i++) cov += (xs[i]! - mx) * (ys[i]! - my), vx += (xs[i]! - mx) ** 2;
+  return vx > 0 ? Math.min(BETA_RANGE[1], Math.max(BETA_RANGE[0], cov / vx)) : null;
+}
+
+/** Robust z of the last closed bar's BTC residual against the residuals of the bars before it (as lastReturnZ). */
+function barResidualZ(bars: Bar[], btc: Bar[], beta: number, now: number, span: number): number | null {
+  const c = closesOf(bars, span, now);
+  const b = closesOf(btc, span, now);
+  const ts = [...c.keys()].sort((x, y) => x - y);
+  const last = ts.at(-1);
+  if (last == null || !b.has(last)) return null;
+  const res = (t: number) => {
+    const y = logChg(c, t, span);
+    const x = logChg(b, t, span);
+    return y != null && x != null ? y - beta * x : null;
+  };
+  const now0 = res(last);
+  const base = ts.slice(0, -1).flatMap((t) => res(t) ?? []);
+  if (now0 == null) return null;
+  const z = zRobust(now0, base, 1e-5, 30);
+  return z == null ? null : round(z, 2);
+}
+
+/** The coin's moves against its own history and against its market `vs` (null for a market itself), from that
+ * market's bars (`btc`; null when it did not answer). Pure. */
+export function movesOf(raw: Pick<CoinRaw, "bars1h" | "bars15m">, btc: Pick<CoinRaw, "bars1h" | "bars15m"> | null, now: number, vs: string | null = btc ? FACTOR_COIN : null): Moves {
+  const nul = { h4: null, h24: null, h72: null };
+  const out: Moves = { z: { ...nul }, vs, beta: null, residualPct: { ...nul }, residualZ: { ...nul }, barResidualZ: { m15: null, h1: null } };
+  const c = closesOf(raw.bars1h, H, now);
+  const last = Math.max(...c.keys());
+  if (!Number.isFinite(last)) return out;
+  const b = btc ? closesOf(btc.bars1h, H, now) : null;
+  const beta = b?.has(last) ? betaOf(c, b, last) : null;
+  out.beta = beta == null ? null : round(beta, 3);
+  for (const [w, ms] of Object.entries(WINDOWS) as Array<[keyof typeof WINDOWS, number]>) {
+    const x = logChg(c, last, ms);
+    if (x == null) continue;
+    const hist = historyEnds(last, ms).flatMap((e) => logChg(c, e, ms) ?? []);
+    if (hist.length >= MIN_SAMPLES) out.z[w] = round(x / robustSigma(hist, PRICE_FLOOR), 2);
+    const bx = beta != null && b ? logChg(b, last, ms) : null;
+    if (beta == null || bx == null || !b) continue;
+    const resid = x - beta * bx;
+    out.residualPct[w] = round(Math.expm1(resid) * 100, 2);
+    const rh = historyEnds(last, ms).flatMap((e) => {
+      const y = logChg(c, e, ms);
+      const bxe = logChg(b, e, ms);
+      return y != null && bxe != null ? [y - beta * bxe] : [];
+    });
+    if (rh.length >= MIN_SAMPLES) out.residualZ[w] = round(resid / robustSigma(rh, PRICE_FLOOR), 2);
+  }
+  if (beta != null && btc) out.barResidualZ = { m15: barResidualZ(raw.bars15m, btc.bars15m, beta, now, 15 * M), h1: barResidualZ(raw.bars1h, btc.bars1h, beta, now, H) };
+  return out;
+}
+
+/** Funding now against its hourly history and the latest CEX OI against its hourly history (hypertrade's
+ * crowded_asymmetry readings, on the 7 days the watch has). Null below MIN_SAMPLES hours of either. Pure. */
+export function crowdOf(fundingHourly: number, fundingHist: number[] | null | undefined, oi1h: OiPoint[] | null, z24h: number | null): Crowd | null {
+  const fh = (fundingHist ?? []).filter(Number.isFinite);
+  const oh = (oi1h ?? []).map((p) => p.oi).filter((x) => x > 0);
+  if (fh.length < MIN_SAMPLES || oh.length < MIN_SAMPLES || !fundingHourly || !Number.isFinite(fundingHourly)) return null;
+  const pctile = (xs: number[], v: number) => round(xs.filter((x) => x <= v).length / xs.length, 3);
+  // The floor keeps a flat-funding week (HL's 11% APR default) from turning any move into tens of sigmas.
+  const fz = zRobust(fundingHourly, fh, Math.max(1e-6, 0.25 * Math.abs(median(fh))), MIN_SAMPLES);
+  return { fundingPctile: pctile(fh, fundingHourly), fundingZ: fz == null ? null : round(fz, 2), oiPctile: pctile(oh, oh.at(-1)!), z24h, hours: { funding: fh.length, oi: oh.length } };
+}
+
+/** `market`: the coin the residual is read against and its raw this tick (raw null when it did not answer); null for a
+ * market itself (BTC, the equity index). */
+export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: number, market: { coin: string; raw: CoinRaw | null } | null = null): Omit<CoinSnapshot, "sweeps"> {
   const { mark } = raw;
   const hl = { h1: pctChange(ring, H, TOL.h1), h4: pctChange(ring, 4 * H, TOL.h4), h24: pctChange(ring, 24 * H, TOL.h24) };
   const cexPts = raw.cexOi?.points ?? [];
@@ -90,6 +202,7 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
   const liqSum = (ms: number, side: "long" | "short") => Math.round((raw.liq?.events ?? []).filter((e) => e.side === side && e.t >= now - ms).reduce((a, e) => a + e.usd, 0));
   const estimated = raw.cexOi1h?.length && raw.bars1h.length ? clustersOf(estimateMap(raw.bars1h.slice(-168), raw.cexOi1h, mark), mark) : null;
   const closed1h = raw.bars1h.filter((b) => b.t + 3_600_000 <= now);
+  const moves = movesOf(raw, market?.raw ?? null, now, market?.coin ?? null);
   return {
     coin: raw.coin,
     t: new Date(now).toISOString(),
@@ -118,5 +231,7 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
     clusters: { tracked: raw.tracked, estimated },
     zones: zones.filter((z) => z.coin === raw.coin).map((z) => zoneRead(z, mark)),
     levelSweep: raw.bars1h.length >= 24 * 30 ? sweepRead(raw.bars1h, now, raw.liq) : null,
+    moves,
+    crowd: crowdOf(raw.hlFundingHourly, raw.fundingHist, raw.cexOi1h, moves.z.h24),
   };
 }

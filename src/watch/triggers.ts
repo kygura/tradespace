@@ -1,6 +1,7 @@
 // Threshold triggers: which measurements are worth a look, as events with a severity. Pure. Each event has a dedupe
 // key; a key that fired inside its cooldown is dropped, so a reading that stays extreme fires once, not every tick.
 import type { Bar } from "../types.ts";
+import { FACTOR_COIN } from "./measure.ts";
 import type { CoinSnapshot, Line, RadarEvent, Severity, Side, WatchState } from "./types.ts";
 
 const M = 60_000;
@@ -20,6 +21,13 @@ export type Triggers = {
   fundingSpreadApr: number;
   moveZ: number;
   moveHighZ: number;
+  moveResidZ: number;
+  moveResidHighZ: number;
+  crowdFundingZ: number;
+  crowdFundingPctile: number;
+  crowdMinApr: number;
+  crowdOiPctile: number;
+  crowdMaxFollowZ: number;
   liqUsd: number;
   liqOneSided: number;
   cooldownMs: Record<RadarEvent["kind"], number>;
@@ -40,6 +48,22 @@ export const DEFAULT_TRIGGERS: Triggers = {
   /** |z| of the last closed 15m or 1h return: medium, high. */
   moveZ: 2,
   moveHighZ: 3,
+  /** |z| of the same bar's residual net of its market (BTC for crypto, the Nasdaq-100 perp for equities), same sign
+   * as the move, for every coin but the markets themselves: a move is medium only past moveResidZ and high only past
+   * moveResidHighZ, so a market-wide move is one BTC event, not one per coin. Below moveResidZ (or the other sign) it
+   * is low: the market carried it. Without a residual (no market bars, under 40 4h pairs for the beta) it is medium
+   * at most. hypertrade's residual cuts sit at ~0.8 of its own-move cuts (9/11, 6/7.5, 5/6), and so do these. */
+  moveResidZ: 1.6,
+  moveResidHighZ: 2.4,
+  /** crowded_asymmetry, hypertrade's DEFAULT_EXTREME_THRESHOLDS.crowded: HL funding at the `crowdFundingPctile` of its
+   * history and `crowdFundingZ` robust sigmas, at least `crowdMinApr` % APR either way; CEX OI (coins) at the
+   * `crowdOiPctile` of its history; the 24h move in the crowd's direction at most `crowdMaxFollowZ` sigmas (flat or
+   * against). History is the 7 days the watch has (hypertrade read 30). */
+  crowdFundingZ: 5,
+  crowdFundingPctile: 0.99,
+  crowdMinApr: 75,
+  crowdOiPctile: 0.95,
+  crowdMaxFollowZ: 0.5,
   /** One-sided OKX liquidations in the last hour. */
   liqUsd: 1_000_000,
   liqOneSided: 0.8,
@@ -57,6 +81,7 @@ export const DEFAULT_TRIGGERS: Triggers = {
     line_close: 0, // keyed on the bar
     level_sweep: 0, // keyed on the bar
     narrative_crowded: 6 * H,
+    crowded_asymmetry: 24 * H,
   },
 };
 /** The defaults, under the name the tests and docs use. */
@@ -69,6 +94,12 @@ export function edgeBand(s: CoinSnapshot, cfg: Triggers): { near: number; rearm:
 }
 
 type Candidate = Omit<RadarEvent, "id" | "t"> & { key: string };
+
+const RANK: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
+const LEVEL = ["high", "medium", "low"] as const;
+/** The quieter of two severities. */
+const weaker = (a: Severity, b: Severity): Severity => LEVEL[Math.max(RANK[a], RANK[b])]!;
+const ratio = (x: number) => Math.round(x * 100) / 100;
 
 const fmt = (x: number) => (x >= 1000 ? Math.round(x).toLocaleString("en-US") : String(+x.toPrecision(5)));
 const pct = (x: number) => `${x > 0 ? "+" : ""}${x.toFixed(1)}%`;
@@ -116,7 +147,7 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
   for (const [w, v] of [["1h", s.oi.h1], ["4h", s.oi.h4]] as const) {
     if (v != null && v <= -cfg.oiDropPct) {
       const high = v <= -cfg.oiDropHighPct;
-      out.push({ key: `${c}|oi_drop|${w}|${high ? "high" : "med"}`, coin: c, kind: "oi_drop", severity: high ? "high" : "medium", text: `${c} OI ${pct(v)} in ${w} (price ${pct(w === "1h" ? s.chg.h1 ?? 0 : s.chg.h4 ?? 0)})`, facts: { window: w, oiPct: v, chg: s.chg, funding: s.funding.hl } });
+      out.push({ key: `${c}|oi_drop|${w}|${high ? "high" : "med"}`, coin: c, kind: "oi_drop", severity: high ? "high" : "medium", pastCut: ratio(-v / (high ? cfg.oiDropHighPct : cfg.oiDropPct)), text: `${c} OI ${pct(v)} in ${w} (price ${pct(w === "1h" ? s.chg.h1 ?? 0 : s.chg.h4 ?? 0)})`, facts: { window: w, oiPct: v, chg: s.chg, funding: s.funding.hl } });
     }
   }
 
@@ -124,16 +155,58 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
   if (fa >= cfg.fundingApr) {
     const side: Side = s.funding.hl > 0 ? "long" : "short";
     const high = fa >= cfg.fundingHighApr;
-    out.push({ key: `${c}|funding_extreme|${side}|${high ? "high" : "med"}`, coin: c, kind: "funding_extreme", severity: high ? "high" : "medium", side, text: `${c} Hyperliquid funding ${s.funding.hl.toFixed(0)}% APR (${side}s paying)`, facts: { funding: s.funding } });
+    out.push({ key: `${c}|funding_extreme|${side}|${high ? "high" : "med"}`, coin: c, kind: "funding_extreme", severity: high ? "high" : "medium", pastCut: ratio(fa / (high ? cfg.fundingHighApr : cfg.fundingApr)), side, text: `${c} Hyperliquid funding ${s.funding.hl.toFixed(0)}% APR (${side}s paying)`, facts: { funding: s.funding } });
   }
   if (s.funding.spread != null && s.funding.spread >= cfg.fundingSpreadApr) {
-    out.push({ key: `${c}|funding_spread`, coin: c, kind: "funding_spread", severity: "low", text: `${c} funding spread ${s.funding.spread.toFixed(0)}% APR across venues`, facts: { funding: s.funding } });
+    out.push({ key: `${c}|funding_spread`, coin: c, kind: "funding_spread", severity: "low", pastCut: ratio(s.funding.spread / cfg.fundingSpreadApr), text: `${c} funding spread ${s.funding.spread.toFixed(0)}% APR across venues`, facts: { funding: s.funding } });
   }
 
-  for (const [w, z, chg] of [["15m", s.z.m15, s.chg.m15], ["1h", s.z.h1, s.chg.h1]] as const) {
-    if (z != null && Math.abs(z) >= cfg.moveZ) {
-      const high = Math.abs(z) >= cfg.moveHighZ;
-      out.push({ key: `${c}|move_2sigma|${w}|${z > 0 ? "up" : "down"}`, coin: c, kind: "move_2sigma", severity: high ? "high" : "medium", text: `${c} last ${w} bar ${z.toFixed(1)}σ (${chg == null ? "n/a" : pct(chg)} over ${w})`, facts: { window: w, z, chg: s.chg } });
+  // A move is judged on its own z and, for every coin but a market itself (BTC, the equity index), on the same bar's
+  // residual net of its market: the quieter of the two.
+  const factor = s.moves ? s.moves.vs == null : c === FACTOR_COIN;
+  const beta = s.moves?.beta ?? null;
+  for (const [w, z, chg, zr] of [["15m", s.z.m15, s.chg.m15, s.moves?.barResidualZ.m15 ?? null], ["1h", s.z.h1, s.chg.h1, s.moves?.barResidualZ.h1 ?? null]] as const) {
+    if (z == null || Math.abs(z) < cfg.moveZ) continue;
+    const own: Severity = Math.abs(z) >= cfg.moveHighZ ? "high" : "medium";
+    const withMove = zr != null && Math.sign(zr) === Math.sign(z);
+    const resid: Severity = factor ? "high" : zr == null ? "medium" : !withMove ? "low" : Math.abs(zr) >= cfg.moveResidHighZ ? "high" : Math.abs(zr) >= cfg.moveResidZ ? "medium" : "low";
+    const severity = weaker(own, resid);
+    const ownCut = severity === "high" ? cfg.moveHighZ : cfg.moveZ;
+    const residCut = severity === "high" ? cfg.moveResidHighZ : cfg.moveResidZ;
+    const pastCut = ratio(factor || zr == null || severity === "low" ? Math.abs(z) / ownCut : Math.min(Math.abs(z) / ownCut, Math.abs(zr) / residCut));
+    const mkt = s.moves?.vs ?? FACTOR_COIN;
+    const vs = factor ? "" : zr == null ? `, vs ${mkt} n/a` : `, ${zr.toFixed(1)}σ vs ${mkt} (beta ${beta?.toFixed(2)})`;
+    out.push({
+      // A low (market-carried) move keeps its own key, so it never holds back a later move of the coin's own.
+      key: `${c}|move_2sigma|${w}|${z > 0 ? "up" : "down"}${severity === "low" ? "|low" : ""}`,
+      coin: c,
+      kind: "move_2sigma",
+      severity,
+      pastCut,
+      text: `${c} last ${w} bar ${z.toFixed(1)}σ (${chg == null ? "n/a" : pct(chg)} over ${w})${vs}`,
+      facts: { window: w, z, zResid: zr, beta, chg: s.chg },
+    });
+  }
+
+  // crowded_asymmetry: funding at an extreme of its own history, OI near its high, price flat or against the crowd.
+  const cr = s.crowd;
+  if (cr && s.funding.hl !== 0) {
+    const d = Math.sign(s.funding.hl);
+    const extreme = d > 0 ? cr.fundingPctile >= cfg.crowdFundingPctile && cr.fundingZ != null && cr.fundingZ >= cfg.crowdFundingZ : cr.fundingPctile <= 1 - cfg.crowdFundingPctile && cr.fundingZ != null && cr.fundingZ <= -cfg.crowdFundingZ;
+    if (extreme && Math.abs(s.funding.hl) >= cfg.crowdMinApr && cr.oiPctile >= cfg.crowdOiPctile && cr.z24h != null && d * cr.z24h <= cfg.crowdMaxFollowZ) {
+      const side: Side = d > 0 ? "short" : "long";
+      const ord = (q: number, hours: number) => `${Math.min(100, Math.round(q * 100))}th pctile ${Math.round(hours / 24)}d`;
+      out.push({
+        key: `${c}|crowded_asymmetry|${side}`,
+        coin: c,
+        kind: "crowded_asymmetry",
+        severity: "medium",
+        side,
+        // hypertrade's pastCut for crowded: the smaller of the funding z and the APR bar ratios (the z runs high on flat weeks).
+        pastCut: ratio(Math.min(Math.abs(cr.fundingZ!) / cfg.crowdFundingZ, Math.abs(s.funding.hl) / cfg.crowdMinApr)),
+        text: `${c} funding ${s.funding.hl.toFixed(0)}% APR (${ord(cr.fundingPctile, cr.hours.funding)}, ${cr.fundingZ!.toFixed(1)}σ), OI ${ord(cr.oiPctile, cr.hours.oi)}, 24h ${s.chg.h24 == null ? "n/a" : pct(s.chg.h24)} (${cr.z24h.toFixed(1)}σ)`,
+        facts: { funding: s.funding, crowd: cr, chg: s.chg },
+      });
     }
   }
 
@@ -142,7 +215,7 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
     const longShare = tot > 0 ? s.liq.long1h / tot : 0;
     if (tot >= cfg.liqUsd && Math.max(longShare, 1 - longShare) >= cfg.liqOneSided) {
       const side: Side = longShare >= 0.5 ? "long" : "short";
-      out.push({ key: `${c}|liq_burst|${side}`, coin: c, kind: "liq_burst", severity: "medium", side, text: `${c} ${usd(tot)} ${s.liq.venue} liquidations in 1h, ${Math.round(Math.max(longShare, 1 - longShare) * 100)}% ${side}s`, facts: { liq: s.liq } });
+      out.push({ key: `${c}|liq_burst|${side}`, coin: c, kind: "liq_burst", severity: "medium", pastCut: ratio(tot / cfg.liqUsd), side, text: `${c} ${usd(tot)} ${s.liq.venue} liquidations in 1h, ${Math.round(Math.max(longShare, 1 - longShare) * 100)}% ${side}s`, facts: { liq: s.liq } });
     }
   }
 
@@ -182,9 +255,9 @@ export function lastClosed(bars1h: Bar[], now: number, fresh = 30 * M): Record<L
   return out;
 }
 
-/** Drop candidates inside their cooldown, stamp the rest, record them in state. Highest severity first. */
+/** Drop candidates inside their cooldown, stamp the rest, record them in state. Highest severity first, then furthest
+ * past its cut. */
 export function dedupe(cands: Candidate[], state: WatchState, now: number, cfg: Triggers = DEFAULT_TRIGGERS): RadarEvent[] {
-  const rank: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
   const out: RadarEvent[] = [];
   for (const { key, ...e } of cands) {
     const last = state.fired[key];
@@ -195,5 +268,5 @@ export function dedupe(cands: Candidate[], state: WatchState, now: number, cfg: 
   }
   // Keys older than two days can go; nothing cools down for longer.
   for (const [k, t] of Object.entries(state.fired)) if (now - t > 48 * H) delete state.fired[k];
-  return out.sort((a, b) => rank[a.severity] - rank[b.severity]);
+  return out.sort((a, b) => RANK[a.severity] - RANK[b.severity] || (b.pastCut ?? 0) - (a.pastCut ?? 0));
 }
