@@ -1,7 +1,7 @@
 // The signal queue: every fired signal, one capped list in the desk's store (src/journal/store.ts: Upstash in
-// production, a JSON file locally), written only by compare-and-set (Kv.setIfVersion). Two writers: the watch appends
-// (one write per tick: that tick's signals and the wake it decided, at once) and the routine or the desk acks
-// (POST /api/v1/signals/ack, POST /api/signals/ack). The queue is what the wake carries and what the routine reviews;
+// production, a JSON file locally), written only by compare-and-set (Kv.setIfVersion). The watch appends (one write
+// per tick: that tick's signals and the wake it decided, at once), the desk's other writers append desk events
+// (appendItems, below), and the routine or the desk acks (POST /api/v1/signals/ack, POST /api/signals/ack). The queue is what the wake carries and what the routine reviews;
 // nothing is dropped between wakes, so a wake that fails or waits is caught up by the next tick (docs/radar-watch.md).
 //
 //   signals:queue   { items: newest first, at most QUEUE_MAX; regime and profiles as of the newest append;
@@ -10,6 +10,10 @@
 // Each item's payload is the signal file's (event, asset, snapshot, narratives, generatedAt); the regime and the
 // account profiles are the same for every signal of a tick and sit once on the queue, not on each item, so 500 items
 // stay a few MB.
+//
+// Desk events are the other items (DESK_KINDS): what the scan, the Propr executor, the agent API and the thesis pass
+// have to tell the owner. They are written by appendItems (the same compare-and-set as every writer), from Vercel or
+// the watch's own thesis pass, and reach the routine by the same wake: the queue is the one channel to the owner.
 import type { Kv } from "../journal/store.ts";
 import type { BreadthState } from "./breadth.ts";
 import type { RadarEvent, Severity } from "./types.ts";
@@ -19,12 +23,22 @@ export const QUEUE_KEY = "signals:queue";
 export const QUEUE_MAX = 500;
 
 export type SignalPayload = { event: RadarEvent; asset: unknown; snapshot: unknown; narratives: unknown; generatedAt: string };
+
+/** Items not measured by the watch. `idea`: a fresh scan idea at or above ROUTINE_MIN_SCORE; `idea_below_bar`: one
+ * below it; `order_*` and `executor_halted`: the Propr executor's or the agent API's; `thesis_break`: an open thesis's
+ * claim broke (src/thesis/recheck.ts); `scan_unsaved`: the store refused the scan's state. */
+export const DESK_KINDS = ["idea", "idea_below_bar", "order_proposed", "order_placed", "order_failed", "executor_halted", "thesis_break", "scan_unsaved"] as const;
+export type DeskKind = (typeof DESK_KINDS)[number];
+/** A desk event's payload: what its writer knew (`detail`), no event or snapshot. */
+export type DeskPayload = { event?: undefined; snapshot?: undefined; generatedAt: string; detail: unknown };
+
 export type QueuedSignal = {
   id: string;
   ts: string;
   severity: Severity;
+  /** "" for an event on no coin (the executor halted, the scan's state). */
   coin: string;
-  kind: RadarEvent["kind"];
+  kind: RadarEvent["kind"] | DeskKind;
   text: string;
   /** The coin was cooling down after a stop-out (event.blockedBy): carried in the batch, never wakes on its own. */
   blocked: boolean;
@@ -34,7 +48,7 @@ export type QueuedSignal = {
   /** How many wakes carried it (absent: none), and when the last one went: the drain backs off per carry (wake.ts). */
   wakes?: number;
   wokeAt?: string | null;
-  payload: SignalPayload;
+  payload: SignalPayload | DeskPayload;
 };
 /** `lastWakeAt`: the last wake sent (recorded before the call goes), shared by every watch process (Fly after a restart,
  * the Actions fallback). `fired`: the watch's dedupe marks as of its last append, so a fresh process does not fire again
@@ -45,7 +59,7 @@ export type SignalQueue = { items: QueuedSignal[]; regime: unknown; profiles: un
 export const emptyQueue = (): SignalQueue => ({ items: [], regime: null, profiles: null, updatedAt: null });
 
 /** 2026-11-29T190020-BTC-move_2sigma: the signal file's name, so the same signal queued twice is one item. */
-export function signalId(e: Pick<RadarEvent, "t" | "coin" | "kind">): string {
+export function signalId(e: { t: string; coin: string; kind: string }): string {
   const iso = new Date(e.t).toISOString();
   return `${iso.slice(0, 10)}T${iso.slice(11, 19).replaceAll(":", "")}-${e.coin.replace(/[^A-Za-z0-9]/g, "")}-${e.kind}`;
 }
@@ -53,6 +67,14 @@ export function signalId(e: Pick<RadarEvent, "t" | "coin" | "kind">): string {
 export function toQueued(p: SignalPayload): QueuedSignal {
   const e = p.event;
   return { id: signalId(e), ts: e.t, severity: e.severity, coin: e.coin, kind: e.kind, text: e.text, blocked: !!e.blockedBy?.length, reviewedAt: null, payload: p };
+}
+
+export const isDeskKind = (kind: string): kind is DeskKind => (DESK_KINDS as readonly string[]).includes(kind);
+
+/** One desk event as a queue item, unreviewed, its text on one line (the wake gives each item one line). `id` defaults to the signal-file form (time, coin, kind); a writer that
+ * may send the same event twice passes a stable one, and the queue keeps the first. */
+export function deskItem(x: { kind: DeskKind; severity: Severity; coin: string; text: string; at: string; detail: unknown; id?: string }): QueuedSignal {
+  return { id: x.id ?? signalId({ t: x.at, coin: x.coin, kind: x.kind }), ts: x.at, severity: x.severity, coin: x.coin, kind: x.kind, text: x.text.trim().replace(/\s*\n\s*/g, " · "), blocked: false, reviewedAt: null, payload: { generatedAt: x.at, detail: x.detail } };
 }
 
 const isQueue = (v: unknown): v is SignalQueue => !!v && typeof v === "object" && Array.isArray((v as SignalQueue).items);
@@ -154,6 +176,21 @@ export async function updateQueue<T>(kv: Kv, fn: (q: SignalQueue) => { queue: Si
     if (!r.queue || (await kv.setIfVersion(QUEUE_KEY, version, r.queue))) return r.value;
   }
   throw new Error("the signal queue kept changing; retry");
+}
+
+/** Appends items from a writer outside the watch (the scan, the executor, the agent API, the thesis pass) by the same
+ * compare-and-set as every writer: the regime, profiles and the watch's marks are kept as they are. `at` is when they
+ * reach the queue and becomes their `ts`, so a wake the watch sent while the writer was busy does not hide them from
+ * the wake policy (a new high item is one newer than the last wake). Returns how many were new (an id already queued
+ * is kept as it was). The watch notices the write by its per-tick version check. */
+export async function appendItems(kv: Kv, items: QueuedSignal[], at: string): Promise<number> {
+  if (!items.length) return 0;
+  const stamped = items.map((x) => ({ ...x, ts: at }));
+  return updateQueue(kv, (q) => {
+    const have = new Set(q.items.map((x) => x.id));
+    const fresh = new Set(stamped.filter((x) => !have.has(x.id)).map((x) => x.id)).size;
+    return { queue: fresh ? appendSignals(q, stamped, { regime: q.regime, profiles: q.profiles, at: q.updatedAt ?? at }) : null, value: fresh };
+  });
 }
 
 /** Signals held in memory while the store refuses writes, at most (the high ones kept first). */

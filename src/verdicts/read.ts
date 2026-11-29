@@ -10,7 +10,7 @@ import { pool, type Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import { hlCandles } from "../sources/hyperliquid.ts";
 import type { Bar } from "../types.ts";
-import { readQueue } from "../watch/queue.ts";
+import { isDeskKind, readQueue } from "../watch/queue.ts";
 import type { Side } from "../watch/types.ts";
 import { HORIZONS, gradeOne, signalSide, summarize, type Grade, type GroupRow } from "./grade.ts";
 import { VERDICTS, readVerdicts, type Verdict, type VerdictRecord } from "./record.ts";
@@ -60,14 +60,15 @@ export async function gradedVerdicts(kv: Kv, args: Record<string, unknown>, opts
   const verdicts: VerdictRow[] = doc.items.filter((x) => Date.parse(x.at) >= since);
   const answered = new Map(doc.items.map((x) => [x.id, x]));
   const rows = new Map<string, SignalRow>();
+  // Signal rows are the watch's signals; desk events (src/watch/queue.ts, DESK_KINDS) are not graded as signals.
   for (const x of queue.items) {
-    if (Date.parse(x.ts) < since) continue;
+    if (Date.parse(x.ts) < since || isDeskKind(x.kind)) continue;
     const snap = (x.payload?.snapshot ?? null) as { mark?: unknown } | null;
     const px = typeof snap?.mark === "number" && snap.mark > 0 ? snap.mark : null;
     rows.set(x.id, { id: x.id, coin: x.coin, kind: x.kind, severity: x.severity, ts: x.ts, px, side: x.payload?.event ? signalSide(x.payload.event) : null, verdict: answered.get(x.id)?.verdict ?? null });
   }
   for (const v of doc.items) {
-    if (rows.has(v.id) || Date.parse(v.ts) < since) continue;
+    if (rows.has(v.id) || Date.parse(v.ts) < since || isDeskKind(v.kind)) continue;
     rows.set(v.id, { id: v.id, coin: v.coin, kind: v.kind, severity: v.severity, ts: v.ts, px: v.px, side: v.signalSide, verdict: v.verdict });
   }
   const signals = [...rows.values()].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

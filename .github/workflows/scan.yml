@@ -34,7 +34,6 @@ jobs:
         # The executor is a dry run unless all three are set: repo variable PROPR_LIVE=true, secret PROPR_API_KEY
         # and repo variable PROPR_ACCOUNT_ID. Repo variable PROPR_KILL=true stops it entirely. See README.
         env:
-          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           # The regime's cycle overlay (Vector, WoC, HTF phase) is computed here once a UTC day and kept in the cached
           # state file. Set the repo variable CYCLE to "off" to skip it. BGEOMETRICS_TOKEN is an optional bitcoin-data key.
           CYCLE: ${{ vars.CYCLE }}
@@ -44,10 +43,8 @@ jobs:
           # are set. See README, "Trading Desk feed".
           KV_REST_API_URL: ${{ vars.KV_REST_API_URL }}
           KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
-          # Claude routine (optional): fires on a fresh idea at or above ROUTINE_MIN_SCORE, an order sent or failed, or a
-          # halted executor. Off until both are set. See docs/routine.md.
-          CLAUDE_ROUTINE_URL: ${{ vars.CLAUDE_ROUTINE_URL }}
-          CLAUDE_ROUTINE_TOKEN: ${{ secrets.CLAUDE_ROUTINE_TOKEN }}
+          # --routine queues fresh ideas (high at or above ROUTINE_MIN_SCORE, low below) and the executor's orders,
+          # approvals and halts on the signal queue in that same store; the watch wakes the routine. See docs/routine.md.
           ROUTINE_MIN_SCORE: ${{ vars.ROUTINE_MIN_SCORE }}
           PROPR_API_KEY: ${{ secrets.PROPR_API_KEY }}
           PROPR_ACCOUNT_ID: ${{ vars.PROPR_ACCOUNT_ID }}
@@ -68,7 +65,7 @@ jobs:
           PROPR_LADDER_LEVERAGE_BY_COIN: ${{ vars.PROPR_LADDER_LEVERAGE_BY_COIN }}
           PROPR_LADDER_TTL_HOURS: ${{ vars.PROPR_LADDER_TTL_HOURS }}
           PROPR_LADDER_FIRST_AT_MARKET: ${{ vars.PROPR_LADDER_FIRST_AT_MARKET }}
-        run: bun run src/cli.ts --notify --execute --publish --routine | tee scan.txt
+        run: bun run src/cli.ts --execute --publish --routine | tee scan.txt
       - name: Save state
         uses: actions/cache/save@v4
         with:

@@ -65,7 +65,6 @@ bun install          # dev types only; the scanner has no runtime dependencies
 bun run scan         # table + ideas; writes out/latest.json and a timestamped copy
 bun run scan --json  # the report as JSON
 bun run scan --coins BTC,ETH,HYPE
-bun run scan --notify  # push fresh ideas the routine does not cover to ntfy (set NTFY_TOPIC)
 bun test
 ```
 
@@ -73,7 +72,7 @@ bun test
 
 ## Claude routine on events
 
-`--routine` fires a Claude routine through its API trigger, but only when the run has something worth a look: a fresh idea at or above `ROUTINE_MIN_SCORE` (default 4), a Propr order sent or refused, or the executor halted. The rules are fixed code (`src/routine.ts`); the routine does the reading and writing. Off until `CLAUDE_ROUTINE_URL` and `CLAUDE_ROUTINE_TOKEN` are set. The desk's Vercel function can run the same scan on a Vercel schedule (`GET /api/cron/scan`) and has an Ask Claude button on each idea; the token stays on the server. Setup, payload and the routine's prompt: `docs/routine.md`.
+The owner hears from one channel: the "tradespace events" routine, whose final summary is the phone push. `--routine` writes what the run has to say to the signal queue in the desk's store (`signals:queue`): a fresh idea at or above `ROUTINE_MIN_SCORE` (default 4) as a high item, one below it as a low item, and the Propr executor's orders, approvals and halts. The rules are fixed code (`src/routine.ts`, `scanItems`); the radar watch below wakes the routine with the queue, and the routine does the reading and writing. The desk's Vercel function runs the same scan on a Vercel schedule (`GET /api/cron/scan`) and has an Ask Claude button on each idea (`CLAUDE_ROUTINE_URL` and `CLAUDE_ROUTINE_TOKEN`; the token stays on the server). Setup, the event map and the routine's prompt: `docs/routine.md` and `docs/radar-watch.md`, "One push per event".
 
 ## Radar watch (every 5 minutes)
 
@@ -93,28 +92,28 @@ bun test
 Five ways, cheapest first:
 
 1. **The Claude routine** that already runs at 9:13, 13:13, 17:13 and 21:13 (Canary time) can run this scan and post what it finds.
-2. **Your own machine**: cron `13 */6 * * * cd perp-radar && bun run scan --notify`.
-3. **The desk's server on Vercel** (on): `vercel.json`, `schedules.scan`, calls `GET /api/cron/scan` eight times a day: every 2 hours overnight (01:05, 03:05, 05:05, 07:05 UTC) and every 4 hours by day (09:05, 13:05, 17:05, 21:05 UTC), the same run as `--notify --publish --routine`, with the executor only when `CRON_EXECUTE=true`. Setup and variables: `docs/routine.md`, "On the desk server (Vercel)".
+2. **Your own machine**: cron `13 */6 * * * cd perp-radar && bun run scan --routine` (with the desk's KV variables set).
+3. **The desk's server on Vercel** (on): `vercel.json`, `schedules.scan`, calls `GET /api/cron/scan` eight times a day: every 2 hours overnight (01:05, 03:05, 05:05, 07:05 UTC) and every 4 hours by day (09:05, 13:05, 17:05, 21:05 UTC), the same run as `--publish --routine`, with the executor only when `CRON_EXECUTE=true`. Setup and variables: `docs/routine.md`, "On the desk server (Vercel)".
 4. **GitHub Actions** (by hand only): `.github/workflows/scan.yml` has no schedule; start it with Run workflow. The run's table is in its summary and its JSON in its artifact. It keeps its own repeat state, so a hand run can repeat an alert the server already sent.
 5. **A server (optional)**: `src/scheduler.ts` in a small container, same eight UTC slots. See the next section.
 
-Schedule the scan in one place only. Each of these keeps its own repeat state (the desk's store, the Actions cache, the server's `state/` folder), so two schedules on the same slots send every alert twice, fire the routine twice, and with the executor live could place the same idea twice.
+Schedule the scan in one place only. Each of these keeps its own repeat state (the desk's store, the Actions cache, the server's `state/` folder), so two schedules on the same slots queue every idea twice, and with the executor live could place the same idea twice.
 
 ## Scan on the Hetzner box (Coolify), optional
 
 Vercel runs the scan today. Deploy this only if you move the scan off Vercel, and then remove `schedules.scan` from `vercel.json` in the same change.
 
-`bun run scheduler` stays up and runs `bun run src/cli.ts --notify --execute --publish --routine` at the same eight UTC slots as Vercel (01:05, 03:05, 05:05, 07:05, 09:05, 13:05, 17:05, 21:05), the same run as the Actions workflow: state in `state/`, the Today feed to Upstash, pushes to ntfy, the Propr executor (dry run unless `PROPR_LIVE` says otherwise). Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
+`bun run scheduler` stays up and runs `bun run src/cli.ts --execute --publish --routine` at the same eight UTC slots as Vercel (01:05, 03:05, 05:05, 07:05, 09:05, 13:05, 17:05, 21:05), the same run as the Actions workflow: state in `state/`, the Today feed and the signal queue to Upstash, the Propr executor (dry run unless `PROPR_LIVE` says otherwise). Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
 
 In Coolify:
 
 1. **New resource → Private repository (GitHub App)**, repo `kygura/perp-radar`, branch `main`, build pack **Dockerfile**, Dockerfile location `/deploy/scan.Dockerfile`, base directory `/`.
 2. No domain and no port: it serves nothing. Turn Coolify's HTTP health check off; the image has its own (the scheduler's heartbeat in `state/scheduler.json`).
 3. **Persistent storage**: a volume mounted at `/app/state`, so cooldowns and seen ideas survive redeploys.
-4. **Environment variables**: copy them from the repo's Actions secrets and variables. `KV_REST_API_URL` and `KV_REST_API_TOKEN` (the Today feed), `NTFY_TOPIC`, `CYCLE` and `BGEOMETRICS_TOKEN` (both optional, see Cycle overlay below), `CLAUDE_ROUTINE_URL` and `CLAUDE_ROUTINE_TOKEN` (see docs/routine.md), `PROPR_API_KEY`, `PROPR_ACCOUNT_ID` and any `PROPR_*` tuning you set (`PROPR_LIVE`, `PROPR_KILL`, `PROPR_RISK_PCT`, `PROPR_LEVERAGE`, the `PROPR_LADDER_*` and `PROPR_HIGH_CONVICTION_*` ones).
+4. **Environment variables**: copy them from the repo's Actions secrets and variables. `KV_REST_API_URL` and `KV_REST_API_TOKEN` (the Today feed and the signal queue), `CYCLE` and `BGEOMETRICS_TOKEN` (both optional, see Cycle overlay below), `ROUTINE_MIN_SCORE` (optional, see docs/routine.md), `PROPR_API_KEY`, `PROPR_ACCOUNT_ID` and any `PROPR_*` tuning you set (`PROPR_LIVE`, `PROPR_KILL`, `PROPR_RISK_PCT`, `PROPR_LEVERAGE`, the `PROPR_LADDER_*` and `PROPR_HIGH_CONVICTION_*` ones).
 5. For the first deploy add `SCAN_ON_START=1` to see a run at once in the logs (`scan: exit 0`), then remove it.
 
-Optional: `SCAN_TIMES` (UTC, comma-separated, default `01:05,03:05,05:05,07:05,09:05,13:05,17:05,21:05`), `SCAN_ARGS` (default `--notify --execute --publish --routine`), `SCAN_TIMEOUT_SECONDS` (300), `SCAN_KEEP_REPORTS` (timestamped files kept in `out/`, 56).
+Optional: `SCAN_TIMES` (UTC, comma-separated, default `01:05,03:05,05:05,07:05,09:05,13:05,17:05,21:05`), `SCAN_ARGS` (default `--execute --publish --routine`), `SCAN_TIMEOUT_SECONDS` (300), `SCAN_KEEP_REPORTS` (timestamped files kept in `out/`, 56).
 
 ## Regime
 
@@ -138,7 +137,7 @@ What it changes:
 
 The multipliers weight each idea's score (mean-reversion setups get another ×1.1 in a range), so location can change which idea a coin offers and which three make the cut. The leverage cap is for ideas with the regime; neutral ideas get half of it and ideas against it 3x at most, always under the firm's own cap. The executor applies the risk scale and the leverage cap and can only make a trade smaller. Breakout's leverage is fixed per coin, so there the regime works through size alone.
 
-The report, the ntfy alert and the Trading Desk feed (`report.regime`) carry the read; each idea gets a `regime` note.
+The report, the queued ideas and the Trading Desk feed (`report.regime`) carry the read; each idea gets a `regime` note.
 
 ## Propr executor (dry run by default)
 
@@ -191,7 +190,7 @@ The size is always the smallest of three: the risk budget (0.5%), your leverage 
 
 **Trade mode** (per Propr account, `src/exec/approvals.ts`): a `LIVE` run sends only when the desk's **Propr orders** switch (Today → Auto-trader settings) is on **Automatic** for the account in `PROPR_ACCOUNT_ID`. Otherwise, and by default, it is **Ask me first**: each order the executor would send is saved as a pending proposal (push title `approve COIN side`; the routine sees `order_proposed` only alongside an idea that woke it) and listed under **Orders to approve** with Approve and Reject. Approve runs the executor again for that one idea against a fresh account read and the live Hyperliquid price, with every guard (stops on open positions, entries a day, floors, the 0.3 ATR drift check, the desk's pause); anything failing refuses it with the reason and sends nothing. A proposal expires after 4 hours (or the ladder TTL, if shorter). Agent ladders follow the same mode: a live `POST /api/v1/propr/ladder` (or MCP `propr_place_ladder`) that passes every check is queued in the same list instead of sent, with the same expiry, the same push, and one waiting per coin and side; the API answers `202 {status: "proposed", proposalId, expiresAt}`. The panel marks each item **scan** or **agent · key name** and shows an agent ladder's legs (each limit, the stop, the targets, the risk and the agent's reason). Approving an agent ladder runs the ladder path again under the account lock against a fresh account read and the live price (the desk's pause, the firm-rule floors, the risk and leverage caps, the stop, the entries-a-day and open-position caps, rungs that would now cross the price) and sends it once; anything failing refuses it with the reason. If the queue cannot be read or written, the ladder is refused, never sent. Only the signed-in owner can approve or switch to Automatic, which needs `JOURNAL_PASSWORD` set; agent keys (`THESIS_AGENT_KEY`, `tsk_`) cannot approve, reject or switch the mode. Automatic is saved bound to the account it was switched on for, so a new `PROPR_ACCOUNT_ID` starts in Ask me first; the mode is never read from env variables.
 
-The key is read only from the environment, sent only in the `X-API-Key` header to `api.propr.xyz` or `api.beta.propr.xyz`, and scrubbed from every message. What the executor did or would do goes into the run summary, `out/latest.json` (`execution`) and the ntfy push.
+The key is read only from the environment, sent only in the `X-API-Key` header to `api.propr.xyz` or `api.beta.propr.xyz`, and scrubbed from every message. What the executor did or would do goes into the run summary and `out/latest.json` (`execution`); what it sent, failed to send, proposed for approval or halted on goes to the signal queue, and so to the routine's summary.
 
 ### Going live
 

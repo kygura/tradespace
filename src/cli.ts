@@ -3,24 +3,23 @@
 //   bun run scan                      table + ideas, writes out/latest.json and out/<timestamp>.json
 //   bun run scan --json               print the report as JSON only
 //   bun run scan --coins BTC,ETH,SOL  scan just these coins (the regime still reads the core coins)
-//   bun run scan --notify             push fresh ideas to ntfy (NTFY_TOPIC)
 //   bun run scan --execute            run the Propr executor on the ideas (dry run unless PROPR_LIVE=true, see README);
 //                                     the desk's saved settings apply, and if they cannot be read it does not run
 //   bun run scan --publish            send the run to the desk's Today feed (needs KV_REST_API_URL and
 //                                     KV_REST_API_TOKEN)
-//   bun run scan --routine            fire the Claude routine when the run has an event worth a look (src/routine.ts;
-//                                     needs CLAUDE_ROUTINE_URL and CLAUDE_ROUTINE_TOKEN)
+//   bun run scan --routine            queue the run's ideas and the executor's events on the signal queue in the desk's
+//                                     store (src/routine.ts, scanItems); the watch wakes the routine with them
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { DEFAULT_CONFIG } from "./config.ts";
-import { alertText, renderReport } from "./format.ts";
-import { executionAlert, renderExecution } from "./exec/format.ts";
+import { renderReport } from "./format.ts";
+import { haltItem, renderExecution } from "./exec/format.ts";
 import { executorSettings, publishReport } from "./feed.ts";
 import { runExecutor } from "./exec/execute.ts";
 import { proposer } from "./exec/approvals.ts";
 import { kvFromEnv } from "./journal/store.ts";
-import type { Idea } from "./types.ts";
-import { fireRoutine, routineCovered } from "./routine.ts";
-import { notify } from "./notify.ts";
+import { routineConfigFromEnv, scanItems } from "./routine.ts";
+import { unsavedItem } from "./scan-job.ts";
+import { appendItems } from "./watch/queue.ts";
 import { scan, emptyState, type State } from "./scan.ts";
 import { loadNarratives } from "./narratives-load.ts";
 
@@ -68,7 +67,8 @@ if (flag("execute")) {
 }
 
 const json = JSON.stringify(report, null, 2);
-// The executor may have sent orders by now: a failed write must not stop the feed, the pushes and the routine below.
+// The executor may have sent orders by now: a failed write must not stop the feed and the queue below.
+let saved = true;
 try {
   mkdirSync("state", { recursive: true });
   writeFileSync(STATE, JSON.stringify(state));
@@ -78,6 +78,7 @@ try {
 } catch (e) {
   console.error(`state/report not written (the next run can repeat this run's alerts): ${e instanceof Error ? e.message : String(e)}`);
   process.exitCode = 1;
+  saved = false;
 }
 
 if (flag("json")) console.log(json);
@@ -87,18 +88,14 @@ if (execSkipped) console.error(execSkipped);
 
 if (flag("publish")) console.error(`Trading Desk feed: ${await publishReport(report, process.env, settingsNote)}`);
 
-let covered = new Set<Idea>();
 if (flag("routine")) {
-  const f = await fireRoutine(report, process.env);
-  covered = routineCovered(report, process.env, f);
-  console.error(`Claude routine: ${f.status}, ${f.detail}${f.sessionUrl ? ` (${f.sessionUrl})` : ""}`);
+  const at = new Date().toISOString();
+  const items = [...scanItems(report, routineConfigFromEnv(process.env)), ...(execSkipped ? [haltItem(execSkipped.replace(/^Propr executor /, ""), at)] : []), ...(saved ? [] : [unsavedItem(at)])];
+  try {
+    const n = items.length ? await appendItems(kvFromEnv(process.env), items, at) : 0;
+    console.error(`signal queue: ${items.length ? `${n} new of ${items.length} item(s)` : "nothing to queue"}`);
+  } catch (e) {
+    console.error(`signal queue: FAILED (${e instanceof Error ? e.message : String(e)})`);
+    process.exitCode = 1;
+  }
 }
-
-if (flag("notify")) {
-  const a = alertText(report, covered);
-  console.error(a ? `ntfy: ${await notify(a.title, a.body, process.env)}` : "ntfy: nothing fresh to push");
-  const x = report.execution ? executionAlert(report.execution) : null;
-  if (x) console.error(`ntfy (propr): ${await notify(x.title, x.body, process.env)}`);
-  if (execSkipped) console.error(`ntfy (propr): ${await notify("Propr executor not run", execSkipped, process.env)}`);
-}
-

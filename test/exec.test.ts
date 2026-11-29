@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { convictionScore, DEFAULT_EXEC, execConfigFromEnv } from "../src/exec/config.ts";
 import { countEntriesToday, estimateDayStart, ladderRequests, pendingLadderRisk, readAccount, resolveMode, runExecutor, sweepLadders } from "../src/exec/execute.ts";
-import { executionAlert, renderExecution } from "../src/exec/format.ts";
+import { executionItems, renderExecution } from "../src/exec/format.ts";
 import { accountReasons, floorQty, ladderEdge, longShotReasons, openRisk, planOrder, roundPx } from "../src/exec/guards.ts";
 import { ProprClient, proprBaseUrl, scrub } from "../src/exec/propr.ts";
 import { fillsSince, readPropr } from "../src/journal/propr-sync.ts";
@@ -693,7 +693,8 @@ describe("executor end to end", () => {
     expect(calls.filter((c) => c.method !== "GET" && !c.url.includes("hyperliquid"))).toHaveLength(0);
     expect(calls.some((c) => c.headers["x-api-key"])).toBe(false);
     expect(renderExecution(e)).toContain("WOULD SEND BTC LONG");
-    expect(executionAlert(e)!.title).toContain("would send BTC long");
+    // A dry run's "would send" is no queue item: the run summary and the Today page carry it.
+    expect(executionItems(e)).toEqual([]);
   });
 
   test("dry run with a key reads the account but never posts", async () => {
@@ -765,7 +766,7 @@ describe("executor end to end", () => {
       expect([d.status, d.reasons.join()]).toEqual(["skipped", expect.stringContaining("already sent in this slot")]);
       // Nothing new, and above all no reduce-only market close off the old stop's "cancelled".
       expect(two.calls.filter((c) => c.method !== "GET" && c.url.includes("propr"))).toHaveLength(0);
-      expect(executionAlert(e)?.title ?? "").not.toMatch(/sent|placed/i);
+      expect(executionItems(e).filter((x) => x.kind === "order_placed")).toEqual([]);
     }
     // The next slot is a new ladder.
     const next = fakeNet({ orders: closed });

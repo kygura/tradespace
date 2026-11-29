@@ -1,18 +1,18 @@
 #!/usr/bin/env bun
 // Runs the scan on a server (the Hetzner box, next to Hypertrade) at fixed UTC times, in place of the desk's Vercel
 // schedule (vercel.json, "schedules.scan"). Never alongside it: each keeps its own repeat state, so every slot would
-// alert, fire the routine and run the executor twice.
+// queue its ideas and run the executor twice.
 //
 //   bun run scheduler
 //
 // Each slot spawns `bun run src/cli.ts <SCAN_ARGS>` in this folder, so the run is the same one Actions made: state in
-// state/state.json (keep that folder on a persistent volume), reports in out/, the Today feed in Upstash when
-// KV_REST_API_URL and KV_REST_API_TOKEN are set, ntfy when NTFY_TOPIC is set. Runs never overlap: the next slot is
-// only computed once the current run has ended.
+// state/state.json (keep that folder on a persistent volume), reports in out/, the Today feed and the signal queue in
+// Upstash when KV_REST_API_URL and KV_REST_API_TOKEN are set. Runs never overlap: the next slot is only computed once
+// the current run has ended.
 //
 // Env (all optional):
 //   SCAN_TIMES          UTC slots, default 01:05,03:05,05:05,07:05,09:05,13:05,17:05,21:05
-//   SCAN_ARGS           flags for src/cli.ts, default --notify --execute --publish --routine
+//   SCAN_ARGS           flags for src/cli.ts, default --execute --publish --routine
 //   SCAN_ON_START=1     also run once at boot (handy for the first check after a deploy)
 //   SCAN_TIMEOUT_SECONDS  kill a run after this long, default 300 (Actions used a 5-minute job timeout)
 //   SCAN_KEEP_REPORTS   timestamped reports to keep in out/, default 56 (one week at eight a day)

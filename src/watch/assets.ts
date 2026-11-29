@@ -43,6 +43,10 @@ export function marketsOf(assets: Asset[]): Record<string, string | null> {
   }));
 }
 
+/** The assets whose 15m and 1h bar z is read by US session (measure.ts sessionBarZ): the equities, whose HIP-3 perps
+ * trade around the clock but barely move outside US hours. */
+export const sessionCoins = (assets: Asset[]): string[] => assets.filter((a) => a.class === "equity").map((a) => a.symbol);
+
 const obj = (x: unknown): Record<string, unknown> => (x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : {});
 const SYMBOL = /^[A-Z0-9]{1,20}$/;
 const HL = /^([a-z0-9]{1,12}:)?[A-Za-z0-9]{1,20}$/;

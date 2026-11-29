@@ -38,6 +38,8 @@ export type ReplayOptions = {
   config?: RadarConfig;
   /** Each coin's market (assets.ts marketsOf); a coin left out is read against BTC. */
   factors?: Record<string, string | null>;
+  /** Coins read by US session (assets.ts sessionCoins). */
+  session?: string[];
   from: number;
   to: number;
   stepMs?: number;
@@ -103,7 +105,7 @@ export function replayWatch(series: CoinSeries[], opts: ReplayOptions): ReplayRu
   const events: ReplayEvent[] = [];
   for (const now of times) {
     const raws = series.flatMap((s) => rawAt(s, now) ?? []);
-    const t = tick(raws, { zones: [], lines: [] }, state, now, { config: cfg, ...(opts.factors ? { factors: opts.factors } : {}) });
+    const t = tick(raws, { zones: [], lines: [] }, state, now, { config: cfg, ...(opts.factors ? { factors: opts.factors } : {}), ...(opts.session ? { session: opts.session } : {}) });
     state = t.state;
     for (const e of t.events) events.push({ ...e, at: now, mark: t.coins[e.coin]!.mark });
   }
