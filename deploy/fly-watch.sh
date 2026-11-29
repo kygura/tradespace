@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Deploy the radar watch to Fly (docs/radar-watch.md). Run from anywhere: ./deploy/fly-watch.sh
 # Asks for two tokens (press Enter to keep what Fly already has), stages them as secrets, deploys one machine.
+# Auto-deploy: .github/workflows/fly-deploy.yml redeploys on push to main (src/, package.json, tsconfig.json, fly.toml,
+# the Dockerfile) and needs the repo secret FLY_API_TOKEN from `fly tokens create deploy -a tradespace-radar-watch`.
+# This script stays for first setup and for changing secrets.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 APP=tradespace-radar-watch
