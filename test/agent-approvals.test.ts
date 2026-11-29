@@ -108,12 +108,11 @@ describe("agent ladder in approval mode: proposed, not sent", () => {
     const ttl = Date.parse(p!.expires) - Date.parse(p!.created);
     expect(ttl).toBe(PROPOSAL_MAX_MS);
     expect(Date.parse(p!.created)).toBeGreaterThanOrEqual(t0 - 1000);
-    // The executor's push ("approve COIN side") and its routine event.
+    // The executor's push ("approve COIN side"); a proposal alone does not wake the routine (one push per event).
     expect(net.pushes()).toHaveLength(1);
     expect(net.pushes()[0]!.headers.Title).toBe("Propr LIVE: approve BTC long");
     expect(String(net.pushes()[0]!.body)).toContain("88000");
-    expect(net.routine()).toHaveLength(1);
-    expect((net.routine()[0]!.body as { text: string }).text).toContain("order_proposed");
+    expect(net.routine()).toHaveLength(0);
   });
 
   test("the same trade is queued once while pending: the second call answers the waiting proposal and pushes nothing", async () => {

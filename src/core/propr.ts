@@ -345,7 +345,7 @@ async function propose(ctx: TradeCtx, x: LadderInput, plan: LadderPlan, accountI
   const out = (reasons: string[]): LadderResult => ({ status: "proposed", proposalId: q.id, expiresAt: q.expires, existing: q.existing, ...base, reasons, plan });
   if (q.existing) return out([`a ${x.symbol} ${x.side} agent ladder is already awaiting approval on the desk (until ${q.expires}); nothing sent. The owner rejects it before another can be proposed.`]);
   const reasons = [`awaiting approval on the desk until ${q.expires}; nothing sent`, legsText(x, plan), `from ${ctx.caller.name}: ${x.reason.slice(0, 300)}`];
-  // The push and the routine event the executor's proposals get. Best effort: the proposal stands either way.
+  // The push the executor's proposals get (a proposal alone does not wake the routine). Best effort: the proposal stands either way.
   const d: Decision = { coin: x.symbol, side: x.side, setup: AGENT_SETUP, status: "proposed", reasons };
   const exec: ExecutionReport = { mode: "live", modeReason: `agent ladder from ${ctx.caller.name}`, at: new Date(now).toISOString(), tradeMode: "approval", decisions: [d] };
   const alert = executionAlert(exec);
