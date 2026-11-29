@@ -380,9 +380,12 @@ woken for.
 | Idea the owner asked about from the desk | the routine's summary (the desk's button, `/api/routine`) | no ntfy |
 | Idle liveness wake | the routine's summary | no ntfy |
 
-Before this, the same event could reach the phone up to three times: ntfy, the routine's summary, and the hand-off of
-that summary to the Duet relay (removed from `prompts/routine.md`). The scheduled Duet radar runs that read the latest
-scan are a separate reader, not a push for these events, and live outside this repo. Test coverage:
+Duet is a reading surface, not a phone-push channel: at the end of every run with something to report the routine
+fires the Duet relay trigger once (`trig_01NAHi1ytPbwvkB7Yce87KGz`, never retried, text in English) so every post is
+archived there. It is the post archive, separate from the single phone push above, and it is not counted as a push
+for any event. The scheduled Duet radar runs that read the latest scan live outside this repo. Before this change an
+event could reach the phone up to three times (ntfy, the routine's summary, the relay); now the phone gets one.
+Test coverage:
 `test/watch.test.ts` (wake fallback), `test/scan-job.test.ts` (ideas covered by the routine), `test/routine.test.ts`
 (executor events alone do not wake it, `routineCovered`).
 
@@ -390,7 +393,7 @@ scan are a separate reader, not a push for these events, and live outside this r
 
 The full prompt for **tradespace events** lives in [`prompts/routine.md`](../prompts/routine.md). The routine
 reads that file on each run, so it is the one copy: edit there to change what the routine does. It covers the
-watcher's wakes and the scan's wakes; it has no schedule of its own, and it hands its summary to nothing else. The brief's prompt sits beside it (`prompts/brief.md`).
+watcher's wakes and the scan's wakes; the hand-off of each summary to the Duet relay; it has no schedule of its own. The brief's prompt sits beside it (`prompts/brief.md`).
 
 ## Code
 
