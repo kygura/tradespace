@@ -43,9 +43,11 @@ jobs:
           RADAR_GITHUB_TOKEN: ${{ github.token }}
           CLAUDE_ROUTINE_TOKEN: ${{ secrets.CLAUDE_ROUTINE_TOKEN }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          # The signal queue and the wake policy live in the desk's store (docs/radar-watch.md).
+          KV_REST_API_URL: ${{ secrets.KV_REST_API_URL || vars.KV_REST_API_URL }}
+          KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
           RADAR_TZ: Atlantic/Canary
           RADAR_QUIET: "23:00-09:00"
-          RADAR_WAKE_SEVERITY: high
         run: bun run watch --once
       - name: Save state
         if: steps.fly.outputs.up != 'true' && always()

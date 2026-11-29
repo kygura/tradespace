@@ -1,17 +1,22 @@
-// A fired signal wakes the interpretation layer at once: one POST to the "tradespace events" routine's API trigger
-// (the same routine and token the scan fires, src/routine.ts), and optionally an ntfy push with the bare facts.
-// Never during quiet hours, never more than once per RADAR_WAKE_MIN_GAP_MIN, never retried (a retry starts a second
-// session). Off until CLAUDE_ROUTINE_TOKEN is set (the same name and token as the scan's; the old RADAR_ROUTINE_TOKEN
-// is still read as a fallback until Fly's secrets are renamed).
+// The interpretation layer's wake: one POST to the "tradespace events" routine's API trigger (the same routine and token
+// the scan fires, src/routine.ts), and optionally an ntfy push with the bare facts. Every fired signal waits in the
+// queue (src/watch/queue.ts) until the routine acks it; a wake carries the whole unreviewed batch. queueWake (pure)
+// decides each tick: a new high signal once the minimum gap has passed, a signal left waiting RADAR_DRAIN_MAX_AGE_MIN,
+// or no wake for RADAR_IDLE_WAKE_H with anything to review. Quiet hours no longer hold the wake back; it says
+// `quiet: true` and the routine holds the phone push (and the watch its ntfy). Never retried inside a tick (a retry
+// starts a second session): the next tick decides again from the queue. Off until CLAUDE_ROUTINE_TOKEN is set (the old
+// RADAR_ROUTINE_TOKEN is still read as a fallback until Fly's secrets are renamed).
 import type { Fetch } from "../http.ts";
 import { notify } from "../notify.ts";
 import { MAX_TEXT, ROUTINE_BETA } from "../routine.ts";
 import type { WakeOverride } from "./config.ts";
-import type { CoinSnapshot, RadarEvent, Severity } from "./types.ts";
+import type { QueuedSignal } from "./queue.ts";
+import type { RadarEvent, Severity } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
 
-export type WakeConfig = { minSeverity: Severity; quiet: { from: number; to: number } | null; tz: string; minGapMs: number };
+/** `minSeverity`: the lowest severity queued (and so reviewed); `high` signals wake as soon as the gap allows. */
+export type WakeConfig = { minSeverity: Severity; quiet: { from: number; to: number } | null; tz: string; minGapMs: number; drainMaxAgeMs: number; idleMs: number };
 
 const RANK: Record<Severity, number> = { low: 0, medium: 1, high: 2 };
 
@@ -33,12 +38,15 @@ export function wakeConfig(env: Env, over: WakeOverride = {}): WakeConfig {
   const sev = (over.minSeverity ?? env.RADAR_WAKE_SEVERITY?.trim()) as Severity | undefined;
   const quietText = over.quiet === null ? "" : (over.quiet ?? env.RADAR_QUIET?.trim() ?? "23:00-09:00");
   const m = /^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/.exec(quietText);
-  const gap = over.minGapMin ?? Number(env.RADAR_WAKE_MIN_GAP_MIN ?? 30);
+  const gap = over.minGapMin ?? Number(env.RADAR_WAKE_MIN_GAP_MIN ?? 60);
+  const num = (v: string | undefined, d: number) => (v?.trim() && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
   return {
-    minSeverity: sev && sev in RANK ? sev : "high",
+    minSeverity: sev && sev in RANK ? sev : "medium",
     quiet: m ? { from: +m[1]! * 60 + +m[2]!, to: +m[3]! * 60 + +m[4]! } : null,
     tz: env.RADAR_TZ?.trim() || "Atlantic/Canary",
     minGapMs: Math.max(0, gap || 0) * 60_000,
+    drainMaxAgeMs: num(env.RADAR_DRAIN_MAX_AGE_MIN, 60) * 60_000,
+    idleMs: num(env.RADAR_IDLE_WAKE_H, 6) * 3_600_000,
   };
 }
 
@@ -57,23 +65,49 @@ export function isQuiet(now: number, cfg: WakeConfig): boolean {
   return from <= to ? t >= from && t < to : t >= from || t < to;
 }
 
-/** The events this tick should wake on, or a reason it won't. Pure. */
-export function wakeDecision(events: RadarEvent[], now: number, lastWake: number | undefined, cfg: WakeConfig): { wake: RadarEvent[]; reason: string } {
-  const at = atOrAbove(events, cfg.minSeverity);
-  if (!at.length) return { wake: [], reason: `nothing at ${cfg.minSeverity} or above` };
-  const due = at.filter((e) => !e.blockedBy?.length);
-  if (!due.length) return { wake: [], reason: "coin cooling down after a stop-out" };
-  if (isQuiet(now, cfg)) return { wake: [], reason: "quiet hours" };
-  if (lastWake != null && now - lastWake < cfg.minGapMs) return { wake: [], reason: "woke less than the minimum gap ago" };
-  return { wake: due, reason: "due" };
+export type WakeCall = { wake: boolean; reason: string; quiet: boolean; idle: boolean; batch: QueuedSignal[] };
+
+/**
+ * Whether this tick wakes the routine, from the queue alone. Pure. `items` is the queue (newest first); the batch is
+ * every unreviewed item. Blocked items (a coin cooling down after a stop-out) ride along but never trigger.
+ *  a. an unreviewed `high` signal that arrived since the last wake, once RADAR_WAKE_MIN_GAP_MIN has passed;
+ *  b. an unreviewed signal that has waited RADAR_DRAIN_MAX_AGE_MIN, counted from when it fired or from the last wake
+ *     that carried it, whichever is later (so a batch the routine never acked is sent again, once per that age);
+ *  c. no wake for RADAR_IDLE_WAKE_H while anything is unreviewed or a thesis is open (`idle: true`).
+ * Quiet hours never block; they set `quiet`.
+ */
+export function queueWake(items: QueuedSignal[], now: number, lastWake: number | undefined, cfg: WakeConfig, openTheses = false): WakeCall {
+  const batch = items.filter((x) => x.reviewedAt == null);
+  const quiet = isQuiet(now, cfg);
+  const no = (reason: string): WakeCall => ({ wake: false, reason, quiet, idle: false, batch: [] });
+  const since = lastWake ?? -Infinity;
+  const gapOk = now - since >= cfg.minGapMs;
+  const live = batch.filter((x) => !x.blocked);
+  const yes = (reason: string, idle = false): WakeCall => ({ wake: true, reason, quiet, idle, batch });
+  if (live.some((x) => x.severity === "high" && Date.parse(x.ts) > since)) {
+    if (gapOk) return yes("high signal");
+  }
+  const waited = Math.max(0, ...live.map((x) => now - Math.max(Date.parse(x.ts), since)));
+  if (live.length && waited >= cfg.drainMaxAgeMs && gapOk) return yes("drain: a signal waited the maximum age");
+  if (now - since >= cfg.idleMs && (batch.length || openTheses)) return yes("idle backstop", true);
+  if (!batch.length) return no("nothing to review");
+  if (!live.length) return no("only signals on coins cooling down after a stop-out");
+  return no(gapOk ? "waiting to drain" : "woke less than the minimum gap ago");
 }
 
-export function wakeText(events: RadarEvent[], coins: Record<string, CoinSnapshot>, generatedAt: string, files: string[] = []): string {
-  const tag = (e: RadarEvent) => (e.alignment && e.alignment !== "none" ? ` (${e.alignment} narrative)` : "");
-  const head = `radar ${generatedAt}: ${events.map((e) => `${e.severity} ${e.kind} ${e.coin}${tag(e)}`).join(", ")}${files.length ? `\nfiles: ${files.join(", ")}` : ""}`;
-  const body = { generatedAt, events, coins: Object.fromEntries([...new Set(events.map((e) => e.coin))].map((c) => [c, coins[c]])) };
-  for (const b of [body, { ...body, coins: {} }]) {
-    const t = `${head}\n\n${JSON.stringify(b)}`;
+/** One summary line per signal, ids included, then the flags and ids as JSON. The routine reads the full items from
+ * GET /api/v1/signals?unreviewed=1; past MAX_TEXT the oldest lines are left out and counted. */
+export function wakeText(call: Pick<WakeCall, "batch" | "quiet" | "idle" | "reason">, generatedAt: string): string {
+  const tag = (x: QueuedSignal) => {
+    const a = x.payload?.event?.alignment;
+    return `${a && a !== "none" ? ` (${a} narrative)` : ""}${x.blocked ? " (cooling down)" : ""}`;
+  };
+  const head = `radar ${generatedAt}: ${call.batch.length} unreviewed signal(s)${call.quiet ? ", quiet hours" : ""}${call.idle ? ", idle check" : ""} (${call.reason})`;
+  const json = JSON.stringify({ generatedAt, quiet: call.quiet, idle: call.idle, reason: call.reason, ids: call.batch.map((x) => x.id) });
+  const lines = call.batch.map((x) => `${x.id} · ${x.severity} ${x.kind} ${x.coin}${tag(x)} · ${x.text}`);
+  for (let n = lines.length; n >= 0; n--) {
+    const more = lines.length - n;
+    const t = `${head}\n${lines.slice(0, n).join("\n")}${more ? `\n+${more} more in GET /api/v1/signals?unreviewed=1` : ""}\n\n${json}`;
     if (t.length <= MAX_TEXT) return t;
   }
   return head.slice(0, MAX_TEXT);
@@ -97,9 +131,12 @@ export async function postRoutine(text: string, env: Env, f: Fetch = fetch): Pro
   }
 }
 
-export async function wake(events: RadarEvent[], coins: Record<string, CoinSnapshot>, generatedAt: string, env: Env, f: Fetch = fetch, files: string[] = []): Promise<{ routine: string; ntfy: string }> {
-  const routine = await postRoutine(wakeText(events, coins, generatedAt, files), env, f);
-  // One soft notice per wake (calm-desk spec §4): default priority, no tags, facts only.
-  const ntfy = await notify(`Radar: ${events.map((e) => `${e.coin} ${e.kind}`).join(", ")}`, events.map((e) => e.text).join("\n"), env, f, { priority: "3", tags: "" });
+export async function wake(call: WakeCall, generatedAt: string, env: Env, f: Fetch = fetch): Promise<{ routine: string; ntfy: string }> {
+  const routine = await postRoutine(wakeText(call, generatedAt), env, f);
+  // One soft notice per wake (calm-desk spec §4): default priority, no tags, facts only, none in quiet hours.
+  const top = call.batch.slice(0, 6);
+  const ntfy = call.quiet || !call.batch.length
+    ? "skipped (quiet hours or idle check)"
+    : await notify(`Radar: ${top.map((x) => `${x.coin} ${x.kind}`).join(", ")}${call.batch.length > top.length ? ` +${call.batch.length - top.length}` : ""}`, top.map((x) => x.text).join("\n"), env, f, { priority: "3", tags: "" });
   return { routine, ntfy };
 }

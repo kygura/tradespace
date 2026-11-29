@@ -69,6 +69,14 @@ for (const [name, make] of stores)
       expect(await kv.getVersioned("doc")).toEqual({ value: { n: 2 }, version: 2 });
     });
 
+    test("version reads only the version: 0 when absent, then each write's", async () => {
+      const kv = make(() => 1000);
+      expect(await kv.version("doc")).toBe(0);
+      await kv.setIfVersion("doc", 0, { n: 1 });
+      await kv.setIfVersion("doc", 1, { n: 2 });
+      expect(await kv.version("doc")).toBe(2);
+    });
+
     test("two writers from the same version: exactly one wins", async () => {
       const kv = make(() => 1000);
       await kv.setIfVersion("doc", 0, { n: 0 });

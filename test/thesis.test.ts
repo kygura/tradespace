@@ -620,6 +620,26 @@ describe("routes", () => {
     expect(log.filter((a) => a.key_id === "env:THESIS_AGENT_KEY").map((a) => a.tool).sort()).toEqual(["thesis_list", "thesis_read", "thesis_revise"]);
   });
 
+  test("THESIS_AGENT_KEY also lists and acks radar signals; the desk's session mirrors both", async () => {
+    const { call, kv, readKey } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
+    const { WatchQueue, toQueued } = await import("../src/watch/queue.ts");
+    const event: RadarEvent = { id: "e", t: "2026-11-29T19:00:20.000Z", coin: "BTC", kind: "move_2sigma", severity: "medium", text: "BTC 2σ", facts: {} };
+    await new WatchQueue(kv).sync([toQueued({ event, asset: null, snapshot: null, narratives: [], generatedAt: "" })], { regime: null, profiles: null, at: "" });
+    const id = "2026-11-29T190020-BTC-move_2sigma";
+    const list = await (await call("/api/server?__path=/api/v1/signals&unreviewed=1&limit=5", { key: ENV_KEY })).json();
+    expect([list.unreviewed, list.items.map((x: { id: string }) => x.id)]).toEqual([1, [id]]);
+    expect((await call("/api/v1/signals/ack", { method: "POST", key: readKey, json: { ids: [id] } })).status).toBe(403);
+    let r = await call("/api/v1/signals/ack", { method: "POST", key: ENV_KEY, json: { ids: [id, "nope"] } });
+    expect([r.status, (await r.json()).unknown]).toEqual([200, ["nope"]]);
+    r = await call("/api/v1/signals/ack", { method: "POST", key: ENV_KEY, json: { ids: [id] } });
+    expect((await r.json()).already).toEqual([id]);
+    expect((await call("/api/v1/signals/ack", { method: "POST", key: ENV_KEY, json: { ids: [] } })).status).toBe(400);
+    expect((await call("/api/v1/signals", { method: "DELETE", key: ENV_KEY })).status).toBe(404);
+    // The operator's session routes (no desk password in this setup, so no sign-in needed).
+    expect((await (await call("/api/signals?unreviewed=1")).json()).items).toEqual([]);
+    expect((await call("/api/signals/ack", { method: "POST", json: { ids: "x" } })).status).toBe(400);
+  });
+
   test("THESIS_AGENT_KEY is refused on close and on every other agent route", async () => {
     const { call, writeKey } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
     const created = await (await call("/api/v1/thesis/asset/ETH/revise", { method: "POST", key: writeKey, json: body })).json();

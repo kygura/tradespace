@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Badge, Button, DataTable, EasedNumber, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, SkeletonRows, type Column, type Term } from '../components'
 import { MarketChart, type PriceLevel } from '../components/charts/MarketChart'
-import { api, errText, thesisApi } from '../../lib/api'
+import { api, errText, signalsApi, thesisApi, type RadarSignal } from '../../lib/api'
 import { ThesisMark } from '../components/ThesisMark'
 import { openMarks } from '../../lib/thesis'
 import { useDesk } from '../../lib/desk'
@@ -63,6 +63,12 @@ export function Today() {
   // One read of the open theses for the marks beside coins; a failure just means no marks.
   const openTheses = useVisiblePoll(() => thesisApi.list('open').then((r) => r.items), 120_000)
   const marks = useMemo(() => openMarks(openTheses.data), [openTheses.data])
+  // The watch's signal queue, unreviewed first (each group newest first); a failure just hides the panel.
+  const signals = useVisiblePoll(() => signalsApi.list(), 120_000)
+  const signalRows = useMemo(() => {
+    const items = signals.data?.items ?? []
+    return [...items.filter((x) => !x.reviewedAt), ...items.filter((x) => x.reviewedAt)]
+  }, [signals.data])
 
   useEffect(() => {
     loadToday()
@@ -365,10 +371,33 @@ export function Today() {
         </PanelBody>
       </Panel>
 
+      {signals.data && (
+        <Panel>
+          <PanelHeader title="Radar signals">
+            <Badge tone={signals.data.unreviewed ? 'amber' : 'gray'}>{signals.data.unreviewed} unreviewed</Badge>
+          </PanelHeader>
+          <PanelBody>
+            {signalRows.length === 0 ? (
+              <EmptyBlock label="The watch hasn’t queued a signal yet." />
+            ) : (
+              <DataTable columns={SIGNAL_COLS} rows={signalRows} rowKey={(x) => x.id} />
+            )}
+          </PanelBody>
+        </Panel>
+      )}
+
       <AutoSettings doc={today?.settings ?? null} onSaved={setTodaySettings} />
     </PageContainer>
   )
 }
+
+const SIGNAL_COLS: Column<RadarSignal>[] = [
+  { key: 'when', label: 'When', priority: 1, render: (x) => ago(x.ts) },
+  { key: 'coin', label: 'Coin', priority: 1, render: (x) => <span className="font-medium text-text-primary">{x.coin}</span> },
+  { key: 'sev', label: 'Severity', priority: 2, render: (x) => <Badge tone={x.severity === 'high' ? 'amber' : 'gray'}>{x.severity}</Badge> },
+  { key: 'text', label: 'Signal', priority: 1, render: (x) => `${x.text}${x.blocked ? ' (cooling down)' : ''}` },
+  { key: 'review', label: 'Reviewed', priority: 2, render: (x) => (x.reviewedAt ? ago(x.reviewedAt) : <Badge tone="info">pending</Badge>) },
+]
 
 const IDEA_TERMS: readonly Term[] = [
   ['Entry ladder', 'the orders the auto-trader would place: how many, from the first price to the last. One price when it planned no ladder.'],

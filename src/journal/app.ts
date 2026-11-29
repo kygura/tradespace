@@ -42,6 +42,8 @@ import type { Fetch } from "../http.ts";
 import type { Idea } from "../types.ts";
 import { planView, researchPlan } from "../research/plan.ts";
 import { createAgentApi, type AgentDeps } from "../agent/api.ts";
+import { InputError } from "../core/risk.ts";
+import { ackSignalIds, listSignals } from "../watch/queue.ts";
 
 type Env = Record<string, string | undefined>;
 export type AppDeps = {
@@ -784,6 +786,18 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         throw e;
       }
       return bad("Not found", 404);
+    }
+
+    // ---------- Radar signals: the watch's queue (src/watch/queue.ts), the same calls as GET/POST /api/v1/signals ----------
+
+    if (path === "/api/signals" && method === "GET") return json(await listSignals(journal.kv, Object.fromEntries(new URL(req.url).searchParams)));
+    if (path === "/api/signals/ack" && method === "POST") {
+      try {
+        return json(await ackSignalIds(journal.kv, ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>, Date.now()));
+      } catch (e) {
+        if (e instanceof InputError) return bad(e.message);
+        throw e;
+      }
     }
 
     // ---------- Theses: his own, per coin (the old Theses page; the rows sync into the ledger, src/thesis/legacy.ts) ----------

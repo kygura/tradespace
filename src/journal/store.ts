@@ -57,6 +57,8 @@ export interface Kv {
   del(key: string): Promise<void>;
   /** A value written by setIfVersion, with its version (0 and null when the key is absent). Only for keys written that way. */
   getVersioned(key: string): Promise<{ value: unknown; version: number }>;
+  /** Only the version of a key written by setIfVersion (0 when absent): a cheap "has it moved?" without the value. */
+  version(key: string): Promise<number>;
   /** Compare-and-set: writes `value` at version + 1 only if the key is still at `version` (0: absent), in one step.
    * False when another writer got there first: re-read and retry. The thesis ledger's only write (src/thesis/store.ts). */
   setIfVersion(key: string, version: number, value: unknown): Promise<boolean>;
@@ -113,6 +115,9 @@ export class RedisKv implements Kv {
     const v = await this.#cmd(["HMGET", this.prefix + key, "v", "doc"]);
     const [ver, doc] = Array.isArray(v) ? v : [];
     return typeof doc === "string" ? { value: JSON.parse(doc) as unknown, version: Number(ver) || 0 } : { value: null, version: 0 };
+  }
+  async version(key: string) {
+    return Number(await this.#cmd(["HGET", this.prefix + key, "v"])) || 0;
   }
   async setIfVersion(key: string, version: number, value: unknown) {
     return Number(await this.#cmd(["EVAL", CAS_SCRIPT, "1", this.prefix + key, String(version), String(version + 1), JSON.stringify(value)])) === 1;
@@ -177,6 +182,9 @@ export class FileKv implements Kv {
   async getVersioned(key: string) {
     const v = await this.get(key);
     return v && typeof v === "object" && typeof (v as Record<string, unknown>)[VER] === "number" ? { value: (v as { value: unknown }).value, version: (v as Record<string, number>)[VER]! } : { value: null, version: 0 };
+  }
+  async version(key: string) {
+    return (await this.getVersioned(key)).version;
   }
   /** Other processes (the watch, a dev server) may share the file: a lock file makes check-and-write one step. The lock
    * is written whole to a temp file and hard-linked into place (link fails if it exists), so no reader sees it empty. */
@@ -247,6 +255,9 @@ export class MemoryKv implements Kv {
   async getVersioned(key: string) {
     const v = this.m.get(key);
     return v == null ? { value: null, version: 0 } : { value: JSON.parse(v) as unknown, version: this.versions.get(key) ?? 0 };
+  }
+  async version(key: string) {
+    return this.m.has(key) ? (this.versions.get(key) ?? 0) : 0;
   }
   /** Check and write with no await between them: atomic within the process. */
   async setIfVersion(key: string, version: number, value: unknown) {

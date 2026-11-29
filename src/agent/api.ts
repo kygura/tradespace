@@ -32,12 +32,12 @@ const safeEqual = (x: string, y: string) => {
 
 /**
  * THESIS_AGENT_KEY: an env-held bearer secret for the research routine, which reads it from the Vercel project at run
- * time (the RADAR_READ_KEY pattern) instead of holding a minted tsk_ key. It reaches the three REST thesis routes only
- * (list, read, revise; author `agent`): never close, never MCP, never any other /api/v1 route, never a trade scope. Off
- * when unset or shorter than THESIS_KEY_MIN characters.
+ * time (the RADAR_READ_KEY pattern) instead of holding a minted tsk_ key. It reaches the three REST thesis routes
+ * (list, read, revise; author `agent`) and the two signal queue routes (list, ack) only: never close, never MCP, never
+ * any other /api/v1 route, never a trade scope. Off when unset or shorter than THESIS_KEY_MIN characters.
  */
 export const THESIS_KEY_MIN = 32;
-const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise"]);
+const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack"]);
 const THESIS_KEY_VIEW: KeyView = { id: "env:THESIS_AGENT_KEY", name: "THESIS_AGENT_KEY", scopes: ["journal:read", "journal:write"], created_at: "", revoked_at: null };
 
 function isThesisEnvKey(env: Record<string, string | undefined>, header: string | null): boolean {
@@ -70,6 +70,8 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
     if (kind && rev && method === "POST") return body().then((b) => ({ tool: "thesis_revise", args: { ...b, kind: decodeURIComponent(kind), key: decodeURIComponent(key!) } }));
     return null;
   }
+  if (/^\/api\/v1\/signals\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "signals_list", args: q() });
+  if (/^\/api\/v1\/signals\/ack\/?$/.test(path) && method === "POST") return body().then((b) => ({ tool: "signals_ack", args: b }));
   const p = /^\/api\/v1\/propr\/(account|positions|orders|ladder|cancel|close)\/?$/.exec(path);
   if (p) {
     const what = p[1]!;
@@ -141,8 +143,8 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     const envKey = isThesisEnvKey(env, auth);
     const key = envKey ? THESIS_KEY_VIEW : await keys.verify(auth);
     if (!key) return json({ error: "Send a valid API key: Authorization: Bearer tsk_..." }, 401, { "www-authenticate": 'Bearer realm="tradespace"' });
-    const envRefused = () => json({ error: "THESIS_AGENT_KEY only lists, reads and revises theses (GET /api/v1/thesis, GET /api/v1/thesis/:kind/:key, POST /api/v1/thesis/:kind/:key/revise).", code: "thesis_key_scope" }, 403);
-    if (envKey && !/^\/api\/v1\/thesis(\/|$)/.test(path)) return envRefused();
+    const envRefused = () => json({ error: "THESIS_AGENT_KEY only lists, reads and revises theses (GET /api/v1/thesis, GET /api/v1/thesis/:kind/:key, POST /api/v1/thesis/:kind/:key/revise) and lists and acks radar signals (GET /api/v1/signals, POST /api/v1/signals/ack).", code: "thesis_key_scope" }, 403);
+    if (envKey && !/^\/api\/v1\/(thesis|signals)(\/|$)/.test(path)) return envRefused();
 
     if (isMcp) return handleMcp(req, key, (tool, args) => invoke(tool, args, key, "mcp"));
 

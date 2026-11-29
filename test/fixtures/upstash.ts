@@ -27,7 +27,8 @@ export function fakeUpstash(clock: () => number = Date.now) {
         m.set(key!, { v: val!, exp: px >= 0 ? clock() + Number(rest[px + 1]) : Infinity });
         result = "OK";
       }
-    } else if (cmd === "HMGET") result = [val!, ...rest].map((field) => h.get(key!)?.get(field) ?? null);
+    } else if (cmd === "HGET") result = h.get(key!)?.get(val!) ?? null;
+    else if (cmd === "HMGET") result = [val!, ...rest].map((field) => h.get(key!)?.get(field) ?? null);
     else if (cmd === "EVAL" && key === CAS_SCRIPT) {
       // ["EVAL", script, "1", KEYS[1], ARGV[1] expected, ARGV[2] next, ARGV[3] doc]
       const [k, expected, next, doc] = [rest[0]!, rest[1]!, rest[2]!, rest[3]!];

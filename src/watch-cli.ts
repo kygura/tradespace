@@ -1,7 +1,9 @@
 #!/usr/bin/env bun
 // The radar watch (docs/radar-watch.md): an always-on service that measures every RADAR_INTERVAL_SEC (300) by fixed
-// code. When a signal fires it commits one timestamped file to signals/ and wakes the "tradespace events" routine
-// through its API trigger. A quiet tick writes nothing. It measures; it never sizes or places a trade.
+// code. Fired signals go to the signal queue in the desk's store (one write per tick; src/watch/queue.ts) and the
+// "tradespace events" routine is woken with the unreviewed batch by the queue's wake policy (src/watch/wake.ts). With
+// RADAR_PUBLISH_GIT=1 each signal is also committed as a file to signals/, as before. It measures; it never sizes or
+// places a trade.
 //
 //   bun run watch            loop forever, with GET /healthz on PORT (the container's command)
 //   bun run watch --once     one tick, then exit (the GitHub Actions fallback; no server)
@@ -21,7 +23,8 @@ import { ghConfig, listDir, parseZones, readFile, signalPath, stateJson, writeSi
 import { tick } from "./watch/run.ts";
 import { smoke } from "./watch/smoke.ts";
 import { emptyWatchState, type WatchState, type ZonesFile } from "./watch/types.ts";
-import { atOrAbove, isQuiet, wake, wakeConfig, wakeDecision } from "./watch/wake.ts";
+import { atOrAbove, isQuiet, queueWake, wake, wakeConfig } from "./watch/wake.ts";
+import { WatchQueue, toQueued, type SignalPayload } from "./watch/queue.ts";
 import { tapeFromTick } from "./thesis/checks.ts";
 import { ntfyPush, thesisPass } from "./thesis/recheck.ts";
 
@@ -69,10 +72,35 @@ const HEARTBEAT = "state/watch-heartbeat.json";
 const REGIME_TTL_MS = 60 * 60_000;
 
 const gh = dry ? null : ghConfig(env);
-// The desk's own store, for its stop-out cooldowns (calm-desk spec §3): Redis when KV_REST_API_URL is set, the
-// journal's file when JOURNAL_DATA is. Without either the watch runs without them.
-const deskKv: Kv | null = env.KV_REST_API_URL?.trim() || env.UPSTASH_REDIS_REST_URL?.trim() || env.JOURNAL_DATA?.trim() ? kvFromEnv(env) : null;
+/** Signal files in git are off by default (each was a commit to main and a Vercel build); the queue replaces them. */
+const publishGit = env.RADAR_PUBLISH_GIT?.trim() === "1";
 const log = (m: string) => console.log(`[${new Date().toISOString()}] ${m}`);
+// The desk's own store: its stop-out cooldowns (calm-desk spec §3), the thesis ledger and the signal queue. Redis when
+// KV_REST_API_URL is set, the journal's file when JOURNAL_DATA is. Without either the watch runs without them. Every
+// command is counted and the count logged once an hour with the wakes (the store and the routine are on free tiers).
+const budget = { hour: Math.floor(Date.now() / 3_600_000), kv: 0, wakes: 0 };
+function countKv(kv: Kv): Kv {
+  return new Proxy(kv, {
+    get(target, prop, recv) {
+      const v = Reflect.get(target, prop, recv);
+      if (typeof v !== "function" || prop === "kind") return v;
+      return (...args: unknown[]) => {
+        budget.kv += prop === "push" ? 2 : 1;
+        return (v as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
+}
+function logBudget(now: number) {
+  const hour = Math.floor(now / 3_600_000);
+  if (hour === budget.hour) return;
+  log(`budget ${new Date(budget.hour * 3_600_000).toISOString().slice(0, 13)}h: ${budget.kv} kv command(s), ${budget.wakes} wake(s)`);
+  Object.assign(budget, { hour, kv: 0, wakes: 0 });
+}
+const deskKv: Kv | null = env.KV_REST_API_URL?.trim() || env.UPSTASH_REDIS_REST_URL?.trim() || env.JOURNAL_DATA?.trim() ? countKv(kvFromEnv(env)) : null;
+const queue = deskKv ? new WatchQueue(deskKv) : null;
+/** Open theses as of the last thesis pass, for the idle backstop. */
+let openTheses = 0;
 
 function loadJson<T>(path: string): T | null {
   try {
@@ -99,7 +127,8 @@ const control = {
 const cache: SlowCache = {};
 let regime: { at: number; value: MarketRegime | null; note: string } | null = null;
 
-if (!gh && !dry) log("RADAR_GITHUB_TOKEN not set: no signal files; settings read from RADAR_CONTROL_DIR");
+if (!gh && !dry) log("RADAR_GITHUB_TOKEN not set: settings read from RADAR_CONTROL_DIR");
+if (!queue && !dry) log("no desk store (KV_REST_API_URL or JOURNAL_DATA): no signal queue, so nothing wakes the routine");
 
 const active = () => control.assets.assets.filter((a) => !only || only.has(a.symbol));
 
@@ -225,28 +254,48 @@ async function runTick() {
     console.log(JSON.stringify({ generatedAt: t.generatedAt, venues, control: control.notes, regime: regime?.value ?? null, cooldown, coins: t.coins, events: t.events, fired: fired.map((e) => signalPath(e)) }, null, 2));
     return;
   }
-  // One file per fired signal: what fired, the coin's numbers at that tick and the regime.
+  const payloads: SignalPayload[] = fired.map((e) => ({
+    event: e,
+    asset: control.assets.assets.find((a) => a.symbol === e.coin) ?? null,
+    snapshot: t.coins[e.coin] ?? null,
+    narratives: narratives.filter((n) => n.status === "open" && n.assets.some((a) => a.symbol === e.coin)),
+    generatedAt: t.generatedAt,
+  }));
+  // RADAR_PUBLISH_GIT=1: also one file per fired signal, as before the queue (the regime and profiles inline).
   const files: string[] = [];
-  if (gh) {
-    for (const e of fired) {
-      const path = signalPath(e, gh.dir);
-      const onAsset = narratives.filter((n) => n.status === "open" && n.assets.some((a) => a.symbol === e.coin));
-      const asset = control.assets.assets.find((a) => a.symbol === e.coin) ?? null;
-      const body = JSON.stringify({ event: e, asset, snapshot: t.coins[e.coin] ?? null, narratives: onAsset, regime: regime?.value ?? null, profiles: control.profiles, generatedAt: t.generatedAt }, null, 2);
+  if (gh && publishGit) {
+    for (const p of payloads) {
+      const path = signalPath(p.event, gh.dir);
+      const body = JSON.stringify({ ...p, regime: regime?.value ?? null, profiles: control.profiles }, null, 2);
       try {
-        await writeSignal(gh, path, body, `signal: ${e.severity} ${e.kind} ${e.coin}`);
+        await writeSignal(gh, path, body, `signal: ${p.event.severity} ${p.event.kind} ${p.event.coin}`);
         files.push(path);
       } catch (err) {
         log(`signal file failed: ${err instanceof Error ? err.message : err}`);
       }
     }
   }
-  const decision = warm ? wakeDecision(t.events, now, state.lastWake, wcfg) : { wake: [], reason: "warming up (no saved state)" };
-  let woke = decision.reason;
-  if (decision.wake.length) {
-    const r = await wake(decision.wake, t.coins, t.generatedAt, env, fetch, files);
-    woke = `routine ${r.routine}, ntfy ${r.ntfy}`;
-    if (r.routine === "sent" || r.ntfy === "sent") state.lastWake = now;
+  // The queue: this tick's signals in one write, then the wake policy on what is still unreviewed. A failed write or
+  // wake is not retried here; the next tick decides again.
+  let woke = warm ? "no desk store" : "warming up (no saved state)";
+  let queued = 0;
+  if (queue && warm) {
+    try {
+      const q = await queue.sync(payloads.map(toQueued), { regime: regime?.value ?? null, profiles: control.profiles, at: t.generatedAt });
+      queued = payloads.length;
+      const call = queueWake(q.items, now, state.lastWake, wcfg, openTheses > 0);
+      woke = call.reason;
+      if (call.wake) {
+        const r = await wake(call, t.generatedAt, env, fetch);
+        woke = `${call.reason}: ${call.batch.length} signal(s)${call.quiet ? ", quiet" : ""}, routine ${r.routine}, ntfy ${r.ntfy}`;
+        if (r.routine === "sent") {
+          state.lastWake = now;
+          budget.wakes += 1;
+        }
+      }
+    } catch (err) {
+      woke = `queue failed: ${err instanceof Error ? err.message : err}`;
+    }
   }
   // The thesis ledger (docs/THESIS.md), on the desk's store, after the wake so it never delays it: fired signals attach
   // to open theses, then every open thesis is rechecked against this tick's tape; a break is pushed once (never in quiet
@@ -254,16 +303,16 @@ async function runTick() {
   let theses = "off (no desk store)";
   if (deskKv) {
     try {
-      const written = new Set(files);
       theses = await thesisPass({
         kv: deskKv,
         now,
         tape: tapeFromTick(now, t.coins, raws, state.hlOi),
-        fired: fired.filter((e) => !gh || written.has(signalPath(e, gh.dir))),
+        fired: queued ? fired : [],
         dir: gh?.dir,
         quiet: isQuiet(now, wcfg),
         push: ntfyPush(env, fetch),
         log,
+        onChecked: (n) => (openTheses = n),
       });
     } catch (err) {
       theses = `failed: ${err instanceof Error ? err.message : err}`;
@@ -273,7 +322,8 @@ async function runTick() {
   mkdirSync("state", { recursive: true });
   writeFileSync(STATE, stateJson(state));
   lastTickAt = now;
-  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}, ${files.length} file(s), wake: ${woke}, theses: ${theses}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
+  logBudget(now);
+  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, theses: ${theses}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
 }
 
 async function safeTick() {
@@ -305,7 +355,7 @@ const server = Bun.serve({
 let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => (stopping = true));
 await refreshControl();
-log(`watch: ${active().map((a) => a.symbol).join(", ")} every ${intervalMs / 1000}s; health on :${server.port}; signals ${gh ? `${gh.repo}@${gh.branch}/${gh.dir}` : "off"}`);
+log(`watch: ${active().map((a) => a.symbol).join(", ")} every ${intervalMs / 1000}s; health on :${server.port}; signals ${queue ? `queued in the desk store (${deskKv!.kind})` : "off"}${gh && publishGit ? ` and committed to ${gh.repo}@${gh.branch}/${gh.dir}` : ""}`);
 await safeTick();
 while (!stopping) {
   const next = Math.floor(Date.now() / intervalMs) * intervalMs + intervalMs + OFFSET_MS;
