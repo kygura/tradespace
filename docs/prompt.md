@@ -1,7 +1,8 @@
 # Radar cripto + setups de Tradespace (prompt de la rutina)
 
 La rutina de Claude "Radar cripto + setups de Tradespace" lee este archivo de main en cada ejecución y lo sigue. Su
-prompt guardado solo da el acceso y apunta aquí, así que cambiar el radar es cambiar este archivo con un PR.
+prompt guardado solo dice "Read docs/prompt.md and follow it", así que cambiar el radar es cambiar este archivo con un
+PR.
 Cuentas, órdenes, zonas y niveles no se escriben aquí: se leen en cada ejecución de los archivos del repo que los
 guardan, porque cambian.
 
