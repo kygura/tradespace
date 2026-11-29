@@ -11,6 +11,7 @@
 //   bun run watch --dry      one tick, print the snapshot and events, write and wake nothing
 //   bun run watch --smoke    write one test file to signals/ and fire the routine once with a test text, then exit
 //   bun run watch --coins BTC,NVDA   only these symbols from radar/assets.json
+//   bun run watch replay [--days 60] [--coins BTC,ETH]   replay the price and funding triggers over Hyperliquid history
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { kvFromEnv, type Kv } from "./journal/store.ts";
 import type { MarketRegime } from "./regime.ts";
@@ -35,6 +36,10 @@ import { ntfyPush } from "./thesis/recheck.ts";
 const env = process.env as Record<string, string | undefined>;
 const argv = process.argv.slice(2);
 const flag = (f: string) => argv.includes(f);
+if (argv[0] === "replay") {
+  // The trigger replay (src/watch/replay.ts): reads Hyperliquid history, touches no state, wakes nothing.
+  process.exit(await (await import("./watch/replay-cli.ts")).main(argv.slice(1)));
+}
 if (flag("--smoke")) {
   // Over `fly ssh console` the shell may not carry the app's secrets: take them from the running watch process.
   const procEnv = (pid: string): Record<string, string> => {

@@ -260,6 +260,34 @@ event's `alignment` to it) and an overall `alignment`: `with` or `against` when 
 else `none`. Edges, sweeps, level sweeps, lines and 2σ moves have a direction; funding, OI and liquidation readings
 are positioning and get `none` (that's what `narrative_crowded` is for).
 
+## Replay and fire rates
+
+`bun run watch replay [--days 60] [--coins BTC,ETH]` replays the watch's price and funding triggers over Hyperliquid
+history and prints how often each kind fires and what followed. It reads `radar/assets.json` and `radar/config.json`
+(defaults when absent), fetches 1h candles (the days plus 30 for the z baselines), 15m candles (HL serves about 52
+days) and `fundingHistory` for each asset, applies nothing and wakes nothing. About 3 minutes for 60 days.
+
+It does not re-implement a trigger. Each step builds the `CoinRaw` the live `collect` builds (closed bars only, the
+live windows of 72h of 15m, 45 days of 1h, 7 days of hourly funding, the mark at the last close, the funding rate in
+force) and calls the real `tick` from `src/watch/run.ts`: `measure.ts`, `coinCandidates`, `dedupe` with the config's
+cooldowns and the state they keep between ticks. Ticks run every 15 minutes where 15m bars exist and hourly before
+that (nothing the triggers read changes between bar closes), 20 s after the close as the live watch does.
+`test/watch-replay.test.ts` holds the parity: a fixture tick through the replay and the same bars through `tick`
+by hand give identical events, bars after the tick do not change them, and the cooldowns are the live ones.
+
+What it prints: events per week per kind and severity; the busiest coins (overall and per kind); and the gross return
+at 4h, 24h and 72h from the mark at the event, riding the event's own direction and fading it, as the mean of day
+clusters with its 95% interval (`src/stats.ts` `clusterStats`; null under 5 days) and n events / days. The direction is
+the bar's for `move_2sigma`, the paying side's for `funding_extreme` and the reclaim's for `level_sweep`. No fees or
+funding; 72h windows of adjacent days overlap, so read that column as looser than its interval says.
+
+What it cannot replay, and says so: `oi_drop` and `crowded_asymmetry` (HL has no OI history), `funding_spread` and
+`liq_burst` (CEX data), the zone kinds (`edge`, sweeps, `line_close`: zones.json is today's view) and
+`narrative_crowded`. A kind missing from the table is therefore not a quiet kind.
+
+`.github/workflows/watch-replay.yml` runs it weekly (Monday 05:17 UTC) and by hand, writing the report to the step
+summary. It prints facts; thresholds still change only by a commit to `radar/config.json`, and nothing applies itself.
+
 ## Calm rules
 
 From `docs/calm-desk-spec.md`:
@@ -449,6 +477,6 @@ watcher's wakes and the scan's wakes; the hand-off of each summary to the Duet r
 
 `src/watch/assets.ts` (what it tracks), `narratives.ts` (confluence and `narrative_crowded`), `collect.ts` (fetches), `measure.ts` (snapshot), `clusters.ts` (estimated map), `sweep.ts` (state
 machine), `trap.ts` (trap score), `breadth.ts` (breadth sweep), `triggers.ts` (events and dedupe), `config.ts` (settings), `run.ts` (`tick`, pure), `queue.ts` (signal queue), `desk.ts` (a tick's store side: cooldown, queue, wake, thesis pass), `publish.ts` (signal
-files and settings reads), `wake.ts` (wake policy and routine trigger), `src/watch-cli.ts` (service). Deploy: `deploy/fly-watch.sh`,
+files and settings reads), `wake.ts` (wake policy and routine trigger), `src/watch-cli.ts` (service), `replay.ts` and `replay-cli.ts` (`bun run watch replay`). Deploy: `deploy/fly-watch.sh`,
 `fly.toml`, `deploy/watch.Dockerfile`. Fallback: `.github/workflows/watch.yml`. Tests:
-`test/watch.test.ts`, `test/signal-queue.test.ts`, `test/breadth.test.ts`, `test/assets.test.ts`, `test/narratives.test.ts`.
+`test/watch.test.ts`, `test/watch-replay.test.ts`, `test/signal-queue.test.ts`, `test/breadth.test.ts`, `test/assets.test.ts`, `test/narratives.test.ts`.
