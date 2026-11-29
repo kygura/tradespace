@@ -133,7 +133,7 @@ Code grades every verdict afterwards (4h, 24h and 72h, against BTC too, and whet
 Scanner run:
 
 1. For each `idea`, take the scanner's setup, score and narrative tags as given and weigh it as above, then give the orders.
-2. Report `order_placed`, `order_failed` and `executor_halted` plainly, with what was sent and why it matters. They ride along only when an idea woke you, and the owner's phone already got its own ntfy push for each (docs/radar-watch.md, "One push per event"): add the context, do not announce them again as news. `order_proposed` means the Propr account is in approval mode: nothing was sent, the order waits on the desk for the owner (it expires within 4 hours, and approving re-checks it at the live price). Weigh it like an idea and say whether you would approve it; you cannot approve it yourself.
+2. Report `order_placed`, `order_failed` and `executor_halted` plainly, with what was sent and why it matters. They ride along only when an idea woke you, and the owner's phone already got its own ntfy push for each (docs/radar-watch.md, "One push per event"): add the context, do not announce them again as news. `order_proposed` means the Propr account is in approval mode: nothing was sent, the order waits on the desk for the owner (it expires within 4 hours, and approving re-checks it at the live price). Setup `agent_ladder` is a ladder an agent key sent through the agent API; its reasons carry the legs and the key. Weigh it like an idea and say whether you would approve it; you cannot approve it yourself.
 
 Orders, on every run that has a setup:
 
