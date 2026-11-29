@@ -21,7 +21,12 @@ import { ghConfig, listDir, parseZones, readFile, signalPath, stateJson, writeSi
 import { tick } from "./watch/run.ts";
 import { smoke } from "./watch/smoke.ts";
 import { emptyWatchState, type WatchState, type ZonesFile } from "./watch/types.ts";
-import { atOrAbove, wake, wakeConfig, wakeDecision } from "./watch/wake.ts";
+import { atOrAbove, isQuiet, wake, wakeConfig, wakeDecision } from "./watch/wake.ts";
+import { notify } from "./notify.ts";
+import { tapeFromTick } from "./thesis/checks.ts";
+import { bridgeSignals } from "./thesis/bridge.ts";
+import { recheckOpenTheses } from "./thesis/recheck.ts";
+import { thesisService } from "./thesis/service.ts";
 
 const env = process.env as Record<string, string | undefined>;
 const argv = process.argv.slice(2);
@@ -239,6 +244,27 @@ async function runTick() {
       }
     }
   }
+  // The thesis ledger (docs/THESIS.md), on the desk's store: fired signals attach to open theses, then every open thesis is
+  // rechecked against this tick's tape; a break is pushed once (never in quiet hours; the mark is set only after delivery).
+  let theses = "off (no desk store)";
+  if (deskKv) {
+    try {
+      const ledger = thesisService(deskKv, () => now);
+      await ledger.migrate();
+      const deps = { store: ledger.store, now: () => new Date(now), log };
+      const written = new Set(files);
+      const bridged = await bridgeSignals(deps, fired.filter((e) => !gh || written.has(signalPath(e, gh.dir))), gh?.dir);
+      const r = await recheckOpenTheses({
+        ...deps,
+        tape: tapeFromTick(now, t.coins, raws, state.hlOi),
+        quiet: isQuiet(now, wcfg),
+        push: async (title, body) => (await notify(title, body, env, fetch, { priority: "3", tags: "" })) === "sent",
+      });
+      theses = `${r.checked} checked, ${r.flips} flip(s), ${r.invalidated} invalidated, ${r.alerts} alert(s)${r.deferred ? `, ${r.deferred} held for quiet hours` : ""}${bridged ? `, ${bridged} signal(s) attached` : ""}${r.errors.length ? `, ${r.errors.length} error(s)` : ""}`;
+    } catch (err) {
+      theses = `failed: ${err instanceof Error ? err.message : err}`;
+    }
+  }
   const decision = warm ? wakeDecision(t.events, now, state.lastWake, wcfg) : { wake: [], reason: "warming up (no saved state)" };
   let woke = decision.reason;
   if (decision.wake.length) {
@@ -250,7 +276,7 @@ async function runTick() {
   mkdirSync("state", { recursive: true });
   writeFileSync(STATE, stateJson(state));
   lastTickAt = now;
-  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}, ${files.length} file(s), wake: ${woke}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
+  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}, ${files.length} file(s), wake: ${woke}, theses: ${theses}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
 }
 
 async function safeTick() {

@@ -6,6 +6,8 @@ import type { Scope } from "../core/auth.ts";
 import { KINDS, NotFound, parseAddInput, parseSearch, type AgentJournal } from "../core/journal.ts";
 import { placeLadder, proprAccount, proprCancel, proprClose, proprOrders, proprPositions, type Caller, type TradeCtx } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
+import { CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
+import { thesisService } from "../thesis/service.ts";
 
 export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number };
 export type Tool = {
@@ -17,6 +19,8 @@ export type Tool = {
   /** True for tools that only read (MCP annotation). */
   readOnly: boolean;
   run: (args: Record<string, unknown>, ctx: ToolCtx) => Promise<unknown>;
+  /** The HTTP status of a successful answer when it is not 200 (a revision that opened a thesis is 201). */
+  statusOf?: (out: unknown) => number;
 };
 
 const str = (description: string) => ({ type: "string", description });
@@ -37,7 +41,72 @@ const ENTRY_FIELDS = {
   edit: { type: "boolean", description: "Run the LLM edit pass (default true). False saves the raw text as the body." },
 };
 
+const thesis = (c: ToolCtx) => thesisService(c.kv, c.now ?? Date.now);
+const SUBJECT = {
+  kind: { type: "string", enum: ["asset", "theme"], description: "asset (a coin) or theme (a slug)" },
+  key: str('The coin symbol (ETH) for an asset, a lowercase slug (eth-etf-flows) for a theme.'),
+};
+const CHECK = {
+  type: "object",
+  description: `What code checks against the watch's tape. For an invalidation it is TRUE when the thesis is wrong. Kinds: price_vs_level {asset, op, level}; price_held {asset, op, level, window_h} (every closed 1h bar in the window); funding_sign {asset, sign: positive|negative} (Hyperliquid); oi_change {asset, window_h, op, pct}; rel_move {asset, vs (default BTC), window_h, op, pct} (% move minus vs's % move); metric_threshold {series: "<metric>:<COIN>", op, value} with metric one of ${METRICS.join(", ")}; event_exists {query, since_h} (always unknown here); unknown {reason?}. op is one of ${CMP_OPS.join(" ")}.`,
+  properties: { kind: { type: "string", enum: ["price_vs_level", "price_held", "funding_sign", "oi_change", "rel_move", "metric_threshold", "event_exists", "unknown"] } },
+  required: ["kind"],
+};
+const REVISION = {
+  stance: { type: "string", enum: ["long", "short", "neutral"] },
+  summary: str(`The whole view after this revision, not a diff. At most ${THESIS_LIMITS.summary} characters.`),
+  reason: str(`What changed since the head revision and why. At most ${THESIS_LIMITS.reason} characters.`),
+  runId: str("Your run id, if you have one."),
+  addClaims: { type: "array", maxItems: THESIS_LIMITS.addClaims, items: obj({ kind: { type: "string", enum: ["claim", "invalidation"] }, text: str(`At most ${THESIS_LIMITS.claimText} characters.`), check: CHECK }, ["kind", "text", "check"]) },
+  retireClaimIds: { ...strs("Ids of live claims this revision retires."), maxItems: THESIS_LIMITS.retireClaims },
+  evidence: {
+    type: "array",
+    maxItems: THESIS_LIMITS.evidence,
+    items: obj(
+      {
+        claimRef: { type: ["string", "integer", "null"], description: "A live claim id, an index into addClaims, or null for the thesis as a whole." },
+        polarity: { type: "string", enum: ["confirms", "contradicts", "neutral"] },
+        source: obj({ url: str("https URL you read."), title: str("Page title."), ts: str("ISO time of the source, or null.") }, ["url"]),
+        note: str(`One line, at most ${THESIS_LIMITS.note} characters.`),
+      },
+      ["polarity", "source"],
+    ),
+  },
+};
+
 export const TOOLS: Tool[] = [
+  {
+    name: "thesis_list",
+    title: "List theses",
+    description: "The thesis ledger, newest first: each thesis with its head revision and live claims (with their check, status and last value).",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({ status: { type: "string", enum: ["open", "invalidated", "closed"] }, limit: { type: "integer", minimum: 1, maximum: 200, description: "Default 50." } }),
+    run: (a, c) => thesis(c).list(a),
+  },
+  {
+    name: "thesis_read",
+    title: "Read a thesis",
+    description: "One subject's thesis as memory: the open one, else its latest (check thesis.status), with its head, live claims, the 10 latest revisions and 40 latest evidence rows, newest first. Read it before revising. 404 when the subject has none.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj(SUBJECT, ["kind", "key"]),
+    run: (a, c) => thesis(c).read(a.kind, a.key),
+  },
+  {
+    name: "thesis_revise",
+    title: "Revise a thesis",
+    description:
+      "Open the subject's thesis (rev 1) or append the next revision: stance, summary, reason, claims to add (each with a machine check), live claim ids to retire, and cited web evidence. Every revision must leave at least one live invalidation claim. Refusals: 400 {error, field} for a body that fails the contract (unknown fields are refused); 422 {code} no_invalidation, retire_not_live, bad_claim_ref; 409 conflict. The author is set from your key (agent).",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: obj({ ...SUBJECT, ...REVISION }, ["kind", "key", "stance", "summary", "reason"]),
+    run: (a, c) => {
+      const { kind, key, ...body } = a;
+      return thesis(c).revise(kind, key, body, "agent");
+    },
+    statusOf: (out) => ((out as { created?: unknown }).created === true ? 201 : 200),
+  },
   {
     name: "journal_add_entry",
     title: "Add a journal entry",

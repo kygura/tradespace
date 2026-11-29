@@ -1,0 +1,411 @@
+// Thesis ledger (docs/THESIS.md): the contract's guards, one store suite run on all three Kv backends (memory, file,
+// Upstash REST), racing writers, the check evaluators (table-driven), the watch's recheck and its alert-once rule, the
+// bridges, the migration of the old per-coin theses, and the operator and agent routes. No network.
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { KeyStore } from "../src/core/auth.ts";
+import { createApp } from "../src/journal/app.ts";
+import { FileKv, Journal, MemoryKv, RedisKv, type Kv } from "../src/journal/store.ts";
+import type { Thesis } from "../src/journal/thesis.ts";
+import { bridgeIdeaNarratives, bridgeSignals, directionPolarity } from "../src/thesis/bridge.ts";
+import { evaluateCheck, type CoinTape, type Tape } from "../src/thesis/checks.ts";
+import { EVIDENCE_CAP, parseCheck, parseRevisionInput, parseSubject, ThesisInputError, type RevisionInput, type ThesisCheck } from "../src/thesis/contract.ts";
+import { closeThesis, LedgerError, listTheses, readMemory, recheckRecord, revise } from "../src/thesis/ledger.ts";
+import { legacyInvalidation, legacyView, syncLegacy, userTheses } from "../src/thesis/legacy.ts";
+import { recheckOpenTheses } from "../src/thesis/recheck.ts";
+import { ThesisStore } from "../src/thesis/store.ts";
+import type { Bar, Idea } from "../src/types.ts";
+import type { CoinSnapshot, RadarEvent } from "../src/watch/types.ts";
+import { fakeUpstash } from "./fixtures/upstash.ts";
+
+const H = 3_600_000;
+const NOW = Date.UTC(2026, 10, 29, 12, 0);
+const iso = (ms: number) => new Date(ms).toISOString();
+let seq = 0;
+const deps = (at = NOW) => ({ now: () => new Date(at), id: () => `id${++seq}` });
+
+const backends: Array<[string, () => Kv]> = [
+  ["memory", () => new MemoryKv()],
+  ["file", () => new FileKv(join(mkdtempSync(join(tmpdir(), "thesis-")), "journal.json"))],
+  ["redis", () => new RedisKv("https://x.upstash.io", "t", "p:", fakeUpstash().f)],
+];
+
+const ETH = { kind: "asset", key: "ETH" } as const;
+const inv = (level: number, asset = "ETH"): RevisionInput["addClaims"][number] => ({ kind: "invalidation", text: `${asset} under ${level}`, check: { kind: "price_vs_level", asset, op: "<", level } });
+const rev = (over: Partial<RevisionInput> = {}): RevisionInput => ({ stance: "long", summary: "Range low holds", reason: "first look", runId: null, author: "agent", addClaims: [inv(2000)], retireClaimIds: [], evidence: [], ...over });
+
+// ---------- contract ----------
+
+describe("contract guards", () => {
+  test("a subject: coins are cleaned, themes are slugs", () => {
+    expect(parseSubject("asset", "eth")).toEqual({ kind: "asset", key: "ETH" });
+    expect(parseSubject("theme", "eth-etf-flows")).toEqual({ kind: "theme", key: "eth-etf-flows" });
+    expect(() => parseSubject("theme", "ETH ETF")).toThrow(ThesisInputError);
+    expect(() => parseSubject("coin", "ETH")).toThrow(/kind/);
+  });
+
+  test("a revision is strict: unknown fields, a bad check, a plain-http source are refused and name the field", () => {
+    const ok = { stance: "long", summary: "s", reason: "r", addClaims: [{ kind: "invalidation", text: "t", check: { kind: "price_vs_level", asset: "eth", op: "<", level: 2000 } }], evidence: [{ claimRef: 0, polarity: "confirms", source: { url: "https://a.example/x", title: "x", observed: true } }] };
+    const p = parseRevisionInput({ ...ok, author: "operator" }, "agent");
+    expect(p.author).toBe("agent");
+    expect(p.evidence[0]!.source.observed).toBe(false);
+    expect(p.addClaims[0]!.check).toEqual({ kind: "price_vs_level", asset: "ETH", op: "<", level: 2000 });
+    const field = (b: unknown) => {
+      try {
+        parseRevisionInput(b, "agent");
+      } catch (e) {
+        return (e as ThesisInputError).field;
+      }
+      return null;
+    };
+    expect(field({ ...ok, extra: 1 })).toBe("extra");
+    expect(field({ ...ok, stance: "up" })).toBe("stance");
+    expect(field({ ...ok, addClaims: [{ kind: "claim", text: "t", check: { kind: "price_vs_level", asset: "ETH", op: "<", level: -1 } }] })).toBe("addClaims[0].check.level");
+    expect(field({ ...ok, evidence: [{ polarity: "confirms", source: { url: "http://a.example" } }] })).toBe("evidence[0].source.url");
+    expect(field({ ...ok, addClaims: [{ kind: "claim", text: "t", check: { kind: "metric_threshold", series: "vibes:ETH", op: ">", value: 1 } }] })).toBe("addClaims[0].check.series");
+  });
+
+  test("checks: rel_move defaults to BTC, windows are bounded", () => {
+    expect(parseCheck({ kind: "rel_move", asset: "sol", window_h: 24, op: ">", pct: 0 }, "c")).toEqual({ kind: "rel_move", asset: "SOL", vs: "BTC", window_h: 24, op: ">", pct: 0 });
+    expect(() => parseCheck({ kind: "price_held", asset: "ETH", op: ">", level: 1, window_h: 5000 }, "c")).toThrow(/window_h/);
+    expect(parseCheck({ kind: "metric_threshold", series: "funding_apr:eth", op: ">=", value: 40 }, "c")).toEqual({ kind: "metric_threshold", series: "funding_apr:ETH", op: ">=", value: 40 });
+  });
+});
+
+// ---------- store suite, every backend ----------
+
+for (const [name, make] of backends)
+  describe(`ledger store (${name})`, () => {
+    test("rev 1 opens the thesis; rev 2 appends, retires, cites; the memory reads it back newest first", async () => {
+      const store = new ThesisStore(make());
+      const r1 = await revise(store, ETH, rev(), deps(NOW));
+      expect(r1.created).toBe(true);
+      expect(r1.thesis).toMatchObject({ subject: ETH, status: "open", stance: "long", headRev: 1 });
+      const oldId = r1.addedClaims[0]!.id;
+      const r2 = await revise(store, ETH, rev({ stance: "short", reason: "lost the low", addClaims: [inv(2100)], retireClaimIds: [oldId], evidence: [{ claimRef: oldId, polarity: "contradicts", source: { url: "https://n.example/a?utm_source=x", title: "a", ts: null, observed: false }, note: "" }, { claimRef: 0, polarity: "confirms", source: { url: "https://n.example/a/", title: "a", ts: null, observed: false }, note: "" }] }), deps(NOW + H));
+      expect(r2.created).toBe(false);
+      expect(r2.thesis.headRev).toBe(2);
+      const m = (await readMemory(store, ETH))!;
+      expect(m.thesis.stance).toBe("short");
+      expect(m.revisions.map((r) => r.rev)).toEqual([2, 1]);
+      expect(m.claims.map((c) => c.id)).toEqual([r2.addedClaims[0]!.id]);
+      expect(m.evidence).toHaveLength(2);
+      // The same page for the same claim is one row.
+      await revise(store, ETH, rev({ evidence: [{ claimRef: r2.addedClaims[0]!.id, polarity: "confirms", source: { url: "https://n.example/a#top", title: "a", ts: null, observed: false }, note: "" }], addClaims: [] }), deps(NOW + 2 * H));
+      expect((await readMemory(store, ETH))!.evidence).toHaveLength(2);
+      expect((await listTheses(store, { status: "open" })).items.map((i) => i.thesis.headRev)).toEqual([3]);
+    });
+
+    test("refusals write nothing: no_invalidation, retire_not_live, bad_claim_ref", async () => {
+      const store = new ThesisStore(make());
+      const code = async (p: Promise<unknown>) => p.then(() => null, (e: LedgerError) => e.code);
+      expect(await code(revise(store, ETH, rev({ addClaims: [] }), deps()))).toBe("no_invalidation");
+      expect(await readMemory(store, ETH)).toBeNull();
+      const r1 = await revise(store, ETH, rev(), deps());
+      expect(await code(revise(store, ETH, rev({ addClaims: [], retireClaimIds: [r1.addedClaims[0]!.id] }), deps()))).toBe("no_invalidation");
+      expect(await code(revise(store, ETH, rev({ retireClaimIds: ["nope"] }), deps()))).toBe("retire_not_live");
+      expect(await code(revise(store, ETH, rev({ evidence: [{ claimRef: 3, polarity: "neutral", source: { url: "https://a.example", title: "", ts: null, observed: false }, note: "" }] }), deps()))).toBe("bad_claim_ref");
+      expect((await readMemory(store, ETH))!.thesis.headRev).toBe(1);
+    });
+
+    test("racing writers: two first revisions open one thesis and neither is lost; eight at once all land in order", async () => {
+      const store = new ThesisStore(make());
+      const both = await Promise.all([revise(store, ETH, rev({ reason: "a" }), deps()), revise(store, ETH, rev({ reason: "b" }), deps())]);
+      expect(both.filter((r) => r.created)).toHaveLength(1);
+      const all = await Promise.all(Array.from({ length: 8 }, (_, i) => revise(store, ETH, rev({ reason: `w${i}`, addClaims: [] }), deps())));
+      const m = (await readMemory(store, ETH))!;
+      expect(m.thesis.headRev).toBe(10);
+      expect(new Set(all.map((r) => r.revision.rev)).size).toBe(8);
+      expect((await store.read(ETH))!.theses).toHaveLength(1);
+      expect((await store.read(ETH))!.theses[0]!.revisions.map((r) => r.rev)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect((await store.index()).map((i) => i.ids.length)).toEqual([1]);
+    });
+
+    test("close: final operator revision; a second close is not_open; a new revision opens a fresh thesis", async () => {
+      const store = new ThesisStore(make());
+      const r1 = await revise(store, ETH, rev(), deps());
+      const closed = await closeThesis(store, r1.thesis.id, "done", deps());
+      expect(closed).toMatchObject({ status: "closed", headRev: 2 });
+      expect((await readMemory(store, ETH))!.head).toMatchObject({ author: "operator", reason: "done" });
+      await expect(closeThesis(store, r1.thesis.id, "again", deps())).rejects.toMatchObject({ code: "not_open" });
+      await expect(closeThesis(store, "missing", "x", deps())).rejects.toMatchObject({ code: "not_found" });
+      const r2 = await revise(store, ETH, rev(), deps());
+      expect(r2.created).toBe(true);
+      expect(r2.thesis.id).not.toBe(r1.thesis.id);
+      expect((await listTheses(store)).items.map((i) => i.thesis.status).sort()).toEqual(["closed", "open"]);
+    });
+
+    test("bounded growth: evidence past the cap drops the oldest rows; revisions are never trimmed", async () => {
+      const store = new ThesisStore(make());
+      await revise(store, ETH, rev(), deps());
+      const src = (i: number) => ({ claimRef: null, polarity: "neutral" as const, source: { url: `https://n.example/${i}`, title: "", ts: null, observed: false }, note: "" });
+      for (let b = 0; b < 8; b++) await revise(store, ETH, rev({ addClaims: [], evidence: Array.from({ length: 30 }, (_, i) => src(b * 30 + i)) }), deps(NOW + b));
+      const rec = (await store.read(ETH))!.theses[0]!;
+      expect(rec.evidence).toHaveLength(EVIDENCE_CAP);
+      expect(rec.evidenceTrimmed).toBe(240 - EVIDENCE_CAP);
+      expect((rec.evidence[0]!.source as { url: string }).url).toBe(`https://n.example/${240 - EVIDENCE_CAP}`);
+      expect(rec.revisions).toHaveLength(9);
+    });
+  });
+
+// ---------- checks ----------
+
+function snap(coin: string, over: Partial<CoinSnapshot> = {}): CoinSnapshot {
+  return {
+    coin, t: iso(NOW), mark: 100,
+    chg: { m15: 0, h1: 0, h4: 0, h24: 0 }, atrPct: { h1: 1, d1: 3 }, z: { m15: 0.5, h1: -2.2 },
+    funding: { hl: 12, binance: 10, bybit: null, okx: 8, spread: 4 },
+    oi: { hlCoins: 1, hlUsd: 100, hl: { h1: null, h4: null, h24: null }, cex: null, h1: -1, h4: -5, h24: 3 },
+    longShort: { binanceAccounts: 1.8, binanceTop: null, bybitAccounts: null }, takerBuyPct: { h1: 55, h4: null },
+    liq: { venue: "okx", long1h: 2_000_000, short1h: 0, long4h: 0, short4h: 0, windowMin: 60 },
+    clusters: { tracked: null, estimated: null }, zones: [], sweeps: [], levelSweep: null, ...over,
+  };
+}
+/** 1h bars ending at the last closed hour before NOW, closes from `closes` (oldest first). */
+const bars = (closes: number[]): Bar[] => closes.map((c, i) => ({ t: NOW - (closes.length - i) * H, o: c, h: c, l: c, c, v: 1 }));
+const tape = (coins: Record<string, Partial<CoinTape>>): Tape => ({ now: NOW, coins: Object.fromEntries(Object.entries(coins).map(([k, v]) => [k, { snapshot: snap(k), bars1h: [], oiRing: [], ...v }])) });
+
+describe("check evaluators", () => {
+  const T = tape({
+    ETH: { snapshot: snap("ETH", { mark: 2050 }), bars1h: bars([2100, 2080, 2060, 2040, 2050]), oiRing: [{ t: NOW - 4 * H, oi: 100 }, { t: NOW - H, oi: 95 }, { t: NOW, oi: 90 }] },
+    BTC: { snapshot: snap("BTC", { mark: 101 }), bars1h: bars([100, 100, 100, 100, 100]) },
+    SOL: { snapshot: snap("SOL", { funding: { hl: -15, binance: null, bybit: null, okx: null, spread: null }, liq: null }) },
+  });
+  const cases: Array<[string, ThesisCheck, "supported" | "contradicted" | "unknown", number | null]> = [
+    ["price above level", { kind: "price_vs_level", asset: "ETH", op: ">", level: 2000 }, "supported", 2050],
+    ["price below level", { kind: "price_vs_level", asset: "ETH", op: "<", level: 2000 }, "contradicted", 2050],
+    ["untracked coin", { kind: "price_vs_level", asset: "DOGE", op: "<", level: 1 }, "unknown", null],
+    ["held above for 4h", { kind: "price_held", asset: "ETH", op: ">", level: 2030, window_h: 4 }, "supported", 2050],
+    ["held fails on one close", { kind: "price_held", asset: "ETH", op: ">", level: 2050, window_h: 4 }, "contradicted", 2040],
+    ["held: too few bars", { kind: "price_held", asset: "ETH", op: ">", level: 1, window_h: 24 }, "unknown", null],
+    ["funding positive", { kind: "funding_sign", asset: "ETH", sign: "positive" }, "supported", 12],
+    ["funding negative on SOL", { kind: "funding_sign", asset: "SOL", sign: "negative" }, "supported", -15],
+    ["funding extreme", { kind: "metric_threshold", series: "funding_apr:ETH", op: ">=", value: 40 }, "contradicted", 12],
+    ["missing venue", { kind: "metric_threshold", series: "funding_apr_bybit:ETH", op: ">", value: 0 }, "unknown", null],
+    ["liquidations", { kind: "metric_threshold", series: "liq_long_1h_usd:ETH", op: ">", value: 1e6 }, "supported", 2e6],
+    ["no liq feed", { kind: "metric_threshold", series: "liq_long_1h_usd:SOL", op: ">", value: 0 }, "unknown", null],
+    ["OI change from the ring", { kind: "oi_change", asset: "ETH", window_h: 4, op: "<=", pct: -5 }, "supported", -10],
+    ["OI change from the snapshot", { kind: "oi_change", asset: "BTC", window_h: 4, op: "<", pct: 0 }, "supported", -5],
+    ["OI change, no data for the window", { kind: "oi_change", asset: "BTC", window_h: 12, op: "<", pct: 0 }, "unknown", null],
+    ["rel move vs BTC", { kind: "rel_move", asset: "ETH", vs: "BTC", window_h: 4, op: "<", pct: 0 }, "supported", (2050 / 2100 - 1) * 100 - 1],
+    ["rel move, no bars for vs", { kind: "rel_move", asset: "ETH", vs: "SOL", window_h: 4, op: "<", pct: 0 }, "unknown", null],
+    ["event checks", { kind: "event_exists", query: "ETF", since_h: 24 }, "unknown", null],
+    ["unknown", { kind: "unknown" }, "unknown", null],
+  ];
+  for (const [label, check, status, value] of cases)
+    test(label, () => {
+      const r = evaluateCheck(check, T);
+      expect(r.status).toBe(status);
+      if (value == null) expect(r.evidence?.value ?? null).toBeNull();
+      else expect(r.evidence!.value as number).toBeCloseTo(value, 4);
+    });
+});
+
+// ---------- recheck and alerts ----------
+
+describe("recheck", () => {
+  const price = (mark: number) => tape({ ETH: { snapshot: snap("ETH", { mark }) } });
+
+  test("a flip writes one tape row; a triggered invalidation invalidates with a system revision", async () => {
+    const store = new ThesisStore(new MemoryKv());
+    await revise(store, ETH, rev({ addClaims: [inv(2000), { kind: "claim", text: "funding stays positive", check: { kind: "funding_sign", asset: "ETH", sign: "positive" } }] }), deps());
+    let rec = (await store.read(ETH))!.theses[0]!;
+    let r = recheckRecord(rec, price(2050), () => `e${++seq}`);
+    expect(r.flips.map((f) => [f.from, f.to])).toEqual([["unknown", "clear"], ["unknown", "supported"]]);
+    expect(rec.evidence.filter((e) => e.kind === "tape").map((e) => e.polarity)).toEqual(["confirms", "confirms"]);
+    // Same reading again: no flip, nothing to write within the refresh window.
+    expect(recheckRecord(rec, price(2050), () => "x")).toMatchObject({ changed: false, flips: [] });
+    r = recheckRecord(rec, price(1990), () => `e${++seq}`);
+    expect(r.invalidated).toBe(true);
+    expect(rec.thesis.status).toBe("invalidated");
+    expect(rec.revisions.at(-1)).toMatchObject({ author: "system", rev: 2 });
+    expect(rec.revisions.at(-1)!.reason).toContain("ETH under 2000");
+    rec = structuredClone(rec);
+    expect(recheckRecord(rec, price(1900), () => "x").changed).toBe(false);
+  });
+
+  test("the watch pass: each break pushed once, only after delivery; quiet hours and a failed send hold it", async () => {
+    const store = new ThesisStore(new MemoryKv());
+    await revise(store, ETH, rev({ addClaims: [inv(2000), { kind: "claim", text: "funding stays positive", check: { kind: "funding_sign", asset: "ETH", sign: "positive" } }] }), deps());
+    const sent: string[] = [];
+    let ok = true;
+    const push = async (title: string, body: string) => (ok ? (sent.push(`${title}\n${body}`), true) : false);
+    const neg = tape({ ETH: { snapshot: snap("ETH", { mark: 2050, funding: { hl: -5, binance: null, bybit: null, okx: null, spread: null } }) } });
+    // Quiet hours: nothing pushed, nothing marked.
+    let r = await recheckOpenTheses({ ...deps(), store, tape: neg, push, quiet: true });
+    expect(r).toMatchObject({ checked: 1, flips: 2, alerts: 0, deferred: 1 });
+    // A failed send is an error and is tried again.
+    ok = false;
+    r = await recheckOpenTheses({ ...deps(), store, tape: neg, push });
+    expect(r.errors).toHaveLength(1);
+    ok = true;
+    r = await recheckOpenTheses({ ...deps(), store, tape: neg, push });
+    expect(r.alerts).toBe(1);
+    expect(sent).toEqual([expect.stringContaining("Thesis claim broke: ETH\nClaim contradicted: funding stays positive. Observed -5")]);
+    r = await recheckOpenTheses({ ...deps(), store, tape: neg, push });
+    expect(r.alerts).toBe(0);
+    // The invalidation breaks later: one more push, naming the invalidation.
+    const below = tape({ ETH: { snapshot: snap("ETH", { mark: 1990, funding: { hl: -5, binance: null, bybit: null, okx: null, spread: null } }) } });
+    ok = false;
+    r = await recheckOpenTheses({ ...deps(), store, tape: below, push });
+    expect(r.invalidated).toBe(1);
+    ok = true;
+    // The thesis is no longer open; its unsent invalidation push still goes, once.
+    r = await recheckOpenTheses({ ...deps(), store, tape: below, push });
+    expect(r).toMatchObject({ checked: 0, alerts: 1 });
+    expect(sent.at(-1)).toContain("Thesis invalidated: ETH\nInvalidation triggered: ETH under 2000. Observed 1990");
+    expect((await recheckOpenTheses({ ...deps(), store, tape: below, push })).alerts).toBe(0);
+  });
+
+  test("a healed claim that breaks again is pushed again", async () => {
+    const store = new ThesisStore(new MemoryKv());
+    await revise(store, ETH, rev({ addClaims: [inv(1000), { kind: "claim", text: "over 2000", check: { kind: "price_vs_level", asset: "ETH", op: ">", level: 2000 } }] }), deps());
+    let n = 0;
+    const push = async () => (n++, true);
+    for (const m of [1990, 1980, 2010, 1990]) await recheckOpenTheses({ ...deps(), store, tape: price(m), push });
+    expect(n).toBe(2);
+  });
+});
+
+// ---------- bridges ----------
+
+describe("bridges", () => {
+  test("polarity: direction against stance", () => {
+    expect(directionPolarity("up", "long")).toBe("confirms");
+    expect(directionPolarity("down", "short")).toBe("confirms");
+    expect(directionPolarity("down", "long")).toBe("contradicts");
+    expect(directionPolarity("up", "short")).toBe("contradicts");
+    expect(directionPolarity(null, "long")).toBe("neutral");
+    expect(directionPolarity("up", "neutral")).toBe("neutral");
+  });
+
+  const ev = (over: Partial<RadarEvent>): RadarEvent => ({ id: "x", t: iso(NOW), coin: "ETH", kind: "move_2sigma", severity: "high", text: "ETH last 1h bar -3.1σ", facts: { z: -3.1 }, ...over });
+
+  test("signals attach to an open thesis only, once, with the signal's direction; never open a thesis", async () => {
+    const store = new ThesisStore(new MemoryKv());
+    expect(await bridgeSignals({ ...deps(), store }, [ev({})])).toBe(0);
+    expect(await readMemory(store, ETH)).toBeNull();
+    await revise(store, ETH, rev(), deps());
+    const events = [ev({}), ev({ kind: "funding_extreme", t: iso(NOW + 1000), facts: {} }), ev({ coin: "BTC" })];
+    expect(await bridgeSignals({ ...deps(), store }, events)).toBe(2);
+    expect(await bridgeSignals({ ...deps(), store }, events)).toBe(0);
+    const rows = (await readMemory(store, ETH))!.evidence.filter((e) => e.kind === "record");
+    expect(rows.map((e) => [e.polarity, (e.source as { table: string }).table])).toEqual([["neutral", "signals"], ["contradicts", "signals"]]);
+    expect((rows[1]!.source as { id: string }).id).toMatch(/^signals\/2026-11-29\/120000-ETH-move_2sigma\.json$/);
+  });
+
+  test("narrative tags on a scan idea attach once per narrative view", async () => {
+    const store = new ThesisStore(new MemoryKv());
+    await revise(store, ETH, rev(), deps());
+    const tag = { slug: "eth-etf", title: "ETH ETF flows", outcome: "", odds: 0.7, horizon: "long" as const, expected: "up" as const, expectedBy: null, alignment: "with" as const, crowd: null };
+    const idea = { coin: "ETH", side: "long", setup: "flush_reversion", narratives: { tags: [tag, { ...tag, slug: "flat", expected: null, alignment: "none" as const }], alignment: "with", note: "" } } as unknown as Idea;
+    expect(await bridgeIdeaNarratives({ ...deps(), store }, [idea, { ...idea, coin: "SOL" } as Idea], iso(NOW))).toBe(1);
+    expect(await bridgeIdeaNarratives({ ...deps(), store }, [idea], iso(NOW))).toBe(0);
+    const row = (await readMemory(store, ETH))!.evidence.find((e) => e.kind === "record")!;
+    expect(row).toMatchObject({ polarity: "confirms", source: { table: "narratives", id: "eth-etf" } });
+  });
+});
+
+// ---------- migration of the old per-coin theses ----------
+
+describe("migration", () => {
+  const row = (over: Partial<Thesis> = {}): Thesis => ({ coin: "ETH", bias: "long", text: "Range low holds", invalidation: 1700, review_by: "2026-12-01", updated: iso(NOW - 24 * H), ...over });
+
+  test("invalidation: a price check with a level and a side, else an unknown check", () => {
+    expect(legacyInvalidation(row()).check).toEqual({ kind: "price_vs_level", asset: "ETH", op: "<", level: 1700 });
+    expect(legacyInvalidation(row({ bias: "short", invalidation: 2500 })).check).toMatchObject({ op: ">", level: 2500 });
+    expect(legacyInvalidation(row({ invalidation: null })).check.kind).toBe("unknown");
+    expect(legacyInvalidation(row({ bias: "neutral" })).check.kind).toBe("unknown");
+  });
+
+  for (const [name, make] of backends)
+    test(`once per row version, operator-authored, old rows untouched, racing instances write one revision (${name})`, async () => {
+      const store = new ThesisStore(make());
+      const rows = [row(), row({ coin: "SOL", bias: "short", text: "", invalidation: null })];
+      const frozen = structuredClone(rows);
+      const done = await Promise.all([syncLegacy(store, rows, deps()), syncLegacy(new ThesisStore(store.kv), rows, deps())]);
+      expect(done.flat().sort()).toEqual(["ETH", "SOL"]);
+      expect(rows).toEqual(frozen);
+      const eth = (await readMemory(store, ETH))!;
+      expect(eth.head).toMatchObject({ author: "operator", stance: "long", summary: "Range low holds", rev: 1, at: rows[0]!.updated });
+      expect(eth.claims[0]!.check).toEqual({ kind: "price_vs_level", asset: "ETH", op: "<", level: 1700 });
+      expect((await readMemory(store, { kind: "asset", key: "SOL" }))!.claims[0]!.check.kind).toBe("unknown");
+      expect(await syncLegacy(new ThesisStore(store.kv), rows, deps())).toEqual([]);
+      // The view shows the row as written while the ledger head is that row.
+      expect(legacyView(await store.all(), rows)).toEqual([...rows].sort((a, b) => a.coin.localeCompare(b.coin)));
+      // An edit on the old page is a new revision that retires only what the last sync added.
+      const agent = await revise(store, ETH, rev({ addClaims: [{ kind: "claim", text: "funding positive", check: { kind: "funding_sign", asset: "ETH", sign: "positive" } }] }), deps());
+      const edited = [row({ invalidation: 1800, updated: iso(NOW) }), rows[1]!];
+      expect(await syncLegacy(store, edited, deps())).toEqual(["ETH"]);
+      const after = (await readMemory(store, ETH))!;
+      expect(after.thesis.headRev).toBe(3);
+      expect(after.claims.map((c) => c.text)).toEqual(["funding positive", expect.stringContaining("1800")]);
+      expect(agent.addedClaims[0]!.id).toBe(after.claims[0]!.id);
+    });
+
+  test("userTheses: an agent's head shows through in the old shape", async () => {
+    const kv = new MemoryKv();
+    const rows = [row()];
+    expect(await userTheses(kv, rows)).toEqual(rows);
+    await revise(new ThesisStore(kv), ETH, rev({ stance: "short", summary: "Lost the range", addClaims: [{ kind: "invalidation", text: "over 2200", check: { kind: "price_vs_level", asset: "ETH", op: ">", level: 2200 } }] }), deps(NOW + H));
+    expect(await userTheses(kv, rows)).toEqual([{ coin: "ETH", bias: "short", text: "Lost the range", invalidation: 1700, review_by: "2026-12-01", updated: iso(NOW + H) }]);
+  });
+});
+
+// ---------- routes ----------
+
+describe("routes", () => {
+  async function setup() {
+    const kv = new MemoryKv();
+    const ks = new KeyStore(kv);
+    const writeKey = (await ks.create("claude", ["journal:read", "journal:write"])).key;
+    const readKey = (await ks.create("reader", ["journal:read"])).key;
+    const app = createApp({ env: {}, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW } });
+    const call = (path: string, init: { method?: string; key?: string; json?: unknown } = {}) =>
+      app(new Request(`https://desk.example${path}`, { method: init.method ?? "GET", headers: init.key ? { authorization: `Bearer ${init.key}` } : {}, body: init.json === undefined ? undefined : JSON.stringify(init.json) }));
+    return { kv, call, writeKey, readKey };
+  }
+  const body = { stance: "long", summary: "Range low holds", reason: "first", addClaims: [{ kind: "invalidation", text: "ETH under 2000", check: { kind: "price_vs_level", asset: "ETH", op: "<", level: 2000 } }] };
+
+  test("operator: revise (201 then 200), list, read, close; refusals carry code or field", async () => {
+    const { call } = await setup();
+    let r = await call("/api/thesis/asset/eth/revise", { method: "POST", json: body });
+    expect(r.status).toBe(201);
+    const created = await r.json();
+    expect(created).toMatchObject({ created: true, thesis: { subject: { kind: "asset", key: "ETH" }, headRev: 1 }, revision: { author: "operator" } });
+    expect((await call("/api/thesis/asset/ETH/revise", { method: "POST", json: { ...body, addClaims: [] } })).status).toBe(200);
+    // As Vercel delivers it: rewritten to /api/server with the path in __path.
+    const list = await (await call("/api/server?__path=/api/thesis&status=open")).json();
+    expect(list.items).toHaveLength(1);
+    expect(Object.keys(list.items[0]).sort()).toEqual(["claims", "head", "thesis"]);
+    const mem = await (await call("/api/thesis/asset/ETH")).json();
+    expect(Object.keys(mem).sort()).toEqual(["claims", "evidence", "head", "revisions", "thesis"]);
+    r = await call("/api/thesis/asset/ETH/revise", { method: "POST", json: { ...body, addClaims: [], retireClaimIds: [mem.claims[0].id] } });
+    expect([r.status, (await r.json()).code]).toEqual([422, "no_invalidation"]);
+    r = await call("/api/thesis/asset/ETH/revise", { method: "POST", json: { ...body, bogus: 1 } });
+    expect([r.status, (await r.json()).field]).toEqual([400, "bogus"]);
+    r = await call("/api/thesis/asset/BTC");
+    expect([r.status, (await r.json()).code]).toEqual([404, "not_found"]);
+    r = await call(`/api/thesis/${created.thesis.id}/close`, { method: "POST", json: { reason: "done" } });
+    expect([r.status, (await r.json()).thesis.status]).toEqual([200, "closed"]);
+    r = await call(`/api/thesis/${created.thesis.id}/close`, { method: "POST", json: { reason: "again" } });
+    expect([r.status, (await r.json()).code]).toEqual([409, "not_open"]);
+  });
+
+  test("agent API: read scope reads, write scope revises as agent, nobody closes with a key", async () => {
+    const { call, writeKey, readKey } = await setup();
+    expect((await call("/api/v1/thesis/asset/ETH/revise", { method: "POST", key: readKey, json: body })).status).toBe(403);
+    const r = await call("/api/v1/thesis/asset/ETH/revise", { method: "POST", key: writeKey, json: body });
+    expect(r.status).toBe(201);
+    const out = await r.json();
+    expect(out.revision.author).toBe("agent");
+    expect((await call("/api/v1/thesis/asset/ETH", { key: readKey })).status).toBe(200);
+    expect((await (await call("/api/v1/thesis?status=open", { key: readKey })).json()).items).toHaveLength(1);
+    const bad = await call("/api/v1/thesis/asset/ETH/revise", { method: "POST", key: writeKey, json: { ...body, retireClaimIds: ["nope"] } });
+    expect([bad.status, (await bad.json()).code]).toEqual([422, "retire_not_live"]);
+    expect((await call(`/api/v1/thesis/${out.thesis.id}/close`, { method: "POST", key: writeKey, json: { reason: "x" } })).status).toBe(403);
+    expect((await call("/api/v1/thesis/asset/SOL", { key: readKey })).status).toBe(404);
+  });
+});

@@ -16,6 +16,8 @@ import { loadNarratives } from "./narratives-load.ts";
 import { notify } from "./notify.ts";
 import { fireRoutine } from "./routine.ts";
 import { emptyState, scan, type State } from "./scan.ts";
+import { bridgeIdeaNarratives } from "./thesis/bridge.ts";
+import { ThesisStore } from "./thesis/store.ts";
 import type { Report } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
@@ -107,6 +109,11 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     await step("routine", async () => {
       const r = await fireRoutine(report, env, f);
       return `${r.status}, ${r.detail}${r.sessionUrl ? ` (${r.sessionUrl})` : ""}`;
+    });
+    // Narratives the scan tagged on an idea attach to the coin's open thesis (src/thesis/bridge.ts); never opens one.
+    await step("theses", async () => {
+      const n = await bridgeIdeaNarratives({ store: new ThesisStore(kv), now: () => new Date(now), log: (m) => log.push(`theses: ${m}`) }, report.ideas, new Date(now).toISOString());
+      return n ? `${n} narrative row(s) attached` : null;
     });
     return { status: "done", report, log };
   } finally {

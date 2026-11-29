@@ -24,7 +24,10 @@ import { normalizeCoins, parseBranchConfig } from "../branches/config.ts";
 import { cachedCandles, type loadCandles } from "../branches/candles.ts";
 import { NoPriceDataError, runBranch } from "../branches/sim.ts";
 import { Branches } from "../branches/store.ts";
-import { parseThesisInput, cleanCoin } from "./thesis.ts";
+import { parseThesisInput, cleanCoin, type Thesis } from "./thesis.ts";
+import { userTheses } from "../thesis/legacy.ts";
+import { thesisErrorResponse, thesisService } from "../thesis/service.ts";
+import { closeThesis, readMemory } from "../thesis/ledger.ts";
 import { LockedError, generate, researchEnabled, type ResearchDeps } from "../research/run.ts";
 import { ResearchStore } from "../research/store.ts";
 import { IntelStore } from "../intel/store.ts";
@@ -110,6 +113,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const research = new ResearchStore(journal.kv);
   const intel = new IntelStore(journal.kv);
   const evalStore = new EvalStore(journal.kv);
+  const ledger = thesisService(journal.kv);
   const researchOn = researchEnabled(env);
   // The agent API (REST /api/v1/*, MCP /api/mcp, cron /api/cron/session-end) authenticates with its own bearer keys.
   const agentApi = createAgentApi({ env, kv: journal.kv, ...(deps.agent ?? {}) });
@@ -136,11 +140,14 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   }
 
   /** The calm checks for a plan against the journal as saved; losing closes not yet in the cooldown count too. */
-  function planChecks(d: JournalData, meta: Meta, cd: CooldownDoc, p: PlanInput, now: number): PlanChecks {
+  /** `theses`: his theses as the plan form reads them (userTheses: the ledger's open asset theses, src/thesis/legacy.ts). */
+  function planChecks(d: JournalData, meta: Meta, cd: CooldownDoc, p: PlanInput, now: number, theses: Thesis[]): PlanChecks {
     const c = context(d, meta, now);
     const cooldown = cooldownView(applyStops(cd, c.rows, c.G, now).doc, now);
-    return checkPlan(p, { rows: c.rows, stats: c.stats, G: c.G, now, regime: regimeFit(c.reg?.m ?? null, p.pair, p.side), propr: c.live, cooldown, theses: d.theses });
+    return checkPlan(p, { rows: c.rows, stats: c.stats, G: c.G, now, regime: regimeFit(c.reg?.m ?? null, p.pair, p.side), propr: c.live, cooldown, theses });
   }
+  /** The per-coin theses every reader takes, from the ledger (the old rows synced in first). */
+  const thesesNow = async (d?: JournalData) => userTheses(journal.kv, (d ?? (await journal.read())).theses);
 
   /** A placed plan's journal trade: average entry, the stop's loss as risk, the ladder and the plan's id. */
   function tradeFromPlan(plan: Plan, checks: PlanChecks, filled: boolean, now: number): Trade {
@@ -172,7 +179,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     };
   }
 
-  function state(d: JournalData, meta: Meta, cd: CooldownDoc = emptyCooldown()) {
+  function state(d: JournalData, meta: Meta, cd: CooldownDoc = emptyCooldown(), theses: Thesis[] = d.theses) {
     const c = context(d, meta);
     const pend = pendingLoosen(c.d.gate, c.now);
     const p = meta.propr;
@@ -185,7 +192,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       rows: c.rows.slice().reverse(),
       stats: c.stats,
       payouts: c.d.payouts,
-      theses: c.d.theses,
+      theses,
       plans: c.d.plans.slice().sort((a, b) => b.created.localeCompare(a.created)).slice(0, 50).map((p) => planView(p, c.now)),
       cooldown: cooldownView(cd, c.now),
       propr: { enabled: proprOn, readAt: p.live?.readAt ?? null, error: p.error, last: p.last, live: p.live ? { ...p.live, openRiskUsd: Number.isFinite(p.live.openRiskUsd) ? p.live.openRiskUsd : null } : null },
@@ -203,8 +210,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   }
   async function fullState() {
     const d = await journal.read();
-    const [cd, note, review] = await Promise.all([reconcile(d), research.latest("note").catch(() => null), research.latest("review").catch(() => null)]);
-    return { ...state(d, await journal.meta(), cd), research: { enabled: researchOn, note, review } };
+    const [cd, note, review, theses] = await Promise.all([reconcile(d), research.latest("note").catch(() => null), research.latest("review").catch(() => null), thesesNow(d)]);
+    return { ...state(d, await journal.meta(), cd, theses), research: { enabled: researchOn, note, review } };
   }
 
   // ---------- Propr and regime reads, when due ----------
@@ -410,7 +417,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     if (method === "POST" && path === "/api/plans/check") {
       const p = parsePlanInput((await req.json().catch(() => ({}))) as Record<string, unknown>);
       const now = Date.now();
-      return json({ checks: planChecks(await journal.read(), await journal.meta(), await readCooldown(journal.kv, now), p, now) });
+      const d = await journal.read();
+      return json({ checks: planChecks(d, await journal.meta(), await readCooldown(journal.kv, now), p, now, await thesesNow(d)) });
     }
 
     if (method === "POST" && path === "/api/plans") {
@@ -419,9 +427,10 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const now = Date.now();
       const meta = await journal.meta();
       const cd = await readCooldown(journal.kv, now);
+      const theses = await thesesNow();
       // Checked and saved in one change, so two quick taps can't both pass.
       const plan = await journal.update((d) => {
-        const checks = planChecks(d, meta, cd, p, now);
+        const checks = planChecks(d, meta, cd, p, now, theses);
         const plan: Plan = {
           id: newId(),
           created: new Date(now).toISOString(),
@@ -481,11 +490,12 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         const now = Date.now();
         const meta = await journal.meta();
         const cd = await readCooldown(journal.kv, now);
+        const theses = await thesesNow();
         const r = await journal.update((d) => {
           const x = d.plans.find((y) => y.id === id);
           if (!x) return missing;
           if (x.status === "placed") return "This plan is already placed.";
-          const checks = planChecks(d, meta, cd, { account: x.account, pair: x.pair, side: x.side, ladder: x.ladder, stop: x.stop, target: x.target }, now);
+          const checks = planChecks(d, meta, cd, { account: x.account, pair: x.pair, side: x.side, ladder: x.ladder, stop: x.stop, target: x.target }, now, theses);
           x.checks = checks;
           if (!checks.ok) {
             x.status = "refused";
@@ -515,6 +525,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const meta = await journal.meta();
       const now = Date.now();
       const cd = await readCooldown(journal.kv, now);
+      const theses = await thesesNow();
       const t = await journal.update((d) => {
         // Gated against the journal as saved, inside the same change, so two quick taps can't both slip through.
         const g = gateFor(d, meta, draft, now);
@@ -524,7 +535,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         const dist = draft.stop != null ? Math.abs(draft.entry - draft.stop) : 0;
         const accountSize = context(d, meta, now).stats[draft.account].size;
         const units = dist > 0 ? (accountSize * m.risk) / 100 / dist : 1;
-        const calm = planChecks(d, meta, cd, { account: draft.account, pair: draft.pair, side: draft.side, ladder: [{ price: draft.entry, size: units }], stop: draft.stop, target: draft.target, leverage: draft.leverage }, now);
+        const calm = planChecks(d, meta, cd, { account: draft.account, pair: draft.pair, side: draft.side, ladder: [{ price: draft.entry, size: units }], stop: draft.stop, target: draft.target, leverage: draft.leverage }, now, theses);
         if ((kind === "open" || kind === "planned") && (!m.go || !calm.ok)) kind = "attempt";
         const t: Trade = {
           id: newId(),
@@ -754,7 +765,28 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       return bad("Method not allowed", 405);
     }
 
-    // ---------- Theses: his own, per coin ----------
+    // ---------- Thesis ledger (docs/THESIS.md): one living thesis per subject; the operator's routes ----------
+
+    if (path === "/api/thesis" || path.startsWith("/api/thesis/")) {
+      const parts = path.split("/").slice(3).map(decodeURIComponent);
+      try {
+        // Without Vercel's rewrite parameter (pathOf), which the strict listing would refuse.
+        if (method === "GET" && parts.length === 0) return json(await ledger.list(Object.fromEntries([...new URL(req.url).searchParams].filter(([k]) => k !== "__path"))));
+        if (method === "GET" && parts.length === 2) return json(await ledger.read(parts[0], parts[1]));
+        if (method === "POST" && parts.length === 3 && parts[2] === "revise") {
+          const r = await ledger.revise(parts[0], parts[1], await req.json().catch(() => null), "operator");
+          return json(r, r.created ? 201 : 200);
+        }
+        if (method === "POST" && parts.length === 2 && parts[1] === "close") return json(await ledger.close(parts[0], await req.json().catch(() => null)));
+      } catch (e) {
+        const t = thesisErrorResponse(e);
+        if (t) return json(t.body, t.status);
+        throw e;
+      }
+      return bad("Not found", 404);
+    }
+
+    // ---------- Theses: his own, per coin (the old Theses page; the rows sync into the ledger, src/thesis/legacy.ts) ----------
 
     const thm = /^\/api\/theses\/([^/]+)$/.exec(path);
     if (thm) {
@@ -773,7 +805,11 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
           d.theses = d.theses.filter((t) => t.coin !== coin);
           return d.theses.length !== n;
         });
-        return found ? json({ state: await fullState() }) : bad("No thesis for that coin", 404);
+        // Removing it on the page closes the coin's open ledger thesis (an operator act), whoever wrote its head.
+        const open = coin ? (await readMemory(ledger.store, { kind: "asset", key: coin }))?.thesis : null;
+        if (open?.status === "open") await closeThesis(ledger.store, open.id, "Removed on the Theses page.", { now: () => new Date() });
+        else if (!found) return bad("No thesis for that coin", 404);
+        return json({ state: await fullState() });
       }
       return bad("Method not allowed", 405);
     }

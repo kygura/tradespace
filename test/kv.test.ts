@@ -3,36 +3,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FileKv, MemoryKv, REDIS_TIMEOUT_MS, RedisKv, type Kv } from "../src/journal/store.ts";
-
-/** Upstash's REST API for the commands the store sends: one JSON array per POST, `{ result }` back. */
-function fakeUpstash(clock: () => number) {
-  const m = new Map<string, { v: string; exp: number }>();
-  const live = (k: string) => {
-    const e = m.get(k);
-    if (e && e.exp <= clock()) m.delete(k);
-    return m.get(k);
-  };
-  const inits: RequestInit[] = [];
-  const f = (async (_url: string, init: RequestInit = {}) => {
-    inits.push(init);
-    const [cmd, key, val, ...rest] = JSON.parse(String(init.body)) as string[];
-    let result: unknown = null;
-    if (cmd === "GET") result = live(key!)?.v ?? null;
-    else if (cmd === "DEL") result = m.delete(key!) ? 1 : 0;
-    else if (cmd === "SET") {
-      const nx = rest.includes("NX");
-      const px = rest.indexOf("PX");
-      if (nx && live(key!)) result = null;
-      else {
-        m.set(key!, { v: val!, exp: px >= 0 ? clock() + Number(rest[px + 1]) : Infinity });
-        result = "OK";
-      }
-    } else return new Response(JSON.stringify({ error: `ERR unknown command ${cmd}` }), { status: 400 });
-    return new Response(JSON.stringify({ result }));
-  }) as unknown as typeof fetch;
-  return { f, inits };
-}
+import { CAS_SCRIPT, FileKv, MemoryKv, REDIS_TIMEOUT_MS, RedisKv, type Kv } from "../src/journal/store.ts";
+import { fakeUpstash } from "./fixtures/upstash.ts";
 
 const stores: Array<[string, (clock: () => number) => Kv]> = [
   ["memory", (clock) => new MemoryKv(clock)],
@@ -85,7 +57,37 @@ for (const [name, make] of stores)
     });
   });
 
+for (const [name, make] of stores)
+  describe(`Kv compare-and-set (${name})`, () => {
+    test("an absent key is version 0; each write moves the version by one; a stale version is refused", async () => {
+      const kv = make(() => 1000);
+      expect(await kv.getVersioned("doc")).toEqual({ value: null, version: 0 });
+      expect(await kv.setIfVersion("doc", 0, { n: 1 })).toBe(true);
+      expect(await kv.getVersioned("doc")).toEqual({ value: { n: 1 }, version: 1 });
+      expect(await kv.setIfVersion("doc", 0, { n: 9 })).toBe(false);
+      expect(await kv.setIfVersion("doc", 1, { n: 2 })).toBe(true);
+      expect(await kv.getVersioned("doc")).toEqual({ value: { n: 2 }, version: 2 });
+    });
+
+    test("two writers from the same version: exactly one wins", async () => {
+      const kv = make(() => 1000);
+      await kv.setIfVersion("doc", 0, { n: 0 });
+      const won = await Promise.all([kv.setIfVersion("doc", 1, { by: "a" }), kv.setIfVersion("doc", 1, { by: "b" })]);
+      expect(won.filter(Boolean).length).toBe(1);
+      expect((await kv.getVersioned("doc")).version).toBe(2);
+    });
+  });
+
 describe("RedisKv", () => {
+  test("compare-and-set is one EVAL of the store's script; the read is one HMGET", async () => {
+    const { f, inits } = fakeUpstash(() => 0);
+    const kv = new RedisKv("https://x.upstash.io", "t", "p:", f);
+    await kv.setIfVersion("doc", 0, { a: 1 });
+    await kv.getVersioned("doc");
+    expect(JSON.parse(String(inits[0]!.body))).toEqual(["EVAL", CAS_SCRIPT, "1", "p:doc", "0", "1", '{"a":1}']);
+    expect(JSON.parse(String(inits[1]!.body))).toEqual(["HMGET", "p:doc", "v", "doc"]);
+  });
+
   test("the lock is one SET NX PX, and every call carries a timeout", async () => {
     const { f, inits } = fakeUpstash(() => 0);
     const kv = new RedisKv("https://x.upstash.io", "t", "p:", f);

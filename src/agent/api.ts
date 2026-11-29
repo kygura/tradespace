@@ -9,6 +9,7 @@ import { Refused, sessionEndSweep } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
 import type { Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
+import { thesisErrorResponse } from "../thesis/service.ts";
 import { handleMcp } from "./mcp.ts";
 import { TOOLS, toolByName, type Tool } from "./tools.ts";
 
@@ -46,6 +47,14 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
     if (id && trades && method === "POST") return body().then((b) => ({ tool: "journal_link_trade", args: { ...b, id: decodeURIComponent(id) } }));
     return null;
   }
+  const th = /^\/api\/v1\/thesis(?:\/([^/]+)\/([^/]+)(\/revise)?)?\/?$/.exec(path);
+  if (th) {
+    const [, kind, key, rev] = th;
+    if (!kind && method === "GET") return Promise.resolve({ tool: "thesis_list", args: q() });
+    if (kind && !rev && method === "GET") return Promise.resolve({ tool: "thesis_read", args: { kind: decodeURIComponent(kind), key: decodeURIComponent(key!) } });
+    if (kind && rev && method === "POST") return body().then((b) => ({ tool: "thesis_revise", args: { ...b, kind: decodeURIComponent(kind), key: decodeURIComponent(key!) } }));
+    return null;
+  }
   const p = /^\/api\/v1\/propr\/(account|positions|orders|ladder|cancel|close)\/?$/.exec(path);
   if (p) {
     const what = p[1]!;
@@ -74,11 +83,18 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
         out = await tool.run(args, { env, kv, journal, caller: { keyId: key?.id ?? "system", name: key?.name ?? "system" }, fetch: deps.fetch, now: deps.now });
         const st = (out as { status?: unknown } | null)?.status;
         if (st === "refused") status = 422;
+        else if (tool.statusOf) status = tool.statusOf(out);
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        status = e instanceof InputError ? 400 : e instanceof NotFound ? 404 : e instanceof Refused ? 409 : 502;
-        out = { error: msg };
-        if (status === 502) console.error(`agent tool ${tool.name}:`, msg);
+        const th = thesisErrorResponse(e);
+        if (th) {
+          status = th.status;
+          out = th.body;
+        } else {
+          status = e instanceof InputError ? 400 : e instanceof NotFound ? 404 : e instanceof Refused ? 409 : 502;
+          out = { error: msg };
+          if (status === 502) console.error(`agent tool ${tool.name}:`, msg);
+        }
       }
     }
     await audit(kv, { at: new Date(deps.now?.() ?? Date.now()).toISOString(), key_id: key?.id ?? null, key_name: key?.name ?? null, via, tool: tool.name, args, ok: status < 400, status, result: out, ms: Date.now() - t0 });
@@ -112,6 +128,8 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     if (isMcp) return handleMcp(req, key, (tool, args) => invoke(tool, args, key, "mcp"));
 
     const url = new URL(req.url);
+    // Closing a thesis is the operator's alone: the desk's session (POST /api/thesis/:id/close), never a key.
+    if (/^\/api\/v1\/thesis\/[^/]+\/close\/?$/.test(path)) return json({ error: "Closing a thesis is operator-only: close it on the desk (POST /api/thesis/:id/close with the desk's session).", code: "operator_only" }, 403);
     if (req.method === "GET" && (path === "/api/v1" || path === "/api/v1/" || path === "/api/v1/tools")) {
       return json({ key: { id: key.id, name: key.name, scopes: key.scopes }, tools: TOOLS.map((t) => ({ name: t.name, scope: t.scope, allowed: key.scopes.includes(t.scope), description: t.description, input: t.inputSchema })) });
     }
