@@ -31,6 +31,13 @@ const TRIGGER_RANGE: Record<Exclude<keyof Triggers, "cooldownMs" | "edgeAtr">, [
   fundingSpreadApr: [1, 2000],
   moveZ: [0.5, 10],
   moveHighZ: [0.5, 20],
+  moveResidZ: [0, 10],
+  moveResidHighZ: [0, 20],
+  crowdFundingZ: [0, 100],
+  crowdFundingPctile: [0.5, 1],
+  crowdMinApr: [0, 5000],
+  crowdOiPctile: [0, 1],
+  crowdMaxFollowZ: [-10, 10],
   liqUsd: [1_000, 1e10],
   liqOneSided: [0.5, 1],
 };

@@ -29,6 +29,20 @@ export const hlDex = (hl: string): string => (hl.includes(":") ? hl.slice(0, hl.
 /** Without radar/assets.json: CORE as crypto, with every source. */
 export const defaultAssets = (): Asset[] => CORE.map((s) => ({ symbol: s, class: "crypto" as const, venues: [], hl: s, cex: true }));
 
+/** The equity index perps an equity's moves are read net of, first listed first (src/watch/run.ts factors). */
+export const EQUITY_MARKETS = ["XYZ100", "SP500"];
+
+/** The market each asset's moves are read net of: BTC for crypto, the first equity index listed for equities; null for
+ * BTC and that index themselves. An equity with no index listed is read against BTC. */
+export function marketsOf(assets: Asset[]): Record<string, string | null> {
+  const have = new Set(assets.map((a) => a.symbol));
+  const index = EQUITY_MARKETS.find((s) => have.has(s)) ?? "BTC";
+  return Object.fromEntries(assets.map((a) => {
+    const m = a.class === "equity" ? index : "BTC";
+    return [a.symbol, m === a.symbol ? null : m];
+  }));
+}
+
 const obj = (x: unknown): Record<string, unknown> => (x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : {});
 const SYMBOL = /^[A-Z0-9]{1,20}$/;
 const HL = /^([a-z0-9]{1,12}:)?[A-Za-z0-9]{1,20}$/;

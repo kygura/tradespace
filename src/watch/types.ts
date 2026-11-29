@@ -40,8 +40,10 @@ export type CoinRaw = {
   funding: { binance: number | null; bybit: number | null; okx: number | null };
   /** CEX OI history at 15m, the first venue that answered. */
   cexOi: { venue: "binance" | "bybit"; points: OiPoint[] } | null;
-  /** CEX OI hourly over 7 days, for the estimated liquidation map. */
+  /** CEX OI hourly over 7 days, for the estimated liquidation map and crowded_asymmetry's OI leg. */
   cexOi1h: OiPoint[] | null;
+  /** Hyperliquid hourly funding rates over the last 7 days, oldest first (crowded_asymmetry's funding leg). */
+  fundingHist?: number[] | null;
   longShort: { binanceAccounts: number | null; binanceTop: number | null; bybitAccounts: number | null };
   taker: Array<{ t: number; buy: number; sell: number }> | null;
   liq: LiqSummary | null;
@@ -104,14 +106,35 @@ export type CoinSnapshot = {
   sweeps: SweepFlags[];
   /** A reclaimed sweep of an obvious level on the last closed 4h or 1d bar (src/levels.ts). */
   levelSweep: SweepRead | null;
+  /** Moves against the coin's own history and against BTC (measure.ts movesOf; absent on snapshots from before it). */
+  moves?: Moves;
+  /** Funding and OI against their own last 7 days (measure.ts crowdOf), null without that history. */
+  crowd?: Crowd | null;
 };
+
+type Wins = { h4: number | null; h24: number | null; h72: number | null };
+
+/** hypertrade's price_dislocation math on closed 1h bars: `z` is the 4h/24h/72h log return in robust sigmas of the
+ * coin's own same-length returns over 30 days; `vs` the market the residual removes (BTC for crypto, the Nasdaq-100
+ * perp for equities; null for those themselves, judged on their own move); `beta` the 30-day OLS beta of its 4h
+ * returns on that market's (clamped 0..2); `residualPct` the return left after beta × the market's (%), and
+ * `residualZ` that residual against the coin's own residual history. `barResidualZ` is the same residual z for the
+ * last closed 15m and 1h bar: the move_2sigma gate. Beta and residuals are null without the market's bars. */
+export type Moves = { z: Wins; vs: string | null; beta: number | null; residualPct: Wins; residualZ: Wins; barResidualZ: { m15: number | null; h1: number | null } };
+
+/** Funding now against its hourly history (percentile 0..1 and robust level z) and CEX OI in coins against its hourly
+ * history; `hours` is how much history each leg had (7 days at most). `z24h`: moves.z.h24. */
+export type Crowd = { fundingPctile: number; fundingZ: number | null; oiPctile: number; z24h: number | null; hours: { funding: number; oi: number } };
 
 export type RadarEvent = {
   id: string;
   t: string;
   coin: string;
-  kind: "edge" | "sweep_a" | "sweep_b" | "sweep_c" | "sweep_abc" | "oi_drop" | "funding_extreme" | "funding_spread" | "move_2sigma" | "liq_burst" | "line_close" | "level_sweep" | "narrative_crowded";
+  kind: "edge" | "sweep_a" | "sweep_b" | "sweep_c" | "sweep_abc" | "oi_drop" | "funding_extreme" | "funding_spread" | "move_2sigma" | "liq_burst" | "line_close" | "level_sweep" | "narrative_crowded" | "crowded_asymmetry";
   severity: Severity;
+  /** How far past the cut of its severity the reading is (1 = at the cut), for kinds with a numeric cut: ranks events
+   * of one severity across kinds (hypertrade's pastCut). */
+  pastCut?: number;
   side?: Side;
   zoneId?: string;
   /** One line of facts. Never a verdict. */

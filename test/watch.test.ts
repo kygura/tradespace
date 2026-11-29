@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Bar, OiPoint } from "../src/types.ts";
 import { bucketBounds, bucketIndex, clustersOf, estimateMap, liqPx } from "../src/watch/clusters.ts";
-import { pctChange, pushRing, zoneRead } from "../src/watch/measure.ts";
+import { crowdOf, movesOf, pctChange, pushRing, zoneRead } from "../src/watch/measure.ts";
 import { parseZones, rollEvents, signalPath, writeSignal } from "../src/watch/publish.ts";
 import { tick } from "../src/watch/run.ts";
 import { stepSweep, SWEEP } from "../src/watch/sweep.ts";
@@ -9,6 +9,7 @@ import { coinCandidates, dedupe, lastClosed, lineCandidates, TRIGGERS } from "..
 import { emptyWatchState, type CoinRaw, type CoinSnapshot, type RadarEvent, type Zone } from "../src/watch/types.ts";
 import { DEFAULT_ROUTINE_URL, isQuiet, queueWake, routineTarget, wake, wakeConfig, wakeText } from "../src/watch/wake.ts";
 import { toQueued } from "../src/watch/queue.ts";
+import { marketsOf } from "../src/watch/assets.ts";
 
 const M = 60_000;
 const H = 60 * M;
@@ -190,6 +191,159 @@ describe("triggers", () => {
   });
 });
 
+// ---------- moves vs BTC and crowded_asymmetry ----------
+
+/** Deterministic normal draws (mulberry32 + Box-Muller), so the synthetic tape is the same every run. */
+const normals = (seed: number) => {
+  let a = seed >>> 0;
+  const u = () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return (((t ^ (t >>> 14)) >>> 0) + 1) / 4294967297;
+  };
+  return () => Math.sqrt(-2 * Math.log(u())) * Math.cos(2 * Math.PI * u());
+};
+const NOW = Date.UTC(2026, 10, 27, 15, 0, 20); // a tick 20 s after the 15:00 close, as the watch runs
+const N15 = 45 * 96;
+/** 45 days of 15m log returns: BTC's (0.2% a bar), and each coin's as beta × BTC's plus its own noise (0.25%). The last
+ * bar has no noise of its own, so it is exactly the market's plus `shock` (BTC's shock reaches every coin by its beta). */
+function tape(betas: Record<string, number>, shock: Record<string, number> = {}): Record<string, number[]> {
+  const g = normals(7);
+  const btc = Array.from({ length: N15 }, () => 0.002 * g());
+  const out: Record<string, number[]> = { BTC: btc };
+  const last = N15 - 1;
+  for (const [coin, beta] of Object.entries(betas)) {
+    const own = normals([...coin].reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619), 2166136261));
+    out[coin] = btc.map((r, i) => beta * r + (i === last ? 0 : 0.0025 * own()));
+  }
+  for (const [coin, r] of Object.entries(shock)) {
+    if (coin !== "BTC") out[coin]![last]! += r;
+  }
+  if (shock.BTC) for (const [coin, rets] of Object.entries(out)) rets[last]! += (coin === "BTC" ? 1 : betas[coin]!) * shock.BTC;
+  return out;
+}
+/** A coin's raw from its 15m returns: 15m bars (last 72h) and the 1h bars built from them (45 days), all closed by NOW. */
+function rawFrom(coin: string, rets: number[], px0: number, over: Partial<CoinRaw> = {}): CoinRaw {
+  const start = Math.floor(NOW / H) * H - N15 * 15 * M;
+  let px = px0;
+  const b15 = rets.map((r, i) => {
+    const o = px;
+    px = o * Math.exp(r);
+    return bar(start + i * 15 * M, o, Math.max(o, px), Math.min(o, px), px);
+  });
+  const b1h: Bar[] = [];
+  for (let i = 0; i < b15.length; i += 4) {
+    const q = b15.slice(i, i + 4);
+    b1h.push(bar(q[0]!.t, q[0]!.o, Math.max(...q.map((b) => b.h)), Math.min(...q.map((b) => b.l)), q[3]!.c));
+  }
+  return {
+    coin, mark: px, hlOi: 1_000, hlFundingHourly: 0.0000125, bars15m: b15.slice(-72 * 4), bars1h: b1h,
+    funding: { binance: null, bybit: null, okx: null }, cexOi: null, cexOi1h: null,
+    longShort: { binanceAccounts: null, binanceTop: null, bybitAccounts: null }, taker: null, liq: null, tracked: null, ...over,
+  };
+}
+const BETAS = { ETH: 1.3, SOL: 1.5, HYPE: 1.2 };
+const PX: Record<string, number> = { BTC: 90_000, ETH: 3_000, SOL: 140, HYPE: 30 };
+const raws = (t: Record<string, number[]>) => Object.entries(t).map(([c, r]) => rawFrom(c, r, PX[c]!));
+const highs = (events: RadarEvent[]) => events.filter((e) => e.severity === "high").map((e) => `${e.coin}:${e.kind}`).sort();
+
+describe("moves vs BTC (hypertrade's price_dislocation residual)", () => {
+  test("beta, residual % and residual z land in the snapshot; BTC has none", () => {
+    const t = tick(raws(tape(BETAS)), { zones: [], lines: [] }, emptyWatchState(), NOW);
+    for (const [coin, beta] of Object.entries(BETAS)) {
+      const m = t.coins[coin]!.moves!;
+      expect(m.beta!).toBeGreaterThan(beta - 0.25);
+      expect(m.beta!).toBeLessThan(beta + 0.25);
+      expect(m.residualZ.h4).not.toBeNull();
+      expect(m.residualPct.h72).not.toBeNull();
+      expect(m.barResidualZ.h1).not.toBeNull();
+    }
+    expect(t.coins.BTC!.moves).toMatchObject({ vs: null, beta: null, residualZ: { h4: null }, barResidualZ: { m15: null, h1: null } });
+    expect(t.coins.BTC!.moves!.z.h24).not.toBeNull();
+  });
+
+  test("a market-wide move across BTC/ETH/SOL/HYPE fires high on BTC only; the alts drop to low", () => {
+    const t = tick(raws(tape(BETAS, { BTC: -0.03 })), { zones: [], lines: [] }, emptyWatchState(), NOW);
+    expect(highs(t.events)).toEqual(["BTC:move_2sigma", "BTC:move_2sigma"]);
+    const alts = t.events.filter((e) => e.coin !== "BTC" && e.kind === "move_2sigma");
+    expect(alts.length).toBeGreaterThanOrEqual(3); // each alt's own z still cleared moveZ
+    // The 15m bar is the market's alone: every alt is low there. The 1h bar also holds 45 min of each coin's own noise.
+    expect(alts.filter((e) => e.facts.window === "15m").map((e) => e.severity)).toEqual(["low", "low", "low"]);
+    expect(alts.some((e) => e.severity === "high")).toBe(false);
+    expect(alts[0]!.text).toContain("vs BTC (beta");
+    // Before the gate every one of those was high on its own z.
+    expect(alts.filter((e) => Math.abs(Number(e.facts.z)) >= TRIGGERS.moveHighZ).length).toBe(alts.length);
+  });
+
+  test("an idiosyncratic alt move still fires high, with BTC quiet", () => {
+    const t = tick(raws(tape(BETAS, { SOL: -0.04 })), { zones: [], lines: [] }, emptyWatchState(), NOW);
+    expect(highs(t.events)).toEqual(["SOL:move_2sigma", "SOL:move_2sigma"]);
+    const e = t.events.find((x) => x.coin === "SOL")!;
+    expect(Number(e.facts.zResid)).toBeLessThanOrEqual(-TRIGGERS.moveResidHighZ);
+    expect(e.pastCut!).toBeGreaterThan(1);
+  });
+
+  test("an alt that moves with the market but harder than its beta says is still its own event", () => {
+    const t = tick(raws(tape(BETAS, { BTC: -0.03, HYPE: -0.05 })), { zones: [], lines: [] }, emptyWatchState(), NOW);
+    expect(highs(t.events)).toEqual(["BTC:move_2sigma", "BTC:move_2sigma", "HYPE:move_2sigma", "HYPE:move_2sigma"]);
+  });
+
+  test("equities are read net of the equity index: a basket move fires the index, not every name", () => {
+    const t = tape(BETAS, { BTC: -0.03 });
+    const eq = [rawFrom("XYZ100", t.BTC!, 25_000), rawFrom("NVDA", t.ETH!, 180), rawFrom("META", t.SOL!, 600)];
+    expect(marketsOf([...["BTC", "ETH"].map((symbol) => ({ symbol, class: "crypto" as const, venues: [], hl: symbol, cex: true })), ...["XYZ100", "SP500", "NVDA"].map((symbol) => ({ symbol, class: "equity" as const, venues: [], hl: `xyz:${symbol}`, cex: false }))])).toEqual({ BTC: null, ETH: "BTC", XYZ100: null, SP500: "XYZ100", NVDA: "XYZ100" });
+    const r = tick(eq, { zones: [], lines: [] }, emptyWatchState(), NOW, { factors: { XYZ100: null, NVDA: "XYZ100", META: "XYZ100" } });
+    expect(highs(r.events)).toEqual(["XYZ100:move_2sigma", "XYZ100:move_2sigma"]);
+    expect(r.coins.NVDA!.moves!.vs).toBe("XYZ100");
+    expect(r.events.find((e) => e.coin === "NVDA" && e.kind === "move_2sigma")!.text).toContain("vs XYZ100");
+  });
+
+  test("without BTC's bars an alt's move is medium at most; a low move does not hold back a later high one", () => {
+    const alone = raws(tape(BETAS, { SOL: -0.04 })).filter((r) => r.coin === "SOL");
+    expect(tick(alone, { zones: [], lines: [] }, emptyWatchState(), NOW).events.map((e) => e.severity)).toEqual(["medium", "medium"]);
+    const st = emptyWatchState();
+    const s = (zr: number) => snap({ coin: "ETH", zones: [], z: { m15: null, h1: -4 }, moves: { ...movesOf({ bars1h: [], bars15m: [] }, null, NOW, "BTC"), beta: 1.3, barResidualZ: { m15: null, h1: zr } } });
+    expect(dedupe(coinCandidates(s(-0.5), {}, st), st, NOW).map((e) => e.severity)).toEqual(["low"]);
+    expect(dedupe(coinCandidates(s(-3), {}, st), st, NOW + 15 * M).map((e) => e.severity)).toEqual(["high"]);
+  });
+
+  test("events of one severity are ranked by how far past their cut they are", () => {
+    const st = emptyWatchState();
+    const s = snap({ zones: [], funding: { ...snap().funding, hl: 300 }, oi: { ...snap().oi, h1: -10.5 } });
+    const ev = dedupe(coinCandidates(s, {}, st), st, T0);
+    expect(ev.map((e) => [e.kind, e.pastCut])).toEqual([["funding_extreme", 3], ["oi_drop", 1.05]]);
+  });
+});
+
+describe("crowded_asymmetry", () => {
+  const week = (v: number, n = 168) => Array.from({ length: n }, (_, i) => v * (1 + 0.05 * Math.sin(i)));
+  const oiUp = Array.from({ length: 168 }, (_, i) => ({ t: NOW - (168 - i) * H, oi: 1_000 + i }));
+  const crowded = (z24h: number, funding = 0.0001) => snap({ zones: [], funding: { ...snap().funding, hl: funding * 24 * 365 * 100 }, crowd: crowdOf(funding, week(0.0000125), oiUp, z24h) });
+
+  test("funding at the top of its week, OI at its high, price flat: fires once against the crowd", () => {
+    const st = emptyWatchState();
+    const ev = dedupe(coinCandidates(crowded(0.2), {}, st), st, NOW).filter((e) => e.kind === "crowded_asymmetry");
+    expect(ev).toHaveLength(1);
+    expect(ev[0]).toMatchObject({ side: "short", severity: "medium" });
+    expect(ev[0]!.text).toContain("100th pctile 7d");
+    expect(dedupe(coinCandidates(crowded(0.2), {}, st), st, NOW + 6 * H).filter((e) => e.kind === "crowded_asymmetry")).toEqual([]);
+  });
+  test("not when price ran with the crowd, nor below the APR bar, nor when OI is off its high", () => {
+    const fire = (s: CoinSnapshot) => coinCandidates(s, {}, emptyWatchState()).some((e) => e.kind === "crowded_asymmetry");
+    expect(fire(crowded(2))).toBe(false);
+    expect(fire(crowded(0, 0.00005))).toBe(false); // 44% APR
+    const oiOff = [...oiUp, { t: NOW, oi: 900 }];
+    expect(fire(snap({ zones: [], funding: { ...snap().funding, hl: 87.6 }, crowd: crowdOf(0.0001, week(0.0000125), oiOff, 0) }))).toBe(false);
+    // Shorts crowded the other way round.
+    expect(fire(snap({ zones: [], funding: { ...snap().funding, hl: -87.6 }, crowd: crowdOf(-0.0001, week(0.0000125), oiUp, -0.2) }))).toBe(true);
+  });
+  test("no reading under 40 hours of funding or OI history", () => {
+    expect(crowdOf(0.0001, week(0.0000125, 30), oiUp, 0)).toBeNull();
+    expect(crowdOf(0.0001, week(0.0000125), oiUp.slice(-30), 0)).toBeNull();
+  });
+});
+
 describe("wake", () => {
   const cfg = wakeConfig({});
   const ev = (severity: RadarEvent["severity"]): RadarEvent => ({ id: "x", t: new Date(T0).toISOString(), coin: "BTC", kind: "sweep_abc", severity, text: "t", facts: {} });
@@ -335,6 +489,8 @@ describe("tick", () => {
   });
   test("thresholds stay where the plan set them", () => {
     expect([TRIGGERS.edgePct, TRIGGERS.oiDropPct, TRIGGERS.oiDropHighPct, SWEEP.resetPct]).toEqual([1, 4, 10, 4]);
+    // hypertrade's DEFAULT_EXTREME_THRESHOLDS: crowded as is; the residual cuts at its ~0.8 residual/own ratio.
+    expect([TRIGGERS.moveResidZ, TRIGGERS.moveResidHighZ, TRIGGERS.crowdFundingZ, TRIGGERS.crowdFundingPctile, TRIGGERS.crowdMinApr, TRIGGERS.crowdOiPctile, TRIGGERS.crowdMaxFollowZ]).toEqual([1.6, 2.4, 5, 0.99, 75, 0.95, 0.5]);
   });
 });
 
@@ -359,13 +515,14 @@ describe("config without a deploy", () => {
   test("radar/config.json overrides thresholds, cooldowns, the sweep and the wake; bad values are named and dropped", () => {
     const { config, dropped } = parseConfig(
       JSON.stringify({
-        triggers: { edgePct: 0.6, edgeAtr: 1.5, oiDropPct: 3, moveZ: 0.01, cooldownMin: { oi_drop: 60, nope: 5 } },
+        triggers: { edgePct: 0.6, edgeAtr: 1.5, oiDropPct: 3, moveZ: 0.01, moveResidHighZ: 3, crowdMinApr: 100, cooldownMin: { oi_drop: 60, crowded_asymmetry: 720, nope: 5 } },
         sweep: { resetPct: 3, expireHours: 6, bogus: 1 },
         wake: { minSeverity: "medium", quiet: null, minGapMin: 10 },
       }),
     );
-    expect(config.triggers).toMatchObject({ edgePct: 0.6, edgeAtr: 1.5, oiDropPct: 3, moveZ: 2 });
+    expect(config.triggers).toMatchObject({ edgePct: 0.6, edgeAtr: 1.5, oiDropPct: 3, moveZ: 2, moveResidHighZ: 3, crowdMinApr: 100 });
     expect(config.triggers.cooldownMs.oi_drop).toBe(60 * M);
+    expect(config.triggers.cooldownMs.crowded_asymmetry).toBe(12 * H);
     expect(config.sweep).toMatchObject({ resetPct: 3, expireMs: 6 * H });
     expect(config.wake).toEqual({ minSeverity: "medium", quiet: null, minGapMin: 10 });
     expect(dropped).toEqual(["triggers.moveZ", "triggers.cooldownMin.nope", "sweep.bogus"]);

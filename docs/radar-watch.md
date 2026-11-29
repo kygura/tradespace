@@ -155,6 +155,14 @@ Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR
 
 - **Price**: Hyperliquid mark, change over 15m, 1h, 4h, 24h; the last 15m and 1h bar as a robust z-score; ATR(14) as
   % of price on 1h and daily bars.
+- **Moves vs the market** (`moves`, hypertrade's `price_dislocation` math on the closed 1h bars the watch already
+  holds): the 4h/24h/72h log return as a robust z of the coin's own same-length returns over 30 days; the 30-day beta
+  of its 4h returns to its market (BTC for crypto, the Nasdaq-100 perp `XYZ100` for equities, `vs`); the residual
+  (return − beta × the market's) in % and as a z of its own residual history; and the residual z of the last 15m and
+  1h bar, which gates `move_2sigma`. BTC and `XYZ100` are the markets and carry no residual.
+- **Crowding** (`crowd`): Hyperliquid funding now as a percentile and robust z of its last 7 days of hourly rates
+  (one `fundingHistory` call per coin per hour), CEX OI in coins as a percentile of its last 7 days of hourly points,
+  and the 24h move's z. Null under 40 hours of either.
 - **Regime**: the scan's higher-timeframe read (`src/regime.ts`) from daily bars, refreshed hourly: label (range,
   trend, capitulation, bottoming), where price sits in the range, change risk, and its stance (risk scale and
   leverage ceiling with or against the regime).
@@ -189,11 +197,15 @@ and cooldown; the log keeps 7 days. The numbers below are the defaults; `config.
 | `oi_drop` | OI down `oiDropPct` (4%) in 1h or 4h | high at `oiDropHighPct` (10%) | 2 h |
 | `funding_extreme` | funding `fundingApr` (40% APR) either way | high at `fundingHighApr` (100%) | 4 h |
 | `funding_spread` | venues `fundingSpreadApr` (25%) apart | low | 8 h |
-| `move_2sigma` | last 15m or 1h bar at `moveZ` (2σ) of its own recent moves | high at `moveHighZ` (3σ) | 1 h |
+| `move_2sigma` | last 15m or 1h bar at `moveZ` (2σ) of its own recent moves | high at `moveHighZ` (3σ) **and**, for every coin but BTC and `XYZ100`, the same bar's residual vs its market at `moveResidHighZ` (2.4σ, same sign); medium needs `moveResidZ` (1.6σ); below it the move is low (the market carried it: one BTC event, not one per coin); without a residual, medium at most | 1 h |
+| `crowded_asymmetry` | HL funding at the `crowdFundingPctile` (99th) of its 7 days and `crowdFundingZ` (5σ), at least `crowdMinApr` (75% APR); CEX OI at the `crowdOiPctile` (95th) of its 7 days; the 24h move in the crowd's direction at most `crowdMaxFollowZ` (0.5σ). Side against the crowd. hypertrade read 30 days of both | medium | 24 h |
 | `liq_burst` | `liqUsd` ($1M) OKX liquidations in 1h, `liqOneSided` (80%) one side | medium | 2 h |
 | `line_close` | a closed 1h/4h/1d bar beyond a line in zones.json | high | once per bar |
 | `level_sweep` | the scan's level sweep on a closed bar | medium | once per bar |
 | `narrative_crowded` | an open narrative on the asset is nearing resolution and positioning is crowded the other way (below) | high when it's within 2 days or flagged and both funding and long/short agree, else medium | 6 h per narrative |
+
+Events with a numeric cut carry `pastCut`, how far past the cut of their severity they are (1 = at it; hypertrade's
+ratio): the tick lists events by severity, then by `pastCut`.
 
 Every event also carries `narratives` (the open ones on its asset, each with its odds, the move it expects and the
 event's `alignment` to it) and an overall `alignment`: `with` or `against` when every narrative with a view agrees,
