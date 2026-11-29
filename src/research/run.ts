@@ -35,7 +35,7 @@ function caller(deps: ResearchDeps): MessagesStream {
   if (deps.messagesStream) return deps.messagesStream;
   const key = deps.env.ANTHROPIC_API_KEY?.trim();
   if (!key) throw new Error("ANTHROPIC_API_KEY is not set");
-  return sdkStream(key);
+  return sdkStream(key, { kv: deps.journal.kv, env: deps.env });
 }
 
 export async function generate(kind: "note", deps: ResearchDeps, now?: number): Promise<DeskNote>;

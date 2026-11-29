@@ -1,6 +1,8 @@
 // The edit pass: one Claude call that turns an agent's or his own raw notes into a clean journal entry. The raw text is
 // always kept next to the result. Injected as a function so tests never call the API.
 import Anthropic from "@anthropic-ai/sdk";
+import { guarded } from "../llm-guard.ts";
+import type { Kv } from "../journal/store.ts";
 
 export const EDITOR_MODEL_DEFAULT = "claude-opus-5-5";
 
@@ -60,8 +62,10 @@ function userTurn(r: EditRequest): string {
   return `${meta}${merge}\n\n<raw_notes>\n${r.raw}\n</raw_notes>`;
 }
 
+class BadOutput extends Error {}
+
 /** The real edit pass on the Claude API. `fetchFn` lets tests stub the HTTP layer. */
-export function claudeEditor(env: Record<string, string | undefined>, fetchFn: typeof fetch = fetch): EditFn | null {
+export function claudeEditor(env: Record<string, string | undefined>, kv: Kv, fetchFn: typeof fetch = fetch): EditFn | null {
   const key = env.ANTHROPIC_API_KEY?.trim();
   if (!key) return null;
   const model = env.EDITOR_MODEL?.trim() || EDITOR_MODEL_DEFAULT;
@@ -69,7 +73,7 @@ export function claudeEditor(env: Record<string, string | undefined>, fetchFn: t
   const call = async (messages: Anthropic.Beta.BetaMessageParam[]) => {
     let msg: Anthropic.Beta.BetaMessage;
     try {
-      msg = await client.beta.messages.create({
+      msg = await guarded({ kv, env }, () => client.beta.messages.create({
         model,
         max_tokens: 16_000,
         betas: ["server-side-fallback-2026-07-01"],
@@ -77,7 +81,7 @@ export function claudeEditor(env: Record<string, string | undefined>, fetchFn: t
         system: [{ type: "text", text: STYLE_RULES, cache_control: { type: "ephemeral" } }],
         output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
         messages,
-      });
+      }));
     } catch (e) {
       if (e instanceof Anthropic.RateLimitError) throw new Error("edit pass: Claude API is rate limited, try again in a minute");
       if (e instanceof Anthropic.AuthenticationError) throw new Error("edit pass: Claude API rejected ANTHROPIC_API_KEY");
@@ -91,14 +95,15 @@ export function claudeEditor(env: Record<string, string | undefined>, fetchFn: t
     try {
       out = JSON.parse(text);
     } catch {
-      throw new Error("edit pass: Claude's answer was not the JSON asked for");
+      throw new BadOutput("edit pass: Claude's answer was not the JSON asked for");
     }
-    if (typeof out.title !== "string" || typeof out.body !== "string" || !out.body.trim()) throw new Error("edit pass: empty entry");
+    if (typeof out.title !== "string" || typeof out.body !== "string" || !out.body.trim()) throw new BadOutput("edit pass: empty entry");
     return { msg, title: out.title.trim(), body: out.body.trim() };
   };
   return async (r) => {
     const first: Anthropic.Beta.BetaMessageParam = { role: "user", content: userTurn(r) };
-    let got = await call([first]);
+    // Unusable output gets one more call, then fails (each call is counted by the daily caps).
+    let got = await call([first]).catch((err) => (err instanceof BadOutput ? call([first]) : Promise.reject(err)));
     let warnings = lintStyle(`${got.title}\n${got.body}`);
     if (warnings.length) {
       // One retry with the problems named, in the same conversation.

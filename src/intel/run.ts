@@ -51,7 +51,7 @@ function caller(deps: IntelDeps): MessagesStream {
   if (deps.messagesStream) return deps.messagesStream;
   const key = deps.env.ANTHROPIC_API_KEY?.trim();
   if (!key) throw new IntelError("ANTHROPIC_API_KEY is not set");
-  return sdkStream(key);
+  return sdkStream(key, { kv: deps.journal.kv, env: deps.env });
 }
 
 export async function collect(deps: IntelDeps): Promise<CollectResult> {

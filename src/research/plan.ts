@@ -252,7 +252,7 @@ export async function researchPlan(id: string, deps: ResearchDeps, now = Date.no
     });
 
   try {
-    const call = deps.messagesStream ?? sdkStream(deps.env.ANTHROPIC_API_KEY?.trim() ?? "");
+    const call = deps.messagesStream ?? sdkStream(deps.env.ANTHROPIC_API_KEY?.trim() ?? "", { kv: deps.journal.kv, env: deps.env });
     const ctx = await gatherPlanContext(claimed, deps, now);
     const research = await writePlanResearch(ctx, { call, model: researchModel(deps.env), now: Date.now() });
     const plan = await finish((x) => {

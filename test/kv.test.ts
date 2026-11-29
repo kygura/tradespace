@@ -58,6 +58,27 @@ for (const [name, make] of stores)
   });
 
 for (const [name, make] of stores)
+  describe(`Kv incrBy (${name})`, () => {
+    test("counts from 0, returns the new total, and the key expires after its ttl", async () => {
+      let t = 1000;
+      const kv = make(() => t);
+      expect(await kv.incrBy("n", 1, 60_000)).toBe(1);
+      expect(await kv.incrBy("n", 1, 60_000)).toBe(2);
+      expect(await kv.incrBy("n", 5, 60_000)).toBe(7);
+      expect(await kv.get("n")).toBe(7);
+      t += 60_001;
+      expect(await kv.get("n")).toBeNull();
+      expect(await kv.incrBy("n", 1, 60_000)).toBe(1);
+    });
+
+    test("concurrent increments are not lost", async () => {
+      const kv = make(() => 1000);
+      await Promise.all(Array.from({ length: 10 }, () => kv.incrBy("n", 1, 60_000)));
+      expect(await kv.get("n")).toBe(10);
+    });
+  });
+
+for (const [name, make] of stores)
   describe(`Kv compare-and-set (${name})`, () => {
     test("an absent key is version 0; each write moves the version by one; a stale version is refused", async () => {
       const kv = make(() => 1000);

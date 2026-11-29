@@ -7,7 +7,7 @@ import type { Journal } from "../journal/store.ts";
 import { userTheses } from "../thesis/legacy.ts";
 import { newId } from "../journal/util.ts";
 import type { MarketRegime } from "../regime.ts";
-import { FALLBACK_BETA, MAX_TOKENS, ResearchError, cachedSystem, parseJsonOutput, runToEnd, strings, type MessagesStream } from "./claude.ts";
+import { FALLBACK_BETA, MAX_TOKENS, ResearchError, cachedSystem, runToJson, strings, type MessagesStream } from "./claude.ts";
 import { againstRegime, againstThesis, lossClusters, researchStance, reviewNumbers, reviewWeek, weekTrades } from "./numbers.ts";
 import type { Finding, ReviewNumbers, WeeklyReview } from "./types.ts";
 
@@ -98,7 +98,7 @@ export async function reviewInput(journal: Journal, now: number, regimeArg?: Mar
 export type ReviewDeps = { call: MessagesStream; model: string; now: number };
 
 export async function writeReview(input: ReviewInput, deps: ReviewDeps): Promise<WeeklyReview> {
-  const r = await runToEnd(deps.call, {
+  const r = await runToJson(deps.call, {
     model: deps.model,
     max_tokens: MAX_TOKENS,
     betas: [FALLBACK_BETA],
@@ -107,7 +107,7 @@ export async function writeReview(input: ReviewInput, deps: ReviewDeps): Promise
     output_config: { effort: "high", format: { type: "json_schema", schema: REVIEW_SCHEMA as unknown as Record<string, unknown> } },
     messages: [{ role: "user", content: JSON.stringify(input) }],
   });
-  const o = parseJsonOutput(r.final.content) as Record<string, unknown>;
+  const o = r.raw as Record<string, unknown>;
   const findings: Finding[] = (Array.isArray(o.findings) ? (o.findings as Array<Record<string, unknown>>) : [])
     .filter((f) => f && typeof f.title === "string" && f.title.trim())
     .slice(0, 8)

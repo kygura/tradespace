@@ -55,6 +55,9 @@ export interface Kv {
    * exists: free it with del(). */
   setNx(key: string, value: unknown, ttlMs: number): Promise<boolean>;
   del(key: string): Promise<void>;
+  /** Add `n` to a counter (0 when absent) in one step and return the new total. The key is gone `ttlMs` after this call
+   * (the LLM daily caps, src/llm-guard.ts). Read it back with get(). */
+  incrBy(key: string, n: number, ttlMs: number): Promise<number>;
   /** A value written by setIfVersion, with its version (0 and null when the key is absent). Only for keys written that way. */
   getVersioned(key: string): Promise<{ value: unknown; version: number }>;
   /** Only the version of a key written by setIfVersion (0 when absent): a cheap "has it moved?" without the value. */
@@ -107,6 +110,11 @@ export class RedisKv implements Kv {
   }
   async del(key: string) {
     await this.#cmd(["DEL", this.prefix + key]);
+  }
+  async incrBy(key: string, n: number, ttlMs: number) {
+    const total = Number(await this.#cmd(["INCRBY", this.prefix + key, String(n)]));
+    await this.#cmd(["PEXPIRE", this.prefix + key, String(Math.max(1, Math.round(ttlMs)))]);
+    return total;
   }
   async list(key: string, n: number) {
     const v = await this.#cmd(["LRANGE", this.prefix + key, "0", String(Math.max(0, n - 1))]);
@@ -175,6 +183,17 @@ export class FileKv implements Kv {
   }
   async del(key: string) {
     rmSync(this.#path(key), { force: true });
+  }
+  /** Read and write with no await between them: atomic within the process (the file twin is for one machine). */
+  async incrBy(key: string, n: number, ttlMs: number) {
+    const p = this.#path(key);
+    mkdirSync(dirname(p), { recursive: true });
+    const old = existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : null;
+    const live = isExpiring(old) && old[EXPIRES] > this.clock() ? Number(old.value) || 0 : 0;
+    const total = live + n;
+    writeFileSync(`${p}.tmp`, JSON.stringify({ [EXPIRES]: this.clock() + ttlMs, value: total }));
+    renameSync(`${p}.tmp`, p);
+    return total;
   }
   async set(key: string, value: unknown) {
     const p = this.#path(key);
@@ -256,6 +275,14 @@ export class MemoryKv implements Kv {
   async del(key: string) {
     this.m.delete(key);
     this.expires.delete(key);
+  }
+  async incrBy(key: string, n: number, ttlMs: number) {
+    // No await between the read and the write: atomic within the process.
+    const live = (this.expires.get(key) ?? Infinity) > this.clock() ? Number(this.m.get(key)) || 0 : 0;
+    const total = live + n;
+    this.m.set(key, JSON.stringify(total));
+    this.expires.set(key, this.clock() + ttlMs);
+    return total;
   }
   async list(key: string, n: number) {
     const v = await this.get(key);

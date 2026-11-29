@@ -85,7 +85,7 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
 export function createAgentApi(deps: AgentDeps): (req: Request, path: string) => Promise<Response | null> {
   const { env, kv } = deps;
   const keys = new KeyStore(kv);
-  const editor = deps.editor === undefined ? claudeEditor(env) : deps.editor;
+  const editor = deps.editor === undefined ? claudeEditor(env, kv) : deps.editor;
   const journal = new AgentJournal(kv, editor, deps.now ?? Date.now);
 
   async function invoke(tool: Tool, args: Record<string, unknown>, key: KeyView | null, via: "rest" | "mcp" | "cron") {

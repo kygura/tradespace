@@ -8,7 +8,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { BetaContentBlock, BetaMessageStreamParams } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { newId } from "../journal/util.ts";
-import { FALLBACK_BETA, MAX_TOKENS, ResearchError, cachedSystem, parseJsonOutput, runToEnd, strings, type MessagesStream } from "./claude.ts";
+import { FALLBACK_BETA, MAX_TOKENS, ResearchError, cachedSystem, runToEnd, runToJson, strings, type MessagesStream } from "./claude.ts";
 import type { DeskContext } from "./context.ts";
 import type { CoinNote, DeskNote, Source } from "./types.ts";
 
@@ -170,14 +170,13 @@ export async function searchToJson(spec: SearchJsonSpec, deps: { call: MessagesS
     tools: [spec.search],
   };
   try {
-    const r = await runToEnd(deps.call, {
+    const r = await runToJson(deps.call, {
       ...base,
       system: cachedSystem(`${spec.system}\n${NOTE_JSON_ONLY}`),
       output_config: { effort: spec.effort, format: { type: "json_schema", schema: spec.schema } },
       messages: [{ role: "user", content: spec.user }],
     } satisfies BetaMessageStreamParams);
-    const raw = parseJsonOutput(r.final.content);
-    return { raw, sources: extractSources(r.blocks), usage: r.usage };
+    return { raw: r.raw, sources: extractSources(r.blocks), usage: r.usage };
   } catch (e) {
     // The API refused web search with a JSON schema in one request: research as text, then convert.
     if (!(e instanceof ResearchError) || e.code !== "api" || !(e.cause instanceof Anthropic.BadRequestError)) throw e;
@@ -190,7 +189,7 @@ export async function searchToJson(spec: SearchJsonSpec, deps: { call: MessagesS
   });
   const sources = extractSources(r.blocks);
   const text = r.final.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
-  const conv = await runToEnd(deps.call, {
+  const conv = await runToJson(deps.call, {
     model: deps.model,
     max_tokens: 16_000,
     betas: [FALLBACK_BETA],
@@ -200,7 +199,7 @@ export async function searchToJson(spec: SearchJsonSpec, deps: { call: MessagesS
     messages: [{ role: "user", content: JSON.stringify(spec.convertInput(sources, text)) }],
   });
   return {
-    raw: parseJsonOutput(conv.final.content),
+    raw: conv.raw,
     sources,
     usage: { input_tokens: r.usage.input_tokens + conv.usage.input_tokens, output_tokens: r.usage.output_tokens + conv.usage.output_tokens, web_searches: r.usage.web_searches },
   };
