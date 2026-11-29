@@ -1,0 +1,35 @@
+name: watch replay
+
+# Weekly fire rates of the watch's price and funding triggers over Hyperliquid history (docs/radar-watch.md, "Replay and
+# fire rates"). Reads public Hyperliquid data only, no secrets, writes nothing but the step summary. Thresholds change only
+# by a commit to radar/config.json; this applies nothing.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Days to replay (1 to 170)
+        default: "60"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: watch-replay
+  cancel-in-progress: true
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Replay
+        env:
+          DAYS: ${{ inputs.days || '60' }}
+        run: bun run watch replay --days "$DAYS" | tee replay.txt
+      - name: Summary
+        run: |
+          { echo '```'; cat replay.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
