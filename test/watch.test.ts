@@ -482,32 +482,27 @@ describe("wake", () => {
       return new Response("{}", { status: 200 });
     }) as unknown as typeof fetch;
     const call = queueWake([q("high")], T0, undefined, cfg);
-    const r = await wake(call, "now", { CLAUDE_ROUTINE_TOKEN: "tok", NTFY_TOPIC: "t" }, f);
+    const r = await wake(call, "now", { CLAUDE_ROUTINE_TOKEN: "tok" }, f);
     expect(r.routine).toBe("sent");
     expect(sent[0]!.url).toBe(DEFAULT_ROUTINE_URL);
     expect(sent[0]!.headers.authorization).toBe("Bearer tok");
     expect(sent[0]!.body.text).toContain("2026-11-22T120000-BTC-sweep_abc");
-    // The routine took the wake: its summary is the phone push, so ntfy stays silent.
-    expect(r.ntfy).toContain("skipped");
+    // The routine's summary is the one push: nothing else is called.
     expect(pushes.length).toBe(0);
     expect((await wake(call, "now", {}, f)).routine).toContain("skipped");
   });
-  test("one phone push per wake: ntfy is only the fallback when the routine did not go, and never in quiet hours", async () => {
-    const pushes: string[] = [];
+  test("one channel: a wake that did not go calls nothing else, in or out of quiet hours", async () => {
+    const other: string[] = [];
     const down = (async (url: string) => {
       if (url.includes("anthropic")) return new Response("no", { status: 500 });
-      pushes.push(url);
+      other.push(url);
       return new Response("{}");
     }) as unknown as typeof fetch;
     const call = queueWake([q("high")], T0, undefined, cfg);
-    const env = { CLAUDE_ROUTINE_TOKEN: "tok", NTFY_TOPIC: "t" };
-    const r = await wake(call, "now", env, down);
-    expect([r.routine.startsWith("failed"), r.ntfy, pushes.length]).toEqual([true, "sent", 1]);
-    // No token at all: the wake never went, ntfy is the only way out.
-    await wake(call, "now", { NTFY_TOPIC: "t" }, down);
-    expect(pushes.length).toBe(2);
-    expect((await wake({ ...call, quiet: true }, "now", env, down)).ntfy).toContain("skipped");
-    expect(pushes.length).toBe(2);
+    expect((await wake(call, "now", { CLAUDE_ROUTINE_TOKEN: "tok" }, down)).routine).toStartWith("failed");
+    expect((await wake(call, "now", {}, down)).routine).toContain("skipped");
+    expect((await wake({ ...call, quiet: true }, "now", { CLAUDE_ROUTINE_TOKEN: "tok" }, down)).routine).toStartWith("failed");
+    expect(other).toEqual([]);
   });
 });
 
@@ -615,22 +610,6 @@ describe("tick", () => {
     // crowded as hypertrade's DEFAULT_EXTREME_THRESHOLDS.
     expect([TRIGGERS.moveZ, TRIGGERS.moveHighZ]).toEqual([3, 5]);
     expect([TRIGGERS.moveResidZ, TRIGGERS.moveResidHighZ, TRIGGERS.crowdFundingZ, TRIGGERS.crowdFundingPctile, TRIGGERS.crowdMinApr, TRIGGERS.crowdOiPctile, TRIGGERS.crowdMaxFollowZ]).toEqual([2.4, 4, 5, 0.99, 75, 0.95, 0.5]);
-  });
-});
-
-describe("calm push", () => {
-  test("the watch's ntfy push is default priority with no tags; the scan's is unchanged", async () => {
-    const { notify } = await import("../src/notify.ts");
-    const seen: Array<Record<string, string>> = [];
-    const f = (async (_u: string, init: RequestInit) => {
-      seen.push(init.headers as Record<string, string>);
-      return new Response("", { status: 200 });
-    }) as unknown as typeof fetch;
-    await notify("t", "b", { NTFY_TOPIC: "x" }, f, { priority: "3", tags: "" });
-    await notify("t", "b", { NTFY_TOPIC: "x" }, f);
-    expect(seen[0]).toMatchObject({ Priority: "3" });
-    expect(seen[0]!.Tags).toBeUndefined();
-    expect(seen[1]).toMatchObject({ Priority: "4", Tags: "chart_with_upwards_trend" });
   });
 });
 

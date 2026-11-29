@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_CONFIG } from "../src/config.ts";
-import { alertText, ideaLines, replayNote } from "../src/format.ts";
+import { ideaAlert, ideaLines, replayNote } from "../src/format.ts";
 import { clusterInterval, coinDataAt, grade, ideasAt, replay, replayLine, replaySummary, renderReplay, runReplay, summarize, type Graded, type ReplaySummary } from "../src/replay.ts";
 import { bestIdea, scan, type State } from "../src/scan.ts";
 import type { Bar, Idea, Report } from "../src/types.ts";
@@ -211,7 +211,7 @@ describe("evidence line and the injected fetch", () => {
     const idea: Idea = { coin: "BTC", side: "long", setup: "flush_reversion", thesis: "t", entry: 100, stop: 98, target: 106, rr: 3, invalidation: "i", signals: [], score: 3 };
     const report = { generatedAt: "", venues: {}, universe: [], ideas: [idea], watch: [], signals: {}, features: {} } as Report;
     expect(replayNote("flush_reversion")).toStartWith("replay: ");
-    expect(alertText(report)!.body).toContain(replayNote("flush_reversion"));
+    expect(ideaAlert(report.ideas[0]!)).toContain(replayNote("flush_reversion"));
     expect(ideaLines(idea)).toContain(`  ${replayNote("flush_reversion")}`);
   });
 

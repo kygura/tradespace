@@ -13,7 +13,7 @@ import type { BreadthState } from "./breadth.ts";
 import { WatchQueue, toQueued, type SignalPayload } from "./queue.ts";
 import { applyCooldown } from "./run.ts";
 import type { RadarEvent, Severity } from "./types.ts";
-import { atOrAbove, isQuiet, queueWake, routineWent, wake, type WakeCall, type WakeConfig } from "./wake.ts";
+import { atOrAbove, queueWake, routineWent, wake, type WakeCall, type WakeConfig } from "./wake.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -26,7 +26,7 @@ export async function runThesisPass(d: Omit<ThesisPassDeps, "onChecked">): Promi
   let res: { n: number; r: RecheckOpenResult } | null = null;
   const line = await thesisPass({ ...d, onChecked: (n, r) => (res = { n, r }) });
   const done = res as { n: number; r: RecheckOpenResult } | null;
-  return { line, open: done?.n ?? null, settled: !!done && done.n === 0 && !done.r.alerts && !done.r.deferred && !done.r.errors.length };
+  return { line, open: done?.n ?? null, settled: !!done && done.n === 0 && !done.r.alerts && !done.r.errors.length };
 }
 
 /** With nothing open, the pass still runs this often (an old-style thesis in the journal waiting to be migrated). */
@@ -45,7 +45,7 @@ export type DeskTickInput = {
   /** The breadth sweep's state, stored the same way (only when the tick writes the queue anyway). */
   breadth?: BreadthState;
   /** The thesis pass for this tick's tape; the desk decides whether it runs. */
-  theses?: (quiet: boolean) => Promise<ThesisResult>;
+  theses?: () => Promise<ThesisResult>;
 };
 
 export type DeskTick = { queued: number; call: WakeCall | null; woke: string; wakes: number; theses: string };
@@ -86,7 +86,7 @@ export class WatchDesk {
     let wakes = 0;
     if (call?.wake && s.wake) {
       const r = await wake(call, t.generatedAt, this.deps.env, this.deps.fetch);
-      woke = `${call.reason}: ${call.batch.length} signal(s)${call.quiet ? ", quiet" : ""}, routine ${r.routine}, ntfy ${r.ntfy}`;
+      woke = `${call.reason}: ${call.batch.length} signal(s)${call.quiet ? ", quiet" : ""}, routine ${r.routine}`;
       if (routineWent(r.routine)) wakes = 1;
       else await this.queue.rollback(s.wake);
     }
@@ -100,7 +100,7 @@ export class WatchDesk {
       if (!due) theses = "none open (ledger unchanged)";
       else
         try {
-          const r = await t.theses(isQuiet(t.now, t.cfg));
+          const r = await t.theses();
           theses = r.line;
           if (r.open != null) g.open = r.open;
           Object.assign(g, { settled: r.settled, index: index ?? -1, at: t.now });

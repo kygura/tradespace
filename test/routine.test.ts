@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_ROUTINE, fireRoutine, MAX_TEXT, ROUTINE_BETA, routineConfigFromEnv, routineCovered, routineEvents, routineText } from "../src/routine.ts";
+import { askedEvent, DEFAULT_ROUTINE, fireRoutine, MAX_TEXT, ROUTINE_BETA, routineConfigFromEnv, routineText, scanItems } from "../src/routine.ts";
 import type { ExecutionReport } from "../src/exec/types.ts";
 import type { Idea, Report } from "../src/types.ts";
 
@@ -33,17 +33,25 @@ const exec = (over: Partial<ExecutionReport> = {}): ExecutionReport => ({ mode: 
 
 const ENV = { CLAUDE_ROUTINE_URL: "https://api.anthropic.com/v1/claude_code/routines/trig_TEST/fire", CLAUDE_ROUTINE_TOKEN: "sk-ant-oat01-TEST" };
 
-describe("routine events", () => {
+describe("the scan's queue items", () => {
   test("a quiet run has none", () => {
-    expect(routineEvents(report())).toEqual([]);
+    expect(scanItems(report())).toEqual([]);
   });
 
-  test("fresh ideas at or above the bar fire, repeats and weak ones do not", () => {
+  test("fresh ideas at or above the bar are high `idea` items, below it low `idea_below_bar`; repeats are left out", () => {
     const r = report({ ideas: [idea({ coin: "ETH", score: 3.9 }), idea({ coin: "SOL", score: 9, repeat: true }), idea({ coin: "BTC", score: 4 }), idea({ coin: "HYPE", score: 7 })] });
-    expect(routineEvents(r).map((e) => ("coin" in e ? e.coin : e.kind))).toEqual(["HYPE", "BTC"]);
+    expect(scanItems(r).map((x) => [x.coin, x.kind, x.severity])).toEqual([
+      ["HYPE", "idea", "high"],
+      ["BTC", "idea", "high"],
+      ["ETH", "idea_below_bar", "low"],
+    ]);
+    const [hype] = scanItems(r);
+    expect(hype!.text).toStartWith("HYPE LONG (fade extension) score 7.0 R:R 2.5 · entry 68918 stop 67116 target 73500");
+    expect(hype!.text).not.toContain("\n");
+    expect(scanItems(r, { minScore: 8 }).filter((x) => x.kind === "idea")).toEqual([]);
   });
 
-  test("executor events come before ideas, skipped and would_place do not fire", () => {
+  test("the executor's events: halted, failed and proposed high, placed medium; skipped and would_place none", () => {
     const r = report({
       ideas: [idea({ score: 8 })],
       execution: exec({
@@ -56,40 +64,39 @@ describe("routine events", () => {
         ],
       }),
     });
-    expect(routineEvents(r).map((e) => e.kind)).toEqual(["executor_halted", "order_failed", "order_placed", "idea"]);
+    expect(scanItems(r).map((x) => [x.kind, x.severity])).toEqual([
+      ["executor_halted", "high"],
+      ["order_failed", "high"],
+      ["order_placed", "medium"],
+      ["idea", "high"],
+    ]);
+    // The idea carries the executor's decision on it, a dry run's "would send" included.
+    expect((scanItems(r).at(-1)!.payload as { detail: { decision: { status: string } } }).detail.decision.status).toBe("would_place");
   });
 
-  test("executor events alone never wake the routine: ntfy owns them, a wake would push twice", () => {
-    const r = report({ execution: exec({ halted: "x", decisions: [{ coin: "BTC", side: "long", setup: "fade_extension", status: "proposed", reasons: [] }] }) });
-    expect(routineEvents(r)).toEqual([]);
-    expect(routineEvents({ ...r, ideas: [idea()] }).map((e) => e.kind)).toEqual(["executor_halted", "order_proposed", "idea"]);
+  test("executor events stand on their own: a proposal with no idea is still a high item", () => {
+    const r = report({ execution: exec({ decisions: [{ coin: "BTC", side: "long", setup: "agent_ladder", status: "proposed", reasons: ["awaiting approval on the desk until 2026-11-17T13:13:01.000Z"] }] }) });
+    expect(scanItems(r).map((x) => [x.kind, x.severity, x.coin])).toEqual([["order_proposed", "high", "BTC"]]);
   });
 
-  test("routineCovered: a sent wake covers the ideas it carried, anything else covers none", () => {
-    const hi = idea({ score: 6 });
-    const lo = idea({ coin: "ETH", score: 1 });
-    const r = report({ ideas: [hi, lo] });
-    expect([...routineCovered(r, {}, { status: "sent", detail: "" })]).toEqual([hi]);
-    for (const status of ["failed", "skipped"] as const) expect(routineCovered(r, {}, { status, detail: "" }).size).toBe(0);
-  });
-
-  test("capped per run", () => {
-    const r = report({ ideas: Array.from({ length: 9 }, (_, i) => idea({ coin: `C${i}`, score: 5 + i })) });
-    expect(routineEvents(r, { ...DEFAULT_ROUTINE, maxEvents: 2 }).map((e) => ("coin" in e ? e.coin : ""))).toEqual(["C8", "C7"]);
+  test("a halt is one item a UTC day per reason, whatever its numbers", () => {
+    const a = scanItems(report({ execution: exec({ halted: "account not readable, nothing sent: 503" }) }));
+    const b = scanItems(report({ generatedAt: "2026-11-17T13:13:00.000Z", execution: exec({ at: "2026-11-17T13:13:01.000Z", halted: "account not readable, nothing sent: 502" }) }));
+    expect(a[0]!.id).toBe(b[0]!.id);
   });
 
   test("config from env, bad values fall back", () => {
-    expect(routineConfigFromEnv({ ROUTINE_MIN_SCORE: "6", ROUTINE_MAX_EVENTS: "1" })).toEqual({ minScore: 6, maxEvents: 1 });
-    expect(routineConfigFromEnv({ ROUTINE_MIN_SCORE: "x", ROUTINE_MAX_EVENTS: "" })).toEqual(DEFAULT_ROUTINE);
+    expect(routineConfigFromEnv({ ROUTINE_MIN_SCORE: "6" })).toEqual({ minScore: 6 });
+    expect(routineConfigFromEnv({ ROUTINE_MIN_SCORE: "x" })).toEqual(DEFAULT_ROUTINE);
   });
 });
 
-describe("routine text", () => {
-  test("header names the events, body carries the coins' features only", () => {
+describe("routine text (the desk's Ask button)", () => {
+  test("header names the idea, body carries its coin's features only", () => {
     const f = { mark: 1 } as Report["features"][string];
     const r = report({ ideas: [idea()], features: { BTC: f, ETH: f } });
-    const t = routineText(r, routineEvents(r));
-    expect(t.split("\n")[0]).toBe("tradespace 2026-11-17T09:13:00.000Z: idea BTC long score 6.3");
+    const t = routineText(r, [askedEvent(idea())]);
+    expect(t.split("\n")[0]).toBe("tradespace 2026-11-17T09:13:00.000Z: asked BTC long score 6.3");
     const body = JSON.parse(t.slice(t.indexOf("\n\n") + 2));
     expect(Object.keys(body.features)).toEqual(["BTC"]);
     expect(body.events[0].idea.entry).toBe(68918);
@@ -97,8 +104,7 @@ describe("routine text", () => {
 
   test("stays under the trigger's text limit", () => {
     const big = idea({ thesis: "x".repeat(200_000) });
-    const r = report({ ideas: [big] });
-    expect(routineText(r, routineEvents(r)).length).toBeLessThanOrEqual(MAX_TEXT);
+    expect(routineText(report({ ideas: [big] }), [askedEvent(big)]).length).toBeLessThanOrEqual(MAX_TEXT);
   });
 });
 
@@ -106,8 +112,8 @@ describe("fire", () => {
   test("off without both settings, and silent on a quiet run", async () => {
     let calls = 0;
     const f = (async () => (calls++, new Response("{}"))) as unknown as typeof fetch;
-    expect((await fireRoutine(report({ ideas: [idea()] }), {}, f)).status).toBe("skipped");
-    expect((await fireRoutine(report(), ENV, f)).detail).toBe("no event this run");
+    expect((await fireRoutine(report({ ideas: [idea()] }), {}, f, [askedEvent(idea())])).status).toBe("skipped");
+    expect((await fireRoutine(report(), ENV, f, [])).detail).toBe("no event this run");
     expect(calls).toBe(0);
   });
 
@@ -117,7 +123,7 @@ describe("fire", () => {
       seen.push({ url, init });
       return new Response(JSON.stringify({ type: "routine_fire", claude_code_session_url: "https://claude.ai/code/session_X" }));
     }) as unknown as typeof fetch;
-    const res = await fireRoutine(report({ ideas: [idea(), idea({ coin: "ETH" })] }), ENV, f);
+    const res = await fireRoutine(report({ ideas: [idea(), idea({ coin: "ETH" })] }), ENV, f, [askedEvent(idea())]);
     expect(res).toMatchObject({ status: "sent", sessionUrl: "https://claude.ai/code/session_X" });
     expect(seen.length).toBe(1);
     const h = seen[0]!.init.headers as Record<string, string>;
@@ -130,7 +136,7 @@ describe("fire", () => {
   test("an error answer is reported, not thrown, and not retried", async () => {
     let calls = 0;
     const f = (async () => (calls++, new Response('{"type":"error"}', { status: 429 }))) as unknown as typeof fetch;
-    const res = await fireRoutine(report({ ideas: [idea()] }), ENV, f);
+    const res = await fireRoutine(report({ ideas: [idea()] }), ENV, f, [askedEvent(idea())]);
     expect(res.status).toBe("failed");
     expect(res.detail).toStartWith("429");
     expect(calls).toBe(1);

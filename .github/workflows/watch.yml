@@ -44,7 +44,6 @@ jobs:
         env:
           RADAR_GITHUB_TOKEN: ${{ github.token }}
           CLAUDE_ROUTINE_TOKEN: ${{ secrets.CLAUDE_ROUTINE_TOKEN }}
-          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           # The signal queue and the wake policy live in the desk's store (docs/radar-watch.md).
           KV_REST_API_URL: ${{ secrets.KV_REST_API_URL || vars.KV_REST_API_URL }}
           KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}

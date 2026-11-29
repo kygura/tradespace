@@ -1,14 +1,16 @@
 // The interpretation layer's wake: one POST to the "tradespace events" routine's API trigger (the same routine and token
-// the scan fires, src/routine.ts), and an ntfy push with the bare facts only when that wake did not go (the routine's summary is the push). Every fired signal waits in the
-// queue (src/watch/queue.ts) until the routine acks it; a wake carries the whole unreviewed batch. queueWake (pure)
-// decides each tick: a new high signal once the minimum gap has passed, a signal left waiting RADAR_DRAIN_MAX_AGE_MIN
-// (doubled per wake that already carried it, three carries at most), what quiet hours held, or no wake for
-// RADAR_IDLE_WAKE_H with anything to review. In quiet hours only a new high signal wakes (the routine's final message is
-// the phone push, and he places orders overnight with stops set); the rest waits for the first tick after. Never
-// retried inside a tick (a retry starts a second session): the next tick decides again from the queue. Off until
-// CLAUDE_ROUTINE_TOKEN is set (the old RADAR_ROUTINE_TOKEN is still read as a fallback until Fly's secrets are renamed).
+// the desk's Ask button fires, src/routine.ts). The routine's final summary is the phone push, and the routine is the
+// one channel to the owner: watch signals and desk events (the scan's ideas, the executor's orders and approvals,
+// thesis breaks; src/watch/queue.ts, DESK_KINDS) all wait in the queue until the routine acks them; a wake carries the
+// whole unreviewed batch. A wake that did not go has no second channel: its items stay unreviewed and the next tick
+// decides again. queueWake (pure) decides each tick: a new high item once the minimum gap has passed, an item left
+// waiting RADAR_DRAIN_MAX_AGE_MIN (doubled per wake that already carried it, three carries at most), what quiet hours
+// held, or no wake for RADAR_IDLE_WAKE_H with anything to review. In quiet hours only a new high item wakes (the
+// routine's final message is the phone push, and he places orders overnight with stops set); the rest waits for the
+// first tick after. Never retried inside a tick (a retry starts a second session): the next tick decides again from the
+// queue. Off until CLAUDE_ROUTINE_TOKEN is set (the old RADAR_ROUTINE_TOKEN is still read as a fallback until Fly's
+// secrets are renamed).
 import type { Fetch } from "../http.ts";
-import { notify } from "../notify.ts";
 import { MAX_TEXT, ROUTINE_BETA } from "../routine.ts";
 import type { WakeOverride } from "./config.ts";
 import type { QueuedSignal } from "./queue.ts";
@@ -117,7 +119,7 @@ export function wakeText(call: Pick<WakeCall, "batch" | "quiet" | "idle" | "reas
   };
   const head = `radar ${generatedAt}: ${call.batch.length} unreviewed signal(s)${call.quiet ? ", quiet hours" : ""}${call.idle ? ", idle check" : ""} (${call.reason})`;
   const json = JSON.stringify({ generatedAt, quiet: call.quiet, idle: call.idle, reason: call.reason, ids: call.batch.map((x) => x.id) });
-  const lines = call.batch.map((x) => `${x.id} · ${x.severity} ${x.kind} ${x.coin}${tag(x)} · ${x.text}`);
+  const lines = call.batch.map((x) => `${x.id} · ${x.severity} ${x.kind}${x.coin ? ` ${x.coin}` : ""}${tag(x)} · ${x.text}`);
   for (let n = lines.length; n >= 0; n--) {
     const more = lines.length - n;
     const t = `${head}\n${lines.slice(0, n).join("\n")}${more ? `\n+${more} more in GET /api/v1/signals?unreviewed=1` : ""}\n\n${json}`;
@@ -150,15 +152,8 @@ export async function postRoutine(text: string, env: Env, f: Fetch = fetch): Pro
  * (and kept on the queue) unless it definitely did not go. */
 export const routineWent = (result: string) => result === "sent" || result.startsWith("timed out");
 
-export async function wake(call: WakeCall, generatedAt: string, env: Env, f: Fetch = fetch): Promise<{ routine: string; ntfy: string }> {
-  const routine = await postRoutine(wakeText(call, generatedAt), env, f);
-  // The routine's summary is the phone push for a wake it took. ntfy is only the fallback when the wake did not go: one
-  // soft notice (calm-desk spec §4), default priority, no tags, facts only, none in quiet hours.
-  const top = call.batch.slice(0, 6);
-  const ntfy = routineWent(routine)
-    ? "skipped (the routine's summary is the push)"
-    : call.quiet || !call.batch.length
-    ? "skipped (quiet hours or idle check)"
-    : await notify(`Radar: ${top.map((x) => `${x.coin} ${x.kind}`).join(", ")}${call.batch.length > top.length ? ` +${call.batch.length - top.length}` : ""}`, top.map((x) => x.text).join("\n"), env, f, { priority: "3", tags: "" });
-  return { routine, ntfy };
+/** Sends the wake. No fallback: a wake that did not go leaves its items unreviewed on the queue (the desk rolls the
+ * carry back), and the next tick wakes again by the same policy. */
+export async function wake(call: WakeCall, generatedAt: string, env: Env, f: Fetch = fetch): Promise<{ routine: string }> {
+  return { routine: await postRoutine(wakeText(call, generatedAt), env, f) };
 }

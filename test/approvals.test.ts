@@ -4,8 +4,8 @@ import { describe, expect, test } from "bun:test";
 import { DEFAULT_EXEC } from "../src/exec/config.ts";
 import { PROPOSALS_KEY, PROPOSAL_MAX_MS, ProposalStore, addProposal, approvalOutcome, claimProposal, proposalTtlMs, proposer, tradeMode, withExpiry, type ExecutorProposal } from "../src/exec/approvals.ts";
 import { runExecutor } from "../src/exec/execute.ts";
-import { executionAlert } from "../src/exec/format.ts";
-import { routineEvents } from "../src/routine.ts";
+import { executionItems } from "../src/exec/format.ts";
+import { scanItems } from "../src/routine.ts";
 import { cleanDeskSettings, mergeSettings, settingsToEnv } from "../src/feed.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
@@ -111,9 +111,14 @@ describe("executor in approval mode", () => {
     const d = e.decisions[0]!;
     expect([d.status, d.plan?.coin, d.reasons[0]]).toEqual(["proposed", "BTC", expect.stringContaining("awaiting approval")]);
     expect(net.posts).toHaveLength(0);
-    // The push asks for the approval; the routine is told it waits on the desk.
-    expect(executionAlert(e)!.title).toBe("Propr LIVE: approve BTC long");
-    expect(routineEvents({ ...report(now), execution: e }).map((x) => x.kind)).toContain("order_proposed");
+    // A high queue item asks for the approval: coin, side, levels, expiry and where to approve.
+    const [p] = executionItems(e);
+    expect([p!.kind, p!.severity, p!.coin]).toEqual(["order_proposed", "high", "BTC"]);
+    expect(p!.text).toContain("AWAITING APPROVAL BTC LONG");
+    expect(p!.text).toMatch(/stop [\d.]+, target [\d.]+/);
+    expect(p!.text).toContain(`awaiting approval on the desk until ${new Date(now + proposalTtlMs(DEFAULT_EXEC)).toISOString()}`);
+    expect(p!.text).toContain("Today page");
+    expect(scanItems({ ...report(now), execution: e }).map((x) => x.kind)).toContain("order_proposed");
     const again = await runExecutor({ report: report(now), env: LIVE, fetch: net.f, now: now + 60_000, propose: proposer(kv) });
     expect([again.decisions[0]!.status, again.decisions[0]!.reasons[0]]).toEqual(["skipped", expect.stringContaining("already awaiting approval")]);
     expect(net.posts).toHaveLength(0);

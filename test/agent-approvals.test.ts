@@ -7,15 +7,16 @@ import type { EditFn } from "../src/core/editor.ts";
 import { PROPOSAL_MAX_MS, PROPOSALS_KEY, ProposalStore, type AgentProposal } from "../src/exec/approvals.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
+import { readQueue } from "../src/watch/queue.ts";
 
 const ACCOUNT = "urn:prp-account:T";
 const PASSWORD = "pw";
-const LIVE_ENV = { PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true", PROPR_ACCOUNT_ID: ACCOUNT, NTFY_TOPIC: "desk", CLAUDE_ROUTINE_URL: "https://routine.example/fire", CLAUDE_ROUTINE_TOKEN: "rt" };
+const LIVE_ENV = { PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true", PROPR_ACCOUNT_ID: ACCOUNT, CLAUDE_ROUTINE_URL: "https://routine.example/fire", CLAUDE_ROUTINE_TOKEN: "rt" };
 const SZ: Record<string, number> = { BTC: 5, ETH: 4 };
 
 type Row = Record<string, unknown>;
 
-/** Hyperliquid (marks in `px`, changeable between calls), Propr (orders rest and come back), ntfy and the routine. */
+/** Hyperliquid (marks in `px`, changeable between calls), Propr (orders rest and come back) and the routine. */
 function fakeVenue() {
   const px: Record<string, number> = { BTC: 90_000, ETH: 3_000 };
   const orders: Row[] = [];
@@ -32,7 +33,7 @@ function fakeVenue() {
     } catch {}
     sent.push({ url, method, body, headers: (init?.headers ?? {}) as Record<string, string> });
     const ok = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json" } });
-    if (url.startsWith("https://ntfy.sh/") || url.startsWith("https://routine.example/")) return ok({});
+    if (url.startsWith("https://routine.example/")) return ok({});
     if (url.includes("hyperliquid")) {
       const names = Object.keys(px);
       return ok([{ universe: names.map((name) => ({ name, maxLeverage: 40, szDecimals: SZ[name] })) }, names.map((c) => ({ markPx: String(px[c]), oraclePx: String(px[c]), funding: "0", openInterest: "1", dayNtlVlm: "1", prevDayPx: String(px[c]) }))]);
@@ -58,9 +59,8 @@ function fakeVenue() {
     return ok({ message: `unexpected ${method} ${path}` }, 404);
   }) as typeof fetch;
   const orderPosts = () => sent.filter((s) => s.method === "POST" && s.url.includes("propr.xyz") && s.url.endsWith("/orders"));
-  const pushes = () => sent.filter((s) => s.url.startsWith("https://ntfy.sh/"));
   const routine = () => sent.filter((s) => s.url.startsWith("https://routine.example/"));
-  return { f, px, account, orders, sent, orderPosts, pushes, routine };
+  return { f, px, account, orders, sent, orderPosts, routine };
 }
 
 const stubEditor: EditFn = async (r) => ({ title: r.title ?? "Edited", body: r.raw, model: "stub", warnings: [] });
@@ -82,15 +82,17 @@ async function setup(opts: { env?: Record<string, string | undefined>; kv?: Memo
   const ladder = (over: Record<string, unknown> = {}) => call("/api/v1/propr/ladder", { method: "POST", auth: `Bearer ${tradeKey}`, json: btcLadder({ dry_run: false, ...over }) });
   const approve = (id: string, auth = basic) => call(`/api/propr/proposals/${id}/approve`, { method: "POST", auth });
   const queue = () => new ProposalStore(kv).list(Date.now());
-  return { kv, net, app, call, ladder, approve, queue, basic, tradeKey, journalKey };
+  /** The signal queue's order_proposed items: how the owner hears of a proposal (the watch wakes the routine). */
+  const told = async () => (await readQueue(kv)).queue.items.filter((x) => x.kind === "order_proposed");
+  return { kv, net, app, call, ladder, approve, queue, told, basic, tradeKey, journalKey };
 }
 
 /** A BTC long ladder under the faked 90,000 mark: three rungs 88,000 to 89,000, stop 86,900. */
 const btcLadder = (over: Record<string, unknown> = {}) => ({ symbol: "BTC", side: "long", range_low: 88_000, range_high: 89_000, orders: 3, risk_pct: 0.5, stop: 86_900, targets: [95_000], leverage: 3, reason: "Stall zone under the 89K shelf.", ...over });
 
 describe("agent ladder in approval mode: proposed, not sent", () => {
-  test("nothing saved is approval: 202 {status: proposed, proposalId, expiresAt}, queued with its legs, pushed once, nothing sent", async () => {
-    const { net, ladder, queue } = await setup();
+  test("nothing saved is approval: 202 {status: proposed, proposalId, expiresAt}, queued with its legs, one high queue item, nothing sent", async () => {
+    const { net, ladder, queue, told } = await setup();
     const t0 = Date.now();
     const r = await ladder();
     expect(r.status).toBe(202);
@@ -108,31 +110,36 @@ describe("agent ladder in approval mode: proposed, not sent", () => {
     const ttl = Date.parse(p!.expires) - Date.parse(p!.created);
     expect(ttl).toBe(PROPOSAL_MAX_MS);
     expect(Date.parse(p!.created)).toBeGreaterThanOrEqual(t0 - 1000);
-    // The executor's push ("approve COIN side"); a proposal alone does not wake the routine (one push per event).
-    expect(net.pushes()).toHaveLength(1);
-    expect(net.pushes()[0]!.headers.Title).toBe("Propr LIVE: approve BTC long");
-    expect(String(net.pushes()[0]!.body)).toContain("88000");
+    // A high order_proposed item, as the executor's proposals get: coin, side, legs, expiry, where to approve. The watch
+    // wakes the routine with it; the agent API never calls the routine itself.
+    const items = await told();
+    expect(items.map((x) => [x.kind, x.severity, x.coin])).toEqual([["order_proposed", "high", "BTC"]]);
+    expect(items[0]!.text).toContain("AWAITING APPROVAL BTC LONG");
+    expect(items[0]!.text).toContain("88000");
+    expect(items[0]!.text).toContain("stop 86900");
+    expect(items[0]!.text).toContain(`until ${expiresAt}`);
+    expect(items[0]!.text).toContain("Today page");
     expect(net.routine()).toHaveLength(0);
   });
 
-  test("the same trade is queued once while pending: the second call answers the waiting proposal and pushes nothing", async () => {
-    const { net, ladder, queue } = await setup();
+  test("the same trade is queued once while pending: the second call answers the waiting proposal and queues nothing", async () => {
+    const { net, ladder, queue, told } = await setup();
     const one = await ladder();
     const two = await ladder({ range_low: 87_800 });
     expect([two.status, two.body.status, two.body.proposalId, two.body.existing]).toEqual([202, "proposed", one.body.proposalId, true]);
     expect(two.body.reasons.join()).toMatch(/already awaiting approval/);
     expect(await queue()).toHaveLength(1);
-    expect(net.pushes()).toHaveLength(1);
+    expect(await told()).toHaveLength(1);
     expect(net.orderPosts()).toHaveLength(0);
   });
 
   test("a dry run is still a dry run, and a ladder that fails a check is refused, not proposed", async () => {
-    const { ladder, queue, net } = await setup();
+    const { ladder, queue, told } = await setup();
     expect((await ladder({ dry_run: true })).body.status).toBe("dry_run");
     const bad = await ladder({ stop: 80_000 });
     expect([bad.status, bad.body.status]).toEqual([422, "refused"]);
     expect(await queue()).toHaveLength(0);
-    expect(net.pushes()).toHaveLength(0);
+    expect(await told()).toHaveLength(0);
   });
 
   test("auto saved for another account still proposes; auto for this account sends as before", async () => {
@@ -153,12 +160,12 @@ describe("agent ladder in approval mode: proposed, not sent", () => {
         return super.getVersioned(key);
       }
     }
-    const { ladder, net } = await setup({ kv: new NoQueueKv() });
+    const { ladder, net, told } = await setup({ kv: new NoQueueKv() });
     const r = await ladder();
     expect([r.status, r.body.status]).toEqual([422, "refused"]);
     expect(r.body.reasons.join()).toMatch(/approval queue is unavailable.*nothing sent/);
     expect(net.orderPosts()).toHaveLength(0);
-    expect(net.pushes()).toHaveLength(0);
+    expect(await told()).toHaveLength(0);
   });
 });
 

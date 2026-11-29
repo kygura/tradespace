@@ -80,14 +80,17 @@ export function renderReport(r: Report): string {
   return out.join("\n");
 }
 
-/** The push text: fresh ideas only, less `covered` (ideas a sent routine wake carries, src/routine.ts routineCovered).
- * Null when there is nothing new to say. */
-export function alertText(r: Report, covered: ReadonlySet<Idea> = new Set()): { title: string; body: string } | null {
-  const fresh = r.ideas.filter((i) => !i.repeat && !covered.has(i));
-  if (!fresh.length) return null;
-  const title = `perp-radar: ${fresh.map((i) => `${i.coin} ${i.side}`).join(", ")}`;
-  const body = fresh
-    .map((i) => `${i.coin} ${i.side.toUpperCase()} (${i.setup.replace(/_/g, " ")}) R:R ${i.rr.toFixed(1)}\nentry ${px(i.entry)} · stop ${px(i.stop)} · target ${px(i.target)}\n${i.signals.map((s) => s.text).join("; ")}\n${replayNote(i.setup)}${i.regime ? `\n${i.regime.note}` : ""}${i.narratives ? `\n${i.narratives.note}` : ""}`)
-    .join("\n\n") + (r.regime ? `\n\nRegime: ${r.regime.label.replace("_", " ")}${r.regime.zone && r.regime.label === "range" ? ` (${r.regime.zone})` : ""}, change risk ${r.regime.changeRisk.score}` : "");
-  return { title, body };
+/** One idea in a line (the signal queue's `idea` and `idea_below_bar` items, src/routine.ts scanItems): side, setup,
+ * score, R:R, levels, its signals, the replay note, the regime and narrative notes. */
+export function ideaAlert(i: Idea): string {
+  return [
+    `${i.coin} ${i.side.toUpperCase()} (${i.setup.replace(/_/g, " ")}) score ${i.score.toFixed(1)} R:R ${i.rr.toFixed(1)}`,
+    `entry ${px(i.entry)} stop ${px(i.stop)} target ${px(i.target)}`,
+    i.signals.map((s) => s.text).join("; "),
+    replayNote(i.setup),
+    i.regime?.note,
+    i.narratives?.note,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }

@@ -3,7 +3,7 @@
 // (01:05, 03:05, 05:05, 07:05), then every 4 hours by day (09:05, 13:05, 17:05, 21:05).
 
 export const DEFAULT_SCAN_TIMES = "01:05,03:05,05:05,07:05,09:05,13:05,17:05,21:05";
-export const DEFAULT_SCAN_ARGS = "--notify --execute --publish --routine";
+export const DEFAULT_SCAN_ARGS = "--execute --publish --routine";
 
 /** Minutes after UTC midnight, sorted and de-duplicated. Throws on anything that isn't HH:MM. */
 export function parseTimes(spec: string): number[] {

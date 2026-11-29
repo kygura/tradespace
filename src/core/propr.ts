@@ -14,14 +14,13 @@ import { firmLeverage, readAccount, simulatedAccount } from "../exec/execute.ts"
 import { accountReasons, floorQty } from "../exec/guards.ts";
 import { accountLock as serial } from "../exec/lock.ts";
 import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
-import { executionAlert } from "../exec/format.ts";
+import { executionItems } from "../exec/format.ts";
 import type { AccountSnapshot, Decision, ExecutionReport } from "../exec/types.ts";
 import { AGENT_ID_BUCKET_MS, AGENT_TAG, idBucket, isAgentId, ulid } from "../exec/ulid.ts";
 import { fetchDeskSettings, mergeSettings } from "../feed.ts";
 import { settle, type Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
-import { notify } from "../notify.ts";
-import { fireRoutine } from "../routine.ts";
+import { appendItems } from "../watch/queue.ts";
 import { hlContexts } from "../sources/hyperliquid.ts";
 import type { AgentJournal } from "./journal.ts";
 import {
@@ -338,19 +337,17 @@ const legsText = (x: LadderInput, p: LadderPlan) =>
 
 /** Approval mode: the ladder, checked, goes to the desk's queue instead of Propr. No queue, no ladder (fail closed). */
 async function propose(ctx: TradeCtx, x: LadderInput, plan: LadderPlan, accountId: string, cfg: RiskConfig, now: number, base: Omit<LadderResult, "status" | "reasons" | "plan">): Promise<LadderResult> {
-  const f = ctx.fetch ?? fetch;
   const added = await settle(new ProposalStore(ctx.kv).add({ source: "agent", accountId, input: x, ladder: plan, caller: ctx.caller, ttlMs: proposalTtlMs(cfg.exec) }, now));
   if (!added.ok) return { ...base, status: "refused", reasons: [`approval mode and the approval queue is unavailable (${scrub(added.error)}): nothing sent`], plan };
   const q = added.value;
   const out = (reasons: string[]): LadderResult => ({ status: "proposed", proposalId: q.id, expiresAt: q.expires, existing: q.existing, ...base, reasons, plan });
   if (q.existing) return out([`a ${x.symbol} ${x.side} agent ladder is already awaiting approval on the desk (until ${q.expires}); nothing sent. The owner rejects it before another can be proposed.`]);
   const reasons = [`awaiting approval on the desk until ${q.expires}; nothing sent`, legsText(x, plan), `from ${ctx.caller.name}: ${x.reason.slice(0, 300)}`];
-  // The push the executor's proposals get (a proposal alone does not wake the routine). Best effort: the proposal stands either way.
+  // The high order_proposed item the executor's proposals get (src/exec/format.ts): the watch wakes the routine with it.
+  // Best effort: the proposal stands either way.
   const d: Decision = { coin: x.symbol, side: x.side, setup: AGENT_SETUP, status: "proposed", reasons };
   const exec: ExecutionReport = { mode: "live", modeReason: `agent ladder from ${ctx.caller.name}`, at: new Date(now).toISOString(), tradeMode: "approval", decisions: [d] };
-  const alert = executionAlert(exec);
-  if (alert) await settle(notify(alert.title, alert.body, ctx.env, f));
-  await settle(fireRoutine({ generatedAt: exec.at, ideas: [], features: {}, execution: exec }, ctx.env, f));
+  await settle(appendItems(ctx.kv, executionItems(exec), new Date(Math.max(now, Date.now())).toISOString()));
   return out(reasons.slice(0, 1));
 }
 

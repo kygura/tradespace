@@ -25,7 +25,7 @@ journal's JSON file locally), the only store. Thresholds are starting values tha
 | Fallback | `.github/workflows/watch.yml` | every 5 minutes; ticks only when the Fly app's `/healthz` doesn't answer 200 |
 | Signals | the queue `signals:queue` in the desk's store; with `RADAR_PUBLISH_GIT=1` also `signals/<YYYY-MM-DD>/<HHMMSS>-<COIN>-<kind>.json` on `main` | at most one write per tick |
 | Settings | `radar/zones.json`, `config.json`, `profiles.json` on `main` | read each tick |
-| Wake | the tradespace events routine's API trigger; ntfy only when that wake did not go (never in quiet hours) | the wake policy below |
+| Wake | the tradespace events routine's API trigger, the one channel to the owner (no fallback push) | the wake policy below |
 | Cooldowns | read from the desk's store (Upstash), never written | on a tick that fired a signal, when `KV_REST_API_URL` is set |
 
 A fired signal is an event at or above `wake.minSeverity` (`RADAR_WAKE_SEVERITY`, default `medium`), plus the breadth
@@ -84,7 +84,7 @@ even the idle wake: they wait in the queue and ride with the next wake. A wake c
 severity first (newest first within one): one line each with its id, then `{generatedAt, quiet, idle, reason, ids}`.
 Quiet hours (`RADAR_QUIET`, 23:00–09:00 Canary): the routine's final message is the phone push, so only a new high
 signal wakes it (he places orders while asleep, with stops set); everything else stays queued and goes at the first
-tick after, and the watch sends no ntfy. Signals on a coin cooling down after a stop-out ride along in the batch but
+tick after. Signals on a coin cooling down after a stop-out ride along in the batch but
 never trigger a wake.
 
 The wake is recorded on the queue (in the same write as the tick's signals) before the routine is called. A definite
@@ -321,9 +321,9 @@ From `docs/calm-desk-spec.md`:
 - **Cooldown** (§3): with the desk's store set (`KV_REST_API_URL`, `KV_REST_API_TOKEN`), each tick reads the desk's
   stop-out locks (`journal:cooldown`). Events on a locked coin, or on any coin after two stop-outs in a day, stay in
   the queue with `blockedBy` (the desk's wording, with the time left) and never wake. No override.
-- **One soft notice** (§4): one wake per gap at most. The routine's summary is the phone push; the ntfy push (default
-  priority, no tags) goes out only when the wake did not go, and never in quiet hours (where only a new high signal
-  wakes the routine, flagged `quiet`).
+- **One soft notice** (§4): one wake per gap at most. The routine's summary is the phone push, and the only one: a
+  wake that did not go leaves its items unreviewed for the next tick, with no second channel. In quiet hours only a new
+  high item wakes the routine, flagged `quiet`.
 - **Facts, not urgency** (§5): event texts state what was measured. No countdowns, no "act now".
 
 ## Assets and narratives
@@ -462,42 +462,51 @@ hand it's `fly deploy --ha=false` from the repo root: `fly.toml` sits there and 
 
 The fallback workflow uses the repo secret `CLAUDE_ROUTINE_TOKEN` and the workflow's own `GITHUB_TOKEN`; nothing to
 set beyond that. Fly secrets `KV_REST_API_URL` and `KV_REST_API_TOKEN` (the desk's store: the signal queue, the
-cooldowns, the thesis ledger) are needed for any wake. Optional:
-`NTFY_TOPIC`. Locally: `bun run watch --dry` prints one tick and writes
+cooldowns, the thesis ledger) are needed for any wake. Locally: `bun run watch --dry` prints one tick and writes
 nothing.
 
 ## One push per event
 
-Every path that can reach the owner's phone, and which one owns each event. The rule: one push per event, from one
-owner. The routine's final message is a phone push by design, so wherever the routine is woken for an event, ntfy
-stays silent for it; ntfy is the fallback when the wake did not go, and the sole owner of what the routine is never
-woken for.
+Every event that should reach the owner, and how. The rule: one channel. Every event becomes an item on the signal
+queue (`signals:queue`, `src/watch/queue.ts`), the watch's wake policy above wakes the tradespace events routine with
+the unreviewed batch, and the routine's final summary is the phone push (relayed to Duet). Writers outside the watch
+(the Vercel scan, the agent API, the server scan's `--routine`) append with the queue's own compare-and-set
+(`appendItems`); the watch's per-tick version check sees their write, so a high item wakes the routine on the next tick
+(at most 5 minutes) once `RADAR_WAKE_MIN_GAP_MIN` has passed since the last wake, quiet hours included. A wake that
+did not go (no token, refused) leaves its items unreviewed and uncarried: the next tick wakes again by the same
+policy. There is no second channel.
 
-| Event | Owner (the one push) | Others, and when they stay silent |
+| Event | Queue item (`kind`, severity) | Written by |
 |---|---|---|
-| Watch signal batch (`radar` wake) | the routine's summary (`src/watch/wake.ts`) | ntfy `Radar: ...` only when the routine wake did not go (no token, refused); never in quiet hours |
-| Scan idea at or above `ROUTINE_MIN_SCORE`, not a repeat | the routine's summary (`src/routine.ts`, `routineEvents`) | ntfy `alertText` leaves it out when the routine fire was sent (`routineCovered`); pushes it if the fire failed or was skipped |
-| Scan idea below the bar, not a repeat | ntfy `alertText` (`src/scan-job.ts`, `src/cli.ts --notify`) | the routine is not woken for it |
-| Executor order sent, failed, would send, halted, or approval proposed (`approve COIN side`), executor not run | ntfy (`executionAlert`, `src/exec/format.ts`) | the routine is not woken for these alone; they ride in a wake that an idea started, as context, and the routine does not re-announce them |
-| Scan state not saved | ntfy | none |
-| Thesis claim broke (`src/thesis/recheck.ts`) | ntfy, once per break (durable alert mark) | the routine is not woken for it |
-| Idea the owner asked about from the desk | the routine's summary (the desk's button, `/api/routine`) | no ntfy |
-| Idle liveness wake | the routine's summary | no ntfy |
+| Watch signal | its own kind, `medium` or `high` (breadth: `low`) | the watch (`src/watch/desk.ts`) |
+| Thesis claim broke, invalidation triggered | `thesis_break`, high: thesis, claim, check and level, observed value | the watch's thesis pass (`src/thesis/recheck.ts`, `queueBreaks`), once per break |
+| Order awaiting approval (executor or agent ladder) | `order_proposed`, high: coin, side, levels, expiry, approve on the Today page | the scan (`src/exec/format.ts`, `executionItems`) or the agent API (`src/core/propr.ts`) |
+| Executor order failed | `order_failed`, high | the scan |
+| Executor halted, or due and not run (settings unreadable, an error) | `executor_halted`, high, one a UTC day per reason | the scan (`haltItem`) |
+| Executor order sent | `order_placed`, medium | the scan |
+| Scan idea at or above `ROUTINE_MIN_SCORE`, not a repeat | `idea`, high | the scan (`src/routine.ts`, `scanItems`) |
+| Scan idea below the bar, not a repeat | `idea_below_bar`, low: never wakes alone, rides with the next wake (and is on the Today page) | the scan |
+| Scan state not saved | `scan_unsaved`, medium | the scan (`src/scan-job.ts`, `src/cli.ts`) |
+| Idea the owner asked about from the desk | none: the desk's button fires the routine at once (`/api/routine`) | the desk |
+| Idle liveness wake | none: the watch's idle wake | the watch |
 
-Duet is a reading surface, not a phone-push channel: at the end of every run with something to report the routine
-fires the Duet relay trigger once (`trig_01NAHi1ytPbwvkB7Yce87KGz`, never retried, text in English) so every post is
-archived there. It is the post archive, separate from the single phone push above, and it is not counted as a push
-for any event. The relay's instructions are `prompts/duet-relay.md`. Before this change an
-event could reach the phone up to three times (ntfy, the routine's summary, the relay); now the phone gets one.
-Test coverage:
-`test/watch.test.ts` (wake fallback), `test/scan-job.test.ts` (ideas covered by the routine), `test/routine.test.ts`
-(executor events alone do not wake it, `routineCovered`).
+A dry run's "would send" is not an event: the run summary and the Today page carry it, and the idea's item carries the
+executor's decision on it. Duet is a reading surface, not a second channel: at the end of every run with something to
+report the routine fires the Duet relay trigger once (`trig_01NAHi1ytPbwvkB7Yce87KGz`, never retried, text in English)
+so every post is archived there. The relay's instructions are `prompts/duet-relay.md`.
+
+Expected routine runs: the watch's own signals keep their budget (13 to 16 wakes on the busiest filed day, the
+simulated day in `test/signal-queue.test.ts`). The scan no longer fires the routine on its own (up to 8 runs a day
+before), so its ideas join the watch's batches; desk events add a run only when no wake is due within the gap anyway:
+thesis breaks (at most one per claim per 6 hours), approvals and failed orders, a few a week. Test coverage:
+`test/signal-queue.test.ts` ("desk events: one channel to the owner"), `test/thesis.test.ts`, `test/scan-job.test.ts`,
+`test/routine.test.ts`, `test/agent-approvals.test.ts`.
 
 ## The routine's prompt
 
 The full prompt for **tradespace events** lives in [`prompts/routine.md`](../prompts/routine.md). The routine
 reads that file on each run, so it is the one copy: edit there to change what the routine does. It covers the
-watcher's wakes and the scan's wakes; the hand-off of each summary to the Duet relay; it has no schedule of its own. The brief's prompt sits beside it (`prompts/brief.md`).
+watcher's wakes (its signals and the desk events) and the desk's Ask button; the hand-off of each summary to the Duet relay; it has no schedule of its own. The brief's prompt sits beside it (`prompts/brief.md`).
 
 ## Code
 
