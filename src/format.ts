@@ -80,9 +80,10 @@ export function renderReport(r: Report): string {
   return out.join("\n");
 }
 
-/** The push text: fresh ideas only. Null when there is nothing new to say. */
-export function alertText(r: Report): { title: string; body: string } | null {
-  const fresh = r.ideas.filter((i) => !i.repeat);
+/** The push text: fresh ideas only, less `covered` (ideas a sent routine wake carries, src/routine.ts routineCovered).
+ * Null when there is nothing new to say. */
+export function alertText(r: Report, covered: ReadonlySet<Idea> = new Set()): { title: string; body: string } | null {
+  const fresh = r.ideas.filter((i) => !i.repeat && !covered.has(i));
   if (!fresh.length) return null;
   const title = `perp-radar: ${fresh.map((i) => `${i.coin} ${i.side}`).join(", ")}`;
   const body = fresh

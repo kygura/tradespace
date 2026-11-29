@@ -1,13 +1,12 @@
 // Estimated liquidation clusters from public data. Pure.
 //
 // No venue publishes where open positions get liquidated. This is the estimate every heatmap uses, and the watch's own
-// source; hypertrade's tracked board (src/sources/hypertrade.ts, only when HYPERTRADE_URL is set) is shown beside it,
-// never instead of it: OI added in an hour is assumed opened
+// source: OI added in an hour is assumed opened
 // at that hour's typical price, split evenly between longs and shorts, across a leverage mix, and each slice gets the
 // price it would be liquidated at. OI that leaves shrinks every cell pro rata; a cell that price has traded through is
 // gone. The result says where forced flow probably rests, not how much: heatmaps overstate (the Nov 21 flush realized
 // about a fifth of a modelled $6.5B). The 25 bp grid and the nearest-cluster rule are ported
-// from hypertrade's platform/liqmap.ts and live here; nothing in the watch needs hypertrade to run.
+// from hypertrade's platform/liqmap.ts and live here.
 import type { Bar, OiPoint } from "../types.ts";
 import type { Cluster } from "./types.ts";
 

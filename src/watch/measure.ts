@@ -228,7 +228,7 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
     longShort: raw.longShort,
     takerBuyPct: { h1: takerShare(H), h4: takerShare(4 * H) },
     liq: raw.liq ? { venue: raw.liq.venue, long1h: liqSum(H, "long"), short1h: liqSum(H, "short"), long4h: liqSum(4 * H, "long"), short4h: liqSum(4 * H, "short"), windowMin: raw.liq.windowMin } : null,
-    clusters: { tracked: raw.tracked, estimated },
+    clusters: { estimated },
     zones: zones.filter((z) => z.coin === raw.coin).map((z) => zoneRead(z, mark)),
     levelSweep: raw.bars1h.length >= 24 * 30 ? sweepRead(raw.bars1h, now, raw.liq) : null,
     moves,

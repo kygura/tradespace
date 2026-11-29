@@ -36,12 +36,7 @@ tradespace 2026-11-17T09:13:00.000Z: placed HYPE long, idea BTC long score 6.3
 Created on claude.ai as **tradespace events**, id `trig_01XYmgZ4MZWToa4JgpNrBtFn`. Two things start it: the scan's
 API fire on fresh ideas and the Fly watcher's API fire on live moves. It has no schedule. Each run starts a fresh
 cloud session, weighs the signals against the narratives, and its end summary goes to the owner's phone as a push.
-It then hands the summary to the Duet radar routine (`trig_01RwAKjQis6KFE1tkRg14Xt9`) with `fire_trigger`, which
-posts it on Claude Duet.
-
-The Duet radar keeps the schedule (22 past 1, 3, 5, 7, 9, 13, 17 and 21, Atlantic/Canary). Its scheduled runs read
-the latest scan, setups under the score bar included, so an opportunity that never fires this routine still
-reaches Duet.
+It hands the summary to nothing else: one push per event (docs/radar-watch.md, "One push per event").
 
 Fire URL:
 
@@ -93,7 +88,7 @@ Vercel project environment variables:
 |---|---|
 | `CRON_SECRET` | The schedule. Vercel sends it as `Authorization: Bearer`; without it the route answers 503. |
 | `CLAUDE_ROUTINE_URL`, `CLAUDE_ROUTINE_TOKEN` | Firing the routine, from the schedule or the button. |
-| `NTFY_TOPIC` | Pushes for fresh ideas (optional). |
+| `NTFY_TOPIC` | Pushes (optional): fresh ideas the routine was not woken for, the executor's orders and approvals, thesis breaks, and a fallback when a routine wake fails. See docs/radar-watch.md, "One push per event". |
 | `CYCLE` | `off` skips the regime's cycle overlay (optional). The overlay is computed locally once a UTC day. |
 | `BGEOMETRICS_TOKEN` | A bitcoin-data.com key for the overlay (optional, sent as `?token=`). |
 | `CRON_EXECUTE` | `true` runs the Propr executor in the scheduled scan, by its own rules (dry run unless `PROPR_LIVE=true`). Unset: no orders from the server. If the desk's saved settings cannot be read, the executor does not run that run and a push says so. |

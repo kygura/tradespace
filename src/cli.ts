@@ -6,8 +6,8 @@
 //   bun run scan --notify             push fresh ideas to ntfy (NTFY_TOPIC)
 //   bun run scan --execute            run the Propr executor on the ideas (dry run unless PROPR_LIVE=true, see README);
 //                                     the desk's saved settings apply, and if they cannot be read it does not run
-//   bun run scan --publish            send the run to the Trading Desk page's table (needs SUPABASE_URL and
-//                                     SUPABASE_SERVICE_ROLE_KEY)
+//   bun run scan --publish            send the run to the desk's Today feed (needs KV_REST_API_URL and
+//                                     KV_REST_API_TOKEN)
 //   bun run scan --routine            fire the Claude routine when the run has an event worth a look (src/routine.ts;
 //                                     needs CLAUDE_ROUTINE_URL and CLAUDE_ROUTINE_TOKEN)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -18,7 +18,8 @@ import { executorSettings, publishReport } from "./feed.ts";
 import { runExecutor } from "./exec/execute.ts";
 import { proposer } from "./exec/approvals.ts";
 import { kvFromEnv } from "./journal/store.ts";
-import { fireRoutine } from "./routine.ts";
+import type { Idea } from "./types.ts";
+import { fireRoutine, routineCovered } from "./routine.ts";
 import { notify } from "./notify.ts";
 import { scan, emptyState, type State } from "./scan.ts";
 import { loadNarratives } from "./narratives-load.ts";
@@ -86,15 +87,18 @@ if (execSkipped) console.error(execSkipped);
 
 if (flag("publish")) console.error(`Trading Desk feed: ${await publishReport(report, process.env, settingsNote)}`);
 
+let covered = new Set<Idea>();
+if (flag("routine")) {
+  const f = await fireRoutine(report, process.env);
+  covered = routineCovered(report, process.env, f);
+  console.error(`Claude routine: ${f.status}, ${f.detail}${f.sessionUrl ? ` (${f.sessionUrl})` : ""}`);
+}
+
 if (flag("notify")) {
-  const a = alertText(report);
+  const a = alertText(report, covered);
   console.error(a ? `ntfy: ${await notify(a.title, a.body, process.env)}` : "ntfy: nothing fresh to push");
   const x = report.execution ? executionAlert(report.execution) : null;
   if (x) console.error(`ntfy (propr): ${await notify(x.title, x.body, process.env)}`);
   if (execSkipped) console.error(`ntfy (propr): ${await notify("Propr executor not run", execSkipped, process.env)}`);
 }
 
-if (flag("routine")) {
-  const f = await fireRoutine(report, process.env);
-  console.error(`Claude routine: ${f.status}, ${f.detail}${f.sessionUrl ? ` (${f.sessionUrl})` : ""}`);
-}

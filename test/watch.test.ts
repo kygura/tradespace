@@ -133,7 +133,7 @@ const snap = (over: Partial<CoinSnapshot> = {}): CoinSnapshot => ({
   longShort: { binanceAccounts: 1.2, binanceTop: 1.1, bybitAccounts: 1.3 },
   takerBuyPct: { h1: 50, h4: 50 },
   liq: null,
-  clusters: { tracked: null, estimated: null },
+  clusters: { estimated: null },
   zones: [zoneRead(shortZone, 61_600)],
   sweeps: [],
   levelSweep: null,
@@ -240,7 +240,7 @@ function rawFrom(coin: string, rets: number[], px0: number, over: Partial<CoinRa
   return {
     coin, mark: px, hlOi: 1_000, hlFundingHourly: 0.0000125, bars15m: b15.slice(-72 * 4), bars1h: b1h,
     funding: { binance: null, bybit: null, okx: null }, cexOi: null, cexOi1h: null,
-    longShort: { binanceAccounts: null, binanceTop: null, bybitAccounts: null }, taker: null, liq: null, tracked: null, ...over,
+    longShort: { binanceAccounts: null, binanceTop: null, bybitAccounts: null }, taker: null, liq: null, ...over,
   };
 }
 const BETAS = { ETH: 1.3, SOL: 1.5, HYPE: 1.2 };
@@ -380,11 +380,27 @@ describe("wake", () => {
     expect(sent[0]!.url).toBe(DEFAULT_ROUTINE_URL);
     expect(sent[0]!.headers.authorization).toBe("Bearer tok");
     expect(sent[0]!.body.text).toContain("2026-11-22T120000-BTC-sweep_abc");
-    expect(pushes.length).toBe(1);
-    // Quiet hours: the routine is woken (flagged), the watch's own push is held.
-    expect((await wake({ ...call, quiet: true }, "now", { CLAUDE_ROUTINE_TOKEN: "tok", NTFY_TOPIC: "t" }, f)).ntfy).toContain("skipped");
-    expect(pushes.length).toBe(1);
+    // The routine took the wake: its summary is the phone push, so ntfy stays silent.
+    expect(r.ntfy).toContain("skipped");
+    expect(pushes.length).toBe(0);
     expect((await wake(call, "now", {}, f)).routine).toContain("skipped");
+  });
+  test("one phone push per wake: ntfy is only the fallback when the routine did not go, and never in quiet hours", async () => {
+    const pushes: string[] = [];
+    const down = (async (url: string) => {
+      if (url.includes("anthropic")) return new Response("no", { status: 500 });
+      pushes.push(url);
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+    const call = queueWake([q("high")], T0, undefined, cfg);
+    const env = { CLAUDE_ROUTINE_TOKEN: "tok", NTFY_TOPIC: "t" };
+    const r = await wake(call, "now", env, down);
+    expect([r.routine.startsWith("failed"), r.ntfy, pushes.length]).toEqual([true, "sent", 1]);
+    // No token at all: the wake never went, ntfy is the only way out.
+    await wake(call, "now", { NTFY_TOPIC: "t" }, down);
+    expect(pushes.length).toBe(2);
+    expect((await wake({ ...call, quiet: true }, "now", env, down)).ntfy).toContain("skipped");
+    expect(pushes.length).toBe(2);
   });
 });
 
@@ -445,7 +461,6 @@ describe("tick", () => {
       longShort: { binanceAccounts: 1.2, binanceTop: null, bybitAccounts: null },
       taker: [{ t: now - 10 * M, buy: 3, sell: 1 }],
       liq: null,
-      tracked: null,
     };
     const t = tick([raw], { zones: [shortZone], lines: [] }, emptyWatchState(), now);
     const s = t.coins.BTC!;
@@ -464,7 +479,7 @@ describe("tick", () => {
     const raw: CoinRaw = {
       coin: "BTC", mark: 61_700, hlOi: 30_000, hlFundingHourly: 0, bars15m: flat15(T0 - 24 * H, 97, 61_700), bars1h: [],
       funding: { binance: null, bybit: null, okx: null }, cexOi: null, cexOi1h: null,
-      longShort: { binanceAccounts: null, binanceTop: null, bybitAccounts: null }, taker: null, liq: null, tracked: null,
+      longShort: { binanceAccounts: null, binanceTop: null, bybitAccounts: null }, taker: null, liq: null,
     };
     const cd = { coins: [{ pair: "BTC", until: new Date(now + 2 * H).toISOString(), tradeId: "t1" }], day: null };
     const t = tick([raw], { zones: [shortZone], lines: [] }, emptyWatchState(), now, { cooldown: cd });
@@ -479,7 +494,7 @@ describe("tick", () => {
     const raw: CoinRaw = {
       coin: "BTC", mark: 61_700, hlOi: 30_000, hlFundingHourly: -0.00002, bars15m: flat15(T0 - 24 * H, 97, 61_700), bars1h: [],
       funding: { binance: null, bybit: null, okx: null }, cexOi: null, cexOi1h: null,
-      longShort: { binanceAccounts: 0.7, binanceTop: null, bybitAccounts: null }, taker: null, liq: null, tracked: null,
+      longShort: { binanceAccounts: 0.7, binanceTop: null, bybitAccounts: null }, taker: null, liq: null,
     };
     const n = { slug: "cut", title: "Fed cut", status: "open" as const, outcome: "cut", odds: 0.9, assets: [{ symbol: "BTC", ifYes: "up" as const }], expectedBy: new Date(now + 24 * H).toISOString(), tells: [], history: [] };
     const t = tick([raw], { zones: [shortZone], lines: [] }, emptyWatchState(), now, { narratives: [n] });

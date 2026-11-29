@@ -453,7 +453,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       try {
         // The same settings the scan's executor runs on: the desk's pause and values, or nothing when unreadable.
         const f = deps.scanJob?.fetch ?? fetch;
-        const settings = await executorSettings(env, journal.kv, f);
+        const settings = await executorSettings(env, journal.kv);
         if (!settings.env) out = { status: "refused", reasons: [`${settings.note}: nothing sent`] };
         else {
           const rep = await (deps.scanJob?.executorFn ?? runExecutor)({

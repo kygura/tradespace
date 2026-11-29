@@ -8,7 +8,6 @@ import { detectSignals } from "./signals.ts";
 import { binanceFunding, binanceOiHistory } from "./sources/binance.ts";
 import { bybitFunding, bybitOiHistory } from "./sources/bybit.ts";
 import { hlCandles, hlContexts, hlFundingHistory } from "./sources/hyperliquid.ts";
-import { hypertradeBoard, type BoardRow } from "./sources/hypertrade.ts";
 import { okxFunding, okxLiquidations, okxOiHistory } from "./sources/okx.ts";
 import { refreshCycle, type CycleCache } from "./cycle/index.ts";
 import { applyRegime, assetRegime, marketRegime, type AssetRegime, type CycleOverlay, type MarketRegime } from "./regime.ts";
@@ -104,7 +103,7 @@ export function pickEmerging(ctxs: HlCtx[], cfg: Config): string[] {
 }
 
 export async function scan(
-  opts: { fetch?: Fetch; now?: number; config?: Config; state?: State; coins?: string[]; /** false skips the cycle overlay (default true). */ cycle?: boolean; /** Read for BGEOMETRICS_TOKEN, HYPERTRADE_URL and HYPERTRADE_TOKEN. */ env?: Record<string, string | undefined>; /** false skips the regime read. */ regime?: boolean; /** Open narratives (src/narratives-load.ts): each idea is tagged with the ones on its coin. */ narratives?: LoadedNarratives } = {},
+  opts: { fetch?: Fetch; now?: number; config?: Config; state?: State; coins?: string[]; /** false skips the cycle overlay (default true). */ cycle?: boolean; /** Read for BGEOMETRICS_TOKEN. */ env?: Record<string, string | undefined>; /** false skips the regime read. */ regime?: boolean; /** Open narratives (src/narratives-load.ts): each idea is tagged with the ones on its coin. */ narratives?: LoadedNarratives } = {},
 ): Promise<{ report: Report; state: State }> {
   const f = opts.fetch ?? fetch;
   const now = opts.now ?? Date.now();
@@ -176,21 +175,9 @@ export async function scan(
   };
   const next: State = { hlOi: { ...prev.hlOi }, sent: prev.sent, ...(cycle ? { cycle } : {}) };
   const candidates: Idea[] = [];
-  // hypertrade's liquidation board, read once and only when a coin swept a level and HYPERTRADE_URL is set.
-  const htUrl = opts.env?.HYPERTRADE_URL?.trim();
-  let board: Map<string, BoardRow> | null | undefined;
 
   for (const d of data) {
     const feats = computeFeatures(d, now, prev.hlOi[d.coin]);
-    if (feats.sweep && htUrl) {
-      if (board === undefined) {
-        const r = await settle(hypertradeBoard(htUrl, opts.env?.HYPERTRADE_TOKEN?.trim() || undefined, f));
-        venues.hypertrade = r.ok ? "ok" : r.error;
-        board = r.ok ? r.value : null;
-      }
-      const row = board?.get(d.coin);
-      if (row) feats.sweep.hypertrade = feats.sweep.side === "low" ? row.nearestLong : row.nearestShort;
-    }
     const sigs = detectSignals(feats, cfg, d.liq);
     report.features[d.coin] = feats;
     report.signals[d.coin] = sigs;

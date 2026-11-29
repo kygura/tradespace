@@ -40,12 +40,10 @@ jobs:
           CYCLE: ${{ vars.CYCLE }}
           BGEOMETRICS_TOKEN: ${{ secrets.BGEOMETRICS_TOKEN }}
           # Trading Desk feed (optional): each run goes to the desk and the executor takes the desk's settings.
-          # Upstash Redis is the journal web app's store (same URL and token as its Vercel project); Supabase is the
-          # claude.ai page's. Each is off until both of its settings are set. See README, "Trading Desk feed".
+          # Upstash Redis is the journal web app's store (same URL and token as its Vercel project). Off until both
+          # are set. See README, "Trading Desk feed".
           KV_REST_API_URL: ${{ vars.KV_REST_API_URL }}
           KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
-          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           # Claude routine (optional): fires on a fresh idea at or above ROUTINE_MIN_SCORE, an order sent or failed, or a
           # halted executor. Off until both are set. See docs/routine.md.
           CLAUDE_ROUTINE_URL: ${{ vars.CLAUDE_ROUTINE_URL }}

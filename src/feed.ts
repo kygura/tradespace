@@ -1,19 +1,18 @@
 // The Trading Desk feed: each run's ideas and the executor's plan for every one of them go where the Trading Desk reads
 // them ("Today" screen), and the executor's settings can come from the desk instead of repo variables.
 //   Upstash Redis (the journal web app's store): KV_REST_API_URL (repo variable) + KV_REST_API_TOKEN (secret).
-//   Supabase (the claude.ai page): SUPABASE_URL (repo variable) + SUPABASE_SERVICE_ROLE_KEY (secret).
-// Either, both or neither; each is off unless both of its settings are set.
+// Off unless both are set.
 //
 // The executor's settings are read through the store the desk saves them to ("desk:settings" in its Kv: Redis on any
 // host, or files), not through the feed's Upstash target, so a store the feed does not publish to still pauses the
-// executor. The Supabase page's row is read as well when that store is not Redis.
+// executor.
 //
 // The page retunes the executor inside fixed ranges, in either direction: it can loosen as well as tighten. Over the
 // defaults it can raise leverage from 3x to 10x, risk per trade from 0.5% to 1% and entries a day from 2 to 3 (NUMERIC
 // below; the same ranges the env variables are clamped to). What it cannot do: it never sees or sets PROPR_LIVE,
 // PROPR_API_KEY or PROPR_ACCOUNT_ID, and its "paused" switch can only turn the kill switch on.
 // Its trade mode (src/exec/approvals.ts) is set here and only here: "auto" is saved bound to the account the server
-// trades, and anything else, or a mode from the server's env or the Supabase page, is approval.
+// trades, and anything else, or a mode from the server's env, is approval.
 //
 // Saved settings that cannot be read stop the executor for that run (executorSettings): running on the env's defaults
 // would drop the pause switch and every value the desk had tightened.
@@ -25,23 +24,6 @@ type Env = Record<string, string | undefined>;
 
 export type FeedTarget = { url: string; key: string };
 
-/** The Supabase project to talk to, or null when the feed is off. Only https *.supabase.co hosts, so the key can't
- * be sent anywhere else by a typo in the variable. */
-export function feedTarget(env: Env): FeedTarget | null {
-  const raw = env.SUPABASE_URL?.trim();
-  const key = env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!raw || !key) return null;
-  let u: URL;
-  try {
-    u = new URL(raw);
-  } catch {
-    return null;
-  }
-  if (u.protocol !== "https:" || !/^[a-z0-9-]+\.supabase\.co$/i.test(u.hostname)) return null;
-  return { url: `https://${u.hostname}`, key };
-}
-
-const headers = (t: FeedTarget) => ({ apikey: t.key, authorization: `Bearer ${t.key}`, "content-type": "application/json" });
 const scrubKey = (s: string, t: FeedTarget) => s.split(t.key).join("***");
 
 /** What the page may set, the env variable it maps to, and its range (the executor clamps again on read). */
@@ -116,7 +98,7 @@ export function mergeSettings(env: Env, page: Record<string, string>): Env {
   return merged;
 }
 
-/** `readable` is false when settings are kept somewhere (Redis or Supabase is set) but the read failed: what is saved
+/** `readable` is false when settings are kept somewhere (Redis is set) but the read failed: what is saved
  * there, the pause switch included, is unknown. No feed, no saved row and an empty row are all readable. */
 export type PageSettings = { env: Record<string, string>; updatedAt: string | null; note: string; readable: boolean };
 
@@ -149,45 +131,17 @@ export async function fetchDeskSettings(kv: DeskStore, secrets: Array<string | u
 /** The env the executor runs on: the repo's with the saved settings on top. `env` is null when the saved settings could
  * not be read; the caller must then not run the executor at all (fail closed), and `note` says why.
  * `kv` is the desk's own store (the scan job's, or kvFromEnv for the CLI), the same one the agent path reads
- * (src/core/propr.ts, withDesk). When it is not Redis and the Supabase page is set, that page's row is read too: its
- * values sit under the desk's, and a pause on either one pauses. */
-export async function executorSettings(env: Env, kv: DeskStore, f: Fetch = fetch): Promise<{ env: Env | null; note: string }> {
-  let page = await fetchDeskSettings(kv, [env.KV_REST_API_TOKEN, env.UPSTASH_REDIS_REST_TOKEN]);
-  if (page.readable && kv.kind !== "redis" && feedTarget(env)) {
-    const sb = await fetchPageSettings({ SUPABASE_URL: env.SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY: env.SUPABASE_SERVICE_ROLE_KEY }, f);
-    // The Supabase page cannot switch the desk to automatic: only the desk's owner session can.
-    for (const k of MODE_KEYS) delete sb.env[k];
-    if (!sb.readable) page = sb;
-    else if (Object.keys(sb.env).length) {
-      const kill = sb.env.PROPR_KILL === "true" || page.env.PROPR_KILL === "true";
-      page = { ...page, env: { ...sb.env, ...page.env, ...(kill ? { PROPR_KILL: "true" } : {}) }, note: Object.keys(page.env).length ? `${page.note}, over ${sb.note}` : sb.note };
-    }
-  }
+ * (src/core/propr.ts, withDesk). */
+export async function executorSettings(env: Env, kv: DeskStore): Promise<{ env: Env | null; note: string }> {
+  const page = await fetchDeskSettings(kv, [env.KV_REST_API_TOKEN, env.UPSTASH_REDIS_REST_TOKEN]);
   return { env: page.readable ? mergeSettings(env, page.env) : null, note: page.note };
 }
 
-/** Reads the page's settings row. `readable: false` on any failure, with the reason in `note`. */
+/** Reads the page's settings row from the feed's Redis. `readable: false` on any failure, with the reason in `note`. */
 export async function fetchPageSettings(env: Env, f: Fetch = fetch): Promise<PageSettings> {
   const rt = redisTarget(env);
   if (rt) return fetchRedisSettings(rt, f);
-  const t = feedTarget(env);
-  if (!t) return { env: {}, updatedAt: null, note: "repo variables (feed off)", readable: true };
-  try {
-    const r = await f(`${t.url}/rest/v1/perp_radar_settings?id=eq.1&select=settings,updated_at`, {
-      headers: headers(t),
-      redirect: "error",
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!r.ok) return unreadable(String(r.status));
-    const rows = (await r.json()) as Array<{ settings?: unknown; updated_at?: string }>;
-    if (!Array.isArray(rows)) return unreadable("unexpected reply");
-    const row = rows[0];
-    if (!row) return { env: {}, updatedAt: null, note: "repo variables (no settings saved on the page)", readable: true };
-    const e = settingsToEnv(row.settings);
-    return { env: e, updatedAt: row.updated_at ?? null, note: Object.keys(e).length ? `page settings (saved ${row.updated_at ?? "?"})` : "repo variables (page settings empty)", readable: true };
-  } catch (err) {
-    return unreadable(scrubKey(err instanceof Error ? err.message : String(err), t));
-  }
+  return { env: {}, updatedAt: null, note: "repo variables (feed off)", readable: true };
 }
 
 /** The slice of a report the page shows: ideas, a short watch list, the executor's block and the features of the
@@ -227,32 +181,11 @@ export function regimeRow(report: Report) {
   return { asOf: m.asOf, label: m.label, zone: m.zone, lead: m.lead, changeRisk: m.changeRisk, stance: m.stance, prop: m.prop, headline: m.headline, cycle: m.cycle, assets };
 }
 
-/** Sends the run to every target that's set. Returns a one-line status for the log. */
+/** Sends the run to the desk's Redis feed. Returns a one-line status for the log. */
 export async function publishReport(report: Report, env: Env, settingsNote: string, f: Fetch = fetch): Promise<string> {
   const rt = redisTarget(env);
-  const sb = feedTarget(env);
-  if (!rt && !sb) return "skipped (neither KV_REST_API_URL + KV_REST_API_TOKEN nor SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY set)";
-  const out: string[] = [];
-  if (rt) out.push(`redis ${await publishRedis(report, rt, settingsNote, f)}`);
-  if (sb) out.push(`supabase ${await publishSupabase(report, sb, settingsNote, f)}`);
-  return out.length === 1 && !rt ? out[0]!.replace(/^supabase /, "") : out.join(", ");
-}
-
-async function publishSupabase(report: Report, t: FeedTarget, settingsNote: string, f: Fetch): Promise<string> {
-  try {
-    const r = await f(`${t.url}/rest/v1/perp_radar_runs`, {
-      method: "POST",
-      headers: { ...headers(t), prefer: "return=minimal" },
-      body: JSON.stringify(feedRow(report, settingsNote)),
-      redirect: "error",
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (r.ok) return "sent";
-    const body = scrubKey((await r.text().catch(() => "")).slice(0, 200), t);
-    return `failed (${r.status}${body ? `: ${body}` : ""})`;
-  } catch (err) {
-    return `failed (${scrubKey(err instanceof Error ? err.message : String(err), t)})`;
-  }
+  if (!rt) return "skipped (KV_REST_API_URL + KV_REST_API_TOKEN not set)";
+  return `redis ${await publishRedis(report, rt, settingsNote, f)}`;
 }
 
 // ---------- Upstash Redis (the journal web app) ----------

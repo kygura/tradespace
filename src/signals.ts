@@ -83,7 +83,6 @@ export function detectSignals(f: Features, cfg: Config, liq: LiqSummary | null):
       `${sw.tf} swept ${sw.level.key} ${px(sw.level.px)} by ${sw.depthAtr.toFixed(1)} ATR, closed back inside`,
       sw.level.touches > 1 ? `${sw.level.touches} touches` : null,
       sw.liqUsd ? `OKX ${liqSide} liquidations ${usd(sw.liqUsd)} in that bar` : null,
-      sw.hypertrade ? `hypertrade: nearest ${liqSide} liq cluster ${px(sw.hypertrade.priceLo)}–${px(sw.hypertrade.priceHi)} (${usd(sw.hypertrade.notionalUsd)}, ${sw.hypertrade.distancePct.toFixed(1)}% away)` : null,
     ].filter(Boolean);
     out.push({ kind: "liquidity_sweep", source: "flow", z: sw.side === "high" ? sw.depthAtr : -sw.depthAtr, text: bits.join("; ") });
   }

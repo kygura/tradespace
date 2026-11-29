@@ -47,8 +47,6 @@ export type CoinRaw = {
   longShort: { binanceAccounts: number | null; binanceTop: number | null; bybitAccounts: number | null };
   taker: Array<{ t: number; buy: number; sell: number }> | null;
   liq: LiqSummary | null;
-  /** hypertrade's tracked nearest clusters, when HYPERTRADE_URL answers. */
-  tracked: { long: Cluster | null; short: Cluster | null } | null;
 };
 
 export type Cluster = { priceLo: number; priceHi: number; distancePct: number; notionalUsd: number };
@@ -98,7 +96,6 @@ export type CoinSnapshot = {
   takerBuyPct: { h1: number | null; h4: number | null };
   liq: { venue: string; long1h: number; short1h: number; long4h: number; short4h: number; windowMin: number } | null;
   clusters: {
-    tracked: CoinRaw["tracked"];
     /** Modelled from OI added at price and a leverage mix (src/watch/clusters.ts). An estimate, not a position list. */
     estimated: { long: Cluster | null; short: Cluster | null; biggestLong: Cluster | null; biggestShort: Cluster | null } | null;
   };

@@ -4,7 +4,6 @@ import { pool, settle, type Fetch } from "../http.ts";
 import { binanceFunding, binanceLongShort, binanceOiHistory, binanceTakerFlow } from "../sources/binance.ts";
 import { bybitFunding, bybitLongShort, bybitOiHistory } from "../sources/bybit.ts";
 import { hlCandles, hlContexts, hlFundingHistory } from "../sources/hyperliquid.ts";
-import { hypertradeBoard } from "../sources/hypertrade.ts";
 import { okxFunding, okxLiquidations } from "../sources/okx.ts";
 import { binanceSymbol, bybitSymbol } from "../sources/symbols.ts";
 import type { Bar, OiPoint } from "../types.ts";
@@ -34,16 +33,14 @@ export async function collect(assets: Asset[], env: Env, cache: SlowCache, f: Fe
   }
   const anyCex = assets.some((a) => a.cex);
   const off = Promise.resolve({ ok: false as const, error: "n/a" });
-  const [bn, bb, board] = await Promise.all([
+  const [bn, bb] = await Promise.all([
     anyCex ? settle(binanceFunding(f)) : off,
     anyCex ? settle(bybitFunding(f)) : off,
-    env.HYPERTRADE_URL?.trim() ? settle(hypertradeBoard(env.HYPERTRADE_URL.trim(), env.HYPERTRADE_TOKEN?.trim(), f)) : Promise.resolve(null),
   ]);
   if (anyCex) {
     note("binance", bn);
     note("bybit", bb);
   }
-  if (board) note("hypertrade", board);
 
   const raws = await pool(assets, 3, async (asset): Promise<CoinRaw | null> => {
     const coin = asset.symbol;
@@ -86,7 +83,6 @@ export async function collect(assets: Asset[], env: Env, cache: SlowCache, f: Fe
     const fundingHist = fh.ok ? fh.value : null;
     if (b1h.ok && !slowFresh) cache[coin] = { t: now, bars1h, oi1h: oi1h.ok ? oi1h.value : null, fundingHist, fundingHour: fh.ok ? hour : undefined };
     else if (slow && fh.ok && !fhFresh) Object.assign(slow, { fundingHist, fundingHour: hour });
-    const row = board?.ok ? board.value.get(coin) : undefined;
     return {
       coin,
       mark: ctx.mark,
@@ -105,7 +101,6 @@ export async function collect(assets: Asset[], env: Env, cache: SlowCache, f: Fe
       longShort: { binanceAccounts: ls.ok ? ls.value.accounts : null, binanceTop: ls.ok ? ls.value.topPositions : null, bybitAccounts: lsBb.ok ? lsBb.value : null },
       taker: taker.ok ? taker.value : null,
       liq: liq.ok ? liq.value : null,
-      tracked: row ? { long: row.nearestLong, short: row.nearestShort } : null,
     };
   });
   return { raws: raws.filter((r): r is CoinRaw => r != null), venues };

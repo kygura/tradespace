@@ -1,5 +1,5 @@
 // The interpretation layer's wake: one POST to the "tradespace events" routine's API trigger (the same routine and token
-// the scan fires, src/routine.ts), and optionally an ntfy push with the bare facts. Every fired signal waits in the
+// the scan fires, src/routine.ts), and an ntfy push with the bare facts only when that wake did not go (the routine's summary is the push). Every fired signal waits in the
 // queue (src/watch/queue.ts) until the routine acks it; a wake carries the whole unreviewed batch. queueWake (pure)
 // decides each tick: a new high signal once the minimum gap has passed, a signal left waiting RADAR_DRAIN_MAX_AGE_MIN
 // (doubled per wake that already carried it, three carries at most), what quiet hours held, or no wake for
@@ -148,10 +148,12 @@ export const routineWent = (result: string) => result === "sent" || result.start
 
 export async function wake(call: WakeCall, generatedAt: string, env: Env, f: Fetch = fetch): Promise<{ routine: string; ntfy: string }> {
   const routine = await postRoutine(wakeText(call, generatedAt), env, f);
-  // One soft notice per wake (calm-desk spec §4): default priority, no tags, facts only, none in quiet hours (a quiet
-  // wake is a high signal, and the routine's own summary is the push).
+  // The routine's summary is the phone push for a wake it took. ntfy is only the fallback when the wake did not go: one
+  // soft notice (calm-desk spec §4), default priority, no tags, facts only, none in quiet hours.
   const top = call.batch.slice(0, 6);
-  const ntfy = call.quiet || !call.batch.length
+  const ntfy = routineWent(routine)
+    ? "skipped (the routine's summary is the push)"
+    : call.quiet || !call.batch.length
     ? "skipped (quiet hours or idle check)"
     : await notify(`Radar: ${top.map((x) => `${x.coin} ${x.kind}`).join(", ")}${call.batch.length > top.length ? ` +${call.batch.length - top.length}` : ""}`, top.map((x) => x.text).join("\n"), env, f, { priority: "3", tags: "" });
   return { routine, ntfy };

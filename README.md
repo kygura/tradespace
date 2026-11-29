@@ -14,7 +14,7 @@ It is the scanner half of [hypertrade](https://github.com/kygura/hypertrade) pul
 | Funding divergence | Spread of annualized funding across Hyperliquid, Binance, Bybit and OKX | ≥ 25% APR |
 | Squeeze loading | OI building ≥ 5% in 24h while the side adding pays funding and price refuses to move their way | funding ≤ −10% APR (shorts) or extreme positive (longs) |
 | Liquidation flush | OKX's public liquidation feed, one-sided | ≥ $1M, ≥ 80% one side |
-| Liquidity sweep | The last closed 4h or 1d bar (built from the 1h history) wicked through an obvious level and closed back inside: 20-bar 4h range, previous day and week high/low, the extremes of the daily history (up to 12 weeks), equal highs/lows (≥ 2 zigzag pivots within max(0.1 ATR(1d), 15 bp) in 30 days, no close beyond since) and the nearest round numbers. Levels within 0.1 ATR(1d) merge into the stronger one. z is the depth in ATR, counted as flow. The text adds OKX liquidations on the swept side inside that bar, and hypertrade's nearest liquidation cluster when `HYPERTRADE_URL` is set (`src/levels.ts`) | depth ≥ 0.25 ATR, ≥ 25% of the bar's range beyond the level, bar closed against the sweep |
+| Liquidity sweep | The last closed 4h or 1d bar (built from the 1h history) wicked through an obvious level and closed back inside: 20-bar 4h range, previous day and week high/low, the extremes of the daily history (up to 12 weeks), equal highs/lows (≥ 2 zigzag pivots within max(0.1 ATR(1d), 15 bp) in 30 days, no close beyond since) and the nearest round numbers. Levels within 0.1 ATR(1d) merge into the stronger one. z is the depth in ATR, counted as flow. The text adds OKX liquidations on the swept side inside that bar | depth ≥ 0.25 ATR, ≥ 25% of the bar's range beyond the level, bar closed against the sweep |
 
 ## Setups
 
@@ -56,8 +56,6 @@ All public, read-only:
 - **Hyperliquid** (the backbone): marks, OI, funding, 45 days of 1h candles, 7 days of funding history.
 - **Binance, Bybit, OKX**: funding for the cross-venue spread; OI history from the first that answers (Binance, then Bybit, then OKX Rubik); OKX's liquidation feed.
 
-- **hypertrade** (optional): with `HYPERTRADE_URL` set to its `/api/platform` base (and `HYPERTRADE_TOKEN`, its read bearer, if it needs one), a scan that finds a liquidity sweep reads `GET /liqmap/board` once and attaches the nearest liquidation cluster on the swept side. The board carries no buckets, so the $ a sweep cleared is not computed. Without it, or when it fails (`venues.hypertrade`), nothing else changes.
-
 A venue that fails (Binance and Bybit refuse US IPs, for one) is listed in the report and the scan carries on. With no CEX OI history at all, OI change falls back to Hyperliquid's OI diffed against the previous run (`state/state.json`).
 
 ## Run it
@@ -67,7 +65,7 @@ bun install          # dev types only; the scanner has no runtime dependencies
 bun run scan         # table + ideas; writes out/latest.json and a timestamped copy
 bun run scan --json  # the report as JSON
 bun run scan --coins BTC,ETH,HYPE
-bun run scan --notify  # push fresh ideas to ntfy (set NTFY_TOPIC)
+bun run scan --notify  # push fresh ideas the routine does not cover to ntfy (set NTFY_TOPIC)
 bun test
 ```
 
@@ -113,7 +111,7 @@ In Coolify:
 1. **New resource → Private repository (GitHub App)**, repo `kygura/perp-radar`, branch `main`, build pack **Dockerfile**, Dockerfile location `/deploy/scan.Dockerfile`, base directory `/`.
 2. No domain and no port: it serves nothing. Turn Coolify's HTTP health check off; the image has its own (the scheduler's heartbeat in `state/scheduler.json`).
 3. **Persistent storage**: a volume mounted at `/app/state`, so cooldowns and seen ideas survive redeploys.
-4. **Environment variables**: copy them from the repo's Actions secrets and variables. `KV_REST_API_URL` and `KV_REST_API_TOKEN` (the Today feed), `NTFY_TOPIC`, `CYCLE` and `BGEOMETRICS_TOKEN` (both optional, see Cycle overlay below), `CLAUDE_ROUTINE_URL` and `CLAUDE_ROUTINE_TOKEN` (see docs/routine.md), `PROPR_API_KEY`, `PROPR_ACCOUNT_ID` and any `PROPR_*` tuning you set (`PROPR_LIVE`, `PROPR_KILL`, `PROPR_RISK_PCT`, `PROPR_LEVERAGE`, the `PROPR_LADDER_*` and `PROPR_HIGH_CONVICTION_*` ones). `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` only if you still feed the claude.ai artifact.
+4. **Environment variables**: copy them from the repo's Actions secrets and variables. `KV_REST_API_URL` and `KV_REST_API_TOKEN` (the Today feed), `NTFY_TOPIC`, `CYCLE` and `BGEOMETRICS_TOKEN` (both optional, see Cycle overlay below), `CLAUDE_ROUTINE_URL` and `CLAUDE_ROUTINE_TOKEN` (see docs/routine.md), `PROPR_API_KEY`, `PROPR_ACCOUNT_ID` and any `PROPR_*` tuning you set (`PROPR_LIVE`, `PROPR_KILL`, `PROPR_RISK_PCT`, `PROPR_LEVERAGE`, the `PROPR_LADDER_*` and `PROPR_HIGH_CONVICTION_*` ones).
 5. For the first deploy add `SCAN_ON_START=1` to see a run at once in the logs (`scan: exit 0`), then remove it.
 
 Optional: `SCAN_TIMES` (UTC, comma-separated, default `01:05,03:05,05:05,07:05,09:05,13:05,17:05,21:05`), `SCAN_ARGS` (default `--notify --execute --publish --routine`), `SCAN_TIMEOUT_SECONDS` (300), `SCAN_KEEP_REPORTS` (timestamped files kept in `out/`, 56).
@@ -522,15 +520,11 @@ The executor reads them from the desk's own store, the one the page saves to and
 
 If settings are kept on the desk but cannot be read at the start of a run (the store is down or answers with an error, or what is saved is not the settings object the desk writes), the executor does not run at all that run: on the repo variables alone the pause and every tightened value would be lost. The scan, the feed and the idea alerts go ahead, and the run says `Propr executor not run: settings unreadable (...)` in its log and in a push. Nothing saved yet is not a failure: the repo variables apply. The settings are read on every `--execute` run, with or without `--publish`.
 
-The scan sends each run to every target that's set:
+The scan sends each run to the desk's Redis feed when it is set:
 
 - **Upstash Redis (the web app):** repo variable `KV_REST_API_URL` (`https://<name>.upstash.io`; nothing else is
   accepted) and repo secret `KV_REST_API_TOKEN`, the same values as the Vercel project's Upstash store. The last 28 runs
   are kept (`perp-radar:feed:runs`), and the settings saved on the Today tab (`perp-radar:desk:settings`) are read first.
-- **Supabase (the claude.ai Trading Desk artifact):** off until both are set:
-
-1. Run `sql/trading-desk-feed.sql` once in the Supabase project the page reads (hypertrade's). Two tables, RLS on with no policies, so only the service role and the SQL editor reach them; runs older than 14 days are pruned.
-2. Repo variable `SUPABASE_URL` (`https://<ref>.supabase.co`; nothing else is accepted) and repo secret `SUPABASE_SERVICE_ROLE_KEY`.
 
 Each run then logs `Trading Desk feed: sent` and `Executor settings: page settings (saved ...)`, `repo variables (...)` or `settings unreadable (...)`. With `--execute`, `execution.previews` holds the ladder for every idea, filtered or not, against the account as it stood before the run's own orders; `execution.decisions` is still what the executor did. Previews read only public prices and Propr's public leverage limits (plus the account, read-only, when a key is set); they send nothing.
 
