@@ -52,10 +52,16 @@ export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: n
   }
   // A zone removed from the file takes its machine with it.
   for (const k of Object.keys(state.sweeps)) if (!liveZones.has(k) && raws.some((r) => k.startsWith(`${r.coin}|`))) delete state.sweeps[k];
-  const events = dedupe(cands, state, now, cfg.triggers).map((e) => {
-    const blocks = cooldown ? cooldownBlocks(cooldown, e.coin, now) : [];
-    const tagged = tagEvent(e, narratives);
-    return blocks.length ? { ...tagged, blockedBy: blocks } : tagged;
-  });
+  const events = applyCooldown(dedupe(cands, state, now, cfg.triggers).map((e) => tagEvent(e, narratives)), cooldown, now);
   return { generatedAt: new Date(now).toISOString(), coins, events, state };
+}
+
+/** Marks the events on a coin cooling down after a stop-out (`blockedBy`). Pure; the watch reads the locks only when
+ * something fired (src/watch/desk.ts), so it applies them after the tick. */
+export function applyCooldown(events: RadarEvent[], cooldown: CooldownView | null, now: number): RadarEvent[] {
+  if (!cooldown) return events;
+  return events.map((e) => {
+    const blocks = cooldownBlocks(cooldown, e.coin, now);
+    return blocks.length ? { ...e, blockedBy: blocks } : e;
+  });
 }

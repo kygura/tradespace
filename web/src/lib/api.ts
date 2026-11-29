@@ -86,6 +86,23 @@ export const thesisApi = {
   close: (id: string, reason: string) => api<{ thesis: LedgerThesis }>(`/api/thesis/${encodeURIComponent(id)}/close`, { body: { reason } }),
 }
 
+// ---- Radar signals: the watch's queue (docs/radar-watch.md), unreviewed until the routine acks them. Read only here. ----
+
+export interface RadarSignal {
+  id: string
+  ts: string
+  severity: 'low' | 'medium' | 'high'
+  coin: string
+  kind: string
+  text: string
+  blocked: boolean
+  reviewedAt: string | null
+}
+
+export const signalsApi = {
+  list: (limit = 50) => api<{ items: RadarSignal[]; unreviewed: number; total: number }>(`/api/signals?brief=1&limit=${limit}`),
+}
+
 export const research = {
   /** The latest note and review. An older server answers 404. */
   get: () => api<ResearchFeed>('/api/research'),

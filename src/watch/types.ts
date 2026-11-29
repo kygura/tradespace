@@ -134,8 +134,6 @@ export type WatchState = {
   fired: Record<string, number>;
   /** Zones whose edge alert is spent until price leaves by the re-arm distance. */
   edgeSpent: Record<string, true>;
-  /** Last processed bar open per coin and tf, so a line or level fires once per bar. */
-  lastWake?: number;
 };
 
 export type SweepMachine = {

@@ -8,6 +8,7 @@ import { placeLadder, proprAccount, proprCancel, proprClose, proprOrders, proprP
 import { InputError } from "../core/risk.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
 import { thesisService } from "../thesis/service.ts";
+import { QUEUE_MAX, ackSignalIds, listSignals } from "../watch/queue.ts";
 
 export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number };
 export type Tool = {
@@ -106,6 +107,24 @@ export const TOOLS: Tool[] = [
       return thesis(c).revise(kind, key, body, "agent");
     },
     statusOf: (out) => ((out as { created?: unknown }).created === true ? 201 : 200),
+  },
+  {
+    name: "signals_list",
+    title: "List radar signals",
+    description: "The watch's signal queue, newest first: each fired signal with its id, time, severity, coin, kind, text, reviewedAt and payload (the event, the asset, the coin's snapshot, the open narratives on it), plus the latest regime and account profiles. `unreviewed` keeps only those not yet acked; `brief` leaves out the payloads.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({ unreviewed: { type: "boolean" }, limit: { type: "integer", minimum: 1, maximum: QUEUE_MAX, description: "Default 50." }, brief: { type: "boolean" } }),
+    run: (a, c) => listSignals(c.kv, a),
+  },
+  {
+    name: "signals_ack",
+    title: "Ack radar signals",
+    description: "Marks signals reviewed after one research pass over them. Idempotent: ids already reviewed are listed under `already`, ids not in the queue under `unknown`.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: obj({ ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: QUEUE_MAX } }, ["ids"]),
+    run: (a, c) => ackSignalIds(c.kv, a, (c.now ?? Date.now)()),
   },
   {
     name: "journal_add_entry",

@@ -7,7 +7,8 @@ import { tick } from "../src/watch/run.ts";
 import { stepSweep, SWEEP } from "../src/watch/sweep.ts";
 import { coinCandidates, dedupe, lastClosed, lineCandidates, TRIGGERS } from "../src/watch/triggers.ts";
 import { emptyWatchState, type CoinRaw, type CoinSnapshot, type RadarEvent, type Zone } from "../src/watch/types.ts";
-import { DEFAULT_ROUTINE_URL, isQuiet, routineTarget, wake, wakeConfig, wakeDecision, wakeText } from "../src/watch/wake.ts";
+import { DEFAULT_ROUTINE_URL, isQuiet, queueWake, routineTarget, wake, wakeConfig, wakeText } from "../src/watch/wake.ts";
+import { toQueued } from "../src/watch/queue.ts";
 
 const M = 60_000;
 const H = 60 * M;
@@ -199,16 +200,12 @@ describe("wake", () => {
     // Summer time: 08:30 UTC is 09:30 in the Canaries.
     expect(isQuiet(Date.UTC(2026, 6, 1, 8, 30), cfg)).toBe(false);
   });
-  test("only at or above the severity, outside quiet hours, not twice inside the gap", () => {
-    expect(wakeDecision([ev("medium")], T0, undefined, cfg).wake).toEqual([]);
-    expect(wakeDecision([ev("high")], T0, undefined, cfg).wake.length).toBe(1);
-    expect(wakeDecision([ev("high")], T0, T0 - 10 * M, cfg).reason).toContain("gap");
-    expect(wakeDecision([ev("high")], Date.UTC(2026, 10, 22, 2), undefined, cfg).reason).toBe("quiet hours");
-  });
-  test("wake text: a header line, then JSON", () => {
-    const [head, , json] = wakeText([ev("high")], { BTC: snap() }, "now").split("\n");
-    expect(head).toBe("radar now: high sweep_abc BTC");
-    expect(JSON.parse(json!).coins.BTC.mark).toBe(61_600);
+  const q = (severity: RadarEvent["severity"]) => toQueued({ event: ev(severity), asset: null, snapshot: snap(), narratives: [], generatedAt: "now" });
+  test("wake text: a header line, one line per signal with its id, then the flags and ids as JSON", () => {
+    const lines = wakeText({ batch: [q("high")], quiet: true, idle: false, reason: "high signal" }, "now").split("\n");
+    expect(lines[0]).toBe("radar now: 1 unreviewed signal(s), quiet hours (high signal)");
+    expect(lines[1]).toBe("2026-11-22T120000-BTC-sweep_abc · high sweep_abc BTC · t");
+    expect(JSON.parse(lines.at(-1)!)).toEqual({ generatedAt: "now", quiet: true, idle: false, reason: "high signal", ids: ["2026-11-22T120000-BTC-sweep_abc"] });
   });
   test("it targets the tradespace events routine with the scan's token unless told otherwise", async () => {
     expect(routineTarget({})).toEqual({ url: DEFAULT_ROUTINE_URL, token: null });
@@ -217,16 +214,23 @@ describe("wake", () => {
     expect(routineTarget({ CLAUDE_ROUTINE_TOKEN: "c", RADAR_ROUTINE_TOKEN: "r" }).token).toBe("c");
     expect(routineTarget({ RADAR_ROUTINE_TOKEN: "r" }).token).toBe("r");
     const sent: Array<{ url: string; headers: Record<string, string>; body: any }> = [];
+    const pushes: string[] = [];
     const f = (async (url: string, init: RequestInit) => {
       if (url.includes("anthropic")) sent.push({ url, headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)) });
+      else pushes.push(url);
       return new Response("{}", { status: 200 });
     }) as unknown as typeof fetch;
-    const r = await wake([ev("high")], { BTC: snap() }, "now", { CLAUDE_ROUTINE_TOKEN: "tok" }, f, ["signals/2026-11-23/151207-BTC-sweep_abc.json"]);
+    const call = queueWake([q("high")], T0, undefined, cfg);
+    const r = await wake(call, "now", { CLAUDE_ROUTINE_TOKEN: "tok", NTFY_TOPIC: "t" }, f);
     expect(r.routine).toBe("sent");
     expect(sent[0]!.url).toBe(DEFAULT_ROUTINE_URL);
     expect(sent[0]!.headers.authorization).toBe("Bearer tok");
-    expect(sent[0]!.body.text).toContain("files: signals/2026-11-23/151207-BTC-sweep_abc.json");
-    expect((await wake([ev("high")], { BTC: snap() }, "now", {}, f)).routine).toContain("skipped");
+    expect(sent[0]!.body.text).toContain("2026-11-22T120000-BTC-sweep_abc");
+    expect(pushes.length).toBe(1);
+    // Quiet hours: the routine is woken (flagged), the watch's own push is held.
+    expect((await wake({ ...call, quiet: true }, "now", { CLAUDE_ROUTINE_TOKEN: "tok", NTFY_TOPIC: "t" }, f)).ntfy).toContain("skipped");
+    expect(pushes.length).toBe(1);
+    expect((await wake(call, "now", {}, f)).routine).toContain("skipped");
   });
 });
 
@@ -311,8 +315,9 @@ describe("tick", () => {
     const cd = { coins: [{ pair: "BTC", until: new Date(now + 2 * H).toISOString(), tradeId: "t1" }], day: null };
     const t = tick([raw], { zones: [shortZone], lines: [] }, emptyWatchState(), now, { cooldown: cd });
     expect(t.events[0]!.blockedBy![0]).toContain("cooling down");
-    const high = { ...t.events[0]!, severity: "high" as const };
-    expect(wakeDecision([high], now, undefined, wakeConfig({})).reason).toBe("coin cooling down after a stop-out");
+    const high = toQueued({ event: { ...t.events[0]!, severity: "high" as const }, asset: null, snapshot: null, narratives: [], generatedAt: "" });
+    expect(high.blocked).toBe(true);
+    expect(queueWake([high], now, now - H, wakeConfig({})).reason).toBe("only signals on coins cooling down after a stop-out");
     expect(tick([raw], { zones: [shortZone], lines: [] }, emptyWatchState(), now).events[0]!.blockedBy).toBeUndefined();
   });
   test("events carry the open narratives on their asset, and crowding against one fires", () => {
@@ -405,12 +410,20 @@ describe("smoke", () => {
       calls.push({ url: String(url), body: String(init?.body ?? "") });
       return new Response("{}", { status: String(url).includes("/contents/") ? 201 : 200 });
     }) as unknown as typeof fetch;
-    const r = await smoke({ RADAR_GITHUB_TOKEN: "gh", CLAUDE_ROUTINE_TOKEN: "rt" }, f, Date.parse("2026-11-23T16:05:09Z"));
+    const r = await smoke({ RADAR_GITHUB_TOKEN: "gh", CLAUDE_ROUTINE_TOKEN: "rt", RADAR_PUBLISH_GIT: "1" }, f, Date.parse("2026-11-23T16:05:09Z"));
     expect(r.ok).toBe(true);
     expect(r.file).toBe("written signals/2026-11-23/160509-SMOKE-smoke.json");
     expect(calls[0]!.url).toContain("/repos/kygura/tradespace/contents/signals/2026-11-23/160509-SMOKE-smoke.json");
     expect(calls[1]!.url).toBe(DEFAULT_ROUTINE_URL);
     expect(JSON.parse(calls[1]!.body).text).toContain("SMOKE TEST");
+  });
+
+  test("without RADAR_PUBLISH_GIT=1 it writes no file and only fires the routine", async () => {
+    const { smoke } = await import("../src/watch/smoke.ts");
+    const urls: string[] = [];
+    const f = (async (url: string) => (urls.push(String(url)), new Response("{}"))) as unknown as typeof fetch;
+    const r = await smoke({ RADAR_GITHUB_TOKEN: "gh", CLAUDE_ROUTINE_TOKEN: "rt" }, f);
+    expect([r.ok, r.file, urls]).toEqual([true, "skipped (RADAR_PUBLISH_GIT is not 1)", [DEFAULT_ROUTINE_URL]]);
   });
 
   test("fails without tokens", async () => {

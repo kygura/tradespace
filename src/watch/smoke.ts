@@ -1,6 +1,6 @@
-// The deploy smoke test (`bun run watch --smoke`): writes one clearly labelled file under signals/ and fires the
-// "tradespace events" routine once with a test text. It needs no market data, so it proves the two outputs a real
-// signal uses: the GitHub write and the routine trigger.
+// The deploy smoke test (`bun run watch --smoke`): fires the "tradespace events" routine once with a test text and,
+// only with RADAR_PUBLISH_GIT=1 (signal files in git are off by default), writes one clearly labelled file under
+// signals/. It needs no market data.
 import type { Fetch } from "../http.ts";
 import { ghConfig, signalPath, writeSignal } from "./publish.ts";
 import { postRoutine } from "./wake.ts";
@@ -14,7 +14,9 @@ export async function smoke(env: Env, f: Fetch = fetch, now = Date.now()): Promi
   const at = new Date(now).toISOString();
   const path = signalPath({ t: at, coin: "SMOKE", kind: "smoke" }, gh?.dir);
   let file: string;
-  if (!gh) file = "skipped (RADAR_GITHUB_TOKEN not set)";
+  const git = env.RADAR_PUBLISH_GIT?.trim() === "1";
+  if (!git) file = "skipped (RADAR_PUBLISH_GIT is not 1)";
+  else if (!gh) file = "skipped (RADAR_GITHUB_TOKEN not set)";
   else {
     try {
       const body = { smoke: true, note: "Deploy smoke test from the radar watch. Not a market signal.", generatedAt: at };
@@ -23,7 +25,7 @@ export async function smoke(env: Env, f: Fetch = fetch, now = Date.now()): Promi
       file = `failed (${e instanceof Error ? e.message : String(e)})`;
     }
   }
-  const text = `SMOKE TEST from the radar watch deploy at ${at}. Not a market signal: no read, no trade. Reply only that the trigger arrived.\nfiles: ${path}`;
+  const text = `SMOKE TEST from the radar watch deploy at ${at}. Not a market signal: no read, no trade. Reply only that the trigger arrived.${git ? `\nfiles: ${path}` : ""}`;
   const routine = await postRoutine(text, env, f);
-  return { ok: file.startsWith("written") && routine === "sent", file, routine };
+  return { ok: (!git || file.startsWith("written")) && routine === "sent", file, routine };
 }

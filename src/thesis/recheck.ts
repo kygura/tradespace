@@ -154,6 +154,9 @@ export interface ThesisPassDeps {
   push?: Push;
   log: (msg: string) => void;
   budgetMs?: number;
+  /** Told how many open theses there were, checked or left for the next tick (the watch's idle wake backstop), with
+   * the pass's full result. */
+  onChecked?: (n: number, r: RecheckOpenResult) => void;
 }
 
 /**
@@ -170,6 +173,7 @@ export async function thesisPass(d: ThesisPassDeps): Promise<string> {
     const deps = { store: ledger.store, now: () => new Date(d.now), log: d.log };
     const bridged = await bridgeSignals(deps, d.fired, d.dir);
     const r = await recheckOpenTheses({ ...deps, tape: d.tape, quiet: d.quiet, push: d.push, timeUp: () => Date.now() - start >= budget });
+    d.onChecked?.(r.checked + r.skipped, r);
     return `${r.checked} checked, ${r.flips} flip(s), ${r.invalidated} invalidated, ${r.alerts} alert(s)${r.deferred ? `, ${r.deferred} held for quiet hours` : ""}${r.skipped ? `, ${r.skipped} left for the next tick` : ""}${bridged ? `, ${bridged} signal(s) attached` : ""}${r.errors.length ? `, ${r.errors.length} error(s)` : ""}`;
   })();
   work.catch(() => {}); // a failure after the budget ran out has no one to tell
