@@ -23,6 +23,8 @@ function line(d: Decision): string[] {
       return [`  SENT ${head}: ${order}`, ...d.reasons.map((r) => `    ! ${r}`), ...(d.result ?? []).map((r) => `    ${r.type}: ${r.status ?? "?"}${r.orderId ? ` ${r.orderId}` : ""}`)];
     case "would_place":
       return [`  WOULD SEND ${head}: ${order}`];
+    case "proposed":
+      return [`  AWAITING APPROVAL ${head}: ${order}`, ...d.reasons.map((r) => `    ${r}`)];
     case "failed":
       return [`  FAILED ${head}: ${d.reasons.join("; ")}`];
     default:
@@ -31,7 +33,7 @@ function line(d: Decision): string[] {
 }
 
 export function renderExecution(e: ExecutionReport): string {
-  const out = [`PROPR · ${MODE[e.mode]} · ${e.modeReason}`];
+  const out = [`PROPR · ${MODE[e.mode]}${e.tradeMode ? ` (${e.tradeMode})` : ""} · ${e.modeReason}`];
   const a = e.account;
   if (a)
     out.push(
@@ -49,6 +51,6 @@ export function executionAlert(e: ExecutionReport): { title: string; body: strin
   const hits = e.decisions.filter((d) => d.status !== "skipped");
   if (!hits.length && !e.halted) return null;
   if (!hits.length) return { title: `Propr ${MODE[e.mode]}: halted`, body: e.halted! };
-  const title = `Propr ${MODE[e.mode]}: ${hits.map((d) => `${d.status === "placed" ? "sent" : d.status === "would_place" ? "would send" : "FAILED"} ${d.coin} ${d.side}`).join(", ")}`;
+  const title = `Propr ${MODE[e.mode]}: ${hits.map((d) => `${d.status === "placed" ? "sent" : d.status === "would_place" ? "would send" : d.status === "proposed" ? "approve" : "FAILED"} ${d.coin} ${d.side}`).join(", ")}`;
   return { title, body: hits.flatMap(line).map((l) => l.trim()).join("\n") };
 }

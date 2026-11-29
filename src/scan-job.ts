@@ -7,6 +7,7 @@
 // log and a push, and the scan and its alerts go ahead.
 import { DEFAULT_CONFIG } from "./config.ts";
 import { alertText } from "./format.ts";
+import { proposer } from "./exec/approvals.ts";
 import { executionAlert } from "./exec/format.ts";
 import { runExecutor } from "./exec/execute.ts";
 import { executorSettings, publishReport } from "./feed.ts";
@@ -82,7 +83,8 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
         const settings = await executorSettings(env, kv, f);
         settingsNote = settings.note;
         if (settings.env) {
-          report.execution = await (deps.executorFn ?? runExecutor)({ report, env: settings.env, fetch: f, now });
+          // In approval mode (the default) a live order goes to the desk's queue in this same store.
+          report.execution = await (deps.executorFn ?? runExecutor)({ report, env: settings.env, fetch: f, now, propose: proposer(kv) });
           log.push(`executor: ${report.execution.mode}, ${report.execution.decisions.length} decision(s)`);
         } else {
           // Fail closed: without the saved settings the desk's pause and its tightened values are unknown.

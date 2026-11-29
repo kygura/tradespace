@@ -1,7 +1,9 @@
 // The journal's HTTP API: one fetch handler for /api/*. The frontend is built separately (docs/frontend-spec.md). src/journal/server.ts runs it locally and
 // api/server.ts runs it as one Vercel Function. The desk's own routes never place, change or cancel an order. Two
 // opt-in exceptions: the scheduled scan (GET /api/cron/scan) runs the Propr executor when CRON_EXECUTE=true, and the agent
-// API (src/agent/api.ts: /api/v1/*, /api/mcp) trades for keys holding trade:execute, behind src/core/risk.ts.
+// API (src/agent/api.ts: /api/v1/*, /api/mcp) trades for keys holding trade:execute, behind src/core/risk.ts. In the
+// Propr account's approval mode (src/exec/approvals.ts) the executor proposes instead, and the owner's approval
+// (POST /api/propr/proposals/:id/approve, password session only) runs it again for that one idea.
 //
 // No timers: the Propr read (every 60 s at most) and the regime read (hourly) run when the page asks for its state and
 // they're due, and their results are kept in the store, so a cold instance starts from the last read.
@@ -17,7 +19,9 @@ import { newId, parseLine, parseNum } from "./util.ts";
 import { NO_RESEARCH, checkPlan, parsePlanInput, type Plan, type PlanChecks, type PlanInput } from "./plan.ts";
 import { stopValid } from "./plan-math.ts";
 import { applyStops, cooldownView, emptyCooldown, readCooldown, recordStopOuts, type CooldownDoc } from "./cooldown.ts";
-import { cleanDeskSettings } from "../feed.ts";
+import { cleanDeskSettings, executorSettings, fetchDeskSettings, mergeSettings } from "../feed.ts";
+import { ProposalStore, approvalOutcome, claimProposal, finishProposal, tradeMode } from "../exec/approvals.ts";
+import { runExecutor } from "../exec/execute.ts";
 import { readRuns, type FeedRow } from "./today.ts";
 import { LlmCapError } from "../llm-guard.ts";
 import { MAX_IMAGE_BYTES, readScreenshot } from "./vision.ts";
@@ -320,6 +324,10 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return safeEqual(pass, PASSWORD);
   }
 
+  /** The owner: signed in with the desk password. With no password set there is no owner, so nothing owner-only runs;
+   * an agent key (THESIS_AGENT_KEY, tsk_) is a bearer token and never passes. */
+  const owner = (req: Request) => !!PASSWORD && authed(req);
+
   const noContent = (cookie: string) => new Response(null, { status: 204, headers: { "set-cookie": cookie, "cache-control": "no-store" } });
 
   /** POST /api/login {password}, POST /api/logout, GET /api/session; null for any other path. */
@@ -403,9 +411,61 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     }
 
     if (method === "PUT" && path === "/api/desk-settings") {
-      const doc = { settings: cleanDeskSettings(await req.json()), updatedAt: new Date().toISOString() };
+      const raw = (await req.json()) as Record<string, unknown> | null;
+      const acct = env.PROPR_ACCOUNT_ID?.trim() ?? "";
+      if (raw?.tradeMode === "auto") {
+        if (!owner(req)) return bad("Automatic trading can only be switched on from your signed-in session (set JOURNAL_PASSWORD).", 403);
+        if (!acct) return bad("Automatic trading is saved per Propr account: set PROPR_ACCOUNT_ID on the server first.");
+      }
+      const doc = { settings: cleanDeskSettings(raw, acct), updatedAt: new Date().toISOString() };
       await journal.kv.set("desk:settings", doc);
       return json({ settings: doc });
+    }
+
+    // ---------- Propr approvals: orders the executor proposed in approval mode (src/exec/approvals.ts) ----------
+
+    if (method === "GET" && path === "/api/propr/proposals") {
+      const now = Date.now();
+      const desk = await fetchDeskSettings(journal.kv);
+      const accountId = env.PROPR_ACCOUNT_ID?.trim() || null;
+      const items = (await new ProposalStore(journal.kv).list(now)).map(({ features: _f, ...p }) => p);
+      return json({ accountId, tradeMode: desk.readable ? tradeMode(mergeSettings(env, desk.env), accountId) : "approval", items });
+    }
+
+    const prm = /^\/api\/propr\/proposals\/([A-Za-z0-9-]+)\/(approve|reject)$/.exec(path);
+    if (prm && method === "POST") {
+      const [, id, act] = prm as unknown as [string, string, "approve" | "reject"];
+      const store = new ProposalStore(journal.kv);
+      if (act === "reject") {
+        const r = await store.mutate((l) => claimProposal(l, id, "rejected", Date.now()));
+        return "error" in r ? bad(r.error, r.status) : json({ proposal: r.item });
+      }
+      if (!owner(req)) return bad("Only your signed-in session can approve an order (set JOURNAL_PASSWORD).", 403);
+      const claimed = await store.mutate((l) => claimProposal(l, id, "sending", Date.now()));
+      if ("error" in claimed) return bad(claimed.error, claimed.status);
+      const p = claimed.item;
+      let out: ReturnType<typeof approvalOutcome>;
+      let execution: unknown = null;
+      try {
+        // The same settings the scan's executor runs on: the desk's pause and values, or nothing when unreadable.
+        const f = deps.scanJob?.fetch ?? fetch;
+        const settings = await executorSettings(env, journal.kv, f);
+        if (!settings.env) out = { status: "refused", reasons: [`${settings.note}: nothing sent`] };
+        else {
+          const rep = await (deps.scanJob?.executorFn ?? runExecutor)({
+            report: { ideas: [p.idea], features: { [p.coin]: p.features }, sizeDecimals: { [p.coin]: p.szDecimals } },
+            env: settings.env,
+            fetch: f,
+            approved: { accountId: p.accountId },
+          });
+          execution = rep;
+          out = approvalOutcome(rep, p.coin);
+        }
+      } catch (e) {
+        out = { status: "failed", reasons: [`the approval run stopped: ${e instanceof Error ? e.message : String(e)}. Check the Propr account.`] };
+      }
+      const done = await store.mutate((l) => finishProposal(l, id, out, Date.now()));
+      return json({ proposal: "error" in done ? null : done.item, execution });
     }
 
     if (method === "POST" && path === "/api/gate") {

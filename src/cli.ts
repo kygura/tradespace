@@ -16,6 +16,7 @@ import { alertText, renderReport } from "./format.ts";
 import { executionAlert, renderExecution } from "./exec/format.ts";
 import { executorSettings, publishReport } from "./feed.ts";
 import { runExecutor } from "./exec/execute.ts";
+import { proposer } from "./exec/approvals.ts";
 import { kvFromEnv } from "./journal/store.ts";
 import { fireRoutine } from "./routine.ts";
 import { notify } from "./notify.ts";
@@ -52,13 +53,16 @@ if (flag("execute")) {
   // cannot be read the executor does not run: see executorSettings.
   // Read from the desk's own store (Redis on any host, or the journal's files on this box): see kvFromEnv.
   let settings: Awaited<ReturnType<typeof executorSettings>>;
+  let deskKv: ReturnType<typeof kvFromEnv> | null = null;
   try {
-    settings = await executorSettings(process.env, kvFromEnv(process.env));
+    deskKv = kvFromEnv(process.env);
+    settings = await executorSettings(process.env, deskKv);
   } catch (e) {
     settings = { env: null, note: `settings unreadable (${e instanceof Error ? e.message : String(e)})` };
   }
   settingsNote = settings.note;
-  if (settings.env) report.execution = await runExecutor({ report, env: settings.env });
+  // In approval mode (the default) a live order goes to the desk's queue, in the same store as its settings.
+  if (settings.env) report.execution = await runExecutor({ report, env: settings.env, propose: deskKv ? proposer(deskKv) : undefined });
   else execSkipped = `Propr executor not run: ${settings.note}. No order was sent this run.`;
 }
 

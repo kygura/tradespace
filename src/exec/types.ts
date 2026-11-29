@@ -77,7 +77,8 @@ export type Decision = {
   coin: string;
   side: "long" | "short";
   setup: string;
-  status: "placed" | "would_place" | "skipped" | "failed";
+  /** "proposed": live, approval mode; waiting on the desk for the owner, nothing sent. */
+  status: "placed" | "would_place" | "proposed" | "skipped" | "failed";
   reasons: string[];
   plan?: OrderPlan;
   /** The exact request body sent (live) or that would be sent (dry run). */
@@ -92,6 +93,8 @@ export type ExecutionReport = {
   mode: Mode;
   /** Why the mode is what it is (missing key, kill switch, live flag off...). */
   modeReason: string;
+  /** Live runs: whether this account sends ("auto"), proposes ("approval"), or this run is the owner's approval. */
+  tradeMode?: "auto" | "approval" | "approved";
   at: string;
   account?: {
     source: AccountSnapshot["source"];

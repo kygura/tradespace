@@ -17,7 +17,7 @@ type Env = Record<string, string | undefined>;
 export type RoutineEvent =
   /** `asked`: sent from the desk's button, not by the rules, so score and repeat were not checked. */
   | { kind: "idea"; coin: string; side: Idea["side"]; setup: Idea["setup"]; score: number; rr: number; idea: Idea; asked?: true }
-  | { kind: "order_placed" | "order_failed"; coin: string; side: Decision["side"]; setup: string; decision: Decision }
+  | { kind: "order_placed" | "order_failed" | "order_proposed"; coin: string; side: Decision["side"]; setup: string; decision: Decision }
   | { kind: "executor_halted"; reason: string };
 
 export type RoutineConfig = {
@@ -55,8 +55,8 @@ export function routineEvents(report: RoutineReport, cfg: RoutineConfig = DEFAUL
   // Money moved or should have: these come first.
   if (ex?.halted) out.push({ kind: "executor_halted", reason: ex.halted });
   for (const d of ex?.decisions ?? []) {
-    if (d.status === "placed" || d.status === "failed")
-      out.push({ kind: d.status === "placed" ? "order_placed" : "order_failed", coin: d.coin, side: d.side, setup: d.setup, decision: d });
+    if (d.status === "placed" || d.status === "failed" || d.status === "proposed")
+      out.push({ kind: d.status === "placed" ? "order_placed" : d.status === "proposed" ? "order_proposed" : "order_failed", coin: d.coin, side: d.side, setup: d.setup, decision: d });
   }
   // Fresh ideas over the bar. `repeat` already holds back anything sent in the last 12h at a similar entry.
   const ideas = report.ideas.filter((i) => !i.repeat && i.score >= cfg.minScore).sort((a, b) => b.score - a.score);
@@ -91,6 +91,8 @@ function label(e: RoutineEvent): string {
       return `placed ${e.coin} ${e.side}`;
     case "order_failed":
       return `FAILED ${e.coin} ${e.side}`;
+    case "order_proposed":
+      return `awaiting approval ${e.coin} ${e.side}`;
     case "executor_halted":
       return "executor halted";
   }
