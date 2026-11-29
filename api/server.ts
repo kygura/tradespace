@@ -6,6 +6,8 @@
 // After the scan it refreshes the eval dataset once per UTC day (docs/eval.md); EVAL_REFRESH=off skips that.
 // The agent API (/api/v1/*, /api/mcp) reads TRADING_ENABLED, MAX_RISK_PCT, MAX_LEVERAGE, RULE_BUFFER_PCT, SESSION_END and
 // EDITOR_MODEL; the hourly GET /api/cron/session-end uses CRON_SECRET too.
+// GET /api/radar/today?key=... (the Claude radar routine's read of the latest scans, no password) is on only with
+// RADAR_READ_KEY; the routine reads that plain variable from this project with the Vercel connector.
 import { createApp } from "../src/journal/app.ts";
 import { Journal, kvFromEnv } from "../src/journal/store.ts";
 
