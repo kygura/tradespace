@@ -86,6 +86,7 @@ export const DEFAULT_TRIGGERS: Triggers = {
     narrative_crowded: 6 * H,
     crowded_asymmetry: 24 * H,
     breadth: 0, // keyed on the UTC day (src/watch/breadth.ts)
+    novelty: 0, // once per daily bar (src/watch/novelty.ts keeps its own cooldown)
   },
 };
 /** The defaults, under the name the tests and docs use. */
