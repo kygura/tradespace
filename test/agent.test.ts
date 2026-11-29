@@ -305,6 +305,9 @@ function fakeNet(opts: { positions?: unknown[]; orders?: unknown[] } = {}) {
 
 async function setup(env: Record<string, string | undefined> = {}, net = fakeNet()) {
   const kv = new MemoryKv();
+  // The desk's automatic mode for the account: these tests are about what a sent ladder does (approval mode, the
+  // default, only proposes: test/agent-approvals.test.ts).
+  await kv.set("desk:settings", { settings: { tradeMode: "auto", tradeModeAccount: "urn:prp-account:T" }, updatedAt: "" });
   const ks = new KeyStore(kv);
   const journalKey = (await ks.create("claude", ["journal:read", "journal:write"])).key;
   const tradeKey = (await ks.create("trader", ["trade:read", "trade:execute"])).key;

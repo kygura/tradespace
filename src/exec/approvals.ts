@@ -5,9 +5,15 @@
 // idea (every guard, the fresh account and the fresh Hyperliquid price), so a stale or failing proposal is refused with
 // the reason and nothing is sent. "auto": the executor sends as it always did.
 //
+// Agent ladders (POST /api/v1/propr/ladder, src/core/propr.ts) wait in the same queue: a proposal carries its `source`,
+// "executor" (a scan idea) or "agent" (a tsk_ key's ladder, with its input as sent). Approving an agent ladder runs the
+// ladder path again under the account lock: the desk's pause, the firm rules, the size caps, the stop, the live price.
+// Items stored before `source` existed are executor proposals.
+//
 // The mode is saved with the desk's settings (src/feed.ts: tradeMode + tradeModeAccount) and reaches the executor as
 // PROPR_TRADE_MODE / PROPR_TRADE_MODE_ACCOUNT. It is bound to the account it was switched on for: "auto" saved for one
 // account reads as approval on any other, so a new account starts in approval.
+import type { LadderInput, LadderPlan } from "../core/risk.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Features, Idea } from "../types.ts";
 import type { ExecConfig } from "./config.ts";
@@ -29,7 +35,7 @@ export const proposalTtlMs = (cfg: ExecConfig) => Math.min(PROPOSAL_MAX_MS, cfg.
 
 export type ProposalStatus = "pending" | "sending" | "placed" | "failed" | "refused" | "rejected" | "expired";
 
-export type Proposal = {
+type ProposalBase = {
   id: string;
   created: string;
   expires: string;
@@ -37,12 +43,6 @@ export type Proposal = {
   coin: string;
   side: "long" | "short";
   setup: string;
-  /** What the executor needs to run this one idea again on approval. */
-  idea: Idea;
-  features: Features;
-  szDecimals: number;
-  /** The ladder as proposed; approval rebuilds it at the live price. */
-  plan: OrderPlan;
   status: ProposalStatus;
   decidedAt: string | null;
   /** Why it was refused or failed, or what was sent. */
@@ -50,13 +50,45 @@ export type Proposal = {
   result?: Decision["result"];
 };
 
-export type ProposalInput = Pick<Proposal, "accountId" | "idea" | "features" | "szDecimals" | "plan"> & { ttlMs: number };
+/** A scan idea the executor would have sent. */
+export type ExecutorProposal = ProposalBase & {
+  source: "executor";
+  /** What the executor needs to run this one idea again on approval. */
+  idea: Idea;
+  features: Features;
+  szDecimals: number;
+  /** The ladder as proposed; approval rebuilds it at the live price. */
+  plan: OrderPlan;
+};
+
+/** A ladder an agent key sent live while the account asks first. */
+export type AgentProposal = ProposalBase & {
+  source: "agent";
+  /** The ladder as the agent sent it (dry_run false); approval runs it through the ladder path again. */
+  input: LadderInput;
+  /** Its legs as planned when proposed. */
+  ladder: LadderPlan;
+  /** The key that sent it: the journal's trade review names it. */
+  caller: { keyId: string; name: string };
+};
+
+export type Proposal = ExecutorProposal | AgentProposal;
+
+/** The setup an agent ladder is queued under: one pending agent ladder per account, coin and side. */
+export const AGENT_SETUP = "agent_ladder";
+
+export type ProposalInput = (
+  | ({ source?: "executor" } & Pick<ExecutorProposal, "accountId" | "idea" | "features" | "szDecimals" | "plan">)
+  | Pick<AgentProposal, "source" | "accountId" | "input" | "ladder" | "caller">
+) & { ttlMs: number };
 
 /** Kept: the newest this many items, pending or decided. */
 export const PROPOSALS_KEPT = 50;
 
 const iso = (ms: number) => new Date(ms).toISOString();
-const sameTrade = (p: Proposal, x: { accountId: string; idea: Idea }) => p.accountId === x.accountId && p.coin === x.idea.coin && p.side === x.idea.side && p.setup === x.idea.setup;
+/** The trade a proposal input is: account, coin, side and setup. */
+const tradeOf = (x: ProposalInput) => (x.source === "agent" ? { accountId: x.accountId, coin: x.input.symbol, side: x.input.side, setup: AGENT_SETUP } : { accountId: x.accountId, coin: x.idea.coin, side: x.idea.side, setup: x.idea.setup });
+const sameTrade = (p: Proposal, t: ReturnType<typeof tradeOf>) => p.accountId === t.accountId && p.coin === t.coin && p.side === t.side && p.setup === t.setup;
 
 /** Pending items past their expiry read as expired. */
 export function withExpiry(list: Proposal[], now: number): Proposal[] {
@@ -66,24 +98,14 @@ export function withExpiry(list: Proposal[], now: number): Proposal[] {
 /** Adds a pending proposal, unless the same trade (account, coin, side, setup) is already pending: then that one. */
 export function addProposal(list: Proposal[], x: ProposalInput, now: number, id: string): { list: Proposal[]; item: Proposal; existing: boolean } {
   const cur = withExpiry(list, now);
-  const open = cur.find((p) => p.status === "pending" && sameTrade(p, x));
+  const t = tradeOf(x);
+  const open = cur.find((p) => p.status === "pending" && sameTrade(p, t));
   if (open) return { list: cur, item: open, existing: true };
-  const item: Proposal = {
-    id,
-    created: iso(now),
-    expires: iso(now + x.ttlMs),
-    accountId: x.accountId,
-    coin: x.idea.coin,
-    side: x.idea.side,
-    setup: x.idea.setup,
-    idea: x.idea,
-    features: x.features,
-    szDecimals: x.szDecimals,
-    plan: x.plan,
-    status: "pending",
-    decidedAt: null,
-    reasons: [],
-  };
+  const head = { id, created: iso(now), expires: iso(now + x.ttlMs), ...t, status: "pending" as const, decidedAt: null, reasons: [] };
+  const item: Proposal =
+    x.source === "agent"
+      ? { ...head, source: "agent", input: x.input, ladder: x.ladder, caller: x.caller }
+      : { ...head, source: "executor", idea: x.idea, features: x.features, szDecimals: x.szDecimals, plan: x.plan };
   return { list: [item, ...cur].slice(0, PROPOSALS_KEPT), item, existing: false };
 }
 
@@ -101,7 +123,7 @@ export function claimProposal(list: Proposal[], id: string, to: "sending" | "rej
 /** The outcome of an approval run: placed, failed, or refused with the reasons. */
 export function finishProposal(list: Proposal[], id: string, out: Pick<Proposal, "status" | "reasons" | "result">, now: number): { list: Proposal[]; item: Proposal | null } {
   let item: Proposal | null = null;
-  const next = list.map((x) => (x.id === id ? (item = { ...x, ...out, decidedAt: iso(now) }) : x));
+  const next = list.map((x) => (x.id === id ? (item = { ...x, ...out, decidedAt: iso(now) } as Proposal) : x));
   return { list: next, item };
 }
 
@@ -121,7 +143,9 @@ export function approvalOutcome(rep: { mode: string; modeReason: string; halted?
 export const PROPOSALS_KEY = "propr:proposals";
 type VKv = Pick<Kv, "getVersioned" | "setIfVersion">;
 
-const asList = (v: unknown): Proposal[] => (Array.isArray(v) ? (v.filter((p) => p && typeof p === "object" && typeof (p as Proposal).id === "string") as Proposal[]) : []);
+/** The stored array as proposals. An item without `source` was stored before agent ladders queued: an executor one. */
+const asList = (v: unknown): Proposal[] =>
+  Array.isArray(v) ? (v.filter((p) => p && typeof p === "object" && typeof (p as Proposal).id === "string").map((p) => ((p as Proposal).source ? p : { ...p, source: "executor" })) as Proposal[]) : [];
 
 export class ProposalStore {
   constructor(private readonly kv: VKv) {}

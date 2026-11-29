@@ -78,7 +78,18 @@ function fakeVenue(opts: VenueOpts = {}) {
 
 const stubEditor: EditFn = async (r) => ({ title: r.title ?? "Edited", body: r.raw, model: "stub", warnings: [] });
 
+/** The desk's "auto" for ACCOUNT on top of whatever the kv holds: these suites test what a sent ladder does (approval
+ * mode, the default, only proposes: test/agent-approvals.test.ts). A store that cannot be read is left as it is. */
+async function autoMode(kv: MemoryKv) {
+  const cur = (await kv.get("desk:settings").catch(() => undefined)) as { settings?: unknown } | null | undefined;
+  const doc = cur === null ? { settings: {}, updatedAt: new Date(NOW).toISOString() } : cur;
+  // Unreadable or malformed (the tests that refuse on it): left alone.
+  if (!doc || !doc.settings || typeof doc.settings !== "object" || Array.isArray(doc.settings)) return;
+  await kv.set("desk:settings", { ...doc, settings: { tradeMode: "auto", tradeModeAccount: ACCOUNT, ...doc.settings } });
+}
+
 async function setup(env: Record<string, string | undefined> = {}, net = fakeVenue(), kv: MemoryKv = new MemoryKv(), now: () => number = () => NOW) {
+  await autoMode(kv);
   const ks = new KeyStore(kv);
   const tradeKey = (await ks.create("trader", ["trade:read", "trade:execute"])).key;
   const journalKey = (await ks.create("claude", ["journal:read", "journal:write"])).key;

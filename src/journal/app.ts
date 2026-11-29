@@ -48,6 +48,8 @@ import type { Idea } from "../types.ts";
 import { planView, researchPlan } from "../research/plan.ts";
 import { createAgentApi, type AgentDeps } from "../agent/api.ts";
 import { InputError } from "../core/risk.ts";
+import { AgentJournal } from "../core/journal.ts";
+import { approveAgentLadder, ladderOutcome } from "../core/propr.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { listSignals } from "../watch/queue.ts";
@@ -432,7 +434,11 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const now = Date.now();
       const desk = await fetchDeskSettings(journal.kv);
       const accountId = env.PROPR_ACCOUNT_ID?.trim() || null;
-      const items = (await new ProposalStore(journal.kv).list(now)).map(({ features: _f, ...p }) => p);
+      const items = (await new ProposalStore(journal.kv).list(now)).map((p) => {
+        if (p.source !== "executor") return p;
+        const { features: _f, ...rest } = p;
+        return rest;
+      });
       return json({ accountId, tradeMode: desk.readable ? tradeMode(mergeSettings(env, desk.env), accountId) : "approval", items });
     }
 
@@ -451,19 +457,28 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       let out: ReturnType<typeof approvalOutcome>;
       let execution: unknown = null;
       try {
-        // The same settings the scan's executor runs on: the desk's pause and values, or nothing when unreadable.
-        const f = deps.scanJob?.fetch ?? fetch;
-        const settings = await executorSettings(env, journal.kv);
-        if (!settings.env) out = { status: "refused", reasons: [`${settings.note}: nothing sent`] };
-        else {
-          const rep = await (deps.scanJob?.executorFn ?? runExecutor)({
-            report: { ideas: [p.idea], features: { [p.coin]: p.features }, sizeDecimals: { [p.coin]: p.szDecimals } },
-            env: settings.env,
-            fetch: f,
-            approved: { accountId: p.accountId },
-          });
-          execution = rep;
-          out = approvalOutcome(rep, p.coin);
+        if (p.source === "agent") {
+          // An agent key's ladder: the ladder path again (desk pause, firm rules, size caps, stop, live price), under
+          // the account lock, as the key that sent it (the journal's trade review names it).
+          const ctx = { env, kv: journal.kv, journal: new AgentJournal(journal.kv, null, deps.agent?.now ?? Date.now), fetch: deps.agent?.fetch ?? deps.scanJob?.fetch, now: deps.agent?.now, caller: p.caller };
+          const r = await approveAgentLadder(ctx, p);
+          execution = r;
+          out = ladderOutcome(r);
+        } else {
+          // The same settings the scan's executor runs on: the desk's pause and values, or nothing when unreadable.
+          const f = deps.scanJob?.fetch ?? fetch;
+          const settings = await executorSettings(env, journal.kv);
+          if (!settings.env) out = { status: "refused", reasons: [`${settings.note}: nothing sent`] };
+          else {
+            const rep = await (deps.scanJob?.executorFn ?? runExecutor)({
+              report: { ideas: [p.idea], features: { [p.coin]: p.features }, sizeDecimals: { [p.coin]: p.szDecimals } },
+              env: settings.env,
+              fetch: f,
+              approved: { accountId: p.accountId },
+            });
+            execution = rep;
+            out = approvalOutcome(rep, p.coin);
+          }
         }
       } catch (e) {
         out = { status: "failed", reasons: [`the approval run stopped: ${e instanceof Error ? e.message : String(e)}. Check the Propr account.`] };

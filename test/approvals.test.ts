@@ -2,7 +2,7 @@
 // every guard at the live price; auto sends as before (test/exec.test.ts).
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_EXEC } from "../src/exec/config.ts";
-import { PROPOSAL_MAX_MS, addProposal, approvalOutcome, claimProposal, proposalTtlMs, proposer, tradeMode, withExpiry, type Proposal } from "../src/exec/approvals.ts";
+import { PROPOSALS_KEY, PROPOSAL_MAX_MS, ProposalStore, addProposal, approvalOutcome, claimProposal, proposalTtlMs, proposer, tradeMode, withExpiry, type ExecutorProposal } from "../src/exec/approvals.ts";
 import { runExecutor } from "../src/exec/execute.ts";
 import { executionAlert } from "../src/exec/format.ts";
 import { routineEvents } from "../src/routine.ts";
@@ -72,7 +72,7 @@ describe("trade mode: fail closed to approval", () => {
 
 describe("approval queue (pure)", () => {
   const NOW = Date.UTC(2026, 10, 29, 12);
-  const input = { accountId: ACCT, idea: idea(), features: feats(), szDecimals: 5, plan: {} as Proposal["plan"], ttlMs: proposalTtlMs(DEFAULT_EXEC) };
+  const input = { accountId: ACCT, idea: idea(), features: feats(), szDecimals: 5, plan: {} as ExecutorProposal["plan"], ttlMs: proposalTtlMs(DEFAULT_EXEC) };
   test("pending items last at most 4 hours (or the ladder's shorter life), then read as expired", () => {
     expect(proposalTtlMs(DEFAULT_EXEC)).toBe(PROPOSAL_MAX_MS);
     expect(proposalTtlMs({ ...DEFAULT_EXEC, ladder: { ...DEFAULT_EXEC.ladder, ttlHours: 2 } })).toBe(2 * 3_600_000);
@@ -171,6 +171,19 @@ describe("desk: approve, reject, switch mode (owner session only)", () => {
     const r = await call(`/api/propr/proposals/${id}/approve`, { method: "POST", auth: basic });
     expect([r.status, r.body.proposal.status, r.body.proposal.reasons.join()]).toEqual([200, "refused", expect.stringContaining("price moved")]);
     expect(net.posts).toHaveLength(0);
+  });
+
+  test("a proposal stored before agent ladders queued (no `source`) still loads as the executor's and approves through it", async () => {
+    const { kv, net, call, basic, id } = await setup();
+    const doc = await kv.getVersioned(PROPOSALS_KEY);
+    const legacy = (doc.value as Array<Record<string, unknown>>).map(({ source: _s, ...rest }) => rest);
+    expect(legacy[0]).not.toHaveProperty("source");
+    await kv.setIfVersion(PROPOSALS_KEY, doc.version, legacy);
+    expect((await new ProposalStore(kv).list(Date.now()))[0]).toMatchObject({ id, source: "executor", coin: "BTC", status: "pending" });
+    expect((await call("/api/propr/proposals", { auth: basic })).body.items[0]).toMatchObject({ id, source: "executor" });
+    const r = await call(`/api/propr/proposals/${id}/approve`, { method: "POST", auth: basic });
+    expect([r.status, r.body.proposal.status, r.body.execution.tradeMode]).toEqual([200, "placed", "approved"]);
+    expect(net.posts).toHaveLength(5);
   });
 
   test("the desk's pause refuses an approval; reject closes it without sending", async () => {
