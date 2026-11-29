@@ -12,7 +12,7 @@ export function ThesisFitLine({ state, pair, side, server, now }: { state: DeskS
   const check = server ?? (state.theses ? planThesisFit(thesisFor(state.theses, pair), pair, side, now) : null)
   if (!check?.note) return null
   const label = PLAN_FIT_LABEL[check.fit] ?? 'Thesis'
-  const to = `/theses?coin=${encodeURIComponent(coinOf(pair))}`
+  const to = `/theses/asset/${encodeURIComponent(coinOf(pair))}`
   return (
     <p className="m-0 text-sm text-text-secondary flex flex-wrap items-baseline gap-x-2 gap-y-1">
       <Badge tone={check.fit === 'against' || check.fit === 'stale' ? 'info' : 'gray'}>{label}</Badge>

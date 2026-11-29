@@ -1,12 +1,15 @@
 // The desk's own API (src/journal/app.ts): JSON, same origin, session cookie. Any 401 means signed out.
 import type { HistoryEntry, RegimeThesis } from '../../../src/intel/core/types.ts'
 import type { EvalView } from '../../../src/eval/service.ts'
-import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, ThesisBody, WeeklyReview } from './types'
+import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, WeeklyReview } from './types'
+import type { LedgerThesis, ReviseBody, ThesisListItem, ThesisMemory, ThesisRevision, ThesisSubject } from './thesis'
 
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The server's machine-readable reason, when it sends one (the thesis ledger: no_invalidation, not_open, ...). */
+    readonly code?: string,
   ) {
     super(message)
   }
@@ -33,14 +36,14 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
   if (r.status === 204) return undefined as T
   // The function answers in plain text when it can't start (no JOURNAL_PASSWORD, no storage): keep its words.
   const raw = await r.text().catch(() => '')
-  let body: { error?: string } = {}
+  let body: { error?: string; code?: string } = {}
   try {
-    body = raw ? (JSON.parse(raw) as { error?: string }) : {}
+    body = raw ? (JSON.parse(raw) as { error?: string; code?: string }) : {}
   } catch {
     if (!r.ok && raw.length < 300 && !raw.trimStart().startsWith('<')) body = { error: raw.trim() }
   }
   if (r.status === 401 && path !== '/api/login') onSignedOut?.()
-  if (!r.ok) throw new ApiError(body.error || r.statusText || `Request failed (${r.status})`, r.status)
+  if (!r.ok) throw new ApiError(body.error || r.statusText || `Request failed (${r.status})`, r.status, typeof body.code === 'string' ? body.code : undefined)
   return body as T
 }
 
@@ -73,12 +76,14 @@ export const plans = {
   research: (id: string) => api<{ plan?: Plan; state?: DeskState }>(`/api/plans/${encodeURIComponent(id)}/research`, { method: 'POST', body: {} }),
 }
 
-// ---- Research (docs/research-spec.md): his theses, the daily desk note (read only) and the weekly review. ----
+// ---- Thesis ledger (docs/THESIS.md) and research (docs/research-spec.md): the daily desk note (read only) and the weekly review. ----
 
-export const theses = {
-  /** Writes (or replaces) his thesis for a coin. */
-  save: (coin: string, b: ThesisBody) => api<{ state: DeskState }>(`/api/theses/${encodeURIComponent(coin)}`, { method: 'PUT', body: b }),
-  remove: (coin: string) => api<{ state: DeskState }>(`/api/theses/${encodeURIComponent(coin)}`, { method: 'DELETE' }),
+export const thesisApi = {
+  list: (status: string) => api<{ items: ThesisListItem[] }>(`/api/thesis${status ? `?status=${status}` : ''}`),
+  get: (s: ThesisSubject) => api<ThesisMemory>(`/api/thesis/${s.kind}/${encodeURIComponent(s.key)}`),
+  revise: (s: ThesisSubject, b: ReviseBody) =>
+    api<{ thesis: LedgerThesis; revision: ThesisRevision; created: boolean }>(`/api/thesis/${s.kind}/${encodeURIComponent(s.key)}/revise`, { body: b }),
+  close: (id: string, reason: string) => api<{ thesis: LedgerThesis }>(`/api/thesis/${encodeURIComponent(id)}/close`, { body: { reason } }),
 }
 
 export const research = {

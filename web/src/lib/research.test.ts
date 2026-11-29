@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { allSources, anyResearchRunning, canRetryResearch, needsResearch, nextNoteAt, noNoteYet, planResearchError, planResearchView, RESEARCH_POLL_MAX_MS, shouldPollResearch, stanceLabel, coinOf, fitLabel, generationError, invalidationText, isStale, noteSources, planThesisFit, readThesisForm, sourceHost, thesisCoins, thesisFor, thesisForm, thesisSummary, todayUtc, winRatePct } from './research'
+import { allSources, anyResearchRunning, canRetryResearch, needsResearch, nextNoteAt, noNoteYet, planResearchError, planResearchView, RESEARCH_POLL_MAX_MS, shouldPollResearch, stanceLabel, coinOf, fitLabel, generationError, invalidationText, isStale, noteSources, planThesisFit, sourceHost, thesisFor, thesisSummary, todayUtc, winRatePct } from './research'
 import type { PlanResearch, Thesis } from './types'
 
 const NOW = Date.parse('2026-11-17T10:00:00Z')
@@ -17,10 +17,6 @@ describe('coins', () => {
     expect(thesisFor([eth], 'eth-usd')).toBe(eth)
     expect(thesisFor([eth], 'BTC')).toBeUndefined()
     expect(thesisFor(undefined, 'ETH')).toBeUndefined()
-  })
-  test('thesisCoins: universe first, then other theses alphabetically, no repeats', () => {
-    const t = (coin: string): Thesis => ({ ...eth, coin })
-    expect(thesisCoins([t('DOGE'), t('ETH'), t('AAVE'), t('doge')], ['BTC', 'ETH'])).toEqual(['BTC', 'ETH', 'AAVE', 'DOGE'])
   })
 })
 
@@ -116,24 +112,6 @@ describe('generation errors', () => {
   })
   test('no urgency words', () => {
     for (const s of [409, 429, 503, 404, 504, 500]) expect(generationError('note', s, null)).not.toMatch(/now|hurry|miss/i)
-  })
-})
-
-describe('thesis form', () => {
-  test('reads Spanish numbers', () => {
-    expect(readThesisForm({ bias: 'short', text: ' Lower highs ', invalidation: '1.950', review_by: '2026-12-01' })).toEqual({ body: { bias: 'short', text: 'Lower highs', invalidation: 1950, review_by: '2026-12-01' } })
-    expect(readThesisForm({ bias: 'long', text: 'x', invalidation: '91.200,5', review_by: '' })).toEqual({ body: { bias: 'long', text: 'x', invalidation: 91200.5, review_by: null } })
-  })
-  test('blank invalidation is null; errors are sentences', () => {
-    expect(readThesisForm({ bias: 'neutral', text: 'x', invalidation: ' ', review_by: '' })).toEqual({ body: { bias: 'neutral', text: 'x', invalidation: null, review_by: null } })
-    expect(readThesisForm({ bias: 'long', text: '', invalidation: '', review_by: '' })).toHaveProperty('error')
-    expect(readThesisForm({ bias: 'long', text: 'x', invalidation: 'abc', review_by: '' })).toHaveProperty('error')
-    expect(readThesisForm({ bias: 'long', text: 'x', invalidation: '-5', review_by: '' })).toHaveProperty('error')
-    expect(readThesisForm({ bias: 'long', text: 'x', invalidation: '', review_by: '17/11/2026' })).toHaveProperty('error')
-  })
-  test('round trip', () => {
-    expect(thesisForm(eth)).toEqual({ bias: 'short', text: eth.text, invalidation: '1950', review_by: '2026-11-30' })
-    expect(thesisForm(undefined)).toEqual({ bias: 'neutral', text: '', invalidation: '', review_by: '' })
   })
 })
 
