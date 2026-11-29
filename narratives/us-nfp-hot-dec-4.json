@@ -1,0 +1,44 @@
+{
+  "slug": "us-nfp-hot-dec-4",
+  "title": "November payrolls print hot on Dec 4",
+  "status": "open",
+  "horizon": "short",
+  "outcome": "Fri Dec 4 13:30 UTC jobs report prints hot: payrolls over 150K, or unemployment at 4.0% or lower, or hourly earnings 0.4% or more",
+  "odds": 0.25,
+  "assets": [
+    {
+      "symbol": "BTC",
+      "ifYes": "down",
+      "note": "-4-7%, 57.3K then 55,130; the Propr ladder path. A soft print (under 50K or 4.3%+) is the route into 61.7-62.8K instead"
+    },
+    {
+      "symbol": "ETH",
+      "ifYes": "down",
+      "note": "Higher beta; 1,538 Nov 21 low"
+    },
+    {
+      "symbol": "SP500",
+      "ifYes": "down",
+      "note": "A 50bp move or 2027 hikes get priced"
+    },
+    {
+      "symbol": "XYZ100",
+      "ifYes": "down"
+    }
+  ],
+  "expectedBy": "2026-12-04",
+  "tells": [
+    "ADP Wed Dec 2 over 150K",
+    "ISM manufacturing Tue Dec 1 over 56.5 with prices paid up, JOLTS over 7.7M",
+    "Jobless claims Thu Dec 3 well under 190K",
+    "2-year yield in the first 15 minutes after the print"
+  ],
+  "nearing": false,
+  "history": [
+    {
+      "at": "2026-11-29",
+      "note": "Added from docs/theses/week-map-2026-11-30.md: consensus 80-95K, 4.1-4.2%, 0.2-0.3%; base 50%, soft 25%, hot 25%. Dec 9 25bp hike ~95-98% priced, so the surprise direction matters, not the size.",
+      "odds": 0.25
+    }
+  ]
+}

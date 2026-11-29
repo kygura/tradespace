@@ -1,0 +1,35 @@
+{
+  "slug": "strategy-8k-nov-30",
+  "title": "Strategy's Nov 30 8-K shows BTC sold or a large reserve draw",
+  "status": "open",
+  "horizon": "short",
+  "outcome": "Strategy's weekly 8-K on Mon Nov 30 shows any BTC sold, or another large draw on its USD reserve, on the day of its MSCI deletion",
+  "odds": 0.2,
+  "assets": [
+    {
+      "symbol": "BTC",
+      "ifYes": "down",
+      "note": "Headline risk while ETFs bleed: -3-5% in a day, 57.3K then 55.1K in play"
+    },
+    {
+      "symbol": "ETH",
+      "ifYes": "down",
+      "note": "Follows BTC"
+    }
+  ],
+  "expectedBy": "2026-11-30",
+  "tells": [
+    "The 8-K on SEC EDGAR, usually before the US open (~12:00-13:30 UTC)",
+    "MSTR pre-market move",
+    "Talk of the $1.05B of debt due within a year",
+    "Against it: a filing with BTC bought and no new reserve draw"
+  ],
+  "nearing": false,
+  "history": [
+    {
+      "at": "2026-11-29",
+      "note": "Added from docs/theses/week-map-2026-11-30.md (bear path 20%). MSCI deletion is MSTR stock, not BTC; index holders ~13M shares, under one day's volume.",
+      "odds": 0.2
+    }
+  ]
+}

@@ -6,8 +6,16 @@
   "outcome": "BTC trades below the Nov 21 low of 55,130 before the next bull cycle starts",
   "odds": 0.75,
   "assets": [
-    { "symbol": "BTC", "ifYes": "down", "note": "Base case 48-53K (realized price and LTH cost basis), tail 41-45K" },
-    { "symbol": "ETH", "ifYes": "down", "note": "Follows BTC in a risk-off leg" }
+    {
+      "symbol": "BTC",
+      "ifYes": "down",
+      "note": "Base case 48-53K (realized price and LTH cost basis), tail 41-45K"
+    },
+    {
+      "symbol": "ETH",
+      "ifYes": "down",
+      "note": "Follows BTC in a risk-off leg"
+    }
   ],
   "window": "Weeks to months; the thesis holds until a daily close above 66K",
   "tells": [
@@ -18,6 +26,16 @@
     "Against it: a daily close above 66K, ETF flows turning to inflows, funding going negative on a flush"
   ],
   "history": [
-    { "at": "2026-11-26", "note": "Seeded from docs/theses/btc-next-leg-2026-11-26.md: ~55% to 48-53K, ~20% to 41-45K, ~25% the Nov 21 low holds", "odds": 0.75 }
-  ]
+    {
+      "at": "2026-11-26",
+      "note": "Seeded from docs/theses/btc-next-leg-2026-11-26.md: ~55% to 48-53K, ~20% to 41-45K, ~25% the Nov 21 low holds",
+      "odds": 0.75
+    },
+    {
+      "at": "2026-11-29",
+      "note": "Tells showing: spot ETF outflows eight sessions running to Nov 27 (-$389M that day, -$5.78B in November, per docs/theses/week-map-2026-11-30.md) and Binance account L/S 3.28 on BTC. Price sits on the 58.5K June low, no daily close under it yet. Today's +0.9% 1h pop came on HL OI -2.2% and $1.7M OKX short liquidations, a short cover, not new demand. Odds unchanged; marked nearing.",
+      "odds": 0.75
+    }
+  ],
+  "nearing": true
 }
