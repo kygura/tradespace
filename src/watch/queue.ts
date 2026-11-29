@@ -11,6 +11,7 @@
 // account profiles are the same for every signal of a tick and sit once on the queue, not on each item, so 500 items
 // stay a few MB.
 import type { Kv } from "../journal/store.ts";
+import type { BreadthState } from "./breadth.ts";
 import type { RadarEvent, Severity } from "./types.ts";
 import type { WakeCall } from "./wake.ts";
 
@@ -37,8 +38,9 @@ export type QueuedSignal = {
 };
 /** `lastWakeAt`: the last wake sent (recorded before the call goes), shared by every watch process (Fly after a restart,
  * the Actions fallback). `fired`: the watch's dedupe marks as of its last append, so a fresh process does not fire again
- * what it already queued. Both absent on a queue written before they existed. */
-export type SignalQueue = { items: QueuedSignal[]; regime: unknown; profiles: unknown; updatedAt: string | null; lastWakeAt?: string | null; fired?: Record<string, number> };
+ * what it already queued. `breadth`: the breadth sweep's state as of the last append (src/watch/breadth.ts), riding on
+ * the same write. All three absent on a queue written before they existed. */
+export type SignalQueue = { items: QueuedSignal[]; regime: unknown; profiles: unknown; updatedAt: string | null; lastWakeAt?: string | null; fired?: Record<string, number>; breadth?: BreadthState };
 
 export const emptyQueue = (): SignalQueue => ({ items: [], regime: null, profiles: null, updatedAt: null });
 
@@ -72,13 +74,13 @@ export function capItems(items: QueuedSignal[], onEvict?: (evicted: QueuedSignal
   return items.filter((_, i) => !drop.has(i));
 }
 
-export type AppendCtx = { regime: unknown; profiles: unknown; at: string; fired?: Record<string, number> };
+export type AppendCtx = { regime: unknown; profiles: unknown; at: string; fired?: Record<string, number>; breadth?: BreadthState };
 
 /** New items in front, an id already queued kept as it was, capped at QUEUE_MAX (capItems). Pure. */
 export function appendSignals(q: SignalQueue, fresh: QueuedSignal[], ctx: AppendCtx, onEvict?: (evicted: QueuedSignal[]) => void): SignalQueue {
   const have = new Set(q.items.map((x) => x.id));
   const add = fresh.filter((x) => !have.has(x.id) && (have.add(x.id), true)).sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts));
-  return { ...q, items: capItems([...add, ...q.items], onEvict), regime: ctx.regime, profiles: ctx.profiles, updatedAt: ctx.at, ...(ctx.fired ? { fired: ctx.fired } : {}) };
+  return { ...q, items: capItems([...add, ...q.items], onEvict), regime: ctx.regime, profiles: ctx.profiles, updatedAt: ctx.at, ...(ctx.fired ? { fired: ctx.fired } : {}), ...(ctx.breadth ? { breadth: ctx.breadth } : {}) };
 }
 
 /** The dedupe marks a fresh watch process starts from: its own (maybe none, maybe a stale cache) and the queue's, the

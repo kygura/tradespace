@@ -9,6 +9,7 @@ import type { Kv } from "../journal/store.ts";
 import type { Fetch } from "../http.ts";
 import { thesisPass, type RecheckOpenResult, type ThesisPassDeps } from "../thesis/recheck.ts";
 import { INDEX_KEY } from "../thesis/store.ts";
+import type { BreadthState } from "./breadth.ts";
 import { WatchQueue, toQueued, type SignalPayload } from "./queue.ts";
 import { applyCooldown } from "./run.ts";
 import type { RadarEvent, Severity } from "./types.ts";
@@ -41,6 +42,8 @@ export type DeskTickInput = {
   profiles: unknown;
   /** The watch's dedupe marks after this tick, stored with the queue for the next fresh process. */
   fired: Record<string, number>;
+  /** The breadth sweep's state, stored the same way (only when the tick writes the queue anyway). */
+  breadth?: BreadthState;
   /** The thesis pass for this tick's tape; the desk decides whether it runs. */
   theses?: (quiet: boolean) => Promise<ThesisResult>;
 };
@@ -75,7 +78,7 @@ export class WatchDesk {
   async tick(t: DeskTickInput): Promise<DeskTick> {
     const s = await this.queue.sync(
       t.payloads.map(toQueued),
-      { regime: t.regime, profiles: t.profiles, at: t.generatedAt, fired: t.fired },
+      { regime: t.regime, profiles: t.profiles, at: t.generatedAt, fired: t.fired, ...(t.breadth ? { breadth: t.breadth } : {}) },
       { now: t.now, also: [INDEX_KEY], decide: (q) => queueWake(q.items, t.now, q.lastWakeAt ? Date.parse(q.lastWakeAt) : undefined, t.cfg, this.#thesis.open > 0) },
     );
     const call = s.call;

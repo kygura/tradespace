@@ -16,6 +16,9 @@ import { kvFromEnv, type Kv } from "./journal/store.ts";
 import type { MarketRegime } from "./regime.ts";
 import { readRegime } from "./scan.ts";
 import { collect, type SlowCache } from "./watch/collect.ts";
+import { breadthDue, breadthSweep, type BreadthState } from "./watch/breadth.ts";
+import { hlAtOiCap } from "./sources/hyperliquid.ts";
+import { settle } from "./http.ts";
 import { defaultConfig, parseConfig, parseProfiles, type Profiles, type RadarConfig } from "./watch/config.ts";
 import { defaultAssets, hlDex, marketsOf, parseAssets, type AssetsFile } from "./watch/assets.ts";
 import { parseNarrative, type Narrative } from "./watch/narratives.ts";
@@ -113,6 +116,9 @@ let state: WatchState = loadJson<WatchState>(STATE) ?? emptyWatchState();
 /** A fresh process (a deploy, or the Actions fallback with a stale cache) takes the dedupe marks stored with the queue
  * before its first tick, so it does not fire again what is already queued. Its first tick queues what it measures. */
 let seeded = false;
+/** The breadth sweep's state (src/watch/breadth.ts): in memory, written on the queue's document with the tick's signals,
+ * seeded from it by a fresh process. */
+let breadth: BreadthState | null = null;
 let lastTickAt: number | null = null;
 
 /** What the readers control, from the control branch (or local files without a token). The last good copy stays. */
@@ -232,12 +238,14 @@ async function runTick() {
   const nvenues: Record<string, string> = {};
   await refreshNarratives(nvenues);
   const assets = active();
-  const { raws, venues } = await collect(assets, env, cache, fetch, now);
+  const { raws, venues, markets, dexes } = await collect(assets, env, cache, fetch, now);
   await refreshRegime(now, venues);
   Object.assign(venues, nvenues);
   if (desk && !seeded && !dry) {
     try {
-      state = { ...state, fired: seedFired(state.fired, (await desk.queue.load()).fired) };
+      const stored = await desk.queue.load();
+      state = { ...state, fired: seedFired(state.fired, stored.fired) };
+      if (stored.breadth && (!breadth || stored.breadth.at > breadth.at)) breadth = stored.breadth;
       seeded = true;
     } catch (err) {
       log(`queue not read before the tick: ${err instanceof Error ? err.message : err}`);
@@ -254,12 +262,25 @@ async function runTick() {
     if (c.note) venues.desk = c.note;
   }
   const fired = atOrAbove(events, wcfg.minSeverity);
+  // The breadth sweep, once per UTC hour on the contexts this tick fetched (plus one OI-cap read per dex): its events
+  // are low and always queued, whatever the queued severity, and never wake on their own.
+  let wide: ReturnType<typeof breadthSweep>["events"] = [];
+  let wideNote = "";
+  if (dry || breadthDue(breadth, now)) {
+    const caps = await Promise.all(dexes.map((d) => settle(hlAtOiCap(fetch, d))));
+    const atCap = caps.every((c) => c.ok) ? new Set(caps.flatMap((c) => (c.ok ? c.value : []))) : null;
+    if (!atCap) venues["hyperliquid:oicap"] = `failed: ${caps.flatMap((c) => (c.ok ? [] : [c.error])).join("; ")}`;
+    const b = breadthSweep({ markets, dexes, atCap, exclude: new Set(assets.map((a) => a.hl)), state: breadth, fired: state.fired, now });
+    breadth = b.state;
+    wide = b.events;
+    wideNote = `${b.rows.length} markets, ${wide.length} flagged`;
+  }
   const failed = Object.entries(venues).filter(([, v]) => v !== "ok").map(([k]) => k);
   if (dry) {
-    console.log(JSON.stringify({ generatedAt: t.generatedAt, venues, control: control.notes, regime: regime?.value ?? null, coins: t.coins, events, fired: fired.map((e) => signalPath(e)) }, null, 2));
+    console.log(JSON.stringify({ generatedAt: t.generatedAt, venues, control: control.notes, regime: regime?.value ?? null, coins: t.coins, events, breadth: wide, fired: [...fired, ...wide].map((e) => signalPath(e)) }, null, 2));
     return;
   }
-  const payloads: SignalPayload[] = fired.map((e) => ({
+  const payloads: SignalPayload[] = [...fired, ...wide].map((e) => ({
     event: e,
     asset: control.assets.assets.find((a) => a.symbol === e.coin) ?? null,
     snapshot: t.coins[e.coin] ?? null,
@@ -297,6 +318,7 @@ async function runTick() {
         regime: regime?.value ?? null,
         profiles: control.profiles,
         fired: state.fired,
+        breadth: breadth ?? undefined,
         theses: (quiet) => runThesisPass({ kv: deskKv!, now, tape: tapeFromTick(now, t.coins, raws, state.hlOi), fired, dir: gh?.dir, quiet, push: ntfyPush(env, fetch), log }),
       });
       woke = d.woke;
@@ -310,7 +332,7 @@ async function runTick() {
   writeFileSync(STATE, stateJson(state));
   lastTickAt = now;
   logBudget(now);
-  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, theses: ${theses}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
+  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}${wideNote ? `, breadth ${wideNote}` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, theses: ${theses}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
 }
 
 async function safeTick() {

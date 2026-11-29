@@ -1,0 +1,207 @@
+// "Bull trap or real flow?": hypertrade's flow_diagnostics trap score (src/server/desk/analytics.ts rallyDiagnostics)
+// on what one watch tick already holds. Pure. Informational only: it rides on the snapshot and on move and crowded
+// events' facts for the routine to read, and never fires or gates anything.
+//
+// The four public reads behind it: price vs open interest (who is acting), funding (what longs pay to stay in),
+// premium (perp leading spot) and volume on bars with vs against the move (a CVD proxy). Differences from hypertrade:
+// OI is in coins (the watch's own ring, else CEX), not USD, so a price move alone does not read as an OI build; the
+// funding and premium bases are the 7 days of hourly settlements the watch holds, not 30.
+import { mean, round } from "../stats.ts";
+import type { Bar } from "../types.ts";
+
+export type FlowRegime =
+  | "crowded_long_build"
+  | "new_longs"
+  | "short_covering"
+  | "spot_led_rally"
+  | "crowded_short_build"
+  | "new_shorts"
+  | "long_liquidation"
+  | "spot_led_selloff"
+  | "range";
+
+export type TrapComponent = { name: string; points: number; max: number; note: string };
+
+/** `score` 0-100: how much of the window's move leans on positioning that can unwind. Every input is in the move's own
+ * direction; `components` say where the points came from. */
+export type Trap = {
+  windowH: number;
+  direction: "up" | "down" | "flat";
+  priceChangePct: number;
+  oiChangePct: number | null;
+  fundingAprWindow: number | null;
+  fundingZ: number | null;
+  premiumBpsWindow: number | null;
+  premiumZ: number | null;
+  volumeRatio: number | null;
+  withMoveVolumeShare: number | null;
+  realizedVolAnn: number | null;
+  offExtremePct: number;
+  regime: FlowRegime;
+  score: number;
+  label: "low trap risk" | "mixed" | "elevated trap risk" | "no move";
+  components: TrapComponent[];
+};
+
+const H = 3_600_000;
+const APR = 24 * 365;
+/** A move under this (%) is flat: no score. hypertrade's desk value. */
+const FLAT_PCT = 1.5;
+/** OI counts as moving at this % over the window (classifyRegime's default). */
+const OI_MOVE_PCT = 3;
+/** Fewest base settlements a funding or premium z needs (hypertrade's zScore). */
+const MIN_BASE = 24;
+
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const fmt = (x: number | null | undefined) => (x == null || !Number.isFinite(x) ? "n/a" : String(round(x, 2)));
+
+/** Population z of `x` against `base`; null when the base is thin or flat. */
+function zPop(x: number, base: number[]): number | null {
+  if (base.length < MIN_BASE) return null;
+  const m = mean(base);
+  const sd = Math.sqrt(base.reduce((a, v) => a + (v - m) ** 2, 0) / base.length);
+  return Number.isFinite(sd) && sd > 0 ? (x - m) / sd : null;
+}
+
+/** hypertrade's classifyRegime with its desk thresholds. */
+export function classifyRegime(priceChangePct: number, oiChangePct: number | null, fundingZ: number | null, fundingApr: number | null): FlowRegime {
+  if (Math.abs(priceChangePct) < FLAT_PCT) return "range";
+  const up = priceChangePct > 0;
+  const hotLong = (fundingZ ?? 0) >= 1.5 || (fundingApr ?? 0) >= 30;
+  const hotShort = (fundingZ ?? 0) <= -1.5 || (fundingApr ?? 0) <= -15;
+  if (oiChangePct == null) return up ? (hotLong ? "crowded_long_build" : "spot_led_rally") : hotShort ? "crowded_short_build" : "spot_led_selloff";
+  if (up) {
+    if (oiChangePct >= OI_MOVE_PCT) return hotLong ? "crowded_long_build" : "new_longs";
+    if (oiChangePct <= -OI_MOVE_PCT) return "short_covering";
+    return "spot_led_rally";
+  }
+  if (oiChangePct >= OI_MOVE_PCT) return hotShort ? "crowded_short_build" : "new_shorts";
+  if (oiChangePct <= -OI_MOVE_PCT) return "long_liquidation";
+  return "spot_led_selloff";
+}
+
+const REGIME_NOTE: Record<FlowRegime, string> = {
+  crowded_long_build: "price up on rising OI with hot funding: longs paying up to chase",
+  new_longs: "price up on rising OI with moderate funding: fresh positioning, not yet crowded",
+  short_covering: "price up while OI falls: shorts closing, not new demand",
+  spot_led_rally: "price up without an OI build: spot or position-neutral buying",
+  crowded_short_build: "price down on rising OI with negative funding: shorts pressing",
+  new_shorts: "price down on rising OI: fresh shorts",
+  long_liquidation: "price down while OI falls: longs being flushed",
+  spot_led_selloff: "price down without an OI change: spot supply",
+  range: "no directional move in the window",
+};
+
+export type TrapInput = {
+  /** 1h bars, oldest first, covering at least twice the window (the bar still open counts, as in hypertrade). */
+  bars1h: Bar[];
+  mark: number;
+  now: number;
+  /** OI change over the window, % (coins). */
+  oiChangePct: number | null;
+  /** Hourly funding rates and premiums (fundingHistory), oldest first; the last `windowH` are the window. */
+  fundingHist?: number[] | null;
+  premiumHist?: number[] | null;
+  windowH?: number;
+};
+
+/** The trap score over the last `windowH` hours (24 by default). Null with under two bars in the window. */
+export function trapOf(input: TrapInput): Trap | null {
+  const windowH = input.windowH ?? 24;
+  const { now, mark } = input;
+  const start = now - windowH * H;
+  const bars = input.bars1h.filter((b) => b.t < now);
+  const win = bars.filter((b) => b.t >= start);
+  const prev = bars.filter((b) => b.t >= start - windowH * H && b.t < start);
+  if (win.length < 2 || !(win[0]!.o > 0) || !(mark > 0)) return null;
+
+  const priceChangePct = (mark / win[0]!.o - 1) * 100;
+  const direction: Trap["direction"] = Math.abs(priceChangePct) < FLAT_PCT ? "flat" : priceChangePct > 0 ? "up" : "down";
+  const dir = direction === "down" ? -1 : 1;
+  const oiChangePct = input.oiChangePct;
+
+  const split = (xs: number[] | null | undefined) => {
+    const all = (xs ?? []).filter(Number.isFinite);
+    return { win: all.slice(-windowH), base: all.slice(0, Math.max(0, all.length - windowH)) };
+  };
+  const f = split(input.fundingHist);
+  const p = split(input.premiumHist);
+  const fMean = f.win.length ? mean(f.win) : null;
+  const fundingAprWindow = fMean == null ? null : fMean * APR * 100;
+  const fundingZ = fMean == null ? null : zPop(fMean, f.base);
+  const pMean = p.win.length ? mean(p.win) : null;
+  const premiumBpsWindow = pMean == null ? null : pMean * 1e4;
+  const premiumZ = pMean == null ? null : zPop(pMean, p.base);
+
+  const notional = (bs: Bar[]) => bs.reduce((a, b) => a + b.v * b.c, 0);
+  const winVol = notional(win);
+  const prevVol = notional(prev);
+  const volumeRatio = prev.length >= windowH * 0.8 && prevVol > 0 ? winVol / prevVol : null;
+  const withMove = notional(win.filter((b) => (dir > 0 ? b.c >= b.o : b.c <= b.o)));
+  const withMoveVolumeShare = winVol > 0 ? withMove / winVol : null;
+  const rets = win.slice(1).map((b, i) => Math.log(b.c / win[i]!.c));
+  const realizedVolAnn = rets.length >= 6 ? Math.sqrt(rets.reduce((a, r) => a + (r - mean(rets)) ** 2, 0) / rets.length) * Math.sqrt(APR) * 100 : null;
+  const hi = Math.max(...win.map((b) => b.h));
+  const lo = Math.min(...win.map((b) => b.l));
+  const offExtremePct = dir > 0 ? ((hi - mark) / hi) * 100 : ((mark - lo) / lo) * 100;
+  const regime = classifyRegime(priceChangePct, oiChangePct, fundingZ, fundingAprWindow);
+
+  const components: TrapComponent[] = [];
+  const add = (name: string, points: number, max: number, note: string) => components.push({ name, points: round(clamp(points, 0, max), 1), max, note });
+  if (direction !== "flat") {
+    add(
+      "funding heat",
+      fundingZ == null ? (dir * (fundingAprWindow ?? 0) >= 30 ? 15 : 0) : ((dir * fundingZ) / 3) * 25,
+      25,
+      fundingZ == null ? `window funding ${fmt(fundingAprWindow)}% APR (no 7d base)` : `window funding z ${fmt(fundingZ)} vs 7d, ${fmt(fundingAprWindow)}% APR`,
+    );
+    add(
+      "perp premium",
+      premiumZ == null ? 0 : ((dir * premiumZ) / 3) * 15,
+      15,
+      premiumZ == null ? "premium history thin" : `perp premium ${fmt(premiumBpsWindow)} bps, z ${fmt(premiumZ)}: ${dir * premiumZ > 1 ? "perps leading spot" : "spot keeping pace"}`,
+    );
+    const oiPts = regime === "short_covering" || regime === "long_liquidation" ? 20 : regime === "crowded_long_build" || regime === "crowded_short_build" ? 15 : regime === "new_longs" || regime === "new_shorts" ? 7 : 0;
+    add("OI vs price", oiPts, 20, oiChangePct == null ? "no OI history for the window" : `OI ${fmt(oiChangePct)}% vs price ${fmt(priceChangePct)}%: ${REGIME_NOTE[regime]}`);
+    add(
+      "volume trend",
+      volumeRatio == null ? 0 : volumeRatio < 1 ? ((1 - volumeRatio) / 0.5) * 15 : 0,
+      15,
+      volumeRatio == null ? "no prior window to compare volume" : `volume ${fmt(volumeRatio)}x the prior window${volumeRatio < 0.8 ? ": the move is thinning" : ""}`,
+    );
+    add(
+      "bar participation",
+      withMoveVolumeShare == null ? 0 : ((0.6 - withMoveVolumeShare) / 0.2) * 15,
+      15,
+      withMoveVolumeShare == null ? "no volume" : `${fmt(withMoveVolumeShare * 100)}% of volume on bars closing with the move`,
+    );
+    const sigmaMove = Math.abs(priceChangePct) / ((realizedVolAnn ?? 50) / Math.sqrt(APR / windowH));
+    add("extension", ((sigmaMove - 1.5) / 1.5) * 10, 10, `move is ${fmt(sigmaMove)}σ of its own realized vol over the window`);
+  }
+  const score = Math.round(components.reduce((a, c) => a + c.points, 0));
+  const r = (x: number | null, d = 2) => (x == null ? null : round(x, d));
+  return {
+    windowH,
+    direction,
+    priceChangePct: round(priceChangePct, 2),
+    oiChangePct: r(oiChangePct),
+    fundingAprWindow: r(fundingAprWindow),
+    fundingZ: r(fundingZ),
+    premiumBpsWindow: r(premiumBpsWindow),
+    premiumZ: r(premiumZ),
+    volumeRatio: r(volumeRatio),
+    withMoveVolumeShare: r(withMoveVolumeShare, 3),
+    realizedVolAnn: r(realizedVolAnn, 1),
+    offExtremePct: round(offExtremePct, 2),
+    regime,
+    score,
+    label: direction === "flat" ? "no move" : score >= 55 ? "elevated trap risk" : score >= 30 ? "mixed" : "low trap risk",
+    components,
+  };
+}
+
+/** What an event's facts carry: the score, its label and regime, and the components that scored, as reasons. */
+export function trapBrief(t: Trap | null | undefined): { score: number; label: Trap["label"]; regime: FlowRegime; windowH: number; reasons: string[] } | null {
+  if (!t) return null;
+  return { score: t.score, label: t.label, regime: t.regime, windowH: t.windowH, reasons: t.components.filter((c) => c.points > 0).map((c) => `${c.name} ${c.points}/${c.max}: ${c.note}`) };
+}

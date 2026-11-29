@@ -46,10 +46,21 @@ export async function hlCandles(coin: string, interval: string, hours: number, f
   return rows.map((r) => ({ t: r.t, o: +r.o, h: +r.h, l: +r.l, c: +r.c, v: +r.v })).sort((a, b) => a.t - b.t);
 }
 
+/** Hourly funding settlements over the last `hours`, oldest first: the rate and the premium it settled on. */
+export async function hlFundingRows(coin: string, hours: number, fetchFn?: Fetch, now = Date.now()): Promise<Array<{ rate: number; premium: number }>> {
+  const rows = await postJson<Array<{ fundingRate: string; premium?: string; time: number }>>(hlUrl(), { type: "fundingHistory", coin, startTime: now - hours * 3_600_000 }, fetchFn);
+  return rows.sort((a, b) => a.time - b.time).map((r) => ({ rate: Number(r.fundingRate), premium: Number(r.premium) })).filter((r) => Number.isFinite(r.rate));
+}
+
 /** Hourly funding rates over the last `hours`, oldest first. */
 export async function hlFundingHistory(coin: string, hours: number, fetchFn?: Fetch, now = Date.now()): Promise<number[]> {
-  const rows = await postJson<Array<{ fundingRate: string; time: number }>>(hlUrl(), { type: "fundingHistory", coin, startTime: now - hours * 3_600_000 }, fetchFn);
-  return rows.sort((a, b) => a.time - b.time).map((r) => Number(r.fundingRate)).filter(Number.isFinite);
+  return (await hlFundingRows(coin, hours, fetchFn, now)).map((r) => r.rate);
+}
+
+/** The markets of a dex ("" the main perps) at their open-interest cap, named as hlContexts names them. */
+export async function hlAtOiCap(fetchFn?: Fetch, dex = ""): Promise<string[]> {
+  const names = await postJson<unknown>(hlUrl(), dex ? { type: "perpsAtOpenInterestCap", dex } : { type: "perpsAtOpenInterestCap" }, fetchFn);
+  return (Array.isArray(names) ? names : []).filter((n): n is string => typeof n === "string").map((n) => (dex && !n.includes(":") ? `${dex}:${n}` : n));
 }
 
 /** Mid prices for every perp, right now. The executor re-reads these just before it sends an order. */
