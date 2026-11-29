@@ -19,6 +19,7 @@ import { stopValid } from "./plan-math.ts";
 import { applyStops, cooldownView, emptyCooldown, readCooldown, recordStopOuts, type CooldownDoc } from "./cooldown.ts";
 import { cleanDeskSettings } from "../feed.ts";
 import { readRuns, type FeedRow } from "./today.ts";
+import { LlmCapError } from "../llm-guard.ts";
 import { MAX_IMAGE_BYTES, readScreenshot } from "./vision.ts";
 import { normalizeCoins, parseBranchConfig } from "../branches/config.ts";
 import { cachedCandles, type loadCandles } from "../branches/candles.ts";
@@ -713,9 +714,10 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const turns = parseTurns(b?.messages);
       if ("error" in turns) return bad(turns.error);
       try {
-        const call = researchDeps?.messagesStream ?? sdkStream(env.ANTHROPIC_API_KEY!.trim());
+        const call = researchDeps?.messagesStream ?? sdkStream(env.ANTHROPIC_API_KEY!.trim(), { kv: journal.kv, env });
         return json(await simChat(turns, { call, model: researchModel(env), loadCandles: candleLoader(), now: Date.now }));
       } catch (e) {
+        if (e instanceof LlmCapError) return bad(e.message, 429);
         if (e instanceof ResearchError) return bad(e.message, 502);
         throw e;
       }
@@ -858,6 +860,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         return json({ review: await generate("review", { env, journal, readRegimeFn: readR, ...(researchDeps ?? {}) }, now) });
       } catch (e) {
         if (e instanceof LockedError) return json({ error: e.message, running: true }, 409);
+        if (e instanceof LlmCapError) return bad(e.message, 429);
         if (e instanceof ResearchError) return bad(e.message, 502);
         throw e;
       }
@@ -894,10 +897,10 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (!(f instanceof File)) return bad("No image");
       if (f.size > MAX_IMAGE_BYTES) return bad("Screenshot over 4 MB", 413);
       try {
-        const fields = await readScreenshot(new Uint8Array(await f.arrayBuffer()), f.type, env);
+        const fields = await readScreenshot(new Uint8Array(await f.arrayBuffer()), f.type, env, journal.kv);
         return json({ fields });
       } catch (e) {
-        return bad(e instanceof Error ? e.message : String(e), 502);
+        return bad(e instanceof Error ? e.message : String(e), e instanceof LlmCapError ? 429 : 502);
       }
     }
 

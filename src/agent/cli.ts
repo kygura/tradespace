@@ -48,7 +48,7 @@ async function main() {
         const r = await fetch(`${url.replace(/\/+$/, "")}/api/v1/journal`, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify(body) });
         out = await r.json();
       } else {
-        const editor = claudeEditor(env);
+        const editor = claudeEditor(env, kv);
         if (!editor) console.warn("ANTHROPIC_API_KEY is not set: saving the raw text without the edit pass");
         out = await new AgentJournal(kv, editor).add(parseAddInput(body, "agent:claude"));
       }

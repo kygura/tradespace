@@ -4,6 +4,7 @@
 //   - `pause_turn` (the server's tool loop paused): append the assistant content and call again, at most 4 times
 //   - `refusal` and `max_tokens` are errors; usage and web searches are summed over every call
 import Anthropic from "@anthropic-ai/sdk";
+import { guarded, type LlmGuard } from "../llm-guard.ts";
 import type { BetaContentBlock, BetaMessage, BetaMessageParam, BetaMessageStreamParams } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 
 export const RESEARCH_MODEL_DEFAULT = "claude-opus-5-5";
@@ -14,9 +15,10 @@ export const MAX_TOKENS = 64_000;
 /** Stream one request and return the final message. */
 export type MessagesStream = (params: BetaMessageStreamParams) => Promise<BetaMessage>;
 
-export function sdkStream(apiKey: string): MessagesStream {
+/** Every call goes through the daily caps (src/llm-guard.ts): over a cap it throws LlmCapError before the API is reached. */
+export function sdkStream(apiKey: string, guard: LlmGuard): MessagesStream {
   const client = new Anthropic({ apiKey, maxRetries: 2 });
-  return (params) => client.beta.messages.stream(params).finalMessage();
+  return (params) => guarded(guard, () => client.beta.messages.stream(params).finalMessage());
 }
 
 export const researchModel = (env: Record<string, string | undefined>) => env.RESEARCH_MODEL?.trim() || RESEARCH_MODEL_DEFAULT;
@@ -68,6 +70,19 @@ export async function runToEnd(call: MessagesStream, params: BetaMessageStreamPa
       continue;
     }
     return { final: msg, blocks, usage };
+  }
+}
+
+/** runToEnd plus the JSON Claude wrote. Output that is not the JSON asked for gets one more call, then fails (each call is
+ * counted by the daily caps, src/llm-guard.ts). */
+export async function runToJson(call: MessagesStream, params: BetaMessageStreamParams): Promise<RunResult & { raw: unknown }> {
+  for (let attempt = 0; ; attempt++) {
+    const r = await runToEnd(call, params);
+    try {
+      return { ...r, raw: parseJsonOutput(r.final.content) };
+    } catch (e) {
+      if (attempt > 0 || !(e instanceof ResearchError) || e.code !== "bad_output") throw e;
+    }
   }
 }
 

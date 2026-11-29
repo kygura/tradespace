@@ -302,6 +302,12 @@ an unknown plan, 503 without the key, 502 on a failed call (status `failed`; one
   secrets: `ANTHROPIC_API_KEY`, `KV_REST_API_URL`, `KV_REST_API_TOKEN`.
 - Rough cost at Opus 5.5 prices ($4 / $20 per million tokens in / out, plus $10 per 1,000 searches): a note is about
   $0.30–0.60, a review about $0.05–0.25, a plan's research about $0.15–0.40.
+- **Daily LLM caps** (`src/llm-guard.ts`), shared by every Claude call (research, plan research, intel, Simulate chat,
+  the screenshot read, the agent edit pass): `LLM_DAILY_CALLS` (default 40) and `LLM_DAILY_USD` (default 5). One KV
+  `INCR` per call on a per-UTC-day key; the estimated cost of each answer is added to a second counter, and the next
+  call is refused once it passes the cap. They fail closed: over a cap, or with the KV unreachable, the call is not made
+  and the caller shows "daily LLM cap reached" (HTTP 429 on the journal routes). Output that is not the JSON asked for is
+  retried once (a counted call), then fails.
 
 Code: `src/research/`, `src/journal/thesis.ts`.
 

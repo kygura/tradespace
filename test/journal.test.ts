@@ -176,7 +176,7 @@ describe("screenshot", () => {
       sent = JSON.parse(String(init?.body));
       return message([{ type: "text", text: JSON.stringify({ firm: "breakout", pair: "ETH", side: "short", entry: 1850, stop: 1890, target: 1770, size_units: null, size_usd: null, leverage: null, status: "open", exit: null, pnl_usd: null, notes: "" }) }]);
     }) as unknown as typeof fetch;
-    const out = await readScreenshot(new Uint8Array([1, 2, 3]), "image/png", { ANTHROPIC_API_KEY: "k" }, f);
+    const out = await readScreenshot(new Uint8Array([1, 2, 3]), "image/png", { ANTHROPIC_API_KEY: "k" }, new MemoryKv(), f);
     expect(url).toContain("/v1/messages");
     expect(headers!.get("x-api-key") ?? headers!.get("authorization")).toMatch(/^(Bearer )?k$/);
     expect(headers!.get("anthropic-beta")).toContain("server-side-fallback-2026-07-01");
@@ -189,13 +189,26 @@ describe("screenshot", () => {
     expect(sent.output_config.format.schema.additionalProperties).toBe(false);
     expect(sent.messages[0].content[0]).toMatchObject({ type: "image", source: { type: "base64", media_type: "image/png" } });
     expect(out).toMatchObject({ pair: "ETH", side: "short", stop: 1890 });
-    await expect(readScreenshot(new Uint8Array([1]), "image/png", {}, f)).rejects.toThrow("ANTHROPIC_API_KEY");
+    await expect(readScreenshot(new Uint8Array([1]), "image/png", {}, new MemoryKv(), f)).rejects.toThrow("ANTHROPIC_API_KEY");
+  });
+  test("over the daily cap the screenshot is refused before any HTTP call", async () => {
+    let calls = 0;
+    const f = (async () => (calls++, message([{ type: "text", text: "{}" }]))) as unknown as typeof fetch;
+    const env = { ANTHROPIC_API_KEY: "k", LLM_DAILY_CALLS: "0" };
+    await expect(readScreenshot(new Uint8Array([1]), "image/png", env, new MemoryKv(), f)).rejects.toThrow("daily LLM cap reached");
+    expect(calls).toBe(0);
+  });
+  test("unparseable output is retried once, then fails", async () => {
+    let calls = 0;
+    const f = (async () => (calls++, message([{ type: "text", text: "not json" }]))) as unknown as typeof fetch;
+    await expect(readScreenshot(new Uint8Array([1]), "image/png", { ANTHROPIC_API_KEY: "k" }, new MemoryKv(), f)).rejects.toThrow("Claude returned no fields");
+    expect(calls).toBe(2);
   });
   test("a refusal and an API error come back as plain errors", async () => {
     const refuse = (async () => message([], "refusal", { stop_details: { type: "refusal", category: "cyber", explanation: null } })) as unknown as typeof fetch;
-    await expect(readScreenshot(new Uint8Array([1]), "image/png", { ANTHROPIC_API_KEY: "k" }, refuse)).rejects.toThrow("cyber");
+    await expect(readScreenshot(new Uint8Array([1]), "image/png", { ANTHROPIC_API_KEY: "k" }, new MemoryKv(), refuse)).rejects.toThrow("cyber");
     const fail = (async () => new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "bad image" } }), { status: 400, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
-    await expect(readScreenshot(new Uint8Array([1]), "image/png", { ANTHROPIC_API_KEY: "k" }, fail)).rejects.toThrow(/Claude API: 400/);
+    await expect(readScreenshot(new Uint8Array([1]), "image/png", { ANTHROPIC_API_KEY: "k" }, new MemoryKv(), fail)).rejects.toThrow(/Claude API: 400/);
   });
 });
 
