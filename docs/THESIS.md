@@ -89,16 +89,18 @@ evidence and alert marks; plus `thesis:index` (subject → thesis ids).
 
 KV has no transactions, so every write is a compare-and-set on the subject document's version (`Kv.setIfVersion`): on
 Upstash one `EVAL` of a Lua script over a hash `{v, doc}` (Redis runs a script atomically); on disk a lock file
-created with `wx` around the version check and the rename; in memory a check and set with no await between them. A
+(written whole to a temp file, then hard-linked into place) around the version check and the rename; in memory a check and set with no await between them. A
 writer reads the document and its version, applies its change, and writes only if the version has not moved; one that
 lost the race re-reads and re-applies with every rule checked again on the fresh document. Two racing first revisions
 therefore open one thesis and both land (rev 1 and rev 2); no revision is lost. After six lost races in a row the
 call answers `conflict` (409) and writes nothing. The index is only added to, also by compare-and-set: the subject
-before its document is first written, a thesis id after the write that created it.
+before its document is first written, a thesis id after the write that created it. A write that landed is never
+reported as a conflict: if adding its new thesis id to the index keeps losing, that is logged and the id is found by
+the document scan.
 
-Growth: revisions are never trimmed. Evidence is capped at 200 rows per thesis; past that the oldest rows go first
-(`evidenceTrimmed` counts them), so a URL cited long ago can be cited again. A recheck rewrites a claim only on a
-status flip or when its reading is over an hour old, so a quiet tick writes nothing.
+Growth: revisions are never trimmed. Evidence is capped at 200 rows per thesis; past that the oldest tape rows go
+first, then the oldest of the rest (`evidenceTrimmed` counts them), so a flapping claim never evicts cited evidence
+and a URL cited long ago can be cited again. A recheck rewrites a claim only on a status flip or when its reading is over an hour old, so a quiet tick writes nothing.
 
 The store is one implementation over the three Kv backends; `test/thesis.test.ts` runs the same suite on each (the
 Upstash one against a fake of its REST API, `test/fixtures/upstash.ts`).
@@ -153,10 +155,13 @@ thesis against the tick's tape (`recheckOpenTheses`). One thesis failing never s
 Alert: one soft ntfy push (the watch's own `notify`, priority 3, no tags) per thesis whose claims broke (a claim to
 `contradicted`, an invalidation to `triggered`). Facts only: subject, claim text, observed value, source, time; the
 title says whether the thesis was invalidated. Each break is pushed once: the claim's durable alert mark is written
-only after ntfy answered, so a failed send is tried next tick, and the mark clears only when the claim heals
-(`supported` / `clear`), so a later break pushes again. During the watch's quiet hours (`RADAR_QUIET`, default
+only after ntfy answered, so a failed send is tried next tick. The mark outlives a heal (`supported` / `clear`) for
+6 hours: a claim that breaks again is pushed again only if that break comes 6 hours or more after its last push, so a
+claim flapping around its level pushes at most once per 6 hours. During the watch's quiet hours (`RADAR_QUIET`, default
 23:00-09:00 Atlantic/Canary) breaks stay pending and go out at the first tick after. A thesis invalidated by a tick
 whose push failed is retried from the 20 most recent invalidated theses. No `NTFY_TOPIC`: no push and no mark.
+The pass runs after the routine wake and has a 30-second budget: past it no further thesis is started and the rest
+waits for the next tick.
 
 ## Bridges
 

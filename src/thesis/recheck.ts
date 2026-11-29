@@ -1,12 +1,17 @@
 // The thesis pass of the Fly watch tick (src/watch-cli.ts, every 5 minutes after collection): rechecks every open
 // thesis against the tick's tape and pushes one informational alert per thesis whose claims newly broke. Code only, no
 // LLM. Each break is pushed once: the claim's durable "alerted" mark is written only after the push was delivered, so a
-// failed send (or quiet hours) is tried again next tick, and a break already pushed is never pushed again until the
-// claim heals and breaks anew. One thesis failing never stops the others.
+// failed send (or quiet hours) is tried again next tick, and a break already pushed is pushed again only when the
+// claim heals and breaks anew 6 hours or more after that push (ALERT_REARM_MS, ledger.ts). One thesis failing never stops the others.
 import { randomUUID } from "node:crypto";
+import type { Kv } from "../journal/store.ts";
+import { notify } from "../notify.ts";
+import type { RadarEvent } from "../watch/types.ts";
+import { bridgeSignals } from "./bridge.ts";
 import type { Tape } from "./checks.ts";
 import { pendingBreaks, recheckRecord, type LedgerDeps } from "./ledger.ts";
 import type { LedgerClaim, LedgerEvidence, LedgerThesis } from "./contract.ts";
+import { thesisService } from "./service.ts";
 import { NO_CHANGE, type ThesisRecord, type ThesisStore } from "./store.ts";
 
 /** Sends one push; true only when it was delivered (ntfy answered "sent"). */
@@ -20,6 +25,8 @@ export interface RecheckOpenDeps extends LedgerDeps {
   /** Inside the watch's quiet hours: breaks are kept pending, not pushed. */
   quiet?: boolean;
   log?: (msg: string) => void;
+  /** True once the pass's budget is spent: no further thesis is started; what is left waits for the next tick. */
+  timeUp?: () => boolean;
 }
 
 export interface RecheckOpenResult {
@@ -30,6 +37,8 @@ export interface RecheckOpenResult {
   /** Theses with an unpushed break held back by quiet hours. */
   deferred: number;
   errors: Array<{ thesisId: string; error: string }>;
+  /** Theses left for the next tick because the budget ran out. */
+  skipped: number;
 }
 
 /** Recently invalidated theses still scanned for an unsent alert (the tick that invalidated them may have failed to send). */
@@ -56,7 +65,8 @@ function alertFor(rec: ThesisRecord) {
 }
 
 export async function recheckOpenTheses(deps: RecheckOpenDeps): Promise<RecheckOpenResult> {
-  const out: RecheckOpenResult = { checked: 0, flips: 0, invalidated: 0, alerts: 0, deferred: 0, errors: [] };
+  const out: RecheckOpenResult = { checked: 0, flips: 0, invalidated: 0, alerts: 0, deferred: 0, errors: [], skipped: 0 };
+  const timeUp = () => (deps.timeUp?.() ? (out.skipped++, true) : false);
   const id = deps.id ?? randomUUID;
   const fail = (thesisId: string, e: unknown) => {
     const error = e instanceof Error ? e.message : String(e);
@@ -90,6 +100,7 @@ export async function recheckOpenTheses(deps: RecheckOpenDeps): Promise<RecheckO
   for (const doc of docs) {
     const open = doc.theses.find((t) => t.thesis.status === "open");
     if (!open) continue;
+    if (timeUp()) continue;
     try {
       let res = { flips: 0, invalidated: false };
       const after = await deps.store.mutate(doc.subject, (d) => {
@@ -110,6 +121,7 @@ export async function recheckOpenTheses(deps: RecheckOpenDeps): Promise<RecheckO
   // An invalidation whose push failed or was deferred: the thesis is no longer open, so the loop above skipped it.
   const invalidated = docs.flatMap((d) => d.theses).filter((t) => t.thesis.status === "invalidated").sort((a, b) => b.thesis.updatedAt.localeCompare(a.thesis.updatedAt)).slice(0, INVALIDATED_RETRY);
   for (const rec of invalidated) {
+    if (pendingBreaks(rec).length && timeUp()) continue;
     try {
       await alert(rec);
     } catch (e) {
@@ -117,4 +129,55 @@ export async function recheckOpenTheses(deps: RecheckOpenDeps): Promise<RecheckO
     }
   }
   return out;
+}
+
+/** The watch's ntfy push for thesis alerts (priority 3, no tags); undefined without NTFY_TOPIC, so the pass tries
+ * nothing and marks nothing. */
+export function ntfyPush(env: Record<string, string | undefined>, fetchFn: typeof fetch): Push | undefined {
+  if (!env.NTFY_TOPIC?.trim()) return undefined;
+  return async (title, body) => (await notify(title, body, env, fetchFn, { priority: "3", tags: "" })) === "sent";
+}
+
+/** Longest the thesis pass may take in one watch tick; what is left waits for the next tick. */
+export const THESIS_PASS_BUDGET_MS = 30_000;
+
+export interface ThesisPassDeps {
+  kv: Kv;
+  /** The tick's time. */
+  now: number;
+  tape: Tape;
+  /** The tick's fired signals that were written (bridged to open theses). */
+  fired: RadarEvent[];
+  /** The signal files' directory. */
+  dir?: string;
+  quiet: boolean;
+  push?: Push;
+  log: (msg: string) => void;
+  budgetMs?: number;
+}
+
+/**
+ * The watch tick's thesis pass (docs/THESIS.md): migrate old-style theses, attach the fired signals, recheck every open
+ * thesis and push its breaks, within `budgetMs`. Past the budget it starts no further thesis and returns at once; a push
+ * still in flight finishes in the background, and everything unmarked is pending next tick. Returns the log line.
+ */
+export async function thesisPass(d: ThesisPassDeps): Promise<string> {
+  const budget = d.budgetMs ?? THESIS_PASS_BUDGET_MS;
+  const start = Date.now();
+  const work = (async () => {
+    const ledger = thesisService(d.kv, () => d.now);
+    await ledger.migrate();
+    const deps = { store: ledger.store, now: () => new Date(d.now), log: d.log };
+    const bridged = await bridgeSignals(deps, d.fired, d.dir);
+    const r = await recheckOpenTheses({ ...deps, tape: d.tape, quiet: d.quiet, push: d.push, timeUp: () => Date.now() - start >= budget });
+    return `${r.checked} checked, ${r.flips} flip(s), ${r.invalidated} invalidated, ${r.alerts} alert(s)${r.deferred ? `, ${r.deferred} held for quiet hours` : ""}${r.skipped ? `, ${r.skipped} left for the next tick` : ""}${bridged ? `, ${bridged} signal(s) attached` : ""}${r.errors.length ? `, ${r.errors.length} error(s)` : ""}`;
+  })();
+  work.catch(() => {}); // a failure after the budget ran out has no one to tell
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<string>((res) => (timer = setTimeout(() => res(`timed out after ${budget / 1000}s; the rest waits for the next tick`), budget)));
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

@@ -191,8 +191,10 @@ export const CHECK_REFRESH_MS = 60 * 60_000;
 
 /** A claim breaks when contradicted (claim) or triggered (invalidation); each break is pushed once. */
 export const isBreak = (s: LedgerClaimStatus) => s === "contradicted" || s === "triggered";
-/** A check back to supported / clear ends the break, so the next one alerts again. Unknown (a data gap) keeps the mark. */
+/** A check back to supported / clear ends the break, so a later one may alert again. Unknown (a data gap) keeps the mark. */
 export const healed = (s: LedgerClaimStatus) => s === "supported" || s === "clear";
+/** A claim's alert mark outlives a heal for this long: a claim flapping around its level pushes at most once per window. */
+export const ALERT_REARM_MS = 6 * 60 * 60_000;
 
 /**
  * Re-evaluates every live claim of an open thesis record against the tape, in place. A status that changed gets one tape
@@ -218,7 +220,10 @@ export function recheckRecord(rec: ThesisRecord, tape: Tape, id: () => string): 
         if (pushEvidence(rec, row)) evidenceId = row.id;
       }
       flips.push({ claimId: c.id, kind: c.kind, text: c.text, from: c.status, to, value, ts, evidenceId });
-      if (healed(to)) delete rec.alerted[c.id];
+      // The mark clears on a heal, or on a new break after a heal, once it is ALERT_REARM_MS old; a younger mark stays
+      // (a re-break inside the window is not pushed again).
+      const mark = rec.alerted[c.id];
+      if (mark && tape.now - Date.parse(mark) >= ALERT_REARM_MS && (healed(to) || (healed(c.status) && isBreak(to)))) delete rec.alerted[c.id];
     }
     if (to !== c.status || !c.checkedAt || tape.now - Date.parse(c.checkedAt) >= CHECK_REFRESH_MS) {
       Object.assign(c, { status: to, checkedAt, lastValue: value });

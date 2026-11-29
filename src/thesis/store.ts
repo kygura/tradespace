@@ -46,11 +46,14 @@ const parseSubjectId = (id: string): ThesisSubject | null => {
   return kind === "asset" || kind === "theme" ? { kind, key: id.slice(i + 1) } : null;
 };
 
-/** Oldest evidence goes first past EVIDENCE_CAP; the count trimmed is kept on the record. */
+/** Past EVIDENCE_CAP the oldest tape rows go first (a flapping claim writes one per flip), then the oldest of the rest;
+ * the count trimmed is kept on the record. */
 export function capEvidence(rec: ThesisRecord): ThesisRecord {
   const over = rec.evidence.length - EVIDENCE_CAP;
   if (over <= 0) return rec;
-  return { ...rec, evidence: rec.evidence.slice(over), evidenceTrimmed: rec.evidenceTrimmed + over };
+  const order = rec.evidence.map((e, i) => ({ tape: e.kind === "tape", i })).sort((a, b) => Number(b.tape) - Number(a.tape) || a.i - b.i);
+  const drop = new Set(order.slice(0, over).map((x) => x.i));
+  return { ...rec, evidence: rec.evidence.filter((_, i) => !drop.has(i)), evidenceTrimmed: rec.evidenceTrimmed + over };
 }
 
 /** A stored document in today's shape: checks written under an older contract are mapped (upgradeStoredCheck). Every
@@ -62,7 +65,10 @@ export function upgradeDoc(doc: SubjectDoc): SubjectDoc {
 
 /** The ledger's storage on any Kv. One implementation; the Kv backends are what differ, and one test suite runs on all three. */
 export class ThesisStore {
-  constructor(readonly kv: Kv) {}
+  constructor(
+    readonly kv: Kv,
+    readonly log: (msg: string) => void = (m) => console.warn(m),
+  ) {}
 
   async read(subject: ThesisSubject): Promise<SubjectDoc | null> {
     const { value } = await this.kv.getVersioned(docKey(subject));
@@ -126,7 +132,10 @@ export class ThesisStore {
       if (version === 0) await this.#addToIndex(subject, []);
       const out: SubjectDoc = { ...m.doc, theses: m.doc.theses.map(capEvidence) };
       if (await this.kv.setIfVersion(key, version, out)) {
-        if (fresh.length) await this.#addToIndex(subject, fresh);
+        // The write landed: never report it as a conflict (a caller would retry and duplicate it). An id the index
+        // missed is still found by the document scan (subjectOf); the subject itself was indexed before.
+        if (fresh.length)
+          await this.#addToIndex(subject, fresh).catch((e: unknown) => this.log(`thesis index not updated for ${fresh.join(", ")} (${subjectId(subject)}): ${e instanceof Error ? e.message : e}`));
         return m.value;
       }
       await backoff(i);

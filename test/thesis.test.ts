@@ -14,7 +14,7 @@ import { evaluateCheck, type CoinTape, type Tape } from "../src/thesis/checks.ts
 import { EVIDENCE_CAP, parseCheck, parseRevisionInput, parseSubject, ThesisInputError, upgradeStoredCheck, type RevisionInput, type ThesisCheck } from "../src/thesis/contract.ts";
 import { closeThesis, LedgerError, listTheses, readMemory, recheckRecord, revise } from "../src/thesis/ledger.ts";
 import { legacyInvalidation, legacyView, syncLegacy, userTheses } from "../src/thesis/legacy.ts";
-import { recheckOpenTheses } from "../src/thesis/recheck.ts";
+import { ntfyPush, recheckOpenTheses, thesisPass, type Push } from "../src/thesis/recheck.ts";
 import { docKey, INDEX_KEY, ThesisStore } from "../src/thesis/store.ts";
 import type { Bar, Idea } from "../src/types.ts";
 import type { CoinSnapshot, RadarEvent } from "../src/watch/types.ts";
@@ -198,6 +198,25 @@ for (const [name, make] of backends)
       expect((await kv.getVersioned(INDEX_KEY)).value).toBeTruthy();
     });
 
+    test("a revision that landed is reported as landed when the index write after it keeps losing", async () => {
+      const kv = make();
+      let jam = false;
+      const cas = (k: string, v: number, value: unknown) => (jam && k === INDEX_KEY ? Promise.resolve(false) : kv.setIfVersion(k, v, value));
+      const jammed = new Proxy(kv, { get: (o, p) => (p === "setIfVersion" ? cas : typeof o[p as keyof Kv] === "function" ? (o[p as keyof Kv] as (...a: unknown[]) => unknown).bind(o) : o[p as keyof Kv]) });
+      const logs: string[] = [];
+      const store = new ThesisStore(jammed, (m) => logs.push(m));
+      const r1 = await revise(store, ETH, rev(), deps());
+      await closeThesis(store, r1.thesis.id, "done", deps());
+      jam = true;
+      const r2 = await revise(store, ETH, rev({ reason: "again" }), deps());
+      expect(r2.created).toBe(true);
+      expect(logs).toEqual([expect.stringContaining(r2.thesis.id)]);
+      expect((await store.read(ETH))!.theses.map((t) => t.thesis.id)).toEqual([r1.thesis.id, r2.thesis.id]);
+      // The id is missing from the index; the document scan still finds it.
+      expect((await store.index())[0]!.ids).toEqual([r1.thesis.id]);
+      expect(await store.subjectOf(r2.thesis.id)).toEqual(ETH);
+    });
+
     test("bounded growth: evidence past the cap drops the oldest rows; revisions are never trimmed", async () => {
       const store = new ThesisStore(make());
       await revise(store, ETH, rev(), deps());
@@ -348,13 +367,86 @@ describe("recheck", () => {
     expect((await recheckOpenTheses({ ...deps(), store, tape: below, push })).alerts).toBe(0);
   });
 
-  test("a healed claim that breaks again is pushed again", async () => {
+  test("a healed claim that breaks again is pushed again only 6h or more after its last push", async () => {
     const store = new ThesisStore(new MemoryKv());
     await revise(store, ETH, rev({ addClaims: [inv(1000), { kind: "claim", text: "over 2000", check: { kind: "price_vs_level", asset: "ETH", op: ">", level: 2000 } }] }), deps());
     let n = 0;
     const push = async () => (n++, true);
-    for (const m of [1990, 1980, 2010, 1990]) await recheckOpenTheses({ ...deps(), store, tape: price(m), push });
+    const at = (ms: number, m: number) => recheckOpenTheses({ ...deps(ms), store, tape: { ...price(m), now: ms }, push });
+    // Pushed at NOW; flapping every 5 minutes for the next hours pushes nothing more.
+    await at(NOW, 1990);
+    for (let i = 1; i < 6 * 12; i++) await at(NOW + i * 5 * 60_000, i % 2 ? 2010 : 1990);
+    expect(n).toBe(1);
+    // Healed just before the 6h mark; a break 1 ms short of 6h after the push stays quiet, one at 6h pushes.
+    await at(NOW + 6 * H - 2, 2010);
+    await at(NOW + 6 * H - 1, 1990);
+    expect(n).toBe(1);
+    await at(NOW + 6 * H, 2010);
+    await at(NOW + 6 * H + 1, 1990);
     expect(n).toBe(2);
+    // A claim still broken long after its push is not pushed again.
+    await at(NOW + 20 * H, 1990);
+    expect(n).toBe(2);
+  });
+
+  test("tape flip rows evict each other before the agent's web evidence goes", async () => {
+    const store = new ThesisStore(new MemoryKv());
+    const web = Array.from({ length: 30 }, (_, i) => ({ claimRef: null, polarity: "neutral" as const, source: { url: `https://n.example/${i}`, title: "", ts: null, observed: false }, note: "" }));
+    await revise(store, ETH, rev({ addClaims: [inv(1000), { kind: "claim", text: "over 2000", check: { kind: "price_vs_level", asset: "ETH", op: ">", level: 2000 } }], evidence: web }), deps());
+    // 300 flips: a tape row each, past EVIDENCE_CAP.
+    for (let i = 0; i < 300; i++) {
+      const ms = NOW + i * 5 * 60_000;
+      await recheckOpenTheses({ ...deps(ms), store, tape: { ...tape({ ETH: { snapshot: snap("ETH", { mark: i % 2 ? 2010 : 1990, t: iso(ms) }) } }), now: ms } });
+    }
+    const rec = (await store.read(ETH))!.theses[0]!;
+    expect(rec.evidence).toHaveLength(EVIDENCE_CAP);
+    expect(rec.evidence.filter((e) => e.kind === "web")).toHaveLength(30);
+    expect(rec.evidenceTrimmed).toBeGreaterThan(0);
+  });
+
+  const broken = async (kv: Kv, coins: string[]) => {
+    const store = new ThesisStore(kv);
+    for (const c of coins) await revise(store, { kind: "asset", key: c }, rev({ addClaims: [inv(1000, c), { kind: "claim", text: `${c} over 2000`, check: { kind: "price_vs_level", asset: c, op: ">", level: 2000 } }] }), deps());
+    return { store, tape: tape(Object.fromEntries(coins.map((c) => [c, { snapshot: snap(c, { mark: 1990 }) }]))) };
+  };
+
+  test("the watch's thesis pass has an overall budget: a slow or hanging notifier holds it no longer, the rest waits a tick", async () => {
+    const kv = new MemoryKv();
+    const { store, tape: t } = await broken(kv, ["ETH", "SOL", "BTC"]);
+    let calls = 0;
+    // 200 ms a push against a 300 ms budget: ETH lands, SOL is in flight when the budget ends, BTC is never started.
+    const slow: Push = () => (calls++, Bun.sleep(200).then(() => true));
+    const started = Date.now();
+    const line = await thesisPass({ kv, now: NOW, tape: t, fired: [], quiet: false, push: slow, log: () => {}, budgetMs: 300 });
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(line).toContain("timed out");
+    await Bun.sleep(400);
+    expect(calls).toBe(2);
+    const r = await recheckOpenTheses({ ...deps(), store, tape: t, push: async () => true });
+    expect(r.alerts).toBe(1);
+    // A notifier that never answers: the pass still returns at its budget.
+    const kv2 = new MemoryKv();
+    const b = await broken(kv2, ["ETH"]);
+    const at = Date.now();
+    expect(await thesisPass({ kv: kv2, now: NOW, tape: b.tape, fired: [], quiet: false, push: () => new Promise<boolean>(() => {}), log: () => {}, budgetMs: 50 })).toContain("timed out");
+    expect(Date.now() - at).toBeLessThan(400);
+  });
+
+  test("no NTFY_TOPIC: no pusher, so the pass tries nothing, logs no error and marks nothing", async () => {
+    expect(ntfyPush({}, fetch)).toBeUndefined();
+    expect(ntfyPush({ NTFY_TOPIC: "  " }, fetch)).toBeUndefined();
+    const posts: string[] = [];
+    const f = (async (url: string, init: RequestInit) => (posts.push(`${url} ${(init.headers as Record<string, string>).Priority}`), new Response("ok"))) as unknown as typeof fetch;
+    expect(await ntfyPush({ NTFY_TOPIC: "t" }, f)!("title", "body")).toBe(true);
+    expect(posts).toEqual(["https://ntfy.sh/t 3"]);
+
+    const kv = new MemoryKv();
+    const { store, tape: t } = await broken(kv, ["ETH"]);
+    const logs: string[] = [];
+    const line = await thesisPass({ kv, now: NOW, tape: t, fired: [], quiet: false, push: ntfyPush({}, fetch), log: (m) => logs.push(m) });
+    expect(line).not.toContain("error");
+    expect(logs).toEqual([]);
+    expect((await store.read(ETH))!.theses[0]!.alerted).toEqual({});
   });
 });
 

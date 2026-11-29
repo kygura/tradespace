@@ -6,7 +6,8 @@
 //   integration sets, or UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN). One small JSON value per key.
 //   Locally: JSON files (JOURNAL_DATA, default data/journal.json, plus data/journal.meta.json), written to a temp file
 //   and renamed so a crash never leaves half a file.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { ACCOUNT_DEFAULT, type Account, type AcctId } from "./firms.ts";
 import { GATE_DOC_DEFAULT, cleanLimits, type GateDoc } from "./limits.ts";
@@ -177,18 +178,28 @@ export class FileKv implements Kv {
     const v = await this.get(key);
     return v && typeof v === "object" && typeof (v as Record<string, unknown>)[VER] === "number" ? { value: (v as { value: unknown }).value, version: (v as Record<string, number>)[VER]! } : { value: null, version: 0 };
   }
-  /** Other processes (the watch, a dev server) may share the file: a lock file taken with "wx" makes check-and-write one step. */
+  /** Other processes (the watch, a dev server) may share the file: a lock file makes check-and-write one step. The lock
+   * is written whole to a temp file and hard-linked into place (link fails if it exists), so no reader sees it empty. */
   async setIfVersion(key: string, version: number, value: unknown) {
     const p = this.#path(key);
     mkdirSync(dirname(p), { recursive: true });
     const lock = `${p}.lock`;
+    const mine = `${lock}.${process.pid}.${randomUUID()}`;
+    writeFileSync(mine, String(this.clock()));
     try {
-      writeFileSync(lock, String(this.clock()), { flag: "wx" });
+      linkSync(mine, lock);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      const at = Number(readFileSync(lock, "utf8"));
-      if (Number.isFinite(at) && this.clock() - at > FILE_LOCK_STALE_MS) rmSync(lock, { force: true });
+      // A lost race. Stale only when its stamp reads as a real time older than the window; a lock released meanwhile
+      // (ENOENT) or unreadable is left alone.
+      let at = 0;
+      try {
+        at = Number(readFileSync(lock, "utf8"));
+      } catch {}
+      if (Number.isFinite(at) && at > 0 && this.clock() - at > FILE_LOCK_STALE_MS) rmSync(lock, { force: true });
       return false;
+    } finally {
+      rmSync(mine, { force: true });
     }
     try {
       if ((await this.getVersioned(key)).version !== version) return false;

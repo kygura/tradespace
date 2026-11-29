@@ -34,7 +34,8 @@ export function fakeUpstash(clock: () => number = Date.now) {
       const cur = h.get(k)?.get("v") ?? "0";
       if (cur !== expected) result = 0;
       else {
-        h.set(k, new Map([["v", next], ["doc", doc]]));
+        // HSET sets these two fields and keeps any others, as Redis does. The script is pinned in test/kv.test.ts.
+        h.set(k, new Map([...(h.get(k) ?? []), ["v", next], ["doc", doc]]));
         result = 1;
       }
     } else return new Response(JSON.stringify({ error: `ERR unknown command ${cmd}` }), { status: 400 });
