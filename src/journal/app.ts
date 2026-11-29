@@ -48,7 +48,9 @@ import type { Idea } from "../types.ts";
 import { planView, researchPlan } from "../research/plan.ts";
 import { createAgentApi, type AgentDeps } from "../agent/api.ts";
 import { InputError } from "../core/risk.ts";
-import { ackSignalIds, listSignals } from "../watch/queue.ts";
+import { ackSignalIds } from "../verdicts/ack.ts";
+import { gradedVerdicts, type Candles } from "../verdicts/read.ts";
+import { listSignals } from "../watch/queue.ts";
 
 type Env = Record<string, string | undefined>;
 export type AppDeps = {
@@ -71,6 +73,8 @@ export type AppDeps = {
   agent?: Omit<AgentDeps, "env" | "kv">;
   /** Stand-ins for the eval refresh the scan's schedule runs after the scan (tests). */
   evalRefresh?: Omit<RefreshOptions, "env" | "kv"> & { fn?: typeof maybeRefreshEval };
+  /** 1h candles for the verdict grading (tests); default Hyperliquid's. */
+  verdictCandles?: Candles;
 };
 
 /** One "Ask Claude" per this many ms: the routine allows 30 fires an hour. */
@@ -123,7 +127,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const ledger = thesisService(journal.kv);
   const researchOn = researchEnabled(env);
   // The agent API (REST /api/v1/*, MCP /api/mcp, cron /api/cron/session-end) authenticates with its own bearer keys.
-  const agentApi = createAgentApi({ env, kv: journal.kv, ...(deps.agent ?? {}) });
+  const agentApi = createAgentApi({ env, kv: journal.kv, candles: deps.verdictCandles, ...(deps.agent ?? {}) });
 
   // ---------- state ----------
 
@@ -855,11 +859,17 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     if (path === "/api/signals" && method === "GET") return json(await listSignals(journal.kv, Object.fromEntries(new URL(req.url).searchParams)));
     if (path === "/api/signals/ack" && method === "POST") {
       try {
-        return json(await ackSignalIds(journal.kv, ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>, Date.now()));
+        const r = await ackSignalIds(journal.kv, ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>, Date.now(), { fetch: deps.agent?.fetch });
+        return json(r, r.status === "refused" ? 422 : 200);
       } catch (e) {
         if (e instanceof InputError) return bad(e.message);
         throw e;
       }
+    }
+    // The routine's verdicts and the raw signals, graded at read time (src/verdicts/read.ts); GET /api/v1/verdicts too.
+    if (path === "/api/verdicts" && method === "GET") {
+      const args = Object.fromEntries([...new URL(req.url).searchParams].filter(([k]) => k !== "__path"));
+      return json(await gradedVerdicts(journal.kv, args, { now: deps.agent?.now?.(), fetch: deps.agent?.fetch, candles: deps.verdictCandles }));
     }
 
     // ---------- Theses: his own, per coin (the old Theses page; the rows sync into the ledger, src/thesis/legacy.ts) ----------
