@@ -153,14 +153,16 @@ carries a trade scope. It exists so the research routine can read a plain variab
 thesis against the tick's tape (`recheckOpenTheses`). One thesis failing never stops the others; the tick logs
 `theses: N checked, F flip(s), I invalidated, A alert(s)`.
 
-Alert: one soft ntfy push (the watch's own `notify`, priority 3, no tags) per thesis whose claims broke (a claim to
-`contradicted`, an invalidation to `triggered`). Facts only: subject, claim text, observed value, source, time; the
-title says whether the thesis was invalidated. Each break is pushed once: the claim's durable alert mark is written
-only after ntfy answered, so a failed send is tried next tick. The mark outlives a heal (`supported` / `clear`) for
-6 hours: a claim that breaks again is pushed again only if that break comes 6 hours or more after its last push, so a
-claim flapping around its level pushes at most once per 6 hours. During the watch's quiet hours (`RADAR_QUIET`, default
-23:00-09:00 Atlantic/Canary) breaks stay pending and go out at the first tick after. A thesis invalidated by a tick
-whose push failed is retried from the 20 most recent invalidated theses. No `NTFY_TOPIC`: no push and no mark.
+Alert: one high `thesis_break` item on the signal queue (`queueBreaks`, src/watch/queue.ts) per thesis whose claims
+broke (a claim to `contradicted`, an invalidation to `triggered`). Facts only: subject, claim text, its check with the
+level (`[price_vs_level ETH < 2000]`), observed value, source, time; the title says whether the thesis was
+invalidated, and `payload.detail` carries the thesis id and each claim with its check. The watch's next tick wakes the
+"tradespace events" routine with it, quiet hours included (a new high item), and the routine reports it. Each break is
+sent once: the claim's durable alert mark is written only after the item was written, so a failed write is tried next
+tick, and the item's id is the break's (its time, subject and thesis), so a retry never queues it twice. The mark
+outlives a heal (`supported` / `clear`) for 6 hours: a claim that breaks again is sent again only if that break comes
+6 hours or more after its last alert, so a claim flapping around its level alerts at most once per 6 hours. A thesis
+invalidated by a tick whose alert failed is retried from the 20 most recent invalidated theses.
 The pass runs after the routine wake and has a 30-second budget: past it no further thesis is started and the rest
 waits for the next tick.
 

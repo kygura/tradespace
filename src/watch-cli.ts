@@ -31,7 +31,7 @@ import { atOrAbove, wakeConfig } from "./watch/wake.ts";
 import { seedFired, type SignalPayload } from "./watch/queue.ts";
 import { WatchDesk, runThesisPass } from "./watch/desk.ts";
 import { tapeFromTick } from "./thesis/checks.ts";
-import { ntfyPush } from "./thesis/recheck.ts";
+import { queueBreaks } from "./thesis/recheck.ts";
 
 const env = process.env as Record<string, string | undefined>;
 const argv = process.argv.slice(2);
@@ -308,8 +308,8 @@ async function runTick() {
   }
   // The desk's store: this tick's signals and the wake in one write, the wake sent, then the thesis pass (docs/THESIS.md)
   // after it so it never delays it: fired signals attach to open theses, every open thesis is rechecked against this
-  // tick's tape, a break is pushed once (never in quiet hours, never without NTFY_TOPIC). A failed wake is not retried
-  // here; the next tick decides again from the queue.
+  // tick's tape, a break is queued once as a high thesis_break item (the next tick's wake carries it). A failed wake is
+  // not retried here; the next tick decides again from the queue.
   let woke = "no desk store";
   let theses = "off (no desk store)";
   const queued = desk ? payloads.length : 0;
@@ -324,7 +324,7 @@ async function runTick() {
         profiles: control.profiles,
         fired: state.fired,
         breadth: breadth ?? undefined,
-        theses: (quiet) => runThesisPass({ kv: deskKv!, now, tape: tapeFromTick(now, t.coins, raws, state.hlOi), fired, dir: gh?.dir, quiet, push: ntfyPush(env, fetch), log }),
+        theses: () => runThesisPass({ kv: deskKv!, now, tape: tapeFromTick(now, t.coins, raws, state.hlOi), fired, dir: gh?.dir, push: queueBreaks(deskKv!), log }),
       });
       woke = d.woke;
       theses = d.theses;

@@ -1,33 +1,30 @@
-// Claude routine trigger: the scan decides when, the routine decides what it means.
+// Claude routine: the scan's part, and the desk's Ask button.
 //
-// Code is the trigger. After each run, routineEvents() picks out the moments worth a model's attention by fixed rules
-// (a fresh idea above a score, an order sent or failed, the executor halted) and fireRoutine() posts them to a Claude
-// routine's API trigger. The routine (its prompt lives on claude.ai) does the judgment work: reads the news around the
-// coin, checks the idea against the thesis and the desk note, writes back. Nothing fires when nothing qualifies, so a
-// quiet market costs no runs.
+// The scan never wakes the routine itself. After each run, scanItems() turns what the owner should hear into signal
+// queue items by fixed rules (src/watch/queue.ts, DESK_KINDS): a fresh idea at or above ROUTINE_MIN_SCORE (high), a
+// fresh idea below it (low: it rides with the next wake, never wakes alone), and the executor's orders, approvals and
+// halts (src/exec/format.ts, executionItems). The watch's wake policy (src/watch/wake.ts) then wakes the "tradespace
+// events" routine with the whole unreviewed batch: one wake path, and the routine's summary is the one phone push.
 //
-// Off unless CLAUDE_ROUTINE_URL and CLAUDE_ROUTINE_TOKEN are both set. No filesystem access, so it runs anywhere the
-// scan does.
+// fireRoutine() stays for the desk's Ask button (POST /api/routine): one idea the owner asked about, fired at once.
+// Off unless CLAUDE_ROUTINE_URL and CLAUDE_ROUTINE_TOKEN are both set. No filesystem access, so it runs anywhere.
 import type { Fetch } from "./http.ts";
-import type { Decision } from "./exec/types.ts";
+import { executionItems } from "./exec/format.ts";
+import { ideaAlert } from "./format.ts";
 import type { Idea, Report } from "./types.ts";
+import { deskItem, type QueuedSignal } from "./watch/queue.ts";
 
 type Env = Record<string, string | undefined>;
 
-export type RoutineEvent =
-  /** `asked`: sent from the desk's button, not by the rules, so score and repeat were not checked. */
-  | { kind: "idea"; coin: string; side: Idea["side"]; setup: Idea["setup"]; score: number; rr: number; idea: Idea; asked?: true }
-  | { kind: "order_placed" | "order_failed" | "order_proposed"; coin: string; side: Decision["side"]; setup: string; decision: Decision }
-  | { kind: "executor_halted"; reason: string };
+/** An idea asked about from the desk's button: score and repeat were not checked. */
+export type RoutineEvent = { kind: "idea"; coin: string; side: Idea["side"]; setup: Idea["setup"]; score: number; rr: number; idea: Idea; asked?: true };
 
 export type RoutineConfig = {
-  /** A fresh idea fires the routine at or above this score. */
+  /** A fresh idea at or above this score is a high `idea` item; below it, a low `idea_below_bar` item. */
   minScore: number;
-  /** At most this many events per run, highest priority first. */
-  maxEvents: number;
 };
 
-export const DEFAULT_ROUTINE: RoutineConfig = { minScore: 4, maxEvents: 5 };
+export const DEFAULT_ROUTINE: RoutineConfig = { minScore: 4 };
 
 /** Beta header the routine fire endpoint requires. */
 export const ROUTINE_BETA = "experimental-cc-routine-2026-04-01";
@@ -35,42 +32,42 @@ export const ROUTINE_BETA = "experimental-cc-routine-2026-04-01";
 export const MAX_TEXT = 60_000;
 
 export function routineConfigFromEnv(env: Env): RoutineConfig {
-  const num = (v: string | undefined, d: number) => {
-    const n = Number(v);
-    return v?.trim() && Number.isFinite(n) && n >= 0 ? n : d;
-  };
-  return {
-    minScore: num(env.ROUTINE_MIN_SCORE, DEFAULT_ROUTINE.minScore),
-    maxEvents: Math.max(1, Math.floor(num(env.ROUTINE_MAX_EVENTS, DEFAULT_ROUTINE.maxEvents))),
-  };
+  const n = Number(env.ROUTINE_MIN_SCORE);
+  return { minScore: env.ROUTINE_MIN_SCORE?.trim() && Number.isFinite(n) && n >= 0 ? n : DEFAULT_ROUTINE.minScore };
 }
 
 /** What the routine needs from a run: a full Report, or the slimmer row the desk's feed keeps. */
 export type RoutineReport = Pick<Report, "generatedAt" | "ideas"> & { features: Record<string, unknown>; execution?: Report["execution"] | null; regime?: unknown };
 
-/** The run's events, by fixed rules only. Same report in, same events out. Executor events (an order sent, failed or
- * waiting for approval, a halt) are pushed by ntfy (src/exec/format.ts, executionAlert), so they only ride along when
- * a fresh idea wakes the routine: a wake for them alone would be a second phone push for the same event. */
-export function routineEvents(report: RoutineReport, cfg: RoutineConfig = DEFAULT_ROUTINE): RoutineEvent[] {
-  const out: RoutineEvent[] = [];
+/** The run's queue items, by fixed rules only. Same report in, same items out. Repeats (`repeat`: sent in the last
+ * 12h at a similar entry) are left out. Each idea carries its coin's features, the regime and the executor's decision
+ * on it (a dry run's "would send" included). */
+export function scanItems(report: RoutineReport, cfg: RoutineConfig = DEFAULT_ROUTINE): QueuedSignal[] {
+  const at = report.generatedAt;
   const ex = report.execution;
-  // Fresh ideas over the bar. `repeat` already holds back anything sent in the last 12h at a similar entry.
-  const ideas = report.ideas.filter((i) => !i.repeat && i.score >= cfg.minScore).sort((a, b) => b.score - a.score);
-  if (!ideas.length) return out;
-  // Money moved or should have: these come first.
-  if (ex?.halted) out.push({ kind: "executor_halted", reason: ex.halted });
-  for (const d of ex?.decisions ?? []) {
-    if (d.status === "placed" || d.status === "failed" || d.status === "proposed")
-      out.push({ kind: d.status === "placed" ? "order_placed" : d.status === "proposed" ? "order_proposed" : "order_failed", coin: d.coin, side: d.side, setup: d.setup, decision: d });
+  const out: QueuedSignal[] = ex ? executionItems(ex, ex.at || at) : [];
+  for (const i of report.ideas.filter((x) => !x.repeat).sort((a, b) => b.score - a.score)) {
+    const above = i.score >= cfg.minScore;
+    const decision = ex?.decisions.find((d) => d.coin === i.coin && d.side === i.side) ?? null;
+    out.push(
+      deskItem({
+        id: `${at.replace(/[-:]/g, "").slice(0, 15)}-${i.coin.replace(/[^A-Za-z0-9]/g, "")}-${above ? "idea" : "idea_below_bar"}-${i.side}`,
+        kind: above ? "idea" : "idea_below_bar",
+        severity: above ? "high" : "low",
+        coin: i.coin,
+        at,
+        text: ideaAlert(i),
+        detail: { idea: i, features: report.features[i.coin] ?? null, regime: report.regime ?? null, decision },
+      }),
+    );
   }
-  for (const i of ideas) out.push({ kind: "idea", coin: i.coin, side: i.side, setup: i.setup, score: i.score, rr: i.rr, idea: i });
-  return out.slice(0, cfg.maxEvents);
+  return out;
 }
 
 /** The text the routine receives: a one-line header it can route on, then the events and their context as JSON. */
 export function routineText(report: RoutineReport, events: RoutineEvent[]): string {
   const head = `tradespace ${report.generatedAt}: ${events.map(label).join(", ")}`;
-  const coins = [...new Set(events.flatMap((e) => ("coin" in e ? [e.coin] : [])))];
+  const coins = [...new Set(events.map((e) => e.coin))];
   const body = {
     generatedAt: report.generatedAt,
     events,
@@ -86,20 +83,7 @@ export function routineText(report: RoutineReport, events: RoutineEvent[]): stri
   return head.slice(0, MAX_TEXT);
 }
 
-function label(e: RoutineEvent): string {
-  switch (e.kind) {
-    case "idea":
-      return `${e.asked ? "asked" : "idea"} ${e.coin} ${e.side} score ${e.score.toFixed(1)}`;
-    case "order_placed":
-      return `placed ${e.coin} ${e.side}`;
-    case "order_failed":
-      return `FAILED ${e.coin} ${e.side}`;
-    case "order_proposed":
-      return `awaiting approval ${e.coin} ${e.side}`;
-    case "executor_halted":
-      return "executor halted";
-  }
-}
+const label = (e: RoutineEvent) => `${e.asked ? "asked" : "idea"} ${e.coin} ${e.side} score ${e.score.toFixed(1)}`;
 
 export type FireResult = { status: "skipped" | "sent" | "failed"; detail: string; sessionUrl?: string };
 
@@ -110,9 +94,8 @@ export function askedEvent(idea: Idea): RoutineEvent {
 
 export const routineEnabled = (env: Env) => !!(env.CLAUDE_ROUTINE_URL?.trim() && env.CLAUDE_ROUTINE_TOKEN?.trim());
 
-/** POST the events to the routine's API trigger. Never throws: the scan's own output matters more than the relay.
- * `events` defaults to the run's events by the fixed rules. */
-export async function fireRoutine(report: RoutineReport, env: Env, fetchFn: Fetch = fetch, events = routineEvents(report, routineConfigFromEnv(env))): Promise<FireResult> {
+/** POST the events to the routine's API trigger. Never throws. */
+export async function fireRoutine(report: RoutineReport, env: Env, fetchFn: Fetch, events: RoutineEvent[]): Promise<FireResult> {
   const url = env.CLAUDE_ROUTINE_URL?.trim();
   const token = env.CLAUDE_ROUTINE_TOKEN?.trim();
   if (!url || !token) return { status: "skipped", detail: "CLAUDE_ROUTINE_URL or CLAUDE_ROUTINE_TOKEN not set" };
@@ -135,11 +118,4 @@ export async function fireRoutine(report: RoutineReport, env: Env, fetchFn: Fetc
   } catch (e) {
     return { status: "failed", detail: e instanceof Error ? e.message : String(e) };
   }
-}
-
-/** The ideas a sent routine wake carried: its summary is their phone push, so ntfy leaves them out (src/format.ts,
- * alertText). Nothing is covered unless the fire was sent; ntfy is then the fallback for every fresh idea. */
-export function routineCovered(report: RoutineReport, env: Env, res: FireResult): Set<Idea> {
-  if (res.status !== "sent") return new Set();
-  return new Set(routineEvents(report, routineConfigFromEnv(env)).flatMap((e) => (e.kind === "idea" ? [e.idea] : [])));
 }

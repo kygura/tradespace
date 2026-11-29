@@ -4,6 +4,7 @@ import { Journal, MemoryKv } from "../src/journal/store.ts";
 import { LOCK_KEY, LOCK_STALE_MS, STATE_KEY, runScanJob } from "../src/scan-job.ts";
 import type { scan } from "../src/scan.ts";
 import type { Idea, Report } from "../src/types.ts";
+import { readQueue } from "../src/watch/queue.ts";
 
 const NOW = Date.UTC(2026, 10, 17, 17, 13);
 const ROUTINE = { CLAUDE_ROUTINE_URL: "https://api.anthropic.com/v1/claude_code/routines/trig_TEST/fire", CLAUDE_ROUTINE_TOKEN: "sk-ant-oat01-TEST" };
@@ -33,6 +34,8 @@ function fakeScan(ideas: Idea[], seen: unknown[] = []): typeof scan {
   }) as unknown as typeof scan;
 }
 
+const queued = async (kv: MemoryKv) => (await readQueue(kv)).queue.items;
+
 /** Records every request; answers the routine with a session URL and anything else with 200. */
 function net() {
   const calls: Array<{ url: string; body: string }> = [];
@@ -45,7 +48,7 @@ function net() {
 }
 
 describe("scheduled scan job", () => {
-  test("reads and saves state in the store, fires the routine, leaves the executor off", async () => {
+  test("reads and saves state in the store, queues its ideas instead of firing the routine, leaves the executor off", async () => {
     const kv = new MemoryKv();
     await kv.set(STATE_KEY, { hlOi: {}, sent: { old: { t: 1, entry: 2 } } });
     const seen: unknown[] = [];
@@ -57,25 +60,23 @@ describe("scheduled scan job", () => {
     expect(await kv.get(STATE_KEY)).toMatchObject({ hlOi: { BTC: { oi: 1 } } });
     expect(await kv.get(LOCK_KEY)).toBeNull();
     expect(executed).toBe(false);
-    expect(calls.filter((c) => c.url.includes("/routines/")).length).toBe(1);
+    // One wake path: the watch wakes the routine with the queue; the scan never calls it.
+    expect(calls.filter((c) => c.url.includes("/routines/")).length).toBe(0);
+    expect((await queued(kv)).map((x) => [x.kind, x.severity, x.coin])).toEqual([["idea", "high", "BTC"]]);
     if (res.status === "done") expect(res.log).toContain("executor: off (CRON_EXECUTE is not true)");
   });
 
-  test("one phone push per idea: a routine wake that went covers its ideas, ntfy takes the rest or all when it failed", async () => {
-    const ntfyBodies = (calls: Array<{ url: string; body: string }>) => calls.filter((c) => c.url.startsWith("https://ntfy.sh/")).map((c) => c.body);
-    const ideas = [idea(), idea({ coin: "ETH", score: 1 })];
-    const sent = net();
-    await runScanJob({ env: { ...ROUTINE, NTFY_TOPIC: "t" }, kv: new MemoryKv(), fetch: sent.f, now: NOW, scanFn: fakeScan(ideas) });
-    const b = ntfyBodies(sent.calls);
-    expect(b.length).toBe(1);
-    expect([b[0]!.includes("BTC LONG"), b[0]!.includes("ETH LONG")]).toEqual([false, true]);
-    // Routine refused: ntfy is the fallback for every fresh idea.
-    const down = net();
-    const f = (async (url: string, init: RequestInit = {}) => (String(url).includes("/routines/") ? new Response("no", { status: 500 }) : down.f(url, init))) as unknown as typeof fetch;
-    await runScanJob({ env: { ...ROUTINE, NTFY_TOPIC: "t" }, kv: new MemoryKv(), fetch: f, now: NOW, scanFn: fakeScan(ideas) });
-    const all = ntfyBodies(down.calls);
-    expect(all.length).toBe(1);
-    expect([all[0]!.includes("BTC LONG"), all[0]!.includes("ETH LONG")]).toEqual([true, true]);
+  test("ideas at or above ROUTINE_MIN_SCORE are high items, those below low; a second delivery of the run queues nothing twice", async () => {
+    const kv = new MemoryKv();
+    const ideas = [idea(), idea({ coin: "ETH", score: 1 }), idea({ coin: "SOL", score: 9, repeat: true })];
+    const res = await runScanJob({ env: ROUTINE, kv, fetch: net().f, now: NOW, scanFn: fakeScan(ideas) });
+    expect((await queued(kv)).map((x) => [x.coin, x.kind, x.severity])).toEqual([
+      ["BTC", "idea", "high"],
+      ["ETH", "idea_below_bar", "low"],
+    ]);
+    if (res.status === "done") expect(res.log).toContain("queue: 2 new of 2 (1 high, 0 medium, 1 low)");
+    await runScanJob({ env: ROUTINE, kv, fetch: net().f, now: NOW, scanFn: fakeScan(ideas) });
+    expect((await queued(kv)).length).toBe(2);
   });
 
   test("runs the executor only with CRON_EXECUTE=true", async () => {
@@ -94,7 +95,7 @@ describe("scheduled scan job", () => {
     return { f, calls: n.calls };
   }
 
-  test("after the executor has run, a failing store stops nothing: the order is pushed, published and sent to the routine", async () => {
+  test("after the executor has run, a failing store stops nothing: the order is queued and published, the lost state queued", async () => {
     const kv = new MemoryKv();
     const set = kv.set.bind(kv);
     kv.set = async (key, value) => {
@@ -102,32 +103,32 @@ describe("scheduled scan job", () => {
       return set(key, value);
     };
     const { f, calls } = deskNet(() => new Response(JSON.stringify({ result: null })));
-    const env = { ...ROUTINE, ...DESK, CRON_EXECUTE: "true", NTFY_TOPIC: "topic" };
+    const env = { ...ROUTINE, ...DESK, CRON_EXECUTE: "true" };
     const res = await runScanJob({ env, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: (async () => placed) as never });
     expect(res.status).toBe("done");
     if (res.status !== "done") return;
-    const ntfy = calls.filter((c) => c.url.startsWith("https://ntfy.sh/"));
-    expect(ntfy.some((c) => c.body.includes("SENT BTC LONG"))).toBe(true);
-    expect(ntfy.some((c) => c.body.includes("next run can repeat"))).toBe(true);
+    const items = await queued(kv);
+    expect(items.find((x) => x.kind === "order_placed")).toMatchObject({ severity: "medium", coin: "BTC", text: expect.stringContaining("SENT BTC LONG") });
+    expect(items.find((x) => x.kind === "scan_unsaved")).toMatchObject({ severity: "medium", text: expect.stringContaining("next run can repeat") });
     expect(calls.some((c) => c.url.endsWith("/pipeline") && c.body.includes("placed"))).toBe(true);
-    const routine = calls.find((c) => c.url.includes("/routines/"));
-    expect(JSON.parse(routine!.body).text).toContain("placed BTC long");
+    expect(calls.some((c) => c.url.includes("/routines/"))).toBe(false);
     expect(res.log).toContain("state: FAILED (Storage error: 503)");
-    expect(res.log.findIndex((l) => l.startsWith("ntfy (propr): sent"))).toBeLessThan(res.log.findIndex((l) => l.startsWith("state:")));
+    expect(res.log.findIndex((l) => l.startsWith("queue: "))).toBeLessThan(res.log.findIndex((l) => l.startsWith("state:")));
     expect(await kv.get(LOCK_KEY)).toBeNull();
   });
 
-  test("an executor that throws is pushed as an error, and the scan's own alerts still go out", async () => {
+  test("an executor that throws is queued as a high halt, and the scan's own ideas still go out", async () => {
     const { f, calls } = net();
     const boom = (async () => {
       throw new Error("propr 502");
     }) as never;
     const kv = new MemoryKv();
-    const res = await runScanJob({ env: { CRON_EXECUTE: "true", NTFY_TOPIC: "topic" }, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: boom });
+    const res = await runScanJob({ env: { CRON_EXECUTE: "true" }, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: boom });
     expect(res.status).toBe("done");
-    const bodies = calls.filter((c) => c.url.startsWith("https://ntfy.sh/")).map((c) => c.body);
-    expect(bodies.some((b) => b.includes("propr 502") && b.includes("check the Propr account"))).toBe(true);
-    expect(bodies.some((b) => b.includes("BTC LONG"))).toBe(true);
+    expect(calls).toEqual([]);
+    const items = await queued(kv);
+    expect(items.find((x) => x.kind === "executor_halted")).toMatchObject({ severity: "high", text: expect.stringMatching(/propr 502.*check the Propr account/) });
+    expect(items.some((x) => x.kind === "idea" && x.text.includes("BTC LONG"))).toBe(true);
     expect(await kv.get(STATE_KEY)).toMatchObject({ hlOi: { BTC: { oi: 1 } } });
   });
 
@@ -147,16 +148,16 @@ describe("scheduled scan job", () => {
     for (const kv of [new NoSettingsKv(), await malformed()]) {
       const { f, calls } = net();
       let executed = false;
-      const env = { ...DESK, CRON_EXECUTE: "true", PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a", NTFY_TOPIC: "topic" };
+      const env = { ...DESK, CRON_EXECUTE: "true", PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
       const res = await runScanJob({ env, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: (async () => ((executed = true), placed)) as never });
       expect(executed).toBe(false);
       expect(res.status).toBe("done");
       if (res.status !== "done") return;
       expect(res.report.execution).toBeUndefined();
       expect(res.log.some((l) => l.startsWith("executor: not run, settings unreadable"))).toBe(true);
-      const ntfy = calls.filter((c) => c.url.startsWith("https://ntfy.sh/")).map((c) => c.body);
-      expect(ntfy.some((b) => b.includes("settings unreadable") && b.includes("No order was sent"))).toBe(true);
-      expect(ntfy.some((b) => b.includes("BTC LONG"))).toBe(true);
+      const items = (await readQueue(kv)).queue.items;
+      expect(items.some((x) => x.kind === "executor_halted" && x.severity === "high" && x.text.includes("settings unreadable") && x.text.includes("No order was sent"))).toBe(true);
+      expect(items.some((x) => x.kind === "idea" && x.text.includes("BTC LONG"))).toBe(true);
       expect(calls.find((c) => c.url.endsWith("/pipeline"))!.body).toContain("settings unreadable");
     }
   });

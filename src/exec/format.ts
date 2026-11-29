@@ -1,4 +1,5 @@
-// Text for the run summary, the ntfy push and the chat relay: what the executor did or would do.
+// Text for the run summary, the signal queue's desk events and the chat relay: what the executor did or would do.
+import { deskItem, signalId, type QueuedSignal } from "../watch/queue.ts";
 import type { Decision, ExecutionReport } from "./types.ts";
 
 const px = (x: number) => (x >= 1000 ? x.toFixed(0) : x >= 100 ? x.toFixed(1) : x >= 1 ? x.toFixed(3) : x.toPrecision(4));
@@ -46,11 +47,25 @@ export function renderExecution(e: ExecutionReport): string {
   return out.join("\n");
 }
 
-/** Push text when the executor sent, would send or failed something. Null otherwise. */
-export function executionAlert(e: ExecutionReport): { title: string; body: string } | null {
-  const hits = e.decisions.filter((d) => d.status !== "skipped");
-  if (!hits.length && !e.halted) return null;
-  if (!hits.length) return { title: `Propr ${MODE[e.mode]}: halted`, body: e.halted! };
-  const title = `Propr ${MODE[e.mode]}: ${hits.map((d) => `${d.status === "placed" ? "sent" : d.status === "would_place" ? "would send" : d.status === "proposed" ? "approve" : "FAILED"} ${d.coin} ${d.side}`).join(", ")}`;
-  return { title, body: hits.flatMap(line).map((l) => l.trim()).join("\n") };
+/** The executor stopped before an order, or was due and did not run: one high `executor_halted` item a UTC day per
+ * reason (the digits left out, so the same failure on every scan of the day is one item). */
+export function haltItem(reason: string, at: string): QueuedSignal {
+  const key = reason.toLowerCase().replace(/[^a-z]+/g, "").slice(0, 40);
+  return deskItem({ id: `${at.slice(0, 10)}-executor_halted-${key}`, kind: "executor_halted", severity: "high", coin: "", at, text: `Propr executor: ${reason}`, detail: { reason } });
+}
+
+const APPROVE = "Approve or reject it on the Today page; it expires then, and approving re-checks it at the live price.";
+
+/** What the owner hears about a run, as signal-queue items (src/watch/queue.ts): a proposal waiting for approval and
+ * a failed order high, a sent order medium, a halt high (haltItem). A dry run's "would send" and the skips are not
+ * events: the Today page and the run summary carry them. `at`: the run's time (the report's, when it has none). */
+export function executionItems(e: ExecutionReport, at = e.at): QueuedSignal[] {
+  const out: QueuedSignal[] = e.halted ? [haltItem(e.halted, at)] : [];
+  for (const d of e.decisions) {
+    const kind = d.status === "proposed" ? "order_proposed" : d.status === "failed" ? "order_failed" : d.status === "placed" ? "order_placed" : null;
+    if (!kind) continue;
+    const text = `Propr ${MODE[e.mode]}: ${line(d).map((l) => l.trim()).join("\n")}${kind === "order_proposed" ? `\n${APPROVE}` : ""}`;
+    out.push(deskItem({ id: `${signalId({ t: at, coin: d.coin, kind })}-${d.side}`, kind, severity: kind === "order_placed" ? "medium" : "high", coin: d.coin, at, text, detail: { mode: e.mode, tradeMode: e.tradeMode ?? null, modeReason: e.modeReason, decision: d } }));
+  }
+  return out;
 }

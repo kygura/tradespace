@@ -14,7 +14,8 @@ import { evaluateCheck, type CoinTape, type Tape } from "../src/thesis/checks.ts
 import { EVIDENCE_CAP, parseCheck, parseRevisionInput, parseSubject, ThesisInputError, upgradeStoredCheck, type RevisionInput, type ThesisCheck } from "../src/thesis/contract.ts";
 import { closeThesis, LedgerError, listTheses, readMemory, recheckRecord, revise } from "../src/thesis/ledger.ts";
 import { legacyInvalidation, legacyView, syncLegacy, userTheses } from "../src/thesis/legacy.ts";
-import { ntfyPush, recheckOpenTheses, thesisPass, type Push } from "../src/thesis/recheck.ts";
+import { queueBreaks, recheckOpenTheses, thesisPass, type Push } from "../src/thesis/recheck.ts";
+import { readQueue } from "../src/watch/queue.ts";
 import { docKey, INDEX_KEY, ThesisStore } from "../src/thesis/store.ts";
 import type { Bar, Idea } from "../src/types.ts";
 import type { CoinSnapshot, RadarEvent } from "../src/watch/types.ts";
@@ -334,24 +335,22 @@ describe("recheck", () => {
     expect(recheckRecord(rec, price(1900), () => "x").changed).toBe(false);
   });
 
-  test("the watch pass: each break pushed once, only after delivery; quiet hours and a failed send hold it", async () => {
+  test("the watch pass: each break sent once, only after delivery; a failed send holds it", async () => {
     const store = new ThesisStore(new MemoryKv());
     await revise(store, ETH, rev({ addClaims: [inv(2000), { kind: "claim", text: "funding stays positive", check: { kind: "funding_sign", asset: "ETH", sign: "positive" } }] }), deps());
     const sent: string[] = [];
     let ok = true;
-    const push = async (title: string, body: string) => (ok ? (sent.push(`${title}\n${body}`), true) : false);
+    const push: Push = async (a) => (ok ? (sent.push(`${a.title}\n${a.body}`), true) : false);
     const neg = tape({ ETH: { snapshot: snap("ETH", { mark: 2050, funding: { hl: -5, binance: null, bybit: null, okx: null, spread: null } }) } });
-    // Quiet hours: nothing pushed, nothing marked.
-    let r = await recheckOpenTheses({ ...deps(), store, tape: neg, push, quiet: true });
-    expect(r).toMatchObject({ checked: 1, flips: 2, alerts: 0, deferred: 1 });
-    // A failed send is an error and is tried again.
+    // A failed send is an error, nothing is marked, and it is tried again.
     ok = false;
-    r = await recheckOpenTheses({ ...deps(), store, tape: neg, push });
+    let r = await recheckOpenTheses({ ...deps(), store, tape: neg, push });
+    expect(r).toMatchObject({ checked: 1, flips: 2, alerts: 0 });
     expect(r.errors).toHaveLength(1);
     ok = true;
     r = await recheckOpenTheses({ ...deps(), store, tape: neg, push });
     expect(r.alerts).toBe(1);
-    expect(sent).toEqual([expect.stringContaining("Thesis claim broke: ETH\nClaim contradicted: funding stays positive. Observed -5")]);
+    expect(sent).toEqual([expect.stringContaining("Thesis claim broke: ETH\nClaim contradicted: funding stays positive [funding_sign ETH positive]. Observed -5")]);
     r = await recheckOpenTheses({ ...deps(), store, tape: neg, push });
     expect(r.alerts).toBe(0);
     // The invalidation breaks later: one more push, naming the invalidation.
@@ -363,7 +362,7 @@ describe("recheck", () => {
     // The thesis is no longer open; its unsent invalidation push still goes, once.
     r = await recheckOpenTheses({ ...deps(), store, tape: below, push });
     expect(r).toMatchObject({ checked: 0, alerts: 1 });
-    expect(sent.at(-1)).toContain("Thesis invalidated: ETH\nInvalidation triggered: ETH under 2000. Observed 1990");
+    expect(sent.at(-1)).toContain("Thesis invalidated: ETH\nInvalidation triggered: ETH under 2000 [price_vs_level ETH < 2000]. Observed 1990");
     expect((await recheckOpenTheses({ ...deps(), store, tape: below, push })).alerts).toBe(0);
   });
 
@@ -417,7 +416,7 @@ describe("recheck", () => {
     // 200 ms a push against a 300 ms budget: ETH lands, SOL is in flight when the budget ends, BTC is never started.
     const slow: Push = () => (calls++, Bun.sleep(200).then(() => true));
     const started = Date.now();
-    const line = await thesisPass({ kv, now: NOW, tape: t, fired: [], quiet: false, push: slow, log: () => {}, budgetMs: 300 });
+    const line = await thesisPass({ kv, now: NOW, tape: t, fired: [], push: slow, log: () => {}, budgetMs: 300 });
     expect(Date.now() - started).toBeLessThan(500);
     expect(line).toContain("timed out");
     await Bun.sleep(400);
@@ -428,25 +427,41 @@ describe("recheck", () => {
     const kv2 = new MemoryKv();
     const b = await broken(kv2, ["ETH"]);
     const at = Date.now();
-    expect(await thesisPass({ kv: kv2, now: NOW, tape: b.tape, fired: [], quiet: false, push: () => new Promise<boolean>(() => {}), log: () => {}, budgetMs: 50 })).toContain("timed out");
+    expect(await thesisPass({ kv: kv2, now: NOW, tape: b.tape, fired: [], push: () => new Promise<boolean>(() => {}), log: () => {}, budgetMs: 50 })).toContain("timed out");
     expect(Date.now() - at).toBeLessThan(400);
   });
 
-  test("no NTFY_TOPIC: no pusher, so the pass tries nothing, logs no error and marks nothing", async () => {
-    expect(ntfyPush({}, fetch)).toBeUndefined();
-    expect(ntfyPush({ NTFY_TOPIC: "  " }, fetch)).toBeUndefined();
-    const posts: string[] = [];
-    const f = (async (url: string, init: RequestInit) => (posts.push(`${url} ${(init.headers as Record<string, string>).Priority}`), new Response("ok"))) as unknown as typeof fetch;
-    expect(await ntfyPush({ NTFY_TOPIC: "t" }, f)!("title", "body")).toBe(true);
-    expect(posts).toEqual(["https://ntfy.sh/t 3"]);
-
+  test("a break is one high thesis_break item on the signal queue, with the thesis, claim and level; a retry is the same item", async () => {
     const kv = new MemoryKv();
-    const { store, tape: t } = await broken(kv, ["ETH"]);
+    const { store } = await broken(kv, ["ETH"]);
+    const t = tape({ ETH: { snapshot: snap("ETH", { mark: 990 }) } });
     const logs: string[] = [];
-    const line = await thesisPass({ kv, now: NOW, tape: t, fired: [], quiet: false, push: ntfyPush({}, fetch), log: (m) => logs.push(m) });
-    expect(line).not.toContain("error");
+    const line = await thesisPass({ kv, now: NOW, tape: t, fired: [], push: queueBreaks(kv, () => NOW + 1), log: (m) => logs.push(m) });
+    expect(line).toContain("1 alert(s)");
     expect(logs).toEqual([]);
-    expect((await store.read(ETH))!.theses[0]!.alerted).toEqual({});
+    const { queue } = await readQueue(kv);
+    expect(queue.items).toHaveLength(1);
+    const it = queue.items[0]!;
+    expect([it.kind, it.severity, it.coin, it.reviewedAt, it.ts]).toEqual(["thesis_break", "high", "ETH", null, iso(NOW + 1)]);
+    expect(it.text).toContain("Thesis invalidated: ETH");
+    expect(it.text).toContain("Invalidation triggered: ETH under 1000 [price_vs_level ETH < 1000]");
+    expect(it.text).toContain("Claim contradicted: ETH over 2000 [price_vs_level ETH > 2000]. Observed 990");
+    expect(it.text).not.toContain("\n");
+    const detail = (it.payload as { detail: { thesisId: string; claims: Array<{ check: { level?: number } }> } }).detail;
+    expect(detail.claims.map((c) => c.check.level)).toEqual([1000, 2000]);
+    expect(Object.keys((await store.read(ETH))!.theses[0]!.alerted)).toHaveLength(2);
+    // The same alert sent again (its mark failed to write) is the same id: still one item.
+    const rec = (await store.read(ETH))!.theses[0]!;
+    const again = queueBreaks(kv, () => NOW + 2);
+    const { breakAlert } = await import("../src/thesis/recheck.ts");
+    const a = breakAlert(rec.thesis, rec.claims.filter((c) => c.status === "triggered" || c.status === "contradicted").map((claim) => ({ claim, tape: rec.evidence.filter((e): e is Extract<typeof e, { kind: "tape" }> => e.kind === "tape" && e.claimId === claim.id).at(-1) ?? null })))!;
+    expect(await again(a)).toBe(true);
+    expect((await readQueue(kv)).queue.items).toHaveLength(1);
+    // No pusher: the pass sends nothing and marks nothing.
+    const kv2 = new MemoryKv();
+    const b = await broken(kv2, ["ETH"]);
+    await thesisPass({ kv: kv2, now: NOW, tape: b.tape, fired: [], log: () => {} });
+    expect((await b.store.read(ETH))!.theses[0]!.alerted).toEqual({});
   });
 });
 
