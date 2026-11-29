@@ -35,6 +35,11 @@
       "at": "2026-11-29",
       "note": "Tells showing: spot ETF outflows eight sessions running to Nov 27 (-$389M that day, -$5.78B in November, per docs/theses/week-map-2026-11-30.md) and Binance account L/S 3.28 on BTC. Price sits on the 58.5K June low, no daily close under it yet. Today's +0.9% 1h pop came on HL OI -2.2% and $1.7M OKX short liquidations, a short cover, not new demand. Odds unchanged; marked nearing.",
       "odds": 0.75
+    },
+    {
+      "at": "2026-11-29",
+      "note": "19:00 UTC: 3.5 sigma 1h pop to 60,607 (+0.9%), through the 59.9-60.0K short clusters. Unlike the earlier pop, HL OI rose 5.8% in the hour and HL funding is 11% a year with Binance account L/S 3.14, so longs are adding leverage into the bounce while OKX shorts liquidated (~$0.8M). Bounce still inside the range low, no daily close above 62.2K; nothing here argues against the thesis. Odds unchanged.",
+      "odds": 0.75
     }
   ],
   "nearing": true
