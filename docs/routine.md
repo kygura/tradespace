@@ -28,7 +28,8 @@ Each item has the queue's shape (`{id, ts, severity, coin, kind, text, blocked, 
 holding what its writer knew (the idea, its features and the regime; the decision; the thesis and its claims). Every
 writer appends with the queue's own compare-and-set (`appendItems`), and the watch sees the write on its next tick's
 version check: a high item wakes the routine within one tick (5 minutes) once `RADAR_WAKE_MIN_GAP_MIN` has passed
-since the last wake, quiet hours included.
+since the last wake, quiet hours included. `thesis_break`, `order_proposed`, `order_failed` and `executor_halted`
+bypass the gap: at most one such wake per 10 minutes, and an unacked one backs off like any item.
 
 ## The desk's Ask button
 

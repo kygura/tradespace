@@ -8,7 +8,7 @@ import { CAS_SCRIPT, MemoryKv, RedisKv, VERSIONS_SCRIPT, type Kv } from "../src/
 import { INDEX_KEY } from "../src/thesis/store.ts";
 import { WatchDesk, runThesisPass } from "../src/watch/desk.ts";
 import { ackSignalIds } from "../src/verdicts/ack.ts";
-import { QUEUE_KEY, QUEUE_MAX, WatchQueue, ackSignals, appendItems, appendSignals, emptyQueue, listSignals, readQueue, seedFired, toQueued, type QueuedSignal, type SignalPayload } from "../src/watch/queue.ts";
+import { QUEUE_KEY, QUEUE_MAX, WatchQueue, ackSignals, appendItems, deskItem, appendSignals, emptyQueue, listSignals, readQueue, seedFired, toQueued, type QueuedSignal, type SignalPayload } from "../src/watch/queue.ts";
 import { runScanJob } from "../src/scan-job.ts";
 import { scanItems } from "../src/routine.ts";
 import { queueBreaks } from "../src/thesis/recheck.ts";
@@ -352,7 +352,7 @@ describe("desk events: one channel to the owner (the queue, then the routine's w
     expect(items.map((x) => [x.kind, x.severity])).toEqual([["order_proposed", "high"], ["idea_below_bar", "low"]]);
     // The watch's next tick: its version check sees the write, and the new high item wakes the routine with both.
     const t = await desk.tick(tickAt(T0 + 5 * M));
-    expect([t.call?.wake, t.call?.reason, t.wakes]).toEqual([true, "high signal", 1]);
+    expect([t.call?.wake, t.call?.reason, t.wakes]).toEqual([true, "urgent desk event", 1]);
     expect(r.fires).toHaveLength(1);
     expect(r.fires[0]).toContain("high order_proposed ETH");
     expect(r.fires[0]).toContain("low idea_below_bar ETH");
@@ -377,7 +377,7 @@ describe("desk events: one channel to the owner (the queue, then the routine's w
     expect([it!.kind, it!.severity, it!.coin]).toEqual(["thesis_break", "high", "ETH"]);
     // The next tick wakes the routine, flagged quiet, and the routine is told the thesis, the claim and the level.
     const t2 = await desk.tick(tickAt(QT + 5 * M, theses(QT + 5 * M)));
-    expect([t2.call?.wake, t2.call?.quiet, t2.call?.reason]).toEqual([true, true, "high signal"]);
+    expect([t2.call?.wake, t2.call?.quiet, t2.call?.reason]).toEqual([true, true, "urgent desk event"]);
     expect(r.fires).toHaveLength(1);
     expect(r.fires[0]).toContain("high thesis_break ETH · Thesis invalidated: ETH. Invalidation triggered: ETH under 2000 [price_vs_level ETH < 2000]. Observed 1990");
     // Sent once: later ticks queue nothing more and do not wake again.
@@ -385,6 +385,46 @@ describe("desk events: one channel to the owner (the queue, then the routine's w
     expect((await readQueue(kv)).queue.items).toHaveLength(1);
     expect(r.fires).toHaveLength(1);
     expect(r.other).toEqual([]);
+  });
+
+  test("urgent desk events bypass the wake gap, one bypass wake per 10 minutes at most; the rest keeps the gap", () => {
+    const W = T0; // the last wake
+    const at = (ms: number, kind: "thesis_break" | "order_proposed" | "idea", coin = "ETH") => deskItem({ kind, severity: "high", coin, at: new Date(ms).toISOString(), text: kind, detail: null });
+    // A thesis break 5 minutes after a wake: the next tick (10 minutes after it) wakes, past the 60-minute gap.
+    const one = queueWake([at(W + 5 * M, "thesis_break")], W + 10 * M, W, cfg);
+    expect([one.wake, one.reason]).toEqual([true, "urgent desk event"]);
+    // Within the 10-minute floor: no bypass yet.
+    expect(queueWake([at(W + 2 * M, "thesis_break")], W + 5 * M, W, cfg).wake).toBe(false);
+    // Two breaks 3 minutes apart before the tick: one wake carrying both.
+    const two = queueWake([at(W + 8 * M, "thesis_break", "BTC"), at(W + 5 * M, "thesis_break")], W + 10 * M, W, cfg);
+    expect([two.wake, two.batch.map((x) => x.coin)]).toEqual([true, ["BTC", "ETH"]]);
+    // Carried and never acked: no bypass again; it backs off like any item (drain 120 min after that wake, not before).
+    const carried = two.batch.map((x) => ({ ...x, wakes: 1, wokeAt: new Date(W + 10 * M).toISOString() }));
+    expect(queueWake(carried, W + 25 * M, W + 10 * M, cfg).wake).toBe(false);
+    expect(queueWake(carried, W + 125 * M, W + 10 * M, cfg).wake).toBe(false);
+    expect(queueWake(carried, W + 130 * M, W + 10 * M, cfg).reason).toBe("drain: a signal waited the maximum age");
+    // A proposal bypasses too, in quiet hours as well; a high scan idea keeps the gap.
+    const QT = Date.UTC(2026, 10, 29, 23, 30, 20);
+    expect(queueWake([at(QT - 2 * M, "order_proposed")], QT, QT - 15 * M, cfg)).toMatchObject({ wake: true, quiet: true });
+    expect(queueWake([at(W + 5 * M, "idea")], W + 10 * M, W, cfg).wake).toBe(false);
+  });
+
+  test("two thesis breaks 3 minutes apart, 5 minutes after a wake: the watch's next tick sends one wake carrying both", async () => {
+    const kv = new MemoryKv();
+    const r = recorder();
+    const desk = new WatchDesk(kv, { env: ENV, fetch: r.f, log: () => {} });
+    await appendItems(kv, scanItems(report([idea()])), new Date(T0).toISOString());
+    expect((await desk.tick(tickAt(T0))).call?.wake).toBe(true); // the wake
+    const brk = (coin: string, ms: number) => deskItem({ kind: "thesis_break", severity: "high", coin, at: new Date(ms).toISOString(), text: `Thesis invalidated: ${coin}`, detail: null });
+    await appendItems(kv, [brk("ETH", T0 + 5 * M)], new Date(T0 + 5 * M).toISOString());
+    await appendItems(kv, [brk("SOL", T0 + 8 * M)], new Date(T0 + 8 * M).toISOString());
+    const t = await desk.tick(tickAt(T0 + 10 * M));
+    expect([t.call?.reason, t.wakes]).toEqual(["urgent desk event", 1]);
+    expect(r.fires).toHaveLength(2);
+    expect(r.fires[1]).toContain("thesis_break ETH");
+    expect(r.fires[1]).toContain("thesis_break SOL");
+    expect((await desk.tick(tickAt(T0 + 15 * M))).call?.wake).toBe(false);
+    expect(r.fires).toHaveLength(2);
   });
 
   test("an idea below the bar is a low item: it never wakes the routine on its own, not even the idle wake", async () => {

@@ -472,7 +472,10 @@ queue (`signals:queue`, `src/watch/queue.ts`), the watch's wake policy above wak
 the unreviewed batch, and the routine's final summary is the phone push (relayed to Duet). Writers outside the watch
 (the Vercel scan, the agent API, the server scan's `--routine`) append with the queue's own compare-and-set
 (`appendItems`); the watch's per-tick version check sees their write, so a high item wakes the routine on the next tick
-(at most 5 minutes) once `RADAR_WAKE_MIN_GAP_MIN` has passed since the last wake, quiet hours included. A wake that
+(at most 5 minutes) once `RADAR_WAKE_MIN_GAP_MIN` has passed since the last wake, quiet hours included. The urgent
+kinds (`thesis_break`, `order_proposed`, `order_failed`, `executor_halted`; `URGENT_KINDS` in `src/watch/wake.ts`)
+bypass that gap: they wake on the next tick once 10 minutes have passed since the last wake (`URGENT_FLOOR_MS`, a floor
+against loops); once carried and left unacked they back off like any item. A wake that
 did not go (no token, refused) leaves its items unreviewed and uncarried: the next tick wakes again by the same
 policy. There is no second channel.
 

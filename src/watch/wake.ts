@@ -70,6 +70,11 @@ export function isQuiet(now: number, cfg: WakeConfig): boolean {
 
 export type WakeCall = { wake: boolean; reason: string; quiet: boolean; idle: boolean; batch: QueuedSignal[] };
 
+/** Rare, time-sensitive desk events (a proposal expires in 4 h): they wake past RADAR_WAKE_MIN_GAP_MIN, at most one
+ * such wake per URGENT_FLOOR_MS against loops. */
+export const URGENT_KINDS: ReadonlySet<string> = new Set(["thesis_break", "order_proposed", "order_failed", "executor_halted"]);
+export const URGENT_FLOOR_MS = 10 * 60_000;
+
 /** Wakes that may carry one unacked signal before it is left to the idle wake. */
 export const MAX_CARRIES = 3;
 
@@ -77,6 +82,9 @@ export const MAX_CARRIES = 3;
  * Whether this tick wakes the routine, from the queue alone. Pure. `items` is the queue (newest first); the batch is
  * every unreviewed item, highest severity first. Blocked items (a coin cooling down after a stop-out) and `low` ones (the
  * breadth sweep's, src/watch/breadth.ts) ride along but never trigger, not even the idle wake.
+ *  0. an urgent desk event (URGENT_KINDS: a thesis break, an order awaiting approval or failed, a halted executor) no
+ *     wake has carried yet, newer than the last wake, once URGENT_FLOOR_MS has passed, the gap bypassed (quiet hours
+ *     too); once carried and left unacked it backs off like any item (b, d);
  *  a. an unreviewed `high` signal no wake has carried yet, once RADAR_WAKE_MIN_GAP_MIN has passed (also in quiet hours,
  *     flagged `quiet`);
  *  then, outside quiet hours only, and once the gap has passed:
@@ -96,7 +104,9 @@ export function queueWake(items: QueuedSignal[], now: number, lastWake: number |
   const waking = batch.filter((x) => x.severity !== "low");
   const live = waking.filter((x) => !x.blocked);
   const carries = (x: QueuedSignal) => x.wakes ?? 0;
-  if (gapOk && live.some((x) => x.severity === "high" && !carries(x) && Date.parse(x.ts) > since)) return yes("high signal");
+  const fresh = (x: QueuedSignal) => !carries(x) && Date.parse(x.ts) > since;
+  if (now - since >= URGENT_FLOOR_MS && live.some((x) => URGENT_KINDS.has(x.kind) && fresh(x))) return yes("urgent desk event");
+  if (gapOk && live.some((x) => x.severity === "high" && fresh(x))) return yes("high signal");
   if (quiet) return no(batch.length || openTheses ? "quiet hours: only a new high signal wakes" : "nothing to review");
   const from = (x: QueuedSignal) => (x.wokeAt ? Date.parse(x.wokeAt) : Date.parse(x.ts));
   if (gapOk && live.some((x) => carries(x) < MAX_CARRIES && now - from(x) >= cfg.drainMaxAgeMs * 2 ** carries(x))) return yes("drain: a signal waited the maximum age");
