@@ -30,6 +30,21 @@ const safeEqual = (x: string, y: string) => {
   return a.length === b.length && timingSafeEqual(a, b);
 };
 
+/**
+ * THESIS_AGENT_KEY: an env-held bearer secret for the research routine, which reads it from the Vercel project at run
+ * time (the RADAR_READ_KEY pattern) instead of holding a minted tsk_ key. It reaches the three REST thesis routes only
+ * (list, read, revise; author `agent`): never close, never MCP, never any other /api/v1 route, never a trade scope. Off
+ * when unset or shorter than THESIS_KEY_MIN characters.
+ */
+export const THESIS_KEY_MIN = 32;
+const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise"]);
+const THESIS_KEY_VIEW: KeyView = { id: "env:THESIS_AGENT_KEY", name: "THESIS_AGENT_KEY", scopes: ["journal:read", "journal:write"], created_at: "", revoked_at: null };
+
+function isThesisEnvKey(env: Record<string, string | undefined>, header: string | null): boolean {
+  const want = env.THESIS_AGENT_KEY?.trim();
+  return !!want && want.length >= THESIS_KEY_MIN && safeEqual(header ?? "", `Bearer ${want}`);
+}
+
 /** REST route → tool and its arguments. */
 function restRoute(method: string, path: string, url: URL, body: () => Promise<Record<string, unknown>>): Promise<{ tool: string; args: Record<string, unknown> } | null> | null {
   const q = () => {
@@ -122,8 +137,12 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     const isMcp = path === "/api/mcp" || path === "/api/mcp/";
     if (!isMcp && !path.startsWith("/api/v1/") && path !== "/api/v1") return null;
 
-    const key = await keys.verify(req.headers.get("authorization"));
+    const auth = req.headers.get("authorization");
+    const envKey = isThesisEnvKey(env, auth);
+    const key = envKey ? THESIS_KEY_VIEW : await keys.verify(auth);
     if (!key) return json({ error: "Send a valid API key: Authorization: Bearer tsk_..." }, 401, { "www-authenticate": 'Bearer realm="tradespace"' });
+    const envRefused = () => json({ error: "THESIS_AGENT_KEY only lists, reads and revises theses (GET /api/v1/thesis, GET /api/v1/thesis/:kind/:key, POST /api/v1/thesis/:kind/:key/revise).", code: "thesis_key_scope" }, 403);
+    if (envKey && !/^\/api\/v1\/thesis(\/|$)/.test(path)) return envRefused();
 
     if (isMcp) return handleMcp(req, key, (tool, args) => invoke(tool, args, key, "mcp"));
 
@@ -147,6 +166,7 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
       return json({ error: e instanceof Error ? e.message : String(e) }, 400);
     }
     if (!parsed) return json({ error: `No route ${req.method} ${path}` }, 404);
+    if (envKey && !THESIS_KEY_TOOLS.has(parsed.tool)) return envRefused();
     const r = await invoke(toolByName(parsed.tool)!, parsed.args, key, "rest");
     return json(r.body, r.status);
   };

@@ -5,7 +5,8 @@
 // CYCLE (off skips the cycle overlay), BGEOMETRICS_TOKEN, CLAUDE_ROUTINE_URL and CLAUDE_ROUTINE_TOKEN, and runs the Propr executor only with CRON_EXECUTE=true.
 // After the scan it refreshes the eval dataset once per UTC day (docs/eval.md); EVAL_REFRESH=off skips that.
 // The agent API (/api/v1/*, /api/mcp) reads TRADING_ENABLED, MAX_RISK_PCT, MAX_LEVERAGE, RULE_BUFFER_PCT, SESSION_END and
-// EDITOR_MODEL; the hourly GET /api/cron/session-end uses CRON_SECRET too.
+// EDITOR_MODEL; the hourly GET /api/cron/session-end uses CRON_SECRET too. THESIS_AGENT_KEY (32+ characters) lets the
+// research routine list, read and revise theses on /api/v1/thesis with that bearer, read from this project like RADAR_READ_KEY.
 // GET /api/radar/today?key=... (the Claude radar routine's read of the latest scans, no password) is on only with
 // RADAR_READ_KEY; the routine reads that plain variable from this project with the Vercel connector.
 import { createApp } from "../src/journal/app.ts";

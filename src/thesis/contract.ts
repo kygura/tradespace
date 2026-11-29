@@ -36,20 +36,29 @@ export const CMP_OPS = [">", ">=", "<", "<="] as const;
 export type CmpOp = (typeof CMP_OPS)[number];
 
 /**
- * A claim's machine check. For an invalidation the check is TRUE when the thesis is wrong. The first six kinds are
- * hypertrade's; `price_held` and `rel_move` are tradespace's (windowed and relative checks hypertrade lists as not
- * built). `event_exists` is accepted for compatibility but tradespace has no event feed: it always reads unknown.
+ * A claim's machine check. For an invalidation the check is TRUE when the thesis is wrong. The same kinds, field names
+ * and bounds as hypertrade's `ThesisCheckSchema` (src/shared/intel.ts there), so one research prompt targets either app.
+ * What each reads here is in src/thesis/checks.ts; a kind this app has no data for (`event_exists`, `funding_z` without
+ * a funding history) is accepted and reads unknown, never contradicted. `metric_threshold` series are this app's own.
  */
 export type ThesisCheck =
   | { kind: "metric_threshold"; series: string; op: CmpOp; value: number }
   | { kind: "price_vs_level"; asset: string; op: CmpOp; level: number }
   | { kind: "funding_sign"; asset: string; sign: "positive" | "negative" }
-  | { kind: "oi_change"; asset: string; window_h: number; op: CmpOp; pct: number }
+  /** price_dir: the price change over the same window must also be up (> 0) or down (< 0). */
+  | { kind: "oi_change"; asset: string; window_h: number; op: CmpOp; pct: number; price_dir?: "up" | "down" }
+  /** Every closed 1h close in the last window_h hours `op` level. */
   | { kind: "price_held"; asset: string; op: CmpOp; level: number; window_h: number }
-  | { kind: "rel_move"; asset: string; vs: string; window_h: number; op: CmpOp; pct: number }
+  /** The asset's % return minus BTC's over window_h, in percentage points (5 = beats BTC by 5). */
+  | { kind: "vs_btc"; asset: string; window_h: number; op: CmpOp; pct: number }
+  /** Robust z of the latest hourly funding against the lookback_h hours before it. */
+  | { kind: "funding_z"; asset: string; lookback_h: number; op: CmpOp; z: number }
+  /** Summed USD liquidation notional of one side over window_h. */
+  | { kind: "liquidations"; asset: string; side: "long" | "short"; window_h: number; op: CmpOp; usd: number }
   | { kind: "event_exists"; query: string; since_h: number }
   | { kind: "unknown"; reason?: string };
 export type CheckKind = ThesisCheck["kind"];
+export const CHECK_KINDS = ["price_vs_level", "price_held", "funding_sign", "funding_z", "oi_change", "vs_btc", "liquidations", "metric_threshold", "event_exists", "unknown"] as const satisfies readonly CheckKind[];
 
 /** `metric_threshold` series: `<metric>:<COIN>`, read from the watch's snapshot of that coin (src/thesis/checks.ts). */
 export const METRICS = [
@@ -172,8 +181,9 @@ function hours(o: Obj, field: string, k: string, max: number): number {
 const isIso = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(s) && Number.isFinite(Date.parse(s));
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const ID = /^[A-Za-z0-9_.:-]{1,80}$/;
-/** Whole hours a windowed check may span: 45 days, the 1h bars the watch keeps. */
-export const MAX_WINDOW_H = 45 * 24;
+/** Whole hours a windowed check may span (hypertrade's bound). A window past the watch's data (45 days of 1h bars, a
+ * 25h OI ring, 24h of OKX liquidations) is accepted and reads unknown. */
+export const MAX_WINDOW_H = 2160;
 
 function asset(o: Obj, field: string, k: string): string {
   const v = o[k];
@@ -214,21 +224,33 @@ export function parseCheck(x: unknown, field: string): ThesisCheck {
       return { kind, asset: asset(o, field, "asset"), sign: oneOf(o, field, "sign", ["positive", "negative"] as const) };
     }
     case "oi_change": {
-      const o = strict(x, field, ["kind", "asset", "window_h", "op", "pct"]);
-      return { kind, asset: asset(o, field, "asset"), window_h: hours(o, field, "window_h", 2160), op: oneOf(o, field, "op", CMP_OPS), pct: num(o, field, "pct") };
+      const o = strict(x, field, ["kind", "asset", "window_h", "op", "pct", "price_dir"]);
+      const out = { kind, asset: asset(o, field, "asset"), window_h: hours(o, field, "window_h", MAX_WINDOW_H), op: oneOf(o, field, "op", CMP_OPS), pct: num(o, field, "pct") };
+      return o.price_dir === undefined ? out : { ...out, price_dir: oneOf(o, field, "price_dir", ["up", "down"] as const) };
     }
     case "price_held": {
       const o = strict(x, field, ["kind", "asset", "op", "level", "window_h"]);
       return { kind, asset: asset(o, field, "asset"), op: oneOf(o, field, "op", CMP_OPS), level: num(o, field, "level", { positive: true }), window_h: hours(o, field, "window_h", MAX_WINDOW_H) };
     }
-    case "rel_move": {
-      const o = strict(x, field, ["kind", "asset", "vs", "window_h", "op", "pct"]);
-      const vs = o.vs === undefined ? "BTC" : asset(o, field, "vs");
-      return { kind, asset: asset(o, field, "asset"), vs, window_h: hours(o, field, "window_h", MAX_WINDOW_H), op: oneOf(o, field, "op", CMP_OPS), pct: num(o, field, "pct") };
+    case "vs_btc": {
+      const o = strict(x, field, ["kind", "asset", "window_h", "op", "pct"]);
+      return { kind, asset: asset(o, field, "asset"), window_h: hours(o, field, "window_h", MAX_WINDOW_H), op: oneOf(o, field, "op", CMP_OPS), pct: num(o, field, "pct") };
+    }
+    case "funding_z": {
+      const o = strict(x, field, ["kind", "asset", "lookback_h", "op", "z"]);
+      const v = o.lookback_h;
+      if (typeof v !== "number" || !Number.isInteger(v) || v < 24 || v > MAX_WINDOW_H) fail(at(field, "lookback_h"), `a whole number of hours, 24 to ${MAX_WINDOW_H}`);
+      return { kind, asset: asset(o, field, "asset"), lookback_h: v as number, op: oneOf(o, field, "op", CMP_OPS), z: num(o, field, "z") };
+    }
+    case "liquidations": {
+      const o = strict(x, field, ["kind", "asset", "side", "window_h", "op", "usd"]);
+      const usd = num(o, field, "usd");
+      if (usd < 0) fail(at(field, "usd"), "zero or more");
+      return { kind, asset: asset(o, field, "asset"), side: oneOf(o, field, "side", ["long", "short"] as const), window_h: hours(o, field, "window_h", MAX_WINDOW_H), op: oneOf(o, field, "op", CMP_OPS), usd };
     }
     case "event_exists": {
       const o = strict(x, field, ["kind", "query", "since_h"]);
-      return { kind, query: text(o, field, "query", 200), since_h: hours(o, field, "since_h", 2160) };
+      return { kind, query: text(o, field, "query", 200), since_h: hours(o, field, "since_h", MAX_WINDOW_H) };
     }
     case "unknown": {
       const o = strict(x, field, ["kind", "reason"]);
@@ -236,8 +258,20 @@ export function parseCheck(x: unknown, field: string): ThesisCheck {
       return reason ? { kind, reason } : { kind };
     }
     default:
-      return fail(at(field, "kind"), "one of metric_threshold, price_vs_level, funding_sign, oi_change, price_held, rel_move, event_exists, unknown");
+      return fail(at(field, "kind"), `one of ${CHECK_KINDS.join(", ")}`);
   }
+}
+
+/**
+ * A check as stored, in today's shape. Before the shared contract tradespace stored `rel_move {asset, vs, window_h, op,
+ * pct}`: against BTC it is `vs_btc` with the same fields; against another coin it has no equivalent and becomes an
+ * `unknown` check that says what it was. Every other check is returned as is. Pure; used on read (src/thesis/store.ts).
+ */
+export function upgradeStoredCheck(c: ThesisCheck): ThesisCheck {
+  const old = c as unknown as { kind: string; asset: string; vs?: string; window_h: number; op: CmpOp; pct: number };
+  if (old.kind !== "rel_move") return c;
+  if ((old.vs ?? "BTC") === "BTC") return { kind: "vs_btc", asset: old.asset, window_h: old.window_h, op: old.op, pct: old.pct };
+  return { kind: "unknown", reason: `stored as rel_move: ${old.asset} % move minus ${old.vs} over ${old.window_h}h ${old.op} ${old.pct}; only vs BTC is checked now` };
 }
 
 function httpsUrl(o: Obj, field: string): string {

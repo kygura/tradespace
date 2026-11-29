@@ -13,7 +13,7 @@
 // before its document is first written (a listed subject may have no document yet; never the reverse), a thesis id
 // after the write that created it.
 import type { Kv } from "../journal/store.ts";
-import { EVIDENCE_CAP, subjectId, type LedgerClaim, type LedgerEvidence, type LedgerThesis, type ThesisRevision, type ThesisSubject } from "./contract.ts";
+import { EVIDENCE_CAP, subjectId, upgradeStoredCheck, type LedgerClaim, type LedgerEvidence, type LedgerThesis, type ThesisRevision, type ThesisSubject } from "./contract.ts";
 
 /** One thesis with its history. `alerted`: claim id → when its current break was pushed (durable, see recheck.ts). */
 export type ThesisRecord = { thesis: LedgerThesis; revisions: ThesisRevision[]; claims: LedgerClaim[]; evidence: LedgerEvidence[]; alerted: Record<string, string>; evidenceTrimmed: number };
@@ -53,13 +53,20 @@ export function capEvidence(rec: ThesisRecord): ThesisRecord {
   return { ...rec, evidence: rec.evidence.slice(over), evidenceTrimmed: rec.evidenceTrimmed + over };
 }
 
+/** A stored document in today's shape: checks written under an older contract are mapped (upgradeStoredCheck). Every
+ * read goes through this, so the next write stores the new shape. */
+export function upgradeDoc(doc: SubjectDoc): SubjectDoc {
+  for (const t of doc.theses) for (const c of t.claims) c.check = upgradeStoredCheck(c.check);
+  return doc;
+}
+
 /** The ledger's storage on any Kv. One implementation; the Kv backends are what differ, and one test suite runs on all three. */
 export class ThesisStore {
   constructor(readonly kv: Kv) {}
 
   async read(subject: ThesisSubject): Promise<SubjectDoc | null> {
     const { value } = await this.kv.getVersioned(docKey(subject));
-    return value && typeof value === "object" ? (value as SubjectDoc) : null;
+    return value && typeof value === "object" ? upgradeDoc(structuredClone(value as SubjectDoc)) : null;
   }
 
   /** Every subject that ever had a thesis, with its thesis ids. */
@@ -109,7 +116,7 @@ export class ThesisStore {
     const key = docKey(subject);
     for (let i = 0; i < RETRIES; i++) {
       const { value, version } = await this.kv.getVersioned(key);
-      const doc: SubjectDoc = value && typeof value === "object" ? structuredClone(value as SubjectDoc) : { subject, theses: [] };
+      const doc: SubjectDoc = value && typeof value === "object" ? upgradeDoc(structuredClone(value as SubjectDoc)) : { subject, theses: [] };
       const before = new Set(doc.theses.map((t) => t.thesis.id));
       const m = fn(doc);
       if (m === NO_CHANGE) return NO_CHANGE;

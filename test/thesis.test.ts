@@ -5,17 +5,17 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KeyStore } from "../src/core/auth.ts";
+import { KeyStore, readAudit } from "../src/core/auth.ts";
 import { createApp } from "../src/journal/app.ts";
 import { FileKv, Journal, MemoryKv, RedisKv, type Kv } from "../src/journal/store.ts";
 import type { Thesis } from "../src/journal/thesis.ts";
 import { bridgeIdeaNarratives, bridgeSignals, directionPolarity } from "../src/thesis/bridge.ts";
 import { evaluateCheck, type CoinTape, type Tape } from "../src/thesis/checks.ts";
-import { EVIDENCE_CAP, parseCheck, parseRevisionInput, parseSubject, ThesisInputError, type RevisionInput, type ThesisCheck } from "../src/thesis/contract.ts";
+import { EVIDENCE_CAP, parseCheck, parseRevisionInput, parseSubject, ThesisInputError, upgradeStoredCheck, type RevisionInput, type ThesisCheck } from "../src/thesis/contract.ts";
 import { closeThesis, LedgerError, listTheses, readMemory, recheckRecord, revise } from "../src/thesis/ledger.ts";
 import { legacyInvalidation, legacyView, syncLegacy, userTheses } from "../src/thesis/legacy.ts";
 import { recheckOpenTheses } from "../src/thesis/recheck.ts";
-import { ThesisStore } from "../src/thesis/store.ts";
+import { docKey, INDEX_KEY, ThesisStore } from "../src/thesis/store.ts";
 import type { Bar, Idea } from "../src/types.ts";
 import type { CoinSnapshot, RadarEvent } from "../src/watch/types.ts";
 import { fakeUpstash } from "./fixtures/upstash.ts";
@@ -67,10 +67,51 @@ describe("contract guards", () => {
     expect(field({ ...ok, addClaims: [{ kind: "claim", text: "t", check: { kind: "metric_threshold", series: "vibes:ETH", op: ">", value: 1 } }] })).toBe("addClaims[0].check.series");
   });
 
-  test("checks: rel_move defaults to BTC, windows are bounded", () => {
-    expect(parseCheck({ kind: "rel_move", asset: "sol", window_h: 24, op: ">", pct: 0 }, "c")).toEqual({ kind: "rel_move", asset: "SOL", vs: "BTC", window_h: 24, op: ">", pct: 0 });
-    expect(() => parseCheck({ kind: "price_held", asset: "ETH", op: ">", level: 1, window_h: 5000 }, "c")).toThrow(/window_h/);
-    expect(parseCheck({ kind: "metric_threshold", series: "funding_apr:eth", op: ">=", value: 40 }, "c")).toEqual({ kind: "metric_threshold", series: "funding_apr:ETH", op: ">=", value: 40 });
+  // hypertrade's check shapes, as one research prompt sends them to either app (src/shared/intel.ts there).
+  const accepted: Array<[string, unknown, ThesisCheck]> = [
+    ["price_vs_level", { kind: "price_vs_level", asset: "eth", op: "<", level: 2000 }, { kind: "price_vs_level", asset: "ETH", op: "<", level: 2000 }],
+    ["price_held", { kind: "price_held", asset: "ETH", op: ">=", level: 2000, window_h: 2160 }, { kind: "price_held", asset: "ETH", op: ">=", level: 2000, window_h: 2160 }],
+    ["vs_btc", { kind: "vs_btc", asset: "sol", window_h: 72, op: ">", pct: 5 }, { kind: "vs_btc", asset: "SOL", window_h: 72, op: ">", pct: 5 }],
+    ["funding_z", { kind: "funding_z", asset: "ETH", lookback_h: 168, op: ">=", z: 2.5 }, { kind: "funding_z", asset: "ETH", lookback_h: 168, op: ">=", z: 2.5 }],
+    ["oi_change", { kind: "oi_change", asset: "ETH", window_h: 24, op: "<", pct: -10 }, { kind: "oi_change", asset: "ETH", window_h: 24, op: "<", pct: -10 }],
+    ["oi_change with price_dir", { kind: "oi_change", asset: "ETH", window_h: 72, op: ">", pct: 10, price_dir: "up" }, { kind: "oi_change", asset: "ETH", window_h: 72, op: ">", pct: 10, price_dir: "up" }],
+    ["liquidations", { kind: "liquidations", asset: "ETH", side: "long", window_h: 4, op: ">=", usd: 0 }, { kind: "liquidations", asset: "ETH", side: "long", window_h: 4, op: ">=", usd: 0 }],
+    ["funding_sign", { kind: "funding_sign", asset: "ETH", sign: "negative" }, { kind: "funding_sign", asset: "ETH", sign: "negative" }],
+    ["metric_threshold", { kind: "metric_threshold", series: "funding_apr:eth", op: ">=", value: 40 }, { kind: "metric_threshold", series: "funding_apr:ETH", op: ">=", value: 40 }],
+    ["event_exists", { kind: "event_exists", query: "ETF approval", since_h: 2160 }, { kind: "event_exists", query: "ETF approval", since_h: 2160 }],
+    ["unknown", { kind: "unknown", reason: "a vibe" }, { kind: "unknown", reason: "a vibe" }],
+    ["unknown, no reason", { kind: "unknown" }, { kind: "unknown" }],
+  ];
+  for (const [label, raw, want] of accepted) test(`check shape accepted: ${label}`, () => expect(parseCheck(raw, "c")).toEqual(want));
+
+  const refused: Array<[string, unknown, string]> = [
+    ["rel_move is not a kind any more", { kind: "rel_move", asset: "SOL", window_h: 24, op: ">", pct: 0 }, "c.kind"],
+    ["vs_btc takes no vs", { kind: "vs_btc", asset: "SOL", vs: "ETH", window_h: 24, op: ">", pct: 0 }, "c.vs"],
+    ["windows stop at 2160h", { kind: "price_held", asset: "ETH", op: ">", level: 1, window_h: 2161 }, "c.window_h"],
+    ["funding_z lookback under 24h", { kind: "funding_z", asset: "ETH", lookback_h: 12, op: ">", z: 2 }, "c.lookback_h"],
+    ["funding_z needs z", { kind: "funding_z", asset: "ETH", lookback_h: 48, op: ">" }, "c.z"],
+    ["price_dir up or down", { kind: "oi_change", asset: "ETH", window_h: 4, op: ">", pct: 1, price_dir: "flat" }, "c.price_dir"],
+    ["liquidations side", { kind: "liquidations", asset: "ETH", side: "both", window_h: 4, op: ">", usd: 1 }, "c.side"],
+    ["liquidations usd not negative", { kind: "liquidations", asset: "ETH", side: "long", window_h: 4, op: ">", usd: -1 }, "c.usd"],
+    ["an op outside > >= < <=", { kind: "vs_btc", asset: "ETH", window_h: 4, op: "==", pct: 1 }, "c.op"],
+  ];
+  for (const [label, raw, field] of refused)
+    test(`check shape refused: ${label}`, () => {
+      expect(() => parseCheck(raw, "c")).toThrow(ThesisInputError);
+      try {
+        parseCheck(raw, "c");
+      } catch (e) {
+        expect((e as ThesisInputError).field).toBe(field);
+      }
+    });
+
+  test("a stored rel_move maps on read: vs BTC to vs_btc, any other vs to an unknown check that says what it was", () => {
+    const old = (vs?: string) => ({ kind: "rel_move", asset: "SOL", ...(vs ? { vs } : {}), window_h: 24, op: ">", pct: 2 }) as unknown as ThesisCheck;
+    expect(upgradeStoredCheck(old("BTC"))).toEqual({ kind: "vs_btc", asset: "SOL", window_h: 24, op: ">", pct: 2 });
+    expect(upgradeStoredCheck(old())).toEqual({ kind: "vs_btc", asset: "SOL", window_h: 24, op: ">", pct: 2 });
+    expect(upgradeStoredCheck(old("ETH"))).toMatchObject({ kind: "unknown", reason: expect.stringContaining("minus ETH over 24h") });
+    const keep: ThesisCheck = { kind: "price_vs_level", asset: "ETH", op: "<", level: 1 };
+    expect(upgradeStoredCheck(keep)).toBe(keep);
   });
 });
 
@@ -137,6 +178,26 @@ for (const [name, make] of backends)
       expect((await listTheses(store)).items.map((i) => i.thesis.status).sort()).toEqual(["closed", "open"]);
     });
 
+    test("a document stored with rel_move checks loads, rechecks and revises in today's shape", async () => {
+      const kv = make();
+      const store = new ThesisStore(kv);
+      const r1 = await revise(store, ETH, rev({ addClaims: [inv(2000), { kind: "claim", text: "beats BTC", check: { kind: "vs_btc", asset: "ETH", window_h: 24, op: ">", pct: 0 } }, { kind: "claim", text: "beats SOL", check: { kind: "vs_btc", asset: "ETH", window_h: 24, op: ">", pct: 0 } }] }), deps());
+      // Rewrite the stored document as the pre-contract code wrote it.
+      const { value, version } = await kv.getVersioned(docKey(ETH));
+      const raw = structuredClone(value) as { theses: Array<{ claims: Array<{ check: unknown }> }> };
+      raw.theses[0]!.claims[1]!.check = { kind: "rel_move", asset: "ETH", vs: "BTC", window_h: 24, op: ">", pct: 0 };
+      raw.theses[0]!.claims[2]!.check = { kind: "rel_move", asset: "ETH", vs: "SOL", window_h: 24, op: ">", pct: 0 };
+      expect(await kv.setIfVersion(docKey(ETH), version, raw)).toBe(true);
+      const m = (await readMemory(store, ETH))!;
+      expect(m.claims.map((c) => c.check.kind)).toEqual(["price_vs_level", "vs_btc", "unknown"]);
+      expect(m.claims[1]!.check).toEqual({ kind: "vs_btc", asset: "ETH", window_h: 24, op: ">", pct: 0 });
+      // The next write stores the new shape.
+      await revise(store, ETH, rev({ addClaims: [], retireClaimIds: [r1.addedClaims[2]!.id] }), deps());
+      const stored = (await kv.getVersioned(docKey(ETH))).value as { theses: Array<{ claims: Array<{ check: { kind: string } }> }> };
+      expect(stored.theses[0]!.claims.map((c) => c.check.kind)).toEqual(["price_vs_level", "vs_btc", "unknown"]);
+      expect((await kv.getVersioned(INDEX_KEY)).value).toBeTruthy();
+    });
+
     test("bounded growth: evidence past the cap drops the oldest rows; revisions are never trimmed", async () => {
       const store = new ThesisStore(make());
       await revise(store, ETH, rev(), deps());
@@ -168,12 +229,21 @@ const bars = (closes: number[]): Bar[] => closes.map((c, i) => ({ t: NOW - (clos
 const tape = (coins: Record<string, Partial<CoinTape>>): Tape => ({ now: NOW, coins: Object.fromEntries(Object.entries(coins).map(([k, v]) => [k, { snapshot: snap(k), bars1h: [], oiRing: [], ...v }])) });
 
 describe("check evaluators", () => {
+  const liqAt = (min: number, side: "long" | "short", usd: number) => ({ t: NOW - min * 60_000, side, usd });
+  /** Hourly funding, oldest first: 48 rows at 1e-5 then the latest at `last` (robust z = (last − 1e-5) / 5e-6 on the floor). */
+  const fundingRows = (last: number, endAgoH = 0) => [...Array.from({ length: 48 }, (_, i) => ({ t: NOW - (endAgoH + 48 - i) * H, rate: 1e-5 })), { t: NOW - endAgoH * H, rate: last }];
   const T = tape({
-    ETH: { snapshot: snap("ETH", { mark: 2050 }), bars1h: bars([2100, 2080, 2060, 2040, 2050]), oiRing: [{ t: NOW - 4 * H, oi: 100 }, { t: NOW - H, oi: 95 }, { t: NOW, oi: 90 }] },
-    BTC: { snapshot: snap("BTC", { mark: 101 }), bars1h: bars([100, 100, 100, 100, 100]) },
-    SOL: { snapshot: snap("SOL", { funding: { hl: -15, binance: null, bybit: null, okx: null, spread: null }, liq: null }) },
+    ETH: {
+      snapshot: snap("ETH", { mark: 2050 }),
+      bars1h: bars([2100, 2080, 2060, 2040, 2050]),
+      oiRing: [{ t: NOW - 4 * H, oi: 100 }, { t: NOW - H, oi: 95 }, { t: NOW, oi: 90 }],
+      liq: { venue: "okx", windowMin: 120, longUsd: 2_500_000, shortUsd: 200_000, count: 3, events: [liqAt(90, "long", 1_000_000), liqAt(30, "long", 1_500_000), liqAt(10, "short", 200_000)] },
+      funding: fundingRows(6e-5),
+    },
+    BTC: { snapshot: snap("BTC", { mark: 101 }), bars1h: bars([100, 100, 100, 100, 100]), funding: fundingRows(6e-5, 4) },
+    SOL: { snapshot: snap("SOL", { funding: { hl: -15, binance: null, bybit: null, okx: null, spread: null }, liq: null }), funding: fundingRows(6e-5).slice(-20) },
   });
-  const cases: Array<[string, ThesisCheck, "supported" | "contradicted" | "unknown", number | null]> = [
+  const cases: Array<[string, ThesisCheck, "supported" | "contradicted" | "unknown", number | string | null]> = [
     ["price above level", { kind: "price_vs_level", asset: "ETH", op: ">", level: 2000 }, "supported", 2050],
     ["price below level", { kind: "price_vs_level", asset: "ETH", op: "<", level: 2000 }, "contradicted", 2050],
     ["untracked coin", { kind: "price_vs_level", asset: "DOGE", op: "<", level: 1 }, "unknown", null],
@@ -184,13 +254,31 @@ describe("check evaluators", () => {
     ["funding negative on SOL", { kind: "funding_sign", asset: "SOL", sign: "negative" }, "supported", -15],
     ["funding extreme", { kind: "metric_threshold", series: "funding_apr:ETH", op: ">=", value: 40 }, "contradicted", 12],
     ["missing venue", { kind: "metric_threshold", series: "funding_apr_bybit:ETH", op: ">", value: 0 }, "unknown", null],
-    ["liquidations", { kind: "metric_threshold", series: "liq_long_1h_usd:ETH", op: ">", value: 1e6 }, "supported", 2e6],
+    ["liquidations metric", { kind: "metric_threshold", series: "liq_long_1h_usd:ETH", op: ">", value: 1e6 }, "supported", 2e6],
     ["no liq feed", { kind: "metric_threshold", series: "liq_long_1h_usd:SOL", op: ">", value: 0 }, "unknown", null],
     ["OI change from the ring", { kind: "oi_change", asset: "ETH", window_h: 4, op: "<=", pct: -5 }, "supported", -10],
     ["OI change from the snapshot", { kind: "oi_change", asset: "BTC", window_h: 4, op: "<", pct: 0 }, "supported", -5],
     ["OI change, no data for the window", { kind: "oi_change", asset: "BTC", window_h: 12, op: "<", pct: 0 }, "unknown", null],
-    ["rel move vs BTC", { kind: "rel_move", asset: "ETH", vs: "BTC", window_h: 4, op: "<", pct: 0 }, "supported", (2050 / 2100 - 1) * 100 - 1],
-    ["rel move, no bars for vs", { kind: "rel_move", asset: "ETH", vs: "SOL", window_h: 4, op: "<", pct: 0 }, "unknown", null],
+    ["OI down with price down", { kind: "oi_change", asset: "ETH", window_h: 4, op: "<", pct: 0, price_dir: "down" }, "supported", "OI -10%, price -2.38%"],
+    ["OI down but price not up", { kind: "oi_change", asset: "ETH", window_h: 4, op: "<", pct: 0, price_dir: "up" }, "contradicted", "OI -10%, price -2.38%"],
+    ["OI with price_dir, no bars for the window", { kind: "oi_change", asset: "ETH", window_h: 24, op: "<", pct: 0, price_dir: "down" }, "unknown", null],
+    ["OI with price_dir, no OI for the window", { kind: "oi_change", asset: "SOL", window_h: 4, op: "<", pct: 0, price_dir: "down" }, "unknown", null],
+    ["vs BTC", { kind: "vs_btc", asset: "ETH", window_h: 4, op: "<", pct: 0 }, "supported", (2050 / 2100 - 1) * 100 - 1],
+    ["vs BTC, beats it", { kind: "vs_btc", asset: "ETH", window_h: 4, op: ">", pct: -2 }, "contradicted", (2050 / 2100 - 1) * 100 - 1],
+    ["vs BTC, no bars for the coin", { kind: "vs_btc", asset: "SOL", window_h: 4, op: "<", pct: 0 }, "unknown", null],
+    ["vs BTC, window past the bars", { kind: "vs_btc", asset: "ETH", window_h: 48, op: "<", pct: 0 }, "unknown", null],
+    ["funding z high", { kind: "funding_z", asset: "ETH", lookback_h: 48, op: ">=", z: 2.5 }, "supported", 10],
+    ["funding z not under", { kind: "funding_z", asset: "ETH", lookback_h: 48, op: "<", z: 2 }, "contradicted", 10],
+    ["funding z, latest row stale", { kind: "funding_z", asset: "BTC", lookback_h: 48, op: ">", z: 0 }, "unknown", null],
+    ["funding z, too few rows", { kind: "funding_z", asset: "SOL", lookback_h: 48, op: ">", z: 0 }, "unknown", null],
+    ["funding z, no funding history (the watch)", { kind: "funding_z", asset: "DOGE", lookback_h: 48, op: ">", z: 0 }, "unknown", null],
+    ["liquidations covered, over", { kind: "liquidations", asset: "ETH", side: "long", window_h: 1, op: ">=", usd: 1e6 }, "supported", 1_500_000],
+    ["liquidations covered, under", { kind: "liquidations", asset: "ETH", side: "long", window_h: 2, op: ">", usd: 3e6 }, "contradicted", 2_500_000],
+    ["liquidations short side", { kind: "liquidations", asset: "ETH", side: "short", window_h: 1, op: "<=", usd: 0 }, "contradicted", 200_000],
+    ["liquidations partial feed, above already met", { kind: "liquidations", asset: "ETH", side: "long", window_h: 4, op: ">", usd: 2e6 }, "supported", 2_500_000],
+    ["liquidations partial feed, below already broken", { kind: "liquidations", asset: "ETH", side: "long", window_h: 4, op: "<", usd: 1e6 }, "contradicted", 2_500_000],
+    ["liquidations partial feed, undecided", { kind: "liquidations", asset: "ETH", side: "long", window_h: 4, op: "<", usd: 5e6 }, "unknown", null],
+    ["liquidations, no feed", { kind: "liquidations", asset: "SOL", side: "long", window_h: 1, op: ">", usd: 0 }, "unknown", null],
     ["event checks", { kind: "event_exists", query: "ETF", since_h: 24 }, "unknown", null],
     ["unknown", { kind: "unknown" }, "unknown", null],
   ];
@@ -199,6 +287,7 @@ describe("check evaluators", () => {
       const r = evaluateCheck(check, T);
       expect(r.status).toBe(status);
       if (value == null) expect(r.evidence?.value ?? null).toBeNull();
+      else if (typeof value === "string") expect(r.evidence!.value).toBe(value);
       else expect(r.evidence!.value as number).toBeCloseTo(value, 4);
     });
 });
@@ -357,12 +446,12 @@ describe("migration", () => {
 // ---------- routes ----------
 
 describe("routes", () => {
-  async function setup() {
+  async function setup(env: Record<string, string> = {}) {
     const kv = new MemoryKv();
     const ks = new KeyStore(kv);
     const writeKey = (await ks.create("claude", ["journal:read", "journal:write"])).key;
     const readKey = (await ks.create("reader", ["journal:read"])).key;
-    const app = createApp({ env: {}, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW } });
+    const app = createApp({ env, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW } });
     const call = (path: string, init: { method?: string; key?: string; json?: unknown } = {}) =>
       app(new Request(`https://desk.example${path}`, { method: init.method ?? "GET", headers: init.key ? { authorization: `Bearer ${init.key}` } : {}, body: init.json === undefined ? undefined : JSON.stringify(init.json) }));
     return { kv, call, writeKey, readKey };
@@ -407,5 +496,65 @@ describe("routes", () => {
     expect([bad.status, (await bad.json()).code]).toEqual([422, "retire_not_live"]);
     expect((await call(`/api/v1/thesis/${out.thesis.id}/close`, { method: "POST", key: writeKey, json: { reason: "x" } })).status).toBe(403);
     expect((await call("/api/v1/thesis/asset/SOL", { key: readKey })).status).toBe(404);
+  });
+
+  // THESIS_AGENT_KEY: the research routine's env-held key (src/agent/api.ts). Thesis list, read and revise only.
+  const ENV_KEY = "k".repeat(16) + "0123456789abcdef"; // 32 characters
+  const others: Array<[string, string, unknown?]> = [
+    ["GET", "/api/v1"],
+    ["GET", "/api/v1/tools"],
+    ["GET", "/api/v1/journal"],
+    ["POST", "/api/v1/journal", { raw: "x" }],
+    ["GET", "/api/v1/journal/j1"],
+    ["PATCH", "/api/v1/journal/j1", { raw: "x" }],
+    ["POST", "/api/v1/journal/j1/trades", { trade_id: "t" }],
+    ["GET", "/api/v1/propr/account"],
+    ["GET", "/api/v1/propr/positions"],
+    ["GET", "/api/v1/propr/orders"],
+    ["POST", "/api/v1/propr/ladder", { coin: "ETH" }],
+    ["POST", "/api/v1/propr/cancel", {}],
+    ["POST", "/api/v1/propr/close", {}],
+    ["POST", "/api/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" }],
+  ];
+
+  test("THESIS_AGENT_KEY lists, reads and revises theses as agent", async () => {
+    const { call, kv } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
+    const r = await call("/api/v1/thesis/asset/ETH/revise", { method: "POST", key: ENV_KEY, json: body });
+    expect(r.status).toBe(201);
+    expect((await r.json()).revision.author).toBe("agent");
+    expect((await call("/api/v1/thesis/asset/ETH", { key: ENV_KEY })).status).toBe(200);
+    expect((await (await call("/api/server?__path=/api/v1/thesis&status=open", { key: ENV_KEY })).json()).items).toHaveLength(1);
+    const log = (await readAudit(kv, 10)) as Array<{ key_id: string | null; tool: string }>;
+    expect(log.filter((a) => a.key_id === "env:THESIS_AGENT_KEY").map((a) => a.tool).sort()).toEqual(["thesis_list", "thesis_read", "thesis_revise"]);
+  });
+
+  test("THESIS_AGENT_KEY is refused on close and on every other agent route", async () => {
+    const { call, writeKey } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
+    const created = await (await call("/api/v1/thesis/asset/ETH/revise", { method: "POST", key: writeKey, json: body })).json();
+    const close = await call(`/api/v1/thesis/${created.thesis.id}/close`, { method: "POST", key: ENV_KEY, json: { reason: "x" } });
+    expect([close.status, (await close.json()).code]).toEqual([403, "operator_only"]);
+    for (const [method, path, json] of others) {
+      const r = await call(path, { method, key: ENV_KEY, json });
+      expect([path, r.status, (await r.json()).code]).toEqual([path, 403, "thesis_key_scope"]);
+    }
+    // A thesis path that is no route: no tool to reach.
+    expect((await call("/api/v1/thesis/asset/ETH", { method: "DELETE", key: ENV_KEY })).status).toBe(404);
+    expect((await call("/api/v1/thesis")).status).toBe(401);
+  });
+
+  test("THESIS_AGENT_KEY is off when unset or shorter than 32 characters; tsk_ keys are unchanged", async () => {
+    for (const env of [{}, { THESIS_AGENT_KEY: ENV_KEY.slice(1) }, { THESIS_AGENT_KEY: "   " }] as Array<Record<string, string>>) {
+      const { call, writeKey, readKey } = await setup(env);
+      expect((await call("/api/v1/thesis", { key: ENV_KEY })).status).toBe(401);
+      expect((await call("/api/v1/thesis", { key: ENV_KEY.slice(1) })).status).toBe(401);
+      expect((await call("/api/v1/thesis/asset/ETH/revise", { method: "POST", key: writeKey, json: body })).status).toBe(201);
+      expect((await call("/api/v1/thesis", { key: readKey })).status).toBe(200);
+    }
+    // Set: a near miss is not the key; tsk_ keys keep every route their scopes allow.
+    const { call, writeKey } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
+    expect((await call("/api/v1/thesis", { key: ENV_KEY.slice(0, -1) + "X" })).status).toBe(401);
+    expect((await call("/api/v1/thesis", { key: `${ENV_KEY}x` })).status).toBe(401);
+    expect((await call("/api/v1/journal", { key: writeKey })).status).toBe(200);
+    expect((await call("/api/v1/tools", { key: writeKey })).status).toBe(200);
   });
 });

@@ -359,6 +359,10 @@ bun run agent audit 20
 Against production, run them with the Redis env (`vercel env pull`). In Claude, add the MCP server
 `https://<your deployment>/api/mcp` with the header `Authorization: Bearer tsk_...`.
 
+| Variable | What it sets |
+|---|---|
+| `THESIS_AGENT_KEY` | an env-held bearer secret for the research routine (`prompts/routine.md`), which reads it from the Vercel project with the Vercel connector, as the radar reads `RADAR_READ_KEY`. `Authorization: Bearer <THESIS_AGENT_KEY>` lists, reads and revises theses (`GET /api/v1/thesis`, `GET /api/v1/thesis/:kind/:key`, `POST /api/v1/thesis/:kind/:key/revise`) as author `agent`, and nothing else: close, every other `/api/v1` route and `/api/mcp` answer 403. Off when unset or shorter than 32 characters (`openssl rand -hex 32`). `tsk_` keys are unaffected |
+
 | MCP tool | REST | scope |
 |---|---|---|
 | `journal_add_entry` | `POST /api/v1/journal` | journal:write |

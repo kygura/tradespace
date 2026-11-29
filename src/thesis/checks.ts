@@ -1,26 +1,42 @@
 // Claim checks against tradespace's own tape: the Fly watch's per-coin snapshot (src/watch/measure.ts), its closed 1h
-// bars and its Hyperliquid OI ring. Pure: the tape is built by the caller (tapeFromTick) and passed in, so tests need no
+// bars, its Hyperliquid OI ring and OKX's liquidation fills. Pure: the tape is built by the caller (tapeFromTick) and passed in, so tests need no
 // network. Missing data is `unknown`, never a contradiction.
 import { pctChange } from "../watch/measure.ts";
 import type { CoinRaw, CoinSnapshot } from "../watch/types.ts";
-import type { Bar, OiPoint } from "../types.ts";
+import { zRobust } from "../stats.ts";
+import type { Bar, LiqSummary, OiPoint } from "../types.ts";
 import type { CmpOp, LedgerClaim, LedgerClaimStatus, Metric, ThesisCheck, ThesisEvidence } from "./contract.ts";
 
 const H = 3_600_000;
 
-/** One coin as the watch saw it this tick. `bars1h` oldest first; `oiRing` is Hyperliquid OI in coins over ~25h. */
-export type CoinTape = { snapshot: CoinSnapshot; bars1h: Bar[]; oiRing: OiPoint[] };
+/**
+ * One coin as the watch saw it this tick. `bars1h` oldest first; `oiRing` is Hyperliquid OI in coins over ~25h; `liq`
+ * OKX's liquidation fills (up to 24h, src/sources/okx.ts), null when OKX did not answer. `funding`: hourly funding
+ * rates (fractions, oldest first) for funding_z; the watch does not collect a funding history, so it is absent there
+ * and funding_z reads unknown.
+ */
+export type CoinTape = { snapshot: CoinSnapshot; bars1h: Bar[]; oiRing: OiPoint[]; liq?: LiqSummary | null; funding?: Array<{ t: number; rate: number }> };
 /** Everything a recheck reads. `now` is the tick's time (ms). */
 export type Tape = { now: number; coins: Record<string, CoinTape> };
 
 export type CheckResult = { status: "supported" | "contradicted" | "unknown"; evidence?: ThesisEvidence };
 
-/** The tape from one watch tick (src/watch-cli.ts): the snapshots, the raw 1h bars and the OI ring per coin. */
-export function tapeFromTick(now: number, coins: Record<string, CoinSnapshot>, raws: Pick<CoinRaw, "coin" | "bars1h">[], rings: Record<string, OiPoint[]>): Tape {
+/** The tape from one watch tick (src/watch-cli.ts): the snapshots, the raw 1h bars and liquidations, the OI ring per coin. */
+export function tapeFromTick(now: number, coins: Record<string, CoinSnapshot>, raws: Pick<CoinRaw, "coin" | "bars1h" | "liq">[], rings: Record<string, OiPoint[]>): Tape {
   const out: Tape = { now, coins: {} };
-  for (const [coin, snapshot] of Object.entries(coins)) out.coins[coin] = { snapshot, bars1h: raws.find((r) => r.coin === coin)?.bars1h ?? [], oiRing: rings[coin] ?? [] };
+  for (const [coin, snapshot] of Object.entries(coins)) {
+    const raw = raws.find((r) => r.coin === coin);
+    out.coins[coin] = { snapshot, bars1h: raw?.bars1h ?? [], oiRing: rings[coin] ?? [], liq: raw?.liq ?? null };
+  }
   return out;
 }
+
+/** funding_z: the latest funding row must be this recent, and needs max(24, lookback/2) rows before it (hypertrade's rule). */
+const FUNDING_FRESH_MS = 3 * H;
+const fundingMinN = (lookbackH: number) => Math.max(24, Math.ceil(lookbackH / 2));
+/** The z floor on hourly funding (src/features.ts): HL sits on its 0.00125 %/h baseline most hours. */
+const FUNDING_SIGMA_FLOOR = 5e-6;
+const signedPct = (v: number) => `${v > 0 ? "+" : ""}${r(v, 2)}%`;
 
 export const cmp = (a: number, op: CmpOp, b: number) => (op === ">" ? a > b : op === ">=" ? a >= b : op === "<" ? a < b : a <= b);
 const r = (x: number, dp = 6) => Math.round(x * 10 ** dp) / 10 ** dp;
@@ -78,7 +94,8 @@ export function oiChangeOver(c: CoinTape, window_h: number): number | null {
 
 /**
  * Evaluates a check against the tape: supported when the condition holds, contradicted when it does not, unknown when
- * the tape lacks the data (a coin the watch does not track, a venue that did not answer, too few bars, an event check).
+ * the tape lacks the data (a coin the watch does not track, a venue that did not answer, too few bars, no funding
+ * history, an event check).
  */
 export function evaluateCheck(check: ThesisCheck, tape: Tape): CheckResult {
   const ts = new Date(tape.now).toISOString();
@@ -102,7 +119,13 @@ export function evaluateCheck(check: ThesisCheck, tape: Tape): CheckResult {
     case "oi_change": {
       const c = tape.coins[check.asset];
       const v = c ? oiChangeOver(c, check.window_h) : null;
-      return v == null ? { status: "unknown" } : out(cmp(v, check.op, check.pct), v, `OI % change ${check.window_h}h ${check.asset}`);
+      if (v == null) return { status: "unknown" };
+      const dir = check.price_dir;
+      if (!dir) return out(cmp(v, check.op, check.pct), v, `OI % change ${check.window_h}h ${check.asset}`);
+      // Price over the same window from the coin's 1h bars; a flat price matches neither direction.
+      const px = moveOver(c!, check.window_h, tape.now);
+      if (px == null) return { status: "unknown" };
+      return out(cmp(v, check.op, check.pct) && (dir === "up" ? px > 0 : px < 0), `OI ${signedPct(v)}, price ${signedPct(px)}`, `OI and price % change ${check.window_h}h ${check.asset}`);
     }
     case "price_held": {
       const c = tape.coins[check.asset];
@@ -114,13 +137,38 @@ export function evaluateCheck(check: ThesisCheck, tape: Tape): CheckResult {
       const breach = bars.find((b) => !cmp(b.c, check.op, check.level));
       return out(!breach, breach ? breach.c : bars.at(-1)!.c, `1h closes ${check.asset} over ${check.window_h}h${breach ? `, broke at ${new Date(breach.t + H).toISOString()}` : ""}`);
     }
-    case "rel_move": {
+    case "vs_btc": {
       const a = tape.coins[check.asset];
-      const b = tape.coins[check.vs];
+      const b = tape.coins.BTC;
       const ma = a ? moveOver(a, check.window_h, tape.now) : null;
       const mb = b ? moveOver(b, check.window_h, tape.now) : null;
       if (ma == null || mb == null) return { status: "unknown" };
-      return out(cmp(ma - mb, check.op, check.pct), ma - mb, `${check.asset} % move minus ${check.vs} over ${check.window_h}h`);
+      return out(cmp(ma - mb, check.op, check.pct), ma - mb, `${check.asset} % move minus BTC over ${check.window_h}h`);
+    }
+    case "funding_z": {
+      const rows = tape.coins[check.asset]?.funding;
+      const last = rows?.at(-1);
+      if (!rows || !last || tape.now - last.t > FUNDING_FRESH_MS) return { status: "unknown" };
+      const base = rows.filter((x) => x.t < last.t && x.t >= last.t - check.lookback_h * H).map((x) => x.rate);
+      const z = zRobust(last.rate, base, FUNDING_SIGMA_FLOOR, fundingMinN(check.lookback_h));
+      if (z == null || !Number.isFinite(z)) return { status: "unknown" };
+      return out(cmp(r(z, 2), check.op, check.z), r(z, 2), `hyperliquid funding z over ${check.lookback_h}h ${check.asset}`);
+    }
+    case "liquidations": {
+      const liq = tape.coins[check.asset]?.liq;
+      if (!liq?.events) return { status: "unknown" };
+      const from = tape.now - check.window_h * H;
+      const sum = Math.round(liq.events.reduce((a, e) => (e.side === check.side && e.t >= from && e.t <= tape.now ? a + e.usd : a), 0));
+      const ok = cmp(sum, check.op, check.usd);
+      // OKX returns its newest fills; the window is covered when the oldest one it sent is at or before the window's start.
+      const covered = liq.windowMin * 60_000 >= check.window_h * H;
+      const label = `${liq.venue} ${check.side} liquidations USD ${check.window_h}h ${check.asset}`;
+      if (covered) return out(ok, sum, label);
+      // A partial feed: the sum is a lower bound, so it decides only an "above" already met or a "below" already broken.
+      const above = check.op === ">" || check.op === ">=";
+      if (above && ok) return out(true, sum, `${label} (partial feed, a lower bound)`);
+      if (!above && !ok) return out(false, sum, `${label} (partial feed, a lower bound)`);
+      return { status: "unknown" };
     }
     case "event_exists":
     case "unknown":

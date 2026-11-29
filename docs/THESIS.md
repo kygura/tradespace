@@ -35,27 +35,38 @@ Code: `src/thesis/`: `contract.ts` (types and the trust-boundary guards), `store
 
 ## Check kinds
 
-`op` is one of `>`, `>=`, `<`, `<=`. Everything is read from the watch's tick (`src/watch/`): the coin's snapshot
-(`src/watch/measure.ts`), its closed 1h bars (45 days) and its Hyperliquid OI ring (25 h, in coins). A coin the watch
-does not track, a venue that did not answer or too few bars is `unknown`, never a contradiction.
+The same kinds, field names and bounds as hypertrade's (`ThesisCheckSchema` in its `src/shared/intel.ts`), so one
+research prompt can write checks for either app; only `metric_threshold` series are each app's own. `op` is one of `>`,
+`>=`, `<`, `<=`; hours are whole. Everything is read from the watch's tick (`src/watch/`): the coin's snapshot
+(`src/watch/measure.ts`), its closed 1h bars (45 days), its Hyperliquid OI ring (25 h, in coins) and OKX's liquidation
+fills (up to 24 h). A coin the watch does not track, a venue that did not answer, a window past the data or a kind this
+app has no data for is `unknown`, never a contradiction; the shape still validates.
 
 | kind | fields | reads |
 |---|---|---|
 | `price_vs_level` | `asset`, `op`, `level` (> 0) | Hyperliquid mark |
-| `price_held` | `asset`, `op`, `level`, `window_h` (1 to 1080) | every closed 1h close in the last `window_h` hours; unknown unless all are there |
+| `price_held` | `asset`, `op`, `level` (> 0), `window_h` (1 to 2160) | every closed 1h close in the last `window_h` hours; unknown unless all are there |
 | `funding_sign` | `asset`, `sign` (`positive`, `negative`) | Hyperliquid funding |
-| `oi_change` | `asset`, `window_h` (1 to 2160), `op`, `pct` | % change of Hyperliquid OI in coins from the ring (windows up to 24 h); else the snapshot's 1h/4h/24h reading (CEX fallback) for those windows |
-| `rel_move` | `asset`, `vs` (default `BTC`), `window_h` (1 to 1080), `op`, `pct` | the asset's % move from the 1h close `window_h` ago to the mark, minus `vs`'s |
+| `funding_z` | `asset`, `lookback_h` (24 to 2160), `op`, `z` | robust z (median, MAD, floor 5e-6/h) of the latest hourly funding against the `lookback_h` hours before it, needing max(24, `lookback_h`/2) prior rows and a latest row under 3 h old. **The watch collects no funding history, so it is always `unknown` here** (the evaluator reads `CoinTape.funding` when a caller supplies it) |
+| `oi_change` | `asset`, `window_h` (1 to 2160), `op`, `pct`, `price_dir` (optional: `up`, `down`) | % change of Hyperliquid OI in coins from the ring (windows up to 24 h); else the snapshot's 1h/4h/24h reading (CEX fallback) for those windows. With `price_dir`, price over the same window (1h close `window_h` ago to the mark) must also be up (> 0) or down (< 0); a flat price matches neither |
+| `vs_btc` | `asset`, `window_h` (1 to 2160), `op`, `pct` | the asset's % move from the 1h close `window_h` ago to the mark, minus BTC's, in percentage points |
+| `liquidations` | `asset`, `side` (`long`, `short`), `window_h` (1 to 2160), `op`, `usd` (≥ 0) | summed USD of OKX liquidation fills on that side in the window. Covered when the oldest fill OKX sent is at or before the window's start; otherwise (and for any window over 24 h) the sum is a lower bound and decides only a met `>`/`>=` or a broken `<`/`<=` |
 | `metric_threshold` | `series` (`<metric>:<COIN>`), `op`, `value` | a snapshot field, below |
-| `event_exists` | `query` (up to 200), `since_h` | accepted for compatibility; tradespace has no event feed, always `unknown` |
-| `unknown` | `reason` (optional) | always `unknown` |
+| `event_exists` | `query` (up to 200), `since_h` (1 to 2160) | accepted for compatibility; tradespace has no event feed, always `unknown` |
+| `unknown` | `reason` (optional, up to 300) | always `unknown` |
 
 `metric_threshold` metrics: `funding_apr` (Hyperliquid, annualized %; a funding extreme is `funding_apr:ETH >= 40`),
 `funding_apr_binance`, `funding_apr_bybit`, `funding_apr_okx`, `funding_spread`, `z_15m`, `z_1h`, `atr_1h_pct`,
 `atr_1d_pct`, `chg_1h`, `chg_4h`, `chg_24h`, `oi_1h`, `oi_4h`, `oi_24h`, `ls_accounts`, `ls_top`, `taker_buy_1h`,
 `taker_buy_4h`, `liq_long_1h_usd`, `liq_short_1h_usd`. An unknown metric is refused at the boundary (400).
 
-Not built: checks on the regime or on `src/levels.ts` levels, event checks.
+**Stored `rel_move` checks.** Before the shared contract tradespace had `rel_move {asset, vs, window_h, op, pct}`. It is
+no longer accepted as input, but stored documents keep loading: every read maps it (`upgradeStoredCheck`, applied by
+`ThesisStore` on read and inside each compare-and-set), so the next write stores the new shape. `vs` BTC (or absent)
+becomes `vs_btc` with the same fields; any other `vs` has no equivalent and becomes an `unknown` check whose `reason`
+states the old check.
+
+Not built: checks on the regime or on `src/levels.ts` levels, event checks, a funding history for `funding_z`.
 
 ## Lifecycle
 
@@ -125,6 +136,13 @@ Same handlers, author `agent`, every call in the audit log.
 Closing is operator-only: `POST /api/v1/thesis/:id/close` answers 403 `operator_only`. MCP refusals come back as a
 tool error whose text carries the same `{error, code}` or `{error, field}`.
 
+**`THESIS_AGENT_KEY`** (env, at least 32 characters; off when unset or shorter): `Authorization: Bearer
+<THESIS_AGENT_KEY>` is accepted, compared in constant time, on the three REST thesis routes above and nowhere else. It
+lists, reads and revises as author `agent`, and is audited as `env:THESIS_AGENT_KEY`. Close answers 403
+`operator_only`; every other `/api/v1` route, `/api/v1/tools` and `/api/mcp` answer 403 `thesis_key_scope`; it never
+carries a trade scope. It exists so the research routine can read a plain variable from the Vercel project at run time
+(the `RADAR_READ_KEY` pattern) instead of holding a minted `tsk_` key. `tsk_` keys work as before.
+
 ## Recheck (the Fly watch, every 5 minutes)
 
 `src/watch-cli.ts`, after collection and the tick, when the watch has the desk's store (`KV_REST_API_URL` or
@@ -178,5 +196,6 @@ the row's review-by date). Nothing of the old code was removed: the page and its
 
 `prompts/routine.md`, section "Theses: the ledger, every run": read the open theses before acting, research what
 changed since the head revision, submit at most one revision per subject per run with cited URLs and a checkable
-invalidation, through the agent API with `TRADESPACE_API_KEY` (a `journal:read`, `journal:write` key) at
-`TRADESPACE_URL`.
+invalidation, through the agent API with `THESIS_AGENT_KEY`, read from the tradespace Vercel project with the Vercel
+connector, at `https://tradespace-projects-8bb1.vercel.app`; `TRADESPACE_API_KEY` (a `journal:read`, `journal:write`
+`tsk_` key) at `TRADESPACE_URL` is the fallback.

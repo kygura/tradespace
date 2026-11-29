@@ -6,7 +6,7 @@ import type { Scope } from "../core/auth.ts";
 import { KINDS, NotFound, parseAddInput, parseSearch, type AgentJournal } from "../core/journal.ts";
 import { placeLadder, proprAccount, proprCancel, proprClose, proprOrders, proprPositions, type Caller, type TradeCtx } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
-import { CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
+import { CHECK_KINDS, CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
 import { thesisService } from "../thesis/service.ts";
 
 export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number };
@@ -48,8 +48,8 @@ const SUBJECT = {
 };
 const CHECK = {
   type: "object",
-  description: `What code checks against the watch's tape. For an invalidation it is TRUE when the thesis is wrong. Kinds: price_vs_level {asset, op, level}; price_held {asset, op, level, window_h} (every closed 1h bar in the window); funding_sign {asset, sign: positive|negative} (Hyperliquid); oi_change {asset, window_h, op, pct}; rel_move {asset, vs (default BTC), window_h, op, pct} (% move minus vs's % move); metric_threshold {series: "<metric>:<COIN>", op, value} with metric one of ${METRICS.join(", ")}; event_exists {query, since_h} (always unknown here); unknown {reason?}. op is one of ${CMP_OPS.join(" ")}.`,
-  properties: { kind: { type: "string", enum: ["price_vs_level", "price_held", "funding_sign", "oi_change", "rel_move", "metric_threshold", "event_exists", "unknown"] } },
+  description: `What code checks against the watch's tape. For an invalidation it is TRUE when the thesis is wrong. Kinds (hypertrade's, same shapes): price_vs_level {asset, op, level}; price_held {asset, op, level, window_h} (every closed 1h close in the window); funding_sign {asset, sign: positive|negative} (Hyperliquid); funding_z {asset, lookback_h (24 to 2160), op, z} (robust z of the latest hourly funding; no funding history here yet, so unknown); oi_change {asset, window_h, op, pct, price_dir?: up|down} (price_dir: price over the same window must also have moved that way); vs_btc {asset, window_h, op, pct} (% move minus BTC's % move, percentage points); liquidations {asset, side: long|short, window_h, op, usd} (OKX fills, up to 24h); metric_threshold {series: "<metric>:<COIN>", op, value} with metric one of ${METRICS.join(", ")}; event_exists {query, since_h} (always unknown here); unknown {reason?}. op is one of ${CMP_OPS.join(" ")}. Hours are whole, 1 to 2160.`,
+  properties: { kind: { type: "string", enum: [...CHECK_KINDS] } },
   required: ["kind"],
 };
 const REVISION = {
