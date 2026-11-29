@@ -68,7 +68,7 @@ Narrative files: `narratives/<slug>.json`. Required: `odds` (0 to 1, the chance 
 
 The app keeps one living thesis per asset or theme (docs/THESIS.md): append-only revisions, claims that each carry a machine check, and evidence. You have no memory of earlier runs; the ledger is your memory, and code, not you, checks every claim against the watch's tape every 5 minutes. It also attaches the watch's signals and the scan's narrative tags to a coin's open thesis as `record` evidence.
 
-You reach it through the app's agent API at `https://tradespace-projects-8bb1.vercel.app`: always that domain, never a specific deployment URL. The key is `THESIS_AGENT_KEY`: load `mcp__Vercel__filter_project_envs` with ToolSearch and read the variable `THESIS_AGENT_KEY` (target production) from the Vercel project prj_rA6AcFOlm7do206Elb4owtswVluX (team team_KxXs0T21TtNX9YaD7rfQQ8BF, projects-8bb1). It lists, reads and revises theses and lists and acks radar signals (with their verdicts), nothing else. The key is never copied into a message, note, file or commit: keep it in a shell variable for the calls below.
+You reach it through the app's agent API at `https://tradespace-projects-8bb1.vercel.app`: always that domain, never a specific deployment URL. The key is `THESIS_AGENT_KEY`: load `mcp__Vercel__filter_project_envs` with ToolSearch and read the variable `THESIS_AGENT_KEY` (target production) from the Vercel project prj_rA6AcFOlm7do206Elb4owtswVluX (team team_KxXs0T21TtNX9YaD7rfQQ8BF, projects-8bb1). It lists, reads and revises theses, lists and acks radar signals (with their verdicts) and reads the macro block, nothing else. The key is never copied into a message, note, file or commit: keep it in a shell variable for the calls below.
 
 If that read fails, fall back to a `tsk_` key holding `journal:read` and `journal:write`, the same keys and variable `bun run agent seed` uses: `TRADESPACE_API_KEY`, with the app's URL in `TRADESPACE_URL` (or the `thesis_*` tools if the tradespace MCP server is attached). Without either key, skip this section and say so in one summary line.
 
@@ -93,6 +93,18 @@ curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/thesis/asset/ETH"
 4. Closing a thesis is the owner's alone; never try.
 
 Add one summary line per revision posted: `COIN · rev N · stance · what changed`, and the invalidation in words.
+
+## Macro: read the block, do not search for it
+
+Rates, the Treasury curve, Fed net liquidity, the dollar, HY spreads, VIX and MOVE, stablecoin supply, ECB/BoJ/M2, the last CPI and NFP, the next FOMC/CPI/NFP with Polymarket's FOMC odds and the risk-off tells count are computed by code from keyless sources. Read them once per run, before the first signal, from the same API as the theses:
+
+```bash
+curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/macro"   # {asOf, lines[], tells{on,of,items[]}, gaps[], cachedAt?}; cached 30 min, ?fresh=1 refetches
+```
+
+- Quote a macro number only from `lines`, with its `[as-of]` date; never web-search one the block carries. A series marked STALE, `n/a`, or a source listed in `gaps` is missing: say so in a few words, do not fill it from a search.
+- `tells.on` of `tells.of` are the risk-off conditions that hold (net liquidity falling over 4 weeks, HY +25 bp over 4 weeks, VIX/MOVE z at 2 or more, dollar +2% over 4 weeks, FOMC hike odds at 60% or more). Three or more on, or a FOMC/CPI/NFP print inside a call's window, goes in the call's reason as a fact, never as a verdict.
+- Web search stays for what the block does not carry: the cause of a move, consensus for a print, news. If the call fails, carry on without macro and say so in one line.
 
 ## Per run
 

@@ -13,7 +13,7 @@ import { renderThesis } from "../src/intel/core/render.ts";
 import { sourceFor, weightFor } from "../src/intel/core/sources.ts";
 import { articleText, isoWeek, parseFeed, sitemapUrls, weekOnchainSlug } from "../src/intel/core/text.ts";
 import type { Evidence, SourceRead } from "../src/intel/core/types.ts";
-import { collectGlassnode, collectMarket, collectNotion, parseFredCsv } from "../src/intel/collect.ts";
+import { collectGlassnode, collectMarket, collectNotion } from "../src/intel/collect.ts";
 import { bookDepth, optionSkew } from "../src/intel/core/metrics.ts";
 import { seedThesis, updateThesis, type SeedFile } from "../src/intel/run.ts";
 import { INTEL_KEYS, IntelStore } from "../src/intel/store.ts";
@@ -336,7 +336,6 @@ describe("collectors", () => {
   test("book depth: notional within each band of the mid", () => {
     const d = bookDepth([[99, 1], [97, 1], [90, 1]], [[101, 2], [104, 1]]);
     expect(d!.bands.map((b) => [b.pct, b.bidUsd, b.askUsd])).toEqual([[1, 99, 202], [2, 99, 202], [5, 196, 306]]);
-    expect(parseFredCsv("DATE,X\n2026-11-01,.\n2026-11-02,1.5\n")).toEqual([{ t: Date.UTC(2026, 10, 2), v: 1.5 }]);
   });
 
   test("Notion: off without a token; the page's text when shared", async () => {

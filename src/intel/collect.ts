@@ -18,6 +18,7 @@
 import { getJson, postJson, settle, type Fetch } from "../http.ts";
 import { fetchBitcoinData } from "../cycle/sources.ts";
 import { oiChange } from "../features.ts";
+import { fetchFred } from "../macro.ts";
 import { binanceFunding, binanceOiHistory } from "../sources/binance.ts";
 import { bybitFunding, bybitOiHistory } from "../sources/bybit.ts";
 import { hlContexts, hlUrl } from "../sources/hyperliquid.ts";
@@ -415,28 +416,16 @@ async function orderBooks(fetchFn: Fetch): Promise<Snap> {
   return { source: "orderbook", kind: "flows", title: "BTC order book depth near the mid (Coinbase, Hyperliquid)", url: null, text: `${parts.join(". ")}.`, data };
 }
 
-/** FRED's keyless CSV for one series: the last value, and the values a week and a month before. */
-export function parseFredCsv(csv: string): Row[] {
-  const out: Row[] = [];
-  for (const line of csv.trim().split(/\r?\n/).slice(1)) {
-    const [d, v] = line.split(",");
-    const t = Date.parse(`${d}T00:00:00Z`);
-    const n = Number(v);
-    if (Number.isFinite(t) && v && v.trim() !== "." && Number.isFinite(n)) out.push({ t, v: n });
-  }
-  return out;
-}
-
 const FRED_SERIES = [
   ["DGS2", "2y Treasury", "%"],
   ["DGS10", "10y Treasury", "%"],
   ["DTWEXBGS", "Broad dollar index", ""],
 ] as const;
 
+/** The last value of each series and the values a week and a month before, over src/macro.ts's FRED fetch. */
 async function fred(fetchFn: Fetch, now: number): Promise<Snap> {
-  const from = new Date(now - 45 * DAY).toISOString().slice(0, 10);
   // One request per series; a missing series costs only its line.
-  const rows = await Promise.all(FRED_SERIES.map(async ([id]) => (await settle(getText(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}&cosd=${from}`, fetchFn).then(parseFredCsv))) as { ok: true; value: Row[] } | { ok: false; error: string }));
+  const rows = await Promise.all(FRED_SERIES.map(([id]) => settle(fetchFred(fetchFn, id, new Date(now), 45))));
   const parts: string[] = [];
   const data: Record<string, number | string | null> = {};
   FRED_SERIES.forEach(([id, label, unit], i) => {
@@ -444,10 +433,12 @@ async function fred(fetchFn: Fetch, now: number): Promise<Snap> {
     const r = got.ok ? got.value : [];
     const last = r.at(-1);
     if (!last) return;
-    const wk = r.filter((x) => x.t <= last.t - 7 * DAY).at(-1);
-    const mo = r.filter((x) => x.t <= last.t - 28 * DAY).at(-1);
-    parts.push(`${label} ${last.v}${unit} on ${new Date(last.t).toISOString().slice(0, 10)}${wk ? ` (${wk.v}${unit} a week before` : ""}${mo ? `, ${mo.v}${unit} a month before)` : wk ? ")" : ""}`);
-    data[id.toLowerCase()] = last.v;
+    const lastT = Date.parse(`${last.date}T00:00:00Z`);
+    const before = (days: number) => r.filter((x) => Date.parse(`${x.date}T00:00:00Z`) <= lastT - days * DAY).at(-1);
+    const wk = before(7);
+    const mo = before(28);
+    parts.push(`${label} ${last.value}${unit} on ${last.date}${wk ? ` (${wk.value}${unit} a week before` : ""}${mo ? `, ${mo.value}${unit} a month before)` : wk ? ")" : ""}`);
+    data[id.toLowerCase()] = last.value;
   });
   if (!parts.length) throw new Error(`no FRED rows (${rows.map((x) => (x.ok ? "empty" : x.error)).join("; ")})`);
   return { source: "fred", kind: "macro", title: "Treasury yields and the dollar (FRED)", url: null, text: `${parts.join("; ")}.`, data };

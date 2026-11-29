@@ -335,6 +335,7 @@ book depth, yields, the calendar), so the model checks report figures against li
 (lean −2..+2 with its claim) and a weight from the catalog; the field's consensus is computed in code. Read only on the
 **Regime** screen (`GET /api/intel`), and the desk note reads it too.
 
+- `bun run macro [--json]` prints the keyless macro block (`src/macro.ts`: FRED rates, curve, net liquidity, dollar, HY/VIX/MOVE, Treasury DTS, Polymarket FOMC odds, DefiLlama stablecoins, ECB/BoJ/M2, last CPI/NFP, risk-off tells; a dead source is a `macro gaps` entry). The routine and the brief read it at `GET /api/v1/macro` (30-minute in-process cache) instead of searching the web for those numbers.
 - `bun run intel update [--if-new]` rewrites it; `show`, `collect` and `seed` are the other commands.
 - `.github/workflows/intel.yml` runs daily at 06:53 UTC, plus `--if-new` on Tuesday and Wednesday evenings.
   Same secrets as research; optional `NOTION_TOKEN` (secret), `INTEL_NOTION_PAGE_ID` and `INTEL_FEEDS` (variables).
@@ -378,7 +379,7 @@ Against production, run them with the Redis env (`vercel env pull`). In Claude, 
 
 | Variable | What it sets |
 |---|---|
-| `THESIS_AGENT_KEY` | an env-held bearer secret for the research routine (`prompts/routine.md`), which reads it from the Vercel project with the Vercel connector, as the radar reads `RADAR_READ_KEY`. `Authorization: Bearer <THESIS_AGENT_KEY>` lists, reads and revises theses (`GET /api/v1/thesis`, `GET /api/v1/thesis/:kind/:key`, `POST /api/v1/thesis/:kind/:key/revise`) as author `agent`, and lists and acks radar signals (`GET /api/v1/signals`, `POST /api/v1/signals/ack`, verdicts included), and nothing else: close, every other `/api/v1` route and `/api/mcp` answer 403. Off when unset or shorter than 32 characters (`openssl rand -hex 32`). `tsk_` keys are unaffected |
+| `THESIS_AGENT_KEY` | an env-held bearer secret for the research routine (`prompts/routine.md`), which reads it from the Vercel project with the Vercel connector, as the radar reads `RADAR_READ_KEY`. `Authorization: Bearer <THESIS_AGENT_KEY>` lists, reads and revises theses (`GET /api/v1/thesis`, `GET /api/v1/thesis/:kind/:key`, `POST /api/v1/thesis/:kind/:key/revise`) as author `agent`, lists and acks radar signals (`GET /api/v1/signals`, `POST /api/v1/signals/ack`, verdicts included) and reads the macro block (`GET /api/v1/macro`), and nothing else: close, every other `/api/v1` route and `/api/mcp` answer 403. Off when unset or shorter than 32 characters (`openssl rand -hex 32`). `tsk_` keys are unaffected |
 
 | MCP tool | REST | scope |
 |---|---|---|
@@ -392,6 +393,7 @@ Against production, run them with the Redis env (`vercel env pull`). In Claude, 
 | `thesis_revise` | `POST /api/v1/thesis/:kind/:key/revise` | journal:write |
 | `signals_list` | `GET /api/v1/signals?unreviewed=1&limit=&brief=1` | journal:read |
 | `signals_ack` | `POST /api/v1/signals/ack` `{ids:[...], verdicts?:{<id>:{verdict,side,kill,target?,reason}}}` | journal:write |
+| `macro_read` | `GET /api/v1/macro?fresh=1` | journal:read |
 | `verdicts_list` | `GET /api/v1/verdicts?graded=1&days=&brief=1` | journal:read |
 | `propr_account` | `GET /api/v1/propr/account` | trade:read |
 | `propr_positions`, `propr_orders` | `GET /api/v1/propr/positions`, `/orders?symbol=` | trade:read |
