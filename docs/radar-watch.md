@@ -28,7 +28,8 @@ journal's JSON file locally), the only store. Thresholds are starting values tha
 | Wake | the tradespace events routine's API trigger; ntfy only when that wake did not go (never in quiet hours) | the wake policy below |
 | Cooldowns | read from the desk's store (Upstash), never written | on a tick that fired a signal, when `KV_REST_API_URL` is set |
 
-A fired signal is an event at or above `wake.minSeverity` (`RADAR_WAKE_SEVERITY`, default `medium`).
+A fired signal is an event at or above `wake.minSeverity` (`RADAR_WAKE_SEVERITY`, default `medium`), plus the breadth
+sweep's items, which are `low` and always queued (below).
 
 ## Signal queue and wake policy
 
@@ -36,7 +37,7 @@ A fired signal is an event at or above `wake.minSeverity` (`RADAR_WAKE_SEVERITY`
 thesis ledger's write): the watch appends, the routine and the desk ack.
 
 ```
-signals:queue  { items: [newest first, at most 500], regime, profiles, updatedAt, lastWakeAt, fired }
+signals:queue  { items: [newest first, at most 500], regime, profiles, updatedAt, lastWakeAt, fired, breadth }
 item           { id: "2026-11-29T190020-BTC-move_2sigma", ts, severity, coin, kind, text, blocked, reviewedAt: null,
                  wakes, wokeAt, payload: { event, asset, snapshot, narratives, generatedAt } }
 ```
@@ -44,8 +45,8 @@ item           { id: "2026-11-29T190020-BTC-move_2sigma", ts, severity, coin, ki
 The payload is what the signal file held; the regime and the account profiles, the same for every signal of a tick,
 sit once on the queue. The id is the old file name, so a signal appended twice is one item. `lastWakeAt` and each
 item's `wakes` (how many wakes carried it) and `wokeAt` are what the wake policy decides from; `fired` is the watch's
-dedupe marks as of its last append. They live on the queue, not on the machine's disk, so Fly after a deploy and the
-Actions fallback decide from the same record.
+dedupe marks as of its last append, `breadth` the breadth sweep's state (below). They live on the queue, not on the
+machine's disk, so Fly after a deploy and the Actions fallback decide from the same record.
 
 Past 500 items, reviewed ones go first (oldest first); only when everything is unreviewed does the oldest medium go,
 before any high, and the watch logs how many. A write the store refuses keeps the tick's signals (and its wake record)
@@ -59,7 +60,9 @@ the stop-out locks only on a tick that fired something. A quiet tick (nothing fi
 command. The thesis pass runs every tick while a thesis is open (its claims are checked against each tick's tape:
 about 2 commands plus one per subject and one per open thesis); with none open it runs only when the thesis index moved,
 and once an hour. A simulated day of 2026-11-29's 60 signals averages 1.2 commands a tick for the queue
-(`test/signal-queue.test.ts`, which also counts an idle tick). Each ack is a read and a write on the Vercel side. The
+(`test/signal-queue.test.ts`, which also counts an idle tick). The breadth sweep adds no command of its own: its items
+and its state go in the tick's one compare-and-set, so it costs one write only on an hour whose sweep flags something
+new while nothing else is written (about 16 of the 24 hours on the replay below: ~0.06 commands a tick). Each ack is a read and a write on the Vercel side. The
 watch logs, once an hour, the store commands it sent and the wakes (`budget <hour>: N kv command(s), M wake(s)`).
 
 Each tick `queueWake` (pure, `src/watch/wake.ts`) wakes the routine when:
@@ -73,10 +76,12 @@ and outside quiet hours only, once the gap has passed:
    from when it fired or from the last wake that carried it (60, 120, 240 minutes); after three carries it is left to
    the idle wake, so a batch the routine never acks does not come back every hour; or
 3. a signal fired in quiet hours that no wake carried: the first tick after them drains it; or
-4. there has been no wake for `RADAR_IDLE_WAKE_H` (6) hours and anything is unreviewed or a thesis is open
-   (`idle: true`, possibly an empty batch): the liveness check for a quiet market.
+4. there has been no wake for `RADAR_IDLE_WAKE_H` (6) hours and anything above `low` is unreviewed or a thesis is
+   open (`idle: true`, possibly an empty batch): the liveness check for a quiet market.
 
-A wake carries every unreviewed signal: one line each with its id, then `{generatedAt, quiet, idle, reason, ids}`.
+`low` signals (the breadth sweep's, and any other low kind when `minSeverity` is `low`) never wake on their own, not
+even the idle wake: they wait in the queue and ride with the next wake. A wake carries every unreviewed signal, highest
+severity first (newest first within one): one line each with its id, then `{generatedAt, quiet, idle, reason, ids}`.
 Quiet hours (`RADAR_QUIET`, 23:00–09:00 Canary): the routine's final message is the phone push, so only a new high
 signal wakes it (he places orders while asleep, with stops set); everything else stays queued and goes at the first
 tick after, and the watch sends no ntfy. Signals on a coin cooling down after a stop-out ride along in the batch but
@@ -180,6 +185,50 @@ Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR
   closed 15m or 1h bar back across the near edge. A zone drawn while price is already past it does not arm until a
   fresh cross; an unfinished sweep expires.
 - **Level sweeps**: the scan's `sweepRead` on closed bars.
+- **Trap score** (`trap`, `src/watch/trap.ts`): hypertrade's `flow_diagnostics` "bull trap or real flow" score over
+  the last 24h, 0-100, with its components: funding heat (the window's mean funding as a z of the 6 days before it, 25
+  points), perp premium (the same on the premium HL settled funding on, 15), OI vs price (the flow regime: covering or
+  liquidation 20, crowded build 15, fresh positioning 7; OI in coins, HL ring else CEX), volume trend (24h notional
+  against the 24h before, 15 when it thins), bar participation (share of the volume on bars closing with the move, 15)
+  and extension (the move in sigmas of its own realized vol, 10). Under 1.5% it is `no move` (0). Labels: elevated at
+  55, mixed at 30. Informational only: it fires nothing and changes no severity. It sits on every snapshot and, as
+  `facts.trap` (score, label, regime, the components that scored as reasons), on `move_2sigma` and `crowded_asymmetry`
+  events. Same numbers as hypertrade's `rallyDiagnostics` on the same inputs (`test/breadth.test.ts`); its funding and
+  premium bases are the 7 days the watch holds, not 30.
+
+## Breadth sweep
+
+`src/watch/breadth.ts`, hypertrade's radar scan cut down to what should get a look at a market the watch does not
+track. Once per UTC hour, on the `metaAndAssetCtxs` answers the tick already fetched: the main perps and each HIP-3
+dex an asset in `radar/assets.json` trades on (today `xyz`), about 300 markets. The only added requests are one
+`perpsAtOpenInterestCap` per dex per hour (2 requests, weight 20 each, 40 an hour against Hyperliquid's 1,200 a
+minute). Every live perp outside `radar/assets.json` is flagged when it is:
+
+| Flag | When (defaults, `BREADTH` in `breadth.ts`) |
+| --- | --- |
+| `mover` | its 24h change (mark vs `prevDayPx`) is 3 robust sigmas from its dex's median (sigma floored at 1 point; at least 8 liquid markets on the dex), so a market-wide move is no mover |
+| `volume` | 24h volume at 3x the median of its own past days (at least 2 of the last 7) |
+| `oi_cap` | Hyperliquid lists it at its open-interest cap, with at least $1M OI |
+| `listing` | a market not seen before on a dex already known (a dex read for the first time is learnt silently) |
+| `rank` | it entered the top 30 by 24h volume against the day before's last read |
+
+Movers, volume and ranks count markets with at least $1M of 24h volume; the tracked assets count in the
+cross-section and ranks but are never flagged (their own triggers cover them). One `breadth` event per market per
+sweep carries every flag it newly raised, with the market's mark, 24h change and z, volume and its multiple, OI,
+funding and premium in `facts`; each flag goes at most once per market per UTC day (dedupe keys
+`<coin>|breadth|<flag>|<date>` in `fired`). The coin is the Hyperliquid name (`xyz:SNXX`), which the verdict check
+reads marks for. Severity `low`: always queued, whatever `minSeverity` is, never a wake by itself.
+
+State: the daily volume table (each market's last 24h-volume read on each of the last 8 UTC days), the markets and
+dexes seen, and when it last ran. The watch keeps it in memory and writes it as `breadth` on the queue document with
+the tick's signals (no command of its own); a fresh process (a deploy, the Actions fallback) takes it from the queue
+before its first tick, so a restart neither re-flags the book as new listings nor loses the volume history beyond the
+hours since the last write. A dex that fails a tick is neither read nor learnt that hour.
+
+Replay (14 days to 2026-11-29 of hourly sweeps over HL 1h candles for the 304 live main and `xyz` perps, OI caps not
+replayable): 44 items a day on average (29 to 53): 27 movers, 15 volume, 4 rank entrants, a listing every few days;
+about 16 of the 24 hourly sweeps flag something. The live cold start on 2026-11-29 flagged 11 movers and 1 market at
+its OI cap.
 
 ## What fires an event
 
@@ -200,6 +249,7 @@ and cooldown; the log keeps 7 days. The numbers below are the defaults; `config.
 | `liq_burst` | `liqUsd` ($1M) OKX liquidations in 1h, `liqOneSided` (80%) one side | medium | 2 h |
 | `line_close` | a closed 1h/4h/1d bar beyond a line in zones.json | high | once per bar |
 | `level_sweep` | the scan's level sweep on a closed bar | medium | once per bar |
+| `breadth` | the hourly breadth sweep flagged a market outside `radar/assets.json` (above) | low (never wakes) | each flag once per market per UTC day |
 | `narrative_crowded` | an open narrative on the asset is nearing resolution and positioning is crowded the other way (below) | high when it's within 2 days or flagged and both funding and long/short agree, else medium | 6 h per narrative |
 
 Events with a numeric cut carry `pastCut`, how far past the cut of their severity they are (1 = at it; hypertrade's
@@ -398,7 +448,7 @@ watcher's wakes and the scan's wakes; the hand-off of each summary to the Duet r
 ## Code
 
 `src/watch/assets.ts` (what it tracks), `narratives.ts` (confluence and `narrative_crowded`), `collect.ts` (fetches), `measure.ts` (snapshot), `clusters.ts` (estimated map), `sweep.ts` (state
-machine), `triggers.ts` (events and dedupe), `config.ts` (settings), `run.ts` (`tick`, pure), `queue.ts` (signal queue), `desk.ts` (a tick's store side: cooldown, queue, wake, thesis pass), `publish.ts` (signal
+machine), `trap.ts` (trap score), `breadth.ts` (breadth sweep), `triggers.ts` (events and dedupe), `config.ts` (settings), `run.ts` (`tick`, pure), `queue.ts` (signal queue), `desk.ts` (a tick's store side: cooldown, queue, wake, thesis pass), `publish.ts` (signal
 files and settings reads), `wake.ts` (wake policy and routine trigger), `src/watch-cli.ts` (service). Deploy: `deploy/fly-watch.sh`,
 `fly.toml`, `deploy/watch.Dockerfile`. Fallback: `.github/workflows/watch.yml`. Tests:
-`test/watch.test.ts`, `test/signal-queue.test.ts`, `test/assets.test.ts`, `test/narratives.test.ts`.
+`test/watch.test.ts`, `test/signal-queue.test.ts`, `test/breadth.test.ts`, `test/assets.test.ts`, `test/narratives.test.ts`.

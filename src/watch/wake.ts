@@ -73,31 +73,35 @@ export const MAX_CARRIES = 3;
 
 /**
  * Whether this tick wakes the routine, from the queue alone. Pure. `items` is the queue (newest first); the batch is
- * every unreviewed item. Blocked items (a coin cooling down after a stop-out) ride along but never trigger.
+ * every unreviewed item, highest severity first. Blocked items (a coin cooling down after a stop-out) and `low` ones (the
+ * breadth sweep's, src/watch/breadth.ts) ride along but never trigger, not even the idle wake.
  *  a. an unreviewed `high` signal no wake has carried yet, once RADAR_WAKE_MIN_GAP_MIN has passed (also in quiet hours,
  *     flagged `quiet`);
  *  then, outside quiet hours only, and once the gap has passed:
  *  b. an unreviewed signal that has waited RADAR_DRAIN_MAX_AGE_MIN × 2^carries, from when it fired or from the last
  *     wake that carried it (60, 120, 240 min); after MAX_CARRIES carries only the idle wake takes it again;
  *  c. a signal that fired in quiet hours and no wake carried: the first tick after them drains it;
- *  d. no wake for RADAR_IDLE_WAKE_H while anything is unreviewed or a thesis is open (`idle: true`).
+ *  d. no wake for RADAR_IDLE_WAKE_H while anything above `low` is unreviewed or a thesis is open (`idle: true`).
  */
 export function queueWake(items: QueuedSignal[], now: number, lastWake: number | undefined, cfg: WakeConfig, openTheses = false): WakeCall {
   const batch = items.filter((x) => x.reviewedAt == null);
   const quiet = isQuiet(now, cfg);
   const no = (reason: string): WakeCall => ({ wake: false, reason, quiet, idle: false, batch: [] });
-  const yes = (reason: string, idle = false): WakeCall => ({ wake: true, reason, quiet, idle, batch });
+  // Stable: newest first within a severity, so the wake text and the push lead with what woke it.
+  const yes = (reason: string, idle = false): WakeCall => ({ wake: true, reason, quiet, idle, batch: [...batch].sort((a, b) => RANK[b.severity] - RANK[a.severity]) });
   const since = lastWake ?? -Infinity;
   const gapOk = now - since >= cfg.minGapMs;
-  const live = batch.filter((x) => !x.blocked);
+  const waking = batch.filter((x) => x.severity !== "low");
+  const live = waking.filter((x) => !x.blocked);
   const carries = (x: QueuedSignal) => x.wakes ?? 0;
   if (gapOk && live.some((x) => x.severity === "high" && !carries(x) && Date.parse(x.ts) > since)) return yes("high signal");
   if (quiet) return no(batch.length || openTheses ? "quiet hours: only a new high signal wakes" : "nothing to review");
   const from = (x: QueuedSignal) => (x.wokeAt ? Date.parse(x.wokeAt) : Date.parse(x.ts));
   if (gapOk && live.some((x) => carries(x) < MAX_CARRIES && now - from(x) >= cfg.drainMaxAgeMs * 2 ** carries(x))) return yes("drain: a signal waited the maximum age");
   if (gapOk && live.some((x) => !carries(x) && isQuiet(Date.parse(x.ts), cfg))) return yes("quiet hours over: signals held overnight");
-  if (now - since >= cfg.idleMs && (batch.length || openTheses)) return yes("idle backstop", true);
+  if (now - since >= cfg.idleMs && (waking.length || openTheses)) return yes("idle backstop", true);
   if (!batch.length) return no("nothing to review");
+  if (!waking.length) return no("only low signals: they ride with the next wake");
   if (!live.length) return no("only signals on coins cooling down after a stop-out");
   if (!gapOk) return no("woke less than the minimum gap ago");
   if (live.every((x) => carries(x) >= MAX_CARRIES)) return no(`carried ${MAX_CARRIES} times; left to the idle wake`);

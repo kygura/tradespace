@@ -2,6 +2,7 @@
 // a snapshot plus an events feed. It never decides a trade. Claude reads the feed and writes the setups.
 import type { SweepRead } from "../levels.ts";
 import type { Bar, LiqSummary, OiPoint } from "../types.ts";
+import type { Trap } from "./trap.ts";
 
 export type Side = "long" | "short";
 export type Severity = "low" | "medium" | "high";
@@ -44,6 +45,8 @@ export type CoinRaw = {
   cexOi1h: OiPoint[] | null;
   /** Hyperliquid hourly funding rates over the last 7 days, oldest first (crowded_asymmetry's funding leg). */
   fundingHist?: number[] | null;
+  /** The premium each of those hours settled on (fundingHistory), same order: the trap score's premium leg. */
+  premiumHist?: number[] | null;
   longShort: { binanceAccounts: number | null; binanceTop: number | null; bybitAccounts: number | null };
   taker: Array<{ t: number; buy: number; sell: number }> | null;
   liq: LiqSummary | null;
@@ -107,6 +110,9 @@ export type CoinSnapshot = {
   moves?: Moves;
   /** Funding and OI against their own last 7 days (measure.ts crowdOf), null without that history. */
   crowd?: Crowd | null;
+  /** hypertrade's flow_diagnostics trap score over the last 24h (src/watch/trap.ts): informational, never a trigger;
+   * null under two bars in the window (absent on snapshots from before it). */
+  trap?: Trap | null;
 };
 
 type Wins = { h4: number | null; h24: number | null; h72: number | null };
@@ -127,7 +133,7 @@ export type RadarEvent = {
   id: string;
   t: string;
   coin: string;
-  kind: "edge" | "sweep_a" | "sweep_b" | "sweep_c" | "sweep_abc" | "oi_drop" | "funding_extreme" | "funding_spread" | "move_2sigma" | "liq_burst" | "line_close" | "level_sweep" | "narrative_crowded" | "crowded_asymmetry";
+  kind: "edge" | "sweep_a" | "sweep_b" | "sweep_c" | "sweep_abc" | "oi_drop" | "funding_extreme" | "funding_spread" | "move_2sigma" | "liq_burst" | "line_close" | "level_sweep" | "narrative_crowded" | "crowded_asymmetry" | "breadth";
   severity: Severity;
   /** How far past the cut of its severity the reading is (1 = at the cut), for kinds with a numeric cut: ranks events
    * of one severity across kinds (hypertrade's pastCut). */

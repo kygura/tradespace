@@ -2,6 +2,7 @@
 // key; a key that fired inside its cooldown is dropped, so a reading that stays extreme fires once, not every tick.
 import type { Bar } from "../types.ts";
 import { FACTOR_COIN } from "./measure.ts";
+import { trapBrief } from "./trap.ts";
 import type { CoinSnapshot, Line, RadarEvent, Severity, Side, WatchState } from "./types.ts";
 
 const M = 60_000;
@@ -82,6 +83,7 @@ export const DEFAULT_TRIGGERS: Triggers = {
     level_sweep: 0, // keyed on the bar
     narrative_crowded: 6 * H,
     crowded_asymmetry: 24 * H,
+    breadth: 0, // keyed on the UTC day (src/watch/breadth.ts)
   },
 };
 /** The defaults, under the name the tests and docs use. */
@@ -184,7 +186,7 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
       severity,
       pastCut,
       text: `${c} last ${w} bar ${z.toFixed(1)}σ (${chg == null ? "n/a" : pct(chg)} over ${w})${vs}`,
-      facts: { window: w, z, zResid: zr, beta, chg: s.chg },
+      facts: { window: w, z, zResid: zr, beta, chg: s.chg, trap: trapBrief(s.trap) },
     });
   }
 
@@ -205,7 +207,7 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
         // hypertrade's pastCut for crowded: the smaller of the funding z and the APR bar ratios (the z runs high on flat weeks).
         pastCut: ratio(Math.min(Math.abs(cr.fundingZ!) / cfg.crowdFundingZ, Math.abs(s.funding.hl) / cfg.crowdMinApr)),
         text: `${c} funding ${s.funding.hl.toFixed(0)}% APR (${ord(cr.fundingPctile, cr.hours.funding)}, ${cr.fundingZ!.toFixed(1)}σ), OI ${ord(cr.oiPctile, cr.hours.oi)}, 24h ${s.chg.h24 == null ? "n/a" : pct(s.chg.h24)} (${cr.z24h.toFixed(1)}σ)`,
-        facts: { funding: s.funding, crowd: cr, chg: s.chg },
+        facts: { funding: s.funding, crowd: cr, chg: s.chg, trap: trapBrief(s.trap) },
       });
     }
   }

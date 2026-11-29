@@ -3,6 +3,7 @@ import { sweepRead } from "../levels.ts";
 import { aprFromHourly, atr, median, robustSigma, round, spanReturns, zRobust } from "../stats.ts";
 import type { Bar, OiPoint } from "../types.ts";
 import { clustersOf, estimateMap } from "./clusters.ts";
+import { trapOf } from "./trap.ts";
 import type { CoinRaw, CoinSnapshot, Crowd, Moves, Zone, ZoneRead } from "./types.ts";
 
 const M = 60_000;
@@ -203,6 +204,7 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
   const estimated = raw.cexOi1h?.length && raw.bars1h.length ? clustersOf(estimateMap(raw.bars1h.slice(-168), raw.cexOi1h, mark), mark) : null;
   const closed1h = raw.bars1h.filter((b) => b.t + 3_600_000 <= now);
   const moves = movesOf(raw, market?.raw ?? null, now, market?.coin ?? null);
+  const oi = { h1: hl.h1 ?? cex?.h1 ?? null, h4: hl.h4 ?? cex?.h4 ?? null, h24: hl.h24 ?? cex?.h24 ?? null };
   return {
     coin: raw.coin,
     t: new Date(now).toISOString(),
@@ -221,9 +223,7 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
       hlUsd: Math.round(raw.hlOi * mark),
       hl,
       cex,
-      h1: hl.h1 ?? cex?.h1 ?? null,
-      h4: hl.h4 ?? cex?.h4 ?? null,
-      h24: hl.h24 ?? cex?.h24 ?? null,
+      ...oi,
     },
     longShort: raw.longShort,
     takerBuyPct: { h1: takerShare(H), h4: takerShare(4 * H) },
@@ -233,5 +233,6 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
     levelSweep: raw.bars1h.length >= 24 * 30 ? sweepRead(raw.bars1h, now, raw.liq) : null,
     moves,
     crowd: crowdOf(raw.hlFundingHourly, raw.fundingHist, raw.cexOi1h, moves.z.h24),
+    trap: trapOf({ bars1h: raw.bars1h, mark, now, oiChangePct: oi.h24, fundingHist: raw.fundingHist, premiumHist: raw.premiumHist }),
   };
 }
