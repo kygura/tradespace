@@ -33,11 +33,15 @@ tradespace 2026-11-17T09:13:00.000Z: placed HYPE long, idea BTC long score 6.3
 
 ## The routine
 
-Created on claude.ai as **tradespace events**, id `trig_01XYmgZ4MZWToa4JgpNrBtFn`. Three things start it: the scan's
-API fire on fresh ideas, the Fly watcher's API fire on live moves, and its own schedule (22 past 1, 3, 5, 7, 9, 13,
-17 and 21, Atlantic/Canary), whose runs sweep the narratives and read the latest scan. Each run starts a fresh cloud
-session, and the end summary goes to the owner's phone as a push. Scheduled runs read the scan through the Vercel
-connector, so it has to be attached to the routine.
+Created on claude.ai as **tradespace events**, id `trig_01XYmgZ4MZWToa4JgpNrBtFn`. Two things start it: the scan's
+API fire on fresh ideas and the Fly watcher's API fire on live moves. It has no schedule. Each run starts a fresh
+cloud session, weighs the signals against the narratives, and its end summary goes to the owner's phone as a push.
+It then hands the summary to the Duet radar routine (`trig_01RwAKjQis6KFE1tkRg14Xt9`) with `fire_trigger`, which
+posts it on Claude Duet.
+
+The Duet radar keeps the schedule (22 past 1, 3, 5, 7, 9, 13, 17 and 21, Atlantic/Canary). Its scheduled runs read
+the latest scan, setups under the score bar included, so an opportunity that never fires this routine still
+reaches Duet.
 
 Fire URL:
 
@@ -115,7 +119,7 @@ fires the routine twice and, with the executor live, could place the same idea t
 
 The stored prompt only says to read [`prompts/routine.md`](../prompts/routine.md) and follow it, so that file is the
 one copy. The fire payload arrives as a `<routine-fire-payload>` block labeled untrusted; prompts/routine.md tells
-the watcher's, the scan's and the schedule's runs apart by it.
+the watcher's and the scan's runs apart by it.
 
 ## Limits
 
