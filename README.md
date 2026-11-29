@@ -296,6 +296,17 @@ an unknown plan, 503 without the key, 502 on a failed call (status `failed`; one
 
 Code: `src/research/`, `src/journal/thesis.ts`.
 
+### Thesis ledger
+
+One living thesis per asset or theme (`docs/THESIS.md`, the same contract as hypertrade's): append-only revisions by
+the research routine (`agent`), the desk (`operator`) or code (`system`), claims that each carry a machine check, and
+evidence (web sources, tape flips, watch signals and narrative tags). The Fly watch rechecks every open thesis each
+tick against its own tape, invalidates a thesis when a "wrong if" claim triggers and pushes each break once. The
+per-coin theses above now live in it: they migrate on first read (`bun run thesis migrate` by hand) and the plan line,
+desk note, plan research and weekly review read the ledger. Desk routes `/api/thesis*` (session), agent routes
+`/api/v1/thesis*` and MCP tools `thesis_list`, `thesis_read`, `thesis_revise` (keys with `journal:read` /
+`journal:write`); closing is the desk's only. Code: `src/thesis/`.
+
 ### Regime thesis (intel)
 
 A living regime thesis (`docs/intel-spec.md`): one document about where the market sits, rewritten when new
@@ -348,6 +359,10 @@ bun run agent audit 20
 Against production, run them with the Redis env (`vercel env pull`). In Claude, add the MCP server
 `https://<your deployment>/api/mcp` with the header `Authorization: Bearer tsk_...`.
 
+| Variable | What it sets |
+|---|---|
+| `THESIS_AGENT_KEY` | an env-held bearer secret for the research routine (`prompts/routine.md`), which reads it from the Vercel project with the Vercel connector, as the radar reads `RADAR_READ_KEY`. `Authorization: Bearer <THESIS_AGENT_KEY>` lists, reads and revises theses (`GET /api/v1/thesis`, `GET /api/v1/thesis/:kind/:key`, `POST /api/v1/thesis/:kind/:key/revise`) as author `agent`, and nothing else: close, every other `/api/v1` route and `/api/mcp` answer 403. Off when unset or shorter than 32 characters (`openssl rand -hex 32`). `tsk_` keys are unaffected |
+
 | MCP tool | REST | scope |
 |---|---|---|
 | `journal_add_entry` | `POST /api/v1/journal` | journal:write |
@@ -355,6 +370,9 @@ Against production, run them with the Redis env (`vercel env pull`). In Claude, 
 | `journal_search` | `GET /api/v1/journal?q=&tags=&assets=&kind=&status=` | journal:read |
 | `journal_get_entry` | `GET /api/v1/journal/:id` | journal:read |
 | `journal_link_trade` | `POST /api/v1/journal/:id/trades` | journal:write |
+| `thesis_list` | `GET /api/v1/thesis?status=&limit=` | journal:read |
+| `thesis_read` | `GET /api/v1/thesis/:kind/:key` | journal:read |
+| `thesis_revise` | `POST /api/v1/thesis/:kind/:key/revise` | journal:write |
 | `propr_account` | `GET /api/v1/propr/account` | trade:read |
 | `propr_positions`, `propr_orders` | `GET /api/v1/propr/positions`, `/orders?symbol=` | trade:read |
 | `propr_place_ladder` | `POST /api/v1/propr/ladder` | trade:execute |

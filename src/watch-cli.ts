@@ -21,7 +21,9 @@ import { ghConfig, listDir, parseZones, readFile, signalPath, stateJson, writeSi
 import { tick } from "./watch/run.ts";
 import { smoke } from "./watch/smoke.ts";
 import { emptyWatchState, type WatchState, type ZonesFile } from "./watch/types.ts";
-import { atOrAbove, wake, wakeConfig, wakeDecision } from "./watch/wake.ts";
+import { atOrAbove, isQuiet, wake, wakeConfig, wakeDecision } from "./watch/wake.ts";
+import { tapeFromTick } from "./thesis/checks.ts";
+import { ntfyPush, thesisPass } from "./thesis/recheck.ts";
 
 const env = process.env as Record<string, string | undefined>;
 const argv = process.argv.slice(2);
@@ -246,11 +248,32 @@ async function runTick() {
     woke = `routine ${r.routine}, ntfy ${r.ntfy}`;
     if (r.routine === "sent" || r.ntfy === "sent") state.lastWake = now;
   }
+  // The thesis ledger (docs/THESIS.md), on the desk's store, after the wake so it never delays it: fired signals attach
+  // to open theses, then every open thesis is rechecked against this tick's tape; a break is pushed once (never in quiet
+  // hours, never without NTFY_TOPIC; the mark is set only after delivery). The pass has a budget; the rest waits a tick.
+  let theses = "off (no desk store)";
+  if (deskKv) {
+    try {
+      const written = new Set(files);
+      theses = await thesisPass({
+        kv: deskKv,
+        now,
+        tape: tapeFromTick(now, t.coins, raws, state.hlOi),
+        fired: fired.filter((e) => !gh || written.has(signalPath(e, gh.dir))),
+        dir: gh?.dir,
+        quiet: isQuiet(now, wcfg),
+        push: ntfyPush(env, fetch),
+        log,
+      });
+    } catch (err) {
+      theses = `failed: ${err instanceof Error ? err.message : err}`;
+    }
+  }
   warm = true;
   mkdirSync("state", { recursive: true });
   writeFileSync(STATE, stateJson(state));
   lastTickAt = now;
-  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}, ${files.length} file(s), wake: ${woke}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
+  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}, ${files.length} file(s), wake: ${woke}, theses: ${theses}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
 }
 
 async function safeTick() {

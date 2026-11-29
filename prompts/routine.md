@@ -62,6 +62,36 @@ Every change to a narrative gets a `history` line; never rewrite earlier lines. 
 
 Narrative files: `narratives/<slug>.json`. Required: `odds` (0 to 1, the chance `outcome` happens) and `assets` (a list of {symbol, ifYes: "up"|"down", note?}, symbols from `radar/assets.json`). Also slug, title, status (open, resolved or dropped), horizon (long or short), outcome, expectedBy (ISO date) or window (text), tells (list), nearing (true once a tell shows), history (append {at, note, odds}), and resolvedAt and resolution once resolved.
 
+## Theses: the ledger, every run
+
+The app keeps one living thesis per asset or theme (docs/THESIS.md): append-only revisions, claims that each carry a machine check, and evidence. You have no memory of earlier runs; the ledger is your memory, and code, not you, checks every claim against the watch's tape every 5 minutes. It also attaches the watch's signals and the scan's narrative tags to a coin's open thesis as `record` evidence.
+
+You reach it through the app's agent API at `https://tradespace-projects-8bb1.vercel.app`: always that domain, never a specific deployment URL. The key is `THESIS_AGENT_KEY`: load `mcp__Vercel__filter_project_envs` with ToolSearch and read the variable `THESIS_AGENT_KEY` (target production) from the Vercel project prj_rA6AcFOlm7do206Elb4owtswVluX (team team_KxXs0T21TtNX9YaD7rfQQ8BF, projects-8bb1). It lists, reads and revises theses, nothing else. The key is never copied into a message, note, file or commit: keep it in a shell variable for the calls below.
+
+If that read fails, fall back to a `tsk_` key holding `journal:read` and `journal:write`, the same keys and variable `bun run agent seed` uses: `TRADESPACE_API_KEY`, with the app's URL in `TRADESPACE_URL` (or the `thesis_*` tools if the tradespace MCP server is attached). Without either key, skip this section and say so in one summary line.
+
+```bash
+BASE=https://tradespace-projects-8bb1.vercel.app   # fallback: BASE=$TRADESPACE_URL and KEY=$TRADESPACE_API_KEY
+KEY=<THESIS_AGENT_KEY as read>                       # never echo it, never write it down
+curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/thesis?status=open"
+curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/thesis/asset/ETH"
+```
+
+1. Before weighing any signal or idea, read the open theses (the list), then the memory of each asset in play (`/api/v1/thesis/asset/<COIN>`, 404 means none). Note `thesis.status`, the head `summary` and `stance`, every live claim's `id`, `check`, `status` and `lastValue`, and the newest evidence (what is already cited). A claim's status is what the tape says now: start from it. Weigh signals against the thesis as you weigh them against narratives.
+2. Research what changed since the head revision's `at`: dated primary sources only, read before you cite them, none already in the evidence.
+3. Submit at most one revision per subject per run, and none when nothing changed (no new source, no flip, nothing to retire). Never open a thesis for a coin only because a signal fired on it.
+   ```bash
+   curl -sS -X POST "$BASE/api/v1/thesis/asset/ETH/revise" \
+     -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+     -d '{"stance":"long","summary":"<the whole view after this revision>","reason":"<what changed since rev N and why>","addClaims":[{"kind":"invalidation","text":"ETH holds under 2000 for 4h","check":{"kind":"price_held","asset":"ETH","op":"<","level":2000,"window_h":4}}],"retireClaimIds":["<live id>"],"evidence":[{"claimRef":"<live id, an index into addClaims, or null>","polarity":"confirms","source":{"url":"https://...","title":"...","ts":"<ISO time of the source>"},"note":"<one line>"}]}'
+   ```
+   - Every revision must leave at least one live `invalidation` claim, written so its check is TRUE when the thesis is wrong, with numbers from this run's reads. Checks code can evaluate: `price_vs_level`, `price_held` (every closed 1h bar over `window_h`), `funding_sign`, `oi_change` (with optional `price_dir` up or down), `vs_btc` {asset, window_h, op, pct} (% move minus BTC's, in points), `liquidations` {asset, side, window_h, op, usd} (OKX, up to 24h), `metric_threshold` on a watch series such as `funding_apr:ETH` or `z_1h:ETH`. `funding_z` and `event_exists` are accepted but read unknown here. Use `unknown` only for a claim you cannot express as a check, never for the invalidation you rely on.
+   - Do not send `author` or `observed`: the app sets them. Unknown fields are refused.
+   - 201 or 200: stored. 400: `field` names the problem; fix it once. 422 `code`: `no_invalidation` (keep or add one), `retire_not_live` (re-read), `bad_claim_ref`. 409 `conflict`: re-read once and retry. Anything else, or a second failure: do not loop; report it.
+4. Closing a thesis is the owner's alone; never try.
+
+Add one summary line per revision posted: `COIN · rev N · stance · what changed`, and the invalidation in words.
+
 ## Per run
 
 Watcher run:

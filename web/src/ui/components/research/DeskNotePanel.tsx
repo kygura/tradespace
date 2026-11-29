@@ -2,7 +2,7 @@ import { Link } from 'react-router'
 import { Badge } from '../Badge'
 import { Panel, PanelBody, PanelHeader } from '../Panel'
 import type { Term } from '../HowToRead'
-import { allSources, fitLabel, isStale, nextNoteLine, noNoteYet, noteSources, thesisFor, thesisSummary, todayUtc, type NumberedSource } from '../../../lib/research'
+import { allSources, coinOf, fitLabel, isStale, nextNoteLine, noNoteYet, noteSources, thesisFor, thesisSummary, todayUtc, type NumberedSource } from '../../../lib/research'
 import type { CoinNote, DeskNote, Thesis } from '../../../lib/types'
 import { GenerateStatus, ResearchGate, ResearchGuide, WrittenBy } from './ResearchState'
 import type { Research } from './useResearch'
@@ -76,7 +76,7 @@ function NoteBody({ note, theses }: { note: DeskNote; theses: Thesis[] | undefin
 
 function CoinCard({ c, sources, thesis, thesesKnown }: { c: CoinNote; sources: NumberedSource[]; thesis: Thesis | undefined; thesesKnown: boolean }) {
   const fit = fitLabel(c.thesis_fit)
-  const to = `/theses?coin=${encodeURIComponent(c.coin)}`
+  const to = `/theses/asset/${encodeURIComponent(coinOf(c.coin))}`
   return (
     <article className="flex flex-col gap-2 p-[var(--panel-pad)] border border-border-subtle rounded-control min-w-0">
       <header className="flex flex-wrap items-center gap-2">

@@ -1,0 +1,45 @@
+// Upstash's REST API for the commands the store sends: one JSON array per POST, `{ result }` back. EVAL runs only the
+// store's own compare-and-set script (CAS_SCRIPT), with Redis's semantics: one step, nothing interleaves.
+import { CAS_SCRIPT } from "../../src/journal/store.ts";
+
+export function fakeUpstash(clock: () => number = Date.now) {
+  const m = new Map<string, { v: string; exp: number }>();
+  const h = new Map<string, Map<string, string>>();
+  const live = (k: string) => {
+    const e = m.get(k);
+    if (e && e.exp <= clock()) m.delete(k);
+    return m.get(k);
+  };
+  const inits: RequestInit[] = [];
+  const f = (async (_url: string, init: RequestInit = {}) => {
+    inits.push(init);
+    // A network hop: other requests may land in between.
+    await new Promise((r) => setTimeout(r, 0));
+    const [cmd, key, val, ...rest] = JSON.parse(String(init.body)) as string[];
+    let result: unknown = null;
+    if (cmd === "GET") result = live(key!)?.v ?? null;
+    else if (cmd === "DEL") result = m.delete(key!) || h.delete(key!) ? 1 : 0;
+    else if (cmd === "SET") {
+      const nx = rest.includes("NX");
+      const px = rest.indexOf("PX");
+      if (nx && live(key!)) result = null;
+      else {
+        m.set(key!, { v: val!, exp: px >= 0 ? clock() + Number(rest[px + 1]) : Infinity });
+        result = "OK";
+      }
+    } else if (cmd === "HMGET") result = [val!, ...rest].map((field) => h.get(key!)?.get(field) ?? null);
+    else if (cmd === "EVAL" && key === CAS_SCRIPT) {
+      // ["EVAL", script, "1", KEYS[1], ARGV[1] expected, ARGV[2] next, ARGV[3] doc]
+      const [k, expected, next, doc] = [rest[0]!, rest[1]!, rest[2]!, rest[3]!];
+      const cur = h.get(k)?.get("v") ?? "0";
+      if (cur !== expected) result = 0;
+      else {
+        // HSET sets these two fields and keeps any others, as Redis does. The script is pinned in test/kv.test.ts.
+        h.set(k, new Map([...(h.get(k) ?? []), ["v", next], ["doc", doc]]));
+        result = 1;
+      }
+    } else return new Response(JSON.stringify({ error: `ERR unknown command ${cmd}` }), { status: 400 });
+    return new Response(JSON.stringify({ result }));
+  }) as unknown as typeof fetch;
+  return { f, inits };
+}

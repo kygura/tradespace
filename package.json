@@ -18,7 +18,8 @@
     "eval": "bun run src/eval/cli.ts",
     "dev:web": "vite",
     "build:web": "tsc -p tsconfig.web.json && vite build",
-    "agent": "bun run src/agent/cli.ts"
+    "agent": "bun run src/agent/cli.ts",
+    "thesis": "bun run src/thesis/cli.ts"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

@@ -227,13 +227,6 @@ export interface Thesis {
   updated: string
 }
 
-export interface ThesisBody {
-  bias: ThesisBias
-  text: string
-  invalidation?: number | null
-  review_by?: string | null
-}
-
 export type PlanThesisFit = 'with' | 'against' | 'neutral' | 'none' | 'stale'
 
 export interface ThesisCheck {

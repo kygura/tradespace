@@ -1,38 +1,10 @@
 // One suite for the three stores behind Kv (src/journal/store.ts), so the lock behaves the same on each.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FileKv, MemoryKv, REDIS_TIMEOUT_MS, RedisKv, type Kv } from "../src/journal/store.ts";
-
-/** Upstash's REST API for the commands the store sends: one JSON array per POST, `{ result }` back. */
-function fakeUpstash(clock: () => number) {
-  const m = new Map<string, { v: string; exp: number }>();
-  const live = (k: string) => {
-    const e = m.get(k);
-    if (e && e.exp <= clock()) m.delete(k);
-    return m.get(k);
-  };
-  const inits: RequestInit[] = [];
-  const f = (async (_url: string, init: RequestInit = {}) => {
-    inits.push(init);
-    const [cmd, key, val, ...rest] = JSON.parse(String(init.body)) as string[];
-    let result: unknown = null;
-    if (cmd === "GET") result = live(key!)?.v ?? null;
-    else if (cmd === "DEL") result = m.delete(key!) ? 1 : 0;
-    else if (cmd === "SET") {
-      const nx = rest.includes("NX");
-      const px = rest.indexOf("PX");
-      if (nx && live(key!)) result = null;
-      else {
-        m.set(key!, { v: val!, exp: px >= 0 ? clock() + Number(rest[px + 1]) : Infinity });
-        result = "OK";
-      }
-    } else return new Response(JSON.stringify({ error: `ERR unknown command ${cmd}` }), { status: 400 });
-    return new Response(JSON.stringify({ result }));
-  }) as unknown as typeof fetch;
-  return { f, inits };
-}
+import { CAS_SCRIPT, FileKv, MemoryKv, REDIS_TIMEOUT_MS, RedisKv, type Kv } from "../src/journal/store.ts";
+import { fakeUpstash } from "./fixtures/upstash.ts";
 
 const stores: Array<[string, (clock: () => number) => Kv]> = [
   ["memory", (clock) => new MemoryKv(clock)],
@@ -85,7 +57,80 @@ for (const [name, make] of stores)
     });
   });
 
+for (const [name, make] of stores)
+  describe(`Kv compare-and-set (${name})`, () => {
+    test("an absent key is version 0; each write moves the version by one; a stale version is refused", async () => {
+      const kv = make(() => 1000);
+      expect(await kv.getVersioned("doc")).toEqual({ value: null, version: 0 });
+      expect(await kv.setIfVersion("doc", 0, { n: 1 })).toBe(true);
+      expect(await kv.getVersioned("doc")).toEqual({ value: { n: 1 }, version: 1 });
+      expect(await kv.setIfVersion("doc", 0, { n: 9 })).toBe(false);
+      expect(await kv.setIfVersion("doc", 1, { n: 2 })).toBe(true);
+      expect(await kv.getVersioned("doc")).toEqual({ value: { n: 2 }, version: 2 });
+    });
+
+    test("two writers from the same version: exactly one wins", async () => {
+      const kv = make(() => 1000);
+      await kv.setIfVersion("doc", 0, { n: 0 });
+      const won = await Promise.all([kv.setIfVersion("doc", 1, { by: "a" }), kv.setIfVersion("doc", 1, { by: "b" })]);
+      expect(won.filter(Boolean).length).toBe(1);
+      expect((await kv.getVersioned("doc")).version).toBe(2);
+    });
+  });
+
 describe("RedisKv", () => {
+  test("compare-and-set is one EVAL of the store's script; the read is one HMGET", async () => {
+    const { f, inits } = fakeUpstash(() => 0);
+    const kv = new RedisKv("https://x.upstash.io", "t", "p:", f);
+    await kv.setIfVersion("doc", 0, { a: 1 });
+    await kv.getVersioned("doc");
+    expect(JSON.parse(String(inits[0]!.body))).toEqual(["EVAL", CAS_SCRIPT, "1", "p:doc", "0", "1", '{"a":1}']);
+    expect(JSON.parse(String(inits[1]!.body))).toEqual(["HMGET", "p:doc", "v", "doc"]);
+  });
+
+  // The fake (test/fixtures/upstash.ts) re-implements this script in JS, so the Lua itself is pinned here: an edit to it
+  // fails this test until the reviewed semantics below are re-checked (and the fake with them). Reviewed semantics:
+  // HGET of a missing hash or field is nil (false in Lua), read as version '0'; a stored version is compared as a string
+  // to ARGV[1]; on a match one HSET writes v = ARGV[2] and doc = ARGV[3]; returns integer 1 (written) or 0 (refused).
+  // Redis runs a script atomically, and Upstash's REST API takes it as one JSON array:
+  // ["EVAL", script, numkeys "1", KEYS[1], ARGV[1] expected version, ARGV[2] next version, ARGV[3] the JSON document].
+  test("the CAS script text and its REST body are pinned", async () => {
+    expect(CAS_SCRIPT).toBe("local cur = redis.call('HGET', KEYS[1], 'v') if (cur or '0') ~= ARGV[1] then return 0 end redis.call('HSET', KEYS[1], 'v', ARGV[2], 'doc', ARGV[3]) return 1");
+    const { f, inits } = fakeUpstash(() => 0);
+    const kv = new RedisKv("https://x.upstash.io", "t", "p:", f);
+    expect(await kv.setIfVersion("doc", 0, { a: 1 })).toBe(true);
+    expect(await kv.setIfVersion("doc", 0, { a: 2 })).toBe(false);
+    expect(await kv.setIfVersion("doc", 1, { a: 3 })).toBe(true);
+    expect(inits.map((i) => JSON.parse(String(i.body)))).toEqual([
+      ["EVAL", CAS_SCRIPT, "1", "p:doc", "0", "1", '{"a":1}'],
+      ["EVAL", CAS_SCRIPT, "1", "p:doc", "0", "1", '{"a":2}'],
+      ["EVAL", CAS_SCRIPT, "1", "p:doc", "1", "2", '{"a":3}'],
+    ]);
+    expect(await kv.getVersioned("doc")).toEqual({ value: { a: 3 }, version: 2 });
+  });
+
+  // The real script on a real Redis, when one is installed (CI may not have it): the same calls the fake answers.
+  test.skipIf(!Bun.which("redis-server") || !Bun.which("redis-cli"))("the CAS script on a local redis-server behaves as the fake does", async () => {
+    const port = String(20_000 + Math.floor(Math.random() * 20_000));
+    const server = Bun.spawn(["redis-server", "--port", port, "--save", "", "--appendonly", "no"], { stdout: "ignore", stderr: "ignore" });
+    const cli = async (...args: string[]) => {
+      const p = Bun.spawn(["redis-cli", "-p", port, "--no-raw", ...args], { stdout: "pipe", stderr: "pipe" });
+      return (await new Response(p.stdout).text()).trim();
+    };
+    try {
+      for (let i = 0; i < 50 && (await cli("PING")) !== "PONG"; i++) await Bun.sleep(50);
+      const evalCas = (expected: string, next: string, doc: string) => cli("EVAL", CAS_SCRIPT, "1", "p:doc", expected, next, doc);
+      expect(await evalCas("0", "1", '{"a":1}')).toBe("(integer) 1");
+      expect(await evalCas("0", "1", '{"a":2}')).toBe("(integer) 0");
+      expect(await evalCas("2", "3", '{"a":2}')).toBe("(integer) 0");
+      expect(await evalCas("1", "2", '{"a":3}')).toBe("(integer) 1");
+      expect(await cli("--raw", "HMGET", "p:doc", "v", "doc")).toBe('2\n{"a":3}');
+    } finally {
+      server.kill();
+      await server.exited;
+    }
+  });
+
   test("the lock is one SET NX PX, and every call carries a timeout", async () => {
     const { f, inits } = fakeUpstash(() => 0);
     const kv = new RedisKv("https://x.upstash.io", "t", "p:", f);
@@ -96,4 +141,41 @@ describe("RedisKv", () => {
     for (const i of inits) expect(i.signal).toBeInstanceOf(AbortSignal);
     expect(REDIS_TIMEOUT_MS).toBeLessThanOrEqual(15_000);
   });
+});
+
+describe("FileKv compare-and-set across processes", () => {
+  test("a held lock: an empty or fresh one is left alone (a lost race); only a stamp older than the window is cleared", async () => {
+    let t = 100_000;
+    const path = join(mkdtempSync(join(tmpdir(), "kv-lock-")), "journal.json");
+    const kv = new FileKv(path, () => t);
+    const lock = path.replace(/\.json$/, ".doc.json.lock");
+    writeFileSync(lock, "");
+    expect(await kv.setIfVersion("doc", 0, 1)).toBe(false);
+    expect(existsSync(lock)).toBe(true);
+    writeFileSync(lock, String(t - 5_000));
+    expect(await kv.setIfVersion("doc", 0, 1)).toBe(false);
+    expect(existsSync(lock)).toBe(true);
+    t += 10_000;
+    expect(await kv.setIfVersion("doc", 0, 1)).toBe(false);
+    expect(existsSync(lock)).toBe(false);
+    expect(await kv.setIfVersion("doc", 0, 1)).toBe(true);
+  });
+
+  test("three processes racing: the final version is every write that landed, n matches it, and nothing throws", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "kv-procs-")), "journal.json");
+    const worker = join(import.meta.dir, "fixtures", "file-cas-worker.ts");
+    const runs = await Promise.all(
+      Array.from({ length: 3 }, async () => {
+        const p = Bun.spawn([process.execPath, worker, path, "1500"], { stdout: "pipe", stderr: "inherit" });
+        const out = await new Response(p.stdout).text();
+        expect(await p.exited).toBe(0);
+        return JSON.parse(out) as { wins: number; errors: string[]; errorCount: number };
+      }),
+    );
+    expect(runs.flatMap((r) => r.errors)).toEqual([]);
+    const wins = runs.reduce((s, r) => s + r.wins, 0);
+    const { value, version } = await new FileKv(path).getVersioned("doc");
+    expect(version).toBe(wins);
+    expect(value).toEqual({ n: wins });
+  }, 60_000);
 });

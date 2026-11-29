@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Badge, Button, DataTable, EasedNumber, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, SkeletonRows, type Column, type Term } from '../components'
 import { MarketChart, type PriceLevel } from '../components/charts/MarketChart'
-import { api, errText } from '../../lib/api'
+import { api, errText, thesisApi } from '../../lib/api'
+import { ThesisMark } from '../components/ThesisMark'
+import { openMarks } from '../../lib/thesis'
 import { useDesk } from '../../lib/desk'
 import { fundingAprPct, type Market } from '../../lib/hl'
 import { prefersReducedMotion } from '../../lib/ease'
-import { useMarkets, useStoredTf } from '../../lib/hooks'
+import { useMarkets, useStoredTf, useVisiblePoll } from '../../lib/hooks'
 import { ladderRungs, narrativeBadge, narrativeLine, regimeTitle, todayIdeas, type IdeaRow } from '../../lib/ideas'
 import { UNIVERSE } from '../../lib/research'
 import { DeskNotePanel, useResearch } from '../components/research'
@@ -58,6 +60,9 @@ export function Today() {
   const [addError, setAddError] = useState<string | null>(null)
   // The desk note: read once when Today opens and after a fresh note is written, never polled.
   const research = useResearch()
+  // One read of the open theses for the marks beside coins; a failure just means no marks.
+  const openTheses = useVisiblePoll(() => thesisApi.list('open').then((r) => r.items), 120_000)
+  const marks = useMemo(() => openMarks(openTheses.data), [openTheses.data])
 
   useEffect(() => {
     loadToday()
@@ -117,6 +122,7 @@ export function Today() {
       render: (m) => (
         <span className="inline-flex items-center gap-2">
           <span className="font-medium text-text-primary">{m.coin}</span>
+          <ThesisMark mark={marks.get(m.coin.toUpperCase())} />
           {!UNIVERSE.includes(m.coin) && (
             <button
               type="button"
@@ -163,7 +169,7 @@ export function Today() {
   }
 
   const ideaCols: Column<IdeaRow>[] = [
-    { key: 'coin', label: 'Coin', priority: 1, render: (x) => <span className="font-medium text-text-primary">{x.idea.coin}</span> },
+    { key: 'coin', label: 'Coin', priority: 1, render: (x) => <span className="inline-flex items-center gap-1.5"><span className="font-medium text-text-primary">{x.idea.coin}</span><ThesisMark mark={marks.get(x.idea.coin.toUpperCase())} /></span> },
     { key: 'side', label: 'Side', priority: 1, render: (x) => <Badge tone={x.idea.side === 'long' ? 'green' : 'red'}>{x.idea.side === 'long' ? '▲ Long' : '▼ Short'}</Badge> },
     { key: 'setup', label: 'Setup', priority: 3, render: (x) => String(x.idea.setup).replace(/_/g, ' ') },
     {

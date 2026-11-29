@@ -13,6 +13,7 @@ import { limitsNow } from "../journal/limits.ts";
 import { readRegimeNow, regimeFit, regimeStale } from "../journal/regime.ts";
 import type { Journal, RegimeCache } from "../journal/store.ts";
 import { thesisStale, type Thesis } from "../journal/thesis.ts";
+import { userTheses } from "../thesis/legacy.ts";
 import { readRuns } from "../journal/today.ts";
 import { IntelStore } from "../intel/store.ts";
 import type { RegimeThesis } from "../intel/core/types.ts";
@@ -93,7 +94,7 @@ export async function gatherContext(deps: ContextDeps): Promise<{ ctx: DeskConte
   const reg = await regimeRead(meta.regime, deps);
   const m = reg?.m ?? null;
 
-  const theses = d.theses.map((t) => ({ ...t, stale: thesisStale(t, now) }));
+  const theses = (await userTheses(journal.kv, d.theses)).map((t) => ({ ...t, stale: thesisStale(t, now) }));
   const G = limitsNow(d.gate, now);
   const rows = computeRows(d, G);
   const open = rows.filter((r) => r.status === "open" || r.status === "planned");

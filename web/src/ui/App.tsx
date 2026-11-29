@@ -60,7 +60,7 @@ function Root() {
       <Routes>
         <Route path="/today" element={<Today />} />
         <Route path="/regime" element={<Regime />} />
-        <Route path="/theses" element={<WithState>{(s) => <Theses state={s} />}</WithState>} />
+        <Route path="/theses/:kind?/:key?" element={<Theses />} />
         <Route path="/journal" element={<WithState>{(s) => <Journal state={s} />}</WithState>} />
         <Route
           path="/performance/:scope?"

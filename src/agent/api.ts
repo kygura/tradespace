@@ -9,6 +9,7 @@ import { Refused, sessionEndSweep } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
 import type { Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
+import { thesisErrorResponse } from "../thesis/service.ts";
 import { handleMcp } from "./mcp.ts";
 import { TOOLS, toolByName, type Tool } from "./tools.ts";
 
@@ -29,6 +30,21 @@ const safeEqual = (x: string, y: string) => {
   return a.length === b.length && timingSafeEqual(a, b);
 };
 
+/**
+ * THESIS_AGENT_KEY: an env-held bearer secret for the research routine, which reads it from the Vercel project at run
+ * time (the RADAR_READ_KEY pattern) instead of holding a minted tsk_ key. It reaches the three REST thesis routes only
+ * (list, read, revise; author `agent`): never close, never MCP, never any other /api/v1 route, never a trade scope. Off
+ * when unset or shorter than THESIS_KEY_MIN characters.
+ */
+export const THESIS_KEY_MIN = 32;
+const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise"]);
+const THESIS_KEY_VIEW: KeyView = { id: "env:THESIS_AGENT_KEY", name: "THESIS_AGENT_KEY", scopes: ["journal:read", "journal:write"], created_at: "", revoked_at: null };
+
+function isThesisEnvKey(env: Record<string, string | undefined>, header: string | null): boolean {
+  const want = env.THESIS_AGENT_KEY?.trim();
+  return !!want && want.length >= THESIS_KEY_MIN && safeEqual(header ?? "", `Bearer ${want}`);
+}
+
 /** REST route → tool and its arguments. */
 function restRoute(method: string, path: string, url: URL, body: () => Promise<Record<string, unknown>>): Promise<{ tool: string; args: Record<string, unknown> } | null> | null {
   const q = () => {
@@ -44,6 +60,14 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
     if (id && !trades && method === "GET") return Promise.resolve({ tool: "journal_get_entry", args: { id: decodeURIComponent(id) } });
     if (id && !trades && method === "PATCH") return body().then((b) => ({ tool: "journal_update_entry", args: { ...b, id: decodeURIComponent(id) } }));
     if (id && trades && method === "POST") return body().then((b) => ({ tool: "journal_link_trade", args: { ...b, id: decodeURIComponent(id) } }));
+    return null;
+  }
+  const th = /^\/api\/v1\/thesis(?:\/([^/]+)\/([^/]+)(\/revise)?)?\/?$/.exec(path);
+  if (th) {
+    const [, kind, key, rev] = th;
+    if (!kind && method === "GET") return Promise.resolve({ tool: "thesis_list", args: q() });
+    if (kind && !rev && method === "GET") return Promise.resolve({ tool: "thesis_read", args: { kind: decodeURIComponent(kind), key: decodeURIComponent(key!) } });
+    if (kind && rev && method === "POST") return body().then((b) => ({ tool: "thesis_revise", args: { ...b, kind: decodeURIComponent(kind), key: decodeURIComponent(key!) } }));
     return null;
   }
   const p = /^\/api\/v1\/propr\/(account|positions|orders|ladder|cancel|close)\/?$/.exec(path);
@@ -74,11 +98,18 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
         out = await tool.run(args, { env, kv, journal, caller: { keyId: key?.id ?? "system", name: key?.name ?? "system" }, fetch: deps.fetch, now: deps.now });
         const st = (out as { status?: unknown } | null)?.status;
         if (st === "refused") status = 422;
+        else if (tool.statusOf) status = tool.statusOf(out);
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        status = e instanceof InputError ? 400 : e instanceof NotFound ? 404 : e instanceof Refused ? 409 : 502;
-        out = { error: msg };
-        if (status === 502) console.error(`agent tool ${tool.name}:`, msg);
+        const th = thesisErrorResponse(e);
+        if (th) {
+          status = th.status;
+          out = th.body;
+        } else {
+          status = e instanceof InputError ? 400 : e instanceof NotFound ? 404 : e instanceof Refused ? 409 : 502;
+          out = { error: msg };
+          if (status === 502) console.error(`agent tool ${tool.name}:`, msg);
+        }
       }
     }
     await audit(kv, { at: new Date(deps.now?.() ?? Date.now()).toISOString(), key_id: key?.id ?? null, key_name: key?.name ?? null, via, tool: tool.name, args, ok: status < 400, status, result: out, ms: Date.now() - t0 });
@@ -106,12 +137,18 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     const isMcp = path === "/api/mcp" || path === "/api/mcp/";
     if (!isMcp && !path.startsWith("/api/v1/") && path !== "/api/v1") return null;
 
-    const key = await keys.verify(req.headers.get("authorization"));
+    const auth = req.headers.get("authorization");
+    const envKey = isThesisEnvKey(env, auth);
+    const key = envKey ? THESIS_KEY_VIEW : await keys.verify(auth);
     if (!key) return json({ error: "Send a valid API key: Authorization: Bearer tsk_..." }, 401, { "www-authenticate": 'Bearer realm="tradespace"' });
+    const envRefused = () => json({ error: "THESIS_AGENT_KEY only lists, reads and revises theses (GET /api/v1/thesis, GET /api/v1/thesis/:kind/:key, POST /api/v1/thesis/:kind/:key/revise).", code: "thesis_key_scope" }, 403);
+    if (envKey && !/^\/api\/v1\/thesis(\/|$)/.test(path)) return envRefused();
 
     if (isMcp) return handleMcp(req, key, (tool, args) => invoke(tool, args, key, "mcp"));
 
     const url = new URL(req.url);
+    // Closing a thesis is the operator's alone: the desk's session (POST /api/thesis/:id/close), never a key.
+    if (/^\/api\/v1\/thesis\/[^/]+\/close\/?$/.test(path)) return json({ error: "Closing a thesis is operator-only: close it on the desk (POST /api/thesis/:id/close with the desk's session).", code: "operator_only" }, 403);
     if (req.method === "GET" && (path === "/api/v1" || path === "/api/v1/" || path === "/api/v1/tools")) {
       return json({ key: { id: key.id, name: key.name, scopes: key.scopes }, tools: TOOLS.map((t) => ({ name: t.name, scope: t.scope, allowed: key.scopes.includes(t.scope), description: t.description, input: t.inputSchema })) });
     }
@@ -129,6 +166,7 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
       return json({ error: e instanceof Error ? e.message : String(e) }, 400);
     }
     if (!parsed) return json({ error: `No route ${req.method} ${path}` }, 404);
+    if (envKey && !THESIS_KEY_TOOLS.has(parsed.tool)) return envRefused();
     const r = await invoke(toolByName(parsed.tool)!, parsed.args, key, "rest");
     return json(r.body, r.status);
   };

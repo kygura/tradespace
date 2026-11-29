@@ -10,6 +10,7 @@
 import type { Journal } from "../journal/store.ts";
 import { regimeFit } from "../journal/regime.ts";
 import { thesisStale, type Thesis } from "../journal/thesis.ts";
+import { userTheses } from "../thesis/legacy.ts";
 import type { Plan } from "../journal/plan.ts";
 import type { RegimeFit } from "../journal/engine.ts";
 import type { Side } from "../journal/firms.ts";
@@ -104,7 +105,7 @@ export async function gatherPlanContext(plan: Plan, deps: Pick<ResearchDeps, "en
   const reg = await regimeRead(meta.regime, { env: deps.env as Env, now, readRegimeFn: deps.readRegimeFn });
   const m = reg?.m ?? null;
   const row = m ? regimeRow({ regime: m } as Report) : null;
-  const t = d.theses.find((x) => x.coin === plan.pair) ?? null;
+  const t = (await userTheses(deps.journal.kv, d.theses)).find((x) => x.coin === plan.pair) ?? null;
 
   let market: MarketLine | null = null;
   let market_note: string | null = null;

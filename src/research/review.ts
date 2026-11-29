@@ -4,6 +4,7 @@ import { computeRows } from "../journal/engine.ts";
 import { limitsNow } from "../journal/limits.ts";
 import { readCooldown } from "../journal/cooldown.ts";
 import type { Journal } from "../journal/store.ts";
+import { userTheses } from "../thesis/legacy.ts";
 import { newId } from "../journal/util.ts";
 import type { MarketRegime } from "../regime.ts";
 import { FALLBACK_BETA, MAX_TOKENS, ResearchError, cachedSystem, parseJsonOutput, runToEnd, strings, type MessagesStream } from "./claude.ts";
@@ -56,7 +57,8 @@ export async function reviewInput(journal: Journal, now: number, regimeArg?: Mar
   const [d, meta, cd] = await Promise.all([journal.read(), journal.meta(), readCooldown(journal.kv, now)]);
   const regime = regimeArg !== undefined ? regimeArg : (meta.regime?.m ?? null);
   const rows = computeRows(d, limitsNow(d.gate, now));
-  const numbers = reviewNumbers(rows, d.plans, cd, d.theses, regime, weekStart);
+  const theses = await userTheses(journal.kv, d.theses);
+  const numbers = reviewNumbers(rows, d.plans, cd, theses, regime, weekStart);
   const closed = weekTrades(rows, weekStart);
   const a = Date.parse(weekStart + "T00:00:00Z");
   const plans = d.plans.filter((p) => {
@@ -82,13 +84,13 @@ export async function reviewInput(journal: Journal, now: number, regimeArg?: Mar
       from_plan: !!r.plan_id,
       gate: r.gate ? { verdict: r.gate.verdict, override: r.gate.override, regime: r.gate.regime } : null,
       against_regime: againstRegime(r, regime),
-      against_thesis: againstThesis(r, d.theses),
+      against_thesis: againstThesis(r, theses),
       research: researchStance(r, d.plans),
       flags: r.flags,
       note: r.note,
     })),
     plans: plans.map((p) => ({ coin: p.pair, side: p.side, created: p.created, status: p.status, rungs: p.ladder.length, stop: p.stop, target: p.target, refused_for: p.status === "refused" ? p.checks.blocks.slice(0, 6) : [], note: p.note, research: p.research_status === "done" && p.research ? { stance: p.research.stance, summary: p.research.summary } : null })),
-    theses: d.theses.map((t) => ({ coin: t.coin, bias: t.bias, text: t.text, invalidation: t.invalidation, review_by: t.review_by })),
+    theses: theses.map((t) => ({ coin: t.coin, bias: t.bias, text: t.text, invalidation: t.invalidation, review_by: t.review_by })),
     regime: regime?.headline ?? null,
   };
 }

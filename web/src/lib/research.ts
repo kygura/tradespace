@@ -2,13 +2,10 @@
 // the desk note's thesis-fit labels, its numbered source lists and when the next one arrives, the calm words for a
 // generation that can't start, and plan research (stance words, what to show, when to poll). No React, no fetch:
 // tested in research.test.ts.
-import { parseNum, px } from './num'
-import type { NoteFit, Plan, PlanResearchStatus, PlanThesisFit, ResearchStance, Side, Source, Thesis, ThesisBias, ThesisBody, ThesisCheck } from './types'
+import { px } from './num'
+import type { NoteFit, Plan, PlanResearchStatus, PlanThesisFit, ResearchStance, Side, Source, Thesis, ThesisBias, ThesisCheck } from './types'
 
-/** The server keeps up to this many characters of thesis text. */
-export const THESIS_TEXT_MAX = 1000
-
-/** The coins the desk always shows (Today's markets, the theses editor). */
+/** The coins the desk always shows (Today's markets). */
 export const UNIVERSE = ['BTC', 'ETH', 'HYPE', 'SOL', 'LIT', 'ZEC', 'XPL']
 
 /** "eth", "ETH-PERP", "ETH/USDC" → "ETH". Upper-case letters and digits only, as the server keys theses (kPEPE → KPEPE). */
@@ -142,45 +139,6 @@ export function generationError(kind: 'note' | 'review', status: number, message
   if (status === 404) return 'This server doesn’t write research yet.'
   if (status === 504 || status === 502) return `The ${thing} took longer than the server waits. It may still arrive; check again in a minute.`
   return own ? `The ${thing} wasn’t written: ${own}` : `The ${thing} wasn’t written.`
-}
-
-/** The theses editor's rows: the universe first, then any other coin with a thesis, alphabetically. */
-export function thesisCoins(theses: readonly Thesis[] | null | undefined, universe: readonly string[] = UNIVERSE): string[] {
-  const extra = [...new Set((theses ?? []).map((t) => coinOf(t.coin)))].filter((c) => !universe.includes(c)).sort()
-  return [...universe, ...extra]
-}
-
-export interface ThesisForm {
-  bias: ThesisBias
-  text: string
-  invalidation: string
-  review_by: string
-}
-
-/** The editor's fields, read into the PUT body, or the first thing that's wrong with them. */
-export function readThesisForm(f: ThesisForm): { body: ThesisBody } | { error: string } {
-  const text = f.text.trim()
-  if (!text) return { error: 'Write a line or two of thesis to save it.' }
-  if (text.length > THESIS_TEXT_MAX) return { error: `Keep the thesis under ${THESIS_TEXT_MAX.toLocaleString('en-US')} characters.` }
-  let invalidation: number | null = null
-  if (f.invalidation.trim()) {
-    const n = parseNum(f.invalidation)
-    if (!Number.isFinite(n) || n <= 0) return { error: `“${f.invalidation.trim()}” doesn’t read as a price. Spanish numbers are fine: 1.950 or 1950,5.` }
-    invalidation = n
-  }
-  const review_by = f.review_by.trim() || null
-  if (review_by && !/^\d{4}-\d{2}-\d{2}$/.test(review_by)) return { error: 'The review-by date should read YYYY-MM-DD.' }
-  return { body: { bias: f.bias, text, invalidation, review_by } }
-}
-
-/** A thesis back into the editor's fields. */
-export function thesisForm(t: Thesis | undefined): ThesisForm {
-  return {
-    bias: t?.bias ?? 'neutral',
-    text: t?.text ?? '',
-    invalidation: t?.invalidation != null ? String(t.invalidation) : '',
-    review_by: t?.review_by ?? '',
-  }
 }
 
 /** Win rate in percent from the counts (the counts are unambiguous; null with no trades). */

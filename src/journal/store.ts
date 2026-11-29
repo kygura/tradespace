@@ -6,7 +6,8 @@
 //   integration sets, or UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN). One small JSON value per key.
 //   Locally: JSON files (JOURNAL_DATA, default data/journal.json, plus data/journal.meta.json), written to a temp file
 //   and renamed so a crash never leaves half a file.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { ACCOUNT_DEFAULT, type Account, type AcctId } from "./firms.ts";
 import { GATE_DOC_DEFAULT, cleanLimits, type GateDoc } from "./limits.ts";
@@ -54,7 +55,15 @@ export interface Kv {
    * exists: free it with del(). */
   setNx(key: string, value: unknown, ttlMs: number): Promise<boolean>;
   del(key: string): Promise<void>;
+  /** A value written by setIfVersion, with its version (0 and null when the key is absent). Only for keys written that way. */
+  getVersioned(key: string): Promise<{ value: unknown; version: number }>;
+  /** Compare-and-set: writes `value` at version + 1 only if the key is still at `version` (0: absent), in one step.
+   * False when another writer got there first: re-read and retry. The thesis ledger's only write (src/thesis/store.ts). */
+  setIfVersion(key: string, version: number, value: unknown): Promise<boolean>;
 }
+
+/** The Redis side of setIfVersion: a hash {v, doc}, checked and written in one Lua call (Upstash runs EVAL atomically). */
+export const CAS_SCRIPT = "local cur = redis.call('HGET', KEYS[1], 'v') if (cur or '0') ~= ARGV[1] then return 0 end redis.call('HSET', KEYS[1], 'v', ARGV[2], 'doc', ARGV[3]) return 1";
 
 /** Longest one storage call may take, so a hung store fails the request instead of holding it to the function's limit. */
 export const REDIS_TIMEOUT_MS = 10_000;
@@ -100,7 +109,20 @@ export class RedisKv implements Kv {
     await this.#cmd(["LPUSH", this.prefix + key, JSON.stringify(value)]);
     await this.#cmd(["LTRIM", this.prefix + key, "0", String(Math.max(0, max - 1))]);
   }
+  async getVersioned(key: string) {
+    const v = await this.#cmd(["HMGET", this.prefix + key, "v", "doc"]);
+    const [ver, doc] = Array.isArray(v) ? v : [];
+    return typeof doc === "string" ? { value: JSON.parse(doc) as unknown, version: Number(ver) || 0 } : { value: null, version: 0 };
+  }
+  async setIfVersion(key: string, version: number, value: unknown) {
+    return Number(await this.#cmd(["EVAL", CAS_SCRIPT, "1", this.prefix + key, String(version), String(version + 1), JSON.stringify(value)])) === 1;
+  }
 }
+
+/** How FileKv keeps a versioned value: this wrapper, in the key's own file. */
+const VER = "__version";
+/** A FileKv compare-and-set lock older than this was left by a dead process and is cleared. */
+const FILE_LOCK_STALE_MS = 10_000;
 
 /** How FileKv writes a value that expires (setNx): this wrapper, in the key's own file. */
 const EXPIRES = "__expiresAt";
@@ -152,6 +174,41 @@ export class FileKv implements Kv {
   push(key: string, value: unknown, max: number) {
     return pushArray(this, key, value, max);
   }
+  async getVersioned(key: string) {
+    const v = await this.get(key);
+    return v && typeof v === "object" && typeof (v as Record<string, unknown>)[VER] === "number" ? { value: (v as { value: unknown }).value, version: (v as Record<string, number>)[VER]! } : { value: null, version: 0 };
+  }
+  /** Other processes (the watch, a dev server) may share the file: a lock file makes check-and-write one step. The lock
+   * is written whole to a temp file and hard-linked into place (link fails if it exists), so no reader sees it empty. */
+  async setIfVersion(key: string, version: number, value: unknown) {
+    const p = this.#path(key);
+    mkdirSync(dirname(p), { recursive: true });
+    const lock = `${p}.lock`;
+    const mine = `${lock}.${process.pid}.${randomUUID()}`;
+    writeFileSync(mine, String(this.clock()));
+    try {
+      linkSync(mine, lock);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      // A lost race. Stale only when its stamp reads as a real time older than the window; a lock released meanwhile
+      // (ENOENT) or unreadable is left alone.
+      let at = 0;
+      try {
+        at = Number(readFileSync(lock, "utf8"));
+      } catch {}
+      if (Number.isFinite(at) && at > 0 && this.clock() - at > FILE_LOCK_STALE_MS) rmSync(lock, { force: true });
+      return false;
+    } finally {
+      rmSync(mine, { force: true });
+    }
+    try {
+      if ((await this.getVersioned(key)).version !== version) return false;
+      await this.set(key, { [VER]: version + 1, value });
+      return true;
+    } finally {
+      rmSync(lock, { force: true });
+    }
+  }
 }
 
 export class MemoryKv implements Kv {
@@ -185,6 +242,18 @@ export class MemoryKv implements Kv {
   }
   push(key: string, value: unknown, max: number) {
     return pushArray(this, key, value, max);
+  }
+  readonly versions = new Map<string, number>();
+  async getVersioned(key: string) {
+    const v = this.m.get(key);
+    return v == null ? { value: null, version: 0 } : { value: JSON.parse(v) as unknown, version: this.versions.get(key) ?? 0 };
+  }
+  /** Check and write with no await between them: atomic within the process. */
+  async setIfVersion(key: string, version: number, value: unknown) {
+    if ((this.m.has(key) ? (this.versions.get(key) ?? 0) : 0) !== version) return false;
+    this.m.set(key, JSON.stringify(value));
+    this.versions.set(key, version + 1);
+    return true;
   }
 }
 

@@ -1,187 +1,456 @@
-import { useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
-import { Badge, Button, EmptyBlock, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, Segmented, type SegmentOption, type Term } from '../components'
-import { RESEARCH_CAVEAT } from '../components/research'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Badge, Button, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, Segmented, SkeletonRows, type SegmentOption, type Tone } from '../components'
 import { useMinuteNow } from '../components/plan/useMinuteNow'
-import { errText, theses as thesesApi } from '../../lib/api'
-import { useDesk } from '../../lib/desk'
-import { ago, px } from '../../lib/num'
-import { coinOf, invalidationText, THESIS_TEXT_MAX, isStale, readThesisForm, thesisCoins, thesisForm, thesisFor, type ThesisForm } from '../../lib/research'
-import type { DeskState, Thesis, ThesisBias } from '../../lib/types'
+import { thesisApi } from '../../lib/api'
+import { useVisiblePoll, type Loaded } from '../../lib/hooks'
+import { ago } from '../../lib/num'
+import {
+  brokenClaims,
+  buildRevision,
+  checkText,
+  cleanAsset,
+  CLAIM_MAX,
+  defaultDirection,
+  evidenceView,
+  hasWarning,
+  isBroken,
+  keptInvalidations,
+  newestFirst,
+  observedText,
+  orderItems,
+  parseSubjectInput,
+  POLARITY_TEXT,
+  REASON_MAX,
+  revLine,
+  splitClaims,
+  STANCE_TEXT,
+  STATUS_TEXT,
+  subjectLabel,
+  subjectPath,
+  SUMMARY_MAX,
+  thesisErrorText,
+  type Direction,
+  type LedgerClaim,
+  type LedgerThesisStatus,
+  type ReviseForm,
+  type ThesisListItem,
+  type ThesisMemory,
+  type ThesisStance,
+  type ThesisSubject,
+} from '../../lib/thesis'
 
-// Theses (docs/research-spec.md): his own view per coin, written here and kept in the journal. The desk note says
-// whether Claude's read agrees with it, and the plan form says when a plan goes against it (advice, never a block).
-// One editor open at a time, named in the URL (?coin=ETH), so Today's note cards and the plan form can link to it.
+// Theses (docs/THESIS.md): one living thesis per coin or theme, kept in the ledger. The list is on the left (on a phone,
+// the whole screen until one is opened), the open thesis on the right at /theses/:kind/:key. Claims are checked by the
+// watch every five minutes; nothing on this page sets a status.
 
-const BIAS: readonly SegmentOption<ThesisBias>[] = [
+type Filter = LedgerThesisStatus | 'all'
+const FILTERS: readonly SegmentOption<Filter>[] = [
+  { value: 'open', label: 'Open' },
+  { value: 'invalidated', label: 'Invalidated' },
+  { value: 'closed', label: 'Closed' },
+  { value: 'all', label: 'All' },
+]
+
+const STANCES: readonly SegmentOption<ThesisStance>[] = [
   { value: 'long', label: 'Long', tone: 'green' },
   { value: 'neutral', label: 'Neutral' },
   { value: 'short', label: 'Short', tone: 'red' },
 ]
 
-const BIAS_TEXT: Record<ThesisBias, string> = { long: '▲ Long', short: '▼ Short', neutral: '■ Neutral' }
+const STATUS_TONE: Record<LedgerThesisStatus, Tone> = { open: 'gray', invalidated: 'red', closed: 'gray' }
 
-const TERMS: readonly Term[] = [
-  ['Bias', 'the side you lean to on the coin: long, short or neutral.'],
-  ['Invalidation', 'the price at which you’d call the thesis wrong: below it for a long, above it for a short.'],
-  ['Review by', 'the date you mean to read the thesis again. After it, the thesis is marked “Due for review” and the plan form says so.'],
-]
+const WARN_TITLE = 'A claim is contradicted or a WRONG IF has triggered'
 
-export function Theses({ state }: { state: DeskState }) {
-  const [params, setParams] = useSearchParams()
-  const now = useMinuteNow()
-  const [other, setOther] = useState('')
-  const [status, setStatus] = useState<string | null>(null)
-  const open = params.get('coin') ? coinOf(params.get('coin')!) : null
-  const list = state.theses ?? []
-  const supported = state.theses != null
-  const coins = thesisCoins(list)
-  if (open && !coins.includes(open)) coins.push(open)
-  const due = list.filter((t) => isStale(t, now)).length
+function Warn() {
+  return (
+    <Badge tone="amber" className="font-medium">
+      <span aria-hidden="true" title={WARN_TITLE}>!</span>
+      <span className="sr-only">{WARN_TITLE}</span>
+    </Badge>
+  )
+}
 
-  const edit = (coin: string | null) => {
-    setStatus(null)
-    setParams(coin ? { coin } : {}, { replace: true })
-  }
+const sameSubject = (a: ThesisSubject | null, b: ThesisSubject) => !!a && a.kind === b.kind && a.key === b.key
+
+export function Theses() {
+  const { kind, key } = useParams()
+  const [params] = useSearchParams()
+  const navigate = useNavigate()
+  const [filter, setFilter] = useState<Filter>('open')
+  const [composing, setComposing] = useState(false)
+  const list = useVisiblePoll(() => thesisApi.list(filter === 'all' ? '' : filter).then((r) => r.items), 60_000, [filter])
+
+  // Links from before the ledger: /theses?coin=ETH.
+  const coin = params.get('coin')
+  if (!kind && coin && cleanAsset(coin)) return <Navigate to={subjectPath({ kind: 'asset', key: cleanAsset(coin) })} replace />
+
+  const selected: ThesisSubject | null = (kind === 'asset' || kind === 'theme') && key ? { kind, key } : null
+  const showDetail = selected != null || composing
 
   return (
-    <PageContainer className="py-3 flex flex-col gap-[var(--gutter)]">
-      <Panel>
-        <PanelHeader title="Your theses">
-          {due > 0 && <Badge tone="info">{due} due for review</Badge>}
-        </PanelHeader>
-        <PanelBody>
-          {!supported ? (
-            <EmptyBlock label="This server doesn’t keep theses yet. The desk works without them." />
-          ) : (
-            <>
-              {list.length === 0 && <p className="m-0 px-[var(--panel-pad)] pt-3 text-sm text-text-secondary">No theses written. The desk works without them.</p>}
-              {status && (
-                <p role="status" className="m-0 px-[var(--panel-pad)] pt-3 text-sm text-text-secondary">
-                  {status}
-                </p>
-              )}
-              <ul className="m-0 p-0 list-none">
-                {coins.map((c) => (
-                  <ThesisRow
-                    key={c}
-                    coin={c}
-                    thesis={thesisFor(list, c)}
-                    now={now}
-                    editing={open === c}
-                    onEdit={() => edit(c)}
-                    onClose={(msg) => {
-                      edit(null)
-                      if (msg) setStatus(msg)
-                    }}
-                  />
-                ))}
-              </ul>
-              <form
-                className="flex flex-wrap items-end gap-2 p-[var(--panel-pad)]"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  const c = coinOf(other)
-                  if (!c) return
-                  setOther('')
-                  edit(c)
+    <PageContainer className="py-3">
+      <div className="grid gap-[var(--gutter)] md:grid-cols-[minmax(260px,360px)_minmax(0,1fr)] md:items-start">
+        <div className={showDetail ? 'hidden md:block' : ''}>
+          <ThesisList
+            list={list}
+            filter={filter}
+            onFilter={setFilter}
+            selected={selected}
+            onNew={() => {
+              setComposing(true)
+              if (selected) navigate('/theses')
+            }}
+          />
+        </div>
+        {showDetail && (
+          <div className="min-w-0 flex flex-col gap-[var(--gutter)]">
+            <Link to="/theses" onClick={() => setComposing(false)} className="md:hidden text-sm text-text-secondary w-fit">
+              ← All theses
+            </Link>
+            {selected ? (
+              <ThesisDetail
+                key={`${selected.kind}/${selected.key}`}
+                subject={selected}
+                onChanged={list.refetch}
+              />
+            ) : (
+              <NewThesis
+                onCancel={() => setComposing(false)}
+                onSaved={(s) => {
+                  setComposing(false)
+                  list.refetch()
+                  navigate(subjectPath(s))
                 }}
-              >
-                <label className="field" style={{ maxWidth: 200 }}>
-                  <span className="label">Another coin</span>
-                  <input value={other} onChange={(e) => setOther(e.target.value)} placeholder="DOGE" autoComplete="off" spellCheck={false} />
-                </label>
-                <Button tier="ghost" type="submit" disabled={!other.trim()}>
-                  Write a thesis
-                </Button>
-              </form>
-            </>
-          )}
-          <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={TERMS}>
-            Your own view per coin, written by you and kept in the journal. The daily desk note on Today is generated by Claude from the desk’s
-            data and a web search and says whether its read agrees with your thesis; the plan form notes when a plan goes against it, as advice
-            only. {RESEARCH_CAVEAT}
-          </HowToRead>
-        </PanelBody>
-      </Panel>
+              />
+            )}
+          </div>
+        )}
+        {!showDetail && !list.loading && (
+          <div className="hidden md:block">
+            <Panel>
+              <PanelBody>
+                <EmptyBlock label="Pick a thesis to read it." />
+              </PanelBody>
+            </Panel>
+          </div>
+        )}
+      </div>
     </PageContainer>
   )
 }
 
-function ThesisRow({ coin, thesis, now, editing, onEdit, onClose }: { coin: string; thesis: Thesis | undefined; now: number; editing: boolean; onEdit: () => void; onClose: (msg?: string) => void }) {
-  const ref = useRef<HTMLLIElement>(null)
-  useEffect(() => {
-    if (editing) ref.current?.scrollIntoView({ block: 'nearest' })
-  }, [editing])
-  const stale = isStale(thesis, now)
-  const inv = thesis ? invalidationText(thesis) : null
+// ---- The list ----
 
+function ThesisList({ list, filter, onFilter, selected, onNew }: { list: Loaded<ThesisListItem[]>; filter: Filter; onFilter: (f: Filter) => void; selected: ThesisSubject | null; onNew: () => void }) {
+  const now = useMinuteNow()
+  const items = useMemo(() => orderItems(list.data ?? []), [list.data])
   return (
-    <li ref={ref} className="border-b border-border-subtle px-[var(--panel-pad)] py-3 flex flex-col gap-2" style={{ scrollMarginTop: 'calc(var(--topbar-h) + 8px)' }}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="text-base font-medium text-text-primary min-w-[4ch]">{coin}</span>
-        {thesis ? (
-          <>
-            <Badge tone="gray">{BIAS_TEXT[thesis.bias] ?? thesis.bias}</Badge>
-            {inv && <span className="text-xs text-text-secondary tabular">{inv}</span>}
-            {thesis.review_by && <span className={`text-xs tabular ${stale ? 'text-text-primary' : 'text-text-secondary'}`}>review by {thesis.review_by}</span>}
-            {stale && <Badge tone="info">Due for review</Badge>}
-          </>
+    <Panel>
+      <PanelHeader title="Theses">
+        <Button tier="ghost" onClick={onNew}>
+          New thesis
+        </Button>
+      </PanelHeader>
+      <PanelBody>
+        <div className="px-[var(--panel-pad)] pt-3">
+          <Segmented options={FILTERS} value={filter} onChange={onFilter} label="Show theses" className="w-fit max-w-full" />
+        </div>
+        {list.error && list.data && <ErrorBlock message={`Showing the last read. ${list.error}`} onRetry={list.refetch} />}
+        {!list.data ? (
+          list.error ? (
+            <ErrorBlock message={list.error} onRetry={list.refetch} />
+          ) : (
+            <SkeletonRows rows={4} />
+          )
+        ) : items.length === 0 ? (
+          <EmptyBlock label={filter === 'open' ? 'No open theses. Write one, or let the research routine.' : 'Nothing here.'} />
         ) : (
-          <span className="text-xs text-text-secondary">No thesis</span>
+          <ul className="m-0 p-0 list-none mt-2">
+            {items.map((x) => (
+              <ListRow key={x.thesis.id} x={x} now={now} active={sameSubject(selected, x.thesis.subject)} />
+            ))}
+          </ul>
         )}
-        {!editing && (
-          <Button tier="ghost" onClick={onEdit} className="ml-auto">
-            {thesis ? 'Edit' : 'Write a thesis'}
-          </Button>
-        )}
-      </div>
-      {thesis && !editing && (
-        <>
-          <p className="m-0 text-sm text-text-primary max-w-[100ch] whitespace-pre-line">{thesis.text}</p>
-          {thesis.updated && <span className="text-xs text-text-secondary">Updated {ago(thesis.updated, now)}</span>}
-        </>
-      )}
-      {editing && <ThesisEditor coin={coin} thesis={thesis} onClose={onClose} />}
+        <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border">
+          One living thesis per coin or theme. The watch checks each claim every five minutes against the tape; a triggered WRONG IF ends the thesis.
+        </HowToRead>
+      </PanelBody>
+    </Panel>
+  )
+}
+
+function ListRow({ x, now, active }: { x: ThesisListItem; now: number; active: boolean }) {
+  const { thesis, head, claims } = x
+  return (
+    <li className="border-t border-border-subtle first:border-t-0">
+      <Link
+        to={subjectPath(thesis.subject)}
+        aria-current={active ? 'page' : undefined}
+        className={`flex flex-col gap-1 px-[var(--panel-pad)] py-2.5 no-underline text-inherit hover:bg-hover ${active ? 'bg-selected' : ''}`}
+      >
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-base font-medium text-text-primary break-all">{subjectLabel(thesis.subject)}</span>
+          {thesis.subject.kind === 'theme' && <span className="text-xs text-text-secondary">theme</span>}
+          <Badge tone="gray">{STANCE_TEXT[thesis.stance]}</Badge>
+          <Badge tone={STATUS_TONE[thesis.status]}>{STATUS_TEXT[thesis.status]}</Badge>
+          {hasWarning(claims) && <Warn />}
+        </span>
+        <span className="text-xs text-text-secondary tabular">{revLine(head, now)}</span>
+      </Link>
     </li>
   )
 }
 
-function ThesisEditor({ coin, thesis, onClose }: { coin: string; thesis: Thesis | undefined; onClose: (msg?: string) => void }) {
-  const { setState } = useDesk()
-  const [f, setF] = useState<ThesisForm>(() => thesisForm(thesis))
-  const [error, setError] = useState<string | null>(null)
+// ---- The detail ----
+
+function ThesisDetail({ subject, onChanged }: { subject: ThesisSubject; onChanged: () => void }) {
+  const now = useMinuteNow()
+  const d = useVisiblePoll(() => thesisApi.get(subject), 60_000, [subject.kind, subject.key])
+  const reload = () => {
+    d.refetch()
+    onChanged()
+  }
+
+  if (!d.data) {
+    if (d.loading) return <Panel><PanelBody><SkeletonRows rows={5} /></PanelBody></Panel>
+    if (d.error && !/^no thesis|not found|not_found/i.test(d.error)) return <Panel><PanelBody><ErrorBlock message={d.error} onRetry={d.refetch} /></PanelBody></Panel>
+    return (
+      <>
+        <Panel>
+          <PanelBody>
+            <EmptyBlock label={`No thesis for ${subject.key} yet.`} />
+          </PanelBody>
+        </Panel>
+        <RevisePanel subject={subject} memory={null} onSaved={reload} />
+      </>
+    )
+  }
+  const m = d.data
+  const { thesis, head } = m
+  const live = m.claims
+  const groups = splitClaims(live)
+  const broken = brokenClaims(live)
+  const open = thesis.status === 'open'
+
+  return (
+    <>
+      {d.error && <ErrorBlock message={`Showing the last read. ${d.error}`} onRetry={d.refetch} />}
+      <Panel>
+        <PanelHeader title={subjectLabel(thesis.subject)}>
+          <Badge tone="gray">{STANCE_TEXT[thesis.stance]}</Badge>
+          <Badge tone={STATUS_TONE[thesis.status]}>{STATUS_TEXT[thesis.status]}</Badge>
+        </PanelHeader>
+        <PanelBody>
+          {thesis.status === 'invalidated' && (
+            <div role="status" className="px-[var(--panel-pad)] py-2.5 bg-red-bg text-red-text text-sm flex flex-col gap-1">
+              <strong className="font-medium">Invalidated: the thesis was wrong by its own test.</strong>
+              {broken.length === 0 && <span>No claim shows as triggered now; see the revision history.</span>}
+              {broken.map((c) => (
+                <span key={c.id}>
+                  {c.text} <span className="tabular">({checkText(c.check)}; {observedText(c, now)})</span>
+                </span>
+              ))}
+            </div>
+          )}
+          {thesis.status === 'closed' && <p className="m-0 px-[var(--panel-pad)] py-2.5 bg-elevated text-sm text-text-secondary">Closed. Saving a new revision opens a new thesis.</p>}
+          <div className="px-[var(--panel-pad)] py-3 flex flex-col gap-3">
+            <span className="text-xs text-text-secondary tabular">{revLine(head, now)}</span>
+            <p className="m-0 text-sm text-text-primary max-w-[100ch] whitespace-pre-line">{head.summary}</p>
+            {head.reason && (
+              <div className="flex flex-col gap-0.5">
+                <span className="label">What changed</span>
+                <p className="m-0 text-sm text-text-secondary max-w-[100ch] whitespace-pre-line">{head.reason}</p>
+              </div>
+            )}
+          </div>
+        </PanelBody>
+      </Panel>
+
+      <Panel>
+        <PanelHeader title="Claims" />
+        <PanelBody>
+          <ClaimGroup title="Claims" rows={groups.claims} empty="No claims yet." now={now} />
+          <ClaimGroup title="Wrong if" rows={groups.wrongIf} empty="No WRONG IF." now={now} tint />
+        </PanelBody>
+      </Panel>
+
+      <Panel>
+        <PanelHeader title="Evidence" />
+        <PanelBody>
+          {m.evidence.length === 0 ? <EmptyBlock label="No evidence filed yet." /> : <EvidenceList rows={m.evidence} claims={live} now={now} />}
+        </PanelBody>
+      </Panel>
+
+      <FoldPanel title={`Revision history (${m.revisions.length})`}>
+        <ul className="m-0 p-0 list-none">
+          {m.revisions.map((r) => (
+            <li key={r.rev} className="border-t border-border-subtle px-[var(--panel-pad)] py-2.5 flex flex-col gap-1">
+              <span className="text-xs text-text-secondary tabular">
+                {revLine(r, now)} · {STANCE_TEXT[r.stance]}
+              </span>
+              {r.reason && <span className="text-sm text-text-primary">{r.reason}</span>}
+              <span className="text-sm text-text-secondary whitespace-pre-line">{r.summary}</span>
+            </li>
+          ))}
+        </ul>
+      </FoldPanel>
+
+      <RevisePanel subject={thesis.subject} memory={m} onSaved={reload} />
+      {open && <ClosePanel id={thesis.id} onClosed={reload} />}
+    </>
+  )
+}
+
+function ClaimGroup({ title, rows, empty, now, tint }: { title: string; rows: LedgerClaim[]; empty: string; now: number; tint?: boolean }) {
+  return (
+    <section className={tint ? 'border-t border-border' : ''} aria-label={title}>
+      {tint && <h3 className="label m-0 px-[var(--panel-pad)] pt-3 pb-1">WRONG IF</h3>}
+      {rows.length === 0 ? (
+        <p className="m-0 px-[var(--panel-pad)] pb-3 text-sm text-text-secondary">{empty}</p>
+      ) : (
+        <ul className="m-0 p-0 list-none">
+          {rows.map((c) => (
+            <li key={c.id} className="px-[var(--panel-pad)] py-2.5 border-t border-border-subtle first:border-t-0 flex flex-col gap-1">
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <ClaimStatus c={c} />
+                <span className="text-sm text-text-primary min-w-0 break-words">{c.text}</span>
+              </span>
+              <span className="text-xs text-text-secondary">{checkText(c.check)}</span>
+              <span className="text-xs text-text-secondary tabular">{observedText(c, now)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function ClaimStatus({ c }: { c: LedgerClaim }) {
+  const tone: Tone = isBroken(c) ? 'red' : c.status === 'supported' || c.status === 'clear' ? 'green' : 'gray'
+  return <Badge tone={tone}>{c.status}</Badge>
+}
+
+function EvidenceList({ rows, claims, now }: { rows: ThesisMemory['evidence']; claims: LedgerClaim[]; now: number }) {
+  const claimText = (id: string | null) => (id ? claims.find((c) => c.id === id)?.text : null)
+  return (
+    <ul className="m-0 p-0 list-none">
+      {newestFirst(rows).map((e) => {
+        const v = evidenceView(e)
+        const about = claimText(e.claimId)
+        return (
+          <li key={e.id} className="px-[var(--panel-pad)] py-2.5 border-t border-border-subtle first:border-t-0 flex flex-col gap-1">
+            <span className="text-sm min-w-0 break-words">
+              {v.href ? (
+                <a href={v.href} target="_blank" rel="noreferrer noopener" className="text-text-primary underline">
+                  {v.title}
+                </a>
+              ) : (
+                <span className="text-text-primary">{v.title}</span>
+              )}
+            </span>
+            <span className="text-xs text-text-secondary tabular">
+              {POLARITY_TEXT[e.polarity]} · {v.meta} · {ago(e.at, now)}
+              {about ? ` · on “${about}”` : ''}
+            </span>
+            {e.note && <span className="text-sm text-text-secondary">{e.note}</span>}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+// ---- Writing ----
+
+function RevisePanel({ subject, memory, onSaved }: { subject: ThesisSubject; memory: ThesisMemory | null; onSaved: () => void }) {
+  const revising = memory?.thesis.status === 'open'
+  return (
+    <Panel>
+      <PanelHeader title={revising ? 'Revise' : memory ? 'Write a new thesis' : `Write a thesis for ${subject.key}`} />
+      <PanelBody>
+        <ReviseFormView
+          key={memory ? `${memory.thesis.id}:${memory.thesis.headRev}` : 'new'}
+          subject={subject}
+          base={revising ? memory : null}
+          onSaved={() => onSaved()}
+        />
+      </PanelBody>
+    </Panel>
+  )
+}
+
+function NewThesis({ onCancel, onSaved }: { onCancel: () => void; onSaved: (s: ThesisSubject) => void }) {
+  const [kind, setKind] = useState<'asset' | 'theme'>('asset')
+  const [raw, setRaw] = useState('')
+  const parsed = raw.trim() ? parseSubjectInput(kind, raw) : null
+  const subject = parsed && !('error' in parsed) ? parsed : null
+  return (
+    <Panel>
+      <PanelHeader title="New thesis">
+        <Button tier="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+      </PanelHeader>
+      <PanelBody>
+        <div className="p-[var(--panel-pad)] flex flex-col gap-3">
+          <Segmented
+            options={[{ value: 'asset', label: 'Coin' }, { value: 'theme', label: 'Theme' }] as const}
+            value={kind}
+            onChange={setKind}
+            label="Subject"
+            className="w-fit"
+          />
+          <label className="field" style={{ maxWidth: 320 }}>
+            <span className="label">{kind === 'asset' ? 'Coin' : 'Theme'}</span>
+            <input value={raw} onChange={(e) => setRaw(e.target.value)} placeholder={kind === 'asset' ? 'ETH' : 'eth-etf-flows'} autoComplete="off" spellCheck={false} autoCapitalize="none" />
+          </label>
+          {subject && <span className="text-xs text-text-secondary">Saved as {subject.kind} {subject.key}.</span>}
+        </div>
+        {subject ? <ReviseFormView key={`${subject.kind}/${subject.key}`} subject={subject} base={null} onSaved={() => onSaved(subject)} /> : <p className="m-0 px-[var(--panel-pad)] pb-3 text-sm text-text-secondary">Name the coin or theme first.</p>}
+      </PanelBody>
+    </Panel>
+  )
+}
+
+function ReviseFormView({ subject, base, onSaved }: { subject: ThesisSubject; base: ThesisMemory | null; onSaved: () => void }) {
+  const live = base?.claims ?? []
+  const [f, setF] = useState<ReviseForm>(() => ({
+    stance: base?.thesis.stance ?? 'long',
+    summary: base?.head.summary ?? '',
+    reason: '',
+    level: '',
+    direction: defaultDirection(base?.thesis.stance ?? 'long'),
+    asset: subject.kind === 'asset' ? subject.key : '',
+    extra: '',
+    retire: [],
+  }))
+  const [dirTouched, setDirTouched] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [armed, setArmed] = useState(false)
-  const set = (patch: Partial<ThesisForm>) => {
+  const [error, setError] = useState<string | null>(null)
+  const [done, setDone] = useState<string | null>(null)
+  const set = (patch: Partial<ReviseForm>) => {
     setF((x) => ({ ...x, ...patch }))
     setError(null)
-    setArmed(false)
+    setDone(null)
   }
-  const read = readThesisForm(f)
+  const built = buildRevision(f, live)
+  const wrongIfLeft = keptInvalidations(live, f.retire)
+
+  useEffect(() => {
+    setDone(null)
+  }, [base?.thesis.headRev])
 
   const save = async () => {
-    if ('error' in read) return setError(read.error)
+    if (!built.ok) return
     setBusy(true)
+    setError(null)
     try {
-      setState((await thesesApi.save(coin, read.body)).state)
-      onClose(`${coin} thesis saved.`)
+      const r = await thesisApi.revise(subject, built.body)
+      setDone(r.created ? 'Thesis opened at rev 1.' : `Saved as rev ${r.revision.rev}.`)
+      onSaved()
     } catch (e) {
-      setError(`Not saved: ${errText(e)}`)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const remove = async () => {
-    if (!armed) return setArmed(true)
-    setBusy(true)
-    try {
-      setState((await thesesApi.remove(coin)).state)
-      onClose(`${coin} thesis removed.`)
-    } catch (e) {
-      setError(`Not removed: ${errText(e)}`)
-      setArmed(false)
+      setError(thesisErrorText(e))
     } finally {
       setBusy(false)
     }
@@ -189,52 +458,168 @@ function ThesisEditor({ coin, thesis, onClose }: { coin: string; thesis: Thesis 
 
   return (
     <form
-      className="flex flex-col gap-3"
+      className="p-[var(--panel-pad)] flex flex-col gap-3"
       onSubmit={(e) => {
         e.preventDefault()
         void save()
       }}
     >
       <div className="flex flex-col gap-1">
-        <span className="label">Bias</span>
-        <Segmented options={BIAS} value={f.bias} onChange={(bias) => set({ bias })} label={`${coin} bias`} className="w-fit" />
+        <span className="label">Stance</span>
+        <Segmented
+          options={STANCES}
+          value={f.stance}
+          onChange={(stance) => {
+            set({ stance })
+            if (!dirTouched) setF((x) => ({ ...x, stance, direction: defaultDirection(stance) }))
+          }}
+          label="Stance"
+          className="w-fit"
+        />
       </div>
       <label className="field">
-        <span className="label">Thesis</span>
-        <textarea value={f.text} onChange={(e) => set({ text: e.target.value })} rows={3} maxLength={THESIS_TEXT_MAX} className="w-full" placeholder="Why you lean this way, in a sentence or two." />
+        <span className="label">Summary</span>
+        <textarea value={f.summary} onChange={(e) => set({ summary: e.target.value })} rows={4} maxLength={SUMMARY_MAX} className="w-full" placeholder="The view as it stands." />
       </label>
-      <div className="field-grid" style={{ maxWidth: 440 }}>
-        <label className="field">
-          <span className="label">Invalidation price</span>
-          <input value={f.invalidation} onChange={(e) => set({ invalidation: e.target.value })} inputMode="decimal" autoComplete="off" placeholder={f.bias === 'short' ? 'above…' : f.bias === 'long' ? 'below…' : ''} />
-        </label>
-        <label className="field">
-          <span className="label">Review by</span>
-          <input type="date" value={f.review_by} onChange={(e) => set({ review_by: e.target.value })} />
-        </label>
-      </div>
-      <p className="m-0 text-xs text-text-secondary">
-        Spanish numbers are fine: 1.950 is 1950.
-        {'body' in read && read.body.invalidation != null ? ` Reads as ${px(read.body.invalidation)}.` : ''}
-      </p>
+      <label className="field">
+        <span className="label">What changed and why</span>
+        <textarea value={f.reason} onChange={(e) => set({ reason: e.target.value })} rows={2} maxLength={REASON_MAX} className="w-full" placeholder="Shown on the thesis as “What changed”." />
+      </label>
+
+      <fieldset className="m-0 p-0 border-0 min-w-0 flex flex-col gap-2">
+        <legend className="label p-0 mb-1">WRONG IF</legend>
+        <div className="flex flex-wrap items-start gap-2">
+          {subject.kind === 'theme' && (
+            <label className="field" style={{ width: 110 }}>
+              <span className="label">Coin</span>
+              <input value={f.asset} onChange={(e) => set({ asset: e.target.value })} placeholder="ETH" autoComplete="off" spellCheck={false} />
+            </label>
+          )}
+          <div className="flex flex-col gap-1">
+            <span className="label">Price is</span>
+            <Segmented
+              options={[{ value: 'above', label: 'Above' }, { value: 'below', label: 'Below' }] as readonly SegmentOption<Direction>[]}
+              value={f.direction}
+              onChange={(direction) => {
+                setDirTouched(true)
+                set({ direction })
+              }}
+              label="Wrong if the price is"
+            />
+          </div>
+          <label className="field" style={{ width: 150 }}>
+            <span className="label">Level</span>
+            <input value={f.level} onChange={(e) => set({ level: e.target.value })} inputMode="decimal" autoComplete="off" placeholder="1950" />
+          </label>
+        </div>
+        <p className="m-0 text-xs text-text-secondary">
+          The watch checks this against the Hyperliquid mark. Spanish numbers are fine: 1.950 is 1950.
+          {wrongIfLeft > 0 ? ` ${wrongIfLeft} WRONG IF already stands; a new one adds to it.` : ''}
+        </p>
+      </fieldset>
+
+      {live.length > 0 && (
+        <fieldset className="m-0 p-0 border-0 min-w-0 flex flex-col gap-1">
+          <legend className="label p-0 mb-1">Retire</legend>
+          {live.map((c) => (
+            <label key={c.id} className="flex items-start gap-2 text-sm text-text-secondary">
+              <input
+                type="checkbox"
+                className="mt-0.5 flex-shrink-0"
+                checked={f.retire.includes(c.id)}
+                onChange={(e) => set({ retire: e.target.checked ? [...f.retire, c.id] : f.retire.filter((id) => id !== c.id) })}
+              />
+              <span className="min-w-0 break-words">
+                {c.kind === 'invalidation' ? 'WRONG IF: ' : ''}
+                {c.text}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+
+      <label className="field">
+        <span className="label">Other claims, one per line (optional)</span>
+        <textarea value={f.extra} onChange={(e) => set({ extra: e.target.value })} rows={2} className="w-full" maxLength={CLAIM_MAX * 6} placeholder="Open interest keeps building" />
+        <span className="text-xs text-text-secondary">Written down only: the watch can’t check these yet, so they read as unknown.</span>
+      </label>
+
       {error && (
         <p role="alert" className="m-0 text-sm text-red-text">
           {error}
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button tier="neutral" type="submit" disabled={busy}>
-          Save thesis
+      {done && !error && (
+        <p role="status" className="m-0 text-sm text-text-secondary">
+          {done}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Button tier="neutral" type="submit" disabled={busy || !built.ok}>
+          {base ? 'Save revision' : 'Save thesis'}
         </Button>
-        <Button tier="ghost" type="button" disabled={busy} onClick={() => onClose()}>
-          Cancel
-        </Button>
-        {thesis && (
-          <Button tier="danger" type="button" disabled={busy} onClick={() => void remove()}>
-            {armed ? 'Tap again to remove it' : 'Remove'}
-          </Button>
-        )}
+        {!built.ok && <span className="text-xs text-text-secondary">{built.problem}</span>}
       </div>
     </form>
   )
 }
+
+function ClosePanel({ id, onClosed }: { id: string; onClosed: () => void }) {
+  const [armed, setArmed] = useState(false)
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const close = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await thesisApi.close(id, reason.trim())
+      onClosed()
+    } catch (e) {
+      setError(thesisErrorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Panel>
+      <PanelBody>
+        <div className="p-[var(--panel-pad)] flex flex-col gap-2">
+          {!armed ? (
+            <Button tier="danger" onClick={() => setArmed(true)} className="w-fit">
+              Close thesis
+            </Button>
+          ) : (
+            <form
+              className="flex flex-col gap-2"
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (reason.trim()) void close()
+              }}
+            >
+              <label className="field">
+                <span className="label">Why it’s closed</span>
+                <input value={reason} onChange={(e) => (setReason(e.target.value), setError(null))} maxLength={REASON_MAX} autoComplete="off" placeholder="Target reached" />
+              </label>
+              {error && (
+                <p role="alert" className="m-0 text-sm text-red-text">
+                  {error}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button tier="danger" type="submit" disabled={busy || !reason.trim()}>
+                  Close thesis
+                </Button>
+                <Button tier="ghost" type="button" disabled={busy} onClick={() => setArmed(false)}>
+                  Cancel
+                </Button>
+                {!reason.trim() && <span className="text-xs text-text-secondary">Say why to close it.</span>}
+              </div>
+            </form>
+          )}
+        </div>
+      </PanelBody>
+    </Panel>
+  )
+}
+
