@@ -71,7 +71,7 @@ describe("trap score (hypertrade's flow_diagnostics)", () => {
       funding: { hl: 10, binance: null, bybit: null, okx: null, spread: null },
       oi: { hlCoins: 1, hlUsd: 1, hl: { h1: null, h4: null, h24: null }, cex: null, h1: null, h4: null, h24: null },
       longShort: { binanceAccounts: null, binanceTop: null, bybitAccounts: null }, takerBuyPct: { h1: null, h4: null }, liq: null,
-      clusters: { tracked: null, estimated: null }, zones: [], sweeps: [], levelSweep: null,
+      clusters: { estimated: null }, zones: [], sweeps: [], levelSweep: null,
     };
     const fire = (s: CoinSnapshot) => dedupe(coinCandidates(s, {}, emptyWatchState()), emptyWatchState(), NOW);
     const without = fire(base);
