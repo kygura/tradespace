@@ -106,7 +106,7 @@ export interface RadarSignal {
 
 // ---- Propr approvals (src/exec/approvals.ts): orders the auto-trader proposed while the account is in approval mode. ----
 
-export interface ProprProposal {
+interface ProprProposalBase {
   id: string
   created: string
   expires: string
@@ -114,11 +114,26 @@ export interface ProprProposal {
   coin: string
   side: 'long' | 'short'
   setup: string
-  plan: { qty: number; avgEntry: number; stop: number; target: number; rr: number; rrAvg: number; riskUsd: number; riskPct: number; notionalUsd: number; proprLeverage: number; rungs: Array<{ px: number; qty: number; market: boolean }> }
   status: 'pending' | 'sending' | 'placed' | 'failed' | 'refused' | 'rejected' | 'expired'
   decidedAt: string | null
   reasons: string[]
 }
+
+/** A scan idea the auto-trader would have sent. Items from before `source` existed come back as 'executor'. */
+export interface ProprScanProposal extends ProprProposalBase {
+  source: 'executor'
+  plan: { qty: number; avgEntry: number; stop: number; target: number; rr: number; rrAvg: number; riskUsd: number; riskPct: number; notionalUsd: number; proprLeverage: number; rungs: Array<{ px: number; qty: number; market: boolean }> }
+}
+
+/** A ladder an agent key sent live through POST /api/v1/propr/ladder. */
+export interface ProprAgentProposal extends ProprProposalBase {
+  source: 'agent'
+  input: { symbol: string; side: 'long' | 'short'; range_low: number; range_high: number; orders: number; stop: number; targets: number[]; leverage: number; reason: string }
+  ladder: { qty: number; avgEntry: number; stop: number; targets: number[]; rungs: Array<{ px: number; qty: number }>; riskUsd: number; riskPct: number; leverage: number; setLeverage: number; rr: Array<{ target: number; fromAvg: number; fromWorst: number }> }
+  caller: { keyId: string; name: string }
+}
+
+export type ProprProposal = ProprScanProposal | ProprAgentProposal
 
 export const proprApi = {
   proposals: () => api<{ accountId: string | null; tradeMode: 'approval' | 'auto'; items: ProprProposal[] }>('/api/propr/proposals'),

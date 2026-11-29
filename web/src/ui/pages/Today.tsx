@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Badge, Button, DataTable, EasedNumber, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, Segmented, SkeletonRows, type Column, type Term } from '../components'
 import { MarketChart, type PriceLevel } from '../components/charts/MarketChart'
-import { api, errText, proprApi, signalsApi, thesisApi, type ProprProposal, type RadarSignal, type VerdictGroup, type VerdictsView } from '../../lib/api'
+import { api, errText, proprApi, signalsApi, thesisApi, type ProprAgentProposal, type ProprProposal, type ProprScanProposal, type RadarSignal, type VerdictGroup, type VerdictsView } from '../../lib/api'
 import { ThesisMark } from '../components/ThesisMark'
 import { openMarks } from '../../lib/thesis'
 import { useDesk } from '../../lib/desk'
@@ -625,7 +625,6 @@ function ProposalRow({ p, onChange }: { p: ProprProposal; onChange: () => void }
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const st = PROPOSAL_STATUS[p.status]
-  const n = p.plan.rungs?.length ?? 0
   const act = async (what: 'approve' | 'reject') => {
     setBusy(what)
     setError(null)
@@ -644,16 +643,19 @@ function ProposalRow({ p, onChange }: { p: ProprProposal; onChange: () => void }
         <span className="text-md font-medium text-text-primary">
           {p.coin} {p.side}
         </span>
-        <span className="text-text-secondary">{p.setup.replace(/_/g, ' ')}</span>
+        <Badge tone="gray">{p.source === 'agent' ? `agent · ${p.caller.name}` : 'scan'}</Badge>
+        {p.source !== 'agent' && <span className="text-text-secondary">{p.setup.replace(/_/g, ' ')}</span>}
         <Badge tone={st.tone}>{st.label}</Badge>
         <span className="text-xs text-text-secondary">{p.status === 'pending' ? `proposed ${ago(p.created)}, expires ${when(p.expires)}` : `${ago(p.decidedAt)}`}</span>
       </div>
-      <p className="m-0 tabular text-text-secondary">
-        {n} order{n === 1 ? '' : 's'}
-        {n > 1 ? ` from ${px(p.plan.rungs[0]?.px)} to ${px(p.plan.rungs[n - 1]?.px)}` : ''}, average {px(p.plan.avgEntry)} · stop {px(p.plan.stop)} · target {px(p.plan.target)} · R:R {fmt(p.plan.rrAvg || p.plan.rr)} ·{' '}
-        {usd(p.plan.riskUsd)} at risk ({fmt(p.plan.riskPct)}%) · Propr {fmt(p.plan.proprLeverage, 1)}x
-      </p>
-      {p.status === 'pending' && <p className="m-0 text-text-muted">As proposed at the scan. Approving rebuilds it at the live price and runs every check again; if anything fails, nothing is sent.</p>}
+      {p.source === 'agent' ? <AgentLegs p={p} /> : <ScanPlan p={p} />}
+      {p.status === 'pending' && (
+        <p className="m-0 text-text-muted">
+          {p.source === 'agent'
+            ? 'As the agent sent it. Approving runs the ladder checks again (pause, firm rules, size caps, stop, the live price) on the fresh account; if anything fails, nothing is sent.'
+            : 'As proposed at the scan. Approving rebuilds it at the live price and runs every check again; if anything fails, nothing is sent.'}
+        </p>
+      )}
       {p.status !== 'pending' && p.reasons.length > 0 && <p className="m-0 text-text-secondary">{p.reasons.join(' · ')}</p>}
       {p.status === 'pending' && (
         <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -666,6 +668,37 @@ function ProposalRow({ p, onChange }: { p: ProprProposal; onChange: () => void }
         </div>
       )}
       {error && <span className="text-red-text">{error}</span>}
+    </div>
+  )
+}
+
+function ScanPlan({ p }: { p: ProprScanProposal }) {
+  const n = p.plan.rungs?.length ?? 0
+  return (
+    <p className="m-0 tabular text-text-secondary">
+      {n} order{n === 1 ? '' : 's'}
+      {n > 1 ? ` from ${px(p.plan.rungs[0]?.px)} to ${px(p.plan.rungs[n - 1]?.px)}` : ''}, average {px(p.plan.avgEntry)} · stop {px(p.plan.stop)} · target {px(p.plan.target)} · R:R {fmt(p.plan.rrAvg || p.plan.rr)} ·{' '}
+      {usd(p.plan.riskUsd)} at risk ({fmt(p.plan.riskPct)}%) · Propr {fmt(p.plan.proprLeverage, 1)}x
+    </p>
+  )
+}
+
+/** An agent ladder's legs: each post-only limit, then the shared stop and targets, and the agent's reason. */
+function AgentLegs({ p }: { p: ProprAgentProposal }) {
+  const l = p.ladder
+  return (
+    <div className="flex flex-col gap-0.5 tabular text-text-secondary">
+      <ul className="m-0 pl-4">
+        {l.rungs.map((r, i) => (
+          <li key={i}>
+            limit {p.side === 'long' ? 'buy' : 'sell'} {r.qty} at {px(r.px)}
+          </li>
+        ))}
+      </ul>
+      <p className="m-0">
+        average {px(l.avgEntry)} · stop {px(l.stop)} · {l.targets.length ? `target${l.targets.length === 1 ? '' : 's'} ${l.targets.map((t) => px(t)).join(', ')}` : 'no target'} · {usd(l.riskUsd)} at risk ({fmt(l.riskPct)}%) · {fmt(l.leverage, 1)}x if all fill
+      </p>
+      {p.input.reason && <p className="m-0 text-text-muted">“{p.input.reason}”</p>}
     </div>
   )
 }

@@ -4,16 +4,24 @@
 //
 // The Propr key stays in the server's environment. It is only ever sent to Propr, and every message is scrubbed.
 // Agent orders carry the tag "AGT" in their intentId (the executor's own carry "PRX"), so neither touches the other's.
+//
+// Trade mode (src/exec/approvals.ts): a live ladder is sent only when the desk saved "auto" for exactly this account.
+// Otherwise (approval, the default) it passes every check, then waits in the desk's approval queue and nothing is sent;
+// the owner's approval runs it through this same path again (approveAgentLadder) at the live price, under the lock.
+import { AGENT_SETUP, ProposalStore, proposalTtlMs, tradeMode, type AgentProposal, type Proposal } from "../exec/approvals.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
 import { firmLeverage, readAccount, simulatedAccount } from "../exec/execute.ts";
 import { accountReasons, floorQty } from "../exec/guards.ts";
 import { accountLock as serial } from "../exec/lock.ts";
 import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
-import type { AccountSnapshot } from "../exec/types.ts";
+import { executionAlert } from "../exec/format.ts";
+import type { AccountSnapshot, Decision, ExecutionReport } from "../exec/types.ts";
 import { AGENT_ID_BUCKET_MS, AGENT_TAG, idBucket, isAgentId, ulid } from "../exec/ulid.ts";
 import { fetchDeskSettings, mergeSettings } from "../feed.ts";
 import { settle, type Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
+import { notify } from "../notify.ts";
+import { fireRoutine } from "../routine.ts";
 import { hlContexts } from "../sources/hyperliquid.ts";
 import type { AgentJournal } from "./journal.ts";
 import {
@@ -269,7 +277,12 @@ function splitReasons(reqs: RungRequest[], minUsd: number): string[] {
 }
 
 export type LadderResult = {
-  status: "dry_run" | "refused" | "placed" | "partial" | "failed";
+  /** "proposed": live in approval mode; it waits on the desk for the owner and nothing was sent (HTTP 202). */
+  status: "dry_run" | "refused" | "placed" | "partial" | "failed" | "proposed";
+  /** Proposed only: the queue item the owner approves or rejects, when it lapses, and whether it was already waiting. */
+  proposalId?: string;
+  expiresAt?: string;
+  existing?: boolean;
   mode: "dry_run" | "live";
   reasons: string[];
   account: { source: string; equity: number | null; balance: number | null };
@@ -298,7 +311,50 @@ export async function placeLadder(ctx0: TradeCtx, raw: Record<string, unknown>):
   return x.dry_run ? ladder(ctx, x) : serial(ctx.env, () => ladder(ctx, x));
 }
 
-async function ladder(ctx: TradeCtx, x: LadderInput): Promise<LadderResult> {
+/** The owner approved a queued agent ladder: the ladder path again, live, under the account lock, with the desk's
+ * settings, the fresh account and the live price. Anything that stops it before an order goes out is a refusal. */
+export async function approveAgentLadder(ctx0: TradeCtx, p: Pick<AgentProposal, "accountId" | "input">): Promise<LadderResult> {
+  const x: LadderInput = { ...p.input, dry_run: false };
+  const refused = (why: string): LadderResult => ({ status: "refused", mode: "live", reasons: [why], account: { source: "none", equity: null, balance: null }, market: { symbol: x.symbol, mid: null, sz_decimals: null }, plan: null });
+  const desk = await settle(withDesk(ctx0));
+  if (!desk.ok) return refused(`${scrub(desk.error)}: nothing sent`);
+  const ctx = desk.value;
+  // Every throw in ladder() comes before an order is sent (orders and cancels are settled), so it is a refusal.
+  const r = await settle(serial(ctx.env, () => ladder(ctx, x, { approved: { accountId: p.accountId } })));
+  return r.ok ? r.value : refused(`${scrub(r.error)}: nothing sent`);
+}
+
+/** The proposal's fate from the approval run: only "placed" and "failed" touched the account. */
+export function ladderOutcome(r: LadderResult): Pick<Proposal, "status" | "reasons" | "result"> {
+  const result = (r.result ?? []).map((x) => ({ type: `${x.role} ${x.rung}`, orderId: x.order_id, status: x.status ?? x.error }));
+  if (r.status === "placed" || r.status === "partial") return { status: "placed", reasons: r.reasons, result };
+  if (r.status === "failed") return { status: "failed", reasons: r.reasons, result };
+  if (r.status === "dry_run") return { status: "refused", reasons: ["not live, nothing sent"] };
+  return { status: "refused", reasons: r.reasons.length ? r.reasons : [`not sent (${r.status})`] };
+}
+
+const legsText = (x: LadderInput, p: LadderPlan) =>
+  `${p.rungs.length} post-only limit${p.rungs.length === 1 ? "" : "s"} ${x.side} ${p.symbol} ${p.rungs.map((r) => `${r.qty} at ${r.px}`).join(", ")}; stop ${p.stop}${p.targets.length ? `, targets ${p.targets.join(", ")}` : ""}; risk $${p.riskUsd} (${p.riskPct}%) if all fill, ${p.leverage}x`;
+
+/** Approval mode: the ladder, checked, goes to the desk's queue instead of Propr. No queue, no ladder (fail closed). */
+async function propose(ctx: TradeCtx, x: LadderInput, plan: LadderPlan, accountId: string, cfg: RiskConfig, now: number, base: Omit<LadderResult, "status" | "reasons" | "plan">): Promise<LadderResult> {
+  const f = ctx.fetch ?? fetch;
+  const added = await settle(new ProposalStore(ctx.kv).add({ source: "agent", accountId, input: x, ladder: plan, caller: ctx.caller, ttlMs: proposalTtlMs(cfg.exec) }, now));
+  if (!added.ok) return { ...base, status: "refused", reasons: [`approval mode and the approval queue is unavailable (${scrub(added.error)}): nothing sent`], plan };
+  const q = added.value;
+  const out = (reasons: string[]): LadderResult => ({ status: "proposed", proposalId: q.id, expiresAt: q.expires, existing: q.existing, ...base, reasons, plan });
+  if (q.existing) return out([`a ${x.symbol} ${x.side} agent ladder is already awaiting approval on the desk (until ${q.expires}); nothing sent. The owner rejects it before another can be proposed.`]);
+  const reasons = [`awaiting approval on the desk until ${q.expires}; nothing sent`, legsText(x, plan), `from ${ctx.caller.name}: ${x.reason.slice(0, 300)}`];
+  // The push the executor's proposals get (a proposal alone does not wake the routine). Best effort: the proposal stands either way.
+  const d: Decision = { coin: x.symbol, side: x.side, setup: AGENT_SETUP, status: "proposed", reasons };
+  const exec: ExecutionReport = { mode: "live", modeReason: `agent ladder from ${ctx.caller.name}`, at: new Date(now).toISOString(), tradeMode: "approval", decisions: [d] };
+  const alert = executionAlert(exec);
+  if (alert) await settle(notify(alert.title, alert.body, ctx.env, f));
+  await settle(fireRoutine({ generatedAt: exec.at, ideas: [], features: {}, execution: exec }, ctx.env, f));
+  return out(reasons.slice(0, 1));
+}
+
+async function ladder(ctx: TradeCtx, x: LadderInput, opts: { approved?: { accountId: string } } = {}): Promise<LadderResult> {
   const now = ctx.now?.() ?? Date.now();
   const f = ctx.fetch ?? fetch;
   const cfg = riskConfigFromEnv(ctx.env);
@@ -321,6 +377,7 @@ async function ladder(ctx: TradeCtx, x: LadderInput): Promise<LadderResult> {
   const all = [...gate, ...reasons, ...accountReasons(s, cfg.exec)];
   const opposite = s.positions.find((p) => p.coin === x.symbol && p.side !== x.side);
   if (opposite) all.push(`a ${opposite.side} ${x.symbol} position is open: no hedging against it`);
+  if (opts.approved && opts.approved.accountId !== s.accountId) all.push("approved for another Propr account than the one the server trades now");
 
   // The trade's identity: account, coin, side and levels. Not the caller, the reason or the clock.
   const seed = [s.accountId ?? "sim", x.symbol, x.side, x.range_low, x.range_high, x.orders, x.stop, x.targets.join("/")].join(":");
@@ -333,6 +390,8 @@ async function ladder(ctx: TradeCtx, x: LadderInput): Promise<LadderResult> {
   const reasonsOut = [...new Set(all)];
   if (reasonsOut.length) return { ...base, status: "refused", reasons: reasonsOut, plan, requests };
   if (!live) return { ...base, status: "dry_run", reasons: [], plan, requests };
+  // Approval mode (anything but "auto" saved for exactly this account): checked, queued, not sent.
+  if (!opts.approved && tradeMode(ctx.env, s.accountId) !== "auto") return propose(ctx, x, plan!, s.accountId!, cfg, now, base);
 
   // ---- live ----
   const client = conn.client!;

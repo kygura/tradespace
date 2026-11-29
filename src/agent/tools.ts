@@ -270,7 +270,7 @@ export const TOOLS: Tool[] = [
     name: "propr_place_ladder",
     title: "Place a limit ladder on Propr",
     description:
-      "Scale into a zone with N post-only limit orders spread evenly from range_high to range_low, each with its own reduce-only stop and optional targets. Size comes from the risk and the distance to the stop. Dry run by default: the answer shows the exact orders, size, risk in USD and R:R. The server refuses: a missing stop or one inside the range, risk over its per-trade cap, leverage over its cap, rungs that would cross the current price, new risk near the daily-loss or drawdown limit, entries after the session end, and anything while trading is switched off. A live ladder writes a trade_review draft to the journal with your reason.",
+      "Scale into a zone with N post-only limit orders spread evenly from range_high to range_low, each with its own reduce-only stop and optional targets. Size comes from the risk and the distance to the stop. Dry run by default: the answer shows the exact orders, size, risk in USD and R:R. The server refuses: a missing stop or one inside the range, risk over its per-trade cap, leverage over its cap, rungs that would cross the current price, new risk near the daily-loss or drawdown limit, entries after the session end, and anything while trading is switched off. A live ladder writes a trade_review draft to the journal with your reason. While the account is in approval mode (the default; only the owner can switch it to automatic), a live ladder that passes every check is not sent: it waits on the owner's desk and the answer is 202 {status: \"proposed\", proposalId, expiresAt}. The owner's approval runs every check again at the live price before anything is sent; it lapses after 4 hours. One agent ladder per coin and side waits at a time.",
     scope: "trade:execute",
     readOnly: false,
     inputSchema: obj(
@@ -291,6 +291,7 @@ export const TOOLS: Tool[] = [
       ["symbol", "side", "range_low", "range_high", "orders", "stop", "leverage", "reason"],
     ),
     run: (a, c) => placeLadder(trade(c), a),
+    statusOf: (out) => ((out as { status?: unknown }).status === "proposed" ? 202 : 200),
   },
   {
     name: "propr_cancel",
