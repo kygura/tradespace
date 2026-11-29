@@ -79,8 +79,11 @@ export type CoinSnapshot = {
   chg: { m15: number | null; h1: number | null; h4: number | null; h24: number | null };
   /** ATR(14) as % of mark on closed 1h and daily bars: the volatility unit regime-relative thresholds use. */
   atrPct: { h1: number | null; d1: number | null };
-  /** Robust z of the latest 15m and 1h returns against the coin's own recent ones. */
+  /** Robust z of the latest 15m and 1h returns against the coin's own recent ones (by US session for equities). */
   z: { m15: number | null; h1: number | null };
+  /** Assets read by US session (equities; measure.ts sessionBarZ): when the last bar is an opening bar, its move from the
+   * prior session close in % (its z above is that gap against earlier openings' gaps), else null. Absent for crypto. */
+  gapPct?: { m15: number | null; h1: number | null };
   /** Annualized %. */
   funding: { hl: number; binance: number | null; bybit: number | null; okx: number | null; spread: number | null };
   oi: {
@@ -122,7 +125,7 @@ type Wins = { h4: number | null; h24: number | null; h72: number | null };
  * perp for equities; null for those themselves, judged on their own move); `beta` the 30-day OLS beta of its 4h
  * returns on that market's (clamped 0..2); `residualPct` the return left after beta × the market's (%), and
  * `residualZ` that residual against the coin's own residual history. `barResidualZ` is the same residual z for the
- * last closed 15m and 1h bar: the move_2sigma gate. Beta and residuals are null without the market's bars. */
+ * last closed 15m and 1h bar: the move_2sigma gate (read by US session for equities, as CoinSnapshot.z). Beta and residuals are null without the market's bars. */
 export type Moves = { z: Wins; vs: string | null; beta: number | null; residualPct: Wins; residualZ: Wins; barResidualZ: { m15: number | null; h1: number | null } };
 
 /** Funding now against its hourly history (percentile 0..1 and robust level z) and CEX OI in coins against its hourly

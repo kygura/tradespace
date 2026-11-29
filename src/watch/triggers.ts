@@ -46,16 +46,18 @@ export const DEFAULT_TRIGGERS: Triggers = {
   fundingApr: 40,
   fundingHighApr: 100,
   fundingSpreadApr: 25,
-  /** |z| of the last closed 15m or 1h return: medium, high. */
-  moveZ: 2,
-  moveHighZ: 3,
+  /** |z| of the last closed 15m or 1h return: medium, high. Robust z of 15m and 1h returns runs fat-tailed: on a 30-day
+   * replay over 7 crypto and 7 equity perps (docs/radar-watch.md "Replay and fire rates") 2/3 fired ~430 high a week,
+   * 5/4 (with the residual cuts below) ~45; equities read by US session (measure.ts sessionBarZ). */
+  moveZ: 3,
+  moveHighZ: 5,
   /** |z| of the same bar's residual net of its market (BTC for crypto, the Nasdaq-100 perp for equities), same sign
    * as the move, for every coin but the markets themselves: a move is medium only past moveResidZ and high only past
    * moveResidHighZ, so a market-wide move is one BTC event, not one per coin. Below moveResidZ (or the other sign) it
    * is low: the market carried it. Without a residual (no market bars, under 40 4h pairs for the beta) it is medium
    * at most. hypertrade's residual cuts sit at ~0.8 of its own-move cuts (9/11, 6/7.5, 5/6), and so do these. */
-  moveResidZ: 1.6,
-  moveResidHighZ: 2.4,
+  moveResidZ: 2.4,
+  moveResidHighZ: 4,
   /** crowded_asymmetry, hypertrade's DEFAULT_EXTREME_THRESHOLDS.crowded: HL funding at the `crowdFundingPctile` of its
    * history and `crowdFundingZ` robust sigmas, at least `crowdMinApr` % APR either way; CEX OI (coins) at the
    * `crowdOiPctile` of its history; the 24h move in the crowd's direction at most `crowdMaxFollowZ` sigmas (flat or
@@ -167,7 +169,7 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
   // residual net of its market: the quieter of the two.
   const factor = s.moves ? s.moves.vs == null : c === FACTOR_COIN;
   const beta = s.moves?.beta ?? null;
-  for (const [w, z, chg, zr] of [["15m", s.z.m15, s.chg.m15, s.moves?.barResidualZ.m15 ?? null], ["1h", s.z.h1, s.chg.h1, s.moves?.barResidualZ.h1 ?? null]] as const) {
+  for (const [w, z, chg, zr, gap] of [["15m", s.z.m15, s.chg.m15, s.moves?.barResidualZ.m15 ?? null, s.gapPct?.m15 ?? null], ["1h", s.z.h1, s.chg.h1, s.moves?.barResidualZ.h1 ?? null, s.gapPct?.h1 ?? null]] as const) {
     if (z == null || Math.abs(z) < cfg.moveZ) continue;
     const own: Severity = Math.abs(z) >= cfg.moveHighZ ? "high" : "medium";
     const withMove = zr != null && Math.sign(zr) === Math.sign(z);
@@ -185,8 +187,9 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
       kind: "move_2sigma",
       severity,
       pastCut,
-      text: `${c} last ${w} bar ${z.toFixed(1)}σ (${chg == null ? "n/a" : pct(chg)} over ${w})${vs}`,
-      facts: { window: w, z, zResid: zr, beta, chg: s.chg, trap: trapBrief(s.trap) },
+      // An equity's opening bar is read by its gap from the prior session close (measure.ts sessionBarZ).
+      text: gap != null ? `${c} opening ${w} bar ${pct(gap)} from the prior close, ${z.toFixed(1)}σ of opening gaps${vs}` : `${c} last ${w} bar ${z.toFixed(1)}σ (${chg == null ? "n/a" : pct(chg)} over ${w})${vs}`,
+      facts: { window: w, z, zResid: zr, beta, chg: s.chg, ...(gap != null ? { gapPct: gap } : {}), trap: trapBrief(s.trap) },
     });
   }
 

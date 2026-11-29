@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Bar, OiPoint } from "../src/types.ts";
 import { bucketBounds, bucketIndex, clustersOf, estimateMap, liqPx } from "../src/watch/clusters.ts";
-import { crowdOf, movesOf, pctChange, pushRing, zoneRead } from "../src/watch/measure.ts";
+import { crowdOf, movesOf, nyOffset, pctChange, priorSessionClose, pushRing, sessionOf, zoneRead } from "../src/watch/measure.ts";
 import { parseZones, rollEvents, signalPath, writeSignal } from "../src/watch/publish.ts";
 import { tick } from "../src/watch/run.ts";
 import { stepSweep, SWEEP } from "../src/watch/sweep.ts";
@@ -9,7 +9,7 @@ import { coinCandidates, dedupe, lastClosed, lineCandidates, TRIGGERS } from "..
 import { emptyWatchState, type CoinRaw, type CoinSnapshot, type RadarEvent, type Zone } from "../src/watch/types.ts";
 import { DEFAULT_ROUTINE_URL, isQuiet, queueWake, routineTarget, wake, wakeConfig, wakeText } from "../src/watch/wake.ts";
 import { toQueued } from "../src/watch/queue.ts";
-import { marketsOf } from "../src/watch/assets.ts";
+import { marketsOf, sessionCoins } from "../src/watch/assets.ts";
 
 const M = 60_000;
 const H = 60 * M;
@@ -160,12 +160,12 @@ describe("triggers", () => {
     expect(e3.map((e) => e.severity)).toEqual(["high"]);
     expect(dedupe(coinCandidates(snap({ zones: z, oi: { ...snap().oi, h1: -5 } }), {}, st), st, T0 + 2 * H + M).length).toBe(1);
   });
-  test("funding, 2σ move and a one-sided liquidation burst", () => {
+  test("funding, an outsized move and a one-sided liquidation burst", () => {
     const st = emptyWatchState();
     const s = snap({
       zones: [],
       funding: { ...snap().funding, hl: -120 },
-      z: { m15: -3.2, h1: 1 },
+      z: { m15: -5.2, h1: 1 },
       liq: { venue: "okx", long1h: 1_500_000, short1h: 100_000, long4h: 0, short4h: 0, windowMin: 60 },
     });
     const ev = dedupe(coinCandidates(s, {}, st), st, T0);
@@ -303,9 +303,9 @@ describe("moves vs BTC (hypertrade's price_dislocation residual)", () => {
     const alone = raws(tape(BETAS, { SOL: -0.04 })).filter((r) => r.coin === "SOL");
     expect(tick(alone, { zones: [], lines: [] }, emptyWatchState(), NOW).events.map((e) => e.severity)).toEqual(["medium", "medium"]);
     const st = emptyWatchState();
-    const s = (zr: number) => snap({ coin: "ETH", zones: [], z: { m15: null, h1: -4 }, moves: { ...movesOf({ bars1h: [], bars15m: [] }, null, NOW, "BTC"), beta: 1.3, barResidualZ: { m15: null, h1: zr } } });
+    const s = (zr: number) => snap({ coin: "ETH", zones: [], z: { m15: null, h1: -5.5 }, moves: { ...movesOf({ bars1h: [], bars15m: [] }, null, NOW, "BTC"), beta: 1.3, barResidualZ: { m15: null, h1: zr } } });
     expect(dedupe(coinCandidates(s(-0.5), {}, st), st, NOW).map((e) => e.severity)).toEqual(["low"]);
-    expect(dedupe(coinCandidates(s(-3), {}, st), st, NOW + 15 * M).map((e) => e.severity)).toEqual(["high"]);
+    expect(dedupe(coinCandidates(s(-4.5), {}, st), st, NOW + 15 * M).map((e) => e.severity)).toEqual(["high"]);
   });
 
   test("events of one severity are ranked by how far past their cut they are", () => {
@@ -313,6 +313,113 @@ describe("moves vs BTC (hypertrade's price_dislocation residual)", () => {
     const s = snap({ zones: [], funding: { ...snap().funding, hl: 300 }, oi: { ...snap().oi, h1: -10.5 } });
     const ev = dedupe(coinCandidates(s, {}, st), st, T0);
     expect(ev.map((e) => [e.kind, e.pastCut])).toEqual([["funding_extreme", 3], ["oi_drop", 1.05]]);
+  });
+});
+
+// ---------- equities read by US session ----------
+
+/** Monday 23 Nov 2026, 9:45:20 New York (EST, 14:45:20 UTC): the 9:30 opening 15m bar has just closed. */
+const MON_OPEN = Date.UTC(2026, 10, 23, 14, 45, 20);
+/** 45 days of 15m log returns for an equity perp that trades around the clock: 0.3% a bar in regular hours, 0.4% in
+ * the first half hour, 0.1% on weekday nights and near flat (0.01%, thin volume) at weekends, each a shared index
+ * part times `beta` plus the coin's own. The last bar (the opening one) is the index's plus `shock`. */
+function sessionTape(beta: number, seed: number, shock: number, index?: number[]): { rets: number[]; vol: number[]; start: number } {
+  const start = Math.floor((MON_OPEN - 45 * 24 * H) / H) * H;
+  const n = Math.round((MON_OPEN - 20_000 - start) / (15 * M));
+  const g = normals(seed);
+  const sig = (t: number) => {
+    const s = sessionOf(t, 15 * M);
+    const local = new Date(t + nyOffset(t)).getUTCDay();
+    return local === 0 || local === 6 ? 0.0001 : s === "rth" ? 0.003 : s === "open" ? 0.004 : 0.001;
+  };
+  const rets = Array.from({ length: n }, (_, i) => {
+    const t = start + i * 15 * M;
+    const own = i === n - 1 ? shock : sig(t) * g();
+    return (index ? beta * index[i]! : 0) + own;
+  });
+  const vol = Array.from({ length: n }, (_, i) => (sig(start + i * 15 * M) === 0.0001 ? 0.1 : 10));
+  return { rets, vol, start };
+}
+function sessionRaw(coin: string, tape: { rets: number[]; vol: number[]; start: number }, px0: number): CoinRaw {
+  let px = px0;
+  const b15 = tape.rets.map((r, i) => {
+    const o = px;
+    px = o * Math.exp(r);
+    return { t: tape.start + i * 15 * M, o, h: Math.max(o, px) * 1.0001, l: Math.min(o, px) * 0.9999, c: px, v: tape.vol[i]! };
+  });
+  const b1h: Bar[] = [];
+  for (let i = 0; i + 3 < b15.length; i += 4) {
+    const q = b15.slice(i, i + 4);
+    if (q[3]!.t + 15 * M <= MON_OPEN) b1h.push({ t: q[0]!.t, o: q[0]!.o, h: Math.max(...q.map((b) => b.h)), l: Math.min(...q.map((b) => b.l)), c: q[3]!.c, v: q.reduce((a, b) => a + b.v, 0) });
+  }
+  return {
+    coin, mark: px, hlOi: 1_000, hlFundingHourly: 0.0000125, bars15m: b15.filter((b) => b.t > MON_OPEN - 72 * H - 15 * M), bars1h: b1h,
+    funding: { binance: null, bybit: null, okx: null }, cexOi: null, cexOi1h: null,
+    longShort: { binanceAccounts: null, binanceTop: null, bybitAccounts: null }, taker: null, liq: null,
+  };
+}
+/** The index tape: a normal opening (+0.4%, one opening sigma) unless told otherwise. */
+const indexTape = (shock = 0.004) => sessionTape(0, 21, shock);
+
+describe("equities read by US session (measure.ts sessionBarZ)", () => {
+  test("the clock: New York hours across DST, the opening bars, the prior session close", () => {
+    expect(nyOffset(Date.UTC(2026, 6, 1))).toBe(-4 * H);
+    expect(nyOffset(Date.UTC(2026, 10, 23))).toBe(-5 * H);
+    expect(sessionOf(Date.UTC(2026, 10, 23, 14, 30), 15 * M)).toBe("open"); // 9:30 EST
+    expect(sessionOf(Date.UTC(2026, 10, 23, 14, 45), 15 * M)).toBe("open");
+    expect(sessionOf(Date.UTC(2026, 10, 23, 14, 15), 15 * M)).toBe("off"); // 9:15, pre-market
+    expect(sessionOf(Date.UTC(2026, 10, 23, 14), H)).toBe("open"); // the 9:00 1h bar holds the open
+    expect(sessionOf(Date.UTC(2026, 6, 1, 13), H)).toBe("open"); // 9:00 EDT
+    expect(sessionOf(Date.UTC(2026, 10, 23, 20, 45), 15 * M)).toBe("rth"); // 15:45
+    expect(sessionOf(Date.UTC(2026, 10, 23, 21), 15 * M)).toBe("off"); // 16:00
+    expect(sessionOf(Date.UTC(2026, 10, 22, 17), 15 * M)).toBe("off"); // Sunday
+    expect(priorSessionClose(Date.UTC(2026, 10, 23, 14, 30))).toBe(Date.UTC(2026, 10, 20, 21)); // Monday's open: Friday 16:00
+    expect(priorSessionClose(Date.UTC(2026, 10, 24, 22))).toBe(Date.UTC(2026, 10, 24, 21));
+  });
+
+  test("flat weekend bars and a normal open: high on the old read, quiet by session", () => {
+    const raw = sessionRaw("XYZ100", indexTape(), 25_000);
+    const opts = { factors: { XYZ100: null } };
+    // Read against every bar of the last 72h (mostly the flat weekend), the ordinary opening bar is a high.
+    const old = tick([raw], { zones: [], lines: [] }, emptyWatchState(), MON_OPEN, opts);
+    expect(Math.abs(old.coins.XYZ100!.z.m15!)).toBeGreaterThan(TRIGGERS.moveHighZ);
+    expect(highs(old.events)).toContain("XYZ100:move_2sigma");
+    const t = tick([raw], { zones: [], lines: [] }, emptyWatchState(), MON_OPEN, { ...opts, session: ["XYZ100"] });
+    expect(Math.abs(t.coins.XYZ100!.z.m15!)).toBeLessThan(TRIGGERS.moveZ);
+    expect(t.coins.XYZ100!.gapPct!.m15).not.toBeNull();
+    expect(t.events.filter((e) => e.kind === "move_2sigma")).toEqual([]);
+  });
+
+  test("an outsized opening gap fires high, read against earlier openings' gaps", () => {
+    const t = tick([sessionRaw("XYZ100", indexTape(0.08), 25_000)], { zones: [], lines: [] }, emptyWatchState(), MON_OPEN, { factors: { XYZ100: null }, session: ["XYZ100"] });
+    const e = t.events.find((x) => x.kind === "move_2sigma" && x.facts.window === "15m")!;
+    expect(e.severity).toBe("high");
+    expect(Number(e.facts.gapPct)).toBeGreaterThan(8);
+    expect(e.text).toContain("opening 15m bar +");
+    expect(e.text).toContain("σ of opening gaps");
+  });
+
+  test("a name's own opening gap fires high net of its index; the index's gap is the index's high, not the name's", () => {
+    const idx = indexTape();
+    const index = sessionRaw("XYZ100", idx, 25_000);
+    const opts = { factors: { XYZ100: null, NVDA: "XYZ100" }, session: ["XYZ100", "NVDA"] };
+    const own = tick([index, sessionRaw("NVDA", sessionTape(1.2, 33, 0.09, idx.rets), 180)], { zones: [], lines: [] }, emptyWatchState(), MON_OPEN, opts);
+    expect(highs(own.events)).toEqual(["NVDA:move_2sigma"]);
+    expect(Number(own.events[0]!.facts.zResid)).toBeGreaterThan(TRIGGERS.moveResidHighZ);
+    const big = sessionTape(0, 21, 0.08);
+    const carried = tick([sessionRaw("XYZ100", big, 25_000), sessionRaw("NVDA", sessionTape(1.2, 34, 0, big.rets), 180)], { zones: [], lines: [] }, emptyWatchState(), MON_OPEN, opts);
+    expect(highs(carried.events)).toEqual(["XYZ100:move_2sigma"]);
+    expect(carried.events.find((e) => e.coin === "NVDA" && e.facts.window === "15m")?.severity).not.toBe("high");
+  });
+
+  test("crypto is read as before: listing equities by session changes nothing for it", () => {
+    const r = raws(tape(BETAS, { SOL: -0.04 }));
+    const a = tick(r, { zones: [], lines: [] }, emptyWatchState(), NOW);
+    const b = tick(r, { zones: [], lines: [] }, emptyWatchState(), NOW, { session: ["NVDA", "XYZ100"] });
+    expect(b.events).toEqual(a.events);
+    expect(b.coins).toEqual(a.coins);
+    expect(a.coins.SOL!.gapPct).toBeUndefined();
+    expect(sessionCoins([{ symbol: "BTC", class: "crypto", venues: [], hl: "BTC", cex: true }, { symbol: "NVDA", class: "equity", venues: [], hl: "xyz:NVDA", cex: false }])).toEqual(["NVDA"]);
   });
 });
 
@@ -504,8 +611,10 @@ describe("tick", () => {
   });
   test("thresholds stay where the plan set them", () => {
     expect([TRIGGERS.edgePct, TRIGGERS.oiDropPct, TRIGGERS.oiDropHighPct, SWEEP.resetPct]).toEqual([1, 4, 10, 4]);
-    // hypertrade's DEFAULT_EXTREME_THRESHOLDS: crowded as is; the residual cuts at its ~0.8 residual/own ratio.
-    expect([TRIGGERS.moveResidZ, TRIGGERS.moveResidHighZ, TRIGGERS.crowdFundingZ, TRIGGERS.crowdFundingPctile, TRIGGERS.crowdMinApr, TRIGGERS.crowdOiPctile, TRIGGERS.crowdMaxFollowZ]).toEqual([1.6, 2.4, 5, 0.99, 75, 0.95, 0.5]);
+    // Move cuts from the 30-day replay (docs/radar-watch.md); the residual cuts at hypertrade's ~0.8 residual/own ratio;
+    // crowded as hypertrade's DEFAULT_EXTREME_THRESHOLDS.
+    expect([TRIGGERS.moveZ, TRIGGERS.moveHighZ]).toEqual([3, 5]);
+    expect([TRIGGERS.moveResidZ, TRIGGERS.moveResidHighZ, TRIGGERS.crowdFundingZ, TRIGGERS.crowdFundingPctile, TRIGGERS.crowdMinApr, TRIGGERS.crowdOiPctile, TRIGGERS.crowdMaxFollowZ]).toEqual([2.4, 4, 5, 0.99, 75, 0.95, 0.5]);
   });
 });
 
@@ -535,7 +644,7 @@ describe("config without a deploy", () => {
         wake: { minSeverity: "medium", quiet: null, minGapMin: 10 },
       }),
     );
-    expect(config.triggers).toMatchObject({ edgePct: 0.6, edgeAtr: 1.5, oiDropPct: 3, moveZ: 2, moveResidHighZ: 3, crowdMinApr: 100 });
+    expect(config.triggers).toMatchObject({ edgePct: 0.6, edgeAtr: 1.5, oiDropPct: 3, moveZ: 3, moveResidHighZ: 3, crowdMinApr: 100 });
     expect(config.triggers.cooldownMs.oi_drop).toBe(60 * M);
     expect(config.triggers.cooldownMs.crowded_asymmetry).toBe(12 * H);
     expect(config.sweep).toMatchObject({ resetPct: 3, expireMs: 6 * H });

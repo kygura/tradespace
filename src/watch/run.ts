@@ -20,12 +20,15 @@ export type TickOptions = {
   /** The market each coin's moves are read net of (assets.ts marketsOf), null for a market itself. A coin left out is
    * read against BTC (BTC itself against nothing). */
   factors?: Record<string, string | null>;
+  /** Coins whose bar z is read by US session (assets.ts sessionCoins: the equities); none when absent. */
+  session?: string[];
 };
 
 export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: number, opts: TickOptions = {}): Tick {
   const cfg = opts.config ?? defaultConfig();
   const cooldown = opts.cooldown ?? null;
   const narratives = opts.narratives ?? [];
+  const session = new Set(opts.session ?? []);
   const state: WatchState = structuredClone(prev);
   const coins: Record<string, CoinSnapshot> = {};
   const cands: ReturnType<typeof coinCandidates> = [];
@@ -38,7 +41,7 @@ export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: n
   for (const raw of raws) {
     const ring = pushRing(state.hlOi[raw.coin], now, raw.hlOi);
     state.hlOi[raw.coin] = ring;
-    const base = measure(raw, ring, zones.zones, now, marketOf(raw.coin));
+    const base = measure(raw, ring, zones.zones, now, marketOf(raw.coin), session.has(raw.coin));
     const done: Record<string, Array<"a" | "b" | "c" | "abc">> = {};
     const sweeps = zones.zones
       .filter((z) => z.coin === raw.coin)

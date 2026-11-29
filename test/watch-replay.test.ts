@@ -96,6 +96,11 @@ describe("watch replay", () => {
     expect(run.ticks).toBe(1);
     expect(run.events.every((e) => e.at === T && e.mark === live.coins[e.coin]!.mark)).toBe(true);
     expect(run.events.map(({ at: _a, mark: _m, ...e }) => e)).toEqual(live.events);
+    // The same with ALT read by US session (as an equity is): the replay hands the tick the same session list.
+    const opts = { config: cfg, factors, session: ["ALT"] };
+    const liveS = tick(series.map((s) => liveRaw(s, T)), { zones: [], lines: [] }, emptyWatchState(), T, opts);
+    expect(liveS.coins.ALT!.gapPct).toBeDefined();
+    expect(replayWatch(series, { ...opts, from: T - 30 * M, to: T }).events.map(({ at: _a, mark: _m, ...e }) => e)).toEqual(liveS.events);
   });
 
   test("no look-ahead: bars after T do not change the events at T", () => {
