@@ -22,7 +22,8 @@
     "thesis": "bun run src/thesis/cli.ts",
     "macro": "bun run src/macro-cli.ts",
     "plan:prop-flip": "bun run src/plan/prop-flip.ts",
-    "plan:dry-powder": "bun run src/plan/dry-powder.ts"
+    "plan:dry-powder": "bun run src/plan/dry-powder.ts",
+    "five-year": "bun run src/five-year/cli.ts"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

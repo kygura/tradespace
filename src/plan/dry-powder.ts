@@ -17,14 +17,14 @@
 //
 // Run: bun run src/plan/dry-powder.ts
 
-type Ramp = { name: string; kraken: number[]; propr: number[] }; // funded capital per quarter, Q1 2027 onward
-const QUARTERS = [
+export type Ramp = { name: string; kraken: number[]; propr: number[] }; // funded capital per quarter, Q1 2027 onward
+export const QUARTERS = [
   "Q1 27", "Q2 27", "Q3 27", "Q4 27",
   "Q1 28", "Q2 28", "Q3 28", "Q4 28",
   "Q1 29", "Q2 29", "Q3 29", "Q4 29",
 ];
 const full = (head: number[], cap: number) => [...head, ...Array(QUARTERS.length - head.length).fill(cap)];
-const RAMPS: Ramp[] = [
+export const RAMPS: Ramp[] = [
   // Full: Kraken 200K and Propr 300K funded by mid-2027.
   { name: "full", kraken: full([100e3], 200e3), propr: full([50e3, 200e3], 300e3) },
   // Slow: about half the caps through 2027 (failed evaluations, Propr kept small), full from 2028.

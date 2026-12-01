@@ -53,6 +53,8 @@ import { approveAgentLadder, ladderOutcome } from "../core/propr.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { listSignals } from "../watch/queue.ts";
+import { recordGate, type RecordOptions } from "../five-year/gate-log.ts";
+import { fiveYearFeed } from "../five-year/feed.ts";
 
 type Env = Record<string, string | undefined>;
 export type AppDeps = {
@@ -77,6 +79,8 @@ export type AppDeps = {
   evalRefresh?: Omit<RefreshOptions, "env" | "kv"> & { fn?: typeof maybeRefreshEval };
   /** 1h candles for the verdict grading (tests); default Hyperliquid's. */
   verdictCandles?: Candles;
+  /** Stand-ins for the five-year plan's weekly gate job and page (tests): the network, the clock, a fixed gate. */
+  fiveYear?: Omit<RecordOptions, "kv" | "env" | "force">;
 };
 
 /** One "Ask Claude" per this many ms: the routine allows 30 fires an hour. */
@@ -922,6 +926,12 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       return json({ enabled: researchOn, thesis, history: history.slice(0, 60) });
     }
 
+    // ---------- Five-year plan: the plan, the live macro gate and its weekly log (read only; src/five-year) ----------
+    if (method === "GET" && path === "/api/five-year") {
+      const limit = Number(new URL(req.url).searchParams.get("limit")) || undefined;
+      return json(await fiveYearFeed({ kv: journal.kv, env, fetch: deps.fiveYear?.fetch, now: deps.fiveYear?.now, limit }));
+    }
+
     // ---------- Research: the desk note (read only) and the weekly review ----------
 
     // ---------- Eval: regime, path odds and tracked specs for BTC, ETH, HYPE (read only; refreshed after the daily scan) ----------
@@ -1009,11 +1019,25 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return json({ status: "done", generatedAt: res.report.generatedAt, ideas: res.report.ideas.length, log: res.log });
   }
 
+  /** The five-year plan's weekly gate read (vercel.json "schedules"): store it, alert on a change (src/five-year/gate-log.ts).
+   * Runs at most once per GATE_EVERY_WEEKS (1 or 2); ?force=1 records now. */
+  async function cronGate(req: Request): Promise<Response> {
+    const secret = env.CRON_SECRET?.trim();
+    if (!secret) return bad("Set CRON_SECRET on the server to run the scheduled gate read.", 503);
+    if (!safeEqual(req.headers.get("authorization") ?? "", `Bearer ${secret}`)) return bad("Unauthorized", 401);
+    if (req.method !== "GET" && req.method !== "POST") return bad("Method not allowed", 405);
+    const force = new URL(req.url).searchParams.get("force") === "1";
+    const res = await recordGate({ kv: journal.kv, env, force, ...(deps.fiveYear ?? {}) });
+    console.log(`gate: ${res.status}${res.status === "recorded" ? ` ${res.read.date} ${res.read.open}/7 phase ${res.read.phase}, ${res.changes.length} change(s)${res.alerted ? ", alerted" : ""}` : ` (${res.reason})`}`);
+    return json(res);
+  }
+
   return async (req: Request) => {
     try {
       const path = pathOf(new URL(req.url));
       // Vercel's schedule calls this with CRON_SECRET as a bearer token; it never has a session.
       if (path === "/api/cron/scan") return await cronScan(req);
+      if (path === "/api/cron/gate") return await cronGate(req);
       // The radar routine's read: its own key in the query string, ahead of the password gate.
       if (path === "/api/radar/today") return await radarToday(req);
       const agent = await agentApi(req, path);

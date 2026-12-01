@@ -20,6 +20,7 @@ import type { DeskState } from '../../lib/types'
 export const NAV = [
   { to: '/today', label: 'Today', tab: 'Today', glyph: '≋' },
   { to: '/regime', label: 'Regime', tab: 'Regime', glyph: '◐' },
+  { to: '/five-year', label: 'Five-year', tab: '5-yr', glyph: '⌁' },
   { to: '/theses', label: 'Theses', tab: 'Theses', glyph: '¶' },
   { to: '/journal', label: 'Journal', tab: 'Journal', glyph: '✎' },
   { to: '/performance', label: 'Performance', tab: 'Perf', glyph: '◢' },

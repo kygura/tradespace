@@ -185,3 +185,12 @@ export const evalApi = {
     return api<EvalFeed>(`/api/eval${qs ? `?${qs}` : ''}`)
   },
 }
+
+// ---- Five-year plan (src/five-year): the plan, the live macro gate and its weekly log, read only. ----
+
+export type { FiveYearFeed } from '../../../src/five-year/feed.ts'
+
+export const fiveYearApi = {
+  /** 404 on a server from before the plan page existed. */
+  get: () => api<import('../../../src/five-year/feed.ts').FiveYearFeed>('/api/five-year'),
+}

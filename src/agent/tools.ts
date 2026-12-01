@@ -9,6 +9,7 @@ import { InputError } from "../core/risk.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
 import { thesisService } from "../thesis/service.ts";
 import { getMacro } from "../macro.ts";
+import { fiveYearFeed } from "../five-year/feed.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { REASON_MAX, VERDICTS } from "../verdicts/record.ts";
@@ -168,6 +169,16 @@ export const TOOLS: Tool[] = [
     readOnly: true,
     inputSchema: obj({ fresh: { type: "boolean", description: "Skip the 30-minute cache." } }),
     run: (a, c) => getMacro(c.fetch ?? fetch, new Date(c.now?.() ?? Date.now()), a.fresh === true || a.fresh === "1" || a.fresh === "true"),
+  },
+  {
+    name: "five_year_read",
+    title: "Five-year plan",
+    description:
+      "The five-year plan as Tradespace serves it: `plan` (goal, phases keyed to the macro gate, milestones, the dry-powder model, decisions made and open), `gate` (the live macro gate, as in macro_read), `log` (the stored weekly gate reads, newest first, each with what changed since the one before) and when the weekly job last ran. The weekly job queues a `gate_change` desk event when a condition flips, the open count crosses the ramp or deploy line, or the phase changes. The gate times the build-up and the dry-powder deployment; it never decides whether the prop accounts trade now.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({ limit: { type: "number", description: "Stored weekly reads to return, newest first (default 104)." } }),
+    run: (a, c) => fiveYearFeed({ kv: c.kv, env: c.env, fetch: c.fetch, now: c.now?.(), limit: Number(a.limit) || undefined }),
   },
   {
     name: "journal_add_entry",
