@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { STABLES_URL, parseStablecoins } from "./cycle/sources.ts";
+import { STABLES_URL, parseBgSeries, parseStablecoins } from "./cycle/sources.ts";
 import { pool } from "./http.ts";
 
 // The keyless macro block (ported from hypertrade's radar/macro.ts): Fed policy and funding rates, the Treasury curve,
@@ -24,6 +24,43 @@ export const MACRO = {
   staleDays: { daily: 5, weekly: 12, monthly: 70 },
   /** Risk-off tells (docs/CONSOLIDATION.md, macro bar). Change only in a commit, with the scorecard as evidence. */
   tells: { netLiq4wB: 0, hyWiden4wBp: 25, volZ: 2, dxy4wPct: 2, fomcMoveProb: 0.6 },
+  /**
+   * The macro gate (docs/five-year-plan.md, section 4): seven conditions and two crypto confirmations that time the
+   * build-up and the dry-powder deployment. It never decides whether the prop accounts trade now. Thresholds are the
+   * plan's proposals; change them only in a commit.
+   */
+  gate: {
+    /** 1 Fed path: next FOMC hike odds under this, and the 2Y yield under the funds floor (cuts priced). */
+    fedHikeMax: 0.2,
+    fed2yUnderFloorBp: 0,
+    /** 2 Real rates: 10Y TIPS under its 26-week average and this far under its 1-year peak. */
+    realAvgDays: 182,
+    realUnderPeakBp: 40,
+    /** 3 Net liquidity: 13-week change above this ($B), Fed bill holdings rising over 13 weeks, standing repo under this ($B). */
+    netLiq13wB: 100,
+    standingRepoMaxB: 1,
+    /** 4 Dollar: DXY under its 200-day average and this far under its 1-year high. */
+    dxyUnderHighPct: 3,
+    /** 5 Global liquidity: Fed + ECB + BoJ balance sheets in dollars, 13-week change above this (%). */
+    global13wPct: 0,
+    /** 6 Credit: HY OAS this far under its 1-year peak and lower than 4 weeks ago. */
+    hyUnderPeakBp: 50,
+    /** 7 Equity risk appetite: Nasdaq 100 over its 200-day average with VIX under this. */
+    vixMax: 20,
+    /** 200-day averages count trading closes. */
+    avgCloses: 200,
+    /** Confirmations: BTC ETF net flows over 4 weeks above this, stablecoin supply 30-day change above this (%). */
+    etf4w: 0,
+    stables30dPct: 0,
+    /** Phases: ramp from `rampAt` open; deploy at `deployAt` open for `deployWeeks` straight weekly reads plus both confirmations. */
+    rampAt: 3,
+    deployAt: 5,
+    deployWeeks: 4,
+    /** Weekly reads scored back from today, for the deploy streak and the late-season check. */
+    weeks: 12,
+  },
+  /** bitcoin-data.com's keyless quota is 15 calls a day, shared with the cycle model: ETF flows are fetched twice a day at most. */
+  etfCacheMs: 12 * 60 * 60_000,
 } as const;
 
 type Cadence = keyof typeof MACRO.staleDays;
@@ -46,6 +83,8 @@ export const FRED_MACRO = {
   WDTGAL: { cadence: "weekly", unit: "$M" }, // TGA, Wednesday level
   RRPONTSYD: { cadence: "daily", unit: "$B" }, // overnight reverse repo
   WRBWFRBL: { cadence: "weekly", unit: "$M" }, // reserve balances, Wednesday level (WRESBAL is the week average)
+  WSHOBL: { cadence: "weekly", unit: "$M" }, // Fed holdings of Treasury bills, Wednesday level (reserve-management buying)
+  RPONTSYD: { cadence: "daily", unit: "$B" }, // standing repo: Treasury repo the Fed bought overnight
   BAMLH0A0HYM2: { cadence: "daily", unit: "%" }, // ICE BofA US high yield OAS
   ECBASSETSW: { cadence: "weekly", unit: "€M" },
   JPNASSETS: { cadence: "monthly", unit: "¥100M", staleDays: 80 }, // out ~5 weeks after its date: up to ~70 days old
@@ -57,8 +96,11 @@ export const FRED_MACRO = {
 } as const satisfies Record<string, { cadence: Cadence; unit: string; staleDays?: number }>;
 export type FredMacroId = keyof typeof FRED_MACRO;
 
-const YAHOO_MACRO = ["^TNX", "DX-Y.NYB", "^VIX", "^MOVE"] as const;
+const YAHOO_MACRO = ["^TNX", "DX-Y.NYB", "^VIX", "^MOVE", "^NDX", "EURUSD=X", "JPY=X"] as const;
 type YahooMacroSymbol = (typeof YAHOO_MACRO)[number];
+/** Two years where the gate needs a 200-day average a few months back. */
+const YAHOO_RANGE: Partial<Record<YahooMacroSymbol, string>> = { "DX-Y.NYB": "2y", "^NDX": "2y" };
+const ETF_URL = "https://bitcoin-data.com/v1/etf-flow-btc";
 
 const TGA_CLOSING = "Treasury General Account (TGA) Closing Balance";
 const DTS_TGA_URL = `https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/dts/operating_cash_balance?sort=-record_date&page%5Bsize%5D=10&fields=record_date,account_type,open_today_bal&filter=account_type:eq:${encodeURIComponent(TGA_CLOSING)}`;
@@ -399,8 +441,12 @@ export interface MacroData {
   odds: FedOdds | null;
   /** Total USD-pegged stablecoin supply, USD; the last day is partial. */
   stables: Point[] | null;
+  /** US spot BTC ETF net flows per day (bitcoin-data.com, in BTC); the last week is marked delayed there. */
+  etf: Point[] | null;
   gaps: MacroGap[];
 }
+
+let etfCache: { at: number; points: Point[] } | null = null;
 
 /** FOMC, CPI and NFP releases from the start of today (UTC), so a print earlier today still shows. */
 function macroCalendar(now: Date): Array<{ kind: MacroKind; date: string; at: string }> {
@@ -421,7 +467,7 @@ const nonEmpty = <T,>(xs: T[], why: string): T[] => {
 
 /** About 28 keyless requests, `MACRO.concurrency` at a time. Never throws: a failed source becomes a gap. */
 export async function collectMacro(f: typeof fetch, now: Date): Promise<MacroData> {
-  const m: MacroData = { fred: {}, yahoo: {}, tga: null, odds: null, stables: null, gaps: [] };
+  const m: MacroData = { fred: {}, yahoo: {}, tga: null, odds: null, stables: null, etf: null, gaps: [] };
   const fomc = nextFomc(now);
   const jobs: Array<[string, () => Promise<void>]> = [
     ...(Object.keys(FRED_MACRO) as FredMacroId[]).map((id): [string, () => Promise<void>] => [
@@ -433,7 +479,7 @@ export async function collectMacro(f: typeof fetch, now: Date): Promise<MacroDat
     ...YAHOO_MACRO.map((sym): [string, () => Promise<void>] => [
       `yahoo.${sym}`,
       async () => {
-        m.yahoo[sym] = await fetchYahoo(f, sym, "1y");
+        m.yahoo[sym] = await fetchYahoo(f, sym, YAHOO_RANGE[sym] ?? "1y");
       },
     ]),
     [
@@ -458,6 +504,22 @@ export async function collectMacro(f: typeof fetch, now: Date): Promise<MacroDat
           rows.map((r) => ({ date: day(r.t), value: r.v })),
           "no rows",
         );
+      },
+    ],
+    [
+      "bitcoin-data.etf",
+      async () => {
+        if (etfCache && now.getTime() - etfCache.at < MACRO.etfCacheMs && now.getTime() >= etfCache.at) {
+          m.etf = etfCache.points;
+          return;
+        }
+        const token = typeof process !== "undefined" ? process.env.BGEOMETRICS_TOKEN?.trim() : undefined;
+        const rows = parseBgSeries(await fetchJson(f, `${ETF_URL}${token ? `?token=${encodeURIComponent(token)}` : ""}`));
+        m.etf = nonEmpty(
+          rows.map((r) => ({ date: day(r.t), value: r.v })),
+          "no rows",
+        );
+        etfCache = { at: now.getTime(), points: m.etf };
       },
     ],
   ];
@@ -514,6 +576,237 @@ export function macroTells(m: MacroData): Tell[] {
     tell("VIX/MOVE z1y", zs.length ? Math.max(...zs) : null, (x) => x >= T.volZ, () => `${zf(vix)}/${zf(move)}`, [`>= ${T.volZ}`, `< ${T.volZ}`]),
     tell("DXY 4w", dxy ? pctChange(dxy.series, 28) : null, (x) => x >= T.dxy4wPct, (x) => pc(x, 1), [`>= +${T.dxy4wPct}%`, `< +${T.dxy4wPct}%`]),
     tell("FOMC hike", m.odds?.hike ?? null, (x) => x >= T.fomcMoveProb, prob, [`>= ${T.fomcMoveProb * 100}%`, `< ${T.fomcMoveProb * 100}%`]),
+  ];
+}
+
+// ─── the macro gate ───
+
+/** One test inside a gate condition; `ok: null` when its input is missing. */
+export interface GateTest {
+  ok: boolean | null;
+  text: string;
+}
+export type GateState = "open" | "partly" | "closed" | "n/a";
+export interface GateCondition {
+  key: string;
+  name: string;
+  /** open: every test with an input passes; partly: some do; closed: none do; n/a: no inputs. */
+  state: GateState;
+  tests: GateTest[];
+}
+export interface GateRead {
+  date: string;
+  open: number;
+  /** Conditions with at least one input. */
+  of: number;
+  partly: number;
+  /** Both confirmations open. */
+  confirmed: boolean;
+}
+export type GatePhase = 1 | 2 | 3 | 4;
+export interface MacroGate {
+  date: string;
+  conditions: GateCondition[];
+  confirmations: GateCondition[];
+  open: number;
+  of: number;
+  partly: number;
+  phase: GatePhase;
+  /** Weekly reads, newest first (index 0 is today); a past read has no FOMC odds, so its Fed path uses the 2Y alone. */
+  history: GateRead[];
+}
+
+/**
+ * What each phase means for the plan. The gate times the build-up and the deployment of the dry powder; the prop
+ * accounts trade the tape in every phase, longs and shorts, flat sizing. The reading is context for bias and size.
+ */
+export const GATE_PHASES: Record<GatePhase, string> = {
+  1: "bottom: trade the tape on prop, longs and shorts; payouts stack as cash",
+  2: "ramp: long holds on funded prop accounts fit; cash stays in stables",
+  3: "deploy: dry powder into the bull sleeves in tranches",
+  4: "late: conditions closing; take profit on the sleeves, shorts back in play",
+};
+
+const upTo = (s: Point[] | null | undefined, d: string) => (s ? s.filter((p) => p.date <= d) : []);
+const meanOf = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+const maxOf = (xs: number[]) => (xs.length ? Math.max(...xs) : null);
+const within = (s: Point[], days: number) => {
+  const last = s.at(-1);
+  return last ? s.filter((p) => p.date > addDays(last.date, -days)).map((p) => p.value) : [];
+};
+const test = (ok: boolean | null, text: string): GateTest => ({ ok, text });
+const stateOf = (tests: GateTest[]): GateState => {
+  const known = tests.filter((t) => t.ok !== null);
+  if (!known.length) return "n/a";
+  const pass = known.filter((t) => t.ok).length;
+  return pass === known.length ? "open" : pass ? "partly" : "closed";
+};
+const cond = (key: string, name: string, tests: GateTest[]): GateCondition => ({ key, name, state: stateOf(tests), tests });
+
+/** The seven conditions and two confirmations as of `date` (inclusive), from the series in `m` cut at that date. */
+export function gateConditions(m: MacroData, date: string, today: string): { conditions: GateCondition[]; confirmations: GateCondition[] } {
+  const G = MACRO.gate;
+  const F = m.fred;
+  const yq = (sym: YahooMacroSymbol) => {
+    const q = live(m.yahoo[sym]);
+    return q ? upTo(q.series, date) : [];
+  };
+  const last = (s: Point[]) => s.at(-1)?.value ?? null;
+  const sma = (s: Point[]) => (s.length >= G.avgCloses ? meanOf(s.slice(-G.avgCloses).map((p) => p.value)) : null);
+
+  // 1 Fed path
+  const hike = date === today && m.odds ? m.odds.hike : null;
+  const two = upTo(F.DGS2, date).at(-1);
+  const floor = two ? valueAt(upTo(F.DFEDTARL, date), two.date) : null;
+  const gap2y = two && floor ? (two.value - floor.value) * 100 : null;
+  const fed = cond("fed", "Fed path", [
+    test(hike === null ? null : hike < G.fedHikeMax, `next FOMC hike ${hike === null ? "n/a" : prob(hike)} (< ${G.fedHikeMax * 100}%)`),
+    test(gap2y === null ? null : gap2y < G.fed2yUnderFloorBp, `2Y vs funds floor ${na(gap2y, (v) => signed(v, 0, "bp"))} (< ${G.fed2yUnderFloorBp}bp: cuts priced)`),
+  ]);
+
+  // 2 Real rates
+  const tips = upTo(F.DFII10, date);
+  const tipsNow = last(tips);
+  const tipsAvg = meanOf(within(tips, G.realAvgDays));
+  const tipsPeak = maxOf(within(tips, 365));
+  const real = cond("real", "Real rates", [
+    test(tipsNow === null || tipsAvg === null ? null : tipsNow < tipsAvg, `10Y TIPS ${na(tipsNow, (v) => v.toFixed(2))} vs 26w avg ${na(tipsAvg, (v) => v.toFixed(2))}`),
+    test(
+      tipsNow === null || tipsPeak === null ? null : (tipsPeak - tipsNow) * 100 >= G.realUnderPeakBp,
+      `${na(tipsNow === null || tipsPeak === null ? null : (tipsNow - tipsPeak) * 100, (v) => signed(v, 0, "bp"))} vs 1y peak ${na(tipsPeak, (v) => v.toFixed(2))} (<= -${G.realUnderPeakBp}bp)`,
+    ),
+  ]);
+
+  // 3 Net liquidity
+  const nl = netLiquidity(upTo(F.WALCL, date), upTo(F.WDTGAL, date), upTo(F.RRPONTSYD, date));
+  const nl13 = change(nl, 91);
+  const bills = upTo(F.WSHOBL, date);
+  const bills13 = bills.length ? change(bills, 91) : null;
+  const repo = last(upTo(F.RPONTSYD, date));
+  const liq = cond("liquidity", "Net liquidity", [
+    test(nl13 === null ? null : nl13 > G.netLiq13wB, `13w ${dUsdB(nl13)} (> +$${G.netLiq13wB}B)`),
+    test(bills13 === null ? null : bills13 > 0, `Fed bills 13w ${dUsdB(bills13 === null ? null : bills13 / 1000)} (rising)`),
+    test(repo === null ? null : repo < G.standingRepoMaxB, `standing repo ${na(repo, usdB)} (< $${G.standingRepoMaxB}B)`),
+  ]);
+
+  // 4 Dollar
+  const dxy = yq("DX-Y.NYB");
+  const dxyNow = last(dxy);
+  const dxyAvg = sma(dxy);
+  const dxyHigh = maxOf(within(dxy, 365));
+  const dxyOff = dxyNow !== null && dxyHigh ? (dxyNow / dxyHigh - 1) * 100 : null;
+  const dollar = cond("dollar", "Dollar", [
+    test(dxyNow === null || dxyAvg === null ? null : dxyNow < dxyAvg, `DXY ${na(dxyNow, (v) => v.toFixed(1))} vs 200d ${na(dxyAvg, (v) => v.toFixed(1))}`),
+    test(dxyOff === null ? null : dxyOff <= -G.dxyUnderHighPct, `${pc(dxyOff, 1)} vs 1y high (<= -${G.dxyUnderHighPct}%)`),
+  ]);
+
+  // 5 Global liquidity: central bank balance sheets in dollars on each WALCL Wednesday
+  const eur = yq("EURUSD=X");
+  const jpy = yq("JPY=X");
+  const ecb = upTo(F.ECBASSETSW, date);
+  const boj = upTo(F.JPNASSETS, date);
+  const glob = upTo(F.WALCL, date).flatMap((w) => {
+    const [e, fx, b, y] = [valueAt(ecb, w.date), valueAt(eur, w.date), valueAt(boj, w.date), valueAt(jpy, w.date)];
+    // $M/1000, €M/1000 x USD per EUR, ¥100M x 0.1 / JPY per USD: all in $B
+    return e && fx && b && y ? [{ date: w.date, value: w.value / 1000 + (e.value / 1000) * fx.value + (b.value * 0.1) / y.value }] : [];
+  });
+  const glob13 = pctChange(glob, 91);
+  const global = cond("global", "Global liquidity", [
+    test(glob13 === null ? null : glob13 > G.global13wPct, `Fed+ECB+BoJ in $ ${na(glob.at(-1)?.value, usdB)} 13w ${pc(glob13, 1)} (> ${G.global13wPct}%)`),
+  ]);
+
+  // 6 Credit
+  const hy = upTo(F.BAMLH0A0HYM2, date);
+  const hyNow = last(hy);
+  const hyPeak = maxOf(within(hy, 365));
+  const hy4 = hy.length ? change(hy, 28) : null;
+  const credit = cond("credit", "Credit", [
+    test(
+      hyNow === null || hyPeak === null ? null : (hyPeak - hyNow) * 100 >= G.hyUnderPeakBp,
+      `HY OAS ${na(hyNow, (v) => `${Math.round(v * 100)}bp`)} vs 1y peak ${na(hyPeak, (v) => `${Math.round(v * 100)}bp`)} (<= -${G.hyUnderPeakBp}bp)`,
+    ),
+    test(hy4 === null ? null : hy4 < 0, `4w ${bp(hy4)} (falling)`),
+  ]);
+
+  // 7 Equity risk appetite
+  const ndx = yq("^NDX");
+  const ndxNow = last(ndx);
+  const ndxAvg = sma(ndx);
+  const vix = last(yq("^VIX"));
+  const equity = cond("equity", "Equity risk appetite", [
+    test(ndxNow === null || ndxAvg === null ? null : ndxNow > ndxAvg, `Nasdaq 100 ${na(ndxNow, (v) => v.toFixed(0))} vs 200d ${na(ndxAvg, (v) => v.toFixed(0))}`),
+    test(vix === null ? null : vix < G.vixMax, `VIX ${na(vix, (v) => v.toFixed(1))} (< ${G.vixMax})`),
+  ]);
+
+  // Confirmations. Stablecoins skip today's partial day.
+  const etf = upTo(m.etf, date);
+  const etfLast = etf.at(-1);
+  const etf4 = etfLast ? etf.filter((p) => p.date > addDays(date, -28)).reduce((a, p) => a + p.value, 0) : null;
+  const st = upTo(m.stables, date).filter((p) => p.date < today);
+  const st30 = pctChange(st, 30);
+  const confirmations = [
+    cond("etf", "BTC ETF flows", [
+      test(etf4 === null || !etfLast || etfLast.date <= addDays(date, -21) ? null : etf4 > G.etf4w, `4w ${na(etf4, (v) => signed(v, 0, " BTC"))} (> ${G.etf4w})`),
+    ]),
+    cond("stables", "Stablecoin supply", [test(st30 === null ? null : st30 > G.stables30dPct, `30d ${pc(st30)} (> ${G.stables30dPct}%)`)]),
+  ];
+
+  return { conditions: [fed, real, liq, dollar, global, credit, equity], confirmations };
+}
+
+const readOf = (date: string, c: ReturnType<typeof gateConditions>): GateRead => ({
+  date,
+  open: c.conditions.filter((x) => x.state === "open").length,
+  of: c.conditions.filter((x) => x.state !== "n/a").length,
+  partly: c.conditions.filter((x) => x.state === "partly").length,
+  confirmed: c.confirmations.every((x) => x.state === "open"),
+});
+
+/** Phase from weekly reads, newest first. */
+export function gatePhase(history: GateRead[]): GatePhase {
+  const G = MACRO.gate;
+  const deployAt = (i: number) => {
+    const run = history.slice(i, i + G.deployWeeks);
+    return run.length === G.deployWeeks && run.every((r) => r.open >= G.deployAt && r.confirmed);
+  };
+  const now = history[0];
+  if (!now) return 1;
+  if (deployAt(0)) return 3;
+  if (now.open < G.deployAt && history.some((_, i) => i > 0 && deployAt(i))) return 4;
+  return now.open >= G.rampAt ? 2 : 1;
+}
+
+/** The gate today plus `MACRO.gate.weeks` weekly reads back, all from the series already collected. */
+export function macroGate(m: MacroData, now: Date): MacroGate {
+  const today = day(now.getTime());
+  const c = gateConditions(m, today, today);
+  const history = [readOf(today, c)];
+  for (let k = 1; k <= MACRO.gate.weeks; k++) {
+    const d = addDays(today, -7 * k);
+    history.push(readOf(d, gateConditions(m, d, today)));
+  }
+  const r = history[0]!;
+  return { date: today, ...c, open: r.open, of: r.of, partly: r.partly, phase: gatePhase(history), history };
+}
+
+/** One line for the macro block. */
+export function gateLine(g: MacroGate): string {
+  const conf = g.confirmations.filter((x) => x.state === "open").length;
+  const partly = g.conditions.filter((x) => x.state === "partly").map((x) => x.name);
+  const four = g.history[4];
+  return `${g.open}/7 open${g.of < 7 ? ` (${7 - g.of} n/a)` : ""}${partly.length ? `, partly: ${partly.join(", ")}` : ""} · confirmations ${conf}/2 · phase ${g.phase} (${GATE_PHASES[g.phase]})${four ? ` · 4w ago ${four.open}/7` : ""}`;
+}
+
+/** The full gate, condition by condition, for `bun run macro --gate` and the weekly review. */
+export function gateLines(g: MacroGate): string[] {
+  const mark: Record<GateState, string> = { open: "OPEN  ", partly: "partly", closed: "closed", "n/a": "n/a   " };
+  const show = (x: GateCondition, i: string) => `${i.padEnd(3)}${x.name.padEnd(22)}${mark[x.state]}  ${x.tests.map((t) => `${t.ok === null ? "?" : t.ok ? "✓" : "✗"} ${t.text}`).join(" · ")}`;
+  return [
+    `Macro gate ${g.date}: ${gateLine(g)}`,
+    "The gate times the build-up and the dry-powder deployment. It never stops the prop accounts trading the tape: read it as context for bias and size.",
+    ...g.conditions.map((x, i) => show(x, String(i + 1))),
+    ...g.confirmations.map((x, i) => show(x, `C${i + 1}`)),
+    `weekly: ${g.history.map((r) => `${r.date.slice(5)} ${r.open}/${r.of}${r.confirmed ? "+C" : ""}`).join(" · ")}`,
   ];
 }
 
@@ -707,6 +1000,7 @@ export function macroLines(m: MacroData, now: Date): string[] {
     row("prints", prints),
     row("calendar", calendar),
     row("tells", tellLine),
+    row("gate", gateLine(macroGate(m, now))),
     `macro gaps: ${m.gaps.length ? m.gaps.map((g) => `${g.source} ${g.reason}`).join("; ") : "none"}`,
   ];
 }
@@ -719,18 +1013,21 @@ export interface MacroReport {
   lines: string[];
   /** Risk-off tells that are on, of those with their inputs; `items` lists all five. */
   tells: { on: number; of: number; items: Tell[] };
+  /** The macro gate: what times the build-up and the deployment (never whether to trade now). */
+  gate: MacroGate;
   gaps: MacroGap[];
 }
 
 export function macroReport(m: MacroData, now: Date): MacroReport {
   const items = macroTells(m);
   const known = items.filter((t) => t.on !== null);
-  return { asOf: now.toISOString(), lines: macroLines(m, now), tells: { on: known.filter((t) => t.on).length, of: known.length, items }, gaps: m.gaps };
+  return { asOf: now.toISOString(), lines: macroLines(m, now), tells: { on: known.filter((t) => t.on).length, of: known.length, items }, gate: macroGate(m, now), gaps: m.gaps };
 }
 
 let cache: { at: number; report: MacroReport } | null = null;
 export const resetMacroCache = () => {
   cache = null;
+  etfCache = null;
 };
 
 /**

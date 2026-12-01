@@ -74,9 +74,9 @@ export function loadBars(path = DATA): Bar[] {
   const lines = readFileSync(path, "utf8").trim().split("\n").slice(1);
   return lines.map((ln) => {
     const v = ln.split(",").map(Number);
-    const bar: Bar = { t: v[0], o: {} as any, h: {} as any, l: {} as any, c: {} as any };
+    const bar: Bar = { t: v[0]!, o: {} as any, h: {} as any, l: {} as any, c: {} as any };
     COINS.forEach((c, i) => {
-      bar.o[c] = v[1 + i * 4]; bar.h[c] = v[2 + i * 4]; bar.l[c] = v[3 + i * 4]; bar.c[c] = v[4 + i * 4];
+      bar.o[c] = v[1 + i * 4]!; bar.h[c] = v[2 + i * 4]!; bar.l[c] = v[3 + i * 4]!; bar.c[c] = v[4 + i * 4]!;
     });
     return bar;
   });
@@ -200,7 +200,7 @@ export function run(bars: Bar[], r: Rules, p: Params): Result {
       }
       // Pyramid: Mondays, once all three tranches are in and before the first exit.
       const monday = new Date(bar.t).getUTCDay() === 1;
-      const beforeExit = phase === "long" ? bar.t < LONG_EXITS[0][0] : bar.t < SHORT_COVER;
+      const beforeExit = phase === "long" ? bar.t < LONG_EXITS[0]![0] : bar.t < SHORT_COVER;
       if (p.pyramid && monday && tranches === 3 && phase !== "flat" && beforeExit && legs.length) {
         const side = phase === "long" ? 1 : -1;
         for (const g of legs) {
@@ -215,9 +215,9 @@ export function run(bars: Bar[], r: Rules, p: Params): Result {
     if (ladder && phase === "long" && bar.t >= LADDER_START && bar.t < LADDER_END) {
       for (const c of COINS) {
         const ref = ladderRef[c]!;
-        while (rungsFilled[c] < 3 && bar.l[c] <= ref * RUNGS[rungsFilled[c]]) {
-          const px = Math.min(bar.o[c], ref * RUNGS[rungsFilled[c]]);
-          addCoin(c, budget() * WEIGHTS[c] / 3, px, ref * RUNGS[2] * (1 - p.stopPct));
+        while (rungsFilled[c] < 3 && bar.l[c] <= ref * RUNGS[rungsFilled[c]]!) {
+          const px = Math.min(bar.o[c], ref * RUNGS[rungsFilled[c]]!);
+          addCoin(c, budget() * WEIGHTS[c] / 3, px, ref * RUNGS[2]! * (1 - p.stopPct));
           rungsFilled[c]++;
         }
       }

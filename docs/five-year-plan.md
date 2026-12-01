@@ -17,8 +17,12 @@ So the plan has two phases:
    keep the prop accounts feeding it.
 
 What moves the plan from one phase to the next is a macro gate (section 4): seven conditions (Fed path, real rates,
-net liquidity, the dollar, global M2, credit, equity risk appetite) plus ETF and stablecoin flows. On 1 Dec 2026 none
-of the seven is open.
+net liquidity, the dollar, global liquidity, credit, equity risk appetite) plus ETF and stablecoin flows. On 1 Dec 2026
+none of the seven is open. `bun run macro --gate` scores it; the Sunday review posts the count.
+
+The gate times the build-up and the deployment of the dry powder. It never decides whether the prop accounts trade
+now. A shut gate doesn't stop trading what's in front of us: phase 1 trades the current tape on the prop accounts,
+shorts weighed as seriously as longs, flat sizing. The gate's reading is context for bias and size, not a stop.
 
 Tags: **fact** = read on a source with a date; **model** = computed in this repo; **speculation** = the read.
 He places every order. Nothing here is a standing level, an alert or a fixed risk rule.
@@ -268,11 +272,16 @@ to set.
 **State today: 0 of 7 open, 1 neutral; 0 of 2 confirmations.** The gate is shut. That fits the bottom being built now
 and the bull starting later.
 
+**What the gate does not do.** It does not switch trading off. Whatever it reads, the prop accounts trade the setups in
+front of them, long or short, at flat size. A shut gate leans the bias toward shorts into rallies and bids at deep
+levels rather than long holds, and keeps the dry powder in stables; an opening gate leans toward longer holds. The
+call on each trade stays his.
+
 **The plan's phases, keyed to the gate** (rules proposed, his to set):
 
 | Phase | Gate | Prop accounts | Dry powder |
 |---|---|---|---|
-| 1. Bottom and accumulation | 0-2 of 7 open | Shorts into rallies, ladder bids at the base (section 3), fill the accounts toward the $500K caps | Every payout withdrawn to stables; nothing deployed |
+| 1. Bottom and accumulation | 0-2 of 7 open | Trade the tape in front of you, longs and shorts weighed the same, flat sizing: shorts into rallies, ladder bids at the base (section 3); fill the accounts toward the $500K caps | Every payout withdrawn to stables; nothing deployed |
 | 2. Ramp | 3-4 of 7 open | Long holds on the funded accounts carry the first leg; no shorts against them | Still in stables; sleeve plans and wallets set up |
 | 3. Deploy | 5+ of 7 open for 4 straight weeks, plus both confirmations | Holds pay out at checkpoints; keep trading each account through the season | Deploy into the sleeves in tranches (section 4) |
 | 4. Late season and exit | Conditions start closing again: hikes back in futures, spreads widening, dollar turning up, ETF outflows | Top shorts only without opposite exposure | Profit swept to stables weekly; sleeves cut as the gate closes |
@@ -304,13 +313,21 @@ and the bull starting later.
 | Stablecoin supply | DefiLlama | Weekly |
 | Core PCE, CPI | BEA, BLS | Monthly prints |
 
-**How Tradespace could track it** (suggestion, not built in this PR): `src/macro.ts` already pulls most of these
-series (fed funds, 2y, 10y, the 10y TIPS yield, Fed assets, TGA, reserve repo, reserves, HY OAS, DXY, VIX, MOVE, US
-M2, stablecoin supply, Polymarket FOMC odds) for its short-term risk-off tells. A `macroGate()` beside
-`macroTells()` would score the seven conditions on the thresholds above, add the Nasdaq 100 200-day check from Yahoo
-and the ETF flow series that `src/cycle/sources.ts` already lists, print a "gate 0/7, phase 1" line in `bun run macro`
-and `/api/v1/macro`, and let the Sunday weekly review post the count and any condition that flipped. Thresholds would
-live in one config block, like `MACRO.tells`, changed only in a commit.
+**How Tradespace tracks it** (built 1 Dec 2026, his call). `macroGate()` in `src/macro.ts` scores the gate from the
+series the macro block already fetches, plus the Nasdaq 100, EUR and JPY rates (Yahoo), Fed bill holdings and standing
+repo (FRED WSHOBL, RPONTSYD) and spot BTC ETF flows (bitcoin-data.com, fetched twice a day at most for its quota).
+
+- `bun run macro` prints a `gate` line: open count, partly-open conditions, confirmations, phase and the count 4 weeks
+  ago. `bun run macro --gate` prints each condition with its tests, and the weekly reads for the last 12 weeks.
+- `/api/v1/macro` (and the `macro_read` tool) returns the same as `gate`, so the Sunday review can post the count and
+  any condition that flipped.
+- Thresholds and phase rules live in `MACRO.gate`, changed only in a commit.
+- Where the scorer differs from the table above: the Fed path uses the next FOMC's hike odds (Polymarket) and the 2-year
+  yield under the funds floor as "cuts priced", since no keyless source gives the futures curve; condition 5 uses the
+  Fed, ECB and BoJ balance sheets in dollars in place of global M2, which has no keyless weekly series; "cycle peak"
+  and "cycle high" are the 1-year peak and high. A past weekly read has no FOMC odds, so its Fed path uses the 2-year
+  alone.
+- Phase 4 is read as: phase 3 held at some point in the last 12 weeks and the open count now under 5.
 
 ### When: dated scenarios for the start of the next bull run
 
@@ -444,10 +461,11 @@ early side. Cash figures are the full ramp at 25% a year, flat sizing.
 
 ## 7. Decisions that are his
 
-Decided: flat sizing on the prop accounts, no adding to winners (1 Dec 2026).
+Decided (1 Dec 2026): flat sizing on the prop accounts, no adding to winners; the gate is built into Tradespace and
+scored weekly; a shut gate never stops trading the tape.
 
-1. **Gate thresholds and phase rules** (section 4): the proposed thresholds, and 3 of 7 for the ramp, 5 of 7 for 4
-   weeks plus both confirmations to deploy.
+1. **Gate thresholds and phase rules** (section 4, `MACRO.gate`): the proposed thresholds, and 3 of 7 for the ramp,
+   5 of 7 for 4 weeks plus both confirmations to deploy.
 2. **Timing weights and bankroll target.** Early 2027 / 2028 / 2029+ at 30 / 45 / 25 here; his own breakout timing
    puts more on early. Flat, on the full ramp, the bankroll at the start is $24-45K early, $69-120K base, $129-220K
    late.
@@ -458,7 +476,6 @@ Decided: flat sizing on the prop accounts, no adding to winners (1 Dec 2026).
 6. **Bankroll split across the four sleeves, and per-bet size** when the season comes.
 7. **How much of the $300K Propr allowance to use** given its reserve.
 8. **Bottom scenario weights (A / B / C).** 35 / 45 / 20 here against 25 / 55 / 20 on Nov 26.
-9. **Whether to build the gate into Tradespace** (`macroGate()` in `src/macro.ts`, section 4).
 
 ## Sources
 

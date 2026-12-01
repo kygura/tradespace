@@ -332,7 +332,7 @@ book depth, yields, the calendar), so the model checks report figures against li
 (lean −2..+2 with its claim) and a weight from the catalog; the field's consensus is computed in code. Read only on the
 **Regime** screen (`GET /api/intel`), and the desk note reads it too.
 
-- `bun run macro [--json]` prints the keyless macro block (`src/macro.ts`: FRED rates, curve, net liquidity, dollar, HY/VIX/MOVE, Treasury DTS, Polymarket FOMC odds, DefiLlama stablecoins, ECB/BoJ/M2, last CPI/NFP, risk-off tells; a dead source is a `macro gaps` entry). The routine and the brief read it at `GET /api/v1/macro` (30-minute in-process cache) instead of searching the web for those numbers.
+- `bun run macro [--json|--gate]` prints the keyless macro block (`src/macro.ts`: FRED rates, curve, net liquidity, dollar, HY/VIX/MOVE, Treasury DTS, Polymarket FOMC odds, DefiLlama stablecoins, ECB/BoJ/M2, last CPI/NFP, risk-off tells, and the macro gate of `docs/five-year-plan.md` section 4, which `--gate` prints condition by condition; a dead source is a `macro gaps` entry). The routine and the brief read it at `GET /api/v1/macro` (30-minute in-process cache) instead of searching the web for those numbers.
 - `bun run intel update [--if-new]` rewrites it; `show`, `collect` and `seed` are the other commands.
 - `.github/workflows/intel.yml` runs daily at 06:53 UTC, plus `--if-new` on Tuesday and Wednesday evenings.
   Same secrets as research; optional `NOTION_TOKEN` (secret), `INTEL_NOTION_PAGE_ID` and `INTEL_FEEDS` (variables).

@@ -49,8 +49,8 @@ export function run(ramp: Ramp, r: number, k: number) {
     const kProfit = (base + retained) * rq;
     retained += kProfit * k;
     cash += kProfit * (1 - k) * SPLIT;
-    cash += ramp.propr[i] * rq * SPLIT;
-    out.push({ q: QUARTERS[i], cash: Math.round(cash), onKraken: Math.round(retained * SPLIT) });
+    cash += ramp.propr[i]! * rq * SPLIT;
+    out.push({ q: QUARTERS[i]!, cash: Math.round(cash), onKraken: Math.round(retained * SPLIT) });
   });
   return out;
 }
@@ -67,7 +67,7 @@ if (import.meta.main) {
     const rows = run(ramp, r, k);
     const cells = pick.map((p) => usd(at(rows, p)).padStart(16)).join("");
     console.log(
-      `${ramp.name.padEnd(5)} ${String(r * 100).padStart(6)}%  ${String(k * 100).padStart(12)}%${cells}   ${usd(rows[7].onKraken)}`,
+      `${ramp.name.padEnd(5)} ${String(r * 100).padStart(6)}%  ${String(k * 100).padStart(12)}%${cells}   ${usd(rows[7]!.onKraken)}`,
     );
   }
 
@@ -78,7 +78,7 @@ if (import.meta.main) {
   for (const ramp of RAMPS) for (const r of [0.15, 0.25, 0.4]) {
     const rows = run(ramp, r, 0);
     const vals = TIMING.map((t) => at(rows, t.q));
-    const weighted = TIMING.reduce((s, t, i) => s + t.p * vals[i], 0);
+    const weighted = TIMING.reduce((s, t, i) => s + t.p * vals[i]!, 0);
     console.log(
       `${ramp.name.padEnd(5)} ${String(r * 100).padStart(6)}%` + vals.map((v) => usd(v).padStart(26)).join("") +
         usd(weighted).padStart(18),

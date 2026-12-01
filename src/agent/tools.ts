@@ -163,7 +163,7 @@ export const TOOLS: Tool[] = [
     name: "macro_read",
     title: "Macro block",
     description:
-      "The keyless macro block as code-computed numbers, so the routine does not web-search them: Fed policy and funding rates, the Treasury curve, Fed net liquidity, the dollar, HY spreads and VIX/MOVE, stablecoin supply, ECB/BoJ/M2, the last CPI and NFP, the next FOMC/CPI/NFP and Polymarket's FOMC odds. Every value carries its as-of date; changes and z-scores run over each series' own history. `lines` is the text, `tells` the risk-off count (on of those with inputs), `gaps` the sources that failed (a dead source is missing, never an error). Cached in-process for 30 minutes (`cachedAt` set when served from it); `fresh` refetches.",
+      "The keyless macro block as code-computed numbers, so the routine does not web-search them: Fed policy and funding rates, the Treasury curve, Fed net liquidity, the dollar, HY spreads and VIX/MOVE, stablecoin supply, ECB/BoJ/M2, the last CPI and NFP, the next FOMC/CPI/NFP and Polymarket's FOMC odds. Every value carries its as-of date; changes and z-scores run over each series' own history. `lines` is the text, `tells` the risk-off count (on of those with inputs), `gate` the macro gate (seven conditions plus ETF and stablecoin confirmations, open count, phase 1-4 and weekly reads; it times the build-up and the dry-powder deployment and never decides whether the prop accounts trade now), `gaps` the sources that failed (a dead source is missing, never an error). Cached in-process for 30 minutes (`cachedAt` set when served from it); `fresh` refetches.",
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({ fresh: { type: "boolean", description: "Skip the 30-minute cache." } }),

@@ -10,7 +10,11 @@ import {
   easternToUtc,
   errDetail,
   fetchFred,
+  gateConditions,
+  gateLines,
+  gatePhase,
   getMacro,
+  macroGate,
   lastMove,
   macroLines,
   macroTells,
@@ -23,7 +27,9 @@ import {
   resetMacroCache,
   yoy,
   type FredMacroId,
+  type GateRead,
   type MacroData,
+  type Point,
 } from "../src/macro.ts";
 
 // Fixtures are hypertrade's radar/fixtures (its macro.test.ts), so both ports read the same bytes.
@@ -35,6 +41,11 @@ const dtsFixture = json("dts-tga.json");
 const polyFixture = json("polymarket-fed.json") as Array<{ endDate: string; markets: Array<{ outcomePrices: string }> }>;
 const dxyFixture = json("yahoo-dxy.json");
 const stablesFixture = json("llama-stablecoincharts.json");
+/** bitcoin-data.com's shape: one value key per row besides the metadata. */
+const etfFixture = Array.from({ length: 40 }, (_, i) => {
+  const d = new Date(Date.parse("2026-09-24T00:00:00Z") + i * 86_400_000).toISOString().slice(0, 10);
+  return { d, unixTs: Date.parse(`${d}T00:00:00Z`) / 1000, etfFlow: i % 3 === 0 ? "-1200.5" : "800.25" };
+});
 /** A fixture under another series' header, for the ids without one of their own. */
 const as = (csv: string, id: string) => csv.replace(/^observation_date,\w+/, `observation_date,${id}`);
 const fredBody = (id: FredMacroId) => (CSV as Record<string, string>)[id] ?? as({ daily: CSV.DGS10, weekly: CSV.WALCL, monthly: CSV.CPIAUCSL }[FRED_MACRO[id].cadence], id);
@@ -51,12 +62,16 @@ function stub(override: Record<string, () => Response> = {}) {
     if (url.includes("fiscaldata.treasury.gov")) return Response.json(dtsFixture);
     if (url.includes("polymarket.com")) return Response.json(polyFixture);
     if (url.includes("llama.fi")) return Response.json(stablesFixture);
+    if (url.includes("bitcoin-data.com")) return Response.json(etfFixture);
     return new Response("not found", { status: 404 });
   }) as typeof fetch;
   return { f, calls };
 }
 
 const row = (lines: string[], label: string) => lines.find((l) => l.startsWith(label.padEnd(10)))!;
+const lines0 = (m: MacroData) => macroLines(m, NOW);
+
+beforeEach(() => resetMacroCache());
 
 describe("parsers", () => {
   test("FRED CSV drops the '' and '.' no-print rows instead of reading them as 0", () => {
@@ -170,7 +185,8 @@ describe("collectMacro and macroLines", () => {
     expect(fred.find((c) => c.url.includes("id=CPIAUCSL&"))!.url).toContain("cosd=2025-07-10"); // MACRO.monthlyDays
     expect(fred.find((c) => c.url.includes("id=DGS10&"))!.url).toContain("cosd=2025-09-28"); // MACRO.fredDays
     for (const c of calls.filter((c) => c.url.includes("yahoo"))) expect(new Headers(c.init?.headers).get("user-agent")).toBe("Mozilla/5.0");
-    expect(calls).toHaveLength(Object.keys(FRED_MACRO).length + 4 + 3);
+    expect(calls.find((c) => c.url.includes("%5ENDX"))!.url).toContain("range=2y");
+    expect(calls).toHaveLength(Object.keys(FRED_MACRO).length + 7 + 4);
   });
 
   test("lines: as-of on every value, net liquidity and the nowcast as computed, tells counted", async () => {
@@ -242,6 +258,7 @@ describe("collectMacro and macroLines", () => {
       { source: "polymarket", reason: "response is not JSON" },
       { source: "defillama.stablecoins", reason: "HTTP 503" },
     ]);
+    expect(row(lines0(m), "gate")).toStartWith("gate      ");
     const lines = macroLines(m, NOW);
     const text = lines.join("\n");
     expect(text).not.toContain("Ignore");
@@ -261,11 +278,98 @@ describe("collectMacro and macroLines", () => {
   });
 
   test("tells: thresholds from MACRO, n/a when the input is missing", () => {
-    const empty: MacroData = { fred: {}, yahoo: {}, tga: null, odds: null, stables: null, gaps: [] };
+    const empty: MacroData = { fred: {}, yahoo: {}, tga: null, odds: null, stables: null, etf: null, gaps: [] };
     expect(macroTells(empty).every((t) => t.on === null)).toBe(true);
     const odds = (hike: number): MacroData => ({ ...empty, odds: { volumeUsd: 1, outcomes: [], hike, cut: 0 } });
     expect(macroTells(odds(MACRO.tells.fomcMoveProb)).at(-1)).toEqual({ on: true, text: "FOMC hike 60.0% (>= 60%)" });
     expect(macroTells(odds(0.59)).at(-1)).toEqual({ on: false, text: "FOMC hike 59.0% (< 60%)" });
+  });
+});
+
+describe("macro gate", () => {
+  const TODAY = "2026-11-02";
+  /** A daily series from `from` to TODAY whose value moves linearly from a to b. */
+  const ramp = (a: number, b: number, days = 420, step = 1): Point[] => {
+    const out: Point[] = [];
+    for (let i = days; i >= 0; i -= step) {
+      const t = (days - i) / days;
+      out.push({ date: new Date(Date.parse(`${TODAY}T00:00:00Z`) - i * 86_400_000).toISOString().slice(0, 10), value: a + (b - a) * t });
+    }
+    return out;
+  };
+  const quote = (s: Point[]) => ({ price: null, time: null, closes: s });
+  /** Every condition and both confirmations open: easing Fed, falling real yields and spreads, liquidity up, weak dollar, strong Nasdaq. */
+  const easing = (): MacroData => ({
+    fred: {
+      DGS2: ramp(4.5, 3.4),
+      DFEDTARL: ramp(4.0, 4.0),
+      DFII10: ramp(2.6, 1.9),
+      WALCL: ramp(6.5e6, 7.0e6, 420, 7),
+      WDTGAL: ramp(800e3, 750e3, 420, 7),
+      RRPONTSYD: ramp(50, 1),
+      WSHOBL: ramp(200e3, 400e3, 420, 7),
+      RPONTSYD: ramp(5, 0),
+      ECBASSETSW: ramp(6.4e6, 6.6e6, 420, 7),
+      JPNASSETS: ramp(7.4e6, 7.6e6, 420, 30),
+      BAMLH0A0HYM2: ramp(4.5, 3.2),
+    },
+    yahoo: { "DX-Y.NYB": quote(ramp(108, 98, 700)), "^NDX": quote(ramp(18000, 24000, 700)), "^VIX": quote(ramp(25, 14)), "EURUSD=X": quote(ramp(1.05, 1.15)), "JPY=X": quote(ramp(155, 145)) },
+    tga: null,
+    odds: { volumeUsd: 1e6, outcomes: [], hike: 0.02, cut: 0.7 },
+    stables: ramp(250e9, 320e9),
+    etf: ramp(500, 1500),
+    gaps: [],
+  });
+
+  test("an easing tape opens all seven conditions and both confirmations", () => {
+    const { conditions, confirmations } = gateConditions(easing(), TODAY, TODAY);
+    expect(conditions.map((c) => [c.key, c.state])).toEqual([
+      ["fed", "open"],
+      ["real", "open"],
+      ["liquidity", "open"],
+      ["dollar", "open"],
+      ["global", "open"],
+      ["credit", "open"],
+      ["equity", "open"],
+    ]);
+    expect(confirmations.map((c) => c.state)).toEqual(["open", "open"]);
+    const g = macroGate(easing(), new Date(`${TODAY}T12:00:00Z`));
+    expect([g.open, g.of, g.phase]).toEqual([7, 7, 3]);
+    expect(gateLines(g)[1]).toContain("never stops the prop accounts trading the tape");
+  });
+
+  test("a tightening tape closes them; a missing input is n/a and not counted", () => {
+    const m = easing();
+    m.fred.DGS2 = ramp(3.4, 4.6);
+    m.odds = { volumeUsd: 1e6, outcomes: [], hike: 0.9, cut: 0 };
+    m.fred.DFII10 = ramp(1.9, 2.8);
+    m.fred.BAMLH0A0HYM2 = ramp(3.0, 4.0);
+    m.yahoo["DX-Y.NYB"] = quote(ramp(98, 104.3, 700));
+    m.yahoo["^NDX"] = undefined;
+    m.yahoo["^VIX"] = quote(ramp(14, 24));
+    const { conditions } = gateConditions(m, TODAY, TODAY);
+    const by = Object.fromEntries(conditions.map((c) => [c.key, c.state]));
+    expect(by).toMatchObject({ fed: "closed", real: "closed", credit: "closed", dollar: "closed", equity: "closed", liquidity: "open" });
+    m.yahoo["^VIX"] = undefined;
+    expect(gateConditions(m, TODAY, TODAY).conditions.find((c) => c.key === "equity")!.state).toBe("n/a");
+    expect(macroGate(m, new Date(`${TODAY}T12:00:00Z`)).of).toBe(6);
+  });
+
+  test("a past read cuts every series at its date and has no FOMC odds", () => {
+    const fed = gateConditions(easing(), "2026-10-05", TODAY).conditions[0]!;
+    expect(fed.tests[0]!.ok).toBeNull();
+    expect(fed.state).toBe("open");
+  });
+
+  test("phases: ramp at 3, deploy at 5 for 4 straight weeks with both confirmations, late once it falls back", () => {
+    const r = (open: number, confirmed = true): GateRead => ({ date: "", open, of: 7, partly: 0, confirmed });
+    expect(gatePhase([r(2), r(2)])).toBe(1);
+    expect(gatePhase([r(3)])).toBe(2);
+    expect(gatePhase([r(6), r(5), r(5)])).toBe(2); // three weeks, not four
+    expect(gatePhase([r(6), r(5), r(5), r(5, false)])).toBe(2); // a week without the confirmations
+    expect(gatePhase([r(6), r(5), r(5), r(5)])).toBe(3);
+    expect(gatePhase([r(4), r(6), r(5), r(5), r(5)])).toBe(4);
+    expect(gatePhase([r(1), r(2), r(6), r(5), r(5), r(5)])).toBe(4);
   });
 });
 
@@ -281,10 +385,12 @@ describe("cache", () => {
     expect(calls).toHaveLength(n);
     expect(again.cachedAt).toBe(first.asOf);
     expect(again.lines).toEqual(first.lines);
+    // ETF flows keep their own 12-hour cache (bitcoin-data's daily quota): one call fewer on each refetch.
     await getMacro(f, new Date(NOW.getTime() + 31 * 60_000));
-    expect(calls.length).toBe(2 * n);
+    expect(calls.length).toBe(2 * n - 1);
     await getMacro(f, new Date(NOW.getTime() + 32 * 60_000), true);
-    expect(calls.length).toBe(3 * n);
+    expect(calls.length).toBe(3 * n - 2);
+    expect(calls.filter((c) => c.url.includes("bitcoin-data.com"))).toHaveLength(1);
   });
 
   test("a run with every source down is not cached", async () => {
@@ -315,14 +421,15 @@ describe("GET /api/v1/macro", () => {
     const r = await call("/api/v1/macro", KEY);
     expect(r.status).toBe(200);
     const body = await r.json();
-    expect(Object.keys(body).sort()).toEqual(["asOf", "gaps", "lines", "tells"]);
+    expect(Object.keys(body).sort()).toEqual(["asOf", "gaps", "gate", "lines", "tells"]);
     expect(body.tells).toMatchObject({ on: 2, of: 5 });
     const n = calls.length;
     const again = await (await call("/api/v1/macro", readKey)).json();
     expect(calls).toHaveLength(n);
     expect(again.cachedAt).toBe(body.asOf);
     await call("/api/v1/macro?fresh=1", KEY);
-    expect(calls).toHaveLength(2 * n);
+    expect(calls).toHaveLength(2 * n - 1); // ETF flows come from their 12-hour cache
+    expect(body.gate.history).toHaveLength(MACRO.gate.weeks + 1);
   });
 
   test("the env key still reaches nothing else", async () => {
