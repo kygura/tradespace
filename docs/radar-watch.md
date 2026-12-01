@@ -143,7 +143,9 @@ are graded only when a verdict answered them.
 `RADAR_PUBLISH_GIT=1` also commits each signal as a file to `signals/` as before (one commit per signal on `main`;
 Vercel skips builds for commits that only touch `signals/` or `radar/`, `ignoreCommand` in `vercel.json`).
 
-A fresh container (every deploy) has no saved state on disk. Its first tick queues what it measures like any other;
+The watch's disk state (`state/watch.json`, `state/novelty.json`) lives on a 1 GB Fly volume, `watch_state`, mounted at
+`/app/state` in fra (`fly.toml` `[mounts]`), so deploys and restarts keep it. A fresh volume, or the fallback's cold
+start, has no saved state on disk. Its first tick queues what it measures like any other;
 before it, the watch takes the dedupe marks stored with the queue (`fired`), so what is already queued does not fire
 again within its cooldown (an edge still near its zone more than 30 minutes after it fired may fire once more). The last wake is on the queue too.
 Run one machine: two would write and wake twice.

@@ -14,6 +14,12 @@ primary_region = "fra"
   RADAR_TZ = "Atlantic/Canary"
   RADAR_QUIET = "23:00-09:00"
 
+# The watch's state (OI ring, cooldowns) survives deploys and restarts. A volume lives in one region and on one host,
+# so it stays in fra with the single machine; Fly snapshots it daily (5 days kept).
+[mounts]
+  source = "watch_state"
+  destination = "/app/state"
+
 # Only GET /healthz (Fly's check, and the Actions fallback checks it). Never stopped for being idle; one machine.
 [http_service]
   internal_port = 8080

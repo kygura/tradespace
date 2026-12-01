@@ -13,7 +13,7 @@
 //   bun run watch --coins BTC,NVDA   only these symbols from radar/assets.json
 //   bun run watch replay [--days 60] [--coins BTC,ETH]   replay the price and funding triggers over Hyperliquid history
 //   bun run watch novelty [--days 365] [--coins BTC,ETH] replay the novelty detector over Hyperliquid daily history
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { kvFromEnv, type Kv } from "./journal/store.ts";
 import type { Bar, HlCtx } from "./types.ts";
 import type { MarketRegime } from "./regime.ts";
@@ -160,7 +160,8 @@ async function runNovelty(now: number, assets: ReturnType<typeof active>, market
   let note = r.note;
   if (r.calls || r.finished) {
     mkdirSync("state", { recursive: true });
-    writeFileSync(NOVELTY_FILE, JSON.stringify(novelty));
+    writeFileSync(`${NOVELTY_FILE}.tmp`, JSON.stringify(novelty));
+    renameSync(`${NOVELTY_FILE}.tmp`, NOVELTY_FILE);
   }
   if (r.finished) noveltyUnsaved = true;
   if (noveltyUnsaved) {
@@ -394,7 +395,9 @@ async function runTick() {
     }
   }
   mkdirSync("state", { recursive: true });
-  writeFileSync(STATE, stateJson(state));
+  // Temp file then rename: a crash mid-write must never leave a torn watch.json on the volume.
+  writeFileSync(`${STATE}.tmp`, stateJson(state));
+  renameSync(`${STATE}.tmp`, STATE);
   lastTickAt = now;
   logBudget(now);
   log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}${wideNote ? `, breadth ${wideNote}` : ""}${novelNote ? `, novelty ${novelNote}` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, theses: ${theses}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
