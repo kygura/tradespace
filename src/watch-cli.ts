@@ -34,6 +34,7 @@ import { atOrAbove, wakeConfig } from "./watch/wake.ts";
 import { seedFired, type SignalPayload } from "./watch/queue.ts";
 import { WatchDesk, runThesisPass } from "./watch/desk.ts";
 import { tapeFromTick } from "./thesis/checks.ts";
+import { goalsPass, passLine } from "./goals/recheck.ts";
 import { queueBreaks } from "./thesis/recheck.ts";
 
 const env = process.env as Record<string, string | undefined>;
@@ -373,7 +374,10 @@ async function runTick() {
   // not retried here; the next tick decides again from the queue.
   let woke = "no desk store";
   let theses = "off (no desk store)";
+  let goals = "off (no desk store)";
   const queued = desk ? payloads.length : 0;
+  let tapeMemo: ReturnType<typeof tapeFromTick> | null = null;
+  const tape = () => (tapeMemo ??= tapeFromTick(now, t.coins, raws, state.hlOi));
   if (desk) {
     try {
       const d = await desk.tick({
@@ -385,10 +389,12 @@ async function runTick() {
         profiles: control.profiles,
         fired: state.fired,
         breadth: breadth ?? undefined,
-        theses: () => runThesisPass({ kv: deskKv!, now, tape: tapeFromTick(now, t.coins, raws, state.hlOi), fired, dir: gh?.dir, push: queueBreaks(deskKv!), log }),
+        theses: () => runThesisPass({ kv: deskKv!, now, tape: tape(), fired, dir: gh?.dir, push: queueBreaks(deskKv!), log }),
+        goals: () => goalsPass({ kv: deskKv!, now, sources: { tape: tape() } }).then(passLine),
       });
       woke = d.woke;
       theses = d.theses;
+      goals = d.goals;
       budget.wakes += d.wakes;
     } catch (err) {
       woke = `desk failed: ${err instanceof Error ? err.message : err}`;
@@ -400,7 +406,7 @@ async function runTick() {
   renameSync(`${STATE}.tmp`, STATE);
   lastTickAt = now;
   logBudget(now);
-  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}${wideNote ? `, breadth ${wideNote}` : ""}${novelNote ? `, novelty ${novelNote}` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, theses: ${theses}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
+  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}${wideNote ? `, breadth ${wideNote}` : ""}${novelNote ? `, novelty ${novelNote}` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, theses: ${theses}, goals: ${goals}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
 }
 
 async function safeTick() {

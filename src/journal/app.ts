@@ -53,6 +53,12 @@ import { approveAgentLadder, ladderOutcome } from "../core/propr.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { listSignals } from "../watch/queue.ts";
+import { recordGate } from "../goals/gate-log.ts";
+import { getMacro, type MacroGate } from "../macro.ts";
+import { goalErrorResponse, goalService } from "../goals/service.ts";
+import { DECOMPOSE_PROMPT, goalChat } from "../goals/chat.ts";
+import { goalsPass, passLine } from "../goals/recheck.ts";
+import { seedGoals } from "../goals/seed.ts";
 
 type Env = Record<string, string | undefined>;
 export type AppDeps = {
@@ -77,6 +83,8 @@ export type AppDeps = {
   evalRefresh?: Omit<RefreshOptions, "env" | "kv"> & { fn?: typeof maybeRefreshEval };
   /** 1h candles for the verdict grading (tests); default Hyperliquid's. */
   verdictCandles?: Candles;
+  /** Stand-ins for the goals' daily job and chat (tests): the network, the clock, a fixed macro gate. */
+  goals?: { fetch?: typeof fetch; now?: number; gate?: MacroGate };
 };
 
 /** One "Ask Claude" per this many ms: the routine allows 30 fires an hour. */
@@ -922,6 +930,53 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       return json({ enabled: researchOn, thesis, history: history.slice(0, 60) });
     }
 
+    // ---------- Goals: any goal as a live tree, revised by him, by Claude in its chat and by the agent API (src/goals) ----------
+    const gm = /^\/api\/goals(?:\/([a-z0-9-]+)(?:\/(revise|chat))?)?\/?$/.exec(path);
+    if (gm) {
+      const [, gid, action] = gm;
+      const goalsNow = () => deps.goals?.now ?? Date.now();
+      const goals = goalService(journal.kv, goalsNow);
+      const liveGate = async (): Promise<MacroGate | null> => {
+        if (deps.goals?.gate) return deps.goals.gate;
+        const m = await getMacro(deps.goals?.fetch ?? fetch, new Date(goalsNow()));
+        return (m.gate as MacroGate | null | undefined) ?? null;
+      };
+      const chatWith = async (id: string, text: string) => {
+        const call = researchDeps?.messagesStream ?? sdkStream(env.ANTHROPIC_API_KEY!.trim(), { kv: journal.kv, env });
+        return goalChat(id, text, { goals, call, model: researchModel(env), now: goalsNow, gate: liveGate });
+      };
+      try {
+        if (!gid && method === "GET") {
+          await seedGoals(journal.kv, goalsNow).catch((e: unknown) => console.warn(`goals seed: ${e instanceof Error ? e.message : e}`));
+          return json({ goals: await goals.list(), chat: researchOn });
+        }
+        if (!gid && method === "POST") {
+          const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          const goal = await goals.create(b, "operator");
+          if (b?.decompose !== true || !researchOn) return json({ goal }, 201);
+          return json({ ...(await chatWith(goal.goal.id, DECOMPOSE_PROMPT)), created: true }, 201);
+        }
+        if (gid && !action && method === "GET") return json({ goal: await goals.view(gid), chat: await goals.chat(gid), chatEnabled: researchOn });
+        if (gid && !action && method === "DELETE") return (await goals.remove(gid), json({ ok: true }));
+        if (gid && action === "revise" && method === "POST") return json(await goals.revise(gid, await req.json().catch(() => null), "operator"));
+        if (gid && action === "chat" && method === "POST") {
+          if (!researchOn) return json({ enabled: false, error: "Goal chat is off: ANTHROPIC_API_KEY is not set on the server." }, 503);
+          const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          if (typeof b?.text !== "string") return bad("Send {text}");
+          await goals.read(gid);
+          return json(await chatWith(gid, b.text));
+        }
+        return bad("Method not allowed", 405);
+      } catch (e) {
+        const r = goalErrorResponse(e);
+        if (r) return r;
+        if (e instanceof RangeError) return bad(e.message);
+        if (e instanceof LlmCapError) return bad(e.message, 429);
+        if (e instanceof ResearchError) return bad(e.message, 502);
+        throw e;
+      }
+    }
+
     // ---------- Research: the desk note (read only) and the weekly review ----------
 
     // ---------- Eval: regime, path odds and tracked specs for BTC, ETH, HYPE (read only; refreshed after the daily scan) ----------
@@ -1009,11 +1064,31 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return json({ status: "done", generatedAt: res.report.generatedAt, ideas: res.report.ideas.length, log: res.log });
   }
 
+  /** The goals' daily job (vercel.json "schedules"): the weekly macro gate read (stored, a `gate_change` desk event on a
+   * change; src/goals/gate-log.ts), then every goal's gate checks and the nodes due for review (src/goals/recheck.ts).
+   * ?force=1 records the gate read even inside the week. */
+  async function cronGoals(req: Request): Promise<Response> {
+    const secret = env.CRON_SECRET?.trim();
+    if (!secret) return bad("Set CRON_SECRET on the server to run the goals job.", 503);
+    if (!safeEqual(req.headers.get("authorization") ?? "", `Bearer ${secret}`)) return bad("Unauthorized", 401);
+    if (req.method !== "GET" && req.method !== "POST") return bad("Method not allowed", 405);
+    const force = new URL(req.url).searchParams.get("force") === "1";
+    const g = deps.goals ?? {};
+    const now = g.now ?? Date.now();
+    const gateRead = await recordGate({ kv: journal.kv, env, force, fetch: g.fetch, now, gate: g.gate }).catch((e: unknown) => ({ status: "failed" as const, reason: e instanceof Error ? e.message : String(e) }));
+    const gate = g.gate ?? (await getMacro(g.fetch ?? fetch, new Date(now)).then((m) => m.gate as MacroGate, () => null));
+    await seedGoals(journal.kv, () => now).catch(() => false);
+    const pass = await goalsPass({ kv: journal.kv, now, sources: { gate }, reviews: true });
+    console.log(`goals: gate ${gateRead.status}${"reason" in gateRead ? ` (${gateRead.reason})` : ""}; ${passLine(pass)}`);
+    return json({ gate: gateRead, goals: pass });
+  }
+
   return async (req: Request) => {
     try {
       const path = pathOf(new URL(req.url));
       // Vercel's schedule calls this with CRON_SECRET as a bearer token; it never has a session.
       if (path === "/api/cron/scan") return await cronScan(req);
+      if (path === "/api/cron/goals") return await cronGoals(req);
       // The radar routine's read: its own key in the query string, ahead of the password gate.
       if (path === "/api/radar/today") return await radarToday(req);
       const agent = await agentApi(req, path);
