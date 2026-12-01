@@ -1,31 +1,40 @@
-# Five-year plan: from the bear-market bottom to the 2025 benchmark through prop accounts
+# Five-year plan: prop payouts now, dry powder for the next bull season
 
 Written 1 Dec 2026, BTC about 60.7K. Review on 15 Jan 2027 (same date as `docs/theses/btc-cycle-bottom-2026-11.md`)
 and at every milestone below.
 
-His words (1 Dec 2026): "Our goal for the next 5 years is simple. Through trading accounts and platforms like Kraken
-Prop, Breakout, and Proper.xyz, we need to reach comparable levels of wealth that those 2.5 million could have, and its
-consequent trades could have afforded me back in 2025." And: "position by the bottom that's forming now in this, what
-I will call the final stages in the bear market, and make good money for the upcoming year and subsequent year for
-2027, 2028, and 2029." This is the top priority and the reason Tradespace and the Propr Desk exist.
+His words (1 Dec 2026): "Through trading accounts and platforms like Kraken Prop, Breakout, and Proper.xyz, we need to
+reach comparable levels of wealth that those 2.5 million could have, and its consequent trades could have afforded me
+back in 2025." Then, the same evening: "The idea for me is to generate enough dry powder and liquid capital so that
+when we enter a bull season, like in 2021 and 2024, where we can speculate with meme coins or more high leverage bets
+in that sense that don't directly tie to perpetuals, we have enough money to play. And so the idea is to make enough
+money in the meantime by speculating through these prop firms."
+
+So the plan has two phases:
+1. **Now to the bull season:** trade the bottom and the recovery on prop accounts, withdraw the payouts, stack them as
+   liquid cash off the firms.
+2. **The bull season:** deploy that cash as a speculation bankroll (memecoins, spot, convex bets outside perps), and
+   keep the prop accounts feeding it.
 
 Tags: **fact** = read on a source with a date; **model** = computed in this repo; **speculation** = the read.
 He places every order. Nothing here is a standing level, an alert or a fixed risk rule.
 
-## The benchmark
+## The answer in one table
 
-PR 66 (`backtest/2025-short-long/`, not merged): $2.5M on 1 Jan 2025, short BTC/ETH/SOL/HYPE Jan to Mar, long from
-the April bottom, out Jul to Sep. **model**
+`bun run plan:dry-powder` (**model**): cash in his own wallets after evaluation costs, all payouts withdrawn.
 
-| | Final, 30 Sep 2025 | Max DD (closes / wicks) |
-|---|---|---|
-| Cross 2x shorts / 3x longs | $15.45M | 26.4% / 35.0% |
-| Isolated 2x / 3x | $10.98M | 33.8% / 39.1% |
-| Cross 1x / 2x | $9.36M | 30.2% (wicks) |
-| Spot hold, same weights | $3.15M | 44% |
+| Ramp | Prop return a year | By Q4 2027 (his breakout timing) | By Q2 2028 | By Q4 2028 (historical meme timing) |
+|---|---|---|---|---|
+| Full ($500K funded by mid-2027) | 15% (flat, cautious) | $39K | $69K | $99K |
+| Full | 25% (flat, 2025-like) | $70K | $120K | $170K |
+| Full | 40% (adding to winners) | $116K | $196K | $276K |
+| Slow (half the caps through 2027) | 25% | $26K | $76K | $126K |
 
-The target in this plan is **$15.45M**, with $9-11M as the "comparable" band. Reaching it took a 26-35% drawdown,
-peak long notional of about $26M and $2.5M of starting capital. A prop account allows none of those three.
+Payouts keep coming during the bull: about $25K a quarter at 25%, $40K at 40%, on the full ramp.
+
+The 2025 benchmark stays as the yardstick for how well the bottom is played: PR 66 turned $2.5M into $15.45M (cross
+2x shorts / 3x longs, 26-35% drawdown). Prop rules keep 3% to 10% of that return per dollar (section 2), so the
+bankroll is built by consistency over two years, and the bull season is where it can multiply.
 
 ## 1. The platforms today
 
@@ -128,28 +137,35 @@ What it shows:
 Limits: 2025 only, one calendar, Binance prices, stops fill at the stop unless the bar gaps through it, no partial
 fills, funding at a flat 12% a year on Propr, the farming clause not modelled. 2025 was a strongly trending year.
 
-### Payouts into an own account
-`bun run src/plan/five-year.ts`: funded capital $300K through 2027 and $500K in 2028 and 2029, 80% split, payouts
-compounding in his own account at a yearly multiple m. **model**
+### Payouts into dry powder
 
-| Prop return a year | Own account m a year | Payouts 2027-29 | Own account end-2029 | Share of $15.45M | Own seed needed on 1 Jan 2027 |
-|---|---|---|---|---|---|
-| 25% | 1.0 (cash) | $260K | $260K | 1.7% | $15.2M |
-| 25% | 2.0 | $260K | $0.81M | 5.2% | $1.83M |
-| 25% | 3.0 | $260K | $1.88M | 12.2% | $503K |
-| 25% | 3.7 (2025 flip at 1x/2x) | $260K | $3.03M | 19.6% | $245K |
-| 50% | 3.0 | $520K | $3.76M | 24.3% | $433K |
-| 50% | 3.7 | $520K | $6.07M | 39.3% | $185K |
+**How the money leaves each firm** (fact, read 1 Dec 2026):
 
-The arithmetic:
-- **Prop accounts alone reach $0.1M to $0.5M of payouts by 2029.** The caps, not skill, set that ceiling.
-- **The benchmark is reachable only through an own account that compounds the payouts with leverage**, and then
-  only if that account has $185K to $500K by early 2027 and compounds about 3x to 3.7x a year for three years. That is
-  a 2025-quality year three times in a row. More realistic (speculation): one exceptional year in 2028 or 2029, giving
-  $1M to $5M by 2029 from a $250K seed.
-- Prop does two jobs in this plan: it pays for itself and feeds the own account, and it trains the exact execution
-  (laddered bids, stops past the overshoot, adds from open profit) under hard limits before real size goes on.
-- More funded capital means more firms. This plan only covers the three he named.
+| | Breakout / Kraken Prop | Propr |
+|---|---|---|
+| When | On demand, funded accounts only; no open positions or orders | On demand, funded only; all positions closed |
+| How much | Any part of the available profit (slider) | **All of it**: every request sweeps the whole profit and resets the account to its start |
+| Where it lands | Kraken Prop: your main Kraken wallet, in USD or USDG, as an internal transfer; then Kraken's normal withdrawal rules. Breakout terminal: USDC or USD | USDC on Ethereum to your own wallet, from Propr's published payout wallet; KYC before the first payout |
+| Time | Review under 12h, guaranteed within 24h | Within 24h; median about 3h over the last 7 days (Propr's /facts) |
+| Minimum / fees | Kraken Prop none stated; Breakout $50 | $20; no payout fee |
+| Split | 80/20, or 90/10 bought with the evaluation for +20% of its price | 80/20 |
+| What a payout does to the account | Balance and risk limits drop by the amount paid | 1-Step: drawdown resets; 2-Step: high-water mark drops by the payout |
+
+Propr doesn't withhold taxes; payouts may be income where he lives. **fact**
+
+**Keep profit inside prop, or withdraw?** **model**
+- Propr gives no choice: every payout takes all the profit.
+- Kraken lets profit stay, and its limits are % of balance, so retained profit compounds. Over two years it barely
+  matters: at 25% a year, keeping half on Kraken ends 2028 with $136K in his wallets plus $42K still on Kraken
+  ($178K), against $170K all withdrawn. About $8K more, held for two years on a B-book counterparty, and whether
+  balance above $200K counts against the cap is unconfirmed.
+- One reason to keep some: a cushion above the max-loss floor lets a hold ride a deeper pullback without breaching.
+  A cushion of one daily limit (3%, $6K on $200K) does that.
+- The bigger lever is the prop return itself: 25% to 40% a year adds about $100K by the end of 2028 (adding to
+  winners, with the swing-clause risk in section 2).
+
+**Where the cash sits until the bull** (choices, see decisions): Propr payouts arrive in his own wallet as USDC;
+Kraken payouts arrive on the exchange in USD or USDG and stay there until he withdraws them.
 
 ## 3. Accumulating at the bottom under prop drawdown rules
 
@@ -202,50 +218,95 @@ summer. Under prop rules, with the 2026-27 cycle:
    Past that, the farming clause is the risk, not the market.
 5. **Payouts:** hold accounts pay out at cycle checkpoints (68K reclaim, prior highs) or at once if Propr's reserve
    read turns bad. Breakout lets profit stay, so it can hold through a payout of part of the gain; Propr cannot.
-6. **Own account:** every payout goes in. It runs the free version of the flip (1x-2x shorts, 2x-3x longs, cross)
-   when a setup has room the prop rules don't give, never opposite a prop position.
+6. **Payouts become dry powder:** they leave the firms and wait as cash for the bull season (section 4). If any of it
+   trades before then, never opposite a prop position.
 
-## 4. Milestones and yearly targets, 2026-2029
+## 4. The bull season: deploying the dry powder
 
-Speculation built on the 4-year cycle (ATH Oct 2025, low due about now, halving around April 2028, next peak late
-2029) and his own expectation of a breakout early to mid 2027. Prop targets use 25% a year on funded capital (the
-no-pyramid 2025 runs gave 14-25%, pyramided 30-55%).
+General terms only. No coins are picked here; that happens when the season starts.
 
-| When | Prop accounts | Own account | Market check |
+### When
+- His timing: BTC breaks out early to mid 2027 (speculation, his).
+- The last two cycles (approximate, from memory of the record): the 2018 low (Dec 2018) led to the big memecoin waves
+  of Jan-May and Oct-Nov 2021; the 2022 low (Nov 2022) to the waves of Mar 2024 and Nov-Dec 2024. That is 16 to 29
+  months from the low, and each wave ran roughly 2 to 4 months. From a low now, that points to mid-2028 into 2029.
+- Signs that the season has started, to check when it comes: BTC weekly closes above the 200-week average (~68K now)
+  and then above prior highs, ETF inflows back, stablecoin supply growing, memecoin and new-launch volume on the
+  chains where the last waves ran (Solana and Base in 2024).
+
+The bankroll sizes in the opening table cover both timings: Q4 2027 for his, Q4 2028 for the historical one.
+
+### How to structure the bankroll
+Splits are his to set (decisions). The shape that fits what he described:
+
+| Sleeve | What | Behaviour |
+|---|---|---|
+| Base | Spot in the majors (BTC, ETH, SOL, HYPE) | The bull's beta; held through the season, sold in thirds into strength |
+| High beta | Spot in mid caps and new launches | Larger moves, many fade after the first wave |
+| Memecoins | Small, many bets | Most go to zero; a few pay the sleeve many times over |
+| Convex | Options and other bets with capped loss and open upside, outside perps | Loss limited to the premium |
+
+Sizing principles, not fixed rules:
+- Size each memecoin bet so that a full loss is a normal outcome: the sleeve should survive a long run of zeros.
+- Decide the number of bets with the size: a sleeve spread over many small bets catches the outliers; a few large
+  ones depend on picking right.
+- The prop accounts keep paying through the season, so the bankroll is topped up, not spent once.
+
+### Taking profits
+- Take the initial stake out of a winner once it has multiplied (a free ride on the rest).
+- Sell in thirds into strength, like the 2025 exits, and move profit back to stables and off the exchange each week.
+- Decide a sleeve-level stop: if a sleeve drops past a set share of its peak, pause it.
+- Past waves ended fast. Funding and open interest at extremes, record memecoin launch counts and retail app rankings
+  marked the tops in 2021 and 2024 (speculation as signals, not tested here).
+
+### Conflicts with the prop accounts
+- Propr bans hedging against any outside venue, and Breakout bans hedging across accounts, correlated assets
+  included. A big long memecoin or spot book while a prop account is short BTC at the top could be read that way.
+  Shorts at the top go on accounts with no opposite exposure, or after the spot book is cut.
+- Kraken/Breakout suspend after 90 days without a trade: keep trading each account through the season.
+
+## 5. Milestones, 2026-2029
+
+Speculation built on the 4-year cycle (ATH Oct 2025, low due about now, halving around April 2028) and his own
+expectation of a breakout early to mid 2027. Cash figures are the full ramp at 25% a year.
+
+| When | Prop accounts | Dry powder (his wallets) | Market check |
 |---|---|---|---|
-| **Dec 2026-Mar 2027** | Pass Propr 25K Turbo (running). Buy Propr 2-Step 100K, then 200K. Fill Breakout/Kraken toward $200K. Target: **$300K funded by end Q1 2027** | All payouts in | Scenario A, B or C resolved; hold tranches open on the funded 2-Step accounts |
-| **2027** | $300K-500K funded; ~$60K in payouts at 25% | **$120K by year-end** (m=3) to $1M (with a $250K seed at m=3.7) | Weekly close over 68K and ETF inflows confirm the turn; first payout checkpoint |
-| **2028** | $500K funded; ~$100K in payouts | $0.56M (no seed) to $4.2M (seed) | Halving; prior-high retest (~87K, then 109K-125K) as checkpoints |
-| **2029** | $500K funded; ~$100K in payouts; scale out like 2025 (thirds into strength) and short the top with the same rigor | **$1.9M (no seed) to $15.7M (seed $250K, 3.7x a year)** | Cycle peak window; exits planned before it |
+| **Dec 2026-Mar 2027** | Pass Propr 25K Turbo (running). Buy Propr 2-Step 100K, then 200K. Fill Breakout/Kraken toward $200K. **$300K funded by end Q1 2027** | Evaluation costs paid back | Scenario A, B or C resolved; hold tranches open on funded 2-Step accounts |
+| **Mid 2027** | $500K funded | ~$20K | First payout checkpoint |
+| **End 2027** | Holds paid out at checkpoints | ~$70K | Weekly close over 68K with ETF inflows: his breakout. First deployment possible |
+| **2028** | $500K funded, ~$25K a quarter in payouts | ~$120K by Q2, ~$170K by Q4 | Halving; the historical window for the memecoin waves opens |
+| **2029** | Keep running, pay out often | Bankroll in play, profits swept to stables | Cycle peak window; exits planned before it, shorts at the top with the same rigor |
 
-The $15.45M line needs both the seed and three strong years. The $1.9M line needs neither. The gap between them is
-the decision list below.
-
-## 5. Risks
+## 6. Risks
 
 | Risk | What it looks like | What the plan does |
 |---|---|---|
-| Propr insolvency | Reserve ~$0.55M against ~$16M funded; hedge wallet emptied; founder's payout cap trigger at <20% margin two months running (Oct 19%) | Take Propr payouts early; keep the large open gains on Breakout/Kraken; reread the reserve before every add and every month |
-| Rule changes | Propr rewrote its rulebook twice in Oct-Nov without a changelog entry; Kraken's agreement lets it change drawdown levels without notice; Kraken removed fixed funded leverage on 11 Nov | Reread both rulebooks before each new account and each hold tranche; prefer rules locked at account opening (Kraken keeps terms for accounts opened earlier) |
+| Propr insolvency | Reserve ~$0.55M against ~$16M funded; hedge wallet emptied; founder's payout cap trigger at <20% margin two months running (Oct 19%) | Withdraw often (Propr forces it anyway); keep the large open gains on Breakout/Kraken; reread the reserve before every add and every month |
+| Rule changes | Propr rewrote its rulebook twice in Oct-Nov without a changelog entry; Kraken's agreement lets it change drawdown levels without notice; Kraken removed fixed funded leverage on 11 Nov | Reread both rulebooks before each new account and each hold tranche |
 | Farming / swing clause | Pyramided books swing 10-30% of balance in a day | Cap exposure and day swing (section 3, step 4) |
-| Strategy switch (Breakout) | "Changing strategy after passing" is banned; passing with short trades and then holding for months could be read as one | Pass Breakout evaluations with the same swing style the funded account will trade |
+| Strategy switch (Breakout) | "Changing strategy after passing" is banned | Pass Breakout evaluations with the same swing style the funded account will trade |
 | Inactivity (Kraken/Breakout) | 90 days without a trade suspends the account | Trade at least once in every 90 days on each account, without breaking the hold |
-| Hedging ban | A short anywhere while a long hold is open, own account included | Shorts close before holds open (section 3, step 2) |
-| Cycle timing wrong | Glassnode: a weekly close under 54K "could start a multi-year downtrend"; scenario C | Stops past the overshoot; rebuild from 41-45K; shorts pay in the breakdown |
-| Payout reliability, Kraken | B-book, notional funding, no payout audit; Trustpilot 4.7 | Lower risk than Propr; still take payouts at checkpoints |
+| Hedging ban | A short anywhere while a long hold is open, own wallets included; in the bull, prop shorts against his spot book | Shorts close before holds open; top shorts only without opposite exposure |
+| Cycle timing wrong | Glassnode: a weekly close under 54K "could start a multi-year downtrend"; scenario C; or the bull starts later than 2027 | Dry powder waits in stables; payouts keep growing it |
+| Cash custody | Kraken payouts sit on the exchange until withdrawn; memecoin trading means hot wallets and approvals | Decide where the cash waits (decisions); a separate hot wallet for the speculation sleeve |
+| Bull-season losses | Most memecoins go to zero; waves end fast | Many small bets, free rides, weekly sweeps to stables, sleeve stops |
+| Taxes | Payouts not withheld; gains taxed where he lives | Set aside tax from each payout |
 | Fees and carry | Swap 0.033% a day (~12% a year) on Kraken; Propr funding ran ~12% a year in 2025 | Trim holds when funding runs hot |
 
-## 6. Decisions that are his
+## 7. Decisions that are his
 
-1. **Evaluation mix to fill the $500K.** Cheapest: Kraken/Breakout Turbo 200K ($660, 3% static floor) plus Propr
+1. **Bankroll target and deployment date.** His breakout timing (end 2027: $40-115K) or the historical one (end 2028:
+   $100-275K), on the full ramp.
+2. **Adding to winners on prop.** 25% to 40% a year is roughly +$100K of bankroll by the end of 2028, with 13-20%
+   giveback and the swing-clause risk.
+3. **Evaluation mix to fill the $500K.** Cheapest: Kraken/Breakout Turbo 200K ($660, 3% static floor) plus Propr
    2-Step 200K and 100K ($2,248). Most hold room: Kraken Classic 100K x2 ($1,600, 6% floor) plus the same Propr pair.
-2. **Pyramiding.** +30% to +55% a year with 13-20% giveback and the swing-clause risk, or +14% to +25% without.
-3. **The own-account seed.** The single biggest lever in the model: $185K-500K by Jan 2027 is the difference between
-   about $2M and about $15M by 2029.
-4. **Own-account leverage in the bull.** m of 2 versus 3.7 a year is $0.8M versus $3M on payouts alone.
-5. **How much of the $300K Propr allowance to use** given the reserve, versus keeping more of the hold on Kraken.
-6. **Scenario weights.** 35 / 45 / 20 here against 25 / 55 / 20 on Nov 26.
-7. **Whether to add firms beyond these three** to lift the cap.
+4. **Keep profit on Kraken or withdraw.** About +$8K by 2028 for keeping half, against more counterparty exposure.
+5. **Where the cash waits.** Kraken USD/USDG on the exchange, or USDC in his own wallet.
+6. **Bankroll split across the four sleeves, and per-bet size** when the season comes.
+7. **How much of the $300K Propr allowance to use** given its reserve.
+8. **Scenario weights.** 35 / 45 / 20 here against 25 / 55 / 20 on Nov 26.
 
 ## Sources
 

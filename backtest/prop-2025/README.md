@@ -8,7 +8,7 @@ out Jul to Sep) on a $100K prop account under each firm's rules, to see what sur
 
 ```
 bun run src/plan/prop-flip.ts     # 288 variants -> results.json, prints the table (saved in table.txt)
-bun run src/plan/five-year.ts     # payouts + own account to 2029 (saved in five-year.txt)
+bun run src/plan/dry-powder.ts    # payouts stacked as cash before the bull (saved in dry-powder.txt)
 ```
 
 ## Data
