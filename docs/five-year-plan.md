@@ -23,14 +23,18 @@ He places every order. Nothing here is a standing level, an alert or a fixed ris
 
 `bun run plan:dry-powder` (**model**): cash in his own wallets after evaluation costs, all payouts withdrawn.
 
-| Ramp | Prop return a year | By Q4 2027 (his breakout timing) | By Q2 2028 | By Q4 2028 (historical meme timing) |
-|---|---|---|---|---|
-| Full ($500K funded by mid-2027) | 15% (flat, cautious) | $39K | $69K | $99K |
-| Full | 25% (flat, 2025-like) | $70K | $120K | $170K |
-| Full | 40% (adding to winners) | $116K | $196K | $276K |
-| Slow (half the caps through 2027) | 25% | $26K | $76K | $126K |
+Read at the midpoint of each bull-start scenario in section 4 (early 30%, base 45%, late 25%):
 
-Payouts keep coming during the bull: about $25K a quarter at 25%, $40K at 40%, on the full ramp.
+| Ramp | Prop return a year | Early start, Q3 2027 | Base, Q2 2028 | Late, Q2 2029 | Odds-weighted |
+|---|---|---|---|---|---|
+| Full ($500K funded by mid-2027) | 15% (flat, cautious) | $24K | $69K | $129K | $70K |
+| Full | 25% (flat, 2025-like) | $45K | $120K | $220K | $122K |
+| Full | 40% (adding to winners) | $76K | $196K | $356K | $200K |
+| Slow (half the caps through 2027) | 25% | $14K | $76K | $176K | $82K |
+
+Payouts keep coming during the bull: about $25K a quarter at 25%, $40K at 40%, on the full ramp. An early start
+finds the bankroll thin, so in that case the funded accounts themselves carry the first leg (section 4, "What the
+timing changes").
 
 The 2025 benchmark stays as the yardstick for how well the bottom is played: PR 66 turned $2.5M into $15.45M (cross
 2x shorts / 3x longs, 26-35% drawdown). Prop rules keep 3% to 10% of that return per dollar (section 2), so the
@@ -225,16 +229,76 @@ summer. Under prop rules, with the 2026-27 cycle:
 
 General terms only. No coins are picked here; that happens when the season starts.
 
-### When
-- His timing: BTC breaks out early to mid 2027 (speculation, his).
-- The last two cycles (approximate, from memory of the record): the 2018 low (Dec 2018) led to the big memecoin waves
-  of Jan-May and Oct-Nov 2021; the 2022 low (Nov 2022) to the waves of Mar 2024 and Nov-Dec 2024. That is 16 to 29
-  months from the low, and each wave ran roughly 2 to 4 months. From a low now, that points to mid-2028 into 2029.
-- Signs that the season has started, to check when it comes: BTC weekly closes above the 200-week average (~68K now)
-  and then above prior highs, ETF inflows back, stablecoin supply growing, memecoin and new-launch volume on the
-  chains where the last waves ran (Solana and Base in 2024).
+### When: dated scenarios for the start of the next bull run
 
-The bankroll sizes in the opening table cover both timings: Q4 2027 for his, Q4 2028 for the historical one.
+Research 1 Dec 2026. His framework, which the scenarios build on: the halving matters less as a narrative each cycle;
+2021 started after the halving; 2024 front-ran it, kicked off by the spot ETFs (a one-off binary event) and extended
+by the election, with the AI narrative feeding risk appetite; markets now run more on narratives, retail mania and
+reflexivity than on the calendar, so the catalysts to watch are the ones not yet priced.
+
+"Start" here means the point where the bull-season playbook switches on, not a new ATH: BTC weekly closes back above
+the 200-week average (~68K) with ETF net inflows, stablecoin supply growing month over month, and speculative volume
+(memecoin launchpads, new tokens) rising again.
+
+**The cycle record** (approximate, from memory of the record): the Dec 2018 low led to memecoin waves in Jan-May and
+Oct-Nov 2021; the Nov 2022 low to waves in Mar 2024 and Nov-Dec 2024. 16 to 29 months from the low, each wave 2 to 4
+months. From a low around now, that alone points to mid-2028 into 2029. Reflexivity and binary catalysts are what can
+shorten that lag, as the ETFs did in 2024.
+
+**Scenarios** (speculation, weights mine; set his own in decisions):
+
+| Scenario | Start window | Odds | What gets it there |
+|---|---|---|---|
+| Early | Q2-Q4 2027 | 30% | Fed's peak hawkishness passes in H1 2027 (hikes priced for Jan and Mar, then a pause), reserve-management T-bill buying adds liquidity, a binary access catalyst lands (rulemaking, a new ETF-style rail), and the band from scenario A holds. The Dec 2018 "peak hawkishness" analogy: a rally from Mar-Jun 2027 if no new low. His own breakout timing sits here |
+| Base | 2028 | 45% | First cuts come in 2028, the AI capex cycle turns into an earnings drag and the Fed eases into it, and the Nov 2028 US election gives a reflexive narrative like 2024's. The halving (around Apr 2028) helps at the margin. Matches the 16-29 month record |
+| Late | 2029 or later | 25% | An AI credit event or recession takes crypto down with equities first (scenario C, 37-45K), treasury companies sell coins, or a quantum headline lands. The easing that follows seeds a 2029 bull, like the 2020 crash did for 2021 |
+
+What analysts say (fact, dated): Cowen (Nov 2026) sees a 4-7 week window for the low, possibly high $30Ks, and a rally
+Mar-Jun 2027 if no new lows. Standard Chartered's Kendrick: base case mid-high $50Ks, with 2027 catalysts in the end of
+Fed tightening, regulatory clarity, stablecoins and tokenization. 21Shares: new ATH in 2027, cycle peak later. Put/call
+extremes match June 2022, when the low came five months later.
+
+**Catalysts beyond what's priced** (status is fact, 1 Dec 2026; "pulls earlier / delays" is speculation):
+
+| Catalyst | Status now | Pulls the start earlier if | Delays it if | Leading indicators |
+|---|---|---|---|---|
+| Fed: peak hawkishness | Chair Warsh. Hiked in Sep to 3.75-4.00%; 25bp on Dec 8-9 almost fully priced; Jan hike 68-100%, Mar 75%, ~4.7% by late 2027; first-cut odds by Nov 2027 only 18%. Core PCE 3.3% y/y (Oct), 10y 4.96%. Banks split: BofA, DB, JPM two hikes in 2027; Citi three cuts from Jun 2027 | Hikes priced out in H1 2027 and cuts priced for 2027 | Core PCE stays above 3%, 10y back over 5.1% | 2y yield rolling over; fed funds futures for Mar and Jun 2027; core PCE prints; 10y |
+| Liquidity | Fed's Oct 28 note on reserve-management T-bill purchases; SMBC expects them from Dec at ~$25bn a month, ~$45bn Jan-Mar. Stablecoin supply ~$308-313bn and fell ~$11bn in 18 days in Nov | Purchases start and grow; stablecoin supply turns up | Purchases delayed or small; stablecoin supply keeps shrinking | Fed balance sheet weekly (H.4.1); stablecoin market cap month over month; ETF net flows |
+| Regulation and access (binary) | CLARITY Act failed cloture 49-50 on Sep 15. Democrats take Congress in Jan 2027 (Senate 56-44). Kalshi: 6% for a market-structure law before Apr 2027, 21% before 2028. Sen. Moreno: regulators can do ~80% by rulemaking. SEC gave a temporary exemption for on-chain trading of tokenized NMS stocks in Sep | A rule or approval that opens a new pool of buyers in one step, like the 2024 ETFs: rulemaking on market structure, bank custody, retirement-plan or wealth-platform access, US perps | Democratic Congress turns hostile; enforcement returns | SEC/CFTC rule proposals and dockets; prediction-market odds on a law; ETF filings for new products |
+| Corporate and sovereign buyers | 8 of 14 pure treasury companies trade under their BTC (24 Nov); Strategy ~0.68x on market cap, buying 457-1,195 BTC a week, most new money buying back its preferred. Strategy sold 6,948 BTC Jun-Aug 2026 | mNAV back above 1 switches the issue-and-buy machine on again; a government buys | Discounts persist and companies sell coins to meet obligations | Strategy weekly 8-K (BTC bought or sold, how it was funded); mNAV of the top treasuries |
+| New retail rails | Prediction markets ~$503bn notional Jan-Oct, 16x 2025 (Kalshi 67%); tokenized stocks 5.2x in 2026 (Robinhood the largest venue); ICE agreed to build a US perps market and clearing on Hyperliquid (trade[XYZ], needs approval). No memecoin launched in 2026 reached $1bn | Retail speculation that now goes to prediction markets and tokenized stocks rotates back into spot and memecoins; US perps approved | It stays where it is | Pump.fun and launchpad volume; memecoin share of Solana DEX volume (16% H1 2026, 40% a year earlier); app-store ranks of Coinbase, Robinhood, Phantom |
+| Election and halving | US presidential election Nov 2028; halving around Apr 2028 | The election gives a 2024-style narrative wave | Midterm-style policy risk; halving front-run fizzles | Polls and prediction markets on crypto-friendly candidates from mid 2028 |
+| Tail: quantum | 7.12M BTC (35.4% of supply) behind exposed public keys (Glassnode, Nov 10). BIP-360 and BIP-361 still drafts. Jefferies' Wood cut a 10% BTC allocation over it | A post-quantum soft fork gets consensus and the overhang lifts | A credible breakthrough headline before migration | BIP-360 activation talk; Glassnode exposed-supply share; big-lab quantum announcements |
+| Tail: exchange failure | Binance lost $6.3bn on Oct 29 and covered it; BTC fell ~5.7% over five days, no contagion | n/a | A hack or failure that a venue can't cover | Exchange net outflows (DefiLlama); proof-of-reserves |
+
+**How long the AI capex narrative can last** (facts dated Nov 2026; read is speculation): hyperscaler free cash flow is
+already negative; capex consensus is $1.1-1.4tn for 2027 with growth slowing to ~14% in 2028 (JPM); Goldman has the
+net earnings impulse turning into a -5pp drag in 2028; in BofA's November fund-manager survey 52% expect a hyperscaler
+capex cut within six months; AI-linked debt passed $500bn in 2026 and issuance is slowing; Jefferies flags AI credit
+spreads as the thing to watch. That fits his read: the narrative most likely peaks in 2027 and turns into a drag in
+2028, well short of three to four more years.
+
+What a fade does to crypto, in two steps:
+1. **Risk-off first.** Crypto trades with the Nasdaq on the way down (BTC fell with the Nasdaq on Alphabet's drop on
+   Oct 29-30). A disorderly fade, through AI credit, is the main path to the late scenario.
+2. **Then liquidity.** A capex bust that hits earnings and credit pushes the Fed to cut, and speculative money that
+   chased AI needs a new narrative. That is the base case's route to a 2028 start. An orderly fade (capex growth
+   slowing without a credit event) mostly lowers the Fed's hike path and fits the early or base case.
+
+Indicators for the fade: hyperscaler capex guidance each earnings season (late Jan, late Apr, late Jul, late Oct); AI
+credit spreads and new AI-linked bond issuance; the BofA survey's capex question; Nvidia's guidance.
+
+**What the timing changes in the plan** (model, `bun run plan:dry-powder`):
+- The bankroll at each scenario's midpoint is in the opening table: about $45K early, $120K base, $220K late at 25% a
+  year on the full ramp; about $122K weighted by the odds.
+- Early start: the cash is thin, so the first leg is carried by long holds on the funded prop accounts (section 3,
+  steps 3-4), with the payouts from that leg feeding the speculation sleeves as they arrive.
+- Base: the end-2028 figures in section 2 apply as written.
+- Late: the bankroll keeps growing while it waits; the risk is scenario C taking prop accounts through their floors,
+  so the max-loss cushions matter more than the cash.
+
+Check the scenario weights at each review date against the indicators above, and move them when two or more
+indicators for a scenario turn at the same time.
 
 ### How to structure the bankroll
 Splits are his to set (decisions). The shape that fits what he described:
@@ -267,16 +331,16 @@ Sizing principles, not fixed rules:
 
 ## 5. Milestones, 2026-2029
 
-Speculation built on the 4-year cycle (ATH Oct 2025, low due about now, halving around April 2028) and his own
-expectation of a breakout early to mid 2027. Cash figures are the full ramp at 25% a year.
+Speculation built on the timing scenarios in section 4 (early Q2-Q4 2027 30%, base 2028 45%, late 2029+ 25%) and his
+own expectation of a breakout early to mid 2027. Cash figures are the full ramp at 25% a year.
 
 | When | Prop accounts | Dry powder (his wallets) | Market check |
 |---|---|---|---|
 | **Dec 2026-Mar 2027** | Pass Propr 25K Turbo (running). Buy Propr 2-Step 100K, then 200K. Fill Breakout/Kraken toward $200K. **$300K funded by end Q1 2027** | Evaluation costs paid back | Scenario A, B or C resolved; hold tranches open on funded 2-Step accounts |
-| **Mid 2027** | $500K funded | ~$20K | First payout checkpoint |
-| **End 2027** | Holds paid out at checkpoints | ~$70K | Weekly close over 68K with ETF inflows: his breakout. First deployment possible |
-| **2028** | $500K funded, ~$25K a quarter in payouts | ~$120K by Q2, ~$170K by Q4 | Halving; the historical window for the memecoin waves opens |
-| **2029** | Keep running, pay out often | Bankroll in play, profits swept to stables | Cycle peak window; exits planned before it, shorts at the top with the same rigor |
+| **Mid 2027** | $500K funded | ~$20K | First payout checkpoint. Early scenario check: hikes priced out, liquidity turning, a binary catalyst |
+| **End 2027** | Holds paid out at checkpoints | ~$70K | Weekly close over 68K with ETF inflows: his breakout. If the early scenario is on, holds on prop carry the first leg and payouts go straight to the sleeves |
+| **2028** | $500K funded, ~$25K a quarter in payouts | ~$120K by Q2, ~$170K by Q4 | Base scenario: cuts, AI capex drag, halving in Apr, election in Nov; the historical window for the memecoin waves opens |
+| **2029** | Keep running, pay out often | ~$220K by Q2 if still waiting; otherwise in play, profits swept to stables | Late scenario start, or the base case's peak window; exits planned before it, shorts at the top with the same rigor |
 
 ## 6. Risks
 
@@ -288,7 +352,7 @@ expectation of a breakout early to mid 2027. Cash figures are the full ramp at 2
 | Strategy switch (Breakout) | "Changing strategy after passing" is banned | Pass Breakout evaluations with the same swing style the funded account will trade |
 | Inactivity (Kraken/Breakout) | 90 days without a trade suspends the account | Trade at least once in every 90 days on each account, without breaking the hold |
 | Hedging ban | A short anywhere while a long hold is open, own wallets included; in the bull, prop shorts against his spot book | Shorts close before holds open; top shorts only without opposite exposure |
-| Cycle timing wrong | Glassnode: a weekly close under 54K "could start a multi-year downtrend"; scenario C; or the bull starts later than 2027 | Dry powder waits in stables; payouts keep growing it |
+| Cycle timing wrong | Glassnode: a weekly close under 54K "could start a multi-year downtrend"; scenario C; an AI credit event; the late timing scenario | Dry powder waits in stables and keeps growing; scenario weights rechecked against the catalyst indicators at each review |
 | Cash custody | Kraken payouts sit on the exchange until withdrawn; memecoin trading means hot wallets and approvals | Decide where the cash waits (decisions); a separate hot wallet for the speculation sleeve |
 | Bull-season losses | Most memecoins go to zero; waves end fast | Many small bets, free rides, weekly sweeps to stables, sleeve stops |
 | Taxes | Payouts not withheld; gains taxed where he lives | Set aside tax from each payout |
@@ -296,8 +360,8 @@ expectation of a breakout early to mid 2027. Cash figures are the full ramp at 2
 
 ## 7. Decisions that are his
 
-1. **Bankroll target and deployment date.** His breakout timing (end 2027: $40-115K) or the historical one (end 2028:
-   $100-275K), on the full ramp.
+1. **Timing weights and bankroll target.** Early 2027 / 2028 / 2029+ at 30 / 45 / 25 here; his own breakout timing
+   puts more on early. On the full ramp the bankroll at the start is $24-76K early, $69-196K base, $129-356K late.
 2. **Adding to winners on prop.** 25% to 40% a year is roughly +$100K of bankroll by the end of 2028, with 13-20%
    giveback and the swing-clause risk.
 3. **Evaluation mix to fill the $500K.** Cheapest: Kraken/Breakout Turbo 200K ($660, 3% static floor) plus Propr
@@ -306,7 +370,7 @@ expectation of a breakout early to mid 2027. Cash figures are the full ramp at 2
 5. **Where the cash waits.** Kraken USD/USDG on the exchange, or USDC in his own wallet.
 6. **Bankroll split across the four sleeves, and per-bet size** when the season comes.
 7. **How much of the $300K Propr allowance to use** given its reserve.
-8. **Scenario weights.** 35 / 45 / 20 here against 25 / 55 / 20 on Nov 26.
+8. **Bottom scenario weights (A / B / C).** 35 / 45 / 20 here against 25 / 55 / 20 on Nov 26.
 
 ## Sources
 
@@ -320,5 +384,12 @@ breachless.dev (8 and 16 Nov), bestprops.com (26 Nov), responsibletrading.com, j
 (26 Nov), thepropjournalist.com (24 Nov), damnpropfirms.com (28 Nov), kagels-trading.com (6 Nov), cypherhunter.com.
 Market: CoinGecko (1 Dec ~19:10 UTC), CoinDesk (1 Dec 11:43 UTC), kryptoliczby.com (1 Dec 15:50 UTC), Blockmetric
 (1 Dec 13:02 UTC), Glassnode Week On-chain 47 and 48 2026, Cointelegraph (25 Nov 2026).
+Timing research (Nov-1 Dec 2026): Reuters (Fed futures and bank forecasts), CME FedWatch, Fed note of 28 Oct on
+reserve management, SMBC; Kalshi; JPM, Goldman, BofA fund-manager survey (Nov), Jefferies on AI capex and credit;
+Cowen, Standard Chartered (Kendrick), 21Shares; CoinDesk (22 Nov, quantum; 6 Oct, stablecoins and tokenization),
+Investing.com (1 Dec, Glassnode exposed supply), Galaxy Research (19 Mar), Coinbase (13 Oct), BIP-360/361;
+Cointelegraph (9 Nov), CNBC (30 Oct, 2 Nov), Reuters (30 Oct), CF Benchmarks (2 Nov) on the Binance hack; Strategy
+8-Ks (16, 23, 30 Nov), SatsIntel (24 Nov), DefiLlama treasuries; Cryptonomist (30 Nov, DWF Labs report), EDAILY
+(25 Nov, Populous), Crypto Briefing (13 Nov, 21Shares), IMF Crypto Assets Monitor.
 Repo: PR 66 `backtest/2025-short-long/`, `docs/account-plan.md`, `docs/theses/btc-cycle-bottom-2026-11.md`,
 `docs/theses/week-map-2026-11-30.md`, `backtest/prop-2025/`.
