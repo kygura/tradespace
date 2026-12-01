@@ -16,6 +16,10 @@ So the plan has two phases:
 2. **The bull season:** deploy that cash as a speculation bankroll (memecoins, spot, convex bets outside perps), and
    keep the prop accounts feeding it.
 
+What moves the plan from one phase to the next is a macro gate (section 4): seven conditions (Fed path, real rates,
+net liquidity, the dollar, global M2, credit, equity risk appetite) plus ETF and stablecoin flows. On 1 Dec 2026 none
+of the seven is open.
+
 Tags: **fact** = read on a source with a date; **model** = computed in this repo; **speculation** = the read.
 He places every order. Nothing here is a standing level, an alert or a fixed risk rule.
 
@@ -28,11 +32,13 @@ Read at the midpoint of each bull-start scenario in section 4 (early 30%, base 4
 | Ramp | Prop return a year | Early start, Q3 2027 | Base, Q2 2028 | Late, Q2 2029 | Odds-weighted |
 |---|---|---|---|---|---|
 | Full ($500K funded by mid-2027) | 15% (flat, cautious) | $24K | $69K | $129K | $70K |
-| Full | 25% (flat, 2025-like) | $45K | $120K | $220K | $122K |
-| Full | 40% (adding to winners) | $76K | $196K | $356K | $200K |
+| Full | **25% (flat, 2025-like): the plan line** | **$45K** | **$120K** | **$220K** | **$122K** |
 | Slow (half the caps through 2027) | 25% | $14K | $76K | $176K | $82K |
 
-Payouts keep coming during the bull: about $25K a quarter at 25%, $40K at 40%, on the full ramp. An early start
+Sizing is flat (his call, 1 Dec 2026): no adding to winners on the prop accounts. Adding would have given about $196K
+at a 2028 start instead of $120K, with bigger day swings against the firms' swing rule.
+
+Payouts keep coming during the bull: about $25K a quarter at 25% on the full ramp. An early start
 finds the bankroll thin, so in that case the funded accounts themselves carry the first leg (section 4, "What the
 timing changes").
 
@@ -133,6 +139,7 @@ What it shows:
 - **Pyramiding is where the money is, and where the farming clause bites.** The pyramided books swing 10-16% of
   balance in a day at 20% stops and 30%+ at 12% stops. Both firms list "very large unrealised P&L swings" as banned
   without a number. The 2.0x-exposure ladder run is near the edge; the 5x run is over it. **speculation**
+  He chose flat sizing on 1 Dec 2026, so the plan runs on the no-adding results.
 - **2-Step beats 1-Step for holds.** Its 5% daily limit roughly doubles what the stops can carry, and it is cheaper.
   Its trailing 8% max loss resets after a payout.
 - Shorts earn little under prop rules (+2% to +14% with pyramiding up to +30%). SOL's 47% January squeeze stops the
@@ -165,8 +172,7 @@ Propr doesn't withhold taxes; payouts may be income where he lives. **fact**
   balance above $200K counts against the cap is unconfirmed.
 - One reason to keep some: a cushion above the max-loss floor lets a hold ride a deeper pullback without breaching.
   A cushion of one daily limit (3%, $6K on $200K) does that.
-- The bigger lever is the prop return itself: 25% to 40% a year adds about $100K by the end of 2028 (adding to
-  winners, with the swing-clause risk in section 2).
+- With flat sizing chosen, the lever left is consistency: 25% against 15% a year is about $50K more by Q2 2028.
 
 **Where the cash sits until the bull** (choices, see decisions): Propr payouts arrive in his own wallet as USDC;
 Kraken payouts arrive on the exchange in USD or USDG and stay there until he withdraws them.
@@ -193,7 +199,7 @@ Scenarios to the end of Q1 2027 (**speculation**; the Nov 26 read had 25% / 55% 
 
 | | Probability | Path | What it means for the plan |
 |---|---|---|---|
-| A. The band holds | 35% | Base between 54K and 68K, weekly close over the 200-week average (~68K) with ETF inflows by Q1-Q2 2027 | Holds open on the higher low; adds on the 68K reclaim |
+| A. The band holds | 35% | Base between 54K and 68K, weekly close over the 200-week average (~68K) with ETF inflows by Q1-Q2 2027 | Holds open on the higher low; stops trailed on the 68K reclaim |
 | B. One leg to the realized price | 45% | Weekly close under 54K, 48K-53K, a base under the realized price for weeks | The main accumulation window. The ladder in `account-plan.md` (53.3K / 51.3K / 48.0K, stop 44.6K) sits here |
 | C. Deep capitulation | 20% | 2018 or 2022 depth under the realized price: 37K-45K, months below it | Stops at 44.6K fill. Holds rebuild from 41-45K with fresh stops; shorts into the breakdown pay |
 
@@ -217,9 +223,9 @@ summer. Under prop rules, with the 2026-27 cycle:
 3. **Bottom build on funded 2-Step accounts:** ladder bids, not calendar buys. Rungs scaled under the latest base
    (today: 53.3K / 51.3K / 48.0K) and stops past the expected overshoot. Each rung sized so the loss at the stop stays
    under 80% of the 5% daily limit. Re-enter after a stop at the next rung or higher low; don't chase.
-4. **Pyramid from open profit, capped:** each week the trend holds, trail the stop and add only within the open-P&L
-   check. Cap the book near 1.5-2x exposure and a one-day swing near 10-15% of balance (2025's 20%-stop runs).
-   Past that, the farming clause is the risk, not the market.
+4. **Flat sizing (his call, 1 Dec 2026):** size each hold once, at the rung, and don't add from open profit. Each
+   week the trend holds, trail the stop. The day swing stays near the flat 2025 runs, well inside the firms' swing
+   clause.
 5. **Payouts:** hold accounts pay out at cycle checkpoints (68K reclaim, prior highs) or at once if Propr's reserve
    read turns bad. Breakout lets profit stay, so it can hold through a payout of part of the gain; Propr cannot.
 6. **Payouts become dry powder:** they leave the firms and wait as cash for the bull season (section 4). If any of it
@@ -228,6 +234,83 @@ summer. Under prop rules, with the 2026-27 cycle:
 ## 4. The bull season: deploying the dry powder
 
 General terms only. No coins are picked here; that happens when the season starts.
+
+### The macro gate: what decides when
+
+His read (1 Dec 2026): the halving date is a weaker trigger each cycle, but the belief that Bitcoin eventually rises,
+and the narratives around it, will likely fuel the next bull anyway. What decides *when* is whether macro conditions
+let that belief turn into buying, and that sets the schedule for the whole plan. So the plan's phases key off this
+gate firing, not off dates. The dates in the scenarios below are only when each condition is likely to flip.
+
+**What the record shows** (approximate, from memory of the record; to be checked against the series in Tradespace
+before thresholds are fixed): the 2019 rally came weeks after the Fed's January 2019 pause, with high-yield spreads
+tightening from their December 2018 peak; the 2020-21 bull came after the March 2020 liquidity flood, with the dollar
+falling from its March 2020 top; the 2023-24 run came after the Fed's last hike (July 2023), the dollar's top
+(September 2022), net liquidity rising as the reverse repo drained, and the 10-year real yield peaking (October 2023).
+The common thread: crypto turned within months of the Fed's last hike, the dollar's top and the peak in credit stress,
+and the mania phases ran while liquidity and real rates stayed supportive.
+
+**The gate, read 1 Dec 2026.** Seven macro conditions and two crypto-flow confirmations. Thresholds are proposals, his
+to set.
+
+| # | Condition | Opens when (proposed) | Reading now | State |
+|---|---|---|---|---|
+| 1 | Fed path | Futures price no hike at the next two meetings and at least one cut within 12 months | Dec 9 hike fully priced; two hikes by March and ~90% for a third by mid-2027 (CME, 27 Nov); first-cut odds by Nov 2027 18%. Headline PCE 3.8% y/y in Oct (Pictet) | Closed |
+| 2 | Real rates | 10y TIPS yield below its 26-week average and 40bp under its cycle peak | 2.78% (30 Nov, Treasury), peak 2.92% on 16 Nov, 1.79% a year ago | Closed |
+| 3 | Net liquidity | Fed net liquidity (assets - TGA - RRP) up over 13 weeks by more than $100bn, reserve-management bill buying running, standing repo use near zero | $5.83T, +$50bn over 13 weeks; bills +$44bn over 13 weeks while MBS runs off, total assets flat at $6.73T; reserves $2.93-2.96T (under 9% of GDP); $22.8bn standing repo on 27 Nov (H.4.1 25 Nov, fedmoneyflow) | Neutral |
+| 4 | Dollar | DXY below its 200-day average and 3% under its cycle high | 104.0-104.4, a 20-month high, third monthly gain (+1.9% in Nov) | Closed |
+| 5 | Global M2 in dollars | 13-week change positive | $123.9T, +6.6% y/y, -0.1% over 13 weeks (Tailwind Macro, 23 Nov). About 85% of its monthly moves are exchange rates (TradeWize), so it mostly repeats the dollar | Closed |
+| 6 | Credit | US high-yield OAS 50bp under its peak and falling for 4 weeks | 401bp, +30bp on the week (Pictet, 30 Nov) | Closed |
+| 7 | Equity risk appetite | Nasdaq 100 back above its 200-day average with VIX under 20 | Nasdaq 100 briefly in a bear market in late Nov, then +6.7% on the week; VIX 23.8 from 35.9 (Pictet) | Closed, improving |
+| C1 | ETF flows | 4-week net inflows into US spot BTC ETFs | -$6.2bn in Nov, the worst month on record, nine straight outflow days (SoSoValue, 1 Dec) | Closed |
+| C2 | Stablecoin supply | 30-day change positive | ~$308-313bn, down ~$11bn in 18 days in Nov | Closed |
+
+**State today: 0 of 7 open, 1 neutral; 0 of 2 confirmations.** The gate is shut. That fits the bottom being built now
+and the bull starting later.
+
+**The plan's phases, keyed to the gate** (rules proposed, his to set):
+
+| Phase | Gate | Prop accounts | Dry powder |
+|---|---|---|---|
+| 1. Bottom and accumulation | 0-2 of 7 open | Shorts into rallies, ladder bids at the base (section 3), fill the accounts toward the $500K caps | Every payout withdrawn to stables; nothing deployed |
+| 2. Ramp | 3-4 of 7 open | Long holds on the funded accounts carry the first leg; no shorts against them | Still in stables; sleeve plans and wallets set up |
+| 3. Deploy | 5+ of 7 open for 4 straight weeks, plus both confirmations | Holds pay out at checkpoints; keep trading each account through the season | Deploy into the sleeves in tranches (section 4) |
+| 4. Late season and exit | Conditions start closing again: hikes back in futures, spreads widening, dollar turning up, ETF outflows | Top shorts only without opposite exposure | Profit swept to stables weekly; sleeves cut as the gate closes |
+
+**When each condition is likely to flip, by scenario** (speculation):
+
+| Condition | Early (Q2-Q4 2027) | Base (2028) | Late (2029+) |
+|---|---|---|---|
+| Fed path | Last hike Q1 2027, cuts priced by mid-2027 | Last hike H2 2027, cuts in 2028 as the AI capex drag hits earnings | Fed hikes through 2027, then cuts hard into a credit event |
+| Real rates | Peak Q1 2027 | Peak H2 2027 | Fall late, after a growth scare |
+| Net liquidity | Bill buying grows from Dec 2026 | Bill buying plus cuts in 2028 | Emergency liquidity after the event |
+| Dollar | Tops Q1 2027 | Tops late 2027 | Spikes in the event, then falls |
+| Global M2 | Follows the dollar | Follows the dollar | Follows the dollar |
+| Credit | Peaked Nov-Dec 2026 | Widens into 2027, tightens 2028 | Blows out 2027-28 (AI credit), peaks before the 2029 start |
+| Equities | Nasdaq back over its 200-day in H1 2027 | Choppy 2027, up into the 2028 election | Bear market 2027-28 |
+
+**What to monitor, and how often:**
+
+| Indicator | Source | Cadence |
+|---|---|---|
+| Fed funds futures, FOMC odds | CME FedWatch, Polymarket | Daily in FOMC weeks, weekly otherwise |
+| 10y TIPS yield, 2y and 10y | Treasury daily curve, FRED DFII10 | Weekly |
+| Fed net liquidity, reserves, standing repo | H.4.1 (Thursdays), Treasury Daily Statement for the TGA | Weekly |
+| DXY | Yahoo DX-Y.NYB | Weekly close |
+| Global M2 | Central-bank M2, monthly | Monthly (adds little beyond DXY) |
+| HY OAS | FRED BAMLH0A0HYM2 | Weekly |
+| Nasdaq 100 vs 200-day, VIX | Yahoo | Weekly close |
+| Spot BTC ETF flows | Farside, SoSoValue | Weekly sum |
+| Stablecoin supply | DefiLlama | Weekly |
+| Core PCE, CPI | BEA, BLS | Monthly prints |
+
+**How Tradespace could track it** (suggestion, not built in this PR): `src/macro.ts` already pulls most of these
+series (fed funds, 2y, 10y, the 10y TIPS yield, Fed assets, TGA, reserve repo, reserves, HY OAS, DXY, VIX, MOVE, US
+M2, stablecoin supply, Polymarket FOMC odds) for its short-term risk-off tells. A `macroGate()` beside
+`macroTells()` would score the seven conditions on the thresholds above, add the Nasdaq 100 200-day check from Yahoo
+and the ETF flow series that `src/cycle/sources.ts` already lists, print a "gate 0/7, phase 1" line in `bun run macro`
+and `/api/v1/macro`, and let the Sunday weekly review post the count and any condition that flipped. Thresholds would
+live in one config block, like `MACRO.tells`, changed only in a commit.
 
 ### When: dated scenarios for the start of the next bull run
 
@@ -331,16 +414,17 @@ Sizing principles, not fixed rules:
 
 ## 5. Milestones, 2026-2029
 
-Speculation built on the timing scenarios in section 4 (early Q2-Q4 2027 30%, base 2028 45%, late 2029+ 25%) and his
-own expectation of a breakout early to mid 2027. Cash figures are the full ramp at 25% a year.
+Each phase starts when the macro gate says (section 4), not on a date. The dates below are the base-case expectation
+from the timing scenarios (early Q2-Q4 2027 30%, base 2028 45%, late 2029+ 25%); his own breakout timing sits on the
+early side. Cash figures are the full ramp at 25% a year, flat sizing.
 
-| When | Prop accounts | Dry powder (his wallets) | Market check |
-|---|---|---|---|
-| **Dec 2026-Mar 2027** | Pass Propr 25K Turbo (running). Buy Propr 2-Step 100K, then 200K. Fill Breakout/Kraken toward $200K. **$300K funded by end Q1 2027** | Evaluation costs paid back | Scenario A, B or C resolved; hold tranches open on funded 2-Step accounts |
-| **Mid 2027** | $500K funded | ~$20K | First payout checkpoint. Early scenario check: hikes priced out, liquidity turning, a binary catalyst |
-| **End 2027** | Holds paid out at checkpoints | ~$70K | Weekly close over 68K with ETF inflows: his breakout. If the early scenario is on, holds on prop carry the first leg and payouts go straight to the sleeves |
-| **2028** | $500K funded, ~$25K a quarter in payouts | ~$120K by Q2, ~$170K by Q4 | Base scenario: cuts, AI capex drag, halving in Apr, election in Nov; the historical window for the memecoin waves opens |
-| **2029** | Keep running, pay out often | ~$220K by Q2 if still waiting; otherwise in play, profits swept to stables | Late scenario start, or the base case's peak window; exits planned before it, shorts at the top with the same rigor |
+| Expected (base) | Gate | Prop accounts | Dry powder (his wallets) | Market check |
+|---|---|---|---|---|
+| **Dec 2026-Mar 2027** | Phase 1 (0/7 open now) | Pass Propr 25K Turbo (running). Buy Propr 2-Step 100K, then 200K. Fill Breakout/Kraken toward $200K. **$300K funded by end Q1 2027** | Evaluation costs paid back | Scenario A, B or C resolved; hold tranches open on funded 2-Step accounts |
+| **Mid 2027** | Phase 1; Phase 2 if the early scenario runs | $500K funded | ~$20K | First payout checkpoint. Early check: hikes priced out, real yields off their peak, a binary catalyst |
+| **End 2027** | Phase 2 if 3-4 of 7 open | Holds paid out at checkpoints | ~$70K | Weekly close over 68K with ETF inflows: his breakout. If the gate opens early, holds on prop carry the first leg and payouts go straight to the sleeves |
+| **2028** | Phase 3 once 5+ of 7 hold for 4 weeks with both confirmations | $500K funded, ~$25K a quarter in payouts | ~$120K by Q2, ~$170K by Q4 | Base scenario: cuts, AI capex drag, halving in Apr, election in Nov |
+| **2029** | Phase 3, or Phase 4 as conditions close | Keep running, pay out often | ~$220K by Q2 if still waiting; otherwise in play, profits swept to stables | Late scenario start, or the base case's late season; exits as the gate closes, shorts at the top with the same rigor |
 
 ## 6. Risks
 
@@ -348,7 +432,7 @@ own expectation of a breakout early to mid 2027. Cash figures are the full ramp 
 |---|---|---|
 | Propr insolvency | Reserve ~$0.55M against ~$16M funded; hedge wallet emptied; founder's payout cap trigger at <20% margin two months running (Oct 19%) | Withdraw often (Propr forces it anyway); keep the large open gains on Breakout/Kraken; reread the reserve before every add and every month |
 | Rule changes | Propr rewrote its rulebook twice in Oct-Nov without a changelog entry; Kraken's agreement lets it change drawdown levels without notice; Kraken removed fixed funded leverage on 11 Nov | Reread both rulebooks before each new account and each hold tranche |
-| Farming / swing clause | Pyramided books swing 10-30% of balance in a day | Cap exposure and day swing (section 3, step 4) |
+| Farming / swing clause | Pyramided books swing 10-30% of balance in a day | Flat sizing, no adds from open profit (section 3, step 4) |
 | Strategy switch (Breakout) | "Changing strategy after passing" is banned | Pass Breakout evaluations with the same swing style the funded account will trade |
 | Inactivity (Kraken/Breakout) | 90 days without a trade suspends the account | Trade at least once in every 90 days on each account, without breaking the hold |
 | Hedging ban | A short anywhere while a long hold is open, own wallets included; in the bull, prop shorts against his spot book | Shorts close before holds open; top shorts only without opposite exposure |
@@ -360,10 +444,13 @@ own expectation of a breakout early to mid 2027. Cash figures are the full ramp 
 
 ## 7. Decisions that are his
 
-1. **Timing weights and bankroll target.** Early 2027 / 2028 / 2029+ at 30 / 45 / 25 here; his own breakout timing
-   puts more on early. On the full ramp the bankroll at the start is $24-76K early, $69-196K base, $129-356K late.
-2. **Adding to winners on prop.** 25% to 40% a year is roughly +$100K of bankroll by the end of 2028, with 13-20%
-   giveback and the swing-clause risk.
+Decided: flat sizing on the prop accounts, no adding to winners (1 Dec 2026).
+
+1. **Gate thresholds and phase rules** (section 4): the proposed thresholds, and 3 of 7 for the ramp, 5 of 7 for 4
+   weeks plus both confirmations to deploy.
+2. **Timing weights and bankroll target.** Early 2027 / 2028 / 2029+ at 30 / 45 / 25 here; his own breakout timing
+   puts more on early. Flat, on the full ramp, the bankroll at the start is $24-45K early, $69-120K base, $129-220K
+   late.
 3. **Evaluation mix to fill the $500K.** Cheapest: Kraken/Breakout Turbo 200K ($660, 3% static floor) plus Propr
    2-Step 200K and 100K ($2,248). Most hold room: Kraken Classic 100K x2 ($1,600, 6% floor) plus the same Propr pair.
 4. **Keep profit on Kraken or withdraw.** About +$8K by 2028 for keeping half, against more counterparty exposure.
@@ -371,6 +458,7 @@ own expectation of a breakout early to mid 2027. Cash figures are the full ramp 
 6. **Bankroll split across the four sleeves, and per-bet size** when the season comes.
 7. **How much of the $300K Propr allowance to use** given its reserve.
 8. **Bottom scenario weights (A / B / C).** 35 / 45 / 20 here against 25 / 55 / 20 on Nov 26.
+9. **Whether to build the gate into Tradespace** (`macroGate()` in `src/macro.ts`, section 4).
 
 ## Sources
 
@@ -388,6 +476,10 @@ Timing research (Nov-1 Dec 2026): Reuters (Fed futures and bank forecasts), CME 
 reserve management, SMBC; Kalshi; JPM, Goldman, BofA fund-manager survey (Nov), Jefferies on AI capex and credit;
 Cowen, Standard Chartered (Kendrick), 21Shares; CoinDesk (22 Nov, quantum; 6 Oct, stablecoins and tokenization),
 Investing.com (1 Dec, Glassnode exposed supply), Galaxy Research (19 Mar), Coinbase (13 Oct), BIP-360/361;
+Macro gate readings (27 Nov-1 Dec 2026): Fed H.4.1 (25 Nov), fedmoneyflow (29 Nov), MacroDial, Treasury daily real
+yield curve (30 Nov), Pictet (30 Nov), T. Rowe Price (30 Nov), BNP Paribas (30 Nov), TreasuryBonds.com (27 and 30 Nov),
+Stocktwits/CME (27 Nov), Tailwind Macro (30 Nov), TradeWize (25 Nov), Cointelegraph, The Block, TFTC (1 Dec, ETF
+flows).
 Cointelegraph (9 Nov), CNBC (30 Oct, 2 Nov), Reuters (30 Oct), CF Benchmarks (2 Nov) on the Binance hack; Strategy
 8-Ks (16, 23, 30 Nov), SatsIntel (24 Nov), DefiLlama treasuries; Cryptonomist (30 Nov, DWF Labs report), EDAILY
 (25 Nov, Populous), Crypto Briefing (13 Nov, 21Shares), IMF Crypto Assets Monitor.
