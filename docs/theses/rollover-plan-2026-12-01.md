@@ -155,8 +155,41 @@ Breakout BTC 10x, ETH and SOL 5x, HYPE 3x; Propr up to 10x on BTC, ETH, SOL, S&P
 
 ## His competition tickets (Propr, 50K, ends 7 Dec 23:59 UTC)
 
-- **spx-short-7425** (25x, stop 7,506.5, 4h invalidation close above 7,445). ES high today 7,421.25, so the fill is
-  close. Two things to weigh (**speculation**): the entry sits about 15 points under the Nov 19 high at 7,436-7,440,
+- **Current S&P short (his pick, 1 Dec 20:27 UTC): moved from 7,425 to 7,445-7,468.** He moves the resting
+  Propr order himself; this replaces spx-short-7425. Same total size as before, split across two rungs:
+
+  | | Rung 1 | Rung 2 |
+  |---|---|---|
+  | Entry (limit) | 7,445 | 7,468 |
+  | Size | 33.2 | 33.2 |
+  | Stop | 7,512 | 7,512 |
+  | Loss at stop | ~$2,224 | ~$1,461 |
+
+  Average entry 7,456.5. Total loss at stop ~$3,685 (about 7.4% of the 50K), down from ~$5,400 on the old ticket.
+  Targets: 7,375 / 7,320 / 7,216, a third each (1.5R / 2.5R / 4.3R from the average). Stop to breakeven + 2 after the
+  first target. Leverage 25x isolated, as before. Cancel any unfilled rung on a 4h close above 7,468. Expires
+  5 Dec 21:00 UTC, as before.
+
+  Ticket for the queue (two rungs as two tickets; the second blocks nothing):
+
+  ```json
+  [
+    {"id": "spx-short-7445", "title": "S&P short at 7,445", "side": "short", "quantity": 33.2, "leverage": 25,
+     "entry": {"type": "limit", "price": 7445}, "stop": 7512,
+     "takeProfits": [{"price": 7375, "fraction": 0.34}, {"price": 7320, "fraction": 0.33}, {"price": 7216, "fraction": 0.33}],
+     "breakevenAfterTp": 1, "breakevenOffset": 2, "invalidation": {"interval": "4h", "closeAbove": 7468},
+     "expiresAt": "2026-12-05T21:00:00Z"},
+    {"id": "spx-short-7468", "title": "S&P short at 7,468", "side": "short", "quantity": 33.2, "leverage": 25,
+     "entry": {"type": "limit", "price": 7468}, "stop": 7512,
+     "takeProfits": [{"price": 7375, "fraction": 0.34}, {"price": 7320, "fraction": 0.33}, {"price": 7216, "fraction": 0.33}],
+     "breakevenAfterTp": 1, "breakevenOffset": 2, "invalidation": {"interval": "4h", "closeAbove": 7468},
+     "expiresAt": "2026-12-05T21:00:00Z"}
+  ]
+  ```
+
+  The market block (asset xyz:SP500) is the same as spx-short-7425. The NDX long's `requiresInactive` should then name
+  both new ids.
+- **Old spx-short-7425** (25x, stop 7,506.5, 4h invalidation close above 7,445), kept for the record. Why it moved: the ES high on 1 Dec was 7,421.25. Two things weighed (**speculation**): the entry sits about 15 points under the Nov 19 high at 7,436-7,440,
   which Al Brooks calls a magnet; and the 4h invalidation at 7,445 sits below the 200-day at 7,460-7,468, so a normal
   test of the 200-day would cancel the trade. Moving the entry to 7,445-7,468 with a stop above 7,512 would put both
   levels inside the trade. As written, the stop loses ~$5,400 (66.4 x 81.5), about 11% of the 50K.
