@@ -18,7 +18,7 @@ So the plan has two phases:
 
 What moves the plan from one phase to the next is a macro gate (section 4): seven conditions (Fed path, real rates,
 net liquidity, the dollar, global liquidity, credit, equity risk appetite) plus ETF and stablecoin flows. On 1 Dec 2026
-none of the seven is open. Tradespace scores it live, logs it weekly on the Five-year page and alerts when it changes.
+none of the seven is open. Tradespace scores it live, logs it weekly and alerts when it changes; the plan itself is the first goal on the Goals page.
 
 The gate times the build-up and the deployment of the dry powder. It never decides whether the prop accounts trade
 now. A shut gate doesn't stop trading what's in front of us: phase 1 trades the current tape on the prop accounts,
@@ -320,17 +320,20 @@ repo (FRED WSHOBL, RPONTSYD) and spot BTC ETF flows (bitcoin-data.com, fetched t
 - `bun run macro` prints a `gate` line: open count, partly-open conditions, confirmations, phase and the count 4 weeks
   ago. `bun run macro --gate` prints each condition with its tests, and the weekly reads for the last 12 weeks.
 - `/api/v1/macro` (and the `macro_read` tool) returns the same as `gate`.
-- The plan is its own feature in the app (src/five-year, built 1 Dec 2026, his call): a **Five-year** page with the
-  phase, the live gate condition by condition, the weekly log, the phases, the dry-powder model, the milestones and the
-  decisions; `GET /api/v1/five-year` (and the `five_year_read` tool) serves the same.
-- A weekly job (`GET /api/cron/gate`, Vercel schedule Sunday 12:10 UTC; `GATE_EVERY_WEEKS=2` for every two weeks)
-  stores one gate read a week and compares it with the last stored one. When a condition or a confirmation flips, the
-  open count crosses 3/7 or 5/7, or the phase changes, it queues one `gate_change` desk event on the signal queue, the
-  channel every other desk alert reaches him on (high for a phase change, medium otherwise). No change, no message. A
-  source going missing is not a flip. `bun run five-year` prints the state; `bun run five-year record` runs the job
-  against the local store.
+- The plan is the first goal in the app's goal system (src/goals, rebuilt 1 Dec 2026 on his call: the architecture
+  tracks any goal, this plan included, and is never a page hard-coded to it). The **Goals** page shows it as a live tree
+  on three horizons, down to trade proposals, with the checks code verifies, the options still open and a chat: what he
+  and Claude settle there revises the tree in the same turn, as a logged revision. `GET /api/v1/goals/five-year` (and
+  the `goal_read` tool) serves the same to Claude in Duet.
+- The daily goals job (`GET /api/cron/goals`, Vercel schedule 12:10 UTC) stores one gate read a week
+  (`GATE_EVERY_WEEKS=2` for every two weeks) and compares it with the last stored one. When a condition or a
+  confirmation flips, the open count crosses 3/7 or 5/7, or the phase changes, it queues one `gate_change` desk event
+  (high for a phase change, medium otherwise). It then rechecks every goal's gate checks (`goal_check` on a flip) and
+  queues one `goal_review` a day per goal with nodes due on their review cycle. Tape checks run on the Fly watch every
+  15 minutes. No change, no message; a source going missing is not a flip. `bun run goals show five-year` prints it.
 - The routine that reviews the queue cross-checks a `gate_change` with what the code can't read keylessly: the Fed
-  funds futures curve, global M2 and a second source for ETF flows (`prompts/routine.md`, desk event 5).
+  funds futures curve, global M2 and a second source for ETF flows, and reviews due goal nodes against live data
+  (`prompts/routine.md`, desk events 5 to 7).
 - Thresholds and phase rules live in `MACRO.gate`, changed only in a commit.
 - Where the scorer differs from the table above: the Fed path uses the next FOMC's hike odds (Polymarket) and the 2-year
   yield under the funds floor as "cuts priced", since no keyless source gives the futures curve; condition 5 uses the

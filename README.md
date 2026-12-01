@@ -333,7 +333,7 @@ book depth, yields, the calendar), so the model checks report figures against li
 **Regime** screen (`GET /api/intel`), and the desk note reads it too.
 
 - `bun run macro [--json|--gate]` prints the keyless macro block (`src/macro.ts`: FRED rates, curve, net liquidity, dollar, HY/VIX/MOVE, Treasury DTS, Polymarket FOMC odds, DefiLlama stablecoins, ECB/BoJ/M2, last CPI/NFP, risk-off tells, and the macro gate of `docs/five-year-plan.md` section 4, which `--gate` prints condition by condition; a dead source is a `macro gaps` entry). The routine and the brief read it at `GET /api/v1/macro` (30-minute in-process cache) instead of searching the web for those numbers.
-- `bun run five-year [record]` prints the five-year plan's state (`src/five-year`: phase, live macro gate, the weekly gate log); `record` stores a gate read in the local store. The app's **Five-year** page and `GET /api/v1/five-year` serve the same; the weekly `GET /api/cron/gate` (Vercel schedule, Sunday 12:10 UTC, `GATE_EVERY_WEEKS=2` for every two weeks) stores the read and queues a `gate_change` desk event when a condition flips or the phase changes.
+- Goals (`src/goals`): any goal as a live tree on three horizons (long, mid, short) of objectives, milestones, theses, trade proposals (asset, side, timeframe, entry, stop, targets) and actions. Each node has a review cycle, machine checks (tape kinds from the thesis ledger, plus `gate_open`, `gate_condition`, `gate_phase`) and the options still open. The **Goals** page shows the tree and a chat with each goal: Claude answers and revises the tree in the same turn (`POST /api/goals/:id/chat`, needs `ANTHROPIC_API_KEY`); every change is a logged revision. The Fly watch rechecks tape checks every 15 minutes; the daily `GET /api/cron/goals` (Vercel schedule 12:10 UTC) stores the weekly macro gate read (a `gate_change` desk event on a flip, `GATE_EVERY_WEEKS=2` for every two weeks), rechecks gate checks and queues due reviews. A check flipping queues a `goal_check` desk event (high on a proposal); nodes due queue one `goal_review` a day, which the routine reviews. The five-year plan is the first goal, seeded once (id `five-year`). `bun run goals [show <id>|pass]` lists goals, prints one, or runs the gate pass against the local store.
 - `bun run intel update [--if-new]` rewrites it; `show`, `collect` and `seed` are the other commands.
 - `.github/workflows/intel.yml` runs daily at 06:53 UTC, plus `--if-new` on Tuesday and Wednesday evenings.
   Same secrets as research; optional `NOTION_TOKEN` (secret), `INTEL_NOTION_PAGE_ID` and `INTEL_FEEDS` (variables).
@@ -377,7 +377,7 @@ Against production, run them with the Redis env (`vercel env pull`). In Claude, 
 
 | Variable | What it sets |
 |---|---|
-| `THESIS_AGENT_KEY` | an env-held bearer secret for the research routine (`prompts/routine.md`), which reads it from the Vercel project with the Vercel connector, as the radar reads `RADAR_READ_KEY`. `Authorization: Bearer <THESIS_AGENT_KEY>` lists, reads and revises theses (`GET /api/v1/thesis`, `GET /api/v1/thesis/:kind/:key`, `POST /api/v1/thesis/:kind/:key/revise`) as author `agent`, lists and acks radar signals (`GET /api/v1/signals`, `POST /api/v1/signals/ack`, verdicts included) reads the macro block (`GET /api/v1/macro`) and the five-year plan (`GET /api/v1/five-year`), and nothing else: close, every other `/api/v1` route and `/api/mcp` answer 403. Off when unset or shorter than 32 characters (`openssl rand -hex 32`). `tsk_` keys are unaffected |
+| `THESIS_AGENT_KEY` | an env-held bearer secret for the research routine (`prompts/routine.md`), which reads it from the Vercel project with the Vercel connector, as the radar reads `RADAR_READ_KEY`. `Authorization: Bearer <THESIS_AGENT_KEY>` lists, reads and revises theses (`GET /api/v1/thesis`, `GET /api/v1/thesis/:kind/:key`, `POST /api/v1/thesis/:kind/:key/revise`) as author `agent`, lists and acks radar signals (`GET /api/v1/signals`, `POST /api/v1/signals/ack`, verdicts included) reads the macro block (`GET /api/v1/macro`) and lists, reads, creates and revises goals (`GET /api/v1/goals`, `GET /api/v1/goals/:id`, `POST /api/v1/goals`, `POST /api/v1/goals/:id/revise`), and nothing else: close, every other `/api/v1` route and `/api/mcp` answer 403. Off when unset or shorter than 32 characters (`openssl rand -hex 32`). `tsk_` keys are unaffected |
 
 | MCP tool | REST | scope |
 |---|---|---|
@@ -392,7 +392,10 @@ Against production, run them with the Redis env (`vercel env pull`). In Claude, 
 | `signals_list` | `GET /api/v1/signals?unreviewed=1&limit=&brief=1` | journal:read |
 | `signals_ack` | `POST /api/v1/signals/ack` `{ids:[...], verdicts?:{<id>:{verdict,side,kill,target?,reason}}}` | journal:write |
 | `macro_read` | `GET /api/v1/macro?fresh=1` | journal:read |
-| `five_year_read` | `GET /api/v1/five-year?limit=104` | journal:read |
+| `goals_list` | `GET /api/v1/goals` | journal:read |
+| `goal_read` | `GET /api/v1/goals/:id` | journal:read |
+| `goal_create` | `POST /api/v1/goals` `{title, statement?}` | journal:write |
+| `goal_revise` | `POST /api/v1/goals/:id/revise` `{reason, ops:[...]}` | journal:write |
 | `verdicts_list` | `GET /api/v1/verdicts?graded=1&days=&brief=1` | journal:read |
 | `propr_account` | `GET /api/v1/propr/account` | trade:read |
 | `propr_positions`, `propr_orders` | `GET /api/v1/propr/positions`, `/orders?symbol=` | trade:read |

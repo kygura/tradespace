@@ -13,7 +13,7 @@ import { Regime } from './pages/Regime'
 // Performance pulls in Recharts: its own chunk, fetched when the screen first opens.
 const Performance = lazy(() => import('./pages/Performance').then((m) => ({ default: m.Performance })))
 // Simulate also draws with Recharts.
-const FiveYear = lazy(() => import('./pages/FiveYear').then((m) => ({ default: m.FiveYear })))
+const Goals = lazy(() => import('./pages/Goals').then((m) => ({ default: m.Goals })))
 const Simulate = lazy(() => import('./pages/Simulate').then((m) => ({ default: m.Simulate })))
 
 // The desk: sign-in, then seven screens under hypertrade's app shell. The session is a cookie the API sets; any 401
@@ -62,10 +62,10 @@ function Root() {
         <Route path="/today" element={<Today />} />
         <Route path="/regime" element={<Regime />} />
         <Route
-          path="/five-year"
+          path="/goals/:id?"
           element={
             <Suspense fallback={<PageContainer className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
-              <FiveYear />
+              <Goals />
             </Suspense>
           }
         />

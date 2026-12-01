@@ -1,10 +1,10 @@
-// The weekly gate log: the five-year plan's own record of the macro gate (src/macro.ts, macroGate). The scheduled job
-// (GET /api/cron/gate, vercel.json "schedules") reads the gate once a week (GATE_EVERY_WEEKS=2 for every two weeks),
-// stores the read, and compares it with the last stored one. When a condition or a confirmation flips, the open count
+// The weekly gate log: a stored history of the macro gate (src/macro.ts, macroGate). The scheduled job
+// (GET /api/cron/goals, daily in vercel.json "schedules") stores a gate read once a week (GATE_EVERY_WEEKS=2 for every two weeks)
+// and compares it with the last stored one. When a condition or a confirmation flips, the open count
 // crosses the ramp or deploy line, or the phase changes, one `gate_change` desk event goes on the signal queue
 // (src/watch/queue.ts), the same channel the owner hears every other desk event on. No change, no message.
 //
-//   fiveyear:gate   { reads: newest first, at most LOG_MAX; lastRunAt; lastStatus }
+//   macro:gate-log  { reads: newest first, at most LOG_MAX; lastRunAt; lastStatus }
 //
 // A condition going to or from "n/a" is a source that failed or came back, not a flip: it is noted on the read and
 // never alerts. A run where most sources failed (fewer than MIN_OF conditions with inputs) stores nothing.
@@ -12,7 +12,7 @@ import type { Kv } from "../journal/store.ts";
 import { GATE_PHASES, MACRO, getMacro, type GateCondition, type GatePhase, type GateState, type MacroGate } from "../macro.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 
-export const GATE_LOG_KEY = "fiveyear:gate";
+export const GATE_LOG_KEY = "macro:gate-log";
 /** About five years of weekly reads. */
 export const LOG_MAX = 270;
 /** Fewer conditions with inputs than this and the read is not stored (the sources were down). */
@@ -151,7 +151,7 @@ export async function recordGate(o: RecordOptions): Promise<RecordResult> {
 
   let alerted = false;
   if (changes.length && last) {
-    const text = `Five-year plan, macro gate ${read.date}: ${readSummary(read)}. Since ${last.date}: ${changes.map(changeText).join("; ")}.`;
+    const text = `Macro gate ${read.date}: ${readSummary(read)}. Since ${last.date}: ${changes.map(changeText).join("; ")}.`;
     const n = await appendItems(
       o.kv,
       [

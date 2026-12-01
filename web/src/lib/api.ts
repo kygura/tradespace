@@ -186,11 +186,22 @@ export const evalApi = {
   },
 }
 
-// ---- Five-year plan (src/five-year): the plan, the live macro gate and its weekly log, read only. ----
+// ---- Goals (src/goals): any goal as a live tree, revised on the page, in its chat and by the agent API. ----
 
-export type { FiveYearFeed } from '../../../src/five-year/feed.ts'
+export type { GoalDoc, GoalNode, NodeCheck, GoalRevision } from '../../../src/goals/contract.ts'
+export type { GoalView } from '../../../src/goals/service.ts'
+export type { ChatTurn as GoalChatTurn, GoalIndexRow } from '../../../src/goals/store.ts'
+type GoalView = import('../../../src/goals/service.ts').GoalView
+type GoalDoc = import('../../../src/goals/contract.ts').GoalDoc
+type GoalChatTurn = import('../../../src/goals/store.ts').ChatTurn
+type GoalIndexRow = import('../../../src/goals/store.ts').GoalIndexRow
 
-export const fiveYearApi = {
-  /** 404 on a server from before the plan page existed. */
-  get: () => api<import('../../../src/five-year/feed.ts').FiveYearFeed>('/api/five-year'),
+export const goalsApi = {
+  list: () => api<{ goals: GoalIndexRow[]; chat: boolean }>('/api/goals'),
+  get: (id: string) => api<{ goal: GoalView; chat: GoalChatTurn[]; chatEnabled: boolean }>(`/api/goals/${encodeURIComponent(id)}`),
+  create: (title: string, statement: string, decompose: boolean) =>
+    api<{ goal: GoalDoc; reply?: string; changes?: string[] }>('/api/goals', { body: { title, statement, decompose } }),
+  revise: (id: string, reason: string, ops: unknown[]) => api<{ goal: GoalDoc; changes: string[] }>(`/api/goals/${encodeURIComponent(id)}/revise`, { body: { reason, ops } }),
+  chat: (id: string, text: string) => api<{ reply: string; changes: string[]; goal: GoalDoc }>(`/api/goals/${encodeURIComponent(id)}/chat`, { body: { text } }),
+  remove: (id: string) => api<{ ok: true }>(`/api/goals/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 }

@@ -33,9 +33,9 @@
       "path": "/api/cron/session-end",
       "requestMethod": "GET"
     },
-    "five-year-gate": {
-      "schedule": "10 12 * * 0",
-      "path": "/api/cron/gate",
+    "goals": {
+      "schedule": "10 12 * * *",
+      "path": "/api/cron/goals",
       "requestMethod": "GET"
     }
   }
