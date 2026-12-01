@@ -1,0 +1,156 @@
+{
+  "startDate": "2025-01-02",
+  "initialCapitalUsd": 2500000,
+  "allocations": [
+    {
+      "coin": "BTC",
+      "weightPct": 20,
+      "side": "short",
+      "leverage": 2
+    },
+    {
+      "coin": "ETH",
+      "weightPct": 12.5,
+      "side": "short",
+      "leverage": 2
+    },
+    {
+      "coin": "SOL",
+      "weightPct": 10,
+      "side": "short",
+      "leverage": 2
+    },
+    {
+      "coin": "HYPE",
+      "weightPct": 7.5,
+      "side": "short",
+      "leverage": 2
+    },
+    {
+      "coin": "USDC",
+      "weightPct": 50
+    }
+  ],
+  "rebalance": "none",
+  "endDate": "2025-09-30",
+  "rollingWindowDays": 0,
+  "costs": {
+    "feeBps": 8.55,
+    "fundingAprPct": 12
+  },
+  "schedule": [
+    {
+      "date": "2025-04-01",
+      "allocations": [
+        {
+          "coin": "BTC",
+          "weightPct": 20,
+          "side": "long",
+          "leverage": 3
+        },
+        {
+          "coin": "ETH",
+          "weightPct": 12.5,
+          "side": "long",
+          "leverage": 3
+        },
+        {
+          "coin": "SOL",
+          "weightPct": 10,
+          "side": "long",
+          "leverage": 3
+        },
+        {
+          "coin": "HYPE",
+          "weightPct": 7.5,
+          "side": "long",
+          "leverage": 3
+        },
+        {
+          "coin": "USDC",
+          "weightPct": 50
+        }
+      ],
+      "note": "cover shorts, flip long"
+    },
+    {
+      "date": "2025-07-31",
+      "allocations": [
+        {
+          "coin": "BTC",
+          "weightPct": 13.3333,
+          "side": "long",
+          "leverage": 3
+        },
+        {
+          "coin": "ETH",
+          "weightPct": 8.3333,
+          "side": "long",
+          "leverage": 3
+        },
+        {
+          "coin": "SOL",
+          "weightPct": 6.6667,
+          "side": "long",
+          "leverage": 3
+        },
+        {
+          "coin": "HYPE",
+          "weightPct": 5,
+          "side": "long",
+          "leverage": 3
+        },
+        {
+          "coin": "USDC",
+          "weightPct": 66.6667
+        }
+      ],
+      "note": "take a third off"
+    },
+    {
+      "date": "2025-08-31",
+      "allocations": [
+        {
+          "coin": "BTC",
+          "weightPct": 6.6667,
+          "side": "long",
+          "leverage": 3
+        },
+        {
+          "coin": "ETH",
+          "weightPct": 4.1667,
+          "side": "long",
+          "leverage": 3
+        },
+        {
+          "coin": "SOL",
+          "weightPct": 3.3333,
+          "side": "long",
+          "leverage": 3
+        },
+        {
+          "coin": "HYPE",
+          "weightPct": 2.5,
+          "side": "long",
+          "leverage": 3
+        },
+        {
+          "coin": "USDC",
+          "weightPct": 83.3333
+        }
+      ],
+      "note": "take another third off"
+    },
+    {
+      "date": "2025-09-30",
+      "allocations": [
+        {
+          "coin": "USDC",
+          "weightPct": 100
+        }
+      ],
+      "note": "flat"
+    }
+  ],
+  "description": "2025 flip with half the equity as margin at each phase start: shorts 2x on 50% from Jan 2, longs 3x on 50% from Apr 1, thirds off Jul 31 and Aug 31, flat Sep 30. The rest sits in USDC."
+}

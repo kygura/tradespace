@@ -167,6 +167,34 @@ function branchConfigs(series: Series): { calendar: BranchConfig; hindsight: Bra
   return { calendar, hindsight, fundingAprPct };
 }
 
+/**
+ * The 50% cap scenarios as Tradespace branches (calendar timing; the Branches model has no ladder). A leg's weight
+ * there is the margin it posts, so legs at shortScale/longScale of the book with the rest in USDC post that share.
+ */
+function capBranch(description: string, shortScale: number, longScale: number, costs: BranchConfig["costs"]): BranchConfig {
+  const A = ASSUMPTIONS;
+  const legs = (side: "short" | "long", leverage: number, scale: number) => [
+    ...Object.entries(A.weights).map(([coin, w]) => ({ coin, weightPct: +(w * 100 * scale).toFixed(4), side, leverage })),
+    { coin: "USDC", weightPct: +((1 - scale) * 100).toFixed(4) },
+  ];
+  return {
+    description,
+    startDate: "2025-01-02",
+    endDate: A.end,
+    initialCapitalUsd: A.capitalUsd,
+    allocations: legs("short", A.base.short, shortScale),
+    rebalance: "none",
+    costs,
+    schedule: [
+      { date: "2025-04-01", allocations: legs("long", A.base.long, longScale), note: "cover shorts, flip long" },
+      { date: "2025-07-31", allocations: legs("long", A.base.long, (longScale * 2) / 3), note: "take a third off" },
+      { date: "2025-08-31", allocations: legs("long", A.base.long, longScale / 3), note: "take another third off" },
+      { date: "2025-09-30", allocations: [{ coin: "USDC", weightPct: 100 }], note: "flat" },
+    ],
+    rollingWindowDays: 0,
+  } as BranchConfig;
+}
+
 function main() {
   const { series, okx } = load();
   const A = ASSUMPTIONS;
@@ -452,6 +480,31 @@ function main() {
     ],
   }));
   for (const v of capRows as any[]) console.log(`${(v.name as string).padEnd(40)} final ${usdM(v.finalEquity)} ddC ${pct(v.maxDdClosePct)} ddI ${pct(v.maxDdIntrabarPct)} liq ${pct(v.distToLiqPct)} ${v.worstMarginDate} peakIM ${usdM(v.peakImUsd)} (${pct(v.peakImOfStartPct,0)}) ${v.peakImDate} short ${usdM(v.shortLegPnl)} long ${usdM(v.longLegPnl)} fund ${usd(v.fundingUsd)} liqs ${v.liquidations || "none"} trimmed ${usdM(v.trimmedNotionalUsd)}`);
+
+  // The two scenarios the user called most likely (Dec 1): fixed $1.25M per phase, and half of equity per phase.
+  const capBranches: Record<string, unknown> = {};
+  {
+    const fixedRun = capResults.get(`calendar-cross-s${A.base.short}x-l${A.base.long}x-fixed50`)!;
+    const eqMar31 = fixedRun.days.find((d) => d.date === A.calendar.shortClose[0])!.equity;
+    const fixedLongScale = (A.capitalUsd * 0.5) / eqMar31;
+    const cfgs: [string, BranchConfig][] = [
+      ["cap-fixed", capBranch(
+        `2025 flip with half the starting $2.5M as margin: shorts 2x on $1.25M from Jan 2, longs 3x on $1.25M from Apr 1 (${(fixedLongScale * 100).toFixed(1)}% of the book, the full model's Mar 31 equity), thirds off Jul 31 and Aug 31, flat Sep 30. The rest sits in USDC.`,
+        0.5, fixedLongScale, calendar.costs)],
+      ["cap-half-equity", capBranch(
+        "2025 flip with half the equity as margin at each phase start: shorts 2x on 50% from Jan 2, longs 3x on 50% from Apr 1, thirds off Jul 31 and Aug 31, flat Sep 30. The rest sits in USDC.",
+        0.5, 0.5, calendar.costs)],
+    ];
+    for (const [name, cfg] of cfgs) {
+      const parsed = parseBranchConfig(JSON.parse(JSON.stringify(cfg)));
+      if (!parsed.ok) throw new Error(`branch ${name}: ${parsed.error}`);
+      writeFileSync(join(OUT, `branch-${name}.json`), JSON.stringify(parsed.config, null, 2) + "\n");
+      const r = simulate(parsed.config, daily);
+      capBranches[name] = { finalValue: Math.round(r.stats.finalValue), maxDrawdownPct: +r.stats.maxDrawdownPct.toFixed(2), longScale: name === "cap-fixed" ? +fixedLongScale.toFixed(4) : 0.5, feesUsd: Math.round(r.stats.feesUsd), fundingUsd: Math.round(r.stats.fundingUsd) };
+    }
+    writeFileSync(join(OUT, "results-cap-branches.json"), JSON.stringify(capBranches, null, 2) + "\n");
+    console.log("cap branches:", JSON.stringify(capBranches));
+  }
 
   // Console digest.
   const p = (r: FlipResult, label: string) =>

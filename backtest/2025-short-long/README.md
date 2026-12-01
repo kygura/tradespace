@@ -24,26 +24,28 @@ Charts: [equity](charts/equity.svg), [drawdown](charts/drawdown.svg), [margin](c
 
 ## Your pick: margin capped at 50% of the starting collateral
 
-Cross margin, shorts 2x, longs 3x on the ladder (bids 10/20/30% under the Mar 31 close). Each phase posts at most $1.25M of initial margin, half of the $2.5M; the other $1.25M sits as free collateral. Three readings of the cap, all in [RESULTS-margin-cap.md](RESULTS-margin-cap.md) with isolated and calendar versions too:
+Cross margin, shorts 2x, longs 3x. You picked two readings of the cap as the likely ones:
 
-| | No cap | $1.25M per phase | 50% of equity at each phase start | $1.25M, trimmed to stay under |
-|---|---|---|---|---|
-| Final equity | $14.74M | **$6.51M** | $7.57M | $5.62M |
-| P&L | +$12.24M | **+$4.01M (+160%)** | +$5.07M | +$3.12M |
-| Short legs / long legs | $1.66M / $10.58M | $0.83M / $3.18M | $0.83M / $4.24M | $0.74M / $2.38M |
-| Max DD, closes / worst wicks | 27.6% / 36.6% | **17.6% / 23.4%** | 20.6% / 27.3% | 11.7% / 16.6% |
-| Worst liquidation distance (all legs together) | 34% | **79%** (Jan 30) | 70% | 87% |
-| Peak initial margin at marks | $8.22M | **$2.47M (99% of $2.5M), Jul 22** | $3.29M | $1.25M |
-| Funding paid | $1.03M | $285K | $400K | $145K |
-| Liquidations | none | none | none | none |
+1. **Fixed $1.25M per phase.** Shorts post $1.25M in January, longs post $1.25M in April. The short phase's profit stays as free collateral and never adds to the long size.
+2. **50% of equity at each phase start.** Shorts post half of the $2.5M; longs post half of the equity after the shorts ($3.3M on Mar 31, so about $1.66M).
 
-What "50%" means changes the result:
+| | 1. $1.25M per phase | 2. 50% of phase equity | No cap |
+|---|---|---|---|
+| Final equity, ladder longs | **$6.51M** | **$7.57M** | $14.74M |
+| Final equity, calendar longs | $6.72M | $7.85M | $15.45M |
+| P&L, ladder | +$4.01M (+160%) | +$5.07M (+203%) | +$12.24M |
+| Short legs / long legs, ladder | $0.83M / $3.18M | $0.83M / $4.24M | $1.66M / $10.58M |
+| Max DD, closes / worst wicks, ladder | 17.6% / 23.4% | 20.6% / 27.3% | 27.6% / 36.6% |
+| Worst liquidation distance (all legs together) | 79% (Jan 30) | 70% | 34% |
+| Peak initial margin at marks | $2.47M, Jul 22 | $3.29M, Jul 22 | $8.22M |
+| Funding paid | $285K | $400K | $1.03M |
+| Liquidations | none | none | none |
 
-- **$1.25M per phase** posts half the starting collateral at entry and never adds the short phase's profit to the long size. Margin is 50% of $2.5M at entry, but as the longs rally the same positions need more initial margin at market prices: $2.47M by Jul 22, close to 100% of the starting $2.5M, though only 37% of the $6.8M equity by then.
-- **50% of equity at each phase start** lets the longs size off the $3.3M after the shorts, so it makes $1.06M more.
-- **Trimmed** sells or covers every leg pro rata at the close whenever margin at market goes above $1.25M. That held the line all year, but it covered part of every short during the January squeeze and sold winning longs on the way up ($2.9M of notional trimmed in all), so it ends lowest.
+Option 2 makes $1.06M more for 3 to 4 more points of drawdown. The difference is all in the longs: they size off $3.3M instead of $2.5M.
 
-Collateral per position, $1.25M per phase (posted at entry; needed = smallest margin that would have survived the leg's worst wick):
+In both, the cap holds at entry but not as the longs rally. The same positions need more initial margin at market prices: $2.47M by Jul 22 in option 1, close to all of the starting $2.5M, though only 37% of the $6.8M equity by then. Keeping margin at market under $1.25M the whole time means trimming every leg pro rata at the close whenever it goes over. That version is in [RESULTS-margin-cap.md](RESULTS-margin-cap.md): it covered part of every short in the January squeeze and sold winning longs on the way up ($2.9M notional trimmed), and ended at $5.62M with an 11.7% / 16.6% drawdown.
+
+Collateral per position, option 1, ladder longs (posted at entry; needed = smallest margin that would have survived the leg's worst wick):
 
 | Leg | Avg entry → exit | Peak notional | Posted | Needed | Worst unrealised | Net P&L |
 |---|---|---|---|---|---|---|
@@ -132,7 +134,13 @@ Isolated 1x/5x and 2x/5x lose the HYPE, ETH and SOL longs in the first week of A
 
 ## In Tradespace
 
-`branch-calendar.json` and `branch-hindsight.json` load in Branches. The Branches model is thinner: one entry per step, a flat 12% funding charge, no liquidation. It gives $12.7M for the calendar plan (49% drawdown) and $20.6M for hindsight, which times every coin off BTC's dates.
+Four branch configs load in Branches:
+
+- `branch-cap-fixed.json`: option 1. Shorts at 50% of the book, longs at 37.6% (the $1.25M as a share of the full model's $3.33M on Mar 31), the rest in USDC.
+- `branch-cap-half-equity.json`: option 2. Shorts and longs at 50% of the book, the rest in USDC.
+- `branch-calendar.json` and `branch-hindsight.json`: the uncapped plan and the hindsight bound.
+
+The Branches model is thinner than the engine here: one entry per step on calendar dates (no ladder), a flat 12% funding charge, no liquidation. It gives $5.75M for option 1 (19.6% drawdown), $6.58M for option 2 (25.4%), $12.7M for the uncapped calendar plan (49%) and $20.6M for hindsight. Its numbers run below the engine's because it enters each phase in one go on day one instead of three weekly tranches. Branch results: `results-cap-branches.json` and `results.json`.
 
 ## Trade-offs to decide
 

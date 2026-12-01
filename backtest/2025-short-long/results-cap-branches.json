@@ -1,0 +1,16 @@
+{
+  "cap-fixed": {
+    "finalValue": 5748399,
+    "maxDrawdownPct": 19.62,
+    "longScale": 0.3755,
+    "feesUsd": 11779,
+    "fundingUsd": 193482
+  },
+  "cap-half-equity": {
+    "finalValue": 6580779,
+    "maxDrawdownPct": 25.37,
+    "longScale": 0.5,
+    "feesUsd": 14786,
+    "fundingUsd": 291154
+  }
+}
