@@ -1,7 +1,7 @@
 {
   "slug": "strategy-8k-nov-30",
   "title": "Strategy's Nov 30 8-K shows BTC sold or a large reserve draw",
-  "status": "open",
+  "status": "resolved",
   "horizon": "short",
   "outcome": "Strategy's weekly 8-K on Mon Nov 30 shows any BTC sold, or another large draw on its USD reserve, on the day of its MSCI deletion",
   "odds": 0.2,
@@ -30,6 +30,13 @@
       "at": "2026-11-29",
       "note": "Added from docs/theses/week-map-2026-11-30.md (bear path 20%). MSCI deletion is MSTR stock, not BTC; index holders ~13M shares, under one day's volume.",
       "odds": 0.2
+    },
+    {
+      "at": "2026-12-01",
+      "note": "Resolved no from the SEC 8-K (mstr-20261130.htm, read this run): BTC bought, none sold; ~$276M USD cash used (BTC $48.7M + STRC buyback $227.1M), which is a cash draw but not the forced-seller headline the narrative priced. BTC traded up through it.",
+      "odds": 0.05
     }
-  ]
+  ],
+  "resolvedAt": "2026-12-01",
+  "resolution": "No BTC sold. The Nov 30 8-K shows 1,195 BTC bought at avg $59,842 ($71.5M, $22.8M from MSTR ATM, rest USD cash) and $227.1M of STRC repurchased with USD cash, so about $276M of cash used in the week. The sell leg did not happen; the cash use was absorbed, BTC +2.9% on Dec 1 to 60.7K. Read as no."
 }
