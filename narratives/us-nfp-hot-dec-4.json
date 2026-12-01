@@ -4,7 +4,7 @@
   "status": "open",
   "horizon": "short",
   "outcome": "Fri Dec 4 13:30 UTC jobs report prints hot: payrolls over 150K, or unemployment at 4.0% or lower, or hourly earnings 0.4% or more",
-  "odds": 0.25,
+  "odds": 0.3,
   "assets": [
     {
       "symbol": "BTC",
@@ -33,12 +33,17 @@
     "Jobless claims Thu Dec 3 well under 190K",
     "2-year yield in the first 15 minutes after the print"
   ],
-  "nearing": false,
+  "nearing": true,
   "history": [
     {
       "at": "2026-11-29",
       "note": "Added from docs/theses/week-map-2026-11-30.md: consensus 80-95K, 4.1-4.2%, 0.2-0.3%; base 50%, soft 25%, hot 25%. Dec 9 25bp hike ~95-98% priced, so the surprise direction matters, not the size.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-01",
+      "note": "Tell showed: JOLTS 7.74M vs ~7.45M expected (over the 7.7M tell). ISM manufacturing 55.4, under the 56.5 tell, but employment 54.2 (highest since Mar 2022) and prices paid 70.2. Both from docs/theses/rollover-plan-2026-12-01.md (Dec 1 prints). ADP Dec 2 and claims Dec 3 still to come. Odds 0.25 to 0.30; marked nearing.",
+      "odds": 0.3
     }
   ]
 }
