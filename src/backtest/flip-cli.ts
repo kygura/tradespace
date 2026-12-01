@@ -68,7 +68,7 @@ function orders(timing: Timing, series: Series, coins: string[]): Order[] {
   ];
 }
 
-function config(timing: Timing, margin: MarginMode, shortLev: number, longLev: number, series: Series): FlipConfig {
+function config(timing: Timing, margin: MarginMode, shortLev: number, longLev: number, series: Series, cap: Partial<FlipConfig> = {}): FlipConfig {
   const A = ASSUMPTIONS;
   const coins = Object.keys(A.weights);
   return {
@@ -82,6 +82,7 @@ function config(timing: Timing, margin: MarginMode, shortLev: number, longLev: n
     orders: orders(timing, series, coins),
     start: A.start,
     end: A.end,
+    ...cap,
   };
 }
 
@@ -370,6 +371,87 @@ function main() {
     "",
   ];
   writeFileSync(join(OUT, "RESULTS.md"), md.join("\n"));
+
+  // Margin capped at 50% (the user's ask, Dec 1): each phase posts at most half the collateral. Two readings:
+  // "fixed" = $1.25M of margin per phase, half the starting $2.5M, never compounded; "pct" = half the equity
+  // at each phase's first entry, so the long phase grows with the short phase's profit.
+  const caps: { id: string; label: string; cap: Partial<FlipConfig> }[] = [
+    { id: "full", label: "No cap (base)", cap: {} },
+    { id: "fixed50", label: "Cap: $1.25M margin per phase", cap: { marginBudgetUsd: A.capitalUsd * 0.5 } },
+    { id: "pct50", label: "Cap: 50% of equity at each phase start", cap: { marginBudgetPct: 0.5 } },
+    { id: "hard50", label: "Cap: $1.25M per phase, trimmed to stay under $1.25M at marks", cap: { marginBudgetUsd: A.capitalUsd * 0.5, marginCeilingUsd: A.capitalUsd * 0.5 } },
+  ];
+  const capRows: Record<string, unknown>[] = [];
+  const capResults = new Map<string, FlipResult>();
+  for (const t of ["calendar", "ladder"] as Timing[])
+    for (const m of modes)
+      for (const c of caps) {
+        const name = `${t}-${m}-s${A.base.short}x-l${A.base.long}x-${c.id}`;
+        const r = runFlip(config(t, m, A.base.short, A.base.long, series, c.cap), series);
+        capResults.set(name, r);
+        // Initial margin at the day's marks as a share of the starting $2.5M, and of current equity.
+        const imUsd = r.days.map((d) => (d.marginUsePct / 100) * d.equity);
+        const peakIm = Math.max(...imUsd);
+        const peakImDay = r.days[imUsd.indexOf(peakIm)]!.date;
+        capRows.push({
+          ...variantRow(name, t, m, A.base.short, A.base.long, r),
+          cap: c.label,
+          peakImUsd: Math.round(peakIm),
+          peakImOfStartPct: +((peakIm / A.capitalUsd) * 100).toFixed(1),
+          peakImDate: peakImDay,
+          trimmedNotionalUsd: Math.round(r.trimmedNotionalUsd),
+        });
+      }
+  writeFileSync(join(OUT, "variants-margin-cap.csv"), toCsv(capRows));
+  const recCap = capResults.get(`ladder-cross-s${A.base.short}x-l${A.base.long}x-fixed50`)!;
+  writeFileSync(join(OUT, "legs-margin-cap.csv"), toCsv([
+    ...legRows(recCap, "ladder-cross-s2x-l3x-fixed50"),
+    ...legRows(capResults.get(`ladder-cross-s${A.base.short}x-l${A.base.long}x-pct50`)!, "ladder-cross-s2x-l3x-pct50"),
+    ...legRows(capResults.get(`ladder-cross-s${A.base.short}x-l${A.base.long}x-hard50`)!, "ladder-cross-s2x-l3x-hard50"),
+    ...legRows(capResults.get(`ladder-isolated-s${A.base.short}x-l${A.base.long}x-fixed50`)!, "ladder-isolated-s2x-l3x-fixed50"),
+  ]));
+  const capMd = [
+    "# 2025 flip: margin capped at 50%",
+    "",
+    "Shorts 2x, longs 3x. `fixed` posts $1.25M of margin per phase (half the starting $2.5M). `pct` posts half the equity at each phase's first entry. `trimmed` posts $1.25M and sells or covers every leg pro rata at the close whenever initial margin at marks goes above $1.25M. Peak IM = initial margin at the day's marks, as a share of the starting $2.5M.",
+    "",
+    "| Variant | Final | P&L | Short legs | Long legs | Max DD close | Max DD intrabar | Worst liq distance | Peak IM ($, % of $2.5M) | Funding paid | Liquidations |",
+    "|---|---|---|---|---|---|---|---|---|---|---|",
+    ...capRows.map((v: any) =>
+      `| ${v.timing} ${v.margin}, ${v.cap} | ${usdM(v.finalEquity)} | ${usdM(v.pnlUsd)} (${pct(v.returnPct, 0)}) | ${usdM(v.shortLegPnl)} | ${usdM(v.longLegPnl)} | ${pct(v.maxDdClosePct)} | ${pct(v.maxDdIntrabarPct)} | ${pct(v.distToLiqPct)} (${v.worstMarginDate}) | ${usdM(v.peakImUsd)}, ${pct(v.peakImOfStartPct, 0)} (${v.peakImDate}) | ${usd(v.fundingUsd)} | ${v.liquidations || "none"} |`),
+    "",
+  ];
+  writeFileSync(join(OUT, "RESULTS-margin-cap.md"), capMd.join("\n"));
+  const capDates = recCap.days.map((d) => d.date);
+  const ddOf = (r: FlipResult) => {
+    let pk = 0;
+    return r.days.map((d) => {
+      pk = Math.max(pk, d.equity);
+      return -((pk - d.equityWorst) / pk) * 100;
+    });
+  };
+  writeFileSync(join(OUT, "charts/margin-cap-equity.svg"), lineChart({
+    title: "Equity: 50% margin cap vs full collateral (cross, 2x shorts, laddered 3x longs)",
+    dates: capDates, bands, yFormat: m$,
+    series: [
+      { name: "Full collateral", color: "#6e7781", values: eq(capResults.get("ladder-cross-s2x-l3x-full")!), dash: "4 3" },
+      { name: "Cap $1.25M per phase", color: "#0969da", values: eq(recCap), width: 2.4 },
+      { name: "Cap 50% of phase equity", color: "#8250df", values: eq(capResults.get("ladder-cross-s2x-l3x-pct50")!) },
+      { name: "Cap $1.25M, trimmed", color: "#bf8700", values: eq(capResults.get("ladder-cross-s2x-l3x-hard50")!), dash: "6 3" },
+      { name: "Spot hold", color: "#1a7f37", values: hold.map((h) => h.equity / 1e6), dash: "2 3" },
+    ],
+  }));
+  writeFileSync(join(OUT, "charts/margin-cap-risk.svg"), lineChart({
+    title: "Cap $1.25M per phase: intrabar drawdown and initial margin at marks as % of the starting $2.5M",
+    dates: capDates, bands, yFormat: (v) => `${v.toFixed(0)}%`,
+    hlines: [{ y: 50, color: "#bf8700", label: "50% of starting collateral" }],
+    series: [
+      { name: "Initial margin at marks, % of $2.5M", color: "#bf8700", values: recCap.days.map((d) => (d.grossNotional ? (d.marginUsePct * d.equity) / A.capitalUsd : null)), width: 2.2 },
+      { name: "Intrabar drawdown, capped", color: "#0969da", values: ddOf(recCap) },
+      { name: "Intrabar drawdown, full collateral", color: "#6e7781", values: ddOf(capResults.get("ladder-cross-s2x-l3x-full")!), dash: "4 3" },
+    ],
+  }));
+  for (const v of capRows as any[]) console.log(`${(v.name as string).padEnd(40)} final ${usdM(v.finalEquity)} ddC ${pct(v.maxDdClosePct)} ddI ${pct(v.maxDdIntrabarPct)} liq ${pct(v.distToLiqPct)} ${v.worstMarginDate} peakIM ${usdM(v.peakImUsd)} (${pct(v.peakImOfStartPct,0)}) ${v.peakImDate} short ${usdM(v.shortLegPnl)} long ${usdM(v.longLegPnl)} fund ${usd(v.fundingUsd)} liqs ${v.liquidations || "none"} trimmed ${usdM(v.trimmedNotionalUsd)}`);
 
   // Console digest.
   const p = (r: FlipResult, label: string) =>

@@ -22,6 +22,44 @@ Spot buy and hold at the same weights: $3.15M (+26%), with a 44% drawdown. USDC:
 
 Charts: [equity](charts/equity.svg), [drawdown](charts/drawdown.svg), [margin](charts/margin.svg), [distance to liquidation](charts/liq-distance.svg), [prices](charts/prices.svg). Every variant: [RESULTS.md](RESULTS.md).
 
+## Your pick: margin capped at 50% of the starting collateral
+
+Cross margin, shorts 2x, longs 3x on the ladder (bids 10/20/30% under the Mar 31 close). Each phase posts at most $1.25M of initial margin, half of the $2.5M; the other $1.25M sits as free collateral. Three readings of the cap, all in [RESULTS-margin-cap.md](RESULTS-margin-cap.md) with isolated and calendar versions too:
+
+| | No cap | $1.25M per phase | 50% of equity at each phase start | $1.25M, trimmed to stay under |
+|---|---|---|---|---|
+| Final equity | $14.74M | **$6.51M** | $7.57M | $5.62M |
+| P&L | +$12.24M | **+$4.01M (+160%)** | +$5.07M | +$3.12M |
+| Short legs / long legs | $1.66M / $10.58M | $0.83M / $3.18M | $0.83M / $4.24M | $0.74M / $2.38M |
+| Max DD, closes / worst wicks | 27.6% / 36.6% | **17.6% / 23.4%** | 20.6% / 27.3% | 11.7% / 16.6% |
+| Worst liquidation distance (all legs together) | 34% | **79%** (Jan 30) | 70% | 87% |
+| Peak initial margin at marks | $8.22M | **$2.47M (99% of $2.5M), Jul 22** | $3.29M | $1.25M |
+| Funding paid | $1.03M | $285K | $400K | $145K |
+| Liquidations | none | none | none | none |
+
+What "50%" means changes the result:
+
+- **$1.25M per phase** posts half the starting collateral at entry and never adds the short phase's profit to the long size. Margin is 50% of $2.5M at entry, but as the longs rally the same positions need more initial margin at market prices: $2.47M by Jul 22, close to 100% of the starting $2.5M, though only 37% of the $6.8M equity by then.
+- **50% of equity at each phase start** lets the longs size off the $3.3M after the shorts, so it makes $1.06M more.
+- **Trimmed** sells or covers every leg pro rata at the close whenever margin at market goes above $1.25M. That held the line all year, but it covered part of every short during the January squeeze and sold winning longs on the way up ($2.9M of notional trimmed in all), so it ends lowest.
+
+Collateral per position, $1.25M per phase (posted at entry; needed = smallest margin that would have survived the leg's worst wick):
+
+| Leg | Avg entry → exit | Peak notional | Posted | Needed | Worst unrealised | Net P&L |
+|---|---|---|---|---|---|---|
+| BTC short 2x | 96,426 → 82,520 | $1.10M | $500K | $171K | -$162K, Jan 20 | +$164K |
+| ETH short 2x | 3,325 → 1,821 | $0.65M | $313K | $50K | -$38K, Jan 17 | +$290K |
+| SOL short 2x | 200.8 → 124.5 | $0.65M | $250K | $252K | -$236K, Jan 19 | +$193K |
+| HYPE short 2x | 22.24 → 13.01 | $0.46M | $188K | $114K | -$106K, Feb 14 | +$182K |
+| BTC long 3x | 94,210 → 112,662 | $1.91M | $500K | $36K | -$15K, May 6 | +$209K |
+| ETH long 3x | 1,618 → 4,077 | $2.24M | $313K | $76K | -$65K, Apr 9 | +$1.34M |
+| SOL long 3x | 116.6 → 193.8 | $1.32M | $250K | $43K | -$37K, Apr 7 | +$450K |
+| HYPE long 3x | 12.96 → 43.45 | $2.12M | $188K | $75K | -$59K, Apr 7 | +$1.18M |
+
+BTC's ladder bids never filled (its April low was 9.8% down), so it bought at the Apr 30 close. The SOL short needed $2.4K more than it posted on Jan 19; in cross the free $1.25M covered it. On isolated margin it is liquidated even with the cap.
+
+Charts: [equity](charts/margin-cap-equity.svg), [drawdown and margin at marks](charts/margin-cap-risk.svg).
+
 ## The two moments that decide it
 
 1. **SOL squeeze, Jan 18-19.** SOL ran from 185 (Jan 9) to a 295 wick on Jan 19. The 2x isolated SOL short averaged 200.8 and was liquidated, losing its $500K margin. That one leg turned the short phase from +$1.66M (cross) into +$0.77M (isolated). Shorts in January had to sit through BTC at 112K on Jan 20 and HYPE at 28 on Jan 31 before the trend paid.

@@ -46,6 +46,16 @@ export interface FlipConfig {
   orders: Order[];
   start: string;
   end: string;
+  /**
+   * Optional cap on the margin each phase posts, in USD. Set, each phase's legs together post exactly this much at
+   * entry (notional = weight x budget x leverage), whatever the account is worth. Unset, each phase posts its whole
+   * equity at the phase's first entry.
+   */
+  marginBudgetUsd?: number;
+  /** Optional cap as a share of the equity at each phase's first entry (0.5 = half). Ignored if marginBudgetUsd is set. */
+  marginBudgetPct?: number;
+  /** Optional ceiling on initial margin at the day's closes, in USD: above it, every leg is trimmed pro rata at the close. */
+  marginCeilingUsd?: number;
 }
 
 interface Position {
@@ -120,6 +130,8 @@ export interface FlipResult {
   feesUsd: number;
   slippageUsd: number;
   fundingUsd: number;
+  /** Notional sold or covered to stay under marginCeilingUsd. */
+  trimmedNotionalUsd: number;
 }
 
 const sideOf = (p: Phase): 1 | -1 => (p === "long" ? 1 : -1);
@@ -192,6 +204,7 @@ export function runFlip(cfg: FlipConfig, series: Series): FlipResult {
   let feesUsd = 0;
   let slippageUsd = 0;
   let fundingUsd = 0;
+  let trimmedNotionalUsd = 0;
 
   const leg = (coin: string, phase: Phase): LegStats => {
     const k = key(coin, phase);
@@ -308,7 +321,8 @@ export function runFlip(cfg: FlipConfig, series: Series): FlipResult {
     // 4. Orders at this day's close: closes first, then opens.
     const todays = (ordersByDate.get(date) ?? []).slice().sort((a, b) => (a.action === b.action ? 0 : a.action === "close" ? -1 : 1));
     const preTradeEquity = equityAt((p) => bar(p.coin, date).c);
-    for (const o of todays) {
+    const runOrders = (list: Order[]) => {
+    for (const o of list) {
       const b = bar(o.coin, date);
       const ref = o.px ?? b.c;
       const sign = sideOf(o.phase);
@@ -345,7 +359,8 @@ export function runFlip(cfg: FlipConfig, series: Series): FlipResult {
         if (!refEquity.has(o.phase)) refEquity.set(o.phase, preTradeEquity);
         const lev = cfg.leverage[o.phase];
         const fill = ref * (1 + sign * slip);
-        let notional = (cfg.weights[o.coin] ?? 0) * refEquity.get(o.phase)! * lev * o.frac;
+        const sizingBase = cfg.marginBudgetUsd ?? refEquity.get(o.phase)! * (cfg.marginBudgetPct ?? 1);
+        let notional = (cfg.weights[o.coin] ?? 0) * sizingBase * lev * o.frac;
         const marginNeed = notional / lev;
         const fee = (cfg.takerBps / 10000) * notional;
         if (cfg.margin === "isolated" && marginNeed + fee > cash) notional = Math.max(0, (cash / (1 + (cfg.takerBps / 10000) * lev)) * lev);
@@ -373,6 +388,19 @@ export function runFlip(cfg: FlipConfig, series: Series): FlipResult {
         l.postedMargin += m;
         f.inQty += q;
         f.inVal += q * ref;
+      }
+    }
+    };
+    runOrders(todays);
+
+    // 4b. Margin ceiling: if initial margin at today's closes is above the ceiling, trim every leg by the same share.
+    if (cfg.marginCeilingUsd !== undefined && pos.size > 0) {
+      let imNow = 0;
+      for (const p of pos.values()) imNow += (p.qty * bar(p.coin, date).c) / p.lev;
+      if (imNow > cfg.marginCeilingUsd * 1.0001) {
+        const frac = 1 - cfg.marginCeilingUsd / imNow;
+        for (const p of pos.values()) trimmedNotionalUsd += p.qty * frac * bar(p.coin, date).c;
+        runOrders([...pos.values()].map((p) => ({ date, coin: p.coin, phase: p.phase, action: "close" as const, frac })));
       }
     }
 
@@ -474,6 +502,7 @@ export function runFlip(cfg: FlipConfig, series: Series): FlipResult {
     feesUsd,
     slippageUsd,
     fundingUsd,
+    trimmedNotionalUsd,
   };
 }
 

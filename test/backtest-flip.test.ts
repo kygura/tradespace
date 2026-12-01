@@ -84,3 +84,21 @@ describe("runFlip", () => {
     expect(r.maxDrawdownIntrabarPct).toBeCloseTo(31, 6);
   });
 });
+
+describe("margin caps", () => {
+  const up = bars([[100, 100, 100], [150, 100, 150], [150, 150, 150], [150, 150, 150]]);
+  const open: Order[] = [{ date: days[0]!, coin: "BTC", phase: "long", action: "open", frac: 1 }];
+  test("a fixed budget sizes off it, not off equity", () => {
+    // $500 of margin at 3x = $1500 notional = 15 BTC; +50% = +750.
+    const r = runFlip(cfg(open, { margin: "cross", marginBudgetUsd: 500 }), { BTC: up });
+    expect(r.legs[0]!.postedMargin).toBeCloseTo(500, 6);
+    expect(r.finalEquity).toBeCloseTo(1750, 6);
+  });
+  test("a ceiling trims the leg back to it at the close", () => {
+    // Day 2: 15 BTC at 150 = 2250 notional, 750 margin at 3x > 500, so a third is sold at 150.
+    const r = runFlip(cfg(open, { margin: "cross", marginBudgetUsd: 500, marginCeilingUsd: 500 }), { BTC: up });
+    expect(r.trimmedNotionalUsd).toBeCloseTo(750, 6);
+    expect(r.days[1]!.grossNotional).toBeCloseTo(1500, 6);
+    expect(r.finalEquity).toBeCloseTo(1750, 6);
+  });
+});
