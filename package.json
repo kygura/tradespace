@@ -20,7 +20,9 @@
     "build:web": "tsc -p tsconfig.web.json && vite build",
     "agent": "bun run src/agent/cli.ts",
     "thesis": "bun run src/thesis/cli.ts",
-    "macro": "bun run src/macro-cli.ts"
+    "macro": "bun run src/macro-cli.ts",
+    "plan:prop-flip": "bun run src/plan/prop-flip.ts",
+    "plan:five-year": "bun run src/plan/five-year.ts"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
