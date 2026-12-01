@@ -1,0 +1,31 @@
+name: propr tick
+
+# Drives the Propr ticket app's management pass (breakeven moves, invalidation cancels, cleanup).
+# Stops and targets sit on Propr itself; this only nudges the app. Each run hits /api/tick five times,
+# a minute apart, so with the 5-minute schedule the app gets about one pass a minute.
+# The endpoint needs no secret and runs at most once every 15 seconds, however often it's called.
+# It stops on its own after the tournament ends.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: propr-tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Tick every minute
+        run: |
+          if [ "$(date -u +%s)" -gt "$(date -u -d 2026-12-08T00:00:00Z +%s)" ]; then echo "Tournament over"; exit 0; fi
+          for i in 1 2 3 4 5; do
+            curl -sS -m 25 https://propr-bot.vercel.app/api/tick || true
+            echo
+            if [ "$i" -lt 5 ]; then sleep 60; fi
+          done
