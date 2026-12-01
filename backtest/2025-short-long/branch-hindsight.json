@@ -1,0 +1,99 @@
+{
+  "startDate": "2025-01-01",
+  "initialCapitalUsd": 2500000,
+  "allocations": [
+    {
+      "coin": "USDC",
+      "weightPct": 100
+    }
+  ],
+  "rebalance": "none",
+  "endDate": "2025-09-30",
+  "rollingWindowDays": 0,
+  "costs": {
+    "feeBps": 8.55,
+    "fundingAprPct": 12
+  },
+  "schedule": [
+    {
+      "date": "2025-01-01",
+      "allocations": [
+        {
+          "coin": "BTC",
+          "weightPct": 40,
+          "side": "short",
+          "leverage": 2
+        },
+        {
+          "coin": "ETH",
+          "weightPct": 25,
+          "side": "short",
+          "leverage": 2
+        },
+        {
+          "coin": "SOL",
+          "weightPct": 20,
+          "side": "short",
+          "leverage": 2
+        },
+        {
+          "coin": "HYPE",
+          "weightPct": 15,
+          "side": "short",
+          "leverage": 2
+        }
+      ],
+      "until": "2025-01-31",
+      "at": "high",
+      "ref": "BTC",
+      "note": "short the January top"
+    },
+    {
+      "date": "2025-03-01",
+      "allocations": [
+        {
+          "coin": "BTC",
+          "weightPct": 40,
+          "side": "long",
+          "leverage": 3
+        },
+        {
+          "coin": "ETH",
+          "weightPct": 25,
+          "side": "long",
+          "leverage": 3
+        },
+        {
+          "coin": "SOL",
+          "weightPct": 20,
+          "side": "long",
+          "leverage": 3
+        },
+        {
+          "coin": "HYPE",
+          "weightPct": 15,
+          "side": "long",
+          "leverage": 3
+        }
+      ],
+      "until": "2025-04-30",
+      "at": "low",
+      "ref": "BTC",
+      "note": "flip long at the bottom"
+    },
+    {
+      "date": "2025-07-01",
+      "allocations": [
+        {
+          "coin": "USDC",
+          "weightPct": 100
+        }
+      ],
+      "until": "2025-09-30",
+      "at": "high",
+      "ref": "BTC",
+      "note": "sell the summer high"
+    }
+  ],
+  "description": "2025 flip, hindsight timing (upper bound, not tradable): short 2x at BTC's highest January close, flip long 3x at BTC's lowest close Mar-Apr, sell at BTC's highest close Jul-Sep."
+}
