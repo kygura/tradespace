@@ -45,6 +45,11 @@
       "at": "2026-12-02",
       "note": "Dec 2: spot BTC ETFs -$314.4M on Dec 1, ten outflow sessions in a row (TokenPost, FXStreet, Dec 2). BTC 59,427 at 14:16 UTC after a -3.8 sigma 15m bar; Binance account L/S 2.86, HL funding 11% APR, OI flat, so longs still crowded below price. Largest long pocket 57.2-57.3K (~$34M est.). No daily close under 58.5K yet. Odds unchanged.",
       "odds": 0.75
+    },
+    {
+      "at": "2026-12-02",
+      "note": "21:30 UTC: BTC 59,412 (HL), 4H range since Dec 1 is 59,132-61,495; still no daily close under 58.5K. Crowding tell holding: Binance account L/S 3.03 at 18:15 UTC, HL funding 11% APR then, ~7% APR live. OKX liquidation bursts were small and two-sided (~$1.06M longs at 15:25, ~$1.06M shorts at 16:55). Macro block: FOMC Dec 9 hike priced 98.4%, DXY 4w +3.3%, 2 of 5 risk-off tells on; NFP Dec 4. Odds unchanged.",
+      "odds": 0.75
     }
   ],
   "nearing": true
