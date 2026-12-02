@@ -36,6 +36,11 @@
       "at": "2026-11-29",
       "note": "Added from docs/theses/week-map-2026-11-30.md (bear 30%, base 55%, bull 15%). Watcher shows HL NVDA funding 104% APR with OI flat, so longs are paying up into the event.",
       "odds": 0.3
+    },
+    {
+      "at": "2026-12-02",
+      "note": "Positioning flipped: the Nov 29 tell (HL NVDA funding over 100% APR, longs crowded) is gone. The watcher read HL funding -40% APR at 09:00 UTC (shorts paying); the live rate at 09:01 was +5.5% APR. NVDA 152.6, down from the Dec 1 4H high of 160.7 into the hearing, so part of a bear path is already in price. No bill text or prepared statements found yet; Huang's attendance unconfirmed in what was searched. Odds unchanged.",
+      "odds": 0.3
     }
   ]
 }
