@@ -40,6 +40,11 @@
       "at": "2026-11-29",
       "note": "19:00 UTC: 3.5 sigma 1h pop to 60,607 (+0.9%), through the 59.9-60.0K short clusters. Unlike the earlier pop, HL OI rose 5.8% in the hour and HL funding is 11% a year with Binance account L/S 3.14, so longs are adding leverage into the bounce while OKX shorts liquidated (~$0.8M). Bounce still inside the range low, no daily close above 62.2K; nothing here argues against the thesis. Odds unchanged.",
       "odds": 0.75
+    },
+    {
+      "at": "2026-12-02",
+      "note": "Dec 2: spot BTC ETFs -$314.4M on Dec 1, ten outflow sessions in a row (TokenPost, FXStreet, Dec 2). BTC 59,427 at 14:16 UTC after a -3.8 sigma 15m bar; Binance account L/S 2.86, HL funding 11% APR, OI flat, so longs still crowded below price. Largest long pocket 57.2-57.3K (~$34M est.). No daily close under 58.5K yet. Odds unchanged.",
+      "odds": 0.75
     }
   ],
   "nearing": true

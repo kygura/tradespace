@@ -41,6 +41,11 @@
       "at": "2026-12-02",
       "note": "Positioning flipped: the Nov 29 tell (HL NVDA funding over 100% APR, longs crowded) is gone. The watcher read HL funding -40% APR at 09:00 UTC (shorts paying); the live rate at 09:01 was +5.5% APR. NVDA 152.6, down from the Dec 1 4H high of 160.7 into the hearing, so part of a bear path is already in price. No bill text or prepared statements found yet; Huang's attendance unconfirmed in what was searched. Odds unchanged.",
       "odds": 0.3
+    },
+    {
+      "at": "2026-12-02",
+      "note": "Hearing confirmed: Senate Banking, Thu Dec 3 10:00 ET (15:00 UTC), Dirksen 106, Huang the only witness (banking.senate.gov). Coverage on Dec 2 adds a chip-diversion and alleged-spy angle (Huang says he gave no confidential information). Positioning: HL NVDA funding back to +5.5% APR at 14:16 UTC after the -40% read at 09:00, NVDA 154.6 (-2.3% 24h). No bill text found yet. Odds unchanged.",
+      "odds": 0.3
     }
   ]
 }
