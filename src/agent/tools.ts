@@ -9,6 +9,9 @@ import { InputError } from "../core/risk.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
 import { thesisService } from "../thesis/service.ts";
 import { getMacro } from "../macro.ts";
+import { goalService } from "../goals/service.ts";
+import { seedGoals } from "../goals/seed.ts";
+import { CADENCES, GATE_CHECK_KINDS, HORIZONS, NODE_KINDS, NODE_STATUSES, OP_NAMES } from "../goals/contract.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { REASON_MAX, VERDICTS } from "../verdicts/record.ts";
@@ -163,11 +166,64 @@ export const TOOLS: Tool[] = [
     name: "macro_read",
     title: "Macro block",
     description:
-      "The keyless macro block as code-computed numbers, so the routine does not web-search them: Fed policy and funding rates, the Treasury curve, Fed net liquidity, the dollar, HY spreads and VIX/MOVE, stablecoin supply, ECB/BoJ/M2, the last CPI and NFP, the next FOMC/CPI/NFP and Polymarket's FOMC odds. Every value carries its as-of date; changes and z-scores run over each series' own history. `lines` is the text, `tells` the risk-off count (on of those with inputs), `gaps` the sources that failed (a dead source is missing, never an error). Cached in-process for 30 minutes (`cachedAt` set when served from it); `fresh` refetches.",
+      "The keyless macro block as code-computed numbers, so the routine does not web-search them: Fed policy and funding rates, the Treasury curve, Fed net liquidity, the dollar, HY spreads and VIX/MOVE, stablecoin supply, ECB/BoJ/M2, the last CPI and NFP, the next FOMC/CPI/NFP and Polymarket's FOMC odds. Every value carries its as-of date; changes and z-scores run over each series' own history. `lines` is the text, `tells` the risk-off count (on of those with inputs), `gate` the macro gate (seven conditions plus ETF and stablecoin confirmations, open count, phase 1-4 and weekly reads; it times the build-up and the dry-powder deployment and never decides whether the prop accounts trade now), `gaps` the sources that failed (a dead source is missing, never an error). Cached in-process for 30 minutes (`cachedAt` set when served from it); `fresh` refetches.",
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({ fresh: { type: "boolean", description: "Skip the 30-minute cache." } }),
     run: (a, c) => getMacro(c.fetch ?? fetch, new Date(c.now?.() ?? Date.now()), a.fresh === true || a.fresh === "1" || a.fresh === "true"),
+  },
+  {
+    name: "goals_list",
+    title: "List goals",
+    description:
+      "His goals in Tradespace: each a live tree of nodes on three horizons (long, mid, short): objectives, milestones, theses, trade proposals (asset, side, timeframe, entry, stop, targets) and actions, each with a review cycle, machine checks and the options still open. Returns id, title, status and when each last changed. The five-year prop trading plan is the first (id five-year).",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({}),
+    run: async (_a, c) => {
+      await seedGoals(c.kv, c.now ?? Date.now).catch(() => false);
+      return { goals: await goalService(c.kv, c.now ?? Date.now).list() };
+    },
+  },
+  {
+    name: "goal_read",
+    title: "Read a goal",
+    description:
+      "One goal: its statement, every node (id, parent, kind, horizon, title, body, cadence, status, due, proposal, thesis_ref, checks with their live state, value and time, options with the chosen one, last review), `due` (node ids whose review cycle came round), `nextReview`, the revision log (who changed what and why) and the tail of his conversation with the goal on the page. Check states are written by code: tape checks every 15 minutes by the watch, gate checks daily against the macro gate. A check going true/false queues a `goal_check` desk event; due nodes queue a daily `goal_review`.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({ id: str("The goal id (goals_list).") }, ["id"]),
+    run: async (a, c) => {
+      const g = goalService(c.kv, c.now ?? Date.now);
+      const id = String(a.id ?? "");
+      return { goal: await g.view(id), chat: (await g.chat(id)).slice(-20) };
+    },
+  },
+  {
+    name: "goal_create",
+    title: "Create a goal",
+    description: "A new, empty goal: {title, statement}. Decompose it next with goal_revise (add_node ops), from what he said.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: obj({ title: str("Short name for the goal."), statement: str("The goal in his words: what, by when, with what.") }, ["title"]),
+    run: (a, c) => goalService(c.kv, c.now ?? Date.now).create({ title: a.title, statement: a.statement ?? "" }, "agent"),
+    statusOf: () => 201,
+  },
+  {
+    name: "goal_revise",
+    title: "Revise a goal",
+    description: `Change a goal's tree from what you and he settled: {id, reason, ops}, applied in order, all or none, logged as one revision by "agent". Ops: update_goal {title?, statement?, status?}; add_node {ref?, parent?, kind: ${NODE_KINDS.join("|")}, horizon: ${HORIZONS.join("|")}, title, body?, cadence?: ${CADENCES.join("|")}, due?: YYYY-MM-DD, proposal? {asset, side: long|short, timeframe: 15m|1h|4h|1d|1w, entry, stop?, targets?, size?, expires?} (proposal nodes only), thesis_ref?: "asset:BTC"|"theme:<slug>", checks?: [{text, check}], options?: [text]} (a ref names the node for later ops in the same call); update_node {node, any of parent, kind, horizon, title, body, cadence, status: ${NODE_STATUSES.join("|")}, due, proposal, thesis_ref}; remove_node {node}; add_check {node, text, check}; remove_check {node, check}; set_options {node, options}; choose_option {node, option} (only on his word); review {node, note?} (stamps a review; use it after reviewing a node from a goal_review event). A check is the thesis ledger's (see thesis_revise) or a gate check: ${GATE_CHECK_KINDS.join(", ")} ({op, count 0-7} | {key, state: open|closed} | {phase 1-4}); TRUE when its text holds. Never invent facts or levels he did not give or the tape does not show; proposals are never orders.`,
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: obj(
+      {
+        id: str("The goal id."),
+        reason: str("Why, in one line."),
+        ops: { type: "array", items: { type: "object", properties: { op: { type: "string", enum: [...OP_NAMES] } }, required: ["op"] }, description: "The ops, as described." },
+      },
+      ["id", "reason", "ops"],
+    ),
+    run: (a, c) => goalService(c.kv, c.now ?? Date.now).revise(String(a.id ?? ""), { reason: a.reason, ops: a.ops }, "agent"),
   },
   {
     name: "journal_add_entry",

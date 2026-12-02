@@ -32,6 +32,11 @@
       "schedule": "7 * * * *",
       "path": "/api/cron/session-end",
       "requestMethod": "GET"
+    },
+    "goals": {
+      "schedule": "10 12 * * *",
+      "path": "/api/cron/goals",
+      "requestMethod": "GET"
     }
   }
 }

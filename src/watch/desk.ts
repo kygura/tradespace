@@ -1,7 +1,7 @@
 // The watch tick's part on the desk's store (src/watch-cli.ts runs it after measuring): the stop-out locks, the signal
 // queue and its wake, and the thesis pass, each spending as few store commands as it can (the store and the routine
 // are on free tiers). A quiet tick (nothing fired, no open thesis) is one command: the versions of the queue and of the
-// thesis index together (Kv.versions). The cooldown is read only when something fired; the thesis pass runs every tick
+// thesis index together (Kv.versions). The goals' tape pass runs every 15 minutes (src/goals/recheck.ts). The cooldown is read only when something fired; the thesis pass runs every tick
 // while a thesis is open (its claims are checked against each tick's tape), and otherwise only when the ledger's index
 // moved, or once an hour.
 import { cooldownView, readCooldown } from "../journal/cooldown.ts";
@@ -9,6 +9,7 @@ import type { Kv } from "../journal/store.ts";
 import type { Fetch } from "../http.ts";
 import { thesisPass, type RecheckOpenResult, type ThesisPassDeps } from "../thesis/recheck.ts";
 import { INDEX_KEY } from "../thesis/store.ts";
+import { GOALS_TAPE_EVERY_MS } from "../goals/recheck.ts";
 import type { BreadthState } from "./breadth.ts";
 import { WatchQueue, toQueued, type SignalPayload } from "./queue.ts";
 import { applyCooldown } from "./run.ts";
@@ -46,14 +47,18 @@ export type DeskTickInput = {
   breadth?: BreadthState;
   /** The thesis pass for this tick's tape; the desk decides whether it runs. */
   theses?: () => Promise<ThesisResult>;
+  /** The goals' tape pass (src/goals/recheck.ts), run at most every GOALS_TAPE_EVERY_MS; returns its log line. */
+  goals?: () => Promise<string>;
 };
 
-export type DeskTick = { queued: number; call: WakeCall | null; woke: string; wakes: number; theses: string };
+export type DeskTick = { queued: number; call: WakeCall | null; woke: string; wakes: number; theses: string; goals: string };
 
 export class WatchDesk {
   readonly queue: WatchQueue;
   /** The last thesis pass: open count (for the idle wake), whether it found nothing to watch, the index version then. */
   #thesis = { open: 0, settled: false, index: -1, at: -Infinity };
+  /** When the goals' tape pass last ran. */
+  #goalsAt = -Infinity;
 
   constructor(
     readonly kv: Kv,
@@ -109,6 +114,14 @@ export class WatchDesk {
           g.settled = false;
         }
     }
-    return { queued: t.payloads.length, call, woke, wakes, theses };
+    let goals = "off";
+    if (t.goals) {
+      if (t.now - this.#goalsAt < GOALS_TAPE_EVERY_MS) goals = "not due";
+      else {
+        this.#goalsAt = t.now;
+        goals = await t.goals().catch((err: unknown) => `failed: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+    return { queued: t.payloads.length, call, woke, wakes, theses, goals };
   }
 }
