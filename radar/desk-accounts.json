@@ -81,5 +81,5 @@
     }
   ],
   "_proprEvalPricesNote": "One-time USD fee per Propr challenge, paid in USDC. Verified on propr.xyz/rules (rulebook v1.0) on 3 Dec 2026. Keys: size-plan. 1-Step Classic 10% target / 6% static DD; Pro 12% / 5%; Turbo 9% / 3%; all 3% daily. Classic 2-Step 5% then 10%, 5% daily, 8% trailing DD.",
-  "payoutNote": "Breakout pays only profit made on the funded account (not eval profit): 80% on both accounts (owner, 3 Dec 2026), $50 minimum, USDC ERC-20, a payout resets the balance. Funded caps: Breakout $200K across all accounts, Propr $300K per trader."
+  "payoutNote": "Breakout pays only profit made on the funded account (not eval profit): 80% on both accounts (owner, 3 Dec 2026), $50 minimum, USDC ERC-20, a payout resets the balance. Funded caps: Breakout $200K across all accounts, Propr: challenge accounts $200K of account value at once, funded accounts $300K of balance (propr.xyz/rules section 17)."
 }

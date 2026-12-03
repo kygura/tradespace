@@ -43,7 +43,7 @@ export function proprRules(plan: string = "classic", stage: Stage = "eval"): Eva
     maxPositionUsdByCoin,
     minTradingDays: 0,
     consistencyPct: null,
-    source: `Verified 3 Dec 2026 on propr.xyz/rules (rulebook v1.0) and /facts: 1-Step daily loss 3% of the 00:00 UTC start-of-day balance, equity-based, no grace; static floor (Classic 6%, Pro 5%, Turbo 3%), targets Classic 10%, Pro 12%, Turbo 9%; target counts equity. Funded: same limits, 80% split, on-demand USDC payouts ($20 min, within 24h), all positions closed first, full sweep resets balance. Leverage chosen up to BTC/ETH/SOL 10x, other crypto 2x. Banned: opposite hedging across Propr accounts or against outside venues (correlated assets included), account cycling, multi-account use from one household/IP by different people. $300K funded cap per trader.`,
+    source: `Verified 3 Dec 2026 on propr.xyz/rules (rulebook v1.0) and /facts: 1-Step daily loss 3% of the 00:00 UTC start-of-day balance, equity-based, no grace; static floor (Classic 6%, Pro 5%, Turbo 3%), targets Classic 10%, Pro 12%, Turbo 9%; target counts equity. Funded: same limits, 80% split, on-demand USDC payouts ($20 min, within 24h), all positions closed first, full sweep resets balance. Leverage chosen up to BTC/ETH/SOL 10x, other crypto 2x. Banned: opposite hedging across Propr accounts or against outside venues (correlated assets included), account cycling, multi-account use from one household/IP by different people. Aggregate caps per trader: challenge accounts $200K of account value, funded accounts $300K of balance (rulebook section 17).`,
   };
 }
 

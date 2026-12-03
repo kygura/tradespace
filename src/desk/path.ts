@@ -7,8 +7,10 @@ export interface PathOpts {
   payoutSplitPct?: number;
   /** USD price per Propr evaluation size, e.g. {"25k": 250}; null/missing = unknown (placeholders in radar/desk-accounts.json). */
   proprEvalPrices?: Record<string, number | null>;
-  /** Propr funds at most this much account value per trader across accounts (default 300,000); existing propr accounts count. */
-  proprCapUsd?: number;
+  /** Propr's aggregate limits per trader (rulebook section 17): challenge accounts up to 200,000 of account value at once,
+   * funded accounts up to 300,000 of balance. Existing Propr accounts count against them. */
+  proprChallengeCapUsd?: number;
+  proprFundedCapUsd?: number;
   /** USDC already withdrawn and sitting in the owner's wallet. */
   usdcInWallet?: number;
   /** Firm days with a fill or close, per account id (ledger's daysTraded). */
@@ -65,7 +67,9 @@ export function pathStatus(accounts: DeskAccount[], states: AccountState[], opts
   }
   const fromPayouts = out.reduce((t, x) => t + x.payoutNowUsd, 0);
   const usdc = Math.round((fromPayouts + (opts.usdcInWallet ?? 0)) * 100) / 100;
-  const capLeft = (opts.proprCapUsd ?? 300_000) - accounts.filter((a) => a.platform === "propr" && a.enabled).reduce((t, a) => t + a.size, 0);
+  const sizeOf = (stage: string) => accounts.filter((a) => a.platform === "propr" && a.enabled && a.stage === stage).reduce((t, a) => t + a.size, 0);
+  // A new challenge needs room under the challenge cap now, and under the funded cap once every open challenge passes.
+  const capLeft = Math.min((opts.proprChallengeCapUsd ?? 200_000) - sizeOf("eval"), (opts.proprFundedCapUsd ?? 300_000) - sizeOf("funded") - sizeOf("eval"));
   const propr = Object.entries(opts.proprEvalPrices ?? {}).map(([size, price]) => {
     const p = typeof price === "number" && price > 0 ? price : null;
     const k = Number(/^(\d+(?:\.\d+)?)k/i.exec(size)?.[1] ?? NaN) * 1000;
