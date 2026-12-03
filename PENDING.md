@@ -39,6 +39,9 @@ is about $2.34 / month with its volume). The monolith is one app; with `propr-ag
   by hand. Fix in `src/desk/ledger.ts` (fill from history).
 - Propr: one account per process (`PROPR_ACCOUNT_ID`), and only balance and equity are synced, not positions. With
   accounts as profiles, a second Propr account needs the account id per account in `radar/desk-accounts.json`.
+- `eventBlackout` (on in the `breakout-eval` profile) is not enforced yet: `entryGate` (src/desk/windows.ts) is never
+  called, so `sizeOpen` gets no gate. Wire it in `src/desk/tools.ts` with the calendar (`loadEvents`, src/intel/events.ts)
+  read hourly into the desk's context.
 - The server's `/api/desk/*` has no page yet: buttons on the web frontend (status, fill, skip) would beat a Shortcut.
 - Minimum stop is 1.0 × 1h ATR (`DESK_MIN_STOP_ATR`). Consider 1.5 for hand-placed tickets, at the cost of fewer
   tickets.

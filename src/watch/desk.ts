@@ -11,7 +11,7 @@ import { thesisPass, type RecheckOpenResult, type ThesisPassDeps } from "../thes
 import { INDEX_KEY } from "../thesis/store.ts";
 import { GOALS_TAPE_EVERY_MS } from "../goals/recheck.ts";
 import type { BreadthState } from "./breadth.ts";
-import { WatchQueue, toQueued, type SignalPayload } from "./queue.ts";
+import { WatchQueue, toQueued, type QueuedSignal, type SignalPayload } from "./queue.ts";
 import { applyCooldown } from "./run.ts";
 import type { RadarEvent, Severity } from "./types.ts";
 import { atOrAbove, queueWake, routineWent, wake, type WakeCall, type WakeConfig } from "./wake.ts";
@@ -49,6 +49,8 @@ export type DeskTickInput = {
   theses?: () => Promise<ThesisResult>;
   /** The goals' tape pass (src/goals/recheck.ts), run at most every GOALS_TAPE_EVERY_MS; returns its log line. */
   goals?: () => Promise<string>;
+  /** Desk items the watch itself queues with the signals: its volatility-window items (src/watch/windows.ts). */
+  items?: QueuedSignal[];
 };
 
 export type DeskTick = { queued: number; call: WakeCall | null; woke: string; wakes: number; theses: string; goals: string };
@@ -82,7 +84,7 @@ export class WatchDesk {
    * when the routine definitely refused it), then the thesis pass when it is due. */
   async tick(t: DeskTickInput): Promise<DeskTick> {
     const s = await this.queue.sync(
-      t.payloads.map(toQueued),
+      [...t.payloads.map(toQueued), ...(t.items ?? [])],
       { regime: t.regime, profiles: t.profiles, at: t.generatedAt, fired: t.fired, ...(t.breadth ? { breadth: t.breadth } : {}) },
       { now: t.now, also: [INDEX_KEY], decide: (q) => queueWake(q.items, t.now, q.lastWakeAt ? Date.parse(q.lastWakeAt) : undefined, t.cfg, this.#thesis.open > 0) },
     );
@@ -122,6 +124,6 @@ export class WatchDesk {
         goals = await t.goals().catch((err: unknown) => `failed: ${err instanceof Error ? err.message : err}`);
       }
     }
-    return { queued: t.payloads.length, call, woke, wakes, theses, goals };
+    return { queued: t.payloads.length + (t.items?.length ?? 0), call, woke, wakes, theses, goals };
   }
 }

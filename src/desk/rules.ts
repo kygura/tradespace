@@ -94,6 +94,7 @@ export function parseAccount(raw0: unknown, profiles: Record<string, RiskProfile
     bufferPct: num(p.bufferPct, w("policy.bufferPct"), -1),
     minRR: num(p.minRR, w("policy.minRR")),
     protectNearTargetPct: num(p.protectNearTargetPct, w("policy.protectNearTargetPct"), -1),
+    ...(p.eventBlackout === undefined ? {} : { eventBlackout: p.eventBlackout === true ? true : p.eventBlackout === false ? false : fail(`${w("policy.eventBlackout")} must be true or false`) }),
   };
   if (policy.riskPctPerTrade > 2) fail(`${w("policy.riskPctPerTrade")} ${policy.riskPctPerTrade}% is too high for a prop account (eval or funded: the same daily limit and floor apply)`);
   const plan = str(r.plan, w("plan"));

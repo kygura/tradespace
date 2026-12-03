@@ -1,6 +1,7 @@
 // Pure risk maths for the desk: day boundaries, room under each firm limit, order sizing, intent checks.
 // No I/O. All money in USD, all prices in the same unit as `marks`.
 import { DAY, FEE } from "../journal/firms.ts";
+import type { EntryGate } from "./windows.ts";
 import type { AccountState, DeskAccount, Intent, OpenPosition, Room, Side, SizingResult, Ticket } from "./types.ts";
 
 export type Marks = Record<string, number>;
@@ -95,11 +96,14 @@ export function ladderAvg(l: { price: number; qtyFrac: number }[] | undefined): 
   return l.reduce((t, r) => t + r.price * r.qtyFrac, 0) / w;
 }
 
-/** Size an "open" intent. `all` = states of every desk account (for the hedge ban); defaults to just this one. */
-export function sizeOpen(a: DeskAccount, s: AccountState, intent: Extract<Intent, { kind: "open" }>, marks: Marks = {}, all: AccountState[] = [s]): SizingResult {
+/** Size an "open" intent. `all` = states of every desk account (for the hedge ban); defaults to just this one. `gate`:
+ * the volatility-window gate at the time of sizing (src/desk/windows.ts entryGate); it refuses only for an account whose
+ * policy sets eventBlackout, and otherwise adds its warnings. */
+export function sizeOpen(a: DeskAccount, s: AccountState, intent: Extract<Intent, { kind: "open" }>, marks: Marks = {}, all: AccountState[] = [s], gate?: EntryGate | null): SizingResult {
   const checks: string[] = [];
   const { coin, side, stop } = intent;
   if (!a.enabled) return refuse(`account ${a.id} is disabled`);
+  if (gate?.blackout && a.policy.eventBlackout) return refuse(gate.blackout, [], gate.warnings);
   const avg = ladderAvg(intent.ladder);
   if (avg === "bad") return refuse("ladder rungs need positive prices and fractions");
   // A ladder is sized at its qty-weighted average entry: the risk to the stop is the planned one once every rung fills.
@@ -126,7 +130,7 @@ export function sizeOpen(a: DeskAccount, s: AccountState, intent: Extract<Intent
   checks.push(`R:R ${rr.toFixed(2)} (fees in)`);
 
   const rm = room(a, s, marks);
-  const warnings = [...rm.warnings];
+  const warnings = [...rm.warnings, ...(gate?.warnings ?? [])];
   if (rm.dailyUsd <= 0 || rm.floorUsd <= 0) return refuse(`no room: daily $${rm.dailyUsd}, floor $${rm.floorUsd}`, checks, warnings);
   const buffer = (a.size * a.policy.bufferPct) / 100;
   const avail = Math.min(rm.dailyUsd, rm.floorUsd) - buffer;
@@ -200,9 +204,9 @@ export interface IntentCheck {
 const bad = (reason: string): IntentCheck => ({ ok: false, reason, checks: [], warnings: [] });
 
 /** Rule-check a non-open intent: a stop may only tighten, reduce and close must name a live position, cancel a pending ticket. */
-export function checkIntent(a: DeskAccount, s: AccountState, intent: Intent, marks: Marks = {}, all: AccountState[] = [s]): IntentCheck {
+export function checkIntent(a: DeskAccount, s: AccountState, intent: Intent, marks: Marks = {}, all: AccountState[] = [s], gate?: EntryGate | null): IntentCheck {
   if (intent.kind === "open") {
-    const z = sizeOpen(a, s, intent, marks, all);
+    const z = sizeOpen(a, s, intent, marks, all, gate);
     return { ok: z.ok, reason: z.reason, checks: z.checks, warnings: z.warnings };
   }
   if (intent.kind === "cancel") {

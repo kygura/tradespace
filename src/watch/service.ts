@@ -17,7 +17,9 @@ import { parseNarrative, type Narrative } from "./narratives.ts";
 import { ghConfig, listDir, parseZones, readFile, signalPath, stateJson, writeSignal } from "./publish.ts";
 import { tick } from "./run.ts";
 import { emptyWatchState, type RadarEvent, type WatchState, type ZonesFile } from "./types.ts";
-import { atOrAbove, wakeConfig } from "./wake.ts";
+import { atOrAbove, isQuiet, wakeConfig } from "./wake.ts";
+import { loadEvents, type CalEvent } from "../intel/events.ts";
+import { DEFAULT_WINDOW_WAKE, windowItems } from "./windows.ts";
 import { seedFired, type SignalPayload } from "./queue.ts";
 import { WatchDesk, runThesisPass } from "./desk.ts";
 import { tapeFromTick } from "../thesis/checks.ts";
@@ -228,6 +230,17 @@ async function refreshNarratives(venues: Record<string, string>) {
   }
 }
 
+/** The event calendar (src/intel/events.ts: macro.ts's releases and radar/events.json), re-read hourly; the last good
+ * copy stays. The window keys already queued by this process (src/watch/windows.ts), so a moment is queued once. */
+let calendar: { at: number; events: CalEvent[]; note: string } | null = null;
+const windowSent = new Set<string>();
+async function refreshCalendar(now: number, venues: Record<string, string>) {
+  if (calendar && now - calendar.at < REGIME_TTL_MS) return;
+  const c = await loadEvents(env).catch((err: unknown) => ({ events: calendar?.events ?? [], note: `failed: ${err instanceof Error ? err.message : err}` }));
+  calendar = { at: now, events: c.events, note: c.note };
+  venues.calendar = c.note.startsWith("failed") ? c.note : "ok";
+}
+
 /** The higher-timeframe regime (src/regime.ts, the scan's own read), refreshed hourly. */
 async function refreshRegime(now: number, venues: Record<string, string>) {
   if (regime && now - regime.at < REGIME_TTL_MS && Math.floor(regime.at / 86_400_000) === Math.floor(now / 86_400_000)) return;
@@ -251,6 +264,7 @@ async function runTick() {
   const assets = active();
   const { raws, venues, markets, dexes } = await collect(assets, env, cache, fetch, now);
   await refreshRegime(now, venues);
+  await refreshCalendar(now, venues);
   Object.assign(venues, nvenues);
   if (desk && !seeded && !dry) {
     try {
@@ -298,9 +312,12 @@ async function runTick() {
       novelNote = `failed: ${err instanceof Error ? err.message : err}`;
     }
   }
+  // Volatility windows (src/watch/windows.ts): a session window or a release about to start or just past queues one
+  // "window" item, which wakes the routine past the floor (wake.ts).
+  const win = windowItems(now, calendar?.events ?? [], { cfg: { ...DEFAULT_WINDOW_WAKE, ...control.config.wake.windows }, quiet: isQuiet(now, wcfg), sent: windowSent, signals: events });
   const failed = Object.entries(venues).filter(([, v]) => v !== "ok").map(([k]) => k);
   if (dry) {
-    console.log(JSON.stringify({ generatedAt: t.generatedAt, venues, control: control.notes, regime: regime?.value ?? null, coins: t.coins, events, breadth: wide, fired: [...fired, ...wide].map((e) => signalPath(e)) }, null, 2));
+    console.log(JSON.stringify({ generatedAt: t.generatedAt, venues, control: control.notes, regime: regime?.value ?? null, coins: t.coins, events, breadth: wide, windows: win.items.map((x) => x.text), fired: [...fired, ...wide].map((e) => signalPath(e)) }, null, 2));
     return;
   }
   const payloads: SignalPayload[] = [...fired, ...wide, ...novel].map((e) => ({
@@ -331,7 +348,7 @@ async function runTick() {
   let woke = "no desk store";
   let theses = "off (no desk store)";
   let goals = "off (no desk store)";
-  const queued = desk ? payloads.length : 0;
+  const queued = desk ? payloads.length + win.items.length : 0;
   let tapeMemo: ReturnType<typeof tapeFromTick> | null = null;
   const tape = () => (tapeMemo ??= tapeFromTick(now, t.coins, raws, state.hlOi));
   if (desk) {
@@ -345,10 +362,13 @@ async function runTick() {
         profiles: control.profiles,
         fired: state.fired,
         breadth: breadth ?? undefined,
+        items: win.items,
         theses: () => runThesisPass({ kv: deskKv!, now, tape: tape(), fired, dir: gh?.dir, push: queueBreaks(deskKv!), log }),
         goals: () => goalsPass({ kv: deskKv!, now, sources: { tape: tape() } }).then(passLine),
       });
       woke = d.woke;
+      if (windowSent.size > 500) windowSent.clear(); // the queue dedupes by id anyway
+      for (const k of win.keys) windowSent.add(k);
       theses = d.theses;
       goals = d.goals;
       budget.wakes += d.wakes;

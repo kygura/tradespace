@@ -106,6 +106,19 @@ curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/macro"   # {asOf, lines[]
 - `tells.on` of `tells.of` are the risk-off conditions that hold (net liquidity falling over 4 weeks, HY +25 bp over 4 weeks, VIX/MOVE z at 2 or more, dollar +2% over 4 weeks, FOMC hike odds at 60% or more). Three or more on, or a FOMC/CPI/NFP print inside a call's window, goes in the call's reason as a fact, never as a verdict.
 - Web search stays for what the block does not carry: the cause of a move, consensus for a print, news. If the call fails, carry on without macro and say so in one line.
 
+## Volatility windows: where the clock is
+
+Market opens and closes (Asia, Europe, US cash, CME's weekly open and close), scheduled releases (FOMC, CPI, NFP, and ECB, BoJ, PCE, earnings in `radar/events.json`) and the watch's outliers (`move_2sigma`, `liq_burst`, `oi_drop` of the last hour) are one vocabulary, computed by code (docs/sessions.md has what each measured). Read it once per run, next to the macro block:
+
+```bash
+curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/windows"   # {state: event|outlier|session|quiet, active[], next[], blackout, lines[]}
+```
+
+- Open the summary with one line from `lines`: the window now and what comes next ("US open (NYSE) in 25m; US CPI (high) in 2h10m").
+- `blackout` set: a high-impact release is within 30 minutes before to 15 minutes after. Give no new entry order for a manual account until it ends; say when it ends. Stops and exits only.
+- In an event or session window a stop inside the last hour's range is noise: give orders whose stops allow for it, or say to wait for the window to pass.
+- Before a high-impact release, say what the print could do to each open position and order.
+
 ## Per run
 
 Watcher run:
@@ -114,7 +127,7 @@ Watcher run:
    - `breadth` items (severity low, listed last) are markets outside the watch list that the hourly breadth sweep flagged (`facts.flags`: mover, volume, oi_cap, listing, rank; `facts.market` holds the numbers; no snapshot; the coin is the Hyperliquid name, `xyz:` for trade.xyz). Skim them as a group and look closer only where a take could apply; each still gets a verdict, a one-line pass is fine.
    - `novelty` items are markets whose closed daily bar set a feature beyond its whole Hyperliquid history (`facts.features`: `ret(7)`, `rv5to60`, `vol_x`, `funding_apr(7)`, `funding_z90`, each with its value and the history's min and max; `facts.bar` is the UTC day). Low with one feature, medium with two or more. "Never been here" is context, not a direction: say what it is and verdict it like any other item.
    - `snapshot.trap`, and `facts.trap` on `move_2sigma` and `crowded_asymmetry` items, is the 24h trap score (0-100, higher = more of the move rests on positioning that can unwind) with the components that scored. It informs the verdict; it is not a rule.
-   - Desk events (no `event` or `snapshot` in the payload; what their writer knew is in `payload.detail`; `coin` is empty for an event on no coin) are handled in "Desk events" below: `thesis_break`, `order_proposed`, `order_failed`, `order_placed`, `executor_halted`, `idea`, `idea_below_bar`, `scan_unsaved`, `gate_change`, `goal_check`, `goal_review`, `manual_order`, `limit_breach`.
+   - Desk events (no `event` or `snapshot` in the payload; what their writer knew is in `payload.detail`; `coin` is empty for an event on no coin) are handled in "Desk events" below: `thesis_break`, `order_proposed`, `order_failed`, `order_placed`, `executor_halted`, `idea`, `idea_below_bar`, `scan_unsaved`, `gate_change`, `goal_check`, `goal_review`, `window`, `manual_order`, `limit_breach`.
 2. Research the whole batch in one pass: group it by asset, weigh it as above, decide a verdict per signal (next section), then give the orders.
 3. After the summary is written, ack exactly the ids you reviewed, each signal and each `idea` or `idea_below_bar` with its verdict; the other desk events are acked with no verdict: `curl -sS -X POST "$BASE/api/v1/signals/ack" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{"ids":["<id>","..."],"verdicts":{"<id>":{"verdict":"take","side":"long","kill":2900,"target":3200,"reason":"<one line: the cause and why>"}}}'`. Unacked signals come back in a later wake, so ack only what you covered. If the ack fails, say so in one summary line; do not retry in a loop.
    - 200: acked, and the verdicts recorded (`verdicts.recorded`; one already on file for that signal is kept and listed under `verdicts.already`).
@@ -146,6 +159,7 @@ Desk events (in the same batch, acked the same way):
 7. `goal_review` (low): nodes of one of his goals came due on their review cycle. `payload.detail` has `goalId` and `due[]`. Read the goal (`GET /api/v1/goals/<goalId>`, which also carries his recent chat with it), then review each due node against live data (the batch's tape, `GET /api/v1/macro`, the theses): does its body still hold, are its levels still where the tape is, has a milestone's date or condition moved? Write what you find with one `POST /api/v1/goals/<goalId>/revise` `{reason, ops}`: a `review` op on every due node with a one-line note, plus `update_node` or `add_node` ops only where data changed the picture (a level the tape moved, a proposal whose setup died, a new short or long the thesis now implies, longs and shorts weighed alike). Never choose an option for him, never mark a goal met or dropped, never place or size an order. Say in one line per goal what you revised. Ack with no verdict.
 8. `manual_order` (high): the desk loop (`src/desk/`) sized and rule-checked an order for a Breakout evaluation account, which has no API, so the owner places it by hand. `payload.detail` has the ticket text. Repeat it verbatim in one line: account, coin, side, order type and price, qty in coin and USD, fixed leverage, stop, targets, $ risk, ticket id and expiry. Say whether you would place it given the batch; you cannot place it. Ack with no verdict.
 9. `limit_breach` (high): a Breakout account is at or past its daily loss limit, its drawdown floor, or its profit target. Lead the summary with it: account, which limit, room left, and the action in the text (close, stop for the day, or confirm the pass). Ack with no verdict.
+10. `window` (medium for a session, high for a high-impact release): a volatility window is about to start or a release's blackout just ended (src/watch/windows.ts). `payload.detail.lines` is the windows read at that moment. Before an open or a release: review open positions, working orders and theses against what the window can do, and say what to do before it (tighten, cancel, wait). After a release: read the print and the move, and give the orders the batch supports now the blackout is over. Ack with no verdict.
 
 Orders, on every run that has a setup:
 

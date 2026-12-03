@@ -49,6 +49,9 @@ export interface DeskAccount {
     minRR: number;
     /** Once within this % of the target, risk scales down so a single loss cannot undo the pass. */
     protectNearTargetPct: number;
+    /** Refuse new open tickets inside a high-impact release's blackout (src/intel/events.ts, T-30m..T+15m): a manual
+     * order typed before the print can fill on it. Off when absent. */
+    eventBlackout?: boolean;
   };
   enabled: boolean;
 }

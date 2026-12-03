@@ -17,6 +17,9 @@ import { userTheses } from "../thesis/legacy.ts";
 import { readRuns } from "../journal/today.ts";
 import { IntelStore } from "../intel/store.ts";
 import type { RegimeThesis } from "../intel/core/types.ts";
+import { loadEvents } from "../intel/events.ts";
+import { isOutlierKind, windowsNow, type WindowsNow } from "../intel/windows.ts";
+import { readQueue } from "../watch/queue.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -33,6 +36,9 @@ export type DeskContext = {
   theses: Array<Thesis & { stale: boolean }>;
   /** The living regime thesis (src/intel/), compact; absent when none has been written. */
   regime_thesis?: ReturnType<typeof compactThesis> | null;
+  /** The volatility windows (src/intel/windows.ts): session edges, scheduled releases and the watch's outliers of the
+   * last hour; what comes next. Null when the calendar could not be read. */
+  windows?: Pick<WindowsNow, "state" | "lines" | "blackout"> | null;
 };
 
 /** The regime thesis as the desk note reads it: the call, its lines and levels, the field's lean. */
@@ -82,13 +88,25 @@ export const marketLine = (coin: string, c: HlCtx): MarketLine => ({
   volume_24h_usd: Math.round(c.dayNtlVlm),
 });
 
+/** The volatility windows now: the calendar (macro releases and radar/events.json) and the queue's outlier signals. */
+export async function readWindows(kv: Journal["kv"], env: Env, now: number, f?: Fetch): Promise<DeskContext["windows"]> {
+  try {
+    const [{ events }, signals] = await Promise.all([loadEvents(env, f), readQueue(kv).then((q) => q.queue.items.filter((x) => isOutlierKind(x.kind)), () => [])]);
+    const w = windowsNow(now, { events, signals });
+    return { state: w.state, lines: w.lines, blackout: w.blackout };
+  } catch {
+    return null;
+  }
+}
+
 export async function gatherContext(deps: ContextDeps): Promise<{ ctx: DeskContext; regime: MarketRegime | null }> {
   const { journal, now } = deps;
-  const [d, meta, runs, thesis] = await Promise.all([
+  const [d, meta, runs, thesis, windows] = await Promise.all([
     journal.read(),
     journal.meta(),
     readRuns(journal.kv, 1).catch(() => ({ runs: [], source: "none" })),
     new IntelStore(journal.kv).thesis().catch(() => null),
+    readWindows(journal.kv, deps.env, now, deps.fetchFn),
   ]);
 
   const reg = await regimeRead(meta.regime, deps);
@@ -143,6 +161,7 @@ export async function gatherContext(deps: ContextDeps): Promise<{ ctx: DeskConte
       })),
       theses,
       regime_thesis: thesis ? compactThesis(thesis) : null,
+      windows,
     },
   };
 }
