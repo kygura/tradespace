@@ -79,7 +79,7 @@ export function pathText(p: PathStatus): string {
   const rows = p.accounts.map((a) => {
     const prog = a.progress == null ? "funded" : `${Math.round(a.progress * 100)}% of target, ${usd(a.targetLeftUsd ?? 0)} left`;
     const days = a.minTradingDays ? `${a.daysTraded}/${a.minTradingDays} days` : `${a.daysTraded} days`;
-    const pay = a.payoutNowUsd > 0 ? `payout ${usd(a.payoutNowUsd)}` : a.payoutIfPassedUsd != null ? `pays ${usd(a.payoutIfPassedUsd)} once passed` : "no payout yet";
+    const pay = a.payoutNowUsd > 0 ? `payout ${usd(a.payoutNowUsd)}` : a.payoutIfPassedUsd != null ? `a target-sized gain once funded pays ${usd(a.payoutIfPassedUsd)}` : "no payout yet";
     return `${a.label}: P&L ${usd(a.profitUsd)}, ${prog}, ${days}, ${pay}`;
   });
   const buy = p.propr.map((x) => (x.priceUsd == null ? `${x.size.toUpperCase()}: price unknown` : `${x.size.toUpperCase()} ${usd(x.priceUsd)}: can buy ${x.canBuy}`));

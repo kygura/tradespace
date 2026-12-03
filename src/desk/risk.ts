@@ -87,11 +87,25 @@ export function hedgeConflict(coin: string, side: Side, all: AccountState[]): st
   return null;
 }
 
+/** qty-weighted average price of a ladder; null when there is none, "bad" when a rung is invalid. */
+export function ladderAvg(l: { price: number; qtyFrac: number }[] | undefined): number | null | "bad" {
+  if (!l?.length) return null;
+  if (l.some((r) => !(r.price > 0) || !(r.qtyFrac > 0))) return "bad";
+  const w = l.reduce((t, r) => t + r.qtyFrac, 0);
+  return l.reduce((t, r) => t + r.price * r.qtyFrac, 0) / w;
+}
+
 /** Size an "open" intent. `all` = states of every desk account (for the hedge ban); defaults to just this one. */
 export function sizeOpen(a: DeskAccount, s: AccountState, intent: Extract<Intent, { kind: "open" }>, marks: Marks = {}, all: AccountState[] = [s]): SizingResult {
   const checks: string[] = [];
-  const { coin, side, entry, stop } = intent;
+  const { coin, side, stop } = intent;
   if (!a.enabled) return refuse(`account ${a.id} is disabled`);
+  const avg = ladderAvg(intent.ladder);
+  if (avg === "bad") return refuse("ladder rungs need positive prices and fractions");
+  // A ladder is sized at its qty-weighted average entry: the risk to the stop is the planned one once every rung fills.
+  const entry = avg ?? intent.entry;
+  if (avg != null) checks.push(`sized on the ladder's average entry ${+entry.toPrecision(6)} (${intent.ladder!.length} rungs); fewer fills = less risk`);
+  if (intent.ladder?.some((r) => (side === "long" ? r.price <= stop : r.price >= stop))) return refuse("a ladder rung is beyond the stop");
   if (!(entry > 0) || !(stop > 0)) return refuse("entry and stop must be positive prices");
   if (side === "long" ? stop >= entry : stop <= entry) return refuse(`stop ${stop} is on the wrong side of entry ${entry} for a ${side}`);
   const wrongTp = intent.targets.some((t) => (side === "long" ? t <= entry : t >= entry));
@@ -106,7 +120,7 @@ export function sizeOpen(a: DeskAccount, s: AccountState, intent: Extract<Intent
 
   const f = feeRate(a);
   const perUnit = Math.abs(entry - stop) + f * (entry + stop);
-  const tp = intent.targets[0]!;
+  const tp = intent.targets[0]!; // R:R to the first target: the conservative one when targets scale out
   const rr = (Math.abs(tp - entry) - f * (entry + tp)) / perUnit;
   if (rr < a.policy.minRR) return { ...refuse(`R:R ${rr.toFixed(2)} below minimum ${a.policy.minRR}`, checks), rr: r2(rr) };
   checks.push(`R:R ${rr.toFixed(2)} (fees in)`);

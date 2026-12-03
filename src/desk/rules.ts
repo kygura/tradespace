@@ -21,9 +21,9 @@ export function breakoutProRules(stage: Stage = "eval"): EvalRules {
     resetOffsetMin: RESET_OFFSET.breakout / 60_000,
     leverage: { mode: "fixed", byCoin: { ...BLEV }, default: firmCaps("breakout", "?").lev },
     maxPositionUsdByCoin,
-    minTradingDays: null,
+    minTradingDays: 0,
     consistencyPct: null,
-    source: `${SRC}. Payout split 90% (ACCOUNT_DEFAULT). Breakout has no API: orders are placed by hand.`,
+    source: `${SRC}. No consistency rule, no minimum trading days, no time limit; news trading and weekend holds allowed. Payouts on demand 24/7 in USDC (ERC-20), $50 minimum after split; split 80% default, 90% with the checkout add-on (desk assumes 90%). Checked 3 Dec 2026 via breakoutprop.com/how-it-works and reviews (cryptoslate, quantvps, propfirmbridge). Breakout has no API: orders are placed by hand.`,
   };
 }
 
@@ -42,9 +42,9 @@ export function proprRules(plan: string = "classic", stage: Stage = "eval"): Eva
     resetOffsetMin: RESET_OFFSET.propr / 60_000,
     leverage: { mode: "chosen", byCoin, default: firmCaps("propr", "?").lev },
     maxPositionUsdByCoin,
-    minTradingDays: null,
+    minTradingDays: 0,
     consistencyPct: null,
-    source: `${SRC}. Propr daily limit measured on equity vs the 00:00 UTC realized balance.`,
+    source: `${SRC}. Static drawdown on 1-Step, trailing on 2-Step; payouts on demand in USDC, $20 minimum, 80% split (propr.xyz/facts via search, 3 Dec 2026). Propr daily limit measured on equity vs the 00:00 UTC realized balance.`,
   };
 }
 

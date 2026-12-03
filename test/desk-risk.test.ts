@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkIntent, dayStart, qtyDecimals, room, sizeOpen } from "../src/desk/risk.ts";
+import { checkIntent, dayStart, ladderAvg, qtyDecimals, room, sizeOpen } from "../src/desk/risk.ts";
 import { loadAccounts } from "../src/desk/rules.ts";
 import type { AccountState, DeskAccount, Intent, OpenPosition, Ticket } from "../src/desk/types.ts";
 
@@ -157,4 +157,12 @@ test("qtyDecimals: table then price-based fallback", () => {
   expect(qtyDecimals("BTC", 90000)).toBe(5);
   expect(qtyDecimals("FOO", 3000)).toBe(4);
   expect(qtyDecimals("FOO", 0.5)).toBe(0);
+});
+
+describe("ladder sizing", () => {
+  test("ladderAvg weights rungs by fraction and rejects bad rungs", () => {
+    expect(ladderAvg(undefined)).toBeNull();
+    expect(ladderAvg([{ price: 100, qtyFrac: 1 }, { price: 90, qtyFrac: 3 }])).toBeCloseTo(92.5);
+    expect(ladderAvg([{ price: 100, qtyFrac: 0 }])).toBe("bad");
+  });
 });
