@@ -531,7 +531,7 @@ the unreviewed batch, and the routine's final summary is the phone push (relayed
 (the Vercel scan, the agent API, the server scan's `--routine`) append with the queue's own compare-and-set
 (`appendItems`); the watch's per-tick version check sees their write, so a high item wakes the routine on the next tick
 (at most 5 minutes) once `RADAR_WAKE_MIN_GAP_MIN` has passed since the last wake, quiet hours included. The urgent
-kinds (`thesis_break`, `order_proposed`, `order_failed`, `executor_halted`; `URGENT_KINDS` in `src/watch/wake.ts`)
+kinds (`thesis_break`, `order_proposed`, `order_failed`, `executor_halted`, `manual_order`, `limit_breach`; `URGENT_KINDS` in `src/watch/wake.ts`)
 bypass that gap: they wake on the next tick once 10 minutes have passed since the last wake (`URGENT_FLOOR_MS`, a floor
 against loops); once carried and left unacked they back off like any item. A wake that
 did not go (no token, refused) leaves its items unreviewed and uncarried: the next tick wakes again by the same
@@ -542,6 +542,8 @@ policy. There is no second channel.
 | Watch signal | its own kind, `medium` or `high` (breadth: `low`) | the watch (`src/watch/desk.ts`) |
 | Thesis claim broke, invalidation triggered | `thesis_break`, high: thesis, claim, check and level, observed value | the watch's thesis pass (`src/thesis/recheck.ts`, `queueBreaks`), once per break |
 | Order awaiting approval (executor or agent ladder) | `order_proposed`, high: coin, side, levels, expiry, approve on the Today page | the scan (`src/exec/format.ts`, `executionItems`) or the agent API (`src/core/propr.ts`) |
+| Breakout order ticket to place by hand (no API) | `manual_order`, high: account, coin, side, price, qty, stop, targets, risk, ticket id | the desk loop (`src/desk/alerts.ts`, `queueSink`) |
+| Breakout daily limit, floor or target reached | `limit_breach`, high | the desk loop |
 | Executor order failed | `order_failed`, high | the scan |
 | Executor halted, or due and not run (settings unreadable, an error) | `executor_halted`, high, one a UTC day per reason | the scan (`haltItem`) |
 | Executor order sent | `order_placed`, medium | the scan |

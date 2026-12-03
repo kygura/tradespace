@@ -29,7 +29,7 @@ export type SignalPayload = { event: RadarEvent; asset: unknown; snapshot: unkno
  * claim broke (src/thesis/recheck.ts); `scan_unsaved`: the store refused the scan's state; `gate_change`: the weekly
  * macro gate read changed (src/goals/gate-log.ts); `goal_check`: a check on a goal's node went true or false, and
  * `goal_review`: a goal's nodes came due for review (src/goals/recheck.ts). */
-export const DESK_KINDS = ["idea", "idea_below_bar", "order_proposed", "order_placed", "order_failed", "executor_halted", "thesis_break", "scan_unsaved", "gate_change", "goal_check", "goal_review", "window"] as const;
+export const DESK_KINDS = ["idea", "idea_below_bar", "order_proposed", "order_placed", "order_failed", "executor_halted", "thesis_break", "scan_unsaved", "gate_change", "goal_check", "goal_review", "window", "manual_order", "limit_breach"] as const;
 export type DeskKind = (typeof DESK_KINDS)[number];
 /** A desk event's payload: what its writer knew (`detail`), no event or snapshot. */
 export type DeskPayload = { event?: undefined; snapshot?: undefined; generatedAt: string; detail: unknown };

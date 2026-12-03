@@ -658,7 +658,7 @@ describe("config without a deploy", () => {
     const { profiles, dropped } = parseProfiles(text);
     expect(dropped).toEqual([]);
     expect(profiles.plan).toBe("docs/account-plan.md");
-    expect(profiles.accounts.map((a) => a.platform).sort()).toEqual(["breakout", "propr"]);
+    expect(profiles.accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro"]);
   });
 });
 

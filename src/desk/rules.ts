@@ -6,7 +6,6 @@ import { BLEV, CAPS, DAILY_PCT, DD, RESET_OFFSET, TGT, firmCaps, type Plan } fro
 import type { BrokerKind, DeskAccount, EvalRules, Platform, Stage } from "./types.ts";
 
 export const ACCOUNTS_PATH = "radar/desk-accounts.json";
-const SRC = "src/journal/firms.ts, read from the firm's pages 14 Nov 2026; re-checked 3 Dec 2026 against Kraken-hosted Breakout page and reviews (12% target, 5% static DD, 3% daily from 00:30 UTC balance) (site unreachable from the sandbox)";
 const planOf = (p: string): Plan => (p in DD ? (p as Plan) : "classic");
 
 /** Breakout 1-Step Pro: static floor, daily limit on equity from the 00:30 UTC balance, fixed leverage per coin. */
@@ -21,9 +20,9 @@ export function breakoutProRules(stage: Stage = "eval"): EvalRules {
     resetOffsetMin: RESET_OFFSET.breakout / 60_000,
     leverage: { mode: "fixed", byCoin: { ...BLEV }, default: firmCaps("breakout", "?").lev },
     maxPositionUsdByCoin,
-    minTradingDays: null,
+    minTradingDays: 0,
     consistencyPct: null,
-    source: `${SRC}. Payout split 90% (ACCOUNT_DEFAULT). Breakout has no API: orders are placed by hand.`,
+    source: `Verified 3 Dec 2026 on breakoutprop.com (home, /how-it-works, /pricing): Pro 1-Step 12% target, 5% static max drawdown, 3% daily loss recalculated at 00:30 UTC, equity-based; auto-upgrade to funded on hitting the target even with positions open; same two limits once funded. No consistency rule, minimum trading days, time limit, news or weekend restriction; hedging across separate accounts banned. Payouts on demand 24/7, $50 minimum after split, USDC on Ethereum (ERC-20), balance resets on request; split 80% (90% add-on; owner is on 80%). Funded capital capped at $200K across all Breakout accounts. Leverage up to 10x (BTC, S&P, Nasdaq), up to 5x most others; per-coin table from firms.ts. Breakout has no API: orders are placed by hand.`,
   };
 }
 
@@ -42,9 +41,9 @@ export function proprRules(plan: string = "classic", stage: Stage = "eval"): Eva
     resetOffsetMin: RESET_OFFSET.propr / 60_000,
     leverage: { mode: "chosen", byCoin, default: firmCaps("propr", "?").lev },
     maxPositionUsdByCoin,
-    minTradingDays: null,
+    minTradingDays: 0,
     consistencyPct: null,
-    source: `${SRC}. Propr daily limit measured on equity vs the 00:00 UTC realized balance.`,
+    source: `Verified 3 Dec 2026 on propr.xyz/rules (rulebook v1.0) and /facts: 1-Step daily loss 3% of the 00:00 UTC start-of-day balance, equity-based, no grace; static floor (Classic 6%, Pro 5%, Turbo 3%), targets Classic 10%, Pro 12%, Turbo 9%; target counts equity. Funded: same limits, 80% split, on-demand USDC payouts ($20 min, within 24h), all positions closed first, full sweep resets balance. Leverage chosen up to BTC/ETH/SOL 10x, other crypto 2x. Banned: opposite hedging across Propr accounts or against outside venues (correlated assets included), account cycling, multi-account use from one household/IP by different people. Aggregate caps per trader: challenge accounts $200K of account value, funded accounts $300K of balance (rulebook section 17).`,
   };
 }
 
@@ -99,7 +98,7 @@ export function loadDeskConfig(path = ACCOUNTS_PATH): DeskConfig {
   }
   const prices: Record<string, number | null> = {};
   for (const [k, v] of Object.entries((j.proprEvalPrices ?? {}) as Record<string, unknown>)) prices[k] = typeof v === "number" && v > 0 ? v : null;
-  const split = j.payoutSplitPct === undefined ? 90 : num(j.payoutSplitPct, "payoutSplitPct");
+  const split = j.payoutSplitPct === undefined ? 80 : num(j.payoutSplitPct, "payoutSplitPct");
   return { accounts, proprEvalPrices: prices, payoutSplitPct: split };
 }
 

@@ -72,7 +72,7 @@ export type WakeCall = { wake: boolean; reason: string; quiet: boolean; idle: bo
 
 /** Rare, time-sensitive desk events (a proposal expires in 4 h): they wake past RADAR_WAKE_MIN_GAP_MIN, at most one
  * such wake per URGENT_FLOOR_MS against loops. */
-export const URGENT_KINDS: ReadonlySet<string> = new Set(["thesis_break", "order_proposed", "order_failed", "executor_halted"]);
+export const URGENT_KINDS: ReadonlySet<string> = new Set(["thesis_break", "order_proposed", "order_failed", "executor_halted", "manual_order", "limit_breach"]);
 export const URGENT_FLOOR_MS = 10 * 60_000;
 
 /** Wakes that may carry one unacked signal before it is left to the idle wake. */

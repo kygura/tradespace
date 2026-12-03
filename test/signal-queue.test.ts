@@ -457,9 +457,8 @@ describe("desk events: one channel to the owner (the queue, then the routine's w
     const files = ["README.md", "fly.toml", "vercel.json", "package.json", ".env.example"];
     const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]));
     // Not this test; not docs/CONSOLIDATION.md (a dated audit whose hypertrade column lists that app's own notifiers); not
-    // fly-secrets.yml, whose job is to unset the leftover NTFY_TOPIC secret by name; not the desk's eval-account alerts
-    // (src/desk/alerts.ts: tickets for the manual Breakout accounts), a channel of their own outside the watch's queue.
-    const exempt = new Set(["test/signal-queue.test.ts", "docs/CONSOLIDATION.md", ".github/workflows/fly-secrets.yml", "src/desk/alerts.ts", "test/desk-alerts.test.ts"]);
+    // fly-secrets.yml, whose job is to unset the leftover NTFY_TOPIC secret by name. The desk's tickets go through the queue.
+    const exempt = new Set(["test/signal-queue.test.ts", "docs/CONSOLIDATION.md", ".github/workflows/fly-secrets.yml"]);
     const all = [...roots.flatMap(walk), ...files].filter((f) => !exempt.has(f) && /\.(ts|tsx|js|json|md|toml|yml|yaml|sh|example|Dockerfile)$|Dockerfile$/.test(f));
     expect(all.length).toBeGreaterThan(100);
     const hits = all.filter((f) => /ntfy|NTFY_/i.test(readFileSync(f, "utf8")));

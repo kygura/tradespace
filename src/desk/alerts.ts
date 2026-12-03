@@ -1,13 +1,13 @@
-// Alert channels (ntfy, Telegram, console) and the phone texts for manual order tickets. Texts carry prices, sizes and
-// ticket ids only: never keys or account credentials.
+// Alert channels and the phone texts for manual order tickets. One channel to the owner (docs/radar-watch.md, "One
+// push per event"): every ticket and breach is a desk item on the signal queue; the watch wakes the routine with it and
+// the routine's summary is the phone push. The console sink is the local log. Texts carry prices, sizes and ticket ids
+// only: never keys or account credentials.
+import { appendItems, deskItem, type DeskKind } from "../watch/queue.ts";
+import { kvFromEnv, type Kv } from "../journal/store.ts";
 import type { AlertSink, DeskAccount, Intent, OpenPosition, Room, Ticket } from "./types.ts";
 
 type Alert = Parameters<AlertSink["send"]>[0];
 type Env = Record<string, string | undefined>;
-const NTFY_PRIO = { min: "1", low: "2", default: "3", high: "4", urgent: "5" } as const;
-
-/** HTTP header values must be Latin-1: anything else goes out RFC 2047 base64 (ntfy decodes it). */
-const hdr = (s: string) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s, "utf8").toString("base64")}?=`);
 
 /** Always-on sink: prints to the terminal. */
 export const consoleSink: AlertSink = {
@@ -18,17 +18,21 @@ export const consoleSink: AlertSink = {
   },
 };
 
-/** ntfy: POST to {url}/{topic}; action buttons go in the Actions header as "view, label, url". */
-export function ntfySink(topic: string, url = "https://ntfy.sh", f: typeof fetch = fetch): AlertSink {
+/** Queue kind for an alert: given, else a breach for urgent warnings, else a manual order. */
+export const alertKind = (a: Alert): DeskKind => (a.kind as DeskKind | undefined) ?? (a.tags?.includes("warning") ? "limit_breach" : "manual_order");
+const severity = (p: Alert["priority"]) => (p === "urgent" || p === "high" ? "high" : p === "default" ? "medium" : "low");
+
+/** The signal queue: one desk item per alert, id stable per ticket so a resend is kept once. */
+export function queueSink(kv: Kv, now: () => number = Date.now): AlertSink {
   return {
-    name: "ntfy",
+    name: "queue",
     async send(a) {
       try {
-        const h: Record<string, string> = { Title: hdr(a.title), Priority: NTFY_PRIO[a.priority] };
-        if (a.tags?.length) h.Tags = a.tags.join(",");
-        if (a.actions?.length) h.Actions = a.actions.map((x) => `view, ${x.label.replace(/[,;]/g, " ")}, ${x.url}`).join("; ");
-        const r = await f(`${url.replace(/\/+$/, "")}/${encodeURIComponent(topic)}`, { method: "POST", headers: h, body: a.body, signal: AbortSignal.timeout(5_000) });
-        return r.ok;
+        const at = new Date(now()).toISOString();
+        const kind = alertKind(a);
+        const id = a.id ? `desk-${kind}-${a.id}` : undefined;
+        await appendItems(kv, [deskItem({ id, kind, severity: severity(a.priority), coin: a.coin ?? "", at, text: `${a.title}\n${a.body}`, detail: { title: a.title, body: a.body, ...((a.detail as object) ?? {}) } })], at);
+        return true;
       } catch {
         return false;
       }
@@ -36,29 +40,11 @@ export function ntfySink(topic: string, url = "https://ntfy.sh", f: typeof fetch
   };
 }
 
-/** Telegram bot message (plain text). */
-export function telegramSink(token: string, chatId: string, f: typeof fetch = fetch): AlertSink {
-  return {
-    name: "telegram",
-    async send(a) {
-      try {
-        const text = `${a.priority === "urgent" ? "URGENT " : ""}${a.title}\n${a.body}${a.actions?.length ? `\n${a.actions.map((x) => `${x.label}: ${x.url}`).join("\n")}` : ""}`;
-        const r = await f(`https://api.telegram.org/bot${token}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: chatId, text }), signal: AbortSignal.timeout(5_000) });
-        return r.ok;
-      } catch {
-        return false;
-      }
-    },
-  };
-}
-
-/** Console always; ntfy when NTFY_TOPIC is set; Telegram when both TELEGRAM_* are set. */
-export function sinksFromEnv(env: Env = process.env, f: typeof fetch = fetch): AlertSink[] {
+/** Console always; the signal queue when the desk's store (KV_REST_API_URL / _TOKEN) is set. */
+export function sinksFromEnv(env: Env = process.env, kv?: Kv): AlertSink[] {
   const out: AlertSink[] = [consoleSink];
-  const topic = env.NTFY_TOPIC?.trim();
-  if (topic) out.push(ntfySink(topic, env.NTFY_URL?.trim() || "https://ntfy.sh", f));
-  const tok = env.TELEGRAM_BOT_TOKEN?.trim(), chat = env.TELEGRAM_CHAT_ID?.trim();
-  if (tok && chat) out.push(telegramSink(tok, chat, f));
+  const store = kv ?? ((env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL) && (env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN) ? kvFromEnv(env) : null);
+  if (store) out.push(queueSink(store));
   return out;
 }
 
@@ -99,7 +85,7 @@ export function ticketText(t: Ticket, a: DeskAccount, room?: Room, now = Date.no
     t.warnings.length > 0 && `Note: ${t.warnings.join("; ")}`,
     `Why: ${i.reason}`,
     `Ticket ${t.id}, expires in ${mins}m`,
-    `Filled: bun run desk fill ${t.id} --price ${num(i.entry)}`,
+    `Filled: bun run desk fill ${t.id} --price ${+i.entry.toPrecision(8)}`,
     `Not taken: bun run desk skip ${t.id}`,
   );
   return { title, body, priority: "high", tags: [i.side === "long" ? "chart_with_upwards_trend" : "chart_with_downwards_trend", "bell"] };
