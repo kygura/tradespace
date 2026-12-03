@@ -1,0 +1,256 @@
+// Persistent state of manual (owner-reported) accounts: one JSON file per account under DESK_STATE_DIR (default
+// state/desk/), written atomically (temp file + rename). Optionally mirrored to Upstash when KV_REST_API_* is set.
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { FEE } from "../journal/firms.ts";
+import { RedisKv, type Kv } from "../journal/store.ts";
+import { loadAccounts } from "./rules.ts";
+import { dayStart } from "./risk.ts";
+import type { AccountState, DeskAccount, OpenPosition, Ticket } from "./types.ts";
+
+export interface ClosedTrade {
+  positionId: string;
+  accountId: string;
+  coin: string;
+  side: OpenPosition["side"];
+  qty: number;
+  entry: number;
+  exit: number;
+  pnl: number; // after fees
+  fees: number;
+  closedAt: string;
+}
+/** AccountState plus what the ledger keeps for the path/report layers. */
+export interface LedgerState extends AccountState {
+  /** Start (ms) of the firm day dayStartBalance belongs to. */
+  dayStartMs: number;
+  /** Firm days (ISO date of the day start) with a fill or a close: for min-trading-days. */
+  daysTraded: string[];
+  closed: ClosedTrade[];
+  history: Ticket[];
+}
+
+export interface LedgerCtx {
+  dir?: string;
+  now?: () => number;
+  accounts?: DeskAccount[];
+  /** Mirror target; defaults to Upstash from env when configured, else none. */
+  mirror?: Kv | null;
+}
+
+const MAX_HISTORY = 200;
+const dirOf = (c: LedgerCtx) => c.dir ?? (process.env.DESK_STATE_DIR?.trim() || "state/desk");
+const nowOf = (c: LedgerCtx) => (c.now ?? Date.now)();
+const iso = (ms: number) => new Date(ms).toISOString();
+const r2 = (x: number) => Math.round(x * 100) / 100;
+const fileOf = (c: LedgerCtx, id: string) => join(dirOf(c), `${id.replace(/[^\w.-]/g, "_")}.json`);
+const accountsOf = (c: LedgerCtx) => c.accounts ?? loadAccounts();
+
+function mirrorOf(c: LedgerCtx): Kv | null {
+  if (c.mirror !== undefined) return c.mirror;
+  const url = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || "").trim();
+  const tok = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || "").trim();
+  return url && tok && process.env.NODE_ENV !== "test" ? new RedisKv(url, tok) : null;
+}
+
+/** Atomic save: write a temp file next to the target, then rename it over. */
+function save(c: LedgerCtx, s: LedgerState): LedgerState {
+  mkdirSync(dirOf(c), { recursive: true });
+  const f = fileOf(c, s.accountId);
+  const tmp = `${f}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(s, null, 2));
+  renameSync(tmp, f);
+  mirrorOf(c)?.set(`desk:state:${s.accountId}`, s).catch(() => {});
+  return s;
+}
+
+const feeOf = (a: DeskAccount) => FEE[a.platform] / 100;
+const firmDay = (a: DeskAccount, ms: number) => iso(dayStart(ms, a.rules.resetOffsetMin)).slice(0, 10);
+const addDay = (s: LedgerState, a: DeskAccount, ms: number) => {
+  const d = firmDay(a, ms);
+  if (!s.daysTraded.includes(d)) s.daysTraded.push(d);
+};
+
+function fresh(a: DeskAccount, ms: number): LedgerState {
+  return { accountId: a.id, balance: a.size, equity: a.size, dayStartBalance: a.size, highWater: a.size, positions: [], pending: [], updatedAt: iso(ms), dayStartMs: dayStart(ms, a.rules.resetOffsetMin), daysTraded: [], closed: [], history: [] };
+}
+
+/** Day roll: at the firm's reset the day-start balance becomes the current balance. Returns true when it rolled. */
+function roll(s: LedgerState, a: DeskAccount, ms: number): boolean {
+  const ds = dayStart(ms, a.rules.resetOffsetMin);
+  if (ds <= s.dayStartMs) return false;
+  s.dayStartMs = ds;
+  s.dayStartBalance = s.balance;
+  return true;
+}
+
+/** Load (creating from the account's size if new) and roll the day if the firm's reset has passed. */
+export function loadState(accountId: string, c: LedgerCtx = {}): LedgerState {
+  const a = accountsOf(c).find((x) => x.id === accountId);
+  if (!a) throw new Error(`ledger: unknown account ${accountId}`);
+  const f = fileOf(c, accountId);
+  const ms = nowOf(c);
+  if (!existsSync(f)) return save(c, fresh(a, ms));
+  const raw = JSON.parse(readFileSync(f, "utf8")) as Partial<LedgerState>;
+  const s: LedgerState = { ...fresh(a, ms), ...raw, accountId } as LedgerState;
+  return roll(s, a, ms) ? save(c, s) : s;
+}
+
+/** States of every account that has a file or is enabled. */
+export function loadAll(c: LedgerCtx = {}): LedgerState[] {
+  return accountsOf(c).filter((a) => a.enabled || existsSync(fileOf(c, a.id))).map((a) => loadState(a.id, c));
+}
+
+/** Roll every account's day if its reset has passed (call on a timer); returns the ids that rolled. */
+export function rollDay(now: number, c: LedgerCtx = {}): string[] {
+  const out: string[] = [];
+  for (const a of accountsOf(c)) {
+    if (!existsSync(fileOf(c, a.id))) continue;
+    const before = (JSON.parse(readFileSync(fileOf(c, a.id), "utf8")) as Partial<LedgerState>).dayStartMs ?? 0;
+    if (loadState(a.id, { ...c, now: () => now }).dayStartMs > before) out.push(a.id);
+  }
+  return out;
+}
+
+function locate(c: LedgerCtx, pred: (s: LedgerState) => boolean): LedgerState | null {
+  for (const a of accountsOf(c)) {
+    if (!existsSync(fileOf(c, a.id))) continue;
+    const s = loadState(a.id, c);
+    if (pred(s)) return s;
+  }
+  return null;
+}
+const acct = (c: LedgerCtx, id: string) => accountsOf(c).find((a) => a.id === id)!;
+const touch = (s: LedgerState, ms: number) => {
+  s.updatedAt = iso(ms);
+  s.highWater = Math.max(s.highWater, s.equity);
+};
+const archive = (s: LedgerState, t: Ticket, status: Ticket["status"]) => {
+  s.pending = s.pending.filter((x) => x.id !== t.id);
+  s.history = [{ ...t, status }, ...s.history].slice(0, MAX_HISTORY);
+};
+
+/** Store a freshly sent ticket as pending. */
+export function recordTicket(t: Ticket, c: LedgerCtx = {}): LedgerState {
+  const s = loadState(t.accountId, c);
+  s.pending = [...s.pending.filter((x) => x.id !== t.id), t];
+  touch(s, nowOf(c));
+  return save(c, s);
+}
+
+/** Realize a (partial) close of a position at `price`: P&L after both fees goes into balance. */
+function realize(s: LedgerState, a: DeskAccount, p: OpenPosition, qty: number, price: number, ms: number): ClosedTrade {
+  const gross = (p.side === "long" ? 1 : -1) * (price - p.entry) * qty;
+  const fees = feeOf(a) * qty * (p.entry + price);
+  const pnl = r2(gross - fees);
+  s.balance = r2(s.balance + pnl);
+  s.equity = r2(s.equity - fees); // the position's open P&L was already in equity
+  if (qty >= p.qty - 1e-12) s.positions = s.positions.filter((x) => x.id !== p.id);
+  else s.positions = s.positions.map((x) => (x.id === p.id ? { ...x, qty: x.qty - qty } : x));
+  if (!s.positions.length) s.equity = s.balance;
+  const row: ClosedTrade = { positionId: p.id, accountId: s.accountId, coin: p.coin, side: p.side, qty, entry: p.entry, exit: price, pnl, fees: r2(fees), closedAt: iso(ms) };
+  s.closed = [row, ...s.closed].slice(0, MAX_HISTORY);
+  addDay(s, a, ms);
+  return row;
+}
+
+/**
+ * The owner reports a ticket executed. open: needs price (qty defaults to the ticket's) and creates the position.
+ * move_stop: sets the stop. reduce / close: needs price and realizes P&L. cancel: nothing to apply.
+ */
+export function markFilled(ticketId: string, fill: { price?: number; qty?: number }, c: LedgerCtx = {}): { state: LedgerState; position?: OpenPosition; closed?: ClosedTrade } {
+  const s = locate(c, (x) => x.pending.some((t) => t.id === ticketId));
+  if (!s) throw new Error(`ledger: no pending ticket ${ticketId}`);
+  const t = s.pending.find((x) => x.id === ticketId)!;
+  const a = acct(c, s.accountId);
+  const ms = nowOf(c);
+  const i = t.intent;
+  let position: OpenPosition | undefined, closed: ClosedTrade | undefined;
+  if (i.kind === "open") {
+    if (!(fill.price && fill.price > 0)) throw new Error("ledger: a fill price is required");
+    const qty = fill.qty ?? t.qty;
+    if (!(qty && qty > 0)) throw new Error("ledger: a fill quantity is required");
+    position = { id: `P-${t.id}`, accountId: s.accountId, coin: i.coin, side: i.side, qty, entry: fill.price, stop: i.stop, target: i.targets[0] ?? null, openedAt: iso(ms), ticketId: t.id };
+    s.positions.push(position);
+    addDay(s, a, ms);
+  } else if (i.kind === "move_stop") {
+    const p = s.positions.find((x) => x.id === i.positionId);
+    if (!p) throw new Error(`ledger: no open position ${i.positionId}`);
+    p.stop = i.stop;
+  } else if (i.kind === "reduce" || i.kind === "close") {
+    const p = s.positions.find((x) => x.id === i.positionId);
+    if (!p) throw new Error(`ledger: no open position ${i.positionId}`);
+    if (!(fill.price && fill.price > 0)) throw new Error("ledger: a fill price is required");
+    closed = realize(s, a, p, i.kind === "close" ? p.qty : (fill.qty ?? p.qty * i.qtyFrac), fill.price, ms);
+  }
+  archive(s, t, "filled");
+  touch(s, ms);
+  return { state: save(c, s), position, closed };
+}
+
+/** The owner did not place the ticket. */
+export function markSkipped(ticketId: string, c: LedgerCtx = {}): LedgerState {
+  const s = locate(c, (x) => x.pending.some((t) => t.id === ticketId));
+  if (!s) throw new Error(`ledger: no pending ticket ${ticketId}`);
+  archive(s, s.pending.find((x) => x.id === ticketId)!, "skipped");
+  touch(s, nowOf(c));
+  return save(c, s);
+}
+
+/** Expire sent tickets whose time is up; returns them. */
+export function expireTickets(now: number, c: LedgerCtx = {}): Ticket[] {
+  const out: Ticket[] = [];
+  for (const a of accountsOf(c)) {
+    if (!existsSync(fileOf(c, a.id))) continue;
+    const s = loadState(a.id, { ...c, now: () => now });
+    const dead = s.pending.filter((t) => t.status === "sent" && Date.parse(t.expiresAt) <= now);
+    if (!dead.length) continue;
+    for (const t of dead) {
+      archive(s, t, "expired");
+      out.push({ ...t, status: "expired" });
+    }
+    touch(s, now);
+    save(c, s);
+  }
+  return out;
+}
+
+/** The owner closed a position by hand (or a stop hit) at `price`. */
+export function closePosition(positionId: string, fill: { price: number }, c: LedgerCtx = {}): { state: LedgerState; closed: ClosedTrade } {
+  const s = locate(c, (x) => x.positions.some((p) => p.id === positionId));
+  if (!s) throw new Error(`ledger: no open position ${positionId}`);
+  if (!(fill.price > 0)) throw new Error("ledger: a close price is required");
+  const p = s.positions.find((x) => x.id === positionId)!;
+  const closed = realize(s, acct(c, s.accountId), p, p.qty, fill.price, nowOf(c));
+  touch(s, nowOf(c));
+  return { state: save(c, s), closed };
+}
+
+/** Owner sync from the firm's dashboard. equity defaults to balance plus the open P&L the ledger already carries. */
+export function setBalance(accountId: string, balance: number, equity?: number, c: LedgerCtx = {}): LedgerState {
+  if (!(balance > 0)) throw new Error("ledger: balance must be positive");
+  const s = loadState(accountId, c);
+  const open = s.positions.length ? s.equity - s.balance : 0;
+  s.balance = balance;
+  s.equity = equity ?? balance + open;
+  touch(s, nowOf(c));
+  return save(c, s);
+}
+
+/** Update equity from marks (open P&L, no exit fees). */
+export function markToMarket(accountId: string, marks: Record<string, number>, c: LedgerCtx = {}): LedgerState {
+  const s = loadState(accountId, c);
+  let open = 0;
+  for (const p of s.positions) {
+    const m = marks[p.coin];
+    if (m == null) return s;
+    open += (p.side === "long" ? 1 : -1) * (m - p.entry) * p.qty;
+  }
+  s.equity = r2(s.balance + open);
+  touch(s, nowOf(c));
+  return save(c, s);
+}
+
+export function listStateFiles(c: LedgerCtx = {}): string[] {
+  return existsSync(dirOf(c)) ? readdirSync(dirOf(c)).filter((f) => f.endsWith(".json")) : [];
+}

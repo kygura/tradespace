@@ -52,13 +52,13 @@ export const tierOf = (pair: string) => (TIER[pair] ?? 0.25) / 0.5;
 export const MAJORS = ["BTC", "ETH", "SOL"];
 
 /** Breakout's fixed leverage per coin. */
-const BLEV: Record<string, number> = {
+export const BLEV: Record<string, number> = {
   BTC: 10, ETH: 5, SOL: 5, XRP: 5, BNB: 5, DOGE: 5, LINK: 5, AVAX: 5, SUI: 5, AAVE: 5, TAO: 5, ASTER: 5, ADA: 5, APT: 5, ARB: 5, BCH: 5, CRV: 5, DOT: 5,
   ETC: 5, FIL: 5, HBAR: 5, INJ: 5, LDO: 5, LTC: 5, OP: 5, TRUMP: 5, TRX: 5, UNI: 5,
   HYPE: 3, ZEC: 3, XPL: 3, ENA: 3, NEAR: 3, ONDO: 3, PENGU: 3, PEPE: 3, PUMP: 3, SHIB: 3, WLD: 3, LIT: 2, LIGHTER: 2,
 };
 /** Leverage and position-size caps per coin (Propr's caps on the smaller coins are estimates). */
-const CAPS: Record<string, { b_cap: number | null; p_lev: number; p_cap: number }> = {
+export const CAPS: Record<string, { b_cap: number | null; p_lev: number; p_cap: number }> = {
   BTC: { b_cap: 1_000_000, p_lev: 10, p_cap: 1_000_000 },
   ETH: { b_cap: 1_000_000, p_lev: 10, p_cap: 1_000_000 },
   SOL: { b_cap: 500_000, p_lev: 10, p_cap: 150_000 },

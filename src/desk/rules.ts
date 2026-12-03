@@ -1,0 +1,106 @@
+// Firm rules per account and the account list. Figures come from src/journal/firms.ts (read from the firms' own pages on
+// 14 Nov 2026). breakoutprop.com and propr.xyz were NOT reachable from the build sandbox on 3 Dec 2026, so they were not
+// re-verified: re-check them before trusting a limit to the last dollar.
+import { readFileSync } from "node:fs";
+import { BLEV, CAPS, DAILY_PCT, DD, RESET_OFFSET, TGT, firmCaps, type Plan } from "../journal/firms.ts";
+import type { BrokerKind, DeskAccount, EvalRules, Platform, Stage } from "./types.ts";
+
+export const ACCOUNTS_PATH = "radar/desk-accounts.json";
+const SRC = "src/journal/firms.ts, read from the firm's pages 14 Nov 2026; re-checked 3 Dec 2026 against Kraken-hosted Breakout page and reviews (12% target, 5% static DD, 3% daily from 00:30 UTC balance) (site unreachable from the sandbox)";
+const planOf = (p: string): Plan => (p in DD ? (p as Plan) : "classic");
+
+/** Breakout 1-Step Pro: static floor, daily limit on equity from the 00:30 UTC balance, fixed leverage per coin. */
+export function breakoutProRules(stage: Stage = "eval"): EvalRules {
+  const maxPositionUsdByCoin: Record<string, number> = {};
+  for (const [c, v] of Object.entries(CAPS)) if (v.b_cap != null) maxPositionUsdByCoin[c] = v.b_cap;
+  return {
+    targetPct: stage === "eval" ? TGT.pro : null,
+    maxDdPct: DD.pro,
+    ddType: "static",
+    dailyLossPct: DAILY_PCT,
+    resetOffsetMin: RESET_OFFSET.breakout / 60_000,
+    leverage: { mode: "fixed", byCoin: { ...BLEV }, default: firmCaps("breakout", "?").lev },
+    maxPositionUsdByCoin,
+    minTradingDays: null,
+    consistencyPct: null,
+    source: `${SRC}. Payout split 90% (ACCOUNT_DEFAULT). Breakout has no API: orders are placed by hand.`,
+  };
+}
+
+/** Propr 1-Step evaluation for a plan (classic | pro | turbo): leverage is chosen per position up to the coin's cap. */
+export function proprRules(plan: string = "classic", stage: Stage = "eval"): EvalRules {
+  const p = planOf(plan);
+  const byCoin: Record<string, number> = {};
+  for (const c of Object.keys(CAPS)) byCoin[c] = firmCaps("propr", c).lev;
+  const maxPositionUsdByCoin: Record<string, number> = {};
+  for (const [c, v] of Object.entries(CAPS)) maxPositionUsdByCoin[c] = v.p_cap;
+  return {
+    targetPct: stage === "eval" ? TGT[p] : null,
+    maxDdPct: DD[p],
+    ddType: "static",
+    dailyLossPct: DAILY_PCT,
+    resetOffsetMin: RESET_OFFSET.propr / 60_000,
+    leverage: { mode: "chosen", byCoin, default: firmCaps("propr", "?").lev },
+    maxPositionUsdByCoin,
+    minTradingDays: null,
+    consistencyPct: null,
+    source: `${SRC}. Propr daily limit measured on equity vs the 00:00 UTC realized balance.`,
+  };
+}
+
+export function rulesFor(platform: Platform, plan: string, stage: Stage): EvalRules {
+  return platform === "breakout" ? breakoutProRules(stage) : proprRules(plan, stage);
+}
+
+export interface DeskConfig {
+  accounts: DeskAccount[];
+  proprEvalPrices: Record<string, number | null>;
+  payoutSplitPct: number;
+}
+
+const fail = (m: string): never => {
+  throw new Error(`desk-accounts: ${m}`);
+};
+const num = (v: unknown, what: string, min = 0): number => (typeof v === "number" && Number.isFinite(v) && v > min ? v : fail(`${what} must be a number > ${min}, got ${JSON.stringify(v)}`));
+const str = (v: unknown, what: string): string => (typeof v === "string" && v.trim() ? v : fail(`${what} must be a non-empty string`));
+
+/** Validate one raw account object into a DeskAccount (rules derived from platform and plan). */
+export function parseAccount(raw: unknown): DeskAccount {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const id = str(r.id, "id");
+  const w = (s: string) => `${id}.${s}`;
+  const platform = r.platform === "breakout" || r.platform === "propr" ? r.platform : fail(`${w("platform")} must be breakout or propr`);
+  const broker: BrokerKind = r.broker === "manual" || r.broker === "propr" ? r.broker : fail(`${w("broker")} must be manual or propr`);
+  if (platform === "breakout" && broker !== "manual") fail(`${w("broker")}: Breakout has no API, broker must be manual`);
+  const stage: Stage = r.stage === "eval" || r.stage === "funded" ? r.stage : fail(`${w("stage")} must be eval or funded`);
+  const p = (r.policy ?? {}) as Record<string, unknown>;
+  const policy = {
+    riskPctPerTrade: num(p.riskPctPerTrade, w("policy.riskPctPerTrade")),
+    maxOpenTrades: num(p.maxOpenTrades, w("policy.maxOpenTrades")),
+    bufferPct: num(p.bufferPct, w("policy.bufferPct"), -1),
+    minRR: num(p.minRR, w("policy.minRR")),
+    protectNearTargetPct: num(p.protectNearTargetPct, w("policy.protectNearTargetPct"), -1),
+    ...(p.eventBlackout === undefined ? {} : { eventBlackout: p.eventBlackout === true ? true : p.eventBlackout === false ? false : fail(`${w("policy.eventBlackout")} must be true or false`) }),
+  };
+  if (policy.riskPctPerTrade > 2) fail(`${w("policy.riskPctPerTrade")} ${policy.riskPctPerTrade}% is too high for an evaluation`);
+  const plan = str(r.plan, w("plan"));
+  return { id, label: str(r.label, w("label")), platform, broker, plan, size: num(r.size, w("size")), stage, rules: rulesFor(platform, plan, stage), policy, enabled: r.enabled !== false };
+}
+
+/** Read radar/desk-accounts.json; throws on any bad field or duplicate id. */
+export function loadDeskConfig(path = ACCOUNTS_PATH): DeskConfig {
+  const j = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  if (!Array.isArray(j.accounts) || !j.accounts.length) fail("accounts must be a non-empty array");
+  const accounts = (j.accounts as unknown[]).map(parseAccount);
+  const ids = new Set<string>();
+  for (const a of accounts) {
+    if (ids.has(a.id)) fail(`duplicate id ${a.id}`);
+    ids.add(a.id);
+  }
+  const prices: Record<string, number | null> = {};
+  for (const [k, v] of Object.entries((j.proprEvalPrices ?? {}) as Record<string, unknown>)) prices[k] = typeof v === "number" && v > 0 ? v : null;
+  const split = j.payoutSplitPct === undefined ? 90 : num(j.payoutSplitPct, "payoutSplitPct");
+  return { accounts, proprEvalPrices: prices, payoutSplitPct: split };
+}
+
+export const loadAccounts = (path = ACCOUNTS_PATH): DeskAccount[] => loadDeskConfig(path).accounts;

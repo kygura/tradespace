@@ -9,6 +9,9 @@ import { InputError } from "../core/risk.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
 import { thesisService } from "../thesis/service.ts";
 import { getMacro } from "../macro.ts";
+import { loadEvents } from "../intel/events.ts";
+import { isOutlierKind, windowsNow } from "../intel/windows.ts";
+import { readQueue } from "../watch/queue.ts";
 import { goalService } from "../goals/service.ts";
 import { seedGoals } from "../goals/seed.ts";
 import { CADENCES, GATE_CHECK_KINDS, HORIZONS, NODE_KINDS, NODE_STATUSES, OP_NAMES } from "../goals/contract.ts";
@@ -171,6 +174,20 @@ export const TOOLS: Tool[] = [
     readOnly: true,
     inputSchema: obj({ fresh: { type: "boolean", description: "Skip the 30-minute cache." } }),
     run: (a, c) => getMacro(c.fetch ?? fetch, new Date(c.now?.() ?? Date.now()), a.fresh === true || a.fresh === "1" || a.fresh === "true"),
+  },
+  {
+    name: "windows_read",
+    title: "Volatility windows",
+    description:
+      "Which volatility window the market is in now and what comes next, computed by code (src/intel/windows.ts; docs/sessions.md has the measured effect). Session windows: the opens and closes of Tokyo, Hong Kong, Shanghai, Frankfurt, London, NYSE and CME's weekly open and close, 15m before to 60m after each edge, in UTC with each region's daylight saving. Events: FOMC, CPI, NFP and radar/events.json (ECB, BoJ, PCE, earnings) with a heightened window per impact and, for high impact, a manual-entry blackout from 30m before to 15m after. Outliers: the watch's move_2sigma, liq_burst and oi_drop signals of the last hour. `state` is event, outlier, session or quiet; `active` the open windows; `next` the next edges and releases; `blackout` set while no new manual tickets should be sent; `lines` the text.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({}),
+    run: async (_a, c) => {
+      const now = c.now?.() ?? Date.now();
+      const [{ events, note }, signals] = await Promise.all([loadEvents(c.env, c.fetch ?? fetch), readQueue(c.kv).then((q) => q.queue.items.filter((x) => isOutlierKind(x.kind)), () => [])]);
+      return { ...windowsNow(now, { events, signals }), calendar: note };
+    },
   },
   {
     name: "goals_list",

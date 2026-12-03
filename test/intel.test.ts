@@ -282,7 +282,8 @@ describe("collectors", () => {
     const hl = async () => [{ coin: "BTC", mark: 62700, prevDayPx: 63000, funding: 0.00001, oi: 1000, dayNtlVlm: 1e9 } as never];
     const r = await collectMarket({ env: {}, now: NOW, fetchFn: f, hlContextsFn: hl });
     const by = Object.fromEntries(r.evidence.map((e) => [e.source, e]));
-    expect(Object.keys(by).sort()).toEqual(["coinbase-premium", "coingecko", "deribit", "fear-greed", "hyperliquid", "perp-positioning"]);
+    expect(Object.keys(by).sort()).toEqual(["coinbase-premium", "coingecko", "deribit", "fear-greed", "hyperliquid", "perp-positioning", "vol-windows"]);
+    expect(by["vol-windows"]!.text).toContain("volatility window:");
     expect(by["perp-positioning"]!.text).toContain("BTC: funding hyperliquid 8.76% APR");
     expect(by.deribit!.data).toMatchObject({ dvol: 58, put_call_oi: 1.5 });
     expect(by["fear-greed"]!.text).toBe("Fear & Greed 11 (Extreme Fear), a week ago 26 (Fear).");

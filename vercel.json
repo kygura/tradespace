@@ -9,7 +9,7 @@
   "functions": {
     "api/server.ts": {
       "maxDuration": 300,
-      "includeFiles": "narratives/**"
+      "includeFiles": "{narratives/**,radar/events.json}"
     }
   },
   "rewrites": [

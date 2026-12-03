@@ -85,6 +85,8 @@ export const MAX_CARRIES = 3;
  *  0. an urgent desk event (URGENT_KINDS: a thesis break, an order awaiting approval or failed, a halted executor) no
  *     wake has carried yet, newer than the last wake, once URGENT_FLOOR_MS has passed, the gap bypassed (quiet hours
  *     too); once carried and left unacked it backs off like any item (b, d);
+ *  0b. a volatility window item (kind "window": a session window or a scheduled release about to start or just past)
+ *     no wake has carried yet, once URGENT_FLOOR_MS has passed, the gap bypassed; in quiet hours only a high one;
  *  a. an unreviewed `high` signal no wake has carried yet, once RADAR_WAKE_MIN_GAP_MIN has passed (also in quiet hours,
  *     flagged `quiet`);
  *  then, outside quiet hours only, and once the gap has passed:
@@ -106,6 +108,9 @@ export function queueWake(items: QueuedSignal[], now: number, lastWake: number |
   const carries = (x: QueuedSignal) => x.wakes ?? 0;
   const fresh = (x: QueuedSignal) => !carries(x) && Date.parse(x.ts) > since;
   if (now - since >= URGENT_FLOOR_MS && live.some((x) => URGENT_KINDS.has(x.kind) && fresh(x))) return yes("urgent desk event");
+  // A volatility window (src/watch/windows.ts) is time-bound: it wakes past the floor, not the gap; in quiet hours only
+  // a high one (a high-impact release) does.
+  if (now - since >= URGENT_FLOOR_MS && live.some((x) => x.kind === "window" && fresh(x) && (!quiet || x.severity === "high"))) return yes("volatility window");
   if (gapOk && live.some((x) => x.severity === "high" && fresh(x))) return yes("high signal");
   if (quiet) return no(batch.length || openTheses ? "quiet hours: only a new high signal wakes" : "nothing to review");
   const from = (x: QueuedSignal) => (x.wokeAt ? Date.parse(x.wokeAt) : Date.parse(x.ts));

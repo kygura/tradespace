@@ -19,6 +19,8 @@ import { getJson, postJson, settle, type Fetch } from "../http.ts";
 import { fetchBitcoinData } from "../cycle/sources.ts";
 import { oiChange } from "../features.ts";
 import { fetchFred } from "../macro.ts";
+import { loadEvents } from "./events.ts";
+import { windowsNow } from "./windows.ts";
 import { binanceFunding, binanceOiHistory } from "../sources/binance.ts";
 import { bybitFunding, bybitOiHistory } from "../sources/bybit.ts";
 import { hlContexts, hlUrl } from "../sources/hyperliquid.ts";
@@ -457,6 +459,14 @@ async function macroCalendar(fetchFn: Fetch, now: number): Promise<Snap> {
   return { source: "macro-calendar", kind: "macro", title: "This week's US economic calendar", url: null, text: `${us.slice(0, 14).map(line).join("; ")}.`, data: { events: us.length, next: us.find((r) => r.t >= now)?.title ?? null } };
 }
 
+// The session clock and the event calendar (src/intel/windows.ts): which volatility window the market is in and what
+// comes next. Pure code, no fetch beyond radar/events.json.
+async function volWindows(env: Record<string, string | undefined>, fetchFn: Fetch, now: number): Promise<Snap> {
+  const { events } = await loadEvents(env, fetchFn);
+  const w = windowsNow(now, { events, next: 6 });
+  return { source: "vol-windows", kind: "macro", title: "Session and event windows (UTC)", url: null, text: w.lines.join("; ") + ".", data: { state: w.state, blackout: w.blackout?.name ?? null } };
+}
+
 function hyperliquid(ctxs: HlCtx[]): Snap {
   const want = new Set<string>(CORE);
   const lines = ctxs
@@ -494,6 +504,7 @@ export async function collectMarket(deps: CollectDeps): Promise<CollectResult> {
     ["Order books", orderBooks(fetchFn)],
     ["FRED", fred(fetchFn, deps.now)],
     ["Macro calendar", macroCalendar(fetchFn, deps.now)],
+    ["Volatility windows", volWindows(deps.env ?? {}, fetchFn, deps.now)],
   ];
   if (hl.ok) jobs.push(["Perp positioning", positioning(fetchFn, hl.value, deps.now)]);
   // Settle every job now so none rejects unobserved while the on-chain calls run.
