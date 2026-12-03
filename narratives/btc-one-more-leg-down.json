@@ -1,10 +1,10 @@
 {
   "slug": "btc-one-more-leg-down",
   "title": "BTC takes one more leg down",
-  "status": "open",
+  "status": "resolved",
   "horizon": "long",
   "outcome": "BTC trades below the Nov 21 low of 55,130 before the next bull cycle starts",
-  "odds": 0.85,
+  "odds": 1.0,
   "assets": [
     {
       "symbol": "BTC",
@@ -70,7 +70,14 @@
       "at": "2026-12-03",
       "note": "09:01 UTC: BTC 55,896 (HL), 4H low 55,792, inside the 55.1-55.8K floor zone and 1.4% above the Nov 21 low 55,130. Dips bought with leverage tell is live: OKX BTC OI in USD +3.1% over 4h and +3.4% over 24h while price fell ~7%, OKX account L/S 3.98 to 4.29 over 06-08 UTC; ETH the same (OI +6.8% 4h, L/S 5.01). Funding flat (OKX +0.3% APR, HL +5.6% APR), so no reset. The 55.1K pocket is unswept. No dated news cause found for the flush (search this run). App API unreachable this run (Vercel checkpoint 403), macro block not read. Odds 0.80 to 0.85.",
       "odds": 0.85
+    },
+    {
+      "at": "2026-12-03",
+      "note": "10:10 UTC: resolved yes. HL BTC low 51,889 (09:00 bar), mark 52,818, -11.5% 24h. Swept the 55.1-55.8K floor and the 53.7K range-break line intraday (daily close still pending). HL OI -5.5% in 1h and HL funding -40% APR, but OKX BTC OI in USD rose ~6% over 6h into the drop and OKX funding is flat (-0.7% APR), so the reset is partial. Cause: forced deleveraging plus Fed hike pricing; no single dated news item (PANews, ChainCatcher Dec 3). App API unreachable (Vercel checkpoint 403).",
+      "odds": 1.0
     }
   ],
-  "nearing": true
+  "nearing": true,
+  "resolvedAt": "2026-12-03T09:00:00Z",
+  "resolution": "Yes. BTC traded 51,889 on Hyperliquid in the 09:00 UTC 1h bar on Dec 3, 6% under the Nov 21 low of 55,130 (OKX printed under 53,000, PANews Dec 3). Last 52,818 at 10:10 UTC, inside the 48-53K base case. Successor narrative (where the leg ends) not opened; the owner's call."
 }
