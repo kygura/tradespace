@@ -43,7 +43,7 @@ const safeEqual = (x: string, y: string) => {
  * never the verdicts read, never close, never MCP, never any other /api/v1 route, never a trade scope. Off when unset or shorter than THESIS_KEY_MIN characters.
  */
 export const THESIS_KEY_MIN = 32;
-const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "macro_read", "goals_list", "goal_read", "goal_create", "goal_revise"]);
+const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "macro_read", "windows_read", "goals_list", "goal_read", "goal_create", "goal_revise"]);
 const THESIS_KEY_VIEW: KeyView = { id: "env:THESIS_AGENT_KEY", name: "THESIS_AGENT_KEY", scopes: ["journal:read", "journal:write"], created_at: "", revoked_at: null };
 
 function isThesisEnvKey(env: Record<string, string | undefined>, header: string | null): boolean {
@@ -77,6 +77,7 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
     return null;
   }
   if (/^\/api\/v1\/macro\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "macro_read", args: q() });
+  if (/^\/api\/v1\/windows\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "windows_read", args: q() });
   const gl = /^\/api\/v1\/goals(?:\/([a-z0-9-]+)(\/revise)?)?\/?$/.exec(path);
   if (gl) {
     const [, id, rev] = gl;

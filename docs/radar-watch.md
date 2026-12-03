@@ -80,6 +80,12 @@ and outside quiet hours only, once the gap has passed:
 4. there has been no wake for `RADAR_IDLE_WAKE_H` (6) hours and anything above `low` is unreviewed or a thesis is
    open (`idle: true`, possibly an empty batch): the liveness check for a quiet market.
 
+Volatility windows (docs/sessions.md): at the start of a session window for the measured edges (US cash open,
+London close, CME's Sunday open) and around each high-impact release (T-60m, and T+15m when its blackout ends) the
+watch queues one `window` desk item (`src/watch/windows.ts`). A fresh one wakes the routine once 10 minutes have
+passed since the last wake, without the gap; in quiet hours only a release's (high) does, and session items are not
+queued then. `radar/config.json` `wake.windows` sets which.
+
 `low` signals (the breadth sweep's, and any other low kind when `minSeverity` is `low`) never wake on their own, not
 even the idle wake: they wait in the queue and ride with the next wake. A wake carries every unreviewed signal, highest
 severity first (newest first within one): one line each with its id, then `{generatedAt, quiet, idle, reason, ids}`.

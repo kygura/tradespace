@@ -15,6 +15,7 @@
     "watch": "bun run src/watch-cli.ts",
     "research": "bun run src/research/cli.ts",
     "intel": "bun run src/intel/cli.ts",
+    "sessions": "bun run src/intel/sessions-cli.ts",
     "eval": "bun run src/eval/cli.ts",
     "dev:web": "vite",
     "build:web": "tsc -p tsconfig.web.json && vite build",

@@ -80,6 +80,7 @@ export function parseAccount(raw: unknown): DeskAccount {
     bufferPct: num(p.bufferPct, w("policy.bufferPct"), -1),
     minRR: num(p.minRR, w("policy.minRR")),
     protectNearTargetPct: num(p.protectNearTargetPct, w("policy.protectNearTargetPct"), -1),
+    ...(p.eventBlackout === undefined ? {} : { eventBlackout: p.eventBlackout === true ? true : p.eventBlackout === false ? false : fail(`${w("policy.eventBlackout")} must be true or false`) }),
   };
   if (policy.riskPctPerTrade > 2) fail(`${w("policy.riskPctPerTrade")} ${policy.riskPctPerTrade}% is too high for an evaluation`);
   const plan = str(r.plan, w("plan"));

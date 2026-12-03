@@ -1,16 +1,16 @@
 {
-  "_comment": "Accounts the desk trades. Rules (target, drawdown, daily limit, fixed leverage) come from src/desk/rules.ts, not from here. Policy is deliberately conservative for passing an evaluation: risk 0.5% of balance per trade on the 10K (every $50 matters against a 5% = $500 static floor and a 3% = $300 daily limit), 0.75% on the 25K; at most 2 open trades so two simultaneous stop-outs (1.0 to 1.5%) stay well inside the 3% daily limit; a 0.5% of size buffer is kept between the worst case of all stops and any limit; minimum R:R 2; inside 2% of the target risk shrinks so a loss cannot undo the pass.",
+  "_comment": "Accounts the desk trades. Rules (target, drawdown, daily limit, fixed leverage) come from src/desk/rules.ts, not from here. Policy is deliberately conservative for passing an evaluation: risk 0.5% of balance per trade on the 10K (every $50 matters against a 5% = $500 static floor and a 3% = $300 daily limit), 0.75% on the 25K; at most 2 open trades so two simultaneous stop-outs (1.0 to 1.5%) stay well inside the 3% daily limit; a 0.5% of size buffer is kept between the worst case of all stops and any limit; minimum R:R 2; inside 2% of the target risk shrinks so a loss cannot undo the pass. eventBlackout: no new manual tickets from 30m before to 15m after a high-impact release (src/desk/windows.ts); release bars measured 1.4-2.7x a normal hour's range with 29-38% of them 3-sigma moves (docs/sessions.md).",
   "payoutSplitPct": 90,
   "_proprEvalPricesNote": "PLACEHOLDERS: propr.xyz was not reachable when this was written. Fill the USD price of each Propr evaluation size before relying on path.ts's 'can buy N' line; null = unknown.",
   "proprEvalPrices": { "10k": null, "25k": null, "50k": null },
   "accounts": [
     {
       "id": "breakout-10k-pro", "label": "Breakout 10K Pro", "platform": "breakout", "broker": "manual", "plan": "pro", "size": 10000, "stage": "eval", "enabled": true,
-      "policy": { "riskPctPerTrade": 0.5, "maxOpenTrades": 2, "bufferPct": 0.5, "minRR": 2, "protectNearTargetPct": 2 }
+      "policy": { "riskPctPerTrade": 0.5, "maxOpenTrades": 2, "bufferPct": 0.5, "minRR": 2, "protectNearTargetPct": 2, "eventBlackout": true }
     },
     {
       "id": "breakout-25k-pro", "label": "Breakout 25K Pro", "platform": "breakout", "broker": "manual", "plan": "pro", "size": 25000, "stage": "eval", "enabled": true,
-      "policy": { "riskPctPerTrade": 0.75, "maxOpenTrades": 2, "bufferPct": 0.5, "minRR": 2, "protectNearTargetPct": 2 }
+      "policy": { "riskPctPerTrade": 0.75, "maxOpenTrades": 2, "bufferPct": 0.5, "minRR": 2, "protectNearTargetPct": 2, "eventBlackout": true }
     },
     {
       "id": "propr-eval", "label": "Propr eval (template, buy after Breakout payouts)", "platform": "propr", "broker": "propr", "plan": "classic", "size": 25000, "stage": "eval", "enabled": false,

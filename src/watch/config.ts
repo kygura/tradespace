@@ -11,11 +11,13 @@
 import { DEFAULT_NARRATIVE, type NarrativeConfig } from "./narratives.ts";
 import { DEFAULT_SWEEP, type SweepConfig } from "./sweep.ts";
 import { DEFAULT_TRIGGERS, type Triggers } from "./triggers.ts";
+import { parseWindowWake, type WindowWake } from "./windows.ts";
 import type { RadarEvent, Severity } from "./types.ts";
 
 const M = 60_000;
 
-export type WakeOverride = { minSeverity?: Severity; quiet?: string | null; minGapMin?: number };
+/** `windows`: which volatility windows queue a wake item (src/watch/windows.ts); keys left out keep the defaults. */
+export type WakeOverride = { minSeverity?: Severity; quiet?: string | null; minGapMin?: number; windows?: Partial<WindowWake> };
 export type RadarConfig = { updatedAt?: string; triggers: Triggers; sweep: SweepConfig; wake: WakeOverride; narratives: NarrativeConfig };
 
 export const defaultConfig = (): RadarConfig => ({ triggers: structuredClone(DEFAULT_TRIGGERS), sweep: structuredClone(DEFAULT_SWEEP), wake: {}, narratives: { ...DEFAULT_NARRATIVE } });
@@ -108,6 +110,10 @@ export function parseConfig(text: string): { config: RadarConfig; dropped: strin
   if ("minGapMin" in w) {
     if (inRange(w.minGapMin, [0, 24 * 60])) cfg.wake.minGapMin = w.minGapMin;
     else dropped.push("wake.minGapMin");
+  }
+  if ("windows" in w) {
+    const ww = parseWindowWake(w.windows, dropped);
+    if (Object.keys(ww).length) cfg.wake.windows = ww;
   }
   if (cfg.triggers.edgeRearmPct < cfg.triggers.edgePct) {
     cfg.triggers.edgeRearmPct = 2 * cfg.triggers.edgePct;
