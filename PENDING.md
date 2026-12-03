@@ -58,6 +58,3 @@ Never run two desk loops on the same accounts: each would send every ticket.
 - Risk limits are the eval-safe defaults in `radar/desk-accounts.json` (0.5% / 0.75% per trade, 2 open, 3 entries a
   day, R:R ≥ 2). Adjust there, not in code. propr-desk's competition settings are not used and propr-desk stays as is.
 - Add a Propr entry to `radar/profiles.json` and `docs/account-plan.md` (Current accounts) when one is bought.
-- `bun run typecheck` reports one error in `test/backtest-flip.test.ts:70` (TS2769), not from the desk work.
-- Market-session and news volatility windows for the intel layer: queued as a separate task (see the session's
-  suggestion "Add market-session volatility windows to intel layer").
