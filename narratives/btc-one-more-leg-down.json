@@ -50,6 +50,11 @@
       "at": "2026-12-02",
       "note": "21:30 UTC: BTC 59,412 (HL), 4H range since Dec 1 is 59,132-61,495; still no daily close under 58.5K. Crowding tell holding: Binance account L/S 3.03 at 18:15 UTC, HL funding 11% APR then, ~7% APR live. OKX liquidation bursts were small and two-sided (~$1.06M longs at 15:25, ~$1.06M shorts at 16:55). Macro block: FOMC Dec 9 hike priced 98.4%, DXY 4w +3.3%, 2 of 5 risk-off tells on; NFP Dec 4. Odds unchanged.",
       "odds": 0.75
+    },
+    {
+      "at": "2026-12-03",
+      "note": "05:16 UTC: BTC 58,539 (HL) after a 4H low of 58,478, the first trade under the 58.5K June low; no daily close under it yet. OKX long liquidation bursts 23:25 and 04:45 ($1.3M, $1.5M, 100% longs), Binance account L/S 2.79 at 05:00 (3.28 at 00:20), HL funding -9% APR live. Longs still crowded on Binance while HL is short-leaning. ETH 1,642, 4H low 1,639. Macro: DXY 4w +3.5%, FOMC hike 98.9%, 2 of 5 risk-off tells; NFP Dec 4 13:30 UTC. Odds unchanged.",
+      "odds": 0.75
     }
   ],
   "nearing": true
