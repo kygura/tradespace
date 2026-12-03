@@ -66,6 +66,11 @@
       "at": "2026-12-03",
       "note": "12:15 UTC: tell showed (NVDA pre-market weak): xyz NVDA 146.55, -4.7% vs the prior day ref 153.84, before the 15:00 UTC hearing. Fortune and Boston Globe live pages (Dec 3) put Huang's Megaspeed contact and Nvidia's export compliance on the agenda; his opening statement (Forbes, Dec 3) restates opposition to export controls. Short crowding back on the index: HL XYZ100 funding -18% APR, OI +13% in 4h, XYZ100 27,021 under its 2-day 27,138 low. Odds 0.30 to 0.35, marked nearing.",
       "odds": 0.35
+    },
+    {
+      "at": "2026-12-03",
+      "note": "13:17 UTC, under two hours before the 15:00 UTC hearing: xyz NVDA 147.32 (-4.3% 24h), HL funding +5.5% APR. Index short crowding eased: HL XYZ100 funding -7.3% APR (watcher read -22% at 12:00), XYZ100 27,153 after a 26,955 low under the 2-day 27,138 low. Crypto selloff today has its own cause (NSA/CISA/ONCD cryptography warning, CoinDesk and The Block Dec 3), not the hearing. Odds unchanged.",
+      "odds": 0.35
     }
   ]
 }

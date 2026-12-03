@@ -54,6 +54,11 @@
       "at": "2026-12-03",
       "note": "12:15 UTC tape note: BTC 51,703 on HL (low 51,285, -14% 24h), ETH 1,494 under its 1,504 range low, a day before the print; the 57.3K and 55,130 targets of the hot path are already traded through on crypto, so the print now sets the bounce or the next leg. SP500 perp 7,313 (-1.2% 24h), HL funding -13% APR, shorts paying. Claims at 13:30 UTC today not yet out. Macro block: 2Y 4.84 (+21bp 1w), DXY 104.91, FOMC hike 99.2%. Odds unchanged.",
       "odds": 0.27
+    },
+    {
+      "at": "2026-12-03",
+      "note": "13:17 UTC: BTC swept the 50.7-50.8K long pocket (HL low 50,823 in the 12:00 bar) and trades 52,317; ETH 1,532 back over the 1,504 range low after 1,480. Cause of the flush is the US cryptography warning (CoinDesk, The Block Dec 3) plus hike pricing, so the print lands on a market already reset in part. Claims (13:30 UTC, consensus ~193-195K vs 189K prior, Thanksgiving week) not yet out at review. SP500 perp 7,336.8, HL funding back to +2.6% APR, so the short crowding flagged at 11:50 has cleared. Odds unchanged.",
+      "odds": 0.27
     }
   ]
 }
