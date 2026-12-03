@@ -57,8 +57,9 @@ Never run two desk loops on the same accounts: each would send every ticket.
   tickets.
 - Risk limits are the eval-safe defaults in `radar/desk-accounts.json` (0.5% / 0.75% per trade, 2 open, 3 entries a
   day, R:R ≥ 2). Adjust there, not in code. propr-desk's competition settings are not used and propr-desk stays as is.
-- `radar/profiles.json` still lists `breakout-10k-turbo` and `propr-25k-turbo`; the routine sizes its own order
-  suggestions from it. Update it to the two Breakout 25K/10K Pro accounts (and the current Propr state, if any).
+- `radar/profiles.json` now lists the two Breakout Pro accounts (3 Dec 2026), but `docs/account-plan.md` (the
+  "Now, the leg down" step) and `prompts/brief.md` still describe Breakout 10K Turbo and Propr 25K Turbo. Update them
+  to the current accounts; add a Propr entry to the profiles when one is bought.
 - `bun run typecheck` reports one error in `test/backtest-flip.test.ts:70` (TS2769), not from the desk work.
 - Market-session and news volatility windows for the intel layer: queued as a separate task (see the session's
   suggestion "Add market-session volatility windows to intel layer").
