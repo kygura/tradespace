@@ -48,3 +48,13 @@ describe("desk-accounts.json", () => {
     expect(() => loadDeskConfig(p)).toThrow(/broker/);
   });
 });
+
+describe("Propr $300K cap", () => {
+  test("can-buy counts are capped by account value left under the cap", () => {
+    const funded = accounts.map((a) => (a.id === "breakout-25k-pro" ? { ...a, stage: "funded" as const } : a));
+    const p = pathStatus(funded, [st("breakout-25k-pro", 45000)], { proprEvalPrices: { "100k-pro": 699, "25k-pro": 185 }, proprCapUsd: 300_000 });
+    expect(p.usdcFromPayouts).toBe(16000);
+    expect(p.propr.find((x) => x.size === "100k-pro")!.canBuy).toBe(3); // 22 by USDC, 3 by the cap
+    expect(p.propr.find((x) => x.size === "25k-pro")!.canBuy).toBe(12);
+  });
+});

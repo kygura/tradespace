@@ -3,10 +3,12 @@
 import type { AccountState, DeskAccount } from "./types.ts";
 
 export interface PathOpts {
-  /** Payout split to the trader, % (Breakout 90). */
+  /** Payout split to the trader, % (both Breakout accounts: 80). */
   payoutSplitPct?: number;
   /** USD price per Propr evaluation size, e.g. {"25k": 250}; null/missing = unknown (placeholders in radar/desk-accounts.json). */
   proprEvalPrices?: Record<string, number | null>;
+  /** Propr funds at most this much account value per trader across accounts (default 300,000); existing propr accounts count. */
+  proprCapUsd?: number;
   /** USDC already withdrawn and sitting in the owner's wallet. */
   usdcInWallet?: number;
   /** Firm days with a fill or close, per account id (ledger's daysTraded). */
@@ -63,9 +65,12 @@ export function pathStatus(accounts: DeskAccount[], states: AccountState[], opts
   }
   const fromPayouts = out.reduce((t, x) => t + x.payoutNowUsd, 0);
   const usdc = Math.round((fromPayouts + (opts.usdcInWallet ?? 0)) * 100) / 100;
+  const capLeft = (opts.proprCapUsd ?? 300_000) - accounts.filter((a) => a.platform === "propr" && a.enabled).reduce((t, a) => t + a.size, 0);
   const propr = Object.entries(opts.proprEvalPrices ?? {}).map(([size, price]) => {
     const p = typeof price === "number" && price > 0 ? price : null;
-    return { size, priceUsd: p, canBuy: p == null ? null : Math.floor(usdc / p) };
+    const k = Number(/^(\d+(?:\.\d+)?)k/i.exec(size)?.[1] ?? NaN) * 1000;
+    const byCap = Number.isFinite(k) && k > 0 ? Math.floor(Math.max(0, capLeft) / k) : Infinity;
+    return { size, priceUsd: p, canBuy: p == null ? null : Math.min(Math.floor(usdc / p), byCap) };
   });
   const priced = propr.filter((x) => x.priceUsd != null);
   const headline = priced.length ? priced.map((x) => `${x.canBuy} x Propr ${x.size.toUpperCase()}`).join(" or ") : "Propr eval prices not set (radar/desk-accounts.json proprEvalPrices)";
