@@ -1,0 +1,137 @@
+// Shared contract for the agentic desk (src/desk/). The loop (loop.ts, tools.ts, prompt.ts, broker-*.ts, main.ts)
+// imports these; the rules, risk, alerts and ledger modules (rules.ts, risk.ts, alerts.ts, ledger.ts, path.ts)
+// implement them. Change a shape here only with both sides updated.
+
+export type Platform = "breakout" | "propr";
+export type Side = "long" | "short";
+/** How orders reach the firm: "manual" = alert only, the owner places it by hand (Breakout has no API); "propr" = API. */
+export type BrokerKind = "manual" | "propr";
+export type Stage = "eval" | "funded";
+
+/** One firm account's rules, all % of the account's starting size unless said otherwise. */
+export interface EvalRules {
+  /** Profit target to pass the evaluation, % (null when funded). */
+  targetPct: number | null;
+  /** Max drawdown floor, % under the starting balance. */
+  maxDdPct: number;
+  /** "static": floor fixed at size × (1 − maxDdPct); "trailing": follows the equity high water mark. */
+  ddType: "static" | "trailing";
+  /** Daily loss limit, % of the balance at the daily reset; breach measured on equity (open P&L included). */
+  dailyLossPct: number;
+  /** Minutes after 00:00 UTC when the firm's day resets (Breakout 30, Propr 0). */
+  resetOffsetMin: number;
+  /** Leverage: fixed per coin by the firm (Breakout) or chosen per position up to a cap (Propr). */
+  leverage: { mode: "fixed" | "chosen"; byCoin: Record<string, number>; default: number };
+  /** Optional caps the firm publishes. */
+  maxPositionUsdByCoin?: Record<string, number>;
+  minTradingDays?: number | null;
+  /** Largest single day's profit as a % of total profit allowed (consistency rule), null if none. */
+  consistencyPct?: number | null;
+  /** Free text: where the figures came from and when they were read. */
+  source: string;
+}
+
+export interface DeskAccount {
+  id: string; // e.g. "breakout-10k-pro"
+  label: string;
+  platform: Platform;
+  broker: BrokerKind;
+  plan: string; // e.g. "pro"
+  size: number; // starting balance, USD
+  stage: Stage;
+  rules: EvalRules;
+  /** Desk's own risk policy for this account (kept inside the firm's rules). */
+  policy: {
+    riskPctPerTrade: number; // of current balance
+    maxOpenTrades: number;
+    /** Keep this much (% of size) between the worst case of all open stops and the daily limit / floor. */
+    bufferPct: number;
+    minRR: number;
+    /** Once within this % of the target, risk scales down so a single loss cannot undo the pass. */
+    protectNearTargetPct: number;
+  };
+  enabled: boolean;
+}
+
+/** Live numbers for one account. For manual accounts the owner reports them (ledger.ts); Propr reads its API. */
+export interface AccountState {
+  accountId: string;
+  balance: number; // realized
+  equity: number; // balance + open P&L at last marks
+  dayStartBalance: number; // balance at the firm's last daily reset
+  highWater: number; // for trailing drawdown
+  positions: OpenPosition[];
+  pending: Ticket[]; // tickets sent but not yet confirmed filled / skipped
+  updatedAt: string; // ISO
+}
+
+export interface OpenPosition {
+  id: string;
+  accountId: string;
+  coin: string;
+  side: Side;
+  qty: number; // coin units
+  entry: number;
+  stop: number | null;
+  target: number | null;
+  openedAt: string;
+  ticketId?: string;
+}
+
+/** Room left under each firm limit right now, in USD. */
+export interface Room {
+  dailyUsd: number; // to the daily-loss limit, after the worst case of open stops
+  floorUsd: number; // to the max-drawdown floor, after the worst case of open stops
+  toTargetUsd: number | null;
+  /** The binding constraint, for the alert text. */
+  binding: "daily" | "floor" | "none";
+}
+
+/** What the agent wants done. For a manual broker each becomes an alert ticket; for propr an API call. */
+export type Intent =
+  | { kind: "open"; coin: string; side: Side; orderType: "limit" | "market"; entry: number; stop: number; targets: number[]; reason: string; setup?: string; ladder?: { price: number; qtyFrac: number }[] }
+  | { kind: "move_stop"; positionId: string; stop: number; reason: string }
+  | { kind: "reduce"; positionId: string; qtyFrac: number; reason: string }
+  | { kind: "close"; positionId: string; reason: string }
+  | { kind: "cancel"; ticketId: string; reason: string };
+
+/** A sized, rule-checked order ticket for one account. */
+export interface Ticket {
+  id: string; // short, human-typeable (e.g. "T7K2")
+  accountId: string;
+  intent: Intent;
+  /** Sizing, filled for "open": qty in coin units, notional, the leverage the firm applies, $ risk to the stop. */
+  qty?: number;
+  notionalUsd?: number;
+  leverage?: number;
+  riskUsd?: number;
+  riskPct?: number;
+  rr?: number;
+  /** Rule checks that passed and any warnings, one line each. */
+  checks: string[];
+  warnings: string[];
+  createdAt: string;
+  expiresAt: string;
+  status: "sent" | "filled" | "skipped" | "expired" | "rejected";
+}
+
+export interface SizingResult {
+  ok: boolean;
+  reason?: string; // why refused
+  qty: number;
+  notionalUsd: number;
+  leverage: number;
+  marginUsd: number;
+  riskUsd: number;
+  riskPct: number;
+  rr: number | null;
+  sizedBy: "risk" | "leverage" | "room" | "position_cap";
+  checks: string[];
+  warnings: string[];
+}
+
+/** Notification channel. */
+export interface AlertSink {
+  name: string;
+  send(a: { title: string; body: string; priority: "min" | "low" | "default" | "high" | "urgent"; tags?: string[]; actions?: { label: string; url: string }[] }): Promise<boolean>;
+}
