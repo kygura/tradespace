@@ -1,19 +1,31 @@
 {
   "_comment": "Accounts the desk trades. Rules (target, drawdown, daily limit, fixed leverage) come from src/desk/rules.ts, not from here. Policy is deliberately conservative for passing an evaluation: risk 0.5% of balance per trade on the 10K (every $50 matters against a 5% = $500 static floor and a 3% = $300 daily limit), 0.75% on the 25K; at most 2 open trades so two simultaneous stop-outs (1.0 to 1.5%) stay well inside the 3% daily limit; a 0.5% of size buffer is kept between the worst case of all stops and any limit; minimum R:R 2; inside 2% of the target risk shrinks so a loss cannot undo the pass.",
-  "payoutSplitPct": 90,
+  "payoutSplitPct": 80,
   "proprEvalPrices": {
+    "5k-turbo": 25,
+    "5k-pro": 45,
+    "5k-classic": 60,
+    "5k-classic2step": 50,
     "10k-turbo": 50,
-    "25k-turbo": 125,
-    "50k-turbo": 245,
-    "100k-turbo": 450,
     "10k-pro": 85,
-    "25k-pro": 185,
-    "50k-pro": 355,
-    "100k-pro": 699,
     "10k-classic": 110,
+    "10k-classic2step": 100,
+    "25k-turbo": 125,
+    "25k-pro": 185,
     "25k-classic": 275,
+    "25k-classic2step": 250,
+    "50k-turbo": 245,
+    "50k-pro": 355,
     "50k-classic": 495,
-    "100k-classic": 999
+    "50k-classic2step": 450,
+    "100k-turbo": 450,
+    "100k-pro": 699,
+    "100k-classic": 999,
+    "100k-classic2step": 749,
+    "200k-turbo": 899,
+    "200k-pro": 1399,
+    "200k-classic": 1998,
+    "200k-classic2step": 1499
   },
   "accounts": [
     {
@@ -68,6 +80,6 @@
       }
     }
   ],
-  "_proprEvalPricesNote": "One-time USD fee per Propr evaluation, paid in USDC. From Roya Trading's 2026 Propr fee table (propr.xyz itself unreachable from the sandbox, 3 Dec 2026); confirm on propr.xyz before buying. Keys: size-plan. 1-Step Pro = 12% target / 5% static DD; Turbo = 9% / 3%; Classic = 10% / 6%.",
-  "payoutNote": "Breakout pays only profit made on the funded account (not eval profit); 80% default, 90% with add-on. Set payoutSplitPct to match the accounts bought."
+  "_proprEvalPricesNote": "One-time USD fee per Propr challenge, paid in USDC. Verified on propr.xyz/rules (rulebook v1.0) on 3 Dec 2026. Keys: size-plan. 1-Step Classic 10% target / 6% static DD; Pro 12% / 5%; Turbo 9% / 3%; all 3% daily. Classic 2-Step 5% then 10%, 5% daily, 8% trailing DD.",
+  "payoutNote": "Breakout pays only profit made on the funded account (not eval profit): 80% on both accounts (owner, 3 Dec 2026), $50 minimum, USDC ERC-20, a payout resets the balance. Funded caps: Breakout $200K across all accounts, Propr $300K per trader."
 }

@@ -40,7 +40,7 @@ export interface PathStatus {
 }
 
 export function pathStatus(accounts: DeskAccount[], states: AccountState[], opts: PathOpts = {}): PathStatus {
-  const split = (opts.payoutSplitPct ?? 90) / 100;
+  const split = (opts.payoutSplitPct ?? 80) / 100;
   const out: AccountPath[] = [];
   for (const a of accounts.filter((x) => x.platform === "breakout")) {
     const s = states.find((x) => x.accountId === a.id);

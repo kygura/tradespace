@@ -133,5 +133,16 @@ export interface SizingResult {
 /** Notification channel. */
 export interface AlertSink {
   name: string;
-  send(a: { title: string; body: string; priority: "min" | "low" | "default" | "high" | "urgent"; tags?: string[]; actions?: { label: string; url: string }[] }): Promise<boolean>;
+  send(a: {
+    title: string;
+    body: string;
+    priority: "min" | "low" | "default" | "high" | "urgent";
+    tags?: string[];
+    actions?: { label: string; url: string }[];
+    /** Queue routing: the coin, the desk kind ("manual_order" | "limit_breach"), a stable id (the ticket id) and context. */
+    coin?: string;
+    kind?: string;
+    id?: string;
+    detail?: unknown;
+  }): Promise<boolean>;
 }

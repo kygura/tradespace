@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { breachText, intentText, ntfySink, sinksFromEnv, telegramSink, ticketText } from "../src/desk/alerts.ts";
+import { alertKind, breachText, intentText, queueSink, sinksFromEnv, ticketText } from "../src/desk/alerts.ts";
+import { MemoryKv } from "../src/journal/store.ts";
+import { readQueue } from "../src/watch/queue.ts";
+import { URGENT_KINDS } from "../src/watch/wake.ts";
 import { loadAccounts } from "../src/desk/rules.ts";
 import type { OpenPosition, Ticket } from "../src/desk/types.ts";
 
@@ -37,37 +40,27 @@ describe("ticketText", () => {
 });
 
 describe("sinks", () => {
-  test("ntfy posts to the topic with title, priority, tags and Actions", async () => {
-    const { calls, f } = mock();
-    const ok = await ntfySink("my topic", "https://ntfy.example/", f).send({ title: "BREAKOUT 25K · LONG BTC", body: "x", priority: "urgent", tags: ["a", "b"], actions: [{ label: "Open", url: "https://x.y/z" }] });
-    expect(ok).toBe(true);
-    expect(calls[0]!.url).toBe("https://ntfy.example/my%20topic");
-    const h = calls[0]!.init.headers as Record<string, string>;
-    expect(h.Priority).toBe("5");
-    expect(h.Tags).toBe("a,b");
-    expect(h.Actions).toBe("view, Open, https://x.y/z");
-    expect(/^[\x20-\x7e]*$/.test(h.Title ?? "")).toBe(true); // non-ASCII is encoded
-    expect(h.Title ?? "").toContain("=?UTF-8?B?");
-    expect(calls[0]!.init.body).toBe("x");
-  });
-  test("ntfy failure returns false, never throws", async () => {
-    const f = (async () => { throw new Error("down"); }) as unknown as typeof fetch;
-    expect(await ntfySink("t", undefined, f).send({ title: "a", body: "b", priority: "low" })).toBe(false);
-  });
-  test("telegram posts JSON", async () => {
-    const { calls, f } = mock();
-    await telegramSink("TOK", "42", f).send({ title: "T", body: "B", priority: "urgent" });
-    expect(calls[0]!.url).toBe("https://api.telegram.org/botTOK/sendMessage");
-    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ chat_id: "42", text: "URGENT T\nB" });
-  });
-  test("sinksFromEnv: console always, others by env", () => {
+  test("sinksFromEnv: console always, the queue with the desk store", () => {
     expect(sinksFromEnv({}).map((s) => s.name)).toEqual(["console"]);
-    expect(sinksFromEnv({ NTFY_TOPIC: "x", TELEGRAM_BOT_TOKEN: "t", TELEGRAM_CHAT_ID: "1" }).map((s) => s.name)).toEqual(["console", "ntfy", "telegram"]);
-    expect(sinksFromEnv({ TELEGRAM_BOT_TOKEN: "t" }).length).toBe(1);
+    expect(sinksFromEnv({}, new MemoryKv()).map((s) => s.name)).toEqual(["console", "queue"]);
   });
-  test("ntfy default url", async () => {
-    const { calls, f } = mock();
-    await sinksFromEnv({ NTFY_TOPIC: "x" }, f)[1]!.send({ title: "a", body: "b", priority: "default" });
-    expect(calls[0]!.url).toBe("https://ntfy.sh/x");
+  test("a ticket becomes one urgent-kind desk item, kept once on resend", async () => {
+    const kv = new MemoryKv();
+    const sink = queueSink(kv, () => Date.parse("2026-12-03T10:00:00Z"));
+    const a = { title: "BREAKOUT 25K · LONG BTC · limit 91,250", body: "Qty 0.05 BTC\nStop 90,000", priority: "high" as const, coin: "BTC", id: "T7K2" };
+    expect(await sink.send(a)).toBe(true);
+    await sink.send(a);
+    const { queue } = await readQueue(kv);
+    expect(queue.items.length).toBe(1);
+    expect(queue.items[0]).toMatchObject({ kind: "manual_order", severity: "high", coin: "BTC", id: "desk-manual_order-T7K2" });
+    expect(queue.items[0]!.text).toContain("Stop 90,000");
+    expect(URGENT_KINDS.has("manual_order")).toBe(true);
+  });
+  test("an urgent warning is a limit breach", () => {
+    expect(alertKind({ title: "x", body: "y", priority: "urgent", tags: ["rotating_light", "warning"] })).toBe("limit_breach");
+  });
+  test("a store failure returns false, never throws", async () => {
+    const bad = { get: async () => { throw new Error("down"); } } as unknown as MemoryKv;
+    expect(await queueSink(bad).send({ title: "a", body: "b", priority: "low" })).toBe(false);
   });
 });

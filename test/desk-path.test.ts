@@ -13,19 +13,19 @@ describe("pathStatus", () => {
     expect(a.progress).toBe(0.5); // 600 of 1200
     expect(a.targetLeftUsd).toBe(600);
     expect(a.payoutNowUsd).toBe(0);
-    expect(a.payoutIfPassedUsd).toBe(1080); // 1200 x 90%
+    expect(a.payoutIfPassedUsd).toBe(960); // 1200 x 80%
     expect(p.usdcAvailable).toBe(0);
     expect(p.propr[0]).toEqual({ size: "25k", priceUsd: 250, canBuy: 0 });
   });
   test("funded payouts and wallet USDC buy Propr evals", () => {
     const funded = accounts.map((a) => (a.id === "breakout-10k-pro" ? { ...a, stage: "funded" as const } : a));
     const p = pathStatus(funded, [st("breakout-10k-pro", 11000)], { proprEvalPrices: { "25k": 250, "50k": null }, usdcInWallet: 100 });
-    expect(p.usdcFromPayouts).toBe(900);
-    expect(p.usdcAvailable).toBe(1000);
-    expect(p.propr).toEqual([{ size: "25k", priceUsd: 250, canBuy: 4 }, { size: "50k", priceUsd: null, canBuy: null }]);
-    expect(p.headline).toBe("4 x Propr 25K");
+    expect(p.usdcFromPayouts).toBe(800);
+    expect(p.usdcAvailable).toBe(900);
+    expect(p.propr).toEqual([{ size: "25k", priceUsd: 250, canBuy: 3 }, { size: "50k", priceUsd: null, canBuy: null }]);
+    expect(p.headline).toBe("3 x Propr 25K");
     const txt = pathText(p);
-    expect(txt).toContain("USDC available $1,000");
+    expect(txt).toContain("USDC available $900");
     expect(txt).toContain("50K: price unknown");
   });
   test("unknown prices are said so", () => {

@@ -42,7 +42,7 @@ export function rulesOf(a: Pick<Account, "plan" | "target_pct" | "floor_pct" | "
   return { tgt: own(a.target_pct, TGT[plan]), dd: own(a.floor_pct, DD[plan]), daily: own(a.daily_pct, DAILY_PCT) };
 }
 export const ACCOUNT_DEFAULT: Record<AcctId, Account> = {
-  breakout: { size: 10_000, plan: "pro", split: 90, stage: "passed", since: null },
+  breakout: { size: 10_000, plan: "pro", split: 80, stage: "passed", since: null },
   propr: { size: 10_000, plan: "classic", split: 80, stage: "eval", since: null },
 };
 
