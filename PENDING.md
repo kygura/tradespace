@@ -33,13 +33,13 @@ Host: Ample, on cost. Prices read 3 Dec 2026 (ample.computer/pricing, fly.io/pri
 | Pricing unit | per app: Free 2 apps, Pro $20 / 10 apps, Scale $99 / 50 apps; storage, traffic, scheduled tasks included | per machine-second: shared-cpu-1x 256MB $2.19 / month, extra RAM $6 / GB / month, volumes $0.15 / GB / month |
 | The desk loop | one more app on the existing server (`srv_00956470`, next to `propr-agent`): no extra cost while the plan has room | a 512MB machine + 1GB volume: about $3.84 / month on top of the watch |
 
-The desk is already checked out on the Ample server (`/srv/tradespace` at `5071f65`, state in `/data/desk`); a dry
-`--once` tick worked there. To finish:
+A dry `--once` tick worked on the Ample server (3 Dec 2026); that test checkout (`/srv/tradespace`, `/data/desk`) was
+then removed, so the next deploy starts from a fresh checkout. To finish:
 
 1. Set the three values on the Ample service: `KV_REST_API_URL`, `KV_REST_API_TOKEN` (Upstash `tradespace-kv`, REST
    tab; without them tickets only reach the log) and `ANTHROPIC_API_KEY` (optional; without it the desk runs
    rules-only). They cannot be copied by a tool: Vercel stores them as sensitive and Fly secrets are write-only too.
-2. Sync the checkout to the branch or main, then start it: `ample_service_start`, dir `/srv/tradespace`, command
+2. Clone the repo (branch or main) to `/srv/tradespace`, `bun install`, then start it: `ample_service_start`, dir `/srv/tradespace`, command
    `bun run desk`, env `DESK_STATE_DIR=/data/desk`, `PUBLIC_URL` (self-ping keeps the server awake), public.
 3. Set the real balances before the first ticket: `bun run desk balance breakout-10k-pro <balance>` and the same for
    `breakout-25k-pro`, in `/srv/tradespace` with the same `DESK_STATE_DIR`.
