@@ -1,0 +1,384 @@
+// The radar watch as a service: one tick (runTick) and what it needs between ticks, held in a closure. src/watch-cli.ts
+// runs it alone (Fly, the Actions fallback); src/server/main.ts runs it as one loop of the monolith. Measures only:
+// it never sizes or places a trade.
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { kvFromEnv, type Kv } from "../journal/store.ts";
+import type { Bar, HlCtx } from "../types.ts";
+import type { MarketRegime } from "../regime.ts";
+import { readRegime } from "../scan.ts";
+import { collect, type SlowCache } from "./collect.ts";
+import { breadthDue, breadthSweep, type BreadthState } from "./breadth.ts";
+import { emptyNovelty, isNoveltyState, newerNovelty, noveltyDue, noveltyIo, noveltyStep, noveltyUniverse, NOVELTY_KEY, type NoveltyState } from "./novelty.ts";
+import { hlAtOiCap } from "../sources/hyperliquid.ts";
+import { settle } from "../http.ts";
+import { defaultConfig, parseConfig, parseProfiles, type Profiles, type RadarConfig } from "./config.ts";
+import { defaultAssets, hlDex, marketsOf, parseAssets, sessionCoins, type AssetsFile } from "./assets.ts";
+import { parseNarrative, type Narrative } from "./narratives.ts";
+import { ghConfig, listDir, parseZones, readFile, signalPath, stateJson, writeSignal } from "./publish.ts";
+import { tick } from "./run.ts";
+import { emptyWatchState, type RadarEvent, type WatchState, type ZonesFile } from "./types.ts";
+import { atOrAbove, wakeConfig } from "./wake.ts";
+import { seedFired, type SignalPayload } from "./queue.ts";
+import { WatchDesk, runThesisPass } from "./desk.ts";
+import { tapeFromTick } from "../thesis/checks.ts";
+import { goalsPass, passLine } from "../goals/recheck.ts";
+import { queueBreaks } from "../thesis/recheck.ts";
+
+
+type Env = Record<string, string | undefined>;
+export interface WatchOptions {
+  /** One tick that prints the snapshot and events, writes and wakes nothing. */
+  dry?: boolean;
+  /** Only these symbols from radar/assets.json (--coins, RADAR_COINS). */
+  only?: Set<string> | null;
+  log?: (m: string) => void;
+}
+
+export function createWatch(env: Env, o: WatchOptions = {}) {
+const dry = !!o.dry;
+const only = o.only ?? null;
+const intervalMs = Math.max(60, Number(env.RADAR_INTERVAL_SEC) || 300) * 1000;
+/** Ticks land this long after each interval boundary, so a 15m bar that just closed is published. */
+const OFFSET_MS = 20_000;
+const STATE = "state/watch.json";
+const HEARTBEAT = "state/watch-heartbeat.json";
+const NOVELTY_FILE = "state/novelty.json";
+const REGIME_TTL_MS = 60 * 60_000;
+
+const gh = dry ? null : ghConfig(env);
+/** Signal files in git are off by default (each was a commit to main and a Vercel build); the queue replaces them. */
+const publishGit = env.RADAR_PUBLISH_GIT?.trim() === "1";
+const log = o.log ?? ((m: string) => console.log(`[${new Date().toISOString()}] ${m}`));
+// The desk's own store: its stop-out cooldowns (calm-desk spec §3), the thesis ledger and the signal queue. Redis when
+// KV_REST_API_URL is set, the journal's file when JOURNAL_DATA is. Without either the watch runs without them. Every
+// command is counted and the count logged once an hour with the wakes (the store and the routine are on free tiers).
+const budget = { hour: Math.floor(Date.now() / 3_600_000), kv: 0, wakes: 0 };
+function countKv(kv: Kv): Kv {
+  return new Proxy(kv, {
+    get(target, prop, recv) {
+      const v = Reflect.get(target, prop, recv);
+      if (typeof v !== "function" || prop === "kind") return v;
+      return (...args: unknown[]) => {
+        budget.kv += prop === "push" ? 2 : 1;
+        return (v as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
+}
+function logBudget(now: number) {
+  const hour = Math.floor(now / 3_600_000);
+  if (hour === budget.hour) return;
+  log(`budget ${new Date(budget.hour * 3_600_000).toISOString().slice(0, 13)}h: ${budget.kv} kv command(s), ${budget.wakes} wake(s)`);
+  Object.assign(budget, { hour, kv: 0, wakes: 0 });
+}
+const deskKv: Kv | null = env.KV_REST_API_URL?.trim() || env.UPSTASH_REDIS_REST_URL?.trim() || env.JOURNAL_DATA?.trim() ? countKv(kvFromEnv(env)) : null;
+const desk = deskKv ? new WatchDesk(deskKv, { env, fetch, log }) : null;
+
+function loadJson<T>(path: string): T | null {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as T;
+  } catch {
+    return null;
+  }
+}
+
+let state: WatchState = loadJson<WatchState>(STATE) ?? emptyWatchState();
+/** A fresh process (a deploy, or the Actions fallback with a stale cache) takes the dedupe marks stored with the queue
+ * before its first tick, so it does not fire again what is already queued. Its first tick queues what it measures. */
+let seeded = false;
+/** The breadth sweep's state (src/watch/breadth.ts): in memory, written on the queue's document with the tick's signals,
+ * seeded from it by a fresh process. */
+let breadth: BreadthState | null = null;
+let lastTickAt: number | null = null;
+/** The novelty job's state (src/watch/novelty.ts): the funding caches, the cooldowns and the pass in progress. Kept in
+ * memory and in state/novelty.json (every tick it worked); the store's copy (NOVELTY_KEY) is read once per process, only
+ * when a pass is owed, and written once a day, when the pass ends. Candles of the pass in progress stay in memory. */
+let novelty: NoveltyState = (() => {
+  const x = loadJson<unknown>(NOVELTY_FILE);
+  return isNoveltyState(x) ? x : emptyNovelty();
+})();
+let noveltyRead = false;
+let noveltyUnsaved = false;
+const noveltyBars = new Map<string, Bar[]>();
+
+async function runNovelty(now: number, assets: ReturnType<typeof active>, markets: HlCtx[]): Promise<{ events: RadarEvent[]; note: string } | null> {
+  if (!deskKv || (!noveltyDue(novelty, now) && !noveltyUnsaved)) return null;
+  if (!noveltyRead) {
+    try {
+      const v = await deskKv.get(NOVELTY_KEY);
+      novelty = newerNovelty(novelty, isNoveltyState(v) ? v : null);
+      noveltyRead = true;
+    } catch (err) {
+      return { events: [], note: `store not read (${err instanceof Error ? err.message : err})` };
+    }
+  }
+  const r = await noveltyStep(novelty, () => noveltyUniverse(assets, markets), noveltyIo(fetch, () => now), now, noveltyBars);
+  novelty = r.state;
+  let note = r.note;
+  if (r.calls || r.finished) {
+    mkdirSync("state", { recursive: true });
+    writeFileSync(`${NOVELTY_FILE}.tmp`, JSON.stringify(novelty));
+    renameSync(`${NOVELTY_FILE}.tmp`, NOVELTY_FILE);
+  }
+  if (r.finished) noveltyUnsaved = true;
+  if (noveltyUnsaved) {
+    try {
+      await deskKv.set(NOVELTY_KEY, novelty);
+      noveltyUnsaved = false;
+    } catch (err) {
+      note += `; not stored (${err instanceof Error ? err.message : err}), retried next tick`;
+    }
+  }
+  return { events: r.events, note };
+}
+
+/** What the readers control, from the control branch (or local files without a token). The last good copy stays. */
+const control = {
+  zones: { zones: [], lines: [] } as ZonesFile,
+  config: defaultConfig() as RadarConfig,
+  profiles: { accounts: [] } as Profiles,
+  assets: { assets: defaultAssets() } as AssetsFile,
+  notes: { assets: "CORE", zones: "none yet", config: "defaults", profiles: "none yet", narratives: "none yet" } as Record<"assets" | "zones" | "config" | "profiles" | "narratives", string>,
+};
+const cache: SlowCache = {};
+let regime: { at: number; value: MarketRegime | null; note: string } | null = null;
+
+if (!gh && !dry) log("RADAR_GITHUB_TOKEN not set: settings read from RADAR_CONTROL_DIR");
+if (!desk && !dry) log("no desk store (KV_REST_API_URL or JOURNAL_DATA): no signal queue, so nothing wakes the routine");
+
+const active = () => control.assets.assets.filter((a) => !only || only.has(a.symbol));
+
+async function readControlFile(name: "assets" | "zones" | "config" | "profiles"): Promise<string | null> {
+  if (gh) return readFile(gh, gh.branch, `radar/${name}.json`);
+  try {
+    return readFileSync(`${env.RADAR_CONTROL_DIR ?? "radar"}/${name}.json`, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+async function refreshControl() {
+  const where = gh ? gh.branch : (env.RADAR_CONTROL_DIR ?? "radar");
+  const step = async (name: "assets" | "zones" | "config" | "profiles", apply: (text: string) => string) => {
+    try {
+      const text = await readControlFile(name);
+      control.notes[name] = text == null ? (name === "config" ? "defaults (no radar/config.json)" : name === "assets" ? "CORE crypto (no radar/assets.json)" : `none (no radar/${name}.json on ${where})`) : apply(text);
+    } catch (err) {
+      control.notes[name] = `kept the last good copy (${err instanceof Error ? err.message : err})`;
+    }
+  };
+  const dropped = (d: string[]) => (d.length ? `; dropped ${d.join(", ")}` : "");
+  await Promise.all([
+    step("assets", (t) => {
+      const { file, dropped: d } = parseAssets(t);
+      // An empty or fully broken list would silence the watch: keep the last good one.
+      if (!file.assets.length) throw new Error(`no usable assets${dropped(d)}`);
+      control.assets = file;
+      const eq = file.assets.filter((a) => a.class === "equity").length;
+      return `${file.assets.length} assets, ${eq} equities (updated ${file.updatedAt ?? "?"})${dropped(d)}`;
+    }),
+    step("zones", (t) => {
+      const { file, dropped: d } = parseZones(t);
+      control.zones = file;
+      return `${file.zones.length} zones, ${file.lines?.length ?? 0} lines (updated ${file.updatedAt ?? "?"})${dropped(d)}`;
+    }),
+    step("config", (t) => {
+      const { config, dropped: d } = parseConfig(t);
+      control.config = config;
+      return `from radar/config.json (updated ${config.updatedAt ?? "?"})${dropped(d)}`;
+    }),
+    step("profiles", (t) => {
+      const { profiles, dropped: d } = parseProfiles(t);
+      control.profiles = profiles;
+      return `${profiles.accounts.length} accounts (updated ${profiles.updatedAt ?? "?"})${dropped(d)}`;
+    }),
+  ]);
+}
+
+/** narratives/*.json, re-read only when a file's sha changes. A file that can't be parsed is named in the note. */
+const narrativeCache = new Map<string, { sha: string; n: Narrative | null; problem?: string }>();
+let narratives: Narrative[] = [];
+async function refreshNarratives(venues: Record<string, string>) {
+  try {
+    const problems: string[] = [];
+    if (gh) {
+      const files = (await listDir(gh, gh.branch, "narratives")).filter((x) => x.name.endsWith(".json"));
+      for (const k of [...narrativeCache.keys()]) if (!files.some((x) => x.path === k)) narrativeCache.delete(k);
+      for (const x of files) {
+        if (narrativeCache.get(x.path)?.sha === x.sha) continue;
+        const text = await readFile(gh, gh.branch, x.path);
+        const r = text == null ? { narrative: null, problem: "gone" } : parseNarrative(text, x.name.replace(/\.json$/, ""));
+        narrativeCache.set(x.path, { sha: x.sha, n: r.narrative, problem: r.problem });
+      }
+    } else {
+      const dir = env.RADAR_NARRATIVES_DIR ?? "narratives";
+      narrativeCache.clear();
+      for (const name of (() => { try { return readdirSync(dir); } catch { return []; } })().filter((x) => x.endsWith(".json"))) {
+        const r = parseNarrative(readFileSync(`${dir}/${name}`, "utf8"), name.replace(/\.json$/, ""));
+        narrativeCache.set(name, { sha: "", n: r.narrative, problem: r.problem });
+      }
+    }
+    narratives = [...narrativeCache.values()].flatMap((v) => (v.n ? [v.n] : []));
+    for (const v of narrativeCache.values()) if (v.problem) problems.push(v.problem);
+    const open = narratives.filter((n) => n.status === "open").length;
+    control.notes.narratives = `${open} open of ${narratives.length}${problems.length ? `; skipped ${problems.join(", ")}` : ""}`;
+  } catch (err) {
+    control.notes.narratives = `kept the last good set (${err instanceof Error ? err.message : err})`;
+    venues.narratives = "failed";
+  }
+}
+
+/** The higher-timeframe regime (src/regime.ts, the scan's own read), refreshed hourly. */
+async function refreshRegime(now: number, venues: Record<string, string>) {
+  if (regime && now - regime.at < REGIME_TTL_MS && Math.floor(regime.at / 86_400_000) === Math.floor(now / 86_400_000)) return;
+  const v: Record<string, string> = {};
+  try {
+    // The regime is the scan's crypto read on Hyperliquid's main perps.
+    const crypto = active().filter((a) => a.class === "crypto" && !hlDex(a.hl)).map((a) => a.hl);
+    const value = await readRegime(crypto, fetch, now, null, v);
+    regime = { at: now, value, note: v.daily ?? "ok" };
+  } catch (err) {
+    regime = { at: now, value: regime?.value ?? null, note: `failed: ${err instanceof Error ? err.message : err}` };
+  }
+  venues.regime = regime.note;
+}
+
+async function runTick() {
+  const now = Date.now();
+  await refreshControl();
+  const nvenues: Record<string, string> = {};
+  await refreshNarratives(nvenues);
+  const assets = active();
+  const { raws, venues, markets, dexes } = await collect(assets, env, cache, fetch, now);
+  await refreshRegime(now, venues);
+  Object.assign(venues, nvenues);
+  if (desk && !seeded && !dry) {
+    try {
+      const stored = await desk.queue.load();
+      state = { ...state, fired: seedFired(state.fired, stored.fired) };
+      if (stored.breadth && (!breadth || stored.breadth.at > breadth.at)) breadth = stored.breadth;
+      seeded = true;
+    } catch (err) {
+      log(`queue not read before the tick: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+  const t = tick(raws, control.zones, state, now, { config: control.config, narratives, factors: marketsOf(assets), session: sessionCoins(assets) });
+  state = t.state;
+  const wcfg = wakeConfig(env, control.config.wake);
+  // The stop-out locks, read only when something is to be queued.
+  let events = t.events;
+  if (desk) {
+    const c = await desk.cooldown(events, dry ? "low" : wcfg.minSeverity, now);
+    events = c.events;
+    if (c.note) venues.desk = c.note;
+  }
+  const fired = atOrAbove(events, wcfg.minSeverity);
+  // The breadth sweep, once per UTC hour on the contexts this tick fetched (plus one OI-cap read per dex): its events
+  // are low and always queued, whatever the queued severity, and never wake on their own.
+  let wide: ReturnType<typeof breadthSweep>["events"] = [];
+  let wideNote = "";
+  if (dry || breadthDue(breadth, now)) {
+    const caps = await Promise.all(dexes.map((d) => settle(hlAtOiCap(fetch, d))));
+    const atCap = caps.every((c) => c.ok) ? new Set(caps.flatMap((c) => (c.ok ? c.value : []))) : null;
+    if (!atCap) venues["hyperliquid:oicap"] = `failed: ${caps.flatMap((c) => (c.ok ? [] : [c.error])).join("; ")}`;
+    const b = breadthSweep({ markets, dexes, atCap, exclude: new Set(assets.map((a) => a.hl)), state: breadth, fired: state.fired, now });
+    breadth = b.state;
+    wide = b.events;
+    wideNote = `${b.rows.length} markets, ${wide.length} flagged`;
+  }
+  // The novelty job (src/watch/novelty.ts): once per closed UTC day, spread over ticks while its funding cache fills.
+  // Its items are low or medium and always queued, like the breadth sweep's.
+  let novel: RadarEvent[] = [];
+  let novelNote = "";
+  if (!dry) {
+    try {
+      const n = await runNovelty(now, assets, markets);
+      if (n) [novel, novelNote] = [n.events, n.note];
+    } catch (err) {
+      novelNote = `failed: ${err instanceof Error ? err.message : err}`;
+    }
+  }
+  const failed = Object.entries(venues).filter(([, v]) => v !== "ok").map(([k]) => k);
+  if (dry) {
+    console.log(JSON.stringify({ generatedAt: t.generatedAt, venues, control: control.notes, regime: regime?.value ?? null, coins: t.coins, events, breadth: wide, fired: [...fired, ...wide].map((e) => signalPath(e)) }, null, 2));
+    return;
+  }
+  const payloads: SignalPayload[] = [...fired, ...wide, ...novel].map((e) => ({
+    event: e,
+    asset: control.assets.assets.find((a) => a.symbol === e.coin) ?? null,
+    snapshot: t.coins[e.coin] ?? null,
+    narratives: narratives.filter((n) => n.status === "open" && n.assets.some((a) => a.symbol === e.coin)),
+    generatedAt: t.generatedAt,
+  }));
+  // RADAR_PUBLISH_GIT=1: also one file per fired signal, as before the queue (the regime and profiles inline).
+  const files: string[] = [];
+  if (gh && publishGit) {
+    for (const p of payloads) {
+      const path = signalPath(p.event, gh.dir);
+      const body = JSON.stringify({ ...p, regime: regime?.value ?? null, profiles: control.profiles }, null, 2);
+      try {
+        await writeSignal(gh, path, body, `signal: ${p.event.severity} ${p.event.kind} ${p.event.coin}`);
+        files.push(path);
+      } catch (err) {
+        log(`signal file failed: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+  }
+  // The desk's store: this tick's signals and the wake in one write, the wake sent, then the thesis pass (docs/THESIS.md)
+  // after it so it never delays it: fired signals attach to open theses, every open thesis is rechecked against this
+  // tick's tape, a break is queued once as a high thesis_break item (the next tick's wake carries it). A failed wake is
+  // not retried here; the next tick decides again from the queue.
+  let woke = "no desk store";
+  let theses = "off (no desk store)";
+  let goals = "off (no desk store)";
+  const queued = desk ? payloads.length : 0;
+  let tapeMemo: ReturnType<typeof tapeFromTick> | null = null;
+  const tape = () => (tapeMemo ??= tapeFromTick(now, t.coins, raws, state.hlOi));
+  if (desk) {
+    try {
+      const d = await desk.tick({
+        now,
+        generatedAt: t.generatedAt,
+        payloads,
+        cfg: wcfg,
+        regime: regime?.value ?? null,
+        profiles: control.profiles,
+        fired: state.fired,
+        breadth: breadth ?? undefined,
+        theses: () => runThesisPass({ kv: deskKv!, now, tape: tape(), fired, dir: gh?.dir, push: queueBreaks(deskKv!), log }),
+        goals: () => goalsPass({ kv: deskKv!, now, sources: { tape: tape() } }).then(passLine),
+      });
+      woke = d.woke;
+      theses = d.theses;
+      goals = d.goals;
+      budget.wakes += d.wakes;
+    } catch (err) {
+      woke = `desk failed: ${err instanceof Error ? err.message : err}`;
+    }
+  }
+  mkdirSync("state", { recursive: true });
+  // Temp file then rename: a crash mid-write must never leave a torn watch.json on the volume.
+  writeFileSync(`${STATE}.tmp`, stateJson(state));
+  renameSync(`${STATE}.tmp`, STATE);
+  lastTickAt = now;
+  logBudget(now);
+  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}${wideNote ? `, breadth ${wideNote}` : ""}${novelNote ? `, novelty ${novelNote}` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, theses: ${theses}, goals: ${goals}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
+}
+
+/** A tick that throws is logged and does not stop the caller's loop. */
+async function safeTick(): Promise<boolean> {
+  try {
+    await runTick();
+    return true;
+  } catch (err) {
+    log(`tick failed: ${err instanceof Error ? err.message : err}`);
+    return false;
+  }
+}
+
+/** The next tick time after `now`: each interval boundary plus OFFSET_MS. */
+const nextTickAt = (now: number) => Math.floor(now / intervalMs) * intervalMs + intervalMs + OFFSET_MS;
+const describe = () => `${active().map((a) => a.symbol).join(", ")} every ${intervalMs / 1000}s; signals ${desk ? `queued in the desk store (${deskKv!.kind})` : "off"}${gh && publishGit ? ` and committed to ${gh.repo}@${gh.branch}/${gh.dir}` : ""}`;
+return { runTick, safeTick, refreshControl, nextTickAt, describe, intervalMs, HEARTBEAT, kv: deskKv, lastTickAt: () => lastTickAt };
+}
+export type Watch = ReturnType<typeof createWatch>;

@@ -36,7 +36,7 @@ describe("pathStatus", () => {
 describe("desk-accounts.json", () => {
   test("loads and validates", () => {
     const c = loadDeskConfig();
-    expect(c.accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro", "propr-eval"]);
+    expect(c.accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro", "propr-eval", "breakout-funded"]);
     expect(c.accounts[0]!.rules.leverage.byCoin.BTC).toBe(10);
     expect(c.accounts[2]!.enabled).toBe(false);
     expect(c.accounts[2]!.rules.leverage.mode).toBe("chosen");

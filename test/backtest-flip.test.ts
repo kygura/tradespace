@@ -67,7 +67,7 @@ describe("runFlip", () => {
       { BTC: bars([[100, 100, 100], [95, 69, 100], [100, 95, 100], [100, 100, 100]]) },
     );
     expect(r.liquidations).toHaveLength(1);
-    expect(r.liquidations[0]!.date).toBe(days[1]);
+    expect(r.liquidations[0]!.date).toBe(days[1]!);
     expect(r.finalEquity).toBeCloseTo(0, 6);
     expect(r.legs[0]!.minDistToLiqPct).toBe(0);
     // Collateral that would have survived the 69 wick: maintenance at 69 plus the loss to 69.

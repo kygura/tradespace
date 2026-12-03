@@ -26,8 +26,12 @@ jobs:
     steps:
       - name: Is the Fly watch up?
         id: fly
+        env:
+          # After the cut-over to the monolith (docs/server.md), the repo variable points this at the server's /healthz.
+          # A tick run here stands down anyway while the server's watch loop holds its lease.
+          WATCH_HEALTH_URL: ${{ vars.WATCH_HEALTH_URL }}
         run: |
-          if curl -fsS -m 15 https://tradespace-radar-watch.fly.dev/healthz; then echo "up=true" >> "$GITHUB_OUTPUT"; else echo "Fly watch is down: running the tick here"; fi
+          if curl -fsS -m 15 "${WATCH_HEALTH_URL:-https://tradespace-radar-watch.fly.dev/healthz}"; then echo "up=true" >> "$GITHUB_OUTPUT"; else echo "Fly watch is down: running the tick here"; fi
       - uses: actions/checkout@v4
         if: steps.fly.outputs.up != 'true'
       - uses: oven-sh/setup-bun@v2

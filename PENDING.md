@@ -2,63 +2,49 @@
 
 Open work carried between sessions. Newest first. Remove an item when it is done.
 
-## One backend: a monolith on Ample (owner, 3 Dec 2026)
+## One backend: the monolith is built, the cut-over is the owner's (3 Dec 2026)
 
 His words: "one dedicated monolith backend app that all these apps hook to. This is all the same thing, just wired for
 different risk profiles and situations."
 
-Today the same service is spread over five hosts: the radar watch on Fly (`src/watch-cli.ts`), the scan on Vercel cron
-or `src/scheduler.ts`, the journal and agent API on Vercel (`api/server.ts`, `src/journal/app.ts`), the desk loop not
-yet running (`src/desk/`), and propr-desk's agent on Ample. Target: one Bun process, one Ample app, one state volume,
-one set of secrets:
+Built (`docs/server.md`): `bun run server` (`src/server/main.ts`) runs the journal app, the agent API and MCP, the desk's
+owner commands (`/api/desk/*`, behind `JOURNAL_PASSWORD`) and `GET /healthz` in one Bun process, with the watch, the scan
+slots, the session-end sweep, the goals job and the desk loop as supervised loops (crash isolated and restarted, per-loop
+heartbeat), each switched on by `SERVER_LOOPS`. State is in Upstash (files mirrored and restored at boot), so the
+process can move hosts. Leases (`server:lease:<loop>`) make the Fly watch, the Actions fallback, `src/scheduler.ts` and
+Vercel's cron routes stand down while the server runs that loop. Accounts are risk profiles in
+`radar/desk-accounts.json` (`breakout-eval`, `propr-eval`, `funded`). Checked locally: all loops ticked, a scan at
+boot, balance and status over HTTP.
 
-- HTTP: the journal app, the agent API and MCP, the desk's owner commands (`fill`, `skip`, `ack`, `close`, `balance`,
-  so no shell is needed from the phone), `GET /healthz`.
-- Loops in the same process, each restartable on its own: the watch tick (5 min), the scan slots (`SCAN_TIMES`), the
-  desk loop.
-- Accounts as risk profiles, not code paths: Breakout evals (manual tickets, eval-safe limits), Propr evals (API),
-  funded accounts, and, after the competition ends (~7 Dec), the propr-desk competition profile, if it is kept.
-- One store (Upstash) for the signal queue, the ledger, the journal and the repeat state, so the process can move hosts
-  with nothing on disk that matters.
+Left, in order (each in `docs/server.md`, "Cut-over"):
 
-Then retire the Fly app, the Vercel cron and the Ample `propr-agent` service one by one, never two schedulers or two
-desk loops at once. Until then the item below (desk on Ample) is the stopgap.
+1. Merge to `main`; redeploy the Fly watch so it is lease-aware (step 0). Not before: the old hosts must know the lease.
+2. Owner: set the secrets on the Ample service (`JOURNAL_PASSWORD`, `KV_REST_API_URL`, `KV_REST_API_TOKEN`, then
+   `ANTHROPIC_API_KEY`, `CLAUDE_ROUTINE_TOKEN`, `RADAR_GITHUB_TOKEN`, …). No tool can copy them: Vercel keeps them
+   sensitive, Fly secrets are write-only.
+3. Start `bun run server` on Ample (`srv_00956470`, `/srv/tradespace`) with `SERVER_LOOPS=none`, then move the loops one
+   at a time: desk (delete the stopgap `bun run desk` service first, if it was started; then set the real balances via
+   `/api/desk/balance`), watch (then scale Fly to 0, set `WATCH_HEALTH_URL`, destroy the app a week later), scan (then
+   drop `schedules.scan` from `vercel.json` and `test/schedule.test.ts`), session-end and goals.
+4. After the competition (~7 Dec 2026): decide on the propr-desk profile, then delete the Ample `propr-agent` service.
+   propr-desk itself stays untouched until then.
+5. Optional: serve the frontend from the server (`bun run build:web`) and pause the Vercel project.
 
-## Desk loop: deploy on Ample (3 Dec 2026)
-
-Host: Ample, on cost. Prices read 3 Dec 2026 (ample.computer/pricing, fly.io/pricing-update):
-
-| | Ample | Fly.io |
-|---|---|---|
-| Pricing unit | per app: Free 2 apps, Pro $20 / 10 apps, Scale $99 / 50 apps; storage, traffic, scheduled tasks included | per machine-second: shared-cpu-1x 256MB $2.19 / month, extra RAM $6 / GB / month, volumes $0.15 / GB / month |
-| The desk loop | one more app on the existing server (`srv_00956470`, next to `propr-agent`): no extra cost while the plan has room | a 512MB machine + 1GB volume: about $3.84 / month on top of the watch |
-
-The desk is already checked out on the Ample server (`/srv/tradespace` at `5071f65`, state in `/data/desk`); a dry
-`--once` tick worked there. To finish:
-
-1. Set the three values on the Ample service: `KV_REST_API_URL`, `KV_REST_API_TOKEN` (Upstash `tradespace-kv`, REST
-   tab; without them tickets only reach the log) and `ANTHROPIC_API_KEY` (optional; without it the desk runs
-   rules-only). They cannot be copied by a tool: Vercel stores them as sensitive and Fly secrets are write-only too.
-2. Sync the checkout to the branch or main, then start it: `ample_service_start`, dir `/srv/tradespace`, command
-   `bun run desk`, env `DESK_STATE_DIR=/data/desk`, `PUBLIC_URL` (self-ping keeps the server awake), public.
-3. Set the real balances before the first ticket: `bun run desk balance breakout-10k-pro <balance>` and the same for
-   `breakout-25k-pro`, in `/srv/tradespace` with the same `DESK_STATE_DIR`.
-4. Consolidation to weigh: the radar watch still runs on Fly (`tradespace-radar-watch`, about $2.34 / month with its
-   volume). Moving it to Ample makes three apps there (`propr-agent`, desk, watch); check the plan's app limit first.
-
-Never run two desk loops on the same accounts: each would send every ticket.
+Ample pricing (read 3 Dec 2026): per app, Free 2, Pro $20 / 10, Scale $99 / 50; Fly bills per machine-second (the watch
+is about $2.34 / month with its volume). The monolith is one app; with `propr-agent`, two.
 
 ## Desk follow-ups
 
 - A ticket that expires before its fill is reported cannot be revived with `desk fill`; the position has to be entered
   by hand. Fix in `src/desk/ledger.ts` (fill from history).
-- Propr: one account per process (`PROPR_ACCOUNT_ID`), and only balance and equity are synced, not positions.
+- Propr: one account per process (`PROPR_ACCOUNT_ID`), and only balance and equity are synced, not positions. With
+  accounts as profiles, a second Propr account needs the account id per account in `radar/desk-accounts.json`.
+- The server's `/api/desk/*` has no page yet: buttons on the web frontend (status, fill, skip) would beat a Shortcut.
 - Minimum stop is 1.0 × 1h ATR (`DESK_MIN_STOP_ATR`). Consider 1.5 for hand-placed tickets, at the cost of fewer
   tickets.
 - Risk limits are the eval-safe defaults in `radar/desk-accounts.json` (0.5% / 0.75% per trade, 2 open, 3 entries a
   day, R:R ≥ 2). Adjust there, not in code. propr-desk's competition settings are not used and propr-desk stays as is.
 - `radar/profiles.json` still lists `breakout-10k-turbo` and `propr-25k-turbo`; the routine sizes its own order
   suggestions from it. Update it to the two Breakout 25K/10K Pro accounts (and the current Propr state, if any).
-- `bun run typecheck` reports one error in `test/backtest-flip.test.ts:70` (TS2769), not from the desk work.
 - Market-session and news volatility windows for the intel layer: queued as a separate task (see the session's
   suggestion "Add market-session volatility windows to intel layer").

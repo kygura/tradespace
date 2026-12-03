@@ -1,0 +1,271 @@
+#!/usr/bin/env bun
+// The monolith (docs/server.md): one Bun process that is the whole backend. The same service used to be spread over
+// the Fly watch, Vercel's cron and function, and the desk's own process; here it is one HTTP app and a few loops, each
+// supervised on its own (src/server/supervisor.ts) and switched on by SERVER_LOOPS, so it can take them over from their
+// old hosts one at a time.
+//
+//   bun run server
+//
+// HTTP (PORT, default 8080):
+//   GET /healthz           every loop's heartbeat; 503 when one is stale or crash-looping. No account data.
+//   /api/*                 the journal app, the agent API and MCP (src/journal/app.ts), as on Vercel
+//   /api/desk/*            the desk's owner commands (src/server/desk-http.ts), behind JOURNAL_PASSWORD
+//   anything else          the built frontend (vercel-static/, `bun run build:web`) when it is there
+//
+// Loops (SERVER_LOOPS, comma-separated, default all; "none" for HTTP only):
+//   watch        the radar watch tick every RADAR_INTERVAL_SEC (src/watch/service.ts)
+//   scan         the scheduled scan at SCAN_TIMES UTC (src/schedule.ts), the same run as GET /api/cron/scan
+//   session-end  the agent API's session-end sweep at SESSION_END_TIMES (default hourly at :07, as on Vercel)
+//   goals        the goals' daily job at GOALS_TIMES (default 12:10, as on Vercel)
+//   desk         the desk loop (src/desk/main.ts) on radar/desk-accounts.json
+//
+// With the shared store (KV_REST_API_URL, KV_REST_API_TOKEN) each loop runs only while this process holds its lease
+// (src/server/lease.ts), and the old hosts stand down while it does: the Fly watch, src/scheduler.ts and Vercel's cron
+// routes. Files the loops write are mirrored to the store and restored on a fresh host (src/server/mirror.ts).
+//
+// Other env: HOST (default 0.0.0.0 with JOURNAL_PASSWORD, 127.0.0.1 without), PUBLIC_URL (self-ping every
+// SERVER_PING_SECONDS, 25, so a host that pauses idle servers keeps this one awake), SERVER_NAME (shown in leases),
+// SERVER_STATIC_DIR, SCAN_ON_START=1, DESK_STATE_DIR (default state/desk), SERVER_LEASES=off.
+import { existsSync, statSync } from "node:fs";
+import { join, normalize } from "node:path";
+import { hostname } from "node:os";
+import { createApp } from "../journal/app.ts";
+import { Journal, kvFromEnv, type Kv } from "../journal/store.ts";
+import { MAX_IMAGE_BYTES } from "../journal/vision.ts";
+import { DEFAULT_SCAN_TIMES, nextRun, parseTimes } from "../schedule.ts";
+import { deskLoop, deskMode, setupDesk, type Desk } from "../desk/main.ts";
+import { createWatch } from "../watch/service.ts";
+import { deskHttp, DESK_PREFIX } from "./desk-http.ts";
+import { LOOPS, type LoopName } from "./lease.ts";
+import { fileMirror, hydrateLedger, type FileMirror } from "./mirror.ts";
+import { slotLoop, Supervisor, type LoopCtx, type LoopSpec } from "./supervisor.ts";
+
+type Env = Record<string, string | undefined>;
+
+export const DEFAULT_SESSION_END_TIMES = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:07`).join(",");
+export const DEFAULT_GOALS_TIMES = "12:10";
+
+/** SERVER_LOOPS → the loops to run. "all" (or unset) is every loop, "none" is HTTP only. Throws on an unknown name. */
+export function parseLoops(spec: string | undefined): Set<LoopName> {
+  const s = (spec ?? "all").trim().toLowerCase();
+  if (!s || s === "all") return new Set(LOOPS);
+  if (s === "none" || s === "off") return new Set();
+  const out = new Set<LoopName>();
+  for (const raw of s.split(",").map((x) => x.trim()).filter(Boolean)) {
+    if (!(LOOPS as readonly string[]).includes(raw)) throw new Error(`SERVER_LOOPS: unknown loop "${raw}" (${LOOPS.join(", ")}, all, none)`);
+    out.add(raw as LoopName);
+  }
+  return out;
+}
+
+/** A /healthz answer from the supervisor's view. */
+export function healthResponse(sup: Supervisor, extra: Record<string, unknown> = {}): Response {
+  const h = sup.health();
+  return Response.json({ ...h, ...extra }, { status: h.ok ? 200 : 503, headers: { "cache-control": "no-store" } });
+}
+
+const log = (m: string) => console.log(`[${new Date().toISOString()}] ${m}`);
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export interface ServerParts {
+  fetch: (req: Request) => Promise<Response>;
+  supervisor: Supervisor;
+  loops: Set<LoopName>;
+  kv: Kv;
+  desk: Desk | null;
+  mirror: FileMirror | null;
+  start(): Promise<void>;
+  stop(): Promise<void>;
+}
+
+/** Everything wired from the environment; nothing runs until start(). */
+export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: boolean } = {}): ServerParts {
+  const say = o.log ?? log;
+  // The loops call the app's own cron routes with CRON_SECRET; without one, a random secret only this process knows.
+  const env: Env = { ...env0, CRON_SECRET: env0.CRON_SECRET?.trim() || `internal-${crypto.randomUUID()}` };
+  const loops = parseLoops(env.SERVER_LOOPS);
+  const kv = kvFromEnv(env);
+  const journal = new Journal(kv);
+  const host = env.SERVER_NAME?.trim() || env.HOSTNAME?.trim() || hostname();
+  const leases = env.SERVER_LEASES?.trim().toLowerCase() !== "off";
+
+  let desk: Desk | null = null;
+  let deskProblem: string | null = null;
+  const deskDir = env.DESK_STATE_DIR?.trim() || "state/desk";
+  const mirrorOn = o.mirror ?? kv.kind === "redis";
+  const mirror = mirrorOn
+    ? fileMirror(kv, [
+        { path: "state/watch.json" },
+        { path: "state/novelty.json" },
+        { path: join(deskDir, "spend.json") },
+        { path: join(deskDir, "THESIS.md") },
+        { path: join(deskDir, "journal.md"), maxBytes: 256 * 1024 },
+      ], say)
+    : null;
+
+  const specs: LoopSpec[] = [];
+  let app: (req: Request) => Promise<Response>;
+
+  /** One of the app's cron routes, called in-process. 409 (a scan already running) is not a failure. */
+  const cron = async (path: string): Promise<string> => {
+    const res = await app(new Request(`http://internal${path}`, { headers: { authorization: `Bearer ${env.CRON_SECRET}` } }));
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (res.status === 409) return `busy since ${body.startedAt ?? "?"}`;
+    if (!res.ok) throw new Error(`${path}: HTTP ${res.status} ${String(body.error ?? "").slice(0, 200)}`);
+    if (path === "/api/cron/scan") return `done, ${body.ideas ?? 0} idea(s)`;
+    return String(body.status ?? "done");
+  };
+  const slots = (name: LoopName, spec: string, path: string, staleMin: number, onStart = false): LoopSpec => ({
+    name,
+    staleMs: staleMin * 60_000,
+    run: slotLoop({ times: parseTimes(spec), nextRun, onStart, job: () => cron(path) }),
+  });
+
+  if (loops.has("watch")) {
+    const intervalMs = Math.max(60, Number(env.RADAR_INTERVAL_SEC) || 300) * 1000;
+    specs.push({
+      name: "watch",
+      staleMs: 3 * intervalMs + 5 * 60_000,
+      async run(ctx: LoopCtx) {
+        const w = createWatch(env, { log: (m) => ctx.log(m) });
+        await w.refreshControl();
+        ctx.log(w.describe());
+        for (;;) {
+          try {
+            await w.runTick();
+            ctx.ok("tick");
+          } catch (e) {
+            ctx.fail(e);
+          }
+          if (!(await ctx.sleep(w.nextTickAt(Date.now()) - Date.now()))) return;
+        }
+      },
+    });
+  }
+  if (loops.has("scan")) specs.push(slots("scan", env.SCAN_TIMES?.trim() || DEFAULT_SCAN_TIMES, "/api/cron/scan", 15, env.SCAN_ON_START === "1"));
+  if (loops.has("session-end")) specs.push(slots("session-end", env.SESSION_END_TIMES?.trim() || DEFAULT_SESSION_END_TIMES, "/api/cron/session-end", 10));
+  if (loops.has("goals")) specs.push(slots("goals", env.GOALS_TIMES?.trim() || DEFAULT_GOALS_TIMES, "/api/cron/goals", 10));
+  if (loops.has("desk")) {
+    specs.push({
+      name: "desk",
+      staleMs: 15 * 60_000,
+      async run(ctx) {
+        if (!desk) throw new Error(`desk not set up: ${deskProblem ?? "unknown"}`);
+        await deskLoop(desk, { sleep: ctx.sleep, beat: ctx.beat, ok: ctx.ok, fail: ctx.fail });
+      },
+    });
+  }
+  if (mirror) {
+    specs.push({
+      name: "mirror",
+      staleMs: 10 * 60_000,
+      lease: false,
+      async run(ctx) {
+        for (;;) {
+          try {
+            const n = await mirror.flush();
+            ctx.ok(n ? `${n} file(s) pushed` : "up to date");
+          } catch (e) {
+            ctx.fail(e);
+          }
+          if (!(await ctx.sleep(60_000))) return;
+        }
+      },
+    });
+  }
+
+  const sup = new Supervisor(specs, { kv: leases ? kv : null, host, log: say });
+
+  const ownerHandle = async (req: Request, path: string): Promise<Response | null> => {
+    if (!desk) return Response.json({ ok: false, text: loops.has("desk") ? `the desk is not set up: ${deskProblem}` : "the desk loop is off on this server (SERVER_LOOPS)" }, { status: 503 });
+    return deskHttp({ desk, onChange: () => mirror?.flush().then(() => {}) })(req, path);
+  };
+  app = createApp({ env, journal, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, runs: (l) => sup.runs(l) } });
+
+  const staticDir = env.SERVER_STATIC_DIR?.trim() || "vercel-static";
+  const fileAt = (p: string): string | null => {
+    const f = normalize(join(staticDir, p));
+    if (!f.startsWith(normalize(staticDir))) return null;
+    return existsSync(f) && statSync(f).isFile() ? f : null;
+  };
+
+  const fetchHandler = async (req: Request): Promise<Response> => {
+    const url = new URL(req.url);
+    if (url.pathname === "/healthz") return healthResponse(sup, { desk: desk ? deskMode(desk) : deskProblem ? `not set up: ${deskProblem}` : "off" });
+    if (url.pathname.startsWith("/api/") || url.pathname === "/api") return app(req);
+    if (req.method !== "GET" && req.method !== "HEAD") return new Response("not found", { status: 404 });
+    const f = fileAt(decodeURIComponent(url.pathname)) ?? fileAt("index.html");
+    return f ? new Response(Bun.file(f)) : new Response("tradespace server: no frontend built here (bun run build:web). See /healthz.", { status: 404 });
+  };
+
+  return {
+    fetch: fetchHandler,
+    supervisor: sup,
+    loops,
+    kv,
+    get desk() {
+      return desk;
+    },
+    mirror,
+    async start() {
+      if (mirror) {
+        try {
+          const restored = await mirror.hydrate();
+          if (restored.length) say(`mirror: restored ${restored.join(", ")} from the store`);
+        } catch (e) {
+          say(`mirror: restore failed (${why(e)})`);
+        }
+      }
+      if (loops.has("desk")) {
+        try {
+          const d = setupDesk(env, { dry: env.DESK_DRY === "1" });
+          if (kv.kind === "redis") {
+            const back = await hydrateLedger(kv, d.accounts, d.dir).catch((e) => (say(`desk: ledger not restored (${why(e)})`), [] as string[]));
+            if (back.length) say(`desk: ledger restored from the store for ${back.join(", ")}`);
+          }
+          desk = d;
+          say(`desk: ${d.accounts.filter((a) => a.enabled).map((a) => a.id).join(", ")} | ${deskMode(d)}${d.dry ? " | DRY RUN" : ""} | state ${d.dir}`);
+        } catch (e) {
+          deskProblem = why(e);
+          say(`desk: not set up (${deskProblem})`);
+        }
+      }
+      sup.start();
+    },
+    async stop() {
+      await sup.stop();
+      if (mirror) await mirror.flush().catch((e) => say(`mirror: last push failed (${why(e)})`));
+    },
+  };
+}
+
+if (import.meta.main) {
+  const env = process.env as Env;
+  const password = env.JOURNAL_PASSWORD?.trim();
+  const local = ["127.0.0.1", "localhost", "::1"];
+  const HOST = env.HOST?.trim() || (password ? "0.0.0.0" : "127.0.0.1");
+  if (!password && !local.includes(HOST)) {
+    console.error("JOURNAL_PASSWORD must be set when HOST is not localhost: the journal and the desk's commands are behind it.");
+    process.exit(1);
+  }
+  const s = buildServer(env);
+  const server = Bun.serve({ hostname: HOST, port: Number(env.PORT) || 8080, maxRequestBodySize: MAX_IMAGE_BYTES + 256 * 1024, idleTimeout: 120, fetch: s.fetch });
+  log(`server on http://${HOST}:${server.port} (${s.supervisor.host}): loops ${[...s.loops].join(", ") || "none"}; store ${s.kv.kind}${password ? "; password on" : "; no password (local only)"}${env.SERVER_LEASES?.trim().toLowerCase() === "off" ? "; leases off" : ""}`);
+  await s.start();
+  const self = env.PUBLIC_URL?.trim();
+  if (self) {
+    const ping = `${self.replace(/\/+$/, "")}/healthz`;
+    setInterval(() => fetch(ping, { signal: AbortSignal.timeout(10_000) }).catch(() => {}), Math.max(5, Number(env.SERVER_PING_SECONDS) || 25) * 1000);
+  }
+  let stopping = false;
+  for (const sig of ["SIGTERM", "SIGINT"] as const) {
+    process.on(sig, async () => {
+      if (stopping) process.exit(1);
+      stopping = true;
+      log(`${sig}: stopping the loops`);
+      await s.stop();
+      server.stop();
+      process.exit(0);
+    });
+  }
+}

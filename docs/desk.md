@@ -143,6 +143,10 @@ stop and disable the old one first, copy `DESK_STATE_DIR` (the account JSON file
 
 ## Ample
 
+**The desk now runs inside the monolith** (`bun run server`, loop `desk`, owner commands at `/api/desk/*`): see
+`docs/server.md` for the runbook and the cut-over. What follows is the standalone way (`bun run desk`), kept for local
+runs; never run it next to the server's `desk` loop.
+
 The service runs from a git checkout of tradespace, with its state outside the checkout so a sync never touches it.
 
 ```sh

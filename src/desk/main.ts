@@ -122,7 +122,19 @@ export function anthropicStream(apiKey: string): MessagesStream {
 
 const read = (f: string) => (existsSync(f) ? readFileSync(f, "utf8") : "");
 const tailOf = (f: string) => (n: number) => read(f).split("\n").filter(Boolean).slice(-n).join("\n");
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** What the monolith's supervisor (src/server/supervisor.ts) hands the loop: a sleep that beats and returns false once
+ * the loop should stop. Standalone (`bun run desk`) it is a plain sleep that never stops. */
+export interface DeskHooks {
+  sleep(ms: number): Promise<boolean>;
+  beat?(note?: string): void;
+  ok?(note?: string): void;
+  fail?(err: unknown): void;
+}
+const plainHooks: DeskHooks = { sleep: (ms) => new Promise((r) => setTimeout(() => r(true), ms)) };
+class Stopped extends Error {}
+const nap = async (h: DeskHooks, ms: number) => {
+  if (!(await h.sleep(ms))) throw new Stopped("stopped");
+};
 
 /** Code-side upkeep for one poll: expire tickets, refresh Propr balances, mark manual positions to market, alert. */
 async function upkeep(d: Desk, mids: Record<string, number>, alerted: Set<string>): Promise<void> {
@@ -144,21 +156,22 @@ async function upkeep(d: Desk, mids: Record<string, number>, alerted: Set<string
   }
 }
 
-async function snapshot(d: Desk): Promise<Snap> {
+async function snapshot(d: Desk, h: DeskHooks): Promise<Snap> {
   for (;;) {
     try {
       return { at: d.ctx.now(), mids: await d.ctx.market.mids(), book: bookKey(d.ctx.book.states()) };
     } catch (e) {
       console.error("snapshot failed, retrying:", (e as Error).message);
-      await sleep(d.cfg.pollSec * 1000);
+      h.fail?.(e);
+      await nap(h, d.cfg.pollSec * 1000);
     }
   }
 }
 
 /** Poll until something wants a look. A poll that fails is retried at the next one. */
-async function waitForWake(d: Desk, last: Snap, armed: Set<string>, alerted: Set<string>): Promise<Trigger[]> {
+async function waitForWake(d: Desk, h: DeskHooks, last: Snap, armed: Set<string>, alerted: Set<string>): Promise<Trigger[]> {
   for (;;) {
-    await sleep(d.cfg.pollSec * 1000);
+    await nap(h, d.cfg.pollSec * 1000);
     try {
       const mids = await d.ctx.market.mids();
       await upkeep(d, mids, alerted);
@@ -167,9 +180,11 @@ async function waitForWake(d: Desk, last: Snap, armed: Set<string>, alerted: Set
       const atr = Object.fromEntries(Object.entries(radar?.features ?? {}).map(([c, f]) => [c, f.atr1h]));
       const cur: Snap = { at: d.ctx.now(), mids, book: bookKey(states) };
       const t = wakeTriggers({ cfg: d.cfg, last, cur, atr, accounts: d.accounts, states, radar, seen: d.spend.state.seen, armed, lastReviewAt: d.spend.state.lastReviewAt });
+      h.beat?.();
       if (t.length) return t;
     } catch (e) {
       console.error("poll failed:", (e as Error).message);
+      h.fail?.(e);
     }
   }
 }
@@ -182,30 +197,44 @@ function serveHealth(env: Env) {
   if (self) setInterval(() => fetch(self, { signal: AbortSignal.timeout(10_000) }).catch(() => {}), 25_000);
 }
 
+/** The forever loop on a wired desk: tick, then poll until a wake trigger. Returns only when hooks.sleep says stop. */
+export async function deskLoop(d: Desk, hooks: DeskHooks = plainHooks): Promise<void> {
+  const deps = { cfg: d.cfg, ctx: d.ctx, spend: d.spend, call: d.call, thesis: () => read(d.thesisFile), journalTail: tailOf(d.journalFile), dry: d.dry };
+  const armed = new Set<string>(), alerted = new Set<string>();
+  let next: Trigger[] = [{ tier: "hard", kind: "startup", key: "startup", reason: "startup" }];
+  try {
+    for (;;) {
+      try {
+        const r = await tick(deps, next);
+        if (r.ran !== "none" || r.dropped) console.log(`${new Date().toISOString()} tick ${r.ran}: ${r.why.slice(0, 200)}`);
+        hooks.ok?.(`tick ${r.ran}: ${r.why.slice(0, 120)}`);
+      } catch (e) {
+        const msg = `${(e as Error).name}: ${String((e as Error).message).slice(0, 200)}`;
+        console.error("tick error:", msg);
+        hooks.fail?.(e);
+        try { d.ctx.journal(`tick error: ${msg}`); } catch {}
+      }
+      next = await waitForWake(d, hooks, await snapshot(d, hooks), armed, alerted);
+    }
+  } catch (e) {
+    if (e instanceof Stopped) return;
+    throw e;
+  }
+}
+
+export const deskMode = (d: Desk) => (d.call ? `LLM (decider ${d.cfg.deciderModel}, screener ${d.cfg.screenerModel}, $${d.cfg.dailyBudgetUsd}/day)` : "rules-only (no ANTHROPIC_API_KEY)");
+
 /** `bun run desk` (forever) and `bun run desk --once` (one manual tick, dry: nothing recorded or sent). */
 export async function runDesk(env: Env, once: boolean): Promise<void> {
   const dry = once || env.DESK_DRY === "1";
   const d = setupDesk(env, { dry });
-  const mode = d.call ? `LLM (decider ${d.cfg.deciderModel}, screener ${d.cfg.screenerModel}, $${d.cfg.dailyBudgetUsd}/day)` : "rules-only (no ANTHROPIC_API_KEY)";
-  console.log(`desk: ${d.accounts.filter((a) => a.enabled).map((a) => a.id).join(", ")} | ${mode}${dry ? " | DRY RUN" : ""} | state ${d.dir}`);
-  const deps = { cfg: d.cfg, ctx: d.ctx, spend: d.spend, call: d.call, thesis: () => read(d.thesisFile), journalTail: tailOf(d.journalFile), dry };
+  console.log(`desk: ${d.accounts.filter((a) => a.enabled).map((a) => a.id).join(", ")} | ${deskMode(d)}${dry ? " | DRY RUN" : ""} | state ${d.dir}`);
   if (once) {
+    const deps = { cfg: d.cfg, ctx: d.ctx, spend: d.spend, call: d.call, thesis: () => read(d.thesisFile), journalTail: tailOf(d.journalFile), dry };
     const r = await tick(deps, [{ tier: "hard", kind: "manual", key: "manual", reason: "manual tick (--once, dry)" }]);
     console.log(`tick: ${r.ran} (${r.why}) cost $${r.costUsd.toFixed(4)}${r.text ? `\n${r.text}` : ""}`);
     return;
   }
   serveHealth(env);
-  const armed = new Set<string>(), alerted = new Set<string>();
-  let next: Trigger[] = [{ tier: "hard", kind: "startup", key: "startup", reason: "startup" }];
-  for (;;) {
-    try {
-      const r = await tick(deps, next);
-      if (r.ran !== "none" || r.dropped) console.log(`${new Date().toISOString()} tick ${r.ran}: ${r.why.slice(0, 200)}`);
-    } catch (e) {
-      const msg = `${(e as Error).name}: ${String((e as Error).message).slice(0, 200)}`;
-      console.error("tick error:", msg);
-      try { d.ctx.journal(`tick error: ${msg}`); } catch {}
-    }
-    next = await waitForWake(d, await snapshot(d), armed, alerted);
-  }
+  await deskLoop(d);
 }

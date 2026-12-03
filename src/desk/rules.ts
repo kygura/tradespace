@@ -63,9 +63,24 @@ const fail = (m: string): never => {
 const num = (v: unknown, what: string, min = 0): number => (typeof v === "number" && Number.isFinite(v) && v > min ? v : fail(`${what} must be a number > ${min}, got ${JSON.stringify(v)}`));
 const str = (v: unknown, what: string): string => (typeof v === "string" && v.trim() ? v : fail(`${what} must be a non-empty string`));
 
-/** Validate one raw account object into a DeskAccount (rules derived from platform and plan). */
-export function parseAccount(raw: unknown): DeskAccount {
+/** A named risk profile (desk-accounts.json "profiles"): defaults an account takes with `"profile": "<name>"`. Fields an
+ * account sets itself win. Profiles are data, not code paths: Breakout evals, Propr evals and funded accounts all run
+ * the same desk with different numbers. */
+export type RiskProfile = Record<string, unknown> & { policy?: Record<string, unknown> };
+
+/** An account with its profile's defaults filled in (policy merged field by field). Throws on an unknown profile. */
+export function withProfile(raw: unknown, profiles: Record<string, RiskProfile> = {}): Record<string, unknown> {
   const r = (raw ?? {}) as Record<string, unknown>;
+  if (r.profile === undefined) return r;
+  const name = str(r.profile, `${String(r.id ?? "?")}.profile`);
+  const p = profiles[name] ?? fail(`${String(r.id ?? "?")}.profile: no profile "${name}" (have ${Object.keys(profiles).join(", ") || "none"})`);
+  const { policy: pPolicy, description: _d, ...pRest } = p;
+  return { ...pRest, ...r, policy: { ...(pPolicy ?? {}), ...((r.policy ?? {}) as Record<string, unknown>) } };
+}
+
+/** Validate one raw account object into a DeskAccount (rules derived from platform and plan). */
+export function parseAccount(raw0: unknown, profiles: Record<string, RiskProfile> = {}): DeskAccount {
+  const r = withProfile(raw0, profiles);
   const id = str(r.id, "id");
   const w = (s: string) => `${id}.${s}`;
   const platform = r.platform === "breakout" || r.platform === "propr" ? r.platform : fail(`${w("platform")} must be breakout or propr`);
@@ -80,7 +95,7 @@ export function parseAccount(raw: unknown): DeskAccount {
     minRR: num(p.minRR, w("policy.minRR")),
     protectNearTargetPct: num(p.protectNearTargetPct, w("policy.protectNearTargetPct"), -1),
   };
-  if (policy.riskPctPerTrade > 2) fail(`${w("policy.riskPctPerTrade")} ${policy.riskPctPerTrade}% is too high for an evaluation`);
+  if (policy.riskPctPerTrade > 2) fail(`${w("policy.riskPctPerTrade")} ${policy.riskPctPerTrade}% is too high for a prop account (eval or funded: the same daily limit and floor apply)`);
   const plan = str(r.plan, w("plan"));
   return { id, label: str(r.label, w("label")), platform, broker, plan, size: num(r.size, w("size")), stage, rules: rulesFor(platform, plan, stage), policy, enabled: r.enabled !== false };
 }
@@ -89,7 +104,8 @@ export function parseAccount(raw: unknown): DeskAccount {
 export function loadDeskConfig(path = ACCOUNTS_PATH): DeskConfig {
   const j = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
   if (!Array.isArray(j.accounts) || !j.accounts.length) fail("accounts must be a non-empty array");
-  const accounts = (j.accounts as unknown[]).map(parseAccount);
+  const profiles = (j.profiles && typeof j.profiles === "object" ? j.profiles : {}) as Record<string, RiskProfile>;
+  const accounts = (j.accounts as unknown[]).map((a) => parseAccount(a, profiles));
   const ids = new Set<string>();
   for (const a of accounts) {
     if (ids.has(a.id)) fail(`duplicate id ${a.id}`);

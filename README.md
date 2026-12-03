@@ -354,6 +354,14 @@ Code: `src/intel/` (`core/` is shared with Hypertrade).
 Free-tier fit: one function call per page load (once a minute while the tab is in front, none while it's hidden) and a
 few Redis commands each, well under Upstash's free monthly allowance.
 
+## One backend (`bun run server`)
+
+`bun run server` is the whole backend in one Bun process, meant for one Ample app: the journal app, the agent API and MCP,
+the desk's owner commands (`/api/desk/fill`, `skip`, `close`, `balance`, `status`, behind the journal password) and
+`/healthz`, plus the watch, the scan slots, the session-end sweep, the goals job and the desk loop as supervised loops,
+each switched on by `SERVER_LOOPS`. State lives in Upstash; leases keep the old hosts (Fly, Vercel cron, the scheduler)
+from running a loop twice while it moves. Runbook and cut-over: `docs/server.md`.
+
 ## Desk loop (Breakout evaluations by phone, Propr by API)
 
 `bun run desk` is an always-on loop for the owner's evaluation accounts (`radar/desk-accounts.json`: two Breakout Pro
