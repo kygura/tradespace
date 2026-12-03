@@ -66,10 +66,20 @@ against our crypto plans.").
 - Signal use without Max: a Nasdaq capitulation, or the 30-session BTC and Nasdaq correlation dropping under 0.3, as
   a sign BTC is setting its own pace. These are read for the crypto book whether or not Max is held.
 
-## Current accounts
+## Current accounts (updated 3 Dec 2026)
 
-Live numbers and open orders are in `radar/profiles.json`. Check them against the owner's latest word before sizing;
-he places every order himself.
+Two Breakout 1-Step Pro evaluations, both on the 80% split: **Breakout 10K Pro** and **Breakout 25K Pro**. No Propr
+account is open. Rules, verified on breakoutprop.com on 3 Dec: 12% target ($1,200 / $3,000), 5% static floor
+($9,500 / $23,750), 3% daily loss on equity from the 00:30 UTC balance ($300 / $750), auto-upgrade to funded on hitting
+the target, no consistency rule, minimum days or time limit. Hedging between the two accounts is banned like any other.
+
+The path: pass both, take payouts (on demand, $50 minimum, USDC on Ethereum, the only way to pay Propr), and buy Propr
+evaluations with them (playbook below). The desk (`src/desk/`, `docs/desk.md`) sends a ticket for each order and he
+places it by hand; its eval-safe limits are in `radar/desk-accounts.json` (0.5% / 0.75% risk per trade, 2 open,
+R:R ≥ 2, smaller inside 2% of the target).
+
+Live numbers are in `radar/profiles.json` and the desk ledger (`bun run desk status`). Check them against the owner's
+latest word before sizing; he places every order himself.
 
 ## Cycle-hold accounts: passed before the dip, held into the bull (added 26 Nov 2026)
 
@@ -91,7 +101,7 @@ Funded Trader Agreement was not readable, so a hold or inactivity clause there i
 | Daily loss | 3% of the 00:30 UTC balance, on equity | 3% (1-Step) or 5% (2-Step) of the 00:00 UTC balance; balance is realized P&L only, the breach uses equity (rules v1.0.5) |
 | Holding cost | Financing 0.033% a day per open position (reviews; base not stated, ~12% a year if on notional) | Funding deducted from balance, uncapped |
 | Payout | Positions must be closed (two reviews); profit can stay | All positions closed; full profit sweep |
-| Cap | $200K combined (reviews; how-it-works says $100K) | $200K in challenges, $300K funded |
+| Cap | $200K funded across all accounts (breakoutprop.com, verified 3 Dec) | $200K in challenges, $300K funded |
 | Grey areas | "Switching strategy after you're funded" banned (copygram, unverified) | "Exceedingly large swings in unrealized P&L" listed as farming; rules can change |
 
 ### Propr is the hold vehicle (updated 26 Nov 2026)
@@ -143,11 +153,13 @@ Both firms ban opposite positions across accounts and against other venues, corr
 Propr hold is open, no crypto short anywhere, Breakout included. Shorts belong to the leg down, before the hold opens.
 
 ### Playbook (his orders, his purchases)
-1. **Now, the leg down:** pass the running Propr 25K Turbo and trade Breakout 10K Turbo in both directions. Shorts
-   into 61.7-66K, bounce longs only as trades. Payouts from both buy the next evaluations (14 Nov rule: every rung
-   paid from payouts).
+1. **Now, the leg down (updated 3 Dec):** pass the Breakout 10K Pro and 25K Pro evaluations, trading in both
+   directions with the same direction on both (never one against the other). Shorts into 61.7-66K, bounce longs only
+   as trades. Once funded, payouts in USDC buy the Propr evaluations (14 Nov rule: every rung paid from payouts).
+   A target-sized gain once funded pays $960 (10K) and $2,400 (25K) at 80%.
 2. **Evaluations to buy, in order:** Propr 2-Step 100K ($749), then 2-Step 200K ($1,499). Caps: $200K in Propr
-   challenges at once, $300K funded. No time limit, so a half-passed 2-Step can wait for the dip.
+   challenges at once, $300K funded. No time limit, so a half-passed 2-Step can wait for the dip. `bun run desk path`
+   shows how many the payouts cover.
 3. **Before the first hold tranche:** close every crypto short on every account.
 4. **Bottom build on the funded Propr accounts:** 53.3K (40%), 51.3K (30%), 48.0K (30%), stop 44.6K, sized from the
    table. Leverage set 2-3x. If only the first tranche fills and price turns, keep it and add on higher lows.
