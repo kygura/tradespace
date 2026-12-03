@@ -2,6 +2,28 @@
 
 Open work carried between sessions. Newest first. Remove an item when it is done.
 
+## One backend: a monolith on Ample (owner, 3 Dec 2026)
+
+His words: "one dedicated monolith backend app that all these apps hook to. This is all the same thing, just wired for
+different risk profiles and situations."
+
+Today the same service is spread over five hosts: the radar watch on Fly (`src/watch-cli.ts`), the scan on Vercel cron
+or `src/scheduler.ts`, the journal and agent API on Vercel (`api/server.ts`, `src/journal/app.ts`), the desk loop not
+yet running (`src/desk/`), and propr-desk's agent on Ample. Target: one Bun process, one Ample app, one state volume,
+one set of secrets:
+
+- HTTP: the journal app, the agent API and MCP, the desk's owner commands (`fill`, `skip`, `ack`, `close`, `balance`,
+  so no shell is needed from the phone), `GET /healthz`.
+- Loops in the same process, each restartable on its own: the watch tick (5 min), the scan slots (`SCAN_TIMES`), the
+  desk loop.
+- Accounts as risk profiles, not code paths: Breakout evals (manual tickets, eval-safe limits), Propr evals (API),
+  funded accounts, and, after the competition ends (~7 Dec), the propr-desk competition profile, if it is kept.
+- One store (Upstash) for the signal queue, the ledger, the journal and the repeat state, so the process can move hosts
+  with nothing on disk that matters.
+
+Then retire the Fly app, the Vercel cron and the Ample `propr-agent` service one by one, never two schedulers or two
+desk loops at once. Until then the item below (desk on Ample) is the stopgap.
+
 ## Desk loop: deploy on Ample (3 Dec 2026)
 
 Host: Ample, on cost. Prices read 3 Dec 2026 (ample.computer/pricing, fly.io/pricing-update):
