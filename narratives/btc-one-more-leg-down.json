@@ -4,7 +4,7 @@
   "status": "open",
   "horizon": "long",
   "outcome": "BTC trades below the Nov 21 low of 55,130 before the next bull cycle starts",
-  "odds": 0.8,
+  "odds": 0.85,
   "assets": [
     {
       "symbol": "BTC",
@@ -65,6 +65,11 @@
       "at": "2026-12-03",
       "note": "07:21 UTC: BTC 56,404 (HL), 1h low 56,038 at 06:00 holds, 1.7% above the Nov 21 low 55,130; ETH 1,583 (low 1,567.8), SOL 66.64 still printing new lows (66.49). HL BTC funding flipped to -17% APR for one hour then back to +9%, so no reset yet; the 55.1-55.8K floor pocket is unswept. No dated news cause found for the 05:00-06:00 flush (search this run). Odds unchanged.",
       "odds": 0.8
+    },
+    {
+      "at": "2026-12-03",
+      "note": "09:01 UTC: BTC 55,896 (HL), 4H low 55,792, inside the 55.1-55.8K floor zone and 1.4% above the Nov 21 low 55,130. Dips bought with leverage tell is live: OKX BTC OI in USD +3.1% over 4h and +3.4% over 24h while price fell ~7%, OKX account L/S 3.98 to 4.29 over 06-08 UTC; ETH the same (OI +6.8% 4h, L/S 5.01). Funding flat (OKX +0.3% APR, HL +5.6% APR), so no reset. The 55.1K pocket is unswept. No dated news cause found for the flush (search this run). App API unreachable this run (Vercel checkpoint 403), macro block not read. Odds 0.80 to 0.85.",
+      "odds": 0.85
     }
   ],
   "nearing": true
