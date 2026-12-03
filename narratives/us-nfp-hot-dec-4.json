@@ -49,6 +49,11 @@
       "at": "2026-12-02",
       "note": "ADP tell did not show: private payrolls +76K for November vs ~80K expected (tell was over 150K), October cut to 67K; base pay 3.3% y/y, +0.1pt (CNBC, Investing.com, Dec 2). JOLTS remains the one hot tell; claims Thu Dec 3 still to come. Consensus NFP ~90K. Macro block: 10Y live 5.07 (+22bp in 1w), FOMC hike 98.6%. Odds 0.30 to 0.27.",
       "odds": 0.27
+    },
+    {
+      "at": "2026-12-03",
+      "note": "12:15 UTC tape note: BTC 51,703 on HL (low 51,285, -14% 24h), ETH 1,494 under its 1,504 range low, a day before the print; the 57.3K and 55,130 targets of the hot path are already traded through on crypto, so the print now sets the bounce or the next leg. SP500 perp 7,313 (-1.2% 24h), HL funding -13% APR, shorts paying. Claims at 13:30 UTC today not yet out. Macro block: 2Y 4.84 (+21bp 1w), DXY 104.91, FOMC hike 99.2%. Odds unchanged.",
+      "odds": 0.27
     }
   ]
 }

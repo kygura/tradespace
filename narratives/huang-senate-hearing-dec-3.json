@@ -4,7 +4,7 @@
   "status": "open",
   "horizon": "short",
   "outcome": "Jensen Huang's Senate Banking hearing on Thu Dec 3 (15:00 UTC) brings chip-export bills or new revelations and NVDA closes the day down 5% or more",
-  "odds": 0.3,
+  "odds": 0.35,
   "assets": [
     {
       "symbol": "NVDA",
@@ -30,7 +30,7 @@
     "Against it: NVDA green into the US close",
     "HL NVDA perp funding over 100% APR on the weekend (Nov 29) shows longs already crowded into it"
   ],
-  "nearing": false,
+  "nearing": true,
   "history": [
     {
       "at": "2026-11-29",
@@ -61,6 +61,11 @@
       "at": "2026-12-03",
       "note": "10:10 UTC: xyz NVDA 148.54 (-2.9% 24h), HL funding back to +5% APR from the -46% read at 09:00, so the short crowding has cleared. XYZ100 27,156 (-0.3% 24h), funding -8% APR. Crypto fell ~11% overnight without Nasdaq following. Hearing 15:00 UTC. Odds unchanged.",
       "odds": 0.3
+    },
+    {
+      "at": "2026-12-03",
+      "note": "12:15 UTC: tell showed (NVDA pre-market weak): xyz NVDA 146.55, -4.7% vs the prior day ref 153.84, before the 15:00 UTC hearing. Fortune and Boston Globe live pages (Dec 3) put Huang's Megaspeed contact and Nvidia's export compliance on the agenda; his opening statement (Forbes, Dec 3) restates opposition to export controls. Short crowding back on the index: HL XYZ100 funding -18% APR, OI +13% in 4h, XYZ100 27,021 under its 2-day 27,138 low. Odds 0.30 to 0.35, marked nearing.",
+      "odds": 0.35
     }
   ]
 }
