@@ -4,7 +4,7 @@
   "status": "open",
   "horizon": "long",
   "outcome": "BTC trades below the Nov 21 low of 55,130 before the next bull cycle starts",
-  "odds": 0.75,
+  "odds": 0.8,
   "assets": [
     {
       "symbol": "BTC",
@@ -55,6 +55,11 @@
       "at": "2026-12-03",
       "note": "05:16 UTC: BTC 58,539 (HL) after a 4H low of 58,478, the first trade under the 58.5K June low; no daily close under it yet. OKX long liquidation bursts 23:25 and 04:45 ($1.3M, $1.5M, 100% longs), Binance account L/S 2.79 at 05:00 (3.28 at 00:20), HL funding -9% APR live. Longs still crowded on Binance while HL is short-leaning. ETH 1,642, 4H low 1,639. Macro: DXY 4w +3.5%, FOMC hike 98.9%, 2 of 5 risk-off tells; NFP Dec 4 13:30 UTC. Odds unchanged.",
       "odds": 0.75
+    },
+    {
+      "at": "2026-12-03",
+      "note": "06:21 UTC: BTC flushed from 58,658 to 56,038 (HL) in the 05:00-06:00 1h bars, through the 57.0-57.8K lower long zone, now 56,708 and 1.6% above the Nov 21 low 55,130. Equity perps green on 24h (xyz SP500 7,396 +0.2%, XYZ100 27,449 +0.7%), so a crypto-specific flush (news cites whale selling and long liquidations). No reset: OKX BTC OI in USD flat over 24h while price fell ~5% (coin OI up), OKX account L/S 3.77; HL funding -14% APR live. Daily close under 58.5K now likely. Odds 0.75 to 0.80.",
+      "odds": 0.8
     }
   ],
   "nearing": true
