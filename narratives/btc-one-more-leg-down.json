@@ -60,6 +60,11 @@
       "at": "2026-12-03",
       "note": "06:21 UTC: BTC flushed from 58,658 to 56,038 (HL) in the 05:00-06:00 1h bars, through the 57.0-57.8K lower long zone, now 56,708 and 1.6% above the Nov 21 low 55,130. Equity perps green on 24h (xyz SP500 7,396 +0.2%, XYZ100 27,449 +0.7%), so a crypto-specific flush (news cites whale selling and long liquidations). No reset: OKX BTC OI in USD flat over 24h while price fell ~5% (coin OI up), OKX account L/S 3.77; HL funding -14% APR live. Daily close under 58.5K now likely. Odds 0.75 to 0.80.",
       "odds": 0.8
+    },
+    {
+      "at": "2026-12-03",
+      "note": "07:21 UTC: BTC 56,404 (HL), 1h low 56,038 at 06:00 holds, 1.7% above the Nov 21 low 55,130; ETH 1,583 (low 1,567.8), SOL 66.64 still printing new lows (66.49). HL BTC funding flipped to -17% APR for one hour then back to +9%, so no reset yet; the 55.1-55.8K floor pocket is unswept. No dated news cause found for the 05:00-06:00 flush (search this run). Odds unchanged.",
+      "odds": 0.8
     }
   ],
   "nearing": true
