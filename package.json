@@ -24,7 +24,8 @@
     "backtest:flip": "bun run src/backtest/flip-cli.ts",
     "plan:prop-flip": "bun run src/plan/prop-flip.ts",
     "plan:dry-powder": "bun run src/plan/dry-powder.ts",
-    "goals": "bun run src/goals/cli.ts"
+    "goals": "bun run src/goals/cli.ts",
+    "desk": "bun run src/desk/cli.ts"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

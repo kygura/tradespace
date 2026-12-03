@@ -85,7 +85,7 @@ export function ticketText(t: Ticket, a: DeskAccount, room?: Room, now = Date.no
     t.warnings.length > 0 && `Note: ${t.warnings.join("; ")}`,
     `Why: ${i.reason}`,
     `Ticket ${t.id}, expires in ${mins}m`,
-    `Filled: bun run desk fill ${t.id} --price ${num(i.entry)}`,
+    `Filled: bun run desk fill ${t.id} --price ${+i.entry.toPrecision(8)}`,
     `Not taken: bun run desk skip ${t.id}`,
   );
   return { title, body, priority: "high", tags: [i.side === "long" ? "chart_with_upwards_trend" : "chart_with_downwards_trend", "bell"] };

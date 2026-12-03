@@ -354,6 +354,16 @@ Code: `src/intel/` (`core/` is shared with Hypertrade).
 Free-tier fit: one function call per page load (once a minute while the tab is in front, none while it's hidden) and a
 few Redis commands each, well under Upstash's free monthly allowance.
 
+## Desk loop (Breakout evaluations by phone, Propr by API)
+
+`bun run desk` is an always-on loop for the owner's evaluation accounts (`radar/desk-accounts.json`: two Breakout Pro
+1-step evals, a Propr template). It reads the radar (this repo's scan and the watch's signals), wakes on price, levels,
+fills and the clock, asks a cheap screener and then the decider (Claude, within a daily budget; rules-only without a key),
+and turns decisions into sized, rule-checked tickets: Breakout has no API, so each ticket goes to the signal queue (the
+owner's phone push) and the owner reports back (`bun run desk fill T7K2 --price ...`, `skip`, `close`, `balance`,
+`status`, `path`); a Propr account goes through the Propr agent path, dry run by default. `bun run desk --once` is one dry
+tick. Architecture, guards, environment and the Ample service: `docs/desk.md`.
+
 ## Agent API (journal and Propr execution)
 
 One API for agents, served by the same Vercel function: REST under `/api/v1/*` and an MCP server (Streamable HTTP,

@@ -1,0 +1,519 @@
+// The desk's tick, ported from propr-desk's agent (main.ts, run.ts, wake.ts, screen.ts, decide.ts, gate.ts, budget.ts)
+// and retargeted at crypto evaluation accounts. Code does the cheap work on every poll: wake triggers from price moves
+// against the 1h ATR, stops and targets in reach, unconfirmed tickets at their entry, fresh radar ideas and watch
+// signals, an account's daily reset coming with risk open, the owner's fills, and an hourly review. Hard triggers go
+// straight to the decider; soft ones ask the cheap screener first. Every call is paid into a per-UTC-day spend file
+// with a cap (80%: only position triggers, 100%: none), a decisions-per-hour cap, and a fingerprint gate that skips a
+// review when nothing material changed. Without an API key the tick runs rules-only: the radar's best fresh idea goes
+// through the same guards and sizing as the decider's proposals, so the owner still gets alerts.
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import type { BetaContentBlock, BetaMessageParam, BetaToolResultBlockParam } from "@anthropic-ai/sdk/resources/beta/messages/messages";
+import { DAY } from "../journal/firms.ts";
+import { estimateUsd, type LlmUsage } from "../llm-guard.ts";
+import { FALLBACK_BETA, cachedSystem, type MessagesStream } from "../research/claude.ts";
+import { SCREENER_SYSTEM, roomText, systemPrompt } from "./prompt.ts";
+import { breachText } from "./alerts.ts";
+import { dayStart, room } from "./risk.ts";
+import { DEFAULT_GUARDS, apiTools, makeTools, proposeOpen, radarText, runTool, stateText, type DeskCtx, type DeskTool, type GuardCfg, type Radar } from "./tools.ts";
+import type { AccountState, DeskAccount, Ticket } from "./types.ts";
+
+const MIN = 60_000;
+const HOUR = 3_600_000;
+
+// ---------- config ----------
+
+export interface LoopConfig {
+  deciderModel: string;
+  screenerModel: string;
+  dailyBudgetUsd: number;
+  /** Prices are polled this often; the radar (a scan) is re-read every scanMin. */
+  pollSec: number;
+  scanMin: number;
+  /** A soft review at least this often; a review with nothing material changed is skipped for up to maxIdleMin. */
+  reviewMin: number;
+  maxIdleMin: number;
+  /** A move of moveAtr x the 1h ATR since the last tick wakes (movePct without an ATR); twice that is a hard wake. */
+  moveAtr: number;
+  movePct: number;
+  /** Price within nearAtr x the 1h ATR of a stop, target or ticket entry. */
+  nearAtr: number;
+  maxDecisionsPerHour: number;
+  maxTurns: number;
+  /** Wake this long before an account's daily reset when it has risk open. */
+  resetWarnMin: number;
+  /** Rules-only mode: radar ideas at or above this score are proposed. */
+  minIdeaScore: number;
+  guards: GuardCfg;
+}
+
+const numEnv = (env: Record<string, string | undefined>, k: string, d: number, min: number, max: number) => {
+  const v = Number(env[k]?.trim() || NaN);
+  return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : d;
+};
+
+export function loopConfig(env: Record<string, string | undefined>): LoopConfig {
+  return {
+    deciderModel: env.DESK_DECIDER_MODEL?.trim() || "claude-opus-5-5",
+    screenerModel: env.DESK_SCREENER_MODEL?.trim() || "claude-haiku-5-5",
+    dailyBudgetUsd: numEnv(env, "DESK_DAILY_BUDGET_USD", 5, 0, 200),
+    pollSec: numEnv(env, "DESK_POLL_SECONDS", 60, 10, 900),
+    scanMin: numEnv(env, "DESK_SCAN_MINUTES", 30, 5, 240),
+    reviewMin: numEnv(env, "DESK_REVIEW_MINUTES", 60, 10, 720),
+    maxIdleMin: numEnv(env, "DESK_MAX_IDLE_MINUTES", 240, 30, 1440),
+    moveAtr: numEnv(env, "DESK_MOVE_ATR", 1.5, 0.5, 10),
+    movePct: numEnv(env, "DESK_MOVE_PCT", 2, 0.3, 20),
+    nearAtr: numEnv(env, "DESK_NEAR_ATR", 0.3, 0.05, 3),
+    maxDecisionsPerHour: numEnv(env, "DESK_MAX_DECISIONS_PER_HOUR", 4, 1, 30),
+    maxTurns: numEnv(env, "DESK_MAX_TURNS", 12, 2, 40),
+    resetWarnMin: numEnv(env, "DESK_RESET_WARN_MINUTES", 45, 5, 240),
+    minIdeaScore: numEnv(env, "DESK_MIN_IDEA_SCORE", 3, 0, 100),
+    guards: {
+      minStopAtr: numEnv(env, "DESK_MIN_STOP_ATR", DEFAULT_GUARDS.minStopAtr, 0.5, 10),
+      maxStopPct: numEnv(env, "DESK_MAX_STOP_PCT", DEFAULT_GUARDS.maxStopPct, 1, 30),
+      maxEntriesPerDay: numEnv(env, "DESK_MAX_ENTRIES_PER_DAY", DEFAULT_GUARDS.maxEntriesPerDay, 0, 10),
+      cooldownMin: numEnv(env, "DESK_COOLDOWN_MINUTES", DEFAULT_GUARDS.cooldownMin, 0, 2880),
+      limitTtlMin: numEnv(env, "DESK_LIMIT_TTL_MINUTES", DEFAULT_GUARDS.limitTtlMin, 10, 720),
+      marketTtlMin: numEnv(env, "DESK_MARKET_TTL_MINUTES", DEFAULT_GUARDS.marketTtlMin, 5, 60),
+      maxEntryAwayPct: numEnv(env, "DESK_MAX_ENTRY_AWAY_PCT", DEFAULT_GUARDS.maxEntryAwayPct, 0.5, 20),
+    },
+  };
+}
+
+// ---------- spend ledger ----------
+
+export type BudgetMode = "ok" | "restricted" | "exhausted";
+/** ok below 80% of the cap, restricted from 80%, exhausted from 100%. */
+export const budgetMode = (spent: number, cap: number): BudgetMode => (spent >= cap ? "exhausted" : spent >= 0.8 * cap ? "restricted" : "ok");
+
+export interface SpendState {
+  day: string;
+  usd: number;
+  calls: number;
+  screens: number;
+  decisions: number;
+  entriesToday: number;
+  /** When the decider last ran, for the hourly cap (pruned to the last hour). */
+  decisionTimes: number[];
+  lastReviewAt: number | null;
+  /** Wake keys already handled (radar ideas, signals, resets) -> when; kept a day. */
+  seen: Record<string, number>;
+  lastEval: Fingerprint | null;
+  mode: BudgetMode;
+  /** The file was unreadable: treated as spent until this time (fails closed, never silently $0). */
+  corruptUntil: number | null;
+}
+
+const utcDay = (t: number) => new Date(t).toISOString().slice(0, 10);
+const freshSpend = (t: number, keep?: SpendState): SpendState => ({
+  day: utcDay(t), usd: 0, calls: 0, screens: 0, decisions: 0, entriesToday: 0,
+  decisionTimes: keep?.decisionTimes ?? [], lastReviewAt: keep?.lastReviewAt ?? null, seen: keep?.seen ?? {}, lastEval: keep?.lastEval ?? null, mode: keep?.mode ?? "ok", corruptUntil: keep?.corruptUntil ?? null,
+});
+
+export function writeJson(file: string, v: unknown) {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(v));
+  renameSync(tmp, file);
+}
+
+/** Spend and the loop's memory per UTC day, persisted in `file` (null: memory only). Midnight UTC resets the counters. */
+export function createSpend(file: string | null, now: () => number = Date.now) {
+  let s = freshSpend(now());
+  if (file && existsSync(file)) {
+    try {
+      const raw = JSON.parse(readFileSync(file, "utf8")) as SpendState;
+      if (typeof raw.day !== "string" || !Number.isFinite(raw.usd)) throw new Error("not a spend file");
+      s = { ...s, ...raw };
+    } catch {
+      renameSync(file, `${file}.corrupt-${now()}`);
+      s.corruptUntil = (Math.floor(now() / DAY) + 1) * DAY;
+    }
+  }
+  const save = () => { try { if (file) writeJson(file, s); } catch (e) { console.error("could not save spend:", (e as Error).message); } };
+  const roll = () => { if (s.day !== utcDay(now())) s = freshSpend(now(), s); };
+  if (s.corruptUntil) save();
+  const closed = () => s.corruptUntil !== null && now() < s.corruptUntil;
+  return {
+    get state(): Readonly<SpendState> { roll(); return s; },
+    mode(cap: number): BudgetMode { roll(); return closed() ? "exhausted" : budgetMode(s.usd, cap); },
+    /** Record the mode; true when it changed (journal it once). */
+    noteMode(m: BudgetMode): boolean { if (s.mode === m) return false; s.mode = m; save(); return true; },
+    add(usd: number, kind: "screen" | "decide") { roll(); s.usd += usd; s.calls++; if (kind === "screen") s.screens++; save(); },
+    decided() { roll(); const t = now(); s.decisions++; s.decisionTimes = [...s.decisionTimes.filter((x) => t - x < HOUR), t]; save(); },
+    reviewed() { s.lastReviewAt = now(); save(); },
+    setEval(fp: Fingerprint) { s.lastEval = fp; save(); },
+    markSeen(keys: string[]) {
+      const t = now();
+      for (const k of Object.keys(s.seen)) if (t - s.seen[k]! > DAY) delete s.seen[k];
+      for (const k of keys) s.seen[k] = t;
+      if (keys.length) save();
+    },
+    entries: {
+      today: () => { roll(); return s.entriesToday; },
+      reserve: (max: number) => { roll(); if (s.entriesToday >= max) return false; s.entriesToday++; save(); return true; },
+      release: () => { roll(); s.entriesToday = Math.max(0, s.entriesToday - 1); save(); },
+    },
+  };
+}
+export type Spend = ReturnType<typeof createSpend>;
+
+// ---------- fingerprint gate ----------
+
+/** What the last LLM evaluation looked at. */
+export interface Fingerprint { at: number; book: string; held: string[]; mids: Record<string, number>; thesis: string; ideas: string }
+export const MATERIAL_ATR = 0.5; // a move of this many 1h ATRs on a coin held or ticketed is material
+export const RESTART_MIN = 20; // a restart this soon after an evaluation, with the same book, costs nothing
+
+const djb2 = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h >>> 0); };
+
+/** Positions, unconfirmed tickets and balances: changes when the owner reports a fill or the desk sends a ticket. */
+export const bookKey = (states: AccountState[]) =>
+  states.map((s) => [s.accountId, s.balance, ...s.positions.map((p) => `${p.id}:${p.qty}:${p.stop}`), ...s.pending.filter((t) => t.status === "sent").map((t) => t.id)].join(",")).sort().join("|");
+
+export const heldCoins = (states: AccountState[]) => [...new Set(states.flatMap((s) => [...s.positions.map((p) => p.coin), ...s.pending.flatMap((t) => (t.intent.kind === "open" ? [t.intent.coin] : []))]))].sort();
+
+export function fingerprint(i: { now: number; states: AccountState[]; mids: Record<string, number>; thesis: string; radar: Radar | null }): Fingerprint {
+  const ideas = (i.radar?.ideas ?? []).map((x) => `${x.coin}:${x.side}:${x.setup}`).sort().join("|");
+  return { at: i.now, book: bookKey(i.states), held: heldCoins(i.states), mids: { ...i.mids }, thesis: djb2(i.thesis), ideas };
+}
+
+const hhmm = (t: number) => new Date(t).toISOString().slice(11, 16) + "Z";
+
+/** Why the LLM can be skipped, or null. A review-only wake is skipped when nothing material changed since the last
+ * evaluation (book, thesis, radar ideas, a move of MATERIAL_ATR on a held coin) and maxIdleMin has not passed; a
+ * startup is skipped when the last evaluation was under RESTART_MIN ago with the same book. */
+export function skipReason(prev: Fingerprint | null, cur: Fingerprint, o: { kinds: TriggerKind[]; maxIdleMin: number; atr: Record<string, number | null | undefined>; movePct: number }): string | null {
+  if (!prev || !o.kinds.length) return null;
+  if (o.kinds.every((k) => k === "startup")) return cur.at - prev.at < RESTART_MIN * MIN && prev.book === cur.book ? `restart: book unchanged since ${hhmm(prev.at)}` : null;
+  if (o.kinds.some((k) => k !== "review") || cur.at - prev.at >= o.maxIdleMin * MIN) return null;
+  if (prev.book !== cur.book || prev.thesis !== cur.thesis || prev.ideas !== cur.ideas) return null;
+  for (const c of cur.held) {
+    const [from, to, a] = [prev.mids[c], cur.mids[c], o.atr[c]];
+    if (!from || !to) continue;
+    if (a ? Math.abs(to - from) >= MATERIAL_ATR * a : (Math.abs(to - from) / from) * 100 >= o.movePct) return null;
+  }
+  return `no material change since ${hhmm(prev.at)}`;
+}
+
+// ---------- wake triggers ----------
+
+export type TriggerKind = "startup" | "manual" | "fill" | "bigmove" | "move" | "stop" | "nostop" | "target" | "entry" | "radar" | "signal" | "reset" | "review";
+export interface Trigger { tier: "hard" | "soft"; kind: TriggerKind; key: string; reason: string }
+/** Hard triggers about open risk: they run even at the hourly cap and at 80% of the budget. */
+const EXEMPT = new Set<TriggerKind>(["manual", "fill", "stop", "nostop", "target"]);
+/** Kinds handled once: their keys are remembered so the same idea, signal or reset does not wake twice. */
+const ONCE = new Set<TriggerKind>(["radar", "signal", "reset"]);
+
+export interface Snap { at: number; mids: Record<string, number>; book: string }
+export interface WakeIn {
+  cfg: Pick<LoopConfig, "moveAtr" | "movePct" | "nearAtr" | "reviewMin" | "resetWarnMin" | "minIdeaScore">;
+  last: Snap;
+  cur: Snap;
+  atr: Record<string, number | null | undefined>;
+  accounts: DeskAccount[];
+  states: AccountState[];
+  radar: Radar | null;
+  seen: Readonly<Record<string, number>>;
+  /** Levels already announced (stop / target / entry in reach); re-armed once price is 3x nearAtr away. Mutated. */
+  armed: Set<string>;
+  lastReviewAt: number | null;
+}
+
+const sig = (x: number, d = 6) => String(Number(x.toPrecision(d)));
+
+/** Everything that wants a look this poll. */
+export function wakeTriggers(i: WakeIn): Trigger[] {
+  const out: Trigger[] = [];
+  const now = i.cur.at;
+  const near = (coin: string, px: number) => (i.atr[coin] ?? px * 0.003) * i.cfg.nearAtr;
+  if (i.cur.book !== i.last.book) out.push({ tier: "hard", kind: "fill", key: `fill:${i.cur.book}`, reason: "the book changed (a fill, close or balance the owner reported)" });
+
+  const watch = new Set(["BTC", ...heldCoins(i.states), ...(i.radar?.ideas ?? []).map((x) => x.coin)]);
+  for (const c of watch) {
+    const [from, to, a] = [i.last.mids[c], i.cur.mids[c], i.atr[c]];
+    if (!from || !to) continue;
+    const d = Math.abs(to - from), th = a ? i.cfg.moveAtr * a : (from * i.cfg.movePct) / 100;
+    const txt = `${c} ${to > from ? "+" : "-"}${((d / from) * 100).toFixed(2)}% (${a ? `${(d / a).toFixed(1)} ATR` : "no ATR"}) since ${hhmm(i.last.at)}`;
+    if (d >= 2 * th) out.push({ tier: "hard", kind: "bigmove", key: `bigmove:${c}`, reason: `big move: ${txt}` });
+    else if (d >= th) out.push({ tier: "soft", kind: "move", key: `move:${c}`, reason: `move: ${txt}` });
+  }
+
+  const level = (key: string, coin: string, px: number, mark: number, t: Trigger) => {
+    const d = Math.abs(mark - px), n = near(coin, px);
+    if (d > 3 * n) i.armed.delete(key);
+    else if (d <= n && !i.armed.has(key)) { i.armed.add(key); out.push(t); }
+  };
+  for (const s of i.states) {
+    for (const p of s.positions) {
+      const m = i.cur.mids[p.coin];
+      if (!m) continue;
+      if (p.stop == null) {
+        const key = `nostop:${p.id}`;
+        if (!i.armed.has(key)) { i.armed.add(key); out.push({ tier: "hard", kind: "nostop", key, reason: `${s.accountId} ${p.coin} ${p.side} ${p.id} has NO stop` }); }
+      } else level(`stop:${p.id}:${p.stop}`, p.coin, p.stop, m, { tier: "hard", kind: "stop", key: `stop:${p.id}:${p.stop}`, reason: `${s.accountId} ${p.coin} ${p.side} ${p.id} at ${sig(m)} is near its stop ${sig(p.stop)}` });
+      if (p.target != null) level(`target:${p.id}:${p.target}`, p.coin, p.target, m, { tier: "hard", kind: "target", key: `target:${p.id}:${p.target}`, reason: `${s.accountId} ${p.coin} ${p.side} ${p.id} at ${sig(m)} is near its target ${sig(p.target)}` });
+    }
+    for (const t of s.pending) {
+      if (t.status !== "sent" || t.intent.kind !== "open") continue;
+      const m = i.cur.mids[t.intent.coin];
+      if (m) level(`entry:${t.id}`, t.intent.coin, t.intent.entry, m, { tier: "soft", kind: "entry", key: `entry:${t.id}`, reason: `ticket ${t.id} ${t.intent.side} ${t.intent.coin}: price ${sig(m)} is at the entry ${sig(t.intent.entry)}` });
+    }
+    const a = i.accounts.find((x) => x.id === s.accountId);
+    if (a && (s.positions.length || s.pending.length)) {
+      const next = dayStart(now, a.rules.resetOffsetMin) + DAY;
+      const key = `reset:${a.id}:${next}`;
+      if (next - now <= i.cfg.resetWarnMin * MIN && !i.seen[key]) out.push({ tier: "hard", kind: "reset", key, reason: `${a.id} daily reset in ${Math.round((next - now) / MIN)}m with risk open` });
+    }
+  }
+
+  for (const x of i.radar?.ideas ?? []) {
+    const key = `idea:${x.coin}:${x.side}:${x.setup}`;
+    if (x.score >= i.cfg.minIdeaScore && !x.repeat && !i.seen[key]) out.push({ tier: "soft", kind: "radar", key, reason: `radar: ${x.coin} ${x.side} ${x.setup} score ${x.score.toFixed(1)} R:R ${x.rr.toFixed(1)}` });
+  }
+  for (const x of i.radar?.signals ?? []) {
+    const key = `signal:${x.id}`;
+    if (x.severity !== "low" && !i.seen[key]) out.push({ tier: "soft", kind: "signal", key, reason: `signal: ${x.coin} ${x.kind} ${x.text.slice(0, 80)}` });
+  }
+  if (i.lastReviewAt === null || now - i.lastReviewAt >= i.cfg.reviewMin * MIN) out.push({ tier: "soft", kind: "review", key: "review", reason: `review (${i.cfg.reviewMin}m backstop)` });
+  return out;
+}
+
+export interface Route { run: "decider" | "screen" | null; why: string; dropped?: boolean }
+
+/** Who looks at this wake. Exhausted budget: nobody. Restricted (80%+): only hard triggers about open risk. Hard
+ * triggers go to the decider, unless the hourly cap is hit and none is about open risk (dropped: retried next wake).
+ * Soft ones go to the screener while the budget is ok and the cap has room. */
+export function route(t: Trigger[], mode: BudgetMode, decisionTimes: number[], now: number, maxPerHour: number): Route {
+  if (mode === "exhausted") return { run: null, why: "budget exhausted" };
+  const capHit = decisionTimes.filter((x) => now - x < HOUR).length >= maxPerHour;
+  const hard = t.filter((x) => x.tier === "hard" && (mode === "ok" || EXEMPT.has(x.kind)));
+  if (hard.length) {
+    const why = hard.map((x) => x.reason).join("; ");
+    return capHit && !hard.some((x) => EXEMPT.has(x.kind)) ? { run: null, why, dropped: true } : { run: "decider", why };
+  }
+  const soft = t.filter((x) => x.tier === "soft");
+  if (soft.length && mode === "ok" && !capHit) return { run: "screen", why: soft.map((x) => x.reason).join("; ") };
+  return { run: null, why: soft.map((x) => x.reason).join("; ") || "nothing" };
+}
+
+// ---------- model calls ----------
+
+const textOf = (content: BetaContentBlock[]) => content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n").trim();
+
+/** The screener's JSON verdict, tolerant of text around it; null when unreadable. */
+export function parseScreen(text: string): { escalate: boolean; reason: string } | null {
+  const raw = text.match(/\{[\s\S]*\}/)?.[0];
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as { escalate?: unknown; reason?: unknown };
+    return typeof v.escalate === "boolean" ? { escalate: v.escalate, reason: String(v.reason ?? "").slice(0, 200) } : null;
+  } catch {
+    return null;
+  }
+}
+
+export type Pay = (model: string, usage: LlmUsage | null | undefined, kind: "screen" | "decide") => number;
+
+export async function screen(call: MessagesStream, model: string, snapshot: string, pay: Pay): Promise<{ escalate: boolean; reason: string } | null> {
+  try {
+    const m = await call({ model, max_tokens: 300, system: SCREENER_SYSTEM, messages: [{ role: "user", content: snapshot }] });
+    pay(m.model ?? model, m.usage, "screen");
+    return parseScreen(textOf(m.content));
+  } catch (e) {
+    console.error("screener failed:", (e as Error).message);
+    return null;
+  }
+}
+
+export interface DeciderRun { text: string; turns: number; stop: string }
+
+/** The decider's tool loop: call, run the tool uses, send the results back, until it stops asking or the turn cap or
+ * the budget ends it. Each turn is paid as it lands. */
+export async function runDecider(call: MessagesStream, o: { model: string; system: string; user: string; tools: DeskTool[]; maxTurns: number; pay: Pay; budgetOk: () => boolean }): Promise<DeciderRun> {
+  const messages: BetaMessageParam[] = [{ role: "user", content: o.user }];
+  const tools = apiTools(o.tools);
+  let text = "";
+  for (let turn = 1; turn <= o.maxTurns; turn++) {
+    const m = await call({ model: o.model, max_tokens: 8000, system: cachedSystem(o.system), tools, messages, betas: [FALLBACK_BETA], fallbacks: "default" });
+    o.pay(m.model ?? o.model, m.usage, "decide");
+    text = textOf(m.content) || text;
+    if (m.stop_reason !== "tool_use") return { text, turns: turn, stop: m.stop_reason ?? "end_turn" };
+    messages.push({ role: "assistant", content: m.content });
+    const results: BetaToolResultBlockParam[] = [];
+    for (const b of m.content) {
+      if (b.type !== "tool_use") continue;
+      const r = await runTool(o.tools, b.name, b.input);
+      results.push({ type: "tool_result", tool_use_id: b.id, content: r.content, is_error: r.isError });
+    }
+    messages.push({ role: "user", content: results });
+    if (!o.budgetOk()) return { text, turns: turn, stop: "budget" };
+  }
+  return { text, turns: o.maxTurns, stop: "max_turns" };
+}
+
+// ---------- the tick ----------
+
+export interface LoopDeps {
+  cfg: LoopConfig;
+  ctx: DeskCtx;
+  spend: Spend;
+  /** null: no API key, rules-only. */
+  call: MessagesStream | null;
+  thesis: () => string;
+  journalTail: (n: number) => string;
+  /** Dry run: rules-only ideas tried now are not remembered, so the real loop still alerts them. */
+  dry?: boolean;
+}
+
+export interface TickResult { ran: "decider" | "screen" | "rules" | "skip" | "none"; why: string; costUsd: number; text?: string; dropped?: boolean }
+
+const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+
+/** The compact picture the screener reads. */
+export function snapshotText(i: { now: number; why: string; accounts: DeskAccount[]; states: AccountState[]; mids: Record<string, number>; radar: Radar | null; thesis: string; lastLine: string; budget: string }): string {
+  return cut([
+    `${new Date(i.now).toISOString().slice(0, 16).replace("T", " ")}Z woke: ${cut(i.why, 400)} | ${i.budget}`,
+    roomText(i.accounts, i.states, i.mids, i.now),
+    i.radar ? radarText(i.radar, 5) : "radar unavailable",
+    `thesis: ${cut(i.thesis.replace(/\s+/g, " "), 800)}`,
+    `last journal: ${cut(i.lastLine, 300)}`,
+  ].join("\n"), 7000);
+}
+
+/** Rules-only: the best fresh radar idea at or above the score bar, as a limit at the better of its entry and the mid. */
+export async function rulesOnly(ctx: DeskCtx, radar: Radar, seen: Readonly<Record<string, number>>, minScore: number): Promise<{ lines: string[]; keys: string[] }> {
+  const mids = await ctx.market.mids();
+  const fresh = radar.ideas.filter((x) => x.score >= minScore && !x.repeat && !seen[`idea:${x.coin}:${x.side}:${x.setup}`]).sort((a, b) => b.score - a.score);
+  const lines: string[] = [], keys: string[] = [];
+  for (const x of fresh) {
+    keys.push(`idea:${x.coin}:${x.side}:${x.setup}`);
+    const mid = mids[x.coin] ?? x.entry;
+    const entry = x.side === "long" ? Math.min(x.entry, mid) : Math.max(x.entry, mid);
+    const r = await proposeOpen(ctx, { coin: x.coin, side: x.side, orderType: "limit", entry, stop: x.stop, targets: [x.target], setup: x.setup, reason: `rules-only ${x.setup} score ${x.score.toFixed(1)}: ${x.thesis.slice(0, 200)}` });
+    lines.push(`${x.coin} ${x.side}: ${r}`);
+    if (!r.startsWith("REFUSED")) break; // one proposal per tick
+  }
+  return { lines, keys };
+}
+
+export async function tick(d: LoopDeps, triggers: Trigger[]): Promise<TickResult> {
+  const { ctx, cfg, spend } = d;
+  const now = ctx.now();
+  const why = triggers.map((t) => t.reason).join("; ");
+  const onceKeys = triggers.filter((t) => ONCE.has(t.kind)).map((t) => t.key);
+  const [mids, radar] = await Promise.all([ctx.market.mids(), ctx.market.radar().catch(() => null)]);
+
+  if (!d.call) {
+    spend.reviewed();
+    if (!radar) return { ran: "none", why: "rules-only: radar unavailable", costUsd: 0 };
+    const r = await rulesOnly(ctx, radar, spend.state.seen, cfg.minIdeaScore);
+    if (!d.dry) spend.markSeen([...onceKeys, ...r.keys]);
+    if (r.lines.length) ctx.journal(`RULES-ONLY (${why}): ${r.lines.join(" || ")}`);
+    return { ran: "rules", why, costUsd: 0, text: r.lines.join("\n") };
+  }
+  const call = d.call;
+
+  const mode = spend.mode(cfg.dailyBudgetUsd);
+  const budget = `LLM spend $${spend.state.usd.toFixed(3)} of $${cfg.dailyBudgetUsd} today (${mode})`;
+  if (spend.noteMode(mode)) ctx.journal(`BUDGET ${mode}: ${budget}`);
+  const states = ctx.book.states();
+  const thesis = d.thesis();
+  const atr = Object.fromEntries(Object.entries(radar?.features ?? {}).map(([c, f]) => [c, f.atr1h]));
+  const fp = () => fingerprint({ now: ctx.now(), states: ctx.book.states(), mids, thesis: d.thesis(), radar });
+  const skip = skipReason(spend.state.lastEval, fp(), { kinds: triggers.map((t) => t.kind), maxIdleMin: cfg.maxIdleMin, atr, movePct: cfg.movePct });
+  if (skip) {
+    spend.reviewed();
+    console.log(`${new Date(now).toISOString()} skip: ${skip}`);
+    return { ran: "skip", why: skip, costUsd: 0 };
+  }
+
+  let spent = 0;
+  const pay: Pay = (model, usage, kind) => {
+    const c = estimateUsd(model, usage);
+    spent += c;
+    spend.add(c, kind);
+    return c;
+  };
+  const r = route(triggers, mode, spend.state.decisionTimes, now, cfg.maxDecisionsPerHour);
+  let reason = r.why;
+  if (r.run === "screen") {
+    const snap = snapshotText({ now, why, accounts: ctx.accounts, states, mids, radar, thesis, lastLine: d.journalTail(1), budget });
+    const v = await screen(call, cfg.screenerModel, snap, pay);
+    spend.reviewed();
+    spend.setEval(fp());
+    spend.markSeen(onceKeys);
+    if (!v?.escalate) {
+      console.log(`${new Date(now).toISOString()} screener: hold${v?.reason ? ` (${v.reason})` : ""} [${cut(why, 200)}]`);
+      return { ran: "screen", why: v?.reason ?? "unreadable screener answer", costUsd: spent };
+    }
+    reason = `screener: ${v.reason} (${cut(why, 300)})`;
+  } else if (r.run === null) {
+    if (!r.dropped) spend.markSeen(onceKeys);
+    return { ran: "none", why: r.why, costUsd: 0, dropped: r.dropped };
+  }
+
+  spend.decided();
+  const user = [
+    `Woken because: ${reason}`,
+    budget,
+    stateText(ctx, states, mids),
+    radar ? radarText(radar, 10) : "radar unavailable",
+    `THESIS.md:\n${thesis || "(empty: write one with update_thesis)"}`,
+    `Recent journal:\n${d.journalTail(15) || "(empty)"}`,
+    "Decide now.",
+  ].join("\n\n");
+  const run = await runDecider(call, { model: cfg.deciderModel, system: systemPrompt(ctx.accounts), user, tools: makeTools(ctx), maxTurns: cfg.maxTurns, pay, budgetOk: () => spend.mode(cfg.dailyBudgetUsd) !== "exhausted" });
+  spend.reviewed();
+  spend.setEval(fp());
+  spend.markSeen(onceKeys);
+  if (run.stop !== "end_turn") ctx.journal(`decider stopped: ${run.stop} after ${run.turns} turns`);
+  console.log(`${new Date(now).toISOString()} decider turns=${run.turns} stop=${run.stop} cost=$${spent.toFixed(4)} [${cut(reason, 200)}]`);
+  return { ran: "decider", why: reason, costUsd: spent, text: run.text };
+}
+
+// ---------- upkeep (code, no LLM) ----------
+
+export interface UpkeepAlert { key: string; title: string; body: string; priority: "default" | "high" | "urgent"; tags: string[]; coin: string; kind: "manual_order" | "limit_breach" }
+
+/** Phone alerts the code owes the owner between decisions: a stop or target crossed (the ledger only learns of the
+ * fill from the owner), worst-case room under a limit inside the buffer, the target reached, an expired ticket. Each
+ * key is alerted once (`alerted` is mutated; a level re-arms when price moves back). */
+export function upkeepAlerts(i: { accounts: DeskAccount[]; states: AccountState[]; mids: Record<string, number>; now: number; expired: Ticket[]; alerted: Set<string> }): UpkeepAlert[] {
+  const out: UpkeepAlert[] = [];
+  const once = (a: UpkeepAlert) => { if (!i.alerted.has(a.key)) { i.alerted.add(a.key); out.push(a); } };
+  for (const s of i.states) {
+    const a = i.accounts.find((x) => x.id === s.accountId);
+    if (!a) continue;
+    for (const p of s.positions) {
+      const m = i.mids[p.coin];
+      if (!m) continue;
+      const hit = (px: number | null, worse: boolean) => px != null && (p.side === "long" ? (worse ? m <= px : m >= px) : worse ? m >= px : m <= px);
+      const stopKey = `stopx:${p.id}:${p.stop}`, tgtKey = `tgtx:${p.id}:${p.target}`;
+      if (hit(p.stop, true)) once({ key: stopKey, title: `${a.label} · ${p.coin} ${p.side} crossed its stop`, body: `Mark ${sig(m)}, stop ${sig(p.stop!)}. If it filled: bun run desk close ${p.id} --price <fill>`, priority: "urgent", tags: ["octagonal_sign"], coin: p.coin, kind: "manual_order" });
+      else i.alerted.delete(stopKey);
+      if (hit(p.target, false)) once({ key: tgtKey, title: `${a.label} · ${p.coin} ${p.side} reached its target`, body: `Mark ${sig(m)}, target ${sig(p.target!)}. If it filled: bun run desk close ${p.id} --price <fill>`, priority: "high", tags: ["dart"], coin: p.coin, kind: "manual_order" });
+      else i.alerted.delete(tgtKey);
+    }
+    const rm = room(a, s, i.mids);
+    const day = utcDay(dayStart(i.now, a.rules.resetOffsetMin));
+    const buffer = (a.size * a.policy.bufferPct) / 100;
+    for (const kind of ["daily", "floor"] as const) {
+      const left = kind === "daily" ? rm.dailyUsd : rm.floorUsd;
+      if (left < buffer) {
+        const t = breachText(a, kind, rm);
+        once({ key: `${kind}:${a.id}:${day}`, title: t.title, body: `${t.body}\nWorst case of every open stop and ticket leaves $${Math.round(left)} to the ${kind === "daily" ? "daily limit" : "drawdown floor"}.`, priority: "urgent", tags: t.tags, coin: "", kind: "limit_breach" });
+      }
+    }
+    if (rm.toTargetUsd === 0 && a.stage === "eval") {
+      const t = breachText(a, "target", rm);
+      once({ key: `target:${a.id}`, title: t.title, body: t.body, priority: "urgent", tags: t.tags, coin: "", kind: "limit_breach" });
+    }
+  }
+  for (const t of i.expired) {
+    const a = i.accounts.find((x) => x.id === t.accountId);
+    const what = t.intent.kind === "open" ? `${t.intent.side} ${t.intent.coin} ${t.intent.orderType} ${sig(t.intent.entry)}` : t.intent.kind;
+    once({ key: `expired:${t.id}`, title: `${a?.label ?? t.accountId} · ticket ${t.id} expired`, body: `${what}. If you placed it and it is still resting, cancel it on the firm's site. If it filled: bun run desk fill ${t.id} --price <fill> (it is archived; re-enter by hand with desk balance if needed).`, priority: "default", tags: ["hourglass"], coin: t.intent.kind === "open" ? t.intent.coin : "", kind: "manual_order" });
+  }
+  return out;
+}

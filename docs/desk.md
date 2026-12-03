@@ -1,0 +1,166 @@
+# The desk (`bun run desk`)
+
+An agentic trading loop for the owner's prop-firm evaluation accounts, ported from the propr-desk agent and retargeted
+from the Propr paper competition (indices, gold, oil, ranking by P&L) to crypto perps and **passing evaluations**:
+
+1. Two **Breakout Pro 1-step evaluations** ($10K and $25K). Breakout has **no API**: the desk never places orders there. It
+   sends fully sized, rule-checked **tickets**; the owner places them by hand and reports the fill.
+2. Pass, withdraw the profit as USDC, buy **Propr** evaluations with it (`bun run desk path`).
+3. Propr has an API. A Propr account is a line in `radar/desk-accounts.json` with `"broker": "propr"`; switching it on is a
+   config change (`"enabled": true`), no code change. Orders go through the repo's Propr agent path (`src/core/propr.ts`),
+   dry run unless `PROPR_LIVE` says otherwise.
+
+Passing matters more than profit size: a breached daily limit or drawdown floor ends the account; a slow week costs nothing.
+
+## Architecture
+
+| File | What it does |
+|---|---|
+| `src/desk/types.ts` | Shared contract: accounts, rules, state, intents, tickets, sizing. |
+| `src/desk/rules.ts` | `radar/desk-accounts.json` → accounts with the firm's rules (Breakout Pro, Propr). |
+| `src/desk/risk.ts` | Room under the daily limit and the floor after every open stop and unconfirmed ticket; sizing per account (risk %, fixed leverage, position caps, near-target protection); the hedge ban; stop moves only tighten. |
+| `src/desk/ledger.ts` | One JSON state per account in `DESK_STATE_DIR` (balance, positions, unconfirmed tickets, history, closes). |
+| `src/desk/alerts.ts` | Ticket texts; delivery through the signal queue (one channel to the owner, see below). |
+| `src/desk/path.ts` | The funding path Breakout → USDC → Propr evaluations. |
+| `src/desk/loop.ts` | Config, spend ledger, fingerprint gate, wake triggers, routing, screener, decider tool loop, rules-only mode, upkeep alerts. |
+| `src/desk/tools.ts` | The decider's tools and the one code path every entry takes: guards → sizing per account → ticket → broker. |
+| `src/desk/prompt.ts` | System prompt (eval-passing mindset, each account's rules), the live room text, the screener prompt. |
+| `src/desk/broker*.ts` | `manual` (record + alert, idempotent per ticket) and `propr` (adapter onto `src/core/propr.ts`). |
+| `src/desk/main.ts` | Wiring and the forever loop: poll, upkeep, wait for a wake, tick; health endpoint. |
+| `src/desk/cli.ts` | `bun run desk ...` commands. |
+
+### One tick
+
+Every `DESK_POLL_SECONDS` (60) the loop reads Hyperliquid mids and runs **code-only upkeep**: expire tickets past their
+time, mark positions to market (Propr: read the balance from the API), and alert once when a price crosses a position's
+stop or target (the ledger learns of a fill only from the owner), when the worst case of all stops leaves less than the
+account's buffer to the daily limit or the floor, or when the target is reached. Then it looks for **wake triggers**:
+
+| Trigger | Tier |
+|---|---|
+| The book changed (the owner reported a fill, close or balance) | hard |
+| A move of 2 × `DESK_MOVE_ATR` × the 1h ATR since the last tick (BTC, held coins, radar coins) | hard |
+| Price within `DESK_NEAR_ATR` × ATR of a position's stop or target; a position without a stop | hard |
+| An account's daily reset within `DESK_RESET_WARN_MINUTES` with risk open | hard |
+| A smaller move (1 × `DESK_MOVE_ATR`), price at an unconfirmed ticket's entry | soft |
+| A fresh radar idea at or above `DESK_MIN_IDEA_SCORE`, a new medium/high watch signal | soft |
+| The review backstop every `DESK_REVIEW_MINUTES` | soft |
+
+Hard triggers run the **decider** (`DESK_DECIDER_MODEL`, default `claude-opus-5-5`) with the tools. Soft ones first ask the
+**screener** (`DESK_SCREENER_MODEL`, default `claude-haiku-5-5`) for a JSON yes/no on a compact snapshot. Every call is paid
+into `spend.json` per UTC day against `DESK_DAILY_BUDGET_USD`: from 80% only triggers about open risk (fills, stops,
+targets, a missing stop, a manual tick) still run, from 100% nothing does; an unreadable spend file counts as spent until
+midnight. At most `DESK_MAX_DECISIONS_PER_HOUR` decider runs an hour (open-risk triggers are exempt). A review with nothing
+material changed since the last evaluation (same book, thesis and radar ideas, no 0.5 ATR move on a held coin) is
+skipped for up to `DESK_MAX_IDLE_MINUTES`; a restart within 20 minutes with the same book is free.
+
+The **radar** is the repo's own scan (`src/scan.ts`: ideas, features, regime, narratives) over the crypto coins of
+`radar/assets.json`, re-run every `DESK_SCAN_MINUTES`, plus the watch's signal queue when the desk's store is configured.
+
+### Guards on every entry (LLM or rules-only)
+
+Ported from propr-desk's `backend/src/guards.ts` and agent tools, adapted to crypto: stop at least `DESK_MIN_STOP_ATR`
+(1) × the 1h ATR14 from the entry and at most `DESK_MAX_STOP_PCT` (8%); a limit must rest (a long limit above the mid is
+refused) and sit within `DESK_MAX_ENTRY_AWAY_PCT` (4%) of the mid; at most `DESK_MAX_ENTRIES_PER_DAY` (3) proposals a UTC
+day across accounts; no re-entry on a coin for `DESK_COOLDOWN_MINUTES` (240) after a losing close. Then `risk.ts` sizes
+the ticket per enabled account (R:R ≥ the account's minimum after fees, room after every stop, the buffer, max open
+trades, Breakout's fixed leverage per coin, the firm's position caps, risk cut near the target) and refuses a side
+opposite to anything another desk account holds or has unconfirmed (hedge ban). The same idea is not ticketed twice
+while its ticket is unconfirmed. Tickets expire after `DESK_LIMIT_TTL_MINUTES` (240) for limits and
+`DESK_MARKET_TTL_MINUTES` (15) for market orders; the decider may set `expiry_min`.
+
+Event blackouts, the race and competition end date, session windows and the desk-HTTP/Blob heartbeat of propr-desk were
+not ported (crypto trades around the clock; there is no desk server for this loop).
+
+### Rules-only mode
+
+Without `ANTHROPIC_API_KEY` there is no LLM spend: on each wake the best fresh radar idea at or above the score bar goes
+through the same guards and sizing as a limit at the better of its entry and the mid, one proposal a tick. The owner
+still gets tickets at the bare minimum.
+
+## The manual Breakout workflow
+
+1. A ticket arrives (the signal queue → the "tradespace events" routine → phone push, `docs/radar-watch.md`, "One push per
+   event"): account, side, coin, order type and price, **quantity**, notional and the firm's fixed leverage, stop, targets,
+   risk in $ and %, R:R, room left, the ticket id (`T7K2`) and its expiry.
+2. Place it on Breakout exactly as written (quantity, limit price, stop, take-profit). Late or price gone: skip it.
+3. Report back from the checkout (or the host's shell):
+
+   ```sh
+   bun run desk fill T7K2 --price 99480 [--qty 0.043]   # filled: creates position P-T7K2
+   bun run desk skip T7K2                               # not placed
+   bun run desk ack T8M3 [--price P]                    # a stop move / reduce / close ticket was done
+   bun run desk close P-T7K2 --price 98510              # the position closed (stop, target or by hand)
+   bun run desk balance breakout-10k-pro 10234.5 [--equity 10180]   # sync from Breakout's dashboard
+   bun run desk status                                  # room, positions, unconfirmed tickets, spend
+   bun run desk path                                    # Breakout -> USDC -> Propr
+   ```
+
+   The running loop sees the changed book at its next poll and wakes the decider (to manage the new position).
+   Sync the balance from the dashboard now and then: fees and funding drift the ledger's estimate.
+
+## Adding a Propr account later
+
+Edit the `propr-eval` entry in `radar/desk-accounts.json` (size, plan, policy) and set `"enabled": true`. Set
+`PROPR_API_KEY` and `PROPR_ACCOUNT_ID`. With that alone it stays a **dry run**: tickets are built and the requests logged,
+nothing is sent. Going live takes `PROPR_LIVE=true` and `TRADING_ENABLED=true`, and the account's trade mode decides the
+rest: in **Ask me first** (the default) each ladder waits in the desk's **Orders to approve**; only **Automatic**, switched
+on for that account on the desk, sends. The kill switch (`PROPR_KILL`, the desk's pause) refuses entries. Stop moves and
+partial reduces have no Propr API path here: they go to the phone like a Breakout ticket. One Propr account per process
+for now (the API path reads `PROPR_ACCOUNT_ID`).
+
+## Environment
+
+| Variable | Default | |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | — | Without it: rules-only. |
+| `DESK_DECIDER_MODEL`, `DESK_SCREENER_MODEL` | `claude-opus-5-5`, `claude-haiku-5-5` | |
+| `DESK_DAILY_BUDGET_USD` | 5 | LLM spend cap per UTC day. |
+| `DESK_STATE_DIR` | `state/desk` | Ledger, `journal.md`, `THESIS.md`, `spend.json`. Keep it outside the checkout on a host. |
+| `DESK_ACCOUNTS_PATH` | `radar/desk-accounts.json` | |
+| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | — | The desk's store: tickets and breaches go on the signal queue (the owner's one channel), watch signals come back as radar input, ledger states are mirrored. Without it alerts stay on the console. |
+| `DESK_DRY` | — | `1`: tickets are printed, nothing recorded or sent. `--once` is always dry. |
+| `PORT`, `PUBLIC_URL` | — | Health endpoint (`{"ok":true}` only) and a self-ping through the public URL every 25 s, for hosts that pause idle servers (Ample). |
+| `DESK_POLL_SECONDS`, `DESK_SCAN_MINUTES`, `DESK_REVIEW_MINUTES`, `DESK_MAX_IDLE_MINUTES` | 60, 30, 60, 240 | |
+| `DESK_MOVE_ATR`, `DESK_MOVE_PCT`, `DESK_NEAR_ATR`, `DESK_RESET_WARN_MINUTES` | 1.5, 2, 0.3, 45 | Wake thresholds. |
+| `DESK_MAX_DECISIONS_PER_HOUR`, `DESK_MAX_TURNS`, `DESK_MIN_IDEA_SCORE` | 4, 12, 3 | |
+| `DESK_MIN_STOP_ATR`, `DESK_MAX_STOP_PCT`, `DESK_MAX_ENTRY_AWAY_PCT`, `DESK_MAX_ENTRIES_PER_DAY`, `DESK_COOLDOWN_MINUTES`, `DESK_LIMIT_TTL_MINUTES`, `DESK_MARKET_TTL_MINUTES` | 1, 8, 4, 3, 240, 240, 15 | Entry guards (clamped). |
+| `PROPR_*`, `TRADING_ENABLED` | — | Only for a Propr account: see above and README, "Propr executor". |
+
+## Running it
+
+```sh
+bun install
+bun run desk --once     # one manual tick, dry: what would it do now
+bun run desk            # forever
+```
+
+`deploy/desk.Dockerfile` builds the same for a container host (state on a `/data` volume).
+
+**Never run two loops at once** on the same state or the same accounts: each would send every ticket. To move hosts,
+stop and disable the old one first, copy `DESK_STATE_DIR` (the account JSON files, `journal.md`, `THESIS.md`,
+`spend.json`), then start the new one.
+
+## Ample
+
+The service runs from a git checkout of tradespace, with its state outside the checkout so a sync never touches it.
+
+```sh
+git clone <tradespace repo> /srv/tradespace && cd /srv/tradespace && bun install --frozen-lockfile
+export ANTHROPIC_API_KEY=... KV_REST_API_URL=... KV_REST_API_TOKEN=... DESK_STATE_DIR=/data/desk PORT=8080 PUBLIC_URL=https://<app>.ample.run
+bun run desk
+```
+
+Run it as an Ample service (`ample_service_start`, directory `/srv/tradespace`, command `bun run desk`, public) so
+`PORT`/`PUBLIC_URL` keep it awake. GitHub `main` is the source of truth; never edit files in `/srv/tradespace` by hand. To
+ship a change:
+
+1. Commit and push to `main`.
+2. Sync, then restart the service (`ample_service_restart`):
+   ```sh
+   cd /srv/tradespace && git fetch -q origin main && git reset --hard origin/main && bun install --frozen-lockfile
+   ```
+3. Check the log line `desk: ... | LLM (...)` and that `git -C /srv/tradespace rev-parse --short HEAD` is the pushed commit.
+
+To retire it: `ample_service_delete`, not just a stop, or it comes back, and only then start a loop anywhere else.
+Owner commands (`desk fill`, `desk status`, ...) run in the same checkout with the same `DESK_STATE_DIR`.

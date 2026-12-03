@@ -23,7 +23,7 @@ describe("ticketText", () => {
   test("manual order ticket", () => {
     const x = ticketText(t, a25, { dailyUsd: 600, floorUsd: 1100, toTargetUsd: 2900, binding: "daily" }, now);
     expect(x.title).toBe("BREAKOUT 25K · LONG BTC · limit 91,250");
-    for (const s of ["0.15 BTC", "$13,688", "10x (fixed)", "Stop 90,000", "94,000 / 96,000", "$187 (0.75%", "R:R 2.2", "daily $600", "T7K2", "expires in 90m", "desk fill T7K2 --price 91,250", "desk skip T7K2"]) expect(x.body).toContain(s);
+    for (const s of ["0.15 BTC", "$13,688", "10x (fixed)", "Stop 90,000", "94,000 / 96,000", "$187 (0.75%", "R:R 2.2", "daily $600", "T7K2", "expires in 90m", "desk fill T7K2 --price 91250", "desk skip T7K2"]) expect(x.body).toContain(s);
     expect(x.body.length).toBeLessThan(600);
   });
   test("other intents and breaches", () => {
