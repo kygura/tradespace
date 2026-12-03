@@ -16,8 +16,8 @@ below. No component forks, no per-theme JSX.
 explicit choice in `localStorage` (`tradespace.theme`); a visitor who never
 chose follows the default. `index.html` sets the default `data-theme` and
 applies a stored choice with an inline script before first paint, so keep
-its key and default in sync with `registry.ts`. `ThemeSwitcher` (a
-`Segmented` toggle in the top bar) switches it.
+its key and default in sync with `registry.ts`. The top bar's menu
+(`components/AppMenu.tsx`) switches it.
 
 ## Adding a theme
 

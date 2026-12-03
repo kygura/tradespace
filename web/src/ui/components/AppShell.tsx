@@ -1,9 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router'
-import { Button } from './Button'
 import { EasedNumber } from './EasedNumber'
 import { StatusDot, type DotStatus } from './Badge'
-import { ThemeSwitcher } from './ThemeSwitcher'
+import { AppMenu } from './AppMenu'
 import { api, errText } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
 import { useMids } from '../../lib/hooks'
@@ -35,18 +34,20 @@ export function isActive(pathname: string, to: string): boolean {
 export interface ProprStatus {
   status: DotStatus
   label: string
+  /** The chip's short form, beside the word Propr. */
+  short: string
   /** The full error, for the tooltip. */
   title?: string
 }
 
 /** The Propr dot: quiet when sync is off, red with the error when the last read failed, green with its age otherwise. */
 export function proprStatus(p: DeskState['propr'] | undefined, now = Date.now()): ProprStatus {
-  if (!p) return { status: 'unknown', label: 'Propr —' }
-  if (!p.enabled) return { status: 'unknown', label: 'Propr not connected', title: 'PROPR_API_KEY is not set on the server; the accounts use the journal’s own numbers.' }
-  if (p.error) return { status: 'down', label: 'Propr error', title: p.error }
-  if (!p.readAt) return { status: 'unknown', label: 'Reading Propr…' }
+  if (!p) return { status: 'unknown', label: 'Propr —', short: '—' }
+  if (!p.enabled) return { status: 'unknown', label: 'Propr not connected', short: 'off', title: 'PROPR_API_KEY is not set on the server; the accounts use the journal’s own numbers.' }
+  if (p.error) return { status: 'down', label: 'Propr error', short: 'error', title: p.error }
+  if (!p.readAt) return { status: 'unknown', label: 'Reading Propr…', short: 'reading…' }
   const stale = now - Date.parse(p.readAt) > 10 * 60_000
-  return { status: stale ? 'degraded' : 'ok', label: `Propr read ${ago(p.readAt, now)}` }
+  return { status: stale ? 'degraded' : 'ok', label: `Propr read ${ago(p.readAt, now)}`, short: ago(p.readAt, now) }
 }
 
 const TICKER = ['BTC', 'ETH', 'HYPE']
@@ -71,21 +72,25 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
   }
 
+  const tone = syncError || propr.status === 'down' ? 'down' : propr.status
+  const chipLabel = syncing ? 'syncing…' : syncError ? 'sync failed' : propr.short
+  const canSync = !!state?.propr.enabled
+
   return (
     <div className="min-h-dvh flex flex-col">
-      <header className="app-topbar sticky top-0 z-40 h-[var(--topbar-h)] flex items-center justify-between gap-2 px-3 border-b border-border bg-topbar">
-        <Link to="/today" className="app-wordmark flex items-center gap-1.5 text-sm uppercase font-semibold tracking-wider font-display">
+      <header className="app-topbar sticky top-0 z-40 h-[var(--topbar-h)] flex items-center gap-3 px-3 border-b border-border bg-topbar">
+        <Link to="/today" className="app-wordmark flex-shrink-0 flex items-center gap-1.5 text-sm uppercase font-semibold tracking-wider font-display">
           Tradespace
           <span className="app-wordmark-dot inline-block w-1.5 h-1.5 bg-accent" />
         </Link>
 
-        <nav className="app-nav hidden md:flex items-center gap-3">
+        <nav className="app-nav hidden md:flex items-center gap-3 min-w-0">
           {NAV.map((item) => (
             <Link
               key={item.to}
               to={item.to}
               aria-current={isActive(pathname, item.to) ? 'page' : undefined}
-              className={`app-nav-link text-xs font-control [text-transform:var(--control-case)] tracking-[var(--control-tracking)] font-[number:var(--control-weight)] pb-1 ${
+              className={`app-nav-link whitespace-nowrap text-xs font-control [text-transform:var(--control-case)] tracking-[var(--control-tracking)] font-[number:var(--control-weight)] pb-1 ${
                 isActive(pathname, item.to) ? 'tab-active' : 'text-text-secondary hover:text-text-primary'
               }`}
             >
@@ -94,32 +99,38 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
         </nav>
 
-        <div className="flex items-center gap-1.5 md:gap-3 min-w-0">
+        <div className="app-topbar-right ml-auto flex items-center gap-2 min-w-0">
           {mids && (
-            <span className="hidden 2xl:flex items-center gap-3 text-xs tabular text-text-secondary" title="Hyperliquid mid prices, refreshed every 15 seconds">
+            <span className="app-ticker hidden 2xl:flex items-center text-xs tabular" title="Hyperliquid mid prices, refreshed every 15 seconds">
               {TICKER.map((c) => (
-                <span key={c} className="whitespace-nowrap">
-                  {c} <EasedNumber className="text-text-primary" value={mids[c]} />
+                <span key={c} className="app-ticker-cell whitespace-nowrap px-2.5 first:pl-0 border-l border-border-subtle first:border-l-0">
+                  <span className="text-text-secondary">{c}</span> <EasedNumber className="text-text-primary" value={mids[c]} />
                 </span>
               ))}
             </span>
           )}
-          <span className="flex items-center gap-1.5 min-w-0" title={syncError ?? propr.title}>
-            <StatusDot status={syncError ? 'down' : propr.status} />
-            <span className={`hidden lg:inline text-xs truncate ${syncError || propr.status === 'down' ? 'text-red-text' : 'text-text-secondary'}`}>{syncing ? 'Reading Propr…' : syncError ? 'Propr: sync failed' : propr.label}</span>
-            <span className="lg:hidden max-[420px]:hidden text-xs text-text-secondary">Propr</span>
-          </span>
-          {state?.propr.enabled && (
-            <Button tier="ghost" onClick={sync} disabled={syncing} className="whitespace-nowrap">
-              Sync
-            </Button>
-          )}
-          <ThemeSwitcher />
-          {passwordRequired && (
-            <Button tier="ghost" onClick={() => void signOut()} className="whitespace-nowrap">
-              Sign out
-            </Button>
-          )}
+
+          <button
+            type="button"
+            onClick={canSync && !syncing ? sync : undefined}
+            aria-disabled={!canSync || syncing}
+            aria-label={canSync ? `Propr: ${propr.label}. Sync now` : propr.label}
+            title={[syncError ?? propr.title, canSync ? 'Click to sync now.' : null].filter(Boolean).join(' ')}
+            className={`app-propr group inline-flex items-center gap-1.5 h-[var(--control-md)] px-2.5 rounded-control border text-xs whitespace-nowrap transition-colors duration-300 ${
+              tone === 'down' ? 'border-red/40 bg-red-bg' : 'border-border'
+            } ${canSync ? 'cursor-pointer hover:bg-hover' : 'cursor-default'}`}
+          >
+            <StatusDot status={tone} />
+            <span className="font-medium text-text-primary">Propr</span>
+            <span className={`hidden lg:inline ${tone === 'down' ? 'text-red-text' : 'text-text-secondary'}`}>{chipLabel}</span>
+            {canSync && (
+              <span aria-hidden className={`text-text-secondary group-hover:text-text-primary leading-none ${syncing ? 'opacity-40' : ''}`}>
+                ↻
+              </span>
+            )}
+          </button>
+
+          <AppMenu passwordRequired={passwordRequired} onSignOut={() => void signOut()} />
         </div>
       </header>
 
