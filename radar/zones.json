@@ -1,18 +1,60 @@
 {
-  "updatedAt": "2026-12-06T06:15:00Z",
-  "source": "Range reset, Dec 6 2026 06:15 UTC (tradespace events run): Dec 4 20:00 to Dec 6 04:00 4H range 40,806 to 45,945 on Hyperliquid; liquidation pockets from the watch snapshot of 05:10 UTC. Replaces the Nov 23 range (55-66K), which BTC left on Dec 3.",
+  "updatedAt": "2026-12-06T13:20:00Z",
+  "source": "Range reset, Dec 6 2026 06:15 UTC (tradespace events run): Dec 4 20:00 to Dec 6 04:00 4H range 40,806 to 45,945 on Hyperliquid; liquidation pockets from the watch snapshot of 05:10 UTC. Replaces the Nov 23 range (55-66K), which BTC left on Dec 3. Dec 6 13:20 UTC update: the range top was swept to 47,336 (12:00 1h bar), past the 46.5-47.1K overshoot band and the 46,900 stop, with no 1h close back under 45.4K; the 45.4-46.0K short zone is replaced by a short beyond the 48.0-48.1K short pocket.",
   "zones": [
-    { "id": "btc-range-top", "coin": "BTC", "label": "range top", "lo": 45400, "hi": 46000, "side": "short",
-      "order": { "entry": 46050, "stop": 46900, "target": 42600, "size": 0.11, "riskUsd": 94 },
-      "sweepOdds": "45.8-45.9K pocket (~$23M est. shorts) ~40% touch before FOMC Dec 9", "overshoot": "0.6-1.2K past 45.9K (to ~46.5-47.1K) if a squeeze, not a breakout",
-      "note": "Short beyond the 45.8-45.9K short pocket, live only after it is swept and a 1h close back under 45.4K. Size for Breakout 25K Pro at 0.75% x 0.5 regime scale; 10K Pro: 0.029 BTC ($25). Cancel on a daily close over 46K. FOMC Dec 9 19:00 UTC and CPI Dec 10 13:30 UTC sit inside the hold." },
-    { "id": "btc-range-low", "coin": "BTC", "label": "range low", "lo": 40000, "hi": 40800, "side": "long",
-      "order": { "entry": 39900, "stop": 39000, "target": 43000, "size": 0.104, "riskUsd": 94 },
-      "sweepOdds": "retest of 40.8K ~35% before FOMC; 40.0-40.1K pocket (~$15M est. longs) ~30%", "overshoot": "0.5-1.0K under 40.0K (to ~39.0-39.5K)",
-      "note": "Long under the 40.0-40.1K long pocket, best after OI drops 4%+ and funding goes flat or negative. Size for Breakout 25K Pro; 10K Pro: 0.028 BTC ($25). Never both this and the range-top short open on the two Breakout accounts in opposite directions." }
+    {
+      "id": "btc-pocket-48k",
+      "coin": "BTC",
+      "label": "short pocket 48.0-48.1K",
+      "lo": 47700,
+      "hi": 48300,
+      "side": "short",
+      "order": {
+        "entry": 48250,
+        "stop": 49300,
+        "target": 44550,
+        "size": 0.09,
+        "riskUsd": 94
+      },
+      "sweepOdds": "48.0-48.1K pocket (~$12.4M est. shorts, watch snapshot 13:05 UTC) ~45% touch before FOMC Dec 9; the 47.6-47.8K pocket (~$3.4M) is nearer",
+      "overshoot": "0.3-0.9K past 48.1K (to ~48.4-49.0K) if a squeeze, not a breakout",
+      "note": "Limit short beyond the largest short pocket, after the 47,336 sweep of the old range top. R:R ~3.5 to 44,550 (above the 44.4-44.5K long pocket). Breakout 25K Pro 0.09 BTC at 0.75% x 0.5 regime scale ($94 at the stop); 10K Pro 0.024 BTC ($25). Better after a 1h reject close back under 48.0K. Cancel on a daily close over 48.3K. FOMC Dec 9 19:00 UTC and CPI Dec 10 13:30 UTC sit inside the hold. Never with the range-low long open on the other Breakout account."
+    },
+    {
+      "id": "btc-range-low",
+      "coin": "BTC",
+      "label": "range low",
+      "lo": 40000,
+      "hi": 40800,
+      "side": "long",
+      "order": {
+        "entry": 39900,
+        "stop": 39000,
+        "target": 43000,
+        "size": 0.104,
+        "riskUsd": 94
+      },
+      "sweepOdds": "retest of 40.8K ~35% before FOMC; 40.0-40.1K pocket (~$15M est. longs) ~30%",
+      "overshoot": "0.5-1.0K under 40.0K (to ~39.0-39.5K)",
+      "note": "Long under the 40.0-40.1K long pocket, best after OI drops 4%+ and funding goes flat or negative. Size for Breakout 25K Pro; 10K Pro: 0.028 BTC ($25). Never both this and the range-top short open on the two Breakout accounts in opposite directions."
+    }
   ],
   "lines": [
-    { "id": "btc-bull", "coin": "BTC", "label": "range break up", "px": 46000, "when": "close_above", "tf": "1d" },
-    { "id": "btc-bear", "coin": "BTC", "label": "range break down", "px": 40000, "when": "close_below", "tf": "1d" }
+    {
+      "id": "btc-bull",
+      "coin": "BTC",
+      "label": "range break up",
+      "px": 46000,
+      "when": "close_above",
+      "tf": "1d"
+    },
+    {
+      "id": "btc-bear",
+      "coin": "BTC",
+      "label": "range break down",
+      "px": 40000,
+      "when": "close_below",
+      "tf": "1d"
+    }
   ]
 }
