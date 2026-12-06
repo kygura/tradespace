@@ -6,6 +6,7 @@ import { getMacro, type MacroGate } from "../macro.ts";
 import { HORIZONS } from "./contract.ts";
 import { goalsPass, passLine } from "./recheck.ts";
 import { seedGoals } from "./seed.ts";
+import { applyPlanUpdates } from "./updates.ts";
 import { goalService } from "./service.ts";
 import { thesisCheckText } from "./text.ts";
 
@@ -14,6 +15,7 @@ const kv = new Journal(kvFromEnv(env)).kv;
 const [cmd, arg] = process.argv.slice(2);
 const goals = goalService(kv);
 await seedGoals(kv);
+await applyPlanUpdates(kv);
 
 if (cmd === "show" && arg) {
   const g = await goals.view(arg);
