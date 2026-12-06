@@ -1,10 +1,10 @@
 {
   "slug": "us-nfp-hot-dec-4",
   "title": "November payrolls print hot on Dec 4",
-  "status": "open",
+  "status": "resolved",
   "horizon": "short",
   "outcome": "Fri Dec 4 13:30 UTC jobs report prints hot: payrolls over 150K, or unemployment at 4.0% or lower, or hourly earnings 0.4% or more",
-  "odds": 0.27,
+  "odds": 1.0,
   "assets": [
     {
       "symbol": "BTC",
@@ -59,6 +59,13 @@
       "at": "2026-12-03",
       "note": "13:17 UTC: BTC swept the 50.7-50.8K long pocket (HL low 50,823 in the 12:00 bar) and trades 52,317; ETH 1,532 back over the 1,504 range low after 1,480. Cause of the flush is the US cryptography warning (CoinDesk, The Block Dec 3) plus hike pricing, so the print lands on a market already reset in part. Claims (13:30 UTC, consensus ~193-195K vs 189K prior, Thanksgiving week) not yet out at review. SP500 perp 7,336.8, HL funding back to +2.6% APR, so the short crowding flagged at 11:50 has cleared. Odds unchanged.",
       "odds": 0.27
+    },
+    {
+      "at": "2026-12-06",
+      "note": "03:30 UTC: resolved yes on the letter of the outcome (unemployment 4.0%, at the 4.0% line) though payrolls were -6k (macro block [Nov]). The mixed print did not read as hot: BTC fell from 52.9K to a 41.7K low on Dec 4 and 40.8K on Dec 5, driven by deleveraging and hike pricing (FOMC Dec 9, Polymarket hike 97.8%). Lesson: an OR-outcome can resolve yes while the market reads the print the other way; write the next one on the market-moving number.",
+      "odds": 1.0
     }
-  ]
+  ],
+  "resolvedAt": "2026-12-06",
+  "resolution": "yes on the unemployment clause only: unemployment 4.0% (Oct 4.1%), while payrolls printed -6k (app macro block, Nov print)."
 }
