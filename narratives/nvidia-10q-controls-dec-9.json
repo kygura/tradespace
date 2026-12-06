@@ -1,0 +1,24 @@
+{
+  "slug": "nvidia-10q-controls-dec-9",
+  "title": "Nvidia files its delayed 10-Q without a restatement",
+  "status": "open",
+  "horizon": "short",
+  "outcome": "Nvidia files the Q3 10-Q inside the Rule 12b-25 extension (5 calendar days, so by about Wed Dec 9) with no restatement of reported revenue or earnings",
+  "odds": 0.5,
+  "assets": [
+    { "symbol": "NVDA", "ifYes": "up", "note": "Removes the filing overhang from the Dec 4 NT 10-Q; a miss of the extension or a restatement is the leg down" },
+    { "symbol": "XYZ100", "ifYes": "up", "note": "NVDA is the index's largest weight; beta 2 in the watch's model" }
+  ],
+  "expectedBy": "2026-12-09",
+  "tells": [
+    "10-Q on EDGAR before the extension ends",
+    "Auditor statement or 8-K Item 4.02 (non-reliance) filed: restatement route",
+    "Huang at the House Intelligence Committee classified session Thu Dec 10",
+    "Commerce or Taiwan export-compliance findings on restricted shipments",
+    "HL xyz:NVDA weekend price vs the Friday close when the book reprices Sun 23:00 UTC"
+  ],
+  "nearing": false,
+  "history": [
+    { "at": "2026-12-06", "note": "Added on the 16:15 UTC radar wake (NVDA 5.7 sigma weekend 1h move, funding swinging +632% to -121% APR). Nvidia filed an NT 10-Q at 16:45 ET Fri Dec 4 citing material weaknesses in internal control over financial reporting and said past control sign-offs should no longer be relied upon; shares fell about 8% Friday (Yahoo Finance, Axios, Reuters as reported Dec 4). Weekend HL book rallied NVDA to 140.2 with the BTC short squeeze. Odds at 0.5: no source yet on whether prior numbers change.", "odds": 0.5 }
+  ]
+}
