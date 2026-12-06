@@ -4,10 +4,18 @@
   "status": "open",
   "horizon": "short",
   "outcome": "Nvidia files the Q3 10-Q inside the Rule 12b-25 extension (5 calendar days, so by about Wed Dec 9) with no restatement of reported revenue or earnings",
-  "odds": 0.5,
+  "odds": 0.65,
   "assets": [
-    { "symbol": "NVDA", "ifYes": "up", "note": "Removes the filing overhang from the Dec 4 NT 10-Q; a miss of the extension or a restatement is the leg down" },
-    { "symbol": "XYZ100", "ifYes": "up", "note": "NVDA is the index's largest weight; beta 2 in the watch's model" }
+    {
+      "symbol": "NVDA",
+      "ifYes": "up",
+      "note": "Removes the filing overhang from the Dec 4 NT 10-Q; a miss of the extension or a restatement is the leg down"
+    },
+    {
+      "symbol": "XYZ100",
+      "ifYes": "up",
+      "note": "NVDA is the index's largest weight; beta 2 in the watch's model"
+    }
   ],
   "expectedBy": "2026-12-09",
   "tells": [
@@ -19,6 +27,15 @@
   ],
   "nearing": false,
   "history": [
-    { "at": "2026-12-06", "note": "Added on the 16:15 UTC radar wake (NVDA 5.7 sigma weekend 1h move, funding swinging +632% to -121% APR). Nvidia filed an NT 10-Q at 16:45 ET Fri Dec 4 citing material weaknesses in internal control over financial reporting and said past control sign-offs should no longer be relied upon; shares fell about 8% Friday (Yahoo Finance, Axios, Reuters as reported Dec 4). Weekend HL book rallied NVDA to 140.2 with the BTC short squeeze. Odds at 0.5: no source yet on whether prior numbers change.", "odds": 0.5 }
+    {
+      "at": "2026-12-06",
+      "note": "Added on the 16:15 UTC radar wake (NVDA 5.7 sigma weekend 1h move, funding swinging +632% to -121% APR). Nvidia filed an NT 10-Q at 16:45 ET Fri Dec 4 citing material weaknesses in internal control over financial reporting and said past control sign-offs should no longer be relied upon; shares fell about 8% Friday (Yahoo Finance, Axios, Reuters as reported Dec 4). Weekend HL book rallied NVDA to 140.2 with the BTC short squeeze. Odds at 0.5: no source yet on whether prior numbers change.",
+      "odds": 0.5
+    },
+    {
+      "at": "2026-12-06",
+      "note": "17:20 UTC radar wake (NVDA 5.1 and 5.7 sigma weekend bars, xyz:NVDA 139.97 vs 134.4 before the 12:00 UTC 4h bar). Reporting on the Dec 4 NT 10-Q (stockanalysis.com, thenextweb, Dec 5) says Nvidia found the control weaknesses did not cause errors in previously published financial statements and plans to file within the 5-day extension; signed by CFO Kress. That removes most of the restatement route; the late-filing route stays. No Dec 6 report found and no 10-Q on EDGAR checked yet. Odds 0.50 to 0.65.",
+      "odds": 0.65
+    }
   ]
 }
