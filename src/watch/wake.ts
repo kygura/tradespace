@@ -85,6 +85,8 @@ export const MAX_CARRIES = 3;
  *  0. an urgent desk event (URGENT_KINDS: a thesis break, an order awaiting approval or failed, a halted executor) no
  *     wake has carried yet, newer than the last wake, once URGENT_FLOOR_MS has passed, the gap bypassed (quiet hours
  *     too); once carried and left unacked it backs off like any item (b, d);
+ *  0c. a high desk_wake (the desk loop's own, about open risk) or wire_shock (a shock headline, src/watch/wire.ts) no
+ *     wake has carried yet, once URGENT_FLOOR_MS has passed, the gap bypassed, quiet hours too;
  *  0b. a volatility window item (kind "window": a session window or a scheduled release about to start or just past)
  *     no wake has carried yet, once URGENT_FLOOR_MS has passed, the gap bypassed; in quiet hours only a high one;
  *  a. an unreviewed `high` signal no wake has carried yet, once RADAR_WAKE_MIN_GAP_MIN has passed (also in quiet hours,
@@ -111,6 +113,9 @@ export function queueWake(items: QueuedSignal[], now: number, lastWake: number |
   // A volatility window (src/watch/windows.ts) is time-bound: it wakes past the floor, not the gap; in quiet hours only
   // a high one (a high-impact release) does.
   if (now - since >= URGENT_FLOOR_MS && live.some((x) => x.kind === "window" && fresh(x) && (!quiet || x.severity === "high"))) return yes("volatility window");
+  // The desk's own high wake (open risk: a fill, a stop or a target in reach, a position with no stop) and a wire shock
+  // headline are time-bound too: past the floor, quiet hours included.
+  if (now - since >= URGENT_FLOOR_MS && live.some((x) => (x.kind === "desk_wake" || x.kind === "wire_shock") && x.severity === "high" && fresh(x))) return yes(live.some((x) => x.kind === "wire_shock" && fresh(x)) ? "wire shock" : "desk wake");
   if (gapOk && live.some((x) => x.severity === "high" && fresh(x))) return yes("high signal");
   if (quiet) return no(batch.length || openTheses ? "quiet hours: only a new high signal wakes" : "nothing to review");
   const from = (x: QueuedSignal) => (x.wokeAt ? Date.parse(x.wokeAt) : Date.parse(x.ts));

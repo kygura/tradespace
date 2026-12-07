@@ -5,7 +5,11 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { existsSync, mkdirSync, readFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
-import { kvFromEnv } from "../journal/store.ts";
+import { kvFromEnv, type Kv } from "../journal/store.ts";
+import { readVerdicts } from "../verdicts/record.ts";
+import { appendItems, deskItem } from "../watch/queue.ts";
+import { freshTakes, takeIntent, verdictKey } from "./verdicts.ts";
+import { proposeOpen } from "./tools.ts";
 import { loadNarratives } from "../narratives-load.ts";
 import { emptyState, scan, type State } from "../scan.ts";
 import { hlCandles, hlMids } from "../sources/hyperliquid.ts";
@@ -15,7 +19,7 @@ import type { MessagesStream } from "../research/claude.ts";
 import { sendAll, sinksFromEnv } from "./alerts.ts";
 import { brokerFactory } from "./broker.ts";
 import { expireTickets, loadAll, loadState, markToMarket, recordTicket, setBalance, type LedgerCtx } from "./ledger.ts";
-import { bookKey, createSpend, loopConfig, tick, upkeepAlerts, wakeTriggers, type LoopConfig, type Snap, type Spend, type Trigger } from "./loop.ts";
+import { bookKey, createSpend, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger } from "./loop.ts";
 import { loadDeskConfig } from "./rules.ts";
 import type { DeskCtx, Interval, Market, Radar, RadarSignal } from "./tools.ts";
 import type { AlertSink, DeskAccount } from "./types.ts";
@@ -70,10 +74,12 @@ export interface Desk {
   call: MessagesStream | null;
   thesisFile: string;
   journalFile: string;
+  /** The desk's store (Upstash): the signal queue its routine wakes go on, and the routine's verdicts. */
+  kv: Kv | null;
 }
 
 /** Every piece wired from the environment. `dry`: tickets are built and printed, nothing is recorded or sent. */
-export function setupDesk(env: Env, o: { dry: boolean; market?: Market; call?: MessagesStream | null; now?: () => number }): Desk {
+export function setupDesk(env: Env, o: { dry: boolean; market?: Market; call?: MessagesStream | null; kv?: Kv | null; now?: () => number }): Desk {
   const dir = env.DESK_STATE_DIR?.trim() || "state/desk";
   mkdirSync(dir, { recursive: true });
   const now = o.now ?? Date.now;
@@ -110,9 +116,46 @@ export function setupDesk(env: Env, o: { dry: boolean; market?: Market; call?: M
     path: { payoutSplitPct: conf.payoutSplitPct, proprEvalPrices: conf.proprEvalPrices },
     now,
   };
-  const key = env.ANTHROPIC_API_KEY?.trim();
+  // The API is called only on an explicit DESK_DECIDER=api: a key left in the environment spends nothing.
+  const key = cfg.decider === "api" ? env.ANTHROPIC_API_KEY?.trim() : undefined;
   const call = o.call !== undefined ? o.call : key ? anthropicStream(key) : null;
-  return { env, dir, dry: o.dry, accounts, cfg, ledger, sinks, spend, ctx, call, thesisFile, journalFile };
+  const kv = o.kv !== undefined ? o.kv : env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL ? kvFromEnv(env) : null;
+  return { env, dir, dry: o.dry, accounts, cfg, ledger, sinks, spend, ctx, call, thesisFile, journalFile, kv };
+}
+
+/** Routine mode: one `desk_wake` item on the signal queue. The watch sees it and wakes the routine. */
+export function queueWake(kv: Kv | null, now: () => number = Date.now) {
+  return async (w: DeskWake): Promise<boolean> => {
+    if (!kv) return false;
+    const at = new Date(now()).toISOString();
+    try {
+      await appendItems(kv, [deskItem({ id: w.id, kind: "desk_wake", severity: w.severity, coin: "", at, text: w.text, detail: w.detail })], at);
+      return true;
+    } catch (e) {
+      console.error("desk wake not queued:", (e as Error).message);
+      return false;
+    }
+  };
+}
+
+/** Routine mode: each fresh take verdict goes through proposeOpen (guards, sizing per account, a ticket each). One
+ * handled take is marked seen, so a restart never tickets it twice. */
+export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" | "dry">): Promise<string[]> {
+  if (!d.kv || d.cfg.decider !== "routine") return [];
+  const doc = await readVerdicts(d.kv);
+  const { take, skipped } = freshTakes(doc.items, d.spend.state.seen, d.ctx.now());
+  const out: string[] = skipped.map((x) => `take ${x.id} not ticketed: ${x.why}`);
+  if (!d.dry && skipped.length) d.spend.markSeen(skipped.map((x) => verdictKey(x)));
+  if (take.length) {
+    const mids = await d.ctx.market.mids();
+    for (const v of take) {
+      const r = await proposeOpen(d.ctx, takeIntent(v, mids[v.coin]));
+      out.push(`routine take ${v.coin} ${v.side} (${v.id}): ${r}`);
+      if (!d.dry) d.spend.markSeen([verdictKey(v)]);
+    }
+  }
+  for (const line of out) d.ctx.journal(line);
+  return out;
 }
 
 export function anthropicStream(apiKey: string): MessagesStream {
@@ -155,6 +198,10 @@ async function snapshot(d: Desk): Promise<Snap> {
   }
 }
 
+/** The routine's verdicts are read this often in routine mode. */
+const VERDICT_POLL_MS = 120_000;
+let lastVerdictRead = 0;
+
 /** Poll until something wants a look. A poll that fails is retried at the next one. */
 async function waitForWake(d: Desk, last: Snap, armed: Set<string>, alerted: Set<string>): Promise<Trigger[]> {
   for (;;) {
@@ -162,6 +209,10 @@ async function waitForWake(d: Desk, last: Snap, armed: Set<string>, alerted: Set
     try {
       const mids = await d.ctx.market.mids();
       await upkeep(d, mids, alerted);
+      if (d.ctx.now() - lastVerdictRead >= VERDICT_POLL_MS) {
+        lastVerdictRead = d.ctx.now();
+        await ticketTakes(d).catch((e) => console.error("verdicts:", (e as Error).message));
+      }
       const radar = await d.ctx.market.radar().catch(() => null);
       const states = d.ctx.book.states();
       const atr = Object.fromEntries(Object.entries(radar?.features ?? {}).map(([c, f]) => [c, f.atr1h]));
@@ -186,9 +237,12 @@ function serveHealth(env: Env) {
 export async function runDesk(env: Env, once: boolean): Promise<void> {
   const dry = once || env.DESK_DRY === "1";
   const d = setupDesk(env, { dry });
-  const mode = d.call ? `LLM (decider ${d.cfg.deciderModel}, screener ${d.cfg.screenerModel}, $${d.cfg.dailyBudgetUsd}/day)` : "rules-only (no ANTHROPIC_API_KEY)";
+  const mode =
+    d.cfg.decider === "routine" ? `routine (wakes go on the signal queue${d.kv ? "" : "; NO STORE, wakes are only logged"}; no API spend)`
+    : d.call ? `LLM (decider ${d.cfg.deciderModel}, screener ${d.cfg.screenerModel}, $${d.cfg.dailyBudgetUsd}/day)`
+    : d.cfg.decider === "api" ? "rules-only (DESK_DECIDER=api but no ANTHROPIC_API_KEY)" : "rules-only";
   console.log(`desk: ${d.accounts.filter((a) => a.enabled).map((a) => a.id).join(", ")} | ${mode}${dry ? " | DRY RUN" : ""} | state ${d.dir}`);
-  const deps = { cfg: d.cfg, ctx: d.ctx, spend: d.spend, call: d.call, thesis: () => read(d.thesisFile), journalTail: tailOf(d.journalFile), dry };
+  const deps = { cfg: d.cfg, ctx: d.ctx, spend: d.spend, call: d.call, thesis: () => read(d.thesisFile), journalTail: tailOf(d.journalFile), dry, wake: queueWake(d.kv) };
   if (once) {
     const r = await tick(deps, [{ tier: "hard", kind: "manual", key: "manual", reason: "manual tick (--once, dry)" }]);
     console.log(`tick: ${r.ran} (${r.why}) cost $${r.costUsd.toFixed(4)}${r.text ? `\n${r.text}` : ""}`);

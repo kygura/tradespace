@@ -1,7 +1,14 @@
 // The desk's tick, ported from propr-desk's agent (main.ts, run.ts, wake.ts, screen.ts, decide.ts, gate.ts, budget.ts)
 // and retargeted at crypto evaluation accounts. Code does the cheap work on every poll: wake triggers from price moves
 // against the 1h ATR, stops and targets in reach, unconfirmed tickets at their entry, fresh radar ideas and watch
-// signals, an account's daily reset coming with risk open, the owner's fills, and an hourly review. Hard triggers go
+// signals, an account's daily reset coming with risk open, the owner's fills, and an hourly review.
+//
+// Routine mode (the default, DESK_DECIDER unset or "routine"): no model is called from here. A wake goes on the signal
+// queue as one `desk_wake` item (hard triggers high, soft medium) with the compact snapshot below, and the watch wakes the
+// "tradespace events" routine with it through its API trigger: the thinking runs on the Claude plan, not API credits.
+// The routine's take verdicts come back as sized tickets (src/desk/verdicts.ts).
+//
+// API mode (DESK_DECIDER=api and ANTHROPIC_API_KEY, both required): hard triggers go
 // straight to the decider; soft ones ask the cheap screener first. Every call is paid into a per-UTC-day spend file
 // with a cap (80%: only position triggers, 100%: none), a decisions-per-hour cap, and a fingerprint gate that skips a
 // review when nothing material changed. Without an API key the tick runs rules-only: the radar's best fresh idea goes
@@ -24,6 +31,7 @@ const HOUR = 3_600_000;
 // ---------- config ----------
 
 export interface LoopConfig {
+  decider: DeskDecider;
   deciderModel: string;
   screenerModel: string;
   dailyBudgetUsd: number;
@@ -52,8 +60,18 @@ const numEnv = (env: Record<string, string | undefined>, k: string, d: number, m
   return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : d;
 };
 
+/** Who decides on a wake. `routine` (default): no API call; the wake goes on the signal queue as a `desk_wake` item and
+ * the watch wakes the Claude Code routine with it (subscription usage, no API credits). `api`: the old decider and
+ * screener on the Anthropic API, only when DESK_DECIDER=api and ANTHROPIC_API_KEY are both set. `rules`: rules-only. */
+export type DeskDecider = "routine" | "api" | "rules";
+export const deskDecider = (env: Record<string, string | undefined>): DeskDecider => {
+  const v = env.DESK_DECIDER?.trim().toLowerCase();
+  return v === "api" || v === "rules" ? v : "routine";
+};
+
 export function loopConfig(env: Record<string, string | undefined>): LoopConfig {
   return {
+    decider: deskDecider(env),
     deciderModel: env.DESK_DECIDER_MODEL?.trim() || "claude-opus-5-5",
     screenerModel: env.DESK_SCREENER_MODEL?.trim() || "claude-haiku-5-5",
     dailyBudgetUsd: numEnv(env, "DESK_DAILY_BUDGET_USD", 5, 0, 200),
@@ -198,7 +216,7 @@ export function skipReason(prev: Fingerprint | null, cur: Fingerprint, o: { kind
 
 // ---------- wake triggers ----------
 
-export type TriggerKind = "startup" | "manual" | "fill" | "bigmove" | "move" | "stop" | "nostop" | "target" | "entry" | "radar" | "signal" | "reset" | "review";
+export type TriggerKind = "startup" | "manual" | "fill" | "bigmove" | "move" | "stop" | "nostop" | "target" | "entry" | "runaway" | "radar" | "signal" | "reset" | "review";
 export interface Trigger { tier: "hard" | "soft"; kind: TriggerKind; key: string; reason: string }
 /** Hard triggers about open risk: they run even at the hourly cap and at 80% of the budget. */
 const EXEMPT = new Set<TriggerKind>(["manual", "fill", "stop", "nostop", "target"]);
@@ -257,7 +275,14 @@ export function wakeTriggers(i: WakeIn): Trigger[] {
     for (const t of s.pending) {
       if (t.status !== "sent" || t.intent.kind !== "open") continue;
       const m = i.cur.mids[t.intent.coin];
-      if (m) level(`entry:${t.id}`, t.intent.coin, t.intent.entry, m, { tier: "soft", kind: "entry", key: `entry:${t.id}`, reason: `ticket ${t.id} ${t.intent.side} ${t.intent.coin}: price ${sig(m)} is at the entry ${sig(t.intent.entry)}` });
+      if (!m) continue;
+      level(`entry:${t.id}`, t.intent.coin, t.intent.entry, m, { tier: "soft", kind: "entry", key: `entry:${t.id}`, reason: `ticket ${t.id} ${t.intent.side} ${t.intent.coin}: price ${sig(m)} is at the entry ${sig(t.intent.entry)}` });
+      // A resting entry the market ran away from (ported from propr-desk's "missed fill"): 1 ATR past the entry in the
+      // trade's own direction, once per ticket until price comes back within half an ATR.
+      const a1 = i.atr[t.intent.coin] ?? t.intent.entry * 0.005, away = t.intent.side === "long" ? m - t.intent.entry : t.intent.entry - m;
+      const rk = `runaway:${t.id}`;
+      if (away < 0.5 * a1) i.armed.delete(rk);
+      else if (away >= a1 && !i.armed.has(rk)) { i.armed.add(rk); out.push({ tier: "soft", kind: "runaway", key: rk, reason: `ticket ${t.id} ${t.intent.side} ${t.intent.coin}: price ${sig(m)} ran ${(away / a1).toFixed(1)} ATR past the unfilled entry ${sig(t.intent.entry)} (cancel, move or keep)` }); }
     }
     const a = i.accounts.find((x) => x.id === s.accountId);
     if (a && (s.positions.length || s.pending.length)) {
@@ -364,9 +389,14 @@ export interface LoopDeps {
   journalTail: (n: number) => string;
   /** Dry run: rules-only ideas tried now are not remembered, so the real loop still alerts them. */
   dry?: boolean;
+  /** Routine mode: puts one `desk_wake` item on the signal queue; false when it could not. Absent: logged only. */
+  wake?: (w: DeskWake) => Promise<boolean>;
 }
 
-export interface TickResult { ran: "decider" | "screen" | "rules" | "skip" | "none"; why: string; costUsd: number; text?: string; dropped?: boolean }
+/** One routine-mode wake: what the queue item carries. */
+export interface DeskWake { id: string; severity: "low" | "medium" | "high"; text: string; detail: { triggers: Trigger[]; snapshot: string } }
+
+export interface TickResult { ran: "decider" | "screen" | "rules" | "routine" | "skip" | "none"; why: string; costUsd: number; text?: string; dropped?: boolean }
 
 const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
@@ -397,6 +427,43 @@ export async function rulesOnly(ctx: DeskCtx, radar: Radar, seen: Readonly<Recor
   return { lines, keys };
 }
 
+/** Kinds the routine hears about only while risk is open (a position or an unconfirmed ticket): on a flat book the
+ * hourly review backstop and a restart would wake it all day for nothing. */
+const ROUTINE_FLAT_SKIP = new Set<TriggerKind>(["review", "startup"]);
+
+/** Routine mode, pure: which triggers become a queue item and at what severity, or why none does. Watch signals
+ * (`signal`) are already on the queue and wake the routine through the watch, so they are only marked seen. Hard
+ * triggers are high, soft ones medium. A wake with nothing material changed since the last one is skipped like the
+ * decider's (fingerprint gate), and at most maxPerHour items go per hour, triggers about open risk exempt. */
+export function routinePlan(t: Trigger[], o: { riskOpen: boolean; skip: string | null; wakeTimes: number[]; now: number; maxPerHour: number }): { send: Trigger[]; severity: DeskWake["severity"]; why: string } | { send: null; why: string } {
+  const live = t.filter((x) => x.kind !== "signal" && (o.riskOpen || !ROUTINE_FLAT_SKIP.has(x.kind)));
+  if (!live.length) return { send: null, why: t.length ? "routine: only watch signals or a flat-book review (the watch handles those)" : "nothing" };
+  const exempt = live.some((x) => EXEMPT.has(x.kind));
+  if (o.skip && !exempt) return { send: null, why: `routine: ${o.skip}` };
+  if (!exempt && o.wakeTimes.filter((x) => o.now - x < HOUR).length >= o.maxPerHour) return { send: null, why: `routine: ${o.maxPerHour} desk wakes in the last hour` };
+  const severity = live.some((x) => x.tier === "hard") ? "high" : "medium";
+  return { send: live, severity, why: live.map((x) => x.reason).join("; ") };
+}
+
+async function routineTick(d: LoopDeps, triggers: Trigger[], o: { now: number; mids: Record<string, number>; radar: Radar | null; onceKeys: string[] }): Promise<TickResult> {
+  const { ctx, cfg, spend } = d;
+  const states = ctx.book.states();
+  const riskOpen = states.some((s) => s.positions.length || s.pending.length);
+  const atr = Object.fromEntries(Object.entries(o.radar?.features ?? {}).map(([c, f]) => [c, f.atr1h]));
+  const fp = fingerprint({ now: o.now, states, mids: o.mids, thesis: d.thesis(), radar: o.radar });
+  const skip = skipReason(spend.state.lastEval, fp, { kinds: triggers.map((t) => t.kind), maxIdleMin: cfg.maxIdleMin, atr, movePct: cfg.movePct });
+  const plan = routinePlan(triggers, { riskOpen, skip, wakeTimes: spend.state.decisionTimes, now: o.now, maxPerHour: cfg.maxDecisionsPerHour });
+  if (!d.dry) spend.markSeen(o.onceKeys);
+  spend.reviewed();
+  if (!plan.send) return { ran: "none", why: plan.why, costUsd: 0 };
+  const snapshot = snapshotText({ now: o.now, why: plan.why, accounts: ctx.accounts, states, mids: o.mids, radar: o.radar, thesis: d.thesis(), lastLine: d.journalTail(1), budget: "routine mode: no API spend" });
+  const w: DeskWake = { id: `desk-wake-${new Date(o.now).toISOString().slice(0, 16).replace(/[-:]/g, "")}`, severity: plan.severity, text: `desk wake (${plan.severity}): ${cut(plan.why, 600)}`, detail: { triggers: plan.send, snapshot } };
+  const sent = !d.dry && d.wake ? await d.wake(w) : false;
+  if (!d.dry) { spend.decided(); spend.setEval(fp); }
+  ctx.journal(`ROUTINE WAKE ${plan.severity}${sent ? "" : d.dry ? " [dry, not queued]" : " [NOT queued]"}: ${cut(plan.why, 300)}`);
+  return { ran: "routine", why: plan.why, costUsd: 0, text: snapshot };
+}
+
 export async function tick(d: LoopDeps, triggers: Trigger[]): Promise<TickResult> {
   const { ctx, cfg, spend } = d;
   const now = ctx.now();
@@ -404,6 +471,7 @@ export async function tick(d: LoopDeps, triggers: Trigger[]): Promise<TickResult
   const onceKeys = triggers.filter((t) => ONCE.has(t.kind)).map((t) => t.key);
   const [mids, radar] = await Promise.all([ctx.market.mids(), ctx.market.radar().catch(() => null)]);
 
+  if (cfg.decider === "routine") return routineTick(d, triggers, { now, mids, radar, onceKeys });
   if (!d.call) {
     spend.reviewed();
     if (!radar) return { ran: "none", why: "rules-only: radar unavailable", costUsd: 0 };

@@ -2,7 +2,7 @@
 // the events and the next state out. Fetching and publishing live in collect.ts and publish.ts.
 import { FACTOR_COIN, measure, pushRing } from "./measure.ts";
 import { stepSweep } from "./sweep.ts";
-import { coinCandidates, dedupe, lastClosed, lineCandidates } from "./triggers.ts";
+import { coinCandidates, dedupe, lastClosed, lineCandidates, rangeBreakCandidates } from "./triggers.ts";
 import { cooldownBlocks, type CooldownView } from "../journal/cooldown.ts";
 import { defaultConfig, type RadarConfig } from "./config.ts";
 import { narrativeCandidates, tagEvent, type Narrative } from "./narratives.ts";
@@ -58,6 +58,7 @@ export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: n
     cands.push(
       ...coinCandidates(snap, done, state, cfg.triggers),
       ...lineCandidates(zones.lines ?? [], raw.coin, lastClosed(raw.bars1h, now)),
+      ...rangeBreakCandidates(raw.coin, raw.bars1h, now),
       ...narrativeCandidates(snap, narratives, now, cfg.narratives),
     );
   }

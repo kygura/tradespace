@@ -87,6 +87,7 @@ export const DEFAULT_TRIGGERS: Triggers = {
     crowded_asymmetry: 24 * H,
     breadth: 0, // keyed on the UTC day (src/watch/breadth.ts)
     novelty: 0, // once per daily bar (src/watch/novelty.ts keeps its own cooldown)
+    range_break: 0, // keyed on the bar
   },
 };
 /** The defaults, under the name the tests and docs use. */
@@ -245,6 +246,36 @@ export function lineCandidates(lines: Line[], coin: string, closed: Record<Line[
       const hit = l.when === "close_above" ? b.c > l.px : b.c < l.px;
       return hit ? [{ key: `${coin}|line_close|${l.id}|${b.t}`, coin, kind: "line_close" as const, severity: "high" as const, text: `${coin} ${l.tf} closed ${fmt(b.c)}, ${l.when === "close_above" ? "above" : "below"} ${l.label} (${fmt(l.px)})`, facts: { line: l, bar: b } }] : [];
     });
+}
+
+/** Closed 1h bars before the one that breaks: the range a close must leave. */
+export const RANGE_BARS = 24;
+
+/** A closed 1h bar (within `fresh` of its close) that closes outside the high or low of the RANGE_BARS closed 1h bars
+ * before it. Ported from propr-desk's volatility wake (agent/src/vol.ts), the half that the watch lacked: its other
+ * half, a bar's range in ATRs, is move_2sigma here. Once per bar; the side is the break's own direction, and the
+ * routine decides whether it is a breakout or a trap. */
+export function rangeBreakCandidates(coin: string, bars1h: Bar[], now: number, fresh = 30 * M): Candidate[] {
+  const end = Math.floor(now / H) * H;
+  if (now - end > fresh) return [];
+  const closed = bars1h.filter((b) => b.t < end).sort((a, b) => a.t - b.t);
+  const last = closed.at(-1);
+  if (!last || last.t !== end - H || closed.length < RANGE_BARS + 1) return [];
+  const before = closed.slice(-RANGE_BARS - 1, -1);
+  const hi = Math.max(...before.map((b) => b.h)), lo = Math.min(...before.map((b) => b.l));
+  const up = last.c > hi, down = last.c < lo;
+  if (!up && !down) return [];
+  const edge = up ? hi : lo;
+  return [{
+    key: `${coin}|range_break|${last.t}`,
+    coin,
+    kind: "range_break" as const,
+    severity: "medium" as const,
+    side: up ? ("long" as const) : ("short" as const),
+    pastCut: Math.abs(last.c - edge) / Math.max(hi - lo, 1e-9),
+    text: `${coin} 1h closed ${fmt(last.c)}, ${up ? "above" : "below"} the ${RANGE_BARS}h ${up ? "high" : "low"} ${fmt(edge)}`,
+    facts: { bar: last, rangeHigh: hi, rangeLow: lo, bars: RANGE_BARS },
+  }];
 }
 
 /** The last bar of each timeframe that closed within the last `fresh` ms (so a line fires near its close, not later). */

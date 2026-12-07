@@ -136,7 +136,7 @@ export type RadarEvent = {
   id: string;
   t: string;
   coin: string;
-  kind: "edge" | "sweep_a" | "sweep_b" | "sweep_c" | "sweep_abc" | "oi_drop" | "funding_extreme" | "funding_spread" | "move_2sigma" | "liq_burst" | "line_close" | "level_sweep" | "narrative_crowded" | "crowded_asymmetry" | "breadth" | "novelty";
+  kind: "edge" | "sweep_a" | "sweep_b" | "sweep_c" | "sweep_abc" | "oi_drop" | "funding_extreme" | "funding_spread" | "move_2sigma" | "liq_burst" | "line_close" | "level_sweep" | "narrative_crowded" | "crowded_asymmetry" | "breadth" | "novelty" | "range_break";
   severity: Severity;
   /** How far past the cut of its severity the reading is (1 = at the cut), for kinds with a numeric cut: ranks events
    * of one severity across kinds (hypertrade's pastCut). */

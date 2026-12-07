@@ -38,6 +38,7 @@ import { WatchDesk, runThesisPass } from "./watch/desk.ts";
 import { tapeFromTick } from "./thesis/checks.ts";
 import { goalsPass, passLine } from "./goals/recheck.ts";
 import { queueBreaks } from "./thesis/recheck.ts";
+import { emptyWire, feedsFromEnv, fetchFeeds, wireItems, WIRE_TTL_MS, type FeedItem } from "./watch/wire.ts";
 
 const env = process.env as Record<string, string | undefined>;
 const argv = process.argv.slice(2);
@@ -274,6 +275,11 @@ async function refreshNarratives(venues: Record<string, string>) {
   }
 }
 
+/** The wire feeds' state (src/watch/wire.ts): headlines already seen, in memory; a restart re-learns them first. */
+const wireFeeds = feedsFromEnv(env.RADAR_WIRE_FEEDS);
+let wire = emptyWire();
+let wireReadAt = 0;
+
 /** The event calendar (src/intel/events.ts: macro.ts's releases and radar/events.json), re-read hourly; the last good
  * copy stays. The window keys already queued by this process (src/watch/windows.ts), so a moment is queued once. */
 let calendar: { at: number; events: CalEvent[]; note: string } | null = null;
@@ -358,6 +364,16 @@ async function runTick() {
   }
   // Volatility windows (src/watch/windows.ts): a session window or a release about to start or just past queues one
   // "window" item, which wakes the routine past the floor (wake.ts).
+  // Wire shocks (src/watch/wire.ts): the public feeds every WIRE_TTL_MS, a new shock headline queued as one high item.
+  let wireQueued: ReturnType<typeof wireItems>["items"] = [];
+  if (!dry && desk && wireFeeds.length && now - wireReadAt >= WIRE_TTL_MS) {
+    wireReadAt = now;
+    const f = await fetchFeeds(wireFeeds, fetch).catch(() => ({ items: [] as FeedItem[], failed: ["all"] }));
+    const w = wireItems(f.items, wire, now);
+    wire = w.state;
+    wireQueued = w.items;
+    venues.wire = f.failed.length === wireFeeds.length ? `failed: ${f.failed.join(", ")}` : "ok";
+  }
   const win = windowItems(now, calendar?.events ?? [], { cfg: { ...DEFAULT_WINDOW_WAKE, ...control.config.wake.windows }, quiet: isQuiet(now, wcfg), sent: windowSent, signals: events });
   const failed = Object.entries(venues).filter(([, v]) => v !== "ok").map(([k]) => k);
   if (dry) {
@@ -392,7 +408,7 @@ async function runTick() {
   let woke = "no desk store";
   let theses = "off (no desk store)";
   let goals = "off (no desk store)";
-  const queued = desk ? payloads.length + win.items.length : 0;
+  const queued = desk ? payloads.length + win.items.length + wireQueued.length : 0;
   let tapeMemo: ReturnType<typeof tapeFromTick> | null = null;
   const tape = () => (tapeMemo ??= tapeFromTick(now, t.coins, raws, state.hlOi));
   if (desk) {
@@ -406,7 +422,7 @@ async function runTick() {
         profiles: control.profiles,
         fired: state.fired,
         breadth: breadth ?? undefined,
-        items: win.items,
+        items: [...win.items, ...wireQueued],
         theses: () => runThesisPass({ kv: deskKv!, now, tape: tape(), fired, dir: gh?.dir, push: queueBreaks(deskKv!), log }),
         goals: () => goalsPass({ kv: deskKv!, now, sources: { tape: tape() } }).then(passLine),
       });
@@ -455,6 +471,9 @@ const server = Bun.serve({
   },
 });
 
+// Hosts that pause idle servers (Ample): a self-ping through the public URL every 25 s keeps the loop running.
+const self = env.PUBLIC_URL?.trim();
+if (self) setInterval(() => fetch(new URL("/healthz", self), { signal: AbortSignal.timeout(10_000) }).catch(() => {}), 25_000);
 let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => (stopping = true));
 await refreshControl();

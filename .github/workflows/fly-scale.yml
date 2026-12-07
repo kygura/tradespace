@@ -1,0 +1,36 @@
+name: fly scale
+
+# Manual only: sets how many machines the Fly radar watch runs (fly.toml, app tradespace-radar-watch). 0 stops it
+# without deleting the app, for the move to Ample (ample.toml): stop Fly first, then deploy the watch there, so the
+# routine is never woken from two places. 1 brings it back. Uses the repo secret FLY_API_TOKEN (fly-deploy.yml).
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: "Machines to run: 0 stops the watch, 1 brings it back"
+        required: true
+        default: "0"
+        type: choice
+        options: ["0", "1"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fly-deploy
+  cancel-in-progress: false
+
+jobs:
+  scale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      COUNT: ${{ inputs.count }}
+    steps:
+      - uses: superfly/flyctl-actions/setup-flyctl@1.5
+      - name: Scale
+        run: |
+          set -euo pipefail
+          flyctl scale count "$COUNT" -a tradespace-radar-watch --yes
+          flyctl status -a tradespace-radar-watch

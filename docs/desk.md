@@ -26,6 +26,7 @@ Passing matters more than profit size: a breached daily limit or drawdown floor 
 | `src/desk/tools.ts` | The decider's tools and the one code path every entry takes: guards → sizing per account → ticket → broker. |
 | `src/desk/prompt.ts` | System prompt (eval-passing mindset, each account's rules), the live room text, the screener prompt. |
 | `src/desk/broker*.ts` | `manual` (record + alert, idempotent per ticket) and `propr` (adapter onto `src/core/propr.ts`). |
+| `src/desk/verdicts.ts` | Routine mode: the routine's fresh take verdicts → entry intents for `proposeOpen`. |
 | `src/desk/main.ts` | Wiring and the forever loop: poll, upkeep, wait for a wake, tick; health endpoint. |
 | `src/desk/cli.ts` | `bun run desk ...` commands. |
 
@@ -43,8 +44,23 @@ account's buffer to the daily limit or the floor, or when the target is reached.
 | Price within `DESK_NEAR_ATR` × ATR of a position's stop or target; a position without a stop | hard |
 | An account's daily reset within `DESK_RESET_WARN_MINUTES` with risk open | hard |
 | A smaller move (1 × `DESK_MOVE_ATR`), price at an unconfirmed ticket's entry | soft |
+| An unconfirmed ticket's entry the market ran 1 × the 1h ATR away from, in the trade's direction (re-armed under 0.5 ATR) | soft |
 | A fresh radar idea at or above `DESK_MIN_IDEA_SCORE`, a new medium/high watch signal | soft |
 | The review backstop every `DESK_REVIEW_MINUTES` | soft |
+
+### Routine mode (the default)
+
+With `DESK_DECIDER` unset or `routine` the loop calls no model. The same triggers decide whether a wake is worth sending;
+a wake goes on the signal queue as one `desk_wake` item (high when a trigger is hard, medium otherwise) with the desk's
+snapshot in its detail, and the watch wakes the "tradespace events" routine with it through the routine's API trigger,
+which runs on the owner's plan usage, not API credits. A high one wakes past the 10-minute floor; watch signals are not
+re-sent (the watch already queued them) and a review or a startup with nothing open is skipped. The fingerprint gate and
+`DESK_MAX_DECISIONS_PER_HOUR` still hold (open-risk triggers exempt). Every 2 minutes the loop reads the routine's
+verdicts (`signals:verdicts`): a fresh `take` (under 30 minutes old) with a kill and a target goes through the guards and
+sizing below as a limit at the better of the mark it was judged at and the mid, one ticket per enabled account; a take
+without both levels is journaled as not ticketed. The routine decides; code sizes and refuses.
+
+### API mode (`DESK_DECIDER=api`)
 
 Hard triggers run the **decider** (`DESK_DECIDER_MODEL`, default `claude-opus-5-5`) with the tools. Soft ones first ask the
 **screener** (`DESK_SCREENER_MODEL`, default `claude-haiku-5-5`) for a JSON yes/no on a compact snapshot. Every call is paid
@@ -74,7 +90,7 @@ not ported (crypto trades around the clock; there is no desk server for this loo
 
 ### Rules-only mode
 
-Without `ANTHROPIC_API_KEY` there is no LLM spend: on each wake the best fresh radar idea at or above the score bar goes
+With `DESK_DECIDER=rules`, or `api` without `ANTHROPIC_API_KEY`, there is no LLM spend: on each wake the best fresh radar idea at or above the score bar goes
 through the same guards and sizing as a limit at the better of its entry and the mid, one proposal a tick. The owner
 still gets tickets at the bare minimum.
 
@@ -113,7 +129,8 @@ for now (the API path reads `PROPR_ACCOUNT_ID`).
 
 | Variable | Default | |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | — | Without it: rules-only. |
+| `DESK_DECIDER` | `routine` | `routine`: no model is called; a wake goes on the signal queue as one `desk_wake` item and the watch wakes the "tradespace events" routine with it (plan usage, not API credits); the routine's fresh `take` verdicts with a kill and a target are read every 2 minutes and sent through the guards and sizing as tickets (`src/desk/verdicts.ts`). `api`: the screener and decider below, on API credits. `rules`: the best fresh radar idea through the guards, no model. |
+| `ANTHROPIC_API_KEY` | — | Read only with `DESK_DECIDER=api`. Without it there: rules-only. |
 | `DESK_DECIDER_MODEL`, `DESK_SCREENER_MODEL` | `claude-opus-5-5`, `claude-haiku-5-5` | |
 | `DESK_DAILY_BUDGET_USD` | 5 | LLM spend cap per UTC day. |
 | `DESK_STATE_DIR` | `state/desk` | Ledger, `journal.md`, `THESIS.md`, `spend.json`. Keep it outside the checkout on a host. |
