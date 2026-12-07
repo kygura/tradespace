@@ -143,26 +143,21 @@ stop and disable the old one first, copy `DESK_STATE_DIR` (the account JSON file
 
 ## Ample
 
-The service runs from a git checkout of tradespace, with its state outside the checkout so a sync never touches it.
+The desk is the Ample app `tradespace` (https://pedqpq3xjnzx.ample.run), deployed from `ample.toml`: one web service
+(`bun run desk`, health on `/`) with the `data` volume at `/data`, state in `/data/desk`. Releases are rebuilt from
+source, so state lives only on the volume.
 
-```sh
-git clone <tradespace repo> /srv/tradespace && cd /srv/tradespace && bun install --frozen-lockfile
-export ANTHROPIC_API_KEY=... KV_REST_API_URL=... KV_REST_API_TOKEN=... DESK_STATE_DIR=/data/desk PORT=8080 PUBLIC_URL=https://<app>.ample.run
-bun run desk
-```
+To ship a change: push it, then `ample_workspace_create` with `from_app` (or import the branch), and `ample_deploy`
+with every env value again: `KV_REST_API_URL`, `KV_REST_API_TOKEN`, `ANTHROPIC_API_KEY` (empty means rules-only),
+`PUBLIC_URL=https://pedqpq3xjnzx.ample.run` (Ample does not set it; without it the self-ping is off and the server
+can pause), and `DESK_DRY` (unset for live tickets). Ample starts the new release next to the old one and then switches,
+so check afterwards that exactly one `bun run src/desk/cli.ts` process is running and that the log shows
+`desk: ... | LLM (...)`.
 
-Run it as an Ample service (`ample_service_start`, directory `/srv/tradespace`, command `bun run desk`, public) so
-`PORT`/`PUBLIC_URL` keep it awake. GitHub `main` is the source of truth; never edit files in `/srv/tradespace` by hand. To
-ship a change:
+Owner commands (`desk balance`, `desk fill`, `desk status`, ...) run with `ample_server_exec` in the live release's
+directory (the desk process's `/proc/<pid>/cwd`) with `DESK_STATE_DIR=/data/desk`.
 
-1. Commit and push to `main`.
-2. Sync, then restart the service (`ample_service_restart`):
-   ```sh
-   cd /srv/tradespace && git fetch -q origin main && git reset --hard origin/main && bun install --frozen-lockfile
-   ```
-3. Check the log line `desk: ... | LLM (...)` and that `git -C /srv/tradespace rev-parse --short HEAD` is the pushed commit.
+To retire it, delete the app or service (`ample_service_delete`, not just a stop, or it comes back), and only then
+start a loop anywhere else.
 
-To retire it: `ample_service_delete`, not just a stop, or it comes back, and only then start a loop anywhere else.
-Owner commands (`desk fill`, `desk status`, ...) run in the same checkout with the same `DESK_STATE_DIR`.
-
-Fallback host: the same steps run unchanged on Outpost, the self-hosted stand-in ([kygura/outpost](https://github.com/kygura/outpost)). See `docs/hosting.md`.
+Fallback host: the same `ample.toml` runs unchanged on Outpost, the self-hosted stand-in ([kygura/outpost](https://github.com/kygura/outpost)). See `docs/hosting.md`.

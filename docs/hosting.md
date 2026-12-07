@@ -44,8 +44,8 @@ Ample's spelling wins where the two differ: `version = 1`, `project`, `[volumes.
 `build = "true"` stops Ample building the web UI for the desk. Ample has no `bun` runtime; leave `runtime` unset and it
 builds Bun projects under `node`. A volume belongs to one service on Ample, so when the watch moves in it needs its own.
 
-The desk on Ample today is still a hand-started service (docs/desk.md). Before the first `ample up` with this file,
-delete that service (`ample_service_delete`), or two loops will trade the same accounts.
+The desk on Ample is deployed from this file (7 Dec 2026); the old hand-started service is deleted. Ample does not
+set `PUBLIC_URL`; pass it with the other env on every deploy.
 
 ## Switching the desk (the steps in desk.md, on Outpost)
 
@@ -53,7 +53,7 @@ delete that service (`ample_service_delete`), or two loops will trade the same a
    unit, token in `/etc/outpost.env`, optional Caddy). Connect Claude Code to it (Outpost's README, "Connect Claude
    Code"). For `outpost up` from a laptop: clone it there too and `bun link` in the clone.
 2. Either path works:
-   - **Hands-on (as on Ample today):** `server_create` name `tradespace`, template `bun-1`, volume `data:/data`;
+   - **Hands-on:** `server_create` name `tradespace`, template `bun-1`, volume `data:/data`;
      `server_exec`: `git clone <repo> /srv/tradespace && cd /srv/tradespace && bun install --frozen-lockfile`;
      `service_start` server `tradespace`, name `desk`, dir `/srv/tradespace`, command `bun run desk`, kind `worker`,
      env `DESK_STATE_DIR=/data/desk` and the three secrets. Ship a change with the same git sync, then
