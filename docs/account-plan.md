@@ -66,10 +66,12 @@ against our crypto plans.").
 - Signal use without Max: a Nasdaq capitulation, or the 30-session BTC and Nasdaq correlation dropping under 0.3, as
   a sign BTC is setting its own pace. These are read for the crypto book whether or not Max is held.
 
-## Current accounts (updated 3 Dec 2026)
+## Current accounts (updated 7 Dec 2026)
 
-Two Breakout 1-Step Pro evaluations, both on the 80% split: **Breakout 10K Pro** and **Breakout 25K Pro**. No Propr
-account is open. Rules, verified on breakoutprop.com on 3 Dec: 12% target ($1,200 / $3,000), 5% static floor
+Two Breakout 1-Step Pro evaluations, both on the 80% split: **Breakout 10K Pro** and **Breakout 25K Pro**, and one
+Propr evaluation, **Propr 10K 1-Step Pro** (bought 7 Dec; 12% target $11,200, 5% static floor $9,500, 3% daily $300
+from the 00:00 UTC balance). Balances 7 Dec: $9,773.96, $24,496.65 and $10,000, all flat. This week's plan:
+`docs/theses/fed-week-plan-2026-12-07.md`. Rules, verified on breakoutprop.com on 3 Dec: 12% target ($1,200 / $3,000), 5% static floor
 ($9,500 / $23,750), 3% daily loss on equity from the 00:30 UTC balance ($300 / $750), auto-upgrade to funded on hitting
 the target, no consistency rule, minimum days or time limit. Hedging between the two accounts is banned like any other.
 
