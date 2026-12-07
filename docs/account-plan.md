@@ -77,7 +77,7 @@ the target, no consistency rule, minimum days or time limit. Hedging between the
 
 The path: pass both, take payouts (on demand, $50 minimum, USDC on Ethereum, the only way to pay Propr), and buy Propr
 evaluations with them (playbook below). The desk (`src/desk/`, `docs/desk.md`) sends a ticket for each order and he
-places it by hand; its eval-safe limits are in `radar/desk-accounts.json` (0.5% / 0.75% risk per trade, 2 open,
+places it by hand; its eval-safe limits are in `radar/desk-accounts.json` (0.5% risk per trade on both, 2 open,
 R:R ≥ 2, smaller inside 2% of the target).
 
 Live numbers are in `radar/profiles.json` and the desk ledger (`bun run desk status`). Check them against the owner's
