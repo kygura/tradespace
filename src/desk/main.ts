@@ -203,7 +203,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function upkeep(d: Desk, mids: Record<string, number>, alerted: Set<string>): Promise<void> {
   const now = d.ctx.now();
   const dry = d.dry;
-  const expired = dry ? [] : expireTickets(now, d.ledger);
+  // Expiring tickets only tidies the desk's own ledger (tickets left from before dry mode), so dry mode does it too.
+  const expired = d.inspect ? [] : expireTickets(now, d.ledger);
   for (const t of expired) d.ctx.journal(`ticket ${t.id} on ${t.accountId} expired unconfirmed`);
   // Reading balances changes nothing at the firm, so it runs in dry mode too (not under --once, which writes nothing).
   if (!d.inspect) {
