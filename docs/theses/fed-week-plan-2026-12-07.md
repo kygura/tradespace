@@ -1,6 +1,12 @@
 # Fed week plan: pass the evals, blow nothing (7 Dec 2026)
 
-Status: **proposed, waiting on the owner's call.** He places every order himself. Nothing here was placed.
+Status: **chosen 7 Dec 13:32 UTC, planned, not placed.** His pick: "Shorts and fade". He places every order himself.
+
+Chosen setups:
+- Breakout 10K: BTC short ladder (below, risk $57).
+- Breakout 25K: BTC short ladder (below, risk $171).
+- Propr 10K: S&P fade (below, risk ~$100). Not the breakdown entry, not the ETH alternative.
+- Resting limits can fill inside the Wed 18:30 to Thu 14:00 UTC no-entry window; pull any unfilled rungs before Wed 18:30.
 
 ## His frame (7 Dec, his words, trimmed)
 
