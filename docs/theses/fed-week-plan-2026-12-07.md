@@ -1,0 +1,88 @@
+# Fed week plan: pass the evals, blow nothing (7 Dec 2026)
+
+Status: **proposed, waiting on the owner's call.** He places every order himself. Nothing here was placed.
+
+## His frame (7 Dec, his words, trimmed)
+
+"For me, the biggest priority is passing the accounts and not blowing them up. I'm in no rush to buy the dip because
+I think the dip, the bottom is forming." "Bitcoin and the crypto assets likely front-ran what's going to happen to
+equities and AI spending." "I can sit on our hands." "This is the time to rebuild our positions and to position
+intelligently against the broader market."
+
+## Accounts (read 7 Dec 12:31 and 13:22 UTC in his Chrome)
+
+| Account | Equity | Floor | Room to floor | Daily limit (reset) | Open |
+|---|---|---|---|---|---|
+| Breakout 10K Pro | $9,773.96 | $9,500 static | $274 | $300 (00:30 UTC) | flat, no orders |
+| Breakout 25K Pro | $24,496.65 | $23,750 static | $747 | daily line $23,761.75 (00:30 UTC) | flat, no orders |
+| Propr 10K 1-Step Pro (#1bTt) | $10,000.00 | $9,500 static | $500 | $300 (00:00 UTC) | flat, no orders |
+
+Targets: $11,200 / $28,000 / $11,200. Propr fees 0.045% taker / 0.015% maker; Breakout 0.04% a side.
+Propr lists SP500-USDC and XYZ100-USDC (Nasdaq 100) at 10x. An earlier Propr 10K Pro shows as breached at -3.17%:
+the 3% daily line is the one that kills these accounts.
+
+## Market (7 Dec ~13:20 UTC)
+
+- BTC 46,530 (Propr/Hyperliquid), 46,565 (CoinGecko). Dec 5 wick 40.8K, bounce since.
+- CoinGlass Binance BTCUSDT 24h heatmap, Model 1 (13:22 UTC): shorts 47,121 ($36.7M), 47,477 ($37.1M), 48,901
+  ($19.5M), 49,034 ($26.8M); longs 46,053 ($33.9M), 45,698 ($14.9M), 45,431 ($18.0M), 44,719 ($13.9M). Same zones as
+  the 12:08 Legend read (shorts 48.7-49.05K and 50.9-51.3K, longs 45.5-45.8K and 44.4-44.7K).
+- Funding: BTC OI-weighted -0.0014%, ETH -0.0004% (CoinGlass); Hyperliquid BTC +0.0006% (Propr). OI $92.7B, -1.1%
+  24h; long/short 49.3/50.7. Read: no crowded side, shorts slightly paying. Not a squeeze setup, not a flush setup.
+- ETH heatmap now needs a CoinGlass login; last ETH read 12:08 (longs 1,353-1,379 about $287M). No ETH orders this
+  round.
+- Equities: S&P 7,297 Fri close (-1.5%), ~7% under the 6 Oct high; SP500 perp 7,266, XYZ100 26,607 on Propr.
+  Nasdaq futures -0.8 to -1% Mon on Nvidia's late 10-Q and material-weakness admission. 10y ~5.0%.
+  Sources: CNBC, Reuters via Yahoo/Investing.com, 7 Dec.
+- Fed is hiking: CME FedWatch ~95% for +25bp on Wed (to 4.00-4.25%), dot plot expected to show ~2 more in 2027.
+
+## Calendar (UTC = his time)
+
+- Wed 9 Dec 19:00 FOMC statement and dots, 19:30 Warsh presser; Broadcom earnings after the US close (~21:15).
+- Thu 10 Dec 13:30 November CPI (consensus headline -0.1% m/m, core +0.2%); Huang's classified House hearing.
+- No new entries at market from Wed 18:30 to Thu 14:00. Orders already resting above or below price may stay.
+
+## The rules for this week
+
+1. **Default is flat.** Nothing triggers, nothing is done. Sitting on hands is a valid week.
+2. **One direction across all three accounts.** Both firms ban offsetting positions across accounts and venues,
+   correlated assets included. A BTC long on Breakout next to an S&P short on Propr reads as a hedge. Shorts
+   everywhere or longs everywhere, never both.
+3. **Risk caps (all stops hit, fees in):** Breakout 10K $60 open, Breakout 25K $175 open, Propr 10K $100 per trade
+   and one index trade at a time. That is 22%, 23% and 20% of the room to each floor, and under a third of each daily
+   limit. Two full losses in a row on any account still leave it alive.
+4. **Inside 2% of a target, halve the size.**
+
+## Modes and triggers (conditions, not permanent levels)
+
+- **A. Flat (now).** BTC between the 46K long pocket and the 47.1-49K short pockets, funding flat, Fed ahead.
+- **B. Risk-off continuation (his thesis).** Any of: BTC squeezes into the 48.9-51K short liquidity and fails
+  (resting shorts take it); S&P rallies into 7,330-7,345 and stalls; or S&P loses 7,200 on an hourly close after the
+  Fed or CPI. Shorts on all three accounts.
+- **C. Bottom confirmed.** BTC daily close above ~48K that holds through CPI, with US spot demand back and funding not
+  hot. Then shorts come off and a long plan is sized fresh from that day's data (pullback into the reclaimed zone,
+  stop under the last higher low). No resting dip-buys before that.
+- **Cancel unfilled BTC short rungs** if BTC closes a day above 49.1K: the cluster was taken and the bid is real.
+
+## Orders (only in mode B)
+
+Breakout 10K, BTC short ladder (risk $57 at the stop):
+- 0.006 @ 48,900 · 0.007 @ 49,100 · 0.021 @ 50,900 · SL 51,800 · TP 47,300 / 46,100
+
+Breakout 25K, BTC short ladder (risk $171 at the stop):
+- 0.019 @ 48,900 · 0.021 @ 49,100 · 0.061 @ 50,900 · SL 51,800 · TP 47,300 / 46,100
+
+Propr 10K, S&P short, one of the two (risk ~$100, leverage set at 2-3x, cross):
+- Fade: 0.61 @ 7,330 · 0.75 @ 7,345 · SL 7,405 · TP 7,200 / 7,100
+- Breakdown (after an hourly close under 7,200): 1.15 @ 7,195 · SL 7,275 · TP 7,100 / 7,000
+
+Nasdaq alternative to the S&P fade (higher beta to the AI unwind): 0.117 @ 26,850 · 0.182 @ 27,000 · SL 27,250.
+
+## What would change the plan
+
+- BTC daily close above 49.1K, or above 48K held through CPI: mode C, shorts off.
+- S&P hourly close under 7,200: breakdown short live; BTC short rungs stay.
+- Dots show 3+ hikes in 2027 or core CPI 0.3%+: risk-off odds up; keep shorts, no longs.
+- Funding turns clearly negative (< -0.01%) with OI rising into lows: shorts crowded, take short profits early.
+- Nasdaq makes a new low while BTC holds above 44.7K: BTC setting its own pace (his "front-ran" thesis), the first
+  sign for mode C.
