@@ -1,0 +1,82 @@
+# tradespace on Outpost (outpost/), the self-hosted fallback for Ample. `outpost up` in this folder applies it:
+# volumes, then services, then jobs. Idempotent; it never deletes what this file leaves out.
+#
+# Migration rule (docs/hosting.md): never run a loop or a cron in two places. A service or job below that still runs
+# elsewhere (Fly watch, Vercel cron, GitHub Actions, Ample) stays commented out until the old one is stopped.
+
+# Everything that must survive a deploy: the desk ledger, the watch and scan state. Release directories are replaced
+# on every deploy, so each service links its relative state/ folder here before it starts.
+[volumes.data]
+mount = "/data"
+
+# The desk loop. A worker: no port, no public URL, no self-ping (Outpost never pauses a process).
+[services.desk]
+kind = "worker"
+install = "bun install --frozen-lockfile --production"
+start = "mkdir -p /data/desk && bun run desk"
+
+[services.desk.env]
+DESK_STATE_DIR = "/data/desk"
+KV_REST_API_URL = { secret = true }
+KV_REST_API_TOKEN = { secret = true }
+ANTHROPIC_API_KEY = { secret = true }
+
+# The radar watch, while it still runs on Fly (tradespace-radar-watch) keep this commented out.
+# [services.watch]
+# kind = "web"
+# public = false
+# health_path = "/healthz"
+# install = "bun install --frozen-lockfile --production"
+# start = "mkdir -p /data/state && ln -sfn /data/state state && bun run watch"
+#
+# [services.watch.env]
+# RADAR_INTERVAL_SEC = "300"
+# RADAR_TZ = "Atlantic/Canary"
+# RADAR_QUIET = "23:00-09:00"
+# KV_REST_API_URL = { secret = true }
+# KV_REST_API_TOKEN = { secret = true }
+# CLAUDE_ROUTINE_TOKEN = { secret = true }
+# RADAR_GITHUB_TOKEN = { secret = true }
+
+# The journal, agent API and MCP (today on Vercel). The web UI stays on Vercel until the monolith serves it.
+# [services.journal]
+# kind = "web"
+# public = true
+# health_path = "/api/session"
+# install = "bun install --frozen-lockfile --production"
+# start = "JOURNAL_HOST=0.0.0.0 JOURNAL_PORT=$PORT bun run journal"
+#
+# [services.journal.env]
+# JOURNAL_PASSWORD = { secret = true }
+# KV_REST_API_URL = { secret = true }
+# KV_REST_API_TOKEN = { secret = true }
+# ANTHROPIC_API_KEY = { secret = true }
+# CRON_SECRET = { secret = true }
+
+# Crons now on GitHub Actions (research.yml, intel.yml, watch-replay.yml). Same UTC times. Uncomment one only after
+# disabling its workflow.
+# [jobs.research-note]
+# service = "desk"
+# schedule = "13 7 * * *"
+# command = "bun run research note"
+#
+# [jobs.research-review]
+# service = "desk"
+# schedule = "43 7 * * 1"
+# command = "bun run research review"
+#
+# [jobs.intel-update]
+# service = "desk"
+# schedule = "53 6 * * *"
+# command = "bun run intel update"
+#
+# [jobs.watch-replay]
+# service = "desk"
+# schedule = "17 5 * * 1"
+# command = "bun run watch replay"
+#
+# Crons now on Vercel (vercel.json), once the journal runs here:
+# [jobs.goals]
+# service = "journal"
+# schedule = "10 12 * * *"
+# command = "curl -fsS -H \"Authorization: Bearer $CRON_SECRET\" http://127.0.0.1:$PORT/api/cron/goals"
