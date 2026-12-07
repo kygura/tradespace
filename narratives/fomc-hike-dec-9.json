@@ -4,13 +4,31 @@
   "status": "open",
   "horizon": "short",
   "outcome": "Wed Dec 9 19:00 UTC FOMC raises the funds target by 25bp or more (3.75-4.00 to 4.00-4.25 or higher)",
-  "odds": 0.97,
+  "odds": 0.98,
   "assets": [
-    { "symbol": "BTC", "ifYes": "down", "note": "A 25bp hike is priced (Polymarket 96.8%); the surprise is the dots and statement. A hold or a dovish signal is the squeeze route" },
-    { "symbol": "ETH", "ifYes": "down", "note": "Higher beta; Dec 5 flush low 1,243, Dec 6 bounce high 1,405.9" },
-    { "symbol": "XYZ100", "ifYes": "down" },
-    { "symbol": "SP500", "ifYes": "down" },
-    { "symbol": "NVDA", "ifYes": "down", "note": "Beta 2 to XYZ100 in the watch's model" }
+    {
+      "symbol": "BTC",
+      "ifYes": "down",
+      "note": "A 25bp hike is priced (Polymarket 96.8%); the surprise is the dots and statement. A hold or a dovish signal is the squeeze route"
+    },
+    {
+      "symbol": "ETH",
+      "ifYes": "down",
+      "note": "Higher beta; Dec 5 flush low 1,243, Dec 6 bounce high 1,405.9"
+    },
+    {
+      "symbol": "XYZ100",
+      "ifYes": "down"
+    },
+    {
+      "symbol": "SP500",
+      "ifYes": "down"
+    },
+    {
+      "symbol": "NVDA",
+      "ifYes": "down",
+      "note": "Beta 2 to XYZ100 in the watch's model"
+    }
   ],
   "expectedBy": "2026-12-09",
   "tells": [
@@ -21,6 +39,15 @@
   ],
   "nearing": false,
   "history": [
-    { "at": "2026-12-06", "note": "Added on the 05:05 UTC radar wake (ETH 3.9 sigma bounce, NVDA weekend funding swings). From the app macro block as of 12-06 05:05Z: Polymarket ($108.8M) +25bp 96.8%, +50bp 1.1%, hold 1.4%, hike 97.9%; 2Y 4.86 (+40bp 4w), DXY 4w +2.6%, risk-off tells 3/5 on. The size is priced; conviction for shorts into the meeting comes from the guidance, not the hike.", "odds": 0.97 }
+    {
+      "at": "2026-12-06",
+      "note": "Added on the 05:05 UTC radar wake (ETH 3.9 sigma bounce, NVDA weekend funding swings). From the app macro block as of 12-06 05:05Z: Polymarket ($108.8M) +25bp 96.8%, +50bp 1.1%, hold 1.4%, hike 97.9%; 2Y 4.86 (+40bp 4w), DXY 4w +2.6%, risk-off tells 3/5 on. The size is priced; conviction for shorts into the meeting comes from the guidance, not the hike.",
+      "odds": 0.97
+    },
+    {
+      "at": "2026-12-07",
+      "note": "17:20 UTC radar wake (alt 1h drops, SP500 and XYZ100 range breaks). Macro block 12-07: Polymarket ($117.1M) +25bp 97.5%, hold 1.6%, hike 98.3%; 2Y 4.86, 10Y live 5.01, DXY 4w +2.9%, risk-off tells 3/5 on. No tell has shown. Odds 0.97 to 0.98.",
+      "odds": 0.98
+    }
   ]
 }

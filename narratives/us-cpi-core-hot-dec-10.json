@@ -1,0 +1,42 @@
+{
+  "slug": "us-cpi-core-hot-dec-10",
+  "title": "November core CPI prints hot on Dec 10",
+  "status": "open",
+  "horizon": "short",
+  "outcome": "Thu Dec 10 13:30 UTC: November core CPI m/m at +0.3% or higher (consensus +0.2%)",
+  "odds": 0.3,
+  "assets": [
+    {
+      "symbol": "BTC",
+      "ifYes": "down",
+      "note": "Lands the morning after the FOMC; a hot core extends a hawkish dots read. The fed-week plan keeps a no-entry window until Thu 14:00 UTC"
+    },
+    {
+      "symbol": "ETH",
+      "ifYes": "down"
+    },
+    {
+      "symbol": "SP500",
+      "ifYes": "down",
+      "note": "Plan breakdown short triggers on an hourly close under 7,200"
+    },
+    {
+      "symbol": "XYZ100",
+      "ifYes": "down"
+    }
+  ],
+  "expectedBy": "2026-12-10",
+  "tells": [
+    "Cleveland Fed nowcast for November core at 0.3% or above",
+    "2-year yield over 4.95 into the print",
+    "FOMC statement or Warsh presser on Dec 9 flags goods or shelter re-acceleration"
+  ],
+  "nearing": false,
+  "history": [
+    {
+      "at": "2026-12-07",
+      "note": "Added on the 17:20 UTC radar wake: dated catalyst inside two weeks on woken assets (SP500, XYZ100, ETH). Consensus from the fed-week plan (headline -0.1% m/m, core +0.2%); macro block shows the last CPI as n/a (Sep core 2.57% YoY), so the base rate is a prior, not a read. Odds 0.30.",
+      "odds": 0.3
+    }
+  ]
+}
