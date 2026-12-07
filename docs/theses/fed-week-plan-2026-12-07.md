@@ -29,8 +29,14 @@ the 3% daily line is the one that kills these accounts.
   the 12:08 Legend read (shorts 48.7-49.05K and 50.9-51.3K, longs 45.5-45.8K and 44.4-44.7K).
 - Funding: BTC OI-weighted -0.0014%, ETH -0.0004% (CoinGlass); Hyperliquid BTC +0.0006% (Propr). OI $92.7B, -1.1%
   24h; long/short 49.3/50.7. Read: no crowded side, shorts slightly paying. Not a squeeze setup, not a flush setup.
-- ETH heatmap now needs a CoinGlass login; last ETH read 12:08 (longs 1,353-1,379 about $287M). No ETH orders this
-  round.
+- Legend (CoinGlass Legend, Binance 1h, Liquidation Heatmap Model 1, 13:27 UTC, his Chrome):
+  - BTC shorts above: 49.0-49.7K $164M (49,213 $72M); 50.3-51.3K $148M (50,829 $78M); older bands 56-58.5K.
+  - BTC longs below: 45.3-46.3K $71M; 43.9-44.8K $70M; 42.1-42.6K $86M (42,425 $45M).
+  - Read: twice as much short leverage above as long leverage below in the next 10%. A squeeze into 49-51K is the
+    easier path first; that is where the short ladder sits, with the stop above the 51.3K band.
+  - Legend Binance BTC: OI $5.23B (-0.36% 24h), funding -0.0041%, 24h range 45,500-48,750.
+  - ETH 1,458: longs 1,370-1,395 $127M (1,382.7 $55M); shorts 1,517-1,543 $53M. Here the long side is the bigger
+    magnet, so ETH leans to a sweep of 1,380 first. ETH OI $3.90B (+1.2%), funding +0.0001%.
 - Equities: S&P 7,297 Fri close (-1.5%), ~7% under the 6 Oct high; SP500 perp 7,266, XYZ100 26,607 on Propr.
   Nasdaq futures -0.8 to -1% Mon on Nvidia's late 10-Q and material-weakness admission. 10y ~5.0%.
   Sources: CNBC, Reuters via Yahoo/Investing.com, 7 Dec.
@@ -77,6 +83,10 @@ Propr 10K, S&P short, one of the two (risk ~$100, leverage set at 2-3x, cross):
 - Breakdown (after an hourly close under 7,200): 1.15 @ 7,195 · SL 7,275 · TP 7,100 / 7,000
 
 Nasdaq alternative to the S&P fade (higher beta to the AI unwind): 0.117 @ 26,850 · 0.182 @ 27,000 · SL 27,250.
+
+ETH alternative to the BTC ladder on Breakout (one or the other, never both; Breakout fees 0.04% included):
+- 10K: 0.55 @ 1,525 · 0.75 @ 1,540 · SL 1,578 · TP 1,440 / 1,390 (risk $60; +122 / +188)
+- 25K: 1.6 @ 1,525 · 2.2 @ 1,540 · SL 1,578 · TP 1,440 / 1,390 (risk $175; +355 / +548)
 
 ## What would change the plan
 
