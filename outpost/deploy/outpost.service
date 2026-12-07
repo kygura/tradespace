@@ -1,0 +1,19 @@
+[Unit]
+Description=Outpost daemon (self-hosted servers, services, deploys, jobs)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/outpost.env
+WorkingDirectory=/opt/outpost
+ExecStart=/usr/local/bin/bun run /opt/outpost/src/daemon.ts
+Restart=always
+RestartSec=2
+# Services are children of the daemon; let it stop them itself on SIGTERM.
+KillMode=mixed
+TimeoutStopSec=30
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
