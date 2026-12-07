@@ -3,7 +3,8 @@ import type { Ctx, Driver, ToolDef } from "../core/context.ts";
 import { newId, NAME_RE } from "../core/ids.ts";
 import { fail, needsInput } from "../core/result.ts";
 import type { ServerRec, ServiceRec } from "../core/types.ts";
-import { localizeCommand, normalizeServerPath, serverRoot } from "./drivers.ts";
+import { normalizeServerPath, serverRoot } from "./drivers.ts";
+export { localizeServerPaths } from "./drivers.ts";
 import { parseEnvList } from "./services.ts";
 
 /** Server and service tools (Ample names and argument shapes). */
@@ -181,11 +182,7 @@ const serverExec: ToolDef = {
   async run(args, ctx) {
     const a = args as { id: string; command: string[]; timeout_secs?: number; dir?: string };
     const { server, driver } = serverOf(ctx, a.id);
-    let command: string | string[] = a.command.length === 1 ? a.command[0]! : a.command;
-    if (driver.kind === "local" && typeof command === "string") {
-      // No chroot locally: rewrite `cd /abs` and a leading absolute program so Ample-style commands work.
-      command = localizeCommand(command, (p) => driver.hostPath(server, p));
-    }
+    const command: string | string[] = a.command.length === 1 ? a.command[0]! : a.command;
     const r = await driver.exec(server, command, { cwd: a.dir ?? "/", timeoutSecs: a.timeout_secs ?? 600 });
     const out = truncate(r.stdout);
     const err = truncate(r.stderr);
@@ -328,3 +325,4 @@ export const tools: ToolDef[] = [
   serviceDelete,
   serviceStop,
 ];
+

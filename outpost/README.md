@@ -20,7 +20,7 @@ In another shell:
 export OUTPOST_TOKEN=dev                   # OUTPOST_URL defaults to http://localhost:7070
 bun src/cli.ts info
 bun src/cli.ts server-create --name sandbox --template bun-1
-# commands start in the server's root; with the local driver use relative paths (absolute ones are the host's)
+# commands start in the server's root; /srv, /data, /app, /workspace and volume mounts map into it on the local driver
 bun src/cli.ts server-exec --id sandbox -- sh -c 'mkdir -p app && echo "Bun.serve({port:+process.env.PORT,fetch:()=>new Response(\"hi\")})" > app/index.ts'
 bun src/cli.ts service-start --server sandbox --name hello --dir /app --command "bun index.ts" --public
 curl http://localhost:8080/s/hello/
@@ -156,6 +156,10 @@ Apply order: databases and volumes, services (link targets first), buckets, jobs
 - **The local driver is not a sandbox.** A "server" is a directory; commands run as the daemon's user with full
   access to the host. Use it only for code you trust (your own apps). For untrusted code use `OUTPOST_DRIVER=docker`
   (one container per server), and still treat the box as single-tenant.
+- Path mapping on the local driver: `cd /abs`, a leading absolute program, and any path under `/srv`, `/data`, `/app`,
+  `/workspace` or a volume mount (in the command and in env values) are rewritten into the server root, for exec,
+  services, jobs and builds alike, so Ample-style commands work unchanged. Other absolute paths (`/etc`, `/tmp`) are
+  the host's.
 - The API token is equivalent to root on the box: keep `/etc/outpost.env` at mode 600, prefer HTTPS (Caddy) or an
   SSH tunnel, and rotate by editing the file (comma-separate old and new during rotation) and restarting.
 - The API binds to 127.0.0.1 by default; only Caddy (or a tunnel) should reach it. Upload links (`/u/<token>`) and

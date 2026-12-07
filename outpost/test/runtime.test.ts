@@ -331,3 +331,13 @@ test("proxy passes WebSockets through", async () => {
     store.delete("services", "dep_ws");
   }
 });
+
+describe("local exec path rewriting", () => {
+  test("paths under server folders map into the root, others stay", async () => {
+    const { localizeServerPaths } = await import("../src/modules/servers.ts");
+    const map = (p: string) => `/R${p === "/" ? "" : p}`;
+    expect(localizeServerPaths("mkdir -p /app && cp x /data/desk/a", ["/app", "/data"], map)).toBe("mkdir -p /R/app && cp x /R/data/desk/a");
+    expect(localizeServerPaths("echo /srvx /etc/hosts", ["/srv"], map)).toBe("echo /srvx /etc/hosts");
+    expect(localizeServerPaths("X=/data/y bun run", ["/data"], map)).toBe("X=/R/data/y bun run");
+  });
+});

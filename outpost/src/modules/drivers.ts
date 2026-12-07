@@ -188,6 +188,22 @@ async function runToEnd(
   };
 }
 
+/**
+ * Rewrite absolute paths under the given roots (as whole tokens: after start, whitespace, =, :, or an opening quote)
+ * to host paths. Paths already under the server root are left alone, so the rewrite is idempotent.
+ */
+export function localizeServerPaths(command: string, roots: string[], map: (p: string) => string): string {
+  const uniq = [...new Set(roots.filter((r) => r.startsWith("/") && r.length > 1).map((r) => r.replace(/\/+$/, "")))];
+  if (!uniq.length) return command;
+  const alt = uniq.map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const re = new RegExp(`(^|[\\s=:'"(])((?:${alt})(?:/[^\\s;&|'"()]*)?)(?=$|[\\s;&|'")])`, "g");
+  const root = map("/").replace(/\/+$/, "");
+  return command.replace(re, (m, pre: string, p: string) => (p === root || p.startsWith(`${root}/`) ? m : `${pre}${map(p)}`));
+}
+
+/** Folders a server's commands conventionally use; on the local driver they live under the server root. */
+export const SERVER_DIRS = ["/srv", "/data", "/app", "/workspace"];
+
 export function createLocalDriver(config: Config): Driver {
   const volDir = (name: string) => join(paths(config).volumes, name);
 
@@ -198,7 +214,24 @@ export function createLocalDriver(config: Config): Driver {
     return { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", HOME: root, ...(env ?? {}), SERVER_ROOT: root };
   }
 
-  function start(server: ServerRec, argv: string[], opts: SpawnOpts) {
+  /**
+   * No chroot locally, so every command, from exec, services, jobs and builds alike, is rewritten: `cd /abs`, a
+   * leading absolute program, and any path under the server folders (/srv, /data, /app, volume mounts) in the
+   * `sh -c` script and in env values now point into the server root. Without this, `mkdir -p /data/desk` would
+   * write to the host's /data.
+   */
+  function localize(server: ServerRec, argv: string[], env?: Record<string, string>) {
+    const map = (p: string) => hostPath(server, p);
+    const roots = [...SERVER_DIRS, ...server.volumes.map((v) => v.mount)];
+    const fix = (c: string) => localizeServerPaths(localizeCommand(c, map), roots, map);
+    const outArgv = argv.length >= 3 && /^(\/bin\/|\/usr\/bin\/)?(ba)?sh$/.test(argv[0]!) && argv[1] === "-c" ? [argv[0]!, "-c", fix(argv[2]!), ...argv.slice(3)] : argv;
+    const outEnv = env ? Object.fromEntries(Object.entries(env).map(([k, v]) => [k, localizeServerPaths(v, roots, map)])) : env;
+    return { argv: outArgv, env: outEnv };
+  }
+
+  function start(server: ServerRec, rawArgv: string[], rawOpts: SpawnOpts) {
+    const { argv, env } = localize(server, rawArgv, rawOpts.env);
+    const opts = { ...rawOpts, env };
     const cwd = hostPath(server, opts.cwd ?? "/");
     if (!existsSync(cwd)) throw needsInput("dir_not_found", `Directory ${opts.cwd ?? "/"} does not exist on server ${server.name}.`);
     const sub = Bun.spawn(HAS_SETSID ? ["setsid", ...argv] : argv, {

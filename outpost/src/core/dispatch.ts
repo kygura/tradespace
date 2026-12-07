@@ -57,7 +57,11 @@ export async function dispatch(ctx: Ctx, tools: Map<string, ToolDef>, name: stri
 async function run(tool: ToolDef, args: Record<string, unknown>, ctx: Ctx): Promise<Envelope> {
   try {
     const out = await tool.run(args as never, ctx);
-    return { status: "ok", ...out } as Envelope;
+    const { status, ...rest } = out;
+    // A handler that returns a full envelope (deploy) passes through; any other `status` field (a service's
+    // running/crashed, an email's captured) is the resource's state, never the call's, so it moves to `state`.
+    if (status === "failed" || status === "needs_input" || status === "needs_person") return out as Envelope;
+    return { status: "ok", ...(status !== undefined && status !== "ok" ? { state: status } : {}), ...rest } as Envelope;
   } catch (e) {
     return toEnvelope(e);
   }
