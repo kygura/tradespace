@@ -3,10 +3,22 @@
 Status: **chosen 7 Dec 13:32 UTC, planned, not placed.** His pick: "Shorts and fade". He places every order himself.
 
 Chosen setups:
-- Breakout 10K: BTC short ladder (below, risk $57).
-- Breakout 25K: BTC short ladder (below, risk $171).
+- Breakout 10K: BTC short ladder re-sized to $130 risk (Account roles below; replaces the $57 ladder). Chosen 7 Dec 13:39 UTC: "Ladder".
+- Breakout 25K: protected two-rung ladder at $100 risk (Account roles below; replaces the $171 ladder).
 - Propr 10K: S&P fade (below, risk ~$100). Not the breakdown entry, not the ETH alternative.
 - Resting limits can fill inside the Wed 18:30 to Thu 14:00 UTC no-entry window; pull any unfilled rungs before Wed 18:30.
+
+## Account roles (agreed 7 Dec 13:36 UTC: "Exactly right.")
+
+- Breakout 10K is the aggressive account: $273.96 above the $9,500 floor, worth less than a fresh eval, needs +$1,426.
+- Breakout 25K is the account to protect: $746.65 above the $23,750 floor, needs +$3,503.
+- Propr 10K stays as planned ($100 risk on the S&P fade).
+
+Re-sizing (chosen: the 10K ladder and the 25K at $100; the one shot was not picked). Breakout fees 0.04% a side included:
+- 10K aggressive, one shot (not chosen): 0.182 @ 50,900 · SL 51,600 · TP 47,300 / 46,100 (risk $135; +649 / +867). One loss leaves $139.
+- **10K aggressive, ladder (chosen):** 0.015 @ 48,900 · 0.016 @ 49,100 · 0.046 @ 50,900 · SL 51,800 · TP 47,300 / 46,100 (risk $130; +215 / +307).
+- **25K protected (chosen):** 0.018 @ 49,100 · 0.053 @ 50,900 · SL 51,800 · TP 47,300 / 46,100 (risk $100, was $171; +221 / +307).
+- The 50,900 rung sits on the 50,829 short cluster ($78M) and the 51,600 stop clears the 50.3-51.3K band. A daily close above 49.1K still cancels every unfilled short rung.
 
 ## His frame (7 Dec, his words, trimmed)
 
