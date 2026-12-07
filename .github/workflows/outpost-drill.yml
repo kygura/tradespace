@@ -1,0 +1,36 @@
+name: outpost drill
+
+# Failover drill for the self-hosted fallback (docs/hosting.md). Starts a throwaway Outpost daemon
+# (https://github.com/kygura/outpost) on the runner, applies ample.toml with `outpost up` and dummy secrets, and checks
+# that the desk starts, ticks, keeps its ledger on the volume and that a second `up` changes nothing. Catches drift (a
+# renamed script, a new required env var, a Bun bump, an Outpost change) long before the day we need to switch. No
+# secrets; nothing reaches real accounts.
+on:
+  schedule:
+    - cron: "41 4 * * 2"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ample.toml
+      - deploy/outpost-check.sh
+      - package.json
+      - bun.lock
+      - src/desk/**
+      - .github/workflows/outpost-drill.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: outpost-drill-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Bring tradespace up on Outpost
+        run: bash deploy/outpost-check.sh

@@ -4,7 +4,7 @@ Open work carried between sessions. Newest first. Remove an item when it is done
 
 ## Outpost: self-hosted fallback for Ample (7 Dec 2026)
 
-Outpost ([kygura/outpost](https://github.com/kygura/outpost)) is built and tested locally (71 tests; `outpost up` ran the desk from `outpost.toml` end to end, state on
+Outpost ([kygura/outpost](https://github.com/kygura/outpost)) is built and tested locally (71 tests; `outpost up` runs the desk from `ample.toml` end to end, weekly in CI via `outpost-drill.yml`, state on
 the volume). Not yet run on a real VPS. Before it can take over (docs/hosting.md):
 
 1. Pick a non-US box (Hetzner fra/hel), clone kygura/outpost and run `deploy/install.sh`, point `*.<domain>` and `api.<domain>` at it.

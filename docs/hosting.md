@@ -18,14 +18,34 @@ is a change of host, not of code.
 |---|---|
 | `ample_server_create` / `ample_server_exec` | `outpost_server_create` / `outpost_server_exec` (same arguments) |
 | `ample_service_start` dir `/srv/tradespace`, `bun run desk` | same call, same arguments |
-| `ample_deploy` from a workspace, `ample.toml` | `outpost_deploy`, `outpost.toml` (also reads `ample.toml`) |
+| `ample up` / `ample_deploy` with `ample.toml` | `outpost up` / `outpost_deploy` with the same `ample.toml` |
 | `ample_job_create` + `AMPLE_JOB_TOKEN` | `outpost_job_create`; services get both `AMPLE_JOB_TOKEN` and `OUTPOST_JOB_TOKEN` |
 | `<app>.ample.run` | `<app>.<OUTPOST_DOMAIN>` (Caddy terminates TLS), or `<base>/s/<app>/` |
-| Idle pausing, `ample-awake`, self-ping via `PUBLIC_URL` | none needed: Outpost never pauses. The desk's self-ping is harmless; leave `PUBLIC_URL` unset |
+| Idle pausing, `ample-awake`, self-ping via `PUBLIC_URL` | none needed: Outpost never pauses. The desk's self-ping is harmless |
 | Upstash, buckets, managed Postgres | Upstash stays as is; buckets are S3-compatible (path style); databases: SQLite native, Postgres/Redis via Docker |
 
 With `OUTPOST_TOOL_PREFIX=ample` the MCP tools are named `ample_*`, so prompts and notes written for Ample work
 unchanged.
+
+## One manifest, checked every week
+
+`ample.toml` at the repo root describes the always-on pieces for both hosts. Ample's planner accepts it
+(`ample plan --offline`: ready), and `.github/workflows/outpost-drill.yml` brings it up on a throwaway Outpost every
+Tuesday (and on PRs that touch it, the desk or the lockfile) with `deploy/outpost-check.sh`:
+
+- `up` without secrets must stop and ask for them;
+- with dummy secrets the desk starts, ticks and keeps running, and its ledger lands on the `/data` volume;
+- a second `up` changes nothing.
+
+A red drill means the fallback broke; fix it then, not on the day Ample goes away. Run it locally with
+`bash deploy/outpost-check.sh` (`OUTPOST_DIR=` to use a local Outpost checkout).
+
+Ample's spelling wins where the two differ: `version = 1`, `project`, `[volumes.<name>] service` + `mount_path`.
+`build = "true"` stops Ample building the web UI for the desk. Ample has no `bun` runtime; leave `runtime` unset and it
+builds Bun projects under `node`. A volume belongs to one service on Ample, so when the watch moves in it needs its own.
+
+The desk on Ample today is still a hand-started service (docs/desk.md). Before the first `ample up` with this file,
+delete that service (`ample_service_delete`), or two loops will trade the same accounts.
 
 ## Switching the desk (the steps in desk.md, on Outpost)
 
@@ -39,24 +59,25 @@ unchanged.
      env `DESK_STATE_DIR=/data/desk` and the three secrets. Ship a change with the same git sync, then
      `service_restart`.
    - **Managed:** `outpost up` in the repo root with `--env KV_REST_API_URL=... --env KV_REST_API_TOKEN=...
-     --env ANTHROPIC_API_KEY=...`. It applies `outpost.toml`: the `data` volume, the desk worker, and nothing that
-     is commented out.
+     --env ANTHROPIC_API_KEY=...`. It applies `ample.toml`: the `data` volume, the desk, and nothing that is
+     commented out.
 3. Copy `DESK_STATE_DIR` from the old host first, and delete the old service (`ample_service_delete`, not a stop)
    before the new one starts. Never two desk loops on the same accounts.
 4. Set balances: `server_exec` in the release or checkout dir: `bun run desk balance breakout-10k-pro <balance>`.
 
 ## Moving the rest, one at a time
 
-Each block in `outpost.toml` that is commented out still runs somewhere else. Uncomment it only after the old one
+Each block in `ample.toml` that is commented out still runs somewhere else. Uncomment it only after the old one
 is stopped:
 
 1. Radar watch: stop the Fly app (`fly scale count 0 -a tradespace-radar-watch`), copy its volume's `state/`, then
    enable `[services.watch]`. Point `.github/workflows/watch.yml`'s health check at the new URL or retire it.
-2. Crons from GitHub Actions: disable the workflow, then enable the matching `[jobs.*]`.
-3. Journal/API: enable `[services.journal]` and move the Vercel crons to jobs; the web UI stays on Vercel (or is
+2. Give the watch its own volume (`[volumes.state] service = "watch"`; Ample binds a volume to one service).
+3. Crons from GitHub Actions: disable the workflow, then enable the matching `[jobs.*]`.
+4. Journal/API: enable `[services.journal]` and move the Vercel crons to jobs; the web UI stays on Vercel (or is
    built and served as a static service) until the monolith serves it.
 
 ## Wrapping another app
 
-Any repo works the same way: add an `outpost.toml` (or let detection find a `package.json`, `requirements.txt`,
-`Procfile`, `go.mod` or static `index.html`), then `outpost up`. See Outpost's README.
+Any repo works the same way: add an `ample.toml` (Outpost also reads `outpost.toml`) or let detection find a `package.json`, `requirements.txt`,
+`Procfile`, `go.mod` or static `index.html`, then `outpost up`. See Outpost's README.

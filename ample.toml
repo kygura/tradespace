@@ -1,18 +1,33 @@
-# tradespace on Outpost (https://github.com/kygura/outpost), the self-hosted fallback for Ample. `outpost up` in this folder applies it:
-# volumes, then services, then jobs. Idempotent; it never deletes what this file leaves out.
+# tradespace's always-on pieces, one manifest for both hosts: Ample (`ample up` / ample_deploy) and the self-hosted
+# fallback Outpost (https://github.com/kygura/outpost, `outpost up`). Apply order: volumes, services, jobs. Idempotent;
+# neither host deletes what this file leaves out. Checked against Ample's planner (`ample plan --offline`, Dec 2026),
+# and brought up on Outpost every week by .github/workflows/outpost-drill.yml (deploy/outpost-check.sh) so the
+# fallback can't drift.
 #
-# Migration rule (docs/hosting.md): never run a loop or a cron in two places. A service or job below that still runs
-# elsewhere (Fly watch, Vercel cron, GitHub Actions, Ample) stays commented out until the old one is stopped.
+# Migration rule (docs/hosting.md): never run a loop or a cron in two places. Today the desk runs as a hand-started
+# Ample service (docs/desk.md); delete that service before the first `ample up`/`outpost up` with this file. A service
+# or job below that still runs elsewhere (Fly watch, Vercel cron, GitHub Actions) stays commented out until the old one
+# is stopped.
+version = 1
+project = "tradespace"
 
-# Everything that must survive a deploy: the desk ledger, the watch and scan state. Release directories are replaced
-# on every deploy, so each service links its relative state/ folder here before it starts.
+# Everything that must survive a deploy: the desk ledger, later the watch and scan state. Release directories are
+# replaced on every deploy, so state lives here. (Ample's keys: service, mount_path, size_mb.)
 [volumes.data]
-mount = "/data"
+service = "desk"
+mount_path = "/data"
 
-# The desk loop. A worker: no port, no public URL, no self-ping (Outpost never pauses a process).
+# The desk loop. A web service only so hosts that pause idle servers keep it awake: it answers {"ok":true} on $PORT
+# and pings its own PUBLIC_URL (src/desk/main.ts serveHealth). No account data is served. `build = "true"` skips
+# the web build Ample would otherwise detect (`bun run build:web`); the desk doesn't need it. Runtime is left to
+# detection: Ample builds Bun projects under its node runtime (bun.lock).
 [services.desk]
-kind = "worker"
+path = "."
+kind = "web"
+public = true
+health_path = "/"
 install = "bun install --frozen-lockfile --production"
+build = "true"
 start = "mkdir -p /data/desk && bun run desk"
 
 [services.desk.env]
@@ -23,6 +38,7 @@ ANTHROPIC_API_KEY = { secret = true }
 
 # The radar watch, while it still runs on Fly (tradespace-radar-watch) keep this commented out.
 # [services.watch]
+# path = "."
 # kind = "web"
 # public = false
 # health_path = "/healthz"
@@ -40,6 +56,7 @@ ANTHROPIC_API_KEY = { secret = true }
 
 # The journal, agent API and MCP (today on Vercel). The web UI stays on Vercel until the monolith serves it.
 # [services.journal]
+# path = "."
 # kind = "web"
 # public = true
 # health_path = "/api/session"
