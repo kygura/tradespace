@@ -4,10 +4,10 @@ Open work carried between sessions. Newest first. Remove an item when it is done
 
 ## Outpost: self-hosted fallback for Ample (7 Dec 2026)
 
-`outpost/` is built and tested locally (71 tests; `outpost up` ran the desk from `outpost.toml` end to end, state on
+Outpost ([kygura/outpost](https://github.com/kygura/outpost)) is built and tested locally (71 tests; `outpost up` ran the desk from `outpost.toml` end to end, state on
 the volume). Not yet run on a real VPS. Before it can take over (docs/hosting.md):
 
-1. Pick a non-US box (Hetzner fra/hel), run `outpost/deploy/install.sh`, point `*.<domain>` and `api.<domain>` at it.
+1. Pick a non-US box (Hetzner fra/hel), clone kygura/outpost and run `deploy/install.sh`, point `*.<domain>` and `api.<domain>` at it.
 2. Try the docker driver and the Caddy on-demand TLS there; neither has run against a real Docker daemon or Caddy.
 3. Gaps: buckets bound to a service don't inject `AWS_*`/`S3_BUCKET` yet; S3 has no multipart; no MJML compiler;
    `size` is recorded, not enforced; the local driver is not a sandbox.

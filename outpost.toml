@@ -1,4 +1,4 @@
-# tradespace on Outpost (outpost/), the self-hosted fallback for Ample. `outpost up` in this folder applies it:
+# tradespace on Outpost (https://github.com/kygura/outpost), the self-hosted fallback for Ample. `outpost up` in this folder applies it:
 # volumes, then services, then jobs. Idempotent; it never deletes what this file leaves out.
 #
 # Migration rule (docs/hosting.md): never run a loop or a cron in two places. A service or job below that still runs

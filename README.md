@@ -363,7 +363,7 @@ and turns decisions into sized, rule-checked tickets: Breakout has no API, so ea
 owner's phone push) and the owner reports back (`bun run desk fill T7K2 --price ...`, `skip`, `close`, `balance`,
 `status`, `path`); a Propr account goes through the Propr agent path, dry run by default. `bun run desk --once` is one dry
 tick. Architecture, guards, environment and the Ample service: `docs/desk.md`. Fallback host if Ample stops fitting the
-budget: `outpost/` (self-hosted, same tools), switch-over in `docs/hosting.md`.
+budget: [Outpost](https://github.com/kygura/outpost) (self-hosted, same tools), switch-over in `docs/hosting.md`.
 
 ## Agent API (journal and Propr execution)
 

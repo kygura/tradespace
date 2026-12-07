@@ -2,7 +2,7 @@
 
 tradespace's always-on pieces (desk loop, radar watch, scan scheduler, journal/API) need a rented computer: a
 process that never sleeps, a volume for `state/` and the desk ledger, a shell for owner commands, and cron. Ample
-gives that today. `outpost/` is a self-hosted stand-in with the same concepts and the same tool names, so the switch
+gives that today. [Outpost](https://github.com/kygura/outpost) is a self-hosted stand-in with the same concepts and the same tool names, so the switch
 is a change of host, not of code.
 
 ## When to switch
@@ -29,8 +29,9 @@ unchanged.
 
 ## Switching the desk (the steps in desk.md, on Outpost)
 
-1. Install the daemon on the box: `outpost/deploy/install.sh` (systemd unit, token in `/etc/outpost.env`, optional
-   Caddy). Connect Claude Code to it (outpost/README.md, "Connect a model").
+1. Install the daemon on the box: `git clone https://github.com/kygura/outpost && cd outpost && sudo bash deploy/install.sh` (systemd
+   unit, token in `/etc/outpost.env`, optional Caddy). Connect Claude Code to it (Outpost's README, "Connect Claude
+   Code"). For `outpost up` from a laptop: clone it there too and `bun link` in the clone.
 2. Either path works:
    - **Hands-on (as on Ample today):** `server_create` name `tradespace`, template `bun-1`, volume `data:/data`;
      `server_exec`: `git clone <repo> /srv/tradespace && cd /srv/tradespace && bun install --frozen-lockfile`;
@@ -58,4 +59,4 @@ is stopped:
 ## Wrapping another app
 
 Any repo works the same way: add an `outpost.toml` (or let detection find a `package.json`, `requirements.txt`,
-`Procfile`, `go.mod` or static `index.html`), then `outpost up`. See outpost/README.md.
+`Procfile`, `go.mod` or static `index.html`), then `outpost up`. See Outpost's README.

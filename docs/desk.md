@@ -165,4 +165,4 @@ ship a change:
 To retire it: `ample_service_delete`, not just a stop, or it comes back, and only then start a loop anywhere else.
 Owner commands (`desk fill`, `desk status`, ...) run in the same checkout with the same `DESK_STATE_DIR`.
 
-Fallback host: the same steps run unchanged on Outpost, the self-hosted stand-in in `outpost/`. See `docs/hosting.md`.
+Fallback host: the same steps run unchanged on Outpost, the self-hosted stand-in ([kygura/outpost](https://github.com/kygura/outpost)). See `docs/hosting.md`.
