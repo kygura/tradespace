@@ -1,0 +1,99 @@
+# tradespace's always-on pieces, one manifest for both hosts: Ample (`ample up` / ample_deploy) and the self-hosted
+# fallback Outpost (https://github.com/kygura/outpost, `outpost up`). Apply order: volumes, services, jobs. Idempotent;
+# neither host deletes what this file leaves out. Checked against Ample's planner (`ample plan --offline`, Dec 2026),
+# and brought up on Outpost every week by .github/workflows/outpost-drill.yml (deploy/outpost-check.sh) so the
+# fallback can't drift.
+#
+# Migration rule (docs/hosting.md): never run a loop or a cron in two places. Today the desk runs as a hand-started
+# Ample service (docs/desk.md); delete that service before the first `ample up`/`outpost up` with this file. A service
+# or job below that still runs elsewhere (Fly watch, Vercel cron, GitHub Actions) stays commented out until the old one
+# is stopped.
+version = 1
+project = "tradespace"
+
+# Everything that must survive a deploy: the desk ledger, later the watch and scan state. Release directories are
+# replaced on every deploy, so state lives here. (Ample's keys: service, mount_path, size_mb.)
+[volumes.data]
+service = "desk"
+mount_path = "/data"
+
+# The desk loop. A web service only so hosts that pause idle servers keep it awake: it answers {"ok":true} on $PORT
+# and pings its own PUBLIC_URL (src/desk/main.ts serveHealth). No account data is served. `build = "true"` skips
+# the web build Ample would otherwise detect (`bun run build:web`); the desk doesn't need it. Runtime is left to
+# detection: Ample builds Bun projects under its node runtime (bun.lock).
+[services.desk]
+path = "."
+kind = "web"
+public = true
+health_path = "/"
+install = "bun install --frozen-lockfile --production"
+build = "true"
+start = "mkdir -p /data/desk && bun run desk"
+
+[services.desk.env]
+DESK_STATE_DIR = "/data/desk"
+KV_REST_API_URL = { secret = true }
+KV_REST_API_TOKEN = { secret = true }
+ANTHROPIC_API_KEY = { secret = true }
+
+# The radar watch, while it still runs on Fly (tradespace-radar-watch) keep this commented out.
+# [services.watch]
+# path = "."
+# kind = "web"
+# public = false
+# health_path = "/healthz"
+# install = "bun install --frozen-lockfile --production"
+# start = "mkdir -p /data/state && ln -sfn /data/state state && bun run watch"
+#
+# [services.watch.env]
+# RADAR_INTERVAL_SEC = "300"
+# RADAR_TZ = "Atlantic/Canary"
+# RADAR_QUIET = "23:00-09:00"
+# KV_REST_API_URL = { secret = true }
+# KV_REST_API_TOKEN = { secret = true }
+# CLAUDE_ROUTINE_TOKEN = { secret = true }
+# RADAR_GITHUB_TOKEN = { secret = true }
+
+# The journal, agent API and MCP (today on Vercel). The web UI stays on Vercel until the monolith serves it.
+# [services.journal]
+# path = "."
+# kind = "web"
+# public = true
+# health_path = "/api/session"
+# install = "bun install --frozen-lockfile --production"
+# start = "JOURNAL_HOST=0.0.0.0 JOURNAL_PORT=$PORT bun run journal"
+#
+# [services.journal.env]
+# JOURNAL_PASSWORD = { secret = true }
+# KV_REST_API_URL = { secret = true }
+# KV_REST_API_TOKEN = { secret = true }
+# ANTHROPIC_API_KEY = { secret = true }
+# CRON_SECRET = { secret = true }
+
+# Crons now on GitHub Actions (research.yml, intel.yml, watch-replay.yml). Same UTC times. Uncomment one only after
+# disabling its workflow.
+# [jobs.research-note]
+# service = "desk"
+# schedule = "13 7 * * *"
+# command = "bun run research note"
+#
+# [jobs.research-review]
+# service = "desk"
+# schedule = "43 7 * * 1"
+# command = "bun run research review"
+#
+# [jobs.intel-update]
+# service = "desk"
+# schedule = "53 6 * * *"
+# command = "bun run intel update"
+#
+# [jobs.watch-replay]
+# service = "desk"
+# schedule = "17 5 * * 1"
+# command = "bun run watch replay"
+#
+# Crons now on Vercel (vercel.json), once the journal runs here:
+# [jobs.goals]
+# service = "journal"
+# schedule = "10 12 * * *"
+# command = "curl -fsS -H \"Authorization: Bearer $CRON_SECRET\" http://127.0.0.1:$PORT/api/cron/goals"

@@ -1,5 +1,5 @@
 {
-  "_comment": "Accounts the desk trades. Rules (target, drawdown, daily limit, fixed leverage) come from src/desk/rules.ts, not from here. Policy is deliberately conservative for passing an evaluation: risk 0.5% of balance per trade on the 10K (every $50 matters against a 5% = $500 static floor and a 3% = $300 daily limit), 0.75% on the 25K; at most 2 open trades so two simultaneous stop-outs (1.0 to 1.5%) stay well inside the 3% daily limit; a 0.5% of size buffer is kept between the worst case of all stops and any limit; minimum R:R 2; inside 2% of the target risk shrinks so a loss cannot undo the pass. eventBlackout: no new manual tickets from 30m before to 15m after a high-impact release (src/desk/windows.ts); release bars measured 1.4-2.7x a normal hour's range with 29-38% of them 3-sigma moves (docs/sessions.md).",
+  "_comment": "Accounts the desk trades. Rules (target, drawdown, daily limit, fixed leverage) come from src/desk/rules.ts, not from here. Policy is deliberately conservative for passing an evaluation: risk 0.5% of balance per trade on both (every $50 matters against a 5% = $500 static floor and a 3% = $300 daily limit; the 25K went from 0.75% to 0.5% on 7 Dec, when it sat $747 above its floor, about 3.4 losses at 0.75%); at most 2 open trades so two simultaneous stop-outs (1.0 to 1.5%) stay well inside the 3% daily limit; a 0.5% of size buffer is kept between the worst case of all stops and any limit; minimum R:R 2; inside 2% of the target risk shrinks so a loss cannot undo the pass. eventBlackout: no new manual tickets from 30m before to 15m after a high-impact release (src/desk/windows.ts); release bars measured 1.4-2.7x a normal hour's range with 29-38% of them 3-sigma moves (docs/sessions.md).",
   "payoutSplitPct": 80,
   "proprEvalPrices": {
     "5k-turbo": 25,
@@ -69,7 +69,7 @@
       "stage": "eval",
       "enabled": true,
       "policy": {
-        "riskPctPerTrade": 0.75,
+        "riskPctPerTrade": 0.5,
         "maxOpenTrades": 2,
         "bufferPct": 0.5,
         "minRR": 2,

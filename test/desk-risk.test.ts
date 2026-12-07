@@ -56,8 +56,8 @@ describe("sizeOpen", () => {
   test("sizes to the policy risk", () => {
     const z = sizeOpen(a25, state(a25), open());
     expect(z.ok).toBe(true);
-    expect(z.riskUsd).toBeLessThanOrEqual(187.5);
-    expect(z.riskUsd).toBeGreaterThan(180);
+    expect(z.riskUsd).toBeLessThanOrEqual(125); // 0.5% of 25,000 (radar/desk-accounts.json)
+    expect(z.riskUsd).toBeGreaterThan(120);
     expect(z.leverage).toBe(10);
     expect(z.sizedBy).toBe("risk");
     expect(z.qty).toBe(Math.floor(z.qty * 1e5) / 1e5);
