@@ -147,14 +147,16 @@ The desk is the Ample app `tradespace` (https://pedqpq3xjnzx.ample.run), deploye
 (`bun run desk`, health on `/`) with the `data` volume at `/data`, state in `/data/desk`. Releases are rebuilt from
 source, so state lives only on the volume.
 
-To ship a change: push it, then `ample_workspace_create` with `from_app` (or import the branch), and `ample_deploy`
-with every env value again: `KV_REST_API_URL`, `KV_REST_API_TOKEN`, `ANTHROPIC_API_KEY` (empty means rules-only),
+To ship a change: push it, then `ample_workspace_create` with `from_app` (or import the branch), and `ample_deploy`.
+Env values set on an earlier deploy stay set (Ample warns the `secret = true` ones will be unset; on 7 Dec they were
+not), so pass only what changes: `KV_REST_API_URL`, `KV_REST_API_TOKEN`, `ANTHROPIC_API_KEY` (empty means rules-only),
 `PUBLIC_URL=https://pedqpq3xjnzx.ample.run` (Ample does not set it; without it the self-ping is off and the server
-can pause), and `DESK_DRY` (unset for live tickets). Ample starts the new release next to the old one and then switches,
+can pause), `DESK_DRY` (`1` builds tickets without recording or sending them). Check the process env afterwards. Ample starts the new release next to the old one and then switches,
 so check afterwards that exactly one `bun run src/desk/cli.ts` process is running and that the log shows
 `desk: ... | LLM (...)`.
 
-Owner commands (`desk balance`, `desk fill`, `desk status`, ...) run with `ample_server_exec` in the live release's
+A balance set mid-day leaves the day start at the old value until the firm's reset; Breakout's daily limit is 97% of
+its day start, so match `dayStartBalance` in the account file if they differ. Owner commands (`desk balance`, `desk fill`, `desk status`, ...) run with `ample_server_exec` in the live release's
 directory (the desk process's `/proc/<pid>/cwd`) with `DESK_STATE_DIR=/data/desk`.
 
 To retire it, delete the app or service (`ample_service_delete`, not just a stop, or it comes back), and only then

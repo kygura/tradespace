@@ -34,18 +34,14 @@ one set of secrets:
 Then retire the Fly app, the Vercel cron and the Ample `propr-agent` service one by one, never two schedulers or two
 desk loops at once. The desk is on Ample now (below); `propr-agent` is retired.
 
-## Desk loop: live on Ample, dry until balances are set (7 Dec 2026)
+## Desk loop: live on Ample (7 Dec 2026)
 
-The desk runs as the Ample app `tradespace` (https://pedqpq3xjnzx.ample.run), deployed from `ample.toml`; the old
-`propr-agent` app is deleted. Its state is backed up at `/root/propr-agent-backup-20261207/data.tgz` on the old server
-`srv_00956470`, which is kept until the owner says it can go. Now: Upstash KV set, no Anthropic key (rules-only),
-`DESK_DRY=1` (tickets are built and logged, nothing is recorded or sent). To go live:
+The desk runs live as the Ample app "Tradespace desk" (`tradespace`, https://pedqpq3xjnzx.ample.run), deployed from
+`ample.toml`; `propr-agent` and its server are gone. Balances set 7 Dec from the Breakout dashboard (10K $9,773.96,
+25K $24,496.65). Rules-only. Left:
 
-1. Set the real balances: `bun run desk balance breakout-10k-pro <balance>` and the same for `breakout-25k-pro`
-   (docs/desk.md, "Ample"). Both files hold the default 10000 today.
-2. Redeploy with `DESK_DRY` unset and every other env value passed again.
-3. Add `ANTHROPIC_API_KEY` when there are credits.
-4. Consolidation to weigh: the radar watch still runs on Fly (`tradespace-radar-watch`, about $2.34 / month with its
+1. Add `ANTHROPIC_API_KEY` when there are credits (redeploy with it).
+2. Consolidation to weigh: the radar watch still runs on Fly (`tradespace-radar-watch`, about $2.34 / month with its
    volume). Moving it to Ample needs its own volume (docs/hosting.md).
 
 Never run two desk loops on the same accounts: each would send every ticket.
