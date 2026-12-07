@@ -29,8 +29,23 @@ What changed and why:
   ($19.5M), 49,034 ($32.0M); about $200M between 48.8K and 49.8K on the 7D model; all three venues' largest short level
   49,041 ($66.7M). Longs 46,676-46,801 ($42M; all venues $63.7M at 46,683), 45,698 ($21-25M), 44,755 ($24M), 42,349 ($58.5M).
   Within 5%: shorts $294-301M vs longs $317-350M (balanced). 7D all venues: shorts above $6.6B vs longs below $1.5B.
-- The Legend heatmap and the CoinGlass heatmap page did not render at 17:40 UTC (no data). Legend's 13:27 UTC read had
-  the same short band (49.0-49.7K, $164M).
+- Cross-check 7 Dec 17:50-17:56 UTC, four sources. Why the heatmaps were blank at 17:40: his PC clock read 02:02 UTC
+  (about 16 hours behind), so CoinGlass rejected the time-signed heatmap requests (error 40001). With the page time
+  corrected the Legend heatmap loaded. Fix on his side: Windows "Set time automatically" and "Sync now".
+  - CoinGlass Liquidation Map, Binance+OKX+Bybit, 1 day: shorts 48.25-48.5K $179M, 48.75-49.25K $360M (49,011 $69M,
+    49,065 $71M), 49.25-50K $170M; longs 46.75-47K $138M, 45.5-46K $293M (46,095-46,149 $98M). 7 day: shorts 48.5-49.5K
+    $660M (49,042 $123M, 49,554 $96M), 50-51K $414M, 51.5-52.5K $369M; longs 45-46.5K $884M.
+  - CoinGlass Legend heatmap, Binance BTCUSDT model 1, 1h, 17:54 UTC: shorts 48,324 $46M; 48.8-49.1K $136M (49,132
+    $76M); 49.45-49.94K $95M; 50,748 $79M; 51.23-51.40K $73M; 52.04-52.20K $105M. Longs 46,546 $69M; 46.0-46.1K $36M;
+    45.6-45.7K $51M; 45.1-45.3K $44M; 42,344 $45M.
+  - coinperps Binance 24H, 17:55 UTC: shorts 48,189 $24M, 48,901 $20M, 49,034 $32M (cumulative $206M); longs 46,676 $42M,
+    46,187 $21M, 46,053 $18M, 45,698 $21M. Binance 7D largest shorts sit at 55-58K; Hyperliquid 7D shorts 54.7-58.6K.
+  - Glassnode: the futures liquidation heatmap needs Glassnode's paid market package; not signed in there, not read.
+  - All three readable sources put the nearest big short band at 48.8-49.6K, where rungs 1-2 sit, and a second one at
+    50.7-51.4K, just under rung 3. New: Legend shows $105M at 52.0-52.2K, 200-400 above the 51,800 stop. Tickets unchanged;
+    the stop is his call (keep 51,800, or 52,400 with sizes cut to hold the same $ risk).
+  - ETH (Legend, 17:54 UTC, 1,451): shorts 1,494 $25M, 1,520-1,528 $41M, 1,570-1,583 $54M, 1,637 $42M; longs 1,397-1,410
+    $81M, 1,381 $55M, 1,364-1,368 $75M, 1,351-1,355 $63M. CoinGlass 7 day agrees (shorts 1,480-1,540, longs 1,360-1,400).
 - ETH clusters (coinperps Binance 24H): shorts 1,489 ($11.7M), 1,519-1,525 ($18M); longs 1,436 ($11.2M), 1,415, 1,382.
 - S&P 500 7,209.71 at 17:43 UTC (-1.20%), Friday close 7,297. Nasdaq -1.6%, SOX -4.3% on Nvidia; VIX 23.6.
   Sources: Reuters via Investing.com, Yahoo Finance, 7 Dec.
