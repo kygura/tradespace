@@ -191,6 +191,22 @@ describe("runInbox", () => {
     await runInbox(f.deps, f.mids);
     expect(f.wakes.filter((w) => w.detail.type === "setup_near")).toHaveLength(1);
   });
+  test("the review wake follows the scan schedule, once per slot, and only with something live", async () => {
+    const f = fixture({ mid: 120_000 });
+    const review = () => f.wakes.filter((w) => w.detail.type === "setup_review");
+    await runInbox(f.deps, f.mids);
+    expect(review()).toHaveLength(0);
+    await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "you", taken }));
+    await runInbox(f.deps, f.mids);
+    await runInbox(f.deps, f.mids);
+    expect(review()).toHaveLength(1);
+    expect(review()[0]!.text).toContain("on the scan schedule (2h to 4h apart)");
+    f.deps.ctx.now = () => NOW + 10 * 60_000; // 03:10, past the 03:05 slot
+    await runInbox(f.deps, f.mids);
+    f.deps.ctx.now = () => NOW + 60 * 60_000; // 04:00, no new slot
+    await runInbox(f.deps, f.mids);
+    expect(review()).toHaveLength(2);
+  });
 });
 
 describe("agent setup tools", () => {

@@ -57,7 +57,7 @@ export interface Annotation {
  * newest replaces the last (the old one stays in the events). The server reads it at the trigger:
  *   verdict skip / hold, or a bias against the side: no fire;  confidence under SETUP_READ_MIN_CONFIDENCE: hold;
  *   size_mult: scales the ticket's risk down (never above the account's policy);
- *   no fresh read (SETUP_READ_MAX_AGE_MIN): auto accounts fall back to SETUP_AUTO_WITHOUT_READ (approve by default). */
+ *   no fresh read (SETUP_READ_MAX_AGE): auto accounts fall back to SETUP_AUTO_WITHOUT_READ (approve by default). */
 export interface SetupRead {
   at: string;
   by: string;

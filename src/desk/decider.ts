@@ -27,6 +27,7 @@ import { readFileSync } from "node:fs";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { guarded } from "../llm-guard.ts";
+import { formatTimeframe, longestGap, reviewCadence, tfEnv } from "../timeframe.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Fetch } from "../http.ts";
 import { DECISIONS, freshRead, rrOf, type AccountMode, type AccountView, type Decision, type ManualSetup } from "./inbox.ts";
@@ -80,15 +81,21 @@ const numEnv = (env: Env, k: string, d: number, min: number, max: number) => {
 };
 
 export interface RulesCfg { minRR: number; requireContext: boolean; contextMaxAgeMin: number; holdMin: number; maxFundingBps: number | null; readMaxAgeMin: number; readMinConfidence: number }
-export const readMaxAgeMin = (env: Env) => numEnv(env, "SETUP_READ_MAX_AGE_MIN", 180, 5, 10_080);
+/** How long a read stays fresh. SETUP_READ_MAX_AGE as a timeframe (2h, "90 minutes"); by default the longest wait
+ *  between two review wakes plus 30m, so a read written on one review lasts until the next (4h30m on the scan
+ *  schedule), or 3h with reviews off. */
+export const readMaxAgeMin = (env: Env) => {
+  const gap = longestGap(reviewCadence(env, () => {}));
+  return tfEnv(env, ["SETUP_READ_MAX_AGE", "SETUP_READ_MAX_AGE_MIN"], gap === null ? 180 : Math.min(10_080, gap + 30), 5, 10_080);
+};
 export const rulesCfg = (env: Env): RulesCfg => ({
   readMaxAgeMin: readMaxAgeMin(env),
   readMinConfidence: numEnv(env, "SETUP_READ_MIN_CONFIDENCE", 0.6, 0, 1),
   maxFundingBps: env.SETUP_RULES_MAX_FUNDING_BPS?.trim() ? numEnv(env, "SETUP_RULES_MAX_FUNDING_BPS", 1, 0.01, 100) : null,
   minRR: numEnv(env, "SETUP_RULES_MIN_RR", 1.5, 0, 20),
   requireContext: env.SETUP_RULES_REQUIRE_CONTEXT === "1",
-  contextMaxAgeMin: numEnv(env, "SETUP_RULES_CONTEXT_MAX_AGE_MIN", 240, 10, 10_080),
-  holdMin: numEnv(env, "SETUP_HOLD_MINUTES", 15, 1, 1440),
+  contextMaxAgeMin: tfEnv(env, ["SETUP_RULES_CONTEXT_MAX_AGE", "SETUP_RULES_CONTEXT_MAX_AGE_MIN"], 240, 10, 10_080),
+  holdMin: tfEnv(env, ["SETUP_HOLD", "SETUP_HOLD_MINUTES"], 15, 1, 1440),
 });
 
 /** Code only. Pure apart from the clock in `x.at`. */
@@ -120,7 +127,7 @@ export function rulesDecider(cfg: RulesCfg): Decider {
       if (cfg.requireContext && !read) {
         const since = Date.parse(x.at) - cfg.contextMaxAgeMin * 60_000;
         const fresh = s.annotations.filter((a) => (a.kind === "narrative" || a.kind === "data") && Date.parse(a.at) >= since);
-        if (!fresh.length) return { decision: "hold", reason: `no narrative or data annotation in the last ${cfg.contextMaxAgeMin} min`, hold_minutes: cfg.holdMin };
+        if (!fresh.length) return { decision: "hold", reason: `no narrative or data annotation in the last ${formatTimeframe(cfg.contextMaxAgeMin)}`, hold_minutes: cfg.holdMin };
       }
       const against = s.annotations.filter((a) => a.view === "against").length;
       return {
@@ -263,7 +270,7 @@ export function deciderFromEnv(env: Env, fetchFn?: Fetch, guard?: { kv: Kv; env:
   const rc = rulesCfg(env);
   const rules = rulesDecider(rc);
   const want = env.SETUP_DECIDER?.trim().toLowerCase() || "rules";
-  const rulesNote = `rules (min R:R ${rc.minRR}${rc.maxFundingBps != null ? `, funding limit ${rc.maxFundingBps} bps/h` : ""}${rc.requireContext ? `, context within ${rc.contextMaxAgeMin} min required` : ""})`;
+  const rulesNote = `rules (min R:R ${rc.minRR}${rc.maxFundingBps != null ? `, funding limit ${rc.maxFundingBps} bps/h` : ""}${rc.requireContext ? `, context within ${formatTimeframe(rc.contextMaxAgeMin)} required` : ""})`;
   if (want === "llm") {
     const lc = llmCfg(env);
     if ("error" in lc) return { decider: rules, note: `SETUP_DECIDER=llm but ${lc.error}: using ${rulesNote}` };

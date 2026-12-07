@@ -189,7 +189,7 @@ A `desk_wake` whose `payload.detail.type` starts with `setup_` is about the inbo
 
 - `setup_near`: an armed setup is within reach of its trigger (`detail.setupId`, `detail.mid`, the trigger).
 - `setup_hold`: the trigger was hit but the decider held it; it waits for a fresh read.
-- `setup_review`: the cadence pass (every SETUP_REVIEW_MINUTES); `detail.setups` lists the live ones.
+- `setup_review`: the cadence pass (SETUP_REVIEW_EVERY, by default each scan slot); `detail.setups` lists the live ones.
 - `setup_fired`: it was routed; `detail.lines` says per account what happened (dry, queued, sent, refused). Report it; nothing to write.
 
 For each setup named (near, hold, review):
@@ -202,7 +202,7 @@ For each setup named (near, hold, review):
    - `bias`: where the evidence leans; a bias against the setup's side makes the desk skip it.
    - `confidence` 0 to 1: under SETUP_READ_MIN_CONFIDENCE (default 0.6) the desk holds instead of firing.
    - `size_mult` 0.1 to 1: scales each ticket's risk down (crowded, event risk, thin book); 1 keeps the account's own risk. It never raises risk.
-   - A read older than SETUP_READ_MAX_AGE_MIN (default 180) is stale: an auto account then falls back to approve. So write one on every near, hold and review wake, even when nothing changed.
+   - A read older than SETUP_READ_MAX_AGE (by default until the next review, plus 30m) is stale: an auto account then falls back to approve. So write one on every near, hold and review wake, even when nothing changed.
 4. Add the narrative itself as an annotation when it is worth keeping (`POST $BASE/api/v1/inbox/<id>/annotate` with `kind` narrative, data, risk or note, `view` supports, against or neutral, `text`, `sources`); `hold: true` on it stops the setup until he releases it.
 5. A setup you would build yourself goes in with `POST $BASE/api/v1/inbox` (coin, side, entries, stop, targets, accounts, rationale, invalidation). From your key it is logged, not armed: he arms it.
 

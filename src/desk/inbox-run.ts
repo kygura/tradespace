@@ -8,7 +8,8 @@
 //   trigger     an armed setup whose trigger is met: the guards (max fires per window), then the decider (decider.ts),
 //               then a take goes through proposeOpen (guards, sizing, room, the setups log) with each account's mode:
 //               dry logs only, approve queues (Propr approval queue; Breakout phone ticket), auto sends (Propr)
-//   cadence     every SETUP_REVIEW_MINUTES (off by default) a desk_wake asks the routine to review and hydrate
+//   cadence     on SETUP_REVIEW_EVERY (by default the scan schedule's slots; "4h", a cron line or "off") a desk_wake
+//               asks the routine to review and hydrate the live setups; none live, no wake
 //
 // Every write to a setup is a compare-and-set against the version read, so his cancel or hold between the read and
 // the write wins, and a setup is marked fired before it is routed, so it is never routed twice.
@@ -18,6 +19,7 @@ import type { Severity } from "../watch/types.ts";
 import { brokerFactory, type Broker, type BrokerDeps } from "./broker.ts";
 import { readMaxAgeMin, type Decider, type DeciderInput, type PerpCtx } from "./decider.ts";
 import type { Fetch } from "../http.ts";
+import { describeCadence, formatTimeframe, reviewCadence, reviewDue, tfEnv, type Cadence } from "../timeframe.ts";
 import { hlContexts } from "../sources/hyperliquid.ts";
 import {
   changeInbox, freshRead, INBOX_STATE_KEY, LIVE_STATES, modeOf, readInbox, readInboxState, rrOf, triggerMet, triggerOf,
@@ -36,8 +38,8 @@ const numEnv = (env: Env, k: string, d: number, min: number, max: number) => {
 export interface InboxCfg {
   /** Wake the routine when the mark is within this % of an armed trigger. */
   nearPct: number;
-  /** A cadence wake every this many minutes; 0 is off. */
-  reviewMin: number;
+  /** When the routine gets a review wake: off, a fixed timeframe or a schedule's slots (SETUP_REVIEW_EVERY). */
+  review: Cadence;
   reviewSeverity: Severity;
   /** At most this many setups fire within windowMin. */
   maxFires: number;
@@ -55,10 +57,10 @@ export function inboxCfg(env: Env): InboxCfg {
   const cap = Number(env.SETUP_MAX_RISK_PCT?.trim() || NaN);
   return {
     nearPct: numEnv(env, "SETUP_NEAR_PCT", 1, 0.05, 20),
-    reviewMin: env.SETUP_REVIEW_MINUTES?.trim() === "0" ? 0 : numEnv(env, "SETUP_REVIEW_MINUTES", 0, 15, 10_080),
+    review: reviewCadence(env),
     reviewSeverity: sev === "low" || sev === "medium" ? sev : "high",
     maxFires: numEnv(env, "SETUP_MAX_FIRES", 2, 0, 20),
-    windowMin: numEnv(env, "SETUP_WINDOW_MINUTES", 360, 15, 10_080),
+    windowMin: tfEnv(env, ["SETUP_WINDOW", "SETUP_WINDOW_MINUTES"], 360, 15, 10_080),
     maxRiskPct: Number.isFinite(cap) && cap > 0 ? Math.min(10, cap) : null,
     readMaxAgeMin: readMaxAgeMin(env),
     autoWithoutRead: (["dry", "approve", "auto"] as const).find((m) => m === env.SETUP_AUTO_WITHOUT_READ?.trim().toLowerCase()) ?? "approve",
@@ -274,7 +276,7 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
 
       const fires = doc.items.filter((x) => x.fired && now - Date.parse(x.fired.at) < d.cfg.windowMin * 60_000).length;
       if (fires >= d.cfg.maxFires) {
-        await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "skipped", decision: { at, by: "guard", decision: "skip", reason: `${fires} setup(s) already fired in the last ${d.cfg.windowMin} min (max ${d.cfg.maxFires})`, accounts: null, holdUntil: null } }, at, "skipped by the max-fires window"));
+        await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "skipped", decision: { at, by: "guard", decision: "skip", reason: `${fires} setup(s) already fired in the last ${formatTimeframe(d.cfg.windowMin)} (max ${d.cfg.maxFires})`, accounts: null, holdUntil: null } }, at, "skipped by the max-fires window"));
         out.push(`setup ${s.id} skipped: max fires per window`);
         continue;
       }
@@ -330,15 +332,15 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
   }
 
   if (d.inspect) return out;
-  // cadence wake for the routine, any hour
-  const wakeDue = d.cfg.reviewMin > 0 && (!st.lastReviewWakeAt || now - Date.parse(st.lastReviewWakeAt) >= d.cfg.reviewMin * 60_000);
+  // cadence wake for the routine, any hour; nothing live, nothing to review (the scan's own wake covers new ideas)
+  const live = doc.items.filter((x) => LIVE_STATES.includes(x.state) || x.state === "open");
+  const wakeDue = live.length > 0 && reviewDue(d.cfg.review, now, st.lastReviewWakeAt ? Date.parse(st.lastReviewWakeAt) : null);
   let lastReviewWakeAt = st.lastReviewWakeAt;
   if (wakeDue) {
-    const live = doc.items.filter((x) => LIVE_STATES.includes(x.state) || x.state === "open");
     const list = live.slice(0, 12).map((x) => `${x.id} ${x.state} ${x.side} ${x.coin}${x.annotations.length ? ` (${x.annotations.length} notes)` : ""}`).join("; ");
     const ok = await d.wake({
       id: `setup-review-${now}`, severity: d.cfg.reviewSeverity,
-      text: `Setup review (every ${d.cfg.reviewMin} min): ${live.length ? `${live.length} live or open: ${list}.` : "no live setups."} Research each one and write a fresh setup_read (verdict, bias, confidence, size_mult, thesis; annotations for the detail), and submit new setups worth watching.`,
+      text: `Setup review (${describeCadence(d.cfg.review)}): ${live.length} live or open: ${list}. Research each one and write a fresh setup_read (verdict, bias, confidence, size_mult, thesis; annotations for the detail), and submit new setups worth watching.`,
       detail: { type: "setup_review", setups: live.map((x) => x.id) },
     });
     if (ok) lastReviewWakeAt = at;

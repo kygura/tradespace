@@ -22,9 +22,8 @@ also in git.
    accounts (empty: every enabled one), optional trigger, expiry (default 72 h), risk cap, R:R bar, rationale and
    invalidation. Armed by default.
 2. The next desk poll sizes it per account (`preview`), nothing sent.
-3. Near the trigger (`SETUP_NEAR_PCT`, default 1%) the desk wakes the routine once (`setup_near`). On a cadence
-   (`SETUP_REVIEW_MINUTES`, off by default; 30, 60 or 1440 are the usual) it wakes it for every live setup
-   (`setup_review`).
+3. Near the trigger (`SETUP_NEAR_PCT`, default 1%) the desk wakes the routine once (`setup_near`). On the review
+   cadence it wakes it with every live setup (`setup_review`); with nothing live there is no review wake.
 4. The routine researches and writes `setup_read`: verdict go, hold or skip; bias; confidence 0 to 1; size_mult 0.1
    to 1; thesis; invalidation; evidence; sources. Annotations carry the long-form narrative.
 5. At the trigger the desk asks the decider (`docs/decider.md`), re-reads the live price, and on a take marks the setup
@@ -35,6 +34,19 @@ also in git.
      (default `approve`).
 6. `trade_fill`, `trade_close` record what happened; `trade_log` records a trade taken elsewhere.
 
+## Timing settings
+
+Every duration is written as a timeframe: `15m`, `30m`, `1h`, `4h`, `1d`, `1w`, or in words (`30 minutes`, `4 hours`,
+`1h30m`). A bare number still reads as minutes, and the old `*_MINUTES` names still work when the new one isn't set.
+
+| Setting | Default | What it sets |
+|---|---|---|
+| `SETUP_REVIEW_EVERY` | the scan schedule | When the routine gets a review wake. Unset follows `SCAN_TIMES` (else the scan cron, 01:05 … 21:05 UTC: 2h apart overnight, 4h by day). Also takes a timeframe (`4h`), a cron line (`0 */4 * * *`), `HH:MM` slots or `off`. |
+| `SETUP_READ_MAX_AGE` | longest review gap + 30m | How long a read stays fresh; `4h30m` on the scan schedule, `3h` with reviews off. |
+| `SETUP_WINDOW` | `6h` | The window `SETUP_MAX_FIRES` counts over. |
+| `SETUP_HOLD` | `15m` | How long a hold waits before the routine is asked again. |
+| `SETUP_RULES_CONTEXT_MAX_AGE` | `4h` | How fresh an annotation must be when `SETUP_RULES_REQUIRE_CONTEXT=1`. |
+
 A limit's default trigger sits 0.25% before its nearest entry, so the ladder goes in resting. Rungs the price already
 went through are dropped; if all are, the entry goes in at market after the live re-check.
 
@@ -42,7 +54,7 @@ went through are dropped; if all are, the entry goes in at market after the live
 
 - The desk's own entry guards and sizing (stop distance against the 1h ATR, limit through the mid, entries a day,
   open trades, daily loss and the drawdown floor per account policy).
-- `SETUP_MAX_FIRES` setups (default 2) per `SETUP_WINDOW_MINUTES` (default 360).
+- `SETUP_MAX_FIRES` setups (default 2) per `SETUP_WINDOW` (default `6h`).
 - `SETUP_MAX_RISK_PCT` and the setup's own `max_risk_pct`: a ticket over the cap is refused.
 - The read's `size_mult` and the decider's `risk_scale` only shrink risk; nothing raises it above the account policy.
 - Live re-check before routing: no price holds, past the stop skips, more than `SETUP_NEAR_PCT` away from the trigger

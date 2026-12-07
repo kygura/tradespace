@@ -37,9 +37,10 @@ start = "mkdir -p /data/desk && bun run desk"
 # GET /api/v1/setups for the routine); no ledger ticket, no phone push, no firm call. The owner places them by hand.
 # The setups inbox (docs/setups-mcp.md, docs/decider.md) runs inside this loop every poll. While DESK_DRY = "1" an
 # account in approve or auto mode still sends nothing. Optional, set by the owner: SETUP_DECIDER (rules | llm |
-# external), SETUP_READ_MAX_AGE_MIN, SETUP_READ_MIN_CONFIDENCE, SETUP_AUTO_WITHOUT_READ, SETUP_REVIEW_MINUTES,
-# SETUP_NEAR_PCT, SETUP_MAX_FIRES, SETUP_WINDOW_MINUTES, SETUP_MAX_RISK_PCT, SETUP_RULES_MIN_RR,
-# SETUP_RULES_MAX_FUNDING_BPS. Live sends also need the firm's own flags (PROPR_LIVE, PROPR_API_KEY, PROPR_ACCOUNT_ID).
+# external), SETUP_REVIEW_EVERY, SETUP_READ_MAX_AGE, SETUP_READ_MIN_CONFIDENCE, SETUP_AUTO_WITHOUT_READ,
+# SETUP_NEAR_PCT, SETUP_MAX_FIRES, SETUP_WINDOW, SETUP_HOLD, SETUP_MAX_RISK_PCT, SETUP_RULES_MIN_RR,
+# SETUP_RULES_MAX_FUNDING_BPS. Durations are timeframes ("30m", "4h", "1d", "4 hours"); SETUP_REVIEW_EVERY defaults to
+# the scan schedule (SCAN_TIMES, else 01:05 … 21:05 UTC) and also takes a cron line or "off". Live sends also need the firm's own flags (PROPR_LIVE, PROPR_API_KEY, PROPR_ACCOUNT_ID).
 [services.desk.env]
 DESK_STATE_DIR = "/data/desk"
 DESK_DECIDER = "routine"

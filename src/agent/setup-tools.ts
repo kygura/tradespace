@@ -109,7 +109,7 @@ export const SETUP_TOOLS: Tool[] = [
     name: "setup_read",
     title: "Write the structured read on a setup",
     description:
-      "The research distilled into what the desk acts on at the trigger: verdict (go, hold, skip), bias (long, short, neutral), confidence 0 to 1, size_mult 0.1 to 1 (scales each ticket's risk down; never above the account's policy), the thesis, the invalidation, evidence lines (funding, OI, liquidation map, positioning, news) and sources. The newest read replaces the last. At the trigger the desk skips on skip or a bias against the side, holds on hold or a confidence under its bar, and otherwise takes with the size scaled. An auto account sends only with a fresh read (SETUP_READ_MAX_AGE_MIN, default 180); without one it falls back to approve. Nothing is sent by this call.",
+      "The research distilled into what the desk acts on at the trigger: verdict (go, hold, skip), bias (long, short, neutral), confidence 0 to 1, size_mult 0.1 to 1 (scales each ticket's risk down; never above the account's policy), the thesis, the invalidation, evidence lines (funding, OI, liquidation map, positioning, news) and sources. The newest read replaces the last. At the trigger the desk skips on skip or a bias against the side, holds on hold or a confidence under its bar, and otherwise takes with the size scaled. An auto account sends only with a fresh read (SETUP_READ_MAX_AGE; by default until the next review wake, plus 30m); without one it falls back to approve. Nothing is sent by this call.",
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(ReadSchema),
