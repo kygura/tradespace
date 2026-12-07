@@ -1,0 +1,125 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ProprClient } from "../src/exec/propr.ts";
+import { loadState, setBalance } from "../src/desk/ledger.ts";
+import { syncPropr } from "../src/desk/main.ts";
+import { discoverPropr, mergePropr, planOf, PROPR_POLICY } from "../src/desk/propr-accounts.ts";
+import { loadAccounts, parseLastRead } from "../src/desk/rules.ts";
+import type { DeskAccount } from "../src/desk/types.ts";
+
+const KEY = "pk_test_abcdefghijklmnop";
+const NOW = Date.parse("2026-12-07T15:00:00Z");
+const ID = "urn:prp-account:01JABCDEF10KPRO";
+
+/** A fake Propr API that records every method and path it is asked for. */
+function api(attempts: unknown[], accounts: Record<string, unknown>) {
+  const calls: string[] = [];
+  const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = new URL(String(input));
+    calls.push(`${init?.method ?? "GET"} ${decodeURIComponent(u.pathname)}`);
+    if (u.pathname.endsWith("/challenge-attempts")) return new Response(JSON.stringify({ data: attempts }), { status: 200 });
+    const id = decodeURIComponent(u.pathname.split("/accounts/")[1] ?? "");
+    return id in accounts ? new Response(JSON.stringify(accounts[id]), { status: 200 }) : new Response("{}", { status: 404 });
+  }) as typeof fetch;
+  return { client: new ProprClient(KEY, undefined, f), calls };
+}
+
+describe("Propr accounts from the API", () => {
+  test("an active 10K Pro challenge becomes a desk account with the Pro rules and its live balance, by GETs only", async () => {
+    const { client, calls } = api(
+      [
+        { accountId: ID, status: "active", initialBalance: "10000", challenge: { name: "Explorer 1-Step Pro 10K" } },
+        { accountId: "urn:prp-account:OLD", status: "failed", initialBalance: "5000" },
+      ],
+      { [ID]: { balance: "10000", marginBalance: "10000", totalUnrealizedPnl: "0" } },
+    );
+    const r = await discoverPropr(client, { env: {}, now: NOW });
+    expect(r.notes).toEqual([]);
+    expect(r.accounts).toHaveLength(1);
+    const a = r.accounts[0]!;
+    expect([a.id, a.platform, a.broker, a.plan, a.size, a.stage, a.enabled, a.proprAccountId]).toEqual(["propr-ef10kpro", "propr", "propr", "pro", 10_000, "eval", true, ID]);
+    expect(a.label).toBe("Propr 10K Pro (ef10kpro)");
+    expect([a.rules.targetPct, a.rules.maxDdPct, a.rules.dailyLossPct, a.rules.resetOffsetMin, a.rules.ddType]).toEqual([12, 5, 3, 0, "static"]);
+    expect(a.policy).toEqual(PROPR_POLICY);
+    expect(a.lastRead).toEqual({ balance: 10_000, equity: 10_000, dayStartBalance: 10_000, readAt: new Date(NOW).toISOString() });
+    expect(calls.every((c) => c.startsWith("GET "))).toBe(true);
+  });
+
+  test("with the plan unnamed it takes PROPR_PLAN, else the strictest floor, and says so", async () => {
+    const { client } = api([{ accountId: ID, status: "active", initialBalance: "10000" }], { [ID]: { balance: "9900" } });
+    const strict = await discoverPropr(client, { env: {}, now: NOW });
+    expect([strict.accounts[0]!.plan, strict.accounts[0]!.rules.maxDdPct]).toEqual(["turbo", 3]);
+    expect(strict.notes[0]).toContain("strictest floor");
+    const named = await discoverPropr(client, { env: { PROPR_PLAN: "pro" }, now: NOW });
+    expect(named.accounts[0]!.plan).toBe("pro");
+    expect(named.notes[0]).toContain("PROPR_PLAN");
+  });
+
+  test("a passed account is funded; an unreadable balance leaves the account in without a read", async () => {
+    const { client } = api([{ accountId: ID, status: "passed", initialBalance: "25000", challenge: { type: "classic" } }], {});
+    const r = await discoverPropr(client, { env: {}, now: NOW });
+    expect([r.accounts[0]!.stage, r.accounts[0]!.rules.targetPct, r.accounts[0]!.lastRead]).toEqual(["funded", null, undefined]);
+    expect(r.notes[0]).toContain("balance unreadable");
+    expect(r.notes.join(" ")).not.toContain(KEY);
+  });
+
+  test("plan words: one plan named counts, two or none do not", () => {
+    expect(planOf({ challenge: { name: "1-Step Turbo" } })).toBe("turbo");
+    expect(planOf({ challenge: { name: "Pro or Classic" } })).toBe(null);
+    expect(planOf({ challenge: { name: "Professional" } })).toBe(null);
+  });
+
+  test("merge adds new accounts, refreshes known ones and disables those the API stopped listing", () => {
+    const base = loadAccounts();
+    const list: DeskAccount[] = [...base];
+    const mk = (id: string, balance: number): DeskAccount => ({ ...base[0]!, id, platform: "propr", broker: "propr", proprAccountId: `urn:${id}`, lastRead: { balance, equity: balance, dayStartBalance: balance, readAt: new Date(NOW).toISOString() } });
+    expect(mergePropr(list, [mk("propr-a", 10_000), mk("propr-b", 5000)])).toEqual({ added: ["propr-a", "propr-b"], dropped: [] });
+    expect(mergePropr(list, [mk("propr-a", 10_100)])).toEqual({ added: [], dropped: ["propr-b"] });
+    expect(list.find((a) => a.id === "propr-a")!.lastRead!.balance).toBe(10_100);
+    expect(list.find((a) => a.id === "propr-b")!.enabled).toBe(false);
+    expect(list.filter((a) => a.platform === "breakout").every((a) => a.enabled)).toBe(true);
+  });
+
+  test("syncPropr: without a key it changes nothing and says why; with the block off it does nothing", async () => {
+    const lines: string[] = [];
+    const d = { env: {}, accounts: loadAccounts(), propr: { fromApi: true, policy: {} }, ctx: { journal: (l: string) => void lines.push(l), now: () => NOW } } as unknown as Parameters<typeof syncPropr>[0];
+    expect(await syncPropr(d, null)).toEqual([]);
+    expect(lines[0]).toContain("PROPR_API_KEY is not set");
+    const { client } = api([{ accountId: ID, status: "active", initialBalance: "10000", challenge: { name: "Pro" } }], { [ID]: { balance: "10000" } });
+    expect(await syncPropr(d, client)).toEqual(["propr-ef10kpro"]);
+    expect(d.accounts.map((a) => a.id)).toContain("propr-ef10kpro");
+    const off = { ...d, accounts: loadAccounts(), propr: { fromApi: false, policy: {} } };
+    expect(await syncPropr(off, client)).toEqual([]);
+    expect(off.accounts.some((a) => a.platform === "propr")).toBe(false);
+  });
+});
+
+describe("ledger seeded from the firm's last read", () => {
+  const ctx = (now: number, accounts = loadAccounts()) => ({ dir: mkdtempSync(join(tmpdir(), "desk-")), now: () => now, accounts, mirror: null });
+
+  test("a new Breakout ledger starts at the dashboard figures, with the day start the daily limit is measured from", () => {
+    const c = ctx(Date.parse("2026-12-07T14:00:00Z"));
+    const s = loadState("breakout-10k-pro", c);
+    expect([s.balance, s.equity, s.dayStartBalance]).toEqual([9773.96, 9773.96, 9773.96]);
+    expect(loadState("breakout-25k-pro", c).balance).toBe(24496.65);
+  });
+
+  test("an older ledger is replaced by a newer read while flat; a later write wins over the read", () => {
+    const start = Date.parse("2026-12-07T01:00:00Z");
+    const accounts = loadAccounts();
+    const c = { ...ctx(start, []), accounts: accounts.map(({ lastRead: _, ...a }) => a) };
+    setBalance("breakout-10k-pro", 10_000, undefined, c); // what an old desk wrote at 01:00
+    const later = { ...c, accounts, now: () => Date.parse("2026-12-07T14:00:00Z") };
+    expect(loadState("breakout-10k-pro", later).balance).toBe(9773.96);
+    const after = { ...later, now: () => Date.parse("2026-12-07T15:00:00Z") };
+    setBalance("breakout-10k-pro", 9800, undefined, after, 9773.96);
+    expect([loadState("breakout-10k-pro", after).balance, loadState("breakout-10k-pro", after).dayStartBalance]).toEqual([9800, 9773.96]);
+  });
+
+  test("lastRead parsing: equity and day start default to the balance; a bad date fails loudly", () => {
+    expect(parseLastRead({ balance: 9773.96, readAt: "2026-12-07T13:31Z" })).toEqual({ balance: 9773.96, equity: 9773.96, dayStartBalance: 9773.96, readAt: "2026-12-07T13:31:00.000Z" });
+    expect(() => parseLastRead({ balance: 1, readAt: "soon" })).toThrow(/readAt/);
+  });
+});

@@ -55,6 +55,8 @@ export interface DeskConfig {
   accounts: DeskAccount[];
   proprEvalPrices: Record<string, number | null>;
   payoutSplitPct: number;
+  /** Propr accounts come from its API (src/desk/propr-accounts.ts) when fromApi; policy overrides the defaults. */
+  propr: { fromApi: boolean; policy: Partial<DeskAccount["policy"]> };
 }
 
 const fail = (m: string): never => {
@@ -83,7 +85,21 @@ export function parseAccount(raw: unknown): DeskAccount {
   };
   if (policy.riskPctPerTrade > 2) fail(`${w("policy.riskPctPerTrade")} ${policy.riskPctPerTrade}% is too high for an evaluation`);
   const plan = str(r.plan, w("plan"));
-  return { id, label: str(r.label, w("label")), platform, broker, plan, size: num(r.size, w("size")), stage, rules: rulesFor(platform, plan, stage), policy, enabled: r.enabled !== false };
+  const lastRead = parseLastRead(r.lastRead, w("lastRead"));
+  return { id, label: str(r.label, w("label")), platform, broker, plan, size: num(r.size, w("size")), stage, rules: rulesFor(platform, plan, stage), policy, enabled: r.enabled !== false, ...(lastRead ? { lastRead } : {}) };
+}
+
+/** `lastRead` as the owner copied it from the firm's dashboard: balance, equity (defaults to balance), the day-start
+ * balance the firm's daily limit is measured from (defaults to balance) and when it was read. Absent: none. */
+export function parseLastRead(raw: unknown, what = "lastRead"): DeskAccount["lastRead"] | undefined {
+  if (raw == null) return undefined;
+  const r = raw as Record<string, unknown>;
+  const balance = num(r.balance, `${what}.balance`);
+  const readAt = str(r.readAt, `${what}.readAt`);
+  if (!Number.isFinite(Date.parse(readAt))) fail(`${what}.readAt must be a date, got ${JSON.stringify(readAt)}`);
+  const equity = r.equity == null ? balance : num(r.equity, `${what}.equity`);
+  const dayStartBalance = r.dayStartBalance == null ? balance : num(r.dayStartBalance, `${what}.dayStartBalance`);
+  return { balance, equity, dayStartBalance, readAt: new Date(Date.parse(readAt)).toISOString() };
 }
 
 /** Read radar/desk-accounts.json; throws on any bad field or duplicate id. */
@@ -99,7 +115,14 @@ export function loadDeskConfig(path = ACCOUNTS_PATH): DeskConfig {
   const prices: Record<string, number | null> = {};
   for (const [k, v] of Object.entries((j.proprEvalPrices ?? {}) as Record<string, unknown>)) prices[k] = typeof v === "number" && v > 0 ? v : null;
   const split = j.payoutSplitPct === undefined ? 80 : num(j.payoutSplitPct, "payoutSplitPct");
-  return { accounts, proprEvalPrices: prices, payoutSplitPct: split };
+  const pr = (j.propr ?? {}) as Record<string, unknown>;
+  const pp = (pr.policy ?? {}) as Record<string, unknown>;
+  const policy: Partial<DeskAccount["policy"]> = {};
+  for (const key of ["riskPctPerTrade", "maxOpenTrades", "bufferPct", "minRR", "protectNearTargetPct"] as const) if (pp[key] !== undefined) policy[key] = num(pp[key], `propr.policy.${key}`, key === "bufferPct" || key === "protectNearTargetPct" ? -1 : 0);
+  if (pp.eventBlackout !== undefined) policy.eventBlackout = pp.eventBlackout === true;
+  if ((policy.riskPctPerTrade ?? 0) > 2) fail(`propr.policy.riskPctPerTrade ${policy.riskPctPerTrade}% is too high for an evaluation`);
+  if (accounts.some((a) => a.platform === "propr") && pr.fromApi === true) fail("propr.fromApi is on: remove the Propr entries from accounts, the API lists them");
+  return { accounts, proprEvalPrices: prices, payoutSplitPct: split, propr: { fromApi: pr.fromApi === true, policy } };
 }
 
 export const loadAccounts = (path = ACCOUNTS_PATH): DeskAccount[] => loadDeskConfig(path).accounts;

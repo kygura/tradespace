@@ -1,0 +1,133 @@
+// Propr accounts come from Propr's API, not from radar/desk-accounts.json: every challenge or funded account the key can
+// see (GET /challenge-attempts, then GET /accounts/{id} for its balance). Read only: this module makes GET calls and
+// nothing else, so it cannot place, change or cancel an order whatever the broker or PROPR_LIVE say. The key is the
+// PROPR_API_KEY secret, sent only in the X-API-Key header by ProprClient and scrubbed from every error.
+import type { Fetch } from "../http.ts";
+import { ProprClient, proprBaseUrl, scrub } from "../exec/propr.ts";
+import { DD } from "../journal/firms.ts";
+import { rulesFor } from "./rules.ts";
+import type { DeskAccount, Stage } from "./types.ts";
+
+type Env = Record<string, string | undefined>;
+type Policy = DeskAccount["policy"];
+/** What the desk reads from Propr. Only GETs, so the type itself keeps order calls out of reach. */
+export type ProprReader = Pick<ProprClient, "activeAttempts" | "account">;
+
+/** Defaults for every Propr account the API returns (radar/desk-accounts.json's "propr" block can override them). */
+export const PROPR_POLICY: Policy = { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2, eventBlackout: true };
+
+const n = (v: unknown): number | null => {
+  const x = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+  return Number.isFinite(x) ? x : null;
+};
+const first = (o: Record<string, unknown>, keys: string[]) => {
+  for (const k of keys) {
+    const v = n(o[k]);
+    if (v != null) return v;
+  }
+  return null;
+};
+
+/** The plan (classic | pro | turbo) from the attempt's own words (challenge name, type, slug...). Unknown → null. */
+export function planOf(attempt: Record<string, unknown>): string | null {
+  const text = JSON.stringify([attempt.challenge ?? null, attempt.challengeName, attempt.name, attempt.type, attempt.plan, attempt.program]).toLowerCase();
+  const hits = Object.keys(DD).filter((p) => new RegExp(`\\b${p}\\b`).test(text));
+  return hits.length === 1 ? hits[0]! : null;
+}
+
+/** With the plan unknown, the strictest floor of the plans Propr sells, so the desk never sizes against a floor lower
+ * than the real one. */
+const STRICTEST = Object.entries(DD).sort((a, b) => a[1] - b[1])[0]![0];
+
+const stageOf = (status: unknown): Stage => (status === "active" ? "eval" : "funded");
+const short = (id: string) => id.replace(/^urn:prp-account:/, "").slice(-8).toLowerCase();
+const k = (usd: number) => (usd >= 1000 ? `${Math.round(usd / 1000)}K` : `$${usd}`);
+
+export interface ProprDiscovery {
+  accounts: DeskAccount[];
+  /** Plain-language notes for the journal (plan unknown, a balance unreadable...). Never holds the key. */
+  notes: string[];
+}
+
+/** Every tradable Propr account as a DeskAccount, its balance as `lastRead` (read now). `env.PROPR_PLAN` overrides the
+ * plan for accounts whose plan the API does not name. */
+export async function discoverPropr(client: ProprReader, o: { env: Env; policy?: Partial<Policy>; now: number }): Promise<ProprDiscovery> {
+  const notes: string[] = [];
+  const policy = { ...PROPR_POLICY, ...(o.policy ?? {}) };
+  const attempts = await client.activeAttempts();
+  const accounts: DeskAccount[] = [];
+  for (const at of attempts) {
+    const proprAccountId = String(at.accountId ?? "");
+    if (!proprAccountId) continue;
+    const challenge = (at.challenge ?? {}) as Record<string, unknown>;
+    const size = first(at, ["initialBalance", "startingBalance", "accountSize"]) ?? first(challenge, ["initialBalance", "startingBalance", "accountSize"]);
+    if (!size || size <= 0) {
+      notes.push(`Propr account ${short(proprAccountId)}: starting balance not in Propr's answer, left out`);
+      continue;
+    }
+    const named = planOf(at);
+    const fallback = o.env.PROPR_PLAN?.trim().toLowerCase();
+    const plan = named ?? (fallback && fallback in DD ? fallback : STRICTEST);
+    if (!named) notes.push(`Propr account ${short(proprAccountId)}: plan not named by the API, using ${plan}${fallback && fallback in DD ? " (PROPR_PLAN)" : " (strictest floor)"}`);
+    const stage = stageOf(at.status);
+    let lastRead: DeskAccount["lastRead"];
+    try {
+      const a = await client.account(proprAccountId);
+      const balance = first(a, ["balance"]);
+      if (balance != null && balance > 0) {
+        const upnl = first(a, ["totalUnrealizedPnl"]) ?? 0;
+        const iso = first(a, ["isolatedPositionMargin"]) ?? 0;
+        const equity = Math.min(...[first(a, ["marginBalance", "equity"]), balance + upnl + iso].filter((x): x is number => x != null));
+        const dayStartBalance = first(a, ["dayStartBalance", "startOfDayBalance", "dailyStartBalance"]) ?? balance;
+        lastRead = { balance, equity, dayStartBalance, readAt: new Date(o.now).toISOString() };
+      } else notes.push(`Propr account ${short(proprAccountId)}: balance missing from Propr's answer`);
+    } catch (e) {
+      notes.push(`Propr account ${short(proprAccountId)}: balance unreadable (${scrub(e instanceof Error ? e.message : String(e))})`);
+    }
+    const label = `Propr ${k(size)} ${plan[0]!.toUpperCase()}${plan.slice(1)}${stage === "funded" ? " funded" : ""} (${short(proprAccountId)})`;
+    accounts.push({
+      id: `propr-${short(proprAccountId)}`,
+      label,
+      platform: "propr",
+      broker: "propr",
+      plan,
+      size,
+      stage,
+      rules: rulesFor("propr", plan, stage),
+      policy,
+      enabled: true,
+      proprAccountId,
+      ...(lastRead ? { lastRead } : {}),
+    });
+  }
+  return { accounts, notes };
+}
+
+/** The reader from the environment, or null without PROPR_API_KEY. */
+export function proprReader(env: Env, f: Fetch = fetch): ProprReader | null {
+  const key = env.PROPR_API_KEY?.trim();
+  return key ? new ProprClient(key, proprBaseUrl(env.PROPR_API_URL), f) : null;
+}
+
+/** Put the discovered accounts into the desk's account list in place (the ledger and the tools hold the same array):
+ * new ones are added, known ones get the fresh read and rules, Propr accounts the API no longer lists are disabled. */
+export function mergePropr(list: DeskAccount[], found: DeskAccount[]): { added: string[]; dropped: string[] } {
+  const added: string[] = [];
+  const dropped: string[] = [];
+  const ids = new Set(found.map((a) => a.id));
+  for (const a of found) {
+    const i = list.findIndex((x) => x.id === a.id);
+    if (i < 0) {
+      list.push(a);
+      added.push(a.id);
+    } else list[i] = a;
+  }
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i]!;
+    if (a.proprAccountId && !ids.has(a.id) && a.enabled) {
+      list[i] = { ...a, enabled: false };
+      dropped.push(a.id);
+    }
+  }
+  return { added, dropped };
+}

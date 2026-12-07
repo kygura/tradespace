@@ -7,7 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BetaMessage } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import type { LedgerState } from "../src/desk/ledger.ts";
-import { budgetMode, createSpend, fingerprint, loopConfig, parseScreen, route, skipReason, tick, upkeepAlerts, wakeTriggers, type Snap, type Trigger, type WakeIn } from "../src/desk/loop.ts";
+import { budgetMode, createSpend, fingerprint, loopConfig, parseScreen, route, routinePlan, skipReason, tick, upkeepAlerts, wakeTriggers, type DeskWake, type Snap, type Trigger, type WakeIn } from "../src/desk/loop.ts";
+import { ticketTakes } from "../src/desk/main.ts";
+import { freshTakes, takeIntent } from "../src/desk/verdicts.ts";
+import { MemoryKv } from "../src/journal/store.ts";
+import { recordVerdicts, type VerdictRecord } from "../src/verdicts/record.ts";
 import { parseAccount } from "../src/desk/rules.ts";
 import type { DeskCtx, Radar } from "../src/desk/tools.ts";
 import type { DeskAccount, Ticket } from "../src/desk/types.ts";
@@ -174,7 +178,7 @@ function scripted(answers: BetaMessage[]) {
   return { call, asked };
 }
 
-const deps = (f: ReturnType<typeof deskFixture>, call: MessagesStream | null, file: string | null = null) => ({ cfg: loopConfig({}), ctx: f.ctx, spend: createSpend(file, () => NOW), call, thesis: () => "", journalTail: () => "" });
+const deps = (f: ReturnType<typeof deskFixture>, call: MessagesStream | null, file: string | null = null) => ({ cfg: loopConfig({ DESK_DECIDER: "api" }), ctx: f.ctx, spend: createSpend(file, () => NOW), call, thesis: () => "", journalTail: () => "" });
 const radarWake: Trigger = { tier: "soft", kind: "radar", key: "idea:BTC:long:flush_reversion", reason: "radar: BTC long" };
 
 describe("tick", () => {
@@ -214,7 +218,7 @@ describe("tick", () => {
   test("the turn cap ends a decider that keeps calling tools", async () => {
     const f = deskFixture();
     const loop = Array.from({ length: 20 }, (_, i) => msg([{ type: "tool_use", id: `u${i}`, name: "get_radar", input: {} }], "tool_use"));
-    const d = { ...deps(f, scripted(loop).call), cfg: { ...loopConfig({}), maxTurns: 3 } };
+    const d = { ...deps(f, scripted(loop).call), cfg: { ...loopConfig({ DESK_DECIDER: "api" }), maxTurns: 3 } };
     const r = await tick(d, [{ tier: "hard", kind: "manual", key: "manual", reason: "manual" }]);
     expect(r.ran).toBe("decider");
     expect(f.lines.at(-1)).toContain("max_turns");
@@ -223,7 +227,7 @@ describe("tick", () => {
   test("an exhausted budget calls nothing", async () => {
     const f = deskFixture();
     const s = scripted([]);
-    const d = { ...deps(f, s.call), cfg: { ...loopConfig({}), dailyBudgetUsd: 0 } };
+    const d = { ...deps(f, s.call), cfg: { ...loopConfig({ DESK_DECIDER: "api" }), dailyBudgetUsd: 0 } };
     expect((await tick(d, [{ tier: "hard", kind: "bigmove", key: "b", reason: "big" }])).ran).toBe("none");
     expect(s.asked).toEqual([]);
   });
@@ -255,5 +259,96 @@ describe("upkeep alerts", () => {
     const out = upkeepAlerts({ accounts: [bo], states: [deep], mids: { BTC: 99_000 }, now: NOW, expired: [], alerted });
     expect(out.map((a) => a.priority)).toEqual(["urgent"]);
     expect(out[0]!.title).toContain("DAILY");
+  });
+});
+
+// ---------- routine mode (the default): no model call, one desk_wake on the queue, takes become tickets ----------
+
+describe("routine mode", () => {
+  const routineDeps = (f: ReturnType<typeof deskFixture>, wakes: DeskWake[]) => ({ cfg: loopConfig({}), ctx: f.ctx, spend: createSpend(null, () => NOW), call: null, thesis: () => "", journalTail: () => "", wake: async (w: DeskWake) => (wakes.push(w), true) });
+  const hard = (kind: Trigger["kind"]): Trigger => ({ tier: "hard", kind, key: kind, reason: `${kind} happened` });
+
+  test("DESK_DECIDER defaults to routine; api needs saying", () => {
+    expect(loopConfig({}).decider).toBe("routine");
+    expect(loopConfig({ DESK_DECIDER: "API" }).decider).toBe("api");
+    expect(loopConfig({ DESK_DECIDER: "nonsense" }).decider).toBe("routine");
+  });
+
+  test("a hard trigger queues one high wake with the snapshot; nothing is called or spent", async () => {
+    const f = deskFixture();
+    const wakes: DeskWake[] = [];
+    const d = routineDeps(f, wakes);
+    const r = await tick(d, [hard("bigmove")]);
+    expect(r).toMatchObject({ ran: "routine", costUsd: 0 });
+    expect(wakes.length).toBe(1);
+    expect(wakes[0]!.severity).toBe("high");
+    expect(wakes[0]!.detail.snapshot).toContain("routine mode");
+    expect(d.spend.state.usd).toBe(0);
+    expect(f.lines.at(-1)).toContain("ROUTINE WAKE high");
+  });
+
+  test("watch signals and a flat-book review are not re-sent (the watch already wakes on those)", async () => {
+    const f = deskFixture();
+    const wakes: DeskWake[] = [];
+    const sig: Trigger = { tier: "soft", kind: "signal", key: "s1", reason: "oi spike" };
+    expect((await tick(routineDeps(f, wakes), [sig])).ran).toBe("none");
+    expect((await tick(routineDeps(f, wakes), [{ tier: "soft", kind: "review", key: "review", reason: "review" }])).ran).toBe("none");
+    expect(wakes).toEqual([]);
+  });
+
+  test("the hourly cap holds back a wake unless it is about open risk", () => {
+    const full = [NOW - 50 * MIN, NOW - 40 * MIN, NOW - 30 * MIN, NOW - 20 * MIN];
+    const o = { riskOpen: true, skip: null, wakeTimes: full, now: NOW, maxPerHour: 4 };
+    expect(routinePlan([hard("bigmove")], o).send).toBeNull();
+    expect(routinePlan([hard("stop")], o).send?.length).toBe(1);
+    expect(routinePlan([{ tier: "soft", kind: "move", key: "m", reason: "m" }], { ...o, wakeTimes: [] })).toMatchObject({ severity: "medium" });
+  });
+
+  test("a resting entry the market ran 1 ATR away from wakes once, re-arms under half an ATR", () => {
+    const armed = new Set<string>();
+    const t = { id: "T1", status: "sent", intent: { kind: "open", coin: "BTC", side: "long", entry: 99_000 } } as never;
+    const snap = (m: number): Snap => ({ at: NOW, mids: { BTC: m }, book: "b" });
+    const wi = (m: number): WakeIn => ({ cfg: loopConfig({}), last: snap(m), cur: snap(m), atr: { BTC: 500 }, accounts: [bo], states: [state({ pending: [t] })], radar: radar(), seen: {}, armed, lastReviewAt: NOW });
+    expect(wakeTriggers(wi(99_600)).map((x) => x.kind)).toEqual(["runaway"]);
+    expect(wakeTriggers(wi(99_600))).toEqual([]);
+    wakeTriggers(wi(99_100));
+    expect(wakeTriggers(wi(99_600)).map((x) => x.kind)).toEqual(["runaway"]);
+  });
+});
+
+describe("routine take verdicts become tickets", () => {
+  const v = (over: Partial<VerdictRecord> = {}): VerdictRecord => ({ id: "sig-1", coin: "BTC", kind: "oi_spike" as never, severity: "high", ts: new Date(NOW - 5 * MIN).toISOString(), px: 100_000, signalSide: "long", verdict: "take", side: "long", kill: 98_500, target: 103_500, reason: "reclaim of the range low", at: new Date(NOW - 2 * MIN).toISOString(), mark: 99_800, ...over });
+
+  test("only fresh, unseen takes with a kill and a target; oldest first", () => {
+    const items = [v({ id: "a", at: new Date(NOW - 3 * MIN).toISOString() }), v({ id: "b", verdict: "watch" }), v({ id: "c", at: new Date(NOW - 60 * MIN).toISOString() }), v({ id: "d", target: null }), v({ id: "e", at: new Date(NOW - 4 * MIN).toISOString() })];
+    const r = freshTakes(items, { "verdict:a": NOW }, NOW);
+    expect(r.take.map((x) => x.id)).toEqual(["e"]);
+    expect(r.skipped).toEqual([{ id: "d", why: "a take needs a kill and a target to be sized" }]);
+  });
+
+  test("the entry is a limit at the better of the judged mark and the mid: it never chases", () => {
+    expect(takeIntent(v(), 100_200)).toMatchObject({ orderType: "limit", entry: 99_800, stop: 98_500, targets: [103_500] });
+    expect(takeIntent(v(), 99_500).entry).toBe(99_500);
+    expect(takeIntent(v({ side: "short", kill: 101_500, target: 96_000 }), 100_200).entry).toBe(100_200);
+  });
+
+  test("a take recorded by the routine goes through proposeOpen to one ticket, once", async () => {
+    const f = deskFixture();
+    const kv = new MemoryKv(() => NOW);
+    await recordVerdicts(kv, [v({ mark: 100_000 })], new Date(NOW).toISOString());
+    const d = { kv, cfg: loopConfig({}), ctx: f.ctx, spend: createSpend(null, () => NOW), inspect: false };
+    const out = await ticketTakes(d);
+    expect(out.length).toBe(1);
+    expect(f.sent.length).toBe(1);
+    expect(f.sent[0]!.intent).toMatchObject({ kind: "open", coin: "BTC", side: "long", setup: "routine_oi_spike" });
+    expect(await ticketTakes(d)).toEqual([]);
+    expect(f.sent.length).toBe(1);
+  });
+
+  test("api or rules mode never reads verdicts", async () => {
+    const f = deskFixture();
+    const kv = new MemoryKv(() => NOW);
+    await recordVerdicts(kv, [v()], new Date(NOW).toISOString());
+    expect(await ticketTakes({ kv, cfg: loopConfig({ DESK_DECIDER: "api" }), ctx: f.ctx, spend: createSpend(null, () => NOW), inspect: false })).toEqual([]);
   });
 });

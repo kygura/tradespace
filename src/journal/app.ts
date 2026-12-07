@@ -53,6 +53,7 @@ import { approveAgentLadder, ladderOutcome } from "../core/propr.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { listSignals } from "../watch/queue.ts";
+import { readSetups } from "../desk/setups.ts";
 import { recordGate } from "../goals/gate-log.ts";
 import { getMacro, type MacroGate } from "../macro.ts";
 import { goalErrorResponse, goalService } from "../goals/service.ts";
@@ -888,6 +889,11 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         if (e instanceof InputError) return bad(e.message);
         throw e;
       }
+    }
+    // The desk's setups log (src/desk/setups.ts): every entry built or refused, newest first; GET /api/v1/setups too.
+    if (path === "/api/setups" && method === "GET") {
+      const q = new URL(req.url).searchParams;
+      return json(await readSetups(journal.kv, { account: q.get("account") ?? undefined, status: q.get("status") ?? undefined, limit: q.get("limit") ?? undefined }));
     }
     // The routine's verdicts and the raw signals, graded at read time (src/verdicts/read.ts); GET /api/v1/verdicts too.
     if (path === "/api/verdicts" && method === "GET") {

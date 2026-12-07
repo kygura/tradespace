@@ -43,7 +43,7 @@ const safeEqual = (x: string, y: string) => {
  * never the verdicts read, never close, never MCP, never any other /api/v1 route, never a trade scope. Off when unset or shorter than THESIS_KEY_MIN characters.
  */
 export const THESIS_KEY_MIN = 32;
-const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "macro_read", "windows_read", "goals_list", "goal_read", "goal_create", "goal_revise"]);
+const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "setups_list", "macro_read", "windows_read", "goals_list", "goal_read", "goal_create", "goal_revise"]);
 const THESIS_KEY_VIEW: KeyView = { id: "env:THESIS_AGENT_KEY", name: "THESIS_AGENT_KEY", scopes: ["journal:read", "journal:write"], created_at: "", revoked_at: null };
 
 function isThesisEnvKey(env: Record<string, string | undefined>, header: string | null): boolean {
@@ -88,6 +88,7 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
     return null;
   }
   if (/^\/api\/v1\/signals\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "signals_list", args: q() });
+  if (/^\/api\/v1\/setups\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "setups_list", args: q() });
   if (/^\/api\/v1\/signals\/ack\/?$/.test(path) && method === "POST") return body().then((b) => ({ tool: "signals_ack", args: b }));
   if (/^\/api\/v1\/verdicts\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "verdicts_list", args: q() });
   const p = /^\/api\/v1\/propr\/(account|positions|orders|ladder|cancel|close)\/?$/.exec(path);
@@ -161,8 +162,8 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     const envKey = isThesisEnvKey(env, auth);
     const key = envKey ? THESIS_KEY_VIEW : await keys.verify(auth);
     if (!key) return json({ error: "Send a valid API key: Authorization: Bearer tsk_..." }, 401, { "www-authenticate": 'Bearer realm="tradespace"' });
-    const envRefused = () => json({ error: "THESIS_AGENT_KEY only lists, reads and revises theses (GET /api/v1/thesis, GET /api/v1/thesis/:kind/:key, POST /api/v1/thesis/:kind/:key/revise), lists and acks radar signals (GET /api/v1/signals, POST /api/v1/signals/ack), reads the macro block (GET /api/v1/macro) and lists, reads, creates and revises goals (GET /api/v1/goals, GET /api/v1/goals/:id, POST /api/v1/goals, POST /api/v1/goals/:id/revise).", code: "thesis_key_scope" }, 403);
-    if (envKey && !/^\/api\/v1\/(thesis|signals|macro|goals)(\/|$)/.test(path)) return envRefused();
+    const envRefused = () => json({ error: "THESIS_AGENT_KEY only lists, reads and revises theses (GET /api/v1/thesis, GET /api/v1/thesis/:kind/:key, POST /api/v1/thesis/:kind/:key/revise), lists and acks radar signals (GET /api/v1/signals, POST /api/v1/signals/ack), lists the desk's setups (GET /api/v1/setups), reads the macro block (GET /api/v1/macro) and lists, reads, creates and revises goals (GET /api/v1/goals, GET /api/v1/goals/:id, POST /api/v1/goals, POST /api/v1/goals/:id/revise).", code: "thesis_key_scope" }, 403);
+    if (envKey && !/^\/api\/v1\/(thesis|signals|setups|macro|goals)(\/|$)/.test(path)) return envRefused();
 
     if (isMcp) return handleMcp(req, key, (tool, args) => invoke(tool, args, key, "mcp"));
 

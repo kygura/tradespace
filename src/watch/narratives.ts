@@ -128,6 +128,7 @@ export function eventDirection(e: Pick<RadarEvent, "kind" | "side" | "facts">): 
     case "sweep_c":
     case "sweep_abc":
     case "level_sweep":
+    case "range_break":
     case "narrative_crowded":
     case "crowded_asymmetry":
       return fromSide(e.side);

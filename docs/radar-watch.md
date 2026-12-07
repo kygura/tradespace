@@ -315,6 +315,7 @@ and cooldown; the log keeps 7 days. The numbers below are the defaults; `config.
 | `liq_burst` | `liqUsd` ($1M) OKX liquidations in 1h, `liqOneSided` (80%) one side | medium | 2 h |
 | `line_close` | a closed 1h/4h/1d bar beyond a line in zones.json | high | once per bar |
 | `level_sweep` | the scan's level sweep on a closed bar | medium | once per bar |
+| `range_break` | a closed 1h bar closes outside the high or low of the 24 closed 1h bars before it (ported from propr-desk's volatility wake; its other half, a bar's range in ATRs, is `move_2sigma`). Side: the break's direction | medium | once per bar |
 | `breadth` | the hourly breadth sweep flagged a market outside `radar/assets.json` (above) | low (never wakes) | each flag once per market per UTC day |
 | `novelty` | a closed daily bar set a price or funding feature beyond the market's whole history (above) | low with one feature (never wakes), medium with two or more | once per market per bar; 3 days per market; 3 a day |
 | `narrative_crowded` | an open narrative on the asset is nearing resolution and positioning is crowded the other way (below) | high when it's within 2 days or flagged and both funding and long/short agree, else medium | 6 h per narrative |
@@ -578,3 +579,15 @@ machine), `trap.ts` (trap score), `breadth.ts` (breadth sweep), `novelty.ts` and
 files and settings reads), `wake.ts` (wake policy and routine trigger), `src/watch-cli.ts` (service), `replay.ts` and `replay-cli.ts` (`bun run watch replay`). Deploy: `deploy/fly-watch.sh`,
 `fly.toml`, `deploy/watch.Dockerfile`. Fallback: `.github/workflows/watch.yml`. Tests:
 `test/watch.test.ts`, `test/watch-replay.test.ts`, `test/signal-queue.test.ts`, `test/breadth.test.ts`, `test/novelty.test.ts`, `test/assets.test.ts`, `test/narratives.test.ts`.
+
+## Wire shocks
+
+`src/watch/wire.ts`, ported from propr-desk's `agent/src/rss.ts` and retuned for crypto. Every 5 minutes the watch
+reads a few public RSS feeds (CNBC, MarketWatch, CoinDesk, two Google News searches; `RADAR_WIRE_FEEDS` overrides them,
+`off` turns them off) and matches each title against a fixed list of shock words: hack, exploit, drained, depeg,
+insolvency, bankruptcy, withdrawals halted, trading halt, circuit breaker, emergency meeting, default, sanctions,
+invasion, missile strike, blockade, embargo, delisting, seized, outage, and quantum only together with encryption,
+cryptography or bitcoin. Words that headline every day ("crash", "plunges", "tariffs") are left out. A new shock title
+under 45 minutes old queues one high `wire_shock` desk item (its headlines in `detail`), at most one per 30 minutes;
+the first read after a restart only learns what is already out. Like a high `desk_wake`, it wakes the routine past the
+10-minute floor instead of the hour gap, quiet hours included. No model reads the feeds.

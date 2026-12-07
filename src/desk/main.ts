@@ -5,7 +5,12 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { existsSync, mkdirSync, readFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
-import { kvFromEnv } from "../journal/store.ts";
+import { kvFromEnv, type Kv } from "../journal/store.ts";
+import { readVerdicts } from "../verdicts/record.ts";
+import { appendItems, deskItem } from "../watch/queue.ts";
+import { freshTakes, takeIntent, verdictKey } from "./verdicts.ts";
+import { proposeOpen } from "./tools.ts";
+import { appendSetups, type SetupEntry } from "./setups.ts";
 import { loadNarratives } from "../narratives-load.ts";
 import { emptyState, scan, type State } from "../scan.ts";
 import { hlCandles, hlMids } from "../sources/hyperliquid.ts";
@@ -15,8 +20,9 @@ import type { MessagesStream } from "../research/claude.ts";
 import { sendAll, sinksFromEnv } from "./alerts.ts";
 import { brokerFactory } from "./broker.ts";
 import { expireTickets, loadAll, loadState, markToMarket, recordTicket, setBalance, type LedgerCtx } from "./ledger.ts";
-import { bookKey, createSpend, loopConfig, tick, upkeepAlerts, wakeTriggers, type LoopConfig, type Snap, type Spend, type Trigger } from "./loop.ts";
-import { loadDeskConfig } from "./rules.ts";
+import { bookKey, createSpend, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger } from "./loop.ts";
+import { loadDeskConfig, type DeskConfig } from "./rules.ts";
+import { discoverPropr, mergePropr, proprReader, type ProprReader } from "./propr-accounts.ts";
 import type { DeskCtx, Interval, Market, Radar, RadarSignal } from "./tools.ts";
 import type { AlertSink, DeskAccount } from "./types.ts";
 
@@ -60,7 +66,10 @@ export function liveMarket(env: Env, cfg: Pick<LoopConfig, "scanMin">, coins: st
 export interface Desk {
   env: Env;
   dir: string;
+  /** No order leaves the desk: no ledger ticket, no phone push, no firm call. Setups still go to the log. */
   dry: boolean;
+  /** `--once`: nothing is written anywhere (no log, no journal file, no queue, nothing marked seen). */
+  inspect: boolean;
   accounts: DeskAccount[];
   cfg: LoopConfig;
   ledger: LedgerCtx;
@@ -70,10 +79,16 @@ export interface Desk {
   call: MessagesStream | null;
   thesisFile: string;
   journalFile: string;
+  /** The desk's store (Upstash): the signal queue its routine wakes go on, and the routine's verdicts. */
+  kv: Kv | null;
+  /** radar/desk-accounts.json's "propr" block: whether Propr accounts come from its API, and their policy. */
+  propr: DeskConfig["propr"];
 }
 
-/** Every piece wired from the environment. `dry`: tickets are built and printed, nothing is recorded or sent. */
-export function setupDesk(env: Env, o: { dry: boolean; market?: Market; call?: MessagesStream | null; now?: () => number }): Desk {
+/** Every piece wired from the environment. `dry`: tickets are built and logged to the setups log, nothing is recorded
+ * in the ledger, pushed or sent. `inspect` (`--once`): dry, and nothing is written at all. */
+export function setupDesk(env: Env, o: { dry: boolean; inspect?: boolean; market?: Market; call?: MessagesStream | null; kv?: Kv | null; now?: () => number }): Desk {
+  const inspect = !!o.inspect;
   const dir = env.DESK_STATE_DIR?.trim() || "state/desk";
   mkdirSync(dir, { recursive: true });
   const now = o.now ?? Date.now;
@@ -85,9 +100,9 @@ export function setupDesk(env: Env, o: { dry: boolean; market?: Market; call?: M
   const journalFile = join(dir, "journal.md");
   const thesisFile = join(dir, "THESIS.md");
   const journal = (line: string) => {
-    const l = `- ${new Date(now()).toISOString().slice(0, 16)}Z${o.dry ? " [dry]" : ""}: ${line.replace(/\n+/g, " ")}`;
+    const l = `- ${new Date(now()).toISOString().slice(0, 16)}Z${o.dry || inspect ? " [dry]" : ""}: ${line.replace(/\n+/g, " ")}`;
     console.log(l);
-    if (!o.dry) appendFileSync(journalFile, l + "\n");
+    if (!inspect) appendFileSync(journalFile, l + "\n");
   };
   const book = {
     states: () => loadAll(ledger),
@@ -98,10 +113,11 @@ export function setupDesk(env: Env, o: { dry: boolean; market?: Market; call?: M
     record: (t: Parameters<typeof recordTicket>[0]) => void recordTicket(t, ledger),
   };
   const spend = createSpend(join(dir, "spend.json"), now);
+  const kv = o.kv !== undefined ? o.kv : env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL ? kvFromEnv(env) : null;
   const ctx: DeskCtx = {
     accounts,
     book,
-    broker: brokerFactory({ book, sinks, dry: () => o.dry, env }),
+    broker: brokerFactory({ book, sinks, dry: () => o.dry || inspect, env }),
     market: o.market ?? liveMarket(env, cfg, deskCoins(), now),
     guards: cfg.guards,
     entries: spend.entries,
@@ -109,10 +125,69 @@ export function setupDesk(env: Env, o: { dry: boolean; market?: Market; call?: M
     thesisFile,
     path: { payoutSplitPct: conf.payoutSplitPct, proprEvalPrices: conf.proprEvalPrices },
     now,
+    ...(kv && !inspect ? { setups: (items: SetupEntry[]) => appendSetups(kv, items) } : {}),
   };
-  const key = env.ANTHROPIC_API_KEY?.trim();
+  // The API is called only on an explicit DESK_DECIDER=api: a key left in the environment spends nothing.
+  const key = cfg.decider === "api" ? env.ANTHROPIC_API_KEY?.trim() : undefined;
   const call = o.call !== undefined ? o.call : key ? anthropicStream(key) : null;
-  return { env, dir, dry: o.dry, accounts, cfg, ledger, sinks, spend, ctx, call, thesisFile, journalFile };
+  return { env, dir, dry: o.dry || inspect, inspect, accounts, cfg, ledger, sinks, spend, ctx, call, thesisFile, journalFile, kv, propr: conf.propr };
+}
+
+/** Read the Propr accounts from its API (GETs only) into the desk's account list. Without PROPR_API_KEY, or with the
+ * "propr" block off, nothing changes. A failed read keeps the accounts already known. */
+export async function syncPropr(d: Pick<Desk, "env" | "accounts" | "propr" | "ctx">, reader: ProprReader | null = proprReader(d.env)): Promise<string[]> {
+  if (!d.propr.fromApi) return [];
+  if (!reader) {
+    d.ctx.journal("Propr accounts: PROPR_API_KEY is not set, no Propr account on the desk");
+    return [];
+  }
+  try {
+    const r = await discoverPropr(reader, { env: d.env, policy: d.propr.policy, now: d.ctx.now() });
+    const m = mergePropr(d.accounts, r.accounts);
+    for (const x of r.notes) d.ctx.journal(x);
+    if (m.added.length) d.ctx.journal(`Propr accounts added from the API: ${m.added.join(", ")}`);
+    if (m.dropped.length) d.ctx.journal(`Propr accounts no longer listed by the API, disabled: ${m.dropped.join(", ")}`);
+    if (!r.accounts.length) d.ctx.journal("Propr accounts: the API lists no active challenge or funded account");
+    return r.accounts.map((a) => a.id);
+  } catch (e) {
+    d.ctx.journal(`Propr accounts: read failed, keeping the known ones (${String((e as Error).message).slice(0, 200)})`);
+    return [];
+  }
+}
+
+/** Routine mode: one `desk_wake` item on the signal queue. The watch sees it and wakes the routine. */
+export function queueWake(kv: Kv | null, now: () => number = Date.now) {
+  return async (w: DeskWake): Promise<boolean> => {
+    if (!kv) return false;
+    const at = new Date(now()).toISOString();
+    try {
+      await appendItems(kv, [deskItem({ id: w.id, kind: "desk_wake", severity: w.severity, coin: "", at, text: w.text, detail: w.detail })], at);
+      return true;
+    } catch (e) {
+      console.error("desk wake not queued:", (e as Error).message);
+      return false;
+    }
+  };
+}
+
+/** Routine mode: each fresh take verdict goes through proposeOpen (guards, sizing per account, a ticket each). One
+ * handled take is marked seen, so a restart never tickets it twice. */
+export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" | "inspect">): Promise<string[]> {
+  if (!d.kv || d.cfg.decider !== "routine") return [];
+  const doc = await readVerdicts(d.kv);
+  const { take, skipped } = freshTakes(doc.items, d.spend.state.seen, d.ctx.now());
+  const out: string[] = skipped.map((x) => `take ${x.id} not ticketed: ${x.why}`);
+  if (!d.inspect && skipped.length) d.spend.markSeen(skipped.map((x) => verdictKey(x)));
+  if (take.length) {
+    const mids = await d.ctx.market.mids();
+    for (const v of take) {
+      const r = await proposeOpen(d.ctx, takeIntent(v, mids[v.coin]));
+      out.push(`routine take ${v.coin} ${v.side} (${v.id}): ${r}`);
+      if (!d.inspect) d.spend.markSeen([verdictKey(v)]);
+    }
+  }
+  for (const line of out) d.ctx.journal(line);
+  return out;
 }
 
 export function anthropicStream(apiKey: string): MessagesStream {
@@ -128,9 +203,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function upkeep(d: Desk, mids: Record<string, number>, alerted: Set<string>): Promise<void> {
   const now = d.ctx.now();
   const dry = d.dry;
-  const expired = dry ? [] : expireTickets(now, d.ledger);
+  // Expiring tickets only tidies the desk's own ledger (tickets left from before dry mode), so dry mode does it too.
+  const expired = d.inspect ? [] : expireTickets(now, d.ledger);
   for (const t of expired) d.ctx.journal(`ticket ${t.id} on ${t.accountId} expired unconfirmed`);
-  if (!dry) {
+  // Reading balances changes nothing at the firm, so it runs in dry mode too (not under --once, which writes nothing).
+  if (!d.inspect) {
     for (const a of d.accounts.filter((x) => x.enabled)) {
       const b = d.ctx.broker(a);
       const live = b.refresh ? await b.refresh(a).catch(() => null) : null;
@@ -155,6 +232,10 @@ async function snapshot(d: Desk): Promise<Snap> {
   }
 }
 
+/** The routine's verdicts are read this often in routine mode. */
+const VERDICT_POLL_MS = 120_000;
+let lastVerdictRead = 0;
+
 /** Poll until something wants a look. A poll that fails is retried at the next one. */
 async function waitForWake(d: Desk, last: Snap, armed: Set<string>, alerted: Set<string>): Promise<Trigger[]> {
   for (;;) {
@@ -162,6 +243,10 @@ async function waitForWake(d: Desk, last: Snap, armed: Set<string>, alerted: Set
     try {
       const mids = await d.ctx.market.mids();
       await upkeep(d, mids, alerted);
+      if (d.ctx.now() - lastVerdictRead >= VERDICT_POLL_MS) {
+        lastVerdictRead = d.ctx.now();
+        await ticketTakes(d).catch((e) => console.error("verdicts:", (e as Error).message));
+      }
       const radar = await d.ctx.market.radar().catch(() => null);
       const states = d.ctx.book.states();
       const atr = Object.fromEntries(Object.entries(radar?.features ?? {}).map(([c, f]) => [c, f.atr1h]));
@@ -182,19 +267,25 @@ function serveHealth(env: Env) {
   if (self) setInterval(() => fetch(self, { signal: AbortSignal.timeout(10_000) }).catch(() => {}), 25_000);
 }
 
-/** `bun run desk` (forever) and `bun run desk --once` (one manual tick, dry: nothing recorded or sent). */
+/** `bun run desk` (forever) and `bun run desk --once` (one manual tick, nothing written anywhere). DESK_DRY=1 runs the
+ * full loop (routine wakes, takes handled once, the setups log) with no ledger ticket, phone push or firm call. */
 export async function runDesk(env: Env, once: boolean): Promise<void> {
   const dry = once || env.DESK_DRY === "1";
-  const d = setupDesk(env, { dry });
-  const mode = d.call ? `LLM (decider ${d.cfg.deciderModel}, screener ${d.cfg.screenerModel}, $${d.cfg.dailyBudgetUsd}/day)` : "rules-only (no ANTHROPIC_API_KEY)";
-  console.log(`desk: ${d.accounts.filter((a) => a.enabled).map((a) => a.id).join(", ")} | ${mode}${dry ? " | DRY RUN" : ""} | state ${d.dir}`);
-  const deps = { cfg: d.cfg, ctx: d.ctx, spend: d.spend, call: d.call, thesis: () => read(d.thesisFile), journalTail: tailOf(d.journalFile), dry };
+  const d = setupDesk(env, { dry, inspect: once });
+  await syncPropr(d);
+  const mode =
+    d.cfg.decider === "routine" ? `routine (wakes go on the signal queue${d.kv ? "" : "; NO STORE, wakes are only logged"}; no API spend)`
+    : d.call ? `LLM (decider ${d.cfg.deciderModel}, screener ${d.cfg.screenerModel}, $${d.cfg.dailyBudgetUsd}/day)`
+    : d.cfg.decider === "api" ? "rules-only (DESK_DECIDER=api but no ANTHROPIC_API_KEY)" : "rules-only";
+  console.log(`desk: ${d.accounts.filter((a) => a.enabled).map((a) => a.id).join(", ")} | ${mode}${once ? " | ONE TICK, nothing written" : dry ? ` | DRY: setups go to the log${d.ctx.setups ? "" : " (NO STORE: console only)"}, nothing is sent` : ""} | state ${d.dir}`);
+  const deps = { cfg: d.cfg, ctx: d.ctx, spend: d.spend, call: d.call, thesis: () => read(d.thesisFile), journalTail: tailOf(d.journalFile), dry: once, wake: queueWake(d.kv) };
   if (once) {
     const r = await tick(deps, [{ tier: "hard", kind: "manual", key: "manual", reason: "manual tick (--once, dry)" }]);
     console.log(`tick: ${r.ran} (${r.why}) cost $${r.costUsd.toFixed(4)}${r.text ? `\n${r.text}` : ""}`);
     return;
   }
   serveHealth(env);
+  setInterval(() => void syncPropr(d), 3_600_000);
   const armed = new Set<string>(), alerted = new Set<string>();
   let next: Trigger[] = [{ tier: "hard", kind: "startup", key: "startup", reason: "startup" }];
   for (;;) {

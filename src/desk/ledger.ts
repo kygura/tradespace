@@ -72,7 +72,22 @@ const addDay = (s: LedgerState, a: DeskAccount, ms: number) => {
 };
 
 function fresh(a: DeskAccount, ms: number): LedgerState {
-  return { accountId: a.id, balance: a.size, equity: a.size, dayStartBalance: a.size, highWater: a.size, positions: [], pending: [], updatedAt: iso(ms), dayStartMs: dayStart(ms, a.rules.resetOffsetMin), daysTraded: [], closed: [], history: [] };
+  const r = a.lastRead && Date.parse(a.lastRead.readAt) <= ms ? a.lastRead : undefined;
+  return { accountId: a.id, balance: r?.balance ?? a.size, equity: r?.equity ?? a.size, dayStartBalance: r?.dayStartBalance ?? a.size, highWater: Math.max(a.size, r?.equity ?? 0), positions: [], pending: [], updatedAt: iso(ms), dayStartMs: dayStart(ms, a.rules.resetOffsetMin), daysTraded: [], closed: [], history: [] };
+}
+
+/** A firm read newer than the ledger's last write replaces its figures while the ledger holds no position (with one
+ * open, the ledger's own marks are newer than any copied number). The day start is taken only for the same firm day. */
+function adoptRead(s: LedgerState, a: DeskAccount, ms: number): boolean {
+  const r = a.lastRead;
+  const at = r ? Date.parse(r.readAt) : NaN;
+  if (!r || s.positions.length || !(at > Date.parse(s.updatedAt)) || at > ms) return false;
+  s.balance = r.balance;
+  s.equity = r.equity;
+  if (dayStart(Date.parse(r.readAt), a.rules.resetOffsetMin) === s.dayStartMs) s.dayStartBalance = r.dayStartBalance;
+  s.highWater = Math.max(s.highWater, r.equity);
+  s.updatedAt = r.readAt;
+  return true;
 }
 
 /** Day roll: at the firm's reset the day-start balance becomes the current balance. Returns true when it rolled. */
@@ -93,7 +108,8 @@ export function loadState(accountId: string, c: LedgerCtx = {}): LedgerState {
   if (!existsSync(f)) return save(c, fresh(a, ms));
   const raw = JSON.parse(readFileSync(f, "utf8")) as Partial<LedgerState>;
   const s: LedgerState = { ...fresh(a, ms), ...raw, accountId } as LedgerState;
-  return roll(s, a, ms) ? save(c, s) : s;
+  const rolled = roll(s, a, ms);
+  return adoptRead(s, a, ms) || rolled ? save(c, s) : s;
 }
 
 /** States of every account that has a file or is enabled. */
@@ -227,12 +243,14 @@ export function closePosition(positionId: string, fill: { price: number }, c: Le
 }
 
 /** Owner sync from the firm's dashboard. equity defaults to balance plus the open P&L the ledger already carries. */
-export function setBalance(accountId: string, balance: number, equity?: number, c: LedgerCtx = {}): LedgerState {
+export function setBalance(accountId: string, balance: number, equity?: number, c: LedgerCtx = {}, dayStartBalance?: number): LedgerState {
   if (!(balance > 0)) throw new Error("ledger: balance must be positive");
+  if (dayStartBalance != null && !(dayStartBalance > 0)) throw new Error("ledger: day-start balance must be positive");
   const s = loadState(accountId, c);
   const open = s.positions.length ? s.equity - s.balance : 0;
   s.balance = balance;
   s.equity = equity ?? balance + open;
+  if (dayStartBalance != null) s.dayStartBalance = dayStartBalance;
   touch(s, nowOf(c));
   return save(c, s);
 }

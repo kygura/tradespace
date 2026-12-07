@@ -301,7 +301,7 @@ describe("moves vs BTC (hypertrade's price_dislocation residual)", () => {
 
   test("without BTC's bars an alt's move is medium at most; a low move does not hold back a later high one", () => {
     const alone = raws(tape(BETAS, { SOL: -0.04 })).filter((r) => r.coin === "SOL");
-    expect(tick(alone, { zones: [], lines: [] }, emptyWatchState(), NOW).events.map((e) => e.severity)).toEqual(["medium", "medium"]);
+    expect(tick(alone, { zones: [], lines: [] }, emptyWatchState(), NOW).events.filter((e) => e.kind !== "range_break").map((e) => e.severity)).toEqual(["medium", "medium"]);
     const st = emptyWatchState();
     const s = (zr: number) => snap({ coin: "ETH", zones: [], z: { m15: null, h1: -5.5 }, moves: { ...movesOf({ bars1h: [], bars15m: [] }, null, NOW, "BTC"), beta: 1.3, barResidualZ: { m15: null, h1: zr } } });
     expect(dedupe(coinCandidates(s(-0.5), {}, st), st, NOW).map((e) => e.severity)).toEqual(["low"]);

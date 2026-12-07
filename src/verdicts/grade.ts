@@ -103,6 +103,7 @@ export function signalSide(e: Pick<RadarEvent, "kind" | "side" | "facts">): Side
     case "sweep_c":
     case "sweep_abc":
     case "level_sweep":
+    case "range_break":
     case "liq_burst":
       return e.side ?? null;
     case "funding_extreme":

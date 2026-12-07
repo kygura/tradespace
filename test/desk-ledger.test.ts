@@ -6,7 +6,8 @@ import { closePosition, expireTickets, loadState, markFilled, markSkipped, recor
 import { loadAccounts } from "../src/desk/rules.ts";
 import type { Ticket } from "../src/desk/types.ts";
 
-const accounts = loadAccounts();
+// Without the owner's last dashboard read, so a new ledger starts at the account's size.
+const accounts = loadAccounts().map(({ lastRead: _, ...a }) => a);
 const ID = "breakout-25k-pro";
 let t = Date.parse("2026-12-03T10:00:00Z");
 let c: LedgerCtx;

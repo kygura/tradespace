@@ -1,7 +1,7 @@
 name: watch fallback
 
-# The radar watch runs on Fly (fly.toml). This is its fallback: every 5 minutes it asks the Fly app's
-# /healthz, and only when that does not answer 200 does it run one tick itself, which writes the same signal files and
+# The radar watch runs on Fly (fly.toml), or on Ample after the cutover (ample.toml). This is its fallback: every 5
+# minutes it asks the watch's /healthz (the repo variable WATCH_HEALTH_URL, Fly's address when unset), and only when that does not answer 200 does it run one tick itself, which writes the same signal files and
 # wakes the same "tradespace events" routine (docs/radar-watch.md). While Fly is up it stops after one curl.
 # Its own state (OI ring, cooldowns) is kept in the Actions cache; the last wake and the dedupe marks it shares with Fly
 # live on the signal queue in the desk's store, so a stale cache does not wake twice. The lowest severity queued is
@@ -24,10 +24,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Is the Fly watch up?
+      - name: Is the watch up?
         id: fly
+        env:
+          HEALTH_URL: ${{ vars.WATCH_HEALTH_URL || 'https://tradespace-radar-watch.fly.dev/healthz' }}
         run: |
-          if curl -fsS -m 15 https://tradespace-radar-watch.fly.dev/healthz; then echo "up=true" >> "$GITHUB_OUTPUT"; else echo "Fly watch is down: running the tick here"; fi
+          if curl -fsS -m 15 "$HEALTH_URL"; then echo "up=true" >> "$GITHUB_OUTPUT"; else echo "watch is down ($HEALTH_URL): running the tick here"; fi
       - uses: actions/checkout@v4
         if: steps.fly.outputs.up != 'true'
       - uses: oven-sh/setup-bun@v2

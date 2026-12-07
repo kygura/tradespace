@@ -30,25 +30,42 @@ install = "bun install --frozen-lockfile --production"
 build = "true"
 start = "mkdir -p /data/desk && bun run desk"
 
+# DESK_DECIDER = "routine": the desk calls no model. Its wakes go on the signal queue as `desk_wake` items and the watch
+# wakes the "tradespace events" routine with them (plan usage, not API credits); the routine's take verdicts come back
+# as sized tickets. ANTHROPIC_API_KEY is no longer passed: the API decider runs only with DESK_DECIDER = "api" and a key.
+# DESK_DRY = "1": every setup is sized per account and goes to the setups log (Today and Accounts in the web app,
+# GET /api/v1/setups for the routine); no ledger ticket, no phone push, no firm call. The owner places them by hand.
 [services.desk.env]
 DESK_STATE_DIR = "/data/desk"
+DESK_DECIDER = "routine"
+DESK_DRY = "1"
 KV_REST_API_URL = { secret = true }
 KV_REST_API_TOKEN = { secret = true }
-ANTHROPIC_API_KEY = { secret = true }
 
-# The radar watch, while it still runs on Fly (tradespace-radar-watch) keep this commented out.
+# The radar watch: fixed-code measurement every 5 minutes, signals on the queue, the routine woken through its API
+# trigger (CLAUDE_ROUTINE_TOKEN). It runs on Fly today (tradespace-radar-watch). Cutover, in this order, so the routine is
+# never woken from two places: scale Fly to 0 (fly-scale.yml), uncomment this block and its volume, deploy with
+# PUBLIC_URL set to the watch's own ample.run address (Ample does not set it; without it the watch sleeps when idle),
+# then set the repo variable WATCH_HEALTH_URL to <that address>/healthz so the Actions fallback checks Ample, not Fly.
+# Public only for the health check: /healthz answers {ok, ageSec} and nothing else.
+# [volumes.watchstate]
+# service = "watch"
+# mount_path = "/data"
+#
 # [services.watch]
 # path = "."
 # kind = "web"
-# public = false
+# public = true
 # health_path = "/healthz"
 # install = "bun install --frozen-lockfile --production"
+# build = "true"
 # start = "mkdir -p /data/state && ln -sfn /data/state state && bun run watch"
 #
 # [services.watch.env]
 # RADAR_INTERVAL_SEC = "300"
 # RADAR_TZ = "Atlantic/Canary"
 # RADAR_QUIET = "23:00-09:00"
+# PUBLIC_URL = "https://<watch>.ample.run"
 # KV_REST_API_URL = { secret = true }
 # KV_REST_API_TOKEN = { secret = true }
 # CLAUDE_ROUTINE_TOKEN = { secret = true }

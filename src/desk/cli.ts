@@ -9,7 +9,7 @@
 //   bun run desk ack <ticket> [--price P]         same as fill, for stop moves, reduces and closes
 //   bun run desk skip <ticket>                    a ticket was not placed
 //   bun run desk close <positionId> --price P     a position was closed (stop, target or by hand)
-//   bun run desk balance <accountId> <balance> [--equity E]   sync from the firm's dashboard
+//   bun run desk balance <accountId> <balance> [--equity E] [--day-start D]   sync from the firm's dashboard
 //   bun run desk path                             Breakout -> USDC -> Propr funding path
 import { hlMids } from "../sources/hyperliquid.ts";
 import { closePosition, markFilled, markSkipped, setBalance } from "./ledger.ts";
@@ -70,8 +70,8 @@ async function main(): Promise<void> {
     case "balance": {
       const id = need(argv[1], "account id");
       const bal = Number(need(argv[2], "balance").replace(/,/g, ""));
-      const s = setBalance(id, bal, flag(argv, "equity"), L);
-      console.log(`${id}: balance $${s.balance}, equity $${s.equity}`);
+      const s = setBalance(id, bal, flag(argv, "equity"), L, flag(argv, "day-start"));
+      console.log(`${id}: balance $${s.balance}, equity $${s.equity}, day start $${s.dayStartBalance}`);
       return;
     }
     case "path":
