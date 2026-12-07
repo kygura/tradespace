@@ -44,6 +44,19 @@
         "minRR": 2,
         "protectNearTargetPct": 2,
         "eventBlackout": true
+      },
+      "lastRead": {
+        "breakoutName": "Pro Eval 8",
+        "balance": 9773.96,
+        "equity": 9773.96,
+        "totalPnl": -226.04,
+        "targetEquity": 11200,
+        "floor": 9500,
+        "dailyLossLimit": 9480.74,
+        "openPositions": 0,
+        "openOrders": 0,
+        "readAt": "2026-12-07T13:31Z",
+        "source": "portal.breakoutprop.com dashboard, read only in the owner's Chrome"
       }
     },
     {
@@ -62,6 +75,19 @@
         "minRR": 2,
         "protectNearTargetPct": 2,
         "eventBlackout": true
+      },
+      "lastRead": {
+        "breakoutName": "Pro Eval 9",
+        "balance": 24496.65,
+        "equity": 24496.65,
+        "totalPnl": -503.35,
+        "targetEquity": 28000,
+        "floor": 23750,
+        "dailyLossLimit": 23761.75,
+        "openPositions": 0,
+        "openOrders": 0,
+        "readAt": "2026-12-07T13:31Z",
+        "source": "portal.breakoutprop.com dashboard, read only in the owner's Chrome"
       }
     },
     {
