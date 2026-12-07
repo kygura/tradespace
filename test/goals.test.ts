@@ -11,6 +11,7 @@ import { GoalInputError, parseRevision, type GoalDoc } from "../src/goals/contra
 import { goalService, dueNodes } from "../src/goals/service.ts";
 import { goalsPass, recheckDoc } from "../src/goals/recheck.ts";
 import { FIVE_YEAR_ID, fiveYearRevision, seedGoals } from "../src/goals/seed.ts";
+import { applyPlanUpdates, UPDATE_KEY, wick40kRevision } from "../src/goals/updates.ts";
 import { GATE_LOG_KEY, LOG_MAX, diffReads, readGateLog, recordGate, toLogged } from "../src/goals/gate-log.ts";
 import { REVISE_TOOL_NAME, goalChat } from "../src/goals/chat.ts";
 
@@ -117,6 +118,43 @@ describe("the five-year goal", () => {
     await goals.remove(FIVE_YEAR_ID);
     expect(await seedGoals(kv, () => T0)).toBe(false);
     expect(await goals.list()).toEqual([]);
+  });
+});
+
+describe("plan updates", () => {
+  test("the 40.8K wick update applies once to the seeded goal", async () => {
+    const kv = new MemoryKv();
+    await seedGoals(kv, () => T0);
+    const goals = goalService(kv, () => T0);
+    const wick = wick40kRevision(await goals.view(FIVE_YEAR_ID));
+    expect(() => parseRevision(wick)).not.toThrow();
+    expect(await applyPlanUpdates(kv, () => T0)).toEqual(["2026-12-06-wick-40k"]);
+    expect(await applyPlanUpdates(kv, () => T0)).toEqual([]);
+    const doc = await goals.read(FIVE_YEAR_ID);
+    expect(doc.revisions[0]!.author).toBe("agent");
+    const bottom = doc.nodes.find((n) => n.title.startsWith("BTC bottom: the 40.8K wick"))!;
+    expect(bottom.checks.map((c) => c.check)).toEqual([
+      { kind: "price_vs_level", asset: "BTC", op: "<", level: 40800 },
+      { kind: "price_vs_level", asset: "BTC", op: ">", level: 53000 },
+      { kind: "price_vs_level", asset: "BTC", op: "<", level: 30000 },
+    ]);
+    const ladder = doc.nodes.find((n) => n.title === "BTC long ladder under the new floor")!;
+    expect(ladder.proposal).toMatchObject({ side: "long", stop: 29000, targets: [48000, 53000] });
+    expect(ladder.checks.map((c) => c.text)).toEqual(["BTC at the first rung (41K or under)", "BTC at the stop (29K or under)"]);
+    expect(doc.nodes.find((n) => n.title === "BTC short into the old 48-53K band")!.parent).toBe(bottom.id);
+    expect(doc.nodes.find((n) => n.title === "Break: the 150K top stops holding")!.horizon).toBe("long");
+    expect(doc.nodes.find((n) => n.title === "When the next bull run starts")!.body).toContain("the 40.8K low holds");
+  });
+
+  test("skips a dropped goal and a renamed thesis, and frees the key to try again", async () => {
+    const kv = new MemoryKv();
+    expect(await applyPlanUpdates(kv, () => T0)).toEqual([]);
+    await seedGoals(kv, () => T0);
+    const goals = goalService(kv, () => T0);
+    const bottom = (await goals.read(FIVE_YEAR_ID)).nodes.find((n) => n.title.startsWith("BTC bottom"))!;
+    await goals.revise(FIVE_YEAR_ID, { reason: "rename", ops: [{ op: "update_node", node: bottom.id, title: "My own bottom call" }] }, "operator");
+    expect(await applyPlanUpdates(kv, () => T0)).toEqual([]);
+    expect(await kv.get(UPDATE_KEY("2026-12-06-wick-40k"))).toBeNull();
   });
 });
 
