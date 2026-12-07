@@ -8,6 +8,18 @@ Chosen setups:
 - Propr 10K: S&P fade (below, risk ~$100). Not the breakdown entry, not the ETH alternative.
 - Resting limits can fill inside the Wed 18:30 to Thu 14:00 UTC no-entry window; pull any unfilled rungs before Wed 18:30.
 
+## Account roles (agreed 7 Dec 13:36 UTC: "Exactly right.")
+
+- Breakout 10K is the aggressive account: $273.96 above the $9,500 floor, worth less than a fresh eval, needs +$1,426.
+- Breakout 25K is the account to protect: $746.65 above the $23,750 floor, needs +$3,503.
+- Propr 10K stays as planned ($100 risk on the S&P fade).
+
+Proposed re-sizing (his call; the chosen ladders above stand until he picks). Breakout fees 0.04% a side included:
+- 10K aggressive, one shot: 0.182 @ 50,900 · SL 51,600 · TP 47,300 / 46,100 (risk $135; +649 / +867). One loss leaves $139.
+- 10K aggressive, ladder: 0.015 @ 48,900 · 0.016 @ 49,100 · 0.046 @ 50,900 · SL 51,800 · TP 47,300 / 46,100 (risk $130; +215 / +307).
+- 25K protected: 0.018 @ 49,100 · 0.053 @ 50,900 · SL 51,800 · TP 47,300 / 46,100 (risk $100, was $171; +221 / +307).
+- The 50,900 rung sits on the 50,829 short cluster ($78M) and the 51,600 stop clears the 50.3-51.3K band. A daily close above 49.1K still cancels every unfilled short rung.
+
 ## His frame (7 Dec, his words, trimmed)
 
 "For me, the biggest priority is passing the accounts and not blowing them up. I'm in no rush to buy the dip because
