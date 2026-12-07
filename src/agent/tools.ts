@@ -19,6 +19,7 @@ import { ackSignalIds } from "../verdicts/ack.ts";
 import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { REASON_MAX, VERDICTS } from "../verdicts/record.ts";
 import { QUEUE_MAX, listSignals } from "../watch/queue.ts";
+import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
 
 export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles };
 export type Tool = {
@@ -126,6 +127,15 @@ export const TOOLS: Tool[] = [
     readOnly: true,
     inputSchema: obj({ unreviewed: { type: "boolean" }, limit: { type: "integer", minimum: 1, maximum: QUEUE_MAX, description: "Default 50." }, brief: { type: "boolean" } }),
     run: (a, c) => listSignals(c.kv, a),
+  },
+  {
+    name: "setups_list",
+    title: "List the desk's setups",
+    description: "The desk's setups log, newest first: every entry it built or refused, one record per account, with source (routine, rules, agent), status (ready: handed out; dry: built in dry mode, nothing sent; refused, skipped, failed with the reason), coin, side, order type, entry, qty, notional, leverage, stop, targets, $ risk and % of balance, R:R, the room to the daily limit and the floor before it and the risk as % of each, the trigger, the reason, the invalidation, the checks it passed, warnings and expiry. Nothing here places an order: the owner executes by hand. `account`: a desk account id or a platform (breakout, propr). `status`: one status or all.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({ account: { type: "string" }, status: { type: "string", enum: ["all", "ready", "dry", "refused", "skipped", "failed"] }, limit: { type: "integer", minimum: 1, maximum: SETUPS_MAX, description: "Default 100." } }),
+    run: (a, c) => readSetups(c.kv, a as { account?: string; status?: string; limit?: number }),
   },
   {
     name: "signals_ack",

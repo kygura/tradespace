@@ -33,5 +33,10 @@ export function takeIntent(v: VerdictRecord, mid: number | undefined): OpenIn {
   const ref = v.mark ?? mid ?? 0;
   const m = mid ?? ref;
   const entry = v.side === "long" ? Math.min(ref, m) : Math.max(ref, m);
-  return { coin: v.coin, side: v.side, orderType: "limit", entry, stop: v.kill!, targets: [v.target!], setup: `routine_${v.kind}`, reason: `routine take on ${v.kind} ${v.id}: ${v.reason}` };
+  const at = (x: string) => `${x.slice(0, 16).replace("T", " ")}Z`;
+  return {
+    coin: v.coin, side: v.side, orderType: "limit", entry, stop: v.kill!, targets: [v.target!], setup: `routine_${v.kind}`, reason: `routine take on ${v.kind} ${v.id}: ${v.reason}`,
+    trigger: `${v.severity} ${v.kind} on ${v.coin} at ${at(v.ts)}${v.px != null ? `, price ${v.px}` : ""}; the routine took it ${at(v.at)}${v.mark != null ? ` at mark ${v.mark}` : ""}`,
+    invalidation: `the routine's kill: ${v.side === "long" ? "a trade below" : "a trade above"} ${v.kill}`,
+  };
 }

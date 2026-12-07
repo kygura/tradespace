@@ -2,6 +2,7 @@
 import type { HistoryEntry, RegimeThesis } from '../../../src/intel/core/types.ts'
 import type { EvalView } from '../../../src/eval/service.ts'
 import type { VerdictsView } from '../../../src/verdicts/read.ts'
+import type { SetupEntry } from '../../../src/desk/setups.ts'
 import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, WeeklyReview } from './types'
 import type { LedgerThesis, ReviseBody, ThesisListItem, ThesisMemory, ThesisRevision, ThesisSubject } from './thesis'
 
@@ -146,6 +147,18 @@ export const signalsApi = {
   list: (limit = 50) => api<{ items: RadarSignal[]; unreviewed: number; total: number }>(`/api/signals?brief=1&limit=${limit}`),
   /** The routine's verdicts and the raw signals, graded on Hyperliquid 1h candles; summary only. */
   verdicts: (days = 30) => api<VerdictsView>(`/api/verdicts?graded=1&brief=1&days=${days}`),
+}
+
+/** The desk's setups log (src/desk/setups.ts), newest first. `account`: a desk account id or a platform. */
+export type { SetupEntry }
+export const setupsApi = {
+  list: (q: { account?: string; status?: string; limit?: number } = {}) => {
+    const p = new URLSearchParams()
+    if (q.account) p.set('account', q.account)
+    if (q.status) p.set('status', q.status)
+    p.set('limit', String(q.limit ?? 50))
+    return api<{ items: SetupEntry[]; total: number }>(`/api/setups?${p}`)
+  },
 }
 
 export const research = {

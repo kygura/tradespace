@@ -27,6 +27,7 @@ Passing matters more than profit size: a breached daily limit or drawdown floor 
 | `src/desk/prompt.ts` | System prompt (eval-passing mindset, each account's rules), the live room text, the screener prompt. |
 | `src/desk/broker*.ts` | `manual` (record + alert, idempotent per ticket) and `propr` (adapter onto `src/core/propr.ts`). |
 | `src/desk/verdicts.ts` | Routine mode: the routine's fresh take verdicts → entry intents for `proposeOpen`. |
+| `src/desk/setups.ts` | The setups log (`desk:setups`): every entry built or refused, one record per account, read by the web app and the routine. |
 | `src/desk/main.ts` | Wiring and the forever loop: poll, upkeep, wait for a wake, tick; health endpoint. |
 | `src/desk/cli.ts` | `bun run desk ...` commands. |
 
@@ -94,6 +95,20 @@ With `DESK_DECIDER=rules`, or `api` without `ANTHROPIC_API_KEY`, there is no LLM
 through the same guards and sizing as a limit at the better of its entry and the mid, one proposal a tick. The owner
 still gets tickets at the bare minimum.
 
+## The setups log (dry mode)
+
+Every entry `proposeOpen` builds or refuses is one record per account on `desk:setups` (Upstash, newest first, 500
+kept): source (Claude routine, radar rules, API decider), status (`dry`, `ready`, `refused`, `skipped`, `failed`),
+coin, side, order type, entry, quantity, notional and the firm's leverage, stop, take-profits, $ risk and % of
+balance, R:R, the room to the daily limit and to the floor before it and the risk as % of each, the trigger (which
+signal, when, at what price, when the routine took it), the reason, the invalidation, the checks it passed, warnings and
+when it lapses. A refusal before any account (no price, a guard) is one record with no account.
+
+It is written in every mode. With `DESK_DRY=1` (the Ample default) it is the desk's only output: the owner reads it on
+Today and per firm on Accounts, copies a ticket as text (for the order form or a chat with Claude) or opens it in the
+Journal's plan form, and places what he wants by hand. The routine reads it with `GET /api/v1/setups`
+(`account`, `status`, `limit`) to talk a setup over. `GET /api/setups` is the web app's read.
+
 ## The manual Breakout workflow
 
 1. A ticket arrives (the signal queue → the "tradespace events" routine → phone push, `docs/radar-watch.md`, "One push per
@@ -136,7 +151,7 @@ for now (the API path reads `PROPR_ACCOUNT_ID`).
 | `DESK_STATE_DIR` | `state/desk` | Ledger, `journal.md`, `THESIS.md`, `spend.json`. Keep it outside the checkout on a host. |
 | `DESK_ACCOUNTS_PATH` | `radar/desk-accounts.json` | |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | — | The desk's store: tickets and breaches go on the signal queue (the owner's one channel), watch signals come back as radar input, ledger states are mirrored. Without it alerts stay on the console. |
-| `DESK_DRY` | — | `1`: tickets are printed, nothing recorded or sent. `--once` is always dry. |
+| `DESK_DRY` | — | `1`: the loop runs in full (routine wakes, each take handled once, the journal) and every setup goes to the setups log, but no ticket is recorded in the ledger, pushed or sent to a firm. `--once` writes nothing at all. |
 | `PORT`, `PUBLIC_URL` | — | Health endpoint (`{"ok":true}` only) and a self-ping through the public URL every 25 s, for hosts that pause idle servers (Ample). |
 | `DESK_POLL_SECONDS`, `DESK_SCAN_MINUTES`, `DESK_REVIEW_MINUTES`, `DESK_MAX_IDLE_MINUTES` | 60, 30, 60, 240 | |
 | `DESK_MOVE_ATR`, `DESK_MOVE_PCT`, `DESK_NEAR_ATR`, `DESK_RESET_WARN_MINUTES` | 1.5, 2, 0.3, 45 | Wake thresholds. |
@@ -168,7 +183,7 @@ To ship a change: push it, then `ample_workspace_create` with `from_app` (or imp
 Env values set on an earlier deploy stay set (Ample warns the `secret = true` ones will be unset; on 7 Dec they were
 not), so pass only what changes: `KV_REST_API_URL`, `KV_REST_API_TOKEN`, `ANTHROPIC_API_KEY` (empty means rules-only),
 `PUBLIC_URL=https://pedqpq3xjnzx.ample.run` (Ample does not set it; without it the self-ping is off and the server
-can pause), `DESK_DRY` (`1` builds tickets without recording or sending them). Check the process env afterwards. Ample starts the new release next to the old one and then switches,
+can pause), `DESK_DRY` (`1`: setups go to the setups log only, nothing recorded, pushed or sent). Check the process env afterwards. Ample starts the new release next to the old one and then switches,
 so check afterwards that exactly one `bun run src/desk/cli.ts` process is running and that the log shows
 `desk: ... | LLM (...)`.
 

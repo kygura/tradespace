@@ -336,7 +336,7 @@ describe("routine take verdicts become tickets", () => {
     const f = deskFixture();
     const kv = new MemoryKv(() => NOW);
     await recordVerdicts(kv, [v({ mark: 100_000 })], new Date(NOW).toISOString());
-    const d = { kv, cfg: loopConfig({}), ctx: f.ctx, spend: createSpend(null, () => NOW), dry: false };
+    const d = { kv, cfg: loopConfig({}), ctx: f.ctx, spend: createSpend(null, () => NOW), inspect: false };
     const out = await ticketTakes(d);
     expect(out.length).toBe(1);
     expect(f.sent.length).toBe(1);
@@ -349,6 +349,6 @@ describe("routine take verdicts become tickets", () => {
     const f = deskFixture();
     const kv = new MemoryKv(() => NOW);
     await recordVerdicts(kv, [v()], new Date(NOW).toISOString());
-    expect(await ticketTakes({ kv, cfg: loopConfig({ DESK_DECIDER: "api" }), ctx: f.ctx, spend: createSpend(null, () => NOW), dry: false })).toEqual([]);
+    expect(await ticketTakes({ kv, cfg: loopConfig({ DESK_DECIDER: "api" }), ctx: f.ctx, spend: createSpend(null, () => NOW), inspect: false })).toEqual([]);
   });
 });

@@ -420,7 +420,7 @@ export async function rulesOnly(ctx: DeskCtx, radar: Radar, seen: Readonly<Recor
     keys.push(`idea:${x.coin}:${x.side}:${x.setup}`);
     const mid = mids[x.coin] ?? x.entry;
     const entry = x.side === "long" ? Math.min(x.entry, mid) : Math.max(x.entry, mid);
-    const r = await proposeOpen(ctx, { coin: x.coin, side: x.side, orderType: "limit", entry, stop: x.stop, targets: [x.target], setup: x.setup, reason: `rules-only ${x.setup} score ${x.score.toFixed(1)}: ${x.thesis.slice(0, 200)}` });
+    const r = await proposeOpen(ctx, { coin: x.coin, side: x.side, orderType: "limit", entry, stop: x.stop, targets: [x.target], setup: x.setup, reason: `rules-only ${x.setup} score ${x.score.toFixed(1)}: ${x.thesis.slice(0, 200)}`, trigger: `radar idea ${x.setup} score ${x.score.toFixed(1)} (R:R ${x.rr.toFixed(1)})${x.signals.length ? `: ${x.signals.slice(0, 3).map((g) => g.text).join("; ")}` : ""}`, ...(x.invalidation ? { invalidation: x.invalidation } : {}) });
     lines.push(`${x.coin} ${x.side}: ${r}`);
     if (!r.startsWith("REFUSED")) break; // one proposal per tick
   }

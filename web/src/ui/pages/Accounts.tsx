@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Badge, Button, EmptyBlock, FoldPanel, HowToRead, LeanBar, MetricStat, PageContainer, Panel, PanelBody, PanelHeader, Reveal, type Term } from '../components'
+import { Badge, Button, EmptyBlock, FoldPanel, HowToRead, LeanBar, MetricStat, PageContainer, Panel, PanelBody, PanelHeader, Reveal, SetupsLog, type Term } from '../components'
 import { api, errText } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
 import { PLAN, planStage, pnlFromRoom, stopLean } from '../../lib/ideas'
@@ -56,6 +56,12 @@ export function Accounts({ state }: { state: DeskState }) {
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-[var(--gutter)] items-start">
         {IDS.map((id) => (
           <AccountCard key={id} id={id} s={state.stats[id]} acct={a[id]} limits={state.limits} />
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-[var(--gutter)] items-start">
+        {IDS.map((id) => (
+          <SetupsLog key={id} account={id} title={`${FIRM[id]} setups`} limit={15} />
         ))}
       </div>
       <Panel>

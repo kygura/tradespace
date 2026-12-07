@@ -13,6 +13,7 @@ import { pathStatus, pathText, type PathOpts } from "./path.ts";
 import { roomText } from "./prompt.ts";
 import { checkIntent, room, sizeOpen } from "./risk.ts";
 import type { AccountState, DeskAccount, Intent, Side, Ticket } from "./types.ts";
+import { setupEntry, sourceOf, statusOf, type SetupEntry } from "./setups.ts";
 
 export interface GuardCfg {
   /** Stop at least this many 1h ATR14 from the entry. */
@@ -57,6 +58,8 @@ export interface DeskCtx {
   thesisFile: string;
   path?: PathOpts;
   now: () => number;
+  /** The setups log (setups.ts): every entry built or refused. Absent: not logged. Never throws into a proposal. */
+  setups?: (items: SetupEntry[]) => Promise<void>;
 }
 
 const r = (x: number, d = 6) => Number(x.toPrecision(d));
@@ -119,45 +122,65 @@ function makeTicket(accountId: string, intent: Intent, now: number, ttlMin: numb
 const OK = new Set<BrokerResult["status"]>(["sent", "placed", "proposed"]);
 const line = (a: DeskAccount, res: BrokerResult) => `${a.id}: ${res.status} ${res.detail}`;
 
-export interface OpenIn { coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; reason: string; setup?: string; expiryMin?: number; accounts?: string[] }
+export interface OpenIn { coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; reason: string; setup?: string; expiryMin?: number; accounts?: string[]; trigger?: string; invalidation?: string }
 
 /** One entry intent to every eligible account: guards, then sizing per account, then a ticket each. */
 export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   const coin = x.coin.trim().toUpperCase();
   const now = ctx.now();
+  const logged: SetupEntry[] = [];
+  const base = (entry: number): Parameters<typeof setupEntry>[0] => ({ at: new Date(now).toISOString(), source: sourceOf(x.setup, x.reason), coin, side: x.side, orderType: x.orderType, entry, stop: x.stop, targets: x.targets, setup: x.setup ?? null, trigger: x.trigger ?? x.reason, reason: x.reason, invalidation: x.invalidation ?? `${x.side === "long" ? "a trade below" : "a trade above"} the stop ${x.stop}` });
+  const flush = () => (ctx.setups && logged.length ? ctx.setups(logged).catch((e) => console.error("setups log not written:", (e as Error).message)) : undefined);
+  const refuse = async (why: string, entry: number) => {
+    logged.push(setupEntry(base(entry), { status: "refused", refusal: why }));
+    await flush();
+    return `REFUSED: ${why}`;
+  };
   const mids = await ctx.market.mids();
   const mid = mids[coin];
-  if (!mid) return `REFUSED: no price for ${coin}`;
+  if (!mid) return refuse(`no price for ${coin}`, x.entry ?? 0);
   const entry = x.orderType === "market" ? mid : x.entry;
-  if (!(entry && entry > 0)) return "REFUSED: a limit needs an entry price";
+  if (!(entry && entry > 0)) return refuse("a limit needs an entry price", 0);
   const bars = await ctx.market.candles(coin, "1h", 48).catch(() => [] as Bar[]);
   const radar = await ctx.market.radar().catch(() => null);
   const atr1h = atr(bars) ?? radar?.features[coin]?.atr1h ?? null;
   const states = ctx.book.states();
   const why = entryReasons({ side: x.side, orderType: x.orderType, entry, stop: x.stop, mid, atr1h, lastLossAt: lastLossAt(states, coin), entriesToday: ctx.entries.today(), now }, ctx.guards);
-  if (why.length) return `REFUSED: ${why.join("; ")}`;
+  if (why.length) return refuse(why.join("; "), entry);
   const intent: Extract<Intent, { kind: "open" }> = { kind: "open", coin, side: x.side, orderType: x.orderType, entry, stop: x.stop, targets: x.targets, reason: x.reason, ...(x.setup ? { setup: x.setup } : {}) };
   const ttl = x.expiryMin ?? (x.orderType === "market" ? ctx.guards.marketTtlMin : ctx.guards.limitTtlMin);
   const targets = ctx.accounts.filter((a) => a.enabled && (!x.accounts?.length || x.accounts.includes(a.id)));
-  if (!targets.length) return "REFUSED: no enabled account matches";
-  if (!ctx.entries.reserve(ctx.guards.maxEntriesPerDay)) return `REFUSED: ${ctx.guards.maxEntriesPerDay} entries already proposed today`;
+  if (!targets.length) return refuse("no enabled account matches", entry);
+  if (!ctx.entries.reserve(ctx.guards.maxEntriesPerDay)) return refuse(`${ctx.guards.maxEntriesPerDay} entries already proposed today`, entry);
   const taken = takenIds(states);
   const out: string[] = [];
   let sent = 0;
   for (const a of targets) {
     const s = states.find((y) => y.accountId === a.id);
     if (!s) { out.push(`${a.id}: no state`); continue; }
+    const rm = room(a, s, mids);
     const dup = s.pending.find((t) => t.status === "sent" && t.intent.kind === "open" && t.intent.coin === coin && t.intent.side === x.side);
-    if (dup) { out.push(`${a.id}: skipped, ticket ${dup.id} for ${x.side} ${coin} is still unconfirmed`); continue; }
+    if (dup) {
+      out.push(`${a.id}: skipped, ticket ${dup.id} for ${x.side} ${coin} is still unconfirmed`);
+      logged.push(setupEntry(base(entry), { account: a, status: "skipped", room: rm, refusal: `ticket ${dup.id} for ${x.side} ${coin} is still unconfirmed` }));
+      continue;
+    }
     const z = sizeOpen(a, s, intent, mids, states);
-    if (!z.ok) { out.push(`${a.id}: not sent: ${z.reason}`); continue; }
+    if (!z.ok) {
+      out.push(`${a.id}: not sent: ${z.reason}`);
+      logged.push(setupEntry(base(entry), { account: a, status: "refused", room: rm, refusal: z.reason, checks: z.checks, warnings: z.warnings }));
+      continue;
+    }
     const t = makeTicket(a.id, intent, now, ttl, taken, { qty: z.qty, notionalUsd: z.notionalUsd, leverage: z.leverage, riskUsd: z.riskUsd, riskPct: z.riskPct, rr: z.rr ?? undefined, checks: z.checks, warnings: z.warnings });
-    const res = await ctx.broker(a).send(t, a, s, room(a, s, mids));
+    const res = await ctx.broker(a).send(t, a, s, rm);
+    const st = statusOf(res.status);
+    logged.push(setupEntry(base(entry), { account: a, status: st, ticket: t, room: rm, ...(st === "ready" || st === "dry" ? {} : { refusal: res.detail }) }));
     if (OK.has(res.status)) sent++;
     out.push(`${line(a, res)} | qty ${t.qty} ${coin} risk $${t.riskUsd} (${t.riskPct}%) R:R ${t.rr} lev ${t.leverage}x${z.warnings.length ? ` | ${z.warnings.join("; ")}` : ""}`);
   }
   if (!sent) ctx.entries.release();
   ctx.journal(`PROPOSE ${x.side} ${coin} ${x.orderType} ${r(entry)} stop ${x.stop} tp ${x.targets.join("/")}: ${out.join(" || ")}`);
+  await flush();
   return out.join("\n");
 }
 

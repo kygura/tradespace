@@ -10,6 +10,7 @@ import { readVerdicts } from "../verdicts/record.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 import { freshTakes, takeIntent, verdictKey } from "./verdicts.ts";
 import { proposeOpen } from "./tools.ts";
+import { appendSetups, type SetupEntry } from "./setups.ts";
 import { loadNarratives } from "../narratives-load.ts";
 import { emptyState, scan, type State } from "../scan.ts";
 import { hlCandles, hlMids } from "../sources/hyperliquid.ts";
@@ -64,7 +65,10 @@ export function liveMarket(env: Env, cfg: Pick<LoopConfig, "scanMin">, coins: st
 export interface Desk {
   env: Env;
   dir: string;
+  /** No order leaves the desk: no ledger ticket, no phone push, no firm call. Setups still go to the log. */
   dry: boolean;
+  /** `--once`: nothing is written anywhere (no log, no journal file, no queue, nothing marked seen). */
+  inspect: boolean;
   accounts: DeskAccount[];
   cfg: LoopConfig;
   ledger: LedgerCtx;
@@ -78,8 +82,10 @@ export interface Desk {
   kv: Kv | null;
 }
 
-/** Every piece wired from the environment. `dry`: tickets are built and printed, nothing is recorded or sent. */
-export function setupDesk(env: Env, o: { dry: boolean; market?: Market; call?: MessagesStream | null; kv?: Kv | null; now?: () => number }): Desk {
+/** Every piece wired from the environment. `dry`: tickets are built and logged to the setups log, nothing is recorded
+ * in the ledger, pushed or sent. `inspect` (`--once`): dry, and nothing is written at all. */
+export function setupDesk(env: Env, o: { dry: boolean; inspect?: boolean; market?: Market; call?: MessagesStream | null; kv?: Kv | null; now?: () => number }): Desk {
+  const inspect = !!o.inspect;
   const dir = env.DESK_STATE_DIR?.trim() || "state/desk";
   mkdirSync(dir, { recursive: true });
   const now = o.now ?? Date.now;
@@ -91,9 +97,9 @@ export function setupDesk(env: Env, o: { dry: boolean; market?: Market; call?: M
   const journalFile = join(dir, "journal.md");
   const thesisFile = join(dir, "THESIS.md");
   const journal = (line: string) => {
-    const l = `- ${new Date(now()).toISOString().slice(0, 16)}Z${o.dry ? " [dry]" : ""}: ${line.replace(/\n+/g, " ")}`;
+    const l = `- ${new Date(now()).toISOString().slice(0, 16)}Z${o.dry || inspect ? " [dry]" : ""}: ${line.replace(/\n+/g, " ")}`;
     console.log(l);
-    if (!o.dry) appendFileSync(journalFile, l + "\n");
+    if (!inspect) appendFileSync(journalFile, l + "\n");
   };
   const book = {
     states: () => loadAll(ledger),
@@ -104,10 +110,11 @@ export function setupDesk(env: Env, o: { dry: boolean; market?: Market; call?: M
     record: (t: Parameters<typeof recordTicket>[0]) => void recordTicket(t, ledger),
   };
   const spend = createSpend(join(dir, "spend.json"), now);
+  const kv = o.kv !== undefined ? o.kv : env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL ? kvFromEnv(env) : null;
   const ctx: DeskCtx = {
     accounts,
     book,
-    broker: brokerFactory({ book, sinks, dry: () => o.dry, env }),
+    broker: brokerFactory({ book, sinks, dry: () => o.dry || inspect, env }),
     market: o.market ?? liveMarket(env, cfg, deskCoins(), now),
     guards: cfg.guards,
     entries: spend.entries,
@@ -115,12 +122,12 @@ export function setupDesk(env: Env, o: { dry: boolean; market?: Market; call?: M
     thesisFile,
     path: { payoutSplitPct: conf.payoutSplitPct, proprEvalPrices: conf.proprEvalPrices },
     now,
+    ...(kv && !inspect ? { setups: (items: SetupEntry[]) => appendSetups(kv, items) } : {}),
   };
   // The API is called only on an explicit DESK_DECIDER=api: a key left in the environment spends nothing.
   const key = cfg.decider === "api" ? env.ANTHROPIC_API_KEY?.trim() : undefined;
   const call = o.call !== undefined ? o.call : key ? anthropicStream(key) : null;
-  const kv = o.kv !== undefined ? o.kv : env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL ? kvFromEnv(env) : null;
-  return { env, dir, dry: o.dry, accounts, cfg, ledger, sinks, spend, ctx, call, thesisFile, journalFile, kv };
+  return { env, dir, dry: o.dry || inspect, inspect, accounts, cfg, ledger, sinks, spend, ctx, call, thesisFile, journalFile, kv };
 }
 
 /** Routine mode: one `desk_wake` item on the signal queue. The watch sees it and wakes the routine. */
@@ -140,18 +147,18 @@ export function queueWake(kv: Kv | null, now: () => number = Date.now) {
 
 /** Routine mode: each fresh take verdict goes through proposeOpen (guards, sizing per account, a ticket each). One
  * handled take is marked seen, so a restart never tickets it twice. */
-export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" | "dry">): Promise<string[]> {
+export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" | "inspect">): Promise<string[]> {
   if (!d.kv || d.cfg.decider !== "routine") return [];
   const doc = await readVerdicts(d.kv);
   const { take, skipped } = freshTakes(doc.items, d.spend.state.seen, d.ctx.now());
   const out: string[] = skipped.map((x) => `take ${x.id} not ticketed: ${x.why}`);
-  if (!d.dry && skipped.length) d.spend.markSeen(skipped.map((x) => verdictKey(x)));
+  if (!d.inspect && skipped.length) d.spend.markSeen(skipped.map((x) => verdictKey(x)));
   if (take.length) {
     const mids = await d.ctx.market.mids();
     for (const v of take) {
       const r = await proposeOpen(d.ctx, takeIntent(v, mids[v.coin]));
       out.push(`routine take ${v.coin} ${v.side} (${v.id}): ${r}`);
-      if (!d.dry) d.spend.markSeen([verdictKey(v)]);
+      if (!d.inspect) d.spend.markSeen([verdictKey(v)]);
     }
   }
   for (const line of out) d.ctx.journal(line);
@@ -233,16 +240,17 @@ function serveHealth(env: Env) {
   if (self) setInterval(() => fetch(self, { signal: AbortSignal.timeout(10_000) }).catch(() => {}), 25_000);
 }
 
-/** `bun run desk` (forever) and `bun run desk --once` (one manual tick, dry: nothing recorded or sent). */
+/** `bun run desk` (forever) and `bun run desk --once` (one manual tick, nothing written anywhere). DESK_DRY=1 runs the
+ * full loop (routine wakes, takes handled once, the setups log) with no ledger ticket, phone push or firm call. */
 export async function runDesk(env: Env, once: boolean): Promise<void> {
   const dry = once || env.DESK_DRY === "1";
-  const d = setupDesk(env, { dry });
+  const d = setupDesk(env, { dry, inspect: once });
   const mode =
     d.cfg.decider === "routine" ? `routine (wakes go on the signal queue${d.kv ? "" : "; NO STORE, wakes are only logged"}; no API spend)`
     : d.call ? `LLM (decider ${d.cfg.deciderModel}, screener ${d.cfg.screenerModel}, $${d.cfg.dailyBudgetUsd}/day)`
     : d.cfg.decider === "api" ? "rules-only (DESK_DECIDER=api but no ANTHROPIC_API_KEY)" : "rules-only";
-  console.log(`desk: ${d.accounts.filter((a) => a.enabled).map((a) => a.id).join(", ")} | ${mode}${dry ? " | DRY RUN" : ""} | state ${d.dir}`);
-  const deps = { cfg: d.cfg, ctx: d.ctx, spend: d.spend, call: d.call, thesis: () => read(d.thesisFile), journalTail: tailOf(d.journalFile), dry, wake: queueWake(d.kv) };
+  console.log(`desk: ${d.accounts.filter((a) => a.enabled).map((a) => a.id).join(", ")} | ${mode}${once ? " | ONE TICK, nothing written" : dry ? ` | DRY: setups go to the log${d.ctx.setups ? "" : " (NO STORE: console only)"}, nothing is sent` : ""} | state ${d.dir}`);
+  const deps = { cfg: d.cfg, ctx: d.ctx, spend: d.spend, call: d.call, thesis: () => read(d.thesisFile), journalTail: tailOf(d.journalFile), dry: once, wake: queueWake(d.kv) };
   if (once) {
     const r = await tick(deps, [{ tier: "hard", kind: "manual", key: "manual", reason: "manual tick (--once, dry)" }]);
     console.log(`tick: ${r.ran} (${r.why}) cost $${r.costUsd.toFixed(4)}${r.text ? `\n${r.text}` : ""}`);
