@@ -1,12 +1,41 @@
 # Fed week plan: pass the evals, blow nothing (7 Dec 2026)
 
-Status: **chosen 7 Dec 13:32 UTC, planned, not placed.** His pick: "Shorts and fade". He places every order himself.
+Status: **re-cut 7 Dec 17:45 UTC on his "Update them" (17:40 UTC), planned, not placed.** First pick 13:32 UTC: "Shorts and fade". He places every order himself.
 
-Chosen setups:
-- Breakout 10K: BTC short ladder re-sized to $130 risk (Account roles below; replaces the $57 ladder). Chosen 7 Dec 13:39 UTC: "Ladder".
-- Breakout 25K: protected two-rung ladder at $100 risk (Account roles below; replaces the $171 ladder).
-- Propr 10K: S&P fade (below, risk ~$100). Not the breakdown entry, not the ETH alternative.
-- Resting limits can fill inside the Wed 18:30 to Thu 14:00 UTC no-entry window; pull any unfilled rungs before Wed 18:30.
+## Current tickets (re-cut 7 Dec 17:45 UTC; replace every earlier ticket below)
+
+- **Breakout 10K, BTC short:** 0.016 @ 49,100 · 0.018 @ 49,500 · 0.046 @ 50,900 · SL 51,800 · TP 46,900 / 45,800 (risk $129; all filled +263 / +351)
+- **Breakout 25K, BTC short:** 0.021 @ 49,500 · 0.053 @ 50,900 · SL 51,800 · TP 46,900 / 45,800 (risk $99; all filled +264 / +345)
+- **Propr 10K, S&P short (fade):** 0.70 @ 7,275 · 1.05 @ 7,295 · SL 7,340 · TP 7,200 / 7,120 (risk ~$100; +148 / +288)
+- Propr breakdown alternative, unchanged: 1.15 @ 7,195 after an hourly close under 7,200 · SL 7,275 · TP 7,100 / 7,000. One index trade at a time.
+- Cancel unfilled BTC rungs on a daily close above 49.8K (was 49.1K): the top of the 48.8-49.8K short cluster.
+- Pull unfilled rungs before Wed 18:30 UTC (FOMC 19:00). Breakout fees 0.04% a side, Propr 0.015% maker / 0.045% taker, included.
+- Partial fills: 10K first two rungs only is about 0.95R to TP1 and 1.4R to TP2; 25K first rung only is 1.1R / 1.6R.
+
+What changed and why:
+- BTC: the first rung moves from 48,900 to 49,100 and a 49,500 rung is added, so the fills sit inside the 48.8-49.8K
+  cluster instead of under it. TPs move to just above the long clusters at 46.7K and 45.7K.
+- S&P: the 7,330-7,345 fade zone is now 1.7% above price after today's -1.2%. The fade moves to a bounce into Friday's
+  7,297 close, with the stop above it.
+
+## Market (7 Dec 17:40-17:45 UTC)
+
+- BTC 47,430 (Legend, Binance perp) / 47,229 (CoinGecko); 24h range 45,500-48,750. ETH 1,455. SOL 60.1 (-2.9%). HYPE 58.1 (-5.5%).
+- Funding: BTC -0.0050% Binance (Legend), -0.0033% OI-weighted (CoinGlass). ETH -0.0043% Binance (Legend).
+- OI: BTC Binance $5.38B +2.7% 24h (Legend); all venues $37.2B +1.6% (coinperps). ETH Binance $3.83B -1.7% (Legend).
+  Long/short 0.99 (coinperps). Read: OI rising with price up and funding slightly negative. Shorts are adding into the
+  bounce, which is fuel for a squeeze into the cluster above, where the ladder sits.
+- BTC clusters (coinperps, Binance 24H and 7D model, 17:43 UTC): shorts 48,145 ($12.8M), 48,189 ($24.2M), 48,901
+  ($19.5M), 49,034 ($32.0M); about $200M between 48.8K and 49.8K on the 7D model; all three venues' largest short level
+  49,041 ($66.7M). Longs 46,676-46,801 ($42M; all venues $63.7M at 46,683), 45,698 ($21-25M), 44,755 ($24M), 42,349 ($58.5M).
+  Within 5%: shorts $294-301M vs longs $317-350M (balanced). 7D all venues: shorts above $6.6B vs longs below $1.5B.
+- The Legend heatmap and the CoinGlass heatmap page did not render at 17:40 UTC (no data). Legend's 13:27 UTC read had
+  the same short band (49.0-49.7K, $164M).
+- ETH clusters (coinperps Binance 24H): shorts 1,489 ($11.7M), 1,519-1,525 ($18M); longs 1,436 ($11.2M), 1,415, 1,382.
+- S&P 500 7,209.71 at 17:43 UTC (-1.20%), Friday close 7,297. Nasdaq -1.6%, SOX -4.3% on Nvidia; VIX 23.6.
+  Sources: Reuters via Investing.com, Yahoo Finance, 7 Dec.
+
+## Earlier picks (superseded by Current tickets)
 
 ## Account roles (agreed 7 Dec 13:36 UTC: "Exactly right.")
 
