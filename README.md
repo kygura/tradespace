@@ -408,12 +408,18 @@ Against production, run them with the Redis env (`vercel env pull`). In Claude, 
 | `goal_create` | `POST /api/v1/goals` `{title, statement?}` | journal:write |
 | `goal_revise` | `POST /api/v1/goals/:id/revise` `{reason, ops:[...]}` | journal:write |
 | `verdicts_list` | `GET /api/v1/verdicts?graded=1&days=&brief=1` | journal:read |
+| `setups_inbox`, `setup_get` | `GET /api/v1/inbox?state=live`, `GET /api/v1/inbox/:id` | journal:read |
+| `setup_submit`, `setup_update` | `POST /api/v1/inbox`, `PATCH /api/v1/inbox/:id` | journal:write |
+| `setup_annotate`, `setup_read` | `POST /api/v1/inbox/:id/annotate`, `/read` | journal:write |
+| `setup_hold`, `setup_release`, `setup_arm`, `setup_cancel` | `POST /api/v1/inbox/:id/hold` (`release`, `arm`, `cancel`) | journal:write |
+| `trade_fill`, `trade_close`, `trade_log` | `POST /api/v1/inbox/:id/fill` (`close`), `POST /api/v1/trades/log` | journal:write |
+| `desk_mode_set` (dry or approve; auto only from the signed-in page) | `PUT /api/v1/desk-modes` `{account, mode}` | trade:execute |
 | `propr_account` | `GET /api/v1/propr/account` | trade:read |
 | `propr_positions`, `propr_orders` | `GET /api/v1/propr/positions`, `/orders?symbol=` | trade:read |
 | `propr_place_ladder` | `POST /api/v1/propr/ladder` | trade:execute |
 | `propr_cancel`, `propr_close` | `POST /api/v1/propr/cancel`, `/close` | trade:execute |
 
-`GET /api/v1/tools` lists them with their input schemas.
+`GET /api/v1/tools` lists them with their input schemas. The setups inbox (connector setup, the decider and the guards) is in `docs/setups-mcp.md` and `docs/decider.md`.
 
 **Journal.** Entries (`lesson`, `market_note`, `trade_review`, `thesis`) keep the notes as sent in `raw`; one Claude
 call writes `title` and `body` in his voice under the style rules in `src/core/editor.ts` (no dashes, no "isn't X, it's

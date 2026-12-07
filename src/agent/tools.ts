@@ -20,6 +20,7 @@ import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts"
 import { REASON_MAX, VERDICTS } from "../verdicts/record.ts";
 import { QUEUE_MAX, listSignals } from "../watch/queue.ts";
 import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
+import { SETUP_TOOLS } from "./setup-tools.ts";
 
 export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles };
 export type Tool = {
@@ -394,6 +395,7 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({ symbol: str("e.g. BTC"), side: { type: "string", enum: ["long", "short"], description: "Needed only if both sides are open." }, dry_run: { type: "boolean", description: "Default true." } }, ["symbol"]),
     run: (a, c) => proprClose(trade(c), a),
   },
+  ...SETUP_TOOLS,
 ];
 
 export const toolByName = (name: string) => TOOLS.find((t) => t.name === name) ?? null;

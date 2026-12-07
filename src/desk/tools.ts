@@ -122,7 +122,7 @@ function makeTicket(accountId: string, intent: Intent, now: number, ttlMin: numb
 const OK = new Set<BrokerResult["status"]>(["sent", "placed", "proposed"]);
 const line = (a: DeskAccount, res: BrokerResult) => `${a.id}: ${res.status} ${res.detail}`;
 
-export interface OpenIn { coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; reason: string; setup?: string; expiryMin?: number; accounts?: string[]; trigger?: string; invalidation?: string }
+export interface OpenIn { coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; reason: string; setup?: string; expiryMin?: number; accounts?: string[]; trigger?: string; invalidation?: string; ladder?: { price: number; qtyFrac: number }[]; riskScale?: number }
 
 /** One entry intent to every eligible account: guards, then sizing per account, then a ticket each. */
 export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
@@ -147,7 +147,7 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   const states = ctx.book.states();
   const why = entryReasons({ side: x.side, orderType: x.orderType, entry, stop: x.stop, mid, atr1h, lastLossAt: lastLossAt(states, coin), entriesToday: ctx.entries.today(), now }, ctx.guards);
   if (why.length) return refuse(why.join("; "), entry);
-  const intent: Extract<Intent, { kind: "open" }> = { kind: "open", coin, side: x.side, orderType: x.orderType, entry, stop: x.stop, targets: x.targets, reason: x.reason, ...(x.setup ? { setup: x.setup } : {}) };
+  const intent: Extract<Intent, { kind: "open" }> = { kind: "open", coin, side: x.side, orderType: x.orderType, entry, stop: x.stop, targets: x.targets, reason: x.reason, ...(x.setup ? { setup: x.setup } : {}), ...(x.ladder?.length ? { ladder: x.ladder } : {}), ...(x.riskScale != null && x.riskScale < 1 ? { riskScale: x.riskScale } : {}) };
   const ttl = x.expiryMin ?? (x.orderType === "market" ? ctx.guards.marketTtlMin : ctx.guards.limitTtlMin);
   const targets = ctx.accounts.filter((a) => a.enabled && (!x.accounts?.length || x.accounts.includes(a.id)));
   if (!targets.length) return refuse("no enabled account matches", entry);

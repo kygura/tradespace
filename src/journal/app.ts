@@ -54,6 +54,9 @@ import { ackSignalIds } from "../verdicts/ack.ts";
 import { gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { listSignals } from "../watch/queue.ts";
 import { readSetups } from "../desk/setups.ts";
+import { SETUP_TOOLS } from "../agent/setup-tools.ts";
+import { NotFound } from "../core/journal.ts";
+import { Refused } from "../core/propr.ts";
 import { recordGate } from "../goals/gate-log.ts";
 import { getMacro, type MacroGate } from "../macro.ts";
 import { goalErrorResponse, goalService } from "../goals/service.ts";
@@ -894,6 +897,38 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     if (path === "/api/setups" && method === "GET") {
       const q = new URL(req.url).searchParams;
       return json(await readSetups(journal.kv, { account: q.get("account") ?? undefined, status: q.get("status") ?? undefined, limit: q.get("limit") ?? undefined }));
+    }
+    // The setups inbox (src/desk/inbox.ts): his plans and logged trades, the same tools as /api/v1/inbox. The desk loop
+    // on Ample decides and routes; these routes only change the inbox. Switching an account to auto is his session's.
+    if (path === "/api/inbox" || path.startsWith("/api/inbox/") || path === "/api/desk-modes" || path === "/api/trades/log") {
+      const parts = path.split("/").slice(3).map(decodeURIComponent);
+      let name: string | null = null;
+      let args: Record<string, unknown> = {};
+      const b = async () => ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+      if (path === "/api/desk-modes" && method === "PUT") {
+        args = await b();
+        if (args.mode === "auto" && !owner(req)) return bad("Only your signed-in session can switch an account to auto (set JOURNAL_PASSWORD).", 403);
+        name = "desk_mode_set";
+      } else if (path === "/api/trades/log" && method === "POST") [name, args] = ["trade_log", await b()];
+      else if (parts.length === 0 && method === "GET") [name, args] = ["setups_inbox", Object.fromEntries([...new URL(req.url).searchParams].filter(([k]) => k !== "__path"))];
+      else if (parts.length === 0 && method === "POST") [name, args] = ["setup_submit", await b()];
+      else if (parts.length === 1 && method === "GET") [name, args] = ["setup_get", { id: parts[0] }];
+      else if (parts.length === 1 && method === "PATCH") [name, args] = ["setup_update", { ...(await b()), id: parts[0] }];
+      else if (parts.length === 2 && method === "POST") {
+        const t: Record<string, string> = { annotate: "setup_annotate", read: "setup_read", hold: "setup_hold", release: "setup_release", arm: "setup_arm", cancel: "setup_cancel", fill: "trade_fill", close: "trade_close" };
+        if (t[parts[1]!]) [name, args] = [t[parts[1]!]!, { ...(await b()), id: parts[0] }];
+      }
+      const tool = name ? SETUP_TOOLS.find((x) => x.name === name) : undefined;
+      if (!tool) return bad("Not found", 404);
+      try {
+        const out = await tool.run(args, { env: env as Record<string, string | undefined>, kv: journal.kv, journal: null as never, caller: { keyId: owner(req) ? "owner" : "session", name: "you" } });
+        return json(out, tool.statusOf?.(out) ?? 200);
+      } catch (e) {
+        if (e instanceof InputError) return bad(e.message);
+        if (e instanceof NotFound) return bad(e.message, 404);
+        if (e instanceof Refused) return bad(e.message, 409);
+        throw e;
+      }
     }
     // The routine's verdicts and the raw signals, graded at read time (src/verdicts/read.ts); GET /api/v1/verdicts too.
     if (path === "/api/verdicts" && method === "GET") {

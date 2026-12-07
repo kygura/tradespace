@@ -136,7 +136,9 @@ export function sizeOpen(a: DeskAccount, s: AccountState, intent: Extract<Intent
   const avail = Math.min(rm.dailyUsd, rm.floorUsd) - buffer;
   if (avail <= 0) return refuse(`room $${Math.min(rm.dailyUsd, rm.floorUsd)} is inside the $${r2(buffer)} buffer`, checks, warnings);
 
-  let risk = (s.balance * a.policy.riskPctPerTrade) / 100;
+  // riskScale (a setup's read sizing it down) only ever shrinks the policy's risk, never grows it
+  const scale = intent.riskScale != null && intent.riskScale > 0 ? Math.min(1, intent.riskScale) : 1;
+  let risk = (s.balance * a.policy.riskPctPerTrade * scale) / 100;
   let sizedBy: SizingResult["sizedBy"] = "risk";
   if (rm.toTargetUsd != null) {
     if (rm.toTargetUsd <= 0) return refuse("profit target reached: stop trading and report to the owner", checks, warnings);

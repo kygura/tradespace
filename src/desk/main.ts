@@ -20,6 +20,8 @@ import type { MessagesStream } from "../research/claude.ts";
 import { sendAll, sinksFromEnv } from "./alerts.ts";
 import { brokerFactory } from "./broker.ts";
 import { expireTickets, loadAll, loadState, markToMarket, recordTicket, setBalance, type LedgerCtx } from "./ledger.ts";
+import { deciderFromEnv } from "./decider.ts";
+import { hlPerp, inboxCfg, modeBrokers, queueInboxWake, runInbox, type InboxDeps } from "./inbox-run.ts";
 import { bookKey, createSpend, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger } from "./loop.ts";
 import { loadDeskConfig, type DeskConfig } from "./rules.ts";
 import { discoverPropr, mergePropr, proprReader, type ProprReader } from "./propr-accounts.ts";
@@ -233,11 +235,28 @@ async function snapshot(d: Desk): Promise<Snap> {
 }
 
 /** The routine's verdicts are read this often in routine mode. */
+/** The setups inbox pass (inbox-run.ts), wired from the desk: needs the Upstash store. */
+export function inboxDeps(d: Pick<Desk, "env" | "kv" | "ctx" | "sinks" | "dry" | "inspect">): { deps: InboxDeps; note: string } | null {
+  if (!d.kv) return null;
+  const kv = d.kv;
+  const { decider, note } = deciderFromEnv(d.env, undefined, { kv, env: d.env });
+  return {
+    note,
+    deps: {
+      kv, ctx: d.ctx, cfg: inboxCfg(d.env), decider,
+      brokerFor: modeBrokers({ book: d.ctx.book, sinks: d.sinks, dry: () => d.dry, env: d.env }),
+      wake: queueInboxWake(kv, d.ctx.now),
+      perp: hlPerp(d.ctx.now),
+      inspect: d.inspect,
+    },
+  };
+}
+
 const VERDICT_POLL_MS = 120_000;
 let lastVerdictRead = 0;
 
 /** Poll until something wants a look. A poll that fails is retried at the next one. */
-async function waitForWake(d: Desk, last: Snap, armed: Set<string>, alerted: Set<string>): Promise<Trigger[]> {
+async function waitForWake(d: Desk, last: Snap, armed: Set<string>, alerted: Set<string>, inbox: InboxDeps | null = null): Promise<Trigger[]> {
   for (;;) {
     await sleep(d.cfg.pollSec * 1000);
     try {
@@ -246,6 +265,10 @@ async function waitForWake(d: Desk, last: Snap, armed: Set<string>, alerted: Set
       if (d.ctx.now() - lastVerdictRead >= VERDICT_POLL_MS) {
         lastVerdictRead = d.ctx.now();
         await ticketTakes(d).catch((e) => console.error("verdicts:", (e as Error).message));
+      }
+      if (inbox) {
+        const lines = await runInbox(inbox, mids).catch((e) => [`inbox pass failed: ${(e as Error).message}`]);
+        for (const l of lines) d.ctx.journal(l);
       }
       const radar = await d.ctx.market.radar().catch(() => null);
       const states = d.ctx.book.states();
@@ -284,6 +307,8 @@ export async function runDesk(env: Env, once: boolean): Promise<void> {
     console.log(`tick: ${r.ran} (${r.why}) cost $${r.costUsd.toFixed(4)}${r.text ? `\n${r.text}` : ""}`);
     return;
   }
+  const inbox = inboxDeps(d);
+  console.log(inbox ? `setups inbox: decider ${inbox.note}; auto without a fresh read -> ${inbox.deps.cfg.autoWithoutRead}` : "setups inbox: off (no Upstash store)");
   serveHealth(env);
   setInterval(() => void syncPropr(d), 3_600_000);
   const armed = new Set<string>(), alerted = new Set<string>();
@@ -297,6 +322,6 @@ export async function runDesk(env: Env, once: boolean): Promise<void> {
       console.error("tick error:", msg);
       try { d.ctx.journal(`tick error: ${msg}`); } catch {}
     }
-    next = await waitForWake(d, await snapshot(d), armed, alerted);
+    next = await waitForWake(d, await snapshot(d), armed, alerted, inbox?.deps ?? null);
   }
 }
