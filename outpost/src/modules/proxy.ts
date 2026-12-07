@@ -2,6 +2,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { extname, join, resolve as resolvePath, sep } from "node:path";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import type { Ctx } from "../core/context.ts";
+import { handlePublicBucket } from "./buckets.ts";
 import type { ServiceRec } from "../core/types.ts";
 
 /**
@@ -154,18 +155,6 @@ export function createProxy(ctx: Ctx): {
     return { path: url.pathname, prefix: "" };
   }
 
-  function bucket(req: Request, url: URL): Response | null {
-    const m = url.pathname.match(/^\/b\/([a-z0-9-]+)\/(.+)$/);
-    if (!m) return null;
-    const b = ctx.store.find("buckets", m[1]!);
-    if (!b || !b.public) return json(404, "not_found", `No published bucket ${m[1]}.`);
-    if (req.method !== "GET" && req.method !== "HEAD") return json(405, "method_not_allowed", "Buckets answer GET and HEAD here.");
-    const full = safeJoin(b.dir, `/${m[2]}`);
-    if (!full) return json(400, "bad_path", "Invalid key.");
-    if (!isFile(full) || !inside(b.dir, full)) return json(404, "not_found", `No object ${m[2]}.`);
-    return fileResponse(full, req.method);
-  }
-
   function upstreamHeaders(req: Request, url: URL, prefix: string, clientIp?: string): Headers {
     const h = stripHop(req.headers);
     const origHost = req.headers.get("host") ?? url.host;
@@ -180,8 +169,11 @@ export function createProxy(ctx: Ctx): {
 
   async function handle(req: Request, server?: Server<WsData>, clientIp?: string): Promise<Response> {
     const url = new URL(req.url);
-    const b = bucket(req, url);
-    if (b) return b;
+    // Published buckets: the buckets module owns the layout (content types, hidden .meta sidecars).
+    if (url.pathname.startsWith("/b/")) {
+      const b = await handlePublicBucket(ctx, req);
+      if (b) return b;
+    }
     const r = route(req, url);
     if (r instanceof Response) return r;
     const { svc, path, prefix } = r;

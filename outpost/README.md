@@ -90,14 +90,14 @@ Every tool also takes `execution_key` (idempotency: a repeat returns the first c
 | Servers | `server_create`, `server_destroy`, `server_exec`, `server_keep_awake` (records only) |
 | Services | `service_start`, `service_restart`, `service_status`, `service_stop`, `service_delete` |
 | Managed deploys | `plan`, `deploy`, `app_list`, `app_get`, `app_rename`, `app_delete`, `logs` |
-| Workspaces | `workspace_create`, `workspace_read`, `workspace_write`, `workspace_edit`, `workspace_upload`, `workspace_import` |
+| Workspaces | `workspace_create`, `workspace_read`, `workspace_write`, `workspace_edit`, `workspace_upload`, `workspace_import`, `workspace_list` |
 | Uploads / files | `upload_create`, `upload_get`, `file_put` |
 | Manifests | `up` (apply `outpost.toml` / `ample.toml`) |
-| Buckets | `bucket_create`, `bucket_get`, `bucket_list`, `bucket_delete`, `bucket_credentials`, `bucket_publish`, `bucket_put`, `bucket_get_object`, `bucket_list_objects` (S3 subset at `/s3/`) |
+| Buckets | `bucket_create`, `bucket_get`, `bucket_list`, `bucket_delete`, `bucket_credentials`, `bucket_publish`, `bucket_unpublish`, `bucket_put`, `bucket_get_object`, `bucket_list_objects` (S3 subset at `/s3/`) |
 | Databases | `database_create`, `database_get`, `database_list`, `database_delete` (sqlite native; others via docker) |
-| Jobs | `job_create`, `job_get`, `job_list`, `job_run`, `job_runs` |
-| Email | `email_enable`, `email_disable`, `email_status`, `email_send`, `email_preview`, `email_get`, `email_template` |
-| Core | `execution_get`, `operation`, `info` |
+| Jobs | `job_create`, `job_get`, `job_list`, `job_run`, `job_runs`, `job_pause`, `job_resume`, `job_delete` |
+| Email | `email_enable`, `email_disable`, `email_status`, `email_send`, `email_preview`, `email_get`, `email_list`, `email_template` |
+| Core | `execution_get`, `operation` (alias), `info` |
 
 `outpost tools` prints the live list.
 
