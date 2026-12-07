@@ -1,0 +1,281 @@
+// The setups inbox (src/desk/inbox.ts), its decider (src/desk/decider.ts), the desk-loop pass (src/desk/inbox-run.ts)
+// and the agent tools over it (src/agent/setup-tools.ts). No network: market, brokers and Claude are fakes.
+import { describe, expect, test } from "bun:test";
+import type { BrokerResult } from "../src/desk/broker.ts";
+import type { LedgerState } from "../src/desk/ledger.ts";
+import { parseAccount } from "../src/desk/rules.ts";
+import { DEFAULT_GUARDS, type DeskCtx, type Radar } from "../src/desk/tools.ts";
+import type { DeskAccount, Ticket } from "../src/desk/types.ts";
+import type { Bar } from "../src/types.ts";
+import { MemoryKv } from "../src/journal/store.ts";
+import { addSetup, annotateSetup, changeSetup, freshRead, newSetup, readInbox, readSetupWrite, setMode, SetupError, type ManualSetup } from "../src/desk/inbox.ts";
+import { llmDecider, rulesCfg, rulesDecider, type DeciderInput } from "../src/desk/decider.ts";
+import { inboxCfg, liveRecheck, runInbox, type InboxDeps, type Wake } from "../src/desk/inbox-run.ts";
+import { SETUP_TOOLS, ROUTINE_KEY_ID } from "../src/agent/setup-tools.ts";
+import type { ToolCtx } from "../src/agent/tools.ts";
+import { InputError } from "../src/core/risk.ts";
+import { NotFound } from "../src/core/journal.ts";
+import { Refused } from "../src/core/propr.ts";
+
+const NOW = Date.UTC(2026, 11, 7, 3);
+const iso = (t: number) => new Date(t).toISOString();
+const policy = { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2 };
+const acct = (id: string, size: number): DeskAccount => parseAccount({ id, label: id, platform: "propr", broker: "manual", plan: "pro", size, stage: "eval", enabled: true, policy });
+const state = (a: DeskAccount): LedgerState => ({ accountId: a.id, balance: a.size, equity: a.size, dayStartBalance: a.size, highWater: a.size, positions: [], pending: [], updatedAt: "", dayStartMs: 0, daysTraded: [], closed: [], history: [] });
+const bars = (c: number, tr: number): Bar[] => Array.from({ length: 48 }, (_, i) => ({ t: NOW - (48 - i) * 3_600_000, o: c, h: c + tr / 2, l: c - tr / 2, c, v: 1 }));
+
+const PLAN = { coin: "btc", side: "long", entries: [99_500], stop: 98_500, targets: [102_500], rationale: "range low reclaim after the sweep", accounts: [] as string[] };
+const mk = (over: Record<string, unknown> = {}, by = "you") => newSetup({ ...PLAN, ...over }, { now: NOW, by, taken: new Set() });
+const READ = { verdict: "go", bias: "long", confidence: 0.8, size_mult: 1, thesis: "shorts paid, OI reset after the flush", evidence: ["funding -0.01%/h"], sources: ["https://example.com/a"] };
+
+function fixture(o: { mid?: number; live?: number } = {}) {
+  const accounts = [acct("propr-10k", 10_000)];
+  const states = accounts.map(state);
+  const sent: Ticket[] = [];
+  const radar: Radar = { at: NOW, universe: ["BTC"], ideas: [], features: { BTC: { atr1h: 500 } as never }, signals: [] };
+  let calls = 0;
+  const ctx: DeskCtx = {
+    accounts,
+    book: { states: () => states, has: (id, t) => states.some((s) => s.accountId === id && s.pending.some((x) => x.id === t)), record: (t) => states.find((s) => s.accountId === t.accountId)!.pending.push(t) },
+    broker: () => ({ kind: "manual", send: async (): Promise<BrokerResult> => ({ status: "sent", detail: "unused" }) }),
+    // the first mids() call is the loop's own read; later ones are the live re-check
+    market: { mids: async () => ({ BTC: calls++ === 0 ? (o.mid ?? 99_450) : (o.live ?? o.mid ?? 99_450) }), candles: async () => bars(99_500, 500), radar: async () => radar },
+    guards: DEFAULT_GUARDS,
+    entries: { today: () => 0, reserve: () => true, release: () => {} },
+    journal: () => {},
+    thesisFile: "/tmp/desk-inbox-test/THESIS.md",
+    now: () => NOW,
+  };
+  const kv = new MemoryKv();
+  const wakes: Wake[] = [];
+  const deps: InboxDeps = {
+    kv, ctx, cfg: inboxCfg({}), decider: rulesDecider(rulesCfg({})),
+    brokerFor: () => ({ kind: "manual", send: async (t: Ticket): Promise<BrokerResult> => (sent.push(t), { status: "sent", detail: `${t.id} sent` }) }),
+    wake: async (w) => (wakes.push(w), true),
+  };
+  return { deps, kv, sent, wakes, mids: { BTC: o.mid ?? 99_450 } };
+}
+
+const input = (s: ManualSetup, mid: number, perp: DeciderInput["market"]["perp"] = null): DeciderInput => ({
+  version: 1, at: iso(NOW), setup: s, trigger: null, market: { coin: s.coin, mid, atr1h: 500, rr: null, signals: [], idea: null, perp }, accounts: [],
+  guards: { ...DEFAULT_GUARDS, maxFiresPerWindow: 2, windowMin: 360, firesInWindow: 0 } as DeciderInput["guards"],
+});
+
+describe("inbox transitions and the read", () => {
+  test("a submit is armed, uppercased and waits for its preview", () => {
+    const s = mk();
+    expect([s.coin, s.state, s.needsPreview, s.read]).toEqual(["BTC", "armed", true, null]);
+  });
+  test("the stop must sit on the right side", () => expect(() => mk({ stop: 100_000 })).toThrow());
+  test("a read is data on the setup, the newest replaces the last, and it ages out", () => {
+    const s = readSetupWrite(mk(), { id: "X", ...READ }, { now: NOW, by: "routine" });
+    expect(s.state).toBe("armed");
+    expect(s.read).toMatchObject({ verdict: "go", bias: "long", confidence: 0.8, sizeMult: 1, by: "routine" });
+    expect(freshRead(s, NOW + 60 * 60_000, 180)).not.toBeNull();
+    expect(freshRead(s, NOW + 181 * 60_000, 180)).toBeNull();
+  });
+  test("size_mult never goes over 1 and the read refuses unknown fields", () => {
+    expect(() => readSetupWrite(mk(), { id: "X", ...READ, size_mult: 1.5 }, { now: NOW, by: "routine" })).toThrow();
+    expect(() => readSetupWrite(mk(), { id: "X", ...READ, execute: true }, { now: NOW, by: "routine" })).toThrow();
+  });
+});
+
+describe("rules decider with the routine's read", () => {
+  const d = rulesDecider(rulesCfg({ SETUP_RULES_MAX_FUNDING_BPS: "1" }));
+  const withRead = (r: Partial<typeof READ>) => readSetupWrite(mk(), { id: "X", ...READ, ...r }, { now: NOW, by: "routine" });
+  test("no read: takes on R:R alone", async () => expect((await d.decide(input(mk(), 99_450))).decision).toBe("take"));
+  test("a go read with a smaller size takes and scales the risk", async () => {
+    const r = await d.decide(input(withRead({ size_mult: 0.5 }), 99_450));
+    expect([r.decision, r.risk_scale]).toEqual(["take", 0.5]);
+  });
+  test("skip, a bias against the side, hold and low confidence", async () => {
+    expect((await d.decide(input(withRead({ verdict: "skip" }), 99_450))).decision).toBe("skip");
+    expect((await d.decide(input(withRead({ bias: "short" }), 99_450))).decision).toBe("skip");
+    expect((await d.decide(input(withRead({ verdict: "hold" }), 99_450))).decision).toBe("hold");
+    expect((await d.decide(input(withRead({ confidence: 0.4 }), 99_450))).decision).toBe("hold");
+  });
+  test("a veto annotation skips", async () => {
+    const s = annotateSetup(mk(), { id: "X", kind: "risk", view: "against", text: "CPI in 20 minutes", veto: true }, { now: NOW, by: "routine" });
+    expect((await d.decide(input(s, 99_450))).decision).toBe("skip");
+  });
+  test("crowded funding skips a long", async () => {
+    const perp = { at: iso(NOW), fundingHourly: 0.0002, oiUsd: 1e9, dayVolumeUsd: 1e9, change24hPct: 1, premiumPct: 0.01 };
+    expect((await d.decide(input(mk(), 99_450, perp))).reason).toContain("crowded");
+  });
+  test("the mark past the stop skips", async () => expect((await d.decide(input(mk(), 98_400))).decision).toBe("skip"));
+});
+
+describe("the order at the trigger", () => {
+  test("a limit's default trigger sits just before its entry, so the order rests", async () => {
+    const { triggerOf } = await import("../src/desk/inbox.ts");
+    expect(triggerOf(mk())).toEqual({ op: "below", level: 99_748.75 });
+  });
+  test("rungs the price went through are dropped; all through goes in at market", async () => {
+    const { openIn } = await import("../src/desk/inbox-run.ts");
+    const s = mk({ entries: [99_500, 99_000] });
+    expect(openIn(s, null, "t", NOW, 99_700)).toMatchObject({ orderType: "limit", ladder: [{ price: 99_500 }, { price: 99_000 }] });
+    expect(openIn(s, null, "t", NOW, 99_300)).toMatchObject({ orderType: "limit", entry: 99_000 });
+    expect(openIn(s, null, "t", NOW, 98_900).orderType).toBe("market");
+  });
+});
+
+describe("live re-check", () => {
+  const trig = { op: "below" as const, level: 99_500 };
+  test("no price holds, past the stop skips, a runaway price holds", () => {
+    expect(liveRecheck(mk(), trig, 0, 1)).toMatchObject({ ok: false, decision: "hold" });
+    expect(liveRecheck(mk(), trig, 98_000, 1)).toMatchObject({ ok: false, decision: "skip" });
+    expect(liveRecheck(mk(), trig, 101_500, 1)).toMatchObject({ ok: false, decision: "hold" });
+    expect(liveRecheck(mk(), trig, 99_450, 1)).toEqual({ ok: true });
+  });
+});
+
+describe("llm decider", () => {
+  const cfg = { apiKey: "test", model: "claude-opus-5-5", prompt: "p", promptFile: "f", timeoutMs: 5_000 };
+  const reply = (body: unknown, status = 200) => (async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+  const msg = (text: string, stop = "end_turn") => ({ id: "m", type: "message", role: "assistant", model: "claude-opus-5-5", content: [{ type: "text", text }], stop_reason: stop, usage: { input_tokens: 1, output_tokens: 1 } });
+  test("a valid answer is used", async () => {
+    const d = llmDecider(cfg, rulesDecider(rulesCfg({})), null, reply(msg(JSON.stringify({ decision: "hold", reason: "wait for the 1h close", accounts: [], hold_minutes: 2, risk_scale: 1 }))));
+    const r = await d.decide(input(mk(), 99_450));
+    expect([r.decision, r.hold_minutes]).toEqual(["hold", 5]);
+  });
+  test("an API error falls back to the rules", async () => {
+    const d = llmDecider(cfg, rulesDecider(rulesCfg({})), null, reply({ type: "error", error: { type: "invalid_request_error", message: "credit balance is too low" } }, 400));
+    const r = await d.decide(input(mk(), 99_450));
+    expect(r.decision).toBe("take");
+    expect(r.reason).toContain("llm decider unavailable");
+  });
+  test("bad JSON falls back to the rules", async () => {
+    const d = llmDecider(cfg, rulesDecider(rulesCfg({})), null, reply(msg("not json")));
+    expect((await d.decide(input(mk(), 99_450))).reason).toContain("llm decider unavailable");
+  });
+});
+
+describe("runInbox", () => {
+  test("previews first, then routes a take by mode: dry by default sends nothing", async () => {
+    const f = fixture();
+    await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "you", taken }));
+    const first = await runInbox(f.deps, f.mids);
+    expect(first.join()).toContain("previewed");
+    const second = await runInbox(f.deps, f.mids);
+    expect(second.join()).toContain("fired");
+    expect(f.sent).toHaveLength(0);
+    expect((await readInbox(f.kv)).items[0]!.state).toBe("fired");
+  });
+  test("auto without a fresh read falls back to approve; with one it sends, size scaled", async () => {
+    for (const withRead of [false, true]) {
+      const f = fixture();
+      const s = await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "you", taken }));
+      await setMode(f.kv, NOW, "propr-10k", "auto");
+      if (withRead) await changeSetup(f.kv, s.id, NOW, (x) => readSetupWrite(x, { id: s.id, ...READ, size_mult: 0.5 }, { now: NOW, by: "routine" }));
+      const modes: string[] = [];
+      f.deps.brokerFor = (mode) => ({ kind: "manual", send: async (t: Ticket): Promise<BrokerResult> => (modes.push(mode), f.sent.push(t), { status: "sent", detail: t.id }) });
+      await runInbox(f.deps, f.mids);
+      await runInbox(f.deps, f.mids);
+      expect(modes).toEqual([withRead ? "auto" : "approve"]);
+      if (withRead) expect(f.sent[0]!.riskPct).toBeCloseTo(0.25, 5);
+    }
+  });
+  test("a price that ran away before the send holds the take", async () => {
+    const f = fixture({ live: 101_500 });
+    await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "you", taken }));
+    await runInbox(f.deps, f.mids);
+    const out = await runInbox(f.deps, f.mids);
+    expect(out.join()).toContain("held");
+    expect((await readInbox(f.kv)).items[0]!.state).toBe("armed");
+  });
+  test("near the trigger wakes the routine once", async () => {
+    const f = fixture({ mid: 100_000 });
+    await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "you", taken }));
+    await runInbox(f.deps, f.mids);
+    await runInbox(f.deps, f.mids);
+    await runInbox(f.deps, f.mids);
+    expect(f.wakes.filter((w) => w.detail.type === "setup_near")).toHaveLength(1);
+  });
+  test("the review wake follows the scan schedule, once per slot, and only with something live", async () => {
+    const f = fixture({ mid: 120_000 });
+    const review = () => f.wakes.filter((w) => w.detail.type === "setup_review");
+    await runInbox(f.deps, f.mids);
+    expect(review()).toHaveLength(0);
+    await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "you", taken }));
+    await runInbox(f.deps, f.mids);
+    await runInbox(f.deps, f.mids);
+    expect(review()).toHaveLength(1);
+    expect(review()[0]!.text).toContain("on the scan schedule (2h to 4h apart)");
+    f.deps.ctx.now = () => NOW + 10 * 60_000; // 03:10, past the 03:05 slot
+    await runInbox(f.deps, f.mids);
+    f.deps.ctx.now = () => NOW + 60 * 60_000; // 04:00, no new slot
+    await runInbox(f.deps, f.mids);
+    expect(review()).toHaveLength(2);
+  });
+});
+
+describe("agent setup tools", () => {
+  const ctx = (kv: MemoryKv, keyId = "k1", env: Record<string, string> = {}): ToolCtx => ({ env, kv, journal: null as never, caller: { keyId, name: "claude-ai" }, now: () => NOW });
+  const tool = (n: string) => SETUP_TOOLS.find((t) => t.name === n)!;
+  test("submit, read, list; nothing sends", async () => {
+    const kv = new MemoryKv();
+    const s = (await tool("setup_submit").run({ ...PLAN }, ctx(kv))) as ManualSetup;
+    expect(s.state).toBe("armed");
+    await tool("setup_read").run({ id: s.id.toLowerCase(), ...READ }, ctx(kv));
+    const list = (await tool("setups_inbox").run({}, ctx(kv))) as { items: ManualSetup[] };
+    expect(list.items[0]!.read?.verdict).toBe("go");
+  });
+  test("the routine's key logs a setup without arming it", async () => {
+    const kv = new MemoryKv();
+    expect(((await tool("setup_submit").run({ ...PLAN }, ctx(kv, ROUTINE_KEY_ID))) as ManualSetup).state).toBe("logged");
+    expect(((await tool("setup_submit").run({ ...PLAN }, ctx(kv, ROUTINE_KEY_ID, { SETUP_ROUTINE_ARMS: "1" }))) as ManualSetup).state).toBe("armed");
+  });
+  test("errors map to the API's statuses", async () => {
+    const kv = new MemoryKv();
+    await expect(tool("setup_submit").run({ coin: "BTC" }, ctx(kv))).rejects.toBeInstanceOf(InputError);
+    await expect(tool("setup_hold").run({ id: "NOPE" }, ctx(kv))).rejects.toBeInstanceOf(NotFound);
+    const s = (await tool("setup_submit").run({ ...PLAN }, ctx(kv))) as ManualSetup;
+    await tool("setup_cancel").run({ id: s.id }, ctx(kv));
+    await expect(tool("setup_hold").run({ id: s.id }, ctx(kv))).rejects.toBeInstanceOf(Refused);
+  });
+  test("only desk_mode_set needs trade:execute", () => {
+    expect(SETUP_TOOLS.filter((t) => t.scope === "trade:execute").map((t) => t.name)).toEqual(["desk_mode_set"]);
+    expect(SetupError).toBeDefined();
+  });
+});
+
+describe("the agent API over the inbox", async () => {
+  const { createApp } = await import("../src/journal/app.ts");
+  const { Journal } = await import("../src/journal/store.ts");
+  const { KeyStore } = await import("../src/core/auth.ts");
+  const ENV_KEY = "k".repeat(16) + "0123456789abcdef";
+  async function setup(env: Record<string, string> = {}) {
+    const kv = new MemoryKv();
+    const ks = new KeyStore(kv);
+    const writeKey = (await ks.create("claude", ["journal:read", "journal:write"])).key;
+    const execKey = (await ks.create("desk", ["trade:read", "trade:execute"])).key;
+    const app = createApp({ env: { THESIS_AGENT_KEY: ENV_KEY, ...env }, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW } });
+    const call = (path: string, init: { method?: string; key?: string; json?: unknown } = {}) =>
+      app(new Request(`https://desk.example${path}`, { method: init.method ?? "GET", headers: init.key ? { authorization: `Bearer ${init.key}` } : {}, body: init.json === undefined ? undefined : JSON.stringify(init.json) }));
+    return { kv, call, writeKey, execKey };
+  }
+  test("a write key submits, reads and tracks; modes need trade:execute", async () => {
+    const { call, writeKey, execKey } = await setup();
+    const r = await call("/api/v1/inbox", { method: "POST", key: writeKey, json: PLAN });
+    expect(r.status).toBe(201);
+    const s = (await r.json()) as ManualSetup;
+    expect((await call(`/api/v1/inbox/${s.id}/read`, { method: "POST", key: writeKey, json: READ })).status).toBe(200);
+    expect((await call(`/api/v1/inbox/${s.id}/hold`, { method: "POST", key: writeKey, json: { reason: "CPI" } })).status).toBe(200);
+    expect((await call("/api/v1/inbox/NOPE", { key: writeKey })).status).toBe(404);
+    expect((await call("/api/v1/desk-modes", { method: "PUT", key: writeKey, json: { account: "propr-10k", mode: "auto" } })).status).toBe(403);
+    expect((await call("/api/v1/desk-modes", { method: "PUT", key: execKey, json: { account: "propr-10k", mode: "auto" } })).status).toBe(409);
+    expect((await call("/api/v1/desk-modes", { method: "PUT", key: execKey, json: { account: "propr-10k", mode: "approve" } })).status).toBe(200);
+  });
+  test("the routine's key reads, submits (logged), annotates and writes reads; never modes, cancels or MCP", async () => {
+    const { call } = await setup();
+    const r = await call("/api/v1/inbox", { method: "POST", key: ENV_KEY, json: PLAN });
+    const s = (await r.json()) as ManualSetup;
+    expect([r.status, s.state]).toEqual([201, "logged"]);
+    expect((await call(`/api/v1/inbox/${s.id}/read`, { method: "POST", key: ENV_KEY, json: READ })).status).toBe(200);
+    expect((await call(`/api/v1/inbox/${s.id}/annotate`, { method: "POST", key: ENV_KEY, json: { kind: "narrative", view: "supports", text: "shorts crowded into the low" } })).status).toBe(200);
+    expect((await call(`/api/v1/inbox/${s.id}/arm`, { method: "POST", key: ENV_KEY })).status).toBe(403);
+    expect((await call(`/api/v1/inbox/${s.id}/cancel`, { method: "POST", key: ENV_KEY, json: {} })).status).toBe(403);
+    expect((await call("/api/v1/desk-modes", { method: "PUT", key: ENV_KEY, json: { account: "propr-10k", mode: "auto" } })).status).toBe(403);
+    expect((await call("/api/mcp", { method: "POST", key: ENV_KEY, json: { jsonrpc: "2.0", id: 1, method: "tools/list" } })).status).toBe(403);
+  });
+});

@@ -1,0 +1,533 @@
+// The setups inbox: setups he (or a client he connects, Claude, Claude Duet, Claude Code) submits straight to
+// Tradespace over the agent API or MCP, instead of hard-coding them or merging a PR. Each setup has a lifecycle the
+// desk loop on Ample drives:
+//
+//   logged  submitted, not watched (arm it to have the desk act on it)
+//   armed   the desk watches its trigger every poll; near the trigger it wakes the routine to hydrate it; on the
+//           trigger it asks the decider (decider.ts) and routes a take by each account's mode
+//   held    a hold from him or the routine: watched for expiry only, no decision until released
+//   fired   the decider said take and the desk routed it (dry: logged only; approve: queued; auto: sent)
+//   skipped the decider or a guard said no at the trigger
+//   open    he reports a fill (trade_fill), or logged a trade already taken (trade_log)
+//   closed  he reports the exit (trade_close)
+//   cancelled / expired
+//
+// Per-account modes sit on the same document: dry (default for every account), approve (Propr: the approval queue;
+// Breakout: a phone ticket), auto (Propr: sent at once, still behind PROPR_LIVE, TRADING_ENABLED and DESK_DRY).
+//
+// Storage (Upstash, shared by Vercel, Ample and the watch): one capped document written only by compare-and-set,
+//   desk:inbox        { items: newest first, at most INBOX_MAX; modes; updatedAt }
+// and the desk's own snapshot (accounts, rooms, the last cadence wake), written by the desk loop alone:
+//   desk:inbox:state  { accounts, at, lastReviewWakeAt }
+// An hourly GitHub Action copies both to the `ledger` branch (scripts/ledger-export.ts).
+import { z } from "zod";
+import type { Kv } from "../journal/store.ts";
+import type { Room, Side } from "./types.ts";
+
+export const INBOX_KEY = "desk:inbox";
+export const INBOX_STATE_KEY = "desk:inbox:state";
+export const INBOX_MAX = 300;
+export const ANNOTATIONS_MAX = 40;
+export const EVENTS_MAX = 60;
+export const TEXT_MAX = 1200;
+
+export const SETUP_STATES = ["logged", "armed", "held", "fired", "skipped", "open", "closed", "cancelled", "expired"] as const;
+export type SetupState = (typeof SETUP_STATES)[number];
+/** States the desk still acts on. */
+export const LIVE_STATES: readonly SetupState[] = ["logged", "armed", "held"];
+export const ACCOUNT_MODES = ["dry", "approve", "auto"] as const;
+export type AccountMode = (typeof ACCOUNT_MODES)[number];
+export const ANNOTATION_KINDS = ["narrative", "data", "risk", "note"] as const;
+export const DECISIONS = ["take", "skip", "hold"] as const;
+export type Decision = (typeof DECISIONS)[number];
+
+export interface Annotation {
+  at: string;
+  by: string;
+  kind: (typeof ANNOTATION_KINDS)[number];
+  text: string;
+  /** Does it argue for the trade, against it, or neither. */
+  view: "supports" | "against" | "neutral";
+  /** A veto: the rules decider skips a setup that carries one. */
+  veto: boolean;
+  /** https sources read for it. */
+  sources: string[];
+}
+/** The routine's structured read on a setup: the research distilled into what the desk acts on. One per setup, the
+ * newest replaces the last (the old one stays in the events). The server reads it at the trigger:
+ *   verdict skip / hold, or a bias against the side: no fire;  confidence under SETUP_READ_MIN_CONFIDENCE: hold;
+ *   size_mult: scales the ticket's risk down (never above the account's policy);
+ *   no fresh read (SETUP_READ_MAX_AGE): auto accounts fall back to SETUP_AUTO_WITHOUT_READ (approve by default). */
+export interface SetupRead {
+  at: string;
+  by: string;
+  verdict: ReadVerdict;
+  bias: "long" | "short" | "neutral";
+  confidence: number;
+  sizeMult: number;
+  thesis: string;
+  invalidation: string | null;
+  /** Positioning and flows behind it, in a line each: funding, OI, liquidation map, news. */
+  evidence: string[];
+  sources: string[];
+}
+export const READ_VERDICTS = ["go", "hold", "skip"] as const;
+export type ReadVerdict = (typeof READ_VERDICTS)[number];
+
+export interface SetupEvent { at: string; by: string; what: string }
+export interface Trigger { op: "above" | "below"; level: number }
+
+export interface ManualSetup {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  /** The key (or session) that submitted it. */
+  by: string;
+  state: SetupState;
+  /** Desk account ids; empty: every enabled account. */
+  accounts: string[];
+  coin: string;
+  side: Side;
+  orderType: "limit" | "market";
+  /** Limit entries (a ladder when more than one); empty for a market entry. */
+  entries: number[];
+  stop: number;
+  targets: number[];
+  /** When the desk asks the decider. Absent: a limit fires when the price reaches its nearest entry, a market at once. */
+  trigger: Trigger | null;
+  expiresAt: string | null;
+  /** Caps on top of each account's own policy: risk % of balance, and the R:R the rules decider wants. */
+  maxRiskPct: number | null;
+  minRR: number | null;
+  rationale: string;
+  invalidation: string | null;
+  tags: string[];
+  annotations: Annotation[];
+  /** The routine's latest structured read (setup_read); null until one is written. */
+  read: SetupRead | null;
+  hold: { at: string; by: string; reason: string } | null;
+  /** The desk's sizing per account, refreshed after a submit or an update (nothing sent). */
+  preview: { at: string; lines: string[] } | null;
+  needsPreview: boolean;
+  /** When the routine was woken because the price came near the trigger (once per arming). */
+  nearWakeAt: string | null;
+  /** The decider's latest answer. holdUntil: it is asked again after this while the trigger still holds. */
+  decision: { at: string; by: string; decision: Decision; reason: string; accounts: string[] | null; holdUntil: string | null } | null;
+  fired: { at: string; lines: string[] } | null;
+  fill: { at: string; price: number; qty: number | null; accountId: string | null; note: string } | null;
+  close: { at: string; price: number; pnlUsd: number | null; resultPct: number | null; note: string } | null;
+  events: SetupEvent[];
+}
+
+export interface InboxDoc {
+  items: ManualSetup[];
+  /** Per desk account; an account not listed is dry. */
+  modes: Record<string, AccountMode>;
+  updatedAt: string | null;
+}
+
+/** What the desk loop publishes for clients: its accounts, their room and mode inputs. */
+export interface AccountView {
+  id: string;
+  label: string;
+  platform: string;
+  broker: string;
+  enabled: boolean;
+  balance: number | null;
+  equity: number | null;
+  room: Pick<Room, "dailyUsd" | "floorUsd" | "toTargetUsd" | "binding"> | null;
+  openPositions: number;
+  pendingTickets: number;
+}
+export interface InboxState { at: string | null; accounts: AccountView[]; lastReviewWakeAt: string | null }
+
+// ---------- input schemas (the trust boundary: unknown fields are refused) ----------
+
+const price = z.number().finite().positive();
+const line = (max: number) => z.string().trim().min(1).max(max);
+const coin = z.string().trim().min(1).max(20).transform((s) => s.toUpperCase());
+const accountIds = z.array(z.string().trim().min(1).max(80)).max(10);
+
+export const SubmitSchema = z
+  .object({
+    coin,
+    side: z.enum(["long", "short"]),
+    order_type: z.enum(["limit", "market"]).default("limit"),
+    entries: z.array(price).max(10).default([]),
+    stop: price,
+    targets: z.array(price).min(1).max(6),
+    accounts: accountIds.default([]),
+    trigger: z.object({ op: z.enum(["above", "below"]), level: price }).strict().optional(),
+    expires_in_hours: z.number().positive().max(24 * 30).optional(),
+    max_risk_pct: z.number().positive().max(10).optional(),
+    min_rr: z.number().positive().max(20).optional(),
+    rationale: line(TEXT_MAX),
+    invalidation: line(400).optional(),
+    tags: z.array(z.string().trim().min(1).max(40)).max(12).default([]),
+    arm: z.boolean().default(true),
+    hydrate: z.boolean().default(true),
+  })
+  .strict()
+  .superRefine((x, ctx) => {
+    if (x.order_type === "limit" && !x.entries.length) ctx.addIssue({ code: "custom", path: ["entries"], message: "a limit needs at least one entry price" });
+    if (x.order_type === "market" && x.entries.length) ctx.addIssue({ code: "custom", path: ["entries"], message: "a market entry takes no entry prices" });
+    const long = x.side === "long";
+    for (const e of x.entries) if (long ? x.stop >= e : x.stop <= e) ctx.addIssue({ code: "custom", path: ["stop"], message: `the stop must sit ${long ? "below" : "above"} every entry` });
+    const ref = x.entries.length ? (long ? Math.max(...x.entries) : Math.min(...x.entries)) : null;
+    if (ref != null) for (const t of x.targets) if (long ? t <= ref : t >= ref) ctx.addIssue({ code: "custom", path: ["targets"], message: `targets must sit ${long ? "above" : "below"} the entries` });
+  });
+export type SubmitInput = z.input<typeof SubmitSchema>;
+
+export const UpdateSchema = z
+  .object({
+    id: z.string().trim().min(1),
+    entries: z.array(price).max(10).optional(),
+    stop: price.optional(),
+    targets: z.array(price).min(1).max(6).optional(),
+    accounts: accountIds.optional(),
+    trigger: z.union([z.object({ op: z.enum(["above", "below"]), level: price }).strict(), z.null()]).optional(),
+    expires_in_hours: z.number().positive().max(24 * 30).optional(),
+    max_risk_pct: z.union([z.number().positive().max(10), z.null()]).optional(),
+    min_rr: z.union([z.number().positive().max(20), z.null()]).optional(),
+    rationale: line(TEXT_MAX).optional(),
+    invalidation: line(400).optional(),
+    tags: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
+  })
+  .strict();
+
+export const AnnotateSchema = z
+  .object({
+    id: z.string().trim().min(1),
+    kind: z.enum(ANNOTATION_KINDS).default("note"),
+    text: line(TEXT_MAX),
+    view: z.enum(["supports", "against", "neutral"]).default("neutral"),
+    veto: z.boolean().default(false),
+    sources: z.array(z.string().trim().url().startsWith("https://")).max(8).default([]),
+    hold: z.boolean().default(false),
+  })
+  .strict();
+
+export const ReadSchema = z
+  .object({
+    id: z.string().trim().min(1),
+    verdict: z.enum(READ_VERDICTS),
+    bias: z.enum(["long", "short", "neutral"]),
+    confidence: z.number().min(0).max(1),
+    size_mult: z.number().min(0.1).max(1).default(1),
+    thesis: line(TEXT_MAX),
+    invalidation: z.string().trim().max(400).optional(),
+    evidence: z.array(line(300)).max(12).default([]),
+    sources: z.array(z.string().trim().url().startsWith("https://")).max(12).default([]),
+  })
+  .strict();
+
+export const FillSchema = z
+  .object({ id: z.string().trim().min(1), price, qty: z.number().positive().optional(), account: z.string().trim().min(1).max(80).optional(), note: z.string().trim().max(400).default("") })
+  .strict();
+export const CloseSchema = z
+  .object({ id: z.string().trim().min(1), price, pnl_usd: z.number().finite().optional(), result_pct: z.number().finite().optional(), note: z.string().trim().max(400).default("") })
+  .strict();
+export const LogTradeSchema = z
+  .object({
+    coin,
+    side: z.enum(["long", "short"]),
+    fill_price: price,
+    qty: z.number().positive().optional(),
+    stop: price,
+    targets: z.array(price).max(6).default([]),
+    account: z.string().trim().min(1).max(80).optional(),
+    rationale: line(TEXT_MAX),
+    tags: z.array(z.string().trim().min(1).max(40)).max(12).default([]),
+  })
+  .strict();
+
+// ---------- pure transitions ----------
+
+export class SetupError extends Error {
+  constructor(message: string, readonly code: "not_found" | "bad_state" | "conflict" = "bad_state") {
+    super(message);
+  }
+}
+
+const iso = (ms: number) => new Date(ms).toISOString();
+const DEFAULT_TTL_H = 72;
+
+export function setupId(now: number, taken: ReadonlySet<string>): string {
+  let n = now;
+  for (;;) {
+    const id = `S${n.toString(36).slice(-6).toUpperCase()}`;
+    if (!taken.has(id)) return id;
+    n += 1;
+  }
+}
+
+const event = (s: ManualSetup, at: string, by: string, what: string): ManualSetup => ({ ...s, updatedAt: at, events: [...s.events, { at, by, what: what.slice(0, 300) }].slice(-EVENTS_MAX) });
+
+export function newSetup(raw: unknown, o: { now: number; by: string; taken: ReadonlySet<string> }): ManualSetup {
+  const x = SubmitSchema.parse(raw);
+  const at = iso(o.now);
+  const s: ManualSetup = {
+    id: setupId(o.now, o.taken),
+    createdAt: at,
+    updatedAt: at,
+    by: o.by,
+    state: x.arm ? "armed" : "logged",
+    accounts: x.accounts,
+    coin: x.coin,
+    side: x.side,
+    orderType: x.order_type,
+    entries: x.entries,
+    stop: x.stop,
+    targets: x.targets,
+    trigger: x.trigger ?? null,
+    expiresAt: iso(o.now + (x.expires_in_hours ?? DEFAULT_TTL_H) * 3_600_000),
+    maxRiskPct: x.max_risk_pct ?? null,
+    minRR: x.min_rr ?? null,
+    rationale: x.rationale,
+    invalidation: x.invalidation ?? null,
+    tags: x.tags,
+    annotations: [],
+    read: null,
+    hold: null,
+    preview: null,
+    needsPreview: true,
+    nearWakeAt: null,
+    decision: null,
+    fired: null,
+    fill: null,
+    close: null,
+    events: [],
+  };
+  return event(s, at, o.by, `submitted ${x.arm ? "armed" : "logged"}`);
+}
+
+/** The setup after an edit, checked as a whole again (a new stop must still sit beyond every entry). Only live setups. */
+export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: string }): ManualSetup {
+  const x = UpdateSchema.parse(raw);
+  if (!LIVE_STATES.includes(s.state)) throw new SetupError(`setup ${s.id} is ${s.state}; only logged, armed or held setups can change`);
+  const merged = {
+    coin: s.coin,
+    side: s.side,
+    order_type: s.orderType,
+    entries: x.entries ?? s.entries,
+    stop: x.stop ?? s.stop,
+    targets: x.targets ?? s.targets,
+    accounts: x.accounts ?? s.accounts,
+    ...((x.trigger === undefined ? s.trigger : x.trigger) ? { trigger: x.trigger === undefined ? s.trigger! : x.trigger! } : {}),
+    rationale: x.rationale ?? s.rationale,
+    ...((x.invalidation ?? s.invalidation) ? { invalidation: x.invalidation ?? s.invalidation! } : {}),
+    tags: x.tags ?? s.tags,
+  };
+  const ok = SubmitSchema.parse(merged);
+  const at = iso(o.now);
+  const changed = Object.keys(x).filter((k) => k !== "id");
+  const next: ManualSetup = {
+    ...s,
+    entries: ok.entries,
+    stop: ok.stop,
+    targets: ok.targets,
+    accounts: ok.accounts,
+    trigger: ok.trigger ?? null,
+    rationale: ok.rationale,
+    invalidation: ok.invalidation ?? null,
+    tags: ok.tags,
+    expiresAt: x.expires_in_hours != null ? iso(o.now + x.expires_in_hours * 3_600_000) : s.expiresAt,
+    maxRiskPct: x.max_risk_pct === undefined ? s.maxRiskPct : x.max_risk_pct,
+    minRR: x.min_rr === undefined ? s.minRR : x.min_rr,
+    needsPreview: true,
+    nearWakeAt: x.trigger !== undefined || x.entries ? null : s.nearWakeAt,
+    decision: null,
+  };
+  return event(next, at, o.by, `updated ${changed.join(", ") || "nothing"}`);
+}
+
+export function annotateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: string }): ManualSetup {
+  const x = AnnotateSchema.parse(raw);
+  const at = iso(o.now);
+  let next: ManualSetup = { ...s, annotations: [...s.annotations, { at, by: o.by, kind: x.kind, text: x.text, view: x.view, veto: x.veto, sources: x.sources }].slice(-ANNOTATIONS_MAX) };
+  next = event(next, at, o.by, `annotated (${x.kind}, ${x.view}${x.veto ? ", veto" : ""})`);
+  if (x.hold) next = holdSetup(next, { now: o.now, by: o.by, reason: x.text.slice(0, 200) });
+  return next;
+}
+
+/** The routine's (or his) structured read. Data only: it never changes the setup's state; the desk reads it at the trigger. */
+export function readSetupWrite(s: ManualSetup, raw: unknown, o: { now: number; by: string }): ManualSetup {
+  const x = ReadSchema.parse(raw);
+  if (!LIVE_STATES.includes(s.state) && s.state !== "open") throw new SetupError(`setup ${s.id} is ${s.state}; a read goes on a live or open setup`);
+  const at = iso(o.now);
+  const read: SetupRead = { at, by: o.by, verdict: x.verdict, bias: x.bias, confidence: x.confidence, sizeMult: x.size_mult, thesis: x.thesis, invalidation: x.invalidation || null, evidence: x.evidence, sources: x.sources };
+  return event({ ...s, read }, at, o.by, `read: ${x.verdict}, ${x.bias} ${x.confidence}, size x${x.size_mult}`);
+}
+
+/** The read if it is younger than maxAgeMin at `now`. */
+export const freshRead = (s: Pick<ManualSetup, "read">, now: number, maxAgeMin: number): SetupRead | null =>
+  s.read && now - Date.parse(s.read.at) <= maxAgeMin * 60_000 ? s.read : null;
+
+export function holdSetup(s: ManualSetup, o: { now: number; by: string; reason: string }): ManualSetup {
+  if (s.state !== "logged" && s.state !== "armed" && s.state !== "held") throw new SetupError(`setup ${s.id} is ${s.state}; only logged or armed setups can be held`);
+  const at = iso(o.now);
+  return event({ ...s, state: "held", hold: { at, by: o.by, reason: o.reason || "held" } }, at, o.by, `held: ${o.reason || "no reason given"}`);
+}
+
+export function releaseSetup(s: ManualSetup, o: { now: number; by: string }): ManualSetup {
+  if (s.state !== "held") throw new SetupError(`setup ${s.id} is ${s.state}, not held`);
+  const at = iso(o.now);
+  return event({ ...s, state: "armed", hold: null, nearWakeAt: null, decision: null }, at, o.by, "released, armed");
+}
+
+export function armSetup(s: ManualSetup, o: { now: number; by: string }): ManualSetup {
+  if (s.state === "armed") return s;
+  if (s.state !== "logged" && s.state !== "skipped") throw new SetupError(`setup ${s.id} is ${s.state}; only a logged or skipped setup can be armed (release a held one)`);
+  const at = iso(o.now);
+  return event({ ...s, state: "armed", nearWakeAt: null, decision: null }, at, o.by, "armed");
+}
+
+export function cancelSetup(s: ManualSetup, o: { now: number; by: string; reason: string }): ManualSetup {
+  if (s.state === "closed" || s.state === "cancelled" || s.state === "expired") throw new SetupError(`setup ${s.id} is already ${s.state}`);
+  if (s.state === "open") throw new SetupError(`setup ${s.id} is open; report the exit with trade_close`);
+  const at = iso(o.now);
+  return event({ ...s, state: "cancelled" }, at, o.by, `cancelled: ${o.reason || "no reason given"}`);
+}
+
+export function fillSetup(s: ManualSetup, raw: unknown, o: { now: number; by: string }): ManualSetup {
+  const x = FillSchema.parse(raw);
+  if (s.state === "closed" || s.state === "cancelled") throw new SetupError(`setup ${s.id} is ${s.state}`);
+  const at = iso(o.now);
+  return event({ ...s, state: "open", fill: { at, price: x.price, qty: x.qty ?? null, accountId: x.account ?? null, note: x.note } }, at, o.by, `filled at ${x.price}${x.qty ? ` x ${x.qty}` : ""}${x.account ? ` on ${x.account}` : ""}`);
+}
+
+export function closeSetup(s: ManualSetup, raw: unknown, o: { now: number; by: string }): ManualSetup {
+  const x = CloseSchema.parse(raw);
+  if (s.state !== "open") throw new SetupError(`setup ${s.id} is ${s.state}; report the fill (trade_fill) before the exit`);
+  const at = iso(o.now);
+  let pnl = x.pnl_usd ?? null;
+  if (pnl == null && s.fill?.qty) pnl = Math.round((s.side === "long" ? x.price - s.fill.price : s.fill.price - x.price) * s.fill.qty * 100) / 100;
+  return event({ ...s, state: "closed", close: { at, price: x.price, pnlUsd: pnl, resultPct: x.result_pct ?? null, note: x.note } }, at, o.by, `closed at ${x.price}${pnl != null ? ` (${pnl >= 0 ? "+" : ""}${pnl} USD)` : ""}`);
+}
+
+/** A trade he already took, logged open. */
+export function logTrade(raw: unknown, o: { now: number; by: string; taken: ReadonlySet<string> }): ManualSetup {
+  const x = LogTradeSchema.parse(raw);
+  const long = x.side === "long";
+  if (long ? x.stop >= x.fill_price : x.stop <= x.fill_price) throw new SetupError(`the stop must sit ${long ? "below" : "above"} the fill`);
+  const at = iso(o.now);
+  const s: ManualSetup = {
+    id: setupId(o.now, o.taken), createdAt: at, updatedAt: at, by: o.by, state: "open", accounts: x.account ? [x.account] : [], coin: x.coin, side: x.side, orderType: "market",
+    entries: [], stop: x.stop, targets: x.targets, trigger: null, expiresAt: null, maxRiskPct: null, minRR: null, rationale: x.rationale, invalidation: null, tags: x.tags,
+    annotations: [], read: null, hold: null, preview: null, needsPreview: false, nearWakeAt: null, decision: null, fired: null,
+    fill: { at, price: x.fill_price, qty: x.qty ?? null, accountId: x.account ?? null, note: "" }, close: null, events: [],
+  };
+  return event(s, at, o.by, `logged open at ${x.fill_price}`);
+}
+
+/** The price the setup waits for: its trigger, else a limit's nearest entry. Null for a market entry with no trigger. */
+/** A limit's default trigger sits this far before its nearest entry, so the ladder goes in resting, not through the mid. */
+export const TRIGGER_LEAD_PCT = 0.25;
+
+export function triggerOf(s: ManualSetup): Trigger | null {
+  if (s.trigger) return s.trigger;
+  if (!s.entries.length) return null;
+  const k = TRIGGER_LEAD_PCT / 100;
+  const r = (x: number) => Number(x.toPrecision(8));
+  return s.side === "long" ? { op: "below", level: r(Math.max(...s.entries) * (1 + k)) } : { op: "above", level: r(Math.min(...s.entries) * (1 - k)) };
+}
+
+export const triggerMet = (t: Trigger | null, mid: number) => (t == null ? true : t.op === "below" ? mid <= t.level : mid >= t.level);
+
+/** Average entry: the limit ladder's mean, or the mark for a market entry. */
+export const avgEntry = (s: Pick<ManualSetup, "entries">, mid: number) => (s.entries.length ? s.entries.reduce((a, b) => a + b, 0) / s.entries.length : mid);
+
+/** R:R to the first target from the average entry. */
+export function rrOf(s: Pick<ManualSetup, "entries" | "stop" | "targets" | "side">, mid: number): number | null {
+  const e = avgEntry(s, mid);
+  const risk = Math.abs(e - s.stop);
+  const t = s.targets[0];
+  if (!(risk > 0) || t == null) return null;
+  const reward = s.side === "long" ? t - e : e - t;
+  return Math.round((reward / risk) * 100) / 100;
+}
+
+// ---------- the store ----------
+
+const isDoc = (v: unknown): v is InboxDoc => !!v && typeof v === "object" && Array.isArray((v as InboxDoc).items);
+export const emptyInbox = (): InboxDoc => ({ items: [], modes: {}, updatedAt: null });
+
+export async function readInbox(kv: Kv): Promise<InboxDoc> {
+  const { value } = await kv.getVersioned(INBOX_KEY);
+  return isDoc(value) ? { ...emptyInbox(), ...value, modes: value.modes ?? {} } : emptyInbox();
+}
+
+/** Read, change, compare-and-set; re-read on a lost race. `fn` returns the next doc, or null for no write. */
+export async function changeInbox<T>(kv: Kv, now: number, fn: (doc: InboxDoc) => { doc: InboxDoc | null; out: T }): Promise<T> {
+  for (let i = 0; i < 8; i++) {
+    const { value, version } = await kv.getVersioned(INBOX_KEY);
+    const cur = isDoc(value) ? { ...emptyInbox(), ...value, modes: value.modes ?? {} } : emptyInbox();
+    const r = fn(cur);
+    if (!r.doc) return r.out;
+    const doc: InboxDoc = { ...r.doc, items: capInbox(r.doc.items), updatedAt: iso(now) };
+    if (await kv.setIfVersion(INBOX_KEY, version, doc)) return r.out;
+  }
+  throw new SetupError("the setups inbox kept changing; retry", "conflict");
+}
+
+/** Past INBOX_MAX the oldest finished setups go first; live and open ones are kept. Order kept (newest first). */
+export function capInbox(items: ManualSetup[]): ManualSetup[] {
+  if (items.length <= INBOX_MAX) return items;
+  const keep = new Set(items.filter((x) => LIVE_STATES.includes(x.state) || x.state === "open").map((x) => x.id));
+  const done = items.filter((x) => !keep.has(x.id));
+  const drop = new Set(done.slice(Math.max(0, done.length - (items.length - INBOX_MAX))).map((x) => x.id));
+  return items.filter((x) => !drop.has(x.id));
+}
+
+/** One setup changed by `fn`; throws not_found. */
+export async function changeSetup(kv: Kv, id: string, now: number, fn: (s: ManualSetup, doc: InboxDoc) => ManualSetup): Promise<ManualSetup> {
+  return changeInbox(kv, now, (doc) => {
+    const i = doc.items.findIndex((x) => x.id === id.trim().toUpperCase());
+    if (i < 0) throw new SetupError(`no setup ${id}`, "not_found");
+    const next = fn(doc.items[i]!, doc);
+    if (next === doc.items[i]) return { doc: null, out: next };
+    const items = doc.items.slice();
+    items[i] = next;
+    return { doc: { ...doc, items }, out: next };
+  });
+}
+
+export async function addSetup(kv: Kv, now: number, make: (taken: ReadonlySet<string>) => ManualSetup): Promise<ManualSetup> {
+  return changeInbox(kv, now, (doc) => {
+    const s = make(new Set(doc.items.map((x) => x.id)));
+    return { doc: { ...doc, items: [s, ...doc.items] }, out: s };
+  });
+}
+
+export function listInbox(doc: InboxDoc, q: { state?: unknown; account?: unknown; coin?: unknown; limit?: unknown } = {}): { items: ManualSetup[]; total: number; modes: Record<string, AccountMode> } {
+  const st = typeof q.state === "string" ? q.state.trim().toLowerCase() : "";
+  const acct = typeof q.account === "string" ? q.account.trim().toLowerCase() : "";
+  const c = typeof q.coin === "string" ? q.coin.trim().toUpperCase() : "";
+  const n = Math.max(1, Math.min(INBOX_MAX, Number(q.limit) || 50));
+  const items = doc.items.filter(
+    (x) =>
+      (!st || st === "all" || (st === "live" ? LIVE_STATES.includes(x.state) : x.state === st)) &&
+      (!acct || !x.accounts.length || x.accounts.includes(acct)) &&
+      (!c || x.coin === c),
+  );
+  return { items: items.slice(0, n), total: items.length, modes: doc.modes };
+}
+
+export async function setMode(kv: Kv, now: number, accountId: string, mode: AccountMode): Promise<Record<string, AccountMode>> {
+  if (!ACCOUNT_MODES.includes(mode)) throw new SetupError(`mode must be one of ${ACCOUNT_MODES.join(", ")}`);
+  const id = accountId.trim();
+  if (!/^[a-z0-9][a-z0-9:._-]{0,79}$/i.test(id)) throw new SetupError("give a desk account id (desk_accounts lists them)");
+  return changeInbox(kv, now, (doc) => {
+    const modes = { ...doc.modes };
+    if (mode === "dry") delete modes[id];
+    else modes[id] = mode;
+    return { doc: { ...doc, modes }, out: modes };
+  });
+}
+
+export const modeOf = (modes: Record<string, AccountMode>, accountId: string): AccountMode => modes[accountId] ?? "dry";
+
+export async function readInboxState(kv: Kv): Promise<InboxState> {
+  const v = (await kv.get(INBOX_STATE_KEY)) as Partial<InboxState> | null;
+  return { at: v?.at ?? null, accounts: Array.isArray(v?.accounts) ? v!.accounts! : [], lastReviewWakeAt: v?.lastReviewWakeAt ?? null };
+}

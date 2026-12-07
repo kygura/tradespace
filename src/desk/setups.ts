@@ -14,7 +14,7 @@ export const SETUPS_KEY = "desk:setups";
 export const SETUPS_MAX = 500;
 
 /** Who proposed it: the Claude routine's take, the radar's rules-only idea, or the API decider. */
-export type SetupSource = "routine" | "rules" | "agent";
+export type SetupSource = "routine" | "rules" | "agent" | "manual";
 /** ready: built and handed out (a manual ticket, a Propr order or proposal); dry: built in dry mode, nothing sent;
  * refused: the guards or the sizing said no; skipped: an unconfirmed ticket for the same trade is still out;
  * failed: the broker could not send it. */
@@ -66,6 +66,7 @@ export interface SetupEntry {
 const pctOf = (x: number | undefined, of: number) => (x != null && of > 0 ? Math.round((x / of) * 1000) / 10 : undefined);
 
 export function sourceOf(setup: string | undefined, reason: string): SetupSource {
+  if (setup?.startsWith("inbox_")) return "manual";
   if (setup?.startsWith("routine_") || reason.startsWith("routine take")) return "routine";
   if (reason.startsWith("rules-only")) return "rules";
   return "agent";

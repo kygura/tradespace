@@ -22,7 +22,7 @@ const STATUS: Record<SetupEntry['status'], { label: string; tone: Tone }> = {
   skipped: { label: 'Skipped', tone: 'gray' },
   failed: { label: 'Failed', tone: 'amber' },
 }
-const SOURCE: Record<SetupEntry['source'], string> = { routine: 'Claude routine', rules: 'Radar rules', agent: 'Desk agent' }
+const SOURCE: Record<SetupEntry['source'], string> = { routine: 'Claude routine', rules: 'Radar rules', agent: 'Desk agent', manual: 'Your setup' }
 
 const TERMS: readonly Term[] = [
   ['Dry run', 'built and sized for the account, nothing recorded or sent. Yours to place by hand if you want it.'],

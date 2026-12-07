@@ -97,7 +97,7 @@ export interface Room {
 
 /** What the agent wants done. For a manual broker each becomes an alert ticket; for propr an API call. */
 export type Intent =
-  | { kind: "open"; coin: string; side: Side; orderType: "limit" | "market"; entry: number; stop: number; targets: number[]; reason: string; setup?: string; ladder?: { price: number; qtyFrac: number }[] }
+  | { kind: "open"; coin: string; side: Side; orderType: "limit" | "market"; entry: number; stop: number; targets: number[]; reason: string; setup?: string; ladder?: { price: number; qtyFrac: number }[]; riskScale?: number }
   | { kind: "move_stop"; positionId: string; stop: number; reason: string }
   | { kind: "reduce"; positionId: string; qtyFrac: number; reason: string }
   | { kind: "close"; positionId: string; reason: string }

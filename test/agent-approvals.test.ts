@@ -236,7 +236,8 @@ describe("approving an agent ladder", () => {
     for (const act of ["approve", "reject"]) expect((await call(`/api/v1/propr/proposals/${id}/${act}`, { method: "POST", auth: bearer, json: {} })).status).toBe(404);
     // No tool for it either, over REST or MCP.
     const tools = (await call("/api/v1/tools", { auth: bearer })).body.tools as Array<{ name: string }>;
-    expect(tools.map((t) => t.name).filter((n) => /approv|reject|mode|settings/.test(n))).toEqual([]);
+    // desk_mode_set (trade:execute) sets dry or approve only; auto is the signed-in session's
+    expect(tools.map((t) => t.name).filter((n) => /approv|reject|mode|settings/.test(n))).toEqual(["desk_mode_set"]);
     expect((await queue())[0]!.status).toBe("pending");
     expect(net.orderPosts()).toHaveLength(0);
   });
