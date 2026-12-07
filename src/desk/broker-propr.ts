@@ -10,7 +10,7 @@ import { scrub } from "../exec/propr.ts";
 import { kvFromEnv } from "../journal/store.ts";
 import type { Broker, BrokerDeps, BrokerResult } from "./broker.ts";
 import { manualBroker } from "./broker-manual.ts";
-import type { Intent, Ticket } from "./types.ts";
+import type { DeskAccount, Intent, Ticket } from "./types.ts";
 
 export interface ProprOps {
   placeLadder: typeof placeLadder;
@@ -42,13 +42,20 @@ const err = (e: unknown) => scrub(e instanceof Error ? e.message : String(e));
 
 export function proprBroker(d: BrokerDeps): Broker {
   const ops = d.propr ?? REAL;
-  let ctx: TradeCtx | null = null;
-  const tradeCtx = (): TradeCtx => {
-    if (ctx) return ctx;
-    const kv = kvFromEnv(d.env);
-    return (ctx = { env: d.env, kv, journal: new AgentJournal(kv), caller: { keyId: "desk", name: "desk loop" } });
+  const ctxs = new Map<string, TradeCtx>();
+  /** An account read from Propr's API carries its own Propr id; the rest use PROPR_ACCOUNT_ID as before. */
+  const envOf = (a?: DeskAccount) => (a?.proprAccountId ? { ...d.env, PROPR_ACCOUNT_ID: a.proprAccountId } : d.env);
+  const tradeCtx = (a?: DeskAccount): TradeCtx => {
+    const key = a?.proprAccountId ?? "";
+    const hit = ctxs.get(key);
+    if (hit) return hit;
+    const env = envOf(a);
+    const kv = kvFromEnv(env);
+    const c: TradeCtx = { env, kv, journal: new AgentJournal(kv), caller: { keyId: "desk", name: "desk loop" } };
+    ctxs.set(key, c);
+    return c;
   };
-  const dryRun = () => d.dry() || resolveMode(d.env).mode !== "live";
+  const dryRun = (a?: DeskAccount) => d.dry() || resolveMode(envOf(a)).mode !== "live";
   const byHand = manualBroker(d);
 
   return {
@@ -56,16 +63,16 @@ export function proprBroker(d: BrokerDeps): Broker {
     async send(t, a, s, room) {
       if (d.book.has(a.id, t.id)) return { status: "duplicate", detail: `ticket ${t.id} already sent to ${a.id}` };
       const i = t.intent;
-      const dry = dryRun();
+      const dry = dryRun(a);
       const done = (r: BrokerResult): BrokerResult => {
         if (r.status === "placed" || r.status === "proposed") d.book.record(t);
         return r;
       };
       try {
         if (i.kind === "open") {
-          const r = await ops.placeLadder(tradeCtx(), ladderInput(t, i, dry));
+          const r = await ops.placeLadder(tradeCtx(a), ladderInput(t, i, dry));
           const why = r.reasons.join("; ");
-          if (r.status === "dry_run") return { status: "dry_run", detail: `${t.id}: Propr dry run (${resolveMode(d.env).reason}), ${r.requests?.length ?? 0} request(s) built` };
+          if (r.status === "dry_run") return { status: "dry_run", detail: `${t.id}: Propr dry run (${resolveMode(envOf(a)).reason}), ${r.requests?.length ?? 0} request(s) built` };
           if (r.status === "proposed") return done({ status: "proposed", detail: `${t.id}: queued for approval on the desk (proposal ${r.proposalId ?? "?"})` });
           if (r.status === "placed" || r.status === "partial") return done({ status: "placed", detail: `${t.id}: ${r.status} on Propr, orders ${(r.order_ids ?? []).join(", ")}${why ? ` (${why})` : ""}` });
           return { status: r.status === "refused" ? "refused" : "failed", detail: `${t.id}: ${why || r.status}` };
@@ -73,13 +80,13 @@ export function proprBroker(d: BrokerDeps): Broker {
         if (i.kind === "close") {
           const p = s.positions.find((x) => x.id === i.positionId);
           if (!p) return { status: "refused", detail: `no open position ${i.positionId}` };
-          const r = (await ops.proprClose(tradeCtx(), { symbol: p.coin, side: p.side, dry_run: dry })) as { status: string };
+          const r = (await ops.proprClose(tradeCtx(a), { symbol: p.coin, side: p.side, dry_run: dry })) as { status: string };
           return r.status === "dry_run" ? { status: "dry_run", detail: `${t.id}: close ${p.coin} ${p.side} (Propr dry run)` } : done({ status: "placed", detail: `${t.id}: close ${p.coin} ${p.side}: ${r.status}` });
         }
         if (i.kind === "cancel") {
           const coin = s.pending.find((x) => x.id === i.ticketId)?.intent;
           if (coin?.kind !== "open") return { status: "refused", detail: `no pending open ticket ${i.ticketId}` };
-          const r = (await ops.proprCancel(tradeCtx(), { symbol: coin.coin, dry_run: dry })) as { status: string };
+          const r = (await ops.proprCancel(tradeCtx(a), { symbol: coin.coin, dry_run: dry })) as { status: string };
           return r.status === "dry_run" ? { status: "dry_run", detail: `${t.id}: cancel ${coin.coin} entries (Propr dry run)` } : done({ status: "placed", detail: `${t.id}: cancel ${coin.coin} entries: ${r.status}` });
         }
         // move_stop and reduce: not on the Propr agent path; the owner does them by hand from the alert
@@ -89,9 +96,9 @@ export function proprBroker(d: BrokerDeps): Broker {
         return { status: "failed", detail: `${t.id}: ${err(e)}` };
       }
     },
-    async refresh() {
+    async refresh(a) {
       if (!d.env.PROPR_API_KEY?.trim()) return null;
-      const r = await ops.proprAccount(tradeCtx());
+      const r = await ops.proprAccount(tradeCtx(a));
       if (r.source !== "propr" || r.balance == null || r.equity == null) return null;
       return { balance: r.balance, equity: r.equity, dayStartBalance: r.day_start_balance ?? r.balance };
     },

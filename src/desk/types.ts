@@ -54,6 +54,11 @@ export interface DeskAccount {
     eventBlackout?: boolean;
   };
   enabled: boolean;
+  /** Propr: the firm's own account id (urn:prp-account:...) when the account was read from Propr's API. */
+  proprAccountId?: string;
+  /** The firm's last figures (owner's read of the dashboard, or Propr's API). They seed the ledger and replace it
+   * while the ledger holds no position and was last written before readAt. */
+  lastRead?: { balance: number; equity: number; dayStartBalance: number; readAt: string };
 }
 
 /** Live numbers for one account. For manual accounts the owner reports them (ledger.ts); Propr reads its API. */

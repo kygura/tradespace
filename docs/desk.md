@@ -130,15 +130,30 @@ Journal's plan form, and places what he wants by hand. The routine reads it with
    The running loop sees the changed book at its next poll and wakes the decider (to manage the new position).
    Sync the balance from the dashboard now and then: fees and funding drift the ledger's estimate.
 
-## Adding a Propr account later
+## Propr accounts come from its API
 
-Edit the `propr-eval` entry in `radar/desk-accounts.json` (size, plan, policy) and set `"enabled": true`. Set
-`PROPR_API_KEY` and `PROPR_ACCOUNT_ID`. With that alone it stays a **dry run**: tickets are built and the requests logged,
-nothing is sent. Going live takes `PROPR_LIVE=true` and `TRADING_ENABLED=true`, and the account's trade mode decides the
-rest: in **Ask me first** (the default) each ladder waits in the desk's **Orders to approve**; only **Automatic**, switched
-on for that account on the desk, sends. The kill switch (`PROPR_KILL`, the desk's pause) refuses entries. Stop moves and
-partial reduces have no Propr API path here: they go to the phone like a Breakout ticket. One Propr account per process
-for now (the API path reads `PROPR_ACCOUNT_ID`).
+Propr accounts are not written into `radar/desk-accounts.json`. With `PROPR_API_KEY` set, the desk reads every active
+challenge and funded account the key can see (`GET /challenge-attempts`, then `GET /accounts/{id}` for the balance), at
+start and every hour (`src/desk/propr-accounts.ts`). Those two reads are the only calls it makes for this, so listing
+accounts can never place, change or cancel an order. Each account gets:
+
+- **size and stage** from the API (an active challenge is an evaluation, a passed one is funded);
+- **plan** (target and floor) from the challenge's name; if the API doesn't name one, `PROPR_PLAN`, else the strictest
+  floor Propr sells (Turbo, 3%), so the desk never sizes against a floor lower than the real one. The journal says which;
+- **policy** from the `propr` block of `radar/desk-accounts.json` (0.5% a trade, 2 open, R:R 2 by default);
+- **balance** read now; it replaces the ledger's figures while the account is flat.
+
+An account the API stops listing is disabled. In dry mode (`DESK_DRY=1`) its setups go to the setups log like any other
+account's and nothing is sent. Outside dry mode the Propr broker stays a **dry run** until `PROPR_LIVE=true` and
+`TRADING_ENABLED=true`, and the account's trade mode decides the rest: in **Ask me first** (the default) each ladder
+waits in the desk's **Orders to approve**; only **Automatic**, switched on for that account on the desk, sends. The kill
+switch (`PROPR_KILL`, the desk's pause) refuses entries. Stop moves and partial reduces have no Propr API path here: they
+go to the phone like a Breakout ticket. Each account reads and trades its own Propr id; `PROPR_ACCOUNT_ID` is no longer
+needed by the desk.
+
+Breakout has no API: its accounts stay in the file, with the owner's last dashboard read in `lastRead` (balance, equity,
+`dayStartBalance` if it differs from the balance, `readAt`). A newer read there replaces the ledger's figures while the
+account is flat; `bun run desk balance <id> <balance> [--day-start D]` does the same from the shell.
 
 ## Environment
 
@@ -152,6 +167,8 @@ for now (the API path reads `PROPR_ACCOUNT_ID`).
 | `DESK_ACCOUNTS_PATH` | `radar/desk-accounts.json` | |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | — | The desk's store: tickets and breaches go on the signal queue (the owner's one channel), watch signals come back as radar input, ledger states are mirrored. Without it alerts stay on the console. |
 | `DESK_DRY` | — | `1`: the loop runs in full (routine wakes, each take handled once, the journal) and every setup goes to the setups log, but no ticket is recorded in the ledger, pushed or sent to a firm. `--once` writes nothing at all. |
+| `PROPR_API_KEY` | — | Secret. Lets the desk list the Propr accounts and read their balances (GETs only). Without it no Propr account is on the desk. Never printed; scrubbed from every error. |
+| `PROPR_PLAN` | — | `classic`, `pro` or `turbo`: the plan for a Propr account whose challenge name doesn't say. Unset: the strictest floor. |
 | `PORT`, `PUBLIC_URL` | — | Health endpoint (`{"ok":true}` only) and a self-ping through the public URL every 25 s, for hosts that pause idle servers (Ample). |
 | `DESK_POLL_SECONDS`, `DESK_SCAN_MINUTES`, `DESK_REVIEW_MINUTES`, `DESK_MAX_IDLE_MINUTES` | 60, 30, 60, 240 | |
 | `DESK_MOVE_ATR`, `DESK_MOVE_PCT`, `DESK_NEAR_ATR`, `DESK_RESET_WARN_MINUTES` | 1.5, 2, 0.3, 45 | Wake thresholds. |

@@ -21,7 +21,8 @@ import { sendAll, sinksFromEnv } from "./alerts.ts";
 import { brokerFactory } from "./broker.ts";
 import { expireTickets, loadAll, loadState, markToMarket, recordTicket, setBalance, type LedgerCtx } from "./ledger.ts";
 import { bookKey, createSpend, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger } from "./loop.ts";
-import { loadDeskConfig } from "./rules.ts";
+import { loadDeskConfig, type DeskConfig } from "./rules.ts";
+import { discoverPropr, mergePropr, proprReader, type ProprReader } from "./propr-accounts.ts";
 import type { DeskCtx, Interval, Market, Radar, RadarSignal } from "./tools.ts";
 import type { AlertSink, DeskAccount } from "./types.ts";
 
@@ -80,6 +81,8 @@ export interface Desk {
   journalFile: string;
   /** The desk's store (Upstash): the signal queue its routine wakes go on, and the routine's verdicts. */
   kv: Kv | null;
+  /** radar/desk-accounts.json's "propr" block: whether Propr accounts come from its API, and their policy. */
+  propr: DeskConfig["propr"];
 }
 
 /** Every piece wired from the environment. `dry`: tickets are built and logged to the setups log, nothing is recorded
@@ -127,7 +130,29 @@ export function setupDesk(env: Env, o: { dry: boolean; inspect?: boolean; market
   // The API is called only on an explicit DESK_DECIDER=api: a key left in the environment spends nothing.
   const key = cfg.decider === "api" ? env.ANTHROPIC_API_KEY?.trim() : undefined;
   const call = o.call !== undefined ? o.call : key ? anthropicStream(key) : null;
-  return { env, dir, dry: o.dry || inspect, inspect, accounts, cfg, ledger, sinks, spend, ctx, call, thesisFile, journalFile, kv };
+  return { env, dir, dry: o.dry || inspect, inspect, accounts, cfg, ledger, sinks, spend, ctx, call, thesisFile, journalFile, kv, propr: conf.propr };
+}
+
+/** Read the Propr accounts from its API (GETs only) into the desk's account list. Without PROPR_API_KEY, or with the
+ * "propr" block off, nothing changes. A failed read keeps the accounts already known. */
+export async function syncPropr(d: Pick<Desk, "env" | "accounts" | "propr" | "ctx">, reader: ProprReader | null = proprReader(d.env)): Promise<string[]> {
+  if (!d.propr.fromApi) return [];
+  if (!reader) {
+    d.ctx.journal("Propr accounts: PROPR_API_KEY is not set, no Propr account on the desk");
+    return [];
+  }
+  try {
+    const r = await discoverPropr(reader, { env: d.env, policy: d.propr.policy, now: d.ctx.now() });
+    const m = mergePropr(d.accounts, r.accounts);
+    for (const x of r.notes) d.ctx.journal(x);
+    if (m.added.length) d.ctx.journal(`Propr accounts added from the API: ${m.added.join(", ")}`);
+    if (m.dropped.length) d.ctx.journal(`Propr accounts no longer listed by the API, disabled: ${m.dropped.join(", ")}`);
+    if (!r.accounts.length) d.ctx.journal("Propr accounts: the API lists no active challenge or funded account");
+    return r.accounts.map((a) => a.id);
+  } catch (e) {
+    d.ctx.journal(`Propr accounts: read failed, keeping the known ones (${String((e as Error).message).slice(0, 200)})`);
+    return [];
+  }
 }
 
 /** Routine mode: one `desk_wake` item on the signal queue. The watch sees it and wakes the routine. */
@@ -180,7 +205,8 @@ async function upkeep(d: Desk, mids: Record<string, number>, alerted: Set<string
   const dry = d.dry;
   const expired = dry ? [] : expireTickets(now, d.ledger);
   for (const t of expired) d.ctx.journal(`ticket ${t.id} on ${t.accountId} expired unconfirmed`);
-  if (!dry) {
+  // Reading balances changes nothing at the firm, so it runs in dry mode too (not under --once, which writes nothing).
+  if (!d.inspect) {
     for (const a of d.accounts.filter((x) => x.enabled)) {
       const b = d.ctx.broker(a);
       const live = b.refresh ? await b.refresh(a).catch(() => null) : null;
@@ -245,6 +271,7 @@ function serveHealth(env: Env) {
 export async function runDesk(env: Env, once: boolean): Promise<void> {
   const dry = once || env.DESK_DRY === "1";
   const d = setupDesk(env, { dry, inspect: once });
+  await syncPropr(d);
   const mode =
     d.cfg.decider === "routine" ? `routine (wakes go on the signal queue${d.kv ? "" : "; NO STORE, wakes are only logged"}; no API spend)`
     : d.call ? `LLM (decider ${d.cfg.deciderModel}, screener ${d.cfg.screenerModel}, $${d.cfg.dailyBudgetUsd}/day)`
@@ -257,6 +284,7 @@ export async function runDesk(env: Env, once: boolean): Promise<void> {
     return;
   }
   serveHealth(env);
+  setInterval(() => void syncPropr(d), 3_600_000);
   const armed = new Set<string>(), alerted = new Set<string>();
   let next: Trigger[] = [{ tier: "hard", kind: "startup", key: "startup", reason: "startup" }];
   for (;;) {

@@ -89,25 +89,20 @@
         "readAt": "2026-12-07T13:31Z",
         "source": "portal.breakoutprop.com dashboard, read only in the owner's Chrome"
       }
-    },
-    {
-      "id": "propr-eval",
-      "label": "Propr eval (template, buy after Breakout payouts)",
-      "platform": "propr",
-      "broker": "propr",
-      "plan": "classic",
-      "size": 25000,
-      "stage": "eval",
-      "enabled": false,
-      "policy": {
-        "riskPctPerTrade": 0.5,
-        "maxOpenTrades": 2,
-        "bufferPct": 0.5,
-        "minRR": 2,
-        "protectNearTargetPct": 2
-      }
     }
   ],
+  "propr": {
+    "_comment": "Propr accounts are not listed here: the desk reads every active challenge or funded account from Propr's API (GET /challenge-attempts and GET /accounts/{id}, read only) with the PROPR_API_KEY secret, at start and every hour (src/desk/propr-accounts.ts). Size, stage and balance come from the API; the plan (target and floor) from the challenge's name, else PROPR_PLAN, else the strictest floor. This policy applies to each of them: 0.5% risk, 2 open trades, R:R 2, same as Breakout; on the 10K Pro that is $50 a trade against a $300 daily limit and a $500 floor.",
+    "fromApi": true,
+    "policy": {
+      "riskPctPerTrade": 0.5,
+      "maxOpenTrades": 2,
+      "bufferPct": 0.5,
+      "minRR": 2,
+      "protectNearTargetPct": 2,
+      "eventBlackout": true
+    }
+  },
   "_proprEvalPricesNote": "One-time USD fee per Propr challenge, paid in USDC. Verified on propr.xyz/rules (rulebook v1.0) on 3 Dec 2026. Keys: size-plan. 1-Step Classic 10% target / 6% static DD; Pro 12% / 5%; Turbo 9% / 3%; all 3% daily. Classic 2-Step 5% then 10%, 5% daily, 8% trailing DD.",
   "payoutNote": "Breakout pays only profit made on the funded account (not eval profit): 80% on both accounts (owner, 3 Dec 2026), $50 minimum, USDC ERC-20, a payout resets the balance. Funded caps: Breakout $200K across all accounts, Propr: challenge accounts $200K of account value at once, funded accounts $300K of balance (propr.xyz/rules section 17)."
 }

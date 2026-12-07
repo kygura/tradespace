@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { pathStatus, pathText } from "../src/desk/path.ts";
-import { loadAccounts, loadDeskConfig } from "../src/desk/rules.ts";
+import { loadAccounts, loadDeskConfig, parseAccount } from "../src/desk/rules.ts";
 import type { AccountState } from "../src/desk/types.ts";
 
 const accounts = loadAccounts();
@@ -36,10 +36,10 @@ describe("pathStatus", () => {
 describe("desk-accounts.json", () => {
   test("loads and validates", () => {
     const c = loadDeskConfig();
-    expect(c.accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro", "propr-eval"]);
+    expect(c.accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro"]);
     expect(c.accounts[0]!.rules.leverage.byCoin.BTC).toBe(10);
-    expect(c.accounts[2]!.enabled).toBe(false);
-    expect(c.accounts[2]!.rules.leverage.mode).toBe("chosen");
+    expect(c.accounts.map((a) => a.lastRead?.balance)).toEqual([9773.96, 24496.65]);
+    expect(c.propr).toEqual({ fromApi: true, policy: { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2, eventBlackout: true } });
   });
   test("fails loudly on bad input", () => {
     const { writeFileSync, mkdtempSync } = require("node:fs");
@@ -56,7 +56,8 @@ describe("Propr aggregate caps", () => {
     expect(p.usdcFromPayouts).toBe(16000);
     expect(p.propr.find((x) => x.size === "100k-pro")!.canBuy).toBe(2); // 22 by USDC, 2 under the $200K challenge cap
     expect(p.propr.find((x) => x.size === "25k-pro")!.canBuy).toBe(8);
-    const withFunded = [...funded, { ...funded.find((a) => a.platform === "propr")!, id: "propr-f", stage: "funded" as const, size: 200_000, enabled: true }];
+    const proprFunded = parseAccount({ id: "propr-f", label: "Propr 200K funded", platform: "propr", broker: "propr", plan: "pro", size: 200_000, stage: "funded", policy: { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2 } });
+    const withFunded = [...funded, proprFunded];
     expect(pathStatus(withFunded, [st("breakout-25k-pro", 45000)], { proprEvalPrices: { "100k-pro": 699 } }).propr[0]!.canBuy).toBe(1); // $100K left under the $300K funded cap
   });
 });

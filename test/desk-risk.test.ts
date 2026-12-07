@@ -126,7 +126,7 @@ describe("sizeOpen", () => {
     expect(z.notionalUsd).toBeLessThanOrEqual(10_000);
   });
   test("disabled account", () => {
-    expect(sizeOpen(accts.find((a) => !a.enabled)!, state(a25), open()).ok).toBe(false);
+    expect(sizeOpen({ ...a25, enabled: false }, state(a25), open()).ok).toBe(false);
   });
 });
 
