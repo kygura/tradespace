@@ -25,6 +25,7 @@ import { deciderFromEnv } from "./decider.ts";
 import { hlPerp, inboxCfg, modeBrokers, queueInboxWake, runInbox, type InboxDeps } from "./inbox-run.ts";
 import { bookKey, createSpend, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger } from "./loop.ts";
 import { loadDeskConfig, type DeskConfig } from "./rules.ts";
+import { dueKeys, frameCadence, framesText, readFrames } from "./frames.ts";
 import { discoverPropr, mergePropr, proprReader, type ProprReader } from "./propr-accounts.ts";
 import type { DeskCtx, Interval, Market, Radar, RadarSignal } from "./tools.ts";
 import type { AlertSink, DeskAccount } from "./types.ts";
@@ -154,23 +155,43 @@ export function cachedEvents(env: Env, now: () => number = Date.now, load: typeo
 /** Read the Propr accounts from its API (GETs only) into the desk's account list. Without PROPR_API_KEY, or with the
  * "propr" block off, nothing changes. A failed read keeps the accounts already known. */
 export async function syncPropr(d: Pick<Desk, "env" | "accounts" | "propr" | "ctx">, reader: ProprReader | null = proprReader(d.env)): Promise<string[]> {
-  if (!d.propr.fromApi) return [];
-  if (!reader) {
-    d.ctx.journal("Propr accounts: PROPR_API_KEY is not set, no Propr account on the desk");
-    return [];
-  }
+  // No key: expected (dry mode, Breakout only). The startup line says so once; the journal keeps what the desk did.
+  if (!d.propr.fromApi || !reader) return [];
+  // The hourly re-read journals only what changed: the same note every hour is noise.
+  const say = (lines: string[]) => {
+    const k = lines.join("\n");
+    if (k === proprNoted.get(d)) return;
+    proprNoted.set(d, k);
+    for (const l of lines) d.ctx.journal(l);
+  };
   try {
     const r = await discoverPropr(reader, { env: d.env, policy: d.propr.policy, now: d.ctx.now() });
     const m = mergePropr(d.accounts, r.accounts);
-    for (const x of r.notes) d.ctx.journal(x);
-    if (m.added.length) d.ctx.journal(`Propr accounts added from the API: ${m.added.join(", ")}`);
-    if (m.dropped.length) d.ctx.journal(`Propr accounts no longer listed by the API, disabled: ${m.dropped.join(", ")}`);
-    if (!r.accounts.length) d.ctx.journal("Propr accounts: the API lists no active challenge or funded account");
+    const lines = [...r.notes];
+    if (m.added.length) lines.push(`Propr accounts added from the API: ${m.added.join(", ")}`);
+    if (m.dropped.length) lines.push(`Propr accounts no longer listed by the API, disabled: ${m.dropped.join(", ")}`);
+    if (!r.accounts.length) lines.push("Propr accounts: the API lists no active challenge or funded account");
+    say(lines);
     return r.accounts.map((a) => a.id);
   } catch (e) {
-    d.ctx.journal(`Propr accounts: read failed, keeping the known ones (${String((e as Error).message).slice(0, 200)})`);
+    say([`Propr accounts: read failed, keeping the known ones (${String((e as Error).message).slice(0, 200)})`]);
     return [];
   }
+}
+const proprNoted = new WeakMap<object, string>();
+
+/** The HTF / LTF thesis documents (frames.ts) as last read: the text every wake's snapshot carries and the rewrites due. */
+export interface FramesCache { text: string; due: Array<{ key: string; reason: string }> }
+
+/** Routine mode: re-read both documents from the store. A failed read keeps the last copy. */
+export async function refreshFrames(d: Pick<Desk, "kv" | "env" | "cfg" | "ctx">, c: FramesCache): Promise<void> {
+  if (!d.kv || d.cfg.decider !== "routine") return;
+  const cadence = frameCadence(d.env);
+  const now = d.ctx.now();
+  const v = await readFrames(d.kv, cadence, now).catch(() => null);
+  if (!v) return;
+  c.text = framesText(v);
+  c.due = dueKeys(v, cadence, now);
 }
 
 /** Routine mode: one `desk_wake` item on the signal queue. The watch sees it and wakes the routine. */
@@ -264,6 +285,7 @@ export function inboxDeps(d: Pick<Desk, "env" | "kv" | "ctx" | "sinks" | "dry" |
       wake: queueInboxWake(kv, d.ctx.now),
       perp: hlPerp(d.ctx.now),
       inspect: d.inspect,
+      logPreviews: d.dry,
     },
   };
 }
@@ -272,7 +294,7 @@ const VERDICT_POLL_MS = 120_000;
 let lastVerdictRead = 0;
 
 /** Poll until something wants a look. A poll that fails is retried at the next one. */
-async function waitForWake(d: Desk, last: Snap, armed: Set<string>, alerted: Set<string>, inbox: InboxDeps | null = null): Promise<Trigger[]> {
+async function waitForWake(d: Desk, last: Snap, armed: Set<string>, alerted: Set<string>, inbox: InboxDeps | null = null, frames: FramesCache = { text: "", due: [] }): Promise<Trigger[]> {
   for (;;) {
     await sleep(d.cfg.pollSec * 1000);
     try {
@@ -286,11 +308,12 @@ async function waitForWake(d: Desk, last: Snap, armed: Set<string>, alerted: Set
         const lines = await runInbox(inbox, mids).catch((e) => [`inbox pass failed: ${(e as Error).message}`]);
         for (const l of lines) d.ctx.journal(l);
       }
+      await refreshFrames(d, frames);
       const radar = await d.ctx.market.radar().catch(() => null);
       const states = d.ctx.book.states();
       const atr = Object.fromEntries(Object.entries(radar?.features ?? {}).map(([c, f]) => [c, f.atr1h]));
       const cur: Snap = { at: d.ctx.now(), mids, book: bookKey(states) };
-      const t = wakeTriggers({ cfg: d.cfg, last, cur, atr, accounts: d.accounts, states, radar, seen: d.spend.state.seen, armed, lastReviewAt: d.spend.state.lastReviewAt });
+      const t = wakeTriggers({ cfg: d.cfg, last, cur, atr, accounts: d.accounts, states, radar, seen: d.spend.state.seen, armed, lastReviewAt: d.spend.state.lastReviewAt, thesisDue: frames.due });
       if (t.length) return t;
     } catch (e) {
       console.error("poll failed:", (e as Error).message);
@@ -316,8 +339,14 @@ export async function runDesk(env: Env, once: boolean): Promise<void> {
     d.cfg.decider === "routine" ? `routine (wakes go on the signal queue${d.kv ? "" : "; NO STORE, wakes are only logged"}; no API spend)`
     : d.call ? `LLM (decider ${d.cfg.deciderModel}, screener ${d.cfg.screenerModel}, $${d.cfg.dailyBudgetUsd}/day)`
     : d.cfg.decider === "api" ? "rules-only (DESK_DECIDER=api but no ANTHROPIC_API_KEY)" : "rules-only";
-  console.log(`desk: ${d.accounts.filter((a) => a.enabled).map((a) => a.id).join(", ")} | ${mode}${once ? " | ONE TICK, nothing written" : dry ? ` | DRY: setups go to the log${d.ctx.setups ? "" : " (NO STORE: console only)"}, nothing is sent` : ""} | state ${d.dir}`);
-  const deps = { cfg: d.cfg, ctx: d.ctx, spend: d.spend, call: d.call, thesis: () => read(d.thesisFile), journalTail: tailOf(d.journalFile), dry: once, wake: queueWake(d.kv) };
+  const proprNote = d.propr.fromApi && !proprReader(env) ? " | Propr: no PROPR_API_KEY, Propr accounts left off" : "";
+  console.log(`desk: ${d.accounts.filter((a) => a.enabled).map((a) => a.id).join(", ")} | ${mode}${once ? " | ONE TICK, nothing written" : dry ? ` | DRY: setups go to the log${d.ctx.setups ? "" : " (NO STORE: console only)"}, nothing is sent` : ""}${proprNote} | state ${d.dir}`);
+  const frames: FramesCache = { text: "", due: [] };
+  await refreshFrames(d, frames);
+  // Routine mode: the HTF / LTF documents the routine writes; THESIS.md is the API decider's (update_thesis).
+  const thesis = () => [frames.text, read(d.thesisFile)].filter((x) => x.trim()).join("\n\n");
+  const postIdeas = d.cfg.decider === "routine" && d.dry && !once;
+  const deps = { cfg: d.cfg, ctx: d.ctx, spend: d.spend, call: d.call, thesis, journalTail: tailOf(d.journalFile), dry: once, wake: queueWake(d.kv), postIdeas };
   if (once) {
     const r = await tick(deps, [{ tier: "hard", kind: "manual", key: "manual", reason: "manual tick (--once, dry)" }]);
     console.log(`tick: ${r.ran} (${r.why}) cost $${r.costUsd.toFixed(4)}${r.text ? `\n${r.text}` : ""}`);
@@ -338,6 +367,6 @@ export async function runDesk(env: Env, once: boolean): Promise<void> {
       console.error("tick error:", msg);
       try { d.ctx.journal(`tick error: ${msg}`); } catch {}
     }
-    next = await waitForWake(d, await snapshot(d), armed, alerted, inbox?.deps ?? null);
+    next = await waitForWake(d, await snapshot(d), armed, alerted, inbox?.deps ?? null, frames);
   }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { Badge, Button, DataTable, EasedNumber, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, Segmented, SetupsLog, SkeletonRows, type Column, type Term } from '../components'
+import { Badge, Button, DataTable, EasedNumber, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, Segmented, SetupsLog, DeskThesis, SkeletonRows, type Column, type Term } from '../components'
 import { MarketChart, type PriceLevel } from '../components/charts/MarketChart'
 import { api, errText, proprApi, signalsApi, thesisApi, type ProprAgentProposal, type ProprProposal, type ProprScanProposal, type RadarSignal, type VerdictGroup, type VerdictsView } from '../../lib/api'
 import { ThesisMark } from '../components/ThesisMark'
@@ -276,7 +276,8 @@ export function Today() {
 
       <DeskNotePanel r={research} theses={state?.theses} />
 
-      {/* The desk's setups: what to place by hand, per account */}
+      {/* The desk's HTF / LTF thesis documents, then its setups: what to place by hand, per account */}
+      <DeskThesis />
       <SetupsLog />
 
       {/* Markets + chart */}

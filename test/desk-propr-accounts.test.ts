@@ -82,13 +82,18 @@ describe("Propr accounts from the API", () => {
     expect(list.filter((a) => a.platform === "breakout").every((a) => a.enabled)).toBe(true);
   });
 
-  test("syncPropr: without a key it changes nothing and says why; with the block off it does nothing", async () => {
+  test("syncPropr: without a key it changes nothing and journals nothing (expected in dry mode); with the block off it does nothing", async () => {
     const lines: string[] = [];
     const d = { env: {}, accounts: loadAccounts(), propr: { fromApi: true, policy: {} }, ctx: { journal: (l: string) => void lines.push(l), now: () => NOW } } as unknown as Parameters<typeof syncPropr>[0];
     expect(await syncPropr(d, null)).toEqual([]);
-    expect(lines[0]).toContain("PROPR_API_KEY is not set");
+    expect(await syncPropr(d, null)).toEqual([]);
+    expect(lines).toEqual([]);
     const { client } = api([{ accountId: ID, status: "active", initialBalance: "10000", challenge: { name: "Pro" } }], { [ID]: { balance: "10000" } });
     expect(await syncPropr(d, client)).toEqual(["propr-ef10kpro"]);
+    expect(lines).toEqual(["Propr accounts added from the API: propr-ef10kpro"]);
+    // the hourly re-read: the same answer journals nothing more
+    expect(await syncPropr(d, client)).toEqual(["propr-ef10kpro"]);
+    expect(lines).toHaveLength(1);
     expect(d.accounts.map((a) => a.id)).toContain("propr-ef10kpro");
     const off = { ...d, accounts: loadAccounts(), propr: { fromApi: false, policy: {} } };
     expect(await syncPropr(off, client)).toEqual([]);
