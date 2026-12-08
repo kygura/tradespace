@@ -2,6 +2,7 @@
 import type { HistoryEntry, RegimeThesis } from '../../../src/intel/core/types.ts'
 import type { EvalView } from '../../../src/eval/service.ts'
 import type { VerdictsView } from '../../../src/verdicts/read.ts'
+import type { CalibrationReport, ForcedView, ManualSetup } from './timing'
 import type { FrameView } from '../../../src/desk/frames.ts'
 import type { SetupEntry } from '../../../src/desk/setups.ts'
 import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, WeeklyReview } from './types'
@@ -148,6 +149,15 @@ export const signalsApi = {
   list: (limit = 50) => api<{ items: RadarSignal[]; unreviewed: number; total: number }>(`/api/signals?brief=1&limit=${limit}`),
   /** The routine's verdicts and the raw signals, graded on Hyperliquid 1h candles; summary only. */
   verdicts: (days = 30) => api<VerdictsView>(`/api/verdicts?graded=1&brief=1&days=${days}`),
+}
+
+/** The timing layer (docs/timing-spec.md section 5): the trapped-side map, the setups inbox with each setup's timing,
+ * the calibration of p_target and the verdicts with their grades. Read only. */
+export const timingApi = {
+  forced: () => api<ForcedView>('/api/forced'),
+  inbox: () => api<{ items: ManualSetup[]; total: number }>('/api/inbox?state=all&limit=100'),
+  calibration: () => api<CalibrationReport>('/api/calibration'),
+  verdicts: (days = 30) => api<VerdictsView>(`/api/verdicts?graded=1&days=${days}`),
 }
 
 /** The desk's setups log (src/desk/setups.ts), newest first. `account`: a desk account id or a platform. */

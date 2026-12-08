@@ -363,6 +363,20 @@ describe("GET /api/v1/verdicts and the operator mirror", () => {
     expect([r.status, (await r.json()).code]).toEqual([403, "thesis_key_scope"]);
   });
 
+  test("calibration and the trapped-side map: the desk's session and a read key; THESIS_AGENT_KEY may not", async () => {
+    const { call, readKey } = await setup();
+    let r = await call("/api/calibration");
+    let body = await r.json();
+    expect([r.status, body.windows.map((w: { days: number }) => w.days), body.excluded.noP]).toEqual([200, [30, 90], 1]); // the take has no p_target
+    r = await call("/api/v1/calibration", readKey);
+    expect(r.status).toBe(200);
+    r = await call("/api/v1/calibration", ENV_KEY);
+    expect([r.status, (await r.json()).code]).toEqual([403, "thesis_key_scope"]);
+    r = await call("/api/forced");
+    body = await r.json();
+    expect([r.status, body]).toEqual([200, { at: null, coins: {} }]);
+  });
+
   test("THESIS_AGENT_KEY writes verdicts only through the ack: 422 with nothing acked on a wrong-side kill, 200 once right; the desk's ack too", async () => {
     const { call } = await setup();
     const post = (path: string, json: unknown, key?: string) => call(path, key, { method: "POST", json });

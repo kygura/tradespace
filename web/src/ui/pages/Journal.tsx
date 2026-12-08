@@ -8,6 +8,7 @@ import { PlansList } from '../components/plan/PlansList'
 import { PositionBar } from '../components/plan/PositionBar'
 import { RevealPnl } from '../components/plan/RevealPnl'
 import { useMinuteNow } from '../components/plan/useMinuteNow'
+import { VerdictCallsPanel } from '../components/TimingPanels'
 import { api, errText } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
 import { useMids, useStoredTf } from '../../lib/hooks'
@@ -34,6 +35,7 @@ export function Journal({ state }: { state: DeskState }) {
       <OpenTrades state={state} />
       <Closed state={state} />
       <GateLog state={state} />
+      <VerdictCallsPanel />
     </PageContainer>
   )
 }

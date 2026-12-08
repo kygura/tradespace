@@ -53,6 +53,8 @@ import { AgentJournal } from "../core/journal.ts";
 import { approveAgentLadder, ladderOutcome } from "../core/propr.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { gradedVerdicts, type Candles } from "../verdicts/read.ts";
+import { readCalibration } from "../verdicts/calibration.ts";
+import { forcedRead } from "../watch/forced-store.ts";
 import { listSignals } from "../watch/queue.ts";
 import { frameCadence, readFrames } from "../desk/frames.ts";
 import { readSetups } from "../desk/setups.ts";
@@ -948,6 +950,11 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const args = Object.fromEntries([...new URL(req.url).searchParams].filter(([k]) => k !== "__path"));
       return json(await gradedVerdicts(journal.kv, args, { now: deps.agent?.now?.(), fetch: deps.agent?.fetch, candles: deps.verdictCandles }));
     }
+
+    // The trapped-side map the watch last wrote (src/watch/forced-store.ts) and the calibration of p_target
+    // (src/verdicts/calibration.ts), for the desk's timing panels. Read only.
+    if (path === "/api/forced" && method === "GET") return json(await forcedRead(journal.kv, {}));
+    if (path === "/api/calibration" && method === "GET") return json(await readCalibration(journal.kv, { now: deps.agent?.now?.(), fetch: deps.agent?.fetch, candles: deps.verdictCandles }));
 
     // ---------- Theses: his own, per coin (the old Theses page; the rows sync into the ledger, src/thesis/legacy.ts) ----------
 
