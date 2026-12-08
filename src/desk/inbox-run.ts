@@ -18,6 +18,7 @@ import type { Kv } from "../journal/store.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 import type { Severity } from "../watch/types.ts";
 import { brokerFactory, type Broker, type BrokerDeps } from "./broker.ts";
+import { timingAllows } from "./timing.ts";
 import { readMaxAgeMin, type Decider, type DeciderInput, type PerpCtx } from "./decider.ts";
 import type { Fetch } from "../http.ts";
 import { describeCadence, formatTimeframe, reviewCadence, reviewDue, tfEnv, type Cadence } from "../timeframe.ts";
@@ -238,6 +239,9 @@ const ev = (s: ManualSetup, at: string, what: string): ManualSetup => ({ ...s, u
 
 const lastStateWrite = new WeakMap<Kv, number>();
 
+/** The "waiting for trigger" line once per setup and reason, not every poll. */
+const waitingSaid = new Map<string, string>();
+
 /** One pass. Returns journal lines. Never throws for one setup's failure. */
 export async function runInbox(d: InboxDeps, mids: Record<string, number>): Promise<string[]> {
   const now = d.ctx.now();
@@ -260,6 +264,9 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
         continue; // the next poll acts on the version just written
       }
       if (s.state !== "armed") continue;
+      // The timing layer (src/desk/timing.ts): stale never goes on; armed waits for its trigger and never reaches the
+      // decider, though the price may already be there.
+      if (s.timingState?.state === "stale") continue;
       const mid = mids[s.coin] ?? 0;
       if (!(mid > 0)) continue;
       const trig = triggerOf(s);
@@ -273,6 +280,14 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
           if (ok) await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, nearWakeAt: at }, at, `near trigger at ${mid}, routine woken`));
           out.push(`setup ${s.id} near trigger (${mid} vs ${trig.op} ${trig.level}), wake ${ok ? "queued" : "failed"}`);
         }
+        continue;
+      }
+      if (!timingAllows(s)) {
+        const why = s.timingState?.reason ?? "";
+        if (waitingSaid.get(s.id) === why) continue;
+        waitingSaid.set(s.id, why);
+        if (waitingSaid.size > 500) waitingSaid.clear();
+        out.push(`setup ${s.id} at its price trigger (${mid}), waiting for trigger: ${(s.timingState?.reason ?? "timing not read yet").replace(/^waiting for trigger: /, "")}`.slice(0, 400));
         continue;
       }
       if (s.decision?.holdUntil && Date.parse(s.decision.holdUntil) > now) continue;

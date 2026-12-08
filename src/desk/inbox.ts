@@ -22,19 +22,16 @@
 // An hourly GitHub Action copies both to the `ledger` branch (scripts/ledger-export.ts).
 import { z } from "zod";
 import type { Kv } from "../journal/store.ts";
+import { CHECK_KINDS, parseCheck } from "../thesis/contract.ts";
+import type { SetupTiming, TimingView } from "./timing.ts";
 import type { Room, Side } from "./types.ts";
+import { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, SETUP_STATES, SetupError, type SetupState } from "./inbox-store.ts";
+export { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, SETUP_STATES, SetupError, type SetupState };
 
-export const INBOX_KEY = "desk:inbox";
-export const INBOX_STATE_KEY = "desk:inbox:state";
-export const INBOX_MAX = 300;
 export const ANNOTATIONS_MAX = 40;
 export const EVENTS_MAX = 60;
 export const TEXT_MAX = 1200;
 
-export const SETUP_STATES = ["logged", "armed", "held", "fired", "skipped", "open", "closed", "cancelled", "expired"] as const;
-export type SetupState = (typeof SETUP_STATES)[number];
-/** States the desk still acts on. */
-export const LIVE_STATES: readonly SetupState[] = ["logged", "armed", "held"];
 export const ACCOUNT_MODES = ["dry", "approve", "auto"] as const;
 export type AccountMode = (typeof ACCOUNT_MODES)[number];
 export const ANNOTATION_KINDS = ["narrative", "data", "risk", "note"] as const;
@@ -117,6 +114,12 @@ export interface ManualSetup {
   fill: { at: string; price: number; qty: number | null; accountId: string | null; note: string } | null;
   close: { at: string; price: number; pnlUsd: number | null; resultPct: number | null; note: string } | null;
   events: SetupEvent[];
+  /** The ledger thesis it rests on (docs/THESIS.md); absent on setups from before the timing layer. */
+  thesisId?: string | null;
+  /** What it waits for besides the price trigger: ledger checks and the trapped side breaking (src/desk/timing.ts). */
+  timing?: SetupTiming | null;
+  /** armed, triggered or stale, set by the watch each tick; null until first read. Never written by a client. */
+  timingState?: TimingView | null;
 }
 
 export interface InboxDoc {
@@ -147,6 +150,24 @@ const price = z.number().finite().positive();
 const line = (max: number) => z.string().trim().min(1).max(max);
 const coin = z.string().trim().min(1).max(20).transform((s) => s.toUpperCase());
 const accountIds = z.array(z.string().trim().min(1).max(80)).max(10);
+const thesisId = z.string().trim().min(1).max(80).regex(/^[A-Za-z0-9_.:-]+$/, "a ledger thesis id");
+/** A ledger check object (docs/THESIS.md), parsed by the ledger's own parser so the kinds and bounds stay one contract. */
+const timingCheck = z
+  .object({ kind: z.enum(CHECK_KINDS) })
+  .loose()
+  .transform((v, ctx) => {
+    try {
+      return parseCheck(v, "check");
+    } catch (e) {
+      ctx.addIssue({ code: "custom", message: (e as Error).message });
+      return z.NEVER;
+    }
+  });
+/** The timing trigger: every check must hold, and with forced the side opposite the trade must be trapped and breaking. */
+const timingSchema = z
+  .object({ checks: z.array(timingCheck).max(6).default([]), forced: z.boolean().default(false) })
+  .strict()
+  .refine((x) => x.checks.length > 0 || x.forced, { message: "a timing trigger needs at least one check or forced: true" });
 
 export const SubmitSchema = z
   .object({
@@ -158,6 +179,8 @@ export const SubmitSchema = z
     targets: z.array(price).min(1).max(6),
     accounts: accountIds.default([]),
     trigger: z.object({ op: z.enum(["above", "below"]), level: price }).strict().optional(),
+    thesis_id: thesisId.optional(),
+    timing: timingSchema.optional(),
     expires_in_hours: z.number().positive().max(24 * 30).optional(),
     max_risk_pct: z.number().positive().max(10).optional(),
     min_rr: z.number().positive().max(20).optional(),
@@ -186,6 +209,8 @@ export const UpdateSchema = z
     targets: z.array(price).min(1).max(6).optional(),
     accounts: accountIds.optional(),
     trigger: z.union([z.object({ op: z.enum(["above", "below"]), level: price }).strict(), z.null()]).optional(),
+    thesis_id: z.union([thesisId, z.null()]).optional(),
+    timing: z.union([timingSchema, z.null()]).optional(),
     expires_in_hours: z.number().positive().max(24 * 30).optional(),
     max_risk_pct: z.union([z.number().positive().max(10), z.null()]).optional(),
     min_rr: z.union([z.number().positive().max(20), z.null()]).optional(),
@@ -243,11 +268,6 @@ export const LogTradeSchema = z
 
 // ---------- pure transitions ----------
 
-export class SetupError extends Error {
-  constructor(message: string, readonly code: "not_found" | "bad_state" | "conflict" = "bad_state") {
-    super(message);
-  }
-}
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const DEFAULT_TTL_H = 72;
@@ -297,8 +317,12 @@ export function newSetup(raw: unknown, o: { now: number; by: string; taken: Read
     fill: null,
     close: null,
     events: [],
+    thesisId: x.thesis_id ?? null,
+    timing: x.timing ? { checks: x.timing.checks, forced: x.timing.forced } : null,
+    timingState: null,
   };
-  return event(s, at, o.by, `submitted ${x.arm ? "armed" : "logged"}`);
+  const s2 = event(s, at, o.by, `submitted ${x.arm ? "armed" : "logged"}${x.timing ? `, timing ${x.timing.checks.length} check(s)${x.timing.forced ? " + forced" : ""}` : ""}${x.thesis_id ? `, thesis ${x.thesis_id}` : ""}`);
+  return x.thesis_id ? s2 : event(s2, at, "desk", "warning: no thesis_id, so no thesis gates it (name the ledger thesis it rests on)");
 }
 
 /** The setup after an edit, checked as a whole again (a new stop must still sit beyond every entry). Only live setups. */
@@ -337,6 +361,10 @@ export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: 
     needsPreview: true,
     nearWakeAt: x.trigger !== undefined || x.entries ? null : s.nearWakeAt,
     decision: null,
+    ...(x.thesis_id !== undefined ? { thesisId: x.thesis_id } : {}),
+    ...(x.timing !== undefined ? { timing: x.timing ? { checks: x.timing.checks, forced: x.timing.forced } : null } : {}),
+    // A new thesis or trigger is read again from scratch (it may lift a stale state).
+    ...(x.thesis_id !== undefined || x.timing !== undefined ? { timingState: null } : {}),
   };
   return event(next, at, o.by, `updated ${changed.join(", ") || "nothing"}`);
 }
@@ -448,36 +476,6 @@ export function rrOf(s: Pick<ManualSetup, "entries" | "stop" | "targets" | "side
 }
 
 // ---------- the store ----------
-
-const isDoc = (v: unknown): v is InboxDoc => !!v && typeof v === "object" && Array.isArray((v as InboxDoc).items);
-export const emptyInbox = (): InboxDoc => ({ items: [], modes: {}, updatedAt: null });
-
-export async function readInbox(kv: Kv): Promise<InboxDoc> {
-  const { value } = await kv.getVersioned(INBOX_KEY);
-  return isDoc(value) ? { ...emptyInbox(), ...value, modes: value.modes ?? {} } : emptyInbox();
-}
-
-/** Read, change, compare-and-set; re-read on a lost race. `fn` returns the next doc, or null for no write. */
-export async function changeInbox<T>(kv: Kv, now: number, fn: (doc: InboxDoc) => { doc: InboxDoc | null; out: T }): Promise<T> {
-  for (let i = 0; i < 8; i++) {
-    const { value, version } = await kv.getVersioned(INBOX_KEY);
-    const cur = isDoc(value) ? { ...emptyInbox(), ...value, modes: value.modes ?? {} } : emptyInbox();
-    const r = fn(cur);
-    if (!r.doc) return r.out;
-    const doc: InboxDoc = { ...r.doc, items: capInbox(r.doc.items), updatedAt: iso(now) };
-    if (await kv.setIfVersion(INBOX_KEY, version, doc)) return r.out;
-  }
-  throw new SetupError("the setups inbox kept changing; retry", "conflict");
-}
-
-/** Past INBOX_MAX the oldest finished setups go first; live and open ones are kept. Order kept (newest first). */
-export function capInbox(items: ManualSetup[]): ManualSetup[] {
-  if (items.length <= INBOX_MAX) return items;
-  const keep = new Set(items.filter((x) => LIVE_STATES.includes(x.state) || x.state === "open").map((x) => x.id));
-  const done = items.filter((x) => !keep.has(x.id));
-  const drop = new Set(done.slice(Math.max(0, done.length - (items.length - INBOX_MAX))).map((x) => x.id));
-  return items.filter((x) => !drop.has(x.id));
-}
 
 /** One setup changed by `fn`; throws not_found. */
 export async function changeSetup(kv: Kv, id: string, now: number, fn: (s: ManualSetup, doc: InboxDoc) => ManualSetup): Promise<ManualSetup> {

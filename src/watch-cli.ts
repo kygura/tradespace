@@ -37,6 +37,7 @@ import { forcedBrief } from "./watch/forced.ts";
 import { DEFAULT_WINDOW_WAKE, windowItems } from "./watch/windows.ts";
 import { seedFired, type SignalPayload } from "./watch/queue.ts";
 import { WatchDesk, runThesisPass } from "./watch/desk.ts";
+import { timingPass } from "./desk/timing.ts";
 import { tapeFromTick } from "./thesis/checks.ts";
 import { goalsPass, passLine } from "./goals/recheck.ts";
 import { queueBreaks } from "./thesis/recheck.ts";
@@ -414,6 +415,7 @@ async function runTick() {
   let forcedNote = "off (no desk store)";
   let theses = "off (no desk store)";
   let goals = "off (no desk store)";
+  let timingNote = "off (no desk store)";
   const queued = desk ? payloads.length + win.items.length + wireQueued.length : 0;
   let tapeMemo: ReturnType<typeof tapeFromTick> | null = null;
   const tape = () => (tapeMemo ??= tapeFromTick(now, t.coins, raws, state.hlOi));
@@ -431,12 +433,14 @@ async function runTick() {
         items: [...win.items, ...wireQueued],
         theses: () => runThesisPass({ kv: deskKv!, now, tape: tape(), fired, dir: gh?.dir, push: queueBreaks(deskKv!), log }),
         goals: () => goalsPass({ kv: deskKv!, now, sources: { tape: tape() } }).then(passLine),
+        timing: () => timingPass(deskKv!, tape(), now),
       });
       woke = d.woke;
       if (windowSent.size > 500) windowSent.clear(); // the queue dedupes by id anyway
       for (const k of win.keys) windowSent.add(k);
       theses = d.theses;
       goals = d.goals;
+      timingNote = d.timing;
       budget.wakes += d.wakes;
     } catch (err) {
       woke = `desk failed: ${err instanceof Error ? err.message : err}`;
@@ -449,7 +453,7 @@ async function runTick() {
   renameSync(`${STATE}.tmp`, STATE);
   lastTickAt = now;
   logBudget(now);
-  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}${wideNote ? `, breadth ${wideNote}` : ""}${novelNote ? `, novelty ${novelNote}` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, forced: ${forcedNote}, theses: ${theses}, goals: ${goals}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
+  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}${wideNote ? `, breadth ${wideNote}` : ""}${novelNote ? `, novelty ${novelNote}` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, forced: ${forcedNote}, theses: ${theses}, goals: ${goals}, timing: ${timingNote}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
 }
 
 async function safeTick() {
