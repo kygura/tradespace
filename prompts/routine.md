@@ -202,10 +202,10 @@ Read both with `curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/frames"`:
 
 ### The Glassnode source block
 
-`GET $BASE/api/v1/frames` also returns `sources`: the latest Glassnode weekly on-chain report as a dated block (week, report url, data date, how much of it was read, stance, levels, flows), stored by the Glassnode watch through `PUT $BASE/api/v1/frames/glassnode`. Code checks its provenance and marks it stale once its data is more than 8 days old; a new week makes the HTF document due at once.
+Glassnode's weekly on-chain report reaches you two ways: as a file in `glassnode-reports/` in your checkout (one per week, `2026-w49.md`, committed by the Glassnode tape watch; the newest file name is the newest week), and in `sources` from `GET $BASE/api/v1/frames`, which is the newer of the files and any block stored through `PUT $BASE/api/v1/frames/glassnode`. Code checks each report's provenance and marks it stale once its data is more than 8 days old; a new report makes the HTF document due at once.
 
-- When you rewrite HTF, read the block first. Put its levels that matter for the 1d and 4h picture in the Levels table, naming the source and week in the "what happens there" cell ("Glassnode Week 49: realized price"), and let its flows inform the Bias and Flips it sections.
-- Use only the numbers the block holds. If it is stale, or a teaser read, say so in one line of the Bias and weight it less than this run's fresh price data.
+- When you rewrite HTF, read the newest report first. Put its levels that matter for the 1d and 4h picture in the Levels table, naming the source and week in the "what happens there" cell ("Glassnode Week 49: realized price"), and let its flows inform the Bias and Flips it sections.
+- Use only the numbers the report holds. If it is stale, or a teaser read, say so in one line of the Bias and weight it less than this run's fresh price data.
 
 ## Setups inbox: hydrate his setups, never execute them
 

@@ -35,6 +35,7 @@ import { hlPerp, forcedFromKv, inboxCfg, modeBrokers, queueInboxWake, runInbox, 
 import { bookKey, createSpend, gateTriggers, heldCoins, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger } from "./loop.ts";
 import { loadDeskConfig, type DeskConfig } from "./rules.ts";
 import { dueKeys, frameCadence, framesText, readFrames, readSources, sourcesText } from "./frames.ts";
+import { latestReport, newerSource, reportEarlyKey, reportView, REPORTS_DIR, type ReportCache } from "./reports.ts";
 import { discoverPropr, mergePropr, proprReader, type ProprReader } from "./propr-accounts.ts";
 import type { DeskCtx, Interval, Market, Radar, RadarSignal } from "./tools.ts";
 import type { AlertSink, DeskAccount } from "./types.ts";
@@ -213,7 +214,7 @@ export async function syncPropr(d: Pick<Desk, "env" | "accounts" | "propr" | "ct
 const proprNoted = new WeakMap<object, string>();
 
 /** The HTF / LTF thesis documents (frames.ts) as last read: the text every wake's snapshot carries and the rewrites due. */
-export interface FramesCache { text: string; due: Array<{ key: string; reason: string }>; /** Raw markdown, LTF first. */ docs?: string[] }
+export interface FramesCache { text: string; due: Array<{ key: string; reason: string }>; /** Raw markdown, LTF first. */ docs?: string[]; /** The Glassnode report files (reports.ts). */ reports?: ReportCache }
 
 /** Routine mode: re-read both documents from the store. A failed read keeps the last copy. */
 export async function refreshFrames(d: Pick<Desk, "kv" | "env" | "cfg" | "ctx">, c: FramesCache): Promise<void> {
@@ -222,10 +223,17 @@ export async function refreshFrames(d: Pick<Desk, "kv" | "env" | "cfg" | "ctx">,
   const now = d.ctx.now();
   const v = await readFrames(d.kv, cadence, now).catch(() => null);
   if (!v) return;
-  const src = await readSources(d.kv, now).catch(() => null);
-  c.text = src ? `${framesText(v)}\n${sourcesText(src)}` : framesText(v);
+  // The Glassnode report: the newer of the stored block (PUT /api/v1/frames/glassnode) and the repo's report files.
+  c.reports ??= { latest: null, checkedAt: 0 };
+  const file = await latestReport(d.env, d.env.GLASSNODE_REPORTS_DIR?.trim() || REPORTS_DIR, now, c.reports).catch(() => null);
+  const stored = (await readSources(d.kv, now).catch(() => null))?.[0];
+  const src = newerSource(stored, reportView(file, now));
+  const fileErr = file?.error ? `\nglassnode report ${file.name} skipped: ${file.error}` : "";
+  c.text = `${framesText(v)}\n${sourcesText([src])}${fileErr}`;
   c.docs = ["ltf", "htf"].flatMap((f) => v.find((x) => x.frame === f)?.doc?.markdown ?? []);
   c.due = dueKeys(v, cadence, now);
+  const early = reportEarlyKey(src, v.find((x) => x.frame === "htf")?.doc?.at ?? null);
+  if (early && !c.due.some((x) => x.key.startsWith("thesis:htf:"))) c.due.push(early);
 }
 
 /** Routine mode: one `desk_wake` item on the signal queue. The watch sees it and wakes the routine. */

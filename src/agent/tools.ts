@@ -22,6 +22,7 @@ import { REASON_MAX, VERDICTS } from "../verdicts/record.ts";
 import { QUEUE_MAX, listSignals } from "../watch/queue.ts";
 import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
 import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, readSources, writeFrame, writeSource } from "../desk/frames.ts";
+import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
 import { SETUP_TOOLS } from "./setup-tools.ts";
 import { forcedRead } from "../watch/forced-store.ts";
 
@@ -144,13 +145,15 @@ export const TOOLS: Tool[] = [
   {
     name: "desk_frames_read",
     title: "Read the desk's HTF and LTF thesis documents",
-    description: "The desk's two thesis documents, each the full markdown as last written: htf (the 1d and 4h picture: bias, key levels, what flips it) and ltf (the 1h and 15m picture: today's plan, the levels in reach, the setups being worked). Each comes with when and why it was last written, its rewrite cadence (a timeframe such as 4h) and whether a rewrite is due. \`sources\` holds the dated outside reports the frames are written from (Glassnode's weekly on-chain report), each with its provenance and whether it is stale.",
+    description: "The desk's two thesis documents, each the full markdown as last written: htf (the 1d and 4h picture: bias, key levels, what flips it) and ltf (the 1h and 15m picture: today's plan, the levels in reach, the setups being worked). Each comes with when and why it was last written, its rewrite cadence (a timeframe such as 4h) and whether a rewrite is due. \`sources\` holds the dated outside report the frames are written from (Glassnode's weekly on-chain report, the newer of the stored block and the repo's glassnode-reports/ files), with its provenance and whether it is stale.",
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({}),
     run: async (_a, c) => {
       const now = (c.now ?? Date.now)();
-      return { frames: await readFrames(c.kv, frameCadence(c.env), now), sources: await readSources(c.kv, now) };
+      const stored = (await readSources(c.kv, now))[0];
+      const file = (await readReportDir(c.env.GLASSNODE_REPORTS_DIR?.trim() || REPORTS_DIR, now))[0] ?? null;
+      return { frames: await readFrames(c.kv, frameCadence(c.env), now), sources: [newerSource(stored, reportView(file, now))] };
     },
   },
   {
