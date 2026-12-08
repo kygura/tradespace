@@ -1,0 +1,40 @@
+{
+  "at": "2026-12-08T06:42:28.857Z",
+  "accounts": [
+    {
+      "id": "breakout-10k-pro",
+      "label": "Breakout 10K Pro",
+      "platform": "breakout",
+      "broker": "manual",
+      "enabled": true,
+      "balance": 9773.96,
+      "equity": 9773.96,
+      "room": {
+        "dailyUsd": 293.22,
+        "floorUsd": 273.96,
+        "toTargetUsd": 1426.04,
+        "binding": "none"
+      },
+      "openPositions": 0,
+      "pendingTickets": 0
+    },
+    {
+      "id": "breakout-25k-pro",
+      "label": "Breakout 25K Pro",
+      "platform": "breakout",
+      "broker": "manual",
+      "enabled": true,
+      "balance": 24496.65,
+      "equity": 24496.65,
+      "room": {
+        "dailyUsd": 734.9,
+        "floorUsd": 746.65,
+        "toTargetUsd": 3503.35,
+        "binding": "none"
+      },
+      "openPositions": 0,
+      "pendingTickets": 0
+    }
+  ],
+  "lastReviewWakeAt": null
+}
