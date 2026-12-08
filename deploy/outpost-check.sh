@@ -5,7 +5,7 @@
 #   OUTPOST_DIR=/path/to/outpost bash deploy/outpost-check.sh     # default: clone kygura/outpost into a temp dir
 #
 # Dummy secrets only: the desk starts, ticks in rules-only mode against public market data, and writes its ledger
-# to the volume. Nothing reaches real accounts (KV points at a closed local port, no Anthropic key).
+# to the volume. Nothing reaches real accounts (no store, so everything stays in files; no Anthropic key).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -34,9 +34,10 @@ trap 'kill "$DAEMON" 2>/dev/null' EXIT
 for _ in $(seq 50); do curl -fsS "$OUTPOST_URL/healthz" >/dev/null 2>&1 && break; sleep 0.2; done
 curl -fsS "$OUTPOST_URL/healthz" >/dev/null || fail "daemon did not start"
 
-# The server needs JOURNAL_PASSWORD off localhost. KV is a closed port, so leases are off and only the desk loop runs.
-SECRETS=(--env KV_REST_API_URL=http://127.0.0.1:9 --env KV_REST_API_TOKEN=drill --env ANTHROPIC_API_KEY=
-  --env JOURNAL_PASSWORD=drill --env CLAUDE_ROUTINE_TOKEN= --env SERVER_LEASES=off --env SERVER_LOOPS=desk)
+# The server needs JOURNAL_PASSWORD off localhost. KV is left empty: with a store that does not answer, the server's
+# loops wait in standby for a lease and the desk never ticks; with none, it keeps everything in files and runs.
+SECRETS=(--env KV_REST_API_URL= --env KV_REST_API_TOKEN= --env ANTHROPIC_API_KEY=
+  --env JOURNAL_PASSWORD=drill --env CLAUDE_ROUTINE_TOKEN=)
 
 echo "==> up without secrets must ask for them"
 outpost up "$ROOT" --name tradespace >"$WORK/up0.json"; code=$?
