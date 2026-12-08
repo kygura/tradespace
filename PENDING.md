@@ -2,6 +2,25 @@
 
 Open work carried between sessions. Newest first. Remove an item when it is done.
 
+## Timing layer: what is left (8 Dec 2026)
+
+docs/timing-spec.md sections 1 to 5 are in (PR stacked on PR 84). Not done, or done thinner than the spec:
+
+1. A triggered setup stays triggered until its thesis is invalidated or closed. A sweep is a moment, so a setup that
+   triggered and was then held by the decider can fire later on an old trigger. A TTL in timeframes (radar/config.json)
+   would fix it; none is set yet.
+2. "A take against a crowded side needs that side breaking" lives in the prompts only (routine and decider). The
+   records keep `forced.breaking`, and calibration reports forced vs none, so the rule can be checked before it is
+   enforced in code.
+3. Calibration scores verdicts only. A manual setup takes a scale only through its `tags` (a signal kind such as
+   `level_sweep`); setups have no graded outcome of their own yet.
+4. Nothing will show for weeks: calibration needs 30 UTC days with a scored call per group, and only version 2
+   verdicts (with `p_target`) count.
+5. The routine's key (THESIS_AGENT_KEY) cannot read `GET /api/v1/calibration`, like the verdicts read. Lessons that cite
+   calibration rows need that key widened or the routine to read it another way.
+6. `replay` does not read the trigger states.
+7. The new desk panels are built and typecheck, but have not been seen on the deployed desk.
+
 ## Outpost: self-hosted fallback for Ample (7 Dec 2026)
 
 Outpost ([kygura/outpost](https://github.com/kygura/outpost)) is built and tested locally (71 tests; `outpost up` runs the desk from `ample.toml` end to end, weekly in CI via `outpost-drill.yml`, state on
