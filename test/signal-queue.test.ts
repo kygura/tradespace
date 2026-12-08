@@ -468,15 +468,12 @@ describe("desk events: one channel to the owner (the queue, then the routine's w
 
 /**
  * One UTC day of 5-minute ticks (288), the watch's desk side on a Redis store (the fake answers like Upstash), and the
- * routine acking each batch one tick after its wake (unless `ack` is false). The signals are 2026-11-29's 60 files, at
+ * routine acking each batch one tick after its wake (unless `ack` is false). The signals are 2026-11-29's 60 events (the
+ * signal files the watch committed that day, kept in test/fixtures/signals-2026-11-29.json), at
  * their own times. An open thesis all day (so the idle wake is live); the thesis pass itself is left out.
  */
 async function simulateDay(severityOf: (kind: string, filed: RadarEvent["severity"]) => RadarEvent["severity"], env: Record<string, string> = {}, ack = true) {
-  const dir = "signals/2026-11-29";
-  const fired = readdirSync(dir).map((f) => {
-    const e = (JSON.parse(readFileSync(`${dir}/${f}`, "utf8")) as { event: RadarEvent }).event;
-    return { ...e, severity: severityOf(e.kind, e.severity) };
-  });
+  const fired = (JSON.parse(readFileSync("test/fixtures/signals-2026-11-29.json", "utf8")) as RadarEvent[]).map((e) => ({ ...e, severity: severityOf(e.kind, e.severity) }));
   const up = fakeUpstash(() => 0);
   const kv = new RedisKv("https://x.upstash.io", "t", "p:", up.f);
   const cfg: WakeConfig = wakeConfig(env);

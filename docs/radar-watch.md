@@ -150,7 +150,9 @@ the start is not read for touches; gross returns, no fees or funding; raw signal
 are graded only when a verdict answered them.
 
 `RADAR_PUBLISH_GIT=1` also commits each signal as a file to `signals/` as before (one commit per signal on `main`;
-Vercel skips builds for commits that only touch `signals/` or `radar/`, `ignoreCommand` in `vercel.json`).
+Vercel skips builds for commits that only touch `signals/` or `radar/`, `ignoreCommand` in `vercel.json`). It is off
+everywhere, and nothing reads those files: the old folder (to 2026-11-29) was removed from `main` on 2026-12-08 and
+stays in git history; one day of it (2026-11-29, 60 events) is the fixture `test/fixtures/signals-2026-11-29.json`.
 
 The watch's disk state (`state/watch.json`, `state/novelty.json`) lives on a 1 GB Fly volume, `watch_state`, mounted at
 `/app/state` in fra (`fly.toml` `[mounts]`), so deploys and restarts keep it. A fresh volume, or the fallback's cold

@@ -9,7 +9,8 @@
 //   bun run watch            loop forever, with GET /healthz on PORT (the container's command)
 //   bun run watch --once     one tick, then exit (the GitHub Actions fallback; no server)
 //   bun run watch --dry      one tick, print the snapshot and events, write and wake nothing
-//   bun run watch --smoke    write one test file to signals/ and fire the routine once with a test text, then exit
+//   bun run watch --smoke    fire the routine once with a test text (with RADAR_PUBLISH_GIT=1 also write one test file
+//                            to signals/), then exit
 //   bun run watch --coins BTC,NVDA   only these symbols from radar/assets.json
 //   bun run watch replay [--days 60] [--coins BTC,ETH]   replay the price and funding triggers over Hyperliquid history
 //   bun run watch novelty [--days 365] [--coins BTC,ETH] replay the novelty detector over Hyperliquid daily history
