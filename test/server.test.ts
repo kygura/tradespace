@@ -11,7 +11,8 @@ import type { Ticket } from "../src/desk/types.ts";
 import type { Market } from "../src/desk/tools.ts";
 import { deskHttp, DESK_PREFIX } from "../src/server/desk-http.ts";
 import { acquireLease, liveHolder, releaseLease } from "../src/server/lease.ts";
-import { DEFAULT_GOALS_TIMES, DEFAULT_SESSION_END_TIMES, healthResponse, parseLoops } from "../src/server/main.ts";
+import { buildServer, DEFAULT_GOALS_TIMES, DEFAULT_SESSION_END_TIMES, healthResponse, parseLoops } from "../src/server/main.ts";
+import { watchStateDir } from "../src/watch/service.ts";
 import { DEFAULT_SCAN_TIMES, parseTimes } from "../src/schedule.ts";
 import { fileMirror, fileKey, hydrateLedger } from "../src/server/mirror.ts";
 import { slotLoop, Supervisor, type LoopCtx } from "../src/server/supervisor.ts";
@@ -338,6 +339,29 @@ describe("mirror", () => {
     utimesSync(f2, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000));
     expect(await m2.hydrate()).toEqual([]);
     expect(readFileSync(f2, "utf8")).toBe('{"usd":2}');
+  });
+
+  test("a file with its own store key keeps that name wherever it lives on disk", async () => {
+    const kv = new MemoryKv();
+    const old = mkdtempSync(join(tmpdir(), "mirror-"));
+    const before = fileMirror(kv, [{ path: join(old, "watch.json"), key: "state/watch.json" }], quiet);
+    writeFileSync(join(old, "watch.json"), '{"fired":{}}');
+    expect(await before.flush()).toBe(1);
+    expect(await kv.get(fileKey(join(old, "watch.json")))).toBeNull();
+    // The watch moved to the volume (RADAR_STATE_DIR): the copy pushed under the old name comes back there.
+    const vol = join(mkdtempSync(join(tmpdir(), "mirror-")), "watch");
+    const after = fileMirror(kv, [{ path: join(vol, "watch.json"), key: "state/watch.json" }], quiet);
+    expect(await after.hydrate()).toEqual([join(vol, "watch.json")]);
+    expect(readFileSync(join(vol, "watch.json"), "utf8")).toBe('{"fired":{}}');
+  });
+
+  test("the server mirrors the watch's files from RADAR_STATE_DIR under their state/ names", () => {
+    const dir = mkdtempSync(join(tmpdir(), "srv-"));
+    const env = { SERVER_LOOPS: "none", SERVER_LEASES: "off", JOURNAL_DATA: join(dir, "journal.json"), DESK_STATE_DIR: join(dir, "desk") };
+    const files = (e: Record<string, string>) => buildServer(e, { mirror: true, log: quiet }).mirror!.files.filter((f) => f.key?.startsWith("state/"));
+    expect(files({ ...env, RADAR_STATE_DIR: "/data/watch" })).toEqual([{ path: "/data/watch/watch.json", key: "state/watch.json" }, { path: "/data/watch/novelty.json", key: "state/novelty.json" }]);
+    expect(files(env).map((f) => f.path)).toEqual(["state/watch.json", "state/novelty.json"]);
+    expect(watchStateDir({})).toBe("state");
   });
 
   test("the ledger comes back from desk:state:<id> when the store's copy is newer", async () => {

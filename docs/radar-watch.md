@@ -154,8 +154,10 @@ Vercel skips builds for commits that only touch `signals/` or `radar/`, `ignoreC
 everywhere, and nothing reads those files: the old folder (to 2026-11-29) was removed from `main` on 2026-12-08 and
 stays in git history; one day of it (2026-11-29, 60 events) is the fixture `test/fixtures/signals-2026-11-29.json`.
 
-The watch's disk state (`state/watch.json`, `state/novelty.json`) lives on a 1 GB Fly volume, `watch_state`, mounted at
-`/app/state` in fra (`fly.toml` `[mounts]`), so deploys and restarts keep it. A fresh volume, or the fallback's cold
+The watch's disk state (`watch.json`, `novelty.json`) lives in `RADAR_STATE_DIR`, default `state/` in the working dir.
+On Fly that is a 1 GB volume, `watch_state`, mounted at `/app/state` in fra (`fly.toml` `[mounts]`), so deploys and
+restarts keep it. On Ample the server sets `RADAR_STATE_DIR=/data/watch` on its volume (`ample.toml`), since the
+release folder is replaced on every deploy; the server also mirrors both files to the store (docs/server.md). A fresh volume, or the fallback's cold
 start, has no saved state on disk. Its first tick queues what it measures like any other;
 before it, the watch takes the dedupe marks stored with the queue (`fired`), so what is already queued does not fire
 again within its cooldown (an edge still near its zone more than 30 minutes after it fired may fire once more). The last wake is on the queue too.
@@ -373,7 +375,7 @@ days judges only the newest closed bar.
 State: each market's daily mean funding since listing (rate × 1e9, one integer a day), the last bar done and the
 markets cooling down, under one store key, `watch:novelty` (about 84 KB for today's universe). It is read once per process, only when a pass
 is owed, and written once a day, when the pass ends (a failed write is retried next tick): 1 to 2 commands a day. The
-pass in progress lives in memory and in `state/novelty.json` (rewritten every tick it works), so a restart resumes it
+pass in progress lives in memory and in `novelty.json` in `RADAR_STATE_DIR` (rewritten every tick it works), so a restart resumes it
 but a deploy, which brings a fresh disk, starts it again from the store's copy. A cold cache (a new store, or after
 `watch:novelty` is deleted) pages each market's whole funding history: 683 `fundingHistory` pages for today's 20 markets with a year of bars (62 for BTC), about 10 hours at 6 calls a tick. A market out of the universe for 30
 days is dropped from the cache.

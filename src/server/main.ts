@@ -25,7 +25,8 @@
 //
 // Other env: HOST (default 0.0.0.0 with JOURNAL_PASSWORD, 127.0.0.1 without), PUBLIC_URL (self-ping every
 // SERVER_PING_SECONDS, 25, so a host that pauses idle servers keeps this one awake), SERVER_NAME (shown in leases),
-// SERVER_STATIC_DIR, SCAN_ON_START=1, DESK_STATE_DIR (default state/desk), SERVER_LEASES=off.
+// SERVER_STATIC_DIR, SCAN_ON_START=1, DESK_STATE_DIR (default state/desk), RADAR_STATE_DIR (the watch's, default state),
+// SERVER_LEASES=off.
 import { existsSync, statSync } from "node:fs";
 import { join, normalize } from "node:path";
 import { hostname } from "node:os";
@@ -34,7 +35,7 @@ import { Journal, kvFromEnv, type Kv } from "../journal/store.ts";
 import { MAX_IMAGE_BYTES } from "../journal/vision.ts";
 import { DEFAULT_SCAN_TIMES, nextRun, parseTimes } from "../schedule.ts";
 import { deskLoop, deskMode, setupDesk, type Desk } from "../desk/main.ts";
-import { createWatch } from "../watch/service.ts";
+import { createWatch, watchStateDir } from "../watch/service.ts";
 import { deskHttp, DESK_PREFIX } from "./desk-http.ts";
 import { LOOPS, type LoopName } from "./lease.ts";
 import { fileMirror, hydrateLedger, type FileMirror } from "./mirror.ts";
@@ -95,8 +96,8 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
   const mirrorOn = o.mirror ?? kv.kind === "redis";
   const mirror = mirrorOn
     ? fileMirror(kv, [
-        { path: "state/watch.json" },
-        { path: "state/novelty.json" },
+        { path: join(watchStateDir(env), "watch.json"), key: "state/watch.json" },
+        { path: join(watchStateDir(env), "novelty.json"), key: "state/novelty.json" },
         { path: join(deskDir, "spend.json") },
         { path: join(deskDir, "THESIS.md") },
         { path: join(deskDir, "journal.md"), maxBytes: 256 * 1024 },

@@ -3,6 +3,7 @@
 // only: it never sizes or places a trade. Sources, shadow mode and the CEX feed: see src/watch-cli.ts and
 // docs/radar-watch.md.
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { kvFromEnv, type Kv } from "../journal/store.ts";
 import type { Bar, HlCtx } from "../types.ts";
 import type { MarketRegime } from "../regime.ts";
@@ -36,6 +37,11 @@ import { queueBreaks } from "../thesis/recheck.ts";
 import { emptyWire, feedsFromEnv, fetchFeeds, wireItems, WIRE_TTL_MS, type FeedItem } from "./wire.ts";
 
 type Env = Record<string, string | undefined>;
+
+/** Where the watch keeps watch.json and novelty.json: RADAR_STATE_DIR, default "state" (relative to the working dir, as
+ * on Fly, where the volume is mounted at /app/state). On Ample the working dir is the release folder, replaced on every
+ * deploy, so the server sets RADAR_STATE_DIR=/data/watch on its volume. The heartbeat stays in state/. */
+export const watchStateDir = (env: Env): string => env.RADAR_STATE_DIR?.trim() || "state";
 export interface WatchOptions {
   /** One tick that prints the snapshot and events, writes and wakes nothing. */
   dry?: boolean;
@@ -53,9 +59,10 @@ const only = o.only ?? null;
 const intervalMs = Math.max(60, Number(env.RADAR_INTERVAL_SEC) || 300) * 1000;
 /** Ticks land this long after each interval boundary, so a 15m bar that just closed is published. */
 const OFFSET_MS = 20_000;
-const STATE = "state/watch.json";
+const STATE_DIR = watchStateDir(env);
+const STATE = join(STATE_DIR, "watch.json");
 const HEARTBEAT = "state/watch-heartbeat.json";
-const NOVELTY_FILE = "state/novelty.json";
+const NOVELTY_FILE = join(STATE_DIR, "novelty.json");
 const REGIME_TTL_MS = 60 * 60_000;
 
 /** Shadow: everything is measured and logged, nothing is queued, woken, committed or written to the store. */
@@ -128,7 +135,7 @@ let seeded = false;
 let breadth: BreadthState | null = null;
 let lastTickAt: number | null = null;
 /** The novelty job's state (src/watch/novelty.ts): the funding caches, the cooldowns and the pass in progress. Kept in
- * memory and in state/novelty.json (every tick it worked); the store's copy (NOVELTY_KEY) is read once per process, only
+ * memory and in novelty.json in the state dir (every tick it worked); the store's copy (NOVELTY_KEY) is read once per process, only
  * when a pass is owed, and written once a day, when the pass ends. Candles of the pass in progress stay in memory. */
 let novelty: NoveltyState = (() => {
   const x = loadJson<unknown>(NOVELTY_FILE);
@@ -153,7 +160,7 @@ async function runNovelty(now: number, assets: ReturnType<typeof active>, market
   novelty = r.state;
   let note = r.note;
   if (r.calls || r.finished) {
-    mkdirSync("state", { recursive: true });
+    mkdirSync(STATE_DIR, { recursive: true });
     writeFileSync(`${NOVELTY_FILE}.tmp`, JSON.stringify(novelty));
     renameSync(`${NOVELTY_FILE}.tmp`, NOVELTY_FILE);
   }
@@ -439,7 +446,7 @@ async function runTick() {
     }
     forcedNote = await forcedWriter.write(deskKv!, t.coins, now).catch((err: unknown) => `failed: ${err instanceof Error ? err.message : err}`);
   }
-  mkdirSync("state", { recursive: true });
+  mkdirSync(STATE_DIR, { recursive: true });
   // Temp file then rename: a crash mid-write must never leave a torn watch.json on the volume.
   writeFileSync(`${STATE}.tmp`, stateJson(state));
   renameSync(`${STATE}.tmp`, STATE);
