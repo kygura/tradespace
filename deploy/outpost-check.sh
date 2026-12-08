@@ -34,7 +34,9 @@ trap 'kill "$DAEMON" 2>/dev/null' EXIT
 for _ in $(seq 50); do curl -fsS "$OUTPOST_URL/healthz" >/dev/null 2>&1 && break; sleep 0.2; done
 curl -fsS "$OUTPOST_URL/healthz" >/dev/null || fail "daemon did not start"
 
-SECRETS=(--env KV_REST_API_URL=http://127.0.0.1:9 --env KV_REST_API_TOKEN=drill --env ANTHROPIC_API_KEY=)
+# The server needs JOURNAL_PASSWORD off localhost. KV is a closed port, so leases are off and only the desk loop runs.
+SECRETS=(--env KV_REST_API_URL=http://127.0.0.1:9 --env KV_REST_API_TOKEN=drill --env ANTHROPIC_API_KEY=
+  --env JOURNAL_PASSWORD=drill --env CLAUDE_ROUTINE_TOKEN= --env SERVER_LEASES=off --env SERVER_LOOPS=desk)
 
 echo "==> up without secrets must ask for them"
 outpost up "$ROOT" --name tradespace >"$WORK/up0.json"; code=$?
