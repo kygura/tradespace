@@ -97,7 +97,8 @@ describe("Propr accounts from the API", () => {
     expect(d.accounts.map((a) => a.id)).toContain("propr-ef10kpro");
     const off = { ...d, accounts: loadAccounts(), propr: { fromApi: false, policy: {} } };
     expect(await syncPropr(off, client)).toEqual([]);
-    expect(off.accounts.some((a) => a.platform === "propr")).toBe(false);
+    // Only the hand-listed Propr account; nothing from the API.
+    expect(off.accounts.filter((a) => a.platform === "propr").map((a) => a.id)).toEqual(["propr-10k-pro"]);
   });
 });
 

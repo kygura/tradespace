@@ -76,7 +76,10 @@ All JSON, same origin, session cookie (`credentials: "same-origin"`). Any 401 me
 - `GET /api/state` → the whole desk: `accounts`, `limits`, `pending` (limit changes waiting their 24 h), `rules`,
   `rows` (trades, newest first, with computed R:R, R, P&L), `stats` (per account: firm, balance, progress to target,
   day and week P&L, open risk, room to daily limit and floor), `payouts`, `propr` (enabled, last read, error, live
-  account), `regime` (`headline`, `label`, `asOf`) or `regimeError`, `vision` (screenshot reading on), `storage`.
+  account), `regime` (`headline`, `label`, `asOf`) or `regimeError`, `vision` (screenshot reading on), `storage`,
+  `desk` (`accounts`: each desk account's balance, equity and day-start balance from the desk ledger, with `source`
+  `ledger`, `seed` or `size` and `from` in words; `error` when the account list wasn't read). `desk` is the one home for
+  balances; the balance in `stats` is the journal's own legacy estimate.
   Reading it may trigger a Propr read (at most once a minute) and a regime read (hourly).
 - `GET /api/today` → `{ runs, source, settings }`: the scan's last runs (ideas with the executor's ladder) and the
   auto-trader settings.

@@ -8,6 +8,8 @@
 // No timers: the Propr read (every 60 s at most) and the regime read (hourly) run when the page asks for its state and
 // they're due, and their results are kept in the store, so a cold instance starts from the last read.
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { deskAccountsFor, readDeskBalances } from "../desk/balances.ts";
+import type { DeskAccount } from "../desk/types.ts";
 import { KeyStore, SCOPES, auditKeyChange } from "../core/auth.ts";
 import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
 import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type Trade } from "./engine.ts";
@@ -98,6 +100,8 @@ export type AppDeps = {
   goals?: { fetch?: typeof fetch; now?: number; gate?: MacroGate };
   /** Stand-ins for the public macro and news briefing (tests): the network and the clock. */
   briefing?: { fetch?: typeof fetch; now?: number };
+  /** The desk's accounts whose balances /api/state shows (tests); default radar/desk-accounts.json. */
+  deskAccounts?: () => { accounts: DeskAccount[]; error: string | null };
   /** The monolith (src/server/main.ts): owner-only routes under a prefix (the desk's commands, src/server/desk-http.ts),
    * reached only signed in with the password; and which scheduled loops this process runs itself. */
   server?: {
@@ -154,6 +158,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const proprOn = !!env.PROPR_API_KEY?.trim();
   const SYNC_MS = Math.max(30, Number(env.JOURNAL_PROPR_SYNC_SECONDS) || 60) * 1000;
   const research = new ResearchStore(journal.kv);
+  const deskAccounts = deps.deskAccounts ?? deskAccountsFor(env);
   const intel = new IntelStore(journal.kv);
   const evalStore = new EvalStore(journal.kv);
   const ledger = thesisService(journal.kv);
@@ -251,10 +256,16 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     const G = limitsNow(d.gate, now);
     return recordStopOuts(journal.kv, computeRows(d, G), G, now);
   }
+  /** Each desk account's balance from the desk ledger (src/desk/balances.ts): the one home for balances. `stats` keeps the
+   * journal's own per-firm estimate from logged trades, which is legacy. */
+  async function deskBalances() {
+    const { accounts, error } = deskAccounts();
+    return { accounts: await readDeskBalances(journal.kv, accounts), error };
+  }
   async function fullState() {
     const d = await journal.read();
-    const [cd, note, review, theses] = await Promise.all([reconcile(d), research.latest("note").catch(() => null), research.latest("review").catch(() => null), thesesNow(d)]);
-    return { ...state(d, await journal.meta(), cd, theses), research: { enabled: researchOn, note, review } };
+    const [cd, note, review, theses, desk] = await Promise.all([reconcile(d), research.latest("note").catch(() => null), research.latest("review").catch(() => null), thesesNow(d), deskBalances()]);
+    return { ...state(d, await journal.meta(), cd, theses), desk, research: { enabled: researchOn, note, review } };
   }
 
   // ---------- Propr and regime reads, when due ----------

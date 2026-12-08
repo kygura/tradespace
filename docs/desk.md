@@ -130,9 +130,29 @@ Journal's plan form, and places what he wants by hand. The routine reads it with
    The running loop sees the changed book at its next poll and wakes the decider (to manage the new position).
    Sync the balance from the dashboard now and then: fees and funding drift the ledger's estimate.
 
-## Propr accounts come from its API
+## Where a balance lives
 
-Propr accounts are not written into `radar/desk-accounts.json`. With `PROPR_API_KEY` set, the desk reads every active
+The desk ledger is the one home for an account's live balance: `DESK_STATE_DIR/<id>.json`, mirrored on every save to
+`desk:state:<id>` in the store. An account's `lastRead` in `radar/desk-accounts.json` (the owner's dashboard read) only
+seeds a new ledger, and replaces its figures when the read is newer and the account is flat; `bun run desk balance`
+and `POST /api/desk/balance` set it directly. Everything else that shows a balance reads the ledger's copy in the store
+through `src/desk/balances.ts`, and says where the number came from (the ledger, the dashboard read before the desk has
+written a ledger, or the starting size): the journal's `/api/state` (`desk.accounts`, the web app's Accounts page) and,
+through the desk's own account view (`desk:inbox:state`), the agent's `setups_inbox` tool. The journal's own per-firm
+balance (`stats`, from logged trades, one `breakout` and one `propr`) is legacy: it cannot tell two Breakout accounts
+apart and is kept only for the gate's per-firm checks until those move to the desk.
+
+## Propr accounts: by hand, or from its API
+
+Today (since 8 Dec 2026) the one Propr account, **Propr 10K Pro** (`propr-10k-pro`, Propr's Explorer 1-Step Pro, bought
+7 Dec 2026 and paid in USDC), is listed in `radar/desk-accounts.json` by hand with the `propr-eval` profile: manual
+broker (tickets to the phone, like Breakout, and dry while `DESK_DRY=1`), rules from platform `propr` and plan `pro`
+(12% target, 5% static floor on equity with open positions counted, 3% daily loss from the 00:00 UTC closed balance,
+no time limit). Its ledger starts at its size, $10,000, until a dashboard read or `desk balance` says otherwise. The
+`propr` block's `fromApi` is off: the loader refuses hand-listed Propr accounts while it is on, since the API would
+list the same account again.
+
+With `fromApi` on, Propr accounts are not written into `radar/desk-accounts.json`. With `PROPR_API_KEY` set, the desk reads every active
 challenge and funded account the key can see (`GET /challenge-attempts`, then `GET /accounts/{id}` for the balance), at
 start and every hour (`src/desk/propr-accounts.ts`). Those two reads are the only calls it makes for this, so listing
 accounts can never place, change or cancel an order. Each account gets:

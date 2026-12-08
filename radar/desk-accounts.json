@@ -1,5 +1,5 @@
 {
-  "_comment": "Accounts the desk trades. Rules (target, drawdown, daily limit, fixed leverage) come from src/desk/rules.ts, not from here. Policy is deliberately conservative for passing an evaluation: risk 0.5% of balance per trade on both (every $50 matters against a 5% = $500 static floor and a 3% = $300 daily limit; the 25K went from 0.75% to 0.5% on 7 Dec, when it sat $747 above its floor, about 3.4 losses at 0.75%); at most 2 open trades so two simultaneous stop-outs (1.0 to 1.5%) stay well inside the 3% daily limit; a 0.5% of size buffer is kept between the worst case of all stops and any limit; minimum R:R 2; inside 2% of the target risk shrinks so a loss cannot undo the pass. Policy defaults live in \"profiles\"; an account overrides any field. eventBlackout: no new manual tickets from 30m before to 15m after a high-impact release (src/desk/windows.ts); release bars measured 1.4-2.7x a normal hour's range with 29-38% of them 3-sigma moves (docs/sessions.md).",
+  "_comment": "Accounts the desk trades. Balances: the desk ledger (DESK_STATE_DIR/<id>.json, mirrored to desk:state:<id>) holds each account's live balance and every view reads it; an account's lastRead is only the owner's dashboard read the ledger starts from (and takes again when the read is newer than the ledger and no position is open). Rules (target, drawdown, daily limit, fixed leverage) come from src/desk/rules.ts, not from here. Policy is deliberately conservative for passing an evaluation: risk 0.5% of balance per trade on both (every $50 matters against a 5% = $500 static floor and a 3% = $300 daily limit; the 25K went from 0.75% to 0.5% on 7 Dec, when it sat $747 above its floor, about 3.4 losses at 0.75%); at most 2 open trades so two simultaneous stop-outs (1.0 to 1.5%) stay well inside the 3% daily limit; a 0.5% of size buffer is kept between the worst case of all stops and any limit; minimum R:R 2; inside 2% of the target risk shrinks so a loss cannot undo the pass. Policy defaults live in \"profiles\"; an account overrides any field. eventBlackout: no new manual tickets from 30m before to 15m after a high-impact release (src/desk/windows.ts); release bars measured 1.4-2.7x a normal hour's range with 29-38% of them 3-sigma moves (docs/sessions.md).",
   "payoutSplitPct": 80,
   "proprEvalPrices": {
     "5k-turbo": 25,
@@ -32,6 +32,21 @@
     "breakout-eval": {
       "description": "Breakout 1-Step Pro evaluation: no API, manual tickets to the phone, eval-safe limits.",
       "platform": "breakout",
+      "broker": "manual",
+      "plan": "pro",
+      "stage": "eval",
+      "policy": {
+        "riskPctPerTrade": 0.5,
+        "maxOpenTrades": 2,
+        "bufferPct": 0.5,
+        "minRR": 2,
+        "protectNearTargetPct": 2,
+        "eventBlackout": true
+      }
+    },
+    "propr-eval": {
+      "description": "Propr 1-Step Pro evaluation (sold as Explorer 1-Step Pro) declared here by hand: manual tickets like Breakout, no API calls; the rules (12% target, 5% static floor on equity, 3% daily from the 00:00 UTC closed balance, no time limit) come from platform propr + plan pro.",
+      "platform": "propr",
       "broker": "manual",
       "plan": "pro",
       "stage": "eval",
@@ -96,11 +111,19 @@
         "readAt": "2026-12-07T13:31Z",
         "source": "portal.breakoutprop.com dashboard, read only in the owner's Chrome"
       }
+    },
+    {
+      "_comment": "Propr Explorer 1-Step Pro 10K, bought 7 Dec 2026, paid in USDC. Starts at its size, $10,000 (no later read): the desk ledger takes it from there. Owner's rules: 12% target ($11,200), 5% static max drawdown on equity, open positions count ($9,500 floor), 3% daily loss from the closed balance at 00:00 UTC ($300 on the first day), no time limit.",
+      "id": "propr-10k-pro",
+      "label": "Propr 10K Pro",
+      "profile": "propr-eval",
+      "size": 10000,
+      "enabled": true
     }
   ],
   "propr": {
-    "_comment": "Propr accounts are not listed here: the desk reads every active challenge or funded account from Propr's API (GET /challenge-attempts and GET /accounts/{id}, read only) with the PROPR_API_KEY secret, at start and every hour (src/desk/propr-accounts.ts). Size, stage and balance come from the API; the plan (target and floor) from the challenge's name, else PROPR_PLAN, else the strictest floor. This policy applies to each of them: 0.5% risk, 2 open trades, R:R 2, same as Breakout; on the 10K Pro that is $50 a trade against a $300 daily limit and a $500 floor.",
-    "fromApi": true,
+    "_comment": "fromApi is off since 8 Dec 2026: the Propr 10K Pro is listed in accounts by hand (manual broker, dry like the others), and no server holds PROPR_API_KEY. With fromApi on, the desk would instead read every active challenge or funded account from Propr's API (GET /challenge-attempts and GET /accounts/{id}, read only) with the PROPR_API_KEY secret, at start and every hour (src/desk/propr-accounts.ts), and hand-listed Propr accounts must be removed first. Size, stage and balance come from the API; the plan (target and floor) from the challenge's name, else PROPR_PLAN, else the strictest floor. This policy applies to each of them: 0.5% risk, 2 open trades, R:R 2, same as Breakout; on the 10K Pro that is $50 a trade against a $300 daily limit and a $500 floor.",
+    "fromApi": false,
     "policy": {
       "riskPctPerTrade": 0.5,
       "maxOpenTrades": 2,

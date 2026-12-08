@@ -69,19 +69,24 @@ against our crypto plans.").
 ## Current accounts (updated 7 Dec 2026)
 
 Two Breakout 1-Step Pro evaluations, both on the 80% split: **Breakout 10K Pro** and **Breakout 25K Pro**, and one
-Propr evaluation, **Propr 10K 1-Step Pro** (bought 7 Dec; 12% target $11,200, 5% static floor $9,500, 3% daily $300
-from the 00:00 UTC balance). Balances 7 Dec: $9,773.96, $24,496.65 and $10,000, all flat. This week's plan:
+Propr evaluation, **Propr 10K Pro** (Propr's Explorer 1-Step Pro, bought 7 Dec and paid in USDC; 12% target $11,200,
+5% static max drawdown on equity with open positions counted, floor $9,500; 3% daily loss from the 00:00 UTC closed
+balance, $300 on a $10,000 day; no time limit). Balances 7 Dec: $9,773.96, $24,496.65 and $10,000 (its starting
+balance; no later read), all flat. This week's plan:
 `docs/theses/fed-week-plan-2026-12-07.md`. Rules, verified on breakoutprop.com on 3 Dec: 12% target ($1,200 / $3,000), 5% static floor
 ($9,500 / $23,750), 3% daily loss on equity from the 00:30 UTC balance ($300 / $750), auto-upgrade to funded on hitting
 the target, no consistency rule, minimum days or time limit. Hedging between the two accounts is banned like any other.
 
 The path: pass both, take payouts (on demand, $50 minimum, USDC on Ethereum, the only way to pay Propr), and buy Propr
 evaluations with them (playbook below). The desk (`src/desk/`, `docs/desk.md`) sends a ticket for each order and he
-places it by hand; its eval-safe limits are in `radar/desk-accounts.json` (0.5% risk per trade on both, 2 open,
-R:R ≥ 2, smaller inside 2% of the target).
+places it by hand, Propr included (the Propr 10K is on the desk as a manual account, `propr-10k-pro`); its eval-safe
+limits are in `radar/desk-accounts.json` (0.5% risk per trade on all three, 2 open, R:R ≥ 2, smaller inside 2% of the
+target).
 
-Live numbers are in `radar/profiles.json` and the desk ledger (`bun run desk status`). Check them against the owner's
-latest word before sizing; he places every order himself.
+Live balances have one home, the desk ledger (`bun run desk status`, the Accounts page, `docs/desk.md` "Where a balance
+lives"). The figures above and each account's `lastRead` in `radar/desk-accounts.json` are the dashboard reads the
+ledger starts from, not the live numbers. Check them against the owner's latest word before sizing; he places every
+order himself.
 
 ## Cycle-hold accounts: passed before the dip, held into the bull (added 26 Nov 2026)
 
