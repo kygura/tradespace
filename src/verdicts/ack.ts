@@ -7,6 +7,7 @@ import type { Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import { QUEUE_MAX, ackSignals, readQueue, updateQueue } from "../watch/queue.ts";
 import { hlMarkets, loadAssets } from "../watch/assets.ts";
+import { readForcedMap } from "../watch/forced-store.ts";
 import { VerdictSchema, levelProblem, liveMarks, recordVerdicts, toRecord, type VerdictRecord } from "./record.ts";
 
 const SignalId = z.string().min(1).max(120);
@@ -60,6 +61,8 @@ export async function ackSignalIds(kv: Kv, args: Record<string, unknown>, now: n
     // A stock perp is queued under its symbol ("META") and priced under its HIP-3 market ("xyz:META").
     const markets = opts.markets ?? (coins.length ? hlMarkets(await loadAssets(opts.env ?? {}, opts.fetch)) : {});
     const marks = await liveMarks(coins, opts.fetch, markets);
+    // The trapped-side map as the watch last wrote it, so each record says whether it rode a forced trigger.
+    const forcedMap = await readForcedMap(kv).catch(() => null);
     const errors: NonNullable<AckResult["errors"]> = [];
     const recs: VerdictRecord[] = [];
     for (const [id, v] of answered) {
@@ -71,7 +74,10 @@ export async function ackSignalIds(kv: Kv, args: Record<string, unknown>, now: n
       const mark = marks[item.coin] ?? null;
       const problem = levelProblem(v, mark, item.coin);
       if (problem) errors.push({ id, error: problem, mark });
-      else recs.push(toRecord(item, v, at, mark));
+      else {
+        const f = forcedMap?.coins[item.coin];
+        recs.push(toRecord(item, v, at, mark, f ? { trappedSide: f.trappedSide, breaking: f.breaking } : null));
+      }
     }
     if (errors.length) return { status: "refused", code: "verdict_refused", error: `${errors.length} verdict(s) refused; nothing was acked or recorded`, errors, acked: [], already: [], unknown: [], reviewedAt: null };
     recorded = await recordVerdicts(kv, recs, at);

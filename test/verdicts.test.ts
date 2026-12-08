@@ -12,7 +12,7 @@ import { CI_MIN_CLUSTERS, clusterStats, dayBucket } from "../src/stats.ts";
 import type { Bar } from "../src/types.ts";
 import { barTouch, gradeOne, pxAt, signalSide, summarize } from "../src/verdicts/grade.ts";
 import { gradedVerdicts } from "../src/verdicts/read.ts";
-import { VERDICTS_MAX, VERDICT_KEY, addVerdicts, levelProblem, liveMarks, readVerdicts, type VerdictRecord } from "../src/verdicts/record.ts";
+import { VERDICTS_MAX, VERDICT_KEY, addVerdicts, levelProblem, liveMarks, readVerdicts, upgradeRecord, type VerdictRecord } from "../src/verdicts/record.ts";
 import { ackSignalIds, parseAck } from "../src/verdicts/ack.ts";
 import { WatchQueue, readQueue, toQueued } from "../src/watch/queue.ts";
 import type { RadarEvent } from "../src/watch/types.ts";
@@ -213,12 +213,40 @@ describe("ack with verdicts", () => {
     expect(doc.items.find((x) => x.id === eth)).toEqual({
       id: eth, coin: "ETH", kind: "move_2sigma", severity: "high", ts: S1, px: 2950, signalSide: "long",
       verdict: "take", side: "long", kill: 2900, target: 3200, reason: take.reason, at: new Date(NOW).toISOString(), mark: 3000,
+      v: 2, consensus: null, againstConsensus: null, pTarget: null, forced: null,
     });
     expect(doc.items.find((x) => x.id === nvda)).toMatchObject({ verdict: "pass", kill: null, target: null, mark: 180 });
     expect((await readQueue(kv)).queue.items.map((x) => [x.id, !!x.reviewedAt, x.verdict])).toEqual([[eth, true, "take"], [nvda, true, "pass"]]);
     const again = (await ackSignalIds(kv, { ids: [eth], verdicts: { [eth]: { ...take, verdict: "watch" } } }, NOW + 60_000, { fetch: f })) as Record<string, unknown>;
     expect(again).toMatchObject({ already: [eth], verdicts: { recorded: [], already: [eth] } });
     expect((await readVerdicts(kv)).items.find((x) => x.id === eth)!.verdict).toBe("take");
+  });
+
+  test("version 2: consensus, against_consensus and p_target are recorded, with the trapped-side map at ack time", async () => {
+    const kv = new MemoryKv();
+    await queued(kv, [event("ETH", S1)]);
+    const eth = sid("ETH", S1);
+    await kv.set("watch:forced", { at: new Date(NOW).toISOString(), coins: { ETH: { coin: "ETH", trappedSide: "short", crowding: 0.6, pressure: [], breaking: true, evidence: ["shorts liquidated"], window: "4h" } } });
+    const v2 = { ...take, consensus: { side: "short", evidence: "funding -40% APR, OI +6% into the low" }, p_target: 0.55 };
+    const r = (await ackSignalIds(kv, { ids: [eth], verdicts: { [eth]: v2 } }, NOW, { fetch: fakeHl({ ETH: 3000 }) })) as Record<string, unknown>;
+    expect(r).toMatchObject({ verdicts: { recorded: [eth] } });
+    expect((await readVerdicts(kv)).items[0]).toMatchObject({ v: 2, consensus: v2.consensus, againstConsensus: true, pTarget: 0.55, forced: { trappedSide: "short", breaking: true } });
+  });
+
+  test("version 1 and 2 verdicts both parse; bad version 2 fields are refused", () => {
+    const one = parseAck({ ids: ["a"], verdicts: { a: take } });
+    expect(one.verdicts!.a).toEqual(take as never);
+    const two = parseAck({ ids: ["a"], verdicts: { a: { ...take, consensus: { side: "none", evidence: "flat funding" }, against_consensus: false, p_target: 0.4 } } });
+    expect(two.verdicts!.a).toMatchObject({ p_target: 0.4, against_consensus: false });
+    expect(() => parseAck({ ids: ["a"], verdicts: { a: { ...take, p_target: 1 } } })).toThrow(/p_target/);
+    expect(() => parseAck({ ids: ["a"], verdicts: { a: { ...take, p_target: 0 } } })).toThrow(/p_target/);
+    expect(() => parseAck({ ids: ["a"], verdicts: { a: { ...take, consensus: { side: "long", evidence: "x" }, against_consensus: true } } })).toThrow(/against_consensus/);
+    expect(() => parseAck({ ids: ["a"], verdicts: { a: { ...take, consensus: { side: "up", evidence: "x" } } } })).toThrow(/consensus/);
+  });
+
+  test("a stored version 1 record reads with the version 2 fields as null", () => {
+    const r = { id: "x", coin: "ETH", kind: "move_2sigma", severity: "high", ts: S1, px: 1, signalSide: "long", verdict: "take", side: "long", kill: 1, target: 2, reason: "r", at: S1, mark: 1 } as VerdictRecord;
+    expect(upgradeRecord(r)).toMatchObject({ v: 1, consensus: null, againstConsensus: null, pTarget: null, forced: null });
   });
 
   test("a stock perp queued under its symbol (META) is priced under its HIP-3 market (xyz:META) from radar/assets.json", async () => {

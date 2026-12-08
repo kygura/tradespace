@@ -23,6 +23,7 @@
 import { z } from "zod";
 import type { Kv } from "../journal/store.ts";
 import { CHECK_KINDS, parseCheck } from "../thesis/contract.ts";
+import { ConsensusSchema } from "../verdicts/record.ts";
 import type { SetupTiming, TimingView } from "./timing.ts";
 import type { Room, Side } from "./types.ts";
 import { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, SETUP_STATES, SetupError, type SetupState } from "./inbox-store.ts";
@@ -67,6 +68,11 @@ export interface SetupRead {
   /** Positioning and flows behind it, in a line each: funding, OI, liquidation map, news. */
   evidence: string[];
   sources: string[];
+  /** Version 2 of the read (docs/timing-spec.md section 3); absent on older reads. */
+  consensus?: { side: "long" | "short" | "none"; evidence: string } | null;
+  againstConsensus?: boolean | null;
+  /** Probability the first target is touched before the stop within 72h. */
+  pTarget?: number | null;
 }
 export const READ_VERDICTS = ["go", "hold", "skip"] as const;
 export type ReadVerdict = (typeof READ_VERDICTS)[number];
@@ -243,8 +249,16 @@ export const ReadSchema = z
     invalidation: z.string().trim().max(400).optional(),
     evidence: z.array(line(300)).max(12).default([]),
     sources: z.array(z.string().trim().url().startsWith("https://")).max(12).default([]),
+    consensus: ConsensusSchema.optional(),
+    against_consensus: z.boolean().optional(),
+    p_target: z.number().min(0.01).max(0.99).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((x, ctx) => {
+    const c = x.consensus;
+    if (!c || c.side === "none" || x.against_consensus == null || x.bias === "neutral") return;
+    if ((c.side !== x.bias) !== x.against_consensus) ctx.addIssue({ code: "custom", path: ["against_consensus"], message: `contradicts consensus.side ${c.side} for a ${x.bias} bias` });
+  });
 
 export const FillSchema = z
   .object({ id: z.string().trim().min(1), price, qty: z.number().positive().optional(), account: z.string().trim().min(1).max(80).optional(), note: z.string().trim().max(400).default("") })
@@ -383,7 +397,11 @@ export function readSetupWrite(s: ManualSetup, raw: unknown, o: { now: number; b
   const x = ReadSchema.parse(raw);
   if (!LIVE_STATES.includes(s.state) && s.state !== "open") throw new SetupError(`setup ${s.id} is ${s.state}; a read goes on a live or open setup`);
   const at = iso(o.now);
-  const read: SetupRead = { at, by: o.by, verdict: x.verdict, bias: x.bias, confidence: x.confidence, sizeMult: x.size_mult, thesis: x.thesis, invalidation: x.invalidation || null, evidence: x.evidence, sources: x.sources };
+  const against = x.against_consensus ?? (x.consensus && x.consensus.side !== "none" && x.bias !== "neutral" ? x.consensus.side !== x.bias : null);
+  const read: SetupRead = {
+    at, by: o.by, verdict: x.verdict, bias: x.bias, confidence: x.confidence, sizeMult: x.size_mult, thesis: x.thesis, invalidation: x.invalidation || null, evidence: x.evidence, sources: x.sources,
+    consensus: x.consensus ?? null, againstConsensus: against, pTarget: x.p_target ?? null,
+  };
   return event({ ...s, read }, at, o.by, `read: ${x.verdict}, ${x.bias} ${x.confidence}, size x${x.size_mult}`);
 }
 

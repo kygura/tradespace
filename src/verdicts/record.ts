@@ -25,8 +25,22 @@ export const REASON_MAX = 200;
 
 const price = z.number().finite().positive();
 
+/** The read's version: 2 added consensus, against_consensus and p_target (docs/timing-spec.md section 3). Records
+ * without `v` are version 1 and read the same, the new fields null. */
+export const VERDICT_VERSION = 2;
+
+/** What the crowd is positioned for and the one line that shows it (funding, L/S, OI build, narrative). */
+export const ConsensusSchema = z
+  .object({
+    side: z.enum(["long", "short", "none"]),
+    evidence: z.string().trim().min(1).max(REASON_MAX).regex(/^[^\r\n]*$/, "one line"),
+  })
+  .strict();
+export type Consensus = z.infer<typeof ConsensusSchema>;
+
 /** One verdict as the routine sends it. `kill` (the invalidation price) is required for take and watch; a pass may
- * name one. `target` is optional. Unknown fields are refused. */
+ * name one. `target` is optional. Version 2 adds `consensus`, `against_consensus` and `p_target` (the probability the
+ * target is touched before the kill within 72h), all optional. Unknown fields are refused. */
 export const VerdictSchema = z
   .object({
     verdict: z.enum(VERDICTS),
@@ -34,12 +48,19 @@ export const VerdictSchema = z
     kill: price.optional(),
     target: price.optional(),
     reason: z.string().trim().min(1).max(REASON_MAX).regex(/^[^\r\n]*$/, "one line"),
+    consensus: ConsensusSchema.optional(),
+    against_consensus: z.boolean().optional(),
+    p_target: z.number().min(0.01).max(0.99).optional(),
   })
   .strict()
   .superRefine((v, ctx) => {
     if (v.verdict !== "pass" && v.kill == null) ctx.addIssue({ code: "custom", path: ["kill"], message: "required for take and watch" });
     if (v.kill != null && v.target != null && (v.side === "long" ? v.target <= v.kill : v.target >= v.kill)) ctx.addIssue({ code: "custom", path: ["target"], message: "on the far side of the kill: above it for a long, below it for a short" });
+    const implied = againstOf(v.side, v.consensus);
+    if (implied != null && v.against_consensus != null && implied !== v.against_consensus) ctx.addIssue({ code: "custom", path: ["against_consensus"], message: `contradicts consensus.side ${v.consensus!.side} for a ${v.side}` });
   });
+/** Against the consensus: the crowd is on one side and the verdict on the other. Null with no consensus or none. */
+export const againstOf = (side: Side, c: Consensus | undefined | null): boolean | null => (!c || c.side === "none" ? null : c.side !== side);
 export type VerdictInput = z.infer<typeof VerdictSchema>;
 
 /** What is wrong with a verdict's levels against the live mark, or null. A long's kill sits below the mark and its
@@ -70,19 +91,39 @@ export type VerdictRecord = {
   reason: string;
   at: string;
   mark: number | null;
+  /** 2 for records written with the version 2 read; absent on version 1 records. */
+  v?: number;
+  consensus?: Consensus | null;
+  againstConsensus?: boolean | null;
+  pTarget?: number | null;
+  /** The trapped-side map for the coin when the verdict was recorded (src/watch/forced.ts): `breaking` true when the
+   * side opposite the verdict was trapped and breaking, a forced trigger. Null when there was no map. */
+  forced?: { trappedSide: Side | "none"; breaking: boolean } | null;
 };
 export type VerdictDoc = { items: VerdictRecord[]; updatedAt: string | null };
 
 const isDoc = (v: unknown): v is VerdictDoc => !!v && typeof v === "object" && Array.isArray((v as VerdictDoc).items);
 
-export function toRecord(item: QueuedSignal, v: VerdictInput, at: string, mark: number | null): VerdictRecord {
+export function toRecord(item: QueuedSignal, v: VerdictInput, at: string, mark: number | null, forced: { trappedSide: Side | "none"; breaking: boolean } | null = null): VerdictRecord {
   const snap = (item.payload?.snapshot ?? null) as { mark?: unknown } | null;
   const px = typeof snap?.mark === "number" && snap.mark > 0 ? snap.mark : null;
   return {
     id: item.id, coin: item.coin, kind: item.kind, severity: item.severity, ts: item.ts, px, signalSide: item.payload?.event ? signalSide(item.payload.event) : null,
     verdict: v.verdict, side: v.side, kill: v.kill ?? null, target: v.target ?? null, reason: v.reason, at, mark,
+    v: VERDICT_VERSION, consensus: v.consensus ?? null, againstConsensus: v.against_consensus ?? againstOf(v.side, v.consensus), pTarget: v.p_target ?? null,
+    forced: forced ? { trappedSide: forced.trappedSide, breaking: forced.trappedSide !== "none" && forced.trappedSide !== v.side && forced.breaking } : null,
   };
 }
+
+/** A stored record in today's shape: version 1 records get the version 2 fields as null. Pure. */
+export const upgradeRecord = (r: VerdictRecord): Required<Pick<VerdictRecord, "consensus" | "againstConsensus" | "pTarget" | "forced">> & VerdictRecord => ({
+  ...r,
+  v: r.v ?? 1,
+  consensus: r.consensus ?? null,
+  againstConsensus: r.againstConsensus ?? null,
+  pTarget: r.pTarget ?? null,
+  forced: r.forced ?? null,
+});
 
 /** New records in front, an id already recorded kept as first written, capped at VERDICTS_MAX (oldest out). Pure. */
 export function addVerdicts(doc: VerdictDoc, recs: VerdictRecord[], at: string): { doc: VerdictDoc; recorded: string[]; already: string[] } {

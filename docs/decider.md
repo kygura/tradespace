@@ -12,9 +12,22 @@ A missing key or URL falls back to `rules` and the desk logs why at start.
 
 ## Contract (version 1)
 
+Before any of it, the timing layer (docs/timing-spec.md, src/desk/timing.ts): a setup with a `thesisId` or a `timing`
+trigger reaches the decider only once the watch has read it `triggered` (the ledger thesis open with no invalidation
+triggered, every trigger check true, and with `forced` the side opposite the trade trapped and breaking). `armed`
+waits ("waiting for trigger" in the journal, once per reason) and `stale` (the thesis invalidated or closed) never goes
+on. A setup with neither runs as before.
+
 Input: `{version, at, setup, trigger, market: {coin, mid, atr1h, rr, signals, idea, perp: {fundingHourly, oiUsd,
 dayVolumeUsd, change24hPct, premiumPct}}, accounts: [{id, balance, room, floor, mode, ...}], guards}`. The `setup`
-carries its annotations and the routine's `read`.
+carries its annotations, the routine's `read` and its `timingState`. The read's version 2 fields, all optional:
+`consensus {side: long|short|none, evidence}` (what the crowd is positioned for, one line), `againstConsensus`
+(derived from the consensus and the bias when the routine leaves it out) and `pTarget` (0.01 to 0.99, the chance the
+first target is touched before the stop within 72h). Signal verdicts carry the same three (`consensus`,
+`against_consensus`, `p_target` in the ack; src/verdicts/record.ts, records stamped `v: 2`, older ones read as
+version 1 with the fields null) plus the trapped-side map at ack time (`forced.breaking`: the side opposite the
+verdict was trapped and breaking). A take against a crowded side wants that side breaking; the prompts make it a
+watch (a hold for a setup) without it.
 
 Output: `{decision: "take"|"hold"|"skip", reason, accounts?, hold_minutes?, risk_scale? (0.1 to 1)}`. Whatever the
 decider says, the desk then runs its guards, the live re-check and each account's mode; a decider can shrink risk,

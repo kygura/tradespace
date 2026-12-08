@@ -195,3 +195,15 @@ describe("the watch's timing pass and the desk's gate", () => {
     expect((await timingPass(kv, tapeOf(true), NOW)).line).toBe("no setups with timing");
   });
 });
+
+describe("the setup read, version 2", () => {
+  test("consensus, against_consensus and p_target go on the read; against is derived when left out", async () => {
+    const { readSetupWrite } = await import("../src/desk/inbox.ts");
+    const base = { id: "X", verdict: "go", bias: "short", confidence: 0.7, thesis: "longs trapped above 104" };
+    const s = readSetupWrite(mk(), { ...base, consensus: { side: "long", evidence: "funding 80% APR, OI +10% 24h" }, p_target: 0.45 }, { now: NOW, by: "routine" });
+    expect(s.read).toMatchObject({ consensus: { side: "long" }, againstConsensus: true, pTarget: 0.45 });
+    expect(readSetupWrite(mk(), base, { now: NOW, by: "routine" }).read).toMatchObject({ consensus: null, againstConsensus: null, pTarget: null });
+    expect(() => readSetupWrite(mk(), { ...base, consensus: { side: "long", evidence: "x" }, against_consensus: false }, { now: NOW, by: "routine" })).toThrow();
+    expect(() => readSetupWrite(mk(), { ...base, p_target: 0.995 }, { now: NOW, by: "routine" })).toThrow();
+  });
+});
