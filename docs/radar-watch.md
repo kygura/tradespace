@@ -213,6 +213,26 @@ Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR
   `facts.trap` (score, label, regime, the components that scored as reasons), on `move_2sigma` and `crowded_asymmetry`
   events. Same numbers as hypertrade's `rallyDiagnostics` on the same inputs (`test/breadth.test.ts`); its funding and
   premium bases are the 7 days the watch holds, not 30.
+- **Trapped-side map** (`forced`, `src/watch/forced.ts`, spec in `docs/timing-spec.md`): who is crowded and what
+  forces them out. `trappedSide` (long, short or none) and `crowding` 0-1 come from a weighted mean of HL funding
+  against `forced.fundingExtremeApr`, its 7-day percentile, the trap score's flow regime, the Binance account L/S (half
+  weight) and OI built in coins with price over `forced.oiBuildWindow`; a side is trapped from `forced.crowdedAt`.
+  `pressure`, nearest first, each with the side forced out, level, distance in 1h ATR and size when known:
+  `liq_cluster` (the estimated map), `stop_pool` (the obvious levels of `src/levels.ts`: equal highs/lows, prior day
+  and week, range edges, round numbers; highs are shorts' stops, lows longs'), `funding_cost` (the side paying past
+  `forced.fundingCrowdApr` or a 2-sigma funding), `oi_build_at_level` (OI up `forced.oiBuildPct` while price moved one
+  way and the mark is still near the extreme), `expiry` and `unlock` (radar/events.json entries of those kinds; an
+  unlock needs its `coin`, an expiry without one is market-wide). `breaking` is set, with one `evidence` line per fact,
+  when inside the last `forced.window` the trapped side shows a one-sided liquidation flush with OI falling and price
+  no longer extending, funding flipping or resetting from an extreme, a stop pool swept and closed back inside (a
+  zone's sweep at c, or a reclaimed level sweep), or a level lost (trapped longs) or reclaimed (trapped shorts) on
+  above-median volume of `forced.volumeTf` bars. A source that did not answer gives no item and no path. Every reading
+  carries its provenance (`src/provenance.ts`: source, venue, time, raw value): `crowdingSrc`, each pressure item's
+  `src`, and `proof` (one per evidence line, with the numbers behind it); the map's `at` is the tick it was read on.
+  It fires no event and changes no severity, but code gates on it: src/gates.ts (docs/decider.md, "Code decides"). It sits on every snapshot (trimmed to the top three pressure items in the
+  queue's payloads), in the desk store under `watch:forced` (written when a coin's side, breaking state or pressure
+  kinds move, else hourly), on `GET /api/v1/coins/:coin/forced` and as the MCP tool `forced_flow`. A setup's
+  `forced: true` trigger reads `breaking` (`src/desk/timing.ts`).
 
 ## Breadth sweep
 
@@ -476,7 +496,10 @@ gh api -X PUT "repos/kygura/tradespace/contents/$F" -f message="radar: <why>" \
   "triggers": { "edgeAtr": 1.5, "oiDropPct": 4, "moveZ": 2.5, "cooldownMin": { "oi_drop": 90 } },
   "sweep": { "resetPct": 4, "flatFundingApr": 10, "expireHours": 12, "peakLookbackHours": 4 },
   "wake": { "minSeverity": "medium", "quiet": "23:00-09:00", "minGapMin": 30 },
-  "narratives": { "nearDays": 7, "crowdLongApr": 30, "crowdShortApr": -5, "crowdLsHigh": 2.5, "crowdLsLow": 0.9 }
+  "narratives": { "nearDays": 7, "crowdLongApr": 30, "crowdShortApr": -5, "crowdLsHigh": 2.5, "crowdLsLow": 0.9 },
+  "forced": { "window": "4h", "volumeTf": "1h", "oiBuildWindow": "1d", "eventHorizon": "7d", "crowdedAt": 0.25,
+              "fundingCrowdApr": 20, "fundingExtremeApr": 50, "fundingResetFrac": 0.5, "oiBuildPct": 3,
+              "oiBuildNearAtr": 3, "flushUsd": 1000000, "flushOneSided": 0.8, "poolsPerSide": 2 }
 }
 ```
 
@@ -575,7 +598,7 @@ watcher's wakes (its signals and the desk events) and the desk's Ask button; the
 ## Code
 
 `src/watch/assets.ts` (what it tracks), `narratives.ts` (confluence and `narrative_crowded`), `collect.ts` (fetches), `measure.ts` (snapshot), `clusters.ts` (estimated map), `sweep.ts` (state
-machine), `trap.ts` (trap score), `breadth.ts` (breadth sweep), `novelty.ts` and `novelty-cli.ts` (novelty job, `bun run watch novelty`), `triggers.ts` (events and dedupe), `config.ts` (settings), `run.ts` (`tick`, pure), `queue.ts` (signal queue), `desk.ts` (a tick's store side: cooldown, queue, wake, thesis pass), `publish.ts` (signal
+machine), `trap.ts` (trap score), `forced.ts` and `forced-store.ts` (trapped-side map), `breadth.ts` (breadth sweep), `novelty.ts` and `novelty-cli.ts` (novelty job, `bun run watch novelty`), `triggers.ts` (events and dedupe), `config.ts` (settings), `run.ts` (`tick`, pure), `queue.ts` (signal queue), `desk.ts` (a tick's store side: cooldown, queue, wake, thesis pass), `publish.ts` (signal
 files and settings reads), `wake.ts` (wake policy and routine trigger), `src/watch-cli.ts` (service), `replay.ts` and `replay-cli.ts` (`bun run watch replay`). Deploy: `deploy/fly-watch.sh`,
 `fly.toml`, `deploy/watch.Dockerfile`. Fallback: `.github/workflows/watch.yml`. Tests:
 `test/watch.test.ts`, `test/watch-replay.test.ts`, `test/signal-queue.test.ts`, `test/breadth.test.ts`, `test/novelty.test.ts`, `test/assets.test.ts`, `test/narratives.test.ts`.

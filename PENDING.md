@@ -2,6 +2,24 @@
 
 Open work carried between sessions. Newest first. Remove an item when it is done.
 
+## Timing layer: what is left (8 Dec 2026)
+
+docs/timing-spec.md sections 1 to 5 are in (PR stacked on PR 84). Not done, or done thinner than the spec:
+
+1. Calibration scores verdicts only. A manual setup now falls back to its side's group, but setups have no graded
+   outcome of their own yet.
+2. Nothing will show for weeks: calibration needs 30 UTC days with a scored call per group, and only verdicts with
+   `p_target` count (required from version 3).
+3. Still the model's, by design: the llm decider's take or hold inside the gates, how it weighs narratives, the
+   free-text evidence lines and `p_target`. Evidence lines and `sources` on a setup read are the model's text; they
+   carry no venue or raw value and are not checked. The model's `consensus` is checked against the map only.
+4. The trapped-side map is written by the watch only (Ample); a desk or API without it holds every setup against an
+   unknown crowd and records every take as a watch. That is the intended failure, but watch the map's age.
+5. The routine's key (THESIS_AGENT_KEY) cannot read `GET /api/v1/calibration`, like the verdicts read. Lessons that cite
+   calibration rows need that key widened or the routine to read it another way.
+6. `replay` does not read the trigger states.
+7. The new desk panels are built and typecheck, but have not been seen on the deployed desk.
+
 ## Outpost: self-hosted fallback for Ample (7 Dec 2026)
 
 Outpost ([kygura/outpost](https://github.com/kygura/outpost)) is built and tested locally (71 tests; `outpost up` runs the desk from `ample.toml` end to end, weekly in CI via `outpost-drill.yml`, state on

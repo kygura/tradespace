@@ -13,6 +13,7 @@ import {
   type AccountMode,
 } from "../desk/inbox.ts";
 import type { Tool, ToolCtx } from "./tools.ts";
+import { readForcedMap } from "../watch/forced-store.ts";
 
 /** The routine's env key (THESIS_AGENT_KEY): its submits are logged, not armed, unless SETUP_ROUTINE_ARMS=1. */
 export const ROUTINE_KEY_ID = "env:THESIS_AGENT_KEY";
@@ -80,11 +81,14 @@ export const SETUP_TOOLS: Tool[] = [
     name: "setup_submit",
     title: "Submit a setup",
     description:
-      "A trade plan into the desk: coin, side, limit entries (a ladder when several) or a market entry, stop, 1 to 6 targets, the target accounts (empty: every enabled account), an optional trigger (default for a limit: price reaches the nearest entry), expiry (default 72 h), a risk cap and an R:R bar, the rationale and the invalidation. Armed by default: when the trigger is met the desk asks the decider and routes a take by each account's mode (dry logs it, approve queues it, auto sends it to Propr behind the desk's guards). arm=false only logs it. The desk sizes it for each account within a minute (preview). Nothing is sent by this call.",
+      "A trade plan into the desk: coin, side, limit entries (a ladder when several) or a market entry, stop, 1 to 6 targets, the target accounts (empty: every enabled account), an optional trigger (default for a limit: price reaches the nearest entry), expiry (default 72 h), a risk cap and an R:R bar, the rationale and the invalidation. thesis_id: the ledger thesis it rests on (warned when missing); while it is open the setup can wait, and once it is invalidated or closed the setup goes stale and never fires. timing: {checks: ledger check objects (the same kinds as a thesis claim), forced: true to need the side opposite the trade trapped and breaking}; the watch reads it each tick (armed: waiting for trigger, never decided; triggered: the normal flow below). Armed by default: when the trigger is met the desk asks the decider and routes a take by each account's mode (dry logs it, approve queues it, auto sends it to Propr behind the desk's guards). arm=false only logs it. The desk sizes it for each account within a minute (preview). Nothing is sent by this call.",
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(SubmitSchema),
-    run: (a, c) => call(() => addSetup(c.kv, now(c), (taken) => newSetup(c.caller.keyId === ROUTINE_KEY_ID && c.env.SETUP_ROUTINE_ARMS !== "1" ? { ...a, arm: false } : a, { now: now(c), by: by(c), taken }))),
+    run: async (a, c) => {
+      const s = await call(() => addSetup(c.kv, now(c), (taken) => newSetup(c.caller.keyId === ROUTINE_KEY_ID && c.env.SETUP_ROUTINE_ARMS !== "1" ? { ...a, arm: false } : a, { now: now(c), by: by(c), taken })));
+      return s.thesisId ? s : { ...s, warnings: ["no thesis_id: no ledger thesis gates this setup; name the one it rests on (theses lists them)"] };
+    },
     statusOf: () => 201,
   },
   {
@@ -113,7 +117,11 @@ export const SETUP_TOOLS: Tool[] = [
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(ReadSchema),
-    run: (a, c) => change(c, idOf(a), (s) => readSetupWrite(s, a, { now: now(c), by: by(c) })),
+    run: async (a, c) => {
+      // Code's trapped-side map at write time, so the read records code's crowd next to the model's consensus.
+      const map = await readForcedMap(c.kv).catch(() => null);
+      return change(c, idOf(a), (s) => readSetupWrite(s, a, { now: now(c), by: by(c), forced: map?.coins[s.coin] ?? null }));
+    },
   },
   {
     name: "setup_hold",

@@ -2,6 +2,7 @@
 // a snapshot plus an events feed. It never decides a trade. Claude reads the feed and writes the setups.
 import type { SweepRead } from "../levels.ts";
 import type { Bar, LiqSummary, OiPoint } from "../types.ts";
+import type { ForcedFlow } from "./forced.ts";
 import type { Trap } from "./trap.ts";
 
 export type Side = "long" | "short";
@@ -116,6 +117,9 @@ export type CoinSnapshot = {
   /** hypertrade's flow_diagnostics trap score over the last 24h (src/watch/trap.ts): informational, never a trigger;
    * null under two bars in the window (absent on snapshots from before it). */
   trap?: Trap | null;
+  /** The trapped-side map (src/watch/forced.ts): informational, never a trigger by itself; absent on snapshots from
+   * before it. */
+  forced?: ForcedFlow | null;
 };
 
 type Wins = { h4: number | null; h24: number | null; h72: number | null };

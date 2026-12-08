@@ -52,9 +52,10 @@ export type VerdictsView = {
 
 const flag = (v: unknown) => v === true || v === "1" || v === "true";
 
-export async function gradedVerdicts(kv: Kv, args: Record<string, unknown>, opts: { now?: number; fetch?: Fetch; candles?: Candles } = {}): Promise<VerdictsView> {
+export async function gradedVerdicts(kv: Kv, args: Record<string, unknown>, opts: { now?: number; fetch?: Fetch; candles?: Candles; maxDays?: number } = {}): Promise<VerdictsView> {
   const now = opts.now ?? Date.now();
-  const days = Math.min(VERDICT_DAYS.max, Math.max(1, Math.floor(Number(args.days ?? VERDICT_DAYS.default)) || VERDICT_DAYS.default));
+  // maxDays: calibration (src/verdicts/calibration.ts) reads 90 days; the route keeps VERDICT_DAYS.max.
+  const days = Math.min(opts.maxDays ?? VERDICT_DAYS.max, Math.max(1, Math.floor(Number(args.days ?? VERDICT_DAYS.default)) || VERDICT_DAYS.default));
   const since = now - days * D;
   const [doc, { queue }] = await Promise.all([readVerdicts(kv), readQueue(kv)]);
   const verdicts: VerdictRow[] = doc.items.filter((x) => Date.parse(x.at) >= since);

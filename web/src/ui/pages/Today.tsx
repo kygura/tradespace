@@ -4,6 +4,7 @@ import { Badge, Button, DataTable, EasedNumber, EmptyBlock, ErrorBlock, FoldPane
 import { MarketChart, type PriceLevel } from '../components/charts/MarketChart'
 import { api, errText, proprApi, signalsApi, thesisApi, type ProprAgentProposal, type ProprProposal, type ProprScanProposal, type RadarSignal, type VerdictGroup, type VerdictsView } from '../../lib/api'
 import { ThesisMark } from '../components/ThesisMark'
+import { CalibrationPanel, SetupTimingPanel, TrappedSidePanel } from '../components/TimingPanels'
 import { openMarks } from '../../lib/thesis'
 import { useDesk } from '../../lib/desk'
 import { fundingAprPct, type Market } from '../../lib/hl'
@@ -393,6 +394,9 @@ export function Today() {
       )}
 
       <VerdictsPanel />
+      <SetupTimingPanel />
+      <TrappedSidePanel />
+      <CalibrationPanel />
 
       {proposals.data && (proposals.data.items.length > 0 || proposals.data.tradeMode === 'approval') && <Approvals data={proposals.data} onChange={proposals.refetch} />}
 
