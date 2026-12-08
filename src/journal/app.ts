@@ -58,6 +58,7 @@ import { readCalibration } from "../verdicts/calibration.ts";
 import { forcedRead } from "../watch/forced-store.ts";
 import { listSignals } from "../watch/queue.ts";
 import { frameCadence, readFrames, readSources } from "../desk/frames.ts";
+import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
 import { readSetups } from "../desk/setups.ts";
 import { SETUP_TOOLS } from "../agent/setup-tools.ts";
 import { NotFound } from "../core/journal.ts";
@@ -956,7 +957,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     // The desk's HTF and LTF thesis documents (src/desk/frames.ts); the routine writes them through PUT /api/v1/frames/:frame.
     if (path === "/api/frames" && method === "GET") {
       const now = Date.now();
-      return json({ frames: await readFrames(journal.kv, frameCadence(env), now), sources: await readSources(journal.kv, now) });
+      const file = (await readReportDir(env.GLASSNODE_REPORTS_DIR?.trim() || REPORTS_DIR, now))[0] ?? null;
+      return json({ frames: await readFrames(journal.kv, frameCadence(env), now), sources: [newerSource((await readSources(journal.kv, now))[0], reportView(file, now))] });
     }
     // The setups inbox (src/desk/inbox.ts): his plans and logged trades, the same tools as /api/v1/inbox. The desk loop
     // on Ample decides and routes; these routes only change the inbox. Switching an account to auto is his session's.
