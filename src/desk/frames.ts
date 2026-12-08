@@ -138,3 +138,164 @@ export function dueKeys(v: readonly FrameView[], cadence: Record<Frame, number>,
           },
     );
 }
+
+// ---- Source blocks: dated, sourced reads that feed the frames ----
+//
+// A source block is one outside report the frames are written from, kept with its provenance so every level and flow in
+// it traces back to the report it came from. The first is Glassnode's weekly on-chain report ("The Week On-chain"): the
+// routine that reads the email PUTs it to /api/v1/frames/glassnode, the desk carries it in every wake's snapshot under the
+// two documents, and a new week asks for an early HTF rewrite so the 1d and 4h picture is rebuilt on it. Code decides
+// whether it is valid and whether it is stale; the model only reads it.
+//
+// Store key: desk:frame:source:glassnode (the latest week only). Each write is also logged on desk:frame:history.
+
+export const SOURCES = ["glassnode"] as const;
+export type Source = (typeof SOURCES)[number];
+export const sourceKey = (s: Source) => `desk:frame:source:${s}`;
+/** A weekly report older than this, by its data date, is marked stale in the snapshot: the next week is due. */
+export const SOURCE_STALE_MIN = 8 * 24 * 60;
+/** Glassnode publishes the report on its research site and its insights newsletter. */
+const GLASSNODE_HOSTS = ["research.glassnode.com", "insights.glassnode.com"];
+const READS = ["full", "condensed", "teaser"] as const;
+const STANCES = ["bullish", "neutral", "bearish"] as const;
+const LEVEL_KINDS = ["support", "resistance", "cost basis", "liquidity", "range", "invalidation"] as const;
+const SOURCE_MAX_LEVELS = 12;
+const SOURCE_MAX_FLOWS = 12;
+
+export interface SourceLevel {
+  label: string;
+  /** The price, or the low of a zone. */
+  price: number;
+  /** The high of a zone, when it is one. */
+  hi?: number;
+  kind: (typeof LEVEL_KINDS)[number];
+}
+
+export interface SourceDoc {
+  source: Source;
+  /** The report's week, as it names itself ("Week 49, 2026"). */
+  week: string;
+  title: string;
+  /** The report page it was read from (https, on a Glassnode host). */
+  url: string;
+  /** The email's message id, so a watch can skip a report already written. */
+  messageId?: string;
+  /** When the email arrived, and the time its data is as of (ISO). */
+  emailAt: string;
+  dataAsOf: string;
+  /** How much of the report was read: the whole page, a condensed read of it, or the email's teaser only. */
+  read: (typeof READS)[number];
+  stance: (typeof STANCES)[number];
+  levels: SourceLevel[];
+  /** Flow reads, each a label and the value as the report gives it ("exchange net flow": "+67K BTC in"). */
+  flows: Array<{ label: string; value: string }>;
+  /** Two or three lines in the writer's own words. */
+  summary: string;
+  at: string;
+  by: string;
+}
+
+export interface SourceView {
+  source: Source;
+  doc: SourceDoc | null;
+  /** Minutes since dataAsOf; null when never written. */
+  ageMin: number | null;
+  /** True when never written or the data is older than SOURCE_STALE_MIN. */
+  stale: boolean;
+}
+
+export function isSource(x: unknown): x is Source {
+  return typeof x === "string" && (SOURCES as readonly string[]).includes(x);
+}
+
+const line = (x: unknown, max: number) => (typeof x === "string" ? x.trim().replace(/\s+/g, " ").slice(0, max) : "");
+const iso = (x: unknown) => (typeof x === "string" && Number.isFinite(Date.parse(x)) ? new Date(Date.parse(x)).toISOString() : null);
+
+/** Check and normalise a source block. Throws InputError naming the first problem. */
+export function checkSource(a: Record<string, unknown>, by: string, now: number): SourceDoc {
+  if (!isSource(a.source)) throw new InputError(`source must be one of ${SOURCES.join(", ")}`);
+  const week = line(a.week, 40);
+  const title = line(a.title, 200);
+  if (!week) throw new InputError('week is required: the report\'s own week ("Week 49, 2026")');
+  if (!title) throw new InputError("title is required: the report's title");
+  let url: URL;
+  try {
+    url = new URL(String(a.url ?? ""));
+  } catch {
+    throw new InputError("url is required: the report page it was read from");
+  }
+  if (url.protocol !== "https:" || !GLASSNODE_HOSTS.includes(url.hostname)) throw new InputError(`url must be an https page on ${GLASSNODE_HOSTS.join(" or ")}`);
+  const emailAt = iso(a.emailAt);
+  const dataAsOf = iso(a.dataAsOf);
+  if (!emailAt) throw new InputError("emailAt is required: when the email arrived (ISO)");
+  if (!dataAsOf) throw new InputError("dataAsOf is required: the time the report's data is as of (ISO)");
+  if (Date.parse(dataAsOf) > now + 60 * 60_000 || Date.parse(emailAt) > now + 60 * 60_000) throw new InputError("emailAt and dataAsOf cannot be in the future");
+  if (!(READS as readonly unknown[]).includes(a.read)) throw new InputError(`read must be one of ${READS.join(", ")}`);
+  if (!(STANCES as readonly unknown[]).includes(a.stance)) throw new InputError(`stance must be one of ${STANCES.join(", ")}`);
+  if (!Array.isArray(a.levels) || !a.levels.length) throw new InputError("levels is required: at least one level the report names, each {label, price, kind}");
+  if (a.levels.length > SOURCE_MAX_LEVELS) throw new InputError(`at most ${SOURCE_MAX_LEVELS} levels`);
+  const levels = a.levels.map((l, i): SourceLevel => {
+    const o = (l ?? {}) as Record<string, unknown>;
+    const label = line(o.label, 80);
+    const price = Number(o.price);
+    const hi = o.hi == null ? undefined : Number(o.hi);
+    if (!label) throw new InputError(`levels[${i}] needs a label`);
+    if (!Number.isFinite(price) || price <= 0) throw new InputError(`levels[${i}] needs a price above 0`);
+    if (hi !== undefined && (!Number.isFinite(hi) || hi <= price)) throw new InputError(`levels[${i}].hi must be above its price`);
+    if (!(LEVEL_KINDS as readonly unknown[]).includes(o.kind)) throw new InputError(`levels[${i}].kind must be one of ${LEVEL_KINDS.join(", ")}`);
+    return { label, price, ...(hi !== undefined ? { hi } : {}), kind: o.kind as SourceLevel["kind"] };
+  });
+  const rawFlows = a.flows ?? [];
+  if (!Array.isArray(rawFlows) || rawFlows.length > SOURCE_MAX_FLOWS) throw new InputError(`flows must be a list of at most ${SOURCE_MAX_FLOWS} {label, value}`);
+  const flows = rawFlows.map((f, i) => {
+    const o = (f ?? {}) as Record<string, unknown>;
+    const label = line(o.label, 80);
+    const value = line(o.value, 120);
+    if (!label || !value) throw new InputError(`flows[${i}] needs a label and a value`);
+    return { label, value };
+  });
+  const summary = line(a.summary, 600);
+  if (!summary) throw new InputError("summary is required: two or three lines on what the report says");
+  const messageId = line(a.messageId, 100) || undefined;
+  return { source: a.source, week, title, url: url.toString(), ...(messageId ? { messageId } : {}), emailAt, dataAsOf, read: a.read as SourceDoc["read"], stance: a.stance as SourceDoc["stance"], levels, flows, summary, at: new Date(now).toISOString(), by: by.slice(0, 60) };
+}
+
+export async function readSource(kv: Kv, s: Source, now: number): Promise<SourceView> {
+  const v = (await kv.get(sourceKey(s)).catch(() => null)) as SourceDoc | null;
+  const doc = v && typeof v.dataAsOf === "string" && Array.isArray(v.levels) ? v : null;
+  const ageMin = doc ? Math.max(0, Math.round((now - Date.parse(doc.dataAsOf)) / 60_000)) : null;
+  return { source: s, doc, ageMin, stale: ageMin == null || ageMin > SOURCE_STALE_MIN };
+}
+
+export async function readSources(kv: Kv, now: number): Promise<SourceView[]> {
+  return Promise.all(SOURCES.map((s) => readSource(kv, s, now)));
+}
+
+/** Store a source block. A new report (a week or data date the store does not have yet) asks for an early HTF rewrite. */
+export async function writeSource(kv: Kv, a: Record<string, unknown>, by: string, now: number): Promise<SourceDoc & { earlyHtf: boolean }> {
+  const doc = checkSource(a, by, now);
+  const prev = (await readSource(kv, doc.source, now)).doc;
+  if (prev && Date.parse(doc.dataAsOf) < Date.parse(prev.dataAsOf)) throw new InputError(`the store already holds a newer report (${prev.week}, data as of ${prev.dataAsOf})`);
+  const isNew = !prev || prev.week !== doc.week || prev.dataAsOf !== doc.dataAsOf;
+  await kv.set(sourceKey(doc.source), doc);
+  await kv.push(FRAME_HISTORY_KEY, { frame: doc.source, reason: `${doc.week}: ${doc.read} read, ${doc.stance}`, at: doc.at, by: doc.by, chars: doc.summary.length }, FRAME_HISTORY_MAX);
+  if (isNew) await kv.set(earlyKey("htf"), { at: doc.at, id: `${doc.source}:${doc.dataAsOf}`, reason: `new ${doc.source} report, ${doc.week}` } satisfies EarlyRequest);
+  return { ...doc, earlyHtf: isNew };
+}
+
+const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 0 });
+
+/** The source blocks for a wake's snapshot: provenance first, then stance, levels and flows. Stable between writes. */
+export function sourcesText(v: readonly SourceView[], max = 900): string {
+  return v
+    .map((x) => {
+      if (!x.doc) return `${x.source}: no report written`;
+      const d = x.doc;
+      const head = `${x.source} ${d.week} (${d.read} read of ${d.url}, data as of ${d.dataAsOf.slice(0, 16)}Z${x.stale ? ", STALE: the next week is due" : ""}): ${d.stance}`;
+      const levels = d.levels.map((l) => `${l.label} ${fmt(l.price)}${l.hi ? `-${fmt(l.hi)}` : ""} (${l.kind})`).join("; ");
+      const flows = d.flows.map((f) => `${f.label} ${f.value}`).join("; ");
+      const body = [`levels: ${levels}`, flows && `flows: ${flows}`, d.summary].filter(Boolean).join(" | ");
+      return `${head}\n${body.length > max ? body.slice(0, max - 1) + "…" : body}`;
+    })
+    .join("\n");
+}

@@ -200,6 +200,13 @@ Read both with `curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/frames"`:
 - A setup in the LTF plan that you would place now is a take verdict on the signal it rests on. One that waits for a level is a setup in the inbox (`POST $BASE/api/v1/inbox`, below): in dry mode the desk sizes it for every account and logs it to the setups log, where the owner reads it on the main page and per account.
 - Say in the summary which documents you rewrote, in one line each: the frame and the reason.
 
+### The Glassnode source block
+
+`GET $BASE/api/v1/frames` also returns `sources`: the latest Glassnode weekly on-chain report as a dated block (week, report url, data date, how much of it was read, stance, levels, flows), stored by the Glassnode watch through `PUT $BASE/api/v1/frames/glassnode`. Code checks its provenance and marks it stale once its data is more than 8 days old; a new week makes the HTF document due at once.
+
+- When you rewrite HTF, read the block first. Put its levels that matter for the 1d and 4h picture in the Levels table, naming the source and week in the "what happens there" cell ("Glassnode Week 49: realized price"), and let its flows inform the Bias and Flips it sections.
+- Use only the numbers the block holds. If it is stale, or a teaser read, say so in one line of the Bias and weight it less than this run's fresh price data.
+
 ## Setups inbox: hydrate his setups, never execute them
 
 His own setups (from any client through the MCP connector, the desk page or you) sit in the setups inbox. The desk loop on Ample watches each armed setup's trigger, asks its decider at the trigger, re-checks the live price and routes a take by each account's mode: dry logs it, approve queues it for his yes, auto sends it to Propr behind the desk's guards. You never send, cancel or approve an order and there is no route for it on your key. Your job is the research the desk cannot do: what you write is what an auto account acts on at 3 AM.
