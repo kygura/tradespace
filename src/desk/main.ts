@@ -16,6 +16,7 @@ import { thesisLevels } from "./levels.ts";
 import type { Narrative } from "../watch/narratives.ts";
 import { kvFromEnv, type Kv } from "../journal/store.ts";
 import { readVerdicts } from "../verdicts/record.ts";
+import { calibrationScaler } from "../verdicts/calibration.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 import { freshTakes, takeIntent, verdictKey } from "./verdicts.ts";
 import { gateFor, manage, proposeOpen } from "./tools.ts";
@@ -238,6 +239,14 @@ export function queueWake(kv: Kv | null, now: () => number = Date.now) {
   };
 }
 
+const scalers = new WeakMap<Kv, ReturnType<typeof calibrationScaler>>();
+/** One calibration scaler per store, so its 15-minute report cache is shared by the inbox and the routine's takes. */
+function scalerFor(kv: Kv, now: () => number) {
+  let f = scalers.get(kv);
+  if (!f) scalers.set(kv, (f = calibrationScaler(kv, { now })));
+  return f;
+}
+
 /** Routine mode: each fresh take verdict goes through proposeOpen (guards, sizing per account, a ticket each). One
  * handled take is marked seen, so a restart never tickets it twice. */
 export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" | "inspect">): Promise<string[]> {
@@ -248,9 +257,15 @@ export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" |
   if (!d.inspect && skipped.length) d.spend.markSeen(skipped.map((x) => verdictKey(x)));
   if (take.length) {
     const mids = await d.ctx.market.mids();
+    const cal = scalerFor(d.kv, d.ctx.now);
     for (const v of take) {
-      const r = await proposeOpen(d.ctx, takeIntent(v, mids[v.coin]));
-      out.push(`routine take ${v.coin} ${v.side} (${v.id}): ${r}`);
+      // calibrationScale (src/verdicts/calibration.ts) shrinks the take's risk when this kind and side's p_target has
+      // been worse than its base rate; never above 1
+      const c = await cal([v.kind], v.side).catch(() => ({ scale: 1, note: "" }));
+      const oin = takeIntent(v, mids[v.coin]);
+      if (c.scale < 1) oin.riskScale = Math.max(0.1, c.scale);
+      const r = await proposeOpen(d.ctx, oin);
+      out.push(`routine take ${v.coin} ${v.side} (${v.id})${c.note ? ` [${c.note}]` : ""}: ${r}`);
       if (!d.inspect) d.spend.markSeen([verdictKey(v)]);
     }
   }
@@ -313,6 +328,7 @@ export function inboxDeps(d: Pick<Desk, "env" | "kv" | "ctx" | "sinks" | "dry" |
       brokerFor: modeBrokers({ book: d.ctx.book, sinks: d.sinks, dry: () => d.dry, env: d.env }),
       wake: queueInboxWake(kv, d.ctx.now),
       perp: hlPerp(d.ctx.now),
+      calibration: scalerFor(kv, d.ctx.now),
       inspect: d.inspect,
       logPreviews: d.dry,
     },

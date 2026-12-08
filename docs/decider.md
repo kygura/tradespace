@@ -33,6 +33,24 @@ Output: `{decision: "take"|"hold"|"skip", reason, accounts?, hold_minutes?, risk
 decider says, the desk then runs its guards, the live re-check and each account's mode; a decider can shrink risk,
 never raise it, and cannot send anything itself.
 
+## Calibration scale
+
+Code, not the decider, also scales a take by how well the routine's `p_target` has matched what happened
+(src/verdicts/calibration.ts, `GET /api/v1/calibration`, tool `calibration`). Every take or watch verdict with a
+`p_target` is graded on Hyperliquid 1h candles: 1 when the target was touched before the kill within 72h, 0 when the
+kill was; open touches and neither touched are left out. Per signal kind and side over the last 90 days, the desk
+compares the Brier score with the Brier of always saying the base rate:
+
+- under 30 UTC-day clusters: scale 1 (no evidence is not punished);
+- Brier no worse than the base rate's: scale 1;
+- worse: `1 - (brier - base) / base`, floored at 0.25. It never goes above 1.
+
+The take's `risk_scale` becomes `min(risk_scale, read.size_mult, calibrationScale)`, still floored at 0.1. A manual
+setup takes the lowest scale of its `tags` (tag it with the signal kind it trades, such as `level_sweep`); a setup
+with no tag that matches a kind stays at 1. A routine take (`DESK_DECIDER=routine`) takes the scale of its own kind and
+side. The report is read at most every 15 minutes; a failed read leaves the size unchanged and says so in the routed
+lines. No fixed R:R floor or threshold is added, and the existing guards stay as they are.
+
 ## Rules, in order
 
 1. A veto annotation skips.

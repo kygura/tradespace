@@ -16,7 +16,7 @@
 // the write wins, and a setup is marked fired before it is routed, so it is never routed twice.
 import type { Kv } from "../journal/store.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
-import type { Severity } from "../watch/types.ts";
+import type { Severity, Side } from "../watch/types.ts";
 import { brokerFactory, type Broker, type BrokerDeps } from "./broker.ts";
 import { timingAllows } from "./timing.ts";
 import { readMaxAgeMin, type Decider, type DeciderInput, type PerpCtx } from "./decider.ts";
@@ -81,6 +81,9 @@ export interface InboxDeps {
   wake: (w: Wake) => Promise<boolean>;
   /** The perp market for a coin at signal time (hlPerp below); null when unreachable. */
   perp?: (coin: string) => Promise<PerpCtx | null>;
+  /** calibrationScale (src/verdicts/calibration.ts) for a setup's tags (each tag a signal kind) and side: the lowest
+   * in [0.25, 1], 1 without data. Absent: no scale. */
+  calibration?: (setups: readonly string[], side: Side) => Promise<{ scale: number; note: string }>;
   /** `--once`: read and decide nothing, write nothing. */
   inspect?: boolean;
   /** Dry desk: each preview also goes to the setups log (status dry), so a setup posted to the inbox shows with the
@@ -336,12 +339,14 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
       if (!marked) { out.push(`setup ${s.id} changed under the decision; not routed`); continue; }
       const cap = [s.maxRiskPct, d.cfg.maxRiskPct].filter((x): x is number => x != null);
       const read = freshRead(s, now, d.cfg.readMaxAgeMin);
-      const scales = [r.risk_scale, read?.sizeMult].filter((x): x is number => x != null && x > 0 && x < 1);
+      // calibration shrinks only: min(risk_scale, read.size_mult, calibrationScale), never above 1
+      const cal = d.calibration ? await d.calibration(s.tags, s.side).catch(() => ({ scale: 1, note: "" })) : { scale: 1, note: "" };
+      const scales = [r.risk_scale, read?.sizeMult, cal.scale].filter((x): x is number => x != null && x > 0 && x < 1);
       const ctx: DeskCtx = { ...d.ctx, broker: setupBroker(d, doc.modes, cap.length ? Math.min(...cap) : null, read != null) };
       const oin = openIn(s, pick ?? (s.accounts.length ? s.accounts : null), `${d.decider.name} take: ${r.reason}`, now, liveMid || mid);
       if (scales.length) oin.riskScale = Math.max(0.1, Math.min(...scales));
       const res = await proposeOpen(ctx, oin).catch((e) => `routing failed: ${(e as Error).message}`);
-      const lines = res.split("\n").slice(0, 10);
+      const lines = [...(cal.note ? [cal.note] : []), ...res.split("\n")].slice(0, 10);
       await commit(d, s.id, marked.updatedAt, (x) => ev({ ...x, fired: { at, lines } }, at, `routed: ${lines.join(" || ")}`));
       await d.wake({ id: `setup-fired-${s.id}`, severity: "high", text: `Setup ${s.id} ${s.side} ${s.coin} fired at ${mid} (${d.decider.name}: ${r.reason}). ${lines.join(" | ")}`.slice(0, 900), detail: { type: "setup_fired", setupId: s.id, coin: s.coin, mid, lines } });
       out.push(`setup ${s.id} fired: ${lines.join(" || ")}`);

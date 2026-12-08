@@ -119,6 +119,7 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
   }
   if (/^\/api\/v1\/signals\/ack\/?$/.test(path) && method === "POST") return body().then((b) => ({ tool: "signals_ack", args: b }));
   if (/^\/api\/v1\/verdicts\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "verdicts_list", args: q() });
+  if (/^\/api\/v1\/calibration\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "calibration", args: q() });
   const p = /^\/api\/v1\/propr\/(account|positions|orders|ladder|cancel|close)\/?$/.exec(path);
   if (p) {
     const what = p[1]!;

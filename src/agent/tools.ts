@@ -17,6 +17,7 @@ import { seedGoals } from "../goals/seed.ts";
 import { CADENCES, GATE_CHECK_KINDS, HORIZONS, NODE_KINDS, NODE_STATUSES, OP_NAMES } from "../goals/contract.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts";
+import { CAL_BUCKETS, CAL_MIN_CLUSTERS, CAL_SCALE_MIN, CAL_WINDOWS, readCalibration } from "../verdicts/calibration.ts";
 import { REASON_MAX, VERDICTS } from "../verdicts/record.ts";
 import { QUEUE_MAX, listSignals } from "../watch/queue.ts";
 import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
@@ -195,6 +196,15 @@ export const TOOLS: Tool[] = [
     readOnly: true,
     inputSchema: obj({ days: { type: "integer", minimum: 1, maximum: VERDICT_DAYS.max }, graded: { type: "boolean" }, brief: { type: "boolean" } }),
     run: (a, c) => gradedVerdicts(c.kv, a, { now: c.now?.(), fetch: c.fetch, candles: c.candles }),
+  },
+  {
+    name: "calibration",
+    title: "Calibration of p_target",
+    description: `How well the routine's \`p_target\` matched what happened (docs/timing-spec.md section 4), over the last ${CAL_WINDOWS.join(" and ")} days. Each take or watch verdict with a p_target is graded on Hyperliquid 1h candles: outcome 1 when the target was touched before the kill within 72h, 0 when the kill was, left out while open or when neither was touched (\`excluded\` counts them). Groups per setup (signal kind), side, setup and side, coin group (majors, alts), against_consensus true vs false and forced vs none: n, UTC-day clusters, Brier, base rate, Brier of the base rate (the no-skill reference), skill and reliability in ${CAL_BUCKETS} buckets (mean predicted vs realized hit rate). Under ${CAL_MIN_CLUSTERS} day clusters a group is \`insufficient\`. \`scales\`: the size scale per setup and side (${CAL_SCALE_MIN} to 1, never above 1; 1 when insufficient or no worse than the base rate) that the desk applies through risk_scale.`,
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({}),
+    run: (_a, c) => readCalibration(c.kv, { now: c.now?.(), fetch: c.fetch, candles: c.candles }),
   },
   {
     name: "macro_read",
