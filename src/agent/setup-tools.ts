@@ -13,6 +13,7 @@ import {
   type AccountMode,
 } from "../desk/inbox.ts";
 import type { Tool, ToolCtx } from "./tools.ts";
+import { readForcedMap } from "../watch/forced-store.ts";
 
 /** The routine's env key (THESIS_AGENT_KEY): its submits are logged, not armed, unless SETUP_ROUTINE_ARMS=1. */
 export const ROUTINE_KEY_ID = "env:THESIS_AGENT_KEY";
@@ -116,7 +117,11 @@ export const SETUP_TOOLS: Tool[] = [
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(ReadSchema),
-    run: (a, c) => change(c, idOf(a), (s) => readSetupWrite(s, a, { now: now(c), by: by(c) })),
+    run: async (a, c) => {
+      // Code's trapped-side map at write time, so the read records code's crowd next to the model's consensus.
+      const map = await readForcedMap(c.kv).catch(() => null);
+      return change(c, idOf(a), (s) => readSetupWrite(s, a, { now: now(c), by: by(c), forced: map?.coins[s.coin] ?? null }));
+    },
   },
   {
     name: "setup_hold",

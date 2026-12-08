@@ -27,6 +27,8 @@ import { ConsensusSchema } from "../verdicts/record.ts";
 import type { SetupTiming, TimingView } from "./timing.ts";
 import type { Room, Side } from "./types.ts";
 import { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, SETUP_STATES, SetupError, type SetupState } from "./inbox-store.ts";
+import { consensusBacked, crowdGate, crowdRead, FORCED_MAX_AGE_DEFAULT_MIN, type CrowdRead } from "../gates.ts";
+import type { ForcedFlow } from "../watch/forced.ts";
 export { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, SETUP_STATES, SetupError, type SetupState };
 
 export const ANNOTATIONS_MAX = 40;
@@ -73,6 +75,12 @@ export interface SetupRead {
   againstConsensus?: boolean | null;
   /** Probability the first target is touched before the stop within 72h. */
   pTarget?: number | null;
+  /** Code's read of the crowd at write time (src/gates.ts), each reading with its source; null with no map. */
+  crowd?: CrowdRead | null;
+  /** The model's consensus side matches code's map: true, false, or null with no fresh map to check against. */
+  consensusBacked?: boolean | null;
+  /** Who decided againstConsensus: code from a fresh map, or the model's own line when there was none. */
+  againstBy?: "code" | "model" | null;
 }
 export const READ_VERDICTS = ["go", "hold", "skip"] as const;
 export type ReadVerdict = (typeof READ_VERDICTS)[number];
@@ -393,14 +401,21 @@ export function annotateSetup(s: ManualSetup, raw: unknown, o: { now: number; by
 }
 
 /** The routine's (or his) structured read. Data only: it never changes the setup's state; the desk reads it at the trigger. */
-export function readSetupWrite(s: ManualSetup, raw: unknown, o: { now: number; by: string }): ManualSetup {
+export function readSetupWrite(s: ManualSetup, raw: unknown, o: { now: number; by: string; forced?: ForcedFlow | null; forcedMaxAgeMin?: number }): ManualSetup {
   const x = ReadSchema.parse(raw);
   if (!LIVE_STATES.includes(s.state) && s.state !== "open") throw new SetupError(`setup ${s.id} is ${s.state}; a read goes on a live or open setup`);
   const at = iso(o.now);
-  const against = x.against_consensus ?? (x.consensus && x.consensus.side !== "none" && x.bias !== "neutral" ? x.consensus.side !== x.bias : null);
+  // Code's crowd for the setup's side, from the trapped-side map at write time. When it is fresh it decides
+  // againstConsensus and checks the model's consensus line; without it the model's line stays, marked as the model's.
+  const g = crowdGate(s.coin, s.side, o.forced ?? null, o.now, o.forcedMaxAgeMin ?? FORCED_MAX_AGE_DEFAULT_MIN);
+  const crowd = g.crowd ?? crowdRead(o.forced ?? null, s.side);
+  const fresh = g.fresh && !!crowd;
+  const modelAgainst = x.against_consensus ?? (x.consensus && x.consensus.side !== "none" && x.bias !== "neutral" ? x.consensus.side !== x.bias : null);
+  const against = fresh ? crowd!.against : modelAgainst;
   const read: SetupRead = {
     at, by: o.by, verdict: x.verdict, bias: x.bias, confidence: x.confidence, sizeMult: x.size_mult, thesis: x.thesis, invalidation: x.invalidation || null, evidence: x.evidence, sources: x.sources,
     consensus: x.consensus ?? null, againstConsensus: against, pTarget: x.p_target ?? null,
+    crowd, consensusBacked: fresh ? consensusBacked(x.consensus, crowd) : null, againstBy: against == null ? null : fresh ? "code" : "model",
   };
   return event({ ...s, read }, at, o.by, `read: ${x.verdict}, ${x.bias} ${x.confidence}, size x${x.size_mult}`);
 }

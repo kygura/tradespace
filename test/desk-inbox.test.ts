@@ -16,6 +16,7 @@ import type { ToolCtx } from "../src/agent/tools.ts";
 import { InputError } from "../src/core/risk.ts";
 import { NotFound } from "../src/core/journal.ts";
 import { Refused } from "../src/core/propr.ts";
+import { flowAt } from "./fixtures/flow.ts";
 
 const NOW = Date.UTC(2026, 11, 7, 3);
 const iso = (t: number) => new Date(t).toISOString();
@@ -52,6 +53,7 @@ function fixture(o: { mid?: number; live?: number } = {}) {
     kv, ctx, cfg: inboxCfg({}), decider: rulesDecider(rulesCfg({})),
     brokerFor: () => ({ kind: "manual", send: async (t: Ticket): Promise<BrokerResult> => (sent.push(t), { status: "sent", detail: `${t.id} sent` }) }),
     wake: async (w) => (wakes.push(w), true),
+    forced: async (c) => flowAt(c, NOW),
   };
   return { deps, kv, sent, wakes, mids: { BTC: o.mid ?? 99_450 } };
 }
@@ -73,6 +75,13 @@ describe("inbox transitions and the read", () => {
     expect(s.read).toMatchObject({ verdict: "go", bias: "long", confidence: 0.8, sizeMult: 1, by: "routine" });
     expect(freshRead(s, NOW + 60 * 60_000, 180)).not.toBeNull();
     expect(freshRead(s, NOW + 181 * 60_000, 180)).toBeNull();
+  });
+  test("the read records code's crowd next to the model's consensus: code decides against_consensus on a fresh map, the model's stays marked as the model's without one", () => {
+    const c = { consensus: { side: "short", evidence: "funding -40% APR" }, against_consensus: true, p_target: 0.5 };
+    const fresh = readSetupWrite(mk(), { id: "X", ...READ, ...c }, { now: NOW, by: "routine", forced: flowAt("BTC", NOW, { crowd: "long" }) });
+    expect(fresh.read).toMatchObject({ againstConsensus: false, againstBy: "code", consensusBacked: false, crowd: { crowdSide: "long", src: [{ venue: "hyperliquid" }] } });
+    const none = readSetupWrite(mk(), { id: "X", ...READ, ...c }, { now: NOW, by: "routine", forced: null });
+    expect(none.read).toMatchObject({ againstConsensus: true, againstBy: "model", consensusBacked: null, crowd: null });
   });
   test("size_mult never goes over 1 and the read refuses unknown fields", () => {
     expect(() => readSetupWrite(mk(), { id: "X", ...READ, size_mult: 1.5 }, { now: NOW, by: "routine" })).toThrow();
@@ -185,6 +194,24 @@ describe("runInbox", () => {
       await runInbox(f.deps, f.mids);
       expect(modes).toEqual([withRead ? "auto" : "approve"]);
       if (withRead) expect(f.sent[0]!.riskPct).toBeCloseTo(0.25, 5);
+    }
+  });
+  test("the crowded-side gate runs in code before any decider: against crowded shorts not breaking holds, and the decider is never asked", async () => {
+    // The long setup against crowded shorts: code holds it. A decider that would take is never called.
+    for (const [flow, held] of [[flowAt("BTC", NOW, { crowd: "short" }), true], [flowAt("BTC", NOW, { crowd: "short", breaking: true }), false], [flowAt("BTC", NOW, { crowd: "long" }), false], [null, true], [flowAt("BTC", NOW - 3 * 3_600_000), true]] as const) {
+      const f = fixture();
+      let asked = 0;
+      f.deps.decider = { name: "llm", decide: async () => (asked++, { decision: "take" as const, reason: "looks good" }) };
+      f.deps.forced = async () => flow;
+      await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "you", taken }));
+      await runInbox(f.deps, f.mids);
+      const out = (await runInbox(f.deps, f.mids)).join(" ");
+      const item = (await readInbox(f.kv)).items[0]!;
+      if (held) {
+        expect([asked, item.state, out]).toEqual([0, "armed", expect.stringContaining("held")]);
+        expect(item.events.at(-1)!.what).toMatch(/crowd is unknown|trapped side not breaking yet/);
+        expect(f.wakes.filter((w) => /hold/.test(JSON.stringify(w)))).toHaveLength(0);
+      } else expect([asked, item.state]).toEqual([1, "fired"]);
     }
   });
   test("a price that ran away before the send holds the take", async () => {
