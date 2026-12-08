@@ -20,7 +20,7 @@ export function feedsFromEnv(v: string | undefined): string[] {
   return v?.trim() ? v.split(",").map((s) => s.trim()).filter(Boolean) : DEFAULT_FEEDS;
 }
 
-export interface FeedItem { title: string; source: string; at: number }
+export interface FeedItem { title: string; source: string; at: number; link?: string }
 
 // Market-wide shocks, plus the crypto ones (an exchange hack, a depeg, a halted chain). Words that headline every day
 // ("crash", "plunges", "tariffs") are left out: on their own they are noise the tape already shows.
@@ -45,13 +45,20 @@ function clean(raw: string): string {
 
 const tag = (block: string, name: string) => block.match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, "i"))?.[1];
 
-/** RSS <item> and Atom <entry>: title and date. An item with no title or an unreadable date is dropped. */
+/** An item's link: RSS <link>text</link> or Atom <link href="...">; only http(s), else none. */
+function linkOf(block: string): string | undefined {
+  const raw = clean(tag(block, "link") ?? "") || block.match(/<link\b[^>]*\bhref=["']([^"']+)["']/i)?.[1]?.replace(/&amp;/g, "&") || "";
+  return /^https?:\/\//i.test(raw) ? raw.slice(0, 500) : undefined;
+}
+
+/** RSS <item> and Atom <entry>: title, date and link. An item with no title or an unreadable date is dropped. */
 export function parseFeed(xml: string, source: string): FeedItem[] {
   const out: FeedItem[] = [];
   for (const [, block] of xml.matchAll(/<(?:item|entry)(?:\s[^>]*)?>([\s\S]*?)<\/(?:item|entry)>/gi)) {
     const title = clean(tag(block!, "title") ?? "").slice(0, 300);
-    const at = Date.parse(clean(tag(block!, "pubDate") ?? tag(block!, "updated") ?? tag(block!, "published") ?? ""));
-    if (title && Number.isFinite(at)) out.push({ title, source, at });
+    const at = Date.parse(clean(tag(block!, "pubDate") ?? tag(block!, "updated") ?? tag(block!, "published") ?? tag(block!, "dc:date") ?? ""));
+    const link = linkOf(block!);
+    if (title && Number.isFinite(at)) out.push(link ? { title, source, at, link } : { title, source, at });
   }
   return out;
 }
