@@ -21,9 +21,18 @@ const M = 60_000;
 /** `windows`: which volatility windows queue a wake item (src/watch/windows.ts); keys left out keep the defaults. */
 export type WakeOverride = { minSeverity?: Severity; quiet?: string | null; minGapMin?: number; windows?: Partial<WindowWake> };
 /** `forced`: the trapped-side map's windows (timeframes) and bounds (src/watch/forced.ts). */
-export type RadarConfig = { updatedAt?: string; triggers: Triggers; sweep: SweepConfig; wake: WakeOverride; narratives: NarrativeConfig; forced: ForcedConfig };
+/** `timing`: the setup timing layer (src/desk/timing.ts). triggeredTtl: how long a triggered setup stays triggered
+ * before code reads its conditions again from scratch (a timeframe, "15m" to "1w"). */
+export type TimingConfig = { triggeredTtl: string };
+export const DEFAULT_TIMING: TimingConfig = { triggeredTtl: "4h" };
+export const TIMING_TF_RANGE: Record<keyof TimingConfig, [number, number]> = { triggeredTtl: [15, 10_080] };
 
-export const defaultConfig = (): RadarConfig => ({ triggers: structuredClone(DEFAULT_TRIGGERS), sweep: structuredClone(DEFAULT_SWEEP), wake: {}, narratives: { ...DEFAULT_NARRATIVE }, forced: { ...DEFAULT_FORCED } });
+export type RadarConfig = { updatedAt?: string; triggers: Triggers; sweep: SweepConfig; wake: WakeOverride; narratives: NarrativeConfig; forced: ForcedConfig; timing: TimingConfig };
+
+export const defaultConfig = (): RadarConfig => ({ triggers: structuredClone(DEFAULT_TRIGGERS), sweep: structuredClone(DEFAULT_SWEEP), wake: {}, narratives: { ...DEFAULT_NARRATIVE }, forced: { ...DEFAULT_FORCED }, timing: { ...DEFAULT_TIMING } });
+
+/** The triggered-setup TTL in minutes, from the config (falls back to the default on anything unreadable). */
+export const triggeredTtlMin = (c: Pick<RadarConfig, "timing"> | null | undefined): number => parseTimeframe(c?.timing?.triggeredTtl ?? "") ?? parseTimeframe(DEFAULT_TIMING.triggeredTtl)!;
 
 /** Allowed range for each numeric key. Wide enough for any regime, narrow enough that a typo can't silence the watch. */
 const TRIGGER_RANGE: Record<Exclude<keyof Triggers, "cooldownMs" | "edgeAtr">, [number, number]> = {
@@ -113,6 +122,12 @@ export function parseConfig(text: string): { config: RadarConfig; dropped: strin
     if (range && inRange(v, range)) (cfg.forced as Record<string, unknown>)[k] = v;
     else dropped.push(`forced.${k}`);
   }
+  for (const [k, v] of Object.entries(obj(raw.timing))) {
+    const tf = TIMING_TF_RANGE[k as keyof TimingConfig];
+    const min = tf && typeof v === "string" ? parseTimeframe(v) : null;
+    if (tf && min != null && min >= tf[0] && min <= tf[1]) cfg.timing[k as keyof TimingConfig] = (v as string).trim();
+    else dropped.push(`timing.${k}`);
+  }
   const w = obj(raw.wake);
   if ("minSeverity" in w) {
     if (w.minSeverity === "low" || w.minSeverity === "medium" || w.minSeverity === "high") cfg.wake.minSeverity = w.minSeverity;
@@ -148,6 +163,7 @@ export function configView(c: RadarConfig) {
     wake: c.wake,
     narratives: c.narratives,
     forced: c.forced,
+    timing: c.timing,
   };
 }
 

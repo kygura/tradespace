@@ -9,7 +9,9 @@
 //              each condition is; the setup never reaches the decider.
 //   triggered  every trigger condition met and no live invalidation of the thesis triggered. From here the existing
 //              flow runs: the price trigger, the decider, the guards. It stays triggered (a sweep is a moment, not a
-//              state) until the thesis is invalidated or closed.
+//              state) until the thesis is invalidated or closed, or until it is older than the triggered TTL
+//              (radar/config.json timing.triggeredTtl, a timeframe, default 4h): then code reads every condition
+//              again from scratch and the setup re-arms unless they all still hold.
 //   stale      the thesis was invalidated or closed. Terminal; the setup never reaches the decider.
 //
 // A setup with neither a thesis nor a timing trigger has no timing state and runs as before. No LLM writes any of this:
@@ -20,6 +22,7 @@ import type { LedgerThesis, ThesisCheck } from "../thesis/contract.ts";
 import { liveClaims } from "../thesis/ledger.ts";
 import { ThesisStore, type SubjectDoc, type ThesisRecord } from "../thesis/store.ts";
 import { trappedFor } from "../watch/forced.ts";
+import { formatTimeframe } from "../timeframe.ts";
 import { changeInbox, LIVE_STATES, readInbox } from "./inbox-store.ts";
 import type { ManualSetup } from "./inbox.ts";
 import type { Side } from "./types.ts";
@@ -122,9 +125,15 @@ export type ThesisLookup = (id: string) => ThesisRecord | null;
  * The setup's timing state at this tick. Pure. A stale state stays stale; a triggered one stays triggered unless the
  * thesis was invalidated or closed. A setup naming a thesis id the ledger does not have stays armed (never decided).
  */
-export function evaluateTiming(s: ManualSetup, tape: Tape, lookup: ThesisLookup, now: number): TimingView {
+export function evaluateTiming(s: ManualSetup, tape: Tape, lookup: ThesisLookup, now: number, ttlMin: number | null = null): TimingView {
   const at = new Date(now).toISOString();
-  const prev = s.timingState ?? null;
+  const prev0 = s.timingState ?? null;
+  // A trigger older than the TTL is read again from scratch: it starts a new triggered spell only if every condition
+  // still holds now, and re-arms otherwise.
+  const ageMin = prev0?.state === "triggered" ? (now - Date.parse(prev0.since)) / 60_000 : 0;
+  const expired = ttlMin != null && ttlMin > 0 && prev0?.state === "triggered" && Number.isFinite(ageMin) && ageMin >= ttlMin;
+  const prev = expired ? null : prev0;
+  const note = expired ? `trigger expired after ${formatTimeframe(ttlMin!)}, read again: ` : "";
   const rec = s.thesisId ? lookup(s.thesisId) : null;
   const inv = rec ? liveClaims(rec).filter((c) => c.kind === "invalidation") : [];
   // Read from the stored status and from this tick's tape, so the gate never waits for the thesis pass to run first.
@@ -146,8 +155,8 @@ export function evaluateTiming(s: ManualSetup, tape: Tape, lookup: ThesisLookup,
   if (prev?.state === "stale") return view("stale", prev.reason);
   if (rec && rec.thesis.status !== "open") return view("stale", `thesis ${rec.thesis.id} is ${rec.thesis.status}`);
   if (prev?.state === "triggered") return view("triggered", prev.reason);
-  if (s.thesisId && !rec) return view("armed", `waiting for trigger: thesis ${s.thesisId} is not in the ledger`);
-  if (invTriggered) return view("armed", `waiting for trigger: an invalidation of thesis ${s.thesisId} is triggered`);
+  if (s.thesisId && !rec) return view("armed", `${note}waiting for trigger: thesis ${s.thesisId} is not in the ledger`);
+  if (invTriggered) return view("armed", `${note}waiting for trigger: an invalidation of thesis ${s.thesisId} is triggered`);
 
   const missing: string[] = [];
   for (const c of checks) if (c.status !== "supported") missing.push(c.away ?? `${c.check.kind} ${c.status}`);
@@ -156,9 +165,9 @@ export function evaluateTiming(s: ManualSetup, tape: Tape, lookup: ThesisLookup,
       forced.trappedSide == null ? `no trapped-side map for ${s.coin}` : forced.trappedSide !== forced.need ? `trapped side is ${forced.trappedSide}, needs ${forced.need}` : `trapped ${forced.need}s not breaking yet`,
     );
   }
-  if (missing.length) return view("armed", `waiting for trigger: ${missing.join("; ")}`);
+  if (missing.length) return view("armed", `${note}waiting for trigger: ${missing.join("; ")}`);
   const parts = [...checks.map((c) => `${c.check.kind} met`), ...(forced ? [`trapped ${forced.need}s breaking`] : []), ...(s.thesisId ? [`thesis ${s.thesisId} open`] : [])];
-  return view("triggered", `triggered: ${parts.join(", ") || "no conditions"}`);
+  return view("triggered", `${note}triggered: ${parts.join(", ") || "no conditions"}`);
 }
 
 /** Same state, same values, same reason: nothing worth a write. */
@@ -176,7 +185,7 @@ export type TimingPassResult = { line: string; armed: number; changed: number };
  * changed or an armed setup's values are older than TIMING_REFRESH_MS. `armed`: setups still waiting (the watch keeps
  * running the pass every tick while any is).
  */
-export async function timingPass(kv: Kv, tape: Tape, now: number, refreshMs = TIMING_REFRESH_MS): Promise<TimingPassResult> {
+export async function timingPass(kv: Kv, tape: Tape, now: number, refreshMs = TIMING_REFRESH_MS, ttlMin: number | null = null): Promise<TimingPassResult> {
   const doc = await readInbox(kv);
   const live = doc.items.filter((s) => LIVE_STATES.includes(s.state) && hasTiming(s));
   if (!live.length) return { line: "no setups with timing", armed: 0, changed: 0 };
@@ -193,9 +202,10 @@ export async function timingPass(kv: Kv, tape: Tape, now: number, refreshMs = TI
   const next = new Map<string, TimingView>();
   const flips: string[] = [];
   for (const s of live) {
-    const v = evaluateTiming(s, tape, lookup, now);
+    const v = evaluateTiming(s, tape, lookup, now, ttlMin);
     const prev = s.timingState;
-    const flipped = prev?.state !== v.state;
+    // A re-trigger after the TTL is a new spell (new `since`): written and logged like a flip.
+    const flipped = prev?.state !== v.state || (!!prev && prev.since !== v.since);
     if (flipped) flips.push(`${s.id} ${prev?.state ?? "new"}→${v.state}`);
     if (flipped || (!sameView(prev, v) && (!prev || now - Date.parse(prev.at) >= refreshMs))) next.set(s.id, v);
   }

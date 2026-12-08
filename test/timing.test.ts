@@ -10,9 +10,11 @@ import type { RevisionInput } from "../src/thesis/contract.ts";
 import type { Tape } from "../src/thesis/checks.ts";
 import { forcedOf } from "../src/watch/forced.ts";
 import { crowdedLongTick, NOW } from "./fixtures/forced-tick.ts";
+import { flowAt } from "./fixtures/flow.ts";
 import { inboxCfg, runInbox, type InboxDeps } from "../src/desk/inbox-run.ts";
 import type { Decider } from "../src/desk/decider.ts";
 import { DEFAULT_GUARDS, type DeskCtx } from "../src/desk/tools.ts";
+import { configView, parseConfig, triggeredTtlMin } from "../src/watch/config.ts";
 
 const H = 3_600_000;
 const tapeOf = (swept: boolean): Tape => {
@@ -85,6 +87,33 @@ describe("state transitions", () => {
     // Sticky: the sweep is a moment; triggered holds on the next quiet tick.
     expect(evaluateTiming({ ...s, timingState: v }, tapeOf(false), lookup, NOW + H).state).toBe("triggered");
   });
+  test("a triggered setup older than the TTL is read again from scratch: re-armed when the trigger is gone, a new spell when it holds", async () => {
+    const { store, id } = await withThesis();
+    const doc = await store.read({ kind: "asset", key: "BTC" });
+    const lookup = (x: string) => doc!.theses.find((r) => r.thesis.id === x) ?? null;
+    const s = mk({ thesis_id: id });
+    const v = evaluateTiming(s, tapeOf(true), lookup, NOW, 240);
+    expect(v.state).toBe("triggered");
+    // Inside the TTL it stays triggered on a quiet tick.
+    expect(evaluateTiming({ ...s, timingState: v }, tapeOf(false), lookup, NOW + 3 * H, 240).state).toBe("triggered");
+    // Past it, with the trapped side no longer breaking: armed, and the reason says why.
+    const old = evaluateTiming({ ...s, timingState: v }, tapeOf(false), lookup, NOW + 4 * H, 240);
+    expect(old).toMatchObject({ state: "armed", reason: expect.stringMatching(/^trigger expired after 4h, read again: waiting for trigger: .*trapped longs not breaking yet/) });
+    // Past it with every condition still met: triggered again, from now.
+    const again = evaluateTiming({ ...s, timingState: v }, tapeOf(true), lookup, NOW + 5 * H, 240);
+    expect(again).toMatchObject({ state: "triggered", since: new Date(NOW + 5 * H).toISOString(), reason: expect.stringMatching(/^trigger expired after 4h, read again: triggered/) });
+    // No TTL: sticky as before.
+    expect(evaluateTiming({ ...s, timingState: v }, tapeOf(false), lookup, NOW + 48 * H).state).toBe("triggered");
+  });
+  test("radar/config.json timing.triggeredTtl is a timeframe, 15m to 1w; anything else is dropped and named", () => {
+    expect(triggeredTtlMin(parseConfig("{}").config)).toBe(240);
+    expect(triggeredTtlMin(parseConfig(JSON.stringify({ timing: { triggeredTtl: "1d" } })).config)).toBe(1440);
+    for (const bad of ["5m", "2w", 4, "soon"]) {
+      const r = parseConfig(JSON.stringify({ timing: { triggeredTtl: bad } }));
+      expect([r.dropped, triggeredTtlMin(r.config)]).toEqual([["timing.triggeredTtl"], 240]);
+    }
+    expect(configView(parseConfig(JSON.stringify({ timing: { triggeredTtl: "2h" } })).config).timing).toEqual({ triggeredTtl: "2h" });
+  });
   test("armed shows the distance to each condition", () => {
     const s = mk({ timing: { checks: [{ kind: "price_vs_level", asset: "BTC", op: ">=", level: 105.6 }] } });
     const v = evaluateTiming(s, tapeOf(false), () => null, NOW);
@@ -134,7 +163,7 @@ describe("the watch's timing pass and the desk's gate", () => {
       market: { mids: async () => ({ BTC: 104.9 }), candles: async () => [], radar: async () => null },
       guards: DEFAULT_GUARDS, entries: { today: () => 0, reserve: () => true, release: () => {} }, journal: () => {}, thesisFile: "/tmp/timing-test/THESIS.md", now: () => NOW,
     } as unknown as DeskCtx;
-    const d: InboxDeps = { kv, ctx, cfg: inboxCfg({}), decider, brokerFor: () => ({ kind: "manual", send: async () => ({ status: "sent", detail: "" }) }) as never, wake: async () => true };
+    const d: InboxDeps = { kv, ctx, cfg: inboxCfg({}), decider, brokerFor: () => ({ kind: "manual", send: async () => ({ status: "sent", detail: "" }) }) as never, wake: async () => true, forced: async (c) => flowAt(c, NOW) };
     return { d, asked: () => asked };
   }
   // Price already past the short's trigger (104.8 entry): only the timing decides whether the decider is asked.

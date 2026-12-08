@@ -23,7 +23,7 @@ import { breadthDue, breadthSweep, type BreadthState } from "./watch/breadth.ts"
 import { emptyNovelty, isNoveltyState, newerNovelty, noveltyDue, noveltyIo, noveltyStep, noveltyUniverse, NOVELTY_KEY, type NoveltyState } from "./watch/novelty.ts";
 import { hlAtOiCap } from "./sources/hyperliquid.ts";
 import { settle } from "./http.ts";
-import { defaultConfig, parseConfig, parseProfiles, type Profiles, type RadarConfig } from "./watch/config.ts";
+import { defaultConfig, parseConfig, parseProfiles, triggeredTtlMin, type Profiles, type RadarConfig } from "./watch/config.ts";
 import { defaultAssets, hlDex, marketsOf, parseAssets, sessionCoins, type AssetsFile } from "./watch/assets.ts";
 import { parseNarrative, type Narrative } from "./watch/narratives.ts";
 import { ghConfig, listDir, parseZones, readFile, signalPath, stateJson, writeSignal } from "./watch/publish.ts";
@@ -433,7 +433,7 @@ async function runTick() {
         items: [...win.items, ...wireQueued],
         theses: () => runThesisPass({ kv: deskKv!, now, tape: tape(), fired, dir: gh?.dir, push: queueBreaks(deskKv!), log }),
         goals: () => goalsPass({ kv: deskKv!, now, sources: { tape: tape() } }).then(passLine),
-        timing: () => timingPass(deskKv!, tape(), now),
+        timing: () => timingPass(deskKv!, tape(), now, undefined, triggeredTtlMin(control.config)),
       });
       woke = d.woke;
       if (windowSent.size > 500) windowSent.clear(); // the queue dedupes by id anyway
