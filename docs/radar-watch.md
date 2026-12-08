@@ -42,10 +42,18 @@ thesis ledger's write): the watch appends, the routine and the desk ack.
 ```
 signals:queue  { items: [newest first, at most 500], regime, profiles, updatedAt, lastWakeAt, fired, breadth }
 item           { id: "2026-11-29T190020-BTC-move_2sigma", ts, severity, coin, kind, text, blocked, reviewedAt: null,
-                 wakes, wokeAt, payload: { event, asset, snapshot, narratives, generatedAt } }
+                 wakes, wokeAt, payload: { event, generatedAt, snapshot: { mark }, stored: true } }
+signals:payloads  hash { <item id>: { event, asset, snapshot, narratives, generatedAt } }
 ```
 
-The payload is what the signal file held; the regime and the account profiles, the same for every signal of a tick,
+The payload is what the signal file held. The whole payload sits beside the queue in the hash `signals:payloads`, one
+field per item id; the document keeps a slim copy (the event, the mark, `generatedAt`, `stored: true`), so the document
+every writer reads and rewrites is a few hundred KB, not 1.8 MB (Upstash bills bandwidth by the byte, 10 GB a month
+free). A payload of 400 bytes or less stays whole on the document. Every write (`writeQueue`) stores a new item's
+payload first, then compare-and-sets the document, then drops the payloads of items that left it;
+`GET /api/v1/signals` without `brief` puts the whole payloads back on the items it returns (one `HMGET` per 100), and
+the daily ledger run prunes any payload left with no item. A document written before the split moves its payloads to
+the hash on its next write. The regime and the account profiles, the same for every signal of a tick,
 sit once on the queue. The id is the old file name, so a signal appended twice is one item. `lastWakeAt` and each
 item's `wakes` (how many wakes carried it) and `wokeAt` are what the wake policy decides from; `fired` is the watch's
 dedupe marks as of its last append, `breadth` the breadth sweep's state (below). They live on the queue, not on the
@@ -67,7 +75,8 @@ and once an hour. A simulated day of 2026-11-29's 60 signals averages 1.2 comman
 and its state go in the tick's one compare-and-set, so it costs one write only on an hour whose sweep flags something
 new while nothing else is written (about 16 of the 24 hours on the replay below: ~0.06 commands a tick). The novelty job
 reads and writes its own key once a day (below). Each ack is a read and a write on the Vercel side. The
-watch logs, once an hour, the store commands it sent and the wakes (`budget <hour>: N kv command(s), M wake(s)`).
+watch logs, once an hour, the store commands it sent, the wakes and the bytes the whole process sent to and read from
+Upstash (`budget <hour>: N kv command(s), M wake(s), store X MB out, Y MB in`; the free tier is about 13.7 MB an hour).
 
 Each tick `queueWake` (pure, `src/watch/wake.ts`) wakes the routine when:
 
@@ -150,10 +159,14 @@ the start is not read for touches; gross returns, no fees or funding; raw signal
 are graded only when a verdict answered them.
 
 `RADAR_PUBLISH_GIT=1` also commits each signal as a file to `signals/` as before (one commit per signal on `main`;
-Vercel skips builds for commits that only touch `signals/` or `radar/`, `ignoreCommand` in `vercel.json`).
+Vercel skips builds for commits that only touch `signals/` or `radar/`, `ignoreCommand` in `vercel.json`). It is off
+everywhere, and nothing reads those files: the old folder (to 2026-11-29) was removed from `main` on 2026-12-08 and
+stays in git history; one day of it (2026-11-29, 60 events) is the fixture `test/fixtures/signals-2026-11-29.json`.
 
-The watch's disk state (`state/watch.json`, `state/novelty.json`) lives on a 1 GB Fly volume, `watch_state`, mounted at
-`/app/state` in fra (`fly.toml` `[mounts]`), so deploys and restarts keep it. A fresh volume, or the fallback's cold
+The watch's disk state (`watch.json`, `novelty.json`) lives in `RADAR_STATE_DIR`, default `state/` in the working dir.
+On Fly that is a 1 GB volume, `watch_state`, mounted at `/app/state` in fra (`fly.toml` `[mounts]`), so deploys and
+restarts keep it. On Ample the server sets `RADAR_STATE_DIR=/data/watch` on its volume (`ample.toml`), since the
+release folder is replaced on every deploy; the server also mirrors both files to the store (docs/server.md). A fresh volume, or the fallback's cold
 start, has no saved state on disk. Its first tick queues what it measures like any other;
 before it, the watch takes the dedupe marks stored with the queue (`fired`), so what is already queued does not fire
 again within its cooldown (an edge still near its zone more than 30 minutes after it fired may fire once more). The last wake is on the queue too.
@@ -199,7 +212,10 @@ Binance. Not added: Coinbase International (its public API redirected to an unre
 **The CEX feed** (`src/watch/cexfeed.ts`): Binance funding, 15m and hourly OI, long/short (accounts and top traders)
 and taker flow, and Bybit funding, OI and account ratio, for the assets with CEX perps, fetched on a host both answer
 (Fly, Frankfurt) and written as one document, `watch:cexfeed`, to the desk's store, each value stamped with its fetch
-time. A pass in which every venue failed is not written, so it never replaces a good document. Relying on Fly is
+time. The hourly OI (168 points a coin, most of the bytes) sits apart under `watch:cexfeed:1h`: the writer sends it
+only when it was refetched (once an hour), the document carries `oi1hAt`, and the reader fetches the series only when
+`oi1hAt` moved. A document from an older writer, with the series inline, reads as it is. A pass in which every venue
+failed is not written, so it never replaces a good document. Relying on Fly is
 opt-in on both sides:
 
 - **Writing** (Fly): `RADAR_STANDBY_FEED=1` (set in `fly.toml`). Fly runs the full watch; while the server on Ample
@@ -371,7 +387,7 @@ days judges only the newest closed bar.
 State: each market's daily mean funding since listing (rate × 1e9, one integer a day), the last bar done and the
 markets cooling down, under one store key, `watch:novelty` (about 84 KB for today's universe). It is read once per process, only when a pass
 is owed, and written once a day, when the pass ends (a failed write is retried next tick): 1 to 2 commands a day. The
-pass in progress lives in memory and in `state/novelty.json` (rewritten every tick it works), so a restart resumes it
+pass in progress lives in memory and in `novelty.json` in `RADAR_STATE_DIR` (rewritten every tick it works), so a restart resumes it
 but a deploy, which brings a fresh disk, starts it again from the store's copy. A cold cache (a new store, or after
 `watch:novelty` is deleted) pages each market's whole funding history: 683 `fundingHistory` pages for today's 20 markets with a year of bars (62 for BTC), about 10 hours at 6 calls a tick. A market out of the universe for 30
 days is dropped from the cache.
@@ -523,14 +539,30 @@ odds and date, and `crowd`, where Hyperliquid funding leans against that move (`
 positioned for it, `against` when it leans the other way; the `crowdLongApr` and `crowdShortApr` defaults above). The
 Today page shows the stance as a column and one line per narrative on the selected idea. It is a bias on the setup and
 nothing more: it changes no score, stop, size or selection. The scan reads `narratives/` from GitHub when
-`RADAR_GITHUB_TOKEN` is set (fresh every run), otherwise from the copy deployed with the code; a commit to
-`narratives/` redeploys the Vercel project so that copy stays current. `venues.narratives` says which it read.
+`RADAR_GITHUB_TOKEN` is set (fresh every run) or, without a token, when `RADAR_PUBLIC_READ=1` (within the read cache,
+Settings below); otherwise, or when GitHub fails, from the copy deployed with the code; a commit to `narratives/`
+redeploys the Vercel project so that copy stays current. `venues.narratives` says which it read.
 
 ## Settings
 
 Four files in `radar/` on `main`, all optional (`assets.json` above). A bad entry is dropped and named in the tick's log; a file that is
 not JSON keeps the last good copy. Changing a setting is a commit, from GitHub's web editor, a checkout, or `gh` (what
 the routine uses). The commit history is the change log, and a revert undoes a change. In use within 5 minutes.
+
+How the watch (and the scan, the desk's narratives and calendar, the onchain listener and the API's asset list) reads
+`radar/` and `narratives/` (`src/watch/publish.ts`):
+
+- With `RADAR_GITHUB_TOKEN`: through GitHub's API with the token, every tick, as before.
+- Without it and with `RADAR_PUBLIC_READ=1` (set on Ample in `ample.toml`; the repo is public): no token. The head
+  commit of `main` is asked of the API at most once per `RADAR_PUBLIC_READ_CACHE` (a timeframe, default `5m`, between
+  1m and 1h), each file is read from raw.githubusercontent.com at that commit and a folder's listing from the API once
+  per commit, all cached by commit. So a commit is in use within about 5 minutes plus a tick, and the process stays far
+  under the 60 unauthenticated API calls an hour GitHub allows an address. Until the first read works (GitHub down or
+  rate-limited at start) the readers use the deployed copy; after it, the last good copy is kept, as with the token.
+- With neither: the copy deployed with the code (`RADAR_CONTROL_DIR`, `RADAR_NARRATIVES_DIR`), which only a redeploy
+  changes. Local runs and tests stay here.
+
+Writes (signal files with `RADAR_PUBLISH_GIT=1`) always need the token.
 
 ```bash
 F=radar/zones.json   # or config.json, profiles.json, assets.json, or narratives/<slug>.json

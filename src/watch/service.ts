@@ -3,7 +3,9 @@
 // only: it never sizes or places a trade. Sources, shadow mode and the CEX feed: see src/watch-cli.ts and
 // docs/radar-watch.md.
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { kvFromEnv, type Kv } from "../journal/store.ts";
+import { join } from "node:path";
+import { formatTimeframe } from "../timeframe.ts";
+import { kvFromEnv, RedisKv, storeBytes, type Kv } from "../journal/store.ts";
 import type { Bar, HlCtx } from "../types.ts";
 import type { MarketRegime } from "../regime.ts";
 import { readRegime } from "../scan.ts";
@@ -15,12 +17,12 @@ import { settle } from "../http.ts";
 import { defaultConfig, parseConfig, parseProfiles, triggeredTtlMin, type Profiles, type RadarConfig } from "./config.ts";
 import { defaultAssets, hlDex, marketsOf, parseAssets, sessionCoins, type AssetsFile } from "./assets.ts";
 import { parseNarrative, type Narrative } from "./narratives.ts";
-import { ghConfig, listDir, parseZones, readFile, signalPath, stateJson, writeSignal } from "./publish.ts";
+import { ghConfig, ghReadConfig, listDir, PUBLIC_READ_CACHE_DEFAULT_MIN, parseZones, readFile, signalPath, stateJson, writeSignal } from "./publish.ts";
 import { tick } from "./run.ts";
 import { VenueGate } from "./sources.ts";
 import { EXTRA_VENUES, NotListed } from "../sources/venues.ts";
 import { HlTakerFlow } from "./hlflow.ts";
-import { CEX_FEED_KEY, cexFeedReadOn, isCexFeed, type CexFeed } from "./cexfeed.ts";
+import { CEX_FEED_1H_KEY, CEX_FEED_KEY, cexFeedReadOn, isCexFeed, isCexFeedHourly, mergeFeed, type CexFeed, type CexFeedHourly } from "./cexfeed.ts";
 import { emptyWatchState, type RadarEvent, type WatchState, type ZonesFile } from "./types.ts";
 import { atOrAbove, isQuiet, wakeConfig } from "./wake.ts";
 import { loadEvents, type CalEvent } from "../intel/events.ts";
@@ -36,6 +38,11 @@ import { queueBreaks } from "../thesis/recheck.ts";
 import { emptyWire, feedsFromEnv, fetchFeeds, wireItems, WIRE_TTL_MS, type FeedItem } from "./wire.ts";
 
 type Env = Record<string, string | undefined>;
+
+/** Where the watch keeps watch.json and novelty.json: RADAR_STATE_DIR, default "state" (relative to the working dir, as
+ * on Fly, where the volume is mounted at /app/state). On Ample the working dir is the release folder, replaced on every
+ * deploy, so the server sets RADAR_STATE_DIR=/data/watch on its volume. The heartbeat stays in state/. */
+export const watchStateDir = (env: Env): string => env.RADAR_STATE_DIR?.trim() || "state";
 export interface WatchOptions {
   /** One tick that prints the snapshot and events, writes and wakes nothing. */
   dry?: boolean;
@@ -53,21 +60,25 @@ const only = o.only ?? null;
 const intervalMs = Math.max(60, Number(env.RADAR_INTERVAL_SEC) || 300) * 1000;
 /** Ticks land this long after each interval boundary, so a 15m bar that just closed is published. */
 const OFFSET_MS = 20_000;
-const STATE = "state/watch.json";
+const STATE_DIR = watchStateDir(env);
+const STATE = join(STATE_DIR, "watch.json");
 const HEARTBEAT = "state/watch-heartbeat.json";
-const NOVELTY_FILE = "state/novelty.json";
+const NOVELTY_FILE = join(STATE_DIR, "novelty.json");
 const REGIME_TTL_MS = 60 * 60_000;
 
 /** Shadow: everything is measured and logged, nothing is queued, woken, committed or written to the store. */
 const shadow = env.RADAR_SHADOW?.trim() === "1";
 const gh = dry ? null : ghConfig(env);
+/** Where settings and narratives are read: GitHub with the token, the public repo with RADAR_PUBLIC_READ=1, else
+ * (null) the deployed copy. */
+const ghRead = dry ? null : ghReadConfig(env);
 /** Signal files in git are off by default (each was a commit to main and a Vercel build); the queue replaces them. */
 const publishGit = !shadow && env.RADAR_PUBLISH_GIT?.trim() === "1";
 const log = o.log ?? ((m: string) => console.log(`[${new Date().toISOString()}] ${m}`));
 // The desk's own store: its stop-out cooldowns (calm-desk spec §3), the thesis ledger and the signal queue. Redis when
 // KV_REST_API_URL is set, the journal's file when JOURNAL_DATA is. Without either the watch runs without them. Every
 // command is counted and the count logged once an hour with the wakes (the store and the routine are on free tiers).
-const budget = { hour: Math.floor(Date.now() / 3_600_000), kv: 0, wakes: 0 };
+const budget = { hour: Math.floor(Date.now() / 3_600_000), kv: 0, wakes: 0, out: RedisKv.bytesOut, in: RedisKv.bytesIn };
 function countKv(kv: Kv): Kv {
   return new Proxy(kv, {
     get(target, prop, recv) {
@@ -83,8 +94,9 @@ function countKv(kv: Kv): Kv {
 function logBudget(now: number) {
   const hour = Math.floor(now / 3_600_000);
   if (hour === budget.hour) return;
-  log(`budget ${new Date(budget.hour * 3_600_000).toISOString().slice(0, 13)}h: ${budget.kv} kv command(s), ${budget.wakes} wake(s)`);
-  Object.assign(budget, { hour, kv: 0, wakes: 0 });
+  const bw = storeBytes(budget.out, budget.in);
+  log(`budget ${new Date(budget.hour * 3_600_000).toISOString().slice(0, 13)}h: ${budget.kv} kv command(s), ${budget.wakes} wake(s)${bw ? `, ${bw}` : ""}`);
+  Object.assign(budget, { hour, kv: 0, wakes: 0, out: RedisKv.bytesOut, in: RedisKv.bytesIn });
 }
 const storeKv: Kv | null = env.KV_REST_API_URL?.trim() || env.UPSTASH_REDIS_REST_URL?.trim() || env.JOURNAL_DATA?.trim() ? countKv(kvFromEnv(env)) : null;
 /** The store, read-only in shadow: only the CEX feed is read from it then. */
@@ -99,12 +111,18 @@ const flow = once ? null : new HlTakerFlow({ log });
  * writes it, Fly, is always a choice); the last good copy stays. */
 const feedOn = cexFeedReadOn(env);
 let feed: CexFeed | null = null;
+/** The hourly OI series as last read (CEX_FEED_1H_KEY): read again only when the document's oi1hAt moves. */
+let feedHourly: CexFeedHourly | null = null;
 async function readFeed(venues: Record<string, string>) {
   if (!feedOn) return;
   if (!storeKv || !active().some((a) => a.cex)) return;
   try {
     const v = await storeKv.get(CEX_FEED_KEY);
-    if (isCexFeed(v)) feed = v;
+    if (isCexFeed(v) && v.oi1hAt && feedHourly?.at !== v.oi1hAt) {
+      const h = await storeKv.get(CEX_FEED_1H_KEY).catch(() => null);
+      if (isCexFeedHourly(h)) feedHourly = h;
+    }
+    if (isCexFeed(v)) feed = mergeFeed(v, feedHourly);
     else if (v == null) venues.feed = "none in the store";
   } catch (err) {
     venues.feed = `not read (${err instanceof Error ? err.message : err})`;
@@ -128,7 +146,7 @@ let seeded = false;
 let breadth: BreadthState | null = null;
 let lastTickAt: number | null = null;
 /** The novelty job's state (src/watch/novelty.ts): the funding caches, the cooldowns and the pass in progress. Kept in
- * memory and in state/novelty.json (every tick it worked); the store's copy (NOVELTY_KEY) is read once per process, only
+ * memory and in novelty.json in the state dir (every tick it worked); the store's copy (NOVELTY_KEY) is read once per process, only
  * when a pass is owed, and written once a day, when the pass ends. Candles of the pass in progress stay in memory. */
 let novelty: NoveltyState = (() => {
   const x = loadJson<unknown>(NOVELTY_FILE);
@@ -153,7 +171,7 @@ async function runNovelty(now: number, assets: ReturnType<typeof active>, market
   novelty = r.state;
   let note = r.note;
   if (r.calls || r.finished) {
-    mkdirSync("state", { recursive: true });
+    mkdirSync(STATE_DIR, { recursive: true });
     writeFileSync(`${NOVELTY_FILE}.tmp`, JSON.stringify(novelty));
     renameSync(`${NOVELTY_FILE}.tmp`, NOVELTY_FILE);
   }
@@ -180,15 +198,29 @@ const control = {
 const cache: SlowCache = {};
 let regime: { at: number; value: MarketRegime | null; note: string } | null = null;
 
-if (!gh && !dry) log("RADAR_GITHUB_TOKEN not set: settings read from RADAR_CONTROL_DIR");
+if (!gh && !dry)
+  log(ghRead
+    ? `RADAR_GITHUB_TOKEN not set: settings and narratives read live from ${ghRead.repo}@${ghRead.branch} without a token (new commits picked up within ${formatTimeframe(ghRead.cacheMin ?? PUBLIC_READ_CACHE_DEFAULT_MIN)}; the deployed copy until the first read works); no signal files committed`
+    : `RADAR_GITHUB_TOKEN not set and RADAR_PUBLIC_READ not 1: settings and narratives read from the deployed copy (${env.RADAR_CONTROL_DIR ?? "radar"}); no signal files committed`);
 if (shadow) log("shadow: measuring and logging only; the store is read for the CEX feed and never written");
 else if (!desk && !dry) log("no desk store (KV_REST_API_URL or JOURNAL_DATA): no signal queue, so nothing wakes the routine");
 
 const active = () => control.assets.assets.filter((a) => !only || only.has(a.symbol));
 if (!feedOn && !dry) log("CEX feed off (RADAR_CEX_FEED not set): Binance and Bybit read only where this host reaches them");
 
+/** Settings files read from GitHub at least once in this process. A tokenless read that fails before then falls back to
+ * the deployed copy; after it, the last good copy is kept. */
+const readFromGit = new Set<string>();
 async function readControlFile(name: "assets" | "zones" | "config" | "profiles"): Promise<string | null> {
-  if (gh) return readFile(gh, gh.branch, `radar/${name}.json`);
+  if (ghRead) {
+    try {
+      const text = await readFile(ghRead, ghRead.branch, `radar/${name}.json`);
+      readFromGit.add(name);
+      return text;
+    } catch (err) {
+      if (ghRead.token || readFromGit.has(name)) throw err;
+    }
+  }
   try {
     return readFileSync(`${env.RADAR_CONTROL_DIR ?? "radar"}/${name}.json`, "utf8");
   } catch {
@@ -197,7 +229,7 @@ async function readControlFile(name: "assets" | "zones" | "config" | "profiles")
 }
 
 async function refreshControl() {
-  const where = gh ? gh.branch : (env.RADAR_CONTROL_DIR ?? "radar");
+  const where = ghRead ? ghRead.branch : (env.RADAR_CONTROL_DIR ?? "radar");
   const step = async (name: "assets" | "zones" | "config" | "profiles", apply: (text: string) => string) => {
     try {
       const text = await readControlFile(name);
@@ -237,19 +269,37 @@ async function refreshControl() {
 /** narratives/*.json, re-read only when a file's sha changes. A file that can't be parsed is named in the note. */
 const narrativeCache = new Map<string, { sha: string; n: Narrative | null; problem?: string }>();
 let narratives: Narrative[] = [];
+let narrativesFromGit = false;
+async function gitNarratives(r: NonNullable<typeof ghRead>) {
+  const files = (await listDir(r, r.branch, "narratives")).filter((x) => x.name.endsWith(".json"));
+  const fresh = new Map<string, { sha: string; n: Narrative | null; problem?: string }>();
+  for (const x of files) {
+    const had = narrativeCache.get(x.path);
+    if (had?.sha === x.sha) {
+      fresh.set(x.path, had);
+      continue;
+    }
+    const text = await readFile(r, r.branch, x.path);
+    const p = text == null ? { narrative: null, problem: "gone" } : parseNarrative(text, x.name.replace(/\.json$/, ""));
+    fresh.set(x.path, { sha: x.sha, n: p.narrative, problem: p.problem });
+  }
+  narrativeCache.clear();
+  for (const [k, v] of fresh) narrativeCache.set(k, v);
+}
 async function refreshNarratives(venues: Record<string, string>) {
   try {
     const problems: string[] = [];
-    if (gh) {
-      const files = (await listDir(gh, gh.branch, "narratives")).filter((x) => x.name.endsWith(".json"));
-      for (const k of [...narrativeCache.keys()]) if (!files.some((x) => x.path === k)) narrativeCache.delete(k);
-      for (const x of files) {
-        if (narrativeCache.get(x.path)?.sha === x.sha) continue;
-        const text = await readFile(gh, gh.branch, x.path);
-        const r = text == null ? { narrative: null, problem: "gone" } : parseNarrative(text, x.name.replace(/\.json$/, ""));
-        narrativeCache.set(x.path, { sha: x.sha, n: r.narrative, problem: r.problem });
+    // A tokenless read that fails before the first one worked reads the deployed copy; after it, the last good set stays.
+    let fromGit = false;
+    if (ghRead) {
+      try {
+        await gitNarratives(ghRead);
+        fromGit = narrativesFromGit = true;
+      } catch (err) {
+        if (ghRead.token || narrativesFromGit) throw err;
       }
-    } else {
+    }
+    if (!fromGit) {
       const dir = env.RADAR_NARRATIVES_DIR ?? "narratives";
       narrativeCache.clear();
       for (const name of (() => { try { return readdirSync(dir); } catch { return []; } })().filter((x) => x.endsWith(".json"))) {
@@ -439,7 +489,7 @@ async function runTick() {
     }
     forcedNote = await forcedWriter.write(deskKv!, t.coins, now).catch((err: unknown) => `failed: ${err instanceof Error ? err.message : err}`);
   }
-  mkdirSync("state", { recursive: true });
+  mkdirSync(STATE_DIR, { recursive: true });
   // Temp file then rename: a crash mid-write must never leave a torn watch.json on the volume.
   writeFileSync(`${STATE}.tmp`, stateJson(state));
   renameSync(`${STATE}.tmp`, STATE);

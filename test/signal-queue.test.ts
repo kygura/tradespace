@@ -8,7 +8,7 @@ import { CAS_SCRIPT, MemoryKv, RedisKv, VERSIONS_SCRIPT, type Kv } from "../src/
 import { INDEX_KEY } from "../src/thesis/store.ts";
 import { WatchDesk, runThesisPass } from "../src/watch/desk.ts";
 import { ackSignalIds } from "../src/verdicts/ack.ts";
-import { QUEUE_KEY, QUEUE_MAX, WatchQueue, ackSignals, appendItems, deskItem, appendSignals, emptyQueue, listSignals, readQueue, seedFired, toQueued, type QueuedSignal, type SignalPayload } from "../src/watch/queue.ts";
+import { PAYLOAD_KEY, QUEUE_KEY, QUEUE_MAX, WatchQueue, hydrate, pruneOrphanPayloads, ackSignals, appendItems, deskItem, appendSignals, emptyQueue, listSignals, readQueue, seedFired, toQueued, type QueuedSignal, type SignalPayload } from "../src/watch/queue.ts";
 import { runScanJob } from "../src/scan-job.ts";
 import { scanItems } from "../src/routine.ts";
 import { queueBreaks } from "../src/thesis/recheck.ts";
@@ -468,15 +468,12 @@ describe("desk events: one channel to the owner (the queue, then the routine's w
 
 /**
  * One UTC day of 5-minute ticks (288), the watch's desk side on a Redis store (the fake answers like Upstash), and the
- * routine acking each batch one tick after its wake (unless `ack` is false). The signals are 2026-11-29's 60 files, at
+ * routine acking each batch one tick after its wake (unless `ack` is false). The signals are 2026-11-29's 60 events (the
+ * signal files the watch committed that day, kept in test/fixtures/signals-2026-11-29.json), at
  * their own times. An open thesis all day (so the idle wake is live); the thesis pass itself is left out.
  */
 async function simulateDay(severityOf: (kind: string, filed: RadarEvent["severity"]) => RadarEvent["severity"], env: Record<string, string> = {}, ack = true) {
-  const dir = "signals/2026-11-29";
-  const fired = readdirSync(dir).map((f) => {
-    const e = (JSON.parse(readFileSync(`${dir}/${f}`, "utf8")) as { event: RadarEvent }).event;
-    return { ...e, severity: severityOf(e.kind, e.severity) };
-  });
+  const fired = (JSON.parse(readFileSync("test/fixtures/signals-2026-11-29.json", "utf8")) as RadarEvent[]).map((e) => ({ ...e, severity: severityOf(e.kind, e.severity) }));
   const up = fakeUpstash(() => 0);
   const kv = new RedisKv("https://x.upstash.io", "t", "p:", up.f);
   const cfg: WakeConfig = wakeConfig(env);
@@ -570,5 +567,60 @@ describe("a simulated day (2026-11-29: 60 signals, 52 move_2sigma)", () => {
     line("as filed, gap 30", r);
     expect(r.wakes.length).toBeGreaterThan((await simulateDay((_, filed) => filed)).wakes.length);
     expect(r.maxLatencyMin).toBeLessThanOrEqual(35);
+  });
+});
+
+describe("payloads beside the queue (signals:payloads)", () => {
+  const big = (t: number, sev: RadarEvent["severity"] = "high") => {
+    const q = toQueued({ ...pay(ev(t, sev)), snapshot: { mark: 100, notes: "y".repeat(2000) }, narratives: [{ n: "z".repeat(500) }] });
+    return q;
+  };
+
+  test("a written item keeps a slim payload (event, mark) on the document and its whole payload in the hash", async () => {
+    const kv = new MemoryKv(() => T0);
+    const x = big(T0);
+    await appendItems(kv, [x], new Date(T0).toISOString());
+    const stored = (await readQueue(kv)).queue.items[0]!;
+    expect(stored.payload.stored).toBe(true);
+    expect((stored.payload as SignalPayload).event.kind).toBe("move_2sigma");
+    expect((stored.payload as SignalPayload).snapshot).toEqual({ mark: 100 });
+    expect(JSON.stringify(stored.payload).length).toBeLessThan(800);
+    const [whole] = await hydrate(kv, [stored]);
+    expect((whole!.payload as SignalPayload).snapshot).toEqual(x.payload.snapshot);
+    // The API's full list puts it back; the brief list carries none.
+    expect((await listSignals(kv, {})).items[0]!.payload).toEqual(x.payload);
+    expect((await listSignals(kv, { brief: true })).items[0]!.payload).toBeUndefined();
+  });
+
+  test("a small payload stays whole on the document", async () => {
+    const kv = new MemoryKv(() => T0);
+    await appendItems(kv, [item(T0, "low")], new Date(T0).toISOString());
+    expect((await readQueue(kv)).queue.items[0]!.payload.stored).toBeUndefined();
+    expect(await kv.hkeys(PAYLOAD_KEY)).toEqual([]);
+  });
+
+  test("an old document with whole payloads moves them to the hash on the next write", async () => {
+    const kv = new MemoryKv(() => T0);
+    const old = big(T0 - H);
+    await kv.setIfVersion(QUEUE_KEY, 0, { ...emptyQueue(), items: [old] });
+    await appendItems(kv, [item(T0, "low")], new Date(T0).toISOString());
+    const items = (await readQueue(kv)).queue.items;
+    expect(items.find((x) => x.id === old.id)!.payload.stored).toBe(true);
+    expect(await kv.hkeys(PAYLOAD_KEY)).toEqual([old.id]);
+  });
+
+  test("an item that leaves the queue takes its payload with it; orphans are pruned", async () => {
+    const kv = new MemoryKv(() => T0);
+    const w = new WatchQueue(kv, () => {});
+    const first = Array.from({ length: QUEUE_MAX }, (_, i) => ({ ...big(T0 - (QUEUE_MAX - i) * M, "medium"), reviewedAt: "x" }));
+    await w.sync(first, ctx);
+    expect((await kv.hkeys(PAYLOAD_KEY)).length).toBe(QUEUE_MAX);
+    await w.sync([big(T0)], ctx);
+    const keys = new Set(await kv.hkeys(PAYLOAD_KEY));
+    expect(keys.size).toBe(QUEUE_MAX);
+    expect(keys.has(first[0]!.id)).toBe(false);
+    await kv.hset(PAYLOAD_KEY, { stray: { generatedAt: "" } });
+    expect(await pruneOrphanPayloads(kv)).toBe(1);
+    expect((await kv.hkeys(PAYLOAD_KEY)).length).toBe(QUEUE_MAX);
   });
 });

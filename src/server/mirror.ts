@@ -14,6 +14,9 @@ export interface MirroredFile {
   path: string;
   /** Keep only the last maxBytes of a file that only grows (the desk's journal). */
   maxBytes?: number;
+  /** The name in the store (server:file:<key>) when it differs from the path: the watch's files keep their old
+   * state/... names wherever RADAR_STATE_DIR puts them, so a copy pushed before the move is still restored. */
+  key?: string;
 }
 
 type Stored = { at: number; text: string };
@@ -41,7 +44,7 @@ export function fileMirror(kv: Kv, files: MirroredFile[], log: (m: string) => vo
     const out: string[] = [];
     for (const f of files) {
       try {
-        const v = await kv.get(fileKey(f.path));
+        const v = await kv.get(fileKey(f.key ?? f.path));
         if (!isStored(v)) continue;
         pushed.set(f.path, hash(v.text));
         const local = existsSync(f.path) ? statSync(f.path).mtimeMs : null;
@@ -67,7 +70,7 @@ export function fileMirror(kv: Kv, files: MirroredFile[], log: (m: string) => vo
         const text = tail(readFileSync(f.path, "utf8"), f.maxBytes);
         const h = hash(text);
         if (pushed.get(f.path) === h) continue;
-        await kv.set(fileKey(f.path), { at: statSync(f.path).mtimeMs, text } satisfies Stored);
+        await kv.set(fileKey(f.key ?? f.path), { at: statSync(f.path).mtimeMs, text } satisfies Stored);
         pushed.set(f.path, h);
         n++;
       } catch (e) {

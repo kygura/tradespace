@@ -15,7 +15,7 @@ import { EVIDENCE_CAP, parseCheck, parseRevisionInput, parseSubject, ThesisInput
 import { closeThesis, LedgerError, listTheses, readMemory, recheckRecord, revise } from "../src/thesis/ledger.ts";
 import { legacyInvalidation, legacyView, syncLegacy, userTheses } from "../src/thesis/legacy.ts";
 import { queueBreaks, recheckOpenTheses, thesisPass, type Push } from "../src/thesis/recheck.ts";
-import { readQueue } from "../src/watch/queue.ts";
+import { hydrate, readQueue } from "../src/watch/queue.ts";
 import { docKey, INDEX_KEY, ThesisStore } from "../src/thesis/store.ts";
 import type { Bar, Idea } from "../src/types.ts";
 import type { CoinSnapshot, RadarEvent } from "../src/watch/types.ts";
@@ -447,7 +447,9 @@ describe("recheck", () => {
     expect(it.text).toContain("Invalidation triggered: ETH under 1000 [price_vs_level ETH < 1000]");
     expect(it.text).toContain("Claim contradicted: ETH over 2000 [price_vs_level ETH > 2000]. Observed 990");
     expect(it.text).not.toContain("\n");
-    const detail = (it.payload as { detail: { thesisId: string; claims: Array<{ check: { level?: number } }> } }).detail;
+    // The queue document keeps a slim payload; the whole one is beside it (signals:payloads).
+    const [whole] = await hydrate(kv, [it]);
+    const detail = (whole!.payload as { detail: { thesisId: string; claims: Array<{ check: { level?: number } }> } }).detail;
     expect(detail.claims.map((c) => c.check.level)).toEqual([1000, 2000]);
     expect(Object.keys((await store.read(ETH))!.theses[0]!.alerted)).toHaveLength(2);
     // The same alert sent again (its mark failed to write) is the same id: still one item.

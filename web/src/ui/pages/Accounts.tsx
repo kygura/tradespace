@@ -4,10 +4,11 @@ import { api, errText } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
 import { PLAN, planStage, pnlFromRoom, stopLean } from '../../lib/ideas'
 import { ago, fmt, pct, signClass, usd, when } from '../../lib/num'
-import type { Account, AcctId, AcctState, DeskState, Limits } from '../../lib/types'
+import type { Account, AcctId, AcctState, DeskBalance, DeskState, Limits } from '../../lib/types'
 
-// Accounts: where each account stands against its target and its stops, the $10K to $100K plan,
-// payouts and the limits the gate enforces. Each account's size, plan, split, stage and firm rules are edited on its card.
+// Accounts: each desk account's balance from the desk ledger (the one home for balances), then where each firm stands
+// against its target and its stops in the journal's own estimate (legacy), the $10K to $100K plan, payouts and the
+// limits the gate enforces. Each firm's size, plan, split, stage and firm rules are edited on its card.
 
 const IDS: AcctId[] = ['propr', 'breakout']
 const FIRM: Record<AcctId, string> = { breakout: 'Breakout', propr: 'Propr' }
@@ -15,7 +16,8 @@ const STAGE: Record<Account['stage'], string> = { eval: 'In evaluation', passed:
 const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1)
 
 const ACCT_TERMS: readonly Term[] = [
-  ['Balance', 'the account’s value: Propr’s own figure when it has been read, otherwise the size plus the journal’s closed trades.'],
+  ['Desk balance', 'each account’s value as the desk ledger holds it, the one home for balances. Before the desk writes its ledger: the owner’s last dashboard read, else the starting size. The line under it says which.'],
+  ['Balance (journal)', 'the firm card’s own estimate, kept as legacy: Propr’s own figure when it has been read, otherwise the size plus the journal’s closed trades.'],
   ['Progress to target', 'profit so far against the profit the plan asks for. The bar fills as it gets closer.'],
   ['Day and week P&L', 'closed P&L for the firm’s day and for the week (from Monday 00:00 UTC), in percent of the account. The bar runs from your own stop on the left to the same distance in profit on the right; the tick is zero.'],
   ['Open risk', 'what every open trade on the account loses if all their stops fill, against your cap.'],
@@ -52,6 +54,8 @@ export function Accounts({ state }: { state: DeskState }) {
           )}
         </div>
       </Panel>
+
+      <DeskBalances desk={state.desk} />
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-[var(--gutter)] items-start">
         {IDS.map((id) => (
@@ -189,6 +193,50 @@ export function Accounts({ state }: { state: DeskState }) {
   )
 }
 
+// ---------- desk balances ----------
+
+const SOURCE: Record<DeskBalance['source'], string> = { ledger: 'Desk ledger', seed: 'Dashboard read', size: 'Starting size' }
+
+/** Every desk account's balance from the desk ledger, with where each number came from. */
+function DeskBalances({ desk }: { desk: DeskState['desk'] }) {
+  if (!desk) return null
+  return (
+    <Panel>
+      <PanelHeader title="Balances" />
+      <PanelBody>
+        {desk.error && (
+          <p role="alert" className="m-0 px-[var(--panel-pad)] pt-2 text-sm text-red-text">
+            The desk’s account list wasn’t read: {desk.error}
+          </p>
+        )}
+        {desk.accounts.length === 0 && !desk.error ? (
+          <EmptyBlock label="No desk accounts." />
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3">
+            {desk.accounts.map((b) => (
+              <div key={b.id} className="flex flex-col min-w-0">
+                <MetricStat
+                  label={`${b.label}${b.enabled ? '' : ' (off)'}`}
+                  value={usd(b.balance)}
+                  delta={`${pct(((b.balance - b.size) / b.size) * 100)} on ${usd(b.size)}${b.openPositions ? ` · equity ${usd(b.equity)} · ${b.openPositions} open` : ''}`}
+                  deltaPositive={b.balance === b.size ? null : b.balance > b.size}
+                />
+                <span className="px-3 pb-3 text-xs text-text-secondary" title={b.from}>
+                  {SOURCE[b.source]}
+                  {b.at ? `, ${ago(b.at)}` : ''}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="m-0 px-[var(--panel-pad)] pb-2 text-sm text-text-muted max-w-[100ch]">
+          The desk ledger is the one home for balances. Set a new figure with the desk’s balance command; the firm cards below are the journal’s own estimate from logged trades.
+        </p>
+      </PanelBody>
+    </Panel>
+  )
+}
+
 // ---------- roles ----------
 
 // The account plan (docs/account-plan.md, 25 Nov 2026): what each account is for. No sizing rules here; those come
@@ -266,14 +314,14 @@ function AccountCard({ id, s, acct, limits }: { id: AcctId; s: AcctState; acct: 
     <Panel>
       <PanelHeader title={s.firm}>
         <Badge tone={acct.stage === 'funded' ? 'green' : acct.stage === 'passed' ? 'info' : 'gray'}>{STAGE[acct.stage]}</Badge>
-        <Badge tone="gray">{s.source === 'propr' ? 'From Propr' : 'From the journal'}</Badge>
+        <Badge tone="gray">{s.source === 'propr' ? 'From Propr' : 'Journal estimate (legacy)'}</Badge>
         <Button tier="ghost" aria-expanded={editing} onClick={() => setEditing((v) => !v)}>
           {editing ? 'Done' : 'Edit'}
         </Button>
       </PanelHeader>
       <PanelBody>
         <div className="grid grid-cols-2 md:grid-cols-3">
-          <MetricStat label="Balance" value={usd(s.balance_usd)} delta={pct(s.bal_pct)} deltaPositive={s.bal_pct === 0 ? null : s.bal_pct > 0} />
+          <MetricStat label="Balance (journal)" value={usd(s.balance_usd)} delta={pct(s.bal_pct)} deltaPositive={s.bal_pct === 0 ? null : s.bal_pct > 0} />
           <MetricStat label={`Target ${s.tgt}%`} value={usd(s.progress_usd)} delta={`of ${usd(s.target_usd)} · ${fmt(prog * 100, 0)}% of the way`} />
           <MetricStat label="Plan" value={`${usd(s.size)} ${cap(s.plan)}`} delta={`${acct.split}% split · ${s.dd}% floor`} />
         </div>

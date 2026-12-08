@@ -1,0 +1,1669 @@
+[
+ {
+  "id": "mx1kwvvo-2",
+  "t": "2026-11-29T08:30:20.004Z",
+  "coin": "HYPE",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "HYPE last 15m bar -3.6σ (-1.0% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -3.59,
+   "chg": {
+    "m15": -1.03,
+    "h1": -1.44,
+    "h4": -0.22,
+    "h24": -2.66
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx22263w-1",
+  "t": "2026-11-29T16:30:20.012Z",
+  "coin": "ETH",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "ETH last 15m bar 3.1σ (+0.4% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 3.13,
+   "chg": {
+    "m15": 0.39,
+    "h1": 0.19,
+    "h4": 1.53,
+    "h24": 0.75
+   }
+  },
+  "narratives": [
+   {
+    "slug": "btc-one-more-leg-down",
+    "title": "BTC takes one more leg down",
+    "odds": 0.75,
+    "expected": "down",
+    "expectedBy": null,
+    "alignment": "against"
+   },
+   {
+    "slug": "strategy-8k-nov-30",
+    "title": "Strategy's Nov 30 8-K shows BTC sold or a large reserve draw",
+    "odds": 0.2,
+    "expected": "up",
+    "expectedBy": "2026-11-30",
+    "alignment": "with"
+   },
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "with"
+   }
+  ],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1kwvvo-5",
+  "t": "2026-11-29T08:30:20.004Z",
+  "coin": "ZEC",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "ZEC last 15m bar -3.6σ (-1.6% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -3.61,
+   "chg": {
+    "m15": -1.65,
+    "h1": -2.28,
+    "h4": -2.52,
+    "h24": -4.53
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1kwvvo-7",
+  "t": "2026-11-29T08:30:20.004Z",
+  "coin": "NVDA",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "NVDA last 15m bar -3.1σ (-0.5% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -3.07,
+   "chg": {
+    "m15": -0.45,
+    "h1": -0.75,
+    "h4": -0.07,
+    "h24": 0.36
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1vmos8-10",
+  "t": "2026-11-29T13:30:20.024Z",
+  "coin": "META",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "META last 15m bar 5.6σ (+0.4% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 5.6,
+   "chg": {
+    "m15": 0.43,
+    "h1": 0.55,
+    "h4": 0.76,
+    "h24": 0.99
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1wp9oa-1",
+  "t": "2026-11-29T14:00:20.026Z",
+  "coin": "ETH",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "ETH last 1h bar 3.3σ (+1.2% over 1h)",
+  "facts": {
+   "window": "1h",
+   "z": 3.32,
+   "chg": {
+    "m15": 0.02,
+    "h1": 1.22,
+    "h4": 2.03,
+    "h24": 0.79
+   }
+  },
+  "narratives": [
+   {
+    "slug": "btc-one-more-leg-down",
+    "title": "BTC takes one more leg down",
+    "odds": 0.75,
+    "expected": "down",
+    "expectedBy": null,
+    "alignment": "against"
+   },
+   {
+    "slug": "strategy-8k-nov-30",
+    "title": "Strategy's Nov 30 8-K shows BTC sold or a large reserve draw",
+    "odds": 0.2,
+    "expected": "up",
+    "expectedBy": "2026-11-30",
+    "alignment": "with"
+   },
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "with"
+   }
+  ],
+  "alignment": "none"
+ },
+ {
+  "id": "mx19axl9-0",
+  "t": "2026-11-29T03:05:20.013Z",
+  "coin": "GOOGL",
+  "kind": "funding_extreme",
+  "severity": "high",
+  "side": "long",
+  "text": "GOOGL Hyperliquid funding 108% APR (longs paying)",
+  "facts": {
+   "funding": {
+    "hl": 108.41,
+    "binance": null,
+    "bybit": null,
+    "okx": null,
+    "spread": null
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1vmos8-9",
+  "t": "2026-11-29T13:30:20.024Z",
+  "coin": "AAPL",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "AAPL last 15m bar 6.5σ (+0.3% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 6.48,
+   "chg": {
+    "m15": 0.25,
+    "h1": 0.3,
+    "h4": 0.37,
+    "h24": 0.54
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1sey3m-1",
+  "t": "2026-11-29T12:00:20.002Z",
+  "coin": "ETH",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "ETH last 1h bar 3.9σ (+1.4% over 1h)",
+  "facts": {
+   "window": "1h",
+   "z": 3.85,
+   "chg": {
+    "m15": 0.24,
+    "h1": 1.35,
+    "h4": -0.67,
+    "h24": -0.67
+   }
+  },
+  "narratives": [
+   {
+    "slug": "btc-one-more-leg-down",
+    "title": "BTC takes one more leg down",
+    "odds": 0.75,
+    "expected": "down",
+    "expectedBy": null,
+    "alignment": "against"
+   }
+  ],
+  "alignment": "against"
+ },
+ {
+  "id": "mx1wp9oa-0",
+  "t": "2026-11-29T14:00:20.026Z",
+  "coin": "BTC",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "BTC last 1h bar 4.5σ (+1.3% over 1h)",
+  "facts": {
+   "window": "1h",
+   "z": 4.46,
+   "chg": {
+    "m15": 0.2,
+    "h1": 1.26,
+    "h4": 1.81,
+    "h24": 1.01
+   }
+  },
+  "narratives": [
+   {
+    "slug": "btc-one-more-leg-down",
+    "title": "BTC takes one more leg down",
+    "odds": 0.75,
+    "expected": "down",
+    "expectedBy": null,
+    "alignment": "against"
+   },
+   {
+    "slug": "huang-senate-hearing-dec-3",
+    "title": "Huang's Senate hearing brings new export pressure",
+    "odds": 0.3,
+    "expected": "up",
+    "expectedBy": "2026-12-03",
+    "alignment": "with"
+   },
+   {
+    "slug": "strategy-8k-nov-30",
+    "title": "Strategy's Nov 30 8-K shows BTC sold or a large reserve draw",
+    "odds": 0.2,
+    "expected": "up",
+    "expectedBy": "2026-11-30",
+    "alignment": "with"
+   },
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "with"
+   }
+  ],
+  "alignment": "none"
+ },
+ {
+  "id": "mx247bw8-0",
+  "t": "2026-11-29T17:30:20.024Z",
+  "coin": "BTC",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "BTC last 15m bar -3.3σ (-0.4% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -3.25,
+   "chg": {
+    "m15": -0.38,
+    "h1": -0.27,
+    "h4": 1.64,
+    "h24": 0.55
+   }
+  },
+  "narratives": [
+   {
+    "slug": "btc-one-more-leg-down",
+    "title": "BTC takes one more leg down",
+    "odds": 0.75,
+    "expected": "down",
+    "expectedBy": null,
+    "alignment": "with"
+   },
+   {
+    "slug": "huang-senate-hearing-dec-3",
+    "title": "Huang's Senate hearing brings new export pressure",
+    "odds": 0.3,
+    "expected": "up",
+    "expectedBy": "2026-12-03",
+    "alignment": "against"
+   },
+   {
+    "slug": "strategy-8k-nov-30",
+    "title": "Strategy's Nov 30 8-K shows BTC sold or a large reserve draw",
+    "odds": 0.2,
+    "expected": "up",
+    "expectedBy": "2026-11-30",
+    "alignment": "against"
+   },
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "against"
+   }
+  ],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1vmos8-1",
+  "t": "2026-11-29T13:30:20.024Z",
+  "coin": "ETH",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "ETH last 15m bar 8.4σ (+1.4% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 8.44,
+   "chg": {
+    "m15": 1.45,
+    "h1": 1.64,
+    "h4": 1.93,
+    "h24": 0.63
+   }
+  },
+  "narratives": [
+   {
+    "slug": "btc-one-more-leg-down",
+    "title": "BTC takes one more leg down",
+    "odds": 0.75,
+    "expected": "down",
+    "expectedBy": null,
+    "alignment": "against"
+   },
+   {
+    "slug": "strategy-8k-nov-30",
+    "title": "Strategy's Nov 30 8-K shows BTC sold or a large reserve draw",
+    "odds": 0.2,
+    "expected": "up",
+    "expectedBy": "2026-11-30",
+    "alignment": "with"
+   },
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "with"
+   }
+  ],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1lzgro-0",
+  "t": "2026-11-29T09:00:20.004Z",
+  "coin": "BTC",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "BTC last 1h bar -3.8σ (-1.2% over 1h)",
+  "facts": {
+   "window": "1h",
+   "z": -3.81,
+   "chg": {
+    "m15": -0.21,
+    "h1": -1.19,
+    "h4": -1.11,
+    "h24": -1.5
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx247bw8-1",
+  "t": "2026-11-29T17:30:20.024Z",
+  "coin": "ETH",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "ETH last 15m bar -3.5σ (-0.5% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -3.51,
+   "chg": {
+    "m15": -0.51,
+    "h1": -0.62,
+    "h4": 1.24,
+    "h24": 0.05
+   }
+  },
+  "narratives": [
+   {
+    "slug": "btc-one-more-leg-down",
+    "title": "BTC takes one more leg down",
+    "odds": 0.75,
+    "expected": "down",
+    "expectedBy": null,
+    "alignment": "with"
+   },
+   {
+    "slug": "strategy-8k-nov-30",
+    "title": "Strategy's Nov 30 8-K shows BTC sold or a large reserve draw",
+    "odds": 0.2,
+    "expected": "up",
+    "expectedBy": "2026-11-30",
+    "alignment": "against"
+   },
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "against"
+   }
+  ],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1yb509-0",
+  "t": "2026-11-29T14:45:20.025Z",
+  "coin": "BTC",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "BTC last 15m bar 3.9σ (+0.6% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 3.92,
+   "chg": {
+    "m15": 0.59,
+    "h1": 0.8,
+    "h4": 2.42,
+    "h24": 1.62
+   }
+  },
+  "narratives": [
+   {
+    "slug": "btc-one-more-leg-down",
+    "title": "BTC takes one more leg down",
+    "odds": 0.75,
+    "expected": "down",
+    "expectedBy": null,
+    "alignment": "against"
+   },
+   {
+    "slug": "huang-senate-hearing-dec-3",
+    "title": "Huang's Senate hearing brings new export pressure",
+    "odds": 0.3,
+    "expected": "up",
+    "expectedBy": "2026-12-03",
+    "alignment": "with"
+   },
+   {
+    "slug": "strategy-8k-nov-30",
+    "title": "Strategy's Nov 30 8-K shows BTC sold or a large reserve draw",
+    "odds": 0.2,
+    "expected": "up",
+    "expectedBy": "2026-11-30",
+    "alignment": "with"
+   },
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "with"
+   }
+  ],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1w5z8a-2",
+  "t": "2026-11-29T13:45:20.026Z",
+  "coin": "SP500",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "SP500 last 15m bar -3.9σ (-0.2% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -3.89,
+   "chg": {
+    "m15": -0.2,
+    "h1": 0.19,
+    "h4": 0.42,
+    "h24": 0.47
+   }
+  },
+  "narratives": [
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "against"
+   }
+  ],
+  "alignment": "against"
+ },
+ {
+  "id": "mx26cho7-1",
+  "t": "2026-11-29T18:30:20.023Z",
+  "coin": "BTC",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "BTC last 15m bar 6.9σ (+1.0% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 6.92,
+   "chg": {
+    "m15": 1.01,
+    "h1": 1.57,
+    "h4": 1.91,
+    "h24": 2.42
+   }
+  },
+  "narratives": [
+   {
+    "slug": "btc-one-more-leg-down",
+    "title": "BTC takes one more leg down",
+    "odds": 0.75,
+    "expected": "down",
+    "expectedBy": null,
+    "alignment": "against"
+   },
+   {
+    "slug": "huang-senate-hearing-dec-3",
+    "title": "Huang's Senate hearing brings new export pressure",
+    "odds": 0.3,
+    "expected": "up",
+    "expectedBy": "2026-12-03",
+    "alignment": "with"
+   },
+   {
+    "slug": "strategy-8k-nov-30",
+    "title": "Strategy's Nov 30 8-K shows BTC sold or a large reserve draw",
+    "odds": 0.2,
+    "expected": "up",
+    "expectedBy": "2026-11-30",
+    "alignment": "with"
+   },
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "with"
+   }
+  ],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1sey3m-2",
+  "t": "2026-11-29T12:00:20.002Z",
+  "coin": "HYPE",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "HYPE last 1h bar 3.5σ (+2.2% over 1h)",
+  "facts": {
+   "window": "1h",
+   "z": 3.52,
+   "chg": {
+    "m15": 0.31,
+    "h1": 2.2,
+    "h4": -0.13,
+    "h24": 0.23
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1kqgec-3",
+  "t": "2026-11-29T08:25:20.004Z",
+  "coin": "NVDA",
+  "kind": "funding_extreme",
+  "severity": "high",
+  "side": "short",
+  "text": "NVDA Hyperliquid funding -114% APR (shorts paying)",
+  "facts": {
+   "funding": {
+    "hl": -113.89,
+    "binance": null,
+    "bybit": null,
+    "okx": null,
+    "spread": null
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1kwvvo-6",
+  "t": "2026-11-29T08:30:20.004Z",
+  "coin": "SP500",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "SP500 last 15m bar -3.7σ (-0.2% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -3.69,
+   "chg": {
+    "m15": -0.19,
+    "h1": -0.23,
+    "h4": -0.1,
+    "h24": -0.04
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1yb509-1",
+  "t": "2026-11-29T14:45:20.025Z",
+  "coin": "ETH",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "ETH last 15m bar 3.5σ (+0.6% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 3.54,
+   "chg": {
+    "m15": 0.62,
+    "h1": 0.51,
+    "h4": 2.52,
+    "h24": 1.27
+   }
+  },
+  "narratives": [
+   {
+    "slug": "btc-one-more-leg-down",
+    "title": "BTC takes one more leg down",
+    "odds": 0.75,
+    "expected": "down",
+    "expectedBy": null,
+    "alignment": "against"
+   },
+   {
+    "slug": "strategy-8k-nov-30",
+    "title": "Strategy's Nov 30 8-K shows BTC sold or a large reserve draw",
+    "odds": 0.2,
+    "expected": "up",
+    "expectedBy": "2026-11-30",
+    "alignment": "with"
+   },
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "with"
+   }
+  ],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1vmos8-5",
+  "t": "2026-11-29T13:30:20.024Z",
+  "coin": "ZEC",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "ZEC last 15m bar 4.9σ (+2.3% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 4.94,
+   "chg": {
+    "m15": 2.28,
+    "h1": 2.61,
+    "h4": 4.6,
+    "h24": 2.53
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx26cho7-4",
+  "t": "2026-11-29T18:30:20.023Z",
+  "coin": "SOL",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "SOL last 15m bar 3.8σ (+0.8% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 3.78,
+   "chg": {
+    "m15": 0.8,
+    "h1": 1.25,
+    "h4": 1.38,
+    "h24": 3.33
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1sey3m-5",
+  "t": "2026-11-29T12:00:20.002Z",
+  "coin": "ZEC",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "ZEC last 1h bar 3.7σ (+3.5% over 1h)",
+  "facts": {
+   "window": "1h",
+   "z": 3.72,
+   "chg": {
+    "m15": 0.38,
+    "h1": 3.5,
+    "h4": 0.13,
+    "h24": -0.23
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx26cho7-2",
+  "t": "2026-11-29T18:30:20.023Z",
+  "coin": "ETH",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "ETH last 15m bar 4.4σ (+0.8% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 4.38,
+   "chg": {
+    "m15": 0.82,
+    "h1": 1.25,
+    "h4": 1.26,
+    "h24": 1.81
+   }
+  },
+  "narratives": [
+   {
+    "slug": "btc-one-more-leg-down",
+    "title": "BTC takes one more leg down",
+    "odds": 0.75,
+    "expected": "down",
+    "expectedBy": null,
+    "alignment": "against"
+   },
+   {
+    "slug": "strategy-8k-nov-30",
+    "title": "Strategy's Nov 30 8-K shows BTC sold or a large reserve draw",
+    "odds": 0.2,
+    "expected": "up",
+    "expectedBy": "2026-11-30",
+    "alignment": "with"
+   },
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "with"
+   }
+  ],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1w5z8a-3",
+  "t": "2026-11-29T13:45:20.026Z",
+  "coin": "AAPL",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "AAPL last 15m bar -3.7σ (-0.1% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -3.74,
+   "chg": {
+    "m15": -0.15,
+    "h1": 0.13,
+    "h4": 0.24,
+    "h24": 0.42
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1g9pd3-0",
+  "t": "2026-11-29T06:20:20.007Z",
+  "coin": "NVDA",
+  "kind": "funding_extreme",
+  "severity": "high",
+  "side": "long",
+  "text": "NVDA Hyperliquid funding 143% APR (longs paying)",
+  "facts": {
+   "funding": {
+    "hl": 142.83,
+    "binance": null,
+    "bybit": null,
+    "okx": null,
+    "spread": null
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1yb509-6",
+  "t": "2026-11-29T14:45:20.025Z",
+  "coin": "XYZ100",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "XYZ100 last 15m bar 3.2σ (+0.2% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 3.17,
+   "chg": {
+    "m15": 0.19,
+    "h1": 0.17,
+    "h4": 0.97,
+    "h24": 1.22
+   }
+  },
+  "narratives": [
+   {
+    "slug": "huang-senate-hearing-dec-3",
+    "title": "Huang's Senate hearing brings new export pressure",
+    "odds": 0.3,
+    "expected": "up",
+    "expectedBy": "2026-12-03",
+    "alignment": "with"
+   },
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "with"
+   }
+  ],
+  "alignment": "with"
+ },
+ {
+  "id": "mx1vmos8-8",
+  "t": "2026-11-29T13:30:20.024Z",
+  "coin": "TSLA",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "TSLA last 15m bar 6.4σ (+0.5% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 6.4,
+   "chg": {
+    "m15": 0.48,
+    "h1": 0.53,
+    "h4": 0.56,
+    "h24": 0.66
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1vmos8-11",
+  "t": "2026-11-29T13:30:20.024Z",
+  "coin": "GOOGL",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "GOOGL last 15m bar 6.5σ (+0.5% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 6.49,
+   "chg": {
+    "m15": 0.53,
+    "h1": 0.62,
+    "h4": 0.93,
+    "h24": 1.42
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx25t788-1",
+  "t": "2026-11-29T18:15:20.024Z",
+  "coin": "META",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "META last 15m bar -3.1σ (-0.2% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -3.14,
+   "chg": {
+    "m15": -0.22,
+    "h1": -0.29,
+    "h4": 0.01,
+    "h24": 0.97
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1w5z8a-0",
+  "t": "2026-11-29T13:45:20.026Z",
+  "coin": "BTC",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "BTC last 15m bar -3.3σ (-0.4% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -3.25,
+   "chg": {
+    "m15": -0.42,
+    "h1": 1.26,
+    "h4": 1.45,
+    "h24": 0.63
+   }
+  },
+  "narratives": [
+   {
+    "slug": "btc-one-more-leg-down",
+    "title": "BTC takes one more leg down",
+    "odds": 0.75,
+    "expected": "down",
+    "expectedBy": null,
+    "alignment": "with"
+   },
+   {
+    "slug": "huang-senate-hearing-dec-3",
+    "title": "Huang's Senate hearing brings new export pressure",
+    "odds": 0.3,
+    "expected": "up",
+    "expectedBy": "2026-12-03",
+    "alignment": "against"
+   },
+   {
+    "slug": "strategy-8k-nov-30",
+    "title": "Strategy's Nov 30 8-K shows BTC sold or a large reserve draw",
+    "odds": 0.2,
+    "expected": "up",
+    "expectedBy": "2026-11-30",
+    "alignment": "against"
+   },
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "against"
+   }
+  ],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1fjzfk-1",
+  "t": "2026-11-29T06:00:20.000Z",
+  "coin": "LIT",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "LIT last 15m bar 5.4σ (+1.8% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 5.41,
+   "chg": {
+    "m15": 1.82,
+    "h1": 2.01,
+    "h4": 2.18,
+    "h24": -1.2
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1vmos8-0",
+  "t": "2026-11-29T13:30:20.024Z",
+  "coin": "BTC",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "BTC last 15m bar 12.1σ (+1.7% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 12.09,
+   "chg": {
+    "m15": 1.71,
+    "h1": 1.74,
+    "h4": 2.01,
+    "h24": 1.19
+   }
+  },
+  "narratives": [
+   {
+    "slug": "btc-one-more-leg-down",
+    "title": "BTC takes one more leg down",
+    "odds": 0.75,
+    "expected": "down",
+    "expectedBy": null,
+    "alignment": "against"
+   },
+   {
+    "slug": "huang-senate-hearing-dec-3",
+    "title": "Huang's Senate hearing brings new export pressure",
+    "odds": 0.3,
+    "expected": "up",
+    "expectedBy": "2026-12-03",
+    "alignment": "with"
+   },
+   {
+    "slug": "strategy-8k-nov-30",
+    "title": "Strategy's Nov 30 8-K shows BTC sold or a large reserve draw",
+    "odds": 0.2,
+    "expected": "up",
+    "expectedBy": "2026-11-30",
+    "alignment": "with"
+   },
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "with"
+   }
+  ],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1w5z8a-4",
+  "t": "2026-11-29T13:45:20.026Z",
+  "coin": "GOOGL",
+  "kind": "funding_extreme",
+  "severity": "high",
+  "side": "long",
+  "text": "GOOGL Hyperliquid funding 101% APR (longs paying)",
+  "facts": {
+   "funding": {
+    "hl": 100.92,
+    "binance": null,
+    "bybit": null,
+    "okx": null,
+    "spread": null
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1kwvvo-0",
+  "t": "2026-11-29T08:30:20.004Z",
+  "coin": "BTC",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "BTC last 15m bar -7.2σ (-0.8% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -7.22,
+   "chg": {
+    "m15": -0.78,
+    "h1": -1.19,
+    "h4": -0.73,
+    "h24": -1.65
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1f0ozt-0",
+  "t": "2026-11-29T05:45:20.009Z",
+  "coin": "HYPE",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "HYPE last 15m bar 3.8σ (+1.2% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 3.83,
+   "chg": {
+    "m15": 1.23,
+    "h1": 1.11,
+    "h4": 0.83,
+    "h24": -1.72
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1vmos8-2",
+  "t": "2026-11-29T13:30:20.024Z",
+  "coin": "HYPE",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "HYPE last 15m bar 4.7σ (+1.7% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 4.72,
+   "chg": {
+    "m15": 1.68,
+    "h1": 1.69,
+    "h4": 3.31,
+    "h24": 2.16
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1wp9oa-6",
+  "t": "2026-11-29T14:00:20.026Z",
+  "coin": "TSLA",
+  "kind": "funding_extreme",
+  "severity": "high",
+  "side": "long",
+  "text": "TSLA Hyperliquid funding 106% APR (longs paying)",
+  "facts": {
+   "funding": {
+    "hl": 105.7,
+    "binance": null,
+    "bybit": null,
+    "okx": null,
+    "spread": null
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1kwvvo-1",
+  "t": "2026-11-29T08:30:20.004Z",
+  "coin": "ETH",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "ETH last 15m bar -8.2σ (-1.1% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -8.21,
+   "chg": {
+    "m15": -1.09,
+    "h1": -1.43,
+    "h4": -0.91,
+    "h24": -1.78
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx28hng6-0",
+  "t": "2026-11-29T19:30:20.022Z",
+  "coin": "BTC",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "BTC last 15m bar -3.1σ (-0.4% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -3.06,
+   "chg": {
+    "m15": -0.42,
+    "h1": -0.64,
+    "h4": 0.74,
+    "h24": 1.55
+   }
+  },
+  "narratives": [
+   {
+    "slug": "btc-one-more-leg-down",
+    "title": "BTC takes one more leg down",
+    "odds": 0.75,
+    "expected": "down",
+    "expectedBy": null,
+    "alignment": "with"
+   },
+   {
+    "slug": "huang-senate-hearing-dec-3",
+    "title": "Huang's Senate hearing brings new export pressure",
+    "odds": 0.3,
+    "expected": "up",
+    "expectedBy": "2026-12-03",
+    "alignment": "against"
+   },
+   {
+    "slug": "strategy-8k-nov-30",
+    "title": "Strategy's Nov 30 8-K shows BTC sold or a large reserve draw",
+    "odds": 0.2,
+    "expected": "up",
+    "expectedBy": "2026-11-30",
+    "alignment": "against"
+   },
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "against"
+   }
+  ],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1rvno7-0",
+  "t": "2026-11-29T11:45:20.023Z",
+  "coin": "LIT",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "LIT last 15m bar 4.3σ (+1.6% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 4.25,
+   "chg": {
+    "m15": 1.65,
+    "h1": 2.79,
+    "h4": -0.01,
+    "h24": 0.63
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1yb509-9",
+  "t": "2026-11-29T14:45:20.025Z",
+  "coin": "AAPL",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "AAPL last 15m bar 4.1σ (+0.1% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 4.14,
+   "chg": {
+    "m15": 0.11,
+    "h1": 0.15,
+    "h4": 0.37,
+    "h24": 0.61
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1wp9oa-2",
+  "t": "2026-11-29T14:00:20.026Z",
+  "coin": "SOL",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "SOL last 1h bar 3.1σ (+1.5% over 1h)",
+  "facts": {
+   "window": "1h",
+   "z": 3.14,
+   "chg": {
+    "m15": 0.3,
+    "h1": 1.52,
+    "h4": 2.99,
+    "h24": 2.03
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1n8h4z-0",
+  "t": "2026-11-29T09:35:20.003Z",
+  "coin": "TSLA",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "TSLA last 15m bar -3.1σ (-0.2% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -3.09,
+   "chg": {
+    "m15": -0.24,
+    "h1": -0.26,
+    "h4": -0.34,
+    "h24": -0.16
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1srt2y-0",
+  "t": "2026-11-29T12:10:20.026Z",
+  "coin": "META",
+  "kind": "funding_extreme",
+  "severity": "high",
+  "side": "long",
+  "text": "META Hyperliquid funding 102% APR (longs paying)",
+  "facts": {
+   "funding": {
+    "hl": 101.77,
+    "binance": null,
+    "bybit": null,
+    "okx": null,
+    "spread": null
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1s8imw-0",
+  "t": "2026-11-29T11:55:20.024Z",
+  "coin": "NVDA",
+  "kind": "funding_extreme",
+  "severity": "high",
+  "side": "long",
+  "text": "NVDA Hyperliquid funding 104% APR (longs paying)",
+  "facts": {
+   "funding": {
+    "hl": 104.03,
+    "binance": null,
+    "bybit": null,
+    "okx": null,
+    "spread": null
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1vmos8-3",
+  "t": "2026-11-29T13:30:20.024Z",
+  "coin": "SOL",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "SOL last 15m bar 8.4σ (+1.7% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 8.44,
+   "chg": {
+    "m15": 1.74,
+    "h1": 1.84,
+    "h4": 2.95,
+    "h24": 1.36
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx247bw8-2",
+  "t": "2026-11-29T17:30:20.024Z",
+  "coin": "SOL",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "SOL last 15m bar -3.1σ (-0.5% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -3.09,
+   "chg": {
+    "m15": -0.5,
+    "h1": -0.6,
+    "h4": 1.62,
+    "h24": 1.42
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1vmos8-4",
+  "t": "2026-11-29T13:30:20.024Z",
+  "coin": "LIT",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "LIT last 15m bar 3.8σ (+2.0% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 3.82,
+   "chg": {
+    "m15": 1.98,
+    "h1": 1.91,
+    "h4": 5.14,
+    "h24": 4.57
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1lzgro-1",
+  "t": "2026-11-29T09:00:20.004Z",
+  "coin": "ETH",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "ETH last 1h bar -3.7σ (-1.5% over 1h)",
+  "facts": {
+   "window": "1h",
+   "z": -3.68,
+   "chg": {
+    "m15": -0.29,
+    "h1": -1.46,
+    "h4": -1.16,
+    "h24": -1.73
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1sey3m-3",
+  "t": "2026-11-29T12:00:20.002Z",
+  "coin": "SOL",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "SOL last 1h bar 3.3σ (+1.5% over 1h)",
+  "facts": {
+   "window": "1h",
+   "z": 3.26,
+   "chg": {
+    "m15": 0.09,
+    "h1": 1.47,
+    "h4": -0.4,
+    "h24": -0.71
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx27f2k7-0",
+  "t": "2026-11-29T19:00:20.023Z",
+  "coin": "BTC",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "BTC last 1h bar 3.5σ (+0.9% over 1h)",
+  "facts": {
+   "window": "1h",
+   "z": 3.45,
+   "chg": {
+    "m15": -0.06,
+    "h1": 0.91,
+    "h4": 1.13,
+    "h24": 1.94
+   }
+  },
+  "narratives": [
+   {
+    "slug": "btc-one-more-leg-down",
+    "title": "BTC takes one more leg down",
+    "odds": 0.75,
+    "expected": "down",
+    "expectedBy": null,
+    "alignment": "against"
+   },
+   {
+    "slug": "huang-senate-hearing-dec-3",
+    "title": "Huang's Senate hearing brings new export pressure",
+    "odds": 0.3,
+    "expected": "up",
+    "expectedBy": "2026-12-03",
+    "alignment": "with"
+   },
+   {
+    "slug": "strategy-8k-nov-30",
+    "title": "Strategy's Nov 30 8-K shows BTC sold or a large reserve draw",
+    "odds": 0.2,
+    "expected": "up",
+    "expectedBy": "2026-11-30",
+    "alignment": "with"
+   },
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "with"
+   }
+  ],
+  "alignment": "none"
+ },
+ {
+  "id": "mx22263w-2",
+  "t": "2026-11-29T16:30:20.012Z",
+  "coin": "HYPE",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "HYPE last 15m bar 3.4σ (+1.0% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 3.4,
+   "chg": {
+    "m15": 1.03,
+    "h1": 1.25,
+    "h4": 4.36,
+    "h24": 4.47
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1kwvvo-4",
+  "t": "2026-11-29T08:30:20.004Z",
+  "coin": "LIT",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "LIT last 15m bar -3.4σ (-1.3% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -3.41,
+   "chg": {
+    "m15": -1.29,
+    "h1": -2.37,
+    "h4": 1.45,
+    "h24": -2.14
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1vmos8-6",
+  "t": "2026-11-29T13:30:20.024Z",
+  "coin": "XPL",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "XPL last 15m bar 3.1σ (+1.0% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 3.12,
+   "chg": {
+    "m15": 1,
+    "h1": 0.9,
+    "h4": 1.26,
+    "h24": 0.5
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1vmos8-7",
+  "t": "2026-11-29T13:30:20.024Z",
+  "coin": "SP500",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "SP500 last 15m bar 8.1σ (+0.4% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": 8.12,
+   "chg": {
+    "m15": 0.38,
+    "h1": 0.41,
+    "h4": 0.57,
+    "h24": 0.62
+   }
+  },
+  "narratives": [
+   {
+    "slug": "us-nfp-hot-dec-4",
+    "title": "November payrolls print hot on Dec 4",
+    "odds": 0.25,
+    "expected": "up",
+    "expectedBy": "2026-12-04",
+    "alignment": "with"
+   }
+  ],
+  "alignment": "with"
+ },
+ {
+  "id": "mx17imry-0",
+  "t": "2026-11-29T02:15:20.014Z",
+  "coin": "NVDA",
+  "kind": "funding_extreme",
+  "severity": "high",
+  "side": "long",
+  "text": "NVDA Hyperliquid funding 104% APR (longs paying)",
+  "facts": {
+   "funding": {
+    "hl": 104.44,
+    "binance": null,
+    "bybit": null,
+    "okx": null,
+    "spread": null
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1kwvvo-3",
+  "t": "2026-11-29T08:30:20.004Z",
+  "coin": "SOL",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "SOL last 15m bar -6.7σ (-1.1% over 15m)",
+  "facts": {
+   "window": "15m",
+   "z": -6.73,
+   "chg": {
+    "m15": -1.14,
+    "h1": -1.37,
+    "h4": -0.46,
+    "h24": -1.7
+   }
+  },
+  "narratives": [],
+  "alignment": "none"
+ },
+ {
+  "id": "mx1sey3m-0",
+  "t": "2026-11-29T12:00:20.002Z",
+  "coin": "BTC",
+  "kind": "move_2sigma",
+  "severity": "high",
+  "text": "BTC last 1h bar 3.7σ (+0.9% over 1h)",
+  "facts": {
+   "window": "1h",
+   "z": 3.67,
+   "chg": {
+    "m15": 0.08,
+    "h1": 0.95,
+    "h4": -0.52,
+    "h24": -0.28
+   }
+  },
+  "narratives": [
+   {
+    "slug": "btc-one-more-leg-down",
+    "title": "BTC takes one more leg down",
+    "odds": 0.75,
+    "expected": "down",
+    "expectedBy": null,
+    "alignment": "against"
+   }
+  ],
+  "alignment": "against"
+ }
+]

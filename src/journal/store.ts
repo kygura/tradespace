@@ -67,6 +67,27 @@ export interface Kv {
   /** Compare-and-set: writes `value` at version + 1 only if the key is still at `version` (0: absent), in one step.
    * False when another writer got there first: re-read and retry. The thesis ledger's only write (src/thesis/store.ts). */
   setIfVersion(key: string, version: number, value: unknown): Promise<boolean>;
+  /** A hash of JSON values (the signal queue's payloads, src/watch/queue.ts): set fields, read some, drop some, list the
+   * field names. Never on a key written by setIfVersion. */
+  hset(key: string, entries: Record<string, unknown>): Promise<void>;
+  hmget(key: string, fields: string[]): Promise<unknown[]>;
+  hdel(key: string, fields: string[]): Promise<void>;
+  hkeys(key: string): Promise<string[]>;
+}
+
+/** Fields per HSET / HMGET / HDEL call, so no one request carries a whole store. */
+export const HASH_CHUNK = 100;
+const chunks = <T>(xs: T[], n = HASH_CHUNK) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
+
+/** hset / hmget / hdel / hkeys for stores that keep a hash as one JSON object. */
+const objOf = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+async function hashSet(kv: Pick<Kv, "get" | "set">, key: string, entries: Record<string, unknown>) {
+  await kv.set(key, { ...objOf(await kv.get(key)), ...entries });
+}
+async function hashDel(kv: Pick<Kv, "get" | "set">, key: string, fields: string[]) {
+  const o = { ...objOf(await kv.get(key)) };
+  for (const f of fields) delete o[f];
+  await kv.set(key, o);
 }
 
 /** The Redis side of setIfVersion: a hash {v, doc}, checked and written in one Lua call (Upstash runs EVAL atomically). */
@@ -92,9 +113,21 @@ export class RedisKv implements Kv {
     readonly prefix = "perp-radar:",
     readonly fetchFn: typeof fetch = fetch,
   ) {}
+  /** Bytes sent and received by every RedisKv in this process since it started (request and response bodies): what
+   * Upstash bills as bandwidth, give or take headers. The hourly budget lines read them (src/watch/service.ts,
+   * src/server/main.ts). */
+  static bytesOut = 0;
+  static bytesIn = 0;
   async #cmd(args: string[]): Promise<unknown> {
-    const r = await this.fetchFn(this.url.replace(/\/+$/, ""), { method: "POST", headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" }, body: JSON.stringify(args), signal: AbortSignal.timeout(REDIS_TIMEOUT_MS) });
-    const body = (await r.json().catch(() => ({}))) as { result?: unknown; error?: string };
+    const req = JSON.stringify(args);
+    RedisKv.bytesOut += req.length;
+    const r = await this.fetchFn(this.url.replace(/\/+$/, ""), { method: "POST", headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" }, body: req, signal: AbortSignal.timeout(REDIS_TIMEOUT_MS) });
+    const text = await r.text().catch(() => "");
+    RedisKv.bytesIn += text.length;
+    let body: { result?: unknown; error?: string } = {};
+    try {
+      body = JSON.parse(text) as typeof body;
+    } catch {}
     if (!r.ok || body.error) throw new Error(`Storage error: ${body.error || r.status}`);
     return body.result ?? null;
   }
@@ -139,6 +172,24 @@ export class RedisKv implements Kv {
   }
   async setIfVersion(key: string, version: number, value: unknown) {
     return Number(await this.#cmd(["EVAL", CAS_SCRIPT, "1", this.prefix + key, String(version), String(version + 1), JSON.stringify(value)])) === 1;
+  }
+  async hset(key: string, entries: Record<string, unknown>) {
+    for (const part of chunks(Object.entries(entries))) await this.#cmd(["HSET", this.prefix + key, ...part.flatMap(([f, v]) => [f, JSON.stringify(v)])]);
+  }
+  async hmget(key: string, fields: string[]) {
+    const out: unknown[] = [];
+    for (const part of chunks(fields)) {
+      const v = await this.#cmd(["HMGET", this.prefix + key, ...part]);
+      out.push(...part.map((_, i) => (Array.isArray(v) && typeof v[i] === "string" ? JSON.parse(v[i]) : null)));
+    }
+    return out;
+  }
+  async hdel(key: string, fields: string[]) {
+    for (const part of chunks(fields)) await this.#cmd(["HDEL", this.prefix + key, ...part]);
+  }
+  async hkeys(key: string) {
+    const v = await this.#cmd(["HKEYS", this.prefix + key]);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
   }
 }
 
@@ -217,6 +268,19 @@ export class FileKv implements Kv {
   }
   versions(keys: string[]) {
     return Promise.all(keys.map((k) => this.version(k)));
+  }
+  async hset(key: string, entries: Record<string, unknown>) {
+    if (Object.keys(entries).length) await hashSet(this, key, entries);
+  }
+  async hmget(key: string, fields: string[]) {
+    const o = objOf(await this.get(key));
+    return fields.map((f) => o[f] ?? null);
+  }
+  async hdel(key: string, fields: string[]) {
+    if (fields.length) await hashDel(this, key, fields);
+  }
+  async hkeys(key: string) {
+    return Object.keys(objOf(await this.get(key)));
   }
   /** Other processes (the watch, a dev server) may share the file: a lock file makes check-and-write one step. The lock
    * is written whole to a temp file and hard-linked into place (link fails if it exists), so no reader sees it empty. */
@@ -302,6 +366,19 @@ export class MemoryKv implements Kv {
   async versions(keys: string[]) {
     return Promise.all(keys.map((k) => this.version(k)));
   }
+  async hset(key: string, entries: Record<string, unknown>) {
+    if (Object.keys(entries).length) await hashSet(this, key, entries);
+  }
+  async hmget(key: string, fields: string[]) {
+    const o = objOf(await this.get(key));
+    return fields.map((f) => o[f] ?? null);
+  }
+  async hdel(key: string, fields: string[]) {
+    if (fields.length) await hashDel(this, key, fields);
+  }
+  async hkeys(key: string) {
+    return Object.keys(objOf(await this.get(key)));
+  }
   /** Check and write with no await between them: atomic within the process. */
   async setIfVersion(key: string, version: number, value: unknown) {
     if ((this.m.has(key) ? (this.vers.get(key) ?? 0) : 0) !== version) return false;
@@ -309,6 +386,15 @@ export class MemoryKv implements Kv {
     this.vers.set(key, version + 1);
     return true;
   }
+}
+
+/** "store 1.2 MB out, 3.4 MB in": what RedisKv moved since the given totals (all of this process's Redis stores), or ""
+ * when nothing went to Redis. Upstash's free tier caps bandwidth at 10 GB a month, about 13.7 MB an hour. */
+export function storeBytes(out0: number, in0: number): string {
+  const o = RedisKv.bytesOut - out0, i = RedisKv.bytesIn - in0;
+  if (!o && !i) return "";
+  const mb = (n: number) => `${(n / 1e6).toFixed(n < 1e5 ? 2 : 1)} MB`;
+  return `store ${mb(o)} out, ${mb(i)} in`;
 }
 
 /** Redis when its env is set; files otherwise, except on Vercel, where files vanish and that's an error. */

@@ -8,24 +8,124 @@
 //                  and read every tick; a bad or missing file keeps the last good one.
 //
 // Both on the default branch. No other branch, no database.
+//
+// Reads: with RADAR_GITHUB_TOKEN through the API, as before. Without it, RADAR_PUBLIC_READ=1 reads the same files from
+// the public repo with no token: the branch's head commit from the API (no auth, at most once per
+// RADAR_PUBLIC_READ_CACHE, default 5m, so well inside the 60 calls an hour GitHub allows an address), then each file
+// from raw.githubusercontent.com at that commit, and a folder's listing from the API once per commit. Both are cached
+// per commit, so a tick between commits costs at most one call. Without either, the readers use the copy deployed with
+// the code. Writes (signal files) always need the token.
 import type { Fetch } from "../http.ts";
+import { formatTimeframe, tfEnv } from "../timeframe.ts";
 import type { Line, RadarEvent, WatchState, Zone, ZonesFile } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
 
 export type GhConfig = { repo: string; token: string; branch: string; dir: string };
 
+const repoOf = (env: Env) => env.RADAR_REPO?.trim() || "kygura/tradespace";
+const branchOf = (env: Env) => env.RADAR_BRANCH?.trim() || "main";
+
 export function ghConfig(env: Env): GhConfig | null {
   // Only its own variable: a GITHUB_TOKEN that happens to be in the environment must never make a dev run publish.
   const token = env.RADAR_GITHUB_TOKEN?.trim();
   if (!token) return null;
-  return { repo: env.RADAR_REPO?.trim() || "kygura/tradespace", token, branch: env.RADAR_BRANCH?.trim() || "main", dir: env.RADAR_SIGNALS_DIR?.trim() || "signals" };
+  return { repo: repoOf(env), token, branch: branchOf(env), dir: env.RADAR_SIGNALS_DIR?.trim() || "signals" };
 }
 
+/** How settings and narratives are read from GitHub: with the token, or with none (`token: null`, the public repo).
+ * `cacheMin` is how long a public read trusts the head commit it last saw; `now` is for tests. */
+export type GhRead = { repo: string; branch: string; token: string | null; cacheMin?: number; now?: () => number };
+
+export const PUBLIC_READ_CACHE_DEFAULT_MIN = 5;
+
+/** The read side: the token when there is one, else the public repo when RADAR_PUBLIC_READ=1, else null (the readers use
+ * the deployed copy). */
+export function ghReadConfig(env: Env): GhRead | null {
+  const gh = ghConfig(env);
+  if (gh) return { repo: gh.repo, branch: gh.branch, token: gh.token };
+  if (env.RADAR_PUBLIC_READ?.trim() !== "1") return null;
+  return { repo: repoOf(env), branch: branchOf(env), token: null, cacheMin: tfEnv(env, ["RADAR_PUBLIC_READ_CACHE"], PUBLIC_READ_CACHE_DEFAULT_MIN, 1, 60) };
+}
+
+/** "github main" or "github main without a token, 5m cache": where a read came from, for notes and logs. */
+export const ghReadLabel = (r: GhRead) => (r.token ? `github ${r.branch}` : `github ${r.branch} without a token, ${formatTimeframe(r.cacheMin ?? PUBLIC_READ_CACHE_DEFAULT_MIN)} cache`);
+
 const API = "https://api.github.com";
+const RAW = "https://raw.githubusercontent.com";
+
+type ReadCfg = Pick<GhRead, "repo" | "cacheMin" | "now"> & { token: string | null };
+type DirEntry = { name: string; path: string; sha: string };
+
+/** The public reads' cache, one per fetch function (so tests with their own fake fetch never share one). */
+type PublicCache = { heads: Map<string, { at: number; sha: string }>; files: Map<string, string | null>; dirs: Map<string, DirEntry[]> };
+const publicCaches = new WeakMap<Fetch, PublicCache>();
+const cacheFor = (f: Fetch): PublicCache => {
+  let c = publicCaches.get(f);
+  if (!c) publicCaches.set(f, (c = { heads: new Map(), files: new Map(), dirs: new Map() }));
+  // Keyed by commit, so old entries are only memory: start over past a few hundred.
+  if (c.files.size > 500) c.files.clear();
+  if (c.dirs.size > 100) c.dirs.clear();
+  return c;
+};
+
+/** The branch's head commit, re-asked at most once per cacheMin. A failed ask keeps the last commit seen (and waits
+ * cacheMin before asking again, so a rate limit is not hammered); with none seen it throws. */
+async function headSha(cfg: ReadCfg, branch: string, f: Fetch): Promise<string> {
+  const c = cacheFor(f);
+  const key = `${cfg.repo}@${branch}`;
+  const now = (cfg.now ?? Date.now)();
+  const hit = c.heads.get(key);
+  if (hit && now - hit.at < (cfg.cacheMin ?? PUBLIC_READ_CACHE_DEFAULT_MIN) * 60_000) return hit.sha;
+  try {
+    const r = await f(`${API}/repos/${cfg.repo}/commits/${encodeURIComponent(branch)}`, {
+      headers: { accept: "application/vnd.github.sha", "x-github-api-version": "2022-11-28" },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!r.ok) throw new Error(`github ${r.status} reading the head of ${branch}`);
+    const sha = (await r.text()).trim();
+    if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`github: no commit sha for ${branch}`);
+    c.heads.set(key, { at: now, sha });
+    return sha;
+  } catch (err) {
+    if (!hit) throw err;
+    c.heads.set(key, { at: now, sha: hit.sha });
+    return hit.sha;
+  }
+}
+
+async function publicFile(cfg: ReadCfg, branch: string, path: string, f: Fetch): Promise<string | null> {
+  const sha = await headSha(cfg, branch, f);
+  const c = cacheFor(f);
+  const key = `${cfg.repo}@${sha}:${path}`;
+  if (c.files.has(key)) return c.files.get(key)!;
+  const r = await f(`${RAW}/${cfg.repo}/${sha}/${path}`, { signal: AbortSignal.timeout(20_000) });
+  if (r.status !== 404 && !r.ok) throw new Error(`github ${r.status} reading ${branch}:${path}`);
+  const text = r.status === 404 ? null : await r.text();
+  c.files.set(key, text);
+  return text;
+}
+
+async function publicDir(cfg: ReadCfg, branch: string, path: string, f: Fetch): Promise<DirEntry[]> {
+  const sha = await headSha(cfg, branch, f);
+  const c = cacheFor(f);
+  const key = `${cfg.repo}@${sha}:${path}`;
+  const hit = c.dirs.get(key);
+  if (hit) return hit;
+  const r = await f(`${API}/repos/${cfg.repo}/contents/${path}?ref=${sha}`, {
+    headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (r.status !== 404 && !r.ok) throw new Error(`github ${r.status} listing ${branch}:${path}`);
+  const rows = r.status === 404 ? [] : ((await r.json()) as Array<{ name: string; path: string; sha: string; type: string }>);
+  const list = Array.isArray(rows) ? rows.filter((x) => x.type === "file").map(({ name, path, sha }) => ({ name, path, sha })) : [];
+  c.dirs.set(key, list);
+  return list;
+}
 
 /** A file's text on a branch, or null when it is not there. */
-export async function readFile(cfg: GhConfig, branch: string, path: string, f: Fetch = fetch): Promise<string | null> {
+export async function readFile(cfg: ReadCfg, branch: string, path: string, f: Fetch = fetch): Promise<string | null> {
+  if (!cfg.token) return publicFile(cfg, branch, path, f);
   const r = await f(`${API}/repos/${cfg.repo}/contents/${path}?ref=${encodeURIComponent(branch)}`, {
     headers: { authorization: `Bearer ${cfg.token}`, accept: "application/vnd.github.raw", "x-github-api-version": "2022-11-28" },
     signal: AbortSignal.timeout(20_000),
@@ -36,7 +136,8 @@ export async function readFile(cfg: GhConfig, branch: string, path: string, f: F
 }
 
 /** The files directly in a folder on a branch (name, path, sha), or [] when the folder is not there. */
-export async function listDir(cfg: GhConfig, branch: string, path: string, f: Fetch = fetch): Promise<Array<{ name: string; path: string; sha: string }>> {
+export async function listDir(cfg: ReadCfg, branch: string, path: string, f: Fetch = fetch): Promise<DirEntry[]> {
+  if (!cfg.token) return publicDir(cfg, branch, path, f);
   const r = await f(`${API}/repos/${cfg.repo}/contents/${path}?ref=${encodeURIComponent(branch)}`, {
     headers: { authorization: `Bearer ${cfg.token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
     signal: AbortSignal.timeout(20_000),

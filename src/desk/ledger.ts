@@ -1,9 +1,13 @@
 // Persistent state of manual (owner-reported) accounts: one JSON file per account under DESK_STATE_DIR (default
 // state/desk/), written atomically (temp file + rename). Optionally mirrored to Upstash when KV_REST_API_* is set.
+// This is the one home for an account's live balance: an account's lastRead (radar/desk-accounts.json, the owner's
+// dashboard read) only seeds a new ledger, or replaces its figures when the read is newer and no position is open.
+// Everything else reads balances from here, through the store's copy (src/desk/balances.ts).
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FEE } from "../journal/firms.ts";
 import { RedisKv, type Kv } from "../journal/store.ts";
+import { ledgerKey } from "./balances.ts";
 import { loadAccounts } from "./rules.ts";
 import { dayStart } from "./risk.ts";
 import type { AccountState, DeskAccount, OpenPosition, Ticket } from "./types.ts";
@@ -60,7 +64,7 @@ function save(c: LedgerCtx, s: LedgerState): LedgerState {
   const tmp = `${f}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(s, null, 2));
   renameSync(tmp, f);
-  mirrorOf(c)?.set(`desk:state:${s.accountId}`, s).catch(() => {});
+  mirrorOf(c)?.set(ledgerKey(s.accountId), s).catch(() => {});
   return s;
 }
 

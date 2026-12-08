@@ -1,5 +1,5 @@
 # The radar watch (docs/radar-watch.md): one small always-on service that measures every 5 minutes, serves GET /healthz
-# on $PORT (8080), writes a file to signals/ on main when a signal fires and wakes the "tradespace events" routine. Build context is the repo root. Plain container, env config
+# on $PORT (8080), queues fired signals in the desk's store and wakes the "tradespace events" routine. Build context is the repo root. Plain container, env config
 # only: runs the same on Fly.io, Railway, Coolify or any Docker host. Same image shape as scan.Dockerfile.
 FROM oven/bun:1.4.3
 WORKDIR /app

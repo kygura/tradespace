@@ -3,11 +3,19 @@ name: ledger
 # The hourly git copy of the desk's history: the setups inbox (his setups, fills, closes, annotations and the
 # routine's reads), the account modes and the desk's setups log, from Upstash to JSON files on the `ledger` branch.
 # Upstash stays the source of truth; nothing here trades. Repo secrets: KV_REST_API_URL (or a repo variable),
-# KV_REST_API_TOKEN. A run with nothing new commits nothing.
+# KV_REST_API_TOKEN. A run with nothing new commits nothing. Once a day (03:41 UTC, or a manual run with `daily`) it
+# also copies the signal queue with its payloads, the routine's verdicts, the thesis ledger and the trade journal to
+# records/ (src/desk/ledger-export.ts --daily).
 on:
   workflow_dispatch:
+    inputs:
+      daily:
+        description: "Also copy the records (signals, verdicts, theses, journal)"
+        type: boolean
+        default: false
   schedule:
     - cron: "17 * * * *"
+    - cron: "41 3 * * *"
 
 permissions:
   contents: write
@@ -28,7 +36,8 @@ jobs:
         env:
           KV_REST_API_URL: ${{ secrets.KV_REST_API_URL || vars.KV_REST_API_URL }}
           KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
-        run: bun run src/desk/ledger-export.ts "$RUNNER_TEMP/ledger"
+          DAILY: ${{ github.event.schedule == '41 3 * * *' || inputs.daily == true }}
+        run: bun run src/desk/ledger-export.ts "$RUNNER_TEMP/ledger" $([ "$DAILY" = "true" ] && echo --daily)
       - name: Commit to the ledger branch
         run: |
           git config user.name "tradespace-ledger"
@@ -44,8 +53,12 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/wt/desk"
           cp "$RUNNER_TEMP"/ledger/*.json "$RUNNER_TEMP/wt/desk/"
+          if [ -d "$RUNNER_TEMP/ledger/records" ]; then
+            mkdir -p "$RUNNER_TEMP/wt/records"
+            cp "$RUNNER_TEMP"/ledger/records/*.json "$RUNNER_TEMP/wt/records/"
+          fi
           cd "$RUNNER_TEMP/wt"
-          git add desk
+          git add desk $( [ -d records ] && echo records )
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
-          git commit -m "ledger: desk history $(date -u +%Y-%m-%dT%H:%MZ)"
+          git commit -m "ledger: desk history$( [ -d records ] && echo ' and records') $(date -u +%Y-%m-%dT%H:%MZ)"
           git push origin HEAD:ledger

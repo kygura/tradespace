@@ -37,6 +37,20 @@ export function fakeUpstash(clock: () => number = Date.now) {
       result = e ? 1 : 0;
     } else if (cmd === "HGET") result = h.get(key!)?.get(val!) ?? null;
     else if (cmd === "HMGET") result = [val!, ...rest].map((field) => h.get(key!)?.get(field) ?? null);
+    else if (cmd === "HSET") {
+      const pairs = [val!, ...rest];
+      const map = h.get(key!) ?? new Map<string, string>();
+      let added = 0;
+      for (let i = 0; i + 1 < pairs.length; i += 2) {
+        if (!map.has(pairs[i]!)) added++;
+        map.set(pairs[i]!, pairs[i + 1]!);
+      }
+      h.set(key!, map);
+      result = added;
+    } else if (cmd === "HDEL") {
+      const map = h.get(key!);
+      result = [val!, ...rest].filter((f) => map?.delete(f)).length;
+    } else if (cmd === "HKEYS") result = [...(h.get(key!)?.keys() ?? [])];
     else if (cmd === "EVAL" && key === CAS_SCRIPT) {
       // ["EVAL", script, "1", KEYS[1], ARGV[1] expected, ARGV[2] next, ARGV[3] doc]
       const [k, expected, next, doc] = [rest[0]!, rest[1]!, rest[2]!, rest[3]!];

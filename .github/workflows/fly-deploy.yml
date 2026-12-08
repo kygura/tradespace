@@ -2,8 +2,8 @@ name: fly deploy
 
 # Redeploys the radar watch (fly.toml, app tradespace-radar-watch) when what its image contains changes.
 # The image (deploy/watch.Dockerfile) copies only package.json, tsconfig.json and src/. radar/ and narratives/ are read
-# from GitHub at runtime, and the watch commits to signals/ on main, so those paths are NOT listed here: a signal commit
-# or a routine edit must never trigger a deploy. Secrets live on Fly (deploy/fly-watch.sh); this workflow only needs
+# from GitHub at runtime, and with RADAR_PUBLISH_GIT=1 (off) the watch commits to signals/ on main, so those paths are
+# NOT listed here: a signal commit or a routine edit must never trigger a deploy. Secrets live on Fly (deploy/fly-watch.sh); this workflow only needs
 # the repo secret FLY_API_TOKEN (fly tokens create deploy -a tradespace-radar-watch).
 on:
   push:

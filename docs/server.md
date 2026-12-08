@@ -79,7 +79,7 @@ not on this server. With no `JOURNAL_PASSWORD` there is no owner and every comma
 |---|---|
 | Journal, theses, goals, signal queue, the scan's repeat state and lock, agent keys and audit, the novelty state | Upstash, as before |
 | The desk's ledger (one per account) | `DESK_STATE_DIR/<id>.json`, mirrored on every save to `desk:state:<id>`; restored at boot where the store's copy is newer |
-| The desk's `spend.json`, `THESIS.md`, `journal.md` (last 256 KB); the watch's `state/watch.json`, `state/novelty.json` | on disk, pushed to `server:file:<path>` every minute (loop `mirror`) and after every owner command; restored at boot where the disk has none or an older copy |
+| The desk's `spend.json`, `THESIS.md`, `journal.md` (last 256 KB); the watch's `watch.json`, `novelty.json` in `RADAR_STATE_DIR` (default `state/`; `/data/watch` on Ample, on the volume) | on disk, pushed to `server:file:<path>` when changed, every `SERVER_MIRROR_EVERY` (a timeframe, default `15m`; loop `mirror`) and after every owner command; restored at boot where the disk has none or an older copy. The watch's two keep their store names `server:file:state/watch.json` and `server:file:state/novelty.json` wherever `RADAR_STATE_DIR` puts them |
 | Which process runs each loop | `server:lease:<loop>` |
 
 Without `KV_REST_API_URL` / `KV_REST_API_TOKEN` (a local run) everything stays in files (`JOURNAL_DATA`, default
@@ -115,6 +115,8 @@ sensitive and Fly secrets are write-only, so no tool can copy them across.
 | `SCAN_TIMES`, `SCAN_ON_START`, `CRON_EXECUTE`, `PROPR_LIVE`, `EVAL_REFRESH`, `CYCLE` | the scan, as on Vercel (`api/server.ts`) |
 | `SESSION_END_TIMES`, `GOALS_TIMES` | the other two schedules |
 | `RADAR_INTERVAL_SEC`, `RADAR_TZ`, `RADAR_QUIET`, `RADAR_GITHUB_TOKEN`, `CLAUDE_ROUTINE_TOKEN`, `RADAR_PUBLISH_GIT` | the watch, as on Fly (`fly.toml`, `deploy/fly-watch.sh`) |
+| `RADAR_PUBLIC_READ=1`, `RADAR_PUBLIC_READ_CACHE` | without `RADAR_GITHUB_TOKEN`, read `radar/` and `narratives/` from the public repo's `main` with no token, new commits picked up within the cache (a timeframe, default `5m`); the deployed copy until the first read works (docs/radar-watch.md, Settings). Set on Ample |
+| `RADAR_STATE_DIR` | where the watch keeps `watch.json` and `novelty.json` (default `state`, relative to the working dir). On Ample `/data/watch`: the working dir is the release folder, replaced on every deploy |
 | `DESK_STATE_DIR`, `DESK_ACCOUNTS_PATH`, `DESK_DRY`, `DESK_*` | the desk (`docs/desk.md`) |
 | `ANTHROPIC_API_KEY`, `PROPR_API_KEY`, `PROPR_ACCOUNT_ID`, `THESIS_AGENT_KEY`, `RADAR_READ_KEY`, `TRADING_ENABLED`, `MAX_RISK_PCT`, … | as on Vercel |
 
@@ -137,9 +139,11 @@ The existing server (`srv_00956470`) already has a checkout at `/srv/tradespace`
    ```
    Optional, to serve the frontend from here too: `bun run build:web` in the same folder.
 2. **Secrets**: the owner sets them on the service (table above), at least `JOURNAL_PASSWORD`, `KV_REST_API_URL`,
-   `KV_REST_API_TOKEN`; then `ANTHROPIC_API_KEY`, `CLAUDE_ROUTINE_TOKEN`, `RADAR_GITHUB_TOKEN` as each loop moves.
+   `KV_REST_API_TOKEN`; then `ANTHROPIC_API_KEY`, `CLAUDE_ROUTINE_TOKEN` as each loop moves. `RADAR_GITHUB_TOKEN` is
+   not needed: `RADAR_PUBLIC_READ=1` reads the settings live without it, and it is only for writing signal files.
 3. **Start** with `ample_service_start`: directory `/srv/tradespace`, command `bun run server`, public, env
    `PORT=8080`, `PUBLIC_URL=https://<app>.ample.run`, `SERVER_NAME=ample`, `DESK_STATE_DIR=/data/desk`,
+   `RADAR_STATE_DIR=/data/watch`, `RADAR_PUBLIC_READ=1`,
    `RADAR_TZ=Atlantic/Canary`, `RADAR_QUIET=23:00-09:00`, and `SERVER_LOOPS=none` for the first start (see the cut-over).
    Background work no request waits on counts as idle on Ample after a minute: `PUBLIC_URL` is what keeps it awake
    (or `ample_server_keep_awake`). Rename the app to something recognisable ("Tradespace server").

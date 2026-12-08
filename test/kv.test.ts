@@ -228,3 +228,37 @@ describe("FileKv compare-and-set across processes", () => {
     expect(value).toEqual({ n: wins });
   }, 60_000);
 });
+
+for (const [name, make] of stores)
+  describe(`Kv hash (${name})`, () => {
+    test("hset, hmget, hdel and hkeys keep JSON values per field; a missing field reads null", async () => {
+      const kv = make(() => 1000);
+      await kv.hset("h", { a: { x: 1 }, b: [2] });
+      await kv.hset("h", { c: "three" });
+      expect(await kv.hmget("h", ["a", "c", "nope"])).toEqual([{ x: 1 }, "three", null]);
+      expect((await kv.hkeys("h")).sort()).toEqual(["a", "b", "c"]);
+      await kv.hdel("h", ["a", "nope"]);
+      expect((await kv.hkeys("h")).sort()).toEqual(["b", "c"]);
+      expect(await kv.hmget("empty", ["a"])).toEqual([null]);
+    });
+
+    test("more fields than one call carries go in several", async () => {
+      const kv = make(() => 1000);
+      const many = Object.fromEntries(Array.from({ length: 250 }, (_, i) => [`f${i}`, i]));
+      await kv.hset("h", many);
+      const got = await kv.hmget("h", Object.keys(many));
+      expect(got).toEqual(Object.values(many));
+    });
+  });
+
+test("RedisKv counts the bytes it sends and receives; storeBytes reports them since a mark", async () => {
+  const { storeBytes } = await import("../src/journal/store.ts");
+  const out0 = RedisKv.bytesOut, in0 = RedisKv.bytesIn;
+  const kv = new RedisKv("https://x.upstash.io", "t", "p:", fakeUpstash(() => 1000).f);
+  await kv.set("k", "x".repeat(1000));
+  await kv.get("k");
+  expect(RedisKv.bytesOut - out0).toBeGreaterThan(1000);
+  expect(RedisKv.bytesIn - in0).toBeGreaterThan(1000);
+  expect(storeBytes(out0, in0)).toMatch(/^store \d+\.\d+ MB out, \d+\.\d+ MB in$/);
+  expect(storeBytes(RedisKv.bytesOut, RedisKv.bytesIn)).toBe("");
+});

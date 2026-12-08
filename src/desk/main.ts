@@ -15,7 +15,7 @@ import { parseTimeframe } from "../timeframe.ts";
 import { thesisLevels } from "./levels.ts";
 import type { Narrative } from "../watch/narratives.ts";
 import { kvFromEnv, type Kv } from "../journal/store.ts";
-import { readVerdicts } from "../verdicts/record.ts";
+import { readVerdicts, VERDICT_KEY } from "../verdicts/record.ts";
 import { calibrationScaler } from "../verdicts/calibration.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 import { freshTakes, takeIntent, verdictKey } from "./verdicts.ts";
@@ -25,7 +25,7 @@ import { loadNarratives } from "../narratives-load.ts";
 import { emptyState, scan, type State } from "../scan.ts";
 import { hlCandles, hlMids } from "../sources/hyperliquid.ts";
 import { hlDex, parseAssets } from "../watch/assets.ts";
-import { listSignals } from "../watch/queue.ts";
+import { listSignals, QUEUE_KEY } from "../watch/queue.ts";
 import type { MessagesStream } from "../research/claude.ts";
 import { sendAll, sinksFromEnv } from "./alerts.ts";
 import { brokerFactory } from "./broker.ts";
@@ -61,10 +61,17 @@ export function liveMarket(env: Env, cfg: Pick<LoopConfig, "scanMin">, coins: st
   let cached: Radar | null = null;
   let state: State = emptyState();
   const kv = env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL ? kvFromEnv(env) : null;
+  // The queue is read again only when its version moved since the last read (one small command otherwise).
+  let seen: { version: number; list: RadarSignal[] } | null = null;
   const signals = async (): Promise<RadarSignal[]> => {
     if (!kv) return [];
+    const version = await kv.version(QUEUE_KEY).catch(() => -1);
+    if (seen && version >= 0 && version === seen.version) return seen.list;
     const r = await listSignals(kv, { limit: 30, brief: true }).catch(() => null);
-    return (r?.items ?? []).filter((x) => !coins.length || !x.coin || coins.includes(x.coin)).map((x) => ({ id: x.id, ts: x.ts, coin: x.coin, kind: x.kind, severity: x.severity, text: x.text }));
+    if (!r) return seen?.list ?? [];
+    const list = r.items.filter((x) => !coins.length || !x.coin || coins.includes(x.coin)).map((x) => ({ id: x.id, ts: x.ts, coin: x.coin, kind: x.kind, severity: x.severity, text: x.text }));
+    if (version >= 0) seen = { version, list };
+    return list;
   };
   return {
     mids: () => hlMids(),
@@ -371,10 +378,17 @@ export function inboxDeps(d: Pick<Desk, "env" | "kv" | "ctx" | "sinks" | "dry" |
 }
 
 const VERDICT_POLL_MS = 120_000;
+/** The frame documents change when the routine rewrites them (at most every 15m); a 5m re-read keeps the snapshot
+ * fresh without a store read on every poll. DESK_FRAMES_EVERY takes a timeframe (5m, 15m). */
+export const FRAMES_EVERY_DEFAULT_MIN = 5;
 /** The desk's liveness in its store: GET /api/desk/heartbeat reads it and calls it stale after HEARTBEAT_STALE_MS. */
 export const HEARTBEAT_KEY = "desk:heartbeat";
 const HEARTBEAT_EVERY_MS = 60_000;
 let lastVerdictRead = 0;
+/** The verdict document's version as last read: the full document is only read again once it moves. A take only ever
+ * goes stale with time, never fresh, so an unchanged document has nothing new to ticket. */
+let verdictVersion: number | null = null;
+let framesReadAt = 0;
 
 /** Poll until something wants a look. A poll that fails is retried at the next one. */
 /** DESK_BREAKEVEN_R: every new entry ticket gets a breakeven plan this many R into profit (unset or 0: only on request). */
@@ -422,13 +436,21 @@ async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed
       }
       if (d.ctx.now() - lastVerdictRead >= VERDICT_POLL_MS) {
         lastVerdictRead = d.ctx.now();
-        await ticketTakes(d).catch((e) => console.error("verdicts:", (e as Error).message));
+        const ver = d.kv && d.cfg.decider === "routine" ? await d.kv.version(VERDICT_KEY).catch(() => null) : null;
+        if (ver == null || ver !== verdictVersion) {
+          const ok = await ticketTakes(d).then(() => true, (e) => (console.error("verdicts:", (e as Error).message), false));
+          if (ok) verdictVersion = ver;
+        }
       }
       if (inbox) {
         const lines = await runInbox(inbox, mids).catch((e) => [`inbox pass failed: ${(e as Error).message}`]);
         for (const l of lines) d.ctx.journal(l);
       }
-      await refreshFrames(d, frames);
+      const framesEvery = tfEnv(d.env, ["DESK_FRAMES_EVERY"], FRAMES_EVERY_DEFAULT_MIN, 1, 60) * 60_000;
+      if (d.ctx.now() - framesReadAt >= framesEvery) {
+        framesReadAt = d.ctx.now();
+        await refreshFrames(d, frames);
+      }
       const radar = await d.ctx.market.radar().catch(() => null);
       const states = d.ctx.book.states();
       const atr = Object.fromEntries(Object.entries(radar?.features ?? {}).map(([c, f]) => [c, f.atr1h]));

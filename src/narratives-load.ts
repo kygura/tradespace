@@ -1,13 +1,15 @@
 // The open narratives for the scan (src/watch/narratives.ts): narratives/<slug>.json on the default branch.
 //
 // With RADAR_GITHUB_TOKEN (the watch's read-write token) they are read from GitHub at scan time, so a narrative committed
-// a minute ago is in the next scan. Without it they come from the narratives/ folder next to the code: on Vercel that is
-// the deployed copy, which a commit to narratives/ redeploys (vercel.json). Never throws: the note says what was read.
+// a minute ago is in the next scan. Without it, RADAR_PUBLIC_READ=1 reads the public repo with no token (within
+// RADAR_PUBLIC_READ_CACHE, default 5m, of the last commit; src/watch/publish.ts). Otherwise, or when GitHub fails, they
+// come from the narratives/ folder next to the code: on Vercel that is the deployed copy, which a commit to narratives/
+// redeploys (vercel.json). Never throws: the note says what was read.
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Fetch } from "./http.ts";
 import { parseNarrative, type Narrative } from "./watch/narratives.ts";
-import { ghConfig, listDir, readFile } from "./watch/publish.ts";
+import { ghReadConfig, ghReadLabel, listDir, readFile } from "./watch/publish.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -26,12 +28,12 @@ export async function loadNarratives(env: Env, f: Fetch = fetch): Promise<Loaded
     if (r.narrative) list.push(r.narrative);
     else if (r.problem) problems.push(r.problem);
   };
-  const gh = ghConfig(env);
+  const gh = ghReadConfig(env);
   if (gh) {
     try {
       const files = (await listDir(gh, gh.branch, "narratives", f)).filter((x) => x.name.endsWith(".json"));
       for (const x of files) add(await readFile(gh, gh.branch, x.path, f), x.name);
-      return { list, note: summary(list, problems, `github ${gh.branch}`) };
+      return { list, note: summary(list, problems, ghReadLabel(gh)) };
     } catch (e) {
       // Fall through to the deployed copy rather than scan without narratives.
       problems.push(`github: ${e instanceof Error ? e.message : String(e)}`);

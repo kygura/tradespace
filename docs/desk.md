@@ -56,8 +56,9 @@ a wake goes on the signal queue as one `desk_wake` item (high when a trigger is 
 snapshot in its detail, and the watch wakes the "tradespace events" routine with it through the routine's API trigger,
 which runs on the owner's plan usage, not API credits. A high one wakes past the 10-minute floor; watch signals are not
 re-sent (the watch already queued them) and a review or a startup with nothing open is skipped. The fingerprint gate and
-`DESK_MAX_DECISIONS_PER_HOUR` still hold (open-risk triggers exempt). Every 2 minutes the loop reads the routine's
-verdicts (`signals:verdicts`): a fresh `take` (under 30 minutes old) with a kill and a target goes through the guards and
+`DESK_MAX_DECISIONS_PER_HOUR` still hold (open-risk triggers exempt). Every 2m the loop checks the version of the
+routine's verdicts (`signals:verdicts`, one small command) and reads the document only when it moved (a take only
+goes stale with time, never fresh, so an unchanged document has nothing new): a fresh `take` (under 30 minutes old) with a kill and a target goes through the guards and
 sizing below as a limit at the better of the mark it was judged at and the mid, one ticket per enabled account; a take
 without both levels is journaled as not ticketed. The routine decides; code sizes and refuses.
 
@@ -130,9 +131,29 @@ Journal's plan form, and places what he wants by hand. The routine reads it with
    The running loop sees the changed book at its next poll and wakes the decider (to manage the new position).
    Sync the balance from the dashboard now and then: fees and funding drift the ledger's estimate.
 
-## Propr accounts come from its API
+## Where a balance lives
 
-Propr accounts are not written into `radar/desk-accounts.json`. With `PROPR_API_KEY` set, the desk reads every active
+The desk ledger is the one home for an account's live balance: `DESK_STATE_DIR/<id>.json`, mirrored on every save to
+`desk:state:<id>` in the store. An account's `lastRead` in `radar/desk-accounts.json` (the owner's dashboard read) only
+seeds a new ledger, and replaces its figures when the read is newer and the account is flat; `bun run desk balance`
+and `POST /api/desk/balance` set it directly. Everything else that shows a balance reads the ledger's copy in the store
+through `src/desk/balances.ts`, and says where the number came from (the ledger, the dashboard read before the desk has
+written a ledger, or the starting size): the journal's `/api/state` (`desk.accounts`, the web app's Accounts page) and,
+through the desk's own account view (`desk:inbox:state`), the agent's `setups_inbox` tool. The journal's own per-firm
+balance (`stats`, from logged trades, one `breakout` and one `propr`) is legacy: it cannot tell two Breakout accounts
+apart and is kept only for the gate's per-firm checks until those move to the desk.
+
+## Propr accounts: by hand, or from its API
+
+Today (since 8 Dec 2026) the one Propr account, **Propr 10K Pro** (`propr-10k-pro`, Propr's Explorer 1-Step Pro, bought
+7 Dec 2026 and paid in USDC), is listed in `radar/desk-accounts.json` by hand with the `propr-eval` profile: manual
+broker (tickets to the phone, like Breakout, and dry while `DESK_DRY=1`), rules from platform `propr` and plan `pro`
+(12% target, 5% static floor on equity with open positions counted, 3% daily loss from the 00:00 UTC closed balance,
+no time limit). Its ledger starts at its size, $10,000, until a dashboard read or `desk balance` says otherwise. The
+`propr` block's `fromApi` is off: the loader refuses hand-listed Propr accounts while it is on, since the API would
+list the same account again.
+
+With `fromApi` on, Propr accounts are not written into `radar/desk-accounts.json`. With `PROPR_API_KEY` set, the desk reads every active
 challenge and funded account the key can see (`GET /challenge-attempts`, then `GET /accounts/{id}` for the balance), at
 start and every hour (`src/desk/propr-accounts.ts`). Those two reads are the only calls it makes for this, so listing
 accounts can never place, change or cancel an order. Each account gets:
@@ -203,6 +224,7 @@ How the thesis fits with the HTF and LTF documents: propr-desk had one `THESIS.m
 | `DESK_QUALITY`, `DESK_LEVEL_TOL_PCT`, `DESK_MIN_ENTRY_OFFSET_PCT`, `DESK_MIN_CONFIDENCE`, `DESK_CATALYST_HOURS` | on, 0.15, 0.1, 2, 12h | The entry quality gate: an entry must sit within the tolerance of a thesis level or a real 4h/daily swing, at least the offset away from the mid, and score at least the minimum confidence. `DESK_QUALITY=off` turns the gate off. |
 | `DESK_RISK_RUNGS` | `0.5,0.75,1,1,1` | Risk multipliers for confidence rungs 1 to 5. An account's `policy.riskRungs` overrides it. A rung only ever shrinks risk; it never raises it. |
 | `DESK_BREAKEVEN_R` | — | When set (0.5 to 5), every entry gets a breakeven plan this many R into profit, unless `breakeven_at` is given. |
+| `DESK_FRAMES_EVERY` | 5m | How often the poll re-reads the HTF / LTF documents the routine writes (a timeframe). They change at most once per frame cadence, so a re-read every 1m poll only spent store bandwidth. |
 | `DESK_CHASE_SLIP_PCT`, `DESK_CHASE_MAX_PCT`, `DESK_CHASE_MAX_TIME` | 0.05, 0.4, 20m | Chase entries: how far through the mid the limit sits, how far price may run from the first chase price, and how long a chase lasts (a timeframe such as `15m` or `1h`). |
 | `DESK_APPROACH_ATR`, `DESK_SOFT_PERSIST`, `DESK_SOFT_COOLDOWN`, `DESK_SESSION_REACT_AFTER` | 0.5, 1, 30m, 30m | Wake tuning starting points: level approaches within this many ATR, how many polls a soft trigger must hold, the gap between two soft wakes, and the delay of a session-open reaction wake. The decider may move them twice per UTC day within fixed bounds (`tune_wakes`). |
 | `PROPR_*`, `TRADING_ENABLED` | — | Only for a Propr account: see above and README, "Propr executor". |

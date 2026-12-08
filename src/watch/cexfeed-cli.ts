@@ -15,7 +15,7 @@ import { kvFromEnv } from "../journal/store.ts";
 import { defaultAssets, parseAssets, type Asset } from "./assets.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Fetch } from "../http.ts";
-import { CEX_FEED_KEY, fetchCexFeed, isCexFeed, type CexFeed } from "./cexfeed.ts";
+import { CEX_FEED_1H_KEY, CEX_FEED_KEY, fetchCexFeed, isCexFeed, isCexFeedHourly, mergeFeed, splitFeed, type CexFeed } from "./cexfeed.ts";
 export { standbyFeedOn } from "./cexfeed.ts";
 import { ghConfig, readFile } from "./publish.ts";
 
@@ -57,13 +57,19 @@ export function createFeedWriter(o: { env: Record<string, string | undefined>; k
   let prev: CexFeed | null = null;
   let loaded = false;
   let lastAt: number | null = null;
+  /** The hourly series' time as last written, so they go to the store once an hour, not every pass. */
+  let hourlyAt: string | null = null;
   return {
     lastAt: () => lastAt,
     async pass(now = Date.now()) {
       if (!loaded) {
         loaded = true;
         const v = await o.kv.get(CEX_FEED_KEY).catch(() => null);
-        if (isCexFeed(v)) prev = v;
+        if (isCexFeed(v)) {
+          const h = v.oi1hAt ? await o.kv.get(CEX_FEED_1H_KEY).catch(() => null) : null;
+          prev = mergeFeed(v, isCexFeedHourly(h) ? h : null);
+          if (isCexFeedHourly(h) && h.at === v.oi1hAt) hourlyAt = h.at;
+        }
       }
       const coins = (await assetsOf(o.env)).filter((a) => a.cex).map((a) => a.symbol);
       const doc = await fetchCexFeed(coins, o.fetch ?? fetch, now, prev);
@@ -71,7 +77,12 @@ export function createFeedWriter(o: { env: Record<string, string | undefined>; k
         say(`cexfeed nothing read, kept the last document: ${summary(doc)}`);
         return null;
       }
-      await o.kv.set(CEX_FEED_KEY, doc);
+      const { main, hourly } = splitFeed(doc);
+      if (hourly && hourly.at !== hourlyAt) {
+        await o.kv.set(CEX_FEED_1H_KEY, hourly);
+        hourlyAt = hourly.at;
+      }
+      await o.kv.set(CEX_FEED_KEY, main);
       prev = doc;
       lastAt = now;
       say(`cexfeed ${summary(doc)}`);

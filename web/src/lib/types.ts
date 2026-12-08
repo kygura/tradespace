@@ -99,6 +99,28 @@ export interface DeskState {
   theses?: Thesis[]
   /** Whether research is on and when the latest note and review were written. Absent on an older server. */
   research?: ResearchStatus | null
+  /** Each desk account's balance, from the desk ledger (src/desk/balances.ts): the one home for balances. Absent on an
+   * older server. */
+  desk?: { accounts: DeskBalance[]; error: string | null }
+}
+
+/** One desk account's balance and where it came from: the desk ledger, the owner's dashboard read it starts from (seed),
+ * or the starting size. */
+export interface DeskBalance {
+  id: string
+  label: string
+  platform: 'breakout' | 'propr'
+  plan: string
+  stage: 'eval' | 'funded'
+  size: number
+  enabled: boolean
+  balance: number
+  equity: number
+  dayStartBalance: number
+  openPositions: number
+  at: string | null
+  source: 'ledger' | 'seed' | 'size'
+  from: string
 }
 
 export interface DraftFields {

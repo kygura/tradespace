@@ -11,8 +11,8 @@
 version = 1
 project = "tradespace"
 
-# Everything that must survive a deploy: the desk ledger, later the watch and scan state. Release directories are
-# replaced on every deploy, so state lives here. (Ample's keys: service, mount_path, size_mb.)
+# Everything that must survive a deploy: the desk ledger (/data/desk) and the watch's state (/data/watch). Release
+# directories are replaced on every deploy, so state lives here. (Ample's keys: service, mount_path, size_mb.)
 [volumes.data]
 service = "desk"
 mount_path = "/data"
@@ -32,7 +32,7 @@ public = true
 health_path = "/healthz"
 install = "bun install --frozen-lockfile --production"
 build = "true"
-start = "mkdir -p /data/desk && bun run server"
+start = "mkdir -p /data/desk /data/watch && bun run server"
 
 # DESK_DECIDER = "routine": the desk calls no model. Its wakes go on the signal queue as `desk_wake` items and the watch
 # wakes the "tradespace events" routine with them (plan usage, not API credits); the routine's take verdicts come back
@@ -49,6 +49,11 @@ start = "mkdir -p /data/desk && bun run server"
 SERVER_LOOPS = "desk,watch"
 SERVER_NAME = "ample"
 DESK_STATE_DIR = "/data/desk"
+# The watch keeps watch.json and novelty.json on the volume too (the release folder is replaced on every deploy).
+RADAR_STATE_DIR = "/data/watch"
+# No RADAR_GITHUB_TOKEN here: read radar/ and narratives/ from the public repo's main without one, so a commit is in
+# use within RADAR_PUBLIC_READ_CACHE (default 5m) instead of at the next deploy. The deployed copy is the fallback.
+RADAR_PUBLIC_READ = "1"
 DESK_DECIDER = "routine"
 DESK_DRY = "1"
 RADAR_INTERVAL_SEC = "300"
