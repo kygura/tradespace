@@ -4,7 +4,7 @@
   "status": "open",
   "horizon": "short",
   "outcome": "Wed Dec 9 19:00 UTC FOMC raises the funds target by 25bp or more (3.75-4.00 to 4.00-4.25 or higher)",
-  "odds": 0.98,
+  "odds": 0.99,
   "assets": [
     {
       "symbol": "BTC",
@@ -48,6 +48,11 @@
       "at": "2026-12-07",
       "note": "17:20 UTC radar wake (alt 1h drops, SP500 and XYZ100 range breaks). Macro block 12-07: Polymarket ($117.1M) +25bp 97.5%, hold 1.6%, hike 98.3%; 2Y 4.86, 10Y live 5.01, DXY 4w +2.9%, risk-off tells 3/5 on. No tell has shown. Odds 0.97 to 0.98.",
       "odds": 0.98
+    },
+    {
+      "at": "2026-12-08",
+      "note": "19:40 UTC radar wake (wire_shock quantum/AI rerun, LTF due). Macro block 12-08: Polymarket ($130.7M) +25bp 98.0%, hike 98.9%, cut 0.2%; 2Y 4.79 (4w +28bp), DXY 4w +2.4%, risk-off tells 4/5 on. No tell against. Odds 0.98 to 0.99.",
+      "odds": 0.99
     }
   ]
 }
