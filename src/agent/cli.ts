@@ -2,13 +2,13 @@
 // Agent API admin, against the same store the server uses (Upstash Redis when KV_REST_API_URL / KV_REST_API_TOKEN are
 // set, e.g. after `vercel env pull`; local JSON files otherwise).
 //
-//   bun run agent key create <name> <scope,scope>   prints the key once
+//   bun run agent key create <name> <scope,scope>   prints the key once (the desk's Agent keys page does the same)
 //   bun run agent key list
 //   bun run agent key revoke <id>
 //   bun run agent audit [n]                         newest audit rows
 //   bun run agent seed [--url https://... --key tsk_...]
 //       posts the first lessons through the edit pass: straight into the store, or over REST to a deployment
-import { KeyStore, SCOPES, readAudit } from "../core/auth.ts";
+import { KeyStore, SCOPES, auditKeyChange, readAudit } from "../core/auth.ts";
 import { claudeEditor } from "../core/editor.ts";
 import { AgentJournal, parseAddInput } from "../core/journal.ts";
 import { kvFromEnv } from "../journal/store.ts";
@@ -29,12 +29,18 @@ async function main() {
     if (sub === "create") {
       if (!a || !b) throw new Error(`usage: key create <name> <scopes>, scopes from ${SCOPES.join(", ")}`);
       const { key, record } = await keys.create(a, b.split(","));
+      await auditKeyChange(kv, "cli", "key_create", record);
       console.log(JSON.stringify(record, null, 2));
       console.log(`\nKey (shown once, store it in the agent's secret settings):\n${key}`);
       return;
     }
     if (sub === "list") return console.log(JSON.stringify(await keys.list(), null, 2));
-    if (sub === "revoke") return console.log((await keys.revoke(a ?? "")) ? `revoked ${a}` : `no live key ${a}`);
+    if (sub === "revoke") {
+      const rec = (await keys.list()).find((k) => k.id === a);
+      const ok = await keys.revoke(a ?? "");
+      if (ok && rec) await auditKeyChange(kv, "cli", "key_revoke", rec);
+      return console.log(ok ? `revoked ${a}` : `no live key ${a}`);
+    }
     throw new Error("usage: key create|list|revoke");
   }
   if (cmd === "audit") return console.log(JSON.stringify(await readAudit(kv, Number(rest[0]) || 20), null, 2));

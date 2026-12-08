@@ -235,3 +235,23 @@ export const goalsApi = {
   chat: (id: string, text: string) => api<{ reply: string; changes: string[]; goal: GoalDoc }>(`/api/goals/${encodeURIComponent(id)}/chat`, { body: { text } }),
   remove: (id: string) => api<{ ok: true }>(`/api/goals/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 }
+
+// ---- Agent keys (src/core/auth.ts): bearer keys for the agent API and the MCP connector. His session only. ----
+
+export type AgentScope = 'journal:read' | 'journal:write' | 'trade:read' | 'trade:execute'
+
+export interface AgentKeyView {
+  id: string
+  name: string
+  scopes: AgentScope[]
+  created_at: string
+  revoked_at: string | null
+  last_used_at?: string | null
+}
+
+export const agentKeys = {
+  list: () => api<{ keys: AgentKeyView[]; scopes: AgentScope[] }>('/api/agent-keys'),
+  /** The plain key comes back here once and is never readable again. */
+  create: (b: { name: string; scopes: AgentScope[]; confirm_execute?: boolean }) => api<{ key: string; record: AgentKeyView }>('/api/agent-keys', { body: b }),
+  revoke: (id: string) => api<{ keys: AgentKeyView[] }>(`/api/agent-keys/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: {} }),
+}

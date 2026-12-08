@@ -9,6 +9,7 @@ import { Journal } from './pages/Journal'
 import { Accounts } from './pages/Accounts'
 import { Theses } from './pages/Theses'
 import { Regime } from './pages/Regime'
+import { AgentKeys } from './pages/AgentKeys'
 
 // Performance pulls in Recharts: its own chunk, fetched when the screen first opens.
 const Performance = lazy(() => import('./pages/Performance').then((m) => ({ default: m.Performance })))
@@ -92,6 +93,7 @@ function Root() {
           }
         />
         <Route path="/accounts" element={<WithState>{(s) => <Accounts state={s} />}</WithState>} />
+        <Route path="/keys" element={<AgentKeys />} />
         <Route path="*" element={<Navigate to="/today" replace />} />
       </Routes>
     </AppShell>

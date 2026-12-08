@@ -8,6 +8,7 @@
 // No timers: the Propr read (every 60 s at most) and the regime read (hourly) run when the page asks for its state and
 // they're due, and their results are kept in the store, so a cold instance starts from the last read.
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { KeyStore, SCOPES, auditKeyChange } from "../core/auth.ts";
 import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
 import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type Trade } from "./engine.ts";
 import { limitsNow, pendingLoosen, rulesText, saveLimits } from "./limits.ts";
@@ -438,6 +439,37 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     if (method === "GET" && path === "/api/state") {
       await freshen();
       return json(await fullState());
+    }
+
+    // ---------- Agent keys (src/core/auth.ts): the same create, list and revoke as `bun run agent key`, from the page ----------
+    // His password session only. The plain key is in the create answer once and never stored or logged; a key that can
+    // place trades (trade:execute) needs confirm_execute, so it is never made by a stray click.
+
+    if (path === "/api/agent-keys" || path.startsWith("/api/agent-keys/")) {
+      if (!owner(req)) return bad("Only your signed-in session can manage agent keys (set JOURNAL_PASSWORD).", 403);
+      const keys = new KeyStore(journal.kv);
+      if (method === "GET" && path === "/api/agent-keys") return json({ keys: (await keys.list()).reverse(), scopes: SCOPES });
+      if (method === "POST" && path === "/api/agent-keys") {
+        const b = ((await req.json().catch(() => null)) ?? {}) as { name?: unknown; scopes?: unknown; confirm_execute?: unknown };
+        const scopes = Array.isArray(b.scopes) ? b.scopes.map(String) : [];
+        if (scopes.includes("trade:execute") && b.confirm_execute !== true) return bad("A key with trade:execute can place real orders: confirm it on the page first.");
+        let made: Awaited<ReturnType<KeyStore["create"]>>;
+        try {
+          made = await keys.create(String(b.name ?? ""), scopes);
+        } catch (e) {
+          return bad(e instanceof Error ? e.message : String(e));
+        }
+        await auditKeyChange(journal.kv, "web", "key_create", made.record);
+        return json(made, 201);
+      }
+      const m = /^\/api\/agent-keys\/([0-9a-f]{10})\/revoke$/.exec(path);
+      if (method === "POST" && m) {
+        const rec = (await keys.list()).find((k) => k.id === m[1]);
+        if (!(await keys.revoke(m[1]!))) return bad(rec ? "That key is already revoked." : "No such key.", 404);
+        await auditKeyChange(journal.kv, "web", "key_revoke", rec!);
+        return json({ keys: (await keys.list()).reverse() });
+      }
+      return bad("Not found", 404);
     }
 
     if (method === "GET" && path === "/api/today") {
