@@ -1,0 +1,34 @@
+name: chain
+
+# The on-chain collector's fallback (docs/chain.md). The desk's server collects desk:chain every 4h (the "chain" loop in
+# src/server/main.ts). This job checks every 1h and collects only when that document is missing or older than
+# CHAIN_FALLBACK_AFTER (default 5h): the server is down, or its last pass failed. Otherwise it reads one key and exits.
+# What it writes is marked by "action". No key is read but the store's; the sources need none.
+on:
+  schedule:
+    - cron: "35 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chain
+  cancel-in-progress: false
+
+jobs:
+  fallback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Collect desk:chain if the server's copy is stale
+        env:
+          KV_REST_API_URL: ${{ secrets.KV_REST_API_URL || vars.KV_REST_API_URL }}
+          KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
+          BGEOMETRICS_TOKEN: ${{ secrets.BGEOMETRICS_TOKEN }}
+          CHAIN_EVERY: ${{ vars.CHAIN_EVERY }}
+          CHAIN_FALLBACK_AFTER: ${{ vars.CHAIN_FALLBACK_AFTER }}
+        # A failed collection fails the job (exit 1), so it shows red on the Actions tab.
+        run: bun run src/chain/cli.ts --fallback

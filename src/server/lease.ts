@@ -7,7 +7,7 @@
 // exactly one wins. A holder that dies stops renewing and its lease is free once `until` passes.
 import type { Kv } from "../journal/store.ts";
 
-export const LOOPS = ["watch", "scan", "desk", "session-end", "goals"] as const;
+export const LOOPS = ["watch", "scan", "desk", "session-end", "goals", "chain"] as const;
 export type LoopName = (typeof LOOPS)[number];
 
 export interface Lease {
