@@ -12,6 +12,9 @@ export type KeyView = Omit<ApiKey, "hash">;
 
 const KEYS = "agent:keys";
 const AUDIT = "agent:audit";
+/** When each key last opened the agent API: one small entry per key, so a call never rewrites the key list (a stale
+ * rewrite could undo a revoke made at the same moment). */
+const USED = "agent:key-used:";
 export const AUDIT_MAX = 5000;
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -32,8 +35,11 @@ export class KeyStore {
     const v = await this.kv.get(KEYS);
     return Array.isArray(v) ? (v as ApiKey[]) : [];
   }
+  /** The keys without their hashes, each with when it last opened the agent API (null: never, or before this was kept). */
   async list(): Promise<KeyView[]> {
-    return (await this.all()).map(view);
+    const all = await this.all();
+    const used = await Promise.all(all.map((k) => this.kv.get(USED + k.id).catch(() => null)));
+    return all.map((k, i) => ({ ...view(k), last_used_at: typeof used[i] === "string" ? (used[i] as string) : (k.last_used_at ?? null) }));
   }
   /** A new key. The plain key is returned once and never stored. */
   async create(name: string, scopes: string[], now = Date.now()): Promise<{ key: string; record: KeyView }> {
@@ -62,11 +68,14 @@ export class KeyStore {
     if (!rec || rec.revoked_at) return null;
     const a = Buffer.from(sha(m[1]!), "hex");
     const b = Buffer.from(rec.hash, "hex");
-    return a.length === b.length && timingSafeEqual(a, b) ? view(rec) : null;
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+    // Best effort: a failed write must not turn away a good key.
+    await this.kv.set(USED + rec.id, new Date().toISOString()).catch(() => {});
+    return view(rec);
   }
 }
 
-export type AuditRow = { at: string; key_id: string | null; key_name: string | null; via: "rest" | "mcp" | "cron"; tool: string; args: unknown; ok: boolean; status: number; result: unknown; ms: number };
+export type AuditRow = { at: string; key_id: string | null; key_name: string | null; via: "rest" | "mcp" | "cron" | "web" | "cli"; tool: string; args: unknown; ok: boolean; status: number; result: unknown; ms: number };
 
 const SECRET_KEYS = /key|token|secret|password|authorization/i;
 /** Args and results as stored: secret-looking fields dropped, long text cut, the whole row kept small. */
@@ -97,3 +106,9 @@ export async function audit(kv: Kv, row: AuditRow): Promise<void> {
 }
 
 export const readAudit = (kv: Kv, n = 100) => kv.list(AUDIT, n);
+
+/** A key made or revoked by hand (the desk's Agent keys page, or `bun run agent key`), in the same audit log. Never the
+ * plain key: the row holds the id, the name and the scopes. */
+export async function auditKeyChange(kv: Kv, via: "web" | "cli", action: "key_create" | "key_revoke", rec: { id: string; name: string | null; scopes?: Scope[] }, ok = true): Promise<void> {
+  await audit(kv, { at: new Date().toISOString(), key_id: rec.id, key_name: rec.name, via, tool: action, args: { name: rec.name, ...(rec.scopes ? { scopes: rec.scopes } : {}) }, ok, status: ok ? 200 : 404, result: { id: rec.id }, ms: 0 });
+}

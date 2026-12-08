@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { useNavigate } from 'react-router'
 import { THEMES, useTheme } from '../themes/registry'
 
 // AppMenu — the top bar's overflow: theme choice and sign out. Replaces the
@@ -11,6 +12,7 @@ export function AppMenu({ passwordRequired, onSignOut }: { passwordRequired: boo
   const root = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const id = useId()
+  const navigate = useNavigate()
 
   useEffect(() => {
     if (!open) return
@@ -85,6 +87,18 @@ export function AppMenu({ passwordRequired, onSignOut }: { passwordRequired: boo
           {passwordRequired && (
             <>
               <div role="separator" className="my-1 border-t border-border-subtle" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false)
+                  navigate('/keys')
+                }}
+                className={`${item} text-text-secondary hover:text-text-primary`}
+              >
+                <span aria-hidden className="inline-block w-1.5 h-1.5 flex-shrink-0" />
+                <span className="font-control [text-transform:var(--control-case)] tracking-[var(--control-tracking)] font-[number:var(--control-weight)]">Agent keys</span>
+              </button>
               <button
                 type="button"
                 role="menuitem"
