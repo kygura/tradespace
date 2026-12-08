@@ -19,6 +19,13 @@ import { deskWindowsBlock, entryGate, type EntryGate } from "./windows.ts";
 import type { Narrative } from "../watch/narratives.ts";
 import { pickRung, rungScale } from "./confidence.ts";
 import { assessEntry, type QualityCfg } from "./quality.ts";
+import { atR, breakevenError, planForPosition, planForTicket, type BreakevenStore } from "./breakeven.ts";
+import { cancelGrounds, parseVerdict, reviewInput, verifyGrounds, type CancelGrounds } from "./cancel.ts";
+import { chasePrice, type ChaseCfg, type ChaseStore } from "./chase.ts";
+import { DECLINE_CHECKS, JUDGMENT_CHECKS, type DeclineCheck, type DutyRun } from "./duties.ts";
+import { parseBias } from "./levels.ts";
+import { planReclaim } from "./reclaim.ts";
+import { planTune, regimeOf, type WakeTuning } from "./wakes.ts";
 
 export interface GuardCfg {
   /** Stop at least this many 1h ATR14 from the entry. */
@@ -76,6 +83,21 @@ export interface DeskCtx {
   journalTail?: () => string;
   /** The open narratives (src/watch/narratives.ts), for the narrative factor. */
   narratives?: () => Promise<Narrative[]>;
+  /** Breakeven plans (breakeven.ts); `breakevenR`: every new entry ticket gets one at that many R (null: only on request). */
+  breakevens?: BreakevenStore;
+  breakevenR?: number | null;
+  /** Chases in flight (chase.ts); absent: no chase mode. `dry`: tickets are not recorded, so a chase is not re-priced. */
+  chases?: ChaseStore;
+  chaseCfg?: ChaseCfg;
+  dry?: boolean;
+  /** The wake settings the agent may tune (wakes.ts). */
+  tune?: { current: () => WakeTuning; usedToday: () => number; record: (patch: Partial<WakeTuning>, line: string) => void };
+  /** A reviewer model for cancel grounds code cannot verify (API mode); absent: such a cancel is refused. */
+  reviewCancel?: (input: string) => Promise<string>;
+  /** Funding, OI, premium and book lines for these coins (flow.ts). */
+  flow?: (coins: string[]) => Promise<string | null>;
+  /** This run's decline-required duties (duties.ts), set by the tick. */
+  duties?: DutyRun | null;
 }
 
 /** Closed trades' pnl across the desk, newest first (the rung's win streak). */
@@ -154,7 +176,7 @@ function makeTicket(accountId: string, intent: Intent, now: number, ttlMin: numb
 const OK = new Set<BrokerResult["status"]>(["sent", "placed", "proposed"]);
 const line = (a: DeskAccount, res: BrokerResult) => `${a.id}: ${res.status} ${res.detail}`;
 
-export interface OpenIn { coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; reason: string; setup?: string; expiryMin?: number; accounts?: string[]; trigger?: string; invalidation?: string; ladder?: { price: number; qtyFrac: number }[]; riskScale?: number; level?: number }
+export interface OpenIn { coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; reason: string; setup?: string; expiryMin?: number; accounts?: string[]; trigger?: string; invalidation?: string; ladder?: { price: number; qtyFrac: number }[]; riskScale?: number; level?: number; breakevenAt?: number; mode?: "level" | "chase"; /** a chase re-price: skips the daily count and the level anchoring */ chaseOf?: string; /** filled with the ids of the tickets sent */ sentIds?: string[] }
 
 /** One entry intent to every eligible account: guards, then sizing per account, then a ticket each. */
 export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
@@ -171,23 +193,32 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   const mids = await ctx.market.mids();
   const mid = mids[coin];
   if (!mid) return refuse(`no price for ${coin}`, x.entry ?? 0);
-  let entry = x.orderType === "market" ? mid : x.entry;
+  const chase = x.mode === "chase" && !x.chaseOf;
+  if (chase) {
+    if (!ctx.chaseCfg) return refuse("chase mode is not available here", 0);
+    const bias = parseBias([ctx.journalTail?.() ?? "", ...(ctx.thesisDocs?.() ?? [])], coin);
+    if (bias !== x.side) return refuse(`a chase must go with the thesis bias: the BIAS for ${coin} is ${bias ?? "missing"}, this entry is ${x.side}. Write the BIAS first, or use a level entry`, 0);
+    const w = await gateFor(ctx, coin, await ctx.market.radar().catch(() => null));
+    if (!w.windows.active.length) return refuse("a chase needs a catalyst: no session, event or outlier window is open now", 0);
+  }
+  let entry = chase ? chasePrice(x.side, mid, ctx.chaseCfg!.slipPct) : x.orderType === "market" ? mid : x.entry;
   if (!(entry && entry > 0)) return refuse("a limit needs an entry price", 0);
   const bars = await ctx.market.candles(coin, "1h", 48).catch(() => [] as Bar[]);
   const radar = await ctx.market.radar().catch(() => null);
   const atr1h = atr(bars) ?? radar?.features[coin]?.atr1h ?? null;
   const states = ctx.book.states();
-  const q = ctx.quality
+  const q = ctx.quality && !x.chaseOf
     ? await assessEntry({
-        cfg: ctx.quality, source: sourceOf(x.setup, x.reason), coin, side: x.side, orderType: x.orderType, entry, stop: x.stop, target: x.targets[0] ?? entry, level: x.level,
+        cfg: ctx.quality, source: sourceOf(x.setup, x.reason), coin, side: x.side, orderType: chase ? "market" : x.orderType, entry, stop: x.stop, target: x.targets[0] ?? entry, level: x.level,
         mid, mids, now, maxAwayPct: ctx.guards.maxEntryAwayPct, candles: (iv, n) => ctx.market.candles(coin, iv, n),
         docs: ctx.thesisDocs?.() ?? [], journal: ctx.journalTail?.() ?? "",
         events: ctx.events ? await ctx.events().catch(() => []) : [], narratives: ctx.narratives ? await ctx.narratives().catch(() => []) : [],
       })
     : null;
   if (q && !q.ok) return refuse(q.why, entry);
-  if (q?.ok) entry = q.entry;
+  if (q?.ok && !chase) entry = q.entry;
   const notes = q?.ok ? q.notes : [];
+  if (x.breakevenAt != null) { const e = breakevenError(x.side, entry, x.breakevenAt, mid); if (e) return refuse(e, entry); }
   const why = entryReasons({ side: x.side, orderType: x.orderType, entry, stop: x.stop, mid, atr1h, lastLossAt: lastLossAt(states, coin), entriesToday: ctx.entries.today(), now }, ctx.guards);
   if (why.length) return refuse(why.join("; "), entry);
   const gate = await gateFor(ctx, coin, radar);
@@ -195,7 +226,8 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   const ttl = x.expiryMin ?? (x.orderType === "market" ? ctx.guards.marketTtlMin : ctx.guards.limitTtlMin);
   const targets = ctx.accounts.filter((a) => a.enabled && (!x.accounts?.length || x.accounts.includes(a.id)));
   if (!targets.length) return refuse("no enabled account matches", entry);
-  if (!ctx.entries.reserve(ctx.guards.maxEntriesPerDay)) return refuse(`${ctx.guards.maxEntriesPerDay} entries already proposed today`, entry);
+  if (!x.chaseOf && !ctx.entries.reserve(ctx.guards.maxEntriesPerDay)) return refuse(`${ctx.guards.maxEntriesPerDay} entries already proposed today`, entry);
+  const sentIds: string[] = x.sentIds ?? [];
   const taken = takenIds(states);
   const out: string[] = [];
   let sent = 0;
@@ -212,7 +244,15 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
     const rung = q?.ok && q.confidence ? pickRung(q.confidence, outcomesOf(states), s.equity) : null;
     const scale = rung ? Math.min(intent.riskScale ?? 1, rungScale(rung.rung, a.policy.riskRungs ?? ctx.quality?.rungs)) : intent.riskScale;
     const mine = scale != null && scale < 1 ? { ...intent, riskScale: scale } : intent;
-    const z = sizeOpen(a, s, mine, mids, states, gate);
+    let z = sizeOpen(a, s, mine, mids, states, gate);
+    if (z.ok && z.sizedBy === "leverage" && rung && !ctx.dry) {
+      // margin reclaim: unconfirmed tickets that rank below this entry give their margin up first
+      const free = sizeOpen(a, { ...s, pending: s.pending.filter((t) => t.intent.kind !== "open") }, mine, mids, states, gate);
+      const need = free.ok ? free.marginUsd - z.marginUsd : 0;
+      const { picks } = planReclaim({ needMargin: need, rung: rung.rung, pending: s.pending, mids, maxAwayPct: ctx.guards.maxEntryAwayPct, exclude: { coin, side: x.side } });
+      for (const p of picks) out.push(`${a.id}: margin reclaim, withdrew ${p.ticket.id} (${p.why}): ${await manage(ctx, { kind: "cancel", ticketId: p.ticket.id, reason: `margin reclaim for R${rung.rung} ${x.side} ${coin}: ${p.why}` })}`);
+      if (picks.length) { const s2 = ctx.book.states().find((y) => y.accountId === a.id) ?? s; z = sizeOpen(a, s2, mine, mids, ctx.book.states(), gate); }
+    }
     if (z.ok) z.warnings.unshift(...notes, ...(rung ? [`rung R${rung.rung} (${rung.steps.join(", ")}): ${Math.round((scale ?? 1) * 100)}% of the account's risk`] : []));
     if (!z.ok) {
       out.push(`${a.id}: not sent: ${z.reason}`);
@@ -223,10 +263,21 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
     const res = await ctx.broker(a).send(t, a, s, rm);
     const st = statusOf(res.status);
     logged.push(setupEntry(base(entry), { account: a, status: st, ticket: t, room: rm, ...(st === "ready" || st === "dry" ? {} : { refusal: res.detail }) }));
-    if (OK.has(res.status)) sent++;
+    if (OK.has(res.status)) {
+      sent++;
+      sentIds.push(t.id);
+      const beAt = x.breakevenAt ?? (ctx.breakevenR ? atR(x.side, entry, x.stop, ctx.breakevenR) : null);
+      if (beAt != null && ctx.breakevens && !ctx.dry) ctx.breakevens.add(planForTicket(t, coin, x.side, beAt));
+    }
     out.push(`${line(a, res)} | qty ${t.qty} ${coin} risk $${t.riskUsd} (${t.riskPct}%) R:R ${t.rr} lev ${t.leverage}x${z.warnings.length ? ` | ${z.warnings.join("; ")}` : ""}`);
   }
-  if (!sent) ctx.entries.release();
+  if (!sent && !x.chaseOf) ctx.entries.release();
+  if (sent) ctx.duties?.entered.add(coin);
+  if (chase && sent) {
+    const c = ctx.chaseCfg!;
+    if (ctx.dry || !ctx.chases) out.push(`chase: limit at the touch ${entry}; live, it would re-price every poll until filled, ${c.maxPct}% from here or ${c.maxMin}m (dry: not re-priced)`);
+    else ctx.chases.add({ id: sentIds[0]!, coin, side: x.side, stop: x.stop, targets: x.targets, reason: x.reason, firstPx: entry, startedAt: now, ticketIds: sentIds, px: entry });
+  }
   ctx.journal(`PROPOSE ${x.side} ${coin} ${x.orderType} ${r(entry)} stop ${x.stop} tp ${x.targets.join("/")}: ${out.join(" || ")}`);
   await flush();
   return out.join("\n");
@@ -273,6 +324,44 @@ const tool = <S extends z.ZodType>(t: DeskTool<S>) => t as unknown as DeskTool;
 const coinS = z.string().min(2).max(20).describe('Coin symbol, e.g. "BTC"');
 const reasonS = z.string().min(3).max(400);
 
+/** A ticket withdrawn on typed grounds: verified by code, or judged valid by the reviewer, else refused and the ticket stays. */
+export async function cancelWithGrounds(ctx: DeskCtx, ticketId: string, g: CancelGrounds, reason: string): Promise<string> {
+  const t = ctx.book.states().flatMap((s) => s.pending).find((y) => y.id === ticketId);
+  if (!t || t.intent.kind !== "open") return manage(ctx, { kind: "cancel", ticketId, reason });
+  const mid = (await ctx.market.mids())[t.intent.coin];
+  const c = { ticket: { coin: t.intent.coin, side: t.intent.side, entry: t.intent.entry, rung: t.rung ?? null }, mid, maxAwayPct: ctx.guards.maxEntryAwayPct, thesis: (ctx.thesisDocs?.() ?? []).join("\n\n"), narratives: ctx.narratives ? await ctx.narratives().catch(() => []) : [] };
+  const v = verifyGrounds(g, c);
+  const refuse = (why: string) => { ctx.journal(`CANCEL REFUSED ${ticketId}: ${why}`.slice(0, 700)); return `REFUSED: the ticket stays: ${why}`; };
+  if (!v.verified) {
+    if (!ctx.reviewCancel) return refuse(`the ${g.kind} grounds could not be verified (${v.detail}) and no reviewer is available`);
+    const verdict = parseVerdict(await ctx.reviewCancel(reviewInput({ c, grounds: g, detail: v.detail, reason })).catch(() => ""));
+    if (!verdict) return refuse(`the reviewer could not be read; the ${g.kind} grounds were not verified (${v.detail})`);
+    if (verdict.verdict !== "valid") return refuse(`${verdict.objection || "the reviewer found the grounds too vague"} (${v.detail})`);
+    ctx.journal(`CANCEL GROUNDS reviewed valid: ${g.kind} ${v.detail}`);
+  } else ctx.journal(`CANCEL GROUNDS verified: ${g.kind} ${v.detail}`);
+  return manage(ctx, { kind: "cancel", ticketId, reason: `${reason} [${g.kind}: ${v.detail}]` });
+}
+
+/** decline_required: the factual checks are verified now; a false one is refused so the decider acts or names the real one. */
+export async function declineDuty(ctx: DeskCtx, coin: string, check: DeclineCheck, detail: string): Promise<string> {
+  const run = ctx.duties;
+  if (!run?.duties.some((d) => d.coin === coin)) return `REFUSED: no big-move duty for ${coin} in this run (${run?.duties.map((d) => d.coin).join(", ") || "none"})`;
+  const states = ctx.book.states(), mids = await ctx.market.mids(), now = ctx.now();
+  const radar = await ctx.market.radar().catch(() => null), gate = await gateFor(ctx, coin, radar);
+  let bad: string | null = null;
+  if (check === "blackout") bad = gate.blackout ? null : "no event blackout is active now";
+  else if (check === "entry_limit_reached") bad = ctx.entries.today() >= ctx.guards.maxEntriesPerDay ? null : `${ctx.entries.today()} of ${ctx.guards.maxEntriesPerDay} entries used today`;
+  else if (check === "loss_cooldown") { const l = lastLossAt(states, coin); bad = l != null && now - l < ctx.guards.cooldownMin * MIN ? null : `no losing close on ${coin} within ${ctx.guards.cooldownMin}m`; }
+  else if (check === "already_positioned") bad = states.some((s) => s.positions.some((p) => p.coin === coin) || s.pending.some((t) => t.intent.kind === "open" && t.intent.coin === coin)) ? null : `no position or ticket on ${coin}`;
+  else if (check === "quiet_regime") bad = regimeOf(coin, gate.windows, new Set()) === "quiet" ? null : `${coin} is in an active window`;
+  else if (check === "no_room") bad = ctx.accounts.filter((a) => a.enabled).every((a) => { const s = states.find((y) => y.accountId === a.id); if (!s) return true; const rm = room(a, s, mids); return Math.min(rm.dailyUsd, rm.floorUsd) <= (a.size * a.policy.bufferPct) / 100; }) ? null : "an enabled account still has room above its buffer";
+  if (bad) return `REFUSED: ${check} is not true: ${bad}. Propose an entry, or decline with the check that really blocks it`;
+  const verified = !JUDGMENT_CHECKS.includes(check);
+  run.declined.set(coin, { check, detail, verified });
+  ctx.journal(`DECLINED ${coin} ${check} (${verified ? "verified" : "unverified"}): ${detail}`);
+  return `ok: declined ${coin} on ${check} (${verified ? "verified" : "unverified: a reviewer reads it"})`;
+}
+
 export function makeTools(ctx: DeskCtx): DeskTool[] {
   return [
     tool({
@@ -309,9 +398,27 @@ export function makeTools(ctx: DeskCtx): DeskTool[] {
         expiry_min: z.number().int().min(10).max(720).optional().describe("Ticket life in minutes (default 240 limit, 15 market)"),
         setup: z.string().max(60).optional(),
         accounts: z.array(z.string()).optional().describe("Only these account ids (default: every enabled one)"),
+        level: z.number().positive().optional().describe("The thesis or 4h/1d level the limit entry sits at; code checks it is within tolerance of the entry"),
+        breakeven_at: z.number().positive().optional().describe("Once price crosses this (above the entry for a long, below for a short) code moves the stop to the entry"),
+        mode: z.enum(["level", "chase"]).optional().describe('"level" (default): a limit resting at a level. "chase": get filled WITH the thesis now: only with the BIAS for this coin on this side and a volatility window open; the limit goes at the touch and code re-prices it each poll until filled or abandoned'),
         reason: reasonS,
       }),
-      run: (x) => proposeOpen(ctx, { coin: x.coin, side: x.side, orderType: x.order_type, entry: x.entry, stop: x.stop, targets: x.targets, reason: x.reason, setup: x.setup, expiryMin: x.expiry_min, accounts: x.accounts }),
+      run: (x) => proposeOpen(ctx, { coin: x.coin, side: x.side, orderType: x.mode === "chase" ? "limit" : x.order_type, entry: x.entry, stop: x.stop, targets: x.targets, reason: x.reason, setup: x.setup, expiryMin: x.expiry_min, accounts: x.accounts, level: x.level, breakevenAt: x.breakeven_at, mode: x.mode }),
+    }),
+    tool({
+      name: "set_breakeven",
+      description: "Arm a breakeven on an OPEN position: once price crosses `price` (above the entry for a long, below for a short) code moves the stop to the entry, without waking you.",
+      schema: z.object({ position_id: z.string(), price: z.number().positive(), reason: reasonS }),
+      run: async (x) => {
+        if (!ctx.breakevens) return "REFUSED: breakeven plans are not available here";
+        const p = ctx.book.states().flatMap((s) => s.positions).find((y) => y.id === x.position_id);
+        if (!p) return `REFUSED: no open position ${x.position_id}: use breakeven_at on propose_order`;
+        const e = breakevenError(p.side, p.entry, x.price, (await ctx.market.mids())[p.coin]);
+        if (e) return `REFUSED: ${e}`;
+        ctx.breakevens.add(planForPosition(p, x.price));
+        ctx.journal(`BREAKEVEN armed ${p.coin} ${p.side} ${p.id} at ${x.price} (${x.reason})`);
+        return `ok: the stop moves to ${p.entry} once price crosses ${x.price}`;
+      },
     }),
     tool({
       name: "move_stop",
@@ -333,10 +440,35 @@ export function makeTools(ctx: DeskCtx): DeskTool[] {
     }),
     tool({
       name: "cancel_ticket",
-      description: "Withdraw an unconfirmed entry ticket (the owner deletes the resting order if placed).",
-      schema: z.object({ ticket_id: z.string(), reason: reasonS }),
-      run: (x) => manage(ctx, { kind: "cancel", ticketId: x.ticket_id.toUpperCase(), reason: x.reason }),
+      description: "Withdraw an unconfirmed entry ticket (the owner deletes the resting order if placed). Grounds are required: invalidation_hit (the level price traded through), stale_distance, higher_rung_setup, narrative_flip (a narrative slug) or other. Code verifies what it can; unverified grounds go to a reviewer, and without one the ticket stays.",
+      schema: z.object({ ticket_id: z.string(), grounds: cancelGrounds, reason: reasonS }),
+      run: (x) => cancelWithGrounds(ctx, x.ticket_id.toUpperCase(), x.grounds, x.reason),
     }),
+    ...(ctx.tune ? [tool({
+      name: "tune_wakes",
+      description: "Change what wakes you, within bounds, at most twice a UTC day, only while a coin is active (a window open or a position), with a reason: moveAtr (0.5-3), approachAtr (0.2-1.5), nearAtr (0.05-1), softPersist (1-6), softCooldownMin, maxIdleMin and sessionPostMin as timeframes like \"45m\" or \"2h\". Risk, entries, budget and models are never tunable.",
+      schema: z.object({ moveAtr: z.number().optional(), approachAtr: z.number().optional(), nearAtr: z.number().optional(), softPersist: z.number().optional(), softCooldownMin: z.string().optional(), maxIdleMin: z.string().optional(), sessionPostMin: z.string().optional(), reason: reasonS }),
+      run: async (x) => {
+        const t = ctx.tune!;
+        const windows = (await gateFor(ctx, "", await ctx.market.radar().catch(() => null))).windows;
+        const held = new Set(ctx.book.states().flatMap((s) => s.positions.map((p) => p.coin)));
+        const anyActive = held.size > 0 || Object.keys(await ctx.market.mids()).some((c) => regimeOf(c, windows, held) === "active");
+        try {
+          const p = planTune(Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined)), t.current(), { usedToday: t.usedToday(), anyActive });
+          t.record(p.patch, p.line);
+          ctx.journal(`TUNE ${p.line}`);
+          return `ok: ${p.line}`;
+        } catch (e) {
+          return `REFUSED: ${(e as Error).message}`;
+        }
+      },
+    })] : []),
+    ...(ctx.duties?.duties.length ? [tool({
+      name: "decline_required",
+      description: `Answer a BIG MOVE duty without an entry: name the ONE check that blocks it. ${DECLINE_CHECKS.filter((c) => !JUDGMENT_CHECKS.includes(c)).join(", ")} are verified by code now and a false claim is rejected; ${JUDGMENT_CHECKS.join(", ")} are your judgment, accepted as unverified and read by a reviewer.`,
+      schema: z.object({ coin: coinS, check: z.enum(DECLINE_CHECKS), detail: z.string().min(3).max(400).describe("the concrete blocker: the level, the number or the position") }),
+      run: (x) => declineDuty(ctx, x.coin.toUpperCase(), x.check, x.detail),
+    })] : []),
     tool({
       name: "update_thesis",
       description: "Rewrite THESIS.md in full: market bias, per-coin levels and plans, what would change your mind. Keep it under 6000 characters.",

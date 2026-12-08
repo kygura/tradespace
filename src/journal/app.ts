@@ -903,6 +903,12 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const q = new URL(req.url).searchParams;
       return json(await readSetups(journal.kv, { account: q.get("account") ?? undefined, status: q.get("status") ?? undefined, limit: q.get("limit") ?? undefined }));
     }
+    // The desk loop's liveness (src/desk/main.ts writes it each minute): stale after 10 minutes without a beat.
+    if (path === "/api/desk/heartbeat" && method === "GET") {
+      const hb = (await journal.kv.get("desk:heartbeat")) as { at?: string } | null;
+      const age = hb?.at ? Date.now() - Date.parse(hb.at) : null;
+      return json({ heartbeat: hb ?? null, ageMin: age == null ? null : Math.round(age / 60_000), stale: age == null || age > 10 * 60_000 });
+    }
     // The desk's HTF and LTF thesis documents (src/desk/frames.ts); the routine writes them through PUT /api/v1/frames/:frame.
     if (path === "/api/frames" && method === "GET") return json({ frames: await readFrames(journal.kv, frameCadence(env), Date.now()) });
     // The setups inbox (src/desk/inbox.ts): his plans and logged trades, the same tools as /api/v1/inbox. The desk loop

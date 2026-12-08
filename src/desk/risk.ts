@@ -99,6 +99,18 @@ export function ladderAvg(l: { price: number; qtyFrac: number }[] | undefined): 
 /** Size an "open" intent. `all` = states of every desk account (for the hedge ban); defaults to just this one. `gate`:
  * the volatility-window gate at the time of sizing (src/desk/windows.ts entryGate); it refuses only for an account whose
  * policy sets eventBlackout, and otherwise adds its warnings. */
+/** An estimated liquidation: half the initial margin's distance (a conservative stand-in for maintenance margin and fees). */
+export const LIQ_BUFFER = 0.5;
+/** The stop must sit within this share of the way from the entry to that liquidation. */
+export const STOP_LIQ_SHARE = 0.8;
+export const liquidationPrice = (side: Side, entry: number, leverage: number) => entry + (side === "long" ? -1 : 1) * (entry / leverage) * (1 - LIQ_BUFFER);
+/** The highest whole leverage at which the stop still triggers before the estimated liquidation. */
+export const maxLeverageForStop = (entry: number, stop: number) => Math.floor((entry * (1 - LIQ_BUFFER) * STOP_LIQ_SHARE) / Math.abs(entry - stop) - 1e-9);
+export function liquidationStopError(side: Side, entry: number, stop: number, leverage: number): string | null {
+  const liq = liquidationPrice(side, entry, leverage), limit = entry + (liq - entry) * STOP_LIQ_SHARE;
+  return (side === "long" ? stop > limit : stop < limit) ? null : `stop ${stop} is too close to the estimated liquidation ${+liq.toPrecision(6)} at ${leverage}x (it must be ${side === "long" ? "above" : "below"} ${+limit.toPrecision(6)}): a tighter stop or less leverage`;
+}
+
 export function sizeOpen(a: DeskAccount, s: AccountState, intent: Extract<Intent, { kind: "open" }>, marks: Marks = {}, all: AccountState[] = [s], gate?: EntryGate | null): SizingResult {
   const checks: string[] = [];
   const { coin, side, stop } = intent;
@@ -172,6 +184,16 @@ export function sizeOpen(a: DeskAccount, s: AccountState, intent: Extract<Intent
     leverage = Math.min(cap, Math.max(1, Math.ceil((qty * entry) / Math.max(free, 1e-9))));
     maxNotional = free * leverage;
   }
+  // The stop must trigger well before an estimated liquidation (ported from propr-desk): a fixed leverage that does not
+  // allow it refuses; a chosen one is lowered until it does.
+  const liqCap = maxLeverageForStop(entry, stop);
+  if (leverage > liqCap) {
+    if (fixed || liqCap < 1) return refuse(liquidationStopError(side, entry, stop, leverage)!, checks, warnings);
+    leverage = liqCap;
+    maxNotional = free * leverage;
+    warnings.push(`leverage capped at ${liqCap}x so the stop sits inside ${STOP_LIQ_SHARE * 100}% of the way to an estimated liquidation`);
+  }
+  checks.push(`stop inside the liquidation buffer at ${leverage}x (est. liquidation ${+liquidationPrice(side, entry, leverage).toPrecision(6)})`);
   if (qty * entry > maxNotional) {
     qty = maxNotional / entry;
     sizedBy = "leverage";

@@ -7,12 +7,18 @@ import { existsSync, mkdirSync, readFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { calendar, loadEvents, type CalEvent } from "../intel/events.ts";
 import { qualityConfig } from "./quality.ts";
+import { createSoftGate, deskWakes, narrativeFlips, narrativeView, tuneStore, wakeTuning } from "./wakes.ts";
+import { breakevenStore, runBreakevens } from "./breakeven.ts";
+import { chaseConfig, chaseStore, runChases } from "./chase.ts";
+import { createFlow } from "./flow.ts";
+import { parseTimeframe } from "../timeframe.ts";
+import { thesisLevels } from "./levels.ts";
 import type { Narrative } from "../watch/narratives.ts";
 import { kvFromEnv, type Kv } from "../journal/store.ts";
 import { readVerdicts } from "../verdicts/record.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 import { freshTakes, takeIntent, verdictKey } from "./verdicts.ts";
-import { proposeOpen } from "./tools.ts";
+import { gateFor, manage, proposeOpen } from "./tools.ts";
 import { appendSetups, type SetupEntry } from "./setups.ts";
 import { loadNarratives } from "../narratives-load.ts";
 import { emptyState, scan, type State } from "../scan.ts";
@@ -25,7 +31,7 @@ import { brokerFactory } from "./broker.ts";
 import { expireTickets, loadAll, loadState, markToMarket, recordTicket, setBalance, type LedgerCtx } from "./ledger.ts";
 import { deciderFromEnv } from "./decider.ts";
 import { hlPerp, inboxCfg, modeBrokers, queueInboxWake, runInbox, type InboxDeps } from "./inbox-run.ts";
-import { bookKey, createSpend, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger } from "./loop.ts";
+import { bookKey, createSpend, gateTriggers, heldCoins, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger } from "./loop.ts";
 import { loadDeskConfig, type DeskConfig } from "./rules.ts";
 import { dueKeys, frameCadence, framesText, readFrames } from "./frames.ts";
 import { discoverPropr, mergePropr, proprReader, type ProprReader } from "./propr-accounts.ts";
@@ -136,6 +142,12 @@ export function setupDesk(env: Env, o: { dry: boolean; inspect?: boolean; market
     thesisDocs: () => [read(thesisFile)],
     journalTail: () => tailOf(journalFile)(40),
     narratives: cached(() => loadNarratives(env).then((r) => r.list), [] as Narrative[], now),
+    breakevens: breakevenStore(inspect ? null : join(dir, "breakevens.json")),
+    breakevenR: breakevenR(env),
+    chases: chaseStore(inspect ? null : join(dir, "chases.json")),
+    chaseCfg: chaseConfig(env, parseTimeframe),
+    dry: o.dry || inspect,
+    ...(o.market ? {} : { flow: createFlow(undefined, now) }),
     ...(kv && !inspect ? { setups: (items: SetupEntry[]) => appendSetups(kv, items) } : {}),
   };
   // The API is called only on an explicit DESK_DECIDER=api: a key left in the environment spends nothing.
@@ -308,15 +320,55 @@ export function inboxDeps(d: Pick<Desk, "env" | "kv" | "ctx" | "sinks" | "dry" |
 }
 
 const VERDICT_POLL_MS = 120_000;
+/** The desk's liveness in its store: GET /api/desk/heartbeat reads it and calls it stale after HEARTBEAT_STALE_MS. */
+export const HEARTBEAT_KEY = "desk:heartbeat";
+const HEARTBEAT_EVERY_MS = 60_000;
 let lastVerdictRead = 0;
 
 /** Poll until something wants a look. A poll that fails is retried at the next one. */
-async function waitForWake(d: Desk, last: Snap, armed: Set<string>, alerted: Set<string>, inbox: InboxDeps | null = null, frames: FramesCache = { text: "", due: [] }): Promise<Trigger[]> {
+/** DESK_BREAKEVEN_R: every new entry ticket gets a breakeven plan this many R into profit (unset or 0: only on request). */
+export function breakevenR(env: Env): number | null {
+  const v = Number(env.DESK_BREAKEVEN_R?.trim());
+  return env.DESK_BREAKEVEN_R?.trim() && Number.isFinite(v) && v > 0 ? Math.min(5, Math.max(0.5, v)) : null;
+}
+
+/** Breakeven plans and chases, each poll (code, no LLM). Chase endings become soft wakes in `wakes`. */
+export async function runPlans(d: Pick<Desk, "ctx" | "inspect">, mids: Record<string, number>, wakes: Trigger[]): Promise<void> {
+  if (d.inspect) return;
+  const ctx = d.ctx, states = ctx.book.states();
+  if (ctx.breakevens) await runBreakevens({ store: ctx.breakevens, manage: (i) => manage(ctx, i), journal: ctx.journal, now: ctx.now }, states, mids);
+  if (ctx.chases && ctx.chaseCfg && !ctx.dry) {
+    await runChases({
+      store: ctx.chases, cfg: ctx.chaseCfg, now: ctx.now, journal: ctx.journal,
+      cancel: (id, reason) => manage(ctx, { kind: "cancel", ticketId: id, reason }),
+      repropose: async (j, entry) => {
+        const ids: string[] = [];
+        const accounts = states.flatMap((s) => s.pending.filter((t) => j.ticketIds.includes(t.id)).map(() => s.accountId));
+        await proposeOpen(ctx, { coin: j.coin, side: j.side, orderType: "limit", entry, stop: j.stop, targets: j.targets, reason: `${j.reason} (chase re-price)`, setup: "chase", accounts, mode: "chase", chaseOf: j.id, sentIds: ids, expiryMin: 30 });
+        return ids;
+      },
+      wake: (key, reason, coin) => wakes.push({ tier: "soft", kind: "chase", key, reason, coin }),
+    }, states, mids);
+  }
+}
+
+/** What the wake layer keeps between polls: the env's base settings, the agent's tunes and the soft debounce. */
+export interface WakeKit { base: { moveAtr: number; nearAtr: number; maxIdleMin: number }; tune: ReturnType<typeof tuneStore>; gate: ReturnType<typeof createSoftGate>; pending: Trigger[]; narr: Map<string, string> | null; beatAt: number }
+export function wakeKit(d: Pick<Desk, "cfg" | "dir" | "ctx">): WakeKit {
+  return { base: { moveAtr: d.cfg.moveAtr, nearAtr: d.cfg.nearAtr, maxIdleMin: d.cfg.maxIdleMin }, tune: tuneStore(join(d.dir, "wake-tune.json"), d.ctx.now), gate: createSoftGate(), pending: [], narr: null, beatAt: 0 };
+}
+
+async function waitForWake(d: Desk, wk: WakeKit, last: Snap, armed: Set<string>, alerted: Set<string>, inbox: InboxDeps | null = null, frames: FramesCache = { text: "", due: [] }): Promise<Trigger[]> {
   for (;;) {
     await sleep(d.cfg.pollSec * 1000);
     try {
       const mids = await d.ctx.market.mids();
       await upkeep(d, mids, alerted);
+      await runPlans(d, mids, wk.pending).catch((e) => console.error("plans:", (e as Error).message));
+      if (d.kv && !d.inspect && d.ctx.now() - wk.beatAt >= HEARTBEAT_EVERY_MS) {
+        wk.beatAt = d.ctx.now();
+        await d.kv.set(HEARTBEAT_KEY, { at: new Date(wk.beatAt).toISOString(), mode: d.cfg.decider, dry: d.dry, pollSec: d.cfg.pollSec }).catch(() => {});
+      }
       if (d.ctx.now() - lastVerdictRead >= VERDICT_POLL_MS) {
         lastVerdictRead = d.ctx.now();
         await ticketTakes(d).catch((e) => console.error("verdicts:", (e as Error).message));
@@ -330,8 +382,19 @@ async function waitForWake(d: Desk, last: Snap, armed: Set<string>, alerted: Set
       const states = d.ctx.book.states();
       const atr = Object.fromEntries(Object.entries(radar?.features ?? {}).map(([c, f]) => [c, f.atr1h]));
       const cur: Snap = { at: d.ctx.now(), mids, book: bookKey(states) };
-      const t = wakeTriggers({ cfg: d.cfg, last, cur, atr, accounts: d.accounts, states, radar, seen: d.spend.state.seen, armed, lastReviewAt: d.spend.state.lastReviewAt, thesisDue: frames.due });
-      if (t.length) return t;
+      const tuning = wk.tune.apply(wakeTuning(d.env, wk.base));
+      Object.assign(d.cfg, { moveAtr: tuning.moveAtr, nearAtr: tuning.nearAtr, maxIdleMin: tuning.maxIdleMin });
+      const held = new Set(heldCoins(states));
+      const windows = (await gateFor(d.ctx, "", radar)).windows;
+      const levels = thesisLevels(d.ctx.thesisDocs?.().join("\n\n") ?? "", mids);
+      const w = deskWakes({ now: cur.at, windows, held, levels, mids, atr, tuning, armed, seen: d.spend.state.seen });
+      const view = narrativeView(await (d.ctx.narratives?.() ?? Promise.resolve([])).catch(() => []));
+      w.extra.push(...(narrativeFlips(wk.narr, view, held) as never[]));
+      wk.narr = view;
+      w.extra.push(...(wk.pending.splice(0) as never[]));
+      const t = wakeTriggers({ cfg: d.cfg, last, cur, atr, accounts: d.accounts, states, radar, seen: d.spend.state.seen, armed, lastReviewAt: d.spend.state.lastReviewAt, thesisDue: frames.due, quiet: w.quiet, extra: w.extra });
+      const g = gateTriggers(t, { quiet: w.quiet, held, gate: wk.gate, now: cur.at, tuning });
+      if (g.length) return g;
     } catch (e) {
       console.error("poll failed:", (e as Error).message);
     }
@@ -374,7 +437,8 @@ export async function runDesk(env: Env, once: boolean): Promise<void> {
   console.log(inbox ? `setups inbox: decider ${inbox.note}; auto without a fresh read -> ${inbox.deps.cfg.autoWithoutRead}` : "setups inbox: off (no Upstash store)");
   serveHealth(env);
   setInterval(() => void syncPropr(d), 3_600_000);
-  const armed = new Set<string>(), alerted = new Set<string>();
+  const armed = new Set<string>(), alerted = new Set<string>(), wk = wakeKit(d);
+  d.ctx.tune = { current: () => wk.tune.apply(wakeTuning(d.env, wk.base)), usedToday: wk.tune.usedToday, record: wk.tune.record };
   let next: Trigger[] = [{ tier: "hard", kind: "startup", key: "startup", reason: "startup" }];
   for (;;) {
     try {
@@ -385,6 +449,6 @@ export async function runDesk(env: Env, once: boolean): Promise<void> {
       console.error("tick error:", msg);
       try { d.ctx.journal(`tick error: ${msg}`); } catch {}
     }
-    next = await waitForWake(d, await snapshot(d), armed, alerted, inbox?.deps ?? null, frames);
+    next = await waitForWake(d, wk, await snapshot(d), armed, alerted, inbox?.deps ?? null, frames);
   }
 }

@@ -180,3 +180,46 @@ export function tuneStore(file: string, now: () => number) {
     },
   };
 }
+
+// ---------- one poll's extra wakes ----------
+
+export interface ExtraWake { tier: "soft"; kind: "level" | "session"; key: string; reason: string; coin?: string }
+
+/** The regime per coin and the extra soft wakes for one poll: thesis-level approaches and due session reacts. */
+export function deskWakes(i: {
+  now: number; windows: WindowsNow; held: ReadonlySet<string>; levels: readonly Level[]; mids: Record<string, number>;
+  atr: Record<string, number | null | undefined>; tuning: WakeTuning; armed: Set<string>; seen: Readonly<Record<string, number>>;
+}): { quiet: Set<string>; extra: ExtraWake[] } {
+  const quiet = new Set(Object.keys(i.mids).filter((c) => regimeOf(c, i.windows, i.held) === "quiet"));
+  const extra: ExtraWake[] = [
+    ...levelApproaches({ levels: i.levels, mids: i.mids, atr: i.atr, approachAtr: i.tuning.approachAtr, armed: i.armed }).map((x) => ({ tier: "soft" as const, kind: "level" as const, key: x.key, coin: x.coin, reason: x.reason })),
+    ...dueSessionReacts(i.now, i.tuning.sessionPostMin, i.seen).map((x) => ({ tier: "soft" as const, kind: "session" as const, key: x.key, reason: x.reason })),
+  ];
+  return { quiet, extra };
+}
+
+// ---------- narrative flips ----------
+
+/** What each open narrative expects per coin: "slug|COIN" -> "up" | "down" | "none"; a closed one maps to its status. */
+export function narrativeView(list: ReadonlyArray<{ slug: string; status: string; odds: number; assets: ReadonlyArray<{ symbol: string; ifYes: "up" | "down" }> }>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const n of list) for (const a of n.assets) {
+    const mv = n.status !== "open" ? n.status : n.odds === 0.5 ? "none" : n.odds > 0.5 ? a.ifYes : a.ifYes === "up" ? "down" : "up";
+    out.set(`${n.slug}|${a.symbol.toUpperCase()}`, mv);
+  }
+  return out;
+}
+
+/** A narrative whose expected move on a coin the desk holds or has a ticket on changed (or that resolved or was dropped). */
+export function narrativeFlips(prev: Map<string, string> | null, cur: Map<string, string>, coins: ReadonlySet<string>): ExtraFlip[] {
+  if (!prev) return [];
+  const out: ExtraFlip[] = [];
+  for (const [key, mv] of cur) {
+    const [slug, coin] = key.split("|") as [string, string];
+    const was = prev.get(key);
+    if (!coins.has(coin) || was === undefined || was === mv) continue;
+    out.push({ tier: "soft", kind: "flip", coin, key: `flip:${key}:${mv}`, reason: `narrative ${slug} on ${coin}: ${was} -> ${mv}` });
+  }
+  return out;
+}
+export interface ExtraFlip { tier: "soft"; kind: "flip"; key: string; reason: string; coin: string }

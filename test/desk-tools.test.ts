@@ -181,7 +181,7 @@ describe("manage", () => {
 describe("tool plumbing", () => {
   test("every tool has an object JSON Schema", () => {
     const t = apiTools(makeTools(fixture().ctx));
-    expect(t.map((x) => x.name)).toEqual(["get_accounts_state", "get_candles", "get_radar", "propose_order", "move_stop", "reduce", "close", "cancel_ticket", "update_thesis", "write_journal"]);
+    expect(t.map((x) => x.name)).toEqual(["get_accounts_state", "get_candles", "get_radar", "propose_order", "set_breakeven", "move_stop", "reduce", "close", "cancel_ticket", "update_thesis", "write_journal"]);
     for (const x of t) expect(x.input_schema.type).toBe("object");
   });
   test("bad input and refusals come back as errors the model can read", async () => {

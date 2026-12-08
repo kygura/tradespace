@@ -22,6 +22,9 @@ import { FALLBACK_BETA, cachedSystem, type MessagesStream } from "../research/cl
 import { SCREENER_SYSTEM, roomText, systemPrompt } from "./prompt.ts";
 import { breachText } from "./alerts.ts";
 import { dayStart, room } from "./risk.ts";
+import { levelsInReach, thesisLevels } from "./levels.ts";
+import { REFUSAL_REVIEW_SYSTEM, dutiesOf, dutyBlock, dutyRun } from "./duties.ts";
+import { REVIEW_SYSTEM, parseVerdict } from "./cancel.ts";
 import { DEFAULT_GUARDS, apiTools, makeTools, proposeOpen, radarText, runTool, stateText, windowsText, type DeskCtx, type DeskTool, type GuardCfg, type Radar } from "./tools.ts";
 import type { AccountState, DeskAccount, Ticket } from "./types.ts";
 
@@ -483,7 +486,9 @@ async function routineTick(d: LoopDeps, triggers: Trigger[], o: { now: number; m
   spend.reviewed();
   if (!plan.send) return { ran: rules?.lines.length ? "rules" : "none", why: rules?.lines.length ? `${plan.why}; rules setup logged` : plan.why, costUsd: 0, ...(rules?.lines.length ? { text: rules.lines.join("\n") } : {}) };
   const windows = await windowsText(ctx, o.radar);
-  const snapshot = snapshotText({ now: o.now, why: plan.why, accounts: ctx.accounts, states, mids: o.mids, radar: o.radar, thesis: d.thesis(), lastLine: d.journalTail(1), budget: "routine mode: no API spend", windows });
+  const reach = levelsInReach(thesisLevels(ctx.thesisDocs?.().join("\n\n") ?? "", o.mids), o.mids, atr);
+  const flow = ctx.flow ? await ctx.flow(heldCoins(states)).catch(() => null) : null;
+  const snapshot = snapshotText({ now: o.now, why: plan.why, accounts: ctx.accounts, states, mids: o.mids, radar: o.radar, thesis: d.thesis(), lastLine: d.journalTail(1), budget: "routine mode: no API spend", windows, extra: [reach, flow].filter((x): x is string => !!x) });
   const w: DeskWake = { id: `desk-wake-${new Date(o.now).toISOString().slice(0, 16).replace(/[-:]/g, "")}`, severity: plan.severity, text: `desk wake (${plan.severity}): ${cut(plan.why, 600)}`, detail: { triggers: plan.send, snapshot } };
   const sent = !d.dry && d.wake ? await d.wake(w) : false;
   if (!d.dry) { spend.decided(); spend.setEval(fp); }
@@ -533,8 +538,10 @@ export async function tick(d: LoopDeps, triggers: Trigger[]): Promise<TickResult
   };
   const r = route(triggers, mode, spend.state.decisionTimes, now, cfg.maxDecisionsPerHour);
   let reason = r.why;
+  const reach = levelsInReach(thesisLevels(ctx.thesisDocs?.().join("\n\n") ?? "", mids), mids, atr);
+  const flow = r.run && ctx.flow ? await ctx.flow(heldCoins(states)).catch(() => null) : null;
   if (r.run === "screen") {
-    const snap = snapshotText({ now, why, accounts: ctx.accounts, states, mids, radar, thesis, lastLine: d.journalTail(1), budget, windows });
+    const snap = snapshotText({ now, why, accounts: ctx.accounts, states, mids, radar, thesis, lastLine: d.journalTail(1), budget, windows, extra: [reach, flow].filter((x): x is string => !!x) });
     const v = await screen(call, cfg.screenerModel, snap, pay);
     spend.reviewed();
     spend.setEval(fp());
@@ -550,11 +557,21 @@ export async function tick(d: LoopDeps, triggers: Trigger[]): Promise<TickResult
   }
 
   spend.decided();
+  const duties = dutyRun(dutiesOf(triggers));
+  ctx.duties = duties;
+  ctx.reviewCancel ??= async (input) => {
+    const m = await call({ model: cfg.screenerModel, max_tokens: 300, system: REVIEW_SYSTEM, messages: [{ role: "user", content: input }] });
+    pay(m.model ?? cfg.screenerModel, m.usage, "screen");
+    return textOf(m.content);
+  };
   const user = [
+    ...(duties.duties.length ? [dutyBlock(duties.duties)] : []),
     `Woken because: ${reason}`,
     budget,
     stateText(ctx, states, mids),
     windows,
+    ...(reach ? [reach] : []),
+    ...(flow ? [flow] : []),
     radar ? radarText(radar, 10) : "radar unavailable",
     `THESIS.md:\n${thesis || "(empty: write one with update_thesis)"}`,
     `Recent journal:\n${d.journalTail(15) || "(empty)"}`,
@@ -565,6 +582,21 @@ export async function tick(d: LoopDeps, triggers: Trigger[]): Promise<TickResult
   spend.setEval(fp());
   spend.markSeen(onceKeys);
   if (run.stop !== "end_turn") ctx.journal(`decider stopped: ${run.stop} after ${run.turns} turns`);
+  ctx.duties = null;
+  for (const dt of duties.duties) {
+    const o = duties.outcome(dt), dec = duties.declined.get(dt.coin);
+    if (o === "ignored") ctx.journal(`DUTY IGNORED ${dt.coin} big move (${dt.dir}): neither an entry nor decline_required`);
+    else if (dec && !dec.verified && spend.mode(cfg.dailyBudgetUsd) === "ok") {
+      try {
+        const m = await call({ model: cfg.screenerModel, max_tokens: 300, system: REFUSAL_REVIEW_SYSTEM, messages: [{ role: "user", content: [`Big move: ${dt.reason}`, `Refusal: ${dec.check}: ${dec.detail}`, `Thesis (may be cut):\n${(ctx.thesisDocs?.() ?? [thesis]).join("\n\n").slice(0, 3000)}`, `Recent journal:\n${d.journalTail(10)}`].join("\n\n") }] });
+        pay(m.model ?? cfg.screenerModel, m.usage, "screen");
+        const v = parseVerdict(textOf(m.content));
+        ctx.journal(`DECLINE REVIEW ${dt.coin} ${dec.check}: ${v ? `${v.verdict}${v.objection ? ` (${v.objection})` : ""}` : "unreadable"}`);
+      } catch (e) {
+        ctx.journal(`DECLINE REVIEW ${dt.coin} failed: ${(e as Error).message.slice(0, 120)}`);
+      }
+    }
+  }
   console.log(`${new Date(now).toISOString()} decider turns=${run.turns} stop=${run.stop} cost=$${spent.toFixed(4)} [${cut(reason, 200)}]`);
   return { ran: "decider", why: reason, costUsd: spent, text: run.text };
 }

@@ -212,7 +212,7 @@ describe("tick", () => {
     expect(f.lines).toContain("long BTC at the range low");
     const results = (s.asked[2]!.messages[2] as { content: Array<{ tool_use_id: string; is_error: boolean }> }).content;
     expect(results[0]).toMatchObject({ tool_use_id: "u1", is_error: false });
-    expect(s.asked[1]!.tools!.length).toBe(10);
+    expect(s.asked[1]!.tools!.length).toBe(11);
   });
 
   test("the turn cap ends a decider that keeps calling tools", async () => {
