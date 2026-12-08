@@ -13,6 +13,7 @@
     "journal": "bun run src/journal/server.ts",
     "scheduler": "bun run src/scheduler.ts",
     "watch": "bun run src/watch-cli.ts",
+    "onchain": "bun run src/onchain-cli.ts",
     "research": "bun run src/research/cli.ts",
     "intel": "bun run src/intel/cli.ts",
     "sessions": "bun run src/intel/sessions-cli.ts",

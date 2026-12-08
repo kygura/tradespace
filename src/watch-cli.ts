@@ -15,9 +15,8 @@
 //   bun run watch novelty [--days 365] [--coins BTC,ETH] replay the novelty detector over Hyperliquid daily history
 //   bun run watch onchain    print the on-chain listener's per-check hit rates (onchain:stats in the desk store)
 //
-// The loop also runs the on-chain listener (src/onchain/, docs/onchain.md): one websocket to Hyperliquid's trades,
-// outsized positions recorded and graded. ONCHAIN=record (the default) never wakes anything; off stops it; wake lets
-// the checks radar/onchain.json lists in wakeChecks queue for review.
+// The on-chain listener (src/onchain/, docs/onchain.md) runs as its own process, `bun run onchain` (ample.toml
+// [services.onchain]): it needs only Hyperliquid, while this watch needs a host Binance and Bybit answer.
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { kvFromEnv, type Kv } from "./journal/store.ts";
 import type { Bar, HlCtx } from "./types.ts";
@@ -44,8 +43,6 @@ import { tapeFromTick } from "./thesis/checks.ts";
 import { goalsPass, passLine } from "./goals/recheck.ts";
 import { queueBreaks } from "./thesis/recheck.ts";
 import { emptyWire, feedsFromEnv, fetchFeeds, wireItems, WIRE_TTL_MS, type FeedItem } from "./watch/wire.ts";
-import { onchainMode, parseOnchainConfig } from "./onchain/config.ts";
-import { OnchainListener } from "./onchain/listener.ts";
 
 const env = process.env as Record<string, string | undefined>;
 const argv = process.argv.slice(2);
@@ -211,7 +208,7 @@ if (!desk && !dry) log("no desk store (KV_REST_API_URL or JOURNAL_DATA): no sign
 
 const active = () => control.assets.assets.filter((a) => !only || only.has(a.symbol));
 
-async function readControlFile(name: "assets" | "zones" | "config" | "profiles" | "onchain"): Promise<string | null> {
+async function readControlFile(name: "assets" | "zones" | "config" | "profiles"): Promise<string | null> {
   if (gh) return readFile(gh, gh.branch, `radar/${name}.json`);
   try {
     return readFileSync(`${env.RADAR_CONTROL_DIR ?? "radar"}/${name}.json`, "utf8");
@@ -493,22 +490,6 @@ if (self) setInterval(() => fetch(new URL("/healthz", self), { signal: AbortSign
 let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => (stopping = true));
 await refreshControl();
-// The on-chain listener (src/onchain/listener.ts): its own websocket and timers in this process, state on the volume.
-// Its settings are read once at start (radar/onchain.json over the defaults): a change takes a restart.
-const onchain = await (async () => {
-  const mode = onchainMode(env);
-  if (mode === "off") return null;
-  const { config, dropped } = parseOnchainConfig(await readControlFile("onchain").catch(() => null));
-  if (dropped.length) log(`onchain: radar/onchain.json: kept the defaults for ${dropped.join(", ")}`);
-  const l = new OnchainListener({ cfg: config, mode, kv: deskKv, log, statePath: "state/onchain.json", events: () => calendar?.events ?? [], env });
-  const go = (): Promise<void> =>
-    l.start().catch((err: unknown) => {
-      log(`onchain: not started (${err instanceof Error ? err.message : err}); trying again in a minute`);
-      if (!stopping) setTimeout(() => void go(), 60_000);
-    });
-  await go();
-  return l;
-})();
 log(`watch: ${active().map((a) => a.symbol).join(", ")} every ${intervalMs / 1000}s; health on :${server.port}; signals ${desk ? `queued in the desk store (${deskKv!.kind})` : "off"}${gh && publishGit ? ` and committed to ${gh.repo}@${gh.branch}/${gh.dir}` : ""}`);
 await safeTick();
 while (!stopping) {
@@ -520,6 +501,5 @@ while (!stopping) {
   }
   if (!stopping) await safeTick();
 }
-await onchain?.stop();
 server.stop();
 process.exit(0);

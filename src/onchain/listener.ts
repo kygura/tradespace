@@ -87,6 +87,8 @@ export class OnchainListener {
   budget: WeightBudget;
   /** Alerts confirmed since the last publish. */
   fresh: Alert[] = [];
+  /** When the socket last delivered any frame (trades or a pong); the health check reads it. */
+  lastFrameAt = 0;
   counts = { trades: 0, orders: 0, candidates: 0, enriched: 0, dropped: 0, alerts: 0, reconnects: 0 };
   #marked: Set<string>;
   #inflight = new Set<string>();
@@ -395,6 +397,7 @@ export class OnchainListener {
       this.d.log(`onchain: listening to ${coins.length} market(s) on ${this.cfg.dexes.map((d) => d || "main").join(", ")} (${this.mode})`);
     };
     ws.onmessage = (e) => {
+      this.lastFrameAt = Date.now();
       try {
         const m = JSON.parse(String(e.data)) as { channel?: string; data?: unknown };
         if (m.channel === "trades" && Array.isArray(m.data)) this.ingest(m.data as WsTrade[], Date.now());

@@ -311,3 +311,31 @@ describe("the listener end to end", () => {
     expect(b.can(102, NOW + 10_000)).toBe(true);
   });
 });
+
+describe("the onchain process", () => {
+  test("any frame on the socket marks the listener alive for the health check", async () => {
+    const f = (async () =>
+      new Response(JSON.stringify([{ universe: [{ name: "BTC" }] }, [{ markPx: "90000", openInterest: "2000" }]]), { status: 200 })) as unknown as typeof fetch;
+    const sent: string[] = [];
+    const sock = { readyState: 1, send: (m: string) => sent.push(m), close: () => {} } as unknown as WebSocket & { onopen: () => void; onmessage: (e: { data: string }) => void };
+    const l = new OnchainListener({ cfg: { ...DEFAULT_ONCHAIN, dexes: [""] }, mode: "record", kv: null, log: () => {}, fetch: f, ws: () => sock, statePath: join(mkdtempSync(join(tmpdir(), "onchain-")), "onchain.json") });
+    await l.start();
+    expect(l.lastFrameAt).toBe(0);
+    sock.onopen();
+    expect(sent.some((m) => m.includes('"coin":"BTC"'))).toBe(true);
+    sock.onmessage({ data: JSON.stringify({ channel: "pong" }) });
+    expect(l.lastFrameAt).toBeGreaterThan(0);
+    await l.stop();
+  });
+
+  test("bun run onchain: off exits at once, stats reads the store and changes nothing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "onchain-cli-"));
+    const base = { ...process.env, KV_REST_API_URL: "", UPSTASH_REDIS_REST_URL: "", VERCEL: "", JOURNAL_DATA: join(dir, "kv.json") };
+    const off = Bun.spawnSync(["bun", "run", "src/onchain-cli.ts"], { env: { ...base, ONCHAIN: "off", PORT: "0" } });
+    expect(off.exitCode).toBe(0);
+    expect(off.stdout.toString()).toContain("ONCHAIN=off");
+    const s = Bun.spawnSync(["bun", "run", "src/onchain-cli.ts", "stats"], { env: base });
+    expect(s.exitCode).toBe(0);
+    expect(s.stdout.toString()).toContain("no on-chain stats yet");
+  });
+});
