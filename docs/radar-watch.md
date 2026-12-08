@@ -42,10 +42,18 @@ thesis ledger's write): the watch appends, the routine and the desk ack.
 ```
 signals:queue  { items: [newest first, at most 500], regime, profiles, updatedAt, lastWakeAt, fired, breadth }
 item           { id: "2026-11-29T190020-BTC-move_2sigma", ts, severity, coin, kind, text, blocked, reviewedAt: null,
-                 wakes, wokeAt, payload: { event, asset, snapshot, narratives, generatedAt } }
+                 wakes, wokeAt, payload: { event, generatedAt, snapshot: { mark }, stored: true } }
+signals:payloads  hash { <item id>: { event, asset, snapshot, narratives, generatedAt } }
 ```
 
-The payload is what the signal file held; the regime and the account profiles, the same for every signal of a tick,
+The payload is what the signal file held. The whole payload sits beside the queue in the hash `signals:payloads`, one
+field per item id; the document keeps a slim copy (the event, the mark, `generatedAt`, `stored: true`), so the document
+every writer reads and rewrites is a few hundred KB, not 1.8 MB (Upstash bills bandwidth by the byte, 10 GB a month
+free). A payload of 400 bytes or less stays whole on the document. Every write (`writeQueue`) stores a new item's
+payload first, then compare-and-sets the document, then drops the payloads of items that left it;
+`GET /api/v1/signals` without `brief` puts the whole payloads back on the items it returns (one `HMGET` per 100), and
+the daily ledger run prunes any payload left with no item. A document written before the split moves its payloads to
+the hash on its next write. The regime and the account profiles, the same for every signal of a tick,
 sit once on the queue. The id is the old file name, so a signal appended twice is one item. `lastWakeAt` and each
 item's `wakes` (how many wakes carried it) and `wokeAt` are what the wake policy decides from; `fired` is the watch's
 dedupe marks as of its last append, `breadth` the breadth sweep's state (below). They live on the queue, not on the
@@ -67,7 +75,8 @@ and once an hour. A simulated day of 2026-11-29's 60 signals averages 1.2 comman
 and its state go in the tick's one compare-and-set, so it costs one write only on an hour whose sweep flags something
 new while nothing else is written (about 16 of the 24 hours on the replay below: ~0.06 commands a tick). The novelty job
 reads and writes its own key once a day (below). Each ack is a read and a write on the Vercel side. The
-watch logs, once an hour, the store commands it sent and the wakes (`budget <hour>: N kv command(s), M wake(s)`).
+watch logs, once an hour, the store commands it sent, the wakes and the bytes the whole process sent to and read from
+Upstash (`budget <hour>: N kv command(s), M wake(s), store X MB out, Y MB in`; the free tier is about 13.7 MB an hour).
 
 Each tick `queueWake` (pure, `src/watch/wake.ts`) wakes the routine when:
 
@@ -203,7 +212,10 @@ Binance. Not added: Coinbase International (its public API redirected to an unre
 **The CEX feed** (`src/watch/cexfeed.ts`): Binance funding, 15m and hourly OI, long/short (accounts and top traders)
 and taker flow, and Bybit funding, OI and account ratio, for the assets with CEX perps, fetched on a host both answer
 (Fly, Frankfurt) and written as one document, `watch:cexfeed`, to the desk's store, each value stamped with its fetch
-time. A pass in which every venue failed is not written, so it never replaces a good document. Relying on Fly is
+time. The hourly OI (168 points a coin, most of the bytes) sits apart under `watch:cexfeed:1h`: the writer sends it
+only when it was refetched (once an hour), the document carries `oi1hAt`, and the reader fetches the series only when
+`oi1hAt` moved. A document from an older writer, with the series inline, reads as it is. A pass in which every venue
+failed is not written, so it never replaces a good document. Relying on Fly is
 opt-in on both sides:
 
 - **Writing** (Fly): `RADAR_STANDBY_FEED=1` (set in `fly.toml`). Fly runs the full watch; while the server on Ample

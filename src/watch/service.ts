@@ -5,7 +5,7 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatTimeframe } from "../timeframe.ts";
-import { kvFromEnv, type Kv } from "../journal/store.ts";
+import { kvFromEnv, RedisKv, storeBytes, type Kv } from "../journal/store.ts";
 import type { Bar, HlCtx } from "../types.ts";
 import type { MarketRegime } from "../regime.ts";
 import { readRegime } from "../scan.ts";
@@ -22,7 +22,7 @@ import { tick } from "./run.ts";
 import { VenueGate } from "./sources.ts";
 import { EXTRA_VENUES, NotListed } from "../sources/venues.ts";
 import { HlTakerFlow } from "./hlflow.ts";
-import { CEX_FEED_KEY, cexFeedReadOn, isCexFeed, type CexFeed } from "./cexfeed.ts";
+import { CEX_FEED_1H_KEY, CEX_FEED_KEY, cexFeedReadOn, isCexFeed, isCexFeedHourly, mergeFeed, type CexFeed, type CexFeedHourly } from "./cexfeed.ts";
 import { emptyWatchState, type RadarEvent, type WatchState, type ZonesFile } from "./types.ts";
 import { atOrAbove, isQuiet, wakeConfig } from "./wake.ts";
 import { loadEvents, type CalEvent } from "../intel/events.ts";
@@ -78,7 +78,7 @@ const log = o.log ?? ((m: string) => console.log(`[${new Date().toISOString()}] 
 // The desk's own store: its stop-out cooldowns (calm-desk spec §3), the thesis ledger and the signal queue. Redis when
 // KV_REST_API_URL is set, the journal's file when JOURNAL_DATA is. Without either the watch runs without them. Every
 // command is counted and the count logged once an hour with the wakes (the store and the routine are on free tiers).
-const budget = { hour: Math.floor(Date.now() / 3_600_000), kv: 0, wakes: 0 };
+const budget = { hour: Math.floor(Date.now() / 3_600_000), kv: 0, wakes: 0, out: RedisKv.bytesOut, in: RedisKv.bytesIn };
 function countKv(kv: Kv): Kv {
   return new Proxy(kv, {
     get(target, prop, recv) {
@@ -94,8 +94,9 @@ function countKv(kv: Kv): Kv {
 function logBudget(now: number) {
   const hour = Math.floor(now / 3_600_000);
   if (hour === budget.hour) return;
-  log(`budget ${new Date(budget.hour * 3_600_000).toISOString().slice(0, 13)}h: ${budget.kv} kv command(s), ${budget.wakes} wake(s)`);
-  Object.assign(budget, { hour, kv: 0, wakes: 0 });
+  const bw = storeBytes(budget.out, budget.in);
+  log(`budget ${new Date(budget.hour * 3_600_000).toISOString().slice(0, 13)}h: ${budget.kv} kv command(s), ${budget.wakes} wake(s)${bw ? `, ${bw}` : ""}`);
+  Object.assign(budget, { hour, kv: 0, wakes: 0, out: RedisKv.bytesOut, in: RedisKv.bytesIn });
 }
 const storeKv: Kv | null = env.KV_REST_API_URL?.trim() || env.UPSTASH_REDIS_REST_URL?.trim() || env.JOURNAL_DATA?.trim() ? countKv(kvFromEnv(env)) : null;
 /** The store, read-only in shadow: only the CEX feed is read from it then. */
@@ -110,12 +111,18 @@ const flow = once ? null : new HlTakerFlow({ log });
  * writes it, Fly, is always a choice); the last good copy stays. */
 const feedOn = cexFeedReadOn(env);
 let feed: CexFeed | null = null;
+/** The hourly OI series as last read (CEX_FEED_1H_KEY): read again only when the document's oi1hAt moves. */
+let feedHourly: CexFeedHourly | null = null;
 async function readFeed(venues: Record<string, string>) {
   if (!feedOn) return;
   if (!storeKv || !active().some((a) => a.cex)) return;
   try {
     const v = await storeKv.get(CEX_FEED_KEY);
-    if (isCexFeed(v)) feed = v;
+    if (isCexFeed(v) && v.oi1hAt && feedHourly?.at !== v.oi1hAt) {
+      const h = await storeKv.get(CEX_FEED_1H_KEY).catch(() => null);
+      if (isCexFeedHourly(h)) feedHourly = h;
+    }
+    if (isCexFeed(v)) feed = mergeFeed(v, feedHourly);
     else if (v == null) venues.feed = "none in the store";
   } catch (err) {
     venues.feed = `not read (${err instanceof Error ? err.message : err})`;

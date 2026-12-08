@@ -8,8 +8,15 @@
 //                     lastWakeAt and the watch's dedupe marks (fired), so every watch process decides alike }
 //
 // Each item's payload is the signal file's (event, asset, snapshot, narratives, generatedAt); the regime and the
-// account profiles are the same for every signal of a tick and sit once on the queue, not on each item, so 500 items
-// stay a few MB.
+// account profiles are the same for every signal of a tick and sit once on the queue, not on each item. The full
+// payloads live beside the queue, one hash field per item id:
+//
+//   signals:payloads   { <item id>: the full payload }
+//
+// and the queue document keeps a slim copy (slimPayload: the event, the mark, generatedAt), so the document every
+// writer reads and rewrites stays a few hundred KB, not a few MB (Upstash bills the bytes of each read and write).
+// writeQueue stores a new item's payload before the compare-and-set and drops the payloads of items that left the
+// queue; listSignals puts the full payload back on the items it returns (hydrate).
 //
 // Desk events are the other items (DESK_KINDS): what the scan, the Propr executor, the agent API and the thesis pass
 // have to tell the owner. They are written by appendItems (the same compare-and-set as every writer), from Vercel or
@@ -22,7 +29,10 @@ import type { WakeCall } from "./wake.ts";
 export const QUEUE_KEY = "signals:queue";
 export const QUEUE_MAX = 500;
 
-export type SignalPayload = { event: RadarEvent; asset: unknown; snapshot: unknown; narratives: unknown; generatedAt: string };
+export type SignalPayload = { event: RadarEvent; asset: unknown; snapshot: unknown; narratives: unknown; generatedAt: string; stored?: true };
+
+/** The hash that holds each queue item's full payload (field: the item id). */
+export const PAYLOAD_KEY = "signals:payloads";
 
 /** Items not measured by the watch. `idea`: a fresh scan idea at or above ROUTINE_MIN_SCORE; `idea_below_bar`: one
  * below it; `order_*` and `executor_halted`: the Propr executor's or the agent API's; `thesis_break`: an open thesis's
@@ -35,7 +45,7 @@ export type SignalPayload = { event: RadarEvent; asset: unknown; snapshot: unkno
 export const DESK_KINDS = ["idea", "idea_below_bar", "order_proposed", "order_placed", "order_failed", "executor_halted", "thesis_break", "scan_unsaved", "gate_change", "goal_check", "goal_review", "window", "manual_order", "limit_breach", "desk_wake", "wire_shock", "onchain"] as const;
 export type DeskKind = (typeof DESK_KINDS)[number];
 /** A desk event's payload: what its writer knew (`detail`), no event or snapshot. */
-export type DeskPayload = { event?: undefined; snapshot?: undefined; generatedAt: string; detail: unknown };
+export type DeskPayload = { event?: undefined; snapshot?: undefined; generatedAt: string; detail: unknown; stored?: true };
 
 export type QueuedSignal = {
   id: string;
@@ -169,6 +179,67 @@ export function ackSignals(q: SignalQueue, ids: string[], at: string): { queue: 
 
 export const unreviewed = (items: QueuedSignal[]) => items.filter((x) => x.reviewedAt == null);
 
+/** A payload at or under this many bytes of JSON stays whole on the queue document. */
+export const INLINE_PAYLOAD_MAX = 400;
+
+/** What the queue document keeps of a payload stored in PAYLOAD_KEY: the event (the wake reads its alignment, the
+ * verdict record its side), the mark the verdicts price from, generatedAt, and `stored` so a reader knows the rest is in
+ * the hash. Small payloads and ones already slim are returned as they are. */
+export function slimPayload(p: QueuedSignal["payload"]): { slim: QueuedSignal["payload"]; full: QueuedSignal["payload"] | null } {
+  if (!p || p.stored || JSON.stringify(p).length <= INLINE_PAYLOAD_MAX) return { slim: p, full: null };
+  const mark = (p.snapshot as { mark?: unknown } | null | undefined)?.mark;
+  const slim = p.event
+    ? ({ event: p.event, generatedAt: p.generatedAt, asset: null, narratives: null, snapshot: typeof mark === "number" ? { mark } : null, stored: true } as SignalPayload)
+    : ({ generatedAt: p.generatedAt, detail: null, stored: true } as DeskPayload);
+  return { slim, full: p };
+}
+
+/** Compare-and-set of the queue document with its payloads beside it: each item whose payload is still whole goes to
+ * PAYLOAD_KEY first (one HSET per 100), then the slim document is written; the payloads of ids in `prev` and no longer
+ * in `next` are dropped after a write that took. Returns the document as written, or null on a lost race. A write
+ * that fails part-way leaves at most payloads with no item, which pruneOrphanPayloads clears. */
+export async function writeQueue(kv: Kv, version: number, next: SignalQueue, prev: SignalQueue | null): Promise<SignalQueue | null> {
+  const whole: Record<string, unknown> = {};
+  const items = next.items.map((x) => {
+    const { slim, full } = slimPayload(x.payload);
+    if (!full) return x;
+    whole[x.id] = full;
+    return { ...x, payload: slim };
+  });
+  if (Object.keys(whole).length) await kv.hset(PAYLOAD_KEY, whole);
+  const doc = { ...next, items };
+  if (!(await kv.setIfVersion(QUEUE_KEY, version, doc))) return null;
+  if (prev) {
+    const keep = new Set(items.map((x) => x.id));
+    const gone = prev.items.filter((x) => !keep.has(x.id) && x.payload?.stored).map((x) => x.id);
+    if (gone.length) await kv.hdel(PAYLOAD_KEY, gone).catch(() => {});
+  }
+  return doc;
+}
+
+/** The full payloads back on items read from the queue (one HMGET per 100 stored ones). An item whose payload is
+ * missing from the hash keeps its slim copy. */
+export async function hydrate(kv: Kv, items: QueuedSignal[]): Promise<QueuedSignal[]> {
+  const ids = items.filter((x) => x.payload?.stored).map((x) => x.id);
+  if (!ids.length) return items;
+  const got = await kv.hmget(PAYLOAD_KEY, ids);
+  const by = new Map(ids.map((id, i) => [id, got[i]]));
+  return items.map((x) => {
+    const p = by.get(x.id);
+    return p && typeof p === "object" ? { ...x, payload: p as QueuedSignal["payload"] } : x;
+  });
+}
+
+/** Drops payloads whose item left the queue (a write that failed between the HSET and the compare-and-set). Returns
+ * how many went. The daily ledger export runs it. */
+export async function pruneOrphanPayloads(kv: Kv): Promise<number> {
+  const [{ queue }, fields] = await Promise.all([readQueue(kv), kv.hkeys(PAYLOAD_KEY)]);
+  const live = new Set(queue.items.map((x) => x.id));
+  const orphans = fields.filter((f) => !live.has(f));
+  if (orphans.length) await kv.hdel(PAYLOAD_KEY, orphans);
+  return orphans.length;
+}
+
 export async function readQueue(kv: Kv): Promise<{ queue: SignalQueue; version: number }> {
   const { value, version } = await kv.getVersioned(QUEUE_KEY);
   return { queue: isQueue(value) ? (value as SignalQueue) : emptyQueue(), version };
@@ -182,7 +253,7 @@ export async function updateQueue<T>(kv: Kv, fn: (q: SignalQueue) => { queue: Si
   for (let i = 0; i < RETRIES; i++) {
     const { queue, version } = await readQueue(kv);
     const r = fn(queue);
-    if (!r.queue || (await kv.setIfVersion(QUEUE_KEY, version, r.queue))) return r.value;
+    if (!r.queue || (await writeQueue(kv, version, r.queue, queue))) return r.value;
   }
   throw new Error("the signal queue kept changing; retry");
 }
@@ -302,8 +373,9 @@ export class WatchQueue {
         return { queue: next, call, wake: rec, versions, error };
       }
       try {
-        if (await this.kv.setIfVersion(QUEUE_KEY, this.#v, next)) {
-          this.#q = next;
+        const written = await writeQueue(this.kv, this.#v, next, this.#q);
+        if (written) {
+          this.#q = written;
           this.#v += 1;
           this.#unwritten = [];
           this.#wakes = [];
@@ -327,8 +399,9 @@ export class WatchQueue {
     try {
       for (let i = 0; i < RETRIES && this.#q; i++) {
         const next = undoWake(this.#q, rec);
-        if (await this.kv.setIfVersion(QUEUE_KEY, this.#v, next)) {
-          this.#q = next;
+        const written = await writeQueue(this.kv, this.#v, next, this.#q);
+        if (written) {
+          this.#q = written;
           this.#v += 1;
           return;
         }
@@ -353,7 +426,8 @@ export async function listSignals(kv: Kv, args: Record<string, unknown>) {
   const pending = unreviewed(queue.items);
   // Record-only items (the on-chain listener's, while they earn their record) only when asked for.
   const listed = flag(args.recordOnly) ? queue.items.filter((x) => x.recordOnly) : queue.items.filter((x) => !x.recordOnly);
-  const items = (flag(args.unreviewed) ? pending : listed).slice(0, limit).map((x) => view(x, flag(args.brief)));
+  const chosen = (flag(args.unreviewed) ? pending : listed).slice(0, limit);
+  const items = (flag(args.brief) ? chosen : await hydrate(kv, chosen)).map((x) => view(x, flag(args.brief)));
   return { items, unreviewed: pending.length, total: queue.items.length, regime: flag(args.brief) ? undefined : queue.regime, profiles: flag(args.brief) ? undefined : queue.profiles, updatedAt: queue.updatedAt };
 }
 

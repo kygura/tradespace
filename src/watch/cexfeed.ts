@@ -12,6 +12,9 @@ import { parseTimeframe } from "../timeframe.ts";
 import type { OiPoint } from "../types.ts";
 
 export const CEX_FEED_KEY = "watch:cexfeed";
+/** The hourly OI series, apart from the 5m document: it changes once an hour and is most of the bytes, so the writer
+ * sends it only when it changed and the reader fetches it only when the document's `oi1hAt` moved. */
+export const CEX_FEED_1H_KEY = "watch:cexfeed:1h";
 
 const isOn = (v: string | undefined) => /^(1|true|on|yes)$/i.test(v?.trim() ?? "");
 /** RADAR_CEX_FEED=1 on the watch that reads the feed (Ample): off by default, so relying on Fly is always opt-in. */
@@ -31,7 +34,33 @@ export type CexFeedCoin = {
   /** Binance taker buy and sell (coins) per 5m, the last 4h. */
   taker?: Stamped<{ venue: "binance"; rows: Array<{ t: number; buy: number; sell: number }> }>;
 };
-export type CexFeed = { v: 1; at: string; coins: Record<string, CexFeedCoin>; venues: Record<string, string> };
+/** `oi1hAt`: set when the hourly series sit under CEX_FEED_1H_KEY instead of on each coin (the newest series' time). */
+export type CexFeed = { v: 1; at: string; coins: Record<string, CexFeedCoin>; venues: Record<string, string>; oi1hAt?: string };
+export type CexFeedHourly = { at: string; coins: Record<string, NonNullable<CexFeedCoin["oi1h"]>> };
+
+/** The document as stored and the hourly series apart (null when no coin has one). Pure. */
+export function splitFeed(doc: CexFeed): { main: CexFeed; hourly: CexFeedHourly | null } {
+  const hourly: CexFeedHourly["coins"] = {};
+  const coins: Record<string, CexFeedCoin> = {};
+  for (const [coin, c] of Object.entries(doc.coins)) {
+    const { oi1h, ...rest } = c;
+    if (oi1h) hourly[coin] = oi1h;
+    coins[coin] = rest;
+  }
+  const ats = Object.values(hourly).map((x) => x.at).sort();
+  if (!ats.length) return { main: { ...doc, coins }, hourly: null };
+  const at = ats[ats.length - 1]!;
+  return { main: { ...doc, coins, oi1hAt: at }, hourly: { at, coins: hourly } };
+}
+
+/** The hourly series put back on the document's coins (a document that still carries them inline is returned as it is). Pure. */
+export function mergeFeed(main: CexFeed, hourly: CexFeedHourly | null): CexFeed {
+  if (!main.oi1hAt || !hourly) return main;
+  const coins = Object.fromEntries(Object.entries(main.coins).map(([coin, c]) => [coin, hourly.coins[coin] ? { ...c, oi1h: hourly.coins[coin] } : c]));
+  return { ...main, coins };
+}
+
+export const isCexFeedHourly = (x: unknown): x is CexFeedHourly => !!x && typeof x === "object" && typeof (x as CexFeedHourly).at === "string" && typeof (x as CexFeedHourly).coins === "object";
 
 export const isCexFeed = (x: unknown): x is CexFeed => !!x && typeof x === "object" && (x as CexFeed).v === 1 && typeof (x as CexFeed).coins === "object";
 

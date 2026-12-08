@@ -351,4 +351,28 @@ describe("the standby feed writer", () => {
     expect(calls.filter((c) => c.includes("period=1h"))).toEqual([]);
     expect(next?.coins.BTC?.oi1h?.at).toBe(new Date(NOW).toISOString());
   });
+
+  test("the hourly OI sits under its own key, written once an hour, and the reader puts it back", async () => {
+    const { MemoryKv } = await import("../src/journal/store.ts");
+    const { createFeedWriter } = await import("../src/watch/cexfeed-cli.ts");
+    const { CEX_FEED_1H_KEY, CEX_FEED_KEY, mergeFeed, splitFeed } = await import("../src/watch/cexfeed.ts");
+    const dir = await dirWith([{ symbol: "BTC", class: "crypto", venues: ["breakout"], hl: "BTC", cex: true }]);
+    const kv = new MemoryKv(() => NOW);
+    const sets: string[] = [];
+    const counted = new Proxy(kv, { get: (o, p) => (p === "set" ? (k: string, v: unknown) => (sets.push(k), o.set(k, v)) : typeof (o as any)[p] === "function" ? (o as any)[p].bind(o) : (o as any)[p]) }) as typeof kv;
+    const w = createFeedWriter({ env: { RADAR_CONTROL_DIR: dir }, kv: counted, fetch: binanceBybit([]), log: () => {} });
+    const doc = (await w.pass(NOW))!;
+    await w.pass(NOW + 5 * 60_000);
+    // Two passes in one hour: the document twice, the hourly series once.
+    expect(sets).toEqual([CEX_FEED_1H_KEY, CEX_FEED_KEY, CEX_FEED_KEY]);
+    const main = (await kv.get(CEX_FEED_KEY)) as Parameters<typeof mergeFeed>[0];
+    expect(main.coins.BTC?.oi1h).toBeUndefined();
+    expect(main.oi1hAt).toBe(doc.coins.BTC?.oi1h?.at);
+    const merged = mergeFeed(main, (await kv.get(CEX_FEED_1H_KEY)) as never);
+    expect(merged.coins.BTC?.oi1h).toEqual(doc.coins.BTC?.oi1h);
+    // A document from an older writer, with the series inline, reads as it is.
+    const inline = { ...doc, oi1hAt: undefined };
+    expect(mergeFeed(inline, null)).toBe(inline);
+    expect(splitFeed({ ...doc, coins: { BTC: { ...doc.coins.BTC, oi1h: undefined } } }).hourly).toBeNull();
+  });
 });

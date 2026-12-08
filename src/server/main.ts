@@ -32,6 +32,7 @@ import { join, normalize } from "node:path";
 import { hostname } from "node:os";
 import { createApp } from "../journal/app.ts";
 import { Journal, kvFromEnv, type Kv } from "../journal/store.ts";
+import { tfEnv } from "../timeframe.ts";
 import { MAX_IMAGE_BYTES } from "../journal/vision.ts";
 import { DEFAULT_SCAN_TIMES, nextRun, parseTimes } from "../schedule.ts";
 import { deskLoop, deskMode, setupDesk, type Desk } from "../desk/main.ts";
@@ -80,6 +81,9 @@ export interface ServerParts {
 }
 
 /** Everything wired from the environment; nothing runs until start(). */
+/** How often the file mirror pushes what changed to the store (SERVER_MIRROR_EVERY). */
+export const MIRROR_EVERY_DEFAULT_MIN = 15;
+
 export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: boolean } = {}): ServerParts {
   const say = o.log ?? log;
   // The loops call the app's own cron routes with CRON_SECRET; without one, a random secret only this process knows.
@@ -157,9 +161,12 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     });
   }
   if (mirror) {
+    // SERVER_MIRROR_EVERY (a timeframe, default 15m): a pass pushes only files that changed, but watch.json changes
+    // every tick, so a 1m pass sent it 60 times an hour. A desk write through the API flushes at once regardless.
+    const everyMs = tfEnv(env, ["SERVER_MIRROR_EVERY"], MIRROR_EVERY_DEFAULT_MIN, 1, 60) * 60_000;
     specs.push({
       name: "mirror",
-      staleMs: 10 * 60_000,
+      staleMs: everyMs + 10 * 60_000,
       lease: false,
       async run(ctx) {
         for (;;) {
@@ -169,7 +176,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
           } catch (e) {
             ctx.fail(e);
           }
-          if (!(await ctx.sleep(60_000))) return;
+          if (!(await ctx.sleep(everyMs))) return;
         }
       },
     });

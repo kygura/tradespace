@@ -56,8 +56,9 @@ a wake goes on the signal queue as one `desk_wake` item (high when a trigger is 
 snapshot in its detail, and the watch wakes the "tradespace events" routine with it through the routine's API trigger,
 which runs on the owner's plan usage, not API credits. A high one wakes past the 10-minute floor; watch signals are not
 re-sent (the watch already queued them) and a review or a startup with nothing open is skipped. The fingerprint gate and
-`DESK_MAX_DECISIONS_PER_HOUR` still hold (open-risk triggers exempt). Every 2 minutes the loop reads the routine's
-verdicts (`signals:verdicts`): a fresh `take` (under 30 minutes old) with a kill and a target goes through the guards and
+`DESK_MAX_DECISIONS_PER_HOUR` still hold (open-risk triggers exempt). Every 2m the loop checks the version of the
+routine's verdicts (`signals:verdicts`, one small command) and reads the document only when it moved (a take only
+goes stale with time, never fresh, so an unchanged document has nothing new): a fresh `take` (under 30 minutes old) with a kill and a target goes through the guards and
 sizing below as a limit at the better of the mark it was judged at and the mid, one ticket per enabled account; a take
 without both levels is journaled as not ticketed. The routine decides; code sizes and refuses.
 
@@ -223,6 +224,7 @@ How the thesis fits with the HTF and LTF documents: propr-desk had one `THESIS.m
 | `DESK_QUALITY`, `DESK_LEVEL_TOL_PCT`, `DESK_MIN_ENTRY_OFFSET_PCT`, `DESK_MIN_CONFIDENCE`, `DESK_CATALYST_HOURS` | on, 0.15, 0.1, 2, 12h | The entry quality gate: an entry must sit within the tolerance of a thesis level or a real 4h/daily swing, at least the offset away from the mid, and score at least the minimum confidence. `DESK_QUALITY=off` turns the gate off. |
 | `DESK_RISK_RUNGS` | `0.5,0.75,1,1,1` | Risk multipliers for confidence rungs 1 to 5. An account's `policy.riskRungs` overrides it. A rung only ever shrinks risk; it never raises it. |
 | `DESK_BREAKEVEN_R` | — | When set (0.5 to 5), every entry gets a breakeven plan this many R into profit, unless `breakeven_at` is given. |
+| `DESK_FRAMES_EVERY` | 5m | How often the poll re-reads the HTF / LTF documents the routine writes (a timeframe). They change at most once per frame cadence, so a re-read every 1m poll only spent store bandwidth. |
 | `DESK_CHASE_SLIP_PCT`, `DESK_CHASE_MAX_PCT`, `DESK_CHASE_MAX_TIME` | 0.05, 0.4, 20m | Chase entries: how far through the mid the limit sits, how far price may run from the first chase price, and how long a chase lasts (a timeframe such as `15m` or `1h`). |
 | `DESK_APPROACH_ATR`, `DESK_SOFT_PERSIST`, `DESK_SOFT_COOLDOWN`, `DESK_SESSION_REACT_AFTER` | 0.5, 1, 30m, 30m | Wake tuning starting points: level approaches within this many ATR, how many polls a soft trigger must hold, the gap between two soft wakes, and the delay of a session-open reaction wake. The decider may move them twice per UTC day within fixed bounds (`tune_wakes`). |
 | `PROPR_*`, `TRADING_ENABLED` | — | Only for a Propr account: see above and README, "Propr executor". |

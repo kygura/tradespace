@@ -79,7 +79,7 @@ not on this server. With no `JOURNAL_PASSWORD` there is no owner and every comma
 |---|---|
 | Journal, theses, goals, signal queue, the scan's repeat state and lock, agent keys and audit, the novelty state | Upstash, as before |
 | The desk's ledger (one per account) | `DESK_STATE_DIR/<id>.json`, mirrored on every save to `desk:state:<id>`; restored at boot where the store's copy is newer |
-| The desk's `spend.json`, `THESIS.md`, `journal.md` (last 256 KB); the watch's `watch.json`, `novelty.json` in `RADAR_STATE_DIR` (default `state/`; `/data/watch` on Ample, on the volume) | on disk, pushed to `server:file:<path>` every minute (loop `mirror`) and after every owner command; restored at boot where the disk has none or an older copy. The watch's two keep their store names `server:file:state/watch.json` and `server:file:state/novelty.json` wherever `RADAR_STATE_DIR` puts them |
+| The desk's `spend.json`, `THESIS.md`, `journal.md` (last 256 KB); the watch's `watch.json`, `novelty.json` in `RADAR_STATE_DIR` (default `state/`; `/data/watch` on Ample, on the volume) | on disk, pushed to `server:file:<path>` when changed, every `SERVER_MIRROR_EVERY` (a timeframe, default `15m`; loop `mirror`) and after every owner command; restored at boot where the disk has none or an older copy. The watch's two keep their store names `server:file:state/watch.json` and `server:file:state/novelty.json` wherever `RADAR_STATE_DIR` puts them |
 | Which process runs each loop | `server:lease:<loop>` |
 
 Without `KV_REST_API_URL` / `KV_REST_API_TOKEN` (a local run) everything stays in files (`JOURNAL_DATA`, default
