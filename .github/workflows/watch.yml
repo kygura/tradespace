@@ -27,6 +27,8 @@ jobs:
       - name: Is the watch up?
         id: fly
         env:
+          # The repo variable points this at the live watch's /healthz (Ample, or the server's after docs/server.md's
+          # cut-over). A tick run here stands down anyway while the server's watch loop holds its lease.
           HEALTH_URL: ${{ vars.WATCH_HEALTH_URL || 'https://tradespace-radar-watch.fly.dev/healthz' }}
         run: |
           if curl -fsS -m 15 "$HEALTH_URL"; then echo "up=true" >> "$GITHUB_OUTPUT"; else echo "watch is down ($HEALTH_URL): running the tick here"; fi

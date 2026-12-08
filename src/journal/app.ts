@@ -68,6 +68,7 @@ import { DECOMPOSE_PROMPT, goalChat } from "../goals/chat.ts";
 import { goalsPass, passLine } from "../goals/recheck.ts";
 import { seedGoals } from "../goals/seed.ts";
 import { applyPlanUpdates } from "../goals/updates.ts";
+import { liveHolder } from "../server/lease.ts";
 
 type Env = Record<string, string | undefined>;
 export type AppDeps = {
@@ -96,7 +97,16 @@ export type AppDeps = {
   goals?: { fetch?: typeof fetch; now?: number; gate?: MacroGate };
   /** Stand-ins for the public macro and news briefing (tests): the network and the clock. */
   briefing?: { fetch?: typeof fetch; now?: number };
+  /** The monolith (src/server/main.ts): owner-only routes under a prefix (the desk's commands, src/server/desk-http.ts),
+   * reached only signed in with the password; and which scheduled loops this process runs itself. */
+  server?: {
+    ownerRoutes?: { prefix: string; handle: (req: Request, path: string) => Promise<Response | null> };
+    runs?: (loop: string) => boolean;
+  };
 };
+
+/** The cron routes and the monolith loop that replaces each (src/server/lease.ts). */
+const CRON_LOOPS: Record<string, string> = { "/api/cron/scan": "scan", "/api/cron/goals": "goals", "/api/cron/session-end": "session-end" };
 
 /** One "Ask Claude" per this many ms: the routine allows 30 fires an hour. */
 export const ASK_GAP_MS = 60_000;
@@ -1158,9 +1168,24 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return new Response(JSON.stringify(b), { headers: { "content-type": "application/json", ...cacheHeader } });
   }
 
+  /** A scheduled call (CRON_SECRET bearer) for a loop the monolith runs elsewhere: answered "skipped", so Vercel's
+   * schedule and the server never both run it. Null: go ahead (no live lease, or this process holds it). */
+  async function cronYield(req: Request, path: string): Promise<Response | null> {
+    const loop = CRON_LOOPS[path];
+    const secret = env.CRON_SECRET?.trim();
+    if (!loop || !secret || deps.server?.runs?.(loop)) return null;
+    if (!safeEqual(req.headers.get("authorization") ?? "", `Bearer ${secret}`)) return null;
+    const holder = await liveHolder(journal.kv, loop, Date.now()).catch(() => null);
+    if (!holder) return null;
+    console.log(`cron ${loop}: skipped, the server's ${loop} loop on ${holder.host} holds the lease`);
+    return json({ status: "skipped", reason: `the server's ${loop} loop on ${holder.host} runs this` });
+  }
+
   return async (req: Request) => {
     try {
       const path = pathOf(new URL(req.url));
+      const yielded = await cronYield(req, path);
+      if (yielded) return yielded;
       // Vercel's schedule calls this with CRON_SECRET as a bearer token; it never has a session.
       if (path === "/api/cron/scan") return await cronScan(req);
       if (path === "/api/cron/goals") return await cronGoals(req);
@@ -1174,6 +1199,12 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (auth) return auth;
       // A plain 401, never a Basic prompt: the frontend shows its own sign-in.
       if (!authed(req) && !PUBLIC_API.has(path)) return bad("Sign in", 401);
+      const extra = deps.server?.ownerRoutes;
+      if (extra && path.startsWith(extra.prefix)) {
+        if (!owner(req)) return bad("Only your signed-in session can use the desk's commands (set JOURNAL_PASSWORD).", 403);
+        const r = await extra.handle(req, path);
+        if (r) return r;
+      }
       return await route(req);
     } catch (e) {
       return bad(e instanceof Error ? e.message : String(e), 500);

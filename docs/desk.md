@@ -227,6 +227,9 @@ The desk is the Ample app `tradespace` (https://pedqpq3xjnzx.ample.run), deploye
 (`bun run desk`, health on `/`) with the `data` volume at `/data`, state in `/data/desk`. Releases are rebuilt from
 source, so state lives only on the volume.
 
+The monolith (`bun run server`, loop `desk`, owner commands at `/api/desk/*`, see `docs/server.md`) can run the same
+loop. It is not switched on yet: the desk runs as the standalone service below. Never run both on the same accounts.
+
 To ship a change: push it, then `ample_workspace_create` with `from_app` (or import the branch), and `ample_deploy`.
 Env values set on an earlier deploy stay set (Ample warns the `secret = true` ones will be unset; on 7 Dec they were
 not), so pass only what changes: `KV_REST_API_URL`, `KV_REST_API_TOKEN`, `ANTHROPIC_API_KEY` (empty means rules-only),

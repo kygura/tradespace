@@ -1,5 +1,5 @@
 {
-  "_comment": "Accounts the desk trades. Rules (target, drawdown, daily limit, fixed leverage) come from src/desk/rules.ts, not from here. Policy is deliberately conservative for passing an evaluation: risk 0.5% of balance per trade on both (every $50 matters against a 5% = $500 static floor and a 3% = $300 daily limit; the 25K went from 0.75% to 0.5% on 7 Dec, when it sat $747 above its floor, about 3.4 losses at 0.75%); at most 2 open trades so two simultaneous stop-outs (1.0 to 1.5%) stay well inside the 3% daily limit; a 0.5% of size buffer is kept between the worst case of all stops and any limit; minimum R:R 2; inside 2% of the target risk shrinks so a loss cannot undo the pass. eventBlackout: no new manual tickets from 30m before to 15m after a high-impact release (src/desk/windows.ts); release bars measured 1.4-2.7x a normal hour's range with 29-38% of them 3-sigma moves (docs/sessions.md).",
+  "_comment": "Accounts the desk trades. Rules (target, drawdown, daily limit, fixed leverage) come from src/desk/rules.ts, not from here. Policy is deliberately conservative for passing an evaluation: risk 0.5% of balance per trade on both (every $50 matters against a 5% = $500 static floor and a 3% = $300 daily limit; the 25K went from 0.75% to 0.5% on 7 Dec, when it sat $747 above its floor, about 3.4 losses at 0.75%); at most 2 open trades so two simultaneous stop-outs (1.0 to 1.5%) stay well inside the 3% daily limit; a 0.5% of size buffer is kept between the worst case of all stops and any limit; minimum R:R 2; inside 2% of the target risk shrinks so a loss cannot undo the pass. Policy defaults live in \"profiles\"; an account overrides any field. eventBlackout: no new manual tickets from 30m before to 15m after a high-impact release (src/desk/windows.ts); release bars measured 1.4-2.7x a normal hour's range with 29-38% of them 3-sigma moves (docs/sessions.md).",
   "payoutSplitPct": 80,
   "proprEvalPrices": {
     "5k-turbo": 25,
@@ -27,16 +27,14 @@
     "200k-classic": 1998,
     "200k-classic2step": 1499
   },
-  "accounts": [
-    {
-      "id": "breakout-10k-pro",
-      "label": "Breakout 10K Pro",
+  "profiles": {
+    "_comment": "Risk profiles: one desk, different numbers. An account names one with \"profile\" and takes its fields; anything the account sets itself (policy fields included) wins. No profile has its own code path: the firm's rules come from platform + plan + stage (src/desk/rules.ts), the broker from \"broker\".",
+    "breakout-eval": {
+      "description": "Breakout 1-Step Pro evaluation: no API, manual tickets to the phone, eval-safe limits.",
       "platform": "breakout",
       "broker": "manual",
       "plan": "pro",
-      "size": 10000,
       "stage": "eval",
-      "enabled": true,
       "policy": {
         "riskPctPerTrade": 0.5,
         "maxOpenTrades": 2,
@@ -44,7 +42,27 @@
         "minRR": 2,
         "protectNearTargetPct": 2,
         "eventBlackout": true
-      },
+      }
+    },
+    "funded": {
+      "description": "A funded account (Breakout or Propr: set platform, broker and plan on the account). No target; the same daily limit and floor end it, so risk stays small and the protect-near-target rule has nothing to protect.",
+      "stage": "funded",
+      "policy": {
+        "riskPctPerTrade": 0.5,
+        "maxOpenTrades": 2,
+        "bufferPct": 0.75,
+        "minRR": 2,
+        "protectNearTargetPct": 0
+      }
+    }
+  },
+  "accounts": [
+    {
+      "id": "breakout-10k-pro",
+      "label": "Breakout 10K Pro",
+      "profile": "breakout-eval",
+      "size": 10000,
+      "enabled": true,
       "lastRead": {
         "breakoutName": "Pro Eval 8",
         "balance": 9773.96,
@@ -62,20 +80,9 @@
     {
       "id": "breakout-25k-pro",
       "label": "Breakout 25K Pro",
-      "platform": "breakout",
-      "broker": "manual",
-      "plan": "pro",
+      "profile": "breakout-eval",
       "size": 25000,
-      "stage": "eval",
       "enabled": true,
-      "policy": {
-        "riskPctPerTrade": 0.5,
-        "maxOpenTrades": 2,
-        "bufferPct": 0.5,
-        "minRR": 2,
-        "protectNearTargetPct": 2,
-        "eventBlackout": true
-      },
       "lastRead": {
         "breakoutName": "Pro Eval 9",
         "balance": 24496.65,

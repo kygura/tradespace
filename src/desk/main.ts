@@ -292,7 +292,19 @@ export function anthropicStream(apiKey: string): MessagesStream {
 
 const read = (f: string) => (existsSync(f) ? readFileSync(f, "utf8") : "");
 const tailOf = (f: string) => (n: number) => read(f).split("\n").filter(Boolean).slice(-n).join("\n");
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** What the monolith's supervisor (src/server/supervisor.ts) hands the loop: a sleep that beats and returns false once
+ * the loop should stop. Standalone (`bun run desk`) it is a plain sleep that never stops. */
+export interface DeskHooks {
+  sleep(ms: number): Promise<boolean>;
+  beat?(note?: string): void;
+  ok?(note?: string): void;
+  fail?(err: unknown): void;
+}
+const plainHooks: DeskHooks = { sleep: (ms) => new Promise((r) => setTimeout(() => r(true), ms)) };
+class Stopped extends Error {}
+const nap = async (h: DeskHooks, ms: number) => {
+  if (!(await h.sleep(ms))) throw new Stopped("stopped");
+};
 
 /** Code-side upkeep for one poll: expire tickets, refresh Propr balances, mark manual positions to market, alert. */
 async function upkeep(d: Desk, mids: Record<string, number>, alerted: Set<string>): Promise<void> {
@@ -316,13 +328,14 @@ async function upkeep(d: Desk, mids: Record<string, number>, alerted: Set<string
   }
 }
 
-async function snapshot(d: Desk): Promise<Snap> {
+async function snapshot(d: Desk, h: DeskHooks): Promise<Snap> {
   for (;;) {
     try {
       return { at: d.ctx.now(), mids: await d.ctx.market.mids(), book: bookKey(d.ctx.book.states()) };
     } catch (e) {
       console.error("snapshot failed, retrying:", (e as Error).message);
-      await sleep(d.cfg.pollSec * 1000);
+      h.fail?.(e);
+      await nap(h, d.cfg.pollSec * 1000);
     }
   }
 }
@@ -387,9 +400,9 @@ export function wakeKit(d: Pick<Desk, "cfg" | "dir" | "ctx">): WakeKit {
   return { base: { moveAtr: d.cfg.moveAtr, nearAtr: d.cfg.nearAtr, maxIdleMin: d.cfg.maxIdleMin }, tune: tuneStore(join(d.dir, "wake-tune.json"), d.ctx.now), gate: createSoftGate(), pending: [], narr: null, beatAt: 0 };
 }
 
-async function waitForWake(d: Desk, wk: WakeKit, last: Snap, armed: Set<string>, alerted: Set<string>, inbox: InboxDeps | null = null, frames: FramesCache = { text: "", due: [] }): Promise<Trigger[]> {
+async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed: Set<string>, alerted: Set<string>, inbox: InboxDeps | null = null, frames: FramesCache = { text: "", due: [] }): Promise<Trigger[]> {
   for (;;) {
-    await sleep(d.cfg.pollSec * 1000);
+    await nap(h, d.cfg.pollSec * 1000);
     try {
       const mids = await d.ctx.market.mids();
       await upkeep(d, mids, alerted);
@@ -423,9 +436,11 @@ async function waitForWake(d: Desk, wk: WakeKit, last: Snap, armed: Set<string>,
       w.extra.push(...(wk.pending.splice(0) as never[]));
       const t = wakeTriggers({ cfg: d.cfg, last, cur, atr, accounts: d.accounts, states, radar, seen: d.spend.state.seen, armed, lastReviewAt: d.spend.state.lastReviewAt, thesisDue: frames.due, quiet: w.quiet, extra: w.extra });
       const g = gateTriggers(t, { quiet: w.quiet, held, gate: wk.gate, now: cur.at, tuning });
+      h.beat?.();
       if (g.length) return g;
     } catch (e) {
       console.error("poll failed:", (e as Error).message);
+      h.fail?.(e);
     }
   }
 }
@@ -438,46 +453,68 @@ function serveHealth(env: Env) {
   if (self) setInterval(() => fetch(self, { signal: AbortSignal.timeout(10_000) }).catch(() => {}), 25_000);
 }
 
+/** The desk's mode, for the startup line. */
+export const deskMode = (d: Desk) =>
+  d.cfg.decider === "routine" ? `routine (wakes go on the signal queue${d.kv ? "" : "; NO STORE, wakes are only logged"}; no API spend)`
+  : d.call ? `LLM (decider ${d.cfg.deciderModel}, screener ${d.cfg.screenerModel}, $${d.cfg.dailyBudgetUsd}/day)`
+  : d.cfg.decider === "api" ? "rules-only (DESK_DECIDER=api but no ANTHROPIC_API_KEY)" : "rules-only";
+
+/** What a tick needs: the HTF / LTF documents the routine writes (refreshed each poll) and THESIS.md, the API
+ * decider's (update_thesis). */
+async function deskDeps(d: Desk, frames: FramesCache, once: boolean) {
+  await refreshFrames(d, frames);
+  const thesis = () => [frames.text, read(d.thesisFile)].filter((x) => x.trim()).join("\n\n");
+  d.ctx.thesisDocs = () => [...(frames.docs ?? []), read(d.thesisFile)].filter((x) => x.trim());
+  const postIdeas = d.cfg.decider === "routine" && d.dry && !once;
+  return { cfg: d.cfg, ctx: d.ctx, spend: d.spend, call: d.call, thesis, journalTail: tailOf(d.journalFile), dry: once, wake: queueWake(d.kv), postIdeas };
+}
+
+/** The forever loop on a wired desk: tick, then poll until a wake trigger. `bun run desk` runs it with plain hooks and
+ * its own health server; the monolith (src/server/main.ts) with the supervisor's hooks. Returns only when hooks.sleep
+ * says stop. */
+export async function deskLoop(d: Desk, hooks: DeskHooks = plainHooks, o: { health?: boolean } = {}): Promise<void> {
+  await syncPropr(d);
+  const frames: FramesCache = { text: "", due: [] };
+  const deps = await deskDeps(d, frames, false);
+  const inbox = inboxDeps(d);
+  console.log(inbox ? `setups inbox: decider ${inbox.note}; auto without a fresh read -> ${inbox.deps.cfg.autoWithoutRead}` : "setups inbox: off (no Upstash store)");
+  if (o.health) serveHealth(d.env);
+  const sync = setInterval(() => void syncPropr(d), 3_600_000);
+  const armed = new Set<string>(), alerted = new Set<string>(), wk = wakeKit(d);
+  d.ctx.tune = { current: () => wk.tune.apply(wakeTuning(d.env, wk.base)), usedToday: wk.tune.usedToday, record: wk.tune.record };
+  let next: Trigger[] = [{ tier: "hard", kind: "startup", key: "startup", reason: "startup" }];
+  try {
+    for (;;) {
+      try {
+        const r = await tick(deps, next);
+        if (r.ran !== "none" || r.dropped) console.log(`${new Date().toISOString()} tick ${r.ran}: ${r.why.slice(0, 200)}`);
+        hooks.ok?.(`tick ${r.ran}: ${r.why.slice(0, 120)}`);
+      } catch (e) {
+        const msg = `${(e as Error).name}: ${String((e as Error).message).slice(0, 200)}`;
+        console.error("tick error:", msg);
+        hooks.fail?.(e);
+        try { d.ctx.journal(`tick error: ${msg}`); } catch {}
+      }
+      next = await waitForWake(d, hooks, wk, await snapshot(d, hooks), armed, alerted, inbox?.deps ?? null, frames);
+    }
+  } catch (e) {
+    if (e instanceof Stopped) return;
+    throw e;
+  } finally {
+    clearInterval(sync);
+  }
+}
+
 /** `bun run desk` (forever) and `bun run desk --once` (one manual tick, nothing written anywhere). DESK_DRY=1 runs the
  * full loop (routine wakes, takes handled once, the setups log) with no ledger ticket, phone push or firm call. */
 export async function runDesk(env: Env, once: boolean): Promise<void> {
   const dry = once || env.DESK_DRY === "1";
   const d = setupDesk(env, { dry, inspect: once });
-  await syncPropr(d);
-  const mode =
-    d.cfg.decider === "routine" ? `routine (wakes go on the signal queue${d.kv ? "" : "; NO STORE, wakes are only logged"}; no API spend)`
-    : d.call ? `LLM (decider ${d.cfg.deciderModel}, screener ${d.cfg.screenerModel}, $${d.cfg.dailyBudgetUsd}/day)`
-    : d.cfg.decider === "api" ? "rules-only (DESK_DECIDER=api but no ANTHROPIC_API_KEY)" : "rules-only";
   const proprNote = d.propr.fromApi && !proprReader(env) ? " | Propr: no PROPR_API_KEY, Propr accounts left off" : "";
-  console.log(`desk: ${d.accounts.filter((a) => a.enabled).map((a) => a.id).join(", ")} | ${mode}${once ? " | ONE TICK, nothing written" : dry ? ` | DRY: setups go to the log${d.ctx.setups ? "" : " (NO STORE: console only)"}, nothing is sent` : ""}${proprNote} | state ${d.dir}`);
-  const frames: FramesCache = { text: "", due: [] };
-  await refreshFrames(d, frames);
-  // Routine mode: the HTF / LTF documents the routine writes; THESIS.md is the API decider's (update_thesis).
-  const thesis = () => [frames.text, read(d.thesisFile)].filter((x) => x.trim()).join("\n\n");
-  d.ctx.thesisDocs = () => [...(frames.docs ?? []), read(d.thesisFile)].filter((x) => x.trim());
-  const postIdeas = d.cfg.decider === "routine" && d.dry && !once;
-  const deps = { cfg: d.cfg, ctx: d.ctx, spend: d.spend, call: d.call, thesis, journalTail: tailOf(d.journalFile), dry: once, wake: queueWake(d.kv), postIdeas };
-  if (once) {
-    const r = await tick(deps, [{ tier: "hard", kind: "manual", key: "manual", reason: "manual tick (--once, dry)" }]);
-    console.log(`tick: ${r.ran} (${r.why}) cost $${r.costUsd.toFixed(4)}${r.text ? `\n${r.text}` : ""}`);
-    return;
-  }
-  const inbox = inboxDeps(d);
-  console.log(inbox ? `setups inbox: decider ${inbox.note}; auto without a fresh read -> ${inbox.deps.cfg.autoWithoutRead}` : "setups inbox: off (no Upstash store)");
-  serveHealth(env);
-  setInterval(() => void syncPropr(d), 3_600_000);
-  const armed = new Set<string>(), alerted = new Set<string>(), wk = wakeKit(d);
-  d.ctx.tune = { current: () => wk.tune.apply(wakeTuning(d.env, wk.base)), usedToday: wk.tune.usedToday, record: wk.tune.record };
-  let next: Trigger[] = [{ tier: "hard", kind: "startup", key: "startup", reason: "startup" }];
-  for (;;) {
-    try {
-      const r = await tick(deps, next);
-      if (r.ran !== "none" || r.dropped) console.log(`${new Date().toISOString()} tick ${r.ran}: ${r.why.slice(0, 200)}`);
-    } catch (e) {
-      const msg = `${(e as Error).name}: ${String((e as Error).message).slice(0, 200)}`;
-      console.error("tick error:", msg);
-      try { d.ctx.journal(`tick error: ${msg}`); } catch {}
-    }
-    next = await waitForWake(d, wk, await snapshot(d), armed, alerted, inbox?.deps ?? null, frames);
-  }
+  console.log(`desk: ${d.accounts.filter((a) => a.enabled).map((a) => a.id).join(", ")} | ${deskMode(d)}${once ? " | ONE TICK, nothing written" : dry ? ` | DRY: setups go to the log${d.ctx.setups ? "" : " (NO STORE: console only)"}, nothing is sent` : ""}${proprNote} | state ${d.dir}`);
+  if (!once) return deskLoop(d, plainHooks, { health: true });
+  await syncPropr(d);
+  const deps = await deskDeps(d, { text: "", due: [] }, true);
+  const r = await tick(deps, [{ tier: "hard", kind: "manual", key: "manual", reason: "manual tick (--once, dry)" }]);
+  console.log(`tick: ${r.ran} (${r.why}) cost $${r.costUsd.toFixed(4)}${r.text ? `\n${r.text}` : ""}`);
 }
