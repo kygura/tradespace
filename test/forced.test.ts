@@ -3,6 +3,7 @@ import { DEFAULT_FORCED, breakingEvidence, crowdingOf, forcedOf, type ForcedInpu
 import { forcedRead, forcedSignature, ForcedWriter, FORCED_KEY } from "../src/watch/forced-store.ts";
 import { parseConfig } from "../src/watch/config.ts";
 import { MemoryKv } from "../src/journal/store.ts";
+import { allBacked, isBacked, src } from "../src/provenance.ts";
 import type { CalEvent } from "../src/intel/events.ts";
 import { H, NOW, crowdedLongTick, dailyWave, snap, sweptHigh, trap } from "./fixtures/forced-tick.ts";
 
@@ -188,5 +189,28 @@ describe("config and store", () => {
     expect(one.coin).toBe("BTC");
     expect(one.forced.breaking).toBe(true);
     expect(await forcedRead(kv, { coin: "DOGE" })).toMatchObject({ forced: null, note: expect.stringContaining("no map for DOGE") });
+  });
+});
+
+describe("provenance: every reading behind the map carries its source", () => {
+  test("crowding, every pressure item and every breaking line name a venue, a source, a time and the raw value", () => {
+    const i = crowdedLongTick(true);
+    i.events = [{ id: "btc-unlock", name: "btc-unlock", kind: "unlock", t: NOW + 30 * H, impact: "medium", source: "events.json", coin: "BTC" }];
+    const f = forcedOf(i);
+    expect(f.at).toBe(new Date(NOW).toISOString());
+    expect(f.crowdingSrc.length).toBeGreaterThan(0);
+    expect(allBacked(f.crowdingSrc)).toBe(true);
+    expect(f.pressure.length).toBeGreaterThan(0);
+    for (const p of f.pressure) expect([p.kind, allBacked(p.src)]).toEqual([p.kind, true]);
+    expect(f.proof.length).toBeGreaterThan(0);
+    for (const p of f.proof) expect([p.line, allBacked(p.src)]).toEqual([p.line, true]);
+    expect(f.evidence).toEqual(f.proof.map((p) => p.line));
+  });
+  test("a value from the model is never backed; a missing raw value or time is not either", () => {
+    expect(isBacked(src("consensus", "model", NOW, "long"))).toBe(false);
+    expect(isBacked(src("funding APR %", "hyperliquid", NOW, null))).toBe(false);
+    expect(isBacked({ source: "funding APR %", venue: "hyperliquid", at: "not a time", raw: 1 })).toBe(false);
+    expect(isBacked(src("funding APR %", "hyperliquid", NOW, 12.5))).toBe(true);
+    expect(allBacked([])).toBe(false);
   });
 });

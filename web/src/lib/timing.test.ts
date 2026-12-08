@@ -2,16 +2,16 @@
 import { describe, expect, test } from 'bun:test'
 import { calLabel, calibrationRows, forcedRows, pressureLine, timedSetups, topPressure, verdictCalls, verdictOutcome, type ForcedFlow, type ManualSetup, type VerdictRow } from './timing'
 
-const flow = (coin: string, over: Partial<ForcedFlow> = {}): ForcedFlow => ({ coin, trappedSide: 'none', crowding: 0, pressure: [], breaking: false, evidence: [], window: '1h', ...over })
+const flow = (coin: string, over: Partial<ForcedFlow> = {}): ForcedFlow => ({ coin, trappedSide: 'none', crowding: 0, pressure: [], breaking: false, evidence: [], window: '1h', at: '2026-12-08T00:00:00.000Z', crowdingSrc: [], proof: [], ...over })
 
 describe('trapped side', () => {
   test('the three nearest pressure items by ATR, then the ones without a distance', () => {
     const f = flow('BTC', {
       pressure: [
-        { kind: 'funding_cost', side: 'long', note: '' },
-        { kind: 'liq_cluster', side: 'long', level: 101, distanceAtr: -2.4, note: '' },
-        { kind: 'stop_pool', side: 'long', level: 105.2, distanceAtr: 0.8, note: '' },
-        { kind: 'oi_build_at_level', side: 'long', level: 103, distanceAtr: 1.1, note: '' },
+        { kind: 'funding_cost', side: 'long', note: '', src: [] },
+        { kind: 'liq_cluster', side: 'long', level: 101, distanceAtr: -2.4, note: '', src: [] },
+        { kind: 'stop_pool', side: 'long', level: 105.2, distanceAtr: 0.8, note: '', src: [] },
+        { kind: 'oi_build_at_level', side: 'long', level: 103, distanceAtr: 1.1, note: '', src: [] },
       ],
     })
     expect(topPressure(f).map((p) => p.kind)).toEqual(['stop_pool', 'oi_build_at_level', 'liq_cluster'])

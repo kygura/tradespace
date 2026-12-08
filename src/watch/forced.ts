@@ -11,6 +11,7 @@ import { aprFromHourly, atr, median, round } from "../stats.ts";
 import { parseTimeframe } from "../timeframe.ts";
 import type { Bar, LiqSummary, OiPoint } from "../types.ts";
 import { pctChange } from "./measure.ts";
+import { src, type Proof, type Src } from "../provenance.ts";
 import type { FlowRegime } from "./trap.ts";
 import type { CoinSnapshot, Side } from "./types.ts";
 
@@ -26,6 +27,8 @@ export type Pressure = {
   /** Fuel estimate when the source gives one. */
   sizeUsd?: number;
   note: string;
+  /** The readings the item was built from: venue, time and raw value (src/provenance.ts). */
+  src: Src[];
 };
 
 export type ForcedFlow = {
@@ -40,6 +43,12 @@ export type ForcedFlow = {
   evidence: string[];
   /** The trigger window it was read over (a timeframe from radar/config.json). */
   window: string;
+  /** The watch tick the map was read on. */
+  at: string;
+  /** The readings behind `crowding` and `trappedSide`, one per part that answered. */
+  crowdingSrc: Src[];
+  /** `evidence` with the readings each line was written from. */
+  proof: Proof[];
 };
 
 /**
@@ -152,35 +161,42 @@ export type ForcedInput = {
 };
 
 /** Signed crowding in [−1, 1] (+ longs crowded) from the parts that answered, and the lines behind it. */
-export function crowdingOf(i: ForcedInput, cfg: ForcedConfig = DEFAULT_FORCED): { signed: number; parts: string[] } {
+export function crowdingOf(i: ForcedInput, cfg: ForcedConfig = DEFAULT_FORCED): { signed: number; parts: string[]; src: Src[] } {
   const s = i.snap;
-  const parts: Array<{ v: number; w: number; why: string }> = [];
+  const at = tickAt(i);
+  const parts: Array<{ v: number; w: number; why: string; src: Src }> = [];
   const apr = s.funding.hl;
-  if (Number.isFinite(apr)) parts.push({ v: clamp(apr / cfg.fundingExtremeApr, -1, 1), w: 1, why: `HL funding ${pct(apr)} APR` });
-  if (s.crowd) parts.push({ v: clamp((s.crowd.fundingPctile - 0.5) * 2, -1, 1), w: 1, why: `funding at the ${Math.round(s.crowd.fundingPctile * 100)}th pctile of 7d` });
-  if (s.trap) parts.push({ v: REGIME_LEAN[s.trap.regime], w: 1, why: `flow ${s.trap.regime.replace(/_/g, " ")}` });
+  if (Number.isFinite(apr)) parts.push({ v: clamp(apr / cfg.fundingExtremeApr, -1, 1), w: 1, why: `HL funding ${pct(apr)} APR`, src: src("funding APR % (metaAndAssetCtxs)", "hyperliquid", at, apr) });
+  if (s.crowd) parts.push({ v: clamp((s.crowd.fundingPctile - 0.5) * 2, -1, 1), w: 1, why: `funding at the ${Math.round(s.crowd.fundingPctile * 100)}th pctile of 7d`, src: src(`funding percentile over ${s.crowd.hours.funding}h of hourly settlements (measure.ts crowdOf)`, "hyperliquid", at, s.crowd.fundingPctile) });
+  if (s.trap) parts.push({ v: REGIME_LEAN[s.trap.regime], w: 1, why: `flow ${s.trap.regime.replace(/_/g, " ")}`, src: src("flow regime from price, OI, funding, premium and volume over 24h (trap.ts)", "hyperliquid", at, s.trap.regime) });
   const ls = s.longShort.binanceAccounts;
   // Retail account ratios sit above 1 most of the time: a half weight and a wide scale (4:1 reads as fully long).
-  if (ls != null && ls > 0) parts.push({ v: clamp(Math.log(ls) / Math.log(4), -1, 1), w: 0.5, why: `Binance accounts L/S ${round(ls, 2)}` });
+  if (ls != null && ls > 0) parts.push({ v: clamp(Math.log(ls) / Math.log(4), -1, 1), w: 0.5, why: `Binance accounts L/S ${round(ls, 2)}`, src: src("globalLongShortAccountRatio 5m", "binance", at, ls) });
   const build = oiBuild(i, cfg);
-  if (build) parts.push({ v: clamp((build.dir === "up" ? 1 : -1) * (build.oiPct / (3 * cfg.oiBuildPct)), -1, 1), w: 1, why: `OI ${pct(build.oiPct)} in coins over ${cfg.oiBuildWindow} with price ${build.dir}` });
+  if (build) parts.push({ v: clamp((build.dir === "up" ? 1 : -1) * (build.oiPct / (3 * cfg.oiBuildPct)), -1, 1), w: 1, why: `OI ${pct(build.oiPct)} in coins over ${cfg.oiBuildWindow} with price ${build.dir}`, src: build.src });
   const w = parts.reduce((a, p) => a + p.w, 0);
-  if (!w) return { signed: 0, parts: [] };
-  return { signed: parts.reduce((a, p) => a + p.v * p.w, 0) / w, parts: parts.map((p) => p.why) };
+  if (!w) return { signed: 0, parts: [], src: [] };
+  return { signed: parts.reduce((a, p) => a + p.v * p.w, 0) / w, parts: parts.map((p) => p.why), src: parts.map((p) => p.src) };
 }
+
+/** The tick the readings were taken on: the snapshot's own time, else the pass's clock. */
+const tickAt = (i: Pick<ForcedInput, "snap" | "now">) => (i.snap.t && Number.isFinite(Date.parse(i.snap.t)) ? i.snap.t : new Date(i.now).toISOString());
 
 /** OI growth in coins over oiBuildWindow and which way price went over it, with the window's extremes; null without
  * an OI reading. The ring first; the snapshot's own 1h/4h/24h change when the window is one of those. */
-function oiBuild(i: ForcedInput, cfg: ForcedConfig): { oiPct: number; dir: "up" | "down"; hi: number; lo: number; priceChg: number } | null {
+function oiBuild(i: ForcedInput, cfg: ForcedConfig): { oiPct: number; dir: "up" | "down"; hi: number; lo: number; priceChg: number; src: Src } | null {
   const ms = msOf(cfg.oiBuildWindow, DEFAULT_FORCED.oiBuildWindow);
   const fromSnap = ms === H ? i.snap.oi.h1 : ms === 4 * H ? i.snap.oi.h4 : ms === D ? i.snap.oi.h24 : null;
-  const oiPct = pctChange(i.ring, ms, Math.max(10 * M, ms / 32)) ?? fromSnap;
+  const fromRing = pctChange(i.ring, ms, Math.max(10 * M, ms / 32));
+  const oiPct = fromRing ?? fromSnap;
   const bars = i.bars1h.filter((b) => b.t >= i.now - ms);
   if (oiPct == null || !bars.length) return null;
   const first = bars[0]!;
   const priceChg = first.o > 0 ? (i.snap.mark / first.o - 1) * 100 : 0;
   if (priceChg === 0) return null;
-  return { oiPct, dir: priceChg > 0 ? "up" : "down", hi: Math.max(...bars.map((b) => b.h), i.snap.mark), lo: Math.min(...bars.map((b) => b.l), i.snap.mark), priceChg };
+  const venue = fromRing != null || i.snap.oi.hl[ms === H ? "h1" : ms === 4 * H ? "h4" : "h24"] != null ? "hyperliquid" : (i.snap.oi.cex?.venue ?? "hyperliquid");
+  const s = src(`OI % in coins over ${cfg.oiBuildWindow} (${fromRing != null ? "the watch's OI ring" : "snapshot OI change"}), price from 1h candles`, venue, tickAt(i), round(oiPct, 3));
+  return { oiPct, dir: priceChg > 0 ? "up" : "down", hi: Math.max(...bars.map((b) => b.h), i.snap.mark), lo: Math.min(...bars.map((b) => b.l), i.snap.mark), priceChg, src: s };
 }
 
 /** The forced-flow map for one coin. */
@@ -189,7 +205,8 @@ export function forcedOf(i: ForcedInput, cfg: ForcedConfig = DEFAULT_FORCED): Fo
   const mark = s.mark;
   const atr1h = s.atrPct.h1 != null && s.atrPct.h1 > 0 ? (s.atrPct.h1 / 100) * mark : null;
   const dist = (level: number) => (atr1h ? round(Math.abs(level - mark) / atr1h, 2) : undefined);
-  const { signed } = crowdingOf(i, cfg);
+  const { signed, src: crowdingSrc } = crowdingOf(i, cfg);
+  const at = tickAt(i);
   const trappedSide: ForcedFlow["trappedSide"] = Math.abs(signed) >= cfg.crowdedAt ? (signed > 0 ? "long" : "short") : "none";
   const pressure: Pressure[] = [];
   const add = (p: Pressure) => pressure.push(Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) as Pressure);
@@ -202,7 +219,7 @@ export function forcedOf(i: ForcedInput, cfg: ForcedConfig = DEFAULT_FORCED): Fo
       if (!c || seen.has(c.priceLo)) continue;
       seen.add(c.priceLo);
       const level = (c.priceLo + c.priceHi) / 2;
-      add({ kind: "liq_cluster", side, level: Number(px(level)), distanceAtr: dist(level), sizeUsd: Math.round(c.notionalUsd), note: `${which} estimated ${side} liquidations ${px(c.priceLo)}-${px(c.priceHi)}, ~${usd(c.notionalUsd)}` });
+      add({ kind: "liq_cluster", side, level: Number(px(level)), distanceAtr: dist(level), sizeUsd: Math.round(c.notionalUsd), note: `${which} estimated ${side} liquidations ${px(c.priceLo)}-${px(c.priceHi)}, ~${usd(c.notionalUsd)}`, src: [src(`estimated liquidation cluster ${c.priceLo}-${c.priceHi} USD notional, modelled from OI added at price (clusters.ts)`, "hyperliquid", at, Math.round(c.notionalUsd))] });
     }
   }
 
@@ -215,7 +232,7 @@ export function forcedOf(i: ForcedInput, cfg: ForcedConfig = DEFAULT_FORCED): Fo
     const levels = liquidityLevels({ mark, c4h, c1d, atr1d, now });
     for (const side of ["high", "low"] as const) {
       const near = levels.filter((l) => l.side === side).sort((a, b) => Math.abs(a.px - mark) - Math.abs(b.px - mark)).slice(0, cfg.poolsPerSide);
-      for (const l of near) add({ kind: "stop_pool", side: side === "high" ? "short" : "long", level: l.px, distanceAtr: dist(l.px), note: `${side === "high" ? "shorts'" : "longs'"} stops at ${l.key} ${px(l.px)}${l.touches > 1 ? ` (${l.touches} touches)` : ""}` });
+      for (const l of near) add({ kind: "stop_pool", side: side === "high" ? "short" : "long", level: l.px, distanceAtr: dist(l.px), note: `${side === "high" ? "shorts'" : "longs'"} stops at ${l.key} ${px(l.px)}${l.touches > 1 ? ` (${l.touches} touches)` : ""}`, src: [src(`${l.key} from 1h candles resampled to 4h and 1d (levels.ts)`, "hyperliquid", at, l.px)] });
     }
   }
 
@@ -224,7 +241,7 @@ export function forcedOf(i: ForcedInput, cfg: ForcedConfig = DEFAULT_FORCED): Fo
   const fz = s.crowd?.fundingZ ?? s.trap?.fundingZ ?? null;
   if (Number.isFinite(apr) && apr !== 0 && (Math.abs(apr) >= cfg.fundingCrowdApr || (fz != null && Math.abs(fz) >= 2 && Math.sign(fz) === Math.sign(apr)))) {
     const side: Side = apr > 0 ? "long" : "short";
-    add({ kind: "funding_cost", side, note: `${side}s pay ${pct(apr)} APR on Hyperliquid${fz != null ? ` (funding z ${round(fz, 1)})` : ""}` });
+    add({ kind: "funding_cost", side, note: `${side}s pay ${pct(apr)} APR on Hyperliquid${fz != null ? ` (funding z ${round(fz, 1)})` : ""}`, src: [src("funding APR % (metaAndAssetCtxs)", "hyperliquid", at, apr), ...(fz != null ? [src("funding z over 7d of hourly settlements", "hyperliquid", at, round(fz, 3))] : [])] });
   }
 
   // OI built at an extreme: OI up in coins with price moving one way, and the mark still near where it was built.
@@ -233,7 +250,7 @@ export function forcedOf(i: ForcedInput, cfg: ForcedConfig = DEFAULT_FORCED): Fo
     const side: Side = b.dir === "up" ? "long" : "short";
     const level = side === "long" ? b.hi : b.lo;
     const d = dist(level);
-    if (d == null || d <= cfg.oiBuildNearAtr) add({ kind: "oi_build_at_level", side, level, distanceAtr: d, note: `OI ${pct(b.oiPct)} in coins over ${cfg.oiBuildWindow} as price went ${b.dir} ${pct(b.priceChg)}: ${side}s built near ${px(level)}` });
+    if (d == null || d <= cfg.oiBuildNearAtr) add({ kind: "oi_build_at_level", side, level, distanceAtr: d, note: `OI ${pct(b.oiPct)} in coins over ${cfg.oiBuildWindow} as price went ${b.dir} ${pct(b.priceChg)}: ${side}s built near ${px(level)}`, src: [b.src, src(`window ${side === "long" ? "high" : "low"} from 1h candles`, "hyperliquid", at, level)] });
   }
 
   // Expiries and unlocks from the calendar: an unlock lands supply on holders (longs); an expiry presses the crowded side.
@@ -244,12 +261,12 @@ export function forcedOf(i: ForcedInput, cfg: ForcedConfig = DEFAULT_FORCED): Fo
     const side: Side | null = e.kind === "unlock" ? "long" : trappedSide === "none" ? null : trappedSide;
     if (!side) continue;
     const hours = Math.round((e.t - now) / H);
-    add({ kind: e.kind, side, note: `${e.name} in ${hours >= 48 ? `${Math.round(hours / 24)}d` : `${hours}h`} (${new Date(e.t).toISOString().slice(0, 16)}Z)` });
+    add({ kind: e.kind, side, note: `${e.name} in ${hours >= 48 ? `${Math.round(hours / 24)}d` : `${hours}h`} (${new Date(e.t).toISOString().slice(0, 16)}Z)`, src: [src(`${e.kind} ${e.id} (${e.source === "macro" ? "macro calendar" : "radar/events.json"})`, "calendar", at, new Date(e.t).toISOString())] });
   }
 
   pressure.sort((a, b) => (a.distanceAtr ?? Infinity) - (b.distanceAtr ?? Infinity));
-  const evidence = trappedSide === "none" ? [] : breakingEvidence(i, trappedSide, cfg);
-  return { coin: s.coin, trappedSide, crowding: round(Math.abs(signed), 2), pressure, breaking: evidence.length > 0, evidence, window: cfg.window };
+  const proof = trappedSide === "none" ? [] : breakingProof(i, trappedSide, cfg);
+  return { coin: s.coin, trappedSide, crowding: round(Math.abs(signed), 2), pressure, breaking: proof.length > 0, evidence: proof.map((p) => p.line), window: cfg.window, at, crowdingSrc, proof };
 }
 
 /** Closed bars of `tfMs` from the tick's bars (15m as fetched, 1h as fetched, 4h resampled). */
@@ -260,9 +277,16 @@ function closedBars(i: ForcedInput, tfMs: number): Bar[] {
 
 /** The four breaking paths on the trapped side, inside the trigger window. One line per fact; empty when none holds. */
 export function breakingEvidence(i: ForcedInput, trapped: Side, cfg: ForcedConfig = DEFAULT_FORCED): string[] {
+  return breakingProof(i, trapped, cfg).map((p) => p.line);
+}
+
+/** breakingEvidence with the readings behind each line. */
+export function breakingProof(i: ForcedInput, trapped: Side, cfg: ForcedConfig = DEFAULT_FORCED): Proof[] {
   const { snap: s, now } = i;
   const W = msOf(cfg.window, DEFAULT_FORCED.window);
-  const out: string[] = [];
+  const at = tickAt(i);
+  const out: Proof[] = [];
+  const barAt = (b: Bar, tfMs: number) => new Date(b.t + tfMs).toISOString();
   const winBars = closedBars(i, W <= H ? Math.min(W, H) : H).filter((b) => b.t >= now - W);
 
   // 1. A one-sided liquidation flush of the trapped side, OI falling since, and price no longer extending the flush.
@@ -283,7 +307,16 @@ export function breakingEvidence(i: ForcedInput, trapped: Side, cfg: ForcedConfi
         : false;
       if (oi != null && oi < 0 && stopped) {
         const ext = trapped === "long" ? Math.min(...winBars.map((b) => b.l)) : Math.max(...winBars.map((b) => b.h));
-        out.push(`${trapped} liquidation flush ${usd(mine)} (${Math.round((mine / (mine + theirs)) * 100)}% one-sided) in the last ${cfg.window}, OI ${pct(oi)} since, price holding ${trapped === "long" ? "above" : "below"} the ${px(ext)} ${trapped === "long" ? "low" : "high"}`);
+        const lastFill = Math.max(...inW.filter((e) => e.side === trapped).map((e) => e.t));
+        out.push({
+          line: `${trapped} liquidation flush ${usd(mine)} (${Math.round((mine / (mine + theirs)) * 100)}% one-sided) in the last ${cfg.window}, OI ${pct(oi)} since, price holding ${trapped === "long" ? "above" : "below"} the ${px(ext)} ${trapped === "long" ? "low" : "high"}`,
+          src: [
+            src(`${trapped} liquidation fills summed over ${cfg.window} (USD)`, i.liq?.venue ?? "okx", lastFill, Math.round(mine)),
+            src(`opposite liquidation fills over ${cfg.window} (USD)`, i.liq?.venue ?? "okx", lastFill, Math.round(theirs)),
+            src(`OI % over ${cfg.window}`, "hyperliquid", at, round(oi, 3)),
+            src(`window ${trapped === "long" ? "low" : "high"} from 1h candles`, "hyperliquid", at, ext),
+          ],
+        });
       }
     }
   }
@@ -297,16 +330,22 @@ export function breakingEvidence(i: ForcedInput, trapped: Side, cfg: ForcedConfi
       const dir = trapped === "long" ? 1 : -1;
       const peak = Math.max(...before.map((x) => x * dir)); // in the trapped side's direction
       const nowApr = s.funding.hl * dir;
-      if (peak > 0 && nowApr < 0) out.push(`funding flipped: ${pct(peak * dir)} APR before the window, ${pct(s.funding.hl)} now`);
-      else if (peak >= cfg.fundingExtremeApr && nowApr <= peak * cfg.fundingResetFrac) out.push(`funding reset from ${pct(peak * dir)} APR to ${pct(s.funding.hl)} (under ${Math.round(cfg.fundingResetFrac * 100)}% of the peak)`);
+      const fsrc = [src(`peak funding APR % in the 24h before the ${cfg.window} window (fundingHistory)`, "hyperliquid", now - W, round(peak * dir, 3)), src("funding APR % (metaAndAssetCtxs)", "hyperliquid", at, s.funding.hl)];
+      if (peak > 0 && nowApr < 0) out.push({ line: `funding flipped: ${pct(peak * dir)} APR before the window, ${pct(s.funding.hl)} now`, src: fsrc });
+      else if (peak >= cfg.fundingExtremeApr && nowApr <= peak * cfg.fundingResetFrac) out.push({ line: `funding reset from ${pct(peak * dir)} APR to ${pct(s.funding.hl)} (under ${Math.round(cfg.fundingResetFrac * 100)}% of the peak)`, src: fsrc });
     }
   }
 
   // 3. A stop pool swept and closed back inside: a radar zone's sweep at state c, or a reclaimed sweep of an obvious
   // level on a bar that closed inside the window. A high sweep closing back traps longs; a low sweep, shorts.
-  for (const f of s.sweeps) if (f.c && (f.side === "short" ? "long" : "short") === trapped) out.push(`zone ${f.zoneId} swept${f.extreme != null ? ` to ${px(f.extreme)}` : ""} and closed back inside (sweep state c)`);
+  for (const f of s.sweeps) if (f.c && (f.side === "short" ? "long" : "short") === trapped) out.push({ line: `zone ${f.zoneId} swept${f.extreme != null ? ` to ${px(f.extreme)}` : ""} and closed back inside (sweep state c)`, src: [src(`radar zone ${f.zoneId} sweep state c on 15m/1h candles (sweep.ts)`, "hyperliquid", at, f.extreme ?? "c")] });
   const ls = s.levelSweep;
-  if (ls && (ls.side === "high" ? "long" : "short") === trapped && now - (ls.t + ls.spanMs) <= W) out.push(`${ls.tf} bar swept ${ls.level.key} ${px(ls.level.px)} to ${px(ls.extreme)} and closed back inside${ls.liqUsd ? ` (${usd(ls.liqUsd)} liquidated)` : ""}`);
+  if (ls && (ls.side === "high" ? "long" : "short") === trapped && now - (ls.t + ls.spanMs) <= W) {
+    out.push({
+      line: `${ls.tf} bar swept ${ls.level.key} ${px(ls.level.px)} to ${px(ls.extreme)} and closed back inside${ls.liqUsd ? ` (${usd(ls.liqUsd)} liquidated)` : ""}`,
+      src: [src(`${ls.tf} candle extreme through ${ls.level.key} ${ls.level.px}`, "hyperliquid", ls.t + ls.spanMs, ls.extreme), ...(ls.liqUsd ? [src(`liquidations in the ${ls.tf} bar (USD)`, i.liq?.venue ?? "okx", ls.t + ls.spanMs, ls.liqUsd)] : [])],
+    });
+  }
 
   // 4. A level lost (trapped longs: a close under a low) or reclaimed (trapped shorts: a close over a high) on
   // above-median volume. Levels as they stood at the window's start.
@@ -325,7 +364,10 @@ export function breakingEvidence(i: ForcedInput, trapped: Side, cfg: ForcedConfi
     for (const b of inside) {
       const hit = levels.find((l) => (trapped === "long" ? l.side === "low" && prev >= l.px && b.c < l.px : l.side === "high" && prev <= l.px && b.c > l.px));
       if (hit && medVol > 0 && b.v > medVol) {
-        out.push(`${cfg.volumeTf} close ${px(b.c)} ${trapped === "long" ? "lost" : "reclaimed"} ${hit.key} ${px(hit.px)} on ${round(b.v / medVol, 1)}x median volume`);
+        out.push({
+          line: `${cfg.volumeTf} close ${px(b.c)} ${trapped === "long" ? "lost" : "reclaimed"} ${hit.key} ${px(hit.px)} on ${round(b.v / medVol, 1)}x median volume`,
+          src: [src(`${cfg.volumeTf} candle close`, "hyperliquid", barAt(b, tf), b.c), src(`${cfg.volumeTf} candle volume`, "hyperliquid", barAt(b, tf), b.v), src(`${hit.key} as of the window start (levels.ts)`, "hyperliquid", start, hit.px)],
+        });
         break;
       }
       prev = b.c;
@@ -340,5 +382,5 @@ export const trappedFor = (tradeSide: Side): Side => other(tradeSide);
 /** The map without the parts a reader skims past: the top `n` pressure items. */
 export function forcedBrief(f: ForcedFlow | null | undefined, n = 3) {
   if (!f) return null;
-  return { trappedSide: f.trappedSide, crowding: f.crowding, breaking: f.breaking, evidence: f.evidence, pressure: f.pressure.slice(0, n), window: f.window };
+  return { trappedSide: f.trappedSide, crowding: f.crowding, breaking: f.breaking, evidence: f.evidence, pressure: f.pressure.slice(0, n), window: f.window, at: f.at ?? null, crowdingSrc: f.crowdingSrc ?? [], proof: f.proof ?? [] };
 }
