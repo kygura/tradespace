@@ -47,6 +47,7 @@ import type { Fetch } from "../http.ts";
 import type { Idea } from "../types.ts";
 import { planView, researchPlan } from "../research/plan.ts";
 import { createAgentApi, type AgentDeps } from "../agent/api.ts";
+import { briefingText, getBriefing } from "../news/briefing.ts";
 import { InputError } from "../core/risk.ts";
 import { AgentJournal } from "../core/journal.ts";
 import { approveAgentLadder, ladderOutcome } from "../core/propr.ts";
@@ -90,6 +91,8 @@ export type AppDeps = {
   verdictCandles?: Candles;
   /** Stand-ins for the goals' daily job and chat (tests): the network, the clock, a fixed macro gate. */
   goals?: { fetch?: typeof fetch; now?: number; gate?: MacroGate };
+  /** Stand-ins for the public macro and news briefing (tests): the network and the clock. */
+  briefing?: { fetch?: typeof fetch; now?: number };
 };
 
 /** One "Ask Claude" per this many ms: the routine allows 30 fires an hour. */
@@ -1127,6 +1130,18 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return json({ gate: gateRead, goals: pass });
   }
 
+  /** GET /api/public/briefing[?format=text][&hours=N]: headlines, the macro block and the calendar. Keyless: every part
+   * is public data and nothing from the store is read. The edge caches it for 5 minutes. */
+  async function publicBriefing(req: Request): Promise<Response> {
+    if (req.method !== "GET") return bad("GET only", 405);
+    const u = new URL(req.url);
+    const h = Number(u.searchParams.get("hours"));
+    const b = await getBriefing({ env, fetch: deps.briefing?.fetch, now: deps.briefing?.now, hours: Number.isFinite(h) && h > 0 ? h : undefined });
+    const cacheHeader = { "cache-control": "public, max-age=0, s-maxage=300, stale-while-revalidate=600", "access-control-allow-origin": "*" };
+    if (u.searchParams.get("format") === "text") return new Response(briefingText(b), { headers: { "content-type": "text/plain; charset=utf-8", ...cacheHeader } });
+    return new Response(JSON.stringify(b), { headers: { "content-type": "application/json", ...cacheHeader } });
+  }
+
   return async (req: Request) => {
     try {
       const path = pathOf(new URL(req.url));
@@ -1135,6 +1150,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (path === "/api/cron/goals") return await cronGoals(req);
       // The radar routine's read: its own key in the query string, ahead of the password gate.
       if (path === "/api/radar/today") return await radarToday(req);
+      // The macro and news briefing (src/news/briefing.ts): public data only, no key, cached at the edge.
+      if (path === "/api/public/briefing") return await publicBriefing(req);
       const agent = await agentApi(req, path);
       if (agent) return agent;
       const auth = await signIn(req, path);
