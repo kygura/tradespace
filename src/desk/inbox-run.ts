@@ -19,7 +19,10 @@ import { appendItems, deskItem } from "../watch/queue.ts";
 import type { Severity, Side } from "../watch/types.ts";
 import { brokerFactory, type Broker, type BrokerDeps } from "./broker.ts";
 import { timingAllows } from "./timing.ts";
-import { readMaxAgeMin, type Decider, type DeciderInput, type PerpCtx } from "./decider.ts";
+import { codeGate, readMaxAgeMin, rulesCfg, type Decider, type DeciderInput, type PerpCtx, type RulesCfg } from "./decider.ts";
+import { crowdGate, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
+import type { ForcedFlow } from "../watch/forced.ts";
+import { readForcedMap } from "../watch/forced-store.ts";
 import type { Fetch } from "../http.ts";
 import { describeCadence, formatTimeframe, reviewCadence, reviewDue, tfEnv, type Cadence } from "../timeframe.ts";
 import { hlContexts } from "../sources/hyperliquid.ts";
@@ -52,6 +55,10 @@ export interface InboxCfg {
   readMaxAgeMin: number;
   /** What an auto account does with a setup that fires without a fresh read from the routine. */
   autoWithoutRead: AccountMode;
+  /** The gates code applies before any decider (decider.ts codeGate), from the same env as the rules decider. */
+  rules: RulesCfg;
+  /** A trapped-side map older than this is no map (FORCED_MAX_AGE, a timeframe; 2h by default). */
+  forcedMaxAgeMin: number;
 }
 
 export function inboxCfg(env: Env): InboxCfg {
@@ -66,6 +73,8 @@ export function inboxCfg(env: Env): InboxCfg {
     maxRiskPct: Number.isFinite(cap) && cap > 0 ? Math.min(10, cap) : null,
     readMaxAgeMin: readMaxAgeMin(env),
     autoWithoutRead: (["dry", "approve", "auto"] as const).find((m) => m === env.SETUP_AUTO_WITHOUT_READ?.trim().toLowerCase()) ?? "approve",
+    rules: rulesCfg(env),
+    forcedMaxAgeMin: tfEnv(env, ["FORCED_MAX_AGE"], FORCED_MAX_AGE_DEFAULT_MIN, 15, 1440),
   };
 }
 
@@ -79,6 +88,8 @@ export interface InboxDeps {
   /** The broker an account gets in a mode (modeBrokers below). */
   brokerFor: (mode: Exclude<AccountMode, "dry">, a: DeskAccount) => Broker;
   wake: (w: Wake) => Promise<boolean>;
+  /** The trapped-side map for a coin as the watch last wrote it (forcedFromKv below); null with none. */
+  forced: (coin: string) => Promise<ForcedFlow | null>;
   /** The perp market for a coin at signal time (hlPerp below); null when unreachable. */
   perp?: (coin: string) => Promise<PerpCtx | null>;
   /** calibrationScale (src/verdicts/calibration.ts) for a setup's tags (each tag a signal kind) and side: the lowest
@@ -135,6 +146,9 @@ export function modeBrokers(d: Omit<BrokerDeps, "env"> & { env: Env }): InboxDep
     return f(a);
   };
 }
+
+/** The trapped-side map from the desk's store, read fresh at each trigger. */
+export const forcedFromKv = (kv: Kv) => async (coin: string): Promise<ForcedFlow | null> => (await readForcedMap(kv).catch(() => null))?.coins[coin] ?? null;
 
 /** The queue item the watch turns into a routine wake. */
 export function queueInboxWake(kv: Kv, now: () => number) {
@@ -306,36 +320,43 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
       const targets = views.filter((a) => a.enabled && (!s.accounts.length || s.accounts.includes(a.id)));
       const radar = await d.ctx.market.radar().catch(() => null);
       const perp = d.perp ? await d.perp(s.coin).catch(() => null) : null;
+      const forced = await d.forced(s.coin).catch(() => null);
       const input: DeciderInput = {
         version: 1, at, setup: s, trigger: trig,
-        market: { coin: s.coin, mid, atr1h: radar?.features[s.coin]?.atr1h ?? null, rr: rrOf(s, mid), signals: (radar?.signals ?? []).filter((x) => !x.coin || x.coin === s.coin).slice(0, 12), idea: radar?.ideas.find((i) => i.coin === s.coin) ?? null, perp },
+        market: { coin: s.coin, mid, atr1h: radar?.features[s.coin]?.atr1h ?? null, rr: rrOf(s, mid), signals: (radar?.signals ?? []).filter((x) => !x.coin || x.coin === s.coin).slice(0, 12), idea: radar?.ideas.find((i) => i.coin === s.coin) ?? null, perp, forced },
         accounts: targets.map((a) => ({ ...a, mode: modeOf(doc.modes, a.id) })),
         guards: { ...d.ctx.guards, maxFiresPerWindow: d.cfg.maxFires, windowMin: d.cfg.windowMin, firesInWindow: fires },
       };
-      let r = await d.decider.decide(input).catch((e) => ({ decision: "hold" as const, reason: `decider threw: ${String((e as Error).message).slice(0, 160)}`, hold_minutes: 15 }) as Awaited<ReturnType<Decider["decide"]>>);
+      // Code's gates first, whichever decider is set: a refusal here is final and the decider is never asked.
+      const crowd = crowdGate(s.coin, s.side, forced, now, d.cfg.forcedMaxAgeMin);
+      const gate = codeGate(input, d.cfg.rules) ?? (crowd.ok ? null : { decision: "hold" as const, reason: crowd.reason, hold_minutes: d.cfg.rules.holdMin });
+      const by = gate ? "code" : d.decider.name;
+      let r = gate ?? (await d.decider.decide(input).catch((e) => ({ decision: "hold" as const, reason: `decider threw: ${String((e as Error).message).slice(0, 160)}`, hold_minutes: 15 }) as Awaited<ReturnType<Decider["decide"]>>));
+      if (r.decision === "take" && crowd.ok) r = { ...r, reason: `${r.reason} [code: ${crowd.reason}]`.slice(0, 600) };
       let liveMid = 0;
       if (r.decision === "take") {
         const live = (await d.ctx.market.mids().catch(() => ({} as Record<string, number>)))[s.coin] ?? 0;
         liveMid = live;
         const chk = liveRecheck(s, trig, live, d.cfg.nearPct);
-        if (!chk.ok) r = { decision: chk.decision, reason: `${d.decider.name} took (${r.reason.slice(0, 200)}), but ${chk.reason}`, ...(chk.decision === "hold" ? { hold_minutes: 15 } : {}) };
+        if (!chk.ok) r = { decision: chk.decision, reason: `${by} took (${r.reason.slice(0, 200)}), but ${chk.reason}`, ...(chk.decision === "hold" ? { hold_minutes: 15 } : {}) };
       }
       const pick = r.accounts?.length ? r.accounts.filter((id) => targets.some((a) => a.id === id)) : null;
-      const decision = { at, by: d.decider.name, decision: r.decision, reason: r.reason, accounts: pick, holdUntil: r.decision === "hold" ? iso(now + (r.hold_minutes ?? 15) * 60_000) : null };
+      const decision = { at, by, decision: r.decision, reason: r.reason, accounts: pick, holdUntil: r.decision === "hold" ? iso(now + (r.hold_minutes ?? 15) * 60_000) : null };
 
       if (r.decision === "hold") {
-        await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, decision }, at, `decider (${d.decider.name}) holds: ${r.reason}`));
-        await d.wake({ id: `setup-hold-${s.id}-${now}`, severity: "high", text: `Setup ${s.id} ${s.side} ${s.coin} hit its trigger at ${mid}; the ${d.decider.name} decider holds it until ${decision.holdUntil}: ${r.reason}. Write a fresh setup_read (go, hold or skip) so the desk can act.`, detail: { type: "setup_hold", setupId: s.id, coin: s.coin, mid, reason: r.reason } });
-        out.push(`setup ${s.id} held by the ${d.decider.name} decider: ${r.reason}`);
+        await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, decision }, at, `decider (${by}) holds: ${r.reason}`));
+        // A code gate waits on the market, not on research: no wake for a read that cannot change it.
+        if (!gate) await d.wake({ id: `setup-hold-${s.id}-${now}`, severity: "high", text: `Setup ${s.id} ${s.side} ${s.coin} hit its trigger at ${mid}; the ${by} decider holds it until ${decision.holdUntil}: ${r.reason}. Write a fresh setup_read (go, hold or skip) so the desk can act.`, detail: { type: "setup_hold", setupId: s.id, coin: s.coin, mid, reason: r.reason } });
+        out.push(`setup ${s.id} held by the ${by} decider: ${r.reason}`);
         continue;
       }
       if (r.decision === "skip") {
-        await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "skipped", decision }, at, `decider (${d.decider.name}) skips: ${r.reason}`));
-        out.push(`setup ${s.id} skipped by the ${d.decider.name} decider: ${r.reason}`);
+        await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "skipped", decision }, at, `decider (${by}) skips: ${r.reason}`));
+        out.push(`setup ${s.id} skipped by the ${by} decider: ${r.reason}`);
         continue;
       }
       // take: mark fired first, so a lost race or a restart never routes it twice
-      const marked = await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "fired", decision, fired: { at, lines: ["routing"] } }, at, `decider (${d.decider.name}) takes: ${r.reason}`));
+      const marked = await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "fired", decision, fired: { at, lines: ["routing"] } }, at, `decider (${by}) takes: ${r.reason}`));
       if (!marked) { out.push(`setup ${s.id} changed under the decision; not routed`); continue; }
       const cap = [s.maxRiskPct, d.cfg.maxRiskPct].filter((x): x is number => x != null);
       const read = freshRead(s, now, d.cfg.readMaxAgeMin);

@@ -32,6 +32,7 @@ import type { Kv } from "../journal/store.ts";
 import type { Fetch } from "../http.ts";
 import { DECISIONS, freshRead, rrOf, type AccountMode, type AccountView, type Decision, type ManualSetup } from "./inbox.ts";
 import type { GuardCfg, RadarSignal } from "./tools.ts";
+import type { ForcedFlow } from "../watch/forced.ts";
 
 export const DECIDER_CONTRACT_VERSION = 1;
 
@@ -40,7 +41,7 @@ export interface DeciderInput {
   at: string;
   setup: ManualSetup;
   trigger: { op: "above" | "below"; level: number } | null;
-  market: { coin: string; mid: number; atr1h: number | null; rr: number | null; signals: RadarSignal[]; idea: unknown | null; perp: PerpCtx | null };
+  market: { coin: string; mid: number; atr1h: number | null; rr: number | null; signals: RadarSignal[]; idea: unknown | null; perp: PerpCtx | null; forced?: ForcedFlow | null };
   accounts: (AccountView & { mode: AccountMode })[];
   guards: GuardCfg & { maxFiresPerWindow: number; windowMin: number; firesInWindow: number };
 }
@@ -98,37 +99,52 @@ export const rulesCfg = (env: Env): RulesCfg => ({
   holdMin: tfEnv(env, ["SETUP_HOLD", "SETUP_HOLD_MINUTES"], 15, 1, 1440),
 });
 
-/** Code only. Pure apart from the clock in `x.at`. */
+/**
+ * The gates code applies before any decider is asked, rules, llm or external alike (inbox-run.ts): a refusal here is
+ * final, a decider can only be stricter. Null: every gate passed. Pure apart from the clock in `x.at`.
+ */
+export function codeGate(x: DeciderInput, cfg: RulesCfg): DeciderOutput | null {
+  const s = x.setup;
+  const veto = [...s.annotations].reverse().find((a) => a.veto);
+  if (veto) return { decision: "skip", reason: `vetoed by ${veto.by}: ${veto.text.slice(0, 200)}` };
+  const mid = x.market.mid;
+  if (s.side === "long" ? mid <= s.stop : mid >= s.stop) return { decision: "skip", reason: `the mark ${mid} is already past the stop ${s.stop}` };
+  const bar = s.minRR ?? cfg.minRR;
+  const rr = rrOf(s, mid);
+  if (rr == null || rr < bar) return { decision: "skip", reason: `R:R ${rr ?? "n/a"} under ${bar}` };
+  const f = x.market.perp?.fundingHourly;
+  if (cfg.maxFundingBps != null && f != null) {
+    const bps = f * 10_000;
+    if (s.side === "long" ? bps > cfg.maxFundingBps : bps < -cfg.maxFundingBps) return { decision: "skip", reason: `funding ${bps.toFixed(3)} bps/h: the ${s.side} side is crowded (limit ${cfg.maxFundingBps})` };
+  }
+  const read = freshRead(s, Date.parse(x.at), cfg.readMaxAgeMin);
+  if (read) {
+    const who = `${read.by}'s read (${read.verdict}, ${read.bias} ${read.confidence})`;
+    if (read.verdict === "skip") return { decision: "skip", reason: `${who}: ${read.thesis.slice(0, 200)}` };
+    if (read.bias !== "neutral" && read.bias !== s.side) return { decision: "skip", reason: `${who} is against the ${s.side}: ${read.thesis.slice(0, 200)}` };
+    if (read.verdict === "hold") return { decision: "hold", reason: `${who} says wait: ${read.thesis.slice(0, 200)}`, hold_minutes: cfg.holdMin };
+    if (read.confidence < cfg.readMinConfidence) return { decision: "hold", reason: `${who} under the ${cfg.readMinConfidence} confidence bar`, hold_minutes: cfg.holdMin };
+  }
+  if (cfg.requireContext && !read) {
+    const since = Date.parse(x.at) - cfg.contextMaxAgeMin * 60_000;
+    const fresh = s.annotations.filter((a) => (a.kind === "narrative" || a.kind === "data") && Date.parse(a.at) >= since);
+    if (!fresh.length) return { decision: "hold", reason: `no narrative or data annotation in the last ${formatTimeframe(cfg.contextMaxAgeMin)}`, hold_minutes: cfg.holdMin };
+  }
+  return null;
+}
+
+/** Code only: the gates, then take. Pure apart from the clock in `x.at`. */
 export function rulesDecider(cfg: RulesCfg): Decider {
   return {
     name: "rules",
     async decide(x) {
+      const refused = codeGate(x, cfg);
+      if (refused) return refused;
       const s = x.setup;
-      const veto = [...s.annotations].reverse().find((a) => a.veto);
-      if (veto) return { decision: "skip", reason: `vetoed by ${veto.by}: ${veto.text.slice(0, 200)}` };
       const mid = x.market.mid;
-      if (s.side === "long" ? mid <= s.stop : mid >= s.stop) return { decision: "skip", reason: `the mark ${mid} is already past the stop ${s.stop}` };
       const bar = s.minRR ?? cfg.minRR;
       const rr = rrOf(s, mid);
-      if (rr == null || rr < bar) return { decision: "skip", reason: `R:R ${rr ?? "n/a"} under ${bar}` };
-      const f = x.market.perp?.fundingHourly;
-      if (cfg.maxFundingBps != null && f != null) {
-        const bps = f * 10_000;
-        if (s.side === "long" ? bps > cfg.maxFundingBps : bps < -cfg.maxFundingBps) return { decision: "skip", reason: `funding ${bps.toFixed(3)} bps/h: the ${s.side} side is crowded (limit ${cfg.maxFundingBps})` };
-      }
       const read = freshRead(s, Date.parse(x.at), cfg.readMaxAgeMin);
-      if (read) {
-        const who = `${read.by}'s read (${read.verdict}, ${read.bias} ${read.confidence})`;
-        if (read.verdict === "skip") return { decision: "skip", reason: `${who}: ${read.thesis.slice(0, 200)}` };
-        if (read.bias !== "neutral" && read.bias !== s.side) return { decision: "skip", reason: `${who} is against the ${s.side}: ${read.thesis.slice(0, 200)}` };
-        if (read.verdict === "hold") return { decision: "hold", reason: `${who} says wait: ${read.thesis.slice(0, 200)}`, hold_minutes: cfg.holdMin };
-        if (read.confidence < cfg.readMinConfidence) return { decision: "hold", reason: `${who} under the ${cfg.readMinConfidence} confidence bar`, hold_minutes: cfg.holdMin };
-      }
-      if (cfg.requireContext && !read) {
-        const since = Date.parse(x.at) - cfg.contextMaxAgeMin * 60_000;
-        const fresh = s.annotations.filter((a) => (a.kind === "narrative" || a.kind === "data") && Date.parse(a.at) >= since);
-        if (!fresh.length) return { decision: "hold", reason: `no narrative or data annotation in the last ${formatTimeframe(cfg.contextMaxAgeMin)}`, hold_minutes: cfg.holdMin };
-      }
       const against = s.annotations.filter((a) => a.view === "against").length;
       return {
         decision: "take",

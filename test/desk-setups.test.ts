@@ -7,6 +7,8 @@ import { setupDesk, ticketTakes } from "../src/desk/main.ts";
 import { readSetups, setupEntry, SETUPS_KEY, sourceOf, statusOf, type SetupEntry } from "../src/desk/setups.ts";
 import { MemoryKv } from "../src/journal/store.ts";
 import { recordVerdicts, type VerdictRecord } from "../src/verdicts/record.ts";
+import { FORCED_KEY } from "../src/watch/forced-store.ts";
+import { flowAt } from "./fixtures/flow.ts";
 
 const NOW = Date.UTC(2026, 11, 7, 14);
 const MIN = 60_000;
@@ -25,9 +27,13 @@ function desk(o: { dry: boolean; inspect?: boolean; kv: MemoryKv; mids?: Record<
   return setupDesk({ DESK_STATE_DIR: dir, DESK_ACCOUNTS_PATH: accounts, DESK_DECIDER: "routine", DESK_QUALITY: "off" }, { dry: o.dry, inspect: o.inspect, kv: o.kv, market: market(o.mids), now: () => NOW });
 }
 
+/** A calm trapped-side map for every coin the tests trade, so the ticket-time crowd gate (src/gates.ts) passes. */
+const calmMap = (kv: MemoryKv) => kv.set(FORCED_KEY, { at: new Date(NOW).toISOString(), coins: { BTC: flowAt("BTC", NOW), ZZZ: flowAt("ZZZ", NOW) } });
+
 describe("setups log", () => {
   test("a routine take in dry mode lands in the log, one sized record per account, and nothing in the ledger", async () => {
     const kv = new MemoryKv(() => NOW);
+    await calmMap(kv);
     await recordVerdicts(kv, [take()], new Date(NOW).toISOString());
     const d = desk({ dry: true, kv });
     await ticketTakes(d);
@@ -53,6 +59,7 @@ describe("setups log", () => {
 
   test("--once writes nothing: no log, take not marked seen", async () => {
     const kv = new MemoryKv(() => NOW);
+    await calmMap(kv);
     await recordVerdicts(kv, [take()], new Date(NOW).toISOString());
     const d = desk({ dry: true, inspect: true, kv });
     expect(d.ctx.setups).toBeUndefined();
@@ -65,6 +72,7 @@ describe("setups log", () => {
 
   test("a refusal before sizing is logged once, for every account", async () => {
     const kv = new MemoryKv(() => NOW);
+    await calmMap(kv);
     await recordVerdicts(kv, [take({ coin: "ZZZ" })], new Date(NOW).toISOString());
     const d = desk({ dry: true, kv });
     await ticketTakes(d);
@@ -76,6 +84,7 @@ describe("setups log", () => {
 
   test("filters: account id or platform, status, limit; newest first", async () => {
     const kv = new MemoryKv(() => NOW);
+    await calmMap(kv);
     const base = { at: "", source: "routine" as const, coin: "BTC", side: "long" as const, orderType: "limit" as const, entry: 1, stop: 0.9, targets: [1.2], setup: null, trigger: "t", reason: "r", invalidation: "i" };
     const acct = (id: string, platform: string) => ({ id, label: id, platform }) as never;
     const xs: SetupEntry[] = [
