@@ -1,0 +1,37 @@
+{
+  "_comment": "Two setup_submit payloads (src/desk/inbox.ts SubmitSchema) for the BTC short setups of 8 Dec 2026, read 17:16-17:17 UTC (docs/theses/btc-short-setups-2026-12-08.md has every number with its source). arm false: submitting logs them on Today and per account, the desk sizes them at the 0.5% policy, nothing is sent. Pick one: A's stop sits below B's ladder. Both expire before the FOMC/CPI blackout (Wed 9 Dec 18:30 UTC).",
+  "setups": [
+    {
+      "coin": "BTC",
+      "side": "short",
+      "order_type": "limit",
+      "entries": [46450, 46900],
+      "stop": 47550,
+      "targets": [44650, 42450],
+      "accounts": [],
+      "expires_in_hours": 25,
+      "max_risk_pct": 0.5,
+      "min_rr": 2,
+      "rationale": "A, short now from the range. Crowd long (accounts L/S 2.39 Binance, 2.25 Bybit), funding +0.0041% OI-weighted, OI -4.82% 24h (long unwinding), spot taker net -$221.6M 24h, 7D model 1.5x more longs within 5% (CoinGlass / coinperps 8 Dec 17:16-17:17 UTC). Rungs at the Binance futures ask wall 46,441.7 and Hyperliquid 46,952; stop clears the 47,086 / 47,325 short clusters; TP1 above the 44,500 bid wall, TP2 above the 42,362 long cluster.",
+      "invalidation": "1h close above 47,330 (46.9-47.3K short clusters swept and held). Skip if funding goes under -0.003% with OI rising on a down move, or 1h taker buy above 1.10 with 1h short liquidations over $20M.",
+      "tags": ["btc-short-20261208", "variant-a", "short-now"],
+      "arm": false
+    },
+    {
+      "coin": "BTC",
+      "side": "short",
+      "order_type": "limit",
+      "entries": [48320, 48460, 48700],
+      "stop": 49350,
+      "targets": [46500, 45480, 44560],
+      "accounts": [],
+      "expires_in_hours": 25,
+      "max_risk_pct": 0.5,
+      "min_rr": 2,
+      "rationale": "B, squeeze first. Ladder into the biggest 24h short pool: 48,319 ($23.4M) and 48,439 ($28.1M) Binance, 48,458 ($59.6M) Binance+Bybit+Hyperliquid, +5% line 48,695 ($275.7M cumulative) (coinperps 8 Dec 17:17 UTC); 24h maps 66-72% shorts within 5%; max pain 47,000 for the 9 Dec expiry (CoinGlass 17:16 UTC). Place only after two of: 1h close above 47,330; 1h short liquidations over $20M; 1h taker buy above 1.10; OI rising with price or funding above 0.010%.",
+      "invalidation": "4h close above 48,800 (pool cleared and held). Skip if price flushes under 45,950 first, or the move comes as one candle inside the Wed 18:30 to Thu 14:00 UTC blackout.",
+      "tags": ["btc-short-20261208", "variant-b", "squeeze-first"],
+      "arm": false
+    }
+  ]
+}
