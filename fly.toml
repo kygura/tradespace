@@ -3,8 +3,10 @@
 #   ./deploy/fly-watch.sh
 # or by hand: fly deploy --ha=false
 # One machine only: two would write and wake twice. Frankfurt, because Binance and Bybit refuse US addresses.
-# After the cutover (docs/radar-watch.md "Cutover to Ample") this machine runs only the CEX feed: the secret
-# RADAR_ROLE=cexfeed makes it fetch Binance and Bybit into the shared store for the watch on Ample.
+# It runs the full watch, standing down while the server on Ample holds the watch lease and ticking again when the
+# lease is gone. RADAR_STANDBY_FEED=1 (opt-in) makes it write Binance and Bybit into the shared store (watch:cexfeed)
+# while it stands down, for the Ample watch to read (that side opts in with RADAR_CEX_FEED=1). Remove it here to stop.
+# The secret RADAR_ROLE=cexfeed instead runs the feed alone, with no fallback watch.
 app = "tradespace-radar-watch"
 primary_region = "fra"
 
@@ -15,6 +17,8 @@ primary_region = "fra"
   RADAR_INTERVAL_SEC = "300"
   RADAR_TZ = "Atlantic/Canary"
   RADAR_QUIET = "23:00-09:00"
+  RADAR_STANDBY_FEED = "1"
+  # Fly is its own fallback watch: when it ticks itself it reads Binance and Bybit directly.
 
 # The watch's state (OI ring, cooldowns) survives deploys and restarts. A volume lives in one region and on one host,
 # so it stays in fra with the single machine; Fly snapshots it daily (5 days kept).

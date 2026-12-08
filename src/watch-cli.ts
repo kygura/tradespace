@@ -14,7 +14,9 @@
 //   bun run watch replay [--days 60] [--coins BTC,ETH]   replay the price and funding triggers over Hyperliquid history
 //   bun run watch novelty [--days 365] [--coins BTC,ETH] replay the novelty detector over Hyperliquid daily history
 //   bun run watch onchain    print the on-chain listener's per-check hit rates (onchain:stats in the desk store)
-//   RADAR_ROLE=cexfeed bun run watch   the CEX feed instead of the watch (Fly): Binance and Bybit into the store
+//   RADAR_ROLE=cexfeed bun run watch   the CEX feed instead of the watch: Binance and Bybit into the store
+//   RADAR_STANDBY_FEED=1 bun run watch the watch, and while it stands down for the server's lease it writes the CEX
+//                                      feed on its tick schedule instead (Fly: feed for Ample, and its fallback)
 //   RADAR_SHADOW=1 bun run watch       measure and log only: no queue, wake, novelty, git or store write (a new host
 //                                      running beside the live watch before a cutover)
 //
@@ -27,12 +29,14 @@
 //
 // The tick itself is src/watch/service.ts, shared with the monolith (src/server/main.ts, docs/server.md). While the
 // server's watch loop holds the "watch" lease in the store, this process stands down, so the two never queue and wake
-// twice during a cut-over.
+// twice. With RADAR_STANDBY_FEED=1 a standing-down tick writes the CEX feed (src/watch/cexfeed-cli.ts) for that server;
+// once the lease is gone it ticks the whole watch again, reading Binance and Bybit itself.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { kvFromEnv } from "./journal/store.ts";
 import { smoke } from "./watch/smoke.ts";
 import { createWatch } from "./watch/service.ts";
 import { liveHolder } from "./server/lease.ts";
+import { createFeedWriter, standbyFeedOn } from "./watch/cexfeed-cli.ts";
 
 const env = process.env as Record<string, string | undefined>;
 const argv = process.argv.slice(2);
@@ -94,6 +98,8 @@ const only = (() => {
 
 const log = (m: string) => console.log(`[${new Date().toISOString()}] ${m}`);
 const w = createWatch(env, { dry, once, only, log });
+/** The CEX feed this process writes while it stands down (RADAR_STANDBY_FEED=1, a host Binance and Bybit answer). */
+const standbyFeed = standbyFeedOn(env) && w.kv && !w.shadow && !dry ? createFeedWriter({ env, kv: w.kv, log }) : null;
 
 /** The monolith (src/server/main.ts) holds the "watch" lease while its watch loop runs: this process then stands down,
  * so the two never queue and wake twice during the cut-over (docs/server.md). Without a store there is no lease. A
@@ -108,6 +114,7 @@ if (once) {
   const held = dry ? null : await serverHolds();
   if (held) {
     log(`standing down: the server's watch loop on ${held} holds the lease`);
+    if (standbyFeed) await standbyFeed.pass().catch((err) => log(`cexfeed pass failed: ${err instanceof Error ? err.message : err}`));
     process.exit(0);
   }
   await w.runTick();
@@ -118,8 +125,9 @@ let standing: string | null = null;
 async function maybeTick() {
   const held = await serverHolds();
   if (held) {
-    if (standing !== held) log(`standing down: the server's watch loop on ${held} holds the lease`);
+    if (standing !== held) log(`standing down: the server's watch loop on ${held} holds the lease${standbyFeed ? "; writing the CEX feed meanwhile" : ""}`);
     standing = held;
+    if (standbyFeed) await standbyFeed.pass().catch((err) => log(`cexfeed pass failed: ${err instanceof Error ? err.message : err}`));
     return;
   }
   if (standing) log("the server's watch lease is gone: ticking again");
@@ -137,7 +145,11 @@ const server = Bun.serve({
     const last = w.lastTickAt();
     const age = last == null ? null : Date.now() - last;
     const ok = standing != null || (age != null && age <= 3 * w.intervalMs);
-    return Response.json({ ok, ageSec: age == null ? null : Math.round(age / 1000), standingDownFor: standing }, { status: ok ? 200 : 503 });
+    const feedAt = standbyFeed?.lastAt() ?? null;
+    return Response.json(
+      { ok, ageSec: age == null ? null : Math.round(age / 1000), standingDownFor: standing, ...(standbyFeed ? { feedAgeSec: feedAt == null ? null : Math.round((Date.now() - feedAt) / 1000) } : {}) },
+      { status: ok ? 200 : 503 },
+    );
   },
 });
 

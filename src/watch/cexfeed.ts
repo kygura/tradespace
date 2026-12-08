@@ -13,6 +13,13 @@ import type { OiPoint } from "../types.ts";
 
 export const CEX_FEED_KEY = "watch:cexfeed";
 
+const isOn = (v: string | undefined) => /^(1|true|on|yes)$/i.test(v?.trim() ?? "");
+/** RADAR_CEX_FEED=1 on the watch that reads the feed (Ample): off by default, so relying on Fly is always opt-in. */
+export const cexFeedReadOn = (env: Record<string, string | undefined>) => isOn(env.RADAR_CEX_FEED);
+/** RADAR_STANDBY_FEED=1 on a watch that writes the feed while it stands down for the server's lease (Fly): off by
+ * default. RADAR_ROLE=cexfeed is the other, feed-only way to write it. */
+export const standbyFeedOn = (env: Record<string, string | undefined>) => isOn(env.RADAR_STANDBY_FEED);
+
 type Stamped<T> = T & { at: string };
 export type CexFeedCoin = {
   funding?: { binance?: Stamped<{ apr: number }>; bybit?: Stamped<{ apr: number }> };
