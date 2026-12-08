@@ -16,6 +16,9 @@ import type { AccountState, DeskAccount, Intent, Side, Ticket } from "./types.ts
 import { setupEntry, sourceOf, statusOf, type SetupEntry } from "./setups.ts";
 import type { CalEvent } from "../intel/events.ts";
 import { deskWindowsBlock, entryGate, type EntryGate } from "./windows.ts";
+import type { Narrative } from "../watch/narratives.ts";
+import { pickRung, rungScale } from "./confidence.ts";
+import { assessEntry, type QualityCfg } from "./quality.ts";
 
 export interface GuardCfg {
   /** Stop at least this many 1h ATR14 from the entry. */
@@ -65,6 +68,19 @@ export interface DeskCtx {
   /** The event calendar (src/intel/events.ts loadEvents), for the blackout on new manual-entry tickets. Absent: the
    * gate sees no events, so only session and outlier windows warn. Never throws into a proposal. */
   events?: () => Promise<CalEvent[]>;
+  /** Entry quality (quality.ts): level anchoring, anti-chase, confidence and rungs. Absent: off. */
+  quality?: QualityCfg | null;
+  /** The thesis documents, raw markdown: LTF, HTF, then the desk's THESIS.md. */
+  thesisDocs?: () => string[];
+  /** The desk journal's recent lines (BIAS lines). */
+  journalTail?: () => string;
+  /** The open narratives (src/watch/narratives.ts), for the narrative factor. */
+  narratives?: () => Promise<Narrative[]>;
+}
+
+/** Closed trades' pnl across the desk, newest first (the rung's win streak). */
+export function outcomesOf(states: LedgerState[]): number[] {
+  return states.flatMap((s) => s.closed ?? []).sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt)).map((c) => c.pnl);
 }
 
 /** The volatility-window gate for a new entry on `coin` now: the calendar's events and the radar's outlier signals. */
@@ -138,7 +154,7 @@ function makeTicket(accountId: string, intent: Intent, now: number, ttlMin: numb
 const OK = new Set<BrokerResult["status"]>(["sent", "placed", "proposed"]);
 const line = (a: DeskAccount, res: BrokerResult) => `${a.id}: ${res.status} ${res.detail}`;
 
-export interface OpenIn { coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; reason: string; setup?: string; expiryMin?: number; accounts?: string[]; trigger?: string; invalidation?: string; ladder?: { price: number; qtyFrac: number }[]; riskScale?: number }
+export interface OpenIn { coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; reason: string; setup?: string; expiryMin?: number; accounts?: string[]; trigger?: string; invalidation?: string; ladder?: { price: number; qtyFrac: number }[]; riskScale?: number; level?: number }
 
 /** One entry intent to every eligible account: guards, then sizing per account, then a ticket each. */
 export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
@@ -155,12 +171,23 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   const mids = await ctx.market.mids();
   const mid = mids[coin];
   if (!mid) return refuse(`no price for ${coin}`, x.entry ?? 0);
-  const entry = x.orderType === "market" ? mid : x.entry;
+  let entry = x.orderType === "market" ? mid : x.entry;
   if (!(entry && entry > 0)) return refuse("a limit needs an entry price", 0);
   const bars = await ctx.market.candles(coin, "1h", 48).catch(() => [] as Bar[]);
   const radar = await ctx.market.radar().catch(() => null);
   const atr1h = atr(bars) ?? radar?.features[coin]?.atr1h ?? null;
   const states = ctx.book.states();
+  const q = ctx.quality
+    ? await assessEntry({
+        cfg: ctx.quality, source: sourceOf(x.setup, x.reason), coin, side: x.side, orderType: x.orderType, entry, stop: x.stop, target: x.targets[0] ?? entry, level: x.level,
+        mid, mids, now, maxAwayPct: ctx.guards.maxEntryAwayPct, candles: (iv, n) => ctx.market.candles(coin, iv, n),
+        docs: ctx.thesisDocs?.() ?? [], journal: ctx.journalTail?.() ?? "",
+        events: ctx.events ? await ctx.events().catch(() => []) : [], narratives: ctx.narratives ? await ctx.narratives().catch(() => []) : [],
+      })
+    : null;
+  if (q && !q.ok) return refuse(q.why, entry);
+  if (q?.ok) entry = q.entry;
+  const notes = q?.ok ? q.notes : [];
   const why = entryReasons({ side: x.side, orderType: x.orderType, entry, stop: x.stop, mid, atr1h, lastLossAt: lastLossAt(states, coin), entriesToday: ctx.entries.today(), now }, ctx.guards);
   if (why.length) return refuse(why.join("; "), entry);
   const gate = await gateFor(ctx, coin, radar);
@@ -182,13 +209,17 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
       logged.push(setupEntry(base(entry), { account: a, status: "skipped", room: rm, refusal: `ticket ${dup.id} for ${x.side} ${coin} is still unconfirmed` }));
       continue;
     }
-    const z = sizeOpen(a, s, intent, mids, states, gate);
+    const rung = q?.ok && q.confidence ? pickRung(q.confidence, outcomesOf(states), s.equity) : null;
+    const scale = rung ? Math.min(intent.riskScale ?? 1, rungScale(rung.rung, a.policy.riskRungs ?? ctx.quality?.rungs)) : intent.riskScale;
+    const mine = scale != null && scale < 1 ? { ...intent, riskScale: scale } : intent;
+    const z = sizeOpen(a, s, mine, mids, states, gate);
+    if (z.ok) z.warnings.unshift(...notes, ...(rung ? [`rung R${rung.rung} (${rung.steps.join(", ")}): ${Math.round((scale ?? 1) * 100)}% of the account's risk`] : []));
     if (!z.ok) {
       out.push(`${a.id}: not sent: ${z.reason}`);
       logged.push(setupEntry(base(entry), { account: a, status: "refused", room: rm, refusal: z.reason, checks: z.checks, warnings: z.warnings }));
       continue;
     }
-    const t = makeTicket(a.id, intent, now, ttl, taken, { qty: z.qty, notionalUsd: z.notionalUsd, leverage: z.leverage, riskUsd: z.riskUsd, riskPct: z.riskPct, rr: z.rr ?? undefined, checks: z.checks, warnings: z.warnings });
+    const t = makeTicket(a.id, mine, now, ttl, taken, { qty: z.qty, notionalUsd: z.notionalUsd, leverage: z.leverage, riskUsd: z.riskUsd, riskPct: z.riskPct, rr: z.rr ?? undefined, checks: z.checks, warnings: z.warnings, ...(q?.ok && q.confidence ? { confidence: q.confidence.score } : {}), ...(rung ? { rung: rung.rung } : {}), ...(q?.ok && q.level ? { level: q.level.px } : {}) });
     const res = await ctx.broker(a).send(t, a, s, rm);
     const st = statusOf(res.status);
     logged.push(setupEntry(base(entry), { account: a, status: st, ticket: t, room: rm, ...(st === "ready" || st === "dry" ? {} : { refusal: res.detail }) }));

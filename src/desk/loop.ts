@@ -216,12 +216,12 @@ export function skipReason(prev: Fingerprint | null, cur: Fingerprint, o: { kind
 
 // ---------- wake triggers ----------
 
-export type TriggerKind = "startup" | "manual" | "fill" | "bigmove" | "move" | "stop" | "nostop" | "target" | "entry" | "runaway" | "radar" | "signal" | "reset" | "review" | "thesis";
-export interface Trigger { tier: "hard" | "soft"; kind: TriggerKind; key: string; reason: string }
+export type TriggerKind = "startup" | "manual" | "fill" | "bigmove" | "move" | "stop" | "nostop" | "target" | "entry" | "runaway" | "radar" | "signal" | "reset" | "review" | "thesis" | "level" | "session" | "chase" | "breakeven" | "liquidation" | "flip";
+export interface Trigger { tier: "hard" | "soft"; kind: TriggerKind; key: string; reason: string; /** The coin it is about, when one. */ coin?: string }
 /** Hard triggers about open risk: they run even at the hourly cap and at 80% of the budget. */
 const EXEMPT = new Set<TriggerKind>(["manual", "fill", "stop", "nostop", "target"]);
 /** Kinds handled once: their keys are remembered so the same idea, signal or reset does not wake twice. */
-const ONCE = new Set<TriggerKind>(["radar", "signal", "reset", "thesis"]);
+const ONCE = new Set<TriggerKind>(["radar", "signal", "reset", "thesis", "session", "flip"]);
 
 export interface Snap { at: number; mids: Record<string, number>; book: string }
 export interface WakeIn {
@@ -238,6 +238,10 @@ export interface WakeIn {
   lastReviewAt: number | null;
   /** HTF / LTF thesis documents due a rewrite (frames.ts dueKeys): one soft wake per frame per cadence window. */
   thesisDue?: ReadonlyArray<{ key: string; reason: string }>;
+  /** Coins in a quiet regime (wakes.ts): their move threshold doubles. */
+  quiet?: ReadonlySet<string>;
+  /** Triggers computed elsewhere (thesis level approaches, session reacts, narrative flips), appended as they are. */
+  extra?: readonly Trigger[];
 }
 
 const sig = (x: number, d = 6) => String(Number(x.toPrecision(d)));
@@ -253,10 +257,10 @@ export function wakeTriggers(i: WakeIn): Trigger[] {
   for (const c of watch) {
     const [from, to, a] = [i.last.mids[c], i.cur.mids[c], i.atr[c]];
     if (!from || !to) continue;
-    const d = Math.abs(to - from), th = a ? i.cfg.moveAtr * a : (from * i.cfg.movePct) / 100;
+    const d = Math.abs(to - from), th = (a ? i.cfg.moveAtr * a : (from * i.cfg.movePct) / 100) * (i.quiet?.has(c) ? 2 : 1);
     const txt = `${c} ${to > from ? "+" : "-"}${((d / from) * 100).toFixed(2)}% (${a ? `${(d / a).toFixed(1)} ATR` : "no ATR"}) since ${hhmm(i.last.at)}`;
-    if (d >= 2 * th) out.push({ tier: "hard", kind: "bigmove", key: `bigmove:${c}`, reason: `big move: ${txt}` });
-    else if (d >= th) out.push({ tier: "soft", kind: "move", key: `move:${c}`, reason: `move: ${txt}` });
+    if (d >= 2 * th) out.push({ tier: "hard", kind: "bigmove", key: `bigmove:${c}`, reason: `big move: ${txt}`, coin: c });
+    else if (d >= th) out.push({ tier: "soft", kind: "move", key: `move:${c}`, reason: `move: ${txt}`, coin: c });
   }
 
   const level = (key: string, coin: string, px: number, mark: number, t: Trigger) => {
@@ -278,13 +282,13 @@ export function wakeTriggers(i: WakeIn): Trigger[] {
       if (t.status !== "sent" || t.intent.kind !== "open") continue;
       const m = i.cur.mids[t.intent.coin];
       if (!m) continue;
-      level(`entry:${t.id}`, t.intent.coin, t.intent.entry, m, { tier: "soft", kind: "entry", key: `entry:${t.id}`, reason: `ticket ${t.id} ${t.intent.side} ${t.intent.coin}: price ${sig(m)} is at the entry ${sig(t.intent.entry)}` });
+      level(`entry:${t.id}`, t.intent.coin, t.intent.entry, m, { tier: "soft", kind: "entry", coin: t.intent.coin, key: `entry:${t.id}`, reason: `ticket ${t.id} ${t.intent.side} ${t.intent.coin}: price ${sig(m)} is at the entry ${sig(t.intent.entry)}` });
       // A resting entry the market ran away from (ported from propr-desk's "missed fill"): 1 ATR past the entry in the
       // trade's own direction, once per ticket until price comes back within half an ATR.
       const a1 = i.atr[t.intent.coin] ?? t.intent.entry * 0.005, away = t.intent.side === "long" ? m - t.intent.entry : t.intent.entry - m;
       const rk = `runaway:${t.id}`;
       if (away < 0.5 * a1) i.armed.delete(rk);
-      else if (away >= a1 && !i.armed.has(rk)) { i.armed.add(rk); out.push({ tier: "soft", kind: "runaway", key: rk, reason: `ticket ${t.id} ${t.intent.side} ${t.intent.coin}: price ${sig(m)} ran ${(away / a1).toFixed(1)} ATR past the unfilled entry ${sig(t.intent.entry)} (cancel, move or keep)` }); }
+      else if (away >= a1 && !i.armed.has(rk)) { i.armed.add(rk); out.push({ tier: "soft", kind: "runaway", coin: t.intent.coin, key: rk, reason: `ticket ${t.id} ${t.intent.side} ${t.intent.coin}: price ${sig(m)} ran ${(away / a1).toFixed(1)} ATR past the unfilled entry ${sig(t.intent.entry)} (cancel, move or keep)` }); }
     }
     const a = i.accounts.find((x) => x.id === s.accountId);
     if (a && (s.positions.length || s.pending.length)) {
@@ -296,15 +300,24 @@ export function wakeTriggers(i: WakeIn): Trigger[] {
 
   for (const x of i.radar?.ideas ?? []) {
     const key = `idea:${x.coin}:${x.side}:${x.setup}`;
-    if (x.score >= i.cfg.minIdeaScore && !x.repeat && !i.seen[key]) out.push({ tier: "soft", kind: "radar", key, reason: `radar: ${x.coin} ${x.side} ${x.setup} score ${x.score.toFixed(1)} R:R ${x.rr.toFixed(1)}` });
+    if (x.score >= i.cfg.minIdeaScore && !x.repeat && !i.seen[key]) out.push({ tier: "soft", kind: "radar", coin: x.coin, key, reason: `radar: ${x.coin} ${x.side} ${x.setup} score ${x.score.toFixed(1)} R:R ${x.rr.toFixed(1)}` });
   }
   for (const x of i.radar?.signals ?? []) {
     const key = `signal:${x.id}`;
-    if (x.severity !== "low" && !i.seen[key]) out.push({ tier: "soft", kind: "signal", key, reason: `signal: ${x.coin} ${x.kind} ${x.text.slice(0, 80)}` });
+    if (x.severity !== "low" && !i.seen[key]) out.push({ tier: "soft", kind: "signal", coin: x.coin || undefined, key, reason: `signal: ${x.coin} ${x.kind} ${x.text.slice(0, 80)}` });
   }
   for (const x of i.thesisDue ?? []) if (!i.seen[x.key]) out.push({ tier: "soft", kind: "thesis", key: x.key, reason: x.reason });
+  out.push(...(i.extra ?? []));
   if (i.lastReviewAt === null || now - i.lastReviewAt >= i.cfg.reviewMin * MIN) out.push({ tier: "soft", kind: "review", key: "review", reason: `review (${i.cfg.reviewMin}m backstop)` });
   return out;
+}
+
+/** Soft triggers on a coin in a quiet regime with nothing held are dropped; the rest pass the debounce gate (wakes.ts).
+ * Hard triggers always pass. */
+export function gateTriggers(t: Trigger[], o: { quiet: ReadonlySet<string>; held: ReadonlySet<string>; gate: { evaluate: (soft: Trigger[], now: number, cfg: { softPersist: number; softCooldownMin: number }) => { fire: Trigger[] } }; now: number; tuning: { softPersist: number; softCooldownMin: number } }): Trigger[] {
+  const hard = t.filter((x) => x.tier === "hard");
+  const soft = t.filter((x) => x.tier === "soft" && !(x.coin && o.quiet.has(x.coin) && !o.held.has(x.coin)));
+  return [...hard, ...o.gate.evaluate(soft, o.now, o.tuning).fire];
 }
 
 export interface Route { run: "decider" | "screen" | null; why: string; dropped?: boolean }

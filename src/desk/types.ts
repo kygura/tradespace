@@ -52,6 +52,9 @@ export interface DeskAccount {
     /** Refuse new open tickets inside a high-impact release's blackout (src/intel/events.ts, T-30m..T+15m): a manual
      * order typed before the print can fill on it. Off when absent. */
     eventBlackout?: boolean;
+    /** Share of riskPctPerTrade per confidence rung R1..R5 (confidence.ts). Absent: DESK_RISK_RUNGS or the default.
+     * Only ever shrinks risk. */
+    riskRungs?: number[];
   };
   enabled: boolean;
   /** Propr: the firm's own account id (urn:prp-account:...) when the account was read from Propr's API. */
@@ -115,6 +118,10 @@ export interface Ticket {
   riskUsd?: number;
   riskPct?: number;
   rr?: number;
+  /** The confidence score 0..5, its rung 1..5 and the level the entry sits at, when the desk scored it. */
+  confidence?: number;
+  rung?: number;
+  level?: number;
   /** Rule checks that passed and any warnings, one line each. */
   checks: string[];
   warnings: string[];

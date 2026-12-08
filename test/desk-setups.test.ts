@@ -22,7 +22,7 @@ function desk(o: { dry: boolean; inspect?: boolean; kv: MemoryKv; mids?: Record<
   dirs.push(dir);
   const accounts = join(dir, "accounts.json");
   copyFileSync("radar/desk-accounts.json", accounts);
-  return setupDesk({ DESK_STATE_DIR: dir, DESK_ACCOUNTS_PATH: accounts, DESK_DECIDER: "routine" }, { dry: o.dry, inspect: o.inspect, kv: o.kv, market: market(o.mids), now: () => NOW });
+  return setupDesk({ DESK_STATE_DIR: dir, DESK_ACCOUNTS_PATH: accounts, DESK_DECIDER: "routine", DESK_QUALITY: "off" }, { dry: o.dry, inspect: o.inspect, kv: o.kv, market: market(o.mids), now: () => NOW });
 }
 
 describe("setups log", () => {

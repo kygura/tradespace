@@ -6,6 +6,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { existsSync, mkdirSync, readFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { calendar, loadEvents, type CalEvent } from "../intel/events.ts";
+import { qualityConfig } from "./quality.ts";
+import type { Narrative } from "../watch/narratives.ts";
 import { kvFromEnv, type Kv } from "../journal/store.ts";
 import { readVerdicts } from "../verdicts/record.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
@@ -130,6 +132,10 @@ export function setupDesk(env: Env, o: { dry: boolean; inspect?: boolean; market
     path: { payoutSplitPct: conf.payoutSplitPct, proprEvalPrices: conf.proprEvalPrices },
     now,
     events: cachedEvents(env, now),
+    quality: qualityConfig(env),
+    thesisDocs: () => [read(thesisFile)],
+    journalTail: () => tailOf(journalFile)(40),
+    narratives: cached(() => loadNarratives(env).then((r) => r.list), [] as Narrative[], now),
     ...(kv && !inspect ? { setups: (items: SetupEntry[]) => appendSetups(kv, items) } : {}),
   };
   // The API is called only on an explicit DESK_DECIDER=api: a key left in the environment spends nothing.
@@ -149,6 +155,16 @@ export function cachedEvents(env: Env, now: () => number = Date.now, load: typeo
     if (inflight) return inflight;
     inflight = load(env).then((r) => { list = r.events; at = now(); return list; }).catch(() => { at = now(); return list; }).finally(() => { inflight = null; });
     return inflight;
+  };
+}
+
+/** A value refreshed at most every 30 minutes; a failed load keeps the last one. */
+export function cached<T>(load: () => Promise<T>, initial: T, now: () => number = Date.now, everyMs = 30 * 60_000): () => Promise<T> {
+  let at = -Infinity, v = initial;
+  let inflight: Promise<T> | null = null;
+  return () => {
+    if (now() - at < everyMs) return Promise.resolve(v);
+    return (inflight ??= load().then((x) => (v = x)).catch(() => v).finally(() => { at = now(); inflight = null; }));
   };
 }
 
@@ -181,7 +197,7 @@ export async function syncPropr(d: Pick<Desk, "env" | "accounts" | "propr" | "ct
 const proprNoted = new WeakMap<object, string>();
 
 /** The HTF / LTF thesis documents (frames.ts) as last read: the text every wake's snapshot carries and the rewrites due. */
-export interface FramesCache { text: string; due: Array<{ key: string; reason: string }> }
+export interface FramesCache { text: string; due: Array<{ key: string; reason: string }>; /** Raw markdown, LTF first. */ docs?: string[] }
 
 /** Routine mode: re-read both documents from the store. A failed read keeps the last copy. */
 export async function refreshFrames(d: Pick<Desk, "kv" | "env" | "cfg" | "ctx">, c: FramesCache): Promise<void> {
@@ -191,6 +207,7 @@ export async function refreshFrames(d: Pick<Desk, "kv" | "env" | "cfg" | "ctx">,
   const v = await readFrames(d.kv, cadence, now).catch(() => null);
   if (!v) return;
   c.text = framesText(v);
+  c.docs = ["ltf", "htf"].flatMap((f) => v.find((x) => x.frame === f)?.doc?.markdown ?? []);
   c.due = dueKeys(v, cadence, now);
 }
 
@@ -345,6 +362,7 @@ export async function runDesk(env: Env, once: boolean): Promise<void> {
   await refreshFrames(d, frames);
   // Routine mode: the HTF / LTF documents the routine writes; THESIS.md is the API decider's (update_thesis).
   const thesis = () => [frames.text, read(d.thesisFile)].filter((x) => x.trim()).join("\n\n");
+  d.ctx.thesisDocs = () => [...(frames.docs ?? []), read(d.thesisFile)].filter((x) => x.trim());
   const postIdeas = d.cfg.decider === "routine" && d.dry && !once;
   const deps = { cfg: d.cfg, ctx: d.ctx, spend: d.spend, call: d.call, thesis, journalTail: tailOf(d.journalFile), dry: once, wake: queueWake(d.kv), postIdeas };
   if (once) {
