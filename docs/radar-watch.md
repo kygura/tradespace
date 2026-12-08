@@ -226,8 +226,10 @@ Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR
   when inside the last `forced.window` the trapped side shows a one-sided liquidation flush with OI falling and price
   no longer extending, funding flipping or resetting from an extreme, a stop pool swept and closed back inside (a
   zone's sweep at c, or a reclaimed level sweep), or a level lost (trapped longs) or reclaimed (trapped shorts) on
-  above-median volume of `forced.volumeTf` bars. A source that did not answer gives no item and no path. Informational:
-  it fires no event and changes no severity. It sits on every snapshot (trimmed to the top three pressure items in the
+  above-median volume of `forced.volumeTf` bars. A source that did not answer gives no item and no path. Every reading
+  carries its provenance (`src/provenance.ts`: source, venue, time, raw value): `crowdingSrc`, each pressure item's
+  `src`, and `proof` (one per evidence line, with the numbers behind it); the map's `at` is the tick it was read on.
+  It fires no event and changes no severity, but code gates on it: src/gates.ts (docs/decider.md, "Code decides"). It sits on every snapshot (trimmed to the top three pressure items in the
   queue's payloads), in the desk store under `watch:forced` (written when a coin's side, breaking state or pressure
   kinds move, else hourly), on `GET /api/v1/coins/:coin/forced` and as the MCP tool `forced_flow`. A setup's
   `forced: true` trigger reads `breaking` (`src/desk/timing.ts`).

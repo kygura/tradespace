@@ -6,16 +6,15 @@ Open work carried between sessions. Newest first. Remove an item when it is done
 
 docs/timing-spec.md sections 1 to 5 are in (PR stacked on PR 84). Not done, or done thinner than the spec:
 
-1. A triggered setup stays triggered until its thesis is invalidated or closed. A sweep is a moment, so a setup that
-   triggered and was then held by the decider can fire later on an old trigger. A TTL in timeframes (radar/config.json)
-   would fix it; none is set yet.
-2. "A take against a crowded side needs that side breaking" lives in the prompts only (routine and decider). The
-   records keep `forced.breaking`, and calibration reports forced vs none, so the rule can be checked before it is
-   enforced in code.
-3. Calibration scores verdicts only. A manual setup takes a scale only through its `tags` (a signal kind such as
-   `level_sweep`); setups have no graded outcome of their own yet.
-4. Nothing will show for weeks: calibration needs 30 UTC days with a scored call per group, and only version 2
-   verdicts (with `p_target`) count.
+1. Calibration scores verdicts only. A manual setup now falls back to its side's group, but setups have no graded
+   outcome of their own yet.
+2. Nothing will show for weeks: calibration needs 30 UTC days with a scored call per group, and only verdicts with
+   `p_target` count (required from version 3).
+3. Still the model's, by design: the llm decider's take or hold inside the gates, how it weighs narratives, the
+   free-text evidence lines and `p_target`. Evidence lines and `sources` on a setup read are the model's text; they
+   carry no venue or raw value and are not checked. The model's `consensus` is checked against the map only.
+4. The trapped-side map is written by the watch only (Ample); a desk or API without it holds every setup against an
+   unknown crowd and records every take as a watch. That is the intended failure, but watch the map's age.
 5. The routine's key (THESIS_AGENT_KEY) cannot read `GET /api/v1/calibration`, like the verdicts read. Lessons that cite
    calibration rows need that key widened or the routine to read it another way.
 6. `replay` does not read the trigger states.

@@ -24,10 +24,38 @@ carries its annotations, the routine's `read` and its `timingState`. The read's 
 `consensus {side: long|short|none, evidence}` (what the crowd is positioned for, one line), `againstConsensus`
 (derived from the consensus and the bias when the routine leaves it out) and `pTarget` (0.01 to 0.99, the chance the
 first target is touched before the stop within 72h). Signal verdicts carry the same three (`consensus`,
-`against_consensus`, `p_target` in the ack; src/verdicts/record.ts, records stamped `v: 2`, older ones read as
-version 1 with the fields null) plus the trapped-side map at ack time (`forced.breaking`: the side opposite the
-verdict was trapped and breaking). A take against a crowded side wants that side breaking; the prompts make it a
-watch (a hold for a setup) without it.
+`against_consensus`, `p_target` in the ack; src/verdicts/record.ts, records stamped `v: 3`, older ones read with the
+new fields null) plus the trapped-side map at ack time (`forced.breaking`). `p_target` is required on every take and
+watch from version 3.
+
+## Code decides, the model reasons
+
+His rule (8 Dec 2026): "We need to enforce deterministic action from deterministic code signals. No ambiguity in the
+prompt." Every rule that decides state, take, watch, pass, a gate or size runs in code; the model writes reasons and
+`p_target` and judges inside the gates. Each is in one place:
+
+- The crowded-side gate (src/gates.ts `crowdGate`): a trade against the crowded side on the trapped-side map goes on
+  only while that side is breaking with sourced proof. With no map, a map older than `FORCED_MAX_AGE` (timeframe,
+  default `2h`), one with no reading time, or a crowded side with no sourced reading, the crowd is unknown and that
+  fails too. It runs on a setup before any decider (a hold by `code`, no wake), on a verdict at the ack (a take is
+  recorded as a watch, `requested: "take"`, and listed in the ack's `downgraded`), and again when the desk tickets a
+  take ("not ticketed: code: ...").
+- The setup gates (src/desk/decider.ts `codeGate`, the rules below up to the take) run before every decider, rules,
+  llm or external, so a model answer never meets a setup that failed one.
+- Takes (src/verdicts/ack.ts `takeRules`): a coin cooling down after a stop-out, or a second take on the same coin and
+  side within 24h, is recorded as a watch.
+- Triggered timing expires (src/desk/timing.ts): after `timing.triggeredTtl` in radar/config.json (timeframe, default
+  `4h`) code reads the conditions again and re-arms unless they all still hold.
+- `againstConsensus` is code's whenever a fresh map exists (on verdicts and on setup reads); the model's consensus line
+  is kept and marked `consensusBacked` true or false against the map, null with no map. Without a map the model's own
+  `against_consensus` is kept and marked `againstBy: "model"`.
+
+Provenance (his rule, 8 Dec 2026: "Everything that is data and has provenance needs to be backed up and traced by
+actual data"): every reading behind the trapped-side map carries `{source, venue, at, raw}` (src/provenance.ts):
+crowding (`crowdingSrc`), each pressure item (`src`) and each breaking line (`proof`). A value whose venue is the
+model, or with no time or raw value, is not backed, and an unbacked reading never passes the gate. Verdict records
+carry `markSrc` and the code `crowd` read with its sources; setup reads carry the same `crowd`; calibration rows carry
+the verdict id, the mark's source and the first touch on the candles.
 
 Output: `{decision: "take"|"hold"|"skip", reason, accounts?, hold_minutes?, risk_scale? (0.1 to 1)}`. Whatever the
 decider says, the desk then runs its guards, the live re-check and each account's mode; a decider can shrink risk,
@@ -46,8 +74,8 @@ compares the Brier score with the Brier of always saying the base rate:
 - worse: `1 - (brier - base) / base`, floored at 0.25. It never goes above 1.
 
 The take's `risk_scale` becomes `min(risk_scale, read.size_mult, calibrationScale)`, still floored at 0.1. A manual
-setup takes the lowest scale of its `tags` (tag it with the signal kind it trades, such as `level_sweep`); a setup
-with no tag that matches a kind stays at 1. A routine take (`DESK_DECIDER=routine`) takes the scale of its own kind and
+setup takes the lowest scale of its `tags` (tag it with the signal kind it trades, such as `level_sweep`); a tag with
+no data of its own, or a setup with no tags, takes its side's group (every setup on that side). A routine take (`DESK_DECIDER=routine`) takes the scale of its own kind and
 side. The report is read at most every 15 minutes; a failed read leaves the size unchanged and says so in the routed
 lines. No fixed R:R floor or threshold is added, and the existing guards stay as they are.
 
