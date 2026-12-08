@@ -4,7 +4,11 @@
 //
 // Equities come from Hyperliquid's HIP-3 markets, whose names carry the deployer's prefix ("xyz:NVDA"); the watch
 // asks each prefix's dex for its contexts. Without the file the watch tracks CORE, all crypto, as before.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { CORE } from "../config.ts";
+import type { Fetch } from "../http.ts";
+import { ghConfig, readFile } from "./publish.ts";
 
 export type AssetClass = "crypto" | "equity";
 
@@ -79,3 +83,28 @@ export function parseAssets(text: string): { file: AssetsFile; dropped: string[]
   }
   return { file: { ...(typeof raw.updatedAt === "string" ? { updatedAt: raw.updatedAt.slice(0, 40) } : {}), assets }, dropped };
 }
+
+/** radar/assets.json as the server reads it: the default branch through GitHub when RADAR_GITHUB_TOKEN is set, else the
+ * copy deployed with the function (vercel.json includeFiles), else CORE crypto. Never throws. */
+export async function loadAssets(env: Record<string, string | undefined> = {}, f: Fetch = fetch): Promise<Asset[]> {
+  const gh = ghConfig(env);
+  let text: string | null = null;
+  if (gh) text = await readFile(gh, gh.branch, "radar/assets.json", f).catch(() => null);
+  if (text == null) {
+    try {
+      text = readFileSync(join(env.RADAR_CONTROL_DIR?.trim() || join(process.cwd(), "radar"), "assets.json"), "utf8");
+    } catch {
+      return defaultAssets();
+    }
+  }
+  try {
+    const { assets } = parseAssets(text).file;
+    return assets.length ? assets : defaultAssets();
+  } catch {
+    return defaultAssets();
+  }
+}
+
+/** Symbol to Hyperliquid market ("META" to "xyz:META"): the queue, theses and verdicts name the symbol, prices live
+ * under the market. */
+export const hlMarkets = (assets: Asset[]): Record<string, string> => Object.fromEntries(assets.map((a) => [a.symbol, a.hl]));

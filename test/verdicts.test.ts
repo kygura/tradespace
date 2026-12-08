@@ -12,7 +12,7 @@ import { CI_MIN_CLUSTERS, clusterStats, dayBucket } from "../src/stats.ts";
 import type { Bar } from "../src/types.ts";
 import { barTouch, gradeOne, pxAt, signalSide, summarize } from "../src/verdicts/grade.ts";
 import { gradedVerdicts } from "../src/verdicts/read.ts";
-import { VERDICTS_MAX, VERDICT_KEY, addVerdicts, levelProblem, readVerdicts, type VerdictRecord } from "../src/verdicts/record.ts";
+import { VERDICTS_MAX, VERDICT_KEY, addVerdicts, levelProblem, liveMarks, readVerdicts, type VerdictRecord } from "../src/verdicts/record.ts";
 import { ackSignalIds, parseAck } from "../src/verdicts/ack.ts";
 import { WatchQueue, readQueue, toQueued } from "../src/watch/queue.ts";
 import type { RadarEvent } from "../src/watch/types.ts";
@@ -219,6 +219,32 @@ describe("ack with verdicts", () => {
     const again = (await ackSignalIds(kv, { ids: [eth], verdicts: { [eth]: { ...take, verdict: "watch" } } }, NOW + 60_000, { fetch: f })) as Record<string, unknown>;
     expect(again).toMatchObject({ already: [eth], verdicts: { recorded: [], already: [eth] } });
     expect((await readVerdicts(kv)).items.find((x) => x.id === eth)!.verdict).toBe("take");
+  });
+
+  test("a stock perp queued under its symbol (META) is priced under its HIP-3 market (xyz:META) from radar/assets.json", async () => {
+    const kv = new MemoryKv();
+    await queued(kv, [event("META", S1), event("GOOGL", S1)], 660);
+    const [meta, googl] = [sid("META", S1), sid("GOOGL", S1)];
+    const calls: string[] = [];
+    // Only the HIP-3 dex lists them: a lookup on the main perps would find no mark and refuse the ack.
+    const f = fakeHl({ BTC: 47_500, "xyz:META": 665.17, "xyz:GOOGL": 291.17 }, { calls });
+    const r = (await ackSignalIds(kv, {
+      ids: [meta, googl],
+      verdicts: {
+        [meta]: { verdict: "watch", side: "short", kill: 690, target: 620, reason: "pre-FOMC drift, no catalyst" },
+        [googl]: { verdict: "take", side: "long", kill: 280, target: 310, reason: "held the 4H low into the open" },
+      },
+    }, NOW, { fetch: f })) as Record<string, unknown>;
+    expect(r).toMatchObject({ acked: [meta, googl], verdicts: { recorded: [meta, googl], already: [] } });
+    expect(calls).toEqual(["metaAndAssetCtxs:xyz"]);
+    const doc = await readVerdicts(kv);
+    expect(doc.items.map((x) => [x.coin, x.mark])).toEqual([["META", 665.17], ["GOOGL", 291.17]]);
+  });
+
+  test("liveMarks maps symbols to markets, keeps the coin as asked and reads an unmapped name as its own market", async () => {
+    const f = fakeHl({ ETH: 3000, "xyz:META": 665, "xyz:NVDA": 180 });
+    expect(await liveMarks(["ETH", "META", "xyz:NVDA", "GOOGL"], f, { META: "xyz:META", ETH: "ETH" })).toEqual({ ETH: 3000, META: 665, "xyz:NVDA": 180, GOOGL: null });
+    expect(await liveMarks(["META"], fakeHl({}, { down: true }), { META: "xyz:META" })).toEqual({ META: null });
   });
 
   test("a kill on the wrong side, an unknown id or no live mark refuses the whole ack: nothing acked, nothing recorded", async () => {
