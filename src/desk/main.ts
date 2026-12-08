@@ -34,7 +34,7 @@ import { deciderFromEnv } from "./decider.ts";
 import { hlPerp, forcedFromKv, inboxCfg, modeBrokers, queueInboxWake, runInbox, type InboxDeps } from "./inbox-run.ts";
 import { bookKey, createSpend, gateTriggers, heldCoins, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger } from "./loop.ts";
 import { loadDeskConfig, type DeskConfig } from "./rules.ts";
-import { dueKeys, frameCadence, framesText, readFrames } from "./frames.ts";
+import { dueKeys, frameCadence, framesText, readFrames, readSources, sourcesText } from "./frames.ts";
 import { discoverPropr, mergePropr, proprReader, type ProprReader } from "./propr-accounts.ts";
 import type { DeskCtx, Interval, Market, Radar, RadarSignal } from "./tools.ts";
 import type { AlertSink, DeskAccount } from "./types.ts";
@@ -222,7 +222,8 @@ export async function refreshFrames(d: Pick<Desk, "kv" | "env" | "cfg" | "ctx">,
   const now = d.ctx.now();
   const v = await readFrames(d.kv, cadence, now).catch(() => null);
   if (!v) return;
-  c.text = framesText(v);
+  const src = await readSources(d.kv, now).catch(() => null);
+  c.text = src ? `${framesText(v)}\n${sourcesText(src)}` : framesText(v);
   c.docs = ["ltf", "htf"].flatMap((f) => v.find((x) => x.frame === f)?.doc?.markdown ?? []);
   c.due = dueKeys(v, cadence, now);
 }
