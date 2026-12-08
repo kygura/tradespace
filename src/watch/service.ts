@@ -4,6 +4,7 @@
 // docs/radar-watch.md.
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { formatTimeframe } from "../timeframe.ts";
 import { kvFromEnv, type Kv } from "../journal/store.ts";
 import type { Bar, HlCtx } from "../types.ts";
 import type { MarketRegime } from "../regime.ts";
@@ -16,7 +17,7 @@ import { settle } from "../http.ts";
 import { defaultConfig, parseConfig, parseProfiles, triggeredTtlMin, type Profiles, type RadarConfig } from "./config.ts";
 import { defaultAssets, hlDex, marketsOf, parseAssets, sessionCoins, type AssetsFile } from "./assets.ts";
 import { parseNarrative, type Narrative } from "./narratives.ts";
-import { ghConfig, listDir, parseZones, readFile, signalPath, stateJson, writeSignal } from "./publish.ts";
+import { ghConfig, ghReadConfig, listDir, PUBLIC_READ_CACHE_DEFAULT_MIN, parseZones, readFile, signalPath, stateJson, writeSignal } from "./publish.ts";
 import { tick } from "./run.ts";
 import { VenueGate } from "./sources.ts";
 import { EXTRA_VENUES, NotListed } from "../sources/venues.ts";
@@ -68,6 +69,9 @@ const REGIME_TTL_MS = 60 * 60_000;
 /** Shadow: everything is measured and logged, nothing is queued, woken, committed or written to the store. */
 const shadow = env.RADAR_SHADOW?.trim() === "1";
 const gh = dry ? null : ghConfig(env);
+/** Where settings and narratives are read: GitHub with the token, the public repo with RADAR_PUBLIC_READ=1, else
+ * (null) the deployed copy. */
+const ghRead = dry ? null : ghReadConfig(env);
 /** Signal files in git are off by default (each was a commit to main and a Vercel build); the queue replaces them. */
 const publishGit = !shadow && env.RADAR_PUBLISH_GIT?.trim() === "1";
 const log = o.log ?? ((m: string) => console.log(`[${new Date().toISOString()}] ${m}`));
@@ -187,15 +191,29 @@ const control = {
 const cache: SlowCache = {};
 let regime: { at: number; value: MarketRegime | null; note: string } | null = null;
 
-if (!gh && !dry) log("RADAR_GITHUB_TOKEN not set: settings read from RADAR_CONTROL_DIR");
+if (!gh && !dry)
+  log(ghRead
+    ? `RADAR_GITHUB_TOKEN not set: settings and narratives read live from ${ghRead.repo}@${ghRead.branch} without a token (new commits picked up within ${formatTimeframe(ghRead.cacheMin ?? PUBLIC_READ_CACHE_DEFAULT_MIN)}; the deployed copy until the first read works); no signal files committed`
+    : `RADAR_GITHUB_TOKEN not set and RADAR_PUBLIC_READ not 1: settings and narratives read from the deployed copy (${env.RADAR_CONTROL_DIR ?? "radar"}); no signal files committed`);
 if (shadow) log("shadow: measuring and logging only; the store is read for the CEX feed and never written");
 else if (!desk && !dry) log("no desk store (KV_REST_API_URL or JOURNAL_DATA): no signal queue, so nothing wakes the routine");
 
 const active = () => control.assets.assets.filter((a) => !only || only.has(a.symbol));
 if (!feedOn && !dry) log("CEX feed off (RADAR_CEX_FEED not set): Binance and Bybit read only where this host reaches them");
 
+/** Settings files read from GitHub at least once in this process. A tokenless read that fails before then falls back to
+ * the deployed copy; after it, the last good copy is kept. */
+const readFromGit = new Set<string>();
 async function readControlFile(name: "assets" | "zones" | "config" | "profiles"): Promise<string | null> {
-  if (gh) return readFile(gh, gh.branch, `radar/${name}.json`);
+  if (ghRead) {
+    try {
+      const text = await readFile(ghRead, ghRead.branch, `radar/${name}.json`);
+      readFromGit.add(name);
+      return text;
+    } catch (err) {
+      if (ghRead.token || readFromGit.has(name)) throw err;
+    }
+  }
   try {
     return readFileSync(`${env.RADAR_CONTROL_DIR ?? "radar"}/${name}.json`, "utf8");
   } catch {
@@ -204,7 +222,7 @@ async function readControlFile(name: "assets" | "zones" | "config" | "profiles")
 }
 
 async function refreshControl() {
-  const where = gh ? gh.branch : (env.RADAR_CONTROL_DIR ?? "radar");
+  const where = ghRead ? ghRead.branch : (env.RADAR_CONTROL_DIR ?? "radar");
   const step = async (name: "assets" | "zones" | "config" | "profiles", apply: (text: string) => string) => {
     try {
       const text = await readControlFile(name);
@@ -244,19 +262,37 @@ async function refreshControl() {
 /** narratives/*.json, re-read only when a file's sha changes. A file that can't be parsed is named in the note. */
 const narrativeCache = new Map<string, { sha: string; n: Narrative | null; problem?: string }>();
 let narratives: Narrative[] = [];
+let narrativesFromGit = false;
+async function gitNarratives(r: NonNullable<typeof ghRead>) {
+  const files = (await listDir(r, r.branch, "narratives")).filter((x) => x.name.endsWith(".json"));
+  const fresh = new Map<string, { sha: string; n: Narrative | null; problem?: string }>();
+  for (const x of files) {
+    const had = narrativeCache.get(x.path);
+    if (had?.sha === x.sha) {
+      fresh.set(x.path, had);
+      continue;
+    }
+    const text = await readFile(r, r.branch, x.path);
+    const p = text == null ? { narrative: null, problem: "gone" } : parseNarrative(text, x.name.replace(/\.json$/, ""));
+    fresh.set(x.path, { sha: x.sha, n: p.narrative, problem: p.problem });
+  }
+  narrativeCache.clear();
+  for (const [k, v] of fresh) narrativeCache.set(k, v);
+}
 async function refreshNarratives(venues: Record<string, string>) {
   try {
     const problems: string[] = [];
-    if (gh) {
-      const files = (await listDir(gh, gh.branch, "narratives")).filter((x) => x.name.endsWith(".json"));
-      for (const k of [...narrativeCache.keys()]) if (!files.some((x) => x.path === k)) narrativeCache.delete(k);
-      for (const x of files) {
-        if (narrativeCache.get(x.path)?.sha === x.sha) continue;
-        const text = await readFile(gh, gh.branch, x.path);
-        const r = text == null ? { narrative: null, problem: "gone" } : parseNarrative(text, x.name.replace(/\.json$/, ""));
-        narrativeCache.set(x.path, { sha: x.sha, n: r.narrative, problem: r.problem });
+    // A tokenless read that fails before the first one worked reads the deployed copy; after it, the last good set stays.
+    let fromGit = false;
+    if (ghRead) {
+      try {
+        await gitNarratives(ghRead);
+        fromGit = narrativesFromGit = true;
+      } catch (err) {
+        if (ghRead.token || narrativesFromGit) throw err;
       }
-    } else {
+    }
+    if (!fromGit) {
       const dir = env.RADAR_NARRATIVES_DIR ?? "narratives";
       narrativeCache.clear();
       for (const name of (() => { try { return readdirSync(dir); } catch { return []; } })().filter((x) => x.endsWith(".json"))) {

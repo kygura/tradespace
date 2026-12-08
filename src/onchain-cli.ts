@@ -8,11 +8,11 @@
 //
 // ONCHAIN=record (the default) never wakes anything; wake lets the checks radar/onchain.json lists in wakeChecks queue
 // for review; off exits at once. Settings are read at start (radar/onchain.json from the repo when RADAR_GITHUB_TOKEN
-// is set, else the local file): a change takes a restart. State lives in ONCHAIN_STATE_DIR (default state/).
+// is set or RADAR_PUBLIC_READ=1, else, or when a tokenless read fails, the local file): a change takes a restart. State lives in ONCHAIN_STATE_DIR (default state/).
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { kvFromEnv, type Kv } from "./journal/store.ts";
-import { ghConfig, readFile } from "./watch/publish.ts";
+import { ghReadConfig, readFile } from "./watch/publish.ts";
 import { loadEvents, type CalEvent } from "./intel/events.ts";
 import { DEFAULT_ONCHAIN, onchainMode, parseOnchainConfig } from "./onchain/config.ts";
 import { OnchainListener } from "./onchain/listener.ts";
@@ -36,9 +36,13 @@ if (mode === "off") {
   process.exit(0);
 }
 
-const gh = ghConfig(env);
+const gh = ghReadConfig(env);
 async function readSettings(): Promise<string | null> {
-  if (gh) return readFile(gh, gh.branch, "radar/onchain.json");
+  if (gh?.token) return readFile(gh, gh.branch, "radar/onchain.json");
+  if (gh) {
+    const text = await readFile(gh, gh.branch, "radar/onchain.json").catch(() => null);
+    if (text != null) return text;
+  }
   try {
     return readFileSync(join(env.RADAR_CONTROL_DIR?.trim() || "radar", "onchain.json"), "utf8");
   } catch {

@@ -527,14 +527,30 @@ odds and date, and `crowd`, where Hyperliquid funding leans against that move (`
 positioned for it, `against` when it leans the other way; the `crowdLongApr` and `crowdShortApr` defaults above). The
 Today page shows the stance as a column and one line per narrative on the selected idea. It is a bias on the setup and
 nothing more: it changes no score, stop, size or selection. The scan reads `narratives/` from GitHub when
-`RADAR_GITHUB_TOKEN` is set (fresh every run), otherwise from the copy deployed with the code; a commit to
-`narratives/` redeploys the Vercel project so that copy stays current. `venues.narratives` says which it read.
+`RADAR_GITHUB_TOKEN` is set (fresh every run) or, without a token, when `RADAR_PUBLIC_READ=1` (within the read cache,
+Settings below); otherwise, or when GitHub fails, from the copy deployed with the code; a commit to `narratives/`
+redeploys the Vercel project so that copy stays current. `venues.narratives` says which it read.
 
 ## Settings
 
 Four files in `radar/` on `main`, all optional (`assets.json` above). A bad entry is dropped and named in the tick's log; a file that is
 not JSON keeps the last good copy. Changing a setting is a commit, from GitHub's web editor, a checkout, or `gh` (what
 the routine uses). The commit history is the change log, and a revert undoes a change. In use within 5 minutes.
+
+How the watch (and the scan, the desk's narratives and calendar, the onchain listener and the API's asset list) reads
+`radar/` and `narratives/` (`src/watch/publish.ts`):
+
+- With `RADAR_GITHUB_TOKEN`: through GitHub's API with the token, every tick, as before.
+- Without it and with `RADAR_PUBLIC_READ=1` (set on Ample in `ample.toml`; the repo is public): no token. The head
+  commit of `main` is asked of the API at most once per `RADAR_PUBLIC_READ_CACHE` (a timeframe, default `5m`, between
+  1m and 1h), each file is read from raw.githubusercontent.com at that commit and a folder's listing from the API once
+  per commit, all cached by commit. So a commit is in use within about 5 minutes plus a tick, and the process stays far
+  under the 60 unauthenticated API calls an hour GitHub allows an address. Until the first read works (GitHub down or
+  rate-limited at start) the readers use the deployed copy; after it, the last good copy is kept, as with the token.
+- With neither: the copy deployed with the code (`RADAR_CONTROL_DIR`, `RADAR_NARRATIVES_DIR`), which only a redeploy
+  changes. Local runs and tests stay here.
+
+Writes (signal files with `RADAR_PUBLISH_GIT=1`) always need the token.
 
 ```bash
 F=radar/zones.json   # or config.json, profiles.json, assets.json, or narratives/<slug>.json

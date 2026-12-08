@@ -51,6 +51,9 @@ SERVER_NAME = "ample"
 DESK_STATE_DIR = "/data/desk"
 # The watch keeps watch.json and novelty.json on the volume too (the release folder is replaced on every deploy).
 RADAR_STATE_DIR = "/data/watch"
+# No RADAR_GITHUB_TOKEN here: read radar/ and narratives/ from the public repo's main without one, so a commit is in
+# use within RADAR_PUBLIC_READ_CACHE (default 5m) instead of at the next deploy. The deployed copy is the fallback.
+RADAR_PUBLIC_READ = "1"
 DESK_DECIDER = "routine"
 DESK_DRY = "1"
 RADAR_INTERVAL_SEC = "300"

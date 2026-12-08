@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CORE } from "../config.ts";
 import type { Fetch } from "../http.ts";
-import { ghConfig, readFile } from "./publish.ts";
+import { ghReadConfig, readFile } from "./publish.ts";
 
 export type AssetClass = "crypto" | "equity";
 
@@ -84,10 +84,11 @@ export function parseAssets(text: string): { file: AssetsFile; dropped: string[]
   return { file: { ...(typeof raw.updatedAt === "string" ? { updatedAt: raw.updatedAt.slice(0, 40) } : {}), assets }, dropped };
 }
 
-/** radar/assets.json as the server reads it: the default branch through GitHub when RADAR_GITHUB_TOKEN is set, else the
- * copy deployed with the function (vercel.json includeFiles), else CORE crypto. Never throws. */
+/** radar/assets.json as the server reads it: the default branch through GitHub when RADAR_GITHUB_TOKEN is set (or
+ * without a token with RADAR_PUBLIC_READ=1), else, or when GitHub fails, the copy deployed with the function
+ * (vercel.json includeFiles), else CORE crypto. Never throws. */
 export async function loadAssets(env: Record<string, string | undefined> = {}, f: Fetch = fetch): Promise<Asset[]> {
-  const gh = ghConfig(env);
+  const gh = ghReadConfig(env);
   let text: string | null = null;
   if (gh) text = await readFile(gh, gh.branch, "radar/assets.json", f).catch(() => null);
   if (text == null) {

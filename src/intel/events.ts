@@ -2,13 +2,14 @@
 // high-impact ones, a blackout on new manual entries (orders are typed by hand, with latency: a ticket sent at T-2m
 // can fill at T+30s on the print). FOMC, CPI and NFP come from macro.ts's release dates (MACRO_DATES, RELEASE_ET, the
 // same table the macro block prints); everything else (ECB, BoJ, PCE, big earnings such as NVDA, one-offs) is in
-// radar/events.json, read like the narratives: from GitHub with RADAR_GITHUB_TOKEN, else the deployed copy. A narrative
-// whose expectedBy falls on an event's UTC date is linked to it. Pure except loadEvents, which never throws.
+// radar/events.json, read like the narratives: from GitHub with RADAR_GITHUB_TOKEN or RADAR_PUBLIC_READ=1, else the
+// deployed copy. A narrative whose expectedBy falls on an event's UTC date is linked to it. Pure except loadEvents,
+// which never throws.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Fetch } from "../http.ts";
 import { MACRO_DATES, RELEASE_ET, easternToUtc, type MacroKind } from "../macro-dates.ts";
-import { ghConfig, readFile } from "../watch/publish.ts";
+import { ghReadConfig, ghReadLabel, readFile } from "../watch/publish.ts";
 import type { Narrative } from "../watch/narratives.ts";
 import { rel } from "./sessions.ts";
 
@@ -93,16 +94,17 @@ export function calendar(extra: CalEvent[] = []): CalEvent[] {
 
 type Env = Record<string, string | undefined>;
 
-/** The calendar with radar/events.json: GitHub with RADAR_GITHUB_TOKEN, else RADAR_CONTROL_DIR or radar/ next to the
- * code. Never throws: without the file the calendar is macro.ts's releases, and the note says so. */
+/** The calendar with radar/events.json: GitHub with RADAR_GITHUB_TOKEN (or without a token with RADAR_PUBLIC_READ=1),
+ * else, or when GitHub fails, RADAR_CONTROL_DIR or radar/ next to the code. Never throws: without the file the calendar
+ * is macro.ts's releases, and the note says so. */
 export async function loadEvents(env: Env = {}, f: Fetch = fetch): Promise<{ events: CalEvent[]; note: string }> {
   let text: string | null = null;
   let from = "";
-  const gh = ghConfig(env);
+  const gh = ghReadConfig(env);
   if (gh) {
     try {
       text = await readFile(gh, gh.branch, "radar/events.json", f);
-      from = `github ${gh.branch}`;
+      from = ghReadLabel(gh);
     } catch {
       text = null;
     }

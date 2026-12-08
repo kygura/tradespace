@@ -66,8 +66,9 @@ manifest service renames the desk's app and would start a second desk loop):
 `GET /healthz` answers `{ok, ageSec}`: ok while the socket delivered a frame in the last 3 minutes (Hyperliquid answers
 the 30 s ping, so a quiet market still counts). Ample pauses idle servers, so pass `PUBLIC_URL` (the service's own
 ample.run address) on every deploy: the process pings itself every 25 s. Secrets: `KV_REST_API_URL` and
-`KV_REST_API_TOKEN` (the desk store); `RADAR_GITHUB_TOKEN` is optional and makes it read `radar/onchain.json` and the
-calendar from the repo instead of the release.
+`KV_REST_API_TOKEN` (the desk store); `RADAR_GITHUB_TOKEN`, or `RADAR_PUBLIC_READ=1` without a token, is optional and
+makes it read `radar/onchain.json` and the calendar from the repo instead of the release (docs/radar-watch.md,
+Settings).
 
 ## Grading
 
