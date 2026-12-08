@@ -16,6 +16,7 @@ import { thesisLevels } from "./levels.ts";
 import type { Narrative } from "../watch/narratives.ts";
 import { kvFromEnv, type Kv } from "../journal/store.ts";
 import { readVerdicts } from "../verdicts/record.ts";
+import { calibrationScaler } from "../verdicts/calibration.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 import { freshTakes, takeIntent, verdictKey } from "./verdicts.ts";
 import { gateFor, manage, proposeOpen } from "./tools.ts";
@@ -30,13 +31,16 @@ import { sendAll, sinksFromEnv } from "./alerts.ts";
 import { brokerFactory } from "./broker.ts";
 import { expireTickets, loadAll, loadState, markToMarket, recordTicket, setBalance, type LedgerCtx } from "./ledger.ts";
 import { deciderFromEnv } from "./decider.ts";
-import { hlPerp, inboxCfg, modeBrokers, queueInboxWake, runInbox, type InboxDeps } from "./inbox-run.ts";
+import { hlPerp, forcedFromKv, inboxCfg, modeBrokers, queueInboxWake, runInbox, type InboxDeps } from "./inbox-run.ts";
 import { bookKey, createSpend, gateTriggers, heldCoins, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger } from "./loop.ts";
 import { loadDeskConfig, type DeskConfig } from "./rules.ts";
 import { dueKeys, frameCadence, framesText, readFrames } from "./frames.ts";
 import { discoverPropr, mergePropr, proprReader, type ProprReader } from "./propr-accounts.ts";
 import type { DeskCtx, Interval, Market, Radar, RadarSignal } from "./tools.ts";
 import type { AlertSink, DeskAccount } from "./types.ts";
+import { crowdGate, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
+import { tfEnv } from "../timeframe.ts";
+import { readForcedMap } from "../watch/forced-store.ts";
 
 type Env = Record<string, string | undefined>;
 const IV_HOURS: Record<Interval, number> = { "15m": 0.25, "1h": 1, "4h": 4, "1d": 24 };
@@ -238,9 +242,17 @@ export function queueWake(kv: Kv | null, now: () => number = Date.now) {
   };
 }
 
+const scalers = new WeakMap<Kv, ReturnType<typeof calibrationScaler>>();
+/** One calibration scaler per store, so its 15-minute report cache is shared by the inbox and the routine's takes. */
+function scalerFor(kv: Kv, now: () => number) {
+  let f = scalers.get(kv);
+  if (!f) scalers.set(kv, (f = calibrationScaler(kv, { now })));
+  return f;
+}
+
 /** Routine mode: each fresh take verdict goes through proposeOpen (guards, sizing per account, a ticket each). One
  * handled take is marked seen, so a restart never tickets it twice. */
-export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" | "inspect">): Promise<string[]> {
+export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" | "inspect"> & { env?: Record<string, string | undefined> }): Promise<string[]> {
   if (!d.kv || d.cfg.decider !== "routine") return [];
   const doc = await readVerdicts(d.kv);
   const { take, skipped } = freshTakes(doc.items, d.spend.state.seen, d.ctx.now());
@@ -248,9 +260,24 @@ export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" |
   if (!d.inspect && skipped.length) d.spend.markSeen(skipped.map((x) => verdictKey(x)));
   if (take.length) {
     const mids = await d.ctx.market.mids();
+    const cal = scalerFor(d.kv, d.ctx.now);
+    // The crowded-side gate again at ticket time, on the map as it stands now (src/gates.ts).
+    const map = await readForcedMap(d.kv).catch(() => null);
+    const maxAge = tfEnv(d.env ?? {}, ["FORCED_MAX_AGE"], FORCED_MAX_AGE_DEFAULT_MIN, 15, 1440);
     for (const v of take) {
-      const r = await proposeOpen(d.ctx, takeIntent(v, mids[v.coin]));
-      out.push(`routine take ${v.coin} ${v.side} (${v.id}): ${r}`);
+      const g = crowdGate(v.coin, v.side, map?.coins[v.coin], d.ctx.now(), maxAge);
+      if (!g.ok) {
+        out.push(`take ${v.id} not ticketed: code: ${g.reason}`);
+        if (!d.inspect) d.spend.markSeen([verdictKey(v)]);
+        continue;
+      }
+      // calibrationScale (src/verdicts/calibration.ts) shrinks the take's risk when this kind and side's p_target has
+      // been worse than its base rate; never above 1
+      const c = await cal([v.kind], v.side).catch(() => ({ scale: 1, note: "" }));
+      const oin = takeIntent(v, mids[v.coin]);
+      if (c.scale < 1) oin.riskScale = Math.max(0.1, c.scale);
+      const r = await proposeOpen(d.ctx, oin);
+      out.push(`routine take ${v.coin} ${v.side} (${v.id})${c.note ? ` [${c.note}]` : ""}: ${r}`);
       if (!d.inspect) d.spend.markSeen([verdictKey(v)]);
     }
   }
@@ -313,6 +340,8 @@ export function inboxDeps(d: Pick<Desk, "env" | "kv" | "ctx" | "sinks" | "dry" |
       brokerFor: modeBrokers({ book: d.ctx.book, sinks: d.sinks, dry: () => d.dry, env: d.env }),
       wake: queueInboxWake(kv, d.ctx.now),
       perp: hlPerp(d.ctx.now),
+      forced: forcedFromKv(kv),
+      calibration: scalerFor(kv, d.ctx.now),
       inspect: d.inspect,
       logPreviews: d.dry,
     },

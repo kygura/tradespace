@@ -3,6 +3,7 @@
 import type { SweepRead } from "../levels.ts";
 import type { Bar, LiqSummary, OiPoint } from "../types.ts";
 import type { Source } from "./sources.ts";
+import type { ForcedFlow } from "./forced.ts";
 import type { Trap } from "./trap.ts";
 
 export type Side = "long" | "short";
@@ -147,6 +148,9 @@ export type CoinSnapshot = {
   trap?: Trap | null;
   /** CoinRaw.sources passed through: every reading's venue and fetch time (absent on snapshots from before it). */
   sources?: Record<string, Source>;
+  /** The trapped-side map (src/watch/forced.ts): informational, never a trigger by itself; absent on snapshots from
+   * before it. */
+  forced?: ForcedFlow | null;
 };
 
 type Wins = { h4: number | null; h24: number | null; h72: number | null };

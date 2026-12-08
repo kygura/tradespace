@@ -17,11 +17,13 @@ import { seedGoals } from "../goals/seed.ts";
 import { CADENCES, GATE_CHECK_KINDS, HORIZONS, NODE_KINDS, NODE_STATUSES, OP_NAMES } from "../goals/contract.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts";
+import { CAL_BUCKETS, CAL_MIN_CLUSTERS, CAL_SCALE_MIN, CAL_WINDOWS, readCalibration } from "../verdicts/calibration.ts";
 import { REASON_MAX, VERDICTS } from "../verdicts/record.ts";
 import { QUEUE_MAX, listSignals } from "../watch/queue.ts";
 import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
 import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, writeFrame } from "../desk/frames.ts";
 import { SETUP_TOOLS } from "./setup-tools.ts";
+import { forcedRead } from "../watch/forced-store.ts";
 
 export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles };
 export type Tool = {
@@ -196,6 +198,15 @@ export const TOOLS: Tool[] = [
     run: (a, c) => gradedVerdicts(c.kv, a, { now: c.now?.(), fetch: c.fetch, candles: c.candles }),
   },
   {
+    name: "calibration",
+    title: "Calibration of p_target",
+    description: `How well the routine's \`p_target\` matched what happened (docs/timing-spec.md section 4), over the last ${CAL_WINDOWS.join(" and ")} days. Each take or watch verdict with a p_target is graded on Hyperliquid 1h candles: outcome 1 when the target was touched before the kill within 72h, 0 when the kill was, left out while open or when neither was touched (\`excluded\` counts them). Groups per setup (signal kind), side, setup and side, coin group (majors, alts), against_consensus true vs false and forced vs none: n, UTC-day clusters, Brier, base rate, Brier of the base rate (the no-skill reference), skill and reliability in ${CAL_BUCKETS} buckets (mean predicted vs realized hit rate). Under ${CAL_MIN_CLUSTERS} day clusters a group is \`insufficient\`. \`scales\`: the size scale per setup and side (${CAL_SCALE_MIN} to 1, never above 1; 1 when insufficient or no worse than the base rate) that the desk applies through risk_scale.`,
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({}),
+    run: (_a, c) => readCalibration(c.kv, { now: c.now?.(), fetch: c.fetch, candles: c.candles }),
+  },
+  {
     name: "macro_read",
     title: "Macro block",
     description:
@@ -204,6 +215,16 @@ export const TOOLS: Tool[] = [
     readOnly: true,
     inputSchema: obj({ fresh: { type: "boolean", description: "Skip the 30-minute cache." } }),
     run: (a, c) => getMacro(c.fetch ?? fetch, new Date(c.now?.() ?? Date.now()), a.fresh === true || a.fresh === "1" || a.fresh === "true"),
+  },
+  {
+    name: "forced_flow",
+    title: "Trapped-side map",
+    description:
+      "Who is trapped and what forces them out, per coin, as the watch last measured it (src/watch/forced.ts, docs/timing-spec.md): `trappedSide` (long, short or none) and `crowding` 0-1 from funding, its 7-day percentile, the flow regime, the Binance account ratio and OI built with price; `pressure`, nearest first: liq_cluster (estimated liquidations), stop_pool (equal highs/lows, prior day/week, range edges, round numbers), funding_cost (the side paying to hold), oi_build_at_level, expiry and unlock, each with the side forced out, the level, distance in 1h ATR and size when known; `breaking` with one `evidence` line per fact (a one-sided flush with OI falling and price no longer extending, funding flipped or reset from an extreme, a stop pool swept and closed back inside, a level lost or reclaimed on above-median volume) inside `window`. A source that did not answer gives no item. It informs and never fires or gates anything by itself. `coin` for one coin; all coins without it.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({ coin: str("Coin symbol, e.g. BTC. Leave out for every coin.") }),
+    run: (a, c) => forcedRead(c.kv, a),
   },
   {
     name: "windows_read",

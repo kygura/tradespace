@@ -665,9 +665,17 @@ describe("routes", () => {
     expect(Array.isArray(w.lines)).toBe(true);
   });
 
+  test("THESIS_AGENT_KEY reads the trapped-side map (GET /api/v1/coins/:coin/forced)", async () => {
+    const { call } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
+    const r = await call("/api/v1/coins/BTC/forced", { key: ENV_KEY });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ coin: "BTC", forced: null, note: expect.stringContaining("no map yet") });
+    expect((await call("/api/v1/coins/forced", { key: ENV_KEY })).status).toBe(200);
+  });
+
   test("every REST route of a tool THESIS_AGENT_KEY may call passes its path gate", async () => {
     const { THESIS_KEY_PATHS } = await import("../src/agent/api.ts");
-    const routes = ["/api/v1/thesis", "/api/v1/thesis/asset/ETH", "/api/v1/thesis/asset/ETH/revise", "/api/v1/signals", "/api/v1/signals/ack", "/api/v1/setups", "/api/v1/macro", "/api/v1/windows", "/api/v1/goals", "/api/v1/goals/g1", "/api/v1/goals/g1/revise", "/api/v1/inbox", "/api/v1/inbox/s1", "/api/v1/inbox/s1/annotate", "/api/v1/inbox/s1/read", "/api/v1/inbox/s1/hold"];
+    const routes = ["/api/v1/thesis", "/api/v1/thesis/asset/ETH", "/api/v1/thesis/asset/ETH/revise", "/api/v1/signals", "/api/v1/signals/ack", "/api/v1/setups", "/api/v1/macro", "/api/v1/windows", "/api/v1/goals", "/api/v1/goals/g1", "/api/v1/goals/g1/revise", "/api/v1/inbox", "/api/v1/inbox/s1", "/api/v1/inbox/s1/annotate", "/api/v1/inbox/s1/read", "/api/v1/inbox/s1/hold", "/api/v1/coins/BTC/forced", "/api/v1/coins/forced"];
     expect(routes.filter((p) => !THESIS_KEY_PATHS.test(p))).toEqual([]);
     expect(["/api/v1/verdicts", "/api/v1/journal", "/api/v1/propr/orders", "/api/v1/windowsx"].filter((p) => THESIS_KEY_PATHS.test(p))).toEqual([]);
   });

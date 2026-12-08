@@ -9,6 +9,8 @@ import type { Kv } from "../journal/store.ts";
 import type { Fetch } from "../http.ts";
 import { thesisPass, type RecheckOpenResult, type ThesisPassDeps } from "../thesis/recheck.ts";
 import { INDEX_KEY } from "../thesis/store.ts";
+import { INBOX_KEY } from "../desk/inbox-store.ts";
+import type { TimingPassResult } from "../desk/timing.ts";
 import { GOALS_TAPE_EVERY_MS } from "../goals/recheck.ts";
 import type { BreadthState } from "./breadth.ts";
 import { WatchQueue, toQueued, type QueuedSignal, type SignalPayload } from "./queue.ts";
@@ -51,9 +53,11 @@ export type DeskTickInput = {
   goals?: () => Promise<string>;
   /** Desk items the watch itself queues with the signals: its volatility-window items (src/watch/windows.ts). */
   items?: QueuedSignal[];
+  /** The setups' timing pass (src/desk/timing.ts) on this tick's tape; the desk decides whether it runs. */
+  timing?: () => Promise<TimingPassResult>;
 };
 
-export type DeskTick = { queued: number; call: WakeCall | null; woke: string; wakes: number; theses: string; goals: string };
+export type DeskTick = { queued: number; call: WakeCall | null; woke: string; wakes: number; theses: string; goals: string; timing: string };
 
 export class WatchDesk {
   readonly queue: WatchQueue;
@@ -61,6 +65,8 @@ export class WatchDesk {
   #thesis = { open: 0, settled: false, index: -1, at: -Infinity };
   /** When the goals' tape pass last ran. */
   #goalsAt = -Infinity;
+  /** The last timing pass: setups still armed, the inbox and ledger versions then, when it ran. */
+  #timing = { armed: 0, inbox: -1, index: -1, at: -Infinity, ok: false };
 
   constructor(
     readonly kv: Kv,
@@ -86,7 +92,7 @@ export class WatchDesk {
     const s = await this.queue.sync(
       [...t.payloads.map(toQueued), ...(t.items ?? [])],
       { regime: t.regime, profiles: t.profiles, at: t.generatedAt, fired: t.fired, ...(t.breadth ? { breadth: t.breadth } : {}) },
-      { now: t.now, also: [INDEX_KEY], decide: (q) => queueWake(q.items, t.now, q.lastWakeAt ? Date.parse(q.lastWakeAt) : undefined, t.cfg, this.#thesis.open > 0) },
+      { now: t.now, also: [INDEX_KEY, INBOX_KEY], decide: (q) => queueWake(q.items, t.now, q.lastWakeAt ? Date.parse(q.lastWakeAt) : undefined, t.cfg, this.#thesis.open > 0) },
     );
     const call = s.call;
     let woke = call?.reason ?? "no decision";
@@ -124,6 +130,26 @@ export class WatchDesk {
         goals = await t.goals().catch((err: unknown) => `failed: ${err instanceof Error ? err.message : err}`);
       }
     }
-    return { queued: t.payloads.length + (t.items?.length ?? 0), call, woke, wakes, theses, goals };
+    // After the thesis pass, so a thesis it just invalidated reads stale here. Every tick while a setup is armed (its
+    // trigger is read on each tick's tape); otherwise only when the inbox or the ledger moved, or hourly.
+    let timing = "off";
+    if (t.timing) {
+      const g = this.#timing;
+      const inbox = s.versions[INBOX_KEY];
+      const index = s.versions[INDEX_KEY];
+      const due = !g.ok || g.armed > 0 || inbox == null || inbox !== g.inbox || index !== g.index || t.now - g.at >= THESIS_IDLE_RECHECK_MS;
+      if (!due) timing = "none armed (inbox unchanged)";
+      else
+        try {
+          const r = await t.timing();
+          timing = r.line;
+          // Our own write moves the inbox version; read it as moved once more next tick, which is cheap and harmless.
+          Object.assign(g, { armed: r.armed, inbox: inbox ?? -1, index: index ?? -1, at: t.now, ok: true });
+        } catch (err) {
+          timing = `failed: ${err instanceof Error ? err.message : err}`;
+          g.ok = false;
+        }
+    }
+    return { queued: t.payloads.length + (t.items?.length ?? 0), call, woke, wakes, theses, goals, timing };
   }
 }

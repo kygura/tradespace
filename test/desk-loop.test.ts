@@ -17,6 +17,8 @@ import type { DeskCtx, Radar } from "../src/desk/tools.ts";
 import type { DeskAccount, Ticket } from "../src/desk/types.ts";
 import type { MessagesStream } from "../src/research/claude.ts";
 import type { Idea } from "../src/types.ts";
+import { FORCED_KEY } from "../src/watch/forced-store.ts";
+import { flowAt } from "./fixtures/flow.ts";
 
 const NOW = Date.UTC(2026, 11, 3, 12);
 const MIN = 60_000;
@@ -337,11 +339,28 @@ describe("routine take verdicts become tickets", () => {
     const kv = new MemoryKv(() => NOW);
     await recordVerdicts(kv, [v({ mark: 100_000 })], new Date(NOW).toISOString());
     const d = { kv, cfg: loopConfig({}), ctx: f.ctx, spend: createSpend(null, () => NOW), inspect: false };
+    await kv.set(FORCED_KEY, { at: new Date(NOW).toISOString(), coins: { BTC: flowAt("BTC", NOW) } });
     const out = await ticketTakes(d);
     expect(out.length).toBe(1);
     expect(f.sent.length).toBe(1);
     expect(f.sent[0]!.intent).toMatchObject({ kind: "open", coin: "BTC", side: "long", setup: "routine_oi_spike" });
     expect(await ticketTakes(d)).toEqual([]);
+    expect(f.sent.length).toBe(1);
+  });
+
+  test("the crowded-side gate again at ticket time: against crowded longs that are not breaking, no ticket, marked seen", async () => {
+    const f = deskFixture();
+    const kv = new MemoryKv(() => NOW);
+    await recordVerdicts(kv, [v({ side: "short", kill: 101_500, target: 96_000, mark: 100_000 })], new Date(NOW).toISOString());
+    await kv.set(FORCED_KEY, { at: new Date(NOW).toISOString(), coins: { BTC: flowAt("BTC", NOW, { crowd: "long" }) } });
+    const d = { kv, cfg: loopConfig({}), ctx: f.ctx, spend: createSpend(null, () => NOW), inspect: false };
+    expect(await ticketTakes(d)).toEqual(["take sig-1 not ticketed: code: against crowded longs on BTC (crowding 0.7), trapped side not breaking yet"]);
+    expect(f.sent.length).toBe(0);
+    expect(await ticketTakes(d)).toEqual([]);
+    // Breaking, with backed proof: it goes through.
+    await recordVerdicts(kv, [v({ id: "sig-2", side: "short", kill: 101_500, target: 96_000, mark: 100_000 })], new Date(NOW).toISOString());
+    await kv.set(FORCED_KEY, { at: new Date(NOW).toISOString(), coins: { BTC: flowAt("BTC", NOW, { crowd: "long", breaking: true }) } });
+    expect((await ticketTakes(d)).length).toBe(1);
     expect(f.sent.length).toBe(1);
   });
 

@@ -1,7 +1,9 @@
 // One tick from fetched data to snapshot and events. Pure: raw data, zones and the previous state in; the snapshot,
 // the events and the next state out. Fetching and publishing live in collect.ts and publish.ts.
 import { FACTOR_COIN, measure, pushHourly, pushRing } from "./measure.ts";
+import { forcedOf } from "./forced.ts";
 import { stepSweep } from "./sweep.ts";
+import type { CalEvent } from "../intel/events.ts";
 import { coinCandidates, dedupe, lastClosed, lineCandidates, rangeBreakCandidates } from "./triggers.ts";
 import { cooldownBlocks, type CooldownView } from "../journal/cooldown.ts";
 import { defaultConfig, type RadarConfig } from "./config.ts";
@@ -22,6 +24,8 @@ export type TickOptions = {
   factors?: Record<string, string | null>;
   /** Coins whose bar z is read by US session (assets.ts sessionCoins: the equities); none when absent. */
   session?: string[];
+  /** The event calendar: expiries and unlocks on it feed the trapped-side map (src/watch/forced.ts). */
+  events?: CalEvent[];
 };
 
 export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: number, opts: TickOptions = {}): Tick {
@@ -54,7 +58,9 @@ export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: n
         if (s.done.length) done[z.id] = s.done;
         return s.flags;
       });
-    const snap: CoinSnapshot = { ...base, sweeps };
+    const withSweeps = { ...base, sweeps };
+    const forced = forcedOf({ snap: withSweeps, bars1h: raw.bars1h, bars15m: raw.bars15m, ring, liq: raw.liq, fundingHist: raw.fundingHist, events: opts.events, now }, cfg.forced);
+    const snap: CoinSnapshot = { ...withSweeps, forced };
     coins[raw.coin] = snap;
     cands.push(
       ...coinCandidates(snap, done, state, cfg.triggers),
