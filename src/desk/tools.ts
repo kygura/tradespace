@@ -14,6 +14,8 @@ import { roomText } from "./prompt.ts";
 import { checkIntent, room, sizeOpen } from "./risk.ts";
 import type { AccountState, DeskAccount, Intent, Side, Ticket } from "./types.ts";
 import { setupEntry, sourceOf, statusOf, type SetupEntry } from "./setups.ts";
+import type { CalEvent } from "../intel/events.ts";
+import { deskWindowsBlock, entryGate, type EntryGate } from "./windows.ts";
 
 export interface GuardCfg {
   /** Stop at least this many 1h ATR14 from the entry. */
@@ -60,6 +62,20 @@ export interface DeskCtx {
   now: () => number;
   /** The setups log (setups.ts): every entry built or refused. Absent: not logged. Never throws into a proposal. */
   setups?: (items: SetupEntry[]) => Promise<void>;
+  /** The event calendar (src/intel/events.ts loadEvents), for the blackout on new manual-entry tickets. Absent: the
+   * gate sees no events, so only session and outlier windows warn. Never throws into a proposal. */
+  events?: () => Promise<CalEvent[]>;
+}
+
+/** The volatility-window gate for a new entry on `coin` now: the calendar's events and the radar's outlier signals. */
+export async function gateFor(ctx: DeskCtx, coin: string, radar: Radar | null): Promise<EntryGate> {
+  const events = ctx.events ? await ctx.events().catch(() => [] as CalEvent[]) : [];
+  return entryGate(ctx.now(), events, { coin, signals: radar?.signals ?? [] });
+}
+
+/** The volatility-windows block for a prompt or snapshot (where we are, the blackout, what comes next). */
+export async function windowsText(ctx: DeskCtx, radar: Radar | null): Promise<string> {
+  return deskWindowsBlock((await gateFor(ctx, "", radar)).windows);
 }
 
 const r = (x: number, d = 6) => Number(x.toPrecision(d));
@@ -147,6 +163,7 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   const states = ctx.book.states();
   const why = entryReasons({ side: x.side, orderType: x.orderType, entry, stop: x.stop, mid, atr1h, lastLossAt: lastLossAt(states, coin), entriesToday: ctx.entries.today(), now }, ctx.guards);
   if (why.length) return refuse(why.join("; "), entry);
+  const gate = await gateFor(ctx, coin, radar);
   const intent: Extract<Intent, { kind: "open" }> = { kind: "open", coin, side: x.side, orderType: x.orderType, entry, stop: x.stop, targets: x.targets, reason: x.reason, ...(x.setup ? { setup: x.setup } : {}), ...(x.ladder?.length ? { ladder: x.ladder } : {}), ...(x.riskScale != null && x.riskScale < 1 ? { riskScale: x.riskScale } : {}) };
   const ttl = x.expiryMin ?? (x.orderType === "market" ? ctx.guards.marketTtlMin : ctx.guards.limitTtlMin);
   const targets = ctx.accounts.filter((a) => a.enabled && (!x.accounts?.length || x.accounts.includes(a.id)));
@@ -165,7 +182,7 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
       logged.push(setupEntry(base(entry), { account: a, status: "skipped", room: rm, refusal: `ticket ${dup.id} for ${x.side} ${coin} is still unconfirmed` }));
       continue;
     }
-    const z = sizeOpen(a, s, intent, mids, states);
+    const z = sizeOpen(a, s, intent, mids, states, gate);
     if (!z.ok) {
       out.push(`${a.id}: not sent: ${z.reason}`);
       logged.push(setupEntry(base(entry), { account: a, status: "refused", room: rm, refusal: z.reason, checks: z.checks, warnings: z.warnings }));

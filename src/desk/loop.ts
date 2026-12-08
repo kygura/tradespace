@@ -22,7 +22,7 @@ import { FALLBACK_BETA, cachedSystem, type MessagesStream } from "../research/cl
 import { SCREENER_SYSTEM, roomText, systemPrompt } from "./prompt.ts";
 import { breachText } from "./alerts.ts";
 import { dayStart, room } from "./risk.ts";
-import { DEFAULT_GUARDS, apiTools, makeTools, proposeOpen, radarText, runTool, stateText, type DeskCtx, type DeskTool, type GuardCfg, type Radar } from "./tools.ts";
+import { DEFAULT_GUARDS, apiTools, makeTools, proposeOpen, radarText, runTool, stateText, windowsText, type DeskCtx, type DeskTool, type GuardCfg, type Radar } from "./tools.ts";
 import type { AccountState, DeskAccount, Ticket } from "./types.ts";
 
 const MIN = 60_000;
@@ -401,9 +401,11 @@ export interface TickResult { ran: "decider" | "screen" | "rules" | "routine" | 
 const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
 /** The compact picture the screener reads. */
-export function snapshotText(i: { now: number; why: string; accounts: DeskAccount[]; states: AccountState[]; mids: Record<string, number>; radar: Radar | null; thesis: string; lastLine: string; budget: string }): string {
+export function snapshotText(i: { now: number; why: string; accounts: DeskAccount[]; states: AccountState[]; mids: Record<string, number>; radar: Radar | null; thesis: string; lastLine: string; budget: string; windows?: string; extra?: string[] }): string {
   return cut([
     `${new Date(i.now).toISOString().slice(0, 16).replace("T", " ")}Z woke: ${cut(i.why, 400)} | ${i.budget}`,
+    ...(i.windows ? [cut(i.windows, 900)] : []),
+    ...(i.extra ?? []).map((x) => cut(x, 900)),
     roomText(i.accounts, i.states, i.mids, i.now),
     i.radar ? radarText(i.radar, 5) : "radar unavailable",
     `thesis: ${cut(i.thesis.replace(/\s+/g, " "), 800)}`,
@@ -456,7 +458,8 @@ async function routineTick(d: LoopDeps, triggers: Trigger[], o: { now: number; m
   if (!d.dry) spend.markSeen(o.onceKeys);
   spend.reviewed();
   if (!plan.send) return { ran: "none", why: plan.why, costUsd: 0 };
-  const snapshot = snapshotText({ now: o.now, why: plan.why, accounts: ctx.accounts, states, mids: o.mids, radar: o.radar, thesis: d.thesis(), lastLine: d.journalTail(1), budget: "routine mode: no API spend" });
+  const windows = await windowsText(ctx, o.radar);
+  const snapshot = snapshotText({ now: o.now, why: plan.why, accounts: ctx.accounts, states, mids: o.mids, radar: o.radar, thesis: d.thesis(), lastLine: d.journalTail(1), budget: "routine mode: no API spend", windows });
   const w: DeskWake = { id: `desk-wake-${new Date(o.now).toISOString().slice(0, 16).replace(/[-:]/g, "")}`, severity: plan.severity, text: `desk wake (${plan.severity}): ${cut(plan.why, 600)}`, detail: { triggers: plan.send, snapshot } };
   const sent = !d.dry && d.wake ? await d.wake(w) : false;
   if (!d.dry) { spend.decided(); spend.setEval(fp); }
@@ -496,6 +499,7 @@ export async function tick(d: LoopDeps, triggers: Trigger[]): Promise<TickResult
     return { ran: "skip", why: skip, costUsd: 0 };
   }
 
+  const windows = await windowsText(ctx, radar);
   let spent = 0;
   const pay: Pay = (model, usage, kind) => {
     const c = estimateUsd(model, usage);
@@ -506,7 +510,7 @@ export async function tick(d: LoopDeps, triggers: Trigger[]): Promise<TickResult
   const r = route(triggers, mode, spend.state.decisionTimes, now, cfg.maxDecisionsPerHour);
   let reason = r.why;
   if (r.run === "screen") {
-    const snap = snapshotText({ now, why, accounts: ctx.accounts, states, mids, radar, thesis, lastLine: d.journalTail(1), budget });
+    const snap = snapshotText({ now, why, accounts: ctx.accounts, states, mids, radar, thesis, lastLine: d.journalTail(1), budget, windows });
     const v = await screen(call, cfg.screenerModel, snap, pay);
     spend.reviewed();
     spend.setEval(fp());
@@ -526,6 +530,7 @@ export async function tick(d: LoopDeps, triggers: Trigger[]): Promise<TickResult
     `Woken because: ${reason}`,
     budget,
     stateText(ctx, states, mids),
+    windows,
     radar ? radarText(radar, 10) : "radar unavailable",
     `THESIS.md:\n${thesis || "(empty: write one with update_thesis)"}`,
     `Recent journal:\n${d.journalTail(15) || "(empty)"}`,
