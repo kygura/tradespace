@@ -29,6 +29,8 @@ export type CalEvent = {
   /** The time is a best guess (BoJ has no fixed release time; earnings land after the close). */
   approx?: boolean;
   note?: string;
+  /** The coin it is about, for an `unlock` or a coin's own `expiry` (src/watch/forced.ts); absent for market-wide ones. */
+  coin?: string;
 };
 
 /** Minutes around an event. `heightened`: the volatility window, before and after. `blackout`: no new manual-entry
@@ -76,7 +78,8 @@ export function parseEventsFile(text: string): { events: CalEvent[]; dropped: st
       return;
     }
     const kind = typeof r.kind === "string" && /^[a-z]{2,16}$/.test(r.kind) ? r.kind : "other";
-    events.push({ id, name, kind, t, impact, source: "events.json", ...(r.approx === true ? { approx: true } : {}), ...(typeof r.note === "string" && r.note.trim() ? { note: r.note.trim().slice(0, 200) } : {}) });
+    const coin = typeof r.coin === "string" && /^[A-Za-z0-9:]{1,20}$/.test(r.coin) ? { coin: r.coin.toUpperCase() } : {};
+    events.push({ id, name, kind, t, impact, source: "events.json", ...(r.approx === true ? { approx: true } : {}), ...(typeof r.note === "string" && r.note.trim() ? { note: r.note.trim().slice(0, 200) } : {}), ...coin });
   });
   return { events, dropped };
 }

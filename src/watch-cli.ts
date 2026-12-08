@@ -32,6 +32,8 @@ import { smoke } from "./watch/smoke.ts";
 import { emptyWatchState, type RadarEvent, type WatchState, type ZonesFile } from "./watch/types.ts";
 import { atOrAbove, isQuiet, wakeConfig } from "./watch/wake.ts";
 import { loadEvents, type CalEvent } from "./intel/events.ts";
+import { ForcedWriter } from "./watch/forced-store.ts";
+import { forcedBrief } from "./watch/forced.ts";
 import { DEFAULT_WINDOW_WAKE, windowItems } from "./watch/windows.ts";
 import { seedFired, type SignalPayload } from "./watch/queue.ts";
 import { WatchDesk, runThesisPass } from "./watch/desk.ts";
@@ -283,6 +285,8 @@ let wireReadAt = 0;
 /** The event calendar (src/intel/events.ts: macro.ts's releases and radar/events.json), re-read hourly; the last good
  * copy stays. The window keys already queued by this process (src/watch/windows.ts), so a moment is queued once. */
 let calendar: { at: number; events: CalEvent[]; note: string } | null = null;
+/** The trapped-side map on the desk store (src/watch/forced-store.ts), written when it moved or hourly. */
+const forcedWriter = new ForcedWriter();
 const windowSent = new Set<string>();
 async function refreshCalendar(now: number, venues: Record<string, string>) {
   if (calendar && now - calendar.at < REGIME_TTL_MS) return;
@@ -326,7 +330,7 @@ async function runTick() {
       log(`queue not read before the tick: ${err instanceof Error ? err.message : err}`);
     }
   }
-  const t = tick(raws, control.zones, state, now, { config: control.config, narratives, factors: marketsOf(assets), session: sessionCoins(assets) });
+  const t = tick(raws, control.zones, state, now, { config: control.config, narratives, factors: marketsOf(assets), session: sessionCoins(assets), events: calendar?.events ?? [] });
   state = t.state;
   const wcfg = wakeConfig(env, control.config.wake);
   // The stop-out locks, read only when something is to be queued.
@@ -383,7 +387,8 @@ async function runTick() {
   const payloads: SignalPayload[] = [...fired, ...wide, ...novel].map((e) => ({
     event: e,
     asset: control.assets.assets.find((a) => a.symbol === e.coin) ?? null,
-    snapshot: t.coins[e.coin] ?? null,
+    // The forced map rides along trimmed to its top pressure items: the queue holds hundreds of snapshots.
+    snapshot: t.coins[e.coin] ? { ...t.coins[e.coin], forced: forcedBrief(t.coins[e.coin]!.forced) } : null,
     narratives: narratives.filter((n) => n.status === "open" && n.assets.some((a) => a.symbol === e.coin)),
     generatedAt: t.generatedAt,
   }));
@@ -406,6 +411,7 @@ async function runTick() {
   // tick's tape, a break is queued once as a high thesis_break item (the next tick's wake carries it). A failed wake is
   // not retried here; the next tick decides again from the queue.
   let woke = "no desk store";
+  let forcedNote = "off (no desk store)";
   let theses = "off (no desk store)";
   let goals = "off (no desk store)";
   const queued = desk ? payloads.length + win.items.length + wireQueued.length : 0;
@@ -435,6 +441,7 @@ async function runTick() {
     } catch (err) {
       woke = `desk failed: ${err instanceof Error ? err.message : err}`;
     }
+    forcedNote = await forcedWriter.write(deskKv!, t.coins, now).catch((err: unknown) => `failed: ${err instanceof Error ? err.message : err}`);
   }
   mkdirSync("state", { recursive: true });
   // Temp file then rename: a crash mid-write must never leave a torn watch.json on the volume.
@@ -442,7 +449,7 @@ async function runTick() {
   renameSync(`${STATE}.tmp`, STATE);
   lastTickAt = now;
   logBudget(now);
-  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}${wideNote ? `, breadth ${wideNote}` : ""}${novelNote ? `, novelty ${novelNote}` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, theses: ${theses}, goals: ${goals}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
+  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}${wideNote ? `, breadth ${wideNote}` : ""}${novelNote ? `, novelty ${novelNote}` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, forced: ${forcedNote}, theses: ${theses}, goals: ${goals}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
 }
 
 async function safeTick() {

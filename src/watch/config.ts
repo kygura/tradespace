@@ -8,7 +8,9 @@
 //
 // Both are parsed here and never throw on content: a bad file keeps the defaults (config) or nothing (profiles), and
 // the reason goes into the feed.
+import { DEFAULT_FORCED, FORCED_RANGE, FORCED_TF_RANGE, type ForcedConfig } from "./forced.ts";
 import { DEFAULT_NARRATIVE, type NarrativeConfig } from "./narratives.ts";
+import { parseTimeframe } from "../timeframe.ts";
 import { DEFAULT_SWEEP, type SweepConfig } from "./sweep.ts";
 import { DEFAULT_TRIGGERS, type Triggers } from "./triggers.ts";
 import { parseWindowWake, type WindowWake } from "./windows.ts";
@@ -18,9 +20,10 @@ const M = 60_000;
 
 /** `windows`: which volatility windows queue a wake item (src/watch/windows.ts); keys left out keep the defaults. */
 export type WakeOverride = { minSeverity?: Severity; quiet?: string | null; minGapMin?: number; windows?: Partial<WindowWake> };
-export type RadarConfig = { updatedAt?: string; triggers: Triggers; sweep: SweepConfig; wake: WakeOverride; narratives: NarrativeConfig };
+/** `forced`: the trapped-side map's windows (timeframes) and bounds (src/watch/forced.ts). */
+export type RadarConfig = { updatedAt?: string; triggers: Triggers; sweep: SweepConfig; wake: WakeOverride; narratives: NarrativeConfig; forced: ForcedConfig };
 
-export const defaultConfig = (): RadarConfig => ({ triggers: structuredClone(DEFAULT_TRIGGERS), sweep: structuredClone(DEFAULT_SWEEP), wake: {}, narratives: { ...DEFAULT_NARRATIVE } });
+export const defaultConfig = (): RadarConfig => ({ triggers: structuredClone(DEFAULT_TRIGGERS), sweep: structuredClone(DEFAULT_SWEEP), wake: {}, narratives: { ...DEFAULT_NARRATIVE }, forced: { ...DEFAULT_FORCED } });
 
 /** Allowed range for each numeric key. Wide enough for any regime, narrow enough that a typo can't silence the watch. */
 const TRIGGER_RANGE: Record<Exclude<keyof Triggers, "cooldownMs" | "edgeAtr">, [number, number]> = {
@@ -98,6 +101,18 @@ export function parseConfig(text: string): { config: RadarConfig; dropped: strin
     if (range && inRange(v, range)) cfg.narratives[k as keyof NarrativeConfig] = v;
     else dropped.push(`narratives.${k}`);
   }
+  for (const [k, v] of Object.entries(obj(raw.forced))) {
+    const tf = FORCED_TF_RANGE[k as keyof typeof FORCED_TF_RANGE];
+    if (tf) {
+      const min = typeof v === "string" ? parseTimeframe(v) : null;
+      if (min != null && min >= tf[0] && min <= tf[1] && (k !== "volumeTf" || [15, 60, 240].includes(min))) (cfg.forced as Record<string, unknown>)[k] = (v as string).trim();
+      else dropped.push(`forced.${k}`);
+      continue;
+    }
+    const range = FORCED_RANGE[k as keyof typeof FORCED_RANGE];
+    if (range && inRange(v, range)) (cfg.forced as Record<string, unknown>)[k] = v;
+    else dropped.push(`forced.${k}`);
+  }
   const w = obj(raw.wake);
   if ("minSeverity" in w) {
     if (w.minSeverity === "low" || w.minSeverity === "medium" || w.minSeverity === "high") cfg.wake.minSeverity = w.minSeverity;
@@ -132,6 +147,7 @@ export function configView(c: RadarConfig) {
     sweep: { resetPct: c.sweep.resetPct, flatFundingApr: c.sweep.flatFundingApr, expireHours: c.sweep.expireMs / (60 * M), peakLookbackHours: c.sweep.peakLookbackMs / (60 * M) },
     wake: c.wake,
     narratives: c.narratives,
+    forced: c.forced,
   };
 }
 

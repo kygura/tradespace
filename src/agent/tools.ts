@@ -22,6 +22,7 @@ import { QUEUE_MAX, listSignals } from "../watch/queue.ts";
 import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
 import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, writeFrame } from "../desk/frames.ts";
 import { SETUP_TOOLS } from "./setup-tools.ts";
+import { forcedRead } from "../watch/forced-store.ts";
 
 export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles };
 export type Tool = {
@@ -204,6 +205,16 @@ export const TOOLS: Tool[] = [
     readOnly: true,
     inputSchema: obj({ fresh: { type: "boolean", description: "Skip the 30-minute cache." } }),
     run: (a, c) => getMacro(c.fetch ?? fetch, new Date(c.now?.() ?? Date.now()), a.fresh === true || a.fresh === "1" || a.fresh === "true"),
+  },
+  {
+    name: "forced_flow",
+    title: "Trapped-side map",
+    description:
+      "Who is trapped and what forces them out, per coin, as the watch last measured it (src/watch/forced.ts, docs/timing-spec.md): `trappedSide` (long, short or none) and `crowding` 0-1 from funding, its 7-day percentile, the flow regime, the Binance account ratio and OI built with price; `pressure`, nearest first: liq_cluster (estimated liquidations), stop_pool (equal highs/lows, prior day/week, range edges, round numbers), funding_cost (the side paying to hold), oi_build_at_level, expiry and unlock, each with the side forced out, the level, distance in 1h ATR and size when known; `breaking` with one `evidence` line per fact (a one-sided flush with OI falling and price no longer extending, funding flipped or reset from an extreme, a stop pool swept and closed back inside, a level lost or reclaimed on above-median volume) inside `window`. A source that did not answer gives no item. It informs and never fires or gates anything by itself. `coin` for one coin; all coins without it.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({ coin: str("Coin symbol, e.g. BTC. Leave out for every coin.") }),
+    run: (a, c) => forcedRead(c.kv, a),
   },
   {
     name: "windows_read",
