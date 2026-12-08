@@ -155,6 +155,32 @@ Breakout has no API: its accounts stay in the file, with the owner's last dashbo
 `dayStartBalance` if it differs from the balance, `readAt`). A newer read there replaces the ledger's figures while the
 account is flat; `bun run desk balance <id> <balance> [--day-start D]` does the same from the shell.
 
+## Parity with propr-desk
+
+propr-desk was the first version of this desk. Its whole feature set now lives here, except the competition race profile. Excluded on purpose: the leaderboard and prize line (`race.ts`), the rung bonuses for being behind the prize line or inside the prize zone, the +1 index rung, the 40x target leverage, the 5 to 35% risk ladder, and "high bar trades at full size". propr-desk itself is read-only and is not run.
+
+How the thesis fits with the HTF and LTF documents: propr-desk had one `THESIS.md` split by asset, with a Levels table whose columns name the markets. Here the same content lives in three documents: HTF (1d and 4h), LTF (1h and 15m) and the desk's own `THESIS.md`. Code reads all three the same way (`src/desk/levels.ts`): one BIAS line per coin, and a Levels table that names its coins as columns or in a `coin` column. The HTF/LTF split stays. It is how the routine keeps the week's view apart from today's plan. Both feed the same level reader.
+
+| propr-desk | Tradespace |
+|---|---|
+| Per-asset THESIS.md Levels and BIAS | `levels.ts`: `thesisLevels`, `thesisZones`, `parseBias`, swings from 4h and daily candles |
+| Entry anchoring to a level, rest and extreme checks | `quality.ts` `assessEntry` on every `propose_order` |
+| Confidence 0 to 5 and risk rungs | `confidence.ts`. Rungs are configurable per account (`policy.riskRungs`) or by `DESK_RISK_RUNGS`. |
+| Event blackout and volatility windows | `gateFor` in `tools.ts`; wired into entries, the snapshot and the decider |
+| Level-proximity wakes, session-open reactions, quiet and active regimes, soft-trigger persistence and cooldown | `wakes.ts`: `deskWakes`, `createSoftGate`, `regimeOf` |
+| Self-tuning wake thresholds | `wakes.ts` `planTune` and `tuneStore`, through the `tune_wakes` tool, twice per UTC day within `TUNE_BOUNDS` |
+| Narrative flip wakes | `wakes.ts` `narrativeFlips` |
+| Breakeven stops | `breakeven.ts`. `breakeven_at` on `propose_order`, `set_breakeven`, or `DESK_BREAKEVEN_R`. A failed move backs off 1, 2, 5, then 10 minutes. |
+| Chase entries | `chase.ts`. `mode: "chase"` goes only with the coin's BIAS while a window is open. In dry mode the chase is noted, not run, because no ticket is recorded. |
+| Cancel grounds | `cancel.ts`. Code verifies what it can; a reviewer model reads the rest in API mode; without one the ticket stays. |
+| Stop vs liquidation buffer | `risk.ts`. A fixed leverage over the cap refuses; a chosen leverage is capped. |
+| Margin reclaim for a higher-rung entry | `reclaim.ts`, live accounts only |
+| Decline-required duties on big moves | `duties.ts` and the `decline_required` tool. Factual checks are verified; judgment checks are reviewed after the run. |
+| Order flow and positioning block | `flow.ts`: funding trend, OI against price, premium and book depth from the Hyperliquid info API |
+| Heartbeat | KV `desk:heartbeat` every minute; `GET /api/desk/heartbeat` reports `stale` after 10 minutes |
+| Manager tier above the trader | The screener-to-decider escalation already does this job. |
+| Terminal dashboard and phone pushes | Not ported as they were. The journal app and the signal queue (the owner's one channel) cover them. |
+
 ## Environment
 
 | Variable | Default | |
@@ -174,6 +200,11 @@ account is flat; `bun run desk balance <id> <balance> [--day-start D]` does the 
 | `DESK_MOVE_ATR`, `DESK_MOVE_PCT`, `DESK_NEAR_ATR`, `DESK_RESET_WARN_MINUTES` | 1.5, 2, 0.3, 45 | Wake thresholds. |
 | `DESK_MAX_DECISIONS_PER_HOUR`, `DESK_MAX_TURNS`, `DESK_MIN_IDEA_SCORE` | 4, 12, 3 | |
 | `DESK_MIN_STOP_ATR`, `DESK_MAX_STOP_PCT`, `DESK_MAX_ENTRY_AWAY_PCT`, `DESK_MAX_ENTRIES_PER_DAY`, `DESK_COOLDOWN_MINUTES`, `DESK_LIMIT_TTL_MINUTES`, `DESK_MARKET_TTL_MINUTES` | 1, 8, 4, 3, 240, 240, 15 | Entry guards (clamped). |
+| `DESK_QUALITY`, `DESK_LEVEL_TOL_PCT`, `DESK_MIN_ENTRY_OFFSET_PCT`, `DESK_MIN_CONFIDENCE`, `DESK_CATALYST_HOURS` | on, 0.15, 0.1, 2, 12h | The entry quality gate: an entry must sit within the tolerance of a thesis level or a real 4h/daily swing, at least the offset away from the mid, and score at least the minimum confidence. `DESK_QUALITY=off` turns the gate off. |
+| `DESK_RISK_RUNGS` | `0.5,0.75,1,1,1` | Risk multipliers for confidence rungs 1 to 5. An account's `policy.riskRungs` overrides it. A rung only ever shrinks risk; it never raises it. |
+| `DESK_BREAKEVEN_R` | — | When set (0.5 to 5), every entry gets a breakeven plan this many R into profit, unless `breakeven_at` is given. |
+| `DESK_CHASE_SLIP_PCT`, `DESK_CHASE_MAX_PCT`, `DESK_CHASE_MAX_TIME` | 0.05, 0.4, 20m | Chase entries: how far through the mid the limit sits, how far price may run from the first chase price, and how long a chase lasts (a timeframe such as `15m` or `1h`). |
+| `DESK_APPROACH_ATR`, `DESK_SOFT_PERSIST`, `DESK_SOFT_COOLDOWN`, `DESK_SESSION_REACT_AFTER` | 0.5, 1, 30m, 30m | Wake tuning starting points: level approaches within this many ATR, how many polls a soft trigger must hold, the gap between two soft wakes, and the delay of a session-open reaction wake. The decider may move them twice per UTC day within fixed bounds (`tune_wakes`). |
 | `PROPR_*`, `TRADING_ENABLED` | — | Only for a Propr account: see above and README, "Propr executor". |
 
 ## Running it

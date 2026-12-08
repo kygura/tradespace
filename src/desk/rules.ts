@@ -1,6 +1,7 @@
 // Firm rules per account and the account list. Figures come from src/journal/firms.ts (read from the firms' own pages on
 // 14 Nov 2026). breakoutprop.com and propr.xyz were NOT reachable from the build sandbox on 3 Dec 2026, so they were not
 // re-verified: re-check them before trusting a limit to the last dollar.
+import { parseRungs } from "./confidence.ts";
 import { readFileSync } from "node:fs";
 import { BLEV, CAPS, DAILY_PCT, DD, RESET_OFFSET, TGT, firmCaps, type Plan } from "../journal/firms.ts";
 import type { BrokerKind, DeskAccount, EvalRules, Platform, Stage } from "./types.ts";
@@ -81,12 +82,19 @@ export function parseAccount(raw: unknown): DeskAccount {
     bufferPct: num(p.bufferPct, w("policy.bufferPct"), -1),
     minRR: num(p.minRR, w("policy.minRR")),
     protectNearTargetPct: num(p.protectNearTargetPct, w("policy.protectNearTargetPct"), -1),
+    ...(p.riskRungs === undefined ? {} : { riskRungs: rungsOf(p.riskRungs, w("policy.riskRungs")) }),
     ...(p.eventBlackout === undefined ? {} : { eventBlackout: p.eventBlackout === true ? true : p.eventBlackout === false ? false : fail(`${w("policy.eventBlackout")} must be true or false`) }),
   };
   if (policy.riskPctPerTrade > 2) fail(`${w("policy.riskPctPerTrade")} ${policy.riskPctPerTrade}% is too high for an evaluation`);
   const plan = str(r.plan, w("plan"));
   const lastRead = parseLastRead(r.lastRead, w("lastRead"));
   return { id, label: str(r.label, w("label")), platform, broker, plan, size: num(r.size, w("size")), stage, rules: rulesFor(platform, plan, stage), policy, enabled: r.enabled !== false, ...(lastRead ? { lastRead } : {}) };
+}
+
+/** Five fractions in (0, 1], R1..R5, not decreasing. */
+function rungsOf(raw: unknown, what: string): number[] {
+  const v = Array.isArray(raw) ? raw.join(",") : typeof raw === "string" ? raw : "";
+  return parseRungs(v) ?? fail(`${what} must be five fractions in (0, 1], R1 to R5, not decreasing (for example [0.5, 0.75, 1, 1, 1])`);
 }
 
 /** `lastRead` as the owner copied it from the firm's dashboard: balance, equity (defaults to balance), the day-start
@@ -120,6 +128,7 @@ export function loadDeskConfig(path = ACCOUNTS_PATH): DeskConfig {
   const policy: Partial<DeskAccount["policy"]> = {};
   for (const key of ["riskPctPerTrade", "maxOpenTrades", "bufferPct", "minRR", "protectNearTargetPct"] as const) if (pp[key] !== undefined) policy[key] = num(pp[key], `propr.policy.${key}`, key === "bufferPct" || key === "protectNearTargetPct" ? -1 : 0);
   if (pp.eventBlackout !== undefined) policy.eventBlackout = pp.eventBlackout === true;
+  if (pp.riskRungs !== undefined) policy.riskRungs = rungsOf(pp.riskRungs, "propr.policy.riskRungs");
   if ((policy.riskPctPerTrade ?? 0) > 2) fail(`propr.policy.riskPctPerTrade ${policy.riskPctPerTrade}% is too high for an evaluation`);
   if (accounts.some((a) => a.platform === "propr") && pr.fromApi === true) fail("propr.fromApi is on: remove the Propr entries from accounts, the API lists them");
   return { accounts, proprEvalPrices: prices, payoutSplitPct: split, propr: { fromApi: pr.fromApi === true, policy } };

@@ -72,6 +72,14 @@ How orders reach the firms:
   coin, side, entry, stop, targets and the reason; you never pick a quantity. One proposal goes to every enabled account where it fits.
 - Never hedge: no account may hold or be sent the opposite side of a coin another desk account holds. Code refuses it; do not try.
 - move_stop, reduce, close and cancel_ticket also become tickets for the owner. Stops only ever tighten.
+- Entries anchor to the thesis: a limit entry must sit at a Levels price or a real 4h/daily swing (pass it as level), and code scores
+  confidence 0 to 5 from the levels, the BIAS, the higher timeframe and the narratives; the score picks the account's risk rung.
+- mode "chase" goes WITH the coin's BIAS while a volatility window is open: the limit sits at the touch and code re-prices it for a while.
+- breakeven_at on propose_order (or set_breakeven on a position) moves the stop to entry once price crosses that price.
+- cancel_ticket needs grounds: invalidation_hit, stale_distance, higher_rung_setup, narrative_flip or other. Code verifies what it can;
+  unverified grounds go to a reviewer or the ticket stays.
+- A BIG MOVE duty in the wake means: propose an entry on that coin, or call decline_required with the one check that blocks it.
+  A factual check that is not true is refused.
 
 How to trade an evaluation:
 - Protect the daily limit and the floor first. Read get_accounts_state before acting: the room numbers already count every open stop and unconfirmed ticket.

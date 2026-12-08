@@ -4,9 +4,10 @@ import { describe, expect, test } from "bun:test";
 import type { BrokerResult } from "../src/desk/broker.ts";
 import type { LedgerState } from "../src/desk/ledger.ts";
 import { parseAccount } from "../src/desk/rules.ts";
-import { DEFAULT_GUARDS, apiTools, entryReasons, makeTools, manage, proposeOpen, runTool, ticketId, type DeskCtx, type Radar } from "../src/desk/tools.ts";
+import { DEFAULT_GUARDS, apiTools, entryReasons, makeTools, manage, proposeOpen, runTool, ticketId, windowsText, type DeskCtx, type Radar } from "../src/desk/tools.ts";
 import type { DeskAccount, Ticket } from "../src/desk/types.ts";
 import type { Bar } from "../src/types.ts";
+import type { CalEvent } from "../src/intel/events.ts";
 
 const NOW = Date.UTC(2026, 11, 3, 12);
 const policy = { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2 };
@@ -123,6 +124,42 @@ describe("proposeOpen", () => {
   });
 });
 
+describe("event blackout at sizing", () => {
+  const cpi: CalEvent = { id: "cpi-test", name: "US CPI", kind: "cpi", t: NOW + 10 * 60_000, impact: "high", source: "macro" };
+  const blackoutAcct = (id: string, size: number) => parseAccount({ id, label: id, platform: "breakout", broker: "manual", plan: "pro", size, stage: "eval", enabled: true, policy: { ...policy, eventBlackout: true } });
+
+  test("a high-impact print 10 minutes out refuses a new entry on an account with eventBlackout", async () => {
+    const accounts = [blackoutAcct("bo-10k", 10_000), acct("free-25k", 25_000)];
+    const f = fixture({ accounts });
+    f.ctx.events = async () => [cpi];
+    const out = await proposeOpen(f.ctx, LONG);
+    expect(out).toContain("bo-10k: not sent: event blackout");
+    expect(out).toContain("event blackout");
+    // the account without the policy still gets its ticket, with the window as a warning
+    expect(f.sent.map((t) => t.accountId)).toEqual(["free-25k"]);
+  });
+
+  test("no calendar, or one that fails, never blocks", async () => {
+    const f = fixture({ accounts: [blackoutAcct("bo-10k", 10_000)] });
+    f.ctx.events = async () => { throw new Error("offline"); };
+    await proposeOpen(f.ctx, LONG);
+    expect(f.sent.length).toBe(1);
+  });
+
+  test("after the blackout the ticket goes out", async () => {
+    const f = fixture({ accounts: [blackoutAcct("bo-10k", 10_000)] });
+    f.ctx.events = async () => [{ ...cpi, t: NOW - 60 * 60_000 }];
+    await proposeOpen(f.ctx, LONG);
+    expect(f.sent.length).toBe(1);
+  });
+
+  test("the prompt block names the blackout", async () => {
+    const f = fixture();
+    f.ctx.events = async () => [cpi];
+    expect(await windowsText(f.ctx, null)).toContain("US CPI");
+  });
+});
+
 describe("manage", () => {
   const withPos = () => {
     const a = acct("bo-10k", 10_000);
@@ -144,7 +181,7 @@ describe("manage", () => {
 describe("tool plumbing", () => {
   test("every tool has an object JSON Schema", () => {
     const t = apiTools(makeTools(fixture().ctx));
-    expect(t.map((x) => x.name)).toEqual(["get_accounts_state", "get_candles", "get_radar", "propose_order", "move_stop", "reduce", "close", "cancel_ticket", "update_thesis", "write_journal"]);
+    expect(t.map((x) => x.name)).toEqual(["get_accounts_state", "get_candles", "get_radar", "propose_order", "set_breakeven", "move_stop", "reduce", "close", "cancel_ticket", "update_thesis", "write_journal"]);
     for (const x of t) expect(x.input_schema.type).toBe("object");
   });
   test("bad input and refusals come back as errors the model can read", async () => {

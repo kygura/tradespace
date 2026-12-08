@@ -5,11 +5,20 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { existsSync, mkdirSync, readFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
+import { calendar, loadEvents, type CalEvent } from "../intel/events.ts";
+import { qualityConfig } from "./quality.ts";
+import { createSoftGate, deskWakes, narrativeFlips, narrativeView, tuneStore, wakeTuning } from "./wakes.ts";
+import { breakevenStore, runBreakevens } from "./breakeven.ts";
+import { chaseConfig, chaseStore, runChases } from "./chase.ts";
+import { createFlow } from "./flow.ts";
+import { parseTimeframe } from "../timeframe.ts";
+import { thesisLevels } from "./levels.ts";
+import type { Narrative } from "../watch/narratives.ts";
 import { kvFromEnv, type Kv } from "../journal/store.ts";
 import { readVerdicts } from "../verdicts/record.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 import { freshTakes, takeIntent, verdictKey } from "./verdicts.ts";
-import { proposeOpen } from "./tools.ts";
+import { gateFor, manage, proposeOpen } from "./tools.ts";
 import { appendSetups, type SetupEntry } from "./setups.ts";
 import { loadNarratives } from "../narratives-load.ts";
 import { emptyState, scan, type State } from "../scan.ts";
@@ -22,8 +31,9 @@ import { brokerFactory } from "./broker.ts";
 import { expireTickets, loadAll, loadState, markToMarket, recordTicket, setBalance, type LedgerCtx } from "./ledger.ts";
 import { deciderFromEnv } from "./decider.ts";
 import { hlPerp, inboxCfg, modeBrokers, queueInboxWake, runInbox, type InboxDeps } from "./inbox-run.ts";
-import { bookKey, createSpend, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger } from "./loop.ts";
+import { bookKey, createSpend, gateTriggers, heldCoins, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger } from "./loop.ts";
 import { loadDeskConfig, type DeskConfig } from "./rules.ts";
+import { dueKeys, frameCadence, framesText, readFrames } from "./frames.ts";
 import { discoverPropr, mergePropr, proprReader, type ProprReader } from "./propr-accounts.ts";
 import type { DeskCtx, Interval, Market, Radar, RadarSignal } from "./tools.ts";
 import type { AlertSink, DeskAccount } from "./types.ts";
@@ -127,6 +137,17 @@ export function setupDesk(env: Env, o: { dry: boolean; inspect?: boolean; market
     thesisFile,
     path: { payoutSplitPct: conf.payoutSplitPct, proprEvalPrices: conf.proprEvalPrices },
     now,
+    events: cachedEvents(env, now),
+    quality: qualityConfig(env),
+    thesisDocs: () => [read(thesisFile)],
+    journalTail: () => tailOf(journalFile)(40),
+    narratives: cached(() => loadNarratives(env).then((r) => r.list), [] as Narrative[], now),
+    breakevens: breakevenStore(inspect ? null : join(dir, "breakevens.json")),
+    breakevenR: breakevenR(env),
+    chases: chaseStore(inspect ? null : join(dir, "chases.json")),
+    chaseCfg: chaseConfig(env, parseTimeframe),
+    dry: o.dry || inspect,
+    ...(o.market ? {} : { flow: createFlow(undefined, now) }),
     ...(kv && !inspect ? { setups: (items: SetupEntry[]) => appendSetups(kv, items) } : {}),
   };
   // The API is called only on an explicit DESK_DECIDER=api: a key left in the environment spends nothing.
@@ -135,26 +156,71 @@ export function setupDesk(env: Env, o: { dry: boolean; inspect?: boolean; market
   return { env, dir, dry: o.dry || inspect, inspect, accounts, cfg, ledger, sinks, spend, ctx, call, thesisFile, journalFile, kv, propr: conf.propr };
 }
 
+/** The event calendar for the entry gate and the prompt, read at most every 30 minutes (a failed read keeps the last
+ * good list; macro FOMC/CPI/NFP always come from the built-in table, so the blackout never depends on the network). */
+export function cachedEvents(env: Env, now: () => number = Date.now, load: typeof loadEvents = loadEvents): () => Promise<CalEvent[]> {
+  let at = 0;
+  let list: CalEvent[] = calendar();
+  let inflight: Promise<CalEvent[]> | null = null;
+  return () => {
+    if (now() - at < 30 * 60_000) return Promise.resolve(list);
+    if (inflight) return inflight;
+    inflight = load(env).then((r) => { list = r.events; at = now(); return list; }).catch(() => { at = now(); return list; }).finally(() => { inflight = null; });
+    return inflight;
+  };
+}
+
+/** A value refreshed at most every 30 minutes; a failed load keeps the last one. */
+export function cached<T>(load: () => Promise<T>, initial: T, now: () => number = Date.now, everyMs = 30 * 60_000): () => Promise<T> {
+  let at = -Infinity, v = initial;
+  let inflight: Promise<T> | null = null;
+  return () => {
+    if (now() - at < everyMs) return Promise.resolve(v);
+    return (inflight ??= load().then((x) => (v = x)).catch(() => v).finally(() => { at = now(); inflight = null; }));
+  };
+}
+
 /** Read the Propr accounts from its API (GETs only) into the desk's account list. Without PROPR_API_KEY, or with the
  * "propr" block off, nothing changes. A failed read keeps the accounts already known. */
 export async function syncPropr(d: Pick<Desk, "env" | "accounts" | "propr" | "ctx">, reader: ProprReader | null = proprReader(d.env)): Promise<string[]> {
-  if (!d.propr.fromApi) return [];
-  if (!reader) {
-    d.ctx.journal("Propr accounts: PROPR_API_KEY is not set, no Propr account on the desk");
-    return [];
-  }
+  // No key: expected (dry mode, Breakout only). The startup line says so once; the journal keeps what the desk did.
+  if (!d.propr.fromApi || !reader) return [];
+  // The hourly re-read journals only what changed: the same note every hour is noise.
+  const say = (lines: string[]) => {
+    const k = lines.join("\n");
+    if (k === proprNoted.get(d)) return;
+    proprNoted.set(d, k);
+    for (const l of lines) d.ctx.journal(l);
+  };
   try {
     const r = await discoverPropr(reader, { env: d.env, policy: d.propr.policy, now: d.ctx.now() });
     const m = mergePropr(d.accounts, r.accounts);
-    for (const x of r.notes) d.ctx.journal(x);
-    if (m.added.length) d.ctx.journal(`Propr accounts added from the API: ${m.added.join(", ")}`);
-    if (m.dropped.length) d.ctx.journal(`Propr accounts no longer listed by the API, disabled: ${m.dropped.join(", ")}`);
-    if (!r.accounts.length) d.ctx.journal("Propr accounts: the API lists no active challenge or funded account");
+    const lines = [...r.notes];
+    if (m.added.length) lines.push(`Propr accounts added from the API: ${m.added.join(", ")}`);
+    if (m.dropped.length) lines.push(`Propr accounts no longer listed by the API, disabled: ${m.dropped.join(", ")}`);
+    if (!r.accounts.length) lines.push("Propr accounts: the API lists no active challenge or funded account");
+    say(lines);
     return r.accounts.map((a) => a.id);
   } catch (e) {
-    d.ctx.journal(`Propr accounts: read failed, keeping the known ones (${String((e as Error).message).slice(0, 200)})`);
+    say([`Propr accounts: read failed, keeping the known ones (${String((e as Error).message).slice(0, 200)})`]);
     return [];
   }
+}
+const proprNoted = new WeakMap<object, string>();
+
+/** The HTF / LTF thesis documents (frames.ts) as last read: the text every wake's snapshot carries and the rewrites due. */
+export interface FramesCache { text: string; due: Array<{ key: string; reason: string }>; /** Raw markdown, LTF first. */ docs?: string[] }
+
+/** Routine mode: re-read both documents from the store. A failed read keeps the last copy. */
+export async function refreshFrames(d: Pick<Desk, "kv" | "env" | "cfg" | "ctx">, c: FramesCache): Promise<void> {
+  if (!d.kv || d.cfg.decider !== "routine") return;
+  const cadence = frameCadence(d.env);
+  const now = d.ctx.now();
+  const v = await readFrames(d.kv, cadence, now).catch(() => null);
+  if (!v) return;
+  c.text = framesText(v);
+  c.docs = ["ltf", "htf"].flatMap((f) => v.find((x) => x.frame === f)?.doc?.markdown ?? []);
+  c.due = dueKeys(v, cadence, now);
 }
 
 /** Routine mode: one `desk_wake` item on the signal queue. The watch sees it and wakes the routine. */
@@ -248,20 +314,61 @@ export function inboxDeps(d: Pick<Desk, "env" | "kv" | "ctx" | "sinks" | "dry" |
       wake: queueInboxWake(kv, d.ctx.now),
       perp: hlPerp(d.ctx.now),
       inspect: d.inspect,
+      logPreviews: d.dry,
     },
   };
 }
 
 const VERDICT_POLL_MS = 120_000;
+/** The desk's liveness in its store: GET /api/desk/heartbeat reads it and calls it stale after HEARTBEAT_STALE_MS. */
+export const HEARTBEAT_KEY = "desk:heartbeat";
+const HEARTBEAT_EVERY_MS = 60_000;
 let lastVerdictRead = 0;
 
 /** Poll until something wants a look. A poll that fails is retried at the next one. */
-async function waitForWake(d: Desk, last: Snap, armed: Set<string>, alerted: Set<string>, inbox: InboxDeps | null = null): Promise<Trigger[]> {
+/** DESK_BREAKEVEN_R: every new entry ticket gets a breakeven plan this many R into profit (unset or 0: only on request). */
+export function breakevenR(env: Env): number | null {
+  const v = Number(env.DESK_BREAKEVEN_R?.trim());
+  return env.DESK_BREAKEVEN_R?.trim() && Number.isFinite(v) && v > 0 ? Math.min(5, Math.max(0.5, v)) : null;
+}
+
+/** Breakeven plans and chases, each poll (code, no LLM). Chase endings become soft wakes in `wakes`. */
+export async function runPlans(d: Pick<Desk, "ctx" | "inspect">, mids: Record<string, number>, wakes: Trigger[]): Promise<void> {
+  if (d.inspect) return;
+  const ctx = d.ctx, states = ctx.book.states();
+  if (ctx.breakevens) await runBreakevens({ store: ctx.breakevens, manage: (i) => manage(ctx, i), journal: ctx.journal, now: ctx.now }, states, mids);
+  if (ctx.chases && ctx.chaseCfg && !ctx.dry) {
+    await runChases({
+      store: ctx.chases, cfg: ctx.chaseCfg, now: ctx.now, journal: ctx.journal,
+      cancel: (id, reason) => manage(ctx, { kind: "cancel", ticketId: id, reason }),
+      repropose: async (j, entry) => {
+        const ids: string[] = [];
+        const accounts = states.flatMap((s) => s.pending.filter((t) => j.ticketIds.includes(t.id)).map(() => s.accountId));
+        await proposeOpen(ctx, { coin: j.coin, side: j.side, orderType: "limit", entry, stop: j.stop, targets: j.targets, reason: `${j.reason} (chase re-price)`, setup: "chase", accounts, mode: "chase", chaseOf: j.id, sentIds: ids, expiryMin: 30 });
+        return ids;
+      },
+      wake: (key, reason, coin) => wakes.push({ tier: "soft", kind: "chase", key, reason, coin }),
+    }, states, mids);
+  }
+}
+
+/** What the wake layer keeps between polls: the env's base settings, the agent's tunes and the soft debounce. */
+export interface WakeKit { base: { moveAtr: number; nearAtr: number; maxIdleMin: number }; tune: ReturnType<typeof tuneStore>; gate: ReturnType<typeof createSoftGate>; pending: Trigger[]; narr: Map<string, string> | null; beatAt: number }
+export function wakeKit(d: Pick<Desk, "cfg" | "dir" | "ctx">): WakeKit {
+  return { base: { moveAtr: d.cfg.moveAtr, nearAtr: d.cfg.nearAtr, maxIdleMin: d.cfg.maxIdleMin }, tune: tuneStore(join(d.dir, "wake-tune.json"), d.ctx.now), gate: createSoftGate(), pending: [], narr: null, beatAt: 0 };
+}
+
+async function waitForWake(d: Desk, wk: WakeKit, last: Snap, armed: Set<string>, alerted: Set<string>, inbox: InboxDeps | null = null, frames: FramesCache = { text: "", due: [] }): Promise<Trigger[]> {
   for (;;) {
     await sleep(d.cfg.pollSec * 1000);
     try {
       const mids = await d.ctx.market.mids();
       await upkeep(d, mids, alerted);
+      await runPlans(d, mids, wk.pending).catch((e) => console.error("plans:", (e as Error).message));
+      if (d.kv && !d.inspect && d.ctx.now() - wk.beatAt >= HEARTBEAT_EVERY_MS) {
+        wk.beatAt = d.ctx.now();
+        await d.kv.set(HEARTBEAT_KEY, { at: new Date(wk.beatAt).toISOString(), mode: d.cfg.decider, dry: d.dry, pollSec: d.cfg.pollSec }).catch(() => {});
+      }
       if (d.ctx.now() - lastVerdictRead >= VERDICT_POLL_MS) {
         lastVerdictRead = d.ctx.now();
         await ticketTakes(d).catch((e) => console.error("verdicts:", (e as Error).message));
@@ -270,12 +377,24 @@ async function waitForWake(d: Desk, last: Snap, armed: Set<string>, alerted: Set
         const lines = await runInbox(inbox, mids).catch((e) => [`inbox pass failed: ${(e as Error).message}`]);
         for (const l of lines) d.ctx.journal(l);
       }
+      await refreshFrames(d, frames);
       const radar = await d.ctx.market.radar().catch(() => null);
       const states = d.ctx.book.states();
       const atr = Object.fromEntries(Object.entries(radar?.features ?? {}).map(([c, f]) => [c, f.atr1h]));
       const cur: Snap = { at: d.ctx.now(), mids, book: bookKey(states) };
-      const t = wakeTriggers({ cfg: d.cfg, last, cur, atr, accounts: d.accounts, states, radar, seen: d.spend.state.seen, armed, lastReviewAt: d.spend.state.lastReviewAt });
-      if (t.length) return t;
+      const tuning = wk.tune.apply(wakeTuning(d.env, wk.base));
+      Object.assign(d.cfg, { moveAtr: tuning.moveAtr, nearAtr: tuning.nearAtr, maxIdleMin: tuning.maxIdleMin });
+      const held = new Set(heldCoins(states));
+      const windows = (await gateFor(d.ctx, "", radar)).windows;
+      const levels = thesisLevels(d.ctx.thesisDocs?.().join("\n\n") ?? "", mids);
+      const w = deskWakes({ now: cur.at, windows, held, levels, mids, atr, tuning, armed, seen: d.spend.state.seen });
+      const view = narrativeView(await (d.ctx.narratives?.() ?? Promise.resolve([])).catch(() => []));
+      w.extra.push(...(narrativeFlips(wk.narr, view, held) as never[]));
+      wk.narr = view;
+      w.extra.push(...(wk.pending.splice(0) as never[]));
+      const t = wakeTriggers({ cfg: d.cfg, last, cur, atr, accounts: d.accounts, states, radar, seen: d.spend.state.seen, armed, lastReviewAt: d.spend.state.lastReviewAt, thesisDue: frames.due, quiet: w.quiet, extra: w.extra });
+      const g = gateTriggers(t, { quiet: w.quiet, held, gate: wk.gate, now: cur.at, tuning });
+      if (g.length) return g;
     } catch (e) {
       console.error("poll failed:", (e as Error).message);
     }
@@ -300,8 +419,15 @@ export async function runDesk(env: Env, once: boolean): Promise<void> {
     d.cfg.decider === "routine" ? `routine (wakes go on the signal queue${d.kv ? "" : "; NO STORE, wakes are only logged"}; no API spend)`
     : d.call ? `LLM (decider ${d.cfg.deciderModel}, screener ${d.cfg.screenerModel}, $${d.cfg.dailyBudgetUsd}/day)`
     : d.cfg.decider === "api" ? "rules-only (DESK_DECIDER=api but no ANTHROPIC_API_KEY)" : "rules-only";
-  console.log(`desk: ${d.accounts.filter((a) => a.enabled).map((a) => a.id).join(", ")} | ${mode}${once ? " | ONE TICK, nothing written" : dry ? ` | DRY: setups go to the log${d.ctx.setups ? "" : " (NO STORE: console only)"}, nothing is sent` : ""} | state ${d.dir}`);
-  const deps = { cfg: d.cfg, ctx: d.ctx, spend: d.spend, call: d.call, thesis: () => read(d.thesisFile), journalTail: tailOf(d.journalFile), dry: once, wake: queueWake(d.kv) };
+  const proprNote = d.propr.fromApi && !proprReader(env) ? " | Propr: no PROPR_API_KEY, Propr accounts left off" : "";
+  console.log(`desk: ${d.accounts.filter((a) => a.enabled).map((a) => a.id).join(", ")} | ${mode}${once ? " | ONE TICK, nothing written" : dry ? ` | DRY: setups go to the log${d.ctx.setups ? "" : " (NO STORE: console only)"}, nothing is sent` : ""}${proprNote} | state ${d.dir}`);
+  const frames: FramesCache = { text: "", due: [] };
+  await refreshFrames(d, frames);
+  // Routine mode: the HTF / LTF documents the routine writes; THESIS.md is the API decider's (update_thesis).
+  const thesis = () => [frames.text, read(d.thesisFile)].filter((x) => x.trim()).join("\n\n");
+  d.ctx.thesisDocs = () => [...(frames.docs ?? []), read(d.thesisFile)].filter((x) => x.trim());
+  const postIdeas = d.cfg.decider === "routine" && d.dry && !once;
+  const deps = { cfg: d.cfg, ctx: d.ctx, spend: d.spend, call: d.call, thesis, journalTail: tailOf(d.journalFile), dry: once, wake: queueWake(d.kv), postIdeas };
   if (once) {
     const r = await tick(deps, [{ tier: "hard", kind: "manual", key: "manual", reason: "manual tick (--once, dry)" }]);
     console.log(`tick: ${r.ran} (${r.why}) cost $${r.costUsd.toFixed(4)}${r.text ? `\n${r.text}` : ""}`);
@@ -311,7 +437,8 @@ export async function runDesk(env: Env, once: boolean): Promise<void> {
   console.log(inbox ? `setups inbox: decider ${inbox.note}; auto without a fresh read -> ${inbox.deps.cfg.autoWithoutRead}` : "setups inbox: off (no Upstash store)");
   serveHealth(env);
   setInterval(() => void syncPropr(d), 3_600_000);
-  const armed = new Set<string>(), alerted = new Set<string>();
+  const armed = new Set<string>(), alerted = new Set<string>(), wk = wakeKit(d);
+  d.ctx.tune = { current: () => wk.tune.apply(wakeTuning(d.env, wk.base)), usedToday: wk.tune.usedToday, record: wk.tune.record };
   let next: Trigger[] = [{ tier: "hard", kind: "startup", key: "startup", reason: "startup" }];
   for (;;) {
     try {
@@ -322,6 +449,6 @@ export async function runDesk(env: Env, once: boolean): Promise<void> {
       console.error("tick error:", msg);
       try { d.ctx.journal(`tick error: ${msg}`); } catch {}
     }
-    next = await waitForWake(d, await snapshot(d), armed, alerted, inbox?.deps ?? null);
+    next = await waitForWake(d, wk, await snapshot(d), armed, alerted, inbox?.deps ?? null, frames);
   }
 }

@@ -212,7 +212,7 @@ describe("tick", () => {
     expect(f.lines).toContain("long BTC at the range low");
     const results = (s.asked[2]!.messages[2] as { content: Array<{ tool_use_id: string; is_error: boolean }> }).content;
     expect(results[0]).toMatchObject({ tool_use_id: "u1", is_error: false });
-    expect(s.asked[1]!.tools!.length).toBe(10);
+    expect(s.asked[1]!.tools!.length).toBe(11);
   });
 
   test("the turn cap ends a decider that keeps calling tools", async () => {
@@ -350,5 +350,55 @@ describe("routine take verdicts become tickets", () => {
     const kv = new MemoryKv(() => NOW);
     await recordVerdicts(kv, [v()], new Date(NOW).toISOString());
     expect(await ticketTakes({ kv, cfg: loopConfig({ DESK_DECIDER: "api" }), ctx: f.ctx, spend: createSpend(null, () => NOW), inspect: false })).toEqual([]);
+  });
+});
+
+// ---------- routine mode with the desk dry: setups keep coming, thesis rewrites get a wake ----------
+
+describe("routine mode, dry desk", () => {
+  const logged: Array<{ source: string; coin: string }> = [];
+  const deps = (f: ReturnType<typeof deskFixture>, wakes: DeskWake[], spend = createSpend(null, () => NOW), postIdeas = true) => ({
+    cfg: loopConfig({}),
+    ctx: { ...f.ctx, setups: async (x: Array<{ source: string; coin: string }>) => void logged.push(...x) } as DeskCtx,
+    spend, call: null, thesis: () => "", journalTail: () => "", wake: async (w: DeskWake) => (wakes.push(w), true), postIdeas,
+  });
+
+  test("a radar wake also logs the idea as a rules setup, once, and still wakes the routine", async () => {
+    logged.length = 0;
+    const f = deskFixture({ ideas: [idea()] });
+    const wakes: DeskWake[] = [];
+    const spend = createSpend(null, () => NOW);
+    const r = await tick(deps(f, wakes, spend), [radarWake]);
+    expect(r.ran).toBe("routine");
+    expect(wakes).toHaveLength(1);
+    expect(logged.map((x) => [x.source, x.coin])).toEqual([["rules", "BTC"]]);
+    expect(f.lines.some((l) => l.startsWith("RULES-ONLY setup: BTC long"))).toBe(true);
+    expect(spend.state.seen[radarWake.key]).toBe(NOW);
+    expect(f.ctx.entries.today()).toBe(0); // the routine's takes keep the day's entry cap
+    await tick(deps(f, wakes, spend), [{ tier: "hard", kind: "bigmove", key: "b", reason: "big move" }]);
+    expect(logged).toHaveLength(1);
+  });
+
+  test("with no wake to send, the setup is still logged; without postIdeas nothing is", async () => {
+    logged.length = 0;
+    const f = deskFixture({ ideas: [idea()] });
+    const wakes: DeskWake[] = [];
+    const r = await tick(deps(f, wakes), [{ tier: "soft", kind: "review", key: "review", reason: "review" }]);
+    expect([r.ran, wakes.length, logged.length]).toEqual(["rules", 0, 1]);
+    logged.length = 0;
+    const off = await tick(deps(deskFixture({ ideas: [idea()] }), wakes, createSpend(null, () => NOW), false), [{ tier: "soft", kind: "review", key: "review", reason: "review" }]);
+    expect([off.ran, logged.length]).toEqual(["none", 0]);
+  });
+
+  test("a thesis rewrite due is a soft wake once per key, and it reaches the routine", async () => {
+    const base: WakeIn = { cfg: loopConfig({}), last: { at: NOW - MIN, mids: { BTC: 100_000 }, book: "" }, cur: { at: NOW, mids: { BTC: 100_000 }, book: "" }, atr: { BTC: 500 }, accounts: [bo], states: [state()], radar: null, seen: {}, armed: new Set(), lastReviewAt: NOW, thesisDue: [{ key: "thesis:ltf:1", reason: "LTF thesis never written: rewrite due" }] };
+    expect(wakeTriggers(base).map((t) => [t.kind, t.tier])).toEqual([["thesis", "soft"]]);
+    expect(wakeTriggers({ ...base, seen: { "thesis:ltf:1": NOW } })).toEqual([]);
+    const wakes: DeskWake[] = [];
+    const spend = createSpend(null, () => NOW);
+    const r = await tick(deps(deskFixture(), wakes, spend), wakeTriggers(base));
+    expect(r.ran).toBe("routine");
+    expect(wakes[0]!.text).toContain("LTF thesis never written");
+    expect(spend.state.seen["thesis:ltf:1"]).toBe(NOW);
   });
 });

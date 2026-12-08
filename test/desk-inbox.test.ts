@@ -161,6 +161,18 @@ describe("runInbox", () => {
     expect(f.sent).toHaveLength(0);
     expect((await readInbox(f.kv)).items[0]!.state).toBe("fired");
   });
+  test("a dry desk logs each preview to the setups log (status dry); otherwise previews stay on the inbox only", async () => {
+    for (const logPreviews of [true, false]) {
+      const f = fixture({ mid: 99_800 });
+      const logged: Array<{ status: string; source: string; accountId: string | null }> = [];
+      f.deps.ctx = { ...f.deps.ctx, setups: async (x) => void logged.push(...(x as never[])) };
+      f.deps.logPreviews = logPreviews;
+      await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "routine", taken }));
+      expect((await runInbox(f.deps, f.mids)).join()).toContain("previewed");
+      expect(logged.map((x) => [x.status, x.source, x.accountId])).toEqual(logPreviews ? [["dry", "manual", "propr-10k"]] : []);
+      expect(f.sent).toHaveLength(0);
+    }
+  });
   test("auto without a fresh read falls back to approve; with one it sends, size scaled", async () => {
     for (const withRead of [false, true]) {
       const f = fixture();

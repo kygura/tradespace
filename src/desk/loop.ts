@@ -22,7 +22,10 @@ import { FALLBACK_BETA, cachedSystem, type MessagesStream } from "../research/cl
 import { SCREENER_SYSTEM, roomText, systemPrompt } from "./prompt.ts";
 import { breachText } from "./alerts.ts";
 import { dayStart, room } from "./risk.ts";
-import { DEFAULT_GUARDS, apiTools, makeTools, proposeOpen, radarText, runTool, stateText, type DeskCtx, type DeskTool, type GuardCfg, type Radar } from "./tools.ts";
+import { levelsInReach, thesisLevels } from "./levels.ts";
+import { REFUSAL_REVIEW_SYSTEM, dutiesOf, dutyBlock, dutyRun } from "./duties.ts";
+import { REVIEW_SYSTEM, parseVerdict } from "./cancel.ts";
+import { DEFAULT_GUARDS, apiTools, makeTools, proposeOpen, radarText, runTool, stateText, windowsText, type DeskCtx, type DeskTool, type GuardCfg, type Radar } from "./tools.ts";
 import type { AccountState, DeskAccount, Ticket } from "./types.ts";
 
 const MIN = 60_000;
@@ -216,12 +219,12 @@ export function skipReason(prev: Fingerprint | null, cur: Fingerprint, o: { kind
 
 // ---------- wake triggers ----------
 
-export type TriggerKind = "startup" | "manual" | "fill" | "bigmove" | "move" | "stop" | "nostop" | "target" | "entry" | "runaway" | "radar" | "signal" | "reset" | "review";
-export interface Trigger { tier: "hard" | "soft"; kind: TriggerKind; key: string; reason: string }
+export type TriggerKind = "startup" | "manual" | "fill" | "bigmove" | "move" | "stop" | "nostop" | "target" | "entry" | "runaway" | "radar" | "signal" | "reset" | "review" | "thesis" | "level" | "session" | "chase" | "breakeven" | "liquidation" | "flip";
+export interface Trigger { tier: "hard" | "soft"; kind: TriggerKind; key: string; reason: string; /** The coin it is about, when one. */ coin?: string }
 /** Hard triggers about open risk: they run even at the hourly cap and at 80% of the budget. */
 const EXEMPT = new Set<TriggerKind>(["manual", "fill", "stop", "nostop", "target"]);
 /** Kinds handled once: their keys are remembered so the same idea, signal or reset does not wake twice. */
-const ONCE = new Set<TriggerKind>(["radar", "signal", "reset"]);
+const ONCE = new Set<TriggerKind>(["radar", "signal", "reset", "thesis", "session", "flip"]);
 
 export interface Snap { at: number; mids: Record<string, number>; book: string }
 export interface WakeIn {
@@ -236,6 +239,12 @@ export interface WakeIn {
   /** Levels already announced (stop / target / entry in reach); re-armed once price is 3x nearAtr away. Mutated. */
   armed: Set<string>;
   lastReviewAt: number | null;
+  /** HTF / LTF thesis documents due a rewrite (frames.ts dueKeys): one soft wake per frame per cadence window. */
+  thesisDue?: ReadonlyArray<{ key: string; reason: string }>;
+  /** Coins in a quiet regime (wakes.ts): their move threshold doubles. */
+  quiet?: ReadonlySet<string>;
+  /** Triggers computed elsewhere (thesis level approaches, session reacts, narrative flips), appended as they are. */
+  extra?: readonly Trigger[];
 }
 
 const sig = (x: number, d = 6) => String(Number(x.toPrecision(d)));
@@ -251,10 +260,10 @@ export function wakeTriggers(i: WakeIn): Trigger[] {
   for (const c of watch) {
     const [from, to, a] = [i.last.mids[c], i.cur.mids[c], i.atr[c]];
     if (!from || !to) continue;
-    const d = Math.abs(to - from), th = a ? i.cfg.moveAtr * a : (from * i.cfg.movePct) / 100;
+    const d = Math.abs(to - from), th = (a ? i.cfg.moveAtr * a : (from * i.cfg.movePct) / 100) * (i.quiet?.has(c) ? 2 : 1);
     const txt = `${c} ${to > from ? "+" : "-"}${((d / from) * 100).toFixed(2)}% (${a ? `${(d / a).toFixed(1)} ATR` : "no ATR"}) since ${hhmm(i.last.at)}`;
-    if (d >= 2 * th) out.push({ tier: "hard", kind: "bigmove", key: `bigmove:${c}`, reason: `big move: ${txt}` });
-    else if (d >= th) out.push({ tier: "soft", kind: "move", key: `move:${c}`, reason: `move: ${txt}` });
+    if (d >= 2 * th) out.push({ tier: "hard", kind: "bigmove", key: `bigmove:${c}`, reason: `big move: ${txt}`, coin: c });
+    else if (d >= th) out.push({ tier: "soft", kind: "move", key: `move:${c}`, reason: `move: ${txt}`, coin: c });
   }
 
   const level = (key: string, coin: string, px: number, mark: number, t: Trigger) => {
@@ -276,13 +285,13 @@ export function wakeTriggers(i: WakeIn): Trigger[] {
       if (t.status !== "sent" || t.intent.kind !== "open") continue;
       const m = i.cur.mids[t.intent.coin];
       if (!m) continue;
-      level(`entry:${t.id}`, t.intent.coin, t.intent.entry, m, { tier: "soft", kind: "entry", key: `entry:${t.id}`, reason: `ticket ${t.id} ${t.intent.side} ${t.intent.coin}: price ${sig(m)} is at the entry ${sig(t.intent.entry)}` });
+      level(`entry:${t.id}`, t.intent.coin, t.intent.entry, m, { tier: "soft", kind: "entry", coin: t.intent.coin, key: `entry:${t.id}`, reason: `ticket ${t.id} ${t.intent.side} ${t.intent.coin}: price ${sig(m)} is at the entry ${sig(t.intent.entry)}` });
       // A resting entry the market ran away from (ported from propr-desk's "missed fill"): 1 ATR past the entry in the
       // trade's own direction, once per ticket until price comes back within half an ATR.
       const a1 = i.atr[t.intent.coin] ?? t.intent.entry * 0.005, away = t.intent.side === "long" ? m - t.intent.entry : t.intent.entry - m;
       const rk = `runaway:${t.id}`;
       if (away < 0.5 * a1) i.armed.delete(rk);
-      else if (away >= a1 && !i.armed.has(rk)) { i.armed.add(rk); out.push({ tier: "soft", kind: "runaway", key: rk, reason: `ticket ${t.id} ${t.intent.side} ${t.intent.coin}: price ${sig(m)} ran ${(away / a1).toFixed(1)} ATR past the unfilled entry ${sig(t.intent.entry)} (cancel, move or keep)` }); }
+      else if (away >= a1 && !i.armed.has(rk)) { i.armed.add(rk); out.push({ tier: "soft", kind: "runaway", coin: t.intent.coin, key: rk, reason: `ticket ${t.id} ${t.intent.side} ${t.intent.coin}: price ${sig(m)} ran ${(away / a1).toFixed(1)} ATR past the unfilled entry ${sig(t.intent.entry)} (cancel, move or keep)` }); }
     }
     const a = i.accounts.find((x) => x.id === s.accountId);
     if (a && (s.positions.length || s.pending.length)) {
@@ -294,14 +303,24 @@ export function wakeTriggers(i: WakeIn): Trigger[] {
 
   for (const x of i.radar?.ideas ?? []) {
     const key = `idea:${x.coin}:${x.side}:${x.setup}`;
-    if (x.score >= i.cfg.minIdeaScore && !x.repeat && !i.seen[key]) out.push({ tier: "soft", kind: "radar", key, reason: `radar: ${x.coin} ${x.side} ${x.setup} score ${x.score.toFixed(1)} R:R ${x.rr.toFixed(1)}` });
+    if (x.score >= i.cfg.minIdeaScore && !x.repeat && !i.seen[key]) out.push({ tier: "soft", kind: "radar", coin: x.coin, key, reason: `radar: ${x.coin} ${x.side} ${x.setup} score ${x.score.toFixed(1)} R:R ${x.rr.toFixed(1)}` });
   }
   for (const x of i.radar?.signals ?? []) {
     const key = `signal:${x.id}`;
-    if (x.severity !== "low" && !i.seen[key]) out.push({ tier: "soft", kind: "signal", key, reason: `signal: ${x.coin} ${x.kind} ${x.text.slice(0, 80)}` });
+    if (x.severity !== "low" && !i.seen[key]) out.push({ tier: "soft", kind: "signal", coin: x.coin || undefined, key, reason: `signal: ${x.coin} ${x.kind} ${x.text.slice(0, 80)}` });
   }
+  for (const x of i.thesisDue ?? []) if (!i.seen[x.key]) out.push({ tier: "soft", kind: "thesis", key: x.key, reason: x.reason });
+  out.push(...(i.extra ?? []));
   if (i.lastReviewAt === null || now - i.lastReviewAt >= i.cfg.reviewMin * MIN) out.push({ tier: "soft", kind: "review", key: "review", reason: `review (${i.cfg.reviewMin}m backstop)` });
   return out;
+}
+
+/** Soft triggers on a coin in a quiet regime with nothing held are dropped; the rest pass the debounce gate (wakes.ts).
+ * Hard triggers always pass. */
+export function gateTriggers(t: Trigger[], o: { quiet: ReadonlySet<string>; held: ReadonlySet<string>; gate: { evaluate: (soft: Trigger[], now: number, cfg: { softPersist: number; softCooldownMin: number }) => { fire: Trigger[] } }; now: number; tuning: { softPersist: number; softCooldownMin: number } }): Trigger[] {
+  const hard = t.filter((x) => x.tier === "hard");
+  const soft = t.filter((x) => x.tier === "soft" && !(x.coin && o.quiet.has(x.coin) && !o.held.has(x.coin)));
+  return [...hard, ...o.gate.evaluate(soft, o.now, o.tuning).fire];
 }
 
 export interface Route { run: "decider" | "screen" | null; why: string; dropped?: boolean }
@@ -391,6 +410,9 @@ export interface LoopDeps {
   dry?: boolean;
   /** Routine mode: puts one `desk_wake` item on the signal queue; false when it could not. Absent: logged only. */
   wake?: (w: DeskWake) => Promise<boolean>;
+  /** Routine mode with the desk dry: each tick also logs the best fresh radar idea as a rules setup (no model, nothing
+   * sent), so the setups log keeps filling while the routine reads the market and writes the thesis. */
+  postIdeas?: boolean;
 }
 
 /** One routine-mode wake: what the queue item carries. */
@@ -401,9 +423,11 @@ export interface TickResult { ran: "decider" | "screen" | "rules" | "routine" | 
 const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
 /** The compact picture the screener reads. */
-export function snapshotText(i: { now: number; why: string; accounts: DeskAccount[]; states: AccountState[]; mids: Record<string, number>; radar: Radar | null; thesis: string; lastLine: string; budget: string }): string {
+export function snapshotText(i: { now: number; why: string; accounts: DeskAccount[]; states: AccountState[]; mids: Record<string, number>; radar: Radar | null; thesis: string; lastLine: string; budget: string; windows?: string; extra?: string[] }): string {
   return cut([
     `${new Date(i.now).toISOString().slice(0, 16).replace("T", " ")}Z woke: ${cut(i.why, 400)} | ${i.budget}`,
+    ...(i.windows ? [cut(i.windows, 900)] : []),
+    ...(i.extra ?? []).map((x) => cut(x, 900)),
     roomText(i.accounts, i.states, i.mids, i.now),
     i.radar ? radarText(i.radar, 5) : "radar unavailable",
     `thesis: ${cut(i.thesis.replace(/\s+/g, " "), 800)}`,
@@ -453,10 +477,18 @@ async function routineTick(d: LoopDeps, triggers: Trigger[], o: { now: number; m
   const fp = fingerprint({ now: o.now, states, mids: o.mids, thesis: d.thesis(), radar: o.radar });
   const skip = skipReason(spend.state.lastEval, fp, { kinds: triggers.map((t) => t.kind), maxIdleMin: cfg.maxIdleMin, atr, movePct: cfg.movePct });
   const plan = routinePlan(triggers, { riskOpen, skip, wakeTimes: spend.state.decisionTimes, now: o.now, maxPerHour: cfg.maxDecisionsPerHour });
-  if (!d.dry) spend.markSeen(o.onceKeys);
+  // Before the wake keys are marked seen: a radar wake and the rules setup are the same idea.
+  // A dry rules setup is for him to review, not an entry: it does not use up the day's entry cap the routine's takes need.
+  const review: DeskCtx = { ...ctx, entries: { today: () => ctx.entries.today(), reserve: () => true, release: () => {} } };
+  const rules = d.postIdeas && o.radar ? await rulesOnly(review, o.radar, spend.state.seen, cfg.minIdeaScore) : null;
+  if (rules?.lines.length) ctx.journal(`RULES-ONLY setup: ${rules.lines.join(" || ")}`);
+  if (!d.dry) spend.markSeen([...o.onceKeys, ...(rules?.keys ?? [])]);
   spend.reviewed();
-  if (!plan.send) return { ran: "none", why: plan.why, costUsd: 0 };
-  const snapshot = snapshotText({ now: o.now, why: plan.why, accounts: ctx.accounts, states, mids: o.mids, radar: o.radar, thesis: d.thesis(), lastLine: d.journalTail(1), budget: "routine mode: no API spend" });
+  if (!plan.send) return { ran: rules?.lines.length ? "rules" : "none", why: rules?.lines.length ? `${plan.why}; rules setup logged` : plan.why, costUsd: 0, ...(rules?.lines.length ? { text: rules.lines.join("\n") } : {}) };
+  const windows = await windowsText(ctx, o.radar);
+  const reach = levelsInReach(thesisLevels(ctx.thesisDocs?.().join("\n\n") ?? "", o.mids), o.mids, atr);
+  const flow = ctx.flow ? await ctx.flow(heldCoins(states)).catch(() => null) : null;
+  const snapshot = snapshotText({ now: o.now, why: plan.why, accounts: ctx.accounts, states, mids: o.mids, radar: o.radar, thesis: d.thesis(), lastLine: d.journalTail(1), budget: "routine mode: no API spend", windows, extra: [reach, flow].filter((x): x is string => !!x) });
   const w: DeskWake = { id: `desk-wake-${new Date(o.now).toISOString().slice(0, 16).replace(/[-:]/g, "")}`, severity: plan.severity, text: `desk wake (${plan.severity}): ${cut(plan.why, 600)}`, detail: { triggers: plan.send, snapshot } };
   const sent = !d.dry && d.wake ? await d.wake(w) : false;
   if (!d.dry) { spend.decided(); spend.setEval(fp); }
@@ -496,6 +528,7 @@ export async function tick(d: LoopDeps, triggers: Trigger[]): Promise<TickResult
     return { ran: "skip", why: skip, costUsd: 0 };
   }
 
+  const windows = await windowsText(ctx, radar);
   let spent = 0;
   const pay: Pay = (model, usage, kind) => {
     const c = estimateUsd(model, usage);
@@ -505,8 +538,10 @@ export async function tick(d: LoopDeps, triggers: Trigger[]): Promise<TickResult
   };
   const r = route(triggers, mode, spend.state.decisionTimes, now, cfg.maxDecisionsPerHour);
   let reason = r.why;
+  const reach = levelsInReach(thesisLevels(ctx.thesisDocs?.().join("\n\n") ?? "", mids), mids, atr);
+  const flow = r.run && ctx.flow ? await ctx.flow(heldCoins(states)).catch(() => null) : null;
   if (r.run === "screen") {
-    const snap = snapshotText({ now, why, accounts: ctx.accounts, states, mids, radar, thesis, lastLine: d.journalTail(1), budget });
+    const snap = snapshotText({ now, why, accounts: ctx.accounts, states, mids, radar, thesis, lastLine: d.journalTail(1), budget, windows, extra: [reach, flow].filter((x): x is string => !!x) });
     const v = await screen(call, cfg.screenerModel, snap, pay);
     spend.reviewed();
     spend.setEval(fp());
@@ -522,10 +557,21 @@ export async function tick(d: LoopDeps, triggers: Trigger[]): Promise<TickResult
   }
 
   spend.decided();
+  const duties = dutyRun(dutiesOf(triggers));
+  ctx.duties = duties;
+  ctx.reviewCancel ??= async (input) => {
+    const m = await call({ model: cfg.screenerModel, max_tokens: 300, system: REVIEW_SYSTEM, messages: [{ role: "user", content: input }] });
+    pay(m.model ?? cfg.screenerModel, m.usage, "screen");
+    return textOf(m.content);
+  };
   const user = [
+    ...(duties.duties.length ? [dutyBlock(duties.duties)] : []),
     `Woken because: ${reason}`,
     budget,
     stateText(ctx, states, mids),
+    windows,
+    ...(reach ? [reach] : []),
+    ...(flow ? [flow] : []),
     radar ? radarText(radar, 10) : "radar unavailable",
     `THESIS.md:\n${thesis || "(empty: write one with update_thesis)"}`,
     `Recent journal:\n${d.journalTail(15) || "(empty)"}`,
@@ -536,6 +582,21 @@ export async function tick(d: LoopDeps, triggers: Trigger[]): Promise<TickResult
   spend.setEval(fp());
   spend.markSeen(onceKeys);
   if (run.stop !== "end_turn") ctx.journal(`decider stopped: ${run.stop} after ${run.turns} turns`);
+  ctx.duties = null;
+  for (const dt of duties.duties) {
+    const o = duties.outcome(dt), dec = duties.declined.get(dt.coin);
+    if (o === "ignored") ctx.journal(`DUTY IGNORED ${dt.coin} big move (${dt.dir}): neither an entry nor decline_required`);
+    else if (dec && !dec.verified && spend.mode(cfg.dailyBudgetUsd) === "ok") {
+      try {
+        const m = await call({ model: cfg.screenerModel, max_tokens: 300, system: REFUSAL_REVIEW_SYSTEM, messages: [{ role: "user", content: [`Big move: ${dt.reason}`, `Refusal: ${dec.check}: ${dec.detail}`, `Thesis (may be cut):\n${(ctx.thesisDocs?.() ?? [thesis]).join("\n\n").slice(0, 3000)}`, `Recent journal:\n${d.journalTail(10)}`].join("\n\n") }] });
+        pay(m.model ?? cfg.screenerModel, m.usage, "screen");
+        const v = parseVerdict(textOf(m.content));
+        ctx.journal(`DECLINE REVIEW ${dt.coin} ${dec.check}: ${v ? `${v.verdict}${v.objection ? ` (${v.objection})` : ""}` : "unreadable"}`);
+      } catch (e) {
+        ctx.journal(`DECLINE REVIEW ${dt.coin} failed: ${(e as Error).message.slice(0, 120)}`);
+      }
+    }
+  }
   console.log(`${new Date(now).toISOString()} decider turns=${run.turns} stop=${run.stop} cost=$${spent.toFixed(4)} [${cut(reason, 200)}]`);
   return { ran: "decider", why: reason, costUsd: spent, text: run.text };
 }

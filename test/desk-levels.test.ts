@@ -1,0 +1,206 @@
+// The thesis Levels the code reads, the BIAS, swings, the confidence score, rungs and the quality gate on proposeOpen
+// (src/desk/levels.ts, confidence.ts, quality.ts), ported from propr-desk. Pure, plus proposeOpen on fakes.
+import { describe, expect, test } from "bun:test";
+import { DEFAULT_RISK_RUNGS, parseRungs, pickRung, rungScale, scoreEntry, type Confidence } from "../src/desk/confidence.ts";
+import { anchorOf, extremeError, htfAgrees, levelsInReach, levelTouches, namesACoin, parseBias, restError, snapLevel, swingLevels, thesisLevels, thesisZones, type Level } from "../src/desk/levels.ts";
+import { DEFAULT_QUALITY, assessEntry, qualityConfig } from "../src/desk/quality.ts";
+import { parseAccount } from "../src/desk/rules.ts";
+import { DEFAULT_GUARDS, proposeOpen, type DeskCtx, type Radar } from "../src/desk/tools.ts";
+import type { LedgerState } from "../src/desk/ledger.ts";
+import type { DeskAccount, Ticket } from "../src/desk/types.ts";
+import type { Narrative } from "../src/watch/narratives.ts";
+import type { Bar } from "../src/types.ts";
+
+const NOW = Date.UTC(2026, 11, 8, 12);
+const H = 3_600_000;
+const COINS = ["BTC", "ETH", "SOL", "HYPE"];
+
+const HTF = `## Bias
+BTC: BIAS short below 92,000
+ETH: BIAS long while 3,000 holds
+
+## Levels
+| Level | BTC | ETH | What happens |
+|---|---|---|---|
+| Resistance | 92,000 | 3,250 | range high |
+| Support | 88,000-89,000 | 3,000 | sweep zone, 61.8% fib |
+| Old high | 126,000 | 4,900 | too far to matter |
+`;
+
+const LTF = `## Levels
+| coin | level | kind |
+|---|---|---|
+| SOL | 132.5 | support |
+| HYPE | 41.2 | resistance |
+`;
+
+describe("thesis levels", () => {
+  const mids = { BTC: 90_000, ETH: 3_100, SOL: 135, HYPE: 40 };
+  test("columns named by coins: numbers within 25% of the mid, both edges of a range, no percentages", () => {
+    const btc = thesisLevels(HTF, mids).filter((l) => l.coin === "BTC").map((l) => l.px).sort();
+    expect(btc).toEqual([88_000, 89_000, 92_000]);
+    const eth = thesisLevels(HTF, mids).filter((l) => l.coin === "ETH").map((l) => l.px).sort();
+    expect(eth).toEqual([3_000, 3_250]);
+  });
+  test("a coin column per row", () => {
+    expect(thesisLevels(LTF, mids).map((l) => `${l.coin} ${l.px}`).sort()).toEqual(["HYPE 41.2", "SOL 132.5"]);
+  });
+  test("zones are the cells with two prices", () => {
+    expect(thesisZones(HTF, "BTC", COINS)).toEqual([{ coin: "BTC", lo: 88_000, hi: 89_000, label: "Support" }]);
+  });
+  test("a table that names no coin gives nothing", () => {
+    expect(namesACoin("## Levels\n| level | kind |\n|---|---|\n| 90000 | support |", COINS)).toBe(false);
+    expect(namesACoin(HTF, COINS)).toBe(true);
+  });
+  test("levels in reach, nearest first", () => {
+    const line = levelsInReach(thesisLevels(HTF, mids), mids, { BTC: 500 });
+    expect(line).toContain("BTC 89000");
+    expect(line).not.toContain("92000");
+  });
+});
+
+describe("BIAS", () => {
+  test("per coin, newest first across texts; a coinless line covers the rest", () => {
+    expect(parseBias([HTF], "BTC")).toBe("short");
+    expect(parseBias([HTF], "ETH")).toBe("long");
+    expect(parseBias(["- 10:00Z BIAS BTC flat after the CPI print", HTF], "BTC")).toBe("flat");
+    expect(parseBias(["BIAS long overall"], "SOL")).toBe("long");
+    expect(parseBias([HTF], "SOL")).toBeNull();
+    expect(parseBias(["BIAS neutral"], "SOL")).toBe("flat");
+  });
+});
+
+const bar = (t: number, h: number, l: number, c = (h + l) / 2): Bar => ({ t, o: c, h, l, c, v: 1 });
+
+describe("candle levels", () => {
+  const w = [bar(0, 100, 90), bar(1, 110, 95), bar(2, 105, 92), bar(3, 104, 88), bar(4, 108, 96)];
+  test("swings are pivots plus the window's high and low", () => expect(swingLevels(w, 5).sort((a, b) => a - b)).toEqual([88, 88, 110, 110]));
+  test("touches", () => expect(levelTouches(w, 5, 110, 0.5)).toBe(1));
+  test("the HTF agrees when both closes sit above EMA20 for a long", () => {
+    const up = Array.from({ length: 30 }, (_, i) => bar(i, 100 + i + 1, 100 + i - 1, 100 + i));
+    expect(htfAgrees("long", up, up).ok).toBe(true);
+    expect(htfAgrees("short", up, up).ok).toBe(false);
+  });
+  test("anti-chase: the last hour's extreme and the resting offset", () => {
+    expect(extremeError("long", 99.95, [bar(0, 100, 98)])).toContain("last hour's high");
+    expect(extremeError("long", 99, [bar(0, 100, 98)])).toBeNull();
+    expect(restError("long", 99.95, 100, 0.1)).toContain("must rest");
+    expect(restError("short", 100.2, 100, 0.1)).toBeNull();
+  });
+  test("anchor and snap", () => {
+    const pool: Level[] = [{ coin: "BTC", px: 89_000, source: "4h" }, { coin: "BTC", px: 89_050, source: "thesis" }, { coin: "BTC", px: 91_000, source: "1d" }];
+    expect(anchorOf(89_010, pool, 0.15)?.source).toBe("thesis");
+    expect(anchorOf(85_000, pool, 0.15)).toBeNull();
+    expect(snapLevel("long", 90_000, pool, { minOffsetPct: 0.1, maxAwayPct: 4 })?.px).toBe(89_050);
+    expect(snapLevel("short", 90_000, pool, { minOffsetPct: 0.1, maxAwayPct: 4 })?.px).toBe(91_000);
+  });
+});
+
+const flat = (c: number, n: number, period: number, tr = c * 0.01) => Array.from({ length: n }, (_, i) => bar(NOW - (n - i + 1) * period, c + tr / 2, c - tr / 2, c));
+const narrative = (over: Partial<Narrative> = {}): Narrative => ({ slug: "fed-cut", title: "Fed cuts", status: "open", outcome: "cut", odds: 0.7, assets: [{ symbol: "BTC", ifYes: "up" }], tells: [], history: [], ...over });
+
+describe("confidence", () => {
+  const base = { coin: "BTC", side: "long" as const, now: NOW, entry: 89_000, stop: 88_000, target: 92_000, tolerancePct: 0.15, horizonH: 12, closed4h: flat(90_000, 30, 4 * H), closed1d: flat(90_000, 20, 24 * H), events: [], narratives: [] as Narrative[] };
+  test("level, catalyst, narrative, rr; the HTF is flat so it does not count", () => {
+    const c = scoreEntry({ ...base, level: { coin: "BTC", px: 89_000, source: "thesis" }, events: [{ id: "cpi", name: "US CPI", kind: "cpi", t: NOW + 2 * H, impact: "high", source: "macro" }], narratives: [narrative()] });
+    expect(c.factors.level.ok).toBe(true);
+    expect(c.factors.catalyst.ok).toBe(true);
+    expect(c.factors.narrative.ok).toBe(true);
+    expect(c.factors.rr.ok).toBe(true);
+    expect(c.score).toBe(4);
+  });
+  test("a narrative whose likelier outcome goes the other way does not count", () => {
+    const c = scoreEntry({ ...base, level: null, narratives: [narrative({ odds: 0.3 })] });
+    expect(c.factors.narrative.ok).toBe(false);
+    expect(scoreEntry({ ...base, side: "short", stop: 90_000, target: 86_000, level: null, narratives: [narrative({ odds: 0.3 })] }).factors.narrative.ok).toBe(true);
+  });
+});
+
+describe("rungs", () => {
+  const conf = (score: number, catalyst = false, rr = false): Confidence => ({ score, factors: { level: { ok: true, why: "" }, catalyst: { ok: catalyst, why: "" }, htf: { ok: false, why: "" }, narrative: { ok: false, why: "" }, rr: { ok: rr, why: "" } } });
+  test("base from the score, +1 for catalyst and 3R, the win streak, no race steps", () => {
+    expect(pickRung(conf(2), [], 10_000).rung).toBe(1);
+    expect(pickRung(conf(4, true, true), [], 10_000).rung).toBe(4);
+    expect(pickRung(conf(3, true), [100, 200, 300], 10_000).rung).toBe(4);
+    expect(pickRung(conf(3, true), [5, -100], 10_000).rung).toBe(2); // the 5 is within 0.1% of equity: neutral, then a loss
+    expect(pickRung(conf(5, true, true), [100, 100], 10_000).rung).toBe(5);
+  });
+  test("risk share per rung, configurable", () => {
+    expect(rungScale(1)).toBe(DEFAULT_RISK_RUNGS[0]);
+    expect(rungScale(5, [0.2, 0.4, 0.6, 0.8, 1])).toBe(1);
+    expect(parseRungs("0.2,0.4,0.6,0.8,1")).toEqual([0.2, 0.4, 0.6, 0.8, 1]);
+    expect(parseRungs("1,0.5,1,1,1")).toBeNull();
+    expect(parseRungs("0.5,1.2,1,1,1")).toBeNull();
+    expect(qualityConfig({ DESK_QUALITY: "off" })).toBeNull();
+    expect(qualityConfig({ DESK_RISK_RUNGS: "0.3,0.5,0.7,0.9,1", DESK_MIN_CONFIDENCE: "3" })).toMatchObject({ rungs: [0.3, 0.5, 0.7, 0.9, 1], minConfidence: 3 });
+  });
+  test("a policy's riskRungs must be five non-decreasing fractions", () => {
+    const p = { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2 };
+    expect(parseAccount({ id: "a", label: "a", platform: "breakout", broker: "manual", plan: "pro", size: 10_000, stage: "eval", policy: { ...p, riskRungs: [0.5, 0.5, 1, 1, 1] } }).policy.riskRungs).toEqual([0.5, 0.5, 1, 1, 1]);
+    expect(() => parseAccount({ id: "a", label: "a", platform: "breakout", broker: "manual", plan: "pro", size: 10_000, stage: "eval", policy: { ...p, riskRungs: [1, 0.5] } })).toThrow("riskRungs");
+  });
+});
+
+describe("assessEntry", () => {
+  const b4 = flat(90_000, 30, 4 * H, 2_000); // swings 91,000 / 89,000
+  const candles = async (iv: "15m" | "4h" | "1d") => (iv === "15m" ? [bar(NOW - 30 * 60_000, 90_100, 89_900)] : iv === "4h" ? b4 : flat(90_000, 20, 24 * H, 2_000));
+  const base = { cfg: DEFAULT_QUALITY, coin: "BTC", side: "long" as const, orderType: "limit" as const, entry: 89_000, stop: 87_500, target: 94_000, mid: 90_000, mids: { BTC: 90_000 }, now: NOW, maxAwayPct: 4, candles, docs: [HTF], journal: "", events: [], narratives: [] };
+  test("his own setups pass untouched", async () => {
+    expect(await assessEntry({ ...base, source: "manual", entry: 89_777 })).toMatchObject({ ok: true, entry: 89_777, confidence: null });
+  });
+  test("the decider's limit off every level is refused with the nearest named", async () => {
+    const r = await assessEntry({ ...base, source: "agent", entry: 89_500 });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.why).toContain("sits at no real level");
+  });
+  test("a routine take off-level snaps to the nearest resting level", async () => {
+    const r = await assessEntry({ ...base, source: "routine", entry: 89_900 });
+    expect(r).toMatchObject({ ok: true, entry: 89_000 });
+    if (r.ok) expect(r.notes[0]).toContain("snapped");
+  });
+  test("a market entry must go with the BIAS", async () => {
+    const r = await assessEntry({ ...base, source: "agent", orderType: "market", entry: 90_000 });
+    expect(r.ok).toBe(false); // the HTF says BTC short
+    if (!r.ok) expect(r.why).toContain("BIAS, which is short");
+    const s = await assessEntry({ ...base, source: "agent", orderType: "market", side: "short", entry: 90_000, stop: 91_500, target: 85_000 });
+    expect(s.ok).toBe(true);
+  });
+  test("under the minimum confidence: refused with the missing factors", async () => {
+    const r = await assessEntry({ ...base, cfg: { ...DEFAULT_QUALITY, minConfidence: 4 }, source: "agent" });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.why).toContain("under the minimum 4");
+  });
+});
+
+describe("proposeOpen with quality on", () => {
+  const policy = { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2 };
+  const acct = (id: string, rungs?: number[]): DeskAccount => parseAccount({ id, label: id, platform: "breakout", broker: "manual", plan: "pro", size: 10_000, stage: "eval", policy: { ...policy, ...(rungs ? { riskRungs: rungs } : {}) } });
+  const state = (a: DeskAccount): LedgerState => ({ accountId: a.id, balance: a.size, equity: a.size, dayStartBalance: a.size, highWater: a.size, positions: [], pending: [], updatedAt: "", dayStartMs: 0, daysTraded: [], closed: [], history: [] });
+  test("the rung scales each account's risk by its own policy, and the ticket carries the score", async () => {
+    const accounts = [acct("full", [1, 1, 1, 1, 1]), acct("half", [0.5, 0.5, 0.5, 0.5, 0.5])];
+    const states = accounts.map(state);
+    const sent: Ticket[] = [];
+    let n = 0;
+    const radar: Radar = { at: NOW, universe: ["BTC"], ideas: [], features: {}, signals: [] };
+    const ctx: DeskCtx = {
+      accounts,
+      book: { states: () => states, has: () => false, record: (t) => states.find((s) => s.accountId === t.accountId)!.pending.push(t) },
+      broker: () => ({ kind: "manual", send: async (t) => { sent.push(t); return { status: "sent", detail: t.id }; } }),
+      market: { mids: async () => ({ BTC: 90_000 }), candles: async (_c, iv) => (iv === "1h" ? flat(90_000, 48, H, 600) : iv === "15m" ? [bar(NOW - 30 * 60_000, 90_100, 89_900)] : iv === "4h" ? flat(90_000, 30, 4 * H, 2_000) : flat(90_000, 20, 24 * H, 2_000)), radar: async () => radar },
+      guards: DEFAULT_GUARDS,
+      entries: { today: () => n, reserve: () => (n++, true), release: () => void n-- },
+      journal: () => {},
+      thesisFile: "/tmp/none/THESIS.md",
+      now: () => NOW,
+      quality: DEFAULT_QUALITY,
+      thesisDocs: () => [HTF],
+    };
+    const out = await proposeOpen(ctx, { coin: "BTC", side: "long", orderType: "limit", entry: 89_000, stop: 87_500, targets: [94_000], reason: "range low" });
+    expect(out).not.toContain("REFUSED");
+    const [full, half] = sent;
+    expect(full!.confidence).toBeGreaterThanOrEqual(2);
+    expect(full!.level).toBe(89_000);
+    expect(half!.riskUsd!).toBeCloseTo(full!.riskUsd! / 2, 0);
+    expect(full!.warnings.join()).toContain("rung R");
+  });
+});

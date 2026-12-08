@@ -1,7 +1,8 @@
 // The desk loop's pass over the setups inbox (inbox.ts), once per poll on Ample:
 //
 //   expire      a live setup past its expiry
-//   preview     size a new or edited setup for every target account (proposeOpen with nothing sent, nothing logged)
+//   preview     size a new or edited setup for every target account (proposeOpen with nothing sent; logged to the
+//               setups log only when the desk is dry)
 //               so he and the routine see entry, size, $ risk and room before anything fires
 //   near        an armed setup within SETUP_NEAR_PCT of its trigger wakes the "tradespace events" routine (a high
 //               desk_wake, which passes the watch's quiet hours) so it hydrates the setup before the trigger
@@ -81,6 +82,9 @@ export interface InboxDeps {
   perp?: (coin: string) => Promise<PerpCtx | null>;
   /** `--once`: read and decide nothing, write nothing. */
   inspect?: boolean;
+  /** Dry desk: each preview also goes to the setups log (status dry), so a setup posted to the inbox shows with the
+   * desk's other setups, on the main page and per account. */
+  logPreviews?: boolean;
 }
 
 /** Hyperliquid's asset context for one coin, read fresh (one call per trigger, never cached). */
@@ -208,7 +212,7 @@ function setupBroker(d: InboxDeps, modes: Record<string, AccountMode>, capPct: n
 async function preview(d: InboxDeps, s: ManualSetup): Promise<string[]> {
   const ctx: DeskCtx = {
     ...d.ctx,
-    setups: undefined,
+    setups: d.logPreviews && !d.inspect ? d.ctx.setups : undefined,
     journal: () => {},
     entries: { today: () => d.ctx.entries.today(), reserve: () => true, release: () => {} },
     broker: (a) => ({ kind: a.broker, send: async (t) => ({ status: "dry_run", detail: `${t.id}: preview` }) }),
