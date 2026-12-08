@@ -21,6 +21,10 @@ export const FRAME_MAX_CHARS = 8000;
 export const FRAME_HISTORY_KEY = "desk:frame:history";
 export const FRAME_HISTORY_MAX = 60;
 export const frameKey = (f: Frame) => `desk:frame:${f}`;
+/** An early-rewrite request for a frame: newer than the document, it makes the frame due now (the on-chain listener's
+ * strong alert against the LTF bias, src/onchain/store.ts). */
+export const earlyKey = (f: Frame) => `desk:frame:${f}:early`;
+export type EarlyRequest = { at: string; id: string; reason: string };
 
 export const FRAME_LABEL: Record<Frame, string> = { htf: "HTF (1d / 4h)", ltf: "LTF (1h / 15m)" };
 
@@ -45,8 +49,10 @@ export interface FrameView {
   every: string;
   /** Minutes since the last write; null when never written. */
   ageMin: number | null;
-  /** True when it was never written or is older than its cadence. */
+  /** True when it was never written, is older than its cadence, or an early rewrite was asked for since it was written. */
   due: boolean;
+  /** The early-rewrite request that made it due, when one did. */
+  early?: EarlyRequest;
 }
 
 /** Minutes between rewrites per frame, from DESK_HTF_EVERY / DESK_LTF_EVERY (timeframes such as "4h", "1h"). */
@@ -84,9 +90,10 @@ export async function readFrame(kv: Kv, f: Frame): Promise<FrameDoc | null> {
 export async function readFrames(kv: Kv, cadence: Record<Frame, number>, now: number): Promise<FrameView[]> {
   return Promise.all(
     FRAMES.map(async (f) => {
-      const doc = await readFrame(kv, f);
+      const [doc, req] = await Promise.all([readFrame(kv, f), kv.get(earlyKey(f)).catch(() => null) as Promise<EarlyRequest | null>]);
       const ageMin = doc ? Math.max(0, Math.round((now - Date.parse(doc.at)) / 60_000)) : null;
-      return { frame: f, label: FRAME_LABEL[f], doc, every: formatTimeframe(cadence[f]), ageMin, due: ageMin == null || ageMin >= cadence[f] };
+      const early = req && typeof req.at === "string" && typeof req.id === "string" && (!doc || Date.parse(req.at) > Date.parse(doc.at)) ? req : undefined;
+      return { frame: f, label: FRAME_LABEL[f], doc, every: formatTimeframe(cadence[f]), ageMin, due: ageMin == null || ageMin >= cadence[f] || !!early, ...(early ? { early } : {}) };
     }),
   );
 }
@@ -121,9 +128,13 @@ export function framesText(v: readonly FrameView[], max = 1600): string {
 export function dueKeys(v: readonly FrameView[], cadence: Record<Frame, number>, now: number): Array<{ frame: Frame; key: string; reason: string }> {
   return v
     .filter((x) => x.due)
-    .map((x) => ({
-      frame: x.frame,
-      key: `thesis:${x.frame}:${Math.floor(now / (cadence[x.frame] * 60_000))}`,
-      reason: `${x.label} thesis ${x.doc ? `last written ${x.ageMin}m ago` : "never written"}: rewrite due (every ${x.every})`,
-    }));
+    .map((x) =>
+      x.early
+        ? { frame: x.frame, key: `thesis:${x.frame}:early:${x.early.id}`, reason: `${x.label} thesis: early rewrite asked (${x.early.reason})` }
+        : {
+            frame: x.frame,
+            key: `thesis:${x.frame}:${Math.floor(now / (cadence[x.frame] * 60_000))}`,
+            reason: `${x.label} thesis ${x.doc ? `last written ${x.ageMin}m ago` : "never written"}: rewrite due (every ${x.every})`,
+          },
+    );
 }

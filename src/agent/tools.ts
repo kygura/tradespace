@@ -124,10 +124,10 @@ export const TOOLS: Tool[] = [
   {
     name: "signals_list",
     title: "List radar signals",
-    description: "The watch's signal queue, newest first: each fired signal with its id, time, severity, coin, kind, text, reviewedAt and payload (the event, the asset, the coin's snapshot, the open narratives on it), plus the latest regime and account profiles. Desk events share the queue (kind idea, idea_below_bar, order_proposed, order_placed, order_failed, executor_halted, thesis_break or scan_unsaved; payload.detail holds what their writer knew). `unreviewed` keeps only those not yet acked; `brief` leaves out the payloads.",
+    description: "The watch's signal queue, newest first: each fired signal with its id, time, severity, coin, kind, text, reviewedAt and payload (the event, the asset, the coin's snapshot, the open narratives on it), plus the latest regime and account profiles. Desk events share the queue (kind idea, idea_below_bar, order_proposed, order_placed, order_failed, executor_halted, thesis_break or scan_unsaved; payload.detail holds what their writer knew). `unreviewed` keeps only those not yet acked; `brief` leaves out the payloads. `recordOnly` lists instead the on-chain listener's recorded alerts (kind onchain: an outsized Hyperliquid position, payload.detail the address, side, size, checks and facts), which are queued already reviewed and never wake while they earn their record.",
     scope: "journal:read",
     readOnly: true,
-    inputSchema: obj({ unreviewed: { type: "boolean" }, limit: { type: "integer", minimum: 1, maximum: QUEUE_MAX, description: "Default 50." }, brief: { type: "boolean" } }),
+    inputSchema: obj({ unreviewed: { type: "boolean" }, limit: { type: "integer", minimum: 1, maximum: QUEUE_MAX, description: "Default 50." }, brief: { type: "boolean" }, recordOnly: { type: "boolean" } }),
     run: (a, c) => listSignals(c.kv, a),
   },
   {
