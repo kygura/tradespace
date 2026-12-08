@@ -177,7 +177,8 @@ export function narrativeCandidates(s: CoinSnapshot, ns: Narrative[], now: numbe
     const expected = expectedMove(n, s.coin);
     const { near, daysLeft } = nearing(n, now, cfg);
     if (!expected || !near) continue;
-    const ls = s.longShort.binanceAccounts;
+    const ls = s.longShort.accounts ?? s.longShort.binanceAccounts;
+    const lsVenue = s.longShort.accounts != null ? (s.longShort.accountsVenue ?? "binance") : "binance";
     // Crowded the other way: for an expected rise, shorts crowded (funding below crowdShortApr, accounts tilted short);
     // for an expected fall, longs crowded.
     const fundingCrowded = expected === "up" ? s.funding.hl <= cfg.crowdShortApr : s.funding.hl >= cfg.crowdLongApr;
@@ -187,7 +188,7 @@ export function narrativeCandidates(s: CoinSnapshot, ns: Narrative[], now: numbe
     const severity: Severity = soon && fundingCrowded && lsCrowded ? "high" : "medium";
     const crowd = expected === "up" ? "shorts" : "longs";
     const when = n.nearing ? "a tell has shown" : daysLeft == null ? "no date" : daysLeft < 0 ? `${Math.round(-daysLeft)}d overdue` : `${daysLeft.toFixed(1)}d left`;
-    const parts = [fundingCrowded ? `HL funding ${s.funding.hl.toFixed(0)}% APR` : null, lsCrowded ? `Binance accounts L/S ${ls!.toFixed(2)}` : null].filter(Boolean);
+    const parts = [fundingCrowded ? `HL funding ${s.funding.hl.toFixed(0)}% APR` : null, lsCrowded ? `${lsVenue[0]!.toUpperCase()}${lsVenue.slice(1)} accounts L/S ${ls!.toFixed(2)}` : null].filter(Boolean);
     out.push({
       key: `${s.coin}|narrative_crowded|${n.slug}`,
       coin: s.coin,

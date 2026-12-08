@@ -77,9 +77,9 @@ export const METRICS = [
   "oi_1h", // % OI change (Hyperliquid in coins, else the CEX one)
   "oi_4h",
   "oi_24h",
-  "ls_accounts", // Binance account long/short ratio
+  "ls_accounts", // account long/short ratio: OKX, else Binance, else Bybit (snapshot.longShort.accountsVenue)
   "ls_top", // Binance top-trader position ratio
-  "taker_buy_1h", // Binance taker buy share of volume, %
+  "taker_buy_1h", // taker buy share of volume, %: Hyperliquid trades, else OKX, else Binance
   "taker_buy_4h",
   "liq_long_1h_usd", // OKX liquidations, USD
   "liq_short_1h_usd",

@@ -25,6 +25,17 @@ const kinds = (f: ReturnType<typeof forcedOf>) => f.pressure.map((p) => p.kind);
 const longs = (over: Partial<ForcedInput> = {}, snapOver: Parameters<typeof snap>[0] = {}): ForcedInput => ({ ...base(over), snap: snap({ mark: 102, ...snapOver }) });
 
 describe("trapped side and crowding", () => {
+  test("the accounts ratio comes from the venue the watch picked (OKX on Ample), with its own source and time", () => {
+    const i = base();
+    const at = "2026-12-08T16:00:00.000Z";
+    i.snap = { ...i.snap, longShort: { accounts: 0.6, accountsVenue: "okx", okxAccounts: 0.6, binanceAccounts: null, binanceTop: null, bybitAccounts: null }, sources: { longShort: { venue: "okx", at } } };
+    const c = crowdingOf(i);
+    expect(c.parts).toContain("OKX accounts L/S 0.6");
+    const s = c.src.find((x) => x.venue === "okx")!;
+    expect(s.at).toBe(at);
+    expect(c.signed).toBeLessThan(0);
+  });
+
   test("a neutral tick is trapped nowhere and never breaking", () => {
     const f = forcedOf(base());
     expect(f.trappedSide).toBe("none");

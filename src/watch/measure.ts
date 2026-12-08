@@ -29,6 +29,17 @@ export function pushRing(ring: OiPoint[] | undefined, t: number, oi: number): Oi
   return out;
 }
 
+export const HOURLY_MS = 7 * 24 * H + 2 * H;
+
+/** Hyperliquid OI once per UTC hour: the first tick of an hour adds a sample stamped at the hour's start (the hourly
+ * series a CEX publishes); later ticks of that hour change nothing. Keeps 7 days and 2 hours. */
+export function pushHourly(series: OiPoint[] | undefined, t: number, oi: number): OiPoint[] {
+  const hour = Math.floor(t / H) * H;
+  const out = (series ?? []).filter((p) => p.t > t - HOURLY_MS && p.t <= hour);
+  if (oi > 0 && out.at(-1)?.t !== hour) out.push({ t: hour, oi });
+  return out;
+}
+
 /** % change of price from the close `ms` before the last close. Bars sorted oldest first. */
 function priceChange(bars: Bar[], mark: number, ms: number, now: number): number | null {
   const at = now - ms;
@@ -298,6 +309,10 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
   const closed1h = raw.bars1h.filter((b) => b.t + 3_600_000 <= now);
   const moves = movesOf(raw, market?.raw ?? null, now, market?.coin ?? null, session);
   const sz = session ? { m15: sessionBarZ(raw, raw.bars15m, now, 15 * M), h1: sessionBarZ(raw, raw.bars1h, now, H) } : null;
+  const others = Object.fromEntries(Object.entries(raw.perVenue ?? {}).flatMap(([v, r]) => (v !== "okx" && r.apr != null && Number.isFinite(r.apr) ? [[v, r.apr]] : [])));
+  const all = [...venues, ...Object.values(others)];
+  const hlUsd = Math.round(raw.hlOi * mark);
+  const venuesUsd: Record<string, number> = { hyperliquid: hlUsd, ...Object.fromEntries(Object.entries(raw.perVenue ?? {}).flatMap(([v, r]) => (r.oiUsd != null && r.oiUsd > 0 ? [[v, r.oiUsd]] : []))) };
   const oi = { h1: hl.h1 ?? cex?.h1 ?? null, h4: hl.h4 ?? cex?.h4 ?? null, h24: hl.h24 ?? cex?.h24 ?? null };
   return {
     coin: raw.coin,
@@ -312,10 +327,13 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
     },
     z: sz ? { m15: sz.m15.z, h1: sz.h1.z } : { m15: lastReturnZ(raw.bars15m, now, 15 * M), h1: lastReturnZ(raw.bars1h, now, H) },
     ...(sz ? { gapPct: { m15: sz.m15.gap, h1: sz.h1.gap } } : {}),
-    funding: { hl: hlApr, binance: raw.funding.binance, bybit: raw.funding.bybit, okx: raw.funding.okx, spread: venues.length > 1 ? round(Math.max(...venues) - Math.min(...venues), 2) : null },
+    funding: { hl: hlApr, binance: raw.funding.binance, bybit: raw.funding.bybit, okx: raw.funding.okx, spread: venues.length > 1 ? round(Math.max(...venues) - Math.min(...venues), 2) : null,
+      ...(Object.keys(others).length ? { others, spreadAll: all.length > 1 ? round(Math.max(...all) - Math.min(...all), 2) : null } : {}),
+    },
     oi: {
       hlCoins: raw.hlOi,
-      hlUsd: Math.round(raw.hlOi * mark),
+      hlUsd,
+      ...(raw.perVenue ? { venuesUsd, totalUsd: Object.values(venuesUsd).reduce((a, b) => a + b, 0) } : {}),
       hl,
       cex,
       ...oi,
@@ -329,5 +347,6 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
     moves,
     crowd: crowdOf(raw.hlFundingHourly, raw.fundingHist, raw.cexOi1h, moves.z.h24),
     trap: trapOf({ bars1h: raw.bars1h, mark, now, oiChangePct: oi.h24, fundingHist: raw.fundingHist, premiumHist: raw.premiumHist }),
+    ...(raw.sources ? { sources: raw.sources } : {}),
   };
 }

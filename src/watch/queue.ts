@@ -30,8 +30,9 @@ export type SignalPayload = { event: RadarEvent; asset: unknown; snapshot: unkno
  * macro gate read changed (src/goals/gate-log.ts); `goal_check`: a check on a goal's node went true or false, and
  * `goal_review`: a goal's nodes came due for review (src/goals/recheck.ts); `desk_wake`: the desk loop's own wake in routine
  * mode (a fill, a move against the ATR, a stop or target in reach, a runaway entry; src/desk/loop.ts); `wire_shock`: a
- * shock headline on the public wire feeds (src/watch/wire.ts). */
-export const DESK_KINDS = ["idea", "idea_below_bar", "order_proposed", "order_placed", "order_failed", "executor_halted", "thesis_break", "scan_unsaved", "gate_change", "goal_check", "goal_review", "window", "manual_order", "limit_breach", "desk_wake", "wire_shock"] as const;
+ * shock headline on the public wire feeds (src/watch/wire.ts); `onchain`: an outsized Hyperliquid position the on-chain
+ * listener recorded (src/onchain/), queued reviewed and `recordOnly` until a check earns the right to wake. */
+export const DESK_KINDS = ["idea", "idea_below_bar", "order_proposed", "order_placed", "order_failed", "executor_halted", "thesis_break", "scan_unsaved", "gate_change", "goal_check", "goal_review", "window", "manual_order", "limit_breach", "desk_wake", "wire_shock", "onchain"] as const;
 export type DeskKind = (typeof DESK_KINDS)[number];
 /** A desk event's payload: what its writer knew (`detail`), no event or snapshot. */
 export type DeskPayload = { event?: undefined; snapshot?: undefined; generatedAt: string; detail: unknown };
@@ -52,6 +53,9 @@ export type QueuedSignal = {
   /** How many wakes carried it (absent: none), and when the last one went: the drain backs off per carry (wake.ts). */
   wakes?: number;
   wokeAt?: string | null;
+  /** Recorded, not for review: queued already reviewed, so no wake carries it and the unreviewed list leaves it out;
+   * GET /api/v1/signals lists it only with `recordOnly=1` (the on-chain listener's alerts while they earn their record). */
+  recordOnly?: boolean;
   payload: SignalPayload | DeskPayload;
 };
 /** `lastWakeAt`: the last wake sent (recorded before the call goes), shared by every watch process (Fly after a restart,
@@ -77,8 +81,9 @@ export const isDeskKind = (kind: string): kind is DeskKind => (DESK_KINDS as rea
 
 /** One desk event as a queue item, unreviewed, its text on one line (the wake gives each item one line). `id` defaults to the signal-file form (time, coin, kind); a writer that
  * may send the same event twice passes a stable one, and the queue keeps the first. */
-export function deskItem(x: { kind: DeskKind; severity: Severity; coin: string; text: string; at: string; detail: unknown; id?: string }): QueuedSignal {
-  return { id: x.id ?? signalId({ t: x.at, coin: x.coin, kind: x.kind }), ts: x.at, severity: x.severity, coin: x.coin, kind: x.kind, text: x.text.trim().replace(/\s*\n\s*/g, " · "), blocked: false, reviewedAt: null, payload: { generatedAt: x.at, detail: x.detail } };
+export function deskItem(x: { kind: DeskKind; severity: Severity; coin: string; text: string; at: string; detail: unknown; id?: string; recordOnly?: boolean }): QueuedSignal {
+  const item: QueuedSignal = { id: x.id ?? signalId({ t: x.at, coin: x.coin, kind: x.kind }), ts: x.at, severity: x.severity, coin: x.coin, kind: x.kind, text: x.text.trim().replace(/\s*\n\s*/g, " · "), blocked: false, reviewedAt: null, payload: { generatedAt: x.at, detail: x.detail } };
+  return x.recordOnly ? { ...item, reviewedAt: x.at, recordOnly: true } : item;
 }
 
 const isQueue = (v: unknown): v is SignalQueue => !!v && typeof v === "object" && Array.isArray((v as SignalQueue).items);
@@ -346,7 +351,9 @@ export async function listSignals(kv: Kv, args: Record<string, unknown>) {
   const flag = (v: unknown) => v === true || v === "1" || v === "true";
   const limit = Math.min(QUEUE_MAX, Math.max(1, Math.floor(Number(args.limit ?? 50)) || 50));
   const pending = unreviewed(queue.items);
-  const items = (flag(args.unreviewed) ? pending : queue.items).slice(0, limit).map((x) => view(x, flag(args.brief)));
+  // Record-only items (the on-chain listener's, while they earn their record) only when asked for.
+  const listed = flag(args.recordOnly) ? queue.items.filter((x) => x.recordOnly) : queue.items.filter((x) => !x.recordOnly);
+  const items = (flag(args.unreviewed) ? pending : listed).slice(0, limit).map((x) => view(x, flag(args.brief)));
   return { items, unreviewed: pending.length, total: queue.items.length, regime: flag(args.brief) ? undefined : queue.regime, profiles: flag(args.brief) ? undefined : queue.profiles, updatedAt: queue.updatedAt };
 }
 

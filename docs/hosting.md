@@ -70,8 +70,11 @@ set `PUBLIC_URL`; pass it with the other env on every deploy.
 Each block in `ample.toml` that is commented out still runs somewhere else. Uncomment it only after the old one
 is stopped:
 
-1. Radar watch: stop the Fly app (`fly scale count 0 -a tradespace-radar-watch`), copy its volume's `state/`, then
-   enable `[services.watch]`. Point `.github/workflows/watch.yml`'s health check at the new URL or retire it.
+1. Radar watch: it moves to Ample, Hyperliquid first; the Fly app stays as the CEX feed (Binance and Bybit refuse
+   US addresses; about $2 a month). Order in docs/radar-watch.md "Cutover to Ample": shadow run, Fly to
+   `RADAR_ROLE=cexfeed`, the Ample watch live, `WATCH_HEALTH_URL` to its `/healthz`. Fly's `state/` need not be copied:
+   the dedupe marks, breadth and novelty state are reseeded from the store, and the OI history refills (OKX covers
+   the gap).
 2. Give the watch its own volume (`[volumes.state] service = "watch"`; Ample binds a volume to one service).
 3. Crons from GitHub Actions: disable the workflow, then enable the matching `[jobs.*]`.
 4. Journal/API: enable `[services.journal]` and move the Vercel crons to jobs; the web UI stays on Vercel (or is

@@ -59,7 +59,7 @@ export function metricOf(s: CoinSnapshot, m: Metric): number | null {
     case "oi_1h": return s.oi.h1;
     case "oi_4h": return s.oi.h4;
     case "oi_24h": return s.oi.h24;
-    case "ls_accounts": return s.longShort.binanceAccounts;
+    case "ls_accounts": return s.longShort.accounts ?? s.longShort.binanceAccounts;
     case "ls_top": return s.longShort.binanceTop;
     case "taker_buy_1h": return s.takerBuyPct.h1;
     case "taker_buy_4h": return s.takerBuyPct.h4;

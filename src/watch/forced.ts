@@ -169,9 +169,15 @@ export function crowdingOf(i: ForcedInput, cfg: ForcedConfig = DEFAULT_FORCED): 
   if (Number.isFinite(apr)) parts.push({ v: clamp(apr / cfg.fundingExtremeApr, -1, 1), w: 1, why: `HL funding ${pct(apr)} APR`, src: src("funding APR % (metaAndAssetCtxs)", "hyperliquid", at, apr) });
   if (s.crowd) parts.push({ v: clamp((s.crowd.fundingPctile - 0.5) * 2, -1, 1), w: 1, why: `funding at the ${Math.round(s.crowd.fundingPctile * 100)}th pctile of 7d`, src: src(`funding percentile over ${s.crowd.hours.funding}h of hourly settlements (measure.ts crowdOf)`, "hyperliquid", at, s.crowd.fundingPctile) });
   if (s.trap) parts.push({ v: REGIME_LEAN[s.trap.regime], w: 1, why: `flow ${s.trap.regime.replace(/_/g, " ")}`, src: src("flow regime from price, OI, funding, premium and volume over 24h (trap.ts)", "hyperliquid", at, s.trap.regime) });
-  const ls = s.longShort.binanceAccounts;
+  // The accounts ratio the watch picked (OKX first, then Binance, then Bybit; collect.ts), Binance's on older snapshots.
+  const lsVenue = s.longShort.accounts != null ? (s.longShort.accountsVenue ?? "binance") : "binance";
+  const ls = s.longShort.accounts ?? s.longShort.binanceAccounts;
+  const lsName = { okx: "OKX", binance: "Binance", bybit: "Bybit" }[lsVenue];
+  const lsEndpoint = { okx: "rubik long-short-account-ratio 5m", binance: "globalLongShortAccountRatio 5m", bybit: "account-ratio 5min" }[lsVenue];
+  const lsAt = s.sources?.longShort?.at ?? at;
+  const lsSrcVenue = s.sources?.longShort?.venue ?? lsVenue;
   // Retail account ratios sit above 1 most of the time: a half weight and a wide scale (4:1 reads as fully long).
-  if (ls != null && ls > 0) parts.push({ v: clamp(Math.log(ls) / Math.log(4), -1, 1), w: 0.5, why: `Binance accounts L/S ${round(ls, 2)}`, src: src("globalLongShortAccountRatio 5m", "binance", at, ls) });
+  if (ls != null && ls > 0) parts.push({ v: clamp(Math.log(ls) / Math.log(4), -1, 1), w: 0.5, why: `${lsName} accounts L/S ${round(ls, 2)}`, src: src(lsEndpoint, lsSrcVenue, lsAt, ls) });
   const build = oiBuild(i, cfg);
   if (build) parts.push({ v: clamp((build.dir === "up" ? 1 : -1) * (build.oiPct / (3 * cfg.oiBuildPct)), -1, 1), w: 1, why: `OI ${pct(build.oiPct)} in coins over ${cfg.oiBuildWindow} with price ${build.dir}`, src: build.src });
   const w = parts.reduce((a, p) => a + p.w, 0);

@@ -48,11 +48,13 @@ DESK_DRY = "1"
 KV_REST_API_URL = { secret = true }
 KV_REST_API_TOKEN = { secret = true }
 
-# The radar watch: fixed-code measurement every 5 minutes, signals on the queue, the routine woken through its API
-# trigger (CLAUDE_ROUTINE_TOKEN). It runs on Fly today (tradespace-radar-watch). Cutover, in this order, so the routine is
-# never woken from two places: scale Fly to 0 (fly-scale.yml), uncomment this block and its volume, deploy with
-# PUBLIC_URL set to the watch's own ample.run address (Ample does not set it; without it the watch sleeps when idle),
-# then set the repo variable WATCH_HEALTH_URL to <that address>/healthz so the Actions fallback checks Ample, not Fly.
+# The radar watch: fixed-code measurement every 5 minutes, Hyperliquid first, signals on the queue, the routine woken
+# through its API trigger (CLAUDE_ROUTINE_TOKEN). It runs on Fly today (tradespace-radar-watch); Fly stays afterwards
+# as the CEX feed (RADAR_ROLE=cexfeed), since Binance and Bybit refuse Ample's US address. Cutover in
+# docs/radar-watch.md "Cutover to Ample". Like the on-chain listener, it is started by hand on the desk's server
+# (git clone + ample_service_start) rather than from this file, which would rename the desk's app; this block is the
+# record of its settings. PUBLIC_URL is its own ample.run address (without it the watch sleeps when idle);
+# RADAR_SHADOW = "1" for the shadow run, removed at the cutover.
 # Public only for the health check: /healthz answers {ok, ageSec} and nothing else.
 # [volumes.watchstate]
 # service = "watch"
@@ -76,6 +78,32 @@ KV_REST_API_TOKEN = { secret = true }
 # KV_REST_API_TOKEN = { secret = true }
 # CLAUDE_ROUTINE_TOKEN = { secret = true }
 # RADAR_GITHUB_TOKEN = { secret = true }
+
+# The on-chain listener (docs/onchain.md): one websocket to Hyperliquid's trades, outsized positions recorded and graded
+# in the signal queue. Hyperliquid answers from Ample's US address, so it does not wait for the radar watch. Record-only
+# (ONCHAIN = "record"): it never wakes the desk. Commented out because a second service renames the desk's app on
+# both hosts ("tradespace" becomes "tradespace-desk"; the Outpost drill shows it), and on Ample that would start a
+# second desk loop next to the live one. Until the desk's app name is pinned, the listener runs as a hands-on service
+# on the desk's server (docs/onchain.md, "Running it"). Public only for the health check: /healthz answers {ok, ageSec}.
+# [volumes.onchainstate]
+# service = "onchain"
+# mount_path = "/data"
+#
+# [services.onchain]
+# path = "."
+# kind = "web"
+# public = true
+# health_path = "/healthz"
+# install = "bun install --frozen-lockfile --production"
+# build = "true"
+# start = "mkdir -p /data/state && bun run onchain"
+#
+# [services.onchain.env]
+# ONCHAIN = "record"
+# ONCHAIN_STATE_DIR = "/data/state"
+# PUBLIC_URL = "https://<onchain>.ample.run"
+# KV_REST_API_URL = { secret = true }
+# KV_REST_API_TOKEN = { secret = true }
 
 # The journal, agent API and MCP (today on Vercel). The web UI stays on Vercel until the monolith serves it.
 # [services.journal]
