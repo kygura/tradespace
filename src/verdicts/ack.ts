@@ -6,6 +6,7 @@ import { InputError } from "../core/risk.ts";
 import type { Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import { QUEUE_MAX, ackSignals, readQueue, updateQueue } from "../watch/queue.ts";
+import { hlMarkets, loadAssets } from "../watch/assets.ts";
 import { VerdictSchema, levelProblem, liveMarks, recordVerdicts, toRecord, type VerdictRecord } from "./record.ts";
 
 const SignalId = z.string().min(1).max(120);
@@ -47,7 +48,7 @@ export type AckResult = {
  * Marks ids reviewed. With `verdicts`, first checks each against the queue and the live mark (a kill on the wrong side,
  * an id not in the queue or no mark refuses the whole ack: nothing is acked or recorded), then records them, then acks.
  */
-export async function ackSignalIds(kv: Kv, args: Record<string, unknown>, now: number, opts: { fetch?: Fetch } = {}): Promise<AckResult> {
+export async function ackSignalIds(kv: Kv, args: Record<string, unknown>, now: number, opts: { fetch?: Fetch; env?: Record<string, string | undefined>; markets?: Record<string, string> } = {}): Promise<AckResult> {
   const { ids, verdicts } = parseAck(args);
   const at = new Date(now).toISOString();
   let recorded: { recorded: string[]; already: string[] } | undefined;
@@ -55,7 +56,10 @@ export async function ackSignalIds(kv: Kv, args: Record<string, unknown>, now: n
     const { queue } = await readQueue(kv);
     const byId = new Map(queue.items.map((x) => [x.id, x]));
     const answered = Object.entries(verdicts);
-    const marks = await liveMarks([...new Set(answered.flatMap(([id]) => (byId.has(id) ? [byId.get(id)!.coin] : [])))], opts.fetch);
+    const coins = [...new Set(answered.flatMap(([id]) => (byId.has(id) ? [byId.get(id)!.coin] : [])))];
+    // A stock perp is queued under its symbol ("META") and priced under its HIP-3 market ("xyz:META").
+    const markets = opts.markets ?? (coins.length ? hlMarkets(await loadAssets(opts.env ?? {}, opts.fetch)) : {});
+    const marks = await liveMarks(coins, opts.fetch, markets);
     const errors: NonNullable<AckResult["errors"]> = [];
     const recs: VerdictRecord[] = [];
     for (const [id, v] of answered) {

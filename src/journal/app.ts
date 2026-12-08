@@ -887,7 +887,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     if (path === "/api/signals" && method === "GET") return json(await listSignals(journal.kv, Object.fromEntries(new URL(req.url).searchParams)));
     if (path === "/api/signals/ack" && method === "POST") {
       try {
-        const r = await ackSignalIds(journal.kv, ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>, Date.now(), { fetch: deps.agent?.fetch });
+        const r = await ackSignalIds(journal.kv, ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>, Date.now(), { fetch: deps.agent?.fetch, env });
         return json(r, r.status === "refused" ? 422 : 200);
       } catch (e) {
         if (e instanceof InputError) return bad(e.message);

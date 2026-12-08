@@ -116,17 +116,25 @@ export async function recordVerdicts(kv: Kv, recs: VerdictRecord[], at: string):
   throw new Error("the verdict record kept changing; retry");
 }
 
-/** Live marks from Hyperliquid: allMids for the main perps, one metaAndAssetCtxs per HIP-3 dex ("xyz:NVDA"). A venue
+/** Live marks from Hyperliquid, keyed by the coin as asked: allMids for the main perps, one metaAndAssetCtxs per HIP-3
+ * dex ("xyz:NVDA"). The queue names a stock perp by its symbol ("META"), so `markets` (radar/assets.json, symbol to
+ * market) maps it to the market it is priced under first; a coin it does not name is read as its own market. A venue
  * that fails leaves its coins null; never throws. */
-export async function liveMarks(coins: string[], fetchFn?: Fetch): Promise<Record<string, number | null>> {
+export async function liveMarks(coins: string[], fetchFn?: Fetch, markets: Record<string, string> = {}): Promise<Record<string, number | null>> {
   const out: Record<string, number | null> = Object.fromEntries(coins.map((c) => [c, null]));
-  const main = coins.filter((c) => !c.includes(":"));
-  const dexes = [...new Set(coins.filter((c) => c.includes(":")).map((c) => c.split(":")[0]!))];
+  const market = new Map(coins.map((c) => [c, markets[c] ?? c]));
+  const main = coins.filter((c) => !market.get(c)!.includes(":"));
+  const dexes = [...new Set(coins.map((c) => market.get(c)!).filter((m) => m.includes(":")).map((m) => m.split(":")[0]!))];
   await Promise.all([
     main.length
-      ? hlMids(fetchFn).then((m) => main.forEach((c) => (out[c] = m[c] ?? null)), () => undefined)
+      ? hlMids(fetchFn).then((m) => main.forEach((c) => (out[c] = m[market.get(c)!] ?? null)), () => undefined)
       : null,
-    ...dexes.map((dex) => hlContexts(fetchFn, dex).then((ctxs) => ctxs.forEach((x) => x.coin in out && (out[x.coin] = x.mark)), () => undefined)),
+    ...dexes.map((dex) =>
+      hlContexts(fetchFn, dex).then((ctxs) => {
+        const px = new Map(ctxs.map((x) => [x.coin, x.mark]));
+        for (const c of coins) if (px.has(market.get(c)!)) out[c] = px.get(market.get(c)!)!;
+      }, () => undefined),
+    ),
   ]);
   return out;
 }

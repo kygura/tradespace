@@ -165,7 +165,7 @@ export const TOOLS: Tool[] = [
       },
       ["ids"],
     ),
-    run: (a, c) => ackSignalIds(c.kv, a, (c.now ?? Date.now)(), { fetch: c.fetch }),
+    run: (a, c) => ackSignalIds(c.kv, a, (c.now ?? Date.now)(), { fetch: c.fetch, env: c.env }),
   },
   {
     name: "verdicts_list",
