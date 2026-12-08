@@ -96,3 +96,100 @@ describe("the agent routes", async () => {
     expect((await call("/api/v1/frames/weekly", { method: "PUT", json: { markdown: DOC, reason: "x" } })).status).toBe(400);
   });
 });
+
+describe("the Glassnode source block", async () => {
+  const { readSources, sourcesText, writeSource, SOURCE_STALE_MIN, earlyKey } = await import("../src/desk/frames.ts");
+  const WEEK = {
+    source: "glassnode",
+    week: "Week 49, 2026",
+    title: "The Week On-chain",
+    url: "https://research.glassnode.com/the-week-onchain-week-49-2026/",
+    messageId: "abc123",
+    emailAt: "2026-12-08T11:01:00Z",
+    dataAsOf: "2026-12-08T09:00:00Z",
+    read: "condensed",
+    stance: "neutral",
+    levels: [
+      { label: "realized price", price: 51700, kind: "resistance" },
+      { label: "sweep zone", price: 37900, hi: 40400, kind: "liquidity" },
+    ],
+    flows: [{ label: "exchange net flow", value: "+67K BTC in" }],
+    summary: "Range 41K to 51.7K; neutral until one side breaks.",
+  };
+
+  test("stored with its provenance, read back, and carried in the snapshot text", async () => {
+    const kv = new MemoryKv();
+    const d = await writeSource(kv, WEEK, "agent", NOW);
+    expect(d.earlyHtf).toBe(true);
+    const [v] = await readSources(kv, NOW);
+    expect(v).toMatchObject({ source: "glassnode", stale: false, ageMin: 180 });
+    const t = sourcesText([v!]);
+    expect(t).toContain("glassnode Week 49, 2026 (condensed read of https://research.glassnode.com/the-week-onchain-week-49-2026/, data as of 2026-12-08T09:00Z): neutral");
+    expect(t).toContain("sweep zone 37,900-40,400 (liquidity)");
+    expect(t).toContain("exchange net flow +67K BTC in");
+  });
+
+  test("a new week asks for an early HTF rewrite once; the same week again does not", async () => {
+    const kv = new MemoryKv();
+    const cad = frameCadence({});
+    await writeFrame(kv, { frame: "htf", markdown: DOC, reason: "before the report" }, "agent", NOW - 10 * MIN);
+    expect((await readFrames(kv, cad, NOW))[0]!.due).toBe(false);
+    await writeSource(kv, WEEK, "agent", NOW);
+    const htf = (await readFrames(kv, cad, NOW + MIN))[0]!;
+    expect(htf.due).toBe(true);
+    expect(htf.early!.reason).toBe("new glassnode report, Week 49, 2026");
+    await writeFrame(kv, { frame: "htf", markdown: DOC, reason: "rebuilt on Week 49" }, "agent", NOW + 2 * MIN);
+    expect((await writeSource(kv, { ...WEEK, summary: "fixed a typo" }, "agent", NOW + 3 * MIN)).earlyHtf).toBe(false);
+    expect((await readFrames(kv, cad, NOW + 4 * MIN))[0]!.due).toBe(false);
+    expect(((await kv.get(earlyKey("htf"))) as { id: string }).id).toBe("glassnode:2026-12-08T09:00:00.000Z");
+  });
+
+  test("stale after eight days of data; an older report than the stored one is refused", async () => {
+    const kv = new MemoryKv();
+    await writeSource(kv, WEEK, "agent", NOW);
+    const later = Date.parse(WEEK.dataAsOf) + (SOURCE_STALE_MIN + 1) * MIN;
+    const [v] = await readSources(kv, later);
+    expect(v!.stale).toBe(true);
+    expect(sourcesText([v!])).toContain("STALE");
+    await expect(writeSource(kv, { ...WEEK, week: "Week 48, 2026", dataAsOf: "2026-12-01T09:00:00Z" }, "agent", NOW)).rejects.toBeInstanceOf(InputError);
+  });
+
+  test("bad provenance or numbers are input errors and store nothing", async () => {
+    const kv = new MemoryKv();
+    const bad = [
+      { ...WEEK, url: "http://research.glassnode.com/x" },
+      { ...WEEK, url: "https://glassnode.example.com/x" },
+      { ...WEEK, dataAsOf: "last monday" },
+      { ...WEEK, dataAsOf: "2026-12-20T00:00:00Z" },
+      { ...WEEK, read: "skimmed" },
+      { ...WEEK, levels: [] },
+      { ...WEEK, levels: [{ label: "x", price: 0, kind: "support" }] },
+      { ...WEEK, levels: [{ label: "x", price: 40000, hi: 39000, kind: "range" }] },
+      { ...WEEK, levels: [{ label: "x", price: 40000, kind: "moon" }] },
+      { ...WEEK, flows: [{ label: "x" }] },
+      { ...WEEK, summary: " " },
+    ];
+    for (const b of bad) await expect(writeSource(kv, b, "agent", NOW)).rejects.toBeInstanceOf(InputError);
+    expect((await readSources(kv, NOW))[0]!.doc).toBeNull();
+  });
+});
+
+describe("the Glassnode route", async () => {
+  const { createApp } = await import("../src/journal/app.ts");
+  const { Journal } = await import("../src/journal/store.ts");
+  const ENV_KEY = "k".repeat(16) + "0123456789abcdef";
+  const kv = new MemoryKv();
+  const app = createApp({ env: { THESIS_AGENT_KEY: ENV_KEY }, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW } });
+  const call = (path: string, init: { method?: string; json?: unknown } = {}) =>
+    app(new Request(`https://desk.example${path}`, { method: init.method ?? "GET", headers: { authorization: `Bearer ${ENV_KEY}` }, body: init.json === undefined ? undefined : JSON.stringify(init.json) }));
+
+  test("the routine's key stores the report and reads it back with the frames; a bad one is a 400", async () => {
+    const body = { week: "Week 49, 2026", title: "The Week On-chain", url: "https://research.glassnode.com/the-week-onchain-week-49-2026/", emailAt: "2026-12-08T11:01:00Z", dataAsOf: "2026-12-08T09:00:00Z", read: "full", stance: "neutral", levels: [{ label: "realized price", price: 51700, kind: "resistance" }], summary: "Neutral range." };
+    const w = await call("/api/v1/frames/glassnode", { method: "PUT", json: body });
+    expect(w.status).toBe(200);
+    expect(((await w.json()) as { earlyHtf: boolean }).earlyHtf).toBe(true);
+    const r = (await (await call("/api/v1/frames")).json()) as { sources: Array<{ source: string; doc: { week: string } | null }> };
+    expect(r.sources[0]!.doc!.week).toBe("Week 49, 2026");
+    expect((await call("/api/v1/frames/glassnode", { method: "PUT", json: { ...body, url: "https://evil.example/x" } })).status).toBe(400);
+  });
+});

@@ -21,7 +21,8 @@ import { CAL_BUCKETS, CAL_MIN_CLUSTERS, CAL_SCALE_MIN, CAL_WINDOWS, readCalibrat
 import { REASON_MAX, VERDICTS } from "../verdicts/record.ts";
 import { QUEUE_MAX, listSignals } from "../watch/queue.ts";
 import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
-import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, writeFrame } from "../desk/frames.ts";
+import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, readSources, writeFrame, writeSource } from "../desk/frames.ts";
+import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
 import { SETUP_TOOLS } from "./setup-tools.ts";
 import { forcedRead } from "../watch/forced-store.ts";
 
@@ -144,11 +145,16 @@ export const TOOLS: Tool[] = [
   {
     name: "desk_frames_read",
     title: "Read the desk's HTF and LTF thesis documents",
-    description: "The desk's two thesis documents, each the full markdown as last written: htf (the 1d and 4h picture: bias, key levels, what flips it) and ltf (the 1h and 15m picture: today's plan, the levels in reach, the setups being worked). Each comes with when and why it was last written, its rewrite cadence (a timeframe such as 4h) and whether a rewrite is due.",
+    description: "The desk's two thesis documents, each the full markdown as last written: htf (the 1d and 4h picture: bias, key levels, what flips it) and ltf (the 1h and 15m picture: today's plan, the levels in reach, the setups being worked). Each comes with when and why it was last written, its rewrite cadence (a timeframe such as 4h) and whether a rewrite is due. \`sources\` holds the dated outside report the frames are written from (Glassnode's weekly on-chain report, the newer of the stored block and the repo's glassnode-reports/ files), with its provenance and whether it is stale.",
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({}),
-    run: async (_a, c) => ({ frames: await readFrames(c.kv, frameCadence(c.env), (c.now ?? Date.now)()) }),
+    run: async (_a, c) => {
+      const now = (c.now ?? Date.now)();
+      const stored = (await readSources(c.kv, now))[0];
+      const file = (await readReportDir(c.env.GLASSNODE_REPORTS_DIR?.trim() || REPORTS_DIR, now))[0] ?? null;
+      return { frames: await readFrames(c.kv, frameCadence(c.env), now), sources: [newerSource(stored, reportView(file, now))] };
+    },
   },
   {
     name: "desk_frame_write",
@@ -158,6 +164,32 @@ export const TOOLS: Tool[] = [
     readOnly: false,
     inputSchema: obj({ frame: { type: "string", enum: [...FRAMES] }, markdown: str("The whole document."), reason: str("One line: what changed since the last version.") }, ["frame", "markdown", "reason"]),
     run: (a, c) => writeFrame(c.kv, a, "agent", (c.now ?? Date.now)()),
+  },
+  {
+    name: "desk_source_write",
+    title: "Store a dated source report for the thesis documents",
+    description:
+      "Stores the latest Glassnode weekly on-chain report as a source block with its provenance: week, title, url (the https report page on research.glassnode.com or insights.glassnode.com), messageId (the email's id), emailAt and dataAsOf (ISO), read (full, condensed or teaser), stance (bullish, neutral or bearish), levels (each {label, price, hi?, kind}: support, resistance, cost basis, liquidity, range or invalidation), flows (each {label, value} as the report gives it) and a two or three line summary. Every number must come from the report. A new week asks the desk for an early HTF rewrite. Nothing here places an order.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: obj(
+      {
+        source: { type: "string", enum: ["glassnode"] },
+        week: str("The report's own week, e.g. Week 49, 2026."),
+        title: str("The report's title."),
+        url: str("The report page it was read from."),
+        messageId: str("The email's message id."),
+        emailAt: str("When the email arrived, ISO."),
+        dataAsOf: str("The time the report's data is as of, ISO."),
+        read: { type: "string", enum: ["full", "condensed", "teaser"] },
+        stance: { type: "string", enum: ["bullish", "neutral", "bearish"] },
+        levels: { type: "array", items: { type: "object" } },
+        flows: { type: "array", items: { type: "object" } },
+        summary: str("Two or three lines on what the report says."),
+      },
+      ["source", "week", "title", "url", "emailAt", "dataAsOf", "read", "stance", "levels", "summary"],
+    ),
+    run: (a, c) => writeSource(c.kv, a as Record<string, unknown>, "agent", (c.now ?? Date.now)()),
   },
   {
     name: "signals_ack",

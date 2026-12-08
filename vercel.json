@@ -9,7 +9,7 @@
   "functions": {
     "api/server.ts": {
       "maxDuration": 300,
-      "includeFiles": "{narratives/**,radar/events.json,radar/assets.json,radar/desk-accounts.json}"
+      "includeFiles": "{narratives/**,radar/events.json,radar/assets.json,radar/desk-accounts.json,glassnode-reports/**}"
     }
   },
   "rewrites": [

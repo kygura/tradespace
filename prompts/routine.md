@@ -200,6 +200,13 @@ Read both with `curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/frames"`:
 - A setup in the LTF plan that you would place now is a take verdict on the signal it rests on. One that waits for a level is a setup in the inbox (`POST $BASE/api/v1/inbox`, below): in dry mode the desk sizes it for every account and logs it to the setups log, where the owner reads it on the main page and per account.
 - Say in the summary which documents you rewrote, in one line each: the frame and the reason.
 
+### The Glassnode source block
+
+Glassnode's weekly on-chain report reaches you two ways: as a file in `glassnode-reports/` in your checkout (one per week, `2026-w49.md`, committed by the Glassnode tape watch; the newest file name is the newest week), and in `sources` from `GET $BASE/api/v1/frames`, which is the newer of the files and any block stored through `PUT $BASE/api/v1/frames/glassnode`. Code checks each report's provenance and marks it stale once its data is more than 8 days old; a new report makes the HTF document due at once.
+
+- When you rewrite HTF, read the newest report first. Put its levels that matter for the 1d and 4h picture in the Levels table, naming the source and week in the "what happens there" cell ("Glassnode Week 49: realized price"), and let its flows inform the Bias and Flips it sections.
+- Use only the numbers the report holds. If it is stale, or a teaser read, say so in one line of the Bias and weight it less than this run's fresh price data.
+
 ## Setups inbox: hydrate his setups, never execute them
 
 His own setups (from any client through the MCP connector, the desk page or you) sit in the setups inbox. The desk loop on Ample watches each armed setup's trigger, asks its decider at the trigger, re-checks the live price and routes a take by each account's mode: dry logs it, approve queues it for his yes, auto sends it to Propr behind the desk's guards. You never send, cancel or approve an order and there is no route for it on your key. Your job is the research the desk cannot do: what you write is what an auto account acts on at 3 AM.
