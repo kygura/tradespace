@@ -196,12 +196,22 @@ Binance. Not added: Coinbase International (its public API redirected to an unre
 `blocked (451) until …`, and its readings come from the next fallback or the CEX feed. Any other failure (timeout,
 5xx) is noted and tried again next tick. OKX answers from the US, so on Ample it is the first fallback.
 
-**The CEX feed** (`src/watch/cexfeed.ts`, `RADAR_ROLE=cexfeed`): the Fly app in Frankfurt, every 5 minutes, fetches
-Binance funding, 15m and hourly OI, long/short (accounts and top traders) and taker flow, and Bybit funding, OI and
-account ratio, for the assets with CEX perps, and writes one document, `watch:cexfeed`, to the desk's store, each
-value stamped with its fetch time. The watch reads it once a tick and uses a value only while it is younger than
-`RADAR_FEED_MAX_AGE` (default `15m`; the hourly OI for 75 minutes), stamped `binance via feed`. The feed measures and
-wakes nothing. About 600 store commands a day for both sides.
+**The CEX feed** (`src/watch/cexfeed.ts`): Binance funding, 15m and hourly OI, long/short (accounts and top traders)
+and taker flow, and Bybit funding, OI and account ratio, for the assets with CEX perps, fetched on a host both answer
+(Fly, Frankfurt) and written as one document, `watch:cexfeed`, to the desk's store, each value stamped with its fetch
+time. A pass in which every venue failed is not written, so it never replaces a good document. Relying on Fly is
+opt-in on both sides:
+
+- **Writing** (Fly): `RADAR_STANDBY_FEED=1` (set in `fly.toml`). Fly runs the full watch; while the server on Ample
+  holds the watch lease it stands down and writes the feed on its tick schedule instead; when the lease goes it ticks
+  the whole watch itself, reading Binance and Bybit directly. Its `/healthz` adds `feedAgeSec`. The secret
+  `RADAR_ROLE=cexfeed` is the other way: the feed alone, with no fallback watch.
+- **Reading** (Ample): `RADAR_CEX_FEED=1` (set in `ample.toml`). The watch reads the feed once a tick and uses a value
+  only while it is younger than `RADAR_FEED_MAX_AGE` (default `15m`; the hourly OI for 75 minutes), stamped
+  `binance via feed`. Unset, it never reads the feed and logs `CEX feed off` at start.
+
+To stop relying on Fly, remove `RADAR_CEX_FEED` from `ample.toml` (and `RADAR_STANDBY_FEED` from `fly.toml`). The feed
+measures and wakes nothing. About 600 store commands a day for both sides.
 
 **Shadow mode** (`RADAR_SHADOW=1`): the watch measures and logs every tick but writes nothing (no queue, wake,
 novelty, git or store write; the store is only read for the CEX feed). For running a new host beside the live watch.

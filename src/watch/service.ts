@@ -20,7 +20,7 @@ import { tick } from "./run.ts";
 import { VenueGate } from "./sources.ts";
 import { EXTRA_VENUES, NotListed } from "../sources/venues.ts";
 import { HlTakerFlow } from "./hlflow.ts";
-import { CEX_FEED_KEY, isCexFeed, type CexFeed } from "./cexfeed.ts";
+import { CEX_FEED_KEY, cexFeedReadOn, isCexFeed, type CexFeed } from "./cexfeed.ts";
 import { emptyWatchState, type RadarEvent, type WatchState, type ZonesFile } from "./types.ts";
 import { atOrAbove, isQuiet, wakeConfig } from "./wake.ts";
 import { loadEvents, type CalEvent } from "../intel/events.ts";
@@ -95,9 +95,12 @@ const gate = new VenueGate(env);
 const notListed = new NotListed();
 /** Hyperliquid taker flow from its trades stream (src/watch/hlflow.ts): only in the long-running loop. */
 const flow = once ? null : new HlTakerFlow({ log });
-/** The CEX feed, read once a tick when the store is reachable; the last good copy stays. */
+/** The CEX feed, read once a tick when the store is reachable and RADAR_CEX_FEED=1 opts in (relying on the host that
+ * writes it, Fly, is always a choice); the last good copy stays. */
+const feedOn = cexFeedReadOn(env);
 let feed: CexFeed | null = null;
 async function readFeed(venues: Record<string, string>) {
+  if (!feedOn) return;
   if (!storeKv || !active().some((a) => a.cex)) return;
   try {
     const v = await storeKv.get(CEX_FEED_KEY);
@@ -182,6 +185,7 @@ if (shadow) log("shadow: measuring and logging only; the store is read for the C
 else if (!desk && !dry) log("no desk store (KV_REST_API_URL or JOURNAL_DATA): no signal queue, so nothing wakes the routine");
 
 const active = () => control.assets.assets.filter((a) => !only || only.has(a.symbol));
+if (!feedOn && !dry) log("CEX feed off (RADAR_CEX_FEED not set): Binance and Bybit read only where this host reaches them");
 
 async function readControlFile(name: "assets" | "zones" | "config" | "profiles"): Promise<string | null> {
   if (gh) return readFile(gh, gh.branch, `radar/${name}.json`);

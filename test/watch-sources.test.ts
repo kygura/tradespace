@@ -288,3 +288,67 @@ describe("the CEX feed role", () => {
     expect(r.stdout.toString()).toContain("cexfeed no store");
   });
 });
+
+describe("the CEX feed is opt-in on both sides", () => {
+  test("reading (RADAR_CEX_FEED) and writing while standing by (RADAR_STANDBY_FEED) are off unless set", async () => {
+    const { cexFeedReadOn, standbyFeedOn } = await import("../src/watch/cexfeed.ts");
+    expect(cexFeedReadOn({})).toBe(false);
+    expect(standbyFeedOn({})).toBe(false);
+    expect(cexFeedReadOn({ RADAR_CEX_FEED: "0" })).toBe(false);
+    expect(cexFeedReadOn({ RADAR_CEX_FEED: "1" })).toBe(true);
+    expect(standbyFeedOn({ RADAR_STANDBY_FEED: "true" })).toBe(true);
+  });
+});
+
+describe("the standby feed writer", () => {
+  const dirWith = async (assets: unknown[]) => {
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const dir = mkdtempSync(`${(await import("node:os")).tmpdir()}/feed-`);
+    writeFileSync(`${dir}/assets.json`, JSON.stringify({ assets }));
+    return dir;
+  };
+  const binanceBybit = (calls: string[]) =>
+    (async (url: string) => {
+      const u = new URL(url);
+      calls.push(`${u.pathname}${u.search}`);
+      if (u.pathname === "/fapi/v1/premiumIndex") return Response.json([{ symbol: "BTCUSDT", lastFundingRate: "0.0001" }]);
+      if (u.pathname === "/fapi/v1/fundingInfo") return Response.json([]);
+      if (u.pathname === "/futures/data/openInterestHist") return Response.json([{ sumOpenInterest: "500", timestamp: NOW - H }]);
+      if (u.pathname.includes("LongShort")) return Response.json([{ longShortRatio: "1.7" }]);
+      if (u.pathname === "/futures/data/takerlongshortRatio") return Response.json([{ buyVol: "1", sellVol: "2", timestamp: NOW - 300_000 }]);
+      if (u.pathname === "/v5/market/tickers") return Response.json({ retCode: 0, retMsg: "", result: { list: [{ symbol: "BTCUSDT", fundingRate: "0.0002" }] } });
+      if (u.pathname === "/v5/market/instruments-info") return Response.json({ retCode: 0, retMsg: "", result: { list: [] } });
+      if (u.pathname === "/v5/market/account-ratio") return Response.json({ retCode: 0, retMsg: "", result: { list: [{ buyRatio: "0.6", sellRatio: "0.4" }] } });
+      return new Response("?", { status: 404 });
+    }) as unknown as typeof fetch;
+  const refused = (async () => new Response("restricted location", { status: 451 })) as unknown as typeof fetch;
+
+  test("writes a pass that read values, keeps the last document when every venue refused, and reuses the stored hourly OI", async () => {
+    const { MemoryKv } = await import("../src/journal/store.ts");
+    const { createFeedWriter } = await import("../src/watch/cexfeed-cli.ts");
+    const { CEX_FEED_KEY } = await import("../src/watch/cexfeed.ts");
+    const dir = await dirWith([{ symbol: "BTC", class: "crypto", venues: ["breakout"], hl: "BTC", cex: true }]);
+    const env = { RADAR_CONTROL_DIR: dir };
+    const kv = new MemoryKv(() => NOW);
+    const lines: string[] = [];
+    const calls: string[] = [];
+    const w = createFeedWriter({ env, kv, fetch: binanceBybit(calls), log: (m) => lines.push(m) });
+    const doc = await w.pass(NOW);
+    expect(doc?.coins.BTC?.funding?.binance?.apr).toEqual(expect.any(Number));
+    expect(((await kv.get(CEX_FEED_KEY)) as { at: string }).at).toBe(new Date(NOW).toISOString());
+    expect(w.lastAt()).toBe(NOW);
+
+    // A host that is refused everywhere (Ample's US address) writes nothing over the good document.
+    const bad = createFeedWriter({ env, kv, fetch: refused, log: (m) => lines.push(m) });
+    expect(await bad.pass(NOW + 5 * 60_000)).toBeNull();
+    expect(((await kv.get(CEX_FEED_KEY)) as { at: string }).at).toBe(new Date(NOW).toISOString());
+    expect(lines.some((l) => l.includes("nothing read, kept the last document"))).toBe(true);
+
+    // A fresh writer (a restart) takes the stored document, so the hourly OI is not refetched within its hour.
+    calls.length = 0;
+    const again = createFeedWriter({ env, kv, fetch: binanceBybit(calls), log: () => {} });
+    const next = await again.pass(NOW + 5 * 60_000);
+    expect(calls.filter((c) => c.includes("period=1h"))).toEqual([]);
+    expect(next?.coins.BTC?.oi1h?.at).toBe(new Date(NOW).toISOString());
+  });
+});
