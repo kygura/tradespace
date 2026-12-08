@@ -20,6 +20,7 @@ import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts"
 import { REASON_MAX, VERDICTS } from "../verdicts/record.ts";
 import { QUEUE_MAX, listSignals } from "../watch/queue.ts";
 import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
+import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, writeFrame } from "../desk/frames.ts";
 import { SETUP_TOOLS } from "./setup-tools.ts";
 
 export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles };
@@ -137,6 +138,24 @@ export const TOOLS: Tool[] = [
     readOnly: true,
     inputSchema: obj({ account: { type: "string" }, status: { type: "string", enum: ["all", "ready", "dry", "refused", "skipped", "failed"] }, limit: { type: "integer", minimum: 1, maximum: SETUPS_MAX, description: "Default 100." } }),
     run: (a, c) => readSetups(c.kv, a as { account?: string; status?: string; limit?: number }),
+  },
+  {
+    name: "desk_frames_read",
+    title: "Read the desk's HTF and LTF thesis documents",
+    description: "The desk's two thesis documents, each the full markdown as last written: htf (the 1d and 4h picture: bias, key levels, what flips it) and ltf (the 1h and 15m picture: today's plan, the levels in reach, the setups being worked). Each comes with when and why it was last written, its rewrite cadence (a timeframe such as 4h) and whether a rewrite is due.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({}),
+    run: async (_a, c) => ({ frames: await readFrames(c.kv, frameCadence(c.env), (c.now ?? Date.now)()) }),
+  },
+  {
+    name: "desk_frame_write",
+    title: "Rewrite one of the desk's thesis documents",
+    description: `Overwrites the htf or ltf thesis document with the full markdown (not a diff), at most ${FRAME_MAX_CHARS} characters. It must hold a "## Levels" section with a table (level, kind, what happens there) and should give the bias, longs and shorts both, and what would flip it. \`reason\`: one line on what changed. Nothing here places an order.`,
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: obj({ frame: { type: "string", enum: [...FRAMES] }, markdown: str("The whole document."), reason: str("One line: what changed since the last version.") }, ["frame", "markdown", "reason"]),
+    run: (a, c) => writeFrame(c.kv, a, "agent", (c.now ?? Date.now)()),
   },
   {
     name: "signals_ack",

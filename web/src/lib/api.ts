@@ -2,6 +2,7 @@
 import type { HistoryEntry, RegimeThesis } from '../../../src/intel/core/types.ts'
 import type { EvalView } from '../../../src/eval/service.ts'
 import type { VerdictsView } from '../../../src/verdicts/read.ts'
+import type { FrameView } from '../../../src/desk/frames.ts'
 import type { SetupEntry } from '../../../src/desk/setups.ts'
 import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, WeeklyReview } from './types'
 import type { LedgerThesis, ReviseBody, ThesisListItem, ThesisMemory, ThesisRevision, ThesisSubject } from './thesis'
@@ -159,6 +160,12 @@ export const setupsApi = {
     p.set('limit', String(q.limit ?? 50))
     return api<{ items: SetupEntry[]; total: number }>(`/api/setups?${p}`)
   },
+}
+
+/** The desk's HTF and LTF thesis documents (src/desk/frames.ts), written by the routine. */
+export type { FrameView }
+export const framesApi = {
+  read: () => api<{ frames: FrameView[] }>('/api/frames'),
 }
 
 export const research = {

@@ -216,12 +216,12 @@ export function skipReason(prev: Fingerprint | null, cur: Fingerprint, o: { kind
 
 // ---------- wake triggers ----------
 
-export type TriggerKind = "startup" | "manual" | "fill" | "bigmove" | "move" | "stop" | "nostop" | "target" | "entry" | "runaway" | "radar" | "signal" | "reset" | "review";
+export type TriggerKind = "startup" | "manual" | "fill" | "bigmove" | "move" | "stop" | "nostop" | "target" | "entry" | "runaway" | "radar" | "signal" | "reset" | "review" | "thesis";
 export interface Trigger { tier: "hard" | "soft"; kind: TriggerKind; key: string; reason: string }
 /** Hard triggers about open risk: they run even at the hourly cap and at 80% of the budget. */
 const EXEMPT = new Set<TriggerKind>(["manual", "fill", "stop", "nostop", "target"]);
 /** Kinds handled once: their keys are remembered so the same idea, signal or reset does not wake twice. */
-const ONCE = new Set<TriggerKind>(["radar", "signal", "reset"]);
+const ONCE = new Set<TriggerKind>(["radar", "signal", "reset", "thesis"]);
 
 export interface Snap { at: number; mids: Record<string, number>; book: string }
 export interface WakeIn {
@@ -236,6 +236,8 @@ export interface WakeIn {
   /** Levels already announced (stop / target / entry in reach); re-armed once price is 3x nearAtr away. Mutated. */
   armed: Set<string>;
   lastReviewAt: number | null;
+  /** HTF / LTF thesis documents due a rewrite (frames.ts dueKeys): one soft wake per frame per cadence window. */
+  thesisDue?: ReadonlyArray<{ key: string; reason: string }>;
 }
 
 const sig = (x: number, d = 6) => String(Number(x.toPrecision(d)));
@@ -300,6 +302,7 @@ export function wakeTriggers(i: WakeIn): Trigger[] {
     const key = `signal:${x.id}`;
     if (x.severity !== "low" && !i.seen[key]) out.push({ tier: "soft", kind: "signal", key, reason: `signal: ${x.coin} ${x.kind} ${x.text.slice(0, 80)}` });
   }
+  for (const x of i.thesisDue ?? []) if (!i.seen[x.key]) out.push({ tier: "soft", kind: "thesis", key: x.key, reason: x.reason });
   if (i.lastReviewAt === null || now - i.lastReviewAt >= i.cfg.reviewMin * MIN) out.push({ tier: "soft", kind: "review", key: "review", reason: `review (${i.cfg.reviewMin}m backstop)` });
   return out;
 }
@@ -391,6 +394,9 @@ export interface LoopDeps {
   dry?: boolean;
   /** Routine mode: puts one `desk_wake` item on the signal queue; false when it could not. Absent: logged only. */
   wake?: (w: DeskWake) => Promise<boolean>;
+  /** Routine mode with the desk dry: each tick also logs the best fresh radar idea as a rules setup (no model, nothing
+   * sent), so the setups log keeps filling while the routine reads the market and writes the thesis. */
+  postIdeas?: boolean;
 }
 
 /** One routine-mode wake: what the queue item carries. */
@@ -453,9 +459,14 @@ async function routineTick(d: LoopDeps, triggers: Trigger[], o: { now: number; m
   const fp = fingerprint({ now: o.now, states, mids: o.mids, thesis: d.thesis(), radar: o.radar });
   const skip = skipReason(spend.state.lastEval, fp, { kinds: triggers.map((t) => t.kind), maxIdleMin: cfg.maxIdleMin, atr, movePct: cfg.movePct });
   const plan = routinePlan(triggers, { riskOpen, skip, wakeTimes: spend.state.decisionTimes, now: o.now, maxPerHour: cfg.maxDecisionsPerHour });
-  if (!d.dry) spend.markSeen(o.onceKeys);
+  // Before the wake keys are marked seen: a radar wake and the rules setup are the same idea.
+  // A dry rules setup is for him to review, not an entry: it does not use up the day's entry cap the routine's takes need.
+  const review: DeskCtx = { ...ctx, entries: { today: () => ctx.entries.today(), reserve: () => true, release: () => {} } };
+  const rules = d.postIdeas && o.radar ? await rulesOnly(review, o.radar, spend.state.seen, cfg.minIdeaScore) : null;
+  if (rules?.lines.length) ctx.journal(`RULES-ONLY setup: ${rules.lines.join(" || ")}`);
+  if (!d.dry) spend.markSeen([...o.onceKeys, ...(rules?.keys ?? [])]);
   spend.reviewed();
-  if (!plan.send) return { ran: "none", why: plan.why, costUsd: 0 };
+  if (!plan.send) return { ran: rules?.lines.length ? "rules" : "none", why: rules?.lines.length ? `${plan.why}; rules setup logged` : plan.why, costUsd: 0, ...(rules?.lines.length ? { text: rules.lines.join("\n") } : {}) };
   const snapshot = snapshotText({ now: o.now, why: plan.why, accounts: ctx.accounts, states, mids: o.mids, radar: o.radar, thesis: d.thesis(), lastLine: d.journalTail(1), budget: "routine mode: no API spend" });
   const w: DeskWake = { id: `desk-wake-${new Date(o.now).toISOString().slice(0, 16).replace(/[-:]/g, "")}`, severity: plan.severity, text: `desk wake (${plan.severity}): ${cut(plan.why, 600)}`, detail: { triggers: plan.send, snapshot } };
   const sent = !d.dry && d.wake ? await d.wake(w) : false;
