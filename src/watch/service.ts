@@ -371,7 +371,8 @@ async function runTick() {
     venues.wire = f.failed.length === wireFeeds.length ? `failed: ${f.failed.join(", ")}` : "ok";
   }
   const win = windowItems(now, calendar?.events ?? [], { cfg: { ...DEFAULT_WINDOW_WAKE, ...control.config.wake.windows }, quiet: isQuiet(now, wcfg), sent: windowSent, signals: events });
-  const failed = Object.entries(venues).filter(([, v]) => v !== "ok").map(([k]) => k);
+  // "ok (21:35Z)" is the feed's fresh note: up, like "ok".
+  const failed = Object.entries(venues).filter(([, v]) => v !== "ok" && !v.startsWith("ok (")).map(([k]) => k);
   if (dry) {
     console.log(JSON.stringify({ generatedAt: t.generatedAt, venues, control: control.notes, regime: regime?.value ?? null, coins: t.coins, events, breadth: wide, windows: win.items.map((x) => x.text), fired: [...fired, ...wide].map((e) => signalPath(e)) }, null, 2));
     return;
