@@ -18,6 +18,8 @@
 //   session-end  the agent API's session-end sweep at SESSION_END_TIMES (default hourly at :07, as on Vercel)
 //   goals        the goals' daily job at GOALS_TIMES (default 12:10, as on Vercel)
 //   desk         the desk loop (src/desk/main.ts) on radar/desk-accounts.json
+//   chain        the on-chain collector every CHAIN_EVERY (default 4h) into desk:chain (src/chain/index.ts). It runs
+//                whenever the desk loop does, unless CHAIN=off; .github/workflows/chain.yml is its fallback.
 //
 // With the shared store (KV_REST_API_URL, KV_REST_API_TOKEN) each loop runs only while this process holds its lease
 // (src/server/lease.ts), and the old hosts stand down while it does: the Fly watch, src/scheduler.ts and Vercel's cron
@@ -38,6 +40,7 @@ import { DEFAULT_SCAN_TIMES, nextRun, parseTimes } from "../schedule.ts";
 import { deskLoop, deskMode, setupDesk, type Desk } from "../desk/main.ts";
 import { createWatch, watchStateDir } from "../watch/service.ts";
 import { deskHttp, DESK_PREFIX } from "./desk-http.ts";
+import { chainEveryMin, chainOn, chainTick } from "../chain/index.ts";
 import { LOOPS, type LoopName } from "./lease.ts";
 import { fileMirror, hydrateLedger, type FileMirror } from "./mirror.ts";
 import { slotLoop, Supervisor, type LoopCtx, type LoopSpec } from "./supervisor.ts";
@@ -157,6 +160,29 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
       async run(ctx) {
         if (!desk) throw new Error(`desk not set up: ${deskProblem ?? "unknown"}`);
         await deskLoop(desk, { sleep: ctx.sleep, beat: ctx.beat, ok: ctx.ok, fail: ctx.fail });
+      },
+    });
+  }
+  if (chainOn(env, loops)) {
+    // The on-chain collector: a document younger than CHAIN_EVERY (by this server or the Action's fallback) is left as it
+    // is and the loop sleeps until it is due. A failed pass tries again in 15m.
+    const everyMin = chainEveryMin(env);
+    specs.push({
+      name: "chain",
+      staleMs: (everyMin + 30) * 60_000,
+      async run(ctx) {
+        for (;;) {
+          let wait = everyMin * 60_000;
+          try {
+            const r = await chainTick(kv, { now: Date.now(), by: `server:${host}`, afterMin: everyMin - 5, bgToken: env.BGEOMETRICS_TOKEN?.trim() || undefined });
+            ctx.ok(r.note);
+            if (!r.wrote && r.doc) wait = Math.max(60_000, Date.parse(r.doc.at) + everyMin * 60_000 - Date.now());
+          } catch (e) {
+            ctx.fail(e);
+            wait = 15 * 60_000;
+          }
+          if (!(await ctx.sleep(wait))) return;
+        }
       },
     });
   }

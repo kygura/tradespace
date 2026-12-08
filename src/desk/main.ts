@@ -36,6 +36,7 @@ import { bookKey, createSpend, gateTriggers, heldCoins, loopConfig, tick, upkeep
 import { loadDeskConfig, type DeskConfig } from "./rules.ts";
 import { dueKeys, frameCadence, framesText, readFrames, readSources, sourcesText } from "./frames.ts";
 import { latestReport, newerSource, reportEarlyKey, reportView, REPORTS_DIR, type ReportCache } from "./reports.ts";
+import { chainEveryMin, chainText, readChain, type ChainDoc } from "../chain/index.ts";
 import { discoverPropr, mergePropr, proprReader, type ProprReader } from "./propr-accounts.ts";
 import type { DeskCtx, Interval, Market, Radar, RadarSignal } from "./tools.ts";
 import type { AlertSink, DeskAccount } from "./types.ts";
@@ -221,7 +222,10 @@ export async function syncPropr(d: Pick<Desk, "env" | "accounts" | "propr" | "ct
 const proprNoted = new WeakMap<object, string>();
 
 /** The HTF / LTF thesis documents (frames.ts) as last read: the text every wake's snapshot carries and the rewrites due. */
-export interface FramesCache { text: string; due: Array<{ key: string; reason: string }>; /** Raw markdown, LTF first. */ docs?: string[]; /** The Glassnode report files (reports.ts). */ reports?: ReportCache }
+export interface FramesCache { text: string; due: Array<{ key: string; reason: string }>; /** Raw markdown, LTF first. */ docs?: string[]; /** The Glassnode report files (reports.ts). */ reports?: ReportCache; /** The on-chain document (src/chain), re-read at most every CHAIN_READ_EVERY_MS. */ chain?: { doc: ChainDoc | null; readAt: number } }
+
+/** desk:chain changes every CHAIN_EVERY (4h): a 15m re-read is plenty. */
+export const CHAIN_READ_EVERY_MS = 15 * 60_000;
 
 /** Routine mode: re-read both documents from the store. A failed read keeps the last copy. */
 export async function refreshFrames(d: Pick<Desk, "kv" | "env" | "cfg" | "ctx">, c: FramesCache): Promise<void> {
@@ -236,7 +240,8 @@ export async function refreshFrames(d: Pick<Desk, "kv" | "env" | "cfg" | "ctx">,
   const stored = (await readSources(d.kv, now).catch(() => null))?.[0];
   const src = newerSource(stored, reportView(file, now));
   const fileErr = file?.error ? `\nglassnode report ${file.name} skipped: ${file.error}` : "";
-  c.text = `${framesText(v)}\n${sourcesText([src])}${fileErr}`;
+  if (!c.chain || now - c.chain.readAt >= CHAIN_READ_EVERY_MS) c.chain = { doc: await readChain(d.kv).catch(() => c.chain?.doc ?? null), readAt: now };
+  c.text = `${framesText(v)}\n${sourcesText([src])}${fileErr}\n${chainText(c.chain.doc, now, chainEveryMin(d.env), src.doc)}`;
   c.docs = ["ltf", "htf"].flatMap((f) => v.find((x) => x.frame === f)?.doc?.markdown ?? []);
   c.due = dueKeys(v, cadence, now);
   const early = reportEarlyKey(src, v.find((x) => x.frame === "htf")?.doc?.at ?? null);

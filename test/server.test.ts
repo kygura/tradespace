@@ -268,7 +268,7 @@ describe("leases", () => {
 
 describe("SERVER_LOOPS", () => {
   test("all, none, a list, and a typo", () => {
-    expect([...parseLoops(undefined)].sort()).toEqual(["desk", "goals", "scan", "session-end", "watch"]);
+    expect([...parseLoops(undefined)].sort()).toEqual(["chain", "desk", "goals", "scan", "session-end", "watch"]);
     expect(parseLoops("none").size).toBe(0);
     expect([...parseLoops("watch, desk")]).toEqual(["watch", "desk"]);
     expect(() => parseLoops("watch,scanner")).toThrow(/unknown loop "scanner"/);
