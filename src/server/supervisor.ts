@@ -1,0 +1,326 @@
+// The monolith's loops (src/server/main.ts), each supervised on its own: a loop that throws, or returns when it should
+// run forever, is logged, backed off and started again, and the others never notice. Each loop beats while it is alive
+// (between ticks too); /healthz reports a loop whose last beat is older than its staleMs. A loop that hangs inside a
+// tick cannot be killed from here (JavaScript has no way to stop a promise): it shows as stale, and the host's restart
+// of the process is the cure.
+//
+// With a store, a loop runs only while this process holds its lease (src/server/lease.ts). Without the lease the loop
+// waits in "standby" and retries; a lease lost while running aborts the loop at its next sleep.
+import type { Kv } from "../journal/store.ts";
+import { acquireLease, releaseLease, type Lease } from "./lease.ts";
+
+export type LoopState = "starting" | "standby" | "running" | "backoff" | "stopped";
+
+export interface LoopCtx {
+  /** Aborted when the server stops or the lease is lost: the loop should return. */
+  signal: AbortSignal;
+  /** The loop is alive (call it at least once per staleMs, ticking or waiting). */
+  beat(note?: string): void;
+  /** A unit of work finished; the note shows on /healthz. */
+  ok(note?: string): void;
+  /** A unit of work failed but the loop goes on. */
+  fail(err: unknown): void;
+  /** Sleep, beating every beatMs. False when aborted (return then). */
+  sleep(ms: number): Promise<boolean>;
+  log(msg: string): void;
+}
+
+export interface LoopSpec {
+  name: string;
+  /** No beat for this long: stale on /healthz. */
+  staleMs: number;
+  /** Runs until ctx.signal aborts. Returning early or throwing counts as a crash and is restarted. */
+  run(ctx: LoopCtx): Promise<void>;
+  /** Hold `server:lease:<name>` while running (default true when a store is given). */
+  lease?: boolean;
+}
+
+export interface LoopStatus {
+  state: LoopState;
+  stale: boolean;
+  lastBeatAt: string | null;
+  ageSec: number | null;
+  staleSec: number;
+  lastOkAt: string | null;
+  note: string | null;
+  lastError: { at: string; message: string } | null;
+  errors: number;
+  restarts: number;
+  lease: { host: string; until: string } | null;
+}
+
+export interface SupervisorOptions {
+  kv?: Kv | null;
+  owner?: string;
+  host?: string;
+  leaseTtlMs?: number;
+  /** How often a standby loop asks for the lease again. Default leaseTtlMs / 2. */
+  standbyRetryMs?: number;
+  backoffMinMs?: number;
+  backoffMaxMs?: number;
+  /** A run that lasted this long resets the backoff. */
+  healthyRunMs?: number;
+  beatMs?: number;
+  now?: () => number;
+  log?: (msg: string) => void;
+}
+
+interface Slot {
+  spec: LoopSpec;
+  state: LoopState;
+  lastBeat: number | null;
+  lastOk: number | null;
+  note: string | null;
+  lastError: { at: number; message: string } | null;
+  errors: number;
+  restarts: number;
+  lease: Lease | null;
+  holder: Lease | null;
+  ac: AbortController | null;
+  done: Promise<void> | null;
+}
+
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export class Supervisor {
+  readonly owner: string;
+  readonly host: string;
+  #slots = new Map<string, Slot>();
+  #stopping = false;
+  #stop = new AbortController();
+  #o: Required<Omit<SupervisorOptions, "kv" | "owner" | "host">> & { kv: Kv | null };
+  readonly startedAt: number;
+
+  constructor(specs: LoopSpec[], o: SupervisorOptions = {}) {
+    this.owner = o.owner ?? crypto.randomUUID();
+    this.host = o.host ?? "local";
+    const ttl = o.leaseTtlMs ?? 3 * 60_000;
+    this.#o = {
+      kv: o.kv ?? null,
+      leaseTtlMs: ttl,
+      standbyRetryMs: o.standbyRetryMs ?? ttl / 2,
+      backoffMinMs: o.backoffMinMs ?? 5_000,
+      backoffMaxMs: o.backoffMaxMs ?? 5 * 60_000,
+      healthyRunMs: o.healthyRunMs ?? 10 * 60_000,
+      beatMs: o.beatMs ?? 30_000,
+      now: o.now ?? Date.now,
+      log: o.log ?? ((m) => console.log(`[${new Date().toISOString()}] ${m}`)),
+    };
+    this.startedAt = this.#o.now();
+    for (const spec of specs) {
+      if (this.#slots.has(spec.name)) throw new Error(`supervisor: two loops named ${spec.name}`);
+      this.#slots.set(spec.name, { spec, state: "starting", lastBeat: null, lastOk: null, note: null, lastError: null, errors: 0, restarts: 0, lease: null, holder: null, ac: null, done: null });
+    }
+  }
+
+  get names(): string[] {
+    return [...this.#slots.keys()];
+  }
+
+  start(): void {
+    for (const s of this.#slots.values()) s.done ??= this.#supervise(s);
+  }
+
+  /** Abort every loop, wait up to graceMs for them to return, give the leases back. */
+  async stop(graceMs = 15_000): Promise<void> {
+    this.#stopping = true;
+    this.#stop.abort();
+    for (const s of this.#slots.values()) s.ac?.abort();
+    const all = Promise.all([...this.#slots.values()].map((s) => s.done ?? Promise.resolve()));
+    await Promise.race([all, new Promise((r) => setTimeout(r, graceMs))]);
+  }
+
+  /** True while this process runs `name` (and holds its lease, with a store). */
+  runs(name: string): boolean {
+    const s = this.#slots.get(name);
+    return !!s && s.state === "running";
+  }
+
+  status(name: string): LoopStatus | null {
+    const s = this.#slots.get(name);
+    return s ? this.#status(s) : null;
+  }
+
+  health(): { ok: boolean; host: string; uptimeSec: number; loops: Record<string, LoopStatus> } {
+    const loops: Record<string, LoopStatus> = {};
+    for (const [n, s] of this.#slots) loops[n] = this.#status(s);
+    const ok = Object.values(loops).every((l) => !l.stale && l.state !== "backoff");
+    return { ok, host: this.host, uptimeSec: Math.round((this.#o.now() - this.startedAt) / 1000), loops };
+  }
+
+  #status(s: Slot): LoopStatus {
+    const now = this.#o.now();
+    const age = s.lastBeat == null ? null : now - s.lastBeat;
+    // Not yet beaten: stale once staleMs has passed since the server started.
+    const stale = s.state !== "stopped" && (age == null ? now - this.startedAt > s.spec.staleMs : age > s.spec.staleMs);
+    const iso = (t: number | null) => (t == null ? null : new Date(t).toISOString());
+    const lease = s.lease ?? s.holder;
+    return {
+      state: s.state,
+      stale,
+      lastBeatAt: iso(s.lastBeat),
+      ageSec: age == null ? null : Math.round(age / 1000),
+      staleSec: Math.round(s.spec.staleMs / 1000),
+      lastOkAt: iso(s.lastOk),
+      note: s.note,
+      lastError: s.lastError ? { at: new Date(s.lastError.at).toISOString(), message: s.lastError.message } : null,
+      errors: s.errors,
+      restarts: s.restarts,
+      lease: lease ? { host: lease.host, until: new Date(lease.until).toISOString() } : null,
+    };
+  }
+
+  #sleep(ms: number, signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const t = setTimeout(() => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(true);
+      }, Math.max(0, ms));
+      const onAbort = () => {
+        clearTimeout(t);
+        resolve(false);
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  #ctx(s: Slot, signal: AbortSignal): LoopCtx {
+    const o = this.#o;
+    const name = s.spec.name;
+    const beat = (note?: string) => {
+      s.lastBeat = o.now();
+      if (note !== undefined) s.note = note;
+    };
+    return {
+      signal,
+      beat,
+      ok: (note) => {
+        s.lastOk = o.now();
+        beat(note);
+      },
+      fail: (err) => {
+        s.errors++;
+        s.lastError = { at: o.now(), message: msg(err).slice(0, 300) };
+        beat();
+        o.log(`${name}: ${msg(err)}`);
+      },
+      sleep: async (ms) => {
+        const end = o.now() + ms;
+        for (;;) {
+          beat();
+          const left = end - o.now();
+          if (left <= 0) return !signal.aborted;
+          if (!(await this.#sleep(Math.min(o.beatMs, left), signal))) return false;
+        }
+      },
+      log: (m) => o.log(`${name}: ${m}`),
+    };
+  }
+
+  /** Take or renew the lease. True when held. A store error keeps a held lease (no flapping) and refuses a new one. */
+  async #lease(s: Slot): Promise<boolean> {
+    const kv = this.#o.kv;
+    if (!kv || s.spec.lease === false) return true;
+    try {
+      const r = await acquireLease(kv, s.spec.name, { owner: this.owner, host: this.host }, this.#o.leaseTtlMs, this.#o.now());
+      if (r.ok) {
+        s.lease = r.lease;
+        s.holder = null;
+        return true;
+      }
+      s.lease = null;
+      s.holder = r.holder;
+      return false;
+    } catch (e) {
+      s.note = `lease not read: ${msg(e)}`;
+      return s.lease != null && s.lease.until > this.#o.now();
+    }
+  }
+
+  async #supervise(s: Slot): Promise<void> {
+    const o = this.#o;
+    const name = s.spec.name;
+    let failures = 0;
+    while (!this.#stopping) {
+      if (!(await this.#lease(s))) {
+        if (s.state !== "standby") o.log(`${name}: standby, ${s.holder ? `the lease is held by ${s.holder.host}` : "the store did not answer"}`);
+        s.state = "standby";
+        s.lastBeat = o.now();
+        await this.#sleep(o.standbyRetryMs, this.#stop.signal);
+        continue;
+      }
+      const ac = new AbortController();
+      s.ac = ac;
+      s.state = "running";
+      s.lastBeat = o.now();
+      const started = o.now();
+      let renewing = false;
+      const renew = o.kv && s.spec.lease !== false
+        ? setInterval(async () => {
+            if (renewing || ac.signal.aborted) return;
+            renewing = true;
+            try {
+              if (!(await this.#lease(s))) {
+                o.log(`${name}: lease lost${s.holder ? ` to ${s.holder.host}` : ""}, stopping the loop`);
+                ac.abort();
+              }
+            } finally {
+              renewing = false;
+            }
+          }, Math.max(50, o.leaseTtlMs / 3))
+        : null;
+      let crashed: unknown = null;
+      try {
+        await s.spec.run(this.#ctx(s, ac.signal));
+        if (!ac.signal.aborted && !this.#stopping) crashed = new Error("the loop returned");
+      } catch (e) {
+        if (!ac.signal.aborted) crashed = e;
+      } finally {
+        if (renew) clearInterval(renew);
+        s.ac = null;
+      }
+      if (this.#stopping) break;
+      if (!crashed) continue; // lease lost: back to standby
+      s.restarts++;
+      s.errors++;
+      s.lastError = { at: o.now(), message: msg(crashed).slice(0, 300) };
+      failures = o.now() - started >= o.healthyRunMs ? 1 : failures + 1;
+      const wait = Math.min(o.backoffMaxMs, o.backoffMinMs * 2 ** (failures - 1));
+      o.log(`${name}: crashed (${msg(crashed)}), restart ${s.restarts} in ${Math.round(wait / 1000)}s`);
+      s.state = "backoff";
+      s.lastBeat = o.now();
+      await this.#sleep(wait, this.#stop.signal);
+    }
+    s.state = "stopped";
+    if (o.kv && s.lease && s.spec.lease !== false) {
+      await releaseLease(o.kv, name, this.owner, o.now()).catch(() => {});
+      s.lease = null;
+    }
+  }
+}
+
+/** A loop that runs `job` at each UTC slot (minutes after midnight, src/schedule.ts), beating while it waits. A failed
+ * job is recorded and the next slot still runs. `onStart` runs it once at boot too. */
+export function slotLoop(o: { times: number[]; job: (ctx: LoopCtx) => Promise<string>; nextRun: (now: number, times: number[]) => number; onStart?: boolean; now?: () => number }) {
+  const now = o.now ?? Date.now;
+  return async (ctx: LoopCtx) => {
+    let last = "";
+    const once = async () => {
+      try {
+        last = await o.job(ctx);
+        ctx.ok(last);
+      } catch (e) {
+        last = "failed";
+        ctx.fail(e);
+      }
+    };
+    if (o.onStart) await once();
+    while (!ctx.signal.aborted) {
+      const at = o.nextRun(now(), o.times);
+      ctx.beat(`${last ? `${last}; ` : ""}next at ${new Date(at).toISOString()}`);
+      if (!(await ctx.sleep(at - now()))) return;
+      await once();
+    }
+  };
+}

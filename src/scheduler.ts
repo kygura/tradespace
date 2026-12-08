@@ -18,6 +18,8 @@
 //   SCAN_KEEP_REPORTS   timestamped reports to keep in out/, default 56 (one week at eight a day)
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { kvFromEnv } from "./journal/store.ts";
+import { liveHolder } from "./server/lease.ts";
 import { DEFAULT_SCAN_ARGS, DEFAULT_SCAN_TIMES, filesToPrune, nextRun, parseArgs, parseTimes } from "./schedule.ts";
 
 const times = parseTimes(process.env.SCAN_TIMES?.trim() || DEFAULT_SCAN_TIMES);
@@ -45,7 +47,16 @@ function prune() {
   }
 }
 
+/** The monolith's scan loop (src/server/main.ts) holds the "scan" lease in the shared store while it runs: this
+ * scheduler then skips its slots (docs/server.md, cut-over). Without the store's variables there is no lease to read. */
+const leaseKv = process.env.KV_REST_API_URL?.trim() || process.env.UPSTASH_REDIS_REST_URL?.trim() ? kvFromEnv(process.env) : null;
+
 async function runScan() {
+  const holder = leaseKv ? await liveHolder(leaseKv, "scan", Date.now()).catch(() => null) : null;
+  if (holder) {
+    log(`scan: skipped, the server's scan loop on ${holder.host} holds the lease`);
+    return;
+  }
   const started = Date.now();
   log(`scan: bun run src/cli.ts ${args.join(" ")}`);
   child = Bun.spawn(["bun", "run", "src/cli.ts", ...args], { stdout: "inherit", stderr: "inherit", env: process.env });

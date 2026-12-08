@@ -30,27 +30,32 @@ the volume). Not yet run on a real VPS. Before it can take over (docs/hosting.md
 3. Gaps: buckets bound to a service don't inject `AWS_*`/`S3_BUCKET` yet; S3 has no multipart; no MJML compiler;
    `size` is recorded, not enforced; the local driver is not a sandbox.
 
-## One backend: a monolith on Ample (owner, 3 Dec 2026)
+## One backend: the monolith is built, the cut-over is the owner's (3 Dec 2026)
 
 His words: "one dedicated monolith backend app that all these apps hook to. This is all the same thing, just wired for
 different risk profiles and situations."
 
-Today the same service is spread over five hosts: the radar watch on Fly (`src/watch-cli.ts`), the scan on Vercel cron
-or `src/scheduler.ts`, the journal and agent API on Vercel (`api/server.ts`, `src/journal/app.ts`), the desk loop not
-yet running (`src/desk/`), and propr-desk's agent (retired 7 Dec). Target: one Bun process, one Ample app, one state volume,
-one set of secrets:
+Built (`docs/server.md`): `bun run server` (`src/server/main.ts`) runs the journal app, the agent API and MCP, the desk's
+owner commands (`/api/desk/*`, behind `JOURNAL_PASSWORD`) and `GET /healthz` in one Bun process, with the watch, the scan
+slots, the session-end sweep, the goals job and the desk loop as supervised loops (crash isolated and restarted, per-loop
+heartbeat), each switched on by `SERVER_LOOPS`. State is in Upstash (files mirrored and restored at boot), so the
+process can move hosts. Leases (`server:lease:<loop>`) make the Fly watch, the Actions fallback, `src/scheduler.ts` and
+Vercel's cron routes stand down while the server runs that loop. Accounts are risk profiles in
+`radar/desk-accounts.json` (`breakout-eval`, `funded`). Checked locally: all loops ticked, a scan at
+boot, balance and status over HTTP.
 
-- HTTP: the journal app, the agent API and MCP, the desk's owner commands (`fill`, `skip`, `ack`, `close`, `balance`,
-  so no shell is needed from the phone), `GET /healthz`.
-- Loops in the same process, each restartable on its own: the watch tick (5 min), the scan slots (`SCAN_TIMES`), the
-  desk loop.
-- Accounts as risk profiles, not code paths: Breakout evals (manual tickets, eval-safe limits), Propr evals (API),
-  funded accounts, and, after the competition ends (~7 Dec), the propr-desk competition profile, if it is kept.
-- One store (Upstash) for the signal queue, the ledger, the journal and the repeat state, so the process can move hosts
-  with nothing on disk that matters.
+Left, in order (each in `docs/server.md`, "Cut-over"):
 
-Then retire the Fly app, the Vercel cron and the Ample `propr-agent` service one by one, never two schedulers or two
-desk loops at once. The desk is on Ample now (below); `propr-agent` is retired.
+1. Merged (this PR). The watch on Ample (`radar-watch`, its own service on the `tradespace` server) and the Fly watch
+   are lease-aware: either stands down while `bun run server` holds `server:lease:watch`.
+2. Owner: add `CLAUDE_ROUTINE_TOKEN` to the Ample `radar-watch` service. It is the one secret the watch lacks there (the
+   KV keys are copied from the desk service); no tool can read it from Fly, Vercel or the repo secret.
+3. Then take `radar-watch` out of shadow, check a tick queues and wakes, scale Fly to 0 (`fly-scale.yml`, count 0) and
+   set the repo variable `WATCH_HEALTH_URL` to the Ample watch's `/healthz`.
+4. Later, `bun run server` on Ample with `SERVER_LOOPS=none`, then move loops into it one at a time: desk (stop the
+   `bun run desk` service first, never two desk loops), watch (stop `radar-watch`), scan (then drop `schedules.scan` from
+   `vercel.json` and `test/schedule.test.ts`), session-end and goals.
+5. Optional: serve the frontend from the server (`bun run build:web`) and pause the Vercel project.
 
 ## Desk loop: live on Ample (7 Dec 2026)
 
@@ -59,7 +64,17 @@ The desk runs live as the Ample app "Tradespace desk" (`tradespace`, https://ped
 25K $24,496.65). Rules-only. Left:
 
 1. Add `ANTHROPIC_API_KEY` when there are credits (redeploy with it).
-2. Consolidation to weigh: the radar watch still runs on Fly (`tradespace-radar-watch`, about $2.34 / month with its
-   volume). Moving it to Ample needs its own volume (docs/hosting.md).
+2. The radar watch runs on Ample too (`radar-watch`, in shadow until the routine token is in, see above); Fly stays the
+   live waker until then.
 
 Never run two desk loops on the same accounts: each would send every ticket.
+
+## Desk follow-ups
+
+- A ticket that expires before its fill is reported cannot be revived with `desk fill`; the position has to be entered
+  by hand. Fix in `src/desk/ledger.ts` (fill from history).
+- The server's `/api/desk/*` has no page yet: buttons on the web frontend (status, fill, skip) would beat a Shortcut.
+- Minimum stop is 1.0 × 1h ATR (`DESK_MIN_STOP_ATR`). Consider 1.5 for hand-placed tickets, at the cost of fewer
+  tickets.
+- Risk limits are the eval-safe defaults in `radar/desk-accounts.json` (0.5% per trade, 2 open, 3 entries a
+  day, R:R ≥ 2). Adjust there, not in code. propr-desk's competition settings are not used and propr-desk stays as is.
