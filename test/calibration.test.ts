@@ -3,7 +3,7 @@
 // and the desk passing the scale through risk_scale.
 import { describe, expect, test } from "bun:test";
 import { MemoryKv } from "../src/journal/store.ts";
-import { CAL_SCALE_MIN, calStats, calibrationReport, calibrationScale, calibrationScaler, outcomeRows, readCalibration, scaleOf, type CalRow } from "../src/verdicts/calibration.ts";
+import { CAL_SCALE_MIN, calStats, calibrationReport, calibrationScale, calibrationScaleOf, calibrationScaler, outcomeRows, readCalibration, scaleOf, type CalRow } from "../src/verdicts/calibration.ts";
 import { recordVerdicts, type VerdictRecord } from "../src/verdicts/record.ts";
 import type { VerdictRow } from "../src/verdicts/read.ts";
 import type { Bar } from "../src/types.ts";
@@ -11,6 +11,7 @@ import { addSetup, changeSetup, newSetup } from "../src/desk/inbox.ts";
 import { inboxCfg, runInbox, type InboxDeps } from "../src/desk/inbox-run.ts";
 import type { Decider } from "../src/desk/decider.ts";
 import { DEFAULT_GUARDS, type DeskCtx } from "../src/desk/tools.ts";
+import { flowAt } from "./fixtures/flow.ts";
 
 const H = 3_600_000, D = 24 * H;
 const NOW = Date.parse("2026-12-08T12:00:00Z");
@@ -51,6 +52,14 @@ describe("Brier and reliability", () => {
     expect(rows.map((r) => [r.y, r.setup, r.side, r.against, r.forced])).toEqual([[1, "zone", "short", true, true], [0, "zone", "short", true, true]]);
     expect(excluded).toEqual({ noP: 1, open: 1, none: 1, ungraded: 1 });
   });
+  test("each row says where it came from: the verdict, the mark at ack time, the first touch on the candles; who decided against", () => {
+    const at = new Date(day(1)).toISOString();
+    const markSrc = { source: "mark (allMids)", venue: "hyperliquid", at, raw: 100 };
+    const base = { coin: "ETH", kind: "zone", side: "short", at, pTarget: 0.6, againstConsensus: true, forced: null, grade: { entry: 100, horizons: [], touch: { first: "target", px: 90, at: new Date(day(2)).toISOString(), ambiguous: false } } };
+    const { rows } = outcomeRows([{ ...base, id: "v3", markSrc, gate: { ok: true, reason: "x" } }, { ...base, id: "v2" }] as unknown as VerdictRow[]);
+    expect(rows[0]).toMatchObject({ id: "v3", againstBy: "code", src: [markSrc, { source: "first target touch (1h candles)", venue: "hyperliquid", at: new Date(day(2)).toISOString(), raw: 90 }] });
+    expect(rows[1]).toMatchObject({ id: "v2", againstBy: "model", src: [{ venue: "hyperliquid", raw: 90 }] });
+  });
   test("the report groups by setup, side, coin group, against_consensus and forced, over 30 and 90 days", () => {
     const xs = OVERCONFIDENT.map((r, i) => ({ ...r, coin: i % 2 ? "HYPE" : "ETH", against: i % 3 === 0 ? true : i % 3 === 1 ? false : null, forced: i < 5 }));
     const r = calibrationReport(xs, { noP: 0, open: 0, none: 0, ungraded: 0 }, NOW);
@@ -85,11 +94,13 @@ describe("calibrationScale", () => {
       expect(s).toBeLessThanOrEqual(1);
     }
   });
-  test("per setup and side: another side or setup with no data stays at 1", () => {
+  test("per setup and side; a setup with no data of its own (or no tags) reads its side's group; a side with none stays at 1", () => {
     const r = calibrationReport(OVERCONFIDENT, { noP: 0, open: 0, none: 0, ungraded: 0 }, NOW);
     expect(calibrationScale(r, "level_sweep", "long")).toBe(0.75);
     expect(calibrationScale(r, "level_sweep", "short")).toBe(1);
-    expect(calibrationScale(r, "zone", "long")).toBe(1);
+    expect(calibrationScaleOf(r, "zone", "long")).toMatchObject({ scale: 0.75, group: "long (all setups)" });
+    expect(calibrationScaleOf(r, "", "long")).toMatchObject({ scale: 0.75, group: "long (all setups)" });
+    expect(calibrationScale(r, "zone", "short")).toBe(1);
   });
 });
 
@@ -122,8 +133,10 @@ describe("the store read and the desk", () => {
     const { kv, candles, reads } = await store((i) => i % 2 === 0);
     const f = calibrationScaler(kv, { now: () => NOW, candles });
     expect(await f(["other", "level_sweep"], "long")).toEqual({ scale: 0.36, note: "calibration scale 0.36 for level_sweep long" });
-    expect(await f(["other"], "long")).toEqual({ scale: 1, note: "" });
-    expect(await f([], "long")).toEqual({ scale: 1, note: "" });
+    // A tag no verdict carries, and a manual setup with no tags, read the side's group: the calibration gap closed.
+    expect(await f(["other"], "long")).toEqual({ scale: 0.36, note: "calibration scale 0.36 for long (all setups)" });
+    expect(await f([], "long")).toEqual({ scale: 0.36, note: "calibration scale 0.36 for long (all setups)" });
+    expect(await f([], "short")).toEqual({ scale: 1, note: "" });
     expect(reads()).toBe(1); // one report, one candle read (BTC is both the coin and the reference)
   });
   test("a failed read scales nothing", async () => {
@@ -142,7 +155,7 @@ describe("the store read and the desk", () => {
     } as unknown as DeskCtx;
     const asked: Array<[readonly string[], string]> = [];
     const d: InboxDeps = {
-      kv, ctx, cfg: inboxCfg({}), decider, brokerFor: () => ({ kind: "manual", send: async () => ({ status: "sent", detail: "" }) }) as never, wake: async () => true,
+      kv, ctx, cfg: inboxCfg({}), decider, brokerFor: () => ({ kind: "manual", send: async () => ({ status: "sent", detail: "" }) }) as never, wake: async () => true, forced: async (c) => flowAt(c, NOW),
       calibration: async (tags, side) => (asked.push([tags, side]), { scale: 0.5, note: "calibration scale 0.5 for level_sweep short" }),
     };
     const out = (await runInbox(d, { BTC: 104.9 })).join("\n");

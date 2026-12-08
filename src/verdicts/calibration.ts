@@ -12,6 +12,7 @@ import { MAJORS } from "../journal/firms.ts";
 import type { Kv } from "../journal/store.ts";
 import { dayBucket, round } from "../stats.ts";
 import type { Side } from "../watch/types.ts";
+import { src as srcOf, type Src } from "../provenance.ts";
 import { gradedVerdicts, type Candles, type VerdictRow } from "./read.ts";
 
 export const CAL_WINDOWS = [30, 90] as const;
@@ -23,7 +24,16 @@ export const CAL_SCALE_MIN = 0.25;
 /** The window calibrationScale reads. */
 export const CAL_SCALE_WINDOW: CalWindow = 90;
 
-export type CalRow = { atMs: number; setup: string; side: Side; coin: string; p: number; y: 0 | 1; against: boolean | null; forced: boolean };
+export type CalRow = {
+  atMs: number; setup: string; side: Side; coin: string; p: number; y: 0 | 1; against: boolean | null; forced: boolean;
+  /** The verdict scored. */
+  id?: string;
+  /** Where the row's numbers came from: the mark at ack time and the first touch on Hyperliquid 1h candles. p is the
+   * model's own estimate and carries no source; it is what this report grades. */
+  src?: Src[];
+  /** Who decided `against`: code from the trapped-side map (verdict version 3), or the model's own line (older). */
+  againstBy?: "code" | "model" | null;
+};
 export type CalBucket = { lo: number; hi: number; n: number; predicted: number | null; realized: number | null };
 export type CalStats = {
   n: number;
@@ -68,7 +78,9 @@ export function outcomeRows(verdicts: readonly VerdictRow[]): { rows: CalRow[]; 
     if (!t) { excluded.ungraded++; continue; }
     if (t.first === "open") { excluded.open++; continue; }
     if (t.first === "none") { excluded.none++; continue; }
-    rows.push({ atMs: Date.parse(v.at), setup: v.kind, side: v.side, coin: v.coin, p: v.pTarget, y: t.first === "target" ? 1 : 0, against: v.againstConsensus ?? null, forced: v.forced?.breaking === true });
+    const src: Src[] = [...(v.markSrc ? [v.markSrc] : []), ...(t.at && t.px != null ? [srcOf(`first ${t.first} touch (1h candles)`, "hyperliquid", t.at, t.px)] : [])];
+    const against = v.againstConsensus ?? null;
+    rows.push({ atMs: Date.parse(v.at), setup: v.kind, side: v.side, coin: v.coin, p: v.pTarget, y: t.first === "target" ? 1 : 0, against, forced: v.forced?.breaking === true, id: v.id, src, againstBy: against == null ? null : v.gate ? "code" : "model" });
   }
   return { rows, excluded };
 }
@@ -119,11 +131,17 @@ export function scaleOf(g: CalStats | null | undefined): { scale: number; why: s
   return { scale, why: `Brier ${g.brier} worse than the base rate's ${g.brierBase} by ${Math.round(worse * 100)}%` };
 }
 
-/** calibrationScale(setup, side) over a report: the setup-and-side group of the scale window. Pure. */
-export function calibrationScale(report: Pick<CalibrationReport, "windows">, setup: string, side: Side): number {
+/** calibrationScale(setup, side) over a report: the setup-and-side group of the scale window; when that group is
+ * missing or insufficient (a manual setup whose tags no verdict carries, or a setup with no tags at all, setup ""),
+ * the side group, so every setup is scaled by the data there is. Pure. */
+export function calibrationScaleOf(report: Pick<CalibrationReport, "windows">, setup: string, side: Side): { scale: number; why: string; group: string } {
   const w = report.windows.find((x) => x.days === CAL_SCALE_WINDOW);
-  return scaleOf(w?.groups.find((g) => g.by === "setup_side" && g.group === setupSide(setup, side))).scale;
+  const own = setup ? w?.groups.find((g) => g.by === "setup_side" && g.group === setupSide(setup, side)) : undefined;
+  if (own && !own.insufficient) return { ...scaleOf(own), group: setupSide(setup, side) };
+  const bySide = w?.groups.find((g) => g.by === "side" && g.group === side);
+  return { ...scaleOf(bySide), group: `${side} (all setups)` };
 }
+export const calibrationScale = (report: Pick<CalibrationReport, "windows">, setup: string, side: Side): number => calibrationScaleOf(report, setup, side).scale;
 
 /** The report from scored rows. Pure. */
 export function calibrationReport(rows: readonly CalRow[], excluded: CalExcluded, now: number, minClusters = CAL_MIN_CLUSTERS): CalibrationReport {
@@ -159,15 +177,16 @@ export function calibrationScaler(kv: Kv, opts: { now?: () => number; fetch?: Fe
   let hit: { at: number; report: CalibrationReport } | null = null;
   const now = opts.now ?? Date.now;
   return async (setups: readonly string[], side: Side): Promise<{ scale: number; note: string }> => {
-    if (!setups.length) return { scale: 1, note: "" };
     const t = now();
     try {
       if (!hit || t - hit.at > CAL_CACHE_MS) hit = { at: t, report: await readCalibration(kv, { now: t, fetch: opts.fetch, candles: opts.candles }) };
     } catch (e) {
       return { scale: 1, note: `calibration not read (${String((e as Error).message).slice(0, 120)}); size unchanged` };
     }
-    const each = setups.map((s) => ({ s, x: calibrationScale(hit!.report, s, side) }));
-    const low = each.reduce((a, b) => (b.x < a.x ? b : a));
-    return { scale: low.x, note: low.x < 1 ? `calibration scale ${low.x} for ${setupSide(low.s, side)}` : "" };
+    // An untagged setup reads the side group (calibrationScaleOf).
+    const each = (setups.length ? setups : [""]).map((s) => calibrationScaleOf(hit!.report, s, side));
+    // The lowest scale; on a tie the setup's own group names it, not the side fallback.
+    const low = each.reduce((a, b) => (b.scale < a.scale || (b.scale === a.scale && a.group.endsWith("(all setups)")) ? b : a));
+    return { scale: low.scale, note: low.scale < 1 ? `calibration scale ${low.scale} for ${low.group}` : "" };
   };
 }
