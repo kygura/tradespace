@@ -1,6 +1,6 @@
 // One tick from fetched data to snapshot and events. Pure: raw data, zones and the previous state in; the snapshot,
 // the events and the next state out. Fetching and publishing live in collect.ts and publish.ts.
-import { FACTOR_COIN, measure, pushRing } from "./measure.ts";
+import { FACTOR_COIN, measure, pushHourly, pushRing } from "./measure.ts";
 import { stepSweep } from "./sweep.ts";
 import { coinCandidates, dedupe, lastClosed, lineCandidates, rangeBreakCandidates } from "./triggers.ts";
 import { cooldownBlocks, type CooldownView } from "../journal/cooldown.ts";
@@ -41,6 +41,7 @@ export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: n
   for (const raw of raws) {
     const ring = pushRing(state.hlOi[raw.coin], now, raw.hlOi);
     state.hlOi[raw.coin] = ring;
+    (state.hlOi1h ??= {})[raw.coin] = pushHourly(state.hlOi1h[raw.coin], now, raw.hlOi);
     const base = measure(raw, ring, zones.zones, now, marketOf(raw.coin), session.has(raw.coin));
     const done: Record<string, Array<"a" | "b" | "c" | "abc">> = {};
     const sweeps = zones.zones

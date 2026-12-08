@@ -9,8 +9,11 @@ Code measures; Claude interprets.
   any `PROPR_*` variable.
 - **The reader** (the tradespace events routine, or Claude in any session): reads the unreviewed signals
   (`GET /api/v1/signals?unreviewed=1`) and the settings, decides, and acks what it reviewed. Risk, sizing and R:R live in the account profiles and the regime, not in the watch.
-- **Fallback**: `.github/workflows/watch.yml` checks the Fly app every 5 minutes and runs the same tick itself only
-  when Fly doesn't answer.
+- **Fallback**: `.github/workflows/watch.yml` checks the watch's `/healthz` every 5 minutes and runs the same tick
+  itself only when it doesn't answer.
+- **Moving to Ample** (PR 85): the watch runs on Ample with Hyperliquid as its main source; the Fly app stays as the
+  **CEX feed**, fetching only Binance and Bybit (they refuse Ample's US address) into the shared store. See Sources and
+  Cutover below.
 
 Settings, zones and narratives are files on `main`; the signals live in the desk's store (Upstash in production, the
 journal's JSON file locally), the only store. Thresholds are starting values that
@@ -162,6 +165,60 @@ Read the unreviewed signals:
 curl -sS -H "Authorization: Bearer $KEY" "https://tradespace-projects-8bb1.vercel.app/api/v1/signals?unreviewed=1&brief=1"
 ```
 
+## Sources
+
+Hyperliquid is the main source. Every other venue fills a reading Hyperliquid can't give, or can't give yet while the
+watch's own history fills, tried in a fixed order (`src/watch/collect.ts`). Every value carries its venue and fetch
+time in the snapshot's `sources` (`"oi.1h": {"venue": "okx", "at": "…"}`), and each tick's log line ends with which
+venue each fallback reading came from.
+
+| Reading | Main | Fallbacks, in order |
+| --- | --- | --- |
+| Funding | Hyperliquid | OKX, Binance and Bybit beside it for the spread (Binance and Bybit direct, else from the CEX feed) |
+| OI, 15m to 24h | the watch's own Hyperliquid samples (`state.hlOi`, 25h) | only until those span 24h: OKX (5m) → Binance (15m) → CEX feed → Bybit |
+| OI, hourly 7d (liquidation map, crowding) | the watch's own hourly Hyperliquid samples (`state.hlOi1h`) once they hold 160 hours | OKX (1H) → Binance → CEX feed → Bybit |
+| Taker buy share | Hyperliquid's trades stream (`src/watch/hlflow.ts`), once it has run 4h without a break | OKX → Binance → CEX feed |
+| Long/short accounts | none on Hyperliquid | OKX's accounts ratio is `longShort.accounts` (`accountsVenue`); Binance (accounts, top traders) and Bybit beside it |
+| Liquidations | none published by Hyperliquid | OKX's public feed; the estimated map uses Hyperliquid's hourly OI once it has the week |
+| Funding and OI now, other venues | | Bitget, Gate, KuCoin, MEXC, BingX, Kraken, dYdX, HTX and Deribit, plus OKX's current OI: `funding.others`, `funding.spreadAll`, `oi.venuesUsd`, `oi.totalUsd`. Informational, no trigger reads them |
+
+**Other venues** (`src/sources/venues.ts`). One per-symbol reading per venue per coin per tick, about 1 to 3 requests
+each, far inside every venue's public limit (bulk tickers run to megabytes, so they are not used). Funding is annualized
+from each venue's own interval (Kraken and dYdX hourly, HTX read from its settlement times, the rest 8h as each
+reports it); OI is in USD at the venue's own contract size and mark, so 1000x and inverse contracts compare.
+`funding_spread` keeps reading the four main venues (Hyperliquid, Binance, Bybit, OKX), so a thin venue can't trip it;
+`spreadAll` is the spread over all of them. A coin a venue doesn't list is asked again after 6 hours. All nine
+answered from Ample's US address on Dec 8 2026, so none needs the Fly feeder; one that starts refusing is parked like
+Binance. Not added: Coinbase International (its public API redirected to an unrelated page from Ample).
+
+**A blocked venue.** Binance answers 451 and Bybit 403 to US addresses. The first such refusal parks the venue for
+`RADAR_BLOCKED_RETRY` (a timeframe, default `6h`): no request goes to it until then, the venues line says
+`blocked (451) until …`, and its readings come from the next fallback or the CEX feed. Any other failure (timeout,
+5xx) is noted and tried again next tick. OKX answers from the US, so on Ample it is the first fallback.
+
+**The CEX feed** (`src/watch/cexfeed.ts`, `RADAR_ROLE=cexfeed`): the Fly app in Frankfurt, every 5 minutes, fetches
+Binance funding, 15m and hourly OI, long/short (accounts and top traders) and taker flow, and Bybit funding, OI and
+account ratio, for the assets with CEX perps, and writes one document, `watch:cexfeed`, to the desk's store, each
+value stamped with its fetch time. The watch reads it once a tick and uses a value only while it is younger than
+`RADAR_FEED_MAX_AGE` (default `15m`; the hourly OI for 75 minutes), stamped `binance via feed`. The feed measures and
+wakes nothing. About 600 store commands a day for both sides.
+
+**Shadow mode** (`RADAR_SHADOW=1`): the watch measures and logs every tick but writes nothing (no queue, wake,
+novelty, git or store write; the store is only read for the CEX feed). For running a new host beside the live watch.
+
+## Cutover to Ample
+
+In this order, so the routine is never woken from two places:
+
+1. Run the watch on Ample in shadow (`RADAR_SHADOW=1`) beside Fly and compare the logs.
+2. Switch Fly to the feed: set its secret `RADAR_ROLE=cexfeed` (the machine restarts as the feed; its `/healthz`
+   stays green).
+3. Restart the Ample watch without `RADAR_SHADOW`, its state on its volume.
+4. Set the repo variable `WATCH_HEALTH_URL` to the Ample watch's `/healthz`, so the Actions fallback watches it.
+
+Steps 2 and 3 back to back; between them nothing wakes the routine. To go back: unset `RADAR_ROLE` on Fly and stop the
+Ample watch.
+
 ## What it measures (per coin)
 
 Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR_COINS` or `--coins` to change it.
@@ -183,15 +240,17 @@ Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR
   (return − beta × the market's) in % and as a z of its own residual history; and the residual z of the last 15m and
   1h bar, which gates `move_2sigma`. BTC and `XYZ100` are the markets and carry no residual.
 - **Crowding** (`crowd`): Hyperliquid funding now as a percentile and robust z of its last 7 days of hourly rates
-  (one `fundingHistory` call per coin per hour), CEX OI in coins as a percentile of its last 7 days of hourly points,
+  (one `fundingHistory` call per coin per hour), hourly OI in coins (Hyperliquid's own, else a CEX's; Sources) as a
+  percentile of its last 7 days,
   and the 24h move's z. Null under 40 hours of either.
 - **Regime**: the scan's higher-timeframe read (`src/regime.ts`) from daily bars, refreshed hourly: label (range,
   trend, capitulation, bottoming), where price sits in the range, change risk, and its stance (risk scale and
   leverage ceiling with or against the regime).
 - **Funding**: APR on Hyperliquid, Binance, Bybit, OKX, and the spread between them.
-- **Open interest**: Hyperliquid OI in coins (its own 25-hour ring, so a price move does not look like OI) and CEX OI
-  (Binance 15m history, Bybit as fallback), each with 1h, 4h, 24h change.
-- **Positioning**: Binance global and top-trader long/short ratios, Bybit account ratio, Binance taker buy share.
+- **Open interest**: Hyperliquid OI in coins (its own 25-hour ring, so a price move does not look like OI), with 1h,
+  4h, 24h change; a CEX series (Sources) only until the ring spans 24h.
+- **Positioning**: the accounts long/short ratio (OKX first), Binance top-trader ratio and Bybit account ratio beside
+  it, and the taker buy share (Hyperliquid's own trades once the stream has run 4h).
 - **Liquidations**: OKX liquidations over 1h and 4h, long and short.
 - **Liquidation clusters**: nearest long and short cluster with its dollar size, and the biggest on each side.
   *Estimated* is computed here from public data: each hour's OI increase is placed at that hour's price, half long

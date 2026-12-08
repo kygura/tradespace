@@ -3,6 +3,8 @@
 #   ./deploy/fly-watch.sh
 # or by hand: fly deploy --ha=false
 # One machine only: two would write and wake twice. Frankfurt, because Binance and Bybit refuse US addresses.
+# After the cutover (docs/radar-watch.md "Cutover to Ample") this machine runs only the CEX feed: the secret
+# RADAR_ROLE=cexfeed makes it fetch Binance and Bybit into the shared store for the watch on Ample.
 app = "tradespace-radar-watch"
 primary_region = "fra"
 

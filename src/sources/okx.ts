@@ -1,4 +1,5 @@
-// OKX v5 public endpoints: funding, OI history (Rubik, USD) and the public liquidation feed.
+// OKX v5 public endpoints: funding, OI history, taker volume and the account long/short ratio (Rubik), and the public
+// liquidation feed. OKX answers from US addresses (Ample), so it is the radar watch's first fallback after Hyperliquid.
 import { getJson, type Fetch } from "../http.ts";
 import type { Bar, FundingQuote, LiqSummary, OiPoint } from "../types.ts";
 import { okxInst } from "./symbols.ts";
@@ -20,18 +21,52 @@ export async function okxFunding(coin: string, fetchFn?: Fetch): Promise<Funding
   return { venue: "okx", rate, intervalH: h, apr: (rate / h) * 24 * 365 * 100 };
 }
 
-/** Hourly OI converted to coins with the hour's close (Rubik reports USD), oldest first. */
-export async function okxOiHistory(coin: string, bars: Bar[], fetchFn?: Fetch): Promise<OiPoint[]> {
-  const rows = await okx<string[][]>(`/api/v5/rubik/stat/contracts/open-interest-volume?ccy=${coin.replace(/^k/, "")}&period=1H`, fetchFn);
+const ccy = (coin: string) => coin.replace(/^k/, "");
+
+/** The close of the last bar that opened at or before `t` (bars oldest first), null before the first. */
+export function closeAtOrBefore(bars: Bar[], t: number): number | null {
+  let lo = 0,
+    hi = bars.length - 1,
+    out: number | null = null;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (bars[mid]!.t <= t) (out = bars[mid]!.c), (lo = mid + 1);
+    else hi = mid - 1;
+  }
+  return out;
+}
+
+/** OI in coins, oldest first, converted from Rubik's USD with the price of the time: the hour's close for "1H" (as
+ * before), for "5m" the close of the bar (any interval) that was open then. Aggregated over OKX's contracts. */
+export async function okxOiHistory(coin: string, bars: Bar[], fetchFn?: Fetch, period: "5m" | "1H" = "1H"): Promise<OiPoint[]> {
+  const rows = await okx<string[][]>(`/api/v5/rubik/stat/contracts/open-interest-volume?ccy=${ccy(coin)}&period=${period}`, fetchFn);
   const closeAt = new Map(bars.map((b) => [b.t, b.c]));
   return rows
     .map((r) => {
       const t = Number(r[0]);
-      const px = closeAt.get(t) ?? closeAt.get(t - 3_600_000);
+      const px = period === "1H" ? (closeAt.get(t) ?? closeAt.get(t - 3_600_000)) : closeAtOrBefore(bars, t);
       return { t, oi: px ? Number(r[1]) / px : NaN };
     })
     .filter((p) => p.oi > 0)
     .sort((a, b) => a.t - b.t);
+}
+
+/** Taker buy and sell volume on OKX's contracts per 5m bucket, oldest first (rows are [ts, sellVol, buyVol]). The unit
+ * is OKX's, not coins: read it as a buy share, never as a size. 5m data reaches back two days. */
+export async function okxTakerFlow(coin: string, limit = 48, fetchFn?: Fetch): Promise<Array<{ t: number; buy: number; sell: number }>> {
+  const rows = await okx<string[][]>(`/api/v5/rubik/stat/taker-volume?ccy=${ccy(coin)}&instType=CONTRACTS&period=5m`, fetchFn);
+  return rows
+    .map((r) => ({ t: Number(r[0]), sell: Number(r[1]), buy: Number(r[2]) }))
+    .filter((r) => r.t > 0 && r.buy >= 0 && r.sell >= 0)
+    .sort((a, b) => a.t - b.t)
+    .slice(-limit);
+}
+
+/** The latest ratio of accounts net long to net short on OKX's contracts (5m), null when OKX has none. */
+export async function okxLongShort(coin: string, fetchFn?: Fetch): Promise<number | null> {
+  const rows = await okx<string[][]>(`/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=${ccy(coin)}&period=5m`, fetchFn);
+  const latest = rows.map((r) => ({ t: Number(r[0]), v: Number(r[1]) })).sort((a, b) => b.t - a.t)[0];
+  return latest && Number.isFinite(latest.v) && latest.v > 0 ? latest.v : null;
 }
 
 let ctValCache: Map<string, number> | null = null;
@@ -74,4 +109,11 @@ export async function okxLiquidations(coin: string, mark: number, fetchFn?: Fetc
     }
   }
   return { venue: "okx", windowMin: Math.round((now - oldest) / 60_000), longUsd, shortUsd, count, events };
+}
+
+/** Current open interest on the USDT perp, in USD (OKX's own oiUsd). */
+export async function okxOpenInterestUsd(coin: string, fetchFn?: Fetch): Promise<number | null> {
+  const [d] = await okx<Array<{ oiUsd: string }>>(`/api/v5/public/open-interest?instType=SWAP&instId=${okxInst(coin)}`, fetchFn);
+  const v = Number(d?.oiUsd);
+  return Number.isFinite(v) && v > 0 ? Math.round(v) : null;
 }

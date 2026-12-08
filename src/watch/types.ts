@@ -2,6 +2,7 @@
 // a snapshot plus an events feed. It never decides a trade. Claude reads the feed and writes the setups.
 import type { SweepRead } from "../levels.ts";
 import type { Bar, LiqSummary, OiPoint } from "../types.ts";
+import type { Source } from "./sources.ts";
 import type { Trap } from "./trap.ts";
 
 export type Side = "long" | "short";
@@ -39,17 +40,31 @@ export type CoinRaw = {
   bars15m: Bar[];
   bars1h: Bar[];
   funding: { binance: number | null; bybit: number | null; okx: number | null };
-  /** CEX OI history at 15m, the first venue that answered. */
-  cexOi: { venue: "binance" | "bybit"; points: OiPoint[] } | null;
-  /** CEX OI hourly over 7 days, for the estimated liquidation map and crowded_asymmetry's OI leg. */
+  /** CEX OI history at 15m, the first fallback that answered; fetched only while the watch's own Hyperliquid samples
+   * span less than 24h (null once they do). */
+  cexOi: { venue: "okx" | "binance" | "bybit"; points: OiPoint[] } | null;
+  /** Hourly OI over 7 days, in coins, for the estimated liquidation map and crowded_asymmetry's OI leg: Hyperliquid's
+   * own hourly samples (state.hlOi1h) once they span the week, a CEX series until then (the name predates that;
+   * `sources["oi.1h"]` says which). */
   cexOi1h: OiPoint[] | null;
   /** Hyperliquid hourly funding rates over the last 7 days, oldest first (crowded_asymmetry's funding leg). */
   fundingHist?: number[] | null;
   /** The premium each of those hours settled on (fundingHistory), same order: the trap score's premium leg. */
   premiumHist?: number[] | null;
-  longShort: { binanceAccounts: number | null; binanceTop: number | null; bybitAccounts: number | null };
+  /** Ratio of accounts net long to net short. Hyperliquid publishes none: `accounts` is the first of OKX, Binance and
+   * Bybit that answered (`accountsVenue`), the others beside it. The fields after accountsVenue predate it and may be
+   * absent on old snapshots. */
+  longShort: { accounts?: number | null; accountsVenue?: "okx" | "binance" | "bybit" | null; okxAccounts?: number | null; binanceAccounts: number | null; binanceTop: number | null; bybitAccounts: number | null };
+  /** Taker buy and sell per 5m, last 4h: Hyperliquid's trades stream once it has run 4h, else OKX, else Binance.
+   * Read as a buy share; the units are the venue's. */
   taker: Array<{ t: number; buy: number; sell: number }> | null;
   liq: LiqSummary | null;
+  /** Current funding (annualized %) and open interest (USD) from the venues beyond Hyperliquid, Binance and Bybit
+   * (src/sources/venues.ts), by venue; OKX's entry holds its current OI. Informational: no trigger reads them. */
+  perVenue?: Record<string, { apr: number | null; oiUsd: number | null }>;
+  /** Where each reading came from and when it was fetched ("funding.hl", "oi.hl", "oi.cex", "oi.1h", "taker",
+   * "longShort", "liq", "bars.15m", …). Absent in tests and replays. */
+  sources?: Record<string, Source>;
 };
 
 export type Cluster = { priceLo: number; priceHi: number; distancePct: number; notionalUsd: number };
@@ -85,10 +100,24 @@ export type CoinSnapshot = {
    * prior session close in % (its z above is that gap against earlier openings' gaps), else null. Absent for crypto. */
   gapPct?: { m15: number | null; h1: number | null };
   /** Annualized %. */
-  funding: { hl: number; binance: number | null; bybit: number | null; okx: number | null; spread: number | null };
+  funding: {
+    hl: number;
+    binance: number | null;
+    bybit: number | null;
+    okx: number | null;
+    /** max − min over hl, binance, bybit and okx: the one funding_spread reads. */
+    spread: number | null;
+    /** The other venues' funding by venue (Bitget, Gate, KuCoin, …), and the spread over every venue. Informational. */
+    others?: Record<string, number>;
+    spreadAll?: number | null;
+  };
   oi: {
     hlCoins: number;
     hlUsd: number;
+    /** Current OI in USD by venue (Hyperliquid, OKX and the other venues that answered) and their sum. Venues not in
+     * the map (Binance, Bybit) are not in the sum. Informational. */
+    venuesUsd?: Record<string, number>;
+    totalUsd?: number;
     /** % change of Hyperliquid OI in coins, from this job's own samples. Null until it has the history. */
     hl: { h1: number | null; h4: number | null; h24: number | null };
     cex: { venue: string; h1: number | null; h4: number | null; h24: number | null } | null;
@@ -98,7 +127,7 @@ export type CoinSnapshot = {
     h24: number | null;
   };
   longShort: CoinRaw["longShort"];
-  /** Binance taker buy share of volume, %. */
+  /** Taker buy share of volume, % (the venue in sources.taker: Hyperliquid's own trades, else OKX or Binance). */
   takerBuyPct: { h1: number | null; h4: number | null };
   liq: { venue: string; long1h: number; short1h: number; long4h: number; short4h: number; windowMin: number } | null;
   clusters: {
@@ -116,6 +145,8 @@ export type CoinSnapshot = {
   /** hypertrade's flow_diagnostics trap score over the last 24h (src/watch/trap.ts): informational, never a trigger;
    * null under two bars in the window (absent on snapshots from before it). */
   trap?: Trap | null;
+  /** CoinRaw.sources passed through: every reading's venue and fetch time (absent on snapshots from before it). */
+  sources?: Record<string, Source>;
 };
 
 type Wins = { h4: number | null; h24: number | null; h72: number | null };
@@ -158,6 +189,9 @@ export type RadarEvent = {
 export type WatchState = {
   /** Hyperliquid OI in coins per tick, 25h ring. */
   hlOi: Record<string, OiPoint[]>;
+  /** Hyperliquid OI in coins, one sample per UTC hour (the first tick of the hour, stamped at the hour), 7 days and
+   * 2 hours kept: the hourly OI once it spans the week (collect.ts). Absent in state files from before it. */
+  hlOi1h?: Record<string, OiPoint[]>;
   sweeps: Record<string, SweepMachine>;
   /** Dedupe: event key → last time it fired. */
   fired: Record<string, number>;
@@ -179,4 +213,4 @@ export type SweepMachine = {
   lastBarT: number;
 };
 
-export const emptyWatchState = (): WatchState => ({ hlOi: {}, sweeps: {}, fired: {}, edgeSpent: {} });
+export const emptyWatchState = (): WatchState => ({ hlOi: {}, hlOi1h: {}, sweeps: {}, fired: {}, edgeSpent: {} });

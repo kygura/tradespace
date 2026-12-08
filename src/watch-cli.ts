@@ -14,6 +14,13 @@
 //   bun run watch replay [--days 60] [--coins BTC,ETH]   replay the price and funding triggers over Hyperliquid history
 //   bun run watch novelty [--days 365] [--coins BTC,ETH] replay the novelty detector over Hyperliquid daily history
 //   bun run watch onchain    print the on-chain listener's per-check hit rates (onchain:stats in the desk store)
+//   RADAR_ROLE=cexfeed bun run watch   the CEX feed instead of the watch (Fly): Binance and Bybit into the store
+//   RADAR_SHADOW=1 bun run watch       measure and log only: no queue, wake, novelty, git or store write (a new host
+//                                      running beside the live watch before a cutover)
+//
+// Sources (src/watch/collect.ts, docs/radar-watch.md "Sources"): Hyperliquid first; OKX, Binance and Bybit fill what it
+// can't give yet, each value stamped with its venue and fetch time. Binance and Bybit refuse US hosts (Ample); there
+// they are parked after the first refusal and their data comes from the CEX feed the Fly app writes to the store.
 //
 // The on-chain listener (src/onchain/, docs/onchain.md) runs as its own process, `bun run onchain` (ample.toml
 // [services.onchain]): it needs only Hyperliquid, while this watch needs a host Binance and Bybit answer.
@@ -32,6 +39,10 @@ import { defaultAssets, hlDex, marketsOf, parseAssets, sessionCoins, type Assets
 import { parseNarrative, type Narrative } from "./watch/narratives.ts";
 import { ghConfig, listDir, parseZones, readFile, signalPath, stateJson, writeSignal } from "./watch/publish.ts";
 import { tick } from "./watch/run.ts";
+import { VenueGate } from "./watch/sources.ts";
+import { EXTRA_VENUES, NotListed } from "./sources/venues.ts";
+import { HlTakerFlow } from "./watch/hlflow.ts";
+import { CEX_FEED_KEY, isCexFeed, type CexFeed } from "./watch/cexfeed.ts";
 import { smoke } from "./watch/smoke.ts";
 import { emptyWatchState, type RadarEvent, type WatchState, type ZonesFile } from "./watch/types.ts";
 import { atOrAbove, isQuiet, wakeConfig } from "./watch/wake.ts";
@@ -63,6 +74,10 @@ if (argv[0] === "onchain") {
   const s = await kvFromEnv(env).get(STATS_KEY);
   console.log(s ? statsText(s as Parameters<typeof statsText>[0], DEFAULT_ONCHAIN.horizons) : "no on-chain stats yet (onchain:stats is empty)");
   process.exit(0);
+}
+if (argv[0] === "cexfeed" || env.RADAR_ROLE?.trim() === "cexfeed") {
+  // The CEX feed (src/watch/cexfeed-cli.ts): Binance and Bybit, fetched where they answer, into the shared store.
+  process.exit(await (await import("./watch/cexfeed-cli.ts")).main(argv[0] === "cexfeed" ? argv.slice(1) : argv));
 }
 if (flag("--smoke")) {
   // Over `fly ssh console` the shell may not carry the app's secrets: take them from the running watch process.
@@ -105,9 +120,11 @@ const HEARTBEAT = "state/watch-heartbeat.json";
 const NOVELTY_FILE = "state/novelty.json";
 const REGIME_TTL_MS = 60 * 60_000;
 
+/** Shadow: everything is measured and logged, nothing is queued, woken, committed or written to the store. */
+const shadow = env.RADAR_SHADOW?.trim() === "1";
 const gh = dry ? null : ghConfig(env);
 /** Signal files in git are off by default (each was a commit to main and a Vercel build); the queue replaces them. */
-const publishGit = env.RADAR_PUBLISH_GIT?.trim() === "1";
+const publishGit = !shadow && env.RADAR_PUBLISH_GIT?.trim() === "1";
 const log = (m: string) => console.log(`[${new Date().toISOString()}] ${m}`);
 // The desk's own store: its stop-out cooldowns (calm-desk spec §3), the thesis ledger and the signal queue. Redis when
 // KV_REST_API_URL is set, the journal's file when JOURNAL_DATA is. Without either the watch runs without them. Every
@@ -131,8 +148,27 @@ function logBudget(now: number) {
   log(`budget ${new Date(budget.hour * 3_600_000).toISOString().slice(0, 13)}h: ${budget.kv} kv command(s), ${budget.wakes} wake(s)`);
   Object.assign(budget, { hour, kv: 0, wakes: 0 });
 }
-const deskKv: Kv | null = env.KV_REST_API_URL?.trim() || env.UPSTASH_REDIS_REST_URL?.trim() || env.JOURNAL_DATA?.trim() ? countKv(kvFromEnv(env)) : null;
+const storeKv: Kv | null = env.KV_REST_API_URL?.trim() || env.UPSTASH_REDIS_REST_URL?.trim() || env.JOURNAL_DATA?.trim() ? countKv(kvFromEnv(env)) : null;
+/** The store, read-only in shadow: only the CEX feed is read from it then. */
+const deskKv: Kv | null = shadow ? null : storeKv;
 const desk = deskKv ? new WatchDesk(deskKv, { env, fetch, log }) : null;
+/** Venues refusing this host stay parked between ticks (src/watch/sources.ts). */
+const gate = new VenueGate(env);
+const notListed = new NotListed();
+/** Hyperliquid taker flow from its trades stream (src/watch/hlflow.ts): only in the long-running loop. */
+const flow = once ? null : new HlTakerFlow({ log });
+/** The CEX feed, read once a tick when the store is reachable; the last good copy stays. */
+let feed: CexFeed | null = null;
+async function readFeed(venues: Record<string, string>) {
+  if (!storeKv || !active().some((a) => a.cex)) return;
+  try {
+    const v = await storeKv.get(CEX_FEED_KEY);
+    if (isCexFeed(v)) feed = v;
+    else if (v == null) venues.feed = "none in the store";
+  } catch (err) {
+    venues.feed = `not read (${err instanceof Error ? err.message : err})`;
+  }
+}
 
 function loadJson<T>(path: string): T | null {
   try {
@@ -204,7 +240,8 @@ const cache: SlowCache = {};
 let regime: { at: number; value: MarketRegime | null; note: string } | null = null;
 
 if (!gh && !dry) log("RADAR_GITHUB_TOKEN not set: settings read from RADAR_CONTROL_DIR");
-if (!desk && !dry) log("no desk store (KV_REST_API_URL or JOURNAL_DATA): no signal queue, so nothing wakes the routine");
+if (shadow) log("shadow: measuring and logging only; the store is read for the CEX feed and never written");
+else if (!desk && !dry) log("no desk store (KV_REST_API_URL or JOURNAL_DATA): no signal queue, so nothing wakes the routine");
 
 const active = () => control.assets.assets.filter((a) => !only || only.has(a.symbol));
 
@@ -325,11 +362,13 @@ async function runTick() {
   const nvenues: Record<string, string> = {};
   await refreshNarratives(nvenues);
   const assets = active();
-  const { raws, venues, markets, dexes } = await collect(assets, env, cache, fetch, now);
+  flow?.follow(assets.map((a) => a.hl));
+  await readFeed(nvenues);
+  const { raws, venues, markets, dexes } = await collect(assets, env, cache, fetch, now, { gate, prev: { hlOi: state.hlOi, hlOi1h: state.hlOi1h }, flow, feed, notListed });
   await refreshRegime(now, venues);
   await refreshCalendar(now, venues);
   Object.assign(venues, nvenues);
-  if (desk && !seeded && !dry) {
+  if (desk && !seeded && !dry && !shadow) {
     try {
       const stored = await desk.queue.load();
       state = { ...state, fired: seedFired(state.fired, stored.fired) };
@@ -367,7 +406,7 @@ async function runTick() {
   // Its items are low or medium and always queued, like the breadth sweep's.
   let novel: RadarEvent[] = [];
   let novelNote = "";
-  if (!dry) {
+  if (!dry && !shadow) {
     try {
       const n = await runNovelty(now, assets, markets);
       if (n) [novel, novelNote] = [n.events, n.note];
@@ -455,7 +494,24 @@ async function runTick() {
   renameSync(`${STATE}.tmp`, STATE);
   lastTickAt = now;
   logBudget(now);
-  log(`tick: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}${wideNote ? `, breadth ${wideNote}` : ""}${novelNote ? `, novelty ${novelNote}` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, theses: ${theses}, goals: ${goals}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}`);
+  log(`tick${shadow ? " (shadow)" : ""}: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}${wideNote ? `, breadth ${wideNote}` : ""}${novelNote ? `, novelty ${novelNote}` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, theses: ${theses}, goals: ${goals}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}; sources: ${sourceLine(raws)}`);
+}
+
+/** "oi.cex okx×3, taker hyperliquid×6 okx×2, …": which venue each fallback reading came from this tick. */
+function sourceLine(raws: Awaited<ReturnType<typeof collect>>["raws"]): string {
+  const by: Record<string, Record<string, number>> = {};
+  // The extra venues' current funding and OI are counted as one entry per venue (coins answered), not per reading.
+  const extra = new Set(EXTRA_VENUES.map((a) => a.venue));
+  const others: Record<string, Set<string>> = {};
+  for (const r of raws)
+    for (const [k, v] of Object.entries(r.sources ?? {})) {
+      const [kind, venue] = k.split(".");
+      if ((kind === "funding" || kind === "oi") && venue && (extra.has(venue) || k === "oi.okx")) (others[venue] ??= new Set()).add(r.coin);
+      else if (!k.startsWith("bars") && k !== "mark" && k !== "funding.hl" && k !== "oi.hl") (by[k] ??= {})[v.venue] = (by[k]![v.venue] ?? 0) + 1;
+    }
+  const line = Object.entries(by).map(([k, m]) => `${k} ${Object.entries(m).map(([v, n]) => `${v}×${n}`).join(" ")}`);
+  if (Object.keys(others).length) line.push(`venues now ${Object.entries(others).map(([v, c]) => `${v}×${c.size}`).join(" ")}`);
+  return line.join(", ") || "hyperliquid only";
 }
 
 async function safeTick() {
@@ -490,7 +546,7 @@ if (self) setInterval(() => fetch(new URL("/healthz", self), { signal: AbortSign
 let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => (stopping = true));
 await refreshControl();
-log(`watch: ${active().map((a) => a.symbol).join(", ")} every ${intervalMs / 1000}s; health on :${server.port}; signals ${desk ? `queued in the desk store (${deskKv!.kind})` : "off"}${gh && publishGit ? ` and committed to ${gh.repo}@${gh.branch}/${gh.dir}` : ""}`);
+log(`watch${shadow ? " (shadow: logs only)" : ""}: ${active().map((a) => a.symbol).join(", ")} every ${intervalMs / 1000}s; health on :${server.port}; signals ${desk ? `queued in the desk store (${deskKv!.kind})` : "off"}${gh && publishGit ? ` and committed to ${gh.repo}@${gh.branch}/${gh.dir}` : ""}`);
 await safeTick();
 while (!stopping) {
   const next = Math.floor(Date.now() / intervalMs) * intervalMs + intervalMs + OFFSET_MS;
@@ -501,5 +557,6 @@ while (!stopping) {
   }
   if (!stopping) await safeTick();
 }
+flow?.stop();
 server.stop();
 process.exit(0);
