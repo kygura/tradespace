@@ -138,7 +138,7 @@ const bingx: VenueAdapter = {
     const sym = `${plainBase(coin)}-USDT`;
     const base = "https://open-api.bingx.com/openApi/swap/v2/quote";
     const p = await call(`${base}/premiumIndex?symbol=${sym}`, f);
-    if (p.body?.code === 109425) return null;
+    if (p.body?.code === 109425 || p.body?.code === 109418) return null; // not listed, or delisted ("offline")
     const d = p.body?.data;
     if (p.body?.code !== 0 || !d) throw unexpected("bingx", p.status, p.body);
     const o = await call(`${base}/openInterest?symbol=${sym}`, f);

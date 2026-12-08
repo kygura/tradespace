@@ -85,6 +85,11 @@ describe("extra venues: one reading each, funding annualized by the venue's own 
     for (const a of EXTRA_VENUES) expect(await a.quote("NOPE", f)).toBeNull();
   });
 
+  test("a BingX contract that is offline counts as not listed", async () => {
+    const f = venueHost([], (u) => (u.host === "open-api.bingx.com" ? Response.json({ code: 109418, msg: "LIT-USDT is offline currently", data: {} }) : null));
+    expect(await adapter("bingx").quote("LIT", f)).toBeNull();
+  });
+
   test("symbols: BTC is XBT on KuCoin and Kraken, kPEPE is plain PEPE, Deribit uses inverse perps for BTC and ETH only", async () => {
     const calls: string[] = [];
     const f = venueHost(calls);
