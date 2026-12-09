@@ -8,7 +8,7 @@ import { DEFAULT_GUARDS, type DeskCtx, type Radar } from "../src/desk/tools.ts";
 import type { DeskAccount, Ticket } from "../src/desk/types.ts";
 import type { Bar } from "../src/types.ts";
 import { MemoryKv } from "../src/journal/store.ts";
-import { addSetup, annotateSetup, changeSetup, freshRead, newSetup, readInbox, readSetupWrite, setMode, SetupError, type ManualSetup } from "../src/desk/inbox.ts";
+import { addSetup, annotateSetup, changeSetup, deadBy, freshRead, newSetup, updateSetup, readInbox, readSetupWrite, setMode, SetupError, type ManualSetup } from "../src/desk/inbox.ts";
 import { llmDecider, rulesCfg, rulesDecider, type DeciderInput } from "../src/desk/decider.ts";
 import { inboxCfg, liveRecheck, runInbox, type InboxDeps, type Wake } from "../src/desk/inbox-run.ts";
 import { SETUP_TOOLS, ROUTINE_KEY_ID } from "../src/agent/setup-tools.ts";
@@ -156,6 +156,44 @@ describe("llm decider", () => {
   test("bad JSON falls back to the rules", async () => {
     const d = llmDecider(cfg, rulesDecider(rulesCfg({})), null, reply(msg("not json")));
     expect((await d.decide(input(mk(), 99_450))).reason).toContain("llm decider unavailable");
+  });
+});
+
+describe("a setup whose stop or invalidation has traded is retired", () => {
+  const SHORT = { coin: "btc", side: "short", entries: [50_000], stop: 50_300, targets: [48_800], rationale: "short the retest under the breakdown", accounts: [] as string[] };
+  test("deadBy: the stop on the wrong side of the window's high or low, then the invalidation level; never once fired", () => {
+    const long = mk({ invalidation_level: 99_000 });
+    expect(deadBy(long, { hi: 100_200, lo: 99_100 })).toBeNull();
+    expect(deadBy(long, { hi: 100_200, lo: 98_999 })).toMatchObject({ why: "invalidation", level: 99_000 });
+    expect(deadBy(long, { hi: 100_200, lo: 98_400 })).toMatchObject({ why: "stop", level: 98_500, price: 98_400 });
+    const short = newSetup(SHORT, { now: NOW, by: "you", taken: new Set() });
+    expect(deadBy(short, { hi: 50_299, lo: 49_000 })).toBeNull();
+    expect(deadBy(short, { hi: 50_412, lo: 49_000 })).toMatchObject({ why: "stop", level: 50_300, price: 50_412 });
+    expect(deadBy({ ...short, state: "fired" }, { hi: 51_000, lo: 49_000 })).toBeNull();
+    expect(deadBy({ ...short, state: "open" }, { hi: 51_000, lo: 49_000 })).toBeNull();
+  });
+  test("the invalidation level must sit beyond the nearest entry on the stop's side", () => {
+    expect(() => mk({ invalidation_level: 99_600 })).toThrow();
+    expect(() => newSetup({ ...SHORT, invalidation_level: 49_900 }, { now: NOW, by: "you", taken: new Set() })).toThrow();
+  });
+  test("runInbox retires it from the window's high (not only the last price), before expiry, and says why", async () => {
+    const f = fixture({ mid: 49_900 });
+    const froms: number[] = [];
+    f.deps.range = async (_c, from) => (froms.push(from), { hi: 50_412, lo: 49_700 });
+    await addSetup(f.kv, NOW, (taken) => newSetup({ ...SHORT, expires_in_hours: 0.001 }, { now: NOW - 3_600_000, by: "you", taken }));
+    const out = (await runInbox(f.deps, { BTC: 49_900 })).join(" ");
+    expect(out).toContain("retired: stop 50300 traded (high 50412)");
+    const s = (await readInbox(f.kv)).items[0]!;
+    expect([s.state, s.retired?.why, s.retired?.level]).toEqual(["cancelled", "stop", 50_300]);
+    expect(froms[0]).toBe(NOW - 3_600_000);
+    expect((await runInbox(f.deps, { BTC: 49_900 })).join()).not.toContain("retired");
+  });
+  test("with no candles, the live mid alone retires it; a level moved later is judged from the move on", async () => {
+    const f = fixture({ mid: 98_400 });
+    await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN, arm: false }, { now: NOW, by: "you", taken }));
+    expect((await runInbox(f.deps, { BTC: 98_400 })).join()).toContain("retired: stop 98500 traded (low 98400)");
+    const moved = updateSetup(mk({ arm: false }), { id: "x", stop: 98_000 }, { now: NOW + 3_600_000, by: "you" });
+    expect(Date.parse(moved.levelsAt!)).toBe(NOW + 3_600_000);
   });
 });
 
