@@ -57,20 +57,28 @@ function isThesisEnvKey(env: Record<string, string | undefined>, header: string 
 /**
  * The live setups feed for a reader that cannot send headers: the hourly trading brief reaches the app only through
  * the Vercel connector's fetch, which takes a URL and nothing else, because its sandbox's proxy refuses this host.
- * GET /api/v1/inbox?feed=<token> lists the inbox (the setups_inbox tool, read only) and nothing more: no other route,
+ * GET /api/v1/inbox?feed=<token> lists the inbox (the setups_inbox tool) and GET /api/v1/frames?feed=<token> reads the
+ * desk's HTF and LTF thesis documents (the desk_frames_read tool), both read only, and nothing more: no other route,
  * no other method, no write. The token is an HMAC of THESIS_AGENT_KEY over the UTC hour, so a URL that lands in a log
- * opens that one read for at most two hours and never reveals the key. Off when THESIS_AGENT_KEY is off.
+ * opens those two reads for at most two hours and never reveals the key. Off when THESIS_AGENT_KEY is off.
  */
 export const INBOX_FEED_PARAM = "feed";
 const FEED_HOUR_MS = 3_600_000;
 export function inboxFeedToken(key: string, at: number): string {
   return createHmac("sha256", key).update(`tradespace:inbox-feed:${Math.floor(at / FEED_HOUR_MS)}`).digest("hex").slice(0, 40);
 }
-function isInboxFeed(env: Record<string, string | undefined>, method: string, path: string, url: URL, now: number): boolean {
+/** The routes the feed token opens, each a read-only tool. */
+const FEED_ROUTES: Array<[RegExp, string]> = [
+  [/^\/api\/v1\/inbox\/?$/, "setups_inbox"],
+  [/^\/api\/v1\/frames\/?$/, "desk_frames_read"],
+];
+/** The read-only tool a valid feed token opens on this request, or null. */
+function feedTool(env: Record<string, string | undefined>, method: string, path: string, url: URL, now: number): string | null {
   const want = env.THESIS_AGENT_KEY?.trim();
   const got = url.searchParams.get(INBOX_FEED_PARAM);
-  if (!want || want.length < THESIS_KEY_MIN || !got || method !== "GET" || !/^\/api\/v1\/inbox\/?$/.test(path)) return false;
-  return [now, now - FEED_HOUR_MS].some((t) => safeEqual(got, inboxFeedToken(want, t)));
+  const tool = FEED_ROUTES.find(([re]) => re.test(path))?.[1];
+  if (!want || want.length < THESIS_KEY_MIN || !got || method !== "GET" || !tool) return null;
+  return [now, now - FEED_HOUR_MS].some((t) => safeEqual(got, inboxFeedToken(want, t))) ? tool : null;
 }
 
 /** REST route → tool and its arguments. */
@@ -212,8 +220,10 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     const auth = req.headers.get("authorization");
     const feedUrl = new URL(req.url);
     if (!auth && feedUrl.searchParams.has(INBOX_FEED_PARAM)) {
-      if (!isInboxFeed(env, req.method, path, feedUrl, deps.now?.() ?? Date.now())) return json({ error: "The feed token is wrong or out of date, or this route takes none: only GET /api/v1/inbox reads with one.", code: "feed_token" }, 401);
-      const r = await invoke(toolByName("setups_inbox")!, Object.fromEntries([...feedUrl.searchParams].filter(([k]) => k !== "__path" && k !== INBOX_FEED_PARAM)), THESIS_KEY_VIEW, "rest");
+      const tool = feedTool(env, req.method, path, feedUrl, deps.now?.() ?? Date.now());
+      if (!tool) return json({ error: "The feed token is wrong or out of date, or this route takes none: only GET /api/v1/inbox and GET /api/v1/frames read with one.", code: "feed_token" }, 401);
+      const args = tool === "setups_inbox" ? Object.fromEntries([...feedUrl.searchParams].filter(([k]) => k !== "__path" && k !== INBOX_FEED_PARAM)) : {};
+      const r = await invoke(toolByName(tool)!, args, THESIS_KEY_VIEW, "rest");
       return json(r.body, r.status);
     }
     const envKey = isThesisEnvKey(env, auth);

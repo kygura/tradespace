@@ -650,6 +650,28 @@ describe("routes", () => {
     expect(JSON.stringify(await (await call(`/api/v1/inbox?feed=${tok}`)).json())).not.toContain(ENV_KEY);
   });
 
+  test("the same feed token reads the HTF and LTF frames, read only, and no frame write", async () => {
+    const { inboxFeedToken } = await import("../src/agent/api.ts");
+    const { call } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
+    const tok = inboxFeedToken(ENV_KEY, NOW);
+    let r = await call(`/api/v1/frames?feed=${tok}`);
+    expect(r.status).toBe(200);
+    const body = await r.json();
+    expect(body).toHaveProperty("frames");
+    expect(JSON.stringify(body)).not.toContain(ENV_KEY);
+    // As Vercel delivers it, and with last hour's token.
+    expect((await call(`/api/server?__path=/api/v1/frames&feed=${inboxFeedToken(ENV_KEY, NOW - 3_600_000)}`)).status).toBe(200);
+    // Stale or foreign tokens, and no key on the server: refused.
+    expect((await call(`/api/v1/frames?feed=${inboxFeedToken(ENV_KEY, NOW - 2 * 3_600_000)}`)).status).toBe(401);
+    expect((await call(`/api/v1/frames?feed=${inboxFeedToken("x".repeat(40), NOW)}`)).status).toBe(401);
+    expect((await (await setup()).call(`/api/v1/frames?feed=${tok}`)).status).toBe(401);
+    // Writes to the frames stay behind the key.
+    for (const [method, path] of [["PUT", "/api/v1/frames/htf"], ["PUT", "/api/v1/frames/glassnode"], ["POST", "/api/v1/frames"], ["GET", "/api/v1/frames/htf"]] as const) {
+      r = await call(`${path}?feed=${tok}`, { method, json: method === "GET" ? undefined : { markdown: "x", reason: "x" } });
+      expect([method, path, r.status]).toEqual([method, path, 401]);
+    }
+  });
+
   test("THESIS_AGENT_KEY lists, reads and revises theses as agent", async () => {
     const { call, kv } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
     const r = await call("/api/v1/thesis/asset/ETH/revise", { method: "POST", key: ENV_KEY, json: body });
