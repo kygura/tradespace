@@ -43,7 +43,7 @@ const safeEqual = (x: string, y: string) => {
  * never the verdicts read, never close, never MCP, never any other /api/v1 route, never a trade scope. Off when unset or shorter than THESIS_KEY_MIN characters.
  */
 export const THESIS_KEY_MIN = 32;
-const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "setups_list", "desk_frames_read", "desk_frame_write", "desk_source_write", "macro_read", "windows_read", "goals_list", "goal_read", "goal_create", "goal_revise", "setups_inbox", "setup_get", "setup_submit", "setup_annotate", "setup_read", "setup_hold", "forced_flow"]);
+const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "setups_list", "desk_frames_read", "desk_frame_write", "desk_source_write", "macro_read", "windows_read", "goals_list", "goal_read", "goal_create", "goal_revise", "setups_inbox", "setup_get", "setup_submit", "setup_update", "setup_cancel", "setup_annotate", "setup_read", "setup_hold", "forced_flow"]);
 /** The /api/v1 prefixes THESIS_AGENT_KEY may reach before its route is parsed; the tool check after parsing is the
  * real gate. Every REST route of a THESIS_KEY_TOOLS tool must sit under one (test/thesis.test.ts checks it). */
 export const THESIS_KEY_PATHS = /^\/api\/v1\/(thesis|signals|setups|frames|inbox|macro|windows|goals|coins)(\/|$)/;

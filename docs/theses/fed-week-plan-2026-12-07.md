@@ -1,8 +1,8 @@
 # Fed week plan: pass the evals, blow nothing (7 Dec 2026)
 
 Status: **RETIRED 9 Dec 11:30 UTC: every ticket below is off.** BTC rungs: superseded (8 Dec setup B, then 9 Dec
-setup C in `btc-short-setups-2026-12-09.md`). S&P fade 1.12R and breakdown 0.88R to TP1 after fees, ETH 1.95R, Nasdaq
-has no target. The gate (`src/plan/gate.ts`, `bun run setups`) keeps them out; numbers in `radar/setups.json`.
+setup C in the setups inbox). S&P fade 1.12R and breakdown 0.88R to TP1 after fees, ETH 1.95R, Nasdaq
+has no target. Live setups now live only in the setups inbox (`setups_inbox`), never in this folder.
 Was: re-cut 7 Dec 17:45 UTC on his "Update them" (17:40 UTC), planned, not placed.** First pick 13:32 UTC: "Shorts and fade". He places every order himself.
 
 ## Re-check 9 Dec 11:05 UTC (balances read in his Chrome, unchanged since 7 Dec)

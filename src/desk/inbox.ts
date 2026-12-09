@@ -134,6 +134,10 @@ export interface ManualSetup {
   timing?: SetupTiming | null;
   /** armed, triggered or stale, set by the watch each tick; null until first read. Never written by a client. */
   timingState?: TimingView | null;
+  /** The setups it replaced when it was submitted (supersede below). */
+  replaces?: string[];
+  /** The newer setup that replaced it, when one did. */
+  replacedBy?: string | null;
 }
 
 export interface InboxDoc {
@@ -201,6 +205,9 @@ export const SubmitSchema = z
     rationale: line(TEXT_MAX),
     invalidation: line(400).optional(),
     tags: z.array(z.string().trim().min(1).max(40)).max(12).default([]),
+    /** Ids of live setups this one replaces, on any coin or side. A live setup on the same coin and side is replaced
+     * whether or not it is named here. */
+    replaces: z.array(z.string().trim().min(1).max(20).transform((v) => v.toUpperCase())).max(10).default([]),
     arm: z.boolean().default(true),
     hydrate: z.boolean().default(true),
   })
@@ -342,6 +349,8 @@ export function newSetup(raw: unknown, o: { now: number; by: string; taken: Read
     thesisId: x.thesis_id ?? null,
     timing: x.timing ? { checks: x.timing.checks, forced: x.timing.forced } : null,
     timingState: null,
+    replaces: x.replaces,
+    replacedBy: null,
   };
   const s2 = event(s, at, o.by, `submitted ${x.arm ? "armed" : "logged"}${x.timing ? `, timing ${x.timing.checks.length} check(s)${x.timing.forced ? " + forced" : ""}` : ""}${x.thesis_id ? `, thesis ${x.thesis_id}` : ""}`);
   return x.thesis_id ? s2 : event(s2, at, "desk", "warning: no thesis_id, so no thesis gates it (name the ledger thesis it rests on)");
@@ -527,6 +536,32 @@ export async function addSetup(kv: Kv, now: number, make: (taken: ReadonlySet<st
   return changeInbox(kv, now, (doc) => {
     const s = make(new Set(doc.items.map((x) => x.id)));
     return { doc: { ...doc, items: [s, ...doc.items] }, out: s };
+  });
+}
+
+/** A new setup replaces the live ones it names and every live one on the same coin and side: they go to cancelled,
+ * marked with the new id, so stale rungs never stay live next to the newer plan. Open trades are never touched (the
+ * desk does not close positions). Pure: returns the items with the new setup first and the replaced ones changed. */
+export function supersede(items: readonly ManualSetup[], s: ManualSetup, o: { now: number; by: string }): { items: ManualSetup[]; replaced: string[] } {
+  const named = new Set(s.replaces ?? []);
+  const at = iso(o.now);
+  const replaced: string[] = [];
+  const rest = items.map((x) => {
+    if (x.id === s.id || !LIVE_STATES.includes(x.state)) return x;
+    if (!named.has(x.id) && !(x.coin === s.coin && x.side === s.side)) return x;
+    replaced.push(x.id);
+    return event({ ...x, state: "cancelled", replacedBy: s.id }, at, o.by, `replaced by ${s.id}`);
+  });
+  const s2 = replaced.length ? event({ ...s, replaces: replaced }, at, o.by, `replaces ${replaced.join(", ")}`) : { ...s, replaces: [] };
+  return { items: [s2, ...rest], replaced };
+}
+
+/** Submit: add the setup and retire what it replaces, in one compare-and-set. */
+export async function submitSetup(kv: Kv, now: number, by: string, make: (taken: ReadonlySet<string>) => ManualSetup): Promise<ManualSetup> {
+  return changeInbox(kv, now, (doc) => {
+    const s = make(new Set(doc.items.map((x) => x.id)));
+    const r = supersede(doc.items, s, { now, by });
+    return { doc: { ...doc, items: r.items }, out: r.items[0]! };
   });
 }
 

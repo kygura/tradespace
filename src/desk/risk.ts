@@ -1,7 +1,6 @@
 // Pure risk maths for the desk: day boundaries, room under each firm limit, order sizing, intent checks.
 // No I/O. All money in USD, all prices in the same unit as `marks`.
 import { DAY, FEE } from "../journal/firms.ts";
-import { MIN_RR } from "../plan/gate.ts";
 import type { EntryGate } from "./windows.ts";
 import type { AccountState, DeskAccount, Intent, OpenPosition, Room, Side, SizingResult, Ticket } from "./types.ts";
 
@@ -139,8 +138,7 @@ export function sizeOpen(a: DeskAccount, s: AccountState, intent: Extract<Intent
   const perUnit = Math.abs(entry - stop) + f * (entry + stop);
   const tp = intent.targets[0]!; // R:R to the first target: the conservative one when targets scale out
   const rr = (Math.abs(tp - entry) - f * (entry + tp)) / perUnit;
-  const minRR = Math.max(MIN_RR, a.policy.minRR); // a policy can only raise the gate's floor
-  if (rr < minRR) return { ...refuse(`R:R ${rr.toFixed(2)} below minimum ${minRR}`, checks), rr: r2(rr) };
+  if (rr < a.policy.minRR) return { ...refuse(`R:R ${rr.toFixed(2)} below minimum ${a.policy.minRR}`, checks), rr: r2(rr) };
   checks.push(`R:R ${rr.toFixed(2)} (fees in)`);
 
   const rm = room(a, s, marks);

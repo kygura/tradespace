@@ -1,0 +1,23 @@
+name: setups-inbox
+
+# The setups inbox (src/desk/inbox.ts) and its edge (src/desk/edge.ts): setups are published at runtime over MCP or the
+# API, one live plan per coin and side, each shown with R:R after fees and expected R. Runs on every pull request and
+# push to main that touches the desk or the agent API.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths: ["src/desk/**", "src/agent/**", "test/desk-*.test.ts", "test/setup-edge.test.ts", "test/agent.test.ts", "test/thesis.test.ts"]
+
+permissions:
+  contents: read
+
+jobs:
+  inbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun test test/setup-edge.test.ts test/desk-inbox.test.ts test/desk-risk.test.ts test/desk-setups.test.ts test/agent.test.ts test/thesis.test.ts

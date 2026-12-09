@@ -318,3 +318,51 @@ describe("the agent API over the inbox", async () => {
     expect((await call("/api/mcp", { method: "POST", key: ENV_KEY, json: { jsonrpc: "2.0", id: 1, method: "tools/list" } })).status).toBe(403);
   });
 });
+
+describe("one live plan per coin and side", () => {
+  const ctx = (kv: MemoryKv): ToolCtx => ({ env: {}, kv, journal: null as never, caller: { keyId: "k1", name: "claude-ai" }, now: () => NOW });
+  const tool = (n: string) => SETUP_TOOLS.find((t) => t.name === n)!;
+  const items = async (kv: MemoryKv) => (await readInbox(kv)).items;
+  test("a new setup retires the live one on the same coin and side, marked with its id", async () => {
+    const kv = new MemoryKv();
+    const a = (await tool("setup_submit").run({ ...PLAN }, ctx(kv))) as ManualSetup;
+    const b = (await tool("setup_submit").run({ ...PLAN, entries: [99_000], stop: 98_000 }, ctx(kv))) as ManualSetup;
+    const [nb, na] = await items(kv);
+    expect(nb!.id).toBe(b.id);
+    expect(nb!.state).toBe("armed");
+    expect(nb!.replaces).toEqual([a.id]);
+    expect(na!.state).toBe("cancelled");
+    expect(na!.replacedBy).toBe(b.id);
+    expect(na!.events.at(-1)!.what).toBe(`replaced by ${b.id}`);
+  });
+  test("the other side and other coins stay live", async () => {
+    const kv = new MemoryKv();
+    await tool("setup_submit").run({ ...PLAN }, ctx(kv));
+    await tool("setup_submit").run({ ...PLAN, coin: "eth", entries: [3_000], stop: 2_900, targets: [3_300] }, ctx(kv));
+    await tool("setup_submit").run({ ...PLAN, side: "short", entries: [101_000], stop: 102_000, targets: [99_000] }, ctx(kv));
+    expect((await items(kv)).map((x) => x.state)).toEqual(["armed", "armed", "armed"]);
+  });
+  test("replaces names others to retire; open trades are never touched", async () => {
+    const kv = new MemoryKv();
+    const eth = (await tool("setup_submit").run({ ...PLAN, coin: "eth", entries: [3_000], stop: 2_900, targets: [3_300] }, ctx(kv))) as ManualSetup;
+    const open = (await tool("trade_log").run({ coin: "btc", side: "long", fill_price: 99_400, stop: 98_500, rationale: "taken by hand" }, ctx(kv))) as ManualSetup;
+    const n = (await tool("setup_submit").run({ ...PLAN, replaces: [eth.id.toLowerCase()] }, ctx(kv))) as ManualSetup;
+    const all = await items(kv);
+    expect(all.find((x) => x.id === eth.id)!.state).toBe("cancelled");
+    expect(all.find((x) => x.id === open.id)!.state).toBe("open");
+    expect(n.replaces).toEqual([eth.id]);
+  });
+  test("the list carries the edge and sorts by expected R on request; nothing under 2:1 is refused", async () => {
+    const kv = new MemoryKv();
+    const lo = (await tool("setup_submit").run({ ...PLAN, targets: [101_200] }, ctx(kv))) as ManualSetup; // ~1.6R
+    const hi = (await tool("setup_submit").run({ ...PLAN, coin: "sol", entries: [100], stop: 95, targets: [115] }, ctx(kv))) as ManualSetup; // ~3R
+    await tool("setup_read").run({ id: lo.id, ...READ, p_target: 0.55 }, ctx(kv));
+    await tool("setup_read").run({ id: hi.id, ...READ, p_target: 0.2 }, ctx(kv));
+    type E = ManualSetup & { edge: { expectedR: number | null; firms: { breakout: { rr: number } } } };
+    const l = (await tool("setups_inbox").run({ sort: "edge" }, ctx(kv))) as { items: E[] };
+    expect(l.items.map((x) => x.id)).toEqual([lo.id, hi.id]);
+    expect(l.items[0]!.edge.firms.breakout.rr).toBeLessThan(2);
+    expect(l.items[0]!.state).toBe("armed");
+    expect(l.items[1]!.edge.expectedR!).toBeLessThan(0);
+  });
+});

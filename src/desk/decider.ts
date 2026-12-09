@@ -30,9 +30,7 @@ import { guarded } from "../llm-guard.ts";
 import { formatTimeframe, longestGap, reviewCadence, tfEnv } from "../timeframe.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Fetch } from "../http.ts";
-import { MIN_RR, rrAfterFees } from "../plan/gate.ts";
-import { FEE } from "../journal/firms.ts";
-import { DECISIONS, freshRead, type AccountMode, type AccountView, type Decision, type ManualSetup } from "./inbox.ts";
+import { DECISIONS, freshRead, rrOf, type AccountMode, type AccountView, type Decision, type ManualSetup } from "./inbox.ts";
 import type { GuardCfg, RadarSignal } from "./tools.ts";
 import type { ForcedFlow } from "../watch/forced.ts";
 
@@ -95,30 +93,11 @@ export const rulesCfg = (env: Env): RulesCfg => ({
   readMaxAgeMin: readMaxAgeMin(env),
   readMinConfidence: numEnv(env, "SETUP_READ_MIN_CONFIDENCE", 0.6, 0, 1),
   maxFundingBps: env.SETUP_RULES_MAX_FUNDING_BPS?.trim() ? numEnv(env, "SETUP_RULES_MAX_FUNDING_BPS", 1, 0.01, 100) : null,
-  // never under the gate's floor (src/plan/gate.ts MIN_RR = 2): an env var can only raise it
-  minRR: numEnv(env, "SETUP_RULES_MIN_RR", MIN_RR, MIN_RR, 20),
+  minRR: numEnv(env, "SETUP_RULES_MIN_RR", 1.5, 0, 20),
   requireContext: env.SETUP_RULES_REQUIRE_CONTEXT === "1",
   contextMaxAgeMin: tfEnv(env, ["SETUP_RULES_CONTEXT_MAX_AGE", "SETUP_RULES_CONTEXT_MAX_AGE_MIN"], 240, 10, 10_080),
   holdMin: tfEnv(env, ["SETUP_HOLD", "SETUP_HOLD_MINUTES"], 15, 1, 1440),
 });
-
-/** The higher firm fee per side, as a fraction: the decider does not know which account a setup lands on. */
-const GATE_FEE = Math.max(...Object.values(FEE)) / 100;
-
-/** R:R to TP1 after fees at the full fill and at every partial fill (equal weights, nearest rung first): the lowest,
- * rounded to 2 decimals. A market entry is taken at the mark. Null without a target or a stop on the wrong side. */
-export function gateRR(s: Pick<ManualSetup, "entries" | "stop" | "targets" | "side">, mid: number): number | null {
-  const tp = s.targets[0];
-  if (tp == null) return null;
-  const rungs = s.entries.length ? [...s.entries].sort((a, b) => (s.side === "short" ? a - b : b - a)) : [mid];
-  if (rungs.some((e) => (s.side === "short" ? e >= s.stop : e <= s.stop))) return null;
-  let worst = Infinity, sum = 0;
-  for (let n = 1; n <= rungs.length; n++) {
-    sum += rungs[n - 1]!;
-    worst = Math.min(worst, rrAfterFees(s.side, sum / n, s.stop, tp, GATE_FEE));
-  }
-  return Math.round(worst * 100) / 100;
-}
 
 /**
  * The gates code applies before any decider is asked, rules, llm or external alike (inbox-run.ts): a refusal here is
@@ -130,9 +109,9 @@ export function codeGate(x: DeciderInput, cfg: RulesCfg): DeciderOutput | null {
   if (veto) return { decision: "skip", reason: `vetoed by ${veto.by}: ${veto.text.slice(0, 200)}` };
   const mid = x.market.mid;
   if (s.side === "long" ? mid <= s.stop : mid >= s.stop) return { decision: "skip", reason: `the mark ${mid} is already past the stop ${s.stop}` };
-  const bar = Math.max(MIN_RR, s.minRR ?? cfg.minRR);
-  const rr = gateRR(s, mid);
-  if (rr == null || rr < bar) return { decision: "skip", reason: `R:R ${rr ?? "n/a"} to TP1 after fees (worst partial fill) under ${bar}` };
+  const bar = s.minRR ?? cfg.minRR;
+  const rr = rrOf(s, mid);
+  if (rr == null || rr < bar) return { decision: "skip", reason: `R:R ${rr ?? "n/a"} under ${bar}` };
   const f = x.market.perp?.fundingHourly;
   if (cfg.maxFundingBps != null && f != null) {
     const bps = f * 10_000;
@@ -163,8 +142,8 @@ export function rulesDecider(cfg: RulesCfg): Decider {
       if (refused) return refused;
       const s = x.setup;
       const mid = x.market.mid;
-      const bar = Math.max(MIN_RR, s.minRR ?? cfg.minRR);
-      const rr = gateRR(s, mid);
+      const bar = s.minRR ?? cfg.minRR;
+      const rr = rrOf(s, mid);
       const read = freshRead(s, Date.parse(x.at), cfg.readMaxAgeMin);
       const against = s.annotations.filter((a) => a.view === "against").length;
       return {
