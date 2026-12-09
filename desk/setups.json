@@ -1,6 +1,78 @@
 {
   "items": [
     {
+      "id": "2026-12-09T16:03:06.679Z:desk:ETH:short",
+      "at": "2026-12-09T16:03:06.679Z",
+      "source": "rules",
+      "coin": "ETH",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 1521.75,
+      "stop": 1549.667857,
+      "targets": [
+        1445.6
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 8.8 (R:R 2.7): Extreme move: 24h +8.0% (+3.2σ), 4h +3.4% (+4.1σ), +2.3σ from the 72h range; Funding -20% APR on Hyperliquid (-7.1σ vs 7d)",
+      "reason": "rules-only fade_extension score 8.8: Stretched up and already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance above 1549.7 (24h high + 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "a short limit at 1521.75 is only 0.039% from the mid (1521.15): it must rest at least 0.1% above it"
+    },
+    {
+      "id": "2026-12-09T15:02:24.793Z:desk:ETH:short",
+      "at": "2026-12-09T15:02:24.793Z",
+      "source": "rules",
+      "coin": "ETH",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 1523.25,
+      "stop": 1543.325,
+      "targets": [
+        1467.75
+      ],
+      "setup": "squeeze_exhaustion",
+      "trigger": "radar idea squeeze_exhaustion score 7.2 (R:R 2.6): Extreme move: 24h +7.8% (+3.0σ), 4h +5.6% (+5.8σ), +2.2σ from the 72h range; OI collapse (okx): 4h -6.2%, 24h -7.0%",
+      "reason": "rules-only squeeze_exhaustion score 7.2: Shorts squeezed out (price up, OI collapsing); without fresh buyers the squeeze gives back half the range.",
+      "invalidation": "New high above 1543.3 with OI rebuilding.",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "entry 1523.25 sits at no real level and none rests within 4% above the mid 1522.75"
+    },
+    {
+      "id": "2026-12-09T14:01:39.699Z:desk:BTC:short",
+      "at": "2026-12-09T14:01:39.699Z",
+      "source": "rules",
+      "coin": "BTC",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 49600.5,
+      "stop": 50173.535714,
+      "targets": [
+        47488.5
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 3.0 (R:R 3.6): Extreme move: 24h +6.2% (+3.0σ), 4h +2.2% (+2.7σ), +2.2σ from the 72h range",
+      "reason": "rules-only fade_extension score 3.0: Stretched up and already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance above 50173.5 (24h high + 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "a short limit at 49600.5 is only 0.012% from the mid (49594.5): it must rest at least 0.1% above it"
+    },
+    {
       "id": "2026-12-09T01:23:37.104Z:desk:XPL:long",
       "at": "2026-12-09T01:23:37.104Z",
       "source": "rules",
@@ -49,5 +121,5 @@
       "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
     }
   ],
-  "total": 2
+  "total": 5
 }
