@@ -1,10 +1,10 @@
 {
   "slug": "fomc-hike-dec-9",
   "title": "FOMC hikes on Dec 9",
-  "status": "open",
+  "status": "resolved",
   "horizon": "short",
   "outcome": "Wed Dec 9 19:00 UTC FOMC raises the funds target by 25bp or more (3.75-4.00 to 4.00-4.25 or higher)",
-  "odds": 0.99,
+  "odds": 1,
   "assets": [
     {
       "symbol": "BTC",
@@ -58,6 +58,13 @@
       "at": "2026-12-09",
       "note": "15:25 UTC radar wake (BTC 5.4 sigma 1h bar through 50K, ETH 7.3 sigma, wire quantum headlines). Macro block 12-09: Polymarket ($166.9M) +25bp 98.0%, hike 98.8%, cut 0.3%; 2Y 4.79, 10Y live 4.97 (1w -10bp), risk-off tells 3/5 on. Crypto squeezed up into the meeting on falling OI and negative HL funding; no tell against the hike. Odds stay 0.99.",
       "odds": 0.99
+    },
+    {
+      "at": "2026-12-09",
+      "note": "19:20 UTC radar wake (post-FOMC window). Fed statement 19:00Z: +25bp to 4.00-4.25, 12-0; Yahoo/CNBC report dots for two more hikes in 2027 (2027 median differs by source: 4.3% vs 4.6%, SEP not read). BTC 15m bar -7.6 sigma 50,896 to 49,475, SP500 -6.8 sigma. Resolved yes.",
+      "odds": 1
     }
-  ]
+  ],
+  "resolvedAt": "2026-12-09T19:00:00Z",
+  "resolution": "Yes: FOMC raised the target range 25bp to 4.00-4.25 in a 12-0 vote (federalreserve.gov monetary20261209a); reported dots show two more hikes in 2027."
 }
