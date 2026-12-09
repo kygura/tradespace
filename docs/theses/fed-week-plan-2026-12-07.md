@@ -2,6 +2,16 @@
 
 Status: **re-cut 7 Dec 17:45 UTC on his "Update them" (17:40 UTC), planned, not placed.** First pick 13:32 UTC: "Shorts and fade". He places every order himself.
 
+## Re-check 9 Dec 11:05 UTC (balances read in his Chrome, unchanged since 7 Dec)
+
+Balances: Breakout 10K $9,773.96, Breakout 25K $24,496.65, Propr 10K $10,000.00, all flat. The desk's sizer
+(`src/desk/risk.ts`, 0.5% risk, R:R ≥ 2 to TP1 at its fee rates) on the tickets below:
+- **Breakout 10K BTC ladder:** refused, R:R 1.96 to TP1 46,900 (risk $129 is also 1.3% of balance, over the 0.5% policy).
+- **Breakout 25K BTC ladder:** passes, R:R 2.55; at the 0.5% policy it is 0.025 @ 49,500 · 0.063 @ 50,900 (risk $121).
+- **Propr S&P fade:** R:R about 1.1 at the desk's 0.09% fee and 1.5 at Propr's 0.015% maker, under 2; $100 risk is
+  also 1% of balance. Not tradable as written.
+- The BTC rungs were superseded on 8 Dec by `btc-short-setups-2026-12-08.md` setup B; its sizes stand.
+
 ## Current tickets (re-cut 7 Dec 17:45 UTC; replace every earlier ticket below)
 
 - **Breakout 10K, BTC short:** 0.016 @ 49,100 · 0.018 @ 49,500 · 0.046 @ 50,900 · SL 51,800 · TP 46,900 / 45,800 (risk $129; all filled +263 / +351)

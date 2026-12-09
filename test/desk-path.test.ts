@@ -38,8 +38,8 @@ describe("desk-accounts.json", () => {
     const c = loadDeskConfig();
     expect(c.accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro", "propr-10k-pro"]);
     expect(c.accounts[0]!.rules.leverage.byCoin.BTC).toBe(10);
-    // The Propr 10K has no read yet: its ledger starts at its size.
-    expect(c.accounts.map((a) => a.lastRead?.balance)).toEqual([9773.96, 24496.65, undefined]);
+    // Each account carries the owner's latest dashboard read (9 Dec 2026).
+    expect(c.accounts.map((a) => a.lastRead?.balance)).toEqual([9773.96, 24496.65, 10000]);
     // Hand-listed, so the API block is off (the loader refuses both at once).
     expect(c.propr).toEqual({ fromApi: false, policy: { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2, eventBlackout: true } });
   });
