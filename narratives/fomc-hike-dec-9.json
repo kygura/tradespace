@@ -53,6 +53,11 @@
       "at": "2026-12-08",
       "note": "19:40 UTC radar wake (wire_shock quantum/AI rerun, LTF due). Macro block 12-08: Polymarket ($130.7M) +25bp 98.0%, hike 98.9%, cut 0.2%; 2Y 4.79 (4w +28bp), DXY 4w +2.4%, risk-off tells 4/5 on. No tell against. Odds 0.98 to 0.99.",
       "odds": 0.99
+    },
+    {
+      "at": "2026-12-09",
+      "note": "15:25 UTC radar wake (BTC 5.4 sigma 1h bar through 50K, ETH 7.3 sigma, wire quantum headlines). Macro block 12-09: Polymarket ($166.9M) +25bp 98.0%, hike 98.8%, cut 0.3%; 2Y 4.79, 10Y live 4.97 (1w -10bp), risk-off tells 3/5 on. Crypto squeezed up into the meeting on falling OI and negative HL funding; no tell against the hike. Odds stay 0.99.",
+      "odds": 0.99
     }
   ]
 }
