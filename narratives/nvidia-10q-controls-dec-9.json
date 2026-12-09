@@ -4,7 +4,7 @@
   "status": "open",
   "horizon": "short",
   "outcome": "Nvidia files the Q3 10-Q inside the Rule 12b-25 extension (5 calendar days, so by about Wed Dec 9) with no restatement of reported revenue or earnings",
-  "odds": 0.55,
+  "odds": 0.45,
   "assets": [
     {
       "symbol": "NVDA",
@@ -25,7 +25,7 @@
     "Commerce or Taiwan export-compliance findings on restricted shipments",
     "HL xyz:NVDA weekend price vs the Friday close when the book reprices Sun 23:00 UTC"
   ],
-  "nearing": false,
+  "nearing": true,
   "history": [
     {
       "at": "2026-12-06",
@@ -46,6 +46,11 @@
       "at": "2026-12-09",
       "note": "19:56 UTC wake: EDGAR submissions for CIK 1045810 still show no 10-Q (latest NT 10-Q Dec 4, Form 144 Dec 7) with the extension ending today; an after-close filing before the 17:30 ET EDGAR cutoff is still possible, but the window is closing. HL xyz:NVDA 132.16, XYZ100 26,744 after the FOMC hike flush. Odds 0.65 to 0.55.",
       "odds": 0.55
+    },
+    {
+      "at": "2026-12-09",
+      "note": "20:35 UTC wake: EDGAR submissions for CIK 1045810 at 20:33 UTC still show no 10-Q (latest NT 10-Q Dec 4) on the extension's last day; 2h left to the 17:30 ET cutoff. xyz:NVDA fell 131.3 to 128.78 in the 20:15 15m bar (-1.9%) and led a -0.7% Nasdaq perp bar; no news found for the drop. Tell 'NVDA price into the deadline' shown, so nearing. Odds 0.55 to 0.45.",
+      "odds": 0.45
     }
   ]
 }
