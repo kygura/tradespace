@@ -29,6 +29,7 @@
     "plan:dry-powder": "bun run src/plan/dry-powder.ts",
     "goals": "bun run src/goals/cli.ts",
     "desk": "bun run src/desk/cli.ts",
+    "setups": "bun run src/plan/gate-cli.ts",
     "server": "bun run src/server/main.ts"
   },
   "devDependencies": {

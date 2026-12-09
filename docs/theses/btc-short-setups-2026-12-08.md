@@ -1,6 +1,8 @@
 # BTC short setups: short now vs squeeze first (8 Dec 2026)
 
-Status: **dry mode, planned, not placed.** Built 8 Dec 17:20-17:30 UTC on his "this is the ideal range for a short"
+Status: **RETIRED 9 Dec 11:30 UTC, superseded by `btc-short-setups-2026-12-09.md` (setup C).** A: price is above its
+invalidation. B: rungs 1-2 sit under the 9 Dec price (they would fill at market) and rung 1 alone pays 1.55-1.57R after
+fees. The gate (`src/plan/gate.ts`, `bun run setups`) keeps both out. Was: dry mode, planned, not placed. Built 8 Dec 17:20-17:30 UTC on his "this is the ideal range for a short"
 and "unless they get squeezed first, which can be anticipated" (17:15 UTC). He places every order himself; nothing here
 is sent to an exchange. Pick one variant: both are shorts (same side on every account, so no hedge), but A's stop sits
 below B's ladder, so running both means paying A's stop to get B's fill.

@@ -1,0 +1,387 @@
+{
+  "_comment": "The setup registry: every plan's setups with their per-account sizes. src/plan/gate.ts decides what is live (TP1 R:R after fees at least 2 at every partial fill, newest plan per asset, not expired); `bun run setups` prints it and `bun run setups --json` gives the live set the hourly brief and Live Trading Read may show. Add a plan here, never edit a live one in place: a new plan supersedes the older one on the same asset.",
+  "plans": [
+    {
+      "id": "fed-week-2026-12-07",
+      "publishedAt": "2026-12-07T17:45:00Z",
+      "doc": "docs/theses/fed-week-plan-2026-12-07.md",
+      "setups": [
+        {
+          "id": "fed-btc-short-10k",
+          "asset": "BTC",
+          "side": "short",
+          "name": "Fed week BTC short ladder (10K)",
+          "entries": [
+            49100,
+            49500,
+            50900
+          ],
+          "stop": 51800,
+          "targets": [
+            46900,
+            45800
+          ],
+          "expiresAt": "2026-12-09T18:30:00Z",
+          "invalidation": "daily close above 49,800",
+          "note": "Retired 9 Dec: superseded by setup B, then by the 9 Dec re-cut; R:R 1.96 to TP1.",
+          "src": "fed-week plan, current tickets 7 Dec 17:45 UTC",
+          "accounts": [
+            {
+              "id": "breakout-10k-pro",
+              "platform": "breakout",
+              "qty": [
+                0.016,
+                0.018,
+                0.046
+              ],
+              "unit": "BTC",
+              "riskUsd": 132.53
+            }
+          ],
+          "rr": 1.96
+        },
+        {
+          "id": "fed-btc-short-25k",
+          "asset": "BTC",
+          "side": "short",
+          "name": "Fed week BTC short ladder (25K)",
+          "entries": [
+            49500,
+            50900
+          ],
+          "stop": 51800,
+          "targets": [
+            46900,
+            45800
+          ],
+          "expiresAt": "2026-12-09T18:30:00Z",
+          "invalidation": "daily close above 49,800",
+          "note": "Retired 9 Dec: superseded by setup B, then by the 9 Dec re-cut.",
+          "src": "fed-week plan, current tickets 7 Dec 17:45 UTC",
+          "accounts": [
+            {
+              "id": "breakout-25k-pro",
+              "platform": "breakout",
+              "qty": [
+                0.021,
+                0.053
+              ],
+              "unit": "BTC",
+              "riskUsd": 102.06
+            }
+          ],
+          "rr": 2.56
+        },
+        {
+          "id": "fed-spx-fade",
+          "asset": "SP500",
+          "side": "short",
+          "name": "S&P fade into Friday's close",
+          "entries": [
+            7275,
+            7295
+          ],
+          "stop": 7340,
+          "targets": [
+            7200,
+            7120
+          ],
+          "expiresAt": "2026-12-09T18:30:00Z",
+          "invalidation": "hourly close above 7,340",
+          "note": "Retired 9 Dec: R:R about 1.1 after fees.",
+          "src": "fed-week plan, current tickets 7 Dec 17:45 UTC",
+          "accounts": [
+            {
+              "id": "propr-10k-pro",
+              "platform": "propr",
+              "qty": [
+                0.7,
+                1.05
+              ],
+              "unit": "SP500",
+              "riskUsd": 115.79
+            }
+          ],
+          "rr": 1.12
+        },
+        {
+          "id": "fed-spx-breakdown",
+          "asset": "SP500",
+          "side": "short",
+          "name": "S&P breakdown under 7,200",
+          "entries": [
+            7195
+          ],
+          "stop": 7275,
+          "targets": [
+            7100,
+            7000
+          ],
+          "expiresAt": "2026-12-09T18:30:00Z",
+          "invalidation": "hourly close back above 7,275",
+          "note": "Retired 9 Dec: R:R under 1 after fees.",
+          "src": "fed-week plan, current tickets 7 Dec 17:45 UTC",
+          "accounts": [
+            {
+              "id": "propr-10k-pro",
+              "platform": "propr",
+              "qty": [
+                1.15
+              ],
+              "unit": "SP500",
+              "riskUsd": 106.98
+            }
+          ],
+          "rr": 0.88
+        },
+        {
+          "id": "fed-ndx-short",
+          "asset": "XYZ100",
+          "side": "short",
+          "name": "Nasdaq alternative to the S&P fade",
+          "entries": [
+            26850,
+            27000
+          ],
+          "stop": 27250,
+          "targets": [],
+          "expiresAt": "2026-12-09T18:30:00Z",
+          "invalidation": "hourly close above 27,250",
+          "note": "Retired 9 Dec: no target, so its R:R cannot be checked.",
+          "src": "fed-week plan, orders 7 Dec 13:32 UTC",
+          "accounts": [
+            {
+              "id": "propr-10k-pro",
+              "platform": "propr",
+              "qty": [
+                0.117,
+                0.182
+              ],
+              "unit": "XYZ100",
+              "riskUsd": 106.88
+            }
+          ],
+          "rr": 0
+        },
+        {
+          "id": "fed-eth-short",
+          "asset": "ETH",
+          "side": "short",
+          "name": "ETH alternative to the BTC ladder",
+          "entries": [
+            1525,
+            1540
+          ],
+          "stop": 1578,
+          "targets": [
+            1440,
+            1390
+          ],
+          "expiresAt": "2026-12-09T18:30:00Z",
+          "invalidation": "hourly close above 1,578",
+          "note": "Retired 9 Dec: R:R 1.95 after fees, and TP1 1,440 sits at the 9 Dec price.",
+          "src": "fed-week plan, orders 7 Dec 13:32 UTC",
+          "accounts": [
+            {
+              "id": "breakout-10k-pro",
+              "platform": "breakout",
+              "qty": [
+                0.55,
+                0.75
+              ],
+              "unit": "ETH",
+              "riskUsd": 60.89
+            },
+            {
+              "id": "breakout-25k-pro",
+              "platform": "breakout",
+              "qty": [
+                1.6,
+                2.2
+              ],
+              "unit": "ETH",
+              "riskUsd": 177.86
+            }
+          ],
+          "rr": 1.95
+        }
+      ]
+    },
+    {
+      "id": "btc-short-2026-12-08",
+      "publishedAt": "2026-12-08T17:17:00Z",
+      "doc": "docs/theses/btc-short-setups-2026-12-08.md",
+      "setups": [
+        {
+          "id": "btc-short-a-20261208",
+          "asset": "BTC",
+          "side": "short",
+          "name": "A, short now from the range",
+          "entries": [
+            46450,
+            46900
+          ],
+          "stop": 47550,
+          "targets": [
+            44650,
+            42450
+          ],
+          "expiresAt": "2026-12-09T18:30:00Z",
+          "invalidation": "1h close above 47,330",
+          "note": "Retired 9 Dec: price above its invalidation; superseded by the 9 Dec re-cut.",
+          "src": "CoinGlass / coinperps 8 Dec 17:16-17:17 UTC",
+          "accounts": [
+            {
+              "id": "breakout-10k-pro",
+              "platform": "breakout",
+              "qty": [
+                0.025,
+                0.025
+              ],
+              "unit": "BTC",
+              "riskUsd": 47.52
+            },
+            {
+              "id": "breakout-25k-pro",
+              "platform": "breakout",
+              "qty": [
+                0.064,
+                0.064
+              ],
+              "unit": "BTC",
+              "riskUsd": 121.65
+            },
+            {
+              "id": "propr-10k-pro",
+              "platform": "propr",
+              "qty": [
+                0.026,
+                0.026
+              ],
+              "unit": "BTC",
+              "riskUsd": 49.91
+            }
+          ],
+          "rr": 2.02
+        },
+        {
+          "id": "btc-short-b-20261208",
+          "asset": "BTC",
+          "side": "short",
+          "name": "B, squeeze first",
+          "entries": [
+            48320,
+            48460,
+            48700
+          ],
+          "stop": 49350,
+          "targets": [
+            46500,
+            45480,
+            44560
+          ],
+          "expiresAt": "2026-12-09T18:30:00Z",
+          "invalidation": "4h close above 48,800",
+          "note": "Retired 9 Dec: rungs 1-2 sit under the 48,560 price (they would fill at market) and rung 1 alone is 1.5R; superseded by the 9 Dec re-cut.",
+          "src": "coinperps / CoinGlass 8 Dec 17:16-17:17 UTC",
+          "accounts": [
+            {
+              "id": "breakout-10k-pro",
+              "platform": "breakout",
+              "qty": [
+                0.015,
+                0.02,
+                0.015
+              ],
+              "unit": "BTC",
+              "riskUsd": 46.91
+            },
+            {
+              "id": "breakout-25k-pro",
+              "platform": "breakout",
+              "qty": [
+                0.039,
+                0.052,
+                0.039
+              ],
+              "unit": "BTC",
+              "riskUsd": 121.98
+            },
+            {
+              "id": "propr-10k-pro",
+              "platform": "propr",
+              "qty": [
+                0.015,
+                0.021,
+                0.015
+              ],
+              "unit": "BTC",
+              "riskUsd": 48.38
+            }
+          ],
+          "rr": 2.01
+        }
+      ]
+    },
+    {
+      "id": "btc-short-2026-12-09",
+      "publishedAt": "2026-12-09T11:30:00Z",
+      "doc": "docs/theses/btc-short-setups-2026-12-09.md",
+      "setups": [
+        {
+          "id": "btc-short-c-20261209",
+          "asset": "BTC",
+          "side": "short",
+          "name": "C, fade the sweep above the 24h high",
+          "entries": [
+            49350,
+            49550
+          ],
+          "stop": 50300,
+          "targets": [
+            47050,
+            46000,
+            44600
+          ],
+          "expiresAt": "2026-12-09T18:30:00Z",
+          "invalidation": "1h close above 49,600 (the 49,445-49,577 short pool cleared and held): cancel unfilled rungs. Pull every unfilled rung at 18:30 UTC (FOMC 19:00).",
+          "note": "Rungs into the 49,445 / 49,577 short pools under the 49,500 Binance ask; stop above the 50,000 OKX and 50,150 Bybit asks; TP1 above the 47,000 OKX bid and under 47,500 max pain, TP2 above the 45,969 long pool. Rung 1 alone pays 2.13R or better.",
+          "src": "coinperps Binance 24H 11:16 UTC; CoinGlass BTC key levels 11:17 UTC (BTC 48,559, 24h high 49,217); balances read 11:05 UTC",
+          "accounts": [
+            {
+              "id": "breakout-10k-pro",
+              "platform": "breakout",
+              "qty": [
+                0.026,
+                0.026
+              ],
+              "unit": "BTC",
+              "riskUsd": 48.35
+            },
+            {
+              "id": "breakout-25k-pro",
+              "platform": "breakout",
+              "qty": [
+                0.065,
+                0.065
+              ],
+              "unit": "BTC",
+              "riskUsd": 120.87
+            },
+            {
+              "id": "propr-10k-pro",
+              "platform": "propr",
+              "qty": [
+                0.026,
+                0.026
+              ],
+              "unit": "BTC",
+              "riskUsd": 48.87
+            }
+          ],
+          "rr": 2.46
+        }
+      ]
+    }
+  ]
+}
