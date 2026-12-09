@@ -8,7 +8,7 @@ import { DEFAULT_GUARDS, type DeskCtx, type Radar } from "../src/desk/tools.ts";
 import type { DeskAccount, Ticket } from "../src/desk/types.ts";
 import type { Bar } from "../src/types.ts";
 import { MemoryKv } from "../src/journal/store.ts";
-import { addSetup, annotateSetup, changeSetup, freshRead, newSetup, readInbox, readSetupWrite, setMode, SetupError, type ManualSetup } from "../src/desk/inbox.ts";
+import { addSetup, annotateSetup, changeSetup, deadBy, freshRead, newSetup, updateSetup, readInbox, readSetupWrite, setMode, SetupError, type ManualSetup } from "../src/desk/inbox.ts";
 import { llmDecider, rulesCfg, rulesDecider, type DeciderInput } from "../src/desk/decider.ts";
 import { inboxCfg, liveRecheck, runInbox, type InboxDeps, type Wake } from "../src/desk/inbox-run.ts";
 import { SETUP_TOOLS, ROUTINE_KEY_ID } from "../src/agent/setup-tools.ts";
@@ -156,6 +156,44 @@ describe("llm decider", () => {
   test("bad JSON falls back to the rules", async () => {
     const d = llmDecider(cfg, rulesDecider(rulesCfg({})), null, reply(msg("not json")));
     expect((await d.decide(input(mk(), 99_450))).reason).toContain("llm decider unavailable");
+  });
+});
+
+describe("a setup whose stop or invalidation has traded is retired", () => {
+  const SHORT = { coin: "btc", side: "short", entries: [50_000], stop: 50_300, targets: [48_800], rationale: "short the retest under the breakdown", accounts: [] as string[] };
+  test("deadBy: the stop on the wrong side of the window's high or low, then the invalidation level; never once fired", () => {
+    const long = mk({ invalidation_level: 99_000 });
+    expect(deadBy(long, { hi: 100_200, lo: 99_100 })).toBeNull();
+    expect(deadBy(long, { hi: 100_200, lo: 98_999 })).toMatchObject({ why: "invalidation", level: 99_000 });
+    expect(deadBy(long, { hi: 100_200, lo: 98_400 })).toMatchObject({ why: "stop", level: 98_500, price: 98_400 });
+    const short = newSetup(SHORT, { now: NOW, by: "you", taken: new Set() });
+    expect(deadBy(short, { hi: 50_299, lo: 49_000 })).toBeNull();
+    expect(deadBy(short, { hi: 50_412, lo: 49_000 })).toMatchObject({ why: "stop", level: 50_300, price: 50_412 });
+    expect(deadBy({ ...short, state: "fired" }, { hi: 51_000, lo: 49_000 })).toBeNull();
+    expect(deadBy({ ...short, state: "open" }, { hi: 51_000, lo: 49_000 })).toBeNull();
+  });
+  test("the invalidation level must sit beyond the nearest entry on the stop's side", () => {
+    expect(() => mk({ invalidation_level: 99_600 })).toThrow();
+    expect(() => newSetup({ ...SHORT, invalidation_level: 49_900 }, { now: NOW, by: "you", taken: new Set() })).toThrow();
+  });
+  test("runInbox retires it from the window's high (not only the last price), before expiry, and says why", async () => {
+    const f = fixture({ mid: 49_900 });
+    const froms: number[] = [];
+    f.deps.range = async (_c, from) => (froms.push(from), { hi: 50_412, lo: 49_700 });
+    await addSetup(f.kv, NOW, (taken) => newSetup({ ...SHORT, expires_in_hours: 0.001 }, { now: NOW - 3_600_000, by: "you", taken }));
+    const out = (await runInbox(f.deps, { BTC: 49_900 })).join(" ");
+    expect(out).toContain("retired: stop 50300 traded (high 50412)");
+    const s = (await readInbox(f.kv)).items[0]!;
+    expect([s.state, s.retired?.why, s.retired?.level]).toEqual(["cancelled", "stop", 50_300]);
+    expect(froms[0]).toBe(NOW - 3_600_000);
+    expect((await runInbox(f.deps, { BTC: 49_900 })).join()).not.toContain("retired");
+  });
+  test("with no candles, the live mid alone retires it; a level moved later is judged from the move on", async () => {
+    const f = fixture({ mid: 98_400 });
+    await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN, arm: false }, { now: NOW, by: "you", taken }));
+    expect((await runInbox(f.deps, { BTC: 98_400 })).join()).toContain("retired: stop 98500 traded (low 98400)");
+    const moved = updateSetup(mk({ arm: false }), { id: "x", stop: 98_000 }, { now: NOW + 3_600_000, by: "you" });
+    expect(Date.parse(moved.levelsAt!)).toBe(NOW + 3_600_000);
   });
 });
 
@@ -316,5 +354,53 @@ describe("the agent API over the inbox", async () => {
     expect((await call(`/api/v1/inbox/${s.id}/cancel`, { method: "POST", key: ENV_KEY, json: {} })).status).toBe(403);
     expect((await call("/api/v1/desk-modes", { method: "PUT", key: ENV_KEY, json: { account: "propr-10k", mode: "auto" } })).status).toBe(403);
     expect((await call("/api/mcp", { method: "POST", key: ENV_KEY, json: { jsonrpc: "2.0", id: 1, method: "tools/list" } })).status).toBe(403);
+  });
+});
+
+describe("one live plan per coin and side", () => {
+  const ctx = (kv: MemoryKv): ToolCtx => ({ env: {}, kv, journal: null as never, caller: { keyId: "k1", name: "claude-ai" }, now: () => NOW });
+  const tool = (n: string) => SETUP_TOOLS.find((t) => t.name === n)!;
+  const items = async (kv: MemoryKv) => (await readInbox(kv)).items;
+  test("a new setup retires the live one on the same coin and side, marked with its id", async () => {
+    const kv = new MemoryKv();
+    const a = (await tool("setup_submit").run({ ...PLAN }, ctx(kv))) as ManualSetup;
+    const b = (await tool("setup_submit").run({ ...PLAN, entries: [99_000], stop: 98_000 }, ctx(kv))) as ManualSetup;
+    const [nb, na] = await items(kv);
+    expect(nb!.id).toBe(b.id);
+    expect(nb!.state).toBe("armed");
+    expect(nb!.replaces).toEqual([a.id]);
+    expect(na!.state).toBe("cancelled");
+    expect(na!.replacedBy).toBe(b.id);
+    expect(na!.events.at(-1)!.what).toBe(`replaced by ${b.id}`);
+  });
+  test("the other side and other coins stay live", async () => {
+    const kv = new MemoryKv();
+    await tool("setup_submit").run({ ...PLAN }, ctx(kv));
+    await tool("setup_submit").run({ ...PLAN, coin: "eth", entries: [3_000], stop: 2_900, targets: [3_300] }, ctx(kv));
+    await tool("setup_submit").run({ ...PLAN, side: "short", entries: [101_000], stop: 102_000, targets: [99_000] }, ctx(kv));
+    expect((await items(kv)).map((x) => x.state)).toEqual(["armed", "armed", "armed"]);
+  });
+  test("replaces names others to retire; open trades are never touched", async () => {
+    const kv = new MemoryKv();
+    const eth = (await tool("setup_submit").run({ ...PLAN, coin: "eth", entries: [3_000], stop: 2_900, targets: [3_300] }, ctx(kv))) as ManualSetup;
+    const open = (await tool("trade_log").run({ coin: "btc", side: "long", fill_price: 99_400, stop: 98_500, rationale: "taken by hand" }, ctx(kv))) as ManualSetup;
+    const n = (await tool("setup_submit").run({ ...PLAN, replaces: [eth.id.toLowerCase()] }, ctx(kv))) as ManualSetup;
+    const all = await items(kv);
+    expect(all.find((x) => x.id === eth.id)!.state).toBe("cancelled");
+    expect(all.find((x) => x.id === open.id)!.state).toBe("open");
+    expect(n.replaces).toEqual([eth.id]);
+  });
+  test("the list carries the edge and sorts by expected R on request; nothing under 2:1 is refused", async () => {
+    const kv = new MemoryKv();
+    const lo = (await tool("setup_submit").run({ ...PLAN, targets: [101_200] }, ctx(kv))) as ManualSetup; // ~1.6R
+    const hi = (await tool("setup_submit").run({ ...PLAN, coin: "sol", entries: [100], stop: 95, targets: [115] }, ctx(kv))) as ManualSetup; // ~3R
+    await tool("setup_read").run({ id: lo.id, ...READ, p_target: 0.55 }, ctx(kv));
+    await tool("setup_read").run({ id: hi.id, ...READ, p_target: 0.2 }, ctx(kv));
+    type E = ManualSetup & { edge: { expectedR: number | null; firms: { breakout: { rr: number } } } };
+    const l = (await tool("setups_inbox").run({ sort: "edge" }, ctx(kv))) as { items: E[] };
+    expect(l.items.map((x) => x.id)).toEqual([lo.id, hi.id]);
+    expect(l.items[0]!.edge.firms.breakout.rr).toBeLessThan(2);
+    expect(l.items[0]!.state).toBe("armed");
+    expect(l.items[1]!.edge.expectedR!).toBeLessThan(0);
   });
 });

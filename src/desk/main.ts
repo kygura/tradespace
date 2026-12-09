@@ -31,7 +31,7 @@ import { sendAll, sinksFromEnv } from "./alerts.ts";
 import { brokerFactory } from "./broker.ts";
 import { expireTickets, loadAll, loadState, markToMarket, recordTicket, setBalance, type LedgerCtx } from "./ledger.ts";
 import { deciderFromEnv } from "./decider.ts";
-import { hlPerp, forcedFromKv, inboxCfg, modeBrokers, queueInboxWake, runInbox, type InboxDeps } from "./inbox-run.ts";
+import { hlPerp, hlRange, forcedFromKv, inboxCfg, modeBrokers, queueInboxWake, runInbox, type InboxDeps } from "./inbox-run.ts";
 import { bookKey, createSpend, gateTriggers, heldCoins, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger } from "./loop.ts";
 import { loadDeskConfig, type DeskConfig } from "./rules.ts";
 import { dueKeys, frameCadence, framesText, readFrames, readSources, sourcesText } from "./frames.ts";
@@ -374,6 +374,7 @@ export function inboxDeps(d: Pick<Desk, "env" | "kv" | "ctx" | "sinks" | "dry" |
       brokerFor: modeBrokers({ book: d.ctx.book, sinks: d.sinks, dry: () => d.dry, env: d.env }),
       wake: queueInboxWake(kv, d.ctx.now),
       perp: hlPerp(d.ctx.now),
+      range: hlRange(),
       forced: forcedFromKv(kv),
       calibration: scalerFor(kv, d.ctx.now),
       inspect: d.inspect,

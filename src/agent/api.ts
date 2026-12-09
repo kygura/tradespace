@@ -1,7 +1,7 @@
 // The agent API: REST under /api/v1/* and an MCP server at /api/mcp, both on bearer API keys, both calling the same
 // tools (src/agent/tools.ts), every call written to the audit log. Plus the session-end cron (/api/cron/session-end).
 // Mounted by src/journal/app.ts ahead of the desk's own password session.
-import { timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { KeyStore, audit, type KeyView } from "../core/auth.ts";
 import { claudeEditor, type EditFn } from "../core/editor.ts";
 import { AgentJournal, NotFound } from "../core/journal.ts";
@@ -54,11 +54,30 @@ function isThesisEnvKey(env: Record<string, string | undefined>, header: string 
   return !!want && want.length >= THESIS_KEY_MIN && safeEqual(header ?? "", `Bearer ${want}`);
 }
 
+/**
+ * The live setups feed for a reader that cannot send headers: the hourly trading brief reaches the app only through
+ * the Vercel connector's fetch, which takes a URL and nothing else, because its sandbox's proxy refuses this host.
+ * GET /api/v1/inbox?feed=<token> lists the inbox (the setups_inbox tool, read only) and nothing more: no other route,
+ * no other method, no write. The token is an HMAC of THESIS_AGENT_KEY over the UTC hour, so a URL that lands in a log
+ * opens that one read for at most two hours and never reveals the key. Off when THESIS_AGENT_KEY is off.
+ */
+export const INBOX_FEED_PARAM = "feed";
+const FEED_HOUR_MS = 3_600_000;
+export function inboxFeedToken(key: string, at: number): string {
+  return createHmac("sha256", key).update(`tradespace:inbox-feed:${Math.floor(at / FEED_HOUR_MS)}`).digest("hex").slice(0, 40);
+}
+function isInboxFeed(env: Record<string, string | undefined>, method: string, path: string, url: URL, now: number): boolean {
+  const want = env.THESIS_AGENT_KEY?.trim();
+  const got = url.searchParams.get(INBOX_FEED_PARAM);
+  if (!want || want.length < THESIS_KEY_MIN || !got || method !== "GET" || !/^\/api\/v1\/inbox\/?$/.test(path)) return false;
+  return [now, now - FEED_HOUR_MS].some((t) => safeEqual(got, inboxFeedToken(want, t)));
+}
+
 /** REST route → tool and its arguments. */
 function restRoute(method: string, path: string, url: URL, body: () => Promise<Record<string, unknown>>): Promise<{ tool: string; args: Record<string, unknown> } | null> | null {
   const q = () => {
     const o: Record<string, unknown> = {};
-    for (const [k, v] of url.searchParams) if (k !== "__path") o[k] = v;
+    for (const [k, v] of url.searchParams) if (k !== "__path" && k !== INBOX_FEED_PARAM) o[k] = v;
     return o;
   };
   const m = /^\/api\/v1\/journal(?:\/([^/]+))?(\/trades)?\/?$/.exec(path);
@@ -191,6 +210,12 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     if (!isMcp && !path.startsWith("/api/v1/") && path !== "/api/v1") return null;
 
     const auth = req.headers.get("authorization");
+    const feedUrl = new URL(req.url);
+    if (!auth && feedUrl.searchParams.has(INBOX_FEED_PARAM)) {
+      if (!isInboxFeed(env, req.method, path, feedUrl, deps.now?.() ?? Date.now())) return json({ error: "The feed token is wrong or out of date, or this route takes none: only GET /api/v1/inbox reads with one.", code: "feed_token" }, 401);
+      const r = await invoke(toolByName("setups_inbox")!, Object.fromEntries([...feedUrl.searchParams].filter(([k]) => k !== "__path" && k !== INBOX_FEED_PARAM)), THESIS_KEY_VIEW, "rest");
+      return json(r.body, r.status);
+    }
     const envKey = isThesisEnvKey(env, auth);
     const key = envKey ? THESIS_KEY_VIEW : await keys.verify(auth);
     if (!key) return json({ error: "Send a valid API key: Authorization: Bearer tsk_..." }, 401, { "www-authenticate": 'Bearer realm="tradespace"' });

@@ -9,11 +9,15 @@ import { InputError } from "../core/risk.ts";
 import {
   ACCOUNT_MODES, addSetup, annotateSetup, AnnotateSchema, armSetup, cancelSetup, changeSetup, CloseSchema, closeSetup,
   FillSchema, fillSetup, holdSetup, listInbox, LogTradeSchema, logTrade, newSetup, readInbox, readInboxState,
-  readSetupWrite, ReadSchema, releaseSetup, SetupError, setMode, SubmitSchema, updateSetup, UpdateSchema,
-  type AccountMode,
+  readSetupWrite, ReadSchema, releaseSetup, SetupError, setMode, SubmitSchema, submitSetup, updateSetup, UpdateSchema,
+  type AccountMode, type ManualSetup,
 } from "../desk/inbox.ts";
 import type { Tool, ToolCtx } from "./tools.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
+import { byExpectedR, edgeOf } from "../desk/edge.ts";
+
+/** A setup with its edge: R:R after each firm's fees (full ladder and nearest rung), p_target and expected R. */
+export const withEdge = (s: ManualSetup) => ({ ...s, edge: edgeOf({ side: s.side, entries: s.entries, stop: s.stop, targets: s.targets, pTarget: s.read?.pTarget ?? null }) });
 
 /** The routine's env key (THESIS_AGENT_KEY): its submits are logged, not armed, unless SETUP_ROUTINE_ARMS=1. */
 export const ROUTINE_KEY_ID = "env:THESIS_AGENT_KEY";
@@ -54,13 +58,16 @@ export const SETUP_TOOLS: Tool[] = [
     name: "setups_inbox",
     title: "List the setups inbox",
     description:
-      "His setups and logged trades on the desk, newest first, with each account's mode (dry, approve, auto) and the desk's latest account view (balance, room to the daily limit and the floor). state: live (logged, armed, held: the default), all, or one state. Each setup carries its levels, the desk's sizing preview, annotations, the routine's structured read, the decider's last answer and its events.",
+      "His setups and logged trades on the desk, with each account's mode (dry, approve, auto) and the desk's latest account view (balance, room to the daily limit and the floor). state: live (logged, armed, held: the default), all, or one state. Each setup carries its levels, the desk's sizing preview, annotations, the routine's structured read, the decider's last answer, its events and `edge`: per firm the R:R to TP1 after fees with the whole ladder filled and with only the nearest rung, the read's p_target and expected R (p × R:R − (1 − p)), with warnings (no p yet, expected R at or under zero). R:R is an input to weigh, never a bar here. sort: newest (default) or edge (best expected R first; setups without a p after).",
     scope: "journal:read",
     readOnly: true,
-    inputSchema: { type: "object", properties: { state: { type: "string", description: "live (default), all, logged, armed, held, fired, skipped, open, closed, cancelled, expired" }, account: { type: "string" }, coin: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 300 } }, additionalProperties: false },
+    inputSchema: { type: "object", properties: { state: { type: "string", description: "live (default), all, logged, armed, held, fired, skipped, open, closed, cancelled, expired" }, account: { type: "string" }, coin: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 300 }, sort: { type: "string", enum: ["newest", "edge"] } }, additionalProperties: false },
     run: async (a, c) => {
       const [doc, st] = await Promise.all([readInbox(c.kv), readInboxState(c.kv)]);
-      return { ...listInbox(doc, { ...a, state: a.state ?? "live" }), desk: st };
+      const { sort, ...q } = a;
+      const l = listInbox(doc, { ...q, state: q.state ?? "live" });
+      const items = l.items.map(withEdge);
+      return { ...l, items: sort === "edge" ? byExpectedR(items) : items, desk: st };
     },
   },
   {
@@ -74,19 +81,19 @@ export const SETUP_TOOLS: Tool[] = [
       const id = idOf(a).toUpperCase();
       const s = (await readInbox(c.kv)).items.find((x) => x.id === id);
       if (!s) throw new NotFound(`no setup ${id}`);
-      return s;
+      return withEdge(s);
     },
   },
   {
     name: "setup_submit",
     title: "Submit a setup",
     description:
-      "A trade plan into the desk: coin, side, limit entries (a ladder when several) or a market entry, stop, 1 to 6 targets, the target accounts (empty: every enabled account), an optional trigger (default for a limit: price reaches the nearest entry), expiry (default 72 h), a risk cap and an R:R bar, the rationale and the invalidation. thesis_id: the ledger thesis it rests on (warned when missing); while it is open the setup can wait, and once it is invalidated or closed the setup goes stale and never fires. timing: {checks: ledger check objects (the same kinds as a thesis claim), forced: true to need the side opposite the trade trapped and breaking}; the watch reads it each tick (armed: waiting for trigger, never decided; triggered: the normal flow below). Armed by default: when the trigger is met the desk asks the decider and routes a take by each account's mode (dry logs it, approve queues it, auto sends it to Propr behind the desk's guards). arm=false only logs it. The desk sizes it for each account within a minute (preview). Nothing is sent by this call.",
+      "A trade plan into the desk: coin, side, limit entries (a ladder when several) or a market entry, stop, 1 to 6 targets, the target accounts (empty: every enabled account), an optional trigger (default for a limit: price reaches the nearest entry), expiry (default 72 h), a risk cap and an R:R bar, the rationale and the invalidation (invalidation_level: a price that kills it). The desk retires it (cancelled, with `retired`) once its stop or invalidation level trades before entry, judged on the high and low since the levels were set, as well as on expiry and on replacement. It replaces every live setup on the same coin and side, and any live ids in `replaces`: those go to cancelled, marked with the new id, so one plan per coin and side stays live. The answer carries its `edge` (R:R after fees, expected R once the routine reads it). thesis_id: the ledger thesis it rests on (warned when missing); while it is open the setup can wait, and once it is invalidated or closed the setup goes stale and never fires. timing: {checks: ledger check objects (the same kinds as a thesis claim), forced: true to need the side opposite the trade trapped and breaking}; the watch reads it each tick (armed: waiting for trigger, never decided; triggered: the normal flow below). Armed by default: when the trigger is met the desk asks the decider and routes a take by each account's mode (dry logs it, approve queues it, auto sends it to Propr behind the desk's guards). arm=false only logs it. The desk sizes it for each account within a minute (preview). Nothing is sent by this call.",
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(SubmitSchema),
     run: async (a, c) => {
-      const s = await call(() => addSetup(c.kv, now(c), (taken) => newSetup(c.caller.keyId === ROUTINE_KEY_ID && c.env.SETUP_ROUTINE_ARMS !== "1" ? { ...a, arm: false } : a, { now: now(c), by: by(c), taken })));
+      const s = withEdge(await call(() => submitSetup(c.kv, now(c), by(c), (taken) => newSetup(c.caller.keyId === ROUTINE_KEY_ID && c.env.SETUP_ROUTINE_ARMS !== "1" ? { ...a, arm: false } : a, { now: now(c), by: by(c), taken }))));
       return s.thesisId ? s : { ...s, warnings: ["no thesis_id: no ledger thesis gates this setup; name the one it rests on (theses lists them)"] };
     },
     statusOf: () => 201,

@@ -1,12 +1,24 @@
 # BTC short setups: short now vs squeeze first (8 Dec 2026)
 
-Status: **dry mode, planned, not placed.** Built 8 Dec 17:20-17:30 UTC on his "this is the ideal range for a short"
+Status: **RETIRED 9 Dec 11:30 UTC, replaced by setup C in the setups inbox (`setups_inbox`, BTC short).** A: price is above its
+invalidation. B: rungs 1-2 sit under the 9 Dec price (they would fill at market) and rung 1 alone pays 1.55-1.57R after
+fees. Was: dry mode, planned, not placed. Built 8 Dec 17:20-17:30 UTC on his "this is the ideal range for a short"
 and "unless they get squeezed first, which can be anticipated" (17:15 UTC). He places every order himself; nothing here
 is sent to an exchange. Pick one variant: both are shorts (same side on every account, so no hedge), but A's stop sits
 below B's ladder, so running both means paying A's stop to get B's fill.
 
 Supersedes the BTC rungs in `fed-week-plan-2026-12-07.md` (49,100 / 49,500 / 50,900, SL 51,800): never placed, and
 they now sit 6-10% above price.
+
+## Re-check 9 Dec 11:05 UTC: balances unchanged, sizes stand
+
+Read in his Chrome, read only: Breakout 10K $9,773.96 and Breakout 25K $24,496.65 (equity = balance, flat, same as
+7 Dec), Propr 10K $10,000.00 (flat, 0%). Room to the binding limit: 10K $273.96 (floor), 25K $734.90 (daily line
+$23,761.75), Propr $300 (daily, from the $10,000 00:00 UTC balance). On each account the 0.5% policy risk is under the
+room left after the desk's 0.5% buffer, so room does not cut any size: the desk's `sizeOpen` returns B's tickets above
+unchanged (10K 0.015/0.020/0.015, 25K 0.039/0.052/0.039, Propr 0.015/0.021/0.015). BTC 48,636 on CoinGecko at 11:07
+UTC: above rungs 1 and 2, so those two fill at market the moment they are placed; rung 3 and the 48,800 4h-close
+invalidation are both close.
 
 ## Tickets
 

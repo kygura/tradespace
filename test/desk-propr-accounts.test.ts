@@ -106,7 +106,7 @@ describe("ledger seeded from the firm's last read", () => {
   const ctx = (now: number, accounts = loadAccounts()) => ({ dir: mkdtempSync(join(tmpdir(), "desk-")), now: () => now, accounts, mirror: null });
 
   test("a new Breakout ledger starts at the dashboard figures, with the day start the daily limit is measured from", () => {
-    const c = ctx(Date.parse("2026-12-07T14:00:00Z"));
+    const c = ctx(Date.parse("2026-12-09T12:00:00Z"));
     const s = loadState("breakout-10k-pro", c);
     expect([s.balance, s.equity, s.dayStartBalance]).toEqual([9773.96, 9773.96, 9773.96]);
     expect(loadState("breakout-25k-pro", c).balance).toBe(24496.65);
@@ -117,9 +117,9 @@ describe("ledger seeded from the firm's last read", () => {
     const accounts = loadAccounts();
     const c = { ...ctx(start, []), accounts: accounts.map(({ lastRead: _, ...a }) => a) };
     setBalance("breakout-10k-pro", 10_000, undefined, c); // what an old desk wrote at 01:00
-    const later = { ...c, accounts, now: () => Date.parse("2026-12-07T14:00:00Z") };
+    const later = { ...c, accounts, now: () => Date.parse("2026-12-09T12:00:00Z") };
     expect(loadState("breakout-10k-pro", later).balance).toBe(9773.96);
-    const after = { ...later, now: () => Date.parse("2026-12-07T15:00:00Z") };
+    const after = { ...later, now: () => Date.parse("2026-12-09T13:00:00Z") };
     setBalance("breakout-10k-pro", 9800, undefined, after, 9773.96);
     expect([loadState("breakout-10k-pro", after).balance, loadState("breakout-10k-pro", after).dayStartBalance]).toEqual([9800, 9773.96]);
   });

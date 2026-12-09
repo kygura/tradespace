@@ -25,9 +25,9 @@ import type { ForcedFlow } from "../watch/forced.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import type { Fetch } from "../http.ts";
 import { describeCadence, formatTimeframe, reviewCadence, reviewDue, tfEnv, type Cadence } from "../timeframe.ts";
-import { hlContexts } from "../sources/hyperliquid.ts";
+import { hlCandles, hlContexts } from "../sources/hyperliquid.ts";
 import {
-  changeInbox, freshRead, INBOX_STATE_KEY, LIVE_STATES, modeOf, readInbox, readInboxState, rrOf, triggerMet, triggerOf,
+  changeInbox, deadBy, freshRead, INBOX_STATE_KEY, levelsSince, LIVE_STATES, modeOf, readInbox, readInboxState, rrOf, triggerMet, triggerOf,
   type AccountMode, type AccountView, type ManualSetup,
 } from "./inbox.ts";
 import { room } from "./risk.ts";
@@ -95,11 +95,47 @@ export interface InboxDeps {
   /** calibrationScale (src/verdicts/calibration.ts) for a setup's tags (each tag a signal kind) and side: the lowest
    * in [0.25, 1], 1 without data. Absent: no scale. */
   calibration?: (setups: readonly string[], side: Side) => Promise<{ scale: number; note: string }>;
+  /** The high and low a coin traded from `from` to now (hlRange below); null when unreachable. Absent: only the live
+   * mid is checked against a setup's stop and invalidation level. */
+  range?: (coin: string, from: number, now: number) => Promise<{ hi: number; lo: number } | null>;
   /** `--once`: read and decide nothing, write nothing. */
   inspect?: boolean;
   /** Dry desk: each preview also goes to the setups log (status dry), so a setup posted to the inbox shows with the
    * desk's other setups, on the main page and per account. */
   logPreviews?: boolean;
+}
+
+const RANGE_TTL_MS = 5 * 60_000;
+const FIVE_M = 5 * 60_000;
+
+/** Hyperliquid candles for the high and low since `from`: 5m bars over the last 3 days, 15m bars beyond (up to the
+ * inbox's 30-day life). Bars that start before `from` are left out, so a level is never judged on what price did
+ * before it was set; the live mid covers the bar in progress. One candle read per coin and bar size, reused 5 minutes. */
+export function hlRange(fetchFn?: Fetch) {
+  const cache = new Map<string, { at: number; from: number; bars: Array<{ t: number; h: number; l: number }> }>();
+  return async (coin: string, from: number, now: number): Promise<{ hi: number; lo: number } | null> => {
+    const span = Math.max(0, now - from);
+    const interval = span <= 72 * 3_600_000 ? "5m" : "15m";
+    const key = `${coin}:${interval}`;
+    let hit = cache.get(key);
+    if (!hit || now - hit.at >= RANGE_TTL_MS || hit.from > from) {
+      const bars = await hlCandles(coin, interval, Math.ceil((span + FIVE_M) / 3_600_000) + 1, fetchFn, now);
+      hit = { at: now, from, bars };
+      cache.set(key, hit);
+    }
+    const inWindow = hit.bars.filter((b) => b.t >= from);
+    if (!inWindow.length) return null;
+    return { hi: Math.max(...inWindow.map((b) => b.h)), lo: Math.min(...inWindow.map((b) => b.l)) };
+  };
+}
+
+/** A live setup whose stop or invalidation level has traded since its levels were set (deadBy in inbox.ts). */
+async function deadNow(d: InboxDeps, s: ManualSetup, mid: number | undefined, now: number) {
+  const r = d.range ? await d.range(s.coin, levelsSince(s), now).catch(() => null) : null;
+  const hi = Math.max(r?.hi ?? 0, mid ?? 0);
+  const lo = Math.min(r && r.lo > 0 ? r.lo : Infinity, mid && mid > 0 ? mid : Infinity);
+  if (!(hi > 0) || !Number.isFinite(lo)) return null;
+  return deadBy(s, { hi, lo });
 }
 
 /** Hyperliquid's asset context for one coin, read fresh (one call per trigger, never cached). */
@@ -270,6 +306,13 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
 
   for (const s of doc.items.filter((x) => LIVE_STATES.includes(x.state))) {
     try {
+      const dead = await deadNow(d, s, mids[s.coin], now);
+      if (dead) {
+        const what = `retired: ${dead.why} ${dead.level} traded (${s.side === "long" ? "low" : "high"} ${dead.price}) before entry`;
+        if (!d.inspect && (await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "cancelled", retired: { at, ...dead } }, at, what)))) out.push(`setup ${s.id} ${what}`);
+        else if (d.inspect) out.push(`setup ${s.id} would be ${what} (inspect)`);
+        continue;
+      }
       if (s.expiresAt && Date.parse(s.expiresAt) <= now) {
         if (!d.inspect && (await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "expired" }, at, "expired")))) out.push(`setup ${s.id} expired`);
         continue;

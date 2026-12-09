@@ -22,13 +22,16 @@ describe("desk balances: the ledger first, then the seed, then the size", () => 
 
   test("without a ledger, the owner's dashboard read (the seed); without one, the starting size", () => {
     const seed = balanceOf(by("breakout-25k-pro"), null);
-    expect([seed.balance, seed.source, seed.at]).toEqual([24496.65, "seed", "2026-12-07T13:31:00.000Z"]);
+    expect([seed.balance, seed.source, seed.at]).toEqual([24496.65, "seed", "2026-12-09T11:05:00.000Z"]);
     expect(seed.from).toContain("radar/desk-accounts.json lastRead");
-    const fresh = balanceOf(by("propr-10k-pro"), null);
+    const read = balanceOf(by("propr-10k-pro"), null);
+    expect([read.balance, read.equity, read.dayStartBalance, read.source, read.at]).toEqual([10_000, 10_000, 10_000, "seed", "2026-12-09T11:06:00.000Z"]);
+    const { lastRead: _, ...noRead } = by("propr-10k-pro");
+    const fresh = balanceOf(noRead, null);
     expect([fresh.balance, fresh.equity, fresh.dayStartBalance, fresh.source, fresh.at]).toEqual([10_000, 10_000, 10_000, "size", null]);
     // Another account's ledger, or a broken one, is not taken.
-    expect(balanceOf(by("propr-10k-pro"), { accountId: "breakout-10k-pro", balance: 1, equity: 1 }).source).toBe("size");
-    expect(balanceOf(by("propr-10k-pro"), { accountId: "propr-10k-pro", balance: "x", equity: 1 }).source).toBe("size");
+    expect(balanceOf(noRead, { accountId: "breakout-10k-pro", balance: 1, equity: 1 }).source).toBe("size");
+    expect(balanceOf(noRead, { accountId: "propr-10k-pro", balance: "x", equity: 1 }).source).toBe("size");
   });
 
   test("what the ledger mirrors is what the readers show", async () => {
@@ -65,7 +68,7 @@ describe("the journal's /api/state", () => {
     const app = createApp({ env: {}, journal: new Journal(kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), deskAccounts: () => ({ accounts: list, error: null }) });
     const s = (await (await app(new Request("http://x/api/state"))).json()) as { desk: { accounts: Array<{ id: string; balance: number; source: string }>; error: string | null }; stats: unknown };
     expect(s.desk.error).toBeNull();
-    expect(s.desk.accounts.map((b) => [b.id, b.balance, b.source])).toEqual([["breakout-25k-pro", 24_600, "ledger"], ["propr-10k-pro", 10_000, "size"]]);
+    expect(s.desk.accounts.map((b) => [b.id, b.balance, b.source])).toEqual([["breakout-25k-pro", 24_600, "ledger"], ["propr-10k-pro", 10_000, "seed"]]);
     expect(s.stats).toBeDefined();
   });
 });

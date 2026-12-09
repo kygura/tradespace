@@ -627,6 +627,29 @@ describe("routes", () => {
     ["GET", "/api/v1/verdicts"],
   ];
 
+  test("the inbox feed token reads the live inbox and nothing else, for the current or the last UTC hour only", async () => {
+    const { inboxFeedToken } = await import("../src/agent/api.ts");
+    const { call } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
+    const tok = inboxFeedToken(ENV_KEY, NOW);
+    let r = await call(`/api/v1/inbox?state=live&sort=edge&feed=${tok}`);
+    expect(r.status).toBe(200);
+    expect(Array.isArray((await r.json()).items)).toBe(true);
+    // As Vercel delivers it, and with last hour's token.
+    expect((await call(`/api/server?__path=/api/v1/inbox&feed=${inboxFeedToken(ENV_KEY, NOW - 3_600_000)}`)).status).toBe(200);
+    // Two hours old, another key, or no key on the server: refused.
+    expect((await call(`/api/v1/inbox?feed=${inboxFeedToken(ENV_KEY, NOW - 2 * 3_600_000)}`)).status).toBe(401);
+    expect((await call(`/api/v1/inbox?feed=${inboxFeedToken("x".repeat(40), NOW)}`)).status).toBe(401);
+    expect((await (await setup()).call(`/api/v1/inbox?feed=${tok}`)).status).toBe(401);
+    // Any other route or method: refused, the token never stands in for the key.
+    for (const [method, path] of [["POST", "/api/v1/inbox"], ["GET", "/api/v1/inbox/S1"], ["GET", "/api/v1/thesis"], ["GET", "/api/v1/journal"], ["GET", "/api/v1/setups"]] as const) {
+      r = await call(`${path}?feed=${tok}`, { method, json: method === "POST" ? { coin: "BTC", side: "long" } : undefined });
+      expect([method, path, r.status]).toEqual([method, path, 401]);
+    }
+    // The token is not the key, and the response never carries it.
+    expect(tok).not.toContain(ENV_KEY);
+    expect(JSON.stringify(await (await call(`/api/v1/inbox?feed=${tok}`)).json())).not.toContain(ENV_KEY);
+  });
+
   test("THESIS_AGENT_KEY lists, reads and revises theses as agent", async () => {
     const { call, kv } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
     const r = await call("/api/v1/thesis/asset/ETH/revise", { method: "POST", key: ENV_KEY, json: body });

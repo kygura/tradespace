@@ -112,6 +112,13 @@ export interface ManualSetup {
   minRR: number | null;
   rationale: string;
   invalidation: string | null;
+  /** A price that kills the idea once it trades before entry: a long at or under it, a short at or over it. Optional;
+   * the stop always counts (deadBy below). */
+  invalidationLevel?: number | null;
+  /** When the stop and the invalidation level were last set: price before this never retires the setup. */
+  levelsAt?: string;
+  /** Why the desk retired it, when price traded through its stop or invalidation level before entry. */
+  retired?: { at: string; why: "stop" | "invalidation"; level: number; price: number } | null;
   tags: string[];
   annotations: Annotation[];
   /** The routine's latest structured read (setup_read); null until one is written. */
@@ -134,6 +141,10 @@ export interface ManualSetup {
   timing?: SetupTiming | null;
   /** armed, triggered or stale, set by the watch each tick; null until first read. Never written by a client. */
   timingState?: TimingView | null;
+  /** The setups it replaced when it was submitted (supersede below). */
+  replaces?: string[];
+  /** The newer setup that replaced it, when one did. */
+  replacedBy?: string | null;
 }
 
 export interface InboxDoc {
@@ -200,7 +211,12 @@ export const SubmitSchema = z
     min_rr: z.number().positive().max(20).optional(),
     rationale: line(TEXT_MAX),
     invalidation: line(400).optional(),
+    /** A price that kills the idea once it trades before entry (long: at or under, short: at or over). */
+    invalidation_level: price.optional(),
     tags: z.array(z.string().trim().min(1).max(40)).max(12).default([]),
+    /** Ids of live setups this one replaces, on any coin or side. A live setup on the same coin and side is replaced
+     * whether or not it is named here. */
+    replaces: z.array(z.string().trim().min(1).max(20).transform((v) => v.toUpperCase())).max(10).default([]),
     arm: z.boolean().default(true),
     hydrate: z.boolean().default(true),
   })
@@ -212,6 +228,8 @@ export const SubmitSchema = z
     for (const e of x.entries) if (long ? x.stop >= e : x.stop <= e) ctx.addIssue({ code: "custom", path: ["stop"], message: `the stop must sit ${long ? "below" : "above"} every entry` });
     const ref = x.entries.length ? (long ? Math.max(...x.entries) : Math.min(...x.entries)) : null;
     if (ref != null) for (const t of x.targets) if (long ? t <= ref : t >= ref) ctx.addIssue({ code: "custom", path: ["targets"], message: `targets must sit ${long ? "above" : "below"} the entries` });
+    const inv = x.invalidation_level;
+    if (inv != null && ref != null && (long ? inv >= ref : inv <= ref)) ctx.addIssue({ code: "custom", path: ["invalidation_level"], message: `the invalidation level must sit ${long ? "below" : "above"} the nearest entry` });
   });
 export type SubmitInput = z.input<typeof SubmitSchema>;
 
@@ -230,6 +248,7 @@ export const UpdateSchema = z
     min_rr: z.union([z.number().positive().max(20), z.null()]).optional(),
     rationale: line(TEXT_MAX).optional(),
     invalidation: line(400).optional(),
+    invalidation_level: z.union([price, z.null()]).optional(),
     tags: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
   })
   .strict();
@@ -327,6 +346,9 @@ export function newSetup(raw: unknown, o: { now: number; by: string; taken: Read
     minRR: x.min_rr ?? null,
     rationale: x.rationale,
     invalidation: x.invalidation ?? null,
+    invalidationLevel: x.invalidation_level ?? null,
+    levelsAt: at,
+    retired: null,
     tags: x.tags,
     annotations: [],
     read: null,
@@ -342,10 +364,33 @@ export function newSetup(raw: unknown, o: { now: number; by: string; taken: Read
     thesisId: x.thesis_id ?? null,
     timing: x.timing ? { checks: x.timing.checks, forced: x.timing.forced } : null,
     timingState: null,
+    replaces: x.replaces,
+    replacedBy: null,
   };
   const s2 = event(s, at, o.by, `submitted ${x.arm ? "armed" : "logged"}${x.timing ? `, timing ${x.timing.checks.length} check(s)${x.timing.forced ? " + forced" : ""}` : ""}${x.thesis_id ? `, thesis ${x.thesis_id}` : ""}`);
   return x.thesis_id ? s2 : event(s2, at, "desk", "warning: no thesis_id, so no thesis gates it (name the ledger thesis it rests on)");
 }
+
+/**
+ * Whether price has traded through a setup's stop or its invalidation level since its levels were set, before any
+ * entry fired: a long at or under, a short at or over. `range` is the high and low traded since then (candles and the
+ * live mid together). Only logged, armed or held setups: a fired or open one is a position, and its stop is the
+ * broker's. A dead setup never stays live (his rule, Dec 9: a replaced or broken plan is retired, never shown).
+ */
+export function deadBy(s: ManualSetup, range: { hi: number; lo: number }): { why: "stop" | "invalidation"; level: number; price: number } | null {
+  if (!LIVE_STATES.includes(s.state) || s.fired || s.fill) return null;
+  const long = s.side === "long";
+  const touched = (level: number) => (long ? range.lo <= level : range.hi >= level);
+  const extreme = long ? range.lo : range.hi;
+  if (!(extreme > 0)) return null;
+  if (touched(s.stop)) return { why: "stop", level: s.stop, price: extreme };
+  const inv = s.invalidationLevel;
+  if (inv != null && touched(inv)) return { why: "invalidation", level: inv, price: extreme };
+  return null;
+}
+
+/** When a setup's stop and invalidation level took effect (setups from before levelsAt: their creation). */
+export const levelsSince = (s: ManualSetup) => Date.parse(s.levelsAt ?? s.createdAt);
 
 /** The setup after an edit, checked as a whole again (a new stop must still sit beyond every entry). Only live setups. */
 export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: string }): ManualSetup {
@@ -362,6 +407,7 @@ export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: 
     ...((x.trigger === undefined ? s.trigger : x.trigger) ? { trigger: x.trigger === undefined ? s.trigger! : x.trigger! } : {}),
     rationale: x.rationale ?? s.rationale,
     ...((x.invalidation ?? s.invalidation) ? { invalidation: x.invalidation ?? s.invalidation! } : {}),
+    ...((x.invalidation_level === undefined ? s.invalidationLevel : x.invalidation_level) != null ? { invalidation_level: (x.invalidation_level === undefined ? s.invalidationLevel : x.invalidation_level)! } : {}),
     tags: x.tags ?? s.tags,
   };
   const ok = SubmitSchema.parse(merged);
@@ -376,6 +422,9 @@ export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: 
     trigger: ok.trigger ?? null,
     rationale: ok.rationale,
     invalidation: ok.invalidation ?? null,
+    invalidationLevel: ok.invalidation_level ?? null,
+    // New levels are judged from now on: what price did before they were set does not count against them.
+    ...(x.stop !== undefined || x.invalidation_level !== undefined || x.entries ? { levelsAt: at } : {}),
     tags: ok.tags,
     expiresAt: x.expires_in_hours != null ? iso(o.now + x.expires_in_hours * 3_600_000) : s.expiresAt,
     maxRiskPct: x.max_risk_pct === undefined ? s.maxRiskPct : x.max_risk_pct,
@@ -527,6 +576,32 @@ export async function addSetup(kv: Kv, now: number, make: (taken: ReadonlySet<st
   return changeInbox(kv, now, (doc) => {
     const s = make(new Set(doc.items.map((x) => x.id)));
     return { doc: { ...doc, items: [s, ...doc.items] }, out: s };
+  });
+}
+
+/** A new setup replaces the live ones it names and every live one on the same coin and side: they go to cancelled,
+ * marked with the new id, so stale rungs never stay live next to the newer plan. Open trades are never touched (the
+ * desk does not close positions). Pure: returns the items with the new setup first and the replaced ones changed. */
+export function supersede(items: readonly ManualSetup[], s: ManualSetup, o: { now: number; by: string }): { items: ManualSetup[]; replaced: string[] } {
+  const named = new Set(s.replaces ?? []);
+  const at = iso(o.now);
+  const replaced: string[] = [];
+  const rest = items.map((x) => {
+    if (x.id === s.id || !LIVE_STATES.includes(x.state)) return x;
+    if (!named.has(x.id) && !(x.coin === s.coin && x.side === s.side)) return x;
+    replaced.push(x.id);
+    return event({ ...x, state: "cancelled", replacedBy: s.id }, at, o.by, `replaced by ${s.id}`);
+  });
+  const s2 = replaced.length ? event({ ...s, replaces: replaced }, at, o.by, `replaces ${replaced.join(", ")}`) : { ...s, replaces: [] };
+  return { items: [s2, ...rest], replaced };
+}
+
+/** Submit: add the setup and retire what it replaces, in one compare-and-set. */
+export async function submitSetup(kv: Kv, now: number, by: string, make: (taken: ReadonlySet<string>) => ManualSetup): Promise<ManualSetup> {
+  return changeInbox(kv, now, (doc) => {
+    const s = make(new Set(doc.items.map((x) => x.id)));
+    const r = supersede(doc.items, s, { now, by });
+    return { doc: { ...doc, items: r.items }, out: r.items[0]! };
   });
 }
 
