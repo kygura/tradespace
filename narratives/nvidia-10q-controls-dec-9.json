@@ -4,7 +4,7 @@
   "status": "open",
   "horizon": "short",
   "outcome": "Nvidia files the Q3 10-Q inside the Rule 12b-25 extension (5 calendar days, so by about Wed Dec 9) with no restatement of reported revenue or earnings",
-  "odds": 0.45,
+  "odds": 0.4,
   "assets": [
     {
       "symbol": "NVDA",
@@ -51,6 +51,11 @@
       "at": "2026-12-09",
       "note": "20:35 UTC wake: EDGAR submissions for CIK 1045810 at 20:33 UTC still show no 10-Q (latest NT 10-Q Dec 4) on the extension's last day; 2h left to the 17:30 ET cutoff. xyz:NVDA fell 131.3 to 128.78 in the 20:15 15m bar (-1.9%) and led a -0.7% Nasdaq perp bar; no news found for the drop. Tell 'NVDA price into the deadline' shown, so nearing. Odds 0.55 to 0.45.",
       "odds": 0.45
+    },
+    {
+      "at": "2026-12-09",
+      "note": "21:38 UTC wake: EDGAR submissions for CIK 1045810 still show no 10-Q (latest NT 10-Q Dec 4, Form 144 Dec 7) with under 1h to the 17:30 ET cutoff. xyz:NVDA recovered to 133.25 and the S&P perp ran +0.7% in the 20:45 15m bar (5.8 sigma), cause not found; price does not show the filing. Odds 0.45 to 0.40.",
+      "odds": 0.4
     }
   ]
 }
