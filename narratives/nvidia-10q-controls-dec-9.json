@@ -1,10 +1,10 @@
 {
   "slug": "nvidia-10q-controls-dec-9",
   "title": "Nvidia files its delayed 10-Q without a restatement",
-  "status": "open",
+  "status": "resolved",
   "horizon": "short",
   "outcome": "Nvidia files the Q3 10-Q inside the Rule 12b-25 extension (5 calendar days, so by about Wed Dec 9) with no restatement of reported revenue or earnings",
-  "odds": 0.4,
+  "odds": 1.0,
   "assets": [
     {
       "symbol": "NVDA",
@@ -56,6 +56,13 @@
       "at": "2026-12-09",
       "note": "21:38 UTC wake: EDGAR submissions for CIK 1045810 still show no 10-Q (latest NT 10-Q Dec 4, Form 144 Dec 7) with under 1h to the 17:30 ET cutoff. xyz:NVDA recovered to 133.25 and the S&P perp ran +0.7% in the 20:45 15m bar (5.8 sigma), cause not found; price does not show the filing. Odds 0.45 to 0.40.",
       "odds": 0.4
+    },
+    {
+      "at": "2026-12-09",
+      "note": "22:10 UTC wake: EDGAR shows the 10-Q accepted 21:41:29Z (nvda-20261025.htm) and an 8-K Item 5.02 at 21:39Z; the 10-Q says the control weaknesses caused no misstatement of prior or current statements. Resolved yes. xyz:NVDA ran +3.0% in the 21:45 15m bar (to 136.32) as OI fell 3.3% 24h (short covering), then gave back 1.6%; 134.99 at 22:12Z.",
+      "odds": 1.0
     }
-  ]
+  ],
+  "resolvedAt": "2026-12-09T21:41:29Z",
+  "resolution": "Yes. 10-Q (acc. 0001045810-26-000101) accepted on EDGAR 21:41:29Z Dec 9, inside the 12b-25 extension. It states the material weaknesses did not result in a misstatement of previously issued statements or the Oct 25 quarter: no restatement. 8-K Item 5.02 (21:39Z) cut Huang salary to $1 and granted executive retention RSUs; no Item 4.02."
 }
