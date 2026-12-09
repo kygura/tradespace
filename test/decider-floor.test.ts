@@ -14,7 +14,8 @@ group("desk decider floor", () => {
     // rung 1 alone 1.0R before fees: the ladder's average does not hide it
     expect(gateRR({ side: "short", entries: [49000, 51000], stop: 52000, targets: [46000] }, 48000)!).toBeLessThan(1.1);
     expect(gateRR({ side: "short", entries: [49350, 49550], stop: 50300, targets: [47050] }, 48560)!).toBeGreaterThanOrEqual(2);
-    expect(gateRR({ side: "short", entries: [], stop: 50300, targets: [47050] }, 48560)!).toBeGreaterThanOrEqual(2);
+    // a market short now (48,560) to the same stop is well under 2:1: the mark is the entry
+    expect(gateRR({ side: "short", entries: [], stop: 50300, targets: [47050] }, 48560)!).toBeLessThan(1);
     expect(gateRR({ side: "short", entries: [49350], stop: 50300, targets: [] }, 48560)).toBeNull();
   });
 });
