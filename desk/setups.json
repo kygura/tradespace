@@ -1,4 +1,53 @@
 {
-  "items": [],
-  "total": 0
+  "items": [
+    {
+      "id": "2026-12-09T01:23:37.104Z:desk:XPL:long",
+      "at": "2026-12-09T01:23:37.104Z",
+      "source": "rules",
+      "coin": "XPL",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 0.023345,
+      "stop": 0.023495,
+      "targets": [
+        0.024663
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 11.7 (R:R 2.3): Extreme move: 24h -6.5% (-1.4σ), 4h -3.5% (-2.1σ), -0.4σ from the 72h range; Funding -35% APR on Hyperliquid (-10.4σ vs 7d)",
+      "reason": "rules-only fade_extension score 11.7: Stretched down and funding crowded the same way; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance below 0.02354 (24h low − 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "stop 0.023495 is on the wrong side of the entry 0.023345 for a long; stop 0.00015 from the entry is under 1 x the 1h ATR 0.000474286 = 0.000474286: noise-sized, widen it to where the idea is wrong"
+    },
+    {
+      "id": "2026-12-08T19:52:44.637Z:desk:XPL:long",
+      "at": "2026-12-08T19:52:44.637Z",
+      "source": "rules",
+      "coin": "XPL",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 0.024369,
+      "stop": 0.024006,
+      "targets": [
+        0.025526
+      ],
+      "setup": "flush_reversion",
+      "trigger": "radar idea flush_reversion score 5.3 (R:R 3.2): OI collapse (okx): 4h -7.7%, 24h -7.2%; Funding -5% APR on Hyperliquid (-3.6σ vs 7d)",
+      "reason": "rules-only flush_reversion score 5.3: Longs flushed (price down, OI collapsing); the forced selling is spent, half of the day's range retraces.",
+      "invalidation": "New low under 0.02401 after the flush.",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
+    }
+  ],
+  "total": 2
 }

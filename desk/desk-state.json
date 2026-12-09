@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-08T19:30:20.388Z",
+  "at": "2026-12-09T04:46:39.249Z",
   "accounts": [
     {
       "id": "breakout-10k-pro",
@@ -30,6 +30,23 @@
         "dailyUsd": 734.9,
         "floorUsd": 746.65,
         "toTargetUsd": 3503.35,
+        "binding": "none"
+      },
+      "openPositions": 0,
+      "pendingTickets": 0
+    },
+    {
+      "id": "propr-10k-pro",
+      "label": "Propr 10K Pro",
+      "platform": "propr",
+      "broker": "manual",
+      "enabled": true,
+      "balance": 10000,
+      "equity": 10000,
+      "room": {
+        "dailyUsd": 300,
+        "floorUsd": 500,
+        "toTargetUsd": 1200,
         "binding": "none"
       },
       "openPositions": 0,
