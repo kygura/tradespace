@@ -310,9 +310,9 @@ describe("risk profiles", () => {
     expect(by["breakout-10k-pro"]!.policy.riskPctPerTrade).toBe(0.5);
     expect(by["breakout-25k-pro"]!.policy.riskPctPerTrade).toBe(0.5);
     expect(by["breakout-25k-pro"]!.broker).toBe("manual");
-    expect(by["breakout-25k-pro"]!.policy.eventBlackout).toBe(true);
+    expect(by["breakout-25k-pro"]!.policy.eventBlackout).toBe(false);
     expect(Object.keys(by)).toEqual(["breakout-10k-pro", "breakout-25k-pro", "propr-10k-pro"]);
-    expect([by["propr-10k-pro"]!.broker, by["propr-10k-pro"]!.policy.riskPctPerTrade, by["propr-10k-pro"]!.policy.eventBlackout]).toEqual(["manual", 0.5, true]);
+    expect([by["propr-10k-pro"]!.broker, by["propr-10k-pro"]!.policy.riskPctPerTrade, by["propr-10k-pro"]!.policy.eventBlackout]).toEqual(["manual", 0.5, false]);
   });
 });
 

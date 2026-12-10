@@ -115,7 +115,7 @@ curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/windows"   # {state: even
 ```
 
 - Open the summary with one line from `lines`: the window now and what comes next ("US open (NYSE) in 25m; US CPI (high) in 2h10m").
-- `blackout` set: a high-impact release is within 30 minutes before to 15 minutes after. Give no new entry order for a manual account until it ends; say when it ends. Stops and exits only.
+- `blackout` set: a high-impact release is within 30 minutes before to 15 minutes after. It is information, not a reason on its own to skip a setup: when the release is priced in at obvious levels, position before it (resting limit entries at the priced levels, stop beyond the expected spike, sized so a gap through the stop stays inside the daily limit) and after it (entries on the reaction). Only an account whose policy sets `eventBlackout` refuses new tickets inside it.
 - In an event or session window a stop inside the last hour's range is noise: give orders whose stops allow for it, or say to wait for the window to pass.
 - Before a high-impact release, say what the print could do to each open position and order.
 

@@ -115,26 +115,26 @@ describe("desk: the entry gate", () => {
   const open: Extract<Intent, { kind: "open" }> = { kind: "open", coin: "BTC", side: "long", orderType: "limit", entry: 90000, stop: 89000, targets: [93000], reason: "t" };
   const cpi = ev({ id: "cpi-2026-12-10", name: "US CPI", kind: "cpi" });
 
-  test("the Breakout accounts have the blackout on", () => {
-    expect(a10.policy.eventBlackout).toBe(true);
+  test("the Breakout accounts have the blackout off: priced-in releases are positioned before and after", () => {
+    expect(a10.policy.eventBlackout).toBe(false);
   });
 
-  test("inside a blackout a manual account refuses a new open; outside it sizes as before", () => {
+  test("inside a blackout an account with eventBlackout refuses a new open; outside it sizes as before", () => {
+    const on: DeskAccount = { ...a10, policy: { ...a10.policy, eventBlackout: true } };
     const g = entryGate(cpi.t - 10 * M, [cpi]);
     expect(g.blackout).toStartWith("event blackout: no new manual entries: US CPI in 10m");
-    const r = sizeOpen(a10, st(a10), open, {}, undefined, g);
+    const r = sizeOpen(on, st(on), open, {}, undefined, g);
     expect(r.ok).toBe(false);
     expect(r.reason).toBe(g.blackout!);
-    const plain = sizeOpen(a10, st(a10), open);
-    const after = sizeOpen(a10, st(a10), open, {}, undefined, entryGate(cpi.t + 30 * M, [cpi]));
+    const plain = sizeOpen(on, st(on), open);
+    const after = sizeOpen(on, st(on), open, {}, undefined, entryGate(cpi.t + 30 * M, [cpi]));
     expect(after.ok).toBe(true);
     expect(after.qty).toBe(plain.qty);
     expect(after.warnings.some((w) => w.startsWith("event window: US CPI (high) 30m ago (release bars measured 2.32x"))).toBe(true);
   });
 
-  test("an account without eventBlackout only gets the warning", () => {
-    const off: DeskAccount = { ...a10, policy: { ...a10.policy, eventBlackout: false } };
-    const r = sizeOpen(off, st(off), open, {}, undefined, entryGate(cpi.t - 10 * M, [cpi]));
+  test("an account without eventBlackout (the repo's accounts) only gets the warning", () => {
+    const r = sizeOpen(a10, st(a10), open, {}, undefined, entryGate(cpi.t - 10 * M, [cpi]));
     expect(r.ok).toBe(true);
   });
 
@@ -145,7 +145,7 @@ describe("desk: the entry gate", () => {
     expect(g.blackout).toBeNull();
     expect(g.warnings).toEqual(["session window: US open (NYSE) in 10m (that hour measured 1.78x a weekday off-window hour's range)"]);
     expect(entryGate(now, [], { coin: "ETH", signals: sig }).warnings).toHaveLength(2);
-    expect(deskWindowsBlock(g.windows)).toContain("During a blackout, propose no new entry ticket");
+    expect(deskWindowsBlock(g.windows)).toContain("A scheduled release is never a reason on its own to skip a setup");
   });
 });
 

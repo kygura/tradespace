@@ -143,12 +143,14 @@ No threshold or score changed: the triggers, the scan's scoring and the sizing m
   `{"wake": {"windows": {"sessions": [...], "events": ["high"], "graceMin": 10}}}` changes the set without a deploy.
   That is about two session wakes per weekday, one on Sunday evening, and two per high release.
 - **The routine** (`prompts/routine.md`, "Volatility windows"): reads `GET /api/v1/windows` (`windows_read`) once per
-  run, opens its summary with where the clock is, and gives no new manual entry during a blackout.
+  run, opens its summary with where the clock is, and treats a blackout as information, positioning before and after a
+  priced-in release.
 - **The research layer**: the desk note's context carries `windows` (`src/research/context.ts`), and the intel
   collectors add a `vol-windows` snapshot to the regime-thesis evidence (`src/intel/collect.ts`).
 - **The desk** (`src/desk/windows.ts`): `entryGate(now, events, {coin, signals})` and `deskWindowsBlock()` for the
   desk agent's prompt. `sizeOpen` and `checkIntent` take the gate as an optional last argument: an account whose policy
   sets `eventBlackout` refuses a new open ticket inside a high-impact release's blackout (T-30m..T+15m); otherwise the
-  gate only adds warnings (the window, and what its hour measured). Both Breakout accounts have `eventBlackout: true`
-  in `radar/desk-accounts.json`: their tickets are placed by hand, and the release bars above are where a ticket sent
-  minutes before the print fills on it.
+  gate only adds warnings (the window, and what its hour measured). Since 10 Dec 2026 every account has `eventBlackout: false`
+  in `radar/desk-accounts.json` (and `PROPR_POLICY`): a binary release priced in at obvious levels is positioned before
+  and after, with resting entries at the priced levels, a stop beyond the expected spike and size that keeps a gap
+  through the stop inside the daily limit. Set it true on an account to bring the refusal back.

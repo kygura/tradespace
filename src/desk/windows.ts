@@ -41,7 +41,8 @@ export function deskWindowsBlock(w: WindowsNow): string {
     windowsBlock(w),
     "",
     "Rules with the windows:",
-    "- During a blackout, propose no new entry ticket for a manual account; tighten or close only. Say when the blackout ends.",
+    "- A scheduled release is never a reason on its own to skip a setup. When a binary release is priced in at obvious levels, position before and after it: ahead of it, a resting limit entry at a level the market has priced (a liquidation cluster or structure) so a spike into it fills; after it, an entry on the reaction (a reclaim or a held retest of the level the print broke or defended).",
+    "- A ticket open across a high-impact release: stop beyond the expected spike range, sized so a gap through the stop on the print stays inside the daily limit. Only an account whose policy sets eventBlackout refuses new tickets inside the blackout; say so when it does.",
     "- In an event or session window, a ticket's entry and stop must allow for the wider hourly range: no stop inside the last hour's noise.",
     "- Before a high-impact release, say what the print could do to each open position and whether its stop holds.",
   ].join("\n");

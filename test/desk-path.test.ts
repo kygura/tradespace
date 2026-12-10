@@ -41,7 +41,7 @@ describe("desk-accounts.json", () => {
     // Each account carries the owner's latest dashboard read (9 Dec 2026).
     expect(c.accounts.map((a) => a.lastRead?.balance)).toEqual([9773.96, 24496.65, 10000]);
     // Hand-listed, so the API block is off (the loader refuses both at once).
-    expect(c.propr).toEqual({ fromApi: false, policy: { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2, eventBlackout: true } });
+    expect(c.propr).toEqual({ fromApi: false, policy: { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2, eventBlackout: false } });
   });
   test("the Propr Explorer 1-Step Pro 10K: manual tickets, the owner's rules from platform propr + plan pro", () => {
     const a = loadDeskConfig().accounts.find((x) => x.id === "propr-10k-pro")!;
@@ -49,7 +49,7 @@ describe("desk-accounts.json", () => {
     // 12% target, 5% static floor on equity, 3% daily from the 00:00 UTC closed balance, no time limit (no minimum days).
     expect([a.rules.targetPct, a.rules.maxDdPct, a.rules.ddType, a.rules.dailyLossPct, a.rules.resetOffsetMin, a.rules.minTradingDays, a.rules.consistencyPct]).toEqual([12, 5, "static", 3, 0, 0, null]);
     expect(a.rules.leverage.mode).toBe("chosen");
-    expect(a.policy).toEqual({ riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2, eventBlackout: true });
+    expect(a.policy).toEqual({ riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2, eventBlackout: false });
     expect(a.rules).toEqual(proprRules("pro", "eval"));
   });
   test("fails loudly on bad input", () => {
