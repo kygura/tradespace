@@ -1,6 +1,30 @@
 {
   "items": [
     {
+      "id": "2026-12-09T19:35:33.684Z:desk:ZEC:long",
+      "at": "2026-12-09T19:35:33.684Z",
+      "source": "rules",
+      "coin": "ZEC",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 727.84,
+      "stop": 725.924529,
+      "targets": [
+        764.69
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 3.8 (R:R 2.1): Extreme move: 24h -3.1% (-0.4σ), 4h -5.2% (-2.2σ), -0.4σ from the 72h range; Funding -4% APR on Hyperliquid (-3.4σ vs 7d)",
+      "reason": "rules-only fade_extension score 3.8: Stretched down and funding crowded the same way; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance below 727.7 (24h low − 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "stop 1.91547 from the entry is under 1 x the 1h ATR 16.6014 = 16.6014: noise-sized, widen it to where the idea is wrong"
+    },
+    {
       "id": "2026-12-09T16:03:06.679Z:desk:ETH:short",
       "at": "2026-12-09T16:03:06.679Z",
       "source": "rules",
@@ -121,5 +145,5 @@
       "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
     }
   ],
-  "total": 5
+  "total": 6
 }
