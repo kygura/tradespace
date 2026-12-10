@@ -1,10 +1,10 @@
 {
   "slug": "us-cpi-core-hot-dec-10",
   "title": "November core CPI prints hot on Dec 10",
-  "status": "open",
+  "status": "resolved",
   "horizon": "short",
   "outcome": "Thu Dec 10 13:30 UTC: November core CPI m/m at +0.3% or higher (consensus +0.2%)",
-  "odds": 0.38,
+  "odds": 0.0,
   "assets": [
     {
       "symbol": "BTC",
@@ -42,6 +42,13 @@
       "at": "2026-12-10",
       "note": "09:20 UTC radar wake (BTC -4.7 sigma 1h flush to 47.5K, SOL range break). Continuum Economics preview (Nov 20, 2026) forecasts November core CPI +0.3% m/m (0.28% before rounding), a third straight 0.3%, headline unchanged; that sits above the +0.2% consensus this narrative was written on. No Cleveland Fed nowcast found this run. Macro block: 2Y 4.83 [12-09], under the 4.95 tell; last CPI n/a in the block. Odds 0.30 to 0.38.",
       "odds": 0.38
+    },
+    {
+      "at": "2026-12-10",
+      "note": "13:40 UTC radar wake (CPI blackout to 13:45Z). Core +0.2% m/m per CNBC, under the +0.3% outcome; resolved no. Tape: BTC spiked to 48,777 on the print and reversed to 48,037 by 13:41Z with HL OI up ~1.9% since 13:06Z, so the soft print was sold, not squeezed.",
+      "odds": 0.0
     }
-  ]
+  ],
+  "resolvedAt": "2026-12-10T13:30:00Z",
+  "resolution": "No. CNBC (Dec 10) reports November core CPI +0.2% m/m (2.9% YoY), headline -0.1% m/m (3.7% YoY), both in line with consensus. BTC 13:30 15m bar wicked 48,777 then sold to 47,919; HL BTC OI 43.37K at 13:41Z vs 42.57K at 13:06Z."
 }
