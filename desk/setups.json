@@ -1,6 +1,206 @@
 {
   "items": [
     {
+      "id": "breakout-25k-pro:TEGX",
+      "at": "2026-12-10T14:37:50.896Z",
+      "source": "manual",
+      "coin": "BTC",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 48600,
+      "stop": 49250,
+      "targets": [
+        46200
+      ],
+      "setup": "inbox_SHNUMXC",
+      "trigger": "setup SHNUMXC: price above 48478.5",
+      "reason": "inbox SHNUMXC: preview | Refines SHNB79T: BTC rejected 48,777 (CPI) and 48,694 (US open) under the 48,800 HTF flip. Entry inside the wick zone, stop beyond the 48,972-49,095 short-liq pocket, target over the 46,000-46,184 range-break line. Funding +11% APR and L/S 2.02 long: the crowd is long into the drop.",
+      "invalidation": "1h close over 48,800 with OI rising, or a sweep through 49,250.",
+      "status": "dry",
+      "accountId": "breakout-25k-pro",
+      "accountLabel": "Breakout 25K Pro",
+      "platform": "breakout",
+      "qty": 0.16818,
+      "notionalUsd": 8173.55,
+      "leverage": 10,
+      "riskUsd": 122.48,
+      "riskPct": 0.5,
+      "rr": 3.19,
+      "ticketId": "TEGX",
+      "expiresAt": "2026-12-11T02:37:50.896Z",
+      "room": {
+        "dailyUsd": 734.9,
+        "floorUsd": 746.65,
+        "toTargetUsd": 3503.35,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 16.7,
+      "riskOfFloorPct": 16.4,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 3.19 (fees in)",
+        "stop inside the liquidation buffer at 10x (est. liquidation 51030)",
+        "leverage 10x (fixed by firm), margin $817.36 of equity $24496.65",
+        "room after this loss: daily $612.42, floor $624.17"
+      ],
+      "warnings": [
+        "event window: US CPI (high) 1h08m ago (release bars measured 2.32x a normal hour's range)",
+        "outlier window: BTC sigma move 53m ago (medium): BTC last 15m bar -3.1σ (-0.8% over 15m)",
+        "session window: US open (NYSE) 8m ago (that hour measured 1.78x a weekday off-window hour's range)"
+      ]
+    },
+    {
+      "id": "breakout-10k-pro:TRCB",
+      "at": "2026-12-10T14:37:50.896Z",
+      "source": "manual",
+      "coin": "BTC",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 48600,
+      "stop": 49250,
+      "targets": [
+        46200
+      ],
+      "setup": "inbox_SHNUMXC",
+      "trigger": "setup SHNUMXC: price above 48478.5",
+      "reason": "inbox SHNUMXC: preview | Refines SHNB79T: BTC rejected 48,777 (CPI) and 48,694 (US open) under the 48,800 HTF flip. Entry inside the wick zone, stop beyond the 48,972-49,095 short-liq pocket, target over the 46,000-46,184 range-break line. Funding +11% APR and L/S 2.02 long: the crowd is long into the drop.",
+      "invalidation": "1h close over 48,800 with OI rising, or a sweep through 49,250.",
+      "status": "dry",
+      "accountId": "breakout-10k-pro",
+      "accountLabel": "Breakout 10K Pro",
+      "platform": "breakout",
+      "qty": 0.0671,
+      "notionalUsd": 3261.06,
+      "leverage": 10,
+      "riskUsd": 48.87,
+      "riskPct": 0.5,
+      "rr": 3.19,
+      "ticketId": "TRCB",
+      "expiresAt": "2026-12-11T02:37:50.896Z",
+      "room": {
+        "dailyUsd": 293.22,
+        "floorUsd": 273.96,
+        "toTargetUsd": 1426.04,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 16.7,
+      "riskOfFloorPct": 17.8,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 3.19 (fees in)",
+        "stop inside the liquidation buffer at 10x (est. liquidation 51030)",
+        "leverage 10x (fixed by firm), margin $326.11 of equity $9773.96",
+        "room after this loss: daily $244.35, floor $225.09"
+      ],
+      "warnings": [
+        "event window: US CPI (high) 1h08m ago (release bars measured 2.32x a normal hour's range)",
+        "outlier window: BTC sigma move 53m ago (medium): BTC last 15m bar -3.1σ (-0.8% over 15m)",
+        "session window: US open (NYSE) 8m ago (that hour measured 1.78x a weekday off-window hour's range)"
+      ]
+    },
+    {
+      "id": "breakout-25k-pro:TQX3",
+      "at": "2026-12-10T14:22:41.814Z",
+      "source": "manual",
+      "coin": "BTC",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 48400,
+      "stop": 49100,
+      "targets": [
+        46200
+      ],
+      "setup": "inbox_SHNB79T",
+      "trigger": "setup SHNB79T: price above 48279",
+      "reason": "inbox SHNB79T: preview | LTF plan: CPI in line, soft print sold from 48,777 with HL OI rising (43.37K at 13:41Z to 43.64K at 14:21Z); 13:00Z 1h closed 48,127 under 48,300, arming the retest short into 48,300-48,616 under the 48,800 HTF flip. Trapped side long (crowding 0.4), long liqs 47,408-47,527.",
+      "invalidation": "1h close over 48,800 with OI rising; stop 49,100 sits over the CPI wick 48,777 and outside the 13:30-14:30 range.",
+      "status": "dry",
+      "accountId": "breakout-25k-pro",
+      "accountLabel": "Breakout 25K Pro",
+      "platform": "breakout",
+      "qty": 0.15743,
+      "notionalUsd": 7619.61,
+      "leverage": 10,
+      "riskUsd": 122.48,
+      "riskPct": 0.5,
+      "rr": 2.73,
+      "ticketId": "TQX3",
+      "expiresAt": "2026-12-11T02:22:41.814Z",
+      "room": {
+        "dailyUsd": 734.9,
+        "floorUsd": 746.65,
+        "toTargetUsd": 3503.35,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 16.7,
+      "riskOfFloorPct": 16.4,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 2.73 (fees in)",
+        "stop inside the liquidation buffer at 10x (est. liquidation 50820)",
+        "leverage 10x (fixed by firm), margin $761.96 of equity $24496.65",
+        "room after this loss: daily $612.42, floor $624.17"
+      ],
+      "warnings": [
+        "event window: US CPI (high) 53m ago (release bars measured 2.32x a normal hour's range)",
+        "outlier window: BTC sigma move 37m ago (medium): BTC last 15m bar -3.1σ (-0.8% over 15m)",
+        "session window: US open (NYSE) in 7m (that hour measured 1.78x a weekday off-window hour's range)"
+      ]
+    },
+    {
+      "id": "breakout-10k-pro:T3TF",
+      "at": "2026-12-10T14:22:41.814Z",
+      "source": "manual",
+      "coin": "BTC",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 48400,
+      "stop": 49100,
+      "targets": [
+        46200
+      ],
+      "setup": "inbox_SHNB79T",
+      "trigger": "setup SHNB79T: price above 48279",
+      "reason": "inbox SHNB79T: preview | LTF plan: CPI in line, soft print sold from 48,777 with HL OI rising (43.37K at 13:41Z to 43.64K at 14:21Z); 13:00Z 1h closed 48,127 under 48,300, arming the retest short into 48,300-48,616 under the 48,800 HTF flip. Trapped side long (crowding 0.4), long liqs 47,408-47,527.",
+      "invalidation": "1h close over 48,800 with OI rising; stop 49,100 sits over the CPI wick 48,777 and outside the 13:30-14:30 range.",
+      "status": "dry",
+      "accountId": "breakout-10k-pro",
+      "accountLabel": "Breakout 10K Pro",
+      "platform": "breakout",
+      "qty": 0.06281,
+      "notionalUsd": 3040,
+      "leverage": 10,
+      "riskUsd": 48.87,
+      "riskPct": 0.5,
+      "rr": 2.73,
+      "ticketId": "T3TF",
+      "expiresAt": "2026-12-11T02:22:41.814Z",
+      "room": {
+        "dailyUsd": 293.22,
+        "floorUsd": 273.96,
+        "toTargetUsd": 1426.04,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 16.7,
+      "riskOfFloorPct": 17.8,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 2.73 (fees in)",
+        "stop inside the liquidation buffer at 10x (est. liquidation 50820)",
+        "leverage 10x (fixed by firm), margin $304 of equity $9773.96",
+        "room after this loss: daily $244.35, floor $225.09"
+      ],
+      "warnings": [
+        "event window: US CPI (high) 53m ago (release bars measured 2.32x a normal hour's range)",
+        "outlier window: BTC sigma move 37m ago (medium): BTC last 15m bar -3.1σ (-0.8% over 15m)",
+        "session window: US open (NYSE) in 7m (that hour measured 1.78x a weekday off-window hour's range)"
+      ]
+    },
+    {
       "id": "2026-12-09T19:35:33.684Z:desk:ZEC:long",
       "at": "2026-12-09T19:35:33.684Z",
       "source": "rules",
@@ -145,5 +345,5 @@
       "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
     }
   ],
-  "total": 6
+  "total": 10
 }

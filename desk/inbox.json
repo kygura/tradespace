@@ -1,5 +1,334 @@
 {
-  "items": [],
+  "items": [
+    {
+      "id": "SHNUMXC",
+      "createdAt": "2026-12-10T14:36:52.752Z",
+      "updatedAt": "2026-12-10T17:11:56.638Z",
+      "by": "routine",
+      "state": "logged",
+      "accounts": [
+        "breakout-10k-pro",
+        "breakout-25k-pro"
+      ],
+      "coin": "BTC",
+      "side": "short",
+      "orderType": "limit",
+      "entries": [
+        48600
+      ],
+      "stop": 49250,
+      "targets": [
+        46200
+      ],
+      "trigger": null,
+      "expiresAt": "2026-12-13T14:36:52.752Z",
+      "maxRiskPct": null,
+      "minRR": null,
+      "rationale": "Refines SHNB79T: BTC rejected 48,777 (CPI) and 48,694 (US open) under the 48,800 HTF flip. Entry inside the wick zone, stop beyond the 48,972-49,095 short-liq pocket, target over the 46,000-46,184 range-break line. Funding +11% APR and L/S 2.02 long: the crowd is long into the drop.",
+      "invalidation": "1h close over 48,800 with OI rising, or a sweep through 49,250.",
+      "invalidationLevel": null,
+      "levelsAt": "2026-12-10T14:36:52.752Z",
+      "retired": null,
+      "tags": [],
+      "annotations": [],
+      "read": {
+        "at": "2026-12-10T17:11:56.638Z",
+        "by": "routine",
+        "verdict": "go",
+        "bias": "short",
+        "confidence": 0.6,
+        "sizeMult": 0.5,
+        "thesis": "BTC 47,600 at 17:11Z, 2.1% under the 48,600 entry; 15:00Z 1h closed 47,214 under the LTH cost basis and the 16:00-17:00 bounce stalled at 47,731, well under 48,013. Equities still breaking (SP500 7,114 under 7,127), funding +10% APR with OI flat: longs still paying.",
+        "invalidation": "1h close over 48,800 with OI rising, or price through 49,250; SP500 reclaiming 7,230 on 1h removes the driver.",
+        "evidence": [
+          "HL mark 47,600, OI 42.58K BTC (42.47K at 16:51Z), funding +10% APR at 17:11Z",
+          "1h bars 16:00 h47,730 c47,561; 17:00 h47,731 so far: lower highs under 48,013",
+          "SP500 perp 1h closed 7,117 under the 24h low 7,127, OI +3.3% 1d; XYZ100 OI -4.1% 4h",
+          "Macro: 4/5 risk-off tells, Jan FOMC hike 69.7%, DXY 4w +2.1%"
+        ],
+        "sources": [
+          "https://tradespace-projects-8bb1.vercel.app"
+        ],
+        "consensus": {
+          "side": "long",
+          "evidence": "HL funding +10% APR with price -6.6% 24h; trapped-side map read null at 17:10Z"
+        },
+        "againstConsensus": true,
+        "pTarget": 0.3,
+        "crowd": {
+          "coin": "BTC",
+          "crowdSide": "long",
+          "crowding": 0.46,
+          "against": true,
+          "breaking": true,
+          "at": "2026-12-10T17:10:20.001Z",
+          "src": [
+            {
+              "source": "funding APR % (metaAndAssetCtxs)",
+              "venue": "hyperliquid",
+              "at": "2026-12-10T17:10:20.001Z",
+              "raw": 10.95
+            },
+            {
+              "source": "funding percentile over 168h of hourly settlements (measure.ts crowdOf)",
+              "venue": "hyperliquid",
+              "at": "2026-12-10T17:10:20.001Z",
+              "raw": 1
+            },
+            {
+              "source": "flow regime from price, OI, funding, premium and volume over 24h (trap.ts)",
+              "venue": "hyperliquid",
+              "at": "2026-12-10T17:10:20.001Z",
+              "raw": "long_liquidation"
+            },
+            {
+              "source": "rubik long-short-account-ratio 5m",
+              "venue": "okx",
+              "at": "2026-12-10T17:10:20.001Z",
+              "raw": 2
+            },
+            {
+              "source": "OI % in coins over 1d (the watch's OI ring), price from 1h candles",
+              "venue": "hyperliquid",
+              "at": "2026-12-10T17:10:20.001Z",
+              "raw": -5.4
+            }
+          ],
+          "proof": [
+            {
+              "line": "zone btc-pocket-48k swept to 48777 and closed back inside (sweep state c)",
+              "src": [
+                {
+                  "source": "radar zone btc-pocket-48k sweep state c on 15m/1h candles (sweep.ts)",
+                  "venue": "hyperliquid",
+                  "at": "2026-12-10T17:10:20.001Z",
+                  "raw": 48777
+                }
+              ]
+            }
+          ]
+        },
+        "consensusBacked": true,
+        "againstBy": "code"
+      },
+      "hold": null,
+      "preview": {
+        "at": "2026-12-10T14:37:50.741Z",
+        "lines": [
+          "breakout-10k-pro: qty 0.0671 BTC risk $48.87 (0.5%) R:R 3.19 lev 10x | event window: US CPI (high) 1h08m ago (release bars measured 2.32x a normal hour's range); outlier window: BTC sigma move 53m ago (medium): BTC last 15m bar -3.1σ (-0.8% over 15m); session window: US open (NYSE) 8m ago (that hour measured 1.78x a weekday off-window hour's range)",
+          "breakout-25k-pro: qty 0.16818 BTC risk $122.48 (0.5%) R:R 3.19 lev 10x | event window: US CPI (high) 1h08m ago (release bars measured 2.32x a normal hour's range); outlier window: BTC sigma move 53m ago (medium): BTC last 15m bar -3.1σ (-0.8% over 15m); session window: US open (NYSE) 8m ago (that hour measured 1.78x a weekday off-window hour's range)"
+        ]
+      },
+      "needsPreview": false,
+      "nearWakeAt": null,
+      "decision": null,
+      "fired": null,
+      "fill": null,
+      "close": null,
+      "events": [
+        {
+          "at": "2026-12-10T14:36:52.752Z",
+          "by": "routine",
+          "what": "submitted logged"
+        },
+        {
+          "at": "2026-12-10T14:36:52.752Z",
+          "by": "desk",
+          "what": "warning: no thesis_id, so no thesis gates it (name the ledger thesis it rests on)"
+        },
+        {
+          "at": "2026-12-10T14:36:52.659Z",
+          "by": "routine",
+          "what": "replaces SHNB79T"
+        },
+        {
+          "at": "2026-12-10T14:37:01.042Z",
+          "by": "routine",
+          "what": "read: go, short 0.6, size x0.5"
+        },
+        {
+          "at": "2026-12-10T17:11:56.638Z",
+          "by": "routine",
+          "what": "read: go, short 0.6, size x0.5"
+        }
+      ],
+      "thesisId": null,
+      "timing": null,
+      "timingState": null,
+      "replaces": [
+        "SHNB79T"
+      ],
+      "replacedBy": null
+    },
+    {
+      "id": "SHNB79T",
+      "createdAt": "2026-12-10T14:21:46.001Z",
+      "updatedAt": "2026-12-10T14:36:52.659Z",
+      "by": "routine",
+      "state": "cancelled",
+      "accounts": [
+        "breakout-10k-pro",
+        "breakout-25k-pro"
+      ],
+      "coin": "BTC",
+      "side": "short",
+      "orderType": "limit",
+      "entries": [
+        48400
+      ],
+      "stop": 49100,
+      "targets": [
+        46200
+      ],
+      "trigger": null,
+      "expiresAt": "2026-12-13T14:21:46.001Z",
+      "maxRiskPct": null,
+      "minRR": null,
+      "rationale": "LTF plan: CPI in line, soft print sold from 48,777 with HL OI rising (43.37K at 13:41Z to 43.64K at 14:21Z); 13:00Z 1h closed 48,127 under 48,300, arming the retest short into 48,300-48,616 under the 48,800 HTF flip. Trapped side long (crowding 0.4), long liqs 47,408-47,527.",
+      "invalidation": "1h close over 48,800 with OI rising; stop 49,100 sits over the CPI wick 48,777 and outside the 13:30-14:30 range.",
+      "invalidationLevel": null,
+      "levelsAt": "2026-12-10T14:21:46.001Z",
+      "retired": null,
+      "tags": [],
+      "annotations": [
+        {
+          "at": "2026-12-10T14:36:52.083Z",
+          "by": "routine",
+          "kind": "risk",
+          "text": "Held, not killed: as written the ticket nets 2.73R after fees and the 49,100 stop is at the top of the 48,972-49,095 short-liq pocket. A version with entry 48,600 (inside the two wicks 48,694 and 48,777) and stop 49,250 (beyond the pocket) nets about 3.2R to 46,200; submitted as a separate logged setup.",
+          "view": "against",
+          "veto": false,
+          "sources": []
+        }
+      ],
+      "read": {
+        "at": "2026-12-10T14:36:50.868Z",
+        "by": "routine",
+        "verdict": "hold",
+        "bias": "short",
+        "confidence": 0.55,
+        "sizeMult": 0.5,
+        "thesis": "Two rejections under the 48,800 HTF flip: CPI wick 48,777 at 13:30Z and US-open wick 48,694 at 14:30Z, both closed back near 48,270. Bias stays short below 48,800 with 3/5 risk-off tells and Jan hike odds 71.8%.",
+        "invalidation": "1h close over 48,800 with OI rising; the stop at 49,100 sits on the edge of the 48,972-49,095 short-liq pocket, so a sweep of it can tag the stop before the turn.",
+        "evidence": [
+          "HL mark 48,273 at 14:45Z, OI 43.65K BTC flat vs 43.64K at 14:21Z: no fresh shorts on the 14:30 reject",
+          "HL funding +11% APR, OKX account L/S 2.02: crowd leans long, trapped-side map long, crowding 0.41, breaking",
+          "Net R:R after fees 2.73 per the desk preview, under the 3R minimum",
+          "14:30Z 15m bar 48,090-48,694, US open range wider than the CPI hour"
+        ],
+        "sources": [
+          "https://tradespace-projects-8bb1.vercel.app"
+        ],
+        "consensus": {
+          "side": "long",
+          "evidence": "HL funding +11% APR, OKX L/S 2.02 accounts long, map trapped side long"
+        },
+        "againstConsensus": true,
+        "pTarget": 0.3,
+        "crowd": {
+          "coin": "BTC",
+          "crowdSide": "long",
+          "crowding": 0.41,
+          "against": true,
+          "breaking": true,
+          "at": "2026-12-10T14:35:20.000Z",
+          "src": [
+            {
+              "source": "funding APR % (metaAndAssetCtxs)",
+              "venue": "hyperliquid",
+              "at": "2026-12-10T14:35:20.000Z",
+              "raw": 10.95
+            },
+            {
+              "source": "funding percentile over 168h of hourly settlements (measure.ts crowdOf)",
+              "venue": "hyperliquid",
+              "at": "2026-12-10T14:35:20.000Z",
+              "raw": 1
+            },
+            {
+              "source": "flow regime from price, OI, funding, premium and volume over 24h (trap.ts)",
+              "venue": "hyperliquid",
+              "at": "2026-12-10T14:35:20.000Z",
+              "raw": "long_liquidation"
+            },
+            {
+              "source": "rubik long-short-account-ratio 5m",
+              "venue": "okx",
+              "at": "2026-12-10T14:35:20.000Z",
+              "raw": 2.02
+            },
+            {
+              "source": "OI % in coins over 1d (the watch's OI ring), price from 1h candles",
+              "venue": "hyperliquid",
+              "at": "2026-12-10T14:35:20.000Z",
+              "raw": -3.27
+            }
+          ],
+          "proof": [
+            {
+              "line": "zone btc-pocket-48k swept to 48777 and closed back inside (sweep state c)",
+              "src": [
+                {
+                  "source": "radar zone btc-pocket-48k sweep state c on 15m/1h candles (sweep.ts)",
+                  "venue": "hyperliquid",
+                  "at": "2026-12-10T14:35:20.000Z",
+                  "raw": 48777
+                }
+              ]
+            }
+          ]
+        },
+        "consensusBacked": true,
+        "againstBy": "code"
+      },
+      "hold": null,
+      "preview": {
+        "at": "2026-12-10T14:22:41.668Z",
+        "lines": [
+          "breakout-10k-pro: qty 0.06281 BTC risk $48.87 (0.5%) R:R 2.73 lev 10x | event window: US CPI (high) 53m ago (release bars measured 2.32x a normal hour's range); outlier window: BTC sigma move 37m ago (medium): BTC last 15m bar -3.1σ (-0.8% over 15m); session window: US open (NYSE) in 7m (that hour measured 1.78x a weekday off-window hour's range)",
+          "breakout-25k-pro: qty 0.15743 BTC risk $122.48 (0.5%) R:R 2.73 lev 10x | event window: US CPI (high) 53m ago (release bars measured 2.32x a normal hour's range); outlier window: BTC sigma move 37m ago (medium): BTC last 15m bar -3.1σ (-0.8% over 15m); session window: US open (NYSE) in 7m (that hour measured 1.78x a weekday off-window hour's range)"
+        ]
+      },
+      "needsPreview": false,
+      "nearWakeAt": null,
+      "decision": null,
+      "fired": null,
+      "fill": null,
+      "close": null,
+      "events": [
+        {
+          "at": "2026-12-10T14:21:46.001Z",
+          "by": "routine",
+          "what": "submitted logged"
+        },
+        {
+          "at": "2026-12-10T14:21:46.001Z",
+          "by": "desk",
+          "what": "warning: no thesis_id, so no thesis gates it (name the ledger thesis it rests on)"
+        },
+        {
+          "at": "2026-12-10T14:36:50.868Z",
+          "by": "routine",
+          "what": "read: hold, short 0.55, size x0.5"
+        },
+        {
+          "at": "2026-12-10T14:36:52.083Z",
+          "by": "routine",
+          "what": "annotated (risk, against)"
+        },
+        {
+          "at": "2026-12-10T14:36:52.659Z",
+          "by": "routine",
+          "what": "replaced by SHNUMXC"
+        }
+      ],
+      "thesisId": null,
+      "timing": null,
+      "timingState": null,
+      "replaces": [],
+      "replacedBy": "SHNUMXC"
+    }
+  ],
   "modes": {},
-  "updatedAt": null
+  "updatedAt": "2026-12-10T17:11:56.542Z"
 }
