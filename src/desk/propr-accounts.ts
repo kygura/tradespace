@@ -14,7 +14,7 @@ type Policy = DeskAccount["policy"];
 export type ProprReader = Pick<ProprClient, "activeAttempts" | "account">;
 
 /** Defaults for every Propr account the API returns (radar/desk-accounts.json's "propr" block can override them). */
-export const PROPR_POLICY: Policy = { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2, eventBlackout: true };
+export const PROPR_POLICY: Policy = { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2, eventBlackout: false };
 
 const n = (v: unknown): number | null => {
   const x = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
