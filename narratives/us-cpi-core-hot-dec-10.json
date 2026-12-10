@@ -4,7 +4,7 @@
   "status": "open",
   "horizon": "short",
   "outcome": "Thu Dec 10 13:30 UTC: November core CPI m/m at +0.3% or higher (consensus +0.2%)",
-  "odds": 0.3,
+  "odds": 0.38,
   "assets": [
     {
       "symbol": "BTC",
@@ -37,6 +37,11 @@
       "at": "2026-12-07",
       "note": "Added on the 17:20 UTC radar wake: dated catalyst inside two weeks on woken assets (SP500, XYZ100, ETH). Consensus from the fed-week plan (headline -0.1% m/m, core +0.2%); macro block shows the last CPI as n/a (Sep core 2.57% YoY), so the base rate is a prior, not a read. Odds 0.30.",
       "odds": 0.3
+    },
+    {
+      "at": "2026-12-10",
+      "note": "09:20 UTC radar wake (BTC -4.7 sigma 1h flush to 47.5K, SOL range break). Continuum Economics preview (Nov 20, 2026) forecasts November core CPI +0.3% m/m (0.28% before rounding), a third straight 0.3%, headline unchanged; that sits above the +0.2% consensus this narrative was written on. No Cleveland Fed nowcast found this run. Macro block: 2Y 4.83 [12-09], under the 4.95 tell; last CPI n/a in the block. Odds 0.30 to 0.38.",
+      "odds": 0.38
     }
   ]
 }
