@@ -1,6 +1,54 @@
 {
   "items": [
     {
+      "id": "2026-12-11T16:34:57.807Z:desk:LIT:long",
+      "at": "2026-12-11T16:34:57.807Z",
+      "source": "rules",
+      "coin": "LIT",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 1.843244,
+      "stop": 1.813604,
+      "targets": [
+        1.93505
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 13.8 (R:R 3.1): Extreme move: 24h -6.8% (-0.9σ), 4h -5.2% (-2.2σ), -0.6σ from the 72h range; Funding -43% APR on Hyperliquid (-12.3σ vs 7d); Funding spread 54% APR across venues",
+      "reason": "rules-only fade_extension score 13.8: Stretched down and funding crowded the same way; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance below 1.814 (24h low − 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "confidence 1/5 (rr) is under the minimum 2 (level: 1.789 is a 4h swing touched 1x (4h) / 1x (1d), under 2; catalyst: no event or measured session edge in the next 12h; htf: 4h close 1.8602 below EMA20 1.94484; 1d close 1.9572 below EMA20 2.36227; narrative: no open narrative on LIT that expects a long)"
+    },
+    {
+      "id": "2026-12-11T03:56:47.302Z:desk:XPL:long",
+      "at": "2026-12-11T03:56:47.302Z",
+      "source": "rules",
+      "coin": "XPL",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 0.022679,
+      "stop": 0.021994,
+      "targets": [
+        0.024267
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 23.4 (R:R 2.3): Extreme move: 24h -7.2% (-1.6σ), 4h -3.7% (-2.4σ), -1.1σ from the 72h range; Funding -82% APR on Hyperliquid (-20.8σ vs 7d); Funding spread 58% APR across venues",
+      "reason": "rules-only fade_extension score 23.4: Stretched down and funding crowded the same way; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance below 0.02199 (24h low − 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "confidence 1/5 (catalyst) is under the minimum 2 (level: 0.022632 is a 1d swing touched 0x (4h) / 1x (1d), under 2; htf: 4h close 0.023562 below EMA20 0.0250467; 1d close 0.023562 below EMA20 0.0363583; narrative: no open narrative on XPL that expects a long; rr: R:R 2.56 to the first target (needs 3))"
+    },
+    {
       "id": "propr-10k-pro:T7VQ",
       "at": "2026-12-10T20:52:03.372Z",
       "source": "rules",
@@ -495,5 +543,5 @@
       "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
     }
   ],
-  "total": 13
+  "total": 15
 }
