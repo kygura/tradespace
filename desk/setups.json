@@ -1,6 +1,156 @@
 {
   "items": [
     {
+      "id": "propr-10k-pro:T7VQ",
+      "at": "2026-12-10T20:52:03.372Z",
+      "source": "rules",
+      "coin": "LIT",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 1.9603,
+      "stop": 2.03522,
+      "targets": [
+        1.7544
+      ],
+      "setup": "sweep_reclaim",
+      "trigger": "radar idea sweep_reclaim score 5.4 (R:R 2.1): Funding -13% APR on Hyperliquid (-5.4σ vs 7d); 4h swept round 2 by 0.3 ATR, closed back inside; OKX short liquidations $3k in that bar",
+      "reason": "rules-only sweep_reclaim score 5.4: Swept the 4h round 2.000 and closed back below it; the stops over it are cleared, a rejection trades back into the 72h range.",
+      "invalidation": "Trade over the sweep high 2.035 (wick + 0.25 ATR).",
+      "status": "dry",
+      "accountId": "propr-10k-pro",
+      "accountLabel": "Propr 10K Pro",
+      "platform": "propr",
+      "qty": 318.4,
+      "notionalUsd": 624.16,
+      "leverage": 1,
+      "riskUsd": 25,
+      "riskPct": 0.25,
+      "rr": 2.58,
+      "ticketId": "T7VQ",
+      "expiresAt": "2026-12-11T00:52:03.372Z",
+      "room": {
+        "dailyUsd": 300,
+        "floorUsd": 500,
+        "toTargetUsd": 1200,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 8.3,
+      "riskOfFloorPct": 5,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 2.58 (fees in)",
+        "stop inside the liquidation buffer at 1x (est. liquidation 2.94045)",
+        "leverage 1x, margin $624.16 of equity $10000",
+        "room after this loss: daily $275, floor $475"
+      ],
+      "warnings": [
+        "entry snapped from 1.9468 to the 4h level 1.9603",
+        "confidence 2/5 (level, catalyst)",
+        "rung R1 (base 2/5 -> R1): 50% of the account's risk"
+      ]
+    },
+    {
+      "id": "breakout-25k-pro:TDM2",
+      "at": "2026-12-10T20:52:03.372Z",
+      "source": "rules",
+      "coin": "LIT",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 1.9603,
+      "stop": 2.03522,
+      "targets": [
+        1.7544
+      ],
+      "setup": "sweep_reclaim",
+      "trigger": "radar idea sweep_reclaim score 5.4 (R:R 2.1): Funding -13% APR on Hyperliquid (-5.4σ vs 7d); 4h swept round 2 by 0.3 ATR, closed back inside; OKX short liquidations $3k in that bar",
+      "reason": "rules-only sweep_reclaim score 5.4: Swept the 4h round 2.000 and closed back below it; the stops over it are cleared, a rejection trades back into the 72h range.",
+      "invalidation": "Trade over the sweep high 2.035 (wick + 0.25 ATR).",
+      "status": "dry",
+      "accountId": "breakout-25k-pro",
+      "accountLabel": "Breakout 25K Pro",
+      "platform": "breakout",
+      "qty": 783.9,
+      "notionalUsd": 1536.68,
+      "leverage": 2,
+      "riskUsd": 61.24,
+      "riskPct": 0.25,
+      "rr": 2.6,
+      "ticketId": "TDM2",
+      "expiresAt": "2026-12-11T00:52:03.372Z",
+      "room": {
+        "dailyUsd": 734.9,
+        "floorUsd": 746.65,
+        "toTargetUsd": 3503.35,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 8.3,
+      "riskOfFloorPct": 8.2,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 2.60 (fees in)",
+        "stop inside the liquidation buffer at 2x (est. liquidation 2.45037)",
+        "leverage 2x (fixed by firm), margin $768.34 of equity $24496.65",
+        "room after this loss: daily $673.66, floor $685.41"
+      ],
+      "warnings": [
+        "entry snapped from 1.9468 to the 4h level 1.9603",
+        "confidence 2/5 (level, catalyst)",
+        "rung R1 (base 2/5 -> R1): 50% of the account's risk"
+      ]
+    },
+    {
+      "id": "breakout-10k-pro:TK8K",
+      "at": "2026-12-10T20:52:03.372Z",
+      "source": "rules",
+      "coin": "LIT",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 1.9603,
+      "stop": 2.03522,
+      "targets": [
+        1.7544
+      ],
+      "setup": "sweep_reclaim",
+      "trigger": "radar idea sweep_reclaim score 5.4 (R:R 2.1): Funding -13% APR on Hyperliquid (-5.4σ vs 7d); 4h swept round 2 by 0.3 ATR, closed back inside; OKX short liquidations $3k in that bar",
+      "reason": "rules-only sweep_reclaim score 5.4: Swept the 4h round 2.000 and closed back below it; the stops over it are cleared, a rejection trades back into the 72h range.",
+      "invalidation": "Trade over the sweep high 2.035 (wick + 0.25 ATR).",
+      "status": "dry",
+      "accountId": "breakout-10k-pro",
+      "accountLabel": "Breakout 10K Pro",
+      "platform": "breakout",
+      "qty": 312.8,
+      "notionalUsd": 613.18,
+      "leverage": 2,
+      "riskUsd": 24.43,
+      "riskPct": 0.25,
+      "rr": 2.6,
+      "ticketId": "TK8K",
+      "expiresAt": "2026-12-11T00:52:03.372Z",
+      "room": {
+        "dailyUsd": 293.22,
+        "floorUsd": 273.96,
+        "toTargetUsd": 1426.04,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 8.3,
+      "riskOfFloorPct": 8.9,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 2.60 (fees in)",
+        "stop inside the liquidation buffer at 2x (est. liquidation 2.45037)",
+        "leverage 2x (fixed by firm), margin $306.59 of equity $9773.96",
+        "room after this loss: daily $268.79, floor $249.53"
+      ],
+      "warnings": [
+        "entry snapped from 1.9468 to the 4h level 1.9603",
+        "confidence 2/5 (level, catalyst)",
+        "rung R1 (base 2/5 -> R1): 50% of the account's risk"
+      ]
+    },
+    {
       "id": "breakout-25k-pro:TEGX",
       "at": "2026-12-10T14:37:50.896Z",
       "source": "manual",
@@ -345,5 +495,5 @@
       "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
     }
   ],
-  "total": 10
+  "total": 13
 }

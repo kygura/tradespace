@@ -3,7 +3,7 @@
     {
       "id": "SHNUMXC",
       "createdAt": "2026-12-10T14:36:52.752Z",
-      "updatedAt": "2026-12-10T17:11:56.638Z",
+      "updatedAt": "2026-12-11T01:11:54.356Z",
       "by": "routine",
       "state": "logged",
       "accounts": [
@@ -32,81 +32,71 @@
       "tags": [],
       "annotations": [],
       "read": {
-        "at": "2026-12-10T17:11:56.638Z",
+        "at": "2026-12-11T01:11:54.356Z",
         "by": "routine",
         "verdict": "go",
         "bias": "short",
         "confidence": 0.6,
         "sizeMult": 0.5,
-        "thesis": "BTC 47,600 at 17:11Z, 2.1% under the 48,600 entry; 15:00Z 1h closed 47,214 under the LTH cost basis and the 16:00-17:00 bounce stalled at 47,731, well under 48,013. Equities still breaking (SP500 7,114 under 7,127), funding +10% APR with OI flat: longs still paying.",
-        "invalidation": "1h close over 48,800 with OI rising, or price through 49,250; SP500 reclaiming 7,230 on 1h removes the driver.",
+        "thesis": "BTC 47,301 at 01:11Z, 2.7% under the 48,600 entry; the 20:00Z 4h closed 46,890, the fifth 4h close under the 48,800 flip and the third under the 47.7K LTH cost basis. Asia bounce to 47,407 stalls under the 47,451-47,646 highs with funding +11% APR: longs still pay into a lower-high tape.",
+        "invalidation": "1h close over 48,800 with OI rising, or price through 49,250; SP500 perp reclaiming 7,230 on 1h removes the equity driver.",
         "evidence": [
-          "HL mark 47,600, OI 42.58K BTC (42.47K at 16:51Z), funding +10% APR at 17:11Z",
-          "1h bars 16:00 h47,730 c47,561; 17:00 h47,731 so far: lower highs under 48,013",
-          "SP500 perp 1h closed 7,117 under the 24h low 7,127, OI +3.3% 1d; XYZ100 OI -4.1% 4h",
-          "Macro: 4/5 risk-off tells, Jan FOMC hike 69.7%, DXY 4w +2.1%"
+          "HL mark 47,301, funding +11.0% APR, OI $2.04B at 01:11Z",
+          "4h closes 47,214 / 47,482 / 46,890; 00:00Z 4h so far 46,722-47,407",
+          "trapped-side map 01:10Z: long, crowding 0.37, not breaking; short liqs 48,124-48,244 ~$2.6M sit under the entry, long liqs 46,587-46,703 ~$3.0M",
+          "SP500 perp 7,029 (-2.8% 24h), XYZ100 25,830, NVDA -6.1% 24h: equity beta still down",
+          "Macro: 4/5 risk-off tells (HY +35bp 4w, VIX 26.2, DXY 4w +2.1%, Jan hike 67.7%); no release in 72h"
         ],
         "sources": [
-          "https://tradespace-projects-8bb1.vercel.app"
+          "https://tradespace-projects-8bb1.vercel.app",
+          "https://research.glassnode.com/the-week-onchain-week-49-2026/"
         ],
         "consensus": {
           "side": "long",
-          "evidence": "HL funding +10% APR with price -6.6% 24h; trapped-side map read null at 17:10Z"
+          "evidence": "HL funding +11% APR after -4.6% 24h, map trapped side long, crowding 0.37"
         },
         "againstConsensus": true,
         "pTarget": 0.3,
         "crowd": {
           "coin": "BTC",
           "crowdSide": "long",
-          "crowding": 0.46,
+          "crowding": 0.37,
           "against": true,
-          "breaking": true,
-          "at": "2026-12-10T17:10:20.001Z",
+          "breaking": false,
+          "at": "2026-12-11T01:10:20.000Z",
           "src": [
             {
               "source": "funding APR % (metaAndAssetCtxs)",
               "venue": "hyperliquid",
-              "at": "2026-12-10T17:10:20.001Z",
+              "at": "2026-12-11T01:10:20.000Z",
               "raw": 10.95
             },
             {
               "source": "funding percentile over 168h of hourly settlements (measure.ts crowdOf)",
               "venue": "hyperliquid",
-              "at": "2026-12-10T17:10:20.001Z",
+              "at": "2026-12-11T01:10:20.000Z",
               "raw": 1
             },
             {
               "source": "flow regime from price, OI, funding, premium and volume over 24h (trap.ts)",
               "venue": "hyperliquid",
-              "at": "2026-12-10T17:10:20.001Z",
-              "raw": "long_liquidation"
+              "at": "2026-12-11T01:10:20.000Z",
+              "raw": "spot_led_selloff"
             },
             {
               "source": "rubik long-short-account-ratio 5m",
               "venue": "okx",
-              "at": "2026-12-10T17:10:20.001Z",
-              "raw": 2
+              "at": "2026-12-11T01:10:20.000Z",
+              "raw": 2.02
             },
             {
               "source": "OI % in coins over 1d (the watch's OI ring), price from 1h candles",
               "venue": "hyperliquid",
-              "at": "2026-12-10T17:10:20.001Z",
-              "raw": -5.4
+              "at": "2026-12-11T01:10:20.000Z",
+              "raw": -1.85
             }
           ],
-          "proof": [
-            {
-              "line": "zone btc-pocket-48k swept to 48777 and closed back inside (sweep state c)",
-              "src": [
-                {
-                  "source": "radar zone btc-pocket-48k sweep state c on 15m/1h candles (sweep.ts)",
-                  "venue": "hyperliquid",
-                  "at": "2026-12-10T17:10:20.001Z",
-                  "raw": 48777
-                }
-              ]
-            }
-          ]
+          "proof": []
         },
         "consensusBacked": true,
         "againstBy": "code"
@@ -148,6 +138,16 @@
         },
         {
           "at": "2026-12-10T17:11:56.638Z",
+          "by": "routine",
+          "what": "read: go, short 0.6, size x0.5"
+        },
+        {
+          "at": "2026-12-10T21:07:43.177Z",
+          "by": "routine",
+          "what": "read: go, short 0.6, size x0.5"
+        },
+        {
+          "at": "2026-12-11T01:11:54.356Z",
           "by": "routine",
           "what": "read: go, short 0.6, size x0.5"
         }
@@ -330,5 +330,5 @@
     }
   ],
   "modes": {},
-  "updatedAt": "2026-12-10T17:11:56.542Z"
+  "updatedAt": "2026-12-11T01:11:54.261Z"
 }
