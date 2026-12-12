@@ -1,6 +1,30 @@
 {
   "items": [
     {
+      "id": "2026-12-12T01:01:13.660Z:desk:XPL:short",
+      "at": "2026-12-12T01:01:13.660Z",
+      "source": "rules",
+      "coin": "XPL",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 0.025355,
+      "stop": 0.025965,
+      "targets": [
+        0.02394
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 4.7 (R:R 2.2): Extreme move: 24h +6.7% (+1.7σ), 4h +8.0% (+4.7σ), +1.4σ from the 72h range",
+      "reason": "rules-only fade_extension score 4.7: Stretched up and OI built into the move, already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance above 0.02596 (24h high + 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "confidence 1/5 (rr) is under the minimum 2 (level: 0.026095 is a 4h swing touched 1x (4h) / 1x (1d), under 2; catalyst: no event or measured session edge in the next 12h; htf: 4h close 0.025272 above EMA20 0.0242802; 1d close 0.025272 below EMA20 0.0352401; narrative: no open narrative on XPL that expects a short)"
+    },
+    {
       "id": "2026-12-11T16:34:57.807Z:desk:LIT:long",
       "at": "2026-12-11T16:34:57.807Z",
       "source": "rules",
@@ -543,5 +567,5 @@
       "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
     }
   ],
-  "total": 15
+  "total": 16
 }
