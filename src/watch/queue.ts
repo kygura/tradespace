@@ -41,8 +41,9 @@ export const PAYLOAD_KEY = "signals:payloads";
  * `goal_review`: a goal's nodes came due for review (src/goals/recheck.ts); `desk_wake`: the desk loop's own wake in routine
  * mode (a fill, a move against the ATR, a stop or target in reach, a runaway entry; src/desk/loop.ts); `wire_shock`: a
  * shock headline on the public wire feeds (src/watch/wire.ts); `onchain`: an outsized Hyperliquid position the on-chain
- * listener recorded (src/onchain/), queued reviewed and `recordOnly` until a check earns the right to wake. */
-export const DESK_KINDS = ["idea", "idea_below_bar", "order_proposed", "order_placed", "order_failed", "executor_halted", "thesis_break", "scan_unsaved", "gate_change", "goal_check", "goal_review", "window", "manual_order", "limit_breach", "desk_wake", "wire_shock", "onchain"] as const;
+ * listener recorded (src/onchain/), queued reviewed and `recordOnly` until a check earns the right to wake;
+ * `sector_stage`: a sector basket's stage change committed by code (src/watch/sectors.ts), always low. */
+export const DESK_KINDS = ["idea", "idea_below_bar", "order_proposed", "order_placed", "order_failed", "executor_halted", "thesis_break", "scan_unsaved", "gate_change", "goal_check", "goal_review", "window", "manual_order", "limit_breach", "desk_wake", "wire_shock", "onchain", "sector_stage"] as const;
 export type DeskKind = (typeof DESK_KINDS)[number];
 /** A desk event's payload: what its writer knew (`detail`), no event or snapshot. */
 export type DeskPayload = { event?: undefined; snapshot?: undefined; generatedAt: string; detail: unknown; stored?: true };

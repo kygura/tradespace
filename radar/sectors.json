@@ -1,0 +1,12 @@
+{
+  "updatedAt": "2026-12-13T00:00:00Z",
+  "note": "Sector baskets the watch reads as one composite each (src/watch/sectors.ts, docs/radar-watch.md). Edit freely: an id is a short slug, coins are Hyperliquid perp names (kPEPE, not PEPE). A coin the perps do not list is shown as missing, never guessed. Seeded from hypertrade's data/sectors (2 Nov) with LIT and XPL added.",
+  "sectors": [
+    { "id": "l1-majors", "label": "L1 majors", "coins": ["BTC", "ETH", "SOL", "XRP"] },
+    { "id": "perp-dex-defi", "label": "Perp DEX & DeFi", "coins": ["HYPE", "LIT", "AAVE", "UNI", "ENA", "PENDLE"] },
+    { "id": "privacy", "label": "Privacy", "coins": ["ZEC", "XMR"] },
+    { "id": "memecoins", "label": "Memecoins", "coins": ["DOGE", "kPEPE", "WIF", "PUMP", "FARTCOIN"] },
+    { "id": "ai-agents", "label": "AI agents", "coins": ["FET", "TAO", "WLD", "VIRTUAL"] },
+    { "id": "rwa-stablecoins", "label": "RWA & stablecoin chains", "coins": ["ONDO", "XPL"] }
+  ]
+}

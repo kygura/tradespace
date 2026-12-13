@@ -119,6 +119,7 @@ sensitive and Fly secrets are write-only, so no tool can copy them across.
 | `RADAR_INTERVAL_SEC`, `RADAR_TZ`, `RADAR_QUIET`, `RADAR_GITHUB_TOKEN`, `CLAUDE_ROUTINE_TOKEN`, `RADAR_PUBLISH_GIT` | the watch, as on Fly (`fly.toml`, `deploy/fly-watch.sh`) |
 | `RADAR_PUBLIC_READ=1`, `RADAR_PUBLIC_READ_CACHE` | without `RADAR_GITHUB_TOKEN`, read `radar/` and `narratives/` from the public repo's `main` with no token, new commits picked up within the cache (a timeframe, default `5m`); the deployed copy until the first read works (docs/radar-watch.md, Settings). Set on Ample |
 | `RADAR_STATE_DIR` | where the watch keeps `watch.json` and `novelty.json` (default `state`, relative to the working dir). On Ample `/data/watch`: the working dir is the release folder, replaced on every deploy |
+| `SECTORS_DB`, `SECTORS_RETENTION`, `SECTORS_MAX_MB`, `SECTORS=off` | the sector rows the watch keeps for `GET /api/sectors` (docs/radar-watch.md, Sectors): default `sectors.db` in `RADAR_STATE_DIR`, so on the volume on Ample with no setting |
 | `DESK_STATE_DIR`, `DESK_ACCOUNTS_PATH`, `DESK_DRY`, `DESK_*` | the desk (`docs/desk.md`) |
 | `STOPS_DB`, `STOPS_COINS`, `STOPS_*` | the stop map (`docs/stops.md`). On Ample `STOPS_DB=/data/stops/stops.db` |
 | `ANTHROPIC_API_KEY`, `PROPR_API_KEY`, `PROPR_ACCOUNT_ID`, `THESIS_AGENT_KEY`, `RADAR_READ_KEY`, `TRADING_ENABLED`, `MAX_RISK_PCT`, … | as on Vercel |

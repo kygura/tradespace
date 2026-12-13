@@ -405,6 +405,37 @@ replayable): 44 items a day on average (29 to 53): 27 movers, 15 volume, 4 rank 
 about 16 of the 24 hourly sweeps flag something. The live cold start on 2026-11-29 flagged 11 movers and 1 market at
 its OI cap.
 
+## Sectors
+
+`src/watch/sectors.ts`, hypertrade's narrative flow (`src/server/intel/narratives.ts`) and the stage-commit half of its
+narrative watch (`narrativeWatch.ts`); the LLM contrast stays behind. Not the narratives below (binary outcomes): a
+sector is a basket of coins read as one composite, which is how rotation into privacy (ZEC) or perp DEXes (HYPE) shows.
+
+- **Taxonomy**: `radar/sectors.json` (sector id, label, Hyperliquid coin names), read with the other settings files, so
+  an edit on the control branch is live within the hour. Meant to be edited, not code. Seeded from hypertrade's
+  `data/sectors` (2 Nov) with LIT and XPL added; a coin the perps do not list shows under `missing`.
+- **Rows**: each breadth sweep (once per UTC hour) stores one row per basket coin and BTC from the `metaAndAssetCtxs`
+  answers it already holds (mark, OI in contracts, hourly funding) in SQLite on the watch's disk: `SECTORS_DB`, default
+  `sectors.db` in `RADAR_STATE_DIR` (`/data/watch/sectors.db` on Ample). WAL, rows older than `SECTORS_RETENTION`
+  (default `45d`) dropped every run, the file held under `SECTORS_MAX_MB` (50). No store command, no new weight.
+  `SECTORS=off` turns it off. Not mirrored: a fresh host starts empty.
+- **Composite**: chained hour to hour over the coins present at both hours: price equal-weight, OI as the change in
+  contracts at constant price (a rally on flat positioning is flat OI; hypertrade chained USD notional), funding
+  OI-weighted.
+- **Stage** (7d/30d, deterministic): `unknown` under 7 days of rows; `crowded` funding level z ≥ 2 against its 30 days
+  with 7d OI up; `emerging` beating BTC over 7d by more than 1 pp with OI up more than 1%, not over 30d; `expanding`
+  over both; `fading` beat BTC over 30d, now lagging over 7d or 7d OI down; `quiet` otherwise. A crowded or fading
+  stage is as much a read as an emerging one. LTF: 1h/6h/24h price and OI z against their own non-overlapping
+  history, the quadrant (long_build, short_build, short_cover, long_unwind) and its alignment with the 7d move.
+- **Commits**: once per sweep. A different known stage must hold two runs and `2h`; the first sight is silent;
+  `unknown` changes nothing. A committed change queues one `sector_stage` item (low, coin "", never a wake by itself;
+  id `sector|<id>|<stage>|<since>`), silent when the sector queued one within `12h` or returns to the stage it left
+  within `24h` (`SECTORS` in `sectors.ts`). The stage state sits in the same SQLite file and is written only once the
+  items are queued.
+- **Read**: `GET /api/sectors` (signed in), `GET /api/v1/sectors` and the MCP tool `sectors_read` (THESIS_AGENT_KEY
+  too), computed at read time as of the latest run, with `committed` per sector and `stale` past `3h`. Where the watch
+  does not run they answer that the rows live on the watch's server.
+
 ## Novelty
 
 `src/watch/novelty.ts`, hypertrade's novelty detector (`src/server/platform/novelty.ts`, FEATURES.md §4) cut down to
@@ -474,6 +505,7 @@ and cooldown; the log keeps 7 days. The numbers below are the defaults; `config.
 | `level_sweep` | the scan's level sweep on a closed bar. Facts also carry what it cleared (below) | medium | once per bar |
 | `range_break` | a closed 1h bar closes outside the high or low of the 24 closed 1h bars before it (ported from propr-desk's volatility wake; its other half, a bar's range in ATRs, is `move_2sigma`). Side: the break's direction | medium | once per bar |
 | `breadth` | the hourly breadth sweep flagged a market outside `radar/assets.json` (above) | low (never wakes) | each flag once per market per UTC day |
+| `sector_stage` | a sector basket's stage changed, confirmed over two hourly runs (above) | low (never wakes) | 12h per sector; no return to the stage left within 24h |
 | `novelty` | a closed daily bar set a price or funding feature beyond the market's whole history (above) | low with one feature (never wakes), medium with two or more | once per market per bar; 3 days per market; 3 a day |
 | `narrative_crowded` | an open narrative on the asset is nearing resolution and positioning is crowded the other way (below) | high when it's within 2 days or flagged and both funding and long/short agree, else medium | 6 h per narrative |
 
@@ -764,10 +796,10 @@ watcher's wakes (its signals and the desk events) and the desk's Ask button; the
 ## Code
 
 `src/watch/assets.ts` (what it tracks), `narratives.ts` (confluence and `narrative_crowded`), `collect.ts` (fetches), `measure.ts` (snapshot), `clusters.ts` (estimated map), `sweep.ts` (state
-machine), `trap.ts` (trap score), `spot-perp.ts` (spot-led vs perp-led flow), `forced.ts` and `forced-store.ts` (trapped-side map), `breadth.ts` (breadth sweep), `novelty.ts` and `novelty-cli.ts` (novelty job, `bun run watch novelty`), `triggers.ts` (events and dedupe), `config.ts` (settings), `run.ts` (`tick`, pure), `queue.ts` (signal queue), `desk.ts` (a tick's store side: cooldown, queue, wake, thesis pass), `publish.ts` (signal
+machine), `trap.ts` (trap score), `spot-perp.ts` (spot-led vs perp-led flow), `forced.ts` and `forced-store.ts` (trapped-side map), `breadth.ts` (breadth sweep), `sectors.ts`, `sectors-run.ts` and `sector-store.ts` (sector rotation), `novelty.ts` and `novelty-cli.ts` (novelty job, `bun run watch novelty`), `triggers.ts` (events and dedupe), `config.ts` (settings), `run.ts` (`tick`, pure), `queue.ts` (signal queue), `desk.ts` (a tick's store side: cooldown, queue, wake, thesis pass), `publish.ts` (signal
 files and settings reads), `wake.ts` (wake policy and routine trigger), `src/watch-cli.ts` (service), `replay.ts` and `replay-cli.ts` (`bun run watch replay`). Deploy: `deploy/fly-watch.sh`,
 `fly.toml`, `deploy/watch.Dockerfile`. Fallback: `.github/workflows/watch.yml`. Tests:
-`test/watch.test.ts`, `test/watch-replay.test.ts`, `test/signal-queue.test.ts`, `test/breadth.test.ts`, `test/novelty.test.ts`, `test/assets.test.ts`, `test/narratives.test.ts`, `test/spot-perp.test.ts`.
+`test/watch.test.ts`, `test/watch-replay.test.ts`, `test/signal-queue.test.ts`, `test/breadth.test.ts`, `test/sectors.test.ts`, `test/novelty.test.ts`, `test/assets.test.ts`, `test/narratives.test.ts`, `test/spot-perp.test.ts`.
 
 ## Wire shocks
 
