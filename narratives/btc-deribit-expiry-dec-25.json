@@ -1,0 +1,23 @@
+{
+  "slug": "btc-deribit-expiry-dec-25",
+  "title": "BTC Deribit quarterly expiry, Dec 25 08:00 UTC",
+  "status": "open",
+  "horizon": "short",
+  "outcome": "BTC trades below 45,000 (the largest Dec 25 put strike) at any point before the Dec 25 08:00 UTC settlement",
+  "expectedBy": "2026-12-25",
+  "odds": 0.3,
+  "assets": [
+    {"symbol": "BTC", "ifYes": "down", "note": "45K put wall (7,394 BTC) sits on the biggest modelled long liqs 45,438-45,551; a break there is the C2 leg"},
+    {"symbol": "ETH", "ifYes": "down", "note": "beta to BTC"}
+  ],
+  "tells": [
+    "Put open interest at 45K and 40K keeps growing into the expiry",
+    "BTC 4h close under 46,900 with OI rising (HTF flip down)",
+    "Spot sweeps the Dec 11 low 45,652 (equal lows, 3 touches)",
+    "Against it: a 4h close over 48,800 with OI rising, or calls at 50K+ adding into the week"
+  ],
+  "nearing": false,
+  "history": [
+    {"at": "2026-12-13", "note": "Added. Deribit Dec 25 expiry about $9.5B (204,273 BTC, 44.4% of BTC options OI), put/call 0.76, max pain 64K, biggest put strike 45K 7,394 BTC, biggest call 80K (cryptoticker, Dec 11). BTC 47,650 HL 11:50Z, 4.6% above 45K; Dec 11 low 45,652. Odds from a 12-day range with 4h highs capped under 48.8K and macro 3/5 risk-off tells.", "odds": 0.3}
+  ]
+}
