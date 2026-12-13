@@ -20,6 +20,8 @@
 //   desk         the desk loop (src/desk/main.ts) on radar/desk-accounts.json
 //   chain        the on-chain collector every CHAIN_EVERY (default 4h) into desk:chain (src/chain/index.ts). It runs
 //                whenever the desk loop does, unless CHAIN=off; .github/workflows/chain.yml is its fallback.
+//   stops        the stop map (docs/stops.md): hypertrade's crawler on BTC and ETH, snapshots in SQLite at STOPS_DB.
+//                Opt-in: "all" leaves it out, list it by name.
 //
 // With the shared store (KV_REST_API_URL, KV_REST_API_TOKEN) each loop runs only while this process holds its lease
 // (src/server/lease.ts), and the old hosts stand down while it does: the Fly watch, src/scheduler.ts and Vercel's cron
@@ -41,7 +43,9 @@ import { deskLoop, deskMode, setupDesk, type Desk } from "../desk/main.ts";
 import { createWatch, watchStateDir } from "../watch/service.ts";
 import { deskHttp, DESK_PREFIX } from "./desk-http.ts";
 import { chainEveryMin, chainOn, chainTick } from "../chain/index.ts";
-import { LOOPS, type LoopName } from "./lease.ts";
+import { LOOPS, OPT_IN_LOOPS, type LoopName } from "./lease.ts";
+import { createStops, historyOf, stopsConfig } from "../stops/loop.ts";
+import { StopStore } from "../stops/store.ts";
 import { fileMirror, hydrateLedger, type FileMirror } from "./mirror.ts";
 import { slotLoop, Supervisor, type LoopCtx, type LoopSpec } from "./supervisor.ts";
 
@@ -53,7 +57,7 @@ export const DEFAULT_GOALS_TIMES = "12:10";
 /** SERVER_LOOPS → the loops to run. "all" (or unset) is every loop, "none" is HTTP only. Throws on an unknown name. */
 export function parseLoops(spec: string | undefined): Set<LoopName> {
   const s = (spec ?? "all").trim().toLowerCase();
-  if (!s || s === "all") return new Set(LOOPS);
+  if (!s || s === "all") return new Set(LOOPS.filter((l) => !OPT_IN_LOOPS.includes(l)));
   if (s === "none" || s === "off") return new Set();
   const out = new Set<LoopName>();
   for (const raw of s.split(",").map((x) => x.trim()).filter(Boolean)) {
@@ -208,13 +212,28 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     });
   }
 
+  // The stop map's SQLite file opens on first use (the loop's start or a read), so a server without the loop never
+  // creates it and a bad path fails the loop on /healthz instead of the whole process.
+  const stopsCfg = loops.has("stops") ? stopsConfig(env) : null;
+  let stopStore: StopStore | null = null;
+  const openStops = (): StopStore => (stopStore ??= new StopStore(stopsCfg!.dbPath));
+  if (stopsCfg) {
+    specs.push({
+      name: "stops",
+      staleMs: 10 * 60_000,
+      async run(ctx) {
+        await createStops({ store: openStops(), cfg: stopsCfg, kv: kv.kind === "memory" ? null : kv, log: (m) => ctx.log(m) }).run(ctx);
+      },
+    });
+  }
+
   const sup = new Supervisor(specs, { kv: leases ? kv : null, host, log: say });
 
   const ownerHandle = async (req: Request, path: string): Promise<Response | null> => {
     if (!desk) return Response.json({ ok: false, text: loops.has("desk") ? `the desk is not set up: ${deskProblem}` : "the desk loop is off on this server (SERVER_LOOPS)" }, { status: 503 });
     return deskHttp({ desk, onChange: () => mirror?.flush().then(() => {}) })(req, path);
   };
-  app = createApp({ env, journal, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, runs: (l) => sup.runs(l) } });
+  app = createApp({ env, journal, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, runs: (l) => sup.runs(l), stopsHistory: stopsCfg ? (coin, limit) => historyOf(openStops(), coin, limit) : undefined } });
 
   const staticDir = env.SERVER_STATIC_DIR?.trim() || "vercel-static";
   const fileAt = (p: string): string | null => {
@@ -268,6 +287,8 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     },
     async stop() {
       await sup.stop();
+      stopStore?.close();
+      stopStore = null;
       if (mirror) await mirror.flush().catch((e) => say(`mirror: last push failed (${why(e)})`));
     },
   };

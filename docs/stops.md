@@ -1,0 +1,100 @@
+# Stop map
+
+Where other traders' stops rest on Hyperliquid, from the wallets this server has seen trade. It runs as the `stops` loop of
+`bun run server` (`docs/server.md`) and keeps its data in one SQLite file on the server's disk. No database service, no
+new app, $0. Code in `src/stops/`, ported from hypertrade's `platform/crawler.ts`, `priority.ts`, `stopmap.ts` and
+`stopmapLoop.ts` (option B of the stop map proposal, PR #101).
+
+Record-only: nothing here wakes the desk or the routine until the map has a graded record.
+
+## What it is and isn't
+
+The estimated liquidation map (`src/watch/clusters.ts`) guesses where forced flow rests from OI build and a leverage mix.
+The stop map shows where traders actually placed reduce-only stop orders. Only Hyperliquid publishes trigger orders, and
+only per wallet, so the map is a **sample**: the largest wallets the crawler found, on one venue (about 9% of global perp
+OI). It misses mental stops and every CEX. Read it with its coverage figure.
+
+## Pipeline
+
+1. **Addresses.** One websocket to `wss://api.hyperliquid.xyz/ws`, `trades` for each coin in `STOPS_COINS` (default
+   `BTC,ETH`). Both addresses of every fill go into the `addresses` table. This is a separate socket from the on-chain
+   listener's, which runs in its own process (`docs/onchain.md`).
+2. **Crawler.** Every 5 s it polls `clearinghouseState` (weight 2) for the best-ranked wallets: never polled first, then
+   holders not polled for `STOPS_MAX_AGE_MIN` (30), then the rest by notional × closeness to liquidation × staleness,
+   then idle wallets hourly. At most `STOPS_CRAWL_WEIGHT_PER_MIN` (120, so 60 polls a minute). Positions in the tracked
+   coins are kept; the rest are ignored.
+3. **Order pass.** Every `STOPS_EVERY` (15m), the `STOPS_WALLETS` (100) largest holders of the tracked coins are asked for
+   `frontendOpenOrders` (weight 20), paced at `STOPS_ORDERS_WEIGHT_PER_MIN` (150, so about 13 minutes for 100 wallets).
+   Reduce-only stops (stop market, stop limit, position stop-losses) go on the 25 bp grid of `clusters.ts`, within ±15%
+   of mark. Take profits and stop entries are dropped.
+4. **Snapshot.** One row per coin in SQLite: mark, OI, the cells, how many polled wallets hold the coin, and their
+   notional. The nearest and biggest cluster each side (the `clustersOf` rule) go to `stops:latest` in the shared store.
+
+A 429 from Hyperliquid pauses both passes for a minute.
+
+### Coverage
+
+`coverage` = notional of the wallets whose orders were read ÷ both sides of OI (2 × OI × mark). 0.05 means the map sees
+the stops of wallets holding 5% of the coin's Hyperliquid positions. `crawlCoverage` is the same for every fresh crawled
+position. A 100-second live run from a fresh file gave 0.5% on BTC and 1.2% on ETH; it grows as the crawler works through
+the address list, and the largest wallets are reached first.
+
+## Budget
+
+Hyperliquid allows 1,200 REST weight a minute per IP. On the Ample server the on-chain listener takes up to 600 and the
+watch a few dozen. The stops loop defaults to 120 + 150 = 270, which leaves headroom. Lower `STOPS_WALLETS` or the two
+`*_WEIGHT_PER_MIN` values if 429s show in the hourly log line.
+
+## Storage
+
+`STOPS_DB`, default `state/stops/stops.db`; on Ample `/data/stops/stops.db` on the desk's volume (`ample.toml`). Uses
+`bun:sqlite`, built into Bun, with WAL and incremental vacuum.
+
+| Table | Holds | Size |
+|---|---|---|
+| `addresses` | every wallet seen on the tracked coins, its crawl state | about 100 bytes a wallet; idle wallets unseen for 14 days are dropped |
+| `positions` | the latest polled position per wallet and tracked coin | one row per holder |
+| `snapshots` | one stop map per coin per pass, cells as `[idx, longUsd, shortUsd]` | up to ~3 KB a row, 192 rows a day for two coins, under 1 MB a day |
+
+Retention: `STOPS_RETENTION_DAYS` (90). Hard cap: `STOPS_MAX_MB` (200); over it, the oldest tenth of snapshots goes
+until the file fits. On the Ample free plan (1 GB, about 906 MB free in Dec 2026) the worst case leaves well over half
+free. The file is not mirrored to the shared store: a fresh host starts with an empty map that fills within a pass or two.
+Pruning runs hourly and logs the file size, counts and the last hour's polls.
+
+## Reading it
+
+- `GET /api/stops` (signed in): `stops:latest`, every coin. `?coin=BTC` for one. Works on any host that reads the store
+  (Vercel too).
+- `GET /api/stops?coin=BTC&history=96`: the newest 96 snapshots with their cells, from the SQLite file. Only on the
+  server that runs the loop; 404 elsewhere.
+- `/healthz` shows the loop's last pass (`map: BTC 32w 4M, ETH 27w 1M`) and the websocket's age.
+
+## Running it
+
+On Ample it ships with the desk's service: `SERVER_LOOPS = "desk,watch,stops"` and `STOPS_DB` in `ample.toml`, and
+`/data/stops` is created by the start command. It holds `server:lease:stops`, so a second server never crawls at the
+same time. Locally: `SERVER_LOOPS=stops bun run server`. `all` leaves it out on purpose.
+
+To switch it off: drop `stops` from `SERVER_LOOPS` and restart. The file stays on the volume.
+
+## Settings
+
+| Variable | Default | |
+|---|---|---|
+| `STOPS_DB` | `state/stops/stops.db` | SQLite file |
+| `STOPS_COINS` | `BTC,ETH` | tracked coins, at most 10 |
+| `STOPS_CRAWL_WEIGHT_PER_MIN` | 120 | position polls' weight budget |
+| `STOPS_ORDERS_WEIGHT_PER_MIN` | 150 | order polls' weight budget |
+| `STOPS_WALLETS` | 100 | wallets asked for orders each pass |
+| `STOPS_EVERY` | `15m` | time between order passes (a timeframe) |
+| `STOPS_MAX_AGE_MIN` | 30 | a holder is polled again within this |
+| `STOPS_RETENTION_DAYS` | 90 | snapshot retention |
+| `STOPS_MAX_MB` | 200 | file size cap |
+
+## Next
+
+Not built here, in the order the proposal gives:
+
+1. "Stops cleared: $X, coverage Y%" on `level_sweep` facts, from the snapshot before the sweep.
+2. Record for 2 to 4 weeks, then grade: do sweeps through a stop cluster reverse more often than sweeps through empty
+   levels? If yes, show it on the Today page next to the estimated map and in the watch snapshot. If no, switch it off.

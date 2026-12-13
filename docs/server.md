@@ -35,6 +35,7 @@ bun run server
 | `session-end` | the agent API's session-end sweep | `SESSION_END_TIMES`, default every hour at :07 |
 | `goals` | the goals' daily job (macro gate read, goal checks) | `GOALS_TIMES`, default `12:10` |
 | `desk` | the desk loop (`docs/desk.md`) on `radar/desk-accounts.json` | polls every `DESK_POLL_SECONDS` (60) |
+| `stops` | the stop map (`docs/stops.md`): hypertrade's crawler on BTC and ETH, snapshots in SQLite at `STOPS_DB`. Opt-in: `all` leaves it out, name it | crawl every 5 s, an order pass every `STOPS_EVERY` (15m) |
 
 Each loop is supervised on its own (`src/server/supervisor.ts`): a loop that throws, or returns, is logged and started
 again after a backoff (5 s doubling to 5 min, reset after 10 healthy minutes); the others never notice. A failed tick
@@ -118,6 +119,7 @@ sensitive and Fly secrets are write-only, so no tool can copy them across.
 | `RADAR_PUBLIC_READ=1`, `RADAR_PUBLIC_READ_CACHE` | without `RADAR_GITHUB_TOKEN`, read `radar/` and `narratives/` from the public repo's `main` with no token, new commits picked up within the cache (a timeframe, default `5m`); the deployed copy until the first read works (docs/radar-watch.md, Settings). Set on Ample |
 | `RADAR_STATE_DIR` | where the watch keeps `watch.json` and `novelty.json` (default `state`, relative to the working dir). On Ample `/data/watch`: the working dir is the release folder, replaced on every deploy |
 | `DESK_STATE_DIR`, `DESK_ACCOUNTS_PATH`, `DESK_DRY`, `DESK_*` | the desk (`docs/desk.md`) |
+| `STOPS_DB`, `STOPS_COINS`, `STOPS_*` | the stop map (`docs/stops.md`). On Ample `STOPS_DB=/data/stops/stops.db` |
 | `ANTHROPIC_API_KEY`, `PROPR_API_KEY`, `PROPR_ACCOUNT_ID`, `THESIS_AGENT_KEY`, `RADAR_READ_KEY`, `TRADING_ENABLED`, `MAX_RISK_PCT`, … | as on Vercel |
 
 ## Accounts are risk profiles
