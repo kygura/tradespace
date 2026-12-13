@@ -254,11 +254,27 @@ for (const [name, make] of stores)
 test("RedisKv counts the bytes it sends and receives; storeBytes reports them since a mark", async () => {
   const { storeBytes } = await import("../src/journal/store.ts");
   const out0 = RedisKv.bytesOut, in0 = RedisKv.bytesIn;
+  RedisKv.byKey.clear();
   const kv = new RedisKv("https://x.upstash.io", "t", "p:", fakeUpstash(() => 1000).f);
   await kv.set("k", "x".repeat(1000));
   await kv.get("k");
   expect(RedisKv.bytesOut - out0).toBeGreaterThan(1000);
   expect(RedisKv.bytesIn - in0).toBeGreaterThan(1000);
-  expect(storeBytes(out0, in0)).toMatch(/^store \d+\.\d+ MB out, \d+\.\d+ MB in$/);
+  expect(storeBytes(out0, in0)).toMatch(/^store \d+\.\d+ MB out, \d+\.\d+ MB in \(top: k \d+\.\d+ MB\)$/);
   expect(storeBytes(RedisKv.bytesOut, RedisKv.bytesIn)).toBe("");
+});
+
+test("storeBytes names the keys that moved the most bytes (an EVAL under its first key), then starts over", async () => {
+  const { storeBytes } = await import("../src/journal/store.ts");
+  const out0 = RedisKv.bytesOut, in0 = RedisKv.bytesIn;
+  RedisKv.byKey.clear();
+  const kv = new RedisKv("https://x.upstash.io", "t", "p:", fakeUpstash(() => 1000).f);
+  await kv.set("small", "x");
+  await kv.setIfVersion("big", 0, "y".repeat(5000));
+  await kv.set("mid", "z".repeat(2000));
+  const line = storeBytes(out0, in0);
+  expect(line).toContain("(top: big ");
+  expect(line.indexOf("big")).toBeLessThan(line.indexOf("mid"));
+  expect(line.indexOf("mid")).toBeLessThan(line.indexOf("small"));
+  expect(RedisKv.byKey.size).toBe(0);
 });

@@ -111,6 +111,13 @@ failure (the routine answers 4xx/5xx, or is never reached) takes the record back
 call that times out after 15 s counts as sent (it may well have started a session, and a duplicate costs a full run;
 anything it missed comes back through the drain and the idle wake). A wake is never retried inside the tick.
 
+A refusal the next tick would get again parks wakes instead: the routine is paused (400 `routine_paused`), or the token
+or the routine is gone (401, 403, 404). The wake is taken back once, then held for `RADAR_WAKE_PARK` (a timeframe,
+default 1h), doubling with each refusal in a row up to `RADAR_WAKE_PARK_MAX` (default 4h); the log reads "held: routine
+paused, next try HH:MM UTC". A parked tick writes nothing to the queue. Before this, a paused routine made every tick
+record the wake and take it back, two whole-queue writes a tick, about 13 MB an hour of Upstash bandwidth. A 5xx, a 429
+or a timeout is retried on the next tick as before, and a wake that goes clears the park.
+
 On the 2026-11-29 day with the default 60-minute gap (the routine acking each batch a tick later): as filed (all 60
 high), 15 wakes, 5 of them high signals in quiet hours, every daytime signal carried within 50 minutes; with 2-sigma
 moves as medium, 13 wakes (4 in quiet hours) within 65 minutes. A routine that never acks: 16 and 14.

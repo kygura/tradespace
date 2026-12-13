@@ -118,12 +118,23 @@ export class RedisKv implements Kv {
    * src/server/main.ts). */
   static bytesOut = 0;
   static bytesIn = 0;
+  /** The same bytes by key (prefix dropped; an EVAL counts under its first key), since the hourly budget line last
+   * read them (storeBytes): which keys use the bandwidth. */
+  static byKey = new Map<string, number>();
+  #tally(args: string[], n: number) {
+    const raw = args[0] === "EVAL" ? args[3] : args[1];
+    if (!raw) return;
+    const key = raw.startsWith(this.prefix) ? raw.slice(this.prefix.length) : raw;
+    RedisKv.byKey.set(key, (RedisKv.byKey.get(key) ?? 0) + n);
+  }
   async #cmd(args: string[]): Promise<unknown> {
     const req = JSON.stringify(args);
     RedisKv.bytesOut += req.length;
+    this.#tally(args, req.length);
     const r = await this.fetchFn(this.url.replace(/\/+$/, ""), { method: "POST", headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" }, body: req, signal: AbortSignal.timeout(REDIS_TIMEOUT_MS) });
     const text = await r.text().catch(() => "");
     RedisKv.bytesIn += text.length;
+    this.#tally(args, text.length);
     let body: { result?: unknown; error?: string } = {};
     try {
       body = JSON.parse(text) as typeof body;
@@ -388,13 +399,15 @@ export class MemoryKv implements Kv {
   }
 }
 
-/** "store 1.2 MB out, 3.4 MB in": what RedisKv moved since the given totals (all of this process's Redis stores), or ""
+/** "store 1.2 MB out, 3.4 MB in (top: signals:queue 2.1 MB, …)": what RedisKv moved since the given totals (all of this process's Redis stores), or ""
  * when nothing went to Redis. Upstash's free tier caps bandwidth at 10 GB a month, about 13.7 MB an hour. */
 export function storeBytes(out0: number, in0: number): string {
   const o = RedisKv.bytesOut - out0, i = RedisKv.bytesIn - in0;
+  const top = [...RedisKv.byKey].sort((a, b) => b[1] - a[1]).slice(0, 3);
+  RedisKv.byKey.clear();
   if (!o && !i) return "";
   const mb = (n: number) => `${(n / 1e6).toFixed(n < 1e5 ? 2 : 1)} MB`;
-  return `store ${mb(o)} out, ${mb(i)} in`;
+  return `store ${mb(o)} out, ${mb(i)} in${top.length ? ` (top: ${top.map(([k, n]) => `${k} ${mb(n)}`).join(", ")})` : ""}`;
 }
 
 /** Redis when its env is set; files otherwise, except on Vercel, where files vanish and that's an error. */
