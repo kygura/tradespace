@@ -1,7 +1,7 @@
 // React hooks over the Hyperliquid client: markets, mids, candles with funding. Polling runs only while the tab is
 // visible, and never asks for more than the charts on screen need.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { fundingPerBar, hlCandles, hlFunding, hlMarkets, hlMids, INTERVAL_MS, INTERVALS, type Bar, type Interval, type Market } from './hl'
+import { fundingPerBar, premiumPerBar, hlCandles, hlFunding, hlMarkets, hlMids, INTERVAL_MS, INTERVALS, type Bar, type Interval, type Market } from './hl'
 
 export interface Loaded<T> {
   data: T | null
@@ -77,6 +77,8 @@ export function useMids(enabled = true): Record<string, number> | null {
 export interface ChartBar extends Bar {
   /** Mean hourly funding rate during the bar; null when not loaded. */
   f: number | null
+  /** Mean hourly premium (mark against oracle, a fraction) during the bar, from the same funding rows; null when not loaded. */
+  p: number | null
 }
 
 export interface Candles {
@@ -98,7 +100,7 @@ const EMPTY: Candles = { bars: [], generation: 0, loading: true, loadingOlder: f
 function merge(bars: ChartBar[], incoming: ChartBar[]): ChartBar[] {
   if (incoming.length === 0) return bars
   const byT = new Map(bars.map((b) => [b.t, b]))
-  for (const b of incoming) byT.set(b.t, { ...b, f: b.f ?? byT.get(b.t)?.f ?? null })
+  for (const b of incoming) byT.set(b.t, { ...b, f: b.f ?? byT.get(b.t)?.f ?? null, p: b.p ?? byT.get(b.t)?.p ?? null })
   return [...byT.values()].sort((a, b) => a.t - b.t)
 }
 
@@ -120,7 +122,7 @@ export function useCandles(coin: string, interval: Interval, withFunding: boolea
     hlCandles(coin, interval, PAGE)
       .then(async (raw) => {
         if (keyRef.current !== k) return
-        const bars: ChartBar[] = raw.map((b) => ({ ...b, f: null }))
+        const bars: ChartBar[] = raw.map((b) => ({ ...b, f: null, p: null }))
         setState((s) => ({ ...EMPTY, bars, generation: s.generation + 1, loading: false, hasMore: raw.length >= PAGE - 2 }))
         if (!withFunding || raw.length === 0) return
         const from = Math.max(raw[0]!.t, Date.now() - 1500 * 3_600_000)
@@ -128,7 +130,8 @@ export function useCandles(coin: string, interval: Interval, withFunding: boolea
         if (keyRef.current !== k || funding.length === 0) return
         setState((s) => {
           const fs = fundingPerBar(s.bars, funding, interval)
-          const next = s.bars.map((b, i) => (fs[i] == null ? b : { ...b, f: fs[i]! }))
+          const ps = premiumPerBar(s.bars, funding, interval)
+          const next = s.bars.map((b, i) => (fs[i] == null && ps[i] == null ? b : { ...b, f: fs[i] ?? b.f, p: ps[i] ?? b.p }))
           return { ...s, bars: next, fundingFrom: next.find((b) => b.f != null)?.t ?? null }
         })
       })
@@ -151,7 +154,7 @@ export function useCandles(coin: string, interval: Interval, withFunding: boolea
     hlCandles(coin, interval, PAGE, oldest.t)
       .then((raw) => {
         if (keyRef.current !== k) return
-        setState((s) => ({ ...s, bars: merge(raw.map((b) => ({ ...b, f: null })), s.bars), loadingOlder: false, hasMore: raw.length >= PAGE - 2 }))
+        setState((s) => ({ ...s, bars: merge(raw.map((b) => ({ ...b, f: null, p: null })), s.bars), loadingOlder: false, hasMore: raw.length >= PAGE - 2 }))
       })
       .catch(() => {
         if (keyRef.current !== k) return
@@ -167,7 +170,7 @@ export function useCandles(coin: string, interval: Interval, withFunding: boolea
     hlCandles(coin, interval, HEAD_REFRESH, null, { fresh: true })
       .then((raw) => {
         if (keyRef.current !== k) return
-        setState((s) => ({ ...s, bars: merge(s.bars, raw.map((b) => ({ ...b, f: null }))) }))
+        setState((s) => ({ ...s, bars: merge(s.bars, raw.map((b) => ({ ...b, f: null, p: null }))) }))
       })
       .catch(() => {})
   }, [coin, interval, key])
@@ -183,7 +186,7 @@ export function useCandles(coin: string, interval: Interval, withFunding: boolea
       }
       // A gap of more than one step means bars were missed (the tab slept): leave it to refreshHead.
       if (bar.t - last.t > INTERVAL_MS[interval]) return s
-      return { ...s, bars: [...s.bars, { ...bar, f: null }] }
+      return { ...s, bars: [...s.bars, { ...bar, f: null, p: null }] }
     })
   }, [interval])
 

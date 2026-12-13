@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { candleWindow, clearHlCache, fundingAprPct, fundingPerBar, hlCandles, hlInfo, hlMids, parseMarkets, type Bar } from "./hl";
+import { candleWindow, clearHlCache, fundingAprPct, fundingPerBar, hlCandles, hlFunding, hlInfo, hlMids, hlOiCapped, parseMarkets, parsePredicted, predictedAprPct, premiumPerBar, type Bar } from "./hl";
 
 const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json" } });
 
@@ -19,6 +19,7 @@ describe("parseMarkets", () => {
     expect(btc.oiUsd).toBeCloseTo(Number(c.openInterest) * Number(c.markPx), 6);
     expect(btc.changePct).toBeCloseTo((Number(c.markPx) / Number(c.prevDayPx) - 1) * 100, 9);
     expect(btc.volumeUsd).toBe(Number(c.dayNtlVlm));
+    expect(btc.premium).toBe(Number(c.premium));
   });
   test("drops delisted coins and ones with no mark", () => {
     const m = parseMarkets([
@@ -106,12 +107,38 @@ describe("fundingPerBar", () => {
   const h = 3_600_000;
   const bar = (t: number): Bar => ({ t, o: 1, h: 1, l: 1, c: 1, v: 0 });
   // Funding stamped just after each hour covers the hour that ended there.
-  const funding = [1, 2, 3, 4, 5].map((k) => ({ t: k * h + 12, rate: k / 1e5 }));
+  const funding = [1, 2, 3, 4, 5].map((k) => ({ t: k * h + 12, rate: k / 1e5, premium: null }));
   test("hourly bars take the rate of their own hour", () => {
     expect(fundingPerBar([bar(0), bar(h), bar(5 * h)], funding, "1h")).toEqual([1 / 1e5, 2 / 1e5, null]);
   });
   test("a 4 h bar is the mean of its four hours; a 15 m bar takes its hour's rate", () => {
     expect(fundingPerBar([bar(0)], funding, "4h")[0]).toBeCloseTo(2.5 / 1e5, 12);
     expect(fundingPerBar([bar(h + 900_000)], funding, "15m")[0]).toBe(2 / 1e5);
+  });
+});
+
+describe("premium per bar and predicted funding", () => {
+  const h = 3_600_000;
+  const bar = (t: number): Bar => ({ t, o: 1, h: 1, l: 1, c: 1, v: 0 });
+  test("fundingHistory's premium is kept and averaged per bar like the rate; a missing premium is null, never 0", async () => {
+    const fetchFn = async () => json([{ coin: "BTC", fundingRate: "0.00001", premium: "0.0004", time: h + 5 }, { coin: "BTC", fundingRate: "0.00002", time: 2 * h + 5 }, { coin: "BTC", fundingRate: "0.00003", premium: "0.0002", time: 3 * h + 5 }]);
+    const pts = await hlFunding("BTC", 0, 1, { fetchFn });
+    expect(pts.map((p) => p.premium)).toEqual([0.0004, null, 0.0002]);
+    expect(premiumPerBar([bar(0), bar(h), bar(2 * h)], pts, "1h")).toEqual([0.0004, null, 0.0002]);
+    expect(premiumPerBar([bar(0)], pts, "4h")[0]).toBeCloseTo(0.0003, 12);
+  });
+  test("predictedFundings: one coin's venues with their interval, the APR scaled by it, null venues dropped", async () => {
+    const raw = [
+      ["BTC", [["BinPerp", { fundingRate: "0.0001", nextFundingTime: 1700000000000, fundingIntervalHours: 8 }], ["HlPerp", { fundingRate: "0.0000125", nextFundingTime: 1700000000000 }], ["BybitPerp", null]]],
+      ["ETH", [["HlPerp", { fundingRate: "0.00002", nextFundingTime: 1 }]]],
+    ] as never;
+    const btc = parsePredicted(raw, "BTC");
+    expect(btc.map((p) => [p.venue, p.intervalHours])).toEqual([["BinPerp", 8], ["HlPerp", 1]]);
+    expect(predictedAprPct(btc[0]!)).toBeCloseTo(10.95, 6);
+    expect(predictedAprPct(btc[1]!)).toBeCloseTo(10.95, 6);
+    expect(parsePredicted(raw, "SOL")).toEqual([]);
+  });
+  test("the OI-cap list keeps strings only", async () => {
+    expect(await hlOiCapped({ fetchFn: async () => json(["BTC", 3, "kPEPE"]) })).toEqual(["BTC", "kPEPE"]);
   });
 });

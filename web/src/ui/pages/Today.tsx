@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Badge, Button, DataTable, EasedNumber, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, Segmented, SetupsLog, DeskThesis, SkeletonRows, type Column, type Term } from '../components'
 import { MarketChart, type PriceLevel } from '../components/charts/MarketChart'
-import { api, errText, proprApi, signalsApi, thesisApi, type ProprAgentProposal, type ProprProposal, type ProprScanProposal, type VerdictGroup, type VerdictsView } from '../../lib/api'
+import { PerpHeader } from '../components/charts/PerpHeader'
+import { api, errText, levelsApi, proprApi, signalsApi, thesisApi, type ProprAgentProposal, type ProprProposal, type ProprScanProposal, type VerdictGroup, type VerdictsView } from '../../lib/api'
 import { ThesisMark } from '../components/ThesisMark'
 import { CalibrationPanel, SetupTimingPanel, TrappedSidePanel } from '../components/TimingPanels'
 import { openMarks } from '../../lib/thesis'
@@ -15,6 +16,8 @@ import { UNIVERSE } from '../../lib/research'
 import { foldLine, signalRows as signalRowsOf, type SignalRow } from '../../lib/signals'
 import { DeskNotePanel, useResearch } from '../components/research'
 import { ago, fmt, pct, px, signClass, usd, usdCompact, when } from '../../lib/num'
+import { contextLines, entryLines, pickSetup, setupChip, setupLines } from '../../lib/chart-levels'
+import type { SetupEntry } from '../../lib/api'
 import type { DeskSettings, TodayFeed } from '../../lib/types'
 
 // Today: the regime, the desk note, his markets from Hyperliquid, the selected coin's chart, the scan's ideas and the auto-trader
@@ -57,6 +60,9 @@ export function Today() {
   const [extra, setExtra] = useState(loadCoins)
   const [coin, setCoin] = useState('BTC')
   const [ideaKey, setIdeaKey] = useState<string | null>(null)
+  // The setup drawn on the chart: one from the chart's own picker (the levels view), or a card picked in the setups log.
+  const [levelSetup, setLevelSetup] = useState<string | null>(null)
+  const [logPick, setLogPick] = useState<SetupEntry | null>(null)
   const [tf, setTf] = useStoredTf()
   const [add, setAdd] = useState('')
   const [addError, setAddError] = useState<string | null>(null)
@@ -69,6 +75,9 @@ export function Today() {
   const signals = useVisiblePoll(() => signalsApi.list(), 120_000)
   // Orders the auto-trader proposed in approval mode; a failure (older server, signed out) just hides the panel.
   const proposals = useVisiblePoll(() => proprApi.proposals(), 60_000)
+  // The chart's levels for the selected coin: live setups, liquidation and stop clusters; a failure just draws none.
+  // Every 5 minutes: the stop map changes every 15, and each read costs the store (inbox, setups log, two maps).
+  const chartLevels = useVisiblePoll(() => levelsApi.get(coin), 300_000, [coin])
   // Unreviewed ones folded one row per coin per day as the wake reads them (strongest up to the cap), then reviewed.
   const signalRows = useMemo(() => signalRowsOf(signals.data), [signals.data])
 
@@ -113,13 +122,37 @@ export function Today() {
     if (coin === c) setCoin('BTC')
   }
 
-  const levels: PriceLevel[] | undefined = picked
-    ? [
-        ...ladderRungs(picked.idea, picked.preview?.plan).map((p, i, all) => ({ price: p, label: all.length > 1 ? `Entry ${i + 1}` : 'Entry', kind: 'entry' as const })),
-        { price: picked.idea.stop, label: 'Stop', kind: 'stop' as const },
-        { price: picked.idea.target, label: 'Target', kind: 'target' as const },
-      ]
-    : undefined
+  // Levels are only drawn on the coin they belong to: a view still loading for the previous coin draws nothing.
+  const levelView = chartLevels.data?.coin === coin.toUpperCase() ? chartLevels.data : null
+  const shownSetup = pickSetup(levelView, levelSetup)
+  const chartPick = picked ? 'idea' : logPick && logPick.coin === coin ? 'log' : shownSetup ? 'levels' : null
+  const levels: PriceLevel[] | undefined =
+    chartPick === 'idea' && picked
+      ? [
+          ...ladderRungs(picked.idea, picked.preview?.plan).map((p, i, all) => ({ price: p, label: all.length > 1 ? `Entry ${i + 1} · scan` : 'Entry · scan', kind: 'entry' as const })),
+          { price: picked.idea.stop, label: 'Stop · scan', kind: 'stop' as const },
+          { price: picked.idea.target, label: 'Target · scan', kind: 'target' as const },
+        ]
+      : chartPick === 'log' && logPick
+        ? entryLines(logPick)
+        : chartPick === 'levels'
+          ? setupLines(levelView, shownSetup)
+          : undefined
+  const context = contextLines(levelView)
+  const chartTitle =
+    chartPick === 'idea' && picked
+      ? `${picked.idea.side} idea`
+      : chartPick === 'log' && logPick
+        ? `${logPick.side} setup`
+        : chartPick === 'levels'
+          ? `${levelView?.setups.find((x) => x.id === shownSetup)?.side ?? ''} setup`.trim()
+          : undefined
+  const showLogSetup = (x: SetupEntry) => {
+    setLogPick(x)
+    setIdeaKey(null)
+    setCoin(x.coin)
+    window.scrollTo({ top: document.getElementById('today-chart')?.offsetTop ?? 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+  }
 
   const marketCols: Column<Market>[] = [
     {
@@ -278,7 +311,7 @@ export function Today() {
 
       {/* The desk's HTF / LTF thesis documents, then its setups: what to place by hand, per account */}
       <DeskThesis />
-      <SetupsLog />
+      <SetupsLog onChart={showLogSetup} chartedId={chartPick === 'log' ? (logPick?.id ?? null) : null} />
 
       {/* Markets + chart */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-[var(--gutter)] items-start">
@@ -289,7 +322,7 @@ export function Today() {
           <PanelBody>
             {markets.error && markets.data && <ErrorBlock message={`Showing the last read. ${markets.error}`} onRetry={markets.refetch} />}
             {markets.data ? (
-              <DataTable columns={marketCols} rows={rows} rowKey={(m) => m.coin} sortable onRowClick={(m) => (setCoin(m.coin), setIdeaKey(null))} isSelected={(m) => m.coin === coin} />
+              <DataTable columns={marketCols} rows={rows} rowKey={(m) => m.coin} sortable onRowClick={(m) => (setCoin(m.coin), setIdeaKey(null), setLogPick(null))} isSelected={(m) => m.coin === coin} />
             ) : markets.loading ? (
               <SkeletonRows rows={5} />
             ) : (
@@ -317,8 +350,31 @@ export function Today() {
           </PanelBody>
         </Panel>
 
-        <Panel className="xl:col-span-6">
-          <MarketChart coin={coin} tf={tf} onTfChange={setTf} lines={levels} title={picked ? `${picked.idea.side} idea` : undefined} />
+        <Panel className="xl:col-span-6" id="today-chart">
+          <MarketChart
+            coin={coin}
+            tf={tf}
+            onTfChange={setTf}
+            lines={levels}
+            context={context}
+            title={chartTitle}
+            header={
+              <>
+                <PerpHeader coin={coin} market={markets.data?.find((m) => m.coin === coin) ?? null} />
+                {levelView && levelView.setups.length > 0 && (
+                  <div className="flex items-center gap-2 px-[var(--panel-pad)] py-1.5 border-b border-border overflow-x-auto">
+                    <span className="label shrink-0">Setups</span>
+                    <Segmented<string>
+                      label={`${coin} setups to draw`}
+                      value={chartPick === 'levels' ? (shownSetup ?? '') : ''}
+                      onChange={(id) => (setLevelSetup(id), setLogPick(null), setIdeaKey(null))}
+                      options={levelView.setups.map((x) => ({ value: x.id, label: setupChip(x, levelView), title: x.why || undefined }))}
+                    />
+                  </div>
+                )}
+              </>
+            }
+          />
         </Panel>
       </div>
 
