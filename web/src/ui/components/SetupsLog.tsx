@@ -60,7 +60,7 @@ function Field({ k, v, tone }: { k: string; v: string; tone?: string }) {
   )
 }
 
-function SetupCard({ x }: { x: SetupEntry }) {
+function SetupCard({ x, onChart, charted }: { x: SetupEntry; onChart?: (x: SetupEntry) => void; charted: boolean }) {
   const { writePlan } = useDesk()
   const navigate = useNavigate()
   const [copied, setCopied] = useState(false)
@@ -76,7 +76,7 @@ function SetupCard({ x }: { x: SetupEntry }) {
     navigate('/journal')
   }
   return (
-    <li className="border-t border-border first:border-t-0 px-[var(--panel-pad)] py-2.5 flex flex-col gap-1">
+    <li className={`border-t border-border first:border-t-0 px-[var(--panel-pad)] py-2.5 flex flex-col gap-1${charted ? ' bg-selected' : ''}`} aria-current={charted || undefined}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Badge tone={x.side === 'long' ? 'green' : 'red'}>{x.side === 'long' ? '▲ Long' : '▼ Short'}</Badge>
         <span className="font-medium text-text-primary">{x.coin}</span>
@@ -100,6 +100,11 @@ function SetupCard({ x }: { x: SetupEntry }) {
       {x.refusal && <Field k="Not sent" v={x.refusal} tone="text-red-text" />}
       {x.expiresAt && <Field k="Lapses" v={`${when(x.expiresAt)}`} />}
       <div className="flex gap-2 pt-1">
+        {onChart && x.status !== 'refused' && (
+          <Button tier="ghost" onClick={() => onChart(x)} aria-pressed={charted}>
+            {charted ? 'On the chart' : 'Show on chart'}
+          </Button>
+        )}
         <Button tier="ghost" onClick={copy}>{copied ? 'Copied' : 'Copy'}</Button>
         {x.accountId && x.status !== 'refused' && <Button tier="ghost" onClick={toPlan}>Write a plan</Button>}
       </div>
@@ -107,8 +112,9 @@ function SetupCard({ x }: { x: SetupEntry }) {
   )
 }
 
-/** `account`: a desk account id or a platform (breakout, propr); all accounts when absent. */
-export function SetupsLog({ account, title = 'Setups log', limit = 30 }: { account?: string; title?: string; limit?: number }) {
+/** `account`: a desk account id or a platform (breakout, propr); all accounts when absent. `onChart`: a "Show on chart"
+ * button per card (Today draws the setup's entry, stop and take-profits on its chart); `chartedId` marks the one drawn. */
+export function SetupsLog({ account, title = 'Setups log', limit = 30, onChart, chartedId = null }: { account?: string; title?: string; limit?: number; onChart?: (x: SetupEntry) => void; chartedId?: string | null }) {
   const [filter, setFilter] = useState<Filter>('live')
   const q = useVisiblePoll(() => setupsApi.list({ account, limit: 100 }), 120_000, [account])
   if (q.error && !q.data) return null
@@ -135,7 +141,7 @@ export function SetupsLog({ account, title = 'Setups log', limit = 30 }: { accou
         ) : rows.length === 0 ? (
           <EmptyBlock label={filter === 'refused' ? 'Nothing refused lately.' : 'The desk hasn’t built a setup yet. Each one the routine or the radar proposes shows here, sized per account.'} />
         ) : (
-          <ul className="m-0 p-0 list-none">{rows.map((x) => <SetupCard key={x.id} x={x} />)}</ul>
+          <ul className="m-0 p-0 list-none">{rows.map((x) => <SetupCard key={x.id} x={x} onChart={onChart} charted={x.id === chartedId} />)}</ul>
         )}
         <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={TERMS}>
           Every entry the desk built or refused, newest first, sized for each account under its firm’s rules. Nothing on this page places an order:

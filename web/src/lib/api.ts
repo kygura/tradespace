@@ -5,6 +5,7 @@ import type { VerdictsView } from '../../../src/verdicts/read.ts'
 import type { CalibrationReport, ForcedView, ManualSetup } from './timing'
 import type { FrameView } from '../../../src/desk/frames.ts'
 import type { SetupEntry } from '../../../src/desk/setups.ts'
+import type { ChartLevelsView } from '../../../src/desk/chart-levels.ts'
 import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, WeeklyReview } from './types'
 import type { LedgerThesis, ReviseBody, ThesisListItem, ThesisMemory, ThesisRevision, ThesisSubject } from './thesis'
 
@@ -204,6 +205,12 @@ export const setupsApi = {
     p.set('limit', String(q.limit ?? 50))
     return api<{ items: SetupEntry[]; total: number }>(`/api/setups?${p}`)
   },
+}
+
+/** The live desk chart's levels for one coin (src/desk/chart-levels.ts): setups, liquidation and stop clusters. */
+export type { ChartLevelsView }
+export const levelsApi = {
+  get: (coin: string) => api<ChartLevelsView>(`/api/levels?coin=${encodeURIComponent(coin)}`),
 }
 
 /** The desk's HTF and LTF thesis documents (src/desk/frames.ts), written by the routine. */

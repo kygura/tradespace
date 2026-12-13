@@ -63,6 +63,7 @@ import { wakeConfig } from "../watch/wake.ts";
 import { frameCadence, readFrames, readSources } from "../desk/frames.ts";
 import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
 import { readSetups } from "../desk/setups.ts";
+import { readLevels } from "../desk/chart-levels.ts";
 import { gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { SETUP_TOOLS } from "../agent/setup-tools.ts";
 import { NotFound } from "../core/journal.ts";
@@ -1039,6 +1040,17 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (!latest) return json({ latest: null, note: "no stop map yet: the stops loop writes one every 15 minutes (SERVER_LOOPS=...,stops)" });
       if (!coin) return json({ latest });
       return json({ latest: { ...latest, coins: (latest.coins ?? []).filter((c) => c.coin === coin), ...(latest.liq ? { liq: latest.liq.filter((c) => c.coin === coin) } : {}) } });
+    }
+    // The live desk chart's levels for one coin (src/desk/levels.ts): the live setups' entry, stop and take-profits, the
+    // liquidation clusters (measured, else the watch's estimate) and the stop clusters, each with its source. Read only.
+    if (path === "/api/levels" && method === "GET") {
+      const q = new URL(req.url).searchParams;
+      try {
+        return json(await readLevels(journal.kv, { coin: q.get("coin") ?? "", window: q.get("window") ?? undefined }));
+      } catch (e) {
+        if (e instanceof InputError) return bad(e.message);
+        throw e;
+      }
     }
     // The routine's verdicts and the raw signals, graded at read time (src/verdicts/read.ts); GET /api/v1/verdicts too.
     if (path === "/api/verdicts" && method === "GET") {

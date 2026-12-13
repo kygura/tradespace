@@ -27,6 +27,7 @@ import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, readSources, writeFr
 import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
 import { SETUP_TOOLS } from "./setup-tools.ts";
 import { forcedRead } from "../watch/forced-store.ts";
+import { readLevels } from "../desk/chart-levels.ts";
 
 /** `stale`: the monolith's stale loops as one line (src/server/supervisor.ts staleLine); absent where no supervisor runs. */
 export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles; setupGrades?: GradeCache | null; stale?: () => string | null; sectors?: () => unknown };
@@ -270,6 +271,16 @@ export const TOOLS: Tool[] = [
     readOnly: true,
     inputSchema: obj({}),
     run: async (_a, c) => (c.sectors ? c.sectors() : { asOf: null, stale: true, sectors: [], note: "the sector rows are kept on the server that runs the watch" }),
+  },
+  {
+    name: "levels_read",
+    title: "Chart levels",
+    description:
+      "The price levels the live desk chart draws for one coin (src/desk/levels.ts, GET /api/levels), each with its source (`tag` and a `src` reading): the live setups' entry, stop and take-profits (`kind` entry, stop, tp) from the setups inbox (logged, armed, held, open) and the desk's setups log (ready or dry, not lapsed), grouped under `setups`; liquidation clusters (`kind` liq) from the measured map in stops:latest when it has the coin, else the watch's estimate, tagged estimated; and the stop map's clusters of resting reduce-only stops (`kind` stops), with coverage. Read only; nothing here is a signal.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({ coin: str("Coin symbol, e.g. BTC."), window: str("How long a setups-log entry with no expiry stays listed, a timeframe (default 1d).") }, ["coin"]),
+    run: (a, c) => readLevels(c.kv, a, c.now?.()),
   },
   {
     name: "windows_read",

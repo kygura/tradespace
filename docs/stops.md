@@ -89,6 +89,7 @@ Pruning runs hourly and logs the file size, counts and the last hour's polls.
   `?coin=BTC` for one (both lists filtered). Works on any host that reads the store (Vercel too).
 - `GET /api/stops?coin=BTC&history=96`: the newest 96 snapshots with their cells, from the SQLite file; `&map=liq` for
   the measured liquidation maps. Only on the server that runs the loop; 404 elsewhere.
+- `GET /api/levels?coin=BTC`: the clusters as price lines for Today's chart, beside the live setups (`docs/desk.md`).
 - `/healthz` shows the loop's last pass (`map: BTC 32w 4M, ETH 27w 1M`) and the websocket's age.
 
 ## Running it

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   CandlestickSeries,
   ColorType,
   CrosshairMode,
   HistogramSeries,
+  LineSeries,
   LineStyle,
   PriceScaleMode,
   createChart,
@@ -15,6 +16,7 @@ import {
 } from 'lightweight-charts'
 import { fundingAprPct, INTERVALS, type Interval } from '../../../lib/hl'
 import { useCandles, type ChartBar } from '../../../lib/hooks'
+import type { PriceLevel } from '../../../lib/chart-levels'
 import { PRICE_CADENCE_MS } from '../../../lib/ease'
 import { useHlReconnect, useHlSubscription, type WsCandle } from '../../../lib/hlWs'
 import { px as fmtPrice } from '../../../lib/num'
@@ -32,10 +34,12 @@ import { alpha, css } from './theme'
 // follows Hyperliquid's websocket, batched to one update every few seconds
 // (calm desk: no per-tick movement).
 //
-// Trimmed for the desk: candles and funding come straight from Hyperliquid's
-// public API (lib/hl.ts), so there is one source and no open-interest or
-// premium pane. Added: `lines`, horizontal price lines for a trade's entry
-// ladder, stop and target.
+// Trimmed for the desk: candles, funding and premium come straight from
+// Hyperliquid's public API (lib/hl.ts), so there is one source and no
+// open-interest pane; the premium pane reads fundingHistory's `premium`, the
+// same call as funding. Added: `lines`, horizontal price lines for a trade's
+// entry ladder, stop and targets, and `context`, the liquidation and stop
+// clusters (GET /api/levels), each titled with its source.
 
 type Timeframe = Interval
 const TIMEFRAMES = INTERVALS
@@ -45,18 +49,20 @@ const TF_TITLE: Record<Timeframe, string> = { '5m': '5-minute candles', '15m': '
 // Inline style: the theme uppercases control labels, which would make 1m and 1M identical.
 const TF_OPTIONS = TIMEFRAMES.map((v) => ({ value: v, title: TF_TITLE[v], label: <span style={{ textTransform: 'none' }}>{TF_LABEL[v]}</span> }))
 
-type Overlay = 'vol' | 'funding'
+type Overlay = 'vol' | 'funding' | 'premium' | 'levels'
 const OVERLAYS: { id: Overlay; label: string; title: string }[] = [
   { id: 'vol', label: 'Volume', title: 'Volume (base units)' },
   { id: 'funding', label: 'Funding', title: 'Funding, annualized (mean hourly rate per bar)' },
+  { id: 'premium', label: 'Premium', title: 'Mark against oracle, basis points (mean hourly premium per bar)' },
+  { id: 'levels', label: 'Liq / stops', title: 'Liquidation and stop clusters' },
 ]
+/** Panes that need fundingHistory. */
+const FUNDED: readonly Overlay[] = ['funding', 'premium']
 
-/** A horizontal level drawn across the price pane, labelled on the axis. */
-export interface PriceLevel {
-  price: number
-  label: string
-  kind: 'entry' | 'stop' | 'target' | 'exit'
-}
+export type { PriceLevel }
+
+/** Basis points with a sign: +3.2bp, −1.0bp. */
+const fmtBp = (v: number) => (Number.isFinite(v) ? `${v < 0 ? '−' : v > 0 ? '+' : ''}${Math.abs(v).toFixed(1)}bp` : '--')
 
 const fmtPct = (v: number, o: { decimals?: number; sign?: boolean } = {}) => {
   if (!Number.isFinite(v)) return '--%'
@@ -69,15 +75,21 @@ const TERMS: readonly Term[] = [
   ['O H L C · Δ', 'In the readout: open, high, low and close of the bar under the cursor (the latest bar otherwise). Δ is the close against the previous bar\'s close.'],
   ['Volume', 'Bars at the bottom of the price pane: amount traded in the bar, in coins, coloured like its candle.'],
   ['Funding', 'Its own strip under the price: the mean hourly funding rate during the bar, scaled to a yearly percent. Green above zero means longs paid shorts; red below zero means shorts paid longs.'],
+  ['Premium', 'Its own strip when on: how far the perp traded from the oracle (spot) price during the bar, in basis points (1 bp = 0.01%), from the premium Hyperliquid set each hour\'s funding from. Above zero the perp is rich to spot.'],
   ['Log', 'Switches the price axis to a log scale: equal distances are equal percent moves.'],
   ['Footer line', 'Where the candles come from and how far back the funding history on screen goes.'],
 ]
 const LEVEL_TERMS: readonly Term[] = [
   ['Entry lines', 'Dashed lines at each planned or filled entry price. A ladder shows one line per order.'],
   ['Stop line', 'Red line at the stop price: where the trade is wrong and closes at a loss.'],
-  ['Target line', 'Green line at the target price.'],
+  ['Target line', 'Green line at the target price; a ladder of take-profits shows one line per target (TP 1, TP 2).'],
+  ['Source', 'After the dot on each line\'s label: inbox is your submitted setup, setups log the desk\'s sized entry.'],
 ]
-const DEFAULT_OVERLAYS: Record<Overlay, boolean> = { vol: true, funding: true }
+const CONTEXT_TERMS: readonly Term[] = [
+  ['Liq lines', 'Amber dashed lines: where positions on Hyperliquid get liquidated, nearest and biggest cluster each side. Longs\' liquidations sit below the price, shorts\' above. measured: summed from crawled positions\' liquidation prices (a sample, with its coverage on the server); estimated (~): modelled by the watch from open interest added at price.'],
+  ['Stops lines', 'Dotted grey lines: where crawled wallets rest reduce-only stop orders (the stop map), nearest and biggest cluster each side.'],
+]
+const DEFAULT_OVERLAYS: Record<Overlay, boolean> = { vol: true, funding: true, premium: false, levels: true }
 const PREFS_KEY = 'tradespace.chart.overlays'
 
 /** Start loading the previous page when fewer than this many bars remain off the left edge. */
@@ -142,7 +154,8 @@ interface Series {
   candle: ISeriesApi<'Candlestick'>
   vol?: ISeriesApi<'Histogram'>
   funding?: ISeriesApi<'Histogram'>
-  colors: { up: string; down: string; muted: string; text: string }
+  premium?: ISeriesApi<'Line'>
+  colors: { up: string; down: string; muted: string; text: string; amber: string }
 }
 
 export function MarketChart({
@@ -150,9 +163,11 @@ export function MarketChart({
   tf,
   onTfChange,
   lines,
+  context,
   funding = true,
   height,
   title,
+  header,
   guide = true,
 }: {
   coin: string
@@ -160,18 +175,22 @@ export function MarketChart({
   onTfChange: (tf: Timeframe) => void
   /** Entry, stop and target levels drawn as price lines. */
   lines?: readonly PriceLevel[]
-  /** false: no funding strip and no funding request (a trade's card only needs price). */
+  /** Liquidation and stop clusters, drawn under `lines` while the Liq / stops toggle is on. */
+  context?: readonly PriceLevel[]
+  /** false: no funding or premium strip and no funding request (a trade's card only needs price). */
   funding?: boolean
   /** Price pane height in px; default 340 desktop / 240 mobile. */
   height?: number
   /** Words after the coin in the header, e.g. "price" or "long idea". */
   title?: string
+  /** Shown between the title and the toolbar (Today's perp header and setup picker). */
+  header?: ReactNode
   /** false hides the reading guide (the caller prints one for several charts). */
   guide?: boolean
 }) {
   const [prefs, setOverlays] = useState(loadPrefs)
-  const overlays = useMemo(() => ({ ...prefs, funding: funding && prefs.funding }), [prefs, funding])
-  const data = useCandles(coin, tf, overlays.funding)
+  const overlays = useMemo(() => ({ ...prefs, funding: funding && prefs.funding, premium: funding && prefs.premium, levels: !!context?.length && prefs.levels }), [prefs, funding, context?.length])
+  const data = useCandles(coin, tf, overlays.funding || overlays.premium)
   const [theme] = useTheme()
   const scheme = useScheme()
   const [logScale, setLogScale] = useState(false)
@@ -194,7 +213,8 @@ export function MarketChart({
   hasMoreRef.current = data.hasMore
 
   const hasBars = data.bars.length > 0
-  const overlayKey = OVERLAYS.map((o) => (overlays[o.id] ? o.id : '')).join(',')
+  // The chart is rebuilt when a pane comes or goes; the level lines are redrawn without a rebuild.
+  const overlayKey = OVERLAYS.filter((o) => o.id !== 'levels').map((o) => (overlays[o.id] ? o.id : '')).join(',')
   const lastPrice = data.bars[data.bars.length - 1]?.c ?? 0
   const precision = precisionFor(lastPrice)
 
@@ -207,6 +227,7 @@ export function MarketChart({
     const up = css('--color-green', '#6ea788')
     const down = css('--color-red', '#c58484')
     const primary = css('--color-text-primary', '#ffffff')
+    const amber = css('--color-amber', '#f99c00')
     const font = css('--font-mono', 'ui-monospace, monospace')
 
     const chart = createChart(el, {
@@ -239,7 +260,7 @@ export function MarketChart({
       wickDownColor: down,
       borderVisible: false,
     })
-    const series: Series = { candle, colors: { up, down, muted: text, text: primary } }
+    const series: Series = { candle, colors: { up, down, muted: text, text: primary, amber } }
 
     if (overlays.vol) {
       series.vol = chart.addSeries(HistogramSeries, {
@@ -265,6 +286,21 @@ export function MarketChart({
         pane++,
       )
       series.funding.createPriceLine({ price: 0, color: border, lineWidth: 1, lineStyle: 0, axisLabelVisible: false, title: '' })
+      paneFactors.push(1)
+    }
+    if (overlays.premium) {
+      series.premium = chart.addSeries(
+        LineSeries,
+        {
+          title: 'Premium bp',
+          color: text,
+          lineWidth: 1,
+          priceLineVisible: false,
+          priceFormat: { type: 'custom', formatter: (v: number) => fmtBp(v), minMove: 0.01 },
+        },
+        pane++,
+      )
+      series.premium.createPriceLine({ price: 0, color: border, lineWidth: 1, lineStyle: 0, axisLabelVisible: false, title: '' })
       paneFactors.push(1)
     }
     chart.panes().forEach((p, i) => p.setStretchFactor(paneFactors[i] ?? 1))
@@ -305,15 +341,17 @@ export function MarketChart({
     seriesRef.current?.candle.applyOptions({ priceFormat: { type: 'price', precision, minMove: 1 / 10 ** precision } })
   }, [precision, chartVersion])
 
-  // ── price levels: entry ladder, stop, target ──
-  const linesKey = (lines ?? []).map((l) => `${l.kind}:${l.price}:${l.label}`).join('|')
+  // ── price levels: entry ladder, stop, targets; under them the liquidation and stop clusters ──
+  const drawn = useMemo(() => [...(overlays.levels ? (context ?? []) : []), ...(lines ?? [])], [overlays.levels, context, lines])
+  const linesKey = drawn.map((l) => `${l.kind}:${l.price}:${l.label}`).join('|')
   useEffect(() => {
     const s = seriesRef.current
-    if (!s || !lines?.length) return
-    const color = { entry: s.colors.text, exit: s.colors.muted, stop: s.colors.down, target: s.colors.up }
-    const made = lines
+    if (!s || !drawn.length) return
+    const color: Record<PriceLevel['kind'], string> = { entry: s.colors.text, exit: s.colors.muted, stop: s.colors.down, target: s.colors.up, tp: s.colors.up, liq: alpha(s.colors.amber, 0.8), stops: alpha(s.colors.muted, 0.8) }
+    const style: Record<PriceLevel['kind'], LineStyle> = { entry: LineStyle.Dashed, exit: LineStyle.Dashed, stop: LineStyle.Solid, target: LineStyle.Solid, tp: LineStyle.Solid, liq: LineStyle.LargeDashed, stops: LineStyle.Dotted }
+    const made = drawn
       .filter((l) => Number.isFinite(l.price) && l.price > 0)
-      .map((l) => s.candle.createPriceLine({ price: l.price, color: color[l.kind], lineWidth: 1, lineStyle: l.kind === 'entry' || l.kind === 'exit' ? LineStyle.Dashed : LineStyle.Solid, axisLabelVisible: true, title: l.label }))
+      .map((l) => s.candle.createPriceLine({ price: l.price, color: color[l.kind], lineWidth: 1, lineStyle: style[l.kind], axisLabelVisible: true, title: l.label }))
     return () => {
       // The series is gone when the chart was rebuilt; its lines went with it.
       if (seriesRef.current === s) made.forEach((pl) => s.candle.removePriceLine(pl))
@@ -361,6 +399,7 @@ export function MarketChart({
       s.funding?.setData(
         bars.map((b) => (b.f == null ? { time: sec(b.t) } : { time: sec(b.t), value: fundingAprPct(b.f), color: fundColor(b.f) })),
       )
+      s.premium?.setData(bars.map((b) => (b.p == null ? { time: sec(b.t) } : { time: sec(b.t), value: b.p * 1e4 })))
 
       if (keep) {
         ts.setVisibleRange(keep)
@@ -408,11 +447,12 @@ export function MarketChart({
           {title ? ` · ${title}` : ''}
         </span>
       </div>
+      {header}
       {/* One toolbar row that never wraps: timeframes on the left, panes on the right; it scrolls sideways when narrow. */}
       <div className="chart-toolbar flex-shrink-0 flex items-center justify-between gap-3 px-2 py-1.5 border-b border-border overflow-x-auto">
         <Segmented label="timeframe" size="md" options={TF_OPTIONS} value={tf} onChange={onTfChange} />
         <div role="group" aria-label="chart panes" className="seg seg--md">
-          {OVERLAYS.filter((o) => funding || o.id !== 'funding').map((o) => (
+          {OVERLAYS.filter((o) => (funding || !FUNDED.includes(o.id)) && (o.id !== 'levels' || !!context?.length)).map((o) => (
             <button key={o.id} type="button" role="checkbox" aria-checked={overlays[o.id]} title={o.title} onClick={() => toggle(o.id)} className="seg-item">
               {o.label}
             </button>
@@ -459,9 +499,10 @@ export function MarketChart({
       </div>
       <Footnote first={data.bars[0]?.t ?? null} hasMore={data.hasMore} fundingFrom={data.fundingFrom} overlays={overlays} />
       {guide && (
-        <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={lines?.length ? [...TERMS, ...LEVEL_TERMS] : TERMS}>
+        <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={[...TERMS, ...(lines?.length ? LEVEL_TERMS : []), ...(context?.length ? CONTEXT_TERMS : [])]}>
           Price candles from Hyperliquid with volume{funding ? ' and a funding strip on the same time axis' : ''}.
-          {lines?.length ? ' The horizontal lines are this trade’s entry, stop and target.' : ' Look at where price moved while funding was far from zero.'}
+          {lines?.length ? ' The solid and dashed lines are this trade’s entry, stop and targets.' : ' Look at where price moved while funding was far from zero.'}
+          {context?.length ? ' Amber and dotted lines are where liquidations and resting stops sit; each label ends with its source.' : ''}
         </HowToRead>
       )}
     </div>
@@ -471,7 +512,7 @@ export function MarketChart({
 function chartHeight(o: Record<Overlay, boolean>, price?: number): string {
   // docs/design/README.md §4.5: price area 240px mobile / 340px desktop, plus the funding strip.
   const base = price ?? (typeof window !== 'undefined' && window.innerWidth >= 1024 ? 340 : 240)
-  return `${base + (o.funding ? 96 : 0)}px`
+  return `${base + (o.funding ? 96 : 0) + (o.premium ? 96 : 0)}px`
 }
 
 function Legend({
@@ -510,6 +551,7 @@ function Legend({
       {cell('Δ', fmtPct(change, { sign: true }), tone, 7)}
       {overlays.vol && cell('Vol', fmtCompact(bar.v), undefined, 8)}
       {overlays.funding && cell('Funding', bar.f == null ? '--' : `${fmtPct(fundingAprPct(bar.f), { decimals: 1, sign: true })} APR`, undefined, 11)}
+      {overlays.premium && cell('Premium', bar.p == null ? '--' : fmtBp(bar.p * 1e4), undefined, 8)}
     </div>
   )
 }
@@ -518,7 +560,7 @@ function Footnote({ first, hasMore, fundingFrom, overlays }: { first: number | n
   const date = (ms: number) => new Date(ms).toISOString().slice(0, 10)
   const parts: string[] = []
   parts.push(first != null ? `Hyperliquid candles from ${date(first)}${hasMore ? ' · scroll left for more' : ' · full history'}` : 'Hyperliquid candles')
-  if (overlays.funding) parts.push(fundingFrom != null ? `funding from ${date(fundingFrom)} (hourly, up to 1,500 hours back)` : 'funding loading')
+  if (overlays.funding || overlays.premium) parts.push(fundingFrom != null ? `${overlays.funding ? 'funding' : 'premium'}${overlays.funding && overlays.premium ? ' and premium' : ''} from Hyperliquid fundingHistory, ${date(fundingFrom)} on (hourly, up to 1,500 hours back)` : 'funding loading')
   // One line per part, each cut rather than wrapped, and always rendered: its height never changes with the data.
   return (
     <div className="px-2 py-1.5 border-t border-border text-xs text-text-secondary flex flex-col md:flex-row gap-x-3 gap-y-0.5">

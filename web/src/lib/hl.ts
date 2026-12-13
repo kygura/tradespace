@@ -1,6 +1,7 @@
 // Hyperliquid's public info API, straight from the browser (it answers cross-origin requests with
 // access-control-allow-origin: *; no key). Modelled on src/sources/hyperliquid.ts and hypertrade's hl-client.ts.
-// Read-only request types only: metaAndAssetCtxs, allMids, candleSnapshot, fundingHistory, l2Book.
+// Read-only request types only: metaAndAssetCtxs, allMids, candleSnapshot, fundingHistory, l2Book, predictedFundings,
+// perpsAtOpenInterestCap.
 //
 // Every answer is cached in memory for a short time and identical requests in flight are shared, so two charts of
 // the same coin cost one call. The free limit is 1200 weight a minute per IP (an info call weighs about 20).
@@ -36,12 +37,26 @@ export interface Market {
   /** 24 h notional volume in dollars. */
   volumeUsd: number
   maxLeverage: number
+  /** Mark against oracle as Hyperliquid reports it (a fraction: 0.0004 = 4 bp); null when absent. */
+  premium: number | null
 }
 
 export interface FundingPoint {
   t: number
   /** Hourly rate as a fraction. */
   rate: number
+  /** The premium the hour's rate was set from (fundingHistory's `premium`, a fraction); null when absent. */
+  premium: number | null
+}
+
+/** One venue's next funding for a coin, from Hyperliquid's predictedFundings. */
+export interface PredictedFunding {
+  /** As Hyperliquid names it: HlPerp, BinPerp, BybitPerp. */
+  venue: string
+  /** Rate per settlement interval, a fraction. */
+  rate: number
+  intervalHours: number
+  nextFundingTime: number | null
 }
 
 export interface Book {
@@ -56,8 +71,10 @@ type InfoBody =
   | { type: 'candleSnapshot'; req: { coin: string; interval: Interval; startTime: number; endTime: number } }
   | { type: 'fundingHistory'; coin: string; startTime: number; endTime?: number }
   | { type: 'l2Book'; coin: string }
+  | { type: 'predictedFundings' }
+  | { type: 'perpsAtOpenInterestCap' }
 
-const TTL_MS: Record<InfoBody['type'], number> = { metaAndAssetCtxs: 15_000, allMids: 10_000, candleSnapshot: 30_000, fundingHistory: 5 * 60_000, l2Book: 5_000 }
+const TTL_MS: Record<InfoBody['type'], number> = { metaAndAssetCtxs: 15_000, allMids: 10_000, candleSnapshot: 30_000, fundingHistory: 5 * 60_000, l2Book: 5_000, predictedFundings: 60_000, perpsAtOpenInterestCap: 60_000 }
 const TIMEOUT_MS = 20_000
 const CACHE_MAX = 200
 
@@ -108,7 +125,7 @@ export async function hlInfo<T>(body: InfoBody, opts: { fetchFn?: FetchFn; now?:
 
 type RawMeta = [
   { universe: { name: string; maxLeverage: number; isDelisted?: boolean }[] },
-  { markPx: string; oraclePx: string; funding: string; openInterest: string; dayNtlVlm: string; prevDayPx: string }[],
+  { markPx: string; oraclePx: string; funding: string; openInterest: string; dayNtlVlm: string; prevDayPx: string; premium?: string | null }[],
 ]
 
 /** Rows of the markets table from one metaAndAssetCtxs answer. Pure. */
@@ -131,6 +148,7 @@ export function parseMarkets(raw: RawMeta): Market[] {
       oiUsd: Number(c.openInterest) * mark,
       volumeUsd: Number(c.dayNtlVlm),
       maxLeverage: u.maxLeverage,
+      premium: c.premium == null || c.premium === '' || !Number.isFinite(Number(c.premium)) ? null : Number(c.premium),
     })
   })
   return out
@@ -176,8 +194,11 @@ export async function hlFunding(coin: string, startTime: number, maxPages = 3, o
   let from = Math.floor(startTime / 3_600_000) * 3_600_000
   const out: FundingPoint[] = []
   for (let page = 0; page < maxPages; page++) {
-    const rows = await hlInfo<{ fundingRate: string; time: number }[]>({ type: 'fundingHistory', coin, startTime: from }, opts)
-    const pts = rows.map((r) => ({ t: r.time, rate: Number(r.fundingRate) })).filter((p) => Number.isFinite(p.rate)).sort((a, b) => a.t - b.t)
+    const rows = await hlInfo<{ fundingRate: string; premium?: string; time: number }[]>({ type: 'fundingHistory', coin, startTime: from }, opts)
+    const pts = rows
+      .map((r) => ({ t: r.time, rate: Number(r.fundingRate), premium: r.premium == null || !Number.isFinite(Number(r.premium)) ? null : Number(r.premium) }))
+      .filter((p) => Number.isFinite(p.rate))
+      .sort((a, b) => a.t - b.t)
     out.push(...pts)
     if (rows.length < FUNDING_PAGE || pts.length === 0) break
     from = pts[pts.length - 1]!.t + 1
@@ -187,11 +208,23 @@ export async function hlFunding(coin: string, startTime: number, maxPages = 3, o
 
 /** Mean hourly funding rate inside each bar; null where the history has no hour for it. Pure. */
 export function fundingPerBar(bars: readonly Bar[], funding: readonly FundingPoint[], interval: Interval): (number | null)[] {
+  return meanPerBar(bars, funding, interval, (p) => p.rate)
+}
+
+/** Mean hourly premium (mark against oracle, a fraction) inside each bar, from the same funding rows. Pure. */
+export function premiumPerBar(bars: readonly Bar[], funding: readonly FundingPoint[], interval: Interval): (number | null)[] {
+  return meanPerBar(bars, funding, interval, (p) => p.premium)
+}
+
+function meanPerBar(bars: readonly Bar[], funding: readonly FundingPoint[], interval: Interval, pick: (p: FundingPoint) => number | null): (number | null)[] {
   const step = INTERVAL_MS[interval]
   const hour = 3_600_000
   // Funding settles on the hour for the hour just ended; file each rate under the hour it covers.
   const byHour = new Map<number, number>()
-  for (const p of funding) byHour.set(Math.round(p.t / hour) * hour - hour, p.rate)
+  for (const p of funding) {
+    const v = pick(p)
+    if (v != null) byHour.set(Math.round(p.t / hour) * hour - hour, v)
+  }
   return bars.map((b) => {
     let sum = 0
     let n = 0
@@ -210,4 +243,34 @@ export async function hlBook(coin: string, opts?: { fetchFn?: FetchFn }): Promis
   const raw = await hlInfo<{ time: number; levels: [{ px: string; sz: string }[], { px: string; sz: string }[]] }>({ type: 'l2Book', coin }, opts)
   const side = (l: { px: string; sz: string }[]) => l.map((x) => ({ px: Number(x.px), sz: Number(x.sz) }))
   return { bids: side(raw.levels[0]), asks: side(raw.levels[1]), time: raw.time }
+}
+
+/** A venue's predicted rate scaled to a yearly percent: rate × (8,760 ÷ interval hours) × 100. */
+export const predictedAprPct = (p: Pick<PredictedFunding, 'rate' | 'intervalHours'>) => p.rate * (8760 / p.intervalHours) * 100
+
+type RawPredicted = [string, [string, { fundingRate: string; nextFundingTime?: number; fundingIntervalHours?: number } | null][]][]
+
+/** One coin's predicted funding per venue from a predictedFundings answer; [] when the coin is absent. Pure. */
+export function parsePredicted(raw: RawPredicted, coin: string): PredictedFunding[] {
+  const row = Array.isArray(raw) ? raw.find((r) => Array.isArray(r) && r[0] === coin) : undefined
+  if (!row || !Array.isArray(row[1])) return []
+  const out: PredictedFunding[] = []
+  for (const [venue, v] of row[1]) {
+    const rate = v == null ? NaN : Number(v.fundingRate)
+    if (!Number.isFinite(rate)) continue
+    // Hyperliquid leaves out the interval on its own entry in older answers; it settles hourly.
+    const intervalHours = v!.fundingIntervalHours ?? (venue === 'HlPerp' ? 1 : 8)
+    out.push({ venue, rate, intervalHours, nextFundingTime: v!.nextFundingTime ?? null })
+  }
+  return out
+}
+
+export async function hlPredicted(coin: string, opts?: { fetchFn?: FetchFn }): Promise<PredictedFunding[]> {
+  return parsePredicted(await hlInfo<RawPredicted>({ type: 'predictedFundings' }, opts), coin)
+}
+
+/** Perps at their open-interest cap (new positions can only reduce). */
+export async function hlOiCapped(opts?: { fetchFn?: FetchFn }): Promise<string[]> {
+  const raw = await hlInfo<string[] | null>({ type: 'perpsAtOpenInterestCap' }, opts)
+  return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []
 }

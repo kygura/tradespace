@@ -157,6 +157,27 @@ Without the server (Vercel) every read grades again. Setups with the routine's `
 stop or target exit feed the calibration report as `desk_setup` groups (`setup:long`, `setup:short`), apart from the
 verdict groups and the size scales. Not modelled: an inbox trigger, ladder rungs past the nearest, partial take-profits.
 
+### The chart on Today
+
+Today's chart draws the setups as price lines, CoinGlass style, each label ending with its source
+(`src/desk/chart-levels.ts`, ported in shape from hypertrade's coin page). `GET /api/levels?coin=BTC` (also the MCP tool
+`levels_read` and `GET /api/v1/coins/:coin/levels`) returns, each with a `tag` and a `src` reading:
+
+- the live setups' entry, stop and take-profits (`entry`, `stop`, `tp`): inbox setups that are logged, armed, held or
+  open (an open one draws its fill), and setups-log entries that are `ready` or `dry` and not lapsed (`expiresAt`, or
+  `window` after they were built when they carry none, default `1d`). The same levels sized for several accounts are one
+  setup; a log entry that came from an inbox setup still listed is left to the inbox one.
+- liquidation clusters (`liq`): the measured map in `stops:latest` (`liq`, crawled positions, with coverage) when it has
+  the coin, else the watch's estimate from `watch:forced`, tagged `estimated`.
+- stop clusters (`stops`) from the stop map in `stops:latest` (`docs/stops.md`).
+
+It reads existing keys only and writes nothing. On the page a picker above the chart lists the coin's setups (the first
+is drawn); "Show on chart" on a setups-log card draws that card. The Liq / stops toggle hides the clusters. Above the
+chart a one-row perp header reads Hyperliquid from the browser: mark, oracle and premium, funding APR, open interest,
+the next funding Hyperliquid predicts per venue (`predictedFundings`, scaled to a year by each venue's interval) and an
+"At OI cap" badge (`perpsAtOpenInterestCap`), each call at most once a minute. A Premium pane (off by default) plots
+fundingHistory's `premium` in basis points from the same call as the funding strip.
+
 ## The manual Breakout workflow
 
 1. A ticket arrives (the signal queue → the "tradespace events" routine → phone push, `docs/radar-watch.md`, "One push per
