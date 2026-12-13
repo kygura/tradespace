@@ -32,6 +32,7 @@
 // SERVER_PING_SECONDS, 25, so a host that pauses idle servers keeps this one awake), SERVER_NAME (shown in leases),
 // SERVER_STATIC_DIR, SERVER_WEB_URL (where pages go when no frontend is built here; default the Vercel site, "off" for a
 // 404), SCAN_ON_START=1, DESK_STATE_DIR (default state/desk), RADAR_STATE_DIR (the watch's, default state),
+// SERVER_SECRETS_FILE (owner secrets from /setup/propr-key, default <DESK_STATE_DIR>/../secrets/secrets.enc),
 // SETUP_GRADES_DB (final setup grades, default <DESK_STATE_DIR>/grades.db),
 // SERVER_LEASES=off.
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -48,6 +49,7 @@ import { SectorStore, sectorStoreConfig } from "../watch/sector-store.ts";
 import { sectorsRead } from "../watch/sectors-run.ts";
 import { parseSectors, type SectorsFile } from "../watch/sectors.ts";
 import { deskHttp, DESK_PREFIX } from "./desk-http.ts";
+import { applySecrets, secretsHttp } from "./secrets.ts";
 import { chainEveryMin, chainOn, chainTick } from "../chain/index.ts";
 import { LOOPS, OPT_IN_LOOPS, type LoopName } from "./lease.ts";
 import { createStops, historyOf, liqHistoryOf, stopsConfig, type LiqLatestCoin } from "../stops/loop.ts";
@@ -114,10 +116,13 @@ export function webUrl(env: Env): string | null {
 
 export const MIRROR_EVERY_DEFAULT_MIN = 15;
 
-export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: boolean } = {}): ServerParts {
+export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: boolean; onSecret?: (name: string) => void } = {}): ServerParts {
   const say = o.log ?? log;
   // The loops call the app's own cron routes with CRON_SECRET; without one, a random secret only this process knows.
   const env: Env = { ...env0, CRON_SECRET: env0.CRON_SECRET?.trim() || `internal-${crypto.randomUUID()}` };
+  // Owner secrets set from the browser (src/server/secrets.ts) fill what the host's env leaves unset.
+  applySecrets(env, say);
+  const secrets = secretsHttp({ env, onStored: (n) => (say(`secrets: ${n} stored from the owner page`), o.onSecret?.(n)) });
   const loops = parseLoops(env.SERVER_LOOPS);
   const kv = kvFromEnv(env);
   const journal = new Journal(kv);
@@ -313,6 +318,8 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     const url = new URL(req.url);
     if (url.pathname === "/healthz") return healthResponse(sup, { desk: desk ? deskMode(desk) : deskProblem ? `not set up: ${deskProblem}` : "off" });
     if (url.pathname.startsWith("/api/") || url.pathname === "/api") return app(req);
+    const sec = await secrets(req);
+    if (sec) return sec;
     if (req.method !== "GET" && req.method !== "HEAD") return new Response("not found", { status: 404 });
     const f = fileAt(decodeURIComponent(url.pathname)) ?? fileAt("index.html");
     if (f) return new Response(Bun.file(f));
@@ -374,7 +381,8 @@ if (import.meta.main) {
     console.error("JOURNAL_PASSWORD must be set when HOST is not localhost: the journal and the desk's commands are behind it.");
     process.exit(1);
   }
-  const s = buildServer(env);
+  // Under systemd (Ample: Restart=always) a stored secret restarts the process so every part reads it from boot.
+  const s = buildServer(env, { onSecret: () => env.INVOCATION_ID && setTimeout(() => process.kill(process.pid, "SIGTERM"), 1500) });
   const server = Bun.serve({ hostname: HOST, port: Number(env.PORT) || 8080, maxRequestBodySize: MAX_IMAGE_BYTES + 256 * 1024, idleTimeout: 120, fetch: s.fetch });
   log(`server on http://${HOST}:${server.port} (${s.supervisor.host}): loops ${[...s.loops].join(", ") || "none"}; store ${s.kv.kind}${password ? "; password on" : "; no password (local only)"}${env.SERVER_LEASES?.trim().toLowerCase() === "off" ? "; leases off" : ""}`);
   await s.start();
