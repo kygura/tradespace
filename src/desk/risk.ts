@@ -1,7 +1,6 @@
 // Pure risk maths for the desk: day boundaries, room under each firm limit, order sizing, intent checks.
 // No I/O. All money in USD, all prices in the same unit as `marks`.
 import { DAY, FEE } from "../journal/firms.ts";
-import { rrScale } from "../journal/limits.ts";
 import type { EntryGate } from "./windows.ts";
 import type { AccountState, DeskAccount, Intent, OpenPosition, Room, Side, SizingResult, Ticket } from "./types.ts";
 
@@ -78,10 +77,17 @@ export function room(a: DeskAccount, s: AccountState, marks: Marks = {}): Room &
   return { dailyUsd: r2(dailyUsd), floorUsd: r2(floorUsd), toTargetUsd: toTargetUsd == null ? null : r2(toTargetUsd), binding, warnings };
 }
 
-/** The R:R under which an account refuses a trade when its policy sets no rrFloor (hypertrade's DESK_MIN_RR). */
-export const DEFAULT_RR_FLOOR = 1.2;
-/** An account's refuse-below R:R: its rrFloor, else DEFAULT_RR_FLOOR, never above its full-size minRR. */
-export const rrFloorOf = (p: DeskAccount["policy"]) => Math.min(p.rrFloor ?? DEFAULT_RR_FLOOR, p.minRR);
+/**
+ * Share of the policy risk a trade gets at this R:R (first target, fees in): (rr / minRR)^2, capped at 1. R:R is fuzzy,
+ * never a cutoff (owner, 13 Dec 2026: "No hard cutoffs"): full size from minRR, shrinking smoothly toward zero as the R:R
+ * falls (1.86 of 2 about 86%, 1.2 36%, 1.0 25%, 0.5 about 6%), weighed together with the setup's own riskScale and
+ * confidence, which multiply on top. 0 only when there is no reward after fees (rr <= 0), which is invalid geometry.
+ */
+export function rrSizeScale(rr: number, minRR: number): number {
+  if (!(rr > 0)) return 0;
+  if (!(minRR > 0)) return 1;
+  return Math.min(1, (rr / minRR) ** 2);
+}
 
 const refuse = (reason: string, checks: string[] = [], warnings: string[] = []): SizingResult => ({ ok: false, reason, qty: 0, notionalUsd: 0, leverage: 0, marginUsd: 0, riskUsd: 0, riskPct: 0, rr: null, sizedBy: "risk", checks, warnings });
 
@@ -144,11 +150,10 @@ export function sizeOpen(a: DeskAccount, s: AccountState, intent: Extract<Intent
   const perUnit = Math.abs(entry - stop) + f * (entry + stop);
   const tp = intent.targets[0]!; // R:R to the first target: the conservative one when targets scale out
   const rr = (Math.abs(tp - entry) - f * (entry + tp)) / perUnit;
-  // R:R is fuzzy, not a hard cut: full size from minRR, shrinking in step to nothing at rrFloor, refused under it.
-  const floor = rrFloorOf(a.policy);
-  const rrMult = rrScale(rr, { minRR: a.policy.minRR, rrFloor: floor });
-  if (!(rrMult > 0)) return { ...refuse(`R:R ${rr.toFixed(2)} at or below the floor ${floor} (full size from ${a.policy.minRR})`, checks), rr: r2(rr) };
-  checks.push(rrMult < 1 ? `R:R ${rr.toFixed(2)} (fees in): size ${Math.round(rrMult * 100)}% (full from ${a.policy.minRR}, refused under ${floor})` : `R:R ${rr.toFixed(2)} (fees in)`);
+  // R:R is fuzzy, never a cutoff: size shrinks smoothly toward zero under minRR; only no reward after fees refuses.
+  if (!(rr > 0)) return { ...refuse(`R:R ${rr.toFixed(2)}: no reward after fees to the first target`, checks), rr: r2(rr) };
+  const rrMult = rrSizeScale(rr, a.policy.minRR);
+  checks.push(rrMult < 1 ? `R:R ${rr.toFixed(2)} (fees in): size ${Math.round(rrMult * 100)}% at R:R ${rr.toFixed(2)} (full size from ${a.policy.minRR})` : `R:R ${rr.toFixed(2)} (fees in)`);
 
   const rm = room(a, s, marks);
   const warnings = [...rm.warnings, ...(gate?.warnings ?? [])];

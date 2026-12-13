@@ -46,12 +46,9 @@ export interface DeskAccount {
     maxOpenTrades: number;
     /** Keep this much (% of size) between the worst case of all open stops and the daily limit / floor. */
     bufferPct: number;
-    /** R:R (first target, fees in) from which a trade gets full size. Under it the risk shrinks in step (rrFloor). */
+    /** R:R (first target, fees in) from which a trade gets full size. Under it the risk shrinks smoothly toward zero,
+     * (rr / minRR)^2 (src/desk/risk.ts rrSizeScale), never refused at a threshold; only no reward after fees refuses. */
     minRR: number;
-    /** R:R under which a trade is refused. Between it and minRR the risk scales linearly from nothing to full
-     * (src/journal/limits.ts rrScale, ported from hypertrade's sizeMultiplier). Absent: DEFAULT_RR_FLOOR (1.2), never
-     * above minRR. */
-    rrFloor?: number;
     /** Once within this % of the target, risk scales down so a single loss cannot undo the pass. */
     protectNearTargetPct: number;
     /** Refuse new open tickets inside a high-impact release's blackout (src/intel/events.ts, T-30m..T+15m): a manual

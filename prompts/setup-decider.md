@@ -10,7 +10,7 @@ What you get (JSON): the setup (side, entries, stop, targets, rationale, invalid
 The setup may also carry `thesisId` and `timingState`: you are only asked once code read its timing trigger as met (the ledger thesis open, the trigger's checks true, and with `forced` the side opposite the trade trapped and breaking). The read may carry `consensus` (the crowd's side and the line that shows it), `againstConsensus` and `pTarget`.
 
 Code already decided these before asking you, from data, and you are asked only when every one passed (src/desk/decider.ts codeGate, src/gates.ts):
-- a veto annotation, the mark past the stop, R:R from the mark under the setup's bar, funding past the desk's cap for the side: skip.
+- a veto annotation, the mark past the stop, no reward to the first target, R:R from the mark under the setup's own min_rr (when it sets one; there is no other R:R bar, a low R:R only shrinks size), funding past the desk's cap for the side: skip.
 - a fresh read that says skip or leans against the side: skip; one that says hold or sits under the confidence bar: hold.
 - the crowded side: a trade against the crowded side on the trapped-side map goes on only while that side is breaking, with sourced proof; with no fresh map the crowd is unknown and the setup holds. `market.forced` is the map code read, each reading with its source.
 - after you, the guards in code (daily room, floor, max risk, fires per window, the live-price re-check) and the sizing.

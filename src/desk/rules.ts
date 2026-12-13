@@ -96,12 +96,10 @@ export function parseAccount(raw0: unknown, profiles: Record<string, RiskProfile
     maxOpenTrades: num(p.maxOpenTrades, w("policy.maxOpenTrades")),
     bufferPct: num(p.bufferPct, w("policy.bufferPct"), -1),
     minRR: num(p.minRR, w("policy.minRR")),
-    ...(p.rrFloor === undefined ? {} : { rrFloor: num(p.rrFloor, w("policy.rrFloor"), -1) }),
     protectNearTargetPct: num(p.protectNearTargetPct, w("policy.protectNearTargetPct"), -1),
     ...(p.riskRungs === undefined ? {} : { riskRungs: rungsOf(p.riskRungs, w("policy.riskRungs")) }),
     ...(p.eventBlackout === undefined ? {} : { eventBlackout: p.eventBlackout === true ? true : p.eventBlackout === false ? false : fail(`${w("policy.eventBlackout")} must be true or false`) }),
   };
-  if (policy.rrFloor !== undefined && (policy.rrFloor < 0 || policy.rrFloor > policy.minRR)) fail(`${w("policy.rrFloor")} ${policy.rrFloor} must be from 0 to policy.minRR ${policy.minRR}: the floor refuses, minRR is where full size starts`);
   if (policy.riskPctPerTrade > 2) fail(`${w("policy.riskPctPerTrade")} ${policy.riskPctPerTrade}% is too high for a prop account (eval or funded: the same daily limit and floor apply)`);
   const plan = str(r.plan, w("plan"));
   const lastRead = parseLastRead(r.lastRead, w("lastRead"));
@@ -144,7 +142,7 @@ export function loadDeskConfig(path = ACCOUNTS_PATH): DeskConfig {
   const pr = (j.propr ?? {}) as Record<string, unknown>;
   const pp = (pr.policy ?? {}) as Record<string, unknown>;
   const policy: Partial<DeskAccount["policy"]> = {};
-  for (const key of ["riskPctPerTrade", "maxOpenTrades", "bufferPct", "minRR", "rrFloor", "protectNearTargetPct"] as const) if (pp[key] !== undefined) policy[key] = num(pp[key], `propr.policy.${key}`, key === "bufferPct" || key === "protectNearTargetPct" || key === "rrFloor" ? -1 : 0);
+  for (const key of ["riskPctPerTrade", "maxOpenTrades", "bufferPct", "minRR", "protectNearTargetPct"] as const) if (pp[key] !== undefined) policy[key] = num(pp[key], `propr.policy.${key}`, key === "bufferPct" || key === "protectNearTargetPct" ? -1 : 0);
   if (pp.eventBlackout !== undefined) policy.eventBlackout = pp.eventBlackout === true;
   if (pp.riskRungs !== undefined) policy.riskRungs = rungsOf(pp.riskRungs, "propr.policy.riskRungs");
   if ((policy.riskPctPerTrade ?? 0) > 2) fail(`propr.policy.riskPctPerTrade ${policy.riskPctPerTrade}% is too high for an evaluation`);
