@@ -1,6 +1,102 @@
 {
   "items": [
     {
+      "id": "breakout-25k-pro:TCD8",
+      "at": "2026-12-13T13:14:02.865Z",
+      "source": "manual",
+      "coin": "BTC",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 48600,
+      "stop": 49250,
+      "targets": [
+        46200
+      ],
+      "setup": "inbox_SLV6HFV",
+      "trigger": "setup SLV6HFV: price above 48478.5",
+      "reason": "inbox SLV6HFV: preview | Successor to SHNUMXC (expires 14:36Z Dec 13), same levels. BTC 4h highs 48,777 (Dec 10) and 48,700 (Dec 13) capped under the 48,800 HTF flip; 10:00Z flush from 48,700 to 47,524 on OI -4.1%. Entry beyond the 48,365-48,485 short pocket (~$2.8M), stop beyond the 49,028 4h-high stop pool, target over the 46,000-46,390 range-break line (3.7R). Half size: capitulation regime.",
+      "invalidation": "1h close over 48,800 with OI rising, or price through 49,250.",
+      "status": "dry",
+      "accountId": "breakout-25k-pro",
+      "accountLabel": "Breakout 25K Pro",
+      "platform": "breakout",
+      "qty": 0.16818,
+      "notionalUsd": 8173.55,
+      "leverage": 10,
+      "riskUsd": 122.48,
+      "riskPct": 0.5,
+      "rr": 3.19,
+      "ticketId": "TCD8",
+      "expiresAt": "2026-12-14T01:14:02.865Z",
+      "room": {
+        "dailyUsd": 734.9,
+        "floorUsd": 746.65,
+        "toTargetUsd": 3503.35,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 16.7,
+      "riskOfFloorPct": 16.4,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 3.19 (fees in)",
+        "stop inside the liquidation buffer at 10x (est. liquidation 51030)",
+        "leverage 10x (fixed by firm), margin $817.36 of equity $24496.65",
+        "room after this loss: daily $612.42, floor $624.17"
+      ],
+      "warnings": [
+        "outlier window: BTC OI shock 58m ago (medium): BTC OI -4.3% in 4h (price -2.0%: longs flushed)"
+      ]
+    },
+    {
+      "id": "breakout-10k-pro:TP9M",
+      "at": "2026-12-13T13:14:02.865Z",
+      "source": "manual",
+      "coin": "BTC",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 48600,
+      "stop": 49250,
+      "targets": [
+        46200
+      ],
+      "setup": "inbox_SLV6HFV",
+      "trigger": "setup SLV6HFV: price above 48478.5",
+      "reason": "inbox SLV6HFV: preview | Successor to SHNUMXC (expires 14:36Z Dec 13), same levels. BTC 4h highs 48,777 (Dec 10) and 48,700 (Dec 13) capped under the 48,800 HTF flip; 10:00Z flush from 48,700 to 47,524 on OI -4.1%. Entry beyond the 48,365-48,485 short pocket (~$2.8M), stop beyond the 49,028 4h-high stop pool, target over the 46,000-46,390 range-break line (3.7R). Half size: capitulation regime.",
+      "invalidation": "1h close over 48,800 with OI rising, or price through 49,250.",
+      "status": "dry",
+      "accountId": "breakout-10k-pro",
+      "accountLabel": "Breakout 10K Pro",
+      "platform": "breakout",
+      "qty": 0.0671,
+      "notionalUsd": 3261.06,
+      "leverage": 10,
+      "riskUsd": 48.87,
+      "riskPct": 0.5,
+      "rr": 3.19,
+      "ticketId": "TP9M",
+      "expiresAt": "2026-12-14T01:14:02.865Z",
+      "room": {
+        "dailyUsd": 293.22,
+        "floorUsd": 273.96,
+        "toTargetUsd": 1426.04,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 16.7,
+      "riskOfFloorPct": 17.8,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 3.19 (fees in)",
+        "stop inside the liquidation buffer at 10x (est. liquidation 51030)",
+        "leverage 10x (fixed by firm), margin $326.11 of equity $9773.96",
+        "room after this loss: daily $244.35, floor $225.09"
+      ],
+      "warnings": [
+        "outlier window: BTC OI shock 58m ago (medium): BTC OI -4.3% in 4h (price -2.0%: longs flushed)"
+      ]
+    },
+    {
       "id": "2026-12-12T01:01:13.660Z:desk:XPL:short",
       "at": "2026-12-12T01:01:13.660Z",
       "source": "rules",
@@ -567,5 +663,5 @@
       "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
     }
   ],
-  "total": 16
+  "total": 18
 }

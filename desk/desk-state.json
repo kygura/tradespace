@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-13T02:56:13.829Z",
+  "at": "2026-12-13T17:52:02.502Z",
   "accounts": [
     {
       "id": "breakout-10k-pro",
@@ -36,10 +36,10 @@
       "pendingTickets": 0
     },
     {
-      "id": "propr-10k-pro",
-      "label": "Propr 10K Pro",
+      "id": "propr-nung1btt",
+      "label": "Propr 10K Pro (nung1btt)",
       "platform": "propr",
-      "broker": "manual",
+      "broker": "propr",
       "enabled": true,
       "balance": 10000,
       "equity": 10000,
@@ -53,5 +53,5 @@
       "pendingTickets": 0
     }
   ],
-  "lastReviewWakeAt": "2026-12-13T01:05:08.932Z"
+  "lastReviewWakeAt": "2026-12-13T17:05:53.286Z"
 }
