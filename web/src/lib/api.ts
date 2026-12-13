@@ -39,7 +39,7 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
     throw new ApiError("Can't reach the desk's API. Check the connection and try again.", 0)
   }
   if (r.status === 204) return undefined as T
-  // The function answers in plain text when it can't start (no JOURNAL_PASSWORD, no storage): keep its words.
+  // The function answers in plain text when it can't start (no APP_PASSWORD, no storage): keep its words.
   const raw = await r.text().catch(() => '')
   let body: { error?: string; code?: string } = {}
   try {

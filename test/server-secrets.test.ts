@@ -16,7 +16,7 @@ const base = "https://x.ample.run";
 
 function setup(extra: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "secrets-"));
-  const env: Record<string, string | undefined> = { JOURNAL_PASSWORD: PW, DESK_STATE_DIR: join(dir, "desk"), ...extra };
+  const env: Record<string, string | undefined> = { APP_PASSWORD: PW, DESK_STATE_DIR: join(dir, "desk"), ...extra };
   const stored: string[] = [];
   const h = secretsHttp({ env, onStored: (n) => stored.push(n) });
   const form = async () => {
@@ -61,7 +61,7 @@ describe("owner secrets page", () => {
     const file = secretsFile(s.env);
     expect(readFileSync(file, "utf8")).not.toContain(KEY);
     expect(statSync(file).mode & 0o777).toBe(0o600);
-    expect(readSecrets({ JOURNAL_PASSWORD: PW, DESK_STATE_DIR: s.env.DESK_STATE_DIR })).toEqual({ PROPR_API_KEY: KEY });
+    expect(readSecrets({ APP_PASSWORD: PW, DESK_STATE_DIR: s.env.DESK_STATE_DIR })).toEqual({ PROPR_API_KEY: KEY });
 
     // One time: no form, and a replayed or new POST changes nothing.
     const again = await s.form();
@@ -88,14 +88,14 @@ describe("owner secrets page", () => {
     const t = setup();
     const { token } = await t.form();
     await t.post({ t: token, key: "from-page" });
-    const boot: Record<string, string | undefined> = { JOURNAL_PASSWORD: PW, DESK_STATE_DIR: t.env.DESK_STATE_DIR };
+    const boot: Record<string, string | undefined> = { APP_PASSWORD: PW, DESK_STATE_DIR: t.env.DESK_STATE_DIR };
     expect(applySecrets(boot, quiet)).toEqual(["PROPR_API_KEY"]);
     expect(boot.PROPR_API_KEY).toBe("from-page");
     const host = { ...boot, PROPR_API_KEY: "from-host" };
     expect(applySecrets(host, quiet)).toEqual([]);
     expect(host.PROPR_API_KEY).toBe("from-host");
     // Another password cannot open it: ignored, not a crash.
-    expect(applySecrets({ JOURNAL_PASSWORD: OTHER_PW, DESK_STATE_DIR: t.env.DESK_STATE_DIR }, quiet)).toEqual([]);
+    expect(applySecrets({ APP_PASSWORD: OTHER_PW, DESK_STATE_DIR: t.env.DESK_STATE_DIR }, quiet)).toEqual([]);
   });
 
   test("a temporary link needs no password, replaces a stored key once, and dies with use or time", async () => {
@@ -143,7 +143,7 @@ describe("owner secrets page", () => {
 
   test("the server serves the page and is not redirected to the website", async () => {
     const dir = mkdtempSync(join(tmpdir(), "srv-sec-"));
-    const srv = buildServer({ SERVER_LOOPS: "none", SERVER_LEASES: "off", JOURNAL_PASSWORD: PW, JOURNAL_DATA: join(dir, "j.json"), DESK_STATE_DIR: join(dir, "desk"), SERVER_STATIC_DIR: join(dir, "none") }, { log: quiet });
+    const srv = buildServer({ SERVER_LOOPS: "none", SERVER_LEASES: "off", APP_PASSWORD: PW, JOURNAL_DATA: join(dir, "j.json"), DESK_STATE_DIR: join(dir, "desk"), SERVER_STATIC_DIR: join(dir, "none") }, { log: quiet });
     expect((await srv.fetch(new Request(base + SECRETS_PATH))).status).toBe(401);
     expect((await srv.fetch(new Request(base + SECRETS_PATH, { headers: auth(PW) }))).status).toBe(200);
   });

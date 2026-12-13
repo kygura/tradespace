@@ -1,5 +1,5 @@
 // The journal as one Vercel Function (Bun runtime, see vercel.json). Every path is rewritten here.
-// Set in the Vercel project: JOURNAL_PASSWORD (required), PROPR_API_KEY, ANTHROPIC_API_KEY, optionally PROPR_ACCOUNT_ID,
+// Set in the Vercel project: APP_PASSWORD (required), PROPR_API_KEY, ANTHROPIC_API_KEY, optionally PROPR_ACCOUNT_ID,
 // and Upstash Redis from the Storage tab (it sets KV_REST_API_URL and KV_REST_API_TOKEN).
 // The scheduled scan (vercel.json "schedules", GET /api/cron/scan) needs CRON_SECRET; it also reads CYCLE (off skips
 // the cycle overlay), BGEOMETRICS_TOKEN and ROUTINE_MIN_SCORE, queues what the owner should hear on the signal queue,
@@ -12,12 +12,13 @@
 // RADAR_READ_KEY; the routine reads that plain variable from this project with the Vercel connector.
 import { createApp } from "../src/journal/app.ts";
 import { Journal, kvFromEnv } from "../src/journal/store.ts";
+import { appPassword } from "../src/app-password.ts";
 
 const env = process.env as Record<string, string | undefined>;
 
 function boot(): (req: Request) => Promise<Response> {
   const fail = (msg: string) => async () => new Response(msg, { status: 500, headers: { "content-type": "text/plain; charset=utf-8" } });
-  if (!env.JOURNAL_PASSWORD?.trim()) return fail("Set JOURNAL_PASSWORD in the Vercel project's environment variables, then redeploy.");
+  if (!appPassword(env)) return fail("Set APP_PASSWORD in the Vercel project's environment variables, then redeploy.");
   try {
     return createApp({ env, journal: new Journal(kvFromEnv(env)) });
   } catch (e) {

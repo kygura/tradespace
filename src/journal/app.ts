@@ -76,6 +76,7 @@ import { goalsPass, passLine } from "../goals/recheck.ts";
 import { seedGoals } from "../goals/seed.ts";
 import { applyPlanUpdates } from "../goals/updates.ts";
 import { liveHolder } from "../server/lease.ts";
+import { appPassword } from "../app-password.ts";
 
 type Env = Record<string, string | undefined>;
 export type AppDeps = {
@@ -168,7 +169,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const candleLoader = () => deps.loadCandlesFn ?? cachedCandles(journal.kv);
   const branches = new Branches(journal.kv);
   const WAIT = deps.waitMs ?? 8000;
-  const PASSWORD = env.JOURNAL_PASSWORD?.trim() || "";
+  const PASSWORD = appPassword(env);
   const proprOn = !!env.PROPR_API_KEY?.trim();
   const SYNC_MS = Math.max(30, Number(env.JOURNAL_PROPR_SYNC_SECONDS) || 60) * 1000;
   const research = new ResearchStore(journal.kv);
@@ -350,7 +351,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   };
 
   // A signed session cookie: "<expiry seconds>.<HMAC of it keyed by the password>". No server-side state, and changing
-  // JOURNAL_PASSWORD signs everyone out.
+  // APP_PASSWORD signs everyone out.
   const sign = (exp: number) => createHmac("sha256", PASSWORD).update("desk-session:" + exp).digest("base64url");
 
   function cookieOf(req: Request, name: string): string | null {
@@ -471,7 +472,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     // place trades (trade:execute) needs confirm_execute, so it is never made by a stray click.
 
     if (path === "/api/agent-keys" || path.startsWith("/api/agent-keys/")) {
-      if (!owner(req)) return bad("Only your signed-in session can manage agent keys (set JOURNAL_PASSWORD).", 403);
+      if (!owner(req)) return bad("Only your signed-in session can manage agent keys (set APP_PASSWORD).", 403);
       const keys = new KeyStore(journal.kv);
       if (method === "GET" && path === "/api/agent-keys") return json({ keys: (await keys.list()).reverse(), scopes: SCOPES });
       if (method === "POST" && path === "/api/agent-keys") {
@@ -506,7 +507,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const raw = (await req.json()) as Record<string, unknown> | null;
       const acct = env.PROPR_ACCOUNT_ID?.trim() ?? "";
       if (raw?.tradeMode === "auto") {
-        if (!owner(req)) return bad("Automatic trading can only be switched on from your signed-in session (set JOURNAL_PASSWORD).", 403);
+        if (!owner(req)) return bad("Automatic trading can only be switched on from your signed-in session (set APP_PASSWORD).", 403);
         if (!acct) return bad("Automatic trading is saved per Propr account: set PROPR_ACCOUNT_ID on the server first.");
       }
       const doc = { settings: cleanDeskSettings(raw, acct), updatedAt: new Date().toISOString() };
@@ -536,7 +537,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         const r = await store.mutate((l) => claimProposal(l, id, "rejected", Date.now()));
         return "error" in r ? bad(r.error, r.status) : json({ proposal: r.item });
       }
-      if (!owner(req)) return bad("Only your signed-in session can approve an order (set JOURNAL_PASSWORD).", 403);
+      if (!owner(req)) return bad("Only your signed-in session can approve an order (set APP_PASSWORD).", 403);
       const claimed = await store.mutate((l) => claimProposal(l, id, "sending", Date.now()));
       if ("error" in claimed) return bad(claimed.error, claimed.status);
       const p = claimed.item;
@@ -998,7 +999,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const b = async () => ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
       if (path === "/api/desk-modes" && method === "PUT") {
         args = await b();
-        if (args.mode === "auto" && !owner(req)) return bad("Only your signed-in session can switch an account to auto (set JOURNAL_PASSWORD).", 403);
+        if (args.mode === "auto" && !owner(req)) return bad("Only your signed-in session can switch an account to auto (set APP_PASSWORD).", 403);
         name = "desk_mode_set";
       } else if (path === "/api/trades/log" && method === "POST") [name, args] = ["trade_log", await b()];
       else if (parts.length === 0 && method === "GET") [name, args] = ["setups_inbox", Object.fromEntries([...new URL(req.url).searchParams].filter(([k]) => k !== "__path"))];
@@ -1303,7 +1304,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (!authed(req) && !PUBLIC_API.has(path)) return bad("Sign in", 401);
       const extra = deps.server?.ownerRoutes;
       if (extra && path.startsWith(extra.prefix)) {
-        if (!owner(req)) return bad("Only your signed-in session can use the desk's commands (set JOURNAL_PASSWORD).", 403);
+        if (!owner(req)) return bad("Only your signed-in session can use the desk's commands (set APP_PASSWORD).", 403);
         const r = await extra.handle(req, path);
         if (r) return r;
       }

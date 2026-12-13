@@ -8,7 +8,7 @@ import { Journal, MemoryKv } from "../src/journal/store.ts";
 
 const basic = "Basic " + Buffer.from("desk:pw").toString("base64");
 
-function setup(env: Record<string, string> = { JOURNAL_PASSWORD: "pw" }) {
+function setup(env: Record<string, string> = { APP_PASSWORD: "pw" }) {
   const kv = new MemoryKv();
   const app = createApp({ env, journal: new Journal(kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }) });
   const call = (path: string, auth: string | null, init: { method?: string; json?: unknown; origin?: string } = {}) =>

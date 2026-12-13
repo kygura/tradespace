@@ -36,7 +36,7 @@ His words: "one dedicated monolith backend app that all these apps hook to. This
 different risk profiles and situations."
 
 Built (`docs/server.md`): `bun run server` (`src/server/main.ts`) runs the journal app, the agent API and MCP, the desk's
-owner commands (`/api/desk/*`, behind `JOURNAL_PASSWORD`) and `GET /healthz` in one Bun process, with the watch, the scan
+owner commands (`/api/desk/*`, behind `APP_PASSWORD`) and `GET /healthz` in one Bun process, with the watch, the scan
 slots, the session-end sweep, the goals job and the desk loop as supervised loops (crash isolated and restarted, per-loop
 heartbeat), each switched on by `SERVER_LOOPS`. State is in Upstash (files mirrored and restored at boot), so the
 process can move hosts. Leases (`server:lease:<loop>`) make the Fly watch, the Actions fallback, `src/scheduler.ts` and

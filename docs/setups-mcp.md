@@ -12,7 +12,7 @@ also in git.
 - Auth: `Authorization: Bearer tsk_...`. Make the key with `bun run agent key create <name> journal:read,journal:write`.
   That key submits, annotates and tracks; it cannot send an order or switch a mode.
 - `trade:execute` goes on its own key (`bun run agent key create <name> trade:read,trade:execute`): it can set an
-  account to `dry` or `approve`. `auto` is switched on only from the desk page signed in (`JOURNAL_PASSWORD`).
+  account to `dry` or `approve`. `auto` is switched on only from the desk page signed in (`APP_PASSWORD`).
 - `THESIS_AGENT_KEY` (the routine) reaches REST only, never MCP: it reads the inbox, submits setups (logged, not armed,
   unless `SETUP_ROUTINE_ARMS=1`), annotates, writes reads and holds. It cannot arm, cancel, fill or change modes.
 

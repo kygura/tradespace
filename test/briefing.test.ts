@@ -132,7 +132,7 @@ describe("briefing", () => {
 describe("GET /api/public/briefing", () => {
   const app = () =>
     createApp({
-      env: { JOURNAL_PASSWORD: "pw", NEWS_FEEDS: FEEDS.map((f) => `${f.id}|${f.group}|${f.url}`).join(",") },
+      env: { APP_PASSWORD: "pw", NEWS_FEEDS: FEEDS.map((f) => `${f.id}|${f.group}|${f.url}`).join(",") },
       journal: new Journal(new MemoryKv()),
       briefing: { fetch: fakeFetch(), now: NOW },
     });

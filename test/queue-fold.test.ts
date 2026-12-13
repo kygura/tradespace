@@ -126,7 +126,7 @@ describe("signals_list / GET /api/signals byCoin and the staleness line", () => 
   test("the app's /api/signals carries the server's stale line, and none off the monolith", async () => {
     const kv = new MemoryKv();
     await seed(kv, [sig(0, "BTC", "move_2sigma")]);
-    const env = { JOURNAL_PASSWORD: "pw" };
+    const env = { APP_PASSWORD: "pw" };
     const auth = { authorization: "Basic " + Buffer.from("desk:pw").toString("base64") };
     const on = createApp({ env, journal: new Journal(kv), server: { stale: () => "watch 14m old" } });
     const off = createApp({ env, journal: new Journal(kv) });

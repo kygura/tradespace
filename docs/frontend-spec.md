@@ -204,7 +204,7 @@ Header: tradespace name, Propr sync state with a Sync button, theme switcher, si
 
 - `bun test`, `bun run build:web` and `bunx tsc -p .` pass; the old 133 backend tests still pass.
 - `bun run journal` plus `bun run dev:web` gives a working desk locally with data in `data/`.
-- A Vercel preview deploy serves the app at `/`, the API at `/api/*`, and signs in with `JOURNAL_PASSWORD`.
+- A Vercel preview deploy serves the app at `/`, the API at `/api/*`, and signs in with `APP_PASSWORD`.
 - With Propr unset, the scan feed empty and vision off, every screen still loads and shows Hyperliquid data.
 - Every feature of the old page is reachable, Performance shows the charts above, and a branch can be created, run
   and re-opened with its last result.

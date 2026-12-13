@@ -140,7 +140,7 @@ describe("executor in approval mode", () => {
 
 describe("desk: approve, reject, switch mode (owner session only)", () => {
   /** `mid`: the Hyperliquid price at approval time (the scan saw 68930). */
-  async function setup(env: Record<string, string> = { ...LIVE, JOURNAL_PASSWORD: PASSWORD, THESIS_AGENT_KEY: AGENT_KEY }, mid?: string) {
+  async function setup(env: Record<string, string> = { ...LIVE, APP_PASSWORD: PASSWORD, THESIS_AGENT_KEY: AGENT_KEY }, mid?: string) {
     const kv = new MemoryKv();
     const net = fakeNet(mid);
     const app = createApp({ env, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), scanJob: { fetch: net.f } });
@@ -227,7 +227,7 @@ describe("desk: approve, reject, switch mode (owner session only)", () => {
     expect(off.body.settings.settings).toEqual({ riskPct: 0.4 });
     expect((await call("/api/propr/proposals", { auth: basic })).body.tradeMode).toBe("approval");
     // Without PROPR_ACCOUNT_ID there is no account to bind it to: refused.
-    const app = createApp({ env: { PROPR_LIVE: "true", PROPR_API_KEY: KEY, JOURNAL_PASSWORD: PASSWORD }, journal: new Journal(new MemoryKv()) });
+    const app = createApp({ env: { PROPR_LIVE: "true", PROPR_API_KEY: KEY, APP_PASSWORD: PASSWORD }, journal: new Journal(new MemoryKv()) });
     const r = await app(new Request("https://desk.example/api/desk-settings", { method: "PUT", headers: { authorization: basic }, body: JSON.stringify({ tradeMode: "auto" }) }));
     expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([400, expect.stringContaining("PROPR_ACCOUNT_ID")]);
   });

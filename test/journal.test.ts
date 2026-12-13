@@ -228,7 +228,7 @@ describe("app (Vercel shape)", () => {
     expect((await app(req("/api/server?__path=/"))).status).toBe(404);
   });
   test("the password guards everything, with a plain 401 and no Basic prompt", async () => {
-    const { app } = make({ JOURNAL_PASSWORD: "pw" });
+    const { app } = make({ APP_PASSWORD: "pw" });
     const no = await app(req("/api/state"));
     expect(no.status).toBe(401);
     expect(no.headers.get("www-authenticate")).toBeNull();
@@ -236,7 +236,7 @@ describe("app (Vercel shape)", () => {
     expect(ok.status).toBe(200);
   });
   test("sign-in sets a session cookie the API accepts", async () => {
-    const { app } = make({ JOURNAL_PASSWORD: "pw" });
+    const { app } = make({ APP_PASSWORD: "pw" });
     expect(await (await app(req("/api/session"))).json()).toEqual({ authed: false, passwordRequired: true });
     const login = (pw: string, origin = "https://j.example") =>
       app(req("/api/server?__path=/api/login", { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ password: pw }) }));
@@ -257,7 +257,7 @@ describe("app (Vercel shape)", () => {
     const out = await app(req("/api/logout", { method: "POST", headers: { cookie: session } }));
     expect(out.headers.get("set-cookie")).toContain("Max-Age=0");
     // A new password signs everyone out.
-    expect((await make({ JOURNAL_PASSWORD: "changed" }).app(req("/api/state", { headers: { cookie: session } }))).status).toBe(401);
+    expect((await make({ APP_PASSWORD: "changed" }).app(req("/api/state", { headers: { cookie: session } }))).status).toBe(401);
   });
   test("a logged trade is saved in the store and gated", async () => {
     const { app, journal } = make();
@@ -325,9 +325,9 @@ describe("desk (Today and Accounts)", () => {
   test("the radar reads the scan's runs with its own key, never with the site password", async () => {
     const kv = new MemoryKv();
     await kv.set("feed:runs", [run("2026-11-15T17:13:00Z", "BTC"), run("2026-11-15T13:13:00Z", "ETH"), run("2026-11-15T09:13:00Z", "SOL")]);
-    const off = createApp({ env: { JOURNAL_PASSWORD: "pw" }, journal: new Journal(kv), readRegimeFn: regime, waitMs: 2000 });
+    const off = createApp({ env: { APP_PASSWORD: "pw" }, journal: new Journal(kv), readRegimeFn: regime, waitMs: 2000 });
     expect((await off(req("/api/radar/today?key=x"))).status).toBe(503);
-    const app = createApp({ env: { JOURNAL_PASSWORD: "pw", RADAR_READ_KEY: "k123" }, journal: new Journal(kv), readRegimeFn: regime, waitMs: 2000 });
+    const app = createApp({ env: { APP_PASSWORD: "pw", RADAR_READ_KEY: "k123" }, journal: new Journal(kv), readRegimeFn: regime, waitMs: 2000 });
     expect((await app(req("/api/radar/today"))).status).toBe(401);
     expect((await app(req("/api/radar/today?key=pw"))).status).toBe(401);
     // The key opens this one read and nothing else.
