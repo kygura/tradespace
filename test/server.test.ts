@@ -314,8 +314,10 @@ describe("risk profiles", () => {
     expect(by["breakout-25k-pro"]!.policy.riskPctPerTrade).toBe(0.5);
     expect(by["breakout-25k-pro"]!.broker).toBe("manual");
     expect(by["breakout-25k-pro"]!.policy.eventBlackout).toBe(false);
-    expect(Object.keys(by)).toEqual(["breakout-10k-pro", "breakout-25k-pro", "propr-10k-pro"]);
-    expect([by["propr-10k-pro"]!.broker, by["propr-10k-pro"]!.policy.riskPctPerTrade, by["propr-10k-pro"]!.policy.eventBlackout]).toEqual(["manual", 0.5, false]);
+    expect(Object.keys(by)).toEqual(["breakout-10k-pro", "breakout-25k-pro"]);
+    // Propr accounts come from the API, under the same policy.
+    const pr = loadDeskConfig().propr;
+    expect([pr.fromApi, pr.policy.riskPctPerTrade, pr.policy.eventBlackout]).toEqual([true, 0.5, false]);
   });
 });
 
