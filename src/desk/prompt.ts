@@ -1,7 +1,7 @@
 // What the desk's models read: the decider's system prompt (stable text plus each account's rules, so one cached block
 // per config), the screener's, and the live account text (balance, room under each limit, positions, open tickets).
 import { DAY } from "../journal/firms.ts";
-import { dayStart, equityAt, floorLevel, room } from "./risk.ts";
+import { dayStart, equityAt, floorLevel, room, rrFloorOf } from "./risk.ts";
 import type { AccountState, DeskAccount } from "./types.ts";
 
 const usd = (x: number) => `$${Math.round(x).toLocaleString("en-US")}`;
@@ -19,7 +19,7 @@ export function rulesText(accounts: DeskAccount[]): string {
         `- ${a.id} (${a.label}): ${a.platform} ${a.stage}, size ${usd(a.size)}, orders ${a.broker === "manual" ? "placed BY HAND by the owner from a phone alert" : "through the Propr API"}.`,
         `  Target ${r.targetPct == null ? "none (funded)" : `+${r.targetPct}% = ${usd((a.size * r.targetPct) / 100)}`}; max drawdown ${r.maxDdPct}% ${r.ddType} (floor ${usd(a.size * (1 - r.maxDdPct / 100))}); daily loss ${r.dailyLossPct}% of the balance at the ${hhmm(r.resetOffsetMin)} UTC reset, measured on equity.`,
         `  Leverage ${lev}.`,
-        `  Desk policy: risk ${p.riskPctPerTrade}% of balance per trade, at most ${p.maxOpenTrades} open trades, keep ${p.bufferPct}% of size clear of every limit after all stops, R:R >= ${p.minRR}, within ${p.protectNearTargetPct}% of the target risk shrinks so one loss cannot undo the pass.`,
+        `  Desk policy: risk ${p.riskPctPerTrade}% of balance per trade, at most ${p.maxOpenTrades} open trades, keep ${p.bufferPct}% of size clear of every limit after all stops, full size from R:R ${p.minRR}, scaled down in step to nothing at R:R ${rrFloorOf(p)} and refused under it, within ${p.protectNearTargetPct}% of the target risk shrinks so one loss cannot undo the pass.`,
       ].join("\n");
     })
     .join("\n");

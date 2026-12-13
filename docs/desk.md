@@ -81,11 +81,18 @@ Ported from propr-desk's `backend/src/guards.ts` and agent tools, adapted to cry
 (1) × the 1h ATR14 from the entry and at most `DESK_MAX_STOP_PCT` (8%); a limit must rest (a long limit above the mid is
 refused) and sit within `DESK_MAX_ENTRY_AWAY_PCT` (4%) of the mid; at most `DESK_MAX_ENTRIES_PER_DAY` (3) proposals a UTC
 day across accounts; no re-entry on a coin for `DESK_COOLDOWN_MINUTES` (240) after a losing close. Then `risk.ts` sizes
-the ticket per enabled account (R:R ≥ the account's minimum after fees, room after every stop, the buffer, max open
-trades, Breakout's fixed leverage per coin, the firm's position caps, risk cut near the target) and refuses a side
+the ticket per enabled account (R:R after fees to the first target: full size from the account's `minRR`, scaled down
+in step to nothing at its `rrFloor` and refused under it; room after every stop, the buffer, max open trades, Breakout's fixed leverage per coin, the firm's position caps, risk cut near the target) and refuses a side
 opposite to anything another desk account holds or has unconfirmed (hedge ban). The same idea is not ticketed twice
 while its ticket is unconfirmed. Tickets expire after `DESK_LIMIT_TTL_MINUTES` (240) for limits and
 `DESK_MARKET_TTL_MINUTES` (15) for market orders; the decider may set `expiry_min`.
+
+R:R is fuzzy, not a hard cut (owner, 9 Dec 2026: a high-probability setup at 1.8 or 1.9 to 1 is still taken). Each
+account's policy has `minRR` (2: full size from here) and `rrFloor` (1.2, hypertrade's `DESK_MIN_RR`; 1.2 when absent,
+never above `minRR`). Between them the risk is `(rr − rrFloor) / (minRR − rrFloor)` of the policy risk, the same curve as
+the journal gate (`src/journal/limits.ts` `rrScale`, ported from hypertrade's `sizeMultiplier`): an R:R of 1.86 trades
+at about 82% size, and the ticket's checks and warnings name the share. A setup's `riskScale` (read or confidence rung)
+multiplies on top, and the room, buffer, near-target cut, leverage and position caps still cap the result.
 
 Event blackouts, the race and competition end date, session windows and the desk-HTTP/Blob heartbeat of propr-desk were
 not ported (crypto trades around the clock; there is no desk server for this loop).
@@ -182,7 +189,7 @@ accounts can never place, change or cancel an order. Each account gets:
 - **size and stage** from the API (an active challenge is an evaluation, a passed one is funded);
 - **plan** (target and floor) from the challenge's name; if the API doesn't name one, `PROPR_PLAN`, else the strictest
   floor Propr sells (Turbo, 3%), so the desk never sizes against a floor lower than the real one. The journal says which;
-- **policy** from the `propr` block of `radar/desk-accounts.json` (0.5% a trade, 2 open, R:R 2 by default);
+- **policy** from the `propr` block of `radar/desk-accounts.json` (0.5% a trade, 2 open, full size from R:R 2 and refused under 1.2 by default);
 - **balance** read now; it replaces the ledger's figures while the account is flat.
 
 An account the API stops listing is disabled. In dry mode (`DESK_DRY=1`) its setups go to the setups log like any other
