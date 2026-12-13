@@ -3,6 +3,7 @@ import { sweepRead } from "../levels.ts";
 import { aprFromHourly, atr, median, robustSigma, round, spanReturns, zRobust } from "../stats.ts";
 import type { Bar, OiPoint } from "../types.ts";
 import { clustersOf, estimateMap } from "./clusters.ts";
+import { spotPerpFlow, WINDOW_H } from "./spot-perp.ts";
 import { fundingOiBuild, trapOf } from "./trap.ts";
 import type { CoinRaw, CoinSnapshot, Crowd, Moves, Zone, ZoneRead } from "./types.ts";
 
@@ -243,6 +244,17 @@ function barResidualZ(bars: Bar[], btc: Bar[], beta: number, now: number, span: 
   return z == null ? null : round(z, 2);
 }
 
+/** The watch's own price z (movesOf's) over any window: the log return of closed 1h bars over `ms` in robust sigmas of
+ * the coin's same-length returns over 30 days, and that return in %. Null below MIN_SAMPLES history windows. Pure. */
+export function priceZOf(bars1h: Bar[], now: number, ms: number): { z: number | null; pct: number | null } {
+  const c = closesOf(bars1h, H, now);
+  const last = Math.max(...c.keys());
+  const x = Number.isFinite(last) ? logChg(c, last, ms) : null;
+  if (x == null) return { z: null, pct: null };
+  const hist = historyEnds(last, ms).flatMap((e) => logChg(c, e, ms) ?? []);
+  return { z: hist.length >= MIN_SAMPLES ? round(x / robustSigma(hist, PRICE_FLOOR), 2) : null, pct: round(Math.expm1(x) * 100, 2) };
+}
+
 /** The coin's moves against its own history and against its market `vs` (null for a market itself), from that
  * market's bars (`btc`; null when it did not answer). Pure. */
 export function movesOf(raw: Pick<CoinRaw, "bars1h" | "bars15m">, btc: Pick<CoinRaw, "bars1h" | "bars15m"> | null, now: number, vs: string | null = btc ? FACTOR_COIN : null, session = false): Moves {
@@ -335,6 +347,7 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
   const hlUsd = Math.round(raw.hlOi * mark);
   const venuesUsd: Record<string, number> = { hyperliquid: hlUsd, ...Object.fromEntries(Object.entries(raw.perVenue ?? {}).flatMap(([v, r]) => (r.oiUsd != null && r.oiUsd > 0 ? [[v, r.oiUsd]] : []))) };
   const oi = { h1: hl.h1 ?? cex?.h1 ?? null, h4: hl.h4 ?? cex?.h4 ?? null, h24: hl.h24 ?? cex?.h24 ?? null };
+  const spotPerp = raw.spotPerp === undefined ? undefined : spotPerpFlow(raw.spotPerp, priceZOf(raw.bars1h, now, WINDOW_H * H), now);
   return {
     coin: raw.coin,
     t: new Date(now).toISOString(),
@@ -367,8 +380,9 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
     levelSweep: raw.bars1h.length >= 24 * 30 ? sweepRead(raw.bars1h, now, raw.liq) : null,
     moves,
     crowd: crowdOf(raw.hlFundingHourly, raw.fundingHist, raw.cexOi1h, moves.z.h24),
-    trap: trapOf({ bars1h: raw.bars1h, mark, now, oiChangePct: oi.h24, fundingHist: raw.fundingHist, premiumHist: raw.premiumHist }),
+    trap: trapOf({ bars1h: raw.bars1h, mark, now, oiChangePct: oi.h24, fundingHist: raw.fundingHist, premiumHist: raw.premiumHist, spotPerp }),
     fundingOiBuild: fundingOiBuild({ fundingApr: hlApr, oiPct24h: oi.h24, oiZ24h: oiChangeZ24h(raw.cexOi1h), pricePct24h: priceChange(raw.bars1h, mark, 24 * H, now), priceZ24h: moves.z.h24 }),
+    ...(spotPerp !== undefined ? { spotPerp } : {}),
     ...(raw.sources ? { sources: raw.sources } : {}),
   };
 }

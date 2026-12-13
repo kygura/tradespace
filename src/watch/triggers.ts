@@ -2,6 +2,7 @@
 // key; a key that fired inside its cooldown is dropped, so a reading that stays extreme fires once, not every tick.
 import type { Bar } from "../types.ts";
 import { FACTOR_COIN } from "./measure.ts";
+import { spotPerpBrief } from "./spot-perp.ts";
 import { trapBrief } from "./trap.ts";
 import type { CoinSnapshot, Line, RadarEvent, Severity, Side, WatchState } from "./types.ts";
 
@@ -206,7 +207,7 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
       pastCut,
       // An equity's opening bar is read by its gap from the prior session close (measure.ts sessionBarZ).
       text: gap != null ? `${c} opening ${w} bar ${pct(gap)} from the prior close, ${z.toFixed(1)}σ of opening gaps${vs}` : `${c} last ${w} bar ${z.toFixed(1)}σ (${chg == null ? "n/a" : pct(chg)} over ${w})${vs}`,
-      facts: { window: w, z, zResid: zr, beta, chg: s.chg, ...(gap != null ? { gapPct: gap } : {}), trap: trapBrief(s.trap) },
+      facts: { window: w, z, zResid: zr, beta, chg: s.chg, ...(gap != null ? { gapPct: gap } : {}), trap: trapBrief(s.trap), ...(spotPerpBrief(s.spotPerp) ? { flow: spotPerpBrief(s.spotPerp) } : {}) },
     });
   }
 

@@ -11,6 +11,8 @@
 //   liquidations   OKX's public feed (Hyperliquid publishes no liquidation stream); the estimated map is Hyperliquid's
 //   other venues   Bitget, Gate, KuCoin, MEXC, BingX, Kraken, dYdX, HTX and Deribit: current funding and OI in USD each
 //                  tick, informational (funding.others, oi.venuesUsd); OKX's current OI beside them (src/sources/venues.ts)
+//   spot vs perp   OKX's spot and swap 1h candles (quote volume) for the core coins, once an hour (src/watch/spot-perp.ts)
+import { CORE } from "../config.ts";
 import { pool, settle, type Fetch } from "../http.ts";
 import { binanceFunding, binanceLongShort, binanceOiHistory, binanceTakerFlow } from "../sources/binance.ts";
 import { bybitFunding, bybitLongShort, bybitOiHistory } from "../sources/bybit.ts";
@@ -23,6 +25,7 @@ import { hlDex, type Asset } from "./assets.ts";
 import { feedMaxAgeMs, freshFrom, type CexFeed } from "./cexfeed.ts";
 import { FLOW_NEEDS_MS, type FlowRow } from "./hlflow.ts";
 import { firstOf, VenueGate, type Attempt, type Source } from "./sources.ts";
+import type { SpotPerpCache } from "./spot-perp.ts";
 import type { CoinRaw } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
@@ -49,7 +52,12 @@ export type CollectOptions = {
   feed?: CexFeed | null;
   /** Coins each extra venue doesn't list, kept between ticks so they are asked once every few hours, not every tick. */
   notListed?: NotListed;
+  /** OKX's spot and swap 1h candles for the spot-vs-perp flow, cached per hour between ticks. Absent: not fetched. */
+  spotPerp?: SpotPerpCache | null;
 };
+
+/** The coins the spot-vs-perp flow is read for: the core set (a market OKX does not list reads null). */
+const SPOT_PERP_COINS = new Set<string>(CORE);
 
 /** True when the samples reach back `ms` from now (within one tick's slack). */
 export const spans = (points: OiPoint[] | undefined, ms: number, now: number, slack = 10 * 60_000) => !!points?.length && points[0]!.t <= now - ms + slack;
@@ -118,6 +126,7 @@ export async function collect(assets: Asset[], env: Env, cache: SlowCache, f: Fe
     const extraLive = cex ? EXTRA_VENUES.filter((a) => !notListed.skip(a.venue, coin, now) && open(a.venue)) : [];
     const extrasP = Promise.all(extraLive.map((a) => settle(a.quote(coin, f))));
     const okxOiP = cex && open("okx") ? settle(okxOpenInterestUsd(coin, f)) : skip;
+    const spotPerpP = opts.spotPerp && cex && SPOT_PERP_COINS.has(coin) && open("okx") ? settle(opts.spotPerp.get(coin, now, f)) : null;
     const [b15, b1h, okxF, liq, fh] = await Promise.all([
       settle(hlCandles(hl, "15m", 72, f, now)),
       slowFresh ? Promise.resolve({ ok: true as const, value: slow.bars1h }) : settle(hlCandles(hl, "1h", 45 * 24, f, now)),
@@ -278,6 +287,12 @@ export async function collect(assets: Asset[], env: Env, cache: SlowCache, f: Fe
       }
     }
 
+    const sp = spotPerpP ? await spotPerpP : null;
+    if (sp) note("okx:candles", sp);
+    const spotPerp = sp?.ok ? sp.value : undefined;
+    if (spotPerp?.spot) sources["volume.spot"] = { venue: "okx", at: spotPerp.at };
+    if (spotPerp?.perp) sources["volume.perp"] = { venue: "okx", at: spotPerp.at };
+
     const fundingHist = fhFresh ? (slow!.fundingHist ?? null) : fh.ok && fh.value ? fh.value.map((r) => r.rate) : null;
     const premiumHist = fhFresh ? (slow!.premiumHist ?? null) : fh.ok && fh.value ? fh.value.map((r) => r.premium) : null;
     if (b1h.ok && !slowFresh) cache[coin] = { t: now, bars1h, oi1h: oi1hSource?.venue === "hyperliquid" ? null : oi1h, oi1hSource: oi1hSource?.venue === "hyperliquid" ? null : oi1hSource, fundingHist, premiumHist, fundingHour: fh.ok ? hour : undefined };
@@ -298,6 +313,7 @@ export async function collect(assets: Asset[], env: Env, cache: SlowCache, f: Fe
       taker,
       liq: liq.ok ? liq.value : null,
       ...(Object.keys(perVenue).length ? { perVenue } : {}),
+      ...(spotPerp ? { spotPerp } : {}),
       sources,
     };
   });
