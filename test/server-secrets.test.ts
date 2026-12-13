@@ -149,6 +149,9 @@ describe("owner secrets page", () => {
     expect(sameSite(h({ origin: "https://evil.example", host: "pedqpq3xjnzx.ample.run" }), inner)).toBe(false);
     expect(sameSite(h({ origin: "null", host: "pedqpq3xjnzx.ample.run" }), inner)).toBe(false);
     expect(sameSite(h({}), inner)).toBe(true);
+    // A no-referrer page makes the browser send Origin: null on its own form; Sec-Fetch-Site still says same-origin.
+    expect(sameSite(h({ origin: "null", "sec-fetch-site": "same-origin" }), inner)).toBe(true);
+    expect(sameSite(h({ origin: "https://pedqpq3xjnzx.ample.run", host: "pedqpq3xjnzx.ample.run", "sec-fetch-site": "cross-site" }), inner)).toBe(false);
 
     // The whole save through the link with the inner URL and the public Origin.
     const LINK = randomUUID() + randomUUID();
