@@ -5,11 +5,13 @@ import { join } from "node:path";
 import { balanceOf, deskAccountsFor, ledgerKey, readDeskBalances } from "../src/desk/balances.ts";
 import { loadState, setBalance } from "../src/desk/ledger.ts";
 import { loadAccounts } from "../src/desk/rules.ts";
+import { handPropr } from "./fixtures/propr-hand.ts";
 import type { DeskAccount } from "../src/desk/types.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv, type Kv } from "../src/journal/store.ts";
 
-const accounts = loadAccounts();
+// The repo lists Breakout by hand; the Propr 10K is the old hand-listed copy, for the seed paths.
+const accounts = [...loadAccounts(), handPropr()];
 const by = (id: string) => accounts.find((a) => a.id === id)!;
 const NOW = Date.parse("2026-12-08T10:00:00Z");
 
@@ -53,7 +55,7 @@ describe("desk balances: the ledger first, then the seed, then the size", () => 
   });
 
   test("the account list: the repo's file, or none and the reason", () => {
-    expect(deskAccountsFor({})().accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro", "propr-10k-pro"]);
+    expect(deskAccountsFor({})().accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro"]);
     const bad = deskAccountsFor({ DESK_ACCOUNTS_PATH: "/nonexistent.json" })();
     expect(bad.accounts).toEqual([]);
     expect(bad.error).toContain("nonexistent");

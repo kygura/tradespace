@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { pathStatus, pathText } from "../src/desk/path.ts";
 import { loadAccounts, loadDeskConfig, parseAccount, proprRules } from "../src/desk/rules.ts";
 import type { AccountState } from "../src/desk/types.ts";
+import { handPropr } from "./fixtures/propr-hand.ts";
 
 const accounts = loadAccounts();
 const st = (accountId: string, balance: number): AccountState => ({ accountId, balance, equity: balance, dayStartBalance: balance, highWater: balance, positions: [], pending: [], updatedAt: "" });
@@ -36,15 +37,15 @@ describe("pathStatus", () => {
 describe("desk-accounts.json", () => {
   test("loads and validates", () => {
     const c = loadDeskConfig();
-    expect(c.accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro", "propr-10k-pro"]);
+    expect(c.accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro"]);
     expect(c.accounts[0]!.rules.leverage.byCoin.BTC).toBe(10);
     // Each account carries the owner's latest dashboard read (9 Dec 2026).
-    expect(c.accounts.map((a) => a.lastRead?.balance)).toEqual([9773.96, 24496.65, 10000]);
-    // Hand-listed, so the API block is off (the loader refuses both at once).
-    expect(c.propr).toEqual({ fromApi: false, policy: { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2, eventBlackout: false } });
+    expect(c.accounts.map((a) => a.lastRead?.balance)).toEqual([9773.96, 24496.65]);
+    // Propr accounts come from the API since 13 Dec 2026 (the loader refuses a hand-listed one alongside).
+    expect(c.propr).toEqual({ fromApi: true, policy: { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2, eventBlackout: false } });
   });
   test("the Propr Explorer 1-Step Pro 10K: manual tickets, the owner's rules from platform propr + plan pro", () => {
-    const a = loadDeskConfig().accounts.find((x) => x.id === "propr-10k-pro")!;
+    const a = handPropr();
     expect([a.platform, a.broker, a.plan, a.stage, a.size, a.enabled, a.proprAccountId]).toEqual(["propr", "manual", "pro", "eval", 10_000, true, undefined]);
     // 12% target, 5% static floor on equity, 3% daily from the 00:00 UTC closed balance, no time limit (no minimum days).
     expect([a.rules.targetPct, a.rules.maxDdPct, a.rules.ddType, a.rules.dailyLossPct, a.rules.resetOffsetMin, a.rules.minTradingDays, a.rules.consistencyPct]).toEqual([12, 5, "static", 3, 0, 0, null]);
@@ -78,7 +79,7 @@ describe("desk-accounts.json", () => {
 
 describe("Propr aggregate caps", () => {
   test("can-buy counts are capped by account value left under the cap", () => {
-    // The Breakout accounts alone: the repo's Propr 10K would take $10K of the challenge cap (below).
+    // The Breakout accounts alone: a Propr 10K would take $10K of the challenge cap (below).
     const funded = accounts.filter((a) => a.platform === "breakout").map((a) => (a.id === "breakout-25k-pro" ? { ...a, stage: "funded" as const } : a));
     const p = pathStatus(funded, [st("breakout-25k-pro", 45000)], { proprEvalPrices: { "100k-pro": 699, "25k-pro": 185 } });
     expect(p.usdcFromPayouts).toBe(16000);
@@ -87,8 +88,9 @@ describe("Propr aggregate caps", () => {
     const proprFunded = parseAccount({ id: "propr-f", label: "Propr 200K funded", platform: "propr", broker: "propr", plan: "pro", size: 200_000, stage: "funded", policy: { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2 } });
     const withFunded = [...funded, proprFunded];
     expect(pathStatus(withFunded, [st("breakout-25k-pro", 45000)], { proprEvalPrices: { "100k-pro": 699 } }).propr[0]!.canBuy).toBe(1); // $100K left under the $300K funded cap
-    // With the Propr 10K evaluation counted, $190K is left under the $200K challenge cap: one 100K, not two.
-    const all = accounts.map((a) => (a.id === "breakout-25k-pro" ? { ...a, stage: "funded" as const } : a));
+    // With the Propr 10K evaluation counted (the API lists it; here the old hand-listed copy), $190K is left under the
+    // $200K challenge cap: one 100K, not two.
+    const all = [...accounts, handPropr()].map((a) => (a.id === "breakout-25k-pro" ? { ...a, stage: "funded" as const } : a));
     expect(pathStatus(all, [st("breakout-25k-pro", 45000)], { proprEvalPrices: { "100k-pro": 699 } }).propr[0]!.canBuy).toBe(1);
   });
 });

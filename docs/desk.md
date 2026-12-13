@@ -214,13 +214,12 @@ apart and is kept only for the gate's per-firm checks until those move to the de
 
 ## Propr accounts: by hand, or from its API
 
-Today (since 8 Dec 2026) the one Propr account, **Propr 10K Pro** (`propr-10k-pro`, Propr's Explorer 1-Step Pro, bought
-7 Dec 2026 and paid in USDC), is listed in `radar/desk-accounts.json` by hand with the `propr-eval` profile: manual
-broker (tickets to the phone, like Breakout, and dry while `DESK_DRY=1`), rules from platform `propr` and plan `pro`
-(12% target, 5% static floor on equity with open positions counted, 3% daily loss from the 00:00 UTC closed balance,
-no time limit). Its ledger starts at its size, $10,000, until a dashboard read or `desk balance` says otherwise. The
-`propr` block's `fromApi` is off: the loader refuses hand-listed Propr accounts while it is on, since the API would
-list the same account again.
+Since 13 Dec 2026 the `propr` block's `fromApi` is on and the Propr 10K Pro (Propr's Explorer 1-Step Pro, bought 7 Dec
+2026 and paid in USDC) comes from the API as `propr-<id>`; on Ample `PROPR_API_KEY` sits encrypted in
+`/data/secrets/secrets.enc` (`src/server/secrets.ts`). From 8 to 13 Dec it was listed by hand as `propr-10k-pro` with the
+`propr-eval` profile (manual broker, rules from platform `propr` and plan `pro`); the loader refuses a hand-listed Propr
+account while `fromApi` is on, since the API would list the same account again. Either way the broker stays manual and
+dry while `DESK_DRY=1`.
 
 With `fromApi` on, Propr accounts are not written into `radar/desk-accounts.json`. With `PROPR_API_KEY` set, the desk reads every active
 challenge and funded account the key can see (`GET /challenge-attempts`, then `GET /accounts/{id}` for the balance), at
