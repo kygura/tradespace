@@ -1,6 +1,6 @@
 // The desk's timing helpers (web/src/lib/timing.ts, docs/timing-spec.md section 5).
 import { describe, expect, test } from 'bun:test'
-import { calLabel, calibrationRows, forcedRows, pressureLine, timedSetups, topPressure, verdictCalls, verdictOutcome, type ForcedFlow, type ManualSetup, type VerdictRow } from './timing'
+import { calLabel, calibrationRows, forcedRows, pressureLine, timedSetups, topPressure, unbackedLine, verdictCalls, verdictOutcome, type ForcedFlow, type ManualSetup, type VerdictRow } from './timing'
 
 const flow = (coin: string, over: Partial<ForcedFlow> = {}): ForcedFlow => ({ coin, trappedSide: 'none', crowding: 0, pressure: [], breaking: false, evidence: [], window: '1h', at: '2026-12-08T00:00:00.000Z', crowdingSrc: [], proof: [], ...over })
 
@@ -34,6 +34,12 @@ describe('setups and verdicts', () => {
       s('c', 'armed', null, '2026-12-08T11:00:00Z'),
     ])
     expect(rows.map((x) => x.id)).toEqual(['b', 'a'])
+  })
+  test('the read names the lines whose numbers had no source', () => {
+    const r = (unbacked: unknown) => ({ read: unbacked === undefined ? null : { unbacked } }) as unknown as ManualSetup
+    expect(unbackedLine(r(undefined))).toBeNull()
+    expect(unbackedLine(r([]))).toBeNull()
+    expect(unbackedLine(r([{ line: 'evidence 2', numbers: ['$1.2B', '14%'] }]))).toBe('No source for: evidence 2 ($1.2B, 14%)')
   })
   test('outcome as calibration counts it; passes left out of the calls', () => {
     const v = (id: string, verdict: string, first: string | null, kill: number | null = 90) =>

@@ -39,6 +39,13 @@ export function timedSetups(items: readonly ManualSetup[]): ManualSetup[] {
   return items.filter((s) => s.timing && (s.timing.checks.length || s.timing.forced)).sort((a, b) => live(b) - live(a) || (a.createdAt < b.createdAt ? 1 : -1))
 }
 
+/** The read's lines whose numbers had no source on the server, in a sentence; null when none or not checked. */
+export function unbackedLine(s: Pick<ManualSetup, 'read'>): string | null {
+  const u = s.read?.unbacked
+  if (!u?.length) return null
+  return `No source for: ${u.map((x) => `${x.line} (${x.numbers.join(', ')})`).join('; ')}`
+}
+
 /** The outcome of a graded verdict, as the calibration counts it. */
 export function verdictOutcome(v: Pick<VerdictRow, 'grade' | 'kill'>): 'target' | 'kill' | 'open' | 'neither' | 'not graded' | 'no kill' {
   if (v.kill == null) return 'no kill'

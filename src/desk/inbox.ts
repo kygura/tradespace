@@ -29,6 +29,8 @@ import type { Room, Side } from "./types.ts";
 import { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, SETUP_STATES, SetupError, type SetupState } from "./inbox-store.ts";
 import { consensusBacked, crowdGate, crowdRead, FORCED_MAX_AGE_DEFAULT_MIN, type CrowdRead } from "../gates.ts";
 import type { ForcedFlow } from "../watch/forced.ts";
+import { checkLines, type Unbacked } from "../numbers-check.ts";
+import { edgeOf, nearestRung } from "./edge.ts";
 export { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, SETUP_STATES, SetupError, type SetupState };
 
 export const ANNOTATIONS_MAX = 40;
@@ -81,6 +83,10 @@ export interface SetupRead {
   consensusBacked?: boolean | null;
   /** Who decided againstConsensus: code from a fresh map, or the model's own line when there was none. */
   againstBy?: "code" | "model" | null;
+  /** Lines of this read (thesis, invalidation, evidence N, consensus) that print a number nothing the server holds for
+   * the setup backs (src/numbers-check.ts, readPayload below), with those numbers as printed. Kept, not dropped, so he
+   * sees which claims had no source; empty when every number was backed; absent on reads from before the check. */
+  unbacked?: Unbacked[];
 }
 export const READ_VERDICTS = ["go", "hold", "skip"] as const;
 export type ReadVerdict = (typeof READ_VERDICTS)[number];
@@ -461,12 +467,50 @@ export function readSetupWrite(s: ManualSetup, raw: unknown, o: { now: number; b
   const fresh = g.fresh && !!crowd;
   const modelAgainst = x.against_consensus ?? (x.consensus && x.consensus.side !== "none" && x.bias !== "neutral" ? x.consensus.side !== x.bias : null);
   const against = fresh ? crowd!.against : modelAgainst;
+  // Every number the model prints is checked against what the server holds for this setup; unbacked ones are recorded.
+  const unbacked = checkLines(
+    [
+      { line: "thesis", text: x.thesis },
+      { line: "invalidation", text: x.invalidation },
+      ...x.evidence.map((text, i) => ({ line: `evidence ${i + 1}`, text })),
+      { line: "consensus", text: x.consensus?.evidence },
+    ],
+    readPayload(s, o.forced ?? null, { confidence: x.confidence, sizeMult: x.size_mult, pTarget: x.p_target ?? null }),
+  );
   const read: SetupRead = {
     at, by: o.by, verdict: x.verdict, bias: x.bias, confidence: x.confidence, sizeMult: x.size_mult, thesis: x.thesis, invalidation: x.invalidation || null, evidence: x.evidence, sources: x.sources,
     consensus: x.consensus ?? null, againstConsensus: against, pTarget: x.p_target ?? null,
     crowd, consensusBacked: fresh ? consensusBacked(x.consensus, crowd) : null, againstBy: against == null ? null : fresh ? "code" : "model",
+    unbacked,
   };
-  return event({ ...s, read }, at, o.by, `read: ${x.verdict}, ${x.bias} ${x.confidence}, size x${x.size_mult}`);
+  return event({ ...s, read }, at, o.by, `read: ${x.verdict}, ${x.bias} ${x.confidence}, size x${x.size_mult}${unbacked.length ? `, ${unbacked.length} line(s) with an unbacked number` : ""}`);
+}
+
+/**
+ * What the server holds for a setup when a read is written: the numbers a read's lines may cite. The setup's own levels
+ * and caps, what code derives from them (distance from the nearest rung to the stop and each target in %, gross R:R
+ * per target, R:R after each firm's fees), the trapped-side map for its coin (with each reading's raw value and the
+ * watch's own evidence lines), and the read's own structured fields. Nothing here is fetched: no web page the model
+ * read is a source, so a figure taken from one shows as unbacked.
+ */
+export function readPayload(s: ManualSetup, forced: ForcedFlow | null, own: { confidence: number; sizeMult: number; pTarget: number | null }): unknown {
+  const ref = s.entries.length ? nearestRung(s.side, s.entries) : (s.trigger?.level ?? null);
+  const pct = (a: number, b: number) => (Math.abs(a - b) / b) * 100;
+  const derived = ref
+    ? {
+        stopPct: pct(s.stop, ref),
+        targetPct: s.targets.map((t) => pct(t, ref)),
+        rr: s.targets.map((t) => Math.abs(t - ref) / Math.abs(ref - s.stop)),
+        invalidationPct: s.invalidationLevel != null ? pct(s.invalidationLevel, ref) : null,
+      }
+    : null;
+  return {
+    setup: { entries: s.entries, stop: s.stop, targets: s.targets, trigger: s.trigger?.level ?? null, invalidationLevel: s.invalidationLevel ?? null, maxRiskPct: s.maxRiskPct, minRR: s.minRR },
+    derived,
+    edge: s.entries.length ? edgeOf({ side: s.side, entries: s.entries, stop: s.stop, targets: s.targets, pTarget: own.pTarget }) : null,
+    forced,
+    own,
+  };
 }
 
 /** The read if it is younger than maxAgeMin at `now`. */

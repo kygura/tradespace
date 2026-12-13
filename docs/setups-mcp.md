@@ -26,6 +26,14 @@ also in git.
    cadence it wakes it with every live setup (`setup_review`); with nothing live there is no review wake.
 4. The routine researches and writes `setup_read`: verdict go, hold or skip; bias; confidence 0 to 1; size_mult 0.1
    to 1; thesis; invalidation; evidence; sources. Annotations carry the long-form narrative.
+   Every number its thesis, invalidation, evidence lines and consensus line print is checked against what the server
+   holds for the setup (`src/numbers-check.ts`, ported from hypertrade): the setup's levels and caps, what code
+   derives from them (distance to the stop and targets in %, R:R gross and after fees), the trapped-side map for the
+   coin, and the read's own fields. Within rounding (one unit of the last printed decimal or 0.5 %; a percent also
+   matches a fraction × 100). A line with a number nothing backs is kept, and `read.unbacked` records the line and the
+   numbers (`[{ line: "evidence 3", numbers: ["14%", "2.1B"] }]`), so a figure taken from a web page shows as having no
+   source on the server. It changes no decision: the read's evidence is never counted as proof. The setup-timing panel
+   shows it.
 5. At the trigger the desk asks the decider (`docs/decider.md`), re-reads the live price, and on a take marks the setup
    fired (once, compare-and-set) and routes it per account:
    - `dry` (default): sized and logged, nothing sent.
