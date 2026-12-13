@@ -13,13 +13,14 @@
 import type { Fetch } from "../http.ts";
 import { MAX_TEXT, ROUTINE_BETA } from "../routine.ts";
 import type { WakeOverride } from "./config.ts";
-import type { QueuedSignal } from "./queue.ts";
+import { ATTENTION_CAP, foldByCoin, type CoinRow, type QueuedSignal } from "./queue.ts";
 import type { RadarEvent, Severity } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
 
-/** `minSeverity`: the lowest severity queued (and so reviewed); `high` signals wake as soon as the gap allows. */
-export type WakeConfig = { minSeverity: Severity; quiet: { from: number; to: number } | null; tz: string; minGapMs: number; drainMaxAgeMs: number; idleMs: number };
+/** `minSeverity`: the lowest severity queued (and so reviewed); `high` signals wake as soon as the gap allows.
+ * `attentionCap`: the coin rows the wake text lists before it only counts the rest (foldByCoin). */
+export type WakeConfig = { minSeverity: Severity; quiet: { from: number; to: number } | null; tz: string; minGapMs: number; drainMaxAgeMs: number; idleMs: number; attentionCap: number };
 
 const RANK: Record<Severity, number> = { low: 0, medium: 1, high: 2 };
 
@@ -50,6 +51,7 @@ export function wakeConfig(env: Env, over: WakeOverride = {}): WakeConfig {
     minGapMs: Math.max(0, gap || 0) * 60_000,
     drainMaxAgeMs: num(env.RADAR_DRAIN_MAX_AGE_MIN, 60) * 60_000,
     idleMs: num(env.RADAR_IDLE_WAKE_H, 6) * 3_600_000,
+    attentionCap: Math.floor(over.attentionCap ?? num(env.RADAR_ATTENTION_CAP, ATTENTION_CAP)),
   };
 }
 
@@ -130,19 +132,34 @@ export function queueWake(items: QueuedSignal[], now: number, lastWake: number |
   return no("waiting to drain");
 }
 
-/** One summary line per signal, ids included, then the flags and ids as JSON. The routine reads the full items from
- * GET /api/v1/signals?unreviewed=1; past MAX_TEXT the oldest lines are left out and counted. */
-export function wakeText(call: Pick<WakeCall, "batch" | "quiet" | "idle" | "reason">, generatedAt: string): string {
+/** The wake's text: a head line, then one line per item that stands alone (each needs its own answer: orders, thesis
+ * breaks, desk events; queue.ts joinsCoinRow) and one per coin row (that coin's signals of the day folded, its kinds
+ * named, every id on the line so the routine can ack them), strongest first up to `cap` coin rows; the weaker rows are
+ * counted on one line, never the stand-alone items. Then the flags and every id of the batch as JSON (the routine acks
+ * what it reviewed, the counted rows included). The routine reads the full items from GET /api/v1/signals?unreviewed=1
+ * (byCoin=1 for the same fold); past MAX_TEXT the weakest lines are left out and counted. */
+export function wakeText(call: Pick<WakeCall, "batch" | "quiet" | "idle" | "reason">, generatedAt: string, cap: number = ATTENTION_CAP): string {
   const tag = (x: QueuedSignal) => {
     const a = x.payload?.event?.alignment;
     return `${a && a !== "none" ? ` (${a} narrative)` : ""}${x.blocked ? " (cooling down)" : ""}`;
   };
   const head = `radar ${generatedAt}: ${call.batch.length} unreviewed signal(s)${call.quiet ? ", quiet hours" : ""}${call.idle ? ", idle check" : ""} (${call.reason})`;
   const json = JSON.stringify({ generatedAt, quiet: call.quiet, idle: call.idle, reason: call.reason, ids: call.batch.map((x) => x.id) });
-  const lines = call.batch.map((x) => `${x.id} · ${x.severity} ${x.kind}${x.coin ? ` ${x.coin}` : ""}${tag(x)}${x.repeats ? ` (+${x.repeats} earlier)` : ""} · ${x.text}`);
+  const one = (x: QueuedSignal) => `${x.id} · ${x.severity} ${x.kind}${x.coin ? ` ${x.coin}` : ""}${tag(x)}${x.repeats ? ` (+${x.repeats} earlier)` : ""} · ${x.text}`;
+  const row = (r: CoinRow) => {
+    if (r.parts.length === 1) return one(r.parts[0]!);
+    const lead = r.parts[0]!;
+    const earlier = r.parts.reduce((n, x) => n + (x.repeats ?? 0), 0);
+    return `${r.parts.map((x) => x.id).join(" ")} · ${r.severity} ${r.coin}${tag(lead)}: ${r.kinds.join(" + ")} (${r.parts.length} signals${earlier ? `, +${earlier} earlier` : ""}) · ${lead.text}`;
+  };
+  const f = foldByCoin(call.batch, cap);
+  // Strongest first: severity, the stand-alone items before a coin row of the same severity, then as folded.
+  const entries = [...f.own.map((x) => ({ sev: x.severity, line: one(x) })), ...f.rows.map((r) => ({ sev: r.severity, line: row(r) }))].map((e, i) => ({ ...e, i }));
+  const lines = entries.sort((a, b) => RANK[b.sev] - RANK[a.sev] || a.i - b.i).map((e) => e.line);
+  const overLine = f.overCap ? `${f.overCap} weaker over cap (${f.over.map((r) => r.coin).join(", ")}): GET /api/v1/signals?unreviewed=1&byCoin=1` : "";
   for (let n = lines.length; n >= 0; n--) {
     const more = lines.length - n;
-    const t = `${head}\n${lines.slice(0, n).join("\n")}${more ? `\n+${more} more in GET /api/v1/signals?unreviewed=1` : ""}\n\n${json}`;
+    const t = `${head}\n${lines.slice(0, n).join("\n")}${more ? `\n+${more} more in GET /api/v1/signals?unreviewed=1` : ""}${overLine ? `\n${overLine}` : ""}\n\n${json}`;
     if (t.length <= MAX_TEXT) return t;
   }
   return head.slice(0, MAX_TEXT);
@@ -187,6 +204,6 @@ export function routineRefusedForGood(result: string): string | null {
 
 /** Sends the wake. No fallback: a wake that did not go leaves its items unreviewed on the queue (the desk rolls the
  * carry back), and the next tick wakes again by the same policy. */
-export async function wake(call: WakeCall, generatedAt: string, env: Env, f: Fetch = fetch): Promise<{ routine: string }> {
-  return { routine: await postRoutine(wakeText(call, generatedAt), env, f) };
+export async function wake(call: WakeCall, generatedAt: string, env: Env, f: Fetch = fetch, cap: number = ATTENTION_CAP): Promise<{ routine: string }> {
+  return { routine: await postRoutine(wakeText(call, generatedAt, cap), env, f) };
 }

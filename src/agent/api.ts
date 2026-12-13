@@ -28,6 +28,8 @@ export type AgentDeps = {
   candles?: Candles;
   /** Final setup grades (src/desk/grade-store.ts), when this process keeps them. */
   setupGrades?: GradeCache | null;
+  /** The monolith's stale loops as one line (src/server/supervisor.ts staleLine); absent off the monolith. */
+  stale?: () => string | null;
 };
 
 const json = (x: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...extra } });
@@ -178,7 +180,7 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
       out = { error: `this key lacks ${tool.scope}` };
     } else {
       try {
-        out = await tool.run(args, { env, kv, journal, caller: { keyId: key?.id ?? "system", name: key?.name ?? "system" }, fetch: deps.fetch, now: deps.now, candles: deps.candles, setupGrades: deps.setupGrades });
+        out = await tool.run(args, { env, kv, journal, caller: { keyId: key?.id ?? "system", name: key?.name ?? "system" }, fetch: deps.fetch, now: deps.now, candles: deps.candles, setupGrades: deps.setupGrades, stale: deps.stale });
         const st = (out as { status?: unknown } | null)?.status;
         if (st === "refused") status = 422;
         else if (tool.statusOf) status = tool.statusOf(out);

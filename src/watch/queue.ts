@@ -219,6 +219,64 @@ export function ackSignals(q: SignalQueue, ids: string[], at: string): { queue: 
 
 export const unreviewed = (items: QueuedSignal[]) => items.filter((x) => x.reviewedAt == null);
 
+// ---------- The attention fold (read time only: storage, acks and wakes' ids unchanged) ----------
+// Ported from hypertrade's queue merge (src/server/queue/merge.ts: one item per coin per UTC day, its sources as parts,
+// one attention budget, the rest counted over the cap). Here the parts are the kinds that fired on a coin that day, so
+// funding, a range break and a 2σ move on BTC read as one row with three parts, not three lines.
+
+/** How many coin rows a reader is shown before the rest are only counted (RADAR_ATTENTION_CAP, radar/config.json's
+ * wake.attentionCap). */
+export const ATTENTION_CAP = 8;
+
+/** Whether an item joins its coin's row: a watch-measured kind whose newest item stands for an ongoing condition
+ * (SUPERSEDE_KINDS, the same set foldRepeats uses), on a coin. Everything else stands alone and is always listed, never
+ * counted over the cap: items that each ask for their own answer (orders, thesis breaks, sweeps, goals, windows), every
+ * desk event (DESK_KINDS, desk_wake and wire_shock included), and items on no coin. */
+export const joinsCoinRow = (x: QueuedSignal): boolean => !!x.coin && SUPERSEDE_KINDS.has(x.kind) && !isDeskKind(x.kind);
+
+/** One coin's unreviewed signals of one UTC day. `parts` strongest first (severity, then newest); `kinds` their distinct
+ * kinds in that order; `severity` the highest; `blocked` when every part is on a coin cooling down. */
+export type CoinRow = { key: string; day: string; coin: string; severity: Severity; kinds: string[]; parts: QueuedSignal[]; firstAt: string; lastAt: string; blocked: boolean };
+/** `own`: the items that stand alone (joinsCoinRow false), newest first, all listed. `rows`: the strongest `cap` coin
+ * rows; `over`: the weaker rest, counted in `overCap`. */
+export type FoldedSignals = { own: QueuedSignal[]; rows: CoinRow[]; over: CoinRow[]; overCap: number; cap: number };
+
+const newestFirst = (a: QueuedSignal, b: QueuedSignal) => Date.parse(b.ts) - Date.parse(a.ts);
+
+/** Rows strongest first: severity, then number of kinds, then the newest part, then coin. */
+export const rowStrength = (a: CoinRow, b: CoinRow): number =>
+  RANK[b.severity] - RANK[a.severity] || b.kinds.length - a.kinds.length || Date.parse(b.lastAt) - Date.parse(a.lastAt) || (a.coin < b.coin ? -1 : a.coin > b.coin ? 1 : 0);
+
+/** Folds the unreviewed, not record-only items into one row per coin per UTC day (joinsCoinRow), strongest first, and
+ * lists the first `cap` (the rest counted in `overCap`). Pure. */
+export function foldByCoin(items: QueuedSignal[], cap: number = ATTENTION_CAP): FoldedSignals {
+  const live = items.filter((x) => x.reviewedAt == null && !x.recordOnly);
+  const own = live.filter((x) => !joinsCoinRow(x)).sort(newestFirst);
+  const groups = new Map<string, QueuedSignal[]>();
+  for (const x of live) {
+    if (!joinsCoinRow(x)) continue;
+    const key = `${new Date(x.ts).toISOString().slice(0, 10)}|${x.coin}`;
+    groups.set(key, [...(groups.get(key) ?? []), x]);
+  }
+  const rows: CoinRow[] = [...groups].map(([key, xs]) => {
+    const parts = [...xs].sort((a, b) => RANK[b.severity] - RANK[a.severity] || newestFirst(a, b));
+    const ts = xs.map((x) => Date.parse(x.since ?? x.ts));
+    const last = Math.max(...xs.map((x) => Date.parse(x.ts)));
+    return {
+      key, day: key.slice(0, 10), coin: parts[0]!.coin, severity: parts[0]!.severity, kinds: [...new Set(parts.map((x) => x.kind as string))], parts,
+      firstAt: new Date(Math.min(...ts)).toISOString(), lastAt: new Date(last).toISOString(), blocked: parts.every((x) => x.blocked),
+    };
+  });
+  rows.sort(rowStrength);
+  const n = Math.max(0, Math.floor(Number.isFinite(cap) ? cap : ATTENTION_CAP));
+  return { own, rows: rows.slice(0, n), over: rows.slice(n), overCap: Math.max(0, rows.length - n), cap: n };
+}
+
+/** `5 listed · 3 weaker over cap`: the fold's header, hypertrade's headerLine. */
+export function foldHeader(f: Pick<FoldedSignals, "own" | "rows" | "overCap">): string {
+  return `${f.own.length + f.rows.length} listed${f.overCap > 0 ? ` · ${f.overCap} weaker over cap` : ""}`;
+}
+
 /** A payload at or under this many bytes of JSON stays whole on the queue document. */
 export const INLINE_PAYLOAD_MAX = 400;
 
@@ -467,16 +525,36 @@ export class WatchQueue {
 /** A queue item for the API: `brief` leaves out the payload (the desk's list). */
 const view = (x: QueuedSignal, brief: boolean) => (brief ? { ...x, payload: undefined } : x);
 
-export async function listSignals(kv: Kv, args: Record<string, unknown>) {
+/** `byCoin`: also the unreviewed items folded one row per coin per UTC day (foldByCoin), `cap` rows listed (default
+ * ATTENTION_CAP) and the weaker rest counted. `stale` (the monolith's loops past their stale threshold, src/server/
+ * supervisor.ts staleLine) is passed through as it is: null when every loop is fresh, absent where no supervisor runs. */
+export async function listSignals(kv: Kv, args: Record<string, unknown>, opts: { stale?: string | null; cap?: number } = {}) {
   const { queue } = await readQueue(kv);
   const flag = (v: unknown) => v === true || v === "1" || v === "true";
+  const brief = flag(args.brief);
   const limit = Math.min(QUEUE_MAX, Math.max(1, Math.floor(Number(args.limit ?? 50)) || 50));
   const pending = unreviewed(queue.items);
   // Record-only items (the on-chain listener's, while they earn their record) only when asked for.
   const listed = flag(args.recordOnly) ? queue.items.filter((x) => x.recordOnly) : queue.items.filter((x) => !x.recordOnly);
   const chosen = (flag(args.unreviewed) ? pending : listed).slice(0, limit);
-  const items = (flag(args.brief) ? chosen : await hydrate(kv, chosen)).map((x) => view(x, flag(args.brief)));
-  return { items, unreviewed: pending.length, total: queue.items.length, regime: flag(args.brief) ? undefined : queue.regime, profiles: flag(args.brief) ? undefined : queue.profiles, updatedAt: queue.updatedAt };
+  const capArg = Math.floor(Number(args.cap));
+  const fold = flag(args.byCoin) ? foldByCoin(queue.items, Number.isFinite(capArg) && capArg >= 0 ? Math.min(capArg, QUEUE_MAX) : (opts.cap ?? ATTENTION_CAP)) : null;
+  const shown = fold ? [...chosen, ...fold.own, ...fold.rows.flatMap((r) => r.parts)] : chosen;
+  const full = new Map((brief ? shown : await hydrate(kv, [...new Map(shown.map((x) => [x.id, x])).values()])).map((x) => [x.id, x]));
+  const out = (x: QueuedSignal) => view(full.get(x.id) ?? x, brief);
+  const folded = fold && {
+    header: foldHeader(fold),
+    cap: fold.cap,
+    overCap: fold.overCap,
+    own: fold.own.map(out),
+    rows: fold.rows.map((r) => ({ ...r, parts: r.parts.map(out) })),
+    over: fold.over.map((r) => ({ key: r.key, day: r.day, coin: r.coin, severity: r.severity, kinds: r.kinds, ids: r.parts.map((x) => x.id), lastAt: r.lastAt })),
+  };
+  return {
+    items: chosen.map(out), unreviewed: pending.length, total: queue.items.length, regime: brief ? undefined : queue.regime, profiles: brief ? undefined : queue.profiles, updatedAt: queue.updatedAt,
+    ...(folded ? { folded } : {}),
+    ...(opts.stale !== undefined ? { stale: opts.stale } : {}),
+  };
 }
 
 /** The ack itself (with optional verdicts) is src/verdicts/ack.ts, outside the watch's import graph: the watch image

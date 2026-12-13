@@ -121,6 +121,17 @@ repeat(s), A → B item(s)". Orders, thesis breaks, sweeps, goals and other item
 dropped, and different severities never fold into each other. Before this, a condition that kept firing (the same news
 story every 30 minutes, the hourly thesis reminder) became one more unreviewed item every time.
 
+The wake reads the batch folded by coin (foldByCoin, at read time: storage, acks and the ids in the wake's JSON are
+unchanged). A coin's watch signals of one UTC day are one line with its kinds as parts ("high BTC: range_break +
+funding_extreme (2 signals)"), every id on the line; lines rank by severity, then number of kinds, then the newest. At
+most `RADAR_ATTENTION_CAP` coin rows are listed (default 8; radar/config.json `wake.attentionCap`, 1 to 50) and the rest
+are counted on one line ("3 weaker over cap (ETH, SOL, DOGE)"). Orders, thesis breaks, sweeps, every desk event and items
+on no coin stand alone and are always listed, never capped. `GET /api/v1/signals?unreviewed=1&byCoin=1` (signals_list
+`byCoin`, `cap`) and the desk's Today "Radar signals" panel show the same fold. On the monolith, the same answer carries
+`stale`: the loops past their stale threshold as one line ("watch 14m old · scan 5h old", from the supervisor's
+LoopStatus), null when all are fresh; the Today panel shows it above the list. Off the monolith there is no line, rather
+than a guess. Ported from hypertrade's queue merge and staleness line.
+
 A refusal the next tick would get again parks wakes instead: the routine is paused (400 `routine_paused`), or the token
 or the routine is gone (401, 403, 404). The wake is taken back once, then held for `RADAR_WAKE_PARK` (a timeframe,
 default 1h), doubling with each refusal in a row up to `RADAR_WAKE_PARK_MAX` (default 4h); the log reads "held: routine

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Badge, Button, DataTable, EasedNumber, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, Segmented, SetupsLog, DeskThesis, SkeletonRows, type Column, type Term } from '../components'
 import { MarketChart, type PriceLevel } from '../components/charts/MarketChart'
-import { api, errText, proprApi, signalsApi, thesisApi, type ProprAgentProposal, type ProprProposal, type ProprScanProposal, type RadarSignal, type VerdictGroup, type VerdictsView } from '../../lib/api'
+import { api, errText, proprApi, signalsApi, thesisApi, type ProprAgentProposal, type ProprProposal, type ProprScanProposal, type VerdictGroup, type VerdictsView } from '../../lib/api'
 import { ThesisMark } from '../components/ThesisMark'
 import { CalibrationPanel, SetupTimingPanel, TrappedSidePanel } from '../components/TimingPanels'
 import { openMarks } from '../../lib/thesis'
@@ -12,6 +12,7 @@ import { prefersReducedMotion } from '../../lib/ease'
 import { useMarkets, useStoredTf, useVisiblePoll } from '../../lib/hooks'
 import { ladderRungs, narrativeBadge, narrativeLine, regimeTitle, todayIdeas, type IdeaRow } from '../../lib/ideas'
 import { UNIVERSE } from '../../lib/research'
+import { foldLine, signalRows as signalRowsOf, type SignalRow } from '../../lib/signals'
 import { DeskNotePanel, useResearch } from '../components/research'
 import { ago, fmt, pct, px, signClass, usd, usdCompact, when } from '../../lib/num'
 import type { DeskSettings, TodayFeed } from '../../lib/types'
@@ -68,10 +69,8 @@ export function Today() {
   const signals = useVisiblePoll(() => signalsApi.list(), 120_000)
   // Orders the auto-trader proposed in approval mode; a failure (older server, signed out) just hides the panel.
   const proposals = useVisiblePoll(() => proprApi.proposals(), 60_000)
-  const signalRows = useMemo(() => {
-    const items = signals.data?.items ?? []
-    return [...items.filter((x) => !x.reviewedAt), ...items.filter((x) => x.reviewedAt)]
-  }, [signals.data])
+  // Unreviewed ones folded one row per coin per day as the wake reads them (strongest up to the cap), then reviewed.
+  const signalRows = useMemo(() => signalRowsOf(signals.data), [signals.data])
 
   useEffect(() => {
     loadToday()
@@ -384,6 +383,8 @@ export function Today() {
             <Badge tone={signals.data.unreviewed ? 'amber' : 'gray'}>{signals.data.unreviewed} unreviewed</Badge>
           </PanelHeader>
           <PanelBody>
+            {signals.data.stale && <p className="m-0 px-[var(--panel-pad)] py-1 text-sm text-text-muted">{signals.data.stale}</p>}
+            {foldLine(signals.data) && <p className="m-0 px-[var(--panel-pad)] py-1 text-sm text-text-muted">{foldLine(signals.data)}</p>}
             {signalRows.length === 0 ? (
               <EmptyBlock label="The watch hasn’t queued a signal yet." />
             ) : (
@@ -408,10 +409,11 @@ export function Today() {
   )
 }
 
-const SIGNAL_COLS: Column<RadarSignal>[] = [
+const SIGNAL_COLS: Column<SignalRow>[] = [
   { key: 'when', label: 'When', priority: 1, render: (x) => ago(x.ts) },
   { key: 'coin', label: 'Coin', priority: 1, render: (x) => <span className="font-medium text-text-primary">{x.coin}</span> },
   { key: 'sev', label: 'Severity', priority: 2, render: (x) => <Badge tone={x.severity === 'high' ? 'amber' : 'gray'}>{x.severity}</Badge> },
+  { key: 'kinds', label: 'Kinds', priority: 2, render: (x) => `${x.kinds.join(' + ')}${x.count > 1 ? ` · ${x.count}` : ''}` },
   { key: 'text', label: 'Signal', priority: 1, render: (x) => `${x.text}${x.blocked ? ' (cooling down)' : ''}` },
   { key: 'review', label: 'Reviewed', priority: 2, render: (x) => (x.reviewedAt ? `${x.verdict ? `${x.verdict} · ` : ''}${ago(x.reviewedAt)}` : <Badge tone="info">pending</Badge>) },
 ]

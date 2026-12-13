@@ -59,6 +59,7 @@ import { gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { readCalibration } from "../verdicts/calibration.ts";
 import { forcedRead } from "../watch/forced-store.ts";
 import { listSignals } from "../watch/queue.ts";
+import { wakeConfig } from "../watch/wake.ts";
 import { frameCadence, readFrames, readSources } from "../desk/frames.ts";
 import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
 import { readSetups } from "../desk/setups.ts";
@@ -115,6 +116,8 @@ export type AppDeps = {
     setupGrades?: GradeCache;
     /** The measured liquidation map's SQLite history (src/stops/loop.ts liqHistoryOf), same host. */
     liqHistory?: (coin: string, limit: number) => unknown[];
+    /** The loops past their stale threshold as one line (src/server/supervisor.ts staleLine), for /api/signals. */
+    stale?: () => string | null;
   };
 };
 
@@ -172,7 +175,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const ledger = thesisService(journal.kv);
   const researchOn = researchEnabled(env);
   // The agent API (REST /api/v1/*, MCP /api/mcp, cron /api/cron/session-end) authenticates with its own bearer keys.
-  const agentApi = createAgentApi({ env, kv: journal.kv, candles: deps.verdictCandles, setupGrades: deps.server?.setupGrades, ...(deps.agent ?? {}) });
+  const agentApi = createAgentApi({ env, kv: journal.kv, candles: deps.verdictCandles, setupGrades: deps.server?.setupGrades, stale: deps.server?.stale, ...(deps.agent ?? {}) });
 
   // ---------- state ----------
 
@@ -951,7 +954,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
 
     // ---------- Radar signals: the watch's queue (src/watch/queue.ts), the same calls as GET/POST /api/v1/signals ----------
 
-    if (path === "/api/signals" && method === "GET") return json(await listSignals(journal.kv, Object.fromEntries(new URL(req.url).searchParams)));
+    if (path === "/api/signals" && method === "GET") return json(await listSignals(journal.kv, Object.fromEntries(new URL(req.url).searchParams), { cap: wakeConfig(env).attentionCap, ...(deps.server?.stale ? { stale: deps.server.stale() } : {}) }));
     if (path === "/api/signals/ack" && method === "POST") {
       try {
         const r = await ackSignalIds(journal.kv, ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>, Date.now(), { fetch: deps.agent?.fetch, env });

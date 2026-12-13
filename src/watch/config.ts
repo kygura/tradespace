@@ -19,7 +19,8 @@ import type { RadarEvent, Severity } from "./types.ts";
 const M = 60_000;
 
 /** `windows`: which volatility windows queue a wake item (src/watch/windows.ts); keys left out keep the defaults. */
-export type WakeOverride = { minSeverity?: Severity; quiet?: string | null; minGapMin?: number; windows?: Partial<WindowWake> };
+/** `attentionCap`: how many coin rows a wake lists before the rest are only counted (src/watch/queue.ts foldByCoin). */
+export type WakeOverride = { minSeverity?: Severity; quiet?: string | null; minGapMin?: number; attentionCap?: number; windows?: Partial<WindowWake> };
 /** `forced`: the trapped-side map's windows (timeframes) and bounds (src/watch/forced.ts). */
 /** `timing`: the setup timing layer (src/desk/timing.ts). triggeredTtl: how long a triggered setup stays triggered
  * before code reads its conditions again from scratch (a timeframe, "15m" to "1w"). */
@@ -140,6 +141,10 @@ export function parseConfig(text: string): { config: RadarConfig; dropped: strin
   if ("minGapMin" in w) {
     if (inRange(w.minGapMin, [0, 24 * 60])) cfg.wake.minGapMin = w.minGapMin;
     else dropped.push("wake.minGapMin");
+  }
+  if ("attentionCap" in w) {
+    if (inRange(w.attentionCap, [1, 50]) && Number.isInteger(w.attentionCap)) cfg.wake.attentionCap = w.attentionCap as number;
+    else dropped.push("wake.attentionCap");
   }
   if ("windows" in w) {
     const ww = parseWindowWake(w.windows, dropped);

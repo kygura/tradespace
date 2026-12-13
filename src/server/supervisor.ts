@@ -324,3 +324,22 @@ export function slotLoop(o: { times: number[]; job: (ctx: LoopCtx) => Promise<st
     }
   };
 }
+
+/** An age as a trading timeframe: 45s → "1m", 14 min → "14m", 5 h → "5h", 3 days → "3d". */
+export function ageTf(sec: number): string {
+  const m = Math.max(1, Math.round(sec / 60));
+  if (m < 90) return `${m}m`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h}h` : `${Math.round(h / 24)}d`;
+}
+
+/** `watch 14m old · scan 5h old`: the loops past their stale threshold, from the supervisor's own view (LoopStatus);
+ * a stale loop that never beat reads "no beat yet". Null when every loop is fresh or there are none; a host without the
+ * supervisor has no line at all (the caller passes nothing), so the reader is told nothing rather than a guess.
+ * hypertrade's staleLine (src/ui/pages/queue/logic.ts). */
+export function staleLine(loops: Record<string, Pick<LoopStatus, "stale" | "ageSec">> | null | undefined): string | null {
+  const parts = Object.entries(loops ?? {})
+    .filter(([, l]) => l.stale)
+    .map(([name, l]) => (l.ageSec == null ? `${name} no beat yet` : `${name} ${ageTf(l.ageSec)} old`));
+  return parts.length ? parts.join(" · ") : null;
+}

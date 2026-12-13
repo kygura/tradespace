@@ -20,6 +20,7 @@ import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts"
 import { CAL_BUCKETS, CAL_MIN_CLUSTERS, CAL_SCALE_MIN, CAL_WINDOWS, readCalibration } from "../verdicts/calibration.ts";
 import { REASON_MAX, VERDICTS } from "../verdicts/record.ts";
 import { QUEUE_MAX, listSignals } from "../watch/queue.ts";
+import { wakeConfig } from "../watch/wake.ts";
 import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
 import { GRADE_DAYS, gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, readSources, writeFrame, writeSource } from "../desk/frames.ts";
@@ -27,7 +28,8 @@ import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/rep
 import { SETUP_TOOLS } from "./setup-tools.ts";
 import { forcedRead } from "../watch/forced-store.ts";
 
-export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles; setupGrades?: GradeCache | null };
+/** `stale`: the monolith's stale loops as one line (src/server/supervisor.ts staleLine); absent where no supervisor runs. */
+export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles; setupGrades?: GradeCache | null; stale?: () => string | null };
 export type Tool = {
   name: string;
   title: string;
@@ -128,11 +130,11 @@ export const TOOLS: Tool[] = [
   {
     name: "signals_list",
     title: "List radar signals",
-    description: "The watch's signal queue, newest first: each fired signal with its id, time, severity, coin, kind, text, reviewedAt and payload (the event, the asset, the coin's snapshot, the open narratives on it), plus the latest regime and account profiles. Desk events share the queue (kind idea, idea_below_bar, order_proposed, order_placed, order_failed, executor_halted, thesis_break or scan_unsaved; payload.detail holds what their writer knew). `unreviewed` keeps only those not yet acked; `brief` leaves out the payloads. `recordOnly` lists instead the on-chain listener's recorded alerts (kind onchain: an outsized Hyperliquid position, payload.detail the address, side, size, checks and facts), which are queued already reviewed and never wake while they earn their record.",
+    description: "The watch's signal queue, newest first: each fired signal with its id, time, severity, coin, kind, text, reviewedAt and payload (the event, the asset, the coin's snapshot, the open narratives on it), plus the latest regime and account profiles. Desk events share the queue (kind idea, idea_below_bar, order_proposed, order_placed, order_failed, executor_halted, thesis_break or scan_unsaved; payload.detail holds what their writer knew). `unreviewed` keeps only those not yet acked; `brief` leaves out the payloads. `recordOnly` lists instead the on-chain listener's recorded alerts (kind onchain: an outsized Hyperliquid position, payload.detail the address, side, size, checks and facts), which are queued already reviewed and never wake while they earn their record. `byCoin` adds `folded`: the unreviewed items as the wake reads them, one row per coin per UTC day with the kinds that fired as parts (strongest first: severity, then number of kinds, then newest), at most `cap` rows (default 8, RADAR_ATTENTION_CAP) and the weaker rest counted in `overCap`; orders, thesis breaks, desk events and items on no coin stand alone in `own` and are never folded or capped. `stale`, on the server that runs the loops: the loops past their stale threshold as one line (\"watch 14m old\"), null when all are fresh; absent elsewhere.",
     scope: "journal:read",
     readOnly: true,
-    inputSchema: obj({ unreviewed: { type: "boolean" }, limit: { type: "integer", minimum: 1, maximum: QUEUE_MAX, description: "Default 50." }, brief: { type: "boolean" }, recordOnly: { type: "boolean" } }),
-    run: (a, c) => listSignals(c.kv, a),
+    inputSchema: obj({ unreviewed: { type: "boolean" }, limit: { type: "integer", minimum: 1, maximum: QUEUE_MAX, description: "Default 50." }, brief: { type: "boolean" }, recordOnly: { type: "boolean" }, byCoin: { type: "boolean" }, cap: { type: "integer", minimum: 0, maximum: QUEUE_MAX, description: "Coin rows listed with byCoin. Default 8 (RADAR_ATTENTION_CAP)." } }),
+    run: (a, c) => listSignals(c.kv, a, { cap: wakeConfig(c.env).attentionCap, ...(c.stale ? { stale: c.stale() } : {}) }),
   },
   {
     name: "setups_list",
