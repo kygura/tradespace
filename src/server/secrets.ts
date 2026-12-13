@@ -129,6 +129,21 @@ function basicOk(req: Request, password: string): boolean {
   return i >= 0 && eq(decoded.slice(i + 1), password);
 }
 
+/** A POST from this site's own page: no Origin (older browsers), or an Origin whose host is the one the browser asked
+ * for (X-Forwarded-Host, else Host, else the URL's). */
+export function sameSite(req: Request, url: URL): boolean {
+  const origin = req.headers.get("origin");
+  if (!origin) return true;
+  let host: string;
+  try {
+    host = new URL(origin).host.toLowerCase();
+  } catch {
+    return false;
+  }
+  const asked = (req.headers.get("x-forwarded-host")?.split(",")[0] || req.headers.get("host") || url.host).trim().toLowerCase();
+  return host === asked;
+}
+
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const page = (body: string, status = 200, extra: Record<string, string> = {}) =>
   new Response(
@@ -191,8 +206,9 @@ export function secretsHttp(d: SecretsHttpDeps): (req: Request) => Promise<Respo
       );
     }
     if (req.method !== "POST") return page("<h1>Not allowed</h1>", 405);
-    const origin = req.headers.get("origin");
-    if (origin && origin !== url.origin) return page("<h1>Refused</h1><p>Wrong origin.</p>", 403);
+    // Behind a proxy (Ample) the request URL is the inner one (http, an internal host), so compare the browser's Origin
+    // with the host the browser asked for, not with url.origin.
+    if (!sameSite(req, url)) return page("<h1>Refused</h1><p>Wrong origin.</p>", 403);
     const f = new URLSearchParams(await req.text());
     const token = f.get("t") ?? "";
     if (!forms.has(token)) return page(`<h1>Expired</h1><p>Open <a href="${esc(self)}">the page</a> again.</p>`, 400);

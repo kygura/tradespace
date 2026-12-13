@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildServer } from "../src/server/main.ts";
-import { applySecrets, openSecrets, readSecrets, secretsFile, secretsHttp, sealSecrets, SECRETS_PATH } from "../src/server/secrets.ts";
+import { applySecrets, openSecrets, readSecrets, sameSite, secretsFile, secretsHttp, sealSecrets, SECRETS_PATH } from "../src/server/secrets.ts";
 
 const quiet = () => {};
 // Made up per run, so no literal looks like a credential.
@@ -139,6 +139,27 @@ describe("owner secrets page", () => {
     expect((await hu(new Request(url)))!.status).toBe(410);
     // Without the link the password is still asked.
     expect((await hu(new Request(base + SECRETS_PATH)))!.status).toBe(401);
+  });
+
+  test("behind a proxy the browser's origin matches the public host, not the inner URL", async () => {
+    const inner = new URL("http://10.0.0.5:8080" + SECRETS_PATH);
+    const h = (o: Record<string, string>) => new Request(inner, { method: "POST", headers: o });
+    expect(sameSite(h({ origin: "https://pedqpq3xjnzx.ample.run", host: "pedqpq3xjnzx.ample.run" }), inner)).toBe(true);
+    expect(sameSite(h({ origin: "https://pedqpq3xjnzx.ample.run", host: "10.0.0.5:8080", "x-forwarded-host": "pedqpq3xjnzx.ample.run" }), inner)).toBe(true);
+    expect(sameSite(h({ origin: "https://evil.example", host: "pedqpq3xjnzx.ample.run" }), inner)).toBe(false);
+    expect(sameSite(h({ origin: "null", host: "pedqpq3xjnzx.ample.run" }), inner)).toBe(false);
+    expect(sameSite(h({}), inner)).toBe(true);
+
+    // The whole save through the link with the inner URL and the public Origin.
+    const LINK = randomUUID() + randomUUID();
+    const s = setup({ SERVER_SETUP_LINK: LINK, SERVER_SETUP_LINK_UNTIL: "2999-01-01T00:00:00Z" });
+    const hp = secretsHttp({ env: s.env });
+    const at = `http://10.0.0.5:8080${SECRETS_PATH}?link=${LINK}`;
+    const html = await (await hp(new Request(at, { headers: { host: "pedqpq3xjnzx.ample.run" } })))!.text();
+    const token = /name="t" value="([^"]+)"/.exec(html)![1]!;
+    const r = await hp(new Request(at, { method: "POST", headers: { host: "pedqpq3xjnzx.ample.run", origin: "https://pedqpq3xjnzx.ample.run", "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ t: token, key: KEY }).toString() }));
+    expect(r!.status).toBe(200);
+    expect(readSecrets(s.env).PROPR_API_KEY).toBe(KEY);
   });
 
   test("the server serves the page and is not redirected to the website", async () => {
