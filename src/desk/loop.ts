@@ -603,12 +603,14 @@ export async function tick(d: LoopDeps, triggers: Trigger[]): Promise<TickResult
 
 // ---------- upkeep (code, no LLM) ----------
 
-export interface UpkeepAlert { key: string; title: string; body: string; priority: "default" | "high" | "urgent"; tags: string[]; coin: string; kind: "manual_order" | "limit_breach" }
+/** `scope`: "position" for alerts about positions already open and the account's room (sent in dry mode too: the
+ * owner placed them), "ticket" for the desk's own tickets (muted in dry mode, like every ticket). */
+export interface UpkeepAlert { key: string; title: string; body: string; priority: "default" | "high" | "urgent"; tags: string[]; coin: string; kind: "manual_order" | "limit_breach"; scope: "position" | "ticket" }
 
 /** Phone alerts the code owes the owner between decisions: a stop or target crossed (the ledger only learns of the
  * fill from the owner), worst-case room under a limit inside the buffer, the target reached, an expired ticket. Each
  * key is alerted once (`alerted` is mutated; a level re-arms when price moves back). */
-export function upkeepAlerts(i: { accounts: DeskAccount[]; states: AccountState[]; mids: Record<string, number>; now: number; expired: Ticket[]; alerted: Set<string> }): UpkeepAlert[] {
+export function upkeepAlerts(i: { accounts: DeskAccount[]; states: AccountState[]; mids: Record<string, number>; now: number; expired: Ticket[]; alerted: { has(k: string): boolean; add(k: string): unknown; delete(k: string): unknown } }): UpkeepAlert[] {
   const out: UpkeepAlert[] = [];
   const once = (a: UpkeepAlert) => { if (!i.alerted.has(a.key)) { i.alerted.add(a.key); out.push(a); } };
   for (const s of i.states) {
@@ -619,9 +621,9 @@ export function upkeepAlerts(i: { accounts: DeskAccount[]; states: AccountState[
       if (!m) continue;
       const hit = (px: number | null, worse: boolean) => px != null && (p.side === "long" ? (worse ? m <= px : m >= px) : worse ? m >= px : m <= px);
       const stopKey = `stopx:${p.id}:${p.stop}`, tgtKey = `tgtx:${p.id}:${p.target}`;
-      if (hit(p.stop, true)) once({ key: stopKey, title: `${a.label} · ${p.coin} ${p.side} crossed its stop`, body: `Mark ${sig(m)}, stop ${sig(p.stop!)}. If it filled: bun run desk close ${p.id} --price <fill>`, priority: "urgent", tags: ["octagonal_sign"], coin: p.coin, kind: "manual_order" });
+      if (hit(p.stop, true)) once({ key: stopKey, title: `${a.label} · ${p.coin} ${p.side} crossed its stop`, body: `Mark ${sig(m)}, stop ${sig(p.stop!)}. If it filled: bun run desk close ${p.id} --price <fill>`, priority: "urgent", tags: ["octagonal_sign"], coin: p.coin, kind: "manual_order", scope: "position" });
       else i.alerted.delete(stopKey);
-      if (hit(p.target, false)) once({ key: tgtKey, title: `${a.label} · ${p.coin} ${p.side} reached its target`, body: `Mark ${sig(m)}, target ${sig(p.target!)}. If it filled: bun run desk close ${p.id} --price <fill>`, priority: "high", tags: ["dart"], coin: p.coin, kind: "manual_order" });
+      if (hit(p.target, false)) once({ key: tgtKey, title: `${a.label} · ${p.coin} ${p.side} reached its target`, body: `Mark ${sig(m)}, target ${sig(p.target!)}. If it filled: bun run desk close ${p.id} --price <fill>`, priority: "high", tags: ["dart"], coin: p.coin, kind: "manual_order", scope: "position" });
       else i.alerted.delete(tgtKey);
     }
     const rm = room(a, s, i.mids);
@@ -631,18 +633,18 @@ export function upkeepAlerts(i: { accounts: DeskAccount[]; states: AccountState[
       const left = kind === "daily" ? rm.dailyUsd : rm.floorUsd;
       if (left < buffer) {
         const t = breachText(a, kind, rm);
-        once({ key: `${kind}:${a.id}:${day}`, title: t.title, body: `${t.body}\nWorst case of every open stop and ticket leaves $${Math.round(left)} to the ${kind === "daily" ? "daily limit" : "drawdown floor"}.`, priority: "urgent", tags: t.tags, coin: "", kind: "limit_breach" });
+        once({ key: `${kind}:${a.id}:${day}`, title: t.title, body: `${t.body}\nWorst case of every open stop and ticket leaves $${Math.round(left)} to the ${kind === "daily" ? "daily limit" : "drawdown floor"}.`, priority: "urgent", tags: t.tags, coin: "", kind: "limit_breach", scope: "position" });
       }
     }
     if (rm.toTargetUsd === 0 && a.stage === "eval") {
       const t = breachText(a, "target", rm);
-      once({ key: `target:${a.id}`, title: t.title, body: t.body, priority: "urgent", tags: t.tags, coin: "", kind: "limit_breach" });
+      once({ key: `target:${a.id}`, title: t.title, body: t.body, priority: "urgent", tags: t.tags, coin: "", kind: "limit_breach", scope: "position" });
     }
   }
   for (const t of i.expired) {
     const a = i.accounts.find((x) => x.id === t.accountId);
     const what = t.intent.kind === "open" ? `${t.intent.side} ${t.intent.coin} ${t.intent.orderType} ${sig(t.intent.entry)}` : t.intent.kind;
-    once({ key: `expired:${t.id}`, title: `${a?.label ?? t.accountId} · ticket ${t.id} expired`, body: `${what}. If you placed it and it is still resting, cancel it on the firm's site. If it filled: bun run desk fill ${t.id} --price <fill> (it is archived; re-enter by hand with desk balance if needed).`, priority: "default", tags: ["hourglass"], coin: t.intent.kind === "open" ? t.intent.coin : "", kind: "manual_order" });
+    once({ key: `expired:${t.id}`, title: `${a?.label ?? t.accountId} · ticket ${t.id} expired`, body: `${what}. If you placed it and it is still resting, cancel it on the firm's site. If it filled: bun run desk fill ${t.id} --price <fill> (it is archived; re-enter by hand with desk balance if needed).`, priority: "default", tags: ["hourglass"], coin: t.intent.kind === "open" ? t.intent.coin : "", kind: "manual_order", scope: "ticket" });
   }
   return out;
 }
