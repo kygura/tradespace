@@ -2,7 +2,9 @@
 // verdict with a p_target is scored against what happened (outcome 1 when the target was touched first within 72h, 0
 // when the kill was; excluded while the touch is open or neither was touched), per setup (the signal kind), per side,
 // per setup and side, per coin group, for against_consensus true vs false and for forced triggers vs none, over the
-// last 30 and 90 days. A group under CAL_MIN_CLUSTERS UTC days is insufficient.
+// last 30 and 90 days. A group under CAL_MIN_CLUSTERS UTC days is insufficient. Desk setups with a p_target and a final
+// grade (src/desk/grade.ts: first take-profit vs stop) are scored the same way in their own desk_setup groups
+// (setup:long, setup:short), apart from the verdict groups and the scales.
 //
 // calibrationScale shrinks size, never grows it: 1 when the data is insufficient or the setup's Brier is no worse than
 // its base rate's, else lower by how much worse, floored at CAL_SCALE_MIN. The desk passes it through the decider's
@@ -14,6 +16,7 @@ import { dayBucket, round } from "../stats.ts";
 import type { Side } from "../watch/types.ts";
 import { src as srcOf, type Src } from "../provenance.ts";
 import { gradedVerdicts, type Candles, type VerdictRow } from "./read.ts";
+import type { GradeCache, SetupGrade } from "../desk/grade.ts";
 
 export const CAL_WINDOWS = [30, 90] as const;
 export type CalWindow = (typeof CAL_WINDOWS)[number];
@@ -33,6 +36,8 @@ export type CalRow = {
   src?: Src[];
   /** Who decided `against`: code from the trapped-side map (verdict version 3), or the model's own line (older). */
   againstBy?: "code" | "model" | null;
+  /** A desk setup's graded outcome (src/desk/grade.ts) rather than a verdict: it counts in the desk_setup groups only. */
+  from?: "setup";
 };
 export type CalBucket = { lo: number; hi: number; n: number; predicted: number | null; realized: number | null };
 export type CalStats = {
@@ -49,7 +54,7 @@ export type CalStats = {
   skill: number | null;
   reliability: CalBucket[];
 };
-export const CAL_BY = ["setup", "side", "setup_side", "coin_group", "against_consensus", "forced"] as const;
+export const CAL_BY = ["setup", "side", "setup_side", "coin_group", "against_consensus", "forced", "desk_setup"] as const;
 export type CalBy = (typeof CAL_BY)[number];
 export type CalGroup = CalStats & { by: CalBy; group: string };
 export type CalExcluded = { noP: number; open: number; none: number; ungraded: number };
@@ -101,14 +106,29 @@ export function calStats(rows: readonly CalRow[], minClusters = CAL_MIN_CLUSTERS
   return { n, clusters, insufficient: clusters < minClusters, brier: round(brier), baseRate: round(baseRate), brierBase: round(brierBase), skill: brierBase > 0 ? round(1 - brier / brierBase) : null, reliability };
 }
 
+// The verdict groups read verdict rows only, so the scales (and calibrationScale) stay on verdicts; desk setups have their
+// own group per side.
+const verdict = (f: (r: CalRow) => string | null) => (r: CalRow) => (r.from === "setup" ? null : f(r));
 const keyOf: Record<CalBy, (r: CalRow) => string | null> = {
-  setup: (r) => r.setup,
-  side: (r) => r.side,
-  setup_side: (r) => setupSide(r.setup, r.side),
-  coin_group: (r) => coinGroup(r.coin),
-  against_consensus: (r) => (r.against == null ? null : String(r.against)),
-  forced: (r) => (r.forced ? "forced" : "none"),
+  setup: verdict((r) => r.setup),
+  side: verdict((r) => r.side),
+  setup_side: verdict((r) => setupSide(r.setup, r.side)),
+  coin_group: verdict((r) => coinGroup(r.coin)),
+  against_consensus: verdict((r) => (r.against == null ? null : String(r.against))),
+  forced: verdict((r) => (r.forced ? "forced" : "none")),
+  desk_setup: (r) => (r.from === "setup" ? `setup:${r.side}` : null),
 };
+
+/** Final setup grades with a p_target to scored rows: 1 when the first take-profit was touched first, 0 when the stop
+ * was; a horizon exit or no fill is left out (as a verdict's `none`). One row per idea (the first record of it). Pure. */
+export function setupCalRows(grades: readonly SetupGrade[]): CalRow[] {
+  const seen = new Set<string>();
+  return grades.flatMap((g) => {
+    if (g.pTarget == null || !g.exit || g.exit.kind === "horizon" || seen.has(g.idea)) return [];
+    seen.add(g.idea);
+    return [{ atMs: Date.parse(g.at), setup: "setup", side: g.side, coin: g.coin, p: g.pTarget, y: g.exit.kind === "target" ? 1 : 0, against: g.againstConsensus, forced: g.forced, id: g.id, src: g.src, from: "setup" as const }];
+  });
+}
 
 /** Every group of every kind over the rows given, biggest first within a kind. Pure. */
 export function calGroups(rows: readonly CalRow[], minClusters = CAL_MIN_CLUSTERS): CalGroup[] {
@@ -148,7 +168,7 @@ export function calibrationReport(rows: readonly CalRow[], excluded: CalExcluded
   const windows = CAL_WINDOWS.map((days) => {
     const since = now - days * D;
     const xs = rows.filter((r) => r.atMs >= since && r.atMs <= now);
-    return { days, since: new Date(since).toISOString(), n: xs.length, groups: calGroups(xs, minClusters) };
+    return { days, since: new Date(since).toISOString(), n: xs.filter((r) => r.from !== "setup").length, groups: calGroups(xs, minClusters) };
   });
   const w = windows.find((x) => x.days === CAL_SCALE_WINDOW)!;
   const scales = w.groups.filter((g) => g.by === "setup_side").map((g) => {
@@ -158,13 +178,15 @@ export function calibrationReport(rows: readonly CalRow[], excluded: CalExcluded
   return { at: new Date(now).toISOString(), minClusters, windows, excluded, scales };
 }
 
-/** GET /api/v1/calibration (tool `calibration`): the verdicts of the last 90 days graded on Hyperliquid 1h candles. */
-export async function readCalibration(kv: Kv, opts: { now?: number; fetch?: Fetch; candles?: Candles } = {}): Promise<CalibrationReport> {
+/** GET /api/v1/calibration (tool `calibration`): the verdicts of the last 90 days graded on Hyperliquid 1h candles,
+ * plus the desk setups' final grades when the process keeps them (`setupGrades`, src/desk/grade-store.ts). */
+export async function readCalibration(kv: Kv, opts: { now?: number; fetch?: Fetch; candles?: Candles; setupGrades?: Pick<GradeCache, "finals"> | null } = {}): Promise<CalibrationReport> {
   const now = opts.now ?? Date.now();
   const days = Math.max(...CAL_WINDOWS);
   const view = await gradedVerdicts(kv, { days, graded: true }, { ...opts, now, maxDays: days });
   const { rows, excluded } = outcomeRows(view.verdicts ?? []);
-  const r = calibrationReport(rows, excluded, now);
+  const setups = opts.setupGrades ? setupCalRows(opts.setupGrades.finals(now - days * D)) : [];
+  const r = calibrationReport([...rows, ...setups], excluded, now);
   if (view.failed) r.failed = view.failed;
   return r;
 }

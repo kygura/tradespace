@@ -110,6 +110,27 @@ Today and per firm on Accounts, copies a ticket as text (for the order form or a
 Journal's plan form, and places what he wants by hand. The routine reads it with `GET /api/v1/setups`
 (`account`, `status`, `limit`) to talk a setup over. `GET /api/setups` is the web app's read.
 
+### Graded setups
+
+`GET /api/setups?graded=1` (also `/api/setups/graded`, and `graded` on the agent's `setups_list` / `GET /api/v1/setups`)
+grades every setup of the last `days` (default 30, at most 60) as if it had been placed as written
+(`src/desk/grade.ts`, ported from hypertrade's outcomes, paper broker and journal excursions): setups-log records with
+status `ready`, `dry`, `refused` or `skipped`, and inbox setups that fired, were skipped or expired without a log record.
+On Hyperliquid 1h candles: a limit fills at its entry if a bar reaches it before `expiresAt` (else 72h); a market entry
+at the next 1h open. From the fill, the first touch of the stop or TP1 within 72h decides the exit (the stop wins a bar
+that holds both; in a limit's fill bar only the stop counts); neither, the 72h close. R is gross and net of the firm's
+fee both ways (`src/journal/firms.ts` FEE, the higher firm's when the record has no account) and an assumed slippage per
+market fill (BTC 2, ETH 3, SOL 5, other 10 bps); funding is not included. MAE and MFE are in R. A setup without an R
+says why: `not_filled`, `not_yet_due`, `open` (MAE/MFE so far), `no_candles`, `bad_levels`. The summary groups the
+distinct ideas (one record per account counts once) by source, side and status: net R with UTC-day clusters and a 95%
+interval from 5 clusters, stop / target / time counts and an evidence line.
+
+Final grades are written once to SQLite on the server's volume (`SETUP_GRADES_DB`, default
+`<DESK_STATE_DIR>/grades.db`, `src/desk/grade-store.ts`) and later reads skip their candles; nothing goes to Upstash.
+Without the server (Vercel) every read grades again. Setups with the routine's `p_target` (an inbox setup's read) and a
+stop or target exit feed the calibration report as `desk_setup` groups (`setup:long`, `setup:short`), apart from the
+verdict groups and the size scales. Not modelled: an inbox trigger, ladder rungs past the nearest, partial take-profits.
+
 ## The manual Breakout workflow
 
 1. A ticket arrives (the signal queue → the "tradespace events" routine → phone push, `docs/radar-watch.md`, "One push per
