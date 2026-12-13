@@ -4,7 +4,8 @@ import type { SweepRead } from "../levels.ts";
 import type { Bar, LiqSummary, OiPoint } from "../types.ts";
 import type { Source } from "./sources.ts";
 import type { ForcedFlow } from "./forced.ts";
-import type { Trap } from "./trap.ts";
+import type { FundingOiBuild, Trap } from "./trap.ts";
+import type { PricedIn } from "./priced-in.ts";
 
 export type Side = "long" | "short";
 export type Severity = "low" | "medium" | "high";
@@ -169,6 +170,10 @@ export type CoinSnapshot = {
   /** hypertrade's flow_diagnostics trap score over the last 24h (src/watch/trap.ts): informational, never a trigger;
    * null under two bars in the window (absent on snapshots from before it). */
   trap?: Trap | null;
+  /** Funding paid by one side while it keeps adding OI and price will not go its way (src/watch/trap.ts
+   * fundingOiBuild): shorts (negative_funding_oi_build, squeeze fuel) or longs (positive_funding_oi_build, flush fuel).
+   * Informational, never a trigger; null when it does not hold (absent on snapshots from before it). */
+  fundingOiBuild?: FundingOiBuild | null;
   /** CoinRaw.sources passed through: every reading's venue and fetch time (absent on snapshots from before it). */
   sources?: Record<string, Source>;
   /** The trapped-side map (src/watch/forced.ts): informational, never a trigger by itself; absent on snapshots from
@@ -208,7 +213,7 @@ export type RadarEvent = {
   blockedBy?: string[];
   /** The open narratives on this asset (narratives/*.json) and whether this event's direction is with or against
    * what they expect (src/watch/narratives.ts). */
-  narratives?: Array<{ slug: string; title: string; odds: number; horizon: "long" | "short" | null; expected: "up" | "down" | null; expectedBy: string | null; alignment: "with" | "against" | "none" }>;
+  narratives?: Array<{ slug: string; title: string; odds: number; horizon: "long" | "short" | null; expected: "up" | "down" | null; expectedBy: string | null; alignment: "with" | "against" | "none"; firstSeen?: string | null; pricedIn?: PricedIn | null }>;
   alignment?: "with" | "against" | "none";
 };
 

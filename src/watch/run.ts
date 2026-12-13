@@ -8,6 +8,7 @@ import { coinCandidates, dedupe, lastClosed, lineCandidates, rangeBreakCandidate
 import { cooldownBlocks, type CooldownView } from "../journal/cooldown.ts";
 import { defaultConfig, type RadarConfig } from "./config.ts";
 import { narrativeCandidates, tagEvent, type Narrative } from "./narratives.ts";
+import { pricedInLookup } from "./priced-in.ts";
 import type { CoinRaw, CoinSnapshot, MeasuredLiq, RadarEvent, WatchState, ZonesFile } from "./types.ts";
 
 export type Tick = { generatedAt: string; coins: Record<string, CoinSnapshot>; events: RadarEvent[]; state: WatchState };
@@ -75,7 +76,8 @@ export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: n
   }
   // A zone removed from the file takes its machine with it.
   for (const k of Object.keys(state.sweeps)) if (!liveZones.has(k) && raws.some((r) => k.startsWith(`${r.coin}|`))) delete state.sweeps[k];
-  const events = applyCooldown(dedupe(cands, state, now, cfg.triggers).map((e) => tagEvent(e, narratives)), cooldown, now);
+  const priced = pricedInLookup(raws, state.hlOi, state.hlOi1h, now);
+  const events = applyCooldown(dedupe(cands, state, now, cfg.triggers).map((e) => tagEvent(e, narratives, priced)), cooldown, now);
   return { generatedAt: new Date(now).toISOString(), coins, events, state };
 }
 

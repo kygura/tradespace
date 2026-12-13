@@ -3,6 +3,7 @@
 // for crypto: there a shock refreshed the agent's news digest, here it queues one high `wire_shock` item that wakes the
 // routine past the floor (wake.ts), so a headline the tape has not priced yet reaches the desk within one watch tick.
 // Fixed code, no model: a regex reads titles. Never throws; a feed that fails is skipped and named in the note.
+import type { PricedIn, PricedInLookup } from "./priced-in.ts";
 import type { QueuedSignal } from "./queue.ts";
 import { deskItem } from "./queue.ts";
 
@@ -97,7 +98,22 @@ export const emptyWire = (): WireState => ({ lastAt: null, seen: [] });
 /** The one wire_shock item this tick queues, or none. Pure. New shock titles inside WIRE_MAX_AGE_MS, not seen before;
  * the newest leads and the others ride in its detail. The first read after a restart only learns (`seen` empty):
  * headlines already out when the process started are not news to queue. */
-export function wireItems(items: FeedItem[], s: WireState, now: number): { items: QueuedSignal[]; state: WireState } {
+/** Watched coins a headline names by symbol (whole word, as written, three letters or more), at most WIRE_MAX_COINS. */
+export const WIRE_MAX_COINS = 4;
+export function namedCoins(title: string, coins: string[]): string[] {
+  return coins.filter((c) => c.length >= 3 && new RegExp(`(^|[^A-Za-z0-9])${c.replace(/[^A-Za-z0-9]/g, "\\$&")}([^A-Za-z0-9]|$)`).test(title)).slice(0, WIRE_MAX_COINS);
+}
+
+/** Priced-in per headline: on the market (BTC, every headline) and on each watched coin it names, since the headline's
+ * own time (src/watch/priced-in.ts). A coin the watch does not hold is left out; one it holds without bars that far back
+ * is null. */
+export type WirePricing = { lookup: PricedInLookup; coins: string[]; market: string };
+function pricing(title: string, at: number, p: WirePricing): Record<string, PricedIn | null> {
+  const coins = [...new Set([p.market, ...namedCoins(title, p.coins)])].filter((c) => p.coins.includes(c));
+  return Object.fromEntries(coins.map((c) => [c, p.lookup(c, at)]));
+}
+
+export function wireItems(items: FeedItem[], s: WireState, now: number, priced?: WirePricing): { items: QueuedSignal[]; state: WireState } {
   const shocks = items.filter((x) => now - x.at <= WIRE_MAX_AGE_MS && x.at <= now + 5 * 60_000 && isShock(x.title));
   const keys = shocks.map((x) => norm(x.title));
   const fresh = shocks.filter((_, i) => !s.seen.includes(keys[i]!));
@@ -114,7 +130,7 @@ export function wireItems(items: FeedItem[], s: WireState, now: number): { items
     coin: "",
     at,
     text: `wire: ${lead.source} ${new Date(lead.at).toISOString().slice(11, 16)}Z: ${lead.title}`,
-    detail: { headlines: fresh.slice(0, 8).map((x) => ({ source: x.source, at: new Date(x.at).toISOString(), title: x.title })) },
+    detail: { headlines: fresh.slice(0, 8).map((x) => ({ source: x.source, at: new Date(x.at).toISOString(), title: x.title, ...(priced ? { pricedIn: pricing(x.title, x.at, priced) } : {}) })) },
   });
   return { items: [item], state: { lastAt: now, seen } };
 }

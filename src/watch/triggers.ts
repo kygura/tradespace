@@ -101,6 +101,18 @@ export function edgeBand(s: CoinSnapshot, cfg: Triggers): { near: number; rearm:
 
 type Candidate = Omit<RadarEvent, "id" | "t"> & { key: string };
 
+/** A price move under this many 1h ATRs (scaled by the square root of the window's hours) reads as flat beside an OI
+ * drop: no side was flushed. hypertrade's oi_flush asked for a 1.5σ price move before it named a side. */
+export const FLUSH_MIN_ATR = 0.5;
+
+/** Which side an OI drop flushed, from the price move over the same window: down = longs, up = shorts, under the flat
+ * band (FLUSH_MIN_ATR × ATR1h × √hours, or any non-zero move when ATR is unknown) or unknown = null. Symmetric. Pure. */
+export function oiFlushSide(pricePct: number | null, atrPctH1: number | null, hours: number): { side: Side | null; pricePct: number | null; flatBelowPct: number | null } {
+  const flatBelowPct = atrPctH1 == null ? null : ratio(FLUSH_MIN_ATR * atrPctH1 * Math.sqrt(hours));
+  if (pricePct == null || pricePct === 0 || Math.abs(pricePct) < (flatBelowPct ?? 0)) return { side: null, pricePct, flatBelowPct };
+  return { side: pricePct < 0 ? "long" : "short", pricePct, flatBelowPct };
+}
+
 const RANK: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
 const LEVEL = ["high", "medium", "low"] as const;
 /** The quieter of two severities. */
@@ -153,7 +165,10 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
   for (const [w, v] of [["1h", s.oi.h1], ["4h", s.oi.h4]] as const) {
     if (v != null && v <= -cfg.oiDropPct) {
       const high = v <= -cfg.oiDropHighPct;
-      out.push({ key: `${c}|oi_drop|${w}|${high ? "high" : "med"}`, coin: c, kind: "oi_drop", severity: high ? "high" : "medium", pastCut: ratio(-v / (high ? cfg.oiDropHighPct : cfg.oiDropPct)), text: `${c} OI ${pct(v)} in ${w} (price ${pct(w === "1h" ? s.chg.h1 ?? 0 : s.chg.h4 ?? 0)})`, facts: { window: w, oiPct: v, chg: s.chg, funding: s.funding.hl } });
+      // hypertrade's oi_flush side: OI collapsing while price falls flushed longs, while it rises flushed shorts.
+      const flush = oiFlushSide(w === "1h" ? s.chg.h1 : s.chg.h4, s.atrPct.h1, w === "1h" ? 1 : 4);
+      const move = flush.pricePct == null ? "price n/a" : `price ${pct(flush.pricePct)}${flush.side ? `: ${flush.side}s flushed` : ", flat"}`;
+      out.push({ key: `${c}|oi_drop|${w}|${high ? "high" : "med"}`, coin: c, kind: "oi_drop", severity: high ? "high" : "medium", pastCut: ratio(-v / (high ? cfg.oiDropHighPct : cfg.oiDropPct)), text: `${c} OI ${pct(v)} in ${w} (${move})`, facts: { window: w, oiPct: v, pricePct: flush.pricePct, flushed: flush.side, flatBelowPct: flush.flatBelowPct, chg: s.chg, funding: s.funding.hl } });
     }
   }
 
