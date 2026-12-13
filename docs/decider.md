@@ -83,7 +83,9 @@ lines. No fixed R:R floor or threshold is added, and the existing guards stay as
 
 1. A veto annotation skips.
 2. The mark already past the stop skips.
-3. R:R at the mark under the setup's `min_rr` or `SETUP_RULES_MIN_RR` (default 1.5) skips.
+3. No reward at the mark (R:R at or under 0 to the first target) skips, and so does an R:R under the setup's own
+   `min_rr` when its publisher set one. There is no code R:R bar: a low R:R only shrinks size when the ticket is sized
+   (`(rr / minRR)^2` of the policy risk, docs/desk.md).
 4. `SETUP_RULES_MAX_FUNDING_BPS` (off by default): funding over it skips a long; under minus it skips a short.
 5. With a fresh read (younger than `SETUP_READ_MAX_AGE`, by default the longest gap between
    review wakes plus 30m): verdict skip skips; a bias against the side

@@ -19,7 +19,7 @@ also in git.
 ## What a setup goes through
 
 1. `setup_submit`: coin, side, limit entries (several make a ladder) or a market entry, stop, 1 to 6 targets, target
-   accounts (empty: every enabled one), optional trigger, expiry (default 72 h), risk cap, R:R bar, rationale and
+   accounts (empty: every enabled one), optional trigger, expiry (default 72 h), risk cap, optional R:R bar (`min_rr`: the publisher's own condition; without it no R:R bar applies), rationale and
    invalidation. Armed by default.
 2. The next desk poll sizes it per account (`preview`), nothing sent.
 3. Near the trigger (`SETUP_NEAR_PCT`, default 1%) the desk wakes the routine once (`setup_near`). On the review
@@ -66,7 +66,7 @@ went through are dropped; if all are, the entry goes in at market after the live
 - `SETUP_MAX_RISK_PCT` and the setup's own `max_risk_pct`: a ticket over the cap is refused.
 - The read's `size_mult` and the decider's `risk_scale` only shrink risk; nothing raises it above the account policy.
 - Live re-check before routing: no price holds, past the stop skips, more than `SETUP_NEAR_PCT` away from the trigger
-  holds, R:R under 1 skips.
+  holds, no reward left to the first target skips (a low R:R only shrinks size; no R:R cutoff).
 - `DESK_DRY=1` (the Ample default) sends nothing in any mode; the firm's own flags (`PROPR_LIVE`, `PROPR_API_KEY`,
   `PROPR_ACCOUNT_ID`) still apply. Those are the owner's to set.
 

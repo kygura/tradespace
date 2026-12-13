@@ -9,7 +9,7 @@ import type { DeskAccount, Ticket } from "../src/desk/types.ts";
 import type { Bar } from "../src/types.ts";
 import { MemoryKv } from "../src/journal/store.ts";
 import { addSetup, annotateSetup, changeSetup, deadBy, freshRead, newSetup, updateSetup, readInbox, readSetupWrite, setMode, SetupError, type ManualSetup } from "../src/desk/inbox.ts";
-import { llmDecider, rulesCfg, rulesDecider, type DeciderInput } from "../src/desk/decider.ts";
+import { codeGate, llmDecider, rulesCfg, rulesDecider, type DeciderInput } from "../src/desk/decider.ts";
 import { inboxCfg, liveRecheck, runInbox, type InboxDeps, type Wake } from "../src/desk/inbox-run.ts";
 import { SETUP_TOOLS, ROUTINE_KEY_ID } from "../src/agent/setup-tools.ts";
 import type { ToolCtx } from "../src/agent/tools.ts";
@@ -114,6 +114,29 @@ describe("rules decider with the routine's read", () => {
   test("the mark past the stop skips", async () => expect((await d.decide(input(mk(), 98_400))).decision).toBe("skip"));
 });
 
+describe("no code R:R bar in the decider (owner: no hard cutoffs)", () => {
+  const cfg = rulesCfg({});
+  test("rulesCfg has no min R:R and the old env var changes nothing", () => {
+    expect("minRR" in cfg).toBe(false);
+    expect(rulesCfg({ SETUP_RULES_MIN_RR: "1.5" })).toEqual(cfg);
+  });
+  test("a setup with no min_rr at R:R 1.1 is not skipped by codeGate, and the rules take it", async () => {
+    const s = mk({ targets: [100_600] });
+    expect(s.minRR).toBeNull();
+    expect(codeGate(input(s, 99_450), cfg)).toBeNull();
+    expect((await rulesDecider(cfg).decide(input(s, 99_450))).decision).toBe("take");
+  });
+  test("a setup with its own min_rr 2 at R:R 1.5 is skipped: the publisher's condition", () => {
+    const s = mk({ targets: [101_000], min_rr: 2 });
+    expect(codeGate(input(s, 99_450), cfg)).toMatchObject({ decision: "skip", reason: expect.stringContaining("min_rr 2") });
+    expect(codeGate(input(mk({ targets: [102_500], min_rr: 2 }), 99_450), cfg)).toBeNull();
+  });
+  test("no reward to the first target skips", () => {
+    const s = mk({ order_type: "market", entries: [], targets: [100_000] });
+    expect(codeGate(input(s, 100_200), cfg)).toMatchObject({ decision: "skip", reason: expect.stringContaining("no reward") });
+  });
+});
+
 describe("the order at the trigger", () => {
   test("a limit's default trigger sits just before its entry, so the order rests", async () => {
     const { triggerOf } = await import("../src/desk/inbox.ts");
@@ -135,6 +158,10 @@ describe("live re-check", () => {
     expect(liveRecheck(mk(), trig, 98_000, 1)).toMatchObject({ ok: false, decision: "skip" });
     expect(liveRecheck(mk(), trig, 101_500, 1)).toMatchObject({ ok: false, decision: "hold" });
     expect(liveRecheck(mk(), trig, 99_450, 1)).toEqual({ ok: true });
+  });
+  test("a low R:R is not cut here (it only shrinks size); no reward left skips", () => {
+    expect(liveRecheck(mk({ targets: [100_000] }), trig, 99_450, 1)).toEqual({ ok: true }); // R:R 0.5
+    expect(liveRecheck(mk({ order_type: "market", entries: [], targets: [100_000] }), null, 100_200, 1)).toMatchObject({ ok: false, decision: "skip", reason: expect.stringContaining("no reward") });
   });
 });
 

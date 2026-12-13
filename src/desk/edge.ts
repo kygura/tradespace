@@ -1,8 +1,8 @@
 // What a setup pays and how likely it is to pay it, for him to weigh. R:R is one input next to the probability: nothing
 // here blocks a setup. He takes a high-probability 1.8 to 1 and passes on a long-shot 3 to 1, so the ranking key is the
 // expected R, p × R:R − (1 − p), with the routine's p_target (the probability TP1 is touched before the stop within 72h)
-// as p. A setup at or under zero expected R carries a warning; the decider's own min R:R (SETUP_RULES_MIN_RR, a
-// setup's min_rr) stays the only bar that acts.
+// as p. A setup at or under zero expected R carries a warning; no code R:R bar acts (a low R:R only shrinks size,
+// src/desk/risk.ts rrSizeScale), only a setup's own min_rr, set by its publisher as data.
 //
 // R:R is after fees, per firm: the round trip costs `fee` of the notional on each side (FEE in src/journal/firms.ts),
 // so risk grows by fee × (entry + stop) and reward shrinks by fee × (entry + TP1), per unit. Two fills are shown: the

@@ -1,5 +1,5 @@
 {
-  "_comment": "Accounts the desk trades. Balances: the desk ledger (DESK_STATE_DIR/<id>.json, mirrored to desk:state:<id>) holds each account's live balance and every view reads it; an account's lastRead is only the owner's dashboard read the ledger starts from (and takes again when the read is newer than the ledger and no position is open). Rules (target, drawdown, daily limit, fixed leverage) come from src/desk/rules.ts, not from here. Policy is deliberately conservative for passing an evaluation: risk 0.5% of balance per trade on both (every $50 matters against a 5% = $500 static floor and a 3% = $300 daily limit; the 25K went from 0.75% to 0.5% on 7 Dec, when it sat $747 above its floor, about 3.4 losses at 0.75%); at most 2 open trades so two simultaneous stop-outs (1.0 to 1.5%) stay well inside the 3% daily limit; a 0.5% of size buffer is kept between the worst case of all stops and any limit; full size from an R:R of 2 (minRR), scaled down in step to nothing at rrFloor 1.2 and refused under it (R:R is fuzzy, not a hard cut: a 1.86 still trades at about 83% size, owner 9 Dec 2026); inside 2% of the target risk shrinks so a loss cannot undo the pass. Policy defaults live in \"profiles\"; an account overrides any field. eventBlackout is false on every account (10 Dec 2026): a binary release priced in at obvious levels is worth positioning before and after, so the desk places resting entries at the priced levels ahead of it (stop beyond the expected spike, sized so a gap through the stop stays inside the daily limit) and entries on the reaction after it. Set it true on an account to refuse new manual tickets from 30m before to 15m after a high-impact release (src/desk/windows.ts); release bars measured 1.4-2.7x a normal hour's range with 29-38% of them 3-sigma moves (docs/sessions.md).",
+  "_comment": "Accounts the desk trades. Balances: the desk ledger (DESK_STATE_DIR/<id>.json, mirrored to desk:state:<id>) holds each account's live balance and every view reads it; an account's lastRead is only the owner's dashboard read the ledger starts from (and takes again when the read is newer than the ledger and no position is open). Rules (target, drawdown, daily limit, fixed leverage) come from src/desk/rules.ts, not from here. Policy is deliberately conservative for passing an evaluation: risk 0.5% of balance per trade on both (every $50 matters against a 5% = $500 static floor and a 3% = $300 daily limit; the 25K went from 0.75% to 0.5% on 7 Dec, when it sat $747 above its floor, about 3.4 losses at 0.75%); at most 2 open trades so two simultaneous stop-outs (1.0 to 1.5%) stay well inside the 3% daily limit; a 0.5% of size buffer is kept between the worst case of all stops and any limit; full size from an R:R of 2 (minRR); under it size shrinks smoothly toward zero as (R:R / minRR)^2, with no cutoff (R:R is fuzzy: a 1.86 trades at about 86% size, a 1.0 at 25%; owner 9 and 13 Dec 2026, \"No hard cutoffs\"), refused only when there is no reward after fees; inside 2% of the target risk shrinks so a loss cannot undo the pass. Policy defaults live in \"profiles\"; an account overrides any field. eventBlackout is false on every account (10 Dec 2026): a binary release priced in at obvious levels is worth positioning before and after, so the desk places resting entries at the priced levels ahead of it (stop beyond the expected spike, sized so a gap through the stop stays inside the daily limit) and entries on the reaction after it. Set it true on an account to refuse new manual tickets from 30m before to 15m after a high-impact release (src/desk/windows.ts); release bars measured 1.4-2.7x a normal hour's range with 29-38% of them 3-sigma moves (docs/sessions.md).",
   "payoutSplitPct": 80,
   "proprEvalPrices": {
     "5k-turbo": 25,
@@ -40,7 +40,6 @@
         "maxOpenTrades": 2,
         "bufferPct": 0.5,
         "minRR": 2,
-        "rrFloor": 1.2,
         "protectNearTargetPct": 2,
         "eventBlackout": false
       }
@@ -56,7 +55,6 @@
         "maxOpenTrades": 2,
         "bufferPct": 0.5,
         "minRR": 2,
-        "rrFloor": 1.2,
         "protectNearTargetPct": 2,
         "eventBlackout": false
       }
@@ -69,7 +67,6 @@
         "maxOpenTrades": 2,
         "bufferPct": 0.75,
         "minRR": 2,
-        "rrFloor": 1.2,
         "protectNearTargetPct": 0
       }
     }
@@ -140,14 +137,13 @@
     }
   ],
   "propr": {
-    "_comment": "fromApi is off since 8 Dec 2026: the Propr 10K Pro is listed in accounts by hand (manual broker, dry like the others), and no server holds PROPR_API_KEY. With fromApi on, the desk would instead read every active challenge or funded account from Propr's API (GET /challenge-attempts and GET /accounts/{id}, read only) with the PROPR_API_KEY secret, at start and every hour (src/desk/propr-accounts.ts), and hand-listed Propr accounts must be removed first. Size, stage and balance come from the API; the plan (target and floor) from the challenge's name, else PROPR_PLAN, else the strictest floor. This policy applies to each of them: 0.5% risk, 2 open trades, full size from R:R 2 and refused under 1.2, same as Breakout; on the 10K Pro that is $50 a trade against a $300 daily limit and a $500 floor.",
+    "_comment": "fromApi is off since 8 Dec 2026: the Propr 10K Pro is listed in accounts by hand (manual broker, dry like the others), and no server holds PROPR_API_KEY. With fromApi on, the desk would instead read every active challenge or funded account from Propr's API (GET /challenge-attempts and GET /accounts/{id}, read only) with the PROPR_API_KEY secret, at start and every hour (src/desk/propr-accounts.ts), and hand-listed Propr accounts must be removed first. Size, stage and balance come from the API; the plan (target and floor) from the challenge's name, else PROPR_PLAN, else the strictest floor. This policy applies to each of them: 0.5% risk, 2 open trades, full size from R:R 2 and shrinking smoothly toward zero under it with no cutoff, same as Breakout; on the 10K Pro that is $50 a trade against a $300 daily limit and a $500 floor.",
     "fromApi": false,
     "policy": {
       "riskPctPerTrade": 0.5,
       "maxOpenTrades": 2,
       "bufferPct": 0.5,
       "minRR": 2,
-      "rrFloor": 1.2,
       "protectNearTargetPct": 2,
       "eventBlackout": false
     }

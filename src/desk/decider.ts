@@ -7,7 +7,8 @@
 //   output  DeciderOutput: { decision: take | skip | hold, reason, accounts?, hold_minutes? }
 //
 // Two implementations:
-//   rules     (default) code only: a veto annotation skips, R:R under the bar skips, a mark already past the stop skips,
+//   rules     (default) code only: a veto annotation skips, no reward to TP1 or R:R under the setup's own min_rr
+//             skips (no code R:R bar: a low R:R only shrinks size), a mark already past the stop skips,
 //             SETUP_RULES_REQUIRE_CONTEXT=1 holds a setup no one has hydrated recently, everything else takes
 //             SETUP_RULES_MAX_FUNDING_BPS skips a side the perp market already crowds (funding at signal time).
 //             The routine's fresh structured read (setup_read) is an input: skip/hold verdicts and a bias against the
@@ -81,7 +82,7 @@ const numEnv = (env: Env, k: string, d: number, min: number, max: number) => {
   return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : d;
 };
 
-export interface RulesCfg { minRR: number; requireContext: boolean; contextMaxAgeMin: number; holdMin: number; maxFundingBps: number | null; readMaxAgeMin: number; readMinConfidence: number }
+export interface RulesCfg { requireContext: boolean; contextMaxAgeMin: number; holdMin: number; maxFundingBps: number | null; readMaxAgeMin: number; readMinConfidence: number }
 /** How long a read stays fresh. SETUP_READ_MAX_AGE as a timeframe (2h, "90 minutes"); by default the longest wait
  *  between two review wakes plus 30m, so a read written on one review lasts until the next (4h30m on the scan
  *  schedule), or 3h with reviews off. */
@@ -93,7 +94,6 @@ export const rulesCfg = (env: Env): RulesCfg => ({
   readMaxAgeMin: readMaxAgeMin(env),
   readMinConfidence: numEnv(env, "SETUP_READ_MIN_CONFIDENCE", 0.6, 0, 1),
   maxFundingBps: env.SETUP_RULES_MAX_FUNDING_BPS?.trim() ? numEnv(env, "SETUP_RULES_MAX_FUNDING_BPS", 1, 0.01, 100) : null,
-  minRR: numEnv(env, "SETUP_RULES_MIN_RR", 1.5, 0, 20),
   requireContext: env.SETUP_RULES_REQUIRE_CONTEXT === "1",
   contextMaxAgeMin: tfEnv(env, ["SETUP_RULES_CONTEXT_MAX_AGE", "SETUP_RULES_CONTEXT_MAX_AGE_MIN"], 240, 10, 10_080),
   holdMin: tfEnv(env, ["SETUP_HOLD", "SETUP_HOLD_MINUTES"], 15, 1, 1440),
@@ -109,9 +109,11 @@ export function codeGate(x: DeciderInput, cfg: RulesCfg): DeciderOutput | null {
   if (veto) return { decision: "skip", reason: `vetoed by ${veto.by}: ${veto.text.slice(0, 200)}` };
   const mid = x.market.mid;
   if (s.side === "long" ? mid <= s.stop : mid >= s.stop) return { decision: "skip", reason: `the mark ${mid} is already past the stop ${s.stop}` };
-  const bar = s.minRR ?? cfg.minRR;
+  // No code R:R bar: R:R is fuzzy and only shrinks size (src/desk/risk.ts rrSizeScale). What skips is no reward at all,
+  // or the setup's own min_rr, a condition its publisher set as data.
   const rr = rrOf(s, mid);
-  if (rr == null || rr < bar) return { decision: "skip", reason: `R:R ${rr ?? "n/a"} under ${bar}` };
+  if (rr == null || rr <= 0) return { decision: "skip", reason: `R:R ${rr ?? "n/a"}: no reward to the first target` };
+  if (s.minRR != null && rr < s.minRR) return { decision: "skip", reason: `R:R ${rr} under the setup's own min_rr ${s.minRR}` };
   const f = x.market.perp?.fundingHourly;
   if (cfg.maxFundingBps != null && f != null) {
     const bps = f * 10_000;
@@ -142,13 +144,12 @@ export function rulesDecider(cfg: RulesCfg): Decider {
       if (refused) return refused;
       const s = x.setup;
       const mid = x.market.mid;
-      const bar = s.minRR ?? cfg.minRR;
       const rr = rrOf(s, mid);
       const read = freshRead(s, Date.parse(x.at), cfg.readMaxAgeMin);
       const against = s.annotations.filter((a) => a.view === "against").length;
       return {
         decision: "take",
-        reason: `R:R ${rr} ≥ ${bar}, no veto${read ? `, ${read.by}'s read ${read.bias} ${read.confidence}${read.sizeMult < 1 ? ` (size x${read.sizeMult})` : ""}` : ", no fresh read"}${against ? `, ${against} annotation(s) against noted` : ""}`,
+        reason: `R:R ${rr}${s.minRR != null ? ` ≥ the setup's min_rr ${s.minRR}` : ""}, no veto${read ? `, ${read.by}'s read ${read.bias} ${read.confidence}${read.sizeMult < 1 ? ` (size x${read.sizeMult})` : ""}` : ", no fresh read"}${against ? `, ${against} annotation(s) against noted` : ""}`,
         ...(read && read.sizeMult < 1 ? { risk_scale: read.sizeMult } : {}),
       };
     },
@@ -286,7 +287,8 @@ export function deciderFromEnv(env: Env, fetchFn?: Fetch, guard?: { kv: Kv; env:
   const rc = rulesCfg(env);
   const rules = rulesDecider(rc);
   const want = env.SETUP_DECIDER?.trim().toLowerCase() || "rules";
-  const rulesNote = `rules (min R:R ${rc.minRR}${rc.maxFundingBps != null ? `, funding limit ${rc.maxFundingBps} bps/h` : ""}${rc.requireContext ? `, context within ${formatTimeframe(rc.contextMaxAgeMin)} required` : ""})`;
+  const extras = [...(rc.maxFundingBps != null ? [`funding limit ${rc.maxFundingBps} bps/h`] : []), ...(rc.requireContext ? [`context within ${formatTimeframe(rc.contextMaxAgeMin)} required`] : [])];
+  const rulesNote = `rules${extras.length ? ` (${extras.join(", ")})` : ""}`;
   if (want === "llm") {
     const lc = llmCfg(env);
     if ("error" in lc) return { decider: rules, note: `SETUP_DECIDER=llm but ${lc.error}: using ${rulesNote}` };

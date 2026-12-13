@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_RR_FLOOR, checkIntent, dayStart, ladderAvg, qtyDecimals, room, sizeOpen } from "../src/desk/risk.ts";
+import { FEE } from "../src/journal/firms.ts";
+import { checkIntent, rrSizeScale, dayStart, ladderAvg, qtyDecimals, room, sizeOpen } from "../src/desk/risk.ts";
 import { loadAccounts, parseAccount } from "../src/desk/rules.ts";
 import type { AccountState, DeskAccount, Intent, OpenPosition, Ticket } from "../src/desk/types.ts";
 
@@ -62,8 +63,9 @@ describe("sizeOpen", () => {
     expect(z.sizedBy).toBe("risk");
     expect(z.qty).toBe(Math.floor(z.qty * 1e5) / 1e5);
   });
-  test("refuses R:R below minimum, wrong-side stop, no target", () => {
-    expect(sizeOpen(a25, state(a25), open({ targets: [90500] })).reason).toContain("R:R");
+  test("refuses no reward after fees, wrong-side stop, no target; a low R:R only shrinks size", () => {
+    expect(sizeOpen(a25, state(a25), open({ targets: [90100] })).reason).toContain("no reward after fees");
+    expect(sizeOpen(a25, state(a25), open({ targets: [90500] })).ok).toBe(true);
     expect(sizeOpen(a25, state(a25), open({ stop: 91000 })).reason).toContain("wrong side");
     expect(sizeOpen(a25, state(a25), open({ targets: [] })).ok).toBe(false);
   });
@@ -167,10 +169,40 @@ describe("ladder sizing", () => {
   });
 });
 
-describe("soft R:R sizing (full size from minRR, in step down to rrFloor, refused under it)", () => {
+describe("rrSizeScale: smooth (rr / minRR)^2, no cutoff", () => {
+  test("full size at and above minRR, shrinking smoothly toward zero under it", () => {
+    expect(rrSizeScale(2, 2)).toBe(1);
+    expect(rrSizeScale(3.5, 2)).toBe(1);
+    expect(rrSizeScale(1.86, 2)).toBeCloseTo(0.8649, 4);
+    expect(rrSizeScale(1.2, 2)).toBeCloseTo(0.36, 6);
+    expect(rrSizeScale(1, 2)).toBeCloseTo(0.25, 6);
+    expect(rrSizeScale(0.5, 2)).toBeCloseTo(0.0625, 6);
+    expect(rrSizeScale(0.01, 2)).toBeGreaterThan(0);
+  });
+  test("monotonic: a lower R:R never sizes larger", () => {
+    let prev = 0;
+    for (let rr = 0.05; rr <= 2.5; rr += 0.05) {
+      const k = rrSizeScale(rr, 2);
+      expect(k).toBeGreaterThanOrEqual(prev);
+      prev = k;
+    }
+  });
+  test("no reward (rr <= 0 or not a number) is 0; minRR <= 0 means full size for any reward", () => {
+    expect(rrSizeScale(0, 2)).toBe(0);
+    expect(rrSizeScale(-0.3, 2)).toBe(0);
+    expect(rrSizeScale(Number.NaN, 2)).toBe(0);
+    expect(rrSizeScale(0.4, 0)).toBe(1);
+  });
+});
+
+describe("soft R:R sizing in sizeOpen (full size from minRR, smooth toward zero, refused only with no reward)", () => {
+  const f = FEE[a25.platform] / 100;
+  // the first target that gives exactly this R:R after fees on the 90000 / 89000 long
+  const tpFor = (rr: number) => Math.round((rr * (1000 + f * 179_000) + 90_000 * (1 + f)) / (1 - f));
   const full = () => sizeOpen(a25, state(a25), open({ targets: [93500] }));
-  test("the accounts carry rrFloor 1.2 and minRR 2", () => {
-    expect([a25.policy.rrFloor, a25.policy.minRR]).toEqual([1.2, 2]);
+  test("the accounts carry minRR 2 and no rrFloor", () => {
+    expect(a25.policy.minRR).toBe(2);
+    expect("rrFloor" in a25.policy).toBe(false);
   });
   test("R:R at or above minRR gets full size and no scale line", () => {
     const z = full();
@@ -179,39 +211,47 @@ describe("soft R:R sizing (full size from minRR, in step down to rrFloor, refuse
     expect(z.riskUsd).toBeGreaterThan(120);
     expect(z.warnings.join()).not.toContain("full size from");
   });
-  test("R:R 1.86 still trades, at the linear share of the risk, and says so", () => {
-    const z = sizeOpen(a25, state(a25), open({ targets: [92272] }));
+  test("R:R 1.86 trades at about 86% of the risk and says so", () => {
+    const z = sizeOpen(a25, state(a25), open({ targets: [tpFor(1.86)] }));
     expect(z.ok).toBe(true);
-    expect(z.rr!).toBeCloseTo(1.86, 1);
-    const share = (z.rr! - 1.2) / (2 - 1.2); // about 0.83
-    expect(z.riskUsd).toBeGreaterThan(125 * share - 3);
-    expect(z.riskUsd).toBeLessThanOrEqual(125 * share + 0.5);
+    expect(z.rr!).toBeCloseTo(1.86, 2);
+    expect(z.riskUsd).toBeCloseTo(125 * 0.8649, 0);
     expect(z.riskUsd).toBeLessThan(full().riskUsd);
-    expect(z.warnings.join()).toMatch(/size 8[0-4]% at R:R 1\.8/);
-    expect(z.checks.join()).toContain("refused under 1.2");
+    expect(z.warnings.join()).toContain("size 86% at R:R 1.86 (full size from 2)");
+    expect(z.checks.join()).toContain("size 86% at R:R 1.86 (full size from 2)");
+    expect(z.checks.join()).not.toContain("refused");
   });
-  test("R:R under the floor refuses", () => {
-    const z = sizeOpen(a25, state(a25), open({ targets: [91300] }));
+  test("R:R 1.0 is not refused: it trades at about 25%", () => {
+    const z = sizeOpen(a25, state(a25), open({ targets: [tpFor(1)] }));
+    expect(z.ok).toBe(true);
+    expect(z.rr!).toBeCloseTo(1, 2);
+    expect(z.riskUsd).toBeCloseTo(125 * 0.25, 0);
+    expect(z.warnings.join()).toContain("size 25% at R:R 1.00");
+  });
+  test("R:R 0.3 is not refused: it trades small", () => {
+    const z = sizeOpen(a25, state(a25), open({ targets: [tpFor(0.3)] }));
+    expect(z.ok).toBe(true);
+    expect(z.riskUsd).toBeGreaterThan(0);
+    expect(z.riskUsd).toBeCloseTo(125 * 0.0225, 0);
+  });
+  test("no reward after fees (R:R <= 0) is refused as invalid geometry, not a floor", () => {
+    // a target 50 above entry does not cover the round-trip fee
+    const z = sizeOpen(a25, state(a25), open({ targets: [90000 + Math.max(1, Math.floor(f * 179_000) - 10)] }));
     expect(z.ok).toBe(false);
-    expect(z.reason).toContain("floor 1.2");
-    expect(z.rr!).toBeLessThan(1.2);
-  });
-  test("no rrFloor in the policy: the 1.2 default; a higher floor refuses more", () => {
-    const { rrFloor: _f, ...rest } = a25.policy;
-    const bare: DeskAccount = { ...a25, policy: rest };
-    expect(DEFAULT_RR_FLOOR).toBe(1.2);
-    expect(sizeOpen(bare, state(bare), open({ targets: [91750] })).ok).toBe(true); // R:R about 1.4
-    const strict: DeskAccount = { ...a25, policy: { ...a25.policy, rrFloor: 1.5 } };
-    expect(sizeOpen(strict, state(strict), open({ targets: [91750] })).reason).toContain("floor 1.5");
+    expect(z.rr!).toBeLessThanOrEqual(0);
+    expect(z.reason).toContain("no reward after fees");
+    expect(z.reason).not.toContain("floor");
   });
   test("a confidence/read riskScale multiplies on top of the R:R scale", () => {
-    const z = sizeOpen(a25, state(a25), open({ targets: [92272] }));
-    const half = sizeOpen(a25, state(a25), open({ targets: [92272], riskScale: 0.5 }));
+    const z = sizeOpen(a25, state(a25), open({ targets: [tpFor(1.86)] }));
+    const half = sizeOpen(a25, state(a25), open({ targets: [tpFor(1.86)], riskScale: 0.5 }));
     expect(half.riskUsd).toBeCloseTo(z.riskUsd / 2, 0);
   });
-  test("an rrFloor above minRR is a config error", () => {
+  test("an rrFloor left in a config file is ignored, not rejected", () => {
     const raw = { id: "x", label: "x", platform: "breakout", broker: "manual", plan: "pro", size: 10_000, stage: "eval", policy: { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, rrFloor: 2.5, protectNearTargetPct: 2 } };
-    expect(() => parseAccount(raw)).toThrow("rrFloor");
-    expect(parseAccount({ ...raw, policy: { ...raw.policy, rrFloor: 1.2 } }).policy.rrFloor).toBe(1.2);
+    const a = parseAccount(raw);
+    expect(a.policy.minRR).toBe(2);
+    expect("rrFloor" in a.policy).toBe(false);
+    expect(sizeOpen(a, state(a), open({ targets: [tpFor(1.2)] })).ok).toBe(true);
   });
 });

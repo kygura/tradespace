@@ -156,13 +156,14 @@ export function hlPerp(now: () => number, fetchFn?: Fetch) {
 }
 
 /** The last look before routing, at a price read after the decider answered: past the stop skips, a mark that ran
- * away from the trigger by more than nearPct holds (no chasing). */
+ * away from the trigger by more than nearPct holds (no chasing), no reward left to the first target skips. */
 export function liveRecheck(s: ManualSetup, trig: { op: "above" | "below"; level: number } | null, mid: number, nearPct: number): { ok: true } | { ok: false; decision: "skip" | "hold"; reason: string } {
   if (!(mid > 0)) return { ok: false, decision: "hold", reason: "no live price at send time" };
   if (s.side === "long" ? mid <= s.stop : mid >= s.stop) return { ok: false, decision: "skip", reason: `live ${mid} is past the stop ${s.stop} at send time` };
   if (trig && !triggerMet(trig, mid) && pct(mid, trig.level) > nearPct) return { ok: false, decision: "hold", reason: `live ${mid} left the trigger ${trig.op} ${trig.level} by ${pct(mid, trig.level).toFixed(2)}% while deciding` };
   const rr = rrOf(s, mid);
-  if (rr != null && rr < 1) return { ok: false, decision: "skip", reason: `R:R from the live ${mid} is ${rr}, under 1` };
+  // No R:R cutoff here either: a low R:R only shrinks size when the ticket is sized; no reward at all skips.
+  if (rr != null && rr <= 0) return { ok: false, decision: "skip", reason: `R:R from the live ${mid} is ${rr}: no reward to the first target` };
   return { ok: true };
 }
 
