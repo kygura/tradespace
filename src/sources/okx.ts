@@ -117,3 +117,31 @@ export async function okxOpenInterestUsd(coin: string, fetchFn?: Fetch): Promise
   const v = Number(d?.oiUsd);
   return Number.isFinite(v) && v > 0 ? Math.round(v) : null;
 }
+
+/** One 1h candle's traded volume in the quote currency (USDT), by open time. */
+export type VolBar = { t: number; usd: number };
+
+/** OKX's "Instrument ID does not exist": the market is not listed, which is not a failure. */
+const notListed = (b: { code?: unknown; msg?: unknown } | null) => !!b && b.code !== "0" && (String(b.code) === "51001" || /does ?n[o']?t exist/i.test(String(b.msg ?? "")));
+
+/** The last `limit` 1h candles of an OKX instrument (spot "BTC-USDT" or swap "BTC-USDT-SWAP"), oldest first, as quote
+ * volume (volCcyQuote: USDT on both). Null when OKX does not list the instrument. Public, no key. */
+export async function okxCandles1h(instId: string, fetchFn: Fetch = fetch, limit = 200): Promise<VolBar[] | null> {
+  const url = `${BASE}/api/v5/market/candles?instId=${encodeURIComponent(instId)}&bar=1H&limit=${limit}`;
+  let r: Response;
+  try {
+    r = await fetchFn(url, { signal: AbortSignal.timeout(15_000) });
+  } catch (err) {
+    throw new Error(`www.okx.com: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  // OKX answers an unknown instrument with its error code in the body, on a 200 or a 400; read it either way.
+  const body = (await r.json().catch(() => null)) as Wrap<string[][]> | null;
+  if (notListed(body)) return null;
+  if (!r.ok) throw new Error(`www.okx.com ${r.status}`);
+  if (!body || body.code !== "0") throw new Error(`okx ${body?.code ?? "?"} ${body?.msg ?? "bad body"}`);
+  if (!body.data.length) return null;
+  return body.data
+    .map((row) => ({ t: Number(row[0]), usd: Number(row[7]) }))
+    .filter((b) => b.t > 0 && Number.isFinite(b.usd) && b.usd >= 0)
+    .sort((a, b) => a.t - b.t);
+}

@@ -221,6 +221,7 @@ venue each fallback reading came from.
 | Taker buy share | Hyperliquid's trades stream (`src/watch/hlflow.ts`), once it has run 4h without a break | OKX → Binance → CEX feed |
 | Long/short accounts | none on Hyperliquid | OKX's accounts ratio is `longShort.accounts` (`accountsVenue`); Binance (accounts, top traders) and Bybit beside it |
 | Liquidations | none published by Hyperliquid | OKX's public feed; the estimated map uses Hyperliquid's hourly OI once it has the week |
+| Spot vs perp volume (core coins) | none on Hyperliquid | OKX's public 1h candles, spot `X-USDT` and swap `X-USDT-SWAP` (quote volume), once per coin per hour, in memory; a market OKX does not list reads null |
 | Funding and OI now, other venues | | Bitget, Gate, KuCoin, MEXC, BingX, Kraken, dYdX, HTX and Deribit, plus OKX's current OI: `funding.others`, `funding.spreadAll`, `oi.venuesUsd`, `oi.totalUsd`. Informational, no trigger reads them |
 
 **Other venues** (`src/sources/venues.ts`). One per-symbol reading per venue per coin per tick, about 1 to 3 requests
@@ -333,6 +334,20 @@ Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR
   build, the 24h move z at most +0.5 (`positive_funding_oi_build`, flush fuel; hypertrade has no mirror). `crowd` is
   the side paying and adding; `degraded` when the OI or price leg could not be read. A snapshot fact only: it fires
   nothing.
+- **Spot-led vs perp-led flow** (`spotPerp`, `src/watch/spot-perp.ts`): hypertrade's `spot_led` / `perp_led` flow
+  detectors. Hypertrade read spot volume from Coinalyze; here both legs are OKX's public 1h candles (spot `X-USDT`,
+  swap `X-USDT-SWAP`, quote volume), fetched once per coin per hour for the core coins and kept in memory only (no key,
+  no Hyperliquid weight, nothing stored). Each leg's z is the last 6 closed hours' volume, as log(1 + USD), against the
+  non-overlapping 6h sums of the 7 days before it (median, MAD × 1.4826 floored at 0.5, at least 20 windows, 5 nonzero;
+  a window missing an hour is not read). The gap is spot z minus perp z. With the 6h price move at least 2 robust sigmas
+  (the watch's own price z on HL's 1h bars, as `moves.z`), a gap of 1 or more is `spot_led`, −1 or less `perp_led`,
+  whichever way price moved. A condition false: `flow` null; a leg unread and none false: `degraded` (unknown, never
+  quiet). The snapshot carries the numbers, `source: "okx spot/swap 1h volume"` and the fetch time; `move_2sigma` facts
+  carry `flow` when there is a lead. When OKX lists only one of the two markets it is null. A fact only: it fires
+  nothing. The trap score's `spot_led_rally` / `spot_led_selloff` (price moved without an OI build) is a proxy: when
+  the measured flow has a lead (not degraded) in the same direction it replaces the label (`spot_led_*` kept, or
+  `perp_led_rally` / `perp_led_selloff`) and `trap.regimeBasis` reads `measured`; otherwise the proxy stays, `proxy`
+  (`oi` for the regimes read from price vs OI). The score itself is unchanged.
 - **Trapped-side map** (`forced`, `src/watch/forced.ts`, spec in `docs/timing-spec.md`): who is crowded and what
   forces them out. `trappedSide` (long, short or none) and `crowding` 0-1 come from a weighted mean of HL funding
   against `forced.fundingExtremeApr`, its 7-day percentile, the trap score's flow regime, the Binance account L/S (half
@@ -749,10 +764,10 @@ watcher's wakes (its signals and the desk events) and the desk's Ask button; the
 ## Code
 
 `src/watch/assets.ts` (what it tracks), `narratives.ts` (confluence and `narrative_crowded`), `collect.ts` (fetches), `measure.ts` (snapshot), `clusters.ts` (estimated map), `sweep.ts` (state
-machine), `trap.ts` (trap score), `forced.ts` and `forced-store.ts` (trapped-side map), `breadth.ts` (breadth sweep), `novelty.ts` and `novelty-cli.ts` (novelty job, `bun run watch novelty`), `triggers.ts` (events and dedupe), `config.ts` (settings), `run.ts` (`tick`, pure), `queue.ts` (signal queue), `desk.ts` (a tick's store side: cooldown, queue, wake, thesis pass), `publish.ts` (signal
+machine), `trap.ts` (trap score), `spot-perp.ts` (spot-led vs perp-led flow), `forced.ts` and `forced-store.ts` (trapped-side map), `breadth.ts` (breadth sweep), `novelty.ts` and `novelty-cli.ts` (novelty job, `bun run watch novelty`), `triggers.ts` (events and dedupe), `config.ts` (settings), `run.ts` (`tick`, pure), `queue.ts` (signal queue), `desk.ts` (a tick's store side: cooldown, queue, wake, thesis pass), `publish.ts` (signal
 files and settings reads), `wake.ts` (wake policy and routine trigger), `src/watch-cli.ts` (service), `replay.ts` and `replay-cli.ts` (`bun run watch replay`). Deploy: `deploy/fly-watch.sh`,
 `fly.toml`, `deploy/watch.Dockerfile`. Fallback: `.github/workflows/watch.yml`. Tests:
-`test/watch.test.ts`, `test/watch-replay.test.ts`, `test/signal-queue.test.ts`, `test/breadth.test.ts`, `test/novelty.test.ts`, `test/assets.test.ts`, `test/narratives.test.ts`.
+`test/watch.test.ts`, `test/watch-replay.test.ts`, `test/signal-queue.test.ts`, `test/breadth.test.ts`, `test/novelty.test.ts`, `test/assets.test.ts`, `test/narratives.test.ts`, `test/spot-perp.test.ts`.
 
 ## Wire shocks
 

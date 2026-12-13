@@ -138,16 +138,18 @@ const px = (x: number) => String(Number(x.toPrecision(6)));
 const pct = (x: number) => `${x > 0 ? "+" : ""}${round(x, 1)}%`;
 
 /** How each flow regime leans: + longs crowded, − shorts crowded. A regime that is an exit already (covering, long
- * liquidation) or spot-led leans nowhere. */
+ * liquidation), spot-led or perp-led without an OI build leans nowhere. */
 const REGIME_LEAN: Record<FlowRegime, number> = {
   crowded_long_build: 1,
   new_longs: 0.5,
   short_covering: 0,
   spot_led_rally: 0,
+  perp_led_rally: 0,
   crowded_short_build: -1,
   new_shorts: -0.5,
   long_liquidation: 0,
   spot_led_selloff: 0,
+  perp_led_selloff: 0,
   range: 0,
 };
 

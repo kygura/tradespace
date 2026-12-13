@@ -5,3 +5,5 @@ export function cexBase(coin: string): string {
 export const binanceSymbol = (coin: string) => `${cexBase(coin)}USDT`;
 export const bybitSymbol = (coin: string) => `${cexBase(coin)}USDT`;
 export const okxInst = (coin: string) => `${coin.replace(/^k/, "")}-USDT-SWAP`;
+/** OKX's spot pair for the coin (HL's 1000x "k" prefix dropped, as okxInst). */
+export const okxSpotInst = (coin: string) => `${coin.replace(/^k/, "")}-USDT`;

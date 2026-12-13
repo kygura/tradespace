@@ -20,6 +20,7 @@ import { parseNarrative, type Narrative } from "./narratives.ts";
 import { ghConfig, ghReadConfig, listDir, PUBLIC_READ_CACHE_DEFAULT_MIN, parseZones, readFile, signalPath, stateJson, writeSignal } from "./publish.ts";
 import { tick } from "./run.ts";
 import { VenueGate } from "./sources.ts";
+import { SpotPerpCache } from "./spot-perp.ts";
 import { EXTRA_VENUES, NotListed } from "../sources/venues.ts";
 import { HlTakerFlow } from "./hlflow.ts";
 import { CEX_FEED_1H_KEY, CEX_FEED_KEY, cexFeedReadOn, isCexFeed, isCexFeedHourly, mergeFeed, type CexFeed, type CexFeedHourly } from "./cexfeed.ts";
@@ -208,6 +209,8 @@ const control = {
   notes: { assets: "CORE", zones: "none yet", config: "defaults", profiles: "none yet", narratives: "none yet" } as Record<"assets" | "zones" | "config" | "profiles" | "narratives", string>,
 };
 const cache: SlowCache = {};
+/** OKX spot and swap 1h candles for the spot-vs-perp flow, one fetch per coin per hour, in memory. */
+const spotPerpCache = new SpotPerpCache();
 let regime: { at: number; value: MarketRegime | null; note: string } | null = null;
 
 if (!gh && !dry)
@@ -370,7 +373,7 @@ async function runTick() {
   const assets = active();
   flow?.follow(assets.map((a) => a.hl));
   await readFeed(nvenues);
-  const { raws, venues, markets, dexes } = await collect(assets, env, cache, fetch, now, { gate, prev: { hlOi: state.hlOi, hlOi1h: state.hlOi1h }, flow, feed, notListed });
+  const { raws, venues, markets, dexes } = await collect(assets, env, cache, fetch, now, { gate, prev: { hlOi: state.hlOi, hlOi1h: state.hlOi1h }, flow, feed, notListed, spotPerp: spotPerpCache });
   await refreshRegime(now, venues);
   await refreshCalendar(now, venues);
   Object.assign(venues, nvenues);

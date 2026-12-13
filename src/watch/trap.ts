@@ -6,19 +6,30 @@
 // premium (perp leading spot) and volume on bars with vs against the move (a CVD proxy). Differences from hypertrade:
 // OI is in coins (the watch's own ring, else CEX), not USD, so a price move alone does not read as an OI build; the
 // funding and premium bases are the 7 days of hourly settlements the watch holds, not 30.
+//
+// "Spot-led" from price vs OI alone is a proxy (price moved, OI did not). Where the measured spot-vs-perp volume flow
+// (src/watch/spot-perp.ts, OKX spot and swap 1h volume) has a lead in the same direction, it replaces the proxy label:
+// spot_led_* stays and is marked measured, a perp lead becomes perp_led_*. Without it the proxy stays, marked a proxy.
 import { mean, round } from "../stats.ts";
 import type { Bar } from "../types.ts";
+import type { SpotPerpFlow } from "./spot-perp.ts";
 
 export type FlowRegime =
   | "crowded_long_build"
   | "new_longs"
   | "short_covering"
   | "spot_led_rally"
+  | "perp_led_rally"
   | "crowded_short_build"
   | "new_shorts"
   | "long_liquidation"
   | "spot_led_selloff"
+  | "perp_led_selloff"
   | "range";
+
+/** What the regime rests on: price vs OI ("oi"), the no-OI-build proxy for a spot-led move ("proxy"), or the measured
+ * spot-vs-perp volume flow ("measured", spot-perp.ts). */
+export type RegimeBasis = "oi" | "proxy" | "measured";
 
 export type TrapComponent = { name: string; points: number; max: number; note: string };
 
@@ -38,6 +49,7 @@ export type Trap = {
   realizedVolAnn: number | null;
   offExtremePct: number;
   regime: FlowRegime;
+  regimeBasis: RegimeBasis;
   score: number;
   label: "low trap risk" | "mixed" | "elevated trap risk" | "no move";
   components: TrapComponent[];
@@ -85,10 +97,12 @@ const REGIME_NOTE: Record<FlowRegime, string> = {
   new_longs: "price up on rising OI with moderate funding: fresh positioning, not yet crowded",
   short_covering: "price up while OI falls: shorts closing, not new demand",
   spot_led_rally: "price up without an OI build: spot or position-neutral buying",
+  perp_led_rally: "price up without an OI build, perp volume leading spot: perp churn, not spot demand",
   crowded_short_build: "price down on rising OI with negative funding: shorts pressing",
   new_shorts: "price down on rising OI: fresh shorts",
   long_liquidation: "price down while OI falls: longs being flushed",
   spot_led_selloff: "price down without an OI change: spot supply",
+  perp_led_selloff: "price down without an OI build, perp volume leading spot: perp selling, not spot supply",
   range: "no directional move in the window",
 };
 
@@ -103,7 +117,20 @@ export type TrapInput = {
   fundingHist?: number[] | null;
   premiumHist?: number[] | null;
   windowH?: number;
+  /** The measured spot-vs-perp volume flow (spot-perp.ts); replaces the spot-led proxy label when it has a lead. */
+  spotPerp?: SpotPerpFlow | null;
 };
+
+const PROXY = new Set<FlowRegime>(["spot_led_rally", "spot_led_selloff"]);
+
+/** The regime with the spot-led proxy replaced by the measured flow when it has a lead (not degraded) in the move's
+ * direction. Pure. */
+export function measuredRegime(regime: FlowRegime, direction: Trap["direction"], m: SpotPerpFlow | null | undefined): { regime: FlowRegime; basis: RegimeBasis } {
+  if (!PROXY.has(regime)) return { regime, basis: "oi" };
+  if (!m?.flow || m.degraded || m.direction !== direction) return { regime, basis: "proxy" };
+  const up = direction === "up";
+  return { regime: m.flow === "spot_led" ? (up ? "spot_led_rally" : "spot_led_selloff") : up ? "perp_led_rally" : "perp_led_selloff", basis: "measured" };
+}
 
 /** The trap score over the last `windowH` hours (24 by default). Null with under two bars in the window. */
 export function trapOf(input: TrapInput): Trap | null {
@@ -144,7 +171,7 @@ export function trapOf(input: TrapInput): Trap | null {
   const hi = Math.max(...win.map((b) => b.h));
   const lo = Math.min(...win.map((b) => b.l));
   const offExtremePct = dir > 0 ? ((hi - mark) / hi) * 100 : ((mark - lo) / lo) * 100;
-  const regime = classifyRegime(priceChangePct, oiChangePct, fundingZ, fundingAprWindow);
+  const { regime, basis: regimeBasis } = measuredRegime(classifyRegime(priceChangePct, oiChangePct, fundingZ, fundingAprWindow), direction, input.spotPerp);
 
   const components: TrapComponent[] = [];
   const add = (name: string, points: number, max: number, note: string) => components.push({ name, points: round(clamp(points, 0, max), 1), max, note });
@@ -162,7 +189,8 @@ export function trapOf(input: TrapInput): Trap | null {
       premiumZ == null ? "premium history thin" : `perp premium ${fmt(premiumBpsWindow)} bps, z ${fmt(premiumZ)}: ${dir * premiumZ > 1 ? "perps leading spot" : "spot keeping pace"}`,
     );
     const oiPts = regime === "short_covering" || regime === "long_liquidation" ? 20 : regime === "crowded_long_build" || regime === "crowded_short_build" ? 15 : regime === "new_longs" || regime === "new_shorts" ? 7 : 0;
-    add("OI vs price", oiPts, 20, oiChangePct == null ? "no OI history for the window" : `OI ${fmt(oiChangePct)}% vs price ${fmt(priceChangePct)}%: ${REGIME_NOTE[regime]}`);
+    const basisNote = regimeBasis === "proxy" ? " (proxy: no spot volume read)" : regimeBasis === "measured" ? ` (measured: ${input.spotPerp!.source}, gap ${fmt(input.spotPerp!.gap)})` : "";
+    add("OI vs price", oiPts, 20, oiChangePct == null ? `no OI history for the window${regimeBasis === "measured" ? `: ${REGIME_NOTE[regime]}` : ""}${basisNote}` : `OI ${fmt(oiChangePct)}% vs price ${fmt(priceChangePct)}%: ${REGIME_NOTE[regime]}${basisNote}`);
     add(
       "volume trend",
       volumeRatio == null ? 0 : volumeRatio < 1 ? ((1 - volumeRatio) / 0.5) * 15 : 0,
@@ -194,6 +222,7 @@ export function trapOf(input: TrapInput): Trap | null {
     realizedVolAnn: r(realizedVolAnn, 1),
     offExtremePct: round(offExtremePct, 2),
     regime,
+    regimeBasis,
     score,
     label: direction === "flat" ? "no move" : score >= 55 ? "elevated trap risk" : score >= 30 ? "mixed" : "low trap risk",
     components,
@@ -201,9 +230,9 @@ export function trapOf(input: TrapInput): Trap | null {
 }
 
 /** What an event's facts carry: the score, its label and regime, and the components that scored, as reasons. */
-export function trapBrief(t: Trap | null | undefined): { score: number; label: Trap["label"]; regime: FlowRegime; windowH: number; reasons: string[] } | null {
+export function trapBrief(t: Trap | null | undefined): { score: number; label: Trap["label"]; regime: FlowRegime; regimeBasis: RegimeBasis; windowH: number; reasons: string[] } | null {
   if (!t) return null;
-  return { score: t.score, label: t.label, regime: t.regime, windowH: t.windowH, reasons: t.components.filter((c) => c.points > 0).map((c) => `${c.name} ${c.points}/${c.max}: ${c.note}`) };
+  return { score: t.score, label: t.label, regime: t.regime, regimeBasis: t.regimeBasis ?? "oi", windowH: t.windowH, reasons: t.components.filter((c) => c.points > 0).map((c) => `${c.name} ${c.points}/${c.max}: ${c.note}`) };
 }
 
 /** Hyperliquid's funding when the premium is zero: the interest leg, 0.01% per 8h, annualized (%). */

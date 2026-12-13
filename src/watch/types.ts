@@ -6,6 +6,7 @@ import type { Source } from "./sources.ts";
 import type { ForcedFlow } from "./forced.ts";
 import type { FundingOiBuild, Trap } from "./trap.ts";
 import type { PricedIn } from "./priced-in.ts";
+import type { SpotPerpFlow, SpotPerpRaw } from "./spot-perp.ts";
 
 export type Side = "long" | "short";
 export type Severity = "low" | "medium" | "high";
@@ -64,6 +65,9 @@ export type CoinRaw = {
   /** Current funding (annualized %) and open interest (USD) from the venues beyond Hyperliquid, Binance and Bybit
    * (src/sources/venues.ts), by venue; OKX's entry holds its current OI. Informational: no trigger reads them. */
   perVenue?: Record<string, { apr: number | null; oiUsd: number | null }>;
+  /** OKX's spot and swap 1h quote volume over ~8 days (src/watch/spot-perp.ts), fetched once an hour for the core coins;
+   * a leg OKX does not list is null. Absent when not fetched (other coins, a failed fetch, tests and replays). */
+  spotPerp?: SpotPerpRaw | null;
   /** Where each reading came from and when it was fetched ("funding.hl", "oi.hl", "oi.cex", "oi.1h", "taker",
    * "longShort", "liq", "bars.15m", …). Absent in tests and replays. */
   sources?: Record<string, Source>;
@@ -174,6 +178,10 @@ export type CoinSnapshot = {
    * fundingOiBuild): shorts (negative_funding_oi_build, squeeze fuel) or longs (positive_funding_oi_build, flush fuel).
    * Informational, never a trigger; null when it does not hold (absent on snapshots from before it). */
   fundingOiBuild?: FundingOiBuild | null;
+  /** hypertrade's spot_led / perp_led flow on OKX's spot and swap 1h volume (src/watch/spot-perp.ts): `flow` set when
+   * price moved 2 robust sigmas over 6h and the spot-minus-perp volume z gap is at least 1 either way. A fact, never a
+   * trigger; null when OKX lists only one market or nothing was fetched (absent on snapshots from before it). */
+  spotPerp?: SpotPerpFlow | null;
   /** CoinRaw.sources passed through: every reading's venue and fetch time (absent on snapshots from before it). */
   sources?: Record<string, Source>;
   /** The trapped-side map (src/watch/forced.ts): informational, never a trigger by itself; absent on snapshots from
