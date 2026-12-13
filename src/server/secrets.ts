@@ -132,6 +132,10 @@ function basicOk(req: Request, password: string): boolean {
 /** A POST from this site's own page: no Origin (older browsers), or an Origin whose host is the one the browser asked
  * for (X-Forwarded-Host, else Host, else the URL's). */
 export function sameSite(req: Request, url: URL): boolean {
+  // The browser's own word first: Sec-Fetch-Site is set by the browser and pages cannot forge it.
+  const site = req.headers.get("sec-fetch-site");
+  if (site === "same-origin") return true;
+  if (site === "cross-site" || site === "same-site") return false;
   const origin = req.headers.get("origin");
   if (!origin) return true;
   let host: string;
@@ -147,7 +151,7 @@ export function sameSite(req: Request, url: URL): boolean {
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const page = (body: string, status = 200, extra: Record<string, string> = {}) =>
   new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Tradespace: Propr key</title><style>body{font:16px system-ui,sans-serif;max-width:28rem;margin:3rem auto;padding:0 1rem;color:#ddd;background:#111}input,button{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin:.4rem 0;border-radius:6px;border:1px solid #444;background:#1b1b1b;color:#eee}button{background:#2d5bd7;border:0;cursor:pointer}p{color:#aaa}</style></head><body>${body}</body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin"><title>Tradespace: Propr key</title><style>body{font:16px system-ui,sans-serif;max-width:28rem;margin:3rem auto;padding:0 1rem;color:#ddd;background:#111}input,button{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin:.4rem 0;border-radius:6px;border:1px solid #444;background:#1b1b1b;color:#eee}button{background:#2d5bd7;border:0;cursor:pointer}p{color:#aaa}</style></head><body>${body}</body></html>`,
     {
       status,
       headers: {
