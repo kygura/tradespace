@@ -111,6 +111,14 @@ failure (the routine answers 4xx/5xx, or is never reached) takes the record back
 call that times out after 15 s counts as sent (it may well have started a session, and a duplicate costs a full run;
 anything it missed comes back through the drain and the idle wake). A wake is never retried inside the tick.
 
+Repeats fold: when a new unreviewed item has the same coin, kind and severity as older unreviewed ones, and its kind is in
+`SUPERSEDE_KINDS` (desk_wake, wire_shock, breadth, funding_extreme, funding_spread, range_break, move_2sigma, oi_drop,
+narrative_crowded, crowded_asymmetry, novelty), the newest stands for them: it counts them in `repeats` (the wake line
+reads "+N earlier") and keeps the oldest one's time in `since`, so the drain still counts the wait from the first. The
+older ones are marked reviewed with `supersededBy` and kept on the queue as the record; nothing is deleted. Orders, thesis
+breaks, sweeps, goals and other items that each need their own answer never fold. Before this, a condition that kept
+firing (the same news story every 30 minutes, the hourly thesis reminder) became one more unreviewed item every time.
+
 A refusal the next tick would get again parks wakes instead: the routine is paused (400 `routine_paused`), or the token
 or the routine is gone (401, 403, 404). The wake is taken back once, then held for `RADAR_WAKE_PARK` (a timeframe,
 default 1h), doubling with each refusal in a row up to `RADAR_WAKE_PARK_MAX` (default 4h); the log reads "held: routine

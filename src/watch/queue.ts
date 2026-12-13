@@ -66,6 +66,13 @@ export type QueuedSignal = {
   /** Recorded, not for review: queued already reviewed, so no wake carries it and the unreviewed list leaves it out;
    * GET /api/v1/signals lists it only with `recordOnly=1` (the on-chain listener's alerts while they earn their record). */
   recordOnly?: boolean;
+  /** Set on an item a newer one of the same coin, kind and severity replaced while both were unreviewed (SUPERSEDE_KINDS):
+   * it is marked reviewed then, so no wake carries it, and kept as the record. */
+  supersededBy?: string;
+  /** How many unreviewed items of the same coin, kind and severity this one replaced, its own predecessors' included. */
+  repeats?: number;
+  /** With `repeats`: when the oldest repeat it replaced fired, so the drain counts the wait from there (wake.ts). */
+  since?: string;
   payload: SignalPayload | DeskPayload;
 };
 /** `lastWakeAt`: the last wake sent (recorded before the call goes), shared by every watch process (Fly after a restart,
@@ -117,11 +124,44 @@ export function capItems(items: QueuedSignal[], onEvict?: (evicted: QueuedSignal
 
 export type AppendCtx = { regime: unknown; profiles: unknown; at: string; fired?: Record<string, number>; breadth?: BreadthState };
 
-/** New items in front, an id already queued kept as it was, capped at QUEUE_MAX (capItems). Pure. */
+/** Kinds whose newest unreviewed item stands for the older ones of the same coin, kind and severity: a condition that
+ * keeps firing (funding still extreme, the same news story, an hourly thesis reminder) is one item for the routine,
+ * not one per tick. Items that each ask for their own answer (orders, thesis breaks, sweeps, goals) are never folded. */
+export const SUPERSEDE_KINDS: ReadonlySet<string> = new Set(["desk_wake", "wire_shock", "breadth", "funding_extreme", "funding_spread", "range_break", "move_2sigma", "oi_drop", "narrative_crowded", "crowded_asymmetry", "novelty"]);
+const foldKey = (x: QueuedSignal) => (SUPERSEDE_KINDS.has(x.kind) && x.reviewedAt == null && !x.recordOnly ? `${x.coin}|${x.kind}|${x.severity}` : null);
+
+/** Folds unreviewed repeats: for each key (SUPERSEDE_KINDS), the newest unreviewed item stays and counts the others in
+ * `repeats`; the others are marked reviewed at the newest one's time, with `supersededBy`. Nothing is removed. Pure; items newest first. */
+export function foldRepeats(items: QueuedSignal[]): QueuedSignal[] {
+  const newest = new Map<string, number>();
+  const count = new Map<string, number>();
+  const oldest = new Map<string, string>();
+  items.forEach((x, i) => {
+    const k = foldKey(x);
+    if (!k) return;
+    count.set(k, (count.get(k) ?? 0) + 1 + (x.repeats ?? 0));
+    const t = x.since ?? x.ts;
+    if (!oldest.has(k) || Date.parse(t) < Date.parse(oldest.get(k)!)) oldest.set(k, t);
+    const j = newest.get(k);
+    if (j == null || Date.parse(x.ts) > Date.parse(items[j]!.ts)) newest.set(k, i);
+  });
+  if (![...count.values()].some((n) => n > 1)) return items;
+  return items.map((x, i) => {
+    const k = foldKey(x);
+    if (!k || count.get(k)! <= 1) return x;
+    const keep = newest.get(k)!;
+    if (i === keep) return { ...x, repeats: count.get(k)! - 1, since: oldest.get(k)! };
+    return { ...x, reviewedAt: items[keep]!.ts, supersededBy: items[keep]!.id };
+  });
+}
+
+/** New items in front, an id already queued kept as it was, unreviewed repeats folded into the newest (foldRepeats),
+ * capped at QUEUE_MAX (capItems). Pure. */
 export function appendSignals(q: SignalQueue, fresh: QueuedSignal[], ctx: AppendCtx, onEvict?: (evicted: QueuedSignal[]) => void): SignalQueue {
   const have = new Set(q.items.map((x) => x.id));
   const add = fresh.filter((x) => !have.has(x.id) && (have.add(x.id), true)).sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts));
-  return { ...q, items: capItems([...add, ...q.items], onEvict), regime: ctx.regime, profiles: ctx.profiles, updatedAt: ctx.at, ...(ctx.fired ? { fired: ctx.fired } : {}), ...(ctx.breadth ? { breadth: ctx.breadth } : {}) };
+  const items = add.length ? foldRepeats([...add, ...q.items]) : q.items;
+  return { ...q, items: capItems(items, onEvict), regime: ctx.regime, profiles: ctx.profiles, updatedAt: ctx.at, ...(ctx.fired ? { fired: ctx.fired } : {}), ...(ctx.breadth ? { breadth: ctx.breadth } : {}) };
 }
 
 /** The dedupe marks a fresh watch process starts from: its own (maybe none, maybe a stale cache) and the queue's, the

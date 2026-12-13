@@ -46,11 +46,46 @@ describe("signal queue", () => {
     expect([q.regime, q.profiles, q.updatedAt]).toEqual([null, null, "x"]);
   });
 
+  test("repeats fold: the newest unreviewed item of a coin, kind and severity stands for the older ones, which stay as reviewed records", () => {
+    const wire = (t: number, text: string) => deskItem({ kind: "wire_shock", severity: "high", coin: "", text, at: new Date(t).toISOString(), detail: null });
+    const thesis = (t: number) => deskItem({ kind: "desk_wake", severity: "medium", coin: "", text: "LTF thesis rewrite due", at: new Date(t).toISOString(), detail: null });
+    const review = deskItem({ kind: "desk_wake", severity: "high", coin: "", text: "Setup review", at: new Date(T0 + 2 * H + 1000).toISOString(), detail: null });
+    const order = (t: number) => deskItem({ kind: "order_proposed", severity: "high", coin: "BTC", text: "short BTC", at: new Date(t).toISOString(), detail: null });
+    let q = emptyQueue();
+    q = appendSignals(q, [wire(T0, "a"), thesis(T0), order(T0), item(T0, "medium", { coin: "LIT", kind: "range_break" })], ctx);
+    q = appendSignals(q, [wire(T0 + 30 * M, "b"), thesis(T0 + H), order(T0 + H)], ctx);
+    q = appendSignals(q, [wire(T0 + 60 * M, "c"), thesis(T0 + 2 * H), review, item(T0 + H, "medium", { coin: "LIT", kind: "range_break" })], ctx);
+    const open = q.items.filter((x) => x.reviewedAt == null);
+    // One wire item (two earlier), one thesis reminder (two earlier), the setup review apart (another severity), both
+    // order proposals (never folded), one LIT range break (one earlier).
+    expect(open.map((x) => [x.kind, x.severity, x.text, x.repeats ?? 0]).sort()).toEqual(
+      [
+        ["desk_wake", "high", "Setup review", 0],
+        ["desk_wake", "medium", "LTF thesis rewrite due", 2],
+        ["order_proposed", "high", "short BTC", 0],
+        ["order_proposed", "high", "short BTC", 0],
+        ["range_break", "medium", "BTC move_2sigma", 1],
+        ["wire_shock", "high", "c", 2],
+      ].sort(),
+    );
+    const gone = q.items.filter((x) => x.supersededBy);
+    expect(gone.length).toBe(5);
+    expect(q.items.length).toBe(11); // nothing removed
+    // Each one points at the item that replaced it: a → b, then b → c.
+    const wires = q.items.filter((x) => x.kind === "wire_shock").map((x) => [x.text, x.supersededBy ?? null, x.reviewedAt]);
+    expect(wires).toEqual([
+      ["c", null, null],
+      ["b", "2026-11-29T130020--wire_shock", "2026-11-29T13:00:20.000Z"],
+      ["a", "2026-11-29T123020--wire_shock", "2026-11-29T12:30:20.000Z"],
+    ]);
+  });
+
   test("the 500 cap evicts reviewed items first, oldest first; then the oldest medium before any high, and says so", () => {
     // 300 reviewed and 200 unreviewed, interleaved; 20 more arrive: the 20 oldest reviewed go, every unreviewed stays.
-    const base = Array.from({ length: QUEUE_MAX }, (_, i) => item(T0 - i * M, i % 5 < 3 ? "medium" : "high", { id: `old${i}`, reviewedAt: i % 5 < 3 ? "r" : null }));
+    // Each on its own coin, so no repeat folds into another (foldRepeats has its own test).
+    const base = Array.from({ length: QUEUE_MAX }, (_, i) => item(T0 - i * M, i % 5 < 3 ? "medium" : "high", { id: `old${i}`, coin: `O${i}`, reviewedAt: i % 5 < 3 ? "r" : null }));
     let q = { ...emptyQueue(), items: base };
-    const fresh = Array.from({ length: 20 }, (_, i) => item(T0 + (i + 1) * M, "medium", { id: `new${i}` }));
+    const fresh = Array.from({ length: 20 }, (_, i) => item(T0 + (i + 1) * M, "medium", { id: `new${i}`, coin: `N${i}` }));
     const evicted: QueuedSignal[] = [];
     const out = appendSignals(q, fresh, ctx, (x) => evicted.push(...x));
     expect(out.items.length).toBe(QUEUE_MAX);
@@ -60,14 +95,14 @@ describe("signal queue", () => {
     expect(evicted).toEqual([]); // only reviewed ones went: nothing to report
     expect(out.items[0]!.id).toBe("new19"); // still newest first
     // Everything unreviewed: the oldest mediums go before any high, and the eviction is reported.
-    const all = Array.from({ length: QUEUE_MAX }, (_, i) => item(T0 - i * M, i >= QUEUE_MAX - 10 ? "high" : "medium", { id: `u${i}` }));
+    const all = Array.from({ length: QUEUE_MAX }, (_, i) => item(T0 - i * M, i >= QUEUE_MAX - 10 ? "high" : "medium", { id: `u${i}`, coin: `U${i}` }));
     q = { ...emptyQueue(), items: all };
     const out2 = appendSignals(q, fresh, ctx, (x) => evicted.push(...x));
     expect(out2.items.length).toBe(QUEUE_MAX);
     expect(out2.items.filter((x) => x.severity === "high").length).toBe(10); // the ten oldest, all high, survive
     expect(evicted.map((x) => x.id)).toEqual(Array.from({ length: 20 }, (_, i) => `u${QUEUE_MAX - 11 - i}`));
     // All high: the oldest high goes.
-    const highs = Array.from({ length: QUEUE_MAX }, (_, i) => item(T0 - i * M, "high", { id: `h${i}` }));
+    const highs = Array.from({ length: QUEUE_MAX }, (_, i) => item(T0 - i * M, "high", { id: `h${i}`, coin: `H${i}` }));
     const out3 = appendSignals({ ...emptyQueue(), items: highs }, [item(T0 + M, "high", { id: "nh" })], ctx);
     expect(out3.items.map((x) => x.id)).not.toContain(`h${QUEUE_MAX - 1}`);
     expect(out3.items[0]!.id).toBe("nh");
@@ -148,7 +183,7 @@ describe("signal queue", () => {
     // Bounded: past QUEUE_MAX waiting, the high ones are kept first and the count dropped is logged.
     await ackSignalIds(kv, { ids: ["2026-11-29T120020-BTC-move_2sigma", "eth", "sol"] }, T0);
     down = true;
-    const many = Array.from({ length: QUEUE_MAX + 20 }, (_, i) => item(T0 + i * M, i < 10 ? "high" : "medium", { id: `m${i}` }));
+    const many = Array.from({ length: QUEUE_MAX + 20 }, (_, i) => item(T0 + i * M, i < 10 ? "high" : "medium", { id: `m${i}`, coin: `M${i}` }));
     await wq.sync(many, ctx);
     down = false;
     await wq.sync([], ctx);
@@ -538,13 +573,20 @@ async function simulateDay(severityOf: (kind: string, filed: RadarEvent["severit
     const call = r.call;
     if (call?.wake) {
       wakes.push({ at: now, n: call.batch.length, reason: call.reason, quiet: call.quiet });
-      for (const x of call.batch) if (!carried.has(x.id)) carried.set(x.id, now - Date.parse(x.ts));
+      for (const x of call.batch) if (!carried.has(x.id)) carried.set(x.id, now);
       if (ack) pendingAck = call.batch.map((x) => x.id);
     }
   }
+  // A repeat folded into a newer item of the same coin, kind and severity (foldRepeats) reached the routine with it.
+  const by = new Map((await readQueue(kv)).queue.items.map((x) => [x.id, x.supersededBy]));
+  const carriedAt = (id: string): number => {
+    let best = carried.get(id) ?? Infinity;
+    for (let next = by.get(id), n = 0; next && n < 600; next = by.get(next), n++) best = Math.min(best, carried.get(next) ?? Infinity);
+    return best;
+  };
   const bound = cfg.drainMaxAgeMs + 5 * M;
   // "Outside quiet hours": the signal fired, and its drain age ran out, outside them (a medium at 22:30 waits for 09:00).
-  const lat = fired.map((e) => ({ quiet: isQuiet(Date.parse(e.t), cfg) || isQuiet(Date.parse(e.t) + bound, cfg), night: isQuiet(Date.parse(e.t), cfg), high: e.severity === "high", min: (carried.get(toQueued(pay(e)).id) ?? Infinity) / M }));
+  const lat = fired.map((e) => ({ quiet: isQuiet(Date.parse(e.t), cfg) || isQuiet(Date.parse(e.t) + bound, cfg), night: isQuiet(Date.parse(e.t), cfg), high: e.severity === "high", min: (carriedAt(toQueued(pay(e)).id) - Date.parse(e.t)) / M }));
   const day_ = lat.filter((l) => !l.quiet);
   return {
     signals: fired.length,
