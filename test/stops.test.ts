@@ -120,7 +120,7 @@ describe("the SQLite store", () => {
     expect(a).toMatchObject({ positionCount: 1, notionalUsd: 200_000, minLiqDist: 0.05 });
     // B polled flat and not seen since: idle, not a candidate until its hour is up.
     expect(s.candidates(T0 + 1000).some((x) => x.address === B)).toBe(false);
-    expect(s.positions(T0 - 1)).toEqual([{ address: A, coin: "BTC", szi: 2, positionValue: 200_000 }]);
+    expect(s.positions(T0 - 1)).toEqual([{ address: A, coin: "BTC", szi: 2, positionValue: 200_000, liqPx: 95_000, polledAt: T0 }]);
 
     const cells = bucketStops([{ coin: "BTC", closes: "long", triggerPx: 95_000, sz: 1 }], { mark: 100_000, bucketBps: 25, rangePct: 0.15 });
     for (let i = 0; i < 50; i++) s.saveSnapshots([{ coin: "BTC", ts: T0 + i * 900_000, mark: 100_000, oi: 10, bucketBps: 25, cells, wallets: 1, stopWalletsUsd: 200_000, trackedUsd: 200_000 }]);
@@ -232,7 +232,7 @@ describe("in the server", () => {
     const eth = await (await s.fetch(new Request("http://x/api/stops?coin=eth"))).json();
     expect(eth.latest.coins).toEqual([{ coin: "ETH" }]);
     const hist = await (await s.fetch(new Request("http://x/api/stops?coin=BTC&history=10"))).json();
-    expect(hist).toEqual({ coin: "BTC", snapshots: [] });
+    expect(hist).toEqual({ coin: "BTC", map: "stops", snapshots: [] });
     await s.stop();
 
     const off = buildServer({ SERVER_LOOPS: "none", SERVER_LEASES: "off", JOURNAL_DATA: join(dir, "journal.json") }, { log: () => {}, mirror: false });

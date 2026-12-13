@@ -1,14 +1,14 @@
 // One tick from fetched data to snapshot and events. Pure: raw data, zones and the previous state in; the snapshot,
 // the events and the next state out. Fetching and publishing live in collect.ts and publish.ts.
 import { FACTOR_COIN, measure, pushHourly, pushRing } from "./measure.ts";
-import { forcedOf } from "./forced.ts";
+import { forcedOf, pickClusters } from "./forced.ts";
 import { stepSweep } from "./sweep.ts";
 import type { CalEvent } from "../intel/events.ts";
 import { coinCandidates, dedupe, lastClosed, lineCandidates, rangeBreakCandidates } from "./triggers.ts";
 import { cooldownBlocks, type CooldownView } from "../journal/cooldown.ts";
 import { defaultConfig, type RadarConfig } from "./config.ts";
 import { narrativeCandidates, tagEvent, type Narrative } from "./narratives.ts";
-import type { CoinRaw, CoinSnapshot, RadarEvent, WatchState, ZonesFile } from "./types.ts";
+import type { CoinRaw, CoinSnapshot, MeasuredLiq, RadarEvent, WatchState, ZonesFile } from "./types.ts";
 
 export type Tick = { generatedAt: string; coins: Record<string, CoinSnapshot>; events: RadarEvent[]; state: WatchState };
 
@@ -26,6 +26,9 @@ export type TickOptions = {
   session?: string[];
   /** The event calendar: expiries and unlocks on it feed the trapped-side map (src/watch/forced.ts). */
   events?: CalEvent[];
+  /** The measured liquidation maps the stops loop last published in this process (src/stops/loop.ts), one per coin.
+   * Each coin's snapshot carries it and reads it in place of the estimate when fresh and covered (forced.ts pickClusters). */
+  measuredLiq?: MeasuredLiq[] | null;
 };
 
 export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: number, opts: TickOptions = {}): Tick {
@@ -46,7 +49,8 @@ export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: n
     const ring = pushRing(state.hlOi[raw.coin], now, raw.hlOi);
     state.hlOi[raw.coin] = ring;
     (state.hlOi1h ??= {})[raw.coin] = pushHourly(state.hlOi1h[raw.coin], now, raw.hlOi);
-    const base = measure(raw, ring, zones.zones, now, marketOf(raw.coin), session.has(raw.coin));
+    const measured = measure(raw, ring, zones.zones, now, marketOf(raw.coin), session.has(raw.coin));
+    const base = { ...measured, clusters: pickClusters(measured.clusters.estimated, opts.measuredLiq?.find((m) => m.coin === raw.coin), measured.mark, now, cfg.forced) };
     const done: Record<string, Array<"a" | "b" | "c" | "abc">> = {};
     const sweeps = zones.zones
       .filter((z) => z.coin === raw.coin)

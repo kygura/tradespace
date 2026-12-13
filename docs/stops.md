@@ -30,7 +30,25 @@ OI). It misses mental stops and every CEX. Read it with its coverage figure.
 4. **Snapshot.** One row per coin in SQLite: mark, OI, the cells, how many polled wallets hold the coin, and their
    notional. The nearest and biggest cluster each side (the `clustersOf` rule) go to `stops:latest` in the shared store.
 
+5. **Measured liquidation map.** At the start of the same pass, every fresh crawled position's liquidation price
+   (`positions.liq_px`, already polled) goes on the same 25 bp grid within ±15% of mark (`src/stops/liqmap.ts`, ported
+   from hypertrade's `platform/liqmap.ts` and `liqmapLoop.ts`): longs below mark, shorts above, a liquidation price on
+   the wrong side of mark or missing (cross margin with room) left out. One row per coin in `liq_snapshots`; the nearest
+   and biggest cluster each side with coverage and poll ages go to `stops:latest` under `liq` (same key, same write);
+   and the watch in the same process gets it in memory. No extra Hyperliquid weight. It is saved before the order polls,
+   so a failed order pass still leaves it in SQLite and with the watch (the store write then waits for the next pass).
+
 A 429 from Hyperliquid pauses both passes for a minute.
+
+### Measured vs estimated liquidations in the watch
+
+Each watch snapshot carries `clusters.measured` next to `clusters.estimated`, and `clusters.use` picks one for the
+trapped-side map (`src/watch/forced.ts pickClusters`): the measured map when it is at most `forced.liqMeasuredMaxAge`
+(default `1h`) old and its coverage is at least `forced.liqMeasuredMinCoverage` (default 0.25, hypertrade's floor for
+reading its liqmap), else the estimate. `clusters.source` reads `measured: crawled positions, coverage 31%` or
+`estimated`, `clusters.note` says why a measured map was passed over, and each `liq_cluster` item's note and source say
+which map it came from. Measured distances are re-read at the watch's mark; a cluster price has traded through since is
+dropped. A watch on another host than the stops loop has no measured map and keeps the estimate.
 
 ### Coverage
 
@@ -55,6 +73,10 @@ watch a few dozen. The stops loop defaults to 120 + 150 = 270, which leaves head
 | `addresses` | every wallet seen on the tracked coins, its crawl state | about 100 bytes a wallet; idle wallets unseen for 14 days are dropped |
 | `positions` | the latest polled position per wallet and tracked coin | one row per holder |
 | `snapshots` | one stop map per coin per pass, cells as `[idx, longUsd, shortUsd]` | up to ~3 KB a row, 192 rows a day for two coins, under 1 MB a day |
+| `liq_snapshots` | one measured liquidation map per coin per pass, same cell format, with positions, wallets, tracked notional and poll ages | about the same as `snapshots` |
+
+Every table is `CREATE TABLE IF NOT EXISTS`, so a file from before `liq_snapshots` gains it on open with its data kept.
+Retention and the size cap cover both kinds of snapshot.
 
 Retention: `STOPS_RETENTION_DAYS` (90). Hard cap: `STOPS_MAX_MB` (200); over it, the oldest tenth of snapshots goes
 until the file fits. On the Ample free plan (1 GB, about 906 MB free in Dec 2026) the worst case leaves well over half
@@ -63,10 +85,10 @@ Pruning runs hourly and logs the file size, counts and the last hour's polls.
 
 ## Reading it
 
-- `GET /api/stops` (signed in): `stops:latest`, every coin. `?coin=BTC` for one. Works on any host that reads the store
-  (Vercel too).
-- `GET /api/stops?coin=BTC&history=96`: the newest 96 snapshots with their cells, from the SQLite file. Only on the
-  server that runs the loop; 404 elsewhere.
+- `GET /api/stops` (signed in): `stops:latest`, every coin, with the measured liquidation clusters under `liq`.
+  `?coin=BTC` for one (both lists filtered). Works on any host that reads the store (Vercel too).
+- `GET /api/stops?coin=BTC&history=96`: the newest 96 snapshots with their cells, from the SQLite file; `&map=liq` for
+  the measured liquidation maps. Only on the server that runs the loop; 404 elsewhere.
 - `/healthz` shows the loop's last pass (`map: BTC 32w 4M, ETH 27w 1M`) and the websocket's age.
 
 ## Running it

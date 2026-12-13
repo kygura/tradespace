@@ -23,7 +23,7 @@ import { VenueGate } from "./sources.ts";
 import { EXTRA_VENUES, NotListed } from "../sources/venues.ts";
 import { HlTakerFlow } from "./hlflow.ts";
 import { CEX_FEED_1H_KEY, CEX_FEED_KEY, cexFeedReadOn, isCexFeed, isCexFeedHourly, mergeFeed, type CexFeed, type CexFeedHourly } from "./cexfeed.ts";
-import { emptyWatchState, type RadarEvent, type WatchState, type ZonesFile } from "./types.ts";
+import { emptyWatchState, type MeasuredLiq, type RadarEvent, type WatchState, type ZonesFile } from "./types.ts";
 import { atOrAbove, isQuiet, wakeConfig } from "./wake.ts";
 import { loadEvents, type CalEvent } from "../intel/events.ts";
 import { ForcedWriter } from "./forced-store.ts";
@@ -51,6 +51,9 @@ export interface WatchOptions {
   /** Only these symbols from radar/assets.json (--coins, RADAR_COINS). */
   only?: Set<string> | null;
   log?: (m: string) => void;
+  /** The stops loop's latest measured liquidation maps in this process (src/server/main.ts), null before its first pass.
+   * Without it (a watch on its own host) every snapshot keeps the estimated clusters. */
+  measuredLiq?: () => MeasuredLiq[] | null;
 }
 
 export function createWatch(env: Env, o: WatchOptions = {}) {
@@ -372,7 +375,7 @@ async function runTick() {
       log(`queue not read before the tick: ${err instanceof Error ? err.message : err}`);
     }
   }
-  const t = tick(raws, control.zones, state, now, { config: control.config, narratives, factors: marketsOf(assets), session: sessionCoins(assets), events: calendar?.events ?? [] });
+  const t = tick(raws, control.zones, state, now, { config: control.config, narratives, factors: marketsOf(assets), session: sessionCoins(assets), events: calendar?.events ?? [], measuredLiq: o.measuredLiq?.() ?? null });
   state = t.state;
   const wcfg = wakeConfig(env, control.config.wake);
   // The stop-out locks, read only when something is to be queued.

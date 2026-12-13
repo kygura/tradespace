@@ -113,6 +113,8 @@ export type AppDeps = {
     stopsHistory?: (coin: string, limit: number) => unknown[];
     /** Final setup grades in SQLite on the server's volume (src/desk/grade-store.ts). */
     setupGrades?: GradeCache;
+    /** The measured liquidation map's SQLite history (src/stops/loop.ts liqHistoryOf), same host. */
+    liqHistory?: (coin: string, limit: number) => unknown[];
   };
 };
 
@@ -1013,21 +1015,25 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         throw e;
       }
     }
-    // The stop map (docs/stops.md): the latest clusters per coin from the store (stops:latest, any host), and with
-    // ?history=N the newest N snapshots with their cells from the server's SQLite file (404 where the loop isn't run).
+    // The stop map (docs/stops.md): the latest clusters per coin from the store (stops:latest, any host), with the
+    // measured liquidation map's clusters and coverage under `liq`; and with ?history=N the newest N snapshots with their
+    // cells from the server's SQLite file (404 where the loop isn't run), the liquidation maps with &map=liq.
     if (path === "/api/stops" && method === "GET") {
       const q = new URL(req.url).searchParams;
       const coin = q.get("coin")?.trim().toUpperCase() || null;
       const n = Number(q.get("history"));
       if (q.has("history")) {
         if (!coin) return bad("history needs coin");
-        const read = deps.server?.stopsHistory;
+        const map = q.get("map")?.trim().toLowerCase() || "stops";
+        if (map !== "stops" && map !== "liq") return bad("map is stops or liq");
+        const read = map === "liq" ? deps.server?.liqHistory : deps.server?.stopsHistory;
         if (!read) return bad("the stop map's history is kept on the server that runs the stops loop", 404);
-        return json({ coin, snapshots: read(coin, Number.isFinite(n) && n > 0 ? Math.min(2000, Math.floor(n)) : 96) });
+        return json({ coin, map, snapshots: read(coin, Number.isFinite(n) && n > 0 ? Math.min(2000, Math.floor(n)) : 96) });
       }
-      const latest = (await journal.kv.get("stops:latest")) as { coins?: Array<{ coin: string }> } | null;
+      const latest = (await journal.kv.get("stops:latest")) as { coins?: Array<{ coin: string }>; liq?: Array<{ coin: string }> } | null;
       if (!latest) return json({ latest: null, note: "no stop map yet: the stops loop writes one every 15 minutes (SERVER_LOOPS=...,stops)" });
-      return json({ latest: coin ? { ...latest, coins: (latest.coins ?? []).filter((c) => c.coin === coin) } : latest });
+      if (!coin) return json({ latest });
+      return json({ latest: { ...latest, coins: (latest.coins ?? []).filter((c) => c.coin === coin), ...(latest.liq ? { liq: latest.liq.filter((c) => c.coin === coin) } : {}) } });
     }
     // The routine's verdicts and the raw signals, graded at read time (src/verdicts/read.ts); GET /api/v1/verdicts too.
     if (path === "/api/verdicts" && method === "GET") {

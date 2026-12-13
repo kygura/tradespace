@@ -8,6 +8,9 @@
 //   3. Every STOPS_EVERY (default 15m) the order pass asks the STOPS_WALLETS (default 100) largest holders for their
 //      open orders (frontendOpenOrders, weight 20), paced at STOPS_ORDERS_WEIGHT_PER_MIN (default 150). Reduce-only
 //      stops go on the 25 bp grid, one snapshot per coin in SQLite, and the nearest clusters to `stops:latest`.
+//   4. The same pass sums the fresh crawled positions' liquidation prices on that grid (src/stops/liqmap.ts): one
+//      measured liquidation map per coin in SQLite, its clusters and coverage in `stops:latest` (`liq`), and handed to
+//      the watch in this process (onLiq), which prefers it to the estimate when fresh and covered. No extra weight.
 //
 // Budget: 270 weight a minute by default on the server's IP, next to the on-chain listener's 600 and the watch's few
 // dozen, under Hyperliquid's 1,200. A 429 pauses both passes for a minute.
@@ -18,9 +21,10 @@ import type { Kv } from "../journal/store.ts";
 import type { HlCtx } from "../types.ts";
 import type { LoopCtx } from "../server/supervisor.ts";
 import { BUCKET_BPS, clustersOf } from "../watch/clusters.ts";
-import type { Cluster } from "../watch/types.ts";
+import type { Cluster, MeasuredLiq } from "../watch/types.ts";
 import { bucketStops, coverage, parseClearinghouse, parseStopOrders, rankCandidates, walletsToPoll, type StopOrder } from "./crawl.ts";
-import { StopStore, type Snapshot } from "./store.ts";
+import { aggregateLiq, liqCoverage } from "./liqmap.ts";
+import { StopStore, type LiqSnapshot, type Snapshot } from "./store.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -91,11 +95,60 @@ export interface StopsLatestCoin {
   biggestShort: Cluster | null;
 }
 
+/** One coin's measured liquidation map in `stops:latest` (`liq`): what the watch reads in place of the estimate. */
+export interface LiqLatestCoin extends MeasuredLiq {
+  source: "measured";
+  mark: number;
+  wallets: number;
+  pollAgeP50Sec: number | null;
+  pollAgeP90Sec: number | null;
+  /** Liquidation notional summed each side within ±15% of mark. */
+  longLiqUsd: number;
+  shortLiqUsd: number;
+}
+
 export interface StopsLatest {
   v: 1;
   at: string;
   coins: StopsLatestCoin[];
+  /** Measured liquidation maps (absent on documents written before them). */
+  liq?: LiqLatestCoin[];
   note: string;
+}
+
+export function liqLatestOf(snaps: LiqSnapshot[]): LiqLatestCoin[] {
+  return snaps.map((s) => {
+    const c = clustersOf(s.cells, s.mark);
+    return {
+      coin: s.coin,
+      source: "measured",
+      at: new Date(s.ts).toISOString(),
+      mark: s.mark,
+      coverage: round(coverage(s.trackedUsd, s.oi, s.mark), 4),
+      positions: s.positions,
+      wallets: s.wallets,
+      trackedUsd: Math.round(s.trackedUsd),
+      pollAgeP50Sec: s.pollAgeP50Sec,
+      pollAgeP90Sec: s.pollAgeP90Sec,
+      longLiqUsd: Math.round(s.cells.reduce((a, x) => a + x.longUsd, 0)),
+      shortLiqUsd: Math.round(s.cells.reduce((a, x) => a + x.shortUsd, 0)),
+      long: c.long,
+      biggestLong: c.biggestLong,
+      short: c.short,
+      biggestShort: c.biggestShort,
+    };
+  });
+}
+
+/** The measured liquidation map per coin from fresh crawled positions: coins with no fresh position get none. */
+export function liqSnapshotsOf(positions: ReturnType<StopStore["positions"]>, ctxs: HlCtx[], ts: number): LiqSnapshot[] {
+  return ctxs.flatMap((c): LiqSnapshot[] => {
+    const mine = positions.filter((p) => p.coin === c.coin);
+    if (!mine.length || !(c.mark > 0)) return [];
+    const cov = liqCoverage(mine, c.oi, c.mark, ts);
+    const cells = aggregateLiq(mine, { mark: c.mark, bucketBps: BUCKET_BPS, rangePct: RANGE_PCT });
+    return [{ coin: c.coin, ts, mark: c.mark, oi: c.oi, bucketBps: BUCKET_BPS, cells, positions: cov.positions, wallets: cov.wallets, trackedUsd: cov.trackedUsd, pollAgeP50Sec: cov.pollAgeP50Sec, pollAgeP90Sec: cov.pollAgeP90Sec }];
+  });
 }
 
 export function latestOf(snaps: Snapshot[]): StopsLatestCoin[] {
@@ -131,6 +184,8 @@ export interface StopsDeps {
   ws?: (url: string) => WebSocket;
   now?: () => number;
   log?: (m: string) => void;
+  /** Each pass's measured liquidation maps, for the watch in the same process (src/server/main.ts). */
+  onLiq?: (liq: LiqLatestCoin[]) => void;
 }
 
 export function createStops(d: StopsDeps) {
@@ -211,6 +266,12 @@ export function createStops(d: StopsDeps) {
     marks = new Map(ctxs.map((c) => [c.coin, c.mark]));
     const since = now() - 2 * cfg.maxAgeMin * 60_000;
     const positions = store.positions(since);
+    // The measured liquidation map first: it needs only what the crawler already holds, so an order pass that fails
+    // later still leaves it in SQLite and with the watch.
+    const liqSnaps = liqSnapshotsOf(positions, ctxs, now());
+    if (liqSnaps.length) store.saveLiqSnapshots(liqSnaps);
+    const liq = liqLatestOf(liqSnaps);
+    if (liq.length) d.onLiq?.(liq);
     const wallets = walletsToPoll(positions, coins, cfg.wallets);
     const sz = new Map(positions.map((p) => [`${p.address}|${p.coin}`, p.szi]));
     const val = new Map(positions.map((p) => [`${p.address}|${p.coin}`, p.positionValue]));
@@ -256,8 +317,14 @@ export function createStops(d: StopsDeps) {
     });
     if (snaps.length) store.saveSnapshots(snaps);
     counts.cycles++;
-    if (d.kv && snaps.length) {
-      const latest: StopsLatest = { v: 1, at: new Date(ts).toISOString(), coins: latestOf(snaps), note: "Resting reduce-only stops of the largest crawled Hyperliquid wallets. A sample: read with coverage. Record-only." };
+    if (d.kv && (snaps.length || liq.length)) {
+      const latest: StopsLatest = {
+        v: 1,
+        at: new Date(ts).toISOString(),
+        coins: latestOf(snaps),
+        liq,
+        note: "coins: resting reduce-only stops of the largest crawled Hyperliquid wallets. liq: the crawled positions' liquidation prices (measured, not modelled). Both a sample: read with coverage. Stops record-only.",
+      };
       await d.kv.set(STOPS_KV_KEY, latest).catch((e) => log(`stops: ${STOPS_KV_KEY} not written (${why(e)})`));
     }
     return snaps;
@@ -346,6 +413,12 @@ export function createStops(d: StopsDeps) {
   }
 
   return { run, ingest, flushSeen, crawlTick, cycle, counts };
+}
+
+/** For the HTTP read: the newest `limit` measured liquidation maps of a coin with their cells. */
+export function liqHistoryOf(store: StopStore, coin: string, limit: number): Array<LiqLatestCoin & { cells: LiqSnapshot["cells"] }> {
+  const snaps = store.liqSnapshots(coin.toUpperCase(), limit);
+  return liqLatestOf(snaps).map((l, i) => ({ ...l, cells: snaps[i]!.cells }));
 }
 
 /** For the HTTP read: the newest `limit` snapshots of a coin with their clusters. */
