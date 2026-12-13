@@ -36,6 +36,8 @@ import { tapeFromTick } from "../thesis/checks.ts";
 import { goalsPass, passLine } from "../goals/recheck.ts";
 import { queueBreaks } from "../thesis/recheck.ts";
 import { emptyWire, feedsFromEnv, fetchFeeds, wireItems, WIRE_TTL_MS, type FeedItem } from "./wire.ts";
+import { pricedInLookup } from "./priced-in.ts";
+import { FACTOR_COIN } from "./measure.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -418,7 +420,7 @@ async function runTick() {
   if (!dry && desk && wireFeeds.length && now - wireReadAt >= WIRE_TTL_MS) {
     wireReadAt = now;
     const f = await fetchFeeds(wireFeeds, fetch).catch(() => ({ items: [] as FeedItem[], failed: ["all"] }));
-    const w = wireItems(f.items, wire, now);
+    const w = wireItems(f.items, wire, now, { lookup: pricedInLookup(raws, state.hlOi, state.hlOi1h, now), coins: raws.map((r) => r.coin), market: FACTOR_COIN });
     wire = w.state;
     wireQueued = w.items;
     venues.wire = f.failed.length === wireFeeds.length ? `failed: ${f.failed.join(", ")}` : "ok";

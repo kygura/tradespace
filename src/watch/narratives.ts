@@ -6,6 +6,7 @@
 //   - confluence: every event is tagged with the open narratives on its asset and whether its direction is with or
 //     against what the narrative expects;
 //   - narrative_crowded: a narrative nearing resolution while positioning on its asset is crowded the other way.
+import { firstSeenOf, type PricedIn, type PricedInLookup } from "./priced-in.ts";
 import type { CoinSnapshot, RadarEvent, Severity, Side } from "./types.ts";
 
 const D = 86_400_000;
@@ -50,7 +51,19 @@ export type Narrative = {
 };
 
 /** What an event carries about the narratives on its asset. */
-export type NarrativeTag = { slug: string; title: string; odds: number; horizon: Horizon | null; expected: Direction | null; expectedBy: string | null; alignment: Alignment };
+export type NarrativeTag = {
+  slug: string;
+  title: string;
+  odds: number;
+  horizon: Horizon | null;
+  expected: Direction | null;
+  expectedBy: string | null;
+  alignment: Alignment;
+  /** On watch events: when the narrative was first seen (its earliest history line) and how far price and OI on the
+   * event's coin have moved since the 1h bar containing it (src/watch/priced-in.ts); null when not covered. */
+  firstSeen?: string | null;
+  pricedIn?: PricedIn | null;
+};
 
 export type NarrativeConfig = {
   /** Within this many days of expectedBy (or past it, still open) a narrative counts as nearing resolution. */
@@ -149,12 +162,15 @@ const openOn = (ns: Narrative[], symbol: string) => ns.filter((n) => n.status ==
 
 /** Tag an event with the open narratives on its asset. The flag is "with" or "against" only when every narrative
  * with a view agrees; anything else is "none", with the detail per narrative. */
-export function tagEvent<E extends RadarEvent>(e: E, ns: Narrative[]): E & { narratives: NarrativeTag[]; alignment: Alignment } {
+export function tagEvent<E extends RadarEvent>(e: E, ns: Narrative[], priced?: PricedInLookup): E & { narratives: NarrativeTag[]; alignment: Alignment } {
   const dir = eventDirection(e);
   const tags = openOn(ns, e.coin).map((n): NarrativeTag => {
     const expected = expectedMove(n, e.coin);
     const alignment: Alignment = dir && expected ? (dir === expected ? "with" : "against") : "none";
-    return { slug: n.slug, title: n.title, odds: n.odds, horizon: n.horizon ?? null, expected, expectedBy: n.expectedBy ?? null, alignment };
+    const tag: NarrativeTag = { slug: n.slug, title: n.title, odds: n.odds, horizon: n.horizon ?? null, expected, expectedBy: n.expectedBy ?? null, alignment };
+    if (!priced) return tag;
+    const seen = firstSeenOf(n.history);
+    return { ...tag, firstSeen: seen == null ? null : new Date(seen).toISOString(), pricedIn: seen == null ? null : priced(e.coin, seen) };
   });
   const views = new Set(tags.map((t) => t.alignment).filter((a) => a !== "none"));
   const alignment: Alignment = views.size === 1 ? [...views][0]! : "none";

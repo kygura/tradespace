@@ -3,7 +3,7 @@ import { sweepRead } from "../levels.ts";
 import { aprFromHourly, atr, median, robustSigma, round, spanReturns, zRobust } from "../stats.ts";
 import type { Bar, OiPoint } from "../types.ts";
 import { clustersOf, estimateMap } from "./clusters.ts";
-import { trapOf } from "./trap.ts";
+import { fundingOiBuild, trapOf } from "./trap.ts";
 import type { CoinRaw, CoinSnapshot, Crowd, Moves, Zone, ZoneRead } from "./types.ts";
 
 const M = 60_000;
@@ -289,6 +289,27 @@ export function crowdOf(fundingHourly: number, fundingHist: number[] | null | un
   return { fundingPctile: pctile(fh, fundingHourly), fundingZ: fz == null ? null : round(fz, 2), oiPctile: pctile(oh, oh.at(-1)!), z24h, hours: { funding: fh.length, oi: oh.length } };
 }
 
+/** Robust z of the latest 24h log change of hourly OI (coins) against the 24h changes ending at every earlier hour of
+ * the series (hypertrade's OI 24h z in its flow detectors, on the 7 days the watch holds). Null below MIN_SAMPLES of
+ * them or when the last point has no sample 24h before it. Pure. */
+export function oiChangeZ24h(oi1h: OiPoint[] | null | undefined): number | null {
+  const pts = (oi1h ?? []).filter((p) => p.oi > 0);
+  const at = new Map(pts.map((p) => [Math.floor(p.t / H) * H, p.oi]));
+  const chg = (t: number) => {
+    const a = at.get(t - 24 * H), b = at.get(t);
+    return a && b ? Math.log(b / a) : null;
+  };
+  const last = pts.at(-1);
+  if (!last) return null;
+  const end = Math.floor(last.t / H) * H;
+  const x = chg(end);
+  if (x == null) return null;
+  const hist = [...at.keys()].filter((t) => t < end).flatMap((t) => chg(t) ?? []);
+  // A 0.1% floor keeps a flat week of OI from turning any change into tens of sigmas.
+  const z = zRobust(x, hist, 1e-3, MIN_SAMPLES);
+  return z == null ? null : round(z, 2);
+}
+
 /** `market`: the coin the residual is read against and its raw this tick (raw null when it did not answer); null for a
  * market itself (BTC, the equity index). `session`: the bar z is read by US session (sessionBarZ; equities). */
 export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: number, market: { coin: string; raw: CoinRaw | null } | null = null, session = false): Omit<CoinSnapshot, "sweeps"> {
@@ -347,6 +368,7 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
     moves,
     crowd: crowdOf(raw.hlFundingHourly, raw.fundingHist, raw.cexOi1h, moves.z.h24),
     trap: trapOf({ bars1h: raw.bars1h, mark, now, oiChangePct: oi.h24, fundingHist: raw.fundingHist, premiumHist: raw.premiumHist }),
+    fundingOiBuild: fundingOiBuild({ fundingApr: hlApr, oiPct24h: oi.h24, oiZ24h: oiChangeZ24h(raw.cexOi1h), pricePct24h: priceChange(raw.bars1h, mark, 24 * H, now), priceZ24h: moves.z.h24 }),
     ...(raw.sources ? { sources: raw.sources } : {}),
   };
 }

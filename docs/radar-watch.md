@@ -315,6 +315,13 @@ Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR
   `facts.trap` (score, label, regime, the components that scored as reasons), on `move_2sigma` and `crowded_asymmetry`
   events. Same numbers as hypertrade's `rallyDiagnostics` on the same inputs (`test/breadth.test.ts`); its funding and
   premium bases are the 7 days the watch holds, not 30.
+- **Funding and OI build** (`fundingOiBuild`, `src/watch/trap.ts`): hypertrade's `negative_funding_oi_build` flow
+  detector and its mirror. Shorts: HL funding below zero, OI's 24h change at least 1 robust z of its 24h changes over
+  the 7 hourly days (coins), the 24h move z at least −0.5: shorts paying and adding while price will not fall, the
+  squeeze precondition. Longs, symmetric around HL's interest leg (10.95% APR): funding above twice it, the same OI
+  build, the 24h move z at most +0.5 (`positive_funding_oi_build`, flush fuel; hypertrade has no mirror). `crowd` is
+  the side paying and adding; `degraded` when the OI or price leg could not be read. A snapshot fact only: it fires
+  nothing.
 - **Trapped-side map** (`forced`, `src/watch/forced.ts`, spec in `docs/timing-spec.md`): who is crowded and what
   forces them out. `trappedSide` (long, short or none) and `crowding` 0-1 come from a weighted mean of HL funding
   against `forced.fundingExtremeApr`, its 7-day percentile, the trap score's flow regime, the Binance account L/S (half
@@ -431,7 +438,7 @@ and cooldown; the log keeps 7 days. The numbers below are the defaults; `config.
 | `sweep_a`, `sweep_b` | that step | medium | once per sweep |
 | `sweep_c` | step c | high if b is in | once per sweep |
 | `sweep_abc` | all three | high | once per sweep |
-| `oi_drop` | OI down `oiDropPct` (4%) in 1h or 4h | high at `oiDropHighPct` (10%) | 2 h |
+| `oi_drop` | OI down `oiDropPct` (4%) in 1h or 4h. `facts.flushed` (hypertrade's `oi_flush` side): price down over the window = longs flushed, up = shorts flushed, null when the move is under 0.5 × 1h ATR × √hours (`facts.flatBelowPct`) or unknown; `facts.pricePct` is the move used | high at `oiDropHighPct` (10%) | 2 h |
 | `funding_extreme` | funding `fundingApr` (40% APR) either way | high at `fundingHighApr` (100%) | 4 h |
 | `funding_spread` | venues `fundingSpreadApr` (25%) apart | low | 8 h |
 | `move_2sigma` | last 15m or 1h bar at `moveZ` (3σ) of its own recent moves (equities by session, above) | high at `moveHighZ` (5σ) **and**, for every coin but BTC and `XYZ100`, the same bar's residual vs its market at `moveResidHighZ` (4σ, same sign); medium needs `moveResidZ` (2.4σ); below it the move is low (the market carried it: one BTC event, not one per coin); without a residual, medium at most. Cuts set from the replay below | 1 h |
@@ -450,7 +457,11 @@ ratio): the tick lists events by severity, then by `pastCut`.
 Every event also carries `narratives` (the open ones on its asset, each with its odds, the move it expects and the
 event's `alignment` to it) and an overall `alignment`: `with` or `against` when every narrative with a view agrees,
 else `none`. Edges, sweeps, level sweeps, lines and 2σ moves have a direction; funding, OI and liquidation readings
-are positioning and get `none` (that's what `narrative_crowded` is for).
+are positioning and get `none` (that's what `narrative_crowded` is for). Each tag also carries `firstSeen` (the
+narrative's earliest history line) and `pricedIn` (`src/watch/priced-in.ts`, hypertrade's priced-in check):
+`{pricePct, oiPct, since}`, price and Hyperliquid OI in coins on the event's coin from the open of the 1h bar that
+contains first-seen (`since`) to now. Null when the 45 days of 1h bars do not reach back that far; `oiPct` null when no
+OI sample (the 25h ring, then the hourly 7 days) sits within 20 minutes of `since`.
 
 ## Replay and fire rates
 
@@ -733,5 +744,6 @@ insolvency, bankruptcy, withdrawals halted, trading halt, circuit breaker, emerg
 invasion, missile strike, blockade, embargo, delisting, seized, outage, and quantum only together with encryption,
 cryptography or bitcoin. Words that headline every day ("crash", "plunges", "tariffs") are left out. A new shock title
 under 45 minutes old queues one high `wire_shock` desk item (its headlines in `detail`), at most one per 30 minutes;
-the first read after a restart only learns what is already out. Like a high `desk_wake`, it wakes the routine past the
+the first read after a restart only learns what is already out. Each headline carries `pricedIn` by coin: BTC, plus
+any watched coin the title names by symbol (up to 4), measured as on narrative tags from the headline's own time. Like a high `desk_wake`, it wakes the routine past the
 10-minute floor instead of the hour gap, quiet hours included. No model reads the feeds.

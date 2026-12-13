@@ -205,3 +205,53 @@ export function trapBrief(t: Trap | null | undefined): { score: number; label: T
   if (!t) return null;
   return { score: t.score, label: t.label, regime: t.regime, windowH: t.windowH, reasons: t.components.filter((c) => c.points > 0).map((c) => `${c.name} ${c.points}/${c.max}: ${c.note}`) };
 }
+
+/** Hyperliquid's funding when the premium is zero: the interest leg, 0.01% per 8h, annualized (%). */
+export const HL_BASE_APR = 0.0001 / 8 * 24 * 365 * 100;
+
+/** One side paying funding and still adding while price refuses to go its way: hypertrade's negative_funding_oi_build
+ * (src/server/intel/flows.ts), shorts paying and adding, the precondition for a squeeze; and its mirror, which
+ * hypertrade lacks: longs paying above the interest leg and adding, the precondition for a flush. `crowd` is the side
+ * paying and adding. `degraded` when a condition could not be read (OI or price history too short): the outcome is
+ * unknown, never a false negative, as hypertrade's flags. Informational only: never fires or gates anything. */
+export type FundingOiBuild = {
+  label: "negative_funding_oi_build" | "positive_funding_oi_build";
+  crowd: "long" | "short";
+  fundingApr: number;
+  oiPct24h: number | null;
+  oiZ24h: number | null;
+  pricePct24h: number | null;
+  priceZ24h: number | null;
+  degraded: boolean;
+  note: string;
+};
+
+/** OI 24h robust z from hypertrade's flow detectors: an OI build is z ≥ 1. */
+export const OI_BUILD_Z = 1;
+/** The price leg: the 24h move in the crowd's favour no more than this many robust sigmas (hypertrade: z ≥ −0.5 for
+ * shorts; the mirror ≤ +0.5 for longs). */
+export const BUILD_MAX_FOLLOW_Z = 0.5;
+
+/** Pure. Shorts: funding below zero (below the interest leg by more than the leg itself). Longs, symmetric around HL's
+ * interest leg: funding above twice it. Null when a condition is false. */
+export function fundingOiBuild(i: { fundingApr: number; oiPct24h: number | null; oiZ24h: number | null; pricePct24h: number | null; priceZ24h: number | null }): FundingOiBuild | null {
+  const crowd = i.fundingApr < 0 ? "short" : i.fundingApr > 2 * HL_BASE_APR ? "long" : null;
+  if (!crowd || !Number.isFinite(i.fundingApr)) return null;
+  const dir = crowd === "long" ? 1 : -1;
+  const conds = [i.oiZ24h == null ? null : i.oiZ24h >= OI_BUILD_Z, i.priceZ24h == null ? null : dir * i.priceZ24h <= BUILD_MAX_FOLLOW_Z];
+  if (conds.includes(false)) return null;
+  const pays = crowd === "short" ? "shorts paying" : "longs paying above the interest leg";
+  const fuel = crowd === "short" ? "short-squeeze fuel" : "long-flush fuel";
+  const r = (x: number | null, d = 2) => (x == null ? null : round(x, d));
+  return {
+    label: crowd === "short" ? "negative_funding_oi_build" : "positive_funding_oi_build",
+    crowd,
+    fundingApr: round(i.fundingApr, 2),
+    oiPct24h: r(i.oiPct24h),
+    oiZ24h: r(i.oiZ24h),
+    pricePct24h: r(i.pricePct24h),
+    priceZ24h: r(i.priceZ24h),
+    degraded: conds.includes(null),
+    note: `funding ${fmt(i.fundingApr)}% APR (${pays}), OI 24h ${fmt(i.oiPct24h)}% (z ${fmt(i.oiZ24h)}), price 24h ${fmt(i.pricePct24h)}% (z ${fmt(i.priceZ24h)}): ${fuel}${conds.includes(null) ? " (a leg unread)" : ""}`,
+  };
+}
