@@ -45,7 +45,7 @@ import { createWatch, watchStateDir } from "../watch/service.ts";
 import { deskHttp, DESK_PREFIX } from "./desk-http.ts";
 import { chainEveryMin, chainOn, chainTick } from "../chain/index.ts";
 import { LOOPS, OPT_IN_LOOPS, type LoopName } from "./lease.ts";
-import { createStops, historyOf, stopsConfig } from "../stops/loop.ts";
+import { createStops, historyOf, liqHistoryOf, stopsConfig, type LiqLatestCoin } from "../stops/loop.ts";
 import { StopStore } from "../stops/store.ts";
 import type { GradeCache } from "../desk/grade.ts";
 import { GradeStore, gradesDbPath } from "../desk/grade-store.ts";
@@ -138,13 +138,16 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     run: slotLoop({ times: parseTimes(spec), nextRun, onStart, job: () => cron(path) }),
   });
 
+  // The stops loop's measured liquidation maps, handed to the watch in memory (no store read): see src/watch/forced.ts
+  // pickClusters. Null until the stops loop's first pass, or when it isn't run here.
+  let liqLatest: LiqLatestCoin[] | null = null;
   if (loops.has("watch")) {
     const intervalMs = Math.max(60, Number(env.RADAR_INTERVAL_SEC) || 300) * 1000;
     specs.push({
       name: "watch",
       staleMs: 3 * intervalMs + 5 * 60_000,
       async run(ctx: LoopCtx) {
-        const w = createWatch(env, { log: (m) => ctx.log(m) });
+        const w = createWatch(env, { log: (m) => ctx.log(m), measuredLiq: () => liqLatest });
         await w.refreshControl();
         ctx.log(w.describe());
         for (;;) {
@@ -227,7 +230,15 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
       name: "stops",
       staleMs: 10 * 60_000,
       async run(ctx) {
-        await createStops({ store: openStops(), cfg: stopsCfg, kv: kv.kind === "memory" ? null : kv, log: (m) => ctx.log(m) }).run(ctx);
+        await createStops({
+          store: openStops(),
+          cfg: stopsCfg,
+          kv: kv.kind === "memory" ? null : kv,
+          log: (m) => ctx.log(m),
+          onLiq: (l) => {
+            liqLatest = l;
+          },
+        }).run(ctx);
       },
     });
   }
@@ -254,7 +265,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     return gradeStore;
   };
   const setupGrades: GradeCache = { get: (id) => grades()?.get(id) ?? null, put: (g) => grades()?.put(g), finals: (since) => grades()?.finals(since) ?? [] };
-  app = createApp({ env, journal, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, runs: (l) => sup.runs(l), stopsHistory: stopsCfg ? (coin, limit) => historyOf(openStops(), coin, limit) : undefined, setupGrades } });
+  app = createApp({ env, journal, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, runs: (l) => sup.runs(l), stopsHistory: stopsCfg ? (coin, limit) => historyOf(openStops(), coin, limit) : undefined, liqHistory: stopsCfg ? (coin, limit) => liqHistoryOf(openStops(), coin, limit) : undefined, setupGrades } });
 
   const staticDir = env.SERVER_STATIC_DIR?.trim() || "vercel-static";
   const fileAt = (p: string): string | null => {

@@ -1,8 +1,10 @@
 // The stop map's store (docs/stops.md): one SQLite file on the server's volume (STOPS_DB, /data/stops/stops.db on Ample).
-// bun:sqlite is built into Bun: no dependency, no database service, $0. Three tables:
-//   addresses   every wallet seen trading the tracked coins, with its crawl state
-//   positions   the latest polled position per (address, coin), tracked coins only
-//   snapshots   one stop map per coin every cycle (15 min): the 25 bp cells, mark, OI and coverage
+// bun:sqlite is built into Bun: no dependency, no database service, $0. Four tables:
+//   addresses      every wallet seen trading the tracked coins, with its crawl state
+//   positions      the latest polled position per (address, coin), tracked coins only
+//   snapshots      one stop map per coin every cycle (15 min): the 25 bp cells, mark, OI and coverage
+//   liq_snapshots  one measured liquidation map per coin every cycle, from positions.liq_px (src/stops/liqmap.ts)
+// Every table is CREATE IF NOT EXISTS, so a file from before a table existed gains it on open with its data kept.
 // Old snapshots go after STOPS_RETENTION_DAYS, idle wallets after 14 days unseen, and the file is held under
 // STOPS_MAX_MB by dropping the oldest snapshots first. Nothing here is mirrored to the shared store: a fresh host starts
 // an empty map and fills it within a cycle or two.
@@ -27,6 +29,25 @@ export interface Snapshot {
   stopWalletsUsd: number;
   /** Notional of every fresh crawled position in this coin. */
   trackedUsd: number;
+}
+
+/** One measured liquidation map: the crawled positions' liquidation prices on the 25 bp grid, with their coverage. */
+export interface LiqSnapshot {
+  coin: string;
+  /** ms */
+  ts: number;
+  mark: number;
+  /** Open interest in coins at the snapshot. */
+  oi: number;
+  bucketBps: number;
+  cells: Cell[];
+  /** Fresh crawled positions in the coin, and the wallets holding them. */
+  positions: number;
+  wallets: number;
+  /** Their notional, liquidation price or not. */
+  trackedUsd: number;
+  pollAgeP50Sec: number | null;
+  pollAgeP90Sec: number | null;
 }
 
 const IDLE_DROP_MS = 14 * 86_400_000;
@@ -77,6 +98,21 @@ export class StopStore {
         PRIMARY KEY (coin, ts)
       );
       CREATE INDEX IF NOT EXISTS snapshots_ts ON snapshots (ts);
+      CREATE TABLE IF NOT EXISTS liq_snapshots (
+        coin             TEXT NOT NULL,
+        ts               INTEGER NOT NULL,
+        mark             REAL NOT NULL,
+        oi               REAL NOT NULL,
+        bucket_bps       REAL NOT NULL,
+        cells            TEXT NOT NULL,
+        positions        INTEGER NOT NULL,
+        wallets          INTEGER NOT NULL,
+        tracked_usd      REAL NOT NULL,
+        poll_age_p50     REAL,
+        poll_age_p90     REAL,
+        PRIMARY KEY (coin, ts)
+      );
+      CREATE INDEX IF NOT EXISTS liq_snapshots_ts ON liq_snapshots (ts);
     `);
   }
 
@@ -133,12 +169,14 @@ export class StopStore {
     })();
   }
 
-  /** Positions polled after `since` (ms), for the order pass and coverage. */
-  positions(since: number): Array<{ address: string; coin: string; szi: number; positionValue: number }> {
+  /** Positions polled after `since` (ms), for the order pass, the liquidation map and coverage. */
+  positions(since: number): Array<{ address: string; coin: string; szi: number; positionValue: number; liqPx: number | null; polledAt: number }> {
     return this.db
-      .query<{ address: string; coin: string; szi: number; position_value: number }, [number]>("SELECT address, coin, szi, position_value FROM positions WHERE polled_at >= ?")
+      .query<{ address: string; coin: string; szi: number; position_value: number; liq_px: number | null; polled_at: number }, [number]>(
+        "SELECT address, coin, szi, position_value, liq_px, polled_at FROM positions WHERE polled_at >= ?",
+      )
       .all(since)
-      .map((r) => ({ address: r.address, coin: r.coin, szi: r.szi, positionValue: r.position_value }));
+      .map((r) => ({ address: r.address, coin: r.coin, szi: r.szi, positionValue: r.position_value, liqPx: r.liq_px, polledAt: r.polled_at }));
   }
 
   saveSnapshots(rows: Snapshot[]): void {
@@ -147,9 +185,7 @@ export class StopStore {
     );
     this.db.transaction(() => {
       for (const s of rows) {
-        // Cells as [idx, longUsd, shortUsd]: bounds follow from idx and bucket_bps, so the file stays small.
-        const cells = JSON.stringify(s.cells.map((c) => [c.idx, Math.round(c.longUsd), Math.round(c.shortUsd)]));
-        q.run(s.coin, s.ts, s.mark, s.oi, s.bucketBps, cells, s.wallets, s.stopWalletsUsd, s.trackedUsd);
+        q.run(s.coin, s.ts, s.mark, s.oi, s.bucketBps, packCells(s.cells), s.wallets, s.stopWalletsUsd, s.trackedUsd);
       }
     })();
   }
@@ -161,14 +197,49 @@ export class StopStore {
         "SELECT * FROM snapshots WHERE coin = ? AND ts < ? ORDER BY ts DESC LIMIT ?",
       )
       .all(coin, before ?? Number.MAX_SAFE_INTEGER, Math.max(1, Math.min(2000, limit)));
-    return rows.map((r) => {
-      const bps = r.bucket_bps;
-      const cells = (JSON.parse(r.cells) as Array<[number, number, number]>).map(([idx, longUsd, shortUsd]) => {
-        const k = 1 + bps / 1e4;
-        return { idx, priceLo: k ** idx, priceHi: k ** (idx + 1), longUsd, shortUsd };
-      });
-      return { coin: r.coin, ts: r.ts, mark: r.mark, oi: r.oi, bucketBps: bps, cells, wallets: r.wallets, stopWalletsUsd: r.stop_wallets_usd, trackedUsd: r.tracked_usd };
-    });
+    return rows.map((r) => ({
+      coin: r.coin,
+      ts: r.ts,
+      mark: r.mark,
+      oi: r.oi,
+      bucketBps: r.bucket_bps,
+      cells: unpackCells(r.cells, r.bucket_bps),
+      wallets: r.wallets,
+      stopWalletsUsd: r.stop_wallets_usd,
+      trackedUsd: r.tracked_usd,
+    }));
+  }
+
+  saveLiqSnapshots(rows: LiqSnapshot[]): void {
+    const q = this.db.prepare(
+      "INSERT OR REPLACE INTO liq_snapshots (coin, ts, mark, oi, bucket_bps, cells, positions, wallets, tracked_usd, poll_age_p50, poll_age_p90) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    this.db.transaction(() => {
+      for (const s of rows) q.run(s.coin, s.ts, s.mark, s.oi, s.bucketBps, packCells(s.cells), s.positions, s.wallets, s.trackedUsd, s.pollAgeP50Sec, s.pollAgeP90Sec);
+    })();
+  }
+
+  /** Measured liquidation maps, newest first, at most `limit`, optionally before `before` (ms). */
+  liqSnapshots(coin: string, limit = 1, before?: number): LiqSnapshot[] {
+    const rows = this.db
+      .query<
+        { coin: string; ts: number; mark: number; oi: number; bucket_bps: number; cells: string; positions: number; wallets: number; tracked_usd: number; poll_age_p50: number | null; poll_age_p90: number | null },
+        [string, number, number]
+      >("SELECT * FROM liq_snapshots WHERE coin = ? AND ts < ? ORDER BY ts DESC LIMIT ?")
+      .all(coin, before ?? Number.MAX_SAFE_INTEGER, Math.max(1, Math.min(2000, limit)));
+    return rows.map((r) => ({
+      coin: r.coin,
+      ts: r.ts,
+      mark: r.mark,
+      oi: r.oi,
+      bucketBps: r.bucket_bps,
+      cells: unpackCells(r.cells, r.bucket_bps),
+      positions: r.positions,
+      wallets: r.wallets,
+      trackedUsd: r.tracked_usd,
+      pollAgeP50Sec: r.poll_age_p50,
+      pollAgeP90Sec: r.poll_age_p90,
+    }));
   }
 
   /** Bytes on disk (main file plus WAL). */
@@ -189,32 +260,36 @@ export class StopStore {
   }
 
   /**
-   * Retention: snapshots older than `retentionDays`, wallets idle and unseen for 14 days with their positions; then,
-   * while the file is over `maxBytes`, the oldest tenth of snapshots. Returns what went.
+   * Retention: snapshots (stop and liquidation maps) older than `retentionDays`, wallets idle and unseen for 14 days with
+   * their positions; then, while the file is over `maxBytes`, the oldest tenth of snapshots. Returns what went (both
+   * kinds of snapshot counted together).
    */
   prune(now: number, o: { retentionDays: number; maxBytes: number }): { snapshots: number; addresses: number; bytes: number } {
-    let snaps = this.db.prepare("DELETE FROM snapshots WHERE ts < ?").run(now - o.retentionDays * 86_400_000).changes;
+    const cutoff = now - o.retentionDays * 86_400_000;
+    let snaps = this.db.prepare("DELETE FROM snapshots WHERE ts < ?").run(cutoff).changes + this.db.prepare("DELETE FROM liq_snapshots WHERE ts < ?").run(cutoff).changes;
     const idle = this.db.prepare("DELETE FROM addresses WHERE position_count = 0 AND last_seen < ?").run(now - IDLE_DROP_MS).changes;
     this.db.prepare("DELETE FROM positions WHERE address NOT IN (SELECT address FROM addresses)").run();
     this.compact();
     for (let i = 0; i < 10 && this.sizeBytes() > o.maxBytes; i++) {
-      const n = this.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM snapshots").get()?.n ?? 0;
+      const all = "SELECT ts FROM snapshots UNION ALL SELECT ts FROM liq_snapshots";
+      const n = this.db.query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM (${all})`).get()?.n ?? 0;
       if (!n) break;
-      const cut = this.db.query<{ ts: number }, [number]>("SELECT ts FROM snapshots ORDER BY ts ASC LIMIT 1 OFFSET ?").get(Math.max(0, Math.floor(n / 10)));
+      const cut = this.db.query<{ ts: number }, [number]>(`SELECT ts FROM (${all}) ORDER BY ts ASC LIMIT 1 OFFSET ?`).get(Math.max(0, Math.floor(n / 10)));
       if (!cut) break;
-      snaps += this.db.prepare("DELETE FROM snapshots WHERE ts <= ?").run(cut.ts).changes;
+      snaps += this.db.prepare("DELETE FROM snapshots WHERE ts <= ?").run(cut.ts).changes + this.db.prepare("DELETE FROM liq_snapshots WHERE ts <= ?").run(cut.ts).changes;
       this.compact();
     }
     return { snapshots: snaps, addresses: idle, bytes: this.sizeBytes() };
   }
 
-  counts(): { addresses: number; polled: number; positions: number; snapshots: number } {
+  counts(): { addresses: number; polled: number; positions: number; snapshots: number; liqSnapshots: number } {
     const n = (sql: string) => this.db.query<{ n: number }, []>(sql).get()?.n ?? 0;
     return {
       addresses: n("SELECT COUNT(*) AS n FROM addresses"),
       polled: n("SELECT COUNT(*) AS n FROM addresses WHERE polled_at IS NOT NULL"),
       positions: n("SELECT COUNT(*) AS n FROM positions"),
       snapshots: n("SELECT COUNT(*) AS n FROM snapshots"),
+      liqSnapshots: n("SELECT COUNT(*) AS n FROM liq_snapshots"),
     };
   }
 
@@ -227,3 +302,10 @@ export class StopStore {
     if (this.path !== ":memory:") this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   }
 }
+
+// Cells as [idx, longUsd, shortUsd]: bounds follow from idx and bucket_bps, so the file stays small.
+const packCells = (cells: Cell[]) => JSON.stringify(cells.map((c) => [c.idx, Math.round(c.longUsd), Math.round(c.shortUsd)]));
+const unpackCells = (json: string, bps: number): Cell[] => {
+  const k = 1 + bps / 1e4;
+  return (JSON.parse(json) as Array<[number, number, number]>).map(([idx, longUsd, shortUsd]) => ({ idx, priceLo: k ** idx, priceHi: k ** (idx + 1), longUsd, shortUsd }));
+};

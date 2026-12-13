@@ -70,6 +70,20 @@ export type CoinRaw = {
 
 export type Cluster = { priceLo: number; priceHi: number; distancePct: number; notionalUsd: number };
 
+type ClusterSet = { long: Cluster | null; short: Cluster | null; biggestLong: Cluster | null; biggestShort: Cluster | null };
+
+/** One coin's measured liquidation map as the stops loop publishes it (src/stops/loop.ts LiqLatestCoin): the crawled
+ * Hyperliquid positions' liquidation prices, nearest and biggest cluster each side, with coverage. */
+export type MeasuredLiq = ClusterSet & {
+  coin: string;
+  /** When the map was taken (ISO). */
+  at: string;
+  /** Crawled notional over both sides of OI, 0-1; null when OI was unknown. */
+  coverage: number | null;
+  positions: number;
+  trackedUsd: number;
+};
+
 export type ZoneRead = { id: string; label: string; side: Side; lo: number; hi: number; /** % from mark to the nearest edge, 0 inside. */ distPct: number; inside: boolean; order?: Zone["order"]; sweepOdds?: string; overshoot?: string };
 
 export type SweepFlags = {
@@ -133,7 +147,16 @@ export type CoinSnapshot = {
   liq: { venue: string; long1h: number; short1h: number; long4h: number; short4h: number; windowMin: number } | null;
   clusters: {
     /** Modelled from OI added at price and a leverage mix (src/watch/clusters.ts). An estimate, not a position list. */
-    estimated: { long: Cluster | null; short: Cluster | null; biggestLong: Cluster | null; biggestShort: Cluster | null } | null;
+    estimated: ClusterSet | null;
+    /** Measured from crawled positions' liquidation prices (src/stops/liqmap.ts), as the stops loop last published it,
+     * distances re-read at this tick's mark; null when this process holds none (absent on older snapshots). */
+    measured?: (ClusterSet & { at: string; coverage: number | null; positions: number; trackedUsd: number }) | null;
+    /** Which set the trapped-side map reads (forced.ts pickClusters): measured when fresh with coverage at the floor. */
+    use?: "measured" | "estimated" | null;
+    /** "measured: crawled positions, coverage 31%" or "estimated". */
+    source?: string | null;
+    /** Why the measured map was passed over, when there was one. */
+    note?: string | null;
   };
   zones: ZoneRead[];
   sweeps: SweepFlags[];

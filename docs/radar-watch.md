@@ -320,7 +320,9 @@ Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR
   against `forced.fundingExtremeApr`, its 7-day percentile, the trap score's flow regime, the Binance account L/S (half
   weight) and OI built in coins with price over `forced.oiBuildWindow`; a side is trapped from `forced.crowdedAt`.
   `pressure`, nearest first, each with the side forced out, level, distance in 1h ATR and size when known:
-  `liq_cluster` (the estimated map), `stop_pool` (the obvious levels of `src/levels.ts`: equal highs/lows, prior day
+  `liq_cluster` (the measured map from the stops loop's crawled positions when this process runs it, the map is at
+  most `forced.liqMeasuredMaxAge` old and its coverage is at least `forced.liqMeasuredMinCoverage`; otherwise the
+  estimated map; the snapshot's `clusters.use` and `clusters.source` say which, `docs/stops.md`), `stop_pool` (the obvious levels of `src/levels.ts`: equal highs/lows, prior day
   and week, range edges, round numbers; highs are shorts' stops, lows longs'), `funding_cost` (the side paying past
   `forced.fundingCrowdApr` or a 2-sigma funding), `oi_build_at_level` (OI up `forced.oiBuildPct` while price moved one
   way and the mark is still near the extreme), `expiry` and `unlock` (radar/events.json entries of those kinds; an
@@ -617,7 +619,8 @@ gh api -X PUT "repos/kygura/tradespace/contents/$F" -f message="radar: <why>" \
   "narratives": { "nearDays": 7, "crowdLongApr": 30, "crowdShortApr": -5, "crowdLsHigh": 2.5, "crowdLsLow": 0.9 },
   "forced": { "window": "4h", "volumeTf": "1h", "oiBuildWindow": "1d", "eventHorizon": "7d", "crowdedAt": 0.25,
               "fundingCrowdApr": 20, "fundingExtremeApr": 50, "fundingResetFrac": 0.5, "oiBuildPct": 3,
-              "oiBuildNearAtr": 3, "flushUsd": 1000000, "flushOneSided": 0.8, "poolsPerSide": 2 }
+              "oiBuildNearAtr": 3, "flushUsd": 1000000, "flushOneSided": 0.8, "poolsPerSide": 2,
+              "liqMeasuredMinCoverage": 0.25, "liqMeasuredMaxAge": "1h" }
 }
 ```
 

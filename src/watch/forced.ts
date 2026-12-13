@@ -13,7 +13,7 @@ import type { Bar, LiqSummary, OiPoint } from "../types.ts";
 import { pctChange } from "./measure.ts";
 import { src, type Proof, type Src } from "../provenance.ts";
 import type { FlowRegime } from "./trap.ts";
-import type { CoinSnapshot, Side } from "./types.ts";
+import type { Cluster, CoinSnapshot, MeasuredLiq, Side } from "./types.ts";
 
 export type PressureKind = "liq_cluster" | "stop_pool" | "funding_cost" | "oi_build_at_level" | "expiry" | "unlock";
 export type Pressure = {
@@ -65,6 +65,9 @@ export type ForcedFlow = {
  * - oiBuildNearAtr: the build counts only while the mark is within this many 1h ATR of the window's extreme.
  * - flushUsd, flushOneSided: a liquidation flush is at least this much on the trapped side, at least this share of both.
  * - poolsPerSide: stop pools listed per side, nearest first.
+ * - liqMeasuredMinCoverage: the measured liquidation map (crawled positions, src/stops/liqmap.ts) replaces the estimate
+ *   only at or above this coverage of both sides of OI (hypertrade's floor for reading its liqmap, 0.25).
+ * - liqMeasuredMaxAge: and only while it is at most this old (the stops loop maps every 15m).
  */
 export type ForcedConfig = {
   window: string;
@@ -80,6 +83,8 @@ export type ForcedConfig = {
   flushUsd: number;
   flushOneSided: number;
   poolsPerSide: number;
+  liqMeasuredMinCoverage: number;
+  liqMeasuredMaxAge: string;
 };
 
 export const DEFAULT_FORCED: ForcedConfig = {
@@ -96,10 +101,12 @@ export const DEFAULT_FORCED: ForcedConfig = {
   flushUsd: 1_000_000,
   flushOneSided: 0.8,
   poolsPerSide: 2,
+  liqMeasuredMinCoverage: 0.25,
+  liqMeasuredMaxAge: "1h",
 };
 
 /** Bounds for radar/config.json (src/watch/config.ts): a typo can't make every coin read as trapped. */
-export const FORCED_RANGE: Record<Exclude<keyof ForcedConfig, "window" | "volumeTf" | "oiBuildWindow" | "eventHorizon">, [number, number]> = {
+export const FORCED_RANGE: Record<Exclude<keyof ForcedConfig, "window" | "volumeTf" | "oiBuildWindow" | "eventHorizon" | "liqMeasuredMaxAge">, [number, number]> = {
   crowdedAt: [0.05, 0.95],
   fundingCrowdApr: [1, 1000],
   fundingExtremeApr: [5, 5000],
@@ -109,13 +116,15 @@ export const FORCED_RANGE: Record<Exclude<keyof ForcedConfig, "window" | "volume
   flushUsd: [10_000, 1e10],
   flushOneSided: [0.5, 1],
   poolsPerSide: [0, 6],
+  liqMeasuredMinCoverage: [0, 1],
 };
 /** Allowed timeframes per window key, in minutes. */
-export const FORCED_TF_RANGE: Record<"window" | "volumeTf" | "oiBuildWindow" | "eventHorizon", [number, number]> = {
+export const FORCED_TF_RANGE: Record<"window" | "volumeTf" | "oiBuildWindow" | "eventHorizon" | "liqMeasuredMaxAge", [number, number]> = {
   window: [15, 1440],
   volumeTf: [15, 240],
   oiBuildWindow: [60, 1440],
   eventHorizon: [60, 30 * 1440],
+  liqMeasuredMaxAge: [15, 1440],
 };
 
 const M = 60_000;
@@ -205,6 +214,46 @@ function oiBuild(i: ForcedInput, cfg: ForcedConfig): { oiPct: number; dir: "up" 
   return { oiPct, dir: priceChg > 0 ? "up" : "down", hi: Math.max(...bars.map((b) => b.h), i.snap.mark), lo: Math.min(...bars.map((b) => b.l), i.snap.mark), priceChg, src: s };
 }
 
+/**
+ * Which liquidation clusters the snapshot carries and the map reads. The measured map (crawled positions) wins when it
+ * is at most liqMeasuredMaxAge old and its coverage is at least liqMeasuredMinCoverage; otherwise the estimate stays.
+ * Measured distances are re-read at this tick's mark, and a cluster price has since traded through is dropped.
+ */
+export function pickClusters(estimated: CoinSnapshot["clusters"]["estimated"], measured: MeasuredLiq | null | undefined, mark: number, now: number, cfg: ForcedConfig = DEFAULT_FORCED): CoinSnapshot["clusters"] {
+  const est = { estimated, use: estimated ? ("estimated" as const) : null, source: estimated ? "estimated" : null };
+  if (!measured) return { ...est, measured: null, note: null };
+  const at = Date.parse(measured.at);
+  const re = (c: Cluster | null, side: Side): Cluster | null => {
+    if (!c || !(mark > 0)) return null;
+    const edge = side === "long" ? c.priceHi : c.priceLo;
+    if (side === "long" ? edge > mark : edge < mark) return null;
+    return { ...c, distancePct: round((Math.abs(mark - edge) / mark) * 100, 2) };
+  };
+  const m = {
+    long: re(measured.long, "long"),
+    short: re(measured.short, "short"),
+    biggestLong: re(measured.biggestLong, "long"),
+    biggestShort: re(measured.biggestShort, "short"),
+    at: measured.at,
+    coverage: measured.coverage,
+    positions: measured.positions,
+    trackedUsd: measured.trackedUsd,
+  };
+  const maxAge = msOf(cfg.liqMeasuredMaxAge, DEFAULT_FORCED.liqMeasuredMaxAge);
+  const covPct = (x: number) => `${round(x * 100, 1)}%`;
+  const note = !Number.isFinite(at)
+    ? "measured map has no time"
+    : now - at > maxAge
+      ? `measured map ${Math.round((now - at) / M)}m old, over ${cfg.liqMeasuredMaxAge}`
+      : m.coverage == null
+        ? "measured map coverage unknown"
+        : m.coverage < cfg.liqMeasuredMinCoverage
+          ? `measured coverage ${covPct(m.coverage)}, under ${covPct(cfg.liqMeasuredMinCoverage)}`
+          : null;
+  if (note) return { ...est, measured: m, note };
+  return { estimated, measured: m, use: "measured", source: `measured: crawled positions, coverage ${covPct(m.coverage!)}`, note: null };
+}
+
 /** The forced-flow map for one coin. */
 export function forcedOf(i: ForcedInput, cfg: ForcedConfig = DEFAULT_FORCED): ForcedFlow {
   const { snap: s, now } = i;
@@ -217,15 +266,24 @@ export function forcedOf(i: ForcedInput, cfg: ForcedConfig = DEFAULT_FORCED): Fo
   const pressure: Pressure[] = [];
   const add = (p: Pressure) => pressure.push(Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) as Pressure);
 
-  // Liquidation clusters: the estimated map (longs' liquidations below the mark, shorts' above).
-  const cl = s.clusters.estimated;
+  // Liquidation clusters (longs' liquidations below the mark, shorts' above): the measured map when the snapshot chose
+  // it (pickClusters), else the estimate. Each item says which.
+  const meas = s.clusters.use === "measured" ? (s.clusters.measured ?? null) : null;
+  const cl = meas ?? s.clusters.estimated;
   if (cl) {
     const seen = new Set<number>();
+    const cov = meas?.coverage != null ? `${round(meas.coverage * 100, 1)}%` : "unknown";
     for (const [c, side, which] of [[cl.long, "long", "nearest"], [cl.biggestLong, "long", "biggest"], [cl.short, "short", "nearest"], [cl.biggestShort, "short", "biggest"]] as const) {
       if (!c || seen.has(c.priceLo)) continue;
       seen.add(c.priceLo);
       const level = (c.priceLo + c.priceHi) / 2;
-      add({ kind: "liq_cluster", side, level: Number(px(level)), distanceAtr: dist(level), sizeUsd: Math.round(c.notionalUsd), note: `${which} estimated ${side} liquidations ${px(c.priceLo)}-${px(c.priceHi)}, ~${usd(c.notionalUsd)}`, src: [src(`estimated liquidation cluster ${c.priceLo}-${c.priceHi} USD notional, modelled from OI added at price (clusters.ts)`, "hyperliquid", at, Math.round(c.notionalUsd))] });
+      const note = meas
+        ? `${which} measured ${side} liquidations ${px(c.priceLo)}-${px(c.priceHi)}, ${usd(c.notionalUsd)} (crawled positions, coverage ${cov})`
+        : `${which} estimated ${side} liquidations ${px(c.priceLo)}-${px(c.priceHi)}, ~${usd(c.notionalUsd)}`;
+      const proof = meas
+        ? src(`measured liquidation cluster ${c.priceLo}-${c.priceHi} USD notional, summed from ${meas.positions} crawled positions' liquidation prices, coverage ${cov} of both sides of OI (src/stops/liqmap.ts)`, "hyperliquid", meas.at, Math.round(c.notionalUsd))
+        : src(`estimated liquidation cluster ${c.priceLo}-${c.priceHi} USD notional, modelled from OI added at price (clusters.ts)`, "hyperliquid", at, Math.round(c.notionalUsd));
+      add({ kind: "liq_cluster", side, level: Number(px(level)), distanceAtr: dist(level), sizeUsd: Math.round(c.notionalUsd), note, src: [proof] });
     }
   }
 
