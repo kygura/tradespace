@@ -5,8 +5,9 @@ building. Nothing here is queued work until the owner says so.
 
 ## 1. Stop map: where other traders' stops rest (Dec 2026)
 
-**Status:** proposed. **Recommendation:** read a ready-made feed for BTC first, record it for 2 to 4 weeks, and grade
-it before building anything. If it holds up, port hypertrade's crawler onto the Ample server. Don't run our own node.
+**Status:** built as option B (hypertrade's crawler as the `stops` server loop, PR #104; measured liquidation map in
+PR #108). How it runs now is in `docs/stops.md`. The rest of this entry is the original proposal, kept for its options
+and costs.
 
 ### What it is
 
