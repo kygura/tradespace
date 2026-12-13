@@ -50,16 +50,16 @@ from inside the process (a promise can't be stopped): it shows as stale; restart
 
 ## The desk's owner commands from the phone
 
-The same commands as `bun run desk <cmd>`, behind `JOURNAL_PASSWORD`: the web page's session cookie, or Basic auth with
+The same commands as `bun run desk <cmd>`, behind `APP_PASSWORD`: the web page's session cookie, or Basic auth with
 any user name and the password (an iOS Shortcut's "Get contents of URL" can send either). Fields as JSON, a form body or
 the query string; `?format=text` answers one plain line.
 
 ```bash
-curl -u me:$JOURNAL_PASSWORD "$URL/api/desk/status?format=text"
+curl -u me:$APP_PASSWORD "$URL/api/desk/status?format=text"
 ```
 
 ```bash
-curl -u me:$JOURNAL_PASSWORD "$URL/api/desk/fill?format=text" -d ticket=T1A2B3 -d price=90150
+curl -u me:$APP_PASSWORD "$URL/api/desk/fill?format=text" -d ticket=T1A2B3 -d price=90150
 ```
 
 | Command | Method | Fields |
@@ -72,7 +72,7 @@ curl -u me:$JOURNAL_PASSWORD "$URL/api/desk/fill?format=text" -d ticket=T1A2B3 -
 | `/api/desk/balance` | POST | `account`, `balance`, `equity` |
 
 400 for a refusal the ledger names (no such ticket, a missing price, an unknown account), 503 when the `desk` loop is
-not on this server. With no `JOURNAL_PASSWORD` there is no owner and every command is refused (403).
+not on this server. With no `APP_PASSWORD` there is no owner and every command is refused (403).
 
 ## State: the store, not the disk
 
@@ -108,12 +108,12 @@ sensitive and Fly secrets are write-only, so no tool can copy them across.
 
 | Variable | For |
 |---|---|
-| `JOURNAL_PASSWORD` | required off localhost: the site, the desk's commands |
+| `APP_PASSWORD` | required off localhost: the site, the desk's commands. `JOURNAL_PASSWORD`, its old name, is still read when `APP_PASSWORD` is unset |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | the store (Upstash `tradespace-kv`, REST tab). Without them: files, no leases, no mirror |
 | `PORT`, `HOST`, `PUBLIC_URL`, `SERVER_PING_SECONDS` | HTTP; `PUBLIC_URL` makes the server ping its own `/healthz` every 25 s so a host that pauses idle servers (Ample) keeps it awake |
 | `SERVER_LOOPS`, `SERVER_NAME`, `SERVER_LEASES=off`, `SERVER_STATIC_DIR` | loops, the name in leases and `/healthz`, leases off (never in production), the frontend's folder |
 | `SERVER_WEB_URL` | where a page goes when this host has no frontend built (`SERVER_STATIC_DIR` empty): a 302 to the same path there. Default the Vercel site `https://tradespace-projects-8bb1.vercel.app`; `off` keeps the 404. `/api/*` and `/healthz` are never redirected |
-| `SERVER_SECRETS_FILE` | owner secrets set from the browser at `/setup/propr-key` (Basic auth with `JOURNAL_PASSWORD`, one password field, one time): `PROPR_API_KEY` only, AES-256-GCM with a key derived from `JOURNAL_PASSWORD`, file mode 600. Default `<DESK_STATE_DIR>/../secrets/secrets.enc` (`/data/secrets/secrets.enc` on Ample). Read at boot for names the env leaves unset; under systemd a save restarts the process. A changed `JOURNAL_PASSWORD` makes the file unreadable (ignored) |
+| `SERVER_SECRETS_FILE` | owner secrets set from the browser at `/setup/propr-key` (Basic auth with `APP_PASSWORD`, one password field, one time): `PROPR_API_KEY` only, AES-256-GCM with a key derived from `APP_PASSWORD`, file mode 600. Default `<DESK_STATE_DIR>/../secrets/secrets.enc` (`/data/secrets/secrets.enc` on Ample). Read at boot for names the env leaves unset; under systemd a save restarts the process. A changed `APP_PASSWORD` makes the file unreadable (ignored) |
 | `SERVER_SETUP_LINK`, `SERVER_SETUP_LINK_UNTIL` | a temporary link to that page with no password: `/setup/propr-key?link=<token>` (24+ characters) until the ISO time, for one save, which may replace a stored key; a used token is remembered in the secrets file |
 | `CRON_SECRET` | optional here (the loops call the routes in-process with a random one); set it if anything outside should call `/api/cron/*` |
 | `SCAN_TIMES`, `SCAN_ON_START`, `CRON_EXECUTE`, `PROPR_LIVE`, `EVAL_REFRESH`, `CYCLE` | the scan, as on Vercel (`api/server.ts`) |
@@ -144,7 +144,7 @@ The existing server (`srv_00956470`) already has a checkout at `/srv/tradespace`
    cd /srv/tradespace && git fetch -q origin main && git reset --hard origin/main && bun install --frozen-lockfile
    ```
    Optional, to serve the frontend from here too: `bun run build:web` in the same folder.
-2. **Secrets**: the owner sets them on the service (table above), at least `JOURNAL_PASSWORD`, `KV_REST_API_URL`,
+2. **Secrets**: the owner sets them on the service (table above), at least `APP_PASSWORD`, `KV_REST_API_URL`,
    `KV_REST_API_TOKEN`; then `ANTHROPIC_API_KEY`, `CLAUDE_ROUTINE_TOKEN` as each loop moves. `RADAR_GITHUB_TOKEN` is
    not needed: `RADAR_PUBLIC_READ=1` reads the settings live without it, and it is only for writing signal files.
 3. **Start** with `ample_service_start`: directory `/srv/tradespace`, command `bun run server`, public, env

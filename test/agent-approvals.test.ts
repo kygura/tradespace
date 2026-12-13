@@ -72,7 +72,7 @@ async function setup(opts: { env?: Record<string, string | undefined>; kv?: Memo
   const ks = new KeyStore(kv);
   const tradeKey = (await ks.create("trader", ["trade:read", "trade:execute"])).key;
   const journalKey = (await ks.create("claude", ["journal:read", "journal:write"])).key;
-  const app = createApp({ env: { JOURNAL_PASSWORD: PASSWORD, ...LIVE_ENV, ...opts.env }, journal: new Journal(kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), agent: { editor: stubEditor, fetch: net.f } });
+  const app = createApp({ env: { APP_PASSWORD: PASSWORD, ...LIVE_ENV, ...opts.env }, journal: new Journal(kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), agent: { editor: stubEditor, fetch: net.f } });
   const basic = `Basic ${Buffer.from(`me:${PASSWORD}`).toString("base64")}`;
   /** Any route, with any Authorization header. */
   const call = async (path: string, init: { method?: string; auth?: string; json?: unknown } = {}) => {

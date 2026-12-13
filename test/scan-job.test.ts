@@ -225,14 +225,14 @@ describe("desk routes", () => {
   const regime = async () => ({ at: NOW, m: null, error: null });
 
   test("/api/cron/scan needs CRON_SECRET as a bearer token, and skips the session", async () => {
-    const env = { JOURNAL_PASSWORD: "pw", CRON_SECRET: "cs" };
+    const env = { APP_PASSWORD: "pw", CRON_SECRET: "cs" };
     const app = createApp({ env, journal: new Journal(new MemoryKv()), readRegimeFn: regime, scanJob: { fetch: net().f, scanFn: fakeScan([]) } });
     expect((await app(req("/api/cron/scan"))).status).toBe(401);
     expect((await app(req("/api/cron/scan", { headers: { authorization: "Bearer nope" } }))).status).toBe(401);
     const ok = await app(req("/api/cron/scan", { headers: { authorization: "Bearer cs" } }));
     expect(ok.status).toBe(200);
     expect((await ok.json()).status).toBe("done");
-    const off = createApp({ env: { JOURNAL_PASSWORD: "pw" }, journal: new Journal(new MemoryKv()), readRegimeFn: regime });
+    const off = createApp({ env: { APP_PASSWORD: "pw" }, journal: new Journal(new MemoryKv()), readRegimeFn: regime });
     expect((await off(req("/api/cron/scan", { headers: { authorization: "Bearer " } }))).status).toBe(503);
   });
 

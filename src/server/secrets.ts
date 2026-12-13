@@ -1,6 +1,6 @@
 // Owner secrets set from a browser, so a key never passes through a chat, a shell, a PR or the host's settings screen.
-// GET /setup/propr-key shows one password field behind Basic auth (any user name, JOURNAL_PASSWORD); the POST stores
-// the value AES-256-GCM encrypted with a key derived from JOURNAL_PASSWORD, in SERVER_SECRETS_FILE (default
+// GET /setup/propr-key shows one password field behind Basic auth (any user name, APP_PASSWORD); the POST stores
+// the value AES-256-GCM encrypted with a key derived from APP_PASSWORD, in SERVER_SECRETS_FILE (default
 // <DESK_STATE_DIR>/../secrets/secrets.enc: /data/secrets/secrets.enc on Ample, on the volume). The server reads it at
 // boot into its env when the env does not already set that name, so the host's own setting always wins.
 //
@@ -13,6 +13,7 @@
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { appPassword } from "../app-password.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -55,13 +56,13 @@ export function openSecrets(text: string, password: string): Record<string, stri
 /** The stored secrets, or {} when there is no file or no password. A file that will not open (another password) is
  * reported by name only. */
 export function readSecrets(env: Env, log: (m: string) => void = () => {}): Record<string, string> {
-  const password = env.JOURNAL_PASSWORD?.trim();
+  const password = appPassword(env);
   const file = secretsFile(env);
   if (!password || !existsSync(file)) return {};
   try {
     return openSecrets(readFileSync(file, "utf8"), password);
   } catch {
-    log(`secrets: ${file} could not be opened (JOURNAL_PASSWORD changed?); ignored`);
+    log(`secrets: ${file} could not be opened (APP_PASSWORD changed?); ignored`);
     return {};
   }
 }
@@ -81,7 +82,7 @@ export function applySecrets(env: Env, log: (m: string) => void = () => {}): str
 
 /** Hashes of setup-link tokens already used. */
 function usedLinks(env: Env): string[] {
-  const password = env.JOURNAL_PASSWORD?.trim();
+  const password = appPassword(env);
   const file = secretsFile(env);
   if (!password || !existsSync(file)) return [];
   try {
@@ -95,8 +96,8 @@ function usedLinks(env: Env): string[] {
 const tokenHash = (t: string) => createHash("sha256").update("setup-link:" + t).digest("hex");
 
 export function storeSecret(env: Env, name: SecretName, value: string, usedLink?: string): void {
-  const password = env.JOURNAL_PASSWORD?.trim();
-  if (!password) throw new Error("no JOURNAL_PASSWORD");
+  const password = appPassword(env);
+  if (!password) throw new Error("no APP_PASSWORD");
   const file = secretsFile(env);
   const used = usedLinks(env);
   if (usedLink) used.push(tokenHash(usedLink));
@@ -170,8 +171,8 @@ export function secretsHttp(d: SecretsHttpDeps): (req: Request) => Promise<Respo
   return async (req) => {
     const url = new URL(req.url);
     if (url.pathname !== SECRETS_PATH) return null;
-    const password = d.env.JOURNAL_PASSWORD?.trim();
-    if (!password) return page("<h1>Off</h1><p>Set JOURNAL_PASSWORD on the server first.</p>", 503);
+    const password = appPassword(d.env);
+    if (!password) return page("<h1>Off</h1><p>Set APP_PASSWORD on the server first.</p>", 503);
     const link = linkOf(url);
     if (url.searchParams.has("link") && !link) return page("<h1>Link expired</h1><p>This link has expired or was already used. Ask for a new one.</p>", 410);
     if (!link && !basicOk(req, password))

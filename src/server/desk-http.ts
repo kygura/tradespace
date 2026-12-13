@@ -1,6 +1,6 @@
 // The desk's owner commands over HTTP (the same ones as `bun run desk <cmd>`, src/desk/cli.ts), so a fill or a balance
 // can be reported from the phone with no shell. Mounted by the monolith under /api/desk/ behind the journal password
-// (the page's session cookie, or Basic auth with any user name and JOURNAL_PASSWORD: src/journal/app.ts).
+// (the page's session cookie, or Basic auth with any user name and APP_PASSWORD: src/journal/app.ts).
 //
 //   GET  /api/desk/status                          accounts, room under each limit, positions, unconfirmed tickets, spend
 //   GET  /api/desk/path                            the Breakout -> USDC -> Propr funding path

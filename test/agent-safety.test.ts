@@ -93,7 +93,7 @@ async function setup(env: Record<string, string | undefined> = {}, net = fakeVen
   const ks = new KeyStore(kv);
   const tradeKey = (await ks.create("trader", ["trade:read", "trade:execute"])).key;
   const journalKey = (await ks.create("claude", ["journal:read", "journal:write"])).key;
-  const app = createApp({ env: { JOURNAL_PASSWORD: "pw", ...env }, journal: new Journal(kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), agent: { editor: stubEditor, fetch: net.f, now } });
+  const app = createApp({ env: { APP_PASSWORD: "pw", ...env }, journal: new Journal(kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), agent: { editor: stubEditor, fetch: net.f, now } });
   const call = (path: string, key: string | null, init: RequestInit & { json?: unknown } = {}) =>
     app(new Request(`https://desk.example/api/server?__path=${path}`, { ...init, headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(init.json ? { "content-type": "application/json" } : {}) }, body: init.json ? JSON.stringify(init.json) : init.body }));
   const post = async (path: string, json: unknown) => {

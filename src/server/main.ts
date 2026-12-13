@@ -9,7 +9,7 @@
 // HTTP (PORT, default 8080):
 //   GET /healthz           every loop's heartbeat; 503 when one is stale or crash-looping. No account data.
 //   /api/*                 the journal app, the agent API and MCP (src/journal/app.ts), as on Vercel
-//   /api/desk/*            the desk's owner commands (src/server/desk-http.ts), behind JOURNAL_PASSWORD
+//   /api/desk/*            the desk's owner commands (src/server/desk-http.ts), behind APP_PASSWORD
 //   anything else          the built frontend (vercel-static/, `bun run build:web`) when it is there
 //
 // Loops (SERVER_LOOPS, comma-separated, default all; "none" for HTTP only):
@@ -28,7 +28,7 @@
 // (src/server/lease.ts), and the old hosts stand down while it does: the Fly watch, src/scheduler.ts and Vercel's cron
 // routes. Files the loops write are mirrored to the store and restored on a fresh host (src/server/mirror.ts).
 //
-// Other env: HOST (default 0.0.0.0 with JOURNAL_PASSWORD, 127.0.0.1 without), PUBLIC_URL (self-ping every
+// Other env: HOST (default 0.0.0.0 with APP_PASSWORD, 127.0.0.1 without), PUBLIC_URL (self-ping every
 // SERVER_PING_SECONDS, 25, so a host that pauses idle servers keeps this one awake), SERVER_NAME (shown in leases),
 // SERVER_STATIC_DIR, SERVER_WEB_URL (where pages go when no frontend is built here; default the Vercel site, "off" for a
 // 404), SCAN_ON_START=1, DESK_STATE_DIR (default state/desk), RADAR_STATE_DIR (the watch's, default state),
@@ -58,6 +58,7 @@ import type { GradeCache } from "../desk/grade.ts";
 import { GradeStore, gradesDbPath } from "../desk/grade-store.ts";
 import { fileMirror, hydrateLedger, type FileMirror } from "./mirror.ts";
 import { slotLoop, staleLine, Supervisor, type LoopCtx, type LoopSpec } from "./supervisor.ts";
+import { appPassword } from "../app-password.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -374,11 +375,11 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
 
 if (import.meta.main) {
   const env = process.env as Env;
-  const password = env.JOURNAL_PASSWORD?.trim();
+  const password = appPassword(env);
   const local = ["127.0.0.1", "localhost", "::1"];
   const HOST = env.HOST?.trim() || (password ? "0.0.0.0" : "127.0.0.1");
   if (!password && !local.includes(HOST)) {
-    console.error("JOURNAL_PASSWORD must be set when HOST is not localhost: the journal and the desk's commands are behind it.");
+    console.error("APP_PASSWORD must be set when HOST is not localhost: the journal and the desk's commands are behind it.");
     process.exit(1);
   }
   // Under systemd (Ample: Restart=always) a stored secret restarts the process so every part reads it from boot.

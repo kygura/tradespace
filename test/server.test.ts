@@ -242,7 +242,7 @@ describe("leases", () => {
 
   test("Vercel's cron routes stand down while the server's loop holds the lease", async () => {
     const kv = new MemoryKv();
-    const env = { CRON_SECRET: "s3cret", JOURNAL_PASSWORD: "pw" };
+    const env = { CRON_SECRET: "s3cret", APP_PASSWORD: "pw" };
     const scanFn = async () => {
       throw new Error("the scan ran");
     };
@@ -418,7 +418,7 @@ describe("desk owner endpoints", () => {
   });
   function setup() {
     const dir = mkdtempSync(join(tmpdir(), "desk-http-"));
-    const env = { JOURNAL_PASSWORD: "pw", DESK_STATE_DIR: dir };
+    const env = { APP_PASSWORD: "pw", DESK_STATE_DIR: dir };
     const desk = setupDesk(env, { dry: false, market, call: null, now: () => T });
     desk.ledger.mirror = null;
     let changes = 0;

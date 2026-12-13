@@ -102,7 +102,7 @@ describe("eval refresh", () => {
 });
 
 describe("eval on the desk's server", () => {
-  const env = { JOURNAL_PASSWORD: "pw", CRON_SECRET: "cs" };
+  const env = { APP_PASSWORD: "pw", CRON_SECRET: "cs" };
   const req = (path: string, headers: Record<string, string> = {}) => new Request(`http://localhost${path}`, { headers });
 
   test("the scan's schedule refreshes the eval after the scan, unless EVAL_REFRESH=off", async () => {
