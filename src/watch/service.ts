@@ -38,6 +38,7 @@ import { queueBreaks } from "../thesis/recheck.ts";
 import { emptyWire, feedsFromEnv, fetchFeeds, wireItems, WIRE_TTL_MS, type FeedItem } from "./wire.ts";
 import { pricedInLookup } from "./priced-in.ts";
 import { FACTOR_COIN } from "./measure.ts";
+import { attachSweepFuel, hlL2Book, type L2Book, type SweepSnapshots } from "./sweep-fuel.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -56,6 +57,12 @@ export interface WatchOptions {
   /** The stops loop's latest measured liquidation maps in this process (src/server/main.ts), null before its first pass.
    * Without it (a watch on its own host) every snapshot keeps the estimated clusters. */
   measuredLiq?: () => MeasuredLiq[] | null;
+  /** The stops loop's stop and liquidation snapshots before a time, from its SQLite file in this process
+   * (src/server/main.ts). A level_sweep event reads what rested between the level and the wick from them
+   * (src/watch/sweep-fuel.ts). Without it those figures are null (unknown). */
+  sweepSnapshots?: SweepSnapshots | null;
+  /** The l2Book read for a level_sweep's book walls (tests inject it); Hyperliquid's by default. */
+  l2Book?: L2Book | null;
 }
 
 export function createWatch(env: Env, o: WatchOptions = {}) {
@@ -380,8 +387,12 @@ async function runTick() {
   const t = tick(raws, control.zones, state, now, { config: control.config, narratives, factors: marketsOf(assets), session: sessionCoins(assets), events: calendar?.events ?? [], measuredLiq: o.measuredLiq?.() ?? null });
   state = t.state;
   const wcfg = wakeConfig(env, control.config.wake);
+  // A level sweep that fired gets what it cleared (src/watch/sweep-fuel.ts): the stop and liquidation maps before the bar,
+  // OI over the bar and one l2Book read for walls near the level. Facts only, never a gate.
+  const hlOf = (coin: string) => control.assets.assets.find((a) => a.symbol === coin)?.hl ?? coin;
+  const oiOf = (coin: string) => [...(state.hlOi1h?.[coin] ?? []), ...(state.hlOi[coin] ?? [])];
   // The stop-out locks, read only when something is to be queued.
-  let events = t.events;
+  let events = await attachSweepFuel(t.events, { snapshots: o.sweepSnapshots ?? null, l2Book: o.l2Book === undefined ? hlL2Book : o.l2Book, oi: oiOf, hlName: hlOf, now });
   if (desk) {
     const c = await desk.cooldown(events, dry ? "low" : wcfg.minSeverity, now);
     events = c.events;
