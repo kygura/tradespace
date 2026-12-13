@@ -287,6 +287,44 @@ describe("the watch's desk side (WatchDesk)", () => {
     expect((await d2.tick(tickInput(T0 + 5 * M))).call?.reason).toBe("high signal");
   });
 
+  test("a routine refusing for good (paused) parks wakes: no queue writes until the next try, then doubling up to the cap", async () => {
+    const up = fakeUpstash(() => T0);
+    const kv = new RedisKv("https://x.upstash.io", "t", "p:", up.f);
+    let calls = 0;
+    const paused = (async () => (calls++, new Response(JSON.stringify({ error: { message: "Routine is paused.", reason: "routine_paused" } }), { status: 400 }))) as unknown as typeof fetch;
+    const d = new WatchDesk(kv, { env: ENV, fetch: paused, log: () => {} });
+    const r1 = await d.tick(tickInput(T0, [pay(ev(T0, "high"))]));
+    expect([r1.wakes, calls]).toEqual([0, 1]);
+    expect(r1.woke).toContain("wakes parked for 1h");
+    drain(up.inits);
+    // Parked: the policy still wants the wake, but it is held, so a quiet tick is one version check and no write.
+    for (let i = 1; i <= 11; i++) {
+      const r = await d.tick(tickInput(T0 + i * 5 * M));
+      expect(r.call?.wake).toBe(false);
+      expect(r.call?.reason).toContain("held: routine paused");
+      expect(drain(up.inits)).toEqual(["VERSIONS"]);
+    }
+    expect(calls).toBe(1);
+    // An hour on: one try, refused again, parked for 2h; the signal is still unreviewed.
+    const r2 = await d.tick(tickInput(T0 + 60 * M));
+    expect([calls, r2.woke.includes("wakes parked for 2h")]).toEqual([2, true]);
+    expect((await readQueue(kv)).queue.items[0]!.reviewedAt ?? null).toBe(null);
+    expect((await d.tick(tickInput(T0 + 175 * M))).call?.wake).toBe(false);
+    await d.tick(tickInput(T0 + 180 * M));
+    expect(calls).toBe(3);
+    // A routine that answers again clears the park.
+    const ok = new WatchDesk(kv, { env: { ...ENV, RADAR_WAKE_PARK: "30m" }, fetch: ok200, log: () => {} });
+    expect((await ok.tick(tickInput(T0 + 185 * M))).call?.wake).toBe(true);
+  });
+
+  test("RADAR_WAKE_PARK and RADAR_WAKE_PARK_MAX are timeframes; a 5xx is retried next tick, not parked", async () => {
+    const kv = new MemoryKv();
+    const gone = (async () => new Response("not found", { status: 404 })) as unknown as typeof fetch;
+    const d = new WatchDesk(kv, { env: { ...ENV, RADAR_WAKE_PARK: "15m", RADAR_WAKE_PARK_MAX: "20m" }, fetch: gone, log: () => {} });
+    expect((await d.tick(tickInput(T0, [pay(ev(T0, "high"))]))).woke).toContain("wakes parked for 15m");
+    expect((await d.tick(tickInput(T0 + 15 * M))).woke).toContain("wakes parked for 20m");
+  });
+
   test("an idle tick costs one store command (the version check); the cooldown is read only when something fires", async () => {
     const up = fakeUpstash(() => T0);
     const kv = new RedisKv("https://x.upstash.io", "t", "p:", up.f);

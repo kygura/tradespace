@@ -172,6 +172,19 @@ export async function postRoutine(text: string, env: Env, f: Fetch = fetch): Pro
  * (and kept on the queue) unless it definitely did not go. */
 export const routineWent = (result: string) => result === "sent" || result.startsWith("timed out");
 
+/** A refusal that the next tick will get again: the routine is paused, or the token or the routine is gone (401, 403,
+ * 404). Retrying it every tick rewrote the whole signal queue twice a tick (the wake recorded, then taken back), which
+ * was most of the store's bandwidth while the routine sat paused. A 5xx, a 429 or a timeout is not one of these. */
+export function routineRefusedForGood(result: string): string | null {
+  const m = /^failed \((\d{3})\b/.exec(result);
+  if (!m) return null;
+  const status = Number(m[1]);
+  if (status === 400 && /routine_paused|routine is paused/i.test(result)) return "paused";
+  if (status === 401 || status === 403) return "token refused";
+  if (status === 404) return "routine not found";
+  return null;
+}
+
 /** Sends the wake. No fallback: a wake that did not go leaves its items unreviewed on the queue (the desk rolls the
  * carry back), and the next tick wakes again by the same policy. */
 export async function wake(call: WakeCall, generatedAt: string, env: Env, f: Fetch = fetch): Promise<{ routine: string }> {

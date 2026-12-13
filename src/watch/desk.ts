@@ -16,7 +16,8 @@ import type { BreadthState } from "./breadth.ts";
 import { WatchQueue, toQueued, type QueuedSignal, type SignalPayload } from "./queue.ts";
 import { applyCooldown } from "./run.ts";
 import type { RadarEvent, Severity } from "./types.ts";
-import { atOrAbove, queueWake, routineWent, wake, type WakeCall, type WakeConfig } from "./wake.ts";
+import { formatTimeframe, tfEnv } from "../timeframe.ts";
+import { atOrAbove, queueWake, routineRefusedForGood, routineWent, wake, type WakeCall, type WakeConfig } from "./wake.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -57,6 +58,12 @@ export type DeskTickInput = {
   timing?: () => Promise<TimingPassResult>;
 };
 
+/** RADAR_WAKE_PARK: how long wakes stay parked after the routine refuses for good (paused, token or routine gone), a
+ * timeframe (default 1h). Each refusal in a row doubles it, up to RADAR_WAKE_PARK_MAX (default 4h). One try per
+ * window: a parked tick decides no wake, so a quiet tick writes nothing to the queue. */
+export const WAKE_PARK_DEFAULT_MIN = 60;
+export const WAKE_PARK_MAX_DEFAULT_MIN = 240;
+
 export type DeskTick = { queued: number; call: WakeCall | null; woke: string; wakes: number; theses: string; goals: string; timing: string };
 
 export class WatchDesk {
@@ -67,6 +74,8 @@ export class WatchDesk {
   #goalsAt = -Infinity;
   /** The last timing pass: setups still armed, the inbox and ledger versions then, when it ran. */
   #timing = { armed: 0, inbox: -1, index: -1, at: -Infinity, ok: false };
+  /** Wakes parked after a refusal for good: until when, why, and how many refusals in a row. */
+  #park = { until: -Infinity, why: "", strikes: 0 };
 
   constructor(
     readonly kv: Kv,
@@ -92,7 +101,7 @@ export class WatchDesk {
     const s = await this.queue.sync(
       [...t.payloads.map(toQueued), ...(t.items ?? [])],
       { regime: t.regime, profiles: t.profiles, at: t.generatedAt, fired: t.fired, ...(t.breadth ? { breadth: t.breadth } : {}) },
-      { now: t.now, also: [INDEX_KEY, INBOX_KEY], decide: (q) => queueWake(q.items, t.now, q.lastWakeAt ? Date.parse(q.lastWakeAt) : undefined, t.cfg, this.#thesis.open > 0) },
+      { now: t.now, also: [INDEX_KEY, INBOX_KEY], decide: (q) => this.#parked(queueWake(q.items, t.now, q.lastWakeAt ? Date.parse(q.lastWakeAt) : undefined, t.cfg, this.#thesis.open > 0), t.now) },
     );
     const call = s.call;
     let woke = call?.reason ?? "no decision";
@@ -100,8 +109,14 @@ export class WatchDesk {
     if (call?.wake && s.wake) {
       const r = await wake(call, t.generatedAt, this.deps.env, this.deps.fetch);
       woke = `${call.reason}: ${call.batch.length} signal(s)${call.quiet ? ", quiet" : ""}, routine ${r.routine}`;
-      if (routineWent(r.routine)) wakes = 1;
-      else await this.queue.rollback(s.wake);
+      if (routineWent(r.routine)) {
+        wakes = 1;
+        this.#park = { until: -Infinity, why: "", strikes: 0 };
+      } else {
+        await this.queue.rollback(s.wake);
+        const why = routineRefusedForGood(r.routine);
+        if (why) woke += `; ${this.#parkFor(why, t.now)}`;
+      }
     }
     if (s.error) woke += `; queue not written (${s.error}), kept for the next tick`;
 
@@ -151,5 +166,23 @@ export class WatchDesk {
         }
     }
     return { queued: t.payloads.length + (t.items?.length ?? 0), call, woke, wakes, theses, goals, timing };
+  }
+
+  /** While parked, a wake the policy wants is held back (its signals stay unreviewed on the queue for the next try). */
+  #parked(call: WakeCall, now: number): WakeCall {
+    if (!call.wake || now >= this.#park.until) return call;
+    return { ...call, wake: false, reason: `${call.reason}, held: routine ${this.#park.why}, next try ${new Date(this.#park.until).toISOString().slice(11, 16)} UTC` };
+  }
+
+  /** Parks wakes after a refusal for good; returns the log note. */
+  #parkFor(why: string, now: number): string {
+    const env = this.deps.env;
+    const warn = this.deps.log;
+    const max = tfEnv(env, ["RADAR_WAKE_PARK_MAX"], WAKE_PARK_MAX_DEFAULT_MIN, 5, 24 * 60, warn);
+    const base = Math.min(tfEnv(env, ["RADAR_WAKE_PARK"], WAKE_PARK_DEFAULT_MIN, 5, 24 * 60, warn), max);
+    const strikes = this.#park.strikes + 1;
+    const min = Math.min(base * 2 ** (strikes - 1), max);
+    this.#park = { until: now + min * 60_000, why, strikes };
+    return `wakes parked for ${formatTimeframe(min)}`;
   }
 }
