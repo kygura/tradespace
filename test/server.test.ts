@@ -11,7 +11,7 @@ import type { Ticket } from "../src/desk/types.ts";
 import type { Market } from "../src/desk/tools.ts";
 import { deskHttp, DESK_PREFIX } from "../src/server/desk-http.ts";
 import { acquireLease, liveHolder, releaseLease } from "../src/server/lease.ts";
-import { buildServer, DEFAULT_GOALS_TIMES, DEFAULT_SESSION_END_TIMES, healthResponse, parseLoops } from "../src/server/main.ts";
+import { buildServer, DEFAULT_GOALS_TIMES, DEFAULT_SESSION_END_TIMES, healthResponse, parseLoops, webUrl, WEB_URL_DEFAULT } from "../src/server/main.ts";
 import { watchStateDir } from "../src/watch/service.ts";
 import { DEFAULT_SCAN_TIMES, parseTimes } from "../src/schedule.ts";
 import { fileMirror, fileKey, hydrateLedger } from "../src/server/mirror.ts";
@@ -377,6 +377,31 @@ describe("mirror", () => {
     expect(existsSync(join(dir, "breakout-25k-pro.json"))).toBe(false);
     // Already current on disk: untouched.
     expect(await hydrateLedger(kv, [{ id: "breakout-10k-pro" }], dir)).toEqual([]);
+  });
+});
+
+describe("pages with no frontend built here", () => {
+  const parts = (extra: Record<string, string> = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), "web-"));
+    return buildServer({ SERVER_LOOPS: "none", SERVER_LEASES: "off", JOURNAL_DATA: join(dir, "journal.json"), DESK_STATE_DIR: join(dir, "desk"), SERVER_STATIC_DIR: join(dir, "none"), ...extra }, { log: quiet });
+  };
+
+  test("go to the Vercel site with the same path and query; /healthz and /api stay here", async () => {
+    const s = parts();
+    const r = await s.fetch(new Request("https://x.ample.run/setups?coin=BTC"));
+    expect(r.status).toBe(302);
+    expect(r.headers.get("location")).toBe(`${WEB_URL_DEFAULT}/setups?coin=BTC`);
+    expect((await s.fetch(new Request("https://x.ample.run/"))).headers.get("location")).toBe(`${WEB_URL_DEFAULT}/`);
+    expect((await s.fetch(new Request("https://x.ample.run/healthz"))).status).not.toBe(302);
+    expect((await s.fetch(new Request("https://x.ample.run/api/nothing"))).status).not.toBe(302);
+    expect((await s.fetch(new Request("https://x.ample.run/", { method: "POST" }))).status).toBe(404);
+  });
+
+  test("SERVER_WEB_URL moves it or turns it off", async () => {
+    expect(webUrl({ SERVER_WEB_URL: "https://example.vercel.app/ignored/path" })).toBe("https://example.vercel.app");
+    expect(webUrl({ SERVER_WEB_URL: "off" })).toBeNull();
+    expect(webUrl({ SERVER_WEB_URL: "javascript:alert(1)" })).toBeNull();
+    expect((await parts({ SERVER_WEB_URL: "off" }).fetch(new Request("https://x.ample.run/"))).status).toBe(404);
   });
 });
 
