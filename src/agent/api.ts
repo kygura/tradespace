@@ -13,6 +13,7 @@ import { thesisErrorResponse } from "../thesis/service.ts";
 import { GoalNotFound } from "../goals/service.ts";
 import { GoalConflictError } from "../goals/store.ts";
 import type { Candles } from "../verdicts/read.ts";
+import type { GradeCache } from "../desk/grade.ts";
 import { handleMcp } from "./mcp.ts";
 import { TOOLS, toolByName, type Tool } from "./tools.ts";
 
@@ -25,6 +26,8 @@ export type AgentDeps = {
   now?: () => number;
   /** 1h candles for the verdict grading (tests); default Hyperliquid's. */
   candles?: Candles;
+  /** Final setup grades (src/desk/grade-store.ts), when this process keeps them. */
+  setupGrades?: GradeCache | null;
 };
 
 const json = (x: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...extra } });
@@ -175,7 +178,7 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
       out = { error: `this key lacks ${tool.scope}` };
     } else {
       try {
-        out = await tool.run(args, { env, kv, journal, caller: { keyId: key?.id ?? "system", name: key?.name ?? "system" }, fetch: deps.fetch, now: deps.now, candles: deps.candles });
+        out = await tool.run(args, { env, kv, journal, caller: { keyId: key?.id ?? "system", name: key?.name ?? "system" }, fetch: deps.fetch, now: deps.now, candles: deps.candles, setupGrades: deps.setupGrades });
         const st = (out as { status?: unknown } | null)?.status;
         if (st === "refused") status = 422;
         else if (tool.statusOf) status = tool.statusOf(out);

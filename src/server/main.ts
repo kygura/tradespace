@@ -30,6 +30,7 @@
 // Other env: HOST (default 0.0.0.0 with JOURNAL_PASSWORD, 127.0.0.1 without), PUBLIC_URL (self-ping every
 // SERVER_PING_SECONDS, 25, so a host that pauses idle servers keeps this one awake), SERVER_NAME (shown in leases),
 // SERVER_STATIC_DIR, SCAN_ON_START=1, DESK_STATE_DIR (default state/desk), RADAR_STATE_DIR (the watch's, default state),
+// SETUP_GRADES_DB (final setup grades, default <DESK_STATE_DIR>/grades.db),
 // SERVER_LEASES=off.
 import { existsSync, statSync } from "node:fs";
 import { join, normalize } from "node:path";
@@ -46,6 +47,8 @@ import { chainEveryMin, chainOn, chainTick } from "../chain/index.ts";
 import { LOOPS, OPT_IN_LOOPS, type LoopName } from "./lease.ts";
 import { createStops, historyOf, stopsConfig } from "../stops/loop.ts";
 import { StopStore } from "../stops/store.ts";
+import type { GradeCache } from "../desk/grade.ts";
+import { GradeStore, gradesDbPath } from "../desk/grade-store.ts";
 import { fileMirror, hydrateLedger, type FileMirror } from "./mirror.ts";
 import { slotLoop, Supervisor, type LoopCtx, type LoopSpec } from "./supervisor.ts";
 
@@ -53,6 +56,8 @@ type Env = Record<string, string | undefined>;
 
 export const DEFAULT_SESSION_END_TIMES = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:07`).join(",");
 export const DEFAULT_GOALS_TIMES = "12:10";
+/** Final setup grades older than this go when the store opens (calibration reads 90 days). */
+const GRADES_KEEP_DAYS = 180;
 
 /** SERVER_LOOPS → the loops to run. "all" (or unset) is every loop, "none" is HTTP only. Throws on an unknown name. */
 export function parseLoops(spec: string | undefined): Set<LoopName> {
@@ -233,7 +238,23 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     if (!desk) return Response.json({ ok: false, text: loops.has("desk") ? `the desk is not set up: ${deskProblem}` : "the desk loop is off on this server (SERVER_LOOPS)" }, { status: 503 });
     return deskHttp({ desk, onChange: () => mirror?.flush().then(() => {}) })(req, path);
   };
-  app = createApp({ env, journal, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, runs: (l) => sup.runs(l), stopsHistory: stopsCfg ? (coin, limit) => historyOf(openStops(), coin, limit) : undefined } });
+  // Final setup grades (src/desk/grade-store.ts), opened on first use; a host whose disk cannot hold the file grades on
+  // every read instead.
+  let gradeStore: GradeStore | null | undefined;
+  const grades = (): GradeStore | null => {
+    if (gradeStore === undefined) {
+      try {
+        gradeStore = new GradeStore(gradesDbPath(env));
+        gradeStore.prune(Date.now() - GRADES_KEEP_DAYS * 86_400_000);
+      } catch (e) {
+        say(`setup grades: no store at ${gradesDbPath(env)} (${(e as Error).message}); setups are graded on every read`);
+        gradeStore = null;
+      }
+    }
+    return gradeStore;
+  };
+  const setupGrades: GradeCache = { get: (id) => grades()?.get(id) ?? null, put: (g) => grades()?.put(g), finals: (since) => grades()?.finals(since) ?? [] };
+  app = createApp({ env, journal, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, runs: (l) => sup.runs(l), stopsHistory: stopsCfg ? (coin, limit) => historyOf(openStops(), coin, limit) : undefined, setupGrades } });
 
   const staticDir = env.SERVER_STATIC_DIR?.trim() || "vercel-static";
   const fileAt = (p: string): string | null => {

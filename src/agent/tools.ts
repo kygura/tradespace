@@ -21,12 +21,13 @@ import { CAL_BUCKETS, CAL_MIN_CLUSTERS, CAL_SCALE_MIN, CAL_WINDOWS, readCalibrat
 import { REASON_MAX, VERDICTS } from "../verdicts/record.ts";
 import { QUEUE_MAX, listSignals } from "../watch/queue.ts";
 import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
+import { GRADE_DAYS, gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, readSources, writeFrame, writeSource } from "../desk/frames.ts";
 import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
 import { SETUP_TOOLS } from "./setup-tools.ts";
 import { forcedRead } from "../watch/forced-store.ts";
 
-export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles };
+export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles; setupGrades?: GradeCache | null };
 export type Tool = {
   name: string;
   title: string;
@@ -136,11 +137,11 @@ export const TOOLS: Tool[] = [
   {
     name: "setups_list",
     title: "List the desk's setups",
-    description: "The desk's setups log, newest first: every entry it built or refused, one record per account, with source (routine, rules, agent), status (ready: handed out; dry: built in dry mode, nothing sent; refused, skipped, failed with the reason), coin, side, order type, entry, qty, notional, leverage, stop, targets, $ risk and % of balance, R:R, the room to the daily limit and the floor before it and the risk as % of each, the trigger, the reason, the invalidation, the checks it passed, warnings and expiry. Nothing here places an order: the owner executes by hand. `account`: a desk account id or a platform (breakout, propr). `status`: one status or all.",
+    description: `The desk's setups log, newest first: every entry it built or refused, one record per account, with source (routine, rules, agent), status (ready: handed out; dry: built in dry mode, nothing sent; refused, skipped, failed with the reason), coin, side, order type, entry, qty, notional, leverage, stop, targets, $ risk and % of balance, R:R, the room to the daily limit and the floor before it and the risk as % of each, the trigger, the reason, the invalidation, the checks it passed, warnings and expiry. Nothing here places an order: the owner executes by hand. \`account\`: a desk account id or a platform (breakout, propr). \`status\`: one status or all. With \`graded\`: instead, every setup of the last \`days\` (default ${GRADE_DAYS.default}, at most ${GRADE_DAYS.max}) with status ready, dry, refused or skipped, and every inbox setup that fired, was skipped or expired, graded on Hyperliquid 1h candles as if placed as written: filled (a limit when price reached its entry before it lapsed), then the first touch of the stop or the first take-profit within 72h (the stop wins a bar that holds both), R gross and net of the firm's fee both ways and assumed slippage (funding not included), MAE and MFE in R, or why it is ungraded (not_filled, not_yet_due, open, no_candles, bad_levels); and a summary per source, side and status (distinct ideas, net R with UTC-day clusters and a 95% interval from 5 clusters, stop / target / time counts, an evidence line). \`brief\` leaves out the list.`,
     scope: "journal:read",
     readOnly: true,
-    inputSchema: obj({ account: { type: "string" }, status: { type: "string", enum: ["all", "ready", "dry", "refused", "skipped", "failed"] }, limit: { type: "integer", minimum: 1, maximum: SETUPS_MAX, description: "Default 100." } }),
-    run: (a, c) => readSetups(c.kv, a as { account?: string; status?: string; limit?: number }),
+    inputSchema: obj({ account: { type: "string" }, status: { type: "string", enum: ["all", "ready", "dry", "refused", "skipped", "failed"] }, limit: { type: "integer", minimum: 1, maximum: SETUPS_MAX, description: "Default 100." }, graded: { type: "boolean" }, days: { type: "integer", minimum: 1, maximum: GRADE_DAYS.max }, brief: { type: "boolean" } }),
+    run: (a, c) => (a.graded === true || a.graded === "1" || a.graded === "true" ? gradedSetups(c.kv, a, { now: c.now?.(), fetch: c.fetch, candles: c.candles, cache: c.setupGrades }) : readSetups(c.kv, a as { account?: string; status?: string; limit?: number })),
   },
   {
     name: "desk_frames_read",
@@ -236,7 +237,7 @@ export const TOOLS: Tool[] = [
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({}),
-    run: (_a, c) => readCalibration(c.kv, { now: c.now?.(), fetch: c.fetch, candles: c.candles }),
+    run: (_a, c) => readCalibration(c.kv, { now: c.now?.(), fetch: c.fetch, candles: c.candles, setupGrades: c.setupGrades }),
   },
   {
     name: "macro_read",

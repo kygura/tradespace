@@ -62,6 +62,7 @@ import { listSignals } from "../watch/queue.ts";
 import { frameCadence, readFrames, readSources } from "../desk/frames.ts";
 import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
 import { readSetups } from "../desk/setups.ts";
+import { gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { SETUP_TOOLS } from "../agent/setup-tools.ts";
 import { NotFound } from "../core/journal.ts";
 import { Refused } from "../core/propr.ts";
@@ -110,6 +111,8 @@ export type AppDeps = {
     runs?: (loop: string) => boolean;
     /** The stop map's SQLite history (src/stops/loop.ts historyOf), when this process runs the stops loop. */
     stopsHistory?: (coin: string, limit: number) => unknown[];
+    /** Final setup grades in SQLite on the server's volume (src/desk/grade-store.ts). */
+    setupGrades?: GradeCache;
   };
 };
 
@@ -167,7 +170,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const ledger = thesisService(journal.kv);
   const researchOn = researchEnabled(env);
   // The agent API (REST /api/v1/*, MCP /api/mcp, cron /api/cron/session-end) authenticates with its own bearer keys.
-  const agentApi = createAgentApi({ env, kv: journal.kv, candles: deps.verdictCandles, ...(deps.agent ?? {}) });
+  const agentApi = createAgentApi({ env, kv: journal.kv, candles: deps.verdictCandles, setupGrades: deps.server?.setupGrades, ...(deps.agent ?? {}) });
 
   // ---------- state ----------
 
@@ -957,6 +960,11 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       }
     }
     // The desk's setups log (src/desk/setups.ts): every entry built or refused, newest first; GET /api/v1/setups too.
+    // ?graded=1 (also GET /api/setups/graded): each graded on 1h candles with a summary (src/desk/grade.ts).
+    if ((path === "/api/setups/graded" || path === "/api/setups") && method === "GET" && (path.endsWith("/graded") || ["1", "true"].includes(new URL(req.url).searchParams.get("graded") ?? ""))) {
+      const args = Object.fromEntries([...new URL(req.url).searchParams].filter(([k]) => k !== "__path"));
+      return json(await gradedSetups(journal.kv, args, { now: deps.agent?.now?.(), fetch: deps.agent?.fetch, candles: deps.verdictCandles, cache: deps.server?.setupGrades }));
+    }
     if (path === "/api/setups" && method === "GET") {
       const q = new URL(req.url).searchParams;
       return json(await readSetups(journal.kv, { account: q.get("account") ?? undefined, status: q.get("status") ?? undefined, limit: q.get("limit") ?? undefined }));
@@ -1030,7 +1038,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     // The trapped-side map the watch last wrote (src/watch/forced-store.ts) and the calibration of p_target
     // (src/verdicts/calibration.ts), for the desk's timing panels. Read only.
     if (path === "/api/forced" && method === "GET") return json(await forcedRead(journal.kv, {}));
-    if (path === "/api/calibration" && method === "GET") return json(await readCalibration(journal.kv, { now: deps.agent?.now?.(), fetch: deps.agent?.fetch, candles: deps.verdictCandles }));
+    if (path === "/api/calibration" && method === "GET") return json(await readCalibration(journal.kv, { now: deps.agent?.now?.(), fetch: deps.agent?.fetch, candles: deps.verdictCandles, setupGrades: deps.server?.setupGrades }));
 
     // ---------- Theses: his own, per coin (the old Theses page; the rows sync into the ledger, src/thesis/legacy.ts) ----------
 
