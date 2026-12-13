@@ -50,7 +50,7 @@ import { StopStore } from "../stops/store.ts";
 import type { GradeCache } from "../desk/grade.ts";
 import { GradeStore, gradesDbPath } from "../desk/grade-store.ts";
 import { fileMirror, hydrateLedger, type FileMirror } from "./mirror.ts";
-import { slotLoop, Supervisor, type LoopCtx, type LoopSpec } from "./supervisor.ts";
+import { slotLoop, staleLine, Supervisor, type LoopCtx, type LoopSpec } from "./supervisor.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -265,7 +265,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     return gradeStore;
   };
   const setupGrades: GradeCache = { get: (id) => grades()?.get(id) ?? null, put: (g) => grades()?.put(g), finals: (since) => grades()?.finals(since) ?? [] };
-  app = createApp({ env, journal, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, runs: (l) => sup.runs(l), stopsHistory: stopsCfg ? (coin, limit) => historyOf(openStops(), coin, limit) : undefined, liqHistory: stopsCfg ? (coin, limit) => liqHistoryOf(openStops(), coin, limit) : undefined, setupGrades } });
+  app = createApp({ env, journal, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, runs: (l) => sup.runs(l), stopsHistory: stopsCfg ? (coin, limit) => historyOf(openStops(), coin, limit) : undefined, liqHistory: stopsCfg ? (coin, limit) => liqHistoryOf(openStops(), coin, limit) : undefined, setupGrades, stale: () => staleLine(sup.health().loops) } });
 
   const staticDir = env.SERVER_STATIC_DIR?.trim() || "vercel-static";
   const fileAt = (p: string): string | null => {

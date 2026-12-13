@@ -107,7 +107,7 @@ export class WatchDesk {
     let woke = call?.reason ?? "no decision";
     let wakes = 0;
     if (call?.wake && s.wake) {
-      const r = await wake(call, t.generatedAt, this.deps.env, this.deps.fetch);
+      const r = await wake(call, t.generatedAt, this.deps.env, this.deps.fetch, t.cfg.attentionCap);
       woke = `${call.reason}: ${call.batch.length} signal(s)${call.quiet ? ", quiet" : ""}, routine ${r.routine}`;
       if (routineWent(r.routine)) {
         wakes = 1;

@@ -105,6 +105,40 @@ export interface RadarSignal {
   blocked: boolean
   reviewedAt: string | null
   verdict?: 'take' | 'watch' | 'pass'
+  repeats?: number
+}
+
+/** One coin's unreviewed signals of one UTC day, folded (src/watch/queue.ts foldByCoin). */
+export interface RadarCoinRow {
+  key: string
+  day: string
+  coin: string
+  severity: RadarSignal['severity']
+  kinds: string[]
+  parts: RadarSignal[]
+  firstAt: string
+  lastAt: string
+  blocked: boolean
+}
+
+/** The unreviewed signals as the wake reads them: stand-alone items, the strongest coin rows, the rest counted. */
+export interface RadarFold {
+  header: string
+  cap: number
+  overCap: number
+  own: RadarSignal[]
+  rows: RadarCoinRow[]
+  over: Array<{ key: string; day: string; coin: string; severity: RadarSignal['severity']; kinds: string[]; ids: string[]; lastAt: string }>
+}
+
+export interface RadarSignalsView {
+  items: RadarSignal[]
+  unreviewed: number
+  total: number
+  /** Present on a server that folds (byCoin); an older server leaves it out. */
+  folded?: RadarFold
+  /** The loops past their stale threshold, one line; null when fresh; absent where no supervisor runs. */
+  stale?: string | null
 }
 
 // ---- Propr approvals (src/exec/approvals.ts): orders the auto-trader proposed while the account is in approval mode. ----
@@ -146,7 +180,7 @@ export const proprApi = {
 }
 
 export const signalsApi = {
-  list: (limit = 50) => api<{ items: RadarSignal[]; unreviewed: number; total: number }>(`/api/signals?brief=1&limit=${limit}`),
+  list: (limit = 50) => api<RadarSignalsView>(`/api/signals?brief=1&byCoin=1&limit=${limit}`),
   /** The routine's verdicts and the raw signals, graded on Hyperliquid 1h candles; summary only. */
   verdicts: (days = 30) => api<VerdictsView>(`/api/verdicts?graded=1&brief=1&days=${days}`),
 }
