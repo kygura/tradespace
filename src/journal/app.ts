@@ -116,6 +116,8 @@ export type AppDeps = {
     setupGrades?: GradeCache;
     /** The measured liquidation map's SQLite history (src/stops/loop.ts liqHistoryOf), same host. */
     liqHistory?: (coin: string, limit: number) => unknown[];
+    /** Sector baskets read from the watch's SQLite rows (src/watch/sectors-run.ts sectorsRead), where the watch runs. */
+    sectors?: () => unknown;
     /** The loops past their stale threshold as one line (src/server/supervisor.ts staleLine), for /api/signals. */
     stale?: () => string | null;
   };
@@ -175,7 +177,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const ledger = thesisService(journal.kv);
   const researchOn = researchEnabled(env);
   // The agent API (REST /api/v1/*, MCP /api/mcp, cron /api/cron/session-end) authenticates with its own bearer keys.
-  const agentApi = createAgentApi({ env, kv: journal.kv, candles: deps.verdictCandles, setupGrades: deps.server?.setupGrades, stale: deps.server?.stale, ...(deps.agent ?? {}) });
+  const agentApi = createAgentApi({ env, kv: journal.kv, candles: deps.verdictCandles, setupGrades: deps.server?.setupGrades, stale: deps.server?.stale, sectors: deps.server?.sectors, ...(deps.agent ?? {}) });
 
   // ---------- state ----------
 
@@ -1047,6 +1049,11 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     // The trapped-side map the watch last wrote (src/watch/forced-store.ts) and the calibration of p_target
     // (src/verdicts/calibration.ts), for the desk's timing panels. Read only.
     if (path === "/api/forced" && method === "GET") return json(await forcedRead(journal.kv, {}));
+    // Sector baskets and their stages (src/watch/sectors.ts), computed at read time from the watch's SQLite rows.
+    if (path === "/api/sectors" && method === "GET") {
+      if (!deps.server?.sectors) return bad("the sector rows are kept on the server that runs the watch", 404);
+      return json(deps.server.sectors());
+    }
     if (path === "/api/calibration" && method === "GET") return json(await readCalibration(journal.kv, { now: deps.agent?.now?.(), fetch: deps.agent?.fetch, candles: deps.verdictCandles, setupGrades: deps.server?.setupGrades }));
 
     // ---------- Theses: his own, per coin (the old Theses page; the rows sync into the ledger, src/thesis/legacy.ts) ----------

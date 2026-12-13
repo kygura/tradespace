@@ -30,6 +30,8 @@ export type AgentDeps = {
   setupGrades?: GradeCache | null;
   /** The monolith's stale loops as one line (src/server/supervisor.ts staleLine); absent off the monolith. */
   stale?: () => string | null;
+  /** The sector baskets' read (src/watch/sectors-run.ts sectorsRead), where this process runs the watch. */
+  sectors?: () => unknown;
 };
 
 const json = (x: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...extra } });
@@ -48,10 +50,10 @@ const safeEqual = (x: string, y: string) => {
  * never the verdicts read, never close, never MCP, never any other /api/v1 route, never a trade scope. Off when unset or shorter than THESIS_KEY_MIN characters.
  */
 export const THESIS_KEY_MIN = 32;
-const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "setups_list", "desk_frames_read", "desk_frame_write", "desk_source_write", "macro_read", "windows_read", "goals_list", "goal_read", "goal_create", "goal_revise", "setups_inbox", "setup_get", "setup_submit", "setup_annotate", "setup_read", "setup_hold", "forced_flow"]);
+const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "setups_list", "desk_frames_read", "desk_frame_write", "desk_source_write", "macro_read", "windows_read", "goals_list", "goal_read", "goal_create", "goal_revise", "setups_inbox", "setup_get", "setup_submit", "setup_annotate", "setup_read", "setup_hold", "forced_flow", "sectors_read"]);
 /** The /api/v1 prefixes THESIS_AGENT_KEY may reach before its route is parsed; the tool check after parsing is the
  * real gate. Every REST route of a THESIS_KEY_TOOLS tool must sit under one (test/thesis.test.ts checks it). */
-export const THESIS_KEY_PATHS = /^\/api\/v1\/(thesis|signals|setups|frames|inbox|macro|windows|goals|coins)(\/|$)/;
+export const THESIS_KEY_PATHS = /^\/api\/v1\/(thesis|signals|setups|frames|inbox|macro|windows|goals|coins|sectors)(\/|$)/;
 const THESIS_KEY_VIEW: KeyView = { id: "env:THESIS_AGENT_KEY", name: "THESIS_AGENT_KEY", scopes: ["journal:read", "journal:write"], created_at: "", revoked_at: null };
 
 function isThesisEnvKey(env: Record<string, string | undefined>, header: string | null): boolean {
@@ -113,6 +115,7 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
   }
   if (/^\/api\/v1\/macro\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "macro_read", args: q() });
   if (/^\/api\/v1\/windows\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "windows_read", args: q() });
+  if (/^\/api\/v1\/sectors\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "sectors_read", args: q() });
   {
     const fc = /^\/api\/v1\/coins(?:\/([^/]+))?\/forced\/?$/.exec(path);
     if (fc && method === "GET") return Promise.resolve({ tool: "forced_flow", args: fc[1] ? { coin: decodeURIComponent(fc[1]) } : {} });
@@ -180,7 +183,7 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
       out = { error: `this key lacks ${tool.scope}` };
     } else {
       try {
-        out = await tool.run(args, { env, kv, journal, caller: { keyId: key?.id ?? "system", name: key?.name ?? "system" }, fetch: deps.fetch, now: deps.now, candles: deps.candles, setupGrades: deps.setupGrades, stale: deps.stale });
+        out = await tool.run(args, { env, kv, journal, caller: { keyId: key?.id ?? "system", name: key?.name ?? "system" }, fetch: deps.fetch, now: deps.now, candles: deps.candles, setupGrades: deps.setupGrades, stale: deps.stale, sectors: deps.sectors });
         const st = (out as { status?: unknown } | null)?.status;
         if (st === "refused") status = 422;
         else if (tool.statusOf) status = tool.statusOf(out);

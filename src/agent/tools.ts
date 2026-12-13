@@ -29,7 +29,7 @@ import { SETUP_TOOLS } from "./setup-tools.ts";
 import { forcedRead } from "../watch/forced-store.ts";
 
 /** `stale`: the monolith's stale loops as one line (src/server/supervisor.ts staleLine); absent where no supervisor runs. */
-export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles; setupGrades?: GradeCache | null; stale?: () => string | null };
+export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles; setupGrades?: GradeCache | null; stale?: () => string | null; sectors?: () => unknown };
 export type Tool = {
   name: string;
   title: string;
@@ -260,6 +260,16 @@ export const TOOLS: Tool[] = [
     readOnly: true,
     inputSchema: obj({ coin: str("Coin symbol, e.g. BTC. Leave out for every coin.") }),
     run: (a, c) => forcedRead(c.kv, a),
+  },
+  {
+    name: "sectors_read",
+    title: "Sector rotation",
+    description:
+      "Each sector basket of radar/sectors.json read as one composite against BTC, computed by code from the watch's hourly rows (src/watch/sectors.ts, docs/radar-watch.md): `htf` (7d and 30d price change, relative to BTC in percentage points, OI change at constant price, OI-weighted funding and its 30-day z), `stage` (unknown under 7 days of rows, then quiet, emerging, expanding, crowded or fading by fixed rules) and `committed` (the stage after two runs' confirmation, with when it started), `ltf` (1h/6h/24h price and OI z and the quadrant: long_build, short_build, short_cover, long_unwind), `alignment` of the strongest LTF flow with the 7d move, `covered` and `missing` coins. A fading or crowded stage is as much a read as an emerging one; it never names a side by itself. A confirmed stage change is queued as a low sector_stage signal. `asOf` is the latest run; `stale` when it is over 3h old.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({}),
+    run: async (_a, c) => (c.sectors ? c.sectors() : { asOf: null, stale: true, sectors: [], note: "the sector rows are kept on the server that runs the watch" }),
   },
   {
     name: "windows_read",

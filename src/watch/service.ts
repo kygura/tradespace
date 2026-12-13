@@ -40,6 +40,9 @@ import { emptyWire, feedsFromEnv, fetchFeeds, wireItems, WIRE_TTL_MS, type FeedI
 import { pricedInLookup } from "./priced-in.ts";
 import { FACTOR_COIN } from "./measure.ts";
 import { attachSweepFuel, hlL2Book, type L2Book, type SweepSnapshots } from "./sweep-fuel.ts";
+import { parseSectors, type SectorsFile } from "./sectors.ts";
+import { SectorStore, sectorStoreConfig } from "./sector-store.ts";
+import { sectorPass } from "./sectors-run.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -64,7 +67,13 @@ export interface WatchOptions {
   sweepSnapshots?: SweepSnapshots | null;
   /** The l2Book read for a level_sweep's book walls (tests inject it); Hyperliquid's by default. */
   l2Book?: L2Book | null;
+  /** The sector rows' store (src/watch/sector-store.ts), shared with the server's GET /api/sectors; default one opened
+   * here at SECTORS_DB. */
+  sectorStore?: () => SectorStore;
 }
+
+/** SECTORS=off turns the sector pass off; on by default. */
+export const sectorsOn = (env: Env): boolean => env.SECTORS?.trim().toLowerCase() !== "off";
 
 export function createWatch(env: Env, o: WatchOptions = {}) {
 const dry = !!o.dry;
@@ -206,7 +215,8 @@ const control = {
   config: defaultConfig() as RadarConfig,
   profiles: { accounts: [] } as Profiles,
   assets: { assets: defaultAssets() } as AssetsFile,
-  notes: { assets: "CORE", zones: "none yet", config: "defaults", profiles: "none yet", narratives: "none yet" } as Record<"assets" | "zones" | "config" | "profiles" | "narratives", string>,
+  sectors: { sectors: [] } as SectorsFile,
+  notes: { assets: "CORE", zones: "none yet", config: "defaults", profiles: "none yet", narratives: "none yet", sectors: "none yet" } as Record<"assets" | "zones" | "config" | "profiles" | "narratives" | "sectors", string>,
 };
 const cache: SlowCache = {};
 /** OKX spot and swap 1h candles for the spot-vs-perp flow, one fetch per coin per hour, in memory. */
@@ -226,7 +236,7 @@ if (!feedOn && !dry) log("CEX feed off (RADAR_CEX_FEED not set): Binance and Byb
 /** Settings files read from GitHub at least once in this process. A tokenless read that fails before then falls back to
  * the deployed copy; after it, the last good copy is kept. */
 const readFromGit = new Set<string>();
-async function readControlFile(name: "assets" | "zones" | "config" | "profiles"): Promise<string | null> {
+async function readControlFile(name: "assets" | "zones" | "config" | "profiles" | "sectors"): Promise<string | null> {
   if (ghRead) {
     try {
       const text = await readFile(ghRead, ghRead.branch, `radar/${name}.json`);
@@ -245,7 +255,7 @@ async function readControlFile(name: "assets" | "zones" | "config" | "profiles")
 
 async function refreshControl() {
   const where = ghRead ? ghRead.branch : (env.RADAR_CONTROL_DIR ?? "radar");
-  const step = async (name: "assets" | "zones" | "config" | "profiles", apply: (text: string) => string) => {
+  const step = async (name: "assets" | "zones" | "config" | "profiles" | "sectors", apply: (text: string) => string) => {
     try {
       const text = await readControlFile(name);
       control.notes[name] = text == null ? (name === "config" ? "defaults (no radar/config.json)" : name === "assets" ? "CORE crypto (no radar/assets.json)" : `none (no radar/${name}.json on ${where})`) : apply(text);
@@ -277,6 +287,12 @@ async function refreshControl() {
       const { profiles, dropped: d } = parseProfiles(t);
       control.profiles = profiles;
       return `${profiles.accounts.length} accounts (updated ${profiles.updatedAt ?? "?"})${dropped(d)}`;
+    }),
+    step("sectors", (t) => {
+      const { file, dropped: d } = parseSectors(t);
+      if (!file.sectors.length) throw new Error(`no usable sectors${dropped(d)}`);
+      control.sectors = file;
+      return `${file.sectors.length} sectors, ${new Set(file.sectors.flatMap((x) => x.coins)).size} coins (updated ${file.updatedAt ?? "?"})${dropped(d)}`;
     }),
   ]);
 }
@@ -330,6 +346,21 @@ async function refreshNarratives(venues: Record<string, string>) {
     control.notes.narratives = `kept the last good set (${err instanceof Error ? err.message : err})`;
     venues.narratives = "failed";
   }
+}
+
+/** The sector rows' store, opened on the first sweep that has a taxonomy; a path that cannot be opened turns the pass
+ * off for this process (named in the tick line) instead of failing the tick. */
+const sectorCfg = sectorStoreConfig(env, STATE_DIR);
+let sectorStore: SectorStore | null = null;
+let sectorProblem: string | null = sectorsOn(env) ? null : "off (SECTORS=off)";
+function openSectors(): SectorStore | null {
+  if (sectorStore || sectorProblem) return sectorStore;
+  try {
+    sectorStore = o.sectorStore ? o.sectorStore() : new SectorStore(sectorCfg.dbPath);
+  } catch (err) {
+    sectorProblem = `off (${sectorCfg.dbPath}: ${err instanceof Error ? err.message : err})`;
+  }
+  return sectorStore;
 }
 
 /** The wire feeds' state (src/watch/wire.ts): headlines already seen, in memory; a restart re-learns them first. */
@@ -406,6 +437,8 @@ async function runTick() {
   // are low and always queued, whatever the queued severity, and never wake on their own.
   let wide: ReturnType<typeof breadthSweep>["events"] = [];
   let wideNote = "";
+  let sectorRun: ReturnType<typeof sectorPass> | null = null;
+  let sectorNote = "";
   if (dry || breadthDue(breadth, now)) {
     const caps = await Promise.all(dexes.map((d) => settle(hlAtOiCap(fetch, d))));
     const atCap = caps.every((c) => c.ok) ? new Set(caps.flatMap((c) => (c.ok ? c.value : []))) : null;
@@ -414,6 +447,19 @@ async function runTick() {
     breadth = b.state;
     wide = b.events;
     wideNote = `${b.rows.length} markets, ${wide.length} flagged`;
+    // Sectors (src/watch/sectors.ts): one row per basket coin from the same contexts, the stages read, a confirmed stage
+    // change queued as one low sector_stage item. Dry runs none of it; shadow stores rows but commits and queues nothing.
+    if (control.sectors.sectors.length) {
+      const store = dry ? null : openSectors();
+      if (store) {
+        try {
+          sectorRun = sectorPass(store, control.sectors, markets, now, sectorCfg);
+          sectorNote = sectorRun.note;
+        } catch (err) {
+          sectorNote = `failed: ${err instanceof Error ? err.message : err}`;
+        }
+      } else sectorNote = dry ? "not run (dry)" : (sectorProblem ?? "no store");
+    }
   }
   // The novelty job (src/watch/novelty.ts): once per closed UTC day, spread over ticks while its funding cache fills.
   // Its items are low or medium and always queued, like the breadth sweep's.
@@ -477,8 +523,21 @@ async function runTick() {
   let theses = "off (no desk store)";
   let goals = "off (no desk store)";
   let timingNote = "off (no desk store)";
-  const queued = desk ? payloads.length + win.items.length + wireQueued.length : 0;
+  const sectorItems = sectorRun && !shadow ? sectorRun.items : [];
+  const queued = desk ? payloads.length + win.items.length + wireQueued.length + sectorItems.length : 0;
   let tapeMemo: ReturnType<typeof tapeFromTick> | null = null;
+  // The stage state is written once its items are queued (with no desk store there is nothing to queue them to, so it
+  // is written at once); in shadow it is never written, so the host that queues decides.
+  const sectorCommit = () => {
+    if (!sectorRun || shadow) return;
+    try {
+      sectorRun.commit();
+    } catch (err) {
+      sectorNote += `; stages not saved (${err instanceof Error ? err.message : err})`;
+    }
+    sectorRun = null;
+  };
+  if (!desk) sectorCommit();
   const tape = () => (tapeMemo ??= tapeFromTick(now, t.coins, raws, state.hlOi));
   if (desk) {
     try {
@@ -491,12 +550,13 @@ async function runTick() {
         profiles: control.profiles,
         fired: state.fired,
         breadth: breadth ?? undefined,
-        items: [...win.items, ...wireQueued],
+        items: [...win.items, ...wireQueued, ...sectorItems],
         theses: () => runThesisPass({ kv: deskKv!, now, tape: tape(), fired, dir: gh?.dir, push: queueBreaks(deskKv!), log }),
         goals: () => goalsPass({ kv: deskKv!, now, sources: { tape: tape() } }).then(passLine),
         timing: () => timingPass(deskKv!, tape(), now, undefined, triggeredTtlMin(control.config)),
       });
       woke = d.woke;
+      sectorCommit();
       if (windowSent.size > 500) windowSent.clear(); // the queue dedupes by id anyway
       for (const k of win.keys) windowSent.add(k);
       theses = d.theses;
@@ -514,7 +574,7 @@ async function runTick() {
   renameSync(`${STATE}.tmp`, STATE);
   lastTickAt = now;
   logBudget(now);
-  log(`tick${shadow ? " (shadow)" : ""}: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}${wideNote ? `, breadth ${wideNote}` : ""}${novelNote ? `, novelty ${novelNote}` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, forced: ${forcedNote}, theses: ${theses}, goals: ${goals}, timing: ${timingNote}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}; sources: ${sourceLine(raws)}`);
+  log(`tick${shadow ? " (shadow)" : ""}: ${raws.length}/${assets.length} assets, ${t.events.length} event(s)${t.events.length ? ` [${t.events.map((e) => `${e.severity} ${e.kind} ${e.coin}`).join(", ")}]` : ""}${wideNote ? `, breadth ${wideNote}` : ""}${novelNote ? `, novelty ${novelNote}` : ""}${sectorNote ? `, sectors ${sectorNote}` : ""}, ${queued} queued${publishGit ? `, ${files.length} file(s)` : ""}, wake: ${woke}, forced: ${forcedNote}, theses: ${theses}, goals: ${goals}, timing: ${timingNote}${failed.length ? `, venues down: ${failed.join(", ")}` : ""}; sources: ${sourceLine(raws)}`);
 }
 
 /** "oi.cex okx×3, taker hyperliquid×6 okx×2, …": which venue each fallback reading came from this tick. */

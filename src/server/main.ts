@@ -14,6 +14,7 @@
 //
 // Loops (SERVER_LOOPS, comma-separated, default all; "none" for HTTP only):
 //   watch        the radar watch tick every RADAR_INTERVAL_SEC (src/watch/service.ts)
+//                and the sector rows it keeps (src/watch/sector-store.ts, SECTORS_DB), read by GET /api/sectors.
 //   scan         the scheduled scan at SCAN_TIMES UTC (src/schedule.ts), the same run as GET /api/cron/scan
 //   session-end  the agent API's session-end sweep at SESSION_END_TIMES (default hourly at :07, as on Vercel)
 //   goals        the goals' daily job at GOALS_TIMES (default 12:10, as on Vercel)
@@ -33,7 +34,7 @@
 // 404), SCAN_ON_START=1, DESK_STATE_DIR (default state/desk), RADAR_STATE_DIR (the watch's, default state),
 // SETUP_GRADES_DB (final setup grades, default <DESK_STATE_DIR>/grades.db),
 // SERVER_LEASES=off.
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, normalize } from "node:path";
 import { hostname } from "node:os";
 import { createApp } from "../journal/app.ts";
@@ -42,7 +43,10 @@ import { tfEnv } from "../timeframe.ts";
 import { MAX_IMAGE_BYTES } from "../journal/vision.ts";
 import { DEFAULT_SCAN_TIMES, nextRun, parseTimes } from "../schedule.ts";
 import { deskLoop, deskMode, setupDesk, type Desk } from "../desk/main.ts";
-import { createWatch, watchStateDir } from "../watch/service.ts";
+import { createWatch, sectorsOn, watchStateDir } from "../watch/service.ts";
+import { SectorStore, sectorStoreConfig } from "../watch/sector-store.ts";
+import { sectorsRead } from "../watch/sectors-run.ts";
+import { parseSectors, type SectorsFile } from "../watch/sectors.ts";
 import { deskHttp, DESK_PREFIX } from "./desk-http.ts";
 import { chainEveryMin, chainOn, chainTick } from "../chain/index.ts";
 import { LOOPS, OPT_IN_LOOPS, type LoopName } from "./lease.ts";
@@ -160,6 +164,18 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
   // The stops loop's measured liquidation maps, handed to the watch in memory (no store read): see src/watch/forced.ts
   // pickClusters. Null until the stops loop's first pass, or when it isn't run here.
   let liqLatest: LiqLatestCoin[] | null = null;
+  // The sector rows' SQLite file (src/watch/sector-store.ts): one connection for the watch's writes and GET
+  // /api/sectors' reads, opened on first use, only where the watch runs.
+  const sectorCfg = loops.has("watch") && sectorsOn(env) ? sectorStoreConfig(env, watchStateDir(env)) : null;
+  let sectorStore: SectorStore | null = null;
+  const openSectors = (): SectorStore => (sectorStore ??= new SectorStore(sectorCfg!.dbPath));
+  const sectorsFallback = (): SectorsFile | null => {
+    try {
+      return parseSectors(readFileSync(`${env.RADAR_CONTROL_DIR ?? "radar"}/sectors.json`, "utf8")).file;
+    } catch {
+      return null;
+    }
+  };
   if (loops.has("watch")) {
     const intervalMs = Math.max(60, Number(env.RADAR_INTERVAL_SEC) || 300) * 1000;
     specs.push({
@@ -171,7 +187,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
         const sweepSnapshots = stopsCfg
           ? (coin: string, t: number) => (stopsCfg.coins.includes(coin) ? { liq: openStops().liqSnapshots(coin, 4, t + 1), stops: openStops().snapshots(coin, 4, t + 1) } : null)
           : null;
-        const w = createWatch(env, { log: (m) => ctx.log(m), measuredLiq: () => liqLatest, sweepSnapshots });
+        const w = createWatch(env, { log: (m) => ctx.log(m), measuredLiq: () => liqLatest, sweepSnapshots, ...(sectorCfg ? { sectorStore: openSectors } : {}) });
         await w.refreshControl();
         ctx.log(w.describe());
         for (;;) {
@@ -284,7 +300,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     return gradeStore;
   };
   const setupGrades: GradeCache = { get: (id) => grades()?.get(id) ?? null, put: (g) => grades()?.put(g), finals: (since) => grades()?.finals(since) ?? [] };
-  app = createApp({ env, journal, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, runs: (l) => sup.runs(l), stopsHistory: stopsCfg ? (coin, limit) => historyOf(openStops(), coin, limit) : undefined, liqHistory: stopsCfg ? (coin, limit) => liqHistoryOf(openStops(), coin, limit) : undefined, setupGrades, stale: () => staleLine(sup.health().loops) } });
+  app = createApp({ env, journal, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, runs: (l) => sup.runs(l), stopsHistory: stopsCfg ? (coin, limit) => historyOf(openStops(), coin, limit) : undefined, liqHistory: stopsCfg ? (coin, limit) => liqHistoryOf(openStops(), coin, limit) : undefined, setupGrades, sectors: sectorCfg ? () => sectorsRead(openSectors(), Date.now(), sectorsFallback()) : undefined, stale: () => staleLine(sup.health().loops) } });
 
   const staticDir = env.SERVER_STATIC_DIR?.trim() || "vercel-static";
   const fileAt = (p: string): string | null => {
