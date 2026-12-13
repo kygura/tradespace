@@ -271,6 +271,9 @@ describe("SERVER_LOOPS", () => {
     expect([...parseLoops(undefined)].sort()).toEqual(["chain", "desk", "goals", "scan", "session-end", "watch"]);
     expect(parseLoops("none").size).toBe(0);
     expect([...parseLoops("watch, desk")]).toEqual(["watch", "desk"]);
+    // stops is opt-in: "all" leaves it out, naming it turns it on.
+    expect(parseLoops("all").has("stops")).toBe(false);
+    expect([...parseLoops("desk,watch,stops")]).toEqual(["desk", "watch", "stops"]);
     expect(() => parseLoops("watch,scanner")).toThrow(/unknown loop "scanner"/);
   });
 });
