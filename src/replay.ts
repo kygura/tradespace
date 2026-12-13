@@ -269,7 +269,7 @@ export function renderReplay(s: ReplaySummary): string {
   const p = s.params;
   const out = [
     `replay · ${s.window ? `${s.window.from} .. ${s.window.to}` : "no scan hour covered"} · ${s.scans} scans · ${s.coins.length} coins (${s.coins.join(", ")})`,
-    `scan hours ${p.scanHoursUtc.join("/")} UTC · R:R >= ${p.minRR} · top ${p.maxIdeas} per scan · fresh ideas only · exit at stop, target or ${p.horizonH}h · fee ${p.feePct}% round trip`,
+    `scan hours ${p.scanHoursUtc.join("/")} UTC · rank = score × R:R weight (full from ${p.minRR}) · top ${p.maxIdeas} per scan · fresh ideas only · exit at stop, target or ${p.horizonH}h · fee ${p.feePct}% round trip`,
     "",
     "setup            side     n  days   hit  breakeven  mean R:R   net R  95% interval",
   ];

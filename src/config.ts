@@ -11,7 +11,8 @@ export type Config = {
   emergingMinVolumeUsd: number;
   /** Max ideas reported per run. */
   maxIdeas: number;
-  /** Ideas below this reward:risk go to the watchlist instead. */
+  /** The reward:risk from which an idea ranks at full weight; under it the rank shrinks smoothly (src/scan.ts rrWeight). No
+   * hard line: ideas are never sent to the watchlist for a thin R:R alone. */
   minRR: number;
   thresholds: {
     /** |z| of the 24h or 4h return against the coin's own history. */
