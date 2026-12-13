@@ -180,7 +180,7 @@ describe("kill side and the ack schema", () => {
 // ---------- The ack with verdicts, against a queue in memory and a fake Hyperliquid ----------
 
 const event = (coin: string, t: string, over: Partial<RadarEvent> = {}): RadarEvent => ({ id: "e", t, coin, kind: "move_2sigma", severity: "high", text: `${coin} 2σ`, facts: { z: -3 }, ...over });
-const sid = (coin: string, t: string) => `${t.slice(0, 10)}T${t.slice(11, 19).replaceAll(":", "")}-${coin}-move_2sigma`;
+const sid = (coin: string, t: string, kind = "move_2sigma") => `${t.slice(0, 10)}T${t.slice(11, 19).replaceAll(":", "")}-${coin}-${kind}`;
 const S1 = "2026-11-29T19:00:20.000Z";
 
 /** allMids for the main dex, metaAndAssetCtxs for a HIP-3 dex; `down` fails every call. */
@@ -263,9 +263,10 @@ describe("ack with verdicts", () => {
   test("a coin cooling down after a stop-out, and a repeat take on the same coin and side within 24h, are recorded as watches", async () => {
     const kv = new MemoryKv();
     const S2 = "2026-11-29T19:30:20.000Z", S3 = "2026-11-29T19:40:20.000Z";
-    await queued(kv, [event("ETH", S1), event("ETH", S2), event("ETH", S3), event("SOL", S1, { blockedBy: ["stop-out 2026-11-29T18:00Z"] })]);
+    // Three ETH signals of different kinds (one kind would fold into its newest: foldRepeats).
+    await queued(kv, [event("ETH", S1), event("ETH", S2, { kind: "level_sweep" }), event("ETH", S3, { kind: "liq_burst" }), event("SOL", S1, { blockedBy: ["stop-out 2026-11-29T18:00Z"] })]);
     await seedMap(kv, NOW, { ETH: flowAt("ETH", NOW), SOL: flowAt("SOL", NOW) });
-    const [a, b, c, sol] = [sid("ETH", S1), sid("ETH", S2), sid("ETH", S3), sid("SOL", S1)];
+    const [a, b, c, sol] = [sid("ETH", S1), sid("ETH", S2, "level_sweep"), sid("ETH", S3, "liq_burst"), sid("SOL", S1)];
     const short = { ...take, side: "short", kill: 3100, target: 2800 };
     const r = (await ackSignalIds(kv, { ids: [a, b, c, sol], verdicts: { [a]: take, [b]: take, [c]: short, [sol]: { ...take, kill: 90, target: 120 } } }, NOW, { fetch: fakeHl({ ETH: 3000, SOL: 100 }) })) as Record<string, unknown>;
     expect(r.downgraded).toEqual([

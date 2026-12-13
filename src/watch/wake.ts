@@ -118,7 +118,7 @@ export function queueWake(items: QueuedSignal[], now: number, lastWake: number |
   if (now - since >= URGENT_FLOOR_MS && live.some((x) => (x.kind === "desk_wake" || x.kind === "wire_shock") && x.severity === "high" && fresh(x))) return yes(live.some((x) => x.kind === "wire_shock" && fresh(x)) ? "wire shock" : "desk wake");
   if (gapOk && live.some((x) => x.severity === "high" && fresh(x))) return yes("high signal");
   if (quiet) return no(batch.length || openTheses ? "quiet hours: only a new high signal wakes" : "nothing to review");
-  const from = (x: QueuedSignal) => (x.wokeAt ? Date.parse(x.wokeAt) : Date.parse(x.ts));
+  const from = (x: QueuedSignal) => (x.wokeAt ? Date.parse(x.wokeAt) : Date.parse(x.since ?? x.ts));
   if (gapOk && live.some((x) => carries(x) < MAX_CARRIES && now - from(x) >= cfg.drainMaxAgeMs * 2 ** carries(x))) return yes("drain: a signal waited the maximum age");
   if (gapOk && live.some((x) => !carries(x) && isQuiet(Date.parse(x.ts), cfg))) return yes("quiet hours over: signals held overnight");
   if (now - since >= cfg.idleMs && (waking.length || openTheses)) return yes("idle backstop", true);
@@ -139,7 +139,7 @@ export function wakeText(call: Pick<WakeCall, "batch" | "quiet" | "idle" | "reas
   };
   const head = `radar ${generatedAt}: ${call.batch.length} unreviewed signal(s)${call.quiet ? ", quiet hours" : ""}${call.idle ? ", idle check" : ""} (${call.reason})`;
   const json = JSON.stringify({ generatedAt, quiet: call.quiet, idle: call.idle, reason: call.reason, ids: call.batch.map((x) => x.id) });
-  const lines = call.batch.map((x) => `${x.id} · ${x.severity} ${x.kind}${x.coin ? ` ${x.coin}` : ""}${tag(x)} · ${x.text}`);
+  const lines = call.batch.map((x) => `${x.id} · ${x.severity} ${x.kind}${x.coin ? ` ${x.coin}` : ""}${tag(x)}${x.repeats ? ` (+${x.repeats} earlier)` : ""} · ${x.text}`);
   for (let n = lines.length; n >= 0; n--) {
     const more = lines.length - n;
     const t = `${head}\n${lines.slice(0, n).join("\n")}${more ? `\n+${more} more in GET /api/v1/signals?unreviewed=1` : ""}\n\n${json}`;
