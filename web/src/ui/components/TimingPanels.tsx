@@ -7,7 +7,7 @@ import { timingApi } from '../../lib/api'
 import { checkText } from '../../lib/thesis'
 import { ago, fmt } from '../../lib/num'
 import {
-  calLabel, calibrationRows, forcedRows, pressureLine, timedSetups, topPressure, verdictCalls, verdictOutcome,
+  calLabel, calibrationRows, forcedRows, pressureLine, timedSetups, topPressure, unbackedLine, verdictCalls, verdictOutcome,
   type CalGroup, type CalibrationReport, type ForcedFlow, type ForcedView, type ManualSetup, type VerdictRow,
 } from '../../lib/timing'
 
@@ -113,6 +113,7 @@ function SetupTiming({ s }: { s: ManualSetup }) {
         </p>
       )}
       {!t?.forced && s.timing?.forced && <p className="m-0 text-text-secondary">Waits for the trapped side to break.</p>}
+      {unbackedLine(s) && <p className="m-0 text-text-muted max-w-[110ch]">Read: {unbackedLine(s)}</p>}
     </div>
   )
 }
