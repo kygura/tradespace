@@ -456,11 +456,19 @@ and cooldown; the log keeps 7 days. The numbers below are the defaults; `config.
 | `crowded_asymmetry` | HL funding at the `crowdFundingPctile` (99th) of its 7 days and `crowdFundingZ` (5σ), at least `crowdMinApr` (75% APR); CEX OI at the `crowdOiPctile` (95th) of its 7 days; the 24h move in the crowd's direction at most `crowdMaxFollowZ` (0.5σ). Side against the crowd. hypertrade read 30 days of both | medium | 24 h |
 | `liq_burst` | `liqUsd` ($1M) OKX liquidations in 1h, `liqOneSided` (80%) one side | medium | 2 h |
 | `line_close` | a closed 1h/4h/1d bar beyond a line in zones.json | high | once per bar |
-| `level_sweep` | the scan's level sweep on a closed bar | medium | once per bar |
+| `level_sweep` | the scan's level sweep on a closed bar. Facts also carry what it cleared (below) | medium | once per bar |
 | `range_break` | a closed 1h bar closes outside the high or low of the 24 closed 1h bars before it (ported from propr-desk's volatility wake; its other half, a bar's range in ATRs, is `move_2sigma`). Side: the break's direction | medium | once per bar |
 | `breadth` | the hourly breadth sweep flagged a market outside `radar/assets.json` (above) | low (never wakes) | each flag once per market per UTC day |
 | `novelty` | a closed daily bar set a price or funding feature beyond the market's whole history (above) | low with one feature (never wakes), medium with two or more | once per market per bar; 3 days per market; 3 a day |
 | `narrative_crowded` | an open narrative on the asset is nearing resolution and positioning is crowded the other way (below) | high when it's within 2 days or flagged and both funding and long/short agree, else medium | 6 h per narrative |
+
+A `level_sweep` that fires gets its fuel attached after the tick (`src/watch/sweep-fuel.ts`, ported from hypertrade
+PR #190): `clearedLiqUsd` and `stopsUsd` (the stop map's measured liquidations and resting stops between the level and
+the wick, from the snapshots before the bar; `docs/stops.md`), their `coverage`, `oiChgPct` (Hyperliquid OI in coins
+over the bar from the watch's own samples) and `walls` (book levels at least 3× the median level within 0.25 ATR of the
+swept level, from one `l2Book` read, weight 2, aggregated so its 20 levels a side span about ±2 ATR). The book is read
+only when a sweep fires; a wall is a snapshot and can be pulled. The known figures are appended to the event's text.
+Null is unknown (no snapshot, coin not crawled, coverage absent, book not read), never 0. Facts only, never a gate.
 
 Events with a numeric cut carry `pastCut`, how far past the cut of their severity they are (1 = at it; hypertrade's
 ratio): the tick lists events by severity, then by `pastCut`.

@@ -152,6 +152,11 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     run: slotLoop({ times: parseTimes(spec), nextRun, onStart, job: () => cron(path) }),
   });
 
+  // The stop map's SQLite file opens on first use (the loop's start or a read), so a server without the loop never
+  // creates it and a bad path fails the loop on /healthz instead of the whole process.
+  const stopsCfg = loops.has("stops") ? stopsConfig(env) : null;
+  let stopStore: StopStore | null = null;
+  const openStops = (): StopStore => (stopStore ??= new StopStore(stopsCfg!.dbPath));
   // The stops loop's measured liquidation maps, handed to the watch in memory (no store read): see src/watch/forced.ts
   // pickClusters. Null until the stops loop's first pass, or when it isn't run here.
   let liqLatest: LiqLatestCoin[] | null = null;
@@ -161,7 +166,12 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
       name: "watch",
       staleMs: 3 * intervalMs + 5 * 60_000,
       async run(ctx: LoopCtx) {
-        const w = createWatch(env, { log: (m) => ctx.log(m), measuredLiq: () => liqLatest });
+        // A level sweep reads the stop and liquidation maps from before its bar straight from the stops loop's SQLite
+        // file (src/watch/sweep-fuel.ts); only coins the loop crawls, only when the loop runs here.
+        const sweepSnapshots = stopsCfg
+          ? (coin: string, t: number) => (stopsCfg.coins.includes(coin) ? { liq: openStops().liqSnapshots(coin, 4, t + 1), stops: openStops().snapshots(coin, 4, t + 1) } : null)
+          : null;
+        const w = createWatch(env, { log: (m) => ctx.log(m), measuredLiq: () => liqLatest, sweepSnapshots });
         await w.refreshControl();
         ctx.log(w.describe());
         for (;;) {
@@ -234,11 +244,6 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     });
   }
 
-  // The stop map's SQLite file opens on first use (the loop's start or a read), so a server without the loop never
-  // creates it and a bad path fails the loop on /healthz instead of the whole process.
-  const stopsCfg = loops.has("stops") ? stopsConfig(env) : null;
-  let stopStore: StopStore | null = null;
-  const openStops = (): StopStore => (stopStore ??= new StopStore(stopsCfg!.dbPath));
   if (stopsCfg) {
     specs.push({
       name: "stops",

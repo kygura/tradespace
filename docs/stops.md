@@ -113,10 +113,21 @@ To switch it off: drop `stops` from `SERVER_LOOPS` and restart. The file stays o
 | `STOPS_RETENTION_DAYS` | 90 | snapshot retention |
 | `STOPS_MAX_MB` | 200 | file size cap |
 
+### What a level sweep cleared
+
+When the watch's `level_sweep` fires on a coin this loop crawls, it reads the newest `liq_snapshots` and `snapshots` row
+taken at or before the sweep bar's open (and no more than `1h` before it) straight from this SQLite file, in the same
+`bun run server` process, and sums each side between the level and the wick: longs and long stops for a low sweep,
+shorts and short stops for a high one (`src/watch/sweep-fuel.ts`, hypertrade's `clearedLiquidity`). The event's facts
+gain `clearedLiqUsd`, `shareOfSide`, `stopsUsd`, `coverage: {liq, stops}`, `liqAt`, `stopsAt`, `zone`, `fuelSource`,
+`fuelSrc` (provenance) and `fuelNotes`. Null means unknown: no snapshot before the bar, a coin outside `STOPS_COINS`,
+no OI to measure coverage against, or the loop not running in this process. Both sums are lower bounds by their
+coverage. Facts only: they never gate, rank or re-grade the event.
+
 ## Next
 
 Not built here, in the order the proposal gives:
 
-1. "Stops cleared: $X, coverage Y%" on `level_sweep` facts, from the snapshot before the sweep.
+1. ~~"Stops cleared: $X, coverage Y%" on `level_sweep` facts~~: built, above.
 2. Record for 2 to 4 weeks, then grade: do sweeps through a stop cluster reverse more often than sweeps through empty
    levels? If yes, show it on the Today page next to the estimated map and in the watch snapshot. If no, switch it off.
