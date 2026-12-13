@@ -66,9 +66,6 @@ export type QueuedSignal = {
   /** Recorded, not for review: queued already reviewed, so no wake carries it and the unreviewed list leaves it out;
    * GET /api/v1/signals lists it only with `recordOnly=1` (the on-chain listener's alerts while they earn their record). */
   recordOnly?: boolean;
-  /** Set on an item a newer one of the same coin, kind and severity replaced while both were unreviewed (SUPERSEDE_KINDS):
-   * it is marked reviewed then, so no wake carries it, and kept as the record. */
-  supersededBy?: string;
   /** How many unreviewed items of the same coin, kind and severity this one replaced, its own predecessors' included. */
   repeats?: number;
   /** With `repeats`: when the oldest repeat it replaced fired, so the drain counts the wait from there (wake.ts). */
@@ -130,9 +127,10 @@ export type AppendCtx = { regime: unknown; profiles: unknown; at: string; fired?
 export const SUPERSEDE_KINDS: ReadonlySet<string> = new Set(["desk_wake", "wire_shock", "breadth", "funding_extreme", "funding_spread", "range_break", "move_2sigma", "oi_drop", "narrative_crowded", "crowded_asymmetry", "novelty"]);
 const foldKey = (x: QueuedSignal) => (SUPERSEDE_KINDS.has(x.kind) && x.reviewedAt == null && !x.recordOnly ? `${x.coin}|${x.kind}|${x.severity}` : null);
 
-/** Folds unreviewed repeats: for each key (SUPERSEDE_KINDS), the newest unreviewed item stays and counts the others in
- * `repeats`; the others are marked reviewed at the newest one's time, with `supersededBy`. Nothing is removed. Pure; items newest first. */
-export function foldRepeats(items: QueuedSignal[]): QueuedSignal[] {
+/** Drops unreviewed repeats: for each key (SUPERSEDE_KINDS), the newest unreviewed item stays and counts the others in
+ * `repeats` (and the oldest one's time in `since`); the others are removed from the queue, payloads and all, so storage
+ * holds one item per ongoing condition. Returns the same array when there is nothing to drop. Pure; items newest first. */
+export function foldRepeats(items: QueuedSignal[], onFold?: (dropped: number) => void): QueuedSignal[] {
   const newest = new Map<string, number>();
   const count = new Map<string, number>();
   const oldest = new Map<string, string>();
@@ -145,22 +143,24 @@ export function foldRepeats(items: QueuedSignal[]): QueuedSignal[] {
     const j = newest.get(k);
     if (j == null || Date.parse(x.ts) > Date.parse(items[j]!.ts)) newest.set(k, i);
   });
-  if (![...count.values()].some((n) => n > 1)) return items;
-  return items.map((x, i) => {
+  let dropped = 0;
+  const out = items.flatMap((x, i) => {
     const k = foldKey(x);
-    if (!k || count.get(k)! <= 1) return x;
-    const keep = newest.get(k)!;
-    if (i === keep) return { ...x, repeats: count.get(k)! - 1, since: oldest.get(k)! };
-    return { ...x, reviewedAt: items[keep]!.ts, supersededBy: items[keep]!.id };
+    if (!k || count.get(k)! <= 1) return [x];
+    if (i !== newest.get(k)) return (dropped++, []);
+    return [{ ...x, repeats: count.get(k)! - 1, since: oldest.get(k)! }];
   });
+  if (!dropped) return items;
+  onFold?.(dropped);
+  return out;
 }
 
-/** New items in front, an id already queued kept as it was, unreviewed repeats folded into the newest (foldRepeats),
+/** New items in front, an id already queued kept as it was, unreviewed repeats dropped into the newest (foldRepeats),
  * capped at QUEUE_MAX (capItems). Pure. */
-export function appendSignals(q: SignalQueue, fresh: QueuedSignal[], ctx: AppendCtx, onEvict?: (evicted: QueuedSignal[]) => void): SignalQueue {
+export function appendSignals(q: SignalQueue, fresh: QueuedSignal[], ctx: AppendCtx, onEvict?: (evicted: QueuedSignal[]) => void, onFold?: (dropped: number) => void): SignalQueue {
   const have = new Set(q.items.map((x) => x.id));
   const add = fresh.filter((x) => !have.has(x.id) && (have.add(x.id), true)).sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts));
-  const items = add.length ? foldRepeats([...add, ...q.items]) : q.items;
+  const items = add.length ? foldRepeats([...add, ...q.items], onFold) : q.items;
   return { ...q, items: capItems(items, onEvict), regime: ctx.regime, profiles: ctx.profiles, updatedAt: ctx.at, ...(ctx.fired ? { fired: ctx.fired } : {}), ...(ctx.breadth ? { breadth: ctx.breadth } : {}) };
 }
 
@@ -394,9 +394,17 @@ export class WatchQueue {
     }
     const pending = [...this.#unwritten, ...fresh];
     const onEvict = (x: QueuedSignal[]) => this.log(`signal queue full: evicted ${x.length} unreviewed signal(s), ${x.filter((y) => y.severity === "high").length} high`);
+    let dropped = 0;
+    const onFold = (n: number) => (dropped = n);
     for (let i = 0; ; i++) {
       let next = this.#q ?? emptyQueue();
-      if (pending.length) next = appendSignals(next, pending, ctx, onEvict);
+      const before = next.items.length;
+      if (pending.length) next = appendSignals(next, pending, ctx, onEvict, onFold);
+      // Repeats already stored (written before folding existed) go on the first sync that sees them, writes or not.
+      else next = { ...next, items: foldRepeats(next.items, onFold) };
+      const folded = dropped > 0;
+      if (folded) this.log(`signal queue: dropped ${dropped} repeat(s), ${before} → ${next.items.length} item(s)`);
+      dropped = 0;
       for (const w of this.#wakes) next = recordWake(next, w);
       const call = opts.decide?.(next) ?? null;
       let rec: WakeRecord | null = null;
@@ -404,7 +412,7 @@ export class WatchQueue {
         rec = { at: new Date(opts.now ?? Date.now()).toISOString(), ids: call.batch.map((x) => x.id) };
         next = recordWake(next, rec);
       }
-      if (!pending.length && !this.#wakes.length && !rec) return { queue: next, call, wake: null, versions, error };
+      if (!pending.length && !this.#wakes.length && !rec && !folded) return { queue: next, call, wake: null, versions, error };
       if (error || i >= RETRIES) {
         this.#hold(pending);
         if (rec) this.#wakes.push(rec);

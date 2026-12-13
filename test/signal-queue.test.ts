@@ -8,7 +8,7 @@ import { CAS_SCRIPT, MemoryKv, RedisKv, VERSIONS_SCRIPT, type Kv } from "../src/
 import { INDEX_KEY } from "../src/thesis/store.ts";
 import { WatchDesk, runThesisPass } from "../src/watch/desk.ts";
 import { ackSignalIds } from "../src/verdicts/ack.ts";
-import { PAYLOAD_KEY, QUEUE_KEY, QUEUE_MAX, WatchQueue, hydrate, pruneOrphanPayloads, ackSignals, appendItems, deskItem, appendSignals, emptyQueue, listSignals, readQueue, seedFired, toQueued, type QueuedSignal, type SignalPayload } from "../src/watch/queue.ts";
+import { PAYLOAD_KEY, QUEUE_KEY, QUEUE_MAX, WatchQueue, foldRepeats, hydrate, pruneOrphanPayloads, ackSignals, appendItems, deskItem, appendSignals, emptyQueue, listSignals, readQueue, seedFired, toQueued, type QueuedSignal, type SignalPayload } from "../src/watch/queue.ts";
 import { runScanJob } from "../src/scan-job.ts";
 import { scanItems } from "../src/routine.ts";
 import { queueBreaks } from "../src/thesis/recheck.ts";
@@ -46,7 +46,7 @@ describe("signal queue", () => {
     expect([q.regime, q.profiles, q.updatedAt]).toEqual([null, null, "x"]);
   });
 
-  test("repeats fold: the newest unreviewed item of a coin, kind and severity stands for the older ones, which stay as reviewed records", () => {
+  test("repeats are dropped: the newest unreviewed item of a coin, kind and severity stands for the older ones and counts them", () => {
     const wire = (t: number, text: string) => deskItem({ kind: "wire_shock", severity: "high", coin: "", text, at: new Date(t).toISOString(), detail: null });
     const thesis = (t: number) => deskItem({ kind: "desk_wake", severity: "medium", coin: "", text: "LTF thesis rewrite due", at: new Date(t).toISOString(), detail: null });
     const review = deskItem({ kind: "desk_wake", severity: "high", coin: "", text: "Setup review", at: new Date(T0 + 2 * H + 1000).toISOString(), detail: null });
@@ -68,16 +68,30 @@ describe("signal queue", () => {
         ["wire_shock", "high", "c", 2],
       ].sort(),
     );
-    const gone = q.items.filter((x) => x.supersededBy);
-    expect(gone.length).toBe(5);
-    expect(q.items.length).toBe(11); // nothing removed
-    // Each one points at the item that replaced it: a → b, then b → c.
-    const wires = q.items.filter((x) => x.kind === "wire_shock").map((x) => [x.text, x.supersededBy ?? null, x.reviewedAt]);
-    expect(wires).toEqual([
-      ["c", null, null],
-      ["b", "2026-11-29T130020--wire_shock", "2026-11-29T13:00:20.000Z"],
-      ["a", "2026-11-29T123020--wire_shock", "2026-11-29T12:30:20.000Z"],
-    ]);
+    // The repeats are gone, payloads and all: 11 items written, 6 stored.
+    expect(q.items.length).toBe(6);
+    const w = open.find((x) => x.kind === "wire_shock")!;
+    expect([w.text, w.repeats, w.since]).toEqual(["c", 2, new Date(T0).toISOString()]);
+    // Folding a queue already folded drops nothing more and returns the same items.
+    expect(foldRepeats(q.items)).toBe(q.items);
+  });
+
+  test("repeats already stored are dropped on the first sync, even with nothing new, and logged with the counts", async () => {
+    const kv = new MemoryKv();
+    const wire = (t: number, text: string) => deskItem({ kind: "wire_shock", severity: "high", coin: "", text, at: new Date(t).toISOString(), detail: null });
+    // A queue written before folding existed: three headlines of one story, one order.
+    const old = [wire(T0 + 2 * H, "c"), wire(T0 + H, "b"), wire(T0, "a"), deskItem({ kind: "order_proposed", severity: "high", coin: "BTC", text: "x", at: new Date(T0).toISOString(), detail: null })];
+    await kv.setIfVersion(QUEUE_KEY, 0, { ...emptyQueue(), items: old });
+    const logs: string[] = [];
+    const wq = new WatchQueue(kv, (m) => logs.push(m));
+    await wq.sync([], ctx);
+    const items = (await readQueue(kv)).queue.items;
+    expect(items.map((x) => [x.kind, x.text, x.repeats ?? 0])).toEqual([["wire_shock", "c", 2], ["order_proposed", "x", 0]]);
+    expect(logs).toContain("signal queue: dropped 2 repeat(s), 4 → 2 item(s)");
+    // Nothing left to drop: the next sync writes nothing.
+    const v = (await readQueue(kv)).version;
+    await wq.sync([], ctx);
+    expect((await readQueue(kv)).version).toBe(v);
   });
 
   test("the 500 cap evicts reviewed items first, oldest first; then the oldest medium before any high, and says so", () => {
@@ -173,12 +187,12 @@ describe("signal queue", () => {
     const flaky = new Proxy(kv, { get: (o, p) => (p === "setIfVersion" ? (...a: [string, number, unknown]) => (down ? Promise.reject(new Error("Storage error: 503")) : o.setIfVersion(...a)) : typeof (o as any)[p] === "function" ? (o as any)[p].bind(o) : (o as any)[p]) }) as Kv;
     const logs: string[] = [];
     const wq = new WatchQueue(flaky, (m) => logs.push(m));
-    const r = await wq.sync([item(T0, "high"), item(T0, "medium", { id: "eth" })], ctx);
+    const r = await wq.sync([item(T0, "high"), item(T0, "medium", { id: "eth", coin: "ETH" })], ctx);
     expect(r.error).toContain("503");
     expect(r.queue.items.length).toBe(2); // the wake decision still sees them
     expect((await readQueue(kv)).queue.items).toEqual([]);
     down = false;
-    await wq.sync([item(T0 + 5 * M, "medium", { id: "sol" })], ctx);
+    await wq.sync([item(T0 + 5 * M, "medium", { id: "sol", coin: "SOL" })], ctx);
     expect((await readQueue(kv)).queue.items.map((x) => x.id).sort()).toEqual(["2026-11-29T120020-BTC-move_2sigma", "eth", "sol"]);
     // Bounded: past QUEUE_MAX waiting, the high ones are kept first and the count dropped is logged.
     await ackSignalIds(kv, { ids: ["2026-11-29T120020-BTC-move_2sigma", "eth", "sol"] }, T0);
@@ -577,16 +591,17 @@ async function simulateDay(severityOf: (kind: string, filed: RadarEvent["severit
       if (ack) pendingAck = call.batch.map((x) => x.id);
     }
   }
-  // A repeat folded into a newer item of the same coin, kind and severity (foldRepeats) reached the routine with it.
-  const by = new Map((await readQueue(kv)).queue.items.map((x) => [x.id, x.supersededBy]));
-  const carriedAt = (id: string): number => {
-    let best = carried.get(id) ?? Infinity;
-    for (let next = by.get(id), n = 0; next && n < 600; next = by.get(next), n++) best = Math.min(best, carried.get(next) ?? Infinity);
+  // A repeat dropped into a newer item of the same coin, kind and severity (foldRepeats) reached the routine with it:
+  // with the first later one of that key that a wake carried.
+  const key = (e: RadarEvent) => `${e.coin}|${e.kind}|${e.severity}`;
+  const carriedAt = (e: RadarEvent): number => {
+    let best = carried.get(toQueued(pay(e)).id) ?? Infinity;
+    for (const l of fired) if (key(l) === key(e) && Date.parse(l.t) > Date.parse(e.t)) best = Math.min(best, carried.get(toQueued(pay(l)).id) ?? Infinity);
     return best;
   };
   const bound = cfg.drainMaxAgeMs + 5 * M;
   // "Outside quiet hours": the signal fired, and its drain age ran out, outside them (a medium at 22:30 waits for 09:00).
-  const lat = fired.map((e) => ({ quiet: isQuiet(Date.parse(e.t), cfg) || isQuiet(Date.parse(e.t) + bound, cfg), night: isQuiet(Date.parse(e.t), cfg), high: e.severity === "high", min: (carriedAt(toQueued(pay(e)).id) - Date.parse(e.t)) / M }));
+  const lat = fired.map((e) => ({ quiet: isQuiet(Date.parse(e.t), cfg) || isQuiet(Date.parse(e.t) + bound, cfg), night: isQuiet(Date.parse(e.t), cfg), high: e.severity === "high", min: (carriedAt(e) - Date.parse(e.t)) / M }));
   const day_ = lat.filter((l) => !l.quiet);
   return {
     signals: fired.length,
