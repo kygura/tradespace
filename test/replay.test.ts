@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { DEFAULT_CONFIG } from "../src/config.ts";
 import { ideaAlert, ideaLines, replayNote } from "../src/format.ts";
 import { clusterInterval, coinDataAt, grade, ideasAt, replay, replayLine, replaySummary, renderReplay, runReplay, summarize, type Graded, type ReplaySummary } from "../src/replay.ts";
-import { bestIdea, scan, type State } from "../src/scan.ts";
+import { bestIdea, rrWeight, scan, selectIdeas, type State } from "../src/scan.ts";
 import type { Bar, Idea, Report } from "../src/types.ts";
 
 const H = 3_600_000;
@@ -237,15 +237,42 @@ describe("evidence line and the injected fetch", () => {
 describe("the coin's idea", () => {
   const idea = (over: Partial<Idea>): Idea => ({ coin: "X", side: "long", setup: "fade_extension", thesis: "", entry: 1, stop: 0.9, target: 1.3, rr: 3, invalidation: "", signals: [], score: 3, ...over });
 
-  test("R:R gates the pick, it does not rank it", () => {
+  test("R:R weighs the pick without a hard line", () => {
     const fade = idea({ rr: 2.1 });
     const sweep = idea({ setup: "sweep_reclaim", rr: 6 });
-    // Same score: the first one built stands, whatever the quoted R:R.
+    // Same score, both at full R:R weight: the first one built stands, whatever the quoted R:R.
     expect(bestIdea([fade, sweep], DEFAULT_CONFIG)).toBe(fade);
-    // Under minRR it yields to one that clears it, and is still returned when nothing does.
+    // A thinner R:R ranks lower at the same score, and is still returned when it is all there is.
     expect(bestIdea([idea({ rr: 1.2 }), sweep], DEFAULT_CONFIG)).toBe(sweep);
     expect(bestIdea([idea({ rr: 1.2 })], DEFAULT_CONFIG)?.rr).toBe(1.2);
     expect(bestIdea([fade, idea({ setup: "sweep_reclaim", score: 3.3 })], DEFAULT_CONFIG)?.setup).toBe("sweep_reclaim");
+    // A much higher score can beat a full-weight R:R: 1.8 to 1 weighs 0.81, so score 4 x 0.81 > 3 x 1.
+    expect(bestIdea([fade, idea({ setup: "flush_reversion", rr: 1.8, score: 4 })], DEFAULT_CONFIG)?.setup).toBe("flush_reversion");
     expect(bestIdea([], DEFAULT_CONFIG)).toBeUndefined();
+  });
+});
+
+describe("no hard R:R line between ideas and the watchlist", () => {
+  const idea = (over: Partial<Idea>): Idea => ({ coin: "X", side: "long", setup: "fade_extension", thesis: "", entry: 1, stop: 0.9, target: 1.3, rr: 3, invalidation: "", signals: [], score: 3, ...over });
+
+  test("the weight is smooth: full from minRR, shrinking below, 0 with no reward", () => {
+    expect(rrWeight(2, DEFAULT_CONFIG)).toBe(1);
+    expect(rrWeight(5, DEFAULT_CONFIG)).toBe(1);
+    expect(rrWeight(1.8, DEFAULT_CONFIG)).toBeCloseTo(0.81, 5);
+    expect(rrWeight(1, DEFAULT_CONFIG)).toBeCloseTo(0.25, 5);
+    expect(rrWeight(0, DEFAULT_CONFIG)).toBe(0);
+    expect(rrWeight(-0.5, DEFAULT_CONFIG)).toBe(0);
+  });
+
+  test("an idea under 2:1 is reported, not sent to the watchlist; only no reward or the cap sends one there", () => {
+    const thin = idea({ coin: "A", rr: 1.6, score: 5 });
+    const none = idea({ coin: "B", rr: 0, score: 9 });
+    const r = selectIdeas([thin, none], () => 0.01, {}, 0, DEFAULT_CONFIG);
+    expect(r.ideas.map((i) => i.coin)).toEqual(["A"]);
+    expect(r.watch.map((w) => [w.coin, w.why])).toEqual([["B", "R:R 0.00: no reward after the stop"]]);
+    const many = [1, 2, 3, 4].map((n) => idea({ coin: `C${n}`, rr: 1.5, score: n }));
+    const capped = selectIdeas(many, () => 0.01, {}, 0, DEFAULT_CONFIG);
+    expect(capped.ideas.map((i) => i.coin)).toEqual(["C4", "C3", "C2"]);
+    expect(capped.watch.map((w) => w.why)).toEqual(["beyond the idea cap"]);
   });
 });

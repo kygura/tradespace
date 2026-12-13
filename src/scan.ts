@@ -1,5 +1,6 @@
 // One scan: pull the market, compute features and signals, build and rank ideas. No filesystem here, so it also
 // runs in a browser (bun run build:browser) or a serverless function.
+import { rrSizeScale } from "./desk/risk.ts";
 import { DEFAULT_CONFIG, type Config } from "./config.ts";
 import { computeFeatures } from "./features.ts";
 import { pool, settle, type Fetch } from "./http.ts";
@@ -60,23 +61,31 @@ export async function readRegime(coins: string[], f: Fetch, now: number, cycle: 
   return marketRegime(assets, cycle);
 }
 
-/** The coin's idea for a run: the highest score among those that clear minRR, else the highest score (it goes to the
- * watchlist). A coin's ideas share their signals, so their scores tie unless the regime weights them; then the order
- * buildIdeas made them in stands. R:R gates here, it does not rank. */
+/** How much a quoted R:R counts toward an idea's rank: 1 from cfg.minRR up, shrinking smoothly toward 0 below it (the desk's
+ * own curve, src/desk/risk.ts rrSizeScale), 0 with no reward. No hard line: a 1.8 to 1 still ranks, a little lower. */
+export const rrWeight = (rr: number, cfg: Config): number => rrSizeScale(rr, cfg.minRR);
+
+/** An idea's rank in a run: its score weighed by its R:R (rrWeight). Score says how unusual the reading is; the weight
+ * only pulls a thin R:R down, it never lifts a wide one above full weight. */
+export const rankOf = (i: Idea, cfg: Config): number => i.score * rrWeight(i.rr, cfg);
+
+/** The coin's idea for a run: the highest rank (score weighed by R:R). A coin's ideas share their signals, so their
+ * scores tie unless the regime weights them; at full R:R weight the order buildIdeas made them in stands. */
 export function bestIdea(ideas: Idea[], cfg: Config): Idea | undefined {
-  const ranked = [...ideas].sort((a, b) => b.score - a.score);
-  return ranked.find((i) => i.rr >= cfg.minRR) ?? ranked[0];
+  return [...ideas].sort((a, b) => rankOf(b, cfg) - rankOf(a, cfg))[0];
 }
 
-/** One run's candidates (one per coin) into the idea list and the watchlist: by score, minRR and the idea cap, with a
- * repeat marked when the same coin, side and setup was reported inside 12h within one ATR of this entry. Returns the
+/** One run's candidates (one per coin) into the idea list and the watchlist: by rank (score weighed by R:R, no hard R:R
+ * line) and the idea cap, with a repeat marked when the same coin, side and setup was reported inside 12h within one ATR
+ * of this entry. Only an idea with no reward after its stop (R:R 0 or less) goes to the watchlist for its R:R. Returns the
  * `sent` record for the next run. The replay (src/replay.ts) calls this too, so both paths rank and dedupe alike. */
 export function selectIdeas(candidates: Idea[], atrOf: (coin: string) => number, prevSent: State["sent"], now: number, cfg: Config): { ideas: Idea[]; watch: Report["watch"]; sent: State["sent"] } {
   const sent = Object.fromEntries(Object.entries(prevSent).filter(([, v]) => now - v.t < REPEAT_MS));
   const ideas: Idea[] = [];
   const watch: Report["watch"] = [];
-  for (const c of [...candidates].sort((a, b) => b.score - a.score)) {
-    if (c.rr >= cfg.minRR && ideas.length < cfg.maxIdeas) {
+  for (const c of [...candidates].sort((a, b) => rankOf(b, cfg) - rankOf(a, cfg))) {
+    const w = rrWeight(c.rr, cfg);
+    if (w > 0 && ideas.length < cfg.maxIdeas) {
       const idea = { ...c };
       const key = `${idea.coin}:${idea.side}:${idea.setup}`;
       const seen = sent[key];
@@ -84,7 +93,7 @@ export function selectIdeas(candidates: Idea[], atrOf: (coin: string) => number,
       if (!idea.repeat) sent[key] = { t: now, entry: idea.entry };
       ideas.push(idea);
     } else {
-      const why = c.rr < cfg.minRR ? `R:R ${c.rr.toFixed(2)}, under ${cfg.minRR}` : "beyond the idea cap";
+      const why = w > 0 ? "beyond the idea cap" : `R:R ${c.rr.toFixed(2)}: no reward after the stop`;
       watch.push({ ...c, why });
     }
   }
