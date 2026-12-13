@@ -112,6 +112,7 @@ sensitive and Fly secrets are write-only, so no tool can copy them across.
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | the store (Upstash `tradespace-kv`, REST tab). Without them: files, no leases, no mirror |
 | `PORT`, `HOST`, `PUBLIC_URL`, `SERVER_PING_SECONDS` | HTTP; `PUBLIC_URL` makes the server ping its own `/healthz` every 25 s so a host that pauses idle servers (Ample) keeps it awake |
 | `SERVER_LOOPS`, `SERVER_NAME`, `SERVER_LEASES=off`, `SERVER_STATIC_DIR` | loops, the name in leases and `/healthz`, leases off (never in production), the frontend's folder |
+| `SERVER_WEB_URL` | where a page goes when this host has no frontend built (`SERVER_STATIC_DIR` empty): a 302 to the same path there. Default the Vercel site `https://tradespace-projects-8bb1.vercel.app`; `off` keeps the 404. `/api/*` and `/healthz` are never redirected |
 | `CRON_SECRET` | optional here (the loops call the routes in-process with a random one); set it if anything outside should call `/api/cron/*` |
 | `SCAN_TIMES`, `SCAN_ON_START`, `CRON_EXECUTE`, `PROPR_LIVE`, `EVAL_REFRESH`, `CYCLE` | the scan, as on Vercel (`api/server.ts`) |
 | `SESSION_END_TIMES`, `GOALS_TIMES` | the other two schedules |

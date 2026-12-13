@@ -29,7 +29,8 @@
 //
 // Other env: HOST (default 0.0.0.0 with JOURNAL_PASSWORD, 127.0.0.1 without), PUBLIC_URL (self-ping every
 // SERVER_PING_SECONDS, 25, so a host that pauses idle servers keeps this one awake), SERVER_NAME (shown in leases),
-// SERVER_STATIC_DIR, SCAN_ON_START=1, DESK_STATE_DIR (default state/desk), RADAR_STATE_DIR (the watch's, default state),
+// SERVER_STATIC_DIR, SERVER_WEB_URL (where pages go when no frontend is built here; default the Vercel site, "off" for a
+// 404), SCAN_ON_START=1, DESK_STATE_DIR (default state/desk), RADAR_STATE_DIR (the watch's, default state),
 // SETUP_GRADES_DB (final setup grades, default <DESK_STATE_DIR>/grades.db),
 // SERVER_LEASES=off.
 import { existsSync, statSync } from "node:fs";
@@ -94,6 +95,19 @@ export interface ServerParts {
 
 /** Everything wired from the environment; nothing runs until start(). */
 /** How often the file mirror pushes what changed to the store (SERVER_MIRROR_EVERY). */
+/** Where the site lives (Vercel), for pages this host has no frontend for. SERVER_WEB_URL overrides; "off" keeps the 404. */
+export const WEB_URL_DEFAULT = "https://tradespace-projects-8bb1.vercel.app";
+export function webUrl(env: Env): string | null {
+  const v = env.SERVER_WEB_URL?.trim();
+  if (v === "off" || v === "none") return null;
+  try {
+    const u = new URL(v || WEB_URL_DEFAULT);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 export const MIRROR_EVERY_DEFAULT_MIN = 15;
 
 export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: boolean } = {}): ServerParts {
@@ -280,7 +294,11 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     if (url.pathname.startsWith("/api/") || url.pathname === "/api") return app(req);
     if (req.method !== "GET" && req.method !== "HEAD") return new Response("not found", { status: 404 });
     const f = fileAt(decodeURIComponent(url.pathname)) ?? fileAt("index.html");
-    return f ? new Response(Bun.file(f)) : new Response("tradespace server: no frontend built here (bun run build:web). See /healthz.", { status: 404 });
+    if (f) return new Response(Bun.file(f));
+    // No frontend on this host: the site lives on Vercel, so send the page there (same path and query).
+    const web = webUrl(env);
+    if (web) return Response.redirect(new URL(url.pathname + url.search, web).toString(), 302);
+    return new Response("tradespace server: no frontend built here (bun run build:web). See /healthz.", { status: 404 });
   };
 
   return {
