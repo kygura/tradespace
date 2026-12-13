@@ -36,7 +36,26 @@ Passing matters more than profit size: a breached daily limit or drawdown floor 
 Every `DESK_POLL_SECONDS` (60) the loop reads Hyperliquid mids and runs **code-only upkeep**: expire tickets past their
 time, mark positions to market (Propr: read the balance from the API), and alert once when a price crosses a position's
 stop or target (the ledger learns of a fill only from the owner), when the worst case of all stops leaves less than the
-account's buffer to the daily limit or the floor, or when the target is reached. Then it looks for **wake triggers**:
+account's buffer to the daily limit or the floor, or when the target is reached. Then it looks for **wake triggers**
+(below the position alerts).
+
+**Position alerts** (`src/desk/position-alerts.ts`, from hypertrade's desk triggers): every poll, a position without a
+stop covering all of it (urgent) and one with 25% or less of its entry-to-stop distance left (high). For a Propr account
+the desk reads Propr's own positions when `PROPR_API_KEY` is set (GET positions every poll; GET orders, for the stops,
+when the positions change or every `DESK_PROPR_ORDERS_EVERY`), an account read from the API by its own id and a
+hand-listed one by `PROPR_ACCOUNT_ID`; a failed read skips that account for the poll. Every other account uses the
+ledger's positions (what the owner reported). Each key waits `DESK_POSITION_ALERT_COOLDOWN` (3h) before it is sent
+again; a moved stop is a new key. The keys sent, and the upkeep alerts' "sent once" keys, are kept in `alerts.json` in
+the state dir, so a restart resends nothing.
+
+**Dry mode** (`DESK_DRY=1`) still sends the alerts about positions already open and the account's room: no stop, near
+the stop, stop or target crossed, room under the buffer, target reached. The owner placed those positions, and an alert
+is not an order. Only the alerts about the desk's own tickets (an expired ticket) stay in the journal, marked
+`(dry: not sent)`. `--once` reads nothing at Propr and sends and writes nothing.
+
+The near-stop alert is for the owner; the routine's "price near a stop" wake stays ATR-based (`DESK_NEAR_ATR`).
+
+Wake triggers:
 
 | Trigger | Tier |
 |---|---|
@@ -241,8 +260,9 @@ How the thesis fits with the HTF and LTF documents: propr-desk had one `THESIS.m
 | `DESK_STATE_DIR` | `state/desk` | Ledger, `journal.md`, `THESIS.md`, `spend.json`. Keep it outside the checkout on a host. |
 | `DESK_ACCOUNTS_PATH` | `radar/desk-accounts.json` | |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | — | The desk's store: tickets and breaches go on the signal queue (the owner's one channel), watch signals come back as radar input, ledger states are mirrored. Without it alerts stay on the console. |
-| `DESK_DRY` | — | `1`: the loop runs in full (routine wakes, each take handled once, the journal) and every setup goes to the setups log, but no ticket is recorded in the ledger, pushed or sent to a firm. `--once` writes nothing at all. |
+| `DESK_DRY` | — | `1`: the loop runs in full (routine wakes, each take handled once, the journal) and every setup goes to the setups log, but no ticket is recorded in the ledger, pushed or sent to a firm. Alerts about open positions and the account's room still go out (see "Position alerts"). `--once` writes nothing at all. |
 | `PROPR_API_KEY` | — | Secret. Lets the desk list the Propr accounts and read their balances (GETs only). Without it no Propr account is on the desk. Never printed; scrubbed from every error. |
+| `DESK_POSITION_ALERT_COOLDOWN`, `DESK_PROPR_ORDERS_EVERY` | 3h, 5m | Position alerts: the gap before the same alert (same position, same stop) is sent again, and how often Propr's orders are re-read for the stops while the positions stay the same (timeframes). |
 | `PROPR_PLAN` | — | `classic`, `pro` or `turbo`: the plan for a Propr account whose challenge name doesn't say. Unset: the strictest floor. |
 | `PORT`, `PUBLIC_URL` | — | Health endpoint (`{"ok":true}` only) and a self-ping through the public URL every 25 s, for hosts that pause idle servers (Ample). |
 | `DESK_POLL_SECONDS`, `DESK_SCAN_MINUTES`, `DESK_REVIEW_MINUTES`, `DESK_MAX_IDLE_MINUTES` | 60, 30, 60, 240 | |

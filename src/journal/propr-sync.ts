@@ -39,6 +39,30 @@ export function fillsSince(trades: Trade[], now: number): number | undefined {
   return since;
 }
 
+/** Open positions with the stop and target their resting reduce-only orders give: the farthest stop when stops cover
+ * the whole position (null otherwise: a partial stop leaves it unprotected), the farthest take-profit. Shared by the
+ * journal sync and the desk's position alerts (src/desk/position-alerts.ts). */
+export function toLivePositions(pos: Array<Record<string, unknown>>, orders: Array<Record<string, unknown>>): LivePosition[] {
+  const live = orders.filter((o) => o.reduceOnly === true && OPEN_ORDER_STATUSES.includes(String(o.status)));
+  return pos
+    .filter((p) => (n(p.quantity) ?? 0) !== 0 && p.status !== "closed")
+    .map((p) => {
+      const qty = Math.abs(n(p.quantity) ?? 0);
+      const side = p.positionSide === "short" ? "short" : "long";
+      const coin = String(p.base || p.asset || "?").toUpperCase();
+      const mine = live.filter((o) => (o.positionId && o.positionId === p.positionId) || (String(o.base ?? o.asset).toUpperCase() === coin && o.positionSide === side));
+      const trig = (types: string[]) => mine.filter((o) => types.includes(String(o.type))).map((o) => ({ px: n(o.triggerPrice) ?? n(o.price), qty: Math.abs(n(o.quantity) ?? 0) })).filter((x): x is { px: number; qty: number } => x.px != null);
+      const stops = trig(["stop_market", "stop_limit"]);
+      const tps = trig(["take_profit_market", "take_profit_limit"]);
+      const covered = stops.reduce((s, x) => s + x.qty, 0);
+      // The farthest stop is the worst case; a stop covering less than the whole position leaves it unprotected.
+      const stop = stops.length && (covered >= qty * 0.99 || stops.some((x) => x.qty === 0)) ? (side === "long" ? Math.min(...stops.map((x) => x.px)) : Math.max(...stops.map((x) => x.px))) : null;
+      const target = tps.length ? (side === "long" ? Math.max(...tps.map((x) => x.px)) : Math.min(...tps.map((x) => x.px))) : null;
+      const entry = n(p.entryPrice) ?? 0;
+      return { key: String(p.positionId ?? `${coin}:${side}`), coin, side, qty, entry, mark: n(p.markPrice) ?? entry, stop, target, opened: (p.createdAt || p.openedAt || null) as string | null };
+    });
+}
+
 /** `since` bounds the trades read (see fillsSince); without it every page is walked. */
 export async function readPropr(env: Record<string, string | undefined>, now: number, since?: number, f: Fetch = fetch): Promise<{ live: ProprLive; positions: LivePosition[]; fills: Array<Record<string, unknown>> }> {
   const key = env.PROPR_API_KEY?.trim();
@@ -67,24 +91,7 @@ export async function readPropr(env: Record<string, string | undefined>, now: nu
     const start = first(attempt, ["initialBalance", "startingBalance", "accountSize"]) ?? first(challenge, ["initialBalance", "startingBalance", "accountSize"]) ?? n(env.PROPR_STARTING_BALANCE);
     if (start == null) throw new Error("starting balance unknown: set PROPR_STARTING_BALANCE");
 
-    const live = orders.filter((o) => o.reduceOnly === true && OPEN_ORDER_STATUSES.includes(String(o.status)));
-    const positions: LivePosition[] = pos
-      .filter((p) => (n(p.quantity) ?? 0) !== 0 && p.status !== "closed")
-      .map((p) => {
-        const qty = Math.abs(n(p.quantity) ?? 0);
-        const side = p.positionSide === "short" ? "short" : "long";
-        const coin = String(p.base || p.asset || "?").toUpperCase();
-        const mine = live.filter((o) => (o.positionId && o.positionId === p.positionId) || (String(o.base ?? o.asset).toUpperCase() === coin && o.positionSide === side));
-        const trig = (types: string[]) => mine.filter((o) => types.includes(String(o.type))).map((o) => ({ px: n(o.triggerPrice) ?? n(o.price), qty: Math.abs(n(o.quantity) ?? 0) })).filter((x): x is { px: number; qty: number } => x.px != null);
-        const stops = trig(["stop_market", "stop_limit"]);
-        const tps = trig(["take_profit_market", "take_profit_limit"]);
-        const covered = stops.reduce((s, x) => s + x.qty, 0);
-        // The farthest stop is the worst case; a stop covering less than the whole position leaves it unprotected.
-        const stop = stops.length && (covered >= qty * 0.99 || stops.some((x) => x.qty === 0)) ? (side === "long" ? Math.min(...stops.map((x) => x.px)) : Math.max(...stops.map((x) => x.px))) : null;
-        const target = tps.length ? (side === "long" ? Math.max(...tps.map((x) => x.px)) : Math.min(...tps.map((x) => x.px))) : null;
-        const entry = n(p.entryPrice) ?? 0;
-        return { key: String(p.positionId ?? `${coin}:${side}`), coin, side, qty, entry, mark: n(p.markPrice) ?? entry, stop, target, opened: (p.createdAt || p.openedAt || null) as string | null };
-      });
+    const positions = toLivePositions(pos, orders);
     let risk = 0;
     const unprotected: string[] = [];
     for (const p of positions) {

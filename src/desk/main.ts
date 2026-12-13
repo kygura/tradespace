@@ -32,7 +32,7 @@ import { brokerFactory } from "./broker.ts";
 import { expireTickets, loadAll, loadState, markToMarket, recordTicket, setBalance, type LedgerCtx } from "./ledger.ts";
 import { deciderFromEnv } from "./decider.ts";
 import { hlPerp, hlRange, forcedFromKv, inboxCfg, modeBrokers, queueInboxWake, runInbox, type InboxDeps } from "./inbox-run.ts";
-import { bookKey, createSpend, gateTriggers, heldCoins, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger } from "./loop.ts";
+import { bookKey, createSpend, gateTriggers, heldCoins, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger, type UpkeepAlert } from "./loop.ts";
 import { loadDeskConfig, type DeskConfig } from "./rules.ts";
 import { dueKeys, frameCadence, framesText, readFrames, readSources, sourcesText } from "./frames.ts";
 import { latestReport, newerSource, reportEarlyKey, reportView, REPORTS_DIR, type ReportCache } from "./reports.ts";
@@ -43,6 +43,7 @@ import type { AlertSink, DeskAccount } from "./types.ts";
 import { crowdGate, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
 import { tfEnv } from "../timeframe.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
+import { positionAlerts, positionWatch, watchedPositions, type PositionWatch } from "./position-alerts.ts";
 
 type Env = Record<string, string | undefined>;
 const IV_HOURS: Record<Interval, number> = { "15m": 0.25, "1h": 1, "4h": 4, "1d": 24 };
@@ -108,6 +109,8 @@ export interface Desk {
   kv: Kv | null;
   /** radar/desk-accounts.json's "propr" block: whether Propr accounts come from its API, and their policy. */
   propr: DeskConfig["propr"];
+  /** Alerts on open positions (no stop, near the stop) and the memory of every upkeep alert sent (position-alerts.ts). */
+  alerts: PositionWatch;
 }
 
 /** Every piece wired from the environment. `dry`: tickets are built and logged to the setups log, nothing is recorded
@@ -166,7 +169,8 @@ export function setupDesk(env: Env, o: { dry: boolean; inspect?: boolean; market
   // The API is called only on an explicit DESK_DECIDER=api: a key left in the environment spends nothing.
   const key = cfg.decider === "api" ? env.ANTHROPIC_API_KEY?.trim() : undefined;
   const call = o.call !== undefined ? o.call : key ? anthropicStream(key) : null;
-  return { env, dir, dry: o.dry || inspect, inspect, accounts, cfg, ledger, sinks, spend, ctx, call, thesisFile, journalFile, kv, propr: conf.propr };
+  const alerts = positionWatch(env, inspect ? null : join(dir, "alerts.json"), now);
+  return { env, dir, dry: o.dry || inspect, inspect, accounts, cfg, ledger, sinks, spend, ctx, call, thesisFile, journalFile, kv, propr: conf.propr, alerts };
 }
 
 /** The event calendar for the entry gate and the prompt, read at most every 30 minutes (a failed read keeps the last
@@ -327,26 +331,35 @@ const nap = async (h: DeskHooks, ms: number) => {
   if (!(await h.sleep(ms))) throw new Stopped("stopped");
 };
 
-/** Code-side upkeep for one poll: expire tickets, refresh Propr balances, mark manual positions to market, alert. */
-async function upkeep(d: Desk, mids: Record<string, number>, alerted: Set<string>): Promise<void> {
+/** Code-side upkeep for one poll: expire tickets, refresh Propr balances, mark manual positions to market, alert. In dry
+ * mode the alerts about open positions and the account's room still go out (the owner placed those positions; an alert
+ * is not an order); those about the desk's own tickets stay in the journal. `--once` (inspect) reads and sends nothing. */
+export async function upkeep(d: Desk, mids: Record<string, number>): Promise<void> {
+  if (d.inspect) return;
   const now = d.ctx.now();
   const dry = d.dry;
+  const mem = d.alerts.mem;
   // Expiring tickets only tidies the desk's own ledger (tickets left from before dry mode), so dry mode does it too.
-  const expired = d.inspect ? [] : expireTickets(now, d.ledger);
+  const expired = expireTickets(now, d.ledger);
   for (const t of expired) d.ctx.journal(`ticket ${t.id} on ${t.accountId} expired unconfirmed`);
-  // Reading balances changes nothing at the firm, so it runs in dry mode too (not under --once, which writes nothing).
-  if (!d.inspect) {
-    for (const a of d.accounts.filter((x) => x.enabled)) {
-      const b = d.ctx.broker(a);
-      const live = b.refresh ? await b.refresh(a).catch(() => null) : null;
-      if (live) setBalance(a.id, live.balance, live.equity, d.ledger);
-      else if (loadState(a.id, d.ledger).positions.length) markToMarket(a.id, mids, d.ledger);
-    }
+  // Reading balances changes nothing at the firm, so it runs in dry mode too.
+  for (const a of d.accounts.filter((x) => x.enabled)) {
+    const b = d.ctx.broker(a);
+    const live = b.refresh ? await b.refresh(a).catch(() => null) : null;
+    if (live) setBalance(a.id, live.balance, live.equity, d.ledger);
+    else if (loadState(a.id, d.ledger).positions.length) markToMarket(a.id, mids, d.ledger);
   }
-  for (const x of upkeepAlerts({ accounts: d.accounts, states: d.ctx.book.states(), mids, now, expired, alerted })) {
-    d.ctx.journal(`ALERT ${x.title}`);
-    if (!dry) await sendAll(d.sinks, { title: x.title, body: x.body, priority: x.priority, tags: x.tags, coin: x.coin, kind: x.kind, id: x.key });
-  }
+  const states = d.ctx.book.states();
+  const send = async (x: UpkeepAlert) => {
+    const muted = dry && x.scope === "ticket";
+    d.ctx.journal(`ALERT ${x.title}${muted ? " (dry: not sent)" : ""}`);
+    if (!muted) await sendAll(d.sinks, { title: x.title, body: x.body, priority: x.priority, tags: x.tags, coin: x.coin, kind: x.kind, id: x.key });
+  };
+  for (const x of upkeepAlerts({ accounts: d.accounts, states, mids, now, expired, alerted: mem.once })) await send(x);
+  // No stop, near the stop: Propr's own positions where the desk reads them, the ledger's for the rest.
+  const w = await watchedPositions(d.alerts, d.accounts, states, d.env, now);
+  for (const n of w.notes) console.error(`position alerts: ${n}`);
+  for (const x of positionAlerts(w.positions, mids)) if (mem.claim(x.key, d.alerts.cooldownMs)) await send(x);
 }
 
 async function snapshot(d: Desk, h: DeskHooks): Promise<Snap> {
@@ -429,12 +442,12 @@ export function wakeKit(d: Pick<Desk, "cfg" | "dir" | "ctx">): WakeKit {
   return { base: { moveAtr: d.cfg.moveAtr, nearAtr: d.cfg.nearAtr, maxIdleMin: d.cfg.maxIdleMin }, tune: tuneStore(join(d.dir, "wake-tune.json"), d.ctx.now), gate: createSoftGate(), pending: [], narr: null, beatAt: 0 };
 }
 
-async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed: Set<string>, alerted: Set<string>, inbox: InboxDeps | null = null, frames: FramesCache = { text: "", due: [] }): Promise<Trigger[]> {
+async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed: Set<string>, inbox: InboxDeps | null = null, frames: FramesCache = { text: "", due: [] }): Promise<Trigger[]> {
   for (;;) {
     await nap(h, d.cfg.pollSec * 1000);
     try {
       const mids = await d.ctx.market.mids();
-      await upkeep(d, mids, alerted);
+      await upkeep(d, mids);
       await runPlans(d, mids, wk.pending).catch((e) => console.error("plans:", (e as Error).message));
       if (d.kv && !d.inspect && d.ctx.now() - wk.beatAt >= HEARTBEAT_EVERY_MS) {
         wk.beatAt = d.ctx.now();
@@ -517,7 +530,7 @@ export async function deskLoop(d: Desk, hooks: DeskHooks = plainHooks, o: { heal
   console.log(inbox ? `setups inbox: decider ${inbox.note}; auto without a fresh read -> ${inbox.deps.cfg.autoWithoutRead}` : "setups inbox: off (no Upstash store)");
   if (o.health) serveHealth(d.env);
   const sync = setInterval(() => void syncPropr(d), 3_600_000);
-  const armed = new Set<string>(), alerted = new Set<string>(), wk = wakeKit(d);
+  const armed = new Set<string>(), wk = wakeKit(d);
   d.ctx.tune = { current: () => wk.tune.apply(wakeTuning(d.env, wk.base)), usedToday: wk.tune.usedToday, record: wk.tune.record };
   let next: Trigger[] = [{ tier: "hard", kind: "startup", key: "startup", reason: "startup" }];
   try {
@@ -532,7 +545,7 @@ export async function deskLoop(d: Desk, hooks: DeskHooks = plainHooks, o: { heal
         hooks.fail?.(e);
         try { d.ctx.journal(`tick error: ${msg}`); } catch {}
       }
-      next = await waitForWake(d, hooks, wk, await snapshot(d, hooks), armed, alerted, inbox?.deps ?? null, frames);
+      next = await waitForWake(d, hooks, wk, await snapshot(d, hooks), armed, inbox?.deps ?? null, frames);
     }
   } catch (e) {
     if (e instanceof Stopped) return;
