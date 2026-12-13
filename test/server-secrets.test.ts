@@ -98,6 +98,49 @@ describe("owner secrets page", () => {
     expect(applySecrets({ JOURNAL_PASSWORD: OTHER_PW, DESK_STATE_DIR: t.env.DESK_STATE_DIR }, quiet)).toEqual([]);
   });
 
+  test("a temporary link needs no password, replaces a stored key once, and dies with use or time", async () => {
+    const LINK = randomUUID() + randomUUID();
+    let t = Date.parse("2026-12-13T12:00:00Z");
+    const s = setup();
+    s.env.SERVER_SETUP_LINK = LINK;
+    s.env.SERVER_SETUP_LINK_UNTIL = "2026-12-13T13:00:00Z";
+    const h = secretsHttp({ env: s.env, now: () => t });
+    const url = `${base}${SECRETS_PATH}?link=${LINK}`;
+    const open = async () => {
+      const r = (await h(new Request(url)))!;
+      const html = await r.text();
+      return { r, html, token: /name="t" value="([^"]+)"/.exec(html)?.[1] ?? "" };
+    };
+    const send = (token: string, key: string) =>
+      h(new Request(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ t: token, key }).toString() }));
+
+    // A key saved earlier with the password.
+    const first = await s.form();
+    await s.post({ t: first.token, key: KEY });
+
+    const a = await open();
+    expect(a.r.status).toBe(200);
+    expect(a.html).toContain("replaces");
+    const NEW = `n-${randomUUID()}`;
+    expect((await send(a.token, NEW))!.status).toBe(200);
+    expect(readSecrets(s.env).PROPR_API_KEY).toBe(NEW);
+
+    // Used: gone, also for a fresh handler (a restart).
+    expect((await h(new Request(url)))!.status).toBe(410);
+    expect((await secretsHttp({ env: s.env, now: () => t })(new Request(url)))!.status).toBe(410);
+
+    // A wrong token or an expired link: no form.
+    const u = setup();
+    u.env.SERVER_SETUP_LINK = LINK;
+    u.env.SERVER_SETUP_LINK_UNTIL = "2026-12-13T13:00:00Z";
+    const hu = secretsHttp({ env: u.env, now: () => t });
+    expect((await hu(new Request(`${base}${SECRETS_PATH}?link=${randomUUID()}`)))!.status).toBe(410);
+    t = Date.parse("2026-12-13T13:00:01Z");
+    expect((await hu(new Request(url)))!.status).toBe(410);
+    // Without the link the password is still asked.
+    expect((await hu(new Request(base + SECRETS_PATH)))!.status).toBe(401);
+  });
+
   test("the server serves the page and is not redirected to the website", async () => {
     const dir = mkdtempSync(join(tmpdir(), "srv-sec-"));
     const srv = buildServer({ SERVER_LOOPS: "none", SERVER_LEASES: "off", JOURNAL_PASSWORD: PW, JOURNAL_DATA: join(dir, "j.json"), DESK_STATE_DIR: join(dir, "desk"), SERVER_STATIC_DIR: join(dir, "none") }, { log: quiet });
