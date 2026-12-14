@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "BTC trades below 45,000 (the largest Dec 25 put strike) at any point before the Dec 25 08:00 UTC settlement",
   "expectedBy": "2026-12-25",
-  "odds": 0.45,
+  "odds": 0.48,
   "assets": [
     {
       "symbol": "BTC",
@@ -45,6 +45,11 @@
       "at": "2026-12-14",
       "note": "14:15 UTC: tell shown. The 08Z 4h bar closed 46,885, under 46,900, with HL OI up to $2.13B from $2.10B at 10Z (funding +11% APR): the HTF-flip tell. 13Z retest of the broken floor failed at 47,102; the 46,587-46,703 long pocket (~$5.3M) tagged twice (46,669, 46,662) but not run. BTC 46,926 HL mark, 4.1% above 45K. Wire: quantum TLS and op-ed headlines, no attack, BTC +0.1% since. Marked nearing; odds up a little since the Dec 11 low 45,652 is still untested.",
       "odds": 0.45
+    },
+    {
+      "at": "2026-12-14",
+      "note": "17:40 UTC: the 16Z bar ran the 46,577-46,669 long pocket to 46,494 and closed 46,841; HL OI rose to $2.18B from $2.13B at 16:30Z with funding back to +11% APR, so longs rebuilt into the sweep rather than resetting. BTC 46,759 HL mark, 3.8% above 45K; next modelled long pocket 46,124-46,239, then the 46,042 equal lows and the Dec 11 low 45,652. Wire: the Tether 'froze $3.7B in 2026' headline is a recap of the Oct 29 Binance event, not new. Odds up a little.",
+      "odds": 0.48
     }
   ]
 }
