@@ -3,7 +3,7 @@
     {
       "id": "SLV6HFV",
       "createdAt": "2026-12-13T13:13:07.531Z",
-      "updatedAt": "2026-12-14T07:17:09.023Z",
+      "updatedAt": "2026-12-14T17:17:39.507Z",
       "by": "routine",
       "state": "logged",
       "accounts": [
@@ -32,68 +32,67 @@
       "tags": [],
       "annotations": [],
       "read": {
-        "at": "2026-12-14T07:17:09.023Z",
+        "at": "2026-12-14T17:17:39.507Z",
         "by": "routine",
         "verdict": "go",
         "bias": "short",
         "confidence": 0.6,
         "sizeMult": 0.5,
-        "thesis": "BTC 47,500 at 07:16Z, 2.3% under the 48,600 entry. 06Z and 07Z made lower highs (47,657, 47,570) under the 47,670-47,700 LTH cost basis; a fill at 48,600 sells a lower high beyond the 48,365-48,485 short pocket, under the 48,800 flip.",
+        "thesis": "BTC 46,632 at 17:16Z, 4.2% under the 48,600 entry, back under the 46,911 LTF pivot after a third failure under 47,290. A fill needs a squeeze through the 47,586 short pocket and the 47.7K LTH basis; it sells a lower high under the 48,800 flip with longs paying +11% APR again.",
         "invalidation": "1h close over 48,800 with OI rising, or price through 49,250.",
         "evidence": [
-          "HL mark 47,500, funding +1.0% APR (down from +11% at 06Z), OI ~$2.08B, 24h volume $2.23B, prevDay 48,445 (07:16Z)",
-          "1h highs 05Z 47,468, 06Z 47,657, 07Z 47,570; floor 47,107-47,135 holds, long pocket 47,054-47,172 unswept",
-          "Trapped-side map 07:10Z: none, crowding 0.04; short liqs 48,365-48,485 ~$5.8M at 2.38 ATR, PDH stop pool 48,700",
-          "Wire quantum headlines 06:26-06:50Z are op-eds and a BIP debate, no attack; BTC +0.24%, OI +0.8% since 06Z",
-          "Macro 2/5 risk-off tells (HY OAS 4w +56bp, Jan hike 78.6%); no release in 72h; Europe opens 08:00Z"
+          "HL mark 46,632, funding +11.0% APR (from +8.7% at 16:30Z), OI 46,405 BTC, 24h volume $2.36B, prevDay 47,618 (17:16Z)",
+          "1h bars 15Z-17Z: highs 47,290, 47,263, 46,852; 16Z low 46,494 ran the 46,577-46,669 pocket; 17Z at 46,625",
+          "Trapped-side map 17:15Z: long, crowding 0.32, not breaking; next long liqs 46,124-46,239 (~$9.1M), biggest 45,099-45,211 (~$15M)",
+          "Watch 16:45Z: BTC $1.8M OKX liquidations in 1h, 100% longs",
+          "Macro 3/5 risk-off tells (HY OAS 4w +57bp, DXY 4w +2.2% at 105.87, Jan FOMC hike 81.9%); ECB in 2d19h; US close 21:00Z"
         ],
         "sources": [
-          "https://api.hyperliquid.xyz/info",
-          "https://cointelegraph.com/news/shrincs-bip-is-published-quantum-secure-bitcoin-comes-with-a-catch"
+          "https://api.hyperliquid.xyz/info"
         ],
         "consensus": {
-          "side": "none",
-          "evidence": "HL funding +1% APR, OI flat, trapped-side map none at crowding 0.04"
+          "side": "long",
+          "evidence": "HL funding +11% APR with OI 46.4K BTC rising into the break; trapped side long per map"
         },
-        "againstConsensus": false,
+        "againstConsensus": true,
         "pTarget": 0.24,
         "crowd": {
           "coin": "BTC",
-          "crowdSide": "none",
-          "crowding": 0.04,
-          "against": false,
+          "crowdSide": "long",
+          "crowding": 0.32,
+          "against": true,
           "breaking": false,
-          "at": "2026-12-14T07:10:20.000Z",
+          "at": "2026-12-14T17:15:20.001Z",
           "src": [
             {
               "source": "funding APR % (metaAndAssetCtxs)",
               "venue": "hyperliquid",
-              "at": "2026-12-14T07:10:20.000Z",
-              "raw": 3
+              "at": "2026-12-14T17:15:20.001Z",
+              "raw": 10.95
             },
             {
               "source": "funding percentile over 168h of hourly settlements (measure.ts crowdOf)",
               "venue": "hyperliquid",
-              "at": "2026-12-14T07:10:20.000Z",
-              "raw": 0.268
+              "at": "2026-12-14T17:15:20.001Z",
+              "raw": 1
             },
             {
               "source": "flow regime from price, OI, funding, premium and volume over 24h (trap.ts)",
               "venue": "hyperliquid",
-              "at": "2026-12-14T07:10:20.000Z",
+              "at": "2026-12-14T17:15:20.001Z",
               "raw": "spot_led_selloff"
             },
             {
               "source": "rubik long-short-account-ratio 5m",
               "venue": "okx",
-              "at": "2026-12-14T07:10:20.000Z",
-              "raw": 2.11
+              "at": "2026-12-14T17:15:20.001Z",
+              "raw": 2.28
             },
             {
               "source": "OI % in coins over 1d (the watch's OI ring), price from 1h candles",
               "venue": "hyperliquid",
-              "at": "2026-12-14T07:10:20.000Z",
-              "raw": -2.84
+              "at": "2026-12-14T17:15:20.001Z",
+              "raw": 0.87
             }
           ],
           "proof": []
@@ -104,35 +103,42 @@
           {
             "line": "thesis",
             "numbers": [
-              "47,657",
-              "47,670",
-              "47,700"
+              "46,632",
+              "4.2%",
+              "46,911"
             ]
           },
           {
             "line": "evidence 1",
             "numbers": [
-              "2.08B",
-              "2.23B"
+              "46,632",
+              "8.7%",
+              "2.36B"
             ]
           },
           {
             "line": "evidence 2",
             "numbers": [
-              "47,657"
+              "47,263",
+              "46,852",
+              "46,494",
+              "46,577",
+              "46,669",
+              "46,625"
             ]
           },
           {
             "line": "evidence 4",
             "numbers": [
-              "0.8%"
+              "1.8M"
             ]
           },
           {
             "line": "evidence 5",
             "numbers": [
-              "56bp",
-              "78.6%"
+              "57bp",
+              "105.87",
+              "81.9%"
             ]
           }
         ]
@@ -199,6 +205,16 @@
         },
         {
           "at": "2026-12-14T07:17:09.023Z",
+          "by": "routine",
+          "what": "read: go, short 0.6, size x0.5, 5 line(s) with an unbacked number"
+        },
+        {
+          "at": "2026-12-14T13:07:57.118Z",
+          "by": "routine",
+          "what": "read: go, short 0.6, size x0.5, 3 line(s) with an unbacked number"
+        },
+        {
+          "at": "2026-12-14T17:17:39.507Z",
           "by": "routine",
           "what": "read: go, short 0.6, size x0.5, 5 line(s) with an unbacked number"
         }
@@ -630,5 +646,5 @@
     }
   ],
   "modes": {},
-  "updatedAt": "2026-12-14T07:17:08.837Z"
+  "updatedAt": "2026-12-14T17:17:39.412Z"
 }
