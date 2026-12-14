@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "BTC trades below 45,000 (the largest Dec 25 put strike) at any point before the Dec 25 08:00 UTC settlement",
   "expectedBy": "2026-12-25",
-  "odds": 0.38,
+  "odds": 0.42,
   "assets": [
     {
       "symbol": "BTC",
@@ -35,6 +35,11 @@
       "at": "2026-12-14",
       "note": "09:15 UTC: BTC 46,936 HL mark, -2.6% 24h, 1h close 47,034 under the 24h low 47,107 (range break), 4h bar low 46,800 so far; 4.1% above 45K. The 46,900 4h-close tell is not confirmed yet (bar closes 12:00 UTC). HL funding +0.001%/8h, flat, so no short crowding yet. Wire: TD Cowen cut end-2027 BTC to $104K on quantum sentiment (The Block, Dec 11): a re-run headline, no cryptography break. Odds up on the lower range. App API unreachable (Vercel checkpoint 403).",
       "odds": 0.38
+    },
+    {
+      "at": "2026-12-14",
+      "note": "10:00 UTC: BTC 46,811 HL mark, -2.9% 24h; 09Z low 46,756 swept the 46,928 PDL, 3.9% above 45K. HL OI $2.10B up from $2.03-2.08B with funding +11% APR: longs adding into the break (trapped side long, crowding 0.37, not breaking). The 46,900 4h-close tell waits on the 12Z close; the 46,587-46,703 long pocket (~$4.2M) is unswept. Wire 09:36Z: quantum and blocksize debate op-eds, no cryptography break. Signals queue and inbox reads intermittently blocked by the Vercel checkpoint.",
+      "odds": 0.42
     }
   ]
 }
