@@ -51,6 +51,7 @@ import type { Idea } from "../types.ts";
 import { planView, researchPlan } from "../research/plan.ts";
 import { createAgentApi, type AgentDeps } from "../agent/api.ts";
 import { briefingText, getBriefing } from "../news/briefing.ts";
+import { getTape, tapeCoins } from "../sources/hl-tape.ts";
 import { InputError } from "../core/risk.ts";
 import { AgentJournal } from "../core/journal.ts";
 import { approveAgentLadder, ladderOutcome } from "../core/propr.ts";
@@ -105,6 +106,8 @@ export type AppDeps = {
   goals?: { fetch?: typeof fetch; now?: number; gate?: MacroGate };
   /** Stand-ins for the public macro and news briefing (tests): the network and the clock. */
   briefing?: { fetch?: typeof fetch; now?: number };
+  /** Stand-ins for the public tape (tests): the network and the clock. */
+  tape?: { fetch?: typeof fetch; now?: number };
   /** The desk's accounts whose balances /api/state shows (tests); default radar/desk-accounts.json. */
   deskAccounts?: () => { accounts: DeskAccount[]; error: string | null };
   /** The monolith (src/server/main.ts): owner-only routes under a prefix (the desk's commands, src/server/desk-http.ts),
@@ -1271,6 +1274,15 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return new Response(JSON.stringify(b), { headers: { "content-type": "application/json", ...cacheHeader } });
   }
 
+  /** GET /api/public/tape[?coins=BTC,ETH,...]: Hyperliquid price, 24h change, funding (% per 8h) and open interest for a
+   * few markets, right now. Keyless like the briefing: public market data only. The Live Trading Read page's Refresh
+   * button reads it through the Vercel connector. */
+  async function publicTape(req: Request): Promise<Response> {
+    if (req.method !== "GET") return bad("GET only", 405);
+    const t = await getTape(tapeCoins(new URL(req.url).searchParams.get("coins")), deps.tape?.fetch, deps.tape?.now ?? Date.now());
+    return new Response(JSON.stringify(t), { headers: { "content-type": "application/json", "cache-control": "public, max-age=0, s-maxage=10, stale-while-revalidate=20", "access-control-allow-origin": "*" } });
+  }
+
   /** A scheduled call (CRON_SECRET bearer) for a loop the monolith runs elsewhere: answered "skipped", so Vercel's
    * schedule and the server never both run it. Null: go ahead (no live lease, or this process holds it). */
   async function cronYield(req: Request, path: string): Promise<Response | null> {
@@ -1296,6 +1308,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (path === "/api/radar/today") return await radarToday(req);
       // The macro and news briefing (src/news/briefing.ts): public data only, no key, cached at the edge.
       if (path === "/api/public/briefing") return await publicBriefing(req);
+      // Live price, funding and OI from Hyperliquid (src/sources/hl-tape.ts): public data only, no key.
+      if (path === "/api/public/tape") return await publicTape(req);
       const agent = await agentApi(req, path);
       if (agent) return agent;
       const auth = await signIn(req, path);
