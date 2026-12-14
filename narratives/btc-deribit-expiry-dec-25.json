@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "BTC trades below 45,000 (the largest Dec 25 put strike) at any point before the Dec 25 08:00 UTC settlement",
   "expectedBy": "2026-12-25",
-  "odds": 0.42,
+  "odds": 0.45,
   "assets": [
     {
       "symbol": "BTC",
@@ -24,7 +24,7 @@
     "Spot sweeps the Dec 11 low 45,652 (equal lows, 3 touches)",
     "Against it: a 4h close over 48,800 with OI rising, or calls at 50K+ adding into the week"
   ],
-  "nearing": false,
+  "nearing": true,
   "history": [
     {
       "at": "2026-12-13",
@@ -40,6 +40,11 @@
       "at": "2026-12-14",
       "note": "10:00 UTC: BTC 46,811 HL mark, -2.9% 24h; 09Z low 46,756 swept the 46,928 PDL, 3.9% above 45K. HL OI $2.10B up from $2.03-2.08B with funding +11% APR: longs adding into the break (trapped side long, crowding 0.37, not breaking). The 46,900 4h-close tell waits on the 12Z close; the 46,587-46,703 long pocket (~$4.2M) is unswept. Wire 09:36Z: quantum and blocksize debate op-eds, no cryptography break. Signals queue and inbox reads intermittently blocked by the Vercel checkpoint.",
       "odds": 0.42
+    },
+    {
+      "at": "2026-12-14",
+      "note": "14:15 UTC: tell shown. The 08Z 4h bar closed 46,885, under 46,900, with HL OI up to $2.13B from $2.10B at 10Z (funding +11% APR): the HTF-flip tell. 13Z retest of the broken floor failed at 47,102; the 46,587-46,703 long pocket (~$5.3M) tagged twice (46,669, 46,662) but not run. BTC 46,926 HL mark, 4.1% above 45K. Wire: quantum TLS and op-ed headlines, no attack, BTC +0.1% since. Marked nearing; odds up a little since the Dec 11 low 45,652 is still untested.",
+      "odds": 0.45
     }
   ]
 }
