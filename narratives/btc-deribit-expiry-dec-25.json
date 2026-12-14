@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "BTC trades below 45,000 (the largest Dec 25 put strike) at any point before the Dec 25 08:00 UTC settlement",
   "expectedBy": "2026-12-25",
-  "odds": 0.48,
+  "odds": 0.5,
   "assets": [
     {
       "symbol": "BTC",
@@ -50,6 +50,11 @@
       "at": "2026-12-14",
       "note": "17:40 UTC: the 16Z bar ran the 46,577-46,669 long pocket to 46,494 and closed 46,841; HL OI rose to $2.18B from $2.13B at 16:30Z with funding back to +11% APR, so longs rebuilt into the sweep rather than resetting. BTC 46,759 HL mark, 3.8% above 45K; next modelled long pocket 46,124-46,239, then the 46,042 equal lows and the Dec 11 low 45,652. Wire: the Tether 'froze $3.7B in 2026' headline is a recap of the Oct 29 Binance event, not new. Odds up a little.",
       "odds": 0.48
+    },
+    {
+      "at": "2026-12-14T18:05:00Z",
+      "note": "2026-12-14 18:05 UTC radar wake: BTC 46,513 (HL), -3.1% 24h, a -3.1 sigma 15m bar with US index longs flushed (SP500 -1.2%, XYZ100 -1.1%). HL OI +6.6% 24h into the low: fresh shorts, trapped side none. Spot is 3.3% over the 45K strike with the 46,124-46,239 long pocket and 46,042/45,652 stops between. NSA post-quantum wire is a Dec 2 advisory explainer, not new. Odds 0.48 to 0.50.",
+      "odds": 0.5
     }
   ]
 }
