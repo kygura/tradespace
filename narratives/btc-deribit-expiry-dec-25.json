@@ -70,6 +70,11 @@
       "at": "2026-12-14T23:02:00Z",
       "note": "2026-12-14 23:00 UTC radar wake: the 22Z 1h bar closed 45,310 (-6 sigma, -2.5%) with a low of 45,020, 0.04% over the 45,000 put strike; HL mark 45,151 at 23:01Z, -5.6% 24h. The Dec 11 low 45,652 tell has shown (swept). HL OI -2.3% 1h, -4.3% 4h: longs flushed; map still has shorts built near 45,020 (crowding 0.34) and the 44,874-44,986 long liqs (~$7.2M) plus 45,000 stops right under. Wire: post-quantum FAR contractor rule pieces, compliance news, no attack. 10 days left; odds 0.55 to 0.75.",
       "odds": 0.75
+    },
+    {
+      "at": "2026-12-14T23:40:00Z",
+      "note": "2026-12-14 23:40 UTC radar wake: BTC bounced from 45,020 to 45,681 (HL), 23:15 15m bar +0.7% (4.8 sigma). HL OI rebuilt to 47,307 BTC (+2.2% since 22:27Z), funding back to +11% APR, OKX account L/S 2.4: longs re-added, no reset. 44,874-45,000 long liqs and the 45,000 stops still unswept, 1.5% under. Wire headline (PrimeXBT 23:02Z) recaps the drop; no new quantum attack. Odds unchanged.",
+      "odds": 0.75
     }
   ]
 }
