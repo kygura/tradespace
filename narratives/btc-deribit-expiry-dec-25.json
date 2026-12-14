@@ -60,6 +60,11 @@
       "at": "2026-12-14T21:15:00Z",
       "note": "2026-12-14 21:15 UTC radar wake: BTC 46,412 (HL), -3.2% 24h; the 21Z bar ran the 46,124-46,239 long pocket to 46,123, a new swing low 2.5% over the 45,000 strike with 10 days left. OI -2% and funding +11% to +5.4% APR since 19:47Z, shorts building per the trapped-side map (OI +6.7% 1d). Lower highs intact; odds up 0.05.",
       "odds": 0.55
+    },
+    {
+      "at": "2026-12-14T22:30:00Z",
+      "note": "2026-12-14 22:30 UTC radar wake: BTC 46,260 (HL), 21Z closed 46,378 under the 46,454 24h low; 22Z holds over the 46,123 sweep low, 2.8% over the 45,000 put strike. HL funding flipped to -3.4% APR, OI +0.5% since 21:11Z: shorts built, not flushed. pricedIn since Dec 13: -2.6% price, +1.4% OI. Odds unchanged.",
+      "odds": 0.55
     }
   ]
 }
