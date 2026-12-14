@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "BTC trades below 45,000 (the largest Dec 25 put strike) at any point before the Dec 25 08:00 UTC settlement",
   "expectedBy": "2026-12-25",
-  "odds": 0.5,
+  "odds": 0.55,
   "assets": [
     {
       "symbol": "BTC",
@@ -55,6 +55,11 @@
       "at": "2026-12-14T18:05:00Z",
       "note": "2026-12-14 18:05 UTC radar wake: BTC 46,513 (HL), -3.1% 24h, a -3.1 sigma 15m bar with US index longs flushed (SP500 -1.2%, XYZ100 -1.1%). HL OI +6.6% 24h into the low: fresh shorts, trapped side none. Spot is 3.3% over the 45K strike with the 46,124-46,239 long pocket and 46,042/45,652 stops between. NSA post-quantum wire is a Dec 2 advisory explainer, not new. Odds 0.48 to 0.50.",
       "odds": 0.5
+    },
+    {
+      "at": "2026-12-14T21:15:00Z",
+      "note": "2026-12-14 21:15 UTC radar wake: BTC 46,412 (HL), -3.2% 24h; the 21Z bar ran the 46,124-46,239 long pocket to 46,123, a new swing low 2.5% over the 45,000 strike with 10 days left. OI -2% and funding +11% to +5.4% APR since 19:47Z, shorts building per the trapped-side map (OI +6.7% 1d). Lower highs intact; odds up 0.05.",
+      "odds": 0.55
     }
   ]
 }
