@@ -1,11 +1,11 @@
 {
   "slug": "btc-deribit-expiry-dec-25",
   "title": "BTC Deribit quarterly expiry, Dec 25 08:00 UTC",
-  "status": "open",
+  "status": "resolved",
   "horizon": "short",
   "outcome": "BTC trades below 45,000 (the largest Dec 25 put strike) at any point before the Dec 25 08:00 UTC settlement",
   "expectedBy": "2026-12-25",
-  "odds": 0.86,
+  "odds": 1,
   "assets": [
     {
       "symbol": "BTC",
@@ -90,6 +90,13 @@
       "at": "2026-12-15T04:05:00Z",
       "note": "2026-12-15 04:00 UTC radar wake: BTC 45,132 (HL), 0.29% over the 45,000 strike; 03Z low 45,098 and 1h highs still stepping down (45,880, 45,724, 45,475, 45,200). HL OI 45,081 BTC (-4.4% 4h, flat price) and funding +0.9% APR: longs left without a flush, no short crowding on funding. 44,874-44,986 long liqs (~$9M est.) and 45,000 stops unswept under. Wire: Cloudflare CEO quantum piece is a recap of his Dec 3 Fortune interview, no break, BTC -0.12% since. Ten days left with a 1d ATR near 8.6%. Odds 0.82 to 0.86.",
       "odds": 0.86
+    },
+    {
+      "at": "2026-12-15T04:50:00Z",
+      "note": "2026-12-15 04:50 UTC radar wake: resolved yes. BTC ran the 44,874-45,000 long pocket and the 45,000 strike to a 44,545 low (HL 04Z bar), mark 44,694, -5.3% 24h. HL OI rose to 45,737 BTC (+1.5% since the 04:01Z read) on the break and HL funding turned -9.7% APR: shorts added into the low rather than longs flushing out, so no reset. Next modelled long liqs 43,009-43,117 and 42,370-42,476 (~$14M est.).",
+      "odds": 1
     }
-  ]
+  ],
+  "resolvedAt": "2026-12-15T04:50:00Z",
+  "resolution": "Yes: HL BTC 1h bar 04Z printed 44,545, under the 45,000 Dec 25 put strike, ten days before settlement."
 }
