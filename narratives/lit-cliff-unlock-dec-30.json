@@ -59,6 +59,11 @@
       "at": "2026-12-15T19:17:00Z",
       "note": "LIT 2.206 (HL) after a +3.4% 15m bar (6.3 sigma, spot-led, trap score 2), +6.8% vs prevDay 2.065, 22.5% over the 1.80 trigger. HL funding back positive at +4.8% APR (from -9.8% at 18:11Z) with HL OI +0.8% 1h at 26.4M LIT: shorts are not hedging into the rally. HL 24h volume $14.5M (thin). Still no Lighter primary source on the cliff. Odds down on distance and the funding reset.",
       "odds": 0.37
+    },
+    {
+      "at": "2026-12-15T21:20:00Z",
+      "note": "HL funding back to -38.8% APR (from +4.8% at 19:17Z) with HL OI up to 26.63M LIT (from 26.4M) and price higher: shorts paying and adding into the rally, so the first tell is back in shape, but as squeeze fuel rather than a breakdown. LIT 2.223 (HL), +9.1% vs prevDay 2.037, 23.5% over the 1.80 trigger; HL 24h volume $17.1M (thin). Still no Lighter primary source on the cliff. Odds unchanged: the hedge tell returned while the distance grew.",
+      "odds": 0.37
     }
   ]
 }
