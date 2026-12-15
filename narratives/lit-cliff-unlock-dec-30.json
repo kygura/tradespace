@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "LIT trades under 1.80 (the 4h range low) at any point before Dec 31 2026 as the one-year team and investor lockup ends",
   "expectedBy": "2026-12-31",
-  "odds": 0.48,
+  "odds": 0.46,
   "assets": [
     {
       "symbol": "LIT",
@@ -39,6 +39,11 @@
       "at": "2026-12-15T11:02:00Z",
       "note": "HL funding eased from -108% APR (07:00Z) to -58% APR at 11:02Z with HL OI flat at 25.8M LIT; Binance/OKX +11%. The skew is narrowing without OI leaving, so neither the first tell nor the counter-tell is clean. LIT 1.9486, 8.3% over 1.80; HL 24h volume $12.1M (thin). No Lighter primary source on the cliff yet. Odds down slightly on the funding easing.",
       "odds": 0.48
+    },
+    {
+      "at": "2026-12-15T13:55:00Z",
+      "note": "HL funding eased again to -36% APR (from -58% at 11:02Z, -108% at 07:00Z) with HL OI flat at 25.6M LIT; LIT 1.995 (HL), -6.7% vs prevDay 2.137, 10.8% over 1.80; HL 24h volume $12.6M (thin). The skew keeps narrowing without OI leaving, leaning toward the counter-tell. No Lighter primary source on the cliff yet. Odds down slightly.",
+      "odds": 0.46
     }
   ]
 }
