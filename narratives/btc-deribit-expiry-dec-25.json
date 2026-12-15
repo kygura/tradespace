@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "BTC trades below 45,000 (the largest Dec 25 put strike) at any point before the Dec 25 08:00 UTC settlement",
   "expectedBy": "2026-12-25",
-  "odds": 0.78,
+  "odds": 0.82,
   "assets": [
     {
       "symbol": "BTC",
@@ -80,6 +80,11 @@
       "at": "2026-12-15T01:10:00Z",
       "note": "2026-12-15 01:10 UTC radar wake: BTC 45,508 (HL), 1.1% over the 45,000 strike; the bounce stalled at 45,860 and 45,880 under the broken 46,009-46,124 zone. Funding cooled from +11% to +1.7% APR with OI -0.5% since 23:36Z: late longs leaving without a flush. Map: shorts built near 45,020 (OI +10.6% 1d), 44,874-45,000 long liqs (~$6.3M est.) unswept. Odds 0.75 to 0.78.",
       "odds": 0.78
+    },
+    {
+      "at": "2026-12-15T03:08:00Z",
+      "note": "2026-12-15 03:08 UTC radar wake: BTC 45,320 (HL), low 45,126, 0.3% over the 45,000 strike; 1h highs keep stepping down (45,880, 45,724). HL OI 45,176 BTC (-4% since 01:07Z, -5.8% in 1h) with $1.1M OKX long liquidations: longs leaving, the 44,874-45,000 pocket still unswept. Funding +4.7% APR, no reset. Ten days left with a 1d ATR near 8.6%. Odds 0.78 to 0.82.",
+      "odds": 0.82
     }
   ]
 }
