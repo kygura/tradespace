@@ -18,11 +18,16 @@
     "Lighter publishes the unlock schedule or a buyback offset",
     "Against it: funding normalises toward Binance/OKX (+11% APR) with OI falling, or a buyback announcement sized to the unlock"
   ],
-  "nearing": false,
+  "nearing": true,
   "history": [
     {
       "at": "2026-12-15T01:10:00Z",
       "note": "Added on a radar wake: LIT 1.9705 (HL), -6% 24h, HL funding -100% APR against Binance and OKX +11% (spread 113 pts), OI -2.3% 24h, HL 24h volume $9M. The Block (2025-12-30) reports a one-year lockup on team and investor tokens from the Dec 30 2025 TGE; the exact cliff date and size are not confirmed for Dec 2026. Odds from the funding skew and the 9% distance to 1.80.",
+      "odds": 0.45
+    },
+    {
+      "at": "2026-12-15T05:15:00Z",
+      "note": "First tell holding four hours on: HL funding -90% APR against Binance/OKX +8 to +11% while HL OI held (-3% 24h, 26.1M LIT). LIT 2.017, 11% over 1.80. Tokenomist (third-party, not primary) dates the insider cliff Dec 27 with ~3.2M LIT/wk vesting after; Coinlaunch lists Dec 30 and ~13.9M LIT. No Lighter primary source yet; odds unchanged.",
       "odds": 0.45
     }
   ]
