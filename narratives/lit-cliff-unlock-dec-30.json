@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "LIT trades under 1.80 (the 4h range low) at any point before Dec 31 2026 as the one-year team and investor lockup ends",
   "expectedBy": "2026-12-31",
-  "odds": 0.46,
+  "odds": 0.4,
   "assets": [
     {
       "symbol": "LIT",
@@ -44,6 +44,11 @@
       "at": "2026-12-15T13:55:00Z",
       "note": "HL funding eased again to -36% APR (from -58% at 11:02Z, -108% at 07:00Z) with HL OI flat at 25.6M LIT; LIT 1.995 (HL), -6.7% vs prevDay 2.137, 10.8% over 1.80; HL 24h volume $12.6M (thin). The skew keeps narrowing without OI leaving, leaning toward the counter-tell. No Lighter primary source on the cliff yet. Odds down slightly.",
       "odds": 0.46
+    },
+    {
+      "at": "2026-12-15T15:57:00Z",
+      "note": "HL funding flipped to +5.3% APR at 15:56Z (from -36% at 13:55Z, -108% at 07:00Z) with HL OI flat at 25.6M LIT: the first tell (deep negative funding while OI holds) is gone; OI has not left, so the counter-tell is half met. LIT 2.075 (HL), 15% over 1.80, after a +2.1% 15m bar (3.8 sigma) at 15:45Z; HL 24h volume $12.5M (thin). Tokenomist dates the cliff Dec 27 and puts linear vesting near 3.2M LIT/week after it; CoinLaunch says Dec 30, 13.9M LIT. Still no Lighter primary source. Odds down on the funding reset and the distance.",
+      "odds": 0.4
     }
   ]
 }
