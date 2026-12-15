@@ -1,6 +1,218 @@
 {
   "items": [
     {
+      "id": "breakout-25k-pro:T2X9",
+      "at": "2026-12-15T01:09:10.037Z",
+      "source": "manual",
+      "coin": "BTC",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 46050,
+      "stop": 46560,
+      "targets": [
+        44500
+      ],
+      "setup": "inbox_SO064VL",
+      "trigger": "setup SO064VL: price above 45934.875",
+      "reason": "inbox SO064VL: preview | Retest short of the broken 46,009-46,124 support (swept pocket, LTF bias line) after the 22Z break to 45,020. 1h highs since then 45,860 and 45,880 are lower highs. Stop over the 46,525 HTF bias line and broken 24h low, outside 1h noise; target through the unswept 44,874-45,000 long liqs (~$6.3M est.) and 45,000 put-strike stops toward 44,500 (3.0R). Half size: capitulation regime, and the map has shorts built near 45,020.",
+      "invalidation": "1h close over 46,525, or a run of 44,874-45,000 with OI -5% and funding flat or negative before the entry fills (the flush is done, short side closes).",
+      "status": "dry",
+      "accountId": "breakout-25k-pro",
+      "accountLabel": "Breakout 25K Pro",
+      "platform": "breakout",
+      "qty": 0.20969,
+      "notionalUsd": 9656.22,
+      "leverage": 10,
+      "riskUsd": 122.48,
+      "riskPct": 0.5,
+      "rr": 2.53,
+      "ticketId": "T2X9",
+      "expiresAt": "2026-12-15T13:09:10.037Z",
+      "room": {
+        "dailyUsd": 734.9,
+        "floorUsd": 746.65,
+        "toTargetUsd": 3503.35,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 16.7,
+      "riskOfFloorPct": 16.4,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 2.53 (fees in)",
+        "stop inside the liquidation buffer at 10x (est. liquidation 48352.5)",
+        "leverage 10x (fixed by firm), margin $965.62 of equity $24496.65",
+        "room after this loss: daily $612.42, floor $624.17"
+      ],
+      "warnings": []
+    },
+    {
+      "id": "breakout-10k-pro:TCSN",
+      "at": "2026-12-15T01:09:10.037Z",
+      "source": "manual",
+      "coin": "BTC",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 46050,
+      "stop": 46560,
+      "targets": [
+        44500
+      ],
+      "setup": "inbox_SO064VL",
+      "trigger": "setup SO064VL: price above 45934.875",
+      "reason": "inbox SO064VL: preview | Retest short of the broken 46,009-46,124 support (swept pocket, LTF bias line) after the 22Z break to 45,020. 1h highs since then 45,860 and 45,880 are lower highs. Stop over the 46,525 HTF bias line and broken 24h low, outside 1h noise; target through the unswept 44,874-45,000 long liqs (~$6.3M est.) and 45,000 put-strike stops toward 44,500 (3.0R). Half size: capitulation regime, and the map has shorts built near 45,020.",
+      "invalidation": "1h close over 46,525, or a run of 44,874-45,000 with OI -5% and funding flat or negative before the entry fills (the flush is done, short side closes).",
+      "status": "dry",
+      "accountId": "breakout-10k-pro",
+      "accountLabel": "Breakout 10K Pro",
+      "platform": "breakout",
+      "qty": 0.08366,
+      "notionalUsd": 3852.54,
+      "leverage": 10,
+      "riskUsd": 48.86,
+      "riskPct": 0.5,
+      "rr": 2.53,
+      "ticketId": "TCSN",
+      "expiresAt": "2026-12-15T13:09:10.037Z",
+      "room": {
+        "dailyUsd": 293.22,
+        "floorUsd": 273.96,
+        "toTargetUsd": 1426.04,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 16.7,
+      "riskOfFloorPct": 17.8,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 2.53 (fees in)",
+        "stop inside the liquidation buffer at 10x (est. liquidation 48352.5)",
+        "leverage 10x (fixed by firm), margin $385.25 of equity $9773.96",
+        "room after this loss: daily $244.36, floor $225.1"
+      ],
+      "warnings": []
+    },
+    {
+      "id": "2026-12-14T23:10:54.566Z:desk:ETH:long",
+      "at": "2026-12-14T23:10:54.566Z",
+      "source": "rules",
+      "coin": "ETH",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 1375.4,
+      "stop": 1356.225,
+      "targets": [
+        1466.05
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 6.0 (R:R 4.7): Extreme move: 24h -6.4% (-2.4σ), 4h -4.9% (-5.3σ), -2.2σ from the 72h range; long liquidations $1.0M on OKX over 23 min (94% longs)",
+      "reason": "rules-only fade_extension score 6.0: Stretched down and already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance below 1356.2 (24h low − 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "entry 1375.4 sits at no real level and none rests within 4% below the mid 1375.75"
+    },
+    {
+      "id": "2026-12-14T23:10:54.069Z:desk:ZEC:long",
+      "at": "2026-12-14T23:10:54.069Z",
+      "source": "rules",
+      "coin": "ZEC",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 623.33,
+      "stop": 600.722857,
+      "targets": [
+        669.47
+      ],
+      "setup": "flush_reversion",
+      "trigger": "radar idea flush_reversion score 6.4 (R:R 2.0): Extreme move: 24h -13.7% (-2.2σ), 4h -9.5% (-4.3σ), -2.6σ from the 72h range; OI collapse (okx): 4h -8.2%, 24h +0.6%; Funding -6% APR on Hyperliquid (-3.8σ vs 7d)",
+      "reason": "rules-only flush_reversion score 6.4: Longs flushed (price down, OI collapsing); the forced selling is spent, half of the day's range retraces.",
+      "invalidation": "New low under 600.7 after the flush.",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "entry 623.33 sits at no real level and none rests within 4% below the mid 623.595"
+    },
+    {
+      "id": "2026-12-14T22:40:04.273Z:desk:BTC:long",
+      "at": "2026-12-14T22:40:04.273Z",
+      "source": "rules",
+      "coin": "BTC",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 45652,
+      "stop": 45354.785714,
+      "targets": [
+        47651
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 5.7 (R:R 4.2): Extreme move: 24h -4.2% (-1.6σ), 4h -2.0% (-2.2σ), -1.5σ from the 72h range; Funding -8% APR on Hyperliquid (-4.2σ vs 7d); long liquidations $3.5M on OKX over 6 min (100% longs)",
+      "reason": "rules-only fade_extension score 5.7: Stretched down and funding crowded the same way, already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance below 45354.8 (24h low − 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "stop 297.214 from the entry is under 1 x the 1h ATR 420.429 = 420.429: noise-sized, widen it to where the idea is wrong"
+    },
+    {
+      "id": "2026-12-14T21:07:36.900Z:desk:XPL:long",
+      "at": "2026-12-14T21:07:36.900Z",
+      "source": "rules",
+      "coin": "XPL",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 0.024323,
+      "stop": 0.024316,
+      "targets": [
+        0.025607
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 9.0 (R:R 1.6): Extreme move: 24h -10.9% (-2.3σ), 4h -5.3% (-3.1σ), -0.3σ from the 72h range; Funding -30% APR on Hyperliquid (-8.0σ vs 7d); Funding spread 41% APR across venues",
+      "reason": "rules-only fade_extension score 9.0: Stretched down and funding crowded the same way; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance below 0.02432 (24h low − 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "stop 0.000007 from the entry is under 1 x the 1h ATR 0.000568 = 0.000568: noise-sized, widen it to where the idea is wrong"
+    },
+    {
+      "id": "2026-12-14T20:36:44.542Z:desk:ZEC:long",
+      "at": "2026-12-14T20:36:44.542Z",
+      "source": "rules",
+      "coin": "ZEC",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 659.035,
+      "stop": 647.013571,
+      "targets": [
+        723.01
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 4.2 (R:R 5.2): Extreme move: 24h -9.8% (-1.6σ), 4h -4.5% (-2.1σ), -1.6σ from the 72h range; Funding -5% APR on Hyperliquid (-3.7σ vs 7d); 4h swept round 700 by 0.5 ATR, closed back inside",
+      "reason": "rules-only fade_extension score 4.2: Stretched down and funding crowded the same way; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance below 647.0 (24h low − 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "entry 659.035 sits at no real level and none rests within 4% below the mid 659.035"
+    },
+    {
       "id": "breakout-25k-pro:TCD8",
       "at": "2026-12-13T13:14:02.865Z",
       "source": "manual",
@@ -663,5 +875,5 @@
       "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
     }
   ],
-  "total": 18
+  "total": 25
 }
