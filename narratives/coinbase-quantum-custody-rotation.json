@@ -1,0 +1,21 @@
+{
+  "slug": "coinbase-quantum-custody-rotation",
+  "title": "Coinbase quantum-safe custody rotations start Dec 16",
+  "status": "open",
+  "horizon": "short",
+  "outcome": "Coinbase's BTC custody wallet rotations (from Dec 16, target done around Jan 19) produce large on-chain transfers that the market reads as selling, and BTC trades lower into Dec 30.",
+  "odds": 0.25,
+  "expectedBy": "2026-12-30",
+  "assets": [
+    {"symbol": "BTC", "ifYes": "down", "note": "Internal wallet moves, not sales; risk is misread whale-alert flow in a capitulation regime."}
+  ],
+  "tells": [
+    "Whale alerts of large Coinbase-tagged BTC transfers after Dec 16 picked up by news",
+    "BTC drops on the day of a large Coinbase transfer with no other cause",
+    "Coinbase or Gemini publish an update or delay to the rotation schedule"
+  ],
+  "nearing": false,
+  "history": [
+    {"at": "2026-12-15T17:37:00Z", "note": "Opened from a wire_shock batch of post-quantum headlines. Coinbase Dec 10 roadmap: rotations from Dec 16, completion around Jan 19 (Cointelegraph, CryptoSlate). Headlines priced nothing so far: BTC -0.34% since 17Z.", "odds": 0.25}
+  ]
+}
