@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "LIT trades under 1.80 (the 4h range low) at any point before Dec 31 2026 as the one-year team and investor lockup ends",
   "expectedBy": "2026-12-31",
-  "odds": 0.45,
+  "odds": 0.5,
   "assets": [
     {
       "symbol": "LIT",
@@ -29,6 +29,11 @@
       "at": "2026-12-15T05:15:00Z",
       "note": "First tell holding four hours on: HL funding -90% APR against Binance/OKX +8 to +11% while HL OI held (-3% 24h, 26.1M LIT). LIT 2.017, 11% over 1.80. Tokenomist (third-party, not primary) dates the insider cliff Dec 27 with ~3.2M LIT/wk vesting after; Coinlaunch lists Dec 30 and ~13.9M LIT. No Lighter primary source yet; odds unchanged.",
       "odds": 0.45
+    },
+    {
+      "at": "2026-12-15T07:12:00Z",
+      "note": "07Z 1h bar closed 1.9215 under the 24h low 1.9616 on a -5.1 sigma 15m bar (-4.3 sigma vs BTC); HL funding -108% APR at 07:00Z, -81% at 07:11Z, against Binance/OKX +9 to +11%; HL OI 25.9M LIT, -3.4% 24h. First tell still holds. LIT 1.9377 (HL 07:11Z), 7.1% over 1.80; HL 24h volume $11.4M (thin). No Lighter primary source on the cliff yet. Odds up on the distance closing.",
+      "odds": 0.5
     }
   ]
 }
