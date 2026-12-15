@@ -49,6 +49,11 @@
       "at": "2026-12-15T15:57:00Z",
       "note": "HL funding flipped to +5.3% APR at 15:56Z (from -36% at 13:55Z, -108% at 07:00Z) with HL OI flat at 25.6M LIT: the first tell (deep negative funding while OI holds) is gone; OI has not left, so the counter-tell is half met. LIT 2.075 (HL), 15% over 1.80, after a +2.1% 15m bar (3.8 sigma) at 15:45Z; HL 24h volume $12.5M (thin). Tokenomist dates the cliff Dec 27 and puts linear vesting near 3.2M LIT/week after it; CoinLaunch says Dec 30, 13.9M LIT. Still no Lighter primary source. Odds down on the funding reset and the distance.",
       "odds": 0.4
+    },
+    {
+      "at": "2026-12-15T18:11:00Z",
+      "note": "HL funding back negative at -9.8% APR (from +5.3% at 15:56Z) with HL OI up slightly to 26.1M LIT (from 25.6M): shorts adding again, a partial return of the first tell. LIT 2.126 (HL), +2.0% vs prevDay 2.084, 18% over 1.80; HL 24h volume $13.0M (thin). Distance to the trigger grew while the hedge skew is mild. Still no Lighter primary source. Odds unchanged.",
+      "odds": 0.4
     }
   ]
 }
