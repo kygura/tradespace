@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "LIT trades under 1.80 (the 4h range low) at any point before Dec 31 2026 as the one-year team and investor lockup ends",
   "expectedBy": "2026-12-31",
-  "odds": 0.4,
+  "odds": 0.37,
   "assets": [
     {
       "symbol": "LIT",
@@ -54,6 +54,11 @@
       "at": "2026-12-15T18:11:00Z",
       "note": "HL funding back negative at -9.8% APR (from +5.3% at 15:56Z) with HL OI up slightly to 26.1M LIT (from 25.6M): shorts adding again, a partial return of the first tell. LIT 2.126 (HL), +2.0% vs prevDay 2.084, 18% over 1.80; HL 24h volume $13.0M (thin). Distance to the trigger grew while the hedge skew is mild. Still no Lighter primary source. Odds unchanged.",
       "odds": 0.4
+    },
+    {
+      "at": "2026-12-15T19:17:00Z",
+      "note": "LIT 2.206 (HL) after a +3.4% 15m bar (6.3 sigma, spot-led, trap score 2), +6.8% vs prevDay 2.065, 22.5% over the 1.80 trigger. HL funding back positive at +4.8% APR (from -9.8% at 18:11Z) with HL OI +0.8% 1h at 26.4M LIT: shorts are not hedging into the rally. HL 24h volume $14.5M (thin). Still no Lighter primary source on the cliff. Odds down on distance and the funding reset.",
+      "odds": 0.37
     }
   ]
 }
