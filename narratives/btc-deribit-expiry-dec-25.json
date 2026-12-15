@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "BTC trades below 45,000 (the largest Dec 25 put strike) at any point before the Dec 25 08:00 UTC settlement",
   "expectedBy": "2026-12-25",
-  "odds": 0.82,
+  "odds": 0.86,
   "assets": [
     {
       "symbol": "BTC",
@@ -85,6 +85,11 @@
       "at": "2026-12-15T03:08:00Z",
       "note": "2026-12-15 03:08 UTC radar wake: BTC 45,320 (HL), low 45,126, 0.3% over the 45,000 strike; 1h highs keep stepping down (45,880, 45,724). HL OI 45,176 BTC (-4% since 01:07Z, -5.8% in 1h) with $1.1M OKX long liquidations: longs leaving, the 44,874-45,000 pocket still unswept. Funding +4.7% APR, no reset. Ten days left with a 1d ATR near 8.6%. Odds 0.78 to 0.82.",
       "odds": 0.82
+    },
+    {
+      "at": "2026-12-15T04:05:00Z",
+      "note": "2026-12-15 04:00 UTC radar wake: BTC 45,132 (HL), 0.29% over the 45,000 strike; 03Z low 45,098 and 1h highs still stepping down (45,880, 45,724, 45,475, 45,200). HL OI 45,081 BTC (-4.4% 4h, flat price) and funding +0.9% APR: longs left without a flush, no short crowding on funding. 44,874-44,986 long liqs (~$9M est.) and 45,000 stops unswept under. Wire: Cloudflare CEO quantum piece is a recap of his Dec 3 Fortune interview, no break, BTC -0.12% since. Ten days left with a 1d ATR near 8.6%. Odds 0.82 to 0.86.",
+      "odds": 0.86
     }
   ]
 }
