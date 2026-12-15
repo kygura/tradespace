@@ -3,7 +3,7 @@
     {
       "id": "SO064VL",
       "createdAt": "2026-12-15T01:08:21.681Z",
-      "updatedAt": "2026-12-15T05:13:10.057Z",
+      "updatedAt": "2026-12-15T21:08:09.384Z",
       "by": "routine",
       "state": "logged",
       "accounts": [
@@ -50,92 +50,85 @@
           "sources": [
             "https://api.hyperliquid.xyz/info"
           ]
+        },
+        {
+          "at": "2026-12-15T13:12:48.968Z",
+          "by": "routine",
+          "kind": "risk",
+          "text": "Entry 46,050 traded at 12:30Z (high 46,149) and rejected; nothing was placed (setup logged, not armed). The 46,560 stop sits inside the next short pocket (est. 46,355-46,470 ~$11M, measured 46,470-46,587 ~$32M). If re-armed, a stop at 46,700 keeps it outside (2.4R to 44,500), or a limit 46,600 beyond the pocket with stop 47,350 and target 44,300 gives 3.1R. Owner's call; not resubmitted.",
+          "view": "against",
+          "veto": false,
+          "sources": [
+            "https://api.hyperliquid.xyz/info"
+          ]
         }
       ],
       "read": {
-        "at": "2026-12-15T05:13:09.099Z",
+        "at": "2026-12-15T21:08:09.384Z",
         "by": "routine",
-        "verdict": "go",
+        "verdict": "hold",
         "bias": "short",
-        "confidence": 0.6,
+        "confidence": 0.45,
         "sizeMult": 0.5,
-        "thesis": "Retest short of the broken 46,009-46,124 support still holds structurally: 1h highs keep stepping down (45,880, 45,724, 45,475, 45,200) and the 04Z bar broke the 24h low to 44,510. The first target pocket 44,874-45,000 has now run, so 44,500 is the sweep low: a retest to 46,050 would rebuild long liquidity under it.",
-        "invalidation": "1h close over 46,525, or HL OI down 5% or more with funding flat or negative before the entry fills (the flush is done, short side closes).",
+        "thesis": "BTC 45,341 (HL 21:05Z) keeps stepping lower 1h highs (45,861, 45,777, 45,551, 45,458) under the 45,880 bias line. Entry 46,050 is 1.6% over the mark, past that line and inside the unswept 46,124-46,239 short pocket.",
+        "invalidation": "A 1h close over 45,880 with OI falling (LTF flips long toward 46,500), or a 1h close over 46,587 (through the stop and the next short pocket).",
         "evidence": [
-          "HL 05:13Z: mark 44,723, funding +6.9% APR, OI 45,623 BTC, 24h volume $3.6B",
-          "1h bars: 04Z 45,165 to 44,730, low 44,510; 05Z range 44,656-44,833; 24h range 44,510-47,657",
-          "OI rose into the low (+1.45% 1h at 05:00Z) while funding stayed positive: shorts added, longs not flushed, the invalidation's OI -5% leg not met",
-          "Trapped-side map 05:10Z: short, crowding 0.26, not breaking; shorts built near 44,510 (OI +7.1% 1d)",
-          "Measured long liqs 44,428-44,539 (~$5.3M) partly run; biggest 42,902-43,009 (~$34M); short liqs 46,009-46,124 (~$1.6M est.)",
-          "Macro 3/5 risk-off tells (HY OAS 4w +57bp, DXY 4w +2.4%, Jan FOMC hike 80%); ECB in 2d8h; no news found behind the move"
+          "HL 21:05Z: mark 45,341, funding +11% APR, OI 47,444 BTC (flat vs 47,481 at 20:03Z), 24h volume $4.6B, prev day 46,412",
+          "1h highs 18Z-21Z: 45,861, 45,777, 45,551, 45,458; lows 45,001-45,341",
+          "Map 21:05Z: no trapped side, crowding 0.15; long liqs est. 45,211-45,325 ~$3.5M, longs' stops PDL 45,020, short liqs est. 46,124-46,239 ~$8.8M",
+          "Entry 46,050 sits just under the 46,124-46,239 short pocket: a fill there likely runs the pocket before rejecting; stop 46,560 clears it",
+          "Macro 3/5 risk-off tells (HY OAS 4w +51bp, DXY 4w +2.2%, Jan FOMC hike 81%); hot core PPI Dec 15; ECB in 40h"
         ],
         "sources": [
-          "https://api.hyperliquid.xyz/info"
+          "https://api.hyperliquid.xyz/info",
+          "https://www.nacionale.com/en/articles/why-is-the-stock-market-down-today-december-15-dow-ppi-nvidia-new-low"
         ],
         "consensus": {
-          "side": "short",
-          "evidence": "map trapped side short, crowding 0.26, not breaking; OI +7% 1d into the 44,510 low"
+          "side": "none",
+          "evidence": "map crowding 0.15, no trapped side, HL funding +11% APR, OI flat in the coil"
         },
         "againstConsensus": false,
-        "pTarget": 0.33,
+        "pTarget": 0.22,
         "crowd": {
           "coin": "BTC",
-          "crowdSide": "short",
-          "crowding": 0.26,
+          "crowdSide": "none",
+          "crowding": 0.15,
           "against": false,
-          "breaking": true,
-          "at": "2026-12-15T05:10:20.001Z",
+          "breaking": false,
+          "at": "2026-12-15T21:05:20.001Z",
           "src": [
             {
               "source": "funding APR % (metaAndAssetCtxs)",
               "venue": "hyperliquid",
-              "at": "2026-12-15T05:10:20.001Z",
-              "raw": 6.28
+              "at": "2026-12-15T21:05:20.001Z",
+              "raw": 10.95
             },
             {
               "source": "funding percentile over 168h of hourly settlements (measure.ts crowdOf)",
               "venue": "hyperliquid",
-              "at": "2026-12-15T05:10:20.001Z",
-              "raw": 0.345
+              "at": "2026-12-15T21:05:20.001Z",
+              "raw": 1
             },
             {
               "source": "flow regime from price, OI, funding, premium and volume over 24h (trap.ts)",
               "venue": "hyperliquid",
-              "at": "2026-12-15T05:10:20.001Z",
+              "at": "2026-12-15T21:05:20.001Z",
               "raw": "new_shorts"
             },
             {
               "source": "rubik long-short-account-ratio 5m",
               "venue": "okx",
-              "at": "2026-12-15T05:10:20.001Z",
-              "raw": 2.38
+              "at": "2026-12-15T21:05:20.001Z",
+              "raw": 2.43
             },
             {
               "source": "OI % in coins over 1d (the watch's OI ring), price from 1h candles",
               "venue": "hyperliquid",
-              "at": "2026-12-15T05:10:20.001Z",
-              "raw": 7.1
+              "at": "2026-12-15T21:05:20.001Z",
+              "raw": 3.08
             }
           ],
-          "proof": [
-            {
-              "line": "funding flipped: -7.4% APR before the window, +6.3% now",
-              "src": [
-                {
-                  "source": "peak funding APR % in the 24h before the 4h window (fundingHistory)",
-                  "venue": "hyperliquid",
-                  "at": "2026-12-15T01:10:20.001Z",
-                  "raw": -7.39
-                },
-                {
-                  "source": "funding APR % (metaAndAssetCtxs)",
-                  "venue": "hyperliquid",
-                  "at": "2026-12-15T05:10:20.001Z",
-                  "raw": 6.28
-                }
-              ]
-            }
-          ]
+          "proof": []
         },
         "consensusBacked": true,
         "againstBy": "code",
@@ -143,44 +136,27 @@
           {
             "line": "thesis",
             "numbers": [
-              "45,724",
-              "45,475"
+              "45,777",
+              "1.6%"
             ]
           },
           {
             "line": "evidence 1",
             "numbers": [
-              "6.9%",
-              "45,623",
-              "3.6B"
+              "4.6B"
             ]
           },
           {
             "line": "evidence 2",
             "numbers": [
-              "47,657"
-            ]
-          },
-          {
-            "line": "evidence 3",
-            "numbers": [
-              "1.45%"
+              "45,777"
             ]
           },
           {
             "line": "evidence 5",
             "numbers": [
-              "5.3M",
-              "42,902",
-              "43,009",
-              "34M"
-            ]
-          },
-          {
-            "line": "evidence 6",
-            "numbers": [
-              "57bp",
-              "80%"
+              "51bp",
+              "81%"
             ]
           }
         ]
@@ -239,6 +215,36 @@
           "at": "2026-12-15T05:13:10.057Z",
           "by": "routine",
           "what": "annotated (risk, against)"
+        },
+        {
+          "at": "2026-12-15T07:12:37.830Z",
+          "by": "routine",
+          "what": "read: hold, short 0.45, size x0.5, 3 line(s) with an unbacked number"
+        },
+        {
+          "at": "2026-12-15T11:04:08.972Z",
+          "by": "routine",
+          "what": "read: go, short 0.6, size x0.5, 6 line(s) with an unbacked number"
+        },
+        {
+          "at": "2026-12-15T13:12:48.347Z",
+          "by": "routine",
+          "what": "read: hold, short 0.5, size x0.5, 7 line(s) with an unbacked number"
+        },
+        {
+          "at": "2026-12-15T13:12:48.968Z",
+          "by": "routine",
+          "what": "annotated (risk, against)"
+        },
+        {
+          "at": "2026-12-15T17:11:53.315Z",
+          "by": "routine",
+          "what": "read: hold, short 0.5, size x0.5, 5 line(s) with an unbacked number"
+        },
+        {
+          "at": "2026-12-15T21:08:09.384Z",
+          "by": "routine",
+          "what": "read: hold, short 0.45, size x0.5, 4 line(s) with an unbacked number"
         }
       ],
       "thesisId": null,
@@ -926,5 +932,5 @@
     }
   ],
   "modes": {},
-  "updatedAt": "2026-12-15T05:13:09.964Z"
+  "updatedAt": "2026-12-15T21:08:09.290Z"
 }

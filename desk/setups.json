@@ -1,6 +1,339 @@
 {
   "items": [
     {
+      "id": "propr-nung1btt:TTFE",
+      "at": "2026-12-15T23:19:39.467Z",
+      "source": "rules",
+      "coin": "BTC",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 44207,
+      "stop": 43400.357143,
+      "targets": [
+        46878
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 8.2 (R:R 2.4): Extreme move: 24h -2.8% (-0.8σ), 4h -2.3% (-2.7σ), -2.0σ from the 72h range; Funding -17% APR on Hyperliquid (-6.0σ vs 7d); Funding spread 26% APR across venues",
+      "reason": "rules-only fade_extension score 8.2: Stretched down and funding crowded the same way, already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance below 43400.4 (24h low − 0.5 ATR).",
+      "status": "dry",
+      "accountId": "propr-nung1btt",
+      "accountLabel": "Propr 10K Pro (nung1btt)",
+      "platform": "propr",
+      "qty": 0.05646,
+      "notionalUsd": 2495.93,
+      "leverage": 1,
+      "riskUsd": 49.99,
+      "riskPct": 0.5,
+      "rr": 2.92,
+      "ticketId": "TTFE",
+      "expiresAt": "2026-12-16T03:19:39.467Z",
+      "room": {
+        "dailyUsd": 300,
+        "floorUsd": 500,
+        "toTargetUsd": 1200,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 16.7,
+      "riskOfFloorPct": 10,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 2.92 (fees in)",
+        "stop inside the liquidation buffer at 1x (est. liquidation 22103.5)",
+        "leverage 1x, margin $2495.93 of equity $10000",
+        "room after this loss: daily $250.01, floor $450.01"
+      ],
+      "warnings": [
+        "entry snapped from 44377 to the thesis level 44207",
+        "confidence 4/5 (level, catalyst, narrative, rr)",
+        "rung R4 (base 4/5 -> R3, +1 catalyst and 3R): 100% of the account's risk",
+        "outlier window: BTC sigma move 34m ago (medium): BTC last 15m bar -3.4σ (-0.8% over 15m)"
+      ]
+    },
+    {
+      "id": "breakout-25k-pro:TND6",
+      "at": "2026-12-15T23:19:39.467Z",
+      "source": "rules",
+      "coin": "BTC",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 44207,
+      "stop": 43400.357143,
+      "targets": [
+        46878
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 8.2 (R:R 2.4): Extreme move: 24h -2.8% (-0.8σ), 4h -2.3% (-2.7σ), -2.0σ from the 72h range; Funding -17% APR on Hyperliquid (-6.0σ vs 7d); Funding spread 26% APR across venues",
+      "reason": "rules-only fade_extension score 8.2: Stretched down and funding crowded the same way, already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance below 43400.4 (24h low − 0.5 ATR).",
+      "status": "dry",
+      "accountId": "breakout-25k-pro",
+      "accountLabel": "Breakout 25K Pro",
+      "platform": "breakout",
+      "qty": 0.1397,
+      "notionalUsd": 6175.72,
+      "leverage": 10,
+      "riskUsd": 122.48,
+      "riskPct": 0.5,
+      "rr": 2.96,
+      "ticketId": "TND6",
+      "expiresAt": "2026-12-16T03:19:39.467Z",
+      "room": {
+        "dailyUsd": 734.9,
+        "floorUsd": 746.65,
+        "toTargetUsd": 3503.35,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 16.7,
+      "riskOfFloorPct": 16.4,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 2.96 (fees in)",
+        "stop inside the liquidation buffer at 10x (est. liquidation 41996.7)",
+        "leverage 10x (fixed by firm), margin $617.57 of equity $24496.65",
+        "room after this loss: daily $612.42, floor $624.17"
+      ],
+      "warnings": [
+        "entry snapped from 44377 to the thesis level 44207",
+        "confidence 4/5 (level, catalyst, narrative, rr)",
+        "rung R4 (base 4/5 -> R3, +1 catalyst and 3R): 100% of the account's risk",
+        "outlier window: BTC sigma move 34m ago (medium): BTC last 15m bar -3.4σ (-0.8% over 15m)"
+      ]
+    },
+    {
+      "id": "breakout-10k-pro:T7F3",
+      "at": "2026-12-15T23:19:39.467Z",
+      "source": "rules",
+      "coin": "BTC",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 44207,
+      "stop": 43400.357143,
+      "targets": [
+        46878
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 8.2 (R:R 2.4): Extreme move: 24h -2.8% (-0.8σ), 4h -2.3% (-2.7σ), -2.0σ from the 72h range; Funding -17% APR on Hyperliquid (-6.0σ vs 7d); Funding spread 26% APR across venues",
+      "reason": "rules-only fade_extension score 8.2: Stretched down and funding crowded the same way, already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance below 43400.4 (24h low − 0.5 ATR).",
+      "status": "dry",
+      "accountId": "breakout-10k-pro",
+      "accountLabel": "Breakout 10K Pro",
+      "platform": "breakout",
+      "qty": 0.05574,
+      "notionalUsd": 2464.1,
+      "leverage": 10,
+      "riskUsd": 48.87,
+      "riskPct": 0.5,
+      "rr": 2.96,
+      "ticketId": "T7F3",
+      "expiresAt": "2026-12-16T03:19:39.467Z",
+      "room": {
+        "dailyUsd": 293.22,
+        "floorUsd": 273.96,
+        "toTargetUsd": 1426.04,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 16.7,
+      "riskOfFloorPct": 17.8,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 2.96 (fees in)",
+        "stop inside the liquidation buffer at 10x (est. liquidation 41996.7)",
+        "leverage 10x (fixed by firm), margin $246.41 of equity $9773.96",
+        "room after this loss: daily $244.35, floor $225.09"
+      ],
+      "warnings": [
+        "entry snapped from 44377 to the thesis level 44207",
+        "confidence 4/5 (level, catalyst, narrative, rr)",
+        "rung R4 (base 4/5 -> R3, +1 catalyst and 3R): 100% of the account's risk",
+        "outlier window: BTC sigma move 34m ago (medium): BTC last 15m bar -3.4σ (-0.8% over 15m)"
+      ]
+    },
+    {
+      "id": "2026-12-15T21:16:29.085Z:desk:LIT:short",
+      "at": "2026-12-15T21:16:29.085Z",
+      "source": "rules",
+      "coin": "LIT",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 2.2605,
+      "stop": 2.298296,
+      "targets": [
+        2.09125
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 9.0 (R:R 1.8): Extreme move: 24h +9.1% (+1.6σ), 4h +5.9% (+2.4σ), +1.1σ from the 72h range; Funding -39% APR on Hyperliquid (-7.2σ vs 7d); Funding spread 43% APR across venues",
+      "reason": "rules-only fade_extension score 9.0: Stretched up and already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance above 2.298 (24h high + 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "stop 0.037796 from the entry is under 1 x the 1h ATR 0.0614214 = 0.0614214: noise-sized, widen it to where the idea is wrong"
+    },
+    {
+      "id": "propr-nung1btt:TFVX",
+      "at": "2026-12-15T15:06:17.341Z",
+      "source": "rules",
+      "coin": "HYPE",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 60.59,
+      "stop": 58.743625,
+      "targets": [
+        63.406
+      ],
+      "setup": "short_squeeze_loading",
+      "trigger": "radar idea short_squeeze_loading score 7.9 (R:R 0.9): Funding -11% APR on Hyperliquid (-5.1σ vs 7d); Short squeeze loading: OI +6.2% in 24h, funding negative, price holding (-1.6%)",
+      "reason": "rules-only short_squeeze_loading score 7.9: Shorts adding and paying funding while price holds; a push through the range high forces them out.",
+      "invalidation": "Loss of the 72h range low 58.979.",
+      "status": "dry",
+      "accountId": "propr-nung1btt",
+      "accountLabel": "Propr 10K Pro (nung1btt)",
+      "platform": "propr",
+      "qty": 6.12,
+      "notionalUsd": 370.81,
+      "leverage": 1,
+      "riskUsd": 11.96,
+      "riskPct": 0.12,
+      "rr": 1.38,
+      "ticketId": "TFVX",
+      "expiresAt": "2026-12-15T19:06:17.341Z",
+      "room": {
+        "dailyUsd": 300,
+        "floorUsd": 500,
+        "toTargetUsd": 1200,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 4,
+      "riskOfFloorPct": 2.4,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 1.38 (fees in): size 48% at R:R 1.38 (full size from 2)",
+        "stop inside the liquidation buffer at 1x (est. liquidation 30.295)",
+        "leverage 1x, margin $370.81 of equity $10000",
+        "room after this loss: daily $288.04, floor $488.04"
+      ],
+      "warnings": [
+        "entry snapped from 61.147 to the 4h level 60.59",
+        "confidence 2/5 (level, catalyst)",
+        "rung R1 (base 2/5 -> R1): 50% of the account's risk",
+        "session window: US open (NYSE) 36m ago (that hour measured 1.78x a weekday off-window hour's range)",
+        "size 48% at R:R 1.38 (full size from 2)"
+      ]
+    },
+    {
+      "id": "breakout-25k-pro:TAKJ",
+      "at": "2026-12-15T15:06:17.341Z",
+      "source": "rules",
+      "coin": "HYPE",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 60.59,
+      "stop": 58.743625,
+      "targets": [
+        63.406
+      ],
+      "setup": "short_squeeze_loading",
+      "trigger": "radar idea short_squeeze_loading score 7.9 (R:R 0.9): Funding -11% APR on Hyperliquid (-5.1σ vs 7d); Short squeeze loading: OI +6.2% in 24h, funding negative, price holding (-1.6%)",
+      "reason": "rules-only short_squeeze_loading score 7.9: Shorts adding and paying funding while price holds; a push through the range high forces them out.",
+      "invalidation": "Loss of the 72h range low 58.979.",
+      "status": "dry",
+      "accountId": "breakout-25k-pro",
+      "accountLabel": "Breakout 25K Pro",
+      "platform": "breakout",
+      "qty": 15.43,
+      "notionalUsd": 934.9,
+      "leverage": 3,
+      "riskUsd": 29.96,
+      "riskPct": 0.12,
+      "rr": 1.4,
+      "ticketId": "TAKJ",
+      "expiresAt": "2026-12-15T19:06:17.341Z",
+      "room": {
+        "dailyUsd": 734.9,
+        "floorUsd": 746.65,
+        "toTargetUsd": 3503.35,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 4.1,
+      "riskOfFloorPct": 4,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 1.40 (fees in): size 49% at R:R 1.40 (full size from 2)",
+        "stop inside the liquidation buffer at 3x (est. liquidation 50.4917)",
+        "leverage 3x (fixed by firm), margin $311.63 of equity $24496.65",
+        "room after this loss: daily $704.94, floor $716.69"
+      ],
+      "warnings": [
+        "entry snapped from 61.147 to the 4h level 60.59",
+        "confidence 2/5 (level, catalyst)",
+        "rung R1 (base 2/5 -> R1): 50% of the account's risk",
+        "session window: US open (NYSE) 36m ago (that hour measured 1.78x a weekday off-window hour's range)",
+        "size 49% at R:R 1.40 (full size from 2)"
+      ]
+    },
+    {
+      "id": "breakout-10k-pro:T4QP",
+      "at": "2026-12-15T15:06:17.341Z",
+      "source": "rules",
+      "coin": "HYPE",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 60.59,
+      "stop": 58.743625,
+      "targets": [
+        63.406
+      ],
+      "setup": "short_squeeze_loading",
+      "trigger": "radar idea short_squeeze_loading score 7.9 (R:R 0.9): Funding -11% APR on Hyperliquid (-5.1σ vs 7d); Short squeeze loading: OI +6.2% in 24h, funding negative, price holding (-1.6%)",
+      "reason": "rules-only short_squeeze_loading score 7.9: Shorts adding and paying funding while price holds; a push through the range high forces them out.",
+      "invalidation": "Loss of the 72h range low 58.979.",
+      "status": "dry",
+      "accountId": "breakout-10k-pro",
+      "accountLabel": "Breakout 10K Pro",
+      "platform": "breakout",
+      "qty": 6.15,
+      "notionalUsd": 372.63,
+      "leverage": 3,
+      "riskUsd": 11.94,
+      "riskPct": 0.12,
+      "rr": 1.4,
+      "ticketId": "T4QP",
+      "expiresAt": "2026-12-15T19:06:17.341Z",
+      "room": {
+        "dailyUsd": 293.22,
+        "floorUsd": 273.96,
+        "toTargetUsd": 1426.04,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 4.1,
+      "riskOfFloorPct": 4.4,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 1.40 (fees in): size 49% at R:R 1.40 (full size from 2)",
+        "stop inside the liquidation buffer at 3x (est. liquidation 50.4917)",
+        "leverage 3x (fixed by firm), margin $124.21 of equity $9773.96",
+        "room after this loss: daily $281.28, floor $262.02"
+      ],
+      "warnings": [
+        "entry snapped from 61.147 to the 4h level 60.59",
+        "confidence 2/5 (level, catalyst)",
+        "rung R1 (base 2/5 -> R1): 50% of the account's risk",
+        "session window: US open (NYSE) 36m ago (that hour measured 1.78x a weekday off-window hour's range)",
+        "size 49% at R:R 1.40 (full size from 2)"
+      ]
+    },
+    {
       "id": "breakout-25k-pro:T2X9",
       "at": "2026-12-15T01:09:10.037Z",
       "source": "manual",
@@ -875,5 +1208,5 @@
       "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
     }
   ],
-  "total": 25
+  "total": 32
 }
