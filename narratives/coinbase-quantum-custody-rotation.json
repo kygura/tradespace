@@ -44,6 +44,11 @@
       "at": "2026-12-16T04:30:00Z",
       "note": "Wire 04:05Z (BigGo Finance via Google News): South Korea's deputy PM Bae Kyung-hoon on early post-quantum cryptography adoption. One search traces it to his Dec 9 6G Vision Fest remarks (Korea Times, Korea Herald): government policy, no attack and no Coinbase-tagged transfer, so not a tell. Rotation window opens today; no whale-alert coverage yet. BTC 45,115 (HL), +0.65% with OI -1.6% since 04Z: short covering, nothing priced against BTC. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T04:55:00Z",
+      "note": "Wire 04:32Z (Financial News via Google News): Dunamu says current technology makes Bitcoin keys hard for AI and quantum computers to crack. One search found no primary Dunamu post, so unconfirmed; reassuring rather than a shock. The 04:28Z headline (2011 wallet moving 1,000 BTC) is the Dec 15 move already on file. No Coinbase-tagged transfer reported, so not a tell. BTC 44,943 (HL), +0.35% with OI -1.5% since 04Z: nothing priced. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
