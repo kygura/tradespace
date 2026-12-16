@@ -34,6 +34,11 @@
       "at": "2026-12-16T03:07:00Z",
       "note": "Wire 02:42Z (Crypto Briefing via Google News): Greg Maxwell says both quantum-resistant Bitcoin upgrade proposals contain errors. A developer critique of draft BIPs, no attack and no Coinbase transfer, so not this narrative's tell; could slow the migration timeline. BTC +0.39%, OI -0.28% since 02Z (44,730 HL). Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T03:45:00Z",
+      "note": "Wire 03:26Z (FXStreet via Google News): CryptoQuant says BTC supply exposed to quantum threats fell by 880,000 BTC. Two searches found no primary CryptoQuant post, so unconfirmed. If true it is migration progress (exposed coins moving to new address types), the same flow this narrative fears being read as supply, but no Coinbase-tagged transfer and no sale. BTC 44,773 (HL), flat vs 44,730 at 03:07Z: nothing priced. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
