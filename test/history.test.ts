@@ -26,10 +26,10 @@ describe("historyFromEnv", () => {
     expect(historyKeepMs({ HISTORY_KEEP: "1d" })).toBe(30 * D);
   });
 
-  test("arguments travel as strings in the pipeline's encoding", () => {
+  test("integers travel as strings, floats as numbers (the API refuses a string float)", () => {
     expect(encodeArg(null)).toEqual({ type: "null" });
     expect(encodeArg(3)).toEqual({ type: "integer", value: "3" });
-    expect(encodeArg(0.5)).toEqual({ type: "float", value: "0.5" });
+    expect(encodeArg(0.5)).toEqual({ type: "float", value: 0.5 });
     expect(encodeArg("a")).toEqual({ type: "text", value: "a" });
   });
 });
@@ -51,6 +51,26 @@ describe("TursoHistory", () => {
     expect(back[1]!.reason).toBe("r");
     expect((await h.verdictsSince(Date.parse("2026-12-05T00:00:00Z"))).length).toBe(1);
     expect(t.auth.every((a) => a === "Bearer tok")).toBe(true);
+  });
+
+  test("a once-only job whose writes fail leaves no marker, so the next run tries again", async () => {
+    const logs: string[] = [];
+    const { t, h } = make(false, logs);
+    let calls = 0;
+    const r = rec("x", "2026-12-01T00:00:00Z");
+    const bad = async () => {
+      calls++;
+      await h.verdicts([{ in: r, rec: r }]);
+    };
+    const orig = t.f;
+    let refuse = true;
+    (h as unknown as { fetchFn: typeof fetch }).fetchFn = (async (u: string, i?: RequestInit) => (refuse && String(i?.body).includes("INSERT") && String(i?.body).includes("verdicts") ? new Response("{}", { status: 400 }) : orig(u, i))) as typeof fetch;
+    expect(await h.once("job", bad)).toBe(false);
+    expect(logs.some((l) => l.includes("job failed"))).toBe(true);
+    refuse = false;
+    expect(await h.once("job", bad)).toBe(true);
+    expect(await h.once("job", bad)).toBe(false);
+    expect(calls).toBe(2);
   });
 
   test("signals, stop maps and sector rows land in their tables, repeats ignored", async () => {

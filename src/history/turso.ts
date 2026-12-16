@@ -59,10 +59,10 @@ const ms = (iso: string) => {
   return Number.isFinite(t) ? t : null;
 };
 
-/** One statement argument in the pipeline's encoding: values travel as strings so no precision is lost. */
-export function encodeArg(v: Arg): { type: string; value?: string } {
+/** One statement argument in the pipeline's encoding: integers travel as strings (no 64-bit loss), floats as JSON numbers (the API refuses a string there). */
+export function encodeArg(v: Arg): { type: string; value?: string | number } {
   if (v == null) return { type: "null" };
-  if (typeof v === "number") return Number.isInteger(v) ? { type: "integer", value: String(v) } : { type: "float", value: String(v) };
+  if (typeof v === "number") return Number.isInteger(v) ? { type: "integer", value: String(v) } : { type: "float", value: v };
   return { type: "text", value: v };
 }
 
@@ -233,7 +233,10 @@ export class TursoHistory implements History {
       await this.#schema();
       const got = await this.run([{ sql: "SELECT 1 FROM meta WHERE key = ?", args: [key] }]);
       if (got.length) return false;
+      const failed = this.stats.failures;
       await fn();
+      // A write inside fn is logged and swallowed; any such failure leaves the marker unset so the next run tries again.
+      if (this.stats.failures > failed) throw new Error(`${this.stats.failures - failed} write(s) failed; will retry`);
       await this.run([{ sql: "INSERT OR IGNORE INTO meta (key, value, at_ms) VALUES (?, 'done', ?)", args: [key, Date.now()] }]);
       return true;
     } catch (e) {
