@@ -1,10 +1,11 @@
 // Upstash's REST API for the commands the store sends: one JSON array per POST, `{ result }` back. EVAL runs only the
-// store's own scripts (CAS_SCRIPT, VERSIONS_SCRIPT), with Redis's semantics: one step, nothing interleaves.
-import { CAS_SCRIPT, VERSIONS_SCRIPT } from "../../src/journal/store.ts";
+// store's own scripts (CAS_SCRIPT, VERSIONS_SCRIPT, TRIM_OLDER_SCRIPT), with Redis's semantics: one step, nothing interleaves.
+import { CAS_SCRIPT, TRIM_OLDER_SCRIPT, VERSIONS_SCRIPT } from "../../src/journal/store.ts";
 
 export function fakeUpstash(clock: () => number = Date.now) {
   const m = new Map<string, { v: string; exp: number }>();
   const h = new Map<string, Map<string, string>>();
+  const l = new Map<string, string[]>();
   const live = (k: string) => {
     const e = m.get(k);
     if (e && e.exp <= clock()) m.delete(k);
@@ -51,7 +52,30 @@ export function fakeUpstash(clock: () => number = Date.now) {
       const map = h.get(key!);
       result = [val!, ...rest].filter((f) => map?.delete(f)).length;
     } else if (cmd === "HKEYS") result = [...(h.get(key!)?.keys() ?? [])];
-    else if (cmd === "EVAL" && key === CAS_SCRIPT) {
+    else if (cmd === "LPUSH") {
+      const list = l.get(key!) ?? [];
+      list.unshift(val!, ...rest);
+      l.set(key!, list);
+      result = list.length;
+    } else if (cmd === "LTRIM") {
+      const list = l.get(key!) ?? [];
+      l.set(key!, list.slice(Number(val), Number(rest[0]) + 1));
+      result = "OK";
+    } else if (cmd === "LRANGE") result = (l.get(key!) ?? []).slice(Number(val), Number(rest[0]) + 1);
+    else if (cmd === "EVAL" && key === TRIM_OLDER_SCRIPT) {
+      // ["EVAL", script, "1", KEYS[1], ARGV[1] field, ARGV[2] before]: pop the tail while its field is older.
+      const [k, field, before] = [rest[0]!, rest[1]!, rest[2]!];
+      const list = l.get(k) ?? [];
+      let n = 0;
+      while (list.length) {
+        const t = new RegExp(`"${field}":"([^"]+)"`).exec(list.at(-1)!)?.[1];
+        if (t && t < before) {
+          list.pop();
+          n++;
+        } else break;
+      }
+      result = n;
+    } else if (cmd === "EVAL" && key === CAS_SCRIPT) {
       // ["EVAL", script, "1", KEYS[1], ARGV[1] expected, ARGV[2] next, ARGV[3] doc]
       const [k, expected, next, doc] = [rest[0]!, rest[1]!, rest[2]!, rest[3]!];
       const cur = h.get(k)?.get("v") ?? "0";

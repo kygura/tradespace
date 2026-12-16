@@ -14,6 +14,7 @@ import { isDeskKind, readQueue } from "../watch/queue.ts";
 import type { Side } from "../watch/types.ts";
 import { HORIZONS, gradeOne, signalSide, summarize, type Grade, type GroupRow } from "./grade.ts";
 import { VERDICTS, readVerdicts, type Verdict, type VerdictRecord } from "./record.ts";
+import { history } from "../history/turso.ts";
 
 const H = 3_600_000;
 const D = 24 * H;
@@ -50,6 +51,14 @@ export type VerdictsView = {
   failed?: Record<string, string>;
 };
 
+/** The live record's items, then the history's records it no longer holds, newest first. */
+export function mergeHistory<D extends { items: VerdictRecord[] }>(live: D, older: VerdictRecord[]): D {
+  if (!older.length) return live;
+  const have = new Set(live.items.map((x) => x.id));
+  const items = [...live.items, ...older.filter((x) => x && typeof x.id === "string" && !have.has(x.id))].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  return { ...live, items };
+}
+
 const flag = (v: unknown) => v === true || v === "1" || v === "true";
 
 export async function gradedVerdicts(kv: Kv, args: Record<string, unknown>, opts: { now?: number; fetch?: Fetch; candles?: Candles; maxDays?: number } = {}): Promise<VerdictsView> {
@@ -57,7 +66,9 @@ export async function gradedVerdicts(kv: Kv, args: Record<string, unknown>, opts
   // maxDays: calibration (src/verdicts/calibration.ts) reads 90 days; the route keeps VERDICT_DAYS.max.
   const days = Math.min(opts.maxDays ?? VERDICT_DAYS.max, Math.max(1, Math.floor(Number(args.days ?? VERDICT_DAYS.default)) || VERDICT_DAYS.default));
   const since = now - days * D;
-  const [doc, { queue }] = await Promise.all([readVerdicts(kv), readQueue(kv)]);
+  const [live, { queue }, older] = await Promise.all([readVerdicts(kv), readQueue(kv), history().verdictsSince(since)]);
+  // The live record holds the newest days; the history (src/history/turso.ts) the rest of the window. Live wins per id.
+  const doc = mergeHistory(live, older as VerdictRecord[]);
   const verdicts: VerdictRow[] = doc.items.filter((x) => Date.parse(x.at) >= since);
   const answered = new Map(doc.items.map((x) => [x.id, x]));
   const rows = new Map<string, SignalRow>();

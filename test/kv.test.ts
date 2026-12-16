@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CAS_SCRIPT, FileKv, MemoryKv, REDIS_TIMEOUT_MS, RedisKv, VERSIONS_SCRIPT, type Kv } from "../src/journal/store.ts";
+import { CAS_SCRIPT, FileKv, MemoryKv, REDIS_TIMEOUT_MS, RedisKv, TRIM_OLDER_SCRIPT, VERSIONS_SCRIPT, type Kv } from "../src/journal/store.ts";
 import { fakeUpstash } from "./fixtures/upstash.ts";
 
 const stores: Array<[string, (clock: () => number) => Kv]> = [
@@ -277,4 +277,37 @@ test("storeBytes names the keys that moved the most bytes (an EVAL under its fir
   expect(line.indexOf("big")).toBeLessThan(line.indexOf("mid"));
   expect(line.indexOf("mid")).toBeLessThan(line.indexOf("small"));
   expect(RedisKv.byKey.size).toBe(0);
+});
+
+for (const [name, make] of stores)
+  describe(`Kv trimListOlder (${name})`, () => {
+    test("drops only the old end, oldest first, and stops at the first newer item", async () => {
+      const kv = make(() => 1000);
+      for (const at of ["2026-12-01T00:00:00.000Z", "2026-12-08T00:00:00.000Z", "2026-12-02T00:00:00.000Z", "2026-12-10T00:00:00.000Z"]) await kv.push("log", { at, tool: "x" }, 100);
+      // Newest first: 12-10, 12-02, 12-08, 12-01. Only 12-01 goes: 12-08 is newer, so the 12-02 row behind it stays.
+      expect(await kv.trimListOlder("log", "at", "2026-12-06T00:00:00.000Z")).toBe(1);
+      expect((await kv.list("log", 10)).map((r) => (r as { at: string }).at)).toEqual(["2026-12-10T00:00:00.000Z", "2026-12-02T00:00:00.000Z", "2026-12-08T00:00:00.000Z"]);
+      expect(await kv.trimListOlder("log", "at", "2026-12-01T00:00:00.000Z")).toBe(0);
+      expect(await kv.trimListOlder("missing", "at", "2026-12-06T00:00:00.000Z")).toBe(0);
+    });
+
+    test("an item without the field stops the trim", async () => {
+      const kv = make(() => 1000);
+      await kv.push("log", { tool: "no time" }, 100);
+      await kv.push("log", { at: "2026-12-01T00:00:00.000Z" }, 100);
+      expect(await kv.trimListOlder("log", "at", "2026-12-06T00:00:00.000Z")).toBe(0);
+      expect((await kv.list("log", 10)).length).toBe(2);
+    });
+  });
+
+test("the Redis trim script pops the tail by its JSON field and refuses a field that isn't a plain name", async () => {
+  const { f, inits } = fakeUpstash();
+  const kv = new RedisKv("https://x.upstash.io", "t", "p:", f);
+  await kv.push("log", { at: "2026-12-01T00:00:00.000Z" }, 10);
+  expect(await kv.trimListOlder("log", "at", "2026-12-02T00:00:00.000Z")).toBe(1);
+  const sent = JSON.parse(String(inits.at(-1)!.body)) as string[];
+  expect(sent.slice(0, 3)).toEqual(["EVAL", TRIM_OLDER_SCRIPT, "1"]);
+  expect(sent.slice(3)).toEqual(["p:log", "at", "2026-12-02T00:00:00.000Z"]);
+  expect(TRIM_OLDER_SCRIPT).toContain("RPOP");
+  await expect(kv.trimListOlder("log", 'at"', "x")).rejects.toThrow("plain name");
 });

@@ -17,6 +17,7 @@ import type { Severity, Side } from "../watch/types.ts";
 import { signalSide } from "./grade.ts";
 import { consensusBacked, type CrowdRead } from "../gates.ts";
 import type { Src } from "../provenance.ts";
+import { history } from "../history/turso.ts";
 
 export const VERDICT_KEY = "signals:verdicts";
 /** The readings behind each record's crowd read (crowd.src and crowd.proof), one hash field per verdict id, beside the
@@ -250,6 +251,9 @@ export async function recordVerdicts(kv: Kv, recs: VerdictRecord[], at: string, 
       if (gone.length) await kv.hdel(VERDICT_SRC_KEY, gone).catch(() => {});
       const takes = recs.filter((x) => x.verdict === "take" && r.recorded.includes(x.id)).map((x) => x.id);
       if (takes.length) await markTakes(kv, takes, at).catch(() => {});
+      // The year of history (src/history/turso.ts): each verdict once, slim. A no-op without Turso; never throws.
+      const fresh = new Set(r.recorded);
+      await history().verdicts(items.filter((x) => fresh.has(x.id)).map((x) => ({ in: { id: x.id, at: x.at, coin: x.coin, kind: x.kind, verdict: x.verdict, side: x.side, pTarget: x.pTarget ?? null }, rec: x })));
       return { recorded: r.recorded, already: r.already };
     }
   }
