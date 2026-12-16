@@ -1,9 +1,122 @@
 {
   "items": [
     {
+      "id": "SPSGZ6A",
+      "createdAt": "2026-12-16T07:08:22.930Z",
+      "updatedAt": "2026-12-16T09:18:44.487Z",
+      "by": "routine",
+      "state": "cancelled",
+      "accounts": [
+        "breakout-10k-pro"
+      ],
+      "coin": "BTC",
+      "side": "long",
+      "orderType": "limit",
+      "entries": [
+        43900
+      ],
+      "stop": 43550,
+      "targets": [
+        45000
+      ],
+      "trigger": null,
+      "expiresAt": "2026-12-19T07:08:22.930Z",
+      "maxRiskPct": null,
+      "minRR": null,
+      "rationale": "Sweep-and-reclaim long against the HTF short bias, fast account only. BTC 44,045 lost the 44,103 swept low at 07Z with OI flat; the est. 43,658-43,768 long liqs (~$16.1M) and PDL 43,670 stops sit 0.9 ATR under. Map has shorts trapped (0.29). Fill only after the pocket runs with OI down 2%+ and a 15m close back over 43,900; target the 45,000 shorts' stops (3.1R). Half size: capitulation regime.",
+      "invalidation": "1h close under 43,550, or OI rising into the sweep (new shorts, not a flush).",
+      "invalidationLevel": null,
+      "levelsAt": "2026-12-16T07:08:22.930Z",
+      "retired": {
+        "at": "2026-12-16T09:18:44.487Z",
+        "why": "stop",
+        "level": 43550,
+        "price": 43334
+      },
+      "tags": [],
+      "annotations": [],
+      "read": null,
+      "hold": null,
+      "preview": {
+        "at": "2026-12-16T07:08:24.008Z",
+        "lines": [
+          "REFUSED: stop 350 from the entry is under 1 x the 1h ATR 493.571 = 493.571: noise-sized, widen it to where the idea is wrong"
+        ]
+      },
+      "needsPreview": false,
+      "nearWakeAt": null,
+      "decision": null,
+      "fired": null,
+      "fill": null,
+      "close": null,
+      "events": [
+        {
+          "at": "2026-12-16T07:08:22.930Z",
+          "by": "routine",
+          "what": "submitted logged, timing 1 check(s) + forced"
+        },
+        {
+          "at": "2026-12-16T07:08:22.930Z",
+          "by": "desk",
+          "what": "warning: no thesis_id, so no thesis gates it (name the ledger thesis it rests on)"
+        },
+        {
+          "at": "2026-12-16T07:10:20.001Z",
+          "by": "watch",
+          "what": "timing new → armed: waiting for trigger: mark 43982 needs < 43768 (-0.49%, 0.4 ATR); trapped side is none, needs short"
+        },
+        {
+          "at": "2026-12-16T09:18:44.487Z",
+          "by": "desk",
+          "what": "retired: stop 43550 traded (low 43334) before entry"
+        }
+      ],
+      "thesisId": null,
+      "timing": {
+        "checks": [
+          {
+            "kind": "price_vs_level",
+            "asset": "BTC",
+            "op": "<",
+            "level": 43768
+          }
+        ],
+        "forced": true
+      },
+      "timingState": {
+        "state": "armed",
+        "at": "2026-12-16T09:05:20.001Z",
+        "since": "2026-12-16T07:10:20.001Z",
+        "reason": "waiting for trigger: mark 44169 needs < 43768 (-0.91%, 0.8 ATR); trapped side is none, needs short",
+        "thesis": null,
+        "checks": [
+          {
+            "check": {
+              "kind": "price_vs_level",
+              "asset": "BTC",
+              "op": "<",
+              "level": 43768
+            },
+            "status": "contradicted",
+            "value": 44169,
+            "away": "mark 44169 needs < 43768 (-0.91%, 0.8 ATR)"
+          }
+        ],
+        "forced": {
+          "need": "short",
+          "trappedSide": "none",
+          "breaking": false,
+          "evidence": [],
+          "met": false
+        }
+      },
+      "replaces": [],
+      "replacedBy": null
+    },
+    {
       "id": "SO064VL",
       "createdAt": "2026-12-15T01:08:21.681Z",
-      "updatedAt": "2026-12-16T01:13:13.584Z",
+      "updatedAt": "2026-12-16T13:07:44.599Z",
       "by": "routine",
       "state": "logged",
       "accounts": [
@@ -64,68 +177,65 @@
         }
       ],
       "read": {
-        "at": "2026-12-16T01:13:13.584Z",
+        "at": "2026-12-16T13:07:44.599Z",
         "by": "routine",
-        "verdict": "hold",
+        "verdict": "skip",
         "bias": "short",
-        "confidence": 0.35,
+        "confidence": 0.1,
         "sizeMult": 0.5,
-        "thesis": "BTC 44,517 (HL 01:11Z) sits on its 44,500 target after the 00Z run of 44,103-44,207 and a 1% bounce. A fill at 46,050 needs a 3.4% squeeze through the 45,880 HTF bias line first, which would itself argue the short side is over.",
-        "invalidation": "A 4h close over 45,880 with OI falling (HTF flips flat to long), or a 1h close over 46,587 (through the stop and the next short pocket).",
+        "thesis": "Spent: entry 46,050 never filled and BTC 43,994 (HL 13:08Z) already traded under the 44,500 target. A fill needs a squeeze through the 45,880 HTF bias line, which would end the short case.",
+        "invalidation": "Setup is spent. A 4h close over 45,880 with OI falling flips the HTF bias long.",
         "evidence": [
-          "HL 01:11Z: mark 44,517, prev day 45,660, funding -5.6% APR, OI 44,945 BTC, 24h volume $4.3B",
-          "Map 01:10Z: no trapped side, crowding 0.01; long liqs est. 43,658-43,768 ~$15.6M, shorts' stops round 45,000, short liqs est. 45,665-45,779 ~$3.3M",
-          "Target 44,500 is at the mark: the setup's reward is already spent unless price rebuilds above 46,000",
-          "Wire 00:45Z SHRINCS post-quantum upgrade piece recaps a Dec 7 developer design, no attack; BTC +0.3% and OI -1.26% since",
-          "Macro 2/5 risk-off tells (HY OAS 4w +51bp, Jan FOMC hike 80%); ECB in about 36h"
+          "HL 13:08Z: mark 43,994, funding +8% APR, OI 44,838 BTC",
+          "12Z 1h high 44,420, close 44,063",
+          "Trapped-side map 13:05Z: trapped none, crowding 0.11"
         ],
         "sources": [
-          "https://api.hyperliquid.xyz/info",
-          "https://forklog.com/en/bitcoin-developers-outline-post-quantum-upgrade-with-shrincs-p-521/"
+          "https://api.hyperliquid.xyz/info"
         ],
         "consensus": {
           "side": "none",
-          "evidence": "map crowding 0.01, no trapped side, HL funding -5.6% APR vs CEX positive"
+          "evidence": "trapped none, crowding 0.11; HL funding +8% APR after shorts covered"
         },
         "againstConsensus": false,
-        "pTarget": 0.24,
+        "pTarget": 0.04,
         "crowd": {
           "coin": "BTC",
           "crowdSide": "none",
-          "crowding": 0.01,
+          "crowding": 0.11,
           "against": false,
           "breaking": false,
-          "at": "2026-12-16T01:10:20.001Z",
+          "at": "2026-12-16T13:05:20.001Z",
           "src": [
             {
               "source": "funding APR % (metaAndAssetCtxs)",
               "venue": "hyperliquid",
-              "at": "2026-12-16T01:10:20.001Z",
-              "raw": -6.02
+              "at": "2026-12-16T13:05:20.001Z",
+              "raw": 8.68
             },
             {
               "source": "funding percentile over 168h of hourly settlements (measure.ts crowdOf)",
               "venue": "hyperliquid",
-              "at": "2026-12-16T01:10:20.001Z",
-              "raw": 0.083
+              "at": "2026-12-16T13:05:20.001Z",
+              "raw": 0.524
             },
             {
               "source": "flow regime from price, OI, funding, premium and volume over 24h (trap.ts)",
               "venue": "hyperliquid",
-              "at": "2026-12-16T01:10:20.001Z",
-              "raw": "long_liquidation"
+              "at": "2026-12-16T13:05:20.001Z",
+              "raw": "spot_led_selloff"
             },
             {
               "source": "rubik long-short-account-ratio 5m",
               "venue": "okx",
-              "at": "2026-12-16T01:10:20.001Z",
-              "raw": 2.48
+              "at": "2026-12-16T13:05:20.001Z",
+              "raw": 2.73
             },
             {
               "source": "OI % in coins over 1d (the watch's OI ring), price from 1h candles",
               "venue": "hyperliquid",
-              "at": "2026-12-16T01:10:20.001Z",
-              "raw": -5.34
+              "at": "2026-12-16T13:05:20.001Z",
+              "raw": 0.96
             }
           ],
           "proof": []
@@ -136,34 +246,19 @@
           {
             "line": "thesis",
             "numbers": [
-              "44,103",
-              "44,207"
+              "43,994"
             ]
           },
           {
             "line": "evidence 1",
             "numbers": [
-              "5.6%",
-              "4.3B"
+              "43,994"
             ]
           },
           {
-            "line": "evidence 4",
+            "line": "evidence 2",
             "numbers": [
-              "1.26%"
-            ]
-          },
-          {
-            "line": "evidence 5",
-            "numbers": [
-              "51bp",
-              "80%"
-            ]
-          },
-          {
-            "line": "consensus",
-            "numbers": [
-              "5.6%"
+              "44,063"
             ]
           }
         ]
@@ -257,6 +352,31 @@
           "at": "2026-12-16T01:13:13.584Z",
           "by": "routine",
           "what": "read: hold, short 0.35, size x0.5, 5 line(s) with an unbacked number"
+        },
+        {
+          "at": "2026-12-16T03:07:11.954Z",
+          "by": "routine",
+          "what": "read: hold, short 0.35, size x0.5, 5 line(s) with an unbacked number"
+        },
+        {
+          "at": "2026-12-16T05:07:12.405Z",
+          "by": "routine",
+          "what": "read: hold, short 0.35, size x0.5, 3 line(s) with an unbacked number"
+        },
+        {
+          "at": "2026-12-16T07:07:45.173Z",
+          "by": "routine",
+          "what": "read: skip, short 0.2, size x0.5, 5 line(s) with an unbacked number"
+        },
+        {
+          "at": "2026-12-16T10:57:52.527Z",
+          "by": "routine",
+          "what": "read: skip, short 0.15, size x0.5, 3 line(s) with an unbacked number"
+        },
+        {
+          "at": "2026-12-16T13:07:44.599Z",
+          "by": "routine",
+          "what": "read: skip, short 0.1, size x0.5, 3 line(s) with an unbacked number"
         }
       ],
       "thesisId": null,
@@ -944,5 +1064,5 @@
     }
   ],
   "modes": {},
-  "updatedAt": "2026-12-16T01:13:13.490Z"
+  "updatedAt": "2026-12-16T13:07:44.504Z"
 }

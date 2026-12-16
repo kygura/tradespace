@@ -1,6 +1,54 @@
 {
   "items": [
     {
+      "id": "2026-12-16T09:47:31.466Z:desk:ETH:long",
+      "at": "2026-12-16T09:47:31.466Z",
+      "source": "rules",
+      "coin": "ETH",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 1366.7,
+      "stop": 1342.935714,
+      "targets": [
+        1428.1
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 3.1 (R:R 2.6): Extreme move: 24h -0.5% (+0.1σ), 4h -2.7% (-2.8σ), -1.2σ from the 72h range; long liquidations $2.0M on OKX over 29 min (99% longs)",
+      "reason": "rules-only fade_extension score 3.1: Stretched down and already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance below 1342.9 (24h low − 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "a long limit at 1366.7 is only 0.026% from the mid (1367.05): it must rest at least 0.1% below it"
+    },
+    {
+      "id": "2026-12-16T07:08:24.268Z:desk:BTC:long",
+      "at": "2026-12-16T07:08:24.268Z",
+      "source": "manual",
+      "coin": "BTC",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 43900,
+      "stop": 43550,
+      "targets": [
+        45000
+      ],
+      "setup": "inbox_SPSGZ6A",
+      "trigger": "setup SPSGZ6A: price below 44009.75",
+      "reason": "inbox SPSGZ6A: preview | Sweep-and-reclaim long against the HTF short bias, fast account only. BTC 44,045 lost the 44,103 swept low at 07Z with OI flat; the est. 43,658-43,768 long liqs (~$16.1M) and PDL 43,670 stops sit 0.9 ATR under. Map has shorts trapped (0.29). Fill only after the pocket runs with OI down 2%+ and a 15m close back over 43,900; target the 45,000 shorts' stops (3.1R). Half size: capitulation regime.",
+      "invalidation": "1h close under 43,550, or OI rising into the sweep (new shorts, not a flush).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "stop 350 from the entry is under 1 x the 1h ATR 493.571 = 493.571: noise-sized, widen it to where the idea is wrong"
+    },
+    {
       "id": "2026-12-16T00:52:18.545Z:desk:XPL:long",
       "at": "2026-12-16T00:52:18.545Z",
       "source": "rules",
@@ -1232,5 +1280,5 @@
       "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
     }
   ],
-  "total": 33
+  "total": 35
 }
