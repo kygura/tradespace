@@ -1,6 +1,30 @@
 {
   "items": [
     {
+      "id": "2026-12-16T00:52:18.545Z:desk:XPL:long",
+      "at": "2026-12-16T00:52:18.545Z",
+      "source": "rules",
+      "coin": "XPL",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 0.023091,
+      "stop": 0.022978,
+      "targets": [
+        0.028668
+      ],
+      "setup": "short_squeeze_loading",
+      "trigger": "radar idea short_squeeze_loading score 3.3 (R:R 6.7): Funding -17% APR on Hyperliquid (-2.9σ vs 7d); Funding spread 28% APR across venues; Short squeeze loading: OI +7.2% in 24h, funding negative, price holding (-1.7%)",
+      "reason": "rules-only short_squeeze_loading score 3.3: Shorts adding and paying funding while price holds; a push through the range high forces them out.",
+      "invalidation": "Loss of the 72h range low 0.02309.",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "stop 0.000113 from the entry is under 1 x the 1h ATR 0.000453643 = 0.000453643: noise-sized, widen it to where the idea is wrong"
+    },
+    {
       "id": "propr-nung1btt:TTFE",
       "at": "2026-12-15T23:19:39.467Z",
       "source": "rules",
@@ -1208,5 +1232,5 @@
       "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
     }
   ],
-  "total": 32
+  "total": 33
 }

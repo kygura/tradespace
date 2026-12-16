@@ -3,7 +3,7 @@
     {
       "id": "SO064VL",
       "createdAt": "2026-12-15T01:08:21.681Z",
-      "updatedAt": "2026-12-15T21:08:09.384Z",
+      "updatedAt": "2026-12-16T01:13:13.584Z",
       "by": "routine",
       "state": "logged",
       "accounts": [
@@ -64,68 +64,68 @@
         }
       ],
       "read": {
-        "at": "2026-12-15T21:08:09.384Z",
+        "at": "2026-12-16T01:13:13.584Z",
         "by": "routine",
         "verdict": "hold",
         "bias": "short",
-        "confidence": 0.45,
+        "confidence": 0.35,
         "sizeMult": 0.5,
-        "thesis": "BTC 45,341 (HL 21:05Z) keeps stepping lower 1h highs (45,861, 45,777, 45,551, 45,458) under the 45,880 bias line. Entry 46,050 is 1.6% over the mark, past that line and inside the unswept 46,124-46,239 short pocket.",
-        "invalidation": "A 1h close over 45,880 with OI falling (LTF flips long toward 46,500), or a 1h close over 46,587 (through the stop and the next short pocket).",
+        "thesis": "BTC 44,517 (HL 01:11Z) sits on its 44,500 target after the 00Z run of 44,103-44,207 and a 1% bounce. A fill at 46,050 needs a 3.4% squeeze through the 45,880 HTF bias line first, which would itself argue the short side is over.",
+        "invalidation": "A 4h close over 45,880 with OI falling (HTF flips flat to long), or a 1h close over 46,587 (through the stop and the next short pocket).",
         "evidence": [
-          "HL 21:05Z: mark 45,341, funding +11% APR, OI 47,444 BTC (flat vs 47,481 at 20:03Z), 24h volume $4.6B, prev day 46,412",
-          "1h highs 18Z-21Z: 45,861, 45,777, 45,551, 45,458; lows 45,001-45,341",
-          "Map 21:05Z: no trapped side, crowding 0.15; long liqs est. 45,211-45,325 ~$3.5M, longs' stops PDL 45,020, short liqs est. 46,124-46,239 ~$8.8M",
-          "Entry 46,050 sits just under the 46,124-46,239 short pocket: a fill there likely runs the pocket before rejecting; stop 46,560 clears it",
-          "Macro 3/5 risk-off tells (HY OAS 4w +51bp, DXY 4w +2.2%, Jan FOMC hike 81%); hot core PPI Dec 15; ECB in 40h"
+          "HL 01:11Z: mark 44,517, prev day 45,660, funding -5.6% APR, OI 44,945 BTC, 24h volume $4.3B",
+          "Map 01:10Z: no trapped side, crowding 0.01; long liqs est. 43,658-43,768 ~$15.6M, shorts' stops round 45,000, short liqs est. 45,665-45,779 ~$3.3M",
+          "Target 44,500 is at the mark: the setup's reward is already spent unless price rebuilds above 46,000",
+          "Wire 00:45Z SHRINCS post-quantum upgrade piece recaps a Dec 7 developer design, no attack; BTC +0.3% and OI -1.26% since",
+          "Macro 2/5 risk-off tells (HY OAS 4w +51bp, Jan FOMC hike 80%); ECB in about 36h"
         ],
         "sources": [
           "https://api.hyperliquid.xyz/info",
-          "https://www.nacionale.com/en/articles/why-is-the-stock-market-down-today-december-15-dow-ppi-nvidia-new-low"
+          "https://forklog.com/en/bitcoin-developers-outline-post-quantum-upgrade-with-shrincs-p-521/"
         ],
         "consensus": {
           "side": "none",
-          "evidence": "map crowding 0.15, no trapped side, HL funding +11% APR, OI flat in the coil"
+          "evidence": "map crowding 0.01, no trapped side, HL funding -5.6% APR vs CEX positive"
         },
         "againstConsensus": false,
-        "pTarget": 0.22,
+        "pTarget": 0.24,
         "crowd": {
           "coin": "BTC",
           "crowdSide": "none",
-          "crowding": 0.15,
+          "crowding": 0.01,
           "against": false,
           "breaking": false,
-          "at": "2026-12-15T21:05:20.001Z",
+          "at": "2026-12-16T01:10:20.001Z",
           "src": [
             {
               "source": "funding APR % (metaAndAssetCtxs)",
               "venue": "hyperliquid",
-              "at": "2026-12-15T21:05:20.001Z",
-              "raw": 10.95
+              "at": "2026-12-16T01:10:20.001Z",
+              "raw": -6.02
             },
             {
               "source": "funding percentile over 168h of hourly settlements (measure.ts crowdOf)",
               "venue": "hyperliquid",
-              "at": "2026-12-15T21:05:20.001Z",
-              "raw": 1
+              "at": "2026-12-16T01:10:20.001Z",
+              "raw": 0.083
             },
             {
               "source": "flow regime from price, OI, funding, premium and volume over 24h (trap.ts)",
               "venue": "hyperliquid",
-              "at": "2026-12-15T21:05:20.001Z",
-              "raw": "new_shorts"
+              "at": "2026-12-16T01:10:20.001Z",
+              "raw": "long_liquidation"
             },
             {
               "source": "rubik long-short-account-ratio 5m",
               "venue": "okx",
-              "at": "2026-12-15T21:05:20.001Z",
-              "raw": 2.43
+              "at": "2026-12-16T01:10:20.001Z",
+              "raw": 2.48
             },
             {
               "source": "OI % in coins over 1d (the watch's OI ring), price from 1h candles",
               "venue": "hyperliquid",
-              "at": "2026-12-15T21:05:20.001Z",
-              "raw": 3.08
+              "at": "2026-12-16T01:10:20.001Z",
+              "raw": -5.34
             }
           ],
           "proof": []
@@ -136,27 +136,34 @@
           {
             "line": "thesis",
             "numbers": [
-              "45,777",
-              "1.6%"
+              "44,103",
+              "44,207"
             ]
           },
           {
             "line": "evidence 1",
             "numbers": [
-              "4.6B"
+              "5.6%",
+              "4.3B"
             ]
           },
           {
-            "line": "evidence 2",
+            "line": "evidence 4",
             "numbers": [
-              "45,777"
+              "1.26%"
             ]
           },
           {
             "line": "evidence 5",
             "numbers": [
               "51bp",
-              "81%"
+              "80%"
+            ]
+          },
+          {
+            "line": "consensus",
+            "numbers": [
+              "5.6%"
             ]
           }
         ]
@@ -245,6 +252,11 @@
           "at": "2026-12-15T21:08:09.384Z",
           "by": "routine",
           "what": "read: hold, short 0.45, size x0.5, 4 line(s) with an unbacked number"
+        },
+        {
+          "at": "2026-12-16T01:13:13.584Z",
+          "by": "routine",
+          "what": "read: hold, short 0.35, size x0.5, 5 line(s) with an unbacked number"
         }
       ],
       "thesisId": null,
@@ -932,5 +944,5 @@
     }
   ],
   "modes": {},
-  "updatedAt": "2026-12-15T21:08:09.290Z"
+  "updatedAt": "2026-12-16T01:13:13.490Z"
 }
