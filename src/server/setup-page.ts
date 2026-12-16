@@ -6,9 +6,14 @@
 // 24+ characters) and SERVER_SETUP_LINK_UNTIL (an ISO time) on the host make /setup/turso?link=<token> work until that
 // time, for one save. The used token's hash goes into the secrets file, so a restart does not open it again. The
 // values are never logged, echoed back or written anywhere else. A save may replace values stored before.
+//
+// With a Vercel token in the third field (and VERCEL_SETUP_PROJECT on the host), the same save sets the pair on the
+// Vercel project for Production and redeploys it (src/server/vercel-env.ts). That token is used once and dropped.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { appPassword } from "../app-password.ts";
+import type { Fetch } from "../http.ts";
 import { linkHash, storeSecrets, usedLinks } from "./secrets.ts";
+import { setVercelTurso } from "./vercel-env.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -75,6 +80,7 @@ export interface SetupPageDeps {
   /** Called after a save (the monolith restarts itself here so the history store reads the values from boot). */
   onStored?: () => void;
   now?: () => number;
+  fetch?: Fetch;
 }
 
 /** The setup page. Returns null for any other path. */
@@ -111,6 +117,7 @@ export function setupPage(d: SetupPageDeps): (req: Request) => Promise<Response 
           `<form method="post" action="${esc(self)}" autocomplete="off"><input type="hidden" name="t" value="${esc(token)}">` +
           `<label for="u">Database address</label><input id="u" type="text" name="url" required maxlength="300" autocomplete="off" spellcheck="false" placeholder="libsql://tradespace-history-….turso.io" autofocus>` +
           `<label for="k">Token</label><input id="k" type="password" name="token" required maxlength="${TOKEN_MAX}" autocomplete="off" placeholder="TURSO_AUTH_TOKEN">` +
+          (d.env.VERCEL_SETUP_PROJECT?.trim() ? `<label for="v">Vercel token (optional: sets both on Vercel too; used once, never saved)</label><input id="v" type="password" name="vercel" maxlength="${TOKEN_MAX}" autocomplete="off" placeholder="from vercel.com/account/tokens">` : "") +
           `<button type="submit">Save</button></form>`,
       );
     }
@@ -124,10 +131,14 @@ export function setupPage(d: SetupPageDeps): (req: Request) => Promise<Response 
     const token = (f.get("token") ?? "").trim();
     if (!URL_RE.test(dbUrl)) return page(`<h1>Not saved</h1><p>The address should look like libsql://name-org.turso.io. <a href="${esc(self)}">Try again</a>.</p>`, 400);
     if (!token || token.length > TOKEN_MAX || /\s/.test(token)) return page(`<h1>Not saved</h1><p>The token was empty or not one line. <a href="${esc(self)}">Try again</a>.</p>`, 400);
+    const vercelToken = (f.get("vercel") ?? "").trim();
+    if (vercelToken && (vercelToken.length > TOKEN_MAX || /\s/.test(vercelToken))) return page(`<h1>Not saved</h1><p>The Vercel token was not one line. <a href="${esc(self)}">Try again</a>.</p>`, 400);
     storeSecrets(d.env, { TURSO_DATABASE_URL: dbUrl, TURSO_AUTH_TOKEN: token }, link ?? undefined);
     d.env.TURSO_DATABASE_URL = dbUrl;
     d.env.TURSO_AUTH_TOKEN = token;
+    const vercel = vercelToken ? await setVercelTurso(d.env, vercelToken, { url: dbUrl, token }, d.fetch) : null;
     d.onStored?.();
-    return page("<h1>Saved</h1><p>Both are stored encrypted. The server restarts in a few seconds and starts writing history to Turso. You can close this page.</p>");
+    const vercelLine = vercel ? `<p>Vercel: ${esc(vercel.note)}.</p>` : "";
+    return page(`<h1>Saved</h1><p>Both are stored encrypted on this server. It restarts in a few seconds and starts writing history to Turso.</p>${vercelLine}<p>You can close this page.</p>`);
   };
 }

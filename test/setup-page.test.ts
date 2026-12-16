@@ -64,3 +64,43 @@ test("bad values, a stale form and another site's POST are refused; nothing stor
   expect((await h(post(path, { t: t3, url: "libsql://db-org.turso.io", token: "x" }, { "sec-fetch-site": "cross-site" })))!.status).toBe(403);
   expect(readSecrets(env)).toEqual({});
 });
+
+test("with a Vercel token the save also sets both on the Vercel project and redeploys; the token is not stored", async () => {
+  const calls: Array<{ url: string; body: unknown; auth: string }> = [];
+  const fakeVercel = (async (url: string, init: RequestInit = {}) => {
+    calls.push({ url, body: init.body ? JSON.parse(String(init.body)) : null, auth: String((init.headers as Record<string, string>).authorization) });
+    if (url.includes("/env")) return new Response(JSON.stringify({ created: [{}, {}], failed: [] }), { status: 201 });
+    if (url.includes("/v6/deployments")) return new Response(JSON.stringify({ deployments: [{ uid: "dpl_1", name: "tradespace" }] }));
+    return new Response(JSON.stringify({ id: "dpl_2" }));
+  }) as unknown as typeof fetch;
+  const env = envOf({ SERVER_SETUP_LINK: LINK, SERVER_SETUP_LINK_UNTIL: new Date(Date.now() + 3600_000).toISOString(), VERCEL_SETUP_PROJECT: "prj_1", VERCEL_SETUP_TEAM: "team_1" });
+  const h = setupPage({ env, fetch: fakeVercel });
+  const path = `${SETUP_PATH}?link=${LINK}`;
+  const form = (await h(new Request(base + path)))!;
+  const html = await form.text();
+  expect(html).toContain('name="vercel"');
+  const t = /name="t" value="([^"]+)"/.exec(html)![1]!;
+  const res = (await h(post(path, { t, url: "libsql://db-org.turso.io", token: "tk", vercel: "vcl_secret" })))!;
+  const text = await res.text();
+  expect(text).toContain("production is redeploying");
+  expect(text).not.toContain("vcl_secret");
+  expect(calls[0]!.url).toBe("https://api.vercel.com/v10/projects/prj_1/env?teamId=team_1&upsert=true");
+  expect(calls[0]!.body).toEqual([
+    expect.objectContaining({ key: "TURSO_DATABASE_URL", value: "libsql://db-org.turso.io", type: "encrypted", target: ["production"] }),
+    expect.objectContaining({ key: "TURSO_AUTH_TOKEN", value: "tk", type: "sensitive", target: ["production"] }),
+  ]);
+  expect(calls[2]!.body).toEqual({ name: "tradespace", deploymentId: "dpl_1", target: "production" });
+  expect(calls.every((c) => c.auth === "Bearer vcl_secret")).toBe(true);
+  expect(JSON.stringify(readSecrets(env))).not.toContain("vcl_secret");
+});
+
+test("a Vercel refusal still saves on the server and says so without values", async () => {
+  const refuse = (async () => new Response(JSON.stringify({ error: { code: "forbidden", message: "no" } }), { status: 403 })) as unknown as typeof fetch;
+  const env = envOf({ SERVER_SETUP_LINK: LINK, SERVER_SETUP_LINK_UNTIL: new Date(Date.now() + 3600_000).toISOString(), VERCEL_SETUP_PROJECT: "prj_1" });
+  const h = setupPage({ env, fetch: refuse });
+  const path = `${SETUP_PATH}?link=${LINK}`;
+  const t = await formToken((await h(new Request(base + path)))!);
+  const text = await (await h(post(path, { t, url: "libsql://db-org.turso.io", token: "tk", vercel: "v" })))!.text();
+  expect(text).toContain("Vercel refused the settings (403 forbidden)");
+  expect(readSecrets(env)).toMatchObject({ TURSO_AUTH_TOKEN: "tk" });
+});
