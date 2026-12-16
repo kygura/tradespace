@@ -144,6 +144,11 @@
       "at": "2026-12-16T22:15:00Z",
       "note": "Wire 21:42Z (Chiang Rai Times via Google News): Thailand AI strategy and PQC planning piece; regional policy commentary in line with the Bank of Thailand and NCSA roadmaps (PQC for new sensitive projects by 2030), no crypto custody event. BTC +0.45% and OI +1.7% since the 21Z bar. Not a tell.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T23:27:00Z",
+      "note": "Wire 22:47Z (24/7 Wall St via Google News): Zcash getting quantum protection before Bitcoin. A search finds commentary on Zcash's quantum-recoverability work (Decrypt, ForkLog Dec 2026: BTC devs to present PQC proposals by end of Jan 2027); no Coinbase-tagged transfer or rotation update, so not a tell. BTC pricedIn +0.43%, OI -3.84% since 22Z; 44,152 (HL) under the 44,317-44,428 short pocket. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
