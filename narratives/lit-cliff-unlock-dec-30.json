@@ -74,6 +74,11 @@
       "at": "2026-12-16T00:20:00Z",
       "note": "HL funding eased to -10.6% APR (from -54% at 22:21Z) while HL OI rose to 27.18M LIT (from 26.57M): shorts still adding, paying less. LIT 2.155 (HL), +9.1% vs prevDay, off the 2.2676 top, 19.7% over the 1.80 trigger; HL 24h volume $17.2M (thin). Signal read OKX account L/S 0.81. Still no Lighter primary source on the cliff. Odds unchanged.",
       "odds": 0.37
+    },
+    {
+      "at": "2026-12-16T01:42:00Z",
+      "note": "HL funding -29% APR (from -10.6% at 00:20Z) with HL OI 27.05M LIT (27.18M at 00:20Z): shorts paying more, adding no further. LIT 2.141 (HL), +7.1% vs prevDay 1.998, 18.9% over the 1.80 trigger; HL 24h volume $17.5M (thin). Scanner squeeze-loading long idea passed (R:R 0.49, thin volume). Still no Lighter primary source on the cliff. Odds unchanged.",
+      "odds": 0.37
     }
   ]
 }
