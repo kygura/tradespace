@@ -26,6 +26,8 @@ import type { BreadthState } from "./breadth.ts";
 import type { RadarEvent, Severity } from "./types.ts";
 import type { WakeCall } from "./wake.ts";
 import { parseTimeframe } from "../timeframe.ts";
+import { history, type SignalIn } from "../history/turso.ts";
+import { signalSide } from "../verdicts/grade.ts";
 
 export const QUEUE_KEY = "signals:queue";
 export const QUEUE_MAX = 500;
@@ -340,8 +342,19 @@ export async function writeQueue(kv: Kv, version: number, next: SignalQueue, pre
     const keep = new Set(items.map((x) => x.id));
     const gone = prev.items.filter((x) => !keep.has(x.id) && x.payload?.stored).map((x) => x.id);
     if (gone.length) await kv.hdel(PAYLOAD_KEY, gone).catch(() => {});
+    // The year of history (src/history/turso.ts): one short row per item new in this write. A no-op without Turso.
+    const had = new Set(prev.items.map((x) => x.id));
+    const fresh = next.items.filter((x) => !had.has(x.id));
+    if (fresh.length) await history().signals(fresh.map(signalRow));
   }
   return doc;
+}
+
+/** A queued item as the history keeps it: the event's facts and the snapshot's mark, not the whole payload. */
+export function signalRow(x: QueuedSignal): SignalIn {
+  const p = x.payload as Partial<SignalPayload> & { detail?: unknown };
+  const mark = (p?.snapshot as { mark?: unknown } | null | undefined)?.mark;
+  return { id: x.id, ts: x.ts, coin: x.coin, kind: x.kind, severity: x.severity, side: p?.event ? signalSide(p.event) : null, px: typeof mark === "number" && mark > 0 ? mark : null, text: x.text, facts: p?.event ? (p.event as { facts?: unknown }).facts ?? null : (p?.detail ?? null) };
 }
 
 /** The full payloads back on items read from the queue (one HMGET per 100 stored ones). An item whose payload is
