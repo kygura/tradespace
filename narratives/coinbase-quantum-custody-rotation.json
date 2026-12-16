@@ -99,6 +99,11 @@
       "at": "2026-12-16T13:40:00Z",
       "note": "Wire 13:16Z (Yahoo Finance via Google News): 01 Quantum (TSXV:ONE) and qLABS open a US$100,000 'Mythos Challenge' inviting attacks on their post-quantum wrapper. A vendor bounty and promotion (qLABS is preparing a token on Hyperliquid), not a break of any scheme Bitcoin uses and not a Coinbase-tagged transfer, so not a tell; one search found no primary release, only the 2019 01 Communique $100k hack challenge and Anthropic's July Mythos cryptanalysis note. Tape: pricedIn since 13Z BTC -0.42% price, -0.18% OI; BTC 43,896 (HL) at 13:38Z, -4.3% 24h, funding about +1% APR. Nothing priced from it. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T14:15:00Z",
+      "note": "Wire 13:33Z (Investing.com via Google News): Silo Pharma subsidiary QwikAgents signs a post-quantum cryptography deal. A microcap vendor release, not a break of any scheme Bitcoin uses and not a Coinbase-tagged transfer, so not a tell; one search found no primary release, only earlier QwikAgents AMD, NVIDIA and Caylent announcements. Tape: pricedIn since 13Z BTC -0.83% price, +0.2% OI; BTC 43,715 (HL 14:11Z) on the 43,670 PDL stops, funding about +11% APR: session drift, not the headline. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
