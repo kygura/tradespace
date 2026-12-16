@@ -3,9 +3,10 @@ name: ledger
 # The hourly git copy of the desk's history: the setups inbox (his setups, fills, closes, annotations and the
 # routine's reads), the account modes and the desk's setups log, from Upstash to JSON files on the `ledger` branch.
 # Upstash stays the source of truth; nothing here trades. Repo secrets: KV_REST_API_URL (or a repo variable),
-# KV_REST_API_TOKEN. A run with nothing new commits nothing. Once a day (03:41 UTC, or a manual run with `daily`) it
-# also copies the signal queue with its payloads, the routine's verdicts, the thesis ledger and the trade journal to
-# records/ (src/desk/ledger-export.ts --daily).
+# KV_REST_API_TOKEN. A run with nothing new commits nothing. Every 3h (SIGNALS_EXPORT_EVERY) the run also copies the
+# signal queue with its payloads to records/, since the queue keeps reviewed items only 6h; once a day (03:41 UTC, or
+# a manual run with `daily`) also the routine's verdicts, the thesis ledger and the trade journal
+# (src/desk/ledger-export.ts --daily).
 on:
   workflow_dispatch:
     inputs:

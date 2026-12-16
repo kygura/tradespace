@@ -8,7 +8,7 @@ import type { Kv } from "../journal/store.ts";
 import { QUEUE_MAX, ackSignals, readQueue, updateQueue } from "../watch/queue.ts";
 import { hlMarkets, loadAssets } from "../watch/assets.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
-import { VerdictSchema, levelProblem, liveMarks, readVerdicts, recordVerdicts, toRecord, type VerdictRecord } from "./record.ts";
+import { VerdictSchema, levelProblem, liveMarks, readVerdictsVersioned, recordVerdicts, toRecord, type VerdictRecord } from "./record.ts";
 import { crowdGate, crowdRead, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
 import { src } from "../provenance.ts";
 import { tfEnv } from "../timeframe.ts";
@@ -85,7 +85,9 @@ export async function ackSignalIds(kv: Kv, args: Record<string, unknown>, now: n
     const errors: NonNullable<AckResult["errors"]> = [];
     const recs: VerdictRecord[] = [];
     // Takes already standing on a coin and side in the last 24h (recorded ones, then this batch's): a repeat is a watch.
-    const standing = (await readVerdicts(kv)).items.filter((r) => r.verdict === "take" && now - Date.parse(r.at) < REPEAT_TAKE_MS).map((r) => ({ id: r.id, coin: r.coin, side: r.side }));
+    // One read of the verdict record: for the repeat rule here, and as the first attempt of the write below.
+    const verdictDoc = await readVerdictsVersioned(kv);
+    const standing = verdictDoc.doc.items.filter((r) => r.verdict === "take" && now - Date.parse(r.at) < REPEAT_TAKE_MS).map((r) => ({ id: r.id, coin: r.coin, side: r.side }));
     for (const [id, v] of answered) {
       const item = byId.get(id);
       if (!item) {
@@ -108,7 +110,7 @@ export async function ackSignalIds(kv: Kv, args: Record<string, unknown>, now: n
       }
     }
     if (errors.length) return { status: "refused", code: "verdict_refused", error: `${errors.length} verdict(s) refused; nothing was acked or recorded`, errors, acked: [], already: [], unknown: [], reviewedAt: null };
-    recorded = await recordVerdicts(kv, recs, at);
+    recorded = await recordVerdicts(kv, recs, at, verdictDoc);
   }
   // The verdict also goes on the queue item, in the ack's own write, so the signal list shows what was answered.
   const tag = new Map(Object.entries(verdicts ?? {}).filter(([id]) => recorded?.recorded.includes(id)).map(([id, v]) => [id, downgraded.some((x) => x.id === id) ? ("watch" as const) : v.verdict]));
@@ -118,6 +120,6 @@ export async function ackSignalIds(kv: Kv, args: Record<string, unknown>, now: n
     const items = out.queue.items.map((x) => (tag.has(x.id) && !x.verdict ? ((tagged = true), { ...x, verdict: tag.get(x.id) }) : x));
     // Nothing new to mark: no write, so the version (which the watch watches) stays put.
     return { queue: out.acked.length || tagged ? { ...out.queue, items } : null, value: out };
-  });
+  }, now);
   return { acked: r.acked, already: r.already, unknown: r.unknown, reviewedAt: at, ...(recorded ? { verdicts: recorded } : {}), ...(downgraded.length ? { downgraded } : {}) };
 }

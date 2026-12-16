@@ -28,6 +28,20 @@ export async function readInbox(kv: Kv): Promise<InboxDoc> {
   return isDoc(value) ? { ...emptyInbox(), ...value, modes: value.modes ?? {} } : emptyInbox();
 }
 
+const seenInbox = new WeakMap<Kv, { version: number; doc: InboxDoc }>();
+/** readInbox for a poll: the whole document only when its version moved since this process last read it, one small
+ * command otherwise. The desk's 1m pass read the 26 KB document every minute, about 1.5 MB an hour of the store's
+ * bandwidth, for a document that changes a few times a day. */
+export async function readInboxIfMoved(kv: Kv): Promise<InboxDoc> {
+  const v = await kv.version(INBOX_KEY);
+  const had = seenInbox.get(kv);
+  if (had && v > 0 && had.version === v) return had.doc;
+  const { value, version } = await kv.getVersioned(INBOX_KEY);
+  const doc = isDoc(value) ? { ...emptyInbox(), ...value, modes: value.modes ?? {} } : emptyInbox();
+  seenInbox.set(kv, { version, doc });
+  return doc;
+}
+
 /** Read, change, compare-and-set; re-read on a lost race. `fn` returns the next doc, or null for no write. */
 export async function changeInbox<T>(kv: Kv, now: number, fn: (doc: InboxDoc) => { doc: InboxDoc | null; out: T }): Promise<T> {
   for (let i = 0; i < 8; i++) {

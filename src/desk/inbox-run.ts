@@ -27,7 +27,7 @@ import type { Fetch } from "../http.ts";
 import { describeCadence, formatTimeframe, reviewCadence, reviewDue, tfEnv, type Cadence } from "../timeframe.ts";
 import { hlCandles, hlContexts } from "../sources/hyperliquid.ts";
 import {
-  changeInbox, deadBy, freshRead, INBOX_STATE_KEY, levelsSince, LIVE_STATES, modeOf, readInbox, readInboxState, rrOf, triggerMet, triggerOf,
+  changeInbox, deadBy, freshRead, INBOX_STATE_KEY, levelsSince, LIVE_STATES, modeOf, readInboxIfMoved, readInboxState, rrOf, triggerMet, triggerOf,
   type AccountMode, type AccountView, type ManualSetup,
 } from "./inbox.ts";
 import { room } from "./risk.ts";
@@ -301,7 +301,7 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
   const now = d.ctx.now();
   const at = iso(now);
   const out: string[] = [];
-  const doc = await readInbox(d.kv);
+  const doc = await readInboxIfMoved(d.kv);
   const views = accountViews(d.ctx, mids);
   const st = await readInboxState(d.kv);
 
