@@ -15,7 +15,7 @@ import { parseTimeframe } from "../timeframe.ts";
 import { thesisLevels } from "./levels.ts";
 import type { Narrative } from "../watch/narratives.ts";
 import { kvFromEnv, type Kv } from "../journal/store.ts";
-import { readVerdicts, VERDICT_KEY } from "../verdicts/record.ts";
+import { readVerdicts, VERDICT_TAKES_KEY } from "../verdicts/record.ts";
 import { calibrationScaler } from "../verdicts/calibration.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 import { freshTakes, takeIntent, verdictKey } from "./verdicts.ts";
@@ -455,7 +455,8 @@ async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed
       }
       if (d.ctx.now() - lastVerdictRead >= VERDICT_POLL_MS) {
         lastVerdictRead = d.ctx.now();
-        const ver = d.kv && d.cfg.decider === "routine" ? await d.kv.version(VERDICT_KEY).catch(() => null) : null;
+        // The takes marker, not the whole record: every ack moves the record, only a take moves the marker.
+        const ver = d.kv && d.cfg.decider === "routine" ? await d.kv.version(VERDICT_TAKES_KEY).catch(() => null) : null;
         if (ver == null || ver !== verdictVersion) {
           const ok = await ticketTakes(d).then(() => true, (e) => (console.error("verdicts:", (e as Error).message), false));
           if (ok) verdictVersion = ver;

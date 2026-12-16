@@ -12,7 +12,7 @@ import { CI_MIN_CLUSTERS, clusterStats, dayBucket } from "../src/stats.ts";
 import type { Bar } from "../src/types.ts";
 import { barTouch, gradeOne, pxAt, signalSide, summarize } from "../src/verdicts/grade.ts";
 import { gradedVerdicts } from "../src/verdicts/read.ts";
-import { VERDICTS_MAX, VERDICT_KEY, addVerdicts, levelProblem, liveMarks, readVerdicts, upgradeRecord, type VerdictRecord } from "../src/verdicts/record.ts";
+import { VERDICTS_MAX, VERDICT_KEY, VERDICT_SRC_KEY, addVerdicts, hydrateVerdicts, levelProblem, liveMarks, readVerdicts, recordVerdicts, slimVerdict, upgradeRecord, type VerdictRecord } from "../src/verdicts/record.ts";
 import { ackSignalIds, parseAck } from "../src/verdicts/ack.ts";
 import { WatchQueue, readQueue, toQueued } from "../src/watch/queue.ts";
 import { FORCED_KEY } from "../src/watch/forced-store.ts";
@@ -218,7 +218,10 @@ describe("ack with verdicts", () => {
     const r = (await ackSignalIds(kv, { ids: [eth, nvda], verdicts: { [eth]: take, [nvda]: { verdict: "pass", side: "short", reason: "retraced before review" } } }, NOW, { fetch: f })) as Record<string, unknown>;
     expect(r).toMatchObject({ acked: [eth, nvda], verdicts: { recorded: [eth, nvda], already: [] } });
     expect(calls.sort()).toEqual(["allMids", "metaAndAssetCtxs:xyz"]);
-    const doc = await readVerdicts(kv);
+    // The document keeps the crowd's conclusion; its readings sit in VERDICT_SRC_KEY and come back with hydrateVerdicts.
+    const stored = (await readVerdicts(kv)).items.find((x) => x.id === eth)!;
+    expect([stored.crowdStored, stored.crowd?.src, stored.crowd?.crowdSide]).toEqual([true, [], "none"]);
+    const doc = { items: await hydrateVerdicts(kv, (await readVerdicts(kv)).items) };
     expect(doc.items.find((x) => x.id === eth)).toEqual({
       id: eth, coin: "ETH", kind: "move_2sigma", severity: "high", ts: S1, px: 2950, signalSide: "long",
       verdict: "take", side: "long", kill: 2900, target: 3200, reason: take.reason, at: new Date(NOW).toISOString(), mark: 3000,

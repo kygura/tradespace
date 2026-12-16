@@ -25,6 +25,7 @@ import type { Kv } from "../journal/store.ts";
 import type { BreadthState } from "./breadth.ts";
 import type { RadarEvent, Severity } from "./types.ts";
 import type { WakeCall } from "./wake.ts";
+import { parseTimeframe } from "../timeframe.ts";
 
 export const QUEUE_KEY = "signals:queue";
 export const QUEUE_MAX = 500;
@@ -77,7 +78,30 @@ export type QueuedSignal = {
  * the Actions fallback). `fired`: the watch's dedupe marks as of its last append, so a fresh process does not fire again
  * what it already queued. `breadth`: the breadth sweep's state as of the last append (src/watch/breadth.ts), riding on
  * the same write. All three absent on a queue written before they existed. */
-export type SignalQueue = { items: QueuedSignal[]; regime: unknown; profiles: unknown; updatedAt: string | null; lastWakeAt?: string | null; fired?: Record<string, number>; breadth?: BreadthState };
+export type SignalQueue = { items: QueuedSignal[]; regime: unknown; profiles: unknown; updatedAt: string | null; lastWakeAt?: string | null; fired?: Record<string, number>; breadth?: BreadthState; seen?: Record<string, number> };
+
+/** How long a reviewed item stays on the document after its review (a timeframe). Every writer and reader moves the
+ * whole document, and Upstash bills each byte: kept to the cap, 499 of 500 items were reviewed ones (476 KB, read and
+ * rewritten on every ack and every append, about 12 MB an hour of the store's 10 GB a month). Past this the item leaves
+ * the document and its payload the hash; the ledger's git copy (src/desk/ledger-export.ts, every SIGNALS_EXPORT_EVERY)
+ * has already kept both. Outlier windows read an hour back, the routine only unreviewed items. */
+export const REVIEWED_KEEP = "6h";
+/** How long the id of an item that left the document is still known (a timeframe): a writer that sends the same id again
+ * (a stable desk-event id, the executor's halt of the day) is not queued twice, as when the cap kept items about two days. */
+export const SEEN_KEEP = "2d";
+const tfMs = (tf: string) => parseTimeframe(tf)! * 60_000;
+
+/** Drops reviewed items reviewed longer than REVIEWED_KEEP ago (unreviewed ones always stay), noting their ids in `seen`
+ * with their time, and forgets ids older than SEEN_KEEP. Returns the same queue when nothing changes. Pure. */
+export function pruneReviewed(q: SignalQueue, now: number): SignalQueue {
+  const keep = tfMs(REVIEWED_KEEP), forget = tfMs(SEEN_KEEP);
+  const out = q.items.filter((x) => x.reviewedAt == null || !(now - Date.parse(x.reviewedAt) > keep));
+  const old = Object.entries(q.seen ?? {}).filter(([, t]) => now - t > forget);
+  if (out.length === q.items.length && !old.length) return q;
+  const seen: Record<string, number> = Object.fromEntries(Object.entries(q.seen ?? {}).filter(([, t]) => now - t <= forget));
+  for (const x of q.items) if (!out.includes(x)) seen[x.id] = Date.parse(x.ts) || now;
+  return { ...q, items: out, seen };
+}
 
 export const emptyQueue = (): SignalQueue => ({ items: [], regime: null, profiles: null, updatedAt: null });
 
@@ -159,7 +183,7 @@ export function foldRepeats(items: QueuedSignal[], onFold?: (dropped: number) =>
 /** New items in front, an id already queued kept as it was, unreviewed repeats dropped into the newest (foldRepeats),
  * capped at QUEUE_MAX (capItems). Pure. */
 export function appendSignals(q: SignalQueue, fresh: QueuedSignal[], ctx: AppendCtx, onEvict?: (evicted: QueuedSignal[]) => void, onFold?: (dropped: number) => void): SignalQueue {
-  const have = new Set(q.items.map((x) => x.id));
+  const have = new Set([...q.items.map((x) => x.id), ...Object.keys(q.seen ?? {})]);
   const add = fresh.filter((x) => !have.has(x.id) && (have.add(x.id), true)).sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts));
   const items = add.length ? foldRepeats([...add, ...q.items], onFold) : q.items;
   return { ...q, items: capItems(items, onEvict), regime: ctx.regime, profiles: ctx.profiles, updatedAt: ctx.at, ...(ctx.fired ? { fired: ctx.fired } : {}), ...(ctx.breadth ? { breadth: ctx.breadth } : {}) };
@@ -214,7 +238,9 @@ export function ackSignals(q: SignalQueue, ids: string[], at: string): { queue: 
     acked.push(x.id);
     return { ...x, reviewedAt: at };
   });
-  const known = new Set(q.items.map((x) => x.id));
+  // An id reviewed and pruned since (pruneReviewed) was acked already.
+  for (const id of want) if (!q.items.some((x) => x.id === id) && q.seen?.[id] != null) already.push(id);
+  const known = new Set([...q.items.map((x) => x.id), ...Object.keys(q.seen ?? {})]);
   return { queue: { ...q, items }, acked, already, unknown: [...want].filter((id) => !known.has(id)) };
 }
 
@@ -296,9 +322,11 @@ export function slimPayload(p: QueuedSignal["payload"]): { slim: QueuedSignal["p
 /** Compare-and-set of the queue document with its payloads beside it: each item whose payload is still whole goes to
  * PAYLOAD_KEY first (one HSET per 100), then the slim document is written; the payloads of ids in `prev` and no longer
  * in `next` are dropped after a write that took. Returns the document as written, or null on a lost race. A write
- * that fails part-way leaves at most payloads with no item, which pruneOrphanPayloads clears. */
-export async function writeQueue(kv: Kv, version: number, next: SignalQueue, prev: SignalQueue | null): Promise<SignalQueue | null> {
+ * that fails part-way leaves at most payloads with no item, which pruneOrphanPayloads clears. Every write first drops
+ * the items reviewed longer than REVIEWED_KEEP ago (pruneReviewed), so their payloads go with them. */
+export async function writeQueue(kv: Kv, version: number, next: SignalQueue, prev: SignalQueue | null, now: number = Date.now()): Promise<SignalQueue | null> {
   const whole: Record<string, unknown> = {};
+  next = pruneReviewed(next, now);
   const items = next.items.map((x) => {
     const { slim, full } = slimPayload(x.payload);
     if (!full) return x;
@@ -348,11 +376,11 @@ const RETRIES = 6;
 
 /** Read, change, compare-and-set; on a lost race re-read and re-apply. Two commands when nobody else is writing; one
  * (the read) when `fn` returns no queue to write. */
-export async function updateQueue<T>(kv: Kv, fn: (q: SignalQueue) => { queue: SignalQueue | null; value: T }): Promise<T> {
+export async function updateQueue<T>(kv: Kv, fn: (q: SignalQueue) => { queue: SignalQueue | null; value: T }, now: number = Date.now()): Promise<T> {
   for (let i = 0; i < RETRIES; i++) {
     const { queue, version } = await readQueue(kv);
     const r = fn(queue);
-    if (!r.queue || (await writeQueue(kv, version, r.queue, queue))) return r.value;
+    if (!r.queue || (await writeQueue(kv, version, r.queue, queue, now))) return r.value;
   }
   throw new Error("the signal queue kept changing; retry");
 }
@@ -369,7 +397,7 @@ export async function appendItems(kv: Kv, items: QueuedSignal[], at: string): Pr
     const have = new Set(q.items.map((x) => x.id));
     const fresh = new Set(stamped.filter((x) => !have.has(x.id)).map((x) => x.id)).size;
     return { queue: fresh ? appendSignals(q, stamped, { regime: q.regime, profiles: q.profiles, at: q.updatedAt ?? at }) : null, value: fresh };
-  });
+  }, Date.parse(at) || Date.now());
 }
 
 /** Signals held in memory while the store refuses writes, at most (the high ones kept first). */
@@ -480,7 +508,7 @@ export class WatchQueue {
         return { queue: next, call, wake: rec, versions, error };
       }
       try {
-        const written = await writeQueue(this.kv, this.#v, next, this.#q);
+        const written = await writeQueue(this.kv, this.#v, next, this.#q, opts.now ?? Date.now());
         if (written) {
           this.#q = written;
           this.#v += 1;
@@ -506,7 +534,7 @@ export class WatchQueue {
     try {
       for (let i = 0; i < RETRIES && this.#q; i++) {
         const next = undoWake(this.#q, rec);
-        const written = await writeQueue(this.kv, this.#v, next, this.#q);
+        const written = await writeQueue(this.kv, this.#v, next, this.#q, Date.parse(rec.at) || Date.now());
         if (written) {
           this.#q = written;
           this.#v += 1;

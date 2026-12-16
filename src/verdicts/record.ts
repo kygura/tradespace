@@ -19,6 +19,14 @@ import { consensusBacked, type CrowdRead } from "../gates.ts";
 import type { Src } from "../provenance.ts";
 
 export const VERDICT_KEY = "signals:verdicts";
+/** The readings behind each record's crowd read (crowd.src and crowd.proof), one hash field per verdict id, beside the
+ * document like the queue's payloads: they were about 800 of each record's 1,270 bytes, and the whole document is read
+ * and rewritten on every ack with verdicts (Upstash bills each byte). The document keeps the crowd's conclusion and
+ * `crowdStored: true`; hydrateVerdicts puts the readings back (the ledger's daily git copy). */
+export const VERDICT_SRC_KEY = "signals:verdicts:src";
+/** A small versioned marker that moves only when a write records a take: the desk tickets takes, which are rare (none in
+ * the last 1,000 verdicts), so it watches this instead of the whole record, which every ack moves. */
+export const VERDICT_TAKES_KEY = "signals:verdicts:takes";
 /** Records kept, newest first: at a few dozen verdicts a day, one to three months, about 300 KB. */
 export const VERDICTS_MAX = 1000;
 export const VERDICTS = ["take", "watch", "pass"] as const;
@@ -113,6 +121,8 @@ export type VerdictRecord = {
   /** The crowded-side gate at ack time. A take it refused is recorded as a watch, with `requested: "take"`. */
   gate?: { ok: boolean; reason: string } | null;
   requested?: Verdict | null;
+  /** The crowd's readings (src, proof) are in VERDICT_SRC_KEY, not on the document. */
+  crowdStored?: true;
   /** p_target is the routine's own estimate, not a reading: it carries no source and is graded against outcomes
    * (src/verdicts/calibration.ts). These are the readings it was given against: the mark above, kill and target. */
 };
@@ -180,16 +190,68 @@ export function addVerdicts(doc: VerdictDoc, recs: VerdictRecord[], at: string):
 }
 
 export async function readVerdicts(kv: Kv): Promise<VerdictDoc> {
-  const { value } = await kv.getVersioned(VERDICT_KEY);
-  return isDoc(value) ? value : { items: [], updatedAt: null };
+  return (await readVerdictsVersioned(kv)).doc;
 }
 
-/** Compare-and-set, re-read on a lost race. No write when every id was already recorded. */
-export async function recordVerdicts(kv: Kv, recs: VerdictRecord[], at: string): Promise<{ recorded: string[]; already: string[] }> {
+/** The document with its version, so a caller that reads it before writing (the ack) reads it once. */
+export async function readVerdictsVersioned(kv: Kv): Promise<{ doc: VerdictDoc; version: number }> {
+  const { value, version } = await kv.getVersioned(VERDICT_KEY);
+  return { doc: isDoc(value) ? value : { items: [], updatedAt: null }, version };
+}
+
+type CrowdReadings = Pick<CrowdRead, "src" | "proof">;
+
+/** A record without its crowd readings, and the readings (null when it has none on it). Pure. */
+export function slimVerdict(r: VerdictRecord): { slim: VerdictRecord; readings: CrowdReadings | null } {
+  const c = r.crowd;
+  if (!c || (!c.src?.length && !c.proof?.length)) return { slim: r, readings: null };
+  return { slim: { ...r, crowd: { ...c, src: [], proof: [] }, crowdStored: true }, readings: { src: c.src ?? [], proof: c.proof ?? [] } };
+}
+
+/** The crowd readings back on records read from the document (one HMGET per 100). A record whose readings are missing
+ * stays as it is. */
+export async function hydrateVerdicts(kv: Kv, items: VerdictRecord[]): Promise<VerdictRecord[]> {
+  const ids = items.filter((x) => x.crowdStored && x.crowd).map((x) => x.id);
+  if (!ids.length) return items;
+  const got = await kv.hmget(VERDICT_SRC_KEY, ids);
+  const by = new Map(ids.map((id, i) => [id, got[i] as CrowdReadings | null]));
+  return items.map((x) => {
+    const g = by.get(x.id);
+    if (!g || !x.crowd) return x;
+    const { crowdStored: _, ...rest } = x;
+    return { ...rest, crowd: { ...x.crowd, src: g.src ?? [], proof: g.proof ?? [] } };
+  });
+}
+
+/** Moves VERDICT_TAKES_KEY's version (the desk's cue to read the record and ticket the takes). */
+async function markTakes(kv: Kv, ids: string[], at: string): Promise<void> {
+  for (let i = 0; i < 6; i++) if (await kv.setIfVersion(VERDICT_TAKES_KEY, await kv.version(VERDICT_TAKES_KEY), { at, ids })) return;
+}
+
+/** Compare-and-set, re-read on a lost race. No write when every id was already recorded. The crowd readings of every
+ * record still carrying them (the new ones, and on the first write after the split every older one) go to
+ * VERDICT_SRC_KEY first, then the slim document is written; the readings of records the cap pushed out are dropped.
+ * `first`: the document as the caller already read it, used for the first attempt. */
+export async function recordVerdicts(kv: Kv, recs: VerdictRecord[], at: string, first?: { doc: VerdictDoc; version: number }): Promise<{ recorded: string[]; already: string[] }> {
   for (let i = 0; i < 6; i++) {
-    const { value, version } = await kv.getVersioned(VERDICT_KEY);
-    const r = addVerdicts(isDoc(value) ? value : { items: [], updatedAt: null }, recs, at);
-    if (!r.recorded.length || (await kv.setIfVersion(VERDICT_KEY, version, r.doc))) return { recorded: r.recorded, already: r.already };
+    const { doc, version } = i === 0 && first ? first : await readVerdictsVersioned(kv);
+    const r = addVerdicts(doc, recs, at);
+    if (!r.recorded.length) return { recorded: r.recorded, already: r.already };
+    const readings: Record<string, unknown> = {};
+    const items = r.doc.items.map((x) => {
+      const { slim, readings: g } = slimVerdict(x);
+      if (g) readings[x.id] = g;
+      return slim;
+    });
+    if (Object.keys(readings).length) await kv.hset(VERDICT_SRC_KEY, readings);
+    if (await kv.setIfVersion(VERDICT_KEY, version, { ...r.doc, items })) {
+      const keep = new Set(items.map((x) => x.id));
+      const gone = doc.items.filter((x) => !keep.has(x.id) && x.crowdStored).map((x) => x.id);
+      if (gone.length) await kv.hdel(VERDICT_SRC_KEY, gone).catch(() => {});
+      const takes = recs.filter((x) => x.verdict === "take" && r.recorded.includes(x.id)).map((x) => x.id);
+      if (takes.length) await markTakes(kv, takes, at).catch(() => {});
+      return { recorded: r.recorded, already: r.already };
+    }
   }
   throw new Error("the verdict record kept changing; retry");
 }

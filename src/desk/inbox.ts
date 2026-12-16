@@ -26,12 +26,12 @@ import { CHECK_KINDS, parseCheck } from "../thesis/contract.ts";
 import { ConsensusSchema } from "../verdicts/record.ts";
 import type { SetupTiming, TimingView } from "./timing.ts";
 import type { Room, Side } from "./types.ts";
-import { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, SETUP_STATES, SetupError, type SetupState } from "./inbox-store.ts";
+import { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, readInboxIfMoved, SETUP_STATES, SetupError, type SetupState } from "./inbox-store.ts";
 import { consensusBacked, crowdGate, crowdRead, FORCED_MAX_AGE_DEFAULT_MIN, type CrowdRead } from "../gates.ts";
 import type { ForcedFlow } from "../watch/forced.ts";
 import { checkLines, type Unbacked } from "../numbers-check.ts";
 import { edgeOf, nearestRung } from "./edge.ts";
-export { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, SETUP_STATES, SetupError, type SetupState };
+export { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, readInboxIfMoved, SETUP_STATES, SetupError, type SetupState };
 
 export const ANNOTATIONS_MAX = 40;
 export const EVENTS_MAX = 60;

@@ -115,7 +115,10 @@ export function webUrl(env: Env): string | null {
   }
 }
 
-export const MIRROR_EVERY_DEFAULT_MIN = 15;
+/** 1h: watch.json (about 290 KB) changes every tick, so each pass pushes it; at 15m that was about 1.2 MB an hour of the
+ * store's bandwidth. A stop flushes, so only a crash loses up to an hour of watch state (its dedupe marks are on the
+ * signal queue too). */
+export const MIRROR_EVERY_DEFAULT_MIN = 60;
 
 export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: boolean } = {}): ServerParts {
   const say = o.log ?? log;
@@ -244,7 +247,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     });
   }
   if (mirror) {
-    // SERVER_MIRROR_EVERY (a timeframe, default 15m): a pass pushes only files that changed, but watch.json changes
+    // SERVER_MIRROR_EVERY (a timeframe, default 1h): a pass pushes only files that changed, but watch.json changes
     // every tick, so a 1m pass sent it 60 times an hour. A desk write through the API flushes at once regardless.
     const everyMs = tfEnv(env, ["SERVER_MIRROR_EVERY"], MIRROR_EVERY_DEFAULT_MIN, 1, 60) * 60_000;
     specs.push({
