@@ -89,6 +89,11 @@
       "at": "2026-12-16T11:00:00Z",
       "note": "Wire 10:13Z-10:40Z (CryptoPotato, TradingView via Google News): a report calling Bitcoin safe from AI and quantum for 279 trillion years, and Tom Lee calling hack claims reckless. One search found no primary source for the 279-trillion figure, so unconfirmed; reassuring, not a shock, and no Coinbase-tagged transfer reported, so not a tell. BTC fell to 43,334 at 09Z on a forced long flush (OI -4.3% 1h) before these headlines; -0.07% since 10Z, nothing priced. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T12:05:00Z",
+      "note": "Wire 11:57Z (Investing.com via Google News): five stocks to gain from data-center post-quantum cryptography upgrades. Equity stock-picking piece, not an attack, not a Coinbase-tagged transfer, so not a tell; one search did not find the article itself and found no rotation transfer reported for Dec 16. Tape: BTC 43,906 (HL 12:00Z), 11Z 1h rejected the 43,900-44,100 pivot at 44,058 and closed 43,949; pricedIn since 11Z +0.48% price, +0.71% OI; HL funding about -2% APR. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
