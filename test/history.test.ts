@@ -72,6 +72,8 @@ describe("TursoHistory", () => {
     expect(h.writeMode).toBe("immediate");
     expect(t.modes.filter((m) => m === "concurrent").length).toBe(1);
     expect(logs.filter((l) => l.includes("refuses concurrent")).length).toBe(1);
+    expect(logs.filter((l) => l.startsWith("history: first write landed")).length).toBe(1);
+    expect(logs.find((l) => l.startsWith("history: first write landed"))).toContain("into verdicts as immediate");
     expect(h.stats.failures).toBe(0);
   });
 
