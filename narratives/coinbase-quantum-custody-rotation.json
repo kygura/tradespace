@@ -64,6 +64,11 @@
       "at": "2026-12-16T07:45:00Z",
       "note": "Wire 07:13Z (SBS via Google News): 'Bitcoin plummets, quantum stocks surge: how AI shook cryptography'. Two searches: Korean coverage of the same story (MTN Dec 6, Bizwatch Dec 11) recaps the Dec 2 NSA/White House statement on AI cryptography research and BTC halving in a month, so it is a recap, not a new shock. No Coinbase-tagged transfer, so not a tell. BTC 44,253 (HL) at 07:40Z after a 43,911 low in the 07Z bar on $3.2M OKX long liqs; HL funding back to -0.8% APR from -6%. Agent API key blocked this run, pricedIn not read. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T08:15:00Z",
+      "note": "Wire batch 07:26Z-08:08Z (Google News): SHRINCS post-quantum signature draft submitted as a BIP (Cryptobriefing, Dec 10; the 'BIP 363' number not confirmed in a primary source), the AnchorWatch audit of it, a recap of BSI's Dec 3 migration guidance, a Scaramucci comment. Defensive or recap, no attack and no Coinbase-tagged transfer, so not a tell. BTC 44,404 (HL) at 08:12Z after a 43,903 low; pricedIn on the 08:08Z headline -0.25% price, -1.19% OI since 08Z. Rotations were due to start today; none seen yet. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
