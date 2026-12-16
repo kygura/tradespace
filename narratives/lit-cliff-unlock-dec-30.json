@@ -94,6 +94,11 @@
       "at": "2026-12-16T07:08:00Z",
       "note": "07:06Z: HL funding back to -31.8% APR (from -7.8% at 06:31Z) against Binance/Bybit +11%, with HL OI flat at 27.42M LIT (27.45M at 06:31Z): shorts paying more again, not adding. LIT 2.1498 (HL), +11% vs prevDay 1.9376, 19.4% over the 1.80 trigger, holding the 2.14-2.15 PWH while BTC made a new 24h low. HL 24h volume $16.5M (thin). Still no Lighter primary source on the cliff. Odds unchanged: hedge tell back, distance unchanged.",
       "odds": 0.37
+    },
+    {
+      "at": "2026-12-16T12:37:00Z",
+      "note": "12:36Z: HL funding eased to -6.3% APR (signal read -12% at 12:15Z) against Binance/Bybit +11%, OKX -1%; HL OI flat at 27.52M LIT (27.42M at 07:06Z). LIT 2.180 (HL), +8.4% vs prevDay 2.011, holding a 2.12-2.21 4h range under the 2.2676 equal highs; 21% over the 1.80 trigger. HL 24h volume $16.9M (thin, under the $20M take bar). Trapped-side map: none (0.22). Tokenomist (Dec 27) and CoinLaunch (Dec 30, 13.89M LIT) still disagree; no Lighter primary source. Odds unchanged: hedge tell fading, distance unchanged.",
+      "odds": 0.37
     }
   ]
 }
