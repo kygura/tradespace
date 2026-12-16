@@ -129,6 +129,11 @@
       "at": "2026-12-16T18:58:00Z",
       "note": "Wire 18:15Z (Crypto Briefing via Google News): the same CryptoQuant/Glassnode exposed-supply figure (~919K BTC moved off reused addresses) already logged at 18:24Z; a re-syndication, not a new fact and not a Coinbase-tagged transfer, so not a tell. BTC pricedIn +1.57%, OI +5.7% since 18Z: 43,384 (HL) bouncing off the 42,489 low with OKX longs flushed ($1.4M) at 18:35Z; the move is market beta. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T19:45:00Z",
+      "note": "Wire 19:32Z (The Fintech Times via Google News): CoinRoutes to mandate post-quantum encryption for institutional trading. A search found no CoinRoutes primary release; vendor product news either way, not a Coinbase-tagged transfer, so not a tell. BTC pricedIn +0.53%, OI +2.25% since 19Z: 43,593 (HL) stalling in the 43,549-43,658 short-liq pocket after an OKX short flush; the move is market beta (SP500, XYZ100 up with shorts covering). Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
