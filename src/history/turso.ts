@@ -20,9 +20,10 @@ export type Stmt = { sql: string; args?: Arg[] };
 /** How long history is kept: HISTORY_KEEP, a timeframe (default 365d, 30d to 3y). */
 export const HISTORY_KEEP_DEFAULT_MIN = 365 * 1440;
 export const historyKeepMs = (env: Env) => tfEnv(env, ["HISTORY_KEEP"], HISTORY_KEEP_DEFAULT_MIN, 30 * 1440, 3 * 365 * 1440) * 60_000;
-export const HISTORY_TIMEOUT_MS = 8_000;
-/** Statements per pipeline request, so one request never carries a whole backfill. */
-export const PIPELINE_CHUNK = 100;
+/** One request's limit. The database is in Ireland and the server in US West; a chunk of stop maps runs to a few hundred KB. */
+export const HISTORY_TIMEOUT_MS = 30_000;
+/** Statements per pipeline request, so one request never carries a whole backfill (100 timed out on the live first fill). */
+export const PIPELINE_CHUNK = 25;
 const PRUNE_EVERY_MS = 1440 * 60_000;
 const TEXT_MAX = 2_000;
 
@@ -59,10 +60,10 @@ const ms = (iso: string) => {
   return Number.isFinite(t) ? t : null;
 };
 
-/** One statement argument in the pipeline's encoding: values travel as strings so no precision is lost. */
-export function encodeArg(v: Arg): { type: string; value?: string } {
+/** One statement argument in the pipeline's encoding: integers travel as strings (no 64-bit loss), floats as JSON numbers (the API refuses a string there). */
+export function encodeArg(v: Arg): { type: string; value?: string | number } {
   if (v == null) return { type: "null" };
-  if (typeof v === "number") return Number.isInteger(v) ? { type: "integer", value: String(v) } : { type: "float", value: String(v) };
+  if (typeof v === "number") return Number.isInteger(v) ? { type: "integer", value: String(v) } : { type: "float", value: v };
   return { type: "text", value: v };
 }
 
@@ -233,7 +234,10 @@ export class TursoHistory implements History {
       await this.#schema();
       const got = await this.run([{ sql: "SELECT 1 FROM meta WHERE key = ?", args: [key] }]);
       if (got.length) return false;
+      const failed = this.stats.failures;
       await fn();
+      // A write inside fn is logged and swallowed; any such failure leaves the marker unset so the next run tries again.
+      if (this.stats.failures > failed) throw new Error(`${this.stats.failures - failed} write(s) failed; will retry`);
       await this.run([{ sql: "INSERT OR IGNORE INTO meta (key, value, at_ms) VALUES (?, 'done', ?)", args: [key, Date.now()] }]);
       return true;
     } catch (e) {

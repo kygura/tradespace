@@ -7,7 +7,7 @@ import { readVerdicts } from "../verdicts/record.ts";
 import type { SectorStore } from "../watch/sector-store.ts";
 import type { History } from "./turso.ts";
 
-export const BACKFILL_KEY = "backfill:v1";
+export const BACKFILL_KEY = "backfill:v2"; // v1 ran on 2026-12-16 while float values were refused, so it wrote nothing; v2 fills again (inserts ignore repeats)
 /** Rows read from a local file per batch. */
 const BATCH = 500;
 
