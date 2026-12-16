@@ -157,7 +157,7 @@ export function feedRow(report: Report, settingsNote: string) {
   return {
     generated_at: report.generatedAt,
     mode: report.execution?.mode ?? null,
-    report: { generatedAt: report.generatedAt, venues: report.venues, ideas: report.ideas, watch, features, execution: report.execution ?? null, settings: settingsNote, regime: regimeRow(report) },
+    report: { generatedAt: report.generatedAt, venues: report.venues, ideas: report.ideas, watch, features, execution: report.execution ?? null, settings: settingsNote, regime: regimeRow(report), volatility: report.volatility ?? null },
   };
 }
 

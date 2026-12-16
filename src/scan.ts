@@ -11,6 +11,7 @@ import { bybitFunding, bybitOiHistory } from "./sources/bybit.ts";
 import { hlCandles, hlContexts, hlFundingHistory } from "./sources/hyperliquid.ts";
 import { okxFunding, okxLiquidations, okxOiHistory } from "./sources/okx.ts";
 import { refreshCycle, type CycleCache } from "./cycle/index.ts";
+import { readVolatility, tagVolatility, VOL_COINS } from "./volatility.ts";
 import { applyRegime, assetRegime, marketRegime, type AssetRegime, type CycleOverlay, type MarketRegime } from "./regime.ts";
 import { binanceSymbol, bybitSymbol } from "./sources/symbols.ts";
 import type { CoinData, FundingQuote, HlCtx, Idea, Report, Venue } from "./types.ts";
@@ -173,8 +174,11 @@ export async function scan(
   const cycle = opts.regime === false ? (prev.cycle ?? null) : await readCycle(prev.cycle ?? null, opts.cycle !== false, f, now, opts.env ?? {}, venues);
   const regime = opts.regime === false ? null : await readRegime(cfg.core.filter((c) => byCoin.has(c)), f, now, cycle?.overlay ?? null, venues);
 
+  // Timing only: the 4h compression read annotates ideas and never reweights them (src/volatility.ts).
+  const volatility = opts.regime === false ? undefined : await readVolatility(VOL_COINS.filter((c) => byCoin.has(c)), f, now, venues);
+
   const sizeDecimals = Object.fromEntries(universe.map((c) => [c, byCoin.get(c)!.szDecimals]).filter(([, v]) => v != null)) as Record<string, number>;
-  const report: Report = { generatedAt: new Date(now).toISOString(), venues, universe, sizeDecimals, ideas: [], watch: [], signals: {}, features: {}, regime };
+  const report: Report = { generatedAt: new Date(now).toISOString(), venues, universe, sizeDecimals, ideas: [], watch: [], signals: {}, features: {}, regime, ...(volatility ? { volatility } : {}) };
   const ns = opts.narratives?.list ?? [];
   if (opts.narratives) venues.narratives = opts.narratives.note;
   // Narratives annotate an idea and change nothing else about it: a bias on the setup, never a filter or a weight.
@@ -193,7 +197,7 @@ export async function scan(
     next.hlOi[d.coin] = { t: now, oi: d.ctx.oi };
     // The regime reweights every idea before the best one per coin is chosen, so location can change the pick.
     const best = bestIdea(buildIdeas(d.coin, feats, sigs, cfg).map((i) => (regime ? applyRegime(i, regime) : i)), cfg);
-    if (best) candidates.push(withNarratives(best, feats.fundingApr));
+    if (best) candidates.push(withNarratives(volatility ? tagVolatility(best, volatility) : best, feats.fundingApr));
   }
 
   const picked = selectIdeas(candidates, (c) => report.features[c]?.atr1h ?? 0, prev.sent, now, cfg);

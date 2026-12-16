@@ -32,6 +32,7 @@ export function ideaLines(i: Idea): string[] {
     `  ${replayNote(i.setup)}`,
     ...(i.regime ? [`  regime: ${i.regime.note}`] : []),
     ...(i.narratives ? [`  ${i.narratives.note}`] : []),
+    ...(i.volatility ? [`  volatility: ${i.volatility.note}`] : []),
   ];
 }
 
@@ -62,6 +63,8 @@ export function renderReport(r: Report): string {
   }
   out.push("");
   if (r.regime) out.push(...regimeLines(r.regime), "");
+  const vol = Object.values(r.volatility ?? {});
+  if (vol.length) out.push("VOLATILITY (timing only, no side)", ...vol.map((v) => `  ${v.coin} ${v.note}`), "");
   if (r.ideas.length) {
     out.push(`IDEAS (${r.ideas.length})`);
     for (const i of r.ideas) out.push(...ideaLines(i), "");
@@ -90,6 +93,7 @@ export function ideaAlert(i: Idea): string {
     replayNote(i.setup),
     i.regime?.note,
     i.narratives?.note,
+    i.volatility?.note,
   ]
     .filter(Boolean)
     .join(" · ");
