@@ -9,11 +9,16 @@
 //     24 down to 2×ATR first; ETH 28 up, 24 down);
 //   - stretched (BBWP or HV percentile at 95+): volatility then fell (0.63–0.93×), after five days still 1.25–1.4× wider
 //     than average.
-// So this is a timing read for the desk. It annotates ideas and never changes their score, side, stop or size.
+// So this is a timing read with no side. With live venue OI, funding and spot vs perp volume it makes the evidence line
+// on BTC and ETH ideas (evidenceLine): numbers for the agent's verdict, read moment to moment. It blocks nothing and
+// never changes score, side, stop or size.
 
 import { hlCandles } from "./sources/hyperliquid.ts";
 import type { Fetch } from "./http.ts";
-import type { Bar, Idea } from "./types.ts";
+import type { Bar, Features, Idea } from "./types.ts";
+import { okxCandles1h } from "./sources/okx.ts";
+import { okxInst, okxSpotInst } from "./sources/symbols.ts";
+import { volumeZ6h } from "./watch/spot-perp.ts";
 import { formatTimeframe } from "./timeframe.ts";
 
 /** The coins the study covered. */
@@ -62,6 +67,9 @@ export type VolRead = {
   firedBarsAgo: number | null;
   /** The 20-bar range of closed bars: the edges a break would clear. */
   range: { lo: number; hi: number };
+  /** Live OKX quote volume over the last 6 closed hours, robust z against the 7 days before (src/watch/spot-perp.ts):
+   * spot, perp and the gap (spot minus perp). Absent when OKX could not be read this run. */
+  volume?: { spotZ6h: number | null; perpZ6h: number | null; gap: number | null };
   note: string;
 };
 
@@ -199,7 +207,18 @@ export async function readVolatility(coins: string[], f: Fetch, now: number, ven
       try {
         const bars = (await hlCandles(coin, formatTimeframe(VOL_TF_MIN), hours, f, now)).filter((b) => b.t + TF_MS <= now);
         const r = volRead(coin, bars);
-        if (r) out[coin] = r;
+        if (r) {
+          // Spot vs perp volume from OKX: one spot and one swap candle call; a failure leaves the read without it.
+          try {
+            const [spot, perp] = await Promise.all([okxCandles1h(okxSpotInst(coin), f), okxCandles1h(okxInst(coin), f)]);
+            const sz = volumeZ6h(spot, now).z;
+            const pz = volumeZ6h(perp, now).z;
+            if (sz != null || pz != null) r.volume = { spotZ6h: sz, perpZ6h: pz, gap: sz != null && pz != null ? Math.round((sz - pz) * 100) / 100 : null };
+          } catch {
+            /* OKX unread: the evidence line says so */
+          }
+          out[coin] = r;
+        }
         else errs.push(`${coin}: too little history`);
       } catch (e) {
         errs.push(`${coin}: ${e instanceof Error ? e.message : String(e)}`);
@@ -214,4 +233,31 @@ export async function readVolatility(coins: string[], f: Fetch, now: number, ven
 export function tagVolatility(i: Idea, reads: Record<string, VolRead>): Idea {
   const r = reads[i.coin];
   return r && r.state !== "normal" ? { ...i, volatility: { state: r.state, note: r.note } } : i;
+}
+
+const sgn = (x: number, dp = 1) => `${x >= 0 ? "+" : ""}${x.toFixed(dp)}`;
+const usdB = (x: number) => (x >= 1e9 ? `$${(x / 1e9).toFixed(2)}B` : `$${Math.round(x / 1e6)}M`);
+
+/** The evidence line for an idea on a coin with a read: the squeeze state, live OI (its 4h and 24h change and size),
+ * funding (Hyperliquid and the spread across venues) and spot vs perp volume. Numbers only, no verdict: the agent
+ * weighs them against the chart (a fade is backed by high or building OI and crowded funding, a breakout by spot
+ * volume leading with OI flat or lower). */
+export function evidenceLine(r: VolRead, f: Pick<Features, "oiChg4h" | "oiChg24h" | "oiUsd" | "oiSource" | "fundingApr" | "fundingSpreadApr">): string {
+  const fired = r.state === "fired" && r.firedBarsAgo != null ? ` ${r.firedBarsAgo} bar(s) ago` : "";
+  const sq = `${r.tf} ${r.state}${fired} (BBWP ${r.bbwp}, HV pct ${r.hvp}, range ${px(r.range.lo)}–${px(r.range.hi)})`;
+  const oiParts = [f.oiChg4h != null ? `4h ${sgn(f.oiChg4h * 100)}%` : null, f.oiChg24h != null ? `24h ${sgn(f.oiChg24h * 100)}%` : null].filter(Boolean);
+  const size = f.oiUsd > 0 ? `, ${usdB(f.oiUsd)}` : "";
+  const oi = oiParts.length ? `OI ${oiParts.join(", ")}${f.oiSource ? ` (${f.oiSource})` : ""}${size}` : `OI change unread${size}`;
+  const fund = `funding ${sgn(f.fundingApr, 0)}% APR on Hyperliquid${f.fundingSpreadApr != null ? `, spread ${f.fundingSpreadApr.toFixed(0)}% across venues` : ""}`;
+  const v = r.volume;
+  const vol = v ? `volume 6h z spot ${v.spotZ6h ?? "n/a"} vs perp ${v.perpZ6h ?? "n/a"}${v.gap != null ? ` (gap ${sgn(v.gap, 2)})` : ""}` : "spot/perp volume unread";
+  return `evidence: squeeze ${sq}; ${oi}; ${fund}; ${vol}`;
+}
+
+/** The read and its evidence line on an idea. A note for the verdict: never changes score, side, stop or size. */
+export function withEvidence(i: Idea, reads: Record<string, VolRead>, f: Features | undefined): Idea {
+  const r = reads[i.coin];
+  if (!r) return i;
+  const t = tagVolatility(i, reads);
+  return f ? { ...t, evidence: evidenceLine(r, f) } : t;
 }

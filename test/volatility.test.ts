@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { tagVolatility, VOL, volRead, readVolatility } from "../src/volatility.ts";
+import { evidenceLine, tagVolatility, VOL, volRead, readVolatility, withEvidence } from "../src/volatility.ts";
 import { ideaAlert } from "../src/format.ts";
 import type { Bar, Idea } from "../src/types.ts";
 
@@ -92,5 +92,23 @@ describe("volatility compression (4h)", () => {
     expect(out.BTC!.at).toBe(b.at(-1)!.t);
     expect(out.ETH).toBeUndefined();
     expect(venues.volatility).toContain("partial");
+  });
+
+  test("the evidence line carries squeeze, live OI, funding and spot vs perp volume, and changes nothing else", () => {
+    const r = { ...volRead("BTC", bars(QUIET))!, volume: { spotZ6h: 2.1, perpZ6h: 0.4, gap: 1.7 } };
+    const f = { oiChg4h: 0.031, oiChg24h: -0.052, oiUsd: 2.4e9, oiSource: "binance" as const, fundingApr: 18, fundingSpreadApr: 9 };
+    const line = evidenceLine(r, f);
+    expect(line).toContain("squeeze 4h compressed");
+    expect(line).toContain("OI 4h +3.1%, 24h -5.2% (binance), $2.40B");
+    expect(line).toContain("funding +18% APR on Hyperliquid, spread 9% across venues");
+    expect(line).toContain("volume 6h z spot 2.1 vs perp 0.4 (gap +1.70)");
+    const unread = evidenceLine({ ...r, volume: undefined }, { ...f, oiChg4h: null, oiChg24h: null, oiSource: null, fundingSpreadApr: null });
+    expect(unread).toContain("OI change unread");
+    expect(unread).toContain("spot/perp volume unread");
+    const idea: Idea = { coin: "BTC", side: "short", setup: "fade_extension", thesis: "", entry: 100, stop: 101, target: 97, rr: 3, invalidation: "", signals: [], score: 2 };
+    const out = withEvidence(idea, { BTC: r }, f as never);
+    expect(out.evidence).toBe(line);
+    expect({ ...out, evidence: undefined, volatility: undefined }).toEqual({ ...idea, evidence: undefined, volatility: undefined });
+    expect(withEvidence({ ...idea, coin: "SOL" }, { BTC: r }, f as never).evidence).toBeUndefined();
   });
 });
