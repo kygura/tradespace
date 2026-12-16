@@ -84,6 +84,11 @@
       "at": "2026-12-16T10:40:00Z",
       "note": "Wire 10:14Z (Economic Times via Google News): India ranks second to the US in post-quantum cryptography startups, funding low. Industry and funding piece, defensive, not an attack and not a Coinbase-tagged transfer, so not a tell (one search found only QNu Labs funding coverage, not the article). Tape: BTC 43,804 (HL) at 10:30Z, -3.2% 24h; the 09Z bar swept 43,334 and closed 43,783 under the 43,911 24h low; HL funding flipped to -7% APR from +8.8% at 09:27Z, so the long flush has reset. pricedIn unread (app API behind the Vercel checkpoint). No rotation transfer seen yet. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T11:00:00Z",
+      "note": "Wire 10:13Z-10:40Z (CryptoPotato, TradingView via Google News): a report calling Bitcoin safe from AI and quantum for 279 trillion years, and Tom Lee calling hack claims reckless. One search found no primary source for the 279-trillion figure, so unconfirmed; reassuring, not a shock, and no Coinbase-tagged transfer reported, so not a tell. BTC fell to 43,334 at 09Z on a forced long flush (OI -4.3% 1h) before these headlines; -0.07% since 10Z, nothing priced. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
