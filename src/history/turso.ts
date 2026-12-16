@@ -20,9 +20,10 @@ export type Stmt = { sql: string; args?: Arg[] };
 /** How long history is kept: HISTORY_KEEP, a timeframe (default 365d, 30d to 3y). */
 export const HISTORY_KEEP_DEFAULT_MIN = 365 * 1440;
 export const historyKeepMs = (env: Env) => tfEnv(env, ["HISTORY_KEEP"], HISTORY_KEEP_DEFAULT_MIN, 30 * 1440, 3 * 365 * 1440) * 60_000;
-export const HISTORY_TIMEOUT_MS = 8_000;
-/** Statements per pipeline request, so one request never carries a whole backfill. */
-export const PIPELINE_CHUNK = 100;
+/** One request's limit. The database is in Ireland and the server in US West; a chunk of stop maps runs to a few hundred KB. */
+export const HISTORY_TIMEOUT_MS = 30_000;
+/** Statements per pipeline request, so one request never carries a whole backfill (100 timed out on the live first fill). */
+export const PIPELINE_CHUNK = 25;
 const PRUNE_EVERY_MS = 1440 * 60_000;
 const TEXT_MAX = 2_000;
 
