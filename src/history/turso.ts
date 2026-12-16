@@ -150,6 +150,7 @@ export class TursoHistory implements History {
   #ready: Promise<void> | null = null;
   #lastError = 0;
   #mode: WriteMode = "concurrent";
+  #wrote = false;
   constructor(
     readonly url: string,
     readonly token: string,
@@ -217,6 +218,11 @@ export class TursoHistory implements History {
         const part = stmts.slice(i, i + PIPELINE_CHUNK);
         await this.#commit(part);
         this.stats.rows += part.length;
+      }
+      // Once per process, so a short-lived host (a Vercel function) shows in its own log that history landed.
+      if (!this.#wrote) {
+        this.#wrote = true;
+        this.log(`history: first write landed, ${stmts.length} row(s) into ${/INTO\s+(\w+)/i.exec(stmts[0]!.sql)?.[1] ?? "?"} as ${this.#mode} transactions`);
       }
     } catch (e) {
       this.stats.failures++;
