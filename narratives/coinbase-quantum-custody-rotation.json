@@ -49,6 +49,11 @@
       "at": "2026-12-16T04:55:00Z",
       "note": "Wire 04:32Z (Financial News via Google News): Dunamu says current technology makes Bitcoin keys hard for AI and quantum computers to crack. One search found no primary Dunamu post, so unconfirmed; reassuring rather than a shock. The 04:28Z headline (2011 wallet moving 1,000 BTC) is the Dec 15 move already on file. No Coinbase-tagged transfer reported, so not a tell. BTC 44,943 (HL), +0.35% with OI -1.5% since 04Z: nothing priced. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T05:58:00Z",
+      "note": "Wire 05:25Z (BigGo Finance via Google News): a 15-year dormant wallet moves $45.8M (about 1,000 BTC) to new addresses ahead of the quantum threat. Two searches found no primary report; the size matches the 1,000 BTC 2011-wallet move already on file, part of December's dormant-coin migration (Bitcoin.com: about 28,431 BTC). Coins to new addresses, not exchanges, and no Coinbase-tagged transfer, so not a tell. BTC 44,763 (HL), pricedIn -0.46%, OI -0.37% since 05Z, inside a failed retest of 45,209. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
