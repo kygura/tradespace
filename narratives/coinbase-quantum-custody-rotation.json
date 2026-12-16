@@ -124,6 +124,11 @@
       "at": "2026-12-16T18:24:00Z",
       "note": "Wire 18:12Z (The Block via Google News): quantum-exposed BTC supply down ~919K BTC as coins move. One search finds the figure in other outlets as ~910K BTC (7.27M on Dec 3 to 6.36M on Dec 12, Glassnode estimates), mostly coins leaving reused addresses for fresh ones: de-risking, measured before the Dec 16 rotation start, not a Coinbase-tagged transfer, so not a tell. BTC pricedIn -0.13%, OI +0.95% since 18Z; 42,692 (HL) after an 18Z low of 42,489 in market-wide selling. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T18:58:00Z",
+      "note": "Wire 18:15Z (Crypto Briefing via Google News): the same CryptoQuant/Glassnode exposed-supply figure (~919K BTC moved off reused addresses) already logged at 18:24Z; a re-syndication, not a new fact and not a Coinbase-tagged transfer, so not a tell. BTC pricedIn +1.57%, OI +5.7% since 18Z: 43,384 (HL) bouncing off the 42,489 low with OKX longs flushed ($1.4M) at 18:35Z; the move is market beta. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
