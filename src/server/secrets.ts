@@ -1,15 +1,15 @@
 // Owner secrets stored on the server's disk, encrypted: AES-256-GCM with a key derived from APP_PASSWORD, in
 // SERVER_SECRETS_FILE (default <DESK_STATE_DIR>/../secrets/secrets.enc: /data/secrets/secrets.enc on Ample, on the
 // volume). The server reads it at boot into its env for names the env leaves unset, so the host's own setting always
-// wins. The browser page that wrote it (/setup/propr-key, with a temporary link) was removed once the key was saved.
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+// wins. /setup/turso (src/server/setup-page.ts) writes the Turso address and token from the browser.
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { appPassword } from "../app-password.ts";
 
 type Env = Record<string, string | undefined>;
 
-export const SECRET_NAMES = ["PROPR_API_KEY"] as const;
+export const SECRET_NAMES = ["PROPR_API_KEY", "TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN"] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 
 export function secretsFile(env: Env): string {
@@ -69,15 +69,37 @@ export function applySecrets(env: Env, log: (m: string) => void = () => {}): str
   return filled;
 }
 
-export function storeSecret(env: Env, name: SecretName, value: string): void {
+/** Hashes of setup-link tokens already used (src/server/setup-page.ts), kept in the file so a restart can't reopen one. */
+export function usedLinks(env: Env): string[] {
+  const password = appPassword(env);
+  const file = secretsFile(env);
+  if (!password || !existsSync(file)) return [];
+  try {
+    const u = openRaw(readFileSync(file, "utf8"), password)._usedLinks;
+    return Array.isArray(u) ? u.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export const linkHash = (t: string) => createHash("sha256").update("setup-link:" + t).digest("hex");
+
+/** Store several secrets in one write; `usedLink` (a setup-link token) is recorded as used in the same write. */
+export function storeSecrets(env: Env, values: Partial<Record<SecretName, string>>, usedLink?: string): void {
   const password = appPassword(env);
   if (!password) throw new Error("no APP_PASSWORD");
   const file = secretsFile(env);
-  const all = { ...readSecrets(env), [name]: value };
+  const used = usedLinks(env);
+  if (usedLink) used.push(linkHash(usedLink));
+  const all: Record<string, unknown> = { ...readSecrets(env), ...values, ...(used.length ? { _usedLinks: used } : {}) };
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   chmodSync(dirname(file), 0o700);
   const tmp = `${file}.tmp-${process.pid}`;
   writeFileSync(tmp, sealSecrets(all, password), { mode: 0o600 });
   renameSync(tmp, file);
   chmodSync(file, 0o600);
+}
+
+export function storeSecret(env: Env, name: SecretName, value: string): void {
+  storeSecrets(env, { [name]: value });
 }
