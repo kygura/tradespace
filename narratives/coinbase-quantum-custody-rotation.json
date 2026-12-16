@@ -109,6 +109,11 @@
       "at": "2026-12-16T14:55:00Z",
       "note": "Wire 14:43Z (Crypto Briefing via Google News): Ethereum reportedly moving to hash-based cryptography. This is the published EF roadmap (leanXMSS hash-based signatures, PQ transactions targeted H1 2027, per ethereum.org), not a break of any deployed scheme and not a Coinbase-tagged transfer, so not a tell. Second wire 14:30Z: Rhino Bitcoin says customer accounts unaffected. Tape: pricedIn since 14Z BTC -0.6% price, +1.58% OI; BTC 43,513 (HL 14:50Z). ETH's 14:15Z -6.7 sigma bar to 1,333 came before the headline, so the wire did not cause it. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T16:45:00Z",
+      "note": "Wire 16:25Z (Baystreet.ca via Google News): Quantum Secure Encryption Corp (CSE: QSE). Baystreet runs paid promotional pieces for QSE (disclosed fee), so a sponsored microcap item, not a break of any scheme Bitcoin uses and not a Coinbase-tagged transfer; not a tell. Tape: BTC 42,628 HL (-5.2% 24h), 15Z-16Z 1h lows 42,634 and 42,538 with HL funding +9.8% APR, so longs still paying into the slide; ETH 1,308.6 (-5.4%). The move is market beta, not this story. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
