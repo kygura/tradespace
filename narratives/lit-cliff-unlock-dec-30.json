@@ -114,6 +114,11 @@
       "at": "2026-12-16T19:45:00Z",
       "note": "19:41Z: LIT 2.264 (HL), +5.1% in 1h (15m bar 5.3 sigma at 19:00Z), at the 2.2605-2.2676 equal highs, 25.8% over the 1.80 trigger. HL funding back to about +1.7% APR (+0.0002%/h) from -39% at 18:21Z: the against tell (funding normalising toward Binance/Bybit +11%) is showing, though HL OI held at 27.94M LIT (not falling). HL 24h volume $18.6M, still under the $20M take bar. No Lighter primary source on the cliff. Odds cut 0.37 to 0.32: shorts covered rather than hedged, distance wider.",
       "odds": 0.32
+    },
+    {
+      "at": "2026-12-16T20:40:00Z",
+      "note": "20:38Z: LIT 2.2818 (HL), +1.8% vs prevDay 2.2424, 26.8% over the 1.80 trigger; a radar range_break above the 24h high and a funding_extreme read (-44% APR) at 20:00Z, now -7.3% APR on HL. HL OI 28.32M LIT, up from 27.94M at 19:41Z: shorts adding into the break while price rises, squeeze fuel rather than an unlock hedge paying off. HL 24h volume $18.8M, still under the $20M take bar. No Lighter primary source on the cliff. Odds unchanged at 0.32.",
+      "odds": 0.32
     }
   ]
 }

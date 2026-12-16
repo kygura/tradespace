@@ -134,6 +134,11 @@
       "at": "2026-12-16T19:45:00Z",
       "note": "Wire 19:32Z (The Fintech Times via Google News): CoinRoutes to mandate post-quantum encryption for institutional trading. A search found no CoinRoutes primary release; vendor product news either way, not a Coinbase-tagged transfer, so not a tell. BTC pricedIn +0.53%, OI +2.25% since 19Z: 43,593 (HL) stalling in the 43,549-43,658 short-liq pocket after an OKX short flush; the move is market beta (SP500, XYZ100 up with shorts covering). Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T20:40:00Z",
+      "note": "Wire 20:23Z (bloomingbit via Google News): BTC logs the biggest month-to-date drop among the top 10 tokens as quantum fears resurface. A search finds it is a recap of the Dec 15 quantum selloff (US agencies and tech firms urging a faster PQC switch; BTC low near 50.9K then, about $2B liquidated), not a new event and not a Coinbase-tagged transfer, so not a tell. BTC 43,860 (HL) at 20:38Z, -3.4% vs prevDay 45,406, up from 43,593 at 19:45Z; HL funding +11% APR. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
