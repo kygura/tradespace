@@ -1,6 +1,190 @@
 {
   "items": [
     {
+      "id": "SQE1JTC",
+      "createdAt": "2026-12-16T17:12:14.736Z",
+      "updatedAt": "2026-12-16T21:30:41.664Z",
+      "by": "routine",
+      "state": "cancelled",
+      "accounts": [
+        "breakout-10k-pro",
+        "breakout-25k-pro"
+      ],
+      "coin": "BTC",
+      "side": "short",
+      "orderType": "limit",
+      "entries": [
+        43550
+      ],
+      "stop": 44150,
+      "targets": [
+        41600
+      ],
+      "trigger": null,
+      "expiresAt": "2026-12-19T17:12:14.736Z",
+      "maxRiskPct": null,
+      "minRR": null,
+      "rationale": "Retest short of the 43,334-43,658 zone (14Z breakdown, 09Z low, est. short liqs 43,333-43,441 ~$3.5M) after the 15-16Z drop to 42,538 on rising OI. Entry sits above the short pocket, stop over the 43,900-44,100 broken pivot and HTF bias line, target through the unswept 42,370-42,476 long liqs (~$29.9M est.) toward 41,600 (3.25R). Half size: capitulation regime, longs crowded (L/S 2.8, funding +11% APR).",
+      "invalidation": "1h close over 44,100, or a run of 42,370-42,476 with OI -3% and funding flat or negative before the entry fills (longs flushed, short side closes).",
+      "invalidationLevel": null,
+      "levelsAt": "2026-12-16T17:12:14.736Z",
+      "retired": {
+        "at": "2026-12-16T21:30:41.664Z",
+        "why": "stop",
+        "level": 44150,
+        "price": 44184
+      },
+      "tags": [],
+      "annotations": [
+        {
+          "at": "2026-12-16T21:13:21.607Z",
+          "by": "routine",
+          "kind": "risk",
+          "text": "Stop 44,150 sits under the unswept 44,317-44,428 short pocket (~$20.5M est.). Prefer re-entry after that sweep fails: limit 44,050, stop 44,450, target 42,500 (3.9R).",
+          "view": "against",
+          "veto": false,
+          "sources": [
+            "https://tradespace-projects-8bb1.vercel.app"
+          ]
+        }
+      ],
+      "read": {
+        "at": "2026-12-16T21:13:20.794Z",
+        "by": "routine",
+        "verdict": "hold",
+        "bias": "short",
+        "confidence": 0.45,
+        "sizeMult": 0.5,
+        "thesis": "BTC ran through the 43,550 entry without a rejection close and boxes 43,708-44,059 under the 44,100 pivot. The short side is still right below 44,100, but the stop at 44,150 sits under est. short liqs 44,317-44,428 (~$20.5M).",
+        "invalidation": "1h close over 44,450 with OI rising, or a 4h close over 44,100 with OI falling.",
+        "evidence": [
+          "HL mark 43,810 at 21:12Z, 20:30Z wick 44,059, no 15m close under 43,550 since 19Z",
+          "HL OI -4.0% in 1h, price +0.4% (watch signal 20:50Z); HL funding +11% APR, Binance +10%, OKX +9.9%",
+          "trapped-side map 21:10Z: none, crowding 0.14; est. short liqs 44,317-44,428 ~$20.5M, est. long liqs 43,441-43,549 ~$7.9M",
+          "macro 3/5 risk-off tells; ECB in about 16h"
+        ],
+        "sources": [
+          "https://tradespace-projects-8bb1.vercel.app"
+        ],
+        "consensus": {
+          "side": "long",
+          "evidence": "HL funding +11% APR, OKX L/S about 3, longs paid into the 18:45Z squeeze"
+        },
+        "againstConsensus": false,
+        "pTarget": 0.3,
+        "crowd": {
+          "coin": "BTC",
+          "crowdSide": "none",
+          "crowding": 0.14,
+          "against": false,
+          "breaking": false,
+          "at": "2026-12-16T21:10:20.001Z",
+          "src": [
+            {
+              "source": "funding APR % (metaAndAssetCtxs)",
+              "venue": "hyperliquid",
+              "at": "2026-12-16T21:10:20.001Z",
+              "raw": 10.95
+            },
+            {
+              "source": "funding percentile over 168h of hourly settlements (measure.ts crowdOf)",
+              "venue": "hyperliquid",
+              "at": "2026-12-16T21:10:20.001Z",
+              "raw": 1
+            },
+            {
+              "source": "flow regime from price, OI, funding, premium and volume over 24h (trap.ts)",
+              "venue": "hyperliquid",
+              "at": "2026-12-16T21:10:20.001Z",
+              "raw": "new_shorts"
+            },
+            {
+              "source": "rubik long-short-account-ratio 5m",
+              "venue": "okx",
+              "at": "2026-12-16T21:10:20.001Z",
+              "raw": 2.99
+            },
+            {
+              "source": "OI % in coins over 1d (the watch's OI ring), price from 1h candles",
+              "venue": "hyperliquid",
+              "at": "2026-12-16T21:10:20.001Z",
+              "raw": 4.31
+            }
+          ],
+          "proof": []
+        },
+        "consensusBacked": false,
+        "againstBy": "code",
+        "unbacked": [
+          {
+            "line": "evidence 1",
+            "numbers": [
+              "15m"
+            ]
+          },
+          {
+            "line": "evidence 2",
+            "numbers": [
+              "9.9%"
+            ]
+          }
+        ]
+      },
+      "hold": null,
+      "preview": {
+        "at": "2026-12-16T17:12:40.043Z",
+        "lines": [
+          "breakout-10k-pro: qty 0.07292 BTC risk $48.87 (0.5%) R:R 2.81 lev 10x | outlier window: BTC liquidation flush 38m ago (medium): BTC $1.0M okx liquidations in 1h, 100% longs; session window: Europe close (Frankfurt) 43m ago (that hour measured 1.65x a weekday off-window hour's range); session window: Europe close (London) 43m ago (that hour measured 1.66x a weekday off-window hour's range)",
+          "breakout-25k-pro: qty 0.18276 BTC risk $122.48 (0.5%) R:R 2.81 lev 10x | outlier window: BTC liquidation flush 38m ago (medium): BTC $1.0M okx liquidations in 1h, 100% longs; session window: Europe close (Frankfurt) 43m ago (that hour measured 1.65x a weekday off-window hour's range); session window: Europe close (London) 43m ago (that hour measured 1.66x a weekday off-window hour's range)"
+        ]
+      },
+      "needsPreview": false,
+      "nearWakeAt": null,
+      "decision": null,
+      "fired": null,
+      "fill": null,
+      "close": null,
+      "events": [
+        {
+          "at": "2026-12-16T17:12:14.736Z",
+          "by": "routine",
+          "what": "submitted logged"
+        },
+        {
+          "at": "2026-12-16T17:12:14.736Z",
+          "by": "desk",
+          "what": "warning: no thesis_id, so no thesis gates it (name the ledger thesis it rests on)"
+        },
+        {
+          "at": "2026-12-16T17:12:14.640Z",
+          "by": "routine",
+          "what": "replaces SO064VL"
+        },
+        {
+          "at": "2026-12-16T21:13:20.794Z",
+          "by": "routine",
+          "what": "read: hold, short 0.45, size x0.5, 2 line(s) with an unbacked number"
+        },
+        {
+          "at": "2026-12-16T21:13:21.607Z",
+          "by": "routine",
+          "what": "annotated (risk, against)"
+        },
+        {
+          "at": "2026-12-16T21:30:41.664Z",
+          "by": "desk",
+          "what": "retired: stop 44150 traded (high 44184) before entry"
+        }
+      ],
+      "thesisId": null,
+      "timing": null,
+      "timingState": null,
+      "replaces": [
+        "SO064VL"
+      ],
+      "replacedBy": null
+    },
+    {
       "id": "SPSGZ6A",
       "createdAt": "2026-12-16T07:08:22.930Z",
       "updatedAt": "2026-12-16T09:18:44.487Z",
@@ -116,9 +300,9 @@
     {
       "id": "SO064VL",
       "createdAt": "2026-12-15T01:08:21.681Z",
-      "updatedAt": "2026-12-16T13:07:44.599Z",
+      "updatedAt": "2026-12-16T17:12:14.640Z",
       "by": "routine",
-      "state": "logged",
+      "state": "cancelled",
       "accounts": [
         "breakout-10k-pro",
         "breakout-25k-pro"
@@ -177,68 +361,92 @@
         }
       ],
       "read": {
-        "at": "2026-12-16T13:07:44.599Z",
+        "at": "2026-12-16T17:12:08.276Z",
         "by": "routine",
         "verdict": "skip",
         "bias": "short",
-        "confidence": 0.1,
+        "confidence": 0.05,
         "sizeMult": 0.5,
-        "thesis": "Spent: entry 46,050 never filled and BTC 43,994 (HL 13:08Z) already traded under the 44,500 target. A fill needs a squeeze through the 45,880 HTF bias line, which would end the short case.",
-        "invalidation": "Setup is spent. A 4h close over 45,880 with OI falling flips the HTF bias long.",
+        "thesis": "Spent: entry 46,050 never filled and BTC trades 42,999 (HL 17:11Z), 1,500 under the 44,500 target. A fill needs a 7% squeeze through the 44,100 HTF bias line, which ends the short case.",
+        "invalidation": "Setup is spent. A 4h close over 44,100 with OI falling flips the HTF bias.",
         "evidence": [
-          "HL 13:08Z: mark 43,994, funding +8% APR, OI 44,838 BTC",
-          "12Z 1h high 44,420, close 44,063",
-          "Trapped-side map 13:05Z: trapped none, crowding 0.11"
+          "HL 17:11Z: mark 42,999, funding +11% APR, OI 46,803 BTC (up from 44,838 at 13Z)",
+          "16Z low 42,538 tagged the top of the 42,370-42,476 long liqs (~$29.9M est.), not swept",
+          "Trapped-side map 17:10Z: trapped long, crowding 0.3"
         ],
         "sources": [
           "https://api.hyperliquid.xyz/info"
         ],
         "consensus": {
-          "side": "none",
-          "evidence": "trapped none, crowding 0.11; HL funding +8% APR after shorts covered"
+          "side": "long",
+          "evidence": "trapped long, crowding 0.3; funding +11% APR, OKX L/S 2.77, OI +3% 4h into the low"
         },
-        "againstConsensus": false,
-        "pTarget": 0.04,
+        "againstConsensus": true,
+        "pTarget": 0.03,
         "crowd": {
           "coin": "BTC",
-          "crowdSide": "none",
-          "crowding": 0.11,
-          "against": false,
-          "breaking": false,
-          "at": "2026-12-16T13:05:20.001Z",
+          "crowdSide": "long",
+          "crowding": 0.3,
+          "against": true,
+          "breaking": true,
+          "at": "2026-12-16T17:10:20.001Z",
           "src": [
             {
               "source": "funding APR % (metaAndAssetCtxs)",
               "venue": "hyperliquid",
-              "at": "2026-12-16T13:05:20.001Z",
-              "raw": 8.68
+              "at": "2026-12-16T17:10:20.001Z",
+              "raw": 10.95
             },
             {
               "source": "funding percentile over 168h of hourly settlements (measure.ts crowdOf)",
               "venue": "hyperliquid",
-              "at": "2026-12-16T13:05:20.001Z",
-              "raw": 0.524
+              "at": "2026-12-16T17:10:20.001Z",
+              "raw": 1
             },
             {
               "source": "flow regime from price, OI, funding, premium and volume over 24h (trap.ts)",
               "venue": "hyperliquid",
-              "at": "2026-12-16T13:05:20.001Z",
+              "at": "2026-12-16T17:10:20.001Z",
               "raw": "spot_led_selloff"
             },
             {
               "source": "rubik long-short-account-ratio 5m",
               "venue": "okx",
-              "at": "2026-12-16T13:05:20.001Z",
-              "raw": 2.73
+              "at": "2026-12-16T17:10:20.001Z",
+              "raw": 2.99
             },
             {
               "source": "OI % in coins over 1d (the watch's OI ring), price from 1h candles",
               "venue": "hyperliquid",
-              "at": "2026-12-16T13:05:20.001Z",
-              "raw": 0.96
+              "at": "2026-12-16T17:10:20.001Z",
+              "raw": 2.44
             }
           ],
-          "proof": []
+          "proof": [
+            {
+              "line": "1h close 43430 lost PDL 43670 on 2.3x median volume",
+              "src": [
+                {
+                  "source": "1h candle close",
+                  "venue": "hyperliquid",
+                  "at": "2026-12-16T15:00:00.000Z",
+                  "raw": 43430
+                },
+                {
+                  "source": "1h candle volume",
+                  "venue": "hyperliquid",
+                  "at": "2026-12-16T15:00:00.000Z",
+                  "raw": 6197.64621
+                },
+                {
+                  "source": "PDL as of the window start (levels.ts)",
+                  "venue": "hyperliquid",
+                  "at": "2026-12-16T13:10:20.001Z",
+                  "raw": 43670
+                }
+              ]
+            }
+          ]
         },
         "consensusBacked": true,
         "againstBy": "code",
@@ -246,19 +454,28 @@
           {
             "line": "thesis",
             "numbers": [
-              "43,994"
+              "42,999",
+              "1,500",
+              "44,100"
+            ]
+          },
+          {
+            "line": "invalidation",
+            "numbers": [
+              "44,100"
             ]
           },
           {
             "line": "evidence 1",
             "numbers": [
-              "43,994"
+              "42,999",
+              "46,803"
             ]
           },
           {
-            "line": "evidence 2",
+            "line": "consensus",
             "numbers": [
-              "44,063"
+              "2.77"
             ]
           }
         ]
@@ -377,6 +594,16 @@
           "at": "2026-12-16T13:07:44.599Z",
           "by": "routine",
           "what": "read: skip, short 0.1, size x0.5, 3 line(s) with an unbacked number"
+        },
+        {
+          "at": "2026-12-16T17:12:08.276Z",
+          "by": "routine",
+          "what": "read: skip, short 0.05, size x0.5, 4 line(s) with an unbacked number"
+        },
+        {
+          "at": "2026-12-16T17:12:14.640Z",
+          "by": "routine",
+          "what": "replaced by SQE1JTC"
         }
       ],
       "thesisId": null,
@@ -385,7 +612,7 @@
       "replaces": [
         "SLV6HFV"
       ],
-      "replacedBy": null
+      "replacedBy": "SQE1JTC"
     },
     {
       "id": "SLV6HFV",
@@ -1064,5 +1291,5 @@
     }
   ],
   "modes": {},
-  "updatedAt": "2026-12-16T13:07:44.504Z"
+  "updatedAt": "2026-12-16T21:30:41.912Z"
 }

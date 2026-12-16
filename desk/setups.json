@@ -1,6 +1,130 @@
 {
   "items": [
     {
+      "id": "breakout-25k-pro:TXZJ",
+      "at": "2026-12-16T17:12:40.239Z",
+      "source": "manual",
+      "coin": "BTC",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 43550,
+      "stop": 44150,
+      "targets": [
+        41600
+      ],
+      "setup": "inbox_SQE1JTC",
+      "trigger": "setup SQE1JTC: price above 43441.125",
+      "reason": "inbox SQE1JTC: preview | Retest short of the 43,334-43,658 zone (14Z breakdown, 09Z low, est. short liqs 43,333-43,441 ~$3.5M) after the 15-16Z drop to 42,538 on rising OI. Entry sits above the short pocket, stop over the 43,900-44,100 broken pivot and HTF bias line, target through the unswept 42,370-42,476 long liqs (~$29.9M est.) toward 41,600 (3.25R). Half size: capitulation regime, longs crowded (L/S 2.8, funding +11% APR).",
+      "invalidation": "1h close over 44,100, or a run of 42,370-42,476 with OI -3% and funding flat or negative before the entry fills (longs flushed, short side closes).",
+      "status": "dry",
+      "accountId": "breakout-25k-pro",
+      "accountLabel": "Breakout 25K Pro",
+      "platform": "breakout",
+      "qty": 0.18276,
+      "notionalUsd": 7959.2,
+      "leverage": 10,
+      "riskUsd": 122.48,
+      "riskPct": 0.5,
+      "rr": 2.81,
+      "ticketId": "TXZJ",
+      "expiresAt": "2026-12-17T05:12:40.239Z",
+      "room": {
+        "dailyUsd": 734.9,
+        "floorUsd": 746.65,
+        "toTargetUsd": 3503.35,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 16.7,
+      "riskOfFloorPct": 16.4,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 2.81 (fees in)",
+        "stop inside the liquidation buffer at 10x (est. liquidation 45727.5)",
+        "leverage 10x (fixed by firm), margin $795.92 of equity $24496.65",
+        "room after this loss: daily $612.42, floor $624.17"
+      ],
+      "warnings": [
+        "outlier window: BTC liquidation flush 38m ago (medium): BTC $1.0M okx liquidations in 1h, 100% longs",
+        "session window: Europe close (Frankfurt) 43m ago (that hour measured 1.65x a weekday off-window hour's range)",
+        "session window: Europe close (London) 43m ago (that hour measured 1.66x a weekday off-window hour's range)"
+      ]
+    },
+    {
+      "id": "breakout-10k-pro:T9WY",
+      "at": "2026-12-16T17:12:40.239Z",
+      "source": "manual",
+      "coin": "BTC",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 43550,
+      "stop": 44150,
+      "targets": [
+        41600
+      ],
+      "setup": "inbox_SQE1JTC",
+      "trigger": "setup SQE1JTC: price above 43441.125",
+      "reason": "inbox SQE1JTC: preview | Retest short of the 43,334-43,658 zone (14Z breakdown, 09Z low, est. short liqs 43,333-43,441 ~$3.5M) after the 15-16Z drop to 42,538 on rising OI. Entry sits above the short pocket, stop over the 43,900-44,100 broken pivot and HTF bias line, target through the unswept 42,370-42,476 long liqs (~$29.9M est.) toward 41,600 (3.25R). Half size: capitulation regime, longs crowded (L/S 2.8, funding +11% APR).",
+      "invalidation": "1h close over 44,100, or a run of 42,370-42,476 with OI -3% and funding flat or negative before the entry fills (longs flushed, short side closes).",
+      "status": "dry",
+      "accountId": "breakout-10k-pro",
+      "accountLabel": "Breakout 10K Pro",
+      "platform": "breakout",
+      "qty": 0.07292,
+      "notionalUsd": 3175.67,
+      "leverage": 10,
+      "riskUsd": 48.87,
+      "riskPct": 0.5,
+      "rr": 2.81,
+      "ticketId": "T9WY",
+      "expiresAt": "2026-12-17T05:12:40.239Z",
+      "room": {
+        "dailyUsd": 293.22,
+        "floorUsd": 273.96,
+        "toTargetUsd": 1426.04,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 16.7,
+      "riskOfFloorPct": 17.8,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 2.81 (fees in)",
+        "stop inside the liquidation buffer at 10x (est. liquidation 45727.5)",
+        "leverage 10x (fixed by firm), margin $317.57 of equity $9773.96",
+        "room after this loss: daily $244.35, floor $225.09"
+      ],
+      "warnings": [
+        "outlier window: BTC liquidation flush 38m ago (medium): BTC $1.0M okx liquidations in 1h, 100% longs",
+        "session window: Europe close (Frankfurt) 43m ago (that hour measured 1.65x a weekday off-window hour's range)",
+        "session window: Europe close (London) 43m ago (that hour measured 1.66x a weekday off-window hour's range)"
+      ]
+    },
+    {
+      "id": "2026-12-16T15:03:49.680Z:desk:HYPE:long",
+      "at": "2026-12-16T15:03:49.680Z",
+      "source": "rules",
+      "coin": "HYPE",
+      "side": "long",
+      "orderType": "limit",
+      "entry": 61.2,
+      "stop": 60.558429,
+      "targets": [
+        61.616
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 7.0 (R:R 0.1): Extreme move: 24h +0.4% (+0.3σ), 4h -3.6% (-2.2σ), +0.2σ from the 72h range; Funding -7% APR on Hyperliquid (-4.1σ vs 7d)",
+      "reason": "rules-only fade_extension score 7.0: Stretched down and funding crowded the same way, already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance below 60.558 (24h low − 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "stop 0.641571 from the entry is under 1 x the 1h ATR 0.891214 = 0.891214: noise-sized, widen it to where the idea is wrong"
+    },
+    {
       "id": "2026-12-16T09:47:31.466Z:desk:ETH:long",
       "at": "2026-12-16T09:47:31.466Z",
       "source": "rules",
@@ -1280,5 +1404,5 @@
       "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
     }
   ],
-  "total": 35
+  "total": 38
 }
