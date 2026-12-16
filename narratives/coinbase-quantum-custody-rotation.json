@@ -29,6 +29,11 @@
       "at": "2026-12-16T00:20:00Z",
       "note": "Wire: a June 2011 address moved its full 1,000 BTC (~$45.8M) into two native SegWit addresses (Bitcoin.com, Cryptonews, Dec 15-16). Not Coinbase-tagged, so not this narrative's tell, but the same quantum-migration flow being read as supply. BTC 44,303 (HL), -3% 24h alongside S&P -1.9% and NVDA -4.6% on HL, so the drop reads as market beta. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T03:07:00Z",
+      "note": "Wire 02:42Z (Crypto Briefing via Google News): Greg Maxwell says both quantum-resistant Bitcoin upgrade proposals contain errors. A developer critique of draft BIPs, no attack and no Coinbase transfer, so not this narrative's tell; could slow the migration timeline. BTC +0.39%, OI -0.28% since 02Z (44,730 HL). Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
