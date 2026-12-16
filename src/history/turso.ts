@@ -88,17 +88,17 @@ export interface History {
 export class OffHistory implements History {
   readonly on = false;
   readonly stats = { requests: 0, rows: 0, failures: 0 };
-  async verdicts() {}
-  async signals() {}
-  async stopMaps() {}
-  async sectorRows() {}
-  async verdictsSince() {
+  async verdicts(_rows: Array<{ in: VerdictIn; rec: unknown }>) {}
+  async signals(_rows: SignalIn[]) {}
+  async stopMaps(_rows: StopMapIn[]) {}
+  async sectorRows(_rows: SectorRowIn[]) {}
+  async verdictsSince(_sinceMs: number): Promise<unknown[]> {
     return [];
   }
-  async maybePrune() {
+  async maybePrune(_now: number) {
     return 0;
   }
-  async once() {
+  async once(_key: string, _fn: () => Promise<void>) {
     return false;
   }
 }
