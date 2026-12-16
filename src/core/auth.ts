@@ -3,6 +3,7 @@
 // (trade:execute) holds trade scopes only, so it is always a separate key handed out on purpose.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Kv } from "../journal/store.ts";
+import { formatTimeframe, tfEnv } from "../timeframe.ts";
 
 export const SCOPES = ["journal:read", "journal:write", "trade:read", "trade:execute"] as const;
 export type Scope = (typeof SCOPES)[number];
@@ -16,6 +17,13 @@ const AUDIT = "agent:audit";
  * rewrite could undo a revoke made at the same moment). */
 const USED = "agent:key-used:";
 export const AUDIT_MAX = 5000;
+/** How long an audit row is kept: AUDIT_KEEP, a timeframe (7d by default, 1d to 90d). Rows are read only when someone
+ * looks into what a key did, so a week covers that; AUDIT_MAX still caps the count. */
+export const AUDIT_KEEP_DEFAULT_MIN = 7 * 1440;
+export const auditKeepMs = (env: Record<string, string | undefined> = process.env) => tfEnv(env, ["AUDIT_KEEP"], AUDIT_KEEP_DEFAULT_MIN, 1440, 90 * 1440) * 60_000;
+/** The time window is applied at most once a day: the first audit() after this marker lapses trims the old end. */
+const AUDIT_PRUNED = "agent:audit:pruned";
+const AUDIT_PRUNE_EVERY_MS = 1440 * 60_000;
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const view = ({ hash: _h, ...k }: ApiKey): KeyView => k;
@@ -102,6 +110,21 @@ export async function audit(kv: Kv, row: AuditRow): Promise<void> {
   } catch (e) {
     // The call already happened; a failed log line must not turn it into an error. It still reaches the function log.
     console.error("audit log write failed:", e instanceof Error ? e.message : e, JSON.stringify({ ...row, result: undefined }));
+    return;
+  }
+  await pruneAudit(kv, Date.parse(row.at) || Date.now());
+}
+
+/** Rows older than the AUDIT_KEEP window leave the log's old end, once a day. A failure is logged and never fails the call. */
+export async function pruneAudit(kv: Kv, now: number, keepMs = auditKeepMs()): Promise<number> {
+  try {
+    if (!(await kv.setNx(AUDIT_PRUNED, { at: new Date(now).toISOString() }, AUDIT_PRUNE_EVERY_MS))) return 0;
+    const gone = await kv.trimListOlder(AUDIT, "at", new Date(now - keepMs).toISOString());
+    if (gone) console.log(`audit log: dropped ${gone} row(s) older than ${formatTimeframe(keepMs / 60_000)}`);
+    return gone;
+  } catch (e) {
+    console.error("audit log prune failed:", e instanceof Error ? e.message : e);
+    return 0;
   }
 }
 

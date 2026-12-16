@@ -422,7 +422,7 @@ sector is a basket of coins read as one composite, which is how rotation into pr
 - **Rows**: each breadth sweep (once per UTC hour) stores one row per basket coin and BTC from the `metaAndAssetCtxs`
   answers it already holds (mark, OI in contracts, hourly funding) in SQLite on the watch's disk: `SECTORS_DB`, default
   `sectors.db` in `RADAR_STATE_DIR` (`/data/watch/sectors.db` on Ample). WAL, rows older than `SECTORS_RETENTION`
-  (default `45d`) dropped every run, the file held under `SECTORS_MAX_MB` (50). No store command, no new weight.
+  (default `90d`, what the 24h z-score reads) dropped every run, the file held under `SECTORS_MAX_MB` (50). No store command, no new weight.
   `SECTORS=off` turns it off. Not mirrored: a fresh host starts empty.
 - **Composite**: chained hour to hour over the coins present at both hours: price equal-weight, OI as the change in
   contracts at constant price (a rally on flat positioning is flat OI; hypertrade chained USD notional), funding

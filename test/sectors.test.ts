@@ -184,19 +184,19 @@ describe("the store", () => {
 
   test("prune drops rows past the retention, then the oldest while over the size cap", () => {
     const s = new SectorStore(":memory:");
-    s.append(series("ZEC", 60, NOW, flat(400)));
+    s.append(series("ZEC", 100, NOW, flat(400)));
     const cfg = sectorStoreConfig({}, "state");
-    expect(cfg).toMatchObject({ dbPath: join("state", "sectors.db"), retentionMs: 45 * D, maxBytes: 50 * 1024 * 1024 });
+    expect(cfg).toMatchObject({ dbPath: join("state", "sectors.db"), retentionMs: 90 * D, maxBytes: 50 * 1024 * 1024 });
     expect(sectorStoreConfig({ SECTORS_RETENTION: "30d", SECTORS_DB: "/x/s.db", SECTORS_MAX_MB: "5" }, "state")).toEqual({ dbPath: "/x/s.db", retentionMs: 30 * D, maxBytes: 5 * 1024 * 1024 });
     const p = s.prune(NOW, cfg);
-    expect(p.rows).toBe(15 * 24);
-    expect(s.count()).toBe(45 * 24 + 1);
+    expect(p.rows).toBe(10 * 24);
+    expect(s.count()).toBe(90 * 24 + 1);
     const before = s.count();
     s.prune(NOW, { retentionMs: cfg.retentionMs, maxBytes: 1 });
     const left = s.rows(["ZEC"], 0, NOW).get("ZEC")!;
     expect(left.length).toBeLessThan(before);
     expect(left.at(-1)!.ts).toBe(NOW);
-    expect(left[0]!.ts).toBeGreaterThan(NOW - 45 * D);
+    expect(left[0]!.ts).toBeGreaterThan(NOW - 90 * D);
   });
 });
 

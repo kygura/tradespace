@@ -58,6 +58,10 @@ export interface Kv {
   /** Add `n` to a counter (0 when absent) in one step and return the new total. The key is gone `ttlMs` after this call
    * (the LLM daily caps, src/llm-guard.ts). Read it back with get(). */
   incrBy(key: string, n: number, ttlMs: number): Promise<number>;
+  /** Drop items from the old end of a push() list while their `field` (an ISO time string, compared as text) is before
+   * `before`; stops at the first item that is newer or has no such field. Returns how many went. The audit log's time
+   * window (src/core/auth.ts). On Redis it runs as one script, so no item travels over the network. */
+  trimListOlder(key: string, field: string, before: string): Promise<number>;
   /** A value written by setIfVersion, with its version (0 and null when the key is absent). Only for keys written that way. */
   getVersioned(key: string): Promise<{ value: unknown; version: number }>;
   /** Only the version of a key written by setIfVersion (0 when absent): a cheap "has it moved?" without the value. */
@@ -95,6 +99,29 @@ export const CAS_SCRIPT = "local cur = redis.call('HGET', KEYS[1], 'v') if (cur 
 
 /** versions() on Redis: each key's 'v' field, '0' when the key or field is missing (a nil would cut the reply short). */
 export const VERSIONS_SCRIPT = "local r = {} for i, k in ipairs(KEYS) do r[i] = redis.call('HGET', k, 'v') or '0' end return r";
+
+/** trimListOlder() on Redis: pop the tail while its JSON field (found by pattern; ARGV[1] is a plain [a-z_] name) is
+ * older than ARGV[2]. An ISO time compares as text. */
+export const TRIM_OLDER_SCRIPT =
+  "local n = 0 while true do local v = redis.call('LINDEX', KEYS[1], -1) if not v then break end local t = string.match(v, '\"' .. ARGV[1] .. '\":\"([^\"]+)\"') if t and t < ARGV[2] then redis.call('RPOP', KEYS[1]) n = n + 1 else break end end return n";
+
+/** Only plain field names go into the script's pattern. */
+const FIELD_NAME = /^[a-z_]{1,32}$/;
+
+/** trimListOlder() for stores that keep a list as one JSON array (newest first). */
+async function trimArrayOlder(kv: Pick<Kv, "get" | "set">, key: string, field: string, before: string) {
+  const v = await kv.get(key);
+  if (!Array.isArray(v)) return 0;
+  let end = v.length;
+  while (end > 0) {
+    const t = (v[end - 1] as Record<string, unknown> | null)?.[field];
+    if (typeof t === "string" && t < before) end--;
+    else break;
+  }
+  if (end === v.length) return 0;
+  await kv.set(key, v.slice(0, end));
+  return v.length - end;
+}
 
 /** Longest one storage call may take, so a hung store fails the request instead of holding it to the function's limit. */
 export const REDIS_TIMEOUT_MS = 10_000;
@@ -167,6 +194,10 @@ export class RedisKv implements Kv {
   async push(key: string, value: unknown, max: number) {
     await this.#cmd(["LPUSH", this.prefix + key, JSON.stringify(value)]);
     await this.#cmd(["LTRIM", this.prefix + key, "0", String(Math.max(0, max - 1))]);
+  }
+  async trimListOlder(key: string, field: string, before: string) {
+    if (!FIELD_NAME.test(field)) throw new Error(`trimListOlder: field must be a plain name, got ${field}`);
+    return Number(await this.#cmd(["EVAL", TRIM_OLDER_SCRIPT, "1", this.prefix + key, field, before])) || 0;
   }
   async getVersioned(key: string) {
     const v = await this.#cmd(["HMGET", this.prefix + key, "v", "doc"]);
@@ -270,6 +301,9 @@ export class FileKv implements Kv {
   push(key: string, value: unknown, max: number) {
     return pushArray(this, key, value, max);
   }
+  trimListOlder(key: string, field: string, before: string) {
+    return trimArrayOlder(this, key, field, before);
+  }
   async getVersioned(key: string) {
     const v = await this.get(key);
     return v && typeof v === "object" && typeof (v as Record<string, unknown>)[VER] === "number" ? { value: (v as { value: unknown }).value, version: (v as Record<string, number>)[VER]! } : { value: null, version: 0 };
@@ -365,6 +399,9 @@ export class MemoryKv implements Kv {
   }
   push(key: string, value: unknown, max: number) {
     return pushArray(this, key, value, max);
+  }
+  trimListOlder(key: string, field: string, before: string) {
+    return trimArrayOlder(this, key, field, before);
   }
   readonly vers = new Map<string, number>();
   async getVersioned(key: string) {

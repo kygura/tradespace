@@ -3,7 +3,7 @@
 // no service, no shared-store command. Two tables:
 //   rows   one row per basket coin per breadth run (hourly): price, OI in contracts, hourly funding
 //   meta   small JSON documents: the committed stage per sector, the taxonomy the rows were kept for
-// Rows older than SECTORS_RETENTION (a timeframe, default 45d) go on every prune, and the file is held under
+// Rows older than SECTORS_RETENTION (a timeframe, default 90d: the 24h z-score reads 90 days) go on every prune, and the file is held under
 // SECTORS_MAX_MB by dropping the oldest tenth of rows. Nothing is mirrored to the shared store: a fresh host starts
 // empty and every stage reads unknown until 7 days of rows have filled.
 import { Database } from "bun:sqlite";
@@ -14,7 +14,7 @@ import type { SectorRow } from "./sectors.ts";
 
 type Env = Record<string, string | undefined>;
 
-export const SECTORS_RETENTION_DEFAULT = "45d";
+export const SECTORS_RETENTION_DEFAULT = "90d";
 
 export type SectorStoreConfig = { dbPath: string; retentionMs: number; maxBytes: number };
 
@@ -23,7 +23,7 @@ export function sectorStoreConfig(env: Env, stateDir: string): SectorStoreConfig
   const mb = Number(env.SECTORS_MAX_MB);
   return {
     dbPath: env.SECTORS_DB?.trim() || join(stateDir, "sectors.db"),
-    retentionMs: tfEnv(env, ["SECTORS_RETENTION"], 45 * 1440, 7 * 1440, 120 * 1440) * 60_000,
+    retentionMs: tfEnv(env, ["SECTORS_RETENTION"], 90 * 1440, 7 * 1440, 120 * 1440) * 60_000,
     maxBytes: (Number.isFinite(mb) && mb > 0 ? Math.min(500, Math.max(5, mb)) : 50) * 1024 * 1024,
   };
 }
