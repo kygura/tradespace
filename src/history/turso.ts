@@ -8,14 +8,61 @@
 // Turso bills rows read and written, not bytes, so a big row costs the same as a small one.
 //
 // TURSO_DATABASE_URL (libsql://<db>-<org>.turso.io) and TURSO_AUTH_TOKEN turn it on; without both, every call is a
-// no-op. Over Turso's SQL-over-HTTP API (POST /v2/pipeline), no client library. A failed write is logged and never
-// fails the caller: the live store already has the data, so the worst case is a gap in the history.
-import type { Fetch } from "../http.ts";
+// no-op. Through Turso's own serverless driver (@tursodatabase/serverless, fetch only). The database is a Turso
+// (tursodb, MVCC) database, so each write chunk is one BEGIN CONCURRENT transaction: Ample and Vercel append in
+// parallel and only clash on the same row, which INSERT OR IGNORE makes rare; a clash is retried. A database that
+// refuses concurrent transactions (concurrent writes off in its Turso settings) drops to one writer at a time.
+// A failed write is logged and never fails the caller: the live store already has the data, so the worst case is a
+// gap in the history.
 import { formatTimeframe, tfEnv } from "../timeframe.ts";
 
 type Env = Record<string, string | undefined>;
 type Arg = string | number | null;
 export type Stmt = { sql: string; args?: Arg[] };
+export type Row = Array<string | number | null>;
+export type WriteMode = "concurrent" | "immediate";
+
+/** What the history needs from a database: statements in one request, rows back per statement. With a mode the
+ * request is one transaction (BEGIN <mode> … COMMIT, rolled back on any failure); without one each statement commits. */
+export interface SqlClient {
+  batch(stmts: Stmt[], mode?: WriteMode): Promise<Row[][]>;
+}
+
+/** libsql:// and turso:// addresses become https:// for the HTTP API. */
+export const httpUrl = (url: string) => url.trim().replace(/^(libsql|turso):\/\//i, "https://").replace(/\/+$/, "");
+
+/** The real client: Turso's serverless driver. One connection is one stream; calls on it queue. The driver loads on
+ * first use, so the watch and scan images (src/ copied with no install step) still start; there a write fails and is
+ * logged like any other. */
+export function tursoClient(url: string, token: string): SqlClient {
+  type Conn = { batch(s: Array<{ sql: string; args: Arg[] }>, o: { mode?: WriteMode; raw: boolean }): Promise<unknown> };
+  let conn: Promise<Conn> | null = null;
+  const open = () =>
+    (conn ??= import("@tursodatabase/serverless").then(
+      (m) => m.connect({ url: httpUrl(url), authToken: token, defaultQueryTimeout: HISTORY_TIMEOUT_MS }) as unknown as Conn,
+      (e) => {
+        conn = null;
+        throw new Error(`Turso driver not installed here (${e instanceof Error ? e.message : String(e)})`);
+      },
+    ));
+  return {
+    async batch(stmts, mode) {
+      const res = (await (await open()).batch(
+        stmts.map((s) => ({ sql: s.sql, args: s.args ?? [] })),
+        mode ? { mode, raw: true } : { raw: true },
+      )) as Array<{ rows?: unknown[] } | null> | null;
+      return (Array.isArray(res) ? res : []).map((r) =>
+        (r?.rows ?? []).map((row) => (Array.isArray(row) ? row : Object.values(row as object)).map((v) => (typeof v === "bigint" ? Number(v) : (v as string | number | null)))),
+      );
+    },
+  };
+}
+
+const errText = (e: unknown) => (e instanceof Error ? `${e.message} ${(e as { code?: string }).code ?? ""}` : String(e));
+/** A write-write clash between concurrent transactions (SQLITE_BUSY): roll back and run the chunk again. */
+export const isConflict = (e: unknown) => /busy|conflict/i.test(errText(e));
+/** The database won't open a concurrent transaction at all (not MVCC, or concurrent writes switched off). */
+export const isNoConcurrent = (e: unknown) => !isConflict(e) && /concurrent|mvcc/i.test(errText(e));
 
 /** How long history is kept: HISTORY_KEEP, a timeframe (default 365d, 30d to 3y). */
 export const HISTORY_KEEP_DEFAULT_MIN = 365 * 1440;
@@ -24,6 +71,8 @@ export const historyKeepMs = (env: Env) => tfEnv(env, ["HISTORY_KEEP"], HISTORY_
 export const HISTORY_TIMEOUT_MS = 30_000;
 /** Statements per pipeline request, so one request never carries a whole backfill (100 timed out on the live first fill). */
 export const PIPELINE_CHUNK = 25;
+/** Tries after a concurrent clash before the chunk counts as failed. */
+export const CONFLICT_TRIES = 4;
 const PRUNE_EVERY_MS = 1440 * 60_000;
 const TEXT_MAX = 2_000;
 
@@ -60,15 +109,6 @@ const ms = (iso: string) => {
   return Number.isFinite(t) ? t : null;
 };
 
-/** One statement argument in the pipeline's encoding: integers travel as strings (no 64-bit loss), floats as JSON numbers (the API refuses a string there). */
-export function encodeArg(v: Arg): { type: string; value?: string | number } {
-  if (v == null) return { type: "null" };
-  if (typeof v === "number") return Number.isInteger(v) ? { type: "integer", value: String(v) } : { type: "float", value: v };
-  return { type: "text", value: v };
-}
-
-type Cell = { type: string; value?: string | number | null };
-const decode = (c: Cell): string | number | null => (c.type === "null" ? null : c.type === "integer" || c.type === "float" ? Number(c.value) : (c.value as string));
 
 export interface History {
   readonly on: boolean;
@@ -106,37 +146,55 @@ export class OffHistory implements History {
 
 export class TursoHistory implements History {
   readonly on = true;
-  readonly stats = { requests: 0, rows: 0, failures: 0 };
+  readonly stats = { requests: 0, rows: 0, failures: 0, conflicts: 0 };
   #ready: Promise<void> | null = null;
   #lastError = 0;
+  #mode: WriteMode = "concurrent";
   constructor(
     readonly url: string,
     readonly token: string,
     readonly keepMs: number = HISTORY_KEEP_DEFAULT_MIN * 60_000,
-    readonly fetchFn: Fetch = fetch,
+    readonly client: SqlClient = tursoClient(url, token),
     readonly log: (m: string) => void = console.error,
   ) {}
 
-  /** The HTTP endpoint: libsql:// and turso:// become https://. */
-  get endpoint(): string {
-    return this.url.trim().replace(/^(libsql|turso):\/\//, "https://").replace(/\/+$/, "") + "/v2/pipeline";
+  /** How write chunks commit now: concurrent until the database refuses it. */
+  get writeMode(): WriteMode {
+    return this.#mode;
   }
 
-  /** Runs statements in one request (one connection, closed after). Throws on a transport error or any failed one. */
-  async run(stmts: Stmt[]): Promise<Array<Array<string | number | null>>> {
+  /** Runs statements in one request, each committing on its own; rows of every statement, in order. Throws on any failure. */
+  async run(stmts: Stmt[]): Promise<Row[]> {
     if (!stmts.length) return [];
-    const body = JSON.stringify({ requests: [...stmts.map((s) => ({ type: "execute", stmt: { sql: s.sql, args: (s.args ?? []).map(encodeArg) } })), { type: "close" }] });
     this.stats.requests++;
-    const r = await this.fetchFn(this.endpoint, { method: "POST", headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" }, body, signal: AbortSignal.timeout(HISTORY_TIMEOUT_MS) });
-    const text = await r.text().catch(() => "");
-    if (!r.ok) throw new Error(`history: HTTP ${r.status} ${text.slice(0, 160)}`);
-    const j = JSON.parse(text) as { results?: Array<{ type: string; error?: { message?: string }; response?: { result?: { rows?: Cell[][] } } }> };
-    const out: Array<Array<string | number | null>> = [];
-    for (const [i, res] of (j.results ?? []).slice(0, stmts.length).entries()) {
-      if (res.type !== "ok") throw new Error(`history: statement ${i + 1} failed: ${res.error?.message ?? "error"}`);
-      for (const row of res.response?.result?.rows ?? []) out.push(row.map(decode));
+    try {
+      return (await this.client.batch(stmts)).flat();
+    } catch (e) {
+      throw new Error(`history: ${errText(e).trim().slice(0, 200)}`);
     }
-    return out;
+  }
+
+  /** One write chunk as one transaction: BEGIN CONCURRENT, retried on a clash; one writer at a time where refused. */
+  async #commit(part: Stmt[]): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      this.stats.requests++;
+      try {
+        await this.client.batch(part, this.#mode);
+        return;
+      } catch (e) {
+        if (this.#mode === "concurrent" && isNoConcurrent(e)) {
+          this.#mode = "immediate";
+          this.log("history: this database refuses concurrent transactions (Turso dashboard, Settings, General, concurrent writes); writing one transaction at a time");
+          continue;
+        }
+        if (isConflict(e) && attempt < CONFLICT_TRIES) {
+          this.stats.conflicts++;
+          await new Promise((r) => setTimeout(r, 25 * 2 ** attempt + Math.floor(Math.random() * 25)));
+          continue;
+        }
+        throw new Error(`history: ${errText(e).trim().slice(0, 200)}`);
+      }
+    }
   }
 
   #schema(): Promise<void> {
@@ -157,7 +215,7 @@ export class TursoHistory implements History {
       await this.#schema();
       for (let i = 0; i < stmts.length; i += PIPELINE_CHUNK) {
         const part = stmts.slice(i, i + PIPELINE_CHUNK);
-        await this.run(part);
+        await this.#commit(part);
         this.stats.rows += part.length;
       }
     } catch (e) {
@@ -247,7 +305,7 @@ export class TursoHistory implements History {
   }
 }
 
-export function historyFromEnv(env: Env, o: { fetch?: Fetch; log?: (m: string) => void } = {}): History {
+export function historyFromEnv(env: Env, o: { client?: SqlClient; log?: (m: string) => void } = {}): History {
   const url = env.TURSO_DATABASE_URL?.trim();
   const token = env.TURSO_AUTH_TOKEN?.trim();
   if (!url || !token) return new OffHistory();
@@ -255,12 +313,12 @@ export function historyFromEnv(env: Env, o: { fetch?: Fetch; log?: (m: string) =
     (o.log ?? console.error)("history: TURSO_DATABASE_URL is not a libsql:// or https:// database address; history off");
     return new OffHistory();
   }
-  return new TursoHistory(url, token, historyKeepMs(env), o.fetch ?? fetch, o.log);
+  return new TursoHistory(url, token, historyKeepMs(env), o.client ?? tursoClient(url, token), o.log);
 }
 
 let current: History | null = null;
 /** The process's history store: set by the server from its env (stored secrets included), else read from process.env. */
-export function configureHistory(env: Env, o: { fetch?: Fetch; log?: (m: string) => void } = {}): History {
+export function configureHistory(env: Env, o: { client?: SqlClient; log?: (m: string) => void } = {}): History {
   current = historyFromEnv(env, o);
   return current;
 }
