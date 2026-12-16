@@ -114,6 +114,11 @@
       "at": "2026-12-16T16:45:00Z",
       "note": "Wire 16:25Z (Baystreet.ca via Google News): Quantum Secure Encryption Corp (CSE: QSE). Baystreet runs paid promotional pieces for QSE (disclosed fee), so a sponsored microcap item, not a break of any scheme Bitcoin uses and not a Coinbase-tagged transfer; not a tell. Tape: BTC 42,628 HL (-5.2% 24h), 15Z-16Z 1h lows 42,634 and 42,538 with HL funding +9.8% APR, so longs still paying into the slide; ETH 1,308.6 (-5.4%). The move is market beta, not this story. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T17:12:00Z",
+      "note": "Wire 17:01Z (Israel Defense via Google News): US federal contractors brace for post-quantum encryption mandates. One search confirms the FAR Council must propose the rule by Dec 19 under the June 2026 executive order, with NIST PQC compliance due Dec 31, 2030 (Fortune Dec 14, Crypto Briefing). Policy on contractors, no attack and no Coinbase-tagged transfer, so not a tell. BTC pricedIn +0.33%, OI +0.92% since 17Z; 42,999 (HL) after a 42,538 low that is market-wide selling. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
