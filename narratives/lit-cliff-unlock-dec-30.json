@@ -84,6 +84,11 @@
       "at": "2026-12-16T05:08:00Z",
       "note": "HL funding -40.6% APR at 05:08Z (signal read -59% at 05:00Z) against Binance/Bybit +11%, OKX -12%; HL OI 27.39M LIT (27.05M at 01:42Z, +4.9% 24h) as price rose 8.4% 24h: shorts still adding and paying. LIT 2.181 (HL), 21% over the 1.80 trigger; HL 24h volume $17.9M (thin). Trapped-side map: no trapped side (0.10), shorts' stops at equal highs 2.2605. Still no Lighter primary source on the cliff. Odds unchanged: hedge tell holds, distance unchanged.",
       "odds": 0.37
+    },
+    {
+      "at": "2026-12-16T06:32:00Z",
+      "note": "06:31Z: HL funding eased to -7.8% APR (from -40.6% at 05:08Z) with HL OI 27.45M LIT (27.39M at 05:08Z): shorts holding, paying much less. LIT 2.154 (HL), +8.6% vs prevDay 1.983, 19.7% over the 1.80 trigger; HL 24h volume $18.1M (thin, under the $20M take bar). narrative_crowded wake read OKX account L/S 0.90. Still no Lighter primary source on the cliff. Odds unchanged: hedge tell fading, distance unchanged.",
+      "odds": 0.37
     }
   ]
 }

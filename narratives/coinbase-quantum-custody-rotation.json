@@ -54,6 +54,11 @@
       "at": "2026-12-16T05:58:00Z",
       "note": "Wire 05:25Z (BigGo Finance via Google News): a 15-year dormant wallet moves $45.8M (about 1,000 BTC) to new addresses ahead of the quantum threat. Two searches found no primary report; the size matches the 1,000 BTC 2011-wallet move already on file, part of December's dormant-coin migration (Bitcoin.com: about 28,431 BTC). Coins to new addresses, not exchanges, and no Coinbase-tagged transfer, so not a tell. BTC 44,763 (HL), pricedIn -0.46%, OI -0.37% since 05Z, inside a failed retest of 45,209. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T06:32:00Z",
+      "note": "Wire 06:05Z (BigGo Finance via Google News): Circle to make core cryptographic keys quantum-resistant by end of March 2027 for USDC infrastructure. One search found Circle's post-quantum roadmap and whitepaper for Arc and USDC (The Block, Cointelegraph, 2026) but no primary source for the March 2027 date, so the date is unconfirmed. Defensive key migration, not an attack and not a Coinbase-tagged transfer, so not a tell. BTC 44,470 (HL) at 06:31Z, funding -11.8% APR, near the 44,420 desk pivot; nothing priced from this wire. Agent API blocked this run, pricedIn not read. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
