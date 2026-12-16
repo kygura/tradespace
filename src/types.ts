@@ -99,6 +99,8 @@ export type Idea = {
   /** The open narratives on this coin (narratives/*.json): for each, whether this idea's side goes with or against the
    * move it expects, its odds and where the crowd leans. Information only: it never changes score, stop or size. */
   narratives?: import("./watch/narratives.ts").IdeaNarratives;
+  /** The coin's 4h volatility compression read (src/volatility.ts): timing only, it never changes score, side, stop or size. */
+  volatility?: { state: import("./volatility.ts").VolState; note: string };
 };
 
 export type Report = {
@@ -115,4 +117,6 @@ export type Report = {
   features: Record<string, Features>;
   /** The higher-timeframe regime this run read (null when daily candles were unavailable). */
   regime?: import("./regime.ts").MarketRegime | null;
+  /** 4h volatility compression per coin (src/volatility.ts); absent when the read was skipped. */
+  volatility?: Record<string, import("./volatility.ts").VolRead>;
 };
