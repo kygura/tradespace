@@ -104,6 +104,11 @@
       "at": "2026-12-16T14:15:00Z",
       "note": "Wire 13:33Z (Investing.com via Google News): Silo Pharma subsidiary QwikAgents signs a post-quantum cryptography deal. A microcap vendor release, not a break of any scheme Bitcoin uses and not a Coinbase-tagged transfer, so not a tell; one search found no primary release, only earlier QwikAgents AMD, NVIDIA and Caylent announcements. Tape: pricedIn since 13Z BTC -0.83% price, +0.2% OI; BTC 43,715 (HL 14:11Z) on the 43,670 PDL stops, funding about +11% APR: session drift, not the headline. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T14:55:00Z",
+      "note": "Wire 14:43Z (Crypto Briefing via Google News): Ethereum reportedly moving to hash-based cryptography. This is the published EF roadmap (leanXMSS hash-based signatures, PQ transactions targeted H1 2027, per ethereum.org), not a break of any deployed scheme and not a Coinbase-tagged transfer, so not a tell. Second wire 14:30Z: Rhino Bitcoin says customer accounts unaffected. Tape: pricedIn since 14Z BTC -0.6% price, +1.58% OI; BTC 43,513 (HL 14:50Z). ETH's 14:15Z -6.7 sigma bar to 1,333 came before the headline, so the wire did not cause it. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
