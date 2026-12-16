@@ -7,7 +7,11 @@
   "odds": 0.25,
   "expectedBy": "2026-12-30",
   "assets": [
-    {"symbol": "BTC", "ifYes": "down", "note": "Internal wallet moves, not sales; risk is misread whale-alert flow in a capitulation regime."}
+    {
+      "symbol": "BTC",
+      "ifYes": "down",
+      "note": "Internal wallet moves, not sales; risk is misread whale-alert flow in a capitulation regime."
+    }
   ],
   "tells": [
     "Whale alerts of large Coinbase-tagged BTC transfers after Dec 16 picked up by news",
@@ -16,6 +20,15 @@
   ],
   "nearing": false,
   "history": [
-    {"at": "2026-12-15T17:37:00Z", "note": "Opened from a wire_shock batch of post-quantum headlines. Coinbase Dec 10 roadmap: rotations from Dec 16, completion around Jan 19 (Cointelegraph, CryptoSlate). Headlines priced nothing so far: BTC -0.34% since 17Z.", "odds": 0.25}
+    {
+      "at": "2026-12-15T17:37:00Z",
+      "note": "Opened from a wire_shock batch of post-quantum headlines. Coinbase Dec 10 roadmap: rotations from Dec 16, completion around Jan 19 (Cointelegraph, CryptoSlate). Headlines priced nothing so far: BTC -0.34% since 17Z.",
+      "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T00:20:00Z",
+      "note": "Wire: a June 2011 address moved its full 1,000 BTC (~$45.8M) into two native SegWit addresses (Bitcoin.com, Cryptonews, Dec 15-16). Not Coinbase-tagged, so not this narrative's tell, but the same quantum-migration flow being read as supply. BTC 44,303 (HL), -3% 24h alongside S&P -1.9% and NVDA -4.6% on HL, so the drop reads as market beta. Odds unchanged.",
+      "odds": 0.25
+    }
   ]
 }
