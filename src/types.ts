@@ -99,7 +99,7 @@ export type Idea = {
   /** The open narratives on this coin (narratives/*.json): for each, whether this idea's side goes with or against the
    * move it expects, its odds and where the crowd leans. Information only: it never changes score, stop or size. */
   narratives?: import("./watch/narratives.ts").IdeaNarratives;
-  /** The coin's 4h volatility compression read (src/volatility.ts): timing only, it never changes score, side, stop or size. */
+  /** The coin's 4h volatility compression read (src/volatility.ts). The gate there decides whether the idea passes; the note never changes score, stop or size. */
   volatility?: { state: import("./volatility.ts").VolState; note: string };
 };
 

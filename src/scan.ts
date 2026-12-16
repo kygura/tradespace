@@ -11,7 +11,7 @@ import { bybitFunding, bybitOiHistory } from "./sources/bybit.ts";
 import { hlCandles, hlContexts, hlFundingHistory } from "./sources/hyperliquid.ts";
 import { okxFunding, okxLiquidations, okxOiHistory } from "./sources/okx.ts";
 import { refreshCycle, type CycleCache } from "./cycle/index.ts";
-import { readVolatility, tagVolatility, VOL_COINS } from "./volatility.ts";
+import { readVolatility, tagVolatility, volGate, VOL_COINS } from "./volatility.ts";
 import { applyRegime, assetRegime, marketRegime, type AssetRegime, type CycleOverlay, type MarketRegime } from "./regime.ts";
 import { binanceSymbol, bybitSymbol } from "./sources/symbols.ts";
 import type { CoinData, FundingQuote, HlCtx, Idea, Report, Venue } from "./types.ts";
@@ -174,7 +174,7 @@ export async function scan(
   const cycle = opts.regime === false ? (prev.cycle ?? null) : await readCycle(prev.cycle ?? null, opts.cycle !== false, f, now, opts.env ?? {}, venues);
   const regime = opts.regime === false ? null : await readRegime(cfg.core.filter((c) => byCoin.has(c)), f, now, cycle?.overlay ?? null, venues);
 
-  // Timing only: the 4h compression read annotates ideas and never reweights them (src/volatility.ts).
+  // The 4h compression read: a note on ideas and the squeeze gate below (src/volatility.ts).
   const volatility = opts.regime === false ? undefined : await readVolatility(VOL_COINS.filter((c) => byCoin.has(c)), f, now, venues);
 
   const sizeDecimals = Object.fromEntries(universe.map((c) => [c, byCoin.get(c)!.szDecimals]).filter(([, v]) => v != null)) as Record<string, number>;
@@ -188,6 +188,7 @@ export async function scan(
   };
   const next: State = { hlOi: { ...prev.hlOi }, sent: prev.sent, ...(cycle ? { cycle } : {}) };
   const candidates: Idea[] = [];
+  const held: Report["watch"] = [];
 
   for (const d of data) {
     const feats = computeFeatures(d, now, prev.hlOi[d.coin]);
@@ -196,13 +197,21 @@ export async function scan(
     report.signals[d.coin] = sigs;
     next.hlOi[d.coin] = { t: now, oi: d.ctx.oi };
     // The regime reweights every idea before the best one per coin is chosen, so location can change the pick.
-    const best = bestIdea(buildIdeas(d.coin, feats, sigs, cfg).map((i) => (regime ? applyRegime(i, regime) : i)), cfg);
+    // The squeeze gate (src/volatility.ts volGate) holds ideas whose setup bets against the 4h volatility read; a held
+    // idea goes to the watchlist with the reason, never silently.
+    const built = buildIdeas(d.coin, feats, sigs, cfg).map((i) => (regime ? applyRegime(i, regime) : i));
+    const passing = built.filter((i) => !volGate(i, volatility));
+    const best = bestIdea(passing, cfg);
     if (best) candidates.push(withNarratives(volatility ? tagVolatility(best, volatility) : best, feats.fundingApr));
+    else {
+      const top = bestIdea(built, cfg);
+      if (top) held.push({ ...(volatility ? tagVolatility(top, volatility) : top), why: volGate(top, volatility)! });
+    }
   }
 
   const picked = selectIdeas(candidates, (c) => report.features[c]?.atr1h ?? 0, prev.sent, now, cfg);
   report.ideas = picked.ideas;
-  report.watch = picked.watch;
+  report.watch = [...picked.watch, ...held].slice(0, 5);
   next.sent = picked.sent;
   return { report, state: next };
 }

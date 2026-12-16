@@ -9,7 +9,8 @@
 //     24 down to 2×ATR first; ETH 28 up, 24 down);
 //   - stretched (BBWP or HV percentile at 95+): volatility then fell (0.63–0.93×), after five days still 1.25–1.4× wider
 //     than average.
-// So this is a timing read for the desk. It annotates ideas and never changes their score, side, stop or size.
+// So it is a timing read with no side. It annotates ideas, and its gate (volGate, below) holds an idea whose setup bets
+// against it: a breakout without a compression or fire, a fade while a break is due. It never changes score, stop or size.
 
 import { hlCandles } from "./sources/hyperliquid.ts";
 import type { Fetch } from "./http.ts";
@@ -210,8 +211,26 @@ export async function readVolatility(coins: string[], f: Fetch, now: number, ven
   return out;
 }
 
-/** The coin's read on an idea, as information: it never changes score, side, stop or size. */
+/** The coin's read on an idea, as a note: it never changes score, side, stop or size (the gate is volGate). */
 export function tagVolatility(i: Idea, reads: Record<string, VolRead>): Idea {
   const r = reads[i.coin];
   return r && r.state !== "normal" ? { ...i, volatility: { state: r.state, note: r.note } } : i;
+}
+
+/** What each setup bets on, for the gate. A breakout setup bets the range breaks, so it needs a compression or a fresh
+ * fire. A fade bets the move reverses, which a break that is due works against, so it is held while one is due. A
+ * sweep reclaim bets on a level, not on volatility, and is left alone. */
+const BREAKOUT: ReadonlySet<Idea["setup"]> = new Set(["short_squeeze_loading", "long_squeeze_loading"]);
+const FADE: ReadonlySet<Idea["setup"]> = new Set(["fade_extension", "flush_reversion", "squeeze_exhaustion"]);
+const BREAK_DUE: ReadonlySet<VolState> = new Set(["compressed", "fired"]);
+
+/** The squeeze gate (his pick, Dec 16: match by setup). Deterministic: null means the idea passes; a string says why it
+ * is held. A coin without a read (not BTC or ETH, or no 4h data this run) is not gated. */
+export function volGate(i: Pick<Idea, "coin" | "setup">, reads: Record<string, VolRead> | undefined): string | null {
+  const r = reads?.[i.coin];
+  if (!r) return null;
+  const due = BREAK_DUE.has(r.state);
+  if (BREAKOUT.has(i.setup) && !due) return `volatility gate: ${i.setup.replace(/_/g, " ")} needs a 4h compression or a fresh fire, the read is ${r.state}`;
+  if (FADE.has(i.setup) && due) return `volatility gate: no fade while a 4h range break is due (${r.state})`;
+  return null;
 }
