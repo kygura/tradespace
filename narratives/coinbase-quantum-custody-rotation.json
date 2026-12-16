@@ -74,6 +74,11 @@
       "at": "2026-12-16T09:20:00Z",
       "note": "Wire 09:05Z (Google News, The Quantum Insider): a study on companies struggling to inventory their cryptographic assets. Enterprise post-quantum readiness survey, defensive, not an attack and not a Coinbase-tagged transfer, so not a tell (one search did not surface the article itself). BTC 44,015 (HL) at 09:15Z, under the 44,404 of the 08:12Z note, on a run of lower 1h highs with funding +11% APR; the slide is tape, not this headline. pricedIn on the headline unread (app API behind the Vercel checkpoint). No rotation transfer seen yet. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T09:30:00Z",
+      "note": "Wire 09:17Z (Memeburn via Google News): BitGo CEO Mike Belshe warns that SHRINCS, the stateful post-quantum signature draft, carries key-state risk on backup rollbacks and argues for stateless schemes (also in Forklog, Crypto-Economy, Cryptobriefing). Design debate on a BIP in review, not an attack and not a Coinbase-tagged transfer, so not a tell. Tape: BTC swept to 43,334 (HL 09Z 1h bar, new 6-day low, under the 43,911 low of 07Z) and marks 43,714 at 09:27Z, -2.1% 24h, HL funding still +8.8% APR, OKX liquidations $1.2M in 1h at 92% longs; ETH 1350.5 low into the 1349 long pocket. The move started before the headline and no cause was found in one search, so it reads as tape, not this wire. pricedIn unread (app API behind the Vercel checkpoint). No rotation transfer seen yet. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
