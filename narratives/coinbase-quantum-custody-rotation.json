@@ -69,6 +69,11 @@
       "at": "2026-12-16T08:15:00Z",
       "note": "Wire batch 07:26Z-08:08Z (Google News): SHRINCS post-quantum signature draft submitted as a BIP (Cryptobriefing, Dec 10; the 'BIP 363' number not confirmed in a primary source), the AnchorWatch audit of it, a recap of BSI's Dec 3 migration guidance, a Scaramucci comment. Defensive or recap, no attack and no Coinbase-tagged transfer, so not a tell. BTC 44,404 (HL) at 08:12Z after a 43,903 low; pricedIn on the 08:08Z headline -0.25% price, -1.19% OI since 08Z. Rotations were due to start today; none seen yet. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T09:20:00Z",
+      "note": "Wire 09:05Z (Google News, The Quantum Insider): a study on companies struggling to inventory their cryptographic assets. Enterprise post-quantum readiness survey, defensive, not an attack and not a Coinbase-tagged transfer, so not a tell (one search did not surface the article itself). BTC 44,015 (HL) at 09:15Z, under the 44,404 of the 08:12Z note, on a run of lower 1h highs with funding +11% APR; the slide is tape, not this headline. pricedIn on the headline unread (app API behind the Vercel checkpoint). No rotation transfer seen yet. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
