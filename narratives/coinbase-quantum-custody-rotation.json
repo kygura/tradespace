@@ -59,6 +59,11 @@
       "at": "2026-12-16T06:32:00Z",
       "note": "Wire 06:05Z (BigGo Finance via Google News): Circle to make core cryptographic keys quantum-resistant by end of March 2027 for USDC infrastructure. One search found Circle's post-quantum roadmap and whitepaper for Arc and USDC (The Block, Cointelegraph, 2026) but no primary source for the March 2027 date, so the date is unconfirmed. Defensive key migration, not an attack and not a Coinbase-tagged transfer, so not a tell. BTC 44,470 (HL) at 06:31Z, funding -11.8% APR, near the 44,420 desk pivot; nothing priced from this wire. Agent API blocked this run, pricedIn not read. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T07:45:00Z",
+      "note": "Wire 07:13Z (SBS via Google News): 'Bitcoin plummets, quantum stocks surge: how AI shook cryptography'. Two searches: Korean coverage of the same story (MTN Dec 6, Bizwatch Dec 11) recaps the Dec 2 NSA/White House statement on AI cryptography research and BTC halving in a month, so it is a recap, not a new shock. No Coinbase-tagged transfer, so not a tell. BTC 44,253 (HL) at 07:40Z after a 43,911 low in the 07Z bar on $3.2M OKX long liqs; HL funding back to -0.8% APR from -6%. Agent API key blocked this run, pricedIn not read. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
