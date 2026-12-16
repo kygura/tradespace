@@ -32,7 +32,7 @@ export function ideaLines(i: Idea): string[] {
     `  ${replayNote(i.setup)}`,
     ...(i.regime ? [`  regime: ${i.regime.note}`] : []),
     ...(i.narratives ? [`  ${i.narratives.note}`] : []),
-    ...(i.volatility ? [`  volatility: ${i.volatility.note}`] : []),
+    ...(i.evidence ? [`  ${i.evidence}`] : i.volatility ? [`  volatility: ${i.volatility.note}`] : []),
   ];
 }
 
@@ -93,7 +93,7 @@ export function ideaAlert(i: Idea): string {
     replayNote(i.setup),
     i.regime?.note,
     i.narratives?.note,
-    i.volatility?.note,
+    i.evidence ?? i.volatility?.note,
   ]
     .filter(Boolean)
     .join(" · ");

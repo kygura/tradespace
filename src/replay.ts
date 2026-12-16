@@ -13,8 +13,6 @@ import { buildIdeas } from "./setups.ts";
 import { detectSignals } from "./signals.ts";
 import { mean } from "./stats.ts";
 import type { Bar, CoinData, Idea } from "./types.ts";
-import { resample } from "./levels.ts";
-import { volGate, volRead, VOL_COINS, VOL_TF_MIN, type VolRead } from "./volatility.ts";
 
 const H = 3_600_000;
 const D = 24 * H;
@@ -35,11 +33,9 @@ export type ReplayParams = {
   /** Bootstrap resamples and seed for the interval. */
   bootstrap: number;
   seed: number;
-  /** Apply the squeeze gate (src/volatility.ts volGate) as the live scan does. */
-  volGate?: boolean;
 };
 
-export const DEFAULT_REPLAY: ReplayParams = { scanHoursUtc: [9, 13, 17, 21], historyDays: 45, horizonH: 72, feePct: 0.15, minClusters: 30, bootstrap: 2000, seed: 7, volGate: true };
+export const DEFAULT_REPLAY: ReplayParams = { scanHoursUtc: [9, 13, 17, 21], historyDays: 45, horizonH: 72, feePct: 0.15, minClusters: 30, bootstrap: 2000, seed: 7 };
 
 export type Outcome = { outcome: "target" | "stop" | "time"; hours: number; grossR: number; netR: number };
 export type Graded = Outcome & { t: number; idea: Idea };
@@ -116,21 +112,8 @@ export function coinDataAt(coin: string, bars: Bar[], t: number, historyDays = D
 }
 
 /** One scan at `t` over the coins that have data: the idea list the live scan would report, and the next `sent`. */
-/** The 4h squeeze read a scan at `t` would have had: closed 4h bars built from the 1h bars before t. */
-export function volReadAt(coin: string, bars: Bar[], t: number): VolRead | null {
-  const span = VOL_TF_MIN * 60_000;
-  const from = lowerBound(bars, t - 60 * D);
-  return volRead(coin, resample(bars.slice(from, lowerBound(bars, t)), span, t));
-}
-
-export function ideasAt(all: Record<string, Bar[]>, t: number, sent: State["sent"], cfg: Config = DEFAULT_CONFIG, historyDays = DEFAULT_REPLAY.historyDays, gate = true): { ideas: Idea[]; sent: State["sent"]; coins: number } {
+export function ideasAt(all: Record<string, Bar[]>, t: number, sent: State["sent"], cfg: Config = DEFAULT_CONFIG, historyDays = DEFAULT_REPLAY.historyDays): { ideas: Idea[]; sent: State["sent"]; coins: number } {
   const candidates: Idea[] = [];
-  const reads: Record<string, VolRead> = {};
-  if (gate)
-    for (const c of VOL_COINS) {
-      const r = all[c] ? volReadAt(c, all[c]!, t) : null;
-      if (r) reads[c] = r;
-    }
   const atrs: Record<string, number> = {};
   let coins = 0;
   for (const [coin, bars] of Object.entries(all)) {
@@ -139,7 +122,7 @@ export function ideasAt(all: Record<string, Bar[]>, t: number, sent: State["sent
     coins++;
     const feats = computeFeatures(d, t);
     atrs[coin] = feats.atr1h ?? 0;
-    const best = bestIdea(buildIdeas(coin, feats, detectSignals(feats, cfg, null), cfg).filter((i) => !volGate(i, reads)), cfg);
+    const best = bestIdea(buildIdeas(coin, feats, detectSignals(feats, cfg, null), cfg), cfg);
     if (best) candidates.push(best);
   }
   const picked = selectIdeas(candidates, (c) => atrs[c] ?? 0, sent, t, cfg);
@@ -184,7 +167,7 @@ export function replay(all: Record<string, Bar[]>, opts: { config?: Config; para
     if (!p.scanHoursUtc.includes(new Date(t).getUTCHours())) continue;
     // Coins whose data stops inside the horizon cannot be graded, so they sit this scan out.
     const live = Object.fromEntries(Object.entries(all).filter(([, b]) => b.length && b.at(-1)!.t >= t + (p.horizonH - 1) * H));
-    const run = ideasAt(live, t, sent, cfg, p.historyDays, p.volGate !== false);
+    const run = ideasAt(live, t, sent, cfg, p.historyDays);
     sent = run.sent;
     if (!run.coins) continue;
     runs.push({ t, ideas: run.ideas });

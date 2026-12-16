@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { tagVolatility, VOL, volGate, volRead, readVolatility, type VolRead } from "../src/volatility.ts";
-import { volReadAt } from "../src/replay.ts";
+import { evidenceLine, tagVolatility, VOL, volRead, readVolatility, withEvidence } from "../src/volatility.ts";
 import { ideaAlert } from "../src/format.ts";
 import type { Bar, Idea } from "../src/types.ts";
 
@@ -95,32 +94,21 @@ describe("volatility compression (4h)", () => {
     expect(venues.volatility).toContain("partial");
   });
 
-  test("the gate matches by setup: breakouts need a compression or fire, fades wait while a break is due", () => {
-    const at = (state: VolRead["state"]): Record<string, VolRead> => ({ BTC: { ...volRead("BTC", bars(QUIET))!, state } });
-    for (const s of ["compressed", "fired"] as const) {
-      expect(volGate({ coin: "BTC", setup: "long_squeeze_loading" }, at(s))).toBeNull();
-      expect(volGate({ coin: "BTC", setup: "fade_extension" }, at(s))).toContain("no fade");
-      expect(volGate({ coin: "BTC", setup: "flush_reversion" }, at(s))).not.toBeNull();
-      expect(volGate({ coin: "BTC", setup: "squeeze_exhaustion" }, at(s))).not.toBeNull();
-    }
-    for (const s of ["normal", "stretched"] as const) {
-      expect(volGate({ coin: "BTC", setup: "short_squeeze_loading" }, at(s))).toContain("needs a 4h compression");
-      expect(volGate({ coin: "BTC", setup: "fade_extension" }, at(s))).toBeNull();
-    }
-    // sweep reclaim bets on a level, never gated; a coin without a read is never gated
-    for (const s of ["compressed", "fired", "normal", "stretched"] as const) expect(volGate({ coin: "BTC", setup: "sweep_reclaim" }, at(s))).toBeNull();
-    expect(volGate({ coin: "SOL", setup: "long_squeeze_loading" }, at("normal"))).toBeNull();
-    expect(volGate({ coin: "BTC", setup: "long_squeeze_loading" }, undefined)).toBeNull();
-  });
-
-  test("the replay builds the same read from 1h bars, using only bars before the scan", () => {
-    const b4 = bars(QUIET);
-    const b1: Bar[] = b4.flatMap((b) => [0, 1, 2, 3].map((k) => ({ t: b.t + k * 3_600_000, o: k ? b.c : b.o, h: b.h, l: b.l, c: b.c, v: 1 })));
-    const t = b4.at(-1)!.t + H4;
-    const r = volReadAt("BTC", b1, t)!;
-    expect(r.at).toBe(b4.at(-1)!.t);
-    // a wild bar at t is not seen
-    const later = [...b1, { t, o: 1, h: 1e9, l: 0.001, c: 1e6, v: 1 }];
-    expect(volReadAt("BTC", later, t)!.bbwp).toBe(r.bbwp);
+  test("the evidence line carries squeeze, live OI, funding and spot vs perp volume, and changes nothing else", () => {
+    const r = { ...volRead("BTC", bars(QUIET))!, volume: { spotZ6h: 2.1, perpZ6h: 0.4, gap: 1.7 } };
+    const f = { oiChg4h: 0.031, oiChg24h: -0.052, oiUsd: 2.4e9, oiSource: "binance" as const, fundingApr: 18, fundingSpreadApr: 9 };
+    const line = evidenceLine(r, f);
+    expect(line).toContain("squeeze 4h compressed");
+    expect(line).toContain("OI 4h +3.1%, 24h -5.2% (binance), $2.40B");
+    expect(line).toContain("funding +18% APR on Hyperliquid, spread 9% across venues");
+    expect(line).toContain("volume 6h z spot 2.1 vs perp 0.4 (gap +1.70)");
+    const unread = evidenceLine({ ...r, volume: undefined }, { ...f, oiChg4h: null, oiChg24h: null, oiSource: null, fundingSpreadApr: null });
+    expect(unread).toContain("OI change unread");
+    expect(unread).toContain("spot/perp volume unread");
+    const idea: Idea = { coin: "BTC", side: "short", setup: "fade_extension", thesis: "", entry: 100, stop: 101, target: 97, rr: 3, invalidation: "", signals: [], score: 2 };
+    const out = withEvidence(idea, { BTC: r }, f as never);
+    expect(out.evidence).toBe(line);
+    expect({ ...out, evidence: undefined, volatility: undefined }).toEqual({ ...idea, evidence: undefined, volatility: undefined });
+    expect(withEvidence({ ...idea, coin: "SOL" }, { BTC: r }, f as never).evidence).toBeUndefined();
   });
 });
