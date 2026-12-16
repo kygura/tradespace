@@ -1,7 +1,7 @@
 // The year of history in Turso (src/history/turso.ts) and its first fill (src/history/backfill.ts).
 import { afterEach, describe, expect, test } from "bun:test";
 import { backfillHistory } from "../src/history/backfill.ts";
-import { OffHistory, TursoHistory, encodeArg, historyFromEnv, historyKeepMs, resetHistory } from "../src/history/turso.ts";
+import { CONFLICT_TRIES, OffHistory, TursoHistory, httpUrl, historyFromEnv, historyKeepMs, resetHistory } from "../src/history/turso.ts";
 import { MemoryKv } from "../src/journal/store.ts";
 import { mergeHistory } from "../src/verdicts/read.ts";
 import { signalRow } from "../src/watch/queue.ts";
@@ -17,7 +17,8 @@ describe("historyFromEnv", () => {
     expect(historyFromEnv({ TURSO_DATABASE_URL: "javascript:alert(1)", TURSO_AUTH_TOKEN: "t" }, { log: () => {} }).on).toBe(false);
     const h = historyFromEnv({ TURSO_DATABASE_URL: "libsql://tradespace-history-me.turso.io", TURSO_AUTH_TOKEN: "t" }) as TursoHistory;
     expect(h.on).toBe(true);
-    expect(h.endpoint).toBe("https://tradespace-history-me.turso.io/v2/pipeline");
+    expect(h.writeMode).toBe("concurrent");
+    expect(httpUrl("turso://tradespace-history-me.aws-eu-west-1.turso.io/")).toBe("https://tradespace-history-me.aws-eu-west-1.turso.io");
   });
 
   test("HISTORY_KEEP is a timeframe: a year by default, 30d to 3y", () => {
@@ -26,18 +27,12 @@ describe("historyFromEnv", () => {
     expect(historyKeepMs({ HISTORY_KEEP: "1d" })).toBe(30 * D);
   });
 
-  test("integers travel as strings, floats as numbers (the API refuses a string float)", () => {
-    expect(encodeArg(null)).toEqual({ type: "null" });
-    expect(encodeArg(3)).toEqual({ type: "integer", value: "3" });
-    expect(encodeArg(0.5)).toEqual({ type: "float", value: 0.5 });
-    expect(encodeArg("a")).toEqual({ type: "text", value: "a" });
-  });
 });
 
 describe("TursoHistory", () => {
-  const make = (fail = false, logs: string[] = []) => {
-    const t = fakeTurso({ fail });
-    return { t, h: new TursoHistory("libsql://db-org.turso.io", "tok", 365 * D, t.f, (m) => logs.push(m)) };
+  const make = (fail = false, logs: string[] = [], o: Parameters<typeof fakeTurso>[0] = {}) => {
+    const t = fakeTurso({ fail, ...o });
+    return { t, h: new TursoHistory("libsql://db-org.turso.io", "tok", 365 * D, t.client, (m) => logs.push(m)) };
   };
   const rec = (id: string, at: string) => ({ id, at, coin: "BTC", kind: "funding_extreme", verdict: "watch", side: "long", pTarget: 0.4, reason: "r" });
 
@@ -50,7 +45,34 @@ describe("TursoHistory", () => {
     expect(back.map((x) => x.id)).toEqual(["b", "a"]);
     expect(back[1]!.reason).toBe("r");
     expect((await h.verdictsSince(Date.parse("2026-12-05T00:00:00Z"))).length).toBe(1);
-    expect(t.auth.every((a) => a === "Bearer tok")).toBe(true);
+    // Writes are concurrent transactions; the schema and reads commit statement by statement.
+    expect(t.modes.filter((m) => m !== "none").every((m) => m === "concurrent")).toBe(true);
+    expect(t.modes).toContain("none");
+  });
+
+  test("a concurrent clash is rolled back and retried; only too many in a row lose the chunk", async () => {
+    const logs: string[] = [];
+    const { t, h } = make(false, logs, { clashes: 2 });
+    await h.verdicts([{ in: rec("a", "2026-12-01T00:00:00Z"), rec: rec("a", "2026-12-01T00:00:00Z") }]);
+    expect(t.db.query("SELECT COUNT(*) AS n FROM verdicts").get()).toEqual({ n: 1 });
+    expect(h.stats.conflicts).toBe(2);
+    expect(h.stats.failures).toBe(0);
+    const worse = make(false, logs, { clashes: CONFLICT_TRIES });
+    await worse.h.verdicts([{ in: rec("b", "2026-12-01T00:00:00Z"), rec: rec("b", "2026-12-01T00:00:00Z") }]);
+    expect(worse.t.db.query("SELECT COUNT(*) AS n FROM verdicts").get()).toEqual({ n: 0 });
+    expect(worse.h.stats.failures).toBe(1);
+  });
+
+  test("a database that refuses concurrent transactions drops to one writer at a time, and says so once", async () => {
+    const logs: string[] = [];
+    const { t, h } = make(false, logs, { noConcurrent: true });
+    await h.verdicts([{ in: rec("a", "2026-12-01T00:00:00Z"), rec: rec("a", "2026-12-01T00:00:00Z") }]);
+    await h.verdicts([{ in: rec("b", "2026-12-02T00:00:00Z"), rec: rec("b", "2026-12-02T00:00:00Z") }]);
+    expect(t.db.query("SELECT COUNT(*) AS n FROM verdicts").get()).toEqual({ n: 2 });
+    expect(h.writeMode).toBe("immediate");
+    expect(t.modes.filter((m) => m === "concurrent").length).toBe(1);
+    expect(logs.filter((l) => l.includes("refuses concurrent")).length).toBe(1);
+    expect(h.stats.failures).toBe(0);
   });
 
   test("a once-only job whose writes fail leaves no marker, so the next run tries again", async () => {
@@ -62,9 +84,12 @@ describe("TursoHistory", () => {
       calls++;
       await h.verdicts([{ in: r, rec: r }]);
     };
-    const orig = t.f;
     let refuse = true;
-    (h as unknown as { fetchFn: typeof fetch }).fetchFn = (async (u: string, i?: RequestInit) => (refuse && String(i?.body).includes("INSERT") && String(i?.body).includes("verdicts") ? new Response("{}", { status: 400 }) : orig(u, i))) as typeof fetch;
+    const orig = t.client.batch;
+    t.client.batch = async (stmts, mode) => {
+      if (refuse && stmts.some((x) => x.sql.startsWith("INSERT OR IGNORE INTO verdicts"))) throw new Error("HTTP error! status: 400");
+      return orig(stmts, mode);
+    };
     expect(await h.once("job", bad)).toBe(false);
     expect(logs.some((l) => l.includes("job failed"))).toBe(true);
     refuse = false;

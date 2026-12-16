@@ -51,7 +51,7 @@ import { parseSectors, sectorCoins, type SectorsFile } from "../watch/sectors.ts
 import { deskHttp, DESK_PREFIX } from "./desk-http.ts";
 import { applySecrets } from "./secrets.ts";
 import { setupPage } from "./setup-page.ts";
-import { configureHistory } from "../history/turso.ts";
+import { TursoHistory, configureHistory } from "../history/turso.ts";
 import { backfillHistory } from "../history/backfill.ts";
 import { chainEveryMin, chainOn, chainTick } from "../chain/index.ts";
 import { LOOPS, OPT_IN_LOOPS, type LoopName } from "./lease.ts";
@@ -379,7 +379,9 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
           await backfillHistory(hist, { kv, stops: stopsCfg ? { store: openStops(), coins: stopsCfg.coins } : null, sectors: sectorCfg && file ? { store: openSectors(), coins: sectorCoins(file) } : null }, say).catch((e) => say(`history: first fill failed (${why(e)})`));
           await hist.maybePrune(Date.now());
           const st = hist.stats;
-          say(`history: ${st.rows} row(s) written in ${st.requests} request(s) since start${st.failures ? `, ${st.failures} failed` : ""}`);
+          const mode = hist instanceof TursoHistory ? `, ${hist.writeMode} writes` : "";
+          const clash = "conflicts" in st && st.conflicts ? `, ${st.conflicts} clash(es) retried` : "";
+          say(`history: ${st.rows} row(s) written in ${st.requests} request(s) since start${mode}${clash}${st.failures ? `, ${st.failures} failed` : ""}`);
         };
         void upkeep();
         historyTimer = setInterval(() => void upkeep(), 60 * 60_000);
