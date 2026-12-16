@@ -139,6 +139,11 @@
       "at": "2026-12-16T20:40:00Z",
       "note": "Wire 20:23Z (bloomingbit via Google News): BTC logs the biggest month-to-date drop among the top 10 tokens as quantum fears resurface. A search finds it is a recap of the Dec 15 quantum selloff (US agencies and tech firms urging a faster PQC switch; BTC low near 50.9K then, about $2B liquidated), not a new event and not a Coinbase-tagged transfer, so not a tell. BTC 43,860 (HL) at 20:38Z, -3.4% vs prevDay 45,406, up from 43,593 at 19:45Z; HL funding +11% APR. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T22:15:00Z",
+      "note": "Wire 21:42Z (Chiang Rai Times via Google News): Thailand AI strategy and PQC planning piece; regional policy commentary in line with the Bank of Thailand and NCSA roadmaps (PQC for new sensitive projects by 2030), no crypto custody event. BTC +0.45% and OI +1.7% since the 21Z bar. Not a tell.",
+      "odds": 0.25
     }
   ]
 }
