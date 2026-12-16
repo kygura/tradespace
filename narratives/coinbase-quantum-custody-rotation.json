@@ -94,6 +94,11 @@
       "at": "2026-12-16T12:05:00Z",
       "note": "Wire 11:57Z (Investing.com via Google News): five stocks to gain from data-center post-quantum cryptography upgrades. Equity stock-picking piece, not an attack, not a Coinbase-tagged transfer, so not a tell; one search did not find the article itself and found no rotation transfer reported for Dec 16. Tape: BTC 43,906 (HL 12:00Z), 11Z 1h rejected the 43,900-44,100 pivot at 44,058 and closed 43,949; pricedIn since 11Z +0.48% price, +0.71% OI; HL funding about -2% APR. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-16T13:40:00Z",
+      "note": "Wire 13:16Z (Yahoo Finance via Google News): 01 Quantum (TSXV:ONE) and qLABS open a US$100,000 'Mythos Challenge' inviting attacks on their post-quantum wrapper. A vendor bounty and promotion (qLABS is preparing a token on Hyperliquid), not a break of any scheme Bitcoin uses and not a Coinbase-tagged transfer, so not a tell; one search found no primary release, only the 2019 01 Communique $100k hack challenge and Anthropic's July Mythos cryptanalysis note. Tape: pricedIn since 13Z BTC -0.42% price, -0.18% OI; BTC 43,896 (HL) at 13:38Z, -4.3% 24h, funding about +1% APR. Nothing priced from it. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
