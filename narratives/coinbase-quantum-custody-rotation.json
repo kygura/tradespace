@@ -164,6 +164,11 @@
       "at": "2026-12-17T02:40:00Z",
       "note": "Wire 02:09Z (Crypto Briefing via Google News): AWS says federal post-quantum standards are deployed. AWS's own pages describe ML-KEM hybrid key exchange rolling out on its endpoints and ML-DSA signing in KMS: defensive migration, not a break of secp256k1 or a custody move. BTC pricedIn -0.3%, OI -1.15% since 02Z, inside the post-squeeze fade. Commentary, not a tell; odds kept.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-17T03:35:00Z",
+      "note": "Wire 03:28Z (Cryptonews.net via Google News): 'New AI method targets Bitcoin cryptography without quantum computers'. Search finds it repeats October-November reporting on a claimed ECC weakness found by AI labs; K33 (Decrypt) and crypto.news say it gives no working method against Bitcoin's signatures. No Coinbase-tagged transfer or rotation update. BTC pricedIn +0.29%, OI -0.02% since 03Z. Commentary, not a tell; odds kept.",
+      "odds": 0.25
     }
   ]
 }

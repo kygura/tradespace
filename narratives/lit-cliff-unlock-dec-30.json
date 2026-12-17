@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "LIT trades under 1.80 (the 4h range low) at any point before Dec 31 2026 as the one-year team and investor lockup ends",
   "expectedBy": "2026-12-31",
-  "odds": 0.22,
+  "odds": 0.2,
   "assets": [
     {
       "symbol": "LIT",
@@ -139,6 +139,11 @@
       "at": "2026-12-17T02:15:00Z",
       "odds": 0.22,
       "note": "02:12Z: LIT 2.3953 (HL), +12% vs prevDay 2.1378, 33% over the 1.80 trigger; 01Z 1h closed 2.3888 over the 24h high 2.3618 (range_break). HL funding -31.6% APR and OI +4.5% 1d into the high: shorts still paying while price runs away. HL 24h volume $18.1M, under the $20M take bar. Price keeps moving away from the trigger with two weeks left. Odds 0.25 to 0.22."
+    },
+    {
+      "at": "2026-12-17T03:35:00Z",
+      "note": "03:30Z: LIT 2.483 (HL), +14% vs prevDay 2.179, 38% over the 1.80 trigger; the 02Z 1h closed 2.4411 over the 24h high 2.3962 (range_break) and 03Z reached 2.487, into the 2.50 round. HL funding -37.7% APR (from -31.6% at 02:12Z) with HL OI +5.3% 24h: shorts still adding and paying into the run, squeeze fuel rather than unlock hedging that works. HL 24h volume $19.2M, still under the $20M take bar. Odds 0.22 to 0.20.",
+      "odds": 0.2
     }
   ]
 }
