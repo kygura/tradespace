@@ -1,6 +1,30 @@
 {
   "items": [
     {
+      "id": "2026-12-17T05:11:54.272Z:desk:LIT:short",
+      "at": "2026-12-17T05:11:54.272Z",
+      "source": "rules",
+      "coin": "LIT",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 2.5,
+      "stop": 2.548057,
+      "targets": [
+        2.1248
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 6.1 (R:R 3.9): Extreme move: 24h +14.2% (+2.1σ), 4h +3.0% (+1.3σ), +2.5σ from the 72h range; Funding -45% APR on Hyperliquid (-1.3σ vs 7d); Funding spread 51% APR across venues",
+      "reason": "rules-only fade_extension score 6.1: Stretched up and already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance above 2.548 (24h high + 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "stop 0.048057 from the entry is under 1 x the 1h ATR 0.0575143 = 0.0575143: noise-sized, widen it to where the idea is wrong"
+    },
+    {
       "id": "propr-nung1btt:TPDR",
       "at": "2026-12-17T02:07:05.150Z",
       "source": "rules",
@@ -1587,5 +1611,5 @@
       "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
     }
   ],
-  "total": 42
+  "total": 43
 }
