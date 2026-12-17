@@ -189,6 +189,11 @@
       "at": "2026-12-17T08:00:00Z",
       "note": "Wire 07:33Z (Bloomberg via Google News): 'Languishing Ether finds rare edge over bitcoin on quantum fears', plus 07:25Z re-run of the Vitalik/Satoshi piece. Search finds it is an ETH/BTC relative-value story (Standard Chartered, Citi notes that the quantum risk is a BTC governance problem), not a break or a Coinbase-tagged transfer. BTC pricedIn +0.35%, OI +0.78% since 07Z, BTC 45,258 (HL); ETH +1.0% vs BTC +1.6% over 24h, so no ETH edge on today's tape. Commentary, not a tell; odds kept.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-17T09:35:00Z",
+      "note": "Wire 09:01Z (Incrypted via Google News): a Bitcoin Core developer assessed the risks of a quantum attack on Bitcoin. One search found no new primary assessment; it fits the ongoing developer debate (BIP 360, SHRINCS reviews) where most Core contributors see no near-term urgency. Commentary, no attack and no Coinbase-tagged transfer, so not a tell. BTC 44,957 (HL) at 09:30Z, +2.7% 24h, funding +4% APR: nothing priced against BTC. pricedIn unread (app API behind the Vercel checkpoint). No rotation transfer reported yet. Odds unchanged.",
+      "odds": 0.25
     }
   ]
 }
