@@ -159,6 +159,11 @@
       "at": "2026-12-17T00:45:00Z",
       "odds": 0.25,
       "note": "Wire 00:18Z-00:27Z (Google News: Howl.Link on NSA post-quantum push, BlackBerry PQC validation, Coinpaper on 919,000 BTC moved off quantum-vulnerable addresses): vendor and policy commentary around CNSA 2.0 milestones (new NSS acquisitions from Jan 1 2027 per secondary explainers), no Coinbase-tagged transfer or rotation update. BTC pricedIn +0.47%, OI +0.15% since 00Z; 44,300 (HL). Not a tell. Odds unchanged."
+    },
+    {
+      "at": "2026-12-17T02:40:00Z",
+      "note": "Wire 02:09Z (Crypto Briefing via Google News): AWS says federal post-quantum standards are deployed. AWS's own pages describe ML-KEM hybrid key exchange rolling out on its endpoints and ML-DSA signing in KMS: defensive migration, not a break of secp256k1 or a custody move. BTC pricedIn -0.3%, OI -1.15% since 02Z, inside the post-squeeze fade. Commentary, not a tell; odds kept.",
+      "odds": 0.25
     }
   ]
 }
