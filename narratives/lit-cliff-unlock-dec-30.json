@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "LIT trades under 1.80 (the 4h range low) at any point before Dec 31 2026 as the one-year team and investor lockup ends",
   "expectedBy": "2026-12-31",
-  "odds": 0.28,
+  "odds": 0.25,
   "assets": [
     {
       "symbol": "LIT",
@@ -129,6 +129,11 @@
       "at": "2026-12-17T00:05:00Z",
       "odds": 0.28,
       "note": "00:01Z: LIT 2.323 (HL), +7.6% vs prevDay 2.1585, 29% over the 1.80 trigger; the 23Z 1h bar closed 2.3135 over the 2.3101 22:30Z high (radar range_break), high 2.3236. HL funding back to -4.1% APR from -24% at 22:57Z and the watch's trapped-side map now reads longs as the crowded side (crowding 0.48): shorts covering into the break rather than hedging the unlock. HL 24h volume $17.1M. Odds 0.30 to 0.28."
+    },
+    {
+      "at": "2026-12-17T00:45:00Z",
+      "odds": 0.25,
+      "note": "00:40Z: LIT 2.337 (HL), +8.5% vs prevDay 2.1536, 30% over the 1.80 trigger; 00Z 1h bar extends the break to 2.3386. HL funding back to -21% APR (from -4% at 00:05Z) with HL OI flat at 28.34M: shorts re-adding, radar narrative_crowded fired on it. Coinlaunch's vesting tracker (unofficial) projects 13.89M LIT on Dec 30, i.e. 1/36 of the 500M team and investor allocation, a linear monthly tranche (about $32M at mark, 1.4% of supply) rather than a lump cliff; no Lighter primary source yet. A smaller first release than the narrative assumed and price still moving away. HL 24h volume $17.3M, under the $20M take bar. Odds 0.28 to 0.25."
     }
   ]
 }
