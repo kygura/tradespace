@@ -1,6 +1,30 @@
 {
   "items": [
     {
+      "id": "2026-12-17T17:00:43.251Z:desk:SOL:short",
+      "at": "2026-12-17T17:00:43.251Z",
+      "source": "rules",
+      "coin": "SOL",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 58.155,
+      "stop": 58.318607,
+      "targets": [
+        55.5155
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 3.3 (R:R 3.8): Extreme move: 24h +8.8% (+2.8σ), 4h +1.2% (+1.2σ), +1.5σ from the 72h range",
+      "reason": "rules-only fade_extension score 3.3: Stretched up and already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance above 58.319 (24h high + 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "stop 0.163607 from the entry is under 1 x the 1h ATR 0.563214 = 0.563214: noise-sized, widen it to where the idea is wrong"
+    },
+    {
       "id": "2026-12-17T05:11:54.272Z:desk:LIT:short",
       "at": "2026-12-17T05:11:54.272Z",
       "source": "rules",
@@ -1611,5 +1635,5 @@
       "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
     }
   ],
-  "total": 43
+  "total": 44
 }
