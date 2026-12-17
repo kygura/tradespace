@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "LIT trades under 1.80 (the 4h range low) at any point before Dec 31 2026 as the one-year team and investor lockup ends",
   "expectedBy": "2026-12-31",
-  "odds": 0.3,
+  "odds": 0.28,
   "assets": [
     {
       "symbol": "LIT",
@@ -124,6 +124,11 @@
       "at": "2026-12-16T23:00:00Z",
       "odds": 0.3,
       "note": "22:57Z: LIT 2.294 (HL), +4.5% vs prevDay 2.196, 27.4% over the 1.80 trigger; held over the 2.2605-2.2676 equal highs after a 3.5 sigma 15m bar at 22:00Z and a 2.3101 high (new 72h high). HL funding back to -24% APR (from -7.3% at 20:38Z) and HL OI 28.41M LIT, up from 28.32M: shorts still adding into the rise, the pro tell holds in form but price keeps moving away from the trigger with 14 days left. HL 24h volume $18.3M. Odds 0.32 to 0.30."
+    },
+    {
+      "at": "2026-12-17T00:05:00Z",
+      "odds": 0.28,
+      "note": "00:01Z: LIT 2.323 (HL), +7.6% vs prevDay 2.1585, 29% over the 1.80 trigger; the 23Z 1h bar closed 2.3135 over the 2.3101 22:30Z high (radar range_break), high 2.3236. HL funding back to -4.1% APR from -24% at 22:57Z and the watch's trapped-side map now reads longs as the crowded side (crowding 0.48): shorts covering into the break rather than hedging the unlock. HL 24h volume $17.1M. Odds 0.30 to 0.28."
     }
   ]
 }

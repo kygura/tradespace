@@ -149,6 +149,11 @@
       "at": "2026-12-16T23:27:00Z",
       "note": "Wire 22:47Z (24/7 Wall St via Google News): Zcash getting quantum protection before Bitcoin. A search finds commentary on Zcash's quantum-recoverability work (Decrypt, ForkLog Dec 2026: BTC devs to present PQC proposals by end of Jan 2027); no Coinbase-tagged transfer or rotation update, so not a tell. BTC pricedIn +0.43%, OI -3.84% since 22Z; 44,152 (HL) under the 44,317-44,428 short pocket. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-17T00:05:00Z",
+      "odds": 0.25,
+      "note": "Wire 23:55Z (Bitcoin.com News via Google News): commentary that a post-quantum migration could strand billions even with node consensus; a search finds the same theme in earlier coverage (BIP-361 freeze debate, devs drafting PQC proposals by end of January), no Coinbase-tagged transfer or rotation update. BTC pricedIn +0.39%, OI -1.06% since 23Z. Not a tell. Odds unchanged."
     }
   ]
 }
