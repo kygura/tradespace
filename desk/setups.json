@@ -1,6 +1,189 @@
 {
   "items": [
     {
+      "id": "propr-nung1btt:TPDR",
+      "at": "2026-12-17T02:07:05.150Z",
+      "source": "rules",
+      "coin": "ETH",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 1400,
+      "stop": 1423.4,
+      "targets": [
+        1389.75
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 3.5 (R:R 0.1): Extreme move: 24h -0.5% (+0.2σ), 4h +2.7% (+2.9σ), +0.5σ from the 72h range",
+      "reason": "rules-only fade_extension score 3.5: Stretched up and already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance above 1423.4 (24h high + 0.5 ATR).",
+      "status": "dry",
+      "accountId": "propr-nung1btt",
+      "accountLabel": "Propr 10K Pro (nung1btt)",
+      "platform": "propr",
+      "qty": 0.0321,
+      "notionalUsd": 44.94,
+      "leverage": 1,
+      "riskUsd": 0.83,
+      "riskPct": 0.01,
+      "rr": 0.3,
+      "ticketId": "TPDR",
+      "expiresAt": "2026-12-17T06:07:05.150Z",
+      "room": {
+        "dailyUsd": 300,
+        "floorUsd": 500,
+        "toTargetUsd": 1200,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 0.3,
+      "riskOfFloorPct": 0.2,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 0.30 (fees in): size 2% at R:R 0.30 (full size from 2)",
+        "stop inside the liquidation buffer at 1x (est. liquidation 2100)",
+        "leverage 1x, margin $44.94 of equity $10000",
+        "room after this loss: daily $299.17, floor $499.17"
+      ],
+      "warnings": [
+        "entry snapped from 1391.65 to the thesis level 1400",
+        "confidence 3/5 (level, catalyst, htf)",
+        "rung R2 (base 3/5 -> R2): 75% of the account's risk",
+        "session window: Asia open (Hong Kong) 37m ago (that hour measured 1.26x a weekday off-window hour's range)",
+        "session window: Asia open (Shanghai) 37m ago (that hour measured 1.26x a weekday off-window hour's range)",
+        "size 2% at R:R 0.30 (full size from 2)"
+      ]
+    },
+    {
+      "id": "breakout-25k-pro:TZ4V",
+      "at": "2026-12-17T02:07:05.150Z",
+      "source": "rules",
+      "coin": "ETH",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 1400,
+      "stop": 1423.4,
+      "targets": [
+        1389.75
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 3.5 (R:R 0.1): Extreme move: 24h -0.5% (+0.2σ), 4h +2.7% (+2.9σ), +0.5σ from the 72h range",
+      "reason": "rules-only fade_extension score 3.5: Stretched up and already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance above 1423.4 (24h high + 0.5 ATR).",
+      "status": "dry",
+      "accountId": "breakout-25k-pro",
+      "accountLabel": "Breakout 25K Pro",
+      "platform": "breakout",
+      "qty": 0.0874,
+      "notionalUsd": 122.36,
+      "leverage": 5,
+      "riskUsd": 2.24,
+      "riskPct": 0.01,
+      "rr": 0.31,
+      "ticketId": "TZ4V",
+      "expiresAt": "2026-12-17T06:07:05.150Z",
+      "room": {
+        "dailyUsd": 734.9,
+        "floorUsd": 746.65,
+        "toTargetUsd": 3503.35,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 0.3,
+      "riskOfFloorPct": 0.3,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 0.31 (fees in): size 2% at R:R 0.31 (full size from 2)",
+        "stop inside the liquidation buffer at 5x (est. liquidation 1540)",
+        "leverage 5x (fixed by firm), margin $24.47 of equity $24496.65",
+        "room after this loss: daily $732.66, floor $744.41"
+      ],
+      "warnings": [
+        "entry snapped from 1391.65 to the thesis level 1400",
+        "confidence 3/5 (level, catalyst, htf)",
+        "rung R2 (base 3/5 -> R2): 75% of the account's risk",
+        "session window: Asia open (Hong Kong) 37m ago (that hour measured 1.26x a weekday off-window hour's range)",
+        "session window: Asia open (Shanghai) 37m ago (that hour measured 1.26x a weekday off-window hour's range)",
+        "size 2% at R:R 0.31 (full size from 2)"
+      ]
+    },
+    {
+      "id": "breakout-10k-pro:T7QD",
+      "at": "2026-12-17T02:07:05.150Z",
+      "source": "rules",
+      "coin": "ETH",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 1400,
+      "stop": 1423.4,
+      "targets": [
+        1389.75
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 3.5 (R:R 0.1): Extreme move: 24h -0.5% (+0.2σ), 4h +2.7% (+2.9σ), +0.5σ from the 72h range",
+      "reason": "rules-only fade_extension score 3.5: Stretched up and already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance above 1423.4 (24h high + 0.5 ATR).",
+      "status": "dry",
+      "accountId": "breakout-10k-pro",
+      "accountLabel": "Breakout 10K Pro",
+      "platform": "breakout",
+      "qty": 0.0348,
+      "notionalUsd": 48.72,
+      "leverage": 5,
+      "riskUsd": 0.89,
+      "riskPct": 0.01,
+      "rr": 0.31,
+      "ticketId": "T7QD",
+      "expiresAt": "2026-12-17T06:07:05.150Z",
+      "room": {
+        "dailyUsd": 293.22,
+        "floorUsd": 273.96,
+        "toTargetUsd": 1426.04,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 0.3,
+      "riskOfFloorPct": 0.3,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 0.31 (fees in): size 2% at R:R 0.31 (full size from 2)",
+        "stop inside the liquidation buffer at 5x (est. liquidation 1540)",
+        "leverage 5x (fixed by firm), margin $9.74 of equity $9773.96",
+        "room after this loss: daily $292.33, floor $273.07"
+      ],
+      "warnings": [
+        "entry snapped from 1391.65 to the thesis level 1400",
+        "confidence 3/5 (level, catalyst, htf)",
+        "rung R2 (base 3/5 -> R2): 75% of the account's risk",
+        "session window: Asia open (Hong Kong) 37m ago (that hour measured 1.26x a weekday off-window hour's range)",
+        "session window: Asia open (Shanghai) 37m ago (that hour measured 1.26x a weekday off-window hour's range)",
+        "size 2% at R:R 0.31 (full size from 2)"
+      ]
+    },
+    {
+      "id": "2026-12-17T01:05:27.075Z:desk:HYPE:short",
+      "at": "2026-12-17T01:05:27.075Z",
+      "source": "rules",
+      "coin": "HYPE",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 65.319,
+      "stop": 65.87925,
+      "targets": [
+        61.929
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 5.6 (R:R 3.8): Extreme move: 24h +5.0% (+1.2σ), 4h +4.8% (+3.2σ), +1.7σ from the 72h range; Funding 34% APR on Hyperliquid (+5.4σ vs 7d)",
+      "reason": "rules-only fade_extension score 5.6: Stretched up and funding crowded the same way; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance above 65.796 (24h high + 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "stop 0.56025 from the entry is under 1 x the 1h ATR 1.095 = 1.095: noise-sized, widen it to where the idea is wrong"
+    },
+    {
       "id": "breakout-25k-pro:TXZJ",
       "at": "2026-12-16T17:12:40.239Z",
       "source": "manual",
@@ -1404,5 +1587,5 @@
       "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
     }
   ],
-  "total": 38
+  "total": 42
 }
