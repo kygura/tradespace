@@ -184,6 +184,11 @@
       "at": "2026-12-17T07:00:00Z",
       "note": "Wire 06:35Z (BigGo Finance via Google News): Vitalik says Satoshi's early BTC can't be recovered with a seed phrase. Search finds this is commentary on seed-derivation ownership proofs (Project Eleven, Decrypt) that exclude pre-2012 wallets: no attack, no Coinbase-tagged transfer or rotation update. BTC pricedIn +0.24%, OI +0.47% since 06Z, BTC 45,246 (HL). Commentary, not a tell; odds kept.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-17T08:00:00Z",
+      "note": "Wire 07:33Z (Bloomberg via Google News): 'Languishing Ether finds rare edge over bitcoin on quantum fears', plus 07:25Z re-run of the Vitalik/Satoshi piece. Search finds it is an ETH/BTC relative-value story (Standard Chartered, Citi notes that the quantum risk is a BTC governance problem), not a break or a Coinbase-tagged transfer. BTC pricedIn +0.35%, OI +0.78% since 07Z, BTC 45,258 (HL); ETH +1.0% vs BTC +1.6% over 24h, so no ETH edge on today's tape. Commentary, not a tell; odds kept.",
+      "odds": 0.25
     }
   ]
 }
