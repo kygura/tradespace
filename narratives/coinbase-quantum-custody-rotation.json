@@ -169,6 +169,11 @@
       "at": "2026-12-17T03:35:00Z",
       "note": "Wire 03:28Z (Cryptonews.net via Google News): 'New AI method targets Bitcoin cryptography without quantum computers'. Search finds it repeats October-November reporting on a claimed ECC weakness found by AI labs; K33 (Decrypt) and crypto.news say it gives no working method against Bitcoin's signatures. No Coinbase-tagged transfer or rotation update. BTC pricedIn +0.29%, OI -0.02% since 03Z. Commentary, not a tell; odds kept.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-17T04:10:00Z",
+      "note": "Wire 03:41Z (Crypto Briefing via Google News): 'AWS says federal post-quantum cryptography standards ready for widespread use' is the same AWS PQC story logged at 02:09Z, re-syndicated: defensive ML-KEM/ML-DSA migration, no break of secp256k1, no Coinbase-tagged rotation. BTC pricedIn +0.82%, OI +0.39% since 03Z, so the tape went the other way. Commentary, not a tell; odds kept.",
+      "odds": 0.25
     }
   ]
 }
