@@ -179,6 +179,11 @@
       "at": "2026-12-17T04:45:00Z",
       "note": "Wire 04:34Z (CryptoRank via Google News): 919,000 BTC moved away from quantum-vulnerable addresses. Search found no primary for the 919K figure; it matches the Chainalysis (Dec 11, >$30B in a week) and Glassnode (593K BTC in ten days) migration reports. Migration progress, no Coinbase-tagged transfer, no sale. BTC 45,155 (HL), +0.04% and OI -0.6% since 04Z: priced nothing. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-17T07:00:00Z",
+      "note": "Wire 06:35Z (BigGo Finance via Google News): Vitalik says Satoshi's early BTC can't be recovered with a seed phrase. Search finds this is commentary on seed-derivation ownership proofs (Project Eleven, Decrypt) that exclude pre-2012 wallets: no attack, no Coinbase-tagged transfer or rotation update. BTC pricedIn +0.24%, OI +0.47% since 06Z, BTC 45,246 (HL). Commentary, not a tell; odds kept.",
+      "odds": 0.25
     }
   ]
 }
