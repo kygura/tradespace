@@ -1,6 +1,365 @@
 {
   "items": [
     {
+      "id": "2026-12-18T17:40:26.879Z:desk:BTC:short",
+      "at": "2026-12-18T17:40:26.879Z",
+      "source": "rules",
+      "coin": "BTC",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 45697,
+      "stop": 46731.75,
+      "targets": [
+        44810
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 4.3 (R:R 0.9): Extreme move: 24h -1.2% (-0.2σ), 4h +3.7% (+3.6σ), +1.3σ from the 72h range",
+      "reason": "rules-only fade_extension score 4.3: Stretched up and already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance above 46731.8 (24h high + 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "a short limit at 45697 is only 0.032% from the mid (45682.5): it must rest at least 0.1% above it"
+    },
+    {
+      "id": "2026-12-18T17:09:36.380Z:desk:SOL:short",
+      "at": "2026-12-18T17:09:36.380Z",
+      "source": "rules",
+      "coin": "SOL",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 56.668,
+      "stop": 58.825643,
+      "targets": [
+        55.551
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 3.6 (R:R 0.5): Extreme move: 24h -2.9% (-0.7σ), 4h +3.4% (+3.0σ), +1.0σ from the 72h range",
+      "reason": "rules-only fade_extension score 3.6: Stretched up and already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance above 58.826 (24h high + 0.5 ATR).",
+      "status": "refused",
+      "accountId": null,
+      "accountLabel": null,
+      "platform": null,
+      "checks": [],
+      "warnings": [],
+      "refusal": "a short limit at 56.668 is only 0.001% from the mid (56.6675): it must rest at least 0.1% above it"
+    },
+    {
+      "id": "propr-nung1btt:TA27",
+      "at": "2026-12-18T15:37:04.204Z",
+      "source": "rules",
+      "coin": "ETH",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 1483,
+      "stop": 1517.239286,
+      "targets": [
+        1403.15
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 3.4 (R:R 1.7): Extreme move: 24h +0.6% (+0.4σ), 4h +2.4% (+2.2σ), +2.1σ from the 72h range; short liquidations $1.3M on OKX over 15 min (94% shorts)",
+      "reason": "rules-only fade_extension score 3.4: Stretched up and already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance above 1517.2 (24h high + 0.5 ATR).",
+      "status": "refused",
+      "accountId": "propr-nung1btt",
+      "accountLabel": "Propr 10K Pro (nung1btt)",
+      "platform": "propr",
+      "qty": 0.676,
+      "notionalUsd": 1002.51,
+      "leverage": 1,
+      "riskUsd": 24.97,
+      "riskPct": 0.25,
+      "rr": 2.09,
+      "ticketId": "TA27",
+      "expiresAt": "2026-12-18T19:37:04.204Z",
+      "room": {
+        "dailyUsd": 299.74,
+        "floorUsd": 488.68,
+        "toTargetUsd": 1211.32,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 8.3,
+      "riskOfFloorPct": 5.1,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 2.09 (fees in)",
+        "stop inside the liquidation buffer at 1x (est. liquidation 2224.5)",
+        "leverage 1x, margin $1002.51 of equity $9988.68",
+        "room after this loss: daily $274.77, floor $463.71"
+      ],
+      "warnings": [
+        "entry snapped from 1474.3 to the thesis level 1483",
+        "confidence 2/5 (level, catalyst)",
+        "rung R1 (base 2/5 -> R1): 50% of the account's risk",
+        "outlier window: ETH liquidation flush 7m ago (medium): ETH $1.3M okx liquidations in 1h, 100% shorts",
+        "outlier window: ETH sigma move 37m ago (high): ETH last 1h bar 5.1σ (+3.0% over 1h), 4.5σ vs BTC (beta 0.92)"
+      ],
+      "refusal": "TA27: a ETH position is already open; entry orders on ETH are already resting; daily-loss limit: the worst case leaves $-236 above the floor, the buffer is $100 (1%); max drawdown: the worst case leaves $53 above the floor, the buffer is $100 (1%)"
+    },
+    {
+      "id": "breakout-25k-pro:TZNV",
+      "at": "2026-12-18T15:37:04.204Z",
+      "source": "rules",
+      "coin": "ETH",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 1483,
+      "stop": 1517.239286,
+      "targets": [
+        1403.15
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 3.4 (R:R 1.7): Extreme move: 24h +0.6% (+0.4σ), 4h +2.4% (+2.2σ), +2.1σ from the 72h range; short liquidations $1.3M on OKX over 15 min (94% shorts)",
+      "reason": "rules-only fade_extension score 3.4: Stretched up and already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance above 1517.2 (24h high + 0.5 ATR).",
+      "status": "dry",
+      "accountId": "breakout-25k-pro",
+      "accountLabel": "Breakout 25K Pro",
+      "platform": "breakout",
+      "qty": 1.6714,
+      "notionalUsd": 2478.69,
+      "leverage": 5,
+      "riskUsd": 61.24,
+      "riskPct": 0.25,
+      "rr": 2.12,
+      "ticketId": "TZNV",
+      "expiresAt": "2026-12-18T19:37:04.204Z",
+      "room": {
+        "dailyUsd": 734.9,
+        "floorUsd": 746.65,
+        "toTargetUsd": 3503.35,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 8.3,
+      "riskOfFloorPct": 8.2,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 2.12 (fees in)",
+        "stop inside the liquidation buffer at 5x (est. liquidation 1631.3)",
+        "leverage 5x (fixed by firm), margin $495.74 of equity $24496.65",
+        "room after this loss: daily $673.66, floor $685.41"
+      ],
+      "warnings": [
+        "entry snapped from 1474.3 to the thesis level 1483",
+        "confidence 2/5 (level, catalyst)",
+        "rung R1 (base 2/5 -> R1): 50% of the account's risk",
+        "outlier window: ETH liquidation flush 7m ago (medium): ETH $1.3M okx liquidations in 1h, 100% shorts",
+        "outlier window: ETH sigma move 37m ago (high): ETH last 1h bar 5.1σ (+3.0% over 1h), 4.5σ vs BTC (beta 0.92)"
+      ]
+    },
+    {
+      "id": "breakout-10k-pro:TVEZ",
+      "at": "2026-12-18T15:37:04.204Z",
+      "source": "rules",
+      "coin": "ETH",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 1483,
+      "stop": 1517.239286,
+      "targets": [
+        1403.15
+      ],
+      "setup": "fade_extension",
+      "trigger": "radar idea fade_extension score 3.4 (R:R 1.7): Extreme move: 24h +0.6% (+0.4σ), 4h +2.4% (+2.2σ), +2.1σ from the 72h range; short liquidations $1.3M on OKX over 15 min (94% shorts)",
+      "reason": "rules-only fade_extension score 3.4: Stretched up and already off the extreme; mean reversion to the 72h midpoint.",
+      "invalidation": "Acceptance above 1517.2 (24h high + 0.5 ATR).",
+      "status": "dry",
+      "accountId": "breakout-10k-pro",
+      "accountLabel": "Breakout 10K Pro",
+      "platform": "breakout",
+      "qty": 0.6669,
+      "notionalUsd": 989.01,
+      "leverage": 5,
+      "riskUsd": 24.43,
+      "riskPct": 0.25,
+      "rr": 2.12,
+      "ticketId": "TVEZ",
+      "expiresAt": "2026-12-18T19:37:04.204Z",
+      "room": {
+        "dailyUsd": 293.22,
+        "floorUsd": 273.96,
+        "toTargetUsd": 1426.04,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 8.3,
+      "riskOfFloorPct": 8.9,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 2.12 (fees in)",
+        "stop inside the liquidation buffer at 5x (est. liquidation 1631.3)",
+        "leverage 5x (fixed by firm), margin $197.8 of equity $9773.96",
+        "room after this loss: daily $268.79, floor $249.53"
+      ],
+      "warnings": [
+        "entry snapped from 1474.3 to the thesis level 1483",
+        "confidence 2/5 (level, catalyst)",
+        "rung R1 (base 2/5 -> R1): 50% of the account's risk",
+        "outlier window: ETH liquidation flush 7m ago (medium): ETH $1.3M okx liquidations in 1h, 100% shorts",
+        "outlier window: ETH sigma move 37m ago (high): ETH last 1h bar 5.1σ (+3.0% over 1h), 4.5σ vs BTC (beta 0.92)"
+      ]
+    },
+    {
+      "id": "propr-nung1btt:TXQH",
+      "at": "2026-12-18T14:04:30.846Z",
+      "source": "rules",
+      "coin": "HYPE",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 63.919,
+      "stop": 66.967089,
+      "targets": [
+        60.615
+      ],
+      "setup": "sweep_reclaim",
+      "trigger": "radar idea sweep_reclaim score 4.2 (R:R 0.6): Funding -14% APR on Hyperliquid (-5.6σ vs 7d); 1d swept equal highs 64.975 by 0.4 ATR, closed back inside; 9 touches; OKX short liquidations $20k in that bar",
+      "reason": "rules-only sweep_reclaim score 4.2: Swept the 1d equal highs 64.975 and closed back below it; the stops over it are cleared, a rejection trades back into the 72h range.",
+      "invalidation": "Trade over the sweep high 66.967 (wick + 0.25 ATR).",
+      "status": "refused",
+      "accountId": "propr-nung1btt",
+      "accountLabel": "Propr 10K Pro (nung1btt)",
+      "platform": "propr",
+      "qty": 2,
+      "notionalUsd": 127.84,
+      "leverage": 1,
+      "riskUsd": 6.33,
+      "riskPct": 0.06,
+      "rr": 1.01,
+      "ticketId": "TXQH",
+      "expiresAt": "2026-12-18T18:04:30.846Z",
+      "room": {
+        "dailyUsd": 299.66,
+        "floorUsd": 488.6,
+        "toTargetUsd": 1211.4,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 2.1,
+      "riskOfFloorPct": 1.3,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 1.01 (fees in): size 25% at R:R 1.01 (full size from 2)",
+        "stop inside the liquidation buffer at 1x (est. liquidation 95.8785)",
+        "leverage 1x, margin $127.84 of equity $9988.6",
+        "room after this loss: daily $293.33, floor $482.27"
+      ],
+      "warnings": [
+        "entry snapped from 63.056 to the 4h level 63.919",
+        "confidence 2/5 (level, catalyst)",
+        "rung R1 (base 2/5 -> R1): 50% of the account's risk",
+        "size 25% at R:R 1.01 (full size from 2)"
+      ],
+      "refusal": "TXQH: daily-loss limit: the worst case leaves $-206 above the floor, the buffer is $100 (1%); max drawdown: the worst case leaves $83 above the floor, the buffer is $100 (1%)"
+    },
+    {
+      "id": "breakout-25k-pro:TAA3",
+      "at": "2026-12-18T14:04:30.846Z",
+      "source": "rules",
+      "coin": "HYPE",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 63.919,
+      "stop": 66.967089,
+      "targets": [
+        60.615
+      ],
+      "setup": "sweep_reclaim",
+      "trigger": "radar idea sweep_reclaim score 4.2 (R:R 0.6): Funding -14% APR on Hyperliquid (-5.6σ vs 7d); 1d swept equal highs 64.975 by 0.4 ATR, closed back inside; 9 touches; OKX short liquidations $20k in that bar",
+      "reason": "rules-only sweep_reclaim score 4.2: Swept the 1d equal highs 64.975 and closed back below it; the stops over it are cleared, a rejection trades back into the 72h range.",
+      "invalidation": "Trade over the sweep high 66.967 (wick + 0.25 ATR).",
+      "status": "dry",
+      "accountId": "breakout-25k-pro",
+      "accountLabel": "Breakout 25K Pro",
+      "platform": "breakout",
+      "qty": 5.01,
+      "notionalUsd": 320.23,
+      "leverage": 3,
+      "riskUsd": 15.8,
+      "riskPct": 0.06,
+      "rr": 1.02,
+      "ticketId": "TAA3",
+      "expiresAt": "2026-12-18T18:04:30.846Z",
+      "room": {
+        "dailyUsd": 734.9,
+        "floorUsd": 746.65,
+        "toTargetUsd": 3503.35,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 2.1,
+      "riskOfFloorPct": 2.1,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 1.02 (fees in): size 26% at R:R 1.02 (full size from 2)",
+        "stop inside the liquidation buffer at 3x (est. liquidation 74.5722)",
+        "leverage 3x (fixed by firm), margin $106.74 of equity $24496.65",
+        "room after this loss: daily $719.1, floor $730.85"
+      ],
+      "warnings": [
+        "entry snapped from 63.056 to the 4h level 63.919",
+        "confidence 2/5 (level, catalyst)",
+        "rung R1 (base 2/5 -> R1): 50% of the account's risk",
+        "size 26% at R:R 1.02 (full size from 2)"
+      ]
+    },
+    {
+      "id": "breakout-10k-pro:TTNB",
+      "at": "2026-12-18T14:04:30.846Z",
+      "source": "rules",
+      "coin": "HYPE",
+      "side": "short",
+      "orderType": "limit",
+      "entry": 63.919,
+      "stop": 66.967089,
+      "targets": [
+        60.615
+      ],
+      "setup": "sweep_reclaim",
+      "trigger": "radar idea sweep_reclaim score 4.2 (R:R 0.6): Funding -14% APR on Hyperliquid (-5.6σ vs 7d); 1d swept equal highs 64.975 by 0.4 ATR, closed back inside; 9 touches; OKX short liquidations $20k in that bar",
+      "reason": "rules-only sweep_reclaim score 4.2: Swept the 1d equal highs 64.975 and closed back below it; the stops over it are cleared, a rejection trades back into the 72h range.",
+      "invalidation": "Trade over the sweep high 66.967 (wick + 0.25 ATR).",
+      "status": "dry",
+      "accountId": "breakout-10k-pro",
+      "accountLabel": "Breakout 10K Pro",
+      "platform": "breakout",
+      "qty": 2,
+      "notionalUsd": 127.84,
+      "leverage": 3,
+      "riskUsd": 6.31,
+      "riskPct": 0.06,
+      "rr": 1.02,
+      "ticketId": "TTNB",
+      "expiresAt": "2026-12-18T18:04:30.846Z",
+      "room": {
+        "dailyUsd": 293.22,
+        "floorUsd": 273.96,
+        "toTargetUsd": 1426.04,
+        "binding": "none"
+      },
+      "riskOfDailyPct": 2.2,
+      "riskOfFloorPct": 2.3,
+      "checks": [
+        "no opposite position on this coin in any desk account",
+        "open trades 0/2",
+        "R:R 1.02 (fees in): size 26% at R:R 1.02 (full size from 2)",
+        "stop inside the liquidation buffer at 3x (est. liquidation 74.5722)",
+        "leverage 3x (fixed by firm), margin $42.61 of equity $9773.96",
+        "room after this loss: daily $286.91, floor $267.65"
+      ],
+      "warnings": [
+        "entry snapped from 63.056 to the 4h level 63.919",
+        "confidence 2/5 (level, catalyst)",
+        "rung R1 (base 2/5 -> R1): 50% of the account's risk",
+        "size 26% at R:R 1.02 (full size from 2)"
+      ]
+    },
+    {
       "id": "2026-12-17T17:00:43.251Z:desk:SOL:short",
       "at": "2026-12-17T17:00:43.251Z",
       "source": "rules",
@@ -1635,5 +1994,5 @@
       "refusal": "entry 0.024369 sits at no real level and none rests within 4% below the mid 0.024369"
     }
   ],
-  "total": 44
+  "total": 52
 }
