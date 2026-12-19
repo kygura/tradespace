@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-18T22:46:39.031Z",
+  "at": "2026-12-19T02:12:08.293Z",
   "accounts": [
     {
       "id": "breakout-10k-pro",
@@ -41,12 +41,12 @@
       "platform": "propr",
       "broker": "propr",
       "enabled": true,
-      "balance": 9944.5,
-      "equity": 9850.26,
+      "balance": 9760.41,
+      "equity": 9760.41,
       "room": {
-        "dailyUsd": 255.01,
-        "floorUsd": 444.5,
-        "toTargetUsd": 1255.5,
+        "dailyUsd": 292.81,
+        "floorUsd": 260.41,
+        "toTargetUsd": 1439.59,
         "binding": "none"
       },
       "openPositions": 0,
