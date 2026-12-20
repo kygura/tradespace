@@ -2,7 +2,8 @@
 // to end, is in test/agent-safety.test.ts ("the order gateway").
 import { describe, expect, test } from "bun:test";
 import type { ProprOrderRequest } from "../src/exec/propr.ts";
-import { entryLimitReasons, fromTrades, limitTradesSince, readLimits, submitOrders, type LimitAccount } from "../src/orders/gateway.ts";
+import { entryLimitReasons, fromTrades, limitTradesSince, readLimits, submitOrders, submitReduce, type LimitAccount } from "../src/orders/gateway.ts";
+import { Glob } from "bun";
 import { LIMITS_DEFAULT } from "../src/journal/limits.ts";
 import { GUARD_KEY } from "../src/guard/propr-guard.ts";
 import { MemoryKv } from "../src/journal/store.ts";
@@ -90,5 +91,25 @@ describe("submitOrders", () => {
   });
   test("an error and the read-back fails too: thrown with a warning to check first", async () => {
     await expect(submitOrders(client(async () => Promise.reject(new Error("504")), async () => Promise.reject(new Error("down"))), "A", req)).rejects.toThrow(/could not be read back: check the account/);
+  });
+});
+
+describe("one gateway", () => {
+  test("submitReduce refuses anything that is not reduce-only, before sending", async () => {
+    let sent = 0;
+    const c = { createOrders: async () => (sent++, []), orders: async () => [] } as never;
+    await expect(submitReduce(c, "A", { orders: [{ intentId: "I", reduceOnly: false }] as unknown as ProprOrderRequest[] })).rejects.toThrow(/reduce-only orders only/);
+    await expect(submitReduce(c, "A", { orders: [] })).rejects.toThrow(/reduce-only orders only/);
+    expect(sent).toBe(0);
+    await submitReduce(c, "A", { orders: [{ intentId: "I", reduceOnly: true }] as unknown as ProprOrderRequest[] });
+    expect(sent).toBe(1);
+  });
+  test("nothing in src/ sends orders to Propr but the gateway", async () => {
+    const callers: string[] = [];
+    for (const f of new Glob("src/**/*.ts").scanSync(".")) {
+      if (f === "src/orders/send.ts" || f === "src/exec/propr.ts") continue;
+      if (/\.createOrders\(/.test(await Bun.file(f).text())) callers.push(f);
+    }
+    expect(callers).toEqual([]);
   });
 });

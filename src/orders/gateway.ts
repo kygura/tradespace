@@ -1,7 +1,7 @@
 // The order gateway: the checks every new entry must pass before it reaches Propr, and the one way orders are sent.
-// Being built one order path at a time (docs/audit-2026-12-20.md, section 7). The agent path (src/core/propr.ts) goes
-// through it, and with it the desk broker and the owner's approvals, which use that path. The executor
-// (src/exec/execute.ts) and the guard (src/guard/propr-guard.ts) still send on their own.
+// Every path that sends goes through it (docs/audit-2026-12-20.md, section 7): the agent path (src/core/propr.ts, and
+// with it the desk broker and the owner's approvals), the executor (src/exec/execute.ts) and the guard's closes
+// (src/guard/propr-guard.ts, reduce lane only). test/gateway.test.ts fails if anything else calls createOrders.
 //
 // The journal limits (src/journal/limits.ts) used to bind only after the fact, through the guard closing trades that
 // broke them. Here they bind before an entry is sent: day stop, losses a day, week stop, cooldown after a loss, a coin
@@ -10,7 +10,6 @@
 //
 // A send that errors can still have reached Propr (a timeout after the venue took the order). submitOrders reads the
 // account's orders back and matches them by intentId before it calls anything "not sent".
-import type { ProprClient, ProprOrderRequest } from "../exec/propr.ts";
 import { GUARD_KEY, cleanGuard, locksFor, lossesFrom, weekStartMs, type AcctState, type Loss } from "../guard/propr-guard.ts";
 import { tierOf } from "../journal/firms.ts";
 import { limitsNow, type Limits } from "../journal/limits.ts";
@@ -88,30 +87,5 @@ export async function readLimits(kv: Kv, accountId: string | null, now: number):
 }
 
 // ---------------------------------------------------------------------------------------------------------- sending
-
-type SendClient = Pick<ProprClient, "createOrders" | "orders">;
-export type Submitted = { rows: Array<Record<string, unknown>>; reconciled: boolean };
-
-/**
- * Send one request (one entry with its stop and targets, or one close). When the send errors, the account's orders are
- * read back: orders carrying this request's intentIds were taken by Propr, and they are returned (reconciled) instead
- * of the error, so the caller never reports as unsent, or sends again, what is already at the venue. Only when none of
- * them is there does the error stand. When the read-back fails too, the original error is thrown with a warning that
- * the orders may have gone through.
- */
-export async function submitOrders(client: SendClient, accountId: string, req: { orderGroupId?: string; orders: ProprOrderRequest[] }): Promise<Submitted> {
-  try {
-    return { rows: await client.createOrders(accountId, req), reconciled: false };
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    const ids = new Set(req.orders.map((o) => o.intentId));
-    let seen: Array<Record<string, unknown>>;
-    try {
-      seen = (await client.orders(accountId)).filter((o) => ids.has(String(o.intentId)));
-    } catch {
-      throw new Error(`${msg} (the orders could not be read back: check the account before sending again)`);
-    }
-    if (!seen.length) throw e instanceof Error ? e : new Error(msg);
-    return { rows: seen, reconciled: true };
-  }
-}
+// In src/orders/send.ts, so the guard can send through it without importing the limits (which import the guard).
+export { submitOrders, submitReduce, type Submitted } from "./send.ts";
