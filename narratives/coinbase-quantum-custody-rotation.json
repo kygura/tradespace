@@ -219,6 +219,11 @@
       "at": "2026-12-20T15:20:00Z",
       "note": "Wire 15:03Z (AD HOC NEWS via Google News): D-Wave +13% on JPMorgan 2027 encryption deadline. The July 1, 2027 PQC target is from Reuters Dec 17 (Dimon to bank CEOs); recycled corporate migration news, not a Coinbase-tagged transfer, so not a tell. BTC 46,262 (HL 15:17Z), pricedIn +0.2% price, -0.78% OI since the 15:00 bar. The 14Z bar fell 2.0% (47,068 to 46,151) on a long flush reversing the 13Z squeeze, not on a Coinbase transfer. Needs BTC under about 44,500 by Dec 30, 3.8% away; odds kept.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-20T16:10:00Z",
+      "note": "Wire 16:00Z (Coinpaper via Google News): Michael Saylor's estimate of how long it would take to hack Bitcoin. One search finds his long-running line (brute force of one key at trillions of years; a credible quantum threat more than a decade out, an upgrade coming first; Cointelegraph, Yahoo Finance): reassuring commentary, no attack and no Coinbase-tagged transfer, so not a tell. BTC 46,370 (HL 16:06Z), -1.7% vs prevDay 47,175, funding about +8% APR; pricedIn unread (agent key not available this run). Needs BTC under about 44,500 by Dec 30, 4.0% away; odds kept.",
+      "odds": 0.16
     }
   ]
 }
