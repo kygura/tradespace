@@ -10,6 +10,8 @@
 //   funding_x       a settlement in the top or bottom 1% of 180 days: fade the paying side.
 //   basis_x         perp premium to spot in the top or bottom 1% of 90 days of hours: fade it.
 //   crowding        24h OI change >= +15% with |24h price change| < 2%: reported as long (raw drift).
+//   *_cont_*        the same squeeze and climax events traded with the move instead of against it, with their own
+//                   stops, because the first run showed fading them lost.
 //
 // One event per type and coin per 72h. For each: count and events a year, signed return at 24h, 72h and 7d against the
 // same side at every hour (baseline), hit rate, t of the excess, the 72h best and worst excursions, the share that ran
@@ -131,6 +133,7 @@ function run(dataDir: string, outDir: string) {
         for (const th of [0.05, 0.08, 0.12]) {
           if (oi24 <= -th && p24 < 0) add(`oi_flush_long_${th * 100}`, i, 1);
           if (oi24 <= -th && p24 > 0) add(`oi_flush_short_${th * 100}`, i, -1);
+          if (oi24 <= -th && p24 > 0) add(`squeeze_cont_long_${th * 100}`, i, 1);
         }
         if (oi24 <= -0.08 && p24 < 0 && lastFund && lastFund.rate < 0) add("oi_flush_neg_funding", i, 1);
         if (oi24 >= 0.15 && Math.abs(p24) < 0.02) add("crowding_long", i, 1);
@@ -140,7 +143,10 @@ function run(dataDir: string, outDir: string) {
           add(z < 0 ? "cascade_long" : "cascade_short", i, z < 0 ? 1 : -1);
           if (z < 0 && basis[i]! <= -0.0005) add("cascade_disc_long", i, 1);
         }
-        if (fut[i]!.qv >= 6 * vMean && oi1 > -0.02) add(z < 0 ? "climax_long" : "climax_short", i, z < 0 ? 1 : -1);
+        if (fut[i]!.qv >= 6 * vMean && oi1 > -0.02) {
+          add(z < 0 ? "climax_long" : "climax_short", i, z < 0 ? 1 : -1);
+          add(z < 0 ? "climax_cont_short" : "climax_cont_long", i, z < 0 ? -1 : 1);
+        }
       }
       const bw = basis.slice(i - 2160 > 0 ? i - 2160 : 0, i).filter(Number.isFinite);
       if (bw.length >= 1000 && Number.isFinite(basis[i]!)) {
