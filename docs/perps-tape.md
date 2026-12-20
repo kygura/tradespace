@@ -21,8 +21,11 @@ read the same numbers.
 - Cached in process: the BTC and ETH read every `TAPE_EVERY` (default `15m`), movers every `TAPE_MOVERS_EVERY`
   (default `1h`). Both are timeframes (`15m`, `1h`, `4h`), parsed like every other timeframe setting.
 - Per read: about 11 public calls per coin (OKX, the relay, Coinbase, Deribit), 2 for movers.
-- Upstash: nothing written or read. The only stored bytes are the short `tape:` part on BTC and ETH ideas in the
-  published run row (about 280 characters per idea).
+- Upstash: the tape writes and reads nothing. The only stored bytes it adds are the short `tape:` part on BTC and ETH
+  ideas in the published run row (about 280 characters per idea).
+- The Fly feed for the other coins (item 1) is read only: `watch:cexfeed` (about 40 KB) when a scan is refused by
+  Binance or Bybit, and `watch:cexfeed:1h` only when its hour moved. The desk keeps both between its 30m scans
+  (document at most once per `RADAR_FEED_MAX_AGE`, 15m); a Vercel cron run reads both once.
 
 ## perps-relay
 
@@ -37,8 +40,10 @@ a Vercel login now (the audit found protection on; checked Dec 20).
 on GitHub's US runners. Binance answers 451 and Bybit 403 to all of them, and nothing parked or rerouted those calls,
 so every run came back without either venue. The funding spread then missed the two largest venues, and OI history
 fell through to Bybit (also blocked) and then OKX. Now, when a direct call fails, BTC and ETH take funding from both
-venues and Binance's hourly OI from the relay. Other coins keep Hyperliquid and OKX, which answer from the US. What it
-adds: the funding spread and OI depth the scan's signals were designed on, for the two coins that matter most.
+venues and Binance's hourly OI from the relay. The relay serves BTC and ETH only, so the other coins read the Fly
+feed (`watch:cexfeed`, written from Frankfurt by `tradespace-radar-watch`): Binance and Bybit funding and the hourly OI
+series, each value used only while fresh (funding 15m, hourly OI 75m). What it adds: the funding spread and OI depth
+the scan's signals were designed on, across the scanned coins.
 
 **2. Options levels for BTC and ETH.** Options positioning pins and repels price around large expiries, and none of it
 reached the desk: intel had a daily BTC-only read the desk never saw. Now: max pain, the call wall above price, the put

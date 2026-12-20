@@ -188,3 +188,48 @@ describe("scan from a US host: Binance and Bybit through perps-relay", () => {
     expect(report.features.BTC!.fundingSpreadApr).toBeCloseTo(5.475, 2);
   });
 });
+
+describe("scan from a US host: the other coins through the Fly feed", () => {
+  test("SOL takes Binance and Bybit from the feed, BTC from the relay; stale values are left out; the hourly doc is read once", async () => {
+    const { scan } = await import("../src/scan.ts");
+    const { DEFAULT_CONFIG } = await import("../src/config.ts");
+    const { createCexFeedReader, CEX_FEED_KEY, CEX_FEED_1H_KEY } = await import("../src/watch/cexfeed.ts");
+    const now = Date.UTC(2026, 10, 13, 18);
+    const at = new Date(now - 5 * 60_000).toISOString();
+    const bars = Array.from({ length: 45 * 24 }, (_, i) => {
+      const t = now - (45 * 24 - i) * H, c = 50 + Math.sin(i / 7);
+      return { t, o: c, h: c + 0.2, l: c - 0.2, c, v: 1 };
+    });
+    const pts = bars.slice(-168).map((b, i) => ({ t: b.t, oi: 1000 + i }));
+    const store: Record<string, unknown> = {
+      [CEX_FEED_KEY]: { v: 1, at, venues: {}, oi1hAt: at, coins: { SOL: { funding: { binance: { apr: 20, at }, bybit: { apr: 12, at: new Date(now - 3 * H).toISOString() } } }, BTC: { funding: { binance: { apr: 99, at } } } } },
+      [CEX_FEED_1H_KEY]: { at, coins: { SOL: { venue: "bybit", points: pts, at } } },
+    };
+    const reads: string[] = [];
+    const kv = { get: async (k: string) => (reads.push(k), store[k] ?? null) };
+    const ctx = (name: string) => ({ markPx: "50", oraclePx: "50", funding: "0.0000125", openInterest: "100", dayNtlVlm: "1e9", prevDayPx: "50", name });
+    const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (x: unknown) => new Response(JSON.stringify(x), { status: 200 });
+      if (url.includes("hyperliquid")) {
+        const body = JSON.parse(String(init?.body));
+        if (body.type === "metaAndAssetCtxs") return json([{ universe: [{ name: "BTC", maxLeverage: 40 }, { name: "SOL", maxLeverage: 20 }] }, [ctx("BTC"), ctx("SOL")]]);
+        if (body.type === "candleSnapshot") return json(bars.map((x) => ({ t: x.t, o: String(x.o), h: String(x.h), l: String(x.l), c: String(x.c), v: "1" })));
+        if (body.type === "fundingHistory") return json([]);
+      }
+      if (url.includes("perps-relay")) return json({ at: now, ccy: "BTC", options: null, binance: { fund: 0.0001, oi: bars.slice(-168).map((b) => [b.t, 1e6]), taker: [] }, bybit: { fund: 0.00005, oi: 1e6 }, errors: [] });
+      return new Response("blocked", { status: 451 });
+    }) as typeof fetch;
+    const cexFeed = createCexFeedReader(kv);
+    const { report } = await scan({ fetch: f, now, config: { ...DEFAULT_CONFIG, core: ["BTC", "SOL"], emergingSlots: 0 }, regime: false, cexFeed });
+    expect(report.venues.feed).toContain("via the Fly feed");
+    expect(report.features.SOL!.oiSource).toBe("bybit");
+    // Hyperliquid 10.95% and Binance 20% from the feed; Bybit's 3h-old value is left out.
+    expect(report.features.SOL!.fundingSpreadApr).toBeCloseTo(9.05, 2);
+    // BTC ignores the feed's 99%: the relay serves it.
+    expect(report.features.BTC!.fundingSpreadApr).toBeCloseTo(5.475, 2);
+    // A second scan inside 15m reads nothing from the store.
+    await scan({ fetch: f, now: now + 60_000, config: { ...DEFAULT_CONFIG, core: ["BTC", "SOL"], emergingSlots: 0 }, regime: false, cexFeed });
+    expect(reads).toEqual([CEX_FEED_KEY, CEX_FEED_1H_KEY]);
+  });
+});
