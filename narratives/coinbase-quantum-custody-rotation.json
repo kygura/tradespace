@@ -209,6 +209,11 @@
       "at": "2026-12-20T11:05:00Z",
       "note": "Wire 10:16Z (Yahoo Finance via Google News): 'Bitcoin records biggest quantum migration, exposure falls below 30%'. Confirmed from Crypto Briefing (Glassnode data): exposed supply down to about 30.3% as about 530,000 BTC moved in six days, over 1M BTC in a month, consistent with custody rotations. First tell (large rotation transfers picked up by news) has shown, so nearing set. The coverage frames it as security migration, not selling, and BTC is 46,331 (HL) with pricedIn -0.26% price and -2.15% OI since the 10:00 bar, funding about -3% APR: no misread sell flow on the tape. Needs BTC under about 44,500 by Dec 30; odds trimmed.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-20T12:15:00Z",
+      "note": "Wire 11:56Z (TipRanks via Google News): Google accelerates quantum security plans to 2029. The 2029 PQC target is from Google's March 25, 2026 blog and Aug 11 Cloud roadmap (page updated Dec 4); recycled corporate migration news, not a Coinbase-tagged transfer or a BTC drop with no other cause, so not a tell. BTC 46,439 (HL), pricedIn +0.23% price and -0.18% OI since the 11:00 bar, funding -5% APR. Needs BTC under about 44,500 by Dec 30; odds kept.",
+      "odds": 0.16
     }
   ]
 }
