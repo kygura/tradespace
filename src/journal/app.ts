@@ -53,6 +53,7 @@ import { planView, researchPlan } from "../research/plan.ts";
 import { createAgentApi, type AgentDeps } from "../agent/api.ts";
 import { briefingText, getBriefing } from "../news/briefing.ts";
 import { getTape, tapeCoins } from "../sources/hl-tape.ts";
+import { cachedDeskSnapshot } from "../sources/desk-snapshot.ts";
 import { InputError } from "../core/risk.ts";
 import { AgentJournal } from "../core/journal.ts";
 import { approveAgentLadder, ladderOutcome } from "../core/propr.ts";
@@ -109,6 +110,8 @@ export type AppDeps = {
   briefing?: { fetch?: typeof fetch; now?: number };
   /** Stand-ins for the public tape (tests): the network and the clock. */
   tape?: { fetch?: typeof fetch; now?: number };
+  /** The desk snapshot's upstream reads (tests); `rubikGapMs` 0 skips the OKX pacing. */
+  snapshot?: { fetch?: typeof fetch; now?: number; rubikGapMs?: number };
   /** The desk's accounts whose balances /api/state shows (tests); default radar/desk-accounts.json. */
   deskAccounts?: () => { accounts: DeskAccount[]; error: string | null };
   /** The monolith (src/server/main.ts): owner-only routes under a prefix (the desk's commands, src/server/desk-http.ts),
@@ -1310,6 +1313,24 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return new Response(JSON.stringify(t), { headers: { "content-type": "application/json", "cache-control": "public, max-age=0, s-maxage=10, stale-while-revalidate=20", "access-control-allow-origin": "*" } });
   }
 
+  /** GET /api/public/desk-snapshot[?coins=BTC,ETH,...][&hours=N]: everything the hourly brief reads from free, keyless
+   * APIs in one reply (src/sources/desk-snapshot.ts): price, funding, OI and its 24h change, OKX liquidations, spot and
+   * perp volume and taker flow per coin, equity structure levels, Fear & Greed, ETF flows and the news briefing, each
+   * field with its source and time. Public data only, nothing from the store; cached a minute at the edge. */
+  async function publicDeskSnapshot(req: Request): Promise<Response> {
+    if (req.method !== "GET") return bad("GET only", 405);
+    const u = new URL(req.url);
+    const h = Number(u.searchParams.get("hours"));
+    const s = await cachedDeskSnapshot(tapeCoins(u.searchParams.get("coins")), {
+      env,
+      fetch: deps.snapshot?.fetch,
+      now: deps.snapshot?.now,
+      rubikGapMs: deps.snapshot?.rubikGapMs,
+      hours: Number.isFinite(h) && h > 0 ? h : 2,
+    });
+    return new Response(JSON.stringify(s), { headers: { "content-type": "application/json", "cache-control": "public, max-age=0, s-maxage=60, stale-while-revalidate=120", "access-control-allow-origin": "*" } });
+  }
+
   /** A scheduled call (CRON_SECRET bearer) for a loop the monolith runs elsewhere: answered "skipped", so Vercel's
    * schedule and the server never both run it. Null: go ahead (no live lease, or this process holds it). */
   async function cronYield(req: Request, path: string): Promise<Response | null> {
@@ -1337,6 +1358,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (path === "/api/public/briefing") return await publicBriefing(req);
       // Live price, funding and OI from Hyperliquid (src/sources/hl-tape.ts): public data only, no key.
       if (path === "/api/public/tape") return await publicTape(req);
+      // The hourly brief's free-API numbers in one call (src/sources/desk-snapshot.ts): public data only, no key.
+      if (path === "/api/public/desk-snapshot") return await publicDeskSnapshot(req);
       const agent = await agentApi(req, path);
       if (agent) return agent;
       const auth = await signIn(req, path);
