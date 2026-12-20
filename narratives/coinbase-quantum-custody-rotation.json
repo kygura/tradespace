@@ -239,6 +239,11 @@
       "at": "2026-12-20T20:52:00Z",
       "note": "Wire 20:39Z (Cryptonews.net via Google News): Tyler Winklevoss celebrates a major Zcash milestone amid Bitcoin quantum fears. One search finds no dated December milestone behind it (earlier Cypherpunk ZEC treasury, mining and ETF items only): promotional ZEC commentary, no attack and no Coinbase-tagged transfer, so not a tell. BTC 46,730 (HL 20:49Z), pricedIn -0.19% price, -0.49% OI since the 20:00 bar; ZEC 677.9 flat on the day. Needs BTC under about 44,500 by Dec 30, 4.8% away; odds kept.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-20T21:05:00Z",
+      "note": "Wire 20:49Z (Cryptonews.net via Google News): Binance and Upbit move 706,000 BTC in the largest quantum migration, plus a Kimchi premium piece. One search: a recap of the Dec 8-10 Binance (about 340K BTC) and Upbit cold-wallet rotations to unexposed addresses (The Block Dec 10, TechTimes Dec 8); the 706K total shows in one outlet only, others give 593K (Glassnode) or 383K. Internal moves, no sales, not Coinbase-tagged, so not a tell. BTC 46,599 (HL 21:02Z), pricedIn -0.47% price, -0.71% OI since the 20:00 bar, the 20Z bar closed 46,571 under 46,651. Needs BTC under about 44,500 by Dec 30, 4.5% away; odds kept.",
+      "odds": 0.16
     }
   ]
 }
