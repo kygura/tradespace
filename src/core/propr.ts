@@ -12,7 +12,7 @@ import { AGENT_SETUP, ProposalStore, proposalTtlMs, tradeMode, type AgentProposa
 import { DEFAULT_EXEC } from "../exec/config.ts";
 import { firmLeverage, readAccount, simulatedAccount } from "../exec/execute.ts";
 import { accountReasons, floorQty } from "../exec/guards.ts";
-import { accountLock as serial } from "../exec/lock.ts";
+import { accountLock, LockBusy } from "../exec/lock.ts";
 import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import { executionItems } from "../exec/format.ts";
 import type { AccountSnapshot, Decision, ExecutionReport } from "../exec/types.ts";
@@ -51,6 +51,14 @@ export type TradeCtx = { env: Env; kv: Kv; journal: AgentJournal; fetch?: Fetch;
 
 /** A refusal the caller can fix (409 over REST): kill switch, session end, missing key... */
 export class Refused extends Error {}
+
+/** The account lock (src/exec/lock.ts), across processes through the store. An entry that finds the account busy
+ * elsewhere is refused with nothing sent; a cancel, close or sweep goes ahead (it cannot add exposure). */
+const entryLock = <T>(ctx: TradeCtx, fn: () => Promise<T>) =>
+  accountLock(ctx.env, fn, { kv: ctx.kv }).catch((e) => {
+    throw e instanceof LockBusy ? new Refused(e.message) : e;
+  });
+const reduceLock = <T>(ctx: TradeCtx, fn: () => Promise<T>) => accountLock(ctx.env, fn, { kv: ctx.kv, reduce: true });
 
 const n = (x: unknown): number | null => {
   const v = typeof x === "string" ? Number(x) : typeof x === "number" ? x : NaN;
@@ -310,7 +318,7 @@ async function market(symbol: string, f: Fetch): Promise<{ mid: number | null; s
 export async function placeLadder(ctx0: TradeCtx, raw: Record<string, unknown>): Promise<LadderResult> {
   const x: LadderInput = parseLadderInput(raw);
   const ctx = await withDesk(ctx0);
-  return x.dry_run ? ladder(ctx, x) : serial(ctx.env, () => ladder(ctx, x));
+  return x.dry_run ? ladder(ctx, x) : entryLock(ctx, () => ladder(ctx, x));
 }
 
 /** The owner approved a queued agent ladder: the ladder path again, live, under the account lock, with the desk's
@@ -322,7 +330,7 @@ export async function approveAgentLadder(ctx0: TradeCtx, p: Pick<AgentProposal, 
   if (!desk.ok) return refused(`${scrub(desk.error)}: nothing sent`);
   const ctx = desk.value;
   // Every throw in ladder() comes before an order is sent (orders and cancels are settled), so it is a refusal.
-  const r = await settle(serial(ctx.env, () => ladder(ctx, x, { approved: { accountId: p.accountId } })));
+  const r = await settle(entryLock(ctx, () => ladder(ctx, x, { approved: { accountId: p.accountId } })));
   return r.ok ? r.value : refused(`${scrub(r.error)}: nothing sent`);
 }
 
@@ -518,7 +526,7 @@ export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
   const orderId = typeof b.order_id === "string" && b.order_id.trim() ? b.order_id.trim() : null;
   const dry = parseDryRun(b.dry_run);
   const conn = liveGate(ctx, dry);
-  return dry ? cancel(ctx, conn, symbol, orderId, dry) : serial(ctx.env, () => cancel(ctx, conn, symbol, orderId, dry));
+  return dry ? cancel(ctx, conn, symbol, orderId, dry) : reduceLock(ctx, () => cancel(ctx, conn, symbol, orderId, dry));
 }
 
 async function cancel(ctx: TradeCtx, conn: Conn, symbol: string, orderId: string | null, dry: boolean) {
@@ -549,7 +557,7 @@ export async function proprClose(ctx: TradeCtx, b: Record<string, unknown>) {
   const side = b.side === "long" || b.side === "short" ? b.side : null;
   const dry = parseDryRun(b.dry_run);
   const conn = liveGate(ctx, dry);
-  return dry ? close(ctx, conn, symbol, side, dry) : serial(ctx.env, () => close(ctx, conn, symbol, side, dry));
+  return dry ? close(ctx, conn, symbol, side, dry) : reduceLock(ctx, () => close(ctx, conn, symbol, side, dry));
 }
 
 async function close(ctx: TradeCtx, conn: Conn, symbol: string, side: "long" | "short" | null, dry: boolean) {
@@ -603,7 +611,7 @@ const SWEEP_KEY = "agent:session-sweep";
 const SWEEP_CATCH_UP_UNTIL = "02:00";
 
 export async function sessionEndSweep(ctx: TradeCtx) {
-  return serial(ctx.env, () => sweep(ctx));
+  return reduceLock(ctx, () => sweep(ctx));
 }
 
 async function sweep(ctx: TradeCtx) {

@@ -355,9 +355,9 @@ type ExecutorOpts = {
 };
 
 /** A live run holds the account's lock (src/exec/lock.ts) from its account read to its last order, like every
- * order-changing agent call: an agent ladder and the scan's executor in one process take turns. */
+ * order-changing agent call. With the store it holds the lease too, so the scan in another process takes its turn. */
 export function runExecutor(opts: ExecutorOpts): Promise<ExecutionReport> {
-  return resolveMode(opts.env).mode === "live" ? accountLock(opts.env, () => execute(opts)) : execute(opts);
+  return resolveMode(opts.env).mode === "live" ? accountLock(opts.env, () => execute(opts), { kv: opts.kv }) : execute(opts);
 }
 
 async function execute(opts: ExecutorOpts): Promise<ExecutionReport> {

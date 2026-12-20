@@ -361,7 +361,7 @@ export async function guardTick(d: TickDeps): Promise<string> {
       try {
         if (a.kind === "close") {
           // Through the order gateway's reduce lane, under the account's lock (src/orders/send.ts, src/exec/lock.ts).
-          const sent = await accountLock({ PROPR_API_URL: d.apiUrl, PROPR_ACCOUNT_ID: v.accountId }, () => submitReduce(client, v.accountId, { orders: [closeRequest(v.accountId, a.pos, now)] }));
+          const sent = await accountLock({ PROPR_API_URL: d.apiUrl, PROPR_ACCOUNT_ID: v.accountId }, () => submitReduce(client, v.accountId, { orders: [closeRequest(v.accountId, a.pos, now)] }), { kv, reduce: true, log: d.log });
           result = sent.reconciled ? "closed (the send errored, Propr has the order)" : "closed";
         } else result = (await client.cancelOrder(v.accountId, a.order.orderId)) ? "cancelled" : "already gone";
       } catch (e) {
