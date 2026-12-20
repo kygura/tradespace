@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-20T13:21:26.405Z",
+  "generated": "2026-12-20T13:26:25.147Z",
   "core": [
     "BTC",
     "ETH",
@@ -22,6 +22,17 @@
   },
   "ranking": [
     {
+      "type": "climax_cont_long",
+      "n": 86,
+      "perYear": 5.8,
+      "excess72h": 0.0245,
+      "t72h": 2.74,
+      "hit72h": 0.57,
+      "mfeP90": 0.2073,
+      "ran3xFor": 0.41,
+      "meanR": 0.21
+    },
+    {
       "type": "oi_flush_long_8",
       "n": 259,
       "perYear": 17.5,
@@ -33,6 +44,17 @@
       "meanR": 0.09
     },
     {
+      "type": "squeeze_cont_long_8",
+      "n": 155,
+      "perYear": 10.5,
+      "excess72h": 0.0165,
+      "t72h": 2.31,
+      "hit72h": 0.55,
+      "mfeP90": 0.1796,
+      "ran3xFor": 0.31,
+      "meanR": 0.16
+    },
+    {
       "type": "oi_flush_long_12",
       "n": 83,
       "perYear": 5.6,
@@ -42,6 +64,17 @@
       "mfeP90": 0.1436,
       "ran3xFor": 0.34,
       "meanR": 0.15
+    },
+    {
+      "type": "squeeze_cont_long_5",
+      "n": 442,
+      "perYear": 29.9,
+      "excess72h": 0.0055,
+      "t72h": 1.71,
+      "hit72h": 0.5,
+      "mfeP90": 0.1266,
+      "ran3xFor": 0.29,
+      "meanR": 0.06
     },
     {
       "type": "basis_low_long",
@@ -86,6 +119,28 @@
       "mfeP90": 0.3258,
       "ran3xFor": 0.38,
       "meanR": 0.05
+    },
+    {
+      "type": "climax_cont_short",
+      "n": 80,
+      "perYear": 5.4,
+      "excess72h": 0.0069,
+      "t72h": 0.75,
+      "hit72h": 0.47,
+      "mfeP90": 0.2035,
+      "ran3xFor": 0.34,
+      "meanR": -0.02
+    },
+    {
+      "type": "squeeze_cont_long_12",
+      "n": 46,
+      "perYear": 3.1,
+      "excess72h": 0.0094,
+      "t72h": 0.7,
+      "hit72h": 0.63,
+      "mfeP90": 0.179,
+      "ran3xFor": 0.37,
+      "meanR": 0.08
     },
     {
       "type": "cascade_long",
@@ -1016,6 +1071,332 @@
           "n": 8,
           "excess72h": -0.0114,
           "meanR": -0.26
+        }
+      }
+    },
+    "climax_cont_long": {
+      "core": {
+        "n": 86,
+        "perYear": 5.8,
+        "24h": {
+          "mean": 0.0102,
+          "median": 0.0044,
+          "hit": 0.52,
+          "baseMean": 0.0004,
+          "baseHit": 0.5,
+          "excess": 0.0098,
+          "t": 1.88
+        },
+        "72h": {
+          "mean": 0.0258,
+          "median": 0.0091,
+          "hit": 0.57,
+          "baseMean": 0.0012,
+          "baseHit": 0.5,
+          "excess": 0.0245,
+          "t": 2.74
+        },
+        "168h": {
+          "mean": 0.0223,
+          "median": 0.0136,
+          "hit": 0.57,
+          "baseMean": 0.0031,
+          "baseHit": 0.5,
+          "excess": 0.0192,
+          "t": 1.46
+        },
+        "excursion72h": {
+          "mfeMedian": 0.0462,
+          "mfeP90": 0.2073,
+          "maeMedian": -0.0287,
+          "maeP10": -0.0927,
+          "ran3xFor": 0.41
+        },
+        "trade": {
+          "n": 84,
+          "meanR": 0.21,
+          "hit": 0.56,
+          "p90R": 1,
+          "t": 2.57
+        }
+      },
+      "check": {
+        "n": 139,
+        "perYear": 8.6,
+        "24h": {
+          "mean": 0.0115,
+          "median": -0.0027,
+          "hit": 0.48,
+          "baseMean": 0.0012,
+          "baseHit": 0.49,
+          "excess": 0.0103,
+          "t": 1.48
+        },
+        "72h": {
+          "mean": 0.0424,
+          "median": 0.0045,
+          "hit": 0.52,
+          "baseMean": 0.0037,
+          "baseHit": 0.47,
+          "excess": 0.0387,
+          "t": 3.01
+        },
+        "168h": {
+          "mean": 0.0734,
+          "median": -0.0201,
+          "hit": 0.44,
+          "baseMean": 0.0094,
+          "baseHit": 0.47,
+          "excess": 0.064,
+          "t": 2.83
+        },
+        "excursion72h": {
+          "mfeMedian": 0.0714,
+          "mfeP90": 0.3521,
+          "maeMedian": -0.057,
+          "maeP10": -0.1338,
+          "ran3xFor": 0.36
+        },
+        "trade": {
+          "n": 114,
+          "meanR": 0.18,
+          "hit": 0.48,
+          "p90R": 1.11,
+          "t": 1.99
+        }
+      },
+      "byCoin": {
+        "BTC": {
+          "n": 34,
+          "72h": 0.0148,
+          "excess72h": 0.0134,
+          "meanR": 0.19
+        },
+        "ETH": {
+          "n": 34,
+          "72h": 0.0194,
+          "excess72h": 0.0188,
+          "meanR": 0.13
+        },
+        "SOL": {
+          "n": 18,
+          "72h": 0.0584,
+          "excess72h": 0.0563,
+          "meanR": 0.43
+        },
+        "XRP": {
+          "n": 47,
+          "72h": 0.0154,
+          "excess72h": 0.0127,
+          "meanR": 0.06
+        },
+        "DOGE": {
+          "n": 51,
+          "72h": 0.0487,
+          "excess72h": 0.0472,
+          "meanR": 0.23
+        },
+        "ZEC": {
+          "n": 33,
+          "72h": 0.0628,
+          "excess72h": 0.0547,
+          "meanR": 0.07
+        },
+        "HYPE": {
+          "n": 8,
+          "72h": 0.0775,
+          "excess72h": 0.0715,
+          "meanR": 0.99
+        }
+      },
+      "byYear": {
+        "2022": {
+          "n": 13,
+          "excess72h": -0.0219,
+          "meanR": -0.18
+        },
+        "2023": {
+          "n": 19,
+          "excess72h": 0.0229,
+          "meanR": 0.18
+        },
+        "2024": {
+          "n": 21,
+          "excess72h": 0.0493,
+          "meanR": 0.36
+        },
+        "2025": {
+          "n": 20,
+          "excess72h": 0.0302,
+          "meanR": 0.21
+        },
+        "2026": {
+          "n": 13,
+          "excess72h": 0.0247,
+          "meanR": 0.41
+        }
+      }
+    },
+    "climax_cont_short": {
+      "core": {
+        "n": 80,
+        "perYear": 5.4,
+        "24h": {
+          "mean": 0.003,
+          "median": 0.004,
+          "hit": 0.54,
+          "baseMean": -0.0004,
+          "baseHit": 0.5,
+          "excess": 0.0034,
+          "t": 0.53
+        },
+        "72h": {
+          "mean": 0.0056,
+          "median": -0.0027,
+          "hit": 0.47,
+          "baseMean": -0.0012,
+          "baseHit": 0.5,
+          "excess": 0.0069,
+          "t": 0.75
+        },
+        "168h": {
+          "mean": 0.0165,
+          "median": 0.007,
+          "hit": 0.55,
+          "baseMean": -0.0031,
+          "baseHit": 0.51,
+          "excess": 0.0196,
+          "t": 1.52
+        },
+        "excursion72h": {
+          "mfeMedian": 0.044,
+          "mfeP90": 0.2035,
+          "maeMedian": -0.0351,
+          "maeP10": -0.1231,
+          "ran3xFor": 0.34
+        },
+        "trade": {
+          "n": 73,
+          "meanR": -0.02,
+          "hit": 0.47,
+          "p90R": 0.69,
+          "t": -0.27
+        }
+      },
+      "check": {
+        "n": 67,
+        "perYear": 4.1,
+        "24h": {
+          "mean": -0.036,
+          "median": -0.0116,
+          "hit": 0.43,
+          "baseMean": -0.0013,
+          "baseHit": 0.51,
+          "excess": -0.0347,
+          "t": -2.62
+        },
+        "72h": {
+          "mean": -0.0729,
+          "median": -0.0205,
+          "hit": 0.46,
+          "baseMean": -0.0041,
+          "baseHit": 0.52,
+          "excess": -0.0688,
+          "t": -3.28
+        },
+        "168h": {
+          "mean": -0.1013,
+          "median": -0.031,
+          "hit": 0.37,
+          "baseMean": -0.0102,
+          "baseHit": 0.53,
+          "excess": -0.0911,
+          "t": -3.06
+        },
+        "excursion72h": {
+          "mfeMedian": 0.0687,
+          "mfeP90": 0.2185,
+          "maeMedian": -0.0854,
+          "maeP10": -0.3966,
+          "ran3xFor": 0.22
+        },
+        "trade": {
+          "n": 53,
+          "meanR": -0.15,
+          "hit": 0.53,
+          "p90R": 0.62,
+          "t": -1.76
+        }
+      },
+      "byCoin": {
+        "BTC": {
+          "n": 29,
+          "72h": -0.0058,
+          "excess72h": -0.0044,
+          "meanR": -0.04
+        },
+        "ETH": {
+          "n": 33,
+          "72h": -0.0036,
+          "excess72h": -0.003,
+          "meanR": -0.05
+        },
+        "SOL": {
+          "n": 18,
+          "72h": 0.041,
+          "excess72h": 0.0431,
+          "meanR": 0.11
+        },
+        "XRP": {
+          "n": 24,
+          "72h": -0.0541,
+          "excess72h": -0.0514,
+          "meanR": -0.17
+        },
+        "DOGE": {
+          "n": 20,
+          "72h": -0.1048,
+          "excess72h": -0.1033,
+          "meanR": -0.26
+        },
+        "ZEC": {
+          "n": 20,
+          "72h": -0.0681,
+          "excess72h": -0.0601,
+          "meanR": 0.09
+        },
+        "HYPE": {
+          "n": 3,
+          "72h": -0.0418,
+          "excess72h": -0.0359,
+          "meanR": -0.33
+        }
+      },
+      "byYear": {
+        "2022": {
+          "n": 12,
+          "excess72h": 0.0726,
+          "meanR": 0.35
+        },
+        "2023": {
+          "n": 14,
+          "excess72h": -0.0206,
+          "meanR": -0.26
+        },
+        "2024": {
+          "n": 11,
+          "excess72h": 0.0102,
+          "meanR": 0.05
+        },
+        "2025": {
+          "n": 22,
+          "excess72h": -0.0118,
+          "meanR": -0.06
+        },
+        "2026": {
+          "n": 21,
+          "excess72h": 0.0055,
+          "meanR": 0.02
         }
       }
     },
@@ -2952,6 +3333,490 @@
           "n": 6,
           "excess72h": 0.0007,
           "meanR": -0.03
+        }
+      }
+    },
+    "squeeze_cont_long_12": {
+      "core": {
+        "n": 46,
+        "perYear": 3.1,
+        "24h": {
+          "mean": -0.0024,
+          "median": -0.0047,
+          "hit": 0.43,
+          "baseMean": 0.0006,
+          "baseHit": 0.49,
+          "excess": -0.003,
+          "t": -0.28
+        },
+        "72h": {
+          "mean": 0.0111,
+          "median": 0.0105,
+          "hit": 0.63,
+          "baseMean": 0.0017,
+          "baseHit": 0.49,
+          "excess": 0.0094,
+          "t": 0.7
+        },
+        "168h": {
+          "mean": 0.0265,
+          "median": 0.0072,
+          "hit": 0.57,
+          "baseMean": 0.0044,
+          "baseHit": 0.49,
+          "excess": 0.0222,
+          "t": 0.97
+        },
+        "excursion72h": {
+          "mfeMedian": 0.0489,
+          "mfeP90": 0.179,
+          "maeMedian": -0.0393,
+          "maeP10": -0.1186,
+          "ran3xFor": 0.37
+        },
+        "trade": {
+          "n": 36,
+          "meanR": 0.08,
+          "hit": 0.61,
+          "p90R": 0.53,
+          "t": 0.99
+        }
+      },
+      "check": {
+        "n": 111,
+        "perYear": 6.9,
+        "24h": {
+          "mean": 0.0005,
+          "median": -0.0022,
+          "hit": 0.47,
+          "baseMean": 0.0017,
+          "baseHit": 0.49,
+          "excess": -0.0011,
+          "t": -0.17
+        },
+        "72h": {
+          "mean": 0.0109,
+          "median": 0.0063,
+          "hit": 0.56,
+          "baseMean": 0.0051,
+          "baseHit": 0.48,
+          "excess": 0.0058,
+          "t": 0.68
+        },
+        "168h": {
+          "mean": 0.0148,
+          "median": 0.0014,
+          "hit": 0.52,
+          "baseMean": 0.0126,
+          "baseHit": 0.48,
+          "excess": 0.0022,
+          "t": 0.17
+        },
+        "excursion72h": {
+          "mfeMedian": 0.0601,
+          "mfeP90": 0.1969,
+          "maeMedian": -0.0594,
+          "maeP10": -0.1421,
+          "ran3xFor": 0.26
+        },
+        "trade": {
+          "n": 84,
+          "meanR": 0.02,
+          "hit": 0.51,
+          "p90R": 0.66,
+          "t": 0.32
+        }
+      },
+      "byCoin": {
+        "BTC": {
+          "n": 6,
+          "72h": 0.0052,
+          "excess72h": 0.0038,
+          "meanR": 0.06
+        },
+        "ETH": {
+          "n": 9,
+          "72h": 0.0089,
+          "excess72h": 0.0083,
+          "meanR": 0.08
+        },
+        "SOL": {
+          "n": 31,
+          "72h": 0.0129,
+          "excess72h": 0.0108,
+          "meanR": 0.09
+        },
+        "XRP": {
+          "n": 23,
+          "72h": 0.0229,
+          "excess72h": 0.0202,
+          "meanR": 0.3
+        },
+        "DOGE": {
+          "n": 30,
+          "72h": -0.0128,
+          "excess72h": -0.0144,
+          "meanR": -0.09
+        },
+        "ZEC": {
+          "n": 55,
+          "72h": 0.0201,
+          "excess72h": 0.0121,
+          "meanR": -0.02
+        },
+        "HYPE": {
+          "n": 3,
+          "72h": -0.0128,
+          "excess72h": -0.0187,
+          "meanR": -0.21
+        }
+      },
+      "byYear": {
+        "2022": {
+          "n": 15,
+          "excess72h": -0.0426,
+          "meanR": -0.12
+        },
+        "2023": {
+          "n": 23,
+          "excess72h": 0.0345,
+          "meanR": 0.21
+        },
+        "2024": {
+          "n": 6,
+          "excess72h": 0.0649,
+          "meanR": 0.19
+        },
+        "2025": {
+          "n": 2,
+          "excess72h": -0.0562,
+          "meanR": -1.01
+        }
+      }
+    },
+    "squeeze_cont_long_5": {
+      "core": {
+        "n": 442,
+        "perYear": 29.9,
+        "24h": {
+          "mean": -0.001,
+          "median": -0.0013,
+          "hit": 0.47,
+          "baseMean": 0.0005,
+          "baseHit": 0.5,
+          "excess": -0.0015,
+          "t": -0.74
+        },
+        "72h": {
+          "mean": 0.007,
+          "median": 0.0007,
+          "hit": 0.5,
+          "baseMean": 0.0015,
+          "baseHit": 0.5,
+          "excess": 0.0055,
+          "t": 1.71
+        },
+        "168h": {
+          "mean": 0.008,
+          "median": -0.0007,
+          "hit": 0.49,
+          "baseMean": 0.0037,
+          "baseHit": 0.49,
+          "excess": 0.0043,
+          "t": 0.84
+        },
+        "excursion72h": {
+          "mfeMedian": 0.0393,
+          "mfeP90": 0.1266,
+          "maeMedian": -0.0364,
+          "maeP10": -0.0956,
+          "ran3xFor": 0.29
+        },
+        "trade": {
+          "n": 414,
+          "meanR": 0.06,
+          "hit": 0.5,
+          "p90R": 0.74,
+          "t": 1.88
+        }
+      },
+      "check": {
+        "n": 637,
+        "perYear": 39.4,
+        "24h": {
+          "mean": 0.0043,
+          "median": 0.001,
+          "hit": 0.52,
+          "baseMean": 0.0015,
+          "baseHit": 0.49,
+          "excess": 0.0028,
+          "t": 1.3
+        },
+        "72h": {
+          "mean": 0.0096,
+          "median": -0.0005,
+          "hit": 0.5,
+          "baseMean": 0.0047,
+          "baseHit": 0.48,
+          "excess": 0.0048,
+          "t": 1.18
+        },
+        "168h": {
+          "mean": 0.015,
+          "median": -0.0056,
+          "hit": 0.48,
+          "baseMean": 0.0117,
+          "baseHit": 0.48,
+          "excess": 0.0032,
+          "t": 0.52
+        },
+        "excursion72h": {
+          "mfeMedian": 0.0525,
+          "mfeP90": 0.1507,
+          "maeMedian": -0.0492,
+          "maeP10": -0.1284,
+          "ran3xFor": 0.27
+        },
+        "trade": {
+          "n": 584,
+          "meanR": 0.04,
+          "hit": 0.48,
+          "p90R": 0.72,
+          "t": 1.21
+        }
+      },
+      "byCoin": {
+        "BTC": {
+          "n": 128,
+          "72h": 0.0042,
+          "excess72h": 0.0027,
+          "meanR": 0.03
+        },
+        "ETH": {
+          "n": 129,
+          "72h": 0.0033,
+          "excess72h": 0.0028,
+          "meanR": 0.05
+        },
+        "SOL": {
+          "n": 185,
+          "72h": 0.0115,
+          "excess72h": 0.0094,
+          "meanR": 0.09
+        },
+        "XRP": {
+          "n": 150,
+          "72h": 0.0175,
+          "excess72h": 0.0147,
+          "meanR": 0.14
+        },
+        "DOGE": {
+          "n": 184,
+          "72h": 0.0004,
+          "excess72h": -0.0012,
+          "meanR": -0.04
+        },
+        "ZEC": {
+          "n": 253,
+          "72h": 0.015,
+          "excess72h": 0.007,
+          "meanR": 0.05
+        },
+        "HYPE": {
+          "n": 50,
+          "72h": -0.0077,
+          "excess72h": -0.0136,
+          "meanR": -0.01
+        }
+      },
+      "byYear": {
+        "2022": {
+          "n": 129,
+          "excess72h": -0.0063,
+          "meanR": -0.02
+        },
+        "2023": {
+          "n": 126,
+          "excess72h": 0.0192,
+          "meanR": 0.19
+        },
+        "2024": {
+          "n": 83,
+          "excess72h": 0.0161,
+          "meanR": 0.1
+        },
+        "2025": {
+          "n": 66,
+          "excess72h": -0.0006,
+          "meanR": 0.03
+        },
+        "2026": {
+          "n": 38,
+          "excess72h": -0.0121,
+          "meanR": -0.18
+        }
+      }
+    },
+    "squeeze_cont_long_8": {
+      "core": {
+        "n": 155,
+        "perYear": 10.5,
+        "24h": {
+          "mean": 0.0017,
+          "median": 0.0036,
+          "hit": 0.58,
+          "baseMean": 0.0006,
+          "baseHit": 0.5,
+          "excess": 0.0011,
+          "t": 0.27
+        },
+        "72h": {
+          "mean": 0.0182,
+          "median": 0.0059,
+          "hit": 0.55,
+          "baseMean": 0.0016,
+          "baseHit": 0.49,
+          "excess": 0.0165,
+          "t": 2.31
+        },
+        "168h": {
+          "mean": 0.0285,
+          "median": 0.0135,
+          "hit": 0.58,
+          "baseMean": 0.0041,
+          "baseHit": 0.49,
+          "excess": 0.0244,
+          "t": 2.3
+        },
+        "excursion72h": {
+          "mfeMedian": 0.0474,
+          "mfeP90": 0.1796,
+          "maeMedian": -0.0374,
+          "maeP10": -0.1169,
+          "ran3xFor": 0.31
+        },
+        "trade": {
+          "n": 139,
+          "meanR": 0.16,
+          "hit": 0.55,
+          "p90R": 1,
+          "t": 2.62
+        }
+      },
+      "check": {
+        "n": 297,
+        "perYear": 18.4,
+        "24h": {
+          "mean": 0.0052,
+          "median": 0.0006,
+          "hit": 0.52,
+          "baseMean": 0.0017,
+          "baseHit": 0.49,
+          "excess": 0.0035,
+          "t": 0.97
+        },
+        "72h": {
+          "mean": 0.0141,
+          "median": 0.0023,
+          "hit": 0.52,
+          "baseMean": 0.0051,
+          "baseHit": 0.48,
+          "excess": 0.009,
+          "t": 1.5
+        },
+        "168h": {
+          "mean": 0.022,
+          "median": 0,
+          "hit": 0.49,
+          "baseMean": 0.0127,
+          "baseHit": 0.48,
+          "excess": 0.0093,
+          "t": 0.96
+        },
+        "excursion72h": {
+          "mfeMedian": 0.0578,
+          "mfeP90": 0.1776,
+          "maeMedian": -0.0496,
+          "maeP10": -0.1451,
+          "ran3xFor": 0.29
+        },
+        "trade": {
+          "n": 256,
+          "meanR": 0.07,
+          "hit": 0.51,
+          "p90R": 0.91,
+          "t": 1.77
+        }
+      },
+      "byCoin": {
+        "BTC": {
+          "n": 35,
+          "72h": 0.0163,
+          "excess72h": 0.0148,
+          "meanR": 0.23
+        },
+        "ETH": {
+          "n": 34,
+          "72h": 0.0085,
+          "excess72h": 0.0079,
+          "meanR": 0.08
+        },
+        "SOL": {
+          "n": 86,
+          "72h": 0.0228,
+          "excess72h": 0.0207,
+          "meanR": 0.16
+        },
+        "XRP": {
+          "n": 59,
+          "72h": 0.026,
+          "excess72h": 0.0232,
+          "meanR": 0.2
+        },
+        "DOGE": {
+          "n": 79,
+          "72h": 0.0045,
+          "excess72h": 0.003,
+          "meanR": 0.01
+        },
+        "ZEC": {
+          "n": 143,
+          "72h": 0.0168,
+          "excess72h": 0.0087,
+          "meanR": 0.07
+        },
+        "HYPE": {
+          "n": 16,
+          "72h": -0.0058,
+          "excess72h": -0.0117,
+          "meanR": -0.05
+        }
+      },
+      "byYear": {
+        "2022": {
+          "n": 58,
+          "excess72h": -0.011,
+          "meanR": -0.05
+        },
+        "2023": {
+          "n": 60,
+          "excess72h": 0.0401,
+          "meanR": 0.35
+        },
+        "2024": {
+          "n": 20,
+          "excess72h": 0.0376,
+          "meanR": 0.13
+        },
+        "2025": {
+          "n": 11,
+          "excess72h": 0.0042,
+          "meanR": 0.2
+        },
+        "2026": {
+          "n": 6,
+          "excess72h": -0.0007,
+          "meanR": -0.18
         }
       }
     }
