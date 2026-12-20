@@ -86,5 +86,24 @@ export function detectSignals(f: Features, cfg: Config, liq: LiqSummary | null):
     ].filter(Boolean);
     out.push({ kind: "liquidity_sweep", source: "flow", z: sw.side === "high" ? sw.depthAtr : -sw.depthAtr, text: bits.join("; ") });
   }
+
+  // Trend signals (src/auction.ts): a channel break out of value, or a daily trend pulled back into yesterday's value.
+  // Their z is a fixed base plus how far the close cleared the level in ATRs, so a trend setup ranks next to the
+  // stretch-based fades instead of losing to them by construction; the replay decides whether that base is right.
+  for (const b of [f.auction?.breakout1d, f.auction?.breakout4h]) {
+    if (!b) continue;
+    const clear = Math.abs(b.close - b.level) / b.atr;
+    const base = b.tf === "1D" ? 2.5 : 2;
+    const sign = b.side === "long" ? 1 : -1;
+    const bal = b.balance ? `, after ${BALANCE_TEXT} of overlapping value (${px(b.balance.lo)} to ${px(b.balance.hi)})` : "";
+    out.push({ kind: "range_breakout", source: "price", z: sign * (base + clear), text: `${b.tf} close ${px(b.close)} past the ${b.side === "long" ? "20-bar high" : "20-bar low"} and outside value (POC ${px(b.value.poc)})${bal}` });
+  }
+  const pb = f.auction?.pullback;
+  if (pb) {
+    const up = pb.trend.side === "long";
+    out.push({ kind: "trend_pullback", source: "price", z: up ? 2 : -2, text: `Daily trend ${up ? "up" : "down"} (past the 20-day midpoint ${px(pb.trend.mid)}), price back in yesterday's value ${px(pb.value.val)} to ${px(pb.value.vah)}` });
+  }
   return out;
 }
+
+const BALANCE_TEXT = "three days";
