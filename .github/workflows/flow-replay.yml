@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches: [claude/project-thread-102r43]
-    paths: [backtest/flow-replay/**, src/auction.ts, src/setups.ts, .github/workflows/flow-replay.yml]
+    paths: [backtest/flow-replay/replay.ts, backtest/flow-replay/fetch.sh, src/auction.ts, src/setups.ts, .github/workflows/flow-replay.yml]
 
 permissions:
   contents: write

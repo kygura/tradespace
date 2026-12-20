@@ -1,0 +1,346 @@
+{
+  "generated": "2026-12-20T13:49:37.512Z",
+  "sources": [
+    "fomc: 40 dates, 40 found on the Fed page",
+    "cpi 2022: page missing",
+    "cpi 2023: page missing",
+    "cpi 2024: page missing",
+    "cpi 2025: page missing",
+    "cpi 2026: page missing",
+    "strategy: missing",
+    "farside-btc.html: 754 days from 2024-01-11",
+    "farside-eth.html: 616 days from 2024-07-23"
+  ],
+  "alone": {
+    "fomc": {
+      "core": {
+        "events": 39,
+        "size24hVsNormal": 1.6,
+        "after72hExcess": -0.0039,
+        "afterT": -0.3,
+        "before72hExcess": -0.0055,
+        "beforeT": -0.53,
+        "up72h": 0.44
+      },
+      "check": {
+        "events": 39,
+        "size24hVsNormal": 1.33,
+        "after72hExcess": 0.0084,
+        "afterT": 0.58,
+        "before72hExcess": -0.0061,
+        "beforeT": -0.56,
+        "up72h": 0.47
+      }
+    },
+    "cpi": {
+      "core": null,
+      "check": null
+    },
+    "expiry_monthly": {
+      "core": {
+        "events": 40,
+        "size24hVsNormal": 0.92,
+        "after72hExcess": -0.004,
+        "afterT": -0.44,
+        "before72hExcess": 0.0024,
+        "beforeT": 0.27,
+        "up72h": 0.42
+      },
+      "check": {
+        "events": 40,
+        "size24hVsNormal": 1.04,
+        "after72hExcess": 0.0044,
+        "afterT": 0.32,
+        "before72hExcess": -0.0026,
+        "beforeT": -0.29,
+        "up72h": 0.49
+      }
+    },
+    "expiry_quarterly": {
+      "core": {
+        "events": 20,
+        "size24hVsNormal": 0.66,
+        "after72hExcess": 0.0176,
+        "afterT": 2.2,
+        "before72hExcess": -0.0098,
+        "beforeT": -1.05,
+        "up72h": 0.6
+      },
+      "check": {
+        "events": 20,
+        "size24hVsNormal": 0.65,
+        "after72hExcess": 0.0052,
+        "afterT": 0.51,
+        "before72hExcess": -0.0051,
+        "beforeT": -0.6,
+        "up72h": 0.59
+      }
+    },
+    "strategy_8k": {
+      "btc": null,
+      "core": null
+    },
+    "btc_etf_inflow_top10": {
+      "btc": {
+        "events": 70,
+        "size24hVsNormal": 0.81,
+        "after72hExcess": 0.0034,
+        "afterT": 0.61,
+        "before72hExcess": 0.0493,
+        "beforeT": 9.48,
+        "up72h": 0.51
+      },
+      "core": {
+        "events": 70,
+        "size24hVsNormal": 0.84,
+        "after72hExcess": 0.0034,
+        "afterT": 0.51,
+        "before72hExcess": 0.0517,
+        "beforeT": 8.15,
+        "up72h": 0.5
+      }
+    },
+    "btc_etf_outflow_bottom10": {
+      "btc": {
+        "events": 73,
+        "size24hVsNormal": 1.02,
+        "after72hExcess": -0.0055,
+        "afterT": -1.09,
+        "before72hExcess": -0.0358,
+        "beforeT": -9.08,
+        "up72h": 0.45
+      },
+      "core": {
+        "events": 73,
+        "size24hVsNormal": 0.99,
+        "after72hExcess": -0.0041,
+        "afterT": -0.6,
+        "before72hExcess": -0.0453,
+        "beforeT": -8.53,
+        "up72h": 0.47
+      }
+    },
+    "eth_etf_inflow_top10": {
+      "eth": {
+        "events": 55,
+        "size24hVsNormal": 1.09,
+        "after72hExcess": -0.0027,
+        "afterT": -0.32,
+        "before72hExcess": 0.0559,
+        "beforeT": 5.29,
+        "up72h": 0.45
+      }
+    },
+    "eth_etf_outflow_bottom10": {
+      "eth": {
+        "events": 59,
+        "size24hVsNormal": 0.93,
+        "after72hExcess": -0.0064,
+        "afterT": -0.83,
+        "before72hExcess": -0.0458,
+        "beforeT": -7.63,
+        "up72h": 0.32
+      }
+    },
+    "funding_settlement_hour": {
+      "hours": 16419,
+      "meanSettle": -0.0001,
+      "meanOther": 0.00003,
+      "t": -1.88
+    }
+  },
+  "conditioning": {
+    "climax_cont_long": {
+      "n": 225,
+      "excess72h": 0.0336,
+      "macro_in_last_72h": {
+        "yes": {
+          "n": 17,
+          "excess72h": 0.0454,
+          "t": 1.07
+        },
+        "no": {
+          "n": 208,
+          "excess72h": 0.0326,
+          "t": 3.75
+        }
+      },
+      "macro_in_next_72h": {
+        "yes": {
+          "n": 15,
+          "excess72h": 0.0062,
+          "t": 0.26
+        },
+        "no": {
+          "n": 210,
+          "excess72h": 0.0355,
+          "t": 3.91
+        }
+      },
+      "expiry_within_72h": {
+        "yes": {
+          "n": 35,
+          "excess72h": 0.0441,
+          "t": 1.4
+        },
+        "no": {
+          "n": 190,
+          "excess72h": 0.0317,
+          "t": 3.73
+        }
+      },
+      "strategy_8k_last_7d": {
+        "yes": {
+          "n": 0,
+          "excess72h": null,
+          "t": null
+        },
+        "no": {
+          "n": 225,
+          "excess72h": 0.0336,
+          "t": 3.89
+        }
+      },
+      "etf_last_day_inflow": {
+        "yes": {
+          "n": 24,
+          "excess72h": 0.0296,
+          "t": 2.23
+        },
+        "no": {
+          "n": 15,
+          "excess72h": 0.0049,
+          "t": 0.27
+        }
+      }
+    },
+    "oi_flush_long_12": {
+      "n": 295,
+      "excess72h": 0.0211,
+      "macro_in_last_72h": {
+        "yes": {
+          "n": 24,
+          "excess72h": 0.0123,
+          "t": 0.79
+        },
+        "no": {
+          "n": 271,
+          "excess72h": 0.0219,
+          "t": 2.72
+        }
+      },
+      "macro_in_next_72h": {
+        "yes": {
+          "n": 13,
+          "excess72h": 0.0408,
+          "t": 2.02
+        },
+        "no": {
+          "n": 282,
+          "excess72h": 0.0202,
+          "t": 2.59
+        }
+      },
+      "expiry_within_72h": {
+        "yes": {
+          "n": 48,
+          "excess72h": 0.0169,
+          "t": 1.56
+        },
+        "no": {
+          "n": 247,
+          "excess72h": 0.022,
+          "t": 2.52
+        }
+      },
+      "strategy_8k_last_7d": {
+        "yes": {
+          "n": 0,
+          "excess72h": null,
+          "t": null
+        },
+        "no": {
+          "n": 295,
+          "excess72h": 0.0211,
+          "t": 2.82
+        }
+      },
+      "etf_last_day_inflow": {
+        "yes": {
+          "n": 6,
+          "excess72h": 0.0224,
+          "t": 0.99
+        },
+        "no": {
+          "n": 6,
+          "excess72h": 0.0403,
+          "t": 1.89
+        }
+      }
+    },
+    "oi_flush_long_8": {
+      "n": 741,
+      "excess72h": 0.0085,
+      "macro_in_last_72h": {
+        "yes": {
+          "n": 62,
+          "excess72h": 0.006,
+          "t": 0.65
+        },
+        "no": {
+          "n": 679,
+          "excess72h": 0.0088,
+          "t": 2.5
+        }
+      },
+      "macro_in_next_72h": {
+        "yes": {
+          "n": 48,
+          "excess72h": 0.0267,
+          "t": 2.55
+        },
+        "no": {
+          "n": 693,
+          "excess72h": 0.0073,
+          "t": 2.11
+        }
+      },
+      "expiry_within_72h": {
+        "yes": {
+          "n": 148,
+          "excess72h": 0.0113,
+          "t": 2.02
+        },
+        "no": {
+          "n": 593,
+          "excess72h": 0.0078,
+          "t": 2.02
+        }
+      },
+      "strategy_8k_last_7d": {
+        "yes": {
+          "n": 0,
+          "excess72h": null,
+          "t": null
+        },
+        "no": {
+          "n": 741,
+          "excess72h": 0.0085,
+          "t": 2.59
+        }
+      },
+      "etf_last_day_inflow": {
+        "yes": {
+          "n": 27,
+          "excess72h": 0.0051,
+          "t": 0.7
+        },
+        "no": {
+          "n": 20,
+          "excess72h": 0.0163,
+          "t": 1.23
+        }
+      }
+    }
+  }
+}

@@ -110,6 +110,9 @@ export type Idea = {
   /** BTC and ETH: the squeeze read with live venue OI, funding and spot vs perp volume (src/volatility.ts evidenceLine).
    * Numbers for the agent's verdict, read moment to moment; it blocks nothing. */
   evidence?: string;
+  /** Scheduled flows within 72h (FOMC, CPI, NFP, options expiry) and the coin's last ETF flow (src/flow-calendar.ts).
+   * Context only: it never changes score, side, stop or size. */
+  calendar?: string;
 };
 
 export type Report = {

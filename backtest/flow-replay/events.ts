@@ -29,10 +29,10 @@ const HZ = [24, 72, 168];
 const CORE = (process.argv[4] ?? "BTC,ETH,SOL").split(",");
 const CHECK = (process.argv[5] ?? "XRP,DOGE").split(",").filter(Boolean);
 
-type Bar = { t: number; o: number; h: number; l: number; c: number; qv: number };
+export type Bar = { t: number; o: number; h: number; l: number; c: number; qv: number };
 const ms = (t: number) => (t > 1e14 ? Math.floor(t / 1000) : t);
 
-function csvRows(dir: string): string[][] {
+export function csvRows(dir: string): string[][] {
   if (!existsSync(dir)) return [];
   const rows: string[][] = [];
   for (const f of readdirSync(dir).filter((x) => x.endsWith(".csv")).sort())
@@ -43,7 +43,7 @@ function csvRows(dir: string): string[][] {
   return rows;
 }
 /** Hourly bars from 15m klines, complete hours only. */
-function hourly(dir: string): Bar[] {
+export function hourly(dir: string): Bar[] {
   const k = new Map<number, number[]>();
   for (const r of csvRows(dir)) k.set(ms(+r[0]!), [+r[1]!, +r[2]!, +r[3]!, +r[4]!, +r[7]!]);
   const by = new Map<number, Array<[number, number[]]>>();
@@ -58,7 +58,7 @@ function hourly(dir: string): Bar[] {
   }
   return out;
 }
-function oiSeries(dir: string): Array<{ t: number; oi: number }> {
+export function oiSeries(dir: string): Array<{ t: number; oi: number }> {
   const out: Array<{ t: number; oi: number }> = [];
   if (!existsSync(dir)) return out;
   for (const f of readdirSync(dir).filter((x) => x.endsWith(".csv")).sort())
@@ -69,10 +69,10 @@ function oiSeries(dir: string): Array<{ t: number; oi: number }> {
     }
   return out.sort((a, b) => a.t - b.t);
 }
-function fundingSeries(dir: string) {
+export function fundingSeries(dir: string) {
   return csvRows(dir).map((r) => ({ t: ms(+r[0]!), rate: +r[2]! })).filter((x) => Number.isFinite(x.rate)).sort((a, b) => a.t - b.t);
 }
-const lowerBound = <T extends { t: number }>(a: T[], t: number) => {
+export const lowerBound = <T extends { t: number }>(a: T[], t: number) => {
   let lo = 0, hi = a.length;
   while (lo < hi) { const m = (lo + hi) >> 1; if (a[m]!.t < t) lo = m + 1; else hi = m; }
   return lo;
@@ -262,4 +262,4 @@ function run(dataDir: string, outDir: string) {
   console.log(JSON.stringify(ranking, null, 1));
 }
 
-run(process.argv[2] ?? "data", process.argv[3] ?? "out");
+if (import.meta.main) run(process.argv[2] ?? "data", process.argv[3] ?? "out");

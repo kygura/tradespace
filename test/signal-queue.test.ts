@@ -433,7 +433,7 @@ describe("desk events: one channel to the owner (the queue, then the routine's w
     // The scan on Vercel: one idea below the bar, and the executor proposing an order (approval mode).
     const proposed = { mode: "live", modeReason: "live", at: new Date(T0 + M).toISOString(), tradeMode: "approval", decisions: [{ coin: "ETH", side: "short", setup: "fade_extension", status: "proposed", reasons: ["awaiting approval on the desk until 2026-11-29T16:01:20.000Z"] }] };
     const scanFn = (async () => ({ report: report([idea({ coin: "ETH", side: "short", score: 1 })], T0 + M), state: {} })) as unknown as typeof scan;
-    await runScanJob({ env: { CRON_EXECUTE: "true" }, kv: vercelKv, fetch: r.f, now: T0 + M, scanFn, executorFn: (async () => proposed) as never });
+    await runScanJob({ env: { CRON_EXECUTE: "true" }, kv: vercelKv, fetch: r.f, now: T0 + M, scanFn, executorFn: (async () => proposed) as never, noEtf: true });
     expect(r.fires).toEqual([]);
     const items = (await readQueue(watchKv)).queue.items;
     expect(items.map((x) => [x.kind, x.severity])).toEqual([["order_proposed", "high"], ["idea_below_bar", "low"]]);

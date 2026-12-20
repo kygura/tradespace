@@ -123,9 +123,11 @@ describe("scheduled scan job", () => {
       throw new Error("propr 502");
     }) as never;
     const kv = new MemoryKv();
-    const res = await runScanJob({ env: { CRON_EXECUTE: "true" }, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: boom });
+    const res = await runScanJob({ env: { CRON_EXECUTE: "true" }, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: boom, noEtf: true });
     expect(res.status).toBe("done");
     expect(calls).toEqual([]);
+    // The calendar line rides on every idea as context (src/flow-calendar.ts).
+    expect(res.status === "done" && res.report.ideas[0]!.calendar).toBeTruthy();
     const items = await queued(kv);
     expect(items.find((x) => x.kind === "executor_halted")).toMatchObject({ severity: "high", text: expect.stringMatching(/propr 502.*check the Propr account/) });
     expect(items.some((x) => x.kind === "idea" && x.text.includes("BTC LONG"))).toBe(true);

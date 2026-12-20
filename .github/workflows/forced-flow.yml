@@ -1,6 +1,7 @@
 name: forced-flow
 
-# Forced-flow events (backtest/flow-replay/events.ts): OI flushes, cascades, climaxes, funding and basis extremes,
+# Forced-flow events (backtest/flow-replay/events.ts) and the forward layer (calendar.ts: FOMC, CPI, options expiries,
+# ETF flows, Strategy filings): OI flushes, cascades, climaxes, funding and basis extremes,
 # ranked by rarity and payoff against an ordinary hour, on Binance public data since Dec 2021. BTC, ETH and SOL are the
 # core; XRP, DOGE, ZEC and HYPE are an out-of-sample check. Public files only, no secret. Results land in the job
 # summary, the "forced-flow" artifact and, on any branch but main, a commit of backtest/flow-replay/results/.
@@ -8,7 +9,7 @@ on:
   workflow_dispatch:
   push:
     branches: [claude/project-thread-102r43]
-    paths: [backtest/flow-replay/events.ts, .github/workflows/forced-flow.yml]
+    paths: [backtest/flow-replay/events.ts, backtest/flow-replay/calendar.ts, backtest/flow-replay/fetch-calendar.sh, .github/workflows/forced-flow.yml]
 
 permissions:
   contents: write
@@ -29,8 +30,12 @@ jobs:
           SYMS: BTCUSDT ETHUSDT SOLUSDT XRPUSDT DOGEUSDT ZECUSDT HYPEUSDT
           START: 2021-12
         run: bash backtest/flow-replay/fetch.sh "$RUNNER_TEMP/ff-data"
+      - name: Download calendar sources
+        run: bash backtest/flow-replay/fetch-calendar.sh "$RUNNER_TEMP/ff-data"
       - name: Events
         run: bun run backtest/flow-replay/events.ts "$RUNNER_TEMP/ff-data" ff-out BTC,ETH,SOL XRP,DOGE,ZEC,HYPE | tee ff-out.log
+      - name: Calendar
+        run: bun run backtest/flow-replay/calendar.ts "$RUNNER_TEMP/ff-data" ff-out/events.csv ff-out BTC,ETH,SOL XRP,DOGE,ZEC,HYPE | tee -a ff-out.log
       - name: Summary
         if: always()
         run: |
@@ -43,6 +48,8 @@ jobs:
           mkdir -p backtest/flow-replay/results
           cp ff-out/events.json backtest/flow-replay/results/ 2>/dev/null || exit 0
           gzip -c ff-out/events.csv > backtest/flow-replay/results/events.csv.gz 2>/dev/null || true
+          cp ff-out/calendar.json backtest/flow-replay/results/ 2>/dev/null || true
+          cp "$RUNNER_TEMP/ff-data/cal/missing.txt" backtest/flow-replay/results/calendar-missing.txt 2>/dev/null || true
           grep -c . "$RUNNER_TEMP/ff-data/missing.txt" > backtest/flow-replay/results/events-missing-count.txt 2>/dev/null || true
           git config user.name "forced-flow"
           git config user.email "forced-flow@users.noreply.github.com"

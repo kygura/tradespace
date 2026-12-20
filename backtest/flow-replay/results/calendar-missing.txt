@@ -1,0 +1,6 @@
+strategy-8k.json https://data.sec.gov/submissions/CIK0001050446.json
+bls-2022.html https://www.bls.gov/schedule/2022_sched_list.htm
+bls-2023.html https://www.bls.gov/schedule/2023_sched_list.htm
+bls-2024.html https://www.bls.gov/schedule/2024_sched_list.htm
+bls-2025.html https://www.bls.gov/schedule/2025_sched_list.htm
+bls-2026.html https://www.bls.gov/schedule/2026_sched_list.htm
