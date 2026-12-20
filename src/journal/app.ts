@@ -32,6 +32,7 @@ import { normalizeCoins, parseBranchConfig } from "../branches/config.ts";
 import { cachedCandles, type loadCandles } from "../branches/candles.ts";
 import { NoPriceDataError, runBranch } from "../branches/sim.ts";
 import { Branches } from "../branches/store.ts";
+import { backtestBranches, calendarPayload, windowConfig, type CalendarSource } from "../branches/calendar.ts";
 import { parseThesisInput, cleanCoin, type Thesis } from "./thesis.ts";
 import { userTheses } from "../thesis/legacy.ts";
 import { thesisErrorResponse, thesisService } from "../thesis/service.ts";
@@ -888,6 +889,31 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       } catch (e) {
         if (e instanceof LlmCapError) return bad(e.message, 429);
         if (e instanceof ResearchError) return bad(e.message, 502);
+        throw e;
+      }
+    }
+    // Calendar view: one branch (a saved one or a 2025 backtest one) replayed January 2025 to December 2026
+    // (src/branches/calendar.ts). GET lists the branches it can show; POST { id } runs one. Nothing is saved.
+    if (path === "/api/branches/calendar") {
+      const saved = async (): Promise<CalendarSource[]> =>
+        (await branches.list()).flatMap((b) => {
+          const c = parseBranchConfig(b.config);
+          return c.ok ? [{ id: b.id, name: b.name, source: "saved" as const, config: c.config }] : [];
+        });
+      const all = async () => [...backtestBranches(), ...(await saved())];
+      if (method === "GET") return json((await all()).map(({ id, name, source, config }) => ({ id, name, source, startDate: config.startDate, endDate: config.endDate ?? null })));
+      if (method !== "POST") return bad("Method not allowed", 405);
+      const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+      const src = (await all()).find((x) => x.id === b?.id);
+      if (!src) return bad("No such branch", 404);
+      const config = windowConfig(src.config);
+      if (Date.parse(config.startDate) > Date.now()) return bad(`This branch starts ${config.startDate}, after today`, 422);
+      const now = Date.now();
+      const { candles, notes } = await candleLoader()(config, now);
+      try {
+        return json(calendarPayload(src, config, runBranch(config, candles, now), notes, now));
+      } catch (e) {
+        if (e instanceof NoPriceDataError) return bad(e.message, 422);
         throw e;
       }
     }

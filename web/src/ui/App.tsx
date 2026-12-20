@@ -85,7 +85,7 @@ function Root() {
           }
         />
         <Route
-          path="/simulate"
+          path="/simulate/:tab?"
           element={
             <Suspense fallback={<PageContainer className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
               <Simulate />

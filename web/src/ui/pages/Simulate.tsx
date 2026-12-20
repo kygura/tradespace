@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Badge, Button, DataTable, EmptyBlock, ErrorBlock, PageContainer, Panel, PanelBody, PanelHeader, Segmented, SkeletonRows, StatCell, type Column } from '../components'
+import { useParams } from 'react-router'
+import { Badge, Button, DataTable, EmptyBlock, ErrorBlock, PageContainer, Panel, PanelBody, PanelHeader, SectionTabs, Segmented, SkeletonRows, StatCell, type Column } from '../components'
+import { BranchCalendar } from './BranchCalendar'
 import { DrawdownChart } from '../components/charts/DrawdownChart'
 import { PathChart } from '../components/charts/PathChart'
 import { ProjectionChart } from '../components/charts/ProjectionChart'
@@ -223,7 +225,26 @@ function RunCard({ run }: { run: SimRun }) {
   )
 }
 
+const TABS = [
+  { to: '/simulate', label: 'Chat', match: (p: string) => p === '/simulate' || p === '/simulate/' },
+  { to: '/simulate/calendar', label: 'Calendar', short: 'Cal' },
+]
+
+/** Simulate has two tabs: the chat, and the calendar of one branch replayed Jan 2025 to Dec 2026. */
 export function Simulate() {
+  const { tab } = useParams()
+  if (tab === 'calendar') {
+    return (
+      <PageContainer className="pb-3 flex flex-col gap-[var(--gutter)]">
+        <SectionTabs label="simulate" tabs={TABS} />
+        <BranchCalendar />
+      </PageContainer>
+    )
+  }
+  return <SimulateChat />
+}
+
+function SimulateChat() {
   const [turns, setTurns] = useState<ChatTurn[]>(loadThread)
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
@@ -264,7 +285,8 @@ export function Simulate() {
   const pending = !busy && turns.at(-1)?.role === 'user'
 
   return (
-    <PageContainer className="py-3 flex flex-col gap-[var(--gutter)]">
+    <PageContainer className="pb-3 flex flex-col gap-[var(--gutter)]">
+      <SectionTabs label="simulate" tabs={TABS} />
       <Panel>
         <PanelHeader title="Simulate">
           {turns.length > 0 && (
