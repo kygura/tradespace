@@ -116,13 +116,15 @@ export function countEntriesToday(orders: Array<Record<string, unknown>>, now: n
   return manual + ladders.size;
 }
 
-export async function readAccount(client: ProprClient, env: Env, now: number, leverage: AccountSnapshot["firmLeverage"]): Promise<AccountSnapshot & { orders: Array<Record<string, unknown>>; trades: Array<Record<string, string>> }> {
+/** `tradesSince`: how far back the account's trades are read, by default the start of the UTC day (the day-start
+ * balance). The order gateway reads back further for the week stop and recent losses (src/orders/gateway.ts). */
+export async function readAccount(client: ProprClient, env: Env, now: number, leverage: AccountSnapshot["firmLeverage"], tradesSince: number = utcMidnight(now)): Promise<AccountSnapshot & { orders: Array<Record<string, unknown>>; trades: Array<Record<string, string>> }> {
   const attempts = await client.activeAttempts();
   const wanted = env.PROPR_ACCOUNT_ID?.trim();
   const attempt = pickAttempt(attempts, wanted);
   if (!attempt) throw new Error(wanted ? "PROPR_ACCOUNT_ID is not an active challenge or funded account" : "no active Propr account");
   const accountId = String(attempt.accountId);
-  const [acct, pos, orders, trades] = await Promise.all([client.account(accountId), client.positions(accountId), client.orders(accountId), client.trades(accountId, utcMidnight(now))]);
+  const [acct, pos, orders, trades] = await Promise.all([client.account(accountId), client.positions(accountId), client.orders(accountId), client.trades(accountId, Math.min(tradesSince, utcMidnight(now)))]);
   const balance = firstNum(acct, ["balance"]);
   if (balance == null) throw new Error("account balance missing from Propr's answer");
   const upnl = firstNum(acct, ["totalUnrealizedPnl"]) ?? 0;

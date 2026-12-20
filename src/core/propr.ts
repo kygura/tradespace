@@ -22,6 +22,7 @@ import { settle, type Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import { appendItems } from "../watch/queue.ts";
 import { hlContexts } from "../sources/hyperliquid.ts";
+import { entryLimitReasons, fromTrades, limitTradesSince, readLimits, submitOrders } from "../orders/gateway.ts";
 import type { AgentJournal } from "./journal.ts";
 import {
   InputError,
@@ -100,14 +101,15 @@ function connect(env: Env, f: Fetch): Conn {
   return { base, client: key ? new ProprClient(key, base, f) : null };
 }
 
-type Snapshot = AccountSnapshot & { orders: Array<Record<string, unknown>> };
+type Snapshot = AccountSnapshot & { orders: Array<Record<string, unknown>>; trades: Array<Record<string, unknown>> };
 
 async function snapshot(ctx: TradeCtx, conn: Conn, now: number): Promise<Snapshot> {
   const f = ctx.fetch ?? fetch;
   const lev = await firmLeverage(conn.base, f, DEFAULT_EXEC);
-  if (!conn.client) return { ...simulatedAccount(ctx.env, lev), orders: [] };
+  if (!conn.client) return { ...simulatedAccount(ctx.env, lev), orders: [], trades: [] };
   try {
-    return await readAccount(conn.client, ctx.env, now, lev);
+    // Trades back to the week's start: the journal limits (week stop, recent losses) read them.
+    return await readAccount(conn.client, ctx.env, now, lev, limitTradesSince(now));
   } catch (e) {
     throw new Error(scrub(`Propr account not readable: ${e instanceof Error ? e.message : String(e)}`));
   }
@@ -375,6 +377,16 @@ async function ladder(ctx: TradeCtx, x: LadderInput, opts: { approved?: { accoun
   const opposite = s.positions.find((p) => p.coin === x.symbol && p.side !== x.side);
   if (opposite) all.push(`a ${opposite.side} ${x.symbol} position is open: no hedging against it`);
   if (opts.approved && opts.approved.accountId !== s.accountId) all.push("approved for another Propr account than the one the server trades now");
+  // His journal limits, before anything is sent (src/orders/gateway.ts). An unreadable store refuses the entry.
+  if (plan) {
+    const lim = await settle(readLimits(ctx.kv, s.accountId, now));
+    if (!lim.ok) all.push(`journal limits not readable (${scrub(lim.error)}): no new entry`);
+    else {
+      const ra = riskAccount(s);
+      const acct = { start: s.startingBalance, balance: s.balance, equity: s.equity, dayStart: s.dayStartBalance, openRiskUsd: ra.openRiskUsd + ra.pendingRiskUsd, ...fromTrades(s.trades, s.balance, now) };
+      all.push(...entryLimitReasons(acct, { coin: x.symbol, riskUsd: plan.riskUsd, rr: plan.rr.map((r) => r.fromAvg) }, lim.value.limits, lim.value.guard, now));
+    }
+  }
 
   // The trade's identity: account, coin, side and levels. Not the caller, the reason or the clock.
   const seed = [s.accountId ?? "sim", x.symbol, x.side, x.range_low, x.range_high, x.orders, x.stop, x.targets.join("/")].join(":");
@@ -402,12 +414,13 @@ async function ladder(ctx: TradeCtx, x: LadderInput, opts: { approved?: { accoun
   const notes: string[] = [];
   let working = 0;
   for (const [i, req] of requests!.entries()) {
-    const out = await settle(client.createOrders(accountId, req));
+    const out = await settle(submitOrders(client, accountId, req));
     if (!out.ok) {
       result.push({ rung: i + 1, role: "rung", error: scrub(out.error) });
       continue;
     }
-    const byIntent = new Map(out.value.map((o) => [String(o.intentId), o]));
+    if (out.value.reconciled) notes.push(`rung ${i + 1}: the send errored but Propr has its orders (matched by id)`);
+    const byIntent = new Map(out.value.rows.map((o) => [String(o.intentId), o]));
     const rows = req.orders.map((o, j) => {
       const r = byIntent.get(o.intentId);
       return { rung: i + 1, role: j === 0 ? "entry" : j === 1 ? "stop" : `target ${j - 1}`, order_id: r?.orderId as string | undefined, status: r?.status as string | undefined };
@@ -565,7 +578,7 @@ async function close(ctx: TradeCtx, conn: Conn, symbol: string, side: "long" | "
   const why = orderTypeReasons([close]);
   if (why.length) throw new Refused(why.join("; "));
   if (dry) return { status: "dry_run", position: p, request: close };
-  const out = await conn.client!.createOrders(s.accountId!, { orders: [close] });
+  const out = (await submitOrders(conn.client!, s.accountId!, { orders: [close] })).rows;
   const st = String(out[0]?.status ?? "");
   const leftovers = s.orders.filter((o) => isOpen(o) && coinOf(o) === symbol && o.reduceOnly === true && o.positionSide === p.side);
   const cancelled: string[] = [];

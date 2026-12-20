@@ -7,7 +7,7 @@ from the Propr paper competition (indices, gold, oil, ranking by P&L) to crypto 
    sends fully sized, rule-checked **tickets**; the owner places them by hand and reports the fill.
 2. Pass, withdraw the profit as USDC, buy **Propr** evaluations with it (`bun run desk path`).
 3. Propr has an API. A Propr account is a line in `radar/desk-accounts.json` with `"broker": "propr"`; switching it on is a
-   config change (`"enabled": true`), no code change. Orders go through the repo's Propr agent path (`src/core/propr.ts`),
+   config change (`"enabled": true`), no code change. Orders go through the repo's Propr agent path (`src/core/propr.ts`) and its order gateway (`src/orders/gateway.ts`: his journal limits before every entry),
    dry run unless `PROPR_LIVE` says otherwise.
 
 Passing matters more than profit size: a breached daily limit or drawdown floor ends the account; a slow week costs nothing.

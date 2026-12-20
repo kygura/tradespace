@@ -21,7 +21,7 @@ const SZ: Record<string, number> = { BTC: 5, ETH: 4, SOL: 2, HYPE: 2, DOGE: 0 };
 
 type Sent = { url: string; method: string; body: unknown };
 type Row = Record<string, unknown>;
-type VenueOpts = { positions?: Row[]; orders?: Row[]; account?: Row; attempts?: Row[]; failCancel?: (orderId: string) => boolean; clock?: () => number };
+type VenueOpts = { positions?: Row[]; orders?: Row[]; account?: Row; attempts?: Row[]; failCancel?: (orderId: string) => boolean; clock?: () => number; trades?: Row[]; lostReply?: boolean };
 
 /** Hyperliquid and Propr, faked and stateful: posted orders rest as open and come back on the next read. */
 function fakeVenue(opts: VenueOpts = {}) {
@@ -53,12 +53,14 @@ function fakeVenue(opts: VenueOpts = {}) {
     if (path === "/challenge-attempts") return page(opts.attempts ?? [{ accountId: ACCOUNT, status: "active", initialBalance: 25000 }]);
     if (/^\/accounts\/[^/]+$/.test(path)) return ok(opts.account ?? { balance: "25000", marginBalance: "25000", totalUnrealizedPnl: "0" });
     if (path.endsWith("/positions")) return page(positions);
-    if (path.endsWith("/trades")) return page([]);
+    if (path.endsWith("/trades")) return page(opts.trades ?? []);
     if (path.endsWith("/orders") && method === "GET") return page(orders);
     if (path.endsWith("/orders") && method === "POST") {
       const b = body as { orderGroupId?: string; orders: Row[] };
       const made = b.orders.map((o) => ({ ...o, orderId: `urn:prp-order:${++seq}`, orderGroupId: b.orderGroupId, status: "open", createdAt: new Date(opts.clock?.() ?? NOW).toISOString() }));
       orders.unshift(...made);
+      // The venue took the orders but the answer was lost (a timeout, a 503 from a proxy in front).
+      if (opts.lostReply) return ok({ message: "gateway timeout" }, 504);
       return ok({ data: made }, 201);
     }
     const c = /\/orders\/([^/]+)\/cancel$/.exec(path);
@@ -404,10 +406,17 @@ describe("concurrent ladders cannot each pass an aggregate guard", () => {
   // not fit; read side by side, every one of them saw an empty account and all five were placed.
   const five = () => [btcLadder, ethLadder, solLadder, hypeLadder, dogeLadder].map((l) => l({ dry_run: false }));
   const ENV = { ...LIVE_ENV, PROPR_MAX_ENTRIES_PER_DAY: "3" };
+  // This suite is about the firm's daily-loss room under concurrency, so his open-risk cap (1% by default, which would
+  // stop the third ladder first) is raised to its 3% ceiling here. The cap itself is tested in test/gateway.test.ts.
+  const loose = async () => {
+    const kv = new MemoryKv();
+    await kv.set("journal", { gate: { limits: { openRisk: 3 }, pending: null, updatedAt: null } });
+    return kv;
+  };
 
   test("five REST calls at once: the account is read, checked and traded one call at a time", async () => {
     const net = fakeVenue();
-    const { post } = await setup(ENV, net);
+    const { post } = await setup(ENV, net, await loose());
     const out = await Promise.all(five().map((b) => post("/api/v1/propr/ladder", b)));
     const refused = out.filter((r) => r.body.status === "refused");
     expect(out.filter((r) => r.body.status === "placed")).toHaveLength(3);
@@ -417,7 +426,7 @@ describe("concurrent ladders cannot each pass an aggregate guard", () => {
   });
   test("one MCP batch of five: run in order, the fourth and fifth are refused", async () => {
     const net = fakeVenue();
-    const { mcp } = await setup(ENV, net);
+    const { mcp } = await setup(ENV, net, await loose());
     const out = (await mcp(five().map((b, i) => toolCall(i + 1, "propr_place_ladder", b)))) as Array<{ id: number; result: { content: Array<{ text: string }> } }>;
     const status = [1, 2, 3, 4, 5].map((id) => JSON.parse(out.find((o) => o.id === id)!.result.content[0]!.text).status);
     expect(status).toEqual(["placed", "placed", "placed", "refused", "refused"]);
@@ -610,5 +619,92 @@ describe("session-end sweep", () => {
     expect(net.orders[0]!.status).toBe("open");
     now = Date.parse("2026-11-21T01:37:00Z");
     expect([(await cron()).cancelled, net.orders[0]!.status]).toEqual([["E1"], "cancelled"]);
+  });
+});
+
+describe("the order gateway: his journal limits bind before a ladder is sent", () => {
+  const live = (over: Record<string, unknown> = {}) => btcLadder({ dry_run: false, ...over });
+  const lossAt = (ms: number, pnl = -150, coin = "BTC") => ({ tradeId: `T${ms}`, positionId: `P${ms}`, base: coin, realizedPnl: String(pnl), fee: "0", executedAt: new Date(ms).toISOString() });
+
+  test("within the limits: placed as before", async () => {
+    const net = fakeVenue();
+    const { post } = await setup(LIVE_ENV, net);
+    const r = await post("/api/v1/propr/ladder", live());
+    expect(r.body.status).toBe("placed");
+  });
+  test("risk per trade over his cap (0.75% of $25K on BTC): refused, nothing sent", async () => {
+    const net = fakeVenue();
+    const { post } = await setup(LIVE_ENV, net);
+    const r = await post("/api/v1/propr/ladder", live({ risk_pct: 1 }));
+    expect(r.body.status).toBe("refused");
+    expect((r.body.reasons as string[]).join()).toMatch(/journal limit: risks \$250 at its stop, over the 0.75% cap/);
+    expect(net.posts().filter((p) => p.url.endsWith("/orders"))).toHaveLength(0);
+  });
+  test("open risk: a second 0.5% ladder fits under 1%, a third does not", async () => {
+    const net = fakeVenue();
+    const { post } = await setup(LIVE_ENV, net);
+    expect((await post("/api/v1/propr/ladder", btcLadder({ dry_run: false }))).body.status).toBe("placed");
+    expect((await post("/api/v1/propr/ladder", ethLadder({ dry_run: false }))).body.status).toBe("placed");
+    const third = await post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
+    expect(third.body.status).toBe("refused");
+    expect((third.body.reasons as string[]).join()).toMatch(/journal limit: open risk would be/);
+  });
+  test("cooldown after a loss: refused until it runs out", async () => {
+    const net = fakeVenue({ trades: [lossAt(NOW - 10 * 60_000)] });
+    const { post } = await setup(LIVE_ENV, net);
+    const r = await post("/api/v1/propr/ladder", ethLadder({ dry_run: false }));
+    expect(r.body.status).toBe("refused");
+    expect((r.body.reasons as string[]).join()).toMatch(/journal limit: cooldown after a loss \(30m\)/);
+  });
+  test("a coin stopped out within 4h is locked; another coin is not (once the cooldown is over)", async () => {
+    const net = fakeVenue({ trades: [lossAt(NOW - 2 * 3_600_000)] });
+    const { post } = await setup(LIVE_ENV, net);
+    const btc = await post("/api/v1/propr/ladder", live());
+    expect(btc.body.status).toBe("refused");
+    expect((btc.body.reasons as string[]).join()).toMatch(/BTC locked after a stop-out/);
+    expect((await post("/api/v1/propr/ladder", ethLadder({ dry_run: false }))).body.status).toBe("placed");
+  });
+  test("day stop: down 1.5% of the day-start balance, every entry refused", async () => {
+    const net = fakeVenue({ account: { balance: "25000", marginBalance: "25000", totalUnrealizedPnl: "0", startOfDayBalance: "25500" } });
+    const { post } = await setup(LIVE_ENV, net);
+    const r = await post("/api/v1/propr/ladder", live());
+    expect(r.body.status).toBe("refused");
+    expect((r.body.reasons as string[]).join()).toMatch(/journal limit: day stop/);
+  });
+  test("the dry run shows the same refusal", async () => {
+    const net = fakeVenue({ trades: [lossAt(NOW - 10 * 60_000)] });
+    const { post } = await setup(LIVE_ENV, net);
+    const r = await post("/api/v1/propr/ladder", ethLadder());
+    expect(r.body.status).toBe("refused");
+    expect((r.body.reasons as string[]).join()).toMatch(/cooldown after a loss/);
+  });
+  test("no target: refused (no R:R without one)", async () => {
+    const net = fakeVenue();
+    const { post } = await setup(LIVE_ENV, net);
+    const r = await post("/api/v1/propr/ladder", live({ targets: [] }));
+    expect(r.body.status).toBe("refused");
+    expect((r.body.reasons as string[]).join()).toMatch(/a target is required/);
+  });
+  test("journal store unreadable: refused, nothing sent", async () => {
+    class Broken extends MemoryKv {
+      override async get(key: string) {
+        if (key === "journal") throw new Error("redis down");
+        return super.get(key);
+      }
+    }
+    const net = fakeVenue();
+    const { post } = await setup(LIVE_ENV, net, new Broken());
+    const r = await post("/api/v1/propr/ladder", live());
+    expect(r.body.status).toBe("refused");
+    expect((r.body.reasons as string[]).join()).toMatch(/journal limits not readable/);
+    expect(net.posts().filter((p) => p.url.endsWith("/orders"))).toHaveLength(0);
+  });
+  test("a lost reply after Propr took the rungs: read back by intentId, reported placed, not unsent", async () => {
+    const net = fakeVenue({ lostReply: true });
+    const { post } = await setup(LIVE_ENV, net);
+    const r = await post("/api/v1/propr/ladder", live());
+    expect(r.body.status).toBe("placed");
+    expect((r.body.reasons as string[]).join()).toMatch(/the send errored but Propr has its orders/);
+    expect(r.body.order_ids).toHaveLength(9);
   });
 });
