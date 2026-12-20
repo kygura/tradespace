@@ -4,7 +4,7 @@
   "status": "open",
   "horizon": "short",
   "outcome": "Coinbase's BTC custody wallet rotations (from Dec 16, target done around Jan 19) produce large on-chain transfers that the market reads as selling, and BTC trades lower into Dec 30.",
-  "odds": 0.25,
+  "odds": 0.18,
   "expectedBy": "2026-12-30",
   "assets": [
     {
@@ -194,6 +194,11 @@
       "at": "2026-12-17T09:35:00Z",
       "note": "Wire 09:01Z (Incrypted via Google News): a Bitcoin Core developer assessed the risks of a quantum attack on Bitcoin. One search found no new primary assessment; it fits the ongoing developer debate (BIP 360, SHRINCS reviews) where most Core contributors see no near-term urgency. Commentary, no attack and no Coinbase-tagged transfer, so not a tell. BTC 44,957 (HL) at 09:30Z, +2.7% 24h, funding +4% APR: nothing priced against BTC. pricedIn unread (app API behind the Vercel checkpoint). No rotation transfer reported yet. Odds unchanged.",
       "odds": 0.25
+    },
+    {
+      "at": "2026-12-20T03:30:00Z",
+      "note": "2026-12-20 03:30 UTC radar wake: BTC rose from about 44,500 (Dec 16, rotation start) to a 47,468 high (Dec 19) and is 46,353 now; no Coinbase-transfer-driven drop found, coverage (CryptoSlate, Crypto Briefing) frames the rotation as internal single-use wallet moves to finish around Jan 19. Needs BTC under about 44,500 by Dec 30 on misread flow; odds cut.",
+      "odds": 0.18
     }
   ]
 }
