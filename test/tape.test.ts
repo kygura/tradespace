@@ -1,0 +1,190 @@
+import { describe, expect, test } from "bun:test";
+import { dvolRead } from "../src/sources/deribit.ts";
+import { parseRelay, relayFunding, relayOiCoins } from "../src/sources/relay.ts";
+import { pickMovers } from "../src/tape/movers.ts";
+import { buildTape, liqMap, nearestClusters, oiPercentile, okxOptionLevels, TAPE_TF, tapeBrief, tapeLines, tapeVerdict, venueFunding, type TapeInputs } from "../src/tape/read.ts";
+import { tapeSnapshot } from "../src/tape/index.ts";
+
+const H = 3_600_000;
+
+describe("tape read by timeframe", () => {
+  test("the same move reads differently at each timeframe's thresholds", () => {
+    // +0.4% price, +0.8% OI: a move on the 4h, quiet-ish on the week.
+    expect(tapeVerdict(0.4, 0.8, TAPE_TF["4h"])).toBe("Longs adding");
+    expect(tapeVerdict(0.4, 0.8, TAPE_TF["1D"])).toBe("Quiet range");
+    expect(tapeVerdict(0.4, 0.8, TAPE_TF["1W"])).toBe("Quiet range");
+    expect(tapeVerdict(-2, 4, TAPE_TF["1W"])).toBe("Shorts adding");
+    expect(tapeVerdict(-2, -4, TAPE_TF["1W"])).toBe("Longs unwinding");
+    expect(tapeVerdict(2, -4, TAPE_TF["1W"])).toBe("Shorts covering");
+    expect(tapeVerdict(0.6, 0.2, TAPE_TF["1D"])).toBe("Up on flat OI");
+    expect(tapeVerdict(0.1, -1.2, TAPE_TF["1D"])).toBe("OI falling");
+  });
+
+  test("OI percentile is the share of the 30 days below the newest value", () => {
+    const s = Array.from({ length: 100 }, (_, i) => i);
+    expect(oiPercentile(s)).toBe(99);
+    expect(oiPercentile([...s.slice(1), 0])).toBe(0);
+    expect(oiPercentile([1, 2, 3])).toBeNull();
+  });
+});
+
+describe("liquidation estimate with the taker split", () => {
+  // Newest first: OI rose by 100 in the one hour read, at a bar around 100.
+  const bar = () => ({ h: 100.2, l: 99.8, c: 100 });
+  test("a buy-heavy hour puts more of its new OI on the long side", () => {
+    const m = liqMap(100, [1100, 1000], [0.7], bar, 1, 0.15);
+    const long = m.long.reduce((a, b) => a + b, 0), short = m.short.reduce((a, b) => a + b, 0);
+    expect(long).toBeGreaterThan(short * 2);
+    // 10x longs liquidate about 9.5% below, inside ±15%.
+    expect(long + short).toBeGreaterThan(0);
+  });
+  test("OI leaving shrinks the open levels; a level traded through is gone", () => {
+    const grow = liqMap(100, [900, 1100, 1000], [0.5, 0.5], (i) => (i === 1 ? bar() : { h: 100.2, l: 99.8, c: 100 }), 2, 0.15);
+    const once = liqMap(100, [1100, 1000], [0.5], bar, 1, 0.15);
+    const sum = (m: typeof once) => [...m.long, ...m.short].reduce((a, b) => a + b, 0);
+    expect(sum(grow)).toBeLessThan(sum(once));
+    const swept = liqMap(100, [1100, 1100, 1000], [0.5, 0.5], (i) => (i === 0 ? { h: 120, l: 80, c: 100 } : bar()), 2, 0.15);
+    expect(sum(swept)).toBe(0);
+  });
+  test("the nearest cluster holds 40% of its side's largest bin", () => {
+    const long = Array(24).fill(0), short = Array(24).fill(0);
+    long[2] = 100, long[9] = 30, long[8] = 50; // 30 under 40% of 100: skipped; 50 qualifies
+    short[13] = 10, short[20] = 80;
+    const c = nearestClusters({ long, short, lo: 88, step: 1 }, 100);
+    expect(c.long!.px).toBe(96.5);
+    expect(c.long!.usd).toBe(50);
+    expect(c.short!.px).toBe(108.5);
+  });
+});
+
+describe("venues, options, movers, relay", () => {
+  test("funding weighted by OI, OI summed", () => {
+    const v = venueFunding([{ venue: "okx", oiUsd: 1e9, apr: 10 }, { venue: "binance", oiUsd: 3e9, apr: 2 }, { venue: "bybit", oiUsd: 0, apr: 50 }])!;
+    expect(v.apr).toBe(4);
+    expect(v.oiUsd).toBe(4e9);
+    expect(v.venues).toEqual(["okx", "binance"]);
+    expect(venueFunding([])).toBeNull();
+  });
+
+  test("OKX options fallback: largest expiry within 10 days, pain, walls, put/call", () => {
+    const now = Date.UTC(2026, 11, 20);
+    const exps = [{ exp: "20261225", call: 100, put: 80 }, { exp: "20261221", call: 10, put: 5 }, { exp: "20270326", call: 999, put: 999 }];
+    const st = [{ k: 40000, call: 1, put: 50 }, { k: 45000, call: 5, put: 20 }, { k: 50000, call: 30, put: 5 }, { k: 55000, call: 40, put: 1 }];
+    const r = okxOptionLevels(exps, st, 46000, now)!;
+    expect(r.exp).toBe("20261225");
+    expect(r.levels).toMatchObject({ source: "okx", callWall: 55000, putWall: 40000, skew25d: null });
+    expect(r.levels!.pc).toBeCloseTo(76 / 76, 3);
+  });
+
+  test("movers: liquid USDT perps, BTC and ETH aside, by the size of the 24h move", () => {
+    const t = (instId: string, last: number, open: number, vol: number) => ({ instId, last, open24h: open, volCcy24h: vol });
+    const m = pickMovers([t("BTC-USDT-SWAP", 2, 1, 1e9), t("SOL-USDT-SWAP", 110, 100, 1e6), t("DOGE-USDT-SWAP", 0.08, 0.1, 1e10), t("TINY-USDT-SWAP", 2, 1, 10), t("XRP-USD-SWAP", 2, 1, 1e12)], new Map([["SOL-USDT-SWAP", 5e8]]));
+    expect(m.map((x) => x.coin)).toEqual(["DOGE", "SOL"]);
+    expect(m[1]).toMatchObject({ chg24hPct: 10, oiUsd: 5e8 });
+  });
+
+  test("relay: parsed field by field; funding at 8h; OI in coins", () => {
+    expect(() => parseRelay({ error: "ccy must be BTC or ETH" }, "SOL")).toThrow("relay");
+    expect(() => parseRelay({ ccy: "BTC" }, "ETH")).toThrow("asked ETH");
+    const r = parseRelay({ at: 1, ccy: "BTC", options: { exp: 2, pain: 62000, call: 80000, put: 40000, pc: 0.7, skew: 7, atmIv: 68, oi: 1 }, binance: { fund: 0.0001, oi: [[2 * H, 2e9], [H, 1e9]], taker: [] }, bybit: { fund: "0.00005", oi: 3e9 }, errors: [] }, "BTC");
+    expect(r.binance!.oi[0]![0]).toBe(H);
+    expect(relayFunding(r).map((q) => [q.venue, Math.round(q.apr * 100) / 100])).toEqual([["binance", 10.95], ["bybit", 5.48]]);
+    expect(relayOiCoins(r, (t) => (t === H ? 50000 : 40000)).map((p) => p.oi)).toEqual([20000, 50000]);
+  });
+
+  test("DVOL: last hourly close and its change over 24h", () => {
+    const rows = Array.from({ length: 27 }, (_, i) => [i * H, 0, 0, 0, 50 + i] as [number, number, number, number, number]);
+    expect(dvolRead(rows)).toEqual({ now: 76, chg24h: 24 });
+    expect(dvolRead([])).toBeNull();
+  });
+});
+
+describe("the assembled read", () => {
+  const now = Date.UTC(2026, 11, 20, 12);
+  const hours = 200;
+  const t0 = now - hours * H;
+  // Price drifts up 0.01%/h, OKX OI up 0.1%/h; Binance OI flat at half OKX's.
+  const bars = Array.from({ length: 170 }, (_, i) => {
+    const t = t0 + (hours - 170 + i) * H, c = 100 * (1 + 0.0001 * (hours - 170 + i));
+    return { t, o: c, h: c * 1.001, l: c * 0.999, c, usd: 1e6 };
+  });
+  const okxOi = Array.from({ length: hours }, (_, i) => ({ t: t0 + i * H, usd: 1e9 * (1 + 0.001 * i) }));
+  const inputs = (over: Partial<TapeInputs> = {}): TapeInputs => ({
+    coin: "BTC", now, price: bars.at(-1)!.c, okxOi, bars, okxTaker: [], okxFundingApr: 10,
+    relay: { at: now, ccy: "BTC", options: { exp: now + 5 * 86_400_000, pain: 101, call: 110, put: 90, pc: 0.8, skew: 3, atmIv: 60, oi: 1 }, binance: { fund: 0.0001, oi: okxOi.map((p) => [p.t, 5e8] as [number, number]), taker: [] }, bybit: { fund: 0.0001, oi: 2e8 }, errors: [] },
+    spotLast: 100, coinbase: 100.05, dvol: { now: 55, chg24h: -1.5 }, okxOptions: null, gaps: [], ...over,
+  });
+
+  test("combined OI, fade context, venue funding, options and premium", () => {
+    const t = buildTape(inputs())!;
+    expect(t.oiVenues).toBe("okx+binance");
+    expect(t.setup).toEqual({ oiPct30d: 100, fade: true });
+    expect(t.tf["4h"].oiChg).toBeGreaterThan(0);
+    // Binance's flat OI dilutes OKX's 0.1%/h: the 1W OI change sits under OKX's own ~18%.
+    expect(t.tf["1W"].oiChg).toBeLessThan(15);
+    expect(t.funding!.venues).toEqual(["okx", "binance", "bybit"]);
+    expect(t.options).toMatchObject({ source: "deribit", pain: 101, skew25d: 3 });
+    expect(t.cbPremiumPct).toBe(0.05);
+    const lines = tapeLines(t);
+    expect(lines[0]).toContain("LTF 4h");
+    expect(lines[0]).toContain("HTF 1D");
+    expect(lines.join(" ")).toContain("fade context");
+    expect(tapeBrief(t)).toMatch(/^tape: LTF 4h .*HTF 1D .*OI 100th pct 30d fade context/);
+  });
+
+  test("without the relay: OKX alone, OKX options fallback, no breakout label ever", () => {
+    const t = buildTape(inputs({ relay: null, okxOptions: { source: "okx", exp: now, pain: 99, callWall: null, putWall: null, pc: 1, skew25d: null, atmIv: null } }))!;
+    expect(t.oiVenues).toBe("okx");
+    expect(t.funding!.venues).toEqual(["okx"]);
+    expect(t.options!.source).toBe("okx");
+    expect(tapeLines(t).join(" ")).not.toMatch(/breakout/i);
+  });
+
+  test("too little OKX history reads nothing", () => {
+    expect(buildTape(inputs({ okxOi: okxOi.slice(0, 10) }))).toBeNull();
+  });
+
+  test("the snapshot never throws when every source fails", async () => {
+    const dead = (async () => new Response("no", { status: 451 })) as unknown as typeof fetch;
+    const s = await tapeSnapshot({ fetch: dead, now });
+    expect(s.reads).toEqual({});
+    expect(s.lines).toEqual([]);
+    expect(Object.keys(s.gaps)).toContain("BTC");
+  });
+});
+
+describe("scan from a US host: Binance and Bybit through perps-relay", () => {
+  test("BTC gets Binance's OI and both venues' funding from the relay when the direct calls answer 451", async () => {
+    const { scan } = await import("../src/scan.ts");
+    const { DEFAULT_CONFIG } = await import("../src/config.ts");
+    const now = Date.UTC(2026, 10, 13, 18);
+    const bars = Array.from({ length: 45 * 24 }, (_, i) => {
+      const t = now - (45 * 24 - i) * H, c = 50 + Math.sin(i / 7);
+      return { t, o: c, h: c + 0.2, l: c - 0.2, c, v: 1 };
+    });
+    const relayed: string[] = [];
+    const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (x: unknown) => new Response(JSON.stringify(x), { status: 200 });
+      if (url.includes("hyperliquid")) {
+        const body = JSON.parse(String(init?.body));
+        if (body.type === "metaAndAssetCtxs") return json([{ universe: [{ name: "BTC", maxLeverage: 40 }] }, [{ markPx: "50", oraclePx: "50", funding: "0.0000125", openInterest: "100", dayNtlVlm: "1e9", prevDayPx: "50" }]]);
+        if (body.type === "candleSnapshot") return json(bars.map((x) => ({ t: x.t, o: String(x.o), h: String(x.h), l: String(x.l), c: String(x.c), v: "1" })));
+        if (body.type === "fundingHistory") return json([]);
+      }
+      if (url.includes("perps-relay")) {
+        relayed.push(url);
+        const oi = bars.slice(-168).map((b, i) => [b.t, 1e6 * (1 + i / 1000)]);
+        return json({ at: now, ccy: "BTC", options: null, binance: { fund: 0.0001, oi, taker: [] }, bybit: { fund: 0.00005, oi: 1e6 }, errors: [] });
+      }
+      return new Response("blocked", { status: 451 });
+    }) as typeof fetch;
+    const { report } = await scan({ fetch: f, now, config: { ...DEFAULT_CONFIG, core: ["BTC"], emergingSlots: 0 }, regime: false });
+    expect(relayed).toEqual(["https://perps-relay-projects-8bb1.vercel.app/api/desk?ccy=BTC"]);
+    expect(report.venues.binance).toContain("451");
+    expect(report.venues.relay).toStartWith("ok (BTC");
+    expect(report.features.BTC!.oiSource).toBe("binance");
+    // Hyperliquid 10.95% APR beside the relay's Binance 10.95% and Bybit 5.48%: a spread now exists.
+    expect(report.features.BTC!.fundingSpreadApr).toBeCloseTo(5.475, 2);
+  });
+});

@@ -83,7 +83,7 @@ export function liveMarket(env: Env, cfg: Pick<LoopConfig, "scanMin">, coins: st
       const narratives = await loadNarratives(env).catch(() => undefined);
       const r = await scan({ coins, env, state, now: now(), narratives });
       state = r.state;
-      cached = { at: now(), universe: r.report.universe, ideas: r.report.ideas, features: r.report.features, signals: await signals() };
+      cached = { at: now(), universe: r.report.universe, ideas: r.report.ideas, features: r.report.features, signals: await signals(), ...(r.report.tape ? { tape: r.report.tape.lines } : {}) };
       return cached;
     },
   };

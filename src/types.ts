@@ -122,4 +122,6 @@ export type Report = {
   regime?: import("./regime.ts").MarketRegime | null;
   /** 4h volatility compression per coin (src/volatility.ts); absent when the read was skipped. */
   volatility?: Record<string, import("./volatility.ts").VolRead>;
+  /** The Perps Tape read for BTC and ETH and the movers screen, as text (src/tape/): evidence only. */
+  tape?: { at: string; lines: string[] };
 };

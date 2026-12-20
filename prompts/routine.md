@@ -106,6 +106,19 @@ curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/macro"   # {asOf, lines[]
 - `tells.on` of `tells.of` are the risk-off conditions that hold (net liquidity falling over 4 weeks, HY +25 bp over 4 weeks, VIX/MOVE z at 2 or more, dollar +2% over 4 weeks, FOMC hike odds at 60% or more). Three or more on, or a FOMC/CPI/NFP print inside a call's window, goes in the call's reason as a fact, never as a verdict.
 - Web search stays for what the block does not carry: the cause of a move, consensus for a print, news. If the call fails, carry on without macro and say so in one line.
 
+## Perps Tape: BTC and ETH positioning
+
+The Perps Tape read, computed by code from OKX, Binance and Bybit (through perps-relay in Frankfurt), Deribit and Coinbase (docs/perps-tape.md). Read it once per run when a call touches BTC or ETH, or an alt from the movers list:
+
+```bash
+curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/tape"   # {reads{BTC,ETH}, movers[], lines[], gaps{}}; cached 15m (movers 1h), ?fresh=1 refetches
+```
+
+- `tf` is price against combined OI over 4h (low timeframe) and 1D, 1W (high), each at its own thresholds; quote the timeframe with the read, and keep LTF and HTF apart.
+- `setup.fade` (OKX OI at the 80th percentile of 30 days or over) is fade context, a fact for the call's reason, not a verdict. No breakout label is computed.
+- `liq` levels are an estimate (taker split, leverage mix), beside the watch's map and the measured Hyperliquid map; say "estimated" when quoting one.
+- Options levels, DVOL and the Coinbase premium are evidence like any other number: weigh them against the chart and the batch, longs and shorts alike. A source in `gaps` is missing: say so, do not fill it from a search.
+
 ## Volatility windows: where the clock is
 
 Market opens and closes (Asia, Europe, US cash, CME's weekly open and close), scheduled releases (FOMC, CPI, NFP, and ECB, BoJ, PCE, earnings in `radar/events.json`) and the watch's outliers (`move_2sigma`, `liq_burst`, `oi_drop` of the last hour) are one vocabulary, computed by code (docs/sessions.md has what each measured). Read it once per run, next to the macro block:
@@ -224,7 +237,7 @@ A `desk_wake` whose `payload.detail.type` starts with `setup_` is about the inbo
 For each setup named (near, hold, review):
 
 1. Read it: `curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/inbox/<id>"` (all live ones: `GET $BASE/api/v1/inbox`). It carries its levels, accounts, the desk's sizing preview, earlier annotations, the last read and the decider's last answer.
-2. Research it fresh, both sides, as in Standing rules: price over 1h, 4h and 24h; funding and OI with their changes; long/short and taker flow; the liquidation map (CoinGlass Legend, CoinGlass, coinperps; another source when one fails, never "no data"); the news and narrative on the coin and on the market; the macro block and the volatility windows. Numbers older than 30 minutes are fetched again.
+2. Research it fresh, both sides, as in Standing rules: price over 1h, 4h and 24h; funding and OI with their changes; long/short and taker flow; the liquidation map (CoinGlass Legend, CoinGlass, coinperps; another source when one fails, never "no data"); the Perps Tape read for BTC and ETH (`GET /api/v1/tape`); the news and narrative on the coin and on the market; the macro block and the volatility windows. Numbers older than 30 minutes are fetched again.
 3. Write the structured read the desk acts on, one per setup, replacing the last:
    `curl -sS -X POST "$BASE/api/v1/inbox/<id>/read" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{"verdict":"go","bias":"long","confidence":0.7,"size_mult":1,"thesis":"<two lines: why it works now>","invalidation":"<what kills it>","evidence":["funding -0.01%/h, OI -4% 4h after the sweep","..."],"sources":["https://..."],"consensus":{"side":"short","evidence":"funding -0.01%/h, L/S 0.8"},"against_consensus":true,"p_target":0.5}'`
    - `verdict`: `go` (the trigger may fire), `hold` (not yet: the desk holds it and wakes you again), `skip` (the setup is wrong now: the desk skips it at the trigger).

@@ -13,7 +13,7 @@
 //                             clients); Deribit DVOL, option OI, put/call and 30-day skew
 //                 book        BTC bid and ask depth near the mid on Coinbase and Hyperliquid
 //                 macro       Treasury 2y and 10y and the broad dollar (FRED, keyless CSV), the week's US calendar
-//                 sentiment   Fear & Greed, DefiLlama stablecoin supply, CoinGecko dominance, Coinbase vs Hyperliquid
+//                 sentiment   Fear & Greed, DefiLlama stablecoin supply, CoinGecko dominance, Coinbase vs OKX spot
 //               plus the desk's regime read (structure and cycle overlay)
 import { getJson, postJson, settle, type Fetch } from "../http.ts";
 import { fetchBitcoinData } from "../cycle/sources.ts";
@@ -24,7 +24,10 @@ import { windowsNow } from "./windows.ts";
 import { binanceFunding, binanceOiHistory } from "../sources/binance.ts";
 import { bybitFunding, bybitOiHistory } from "../sources/bybit.ts";
 import { hlContexts, hlUrl } from "../sources/hyperliquid.ts";
-import { okxFunding, okxLiquidations } from "../sources/okx.ts";
+import { closeAtOrBefore, okxBars1h, okxFunding, okxLiquidations } from "../sources/okx.ts";
+import { relayDesk, relayFunding, relayOiCoins } from "../sources/relay.ts";
+import { okxSpotInst } from "../sources/symbols.ts";
+import { tapeSnapshot } from "../tape/index.ts";
 import { binanceSymbol, bybitSymbol } from "../sources/symbols.ts";
 import type { FundingQuote, OiPoint, Venue } from "../types.ts";
 import { ONCHAIN_METRICS, bookDepth, cmValuation, depthLine, exchangeFlowRead, onchainRead, optionSkew, valuationRead, type Level, type OptionSummary, type Row } from "./core/metrics.ts";
@@ -301,18 +304,39 @@ async function coingecko(fetchFn: Fetch): Promise<Snap> {
   };
 }
 
-async function coinbasePremium(fetchFn: Fetch, hlBtc: number | null): Promise<Snap> {
-  const t = await getJson<{ price: string }>("https://api.exchange.coinbase.com/products/BTC-USD/ticker", {}, fetchFn);
+// Coinbase spot against OKX spot: spot against spot, so the perp's basis is not in it (the Perps Tape's premium).
+async function coinbasePremium(fetchFn: Fetch): Promise<Snap> {
+  const [t, okx] = await Promise.all([getJson<{ price: string }>("https://api.exchange.coinbase.com/products/BTC-USD/ticker", {}, fetchFn), okxBars1h(okxSpotInst("BTC"), 2, fetchFn)]);
   const cb = Number(t.price);
-  const prem = hlBtc && cb ? r2((cb / hlBtc - 1) * 100) : null;
+  const spot = okx.at(-1)?.c ?? null;
+  const prem = spot && cb ? Math.round((cb / spot - 1) * 10_000) / 100 : null;
   return {
     source: "coinbase-premium",
     kind: "sentiment",
-    title: "Coinbase BTC-USD vs Hyperliquid BTC perp",
+    title: "Coinbase BTC-USD vs OKX BTC-USDT spot",
     url: null,
-    text: `Coinbase BTC-USD ${cb || "n/a"} vs Hyperliquid BTC perp mark ${hlBtc ?? "n/a"}: ${prem ?? "n/a"}% (a rough Coinbase premium; the perp carries its own basis).`,
-    data: { coinbase: cb || null, hl_mark: hlBtc, premium_pct: prem },
+    text: `Coinbase BTC-USD ${cb || "n/a"} vs OKX BTC-USDT spot ${spot ?? "n/a"}: ${prem ?? "n/a"}% (Coinbase premium, spot against spot).`,
+    data: { coinbase: cb || null, okx_spot: spot, premium_pct: prem },
   };
+}
+
+// The Perps Tape read for BTC and ETH (src/tape/): price vs OI by 4h/1D/1W, 30-day OI percentile, OI-weighted funding
+// and combined OI across OKX, Binance and Bybit, estimated liquidation levels, options levels and DVOL, movers.
+async function perpsTape(fetchFn: Fetch, env: Env, now: number): Promise<Snap> {
+  const t = await tapeSnapshot({ fetch: fetchFn, now, env, fresh: true });
+  if (!Object.keys(t.reads).length) throw new Error(Object.values(t.gaps)[0]?.[0] ?? "no read");
+  const data: Record<string, number | string | null> = {};
+  for (const [c, r] of Object.entries(t.reads)) {
+    const lc = c.toLowerCase();
+    data[`${lc}_oi_pct_30d`] = r.setup.oiPct30d;
+    data[`${lc}_funding_apr_oi_weighted`] = r.funding?.apr ?? null;
+    data[`${lc}_oi_usd_combined`] = r.funding?.oiUsd ?? null;
+    data[`${lc}_max_pain`] = r.options?.pain ?? null;
+    data[`${lc}_skew_25d`] = r.options?.skew25d ?? null;
+    data[`${lc}_dvol`] = r.dvol?.now ?? null;
+    data[`${lc}_cb_premium_pct`] = r.cbPremiumPct;
+  }
+  return { source: "perps-tape", kind: "derivatives", title: "Perps Tape: tape by timeframe, OI context, venue funding, liquidation estimate, options levels, movers", url: null, text: `${t.lines.join(". ")}.`, data };
 }
 
 // The cost-basis metrics Glassnode's reports quote, from bitcoin-data.com (the cycle model's source and client).
@@ -349,7 +373,7 @@ async function coinmetrics(fetchFn: Fetch): Promise<{ snap: Snap | null; notes: 
 const POSITIONING_COINS = ["BTC", "ETH"] as const;
 
 // Funding across venues, OI change and liquidations for BTC and ETH, with the scan's own venue clients.
-async function positioning(fetchFn: Fetch, ctxs: HlCtx[], now: number): Promise<Snap> {
+async function positioning(fetchFn: Fetch, ctxs: HlCtx[], now: number, env: Env = {}): Promise<Snap> {
   const [bin, byb] = await Promise.all([settle(binanceFunding(fetchFn)), settle(bybitFunding(fetchFn))]);
   const lines: string[] = [];
   const data: Record<string, number | string | null> = {};
@@ -358,12 +382,18 @@ async function positioning(fetchFn: Fetch, ctxs: HlCtx[], now: number): Promise<
     const quotes: FundingQuote[] = ctx ? [{ venue: "hyperliquid", rate: ctx.funding, intervalH: 1, apr: ctx.funding * 24 * 365 * 100 }] : [];
     if (bin.ok) quotes.push(...[bin.value.get(binanceSymbol(coin))].filter((q): q is FundingQuote => !!q));
     if (byb.ok) quotes.push(...[byb.value.get(bybitSymbol(coin))].filter((q): q is FundingQuote => !!q));
-    const [okf, liq] = await Promise.all([settle(okxFunding(coin, fetchFn)), ctx ? settle(okxLiquidations(coin, ctx.mark, fetchFn, now)) : Promise.resolve(null)]);
+    const [okf, liq, bars] = await Promise.all([settle(okxFunding(coin, fetchFn)), ctx ? settle(okxLiquidations(coin, ctx.mark, fetchFn, now)) : Promise.resolve(null), settle(okxBars1h(`${coin}-USDT-SWAP`, 200, fetchFn))]);
+    const okxBars = bars.ok ? bars.value.map((b) => ({ t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.usd })) : [];
     if (okf.ok) quotes.push(okf.value);
+    // From GitHub's US runners Binance and Bybit refuse: perps-relay (Frankfurt) brings their funding and Binance's OI.
+    const rel = !bin.ok || !byb.ok ? await settle(relayDesk(coin, fetchFn, env)) : null;
+    if (rel?.ok) for (const q of relayFunding(rel.value)) if ((q.venue === "binance" && !bin.ok) || (q.venue === "bybit" && !byb.ok)) quotes.push(q);
     let oi: { venue: Venue; points: OiPoint[] } | null = null;
     for (const [venue, get] of [
       ["binance", () => binanceOiHistory(coin, 170, fetchFn)],
       ["bybit", () => bybitOiHistory(coin, 170, fetchFn)],
+      // The relay's series is in USD: in coins at each hour's OKX close.
+      ["binance", async () => (rel?.ok ? relayOiCoins(rel.value, (t) => closeAtOrBefore(okxBars, t)) : [])],
     ] as Array<[Venue, () => Promise<OiPoint[]>]>) {
       const r = await settle(get());
       if (r.ok && r.value.length >= 6) {
@@ -500,13 +530,14 @@ export async function collectMarket(deps: CollectDeps): Promise<CollectResult> {
     ["Fear & Greed", fearGreed(fetchFn)],
     ["DefiLlama", stablecoins(fetchFn)],
     ["CoinGecko", coingecko(fetchFn)],
-    ["Coinbase", coinbasePremium(fetchFn, hlBtc)],
+    ["Coinbase", coinbasePremium(fetchFn)],
+    ["Perps Tape", perpsTape(fetchFn, deps.env ?? {}, deps.now)],
     ["Order books", orderBooks(fetchFn)],
     ["FRED", fred(fetchFn, deps.now)],
     ["Macro calendar", macroCalendar(fetchFn, deps.now)],
     ["Volatility windows", volWindows(deps.env ?? {}, fetchFn, deps.now)],
   ];
-  if (hl.ok) jobs.push(["Perp positioning", positioning(fetchFn, hl.value, deps.now)]);
+  if (hl.ok) jobs.push(["Perp positioning", positioning(fetchFn, hl.value, deps.now, deps.env ?? {})]);
   // Settle every job now so none rejects unobserved while the on-chain calls run.
   const settled = jobs.map(([name, p]) => [name, settle(p)] as const);
   const [oc, cm] = await Promise.all([onchain(fetchFn, deps.env, hlBtc), coinmetrics(fetchFn)]);

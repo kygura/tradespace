@@ -28,6 +28,7 @@ import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/rep
 import { SETUP_TOOLS } from "./setup-tools.ts";
 import { forcedRead } from "../watch/forced-store.ts";
 import { readLevels } from "../desk/chart-levels.ts";
+import { tapeSnapshot } from "../tape/index.ts";
 
 /** `stale`: the monolith's stale loops as one line (src/server/supervisor.ts staleLine); absent where no supervisor runs. */
 export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles; setupGrades?: GradeCache | null; stale?: () => string | null; sectors?: () => unknown };
@@ -281,6 +282,16 @@ export const TOOLS: Tool[] = [
     readOnly: true,
     inputSchema: obj({ coin: str("Coin symbol, e.g. BTC."), window: str("How long a setups-log entry with no expiry stays listed, a timeframe (default 1d).") }, ["coin"]),
     run: (a, c) => readLevels(c.kv, a, c.now?.()),
+  },
+  {
+    name: "tape_read",
+    title: "Perps Tape",
+    description:
+      "The Perps Tape read for BTC and ETH as code-computed numbers (src/tape/, docs/perps-tape.md), from OKX, Binance and Bybit (through perps-relay in Frankfurt), Deribit and Coinbase. Per coin: `tf` price change against combined OI change over 4h (low timeframe), 1D and 1W (high), each read at its own thresholds (4h 0.3% price / 0.5% OI, 1D 0.5% / 1%, 1W 1.5% / 3%) into Longs adding, Shorts adding, Longs unwinding, Shorts covering, a move on flat OI, OI building or falling, or Quiet range, with the nearest estimated liquidation cluster on each side (`liq`: new OI split long/short by the taker buy share, a leverage mix 10-100x, ±3/6/15% of price; an estimate beside the watch's own map, not a measurement); `setup` OKX OI's percentile of its last 30 days and `fade` at the 80th or over (fade conditions only); `funding` funding weighted by each venue's OI and the venues' OI summed; `options` max pain, put and call walls, put/call, 25-delta skew (put IV minus call IV, vol points) and ATM IV for the largest expiry within 10 days (Deribit, else OKX without skew or IV), `dvol` and its 24h change; `cbPremiumPct` Coinbase spot over OKX spot. `movers`: the liquid OKX alt perps ($50M+ a day) that moved most in 24h, with OI. `lines` is the text, `gaps` what could not be read. Cached in process: the coins every 15m (TAPE_EVERY), movers every 1h (TAPE_MOVERS_EVERY); `fresh` reads again. Evidence to weigh; it never fires or gates anything.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: obj({ fresh: { type: "boolean", description: "Skip the cache." } }),
+    run: (a, c) => tapeSnapshot({ fetch: c.fetch ?? fetch, now: c.now?.() ?? Date.now(), env: c.env, fresh: a.fresh === true || a.fresh === "1" || a.fresh === "true" }),
   },
   {
     name: "windows_read",

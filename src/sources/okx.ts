@@ -145,3 +145,65 @@ export async function okxCandles1h(instId: string, fetchFn: Fetch = fetch, limit
     .filter((b) => b.t > 0 && Number.isFinite(b.usd) && b.usd >= 0)
     .sort((a, b) => a.t - b.t);
 }
+
+// ---- The Perps Tape reads (src/tape/): OKX's own numbers, oldest first ----------------------------------------------
+
+/** The swap's last price and the price 24h ago. */
+export async function okxTicker(coin: string, fetchFn?: Fetch): Promise<{ last: number; open24h: number }> {
+  const [t] = await okx<Array<{ last: string; open24h: string }>>(`/api/v5/market/ticker?instId=${okxInst(coin)}`, fetchFn);
+  const last = Number(t?.last);
+  if (!(last > 0)) throw new Error("okx: no ticker");
+  return { last, open24h: Number(t!.open24h) || last };
+}
+
+/** Hourly OI on all of OKX's contracts for the coin, in USD as Rubik gives it: about 30 days (720 rows). */
+export async function okxOiUsd1H(coin: string, fetchFn?: Fetch): Promise<Array<{ t: number; usd: number }>> {
+  const rows = await okx<string[][]>(`/api/v5/rubik/stat/contracts/open-interest-volume?ccy=${ccy(coin)}&period=1H`, fetchFn);
+  return rows.map((r) => ({ t: Number(r[0]), usd: Number(r[1]) })).filter((p) => p.t > 0 && p.usd > 0).sort((a, b) => a.t - b.t);
+}
+
+/** One 1h OHLC bar with its quote volume (USDT). */
+export type OkxBar = { t: number; o: number; h: number; l: number; c: number; usd: number };
+
+/** The last `limit` 1h bars of an OKX instrument (swap or spot), oldest first. */
+export async function okxBars1h(instId: string, limit = 170, fetchFn?: Fetch): Promise<OkxBar[]> {
+  const rows = await okx<string[][]>(`/api/v5/market/candles?instId=${encodeURIComponent(instId)}&bar=1H&limit=${limit}`, fetchFn);
+  return rows
+    .map((r) => ({ t: Number(r[0]), o: Number(r[1]), h: Number(r[2]), l: Number(r[3]), c: Number(r[4]), usd: Number(r[7]) }))
+    .filter((b) => b.t > 0 && b.c > 0)
+    .sort((a, b) => a.t - b.t);
+}
+
+/** The taker buy share (0–1) per hour on OKX's contracts, oldest first: about 3 days. */
+export async function okxTakerShare1H(coin: string, fetchFn?: Fetch): Promise<Array<{ t: number; buy: number }>> {
+  const rows = await okx<string[][]>(`/api/v5/rubik/stat/taker-volume?ccy=${ccy(coin)}&instType=CONTRACTS&period=1H`, fetchFn);
+  return rows
+    .map((r) => {
+      const sell = Number(r[1]), buy = Number(r[2]);
+      return { t: Number(r[0]), buy: buy + sell > 0 ? buy / (buy + sell) : NaN };
+    })
+    .filter((r) => r.t > 0 && Number.isFinite(r.buy))
+    .sort((a, b) => a.t - b.t);
+}
+
+/** Every USDT swap's last, 24h open and 24h volume in coins, for the movers screen. */
+export async function okxSwapTickers(fetchFn?: Fetch): Promise<Array<{ instId: string; last: number; open24h: number; volCcy24h: number }>> {
+  const rows = await okx<Array<{ instId: string; last: string; open24h: string; volCcy24h: string }>>(`/api/v5/market/tickers?instType=SWAP`, fetchFn);
+  return rows.map((r) => ({ instId: r.instId, last: Number(r.last), open24h: Number(r.open24h), volCcy24h: Number(r.volCcy24h) }));
+}
+
+/** Every swap's OI in USD, by instId. */
+export async function okxSwapOiUsd(fetchFn?: Fetch): Promise<Map<string, number>> {
+  const rows = await okx<Array<{ instId: string; oiUsd: string }>>(`/api/v5/public/open-interest?instType=SWAP`, fetchFn);
+  return new Map(rows.map((r) => [r.instId, Number(r.oiUsd)]).filter(([, v]) => Number(v) > 0) as Array<[string, number]>);
+}
+
+/** OKX options: OI per expiry ([ts, "YYYYMMDD", callOi, putOi, ...]) and per strike for one expiry ([ts, strike, callOi, putOi, ...]). */
+export async function okxOptionExpiries(coin: string, fetchFn?: Fetch): Promise<Array<{ exp: string; call: number; put: number }>> {
+  const rows = await okx<string[][]>(`/api/v5/rubik/stat/option/open-interest-volume-expiry?ccy=${ccy(coin)}&period=8H`, fetchFn);
+  return rows.map((r) => ({ exp: String(r[1]), call: Number(r[2]) || 0, put: Number(r[3]) || 0 }));
+}
+export async function okxOptionStrikes(coin: string, exp: string, fetchFn?: Fetch): Promise<Array<{ k: number; call: number; put: number }>> {
+  const rows = await okx<string[][]>(`/api/v5/rubik/stat/option/open-interest-volume-strike?ccy=${ccy(coin)}&expTime=${exp}&period=8H`, fetchFn);
+  return rows.map((r) => ({ k: Number(r[1]), call: Number(r[2]) || 0, put: Number(r[3]) || 0 })).filter((r) => r.k > 0);
+}
