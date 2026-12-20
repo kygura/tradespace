@@ -249,6 +249,11 @@
       "at": "2026-12-20T21:30:00Z",
       "note": "Wire 21:14Z (Bitcoin News via Google News): Michael Saylor warns a 'panicked' post-quantum upgrade could endanger Bitcoin. One search: his X essay 'Bitcoin Security and the Quantum Leap' (supports developing post-quantum options, endorses no proposal, fork or coin freeze; prepare, not evacuate), covered by Cointelegraph and Stocktwits. Commentary against rushing an upgrade, no attack and no Coinbase-tagged transfer, so not a tell. BTC 46,633 (HL 21:28Z), pricedIn +0.16% price, -0.14% OI since the 21:00 bar. Needs BTC under about 44,500 by Dec 30, 4.6% away; odds kept.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-20T22:05:00Z",
+      "note": "Wire 21:43Z (bloomingbit via Google News): Saylor says a quantum-resistant upgrade should not be forced and a hasty shift is the bigger risk. Same X essay as the 21:14Z wire, re-reported; commentary, no attack and no Coinbase-tagged transfer, so not a tell. BTC fell 46,635 to 46,138 on the 21:30Z 15m bar (OI -6.2% 4h, longs flushed, no dated news found) and marks 46,360 (HL 22:00Z); pricedIn -0.5% price, -1.8% OI since the 21:00 bar. Needs BTC under about 44,500 by Dec 30, 4.0% away; odds kept.",
+      "odds": 0.16
     }
   ]
 }
