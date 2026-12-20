@@ -311,6 +311,7 @@ describe("the kill switch, the desk's pause and an unreadable settings store sto
     ["PROPR_KILL=true", { PROPR_KILL: "true" }, async () => new MemoryKv(), 422],
     ["the desk's pause", {}, paused, 422],
     ["unreadable desk settings", {}, async () => new NoSettingsKv(), 502],
+    ["TRADING_ENABLED=false", { TRADING_ENABLED: "false" }, async () => new MemoryKv(), 422],
   ];
   for (const [name, extra, store, ladderStatus] of cases) {
     test(`${name}: ladders are refused, dry runs too; cancel, close and the account read still work`, async () => {
@@ -319,7 +320,7 @@ describe("the kill switch, the desk's pause and an unreadable settings store sto
       for (const dry_run of [true, false]) {
         const lad = await post("/api/v1/propr/ladder", solLadder({ dry_run }));
         expect([dry_run, lad.status]).toEqual([dry_run, ladderStatus]);
-        expect(JSON.stringify(lad.body)).toMatch(ladderStatus === 422 ? /kill switch/ : /Storage error/);
+        expect(JSON.stringify(lad.body)).toMatch(ladderStatus === 502 ? /Storage error/ : extra.TRADING_ENABLED ? /switched off/ : /kill switch/);
       }
       expect(net.sent.filter((s) => s.url.includes("propr.xyz"))).toHaveLength(0);
 
@@ -371,15 +372,15 @@ describe("the kill switch, the desk's pause and an unreadable settings store sto
       expect((await post("/api/v1/propr/cancel", { symbol: "BTC", dry_run: false })).body.status).toBe("cancelled");
     }
   });
-  test("TRADING_ENABLED still gates cancel and close as before: false refuses dry runs too, unset refuses live", async () => {
-    const off = await setup({ ...LIVE_ENV, TRADING_ENABLED: "false" }, venue());
-    expect((await off.post("/api/v1/propr/cancel", { symbol: "BTC" })).status).toBe(409);
-    expect((await off.post("/api/v1/propr/close", { symbol: "ETH" })).status).toBe(409);
+  test("TRADING_ENABLED unset keeps cancel and close dry: live is refused, dry runs work", async () => {
     const unset = await setup({ ...LIVE_ENV, TRADING_ENABLED: undefined }, venue());
     expect((await unset.post("/api/v1/propr/cancel", { symbol: "BTC", dry_run: false })).status).toBe(409);
     expect((await unset.post("/api/v1/propr/close", { symbol: "ETH", dry_run: false })).status).toBe(409);
     expect((await unset.post("/api/v1/propr/cancel", { symbol: "BTC" })).body.status).toBe("dry_run");
     expect(unset.net.posts()).toHaveLength(0);
+    // Halted on top of unset is still unarmed: no live close.
+    const halted = await setup({ ...LIVE_ENV, TRADING_ENABLED: undefined, PROPR_KILL: "true" }, venue());
+    expect((await halted.post("/api/v1/propr/close", { symbol: "ETH", dry_run: false })).status).toBe(409);
   });
 });
 

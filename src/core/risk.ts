@@ -2,6 +2,7 @@
 // the reasons it was refused out. Every limit comes from the server's environment; nothing the caller sends can loosen
 // one. R:R is reported, never used to refuse a trade.
 import { DEFAULT_EXEC, execConfigFromEnv, type ExecConfig } from "../exec/config.ts";
+import { entryStateReasons, switchesFromEnv } from "../orders/state.ts";
 import { floorQty, riskBase, roundPx, sameCoinReasons, stopDistanceReasons, worstCaseLoss } from "../exec/guards.ts";
 
 export type Side = "long" | "short";
@@ -20,7 +21,8 @@ export type RiskConfig = {
   /** Local "HH:MM" after which no new entry is taken (SESSION_END), in `timeZone`. Null = no session end. */
   sessionEnd: string | null;
   timeZone: string;
-  /** TRADING_ENABLED: false blocks every trade:execute call, dry runs included; live orders need it to be true. */
+  /** TRADING_ENABLED: false stops new entries, dry runs included, but never a cancel or close; unset keeps agent
+   * calls dry; true arms them. See src/orders/state.ts. */
   tradingEnabled: boolean | null;
   /** Smallest order Hyperliquid takes, in dollars (about $10; a little over for rounding). */
   minOrderUsd: number;
@@ -53,7 +55,6 @@ export const RISK_DEFAULTS: RiskConfig = {
 };
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
-const TRUTHY = ["1", "true", "yes", "on"];
 const numEnv = (env: Record<string, string | undefined>, k: string) => {
   const v = env[k]?.trim();
   if (!v) return null;
@@ -77,28 +78,16 @@ export function riskConfigFromEnv(env: Record<string, string | undefined>): Risk
   if (s && /^([01]?\d|2[0-3]):[0-5]\d$/.test(s)) c.sessionEnd = s.padStart(5, "0");
   const tz = env.SESSION_TZ?.trim();
   if (tz) c.timeZone = tz;
-  const t = env.TRADING_ENABLED?.trim().toLowerCase();
-  if (t) c.tradingEnabled = TRUTHY.includes(t);
-  // The same test the executor's resolveMode makes (src/exec/execute.ts).
-  c.killed = TRUTHY.includes((env.PROPR_KILL ?? "").trim().toLowerCase());
+  // One parse for every path (src/orders/state.ts): the executor's resolveMode reads the same switches.
+  Object.assign(c, switchesFromEnv(env));
   c.exec = execConfigFromEnv(env);
   return c;
 }
 
-/** TRADING_ENABLED alone: what every trade:execute call answers to, a cancel or a close included. `live` = the call
- * would send orders. */
-export function tradingEnabledReasons(cfg: RiskConfig, live: boolean): string[] {
-  if (cfg.tradingEnabled === false) return ["trading is switched off (TRADING_ENABLED=false)"];
-  if (live && cfg.tradingEnabled !== true) return ["live orders need TRADING_ENABLED=true on the server; dry runs work without it"];
-  return [];
-}
-
-/** The gate for new entries: the kill switch (PROPR_KILL, or the desk's pause), then TRADING_ENABLED. The kill switch
- * stops entries only: a cancel, a reduce-only close and the session sweep pull risk, and must work while it is on. */
-export function killSwitchReasons(cfg: RiskConfig, live: boolean): string[] {
-  if (cfg.killed) return ["kill switch on (PROPR_KILL, or the desk is paused)"];
-  return tradingEnabledReasons(cfg, live);
-}
+/** The gate for new entries, from the one trading state (src/orders/state.ts): off and halted (PROPR_KILL, or the
+ * desk's pause) refuse dry runs too; unarmed refuses live. A cancel, a reduce-only close and the session sweep pull
+ * risk and answer to reduceStateReasons instead. */
+export const killSwitchReasons = (cfg: RiskConfig, live: boolean): string[] => entryStateReasons(cfg, live);
 
 /** "HH:MM" of `now` in a time zone. */
 export function localHHMM(now: number, timeZone: string): string {

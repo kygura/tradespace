@@ -56,6 +56,12 @@ export function proprBroker(d: BrokerDeps): Broker {
     return c;
   };
   const dryRun = (a?: DeskAccount) => d.dry() || resolveMode(envOf(a)).mode !== "live";
+  /** A close or a cancel pulls risk: the kill switch, the desk's pause and TRADING_ENABLED=false do not make it a dry
+   * run (src/orders/state.ts). It still needs the desk out of dry mode and the firm's live flag, key and account. */
+  const dryReduce = (a?: DeskAccount) => {
+    const env = envOf(a);
+    return d.dry() || env.PROPR_LIVE?.trim().toLowerCase() !== "true" || !env.PROPR_API_KEY?.trim() || !env.PROPR_ACCOUNT_ID?.trim();
+  };
   const byHand = manualBroker(d);
 
   return {
@@ -63,7 +69,7 @@ export function proprBroker(d: BrokerDeps): Broker {
     async send(t, a, s, room) {
       if (d.book.has(a.id, t.id)) return { status: "duplicate", detail: `ticket ${t.id} already sent to ${a.id}` };
       const i = t.intent;
-      const dry = dryRun(a);
+      const dry = i.kind === "close" || i.kind === "cancel" ? dryReduce(a) : dryRun(a);
       const done = (r: BrokerResult): BrokerResult => {
         if (r.status === "placed" || r.status === "proposed") d.book.record(t);
         return r;

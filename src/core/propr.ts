@@ -23,6 +23,7 @@ import type { Kv } from "../journal/store.ts";
 import { appendItems } from "../watch/queue.ts";
 import { hlContexts } from "../sources/hyperliquid.ts";
 import { entryLimitReasons, fromTrades, limitTradesSince, readLimits, submitOrders } from "../orders/gateway.ts";
+import { reduceStateReasons, stateOf, switchesFromEnv } from "../orders/state.ts";
 import type { AgentJournal } from "./journal.ts";
 import {
   InputError,
@@ -38,7 +39,6 @@ import {
   planLadder,
   riskConfigFromEnv,
   sessionReasons,
-  tradingEnabledReasons,
   type LadderInput,
   type LadderPlan,
   type RiskAccount,
@@ -180,6 +180,7 @@ function guardView(cfg: RiskConfig, now: number) {
     session_end: cfg.sessionEnd ? `${cfg.sessionEnd} ${cfg.timeZone}` : null,
     local_time: `${localHHMM(now, cfg.timeZone)} ${cfg.timeZone}`,
     session_closed: pastSessionEnd(now, cfg),
+    trading_state: stateOf(cfg),
     trading_enabled: cfg.tradingEnabled !== false && !cfg.killed,
     live_orders_allowed: cfg.tradingEnabled === true && !cfg.killed,
     max_entries_per_day: cfg.exec.risk.maxEntriesPerDay,
@@ -493,12 +494,11 @@ function reviewBody(x: LadderInput, p: LadderPlan, result: NonNullable<LadderRes
 
 // ---------- cancel and close ----------
 
-/** The gate for a cancel or a close. Not the kill switch and not the desk's pause: those stop new entries, and the
- * operator who pauses must still be able to pull resting orders and flatten. TRADING_ENABLED, the key and the account
- * id apply as they always did. */
+/** The gate for a cancel or a close (src/orders/state.ts). Off and halted (TRADING_ENABLED=false, PROPR_KILL, the
+ * desk's pause) stop new entries only: the operator who stops trading must still be able to pull resting orders and
+ * flatten. Live needs TRADING_ENABLED set, the key and the account id. */
 const liveGate = (ctx: TradeCtx, dry: boolean) => {
-  const cfg = riskConfigFromEnv(ctx.env);
-  const r = [...tradingEnabledReasons(cfg, !dry), ...(dry ? [] : accountIdReasons(ctx.env))];
+  const r = [...reduceStateReasons(switchesFromEnv(ctx.env), !dry), ...(dry ? [] : accountIdReasons(ctx.env))];
   if (r.length) throw new Refused(r.join("; "));
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
   if (!conn.client) throw new Refused("PROPR_API_KEY is not set on the server");
@@ -595,8 +595,8 @@ async function close(ctx: TradeCtx, conn: Conn, symbol: string, side: "long" | "
 const SWEEP_KEY = "agent:session-sweep";
 
 /** Run by the cron: after SESSION_END, once per local day, cancel every unfilled entry order and flag open positions in
- * the journal. Cancels only when live trading is on (TRADING_ENABLED=true) and the account is named; otherwise it only
- * reports. The kill switch and the desk's pause do not stop it: it only pulls entries. The day counts as swept only
+ * the journal. Cancels when TRADING_ENABLED is set (true, or false: switched off still pulls entries) and the account
+ * is named; unset only reports. The kill switch and the desk's pause do not stop it: it only pulls entries. The day counts as swept only
  * when nothing is left to cancel: after a failed cancel, or a report-only run that left entries resting, the next cron
  * run tries again. */
 /** Local time until which a run after midnight still sweeps the day before. */
@@ -630,7 +630,7 @@ async function sweep(ctx: TradeCtx) {
     return Number.isFinite(at) && localDay(at, cfg.timeZone) < today;
   };
   const entries = catchUp ? unfilled.filter(fromBefore) : unfilled;
-  const act = cfg.tradingEnabled === true && !accountIdReasons(ctx.env).length;
+  const act = !reduceStateReasons(cfg, true).length && !accountIdReasons(ctx.env).length;
   const cancelled: string[] = [];
   const failed: string[] = [];
   if (act)
@@ -656,6 +656,6 @@ async function sweep(ctx: TradeCtx) {
   }
   const complete = failed.length === 0 && (act || entries.length === 0);
   await ctx.kv.set(SWEEP_KEY, { day, at: new Date(now).toISOString(), complete, journal_entry_id: flagged });
-  return { status: !act ? "report_only" : complete ? "swept" : "partial", day, unfilled_entries: entries.length, ...(catchUp ? { left_for_today: unfilled.length - entries.length } : {}), cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "nothing was cancelled: that needs TRADING_ENABLED=true and PROPR_ACCOUNT_ID" }) };
+  return { status: !act ? "report_only" : complete ? "swept" : "partial", day, unfilled_entries: entries.length, ...(catchUp ? { left_for_today: unfilled.length - entries.length } : {}), cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "nothing was cancelled: that needs TRADING_ENABLED set and PROPR_ACCOUNT_ID" }) };
 }
 

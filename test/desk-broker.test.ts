@@ -100,6 +100,23 @@ describe("propr broker", () => {
     expect(s.alerts.length).toBe(1);
   });
 
+  test("the kill switch (the desk's pause) and TRADING_ENABLED=false stop desk entries, not desk closes", async () => {
+    const live = { PROPR_LIVE: "true", PROPR_API_KEY: "pk_test_x", PROPR_ACCOUNT_ID: "acc" };
+    const pos = { id: "P-1", accountId: pr.id, coin: "ETH", side: "short" as const, qty: 1, entry: 3000, stop: 3100, target: 2800, openedAt: "" };
+    for (const stop of [{ PROPR_KILL: "true" }, { TRADING_ENABLED: "false" }] as Record<string, string>[]) {
+      const s = setup({ env: { ...live, ...stop } });
+      await s.broker(pr).send(open("TPR6", pr.id), pr, st(pr));
+      expect(s.calls.at(-1)).toEqual(["ladder", expect.objectContaining({ dry_run: true })]);
+      const close: Ticket = { ...open("TPR7", pr.id), intent: { kind: "close", positionId: "P-1", reason: "out" } };
+      await s.broker(pr).send(close, pr, st(pr, { positions: [pos] }));
+      expect(s.calls.at(-1)).toEqual(["close", { symbol: "ETH", side: "short", dry_run: false }]);
+    }
+    // The desk's own dry mode still keeps closes dry.
+    const d = setup({ dry: true, env: { ...live, PROPR_KILL: "true" } });
+    await d.broker(pr).send({ ...open("TPR8", pr.id), intent: { kind: "close", positionId: "P-1", reason: "out" } }, pr, st(pr, { positions: [pos] }));
+    expect(d.calls.at(-1)![1].dry_run).toBe(true);
+  });
+
   test("refresh reads balances only with a key", async () => {
     expect(await setup().broker(pr).refresh!(pr)).toBeNull();
     expect(await setup({ env: { PROPR_API_KEY: "pk_test_x" } }).broker(pr).refresh!(pr)).toEqual({ balance: 25_300, equity: 25_250, dayStartBalance: 25_100 });

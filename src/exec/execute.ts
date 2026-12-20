@@ -11,6 +11,7 @@ import { hlMids } from "../sources/hyperliquid.ts";
 import type { Report } from "../types.ts";
 import type { Kv } from "../journal/store.ts";
 import { entryLimitReasons, fromTrades, limitTradesSince, readLimits, submitOrders } from "../orders/gateway.ts";
+import { tradingState } from "../orders/state.ts";
 import { proposalTtlMs, tradeMode, type ProposalInput } from "./approvals.ts";
 import { execConfigFromEnv, type ExecConfig } from "./config.ts";
 import { accountReasons, dailyFloor, drawdownFloor, longShotReasons, openRisk, planOrder } from "./guards.ts";
@@ -20,7 +21,6 @@ import type { AccountSnapshot, Decision, ExecutionReport, Mode, OpenPosition, Or
 import { LADDER_ID_BUCKET_MS, idBucket, isAgentId, isLadderId, ladderId, ulidTime } from "./ulid.ts";
 
 type Env = Record<string, string | undefined>;
-const truthy = (v: string | undefined) => ["1", "true", "yes", "on"].includes((v ?? "").trim().toLowerCase());
 const n = (x: unknown): number | null => {
   const v = typeof x === "string" ? Number(x) : typeof x === "number" ? x : NaN;
   return Number.isFinite(v) ? v : null;
@@ -38,10 +38,11 @@ const utcMidnight = (now: number) => {
 };
 
 export function resolveMode(env: Env): { mode: Mode; reason: string } {
-  if (truthy(env.PROPR_KILL)) return { mode: "killed", reason: "kill switch on (PROPR_KILL)" };
-  // TRADING_ENABLED switched off stops the executor as it stops the agent path. Unset changes nothing here.
-  const te = env.TRADING_ENABLED?.trim();
-  if (te && !truthy(te)) return { mode: "killed", reason: "trading is switched off (TRADING_ENABLED=false)" };
+  // The one trading state (src/orders/state.ts): off and halted stop the executor, which only opens positions.
+  // Unarmed (TRADING_ENABLED unset) changes nothing here: the executor answers to PROPR_LIVE.
+  const state = tradingState(env);
+  if (state === "off") return { mode: "killed", reason: "trading is switched off (TRADING_ENABLED=false)" };
+  if (state === "halt_entries") return { mode: "killed", reason: "kill switch on (PROPR_KILL)" };
   const wantLive = env.PROPR_LIVE?.trim().toLowerCase() === "true";
   const key = !!env.PROPR_API_KEY?.trim();
   const acct = !!env.PROPR_ACCOUNT_ID?.trim();

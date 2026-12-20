@@ -236,7 +236,8 @@ An account the API stops listing is disabled. In dry mode (`DESK_DRY=1`) its set
 account's and nothing is sent. Outside dry mode the Propr broker stays a **dry run** until `PROPR_LIVE=true` and
 `TRADING_ENABLED=true`, and the account's trade mode decides the rest: in **Ask me first** (the default) each ladder
 waits in the desk's **Orders to approve**; only **Automatic**, switched on for that account on the desk, sends. The kill
-switch (`PROPR_KILL`, the desk's pause) refuses entries. Stop moves and partial reduces have no Propr API path here: they
+switch (`PROPR_KILL`, the desk's pause) and `TRADING_ENABLED=false` refuse entries but not closes or cancels, which
+still go out live (see README, "Trading state"). Stop moves and partial reduces have no Propr API path here: they
 go to the phone like a Breakout ticket. Each account reads and trades its own Propr id; `PROPR_ACCOUNT_ID` is no longer
 needed by the desk.
 
