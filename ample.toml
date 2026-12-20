@@ -63,6 +63,8 @@ STOPS_DB = "/data/stops/stops.db"
 RADAR_PUBLIC_READ = "1"
 DESK_DECIDER = "routine"
 DESK_DRY = "1"
+# The guard closes and cancels for real (reduce-only), on his word Dec 20. Set "dry" or remove to go back to recording only.
+PROPR_GUARD = "live"
 RADAR_INTERVAL_SEC = "300"
 RADAR_TZ = "Atlantic/Canary"
 RADAR_QUIET = "23:00-09:00"
