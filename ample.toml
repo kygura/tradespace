@@ -4,15 +4,16 @@
 # and brought up on Outpost every week by .github/workflows/outpost-drill.yml (deploy/outpost-check.sh) so the
 # fallback can't drift.
 #
-# Migration rule (docs/hosting.md): never run a loop or a cron in two places. Today the desk runs as a hand-started
-# Ample service (docs/desk.md); delete that service before the first `ample up`/`outpost up` with this file. A service
-# or job below that still runs elsewhere (Fly watch, Vercel cron, GitHub Actions) stays commented out until the old one
-# is stopped.
+# Migration rule (docs/hosting.md): never run a loop or a cron in two places. Since Dec 2026 this one service holds all
+# the state (SQLite on the volume, KV_SQLITE; no Upstash) and runs the scan, session-end and goals schedules in-process;
+# Vercel only serves the web page and forwards /api/* here (vercel.json), and Fly is scaled to 0. A job below that still
+# runs elsewhere (GitHub Actions) stays commented out until the old one is stopped.
 version = 1
 project = "tradespace"
 
-# Everything that must survive a deploy: the desk ledger (/data/desk), the watch's state (/data/watch) and the stop map's
-# SQLite file (/data/stops). Release directories are replaced on every deploy, so state lives here. (Ample's keys:
+# Everything that must survive a deploy: the store (/data/kv/store.db: journal, theses, goals, signal queue, keys, setups),
+# the desk ledger (/data/desk), the watch's state (/data/watch), the stop map's SQLite file (/data/stops) and the owner
+# secrets file (/data/secrets). Release directories are replaced on every deploy, so state lives here. (Ample's keys:
 # service, mount_path, size_mb.)
 [volumes.data]
 service = "desk"
@@ -22,10 +23,10 @@ mount_path = "/data"
 # and pings its own PUBLIC_URL (src/desk/main.ts serveHealth). No account data is served. `build = "true"` skips
 # the web build Ample would otherwise detect (`bun run build:web`); the desk doesn't need it. Runtime is left to
 # detection: Ample builds Bun projects under its node runtime (bun.lock).
-# Since #88 this one service is the whole backend: `bun run server` (docs/server.md) runs the desk and the radar watch
-# as supervised loops in one process (SERVER_LOOPS), with /healthz for the host. The service keeps the name "desk" so
-# the volume and the live Ample app (deployed with --name tradespace) carry over. The watch here is live; Fly stays as
-# the fallback and CEX hydration feed and stands down while this server holds the watch lease.
+# Since #88 this one service is the whole backend: `bun run server` (docs/server.md) runs the desk, the radar watch and
+# the scheduled jobs as supervised loops in one process (SERVER_LOOPS), with /healthz for the host, and serves the same
+# /api/* the Vercel site forwards here. The service keeps the name "desk" so the volume and the live Ample app (deployed
+# with --name tradespace) carry over. There is no second host: Fly is scaled to 0, so nothing stands by.
 [services.desk]
 path = "."
 kind = "web"
@@ -33,7 +34,7 @@ public = true
 health_path = "/healthz"
 install = "bun install --frozen-lockfile --production"
 build = "true"
-start = "mkdir -p /data/desk /data/watch /data/stops && bun run server"
+start = "mkdir -p /data/kv /data/desk /data/watch /data/stops && bun run server"
 
 # DESK_DECIDER = "routine": the desk calls no model. Its wakes go on the signal queue as `desk_wake` items and the watch
 # wakes the "tradespace events" routine with them (plan usage, not API credits); the routine's take verdicts come back
@@ -51,8 +52,16 @@ start = "mkdir -p /data/desk /data/watch /data/stops && bun run server"
 # checks each Propr account against his limits and, while PROPR_GUARD is unset or "dry", only records what it would
 # close in the store (guard:propr). PROPR_GUARD = "live" closes trades that break them; "off" stops it.
 # stops: the stop map (docs/stops.md), hypertrade's crawler on BTC and ETH, SQLite on the volume. Record-only.
-SERVER_LOOPS = "desk,watch,stops"
+# scan, session-end, goals: the schedules Vercel's cron used to call, run in-process at SCAN_TIMES, SESSION_END_TIMES and
+# GOALS_TIMES (same UTC slots). The scan's Propr executor stays off: CRON_EXECUTE is not set here (it would read the
+# Propr account and log would-place orders, and place them for real only with PROPR_LIVE=true). The session-end sweep
+# does nothing until SESSION_END is set (then it cancels unfilled Propr entries at that hour).
+SERVER_LOOPS = "desk,watch,stops,scan,session-end,goals"
 SERVER_NAME = "ample"
+# The one store: SQLite on the volume (src/journal/store.ts SqliteKv). Replaces Upstash (KV_REST_API_URL/TOKEN).
+KV_SQLITE = "/data/kv/store.db"
+# The Vercel site serves the page and forwards /api/* here, so its origin signs in and writes (src/journal/app.ts).
+APP_ORIGINS = "https://tradespace-projects-8bb1.vercel.app"
 DESK_STATE_DIR = "/data/desk"
 # The watch keeps watch.json and novelty.json on the volume too (the release folder is replaced on every deploy).
 RADAR_STATE_DIR = "/data/watch"
@@ -68,18 +77,20 @@ PROPR_GUARD = "live"
 RADAR_INTERVAL_SEC = "300"
 RADAR_TZ = "Atlantic/Canary"
 RADAR_QUIET = "23:00-09:00"
-# Read Binance and Bybit from the CEX feed Fly writes (watch:cexfeed). Opt-in: remove to stop relying on Fly.
-RADAR_CEX_FEED = "1"
-KV_REST_API_URL = { secret = true }
-KV_REST_API_TOKEN = { secret = true }
+# No RADAR_CEX_FEED: the Binance/Bybit feed came from Fly through Upstash, and both are off. Binance and Bybit refuse
+# Ample's US address, so the watch reads Hyperliquid and the venues that answer here.
 APP_PASSWORD = { secret = true }
 CLAUDE_ROUTINE_TOKEN = { secret = true }
+# The routines' keys, served here now that /api/* is: THESIS_AGENT_KEY is the bearer the research and events routines
+# send to /api/v1/* (and signs the inbox feed links), RADAR_READ_KEY the key in GET /api/radar/today. Same values as the
+# Vercel project's (the routine reads RADAR_READ_KEY there with the Vercel connector). PROPR_API_KEY and the Turso pair
+# come from the owner secrets file on the volume (/setup/turso, SERVER_SECRETS_FILE), not from here.
+THESIS_AGENT_KEY = { secret = true }
+RADAR_READ_KEY = { secret = true }
 
 # The radar watch: fixed-code measurement every 5 minutes, Hyperliquid first, signals on the queue, the routine woken
-# through its API trigger (CLAUDE_ROUTINE_TOKEN). The desk's server runs it (SERVER_LOOPS above); Fly
-# (tradespace-radar-watch) stands by and, with RADAR_STANDBY_FEED=1, writes the CEX feed meanwhile, since Binance and
-# Bybit refuse Ample's US address (read here only with RADAR_CEX_FEED=1). Cutover in
-# docs/radar-watch.md "Cutover to Ample". Like the on-chain listener, it is started by hand on the desk's server
+# through its API trigger (CLAUDE_ROUTINE_TOKEN). The desk's server runs it (SERVER_LOOPS above); the Fly copy
+# (tradespace-radar-watch) is scaled to 0 and its CEX feed with it. Kept below as the record of a separate watch service. Like the on-chain listener, it is started by hand on the desk's server
 # (git clone + ample_service_start) rather than from this file, which would rename the desk's app; this block is the
 # record of its settings. PUBLIC_URL is its own ample.run address (without it the watch sleeps when idle);
 # RADAR_SHADOW = "1" for the shadow run, removed at the cutover.
@@ -102,8 +113,6 @@ CLAUDE_ROUTINE_TOKEN = { secret = true }
 # RADAR_TZ = "Atlantic/Canary"
 # RADAR_QUIET = "23:00-09:00"
 # PUBLIC_URL = "https://<watch>.ample.run"
-# KV_REST_API_URL = { secret = true }
-# KV_REST_API_TOKEN = { secret = true }
 # CLAUDE_ROUTINE_TOKEN = { secret = true }
 # RADAR_GITHUB_TOKEN = { secret = true }
 
@@ -130,10 +139,9 @@ CLAUDE_ROUTINE_TOKEN = { secret = true }
 # ONCHAIN = "record"
 # ONCHAIN_STATE_DIR = "/data/state"
 # PUBLIC_URL = "https://<onchain>.ample.run"
-# KV_REST_API_URL = { secret = true }
-# KV_REST_API_TOKEN = { secret = true }
 
-# The journal, agent API and MCP (today on Vercel). The web UI stays on Vercel until the monolith serves it.
+# The journal, agent API and MCP: served by the desk's service above at /api/* (Vercel forwards to it). Kept as the
+# record of a separate journal service; don't start it next to the desk, the store is a file on the desk's volume.
 # [services.journal]
 # path = "."
 # kind = "web"
@@ -144,8 +152,6 @@ CLAUDE_ROUTINE_TOKEN = { secret = true }
 #
 # [services.journal.env]
 # APP_PASSWORD = { secret = true }
-# KV_REST_API_URL = { secret = true }
-# KV_REST_API_TOKEN = { secret = true }
 # ANTHROPIC_API_KEY = { secret = true }
 # CRON_SECRET = { secret = true }
 
@@ -171,7 +177,7 @@ CLAUDE_ROUTINE_TOKEN = { secret = true }
 # schedule = "17 5 * * 1"
 # command = "bun run watch replay"
 #
-# Crons now on Vercel (vercel.json), once the journal runs here:
+# Not needed: the goals job runs in-process (SERVER_LOOPS "goals"). Kept as the record of the old Vercel cron:
 # [jobs.goals]
 # service = "journal"
 # schedule = "10 12 * * *"

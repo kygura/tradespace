@@ -3,7 +3,8 @@
 // the routine's summary is the phone push. The console sink is the local log. Texts carry prices, sizes and ticket ids
 // only: never keys or account credentials.
 import { appendItems, deskItem, type DeskKind } from "../watch/queue.ts";
-import { kvFromEnv, type Kv } from "../journal/store.ts";
+import type { Kv } from "../journal/store.ts";
+import { deskStore } from "./store.ts";
 import type { AlertSink, DeskAccount, Intent, OpenPosition, Room, Ticket } from "./types.ts";
 
 type Alert = Parameters<AlertSink["send"]>[0];
@@ -40,10 +41,11 @@ export function queueSink(kv: Kv, now: () => number = Date.now): AlertSink {
   };
 }
 
-/** Console always; the signal queue when the desk's store (KV_REST_API_URL / _TOKEN) is set. */
-export function sinksFromEnv(env: Env = process.env, kv?: Kv): AlertSink[] {
+/** Console always; the signal queue on the desk's store: `kv` when given (the server's, whatever its kind; null for
+ * none), else the env's configured store (src/desk/store.ts: Upstash, KV_SQLITE or JOURNAL_DATA). */
+export function sinksFromEnv(env: Env = process.env, kv?: Kv | null): AlertSink[] {
   const out: AlertSink[] = [consoleSink];
-  const store = kv ?? ((env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL) && (env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN) ? kvFromEnv(env) : null);
+  const store = kv !== undefined ? kv : deskStore(env);
   if (store) out.push(queueSink(store));
   return out;
 }

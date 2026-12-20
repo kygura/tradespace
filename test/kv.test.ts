@@ -1,15 +1,17 @@
-// One suite for the three stores behind Kv (src/journal/store.ts), so the lock behaves the same on each.
+// One suite for the four stores behind Kv (src/journal/store.ts), so the lock behaves the same on each.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CAS_SCRIPT, FileKv, MemoryKv, REDIS_TIMEOUT_MS, RedisKv, TRIM_OLDER_SCRIPT, VERSIONS_SCRIPT, type Kv } from "../src/journal/store.ts";
 import { fakeUpstash } from "./fixtures/upstash.ts";
+import { SqliteKv } from "../src/journal/sqlite-kv.ts";
 
 const stores: Array<[string, (clock: () => number) => Kv]> = [
   ["memory", (clock) => new MemoryKv(clock)],
   ["file", (clock) => new FileKv(join(mkdtempSync(join(tmpdir(), "kv-")), "journal.json"), clock)],
   ["redis", (clock) => new RedisKv("https://x.upstash.io", "t", "p:", fakeUpstash(clock).f)],
+  ["sqlite", (clock) => new SqliteKv(join(mkdtempSync(join(tmpdir(), "kv-sqlite-")), "kv.db"), clock)],
 ];
 
 for (const [name, make] of stores)
@@ -349,4 +351,134 @@ test("the Redis trim script pops the tail by its JSON field and refuses a field 
   expect(sent.slice(3)).toEqual(["p:log", "at", "2026-12-02T00:00:00.000Z"]);
   expect(TRIM_OLDER_SCRIPT).toContain("RPOP");
   await expect(kv.trimListOlder("log", 'at"', "x")).rejects.toThrow("plain name");
+});
+
+describe("SqliteKv", () => {
+  const file = () => join(mkdtempSync(join(tmpdir(), "kv-sqlite-")), "kv.db");
+
+  test("concurrent hset and push from many async callers lose nothing", async () => {
+    const kv = new SqliteKv(file());
+    await Promise.all([
+      ...Array.from({ length: 50 }, (_, i) => kv.hset("h", { [`f${i}`]: i })),
+      ...Array.from({ length: 50 }, (_, i) => kv.push("log", { i }, 1000)),
+      ...Array.from({ length: 20 }, (_, i) => kv.hdel("h", [`missing${i}`])),
+    ]);
+    expect((await kv.hkeys("h")).length).toBe(50);
+    expect(await kv.hmget("h", ["f0", "f49"])).toEqual([0, 49]);
+    const items = (await kv.list("log", 1000)) as { i: number }[];
+    expect(items.length).toBe(50);
+    expect(new Set(items.map((x) => x.i)).size).toBe(50);
+  });
+
+  test("push keeps the newest max items, newest first; list reads the newest n", async () => {
+    const kv = new SqliteKv(file());
+    for (let i = 0; i < 10; i++) await kv.push("log", i, 4);
+    expect(await kv.list("log", 10)).toEqual([9, 8, 7, 6]);
+    expect(await kv.list("log", 2)).toEqual([9, 8]);
+    expect(await kv.get("log")).toEqual([9, 8, 7, 6]);
+  });
+
+  test("two instances on one file: a write in one is seen by the other, and only one compare-and-set from a version wins", async () => {
+    const path = file();
+    const a = new SqliteKv(path), b = new SqliteKv(path);
+    let wins = 0;
+    for (let i = 0; i < 50; i++) {
+      const [va, vb] = [(await a.getVersioned("doc")).version, (await b.getVersioned("doc")).version];
+      expect(va).toBe(vb);
+      const won = await Promise.all([a.setIfVersion("doc", va, { by: "a", i }), b.setIfVersion("doc", vb, { by: "b", i })]);
+      expect(won.filter(Boolean).length).toBe(1);
+      wins++;
+    }
+    expect(await a.version("doc")).toBe(wins);
+    expect(await b.versions(["doc", "none"])).toEqual([wins, 0]);
+    a.close();
+    b.close();
+  });
+
+  test("three processes racing compare-and-set on one file: every landed write counts, nothing throws", async () => {
+    const path = file();
+    new SqliteKv(path).close();
+    const worker = join(import.meta.dir, "fixtures", "sqlite-cas-worker.ts");
+    const runs = await Promise.all(
+      Array.from({ length: 3 }, async () => {
+        const p = Bun.spawn([process.execPath, worker, path, "500"], { stdout: "pipe", stderr: "inherit" });
+        const out = await new Response(p.stdout).text();
+        expect(await p.exited).toBe(0);
+        return JSON.parse(out) as { wins: number; pushes: number; errors: string[] };
+      }),
+    );
+    expect(runs.flatMap((r) => r.errors)).toEqual([]);
+    const wins = runs.reduce((s, r) => s + r.wins, 0);
+    const kv = new SqliteKv(path);
+    expect(await kv.getVersioned("doc")).toEqual({ value: { n: wins }, version: wins });
+    expect((await kv.list("log", 10_000)).length).toBe(runs.reduce((s, r) => s + r.pushes, 0));
+    expect(await kv.get("n")).toBe(runs.reduce((s, r) => s + r.pushes, 0));
+  }, 60_000);
+
+  test("an expired key reads absent everywhere and is cleared by the next write; types replace each other", async () => {
+    let t = 1000;
+    const path = file();
+    const kv = new SqliteKv(path, () => t);
+    await kv.incrBy("n", 3, 60_000);
+    t += 60_000;
+    expect(await kv.get("n")).toBeNull();
+    expect(kv.listRaw().map((e) => e.key)).toEqual([]);
+    t += SWEEP;
+    await kv.set("other", 1);
+    expect((kv.db.query("SELECT COUNT(*) AS c FROM kv WHERE key = 'n'").get() as { c: number }).c).toBe(0);
+    await kv.push("x", 1, 10);
+    await kv.hset("x", { a: 1 });
+    expect(await kv.list("x", 10)).toEqual([]);
+    expect(await kv.hmget("x", ["a"])).toEqual([1]);
+    await kv.set("x", "s");
+    expect(await kv.hkeys("x")).toEqual([]);
+    expect(await kv.get("x")).toBe("s");
+    await kv.hdel("x", ["a"]);
+    expect(await kv.get("x")).toBe("s");
+  });
+
+  test("raw dump and import round-trip every type, and importing twice changes nothing", async () => {
+    let t = 1000;
+    const kv = new SqliteKv(file(), () => t);
+    await kv.set("s", { a: 1 });
+    await kv.setNx("ttl", "x", 60_000);
+    await kv.push("l", 1, 10);
+    await kv.push("l", 2, 10);
+    await kv.hset("h", { f: [1], g: "two" });
+    await kv.setIfVersion("v", 0, { n: 1 });
+    await kv.setIfVersion("v", 1, { n: 2 });
+    const dump = kv.listRaw();
+    expect(dump).toEqual([
+      { key: "h", type: "hash", value: { f: "[1]", g: '"two"' }, expiresAt: null },
+      { key: "l", type: "list", value: ["2", "1"], expiresAt: null },
+      { key: "s", type: "string", value: '{"a":1}', expiresAt: null },
+      { key: "ttl", type: "string", value: '"x"', expiresAt: 61_000 },
+      { key: "v", type: "versioned", value: '{"n":2}', version: 2, expiresAt: null },
+    ]);
+    const copy = new SqliteKv(file(), () => t);
+    copy.importMany(dump);
+    copy.importMany(dump);
+    expect(copy.listRaw()).toEqual(dump);
+    expect(await copy.list("l", 10)).toEqual([2, 1]);
+    expect(await copy.getVersioned("v")).toEqual({ value: { n: 2 }, version: 2 });
+    expect(await copy.setIfVersion("v", 2, { n: 3 })).toBe(true);
+    await copy.push("l", 3, 10);
+    expect(await copy.list("l", 10)).toEqual([3, 2, 1]);
+  });
+});
+
+const SWEEP = 60_000;
+
+describe("kvFromEnv", () => {
+  test("KV_SQLITE wins over a leftover Upstash env; on Vercel it is refused; Redis, then files, otherwise", async () => {
+    const { kvFromEnv } = await import("../src/journal/store.ts");
+    const path = join(mkdtempSync(join(tmpdir(), "kv-env-")), "kv.db");
+    const up = { KV_REST_API_URL: "https://x.upstash.io", KV_REST_API_TOKEN: "t" };
+    const kv = kvFromEnv({ ...up, KV_SQLITE: ` ${path} ` });
+    expect(kv.kind).toBe("sqlite");
+    expect(await kv.incr("n")).toBe(1);
+    expect(() => kvFromEnv({ ...up, KV_SQLITE: path, VERCEL: "1" })).toThrow("KV_SQLITE");
+    expect(kvFromEnv(up).kind).toBe("redis");
+    expect(kvFromEnv({ KV_SQLITE: " " }).kind).toBe("file");
+  });
 });

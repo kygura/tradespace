@@ -145,6 +145,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
   let desk: Desk | null = null;
   let deskProblem: string | null = null;
   const deskDir = env.DESK_STATE_DIR?.trim() || "state/desk";
+  // Files are copied only to a remote store (Redis): any other kind (file, SQLite) sits on the same persistent disk.
   const mirrorOn = o.mirror ?? kv.kind === "redis";
   const mirror = mirrorOn
     ? fileMirror(kv, [
@@ -206,7 +207,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
         const sweepSnapshots = stopsCfg
           ? (coin: string, t: number) => (stopsCfg.coins.includes(coin) ? { liq: openStops().liqSnapshots(coin, 4, t + 1), stops: openStops().snapshots(coin, 4, t + 1) } : null)
           : null;
-        const w = createWatch(env, { log: (m) => ctx.log(m), measuredLiq: () => liqLatest, sweepSnapshots, ...(sectorCfg ? { sectorStore: openSectors } : {}) });
+        const w = createWatch(env, { log: (m) => ctx.log(m), kv, measuredLiq: () => liqLatest, sweepSnapshots, ...(sectorCfg ? { sectorStore: openSectors } : {}) });
         await w.refreshControl();
         ctx.log(w.describe());
         for (;;) {
@@ -387,7 +388,11 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
       }
       if (loops.has("desk")) {
         try {
-          const d = setupDesk(env, { dry: env.DESK_DRY === "1" });
+          // The server's own store, whatever its kind: the desk's signal queue sink, routine wakes, setups log, ledger
+          // copy (desk:state:<id>) and Propr context all go to it.
+          const d = setupDesk(env, { dry: env.DESK_DRY === "1", kv });
+          // Only a remote store (Redis) restores the ledger: a local one (file, SQLite) lives on the same persistent
+          // disk as the ledger files, so there is nothing newer to bring back.
           if (kv.kind === "redis") {
             const back = await hydrateLedger(kv, d.accounts, d.dir).catch((e) => (say(`desk: ledger not restored (${why(e)})`), [] as string[]));
             if (back.length) say(`desk: ledger restored from the store for ${back.join(", ")}`);
@@ -436,7 +441,8 @@ if (import.meta.main) {
   }
   // Under systemd (Ample: Restart=always) a stored secret restarts the process so every part reads it from boot.
   const s = buildServer(env, { onSecret: () => env.INVOCATION_ID && setTimeout(() => process.kill(process.pid, "SIGTERM"), 1500) });
-  const server = Bun.serve({ hostname: HOST, port: Number(env.PORT) || 8080, maxRequestBodySize: MAX_IMAGE_BYTES + 256 * 1024, idleTimeout: 120, fetch: s.fetch });
+  // idleTimeout 255 s (Bun's most): the long model routes (research, goals chat) ran up to 300 s on Vercel.
+  const server = Bun.serve({ hostname: HOST, port: Number(env.PORT) || 8080, maxRequestBodySize: MAX_IMAGE_BYTES + 256 * 1024, idleTimeout: 255, fetch: s.fetch });
   log(`server on http://${HOST}:${server.port} (${s.supervisor.host}): loops ${[...s.loops].join(", ") || "none"}; store ${s.kv.kind}${password ? "; password on" : "; no password (local only)"}${env.SERVER_LEASES?.trim().toLowerCase() === "off" ? "; leases off" : ""}`);
   await s.start();
   const self = env.PUBLIC_URL?.trim();

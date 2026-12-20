@@ -76,7 +76,7 @@ The owner hears from one channel: the "tradespace events" routine, whose final s
 
 ## Radar watch (every 5 minutes)
 
-`bun run watch` is an always-on service (one Fly machine) that measures each coin every 5 minutes by fixed code (price and volatility, the scan's regime, funding per venue, OI change, long/short, taker flow, liquidations, nearest liquidation clusters, distance to zones, an a/b/c sweep machine per zone). Fired signals go to one capped queue in the desk's store (the journal's Upstash key `signals:queue`, at most one write per tick), and the "tradespace events" routine is woken with the whole unreviewed batch: on a new high signal (at most once per `RADAR_WAKE_MIN_GAP_MIN`), when a signal has waited `RADAR_DRAIN_MAX_AGE_MIN`, or after `RADAR_IDLE_WAKE_H` without a wake; a batch never acked backs off (60, 120, 240 min, then only the idle wake), and in quiet hours only a high signal wakes. The routine acks what it reviewed. Thresholds, zones and account profiles are files in `radar/`, changed by commit without a deploy. `.github/workflows/watch.yml` runs the same tick when Fly is down. It never trades and never reads `PROPR_*`. Setup (one command), file formats and the routine prompt: `docs/radar-watch.md`.
+The radar watch is an always-on loop (the `watch` loop of `bun run server` on Ample; `bun run watch` runs it alone) that measures each coin every 5 minutes by fixed code (price and volatility, the scan's regime, funding per venue, OI change, long/short, taker flow, liquidations, nearest liquidation clusters, distance to zones, an a/b/c sweep machine per zone). Fired signals go to one capped queue in the desk's store (the store's key `signals:queue`, at most one write per tick), and the "tradespace events" routine is woken with the whole unreviewed batch: on a new high signal (at most once per `RADAR_WAKE_MIN_GAP_MIN`), when a signal has waited `RADAR_DRAIN_MAX_AGE_MIN`, or after `RADAR_IDLE_WAKE_H` without a wake; a batch never acked backs off (60, 120, 240 min, then only the idle wake), and in quiet hours only a high signal wakes. The routine acks what it reviewed. Thresholds, zones and account profiles are files in `radar/`, changed by commit without a deploy. `.github/workflows/watch.yml` runs the same tick when Fly is down. It never trades and never reads `PROPR_*`. Setup (one command), file formats and the routine prompt: `docs/radar-watch.md`.
 
 | Variable (Fly) | What it sets |
 |---|---|
@@ -203,9 +203,10 @@ The key is read only from the environment, sent only in the `X-API-Key` header t
 
 The desk is a password-protected API (`src/journal/app.ts`, `/api/*`) and a React app in `web/` (Vite, React 19,
 Tailwind 4, lightweight-charts and Recharts), ported from hypertrade's UI: its tokens, themes and components, plus a
-`Desk` theme that keeps the old page's warm look and follows the system's light or dark setting. On Vercel the API runs
-as one function (`api/server.ts`, Bun runtime) with everything kept in Upstash Redis, and `bun run build:web` builds the
-app into `vercel-static/`. Sign-in is one password (`POST /api/login`, a 30-day session cookie); scripts can still send
+`Desk` theme that keeps the old page's warm look and follows the system's light or dark setting. The API runs in the
+one backend process on Ample (`bun run server`, below) with everything kept in a SQLite file on its volume
+(`KV_SQLITE`); Vercel serves the page that `bun run build:web` builds into `vercel-static/` and forwards `/api/*` to
+Ample (`vercel.json`). Sign-in is one password (`POST /api/login`, a 30-day session cookie); scripts can still send
 Basic auth.
 
 Locally, in two terminals:
@@ -334,34 +335,28 @@ book depth, yields, the calendar), so the model checks report figures against li
 
 - `bun run macro [--json|--gate]` prints the keyless macro block (`src/macro.ts`: FRED rates, curve, net liquidity, dollar, HY/VIX/MOVE, Treasury DTS, Polymarket FOMC odds, DefiLlama stablecoins, ECB/BoJ/M2, last CPI/NFP, risk-off tells, and the macro gate of `docs/five-year-plan.md` section 4, which `--gate` prints condition by condition; a dead source is a `macro gaps` entry). The routine and the brief read it at `GET /api/v1/macro` (30-minute in-process cache) instead of searching the web for those numbers.
 - `GET /api/public/briefing` (no key, no session) is the macro and news briefing the hourly trading brief reads first (`src/news/briefing.ts`): headlines from the last 24 h (`?hours=1..48`) off the RSS feeds of the Fed, BLS, Treasury, CNBC, MarketWatch, Yahoo Finance, Investing.com, FT, WSJ, investingLive, Reuters and Bloomberg (via Google News), CoinDesk, The Block, Cointelegraph and Decrypt, each tagged with its group and `shock`; the macro block above; and the release calendar from 24 h back to 7 days on. `?format=text` returns one item a line. Every part is public data; nothing is read from the store. A dead feed is listed under `feeds` with `ok: false`. `NEWS_FEEDS` (`id|group|https-url`, group one of policy, markets, crypto; comma separated) replaces the catalog, `off` turns headlines off. Headlines are cached in-process for 5 minutes and the response at the edge for 5 minutes.
-- Goals (`src/goals`): any goal as a live tree on three horizons (long, mid, short) of objectives, milestones, theses, trade proposals (asset, side, timeframe, entry, stop, targets) and actions. Each node has a review cycle, machine checks (tape kinds from the thesis ledger, plus `gate_open`, `gate_condition`, `gate_phase`) and the options still open. The **Goals** page shows the tree and a chat with each goal: Claude answers and revises the tree in the same turn (`POST /api/goals/:id/chat`, needs `ANTHROPIC_API_KEY`); every change is a logged revision. The Fly watch rechecks tape checks every 15 minutes; the daily `GET /api/cron/goals` (Vercel schedule 12:10 UTC) stores the weekly macro gate read (a `gate_change` desk event on a flip, `GATE_EVERY_WEEKS=2` for every two weeks), rechecks gate checks and queues due reviews. A check flipping queues a `goal_check` desk event (high on a proposal); nodes due queue one `goal_review` a day, which the routine reviews. The five-year plan is the first goal, seeded once (id `five-year`). `bun run goals [show <id>|pass]` lists goals, prints one, or runs the gate pass against the local store.
+- Goals (`src/goals`): any goal as a live tree on three horizons (long, mid, short) of objectives, milestones, theses, trade proposals (asset, side, timeframe, entry, stop, targets) and actions. Each node has a review cycle, machine checks (tape kinds from the thesis ledger, plus `gate_open`, `gate_condition`, `gate_phase`) and the options still open. The **Goals** page shows the tree and a chat with each goal: Claude answers and revises the tree in the same turn (`POST /api/goals/:id/chat`, needs `ANTHROPIC_API_KEY`); every change is a logged revision. The Fly watch rechecks tape checks every 15 minutes; the daily goals job (the server's `goals` loop, 12:10 UTC) stores the weekly macro gate read (a `gate_change` desk event on a flip, `GATE_EVERY_WEEKS=2` for every two weeks), rechecks gate checks and queues due reviews. A check flipping queues a `goal_check` desk event (high on a proposal); nodes due queue one `goal_review` a day, which the routine reviews. The five-year plan is the first goal, seeded once (id `five-year`). `bun run goals [show <id>|pass]` lists goals, prints one, or runs the gate pass against the local store.
 - `bun run intel update [--if-new]` rewrites it; `show`, `collect` and `seed` are the other commands.
 - `.github/workflows/intel.yml` runs daily at 06:53 UTC, plus `--if-new` on Tuesday and Wednesday evenings.
   Same secrets as research; optional `NOTION_TOKEN` (secret), `INTEL_NOTION_PAGE_ID` and `INTEL_FEEDS` (variables).
 
 Code: `src/intel/` (`core/` is shared with Hypertrade).
 
-### Deploy on Vercel (free plan)
+### Deploy on Vercel (static page, free plan)
 
-1. Vercel → Add New → Project → import `kygura/tradespace`. Leave the framework as Other; `vercel.json` sets the Bun
-   runtime, the build (`bun run build:web`), the single function and the routes.
-2. In the new project, Storage → Upstash for Redis → create the free database and connect it. That sets
-   `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
-3. Settings → Environment Variables: `APP_PASSWORD` (the sign-in password), `PROPR_API_KEY`,
-   `ANTHROPIC_API_KEY`, and `PROPR_ACCOUNT_ID` if there is more than one Propr account, or if the account is a passed or funded one (without the id only an active challenge is read). Redeploy.
-4. Open the production URL. Without `APP_PASSWORD` or Redis the function answers with what's missing and serves
-   nothing else.
-
-Free-tier fit: one function call per page load (once a minute while the tab is in front, none while it's hidden) and a
-few Redis commands each, well under Upstash's free monthly allowance.
+1. Vercel → Add New → Project → import `kygura/tradespace`. Leave the framework as Other; `vercel.json` sets the build
+   (`bun run build:web`), the SPA route and the `/api/*` forward to the Ample server
+   (`https://pedqpq3xjnzx.ample.run`). No storage, no cron and no secrets are needed on Vercel.
+2. On the Ample service, `APP_ORIGINS` lists the Vercel site's origin, so sign-in and writes from the page are accepted
+   there (ample.toml).
 
 ## One backend (`bun run server`)
 
 `bun run server` is the whole backend in one Bun process, meant for one Ample app: the journal app, the agent API and MCP,
 the desk's owner commands (`/api/desk/fill`, `skip`, `close`, `balance`, `status`, behind the journal password) and
 `/healthz`, plus the watch, the scan slots, the session-end sweep, the goals job and the desk loop as supervised loops,
-each switched on by `SERVER_LOOPS`. State lives in Upstash; leases keep the old hosts (Fly, Vercel cron, the scheduler)
-from running a loop twice while it moves. Runbook and cut-over: `docs/server.md`.
+each switched on by `SERVER_LOOPS`. State lives on the Ample volume: the store is one SQLite file (`KV_SQLITE`), beside the
+desk's ledger and the watch's files; Fly is scaled to 0 and Vercel runs no cron. Runbook: `docs/server.md`.
 
 ## Desk loop (Breakout evaluations by phone, Propr by API)
 

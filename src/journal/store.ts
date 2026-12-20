@@ -6,6 +6,7 @@
 // and fetches the whole document only when it moved (journalVersion).
 //   On Vercel: Upstash Redis over its REST API (KV_REST_API_URL / KV_REST_API_TOKEN, which the Vercel Marketplace
 //   integration sets, or UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN). One small JSON value per key.
+//   On a host with a disk (Ample): one SQLite file, KV_SQLITE (src/journal/sqlite-kv.ts), ahead of any Upstash env.
 //   Locally: JSON files (JOURNAL_DATA, default data/journal.json, plus data/journal.meta.json), written to a temp file
 //   and renamed so a crash never leaves half a file.
 import { randomUUID } from "node:crypto";
@@ -45,7 +46,7 @@ export function normalize(raw: Partial<JournalData> | null | undefined): Journal
 const normalizeMeta = (raw: Partial<Meta> | null | undefined): Meta => ({ ...freshMeta(), ...(raw ?? {}), propr: { ...freshMeta().propr, ...(raw?.propr ?? {}) } });
 
 export interface Kv {
-  readonly kind: "redis" | "file" | "memory";
+  readonly kind: "redis" | "file" | "memory" | "sqlite";
   get(key: string): Promise<unknown>;
   set(key: string, value: unknown): Promise<void>;
   /** The newest n items of a list the scan writes (LPUSH, newest first). */
@@ -515,8 +516,17 @@ export function storeBytes(out0: number, in0: number): string {
   return `store ${mb(o)} out, ${mb(i)} in${top.length ? ` (top: ${top.map(([k, n]) => `${k} ${mb(n)}`).join(", ")})` : ""}`;
 }
 
-/** Redis when its env is set; files otherwise, except on Vercel, where files vanish and that's an error. */
+/** SQLite when KV_SQLITE names a file (an always-on host with a disk: it wins over any Upstash env left on the host);
+ * Redis when its env is set; files otherwise, except on Vercel, where files vanish and that's an error. */
 export function kvFromEnv(env: Record<string, string | undefined>): Kv {
+  const sqlite = env.KV_SQLITE?.trim();
+  if (sqlite) {
+    if (env.VERCEL) throw new Error("KV_SQLITE is for a host with its own disk: a Vercel function's files vanish. Remove it from this Vercel project.");
+    // Loaded here, not imported at the top: the web app's typecheck reaches this file through shared types and has no
+    // bun:sqlite. Bun's require loads the ES module synchronously.
+    const { SqliteKv } = require("./sqlite-kv.ts") as { SqliteKv: new (path: string) => Kv };
+    return new SqliteKv(sqlite);
+  }
   const url = (env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL || "").trim();
   const token = (env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN || "").trim();
   if (url && token) return new RedisKv(url, token);

@@ -1,0 +1,2 @@
+# /api/* is forwarded to the Ample server (vercel.json); no functions are deployed here.
+/api

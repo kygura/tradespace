@@ -52,7 +52,8 @@ export function proprBroker(d: BrokerDeps): Broker {
     const hit = ctxs.get(key);
     if (hit) return hit;
     const env = envOf(a);
-    const kv = kvFromEnv(env);
+    // The server's store whatever its kind; a desk run without one keeps kvFromEnv's choice.
+    const kv = d.kv ?? kvFromEnv(env);
     const c: TradeCtx = { env, kv, journal: new AgentJournal(kv), caller: { keyId: "desk", name: "desk loop" } };
     ctxs.set(key, c);
     return c;

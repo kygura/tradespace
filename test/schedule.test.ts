@@ -54,12 +54,11 @@ describe("one schedule for the scan", () => {
   const vercel = JSON.parse(readFileSync(new URL("vercel.json", root), "utf8")) as { schedules?: Record<string, { schedule: string; path: string }> };
   const workflow = readFileSync(new URL(".github/workflows/scan.yml", root), "utf8");
 
-  test("Vercel holds the eight slots", () => {
-    expect(vercel.schedules?.scan).toMatchObject({ schedule: "5 1,3,5,7,9,13,17,21 * * *", path: "/api/cron/scan" });
+  test("Vercel schedules nothing: the scan runs on the server (SERVER_LOOPS scan)", () => {
+    expect(vercel.schedules).toBeUndefined();
   });
-  test("the server scheduler's default slots match Vercel's", () => {
-    const [min = "", hours = ""] = vercel.schedules!.scan!.schedule.split(" ");
-    const cron = hours.split(",").map((h) => Number(h) * 60 + Number(min));
+  test("the server's default slots are the eight Vercel used to call (5 1,3,5,7,9,13,17,21 * * *)", () => {
+    const cron = [1, 3, 5, 7, 9, 13, 17, 21].map((h) => h * 60 + 5);
     expect(parseTimes(DEFAULT_SCAN_TIMES)).toEqual(cron);
   });
   test("the Actions workflow has no schedule of its own, and still runs by hand", () => {

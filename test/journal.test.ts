@@ -260,6 +260,38 @@ describe("app (Vercel shape)", () => {
     // A new password signs everyone out.
     expect((await make({ APP_PASSWORD: "changed" }).app(req("/api/state", { headers: { cookie: session } }))).status).toBe(401);
   });
+  test("behind the Vercel forward: a listed APP_ORIGINS site signs in and writes, others are refused, the cookie stays Secure", async () => {
+    const SITE = "https://site.vercel.app";
+    const { app } = make({ APP_PASSWORD: "pw", APP_ORIGINS: ` ${SITE} , not a url` });
+    // What the Ample server sees: plain http from its own proxy, Host its own, the browser's Origin the Vercel site's.
+    const fwd = (path: string, origin: string, init: RequestInit = {}, h: Record<string, string> = {}) =>
+      app(new Request("http://srv.ample.run" + path, { ...init, headers: { host: "srv.ample.run", origin, "content-type": "application/json", ...h } }));
+    const login = (origin: string, h: Record<string, string> = {}) => fwd("/api/login", origin, { method: "POST", body: JSON.stringify({ password: "pw" }) }, h);
+    const ok = await login(SITE);
+    expect(ok.status).toBe(204);
+    const cookie = ok.headers.get("set-cookie")!;
+    for (const flag of ["HttpOnly", "Secure", "SameSite=Lax", "Path=/"]) expect(cookie).toContain(flag);
+    expect(cookie).not.toContain("Domain=");
+    // Unknown sites, a listed host on the wrong scheme, and look-alike hosts are still refused.
+    expect((await login("https://evil.example")).status).toBe(403);
+    expect((await login("http://site.vercel.app")).status).toBe(403);
+    expect((await login("https://site.vercel.app.evil.example")).status).toBe(403);
+    // Writes with the session from the listed site pass the origin check; from elsewhere they don't.
+    const session = cookie.split(";")[0]!;
+    const put = (origin: string) => fwd("/api/desk-settings", origin, { method: "PUT", body: "{}" }, { cookie: session });
+    expect((await put("https://evil.example")).status).toBe(403);
+    expect((await put(SITE)).status).not.toBe(403);
+    // Ample's proxy saying https is enough for Secure too; with neither, a local http sign-in gets no Secure flag.
+    expect((await login("http://srv.ample.run", { "x-forwarded-proto": "https" })).headers.get("set-cookie")).toContain("Secure");
+    expect((await login("http://srv.ample.run")).headers.get("set-cookie")).not.toContain("Secure");
+  });
+  test("without APP_ORIGINS the plain same-host check stands", async () => {
+    const { app } = make({ APP_PASSWORD: "pw" });
+    const r = await app(new Request("http://srv.ample.run/api/login", { method: "POST", headers: { host: "srv.ample.run", origin: "https://site.vercel.app" }, body: JSON.stringify({ password: "pw" }) }));
+    expect(r.status).toBe(403);
+    const fwdHost = await app(new Request("http://srv.ample.run/api/login", { method: "POST", headers: { host: "srv.ample.run", "x-forwarded-host": "site.vercel.app, srv.ample.run", origin: "https://site.vercel.app" }, body: JSON.stringify({ password: "pw" }) }));
+    expect(fwdHost.status).toBe(204);
+  });
   test("a logged trade is saved in the store and gated", async () => {
     const { app, journal } = make();
     const r = await app(req("/api/trades", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ line: "propr eth long 1850 sl 1810 tp 1940", kind: "open" }) }));

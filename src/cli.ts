@@ -5,8 +5,8 @@
 //   bun run scan --coins BTC,ETH,SOL  scan just these coins (the regime still reads the core coins)
 //   bun run scan --execute            run the Propr executor on the ideas (dry run unless PROPR_LIVE=true, see README);
 //                                     the desk's saved settings apply, and if they cannot be read it does not run
-//   bun run scan --publish            send the run to the desk's Today feed (needs KV_REST_API_URL and
-//                                     KV_REST_API_TOKEN)
+//   bun run scan --publish            send the run to the desk's Today feed ("feed:runs" in the desk's store: Upstash,
+//                                     KV_SQLITE or JOURNAL_DATA; skipped when none is set)
 //   bun run scan --routine            queue the run's ideas and the executor's events on the signal queue in the desk's
 //                                     store (src/routine.ts, scanItems); the watch wakes the routine with them
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -17,6 +17,7 @@ import { executorSettings, publishReport } from "./feed.ts";
 import { runExecutor } from "./exec/execute.ts";
 import { proposer } from "./exec/approvals.ts";
 import { kvFromEnv } from "./journal/store.ts";
+import { deskStore } from "./desk/store.ts";
 import { routineConfigFromEnv, scanItems } from "./routine.ts";
 import { unsavedItem } from "./scan-job.ts";
 import { appendItems } from "./watch/queue.ts";
@@ -86,7 +87,8 @@ else console.log(renderReport(report) + (report.execution ? `\n\n${renderExecuti
 
 if (execSkipped) console.error(execSkipped);
 
-if (flag("publish")) console.error(`Trading Desk feed: ${await publishReport(report, process.env, settingsNote)}`);
+// The desk's feed in its own store (Upstash, KV_SQLITE or JOURNAL_DATA): skipped when none is configured.
+if (flag("publish")) console.error(`Trading Desk feed: ${await publishReport(report, deskStore(process.env), settingsNote)}`);
 
 if (flag("routine")) {
   const at = new Date().toISOString();

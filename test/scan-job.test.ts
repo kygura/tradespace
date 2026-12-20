@@ -110,7 +110,11 @@ describe("scheduled scan job", () => {
     const items = await queued(kv);
     expect(items.find((x) => x.kind === "order_placed")).toMatchObject({ severity: "medium", coin: "BTC", text: expect.stringContaining("SENT BTC LONG") });
     expect(items.find((x) => x.kind === "scan_unsaved")).toMatchObject({ severity: "medium", text: expect.stringContaining("next run can repeat") });
-    expect(calls.some((c) => c.url.endsWith("/pipeline") && c.body.includes("placed"))).toBe(true);
+    // The run lands in the desk's own store's feed (no Upstash REST call), the executor's block with it.
+    const run = ((await kv.list("feed:runs", 1)) as Array<{ report: { execution: { decisions: Array<{ status: string }> } } }>)[0];
+    expect(run!.report.execution.decisions[0]!.status).toBe("placed");
+    expect(res.log).toContain("feed: memory sent");
+    expect(calls.some((c) => c.url.endsWith("/pipeline"))).toBe(false);
     expect(calls.some((c) => c.url.includes("/routines/"))).toBe(false);
     expect(res.log).toContain("state: FAILED (Storage error: 503)");
     expect(res.log.findIndex((l) => l.startsWith("queue: "))).toBeLessThan(res.log.findIndex((l) => l.startsWith("state:")));
@@ -160,7 +164,9 @@ describe("scheduled scan job", () => {
       const items = (await readQueue(kv)).queue.items;
       expect(items.some((x) => x.kind === "executor_halted" && x.severity === "high" && x.text.includes("settings unreadable") && x.text.includes("No order was sent"))).toBe(true);
       expect(items.some((x) => x.kind === "idea" && x.text.includes("BTC LONG"))).toBe(true);
-      expect(calls.find((c) => c.url.endsWith("/pipeline"))!.body).toContain("settings unreadable");
+      const run = ((await kv.list("feed:runs", 1)) as Array<{ report: { settings: string } }>)[0];
+      expect(run!.report.settings).toContain("settings unreadable");
+      expect(calls.some((c) => c.url.endsWith("/pipeline"))).toBe(false);
     }
   });
 

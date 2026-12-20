@@ -14,7 +14,8 @@ import { createFlow } from "./flow.ts";
 import { parseTimeframe } from "../timeframe.ts";
 import { thesisLevels } from "./levels.ts";
 import type { Narrative } from "../watch/narratives.ts";
-import { kvFromEnv, type Kv } from "../journal/store.ts";
+import type { Kv } from "../journal/store.ts";
+import { deskStore } from "./store.ts";
 import { readVerdicts, VERDICT_TAKES_KEY } from "../verdicts/record.ts";
 import { calibrationScaler } from "../verdicts/calibration.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
@@ -59,11 +60,12 @@ export function deskCoins(path = "radar/assets.json"): string[] {
 }
 
 /** Hyperliquid prices and candles, and the radar: the repo's own scan every scanMin (ideas, features, regime) plus the
- * watch's signal queue when the desk's store (Upstash) is configured. */
-export function liveMarket(env: Env, cfg: Pick<LoopConfig, "scanMin">, coins: string[], now: () => number = Date.now): Market {
+ * watch's signal queue from the desk's store: `store` when given (the server's kv, null for none), else the env's
+ * configured store (src/desk/store.ts). */
+export function liveMarket(env: Env, cfg: Pick<LoopConfig, "scanMin">, coins: string[], now: () => number = Date.now, store?: Kv | null): Market {
   let cached: Radar | null = null;
   let state: State = emptyState();
-  const kv = env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL ? kvFromEnv(env) : null;
+  const kv = store !== undefined ? store : deskStore(env);
   // Binance and Bybit refuse Ample's US address: the scan reads the Fly feed for the coins perps-relay does not serve,
   // cached between scans (src/watch/cexfeed.ts createCexFeedReader).
   const cexFeed = kv ? createCexFeedReader(kv, env) : null;
@@ -109,7 +111,8 @@ export interface Desk {
   call: MessagesStream | null;
   thesisFile: string;
   journalFile: string;
-  /** The desk's store (Upstash): the signal queue its routine wakes go on, and the routine's verdicts. */
+  /** The desk's store (the server's kv, or the env's configured one): the signal queue its routine wakes go on, and
+   * the routine's verdicts. Null only when there is no store at all. */
   kv: Kv | null;
   /** radar/desk-accounts.json's "propr" block: whether Propr accounts come from its API, and their policy. */
   propr: DeskConfig["propr"];
@@ -127,8 +130,11 @@ export function setupDesk(env: Env, o: { dry: boolean; inspect?: boolean; market
   const conf = loadDeskConfig(env.DESK_ACCOUNTS_PATH?.trim() || undefined);
   const accounts = conf.accounts;
   const cfg = loopConfig(env);
-  const ledger: LedgerCtx = { dir, accounts, now };
-  const sinks = sinksFromEnv(env);
+  // The desk's store: the one handed in (the server's kv, whatever its kind; null for none), else the env's configured
+  // store. The signal queue sink, the routine's wakes, the setups log and the ledger's desk:state:<id> copy all use it.
+  const kv = o.kv !== undefined ? o.kv : deskStore(env);
+  const ledger: LedgerCtx = { dir, accounts, now, mirror: inspect ? null : kv };
+  const sinks = sinksFromEnv(env, kv);
   const journalFile = join(dir, "journal.md");
   const thesisFile = join(dir, "THESIS.md");
   const journal = (line: string) => {
@@ -145,12 +151,11 @@ export function setupDesk(env: Env, o: { dry: boolean; inspect?: boolean; market
     record: (t: Parameters<typeof recordTicket>[0]) => void recordTicket(t, ledger),
   };
   const spend = createSpend(join(dir, "spend.json"), now);
-  const kv = o.kv !== undefined ? o.kv : env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL ? kvFromEnv(env) : null;
   const ctx: DeskCtx = {
     accounts,
     book,
-    broker: brokerFactory({ book, sinks, dry: () => o.dry || inspect, env }),
-    market: o.market ?? liveMarket(env, cfg, deskCoins(), now),
+    broker: brokerFactory({ book, sinks, dry: () => o.dry || inspect, env, kv }),
+    market: o.market ?? liveMarket(env, cfg, deskCoins(), now, kv),
     guards: cfg.guards,
     entries: spend.entries,
     journal,
