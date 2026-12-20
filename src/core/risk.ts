@@ -3,7 +3,8 @@
 // one. R:R is reported, never used to refuse a trade.
 import { DEFAULT_EXEC, execConfigFromEnv, type ExecConfig } from "../exec/config.ts";
 import { entryStateReasons, switchesFromEnv } from "../orders/state.ts";
-import { floorQty, riskBase, roundPx, sameCoinReasons, stopDistanceReasons, worstCaseLoss } from "../exec/guards.ts";
+import { riskBase, roundPx, sameCoinReasons, stopDistanceReasons } from "../exec/guards.ts";
+import { floorRoom, sizeRungs, worstCaseLoss } from "../orders/sizing.ts";
 
 export type Side = "long" | "short";
 
@@ -246,17 +247,18 @@ export const drawdownFloor = (a: RiskAccount, cfg: RiskConfig) => a.startingBala
 
 /** Room to each prop-rule floor right now and after `extraLoss`, against the buffer. */
 export function ruleBufferReasons(a: RiskAccount, cfg: RiskConfig, extraLoss: number): { reasons: string[]; dailyUsd: number; drawdownUsd: number } {
-  const reasons: string[] = [];
-  if (!Number.isFinite(a.openRiskUsd)) reasons.push("an open position has no stop: no new risk until it does");
-  if (!Number.isFinite(a.pendingRiskUsd)) reasons.push("a resting entry has no stop: no new risk until it does");
-  const others = (Number.isFinite(a.openRiskUsd) ? a.openRiskUsd : 0) + (Number.isFinite(a.pendingRiskUsd) ? a.pendingRiskUsd : 0);
-  const dailyUsd = a.equity - others - extraLoss - dailyFloor(a, cfg);
-  const drawdownUsd = a.equity - others - extraLoss - drawdownFloor(a, cfg);
-  const dBuf = a.dayStartBalance * (cfg.ruleBufferPct / 100);
-  const fBuf = a.startingBalance * (cfg.ruleBufferPct / 100);
-  if (dailyUsd < dBuf) reasons.push(`daily-loss limit: the worst case leaves $${Math.round(dailyUsd)} above the floor, the buffer is $${Math.round(dBuf)} (${cfg.ruleBufferPct}%)`);
-  if (drawdownUsd < fBuf) reasons.push(`max drawdown: the worst case leaves $${Math.round(drawdownUsd)} above the floor, the buffer is $${Math.round(fBuf)} (${cfg.ruleBufferPct}%)`);
-  return { reasons, dailyUsd, drawdownUsd };
+  return floorRoom({
+    equity: a.equity,
+    dayStartBalance: a.dayStartBalance,
+    startingBalance: a.startingBalance,
+    dailyFloorUsd: dailyFloor(a, cfg),
+    drawdownFloorUsd: drawdownFloor(a, cfg),
+    openRiskUsd: a.openRiskUsd,
+    pendingRiskUsd: a.pendingRiskUsd,
+    worstUsd: extraLoss,
+    dailyBufferPct: cfg.ruleBufferPct,
+    floorBufferPct: cfg.ruleBufferPct,
+  });
 }
 
 /** Size a ladder from its risk and run every per-trade guard. A plan comes back whenever the numbers can be worked
@@ -290,11 +292,9 @@ export function planLadder(x: LadderInput, a: RiskAccount, m: RiskMarket, cfg: R
   // The rung farthest from the stop: the executor measures its stop distance from there too (its first rung).
   const worstFill = x.side === "long" ? Math.max(...prices) : Math.min(...prices);
   reasons.push(...stopDistanceReasons(worstFill, stop, k));
-  const sumDist = prices.reduce((s, p) => s + Math.abs(p - stop), 0);
-  const each = floorQty(budget / sumDist, m.szDecimals);
-  const notional = prices.reduce((s, p) => s + each * p, 0);
-  const riskUsd = prices.reduce((s, p) => s + each * Math.abs(p - stop), 0);
-  const smallest = Math.min(...prices) * each;
+  // Sized by the budget alone: a size over the leverage asked for is refused below, never shrunk.
+  const sized = sizeRungs({ prices, stop, budgetUsd: budget, szDecimals: m.szDecimals });
+  const { each, notionalUsd: notional, riskUsd, smallestUsd: smallest } = sized;
   if (!(each > 0) || smallest < cfg.minOrderUsd) reasons.push(`each rung is ${each} ${x.symbol} ($${r2(smallest)}), under the $${cfg.minOrderUsd} minimum order: fewer orders or more risk`);
   const lev = notional / a.equity;
   if (lev > x.leverage + 1e-9) reasons.push(`the size needs ${r2(lev)}x, over the ${x.leverage}x asked for: a wider stop, less risk or more leverage (cap ${levCap}x)`);
@@ -312,7 +312,7 @@ export function planLadder(x: LadderInput, a: RiskAccount, m: RiskMarket, cfg: R
     targets,
     rungs: prices.map((px) => ({ px, qty: each })),
     qtyPerRung: each,
-    qty: floorQty(each * prices.length, m.szDecimals),
+    qty: sized.qty,
     avgEntry: roundPx(avg, m.szDecimals),
     notionalUsd: r2(notional),
     leverage: r2(lev),

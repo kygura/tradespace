@@ -135,12 +135,12 @@ describe("sizing and per-trade guards", () => {
   test("near the daily-loss floor nothing is sized through", () => {
     // Day start 25,000, floor 24,250, buffer 250: equity 24,560 leaves 310, a $125 trade at 1.5x slip eats it.
     const r = plan({ account: acct({ equity: 24_560, balance: 24_560 }) }).reasons.join();
-    expect(r).toContain("daily-loss floor");
+    expect(r).toContain("daily-loss limit");
   });
   test("near the static drawdown floor nothing is sized through", () => {
     // Floor 23,500 + 375 buffer; a fresh day at 24,000 passes the daily check but not this one.
     const r = plan({ account: acct({ equity: 24_000, balance: 24_000, dayStartBalance: 24_000 }) }).reasons.join();
-    expect(r).toContain("drawdown floor");
+    expect(r).toContain("max drawdown");
   });
   test("same coin already open is refused (no merging, no hedge)", () => {
     const r = plan({ account: acct({ positions: [{ coin: "BTC", side: "short", qty: 0.01, entry: 70000, mark: 68918, stop: 71000 }] }) }).reasons.join();
@@ -293,7 +293,7 @@ describe("ladder", () => {
   });
   test("unfilled rungs of other ladders count against the floors", () => {
     expect(ladder({ account: acct({ pendingRisk: 0 }) }).reasons).toEqual([]);
-    expect(ladder({ account: acct({ pendingRisk: 400 }) }).reasons.join()).toContain("daily-loss floor");
+    expect(ladder({ account: acct({ pendingRisk: 400 }) }).reasons.join()).toContain("daily-loss limit");
   });
   test("each rung is its own group: entry, stop and take-profit for that rung's size", () => {
     const p = ladder().plan!;
