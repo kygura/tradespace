@@ -35,6 +35,8 @@ export function ladderInput(t: Ticket, i: Extract<Intent, { kind: "open" }>, dry
     leverage: t.leverage ?? 1,
     dry_run: dryRun,
     reason: `desk ${t.id}: ${i.reason}`.slice(0, 500),
+    // The desk's own rungs, prices and shares as it planned them; not an even spread across their range.
+    ...(i.ladder?.length ? { rungs: i.ladder.map((l) => ({ price: l.price, weight: l.qtyFrac })) } : {}),
   };
 }
 

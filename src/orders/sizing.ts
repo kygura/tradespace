@@ -23,11 +23,15 @@ export type SizeInput = {
   ceilingUsd?: number;
   /** The leverage set for the ladder, as a notional cap (equity × leverage). Reported as sizedBy "leverage". */
   leverageUsd?: number;
+  /** Each rung's share of the size, in rung order (a desk ladder's qtyFrac). Left out, every rung gets the same. */
+  weights?: number[];
 };
 
 export type Sized = {
-  /** Quantity on each rung (equal, so a full fill loses the budget). */
+  /** Quantity on the smallest rung (on every rung when unweighted). */
   each: number;
+  /** Quantity on each rung, in rung order. */
+  qtys: number[];
   qty: number;
   notionalUsd: number;
   /** Loss at the stop if every rung fills, from the rounded size. */
@@ -38,24 +42,27 @@ export type Sized = {
   smallestUsd: number;
 };
 
-/** Equal quantity per rung, sized on the sum of the stop distances, so that if every rung fills and the stop is hit the
- * loss is the budget; then the smallest of the budget and the notional caps, rounded down to the size step. */
+/** Quantity per rung by weight (equal unless weights are given), sized on the weighted sum of the stop distances, so
+ * that if every rung fills and the stop is hit the loss is the budget; then the smallest of the budget and the notional
+ * caps, each rung rounded down to the size step. */
 export function sizeRungs(x: SizeInput): Sized {
-  const sumDist = x.prices.reduce((s, p) => s + Math.abs(p - x.stop), 0);
-  const sumPx = x.prices.reduce((s, p) => s + p, 0);
+  const w = x.prices.map((_, i) => x.weights?.[i] ?? 1);
+  const sumDist = x.prices.reduce((s, p, i) => s + w[i]! * Math.abs(p - x.stop), 0);
+  const sumPx = x.prices.reduce((s, p, i) => s + w[i]! * p, 0);
   const byRisk = x.budgetUsd / sumDist;
   const byCeiling = x.ceilingUsd == null ? Infinity : x.ceilingUsd / sumPx;
   const bySet = x.leverageUsd == null ? Infinity : x.leverageUsd / sumPx;
   const raw = Math.min(byRisk, byCeiling, bySet);
   const sizedBy = raw === byRisk ? "risk" : raw === bySet ? "leverage" : "ceiling";
-  const each = floorQty(raw, x.szDecimals);
+  const qtys = w.map((wi) => floorQty(raw * wi, x.szDecimals));
   return {
-    each,
-    qty: floorQty(each * x.prices.length, x.szDecimals),
-    notionalUsd: x.prices.reduce((s, p) => s + each * p, 0),
-    riskUsd: x.prices.reduce((s, p) => s + each * Math.abs(p - x.stop), 0),
+    each: Math.min(...qtys),
+    qtys,
+    qty: floorQty(qtys.reduce((s, q) => s + q, 0), x.szDecimals),
+    notionalUsd: x.prices.reduce((s, p, i) => s + qtys[i]! * p, 0),
+    riskUsd: x.prices.reduce((s, p, i) => s + qtys[i]! * Math.abs(p - x.stop), 0),
     sizedBy,
-    smallestUsd: Math.min(...x.prices) * each,
+    smallestUsd: Math.min(...x.prices.map((p, i) => p * qtys[i]!)),
   };
 }
 

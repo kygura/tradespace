@@ -40,6 +40,26 @@ for (const [name, make] of stores)
       expect(await kv.get("lock")).toBe("b");
     });
 
+    test("renewIf and delIf act only while the key still holds the caller's value", async () => {
+      let t = 1000;
+      const kv = make(() => t);
+      const mine = { token: "a", at: "x" };
+      await kv.setNx("lock", mine, 60_000);
+      t += 50_000;
+      expect(await kv.renewIf("lock", mine, 60_000)).toBe(true);
+      t += 50_000; // past the first expiry, inside the renewed one
+      expect(await kv.get("lock")).toEqual(mine);
+      expect(await kv.renewIf("lock", { token: "b", at: "x" }, 60_000)).toBe(false);
+      expect(await kv.delIf("lock", { token: "b", at: "x" })).toBe(false);
+      expect(await kv.get("lock")).toEqual(mine);
+      t += 61_000; // expired: renewing a lease that lapsed does nothing
+      expect(await kv.renewIf("lock", mine, 60_000)).toBe(false);
+      expect(await kv.setNx("lock", { token: "c" }, 60_000)).toBe(true);
+      expect(await kv.delIf("lock", mine)).toBe(false);
+      expect(await kv.delIf("lock", { token: "c" })).toBe(true);
+      expect(await kv.get("lock")).toBeNull();
+    });
+
     test("del frees the key; a key set to null still exists; a plain set drops the expiry", async () => {
       let t = 1000;
       const kv = make(() => t);

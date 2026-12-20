@@ -55,6 +55,11 @@ export interface Kv {
    * exists: free it with del(). */
   setNx(key: string, value: unknown, ttlMs: number): Promise<boolean>;
   del(key: string): Promise<void>;
+  /** Reset a key's expiry to `ttlMs` only if it still holds `value` (as setNx stored it), in one step: true when it
+   * did. A lease's holder renews it this way without extending someone else's. */
+  renewIf(key: string, value: unknown, ttlMs: number): Promise<boolean>;
+  /** Delete a key only if it still holds `value`, in one step: true when it did. */
+  delIf(key: string, value: unknown): Promise<boolean>;
   /** Add `n` to a counter (0 when absent) in one step and return the new total. The key is gone `ttlMs` after this call
    * (the LLM daily caps, src/llm-guard.ts). Read it back with get(). */
   incrBy(key: string, n: number, ttlMs: number): Promise<number>;
@@ -104,6 +109,10 @@ export const VERSIONS_SCRIPT = "local r = {} for i, k in ipairs(KEYS) do r[i] = 
  * older than ARGV[2]. An ISO time compares as text. */
 export const TRIM_OLDER_SCRIPT =
   "local n = 0 while true do local v = redis.call('LINDEX', KEYS[1], -1) if not v then break end local t = string.match(v, '\"' .. ARGV[1] .. '\":\"([^\"]+)\"') if t and t < ARGV[2] then redis.call('RPOP', KEYS[1]) n = n + 1 else break end end return n";
+
+/** renewIf and delIf on Redis: compare the stored text with the caller's, then act, in one script. */
+export const RENEW_IF_SCRIPT = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) else return 0 end";
+export const DEL_IF_SCRIPT = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end";
 
 /** Only plain field names go into the script's pattern. */
 const FIELD_NAME = /^[a-z_]{1,32}$/;
@@ -181,6 +190,12 @@ export class RedisKv implements Kv {
   }
   async del(key: string) {
     await this.#cmd(["DEL", this.prefix + key]);
+  }
+  async renewIf(key: string, value: unknown, ttlMs: number) {
+    return Number(await this.#cmd(["EVAL", RENEW_IF_SCRIPT, "1", this.prefix + key, JSON.stringify(value), String(Math.max(1, Math.round(ttlMs)))])) === 1;
+  }
+  async delIf(key: string, value: unknown) {
+    return Number(await this.#cmd(["EVAL", DEL_IF_SCRIPT, "1", this.prefix + key, JSON.stringify(value)])) === 1;
   }
   async incrBy(key: string, n: number, ttlMs: number) {
     const total = Number(await this.#cmd(["INCRBY", this.prefix + key, String(n)]));
@@ -276,6 +291,23 @@ export class FileKv implements Kv {
   }
   async del(key: string) {
     rmSync(this.#path(key), { force: true });
+  }
+  /** Read and write with no await between them: atomic within the process (the file twin is for one machine). */
+  async renewIf(key: string, value: unknown, ttlMs: number) {
+    const p = this.#path(key);
+    const old = existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : null;
+    if (!isExpiring(old) || old[EXPIRES] <= this.clock() || JSON.stringify(old.value) !== JSON.stringify(value)) return false;
+    writeFileSync(`${p}.tmp`, JSON.stringify({ [EXPIRES]: this.clock() + ttlMs, value: old.value }));
+    renameSync(`${p}.tmp`, p);
+    return true;
+  }
+  async delIf(key: string, value: unknown) {
+    const p = this.#path(key);
+    const old = existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : null;
+    const cur = isExpiring(old) ? (old[EXPIRES] > this.clock() ? old.value : null) : old;
+    if (cur == null || JSON.stringify(cur) !== JSON.stringify(value)) return false;
+    rmSync(p, { force: true });
+    return true;
   }
   /** Read and write with no await between them: atomic within the process (the file twin is for one machine). */
   async incrBy(key: string, n: number, ttlMs: number) {
@@ -384,6 +416,18 @@ export class MemoryKv implements Kv {
   async del(key: string) {
     this.m.delete(key);
     this.expires.delete(key);
+  }
+  async renewIf(key: string, value: unknown, ttlMs: number) {
+    if ((this.expires.get(key) ?? Infinity) <= this.clock()) this.m.delete(key);
+    if (this.m.get(key) !== JSON.stringify(value)) return false;
+    this.expires.set(key, this.clock() + ttlMs);
+    return true;
+  }
+  async delIf(key: string, value: unknown) {
+    if ((this.expires.get(key) ?? Infinity) <= this.clock()) this.m.delete(key);
+    if (this.m.get(key) !== JSON.stringify(value)) return false;
+    await this.del(key);
+    return true;
   }
   async incrBy(key: string, n: number, ttlMs: number) {
     // No await between the read and the write: atomic within the process.

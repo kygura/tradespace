@@ -1,7 +1,7 @@
 // The sizing kernel (src/orders/sizing.ts) that the agent's ladders and the scan executor both size through.
 import { describe, expect, test } from "bun:test";
 import { floorRoom, sizeRungs } from "../src/orders/sizing.ts";
-import { planLadder, RISK_DEFAULTS, type RiskAccount } from "../src/core/risk.ts";
+import { givenRungs, parseLadderInput, planLadder, RISK_DEFAULTS, type RiskAccount } from "../src/core/risk.ts";
 
 describe("sizeRungs", () => {
   test("equal quantity per rung: a full fill to the stop loses the budget, rounded down", () => {
@@ -15,6 +15,37 @@ describe("sizeRungs", () => {
     expect(sizeRungs(base).sizedBy).toBe("risk");
     expect(sizeRungs({ ...base, ceilingUsd: 1980 })).toMatchObject({ each: 10, sizedBy: "ceiling" });
     expect(sizeRungs({ ...base, ceilingUsd: 5000, leverageUsd: 990 })).toMatchObject({ each: 5, sizedBy: "leverage" });
+  });
+});
+
+describe("weighted rungs", () => {
+  test("each rung gets its share; a full fill still loses the budget", () => {
+    const s = sizeRungs({ prices: [100, 98], stop: 95, budgetUsd: 130, szDecimals: 2, weights: [1, 3] });
+    // 1·5 + 3·3 = 14 per unit of weight: 130 / 14 = 9.2857
+    expect(s.qtys).toEqual([9.28, 27.85]);
+    expect([s.each, s.qty]).toEqual([9.28, 37.13]);
+    expect(s.riskUsd).toBeCloseTo(9.28 * 5 + 27.85 * 3, 6);
+    expect(s.riskUsd).toBeLessThanOrEqual(130);
+  });
+  test("no weights is the equal split, as before", () => {
+    const a = sizeRungs({ prices: [100, 99, 98], stop: 95, budgetUsd: 120, szDecimals: 2 });
+    const b = sizeRungs({ prices: [100, 99, 98], stop: 95, budgetUsd: 120, szDecimals: 2, weights: [1, 1, 1] });
+    expect(b).toEqual(a);
+    expect(a.qtys).toEqual([10, 10, 10]);
+  });
+});
+
+describe("explicit rungs on the ladder path", () => {
+  test("parseLadderInput takes rungs and derives the range; bad rungs are input errors", () => {
+    const base = { symbol: "BTC", side: "long", total_risk_usd: 100, stop: 83_000, targets: [90_000], reason: "t" };
+    const x = parseLadderInput({ ...base, rungs: [{ price: 85_000, weight: 1 }, { price: 84_000, weight: 2 }] });
+    expect([x.range_low, x.range_high, x.orders, x.rungs]).toEqual([84_000, 85_000, 2, [{ price: 85_000, weight: 1 }, { price: 84_000, weight: 2 }]]);
+    expect(() => parseLadderInput({ ...base, rungs: [] })).toThrow(/rungs/);
+    expect(() => parseLadderInput({ ...base, rungs: [{ price: 85_000, weight: 0 }] })).toThrow(/rungs/);
+    expect(parseLadderInput({ ...base, range_low: 84_000, range_high: 85_000 }).rungs).toBeUndefined();
+  });
+  test("rungs that round to one tick merge and add their shares", () => {
+    expect(givenRungs([{ price: 84_000.4, weight: 1 }, { price: 85_000, weight: 1 }, { price: 84_000.1, weight: 2 }], 5)).toEqual({ prices: [85_000, 84_000], weights: [1, 3] });
   });
 });
 
