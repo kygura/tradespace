@@ -103,6 +103,13 @@ export function detectSignals(f: Features, cfg: Config, liq: LiqSummary | null):
     const up = pb.trend.side === "long";
     out.push({ kind: "trend_pullback", source: "price", z: up ? 2 : -2, text: `Daily trend ${up ? "up" : "down"} (past the 20-day midpoint ${px(pb.trend.mid)}), price back in yesterday's value ${px(pb.value.val)} to ${px(pb.value.vah)}` });
   }
+
+  // Rare forced-flow events (src/flow-events.ts). Both point up. The climax's z is its own sigma; the flush's starts at 3 for a
+  // 12% OI drop and adds one per further 4%, so a deeper wipe ranks higher.
+  const fc = f.flowEvents?.climax;
+  if (fc) out.push({ kind: "flow_event", source: "flow", z: fc.z, text: `Upside climax: a 1h close ${zs(fc.z)} on ${fc.volumeX!.toFixed(1)}x the 30-day mean volume, OI ${fc.oiChg1h != null ? pct(fc.oiChg1h * 100) : "n/a"} in that hour` });
+  const ff = f.flowEvents?.flush;
+  if (ff) out.push({ kind: "flow_event", source: "flow", z: 3 + (Math.abs(ff.oiChg24h!) - 0.12) / 0.04, text: `OI flush: OI ${pct(ff.oiChg24h! * 100)} over 24h with price ${pct(ff.ret24h! * 100)}` });
   return out;
 }
 
