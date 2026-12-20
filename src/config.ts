@@ -18,6 +18,9 @@ export type Config = {
    * Nov 2026, BTC ETH SOL) found only the daily breakout leaning positive; the 4h breakout and the pullback lost after
    * costs, so they stay off until a change to them passes the replay. */
   trendSetups: Array<"breakout_1d" | "breakout_4h" | "pullback">;
+  /** Which rare forced-flow setups (src/flow-events.ts, src/setups.ts flowEventIdeas) the scan proposes: the upside-climax buy and
+   * the 12% OI flush buy, the two that held in the forced-flow replay (backtest/flow-replay/events.ts). Long only. */
+  flowEventSetups: Array<"climax_buy" | "flush_buy">;
   thresholds: {
     /** |z| of the 24h or 4h return against the coin's own history. */
     returnZ: number;
@@ -43,6 +46,7 @@ export const DEFAULT_CONFIG: Config = {
   maxIdeas: 3,
   minRR: 2,
   trendSetups: ["breakout_1d"],
+  flowEventSetups: ["climax_buy", "flush_buy"],
   thresholds: {
     returnZ: 2,
     rangeZ: 2.5,

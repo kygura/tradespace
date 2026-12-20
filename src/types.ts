@@ -43,7 +43,7 @@ export type CoinData = {
 };
 
 export type Signal = {
-  kind: "price_deviation" | "oi_collapse" | "funding_extreme" | "funding_divergence" | "squeeze_loading" | "liq_flush" | "liquidity_sweep" | "range_breakout" | "trend_pullback";
+  kind: "price_deviation" | "oi_collapse" | "funding_extreme" | "funding_divergence" | "squeeze_loading" | "liq_flush" | "liquidity_sweep" | "range_breakout" | "trend_pullback" | "flow_event";
   /** The class it counts toward for confluence. */
   source: "price" | "positioning" | "flow";
   /** Signed: + means the reading points up (price stretched up, funding positive, OI up). */
@@ -77,13 +77,15 @@ export type Features = {
   sweep?: import("./levels.ts").SweepRead | null;
   /** Channel breaks, the daily trend and the pullback into value, with their auction levels (src/auction.ts). */
   auction?: import("./auction.ts").AuctionRead;
+  /** Rare forced-flow events on the last closed hours: an upside climax or a 12% OI flush (src/flow-events.ts). */
+  flowEvents?: import("./flow-events.ts").FlowEventRead;
 };
 
 export type Idea = {
   coin: string;
   side: "long" | "short";
-  setup: "fade_extension" | "flush_reversion" | "squeeze_exhaustion" | "short_squeeze_loading" | "long_squeeze_loading" | "sweep_reclaim" | "balance_breakout" | "trend_pullback";
-  /** The timeframe the setup is read on ("4h", "1D", or "1D trend, 4h entry"); HTF and LTF are separate views. */
+  setup: "fade_extension" | "flush_reversion" | "squeeze_exhaustion" | "short_squeeze_loading" | "long_squeeze_loading" | "sweep_reclaim" | "balance_breakout" | "trend_pullback" | "climax_buy" | "flush_buy";
+  /** The timeframe the setup is read on ("4h", "1D", "1D trend, 4h entry", or "1h trigger, 72h hold"); HTF and LTF are separate views. */
   tf?: string;
   thesis: string;
   entry: number;

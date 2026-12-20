@@ -1,6 +1,7 @@
 // Turn a coin's signals into trade ideas with an entry, a structural invalidation, a target and the R:R between them.
 // The scanner proposes; it never places orders.
 import type { Config } from "./config.ts";
+import { type FlowEvent, HOLD, TARGET_PCT } from "./flow-events.ts";
 import { confluence, round } from "./stats.ts";
 import type { Features, Idea, Signal } from "./types.ts";
 
@@ -38,7 +39,7 @@ export function scoreIdea(signals: Signal[]): number {
 
 const fmt = (x: number) => (x >= 100 ? x.toFixed(1) : x >= 1 ? x.toFixed(3) : x.toPrecision(4));
 
-const TREND_KINDS: Signal["kind"][] = ["range_breakout", "trend_pullback"];
+const TREND_KINDS: Signal["kind"][] = ["range_breakout", "trend_pullback", "flow_event"];
 
 export function buildIdeas(coin: string, f: Features, all: Signal[], cfg: Config): Idea[] {
   // The trend setups score on their own signal; the stretch setups on the rest, so neither lifts the other's score.
@@ -110,6 +111,7 @@ export function buildIdeas(coin: string, f: Features, all: Signal[], cfg: Config
   }
 
   out.push(...trendIdeas(coin, f, all, cfg.trendSetups));
+  out.push(...flowEventIdeas(coin, f, all, cfg.flowEventSetups));
   return out.sort((a, b) => b.score - a.score);
 }
 
@@ -178,3 +180,32 @@ export function trendIdeas(coin: string, f: Features, signals: Signal[], enabled
 }
 
 const CHANNEL_TEXT = "20-bar";
+
+/**
+ * The rare forced-flow setups (src/flow-events.ts): long only, read on the last closed hours and held 72h. Each scores on its
+ * own signal. Stop 0.25 of the day's path under the 24h low; target the event's median 72h run in the replay; out after
+ * 72h if neither is hit.
+ */
+export function flowEventIdeas(coin: string, f: Features, signals: Signal[], enabled: Config["flowEventSetups"] = ["climax_buy", "flush_buy"]): Idea[] {
+  const r = f.flowEvents;
+  if (!r) return [];
+  const on = new Set(enabled);
+  const out: Idea[] = [];
+  const e = f.mark;
+  const tf = `1h trigger, ${HOLD} hold`;
+  const sigs = signals.filter((s) => s.kind === "flow_event");
+  const add = (ev: FlowEvent, setup: "climax_buy" | "flush_buy", text: string, thesis: string) => {
+    const sig = sigs.find((s) => s.text.startsWith(text));
+    if (!sig) return;
+    const stop = ev.low24h - 0.25 * ev.dayPath;
+    const i = finish(
+      { coin, side: "long", setup, tf, entry: e, stop, target: e * (1 + TARGET_PCT[ev.kind]), thesis, invalidation: `A trade under ${fmt(stop)} (24h low less a quarter of the day's path), or ${HOLD} after the trigger.` },
+      f,
+      [sig],
+    );
+    if (i) out.push(i);
+  };
+  if (on.has("climax_buy") && r.climax) add(r.climax, "climax_buy", "Upside climax", `Forced buying: a ${r.climax.z.toFixed(1)} sigma hour on ${r.climax.volumeX!.toFixed(1)}x volume with OI holding; buy with it and hold ${HOLD}.`);
+  if (on.has("flush_buy") && r.flush) add(r.flush, "flush_buy", "OI flush", `Forced selling: OI ${(r.flush.oiChg24h! * 100).toFixed(1)}% in 24h on a falling price; buy the flush and hold ${HOLD}.`);
+  return out;
+}

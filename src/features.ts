@@ -1,5 +1,6 @@
 // Per-coin features: pure, data in → numbers out.
 import { auctionRead } from "./auction.ts";
+import { flowEventRead } from "./flow-events.ts";
 import { sweepRead } from "./levels.ts";
 import { aprFromHourly, atr, median, spanReturns, zRobust } from "./stats.ts";
 import type { CoinData, Features, OiPoint } from "./types.ts";
@@ -113,5 +114,6 @@ export function computeFeatures(d: CoinData, now: number, hlPrev?: HlOiPrev): Fe
     oiUsd: d.ctx.oi * mark,
     sweep: sweepRead(bars, now, d.liq),
     auction: auctionRead(bars, mark, now),
+    flowEvents: flowEventRead(bars, d.oiHist?.points ?? null, now),
   };
 }
