@@ -124,7 +124,7 @@ describe("desk snapshot", () => {
     expect(s.etf.v).toBeNull();
     expect(s.gaps.some((g) => g.startsWith("etf:"))).toBe(true);
     expect(s.byHand.length).toBeGreaterThan(0);
-    expect("headlines" in s.briefing).toBe(true);
+    expect(s.briefing != null && "headlines" in s.briefing).toBe(true);
   });
 
   test("taker rows in an unexpected unit are withheld, not guessed", async () => {
@@ -184,6 +184,8 @@ describe("desk snapshot", () => {
     const b = (await r.json()) as { v: number; coins: string[]; assets: Array<{ sym: string }> };
     expect(b.v).toBe(1);
     expect(b.coins).toEqual(["ETH"]);
+    const nb = (await (await app(new Request("http://x/api/public/desk-snapshot?coins=BTC&briefing=0"))).json()) as { briefing: unknown };
+    expect(nb.briefing).toBeNull();
     expect((await app(new Request("http://x/api/public/desk-snapshot", { method: "POST" }))).status).toBe(405);
   });
 });

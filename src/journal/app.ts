@@ -1313,7 +1313,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return new Response(JSON.stringify(t), { headers: { "content-type": "application/json", "cache-control": "public, max-age=0, s-maxage=10, stale-while-revalidate=20", "access-control-allow-origin": "*" } });
   }
 
-  /** GET /api/public/desk-snapshot[?coins=BTC,ETH,...][&hours=N]: everything the hourly brief reads from free, keyless
+  /** GET /api/public/desk-snapshot[?coins=BTC,ETH,...][&hours=N][&briefing=0]: everything the hourly brief reads from free, keyless
    * APIs in one reply (src/sources/desk-snapshot.ts): price, funding, OI and its 24h change, OKX liquidations, spot and
    * perp volume and taker flow per coin, equity structure levels, Fear & Greed, ETF flows and the news briefing, each
    * field with its source and time. Public data only, nothing from the store; cached a minute at the edge. */
@@ -1327,6 +1327,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       now: deps.snapshot?.now,
       rubikGapMs: deps.snapshot?.rubikGapMs,
       hours: Number.isFinite(h) && h > 0 ? h : 2,
+      briefing: u.searchParams.get("briefing") !== "0",
     });
     return new Response(JSON.stringify(s), { headers: { "content-type": "application/json", "cache-control": "public, max-age=0, s-maxage=60, stale-while-revalidate=120", "access-control-allow-origin": "*" } });
   }

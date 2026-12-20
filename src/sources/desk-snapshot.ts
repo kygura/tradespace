@@ -80,12 +80,13 @@ export type DeskSnapshot = {
   equities: SnapshotEquity[];
   fearGreed: Val<{ value: number; label: string }>;
   etf: Val<EtfFlow[]>;
-  briefing: Briefing | { error: string };
+  briefing: Briefing | { error: string } | null;
   byHand: string[];
   gaps: string[];
 };
 
-export type SnapshotDeps = { env?: Env; fetch?: Fetch; now?: number; hours?: number; rubikGapMs?: number };
+/** `briefing` false leaves the news briefing out (the brief's CHECK already read it). */
+export type SnapshotDeps = { env?: Env; fetch?: Fetch; now?: number; hours?: number; rubikGapMs?: number; briefing?: boolean };
 
 const iso = (t: number | null | undefined) => (t != null && Number.isFinite(t) && t > 0 ? new Date(t).toISOString() : null);
 const r2 = (x: number | null | undefined) => (x != null && Number.isFinite(x) ? Math.round(x * 100) / 100 : null);
@@ -345,7 +346,7 @@ export async function getDeskSnapshot(coins: string[], d: SnapshotDeps = {}): Pr
   const gaps: string[] = [];
 
   const tapeP = settle(getTape([...want, ...SNAPSHOT_EQUITIES], raw, now));
-  const sideP = Promise.all([fearGreed(raw), settle(etfFlows(raw)), settle(getBriefing({ env, fetch: raw, now, hours: d.hours }))]);
+  const sideP = Promise.all([fearGreed(raw), settle(etfFlows(raw)), d.briefing === false ? Promise.resolve(null) : settle(getBriefing({ env, fetch: raw, now, hours: d.hours }))]);
   const relayP = Promise.all(want.map((c) => (RELAY_COINS.has(c) ? settle(relayDesk(c, raw, env)) : Promise.resolve(null))));
   const cbP = Promise.all(want.map((c) => settle(coinbaseSpot(c, raw))));
 
@@ -369,7 +370,7 @@ export async function getDeskSnapshot(coins: string[], d: SnapshotDeps = {}): Pr
   const etfSrc = "Farside (US spot ETF daily net flow, $M)";
   const etfVal: Val<EtfFlow[]> = etf.ok && etf.value.length ? { v: etf.value, src: etfSrc, at: iso(now) } : nil(etfSrc, etf.ok ? "Farside did not answer or had no rows" : etf.error);
   if (etfVal.note) gaps.push(`etf: ${etfVal.note}`);
-  if (!briefing.ok) gaps.push(`briefing: ${briefing.error}`);
+  if (briefing && !briefing.ok) gaps.push(`briefing: ${briefing.error}`);
 
   return {
     v: 1,
@@ -380,7 +381,7 @@ export async function getDeskSnapshot(coins: string[], d: SnapshotDeps = {}): Pr
     equities: eqs,
     fearGreed: fg,
     etf: etfVal,
-    briefing: briefing.ok ? briefing.value : { error: briefing.error },
+    briefing: briefing == null ? null : briefing.ok ? briefing.value : { error: briefing.error },
     byHand: BY_HAND,
     gaps,
   };
@@ -390,7 +391,7 @@ export async function getDeskSnapshot(coins: string[], d: SnapshotDeps = {}): Pr
 let cache: { key: string; at: number; snap: DeskSnapshot } | null = null;
 export async function cachedDeskSnapshot(coins: string[], d: SnapshotDeps = {}): Promise<DeskSnapshot> {
   const now = d.now ?? Date.now();
-  const key = `${coins.join(",")}|${d.hours ?? ""}`;
+  const key = `${coins.join(",")}|${d.hours ?? ""}|${d.briefing === false ? 0 : 1}`;
   if (!d.fetch && cache && cache.key === key && now - cache.at < CACHE_MS && now >= cache.at) return cache.snap;
   const snap = await getDeskSnapshot(coins, d);
   if (!d.fetch) cache = { key, at: now, snap };
