@@ -24,7 +24,7 @@ import { VenueGate } from "./sources.ts";
 import { SpotPerpCache } from "./spot-perp.ts";
 import { EXTRA_VENUES, NotListed } from "../sources/venues.ts";
 import { HlTakerFlow } from "./hlflow.ts";
-import { CEX_FEED_1H_KEY, CEX_FEED_KEY, cexFeedReadOn, isCexFeed, isCexFeedHourly, mergeFeed, type CexFeed, type CexFeedHourly } from "./cexfeed.ts";
+import { CEX_FEED_1H_KEY, CEX_FEED_KEY, cexFeedReadOn, cexFeedUrl, fetchFeedUrl, isCexFeed, isCexFeedHourly, mergeFeed, type CexFeed, type CexFeedHourly } from "./cexfeed.ts";
 import { emptyWatchState, type MeasuredLiq, type RadarEvent, type WatchState, type ZonesFile } from "./types.ts";
 import { atOrAbove, isQuiet, wakeConfig } from "./wake.ts";
 import { loadEvents, type CalEvent } from "../intel/events.ts";
@@ -141,9 +141,21 @@ const feedOn = cexFeedReadOn(env);
 let feed: CexFeed | null = null;
 /** The hourly OI series as last read (CEX_FEED_1H_KEY): read again only when the document's oi1hAt moves. */
 let feedHourly: CexFeedHourly | null = null;
+const feedUrl = cexFeedUrl(env);
 async function readFeed(venues: Record<string, string>) {
   if (!feedOn) return;
-  if (!storeKv || !active().some((a) => a.cex)) return;
+  if (!active().some((a) => a.cex)) return;
+  if (feedUrl) {
+    try {
+      const v = await fetchFeedUrl(feedUrl, fetch);
+      if (v) feed = v;
+      else venues.feed = "not a feed at RADAR_CEX_FEED_URL";
+    } catch (err) {
+      venues.feed = `not read (${err instanceof Error ? err.message : err})`;
+    }
+    return;
+  }
+  if (!storeKv) return;
   try {
     const v = await storeKv.get(CEX_FEED_KEY);
     if (isCexFeed(v) && v.oi1hAt && feedHourly?.at !== v.oi1hAt) {
