@@ -15,6 +15,8 @@ import { Panel, PanelBody, PanelHeader } from './Panel'
 import { Segmented } from './Segmented'
 
 type Filter = 'all' | 'live' | 'refused'
+/** The statuses each filter asks the server for: live is built or handed out, refused is everything else. */
+const FILTER_STATUS: Record<Filter, string | undefined> = { all: undefined, live: 'ready,dry', refused: 'refused,skipped,failed' }
 const STATUS: Record<SetupEntry['status'], { label: string; tone: Tone }> = {
   ready: { label: 'Ready', tone: 'green' },
   dry: { label: 'Dry run', tone: 'info' },
@@ -116,11 +118,11 @@ function SetupCard({ x, onChart, charted }: { x: SetupEntry; onChart?: (x: Setup
  * button per card (Today draws the setup's entry, stop and take-profits on its chart); `chartedId` marks the one drawn. */
 export function SetupsLog({ account, title = 'Setups log', limit = 30, onChart, chartedId = null }: { account?: string; title?: string; limit?: number; onChart?: (x: SetupEntry) => void; chartedId?: string | null }) {
   const [filter, setFilter] = useState<Filter>('live')
-  const q = useVisiblePoll(() => setupsApi.list({ account, limit: 100 }), 120_000, [account])
+  // The server filters and reads only as far back as `limit` matches need, so ask for what the panel shows.
+  const q = useVisiblePoll(() => setupsApi.list({ account, limit, status: FILTER_STATUS[filter] }), 120_000, [account, limit, filter])
   if (q.error && !q.data) return null
-  const all = q.data?.items ?? []
-  const rows = all.filter((x) => (filter === 'all' ? true : filter === 'live' ? x.status === 'ready' || x.status === 'dry' : x.status !== 'ready' && x.status !== 'dry')).slice(0, limit)
-  const live = all.filter((x) => x.status === 'ready' || x.status === 'dry').length
+  const rows = (q.data?.items ?? []).slice(0, limit)
+  const count = (f: Filter) => (f === filter && q.data ? ` ${q.data.total}${q.data.more ? '+' : ''}` : '')
   return (
     <Panel>
       <PanelHeader title={title}>
@@ -129,8 +131,8 @@ export function SetupsLog({ account, title = 'Setups log', limit = 30, onChart, 
           onChange={setFilter}
           label="Which setups"
           options={[
-            { value: 'live', label: `Setups ${live}` },
-            { value: 'refused', label: `Refused ${all.length - live}` },
+            { value: 'live', label: `Setups${count('live')}` },
+            { value: 'refused', label: `Refused${count('refused')}` },
             { value: 'all', label: 'All' },
           ]}
         />

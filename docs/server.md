@@ -88,8 +88,8 @@ Without `KV_REST_API_URL` / `KV_REST_API_TOKEN` (a local run) everything stays i
 
 ## Never two: leases
 
-With the store, a loop runs only while this process holds `server:lease:<loop>` (a compare-and-set in Upstash, 3 minutes,
-renewed every minute; given back on a clean stop). A second server waits in `standby`. The old hosts check the same
+With the store, a loop runs only while this process holds `server:lease:<loop>` (a compare-and-set in Upstash, 15 minutes by
+default via SERVER_LEASE_TTL, renewed every third with one command; given back on a clean stop). A second server waits in `standby`. The old hosts check the same
 lease and **stand down while the server holds it**:
 
 - the Fly watch and the Actions fallback (`bun run watch`, `--once`): "standing down: the server's watch loop on … holds

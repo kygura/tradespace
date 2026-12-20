@@ -203,7 +203,7 @@ export const setupsApi = {
     if (q.account) p.set('account', q.account)
     if (q.status) p.set('status', q.status)
     p.set('limit', String(q.limit ?? 50))
-    return api<{ items: SetupEntry[]; total: number }>(`/api/setups?${p}`)
+    return api<{ items: SetupEntry[]; total: number; more?: boolean }>(`/api/setups?${p}`)
   },
 }
 

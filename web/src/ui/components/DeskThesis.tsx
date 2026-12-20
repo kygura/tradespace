@@ -79,7 +79,8 @@ function Frame({ f }: { f: FrameView }) {
 }
 
 export function DeskThesis() {
-  const r = useVisiblePoll(() => framesApi.read(), 60_000)
+  // Every 5m: the routine rewrites the documents at most every 15m or so, and an unchanged poll is a 304 (src/journal/etag.ts).
+  const r = useVisiblePoll(() => framesApi.read(), 300_000)
   if (!r.data?.frames.length) return null
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-[var(--gutter)] items-start">

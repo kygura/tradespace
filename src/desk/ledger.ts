@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFile
 import { join } from "node:path";
 import { FEE } from "../journal/firms.ts";
 import { RedisKv, type Kv } from "../journal/store.ts";
+import { tfEnv } from "../timeframe.ts";
 import { ledgerKey } from "./balances.ts";
 import { loadAccounts } from "./rules.ts";
 import { dayStart } from "./risk.ts";
@@ -50,11 +51,45 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
 const fileOf = (c: LedgerCtx, id: string) => join(dirOf(c), `${id.replace(/[^\w.-]/g, "_")}.json`);
 const accountsOf = (c: LedgerCtx) => c.accounts ?? loadAccounts();
 
+/** The env's store, one client per URL and token (so the mirror's last-write memory below sticks to it). */
+let envMirror: { id: string; kv: RedisKv } | null = null;
 function mirrorOf(c: LedgerCtx): Kv | null {
   if (c.mirror !== undefined) return c.mirror;
   const url = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || "").trim();
   const tok = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || "").trim();
-  return url && tok && process.env.NODE_ENV !== "test" ? new RedisKv(url, tok) : null;
+  if (!url || !tok || process.env.NODE_ENV === "test") return null;
+  const id = `${url}\n${tok}`;
+  if (envMirror?.id !== id) envMirror = { id, kv: new RedisKv(url, tok) };
+  return envMirror.kv;
+}
+
+/** DESK_LEDGER_MIRROR_EVERY: while only the marks move (equity, its high-water and the stamp), the store's copy is
+ * refreshed at most this often; any other change (balance, day start, a position, a ticket, a close) goes at once. */
+export const LEDGER_MIRROR_MARKS_DEFAULT_MIN = 5;
+let marksEveryMs: number | null = null;
+const marksEvery = () => (marksEveryMs ??= tfEnv(process.env, ["DESK_LEDGER_MIRROR_EVERY"], LEDGER_MIRROR_MARKS_DEFAULT_MIN, 1, 60) * 60_000);
+/** What a mirror write last sent, per store and account: the state without the mark-driven fields, and when. */
+const mirrored = new WeakMap<Kv, Map<string, { sig: string; at: number }>>();
+const substance = (s: LedgerState) => JSON.stringify({ ...s, equity: 0, highWater: 0, updatedAt: "" });
+
+/** Mirror one save to the store unless only the marks moved since the last write, and that was under marksEvery ago.
+ * The store's copy is read for display (balances.ts) and to restore a lost disk (src/server/mirror.ts hydrateLedger):
+ * equity a few minutes behind is fine there, a missed fill or balance is not. */
+function mirror(c: LedgerCtx, s: LedgerState): void {
+  const kv = mirrorOf(c);
+  if (!kv) return;
+  let seen = mirrored.get(kv);
+  if (!seen) mirrored.set(kv, (seen = new Map()));
+  const sig = substance(s);
+  const now = nowOf(c);
+  const last = seen.get(s.accountId);
+  if (last && last.sig === sig && now >= last.at && now - last.at < marksEvery()) return;
+  const sent = { sig, at: now };
+  seen.set(s.accountId, sent);
+  kv.set(ledgerKey(s.accountId), s).catch(() => {
+    // Not written: the next save tries again.
+    if (seen.get(s.accountId) === sent) seen.delete(s.accountId);
+  });
 }
 
 /** Atomic save: write a temp file next to the target, then rename it over. */
@@ -64,7 +99,7 @@ function save(c: LedgerCtx, s: LedgerState): LedgerState {
   const tmp = `${f}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(s, null, 2));
   renameSync(tmp, f);
-  mirrorOf(c)?.set(ledgerKey(s.accountId), s).catch(() => {});
+  mirror(c, s);
   return s;
 }
 

@@ -267,7 +267,7 @@ How the thesis fits with the HTF and LTF documents: propr-desk had one `THESIS.m
 | Margin reclaim for a higher-rung entry | `reclaim.ts`, live accounts only |
 | Decline-required duties on big moves | `duties.ts` and the `decline_required` tool. Factual checks are verified; judgment checks are reviewed after the run. |
 | Order flow and positioning block | `flow.ts`: funding trend, OI against price, premium and book depth from the Hyperliquid info API |
-| Heartbeat | KV `desk:heartbeat` every minute; `GET /api/desk/heartbeat` reports `stale` after 10 minutes |
+| Heartbeat | KV `desk:heartbeat` every 5m (DESK_HEARTBEAT_EVERY); `GET /api/desk/heartbeat` reports `stale` after 10 minutes |
 | Manager tier above the trader | The screener-to-decider escalation already does this job. |
 | Terminal dashboard and phone pushes | Not ported as they were. The journal app and the signal queue (the owner's one channel) cover them. |
 

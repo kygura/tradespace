@@ -292,6 +292,9 @@ async function commit(d: InboxDeps, id: string, seen: string, fn: (s: ManualSetu
 const ev = (s: ManualSetup, at: string, what: string): ManualSetup => ({ ...s, updatedAt: at, events: [...s.events, { at, by: "desk", what: what.slice(0, 300) }].slice(-60) });
 
 const lastStateWrite = new WeakMap<Kv, number>();
+/** The last review wake, as this process last read or wrote it in desk:inbox:state. Only the desk loop writes that key,
+ * so it is read once per process (per store) and then kept here: no GET on every pass. */
+const reviewWakeSeen = new WeakMap<Kv, string | null>();
 
 /** The "waiting for trigger" line once per setup and reason, not every poll. */
 const waitingSaid = new Map<string, string>();
@@ -303,7 +306,8 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
   const out: string[] = [];
   const doc = await readInboxIfMoved(d.kv);
   const views = accountViews(d.ctx, mids);
-  const st = await readInboxState(d.kv);
+  if (!reviewWakeSeen.has(d.kv)) reviewWakeSeen.set(d.kv, (await readInboxState(d.kv)).lastReviewWakeAt);
+  const st = { lastReviewWakeAt: reviewWakeSeen.get(d.kv) ?? null };
 
   for (const s of doc.items.filter((x) => LIVE_STATES.includes(x.state))) {
     try {
@@ -432,7 +436,10 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
       text: `Setup review (${describeCadence(d.cfg.review)}): ${live.length} live or open: ${list}. Research each one and write a fresh setup_read (verdict, bias, confidence, size_mult, thesis; annotations for the detail), and submit new setups worth watching.`,
       detail: { type: "setup_review", setups: live.map((x) => x.id) },
     });
-    if (ok) lastReviewWakeAt = at;
+    if (ok) {
+      lastReviewWakeAt = at;
+      reviewWakeSeen.set(d.kv, at);
+    }
     out.push(`setup review wake ${ok ? "queued" : "failed"}`);
   }
   if (wakeDue || now - (lastStateWrite.get(d.kv) ?? 0) >= 300_000) {

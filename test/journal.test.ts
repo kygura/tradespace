@@ -5,8 +5,9 @@ import { GATE_DOC_DEFAULT, LIMITS_DEFAULT, limitsNow, saveLimits } from "../src/
 import { mergePositions } from "../src/journal/propr-sync.ts";
 import { parseLine, parseNum } from "../src/journal/util.ts";
 import { cleanFields, readScreenshot } from "../src/journal/vision.ts";
-import { createApp, type AppDeps } from "../src/journal/app.ts";
-import { Journal, MemoryKv, RedisKv, kvFromEnv } from "../src/journal/store.ts";
+import { createApp, proprSyncMs, type AppDeps } from "../src/journal/app.ts";
+import { ResearchStore } from "../src/research/store.ts";
+import { JOURNAL_VER_KEY, Journal, MemoryKv, RedisKv, journalVersion, kvFromEnv } from "../src/journal/store.ts";
 
 const NOW = Date.UTC(2026, 10, 16, 12, 0);
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -383,6 +384,48 @@ describe("desk (Today and Accounts)", () => {
   });
 });
 
+describe("journal version", () => {
+  test("every write that changes the journal moves journal:ver by one", async () => {
+    const kv = new MemoryKv();
+    const j = new Journal(kv);
+    expect(await journalVersion(kv)).toBe(0);
+    await j.update((d) => void (d.accounts.breakout.size = 25_000));
+    expect(await journalVersion(kv)).toBe(1);
+    await j.update((d) => void (d.gate.updatedAt = iso(NOW)));
+    expect(await journalVersion(kv)).toBe(2);
+    expect(await kv.get(JOURNAL_VER_KEY)).toBe(2);
+  });
+
+  test("an update that leaves the journal as it was writes nothing and keeps the version", async () => {
+    const kv = new MemoryKv();
+    const j = new Journal(kv);
+    await j.update((d) => void (d.accounts.breakout.size = 25_000));
+    const sets: string[] = [];
+    const set = kv.set.bind(kv);
+    const incr = kv.incr.bind(kv);
+    kv.set = async (k, v) => (sets.push(k), set(k, v));
+    kv.incr = async (k) => (sets.push(`incr ${k}`), incr(k));
+    expect(await j.update((d) => d.accounts.breakout.size)).toBe(25_000);
+    await j.update((d) => void (d.accounts.breakout.size = 25_000));
+    expect(sets).toEqual([]);
+    expect(await journalVersion(kv)).toBe(1);
+    await j.update((d) => void (d.accounts.breakout.size = 50_000));
+    expect(sets).toEqual(["journal", `incr ${JOURNAL_VER_KEY}`]);
+  });
+
+  test("on Redis: SET the document first, then INCR the version", async () => {
+    const calls: string[][] = [];
+    const f = (async (_url: string, init: RequestInit) => {
+      const args = JSON.parse(String(init.body)) as string[];
+      calls.push(args);
+      return new Response(JSON.stringify({ result: args[0] === "INCR" ? 1 : args[0] === "GET" ? null : "OK" }));
+    }) as unknown as typeof fetch;
+    const j = new Journal(new RedisKv("https://r.example", "t", "perp-radar:", f));
+    await j.update((d) => void (d.accounts.breakout.size = 25_000));
+    expect(calls.map((c) => `${c[0]} ${c[1]}`)).toEqual(["GET perp-radar:journal", "SET perp-radar:journal", "INCR perp-radar:journal:ver"]);
+  });
+});
+
 describe("redis store", () => {
   test("GET and SET over the REST API, one JSON value per key", async () => {
     const db = new Map<string, string>();
@@ -410,5 +453,85 @@ describe("redis store", () => {
   });
   test("on Vercel without Redis it says so instead of writing files that vanish", () => {
     expect(() => kvFromEnv({ VERCEL: "1" })).toThrow("Upstash Redis");
+  });
+});
+
+describe("the state poll's store reads", () => {
+  const regime = async (_env: Record<string, string | undefined>, now: number) => ({ at: now, m: null, error: "offline in tests" });
+  const req = (path: string, init?: RequestInit) => new Request("https://j.example" + path, init);
+  const live = (equity: number) => ({ readAt: new Date().toISOString(), accountId: "a", startingBalance: 10_000, balance: equity, equity, dayStartBalance: 10_000, openRiskUsd: 0, unprotected: [], firmLeverage: 5 });
+
+  test("the Propr read's interval: 5m by default, a timeframe in JOURNAL_PROPR_SYNC, the old seconds setting still read", () => {
+    const warns: string[] = [];
+    const w = (m: string) => void warns.push(m);
+    expect(proprSyncMs({}, w)).toBe(5 * 60_000);
+    expect(proprSyncMs({ JOURNAL_PROPR_SYNC: "2m" }, w)).toBe(2 * 60_000);
+    expect(proprSyncMs({ JOURNAL_PROPR_SYNC: "1h" }, w)).toBe(10 * 60_000); // capped: the live block shows a read for 10 minutes
+    expect(proprSyncMs({ JOURNAL_PROPR_SYNC_SECONDS: "60" }, w)).toBe(60_000);
+    expect(proprSyncMs({ JOURNAL_PROPR_SYNC_SECONDS: "5" }, w)).toBe(30_000);
+    expect(proprSyncMs({ JOURNAL_PROPR_SYNC: "3m", JOURNAL_PROPR_SYNC_SECONDS: "60" }, w)).toBe(3 * 60_000);
+    expect(warns).toEqual([]);
+    expect(proprSyncMs({ JOURNAL_PROPR_SYNC: "soon" }, w)).toBe(5 * 60_000);
+    expect(warns.length).toBe(1);
+  });
+
+  test("a poll reads journal:meta once and the research head, not the documents; Propr only once 5m have passed", async () => {
+    const kv = new MemoryKv();
+    const journal = new Journal(kv);
+    let reads = 0;
+    const readProprFn = (async () => (reads++, { live: live(10_000 + reads), positions: [], fills: [] })) as unknown as AppDeps["readProprFn"];
+    const app = createApp({ env: { PROPR_API_KEY: "k" }, journal, readRegimeFn: regime, waitMs: 2000, readProprFn });
+    const research = new ResearchStore(kv);
+    await research.saveNote({ id: "n1", created: iso(NOW) } as never);
+
+    const gets: string[] = [];
+    const get = kv.get.bind(kv);
+    kv.get = async (k: string) => (gets.push(k), get(k));
+    const count = (k: string) => gets.filter((x) => x === k).length;
+
+    // The first poll reads Propr (never read) and answers with that read, with no second read of either key after it.
+    const first = await (await app(req("/api/state"))).json();
+    expect(reads).toBe(1);
+    expect(first.propr.live.equity).toBe(10_001);
+    expect(first.research).toEqual({ enabled: false, note: { id: "n1", created: iso(NOW) }, review: null });
+    expect(count("journal:meta")).toBe(3); // freshen's read, then the regime's and the sync's writes read it once each
+    expect(count("journal")).toBe(2); // the fills bound and the update; the state is built from what the update wrote
+    expect(count("research:note")).toBe(0);
+    expect(count("research:review")).toBe(0);
+
+    // Within 5m: no Propr read, one read of journal:meta, one of the journal.
+    gets.length = 0;
+    await journal.updateMeta((m) => void ((m.propr.at = Date.now() - 4 * 60_000), (m.propr.triedAt = m.propr.at)));
+    const second = await (await app(req("/api/state"))).json();
+    expect(reads).toBe(1);
+    expect(count("journal:meta")).toBe(2); // the test's own updateMeta, then the poll's one read
+    expect(count("journal")).toBe(1);
+    expect(count("research:head")).toBe(1);
+    expect(second.research.note.id).toBe("n1");
+
+    // Past 5m it reads Propr again.
+    await journal.updateMeta((m) => void ((m.propr.at = Date.now() - 6 * 60_000), (m.propr.triedAt = m.propr.at)));
+    const third = await (await app(req("/api/state"))).json();
+    expect(reads).toBe(2);
+    expect(third.propr.live.equity).toBe(10_002);
+
+    // The forced sync still reads at once.
+    const forced = await app(req("/api/propr/sync", { method: "POST", headers: { origin: "https://j.example" } }));
+    expect(forced.status).toBe(200);
+    expect(reads).toBe(3);
+    expect((await forced.json()).state.propr.live.equity).toBe(10_003);
+  });
+
+  test("a Propr read that changes no trade leaves the journal unwritten", async () => {
+    const kv = new MemoryKv();
+    const journal = new Journal(kv);
+    const readProprFn = (async () => ({ live: live(10_000), positions: [], fills: [] })) as unknown as AppDeps["readProprFn"];
+    const app = createApp({ env: { PROPR_API_KEY: "k" }, journal, readRegimeFn: regime, waitMs: 2000, readProprFn });
+    const sets: string[] = [];
+    const set = kv.set.bind(kv);
+    kv.set = async (k: string, v: unknown) => (sets.push(k), set(k, v));
+    await app(req("/api/state"));
+    expect(sets.filter((k) => k === "journal")).toEqual([]);
+    expect(sets.filter((k) => k === "journal:meta").length).toBeGreaterThan(0);
   });
 });

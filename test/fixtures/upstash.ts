@@ -28,6 +28,10 @@ export function fakeUpstash(clock: () => number = Date.now) {
         m.set(key!, { v: val!, exp: px >= 0 ? clock() + Number(rest[px + 1]) : Infinity });
         result = "OK";
       }
+    } else if (cmd === "INCR") {
+      const n = Number(live(key!)?.v ?? 0) + 1;
+      m.set(key!, { v: String(n), exp: live(key!)?.exp ?? Infinity });
+      result = n;
     } else if (cmd === "INCRBY") {
       const n = Number(live(key!)?.v ?? 0) + Number(val);
       m.set(key!, { v: String(n), exp: live(key!)?.exp ?? Infinity });

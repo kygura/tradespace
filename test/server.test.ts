@@ -3,19 +3,19 @@ import { existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/journal/app.ts";
-import { Journal, MemoryKv } from "../src/journal/store.ts";
+import { Journal, MemoryKv, type Kv } from "../src/journal/store.ts";
 import { loadState, recordTicket } from "../src/desk/ledger.ts";
 import { setupDesk } from "../src/desk/main.ts";
 import { loadDeskConfig, parseAccount, withProfile } from "../src/desk/rules.ts";
 import type { Ticket } from "../src/desk/types.ts";
 import type { Market } from "../src/desk/tools.ts";
 import { deskHttp, DESK_PREFIX } from "../src/server/desk-http.ts";
-import { acquireLease, liveHolder, releaseLease } from "../src/server/lease.ts";
+import { acquireLease, leaseKey, liveHolder, releaseLease, renewLease } from "../src/server/lease.ts";
 import { buildServer, DEFAULT_GOALS_TIMES, DEFAULT_SESSION_END_TIMES, healthResponse, parseLoops, webUrl, WEB_URL_DEFAULT } from "../src/server/main.ts";
 import { watchStateDir } from "../src/watch/service.ts";
 import { DEFAULT_SCAN_TIMES, parseTimes } from "../src/schedule.ts";
 import { fileMirror, fileKey, hydrateLedger } from "../src/server/mirror.ts";
-import { slotLoop, Supervisor, type LoopCtx } from "../src/server/supervisor.ts";
+import { LEASE_TTL_DEFAULT_MS, slotLoop, Supervisor, type LoopCtx } from "../src/server/supervisor.ts";
 
 const quiet = () => {};
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -27,6 +27,22 @@ async function until(cond: () => boolean, ms = 2000) {
   }
 }
 const fast = { backoffMinMs: 10, backoffMaxMs: 40, beatMs: 5, log: quiet };
+
+/** A MemoryKv that counts the store commands a lease costs. */
+function countingKv() {
+  const kv = new MemoryKv();
+  const n = { get: 0, cas: 0, casFailed: 0 };
+  const getVersioned = kv.getVersioned.bind(kv);
+  const setIfVersion = kv.setIfVersion.bind(kv);
+  kv.getVersioned = async (k: string) => (n.get++, getVersioned(k));
+  kv.setIfVersion = async (k: string, v: number, val: unknown) => {
+    n.cas++;
+    const ok = await setIfVersion(k, v, val);
+    if (!ok) n.casFailed++;
+    return ok;
+  };
+  return { kv: kv as Kv & MemoryKv, n };
+}
 
 /** A loop that beats every few ms until told to stop. */
 const beating = (counter?: { n: number }) => async (ctx: LoopCtx) => {
@@ -162,7 +178,7 @@ describe("supervisor", () => {
     await two.stop();
   });
 
-  test("a lease lost to another holder stops the loop", async () => {
+  test("a lease lost to another holder stops the loop (the one-write renewal fails, the read finds the holder)", async () => {
     const kv = new MemoryKv();
     let aborted = false;
     const sup = new Supervisor(
@@ -186,6 +202,31 @@ describe("supervisor", () => {
     await until(() => sup.health().loops.watch!.state === "standby");
     expect(sup.health().loops.watch!.restarts).toBe(0);
     await sup.stop(50);
+  });
+
+  test("the default lease is 15m; a renewal is one compare-and-set, with no read", async () => {
+    const { kv } = countingKv();
+    const sup = new Supervisor([{ name: "desk", staleMs: 1000, run: beating() }], { ...fast, kv });
+    const t0 = Date.now();
+    sup.start();
+    await until(() => sup.runs("desk"));
+    expect(LEASE_TTL_DEFAULT_MS).toBe(15 * 60_000);
+    const until0 = Date.parse(sup.status("desk")!.lease!.until);
+    expect(until0 - t0).toBeGreaterThanOrEqual(15 * 60_000 - 50);
+    expect(until0 - t0).toBeLessThanOrEqual(15 * 60_000 + 1000);
+    await sup.stop();
+
+    // A short lease, so renewals happen during the test: after the first take (read + write), each is one write.
+    const c = countingKv();
+    const fastLease = new Supervisor([{ name: "desk", staleMs: 1000, run: beating() }], { ...fast, kv: c.kv, leaseTtlMs: 90 });
+    fastLease.start();
+    await until(() => fastLease.runs("desk"));
+    await until(() => c.n.cas >= 5);
+    expect(c.n.get).toBe(1); // only the first take read the key
+    expect(c.n.casFailed).toBe(0);
+    expect((await liveHolder(c.kv, "desk", Date.now()))?.host).toBe("local");
+    await fastLease.stop();
+    expect(await liveHolder(c.kv, "desk", Date.now())).toBeNull(); // given back on a clean stop
   });
 
   test("slotLoop runs the job at each slot and records a failed one", async () => {
@@ -238,6 +279,35 @@ describe("leases", () => {
     expect((await liveHolder(kv, "scan", t + 1700))?.owner).toBe("b");
     await releaseLease(kv, "scan", "b", t + 1700);
     expect(await liveHolder(kv, "scan", t + 1700)).toBeNull();
+  });
+
+  test("renewLease: one compare-and-set at the remembered version; a lost one reads and decides", async () => {
+    const { kv, n } = countingKv();
+    const me = { owner: "a", host: "ample" };
+    const t = 1_000_000;
+    const first = await acquireLease(kv, "desk", me, 1000, t);
+    if (!first.ok) throw new Error("not taken");
+    expect(first.version).toBe(await kv.version(leaseKey("desk")));
+    n.get = n.cas = 0;
+    const r1 = await renewLease(kv, "desk", me, first, 1000, t + 300);
+    if (!r1.ok) throw new Error("not renewed");
+    expect([n.get, n.cas]).toEqual([0, 1]);
+    expect([r1.lease.since, r1.lease.until, r1.version]).toEqual([t, t + 1300, first.version + 1]);
+    // Someone else wrote the key since (a stale version): the blind write fails, then it reads and finds the holder.
+    const { version } = await kv.getVersioned(leaseKey("desk"));
+    await kv.setIfVersion(leaseKey("desk"), version, { owner: "b", host: "fly", since: t, until: t + 60_000 });
+    n.get = n.cas = n.casFailed = 0;
+    const lost = await renewLease(kv, "desk", me, r1, 1000, t + 600);
+    expect(lost.ok).toBe(false);
+    if (!lost.ok) expect(lost.holder.host).toBe("fly");
+    expect([n.casFailed, n.get]).toEqual([1, 1]);
+    // Our own lease under a moved version (rewritten by us elsewhere): the fallback takes it again, keeping since.
+    const kv2 = new MemoryKv();
+    const a = await acquireLease(kv2, "desk", me, 1000, t);
+    if (!a.ok) throw new Error("not taken");
+    await kv2.setIfVersion(leaseKey("desk"), a.version, { ...a.lease });
+    const back = await renewLease(kv2, "desk", me, a, 1000, t + 100);
+    expect(back.ok && [back.lease.since, back.version]).toEqual([t, a.version + 2]);
   });
 
   test("Vercel's cron routes stand down while the server's loop holds the lease", async () => {

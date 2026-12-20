@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { closePosition, expireTickets, loadState, markFilled, markSkipped, recordTicket, rollDay, setBalance, type LedgerCtx } from "../src/desk/ledger.ts";
+import { closePosition, expireTickets, loadState, markFilled, markSkipped, markToMarket, recordTicket, rollDay, setBalance, type LedgerCtx } from "../src/desk/ledger.ts";
+import { ledgerKey } from "../src/desk/balances.ts";
+import { MemoryKv } from "../src/journal/store.ts";
 import { loadAccounts } from "../src/desk/rules.ts";
 import type { Ticket } from "../src/desk/types.ts";
 
@@ -101,5 +103,39 @@ describe("ledger", () => {
   test("writes are atomic: no temp files left", () => {
     recordTicket(ticket("T9"), c);
     expect(readdirSync(c.dir!).every((f) => f.endsWith(".json"))).toBe(true);
+  });
+});
+
+describe("the store mirror (desk:state:<id>)", () => {
+  test("a change goes at once; marks alone go at most every 5m", async () => {
+    const kv = new MemoryKv();
+    let sets = 0;
+    const set = kv.set.bind(kv);
+    kv.set = async (k: string, v: unknown) => (k === ledgerKey(ID) && sets++, set(k, v));
+    const m: LedgerCtx = { ...c, mirror: kv };
+    loadState(ID, m); // the new ledger
+    recordTicket(ticket("T1"), m);
+    markFilled("T1", { price: 90000 }, m);
+    expect(sets).toBe(3);
+    // Marks every minute for four minutes: nothing new in the store.
+    for (let i = 1; i <= 4; i++) {
+      t += 60_000;
+      markToMarket(ID, { BTC: 90000 + i * 100 }, m);
+    }
+    expect(sets).toBe(3);
+    t += 60_000; // five minutes since the last write
+    markToMarket(ID, { BTC: 90600 }, m);
+    expect(sets).toBe(4);
+    await Bun.sleep(0);
+    expect(((await kv.get(ledgerKey(ID))) as { equity: number }).equity).toBe(25060);
+    // A balance change (or a close) goes at once, whatever the marks did.
+    t += 60_000;
+    setBalance(ID, 25010, undefined, m);
+    expect(sets).toBe(5);
+    t += 60_000;
+    closePosition("P-T1", { price: 90500 }, m);
+    expect(sets).toBe(6);
+    await Bun.sleep(0);
+    expect(((await kv.get(ledgerKey(ID))) as { positions: unknown[] }).positions).toHaveLength(0);
   });
 });

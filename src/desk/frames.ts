@@ -8,7 +8,9 @@
 // both on Today. No Propr or exchange key is involved: they keep updating whatever firm keys are set.
 //
 // Store keys (Upstash): desk:frame:htf and desk:frame:ltf (the current document), desk:frame:history (the last
-// FRAME_HISTORY_MAX revisions of both, newest first).
+// FRAME_HISTORY_MAX revisions of both, newest first), desk:frames:ver (a counter bumped after every document, source
+// block or early-rewrite write, so the page's poll of GET /api/frames asks one small number and answers 304 when it
+// did not move).
 import type { Kv } from "../journal/store.ts";
 import { InputError } from "../core/risk.ts";
 import { formatTimeframe, parseTimeframe } from "../timeframe.ts";
@@ -25,6 +27,21 @@ export const frameKey = (f: Frame) => `desk:frame:${f}`;
  * strong alert against the LTF bias, src/onchain/store.ts). */
 export const earlyKey = (f: Frame) => `desk:frame:${f}:early`;
 export type EarlyRequest = { at: string; id: string; reason: string };
+
+/** The frames' version: bumped after every write below, read before the documents (src/journal/etag.ts). */
+export const FRAMES_VER_KEY = "desk:frames:ver";
+export const framesVersion = async (kv: Kv): Promise<number> => Number(await kv.get(FRAMES_VER_KEY)) || 0;
+/** After the write it counts, never before: a reader that sees the new number then reads the new documents. A failed
+ * bump leaves the write in place; the page catches up on the next write or when a document comes due. */
+async function bumpFrames(kv: Kv): Promise<void> {
+  await kv.incr(FRAMES_VER_KEY).catch((e: unknown) => console.warn(`desk:frames:ver not bumped: ${e instanceof Error ? e.message : e}`));
+}
+
+/** Ask for an early rewrite of a frame (the on-chain listener's strong alert against the LTF bias). */
+export async function writeEarly(kv: Kv, f: Frame, req: EarlyRequest): Promise<void> {
+  await kv.set(earlyKey(f), req);
+  await bumpFrames(kv);
+}
 
 export const FRAME_LABEL: Record<Frame, string> = { htf: "HTF (1d / 4h)", ltf: "LTF (1h / 15m)" };
 
@@ -109,7 +126,18 @@ export async function writeFrame(kv: Kv, a: { frame?: unknown; markdown?: unknow
   const doc: FrameDoc = { frame: a.frame, markdown: a.markdown.trim() + "\n", reason, at: new Date(now).toISOString(), by: by.slice(0, 60) };
   await kv.set(frameKey(a.frame), doc);
   await kv.push(FRAME_HISTORY_KEY, { frame: doc.frame, reason: doc.reason, at: doc.at, by: doc.by, chars: doc.markdown.length }, FRAME_HISTORY_MAX);
+  await bumpFrames(kv);
   return doc;
+}
+
+/** The first moment the views read differently with no write: a frame's ageMin reaching its cadence (due), a source
+ * block's data passing SOURCE_STALE_MIN (stale). Rounding as readFrames/readSource round ageMin. Null: never by time. */
+export function framesDeadline(frames: readonly FrameView[], cadence: Record<Frame, number>, sources: readonly SourceView[], now: number): number | null {
+  const times: number[] = [];
+  for (const f of frames) if (f.doc && !f.due) times.push(Date.parse(f.doc.at) + (cadence[f.frame] - 0.5) * 60_000);
+  for (const s of sources) if (s.doc && !s.stale) times.push(Date.parse(s.doc.dataAsOf) + (SOURCE_STALE_MIN + 0.5) * 60_000);
+  const next = times.filter((t) => Number.isFinite(t) && t > now);
+  return next.length ? Math.min(...next) : null;
 }
 
 /** Both documents for a wake's snapshot, cut to fit. Stable between writes (no age), so the wake gate sees a change only
@@ -280,6 +308,7 @@ export async function writeSource(kv: Kv, a: Record<string, unknown>, by: string
   await kv.set(sourceKey(doc.source), doc);
   await kv.push(FRAME_HISTORY_KEY, { frame: doc.source, reason: `${doc.week}: ${doc.read} read, ${doc.stance}`, at: doc.at, by: doc.by, chars: doc.summary.length }, FRAME_HISTORY_MAX);
   if (isNew) await kv.set(earlyKey("htf"), { at: doc.at, id: `${doc.source}:${doc.dataAsOf}`, reason: `new ${doc.source} report, ${doc.week}` } satisfies EarlyRequest);
+  await bumpFrames(kv);
   return { ...doc, earlyHtf: isNew };
 }
 
