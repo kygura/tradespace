@@ -12,6 +12,9 @@ import { proposer } from "./exec/approvals.ts";
 import { haltItem } from "./exec/format.ts";
 import { runExecutor } from "./exec/execute.ts";
 import { executorSettings, publishReport } from "./feed.ts";
+import { calendarContext, etfFlows, forCoin } from "./flow-calendar.ts";
+import { updateLedger } from "./flow-ledger.ts";
+import { hlCandles } from "./sources/hyperliquid.ts";
 import type { Fetch } from "./http.ts";
 import type { Kv } from "./journal/store.ts";
 import { loadNarratives } from "./narratives-load.ts";
@@ -40,6 +43,8 @@ export type ScanJobDeps = {
   scanFn?: typeof scan;
   narrativesFn?: typeof loadNarratives;
   executorFn?: typeof runExecutor;
+  /** Skip the ETF flow fetch (tests). */
+  noEtf?: boolean;
 };
 
 export type ScanJobResult = { status: "done"; report: Report; log: string[] } | { status: "busy"; startedAt: string };
@@ -63,6 +68,9 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     const run = await (deps.scanFn ?? scan)({ config: DEFAULT_CONFIG, state, cycle, env, fetch: f, now, narratives, cexFeed: createCexFeedReader(kv, env) });
     const report = run.report;
     const log: string[] = [`scan: ${report.ideas.length} idea(s), ${report.watch.length} on watch`];
+    // Scheduled flows as context on every idea (src/flow-calendar.ts); it changes nothing else about them.
+    const calendar = calendarContext(now, deps.noEtf ? [] : await etfFlows(f).catch(() => []));
+    for (const i of [...report.ideas, ...report.watch]) i.calendar = forCoin(calendar, i.coin).line;
 
     const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
     /** One reporting step. A step that throws is logged and the next ones still run; null logs nothing. */
@@ -114,6 +122,8 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     const saved = await step("state", async () => (await kv.set(STATE_KEY, run.state), null));
     await step("feed", () => publishReport(report, env, settingsNote, f));
     if (!saved) await enqueue(() => [unsavedItem(at)]);
+    // Every climax and flush buy the scan read, logged with its calendar and narratives and scored after its hold.
+    await step("flow ledger", () => updateLedger({ kv, report, now, ctx: calendar, bars: (coin, hours) => hlCandles(coin, "1h", hours, f, now) }));
     // Narratives the scan tagged on an idea attach to the coin's open thesis (src/thesis/bridge.ts); never opens one.
     await step("theses", async () => {
       const n = await bridgeIdeaNarratives({ store: new ThesisStore(kv), now: () => new Date(now), log: (m) => log.push(`theses: ${m}`) }, report.ideas, new Date(now).toISOString());
