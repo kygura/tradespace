@@ -38,7 +38,11 @@ export function scoreIdea(signals: Signal[]): number {
 
 const fmt = (x: number) => (x >= 100 ? x.toFixed(1) : x >= 1 ? x.toFixed(3) : x.toPrecision(4));
 
-export function buildIdeas(coin: string, f: Features, signals: Signal[], cfg: Config): Idea[] {
+const TREND_KINDS: Signal["kind"][] = ["range_breakout", "trend_pullback"];
+
+export function buildIdeas(coin: string, f: Features, all: Signal[], cfg: Config): Idea[] {
+  // The trend setups score on their own signal; the stretch setups on the rest, so neither lifts the other's score.
+  const signals = all.filter((s) => !TREND_KINDS.includes(s.kind));
   const has = (k: Signal["kind"]) => signals.find((s) => s.kind === k);
   const atr = f.atr1h;
   if (!atr || f.hi24h == null || f.lo24h == null) return [];
@@ -105,5 +109,72 @@ export function buildIdeas(coin: string, f: Features, signals: Signal[], cfg: Co
     if (pick) out.push(pick);
   }
 
+  out.push(...trendIdeas(coin, f, all, cfg.trendSetups));
   return out.sort((a, b) => b.score - a.score);
 }
+
+/**
+ * The two trend setups (src/auction.ts). The side comes from the channel break or the daily trend, the levels from the
+ * auction: the entry zone is the broken edge (breakout) or yesterday's POC (pullback), the stop sits back inside value
+ * past its POC (breakout) or beyond yesterday's value (pullback), the target is the measured move of the channel
+ * (breakout) or the trend's 20-day extreme (pullback). Both sides, each tagged with its timeframe.
+ */
+export function trendIdeas(coin: string, f: Features, signals: Signal[], enabled: Config["trendSetups"] = ["breakout_1d", "breakout_4h", "pullback"]): Idea[] {
+  const a = f.auction;
+  if (!a) return [];
+  const on = new Set(enabled);
+  const out: Idea[] = [];
+  const e = f.mark;
+  for (const b of [on.has("breakout_1d") ? a.breakout1d : null, on.has("breakout_4h") ? a.breakout4h : null]) {
+    if (!b) continue;
+    const sig = signals.find((s) => s.kind === "range_breakout" && (s.z ?? 0) > 0 === (b.side === "long") && s.text.startsWith(b.tf));
+    if (!sig) continue;
+    const height = b.channelHi - b.channelLo;
+    const long = b.side === "long";
+    const stop = long ? b.value.poc - 0.25 * b.atr : b.value.poc + 0.25 * b.atr;
+    const target = long ? b.level + height : b.level - height;
+    const bal = b.balance ? " out of a three-day balance" : "";
+    const i = finish(
+      {
+        coin,
+        side: b.side,
+        setup: "balance_breakout",
+        tf: b.tf,
+        entry: e,
+        zone: b.level,
+        stop,
+        target,
+        thesis: `${b.tf} close past the ${CHANNEL_TEXT} ${long ? "high" : "low"} and outside value${bal}; ladder the retest of ${fmt(b.level)}, target the channel's measured move.`,
+        invalidation: `A ${b.tf} close back inside value past its POC ${fmt(b.value.poc)}.`,
+      },
+      f,
+      [sig],
+    );
+    if (i) out.push(i);
+  }
+  const p = on.has("pullback") ? a.pullback : null;
+  const psig = signals.find((s) => s.kind === "trend_pullback");
+  if (p && psig) {
+    const long = p.trend.side === "long";
+    const i = finish(
+      {
+        coin,
+        side: p.trend.side,
+        setup: "trend_pullback",
+        tf: "1D trend, 4h entry",
+        entry: e,
+        zone: p.value.poc,
+        stop: long ? p.value.val - 0.25 * p.atr4h : p.value.vah + 0.25 * p.atr4h,
+        target: p.trend.extreme,
+        thesis: `Daily trend ${long ? "up" : "down"}, price back in yesterday's value; ladder toward the POC ${fmt(p.value.poc)}, target the 20-day ${long ? "high" : "low"}.`,
+        invalidation: `A 4h close ${long ? "below" : "above"} yesterday's value ${fmt(long ? p.value.val : p.value.vah)}.`,
+      },
+      f,
+      [psig],
+    );
+    if (i) out.push(i);
+  }
+  return out;
+}
+
+const CHANNEL_TEXT = "20-bar";

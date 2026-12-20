@@ -1,0 +1,55 @@
+name: flow-replay
+
+# The flow replay (backtest/flow-replay): the two trend setups, their flow checks, the auction rules with real volume
+# and the flow states, on Binance public data for BTC, ETH and SOL since Jan 2024. It downloads public files and reads
+# no secret. Results land in the job summary, the "flow-replay" artifact and, on any branch but main, a commit of
+# backtest/flow-replay/results/ to the branch that ran it (a push by the workflow's token starts no new run).
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-102r43]
+    paths: [backtest/flow-replay/**, src/auction.ts, src/setups.ts, .github/workflows/flow-replay.yml]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: flow-replay
+  cancel-in-progress: true
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Download Binance public data
+        run: bash backtest/flow-replay/fetch.sh "$RUNNER_TEMP/flow-data"
+      - name: Replay
+        run: bun run backtest/flow-replay/replay.ts "$RUNNER_TEMP/flow-data" flow-out > flow-out.log
+      - name: Summary
+        if: always()
+        run: |
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          head -c 60000 flow-out/results.json >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cp "$RUNNER_TEMP/flow-data/missing.txt" flow-out/ 2>/dev/null || true
+      - name: Commit results to the branch
+        if: always() && github.ref != 'refs/heads/main'
+        run: |
+          mkdir -p backtest/flow-replay/results
+          cp flow-out/results.json backtest/flow-replay/results/ 2>/dev/null || exit 0
+          cp flow-out/missing.txt backtest/flow-replay/results/ 2>/dev/null || true
+          gzip -c flow-out/trades.csv > backtest/flow-replay/results/trades.csv.gz 2>/dev/null || true
+          git config user.name "flow-replay"
+          git config user.email "flow-replay@users.noreply.github.com"
+          git add backtest/flow-replay/results
+          git commit -m "flow-replay: results of run ${{ github.run_id }}" || exit 0
+          git push origin "HEAD:${GITHUB_REF#refs/heads/}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flow-replay
+          path: flow-out/
+          retention-days: 14
