@@ -1,0 +1,21 @@
+name: snapshot-sample
+
+# Temporary: one live run of the desk snapshot from a US runner (like Vercel iad1), to see real numbers before merge.
+# Removed again in the next commit.
+on:
+  push:
+    branches: [claude/project-thread-7yqfu4]
+    paths: [.github/workflows/snapshot-sample.yml]
+
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Snapshot
+        run: |
+          bun -e 'import { getDeskSnapshot } from "./src/sources/desk-snapshot.ts"; const s = await getDeskSnapshot([], { briefing: false }); console.log(JSON.stringify(s, null, 1));' > snap.json
+          echo "bytes: $(wc -c < snap.json)"; cat snap.json
