@@ -254,6 +254,11 @@
       "at": "2026-12-20T22:05:00Z",
       "note": "Wire 21:43Z (bloomingbit via Google News): Saylor says a quantum-resistant upgrade should not be forced and a hasty shift is the bigger risk. Same X essay as the 21:14Z wire, re-reported; commentary, no attack and no Coinbase-tagged transfer, so not a tell. BTC fell 46,635 to 46,138 on the 21:30Z 15m bar (OI -6.2% 4h, longs flushed, no dated news found) and marks 46,360 (HL 22:00Z); pricedIn -0.5% price, -1.8% OI since the 21:00 bar. Needs BTC under about 44,500 by Dec 30, 4.0% away; odds kept.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-20T22:38:00Z",
+      "note": "22:00Z SCMP Artur Ekert interview (quantum computers hard to build) and 22:26Z 24/7 Wall St exchange-bankruptcy explainer on the wire: commentary, not a tell. BTC -0.8% and OI -0.7% since 22Z is the majors long flush, not this story.",
+      "odds": 0.16
     }
   ]
 }
