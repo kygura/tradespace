@@ -234,6 +234,11 @@
       "at": "2026-12-20T20:15:00Z",
       "note": "Wire 20:07Z (NextGen Defense via Google News): Quantum Key Distribution, how militaries use quantum encryption. An explainer on military QKD; one search finds no dated event behind it (the NSA's standing advice against QKD for national systems is old). No attack, no Coinbase-tagged transfer, so not a tell. BTC 46,915 (HL 20:14Z), flat vs prevDay 46,909; pricedIn unread (agent key not available this run). Needs BTC under about 44,500 by Dec 30, 5.1% away; odds kept.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-20T20:52:00Z",
+      "note": "Wire 20:39Z (Cryptonews.net via Google News): Tyler Winklevoss celebrates a major Zcash milestone amid Bitcoin quantum fears. One search finds no dated December milestone behind it (earlier Cypherpunk ZEC treasury, mining and ETF items only): promotional ZEC commentary, no attack and no Coinbase-tagged transfer, so not a tell. BTC 46,730 (HL 20:49Z), pricedIn -0.19% price, -0.49% OI since the 20:00 bar; ZEC 677.9 flat on the day. Needs BTC under about 44,500 by Dec 30, 4.8% away; odds kept.",
+      "odds": 0.16
     }
   ]
 }
