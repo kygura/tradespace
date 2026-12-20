@@ -109,7 +109,7 @@ export function buildIdeas(coin: string, f: Features, all: Signal[], cfg: Config
     if (pick) out.push(pick);
   }
 
-  out.push(...trendIdeas(coin, f, all));
+  out.push(...trendIdeas(coin, f, all, cfg.trendSetups));
   return out.sort((a, b) => b.score - a.score);
 }
 
@@ -119,12 +119,13 @@ export function buildIdeas(coin: string, f: Features, all: Signal[], cfg: Config
  * past its POC (breakout) or beyond yesterday's value (pullback), the target is the measured move of the channel
  * (breakout) or the trend's 20-day extreme (pullback). Both sides, each tagged with its timeframe.
  */
-export function trendIdeas(coin: string, f: Features, signals: Signal[]): Idea[] {
+export function trendIdeas(coin: string, f: Features, signals: Signal[], enabled: Config["trendSetups"] = ["breakout_1d", "breakout_4h", "pullback"]): Idea[] {
   const a = f.auction;
   if (!a) return [];
+  const on = new Set(enabled);
   const out: Idea[] = [];
   const e = f.mark;
-  for (const b of [a.breakout1d, a.breakout4h]) {
+  for (const b of [on.has("breakout_1d") ? a.breakout1d : null, on.has("breakout_4h") ? a.breakout4h : null]) {
     if (!b) continue;
     const sig = signals.find((s) => s.kind === "range_breakout" && (s.z ?? 0) > 0 === (b.side === "long") && s.text.startsWith(b.tf));
     if (!sig) continue;
@@ -151,7 +152,7 @@ export function trendIdeas(coin: string, f: Features, signals: Signal[]): Idea[]
     );
     if (i) out.push(i);
   }
-  const p = a.pullback;
+  const p = on.has("pullback") ? a.pullback : null;
   const psig = signals.find((s) => s.kind === "trend_pullback");
   if (p && psig) {
     const long = p.trend.side === "long";

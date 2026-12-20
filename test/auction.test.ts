@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { aggregate, auctionRead, channelBreak, dailyTrend, dailyValues, overlap, profile } from "../src/auction.ts";
-import { DEFAULT_CONFIG } from "../src/config.ts";
+import { DEFAULT_CONFIG as BASE } from "../src/config.ts";
+
+/** Every trend setup on, so each one can be tested; the default turns some off (see the last test). */
+const DEFAULT_CONFIG = { ...BASE, trendSetups: ["breakout_1d", "breakout_4h", "pullback"] as typeof BASE.trendSetups };
 import { buildIdeas } from "../src/setups.ts";
 import { detectSignals } from "../src/signals.ts";
 import type { Bar, Features } from "../src/types.ts";
@@ -157,5 +160,11 @@ describe("trend setups", () => {
     const brk = ideas.find((i) => i.setup === "balance_breakout")!;
     expect(brk.signals.every((s) => s.kind === "range_breakout")).toBe(true);
     for (const i of ideas.filter((x) => x.setup !== "balance_breakout" && x.setup !== "trend_pullback")) expect(i.signals.some((s) => s.kind === "range_breakout")).toBe(false);
+  });
+
+  test("the default config proposes only the daily breakout", () => {
+    expect(BASE.trendSetups).toEqual(["breakout_1d"]);
+    const f = feats(balanceThenBreak(103.5));
+    expect(buildIdeas("TEST", f, detectSignals(f, BASE, null), BASE).some((i) => i.setup === "balance_breakout" && i.tf === "4h")).toBe(false);
   });
 });
