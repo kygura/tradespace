@@ -15,7 +15,7 @@
 //
 // One event per type and coin per 72h. For each: count and events a year, signed return at 24h, 72h and 7d against the
 // same side at every hour (baseline), hit rate, t of the excess, the 72h best and worst excursions, the share that ran
-// 3x further for than against, and one simple trade: stop 0.25 daily ATR past the last 24h's extreme, out at 72h or
+// 3x further for than against, a split by the close against its 200-day average, the same hold entered 4h late, and one simple trade: stop 0.25 daily ATR past the last 24h's extreme, out at 72h or
 // the stop (a bar that reaches the stop counts as stopped), 0.12% round trip. Split by coin and by year.
 //
 // Usage: bun run backtest/flow-replay/events.ts <data-dir> <out-dir> [core coins] [check coins]
@@ -82,7 +82,7 @@ const asOf = <T extends { t: number }>(a: T[], t: number): T | undefined => a[lo
 const rank = (xs: number[], x: number) => xs.filter((y) => y < x).length / xs.length;
 
 type Ev = { type: string; coin: string; t: number; side: 1 | -1; idx: number };
-type Row = Ev & { ret: Record<number, number>; mfe: number; mae: number; r: number | null; year: number };
+type Row = Ev & { ret: Record<number, number>; mfe: number; mae: number; r: number | null; year: number; regime: "above" | "below" | null; lag4: number };
 
 function run(dataDir: string, outDir: string) {
   const coins = [...CORE, ...CHECK];
@@ -105,6 +105,8 @@ function run(dataDir: string, outDir: string) {
     const oiNow = fut.map((_, i) => oiAt(close(i)));
     const lr = fut.map((b, i) => (i ? Math.log(b.c / fut[i - 1]!.c) : 0));
     const basis = fut.map((b) => { const sc = spotAt.get(b.t); return sc ? b.c / sc - 1 : NaN; });
+    // Regime: the close against its 200-day average of hourly closes taken every 24h (null for the first 200 days).
+    const sma200 = (i: number) => { if (i < 24 * 199) return NaN; let s = 0; for (let k = 0; k < 200; k++) s += fut[i - 24 * k]!.c; return s / 200; };
 
     // Baseline: every hour with a full week ahead, signed returns from the next open.
     base[coin] = {};
@@ -118,7 +120,7 @@ function run(dataDir: string, outDir: string) {
     const evs: Ev[] = [];
     const add = (type: string, i: number, side: 1 | -1) => evs.push({ type, coin, t: close(i), side, idx: i });
     let fi = 0;
-    for (let i = 720; i + 1 + 168 < n; i++) {
+    for (let i = 720; i + 1 + 168 + 4 < n; i++) {
       const p24 = fut[i]!.c / fut[i - 24]!.c - 1;
       const oi24 = oiNow[i]! / oiNow[i - 24]! - 1;
       const oi1 = oiNow[i]! / oiNow[i - 1]! - 1;
@@ -190,7 +192,11 @@ function run(dataDir: string, outDir: string) {
         for (let j = i + 1; j <= i + 72; j++) if (ev.side > 0 ? fut[j]!.l <= stop : fut[j]!.h >= stop) { exit = stop; break; }
         r = (ev.side * (exit - e) - FEE * e) / risk;
       }
-      rows.push({ ...ev, ret, mfe, mae, r, year: new Date(ev.t).getUTCFullYear() });
+      const sm = sma200(i);
+      const regime = Number.isFinite(sm) ? (fut[i]!.c >= sm ? "above" : "below") : null;
+      // The same 72h hold entered 4 hours late (the scan runs every 2 to 4 hours).
+      const lag4 = ev.side * (fut[i + 4 + 72]!.c / fut[i + 5]!.o - 1);
+      rows.push({ ...ev, ret, mfe, mae, r, year: new Date(ev.t).getUTCFullYear(), regime, lag4 });
     }
     console.log(`${coin}: ${fut.length} hours from ${new Date(fut[0]!.t).toISOString().slice(0, 10)}, ${oi.length} OI points, ${fund.length} settlements, ${rows.filter((x) => x.coin === coin).length} events`);
   }
@@ -231,7 +237,19 @@ function run(dataDir: string, outDir: string) {
       const ys = core.filter((x) => x.year === y);
       byYear[y] = { n: ys.length, excess72h: rd(mean(ys.map((x) => x.ret[72]! - x.side * mean(base[x.coin]![72]!.up)))), meanR: rd(mean(ys.map((x) => x.r).filter((v): v is number => v != null)), 2) };
     }
-    res[type] = { core: summarize(core, CORE), check: summarize(check, CHECK), byCoin, byYear };
+    const byRegime: Record<string, unknown> = {};
+    for (const set of [["core", core], ["check", check]] as const)
+      for (const g of ["above", "below"] as const) {
+        const gs = set[1].filter((x) => x.regime === g);
+        if (!gs.length) continue;
+        const ex = gs.map((x) => x.ret[72]! - x.side * mean(base[x.coin]![72]!.up));
+        const rr = gs.map((x) => x.r).filter((v): v is number => v != null);
+        byRegime[`${set[0]}_${g}_200d`] = { n: gs.length, excess72h: rd(mean(ex)), t: rd(mean(ex) / (sdv(ex) / Math.sqrt(ex.length)), 2), hit72h: rd(gs.filter((x) => x.ret[72]! > 0).length / gs.length, 2), meanR: rd(mean(rr), 2) };
+      }
+    const lagEx = core.map((x) => x.lag4 - x.side * mean(base[x.coin]![72]!.up));
+    const lagExC = check.map((x) => x.lag4 - x.side * mean(base[x.coin]![72]!.up));
+    const lag4h = { coreExcess72h: rd(mean(lagEx)), coreT: rd(mean(lagEx) / (sdv(lagEx) / Math.sqrt(lagEx.length)), 2), checkExcess72h: rd(mean(lagExC)), checkT: rd(mean(lagExC) / (sdv(lagExC) / Math.sqrt(lagExC.length)), 2) };
+    res[type] = { core: summarize(core, CORE), check: summarize(check, CHECK), byCoin, byYear, byRegime, lag4h };
   }
   const ranking = types.map((type) => {
     const c = (res[type] as { core: Record<string, any> | null }).core;
