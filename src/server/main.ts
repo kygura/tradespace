@@ -21,6 +21,9 @@
 //   desk         the desk loop (src/desk/main.ts) on radar/desk-accounts.json
 //   chain        the on-chain collector every CHAIN_EVERY (default 4h) into desk:chain (src/chain/index.ts). It runs
 //                whenever the desk loop does, unless CHAIN=off; .github/workflows/chain.yml is its fallback.
+//   guard        the Propr guardian (src/guard/propr-guard.ts): his limits made binding on Propr, every PROPR_GUARD_EVERY
+//                (default 1m). Dry by default (records what it would close); PROPR_GUARD=live closes, =off stops it.
+//                It runs whenever the desk loop does and PROPR_API_KEY is set, like chain.
 //   stops        the stop map (docs/stops.md): hypertrade's crawler on BTC and ETH, snapshots in SQLite at STOPS_DB.
 //                Opt-in: "all" leaves it out, list it by name.
 //
@@ -54,6 +57,7 @@ import { setupPage } from "./setup-page.ts";
 import { TursoHistory, configureHistory } from "../history/turso.ts";
 import { backfillHistory } from "../history/backfill.ts";
 import { chainEveryMin, chainOn, chainTick } from "../chain/index.ts";
+import { guardClient, guardConfig, guardOn, guardTick } from "../guard/propr-guard.ts";
 import { LOOPS, OPT_IN_LOOPS, type LoopName } from "./lease.ts";
 import { createStops, historyOf, liqHistoryOf, stopsConfig, type LiqLatestCoin } from "../stops/loop.ts";
 import { StopStore } from "../stops/store.ts";
@@ -249,6 +253,25 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
             wait = 15 * 60_000;
           }
           if (!(await ctx.sleep(wait))) return;
+        }
+      },
+    });
+  }
+  if (guardOn(env, loops as Set<string>)) {
+    const cfg = guardConfig(env);
+    const client = guardClient(env)!;
+    specs.push({
+      name: "guard",
+      staleMs: (cfg.everyMin + 10) * 60_000,
+      async run(ctx) {
+        ctx.log(`propr guard: ${cfg.mode}, every ${cfg.everyMin}m`);
+        for (;;) {
+          try {
+            ctx.ok(await guardTick({ kv, client, cfg, now: Date.now(), log: (m) => ctx.log(m) }));
+          } catch (e) {
+            ctx.fail(e);
+          }
+          if (!(await ctx.sleep(cfg.everyMin * 60_000))) return;
         }
       },
     });
