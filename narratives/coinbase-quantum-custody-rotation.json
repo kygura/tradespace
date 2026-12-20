@@ -229,6 +229,11 @@
       "at": "2026-12-20T18:22:00Z",
       "note": "Wire 18:12Z (The Block via Google News): developers clash over a quantum upgrade, a Waystone co-author warns of 'systemic risk'. Confirmed only in part: the revised Waystone proposal (Wuille and co-authors, Delving Bitcoin Dec 17, Tripwire dropped, initial BIPs by end of January) is real; 'Hashstone' and the systemic-risk quote did not show up in two searches. A governance debate, no attack and no Coinbase-tagged transfer, so not a tell. BTC 46,770 (HL 18:22Z), pricedIn +0.1% price, +0.02% OI since the 18:00 bar. Needs BTC under about 44,500 by Dec 30, 4.9% away; odds kept.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-20T20:15:00Z",
+      "note": "Wire 20:07Z (NextGen Defense via Google News): Quantum Key Distribution, how militaries use quantum encryption. An explainer on military QKD; one search finds no dated event behind it (the NSA's standing advice against QKD for national systems is old). No attack, no Coinbase-tagged transfer, so not a tell. BTC 46,915 (HL 20:14Z), flat vs prevDay 46,909; pricedIn unread (agent key not available this run). Needs BTC under about 44,500 by Dec 30, 5.1% away; odds kept.",
+      "odds": 0.16
     }
   ]
 }
