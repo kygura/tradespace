@@ -259,6 +259,11 @@
       "at": "2026-12-20T22:38:00Z",
       "note": "22:00Z SCMP Artur Ekert interview (quantum computers hard to build) and 22:26Z 24/7 Wall St exchange-bankruptcy explainer on the wire: commentary, not a tell. BTC -0.8% and OI -0.7% since 22Z is the majors long flush, not this story.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-20T23:10:00Z",
+      "note": "Wire 22:49Z (NeoTeo via Google News): Cloudflare's post-quantum goal for Q1 2027. Confirmed on Cloudflare's blog (Project Quantum Leap): a roadmap to issue post-quantum certificates in Q1 2027 and be fully post-quantum in 2027. A roadmap, not an attack and not a Coinbase-tagged transfer, so not a tell. BTC took 45,797 at 22Z and marks 46,151 (HL 23:07Z), back over 45,936; pricedIn -0.57% price, -0.93% OI since the 22:00 bar, which is the majors long flush, not this story. HL funding -14% APR while CEX funding is positive. Needs BTC under about 44,500 by Dec 30, 3.6% away; odds kept.",
+      "odds": 0.16
     }
   ]
 }
