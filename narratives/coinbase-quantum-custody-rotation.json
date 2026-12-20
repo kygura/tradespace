@@ -4,7 +4,7 @@
   "status": "open",
   "horizon": "short",
   "outcome": "Coinbase's BTC custody wallet rotations (from Dec 16, target done around Jan 19) produce large on-chain transfers that the market reads as selling, and BTC trades lower into Dec 30.",
-  "odds": 0.18,
+  "odds": 0.16,
   "expectedBy": "2026-12-30",
   "assets": [
     {
@@ -18,7 +18,7 @@
     "BTC drops on the day of a large Coinbase transfer with no other cause",
     "Coinbase or Gemini publish an update or delay to the rotation schedule"
   ],
-  "nearing": false,
+  "nearing": true,
   "history": [
     {
       "at": "2026-12-15T17:37:00Z",
@@ -204,6 +204,11 @@
       "at": "2026-12-20T10:25:00Z",
       "note": "Wire 09:59Z (TokenPost via Google News): Microsoft moved its post-quantum target for critical products to end-2027 from 2029. Confirmed as a Dec 18 Microsoft security blog post (hybrid classical plus PQC migration, citing AI-found attacks on the maths, no break of deployed keys). Two days old and corporate migration news, not a Coinbase-tagged transfer or a BTC drop with no other cause, so not a tell. BTC 46,315 (HL), -0.71% and OI -1.69% since 09:00 with funding flipped to about -2% APR: longs leaving a weekend coil, not a reaction to the headline. Odds kept.",
       "odds": 0.18
+    },
+    {
+      "at": "2026-12-20T11:05:00Z",
+      "note": "Wire 10:16Z (Yahoo Finance via Google News): 'Bitcoin records biggest quantum migration, exposure falls below 30%'. Confirmed from Crypto Briefing (Glassnode data): exposed supply down to about 30.3% as about 530,000 BTC moved in six days, over 1M BTC in a month, consistent with custody rotations. First tell (large rotation transfers picked up by news) has shown, so nearing set. The coverage frames it as security migration, not selling, and BTC is 46,331 (HL) with pricedIn -0.26% price and -2.15% OI since the 10:00 bar, funding about -3% APR: no misread sell flow on the tape. Needs BTC under about 44,500 by Dec 30; odds trimmed.",
+      "odds": 0.16
     }
   ]
 }
