@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/journal/app.ts";
@@ -449,6 +449,28 @@ describe("mirror", () => {
     expect(existsSync(join(dir, "breakout-25k-pro.json"))).toBe(false);
     // Already current on disk: untouched.
     expect(await hydrateLedger(kv, [{ id: "breakout-10k-pro" }], dir)).toEqual([]);
+  });
+});
+
+describe("the desk on the server's own store", () => {
+  test("whatever the store's kind, the desk gets the server's kv: queue sink, setups log, ledger copy; no file mirror", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "server-desk-"));
+    const accounts = join(dir, "accounts.json");
+    copyFileSync("radar/desk-accounts.json", accounts);
+    const s = buildServer({ SERVER_LOOPS: "desk", SERVER_LEASES: "off", CHAIN: "off", DESK_DRY: "1", DESK_DECIDER: "routine", JOURNAL_DATA: join(dir, "journal.json"), DESK_STATE_DIR: join(dir, "desk"), DESK_ACCOUNTS_PATH: accounts, SERVER_STATIC_DIR: join(dir, "none") }, { log: quiet });
+    expect(s.kv.kind).toBe("file");
+    expect(s.mirror).toBeNull();
+    await s.start();
+    try {
+      const d = s.desk!;
+      expect(d).not.toBeNull();
+      expect(d.kv).toBe(s.kv);
+      expect(d.sinks.map((x) => x.name)).toEqual(["console", "queue"]);
+      expect(d.ctx.setups).toBeDefined();
+      expect(d.ledger.mirror).toBe(s.kv);
+    } finally {
+      await s.stop();
+    }
   });
 });
 

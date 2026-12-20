@@ -34,10 +34,10 @@ trap 'kill "$DAEMON" 2>/dev/null' EXIT
 for _ in $(seq 50); do curl -fsS "$OUTPOST_URL/healthz" >/dev/null 2>&1 && break; sleep 0.2; done
 curl -fsS "$OUTPOST_URL/healthz" >/dev/null || fail "daemon did not start"
 
-# The server needs APP_PASSWORD off localhost. KV is left empty: with a store that does not answer, the server's
-# loops wait in standby for a lease and the desk never ticks; with none, it keeps everything in files and runs.
+# The server needs APP_PASSWORD off localhost. The store is the SQLite file ample.toml names (KV_SQLITE, on the drill's
+# own volume); the Upstash pair stays empty so nothing reaches the live store. The routines' keys are dummies.
 SECRETS=(--env KV_REST_API_URL= --env KV_REST_API_TOKEN= --env ANTHROPIC_API_KEY=
-  --env APP_PASSWORD=drill --env CLAUDE_ROUTINE_TOKEN=)
+  --env APP_PASSWORD=drill --env CLAUDE_ROUTINE_TOKEN= --env THESIS_AGENT_KEY= --env RADAR_READ_KEY=)
 
 echo "==> up without secrets must ask for them"
 outpost up "$ROOT" --name tradespace >"$WORK/up0.json"; code=$?

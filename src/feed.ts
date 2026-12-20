@@ -1,11 +1,9 @@
 // The Trading Desk feed: each run's ideas and the executor's plan for every one of them go where the Trading Desk reads
-// them ("Today" screen), and the executor's settings can come from the desk instead of repo variables.
-//   Upstash Redis (the journal web app's store): KV_REST_API_URL (repo variable) + KV_REST_API_TOKEN (secret).
-// Off unless both are set.
+// them ("Today" screen, src/journal/today.ts): the "feed:runs" list in the desk's own store (its Kv, whatever its kind:
+// the server's SQLite or file store, Redis), and the executor's settings can come from the desk instead of repo
+// variables.
 //
-// The executor's settings are read through the store the desk saves them to ("desk:settings" in its Kv: Redis on any
-// host, or files), not through the feed's Upstash target, so a store the feed does not publish to still pauses the
-// executor.
+// The executor's settings are read through the same store the desk saves them to ("desk:settings").
 //
 // The page retunes the executor inside fixed ranges, in either direction: it can loosen as well as tighten. Over the
 // defaults it can raise leverage from 3x to 10x, risk per trade from 0.5% to 1% and entries a day from 2 to 3 (NUMERIC
@@ -16,15 +14,10 @@
 //
 // Saved settings that cannot be read stop the executor for that run (executorSettings): running on the env's defaults
 // would drop the pause switch and every value the desk had tightened.
-import type { Fetch } from "./http.ts";
 import type { Kv } from "./journal/store.ts";
 import type { Report } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
-
-export type FeedTarget = { url: string; key: string };
-
-const scrubKey = (s: string, t: FeedTarget) => s.split(t.key).join("***");
 
 /** What the page may set, the env variable it maps to, and its range (the executor clamps again on read). */
 const NUMERIC: Array<{ field: string; env: string; lo: number; hi: number; int?: boolean }> = [
@@ -98,7 +91,7 @@ export function mergeSettings(env: Env, page: Record<string, string>): Env {
   return merged;
 }
 
-/** `readable` is false when settings are kept somewhere (Redis is set) but the read failed: what is saved
+/** `readable` is false when settings are kept in the desk's store but the read failed: what is saved
  * there, the pause switch included, is unknown. No feed, no saved row and an empty row are all readable. */
 export type PageSettings = { env: Record<string, string>; updatedAt: string | null; note: string; readable: boolean };
 
@@ -135,13 +128,6 @@ export async function fetchDeskSettings(kv: DeskStore, secrets: Array<string | u
 export async function executorSettings(env: Env, kv: DeskStore): Promise<{ env: Env | null; note: string }> {
   const page = await fetchDeskSettings(kv, [env.KV_REST_API_TOKEN, env.UPSTASH_REDIS_REST_TOKEN]);
   return { env: page.readable ? mergeSettings(env, page.env) : null, note: page.note };
-}
-
-/** Reads the page's settings row from the feed's Redis. `readable: false` on any failure, with the reason in `note`. */
-export async function fetchPageSettings(env: Env, f: Fetch = fetch): Promise<PageSettings> {
-  const rt = redisTarget(env);
-  if (rt) return fetchRedisSettings(rt, f);
-  return { env: {}, updatedAt: null, note: "repo variables (feed off)", readable: true };
 }
 
 /** The slice of a report the page shows: ideas, a short watch list, the executor's block and the features of the
@@ -181,68 +167,19 @@ export function regimeRow(report: Report) {
   return { asOf: m.asOf, label: m.label, zone: m.zone, lead: m.lead, changeRisk: m.changeRisk, stance: m.stance, prop: m.prop, headline: m.headline, cycle: m.cycle, assets };
 }
 
-/** Sends the run to the desk's Redis feed. Returns a one-line status for the log. */
-export async function publishReport(report: Report, env: Env, settingsNote: string, f: Fetch = fetch): Promise<string> {
-  const rt = redisTarget(env);
-  if (!rt) return "skipped (KV_REST_API_URL + KV_REST_API_TOKEN not set)";
-  return `redis ${await publishRedis(report, rt, settingsNote, f)}`;
-}
-
-// ---------- Upstash Redis (the journal web app) ----------
-
-/** Keys the web app reads; the app's store adds the same "perp-radar:" prefix. */
-export const REDIS_KEYS = { runs: "perp-radar:feed:runs", settings: "perp-radar:desk:settings" } as const;
+/** The list the Today tab reads (src/journal/today.ts readRuns), newest first. */
+export const FEED_RUNS_KEY = "feed:runs";
 /** Runs kept: eight a day for a week. */
-export const REDIS_RUNS_KEPT = 56;
+export const FEED_RUNS_KEPT = 56;
 
-/** Only https Upstash hosts, so the token can't be sent anywhere else by a typo in the variable. */
-export function redisTarget(env: Env): FeedTarget | null {
-  const raw = env.KV_REST_API_URL?.trim() || env.UPSTASH_REDIS_REST_URL?.trim();
-  const key = env.KV_REST_API_TOKEN?.trim() || env.UPSTASH_REDIS_REST_TOKEN?.trim();
-  if (!raw || !key) return null;
-  let u: URL;
+/** Puts the run at the head of the desk's feed (newest first, FEED_RUNS_KEPT kept) in its own store. `kv` null: no store
+ * is configured, nothing is sent. Returns a one-line status for the log; never throws. */
+export async function publishReport(report: Report, kv: Pick<Kv, "push" | "kind"> | null, settingsNote: string): Promise<string> {
+  if (!kv) return "skipped (no desk store configured)";
   try {
-    u = new URL(raw);
-  } catch {
-    return null;
-  }
-  if (u.protocol !== "https:" || !/^[a-z0-9-]+\.upstash\.io$/i.test(u.hostname)) return null;
-  return { url: `https://${u.hostname}`, key };
-}
-
-async function redisCall(t: FeedTarget, path: string, body: unknown, f: Fetch): Promise<unknown> {
-  const r = await f(`${t.url}${path}`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${t.key}`, "content-type": "application/json" },
-    body: JSON.stringify(body),
-    redirect: "error",
-    signal: AbortSignal.timeout(15_000),
-  });
-  const text = await r.text().catch(() => "");
-  if (!r.ok) throw new Error(`${r.status}${text ? `: ${text.slice(0, 200)}` : ""}`);
-  return text ? JSON.parse(text) : null;
-}
-
-async function publishRedis(report: Report, t: FeedTarget, settingsNote: string, f: Fetch): Promise<string> {
-  try {
-    const row = JSON.stringify(feedRow(report, settingsNote));
-    const res = (await redisCall(t, "/pipeline", [["LPUSH", REDIS_KEYS.runs, row], ["LTRIM", REDIS_KEYS.runs, "0", String(REDIS_RUNS_KEPT - 1)]], f)) as Array<{ error?: string }> | null;
-    const err = res?.find((x) => x?.error)?.error;
-    return err ? `failed (${scrubKey(err, t)})` : "sent";
+    await kv.push(FEED_RUNS_KEY, feedRow(report, settingsNote), FEED_RUNS_KEPT);
+    return `${kv.kind} sent`;
   } catch (err) {
-    return `failed (${scrubKey(err instanceof Error ? err.message : String(err), t)})`;
-  }
-}
-
-async function fetchRedisSettings(t: FeedTarget, f: Fetch): Promise<PageSettings> {
-  try {
-    const res = (await redisCall(t, "", ["GET", REDIS_KEYS.settings], f)) as { result?: string | null } | null;
-    if (!res || typeof res !== "object" || !("result" in res)) return unreadable("unexpected reply");
-    if (res.result == null) return { env: {}, updatedAt: null, note: "repo variables (no settings saved on the desk)", readable: true };
-    const doc = JSON.parse(res.result) as { settings?: unknown; updatedAt?: string };
-    const e = settingsToEnv(doc.settings);
-    return { env: e, updatedAt: doc.updatedAt ?? null, note: Object.keys(e).length ? `desk settings (saved ${doc.updatedAt ?? "?"})` : "repo variables (desk settings empty)", readable: true };
-  } catch (err) {
-    return unreadable(scrubKey(err instanceof Error ? err.message : String(err), t));
+    return `failed (${err instanceof Error ? err.message : String(err)})`;
   }
 }

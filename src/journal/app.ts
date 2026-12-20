@@ -191,6 +191,18 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const branches = new Branches(journal.kv);
   const WAIT = deps.waitMs ?? 8000;
   const PASSWORD = appPassword(env);
+  /** Other sites that serve this page and send its writes here (comma-separated origins, e.g. the Vercel site). */
+  const APP_ORIGINS = (env.APP_ORIGINS ?? "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .flatMap((x) => {
+      try {
+        return [new URL(x)];
+      } catch {
+        return [];
+      }
+    });
   const proprOn = !!env.PROPR_API_KEY?.trim();
   const SYNC_MS = proprSyncMs(env);
   const research = new ResearchStore(journal.kv);
@@ -435,7 +447,11 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   }
 
   function setSession(req: Request, value: string, maxAge: number): string {
-    const secure = new URL(req.url).protocol === "https:" || req.headers.get("x-forwarded-proto") === "https";
+    // Behind Vercel's /api forward and Ample's proxy the request reaches this process over plain http; the browser's
+    // own https origin (a listed APP_ORIGINS one) still makes the cookie Secure.
+    const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+    const o = allowedOrigin(req.headers.get("origin"));
+    const secure = new URL(req.url).protocol === "https:" || proto === "https" || o?.protocol === "https:";
     return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
   }
 
@@ -473,12 +489,26 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return null;
   }
 
-  /** Writes must come from this page: same origin when the browser sends one. */
+  /** The listed Origin, or null: APP_ORIGINS names the sites that serve this page from another host (the Vercel site
+   * forwards /api/* to the Ample server, so Host here is the server's own, not the page's). Host and scheme must both
+   * match a listed origin. */
+  function allowedOrigin(o: string | null): URL | null {
+    if (!o || !APP_ORIGINS.length) return null;
+    try {
+      const u = new URL(o);
+      return APP_ORIGINS.some((a) => a.host === u.host && a.protocol === u.protocol) ? u : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Writes must come from this page: same origin when the browser sends one, or one listed in APP_ORIGINS. */
   function sameOrigin(req: Request): boolean {
     const o = req.headers.get("origin");
     if (!o) return true;
+    if (allowedOrigin(o)) return true;
     try {
-      const host = req.headers.get("x-forwarded-host") || req.headers.get("host") || new URL(req.url).host;
+      const host = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || req.headers.get("host") || new URL(req.url).host;
       return new URL(o).host === host;
     } catch {
       return false;

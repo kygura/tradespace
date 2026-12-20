@@ -19,6 +19,6 @@ if (!PASSWORD && !["127.0.0.1", "localhost", "::1"].includes(HOST)) {
 const journal = new Journal(kvFromEnv(env));
 Bun.serve({ hostname: HOST, port: PORT, maxRequestBodySize: MAX_IMAGE_BYTES + 256 * 1024, fetch: createApp({ env, journal }) });
 console.log(
-  `Journal on http://${HOST}:${PORT}${PASSWORD ? " (password on)" : ""}, stored in ${journal.kv.kind === "redis" ? "Redis" : env.JOURNAL_DATA?.trim() || "data/journal.json"}. ` +
+  `Journal on http://${HOST}:${PORT}${PASSWORD ? " (password on)" : ""}, stored in ${journal.kv.kind === "redis" ? "Redis" : journal.kv.kind === "sqlite" ? `SQLite ${env.KV_SQLITE?.trim()}` : env.JOURNAL_DATA?.trim() || "data/journal.json"}. ` +
     `Propr ${env.PROPR_API_KEY?.trim() ? "read on page load, at most once a minute" : "off (no PROPR_API_KEY)"}. Screenshots ${env.ANTHROPIC_API_KEY?.trim() ? "on" : "off (no ANTHROPIC_API_KEY)"}.`,
 );

@@ -6,6 +6,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 
 import { join } from "node:path";
 import { formatTimeframe } from "../timeframe.ts";
 import { kvFromEnv, RedisKv, storeBytes, type Kv } from "../journal/store.ts";
+import { storeConfigured } from "../desk/store.ts";
 import type { Bar, HlCtx } from "../types.ts";
 import type { MarketRegime } from "../regime.ts";
 import { readRegime } from "../scan.ts";
@@ -70,6 +71,9 @@ export interface WatchOptions {
   /** The sector rows' store (src/watch/sector-store.ts), shared with the server's GET /api/sectors; default one opened
    * here at SECTORS_DB. */
   sectorStore?: () => SectorStore;
+  /** The desk's store handed in (the server's kv, whatever its kind; null for none). Absent: the env's configured store
+   * (Upstash, KV_SQLITE or JOURNAL_DATA), or none. */
+  kv?: Kv | null;
 }
 
 /** SECTORS=off turns the sector pass off; on by default. */
@@ -97,8 +101,9 @@ const ghRead = dry ? null : ghReadConfig(env);
 /** Signal files in git are off by default (each was a commit to main and a Vercel build); the queue replaces them. */
 const publishGit = !shadow && env.RADAR_PUBLISH_GIT?.trim() === "1";
 const log = o.log ?? ((m: string) => console.log(`[${new Date().toISOString()}] ${m}`));
-// The desk's own store: its stop-out cooldowns (calm-desk spec §3), the thesis ledger and the signal queue. Redis when
-// KV_REST_API_URL is set, the journal's file when JOURNAL_DATA is. Without either the watch runs without them. Every
+// The desk's own store: its stop-out cooldowns (calm-desk spec §3), the thesis ledger and the signal queue. The server's
+// kv when handed in, else the env's configured store (Redis, KV_SQLITE or JOURNAL_DATA). Without one the watch runs
+// without them. Every
 // command is counted and the count logged once an hour with the wakes (the store and the routine are on free tiers).
 const budget = { hour: Math.floor(Date.now() / 3_600_000), kv: 0, wakes: 0, out: RedisKv.bytesOut, in: RedisKv.bytesIn };
 function countKv(kv: Kv): Kv {
@@ -120,7 +125,8 @@ function logBudget(now: number) {
   log(`budget ${new Date(budget.hour * 3_600_000).toISOString().slice(0, 13)}h: ${budget.kv} kv command(s), ${budget.wakes} wake(s)${bw ? `, ${bw}` : ""}`);
   Object.assign(budget, { hour, kv: 0, wakes: 0, out: RedisKv.bytesOut, in: RedisKv.bytesIn });
 }
-const storeKv: Kv | null = env.KV_REST_API_URL?.trim() || env.UPSTASH_REDIS_REST_URL?.trim() || env.JOURNAL_DATA?.trim() ? countKv(kvFromEnv(env)) : null;
+const baseKv: Kv | null = o.kv !== undefined ? o.kv : storeConfigured(env) ? kvFromEnv(env) : null;
+const storeKv: Kv | null = baseKv ? countKv(baseKv) : null;
 /** The store, read-only in shadow: only the CEX feed is read from it then. */
 const deskKv: Kv | null = shadow ? null : storeKv;
 const desk = deskKv ? new WatchDesk(deskKv, { env, fetch, log }) : null;
@@ -228,7 +234,7 @@ if (!gh && !dry)
     ? `RADAR_GITHUB_TOKEN not set: settings and narratives read live from ${ghRead.repo}@${ghRead.branch} without a token (new commits picked up within ${formatTimeframe(ghRead.cacheMin ?? PUBLIC_READ_CACHE_DEFAULT_MIN)}; the deployed copy until the first read works); no signal files committed`
     : `RADAR_GITHUB_TOKEN not set and RADAR_PUBLIC_READ not 1: settings and narratives read from the deployed copy (${env.RADAR_CONTROL_DIR ?? "radar"}); no signal files committed`);
 if (shadow) log("shadow: measuring and logging only; the store is read for the CEX feed and never written");
-else if (!desk && !dry) log("no desk store (KV_REST_API_URL or JOURNAL_DATA): no signal queue, so nothing wakes the routine");
+else if (!desk && !dry) log("no desk store (KV_REST_API_URL, KV_SQLITE or JOURNAL_DATA): no signal queue, so nothing wakes the routine");
 
 const active = () => control.assets.assets.filter((a) => !only || only.has(a.symbol));
 if (!feedOn && !dry) log("CEX feed off (RADAR_CEX_FEED not set): Binance and Bybit read only where this host reaches them");

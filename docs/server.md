@@ -3,16 +3,24 @@
 The owner's words: "one dedicated monolith backend app that all these apps hook to. This is all the same thing, just
 wired for different risk profiles and situations."
 
-One Bun process (`src/server/main.ts`) is the whole backend: the HTTP app and every loop, with its state in the one
-Upstash store, so it can run on any host with nothing on disk that matters. It replaces:
+One Bun process (`src/server/main.ts`) on Ample is the whole backend: the HTTP app and every loop, with all its state
+on the Ample volume (`/data`): the store is one SQLite file (`KV_SQLITE`, `/data/kv/store.db`), beside the desk's
+ledger, the watch's files and the stop map. There is no Upstash and no second host. It replaced:
 
-| Today | Host | In the server |
+| Was | Old host | Now, in the server |
 |---|---|---|
-| The radar watch (`src/watch-cli.ts`) | Fly app `tradespace-radar-watch` | loop `watch` (`src/watch/service.ts`, the same tick) |
-| The scheduled scan (`GET /api/cron/scan`) | Vercel cron (`vercel.json` `schedules.scan`), or `src/scheduler.ts` on a box | loop `scan` at `SCAN_TIMES` |
-| The session-end sweep, the goals job | Vercel cron (`schedules.session-end`, `schedules.goals`) | loops `session-end`, `goals` |
+| The radar watch (`src/watch-cli.ts`) | Fly app `tradespace-radar-watch` (scaled to 0) | loop `watch` (`src/watch/service.ts`, the same tick) |
+| The scheduled scan (`GET /api/cron/scan`) | Vercel cron | loop `scan` at `SCAN_TIMES` |
+| The session-end sweep, the goals job | Vercel cron | loops `session-end`, `goals` |
 | The journal, the agent API and MCP (`src/journal/app.ts`) | Vercel function `api/server.ts` | `/api/*`, the same app |
-| The desk loop (`src/desk/`) | not deployed (an Ample stopgap was prepared) | loop `desk`, plus `/api/desk/*` for the owner |
+| The store | Upstash Redis | SQLite on the volume (`KV_SQLITE`) |
+| The desk loop (`src/desk/`) | an Ample stopgap | loop `desk`, plus `/api/desk/*` for the owner |
+
+**Vercel** is the static web host only. It serves the built page at `https://tradespace-projects-8bb1.vercel.app` and
+forwards every `/api/*` request to this server (`vercel.json`, an external rewrite), so the routines, the MCP connector
+and the hourly brief keep their URLs. It has no cron and touches no store. Because the browser's origin is the Vercel
+site while the request arrives at the ample.run host, `APP_ORIGINS` lists the Vercel origin: sign-in and writes from it
+pass the same-origin check, and the session cookie stays `Secure` (`src/journal/app.ts`, `sameOrigin`, `setSession`).
 
 Not in it: **kygura/propr-desk** (the Propr paper-trading competition agent, Ample service `propr-agent`) stays as it
 is until the competition ends around 7 Dec 2026. Its own repo, its own service.
@@ -74,32 +82,25 @@ curl -u me:$APP_PASSWORD "$URL/api/desk/fill?format=text" -d ticket=T1A2B3 -d pr
 400 for a refusal the ledger names (no such ticket, a missing price, an unknown account), 503 when the `desk` loop is
 not on this server. With no `APP_PASSWORD` there is no owner and every command is refused (403).
 
-## State: the store, not the disk
+## State: all on the volume
 
 | State | Where |
 |---|---|
-| Journal, theses, goals, signal queue, the scan's repeat state and lock, agent keys and audit, the novelty state | Upstash, as before |
-| The desk's ledger (one per account) | `DESK_STATE_DIR/<id>.json`, mirrored on every save to `desk:state:<id>`; restored at boot where the store's copy is newer |
-| The desk's `spend.json`, `THESIS.md`, `journal.md` (last 256 KB); the watch's `watch.json`, `novelty.json` in `RADAR_STATE_DIR` (default `state/`; `/data/watch` on Ample, on the volume) | on disk, pushed to `server:file:<path>` when changed, every `SERVER_MIRROR_EVERY` (a timeframe, default `1h`; loop `mirror`) and after every owner command; restored at boot where the disk has none or an older copy. The watch's two keep their store names `server:file:state/watch.json` and `server:file:state/novelty.json` wherever `RADAR_STATE_DIR` puts them |
-| Which process runs each loop | `server:lease:<loop>` |
+| Journal, theses, goals, signal queue, the scan's repeat state and lock, agent keys and audit, setups, the novelty state | the store: SQLite at `KV_SQLITE` (`/data/kv/store.db` on Ample) |
+| The desk's ledger (one per account) | `DESK_STATE_DIR/<id>.json` (`/data/desk`) |
+| The desk's `spend.json`, `THESIS.md`, `journal.md`; the watch's `watch.json`, `novelty.json` | on disk in `DESK_STATE_DIR` and `RADAR_STATE_DIR` (`/data/watch`). Nothing is mirrored: the store is on the same disk (the mirror runs only with a remote Redis store) |
+| The stop map, sector rows, setup grades | their own SQLite files on the volume (`STOPS_DB`, `SECTORS_DB`, `SETUP_GRADES_DB`) |
+| The year of history | Turso (`TURSO_*`, below), the one copy kept off the box |
 
-Without `KV_REST_API_URL` / `KV_REST_API_TOKEN` (a local run) everything stays in files (`JOURNAL_DATA`, default
-`data/journal.json`, and `state/`) and nothing is mirrored.
+Without `KV_SQLITE` (or the old Upstash pair, which `KV_SQLITE` overrides) a local run keeps everything in files
+(`JOURNAL_DATA`, default `data/journal.json`, and `state/`).
 
-## Never two: leases
+## Never two
 
-With the store, a loop runs only while this process holds `server:lease:<loop>` (a compare-and-set in Upstash, 15 minutes by
-default via SERVER_LEASE_TTL, renewed every third with one command; given back on a clean stop). A second server waits in `standby`. The old hosts check the same
-lease and **stand down while the server holds it**:
-
-- the Fly watch and the Actions fallback (`bun run watch`, `--once`): "standing down: the server's watch loop on … holds
-  the lease"; Fly's `/healthz` still answers 200, so the fallback stays idle;
-- `src/scheduler.ts`: "scan: skipped …";
-- Vercel's `/api/cron/scan`, `/api/cron/session-end`, `/api/cron/goals`: `{"status":"skipped"}`.
-
-So a loop moves by switching it on in the server; the old host stops by itself and can be retired at leisure. Leases
-only bind processes that run this code against the same store: **deploy this code to the old hosts first** (step 0
-below). The leases are a guard, not the plan: the cut-over below still moves one loop at a time.
+There is one host, so the rule is simply: never start a second process with the scan, session-end, goals, watch or desk
+loop on. The leases (`src/server/lease.ts`) still run, against the local store, and a second process on the same volume
+would wait in `standby`; a process on another host has another store and would not see them. Vercel has no cron left
+and Fly is scaled to 0.
 
 ## Environment
 
@@ -109,22 +110,24 @@ sensitive and Fly secrets are write-only, so no tool can copy them across.
 | Variable | For |
 |---|---|
 | `APP_PASSWORD` | required off localhost: the site, the desk's commands. `JOURNAL_PASSWORD`, its old name, is still read when `APP_PASSWORD` is unset |
-| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | the store (Upstash `tradespace-kv`, REST tab). Without them: files, no leases, no mirror |
+| `KV_SQLITE` | the store: a SQLite file (`/data/kv/store.db` on Ample). The old Upstash pair (`KV_REST_API_URL`, `KV_REST_API_TOKEN`) is no longer set |
+| `APP_ORIGINS` | comma-separated origins that serve the page from another host and send its writes here: `https://tradespace-projects-8bb1.vercel.app`. A listed origin (host and scheme) passes the same-origin check, and an https one makes the session cookie `Secure` |
 | `PORT`, `HOST`, `PUBLIC_URL`, `SERVER_PING_SECONDS` | HTTP; `PUBLIC_URL` makes the server ping its own `/healthz` every 25 s so a host that pauses idle servers (Ample) keeps it awake |
 | `SERVER_LOOPS`, `SERVER_NAME`, `SERVER_LEASES=off`, `SERVER_STATIC_DIR` | loops, the name in leases and `/healthz`, leases off (never in production), the frontend's folder |
 | `SERVER_WEB_URL` | where a page goes when this host has no frontend built (`SERVER_STATIC_DIR` empty): a 302 to the same path there. Default the Vercel site `https://tradespace-projects-8bb1.vercel.app`; `off` keeps the 404. `/api/*` and `/healthz` are never redirected |
 | `SERVER_SECRETS_FILE` | owner secrets read at boot for names the env leaves unset: `PROPR_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, AES-256-GCM with a key derived from `APP_PASSWORD`, file mode 600. Default `<DESK_STATE_DIR>/../secrets/secrets.enc` (`/data/secrets/secrets.enc` on Ample). A changed `APP_PASSWORD` makes the file unreadable (ignored). `/setup/turso` writes the Turso pair from a browser (site password, or a temporary link: `SERVER_SETUP_LINK`, 24+ characters, until `SERVER_SETUP_LINK_UNTIL`, one save) and restarts the server |
-| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `HISTORY_KEEP` | the year of history in Turso (src/history/turso.ts): verdicts, one short row per signal, the stop and liquidation maps and the sector rows, appended as they are written to the live stores, through Turso's serverless driver (`@tursodatabase/serverless`). Each write chunk is one `BEGIN CONCURRENT` transaction (the database is a Turso/MVCC one), retried on a clash; a database that refuses concurrent transactions drops to one writer at a time and logs it once. Which host writes what: the watch (signals, sector rows) and the stops loop (maps) run on the server; verdicts are written wherever the routine's ack lands (Vercel today); the scan writes none. Each process logs its first write that lands (`history: first write landed, …`). Off without both. `HISTORY_KEEP` (a timeframe, default `365d`) is how long rows stay; the server prunes once a day and fills the history once from what the live stores hold. Calibration reads its 90 days from here plus the live record |
+| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `HISTORY_KEEP` | the year of history in Turso (src/history/turso.ts): verdicts, one short row per signal, the stop and liquidation maps and the sector rows, appended as they are written to the live stores, through Turso's serverless driver (`@tursodatabase/serverless`). Each write chunk is one `BEGIN CONCURRENT` transaction (the database is a Turso/MVCC one), retried on a clash; a database that refuses concurrent transactions drops to one writer at a time and logs it once. Every write comes from the server: the watch (signals, sector rows), the stops loop (maps) and the routine's verdict acks (Vercel forwards them here); the scan writes none. Each process logs its first write that lands (`history: first write landed, …`). Off without both. `HISTORY_KEEP` (a timeframe, default `365d`) is how long rows stay; the server prunes once a day and fills the history once from what the live stores hold. Calibration reads its 90 days from here plus the live record |
 | `CRON_SECRET` | optional here (the loops call the routes in-process with a random one); set it if anything outside should call `/api/cron/*` |
-| `SCAN_TIMES`, `SCAN_ON_START`, `CRON_EXECUTE`, `PROPR_LIVE`, `EVAL_REFRESH`, `CYCLE` | the scan, as on Vercel (`api/server.ts`) |
+| `SCAN_TIMES`, `SCAN_ON_START`, `CRON_EXECUTE`, `PROPR_LIVE`, `EVAL_REFRESH`, `CYCLE` | the scan. `CRON_EXECUTE` is not set on Ample: the scan runs without the Propr executor. With `CRON_EXECUTE=true` the executor reads the Propr account and logs would-place orders, and sends them only with `PROPR_LIVE=true` and the key and account set |
 | `SESSION_END_TIMES`, `GOALS_TIMES` | the other two schedules |
-| `RADAR_INTERVAL_SEC`, `RADAR_TZ`, `RADAR_QUIET`, `RADAR_GITHUB_TOKEN`, `CLAUDE_ROUTINE_TOKEN`, `RADAR_PUBLISH_GIT` | the watch, as on Fly (`fly.toml`, `deploy/fly-watch.sh`) |
+| `RADAR_INTERVAL_SEC`, `RADAR_TZ`, `RADAR_QUIET`, `RADAR_GITHUB_TOKEN`, `CLAUDE_ROUTINE_TOKEN`, `RADAR_PUBLISH_GIT` | the watch. `CLAUDE_ROUTINE_URL` overrides which routine the watch wakes (default: "tradespace events"), and with the token it also switches on the page's "Ask Claude" button (`/api/routine`); leave it unset unless both should go to the same routine |
 | `RADAR_PUBLIC_READ=1`, `RADAR_PUBLIC_READ_CACHE` | without `RADAR_GITHUB_TOKEN`, read `radar/` and `narratives/` from the public repo's `main` with no token, new commits picked up within the cache (a timeframe, default `5m`); the deployed copy until the first read works (docs/radar-watch.md, Settings). Set on Ample |
 | `RADAR_STATE_DIR` | where the watch keeps `watch.json` and `novelty.json` (default `state`, relative to the working dir). On Ample `/data/watch`: the working dir is the release folder, replaced on every deploy |
 | `SECTORS_DB`, `SECTORS_RETENTION`, `SECTORS_MAX_MB`, `SECTORS=off` | the sector rows the watch keeps for `GET /api/sectors` (docs/radar-watch.md, Sectors): default `sectors.db` in `RADAR_STATE_DIR`, so on the volume on Ample with no setting |
 | `DESK_STATE_DIR`, `DESK_ACCOUNTS_PATH`, `DESK_DRY`, `DESK_*` | the desk (`docs/desk.md`) |
 | `STOPS_DB`, `STOPS_COINS`, `STOPS_*` | the stop map (`docs/stops.md`). On Ample `STOPS_DB=/data/stops/stops.db` |
-| `ANTHROPIC_API_KEY`, `PROPR_API_KEY`, `PROPR_ACCOUNT_ID`, `THESIS_AGENT_KEY`, `RADAR_READ_KEY`, `TRADING_ENABLED`, `MAX_RISK_PCT`, … | as on Vercel |
+| `THESIS_AGENT_KEY`, `RADAR_READ_KEY` | the routines' keys for `/api/v1/*` and `GET /api/radar/today`: same values as the Vercel project's |
+| `ANTHROPIC_API_KEY`, `PROPR_API_KEY`, `PROPR_ACCOUNT_ID`, `TRADING_ENABLED`, `MAX_RISK_PCT`, `SESSION_END`, … | as they were on Vercel. `ANTHROPIC_API_KEY` is optional (screenshot reading, the editor pass, research buttons); `SESSION_END` switches the session-end sweep on (it then cancels unfilled Propr entries at that hour) |
 
 ## Accounts are risk profiles
 
@@ -136,61 +139,21 @@ stage (`src/desk/rules.ts`); there is no per-profile code. A funded Breakout acc
 
 ## Ample runbook
 
-Ample bills per app (Free 2, Pro $20 / 10, Scale $99 / 50); the server is **one app**, so with `propr-agent` it is two.
-The existing server (`srv_00956470`) already has a checkout at `/srv/tradespace` and the desk's state dir `/data/desk`.
+The server is one Ample app (`tradespace`, service `desk`, deployed from `ample.toml`).
 
-1. **Sync the checkout** (GitHub is the source of truth; never edit files there by hand), with `ample_server_exec`:
-   ```bash
-   cd /srv/tradespace && git fetch -q origin main && git reset --hard origin/main && bun install --frozen-lockfile
-   ```
-   Optional, to serve the frontend from here too: `bun run build:web` in the same folder.
-2. **Secrets**: the owner sets them on the service (table above), at least `APP_PASSWORD`, `KV_REST_API_URL`,
-   `KV_REST_API_TOKEN`; then `ANTHROPIC_API_KEY`, `CLAUDE_ROUTINE_TOKEN` as each loop moves. `RADAR_GITHUB_TOKEN` is
-   not needed: `RADAR_PUBLIC_READ=1` reads the settings live without it, and it is only for writing signal files.
-3. **Start** with `ample_service_start`: directory `/srv/tradespace`, command `bun run server`, public, env
-   `PORT=8080`, `PUBLIC_URL=https://<app>.ample.run`, `SERVER_NAME=ample`, `DESK_STATE_DIR=/data/desk`,
-   `RADAR_STATE_DIR=/data/watch`, `RADAR_PUBLIC_READ=1`,
-   `RADAR_TZ=Atlantic/Canary`, `RADAR_QUIET=23:00-09:00`, and `SERVER_LOOPS=none` for the first start (see the cut-over).
-   Background work no request waits on counts as idle on Ample after a minute: `PUBLIC_URL` is what keeps it awake
-   (or `ample_server_keep_awake`). Rename the app to something recognisable ("Tradespace server").
-4. **Check**: `GET $URL/healthz` is 200 and lists the loops; the log's first line names the loops, the store (`redis`) and
-   "password on".
-5. **Ship a change**: push to `main`, repeat step 1, `ample_service_restart`; check `git -C /srv/tradespace rev-parse
-   --short HEAD` and `/healthz`. A restart gives the leases back and takes them again within seconds.
-6. **Change the loops**: edit `SERVER_LOOPS` on the service and restart it.
+1. **Deploy** from `ample.toml` (`ample up` / `ample_deploy`). A deploy builds the env from the manifest, so pass the
+   secrets it declares every time: `APP_PASSWORD`, `CLAUDE_ROUTINE_TOKEN`, `THESIS_AGENT_KEY`, `RADAR_READ_KEY`.
+   `PROPR_API_KEY` and the Turso pair live in the owner secrets file on the volume (`/setup/turso`), not in the deploy.
+2. **Check**: `GET $URL/healthz` is 200 and lists the loops; the log's first line names the loops, the store
+   (`sqlite`) and "password on". Through Vercel: `GET https://tradespace-projects-8bb1.vercel.app/api/session` answers.
+3. **Change the loops**: edit `SERVER_LOOPS` and redeploy, or set it on the service and restart.
 
-## Cut-over, one loop at a time
-
-Never two schedulers or two desk loops at once: each would queue, wake, alert or ticket everything twice. Each step:
-switch one loop on in the server, watch it work, then retire the old host. Rollback for any step: take the loop out of
-`SERVER_LOOPS` and restart; the lease is given back and the old host (until retired) picks up by itself at its next tick.
-
-0. **Lease-aware code everywhere first.** Merge this to `main`: Vercel redeploys (its cron routes now stand down for a
-   held lease). Redeploy the Fly watch (`fly deploy --ha=false` from the repo root, or the `fly-deploy` workflow). If
-   `src/scheduler.ts` runs anywhere, pull and restart it. Until an old host runs this code, do not switch its loop on in
-   the server.
-1. **HTTP only.** Start the server with `SERVER_LOOPS=none` (runbook above). Sign in, try `/api/desk/status`.
-2. **Desk.** If the stopgap `bun run desk` service was started on Ample, delete it first (`ample_service_delete`, not a
-   stop, or it comes back): one desk loop only. Same `DESK_STATE_DIR=/data/desk`, so its ledger carries over. Set
-   `SERVER_LOOPS=desk`, restart, then set the real balances:
-   `POST /api/desk/balance` with `account=breakout-10k-pro` and `balance=<from the dashboard>`, and the same for
-   `breakout-25k-pro`. Check `/healthz` (`desk` running) and the first ticket on the phone.
-3. **Watch.** `SERVER_LOOPS=desk,watch`, restart. Within one tick the Fly log says "standing down"; the server's log has
-   `watch: tick: …`. After a day: `fly scale count 0 -a tradespace-radar-watch`, disable `.github/workflows/fly-deploy.yml`,
-   set the repo variable `WATCH_HEALTH_URL=$URL/healthz` (the Actions fallback then checks the server); a week later
-   `fly apps destroy tradespace-radar-watch` (the volume's state is already in the store: `server:file:state/watch.json`).
-4. **Scan.** `SERVER_LOOPS=desk,watch,scan`, restart. At the next slot Vercel's run logs "cron scan: skipped" and the
-   server logs `scan: done, N idea(s)`. Then remove `schedules.scan` from `vercel.json` and its check in
-   `test/schedule.test.ts` in one commit. If `src/scheduler.ts` runs on a box, stop it there.
-5. **Session-end and goals.** `SERVER_LOOPS=all`, restart; then remove `schedules.session-end` and `schedules.goals` from
-   `vercel.json`.
-6. **Vercel itself** is then the frontend and a second copy of `/api/*` on the same store, harmless. To finish: serve the
-   frontend from the server (`bun run build:web` in step 1), point the domain at it, and pause the Vercel project.
-7. **propr-desk** after the competition (~7 Dec 2026): decide whether its profile joins `radar/desk-accounts.json`;
-   then `ample_service_delete` the `propr-agent` service. Not before.
+Rollback of the storage move: point `vercel.json`'s `/api/*` rewrite back at `/api/server`, put the Vercel cron
+schedules back, and set the Upstash pair again on both (removing `KV_SQLITE`, which wins over it). Writes made since
+the move exist only in the SQLite file. `src/server/kv-copy.ts` is the one-time copy of the Upstash store into it.
 
 ## Files
 
 `src/server/main.ts` (wiring, HTTP, `buildServer`), `supervisor.ts` (loops, backoff, heartbeats, `slotLoop`),
-`lease.ts`, `mirror.ts`, `desk-http.ts`; `src/watch/service.ts` (the watch tick as a module; `src/watch-cli.ts` runs it
+`lease.ts`, `mirror.ts`, `desk-http.ts`, `kv-copy.ts`; `src/watch/service.ts` (the watch tick as a module; `src/watch-cli.ts` runs it
 alone); `deskLoop` in `src/desk/main.ts`. Tests: `test/server.test.ts`.

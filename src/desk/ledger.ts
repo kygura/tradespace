@@ -1,12 +1,13 @@
 // Persistent state of manual (owner-reported) accounts: one JSON file per account under DESK_STATE_DIR (default
-// state/desk/), written atomically (temp file + rename). Optionally mirrored to Upstash when KV_REST_API_* is set.
+// state/desk/), written atomically (temp file + rename). Mirrored to the desk's store (desk:state:<id>) when there is one.
 // This is the one home for an account's live balance: an account's lastRead (radar/desk-accounts.json, the owner's
 // dashboard read) only seeds a new ledger, or replaces its figures when the read is newer and no position is open.
 // Everything else reads balances from here, through the store's copy (src/desk/balances.ts).
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FEE } from "../journal/firms.ts";
-import { RedisKv, type Kv } from "../journal/store.ts";
+import type { Kv } from "../journal/store.ts";
+import { deskStore, storeConfigured } from "./store.ts";
 import { tfEnv } from "../timeframe.ts";
 import { ledgerKey } from "./balances.ts";
 import { loadAccounts } from "./rules.ts";
@@ -39,7 +40,7 @@ export interface LedgerCtx {
   dir?: string;
   now?: () => number;
   accounts?: DeskAccount[];
-  /** Mirror target; defaults to Upstash from env when configured, else none. */
+  /** Mirror target (the desk's store; setupDesk sets it); undefined falls back to the env's configured store, null is none. */
   mirror?: Kv | null;
 }
 
@@ -51,15 +52,15 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
 const fileOf = (c: LedgerCtx, id: string) => join(dirOf(c), `${id.replace(/[^\w.-]/g, "_")}.json`);
 const accountsOf = (c: LedgerCtx) => c.accounts ?? loadAccounts();
 
-/** The env's store, one client per URL and token (so the mirror's last-write memory below sticks to it). */
-let envMirror: { id: string; kv: RedisKv } | null = null;
+/** The env's configured store when the caller hands none in (setupDesk always does: the server's kv), one client per
+ * configuration so the mirror's last-write memory below sticks to it. */
+let envMirror: { id: string; kv: Kv | null } | null = null;
 function mirrorOf(c: LedgerCtx): Kv | null {
   if (c.mirror !== undefined) return c.mirror;
-  const url = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || "").trim();
-  const tok = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || "").trim();
-  if (!url || !tok || process.env.NODE_ENV === "test") return null;
-  const id = `${url}\n${tok}`;
-  if (envMirror?.id !== id) envMirror = { id, kv: new RedisKv(url, tok) };
+  const e = process.env;
+  if (e.NODE_ENV === "test" || !storeConfigured(e)) return null;
+  const id = [e.KV_REST_API_URL, e.UPSTASH_REDIS_REST_URL, e.KV_REST_API_TOKEN, e.UPSTASH_REDIS_REST_TOKEN, e.KV_SQLITE, e.JOURNAL_DATA].map((v) => v?.trim() ?? "").join("\n");
+  if (envMirror?.id !== id) envMirror = { id, kv: deskStore(e) };
   return envMirror.kv;
 }
 

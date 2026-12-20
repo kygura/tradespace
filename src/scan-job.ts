@@ -120,7 +120,7 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     });
     await enqueue(() => [...scanItems(report, routineConfigFromEnv(env)), ...(execProblem ? [haltItem(execProblem, at)] : [])]);
     const saved = await step("state", async () => (await kv.set(STATE_KEY, run.state), null));
-    await step("feed", () => publishReport(report, env, settingsNote, f));
+    await step("feed", () => publishReport(report, kv, settingsNote));
     if (!saved) await enqueue(() => [unsavedItem(at)]);
     // Every climax and flush buy the scan read, logged with its calendar and narratives and scored after its hold.
     await step("flow ledger", () => updateLedger({ kv, report, now, ctx: calendar, bars: (coin, hours) => hlCandles(coin, "1h", hours, f, now) }));

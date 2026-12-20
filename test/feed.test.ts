@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { execConfigFromEnv } from "../src/exec/config.ts";
 import { resolveMode } from "../src/exec/execute.ts";
-import { REDIS_KEYS, cleanDeskSettings, feedRow, executorSettings, fetchPageSettings, mergeSettings, publishReport, redisTarget, settingsToEnv } from "../src/feed.ts";
+import { FEED_RUNS_KEY, FEED_RUNS_KEPT, cleanDeskSettings, feedRow, executorSettings, mergeSettings, publishReport, settingsToEnv } from "../src/feed.ts";
+import { readRuns } from "../src/journal/today.ts";
 import type { Report } from "../src/types.ts";
 import { MemoryKv } from "../src/journal/store.ts";
 
@@ -79,9 +80,8 @@ describe("page settings", () => {
     };
     test("a pause saved in a store the feed does not publish to (not *.upstash.io, or files) still pauses the executor", async () => {
       const kv = await withDoc({ settings: { paused: true, leverage: 2 }, updatedAt: "2026-11-15T18:00:00Z" });
-      // KV on another host: the feed's Upstash target is off, the desk's store is not.
+      // KV on another host: the settings come from the desk's own store, whatever the env names.
       const env = { ...repo, KV_REST_API_URL: "https://redis.internal.example", KV_REST_API_TOKEN: "t" };
-      expect(redisTarget(env)).toBeNull();
       for (const e of [env, repo]) {
         const s = await executorSettings(e, kv);
         expect(resolveMode(s.env!).mode).toBe("killed");
@@ -114,61 +114,32 @@ describe("publish", () => {
   });
 });
 
-describe("redis feed (the Trading Desk web app)", () => {
-  const TOKEN = "upstash_TESTTOKEN_never_print_me";
-  const RENV = { KV_REST_API_URL: "https://able-cat-123.upstash.io", KV_REST_API_TOKEN: TOKEN };
-
-  test("only https *.upstash.io hosts", () => {
-    expect(redisTarget({})).toBeNull();
-    expect(redisTarget({ ...RENV, KV_REST_API_URL: "http://able-cat-123.upstash.io" })).toBeNull();
-    expect(redisTarget({ ...RENV, KV_REST_API_URL: "https://able-cat-123.upstash.io.evil.com" })).toBeNull();
-    expect(redisTarget({ ...RENV, KV_REST_API_URL: "https://evil.example" })).toBeNull();
-    expect(redisTarget(RENV)).toEqual({ url: "https://able-cat-123.upstash.io", key: TOKEN });
-    expect(redisTarget({ UPSTASH_REDIS_REST_URL: RENV.KV_REST_API_URL, UPSTASH_REDIS_REST_TOKEN: TOKEN })).not.toBeNull();
+describe("the desk's feed (feed:runs in its own store)", () => {
+  test("publish puts the run at the head of feed:runs, where the Today tab reads it, newest first", async () => {
+    const kv = new MemoryKv();
+    expect(await publishReport(report(), kv, "desk")).toBe("memory sent");
+    const later = { ...report(), generatedAt: "2026-11-14T20:13:00.000Z" };
+    expect(await publishReport(later, kv, "desk")).toBe("memory sent");
+    const { runs, source } = await readRuns(kv, 8);
+    expect(source).toBe("memory");
+    expect(runs.map((r) => r.generated_at)).toEqual(["2026-11-14T20:13:00.000Z", "2026-11-14T17:13:00.000Z"]);
+    expect(runs[0]!.report.ideas[0]!.coin).toBe("BTC");
+    expect(runs[0]!.report.settings).toBe("desk");
   });
 
-  test("publish pushes the run and trims the list in one pipeline", async () => {
-    const seen: Array<{ url: string; body: any }> = [];
-    const f = (async (u: any, init?: RequestInit) => {
-      seen.push({ url: String(u), body: JSON.parse(String(init!.body)) });
-      return new Response(JSON.stringify([{ result: 1 }, { result: "OK" }]));
-    }) as typeof fetch;
-    expect(await publishReport(report(), RENV, "desk", f)).toBe("redis sent");
-    expect(seen[0]!.url).toBe("https://able-cat-123.upstash.io/pipeline");
-    const [push, trim] = seen[0]!.body;
-    expect(push[0]).toBe("LPUSH");
-    expect(push[1]).toBe(REDIS_KEYS.runs);
-    expect(JSON.parse(push[2]).report.ideas[0].coin).toBe("BTC");
-    expect(trim).toEqual(["LTRIM", REDIS_KEYS.runs, "0", "55"]);
-    expect(await publishReport(report(), {}, "x", f)).toContain("skipped");
+  test("the list keeps a week of runs (eight a day)", async () => {
+    expect(FEED_RUNS_KEPT).toBe(56);
+    const kv = new MemoryKv();
+    for (let i = 0; i < FEED_RUNS_KEPT + 3; i++) await publishReport({ ...report(), generatedAt: new Date(Date.UTC(2026, 10, 14, i)).toISOString() }, kv, "x");
+    const all = (await kv.list(FEED_RUNS_KEY, 100)) as Array<{ generated_at: string }>;
+    expect(all.length).toBe(FEED_RUNS_KEPT);
+    expect(all[0]!.generated_at).toBe(new Date(Date.UTC(2026, 10, 14, FEED_RUNS_KEPT + 2)).toISOString());
   });
 
-  test("a failed publish never prints the token", async () => {
-    const out = await publishReport(report(), RENV, "desk", (async () => {
-      throw new Error(`refused ${TOKEN}`);
-    }) as any);
-    expect(out).toContain("failed");
-    expect(out).not.toContain(TOKEN);
-  });
-
-  test("settings come from the desk's saved doc in Redis", async () => {
-    const doc = { settings: { riskPct: 0.3, rungs: 6, paused: true }, updatedAt: "2026-11-15T18:00:00Z" };
-    const f = (async (u: any, init?: RequestInit) => {
-      expect(String(u)).toBe("https://able-cat-123.upstash.io");
-      expect(JSON.parse(String(init!.body))).toEqual(["GET", REDIS_KEYS.settings]);
-      return new Response(JSON.stringify({ result: JSON.stringify(doc) }));
-    }) as typeof fetch;
-    const s = await fetchPageSettings(RENV, f);
-    expect(s.env).toEqual({ PROPR_RISK_PCT: "0.3", PROPR_LADDER_RUNGS: "6", PROPR_KILL: "true" });
-    expect(s.updatedAt).toBe(doc.updatedAt);
-    const none = await fetchPageSettings(RENV, (async () => new Response(JSON.stringify({ result: null }))) as any);
-    expect(none.env).toEqual({});
-    expect(none.readable).toBe(true);
-    for (const body of ["", "{}", JSON.stringify({ error: "WRONGPASS" }), JSON.stringify({ result: "{not json" }), JSON.stringify({ result: "null" })]) {
-      const bad = await fetchPageSettings(RENV, (async () => new Response(body)) as any);
-      expect(bad.readable).toBe(false);
-      expect(bad.note).not.toContain(TOKEN);
-    }
+  test("no store: skipped; a store that throws: failed, never thrown", async () => {
+    expect(await publishReport(report(), null, "x")).toContain("skipped");
+    const down = { kind: "redis" as const, push: async () => Promise.reject(new Error("Storage error: 503")) };
+    expect(await publishReport(report(), down, "x")).toBe("failed (Storage error: 503)");
   });
 
   test("the desk's settings are cleaned the same way the executor reads them", () => {
