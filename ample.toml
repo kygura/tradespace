@@ -47,6 +47,9 @@ start = "mkdir -p /data/desk /data/watch /data/stops && bun run server"
 # SETUP_RULES_MAX_FUNDING_BPS. Durations are timeframes ("30m", "4h", "1d", "4 hours"); SETUP_REVIEW_EVERY defaults to
 # the scan schedule (SCAN_TIMES, else 01:05 … 21:05 UTC) and also takes a cron line or "off". Live sends also need the firm's own flags (PROPR_LIVE, PROPR_API_KEY, PROPR_ACCOUNT_ID).
 [services.desk.env]
+# The Propr guardian (src/guard/propr-guard.ts) runs beside the desk loop whenever PROPR_API_KEY is set: every 1m it
+# checks each Propr account against his limits and, while PROPR_GUARD is unset or "dry", only records what it would
+# close in the store (guard:propr). PROPR_GUARD = "live" closes trades that break them; "off" stops it.
 # stops: the stop map (docs/stops.md), hypertrade's crawler on BTC and ETH, SQLite on the volume. Record-only.
 SERVER_LOOPS = "desk,watch,stops"
 SERVER_NAME = "ample"

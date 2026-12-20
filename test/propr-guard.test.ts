@@ -1,0 +1,148 @@
+import { describe, expect, test } from "bun:test";
+import { LIMITS_DEFAULT } from "../src/journal/limits.ts";
+import { MemoryKv } from "../src/journal/store.ts";
+import type { LivePosition } from "../src/journal/propr-sync.ts";
+import { closeRequest, emptyGuard, guardConfig, guardOn, guardTick, judge, lossesFrom, remember, weekStartMs, type AcctState, type AcctView, GUARD_KEY } from "../src/guard/propr-guard.ts";
+
+const NOW = Date.parse("2026-12-30T12:00:00Z"); // a Wednesday
+const L = { ...LIMITS_DEFAULT };
+const cfg = guardConfig({});
+const acct = (): AcctState => ({ seen: {}, entries: { day: "", keys: [] }, probation: null, belowHalf: false });
+const pos = (o: Partial<LivePosition> = {}): LivePosition => ({ key: "p1", coin: "BTC", side: "long", qty: 0.1, entry: 50_000, mark: 50_000, stop: 49_700, target: 52_000, opened: new Date(NOW - 10 * 60_000).toISOString(), ...o });
+const view = (o: Partial<AcctView> = {}): AcctView => ({ accountId: "a1", start: 5_000, floorPct: 6, balance: 5_000, equity: 5_000, dayStart: 5_000, weekStart: 5_000, positions: [], entryOrders: [], losses: [], ...o });
+const run = (v: AcctView, s = acct(), now = NOW, c = cfg) => {
+  remember(v, s, c, now);
+  return judge(v, s, L, c, now);
+};
+const reasons = (r: ReturnType<typeof run>) => r.actions.map((a) => a.reason);
+
+describe("config", () => {
+  test("dry by default, timeframes, off switches", () => {
+    expect(cfg).toEqual({ mode: "dry", everyMin: 1, graceMin: 2, maxEntries: 3, roomLosses: 8, probationMin: 2880 });
+    expect(guardConfig({ PROPR_GUARD: "live", PROPR_GUARD_EVERY: "5m", PROPR_GUARD_ROOM: "off", PROPR_GUARD_PROBATION: "off" })).toMatchObject({ mode: "live", everyMin: 5, roomLosses: null, probationMin: null });
+    expect(guardOn({ PROPR_API_KEY: "k" }, new Set(["desk"]))).toBe(true);
+    expect(guardOn({ PROPR_API_KEY: "k", PROPR_GUARD: "off" }, new Set(["desk"]))).toBe(false);
+    expect(guardOn({}, new Set(["desk"]))).toBe(false);
+    expect(guardOn({ PROPR_API_KEY: "k" }, new Set(["watch"]))).toBe(false);
+  });
+});
+
+describe("judge", () => {
+  test("a clean trade inside every limit is left alone", () => {
+    // $30 at risk: under 0.75% of 5K ($37.5) and under room/8 ($37.5).
+    expect(run(view({ positions: [pos()] })).actions).toEqual([]);
+  });
+
+  test("no stop: grace first, then closed", () => {
+    const s = acct();
+    const fresh = pos({ stop: null, opened: new Date(NOW).toISOString() });
+    expect(run(view({ positions: [fresh] }), s).actions).toEqual([]);
+    expect(reasons(run(view({ positions: [fresh] }), s, NOW + 3 * 60_000))).toEqual(["no stop after 2m"]);
+  });
+
+  test("a stop moved further away is a break; a tighter one ratchets", () => {
+    const s = acct();
+    run(view({ positions: [pos({ stop: 49_700 })] }), s);
+    expect(run(view({ positions: [pos({ stop: 49_800 })] }), s).actions).toEqual([]);
+    expect(reasons(run(view({ positions: [pos({ stop: 49_750 })] }), s))[0]).toContain("stop moved further away");
+  });
+
+  test("risk over the cap, and the cap shrinks with room to the floor", () => {
+    expect(reasons(run(view({ positions: [pos({ qty: 0.3 })] })))[0]).toContain("cap $38");
+    // 5K Classic down to 4,800: room $100, /8 = $12.5, so a $30 trade is too big.
+    expect(reasons(run(view({ balance: 4_800, equity: 4_800, dayStart: 4_800, weekStart: 4_800, positions: [pos()] })))[0]).toContain("cap $13");
+  });
+
+  test("day stop flattens and cancels resting entries", () => {
+    const r = run(view({ equity: 4_920, positions: [pos()], entryOrders: [{ orderId: "o1", coin: "ETH" }] }));
+    expect(r.locks[0]!.reason).toContain("day stop");
+    expect(r.actions.map((a) => a.kind).sort()).toEqual(["cancel", "close"]);
+  });
+
+  test("cooldown: a trade opened after a loss is closed, one opened before stays", () => {
+    const loss = { coin: "ETH", at: NOW - 20 * 60_000, pnl: -30 };
+    const before = pos({ key: "old", opened: new Date(NOW - 60 * 60_000).toISOString() });
+    const after = pos({ key: "new", coin: "SOL", opened: new Date(NOW - 5 * 60_000).toISOString(), qty: 1, entry: 100, stop: 97 });
+    const r = run(view({ positions: [before, after], losses: [loss] }));
+    expect(r.actions.map((a) => (a.kind === "close" ? a.pos.key : ""))).toEqual(["new"]);
+    expect(reasons(r)[0]).toContain("cooldown");
+  });
+
+  test("two losses today lock new entries until the reset", () => {
+    const losses = [{ coin: "BTC", at: NOW - 5 * 3_600_000, pnl: -30 }, { coin: "ETH", at: NOW - 3 * 3_600_000, pnl: -30 }];
+    const r = run(view({ positions: [pos({ coin: "SOL", qty: 1, entry: 100, stop: 97 })], losses }));
+    expect(r.locks.some((l) => l.reason.startsWith("2 losing trades"))).toBe(true);
+    expect(reasons(r)[0]).toContain("opened during a lock");
+  });
+
+  test("the fourth entry of the day is closed", () => {
+    const s = acct();
+    const ps = [1, 2, 3, 4].map((i) => pos({ key: `k${i}`, coin: "BTC", qty: 0.02, opened: new Date(NOW - (10 - i) * 60_000).toISOString() }));
+    const r = run(view({ positions: ps }), s);
+    expect(r.actions.map((a) => (a.kind === "close" ? a.pos.key : ""))).toEqual(["k4"]);
+  });
+
+  test("probation halfway to the floor, re-armed only after climbing back", () => {
+    const s = acct();
+    run(view({ balance: 4_840, equity: 4_840, dayStart: 4_840, weekStart: 4_900 }), s);
+    expect(s.probation?.until).toBe(new Date(NOW + 2 * 86_400_000).toISOString());
+    const r = run(view({ balance: 4_840, equity: 4_840, dayStart: 4_840, weekStart: 4_900, positions: [pos({ qty: 0.001, opened: new Date(NOW + 60_000).toISOString() })] }), s, NOW + 2 * 60_000);
+    expect(reasons(r)[0]).toContain("probation");
+  });
+
+  test("open risk over the account cap closes the newest", () => {
+    const L2 = { ...L, openRisk: 0.5 };
+    const s = acct();
+    const v = view({ positions: [pos({ key: "a", qty: 0.06 }), pos({ key: "b", coin: "ETH", qty: 0.06, opened: new Date(NOW - 60_000).toISOString() })] });
+    remember(v, s, cfg, NOW);
+    const r = judge(v, s, L2, cfg, NOW);
+    expect(r.actions.map((a) => (a.kind === "close" ? a.pos.key : ""))).toEqual(["b"]);
+  });
+});
+
+describe("helpers", () => {
+  test("losses from fills: per position, net of fees, losers only", () => {
+    const fills = [
+      { positionId: "x", base: "BTC", realizedPnl: "-20", fee: "1", executedAt: new Date(NOW - 3_600_000).toISOString() },
+      { positionId: "x", base: "BTC", realizedPnl: "-5", fee: "1", executedAt: new Date(NOW - 3_500_000).toISOString() },
+      { positionId: "y", base: "ETH", realizedPnl: "40", fee: "1", executedAt: new Date(NOW - 3_000_000).toISOString() },
+    ];
+    expect(lossesFrom(fills, NOW)).toEqual([{ coin: "BTC", at: NOW - 3_500_000, pnl: -27 }]);
+  });
+  test("week starts Monday 00:00 UTC", () => {
+    expect(new Date(weekStartMs(NOW)).toISOString()).toBe("2026-12-28T00:00:00.000Z");
+  });
+  test("close request is reduce-only market on the opposite side", () => {
+    expect(closeRequest("a1", pos(), NOW)).toMatchObject({ type: "market", side: "sell", positionSide: "long", reduceOnly: true, closePosition: true, quantity: "0.1" });
+  });
+});
+
+describe("guardTick", () => {
+  const client = (calls: string[]) => ({
+    activeAttempts: async () => [{ accountId: "a1", status: "active", initialBalance: 5000, challenge: { name: "Classic 1-Step" } }],
+    account: async () => ({ balance: 5000, marginBalance: 4990 }),
+    positions: async () => [{ positionId: "p1", base: "BTC", positionSide: "long", quantity: "0.3", entryPrice: "50000", markPrice: "49900", createdAt: new Date(NOW - 600_000).toISOString() }],
+    orders: async () => [{ orderId: "s1", base: "BTC", positionSide: "long", positionId: "p1", type: "stop_market", triggerPrice: "49700", quantity: "0.3", reduceOnly: true, status: "open" }],
+    trades: async () => [],
+    cancelOrder: async (_a: string, id: string) => (calls.push(`cancel ${id}`), true),
+    createOrders: async (_a: string, b: { orders: Array<{ side: string }> }) => (calls.push(`close ${b.orders[0]!.side}`), []),
+  });
+
+  test("dry records once and sends nothing", async () => {
+    const kv = new MemoryKv();
+    const calls: string[] = [];
+    const c = client(calls) as never;
+    expect(await guardTick({ kv, client: c, cfg, now: NOW })).toBe("dry: 1 account(s), 1 action(s)");
+    expect(await guardTick({ kv, client: c, cfg, now: NOW + 60_000 })).toBe("dry: 1 account(s), 0 action(s)");
+    expect(calls).toEqual([]);
+    const st = (await kv.get(GUARD_KEY)) as ReturnType<typeof emptyGuard>;
+    expect(st.events.map((e) => [e.kind, e.result])).toEqual([["close", "would act (dry)"]]);
+  });
+
+  test("live closes the oversized trade", async () => {
+    const kv = new MemoryKv();
+    const calls: string[] = [];
+    await guardTick({ kv, client: client(calls) as never, cfg: { ...cfg, mode: "live" }, now: NOW });
+    expect(calls).toEqual(["close sell"]);
+  });
+});
