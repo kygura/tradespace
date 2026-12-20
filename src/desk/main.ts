@@ -68,7 +68,7 @@ export function liveMarket(env: Env, cfg: Pick<LoopConfig, "scanMin">, coins: st
   const kv = store !== undefined ? store : deskStore(env);
   // Binance and Bybit refuse Ample's US address: the scan reads the Fly feed for the coins perps-relay does not serve,
   // cached between scans (src/watch/cexfeed.ts createCexFeedReader).
-  const cexFeed = kv ? createCexFeedReader(kv, env) : null;
+  const cexFeed = kv || env.RADAR_CEX_FEED_URL ? createCexFeedReader(kv ?? null, env) : null;
   // The queue is read again only when its version moved since the last read (one small command otherwise).
   let seen: { version: number; list: RadarSignal[] } | null = null;
   const signals = async (): Promise<RadarSignal[]> => {

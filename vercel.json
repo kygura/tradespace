@@ -6,9 +6,18 @@
   "buildCommand": "bun run build:web",
   "outputDirectory": "vercel-static",
   "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ':(exclude)signals' ':(exclude)radar'",
+  "regions": [
+    "fra1"
+  ],
+  "functions": {
+    "api/cexfeed.ts": {
+      "maxDuration": 60,
+      "includeFiles": "radar/assets.json"
+    }
+  },
   "rewrites": [
     {
-      "source": "/api/(.*)",
+      "source": "/api/((?!cexfeed$).*)",
       "destination": "https://pedqpq3xjnzx.ample.run/api/$1"
     },
     {

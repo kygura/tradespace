@@ -18,7 +18,19 @@ export const CEX_FEED_1H_KEY = "watch:cexfeed:1h";
 
 const isOn = (v: string | undefined) => /^(1|true|on|yes)$/i.test(v?.trim() ?? "");
 /** RADAR_CEX_FEED=1 on the watch that reads the feed (Ample): off by default, so relying on Fly is always opt-in. */
-export const cexFeedReadOn = (env: Record<string, string | undefined>) => isOn(env.RADAR_CEX_FEED);
+export const cexFeedReadOn = (env: Record<string, string | undefined>) => isOn(env.RADAR_CEX_FEED) || !!cexFeedUrl(env);
+/** RADAR_CEX_FEED_URL: read the feed over HTTP (api/cexfeed.ts, a Vercel Function in Frankfurt) instead of the store.
+ * Set on Ample since the store moved there and Fly, which wrote the store copy, was stopped. */
+export const cexFeedUrl = (env: Record<string, string | undefined>): string | null => env.RADAR_CEX_FEED_URL?.trim() || null;
+
+/** One read of the feed from RADAR_CEX_FEED_URL: the document with its hourly series inline, or null when the answer is
+ * not a feed. Throws on a network or HTTP error, like a store read. */
+export async function fetchFeedUrl(url: string, f: Fetch = fetch): Promise<CexFeed | null> {
+  const res = await f(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(45_000) });
+  if (!res.ok) throw new Error(`cexfeed ${res.status}`);
+  const v = (await res.json()) as unknown;
+  return isCexFeed(v) ? v : null;
+}
 /** RADAR_STANDBY_FEED=1 on a watch that writes the feed while it stands down for the server's lease (Fly): off by
  * default. RADAR_ROLE=cexfeed is the other, feed-only way to write it. */
 export const standbyFeedOn = (env: Record<string, string | undefined>) => isOn(env.RADAR_STANDBY_FEED);
@@ -119,13 +131,28 @@ export const feedMaxAgeMs = (env: Record<string, string | undefined>): number =>
 /** A read-only reader of the feed for hosts that are not the watch (the scan on Vercel and in the desk): the document at
  * most once per RADAR_FEED_MAX_AGE, the hourly series only when the document's `oi1hAt` moved since the last read.
  * Null when the store has none or cannot be read. Never throws. */
-export function createCexFeedReader(kv: { get(key: string): Promise<unknown> }, env: Record<string, string | undefined> = {}): (now: number) => Promise<CexFeed | null> {
+export function createCexFeedReader(kv: { get(key: string): Promise<unknown> } | null, env: Record<string, string | undefined> = {}, f: Fetch = fetch): (now: number) => Promise<CexFeed | null> {
   const every = feedMaxAgeMs(env);
+  const url = cexFeedUrl(env);
   let doc: CexFeed | null = null;
   let docAt = 0;
   let hourly: CexFeedHourly | null = null;
   return async (now: number) => {
     if (doc && now - docAt < every && now >= docAt) return mergeFeed(doc, hourly);
+    if (url) {
+      try {
+        const v = await fetchFeedUrl(url, f);
+        if (v) {
+          doc = v;
+          docAt = now;
+          hourly = null;
+        }
+      } catch {
+        /* the last good copy below */
+      }
+      return doc ? mergeFeed(doc, hourly) : null;
+    }
+    if (!kv) return null;
     try {
       const v = await kv.get(CEX_FEED_KEY);
       if (!isCexFeed(v)) return null;

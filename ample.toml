@@ -62,6 +62,9 @@ SERVER_NAME = "ample"
 KV_SQLITE = "/data/kv/store.db"
 # The Vercel site serves the page and forwards /api/* here, so its origin signs in and writes (src/journal/app.ts).
 APP_ORIGINS = "https://tradespace-projects-8bb1.vercel.app"
+# Binance and Bybit refuse this host: the watch, desk and scan read them from api/cexfeed.ts, a Vercel Function in
+# Frankfurt (src/watch/cexfeed.ts fetchFeedUrl), cached 4m at the edge.
+RADAR_CEX_FEED_URL = "https://tradespace-projects-8bb1.vercel.app/api/cexfeed"
 DESK_STATE_DIR = "/data/desk"
 # The watch keeps watch.json and novelty.json on the volume too (the release folder is replaced on every deploy).
 RADAR_STATE_DIR = "/data/watch"
