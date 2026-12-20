@@ -1,0 +1,690 @@
+{
+  "generatedAt": "2026-12-20T13:06:01.117Z",
+  "coverage": {
+    "BTC": {
+      "fut15": 102240,
+      "spot15": 102240,
+      "oi5m": 311436,
+      "funding": 3195,
+      "from": "2024-01-01T00:00:00.000Z",
+      "to": "2026-11-30T23:45:00.000Z"
+    },
+    "ETH": {
+      "fut15": 102240,
+      "spot15": 102240,
+      "oi5m": 311692,
+      "funding": 3195,
+      "from": "2024-01-01T00:00:00.000Z",
+      "to": "2026-11-30T23:45:00.000Z"
+    },
+    "SOL": {
+      "fut15": 102240,
+      "spot15": 102240,
+      "oi5m": 311708,
+      "funding": 3195,
+      "from": "2024-01-01T00:00:00.000Z",
+      "to": "2026-11-30T23:45:00.000Z"
+    }
+  },
+  "setups": {
+    "balance_breakout 1D ladder BTC": {
+      "n": 26,
+      "win": 0.308,
+      "meanR": 0.155,
+      "medianR": -1.018,
+      "t": 0.36,
+      "sumR": 4,
+      "meanPct": -0.54,
+      "controlMeanR": 0.008
+    },
+    "balance_breakout 1D ladder ETH": {
+      "n": 27,
+      "win": 0.333,
+      "meanR": -0.454,
+      "medianR": -1.011,
+      "t": -2.86,
+      "sumR": -12.3,
+      "meanPct": -1.68,
+      "controlMeanR": -0.1
+    },
+    "balance_breakout 1D ladder SOL": {
+      "n": 25,
+      "win": 0.44,
+      "meanR": 0.704,
+      "medianR": -0.197,
+      "t": 1.78,
+      "sumR": 17.6,
+      "meanPct": 5.27,
+      "controlMeanR": -0.027
+    },
+    "balance_breakout 1D ladder long": {
+      "n": 42,
+      "win": 0.286,
+      "meanR": 0.08,
+      "medianR": -1.013,
+      "t": 0.26,
+      "sumR": 3.4,
+      "meanPct": 0.14,
+      "controlMeanR": -0.026
+    },
+    "balance_breakout 1D ladder short": {
+      "n": 36,
+      "win": 0.444,
+      "meanR": 0.167,
+      "medianR": -0.113,
+      "t": 0.65,
+      "sumR": 6,
+      "meanPct": 1.84,
+      "controlMeanR": -0.058
+    },
+    "balance_breakout 1D ladder": {
+      "n": 78,
+      "win": 0.359,
+      "meanR": 0.12,
+      "medianR": -1.011,
+      "t": 0.59,
+      "sumR": 9.4,
+      "meanPct": 0.93,
+      "controlMeanR": -0.041
+    },
+    "balance_breakout 1D market BTC": {
+      "n": 51,
+      "win": 0.412,
+      "meanR": 0.139,
+      "medianR": -0.629,
+      "t": 0.6,
+      "sumR": 7.1,
+      "meanPct": -0.4,
+      "controlMeanR": -0.024
+    },
+    "balance_breakout 1D market ETH": {
+      "n": 57,
+      "win": 0.456,
+      "meanR": -0.067,
+      "medianR": -0.25,
+      "t": -0.48,
+      "sumR": -3.8,
+      "meanPct": 0.25,
+      "controlMeanR": -0.042
+    },
+    "balance_breakout 1D market SOL": {
+      "n": 50,
+      "win": 0.54,
+      "meanR": 0.215,
+      "medianR": 0.07,
+      "t": 1.32,
+      "sumR": 10.8,
+      "meanPct": 2.73,
+      "controlMeanR": -0.005
+    },
+    "balance_breakout 1D market long": {
+      "n": 86,
+      "win": 0.419,
+      "meanR": 0.006,
+      "medianR": -0.528,
+      "t": 0.04,
+      "sumR": 0.5,
+      "meanPct": -0.33,
+      "controlMeanR": -0.043
+    },
+    "balance_breakout 1D market short": {
+      "n": 72,
+      "win": 0.528,
+      "meanR": 0.188,
+      "medianR": 0.03,
+      "t": 1.4,
+      "sumR": 13.5,
+      "meanPct": 2.2,
+      "controlMeanR": -0.002
+    },
+    "balance_breakout 1D market": {
+      "n": 158,
+      "win": 0.468,
+      "meanR": 0.089,
+      "medianR": -0.175,
+      "t": 0.86,
+      "sumR": 14.1,
+      "meanPct": 0.82,
+      "controlMeanR": -0.024
+    },
+    "balance_breakout 4h ladder BTC": {
+      "n": 94,
+      "win": 0.362,
+      "meanR": -0.152,
+      "medianR": -1.034,
+      "t": -1.23,
+      "sumR": -14.3,
+      "meanPct": -0.44,
+      "controlMeanR": -0.027
+    },
+    "balance_breakout 4h ladder ETH": {
+      "n": 86,
+      "win": 0.302,
+      "meanR": -0.293,
+      "medianR": -1.024,
+      "t": -2.34,
+      "sumR": -25.2,
+      "meanPct": -1.11,
+      "controlMeanR": -0.009
+    },
+    "balance_breakout 4h ladder SOL": {
+      "n": 87,
+      "win": 0.368,
+      "meanR": 0.057,
+      "medianR": -1.017,
+      "t": 0.36,
+      "sumR": 5,
+      "meanPct": -0.15,
+      "controlMeanR": -0.031
+    },
+    "balance_breakout 4h ladder long": {
+      "n": 144,
+      "win": 0.326,
+      "meanR": -0.193,
+      "medianR": -1.025,
+      "t": -1.89,
+      "sumR": -27.8,
+      "meanPct": -0.58,
+      "controlMeanR": -0.055
+    },
+    "balance_breakout 4h ladder short": {
+      "n": 123,
+      "win": 0.366,
+      "meanR": -0.055,
+      "medianR": -1.018,
+      "t": -0.45,
+      "sumR": -6.7,
+      "meanPct": -0.54,
+      "controlMeanR": 0.016
+    },
+    "balance_breakout 4h ladder": {
+      "n": 267,
+      "win": 0.345,
+      "meanR": -0.129,
+      "medianR": -1.022,
+      "t": -1.64,
+      "sumR": -34.5,
+      "meanPct": -0.56,
+      "controlMeanR": -0.023
+    },
+    "balance_breakout 4h market BTC": {
+      "n": 123,
+      "win": 0.431,
+      "meanR": -0.138,
+      "medianR": -1.012,
+      "t": -1.47,
+      "sumR": -16.9,
+      "meanPct": -0.5,
+      "controlMeanR": -0.026
+    },
+    "balance_breakout 4h market ETH": {
+      "n": 130,
+      "win": 0.477,
+      "meanR": -0.082,
+      "medianR": -0.541,
+      "t": -0.91,
+      "sumR": -10.7,
+      "meanPct": -0.51,
+      "controlMeanR": -0.016
+    },
+    "balance_breakout 4h market SOL": {
+      "n": 115,
+      "win": 0.487,
+      "meanR": 0.062,
+      "medianR": -0.253,
+      "t": 0.57,
+      "sumR": 7.1,
+      "meanPct": 0.03,
+      "controlMeanR": -0.025
+    },
+    "balance_breakout 4h market long": {
+      "n": 196,
+      "win": 0.429,
+      "meanR": -0.112,
+      "medianR": -0.822,
+      "t": -1.51,
+      "sumR": -21.9,
+      "meanPct": -0.32,
+      "controlMeanR": -0.044
+    },
+    "balance_breakout 4h market short": {
+      "n": 172,
+      "win": 0.506,
+      "meanR": 0.008,
+      "medianR": 0.081,
+      "t": 0.1,
+      "sumR": 1.4,
+      "meanPct": -0.36,
+      "controlMeanR": 0.002
+    },
+    "balance_breakout 4h market": {
+      "n": 368,
+      "win": 0.465,
+      "meanR": -0.056,
+      "medianR": -0.489,
+      "t": -1,
+      "sumR": -20.5,
+      "meanPct": -0.34,
+      "controlMeanR": -0.022
+    },
+    "trend_pullback 1D trend, 4h entry ladder BTC": {
+      "n": 309,
+      "win": 0.188,
+      "meanR": -0.21,
+      "medianR": -1.128,
+      "t": -1.49,
+      "sumR": -65,
+      "meanPct": -0.22,
+      "controlMeanR": -0.166
+    },
+    "trend_pullback 1D trend, 4h entry ladder ETH": {
+      "n": 284,
+      "win": 0.194,
+      "meanR": -0.237,
+      "medianR": -1.092,
+      "t": -2.01,
+      "sumR": -67.4,
+      "meanPct": -0.16,
+      "controlMeanR": -0.104
+    },
+    "trend_pullback 1D trend, 4h entry ladder SOL": {
+      "n": 322,
+      "win": 0.211,
+      "meanR": -0.078,
+      "medianR": -1.077,
+      "t": -0.61,
+      "sumR": -25,
+      "meanPct": -0.11,
+      "controlMeanR": -0.101
+    },
+    "trend_pullback 1D trend, 4h entry ladder long": {
+      "n": 495,
+      "win": 0.192,
+      "meanR": -0.244,
+      "medianR": -1.103,
+      "t": -2.62,
+      "sumR": -120.9,
+      "meanPct": -0.12,
+      "controlMeanR": -0.169
+    },
+    "trend_pullback 1D trend, 4h entry ladder short": {
+      "n": 420,
+      "win": 0.205,
+      "meanR": -0.087,
+      "medianR": -1.083,
+      "t": -0.72,
+      "sumR": -36.5,
+      "meanPct": -0.21,
+      "controlMeanR": -0.071
+    },
+    "trend_pullback 1D trend, 4h entry ladder": {
+      "n": 915,
+      "win": 0.198,
+      "meanR": -0.172,
+      "medianR": -1.095,
+      "t": -2.29,
+      "sumR": -157.4,
+      "meanPct": -0.16,
+      "controlMeanR": -0.124
+    },
+    "trend_pullback 1D trend, 4h entry market BTC": {
+      "n": 355,
+      "win": 0.242,
+      "meanR": -0.142,
+      "medianR": -1.108,
+      "t": -1.15,
+      "sumR": -50.5,
+      "meanPct": -0.12,
+      "controlMeanR": -0.136
+    },
+    "trend_pullback 1D trend, 4h entry market ETH": {
+      "n": 330,
+      "win": 0.242,
+      "meanR": -0.195,
+      "medianR": -1.069,
+      "t": -1.88,
+      "sumR": -64.4,
+      "meanPct": -0.11,
+      "controlMeanR": -0.09
+    },
+    "trend_pullback 1D trend, 4h entry market SOL": {
+      "n": 360,
+      "win": 0.247,
+      "meanR": -0.142,
+      "medianR": -1.061,
+      "t": -1.31,
+      "sumR": -51,
+      "meanPct": -0.22,
+      "controlMeanR": -0.07
+    },
+    "trend_pullback 1D trend, 4h entry market long": {
+      "n": 542,
+      "win": 0.221,
+      "meanR": -0.231,
+      "medianR": -1.087,
+      "t": -2.72,
+      "sumR": -125.2,
+      "meanPct": -0.18,
+      "controlMeanR": -0.151
+    },
+    "trend_pullback 1D trend, 4h entry market short": {
+      "n": 503,
+      "win": 0.268,
+      "meanR": -0.081,
+      "medianR": -1.064,
+      "t": -0.82,
+      "sumR": -40.8,
+      "meanPct": -0.11,
+      "controlMeanR": -0.043
+    },
+    "trend_pullback 1D trend, 4h entry market": {
+      "n": 1045,
+      "win": 0.244,
+      "meanR": -0.159,
+      "medianR": -1.075,
+      "t": -2.45,
+      "sumR": -165.9,
+      "meanPct": -0.15,
+      "controlMeanR": -0.099
+    }
+  },
+  "breakoutChecks": {
+    "market spotLed=yes": {
+      "n": 67,
+      "win": 0.418,
+      "meanR": -0.201,
+      "medianR": -1.008,
+      "t": -1.73,
+      "sumR": -13.4
+    },
+    "market spotLed=no": {
+      "n": 459,
+      "win": 0.473,
+      "meanR": 0.015,
+      "medianR": -0.284,
+      "t": 0.28,
+      "sumR": 7
+    },
+    "market oiLow40=yes": {
+      "n": 125,
+      "win": 0.424,
+      "meanR": -0.1,
+      "medianR": -1.009,
+      "t": -0.89,
+      "sumR": -12.5
+    },
+    "market oiLow40=no": {
+      "n": 401,
+      "win": 0.479,
+      "meanR": 0.015,
+      "medianR": -0.276,
+      "t": 0.27,
+      "sumR": 6.1
+    },
+    "market oiSpike5=yes": {
+      "n": 21,
+      "win": 0.667,
+      "meanR": 0.151,
+      "medianR": 0.208,
+      "t": 0.84,
+      "sumR": 3.2
+    },
+    "market oiSpike5=no": {
+      "n": 505,
+      "win": 0.457,
+      "meanR": -0.019,
+      "medianR": -0.423,
+      "t": -0.37,
+      "sumR": -9.7
+    },
+    "market takerWith=yes": {
+      "n": 87,
+      "win": 0.46,
+      "meanR": -0.117,
+      "medianR": -0.529,
+      "t": -1.06,
+      "sumR": -10.2
+    },
+    "market takerWith=no": {
+      "n": 439,
+      "win": 0.467,
+      "meanR": 0.009,
+      "medianR": -0.284,
+      "t": 0.15,
+      "sumR": 3.7
+    },
+    "market fundingHot=yes": {
+      "n": 126,
+      "win": 0.468,
+      "meanR": 0.08,
+      "medianR": -0.25,
+      "t": 0.7,
+      "sumR": 10.1
+    },
+    "market fundingHot=no": {
+      "n": 400,
+      "win": 0.465,
+      "meanR": -0.041,
+      "medianR": -0.404,
+      "t": -0.75,
+      "sumR": -16.6
+    },
+    "ladder spotLed=yes": {
+      "n": 44,
+      "win": 0.341,
+      "meanR": -0.166,
+      "medianR": -1.023,
+      "t": -0.77,
+      "sumR": -7.3
+    },
+    "ladder spotLed=no": {
+      "n": 301,
+      "win": 0.349,
+      "meanR": -0.059,
+      "medianR": -1.018,
+      "t": -0.72,
+      "sumR": -17.8
+    },
+    "ladder oiLow40=yes": {
+      "n": 89,
+      "win": 0.27,
+      "meanR": -0.281,
+      "medianR": -1.028,
+      "t": -1.87,
+      "sumR": -25
+    },
+    "ladder oiLow40=no": {
+      "n": 256,
+      "win": 0.375,
+      "meanR": 0,
+      "medianR": -1.016,
+      "t": 0,
+      "sumR": -0.1
+    },
+    "ladder oiSpike5=yes": {
+      "n": 8,
+      "win": 0.5,
+      "meanR": 0.031,
+      "medianR": 0.096,
+      "t": 0.07,
+      "sumR": 0.2
+    },
+    "ladder oiSpike5=no": {
+      "n": 337,
+      "win": 0.344,
+      "meanR": -0.075,
+      "medianR": -1.018,
+      "t": -0.97,
+      "sumR": -25.3
+    },
+    "ladder takerWith=yes": {
+      "n": 49,
+      "win": 0.204,
+      "meanR": -0.5,
+      "medianR": -1.037,
+      "t": -3.13,
+      "sumR": -24.5
+    },
+    "ladder takerWith=no": {
+      "n": 296,
+      "win": 0.372,
+      "meanR": -0.002,
+      "medianR": -1.016,
+      "t": -0.02,
+      "sumR": -0.6
+    },
+    "ladder fundingHot=yes": {
+      "n": 77,
+      "win": 0.377,
+      "meanR": 0.01,
+      "medianR": -1.015,
+      "t": 0.06,
+      "sumR": 0.8
+    },
+    "ladder fundingHot=no": {
+      "n": 268,
+      "win": 0.34,
+      "meanR": -0.096,
+      "medianR": -1.019,
+      "t": -1.13,
+      "sumR": -25.8
+    }
+  },
+  "auction": {
+    "BTC": {
+      "rule80": {
+        "setups": 266,
+        "farFirst": 0.342,
+        "mirrorFirst": 0.323
+      },
+      "nakedPoc": {
+        "cases": 322,
+        "poc1d": 0.261,
+        "mirror1d": 0.261,
+        "poc5d": 0.581,
+        "mirror5d": 0.559
+      }
+    },
+    "ETH": {
+      "rule80": {
+        "setups": 252,
+        "farFirst": 0.313,
+        "mirrorFirst": 0.317
+      },
+      "nakedPoc": {
+        "cases": 328,
+        "poc1d": 0.229,
+        "mirror1d": 0.302,
+        "poc5d": 0.524,
+        "mirror5d": 0.595
+      }
+    },
+    "SOL": {
+      "rule80": {
+        "setups": 277,
+        "farFirst": 0.336,
+        "mirrorFirst": 0.354
+      },
+      "nakedPoc": {
+        "cases": 337,
+        "poc1d": 0.279,
+        "mirror1d": 0.261,
+        "poc5d": 0.552,
+        "mirror5d": 0.558
+      }
+    }
+  },
+  "flowStates": {
+    "BTC": {
+      "negFundingUpDay_24h": {
+        "n": 209,
+        "meanPct": 0.14,
+        "up": 0.526
+      },
+      "negFundingDownDay_24h": {
+        "n": 211,
+        "meanPct": 0.35,
+        "up": 0.526
+      },
+      "allSettlements_24h": {
+        "n": 3194,
+        "meanPct": 0.05,
+        "up": 0.516
+      },
+      "oiFlush8_72h": {
+        "n": 27,
+        "meanPct": 0.66,
+        "up": 0.556
+      },
+      "allHours_72h": {
+        "n": 25463,
+        "meanPct": 0.17,
+        "up": 0.508
+      }
+    },
+    "ETH": {
+      "negFundingUpDay_24h": {
+        "n": 172,
+        "meanPct": -0.36,
+        "up": 0.436
+      },
+      "negFundingDownDay_24h": {
+        "n": 278,
+        "meanPct": 0.48,
+        "up": 0.583
+      },
+      "allSettlements_24h": {
+        "n": 3194,
+        "meanPct": 0.02,
+        "up": 0.509
+      },
+      "oiFlush8_72h": {
+        "n": 27,
+        "meanPct": 1.7,
+        "up": 0.667
+      },
+      "allHours_72h": {
+        "n": 25463,
+        "meanPct": 0.09,
+        "up": 0.507
+      }
+    },
+    "SOL": {
+      "negFundingUpDay_24h": {
+        "n": 160,
+        "meanPct": -0.22,
+        "up": 0.5
+      },
+      "negFundingDownDay_24h": {
+        "n": 283,
+        "meanPct": 0.04,
+        "up": 0.473
+      },
+      "allSettlements_24h": {
+        "n": 3194,
+        "meanPct": 0.04,
+        "up": 0.504
+      },
+      "oiFlush8_72h": {
+        "n": 39,
+        "meanPct": 1.34,
+        "up": 0.615
+      },
+      "allHours_72h": {
+        "n": 25463,
+        "meanPct": 0.13,
+        "up": 0.489
+      }
+    }
+  },
+  "params": {
+    "fee": 0.0012,
+    "history": "45 days hourly",
+    "horizons": {
+      "4h": 604800000,
+      "1D": 1728000000,
+      "1D trend, 4h entry": 864000000
+    },
+    "controls": "20 random 4h closes per idea, same side and stop/target %"
+  }
+}
