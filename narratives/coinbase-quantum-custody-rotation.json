@@ -214,6 +214,11 @@
       "at": "2026-12-20T12:15:00Z",
       "note": "Wire 11:56Z (TipRanks via Google News): Google accelerates quantum security plans to 2029. The 2029 PQC target is from Google's March 25, 2026 blog and Aug 11 Cloud roadmap (page updated Dec 4); recycled corporate migration news, not a Coinbase-tagged transfer or a BTC drop with no other cause, so not a tell. BTC 46,439 (HL), pricedIn +0.23% price and -0.18% OI since the 11:00 bar, funding -5% APR. Needs BTC under about 44,500 by Dec 30; odds kept.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-20T15:20:00Z",
+      "note": "Wire 15:03Z (AD HOC NEWS via Google News): D-Wave +13% on JPMorgan 2027 encryption deadline. The July 1, 2027 PQC target is from Reuters Dec 17 (Dimon to bank CEOs); recycled corporate migration news, not a Coinbase-tagged transfer, so not a tell. BTC 46,262 (HL 15:17Z), pricedIn +0.2% price, -0.78% OI since the 15:00 bar. The 14Z bar fell 2.0% (47,068 to 46,151) on a long flush reversing the 13Z squeeze, not on a Coinbase transfer. Needs BTC under about 44,500 by Dec 30, 3.8% away; odds kept.",
+      "odds": 0.16
     }
   ]
 }
