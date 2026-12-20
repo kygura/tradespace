@@ -278,6 +278,8 @@ describe("collectors", () => {
       "https://stablecoins.llama.fi/stablecoincharts/all": 500,
       "https://api.coingecko.com/api/v3/global": { data: { market_cap_percentage: { btc: 58.04, eth: 9.1 }, total_market_cap: { usd: 2.1e12 }, market_cap_change_percentage_24h_usd: -1.2 } },
       "https://api.exchange.coinbase.com/products/BTC-USD/ticker": { price: "62650" },
+      // OKX BTC-USDT spot: the Coinbase premium is spot against spot.
+      "https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&": { code: "0", msg: "", data: [["1797000000000", "62700", "62700", "62700", "62700", "1", "1", "1", "1"]] },
     });
     const hl = async () => [{ coin: "BTC", mark: 62700, prevDayPx: 63000, funding: 0.00001, oi: 1000, dayNtlVlm: 1e9 } as never];
     const r = await collectMarket({ env: {}, now: NOW, fetchFn: f, hlContextsFn: hl });

@@ -9,7 +9,11 @@ import { detectSignals } from "./signals.ts";
 import { binanceFunding, binanceOiHistory } from "./sources/binance.ts";
 import { bybitFunding, bybitOiHistory } from "./sources/bybit.ts";
 import { hlCandles, hlContexts, hlFundingHistory } from "./sources/hyperliquid.ts";
-import { okxFunding, okxLiquidations, okxOiHistory } from "./sources/okx.ts";
+import { closeAtOrBefore, okxFunding, okxLiquidations, okxOiHistory } from "./sources/okx.ts";
+import { relayDesk, relayFunding, relayOiCoins, RELAY_COINS, type RelayReply } from "./sources/relay.ts";
+import { tapeSnapshot } from "./tape/index.ts";
+import { tapeBrief } from "./tape/read.ts";
+import { feedMaxAgeMs, freshFrom, type CexFeed, type CexFeedCoin } from "./watch/cexfeed.ts";
 import { refreshCycle, type CycleCache } from "./cycle/index.ts";
 import { readVolatility, withEvidence, VOL_COINS } from "./volatility.ts";
 import { applyRegime, assetRegime, marketRegime, type AssetRegime, type CycleOverlay, type MarketRegime } from "./regime.ts";
@@ -113,7 +117,7 @@ export function pickEmerging(ctxs: HlCtx[], cfg: Config): string[] {
 }
 
 export async function scan(
-  opts: { fetch?: Fetch; now?: number; config?: Config; state?: State; coins?: string[]; /** false skips the cycle overlay (default true). */ cycle?: boolean; /** Read for BGEOMETRICS_TOKEN. */ env?: Record<string, string | undefined>; /** false skips the regime read. */ regime?: boolean; /** Open narratives (src/narratives-load.ts): each idea is tagged with the ones on its coin. */ narratives?: LoadedNarratives } = {},
+  opts: { fetch?: Fetch; now?: number; config?: Config; state?: State; coins?: string[]; /** false skips the cycle overlay (default true). */ cycle?: boolean; /** Read for BGEOMETRICS_TOKEN. */ env?: Record<string, string | undefined>; /** false skips the regime read. */ regime?: boolean; /** Open narratives (src/narratives-load.ts): each idea is tagged with the ones on its coin. */ narratives?: LoadedNarratives; /** The Fly CEX feed from the shared store (src/watch/cexfeed.ts createCexFeedReader): Binance and Bybit for the coins perps-relay does not serve, read only when this host is refused. */ cexFeed?: (now: number) => Promise<CexFeed | null> } = {},
 ): Promise<{ report: Report; state: State }> {
   const f = opts.fetch ?? fetch;
   const now = opts.now ?? Date.now();
@@ -131,6 +135,23 @@ export async function scan(
   const [bin, byb] = await Promise.all([settle(binanceFunding(f)), settle(bybitFunding(f))]);
   venues.binance = bin.ok ? "ok" : bin.error;
   venues.bybit = byb.ok ? "ok" : byb.error;
+  // From a US host (Vercel, the desk on Ample, Actions) Binance and Bybit answer 451/403: BTC and ETH then come through
+  // perps-relay in Frankfurt (funding on both, Binance's hourly OI). Other coins keep Hyperliquid and OKX.
+  const relay = new Map<string, RelayReply>();
+  if (!bin.ok || !byb.ok) {
+    const want = universe.filter((c) => RELAY_COINS.has(c));
+    const got = await Promise.all(want.map((c) => settle(relayDesk(c, f, opts.env ?? {}))));
+    got.forEach((r, i) => r.ok && relay.set(want[i]!, r.value));
+    if (want.length) venues.relay = relay.size ? `ok (${[...relay.keys()].join(", ")}: Binance and Bybit via Frankfurt)` : got.find((r) => !r.ok)?.ok === false ? (got.find((r) => !r.ok) as { error: string }).error : "no data";
+  }
+  // The other coins: Binance and Bybit as the Fly watch (Frankfurt) last wrote them to the shared store, values only
+  // while fresh (funding 15m, hourly OI 75m: RADAR_FEED_MAX_AGE).
+  let feedDoc: CexFeed | null = null;
+  if ((!bin.ok || !byb.ok) && opts.cexFeed && universe.some((c) => !relay.has(c))) {
+    feedDoc = await opts.cexFeed(now).catch(() => null);
+    venues.feed = feedDoc ? `${feedDoc.at.slice(0, 16)}Z (Binance and Bybit via the Fly feed)` : "none in the store";
+  }
+  const feedOf = (coin: string): CexFeedCoin => (feedDoc && !relay.has(coin) ? freshFrom(feedDoc, coin, now, feedMaxAgeMs(opts.env ?? {})) : {});
   let okxOk = 0;
   let okxErr = "";
 
@@ -140,12 +161,19 @@ export async function scan(
 
     // OI history: the first venue that answers, in order of depth.
     let oiHist: CoinData["oiHist"] = null;
-    for (const [venue, get] of [
-      ["binance", () => binanceOiHistory(coin, 168, f)],
-      ["bybit", () => bybitOiHistory(coin, 168, f)],
-      ["okx", () => okxOiHistory(coin, bars, f)],
-    ] as Array<[Venue, () => Promise<{ t: number; oi: number }[]>]>) {
-      if ((venue === "binance" && !bin.ok) || (venue === "bybit" && !byb.ok)) continue;
+    const rel = relay.get(coin);
+    const fed = feedOf(coin);
+    // `use`: whether to try it. Direct venues while they answer this host; perps-relay (BTC, ETH) or the Fly feed (the
+    // rest) only when Binance refused it.
+    const routed = !bin.ok;
+    for (const [venue, get, use] of [
+      ["binance", () => binanceOiHistory(coin, 168, f), bin.ok],
+      ["binance", async () => relayOiCoins(rel!, (t) => closeAtOrBefore(bars, t)), routed && !!rel],
+      [fed.oi1h?.venue ?? "binance", async () => fed.oi1h!.points, routed && !!fed.oi1h],
+      ["bybit", () => bybitOiHistory(coin, 168, f), byb.ok],
+      ["okx", () => okxOiHistory(coin, bars, f), true],
+    ] as Array<[Venue, () => Promise<{ t: number; oi: number }[]>, boolean]>) {
+      if (!use) continue;
       const r = await settle(get());
       if (r.ok && r.value.length >= 6) {
         oiHist = { venue, points: r.value };
@@ -162,6 +190,11 @@ export async function scan(
       const q = byb.value.get(bybitSymbol(coin));
       if (q) funding.push(q);
     }
+    if (rel) for (const q of relayFunding(rel)) if ((q.venue === "binance" && !bin.ok) || (q.venue === "bybit" && !byb.ok)) funding.push(q);
+    for (const v of ["binance", "bybit"] as const) {
+      const apr = fed.funding?.[v]?.apr;
+      if (apr != null && (v === "binance" ? !bin.ok : !byb.ok)) funding.push({ venue: v, apr, rate: (apr / 100 / 365 / 24) * 8, intervalH: 8 });
+    }
     const [okf, liq] = await Promise.all([settle(okxFunding(coin, f)), settle(okxLiquidations(coin, ctx.mark, f, now))]);
     if (okf.ok) {
       funding.push(okf.value);
@@ -176,15 +209,24 @@ export async function scan(
 
   // The 4h compression read plus live venue volume: an evidence line on BTC and ETH ideas, never a block or a weight.
   const volatility = opts.regime === false ? undefined : await readVolatility(VOL_COINS.filter((c) => byCoin.has(c)), f, now, venues);
+  // The Perps Tape read for BTC and ETH and the movers screen (src/tape/): evidence beside the squeeze line, cached in
+  // process per timeframe. Never a block or a weight.
+  const tape = opts.regime === false ? undefined : await tapeSnapshot({ fetch: f, now, env: opts.env ?? {} });
+  if (tape) venues.tape = Object.keys(tape.reads).length ? (Object.keys(tape.gaps).length ? `partial (${Object.entries(tape.gaps).map(([c, g]) => `${c}: ${g[0]}`)[0]})` : "ok") : `unread (${Object.values(tape.gaps)[0]?.[0] ?? "no data"})`;
 
   const sizeDecimals = Object.fromEntries(universe.map((c) => [c, byCoin.get(c)!.szDecimals]).filter(([, v]) => v != null)) as Record<string, number>;
-  const report: Report = { generatedAt: new Date(now).toISOString(), venues, universe, sizeDecimals, ideas: [], watch: [], signals: {}, features: {}, regime, ...(volatility ? { volatility } : {}) };
+  const report: Report = { generatedAt: new Date(now).toISOString(), venues, universe, sizeDecimals, ideas: [], watch: [], signals: {}, features: {}, regime, ...(volatility ? { volatility } : {}), ...(tape && tape.lines.length ? { tape: { at: new Date(tape.at).toISOString(), lines: tape.lines } } : {}) };
   const ns = opts.narratives?.list ?? [];
   if (opts.narratives) venues.narratives = opts.narratives.note;
   // Narratives annotate an idea and change nothing else about it: a bias on the setup, never a filter or a weight.
   const withNarratives = (i: Idea, fundingApr: number): Idea => {
     const n = ns.length ? tagIdea(i, ns, fundingApr) : null;
     return n ? { ...i, narratives: n } : i;
+  };
+  // The tape's short form after the squeeze line on a BTC or ETH idea.
+  const withTape = (i: Idea): Idea => {
+    const t = tape?.reads[i.coin];
+    return t ? { ...i, evidence: i.evidence ? `${i.evidence}; ${tapeBrief(t)}` : tapeBrief(t) } : i;
   };
   const next: State = { hlOi: { ...prev.hlOi }, sent: prev.sent, ...(cycle ? { cycle } : {}) };
   const candidates: Idea[] = [];
@@ -197,7 +239,7 @@ export async function scan(
     next.hlOi[d.coin] = { t: now, oi: d.ctx.oi };
     // The regime reweights every idea before the best one per coin is chosen, so location can change the pick.
     const best = bestIdea(buildIdeas(d.coin, feats, sigs, cfg).map((i) => (regime ? applyRegime(i, regime) : i)), cfg);
-    if (best) candidates.push(withNarratives(volatility ? withEvidence(best, volatility, feats) : best, feats.fundingApr));
+    if (best) candidates.push(withNarratives(withTape(volatility ? withEvidence(best, volatility, feats) : best), feats.fundingApr));
   }
 
   const picked = selectIdeas(candidates, (c) => report.features[c]?.atr1h ?? 0, prev.sent, now, cfg);

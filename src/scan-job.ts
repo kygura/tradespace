@@ -21,6 +21,7 @@ import { bridgeIdeaNarratives } from "./thesis/bridge.ts";
 import { ThesisStore } from "./thesis/store.ts";
 import type { Report } from "./types.ts";
 import { appendItems, deskItem, type QueuedSignal } from "./watch/queue.ts";
+import { createCexFeedReader } from "./watch/cexfeed.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -58,7 +59,8 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     const state: State = { ...emptyState(), ...(raw ?? {}) };
     const cycle = env.CYCLE?.trim().toLowerCase() !== "off";
     const narratives = await (deps.narrativesFn ?? loadNarratives)(env, f).catch((e) => ({ list: [], note: `failed (${e instanceof Error ? e.message : String(e)})` }));
-    const run = await (deps.scanFn ?? scan)({ config: DEFAULT_CONFIG, state, cycle, env, fetch: f, now, narratives });
+    // Binance and Bybit refuse Vercel's US address: the coins perps-relay does not serve read the Fly feed (read only).
+    const run = await (deps.scanFn ?? scan)({ config: DEFAULT_CONFIG, state, cycle, env, fetch: f, now, narratives, cexFeed: createCexFeedReader(kv, env) });
     const report = run.report;
     const log: string[] = [`scan: ${report.ideas.length} idea(s), ${report.watch.length} on watch`];
 

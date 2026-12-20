@@ -115,3 +115,29 @@ export function freshFrom(feed: CexFeed | null, coin: string, now: number, maxAg
 }
 
 export const feedMaxAgeMs = (env: Record<string, string | undefined>): number => (parseTimeframe(env.RADAR_FEED_MAX_AGE?.trim() || "15m") ?? 15) * 60_000;
+
+/** A read-only reader of the feed for hosts that are not the watch (the scan on Vercel and in the desk): the document at
+ * most once per RADAR_FEED_MAX_AGE, the hourly series only when the document's `oi1hAt` moved since the last read.
+ * Null when the store has none or cannot be read. Never throws. */
+export function createCexFeedReader(kv: { get(key: string): Promise<unknown> }, env: Record<string, string | undefined> = {}): (now: number) => Promise<CexFeed | null> {
+  const every = feedMaxAgeMs(env);
+  let doc: CexFeed | null = null;
+  let docAt = 0;
+  let hourly: CexFeedHourly | null = null;
+  return async (now: number) => {
+    if (doc && now - docAt < every && now >= docAt) return mergeFeed(doc, hourly);
+    try {
+      const v = await kv.get(CEX_FEED_KEY);
+      if (!isCexFeed(v)) return null;
+      if (v.oi1hAt && hourly?.at !== v.oi1hAt) {
+        const h = await kv.get(CEX_FEED_1H_KEY).catch(() => null);
+        if (isCexFeedHourly(h)) hourly = h;
+      }
+      doc = v;
+      docAt = now;
+      return mergeFeed(v, hourly);
+    } catch {
+      return doc ? mergeFeed(doc, hourly) : null;
+    }
+  };
+}

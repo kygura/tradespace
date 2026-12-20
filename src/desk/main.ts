@@ -43,6 +43,7 @@ import type { AlertSink, DeskAccount } from "./types.ts";
 import { crowdGate, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
 import { tfEnv } from "../timeframe.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
+import { createCexFeedReader } from "../watch/cexfeed.ts";
 import { positionAlerts, positionWatch, watchedPositions, type PositionWatch } from "./position-alerts.ts";
 
 type Env = Record<string, string | undefined>;
@@ -63,6 +64,9 @@ export function liveMarket(env: Env, cfg: Pick<LoopConfig, "scanMin">, coins: st
   let cached: Radar | null = null;
   let state: State = emptyState();
   const kv = env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL ? kvFromEnv(env) : null;
+  // Binance and Bybit refuse Ample's US address: the scan reads the Fly feed for the coins perps-relay does not serve,
+  // cached between scans (src/watch/cexfeed.ts createCexFeedReader).
+  const cexFeed = kv ? createCexFeedReader(kv, env) : null;
   // The queue is read again only when its version moved since the last read (one small command otherwise).
   let seen: { version: number; list: RadarSignal[] } | null = null;
   const signals = async (): Promise<RadarSignal[]> => {
@@ -81,9 +85,9 @@ export function liveMarket(env: Env, cfg: Pick<LoopConfig, "scanMin">, coins: st
     async radar() {
       if (cached && now() - cached.at < cfg.scanMin * 60_000) return cached;
       const narratives = await loadNarratives(env).catch(() => undefined);
-      const r = await scan({ coins, env, state, now: now(), narratives });
+      const r = await scan({ coins, env, state, now: now(), narratives, ...(cexFeed ? { cexFeed } : {}) });
       state = r.state;
-      cached = { at: now(), universe: r.report.universe, ideas: r.report.ideas, features: r.report.features, signals: await signals() };
+      cached = { at: now(), universe: r.report.universe, ideas: r.report.ideas, features: r.report.features, signals: await signals(), ...(r.report.tape ? { tape: r.report.tape.lines } : {}) };
       return cached;
     },
   };
