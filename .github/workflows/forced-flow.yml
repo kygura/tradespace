@@ -1,0 +1,58 @@
+name: forced-flow
+
+# Forced-flow events (backtest/flow-replay/events.ts): OI flushes, cascades, climaxes, funding and basis extremes,
+# ranked by rarity and payoff against an ordinary hour, on Binance public data since Dec 2021. BTC, ETH and SOL are the
+# core; XRP, DOGE, ZEC and HYPE are an out-of-sample check. Public files only, no secret. Results land in the job
+# summary, the "forced-flow" artifact and, on any branch but main, a commit of backtest/flow-replay/results/.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-102r43]
+    paths: [backtest/flow-replay/events.ts, .github/workflows/forced-flow.yml]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: forced-flow
+  cancel-in-progress: true
+
+jobs:
+  events:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Download Binance public data
+        env:
+          SYMS: BTCUSDT ETHUSDT SOLUSDT XRPUSDT DOGEUSDT ZECUSDT HYPEUSDT
+          START: 2021-12
+        run: bash backtest/flow-replay/fetch.sh "$RUNNER_TEMP/ff-data"
+      - name: Events
+        run: bun run backtest/flow-replay/events.ts "$RUNNER_TEMP/ff-data" ff-out BTC,ETH,SOL XRP,DOGE,ZEC,HYPE | tee ff-out.log
+      - name: Summary
+        if: always()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          head -c 60000 ff-out.log >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Commit results to the branch
+        if: always() && github.ref != 'refs/heads/main'
+        run: |
+          mkdir -p backtest/flow-replay/results
+          cp ff-out/events.json backtest/flow-replay/results/ 2>/dev/null || exit 0
+          gzip -c ff-out/events.csv > backtest/flow-replay/results/events.csv.gz 2>/dev/null || true
+          grep -c . "$RUNNER_TEMP/ff-data/missing.txt" > backtest/flow-replay/results/events-missing-count.txt 2>/dev/null || true
+          git config user.name "forced-flow"
+          git config user.email "forced-flow@users.noreply.github.com"
+          git add backtest/flow-replay/results
+          git commit -m "forced-flow: results of run ${{ github.run_id }}" || exit 0
+          git pull --rebase origin "${GITHUB_REF#refs/heads/}" || true
+          git push origin "HEAD:${GITHUB_REF#refs/heads/}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: forced-flow
+          path: ff-out/
+          retention-days: 14

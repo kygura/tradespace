@@ -1,22 +1,25 @@
 #!/usr/bin/env bash
 # Binance public data (data.binance.vision) for the flow replay: USD-M perp 15m klines with taker volume, spot 15m klines,
 # perp metrics (5m open interest) and funding settlements, BTC ETH SOL, Jan 2024 to the last full month.
-# Usage: fetch.sh <out-dir>
+# Usage: [SYMS="BTCUSDT ETHUSDT"] [START=2024-01] fetch.sh <out-dir>
 set -euo pipefail
 OUT="${1:?out dir}"
 mkdir -p "$OUT"
 BASE=https://data.binance.vision/data
-SYMS="BTCUSDT ETHUSDT SOLUSDT"
+SYMS="${SYMS:-BTCUSDT ETHUSDT SOLUSDT}"
+export START="${START:-2024-01}"
 months() { python3 - <<'PY'
 import datetime as d
-t=d.date.today().replace(day=1); m=d.date(2024,1,1)
+import os
+t=d.date.today().replace(day=1); y,mo=map(int,os.environ['START'].split('-')); m=d.date(y,mo,1)
 while m<t:
     print(m.strftime('%Y-%m')); m=(m.replace(day=28)+d.timedelta(days=4)).replace(day=1)
 PY
 }
 days() { python3 - <<'PY'
 import datetime as d
-t=d.date.today()-d.timedelta(days=2); x=d.date(2024,1,1)
+import os
+t=d.date.today()-d.timedelta(days=2); y,mo=map(int,os.environ['START'].split('-')); x=d.date(y,mo,1)
 while x<=t:
     print(x.isoformat()); x+=d.timedelta(days=1)
 PY
