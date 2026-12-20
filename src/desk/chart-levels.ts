@@ -21,7 +21,7 @@ import type { ForcedFlow } from "../watch/forced.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import type { Cluster } from "../watch/types.ts";
 import { LIVE_STATES, readInbox, type ManualSetup } from "./inbox.ts";
-import { SETUPS_KEY, type SetupEntry } from "./setups.ts";
+import { readSetupsSince, type SetupEntry } from "./setups.ts";
 import type { Side } from "./types.ts";
 
 export const LEVEL_KINDS = ["entry", "stop", "tp", "liq", "stops"] as const;
@@ -90,6 +90,8 @@ export interface LevelsInput {
 }
 
 const LOG_WINDOW_DEFAULT = "1d";
+/** How far back the chart reads the log at least (a log entry with an expiry may outlive the window): two days. */
+const LIVE_LOG_MIN = parseTimeframe("2d")!;
 const pct = (x: number | null) => (x == null ? "unknown" : `${Math.round(x * 1000) / 10}%`);
 const good = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x > 0;
 
@@ -222,13 +224,14 @@ export async function readLevels(kv: Kv, args: Record<string, unknown>, now = Da
   if (!/^[A-Z0-9:._-]{1,24}$/i.test(coin)) throw new InputError("coin: a coin symbol, e.g. BTC");
   const window = typeof args.window === "string" && args.window.trim() ? args.window.trim() : undefined;
   if (window && parseTimeframe(window) == null) throw new InputError("window: a timeframe, e.g. 4h or 1d");
-  const [doc, log, stops, forced] = await Promise.all([
+  // Only the live log entries matter, and they lapse within a day or two (the log is newest first): read the newest 50,
+  // and up to 100 only when all 50 are newer than the window or two days, whichever is longer.
+  const windowMin = Math.max(parseTimeframe(window ?? LOG_WINDOW_DEFAULT) ?? 0, LIVE_LOG_MIN);
+  const [doc, entries, stops, forced] = await Promise.all([
     readInbox(kv),
-    // The newest 100 entries hold every live one: the log is newest first and entries lapse within a day or two.
-    kv.list(SETUPS_KEY, 100),
+    readSetupsSince(kv, now - windowMin * 60_000, { first: 50, cap: 100 }),
     kv.get("stops:latest") as Promise<StopsDoc | null>,
     readForcedMap(kv),
   ]);
-  const entries = log.filter((x): x is SetupEntry => !!x && typeof x === "object" && typeof (x as SetupEntry).coin === "string" && typeof (x as SetupEntry).id === "string");
   return assembleLevels({ coin, now, inbox: doc.items, log: entries, stops, forced, logWindow: window });
 }

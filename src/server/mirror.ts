@@ -1,6 +1,6 @@
 // The monolith keeps nothing on disk that matters: the files its loops write (the watch's state, the desk's spend
 // ledger, thesis and journal) are copied to the shared store, and a fresh host takes them back before the loops start.
-// The desk's ledger mirrors itself on every save (`desk:state:<id>`, src/desk/ledger.ts); hydrateLedger restores it.
+// The desk's ledger mirrors itself on every real change, marks alone at most every 5m (`desk:state:<id>`, src/desk/ledger.ts); hydrateLedger restores it.
 // Everything else the scan and the journal keep is in the store already (scan:state, the signal queue, the journal).
 //
 // Files are pushed when their content changed (a hash), on a timer and after every owner command. A file newer on

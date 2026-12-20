@@ -8,7 +8,7 @@
 //     policy takes it from there), and a high one against the coin's BIAS in the LTF document asks for an early LTF
 //     rewrite (desk:frame:ltf:early, src/desk/frames.ts).
 import type { Kv } from "../journal/store.ts";
-import { earlyKey, readFrame, type EarlyRequest } from "../desk/frames.ts";
+import { readFrame, writeEarly, type EarlyRequest } from "../desk/frames.ts";
 import { parseBias } from "../desk/levels.ts";
 import { appendItems, deskItem, type QueuedSignal } from "../watch/queue.ts";
 import type { OnchainConfig, OnchainMode } from "./config.ts";
@@ -50,7 +50,7 @@ export async function earlyLtf(kv: Kv, a: Alert, mode: OnchainMode, cfg: Onchain
   const bias = doc ? parseBias([doc.markdown], baseCoin(a.coin)) : null;
   if (!bias || bias === "flat" || bias === a.side) return null;
   const req: EarlyRequest = { at: new Date(now).toISOString(), id: a.id, reason: `on-chain ${a.side} against the ${bias} bias: ${alertText(a)}` };
-  await kv.set(earlyKey("ltf"), req);
+  await writeEarly(kv, "ltf", req);
   return req;
 }
 

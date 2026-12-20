@@ -8,7 +8,7 @@ import { DEFAULT_GUARDS, type DeskCtx, type Radar } from "../src/desk/tools.ts";
 import type { DeskAccount, Ticket } from "../src/desk/types.ts";
 import type { Bar } from "../src/types.ts";
 import { MemoryKv } from "../src/journal/store.ts";
-import { addSetup, annotateSetup, changeSetup, deadBy, freshRead, newSetup, updateSetup, readInbox, readSetupWrite, setMode, SetupError, type ManualSetup } from "../src/desk/inbox.ts";
+import { addSetup, annotateSetup, changeSetup, deadBy, freshRead, INBOX_STATE_KEY, newSetup, updateSetup, readInbox, readSetupWrite, setMode, SetupError, type ManualSetup } from "../src/desk/inbox.ts";
 import { codeGate, llmDecider, rulesCfg, rulesDecider, type DeciderInput } from "../src/desk/decider.ts";
 import { inboxCfg, liveRecheck, runInbox, type InboxDeps, type Wake } from "../src/desk/inbox-run.ts";
 import { SETUP_TOOLS, ROUTINE_KEY_ID } from "../src/agent/setup-tools.ts";
@@ -310,6 +310,25 @@ describe("runInbox", () => {
     f.deps.ctx.now = () => NOW + 60 * 60_000; // 04:00, no new slot
     await runInbox(f.deps, f.mids);
     expect(review()).toHaveLength(2);
+  });
+  test("desk:inbox:state is read once per process, then kept in memory; a fresh process reads it again", async () => {
+    const f = fixture({ mid: 120_000 });
+    let stateReads = 0;
+    const get = f.kv.get.bind(f.kv);
+    f.kv.get = async (k: string) => (k === INBOX_STATE_KEY && stateReads++, get(k));
+    await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "you", taken }));
+    for (let i = 0; i < 4; i++) await runInbox(f.deps, f.mids);
+    expect(stateReads).toBe(1);
+    expect(f.wakes.filter((w) => w.detail.type === "setup_review")).toHaveLength(1);
+    const written = (await get(INBOX_STATE_KEY)) as { lastReviewWakeAt: string | null };
+    expect(written.lastReviewWakeAt).not.toBeNull();
+    // A restarted desk (a new store client here) reads the state once and does not wake the review again this slot.
+    const g = fixture({ mid: 120_000 });
+    await g.kv.set(INBOX_STATE_KEY, written);
+    await addSetup(g.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "you", taken }));
+    await runInbox(g.deps, g.mids);
+    await runInbox(g.deps, g.mids);
+    expect(g.wakes.filter((w) => w.detail.type === "setup_review")).toHaveLength(0);
   });
 });
 

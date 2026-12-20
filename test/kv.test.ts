@@ -99,6 +99,25 @@ for (const [name, make] of stores)
   });
 
 for (const [name, make] of stores)
+  describe(`Kv incr (${name})`, () => {
+    test("counts from 0, returns the new total, reads back with get(), never expires", async () => {
+      let t = 1000;
+      const kv = make(() => t);
+      expect(await kv.incr("v")).toBe(1);
+      expect(await kv.incr("v")).toBe(2);
+      expect(await kv.get("v")).toBe(2);
+      t += 365 * 86_400_000;
+      expect(await kv.get("v")).toBe(2);
+    });
+
+    test("concurrent increments are not lost", async () => {
+      const kv = make(() => 1000);
+      await Promise.all(Array.from({ length: 10 }, () => kv.incr("v")));
+      expect(await kv.get("v")).toBe(10);
+    });
+  });
+
+for (const [name, make] of stores)
   describe(`Kv compare-and-set (${name})`, () => {
     test("an absent key is version 0; each write moves the version by one; a stale version is refused", async () => {
       const kv = make(() => 1000);

@@ -5,8 +5,8 @@
 // Propr account's approval mode (src/exec/approvals.ts) the executor proposes instead, and the owner's approval
 // (POST /api/propr/proposals/:id/approve, password session only) runs it again for that one idea.
 //
-// No timers: the Propr read (every 60 s at most) and the regime read (hourly) run when the page asks for its state and
-// they're due, and their results are kept in the store, so a cold instance starts from the last read.
+// No timers: the Propr read (every 5 minutes at most, JOURNAL_PROPR_SYNC) and the regime read (hourly) run when the page
+// asks for its state and they're due, and their results are kept in the store, so a cold instance starts from the last read.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { deskAccountsFor, readDeskBalances } from "../desk/balances.ts";
 import type { DeskAccount } from "../desk/types.ts";
@@ -23,7 +23,7 @@ import { NO_RESEARCH, checkPlan, parsePlanInput, type Plan, type PlanChecks, typ
 import { stopValid } from "./plan-math.ts";
 import { applyStops, cooldownView, emptyCooldown, readCooldown, recordStopOuts, type CooldownDoc } from "./cooldown.ts";
 import { cleanDeskSettings, executorSettings, fetchDeskSettings, mergeSettings } from "../feed.ts";
-import { ProposalStore, approvalOutcome, claimProposal, finishProposal, tradeMode } from "../exec/approvals.ts";
+import { PROPOSALS_KEY, ProposalStore, approvalOutcome, claimProposal, finishProposal, tradeMode } from "../exec/approvals.ts";
 import { runExecutor } from "../exec/execute.ts";
 import { readRuns, type FeedRow } from "./today.ts";
 import { LlmCapError } from "../llm-guard.ts";
@@ -61,11 +61,14 @@ import { ackSignalIds } from "../verdicts/ack.ts";
 import { gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { readCalibration } from "../verdicts/calibration.ts";
 import { forcedRead } from "../watch/forced-store.ts";
-import { listSignals } from "../watch/queue.ts";
+import { listSignals, QUEUE_KEY } from "../watch/queue.ts";
 import { wakeConfig } from "../watch/wake.ts";
-import { frameCadence, readFrames, readSources } from "../desk/frames.ts";
+import { frameCadence, framesDeadline, framesVersion, readFrames, readSources } from "../desk/frames.ts";
+import { buildId, nextAfter, notModified, queryPart, withEtag } from "./etag.ts";
+import { readdir } from "node:fs/promises";
 import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
 import { readSetups } from "../desk/setups.ts";
+import { parseTimeframe, tfEnv } from "../timeframe.ts";
 import { readLevels } from "../desk/chart-levels.ts";
 import { gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { SETUP_TOOLS } from "../agent/setup-tools.ts";
@@ -167,6 +170,17 @@ function toDraft(b: Record<string, unknown>): { draft: Draft | null; filled: Rec
   return { draft: { account, pair, side, entry: entry!, stop, target, risk_pct: filled.risk_pct, leverage: filled.leverage }, filled, missing };
 }
 
+/** journal:meta and the journal as freshen() last read or wrote them (src/journal/app.ts fullState). */
+type Fresh = { meta?: Meta; d?: JournalData };
+
+/** How often the page's state poll reads Propr, in ms: JOURNAL_PROPR_SYNC, a timeframe (5m, 10m; at most 10m, since the
+ * live block shows a read for 10 minutes); else the old JOURNAL_PROPR_SYNC_SECONDS (30 at least); else 5m. */
+export function proprSyncMs(env: Env, warn?: (m: string) => void): number {
+  const secs = Number(env.JOURNAL_PROPR_SYNC_SECONDS?.trim() || NaN);
+  const def = Number.isFinite(secs) && secs > 0 ? Math.max(30, secs) / 60 : parseTimeframe("5m")!;
+  return Math.round(tfEnv(env, ["JOURNAL_PROPR_SYNC"], def, 0.5, parseTimeframe("10m")!, warn) * 60_000);
+}
+
 export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const { env, journal } = deps;
   const readP = deps.readProprFn ?? readPropr;
@@ -178,7 +192,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const WAIT = deps.waitMs ?? 8000;
   const PASSWORD = appPassword(env);
   const proprOn = !!env.PROPR_API_KEY?.trim();
-  const SYNC_MS = Math.max(30, Number(env.JOURNAL_PROPR_SYNC_SECONDS) || 60) * 1000;
+  const SYNC_MS = proprSyncMs(env);
   const research = new ResearchStore(journal.kv);
   const deskAccounts = deps.deskAccounts ?? deskAccountsFor(env);
   const intel = new IntelStore(journal.kv);
@@ -284,66 +298,108 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     const { accounts, error } = deskAccounts();
     return { accounts: await readDeskBalances(journal.kv, accounts), error };
   }
-  async function fullState() {
-    const d = await journal.read();
-    const [cd, note, review, theses, desk] = await Promise.all([reconcile(d), research.latest("note").catch(() => null), research.latest("review").catch(() => null), thesesNow(d), deskBalances()]);
-    return { ...state(d, await journal.meta(), cd, theses), desk, research: { enabled: researchOn, note, review } };
+  /** The page's whole state. `pre`: journal:meta and the journal as freshen() just read or wrote them, so a poll reads
+   * each once; whatever is missing is read here. */
+  async function fullState(pre: Fresh = {}) {
+    const d = pre.d ?? (await journal.read());
+    const [cd, heads, theses, desk, meta] = await Promise.all([reconcile(d), research.heads().catch(() => ({ note: null, review: null })), thesesNow(d), deskBalances(), pre.meta ?? journal.meta()]);
+    return { ...state(d, meta, cd, theses), desk, research: { enabled: researchOn, note: heads.note, review: heads.review } };
   }
 
   // ---------- Propr and regime reads, when due ----------
 
+  // What this instance's own sync and regime reads last wrote, so the request that waited for them answers from that
+  // instead of reading the store again. `writes` counts them; a request takes only what was written after it began.
+  let writes = 0;
+  const wrote: { meta?: { seq: number; m: Meta }; doc?: { seq: number; d: JournalData } } = {};
+  const sawMeta = (m: Meta) => void (wrote.meta = { seq: ++writes, m });
+  const sawDoc = (d: JournalData) => void (wrote.doc = { seq: ++writes, d });
+
+  /** `meta0`: journal:meta as the caller just read it (freshen), so it isn't read again. journal:meta is written once
+   * per sync, because the sync's own times in it are what make the next one due. */
   let syncing: Promise<void> | null = null;
-  function syncPropr(): Promise<void> {
+  function syncPropr(meta0?: Meta): Promise<void> {
     if (!proprOn) return Promise.resolve();
     if (syncing) return syncing;
     syncing = (async () => {
       const now = Date.now();
       try {
         const r = await readP(env, now, fillsSince((await journal.read()).trades, now));
-        const meta = await journal.meta();
-        meta.propr = { ...meta.propr, live: r.live, at: now };
-        const res = await journal.update((d) =>
-          mergePositions(d.trades, r.positions, r.fills, r.live.startingBalance, now, (t) => {
+        const base = meta0 ?? (await journal.meta());
+        const meta: Meta = { ...base, propr: { ...base.propr, live: r.live, at: now } };
+        const seen: { d?: JournalData } = {};
+        const res = await journal.update((d) => {
+          seen.d = d;
+          return mergePositions(d.trades, r.positions, r.fills, r.live.startingBalance, now, (t) => {
             const g = gateFor(d, meta, { account: "propr", pair: t.pair, side: t.side, entry: t.entry!, stop: t.stop, target: t.target, risk_pct: t.risk_pct, leverage: t.leverage }, now);
             const s = stamp(g, "propr", false, "propr-sync", now);
             return { ...s, override: s.verdict === "block" };
-          }),
-        );
-        await journal.updateMeta((m) => void (m.propr = { live: r.live, at: now, triedAt: now, error: null, last: res }));
-        if (res.closed.length) await reconcile(await journal.read(), now);
+          });
+        });
+        if (seen.d) sawDoc(seen.d);
+        const after: { m?: Meta } = {};
+        await journal.updateMeta((m) => {
+          m.propr = { live: r.live, at: now, triedAt: now, error: null, last: res };
+          after.m = m;
+        });
+        if (after.m) sawMeta(after.m);
+        if (res.closed.length) await reconcile(seen.d ?? (await journal.read()), now);
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        await journal.updateMeta((m) => void (m.propr = { ...m.propr, triedAt: now, error: msg })).catch(() => {});
+        const after: { m?: Meta } = {};
+        await journal
+          .updateMeta((m) => {
+            m.propr = { ...m.propr, triedAt: now, error: msg };
+            after.m = m;
+          })
+          .then(() => after.m && sawMeta(after.m))
+          .catch(() => {});
       }
     })().finally(() => (syncing = null));
     return syncing;
   }
 
   let reading: Promise<void> | null = null;
-  function refreshRegime(): Promise<void> {
+  function refreshRegime(meta0?: Meta): Promise<void> {
     if (reading) return reading;
-    reading = journal
-      .meta()
+    const after: { m?: Meta } = {};
+    reading = (meta0 ? Promise.resolve(meta0) : journal.meta())
       .then(async (meta) => {
         // The scheduled scan keeps its own cycle cache in the store; use whichever is newer, so one fetch a day serves both.
         const scanned = ((await journal.kv.get("scan:state").catch(() => null)) as { cycle?: CycleCache } | null)?.cycle;
         return readR(env, Date.now(), newerCache(meta.regime?.cycle, scanned));
       })
-      .then((c) => journal.updateMeta((m) => void (m.regime = c.m || !m.regime?.m ? c : { ...m.regime, error: c.error, cycle: c.cycle ?? m.regime.cycle })))
+      .then((c) =>
+        journal.updateMeta((m) => {
+          m.regime = c.m || !m.regime?.m ? c : { ...m.regime, error: c.error, cycle: c.cycle ?? m.regime.cycle };
+          after.m = m;
+        }),
+      )
+      .then(() => void (after.m && sawMeta(after.m)))
       .catch(() => {})
       .finally(() => (reading = null));
     return reading;
   }
 
-  /** Start whatever is due and wait for it a few seconds; past that, answer with the last reads. */
-  async function freshen(forcePropr = false) {
+  /** Start whatever is due and wait for it a few seconds; past that, answer with the last reads. Returns journal:meta,
+   * and the journal when a sync wrote it, for fullState(); when the jobs outlast the wait it returns nothing, so
+   * fullState() reads what they have written by then. */
+  async function freshen(forcePropr = false): Promise<Fresh> {
     const now = Date.now();
+    const since = writes;
     const meta = await journal.meta();
     const jobs: Promise<void>[] = [];
-    if (regimeStale(meta.regime, now)) jobs.push(refreshRegime());
+    if (regimeStale(meta.regime, now)) jobs.push(refreshRegime(meta));
     const last = Math.max(meta.propr.at ?? 0, meta.propr.triedAt ?? 0);
-    if (proprOn && (forcePropr || now - last > SYNC_MS)) jobs.push(syncPropr());
-    if (jobs.length) await Promise.race([Promise.all(jobs), new Promise((r) => setTimeout(r, forcePropr ? WAIT * 2 : WAIT))]);
+    if (proprOn && (forcePropr || now - last > SYNC_MS)) jobs.push(syncPropr(meta));
+    if (!jobs.length) return { meta };
+    let done = false;
+    const all = Promise.all(jobs).then(() => void (done = true));
+    await Promise.race([all, new Promise((r) => setTimeout(r, forcePropr ? WAIT * 2 : WAIT))]);
+    if (!done) return {};
+    const m = wrote.meta && wrote.meta.seq > since ? wrote.meta.m : meta;
+    const d = wrote.doc && wrote.doc.seq > since ? wrote.doc.d : undefined;
+    return { meta: m, d };
   }
 
   // ---------- HTTP ----------
@@ -469,10 +525,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     if (!path.startsWith("/api/")) return bad("Not found: this server only answers /api/*", 404);
     if (method !== "GET" && !sameOrigin(req)) return bad("Cross-origin write refused", 403);
 
-    if (method === "GET" && path === "/api/state") {
-      await freshen();
-      return json(await fullState());
-    }
+    if (method === "GET" && path === "/api/state") return json(await fullState(await freshen()));
 
     // ---------- Agent keys (src/core/auth.ts): the same create, list and revoke as `bun run agent key`, from the page ----------
     // His password session only. The plain key is in the create answer once and never stored or logged; a key that can
@@ -525,15 +578,22 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     // ---------- Propr approvals: orders the executor proposed in approval mode (src/exec/approvals.ts) ----------
 
     if (method === "GET" && path === "/api/propr/proposals") {
+      // Conditional (src/journal/etag.ts): the queue's version (read before the queue) and the trade mode the desk
+      // settings give; valid until the next pending proposal expires.
       const now = Date.now();
-      const desk = await fetchDeskSettings(journal.kv);
+      const [ver, desk] = await Promise.all([journal.kv.version(PROPOSALS_KEY), fetchDeskSettings(journal.kv)]);
       const accountId = env.PROPR_ACCOUNT_ID?.trim() || null;
+      const mode = desk.readable ? tradeMode(mergeSettings(env, desk.env), accountId) : "approval";
+      const tag = ["proposals", ver, mode, accountId, buildId(env)];
+      const hit = notModified(req, tag, now);
+      if (hit) return hit;
       const items = (await new ProposalStore(journal.kv).list(now)).map((p) => {
         if (p.source !== "executor") return p;
         const { features: _f, ...rest } = p;
         return rest;
       });
-      return json({ accountId, tradeMode: desk.readable ? tradeMode(mergeSettings(env, desk.env), accountId) : "approval", items });
+      const until = nextAfter(items.map((p) => (p.status === "pending" ? Date.parse(p.expires) : null)), now);
+      return withEtag(json({ accountId, tradeMode: mode, items }), tag, until);
     }
 
     const prm = /^\/api\/propr\/proposals\/([A-Za-z0-9-]+)\/(approve|reject)$/.exec(path);
@@ -865,8 +925,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
 
     if (method === "POST" && path === "/api/propr/sync") {
       if (!proprOn) return bad("PROPR_API_KEY is not set on the server");
-      await freshen(true);
-      return json({ state: await fullState() });
+      return json({ state: await fullState(await freshen(true)) });
     }
 
     // ---------- Branches: allocation strategies replayed on daily candles ----------
@@ -974,8 +1033,19 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const parts = path.split("/").slice(3).map(decodeURIComponent);
       try {
         // Without Vercel's rewrite parameter (pathOf), which the strict listing would refuse.
-        if (method === "GET" && parts.length === 0) return json(await ledger.list(Object.fromEntries([...new URL(req.url).searchParams].filter(([k]) => k !== "__path"))));
-        if (method === "GET" && parts.length === 2) return json(await ledger.read(parts[0], parts[1]));
+        // The reads are conditional (src/journal/etag.ts): the journal's and the ledger's versions, read before the
+        // documents; the legacy migration runs only on a miss, and only when the journal moved.
+        if (method === "GET" && parts.length === 0) {
+          const args = Object.fromEntries([...new URL(req.url).searchParams].filter(([k]) => k !== "__path"));
+          const { jv, parts: tag } = await ledger.listTag(args);
+          const t = [...tag, buildId(env)];
+          return notModified(req, t) ?? withEtag(json(await ledger.list(args, jv)), t);
+        }
+        if (method === "GET" && parts.length === 2) {
+          const { jv, parts: tag } = await ledger.readTag(parts[0], parts[1]);
+          const t = [...tag, buildId(env)];
+          return notModified(req, t) ?? withEtag(json(await ledger.read(parts[0], parts[1], jv)), t);
+        }
         if (method === "POST" && parts.length === 3 && parts[2] === "revise") {
           const r = await ledger.revise(parts[0], parts[1], await req.json().catch(() => null), "operator");
           return json(r, r.created ? 201 : 200);
@@ -991,7 +1061,14 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
 
     // ---------- Radar signals: the watch's queue (src/watch/queue.ts), the same calls as GET/POST /api/v1/signals ----------
 
-    if (path === "/api/signals" && method === "GET") return json(await listSignals(journal.kv, Object.fromEntries(new URL(req.url).searchParams), { cap: wakeConfig(env).attentionCap, ...(deps.server?.stale ? { stale: deps.server.stale() } : {}) }));
+    // Conditional (src/journal/etag.ts): the queue's version (one HGET, before the queue), the query, the UTC day, the
+    // stale line and the cap; a poll with nothing new answers 304 without reading the queue.
+    if (path === "/api/signals" && method === "GET") {
+      const cap = wakeConfig(env).attentionCap;
+      const stale = deps.server?.stale ? deps.server.stale() : undefined;
+      const tag = ["signals", await journal.kv.version(QUEUE_KEY), queryPart(req.url), new Date().toISOString().slice(0, 10), stale ?? null, cap, buildId(env)];
+      return notModified(req, tag) ?? withEtag(json(await listSignals(journal.kv, Object.fromEntries(new URL(req.url).searchParams), { cap, ...(stale !== undefined ? { stale } : {}) })), tag);
+    }
     if (path === "/api/signals/ack" && method === "POST") {
       try {
         const r = await ackSignalIds(journal.kv, ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>, Date.now(), { fetch: deps.agent?.fetch, env });
@@ -1018,10 +1095,20 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       return json({ heartbeat: hb ?? null, ageMin: age == null ? null : Math.round(age / 60_000), stale: age == null || age > 10 * 60_000 });
     }
     // The desk's HTF and LTF thesis documents (src/desk/frames.ts); the routine writes them through PUT /api/v1/frames/:frame.
+    // Conditional (src/journal/etag.ts): desk:frames:ver (one GET, bumped after every write), the cadence and the report
+    // files; valid until a document comes due or the source goes stale by time alone.
     if (path === "/api/frames" && method === "GET") {
       const now = Date.now();
-      const file = (await readReportDir(env.GLASSNODE_REPORTS_DIR?.trim() || REPORTS_DIR, now))[0] ?? null;
-      return json({ frames: await readFrames(journal.kv, frameCadence(env), now), sources: [newerSource((await readSources(journal.kv, now))[0], reportView(file, now))] });
+      const cadence = frameCadence(env);
+      const dir = env.GLASSNODE_REPORTS_DIR?.trim() || REPORTS_DIR;
+      const [ver, names] = await Promise.all([framesVersion(journal.kv), readdir(dir).catch(() => [] as string[])]);
+      const tag = ["frames", ver, cadence, [...names].sort(), buildId(env)];
+      const hit = notModified(req, tag, now);
+      if (hit) return hit;
+      const file = (await readReportDir(dir, now))[0] ?? null;
+      const frames = await readFrames(journal.kv, cadence, now);
+      const sources = [newerSource((await readSources(journal.kv, now))[0], reportView(file, now))];
+      return withEtag(json({ frames, sources }), tag, framesDeadline(frames, cadence, sources, now));
     }
     // The setups inbox (src/desk/inbox.ts): his plans and logged trades, the same tools as /api/v1/inbox. The desk loop
     // on Ample decides and routes; these routes only change the inbox. Switching an account to auto is his session's.

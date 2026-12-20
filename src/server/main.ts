@@ -37,7 +37,7 @@
 // 404), SCAN_ON_START=1, DESK_STATE_DIR (default state/desk), RADAR_STATE_DIR (the watch's, default state),
 // SERVER_SECRETS_FILE (owner secrets read at boot, default <DESK_STATE_DIR>/../secrets/secrets.enc),
 // SETUP_GRADES_DB (final setup grades, default <DESK_STATE_DIR>/grades.db),
-// SERVER_LEASES=off.
+// SERVER_LEASES=off, SERVER_LEASE_TTL (default 15m, 3m to 30m; renewed every third).
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, normalize } from "node:path";
 import { hostname } from "node:os";
@@ -57,14 +57,14 @@ import { setupPage } from "./setup-page.ts";
 import { TursoHistory, configureHistory } from "../history/turso.ts";
 import { backfillHistory } from "../history/backfill.ts";
 import { chainEveryMin, chainOn, chainTick } from "../chain/index.ts";
-import { guardClient, guardConfig, guardOn, guardTick } from "../guard/propr-guard.ts";
+import { guardClient, guardConfig, guardMemo, guardOn, guardTick } from "../guard/propr-guard.ts";
 import { LOOPS, OPT_IN_LOOPS, type LoopName } from "./lease.ts";
 import { createStops, historyOf, liqHistoryOf, stopsConfig, type LiqLatestCoin } from "../stops/loop.ts";
 import { StopStore } from "../stops/store.ts";
 import type { GradeCache } from "../desk/grade.ts";
 import { GradeStore, gradesDbPath } from "../desk/grade-store.ts";
 import { fileMirror, hydrateLedger, type FileMirror } from "./mirror.ts";
-import { slotLoop, staleLine, Supervisor, type LoopCtx, type LoopSpec } from "./supervisor.ts";
+import { LEASE_TTL_DEFAULT_MS, slotLoop, staleLine, Supervisor, type LoopCtx, type LoopSpec } from "./supervisor.ts";
 import { appPassword } from "../app-password.ts";
 
 type Env = Record<string, string | undefined>;
@@ -265,9 +265,11 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
       staleMs: (cfg.everyMin + 10) * 60_000,
       async run(ctx) {
         ctx.log(`propr guard: ${cfg.mode}, every ${cfg.everyMin}m`);
+        // Its state and the journal's gate doc stay in memory for this run (re-read from the store on the next run).
+        const memo = guardMemo();
         for (;;) {
           try {
-            ctx.ok(await guardTick({ kv, client, cfg, now: Date.now(), log: (m) => ctx.log(m), apiUrl: env.PROPR_API_URL }));
+            ctx.ok(await guardTick({ kv, client, cfg, now: Date.now(), log: (m) => ctx.log(m), apiUrl: env.PROPR_API_URL, memo }));
           } catch (e) {
             ctx.fail(e);
           }
@@ -316,7 +318,10 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     });
   }
 
-  const sup = new Supervisor(specs, { kv: leases ? kv : null, host, log: say });
+  // SERVER_LEASE_TTL: how long a loop's lease lasts (renewed every third of it, one store command each). Longer is fewer
+  // Upstash commands but a slower takeover after a crash (a clean stop gives the lease back at once).
+  const leaseTtlMs = tfEnv(env, ["SERVER_LEASE_TTL"], LEASE_TTL_DEFAULT_MS / 60_000, 3, 30) * 60_000;
+  const sup = new Supervisor(specs, { kv: leases ? kv : null, host, log: say, leaseTtlMs });
 
   const ownerHandle = async (req: Request, path: string): Promise<Response | null> => {
     if (!desk) return Response.json({ ok: false, text: loops.has("desk") ? `the desk is not set up: ${deskProblem}` : "the desk loop is off on this server (SERVER_LOOPS)" }, { status: 503 });

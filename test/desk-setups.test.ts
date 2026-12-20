@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setupDesk, ticketTakes } from "../src/desk/main.ts";
-import { readSetups, setupEntry, SETUPS_KEY, sourceOf, statusOf, type SetupEntry } from "../src/desk/setups.ts";
+import { readSetups, readSetupsSince, setupEntry, SETUPS_KEY, SETUPS_MAX, SETUPS_PAGE, sourceOf, statusOf, type SetupEntry } from "../src/desk/setups.ts";
 import { MemoryKv } from "../src/journal/store.ts";
 import { recordVerdicts, type VerdictRecord } from "../src/verdicts/record.ts";
 import { FORCED_KEY } from "../src/watch/forced-store.ts";
@@ -108,5 +108,61 @@ describe("setups log", () => {
     expect(statusOf("proposed")).toBe("ready");
     expect(statusOf("duplicate")).toBe("skipped");
     expect(statusOf("failed")).toBe("failed");
+  });
+});
+
+describe("reading the setups log in pages", () => {
+  const entry = (i: number, o: { status?: SetupEntry["status"]; accountId?: string } = {}): SetupEntry =>
+    ({ id: `e${i}`, at: new Date(NOW - i * MIN).toISOString(), coin: "BTC", side: "long", status: o.status ?? "dry", accountId: o.accountId ?? "propr-a", platform: "propr" }) as SetupEntry;
+  /** A store holding `n` entries (newest first, e0 newest) that records each list() size asked. */
+  async function store(n: number, make: (i: number) => SetupEntry = (i) => entry(i)) {
+    const kv = new MemoryKv(() => NOW);
+    await kv.set(SETUPS_KEY, Array.from({ length: n }, (_, i) => make(i)));
+    const sizes: number[] = [];
+    const list = kv.list.bind(kv);
+    kv.list = async (k: string, m: number) => (sizes.push(m), list(k, m));
+    return { kv, sizes };
+  }
+
+  test("enough matches in the first page: one read of 100, not the whole list", async () => {
+    const { kv, sizes } = await store(500);
+    const r = await readSetups(kv, { limit: 15 });
+    expect(sizes).toEqual([SETUPS_PAGE]);
+    expect(r.items.map((x) => x.id)).toEqual(Array.from({ length: 15 }, (_, i) => `e${i}`));
+    expect(r.more).toBe(true);
+    expect(r.total).toBe(100);
+  });
+
+  test("too few matches in the first page: reads on to the end, and says the list was read whole", async () => {
+    const { kv, sizes } = await store(500, (i) => entry(i, { status: i % 50 === 0 ? "refused" : "dry" }));
+    const r = await readSetups(kv, { status: "refused,skipped,failed", limit: 15 });
+    expect(sizes).toEqual([SETUPS_PAGE, SETUPS_MAX]);
+    expect(r.items.map((x) => x.id)).toEqual(["e0", "e50", "e100", "e150", "e200", "e250", "e300", "e350", "e400", "e450"]);
+    expect(r).toMatchObject({ total: 10, more: false });
+  });
+
+  test("a short list is one read; a comma list of statuses and the account filter still apply", async () => {
+    const { kv, sizes } = await store(30, (i) => entry(i, { status: i % 3 === 0 ? "ready" : i % 3 === 1 ? "dry" : "refused", accountId: i % 2 ? "propr-a" : "breakout-b" }));
+    const r = await readSetups(kv, { account: "propr-a", status: "ready,dry" });
+    expect(sizes).toEqual([SETUPS_PAGE]);
+    expect(r.items.every((x) => x.accountId === "propr-a" && (x.status === "ready" || x.status === "dry"))).toBe(true);
+    expect(r.items.length).toBe(10);
+    expect(r.more).toBe(false);
+  });
+
+  test("the ledger export's limit 500 reads the whole list in one go", async () => {
+    const { kv, sizes } = await store(500);
+    const r = await readSetups(kv, { limit: SETUPS_MAX });
+    expect(sizes).toEqual([SETUPS_MAX]);
+    expect(r).toMatchObject({ total: 500, more: false });
+  });
+
+  test("readSetupsSince: the newest 50, and up to the cap only when all 50 are newer than the cutoff", async () => {
+    const { kv, sizes } = await store(300); // one a minute
+    expect((await readSetupsSince(kv, NOW - 30 * MIN, { first: 50, cap: 100 })).length).toBe(50);
+    expect(sizes).toEqual([50]);
+    sizes.length = 0;
+    expect((await readSetupsSince(kv, NOW - 80 * MIN, { first: 50, cap: 100 })).length).toBe(100);
+    expect(sizes).toEqual([50, 100]);
   });
 });

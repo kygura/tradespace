@@ -107,13 +107,46 @@ export async function appendSetups(kv: Kv, items: SetupEntry[]): Promise<void> {
 
 const isEntry = (x: unknown): x is SetupEntry => !!x && typeof x === "object" && typeof (x as SetupEntry).id === "string" && typeof (x as SetupEntry).coin === "string";
 
+/** Entries read per step. A step re-reads from the newest end (Kv.list has no offset), so the second step goes straight
+ * to the cap: the usual read is one page, the worst case one page more than the whole list. */
+export const SETUPS_PAGE = 100;
+
+/** The newest entries until `enough` says so or the list (or `cap`) ends: `first`, then `cap`. `full`: the list was read
+ * to its end or the cap. */
+async function readNewest(kv: Kv, first: number, cap: number, enough: (xs: SetupEntry[]) => boolean): Promise<{ entries: SetupEntry[]; full: boolean }> {
+  let n = Math.min(cap, Math.max(1, first));
+  for (;;) {
+    const raw = await kv.list(SETUPS_KEY, n);
+    const entries = raw.filter(isEntry);
+    const full = raw.length < n || n >= cap;
+    if (full || enough(entries)) return { entries, full };
+    n = cap;
+  }
+}
+
 /** Newest first. `account`: a desk account id, or a platform ("breakout", "propr"); refusals before any account are
- * kept under every filter, since they apply to all. `status`: one status, or "all" (default). */
-export async function readSetups(kv: Kv, q: { account?: string; status?: string; limit?: number | string } = {}): Promise<{ items: SetupEntry[]; total: number }> {
-  const all = (await kv.list(SETUPS_KEY, SETUPS_MAX)).filter(isEntry);
+ * kept under every filter, since they apply to all. `status`: one status, a comma list ("ready,dry"), or "all"
+ * (default). Reads only as far back as it needs for `limit` matches (default 100): `total` counts the matches in what
+ * was read, and `more` is true when older entries were left unread, so `total` is then a floor. */
+export async function readSetups(kv: Kv, q: { account?: string; status?: string; limit?: number | string } = {}): Promise<{ items: SetupEntry[]; total: number; more: boolean }> {
   const n = Math.max(1, Math.min(SETUPS_MAX, Number(q.limit) || 100));
   const acct = q.account?.trim().toLowerCase();
-  const status = q.status?.trim().toLowerCase();
-  const items = all.filter((x) => (!acct || x.accountId == null || x.accountId === acct || x.platform === acct) && (!status || status === "all" || x.status === status));
-  return { items: items.slice(0, n), total: items.length };
+  const wanted = (q.status ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const anyStatus = !wanted.length || wanted.includes("all");
+  const match = (x: SetupEntry) => (!acct || x.accountId == null || x.accountId === acct || x.platform === acct) && (anyStatus || wanted.includes(x.status));
+  const { entries, full } = await readNewest(kv, Math.max(SETUPS_PAGE, n), SETUPS_MAX, (xs) => xs.filter(match).length >= n);
+  const items = entries.filter(match);
+  return { items: items.slice(0, n), total: items.length, more: !full };
+}
+
+/** The newest entries back to `sinceMs` (by `at`), at most `cap`: the chart's levels (src/desk/chart-levels.ts) want
+ * only the live ones, which lapse within a day or two. Reads `first` entries, and up to `cap` only when the oldest of
+ * those is still newer than `sinceMs`. */
+export async function readSetupsSince(kv: Kv, sinceMs: number, o: { first?: number; cap?: number } = {}): Promise<SetupEntry[]> {
+  const cap = Math.min(SETUPS_MAX, o.cap ?? 100);
+  const older = (xs: SetupEntry[]) => {
+    const t = Date.parse(xs[xs.length - 1]?.at ?? "");
+    return !Number.isFinite(t) || t < sinceMs;
+  };
+  return (await readNewest(kv, o.first ?? 50, cap, older)).entries;
 }

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { LIMITS_DEFAULT } from "../src/journal/limits.ts";
-import { MemoryKv } from "../src/journal/store.ts";
+import { Journal, MemoryKv, type Kv } from "../src/journal/store.ts";
 import type { LivePosition } from "../src/journal/propr-sync.ts";
-import { closeRequest, emptyGuard, guardConfig, guardOn, guardTick, judge, lossesFrom, remember, weekStartMs, type AcctState, type AcctView, GUARD_KEY } from "../src/guard/propr-guard.ts";
+import { closeRequest, emptyGuard, guardConfig, guardMemo, guardOn, guardTick, judge, lossesFrom, remember, weekStartMs, type AcctState, type AcctView, GUARD_KEY } from "../src/guard/propr-guard.ts";
 
 const NOW = Date.parse("2026-12-30T12:00:00Z"); // a Wednesday
 const L = { ...LIMITS_DEFAULT };
@@ -144,5 +144,92 @@ describe("guardTick", () => {
     const calls: string[] = [];
     await guardTick({ kv, client: client(calls) as never, cfg: { ...cfg, mode: "live" }, now: NOW });
     expect(calls).toEqual(["close sell"]);
+  });
+});
+
+describe("guardTick with a memo (the store spared)", () => {
+  const client = (calls: string[]) => ({
+    activeAttempts: async () => [{ accountId: "a1", status: "active", initialBalance: 5000, challenge: { name: "Classic 1-Step" } }],
+    account: async () => ({ balance: 5000, marginBalance: 4990 }),
+    positions: async () => [{ positionId: "p1", base: "BTC", positionSide: "long", quantity: "0.3", entryPrice: "50000", markPrice: "49900", createdAt: new Date(NOW - 600_000).toISOString() }],
+    orders: async () => [{ orderId: "s1", base: "BTC", positionSide: "long", positionId: "p1", type: "stop_market", triggerPrice: "49700", quantity: "0.3", reduceOnly: true, status: "open" }],
+    trades: async () => [],
+    cancelOrder: async (_a: string, id: string) => (calls.push(`cancel ${id}`), true),
+    createOrders: async (_a: string, b: { orders: Array<{ side: string }> }) => (calls.push(`close ${b.orders[0]!.side}`), []),
+  });
+  /** Every store command the guard sends, as "get key" / "set key". */
+  const counted = (kv: MemoryKv, log: string[]) =>
+    new Proxy(kv, { get: (t, p, r) => (p === "get" || p === "set" ? (k: string, v?: unknown) => (log.push(`${String(p)} ${k}`), p === "get" ? t.get(k) : t.set(k, v)) : typeof (t as never)[p] === "function" ? ((t as never)[p] as Function).bind(t) : Reflect.get(t, p, r)) }) as Kv;
+  // The $90 risk on BTC fits a 2% cap ($100) and breaks a 1% one ($50). No room rule, so only the gate decides.
+  const loose = { ...cfg, roomLosses: null };
+  const setRisk = (kv: MemoryKv, riskPropr: number) => new Journal(kv).update((d) => void (d.gate.limits = { ...d.gate.limits, riskPropr }));
+
+  test("a tick with nothing new reads two small keys and writes nothing", async () => {
+    const kv = new MemoryKv();
+    await setRisk(kv, 2);
+    const log: string[] = [];
+    const memo = guardMemo();
+    const c = client([]) as never;
+    expect(await guardTick({ kv: counted(kv, log), client: c, cfg: loose, now: NOW, memo })).toBe("dry: 1 account(s), 0 action(s)");
+    // First tick: loads its state and the journal, and saves (a new position was seen).
+    expect(log).toEqual(["get guard:propr", "get journal:ver", "get journal", "set guard:propr"]);
+    log.length = 0;
+    for (let i = 1; i <= 5; i++) await guardTick({ kv: counted(kv, log), client: c, cfg: loose, now: NOW + i * 60_000, memo });
+    expect(log).toEqual(Array(5).fill("get journal:ver"));
+  });
+
+  test("a tightened limit reaches the guard on the next tick after journal:ver moves", async () => {
+    const kv = new MemoryKv();
+    await setRisk(kv, 2);
+    const log: string[] = [];
+    const memo = guardMemo();
+    const calls: string[] = [];
+    const c = client(calls) as never;
+    const live = { ...loose, mode: "live" as const };
+    expect(await guardTick({ kv: counted(kv, log), client: c, cfg: live, now: NOW, memo })).toBe("live: 1 account(s), 0 action(s)");
+    await setRisk(kv, 1);
+    log.length = 0;
+    expect(await guardTick({ kv: counted(kv, log), client: c, cfg: live, now: NOW + 60_000, memo })).toBe("live: 1 account(s), 1 action(s)");
+    expect(calls).toEqual(["close sell"]);
+    // The journal fetched again, and the new event written at once.
+    expect(log.filter((x) => !x.includes("lock"))).toEqual(["get journal:ver", "get journal", "set guard:propr"]);
+    const st = (await kv.get(GUARD_KEY)) as ReturnType<typeof emptyGuard>;
+    expect(st.events.map((e) => [e.kind, e.result])).toEqual([["close", "closed"]]);
+  });
+
+  test("a new event or lock is written on the tick it happens; lastRun alone waits for the hourly save", async () => {
+    const kv = new MemoryKv();
+    await setRisk(kv, 2);
+    const log: string[] = [];
+    const memo = guardMemo();
+    const c = client([]) as never;
+    await guardTick({ kv: counted(kv, log), client: c, cfg: loose, now: NOW, memo });
+    log.length = 0;
+    // A loss five minutes ago: the cooldown lock is new, so it goes out on this tick.
+    const lost = { ...client([]), trades: async () => [{ positionId: "old", base: "ETH", realizedPnl: "-30", fee: "1", executedAt: new Date(NOW + 55_000).toISOString() }] } as never;
+    await guardTick({ kv: counted(kv, log), client: lost, cfg: { ...loose, mode: "dry" }, now: NOW + 60_000, memo });
+    expect(log).toContain("set guard:propr");
+    const st = (await kv.get(GUARD_KEY)) as ReturnType<typeof emptyGuard>;
+    expect(st.events.some((e) => e.kind === "lock")).toBe(true);
+    log.length = 0;
+    await guardTick({ kv: counted(kv, log), client: lost, cfg: { ...loose, mode: "dry" }, now: NOW + 120_000, memo });
+    expect(log).not.toContain("set guard:propr");
+    await guardTick({ kv: counted(kv, log), client: lost, cfg: { ...loose, mode: "dry" }, now: NOW + 60_000 + 3_600_000, memo });
+    expect(log).toContain("set guard:propr");
+  });
+
+  test("a failed save is tried again on the next tick", async () => {
+    const kv = new MemoryKv();
+    await setRisk(kv, 2);
+    const memo = guardMemo();
+    const c = client([]) as never;
+    const set = kv.set.bind(kv);
+    let down = true;
+    kv.set = async (k, v) => (down && k === GUARD_KEY ? Promise.reject(new Error("Storage error: 503")) : set(k, v));
+    await expect(guardTick({ kv, client: c, cfg: loose, now: NOW, memo })).rejects.toThrow("503");
+    expect(await kv.get(GUARD_KEY)).toBeNull();
+    down = false;
+    await guardTick({ kv, client: c, cfg: loose, now: NOW + 60_000, memo });
+    expect(((await kv.get(GUARD_KEY)) as ReturnType<typeof emptyGuard>).accounts.a1).toBeDefined();
   });
 });

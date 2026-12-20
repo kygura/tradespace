@@ -404,9 +404,18 @@ const VERDICT_POLL_MS = 120_000;
 /** The frame documents change when the routine rewrites them (at most every 15m); a 5m re-read keeps the snapshot
  * fresh without a store read on every poll. DESK_FRAMES_EVERY takes a timeframe (5m, 15m). */
 export const FRAMES_EVERY_DEFAULT_MIN = 5;
-/** The desk's liveness in its store: GET /api/desk/heartbeat reads it and calls it stale after HEARTBEAT_STALE_MS. */
+/** The desk's liveness in its store: GET /api/desk/heartbeat (src/journal/app.ts) reads it and calls it stale after 10m. */
 export const HEARTBEAT_KEY = "desk:heartbeat";
-const HEARTBEAT_EVERY_MS = 60_000;
+/** DESK_HEARTBEAT_EVERY: how often the heartbeat is written (one Upstash SET each). At most 5m, so a beat plus a poll and
+ * a tick stays inside the reader's 10m. */
+export const HEARTBEAT_EVERY_DEFAULT_MIN = 5;
+const heartbeatEvery = new WeakMap<Env, number>();
+/** Read once per env, so a bad value warns once rather than on every poll. */
+export function heartbeatEveryMs(env: Env): number {
+  let ms = heartbeatEvery.get(env);
+  if (ms === undefined) heartbeatEvery.set(env, (ms = tfEnv(env, ["DESK_HEARTBEAT_EVERY"], HEARTBEAT_EVERY_DEFAULT_MIN, 1, 5) * 60_000));
+  return ms;
+}
 let lastVerdictRead = 0;
 /** The verdict document's version as last read: the full document is only read again once it moves. A take only ever
  * goes stale with time, never fresh, so an unchanged document has nothing new to ticket. */
@@ -453,7 +462,7 @@ async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed
       const mids = await d.ctx.market.mids();
       await upkeep(d, mids);
       await runPlans(d, mids, wk.pending).catch((e) => console.error("plans:", (e as Error).message));
-      if (d.kv && !d.inspect && d.ctx.now() - wk.beatAt >= HEARTBEAT_EVERY_MS) {
+      if (d.kv && !d.inspect && d.ctx.now() - wk.beatAt >= heartbeatEveryMs(d.env)) {
         wk.beatAt = d.ctx.now();
         await d.kv.set(HEARTBEAT_KEY, { at: new Date(wk.beatAt).toISOString(), mode: d.cfg.decider, dry: d.dry, pollSec: d.cfg.pollSec }).catch(() => {});
       }

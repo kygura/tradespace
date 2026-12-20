@@ -1,7 +1,9 @@
 // Where the journal is kept. Two keys: "journal" (accounts, trades, payouts, plans, limits) and "journal:meta" (the last Propr
 // read and the last regime read, so a fresh serverless instance doesn't start blind). The scan writes two more that the
 // Today tab reads: "feed:runs" (its last runs, newest first) and the desk's executor settings, "desk:settings".
-// "journal:cooldown" holds the stop-out locks (src/journal/cooldown.ts).
+// "journal:cooldown" holds the stop-out locks (src/journal/cooldown.ts). "journal:ver" is a counter bumped on every write
+// of "journal" (writeJournal), so a loop that polls the journal (the Propr guard) asks one small INCR'd number each tick
+// and fetches the whole document only when it moved (journalVersion).
 //   On Vercel: Upstash Redis over its REST API (KV_REST_API_URL / KV_REST_API_TOKEN, which the Vercel Marketplace
 //   integration sets, or UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN). One small JSON value per key.
 //   Locally: JSON files (JOURNAL_DATA, default data/journal.json, plus data/journal.meta.json), written to a temp file
@@ -63,6 +65,9 @@ export interface Kv {
   /** Add `n` to a counter (0 when absent) in one step and return the new total. The key is gone `ttlMs` after this call
    * (the LLM daily caps, src/llm-guard.ts). Read it back with get(). */
   incrBy(key: string, n: number, ttlMs: number): Promise<number>;
+  /** Add 1 to a counter (0 when absent) in one step, with no expiry, and return the new total. Read it back with get().
+   * The journal's version counter (writeJournal). */
+  incr(key: string): Promise<number>;
   /** Drop items from the old end of a push() list while their `field` (an ISO time string, compared as text) is before
    * `before`; stops at the first item that is newer or has no such field. Returns how many went. The audit log's time
    * window (src/core/auth.ts). On Redis it runs as one script, so no item travels over the network. */
@@ -202,6 +207,9 @@ export class RedisKv implements Kv {
     await this.#cmd(["PEXPIRE", this.prefix + key, String(Math.max(1, Math.round(ttlMs)))]);
     return total;
   }
+  async incr(key: string) {
+    return Number(await this.#cmd(["INCR", this.prefix + key]));
+  }
   async list(key: string, n: number) {
     const v = await this.#cmd(["LRANGE", this.prefix + key, "0", String(Math.max(0, n - 1))]);
     return Array.isArray(v) ? v.flatMap((x) => (typeof x === "string" ? [JSON.parse(x)] : [])) : [];
@@ -317,6 +325,15 @@ export class FileKv implements Kv {
     const live = isExpiring(old) && old[EXPIRES] > this.clock() ? Number(old.value) || 0 : 0;
     const total = live + n;
     writeFileSync(`${p}.tmp`, JSON.stringify({ [EXPIRES]: this.clock() + ttlMs, value: total }));
+    renameSync(`${p}.tmp`, p);
+    return total;
+  }
+  /** Read and write with no await between them: atomic within the process (the file twin is for one machine). */
+  async incr(key: string) {
+    const p = this.#path(key);
+    mkdirSync(dirname(p), { recursive: true });
+    const total = (existsSync(p) ? Number(JSON.parse(readFileSync(p, "utf8"))) || 0 : 0) + 1;
+    writeFileSync(`${p}.tmp`, JSON.stringify(total));
     renameSync(`${p}.tmp`, p);
     return total;
   }
@@ -437,6 +454,13 @@ export class MemoryKv implements Kv {
     this.expires.set(key, this.clock() + ttlMs);
     return total;
   }
+  async incr(key: string) {
+    // No await between the read and the write: atomic within the process.
+    const live = (this.expires.get(key) ?? Infinity) > this.clock() ? Number(this.m.get(key)) || 0 : 0;
+    this.m.set(key, JSON.stringify(live + 1));
+    this.expires.delete(key);
+    return live + 1;
+  }
   async list(key: string, n: number) {
     const v = await this.get(key);
     return Array.isArray(v) ? v.slice(0, n) : [];
@@ -500,6 +524,22 @@ export function kvFromEnv(env: Record<string, string | undefined>): Kv {
   return new FileKv(env.JOURNAL_DATA?.trim() || "data/journal.json");
 }
 
+/** The counter bumped on every write of "journal". */
+export const JOURNAL_VER_KEY = "journal:ver";
+
+/** The journal's version: one small command, 0 before the first counted write. A reader that caches the journal
+ * fetches it again only when this moved. Read it before the document: a write lands the document first, then bumps. */
+export async function journalVersion(kv: Kv): Promise<number> {
+  return Number(await kv.get(JOURNAL_VER_KEY)) || 0;
+}
+
+/** The one way "journal" is written: the document, then the version, in that order, so a reader that saw the new
+ * version always gets the new document (one that reads the old version with the new document only fetches again). */
+export async function writeJournal(kv: Kv, d: JournalData): Promise<void> {
+  await kv.set("journal", d);
+  await kv.incr(JOURNAL_VER_KEY);
+}
+
 /** The journal and its meta on top of a Kv. Changes in one instance run one after another. */
 export class Journal {
   #chain: Promise<unknown> = Promise.resolve();
@@ -510,12 +550,14 @@ export class Journal {
   async meta(): Promise<Meta> {
     return normalizeMeta((await this.kv.get("journal:meta")) as Partial<Meta> | null);
   }
-  /** Read, apply a change, save it. */
+  /** Read, apply a change, save it. A change that leaves the document as it was (same JSON) writes nothing and leaves
+   * the version where it was. */
   update<T>(fn: (d: JournalData) => T): Promise<T> {
     const run = this.#chain.then(async () => {
       const d = await this.read();
+      const before = JSON.stringify(d);
       const out = fn(d);
-      await this.kv.set("journal", d);
+      if (JSON.stringify(d) !== before) await writeJournal(this.kv, d);
       return out;
     });
     this.#chain = run.catch(() => {});

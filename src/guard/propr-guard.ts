@@ -13,16 +13,23 @@
 //   PROPR_GUARD_ENTRIES  new positions per UTC day per account, default 3 (a ladder on one coin counts once)
 //   PROPR_GUARD_ROOM     room to the floor ÷ this = the most one trade may risk, default 8 ("off" to drop the rule)
 //   PROPR_GUARD_PROBATION  lock after equity falls halfway to the floor, default 2d ("off" to drop the rule)
+//
+// The store (Upstash, shared with everything else) is spared on the 1m cadence: the loop keeps its own state in memory
+// (a GuardMemo, one per run of the loop, so a lease lost and won back starts from the store again) and writes
+// GUARD_KEY only when something the gateway or the next host needs changed (a new position seen, a stop ratcheted, a
+// lock, an event, a dedupe key), not for lastRun / lastNote alone (those still go out at least hourly). The journal's
+// gate doc is cached and fetched again only when journal:ver moved, so a tightened limit reaches the guard on the next
+// tick for the price of one small read.
 import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import { estimateDayStart } from "../exec/execute.ts";
 import { ulid } from "../exec/ulid.ts";
 import { accountLock } from "../exec/lock.ts";
 import { submitReduce } from "../orders/send.ts";
 import { DD, tierOf } from "../journal/firms.ts";
-import { limitsNow, type Limits } from "../journal/limits.ts";
+import { limitsNow, type GateDoc, type Limits } from "../journal/limits.ts";
 import { toLivePositions, type LivePosition } from "../journal/propr-sync.ts";
 import type { Kv } from "../journal/store.ts";
-import { normalize } from "../journal/store.ts";
+import { journalVersion, normalize } from "../journal/store.ts";
 import { planOf } from "../desk/propr-accounts.ts";
 import { parseTimeframe } from "../timeframe.ts";
 import type { Fetch } from "../http.ts";
@@ -320,14 +327,47 @@ export function closeRequest(accountId: string, p: LivePosition, now: number): P
 
 // ------------------------------------------------------------------------------------------------------------- one tick
 
-/** `apiUrl`: the server's PROPR_API_URL, so a close takes the same per-account lock as the agent path and the executor. */
-export type TickDeps = { kv: Kv; client: GuardClient; cfg: GuardConfig; now: number; log?: (m: string) => void; apiUrl?: string };
+/** What one run of the loop keeps between ticks. `state`: the guard's own state, read from the store on the first tick
+ * and kept here after; `saved`: what the store last got (lastRun / lastNote left out), `savedAt` when. `gate`: the
+ * journal's gate doc as of `journalVer`, fetched at `gateAt`. */
+export type GuardMemo = { state: GuardState | null; saved: string | null; savedAt: number; gate: GateDoc | null; journalVer: number | null; gateAt: number };
+export const guardMemo = (): GuardMemo => ({ state: null, saved: null, savedAt: 0, gate: null, journalVer: null, gateAt: 0 });
+
+/** The state as it matters to a reader: everything but the per-tick lastRun / lastNote. */
+const persisted = (s: GuardState) => JSON.stringify({ ...s, lastRun: null, lastNote: null });
+/** lastRun / lastNote alone still reach the store this often, so the stored copy never looks abandoned. */
+const SAVE_AT_LEAST_EVERY = HOUR;
+/** A backstop on top of journal:ver, for a journal written by something that skipped the counter (a restore by hand):
+ * the gate doc is fetched again at least this often. journal:ver moving still forces a fetch on the very next tick. */
+const GATE_REREAD_EVERY = HOUR;
+
+/** `apiUrl`: the server's PROPR_API_URL, so a close takes the same per-account lock as the agent path and the executor.
+ * `memo`: kept by the loop across ticks (guardMemo()); without it every tick reads the store afresh. */
+export type TickDeps = { kv: Kv; client: GuardClient; cfg: GuardConfig; now: number; log?: (m: string) => void; apiUrl?: string; memo?: GuardMemo };
+
+/** The gate doc: the cached one unless journal:ver moved since (or the backstop is due). The version is read before
+ * the document, the order writeJournal relies on. A store error throws, as a failed journal read always did. */
+async function gateNow(kv: Kv, memo: GuardMemo, now: number): Promise<GateDoc> {
+  const ver = await journalVersion(kv);
+  if (memo.gate == null || ver !== memo.journalVer || now - memo.gateAt >= GATE_REREAD_EVERY) {
+    memo.gate = normalize((await kv.get("journal")) as never).gate;
+    memo.journalVer = ver;
+    memo.gateAt = now;
+  }
+  return memo.gate;
+}
 
 /** One pass over every tradable Propr account. Returns a short note for the loop's heartbeat. */
 export async function guardTick(d: TickDeps): Promise<string> {
   const { kv, client, cfg, now } = d;
-  const state = cleanGuard(await kv.get(GUARD_KEY));
-  const L = limitsNow(normalize((await kv.get("journal")) as never).gate, now);
+  const memo = d.memo ?? guardMemo();
+  if (!memo.state) {
+    memo.state = cleanGuard(await kv.get(GUARD_KEY));
+    memo.saved = persisted(memo.state);
+    memo.savedAt = memo.state.lastRun ? Date.parse(memo.state.lastRun) || 0 : 0;
+  }
+  const state = memo.state;
+  const L = limitsNow(await gateNow(kv, memo, now), now);
   const attempts = await client.activeAttempts();
   const notes: string[] = [];
   let acted = 0;
@@ -381,7 +421,13 @@ export async function guardTick(d: TickDeps): Promise<string> {
   state.events = state.events.slice(-EVENTS_MAX);
   state.lastRun = iso(now);
   state.lastNote = `${cfg.mode}: ${attempts.length} account(s), ${acted} action(s)${notes.length ? `; ${notes.join("; ")}` : ""}`;
-  await kv.set(GUARD_KEY, state);
+  // Written when it changed; a failed write leaves `saved` behind, so the next tick tries again.
+  const out = persisted(state);
+  if (out !== memo.saved || now - memo.savedAt >= SAVE_AT_LEAST_EVERY) {
+    await kv.set(GUARD_KEY, state);
+    memo.saved = out;
+    memo.savedAt = now;
+  }
   return state.lastNote;
 }
 

@@ -718,3 +718,33 @@ describe("plan research", () => {
     expect(r.usage.input_tokens).toBe(2000);
   });
 });
+
+describe("research head (research:head)", () => {
+  const note = (id: string, created: string) => ({ id, created }) as never;
+  test("a save writes each kind's { id, created } beside the document, keeping the other kind's", async () => {
+    const kv = new MemoryKv(() => NOW);
+    const s = new ResearchStore(kv);
+    await s.saveReview(note("r1", iso(NOW - 3_600_000)));
+    await s.saveNote(note("n1", iso(NOW)));
+    expect(await kv.get(RESEARCH_KEYS.head)).toEqual({ note: { id: "n1", created: iso(NOW) }, review: { id: "r1", created: iso(NOW - 3_600_000) } });
+    await s.saveNote(note("n2", iso(NOW + 60_000)));
+    expect(await s.heads()).toEqual({ note: { id: "n2", created: iso(NOW + 60_000) }, review: { id: "r1", created: iso(NOW - 3_600_000) } });
+  });
+
+  test("without a head (written before it existed) it reads the documents once and stores the head", async () => {
+    const kv = new MemoryKv(() => NOW);
+    await kv.set(RESEARCH_KEYS.note, { id: "old", created: iso(NOW), notes: "a long document" });
+    const s = new ResearchStore(kv);
+    const gets: string[] = [];
+    const get = kv.get.bind(kv);
+    kv.get = async (k: string) => (gets.push(k), get(k));
+    expect(await s.heads()).toEqual({ note: { id: "old", created: iso(NOW) }, review: null });
+    expect(gets.sort()).toEqual([RESEARCH_KEYS.head, RESEARCH_KEYS.note, RESEARCH_KEYS.review].sort());
+    gets.length = 0;
+    expect(await s.heads()).toEqual({ note: { id: "old", created: iso(NOW) }, review: null });
+    expect(gets).toEqual([RESEARCH_KEYS.head]);
+    // A save then overwrites the healed head for good.
+    await s.saveNote(note("new", iso(NOW + 1)));
+    expect((await s.heads()).note?.id).toBe("new");
+  });
+});

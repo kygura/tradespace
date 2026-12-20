@@ -5,9 +5,16 @@
 // of the process is the cure.
 //
 // With a store, a loop runs only while this process holds its lease (src/server/lease.ts). Without the lease the loop
-// waits in "standby" and retries; a lease lost while running aborts the loop at its next sleep.
+// waits in "standby" and retries; a lease lost while running aborts the loop at its next sleep. The lease lasts
+// leaseTtlMs (default 15m, SERVER_LEASE_TTL in main.ts) and is renewed every third of that with one store command.
 import type { Kv } from "../journal/store.ts";
-import { acquireLease, releaseLease, type Lease } from "./lease.ts";
+import { acquireLease, releaseLease, renewLease, type Lease } from "./lease.ts";
+
+/** The default lease: 15m, renewed every 5m. A holder that dies without giving it back blocks the loop elsewhere until
+ * it runs out, so this is also the longest takeover after a crash; a clean stop gives it back at once. */
+export const LEASE_TTL_DEFAULT_MS = 15 * 60_000;
+/** A standby loop that knows when the holder's lease runs out wakes this long after, to take it. */
+const STANDBY_EXPIRY_MARGIN_MS = 1_000;
 
 export type LoopState = "starting" | "standby" | "running" | "backoff" | "stopped";
 
@@ -53,8 +60,10 @@ export interface SupervisorOptions {
   kv?: Kv | null;
   owner?: string;
   host?: string;
+  /** How long a lease lasts; renewed every third of it. Default LEASE_TTL_DEFAULT_MS (15m). */
   leaseTtlMs?: number;
-  /** How often a standby loop asks for the lease again. Default leaseTtlMs / 2. */
+  /** How often a standby loop asks for the lease again. Default leaseTtlMs / 2; it also wakes just after the holder's
+   * lease runs out when that comes sooner. */
   standbyRetryMs?: number;
   backoffMinMs?: number;
   backoffMaxMs?: number;
@@ -75,6 +84,8 @@ interface Slot {
   errors: number;
   restarts: number;
   lease: Lease | null;
+  /** The lease key's version after our last write, so a renewal is one compare-and-set. Null: read before writing. */
+  leaseVersion: number | null;
   holder: Lease | null;
   ac: AbortController | null;
   done: Promise<void> | null;
@@ -94,7 +105,7 @@ export class Supervisor {
   constructor(specs: LoopSpec[], o: SupervisorOptions = {}) {
     this.owner = o.owner ?? crypto.randomUUID();
     this.host = o.host ?? "local";
-    const ttl = o.leaseTtlMs ?? 3 * 60_000;
+    const ttl = o.leaseTtlMs ?? LEASE_TTL_DEFAULT_MS;
     this.#o = {
       kv: o.kv ?? null,
       leaseTtlMs: ttl,
@@ -109,7 +120,7 @@ export class Supervisor {
     this.startedAt = this.#o.now();
     for (const spec of specs) {
       if (this.#slots.has(spec.name)) throw new Error(`supervisor: two loops named ${spec.name}`);
-      this.#slots.set(spec.name, { spec, state: "starting", lastBeat: null, lastOk: null, note: null, lastError: null, errors: 0, restarts: 0, lease: null, holder: null, ac: null, done: null });
+      this.#slots.set(spec.name, { spec, state: "starting", lastBeat: null, lastOk: null, note: null, lastError: null, errors: 0, restarts: 0, lease: null, leaseVersion: null, holder: null, ac: null, done: null });
     }
   }
 
@@ -185,6 +196,16 @@ export class Supervisor {
     });
   }
 
+  /** Sleep in standby, beating every beatMs so a long wait (a long lease) never reads as stale on /healthz. */
+  async #wait(s: Slot, ms: number): Promise<void> {
+    const end = this.#o.now() + ms;
+    for (;;) {
+      s.lastBeat = this.#o.now();
+      const left = end - this.#o.now();
+      if (left <= 0 || !(await this.#sleep(Math.min(this.#o.beatMs, left), this.#stop.signal))) return;
+    }
+  }
+
   #ctx(s: Slot, signal: AbortSignal): LoopCtx {
     const o = this.#o;
     const name = s.spec.name;
@@ -218,21 +239,30 @@ export class Supervisor {
     };
   }
 
-  /** Take or renew the lease. True when held. A store error keeps a held lease (no flapping) and refuses a new one. */
+  /** Take or renew the lease. True when held. A store error keeps a held lease (no flapping) and refuses a new one.
+   * Renewing a lease whose version we know is one command (renewLease); otherwise read, then compare-and-set. */
   async #lease(s: Slot): Promise<boolean> {
     const kv = this.#o.kv;
     if (!kv || s.spec.lease === false) return true;
     try {
-      const r = await acquireLease(kv, s.spec.name, { owner: this.owner, host: this.host }, this.#o.leaseTtlMs, this.#o.now());
+      const me = { owner: this.owner, host: this.host };
+      const now = this.#o.now();
+      const r = s.lease && s.leaseVersion != null
+        ? await renewLease(kv, s.spec.name, me, { lease: s.lease, version: s.leaseVersion }, this.#o.leaseTtlMs, now)
+        : await acquireLease(kv, s.spec.name, me, this.#o.leaseTtlMs, now);
       if (r.ok) {
         s.lease = r.lease;
+        s.leaseVersion = r.version;
         s.holder = null;
         return true;
       }
       s.lease = null;
+      s.leaseVersion = null;
       s.holder = r.holder;
       return false;
     } catch (e) {
+      // The blind write may have landed before the error: read before the next write.
+      s.leaseVersion = null;
       s.note = `lease not read: ${msg(e)}`;
       return s.lease != null && s.lease.until > this.#o.now();
     }
@@ -247,7 +277,9 @@ export class Supervisor {
         if (s.state !== "standby") o.log(`${name}: standby, ${s.holder ? `the lease is held by ${s.holder.host}` : "the store did not answer"}`);
         s.state = "standby";
         s.lastBeat = o.now();
-        await this.#sleep(o.standbyRetryMs, this.#stop.signal);
+        // Wake just after the holder's lease runs out when that is sooner (a holder that died stops renewing).
+        const toExpiry = s.holder ? s.holder.until - o.now() + STANDBY_EXPIRY_MARGIN_MS : Infinity;
+        await this.#wait(s, Math.max(0, Math.min(o.standbyRetryMs, toExpiry)));
         continue;
       }
       const ac = new AbortController();
@@ -296,6 +328,7 @@ export class Supervisor {
     if (o.kv && s.lease && s.spec.lease !== false) {
       await releaseLease(o.kv, name, this.owner, o.now()).catch(() => {});
       s.lease = null;
+      s.leaseVersion = null;
     }
   }
 }

@@ -124,6 +124,16 @@ describe("readLevels and GET /api/levels", () => {
     await expect(readLevels(kv, { coin: "BTC", window: "soon" }, NOW)).rejects.toThrow("window");
   });
 
+  test("reads only the newest 50 log entries when they reach back past two days", async () => {
+    const kv = new MemoryKv(() => NOW);
+    await kv.set(SETUPS_KEY, Array.from({ length: 200 }, (_, i) => setupEntry({ ...base, at: iso(NOW - i * 2 * H) }, { account: acct("propr-eval", "propr"), status: "dry" })));
+    const sizes: number[] = [];
+    const list = kv.list.bind(kv);
+    kv.list = async (k: string, n: number) => (sizes.push(n), list(k, n));
+    await readLevels(kv, { coin: "BTC" }, NOW);
+    expect(sizes).toEqual([50]);
+  });
+
   test("the route answers with the view and 400 without a coin; levels_read is the same read", async () => {
     const dir = mkdtempSync(join(tmpdir(), "levels-srv-"));
     const s = buildServer({ SERVER_LOOPS: "", SERVER_LEASES: "off", JOURNAL_DATA: join(dir, "journal.json") }, { log: () => {}, mirror: false });
