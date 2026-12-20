@@ -199,6 +199,11 @@
       "at": "2026-12-20T03:30:00Z",
       "note": "2026-12-20 03:30 UTC radar wake: BTC rose from about 44,500 (Dec 16, rotation start) to a 47,468 high (Dec 19) and is 46,353 now; no Coinbase-transfer-driven drop found, coverage (CryptoSlate, Crypto Briefing) frames the rotation as internal single-use wallet moves to finish around Jan 19. Needs BTC under about 44,500 by Dec 30 on misread flow; odds cut.",
       "odds": 0.18
+    },
+    {
+      "at": "2026-12-20T10:25:00Z",
+      "note": "Wire 09:59Z (TokenPost via Google News): Microsoft moved its post-quantum target for critical products to end-2027 from 2029. Confirmed as a Dec 18 Microsoft security blog post (hybrid classical plus PQC migration, citing AI-found attacks on the maths, no break of deployed keys). Two days old and corporate migration news, not a Coinbase-tagged transfer or a BTC drop with no other cause, so not a tell. BTC 46,315 (HL), -0.71% and OI -1.69% since 09:00 with funding flipped to about -2% APR: longs leaving a weekend coil, not a reaction to the headline. Odds kept.",
+      "odds": 0.18
     }
   ]
 }
