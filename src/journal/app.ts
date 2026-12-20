@@ -565,6 +565,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
               env: settings.env,
               fetch: f,
               approved: { accountId: p.accountId },
+              kv: journal.kv,
             });
             execution = rep;
             out = approvalOutcome(rep, p.coin);

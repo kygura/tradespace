@@ -9,9 +9,11 @@ import type { Fetch } from "../http.ts";
 import { settle } from "../http.ts";
 import { hlMids } from "../sources/hyperliquid.ts";
 import type { Report } from "../types.ts";
+import type { Kv } from "../journal/store.ts";
+import { entryLimitReasons, fromTrades, limitTradesSince, readLimits, submitOrders } from "../orders/gateway.ts";
 import { proposalTtlMs, tradeMode, type ProposalInput } from "./approvals.ts";
 import { execConfigFromEnv, type ExecConfig } from "./config.ts";
-import { accountReasons, dailyFloor, drawdownFloor, longShotReasons, planOrder } from "./guards.ts";
+import { accountReasons, dailyFloor, drawdownFloor, longShotReasons, openRisk, planOrder } from "./guards.ts";
 import { accountLock } from "./lock.ts";
 import { OPEN_ORDER_STATUSES, ProprClient, ProprError, pickAttempt, proprBaseUrl, scrub, type ProprOrderRequest } from "./propr.ts";
 import type { AccountSnapshot, Decision, ExecutionReport, Mode, OpenPosition, OrderPlan } from "./types.ts";
@@ -37,6 +39,9 @@ const utcMidnight = (now: number) => {
 
 export function resolveMode(env: Env): { mode: Mode; reason: string } {
   if (truthy(env.PROPR_KILL)) return { mode: "killed", reason: "kill switch on (PROPR_KILL)" };
+  // TRADING_ENABLED switched off stops the executor as it stops the agent path. Unset changes nothing here.
+  const te = env.TRADING_ENABLED?.trim();
+  if (te && !truthy(te)) return { mode: "killed", reason: "trading is switched off (TRADING_ENABLED=false)" };
   const wantLive = env.PROPR_LIVE?.trim().toLowerCase() === "true";
   const key = !!env.PROPR_API_KEY?.trim();
   const acct = !!env.PROPR_ACCOUNT_ID?.trim();
@@ -272,13 +277,14 @@ async function placeLive(client: ProprClient, a: AccountSnapshot, plan: OrderPla
   const reasons: string[] = [];
   let live = 0;
   for (const [i, req] of reqs.entries()) {
-    const out = await settle(client.createOrders(accountId, req));
+    const out = await settle(submitOrders(client, accountId, req));
     if (!out.ok) {
       reasons.push(`rung ${i + 1} not sent (${scrub(out.error)})`);
       if (i === 0) return { status: "failed", reasons, result };
       continue;
     }
-    const byIntent = new Map(out.value.map((o) => [String(o.intentId), o]));
+    if (out.value.reconciled) reasons.push(`rung ${i + 1}: the send errored but Propr has its orders (matched by id)`);
+    const byIntent = new Map(out.value.rows.map((o) => [String(o.intentId), o]));
     const rows = req.orders.map((o) => {
       const r = byIntent.get(o.intentId);
       return { type: `${o.type} ${i + 1}`, orderId: r?.orderId as string | undefined, status: r?.status as string | undefined };
@@ -294,7 +300,7 @@ async function placeLive(client: ProprClient, a: AccountSnapshot, plan: OrderPla
       if (req.orders[0]!.type === "market") {
         // A filled rung without its stop is never left open: close the position at market straight away.
         const close: ProprOrderRequest = { ...req.orders[0]!, intentId: ladderId(Date.now(), req.orderGroupId, i, "entry"), side: plan.side === "long" ? "sell" : "buy", reduceOnly: true, closePosition: true };
-        const c = await settle(client.createOrders(accountId, { orders: [close] }));
+        const c = await settle(submitOrders(client, accountId, { orders: [close] }));
         reasons.push(c.ok ? "stop was refused, position closed at market" : `stop was refused and the emergency close failed (${c.error}): CLOSE ${plan.coin} BY HAND`);
         return { status: "failed", reasons, result };
       }
@@ -342,6 +348,9 @@ type ExecutorOpts = {
   propose?: (x: ProposalInput, now: number) => Promise<{ id: string; existing: boolean; expires: string }>;
   /** Set by the owner's approval of a proposal for this account: send without proposing again. Any other account is refused. */
   approved?: { accountId: string };
+  /** The desk's store: his journal limits are read from it before every entry (src/orders/gateway.ts). A live run
+   * without it sends nothing. */
+  kv?: Kv;
 };
 
 /** A live run holds the account's lock (src/exec/lock.ts) from its account read to its last order, like every
@@ -380,6 +389,8 @@ async function execute(opts: ExecutorOpts): Promise<ExecutionReport> {
   const client = key ? new ProprClient(key, base, f) : null;
 
   let account: AccountSnapshot;
+  /** The account's trades back to the week's start, for the journal limits (week stop, recent losses). */
+  let trades: Array<Record<string, unknown>> = [];
   /** Every intentId the account's orders already carry, whatever their status. */
   const sentIds = new Set<string>();
   try {
@@ -389,17 +400,19 @@ async function execute(opts: ExecutorOpts): Promise<ExecutionReport> {
     }
     const lev = await firmLeverage(base, f, cfg);
     if (client) {
-      const read = await readAccount(client, env, now, lev);
-      const { orders, trades, ...snap } = read;
+      const read = await readAccount(client, env, now, lev, limitTradesSince(now));
+      const { orders, trades: t0, ...snap } = read;
       account = snap;
+      trades = t0;
       let seen = orders;
       if (mode === "live") {
-        rep.sweep = await sweepLadders(client, snap.accountId!, orders, snap.positions, now, cfg, trades);
+        rep.sweep = await sweepLadders(client, snap.accountId!, orders, snap.positions, now, cfg, t0);
         if (rep.sweep.length) {
-          const again = await readAccount(client, env, now, lev);
-          const { orders: reread, trades: _t, ...fresh } = again;
+          const again = await readAccount(client, env, now, lev, limitTradesSince(now));
+          const { orders: reread, trades: t1, ...fresh } = again;
           account = fresh;
           seen = reread;
+          trades = t1;
         }
       }
       for (const o of seen) if (typeof o.intentId === "string") sentIds.add(o.intentId);
@@ -430,6 +443,9 @@ async function execute(opts: ExecutorOpts): Promise<ExecutionReport> {
   rep.previews = previewPlans(opts.report, screened, account, mids.value, cfg);
   if (!shots.length) return rep;
 
+  // His journal limits (src/orders/gateway.ts), read once for the run. Live needs them; a dry run checks when it can.
+  const limits = opts.kv ? await settle(readLimits(opts.kv, account.accountId, now)) : null;
+  const tradeView = fromTrades(trades, account.balance, now);
   let sent = 0;
   for (const idea of shots) {
     const d: Decision = { coin: idea.coin, side: idea.side, setup: idea.setup, status: "skipped", reasons: [] };
@@ -450,6 +466,18 @@ async function execute(opts: ExecutorOpts): Promise<ExecutionReport> {
     d.plan = plan;
     if (reasons.length || !plan) {
       d.reasons = reasons;
+      continue;
+    }
+    const limitWhy: string[] = [];
+    if (!limits) {
+      if (mode === "live") limitWhy.push("journal limits need the desk's store on this run: nothing sent");
+    } else if (!limits.ok) limitWhy.push(`journal limits not readable (${scrub(limits.error)}): nothing sent`);
+    else {
+      const acct = { start: account.startingBalance, balance: account.balance, equity: account.equity, dayStart: account.dayStartBalance, openRiskUsd: openRisk(account) + account.pendingRisk, ...tradeView };
+      limitWhy.push(...entryLimitReasons(acct, { coin: plan.coin, riskUsd: plan.riskUsd, rr: [plan.rrAvg] }, limits.value.limits, limits.value.guard, now));
+    }
+    if (limitWhy.length) {
+      d.reasons = limitWhy;
       continue;
     }
     // Ids from what the trade is (account, coin, side, setup) and the time bucket, not from this run's clock or the

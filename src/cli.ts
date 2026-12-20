@@ -62,7 +62,7 @@ if (flag("execute")) {
   }
   settingsNote = settings.note;
   // In approval mode (the default) a live order goes to the desk's queue, in the same store as its settings.
-  if (settings.env) report.execution = await runExecutor({ report, env: settings.env, propose: deskKv ? proposer(deskKv) : undefined });
+  if (settings.env) report.execution = await runExecutor({ report, env: settings.env, propose: deskKv ? proposer(deskKv) : undefined, kv: deskKv ?? undefined });
   else execSkipped = `Propr executor not run: ${settings.note}. No order was sent this run.`;
 }
 

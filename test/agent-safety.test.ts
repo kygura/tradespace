@@ -450,16 +450,16 @@ describe("concurrent ladders cannot each pass an aggregate guard", () => {
       String(input).includes("hyperliquid") && String(init?.body ?? "").includes("allMids") ? new Response(JSON.stringify({ BTC: "68930" })) : net.f(input, init)) as typeof fetch;
     // The executor's automatic mode, as the desk saves it for this account (approval would only propose).
     const env = { ...LIVE_ENV, PROPR_LIVE: "true", PROPR_MAX_ENTRIES_PER_DAY: "1", PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: ACCOUNT };
-    const { post } = await setup(env, { ...net, f });
+    const { post, kv } = await setup(env, { ...net, f });
     const feats = { mark: 68918, ret4hPct: -0.9, ret24hPct: -4.1, ret4hZ: -1.7, ret24hZ: -3.0, rangeZ: -5.0, range72h: { lo: 66000, hi: 76000, mid: 73500 }, hi24h: 72000, lo24h: 67500, atr1h: 600, fundingApr: 11, fundingZ: 0, fundingSpreadApr: null, oiChg4h: 0.006, oiChg24h: -0.055, oiChg4hZ: null, oiSource: "okx", regime: "long_liquidation", dayVolumeUsd: 3e9, oiUsd: 2e9 } as Features;
     const idea: Idea = { coin: "BTC", side: "long", setup: "fade_extension", thesis: "", entry: 68918, stop: 67116, target: 73500, rr: 2.54, invalidation: "", signals: [{ kind: "price_deviation", source: "price", z: -5.0, text: "" }], score: 6.34 };
     const report: Report = { generatedAt: new Date(NOW).toISOString(), venues: {}, universe: ["BTC"], sizeDecimals: { BTC: 5 }, ideas: [idea], watch: [], signals: {}, features: { BTC: feats } };
     // Alone, each of them is placed.
     const alone = fakeVenue();
     const aloneF = (async (input: RequestInfo | URL, init?: RequestInit) => (String(init?.body ?? "").includes("allMids") ? new Response(JSON.stringify({ BTC: "68930" })) : alone.f(input, init))) as typeof fetch;
-    expect((await runExecutor({ report, env, fetch: aloneF, now: NOW })).decisions[0]!.status).toBe("placed");
+    expect((await runExecutor({ report, env, fetch: aloneF, now: NOW, kv: new MemoryKv() })).decisions[0]!.status).toBe("placed");
 
-    const [agent, exec] = await Promise.all([post("/api/v1/propr/ladder", ethLadder({ dry_run: false })), runExecutor({ report, env, fetch: f, now: NOW })]);
+    const [agent, exec] = await Promise.all([post("/api/v1/propr/ladder", ethLadder({ dry_run: false })), runExecutor({ report, env, fetch: f, now: NOW, kv })]);
     const placed = [agent.body.status === "placed", exec.decisions[0]!.status === "placed"];
     expect(placed.filter(Boolean)).toHaveLength(1);
     expect([agent.body.reasons, exec.decisions[0]!.reasons].flat().join()).toMatch(/1 entries today, cap 1/);

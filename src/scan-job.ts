@@ -87,7 +87,7 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
         settingsNote = settings.note;
         if (settings.env) {
           // In approval mode (the default) a live order goes to the desk's queue in this same store.
-          report.execution = await (deps.executorFn ?? runExecutor)({ report, env: settings.env, fetch: f, now, propose: proposer(kv) });
+          report.execution = await (deps.executorFn ?? runExecutor)({ report, env: settings.env, fetch: f, now, propose: proposer(kv), kv });
           log.push(`executor: ${report.execution.mode}, ${report.execution.decisions.length} decision(s)`);
         } else {
           // Fail closed: without the saved settings the desk's pause and its tightened values are unknown.
