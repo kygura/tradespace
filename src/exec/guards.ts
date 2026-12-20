@@ -3,6 +3,7 @@
 import type { Features, Idea } from "../types.ts";
 import { convictionScore, convictionTerms, rungsFor, type ExecConfig } from "./config.ts";
 import type { AccountSnapshot, OrderPlan } from "./types.ts";
+import { floorQty, floorRoom, sizeRungs, worstCaseLoss } from "../orders/sizing.ts";
 
 const usd = (x: number) => `$${Math.round(x).toLocaleString("en-US")}`;
 
@@ -75,10 +76,7 @@ export function roundPx(px: number, szDecimals: number): number {
   return r;
 }
 
-export const floorQty = (q: number, szDecimals: number) => {
-  const f = 10 ** szDecimals;
-  return Math.floor(q * f + 1e-9) / f;
-};
+export { floorQty, worstCaseLoss } from "../orders/sizing.ts";
 
 // ---- Per-trade guards shared by the executor (planOrder) and the agent API's ladders (src/core/risk.ts planLadder),
 // so both paths refuse the same trade for the same reason.
@@ -104,8 +102,6 @@ export function stopDistanceReasons(entry: number, stop: number, k: Pick<ExecCon
 /** What a risk % is a share of: the lower of balance and equity, so open losses shrink the next trade. */
 export const riskBase = (a: { balance: number; equity: number }) => Math.min(a.balance, a.equity);
 
-/** Loss if every rung fills and the stop slips by the configured factor (gaps), plus fees both ways. */
-export const worstCaseLoss = (riskUsd: number, notional: number, k: Pick<ExecConfig["risk"], "stopSlipFactor" | "feePct">) => riskUsd * k.stopSlipFactor + 2 * notional * (k.feePct / 100);
 
 export type PlanInput = {
   idea: Idea;
@@ -185,15 +181,10 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
   let sizedBy: OrderPlan["sizedBy"] = "risk";
   for (let n = zoneWide ? rungsFor(cfg, idea.coin) : 1; n >= 1; n--) {
     prices = ladderPrices(entry, edge, n, szDecimals);
-    const sumDist = prices.reduce((s, p) => s + Math.abs(p - stop), 0);
-    const sumPx = prices.reduce((s, p) => s + p, 0);
     const set = convictionTerms(cfg, idea.coin, prices.length, conviction).ladder;
-    const byRisk = riskBudget / sumDist;
-    const byCeiling = (levCap * a.equity) / sumPx;
-    const bySet = set == null ? Infinity : (Math.min(set, levCap) * a.equity) / sumPx;
-    const raw = Math.min(byRisk, byCeiling, bySet);
-    sizedBy = raw === byRisk ? "risk" : raw === bySet ? "leverage" : "ceiling";
-    each = floorQty(raw, szDecimals);
+    const sized = sizeRungs({ prices, stop, budgetUsd: riskBudget, szDecimals, ceilingUsd: levCap * a.equity, leverageUsd: set == null ? undefined : Math.min(set, levCap) * a.equity });
+    sizedBy = sized.sizedBy;
+    each = sized.each;
     if (prices.every((p) => each * p >= L.minRungUsd)) break;
   }
   const qty = floorQty(each * prices.length, szDecimals);
@@ -204,11 +195,19 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
   const avgEntry = prices.reduce((s, p) => s + p, 0) / prices.length;
   const rrAvg = Math.abs(target - avgEntry) / Math.abs(avgEntry - stop);
   const worst = worstCaseLoss(riskUsd, notional, k);
-  const others = openRisk(a) + a.pendingRisk;
-  const dailyRoom = a.equity - others - worst - dailyFloor(a, cfg);
-  const floorRoom = a.equity - others - worst - drawdownFloor(a, cfg);
-  if (dailyRoom < a.dayStartBalance * (k.dailyBufferPct / 100)) r.push(`worst case leaves ${usd(dailyRoom)} above the daily-loss floor, needs ${usd(a.dayStartBalance * (k.dailyBufferPct / 100))}`);
-  if (floorRoom < a.startingBalance * (k.floorBufferPct / 100)) r.push(`worst case leaves ${usd(floorRoom)} above the drawdown floor, needs ${usd(a.startingBalance * (k.floorBufferPct / 100))}`);
+  const room = floorRoom({
+    equity: a.equity,
+    dayStartBalance: a.dayStartBalance,
+    startingBalance: a.startingBalance,
+    dailyFloorUsd: dailyFloor(a, cfg),
+    drawdownFloorUsd: drawdownFloor(a, cfg),
+    openRiskUsd: openRisk(a),
+    pendingRiskUsd: a.pendingRisk,
+    worstUsd: worst,
+    dailyBufferPct: k.dailyBufferPct,
+    floorBufferPct: k.floorBufferPct,
+  });
+  r.push(...room.reasons);
 
   const r2 = (v: number) => Math.round(v * 100) / 100;
   const plan: OrderPlan = {
@@ -232,7 +231,7 @@ export function planOrder(x: PlanInput): { plan?: OrderPlan; reasons: string[] }
     proprLeverage: Math.max(Math.max(1, Math.ceil(notional / a.equity)), Math.min(Math.round(chosen), Math.floor(firmCap))),
     riskUsd: r2(riskUsd),
     worstLossUsd: r2(worst),
-    roomAfter: { dailyUsd: Math.round(dailyRoom), floorUsd: Math.round(floorRoom) },
+    roomAfter: { dailyUsd: Math.round(room.dailyUsd), floorUsd: Math.round(room.drawdownUsd) },
   };
   return { plan, reasons: r };
 }

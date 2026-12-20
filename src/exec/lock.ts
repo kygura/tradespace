@@ -1,19 +1,98 @@
-// One order-changing run at a time per Propr account, for everything in this process that reads the account, checks
-// its guards and then sends orders: the agent API's ladders, cancels, closes and session sweep (src/core/propr.ts) and
-// the scan executor's live run (src/exec/execute.ts). Each one finishes before the next reads, so two of them cannot
-// each pass a guard (entries a day, open positions, room to the floors) that only one of them fits under.
-// In-process only: two server instances (two warm Vercel functions, or the CLI next to the desk) can still race.
+// One order-changing run at a time per Propr account: the agent API's ladders, cancels, closes and session sweep
+// (src/core/propr.ts), desk tickets and approvals through them, the scan executor's live run (src/exec/execute.ts) and
+// the guard's closes (src/guard/propr-guard.ts). Each one finishes before the next reads the account, so two of them
+// cannot each pass a guard (entries a day, open positions, room to the floors) that only one of them fits under.
+//
+// Two layers. In this process, runs on one account queue behind each other. Across processes (a warm Vercel function,
+// the Ample server, the GitHub Actions scan), a run given the store also holds a lease in it: one key per account, set
+// only if absent, gone after LEASE_TTL_MS if its holder dies. Every deployment that trades shares the one Upstash store,
+// so they take turns.
+//
+// An entry that cannot get the lease (held too long, or the store not answering) sends nothing. Pulling risk does not
+// wait on it: a cancel, a reduce-only close or the sweep goes ahead without the lease after the wait, because none of
+// them can add exposure, and a store outage must not trap a position.
+import type { Kv } from "../journal/store.ts";
+import { proprBaseUrl } from "./propr.ts";
+
 type Env = Record<string, string | undefined>;
+
+export const LEASE_TTL_MS = 120_000;
+export const LEASE_WAIT_MS = 20_000;
+
+/** An entry run found the account busy in another process, or the store not answering: nothing was sent. */
+export class LockBusy extends Error {}
+
+export type LockOpts = {
+  /** The shared store. Left out, the lock is this process's only. */
+  kv?: Kv;
+  /** The run only pulls risk (cancels, reduce-only closes): it goes ahead without the lease rather than wait or fail. */
+  reduce?: boolean;
+  waitMs?: number;
+  ttlMs?: number;
+  /** For tests. */
+  sleep?: (ms: number) => Promise<void>;
+  log?: (m: string) => void;
+};
 
 const chains = new Map<string, Promise<unknown>>();
 
-export function accountLock<T>(env: Env, fn: () => Promise<T>): Promise<T> {
-  const key = `${env.PROPR_API_URL?.trim() ?? ""}|${env.PROPR_ACCOUNT_ID?.trim() ?? ""}`;
-  const run = (chains.get(key) ?? Promise.resolve()).then(fn, fn);
+function lockKey(env: Env): string {
+  let base = env.PROPR_API_URL?.trim() ?? "";
+  try {
+    base = proprBaseUrl(env.PROPR_API_URL);
+  } catch {
+    // An invalid URL refuses later, at connect; the raw text still names the lock.
+  }
+  return `${base}|${env.PROPR_ACCOUNT_ID?.trim() ?? ""}`;
+}
+
+export function accountLock<T>(env: Env, fn: () => Promise<T>, opts: LockOpts = {}): Promise<T> {
+  const key = lockKey(env);
+  const body = opts.kv ? () => withLease(opts.kv!, `lock:propr:${key}`, fn, opts) : fn;
+  const run = (chains.get(key) ?? Promise.resolve()).then(body, body);
   const tail = run.catch(() => {});
   chains.set(key, tail);
   void tail.then(() => {
     if (chains.get(key) === tail) chains.delete(key);
   });
   return run;
+}
+
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+async function withLease<T>(kv: Kv, key: string, fn: () => Promise<T>, o: LockOpts): Promise<T> {
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const token = crypto.randomUUID();
+  const waitMs = o.waitMs ?? LEASE_WAIT_MS;
+  let waited = 0;
+  let held = false;
+  for (;;) {
+    try {
+      held = await kv.setNx(key, { token, at: new Date().toISOString() }, o.ttlMs ?? LEASE_TTL_MS);
+    } catch (e) {
+      if (!o.reduce) throw new LockBusy(`the account lock's store is not answering (${why(e)}): nothing sent`);
+      o.log?.(`account lock: store not answering (${why(e)}); reduce-only run goes ahead`);
+      return fn();
+    }
+    if (held || waited >= waitMs) break;
+    const step = 150 + Math.floor(Math.random() * 100);
+    await sleep(step);
+    waited += step;
+  }
+  if (!held) {
+    if (!o.reduce) throw new LockBusy(`another process has been changing this Propr account for over ${Math.round(waitMs / 1000)}s: nothing sent, try again`);
+    o.log?.("account lock: still held elsewhere; reduce-only run goes ahead");
+    return fn();
+  }
+  try {
+    return await fn();
+  } finally {
+    // Free it only if it is still ours: past the TTL another run may hold it.
+    try {
+      const cur = (await kv.get(key)) as { token?: string } | null;
+      if (cur?.token === token) await kv.del(key);
+    } catch {
+      // The TTL frees it.
+    }
+  }
 }

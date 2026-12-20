@@ -106,7 +106,7 @@ describe("executor in approval mode", () => {
     const kv = new MemoryKv();
     const now = Date.now();
     const net = fakeNet();
-    const e = await runExecutor({ report: report(now), env: LIVE, fetch: net.f, now, propose: proposer(kv) });
+    const e = await runExecutor({ report: report(now), env: LIVE, fetch: net.f, now, propose: proposer(kv), kv });
     expect(e.tradeMode).toBe("approval");
     const d = e.decisions[0]!;
     expect([d.status, d.plan?.coin, d.reasons[0]]).toEqual(["proposed", "BTC", expect.stringContaining("awaiting approval")]);
@@ -119,20 +119,20 @@ describe("executor in approval mode", () => {
     expect(p!.text).toContain(`awaiting approval on the desk until ${new Date(now + proposalTtlMs(DEFAULT_EXEC)).toISOString()}`);
     expect(p!.text).toContain("Today page");
     expect(scanItems({ ...report(now), execution: e }).map((x) => x.kind)).toContain("order_proposed");
-    const again = await runExecutor({ report: report(now), env: LIVE, fetch: net.f, now: now + 60_000, propose: proposer(kv) });
+    const again = await runExecutor({ report: report(now), env: LIVE, fetch: net.f, now: now + 60_000, propose: proposer(kv), kv });
     expect([again.decisions[0]!.status, again.decisions[0]!.reasons[0]]).toEqual(["skipped", expect.stringContaining("already awaiting approval")]);
     expect(net.posts).toHaveLength(0);
   });
   test("approval mode with no queue to propose to sends nothing (fail closed)", async () => {
     const net = fakeNet();
-    const e = await runExecutor({ report: report(Date.now()), env: LIVE, fetch: net.f });
+    const e = await runExecutor({ report: report(Date.now()), env: LIVE, fetch: net.f, kv: new MemoryKv() });
     expect([e.decisions[0]!.status, e.decisions[0]!.reasons[0]]).toEqual(["skipped", expect.stringContaining("approval mode")]);
     expect(net.posts).toHaveLength(0);
   });
   test("auto saved for another account still proposes", async () => {
     const kv = new MemoryKv();
     const net = fakeNet();
-    const e = await runExecutor({ report: report(Date.now()), env: { ...LIVE, PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: "urn:prp-account:OLD" }, fetch: net.f, propose: proposer(kv) });
+    const e = await runExecutor({ report: report(Date.now()), env: { ...LIVE, PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: "urn:prp-account:OLD" }, fetch: net.f, propose: proposer(kv), kv });
     expect(e.decisions[0]!.status).toBe("proposed");
     expect(net.posts).toHaveLength(0);
   });
@@ -150,7 +150,7 @@ describe("desk: approve, reject, switch mode (owner session only)", () => {
       return { status: r.status, body: (await r.json().catch(() => null)) as any };
     };
     // A scan in approval mode leaves one proposal (the executor's own path, as the scan job runs it).
-    const e = await runExecutor({ report: report(Date.now()), env: LIVE, fetch: fakeNet().f, propose: proposer(kv) });
+    const e = await runExecutor({ report: report(Date.now()), env: LIVE, fetch: fakeNet().f, propose: proposer(kv), kv });
     expect(e.decisions[0]!.status).toBe("proposed");
     const list = await call("/api/propr/proposals", { auth: basic });
     expect(list.status).toBe(200);

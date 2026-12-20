@@ -267,7 +267,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
         ctx.log(`propr guard: ${cfg.mode}, every ${cfg.everyMin}m`);
         for (;;) {
           try {
-            ctx.ok(await guardTick({ kv, client, cfg, now: Date.now(), log: (m) => ctx.log(m) }));
+            ctx.ok(await guardTick({ kv, client, cfg, now: Date.now(), log: (m) => ctx.log(m), apiUrl: env.PROPR_API_URL }));
           } catch (e) {
             ctx.fail(e);
           }

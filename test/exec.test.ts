@@ -1,3 +1,4 @@
+import { MemoryKv } from "../src/journal/store.ts";
 import { describe, expect, test } from "bun:test";
 import { convictionScore, DEFAULT_EXEC, execConfigFromEnv } from "../src/exec/config.ts";
 import { countEntriesToday, estimateDayStart, ladderRequests, pendingLadderRisk, readAccount, resolveMode, runExecutor, sweepLadders } from "../src/exec/execute.ts";
@@ -134,12 +135,12 @@ describe("sizing and per-trade guards", () => {
   test("near the daily-loss floor nothing is sized through", () => {
     // Day start 25,000, floor 24,250, buffer 250: equity 24,560 leaves 310, a $125 trade at 1.5x slip eats it.
     const r = plan({ account: acct({ equity: 24_560, balance: 24_560 }) }).reasons.join();
-    expect(r).toContain("daily-loss floor");
+    expect(r).toContain("daily-loss limit");
   });
   test("near the static drawdown floor nothing is sized through", () => {
     // Floor 23,500 + 375 buffer; a fresh day at 24,000 passes the daily check but not this one.
     const r = plan({ account: acct({ equity: 24_000, balance: 24_000, dayStartBalance: 24_000 }) }).reasons.join();
-    expect(r).toContain("drawdown floor");
+    expect(r).toContain("max drawdown");
   });
   test("same coin already open is refused (no merging, no hedge)", () => {
     const r = plan({ account: acct({ positions: [{ coin: "BTC", side: "short", qty: 0.01, entry: 70000, mark: 68918, stop: 71000 }] }) }).reasons.join();
@@ -292,7 +293,7 @@ describe("ladder", () => {
   });
   test("unfilled rungs of other ladders count against the floors", () => {
     expect(ladder({ account: acct({ pendingRisk: 0 }) }).reasons).toEqual([]);
-    expect(ladder({ account: acct({ pendingRisk: 400 }) }).reasons.join()).toContain("daily-loss floor");
+    expect(ladder({ account: acct({ pendingRisk: 400 }) }).reasons.join()).toContain("daily-loss limit");
   });
   test("each rung is its own group: entry, stop and take-profit for that rung's size", () => {
     const p = ladder().plan!;
@@ -535,8 +536,10 @@ const report = (over: Partial<Report> = {}): Report => ({
 });
 
 type Call = { method: string; url: string; body?: any; headers: Record<string, string> };
-function fakeNet(opts: { stopStatus?: string; limitStopStatus?: string; orders?: Array<Record<string, unknown>> } = {}) {
+function fakeNet(opts: { stopStatus?: string; limitStopStatus?: string; orders?: Array<Record<string, unknown>>; trades?: Array<Record<string, unknown>>; lostReply?: boolean } = {}) {
   const calls: Call[] = [];
+  /** Orders Propr took while the answer was lost (lostReply): they come back on the next read. */
+  const taken: Array<Record<string, unknown>> = [];
   const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status });
   const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -551,24 +554,24 @@ function fakeNet(opts: { stopStatus?: string; limitStopStatus?: string; orders?:
     if (path === "/challenge-attempts") return json({ data: [{ accountId: "urn:prp-account:TEST", status: "active", initialBalance: "25000" }] });
     if (path === "/accounts/urn%3Aprp-account%3ATEST" || path === "/accounts/urn:prp-account:TEST") return json({ balance: "25000", marginBalance: "25000", totalUnrealizedPnl: "0" });
     if (path.endsWith("/positions")) return json({ data: [] });
-    if (path.endsWith("/trades")) return json({ data: [] });
+    if (path.endsWith("/trades")) return json({ data: opts.trades ?? [] });
     if (path.endsWith("/margin-config/BTC")) return json({ configId: "urn:prp-margin-config:X", leverage: "1", marginMode: "cross" });
     if (path.includes("/margin-config/") && method === "PUT") return json({ configId: "urn:prp-margin-config:X", leverage: String(body.leverage), marginMode: body.marginMode });
-    if (path.endsWith("/orders") && method === "GET") return json({ data: opts.orders ?? [] });
+    if (path.endsWith("/orders") && method === "GET") return json({ data: [...(opts.orders ?? []), ...taken] });
     if (path.endsWith("/cancel") && method === "POST") return json({}, 201);
     if (path.endsWith("/orders") && method === "POST") {
       const resting = body.orders.some((o: any) => o.type === "limit");
-      return json(
-        {
-          data: body.orders.map((o: any) => ({
-            orderId: `urn:prp-order:${o.type}`,
-            intentId: o.intentId,
-            type: o.type,
-            status: o.type === "market" ? "filled" : o.type === "stop_market" ? ((resting ? opts.limitStopStatus : opts.stopStatus) ?? "open") : "open",
-          })),
-        },
-        201,
-      );
+      const data = body.orders.map((o: any) => ({
+        orderId: `urn:prp-order:${o.type}`,
+        intentId: o.intentId,
+        type: o.type,
+        status: o.type === "market" ? "filled" : o.type === "stop_market" ? ((resting ? opts.limitStopStatus : opts.stopStatus) ?? "open") : "open",
+      }));
+      if (opts.lostReply) {
+        taken.push(...data);
+        return json({ message: "gateway timeout" }, 504);
+      }
+      return json({ data }, 201);
     }
     return json({ message: "not found" }, 404);
   }) as typeof fetch;
@@ -682,7 +685,7 @@ describe("Propr reader: every page, not the first", () => {
 describe("executor end to end", () => {
   test("dry run with no key: logs the exact ladder for BTC, skips ETH, sends nothing", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ report: report(), env: {}, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: {}, fetch: f, now: NOW });
     expect(e.mode).toBe("dry_run");
     expect(e.account?.source).toBe("simulated");
     const btc = e.decisions.find((d) => d.coin === "BTC")!;
@@ -699,7 +702,7 @@ describe("executor end to end", () => {
 
   test("dry run with a key reads the account but never posts", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ report: report(), env: { PROPR_API_KEY: KEY }, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: { PROPR_API_KEY: KEY }, fetch: f, now: NOW });
     expect(e.account?.source).toBe("propr");
     expect(e.decisions.find((d) => d.coin === "BTC")!.status).toBe("would_place");
     expect(calls.filter((c) => c.method !== "GET" && !c.url.includes("hyperliquid"))).toHaveLength(0);
@@ -708,7 +711,7 @@ describe("executor end to end", () => {
 
   test("kill switch: no network at all", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ report: report(), env: { PROPR_KILL: "true", PROPR_LIVE: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST" }, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: { PROPR_KILL: "true", PROPR_LIVE: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST" }, fetch: f, now: NOW });
     expect(e.mode).toBe("killed");
     expect(calls).toHaveLength(0);
     expect(e.decisions.every((d) => d.status === "skipped")).toBe(true);
@@ -719,7 +722,7 @@ describe("executor end to end", () => {
 
   test("live: one request per rung, each with its stop and take-profit, key only in the header", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ report: report(), env: LIVE, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: LIVE, fetch: f, now: NOW });
     const posts = calls.filter((c) => c.method === "POST" && c.url.includes("propr"));
     expect(posts).toHaveLength(5);
     expect(posts[0]!.body.orders.map((o: any) => o.type)).toEqual(["market", "stop_market", "take_profit_market"]);
@@ -735,7 +738,7 @@ describe("executor end to end", () => {
   test("idempotency: a re-run of the slot sends the same intent ids, whatever its clock or the report's timestamp", async () => {
     const ids = async (now: number, generatedAt: string) => {
       const { f, calls } = fakeNet();
-      await runExecutor({ report: report({ generatedAt }), env: LIVE, fetch: f, now });
+      await runExecutor({ kv: new MemoryKv(), report: report({ generatedAt }), env: LIVE, fetch: f, now });
       const posts = calls.filter((c) => c.method === "POST" && c.url.includes("propr"));
       expect(posts).toHaveLength(5);
       return posts.flatMap((p) => [p.body.orderGroupId, ...p.body.orders.map((o: any) => o.intentId)]);
@@ -753,7 +756,7 @@ describe("executor end to end", () => {
   test("ids the account already carries are not sent again: a ladder that opened and closed in this slot is skipped, not reported as placed", async () => {
     // Run one, to learn the slot's ids.
     const one = fakeNet();
-    await runExecutor({ report: report(), env: LIVE, fetch: one.f, now: NOW });
+    await runExecutor({ kv: new MemoryKv(), report: report(), env: LIVE, fetch: one.f, now: NOW });
     const sent = one.calls.filter((c) => c.method === "POST" && c.url.includes("propr")).flatMap((p) => p.body.orders as Array<Record<string, unknown>>);
     expect(sent).toHaveLength(15);
     // The ladder filled and stopped out minutes later: every order is closed, the stop reads cancelled, no position.
@@ -761,7 +764,7 @@ describe("executor end to end", () => {
     // A second run of the same slot with no memory of the first (separate repeat state): same idea, same bucket.
     for (const env of [LIVE, { PROPR_API_KEY: KEY }]) {
       const two = fakeNet({ orders: closed });
-      const e = await runExecutor({ report: report(), env, fetch: two.f, now: NOW + 90_000 });
+      const e = await runExecutor({ kv: new MemoryKv(), report: report(), env, fetch: two.f, now: NOW + 90_000 });
       const d = e.decisions.find((x) => x.coin === "BTC")!;
       expect([d.status, d.reasons.join()]).toEqual(["skipped", expect.stringContaining("already sent in this slot")]);
       // Nothing new, and above all no reduce-only market close off the old stop's "cancelled".
@@ -770,13 +773,13 @@ describe("executor end to end", () => {
     }
     // The next slot is a new ladder.
     const next = fakeNet({ orders: closed });
-    const e = await runExecutor({ report: report(), env: LIVE, fetch: next.f, now: NOW + LADDER_ID_BUCKET_MS });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: LIVE, fetch: next.f, now: NOW + LADDER_ID_BUCKET_MS });
     expect(e.decisions.find((x) => x.coin === "BTC")!.status).toBe("placed");
   });
 
   test("live: a refused stop closes the position at market straight away", async () => {
     const { f, calls } = fakeNet({ stopStatus: "rejected" });
-    const e = await runExecutor({ report: report(), env: LIVE, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: LIVE, fetch: f, now: NOW });
     const posts = calls.filter((c) => c.method === "POST" && c.url.includes("propr"));
     expect(posts).toHaveLength(2);
     expect(posts[1]!.body.orders[0]).toMatchObject({ type: "market", side: "sell", reduceOnly: true, closePosition: true });
@@ -787,25 +790,25 @@ describe("executor end to end", () => {
 
   test("live: an account id that isn't active halts without sending", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ report: report(), env: { ...LIVE, PROPR_ACCOUNT_ID: "urn:prp-account:OTHER" }, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: { ...LIVE, PROPR_ACCOUNT_ID: "urn:prp-account:OTHER" }, fetch: f, now: NOW });
     expect(e.halted).toContain("not an active");
     expect(calls.filter((c) => c.method === "POST" && c.url.includes("propr"))).toHaveLength(0);
   });
 
   test("no long shot: a dry run only reads public prices and limits (for the previews); a live run only reads and tidies, never opens", async () => {
     const dry = fakeNet();
-    const d = await runExecutor({ report: report({ ideas: [idea({ rr: 2.1 })] }), env: {}, fetch: dry.f, now: NOW });
+    const d = await runExecutor({ kv: new MemoryKv(), report: report({ ideas: [idea({ rr: 2.1 })] }), env: {}, fetch: dry.f, now: NOW });
     expect(dry.calls.every((c) => c.method === "GET" || c.url.includes("hyperliquid"))).toBe(true);
     expect(dry.calls.some((c) => c.headers["x-api-key"])).toBe(false);
     expect(d.decisions[0]!.status).toBe("skipped");
     const live = fakeNet();
-    await runExecutor({ report: report({ ideas: [idea({ rr: 2.1 })] }), env: LIVE, fetch: live.f, now: NOW });
+    await runExecutor({ kv: new MemoryKv(), report: report({ ideas: [idea({ rr: 2.1 })] }), env: LIVE, fetch: live.f, now: NOW });
     expect(live.calls.filter((c) => c.method === "POST" && !c.url.includes("hyperliquid"))).toHaveLength(0);
   });
 
   test("live: a resting rung whose stop is refused is cancelled before it can fill", async () => {
     const { f, calls } = fakeNet({ limitStopStatus: "rejected" });
-    const e = await runExecutor({ report: report(), env: LIVE, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: LIVE, fetch: f, now: NOW });
     const cancels = calls.filter((c) => c.url.endsWith("/cancel"));
     expect(cancels).toHaveLength(4);
     const d = e.decisions.find((x) => x.coin === "BTC")!;
@@ -817,7 +820,7 @@ describe("executor end to end", () => {
 describe("previews for the Trading Desk", () => {
   test("every idea gets a ladder, the filtered one says why, and nothing extra is sent", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ report: report(), env: {}, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: {}, fetch: f, now: NOW });
     expect(e.previews).toHaveLength(2);
     const btc = e.previews!.find((d) => d.coin === "BTC")!;
     expect(btc.auto).toBe(true);
@@ -833,7 +836,7 @@ describe("previews for the Trading Desk", () => {
 
   test("a run whose ideas are all filtered still previews them", async () => {
     const { f } = fakeNet();
-    const e = await runExecutor({ report: report({ ideas: [idea({ rr: 2.1 })] }), env: {}, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report({ ideas: [idea({ rr: 2.1 })] }), env: {}, fetch: f, now: NOW });
     expect(e.decisions.every((d) => d.status === "skipped")).toBe(true);
     expect(e.previews).toHaveLength(1);
     expect(e.previews![0]!.plan).toBeDefined();
@@ -841,7 +844,7 @@ describe("previews for the Trading Desk", () => {
 
   test("no ideas, dry run: no account read, no previews", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ report: report({ ideas: [] }), env: {}, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report({ ideas: [] }), env: {}, fetch: f, now: NOW });
     expect(e.previews).toBeUndefined();
     expect(calls).toHaveLength(0);
   });
@@ -861,5 +864,49 @@ describe("regime limits", () => {
     const up = plan({ idea: idea({ regime: reg(3, 50) }) }).plan!;
     expect(up.riskPct).toBe(base.riskPct);
     expect(up.proprLeverage).toBe(base.proprLeverage);
+  });
+});
+
+describe("executor through the order gateway", () => {
+  const LIVE = { PROPR_LIVE: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST", PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: "urn:prp-account:TEST" };
+  const btcOf = (e: Awaited<ReturnType<typeof runExecutor>>) => e.decisions.find((d) => d.coin === "BTC")!;
+  const posts = (calls: Call[]) => calls.filter((c) => c.method === "POST" && c.url.includes("propr") && c.url.endsWith("/orders"));
+
+  test("TRADING_ENABLED=false stops it like the kill switch; unset changes nothing", async () => {
+    const off = fakeNet();
+    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: { ...LIVE, TRADING_ENABLED: "false" }, fetch: off.f, now: NOW });
+    expect(e.mode).toBe("killed");
+    expect(e.modeReason).toMatch(/TRADING_ENABLED=false/);
+    expect(off.calls.filter((c) => c.url.includes("propr"))).toHaveLength(0);
+    expect(resolveMode(LIVE).mode).toBe("live");
+    expect(resolveMode({ ...LIVE, TRADING_ENABLED: "true" }).mode).toBe("live");
+  });
+  test("live without the desk's store: nothing sent", async () => {
+    const { f, calls } = fakeNet();
+    const e = await runExecutor({ report: report(), env: LIVE, fetch: f, now: NOW });
+    expect(btcOf(e).status).toBe("skipped");
+    expect(btcOf(e).reasons.join()).toMatch(/journal limits need the desk's store/);
+    expect(posts(calls)).toHaveLength(0);
+  });
+  test("a loss 10 minutes ago: the cooldown holds the idea back", async () => {
+    const loss = { tradeId: "T1", positionId: "P1", base: "ETH", realizedPnl: "-120", fee: "0", executedAt: new Date(NOW - 10 * 60_000).toISOString() };
+    const { f, calls } = fakeNet({ trades: [loss] });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: LIVE, fetch: f, now: NOW });
+    expect(btcOf(e).reasons.join()).toMatch(/journal limit: cooldown after a loss/);
+    expect(posts(calls)).toHaveLength(0);
+  });
+  test("his limits tightened on the desk (risk per trade 0.1%): refused with the cap", async () => {
+    const kv = new MemoryKv();
+    await kv.set("journal", { gate: { limits: { riskPropr: 0.1 }, pending: null, updatedAt: null } });
+    const { f, calls } = fakeNet();
+    const e = await runExecutor({ kv, report: report(), env: LIVE, fetch: f, now: NOW });
+    expect(btcOf(e).reasons.join()).toMatch(/over the 0.1% cap for BTC/);
+    expect(posts(calls)).toHaveLength(0);
+  });
+  test("a lost reply after Propr took the rung: read back by intentId, not reported unsent", async () => {
+    const { f } = fakeNet({ lostReply: true });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: LIVE, fetch: f, now: NOW });
+    expect(btcOf(e).status).toBe("placed");
+    expect(btcOf(e).reasons.join()).toMatch(/the send errored but Propr has its orders/);
   });
 });

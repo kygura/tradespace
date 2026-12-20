@@ -7,7 +7,7 @@ from the Propr paper competition (indices, gold, oil, ranking by P&L) to crypto 
    sends fully sized, rule-checked **tickets**; the owner places them by hand and reports the fill.
 2. Pass, withdraw the profit as USDC, buy **Propr** evaluations with it (`bun run desk path`).
 3. Propr has an API. A Propr account is a line in `radar/desk-accounts.json` with `"broker": "propr"`; switching it on is a
-   config change (`"enabled": true`), no code change. Orders go through the repo's Propr agent path (`src/core/propr.ts`),
+   config change (`"enabled": true`), no code change. Orders go through the repo's Propr agent path (`src/core/propr.ts`) and its order gateway (`src/orders/gateway.ts`: his journal limits before every entry),
    dry run unless `PROPR_LIVE` says otherwise.
 
 Passing matters more than profit size: a breached daily limit or drawdown floor ends the account; a slow week costs nothing.
@@ -236,7 +236,8 @@ An account the API stops listing is disabled. In dry mode (`DESK_DRY=1`) its set
 account's and nothing is sent. Outside dry mode the Propr broker stays a **dry run** until `PROPR_LIVE=true` and
 `TRADING_ENABLED=true`, and the account's trade mode decides the rest: in **Ask me first** (the default) each ladder
 waits in the desk's **Orders to approve**; only **Automatic**, switched on for that account on the desk, sends. The kill
-switch (`PROPR_KILL`, the desk's pause) refuses entries. Stop moves and partial reduces have no Propr API path here: they
+switch (`PROPR_KILL`, the desk's pause) and `TRADING_ENABLED=false` refuse entries but not closes or cancels, which
+still go out live (see README, "Trading state"). Stop moves and partial reduces have no Propr API path here: they
 go to the phone like a Breakout ticket. Each account reads and trades its own Propr id; `PROPR_ACCOUNT_ID` is no longer
 needed by the desk.
 

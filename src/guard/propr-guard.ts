@@ -16,6 +16,8 @@
 import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import { estimateDayStart } from "../exec/execute.ts";
 import { ulid } from "../exec/ulid.ts";
+import { accountLock } from "../exec/lock.ts";
+import { submitReduce } from "../orders/send.ts";
 import { DD, tierOf } from "../journal/firms.ts";
 import { limitsNow, type Limits } from "../journal/limits.ts";
 import { toLivePositions, type LivePosition } from "../journal/propr-sync.ts";
@@ -318,7 +320,8 @@ export function closeRequest(accountId: string, p: LivePosition, now: number): P
 
 // ------------------------------------------------------------------------------------------------------------- one tick
 
-export type TickDeps = { kv: Kv; client: GuardClient; cfg: GuardConfig; now: number; log?: (m: string) => void };
+/** `apiUrl`: the server's PROPR_API_URL, so a close takes the same per-account lock as the agent path and the executor. */
+export type TickDeps = { kv: Kv; client: GuardClient; cfg: GuardConfig; now: number; log?: (m: string) => void; apiUrl?: string };
 
 /** One pass over every tradable Propr account. Returns a short note for the loop's heartbeat. */
 export async function guardTick(d: TickDeps): Promise<string> {
@@ -357,8 +360,9 @@ export async function guardTick(d: TickDeps): Promise<string> {
       let result: string;
       try {
         if (a.kind === "close") {
-          await client.createOrders(v.accountId, { orders: [closeRequest(v.accountId, a.pos, now)] });
-          result = "closed";
+          // Through the order gateway's reduce lane, under the account's lock (src/orders/send.ts, src/exec/lock.ts).
+          const sent = await accountLock({ PROPR_API_URL: d.apiUrl, PROPR_ACCOUNT_ID: v.accountId }, () => submitReduce(client, v.accountId, { orders: [closeRequest(v.accountId, a.pos, now)] }), { kv, reduce: true, log: d.log });
+          result = sent.reconciled ? "closed (the send errored, Propr has the order)" : "closed";
         } else result = (await client.cancelOrder(v.accountId, a.order.orderId)) ? "cancelled" : "already gone";
       } catch (e) {
         result = `failed: ${scrub(e instanceof Error ? e.message : String(e))}`;
