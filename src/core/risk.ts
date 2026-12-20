@@ -120,6 +120,9 @@ export type LadderInput = {
   leverage: number;
   dry_run: boolean;
   reason: string;
+  /** Rungs given one by one (a desk ladder): each price and its share of the size. Range and orders come from them;
+   * left out, `orders` rungs are spread evenly across the range with equal sizes. */
+  rungs?: Array<{ price: number; weight: number }> | null;
 };
 
 export class InputError extends Error {}
@@ -141,11 +144,20 @@ export function parseLadderInput(raw: Record<string, unknown>): LadderInput {
   if (!/^[A-Z0-9:]{1,20}$/i.test(symbol)) errs.push("symbol: a coin like BTC");
   const side = raw.side === "long" || raw.side === "short" ? raw.side : null;
   if (!side) errs.push("side: long or short");
-  const low = posNum(raw.range_low);
-  const high = posNum(raw.range_high);
+  let rungs: LadderInput["rungs"] = null;
+  if (raw.rungs != null) {
+    const list = Array.isArray(raw.rungs) ? raw.rungs : [];
+    rungs = list.map((r) => ({ price: posNum((r as Record<string, unknown>)?.price), weight: posNum((r as Record<string, unknown>)?.weight ?? 1) }));
+    if (!rungs.length || rungs.some((r) => !(r.price > 0) || !(r.weight > 0))) {
+      errs.push("rungs: a list of {price, weight}, each above 0");
+      rungs = null;
+    }
+  }
+  const low = rungs ? Math.min(...rungs.map((r) => r.price)) : posNum(raw.range_low);
+  const high = rungs ? Math.max(...rungs.map((r) => r.price)) : posNum(raw.range_high);
   if (!(low > 0) || !(high > 0)) errs.push("range_low and range_high: prices above 0");
   else if (low > high) errs.push("range_low must be at or under range_high");
-  const orders = posNum(raw.orders ?? 1);
+  const orders = rungs ? rungs.length : posNum(raw.orders ?? 1);
   if (!Number.isInteger(orders) || orders < 1) errs.push("orders: a whole number from 1");
   const stopRaw = raw.stop ?? raw.stop_loss;
   const stop = posNum(stopRaw);
@@ -171,7 +183,7 @@ export function parseLadderInput(raw: Record<string, unknown>): LadderInput {
     errs.push((e as Error).message);
   }
   if (errs.length) throw new InputError(errs.join("; "));
-  return { symbol, side: side!, range_low: low, range_high: high, orders, total_risk_usd: usd, risk_pct: pct, stop, targets, leverage, dry_run: dry, reason: reason.slice(0, 4000) };
+  return { symbol, side: side!, range_low: low, range_high: high, orders, total_risk_usd: usd, risk_pct: pct, stop, targets, leverage, dry_run: dry, reason: reason.slice(0, 4000), ...(rungs ? { rungs } : {}) };
 }
 
 /** Stop beyond the far edge of the range: under range_low for a long, over range_high for a short. */
@@ -195,6 +207,18 @@ export function rungPrices(low: number, high: number, n: number, szDecimals: num
     if (!out.includes(p)) out.push(p);
   }
   return out;
+}
+
+/** Rungs given one by one, rounded to the tick, highest first like rungPrices; rungs that round to one price merge
+ * and add their weights. */
+export function givenRungs(rungs: Array<{ price: number; weight: number }>, szDecimals: number): { prices: number[]; weights: number[] } {
+  const by = new Map<number, number>();
+  for (const r of rungs) {
+    const p = roundPx(r.price, szDecimals);
+    by.set(p, (by.get(p) ?? 0) + r.weight);
+  }
+  const prices = [...by.keys()].sort((a, b) => b - a);
+  return { prices, weights: prices.map((p) => by.get(p)!) };
 }
 
 /** The account as the guards see it. */
@@ -282,7 +306,7 @@ export function planLadder(x: LadderInput, a: RiskAccount, m: RiskMarket, cfg: R
 
   if (stopReasons(x).length) return { plan: null, reasons };
 
-  const prices = rungPrices(x.range_low, x.range_high, Math.min(x.orders, cfg.maxOrders), m.szDecimals);
+  const { prices, weights } = x.rungs?.length ? givenRungs(x.rungs.slice(0, cfg.maxOrders), m.szDecimals) : { prices: rungPrices(x.range_low, x.range_high, Math.min(x.orders, cfg.maxOrders), m.szDecimals), weights: undefined };
   if (prices.length < Math.min(x.orders, cfg.maxOrders)) reasons.push(`the range only fits ${prices.length} distinct price${prices.length === 1 ? "" : "s"} at this coin's tick size`);
   if (m.mid != null && m.mid > 0) {
     const crossing = prices.filter((p) => (x.side === "long" ? p >= m.mid! : p <= m.mid!));
@@ -293,7 +317,7 @@ export function planLadder(x: LadderInput, a: RiskAccount, m: RiskMarket, cfg: R
   const worstFill = x.side === "long" ? Math.max(...prices) : Math.min(...prices);
   reasons.push(...stopDistanceReasons(worstFill, stop, k));
   // Sized by the budget alone: a size over the leverage asked for is refused below, never shrunk.
-  const sized = sizeRungs({ prices, stop, budgetUsd: budget, szDecimals: m.szDecimals });
+  const sized = sizeRungs({ prices, stop, budgetUsd: budget, szDecimals: m.szDecimals, weights });
   const { each, notionalUsd: notional, riskUsd, smallestUsd: smallest } = sized;
   if (!(each > 0) || smallest < cfg.minOrderUsd) reasons.push(`each rung is ${each} ${x.symbol} ($${r2(smallest)}), under the $${cfg.minOrderUsd} minimum order: fewer orders or more risk`);
   const lev = notional / a.equity;
@@ -303,14 +327,15 @@ export function planLadder(x: LadderInput, a: RiskAccount, m: RiskMarket, cfg: R
   const room = ruleBufferReasons(a, cfg, worst);
   reasons.push(...room.reasons);
 
-  const avg = prices.reduce((s, p) => s + p, 0) / prices.length;
+  // Size-weighted (the same as the plain mean when every rung is the same size).
+  const avg = sized.qty > 0 ? prices.reduce((s, p, i) => s + p * sized.qtys[i]!, 0) / sized.qtys.reduce((s, q) => s + q, 0) : prices.reduce((s, p) => s + p, 0) / prices.length;
   const targets = x.targets.map((t) => roundPx(t, m.szDecimals));
   const plan: LadderPlan = {
     symbol: x.symbol,
     side: x.side,
     stop,
     targets,
-    rungs: prices.map((px) => ({ px, qty: each })),
+    rungs: prices.map((px, i) => ({ px, qty: sized.qtys[i]! })),
     qtyPerRung: each,
     qty: sized.qty,
     avgEntry: roundPx(avg, m.szDecimals),

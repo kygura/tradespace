@@ -60,6 +60,30 @@ describe("accountLock across processes", () => {
     }, { kv });
     expect(await kv.get(KEY)).toEqual({ token: "next" });
   });
+  test("a run longer than the lease keeps it: it is renewed while the run holds it, then freed", async () => {
+    let now = 0;
+    const kv = new MemoryKv(() => now);
+    const out = await accountLock(ENV, async () => {
+      for (let i = 0; i < 5; i++) {
+        now += 40; // past the 100 ms TTL by the end; the renewal every 20 ms keeps it
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      return kv.get(KEY);
+    }, { kv, ttlMs: 100, renewEveryMs: 20 });
+    expect(out).toMatchObject({ token: expect.any(String) });
+    expect(await kv.get(KEY)).toBeNull();
+  });
+  test("a lease lost mid-run is not renewed for its new holder and is logged", async () => {
+    const kv = new MemoryKv();
+    const logs: string[] = [];
+    await accountLock(ENV, async () => {
+      await kv.del(KEY);
+      await kv.setNx(KEY, { token: "other" }, 60_000);
+      await new Promise((r) => setTimeout(r, 40));
+    }, { kv, renewEveryMs: 10, log: (m) => logs.push(m) });
+    expect(logs.join()).toMatch(/lease was lost/);
+    expect(await kv.get(KEY)).toEqual({ token: "other" });
+  });
   test("one key per account whether the API URL is unset or spelled out", async () => {
     const kv = await heldElsewhere();
     await expect(accountLock({ ...ENV, PROPR_API_URL: PROPR_LIVE_URL }, async () => 1, { kv, ...noWait })).rejects.toBeInstanceOf(LockBusy);

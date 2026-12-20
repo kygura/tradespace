@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { brokerFactory, type TicketBook } from "../src/desk/broker.ts";
 import { ladderInput, type ProprOps } from "../src/desk/broker-propr.ts";
 import { parseAccount } from "../src/desk/rules.ts";
+import { parseLadderInput, planLadder, RISK_DEFAULTS } from "../src/core/risk.ts";
 import type { AccountState, AlertSink, DeskAccount, Ticket } from "../src/desk/types.ts";
 
 const policy = { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2 };
@@ -126,5 +127,23 @@ describe("propr broker", () => {
     const t = open("TPR6", pr.id);
     const i = { ...(t.intent as Extract<Ticket["intent"], { kind: "open" }>), ladder: [{ price: 99_000, qtyFrac: 0.5 }, { price: 99_800, qtyFrac: 0.5 }] };
     expect(ladderInput(t, i, true)).toMatchObject({ range_low: 99_000, range_high: 99_800, orders: 2 });
+  });
+  test("ladderInput sends the desk's own rungs and shares, which the ladder path keeps", () => {
+    const t = open("TPR9", pr.id);
+    const ladder = [{ price: 99_600, qtyFrac: 0.2 }, { price: 99_100, qtyFrac: 0.3 }, { price: 98_900, qtyFrac: 0.5 }];
+    const i = { ...(t.intent as Extract<Ticket["intent"], { kind: "open" }>), ladder };
+    const raw = ladderInput(t, i, true);
+    expect(raw.rungs).toEqual([{ price: 99_600, weight: 0.2 }, { price: 99_100, weight: 0.3 }, { price: 98_900, weight: 0.5 }]);
+    const x = parseLadderInput(raw);
+    expect([x.range_low, x.range_high, x.orders]).toEqual([98_900, 99_600, 3]);
+    const { plan } = planLadder(x, { equity: 25_000, balance: 25_000, startingBalance: 25_000, dayStartBalance: 25_000, openRiskUsd: 0, pendingRiskUsd: 0, positions: [], working: [] }, { mid: 100_000, szDecimals: 5, firmMaxLeverage: 10 }, { ...RISK_DEFAULTS, maxLeverage: 10 });
+    // Not an even spread: the desk's prices, sized by its shares.
+    expect(plan!.rungs.map((r) => r.px)).toEqual([99_600, 99_100, 98_900]);
+    const q = plan!.rungs.map((r) => r.qty);
+    expect(q[2]! / q[0]!).toBeCloseTo(2.5, 1);
+    expect(q[1]! / q[0]!).toBeCloseTo(1.5, 1);
+    // Every rung filled and stopped loses the ticket's risk, not more.
+    expect(plan!.riskUsd).toBeLessThanOrEqual(46);
+    expect(plan!.riskUsd).toBeGreaterThan(45);
   });
 });

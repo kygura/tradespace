@@ -5,8 +5,8 @@
 //
 // Two layers. In this process, runs on one account queue behind each other. Across processes (a warm Vercel function,
 // the Ample server, the GitHub Actions scan), a run given the store also holds a lease in it: one key per account, set
-// only if absent, gone after LEASE_TTL_MS if its holder dies. Every deployment that trades shares the one Upstash store,
-// so they take turns.
+// only if absent, renewed while the run lasts, gone LEASE_TTL_MS after its holder dies. Every deployment that trades
+// shares the one Upstash store, so they take turns.
 //
 // An entry that cannot get the lease (held too long, or the store not answering) sends nothing. Pulling risk does not
 // wait on it: a cancel, a reduce-only close or the sweep goes ahead without the lease after the wait, because none of
@@ -29,6 +29,8 @@ export type LockOpts = {
   reduce?: boolean;
   waitMs?: number;
   ttlMs?: number;
+  /** How often a held lease is renewed; default a third of its TTL. */
+  renewEveryMs?: number;
   /** For tests. */
   sleep?: (ms: number) => Promise<void>;
   log?: (m: string) => void;
@@ -66,9 +68,10 @@ async function withLease<T>(kv: Kv, key: string, fn: () => Promise<T>, o: LockOp
   const waitMs = o.waitMs ?? LEASE_WAIT_MS;
   let waited = 0;
   let held = false;
+  const mine = { token, at: new Date().toISOString() };
   for (;;) {
     try {
-      held = await kv.setNx(key, { token, at: new Date().toISOString() }, o.ttlMs ?? LEASE_TTL_MS);
+      held = await kv.setNx(key, mine, o.ttlMs ?? LEASE_TTL_MS);
     } catch (e) {
       if (!o.reduce) throw new LockBusy(`the account lock's store is not answering (${why(e)}): nothing sent`);
       o.log?.(`account lock: store not answering (${why(e)}); reduce-only run goes ahead`);
@@ -84,15 +87,28 @@ async function withLease<T>(kv: Kv, key: string, fn: () => Promise<T>, o: LockOp
     o.log?.("account lock: still held elsewhere; reduce-only run goes ahead");
     return fn();
   }
+  // Renewed every third of its life while the run holds it, so a slow run never outlives its lease. Renewal touches
+  // the lease only while it is still this run's (renewIf), so a lost lease is never extended for someone else.
+  const ttl = o.ttlMs ?? LEASE_TTL_MS;
+  let lost = false;
+  const renew = async () => {
+    try {
+      if (!lost && !(await kv.renewIf(key, mine, ttl))) {
+        lost = true;
+        o.log?.("account lock: the lease was lost mid-run (expired and taken, or deleted)");
+      }
+    } catch (e) {
+      o.log?.(`account lock: renewal failed (${why(e)}); trying again`);
+    }
+  };
+  const timer = setInterval(() => void renew(), o.renewEveryMs ?? Math.max(1_000, Math.floor(ttl / 3)));
   try {
     return await fn();
   } finally {
+    clearInterval(timer);
     // Free it only if it is still ours: past the TTL another run may hold it.
-    try {
-      const cur = (await kv.get(key)) as { token?: string } | null;
-      if (cur?.token === token) await kv.del(key);
-    } catch {
+    await kv.delIf(key, mine).catch(() => {
       // The TTL frees it.
-    }
+    });
   }
 }
