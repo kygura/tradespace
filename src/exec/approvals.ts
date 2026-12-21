@@ -1,33 +1,21 @@
-// Trade mode per Propr account, and the approval queue.
+// The approval queue.
 //
-// "approval" (the default, and what any missing or unknown value means): a live executor run does not send; it leaves
-// the order as a pending proposal the owner approves or rejects on the desk. Approving re-runs the executor for that one
-// idea (every guard, the fresh account and the fresh Hyperliquid price), so a stale or failing proposal is refused with
-// the reason and nothing is sent. "auto": the executor sends as it always did.
+// An account in approve mode (src/engine/modes.ts, kv desk:modes; any other account is dry) does not send: a live
+// executor run leaves the order as a pending proposal the owner approves or rejects on the desk. Approving re-runs the
+// executor for that one idea (every guard, the fresh account and the fresh Hyperliquid price), so a stale or failing
+// proposal is refused with the reason and nothing is sent. An account in auto mode is sent as it always was.
 //
 // Agent ladders (POST /api/v1/propr/ladder, src/core/propr.ts) wait in the same queue: a proposal carries its `source`,
-// "executor" (a scan idea) or "agent" (a tsk_ key's ladder, with its input as sent). Approving an agent ladder runs the
-// ladder path again under the account lock: the desk's pause, the firm rules, the size caps, the stop, the live price.
-// Items stored before `source` existed are executor proposals.
-//
-// The mode is saved with the desk's settings (src/feed.ts: tradeMode + tradeModeAccount) and reaches the executor as
-// PROPR_TRADE_MODE / PROPR_TRADE_MODE_ACCOUNT. It is bound to the account it was switched on for: "auto" saved for one
-// account reads as approval on any other, so a new account starts in approval.
+// "executor" (a scan idea), "agent" (a tsk_ key's ladder, with its input as sent) or "engine" (the execution engine's
+// decision for one account, with the intent it came from, src/engine/executor.ts). Approving an agent ladder runs the
+// ladder path again under the account lock; approving an engine proposal evaluates its intent again on the account read
+// fresh (src/engine/approve.ts). Items stored before `source` existed are executor proposals.
 import type { LadderInput, LadderPlan } from "../core/risk.ts";
+import type { Intent } from "../engine/types.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Features, Idea } from "../types.ts";
 import type { ExecConfig } from "./config.ts";
 import type { Decision, OrderPlan } from "./types.ts";
-
-type Env = Record<string, string | undefined>;
-export type TradeMode = "approval" | "auto";
-
-/** The account's mode. Auto only when it was switched on for exactly this account; anything else is approval. */
-export function tradeMode(env: Env, accountId: string | null | undefined): TradeMode {
-  const want = env.PROPR_TRADE_MODE?.trim().toLowerCase();
-  const bound = env.PROPR_TRADE_MODE_ACCOUNT?.trim();
-  return want === "auto" && !!bound && bound === accountId?.trim() ? "auto" : "approval";
-}
 
 /** A pending item never outlives 4 hours, nor the ladder's own life (its unfilled rungs are cancelled after ttlHours). */
 export const PROPOSAL_MAX_MS = 4 * 3_600_000;
@@ -72,7 +60,20 @@ export type AgentProposal = ProposalBase & {
   caller: { keyId: string; name: string };
 };
 
-export type Proposal = ExecutorProposal | AgentProposal;
+/** What the execution engine sized for one account: the intent it came from and the numbers it chose. Approval runs the
+ * intent again on the fresh account (src/engine/approve.ts); these figures are what the owner sees meanwhile. */
+export type EngineProposal = ProposalBase & {
+  source: "engine";
+  intent: Intent;
+  sized: { legs: Array<{ price: number; qty: number; notionalUsd: number; riskUsd: number }>; stop: number; targets: number[]; qty: number; avgEntry: number; notionalUsd: number; riskUsd: number; riskPct: number; rr: number; leverage: number; setLeverage: number; warnings: string[] };
+  /** The account's label, for the page. */
+  label?: string;
+};
+
+export type Proposal = ExecutorProposal | AgentProposal | EngineProposal;
+
+/** The setup an engine proposal is queued under when its intent names none. */
+export const ENGINE_SETUP = "engine";
 
 /** The setup an agent ladder is queued under: one pending agent ladder per account, coin and side. */
 export const AGENT_SETUP = "agent_ladder";
@@ -80,6 +81,7 @@ export const AGENT_SETUP = "agent_ladder";
 export type ProposalInput = (
   | ({ source?: "executor" } & Pick<ExecutorProposal, "accountId" | "idea" | "features" | "szDecimals" | "plan">)
   | Pick<AgentProposal, "source" | "accountId" | "input" | "ladder" | "caller">
+  | Pick<EngineProposal, "source" | "accountId" | "intent" | "sized" | "label">
 ) & { ttlMs: number };
 
 /** Kept: the newest this many items, pending or decided. */
@@ -87,7 +89,7 @@ export const PROPOSALS_KEPT = 50;
 
 const iso = (ms: number) => new Date(ms).toISOString();
 /** The trade a proposal input is: account, coin, side and setup. */
-const tradeOf = (x: ProposalInput) => (x.source === "agent" ? { accountId: x.accountId, coin: x.input.symbol, side: x.input.side, setup: AGENT_SETUP } : { accountId: x.accountId, coin: x.idea.coin, side: x.idea.side, setup: x.idea.setup });
+const tradeOf = (x: ProposalInput) => (x.source === "engine" ? { accountId: x.accountId, coin: x.intent.coin, side: x.intent.side, setup: x.intent.setup ?? ENGINE_SETUP } : x.source === "agent" ? { accountId: x.accountId, coin: x.input.symbol, side: x.input.side, setup: AGENT_SETUP } : { accountId: x.accountId, coin: x.idea.coin, side: x.idea.side, setup: x.idea.setup });
 const sameTrade = (p: Proposal, t: ReturnType<typeof tradeOf>) => p.accountId === t.accountId && p.coin === t.coin && p.side === t.side && p.setup === t.setup;
 
 /** Pending items past their expiry read as expired. */
@@ -103,9 +105,11 @@ export function addProposal(list: Proposal[], x: ProposalInput, now: number, id:
   if (open) return { list: cur, item: open, existing: true };
   const head = { id, created: iso(now), expires: iso(now + x.ttlMs), ...t, status: "pending" as const, decidedAt: null, reasons: [] };
   const item: Proposal =
-    x.source === "agent"
-      ? { ...head, source: "agent", input: x.input, ladder: x.ladder, caller: x.caller }
-      : { ...head, source: "executor", idea: x.idea, features: x.features, szDecimals: x.szDecimals, plan: x.plan };
+    x.source === "engine"
+      ? { ...head, source: "engine", intent: x.intent, sized: x.sized, ...(x.label ? { label: x.label } : {}) }
+      : x.source === "agent"
+        ? { ...head, source: "agent", input: x.input, ladder: x.ladder, caller: x.caller }
+        : { ...head, source: "executor", idea: x.idea, features: x.features, szDecimals: x.szDecimals, plan: x.plan };
   return { list: [item, ...cur].slice(0, PROPOSALS_KEPT), item, existing: false };
 }
 

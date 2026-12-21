@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router'
 import { Badge, Button, DataTable, EasedNumber, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, Segmented, SetupsLog, DeskThesis, SkeletonRows, type Column, type Term } from '../components'
 import { MarketChart, type PriceLevel } from '../components/charts/MarketChart'
 import { PerpHeader } from '../components/charts/PerpHeader'
-import { api, errText, levelsApi, proprApi, signalsApi, thesisApi, type ProprAgentProposal, type ProprProposal, type ProprScanProposal, type VerdictGroup, type VerdictsView } from '../../lib/api'
+import { api, errText, levelsApi, proprApi, signalsApi, thesisApi, type AccountMode, type ProprAgentProposal, type ProprEngineProposal, type ProprProposal, type ProprScanProposal, type VerdictGroup, type VerdictsView } from '../../lib/api'
 import { ThesisMark } from '../components/ThesisMark'
 import { CalibrationPanel, SetupTimingPanel, TrappedSidePanel } from '../components/TimingPanels'
 import { openMarks } from '../../lib/thesis'
@@ -455,7 +455,9 @@ export function Today() {
       <TrappedSidePanel />
       <CalibrationPanel />
 
-      {proposals.data && (proposals.data.items.length > 0 || proposals.data.tradeMode === 'approval') && <Approvals data={proposals.data} onChange={proposals.refetch} />}
+      {proposals.data && (proposals.data.items.length > 0 || Object.values(proposals.data.modes).includes('approve')) && <Approvals data={proposals.data} onChange={proposals.refetch} />}
+
+      {proposals.data && <AccountModes modes={proposals.data.modes} onChanged={proposals.refetch} />}
 
       <AutoSettings doc={today?.settings ?? null} onSaved={(s) => {
           setTodaySettings(s)
@@ -663,7 +665,8 @@ const PROPOSAL_STATUS: Record<ProprProposal['status'], { label: string; tone: 'g
   expired: { label: 'Expired', tone: 'gray' },
 }
 
-function Approvals({ data, onChange }: { data: { tradeMode: 'approval' | 'auto'; items: ProprProposal[] }; onChange: () => void }) {
+function Approvals({ data, onChange }: { data: { modes: Record<string, AccountMode>; items: ProprProposal[] }; onChange: () => void }) {
+  const asking = Object.values(data.modes).includes('approve')
   const pending = data.items.filter((p) => p.status === 'pending')
   const recent = data.items.filter((p) => p.status !== 'pending').slice(0, 5)
   return (
@@ -675,7 +678,7 @@ function Approvals({ data, onChange }: { data: { tradeMode: 'approval' | 'auto';
         <div className="p-[var(--panel-pad)] flex flex-col gap-3">
           {!pending.length && (
             <p className="m-0 text-sm text-text-muted">
-              {data.tradeMode === 'approval' ? 'Nothing waiting. The auto-trader asks here before it sends an order.' : 'The account is on Automatic: orders are sent without asking.'}
+              {asking ? 'Nothing waiting. An account on Ask me first sends nothing until you approve it here.' : 'Nothing waiting. Every account is on Dry run or Automatic.'}
             </p>
           )}
           {[...pending, ...recent].map((p) => (
@@ -709,17 +712,19 @@ function ProposalRow({ p, onChange }: { p: ProprProposal; onChange: () => void }
         <span className="text-md font-medium text-text-primary">
           {p.coin} {p.side}
         </span>
-        <Badge tone="gray">{p.source === 'agent' ? `agent · ${p.caller.name}` : 'scan'}</Badge>
-        {p.source !== 'agent' && <span className="text-text-secondary">{p.setup.replace(/_/g, ' ')}</span>}
+        <Badge tone="gray">{p.source === 'agent' ? `agent · ${p.caller.name}` : p.source === 'engine' ? `engine · ${p.label ?? p.accountId}` : 'scan'}</Badge>
+        {p.source === 'executor' && <span className="text-text-secondary">{p.setup.replace(/_/g, ' ')}</span>}
         <Badge tone={st.tone}>{st.label}</Badge>
         <span className="text-xs text-text-secondary">{p.status === 'pending' ? `proposed ${ago(p.created)}, expires ${when(p.expires)}` : `${ago(p.decidedAt)}`}</span>
       </div>
-      {p.source === 'agent' ? <AgentLegs p={p} /> : <ScanPlan p={p} />}
+      {p.source === 'agent' ? <AgentLegs p={p} /> : p.source === 'engine' ? <EngineLegs p={p} /> : <ScanPlan p={p} />}
       {p.status === 'pending' && (
         <p className="m-0 text-text-muted">
           {p.source === 'agent'
             ? 'As the agent sent it. Approving runs the ladder checks again (pause, firm rules, size caps, stop, the live price) on the fresh account; if anything fails, nothing is sent.'
-            : 'As proposed at the scan. Approving rebuilds it at the live price and runs every check again; if anything fails, nothing is sent.'}
+            : p.source === 'engine'
+              ? 'As the engine sized it for this account. Approving evaluates it again on the fresh account and the live price; if any check now fails, nothing is sent.'
+              : 'As proposed at the scan. Approving rebuilds it at the live price and runs every check again; if anything fails, nothing is sent.'}
         </p>
       )}
       {p.status !== 'pending' && p.reasons.length > 0 && <p className="m-0 text-text-secondary">{p.reasons.join(' · ')}</p>}
@@ -769,6 +774,67 @@ function AgentLegs({ p }: { p: ProprAgentProposal }) {
   )
 }
 
+/** An engine proposal: the legs the engine sized for the account, the stop, the targets and the risk. */
+function EngineLegs({ p }: { p: ProprEngineProposal }) {
+  const z = p.sized
+  return (
+    <div className="flex flex-col gap-0.5 tabular text-text-secondary">
+      <p className="m-0">
+        {z.legs.map((l) => `${l.qty} at ${px(l.price)}`).join(', ')} · stop {px(z.stop)} · {z.targets.length ? `target${z.targets.length === 1 ? '' : 's'} ${z.targets.map((t) => px(t)).join(', ')}` : 'no target'} · {usd(z.riskUsd)} at risk ({fmt(z.riskPct)}%) · R:R {fmt(z.rr)} · {fmt(z.setLeverage, 1)}x
+      </p>
+      {p.intent.reason && <p className="m-0 text-text-muted">“{p.intent.reason}”</p>}
+    </div>
+  )
+}
+
+// ---------- account modes ----------
+
+const MODE_LABEL: Record<AccountMode, string> = { dry: 'Dry run', approve: 'Ask me first', auto: 'Automatic' }
+
+/** One select per desk account: dry run (nothing sent), ask me first (queued above), automatic (sent). Automatic is the
+ * owner's signed-in session only; the server refuses it otherwise. */
+function AccountModes({ modes, onChanged }: { modes: Record<string, AccountMode>; onChanged: () => void }) {
+  const accounts = useVisiblePoll(() => proprApi.accounts().then((r) => r.accounts), 300_000)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const set = async (id: string, mode: AccountMode) => {
+    setBusy(id)
+    setError(null)
+    try {
+      await proprApi.setMode(id, mode)
+    } catch (e) {
+      setError(errText(e))
+    } finally {
+      setBusy(null)
+      onChanged()
+    }
+  }
+  const rows = accounts.data ?? []
+  return (
+    <FoldPanel title="Account modes">
+      <div className="p-[var(--panel-pad)] flex flex-col gap-3">
+        <p className="m-0 text-sm text-text-muted max-w-[90ch]">
+          Each account has its own mode. Dry run sends nothing (the default). Ask me first queues each order under Orders to approve. Automatic sends it; only your signed-in session can switch an account to it, and orders still need the live switch on the server.
+        </p>
+        {!rows.length && <p className="m-0 text-sm text-text-muted">{accounts.data ? 'No account is listed on the desk.' : 'Loading the accounts…'}</p>}
+        {rows.map((a) => (
+          <label key={a.id} className="field">
+            <span className="label">{a.label}</span>
+            <select value={modes[a.id] ?? 'dry'} disabled={busy === a.id} onChange={(e) => set(a.id, e.target.value as AccountMode)}>
+              {(['dry', 'approve', 'auto'] as const).map((m) => (
+                <option key={m} value={m}>
+                  {MODE_LABEL[m]}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+        {error && <span className="text-red-text text-sm">{error}</span>}
+      </div>
+    </FoldPanel>
+  )
+}
+
 // ---------- auto-trader settings ----------
 
 const AS_NUM: { key: string; label: string; placeholder: string; mode: 'decimal' | 'numeric' }[] = [
@@ -788,8 +854,6 @@ function AutoSettings({ doc, onSaved }: { doc: TodayFeed['settings']; onSaved: (
     mode: typeof s?.ladderLeverageMode === 'string' ? s.ladderLeverageMode : '',
     firstAtMarket: s?.firstAtMarket !== false,
     paused: s?.paused === true,
-    // Anything but a saved "auto" is approval, as on the server.
-    tradeMode: (s?.tradeMode === 'auto' ? 'auto' : 'approval') as 'auto' | 'approval',
   })
   const [form, setForm] = useState(() => fromDoc(doc?.settings))
   const [dirty, setDirty] = useState(false)
@@ -809,7 +873,7 @@ function AutoSettings({ doc, onSaved }: { doc: TodayFeed['settings']; onSaved: (
   }
 
   const save = async () => {
-    const body: Record<string, unknown> = { ...form.nums, firstAtMarket: form.firstAtMarket, paused: form.paused, tradeMode: form.tradeMode }
+    const body: Record<string, unknown> = { ...form.nums, firstAtMarket: form.firstAtMarket, paused: form.paused }
     if (form.mode) body.ladderLeverageMode = form.mode
     setSaving(true)
     setStatus(null)
@@ -848,24 +912,6 @@ function AutoSettings({ doc, onSaved }: { doc: TodayFeed['settings']; onSaved: (
               <option value="per_rung">Each order</option>
             </select>
           </label>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <span className="label">Propr orders</span>
-          <Segmented
-            label="Propr trade mode"
-            className="w-fit max-w-full"
-            value={form.tradeMode}
-            onChange={(v) => edit({ tradeMode: v })}
-            options={[
-              { value: 'approval', label: 'Ask me first', title: 'The auto-trader proposes; you approve each order here before it is sent.' },
-              { value: 'auto', label: 'Automatic', title: 'The auto-trader sends orders itself.' },
-            ]}
-          />
-          <p className="m-0 text-sm text-text-muted max-w-[90ch]">
-            {form.tradeMode === 'auto'
-              ? `Orders go to Propr without asking${typeof doc?.settings?.tradeModeAccount === 'string' ? ` (account ${doc.settings.tradeModeAccount})` : ''}. Automatic is saved for one account: any other reads as Ask me first.`
-              : 'Each order waits below for your approval, up to 4 hours. Approving checks it again at the live price.'}
-          </p>
         </div>
         <div className="flex flex-wrap gap-x-5 gap-y-2">
           <label className="inline-flex items-center gap-2 text-md">

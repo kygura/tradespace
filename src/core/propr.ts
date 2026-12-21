@@ -5,10 +5,11 @@
 // The Propr key stays in the server's environment. It is only ever sent to Propr, and every message is scrubbed.
 // Agent orders carry the tag "AGT" in their intentId (the executor's own carry "PRX"), so neither touches the other's.
 //
-// Trade mode (src/exec/approvals.ts): a live ladder is sent only when the desk saved "auto" for exactly this account.
-// Otherwise (approval, the default) it passes every check, then waits in the desk's approval queue and nothing is sent;
+// Trade mode (src/engine/modes.ts, per account, kv desk:modes): a live ladder is sent only when the account is in auto.
+// Otherwise (approve or dry, the default) it passes every check, then waits in the desk's approval queue and nothing is sent;
 // the owner's approval runs it through this same path again (approveAgentLadder) at the live price, under the lock.
-import { AGENT_SETUP, ProposalStore, proposalTtlMs, tradeMode, type AgentProposal, type Proposal } from "../exec/approvals.ts";
+import { proprTradeMode } from "../engine/modes.ts";
+import { AGENT_SETUP, ProposalStore, proposalTtlMs, type AgentProposal, type Proposal } from "../exec/approvals.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
 import { firmLeverage, readAccount, simulatedAccount } from "../exec/execute.ts";
 import { accountReasons, floorQty } from "../exec/guards.ts";
@@ -47,7 +48,16 @@ import {
 
 type Env = Record<string, string | undefined>;
 export type Caller = { keyId: string; name: string };
-export type TradeCtx = { env: Env; kv: Kv; journal: AgentJournal; fetch?: Fetch; now?: () => number; caller: Caller };
+export type TradeCtx = {
+  env: Env;
+  kv: Kv;
+  journal: AgentJournal;
+  fetch?: Fetch;
+  now?: () => number;
+  caller: Caller;
+  /** Pins the mode for this one run (the desk's setups inbox decides per send); left out, the account's stored mode applies. */
+  tradeMode?: "approval" | "auto";
+};
 
 /** A refusal the caller can fix (409 over REST): kill switch, session end, missing key... */
 export class Refused extends Error {}
@@ -409,8 +419,8 @@ async function ladder(ctx: TradeCtx, x: LadderInput, opts: { approved?: { accoun
   const reasonsOut = [...new Set(all)];
   if (reasonsOut.length) return { ...base, status: "refused", reasons: reasonsOut, plan, requests };
   if (!live) return { ...base, status: "dry_run", reasons: [], plan, requests };
-  // Approval mode (anything but "auto" saved for exactly this account): checked, queued, not sent.
-  if (!opts.approved && tradeMode(ctx.env, s.accountId) !== "auto") return propose(ctx, x, plan!, s.accountId!, cfg, now, base);
+  // Approval mode (anything but "auto" stored for this account): checked, queued, not sent.
+  if (!opts.approved && (ctx.tradeMode ?? (await proprTradeMode(ctx.kv, s.accountId))) !== "auto") return propose(ctx, x, plan!, s.accountId!, cfg, now, base);
 
   // ---- live ----
   const client = conn.client!;

@@ -21,11 +21,11 @@ export class SetupError extends Error {
 const iso = (ms: number) => new Date(ms).toISOString();
 
 const isDoc = (v: unknown): v is InboxDoc => !!v && typeof v === "object" && Array.isArray((v as InboxDoc).items);
-export const emptyInbox = (): InboxDoc => ({ items: [], modes: {}, updatedAt: null });
+export const emptyInbox = (): InboxDoc => ({ items: [], updatedAt: null });
 
 export async function readInbox(kv: Kv): Promise<InboxDoc> {
   const { value } = await kv.getVersioned(INBOX_KEY);
-  return isDoc(value) ? { ...emptyInbox(), ...value, modes: value.modes ?? {} } : emptyInbox();
+  return isDoc(value) ? { ...emptyInbox(), ...value } : emptyInbox();
 }
 
 const seenInbox = new WeakMap<Kv, { version: number; doc: InboxDoc }>();
@@ -37,7 +37,7 @@ export async function readInboxIfMoved(kv: Kv): Promise<InboxDoc> {
   const had = seenInbox.get(kv);
   if (had && v > 0 && had.version === v) return had.doc;
   const { value, version } = await kv.getVersioned(INBOX_KEY);
-  const doc = isDoc(value) ? { ...emptyInbox(), ...value, modes: value.modes ?? {} } : emptyInbox();
+  const doc = isDoc(value) ? { ...emptyInbox(), ...value } : emptyInbox();
   seenInbox.set(kv, { version, doc });
   return doc;
 }
@@ -46,7 +46,7 @@ export async function readInboxIfMoved(kv: Kv): Promise<InboxDoc> {
 export async function changeInbox<T>(kv: Kv, now: number, fn: (doc: InboxDoc) => { doc: InboxDoc | null; out: T }): Promise<T> {
   for (let i = 0; i < 8; i++) {
     const { value, version } = await kv.getVersioned(INBOX_KEY);
-    const cur = isDoc(value) ? { ...emptyInbox(), ...value, modes: value.modes ?? {} } : emptyInbox();
+    const cur = isDoc(value) ? { ...emptyInbox(), ...value } : emptyInbox();
     const r = fn(cur);
     if (!r.doc) return r.out;
     const doc: InboxDoc = { ...r.doc, items: capInbox(r.doc.items), updatedAt: iso(now) };

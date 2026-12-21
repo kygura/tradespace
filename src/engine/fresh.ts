@@ -1,0 +1,67 @@
+// An account's state for a decision: read fresh, or, when the read fails, the last good one.
+//
+// Every successful read leaves its snapshot (and the desk account it was read for) at kv `engine:last:<accountId>`.
+// When the fresh read of an account fails (Propr's API is down, say), the decision is made on that last good snapshot
+// and the age is carried with it, so the result and the log show how stale it was ("send anyway" is the owner's choice
+// for an account on auto). With no last good snapshot at all there is nothing to size against: no send, and the reason
+// is recorded.
+import type { DeskAccount } from "../desk/types.ts";
+import type { Kv } from "../journal/store.ts";
+import { modeOf, readModes } from "./modes.ts";
+import { readAccounts, type StateDeps } from "./readers/accounts.ts";
+import type { AccountSnapshot, RiskProfile } from "./types.ts";
+import { profileOf } from "./readers/profile.ts";
+
+export const lastKey = (accountId: string) => `engine:last:${accountId}`;
+
+export interface LastRead {
+  at: number;
+  snapshot: AccountSnapshot;
+  account: DeskAccount;
+}
+
+export async function saveLast(kv: Kv, id: string, v: LastRead): Promise<void> {
+  await kv.set(lastKey(id), v);
+}
+
+export async function loadLast(kv: Kv | null, id: string): Promise<LastRead | null> {
+  if (!kv) return null;
+  try {
+    const v = (await kv.get(lastKey(id))) as Partial<LastRead> | null;
+    return v && typeof v.at === "number" && v.snapshot && typeof v.snapshot === "object" && v.account && typeof v.account === "object" ? (v as LastRead) : null;
+  } catch {
+    return null;
+  }
+}
+
+export type Resolved =
+  | { ok: true; id: string; snapshot: AccountSnapshot; profile: RiskProfile; account: DeskAccount; /** null: read fresh. */ staleSnapshotAgeMs: number | null }
+  | { ok: false; id: string; reason: string };
+
+/** Fresh or last good for each id (all the desk's accounts when `ids` is left out). Never throws. */
+export async function resolveAccounts(deps: StateDeps, now: number, ids?: string[]): Promise<{ resolved: Resolved[]; notes: string[] }> {
+  const only = ids?.length === 1 ? ids[0] : undefined;
+  const state = await readAccounts(deps, now, only ? { only } : {});
+  const modes = await readModes(deps.kv);
+  const wanted = ids ?? [...new Set([...state.snapshots.map((s) => s.id), ...state.errors.filter((e) => e.accountId !== "*").map((e) => e.accountId), ...Object.keys(modes)])];
+  const resolved: Resolved[] = [];
+  for (const id of wanted) {
+    const snap = state.snapshots.find((s) => s.id === id);
+    const acct = state.accounts[id];
+    if (snap && acct) {
+      if (deps.kv) await saveLast(deps.kv, id, { at: now, snapshot: snap, account: acct }).catch(() => {});
+      resolved.push({ ok: true, id, snapshot: snap, profile: state.profiles[id] ?? profileOf(acct, deps.switches), account: acct, staleSnapshotAgeMs: null });
+      continue;
+    }
+    const why = state.errors.find((e) => e.accountId === id)?.reason ?? state.skipped.find((e) => e.accountId === id)?.reason ?? state.errors.find((e) => e.accountId === "*")?.reason ?? "not read";
+    const last = await loadLast(deps.kv, id);
+    if (!last) {
+      resolved.push({ ok: false, id, reason: `fresh read failed (${why}) and no last good snapshot is stored: nothing sent` });
+      continue;
+    }
+    // The figures are old; the mode and the switches are not.
+    const snapshot: AccountSnapshot = { ...last.snapshot, mode: modeOf(modes, id) };
+    resolved.push({ ok: true, id, snapshot, profile: profileOf(last.account, deps.switches), account: last.account, staleSnapshotAgeMs: Math.max(0, now - last.at) });
+  }
+  return { resolved, notes: state.notes };
+}

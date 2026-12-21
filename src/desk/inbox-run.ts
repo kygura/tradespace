@@ -31,6 +31,9 @@ import {
   type AccountMode, type AccountView, type ManualSetup,
 } from "./inbox.ts";
 import { room } from "./risk.ts";
+import { readModes } from "../engine/modes.ts";
+import { placeLadder, proprAccount, proprCancel, proprClose } from "../core/propr.ts";
+import type { ProprOps } from "./broker-propr.ts";
 import { proposeOpen, type DeskCtx, type OpenIn } from "./tools.ts";
 import type { DeskAccount } from "./types.ts";
 
@@ -167,21 +170,16 @@ export function liveRecheck(s: ManualSetup, trig: { op: "above" | "below"; level
   return { ok: true };
 }
 
-/** Brokers per mode, behind the desk's own dry flag: approve forces Propr's approval queue, auto binds Propr's
- * automatic mode to that one account (PROPR_TRADE_MODE / PROPR_TRADE_MODE_ACCOUNT), the live flags unchanged. */
+/** Brokers per mode, behind the desk's own dry flag. The Propr ladder path reads the account's mode from the engine's
+ * store (src/engine/modes.ts) on its own; here each mode is pinned for the one send: approve forces the approval queue,
+ * auto lets the ladder send (setupBroker has already turned auto without a fresh read into approve), the live flags
+ * unchanged. The pin rides on the trade context (TradeCtx.tradeMode), not on the environment. */
 export function modeBrokers(d: Omit<BrokerDeps, "env"> & { env: Env }): InboxDeps["brokerFor"] {
-  const approve = brokerFactory({ ...d, env: { ...d.env, PROPR_TRADE_MODE: "approval" } });
-  const autos = new Map<string, (a: DeskAccount) => Broker>();
-  return (mode, a) => {
-    if (mode === "approve") return approve(a);
-    const bound = a.proprAccountId ?? d.env.PROPR_ACCOUNT_ID?.trim() ?? "";
-    let f = autos.get(a.id);
-    if (!f) {
-      f = brokerFactory({ ...d, env: { ...d.env, PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: bound } });
-      autos.set(a.id, f);
-    }
-    return f(a);
-  };
+  const base: ProprOps = d.propr ?? { placeLadder, proprClose, proprCancel, proprAccount };
+  const pinned = (tradeMode: "approval" | "auto"): ProprOps => ({ ...base, placeLadder: (ctx, raw) => base.placeLadder({ ...ctx, tradeMode }, raw) });
+  const approve = brokerFactory({ ...d, propr: pinned("approval") });
+  const auto = brokerFactory({ ...d, propr: pinned("auto") });
+  return (mode, a) => (mode === "approve" ? approve(a) : auto(a));
 }
 
 /** The trapped-side map from the desk's store, read fresh at each trigger. */
@@ -305,6 +303,8 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
   const at = iso(now);
   const out: string[] = [];
   const doc = await readInboxIfMoved(d.kv);
+  // Modes come from the engine's store (src/engine/modes.ts), read at every tick: a switch on the desk page counts at once.
+  const modes = await readModes(d.kv);
   const views = accountViews(d.ctx, mids);
   if (!reviewWakeSeen.has(d.kv)) reviewWakeSeen.set(d.kv, (await readInboxState(d.kv)).lastReviewWakeAt);
   const st = { lastReviewWakeAt: reviewWakeSeen.get(d.kv) ?? null };
@@ -372,7 +372,7 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
       const input: DeciderInput = {
         version: 1, at, setup: s, trigger: trig,
         market: { coin: s.coin, mid, atr1h: radar?.features[s.coin]?.atr1h ?? null, rr: rrOf(s, mid), signals: (radar?.signals ?? []).filter((x) => !x.coin || x.coin === s.coin).slice(0, 12), idea: radar?.ideas.find((i) => i.coin === s.coin) ?? null, perp, forced },
-        accounts: targets.map((a) => ({ ...a, mode: modeOf(doc.modes, a.id) })),
+        accounts: targets.map((a) => ({ ...a, mode: modeOf(modes, a.id) })),
         guards: { ...d.ctx.guards, maxFiresPerWindow: d.cfg.maxFires, windowMin: d.cfg.windowMin, firesInWindow: fires },
       };
       // Code's gates first, whichever decider is set: a refusal here is final and the decider is never asked.
@@ -411,7 +411,7 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
       // calibration shrinks only: min(risk_scale, read.size_mult, calibrationScale), never above 1
       const cal = d.calibration ? await d.calibration(s.tags, s.side).catch(() => ({ scale: 1, note: "" })) : { scale: 1, note: "" };
       const scales = [r.risk_scale, read?.sizeMult, cal.scale].filter((x): x is number => x != null && x > 0 && x < 1);
-      const ctx: DeskCtx = { ...d.ctx, broker: setupBroker(d, doc.modes, cap.length ? Math.min(...cap) : null, read != null) };
+      const ctx: DeskCtx = { ...d.ctx, broker: setupBroker(d, modes, cap.length ? Math.min(...cap) : null, read != null) };
       const oin = openIn(s, pick ?? (s.accounts.length ? s.accounts : null), `${d.decider.name} take: ${r.reason}`, now, liveMid || mid);
       if (scales.length) oin.riskScale = Math.max(0.1, Math.min(...scales));
       const res = await proposeOpen(ctx, oin).catch((e) => `routing failed: ${(e as Error).message}`);

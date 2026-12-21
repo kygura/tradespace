@@ -8,6 +8,7 @@ import { emptyQueue, QUEUE_KEY, type QueuedSignal } from "../src/watch/queue.ts"
 import { FRAMES_VER_KEY, framesDeadline, framesVersion, readFrames, SOURCE_STALE_MIN, writeEarly, writeFrame } from "../src/desk/frames.ts";
 import { PROPOSALS_KEY } from "../src/exec/approvals.ts";
 import { MIGRATED_KEY } from "../src/thesis/service.ts";
+import { setMode } from "../src/engine/modes.ts";
 
 const MIN = 60_000;
 const DOC = `## Bias
@@ -195,13 +196,13 @@ describe("GET /api/propr/proposals", () => {
     expect((await get(app, "/api/propr/proposals", tag)).status).toBe(304);
     // The tag carries the expiry: past it, the same versions no longer match.
     const r = new Request("https://x", { headers: { "if-none-match": tag } });
-    expect(notModified(r, ["proposals", 1, "approval", null, "b"], Date.parse(expires))).toBeNull();
+    expect(notModified(r, ["proposals", 1, "{}", null, "b"], Date.parse(expires))).toBeNull();
     expect(tag).toContain("." + Date.parse(expires).toString(36));
-    // A settings change that moves the trade mode is a new tag.
-    await kv.set("desk:settings", { settings: { tradeMode: "auto", tradeModeAccount: "acct-1" }, updatedAt: new Date(now).toISOString() });
+    // A change to any account's mode is a new tag.
+    await setMode(kv, now, "propr-acct-1", "auto");
     const b = await get(app, "/api/propr/proposals", tag);
     expect(b.status).toBe(200);
-    expect(((await b.json()) as { tradeMode: string }).tradeMode).toBe("auto");
+    expect(((await b.json()) as { modes: Record<string, string> }).modes).toEqual({ "propr-acct-1": "auto" });
   });
 });
 

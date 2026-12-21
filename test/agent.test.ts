@@ -25,6 +25,7 @@ import {
 import { isLadderId } from "../src/exec/ulid.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
+import { proprDeskId, setMode } from "../src/engine/modes.ts";
 import { seedBodies } from "../src/agent/seed.ts";
 
 // 18 Nov 2026, 10:00 UTC = 10:00 in the Canaries (WET, UTC+0 in winter).
@@ -306,7 +307,7 @@ async function setup(env: Record<string, string | undefined> = {}, net = fakeNet
   const kv = new MemoryKv();
   // The desk's automatic mode for the account: these tests are about what a sent ladder does (approval mode, the
   // default, only proposes: test/agent-approvals.test.ts).
-  await kv.set("desk:settings", { settings: { tradeMode: "auto", tradeModeAccount: "urn:prp-account:T" }, updatedAt: "" });
+  await setMode(kv, 0, proprDeskId("urn:prp-account:T"), "auto");
   const ks = new KeyStore(kv);
   const journalKey = (await ks.create("claude", ["journal:read", "journal:write"])).key;
   const tradeKey = (await ks.create("trader", ["trade:read", "trade:execute"])).key;
