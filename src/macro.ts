@@ -228,12 +228,43 @@ export async function fetchFred(
   const cosd = day(now.getTime() - days * DAY);
   if (feed) {
     const url = `${feed}${feed.includes("?") ? "&" : "?"}id=${encodeURIComponent(id)}&cosd=${cosd}`;
-    // The function already retried FRED; one try here, inside a timeout that covers its own.
-    const points = parseFredCsv(await fetchText(f, url, {}, timeoutMs * 2), id);
-    if (!points.length) throw new FetchError("empty", "no observations in the window");
-    return points;
+    try {
+      // The function retries FRED itself (up to ~30s); one try here, inside a timeout that covers its retries.
+      const points = parseFredCsv(await fetchText(f, url, {}, Math.max(timeoutMs, FRED_FEED_TIMEOUT_MS)), id);
+      if (!points.length) throw new FetchError("empty", "no observations in the window");
+      fredLastGood.set(id, { points, at: now.getTime() });
+      return points;
+    } catch (e) {
+      // FRED's edge refuses on and off: the last good copy (its dates show its age; the block marks it STALE when old).
+      const last = fredLastGood.get(id);
+      if (last && now.getTime() - last.at <= FRED_LAST_GOOD_MS) return last.points;
+      throw e;
+    }
   }
   return fetchFredDirect(f, id, cosd, timeoutMs);
+}
+
+const FRED_FEED_TIMEOUT_MS = 35_000;
+const FRED_LAST_GOOD_MS = 24 * 3_600_000;
+/** The last series the feed returned, per id, in this process. Exported for tests. */
+export const fredLastGood = new Map<string, { points: Point[]; at: number }>();
+
+const FredApiResponse = z.object({ observations: z.array(z.object({ date: z.string(), value: z.string() })) });
+
+/**
+ * FRED's official API (a free key, FRED_API_KEY): what the feed function uses when it has one. "." marks a day
+ * without a print. The key is in the URL, so errors carry only our own text.
+ */
+export async function fetchFredApi(f: typeof fetch, id: string, cosd: string, key: string, timeoutMs: number = MACRO.timeoutMs): Promise<Point[]> {
+  const url = `https://api.stlouisfed.org/fred/series/observations?series_id=${encodeURIComponent(id)}&observation_start=${cosd}&file_type=json&api_key=${encodeURIComponent(key)}`;
+  const raw = FredApiResponse.parse(await fetchJson(f, url, {}, timeoutMs));
+  const out: Point[] = [];
+  for (const o of raw.observations) {
+    const value = o.value.trim() === "." || o.value.trim() === "" ? null : finite(o.value);
+    if (ISO_DATE.test(o.date) && value !== null) out.push({ date: o.date, value });
+  }
+  if (!out.length) throw new FetchError("empty", "no observations in the window");
+  return out;
 }
 
 /** fredgraph itself: what the feed function calls. */
