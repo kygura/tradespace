@@ -6,7 +6,7 @@ import { URGENT_KINDS } from "../src/watch/wake.ts";
 import { loadAccounts } from "../src/desk/rules.ts";
 import type { OpenPosition, Ticket } from "../src/desk/types.ts";
 
-const a25 = loadAccounts().find((a) => a.id === "breakout-25k-pro")!;
+const a25 = loadAccounts("test/fixtures/desk-accounts.json").find((a) => a.id === "breakout-25k-pro")!;
 const now = Date.parse("2026-12-03T10:00:00Z");
 const t: Ticket = {
   id: "T7K2", accountId: a25.id, intent: { kind: "open", coin: "BTC", side: "long", orderType: "limit", entry: 91250, stop: 90000, targets: [94000, 96000], reason: "sweep and reclaim" },

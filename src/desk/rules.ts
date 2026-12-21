@@ -4,11 +4,9 @@
 import { parseRungs } from "./confidence.ts";
 import { readFileSync } from "node:fs";
 import { BLEV, CAPS, DAILY_PCT, DD, RESET_OFFSET, TGT, firmCaps, type Plan } from "../journal/firms.ts";
-import type { BrokerKind, DeskAccount, EvalRules, Platform, Stage } from "./types.ts";
+import type { AccountStatus, BrokerKind, DeskAccount, EvalRules, Platform, Stage } from "./types.ts";
 
 export const ACCOUNTS_PATH = "radar/desk-accounts.json";
-/** Accounts with no API (Breakout), listed by hand only when the owner says so. Propr accounts never go here. */
-export const MANUAL_ACCOUNTS_PATH = "radar/manual-accounts.json";
 const planOf = (p: string): Plan => (p in DD ? (p as Plan) : "classic");
 
 /** Breakout 1-Step Pro: static floor, daily limit on equity from the 00:30 UTC balance, fixed leverage per coin. */
@@ -55,11 +53,7 @@ export function rulesFor(platform: Platform, plan: string, stage: Stage): EvalRu
 }
 
 export interface DeskConfig {
-  /** The active hand-listed accounts (radar/manual-accounts.json). Propr accounts are added from its API at run time. */
   accounts: DeskAccount[];
-  /** Every hand-listed account with its status, breached ones included (for the public account list). */
-  manual: ManualEntry[];
-  profiles: Record<string, RiskProfile>;
   proprEvalPrices: Record<string, number | null>;
   payoutSplitPct: number;
   /** Propr accounts come from its API (src/desk/propr-accounts.ts) when fromApi; policy overrides the defaults. */
@@ -109,7 +103,15 @@ export function parseAccount(raw0: unknown, profiles: Record<string, RiskProfile
   if (policy.riskPctPerTrade > 2) fail(`${w("policy.riskPctPerTrade")} ${policy.riskPctPerTrade}% is too high for a prop account (eval or funded: the same daily limit and floor apply)`);
   const plan = str(r.plan, w("plan"));
   const lastRead = parseLastRead(r.lastRead, w("lastRead"));
-  return { id, label: str(r.label, w("label")), platform, broker, plan, size: num(r.size, w("size")), stage, rules: rulesFor(platform, plan, stage), policy, enabled: r.enabled !== false, ...(lastRead ? { lastRead } : {}) };
+  const status = statusOf(r, w("status"));
+  return { id, label: str(r.label, w("label")), platform, broker, plan, size: num(r.size, w("size")), stage, rules: rulesFor(platform, plan, stage), policy, status, enabled: status === "active", ...(lastRead ? { lastRead } : {}) };
+}
+
+/** "active" (the desk sizes setups for it) or "breached" (kept for its history: no setups, no sizing, left out of the
+ * routine's profiles). Absent: active, unless an older file says `"enabled": false`. */
+function statusOf(r: Record<string, unknown>, what: string): AccountStatus {
+  if (r.status === undefined) return r.enabled === false ? "breached" : "active";
+  return r.status === "active" || r.status === "breached" ? r.status : fail(`${what} must be active or breached, got ${JSON.stringify(r.status)}`);
 }
 
 /** Five fractions in (0, 1], R1..R5, not decreasing. */
@@ -131,50 +133,24 @@ export function parseLastRead(raw: unknown, what = "lastRead"): DeskAccount["las
   return { balance, equity, dayStartBalance, readAt: new Date(Date.parse(readAt)).toISOString() };
 }
 
-export type ManualStatus = "active" | "breached";
-export interface ManualEntry {
-  id: string;
-  label: string;
-  platform: Platform;
-  size: number;
-  status: ManualStatus;
-  breachedAt: string | null;
+/** Read radar/desk-accounts.json, the one account list; throws on any bad field or duplicate id. */
+export function loadDeskConfig(path = ACCOUNTS_PATH): DeskConfig {
+  return parseDeskConfig(readFileSync(path, "utf8"));
 }
 
-/** radar/manual-accounts.json: every hand-listed account, active or breached. A missing file is an empty list. Throws
- * on a bad entry, a duplicate id, or a Propr entry while Propr accounts come from the API. */
-export function loadManual(path: string, profiles: Record<string, RiskProfile>, proprFromApi: boolean): { active: DeskAccount[]; entries: ManualEntry[] } {
-  let j: Record<string, unknown>;
-  try {
-    j = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { active: [], entries: [] };
-    throw new Error(`desk-accounts: ${path}: ${(e as Error).message}`);
-  }
-  if (!Array.isArray(j.accounts)) fail(`${path}: accounts must be an array (empty when there are none)`);
-  const active: DeskAccount[] = [];
-  const entries: ManualEntry[] = [];
+/** The account list from its text (the watch reads it from the repo, the desk from disk). */
+export function parseDeskConfig(text: string): DeskConfig {
+  const j = JSON.parse(text) as Record<string, unknown>;
+  const fromApi = (j.propr as Record<string, unknown> | undefined)?.fromApi === true;
+  // Empty is fine while Propr's API supplies the accounts; with neither the desk would have nothing to size for.
+  if (!Array.isArray(j.accounts) || (!j.accounts.length && !fromApi)) fail("accounts must be a non-empty array (or empty with propr.fromApi on)");
+  const profiles = (j.profiles && typeof j.profiles === "object" ? j.profiles : {}) as Record<string, RiskProfile>;
+  const accounts = (j.accounts as unknown[]).map((a) => parseAccount(a, profiles));
   const ids = new Set<string>();
-  for (const raw of j.accounts as unknown[]) {
-    const a = parseAccount(raw, profiles);
+  for (const a of accounts) {
     if (ids.has(a.id)) fail(`duplicate id ${a.id}`);
     ids.add(a.id);
-    if (a.platform === "propr" && proprFromApi) fail(`${a.id}: Propr accounts come from Propr's API (propr.fromApi), not from ${path}`);
-    const r = raw as Record<string, unknown>;
-    const status: ManualStatus = r.status === undefined || r.status === "active" ? "active" : r.status === "breached" ? "breached" : fail(`${a.id}.status must be active or breached`);
-    entries.push({ id: a.id, label: a.label, platform: a.platform, size: a.size, status, breachedAt: typeof r.breachedAt === "string" ? r.breachedAt : null });
-    if (status === "active" && a.enabled) active.push(a);
   }
-  return { active, entries };
-}
-
-/** Read the desk settings (radar/desk-accounts.json) and the active hand-listed accounts (radar/manual-accounts.json,
- * or MANUAL_ACCOUNTS_PATH). Propr accounts are added at run time from Propr's API, never from a file. Throws on any bad
- * field or duplicate id; no accounts at all is fine. */
-export function loadDeskConfig(path = ACCOUNTS_PATH, manualPath = process.env.MANUAL_ACCOUNTS_PATH?.trim() || MANUAL_ACCOUNTS_PATH): DeskConfig {
-  const j = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-  if (j.accounts !== undefined) fail(`accounts are not listed in ${path}: Propr comes from its API, hand-listed accounts go in ${MANUAL_ACCOUNTS_PATH}`);
-  const profiles = (j.profiles && typeof j.profiles === "object" ? j.profiles : {}) as Record<string, RiskProfile>;
   const prices: Record<string, number | null> = {};
   for (const [k, v] of Object.entries((j.proprEvalPrices ?? {}) as Record<string, unknown>)) prices[k] = typeof v === "number" && v > 0 ? v : null;
   const split = j.payoutSplitPct === undefined ? 80 : num(j.payoutSplitPct, "payoutSplitPct");
@@ -185,9 +161,11 @@ export function loadDeskConfig(path = ACCOUNTS_PATH, manualPath = process.env.MA
   if (pp.eventBlackout !== undefined) policy.eventBlackout = pp.eventBlackout === true;
   if (pp.riskRungs !== undefined) policy.riskRungs = rungsOf(pp.riskRungs, "propr.policy.riskRungs");
   if ((policy.riskPctPerTrade ?? 0) > 2) fail(`propr.policy.riskPctPerTrade ${policy.riskPctPerTrade}% is too high for an evaluation`);
-  const fromApi = pr.fromApi === true;
-  const manual = loadManual(manualPath, profiles, fromApi);
-  return { accounts: manual.active, manual: manual.entries, profiles, proprEvalPrices: prices, payoutSplitPct: split, propr: { fromApi, policy } };
+  if (accounts.some((a) => a.platform === "propr") && pr.fromApi === true) fail("propr.fromApi is on: remove the Propr entries from accounts, the API lists them");
+  return { accounts, proprEvalPrices: prices, payoutSplitPct: split, propr: { fromApi: pr.fromApi === true, policy } };
 }
 
 export const loadAccounts = (path = ACCOUNTS_PATH): DeskAccount[] => loadDeskConfig(path).accounts;
+
+/** The accounts setups and sizing may use: status active (and not disabled since, e.g. dropped by Propr's API). */
+export const activeAccounts = (accounts: DeskAccount[]): DeskAccount[] => accounts.filter((a) => a.enabled);

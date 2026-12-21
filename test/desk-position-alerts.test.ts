@@ -25,7 +25,7 @@ const market = (mids: () => Record<string, number>) => ({ mids: async () => mids
 /** A desk on `dir` (reused across "restarts"), its clock and mids mutable, its sends captured. */
 function desk(dir: string, o: { dry?: boolean; inspect?: boolean; clock: { t: number }; mids: Record<string, number>; env?: Record<string, string> }) {
   const accounts = join(dir, "accounts.json");
-  if (!existsSync(accounts)) copyFileSync("radar/desk-accounts.json", accounts);
+  if (!existsSync(accounts)) copyFileSync("test/fixtures/desk-accounts.json", accounts);
   const d = setupDesk({ DESK_STATE_DIR: dir, DESK_ACCOUNTS_PATH: accounts, DESK_DECIDER: "routine", DESK_QUALITY: "off", ...(o.env ?? {}) }, { dry: o.dry ?? true, inspect: o.inspect, kv: null, market: market(() => o.mids), now: () => o.clock.t });
   d.ledger.mirror = null;
   const sent: Array<{ title: string; kind?: string; id?: string }> = [];

@@ -614,7 +614,7 @@ describe("tick", () => {
 });
 
 describe("config without a deploy", () => {
-  const { parseConfig, parseProfiles, configView } = require("../src/watch/config.ts") as typeof import("../src/watch/config.ts");
+  const { parseConfig, configView } = require("../src/watch/config.ts") as typeof import("../src/watch/config.ts");
   test("radar/config.json overrides thresholds, cooldowns, the sweep and the wake; bad values are named and dropped", () => {
     const { config, dropped } = parseConfig(
       JSON.stringify({
@@ -646,20 +646,34 @@ describe("config without a deploy", () => {
     expect(coinCandidates(snap(), {}, st, config.triggers).map((e) => e.kind)).toEqual(["edge"]);
     expect(coinCandidates(snap({ atrPct: { h1: 0.4, d1: 3 } }), {}, emptyWatchState(), config.triggers)).toEqual([]);
   });
-  test("profiles keep any account with an id and a platform, as written", () => {
-    const { profiles, dropped } = parseProfiles(
-      JSON.stringify({ accounts: [{ id: "breakout-10k", platform: "breakout", size: 10000, riskPctPerTrade: 0.2 }, { platform: "propr" }] }),
-    );
-    expect(profiles.accounts).toEqual([{ id: "breakout-10k", platform: "breakout", size: 10000, riskPctPerTrade: 0.2 }]);
-    expect(dropped).toEqual(["account undefined"]);
+  test("profiles come from the one account list: active accounts only, with the plan path", async () => {
+    const { profilesFromFile } = await import("../src/desk/roster.ts");
+    const text = await Bun.file(new URL("../test/fixtures/desk-accounts.json", import.meta.url)).text();
+    const both = profilesFromFile(text, "2026-12-21T00:00:00Z");
+    expect(both.plan).toBe("docs/account-plan.md");
+    expect(both.accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro"]);
+    expect(both.accounts[0]).toMatchObject({ platform: "breakout", status: "active", size: 10000, floor: 9500, riskPctPerTrade: 0.5, riskUsdPerTrade: 50, maxOpenTrades: 2, minRR: 2 });
+    const j = JSON.parse(text);
+    j.accounts[1].status = "breached";
+    expect(profilesFromFile(JSON.stringify(j), "2026-12-21T00:00:00Z").accounts.map((a) => a.id)).toEqual(["breakout-10k-pro"]);
   });
-  test("the repo's own profiles parse whole, with the plan path", async () => {
-    const text = await Bun.file(new URL("../radar/profiles.json", import.meta.url)).text();
-    const { profiles, dropped } = parseProfiles(text);
-    expect(dropped).toEqual([]);
-    expect(profiles.plan).toBe("docs/account-plan.md");
-    // No account is listed by hand any more: the live list is GET /api/public/accounts.
-    expect(profiles.accounts).toEqual([]);
+  test("the repo's account list sizes for no breached account", async () => {
+    const { profilesFromFile } = await import("../src/desk/roster.ts");
+    const text = await Bun.file(new URL("../radar/desk-accounts.json", import.meta.url)).text();
+    const ids = profilesFromFile(text, "2026-12-21T00:00:00Z").accounts.map((a) => a.id);
+    expect(ids).not.toContain("breakout-10k-pro");
+    expect(ids).not.toContain("breakout-25k-pro");
+  });
+  test("the desk's roster in the store wins while fresh, then the file", async () => {
+    const { writeRoster, readRoster, ROSTER_MAX_AGE_MS } = await import("../src/desk/roster.ts");
+    const { loadAccounts } = await import("../src/desk/rules.ts");
+    const { MemoryKv } = await import("../src/journal/store.ts");
+    const kv = new MemoryKv();
+    const t = Date.parse("2026-12-21T12:00:00Z");
+    const accts = loadAccounts("test/fixtures/desk-accounts.json");
+    await writeRoster(kv, [{ ...accts[0]!, status: "breached", enabled: false }, accts[1]!], t);
+    expect((await readRoster(kv, t + 60_000))!.accounts.map((a) => a.id)).toEqual(["breakout-25k-pro"]);
+    expect(await readRoster(kv, t + ROSTER_MAX_AGE_MS + 1)).toBeNull();
   });
 });
 

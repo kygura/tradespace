@@ -3,11 +3,15 @@
 An agentic trading loop for the owner's prop-firm evaluation accounts, ported from the propr-desk agent and retargeted
 from the Propr paper competition (indices, gold, oil, ranking by P&L) to crypto perps and **passing evaluations**:
 
-1. Two **Breakout Pro 1-step evaluations** ($10K and $25K). Breakout has **no API**: the desk never places orders there. It
-   sends fully sized, rule-checked **tickets**; the owner places them by hand and reports the fill.
+1. The accounts are one list, `radar/desk-accounts.json`: each is `"status": "active"` (setups and sizing) or
+   `"breached"` (kept for its ledger and setups history, never sized for, left out of the routine's profiles). Propr
+   accounts come from Propr's API. As of 21 Dec 2026 the only live account is the **Propr 10K Pro evaluation**; the two
+   **Breakout Pro 1-step evaluations** ($10K and $25K) are breached. Breakout has **no API**: for a Breakout account the
+   desk sends fully sized, rule-checked **tickets**; the owner places them by hand and reports the fill. Adding one is
+   a line in `accounts`: `{ "id": "...", "label": "...", "profile": "breakout-eval", "size": 10000, "status": "active" }`.
 2. Pass, withdraw the profit as USDC, buy **Propr** evaluations with it (`bun run desk path`).
-3. Propr has an API. Propr accounts are never listed by hand: the desk reads every active one from Propr's API
-   (`PROPR_API_KEY`, "Propr accounts from the API" below). Orders go through the repo's Propr agent path (`src/core/propr.ts`) and its order gateway (`src/orders/gateway.ts`: his journal limits before every entry),
+3. Propr has an API. With `propr.fromApi` on, every active Propr challenge or funded account the key can see is read
+   from it hourly (`src/desk/propr-accounts.ts`); one the API stops listing (breached, closed) drops out by itself. Orders go through the repo's Propr agent path (`src/core/propr.ts`) and its order gateway (`src/orders/gateway.ts`: his journal limits before every entry),
    dry run unless `TRADING_ENABLED=true`.
 
 Passing matters more than profit size: a breached daily limit or drawdown floor ends the account; a slow week costs nothing.
@@ -17,8 +21,7 @@ Passing matters more than profit size: a breached daily limit or drawdown floor 
 | File | What it does |
 |---|---|
 | `src/desk/types.ts` | Shared contract: accounts, rules, state, intents, tickets, sizing. |
-| `src/desk/rules.ts` | `radar/desk-accounts.json` (profiles, prices, Propr policy) + `radar/manual-accounts.json` (active hand-listed accounts) → accounts with the firm's rules. |
-| `src/desk/accounts.ts` | The combined list (Propr's API + active hand-listed accounts) for `/api/state` and the keyless `GET /api/public/accounts`. |
+| `src/desk/rules.ts` | `radar/desk-accounts.json` → accounts with the firm's rules (Breakout Pro, Propr). |
 | `src/desk/risk.ts` | Room under the daily limit and the floor after every open stop and unconfirmed ticket; sizing per account (risk %, fixed leverage, position caps, near-target protection); the hedge ban; stop moves only tighten. |
 | `src/desk/ledger.ts` | One JSON state per account in `DESK_STATE_DIR` (balance, positions, unconfirmed tickets, history, closes). |
 | `src/desk/alerts.ts` | Ticket texts; delivery through the signal queue (one channel to the owner, see below). |
@@ -204,7 +207,7 @@ fundingHistory's `premium` in basis points from the same call as the funding str
 ## Where a balance lives
 
 The desk ledger is the one home for an account's live balance: `DESK_STATE_DIR/<id>.json`, mirrored on every save to
-`desk:state:<id>` in the store. A hand-listed account's `lastRead` in `radar/manual-accounts.json` (the owner's dashboard read) only
+`desk:state:<id>` in the store. An account's `lastRead` in `radar/desk-accounts.json` (the owner's dashboard read) only
 seeds a new ledger, and replaces its figures when the read is newer and the account is flat; `bun run desk balance`
 and `POST /api/desk/balance` set it directly. Everything else that shows a balance reads the ledger's copy in the store
 through `src/desk/balances.ts`, and says where the number came from (the ledger, the dashboard read before the desk has
@@ -222,7 +225,7 @@ Since 13 Dec 2026 the `propr` block's `fromApi` is on and the Propr 10K Pro (Pro
 account while `fromApi` is on, since the API would list the same account again. Either way the broker stays manual and
 dry while `TRADING_ENABLED` is not `true`.
 
-Propr accounts are never written into a file (`radar/manual-accounts.json` refuses them). With `PROPR_API_KEY` set, the desk reads every active
+With `fromApi` on, Propr accounts are not written into `radar/desk-accounts.json`. With `PROPR_API_KEY` set, the desk reads every active
 challenge and funded account the key can see (`GET /challenge-attempts`, then `GET /accounts/{id}` for the balance), at
 start and every hour (`src/desk/propr-accounts.ts`). Those two reads are the only calls it makes for this, so listing
 accounts can never place, change or cancel an order. Each account gets:
@@ -240,7 +243,7 @@ switch (`PROPR_KILL`, the desk's pause) refuses entries but not closes or cancel
 go to the phone like a Breakout ticket. Each account reads and trades its own Propr id; `PROPR_ACCOUNT_ID` is no longer
 needed by the desk.
 
-Breakout has no API: its accounts stay in the file, with the owner's last dashboard read in `lastRead` (balance, equity,
+Breakout has no API: its accounts stay in the file (breached ones too, for their history), with the owner's last dashboard read in `lastRead` (balance, equity,
 `dayStartBalance` if it differs from the balance, `readAt`). A newer read there replaces the ledger's figures while the
 account is flat; `bun run desk balance <id> <balance> [--day-start D]` does the same from the shell.
 
@@ -279,8 +282,7 @@ How the thesis fits with the HTF and LTF documents: propr-desk had one `THESIS.m
 | `DESK_DECIDER_MODEL`, `DESK_SCREENER_MODEL` | `claude-opus-5-5`, `claude-haiku-5-5` | |
 | `DESK_DAILY_BUDGET_USD` | 5 | LLM spend cap per UTC day. |
 | `DESK_STATE_DIR` | `state/desk` | Ledger, `journal.md`, `THESIS.md`, `spend.json`. Keep it outside the checkout on a host. |
-| `DESK_ACCOUNTS_PATH` | `radar/desk-accounts.json` | Desk settings: profiles, Propr prices and policy. Lists no account. |
-| `MANUAL_ACCOUNTS_PATH` | `radar/manual-accounts.json` | Hand-listed accounts with no API (Breakout), `status` active or breached; only active ones are sized. Empty today. |
+| `DESK_ACCOUNTS_PATH` | `radar/desk-accounts.json` | |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | — | The desk's store: tickets and breaches go on the signal queue (the owner's one channel), watch signals come back as radar input, ledger states are mirrored. Without it alerts stay on the console. |
 | `TRADING_ENABLED` | — | Not `true` (the Ample default is `false`): dry mode. The loop runs in full (routine wakes, each take handled once, the journal) and every setup goes to the setups log, but no ticket is recorded in the ledger, pushed or sent to a firm. Alerts about open positions and the account's room still go out (see "Position alerts"). `true`: tickets are recorded and Propr accounts trade by their mode. `--once` writes nothing at all. Replaces `DESK_DRY`. |
 | `PROPR_API_KEY` | — | Secret. Lets the desk list the Propr accounts and read their balances (GETs only). Without it no Propr account is on the desk. Never printed; scrubbed from every error. |

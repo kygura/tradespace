@@ -79,7 +79,7 @@ export function fiveYearRevision(): { reason: string; ops: Record<string, unknow
         kind: "milestone",
         horizon: "mid",
         title: "$300K funded by end Q1 2027",
-        body: "Pass the active evaluations (GET /api/public/accounts). Buy Propr 2-Step 100K, then 200K. Fill Breakout/Kraken toward $200K. Evaluation costs paid back.",
+        body: "Pass the Propr 10K Pro evaluation (the one live account; the Breakout 10K and 25K are breached). Buy Propr 2-Step 100K, then 200K. Fill Breakout/Kraken toward $200K. Evaluation costs paid back.",
         cadence: "monthly",
         due: "2027-03-31",
         options: [
@@ -151,15 +151,6 @@ export function fiveYearRevision(): { reason: string; ops: Record<string, unknow
           { text: "BTC at the top rung (53.3K or under)", check: { kind: "price_vs_level", asset: "BTC", op: "<=", level: 53300 } },
           { text: "BTC at the stop (44.6K or under)", check: { kind: "price_vs_level", asset: "BTC", op: "<=", level: 44600 } },
         ],
-      },
-      {
-        op: "add_node",
-        parent: "fund",
-        kind: "action",
-        horizon: "short",
-        title: "Pass the active evaluations",
-        body: "The accounts are the live list (GET /api/public/accounts: Propr from its API, hand-listed ones still active). Then buy Propr 2-Step 100K.",
-        cadence: "weekly",
       },
       {
         op: "add_node",

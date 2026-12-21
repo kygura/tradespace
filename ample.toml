@@ -65,6 +65,9 @@ APP_ORIGINS = "https://tradespace-projects-8bb1.vercel.app"
 # Binance and Bybit refuse this host: the watch, desk and scan read them from api/cexfeed.ts, a Vercel Function in
 # Frankfurt (src/watch/cexfeed.ts fetchFeedUrl), cached 4m at the edge.
 RADAR_CEX_FEED_URL = "https://tradespace-projects-8bb1.vercel.app/api/cexfeed"
+# FRED's Akamai edge answers this host with 403 on and off: the macro block (GET /api/v1/macro, the scan) reads its
+# FRED series from api/fredfeed.ts, the same Frankfurt Vercel project, cached 1h at the edge (src/macro.ts fetchFred).
+MACRO_FRED_FEED_URL = "https://tradespace-projects-8bb1.vercel.app/api/fredfeed"
 DESK_STATE_DIR = "/data/desk"
 # The watch keeps watch.json and novelty.json on the volume too (the release folder is replaced on every deploy).
 RADAR_STATE_DIR = "/data/watch"

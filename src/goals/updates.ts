@@ -126,7 +126,28 @@ export function wick40kRevision(g: GoalView): Revision | null {
   };
 }
 
-export const PLAN_UPDATES: PlanUpdate[] = [{ id: "2026-12-06-wick-40k", goal: FIVE_YEAR_ID, build: wick40kRevision }];
+/** Dec 21 2026: the Breakout 10K and 25K evaluations are breached and the Propr 25K Turbo was never bought; the one live
+ * account is the Propr 10K Pro evaluation (his words). The 25K comes back when he buys it. */
+export function accounts1221Revision(g: GoalView): Revision | null {
+  const pass25 = byTitle(g, "Pass Propr 25K Turbo");
+  const fund = byTitle(g, "$300K funded by end Q1 2027");
+  const old = "Pass Propr 25K Turbo (running). ";
+  const ops: Record<string, unknown>[] = [];
+  if (pass25) ops.push({ op: "remove_node", node: pass25.id });
+  if (fund && fund.body.includes(old)) {
+    ops.push(
+      { op: "update_node", node: fund.id, body: fund.body.replace(old, "Pass the Propr 10K Pro evaluation (the one live account; the Breakout 10K and 25K are breached). ") },
+      { op: "review", node: fund.id, note: "Dec 21: Breakout 10K and 25K breached; no Propr 25K bought" },
+    );
+  }
+  if (!ops.length) return null;
+  return { reason: "Accounts on Dec 21: Breakout 10K and 25K breached, the Propr 25K Turbo never bought (dropped until it is); the Propr 10K Pro evaluation is the live account", ops };
+}
+
+export const PLAN_UPDATES: PlanUpdate[] = [
+  { id: "2026-12-06-wick-40k", goal: FIVE_YEAR_ID, build: wick40kRevision },
+  { id: "2026-12-21-accounts", goal: FIVE_YEAR_ID, build: accounts1221Revision },
+];
 
 /** Applies the plan updates not yet applied. Returns the ids it applied. */
 export async function applyPlanUpdates(kv: Kv, now: () => number = Date.now, updates: PlanUpdate[] = PLAN_UPDATES): Promise<string[]> {

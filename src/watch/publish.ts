@@ -4,7 +4,7 @@
 //                  Written only when a signal fires; a quiet tick writes nothing.
 //   narratives/<slug>.json   open and resolved narratives (src/watch/narratives.ts), written by research and the
 //                  routine, read every tick.
-//   radar/zones.json, radar/config.json, radar/profiles.json, radar/assets.json   the settings, edited by commit (by Claude or by hand)
+//   radar/zones.json, radar/config.json, radar/desk-accounts.json, radar/assets.json   the settings, edited by commit (by Claude or by hand)
 //                  and read every tick; a bad or missing file keeps the last good one.
 //
 // Both on the default branch. No other branch, no database.

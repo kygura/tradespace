@@ -1,4 +1,0 @@
-{
-  "_comment": "Accounts with no API (Breakout), added by hand only when the owner says so. Propr accounts are never listed here: they come from Propr's API with PROPR_API_KEY (src/desk/propr-accounts.ts). Each entry: id, label, profile (from radar/desk-accounts.json profiles, e.g. breakout-eval or funded), size, status (\"active\" or \"breached\"), addedAt, and once breached breachedAt. Optional lastRead {balance, equity, dayStartBalance, readAt} is the owner's dashboard read the desk ledger starts from. Only active accounts get setups and sizing; a breached one stays here as a record and is left out of everything else. GET /api/public/accounts serves the combined list (Propr from the API plus the active ones here).",
-  "accounts": []
-}

@@ -1,6 +1,0 @@
-{
-  "_comment": "No account is listed here any more. The accounts to size for are served live at GET /api/public/accounts (https://tradespace-projects-8bb1.vercel.app/api/public/accounts, keyless): every active Propr account from Propr's API with its balance, plus the active hand-listed accounts in radar/manual-accounts.json (Breakout, added or marked breached only when the owner says so). Each row carries balance, target, floor, daily-limit equity, risk % and $ per trade, max open trades and min R:R.",
-  "updatedAt": "2026-12-21T00:00:00Z",
-  "plan": "docs/account-plan.md",
-  "accounts": []
-}

@@ -75,9 +75,6 @@ const plan = (over: Partial<Parameters<typeof planOrder>[0]> = {}) =>
 const ladder = (over: Partial<Parameters<typeof planOrder>[0]> = {}) =>
   planOrder({ idea: idea({ zone: 67500 }), features: feats(), livePx: 68918, szDecimals: 5, account: acct(), cfg: DEFAULT_EXEC, ...over });
 
-// No Propr key: a simulated account needs a named size (there is no default account to size against).
-const SIM = { PROPR_SIM_BALANCE: "25000" };
-
 describe("mode", () => {
   test("dry run unless TRADING_ENABLED=true with both key and account id", () => {
     expect(resolveMode({}).mode).toBe("dry_run");
@@ -687,13 +684,9 @@ describe("Propr reader: every page, not the first", () => {
 });
 
 describe("executor end to end", () => {
-  test("no key and no simulated size: halts instead of sizing against an account that does not exist", async () => {
-    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: {}, fetch: fakeNet().f, now: NOW });
-    expect(e.halted).toContain("no Propr account to size against");
-  });
   test("dry run with no key: logs the exact ladder for BTC, skips ETH, sends nothing", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: SIM, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: {}, fetch: f, now: NOW });
     expect(e.mode).toBe("dry_run");
     expect(e.account?.source).toBe("simulated");
     const btc = e.decisions.find((d) => d.coin === "BTC")!;
@@ -805,7 +798,7 @@ describe("executor end to end", () => {
 
   test("no long shot: a dry run only reads public prices and limits (for the previews); a live run only reads and tidies, never opens", async () => {
     const dry = fakeNet();
-    const d = await runExecutor({ kv: new MemoryKv(), report: report({ ideas: [idea({ rr: 2.1 })] }), env: SIM, fetch: dry.f, now: NOW });
+    const d = await runExecutor({ kv: new MemoryKv(), report: report({ ideas: [idea({ rr: 2.1 })] }), env: {}, fetch: dry.f, now: NOW });
     expect(dry.calls.every((c) => c.method === "GET" || c.url.includes("hyperliquid"))).toBe(true);
     expect(dry.calls.some((c) => c.headers["x-api-key"])).toBe(false);
     expect(d.decisions[0]!.status).toBe("skipped");
@@ -828,7 +821,7 @@ describe("executor end to end", () => {
 describe("previews for the Trading Desk", () => {
   test("every idea gets a ladder, the filtered one says why, and nothing extra is sent", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: SIM, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: {}, fetch: f, now: NOW });
     expect(e.previews).toHaveLength(2);
     const btc = e.previews!.find((d) => d.coin === "BTC")!;
     expect(btc.auto).toBe(true);
@@ -844,7 +837,7 @@ describe("previews for the Trading Desk", () => {
 
   test("a run whose ideas are all filtered still previews them", async () => {
     const { f } = fakeNet();
-    const e = await runExecutor({ kv: new MemoryKv(), report: report({ ideas: [idea({ rr: 2.1 })] }), env: SIM, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report({ ideas: [idea({ rr: 2.1 })] }), env: {}, fetch: f, now: NOW });
     expect(e.decisions.every((d) => d.status === "skipped")).toBe(true);
     expect(e.previews).toHaveLength(1);
     expect(e.previews![0]!.plan).toBeDefined();
@@ -852,7 +845,7 @@ describe("previews for the Trading Desk", () => {
 
   test("no ideas, dry run: no account read, no previews", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ kv: new MemoryKv(), report: report({ ideas: [] }), env: SIM, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report({ ideas: [] }), env: {}, fetch: f, now: NOW });
     expect(e.previews).toBeUndefined();
     expect(calls).toHaveLength(0);
   });

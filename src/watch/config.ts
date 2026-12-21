@@ -3,11 +3,10 @@
 //
 //   radar/config.json    thresholds (triggers, sweep) and the wake (severity, quiet hours, gap). Any key left out keeps
 //                        its default; a value out of range is dropped and named.
-//   radar/profiles.json  account profiles: platform, size, drawdown rules, leverage options, risk per trade, minimum
-//                        R:R. The watch never sizes or trades; it carries them to the reader with the regime.
 //
-// Both are parsed here and never throw on content: a bad file keeps the defaults (config) or nothing (profiles), and
-// the reason goes into the feed.
+// Parsed here, never throwing on content: a bad file keeps the defaults and the reason goes into the feed. The account
+// profiles the watch carries to the reader come from the one account list, radar/desk-accounts.json, through
+// src/desk/roster.ts (active accounts only); the watch never sizes or trades.
 import { DEFAULT_FORCED, FORCED_RANGE, FORCED_TF_RANGE, type ForcedConfig } from "./forced.ts";
 import { DEFAULT_NARRATIVE, type NarrativeConfig } from "./narratives.ts";
 import { parseTimeframe } from "../timeframe.ts";
@@ -174,7 +173,7 @@ export function configView(c: RadarConfig) {
 
 // ---------- account profiles ----------
 
-/** One account the reader sizes for. Only id and platform are required; everything else is the reader's to use. */
+/** One account the reader sizes for (src/desk/roster.ts accountProfile). Only id and platform are guaranteed. */
 export type AccountProfile = {
   id: string;
   platform: string;
@@ -184,22 +183,3 @@ export type AccountProfile = {
 /** `plan`: the repo path of the account plan (roles, payout cadence), passed to the reader with every signal. */
 export type Profiles = { updatedAt?: string; plan?: string; accounts: AccountProfile[] };
 
-const PROFILE_MAX_BYTES = 4_000;
-
-/** Parse radar/profiles.json. Keeps every account with an id and a platform, as written (each up to 4 KB), and the plan path. */
-export function parseProfiles(text: string): { profiles: Profiles; dropped: string[] } {
-  const raw = obj(JSON.parse(text));
-  const dropped: string[] = [];
-  const accounts: AccountProfile[] = [];
-  for (const a of Array.isArray(raw.accounts) ? raw.accounts : []) {
-    const o = obj(a);
-    const ok = typeof o.id === "string" && o.id.length > 0 && o.id.length <= 60 && typeof o.platform === "string" && o.platform.length > 0 && o.platform.length <= 60;
-    if (!ok || JSON.stringify(o).length > PROFILE_MAX_BYTES) {
-      dropped.push(`account ${String(o.id)}`);
-      continue;
-    }
-    accounts.push(o as AccountProfile);
-  }
-  const plan = typeof raw.plan === "string" && raw.plan.length > 0 ? { plan: raw.plan.slice(0, 120) } : {};
-  return { profiles: { ...(typeof raw.updatedAt === "string" ? { updatedAt: raw.updatedAt.slice(0, 40) } : {}), ...plan, accounts }, dropped };
-}

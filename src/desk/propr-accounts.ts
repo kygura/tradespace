@@ -95,6 +95,7 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
       stage,
       rules: rulesFor("propr", plan, stage),
       policy,
+      status: "active",
       enabled: true,
       proprAccountId,
       ...(lastRead ? { lastRead } : {}),

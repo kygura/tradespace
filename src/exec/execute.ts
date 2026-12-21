@@ -156,11 +156,8 @@ export async function readAccount(client: ProprClient, env: Env, now: number, le
   };
 }
 
-/** A stand-in account for runs with no Propr key. No default size: sizing against an account that does not exist is
- * refused unless PROPR_SIM_BALANCE (or PROPR_STARTING_BALANCE) names one. */
 export function simulatedAccount(env: Env, leverage: AccountSnapshot["firmLeverage"]): AccountSnapshot {
-  const b = n(env.PROPR_SIM_BALANCE?.trim() || undefined) ?? n(env.PROPR_STARTING_BALANCE?.trim() || undefined);
-  if (b == null) throw new Error("no Propr account to size against: set PROPR_API_KEY (or PROPR_SIM_BALANCE for a simulation)");
+  const b = n(env.PROPR_SIM_BALANCE?.trim() || undefined) ?? n(env.PROPR_STARTING_BALANCE?.trim() || undefined) ?? 25_000;
   return { source: "simulated", accountId: null, startingBalance: b, balance: b, equity: b, dayStartBalance: b, positions: [], entriesToday: 0, pendingRisk: 0, working: [], firmLeverage: leverage };
 }
 

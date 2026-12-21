@@ -72,7 +72,7 @@ describe("Propr accounts from the API", () => {
   });
 
   test("merge adds new accounts, refreshes known ones and disables those the API stopped listing", () => {
-    const base = loadAccounts();
+    const base = loadAccounts("test/fixtures/desk-accounts.json");
     const list: DeskAccount[] = [...base];
     const mk = (id: string, balance: number): DeskAccount => ({ ...base[0]!, id, platform: "propr", broker: "propr", proprAccountId: `urn:${id}`, lastRead: { balance, equity: balance, dayStartBalance: balance, readAt: new Date(NOW).toISOString() } });
     expect(mergePropr(list, [mk("propr-a", 10_000), mk("propr-b", 5000)])).toEqual({ added: ["propr-a", "propr-b"], dropped: [] });
@@ -84,7 +84,7 @@ describe("Propr accounts from the API", () => {
 
   test("syncPropr: without a key it changes nothing and journals nothing (expected in dry mode); with the block off it does nothing", async () => {
     const lines: string[] = [];
-    const d = { env: {}, accounts: loadAccounts(), propr: { fromApi: true, policy: {} }, ctx: { journal: (l: string) => void lines.push(l), now: () => NOW } } as unknown as Parameters<typeof syncPropr>[0];
+    const d = { env: {}, accounts: loadAccounts("test/fixtures/desk-accounts.json"), propr: { fromApi: true, policy: {} }, ctx: { journal: (l: string) => void lines.push(l), now: () => NOW } } as unknown as Parameters<typeof syncPropr>[0];
     expect(await syncPropr(d, null)).toEqual([]);
     expect(await syncPropr(d, null)).toEqual([]);
     expect(lines).toEqual([]);
@@ -95,7 +95,7 @@ describe("Propr accounts from the API", () => {
     expect(await syncPropr(d, client)).toEqual(["propr-ef10kpro"]);
     expect(lines).toHaveLength(1);
     expect(d.accounts.map((a) => a.id)).toContain("propr-ef10kpro");
-    const off = { ...d, accounts: loadAccounts(), propr: { fromApi: false, policy: {} } };
+    const off = { ...d, accounts: loadAccounts("test/fixtures/desk-accounts.json"), propr: { fromApi: false, policy: {} } };
     expect(await syncPropr(off, client)).toEqual([]);
     // Off: nothing from the API (the repo hand-lists no Propr account any more).
     expect(off.accounts.filter((a) => a.platform === "propr").map((a) => a.id)).toEqual([]);
@@ -103,7 +103,7 @@ describe("Propr accounts from the API", () => {
 });
 
 describe("ledger seeded from the firm's last read", () => {
-  const ctx = (now: number, accounts = loadAccounts()) => ({ dir: mkdtempSync(join(tmpdir(), "desk-")), now: () => now, accounts, mirror: null });
+  const ctx = (now: number, accounts = loadAccounts("test/fixtures/desk-accounts.json")) => ({ dir: mkdtempSync(join(tmpdir(), "desk-")), now: () => now, accounts, mirror: null });
 
   test("a new Breakout ledger starts at the dashboard figures, with the day start the daily limit is measured from", () => {
     const c = ctx(Date.parse("2026-12-09T12:00:00Z"));
@@ -114,7 +114,7 @@ describe("ledger seeded from the firm's last read", () => {
 
   test("an older ledger is replaced by a newer read while flat; a later write wins over the read", () => {
     const start = Date.parse("2026-12-07T01:00:00Z");
-    const accounts = loadAccounts();
+    const accounts = loadAccounts("test/fixtures/desk-accounts.json");
     const c = { ...ctx(start, []), accounts: accounts.map(({ lastRead: _, ...a }) => a) };
     setBalance("breakout-10k-pro", 10_000, undefined, c); // what an old desk wrote at 01:00
     const later = { ...c, accounts, now: () => Date.parse("2026-12-09T12:00:00Z") };
