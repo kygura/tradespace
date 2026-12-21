@@ -1,11 +1,10 @@
-// Propr's `balance` leaves out the margin an isolated position holds. The closed balance (src/exec/balance.ts, the
-// guard's own formula) puts it back; the executor's, the desk's and the journal's Propr reads all go through it.
+// Propr's `balance` leaves out the margin an isolated position holds. The closed balance (proprFigures in
+// src/exec/propr.ts, which the guard uses too) puts it back; the executor's, the desk's and the journal's Propr reads all go through it.
 import { describe, expect, test } from "bun:test";
 import { discoverPropr } from "../src/desk/propr-accounts.ts";
-import { closedBalance, proprFigures } from "../src/exec/balance.ts";
 import { DEFAULT_EXEC } from "../src/exec/config.ts";
 import { estimateDayStart, readAccount } from "../src/exec/execute.ts";
-import { ProprClient } from "../src/exec/propr.ts";
+import { ProprClient, proprFigures } from "../src/exec/propr.ts";
 import { readPropr } from "../src/journal/propr-sync.ts";
 
 const NOW = Date.UTC(2026, 11, 21, 15, 0);
@@ -25,39 +24,25 @@ function api(acct: Record<string, unknown>, trades: unknown[] = []) {
   return { f, client: new ProprClient("pk_live_TEST_key", undefined, f) };
 }
 
-describe("closedBalance", () => {
+describe("the closed balance", () => {
   test("an isolated position open: the margin is put back, so the daily-loss line is built on money, not locked margin", () => {
     const f = proprFigures({ ...ISO })!;
-    expect(f.cash).toBe(8097.87);
     expect(f.equity).toBeCloseTo(9736.68, 2);
     expect(f.balance).toBeCloseTo(9753.28, 2);
     expect(f.balance * 0.97).toBeCloseTo(9460.68, 2);
-    expect(f.cash * 0.97).toBeCloseTo(7854.93, 2);
+    expect(f.marginUsd).toBe(1655.41);
   });
   test("no position: the bare balance stands, whatever equity says", () => {
     expect(proprFigures({ balance: "10000", totalUnrealizedPnl: "0", marginBalance: "10000" })!.balance).toBe(10_000);
-    // Unrealised P&L alone does not move it: equity - upnl is the balance.
     expect(proprFigures({ balance: "10000", totalUnrealizedPnl: "120", marginBalance: "10120" })!.balance).toBe(10_000);
   });
   test("a missing margin field is zero margin; a missing balance is unreadable", () => {
-    const f = proprFigures({ balance: 9_900, totalUnrealizedPnl: -50 })!;
-    expect([f.isoMargin, f.equity, f.balance]).toEqual([0, 9_850, 9_900]);
+    expect(proprFigures({ balance: 9_900, totalUnrealizedPnl: -50 })).toEqual({ balance: 9_900, equity: 9_850, marginUsd: 0 });
     expect(proprFigures({ isolatedPositionMargin: "10" })).toBeNull();
   });
   test("never above balance + margin, never below the bare balance", () => {
-    // Equity claims more than balance + margin: capped at balance + margin.
-    expect(closedBalance(8_000, 500, 9_500, 0)).toBe(8_500);
-    // Equity below the bare balance (a loss bigger than the margin): the bare balance stands.
-    expect(closedBalance(8_000, 500, 7_000, -200)).toBe(8_000);
-  });
-  test("agrees with the guard's own formula (src/guard/propr-guard.ts view), over a grid of accounts", async () => {
-    const guard = await Bun.file(new URL("../src/guard/propr-guard.ts", import.meta.url)).text();
-    expect(guard).toContain("Math.max(cash, Math.min(cash + isoMargin, equity - upnl))");
-    const theirs = (cash: number, isoMargin: number, equity: number, upnl: number) => Math.max(cash, Math.min(cash + isoMargin, equity - upnl));
-    for (const cash of [0, 5_000, 8_097.87, 10_000])
-      for (const iso of [0, 380, 1_655.41])
-        for (const upnl of [-300, -16.6, 0, 250])
-          for (const equity of [cash + upnl + iso, cash + upnl, cash + upnl + iso + 50, 4_000]) expect(closedBalance(cash, iso, equity, upnl)).toBe(theirs(cash, iso, equity, upnl));
+    expect(proprFigures({ balance: 8_000, isolatedPositionMargin: 500, marginBalance: 9_500 })!.balance).toBe(8_500);
+    expect(proprFigures({ balance: 8_000, isolatedPositionMargin: 500, totalUnrealizedPnl: -200, marginBalance: 7_000 })!.balance).toBe(8_000);
   });
 });
 

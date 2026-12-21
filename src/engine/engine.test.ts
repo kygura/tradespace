@@ -138,6 +138,15 @@ describe("sizing math", () => {
     expect(s.warnings.join(" ")).toContain("exec");
   });
 
+  test("margin the firm reports locked cuts what is free, over the estimate from the positions", () => {
+    const wide = { exec: undefined, api: undefined };
+    const at = (o: Partial<AccountSnapshot>) => sizeIntent(intent({ stop: 99_900, targets: [101_000] }), acct(o), profile(wide));
+    const s = at({ lockedMarginUsd: 9_900 }); // $100 free
+    expect(s.ceilingSource).toBe("desk free margin");
+    expect(s.ceilingUsd).toBeLessThan(at({}).ceilingUsd!);
+    expect(at({ lockedMarginUsd: 10_000 }).ok).toBe(false);
+  });
+
   test("a firm position cap sizes by position_cap", () => {
     const p = profile({ firm: { ...profile().firm, maxPositionUsdByCoin: { BTC: 1_000 } } });
     const s = sizeIntent(intent(), acct(), p);

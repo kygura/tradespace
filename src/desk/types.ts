@@ -81,6 +81,19 @@ export interface AccountState {
   positions: OpenPosition[];
   pending: Ticket[]; // tickets sent but not yet confirmed filled / skipped
   updatedAt: string; // ISO
+  /** What the account holds at the firm, read from its API (Propr): the ledger above only knows the desk's own tickets,
+   * and the owner trades by hand. When set, room and margin are taken from here and `equity`, not from `positions`. */
+  firm?: FirmBook;
+}
+
+export interface FirmBook {
+  /** What the open positions lose from the mark to their stops; null when one has no stop. */
+  openRiskUsd: number | null;
+  /** What the resting entries would lose at their stops if all filled; null when one has no stop. */
+  pendingRiskUsd: number | null;
+  /** Margin locked by isolated positions, already inside balance and equity. */
+  marginUsd: number;
+  positions: { coin: string; side: Side }[];
 }
 
 export interface OpenPosition {

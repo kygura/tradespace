@@ -70,8 +70,9 @@ export function ceilingCandidates(a: AccountSnapshot, p: RiskProfile, i: Intent)
   if (i.regimeMaxLeverage != null && i.regimeMaxLeverage > 0) c.push({ source: "regime", value: i.regimeMaxLeverage * a.equity });
   if (i.maxLeverage != null) c.push({ source: "requested leverage", value: i.maxLeverage * a.equity });
   if (p.desk) {
-    // margin of every open position (and every resting ticket of a hand-listed account) at its coin's cap leaves what is free for the next one
-    const used = a.positions.reduce((t, x) => t + (x.qty * x.entry) / Math.max(1, firmLeverageOf(a, x.coin)), 0) + (a.pendingMarginUsd ?? 0);
+    // margin of every open position (and every resting ticket of a hand-listed account) at its coin's cap leaves what is free for the next one;
+    // a position held at less than the cap locks more, so the firm's own figure wins when it is higher
+    const used = Math.max(a.lockedMarginUsd ?? 0, a.positions.reduce((t, x) => t + (x.qty * x.entry) / Math.max(1, firmLeverageOf(a, x.coin)), 0)) + (a.pendingMarginUsd ?? 0);
     c.push({ source: "desk free margin", value: Math.max(0, a.equity - used) * cap });
   }
   const pc = positionCapOf(a, p, i.coin);

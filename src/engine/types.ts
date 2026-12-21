@@ -106,6 +106,9 @@ export interface AccountSnapshot {
   /** Margin the resting entry tickets of a hand-listed account would take if they all filled (the desk's free-margin
    * ceiling counts it; absent = 0). */
   pendingMarginUsd?: number;
+  /** Margin the firm reports locked by isolated positions (Propr), hand-opened ones included; the free-margin ceiling uses
+   * it when it is above the estimate from the positions. */
+  lockedMarginUsd?: number;
   /** New entries on the account since the day reset; a whole ladder counts once. */
   entriesToday: number;
   realisedPnlToday: number;

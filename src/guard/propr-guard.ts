@@ -28,7 +28,7 @@
 // lock, an event, a dedupe key), not for lastRun / lastNote alone (those still go out at least hourly). The journal's
 // gate doc is cached and fetched again only when journal:ver moved, so a tightened limit reaches the guard on the next
 // tick for the price of one small read.
-import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
+import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, proprFigures, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import { estimateDayStart } from "../exec/execute.ts";
 import { ulid } from "../exec/ulid.ts";
 import { accountLock } from "../exec/lock.ts";
@@ -347,15 +347,10 @@ async function view(client: GuardClient, attempt: Record<string, unknown>, now: 
   // Unknown plan: the strictest floor Propr sells, so room is never overstated.
   const floorPct = plan ? DD[plan as keyof typeof DD] : Math.min(...Object.values(DD));
   const [acct, pos, orders, fills] = await Promise.all([client.account(accountId), client.positions(accountId), client.orders(accountId), client.trades(accountId, Math.min(weekStartMs(now), now - 2 * DAY))]);
-  const cash = first(acct, ["balance"]);
-  if (cash == null) return `account ${accountId}: balance missing, skipped`;
-  const upnl = first(acct, ["totalUnrealizedPnl"]) ?? 0;
-  const isoMargin = first(acct, ["isolatedPositionMargin"]) ?? 0;
-  const equity = Math.min(...[first(acct, ["marginBalance", "equity"]), cash + upnl + isoMargin].filter((x): x is number => x != null));
-  // Propr's balance leaves out the margin an isolated position holds; the closed balance puts it back (never above
-  // balance + that margin). Room read from the bare balance counted locked margin as money lost: on Dec 21 it left a
-  // "$0 cap" on the 10K and closed an ETH short that fit.
-  const balance = Math.max(cash, Math.min(cash + isoMargin, equity - upnl));
+  // The closed balance, with the margin isolated positions hold put back (see proprFigures).
+  const figures = proprFigures(acct);
+  if (!figures) return `account ${accountId}: balance missing, skipped`;
+  const { balance, equity } = figures;
   const realizedWeek = fills.filter((f) => timeOf(f) >= weekStartMs(now)).reduce((t, f) => t + (num(f.realizedPnl) ?? 0) - Math.abs(num(f.fee) ?? 0), 0);
   const entryOrders = orders
     .filter((o) => o.reduceOnly !== true && (o.type === "limit" || o.type === "market") && OPEN_ORDER_STATUSES.includes(String(o.status)) && o.orderId)

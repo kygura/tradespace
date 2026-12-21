@@ -174,7 +174,7 @@ async function readAccounts<T extends Record<string, unknown>>(ctx: TradeCtx, ac
   return { source: "propr", accounts } as unknown as Many<T>;
 }
 
-type Snapshot = AccountSnapshot & { orders: Array<Record<string, unknown>>; trades: Array<Record<string, unknown>> };
+type Snapshot = AccountSnapshot & { marginUsd?: number; orders: Array<Record<string, unknown>>; trades: Array<Record<string, unknown>> };
 
 async function snapshot(ctx: TradeCtx, conn: Conn, now: number, accountId: string): Promise<Snapshot> {
   const f = ctx.fetch ?? fetch;
@@ -245,6 +245,8 @@ async function accountView(ctx: TradeCtx, deskOk: boolean, desk?: DeskAccount) {
     pending_entry_risk_usd: money(a.pendingRiskUsd),
     unprotected: s.positions.filter((p) => p.stop == null).map((p) => p.coin),
     open_positions: s.positions.length,
+    held: s.positions.map((p) => ({ coin: String(p.coin).toUpperCase(), side: p.side })),
+    locked_margin_usd: money(s.marginUsd ?? 0),
     resting_entries: s.orders.filter((o) => isEntry(o) && isOpen(o)).length,
     guards: { ...guardView(cfg, now), ...(deskOk ? {} : { live_orders_allowed: false, desk_settings: "unreadable: new entries are refused until the store answers" }) },
   };

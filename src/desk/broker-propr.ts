@@ -87,7 +87,10 @@ export function proprBroker(d: BrokerDeps): Broker {
       if (!d.env.PROPR_API_KEY?.trim()) return null;
       const r = await ops.proprAccount(tradeCtx(a), a.proprAccountId);
       if (r.source !== "propr" || r.balance == null || r.equity == null) return null;
-      return { balance: r.balance, equity: r.equity, dayStartBalance: r.day_start_balance ?? r.balance };
+      return {
+        balance: r.balance, equity: r.equity, dayStartBalance: r.day_start_balance ?? r.balance,
+        firm: { openRiskUsd: r.open_risk_usd ?? null, pendingRiskUsd: r.pending_entry_risk_usd ?? null, marginUsd: r.locked_margin_usd ?? 0, positions: r.held ?? [] },
+      };
     },
   };
 }

@@ -41,8 +41,10 @@ function openPnl(s: AccountState, marks: Marks): number | null {
   }
   return t;
 }
-/** Equity at the marks (balance + open P&L); the reported equity when some mark is missing. */
+/** Equity at the marks (balance + open P&L); the reported equity when some mark is missing, or when the firm's API
+ * reports it (the owner's own positions are in it, and the ledger does not hold them). */
 export function equityAt(s: AccountState, marks: Marks): number {
+  if (s.firm) return s.equity;
   const o = openPnl(s, marks);
   return o == null ? s.equity : s.balance + o;
 }
@@ -58,10 +60,19 @@ export function room(a: DeskAccount, s: AccountState, marks: Marks = {}): Room &
   const warnings: string[] = [];
   const eq = equityAt(s, marks);
   let worst = s.balance;
-  for (const p of s.positions) {
-    worst += worstPnl(a, p);
-    if (p.stop == null) warnings.push(`${p.coin} ${p.side} ${p.id} has no stop: counted as a total loss`);
-  }
+  if (s.firm) {
+    // The firm's own book: its equity, less what its open positions and resting entries lose at their stops.
+    const { openRiskUsd: open, pendingRiskUsd: resting } = s.firm;
+    if (open == null) warnings.push("a position at the firm has no stop: counted as a total loss");
+    if (resting == null) warnings.push("a resting entry at the firm has no stop: counted as a total loss");
+    worst = open == null || resting == null ? 0 : s.equity - open - resting;
+    if (open) warnings.push(`$${r2(open)} reserved for the stops of positions at the firm`);
+    if (resting) warnings.push(`$${r2(resting)} reserved for entries resting at the firm`);
+  } else
+    for (const p of s.positions) {
+      worst += worstPnl(a, p);
+      if (p.stop == null) warnings.push(`${p.coin} ${p.side} ${p.id} has no stop: counted as a total loss`);
+    }
   // equity after every stop hits = balance + sum of P&L at the stops (the open P&L drops out)
   const pend = pendingOpens(s).reduce((t, x) => t + (x.riskUsd ?? 0), 0);
   if (pend) warnings.push(`$${r2(pend)} reserved for unconfirmed tickets`);

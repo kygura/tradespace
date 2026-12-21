@@ -148,7 +148,7 @@ No threshold or score changed: the triggers, the scan's scoring and the sizing m
 - **The research layer**: the desk note's context carries `windows` (`src/research/context.ts`), and the intel
   collectors add a `vol-windows` snapshot to the regime-thesis evidence (`src/intel/collect.ts`).
 - **The desk** (`src/desk/windows.ts`): `entryGate(now, events, {coin, signals})` and `deskWindowsBlock()` for the
-  desk agent's prompt. `sizeOpen` and `checkIntent` take the gate as an optional last argument: an account whose policy
+  desk agent's prompt. `checkIntent` takes the gate (the engine has its own `event_blackout` check) as an optional last argument: an account whose policy
   sets `eventBlackout` refuses a new open ticket inside a high-impact release's blackout (T-30m..T+15m); otherwise the
   gate only adds warnings (the window, and what its hour measured). Since 10 Dec 2026 every account has `eventBlackout: false`
   in `radar/desk-accounts.json` (and `PROPR_POLICY`): a binary release priced in at obvious levels is positioned before

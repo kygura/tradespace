@@ -53,6 +53,19 @@ describe("room", () => {
   });
 });
 
+/** The Propr 10K on 21 Dec 2026, 20:15 UTC: an isolated short the owner opened by hand, not in the desk's ledger. */
+describe("an account whose firm reports positions the ledger does not hold", () => {
+  const p10: DeskAccount = parseAccount({ id: "propr-10k", label: "Propr 10K", platform: "propr", broker: "propr", plan: "pro", size: 10_000, stage: "eval", policy: a10.policy });
+  const firm = { openRiskUsd: 60, pendingRiskUsd: 0, marginUsd: 4_000, positions: [{ coin: "ETH", side: "short" as const }] };
+  const held = (o: Partial<typeof firm> = {}) => state(p10, { balance: 9_700, equity: 9_714.5, dayStartBalance: 9_750, firm: { ...firm, ...o } });
+  test("room is the firm's equity less the floor and the open stop risk", () => {
+    const r = room(p10, held(), { BTC: 90_000 });
+    expect(r.floorUsd).toBe(154.5); // 9,714.5 - 60 - 9,500
+    expect(r.dailyUsd).toBe(197); // 9,654.5 - 9,750 x 0.97
+    expect(room(p10, held({ pendingRiskUsd: 40 })).floorUsd).toBe(114.5);
+  });
+});
+
 describe("checkIntent", () => {
   const s = state(a25, { positions: [pos(a25)] });
   const ms = (stop: number): Intent => ({ kind: "move_stop", positionId: "P1", stop, reason: "t" });

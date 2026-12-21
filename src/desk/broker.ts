@@ -2,7 +2,7 @@
 // "manual" (Breakout, no API): the ticket is recorded and sent to the owner's phone, who places it by hand and reports
 // the fill (`bun run desk fill`). "propr": the repo's Propr path (src/core/propr.ts): close, cancel by order id, balance.
 import type { Kv } from "../journal/store.ts";
-import type { AccountState, AlertSink, BrokerKind, DeskAccount, Room, Ticket } from "./types.ts";
+import type { AccountState, AlertSink, BrokerKind, DeskAccount, FirmBook, Room, Ticket } from "./types.ts";
 import { manualBroker } from "./broker-manual.ts";
 import { proprBroker, type ProprOps } from "./broker-propr.ts";
 
@@ -20,7 +20,7 @@ export interface Broker {
    * `ok: false` stops at the first one that could not be cancelled (filled, gone): later ones are left alone. */
   cancelOrders?(account: DeskAccount, symbol: string, orderIds: string[]): Promise<{ ok: boolean; note: string }>;
   /** Live balance and equity from the firm, when it has an API (Propr). */
-  refresh?(account: DeskAccount): Promise<{ balance: number; equity: number; dayStartBalance: number } | null>;
+  refresh?(account: DeskAccount): Promise<{ balance: number; equity: number; dayStartBalance: number; firm?: FirmBook } | null>;
 }
 
 /** What brokers write to: the desk's ledger (ledger.ts) behind two calls, so tests can hold it in memory. */

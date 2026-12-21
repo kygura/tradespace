@@ -3,8 +3,7 @@
 // nothing else, so it cannot place, change or cancel an order whatever the broker or TRADING_ENABLED say. The key is the
 // PROPR_API_KEY secret, sent only in the X-API-Key header by ProprClient and scrubbed from every error.
 import type { Fetch } from "../http.ts";
-import { proprFigures } from "../exec/balance.ts";
-import { ProprClient, proprBaseUrl, scrub } from "../exec/propr.ts";
+import { ProprClient, proprBaseUrl, proprFigures, scrub } from "../exec/propr.ts";
 import { DD } from "../journal/firms.ts";
 import { rulesFor } from "./rules.ts";
 import type { DeskAccount, Stage } from "./types.ts";
@@ -76,10 +75,9 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
     let lastRead: DeskAccount["lastRead"];
     try {
       const a = await client.account(proprAccountId);
-      // The closed balance (src/exec/balance.ts): Propr's bare balance leaves out the margin an isolated position holds.
-      const fig = proprFigures(a);
-      if (fig != null && fig.cash > 0) {
-        const { balance, equity } = fig;
+      const figures = proprFigures(a);
+      if (figures && figures.balance > 0) {
+        const { balance, equity } = figures;
         const dayStartBalance = first(a, ["dayStartBalance", "startOfDayBalance", "dailyStartBalance"]) ?? balance;
         lastRead = { balance, equity, dayStartBalance, readAt: new Date(o.now).toISOString() };
       } else notes.push(`Propr account ${short(proprAccountId)}: balance missing from Propr's answer`);

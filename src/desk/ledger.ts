@@ -12,7 +12,7 @@ import { tfEnv } from "../timeframe.ts";
 import { ledgerKey } from "./balances.ts";
 import { loadAccounts } from "./rules.ts";
 import { dayStart } from "./risk.ts";
-import type { AccountState, DeskAccount, OpenPosition, Ticket } from "./types.ts";
+import type { AccountState, DeskAccount, FirmBook, OpenPosition, Ticket } from "./types.ts";
 
 export interface ClosedTrade {
   positionId: string;
@@ -71,7 +71,7 @@ let marksEveryMs: number | null = null;
 const marksEvery = () => (marksEveryMs ??= tfEnv(process.env, ["DESK_LEDGER_MIRROR_EVERY"], LEDGER_MIRROR_MARKS_DEFAULT_MIN, 1, 60) * 60_000);
 /** What a mirror write last sent, per store and account: the state without the mark-driven fields, and when. */
 const mirrored = new WeakMap<Kv, Map<string, { sig: string; at: number }>>();
-const substance = (s: LedgerState) => JSON.stringify({ ...s, equity: 0, highWater: 0, updatedAt: "" });
+const substance = (s: LedgerState) => JSON.stringify({ ...s, equity: 0, highWater: 0, updatedAt: "", firm: s.firm && { ...s.firm, openRiskUsd: s.firm.openRiskUsd == null ? null : 0 } });
 
 /** Mirror one save to the store unless only the marks moved since the last write, and that was under marksEvery ago.
  * The store's copy is read for display (balances.ts) and to restore a lost disk (src/server/mirror.ts hydrateLedger):
@@ -117,14 +117,15 @@ function fresh(a: DeskAccount, ms: number): LedgerState {
 }
 
 /** A firm read newer than the ledger's last write replaces its figures while the ledger holds no position (with one
- * open, the ledger's own marks are newer than any copied number). The day start is taken only for the same firm day. */
+ * open, the ledger's own marks are newer than any copied number). The day start is taken only for the same firm day,
+ * and never lowers one the account refresh worked out from the day's trades (s.firm set). */
 function adoptRead(s: LedgerState, a: DeskAccount, ms: number): boolean {
   const r = a.lastRead;
   const at = r ? Date.parse(r.readAt) : NaN;
   if (!r || s.positions.length || !(at > Date.parse(s.updatedAt)) || at > ms) return false;
   s.balance = r.balance;
   s.equity = r.equity;
-  if (dayStart(Date.parse(r.readAt), a.rules.resetOffsetMin) === s.dayStartMs) s.dayStartBalance = r.dayStartBalance;
+  if (dayStart(Date.parse(r.readAt), a.rules.resetOffsetMin) === s.dayStartMs) s.dayStartBalance = s.firm ? Math.max(s.dayStartBalance, r.dayStartBalance) : r.dayStartBalance;
   s.highWater = Math.max(s.highWater, r.equity);
   s.updatedAt = r.readAt;
   return true;
@@ -283,7 +284,7 @@ export function closePosition(positionId: string, fill: { price: number }, c: Le
 }
 
 /** Owner sync from the firm's dashboard. equity defaults to balance plus the open P&L the ledger already carries. */
-export function setBalance(accountId: string, balance: number, equity?: number, c: LedgerCtx = {}, dayStartBalance?: number): LedgerState {
+export function setBalance(accountId: string, balance: number, equity?: number, c: LedgerCtx = {}, dayStartBalance?: number, firm?: FirmBook): LedgerState {
   if (!(balance > 0)) throw new Error("ledger: balance must be positive");
   if (dayStartBalance != null && !(dayStartBalance > 0)) throw new Error("ledger: day-start balance must be positive");
   const s = loadState(accountId, c);
@@ -291,6 +292,7 @@ export function setBalance(accountId: string, balance: number, equity?: number, 
   s.balance = balance;
   s.equity = equity ?? balance + open;
   if (dayStartBalance != null) s.dayStartBalance = dayStartBalance;
+  if (firm) s.firm = firm;
   touch(s, nowOf(c));
   return save(c, s);
 }

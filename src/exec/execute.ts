@@ -5,8 +5,7 @@ import type { Fetch } from "../http.ts";
 import { settle } from "../http.ts";
 import { isEngineId } from "../engine/orders.ts";
 import type { ExecConfig } from "./config.ts";
-import { proprFigures } from "./balance.ts";
-import { OPEN_ORDER_STATUSES, ProprClient } from "./propr.ts";
+import { OPEN_ORDER_STATUSES, ProprClient, proprFigures } from "./propr.ts";
 import type { AccountSnapshot, OpenPosition } from "./types.ts";
 import { isAgentId, isLadderId } from "./ulid.ts";
 
@@ -103,16 +102,15 @@ export function countEntriesToday(orders: Array<Record<string, unknown>>, now: n
 
 /** `tradesSince`: how far back the account's trades are read, by default the start of the UTC day (the day-start
  * balance). The order gateway reads back further for the week stop and recent losses (src/orders/gateway.ts). */
-export async function readAccount(client: Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades">, accountId: string, now: number, leverage: AccountSnapshot["firmLeverage"], tradesSince: number = utcMidnight(now)): Promise<AccountSnapshot & { orders: Array<Record<string, unknown>>; trades: Array<Record<string, string>> }> {
+export async function readAccount(client: Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades">, accountId: string, now: number, leverage: AccountSnapshot["firmLeverage"], tradesSince: number = utcMidnight(now)): Promise<AccountSnapshot & { marginUsd: number; orders: Array<Record<string, unknown>>; trades: Array<Record<string, string>> }> {
   const attempts = await client.activeAttempts();
   // The account is named by the caller, never picked: an id that is not an active challenge or a funded account is an error.
   const attempt = attempts.find((a) => a.accountId === accountId);
   if (!attempt) throw new Error(`${accountId} is not an active challenge or funded account`);
   const [acct, pos, orders, trades] = await Promise.all([client.account(accountId), client.positions(accountId), client.orders(accountId), client.trades(accountId, Math.min(tradesSince, utcMidnight(now)))]);
-  // The closed balance (src/exec/balance.ts): Propr's bare balance leaves out the margin an isolated position holds.
-  const fig = proprFigures(acct);
-  if (fig == null) throw new Error("account balance missing from Propr's answer");
-  const { balance, equity } = fig;
+  const figures = proprFigures(acct);
+  if (!figures) throw new Error("account balance missing from Propr's answer");
+  const { balance, equity, marginUsd } = figures;
   const challenge = (attempt.challenge ?? {}) as Record<string, unknown>;
   const detected = firstNum(attempt, ["initialBalance", "startingBalance", "accountSize"]) ?? firstNum(challenge, ["initialBalance", "startingBalance", "accountSize"]);
   return {
@@ -128,6 +126,7 @@ export async function readAccount(client: Pick<ProprClient, "activeAttempts" | "
     pendingRisk: pendingLadderRisk(orders),
     working: [...new Set(orders.filter((o) => isEntry(o) && isOpen(o)).map((o) => String(o.base ?? o.asset)))],
     firmLeverage: leverage,
+    marginUsd,
     orders,
     trades,
   };

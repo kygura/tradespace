@@ -84,6 +84,7 @@ export async function readProprSnapshot(a: DeskAccount, o: { client: ProprSource
     positions: r.positions.map((p) => ({ coin: String(p.coin).toUpperCase(), side: p.side, qty: p.qty, entry: p.entry, mark: p.mark, stop: p.stop })),
     working: r.working.map((c) => c.toUpperCase()),
     pendingEntries: groups.size,
+    lockedMarginUsd: r.marginUsd,
     pendingRiskUsd: pendingEntryRisk(r.orders),
     entriesToday: r.entriesToday,
     realisedPnlToday,
