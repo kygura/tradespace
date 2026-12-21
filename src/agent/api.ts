@@ -47,13 +47,14 @@ const safeEqual = (x: string, y: string) => {
  * time (the RADAR_READ_KEY pattern) instead of holding a minted tsk_ key. It reaches the three REST thesis routes
  * (list, read, revise; author `agent`), the two signal queue routes (list, ack, the ack's verdicts included) and the read-only
  * macro block (GET /api/v1/macro, public data, no store), the volatility windows (GET /api/v1/windows) and the goals (GET/POST /api/v1/goals...) only:
+ * and its keep or close on a trade the Propr guard tightened (POST /api/v1/guard/upkeep/:id; the guard acts on it):
  * never the verdicts read, never close, never MCP, never any other /api/v1 route, never a trade scope. Off when unset or shorter than THESIS_KEY_MIN characters.
  */
 export const THESIS_KEY_MIN = 32;
-const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "setups_list", "desk_frames_read", "desk_frame_write", "desk_source_write", "macro_read", "windows_read", "goals_list", "goal_read", "goal_create", "goal_revise", "setups_inbox", "setup_get", "setup_submit", "setup_annotate", "setup_read", "setup_hold", "forced_flow", "sectors_read", "levels_read", "tape_read"]);
+const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "setups_list", "desk_frames_read", "desk_frame_write", "desk_source_write", "macro_read", "windows_read", "goals_list", "goal_read", "goal_create", "goal_revise", "setups_inbox", "setup_get", "setup_submit", "setup_annotate", "setup_read", "setup_hold", "forced_flow", "sectors_read", "levels_read", "tape_read", "guard_upkeep_verdict"]);
 /** The /api/v1 prefixes THESIS_AGENT_KEY may reach before its route is parsed; the tool check after parsing is the
  * real gate. Every REST route of a THESIS_KEY_TOOLS tool must sit under one (test/thesis.test.ts checks it). */
-export const THESIS_KEY_PATHS = /^\/api\/v1\/(thesis|signals|setups|frames|inbox|macro|windows|goals|coins|sectors|tape)(\/|$)/;
+export const THESIS_KEY_PATHS = /^\/api\/v1\/(thesis|signals|setups|frames|inbox|macro|windows|goals|coins|sectors|tape|guard)(\/|$)/;
 const THESIS_KEY_VIEW: KeyView = { id: "env:THESIS_AGENT_KEY", name: "THESIS_AGENT_KEY", scopes: ["journal:read", "journal:write"], created_at: "", revoked_at: null };
 
 function isThesisEnvKey(env: Record<string, string | undefined>, header: string | null): boolean {
@@ -112,6 +113,10 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
     if (kind && !rev && method === "GET") return Promise.resolve({ tool: "thesis_read", args: { kind: decodeURIComponent(kind), key: decodeURIComponent(key!) } });
     if (kind && rev && method === "POST") return body().then((b) => ({ tool: "thesis_revise", args: { ...b, kind: decodeURIComponent(kind), key: decodeURIComponent(key!) } }));
     return null;
+  }
+  {
+    const gu = /^\/api\/v1\/guard\/upkeep\/([^/]+)\/?$/.exec(path);
+    if (gu && method === "POST") return body().then((b) => ({ tool: "guard_upkeep_verdict", args: { ...b, id: decodeURIComponent(gu[1]!) } }));
   }
   if (/^\/api\/v1\/macro\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "macro_read", args: q() });
   if (/^\/api\/v1\/windows\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "windows_read", args: q() });
@@ -240,7 +245,7 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     const envKey = isThesisEnvKey(env, auth);
     const key = envKey ? THESIS_KEY_VIEW : await keys.verify(auth);
     if (!key) return json({ error: "Send a valid API key: Authorization: Bearer tsk_..." }, 401, { "www-authenticate": 'Bearer realm="tradespace"' });
-    const envRefused = () => json({ error: "THESIS_AGENT_KEY only lists, reads and revises theses (GET /api/v1/thesis, GET /api/v1/thesis/:kind/:key, POST /api/v1/thesis/:kind/:key/revise), lists and acks radar signals (GET /api/v1/signals, POST /api/v1/signals/ack), lists the desk's setups (GET /api/v1/setups), reads and rewrites the desk's HTF and LTF thesis documents and stores the Glassnode source block (GET /api/v1/frames, PUT /api/v1/frames/:frame, PUT /api/v1/frames/glassnode), reads the macro block (GET /api/v1/macro) and the volatility windows (GET /api/v1/windows), lists and reads the setups inbox, submits setups (logged, not armed), annotates them, writes the structured read and holds them (GET /api/v1/inbox, GET /api/v1/inbox/:id, POST /api/v1/inbox, POST /api/v1/inbox/:id/annotate|read|hold) and lists, reads, creates and revises goals (GET /api/v1/goals, GET /api/v1/goals/:id, POST /api/v1/goals, POST /api/v1/goals/:id/revise).", code: "thesis_key_scope" }, 403);
+    const envRefused = () => json({ error: "THESIS_AGENT_KEY only lists, reads and revises theses (GET /api/v1/thesis, GET /api/v1/thesis/:kind/:key, POST /api/v1/thesis/:kind/:key/revise), lists and acks radar signals (GET /api/v1/signals, POST /api/v1/signals/ack), lists the desk's setups (GET /api/v1/setups), reads and rewrites the desk's HTF and LTF thesis documents and stores the Glassnode source block (GET /api/v1/frames, PUT /api/v1/frames/:frame, PUT /api/v1/frames/glassnode), reads the macro block (GET /api/v1/macro) and the volatility windows (GET /api/v1/windows), lists and reads the setups inbox, submits setups (logged, not armed), annotates them, writes the structured read and holds them (GET /api/v1/inbox, GET /api/v1/inbox/:id, POST /api/v1/inbox, POST /api/v1/inbox/:id/annotate|read|hold) and lists, reads, creates and revises goals (GET /api/v1/goals, GET /api/v1/goals/:id, POST /api/v1/goals, POST /api/v1/goals/:id/revise), and answers the guard's reviews (POST /api/v1/guard/upkeep/:id).", code: "thesis_key_scope" }, 403);
     if (envKey && !THESIS_KEY_PATHS.test(path)) return envRefused();
 
     if (isMcp) return handleMcp(req, key, (tool, args) => invoke(tool, args, key, "mcp"));

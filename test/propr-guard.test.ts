@@ -18,7 +18,8 @@ const reasons = (r: ReturnType<typeof run>) => r.actions.map((a) => a.reason);
 
 describe("config", () => {
   test("dry by default, timeframes, off switches", () => {
-    expect(cfg).toEqual({ mode: "dry", everyMin: 1, graceMin: 2, maxEntries: 3, roomLosses: 8, probationMin: 2880 });
+    expect(cfg).toEqual({ mode: "dry", everyMin: 1, graceMin: 2, maxEntries: 3, roomLosses: 8, probationMin: 2880, upkeep: false });
+    expect(guardConfig({ PROPR_GUARD_UPKEEP: "on" }).upkeep).toBe(true);
     expect(guardConfig({ PROPR_GUARD: "live", PROPR_GUARD_EVERY: "5m", PROPR_GUARD_ROOM: "off", PROPR_GUARD_PROBATION: "off" })).toMatchObject({ mode: "live", everyMin: 5, roomLosses: null, probationMin: null });
     expect(guardOn({ PROPR_API_KEY: "k" }, new Set(["desk"]))).toBe(true);
     expect(guardOn({ PROPR_API_KEY: "k", PROPR_GUARD: "off" }, new Set(["desk"]))).toBe(false);
@@ -107,7 +108,7 @@ describe("helpers", () => {
       { positionId: "x", base: "BTC", realizedPnl: "-5", fee: "1", executedAt: new Date(NOW - 3_500_000).toISOString() },
       { positionId: "y", base: "ETH", realizedPnl: "40", fee: "1", executedAt: new Date(NOW - 3_000_000).toISOString() },
     ];
-    expect(lossesFrom(fills, NOW)).toEqual([{ coin: "BTC", at: NOW - 3_500_000, pnl: -27 }]);
+    expect(lossesFrom(fills, NOW)).toEqual([{ coin: "BTC", at: NOW - 3_500_000, pnl: -27, key: "x" }]);
   });
   test("week starts Monday 00:00 UTC", () => {
     expect(new Date(weekStartMs(NOW)).toISOString()).toBe("2026-12-28T00:00:00.000Z");

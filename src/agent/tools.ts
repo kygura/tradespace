@@ -4,7 +4,7 @@ import type { Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Scope } from "../core/auth.ts";
 import { KINDS, NotFound, parseAddInput, parseSearch, type AgentJournal } from "../core/journal.ts";
-import { placeLadder, proprAccount, proprCancel, proprClose, proprOrders, proprPositions, type Caller, type TradeCtx } from "../core/propr.ts";
+import { Refused, placeLadder, proprAccount, proprCancel, proprClose, proprOrders, proprPositions, type Caller, type TradeCtx } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
 import { thesisService } from "../thesis/service.ts";
@@ -29,6 +29,8 @@ import { SETUP_TOOLS } from "./setup-tools.ts";
 import { forcedRead } from "../watch/forced-store.ts";
 import { readLevels } from "../desk/chart-levels.ts";
 import { tapeSnapshot } from "../tape/index.ts";
+import { GUARD_KEY, cleanGuard } from "../guard/propr-guard.ts";
+import { UpkeepRefused, recordVerdict } from "../guard/upkeep.ts";
 
 /** `stale`: the monolith's stale loops as one line (src/server/supervisor.ts staleLine); absent where no supervisor runs. */
 export type ToolCtx = { env: Record<string, string | undefined>; kv: Kv; journal: AgentJournal; caller: Caller; fetch?: Fetch; now?: () => number; candles?: Candles; setupGrades?: GradeCache | null; stale?: () => string | null; sectors?: () => unknown };
@@ -501,6 +503,23 @@ export const TOOLS: Tool[] = [
     readOnly: false,
     inputSchema: obj({ symbol: str("e.g. BTC"), side: { type: "string", enum: ["long", "short"], description: "Needed only if both sides are open." }, dry_run: { type: "boolean", description: "Default true." } }, ["symbol"]),
     run: (a, c) => proprClose(trade(c), a),
+  },
+  {
+    name: "guard_upkeep_verdict",
+    title: "Answer a guard review",
+    description:
+      "Your keep or close on a trade the Propr guard tightened (a guard_upkeep item: its id is the review id, payload.detail has the old and new stop, the risk before and after, the cap, the room to the floor and the daily limit, the target and the R:R before and after). close: the guard closes the position at market (reduce-only) on its next tick; keep: the tightened stop stays. No answer also keeps it. Refused (409) when the review is unknown, already answered or settled (the position is gone, or tightened again under a new id).",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: obj({ id: str("The review id (gu_...), from the guard_upkeep item."), verdict: { type: "string", enum: ["keep", "close"] }, reason: str("One line, at most 300 characters: why the trade still makes sense at the tighter stop, or why not.") }, ["id", "verdict", "reason"]),
+    run: async (a, c) => {
+      const state = cleanGuard(await c.kv.get(GUARD_KEY));
+      try {
+        return await recordVerdict(c.kv, state.reviews, a, (c.now ?? Date.now)());
+      } catch (e) {
+        throw e instanceof UpkeepRefused ? new Refused(e.message) : e;
+      }
+    },
   },
   ...SETUP_TOOLS,
 ];
