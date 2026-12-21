@@ -13,9 +13,11 @@ import type { Kv } from "../journal/store.ts";
 import { entryLimitReasons, fromTrades, limitTradesSince, readLimits, submitOrders } from "../orders/gateway.ts";
 import { tradingState, truthy } from "../orders/state.ts";
 import { proprTradeMode } from "../engine/modes.ts";
+import { isEngineId } from "../engine/orders.ts";
 import { proposalTtlMs, type ProposalInput } from "./approvals.ts";
 import { execConfigFromEnv, type ExecConfig } from "./config.ts";
 import { accountReasons, dailyFloor, drawdownFloor, longShotReasons, openRisk, planOrder } from "./guards.ts";
+import { proprFigures } from "./balance.ts";
 import { accountLock } from "./lock.ts";
 import { OPEN_ORDER_STATUSES, ProprClient, ProprError, pickAttempt, proprBaseUrl, scrub, type ProprOrderRequest } from "./propr.ts";
 import type { AccountSnapshot, Decision, ExecutionReport, Mode, OpenPosition, OrderPlan } from "./types.ts";
@@ -109,14 +111,15 @@ export function pendingLadderRisk(orders: Array<Record<string, unknown>>): numbe
  * one bucket still share a key. */
 const ladderKey = (o: Record<string, unknown>) => `${String(o.intentId).slice(0, 13)}:${String(o.base ?? o.asset ?? "").toUpperCase()}:${o.positionSide === "short" ? "short" : "long"}`;
 
-/** Entries today: each of your own entry orders counts once, a whole ladder (the executor's or the agent API's) once. */
+/** Entries today: each of your own entry orders counts once, a whole ladder (the executor's, the agent API's or the
+ * engine's, which sends one request per leg) once. */
 export function countEntriesToday(orders: Array<Record<string, unknown>>, now: number): number {
   const since = utcMidnight(now);
   const ladders = new Set<string>();
   let manual = 0;
   for (const o of orders) {
     if (!isEntry(o) || o.status === "rejected" || !(Date.parse(String(o.createdAt ?? "")) >= since)) continue;
-    if (isLadderId(o.intentId) || isAgentId(o.intentId)) ladders.add(ladderKey(o));
+    if (isLadderId(o.intentId) || isAgentId(o.intentId) || isEngineId(o.intentId)) ladders.add(ladderKey(o));
     else manual++;
   }
   return manual + ladders.size;
@@ -131,11 +134,10 @@ export async function readAccount(client: ProprClient, env: Env, now: number, le
   if (!attempt) throw new Error(wanted ? "PROPR_ACCOUNT_ID is not an active challenge or funded account" : "no active Propr account");
   const accountId = String(attempt.accountId);
   const [acct, pos, orders, trades] = await Promise.all([client.account(accountId), client.positions(accountId), client.orders(accountId), client.trades(accountId, Math.min(tradesSince, utcMidnight(now)))]);
-  const balance = firstNum(acct, ["balance"]);
-  if (balance == null) throw new Error("account balance missing from Propr's answer");
-  const upnl = firstNum(acct, ["totalUnrealizedPnl"]) ?? 0;
-  const iso = firstNum(acct, ["isolatedPositionMargin"]) ?? 0;
-  const equity = Math.min(...[firstNum(acct, ["marginBalance", "equity"]), balance + upnl + iso].filter((x): x is number => x != null));
+  // The closed balance (src/exec/balance.ts): Propr's bare balance leaves out the margin an isolated position holds.
+  const fig = proprFigures(acct);
+  if (fig == null) throw new Error("account balance missing from Propr's answer");
+  const { balance, equity } = fig;
   const challenge = (attempt.challenge ?? {}) as Record<string, unknown>;
   const detected = firstNum(attempt, ["initialBalance", "startingBalance", "accountSize"]) ?? firstNum(challenge, ["initialBalance", "startingBalance", "accountSize"]);
   const fromEnv = n(env.PROPR_STARTING_BALANCE?.trim() || undefined);

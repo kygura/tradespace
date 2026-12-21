@@ -45,23 +45,72 @@ const decide = (i: Intent = intent(), s: AccountSnapshot = snap()): AcceptedDeci
   return d;
 };
 
-/** A Propr order port that records every call. Anything that cancels or closes is a spy that must stay at zero. */
-function fakeClient(o: { stop?: string; entry?: string } = {}) {
-  const calls = { create: [] as Array<{ accountId: string; body: { orderGroupId?: string; orders: Array<Record<string, any>> } }>, orders: 0, margin: 0, lev: [] as number[], cancelOrder: 0, closePosition: 0 };
-  const carried: Array<Record<string, unknown>> = [];
+type FakeOpts = {
+  stop?: string;
+  entry?: string;
+  /** Refuse the stop only of this create call (1-based). */
+  stopOnCall?: number;
+  /** What the cancel answers: true (default), false (lost the race), or throws. */
+  cancel?: "ok" | "lose" | "throw";
+  /** The cumulative quantity Propr reports for the entry once the undo reads it back (default 0). */
+  filled?: number | "all";
+  /** The entry's status when read back after a lost cancel with a fill. */
+  readStatus?: string;
+  /** The read-back of the orders fails (every orders call after the first). */
+  readFails?: boolean;
+  /** The reduce-only close: Propr's answer status, or it throws. */
+  close?: string | "throw";
+  /** Rows already on the account that are not ours (an owner's orders). */
+  owner?: Array<Record<string, unknown>>;
+};
+
+/** A Propr order port that records every call. Cancels and closes are recorded with what they name: the executor may
+ * make them only for an order it has just placed, and a close only reduce-only. */
+function fakeClient(o: FakeOpts = {}) {
+  const calls = { create: [] as Array<{ accountId: string; body: { orderGroupId?: string; orders: Array<Record<string, any>> } }>, orders: 0, margin: 0, lev: [] as number[], cancelOrder: 0, cancelled: [] as string[], closes: [] as Array<Record<string, any>> };
+  const carried: Array<Record<string, any>> = [...(o.owner ?? [])];
+  const cancelled = new Set<string>();
   let seq = 0;
+  const isEntryRow = (r: Record<string, any>) => (r.type === "limit" || r.type === "market") && r.reduceOnly !== true;
   const client = {
     createOrders: async (accountId: string, body: { orderGroupId?: string; orders: Array<Record<string, any>> }) => {
       calls.create.push({ accountId, body });
-      const rows = body.orders.map((x) => ({ orderId: `o${++seq}`, intentId: x.intentId, type: x.type, status: x.type === "stop_market" ? (o.stop ?? "open") : x.type === "limit" || x.type === "market" ? (o.entry ?? "open") : "open" }));
+      if (body.orders.length === 1 && body.orders[0]!.reduceOnly === true && body.orders[0]!.type === "market") {
+        calls.closes.push(body.orders[0]!);
+        if (o.close === "throw") throw new Error("close refused by Propr");
+        const row = { orderId: `c${++seq}`, intentId: body.orders[0]!.intentId, type: "market", reduceOnly: true, status: o.close ?? "filled" };
+        carried.push(row);
+        return [row];
+      }
+      const refuse = o.stopOnCall ? calls.create.length - calls.closes.length === o.stopOnCall : o.stop === "rejected";
+      const rows = body.orders.map((x) => ({
+        orderId: `o${++seq}`, intentId: x.intentId, type: x.type, reduceOnly: x.reduceOnly, base: x.base, quantity: x.quantity, status: x.type === "stop_market" ? (refuse ? "rejected" : (o.stop ?? "open")) : x.type === "limit" || x.type === "market" ? (o.entry ?? (x.type === "market" ? "filled" : "open")) : "open",
+      }));
       carried.push(...rows);
       return rows;
     },
-    orders: async () => (calls.orders++, carried),
+    orders: async () => {
+      calls.orders++;
+      if (o.readFails && calls.orders > 1) throw new Error("orders read failed");
+      // What Propr reports once a cancel went out or a fill happened: only the entry rows change.
+      return carried.map((r) => {
+        if (!isEntryRow(r) || r.status === "rejected") return r;
+        const filled = o.filled === "all" ? Number(r.quantity) : (o.filled ?? 0);
+        if (cancelled.has(r.orderId) && !filled) return { ...r, status: "cancelled", cumulativeQuantity: "0" };
+        if (filled) return { ...r, status: o.readStatus ?? (filled >= Number(r.quantity) ? "filled" : cancelled.has(r.orderId) ? "cancelled" : "partially_filled"), cumulativeQuantity: String(filled) };
+        return r;
+      });
+    },
     marginConfig: async () => (calls.margin++, { configId: "cfg", leverage: "7", marginMode: "cross" }),
     setLeverage: async (_a: string, _c: string, _asset: string, lev: number) => (calls.lev.push(lev), {}),
-    cancelOrder: async () => (calls.cancelOrder++, true),
-    closePosition: async () => (calls.closePosition++, {}),
+    cancelOrder: async (_a: string, id: string) => {
+      calls.cancelOrder++;
+      calls.cancelled.push(id);
+      if (o.cancel === "throw") throw new Error("cancel refused by Propr");
+      if (o.cancel === "lose") return false;
+      cancelled.add(id);
+      return true;
+    },
   };
   return { client: client as unknown as OrderPort, calls };
 }
@@ -186,31 +235,147 @@ describe("auto on a Propr account", () => {
     const { c } = await ctx("auto", { client: null });
     expect((await executeDecision(decide(), c)).status).toBe("refused");
   });
-  test("the executor never cancels, modifies or closes: a refused stop is reported loudly and left alone, and no later leg goes out", async () => {
+  test("a refused stop on the first leg: that one entry is cancelled by its own order id, the owner is alerted, and no later leg goes out", async () => {
     const f = fakeClient({ stop: "rejected" });
     const { c, kv } = await ctx("auto", { client: f.client, intent: intent({ ladder: [{ price: 100_000, weight: 1 }, { price: 99_500, weight: 1 }], entry: undefined }) });
     const r = await executeDecision(decide(c.intent), c);
-    expect([r.status, r.stopRefused]).toEqual(["failed", true]);
-    expect(r.reasons.join()).toContain("PROTECT OR CANCEL IT BY HAND");
+    expect([r.status, r.stopRefused, r.undo?.ok]).toEqual(["failed", true, true]);
+    expect(r.undo).toMatchObject({ cancelled: true, filledQty: 0, closedQty: 0 });
+    expect(r.reasons.join()).toContain("the entry was undone");
     expect(f.calls.create).toHaveLength(1);
-    expect([f.calls.cancelOrder, f.calls.closePosition]).toEqual([0, 0]);
+    // The entry order of leg 1 is the first row the fake handed out ("o1"): exactly that id, nothing else, and no close.
+    expect(f.calls.cancelled).toEqual(["o1"]);
+    expect(f.calls.closes).toEqual([]);
     const q = (await readQueue(kv)).queue;
     const item = (await hydrate(kv, q.items)).find((x) => x.kind === "order_failed")!;
     expect([item.severity, (item.payload as { detail: { kind: string } }).detail.kind]).toEqual(["high", "engine_stop_refused"]);
     expect(item.text).toContain("ENGINE STOP REFUSED");
+    expect(item.text).toContain("the entry was undone");
+    expect((await readLog(kv))[0]!.undo?.ok).toBe(true);
   });
-  test("an entry that Propr refuses is a failure with nothing to protect, still nothing cancelled", async () => {
+  test("an entry that Propr refuses is a failure with nothing to protect: nothing is cancelled or closed", async () => {
     const f = fakeClient({ entry: "rejected" });
     const { c } = await ctx("auto", { client: f.client });
     const r = await executeDecision(decide(), c);
     expect([r.status, r.stopRefused]).toEqual(["failed", undefined]);
-    expect([f.calls.cancelOrder, f.calls.closePosition]).toEqual([0, 0]);
+    expect([f.calls.cancelOrder, f.calls.closes.length]).toEqual([0, 0]);
   });
-  test("the executor's source holds no cancel or close call", async () => {
-    for (const f of ["executor.ts", "orders.ts", "approve.ts", "run.ts", "fresh.ts"]) {
-      const text = await Bun.file(new URL(`./${f}`, import.meta.url)).text();
-      expect(text.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/cancelOrder|closePosition: true|\.close\(|proprClose|proprCancel/);
+  test("the engine's cancel and close are confined to the executor, and name only what this call placed", async () => {
+    const strip = (t: string) => t.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const f of ["orders.ts", "approve.ts", "run.ts", "fresh.ts", "outcome.ts"]) {
+      const text = strip(await Bun.file(new URL(`./${f}`, import.meta.url)).text());
+      expect(text).not.toMatch(/cancelOrder|closePosition: true|\.close\(|proprClose|proprCancel|submitReduce/);
     }
+    const ex = strip(await Bun.file(new URL("./executor.ts", import.meta.url)).text());
+    expect(ex).not.toMatch(/closePosition: true|\.close\(|proprClose|proprCancel|cancelAll/);
+    // One cancel call in the whole file, on the order id the entry came back with; one close path, reduce-only.
+    expect(ex.match(/cancelOrder\(/g)).toHaveLength(1);
+    expect(ex).toContain("client.cancelOrder(pid, orderId)");
+    expect(ex.match(/submitReduce\(/g)).toHaveLength(1);
+    const orders = strip(await Bun.file(new URL("./orders.ts", import.meta.url)).text());
+    expect(orders).toContain("reduceOnly: true, closePosition: false");
+    // No sweep, no time-based cancel of engine orders (the owner's decision: unfilled entries are left resting).
+    expect(ex).not.toMatch(/sweep|ttlHours|ageH/i);
+  });
+});
+
+describe("a refused stop: undo exactly that entry", () => {
+  const OWNER = [
+    { orderId: "own1", intentId: "01OWNERORDER000000000000AA", type: "limit", reduceOnly: false, base: "BTC", positionSide: "long", status: "open", quantity: "0.5" },
+    { orderId: "own2", intentId: "01OWNERSTOP0000000000000AA", type: "stop_market", reduceOnly: true, base: "BTC", positionSide: "long", status: "open", quantity: "0.5" },
+  ];
+  const run = async (o: FakeOpts, i: Partial<Intent> = {}) => {
+    const f = fakeClient({ stop: "rejected", ...o });
+    const { c, kv } = await ctx("auto", { client: f.client, intent: intent(i) });
+    const r = await executeDecision(decide(c.intent), c);
+    const alert = (await hydrate(kv, (await readQueue(kv)).queue.items)).find((x) => x.kind === "order_failed")!;
+    return { f, r, alert, kv, d: decide(c.intent) };
+  };
+
+  test("a resting limit that nothing filled: cancelled, nothing closed", async () => {
+    const { f, r } = await run({});
+    expect(r.undo).toMatchObject({ ok: true, cancelled: true, filledQty: 0, closedQty: 0 });
+    expect([f.calls.cancelled, f.calls.closes]).toEqual([["o1"], []]);
+  });
+  test("a cancel that loses the race to a fill: exactly the filled quantity is closed, reduce-only, on that account", async () => {
+    const { f, r, d } = await run({ cancel: "lose", filled: "all" });
+    const qty = d.legs[0]!.qty;
+    expect(r.undo).toMatchObject({ ok: true, cancelled: false, filledQty: qty, closedQty: qty });
+    expect(f.calls.closes).toHaveLength(1);
+    expect(f.calls.closes[0]).toMatchObject({ accountId: PID, asset: "BTC", base: "BTC", positionSide: "long", side: "sell", type: "market", reduceOnly: true, closePosition: false, quantity: String(qty) });
+    expect(f.calls.closes[0]!.intentId.slice(10, 13)).toBe("ENG");
+    expect(f.calls.create[1]!.accountId).toBe(PID);
+    expect(r.undo!.closeOrderId).toBe("c4");
+  });
+  test("a partial fill that the cancel caught: only the filled part is closed", async () => {
+    const { f, r } = await run({ filled: 0.004, cancel: "ok" });
+    expect(r.undo).toMatchObject({ ok: true, cancelled: true, filledQty: 0.004, closedQty: 0.004 });
+    expect([f.calls.cancelled, f.calls.closes.map((x) => x.quantity)]).toEqual([["o1"], ["0.004"]]);
+  });
+  test("a short's close is a reduce-only buy", async () => {
+    const { f } = await run({ cancel: "lose", filled: "all" }, { side: "short", entry: 100_000, stop: 101_500, targets: [95_000], market: { mid: 99_800, atr1h: 600, szDecimals: 5 } });
+    expect(f.calls.closes[0]).toMatchObject({ side: "buy", positionSide: "short", reduceOnly: true });
+  });
+  test("a market entry (nothing to cancel): the filled quantity is closed", async () => {
+    const { f, r, d } = await run({ filled: "all" }, { orderType: "market" });
+    expect(f.calls.cancelled).toEqual([]);
+    expect(r.undo).toMatchObject({ ok: true, filledQty: d.legs[0]!.qty, closedQty: d.legs[0]!.qty });
+    expect(f.calls.closes.map((x) => [x.reduceOnly, x.quantity])).toEqual([[true, String(d.legs[0]!.qty)]]);
+  });
+  test("an owner's order and position on the same coin survive: only this entry's id is cancelled and only its fill is closed", async () => {
+    const { f, r, d } = await run({ owner: OWNER, cancel: "lose", filled: "all" });
+    expect(f.calls.cancelled).not.toContain("own1");
+    expect(f.calls.cancelled).not.toContain("own2");
+    expect(f.calls.closes).toHaveLength(1);
+    expect(Number(f.calls.closes[0]!.quantity)).toBe(d.legs[0]!.qty);
+    expect(Number(f.calls.closes[0]!.quantity)).toBeLessThan(0.5);
+    expect(r.undo!.ok).toBe(true);
+    // Every cancel names an order this call placed; every reduce-only order this call sent is the one close.
+    expect(f.calls.create.flatMap((x) => x.body.orders).filter((x) => x.reduceOnly && x.type === "market")).toHaveLength(1);
+  });
+  test("a stop refused on a later leg undoes that leg only: the first leg's orders are left as they are", async () => {
+    const f = fakeClient({ stopOnCall: 2, cancel: "lose", filled: "all" });
+    const { c } = await ctx("auto", { client: f.client, intent: intent({ entry: undefined, stop: 97_500, ladder: [{ price: 100_000, weight: 1 }, { price: 99_500, weight: 1 }, { price: 99_000, weight: 1 }] }) });
+    const d = decide(c.intent);
+    const r = await executeDecision(d, c);
+    expect(f.calls.create.filter((x) => !(x.body.orders[0]!.reduceOnly))).toHaveLength(2);
+    // Leg 1's entry is o1..o3 (entry, stop, target); leg 2's entry is the next row.
+    expect(f.calls.cancelled).toEqual(["o4"]);
+    expect(f.calls.closes.map((x) => x.quantity)).toEqual([String(d.legs[1]!.qty)]);
+    expect(r.reasons.join()).toContain("leg 2");
+    expect(r.reasons.join()).toContain("no further leg was sent");
+  });
+  test("the undo fails: the result and the high alert say so, it is tried once, nothing else is touched", async () => {
+    const { f, r, alert } = await run({ cancel: "lose", filled: "all", close: "throw" });
+    expect([r.status, r.stopRefused, r.undo?.ok, r.undo?.closedQty]).toEqual(["failed", true, false, 0]);
+    expect(f.calls.closes).toHaveLength(1);
+    expect(f.calls.cancelled).toEqual(["o1"]);
+    expect(r.reasons.join()).toContain("UNDO FAILED");
+    expect(r.reasons.join()).toContain("BY HAND");
+    expect([alert.severity, alert.text]).toEqual(["high", expect.stringContaining("THE UNDO FAILED")]);
+  });
+  test("a close Propr rejects is a failed undo, not a closed one", async () => {
+    const { f, r } = await run({ cancel: "lose", filled: "all", close: "rejected" });
+    expect([r.undo?.ok, r.undo?.closedQty]).toEqual([false, 0]);
+    expect(f.calls.closes).toHaveLength(1);
+  });
+  test("the fill cannot be read: nothing is closed on a guess, and the alert says the fill is unknown", async () => {
+    const { f, r, alert } = await run({ readFails: true });
+    expect(r.undo).toMatchObject({ ok: false, filledQty: null, closedQty: 0, cancelled: true });
+    expect(f.calls.closes).toEqual([]);
+    expect(r.undo!.steps.join()).toContain("unknown");
+    expect(alert.text).toContain("THE UNDO FAILED");
+  });
+  test("the cancel errors: the filled part is still closed, and the entry is reported as possibly still resting", async () => {
+    const { f, r } = await run({ cancel: "throw", filled: 0.003, readStatus: "partially_filled" });
+    expect(f.calls.cancelled).toEqual(["o1"]);
+    expect(f.calls.closes.map((x) => x.quantity)).toEqual(["0.003"]);
+    expect(r.undo).toMatchObject({ ok: false, cancelled: null, closedQty: 0.003 });
+    expect(r.undo!.steps.join()).toContain("STILL WORKING");
+  });
+  test("a stop that is refused leaves nothing to undo when the entry is refused too: no cancel, no close", async () => {
+    const { f } = await run({ entry: "rejected" });
+    expect([f.calls.cancelled, f.calls.closes]).toEqual([[], []]);
   });
 });
 

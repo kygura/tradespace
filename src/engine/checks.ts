@@ -50,6 +50,9 @@ export const tradingState: Check = ({ account: a, profile: p }) => {
   return res("trading_state", !why.length, why[0] ?? `entries allowed in ${a.mode} mode (TRADING_ENABLED ${p.switches.tradingEnabled}, kill ${p.switches.killed})`);
 };
 
+/** The profile could not be built live (stored limits or desk settings unreadable): no entry, with the reason named. */
+export const profileReady: Check = ({ profile: p }) => res("profile_ready", !p.blocked, p.blocked ?? "risk profile built from the server env, the desk's settings and the stored limits");
+
 export const sessionWindow: Check = ({ profile: p, now }) => {
   const end = p.api?.sessionEnd;
   if (!p.api || !end) return na("session_window", "no session end set");
@@ -298,7 +301,7 @@ export const sizeValid: Check = ({ sizing: s }) => res("size_valid", s.ok, s.ok 
 
 export const maxRiskPerTrade: Check = ({ account: a, profile: p, intent: i, sizing: s }) => {
   if (!s.ok) return noSize("max_risk_per_trade");
-  const t = tightest("min", riskCandidates(a, p, i.coin));
+  const t = tightest("min", riskCandidates(a, p, i.coin, i));
   if (!t) return na("max_risk_per_trade", "no risk limit");
   return res("max_risk_per_trade", s.riskWithFeesUsd <= t.value + 0.005, `${usd(s.riskWithFeesUsd)} at the stop with fees (${s.riskPct}% of the lower of balance and equity); cap: ${wonBy(t, usd)}`, t.value, s.riskWithFeesUsd, t.source);
 };
@@ -315,7 +318,7 @@ export const openRiskCap: Check = ({ account: a, profile: p, sizing: s }) => {
 
 export const leverageCap: Check = ({ account: a, profile: p, intent: i, sizing: s }) => {
   if (!s.ok) return noSize("leverage_cap");
-  const t = tightest("min", [{ source: "firm", value: firmLeverageOf(a, i.coin) }, { source: "exec", value: p.exec?.maxLeverage }, { source: "api", value: p.api?.maxLeverage }, { source: "regime", value: i.regimeMaxLeverage }]);
+  const t = tightest("min", [{ source: "firm", value: firmLeverageOf(a, i.coin) }, { source: "exec", value: p.exec?.maxLeverage }, { source: "api", value: p.api?.maxLeverage }, { source: "regime", value: i.regimeMaxLeverage }, { source: "requested leverage", value: i.maxLeverage }]);
   if (!t) return na("leverage_cap", "no leverage cap");
   return res("leverage_cap", s.leverage <= t.value + 0.005, `${s.leverage}x of equity if every rung fills; cap: ${wonBy(t, (x) => `${x}x`)}`, t.value, s.leverage, t.source);
 };
@@ -354,7 +357,7 @@ export const rungCount: Check = ({ profile: p, sizing: s, intent: i }) => {
 /** Every check with the name it reports, in the order the report lists them: state, the trade, the account, the locks,
  * the size. A test holds each function to its registered name. */
 export const CHECKS: ReadonlyArray<readonly [string, Check]> = [
-  ["account_active", accountActive], ["trading_state", tradingState], ["session_window", sessionWindow], ["event_blackout", eventBlackout],
+  ["account_active", accountActive], ["profile_ready", profileReady], ["trading_state", tradingState], ["session_window", sessionWindow], ["event_blackout", eventBlackout],
   ["account_figures", accountFigures], ["market_price", marketPrice],
   ["stop_present", stopPresent], ["stop_geometry", stopGeometry], ["targets_present", targetsPresent], ["stop_distance_min_pct", stopDistanceMin], ["stop_distance_max_pct", stopDistanceMax],
   ["stop_distance_min_atr", stopDistanceAtr], ["entry_order_type", entryOrderType], ["entry_distance", entryDistance], ["entry_drift", entryDrift], ["min_rr", minRR],

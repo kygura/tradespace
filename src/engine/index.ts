@@ -5,8 +5,9 @@ export { ceilingCandidates, feeRateOf, firmLeverageOf, positionCapOf, rawLegs, r
 export * from "./checks.ts";
 export { evaluate, evaluateAll } from "./engine.ts";
 export { MODES_KEY, modeOf, proprDeskId, proprTradeMode, readModes, setMode, type Modes } from "./modes.ts";
-export { executeDecision, ENGINE_LOG_KEY, readLog, type ExecCtx, type ExecResult } from "./executor.ts";
-export { engineRequests } from "./orders.ts";
+export { capMode, executeDecision, ENGINE_LOG_KEY, readLog, type ExecCtx, type ExecResult, type Undo } from "./executor.ts";
+export { engineRequests, isEngineId, undoCloseRequest } from "./orders.ts";
 export { resolveAccounts, lastKey, type Resolved } from "./fresh.ts";
-export { runIntent } from "./run.ts";
+export { runIntent, type AccountOutcome, type RunDeps, type RunOptions } from "./run.ts";
+export { agentResponse, deskLines, planOf, setupsOf, type AgentAccount, type AgentResponse } from "./outcome.ts";
 export { approveEngineProposal } from "./approve.ts";

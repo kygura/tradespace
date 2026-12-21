@@ -12,6 +12,7 @@ import type { Kv } from "../../journal/store.ts";
 import { accountsSource } from "../../desk/accounts.ts";
 import { modeOf, readModes } from "../modes.ts";
 import type { AccountMode, AccountSnapshot, RiskProfile } from "../types.ts";
+import { liveProfiles, type ProfileFor } from "./live.ts";
 import { readManualSnapshot } from "./manual.ts";
 import { profileOf } from "./profile.ts";
 import { attemptsOnce, readProprSnapshot, type ProprSource } from "./propr.ts";
@@ -27,6 +28,9 @@ export interface StateDeps {
   kv: Kv | null;
   /** TRADING_ENABLED and PROPR_KILL, read once by the caller; both off when absent (the profile default). */
   switches?: RiskProfile["switches"];
+  /** The live risk profiles (liveDeps: server env, the desk's settings, the stored limits), read once per call. Left
+   * out, an account's profile is the engine's defaults for its firm and rules (profileOf with `switches`). */
+  profiles?: (now: number) => Promise<ProfileFor>;
 }
 
 export interface AccountsState {
@@ -35,6 +39,8 @@ export interface AccountsState {
   accounts: Record<string, DeskAccount>;
   /** The profile for each snapshot, by account id. */
   profiles: Record<string, RiskProfile>;
+  /** The profile for any desk account (a last good snapshot is decided on a profile read now, not the old one). */
+  profileFor: ProfileFor;
   /** Accounts that could not be read, and source problems (accountId "*"). */
   errors: Array<{ accountId: string; reason: string }>;
   /** Listed but not sized (breached or dropped), with why. */
@@ -47,9 +53,12 @@ const msg = (e: unknown) => String(e instanceof Error ? e.message : e).slice(0, 
 /** The account's mode in a map of stored modes: dry unless listed. */
 export const modeFor = (a: DeskAccount, modes: Record<string, string>): AccountMode => modeOf(modes, a.id);
 
+const blockedFor = (switches: RiskProfile["switches"] | undefined, why: string): ProfileFor => (a) => ({ ...profileOf(a, switches), blocked: why });
+
 /** `only`: read just this desk account (an approval re-checks the one account it names). */
 export async function readAccounts(deps: StateDeps, now: number, opts: { only?: string } = {}): Promise<AccountsState> {
-  const out: AccountsState = { snapshots: [], accounts: {}, profiles: {}, errors: [], skipped: [], notes: [] };
+  const profileFor: ProfileFor = deps.profiles ? await deps.profiles(now).catch((e) => blockedFor(deps.switches, `risk profile not readable (${msg(e)}): no new entry`)) : (a) => profileOf(a, deps.switches);
+  const out: AccountsState = { snapshots: [], accounts: {}, profiles: {}, profileFor, errors: [], skipped: [], notes: [] };
   let read: AccountsRead;
   try {
     read = await deps.accounts();
@@ -85,7 +94,7 @@ export async function readAccounts(deps: StateDeps, now: number, opts: { only?: 
     if ("s" in r) {
       out.snapshots.push(r.s);
       out.accounts[a.id] = a;
-      out.profiles[a.id] = profileOf(a, deps.switches);
+      out.profiles[a.id] = profileFor(a);
     } else if ("e" in r) out.errors.push({ accountId: a.id, reason: r.e });
     else out.skipped.push({ accountId: a.id, reason: r.skip });
   });
@@ -102,5 +111,7 @@ export function liveDeps(env: Env, kv: Kv | null, o: { fetch?: Fetch; accountsTt
     propr,
     kv,
     switches: { tradingEnabled: /^(1|true|yes|on)$/i.test(env.TRADING_ENABLED?.trim() ?? ""), killed: /^(1|true|yes|on)$/i.test(env.PROPR_KILL?.trim() ?? "") },
+    // The profile the old paths apply, built from the env, the desk's settings and the stored limits (readers/live.ts).
+    profiles: async (now) => (await liveProfiles(env, kv, now)).profileFor,
   };
 }

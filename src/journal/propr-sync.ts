@@ -1,5 +1,6 @@
 // Reads the Propr account and mirrors its positions into the journal. Read-only: it uses only Propr's GET endpoints
 // (account, positions, orders, trades, leverage limits) and never places, changes or cancels anything.
+import { proprFigures } from "../exec/balance.ts";
 import { estimateDayStart, firmLeverage } from "../exec/execute.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
 import { OPEN_ORDER_STATUSES, ProprClient, pickAttempt, proprBaseUrl, scrub } from "../exec/propr.ts";
@@ -82,11 +83,10 @@ export async function readPropr(env: Record<string, string | undefined>, now: nu
       client.trades(accountId, since),
       firmLeverage(base, f, DEFAULT_EXEC),
     ]);
-    const balance = first(acct, ["balance"]);
-    if (balance == null) throw new Error("account balance missing from Propr's answer");
-    const upnl = first(acct, ["totalUnrealizedPnl"]) ?? 0;
-    const iso = first(acct, ["isolatedPositionMargin"]) ?? 0;
-    const equity = Math.min(...[first(acct, ["marginBalance", "equity"]), balance + upnl + iso].filter((x): x is number => x != null));
+    // The closed balance (src/exec/balance.ts): Propr's bare balance leaves out the margin an isolated position holds.
+    const fig = proprFigures(acct);
+    if (fig == null) throw new Error("account balance missing from Propr's answer");
+    const { balance, equity } = fig;
     const challenge = (attempt.challenge ?? {}) as Record<string, unknown>;
     const start = first(attempt, ["initialBalance", "startingBalance", "accountSize"]) ?? first(challenge, ["initialBalance", "startingBalance", "accountSize"]) ?? n(env.PROPR_STARTING_BALANCE);
     if (start == null) throw new Error("starting balance unknown: set PROPR_STARTING_BALANCE");
