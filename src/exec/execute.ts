@@ -17,7 +17,7 @@ import { proposalTtlMs, type ProposalInput } from "./approvals.ts";
 import { execConfigFromEnv, type ExecConfig } from "./config.ts";
 import { accountReasons, dailyFloor, drawdownFloor, longShotReasons, openRisk, planOrder } from "./guards.ts";
 import { accountLock } from "./lock.ts";
-import { OPEN_ORDER_STATUSES, ProprClient, ProprError, pickAttempt, proprBaseUrl, scrub, type ProprOrderRequest } from "./propr.ts";
+import { OPEN_ORDER_STATUSES, ProprClient, ProprError, pickAttempt, proprBaseUrl, proprFigures, scrub, type ProprOrderRequest } from "./propr.ts";
 import type { AccountSnapshot, Decision, ExecutionReport, Mode, OpenPosition, OrderPlan } from "./types.ts";
 import { LADDER_ID_BUCKET_MS, idBucket, isAgentId, isLadderId, ladderId, ulidTime } from "./ulid.ts";
 
@@ -124,18 +124,16 @@ export function countEntriesToday(orders: Array<Record<string, unknown>>, now: n
 
 /** `tradesSince`: how far back the account's trades are read, by default the start of the UTC day (the day-start
  * balance). The order gateway reads back further for the week stop and recent losses (src/orders/gateway.ts). */
-export async function readAccount(client: ProprClient, env: Env, now: number, leverage: AccountSnapshot["firmLeverage"], tradesSince: number = utcMidnight(now)): Promise<AccountSnapshot & { orders: Array<Record<string, unknown>>; trades: Array<Record<string, string>> }> {
+export async function readAccount(client: ProprClient, env: Env, now: number, leverage: AccountSnapshot["firmLeverage"], tradesSince: number = utcMidnight(now)): Promise<AccountSnapshot & { marginUsd: number; orders: Array<Record<string, unknown>>; trades: Array<Record<string, string>> }> {
   const attempts = await client.activeAttempts();
   const wanted = env.PROPR_ACCOUNT_ID?.trim();
   const attempt = pickAttempt(attempts, wanted);
   if (!attempt) throw new Error(wanted ? "PROPR_ACCOUNT_ID is not an active challenge or funded account" : "no active Propr account");
   const accountId = String(attempt.accountId);
   const [acct, pos, orders, trades] = await Promise.all([client.account(accountId), client.positions(accountId), client.orders(accountId), client.trades(accountId, Math.min(tradesSince, utcMidnight(now)))]);
-  const balance = firstNum(acct, ["balance"]);
-  if (balance == null) throw new Error("account balance missing from Propr's answer");
-  const upnl = firstNum(acct, ["totalUnrealizedPnl"]) ?? 0;
-  const iso = firstNum(acct, ["isolatedPositionMargin"]) ?? 0;
-  const equity = Math.min(...[firstNum(acct, ["marginBalance", "equity"]), balance + upnl + iso].filter((x): x is number => x != null));
+  const figures = proprFigures(acct);
+  if (!figures) throw new Error("account balance missing from Propr's answer");
+  const { balance, equity, marginUsd } = figures;
   const challenge = (attempt.challenge ?? {}) as Record<string, unknown>;
   const detected = firstNum(attempt, ["initialBalance", "startingBalance", "accountSize"]) ?? firstNum(challenge, ["initialBalance", "startingBalance", "accountSize"]);
   const fromEnv = n(env.PROPR_STARTING_BALANCE?.trim() || undefined);
@@ -152,6 +150,7 @@ export async function readAccount(client: ProprClient, env: Env, now: number, le
     pendingRisk: pendingLadderRisk(orders),
     working: [...new Set(orders.filter((o) => isEntry(o) && isOpen(o)).map((o) => String(o.base ?? o.asset)))],
     firmLeverage: leverage,
+    marginUsd,
     orders,
     trades,
   };

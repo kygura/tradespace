@@ -28,6 +28,27 @@ export function proprBaseUrl(raw: string | undefined): string {
   return `${u.origin}${u.pathname.replace(/\/+$/, "")}`;
 }
 
+/** An account's money as Propr reports it. Its `balance` leaves out the margin an isolated position holds (equity is
+ * balance + uPnL + that margin), so the closed balance puts it back, never above balance + that margin. Reading the bare
+ * balance counts locked margin as money lost: on 21 Dec 2026 it put the 10K at 5,683 with equity at 9,714, and the desk
+ * refused every ticket. Null when the balance is missing. */
+export function proprFigures(acct: Record<string, unknown> | undefined): { balance: number; equity: number; marginUsd: number } | null {
+  const num = (...keys: string[]) => {
+    for (const k of keys) {
+      const v = acct?.[k];
+      const x = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+      if (Number.isFinite(x)) return x;
+    }
+    return null;
+  };
+  const cash = num("balance");
+  if (cash == null) return null;
+  const upnl = num("totalUnrealizedPnl") ?? 0;
+  const marginUsd = num("isolatedPositionMargin") ?? 0;
+  const equity = Math.min(num("marginBalance", "equity") ?? Infinity, cash + upnl + marginUsd);
+  return { balance: Math.max(cash, Math.min(cash + marginUsd, equity - upnl)), equity, marginUsd };
+}
+
 /** Order statuses that mean "still working at the venue". One list for the executor, the agent API and the journal's
  * Propr sync, so none of them misses a resting stop the others see. */
 export const OPEN_ORDER_STATUSES = ["open", "pending", "partially_filled", "new", "untriggered"];

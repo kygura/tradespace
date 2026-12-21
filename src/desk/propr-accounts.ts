@@ -3,7 +3,7 @@
 // nothing else, so it cannot place, change or cancel an order whatever the broker or TRADING_ENABLED say. The key is the
 // PROPR_API_KEY secret, sent only in the X-API-Key header by ProprClient and scrubbed from every error.
 import type { Fetch } from "../http.ts";
-import { ProprClient, proprBaseUrl, scrub } from "../exec/propr.ts";
+import { ProprClient, proprBaseUrl, proprFigures, scrub } from "../exec/propr.ts";
 import { DD } from "../journal/firms.ts";
 import { rulesFor } from "./rules.ts";
 import type { DeskAccount, Stage } from "./types.ts";
@@ -73,11 +73,9 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
     let lastRead: DeskAccount["lastRead"];
     try {
       const a = await client.account(proprAccountId);
-      const balance = first(a, ["balance"]);
-      if (balance != null && balance > 0) {
-        const upnl = first(a, ["totalUnrealizedPnl"]) ?? 0;
-        const iso = first(a, ["isolatedPositionMargin"]) ?? 0;
-        const equity = Math.min(...[first(a, ["marginBalance", "equity"]), balance + upnl + iso].filter((x): x is number => x != null));
+      const figures = proprFigures(a);
+      if (figures && figures.balance > 0) {
+        const { balance, equity } = figures;
         const dayStartBalance = first(a, ["dayStartBalance", "startOfDayBalance", "dailyStartBalance"]) ?? balance;
         lastRead = { balance, equity, dayStartBalance, readAt: new Date(o.now).toISOString() };
       } else notes.push(`Propr account ${short(proprAccountId)}: balance missing from Propr's answer`);

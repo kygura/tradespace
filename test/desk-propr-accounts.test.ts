@@ -47,6 +47,14 @@ describe("Propr accounts from the API", () => {
     expect(calls.every((c) => c.startsWith("GET "))).toBe(true);
   });
 
+  test("the margin an isolated position locks is counted: the balance is the closed one, not Propr's bare figure", async () => {
+    const { client } = api([{ accountId: ID, status: "active", initialBalance: "10000", challenge: { name: "1-Step Pro" } }], { [ID]: { balance: "5683.66", isolatedPositionMargin: "4000", totalUnrealizedPnl: "30.84", marginBalance: "9714.5" } });
+    const r = (await discoverPropr(client, { env: {}, now: NOW })).accounts[0]!.lastRead!;
+    expect(r.equity).toBeCloseTo(9714.5, 6);
+    expect(r.balance).toBeCloseTo(9683.66, 6);
+    expect(r.dayStartBalance).toBeCloseTo(9683.66, 6);
+  });
+
   test("with the plan unnamed it takes PROPR_PLAN, else the strictest floor, and says so", async () => {
     const { client } = api([{ accountId: ID, status: "active", initialBalance: "10000" }], { [ID]: { balance: "9900" } });
     const strict = await discoverPropr(client, { env: {}, now: NOW });
@@ -122,6 +130,16 @@ describe("ledger seeded from the firm's last read", () => {
     const after = { ...later, now: () => Date.parse("2026-12-09T13:00:00Z") };
     setBalance("breakout-10k-pro", 9800, undefined, after, 9773.96);
     expect([loadState("breakout-10k-pro", after).balance, loadState("breakout-10k-pro", after).dayStartBalance]).toEqual([9800, 9773.96]);
+  });
+
+  test("the firm's book is kept with the balance, and an hourly re-read never lowers the day start it came with", () => {
+    const now = Date.parse("2026-12-09T12:00:00Z");
+    const c = ctx(now);
+    const firm = { openRiskUsd: 60, pendingRiskUsd: 0, marginUsd: 4000, positions: [{ coin: "ETH", side: "short" as const }] };
+    setBalance("breakout-10k-pro", 9683.66, 9714.5, c, 9750, firm);
+    const accounts = c.accounts.map((a) => (a.id === "breakout-10k-pro" ? { ...a, lastRead: { balance: 9683.66, equity: 9720, dayStartBalance: 9683.66, readAt: new Date(now + 60_000).toISOString() } } : a));
+    const s = loadState("breakout-10k-pro", { ...c, accounts, now: () => now + 120_000 });
+    expect([s.equity, s.dayStartBalance, s.firm]).toEqual([9720, 9750, firm]);
   });
 
   test("lastRead parsing: equity and day start default to the balance; a bad date fails loudly", () => {

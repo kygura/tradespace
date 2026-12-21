@@ -364,8 +364,8 @@ export async function upkeep(d: Desk, mids: Record<string, number>): Promise<voi
   for (const a of d.accounts.filter((x) => x.enabled)) {
     const b = d.ctx.broker(a);
     const live = b.refresh ? await b.refresh(a).catch(() => null) : null;
-    if (live) setBalance(a.id, live.balance, live.equity, d.ledger);
-    else if (loadState(a.id, d.ledger).positions.length) markToMarket(a.id, mids, d.ledger);
+    if (live) setBalance(a.id, live.balance, live.equity, d.ledger, live.dayStartBalance, live.firm);
+    else if (!loadState(a.id, d.ledger).firm && loadState(a.id, d.ledger).positions.length) markToMarket(a.id, mids, d.ledger);
   }
   const states = d.ctx.book.states();
   const send = async (x: UpkeepAlert) => {
