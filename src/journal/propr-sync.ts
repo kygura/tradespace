@@ -64,17 +64,18 @@ export function toLivePositions(pos: Array<Record<string, unknown>>, orders: Arr
     });
 }
 
-/** `since` bounds the trades read (see fillsSince); without it every page is walked. */
-export async function readPropr(env: Record<string, string | undefined>, now: number, since?: number, f: Fetch = fetch): Promise<{ live: ProprLive; positions: LivePosition[]; fills: Array<Record<string, unknown>> }> {
+/** `since` bounds the trades read (see fillsSince); without it every page is walked. The journal mirrors one account (its
+ * rows and live block hold no account id): `only` names it by its full Propr id, else the first active one. */
+export async function readPropr(env: Record<string, string | undefined>, now: number, since?: number, f: Fetch = fetch, only?: string): Promise<{ live: ProprLive; positions: LivePosition[]; fills: Array<Record<string, unknown>> }> {
   const key = env.PROPR_API_KEY?.trim();
   if (!key) throw new Error("PROPR_API_KEY is not set");
   const base = proprBaseUrl(env.PROPR_API_URL);
   const client: ReadOnlyPropr = new ProprClient(key, base, f);
   try {
     const attempts = await client.activeAttempts();
-    const wanted = env.PROPR_ACCOUNT_ID?.trim();
+    const wanted = only?.trim();
     const attempt = pickAttempt(attempts, wanted);
-    if (!attempt) throw new Error(wanted ? "PROPR_ACCOUNT_ID is not an active Propr account" : "no active Propr account");
+    if (!attempt) throw new Error(wanted ? `${wanted} is not an active Propr account` : "no active Propr account");
     const accountId = String(attempt.accountId);
     const [acct, pos, orders, trades, lev] = await Promise.all([
       client.account(accountId),

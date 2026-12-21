@@ -1,7 +1,7 @@
 // The Propr broker: tickets go through the repo's Propr agent path (src/core/propr.ts), with every guard it has: the kill
 // switch and the desk's pause, TRADING_ENABLED, the firm rules, the account lock, approval mode (a live ladder only
 // queues for the owner unless the desk saved "auto" for this account). Dry run unless src/exec's resolveMode says live
-// (TRADING_ENABLED=true, PROPR_API_KEY, PROPR_ACCOUNT_ID) and the desk is not in dry mode. That path has no stop move or
+// (TRADING_ENABLED=true, PROPR_API_KEY, PROPR_ACCOUNT_ID for an entry) and the desk is not in dry mode. That path has no stop move or
 // partial reduce, so those go to the phone like a manual ticket.
 import { AgentJournal } from "../core/journal.ts";
 import { placeLadder, proprAccount, proprCancel, proprClose, type TradeCtx } from "../core/propr.ts";
@@ -64,7 +64,7 @@ export function proprBroker(d: BrokerDeps): Broker {
    * (src/orders/state.ts). It still needs the desk out of dry mode, TRADING_ENABLED=true, the key and the account. */
   const dryReduce = (a?: DeskAccount) => {
     const env = envOf(a);
-    return d.dry() || !liveTradingEnabled(env) || !env.PROPR_API_KEY?.trim() || !env.PROPR_ACCOUNT_ID?.trim();
+    return d.dry() || !liveTradingEnabled(env) || !env.PROPR_API_KEY?.trim() || !a?.proprAccountId;
   };
   const byHand = manualBroker(d);
 
@@ -90,13 +90,13 @@ export function proprBroker(d: BrokerDeps): Broker {
         if (i.kind === "close") {
           const p = s.positions.find((x) => x.id === i.positionId);
           if (!p) return { status: "refused", detail: `no open position ${i.positionId}` };
-          const r = (await ops.proprClose(tradeCtx(a), { symbol: p.coin, side: p.side, dry_run: dry })) as { status: string };
+          const r = (await ops.proprClose(tradeCtx(a), { symbol: p.coin, side: p.side, dry_run: dry, account: a.proprAccountId })) as { status: string };
           return r.status === "dry_run" ? { status: "dry_run", detail: `${t.id}: close ${p.coin} ${p.side} (Propr dry run)` } : done({ status: "placed", detail: `${t.id}: close ${p.coin} ${p.side}: ${r.status}` });
         }
         if (i.kind === "cancel") {
           const coin = s.pending.find((x) => x.id === i.ticketId)?.intent;
           if (coin?.kind !== "open") return { status: "refused", detail: `no pending open ticket ${i.ticketId}` };
-          const r = (await ops.proprCancel(tradeCtx(a), { symbol: coin.coin, dry_run: dry })) as { status: string };
+          const r = (await ops.proprCancel(tradeCtx(a), { symbol: coin.coin, dry_run: dry, account: a.proprAccountId })) as { status: string };
           return r.status === "dry_run" ? { status: "dry_run", detail: `${t.id}: cancel ${coin.coin} entries (Propr dry run)` } : done({ status: "placed", detail: `${t.id}: cancel ${coin.coin} entries: ${r.status}` });
         }
         // move_stop and reduce: not on the Propr agent path; the owner does them by hand from the alert
@@ -108,7 +108,7 @@ export function proprBroker(d: BrokerDeps): Broker {
     },
     async refresh(a) {
       if (!d.env.PROPR_API_KEY?.trim()) return null;
-      const r = await ops.proprAccount(tradeCtx(a));
+      const r = await ops.proprAccount(tradeCtx(a), a.proprAccountId);
       if (r.source !== "propr" || r.balance == null || r.equity == null) return null;
       return { balance: r.balance, equity: r.equity, dayStartBalance: r.day_start_balance ?? r.balance };
     },

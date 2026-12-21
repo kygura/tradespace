@@ -181,7 +181,8 @@ describe("desk: approve, reject, switch mode (owner session only)", () => {
 
   test("the desk lists the pending order with its plan; approving re-runs the guards at the live price and sends it once", async () => {
     const { net, call, basic, id, list } = await setup();
-    expect(list).toMatchObject({ accountId: ACCT, modes: {}, items: [{ id, status: "pending", coin: "BTC", side: "long" }] });
+    expect(list.accountId).toBeUndefined();
+    expect(list).toMatchObject({ modes: {}, items: [{ id, status: "pending", coin: "BTC", side: "long" }] });
     expect(list.items[0].features).toBeUndefined();
     const r = await call(`/api/propr/proposals/${id}/approve`, { method: "POST", auth: basic });
     expect([r.status, r.body.proposal.status]).toEqual([200, "placed"]);
