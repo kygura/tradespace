@@ -61,7 +61,7 @@ function readPositions(rawPos: Array<Record<string, string>>, rawOrders: Array<R
       // Ladder rungs each carry a stop for their own quantity, so together they cover the merged position.
       const triggers = mine.map((o) => n(o.triggerPrice)).filter((x): x is number => x != null);
       const stop = covered >= qty * 0.99 && triggers.length ? (side === "long" ? Math.min(...triggers) : Math.max(...triggers)) : null;
-      return { coin, side, qty, entry: n(p.entryPrice) ?? 0, mark: n(p.markPrice) ?? n(p.entryPrice) ?? 0, stop } as OpenPosition;
+      return { coin, side, qty, entry: n(p.entryPrice) ?? 0, mark: n(p.markPrice) ?? n(p.entryPrice) ?? 0, stop, ...(p.positionId ? { positionId: p.positionId } : {}) } as OpenPosition;
     });
 }
 

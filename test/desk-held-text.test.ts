@@ -77,3 +77,14 @@ test("openOrders ties each order to its position or entry; only a true leftover 
   });
   expect(got.map((x) => [x.coin, x.kind, x.price, x.of])).toEqual([["ETH", "stop", 1500, "position"], ["ETH", "entry", 1490, "new"], ["ETH", "stop", 1520, "entry"], ["SOL", "target", 50, "none"]]);
 });
+
+test("the stop of a short opened by hand belongs to it, whatever side Propr gives the order", () => {
+  // On 21 Dec 2026 the live desk read the stop of a held short as "long" and said it matched no position.
+  const position = { coin: "ETH", side: "short" as const, qty: 8, entry: 1475, mark: 1476, stop: 1500, positionId: "P1" };
+  const o = { status: "open", base: "ETH", type: "stop_market", reduceOnly: true, triggerPrice: "1500", quantity: "8", positionSide: "long" };
+  const of = (x: Record<string, unknown>) => openOrders({ positions: [position], orders: [{ ...o, ...x }] })[0]!.of;
+  expect(of({ positionId: "P1" })).toBe("position");
+  expect(of({ side: "buy" })).toBe("position");
+  // A sell can only close a long, and none is held.
+  expect(of({ side: "sell" })).toBe("none");
+});
