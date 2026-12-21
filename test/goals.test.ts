@@ -163,7 +163,8 @@ describe("plan updates", () => {
     expect(await applyPlanUpdates(kv, () => T0)).toContain("2026-12-21-accounts");
     const doc = await goals.read(FIVE_YEAR_ID);
     expect(doc.nodes.some((n) => n.title.includes("25K Turbo"))).toBe(false);
-    expect(doc.nodes.find((n) => n.id === fund.id)!.body).toStartWith("Pass the Propr 10K Pro evaluation");
+    expect(doc.nodes.find((n) => n.id === fund.id)!.body).toStartWith("Pass the live Propr evaluation");
+    expect(doc.nodes.find((n) => n.id === fund.id)!.body).toContain("Buy Propr 2-Step 100K");
   });
 
   test("skips a dropped goal and a renamed thesis, and frees the key to try again", async () => {

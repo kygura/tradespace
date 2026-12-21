@@ -115,14 +115,14 @@ describe("Propr reader: every page, not the first", () => {
       return new Response(JSON.stringify(p.endsWith("/A") ? { balance: "5683.66", isolatedPositionMargin: "4000", totalUnrealizedPnl: "-20", marginBalance: "9663.66" } : { data }), { status: 200 });
     }) as typeof fetch;
     const a = await readAccount(new ProprClient(KEY, undefined, f), "A", NOW, FIRM);
-    for (const x of [a, (await readPropr({ PROPR_API_KEY: KEY }, NOW, undefined, f)).live]) {
+    for (const x of [a, (await readPropr({ PROPR_API_KEY: KEY }, NOW, undefined, f)).accounts[0]!.live]) {
       expect(x.balance).toBeCloseTo(9683.66, 6);
       expect(x.equity).toBeCloseTo(9663.66, 6);
       expect(x.dayStartBalance).toBeCloseTo(9683.66, 6);
     }
     expect(a.marginUsd).toBe(4000);
   });
-  test("only an active challenge or a passed (funded) account is an active account; the journal's sync picks the same way", async () => {
+  test("only an active challenge or a passed (funded) account is an active account; the journal's sync reads them all, the challenge first", async () => {
     const funded = { accountId: "urn:prp-account:FUNDED", status: "passed", initialBalance: "50000" };
     const challenge = { accountId: "urn:prp-account:CHALLENGE", status: "active", initialBalance: "25000" };
     const lists = { "/positions": [], "/orders": [], "/trades": [] };
@@ -131,7 +131,7 @@ describe("Propr reader: every page, not the first", () => {
     const none = paged({ ...lists, "/challenge-attempts": [{ accountId: "urn:prp-account:OLD", status: "failed" }] });
     expect(await none.c.activeAttempts()).toEqual([]);
     const sync = await readPropr({ PROPR_API_KEY: KEY }, NOW, undefined, both.f);
-    expect(sync.live.accountId).toBe("urn:prp-account:CHALLENGE");
+    expect(sync.accounts.map((a) => a.live.accountId)).toEqual(["urn:prp-account:CHALLENGE", "urn:prp-account:FUNDED"]);
     await expect(readPropr({ PROPR_API_KEY: KEY }, NOW, undefined, none.f)).rejects.toThrow("no active Propr account");
   });
   test("an API that ignores offset does not hand the same rows back ten times: a stop is counted once", async () => {

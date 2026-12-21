@@ -307,7 +307,7 @@ describe("app (Vercel shape)", () => {
     const readProprFn = (async (_env: unknown, _now: number, since?: number) => {
       reads++;
       sinces.push(since);
-      return { live: { readAt: new Date().toISOString(), accountId: "a", startingBalance: 10_000, balance: 10_050, equity: 10_050, dayStartBalance: 10_000, openRiskUsd: 0, unprotected: [], firmLeverage: 5 }, positions: [], fills: [] };
+      return { accounts: [{ live: { readAt: new Date().toISOString(), accountId: "a", startingBalance: 10_000, balance: 10_050, equity: 10_050, dayStartBalance: 10_000, openRiskUsd: 0, unprotected: [], firmLeverage: 5 }, positions: [], fills: [] }], errors: [], gone: [] };
     }) as unknown as AppDeps["readProprFn"];
     const { app, journal } = make({ PROPR_API_KEY: "k" }, { readProprFn });
     await app(req("/api/state"));
@@ -511,7 +511,7 @@ describe("the state poll's store reads", () => {
     const kv = new MemoryKv();
     const journal = new Journal(kv);
     let reads = 0;
-    const readProprFn = (async () => (reads++, { live: live(10_000 + reads), positions: [], fills: [] })) as unknown as AppDeps["readProprFn"];
+    const readProprFn = (async () => (reads++, { accounts: [{ live: live(10_000 + reads), positions: [], fills: [] }], errors: [], gone: [] })) as unknown as AppDeps["readProprFn"];
     const app = createApp({ env: { PROPR_API_KEY: "k" }, journal, readRegimeFn: regime, waitMs: 2000, readProprFn });
     const research = new ResearchStore(kv);
     await research.saveNote({ id: "n1", created: iso(NOW) } as never);
@@ -557,7 +557,7 @@ describe("the state poll's store reads", () => {
   test("a Propr read that changes no trade leaves the journal unwritten", async () => {
     const kv = new MemoryKv();
     const journal = new Journal(kv);
-    const readProprFn = (async () => ({ live: live(10_000), positions: [], fills: [] })) as unknown as AppDeps["readProprFn"];
+    const readProprFn = (async () => ({ accounts: [{ live: live(10_000), positions: [], fills: [] }], errors: [], gone: [] })) as unknown as AppDeps["readProprFn"];
     const app = createApp({ env: { PROPR_API_KEY: "k" }, journal, readRegimeFn: regime, waitMs: 2000, readProprFn });
     const sets: string[] = [];
     const set = kv.set.bind(kv);

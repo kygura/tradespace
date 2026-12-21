@@ -12,9 +12,9 @@ import { readDeskBalances } from "../desk/balances.ts";
 import { accountsSource, publicAccounts, type AccountsRead } from "../desk/accounts.ts";
 import { KeyStore, SCOPES, auditKeyChange } from "../core/auth.ts";
 import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
-import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type Trade } from "./engine.ts";
+import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type ProprLive, type Trade } from "./engine.ts";
 import { limitsNow, pendingLoosen, rulesText, saveLimits } from "./limits.ts";
-import { fillsSince, mergePositions, readPropr } from "./propr-sync.ts";
+import { fillsSince, mergePositions, openOwners, readPropr, type LivePosition } from "./propr-sync.ts";
 import { newerCache, type CycleCache } from "../cycle/index.ts";
 import { readRegimeNow, regimeFit, regimeStale } from "./regime.ts";
 import type { Journal, JournalData, Meta, RegimeCache } from "./store.ts";
@@ -224,13 +224,16 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
 
   // ---------- state ----------
 
-  function context(d: JournalData, meta: Meta, now = Date.now()) {
+  /** `proprId`: the Propr account to stand on; left out, the primary one. */
+  function context(d: JournalData, meta: Meta, now = Date.now(), proprId?: string) {
     const G = limitsNow(d.gate, now);
     const rows = computeRows(d, G);
     const p = meta.propr;
-    const live = p.live && p.at && now - p.at < 10 * 60_000 ? p.live : null;
-    const stats = computeStats(d, rows, G, now, live);
-    return { d, G, rows, stats, live, reg: meta.regime, now };
+    const id = proprId ?? p.live?.accountId ?? null;
+    const read = proprId ? (p.accounts?.[proprId]?.live ?? null) : p.live;
+    const live = read && now - Date.parse(read.readAt) < 10 * 60_000 ? read : null;
+    const stats = computeStats(d, rows, G, now, live, id);
+    return { d, G, rows, stats, live, reg: meta.regime, now, proprId: id };
   }
 
   function stamp(g: ReturnType<typeof gateCheck>, acct: AcctId, override: boolean, by: GateStamp["by"], now: number): GateStamp {
@@ -238,9 +241,9 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return { verdict: m.go ? "go" : "block", reasons: m.blocks.slice(0, 12), override, by, checked_at: new Date(now).toISOString(), regime: g.regime?.note ?? null };
   }
 
-  function gateFor(d: JournalData, meta: Meta, draft: Draft, now = Date.now()) {
-    const c = context(d, meta, now);
-    return gateCheck(draft, { rows: c.rows, stats: c.stats, G: c.G, now, regime: regimeFit(c.reg?.m ?? null, draft.pair, draft.side), propr: c.live });
+  function gateFor(d: JournalData, meta: Meta, draft: Draft, now = Date.now(), proprId?: string) {
+    const c = context(d, meta, now, proprId);
+    return gateCheck(draft, { rows: c.rows, stats: c.stats, G: c.G, now, regime: regimeFit(c.reg?.m ?? null, draft.pair, draft.side), propr: c.live, proprId: c.proprId });
   }
 
   /** The calm checks for a plan against the journal as saved; losing closes not yet in the cooldown count too. */
@@ -283,6 +286,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     };
   }
 
+  const finiteRisk = (l: ProprLive | null) => (l ? { ...l, openRiskUsd: Number.isFinite(l.openRiskUsd) ? l.openRiskUsd : null } : null);
+
   function state(d: JournalData, meta: Meta, cd: CooldownDoc = emptyCooldown(), theses: Thesis[] = d.theses) {
     const c = context(d, meta);
     const pend = pendingLoosen(c.d.gate, c.now);
@@ -299,7 +304,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       theses,
       plans: c.d.plans.slice().sort((a, b) => b.created.localeCompare(a.created)).slice(0, 50).map((p) => planView(p, c.now)),
       cooldown: cooldownView(cd, c.now),
-      propr: { enabled: proprOn, readAt: p.live?.readAt ?? null, error: p.error, last: p.last, live: p.live ? { ...p.live, openRiskUsd: Number.isFinite(p.live.openRiskUsd) ? p.live.openRiskUsd : null } : null },
+      propr: { enabled: proprOn, readAt: p.live?.readAt ?? null, error: p.error, last: p.last, live: finiteRisk(p.live), accounts: Object.entries(p.accounts ?? {}).map(([accountId, a]) => ({ accountId, primary: accountId === p.live?.accountId, error: a.error, live: finiteRisk(a.live) })) },
       regime: c.reg?.m ? { headline: c.reg.m.headline, label: c.reg.m.label, asOf: c.reg.m.asOf } : null,
       regimeError: c.reg?.error ?? null,
       vision: !!env.ANTHROPIC_API_KEY?.trim(),
@@ -344,22 +349,47 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     syncing = (async () => {
       const now = Date.now();
       try {
-        const r = await readP(env, now, fillsSince((await journal.read()).trades, now));
         const base = meta0 ?? (await journal.meta());
-        const meta: Meta = { ...base, propr: { ...base.propr, live: r.live, at: now } };
+        // The account mirrored so far: untagged rows are its, and it stays the primary one while it is active.
+        const legacy = base.propr.live?.accountId ?? null;
+        const open = (await journal.read()).trades;
+        const r = await readP(env, now, fillsSince(open, now), fetch, legacy, openOwners(open, legacy));
+        const main = r.accounts.find((a) => a.live.accountId === legacy) ?? (r.errors.some((e) => e.accountId === legacy) ? null : r.accounts[0]!);
+        const mine = legacy ?? main?.live.accountId ?? null;
+        const mainError = main ? null : (r.errors.find((e) => e.accountId === legacy)?.error ?? null);
+        const accounts: NonNullable<Meta["propr"]["accounts"]> = {};
+        for (const a of r.accounts) accounts[a.live.accountId] = { live: a.live, error: null };
+        for (const e of r.errors) accounts[e.accountId] = { live: base.propr.accounts?.[e.accountId]?.live ?? (e.accountId === legacy ? base.propr.live : null), error: e.error };
+        const propr = { ...base.propr, live: main?.live ?? base.propr.live, accounts, at: main ? now : base.propr.at };
+        const meta: Meta = { ...base, propr };
         const seen: { d?: JournalData } = {};
         const res = await journal.update((d) => {
           seen.d = d;
-          return mergePositions(d.trades, r.positions, r.fills, r.live.startingBalance, now, (t) => {
-            const g = gateFor(d, meta, { account: "propr", pair: t.pair, side: t.side, entry: t.entry!, stop: t.stop, target: t.target, risk_pct: t.risk_pct, leverage: t.leverage }, now);
-            const s = stamp(g, "propr", false, "propr-sync", now);
-            return { ...s, override: s.verdict === "block" };
-          });
+          const sum = { added: [] as string[], updated: [] as string[], closed: [] as string[] };
+          const merge = (id: string, positions: LivePosition[], fills: Array<Record<string, unknown>>, size: number) => {
+            const one = mergePositions(
+              d.trades, positions, fills, size, now,
+              (t) => {
+                const g = gateFor(d, meta, { account: "propr", pair: t.pair, side: t.side, entry: t.entry!, stop: t.stop, target: t.target, risk_pct: t.risk_pct, leverage: t.leverage }, now, id);
+                const s = stamp(g, "propr", false, "propr-sync", now);
+                return { ...s, override: s.verdict === "block" };
+              },
+              { accountId: id, legacy: mine },
+            );
+            for (const k of ["added", "updated", "closed"] as const) sum[k].push(...one[k]);
+          };
+          for (const a of r.accounts) merge(a.live.accountId, a.positions, a.fills, a.live.startingBalance);
+          // No longer active: nothing is open on it, so its open rows close. One that only failed to read is left alone.
+          for (const g of r.gone) {
+            const size = base.propr.accounts?.[g.accountId]?.live?.startingBalance ?? (g.accountId === legacy ? base.propr.live?.startingBalance : undefined) ?? d.trades.find((t) => t.propr_account === g.accountId)?.propr_size ?? d.accounts.propr.size;
+            merge(g.accountId, [], g.fills, size);
+          }
+          return sum;
         });
         if (seen.d) sawDoc(seen.d);
         const after: { m?: Meta } = {};
         await journal.updateMeta((m) => {
-          m.propr = { live: r.live, at: now, triedAt: now, error: null, last: res };
+          m.propr = { ...propr, triedAt: now, error: mainError, last: res };
           after.m = m;
         });
         if (after.m) sawMeta(after.m);

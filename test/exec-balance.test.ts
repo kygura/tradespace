@@ -65,7 +65,7 @@ describe("the three readers use it, and equity does not change", () => {
   });
   test("the journal's sync: live balance closed, equity as before", async () => {
     const { f } = api(ISO);
-    const { live } = await readPropr({ PROPR_API_KEY: "pk_live_TEST_key", PROPR_ACCOUNT_ID: ID }, NOW, undefined, f);
+    const { live } = (await readPropr({ PROPR_API_KEY: "pk_live_TEST_key" }, NOW, undefined, f)).accounts[0]!;
     expect(live.balance).toBeCloseTo(9753.28, 2);
     expect(live.equity).toBeCloseTo(9736.68, 2);
     expect(live.dayStartBalance).toBeCloseTo(9753.28, 2);

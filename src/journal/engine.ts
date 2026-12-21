@@ -29,6 +29,11 @@ export type Trade = {
   source: "manual" | "screenshot" | "propr";
   /** Propr position this row mirrors, for sync. */
   propr_key: string | null;
+  /** The Propr account the row is on (its full Propr id), set by the sync. Absent: the account the journal mirrored before
+   * it read them all, or a row typed by hand (the primary account's). */
+  propr_account?: string | null;
+  /** That account's starting balance, which the row's percentages are of. Absent: the firm card's size. */
+  propr_size?: number | null;
   line: string;
   note: string;
   gate: GateStamp | null;
@@ -61,6 +66,9 @@ const ts = (s: string | null | undefined) => {
 };
 const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
 const mean = (a: number[]) => (a.length ? sum(a) / a.length : 0);
+
+/** Whether two rows are on one account. An untagged Propr row could be on any, so it counts with each. */
+const sameAcct = (a: Trade, b: Trade) => a.account === b.account && (a.account !== "propr" || !a.propr_account || !b.propr_account || a.propr_account === b.propr_account);
 
 const conf = (accounts: Record<AcctId, Account>, id: AcctId) => {
   const a = { ...ACCOUNT_DEFAULT[id], ...(accounts[id] ?? {}) };
@@ -128,18 +136,19 @@ export function computeRows(j: Journal, G: Limits): Row[] {
   const live = base.filter((b) => b.t.status !== "cancelled" && b.t.status !== "blocked" && !b.prior);
   // The account as it stood just before `self` was opened, to judge that trade by the rules at the time.
   const state = (acct: AcctId, T: number, self: B) => {
+    const here = (o: B) => o !== self && sameAcct(o.t, self.t);
     const d0 = dayStart(acct, T);
     const my = pays.filter((p) => p.acct === acct && p.t <= T);
     const resetT = acct === "propr" && my.length ? Math.max(...my.map((p) => p.t)) : -Infinity;
     const grossAll = acct === "propr" ? 0 : sum(my.map((p) => p.gross));
     const grossBefore = acct === "propr" ? 0 : sum(my.filter((p) => p.t < d0).map((p) => p.gross));
     const anchorT = Math.max(d0, resetT);
-    const done = live.filter((o) => o !== self && o.t.account === acct && o.isClosed && o.pnl != null && o.tClose != null && o.tClose <= T);
+    const done = live.filter((o) => here(o) && o.isClosed && o.pnl != null && o.tClose != null && o.tClose <= T);
     const sinceReset = done.filter((o) => o.tClose! > resetT);
     const bal = sum(sinceReset.map((o) => o.pnl!)) - grossAll;
     const anchorBal = 100 + sum(sinceReset.filter((o) => o.tClose! < anchorT).map((o) => o.pnl!)) - grossBefore;
     const today = done.filter((o) => o.tClose! >= d0);
-    const open = sum(live.filter((o) => o !== self && o.t.account === acct && o.t.status !== "planned" && o.tOpen != null && o.tOpen < T && (o.tClose == null || o.tClose > T)).map((o) => o.risk));
+    const open = sum(live.filter((o) => here(o) && o.t.status !== "planned" && o.tOpen != null && o.tOpen < T && (o.tClose == null || o.tClose > T)).map((o) => o.risk));
     return {
       bal,
       open,
@@ -155,6 +164,7 @@ export function computeRows(j: Journal, G: Limits): Row[] {
     const c = C[t.account];
     const firm = NAME[t.account];
     const dd = c.dd;
+    const size = t.propr_size || c.size;
     const flags: string[] = [];
     if (t.status !== "blocked") {
       if (!b.ok) flags.push("Stop on the wrong side or missing");
@@ -175,7 +185,7 @@ export function computeRows(j: Journal, G: Limits): Row[] {
       if (t.gate?.override) flags.push("Entered against the gate");
       const caps = firmCaps(t.account, t.pair);
       if (b.lever != null && b.lever > caps.lev + 1e-9) flags.push(`Size needs more than ${caps.lev}x on ${firm}`);
-      if (b.lever != null && caps.capUsd && b.lever * c.size > caps.capUsd) flags.push(`Size over ${firm}'s cap for ${t.pair}`);
+      if (b.lever != null && caps.capUsd && b.lever * size > caps.capUsd) flags.push(`Size over ${firm}'s cap for ${t.pair}`);
     }
     return {
       ...t,
@@ -184,8 +194,8 @@ export function computeRows(j: Journal, G: Limits): Row[] {
       planned_rr: round2(b.plannedRr),
       realized_r: round2(b.realizedR),
       pnl_pct: round2(b.pnl),
-      pnl_usd: b.pnl == null ? null : Math.round((b.pnl / 100) * c.size),
-      size_usd: b.lever == null ? null : Math.round(b.lever * c.size),
+      pnl_usd: b.pnl == null ? null : Math.round((b.pnl / 100) * size),
+      size_usd: b.lever == null ? null : Math.round(b.lever * size),
       prior: b.prior,
       flags,
     };
@@ -227,17 +237,20 @@ export type Stats = {
   all: { last_loss_t: number | null; blocked_week: number; override_week: number; logged: number; closed: number; wins: number; win_rate: number | null; avg_r: number | null; total_r: number | null; worst_streak: number; avg_plan_rr: number | null; pnl_usd: number };
 };
 
-/** Where each account stands now. Propr's own balance, equity and stops win over the journal when they've been read. */
-export function computeStats(j: Journal, rows: Row[], G: Limits, now: number, propr: ProprLive | null = null): Stats {
+/** Where each account stands now. Propr's own balance, equity and stops win over the journal when they've been read.
+ * `proprId`: which Propr account the `propr` figures are for; rows tagged with another one are left out of them. */
+export function computeStats(j: Journal, rows: Row[], G: Limits, now: number, propr: ProprLive | null = null, proprId: string | null = propr?.accountId ?? null): Stats {
   const live = rows.filter((r) => r.status !== "cancelled" && r.status !== "blocked");
   const closedAll = live.filter((r) => r.status === "closed" && r.pnl_pct != null).sort((a, b) => (ts(a.closed) ?? 0) - (ts(b.closed) ?? 0));
   const out: Partial<Stats> = {};
-  let pnlAll = 0;
+  const elsewhere = (r: Row) => r.account === "propr" && proprId != null && !!r.propr_account && r.propr_account !== proprId;
+  // The other Propr accounts' closed trades still count in the total.
+  let pnlAll = sum(live.filter((r) => elsewhere(r) && !r.prior && r.status === "closed").map((r) => r.pnl_usd ?? 0));
   for (const id of ACCTS) {
     const c = conf(j.accounts, id);
     const S = c.size;
     const dd = c.dd;
-    const mine = live.filter((r) => r.account === id && !r.prior);
+    const mine = live.filter((r) => r.account === id && !r.prior && !elsewhere(r));
     const closed = mine.filter((r) => r.status === "closed" && r.pnl_pct != null && ts(r.closed) != null);
     const pays = j.payouts
       .filter((p) => p.account === id && ts(p.date) != null && ts(p.date)! <= now && (c.sinceT == null || ts(p.date)! >= c.sinceT))
@@ -335,7 +348,7 @@ const fx = (x: number, d = 2) => x.toFixed(d).replace(/\.?0+$/, "");
 const usd = (x: number) => `$${Math.round(x).toLocaleString("en-US")}`;
 
 /** GO or BLOCK, with the size, for the same trade on both accounts. Risk left blank means "size me at my cap". */
-export function gateCheck(t: Draft, ctx: { rows: Row[]; stats: Stats; G: Limits; now: number; regime: RegimeFit | null; propr: ProprLive | null }): GateResult {
+export function gateCheck(t: Draft, ctx: { rows: Row[]; stats: Stats; G: Limits; now: number; regime: RegimeFit | null; propr: ProprLive | null; /** The Propr account the trade is on. */ proprId?: string | null }): GateResult {
   const { rows, stats, G, now, regime: rg } = ctx;
   const s = t.side === "short" ? -1 : 1;
   const dist = t.stop != null && Number.isFinite(t.stop) ? s * (t.entry - t.stop) : NaN;
@@ -387,7 +400,8 @@ export function gateCheck(t: Draft, ctx: { rows: Row[]; stats: Stats; G: Limits;
       if (want != null && levNeed != null && want < levNeed - 1e-9) blocks.push(`At ${fx(want, 1)}x the margin can't carry this size; it needs ${Math.ceil(levNeed - 1e-9)}x.`);
       setLev = want ?? (levNeed != null ? Math.max(1, Math.ceil(levNeed - 1e-9)) : null);
     }
-    const opp = open.find((r) => r.account !== id && r.pair === t.pair && r.side !== t.side);
+    const other = (r: Row) => r.account !== id || (id === "propr" && !!ctx.proprId && !!r.propr_account && r.propr_account !== ctx.proprId);
+    const opp = open.find((r) => other(r) && r.pair === t.pair && r.side !== t.side);
     if (opp) blocks.push(`It offsets your open ${t.pair} ${opp.side} on ${NAME[opp.account]}, which both firms ban.`);
     const all = common.concat(blocks);
     per[id] = { risk, cap, riskUsd, notional, units, levNeed, firmLev: caps.lev, setLev, blocks: all, go: all.length === 0 };

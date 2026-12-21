@@ -3,6 +3,7 @@ import { Badge, Button, EmptyBlock, FoldPanel, HowToRead, LeanBar, MetricStat, P
 import { api, errText } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
 import { PLAN, planStage, pnlFromRoom, stopLean } from '../../lib/ideas'
+import { shortPropr } from '../../lib/accounts'
 import { ago, fmt, pct, signClass, usd, when } from '../../lib/num'
 import type { Account, AcctId, AcctState, DeskBalance, DeskState, Limits } from '../../lib/types'
 
@@ -56,6 +57,8 @@ export function Accounts({ state }: { state: DeskState }) {
       </Panel>
 
       <DeskBalances desk={state.desk} />
+
+      <ProprAccounts accounts={p.accounts} />
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-[var(--gutter)] items-start">
         {IDS.map((id) => (
@@ -232,6 +235,46 @@ function DeskBalances({ desk }: { desk: DeskState['desk'] }) {
         <p className="m-0 px-[var(--panel-pad)] pb-2 text-sm text-text-muted max-w-[100ch]">
           The desk ledger is the one home for balances. Set a new figure with the desk’s balance command; the firm cards below are the journal’s own estimate from logged trades.
         </p>
+      </PanelBody>
+    </Panel>
+  )
+}
+
+/** Each live Propr account as the journal's sync read it, once there is more than one (one alone is the firm card). */
+function ProprAccounts({ accounts }: { accounts: DeskState['propr']['accounts'] }) {
+  if (!accounts || accounts.length < 2) return null
+  return (
+    <Panel>
+      <PanelHeader title="Propr accounts" />
+      <PanelBody>
+        <div className="table-scroll">
+          <table className="dt w-full text-sm tabular border-collapse" style={{ minWidth: 560 }}>
+            <thead>
+              <tr className="border-b border-border">
+                <th className="px-2 py-1.5 label text-left">Account</th>
+                <th className="px-2 py-1.5 label text-right">Size</th>
+                <th className="px-2 py-1.5 label text-right">Balance</th>
+                <th className="px-2 py-1.5 label text-right">Open risk</th>
+                <th className="px-2 py-1.5 label text-left">Read</th>
+              </tr>
+            </thead>
+            <tbody>
+              {accounts.map((x) => (
+                <tr key={x.accountId} className="border-b border-border-subtle" style={{ height: 'var(--row-h)' }}>
+                  <td className="px-2 text-left">
+                    {shortPropr(x.accountId)}
+                    {x.primary ? ' · firm card' : ''}
+                  </td>
+                  <td className="px-2 text-right">{x.live ? usd(x.live.startingBalance) : '—'}</td>
+                  <td className="px-2 text-right">{x.live ? usd(x.live.balance) : '—'}</td>
+                  <td className="px-2 text-right">{!x.live ? '—' : x.live.openRiskUsd == null ? `no stop: ${x.live.unprotected.join(', ')}` : usd(x.live.openRiskUsd)}</td>
+                  <td className={`px-2 text-left ${x.error ? 'text-red-text' : ''}`}>{x.error ? `failed: ${x.error}` : x.live ? ago(x.live.readAt) : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="m-0 p-[var(--panel-pad)] text-sm text-text-muted max-w-[100ch]">The Propr firm card and the plan form’s gate stand on the account marked “firm card”.</p>
       </PanelBody>
     </Panel>
   )

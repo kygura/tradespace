@@ -289,7 +289,7 @@ describe("cooldown", () => {
   test("a loss closed by a Propr sync starts the cooldown, once, however often it syncs", async () => {
     const live = { readAt: iso(NOW), accountId: "a", startingBalance: 10_000, balance: 9_950, equity: 9_950, dayStartBalance: 10_000, openRiskUsd: 0, unprotected: [], firmLeverage: null };
     const fills = [{ base: "ETH", price: "1810", quantity: "1", realizedPnl: "-40", fee: "1", executedAt: iso(NOW - 60_000) }];
-    const readProprFn = (async () => ({ live, positions: [], fills })) as unknown as AppDeps["readProprFn"];
+    const readProprFn = (async () => ({ accounts: [{ live, positions: [], fills }], errors: [], gone: [] })) as unknown as AppDeps["readProprFn"];
     const kv = new MemoryKv();
     const journal = new Journal(kv);
     const app = createApp({ env: { PROPR_API_KEY: "k" }, journal, readRegimeFn: regime, readProprFn, waitMs: 2000 });
