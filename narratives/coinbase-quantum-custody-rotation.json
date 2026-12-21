@@ -349,6 +349,11 @@
       "at": "2026-12-21T21:10:00Z",
       "odds": 0.16,
       "note": "Wire 21:04Z (Google News): 'Bitcoin Price Prediction: Will Quantum Fears Push BTC Below $40K by Year-End 2026?' (Cryptonews.net). One search: a price-prediction opinion piece on the same theme as the Dec 9 'quantum reckoning, $40,000 scare' coverage (FXStreet/Mitrade) after the early-December dip near 40.8K; no attack, no new event, no Coinbase-tagged transfer, so not a tell. pricedIn not measured this run (agent key unavailable); HL BTC mid 44,831 at 21:08Z. Odds kept."
+    },
+    {
+      "at": "2026-12-21T21:50:00Z",
+      "odds": 0.16,
+      "note": "Wire 21:33Z (Google News): 'Anchorage Digital Tests Quantum-Resistant Bitcoin Transactions, Eyes 2027 Rollout' (Bitcoin News). One search: the test ran Dec 4 on mainnet and was disclosed Dec 18 (Crypto Briefing, CoinEdition); Anchorage says it is not production-ready (development hardware, unaudited code) and it covers only its own vault coins. Defensive custody news, a re-run, not an attack and not a Coinbase-tagged transfer, so not a tell. pricedIn BTC +0.23% px, -0.81% OI since 21Z. Odds kept."
     }
   ]
 }
