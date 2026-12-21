@@ -133,12 +133,11 @@ describe("risk: session end and kill switch", () => {
     expect(pastSessionEnd(Date.UTC(2026, 6, 1, 20, 30), c)).toBe(false);
     expect(sessionReasons(Date.UTC(2026, 10, 18, 23, 59), cfg())).toEqual([]);
   });
-  test("kill switch: false blocks everything; live needs an explicit true", () => {
-    expect(killSwitchReasons(cfg({ tradingEnabled: false }), false).join()).toMatch(/switched off/);
-    expect(killSwitchReasons(cfg({ tradingEnabled: false }), true).join()).toMatch(/switched off/);
-    expect(killSwitchReasons(cfg({ tradingEnabled: null }), false)).toEqual([]);
-    expect(killSwitchReasons(cfg({ tradingEnabled: null }), true).join()).toMatch(/TRADING_ENABLED=true/);
+  test("TRADING_ENABLED not true keeps entries dry; live needs an explicit true; the kill switch refuses even dry runs", () => {
+    expect(killSwitchReasons(cfg({ tradingEnabled: false }), false)).toEqual([]);
+    expect(killSwitchReasons(cfg({ tradingEnabled: false }), true).join()).toMatch(/TRADING_ENABLED=true/);
     expect(killSwitchReasons(cfg({ tradingEnabled: true }), true)).toEqual([]);
+    expect(killSwitchReasons(cfg({ tradingEnabled: true, killed: true }), false).join()).toMatch(/kill switch/);
   });
   test("config from env is clamped", () => {
     const c = riskConfigFromEnv({ MAX_RISK_PCT: "9", MAX_LEVERAGE: "50", RULE_BUFFER_PCT: "-1", SESSION_END: "9:30", TRADING_ENABLED: "false" });
@@ -373,13 +372,13 @@ describe("REST /api/v1", () => {
     expect(b.plan).not.toBeNull();
     expect((await call("/api/v1/propr/ladder", tradeKey, { method: "POST", json: { symbol: "BTC", side: "long", range_low: 1, range_high: 2, orders: 1, risk_pct: 0.5, leverage: 1, reason: "no stop" } })).status).toBe(400);
   });
-  test("kill switch: TRADING_ENABLED=false refuses even dry runs; live without TRADING_ENABLED=true is refused", async () => {
-    const off = await setup({ TRADING_ENABLED: "false" });
+  test("TRADING_ENABLED=false or unset: live ladders and live cancels are refused, nothing reaches the firm", async () => {
+    const off = await setup({ TRADING_ENABLED: "false", PROPR_API_KEY: "pk_live_test" });
     const body = { symbol: "BTC", side: "long", range_low: 84000, range_high: 85000, orders: 2, risk_pct: 0.5, stop: 83000, leverage: 3, reason: "x" };
-    const r = await off.call("/api/v1/propr/ladder", off.tradeKey, { method: "POST", json: body });
+    const r = await off.call("/api/v1/propr/ladder", off.tradeKey, { method: "POST", json: { ...body, dry_run: false } });
     expect(r.status).toBe(422);
-    expect(((await r.json()) as { reasons: string[] }).reasons.join()).toMatch(/switched off/);
-    expect((await off.call("/api/v1/propr/cancel", off.tradeKey, { method: "POST", json: { symbol: "BTC" } })).status).toBe(409);
+    expect(((await r.json()) as { reasons: string[] }).reasons.join()).toMatch(/TRADING_ENABLED=true/);
+    expect((await off.call("/api/v1/propr/cancel", off.tradeKey, { method: "POST", json: { symbol: "BTC", dry_run: false } })).status).toBe(409);
     const unset = await setup({ PROPR_API_KEY: "pk_live_test" });
     const live = await unset.call("/api/v1/propr/ladder", unset.tradeKey, { method: "POST", json: { ...body, dry_run: false } });
     expect(((await live.json()) as { reasons: string[] }).reasons.join()).toMatch(/TRADING_ENABLED=true/);

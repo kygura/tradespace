@@ -3,7 +3,7 @@
 //   bun run scan                      table + ideas, writes out/latest.json and out/<timestamp>.json
 //   bun run scan --json               print the report as JSON only
 //   bun run scan --coins BTC,ETH,SOL  scan just these coins (the regime still reads the core coins)
-//   bun run scan --execute            run the Propr executor on the ideas (dry run unless PROPR_LIVE=true, see README);
+//   bun run scan --execute            run the Propr executor on the ideas (dry run unless TRADING_ENABLED=true, see README);
 //                                     the desk's saved settings apply, and if they cannot be read it does not run
 //   bun run scan --publish            send the run to the desk's Today feed ("feed:runs" in the desk's store: Upstash,
 //                                     KV_SQLITE or JOURNAL_DATA; skipped when none is set)

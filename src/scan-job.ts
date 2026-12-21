@@ -3,7 +3,7 @@
 // should hear (fresh ideas, the executor's orders, approvals and halts, a state the store refused) goes to the signal
 // queue in the same store (src/routine.ts, scanItems); the watch wakes the routine with it.
 //
-// The Propr executor runs only when CRON_EXECUTE=true, and then by its own rules (a dry run unless PROPR_LIVE=true and
+// The Propr executor runs only when CRON_EXECUTE=true, and then by its own rules (a dry run unless TRADING_ENABLED=true and
 // the key and account are set). Without CRON_EXECUTE the desk's server places no order.
 // It does not run when the desk's saved settings cannot be read (src/feed.ts, executorSettings): the run says so in its
 // log and a high queue item, and the scan and its alerts go ahead.

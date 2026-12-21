@@ -189,8 +189,9 @@ function guardView(cfg: RiskConfig, now: number) {
     local_time: `${localHHMM(now, cfg.timeZone)} ${cfg.timeZone}`,
     session_closed: pastSessionEnd(now, cfg),
     trading_state: stateOf(cfg),
-    trading_enabled: cfg.tradingEnabled !== false && !cfg.killed,
-    live_orders_allowed: cfg.tradingEnabled === true && !cfg.killed,
+    trading_enabled: cfg.tradingEnabled,
+    kill_switch: cfg.killed,
+    live_orders_allowed: cfg.tradingEnabled && !cfg.killed,
     max_entries_per_day: cfg.exec.risk.maxEntriesPerDay,
     max_open_positions: cfg.exec.risk.maxOpenPositions,
   };
@@ -502,9 +503,9 @@ function reviewBody(x: LadderInput, p: LadderPlan, result: NonNullable<LadderRes
 
 // ---------- cancel and close ----------
 
-/** The gate for a cancel or a close (src/orders/state.ts). Off and halted (TRADING_ENABLED=false, PROPR_KILL, the
- * desk's pause) stop new entries only: the operator who stops trading must still be able to pull resting orders and
- * flatten. Live needs TRADING_ENABLED set, the key and the account id. */
+/** The gate for a cancel or a close (src/orders/state.ts). The kill switch and the desk's pause stop new entries only:
+ * the operator who halts trading must still be able to pull resting orders and flatten. Live needs TRADING_ENABLED=true,
+ * the key and the account id; otherwise it is a dry run and nothing reaches the firm. */
 const liveGate = (ctx: TradeCtx, dry: boolean) => {
   const r = [...reduceStateReasons(switchesFromEnv(ctx.env), !dry), ...(dry ? [] : accountIdReasons(ctx.env))];
   if (r.length) throw new Refused(r.join("; "));
@@ -603,8 +604,8 @@ async function close(ctx: TradeCtx, conn: Conn, symbol: string, side: "long" | "
 const SWEEP_KEY = "agent:session-sweep";
 
 /** Run by the cron: after SESSION_END, once per local day, cancel every unfilled entry order and flag open positions in
- * the journal. Cancels when TRADING_ENABLED is set (true, or false: switched off still pulls entries) and the account
- * is named; unset only reports. The kill switch and the desk's pause do not stop it: it only pulls entries. The day counts as swept only
+ * the journal. Cancels only when TRADING_ENABLED=true and the account is named; otherwise it only reports and nothing
+ * reaches the firm. The kill switch and the desk's pause do not stop it: it only pulls entries. The day counts as swept only
  * when nothing is left to cancel: after a failed cancel, or a report-only run that left entries resting, the next cron
  * run tries again. */
 /** Local time until which a run after midnight still sweeps the day before. */
@@ -664,6 +665,6 @@ async function sweep(ctx: TradeCtx) {
   }
   const complete = failed.length === 0 && (act || entries.length === 0);
   await ctx.kv.set(SWEEP_KEY, { day, at: new Date(now).toISOString(), complete, journal_entry_id: flagged });
-  return { status: !act ? "report_only" : complete ? "swept" : "partial", day, unfilled_entries: entries.length, ...(catchUp ? { left_for_today: unfilled.length - entries.length } : {}), cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "nothing was cancelled: that needs TRADING_ENABLED set and PROPR_ACCOUNT_ID" }) };
+  return { status: !act ? "report_only" : complete ? "swept" : "partial", day, unfilled_entries: entries.length, ...(catchUp ? { left_for_today: unfilled.length - entries.length } : {}), cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "nothing was cancelled: that needs TRADING_ENABLED=true and PROPR_ACCOUNT_ID" }) };
 }
 

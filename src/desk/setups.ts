@@ -1,7 +1,7 @@
 // The setups log: every entry the desk builds or refuses, one record per account, with what the owner needs to judge it
 // and type it in by hand: entry, size, stop, take-profits, $ risk against the daily limit and the floor, the trigger,
 // the conditions it passed, the invalidation and when it lapses. It is written in every mode, dry included: in dry mode
-// (DESK_DRY=1) this log is the desk's only output, since nothing is recorded in the ledger, pushed or sent to a firm.
+// (TRADING_ENABLED not true) this log is the desk's only output, since nothing is recorded in the ledger, pushed or sent to a firm.
 // The owner reads it on Today and per account (GET /api/setups), the routine reads it (GET /api/v1/setups), and he
 // executes what he likes on the firm's own site. Nothing here places an order.
 //

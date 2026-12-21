@@ -67,8 +67,8 @@ went through are dropped; if all are, the entry goes in at market after the live
 - The read's `size_mult` and the decider's `risk_scale` only shrink risk; nothing raises it above the account policy.
 - Live re-check before routing: no price holds, past the stop skips, more than `SETUP_NEAR_PCT` away from the trigger
   holds, no reward left to the first target skips (a low R:R only shrinks size; no R:R cutoff).
-- `DESK_DRY=1` (the Ample default) sends nothing in any mode; the firm's own flags (`PROPR_LIVE`, `PROPR_API_KEY`,
-  `PROPR_ACCOUNT_ID`) still apply. Those are the owner's to set.
+- `TRADING_ENABLED` not `true` (the Ample default is `false`) sends nothing in any mode; with it on, the firm's key and
+  account (`PROPR_API_KEY`, `PROPR_ACCOUNT_ID`) still apply. Those are the owner's to set.
 
 ## REST
 

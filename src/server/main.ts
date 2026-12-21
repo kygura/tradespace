@@ -66,6 +66,7 @@ import { GradeStore, gradesDbPath } from "../desk/grade-store.ts";
 import { fileMirror, hydrateLedger, type FileMirror } from "./mirror.ts";
 import { LEASE_TTL_DEFAULT_MS, slotLoop, staleLine, Supervisor, type LoopCtx, type LoopSpec } from "./supervisor.ts";
 import { appPassword } from "../app-password.ts";
+import { liveTradingEnabled } from "../orders/state.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -390,7 +391,8 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
         try {
           // The server's own store, whatever its kind: the desk's signal queue sink, routine wakes, setups log, ledger
           // copy (desk:state:<id>) and Propr context all go to it.
-          const d = setupDesk(env, { dry: env.DESK_DRY === "1", kv });
+          // TRADING_ENABLED not true: the desk is dry (setups log only, no ledger ticket, push or firm call).
+          const d = setupDesk(env, { dry: !liveTradingEnabled(env), kv });
           // Only a remote store (Redis) restores the ledger: a local one (file, SQLite) lives on the same persistent
           // disk as the ledger files, so there is nothing newer to bring back.
           if (kv.kind === "redis") {

@@ -76,15 +76,16 @@ const ladder = (over: Partial<Parameters<typeof planOrder>[0]> = {}) =>
   planOrder({ idea: idea({ zone: 67500 }), features: feats(), livePx: 68918, szDecimals: 5, account: acct(), cfg: DEFAULT_EXEC, ...over });
 
 describe("mode", () => {
-  test("dry run unless PROPR_LIVE=true with both key and account id", () => {
+  test("dry run unless TRADING_ENABLED=true with both key and account id", () => {
     expect(resolveMode({}).mode).toBe("dry_run");
     expect(resolveMode({ PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "a" }).mode).toBe("dry_run");
-    expect(resolveMode({ PROPR_LIVE: "true", PROPR_API_KEY: KEY }).mode).toBe("dry_run");
-    expect(resolveMode({ PROPR_LIVE: "1", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "a" }).mode).toBe("dry_run");
-    expect(resolveMode({ PROPR_LIVE: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "a" }).mode).toBe("live");
+    expect(resolveMode({ TRADING_ENABLED: "true", PROPR_API_KEY: KEY }).mode).toBe("dry_run");
+    expect(resolveMode({ TRADING_ENABLED: "false", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "a" }).mode).toBe("dry_run");
+    expect(resolveMode({ PROPR_LIVE: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "a" }).mode).toBe("dry_run");
+    expect(resolveMode({ TRADING_ENABLED: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "a" }).mode).toBe("live");
   });
   test("the kill switch beats the live flag", () => {
-    expect(resolveMode({ PROPR_KILL: "true", PROPR_LIVE: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "a" }).mode).toBe("killed");
+    expect(resolveMode({ PROPR_KILL: "true", TRADING_ENABLED: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "a" }).mode).toBe("killed");
   });
   test("overrides are clamped", () => {
     const c = execConfigFromEnv({ PROPR_RISK_PCT: "5", PROPR_MAX_ENTRIES_PER_DAY: "50", PROPR_MAX_OPEN_POSITIONS: "-3" });
@@ -711,14 +712,14 @@ describe("executor end to end", () => {
 
   test("kill switch: no network at all", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: { PROPR_KILL: "true", PROPR_LIVE: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST" }, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: { PROPR_KILL: "true", TRADING_ENABLED: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST" }, fetch: f, now: NOW });
     expect(e.mode).toBe("killed");
     expect(calls).toHaveLength(0);
     expect(e.decisions.every((d) => d.status === "skipped")).toBe(true);
   });
 
   // Automatic mode for this account; the approval path is tested in test/approvals.test.ts.
-  const LIVE = { PROPR_LIVE: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST", PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: "urn:prp-account:TEST" };
+  const LIVE = { TRADING_ENABLED: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST", PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: "urn:prp-account:TEST" };
 
   test("live: one request per rung, each with its stop and take-profit, key only in the header", async () => {
     const { f, calls } = fakeNet();
@@ -868,16 +869,16 @@ describe("regime limits", () => {
 });
 
 describe("executor through the order gateway", () => {
-  const LIVE = { PROPR_LIVE: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST", PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: "urn:prp-account:TEST" };
+  const LIVE = { TRADING_ENABLED: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST", PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: "urn:prp-account:TEST" };
   const btcOf = (e: Awaited<ReturnType<typeof runExecutor>>) => e.decisions.find((d) => d.coin === "BTC")!;
   const posts = (calls: Call[]) => calls.filter((c) => c.method === "POST" && c.url.includes("propr") && c.url.endsWith("/orders"));
 
-  test("TRADING_ENABLED=false stops it like the kill switch; unset changes nothing", async () => {
+  test("TRADING_ENABLED=false keeps it a dry run: no order is sent", async () => {
     const off = fakeNet();
     const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: { ...LIVE, TRADING_ENABLED: "false" }, fetch: off.f, now: NOW });
-    expect(e.mode).toBe("killed");
-    expect(e.modeReason).toMatch(/TRADING_ENABLED=false/);
-    expect(off.calls.filter((c) => c.url.includes("propr"))).toHaveLength(0);
+    expect(e.mode).toBe("dry_run");
+    expect(e.modeReason).toMatch(/TRADING_ENABLED not true/);
+    expect(posts(off.calls)).toHaveLength(0);
     expect(resolveMode(LIVE).mode).toBe("live");
     expect(resolveMode({ ...LIVE, TRADING_ENABLED: "true" }).mode).toBe("live");
   });

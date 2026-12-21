@@ -154,7 +154,7 @@ describe("scheduled scan job", () => {
     for (const kv of [new NoSettingsKv(), await malformed()]) {
       const { f, calls } = net();
       let executed = false;
-      const env = { ...DESK, CRON_EXECUTE: "true", PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
+      const env = { ...DESK, CRON_EXECUTE: "true", TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
       const res = await runScanJob({ env, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: (async () => ((executed = true), placed)) as never });
       expect(executed).toBe(false);
       expect(res.status).toBe("done");
@@ -177,7 +177,7 @@ describe("scheduled scan job", () => {
       await kv.set("desk:settings", { settings: { paused: true, maxEntriesPerDay: 1 }, updatedAt: new Date(NOW).toISOString() });
       const seen: Array<Record<string, string | undefined>> = [];
       const exec = (async (o: { env: Record<string, string | undefined> }) => (seen.push(o.env), { mode: "killed", modeReason: "x", at: "", decisions: [] })) as never;
-      const res = await runScanJob({ env: { ...where, CRON_EXECUTE: "true", PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" }, kv, fetch: net().f, now: NOW, scanFn: fakeScan([idea()]), executorFn: exec });
+      const res = await runScanJob({ env: { ...where, CRON_EXECUTE: "true", TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" }, kv, fetch: net().f, now: NOW, scanFn: fakeScan([idea()]), executorFn: exec });
       expect(seen).toHaveLength(1);
       expect([seen[0]!.PROPR_KILL, seen[0]!.PROPR_MAX_ENTRIES_PER_DAY]).toEqual(["true", "1"]);
       if (res.status === "done") expect(res.log.join()).not.toContain("feed off");
