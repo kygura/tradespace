@@ -203,9 +203,42 @@ export function parseFredCsv(csv: string, id?: string): Point[] {
   return out;
 }
 
-/** One series per request (several ids return a ZIP). No user-agent header: fredgraph stalls custom ones. */
-export async function fetchFred(f: typeof fetch, id: string, now: Date, days: number, timeoutMs: number = MACRO.timeoutMs): Promise<Point[]> {
-  const url = `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}&cosd=${day(now.getTime() - days * DAY)}`;
+export const FRED_ID = /^[A-Z0-9_]{1,40}$/;
+const fredgraphUrl = (id: string, cosd: string) => `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}&cosd=${cosd}`;
+
+/**
+ * MACRO_FRED_FEED_URL: read FRED through api/fredfeed.ts (a Vercel Function in Frankfurt) instead of fredgraph. FRED's
+ * Akamai edge answers Ample's address with 403 on and off (Dec 2026: the same request flips between 200 and 403 a
+ * minute apart, worse on bursts), so the desk reads the function, which the edge caches for an hour.
+ */
+export const fredFeedUrl = (env: Record<string, string | undefined> = process.env): string | null => env.MACRO_FRED_FEED_URL?.trim() || null;
+
+/**
+ * One series per request (several ids return a ZIP). No user-agent header: fredgraph stalls custom ones. With
+ * `feed` (default MACRO_FRED_FEED_URL) the same CSV comes from the feed function; without it, from fredgraph.
+ */
+export async function fetchFred(
+  f: typeof fetch,
+  id: string,
+  now: Date,
+  days: number,
+  timeoutMs: number = MACRO.timeoutMs,
+  feed: string | null = fredFeedUrl(),
+): Promise<Point[]> {
+  const cosd = day(now.getTime() - days * DAY);
+  if (feed) {
+    const url = `${feed}${feed.includes("?") ? "&" : "?"}id=${encodeURIComponent(id)}&cosd=${cosd}`;
+    // The function already retried FRED; one try here, inside a timeout that covers its own.
+    const points = parseFredCsv(await fetchText(f, url, {}, timeoutMs * 2), id);
+    if (!points.length) throw new FetchError("empty", "no observations in the window");
+    return points;
+  }
+  return fetchFredDirect(f, id, cosd, timeoutMs);
+}
+
+/** fredgraph itself: what the feed function calls. */
+export async function fetchFredDirect(f: typeof fetch, id: string, cosd: string, timeoutMs: number = MACRO.timeoutMs): Promise<Point[]> {
+  const url = fredgraphUrl(id, cosd);
   let csv: string;
   try {
     csv = await fetchText(f, url, {}, timeoutMs);
@@ -219,6 +252,9 @@ export async function fetchFred(f: typeof fetch, id: string, now: Date, days: nu
   if (!points.length) throw new FetchError("empty", "no observations in the window");
   return points;
 }
+
+/** Points back to fredgraph's CSV, for the feed function (parseFredCsv reads it on the other side). */
+export const fredCsv = (id: string, points: Point[]): string => [`observation_date,${id}`, ...points.map((p) => `${p.date},${p.value}`)].join("\n") + "\n";
 
 const YahooChart = z.object({
   chart: z.object({

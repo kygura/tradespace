@@ -10,6 +10,8 @@ import {
   easternToUtc,
   errDetail,
   fetchFred,
+  fredCsv,
+  fredFeedUrl,
   gateConditions,
   gateLines,
   gatePhase,
@@ -221,6 +223,21 @@ describe("collectMacro and macroLines", () => {
     const lines = macroLines(m, after);
     expect(row(lines, "FOMC")).toStartWith("FOMC      next Wed 01-27 19:00Z (49d)");
     expect(row(lines, "calendar")).toBe("calendar  FOMC Wed 12-09 19:00Z (today) · CPI Thu 12-10 13:30Z (1d)");
+  });
+
+  test("fetchFred reads MACRO_FRED_FEED_URL when set, one try, same CSV", async () => {
+    const urls: string[] = [];
+    const feed = (async (url: RequestInfo | URL) => {
+      urls.push(String(url));
+      return new Response(fredCsv("DGS10", parseFredCsv(CSV.DGS10, "DGS10")));
+    }) as typeof fetch;
+    expect(await fetchFred(feed, "DGS10", NOW, 30, 50, "https://x.example/api/fredfeed")).toEqual(parseFredCsv(CSV.DGS10, "DGS10"));
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toStartWith("https://x.example/api/fredfeed?id=DGS10&cosd=");
+    const down = (async (_url: RequestInfo | URL) => new Response("fred 403: HTTP 403\n", { status: 502 })) as typeof fetch;
+    expect(errDetail(await fetchFred(down, "DGS10", NOW, 30, 50, "https://x.example/api/fredfeed").catch((e: unknown) => e))).toBe("HTTP 502");
+    expect(fredFeedUrl({ MACRO_FRED_FEED_URL: " https://x/api/fredfeed " })).toBe("https://x/api/fredfeed");
+    expect(fredFeedUrl({})).toBeNull();
   });
 
   test("fetchFred retries a reset stream once on a fresh connection, never a timeout", async () => {
