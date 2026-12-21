@@ -13,6 +13,14 @@
 //   PROPR_GUARD_ENTRIES  new positions per UTC day per account, default 3 (a ladder on one coin counts once)
 //   PROPR_GUARD_ROOM     room to the floor ÷ this = the most one trade may risk, default 8 ("off" to drop the rule)
 //   PROPR_GUARD_PROBATION  lock after equity falls halfway to the floor, default 2d ("off" to drop the rule)
+//   PROPR_GUARD_UPKEEP   off (default) | on: order upkeep (src/guard/upkeep.ts). On, a trade over its risk cap or over
+//                        the account's open risk is no longer closed outright: one beyond saving is closed, one a
+//                        tighter stop can save gets that stop, and the agent loop reviews it (keep or close)
+//
+// Room to the floor is measured from the closed balance: Propr's `balance` leaves out the margin an isolated position
+// holds (equity is balance + uPnL + that margin), so it is read back as balance + margin, never as cash lost. A close
+// the guard makes (or the agent's close on a review) is not his loss: it starts no cooldown, no coin lock and does not
+// count toward the losing trades of the day. The equity-based day and week stops still see the money.
 //
 // The store (Upstash, shared with everything else) is spared on the 1m cadence: the loop keeps its own state in memory
 // (a GuardMemo, one per run of the loop, so a lease lost and won back starts from the store again) and writes
@@ -25,7 +33,7 @@ import { estimateDayStart } from "../exec/execute.ts";
 import { ulid } from "../exec/ulid.ts";
 import { accountLock } from "../exec/lock.ts";
 import { submitReduce } from "../orders/send.ts";
-import { DD, tierOf } from "../journal/firms.ts";
+import { DAILY_PCT, DD, tierOf } from "../journal/firms.ts";
 import { limitsNow, type GateDoc, type Limits } from "../journal/limits.ts";
 import { toLivePositions, type LivePosition } from "../journal/propr-sync.ts";
 import type { Kv } from "../journal/store.ts";
@@ -33,6 +41,8 @@ import { journalVersion, normalize } from "../journal/store.ts";
 import { planOf } from "../desk/propr-accounts.ts";
 import { parseTimeframe } from "../timeframe.ts";
 import type { Fetch } from "../http.ts";
+import { deskItem, appendItems } from "../watch/queue.ts";
+import { REVIEW_TTL_MS, UPKEEP_KEY, cleanUpkeep, rrOf, upkeepCall, type Room, type Tightened } from "./upkeep.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -45,7 +55,7 @@ const EVENTS_MAX = 200;
 const TOLERANCE = 1.1;
 
 export type GuardMode = "off" | "dry" | "live";
-export type GuardConfig = { mode: GuardMode; everyMin: number; graceMin: number; maxEntries: number; roomLosses: number | null; probationMin: number | null };
+export type GuardConfig = { mode: GuardMode; everyMin: number; graceMin: number; maxEntries: number; roomLosses: number | null; probationMin: number | null; upkeep: boolean };
 
 export function guardMode(env: Env): GuardMode {
   const v = env.PROPR_GUARD?.trim().toLowerCase();
@@ -75,6 +85,7 @@ export function guardConfig(env: Env): GuardConfig {
     maxEntries: int(env, "PROPR_GUARD_ENTRIES", 3)!,
     roomLosses: int(env, "PROPR_GUARD_ROOM", 8, true),
     probationMin: tf(env, "PROPR_GUARD_PROBATION", 2 * 1440, true),
+    upkeep: ["on", "true", "1"].includes(env.PROPR_GUARD_UPKEEP?.trim().toLowerCase() ?? ""),
   };
 }
 
@@ -90,12 +101,16 @@ export type AcctState = {
   probation: { since: string; until: string } | null;
   /** Equity is below the halfway line; probation re-arms only after it climbs back above. */
   belowHalf: boolean;
+  /** Positions the guard closed (key → when): their loss is not his, so no cooldown, coin lock or loss count. */
+  guardClosed?: Record<string, string>;
 };
-export type GuardEvent = { at: string; accountId: string; mode: GuardMode; kind: "close" | "cancel" | "lock"; target: string; reason: string; result: string };
-export type GuardState = { accounts: Record<string, AcctState>; events: GuardEvent[]; done: Record<string, string>; lastRun: string | null; lastNote: string | null };
+export type GuardEvent = { at: string; accountId: string; mode: GuardMode; kind: "close" | "cancel" | "lock" | "tighten" | "verdict"; target: string; reason: string; result: string };
+/** A tightened trade waiting on the agent loop's keep or close (src/guard/upkeep.ts). */
+export type Review = { id: string; accountId: string; key: string; coin: string; side: "long" | "short"; from: number; to: number; at: string; status: "open" | "kept" | "closed" | "gone" | "expired"; verdict?: string };
+export type GuardState = { accounts: Record<string, AcctState>; events: GuardEvent[]; done: Record<string, string>; reviews: Record<string, Review>; lastRun: string | null; lastNote: string | null };
 
-export const emptyGuard = (): GuardState => ({ accounts: {}, events: [], done: {}, lastRun: null, lastNote: null });
-const emptyAcct = (): AcctState => ({ seen: {}, entries: { day: "", keys: [] }, probation: null, belowHalf: false });
+export const emptyGuard = (): GuardState => ({ accounts: {}, events: [], done: {}, reviews: {}, lastRun: null, lastNote: null });
+const emptyAcct = (): AcctState => ({ seen: {}, entries: { day: "", keys: [] }, probation: null, belowHalf: false, guardClosed: {} });
 
 export function cleanGuard(raw: unknown): GuardState {
   const r = (raw && typeof raw === "object" ? raw : {}) as Partial<GuardState>;
@@ -103,6 +118,7 @@ export function cleanGuard(raw: unknown): GuardState {
     accounts: r.accounts && typeof r.accounts === "object" ? r.accounts : {},
     events: Array.isArray(r.events) ? r.events.slice(-EVENTS_MAX) : [],
     done: r.done && typeof r.done === "object" ? r.done : {},
+    reviews: r.reviews && typeof r.reviews === "object" ? r.reviews : {},
     lastRun: r.lastRun ?? null,
     lastNote: r.lastNote ?? null,
   };
@@ -110,12 +126,15 @@ export function cleanGuard(raw: unknown): GuardState {
 
 // ---------------------------------------------------------------------------------------------------------- the checks
 
-export type Loss = { coin: string; at: number; pnl: number };
+/** `key`: the position it closed (Propr's positionId), when the fills carry one. */
+export type Loss = { coin: string; at: number; pnl: number; key?: string };
 export type EntryOrder = { orderId: string; coin: string };
+export type StopOrder = { orderId: string; px: number; qty: number };
 export type AcctView = {
   accountId: string;
   start: number;
   floorPct: number;
+  /** The closed balance: Propr's balance plus the margin isolated positions hold (see the header). */
   balance: number;
   equity: number;
   dayStart: number;
@@ -124,8 +143,13 @@ export type AcctView = {
   entryOrders: EntryOrder[];
   /** Losing trades closed in the last 48h, one per position. */
   losses: Loss[];
+  /** The resting reduce-only stops of each position (by its key), for upkeep to replace. */
+  stops?: Record<string, StopOrder[]>;
 };
-export type Action = { kind: "close"; pos: LivePosition; reason: string } | { kind: "cancel"; order: EntryOrder; reason: string };
+export type Action =
+  | { kind: "close"; pos: LivePosition; reason: string }
+  | { kind: "cancel"; order: EntryOrder; reason: string }
+  | { kind: "tighten"; pos: LivePosition; to: Tightened; reason: string; facts: Record<string, unknown> };
 export type Lock = { reason: string; since: number; until: number; flatten: boolean; coin?: string };
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -139,6 +163,9 @@ const riskOf = (p: LivePosition) => (p.stop == null ? null : p.qty * Math.abs(p.
 /** The locks in force for one account now. Pure. */
 export function locksFor(v: AcctView, s: AcctState, L: Limits, now: number): Lock[] {
   const out: Lock[] = [];
+  // The guard's own closes are not his losses: they start no cooldown, no coin lock and are not counted.
+  const mine = s.guardClosed ?? {};
+  v = { ...v, losses: v.losses.filter((x) => !x.key || !mine[x.key]) };
   const nextReset = midnight(now) + DAY;
   const dayLoss = v.dayStart - v.equity;
   if (dayLoss >= (L.dayLossPct / 100) * v.dayStart) out.push({ reason: `day stop: down ${usd(dayLoss)}, over ${L.dayLossPct}% of the day-start balance`, since: now, until: nextReset, flatten: true });
@@ -203,6 +230,15 @@ export function judge(v: AcctView, s: AcctState, L: Limits, cfg: GuardConfig, no
 
   const floor = v.start * (1 - v.floorPct / 100);
   const room = Math.max(0, v.balance - floor);
+  const rooms: Room = { floor: room, day: Math.max(0, v.balance - v.dayStart * (1 - DAILY_PCT / 100)) };
+  const tightened = new Map<string, Tightened>();
+  // Over a risk cap: closed, or with upkeep on, sorted by upkeepCall (closed when beyond saving, else tightened to fit).
+  const overCap = (p: LivePosition, risk: number, cap: number, why: string) => {
+    if (!cfg.upkeep) return close(p, why);
+    const call = upkeepCall(p, risk, cap, rooms, why);
+    if (call.tier === "cancel") return close(p, call.reason);
+    tightened.set(p.key, call.to);
+  };
   for (const p of v.positions) {
     const m = s.seen[p.key];
     if (p.stop == null) {
@@ -217,25 +253,54 @@ export function judge(v: AcctView, s: AcctState, L: Limits, cfg: GuardConfig, no
     if (cfg.roomLosses != null) caps.push(room / cfg.roomLosses);
     const cap = Math.min(...caps);
     const risk = riskOf(p)!;
-    if (risk > cap * TOLERANCE) close(p, `risks ${usd(risk)} at its stop, cap ${usd(cap)}`);
+    if (risk > cap * TOLERANCE) overCap(p, risk, cap, `risks ${usd(risk)} at its stop, cap ${usd(cap)}`);
   }
 
   // Entries past the day's cap: the latest ones go.
   const over = s.entries.keys.slice(cfg.maxEntries);
   for (const p of v.positions) if (over.includes(p.key)) close(p, `entry ${s.entries.keys.indexOf(p.key) + 1} today (cap ${cfg.maxEntries})`);
 
-  // Open risk across the account: close the newest until it fits.
+  // Open risk across the account, counted at the stops as they will stand (tightened ones at their new stop): the
+  // newest goes (or, with upkeep on, is tightened by the excess) until it fits.
+  const riskNow = (p: LivePosition) => (tightened.has(p.key) ? tightened.get(p.key)!.risk : riskOf(p)!);
   const left = v.positions.filter((p) => !closing.has(p.key) && p.stop != null).sort((a, b) => seenAt(a) - seenAt(b));
-  let open = left.reduce((t, p) => t + riskOf(p)!, 0);
+  let open = left.reduce((t, p) => t + riskNow(p), 0);
   const openCap = (L.openRisk / 100) * v.start;
   while (open > openCap * TOLERANCE && left.length > 1) {
     const p = left.pop()!;
-    open -= riskOf(p)!;
-    close(p, `open risk over ${L.openRisk}% of the account`);
+    const r = riskNow(p);
+    const why = `open risk over ${L.openRisk}% of the account`;
+    open -= r;
+    if (!cfg.upkeep) {
+      tightened.delete(p.key);
+      close(p, why);
+      continue;
+    }
+    const call = upkeepCall(p, r, openCap - open, rooms, why);
+    if (call.tier === "cancel") {
+      tightened.delete(p.key);
+      close(p, call.reason);
+    } else {
+      tightened.set(p.key, call.to);
+      open += call.to.risk;
+    }
+  }
+
+  for (const p of v.positions) {
+    const to = tightened.get(p.key);
+    if (!to || closing.has(p.key)) continue;
+    const risk = riskOf(p)!;
+    actions.push({
+      kind: "tighten",
+      pos: p,
+      to,
+      reason: `risk ${usd(risk)} → ${usd(to.risk)}: stop ${p.stop} → ${to.stop} (${Math.round(to.keep * 100)}% of its distance kept)`,
+      facts: { coin: p.coin, side: p.side, qty: p.qty, entry: p.entry, mark: p.mark, target: p.target, stopFrom: p.stop, stopTo: to.stop, riskFrom: Math.round(risk * 100) / 100, riskTo: Math.round(to.risk * 100) / 100, keep: Math.round(to.keep * 100) / 100, rrFrom: rrOf(p, p.stop!), rrTo: rrOf(p, to.stop), roomFloor: Math.round(rooms.floor), roomDay: Math.round(rooms.day), openRiskCap: Math.round(openCap) },
+    });
   }
 
   const seenOrder = new Set<string>();
-  return { actions: actions.filter((a) => a.kind === "close" || (seenOrder.has(a.order.orderId) ? false : (seenOrder.add(a.order.orderId), true))), locks };
+  return { actions: actions.filter((a) => a.kind !== "cancel" || (seenOrder.has(a.order.orderId) ? false : (seenOrder.add(a.order.orderId), true))), locks };
 }
 
 // --------------------------------------------------------------------------------------------------------- reading Propr
@@ -256,14 +321,14 @@ const timeOf = (f: Record<string, unknown>) => Date.parse(String(f.executedAt ??
 /** Losing closes from fills: realized P&L net of fees summed per position (or per coin within an hour when fills carry
  * no position id), negative ones only. */
 export function lossesFrom(fills: Array<Record<string, unknown>>, now: number): Loss[] {
-  const groups = new Map<string, { coin: string; at: number; pnl: number }>();
+  const groups = new Map<string, Loss>();
   for (const f of fills) {
     const at = timeOf(f);
     const pnl = num(f.realizedPnl);
     if (!Number.isFinite(at) || now - at > 2 * DAY || pnl == null || pnl === 0) continue;
     const coin = String(f.base ?? f.asset ?? "?").toUpperCase();
     const key = f.positionId ? `p:${String(f.positionId)}` : `c:${coin}:${Math.floor(at / HOUR)}`;
-    const g = groups.get(key) ?? { coin, at, pnl: 0 };
+    const g = groups.get(key) ?? { coin, at, pnl: 0, ...(f.positionId ? { key: String(f.positionId) } : {}) };
     g.pnl += pnl - Math.abs(num(f.fee) ?? 0);
     g.at = Math.max(g.at, at);
     groups.set(key, g);
@@ -282,15 +347,20 @@ async function view(client: GuardClient, attempt: Record<string, unknown>, now: 
   // Unknown plan: the strictest floor Propr sells, so room is never overstated.
   const floorPct = plan ? DD[plan as keyof typeof DD] : Math.min(...Object.values(DD));
   const [acct, pos, orders, fills] = await Promise.all([client.account(accountId), client.positions(accountId), client.orders(accountId), client.trades(accountId, Math.min(weekStartMs(now), now - 2 * DAY))]);
-  const balance = first(acct, ["balance"]);
-  if (balance == null) return `account ${accountId}: balance missing, skipped`;
+  const cash = first(acct, ["balance"]);
+  if (cash == null) return `account ${accountId}: balance missing, skipped`;
   const upnl = first(acct, ["totalUnrealizedPnl"]) ?? 0;
   const isoMargin = first(acct, ["isolatedPositionMargin"]) ?? 0;
-  const equity = Math.min(...[first(acct, ["marginBalance", "equity"]), balance + upnl + isoMargin].filter((x): x is number => x != null));
+  const equity = Math.min(...[first(acct, ["marginBalance", "equity"]), cash + upnl + isoMargin].filter((x): x is number => x != null));
+  // Propr's balance leaves out the margin an isolated position holds; the closed balance puts it back (never above
+  // balance + that margin). Room read from the bare balance counted locked margin as money lost: on Dec 21 it left a
+  // "$0 cap" on the 10K and closed an ETH short that fit.
+  const balance = Math.max(cash, Math.min(cash + isoMargin, equity - upnl));
   const realizedWeek = fills.filter((f) => timeOf(f) >= weekStartMs(now)).reduce((t, f) => t + (num(f.realizedPnl) ?? 0) - Math.abs(num(f.fee) ?? 0), 0);
   const entryOrders = orders
     .filter((o) => o.reduceOnly !== true && (o.type === "limit" || o.type === "market") && OPEN_ORDER_STATUSES.includes(String(o.status)) && o.orderId)
     .map((o) => ({ orderId: String(o.orderId), coin: String(o.base ?? o.asset ?? "?").toUpperCase() }));
+  const positions = toLivePositions(pos, orders);
   return {
     accountId,
     start,
@@ -299,10 +369,25 @@ async function view(client: GuardClient, attempt: Record<string, unknown>, now: 
     equity,
     dayStart: estimateDayStart(balance, acct, fills, now),
     weekStart: balance - realizedWeek,
-    positions: toLivePositions(pos, orders),
+    positions,
     entryOrders,
     losses: lossesFrom(fills, now),
+    stops: stopsOf(positions, pos, orders),
   };
+}
+
+/** The resting reduce-only stops of each position, matched as toLivePositions matches them. */
+export function stopsOf(positions: LivePosition[], pos: Array<Record<string, unknown>>, orders: Array<Record<string, unknown>>): Record<string, StopOrder[]> {
+  const out: Record<string, StopOrder[]> = {};
+  const live = orders.filter((o) => o.reduceOnly === true && OPEN_ORDER_STATUSES.includes(String(o.status)) && (o.type === "stop_market" || o.type === "stop_limit") && o.orderId);
+  for (const p of positions) {
+    const raw = pos.find((x) => String(x.positionId ?? "") === p.key);
+    out[p.key] = live
+      .filter((o) => (raw?.positionId && o.positionId === raw.positionId) || (String(o.base ?? o.asset).toUpperCase() === p.coin && o.positionSide === p.side))
+      .map((o) => ({ orderId: String(o.orderId), px: num(o.triggerPrice) ?? num(o.price) ?? NaN, qty: Math.abs(num(o.quantity) ?? 0) }))
+      .filter((o) => Number.isFinite(o.px));
+  }
+  return out;
 }
 
 /** A reduce-only market order that closes the whole position. */
@@ -324,6 +409,31 @@ export function closeRequest(accountId: string, p: LivePosition, now: number): P
     closePosition: true,
   };
 }
+
+/** A reduce-only stop for the whole position at `stop`: upkeep's tightened stop. Placed before the old stops are
+ * cancelled, so the position is never without one. */
+export function stopRequest(accountId: string, p: LivePosition, stop: number, now: number): ProprOrderRequest {
+  return {
+    accountId,
+    intentId: ulid(now, `guard:stop:${accountId}:${p.key}:${stop}`),
+    exchange: "hyperliquid",
+    type: "stop_market",
+    side: p.side === "long" ? "sell" : "buy",
+    positionSide: p.side,
+    productType: "perp",
+    timeInForce: "GTC",
+    asset: p.coin,
+    base: p.coin,
+    quote: "USDC",
+    quantity: String(p.qty),
+    triggerPrice: String(stop),
+    reduceOnly: true,
+    closePosition: false,
+  };
+}
+
+/** The review id for one tightening: the account, the position and the new stop, so a retry finds the same one. */
+export const reviewId = (accountId: string, key: string, stop: number) => `gu_${accountId.replace(/^urn:prp-account:/, "").slice(-8)}_${key.replace(/^urn:prp-position:/, "").slice(-8)}_${stop}`;
 
 // ------------------------------------------------------------------------------------------------------------- one tick
 
@@ -357,6 +467,58 @@ async function gateNow(kv: Kv, memo: GuardMemo, now: number): Promise<GateDoc> {
   return memo.gate;
 }
 
+type TightenAction = Extract<Action, { kind: "tighten" }>;
+
+/** Upkeep's tightening on one position. Dry: recorded once. Live: the new stop goes out first (unless one already rests
+ * at that price: a retry), then every stop farther than it is cancelled, under the account's lock. A failure is
+ * recorded and the next tick tries again (the position still breaks the cap until its farthest stop is gone). */
+async function tighten(d: TickDeps, v: AcctView, a: TightenAction, seen: boolean): Promise<{ result: string; event: boolean; review: boolean }> {
+  if (d.cfg.mode === "dry") {
+    if (!seen) d.log?.(`guard (dry) would tighten ${a.pos.coin} ${a.pos.side}: ${a.reason}`);
+    return { result: "would act (dry)", event: !seen, review: false };
+  }
+  const long = a.pos.side === "long";
+  const stops = v.stops?.[a.pos.key] ?? [];
+  const at = (px: number) => Math.abs(px - a.to.stop) <= Math.abs(a.to.stop) * 1e-9;
+  const farther = stops.filter((o) => !at(o.px) && (long ? o.px < a.to.stop : o.px > a.to.stop));
+  let result: string;
+  try {
+    result = await accountLock(
+      { PROPR_API_URL: d.apiUrl, PROPR_ACCOUNT_ID: v.accountId },
+      async () => {
+        if (!stops.some((o) => at(o.px) && o.qty >= a.pos.qty * 0.99)) await submitReduce(d.client, v.accountId, { orders: [stopRequest(v.accountId, a.pos, a.to.stop, d.now)] });
+        let gone = 0;
+        for (const o of farther) if (await d.client.cancelOrder(v.accountId, o.orderId)) gone++;
+        return `stop moved to ${a.to.stop}${farther.length ? `, ${gone}/${farther.length} old stop(s) cancelled` : ""}`;
+      },
+      { kv: d.kv, reduce: true, log: d.log },
+    );
+  } catch (e) {
+    result = `failed: ${scrub(e instanceof Error ? e.message : String(e))}`;
+  }
+  d.log?.(`guard tighten ${a.pos.coin} ${a.pos.side}: ${a.reason} → ${result}`);
+  const failed = result.startsWith("failed");
+  return { result, event: !seen || failed, review: !failed };
+}
+
+/** A tightened trade goes to the agent loop: a review in the guard's state and a high guard_upkeep item on the signal
+ * queue (it wakes the routine). Once per tightening. */
+async function openReview(d: TickDeps, state: GuardState, v: AcctView, a: TightenAction, now: number): Promise<void> {
+  const id = reviewId(v.accountId, a.pos.key, a.to.stop);
+  if (state.reviews[id]) return;
+  // An earlier review of the same position is settled by this one: the agent judges the stop as it now stands.
+  for (const r of Object.values(state.reviews)) if (r.accountId === v.accountId && r.key === a.pos.key && r.status === "open") r.status = "gone";
+  state.reviews[id] = { id, accountId: v.accountId, key: a.pos.key, coin: a.pos.coin, side: a.pos.side, from: a.pos.stop!, to: a.to.stop, at: iso(now), status: "open" };
+  const f = a.facts;
+  const rr = f.rrTo != null ? `, R:R ${f.rrFrom} → ${f.rrTo}` : "";
+  const text = `Guard tightened ${a.pos.coin} ${a.pos.side} on Propr: stop ${a.pos.stop} → ${a.to.stop}, risk $${Math.round(Number(f.riskFrom))} → $${Math.round(a.to.risk)}${rr}. Keep it or close it? Review ${id}.`;
+  try {
+    await appendItems(d.kv, [deskItem({ kind: "guard_upkeep", severity: "high", coin: a.pos.coin, text, at: iso(now), id, detail: { reviewId: id, accountId: v.accountId, positionKey: a.pos.key, why: a.reason, ...f } })], iso(now));
+  } catch (e) {
+    d.log?.(`guard review ${id}: queue write failed (${scrub(e instanceof Error ? e.message : String(e))}); the stop stands`);
+  }
+}
+
 /** One pass over every tradable Propr account. Returns a short note for the loop's heartbeat. */
 export async function guardTick(d: TickDeps): Promise<string> {
   const { kv, client, cfg, now } = d;
@@ -378,8 +540,29 @@ export async function guardTick(d: TickDeps): Promise<string> {
       continue;
     }
     const s = (state.accounts[v.accountId] ??= emptyAcct());
+    s.guardClosed ??= {};
     remember(v, s, cfg, now);
     const { actions, locks } = judge(v, s, L, cfg, now);
+    // The agent loop's answers on this account's open reviews: a close goes out with this tick's actions.
+    const open = Object.values(state.reviews).filter((r) => r.accountId === v.accountId && r.status === "open");
+    if (open.length) {
+      const live = new Map(v.positions.map((p) => [p.key, p]));
+      const doc = cleanUpkeep(await kv.get(UPKEEP_KEY));
+      for (const r of open) {
+        const p = live.get(r.key);
+        const ans = doc.verdicts[r.id];
+        if (!p) r.status = "gone";
+        else if (ans?.verdict === "close") {
+          r.status = "closed";
+          r.verdict = ans.reason;
+          if (!actions.some((a) => a.kind === "close" && a.pos.key === p.key)) actions.push({ kind: "close", pos: p, reason: `agent's review: ${ans.reason}` });
+        } else if (ans?.verdict === "keep") {
+          r.status = "kept";
+          r.verdict = ans.reason;
+          state.events.push({ at: iso(now), accountId: v.accountId, mode: cfg.mode, kind: "verdict", target: `${r.coin} ${r.side}`, reason: ans.reason, result: `kept at ${r.to}` });
+        } else if (now - Date.parse(r.at) > REVIEW_TTL_MS) r.status = "expired";
+      }
+    }
     for (const lk of locks) {
       const key = `${v.accountId}:lock:${lk.reason.split(":")[0]}:${lk.until}`;
       if (state.done[key]) continue;
@@ -387,8 +570,16 @@ export async function guardTick(d: TickDeps): Promise<string> {
       state.events.push({ at: iso(now), accountId: v.accountId, mode: cfg.mode, kind: "lock", target: lk.coin ?? "account", reason: lk.reason, result: `until ${iso(lk.until).slice(0, 16)}Z` });
     }
     for (const a of actions) {
-      const target = a.kind === "close" ? `${a.pos.coin} ${a.pos.side}` : `${a.order.coin} order ${a.order.orderId}`;
-      const key = `${v.accountId}:${a.kind}:${a.kind === "close" ? a.pos.key : a.order.orderId}`;
+      const target = a.kind === "cancel" ? `${a.order.coin} order ${a.order.orderId}` : `${a.pos.coin} ${a.pos.side}`;
+      const key = `${v.accountId}:${a.kind}:${a.kind === "cancel" ? a.order.orderId : a.kind === "tighten" ? `${a.pos.key}:${a.to.stop}` : a.pos.key}`;
+      if (a.kind === "tighten") {
+        const res = await tighten(d, v, a, state.done[key] != null);
+        if (res.event) state.events.push({ at: iso(now), accountId: v.accountId, mode: cfg.mode, kind: "tighten", target, reason: a.reason, result: res.result });
+        if (res.review) await openReview(d, state, v, a, now);
+        state.done[key] ??= iso(now);
+        if (res.event) acted++;
+        continue;
+      }
       if (cfg.mode === "dry") {
         if (state.done[key]) continue;
         state.done[key] = iso(now);
@@ -403,6 +594,8 @@ export async function guardTick(d: TickDeps): Promise<string> {
           // Through the order gateway's reduce lane, under the account's lock (src/orders/send.ts, src/exec/lock.ts).
           const sent = await accountLock({ PROPR_API_URL: d.apiUrl, PROPR_ACCOUNT_ID: v.accountId }, () => submitReduce(client, v.accountId, { orders: [closeRequest(v.accountId, a.pos, now)] }), { kv, reduce: true, log: d.log });
           result = sent.reconciled ? "closed (the send errored, Propr has the order)" : "closed";
+          // Its loss, if any, is the guard's, not his: no cooldown, coin lock or loss count from it (locksFor).
+          s.guardClosed[a.pos.key] = iso(now);
         } else result = (await client.cancelOrder(v.accountId, a.order.orderId)) ? "cancelled" : "already gone";
       } catch (e) {
         result = `failed: ${scrub(e instanceof Error ? e.message : String(e))}`;
@@ -414,8 +607,11 @@ export async function guardTick(d: TickDeps): Promise<string> {
       acted++;
     }
   }
-  // Forget dedupe keys older than a week, accounts Propr no longer lists.
+  // Forget dedupe keys older than a week, guard closes older than the 48h of losses read, settled reviews after a
+  // week, accounts Propr no longer lists.
   for (const [k, t] of Object.entries(state.done)) if (now - Date.parse(t) > 7 * DAY) delete state.done[k];
+  for (const a of Object.values(state.accounts)) for (const [k, t] of Object.entries(a.guardClosed ?? {})) if (now - Date.parse(t) > 3 * DAY) delete a.guardClosed![k];
+  for (const [k, r] of Object.entries(state.reviews)) if (r.status !== "open" && now - Date.parse(r.at) > 7 * DAY) delete state.reviews[k];
   const ids = new Set(attempts.map((a) => String(a.accountId)));
   for (const k of Object.keys(state.accounts)) if (!ids.has(k)) delete state.accounts[k];
   state.events = state.events.slice(-EVENTS_MAX);
