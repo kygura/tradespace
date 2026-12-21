@@ -339,6 +339,11 @@
       "at": "2026-12-21T20:05:00Z",
       "odds": 0.16,
       "note": "Wire 19:48Z (Google News): 'BitGo Unveils Post-Quantum Security Roadmap to Protect Bitcoin Assets by 2027' (FF News). One search: the dated BitGo material is its July 9 2026 quantum-risk tooling for UTXO wallets (scoring, UTXO selection, remediation; Business Wire), which BitGo says is no substitute for a protocol upgrade and that no quantum computer can break Bitcoin today; no 2027 BitGo milestones found, so likely a re-run. Not an attack and not a Coinbase-tagged transfer, so not a tell. pricedIn BTC -0.01% px, -2.3% OI since 19Z. Odds kept."
+    },
+    {
+      "at": "2026-12-21T20:35:00Z",
+      "odds": 0.16,
+      "note": "Wire 20:11Z (Google News): 'Michael Saylor Warns a Panicked Post-Quantum Upgrade Could Endanger Bitcoin' (Cryptonews.net). One search: the dated material is Saylor's Dec 6-8 posts (The Block Dec 6: existing cryptography secure, no protocol change needed today; 'Quantum Panic' Dec 8), so likely a re-run. Commentary, not an attack and not a Coinbase-tagged transfer, so not a tell. pricedIn BTC -0.35% px, -1.27% OI since 20Z. Odds kept."
     }
   ]
 }
