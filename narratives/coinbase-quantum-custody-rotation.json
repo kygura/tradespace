@@ -309,6 +309,11 @@
       "at": "2026-12-21T16:00:00Z",
       "note": "Wire 15:45Z (Bitcoin Magazine via Google News): 'Bitwise says quantum-resistant Bitcoin odds hit 60%'. One search: no Bitwise source for 60%; Polymarket priced a quantum-resistant upgrade by end-2028 at about 67% on Dec 8, and Bitwise's CIO frames finished upgrades as bullish (The Block, Dec 10). Upgrade-odds commentary, not an attack and not a Coinbase-tagged transfer, so not a tell. The 15:35Z CoinGape 'below $40K' piece is a price-prediction explainer. pricedIn BTC +0.26%, OI +3.9% since 15Z: nothing priced against BTC. Odds unchanged.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-21T16:30:00Z",
+      "odds": 0.16,
+      "note": "Wire 16:03Z-16:18Z: Anchorage Digital post-quantum BTC vault test (Crypto Briefing, CoinEdition: proof of concept on mainnet, one-time hash signatures with HSM, dev hardware, not production-ready); ESET explainer; Coinbase 92% and Bitwise 60% re-runs. Custody hardening, not a rotation tell; BTC -0.21% px, -0.26% OI since 16:00. Odds kept."
     }
   ]
 }
