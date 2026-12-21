@@ -290,7 +290,7 @@ describe("agent ladders under the executor's account guards", () => {
     expect(reasons(lad.body)).toMatch(/kill switch/);
     expect(net.posts()).toHaveLength(0);
     const acct = (await (await call("/api/v1/propr/account", tradeKey)).json()) as { guards: Record<string, unknown> };
-    expect(acct.guards).toMatchObject({ trading_enabled: false, live_orders_allowed: false, max_entries_per_day: 2, max_open_positions: 2 });
+    expect(acct.guards).toMatchObject({ trading_enabled: true, kill_switch: true, live_orders_allowed: false, max_entries_per_day: 2, max_open_positions: 2 });
   });
 });
 
@@ -311,7 +311,6 @@ describe("the kill switch, the desk's pause and an unreadable settings store sto
     ["PROPR_KILL=true", { PROPR_KILL: "true" }, async () => new MemoryKv(), 422],
     ["the desk's pause", {}, paused, 422],
     ["unreadable desk settings", {}, async () => new NoSettingsKv(), 502],
-    ["TRADING_ENABLED=false", { TRADING_ENABLED: "false" }, async () => new MemoryKv(), 422],
   ];
   for (const [name, extra, store, ladderStatus] of cases) {
     test(`${name}: ladders are refused, dry runs too; cancel, close and the account read still work`, async () => {
@@ -320,7 +319,7 @@ describe("the kill switch, the desk's pause and an unreadable settings store sto
       for (const dry_run of [true, false]) {
         const lad = await post("/api/v1/propr/ladder", solLadder({ dry_run }));
         expect([dry_run, lad.status]).toEqual([dry_run, ladderStatus]);
-        expect(JSON.stringify(lad.body)).toMatch(ladderStatus === 502 ? /Storage error/ : extra.TRADING_ENABLED ? /switched off/ : /kill switch/);
+        expect(JSON.stringify(lad.body)).toMatch(ladderStatus === 502 ? /Storage error/ : /kill switch/);
       }
       expect(net.sent.filter((s) => s.url.includes("propr.xyz"))).toHaveLength(0);
 
@@ -381,6 +380,18 @@ describe("the kill switch, the desk's pause and an unreadable settings store sto
     // Halted on top of unset is still unarmed: no live close.
     const halted = await setup({ ...LIVE_ENV, TRADING_ENABLED: undefined, PROPR_KILL: "true" }, venue());
     expect((await halted.post("/api/v1/propr/close", { symbol: "ETH", dry_run: false })).status).toBe(409);
+  });
+  test("TRADING_ENABLED=false sends nothing: no live cancel or close, and the session-end sweep only reports", async () => {
+    const net = venue();
+    const off = await setup({ ...LIVE_ENV, TRADING_ENABLED: "false", SESSION_END: "09:00", CRON_SECRET: "cs" }, net);
+    expect((await off.post("/api/v1/propr/cancel", { symbol: "BTC", dry_run: false })).status).toBe(409);
+    expect((await off.post("/api/v1/propr/close", { symbol: "ETH", dry_run: false })).status).toBe(409);
+    expect((await off.post("/api/v1/propr/cancel", { symbol: "BTC" })).body.status).toBe("dry_run");
+    const r = await off.app(new Request("https://desk.example/api/server?__path=/api/cron/session-end", { headers: { authorization: "Bearer cs" } }));
+    const body = (await r.json()) as Record<string, any>;
+    expect([r.status, body.status, body.cancelled]).toEqual([200, "report_only", []]);
+    expect(net.orders.find((o) => o.orderId === "E1")!.status).toBe("open");
+    expect(net.posts()).toHaveLength(0);
   });
 });
 
@@ -450,7 +461,7 @@ describe("concurrent ladders cannot each pass an aggregate guard", () => {
     const f = (async (input: RequestInfo | URL, init?: RequestInit) =>
       String(input).includes("hyperliquid") && String(init?.body ?? "").includes("allMids") ? new Response(JSON.stringify({ BTC: "68930" })) : net.f(input, init)) as typeof fetch;
     // The executor's automatic mode, as the desk saves it for this account (approval would only propose).
-    const env = { ...LIVE_ENV, PROPR_LIVE: "true", PROPR_MAX_ENTRIES_PER_DAY: "1", PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: ACCOUNT };
+    const env = { ...LIVE_ENV, TRADING_ENABLED: "true", PROPR_MAX_ENTRIES_PER_DAY: "1", PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: ACCOUNT };
     const { post, kv } = await setup(env, { ...net, f });
     const feats = { mark: 68918, ret4hPct: -0.9, ret24hPct: -4.1, ret4hZ: -1.7, ret24hZ: -3.0, rangeZ: -5.0, range72h: { lo: 66000, hi: 76000, mid: 73500 }, hi24h: 72000, lo24h: 67500, atr1h: 600, fundingApr: 11, fundingZ: 0, fundingSpreadApr: null, oiChg4h: 0.006, oiChg24h: -0.055, oiChg4hZ: null, oiSource: "okx", regime: "long_liquidation", dayVolumeUsd: 3e9, oiUsd: 2e9 } as Features;
     const idea: Idea = { coin: "BTC", side: "long", setup: "fade_extension", thesis: "", entry: 68918, stop: 67116, target: 73500, rr: 2.54, invalidation: "", signals: [{ kind: "price_deviation", source: "price", z: -5.0, text: "" }], score: 6.34 };

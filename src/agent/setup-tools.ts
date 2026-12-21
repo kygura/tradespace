@@ -197,7 +197,7 @@ export const SETUP_TOOLS: Tool[] = [
   {
     name: "desk_mode_set",
     title: "Set an account's mode",
-    description: "dry (default: log only) or approve (Propr approval queue, Breakout phone ticket). auto (Propr sends on a take, behind the desk's guards, DESK_DRY and the firm's live flags) is switched on only from his signed-in desk page. trade:execute only.",
+    description: "dry (default: log only) or approve (Propr approval queue, Breakout phone ticket). auto (Propr sends on a take, behind the desk's guards and TRADING_ENABLED) is switched on only from his signed-in desk page. trade:execute only.",
     scope: "trade:execute",
     readOnly: false,
     inputSchema: { type: "object", properties: { account: { type: "string", description: "Desk account id (setups_inbox lists them)." }, mode: { type: "string", enum: [...ACCOUNT_MODES] } }, required: ["account", "mode"], additionalProperties: false },

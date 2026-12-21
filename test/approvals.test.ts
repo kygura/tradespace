@@ -13,7 +13,7 @@ import type { Features, Idea, Report } from "../src/types.ts";
 
 const ACCT = "urn:prp-account:TEST";
 const KEY = "pk_live_TESTKEY_never_print_me";
-const LIVE = { PROPR_LIVE: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: ACCT };
+const LIVE = { TRADING_ENABLED: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: ACCT };
 const PASSWORD = "owner-password";
 const AGENT_KEY = "k".repeat(16) + "0123456789abcdef";
 
@@ -227,7 +227,7 @@ describe("desk: approve, reject, switch mode (owner session only)", () => {
     expect(off.body.settings.settings).toEqual({ riskPct: 0.4 });
     expect((await call("/api/propr/proposals", { auth: basic })).body.tradeMode).toBe("approval");
     // Without PROPR_ACCOUNT_ID there is no account to bind it to: refused.
-    const app = createApp({ env: { PROPR_LIVE: "true", PROPR_API_KEY: KEY, APP_PASSWORD: PASSWORD }, journal: new Journal(new MemoryKv()) });
+    const app = createApp({ env: { TRADING_ENABLED: "true", PROPR_API_KEY: KEY, APP_PASSWORD: PASSWORD }, journal: new Journal(new MemoryKv()) });
     const r = await app(new Request("https://desk.example/api/desk-settings", { method: "PUT", headers: { authorization: basic }, body: JSON.stringify({ tradeMode: "auto" }) }));
     expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([400, expect.stringContaining("PROPR_ACCOUNT_ID")]);
   });

@@ -29,17 +29,17 @@ describe("page settings", () => {
   });
 
   test("the page never turns live on, never unkills, can pause", () => {
-    const repo = { PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a", PROPR_KILL: "true", PROPR_RISK_PCT: "0.5" };
-    const sneaky = { PROPR_LIVE: "false", PROPR_KILL: "false", PROPR_API_KEY: "x", PROPR_RISK_PCT: "0.8" };
+    const repo = { TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a", PROPR_KILL: "true", PROPR_RISK_PCT: "0.5" };
+    const sneaky = { TRADING_ENABLED: "false", PROPR_KILL: "false", PROPR_API_KEY: "x", PROPR_RISK_PCT: "0.8" };
     const m = mergeSettings(repo, sneaky);
-    expect(m.PROPR_LIVE).toBe("true");
+    expect(m.TRADING_ENABLED).toBe("true");
     expect(m.PROPR_API_KEY).toBe("k");
     expect(m.PROPR_KILL).toBe("true");
     expect(m.PROPR_RISK_PCT).toBe("0.8");
-    const paused = mergeSettings({ PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" }, settingsToEnv({ paused: true }));
+    const paused = mergeSettings({ TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" }, settingsToEnv({ paused: true }));
     expect(resolveMode(paused).mode).toBe("killed");
     // A live flag never comes from the page.
-    expect(resolveMode(mergeSettings({}, { PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" })).mode).toBe("dry_run");
+    expect(resolveMode(mergeSettings({}, { TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" })).mode).toBe("dry_run");
   });
 
   test("the executor reads the page's values", () => {
@@ -57,7 +57,7 @@ describe("page settings", () => {
   });
 
   test("the executor gets no env when the saved settings cannot be read (the pause would be lost)", async () => {
-    const repo = { PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
+    const repo = { TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
     const kv = new MemoryKv();
     await kv.set("desk:settings", { settings: { paused: true, leverage: 2 }, updatedAt: "2026-11-14T18:00:00Z" });
     const ok = await executorSettings(repo, kv);
@@ -68,11 +68,11 @@ describe("page settings", () => {
     expect(s.env).toBeNull();
     expect(s.note).toContain("settings unreadable");
     // Nothing is saved anywhere: the repo's own variables are the settings.
-    expect((await executorSettings({ PROPR_RISK_PCT: "0.5" }, new MemoryKv())).env).toEqual({ PROPR_RISK_PCT: "0.5", PROPR_LIVE: undefined, PROPR_API_KEY: undefined, PROPR_ACCOUNT_ID: undefined, PROPR_API_URL: undefined });
+    expect((await executorSettings({ PROPR_RISK_PCT: "0.5" }, new MemoryKv())).env).toEqual({ PROPR_RISK_PCT: "0.5", TRADING_ENABLED: undefined, PROPR_API_KEY: undefined, PROPR_ACCOUNT_ID: undefined, PROPR_API_URL: undefined });
   });
 
   describe("the desk's own store, whatever host or kind it is", () => {
-    const repo = { PROPR_LIVE: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
+    const repo = { TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
     const withDoc = async (doc: unknown) => {
       const kv = new MemoryKv();
       await kv.set("desk:settings", doc);

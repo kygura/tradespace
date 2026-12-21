@@ -8,7 +8,7 @@ from the Propr paper competition (indices, gold, oil, ranking by P&L) to crypto 
 2. Pass, withdraw the profit as USDC, buy **Propr** evaluations with it (`bun run desk path`).
 3. Propr has an API. A Propr account is a line in `radar/desk-accounts.json` with `"broker": "propr"`; switching it on is a
    config change (`"enabled": true`), no code change. Orders go through the repo's Propr agent path (`src/core/propr.ts`) and its order gateway (`src/orders/gateway.ts`: his journal limits before every entry),
-   dry run unless `PROPR_LIVE` says otherwise.
+   dry run unless `TRADING_ENABLED=true`.
 
 Passing matters more than profit size: a breached daily limit or drawdown floor ends the account; a slow week costs nothing.
 
@@ -48,7 +48,7 @@ ledger's positions (what the owner reported). Each key waits `DESK_POSITION_ALER
 again; a moved stop is a new key. The keys sent, and the upkeep alerts' "sent once" keys, are kept in `alerts.json` in
 the state dir, so a restart resends nothing.
 
-**Dry mode** (`DESK_DRY=1`) still sends the alerts about positions already open and the account's room: no stop, near
+**Dry mode** (`TRADING_ENABLED` not `true`) still sends the alerts about positions already open and the account's room: no stop, near
 the stop, stop or target crossed, room under the buffer, target reached. The owner placed those positions, and an alert
 is not an order. Only the alerts about the desk's own tickets (an expired ticket) stay in the journal, marked
 `(dry: not sent)`. `--once` reads nothing at Propr and sends and writes nothing.
@@ -132,7 +132,7 @@ balance, R:R, the room to the daily limit and to the floor before it and the ris
 signal, when, at what price, when the routine took it), the reason, the invalidation, the checks it passed, warnings and
 when it lapses. A refusal before any account (no price, a guard) is one record with no account.
 
-It is written in every mode. With `DESK_DRY=1` (the Ample default) it is the desk's only output: the owner reads it on
+It is written in every mode. With `TRADING_ENABLED=false` (the Ample default) it is the desk's only output: the owner reads it on
 Today and per firm on Accounts, copies a ticket as text (for the order form or a chat with Claude) or opens it in the
 Journal's plan form, and places what he wants by hand. The routine reads it with `GET /api/v1/setups`
 (`account`, `status`, `limit`) to talk a setup over. `GET /api/setups` is the web app's read.
@@ -219,7 +219,7 @@ Since 13 Dec 2026 the `propr` block's `fromApi` is on and the Propr 10K Pro (Pro
 `/data/secrets/secrets.enc` (`src/server/secrets.ts`). From 8 to 13 Dec it was listed by hand as `propr-10k-pro` with the
 `propr-eval` profile (manual broker, rules from platform `propr` and plan `pro`); the loader refuses a hand-listed Propr
 account while `fromApi` is on, since the API would list the same account again. Either way the broker stays manual and
-dry while `DESK_DRY=1`.
+dry while `TRADING_ENABLED` is not `true`.
 
 With `fromApi` on, Propr accounts are not written into `radar/desk-accounts.json`. With `PROPR_API_KEY` set, the desk reads every active
 challenge and funded account the key can see (`GET /challenge-attempts`, then `GET /accounts/{id}` for the balance), at
@@ -232,12 +232,10 @@ accounts can never place, change or cancel an order. Each account gets:
 - **policy** from the `propr` block of `radar/desk-accounts.json` (0.5% a trade, 2 open, full size from R:R 2, shrinking smoothly toward zero under it with no cutoff);
 - **balance** read now; it replaces the ledger's figures while the account is flat.
 
-An account the API stops listing is disabled. In dry mode (`DESK_DRY=1`) its setups go to the setups log like any other
-account's and nothing is sent. Outside dry mode the Propr broker stays a **dry run** until `PROPR_LIVE=true` and
-`TRADING_ENABLED=true`, and the account's trade mode decides the rest: in **Ask me first** (the default) each ladder
+An account the API stops listing is disabled. While `TRADING_ENABLED` is not `true` (dry mode) its setups go to the setups
+log like any other account's and nothing is sent. With `TRADING_ENABLED=true` the account's trade mode decides the rest: in **Ask me first** (the default) each ladder
 waits in the desk's **Orders to approve**; only **Automatic**, switched on for that account on the desk, sends. The kill
-switch (`PROPR_KILL`, the desk's pause) and `TRADING_ENABLED=false` refuse entries but not closes or cancels, which
-still go out live (see README, "Trading state"). Stop moves and partial reduces have no Propr API path here: they
+switch (`PROPR_KILL`, the desk's pause) refuses entries but not closes or cancels, which still go out live (see README, "Trading state"). Stop moves and partial reduces have no Propr API path here: they
 go to the phone like a Breakout ticket. Each account reads and trades its own Propr id; `PROPR_ACCOUNT_ID` is no longer
 needed by the desk.
 
@@ -282,7 +280,7 @@ How the thesis fits with the HTF and LTF documents: propr-desk had one `THESIS.m
 | `DESK_STATE_DIR` | `state/desk` | Ledger, `journal.md`, `THESIS.md`, `spend.json`. Keep it outside the checkout on a host. |
 | `DESK_ACCOUNTS_PATH` | `radar/desk-accounts.json` | |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | — | The desk's store: tickets and breaches go on the signal queue (the owner's one channel), watch signals come back as radar input, ledger states are mirrored. Without it alerts stay on the console. |
-| `DESK_DRY` | — | `1`: the loop runs in full (routine wakes, each take handled once, the journal) and every setup goes to the setups log, but no ticket is recorded in the ledger, pushed or sent to a firm. Alerts about open positions and the account's room still go out (see "Position alerts"). `--once` writes nothing at all. |
+| `TRADING_ENABLED` | — | Not `true` (the Ample default is `false`): dry mode. The loop runs in full (routine wakes, each take handled once, the journal) and every setup goes to the setups log, but no ticket is recorded in the ledger, pushed or sent to a firm. Alerts about open positions and the account's room still go out (see "Position alerts"). `true`: tickets are recorded and Propr accounts trade by their mode. `--once` writes nothing at all. Replaces `DESK_DRY`. |
 | `PROPR_API_KEY` | — | Secret. Lets the desk list the Propr accounts and read their balances (GETs only). Without it no Propr account is on the desk. Never printed; scrubbed from every error. |
 | `DESK_POSITION_ALERT_COOLDOWN`, `DESK_PROPR_ORDERS_EVERY` | 3h, 5m | Position alerts: the gap before the same alert (same position, same stop) is sent again, and how often Propr's orders are re-read for the stops while the positions stay the same (timeframes). |
 | `PROPR_PLAN` | — | `classic`, `pro` or `turbo`: the plan for a Propr account whose challenge name doesn't say. Unset: the strictest floor. |
@@ -297,7 +295,7 @@ How the thesis fits with the HTF and LTF documents: propr-desk had one `THESIS.m
 | `DESK_FRAMES_EVERY` | 5m | How often the poll re-reads the HTF / LTF documents the routine writes (a timeframe). They change at most once per frame cadence, so a re-read every 1m poll only spent store bandwidth. |
 | `DESK_CHASE_SLIP_PCT`, `DESK_CHASE_MAX_PCT`, `DESK_CHASE_MAX_TIME` | 0.05, 0.4, 20m | Chase entries: how far through the mid the limit sits, how far price may run from the first chase price, and how long a chase lasts (a timeframe such as `15m` or `1h`). |
 | `DESK_APPROACH_ATR`, `DESK_SOFT_PERSIST`, `DESK_SOFT_COOLDOWN`, `DESK_SESSION_REACT_AFTER` | 0.5, 1, 30m, 30m | Wake tuning starting points: level approaches within this many ATR, how many polls a soft trigger must hold, the gap between two soft wakes, and the delay of a session-open reaction wake. The decider may move them twice per UTC day within fixed bounds (`tune_wakes`). |
-| `PROPR_*`, `TRADING_ENABLED` | — | Only for a Propr account: see above and README, "Propr executor". |
+| `PROPR_*` | — | Only for a Propr account: see above and README, "Propr executor". |
 
 ## Running it
 
@@ -326,7 +324,7 @@ To ship a change: push it, then `ample_workspace_create` with `from_app` (or imp
 Env values set on an earlier deploy stay set (Ample warns the `secret = true` ones will be unset; on 7 Dec they were
 not), so pass only what changes: `KV_REST_API_URL`, `KV_REST_API_TOKEN`, `ANTHROPIC_API_KEY` (empty means rules-only),
 `PUBLIC_URL=https://pedqpq3xjnzx.ample.run` (Ample does not set it; without it the self-ping is off and the server
-can pause), `DESK_DRY` (`1`: setups go to the setups log only, nothing recorded, pushed or sent). Check the process env afterwards. Ample starts the new release next to the old one and then switches,
+can pause), `TRADING_ENABLED` (kept in `ample.toml`; not `true`: setups go to the setups log only, nothing recorded, pushed or sent). Check the process env afterwards. Ample starts the new release next to the old one and then switches,
 so check afterwards that exactly one `bun run src/desk/cli.ts` process is running and that the log shows
 `desk: ... | LLM (...)`.
 

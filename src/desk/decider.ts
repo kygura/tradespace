@@ -23,7 +23,7 @@
 // (skip) or a hold, all written to Upstash before the trigger. The routine never sends anything.
 //
 // Whatever the decider says, a take still goes through the desk's guards and sizing (proposeOpen) and each account's
-// mode, and nothing reaches a firm unless DESK_DRY is off and the firm's own live flags are on.
+// mode, and nothing reaches a firm unless TRADING_ENABLED=true and the firm's key and account are set.
 import { readFileSync } from "node:fs";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";

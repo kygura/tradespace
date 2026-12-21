@@ -4,7 +4,7 @@
 // take through proposeOpen, the one path every entry takes: the guards, sizing per enabled account under its firm's
 // rules (daily room, floor, R:R after fees, fixed leverage, hedge ban, entries per day) and a ticket per account, which
 // the manual broker puts on the queue as a `manual_order` for the owner's phone. The routine decides; code sizes and
-// refuses. Nothing here places an order at Breakout (no API); a Propr account follows its broker and PROPR_LIVE.
+// refuses. Nothing here places an order at Breakout (no API); a Propr account follows its broker and TRADING_ENABLED.
 import type { VerdictRecord } from "../verdicts/record.ts";
 import type { OpenIn } from "./tools.ts";
 

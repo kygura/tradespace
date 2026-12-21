@@ -457,7 +457,7 @@ describe("the desk on the server's own store", () => {
     const dir = mkdtempSync(join(tmpdir(), "server-desk-"));
     const accounts = join(dir, "accounts.json");
     copyFileSync("radar/desk-accounts.json", accounts);
-    const s = buildServer({ SERVER_LOOPS: "desk", SERVER_LEASES: "off", CHAIN: "off", DESK_DRY: "1", DESK_DECIDER: "routine", JOURNAL_DATA: join(dir, "journal.json"), DESK_STATE_DIR: join(dir, "desk"), DESK_ACCOUNTS_PATH: accounts, SERVER_STATIC_DIR: join(dir, "none") }, { log: quiet });
+    const s = buildServer({ SERVER_LOOPS: "desk", SERVER_LEASES: "off", CHAIN: "off", DESK_DECIDER: "routine", JOURNAL_DATA: join(dir, "journal.json"), DESK_STATE_DIR: join(dir, "desk"), DESK_ACCOUNTS_PATH: accounts, SERVER_STATIC_DIR: join(dir, "none") }, { log: quiet });
     expect(s.kv.kind).toBe("file");
     expect(s.mirror).toBeNull();
     await s.start();
