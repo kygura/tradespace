@@ -359,6 +359,11 @@
       "at": "2026-12-21T22:40:00Z",
       "note": "Wire 22:31Z (Crypto Economy via Google News): 'Coinbase Plans Quantum-Resistant Upgrade to Protect Bitcoin Holdings'. One search: a re-run of the Dec 10 roadmap (cold storage quantum-resistant by Jan 19, 85% by Feb 28; Decrypt, Cointelegraph), no schedule change and no Coinbase-tagged transfer reported, so not a tell. pricedIn BTC +0.22% px, +0.61% OI since 22Z; BTC 45,044 (HL). Odds unchanged.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-21T23:15:00Z",
+      "odds": 0.16,
+      "note": "Wire 23:01Z (Cryptonews.net via Google News): \"Bitwise Says Quantum Progress Lifts Odds of Bitcoin Upgrade in 2027 to Record 60%\". One search: no dated source gives a 60% Bitwise figure; Polymarket end-2027 fork odds were 28-34% in early December, end-2028 about 67%; Bitwise CIO Hougan (The Block Dec 10) argued upgrades could be bullish. Upgrade commentary, not an attack and not a Coinbase-tagged transfer, so not a tell. pricedIn BTC -0.24% px, -0.46% OI since 23Z; HL funding back to +1.8% APR from -7%, so the crowded-shorts flag has eased. Odds kept."
     }
   ]
 }
