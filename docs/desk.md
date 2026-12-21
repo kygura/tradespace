@@ -54,6 +54,11 @@ ledger's positions (what the owner reported). Each key waits `DESK_POSITION_ALER
 again; a moved stop is a new key. The keys sent, and the upkeep alerts' "sent once" keys, are kept in `alerts.json` in
 the state dir, so a restart resends nothing.
 
+**Room on a Propr account** is the equity Propr reports, less what its open positions and resting entries lose at their
+stops, less the floor. Propr's `balance` leaves out the margin an isolated position locks, so it is never used bare
+(`proprFigures`, src/exec/propr.ts). Positions the owner opened by hand count for room, free margin, the open-trade cap
+and the hedge ban; one without a stop means no new ticket.
+
 **Dry mode** (`TRADING_ENABLED` not `true`) still sends the alerts about positions already open and the account's room: no stop, near
 the stop, stop or target crossed, room under the buffer, target reached. The owner placed those positions, and an alert
 is not an order. Only the alerts about the desk's own tickets (an expired ticket) stay in the journal, marked

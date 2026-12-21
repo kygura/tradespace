@@ -29,7 +29,7 @@ function setup(o: { dry?: boolean; env?: Record<string, string>; propr?: Partial
     placeLadder: fake("ladder", { status: "dry_run", mode: "dry_run", reasons: [], requests: [{}], account: {}, market: {}, plan: null }),
     proprClose: fake("close", { status: "dry_run" }),
     proprCancel: fake("cancel", { status: "dry_run" }),
-    proprAccount: async () => ({ source: "propr", balance: 25_300, equity: 25_250, day_start_balance: 25_100 }),
+    proprAccount: async () => ({ source: "propr", balance: 25_300, equity: 25_250, day_start_balance: 25_100, open_risk_usd: 40, pending_entry_risk_usd: 0, locked_margin_usd: 900, held: [{ coin: "ETH", side: "short" }] }),
     ...o.propr,
   } as unknown as ProprOps;
   const broker = brokerFactory({ book, sinks: [quiet, phone], dry: () => o.dry ?? false, env: o.env ?? {}, propr });
@@ -123,7 +123,7 @@ describe("propr broker", () => {
 
   test("refresh reads balances only with a key", async () => {
     expect(await setup().broker(pr).refresh!(pr)).toBeNull();
-    expect(await setup({ env: { PROPR_API_KEY: "pk_test_x" } }).broker(pr).refresh!(pr)).toEqual({ balance: 25_300, equity: 25_250, dayStartBalance: 25_100 });
+    expect(await setup({ env: { PROPR_API_KEY: "pk_test_x" } }).broker(pr).refresh!(pr)).toEqual({ balance: 25_300, equity: 25_250, dayStartBalance: 25_100, firm: { openRiskUsd: 40, pendingRiskUsd: 0, marginUsd: 900, positions: [{ coin: "ETH", side: "short" }] } });
   });
 
   test("ladderInput spans the ladder's prices", () => {

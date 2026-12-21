@@ -53,6 +53,32 @@ describe("room", () => {
   });
 });
 
+/** The Propr 10K on 21 Dec 2026, 20:15 UTC: an isolated short the owner opened by hand, not in the desk's ledger. */
+describe("an account whose firm reports positions the ledger does not hold", () => {
+  const p10: DeskAccount = parseAccount({ id: "propr-10k", label: "Propr 10K", platform: "propr", broker: "propr", plan: "pro", size: 10_000, stage: "eval", policy: a10.policy });
+  const firm = { openRiskUsd: 60, pendingRiskUsd: 0, marginUsd: 4_000, positions: [{ coin: "ETH", side: "short" as const }] };
+  const held = (o: Partial<typeof firm> | { openRiskUsd: null } = {}) => state(p10, { balance: 9_700, equity: 9_714.5, dayStartBalance: 9_750, firm: { ...firm, ...o } });
+  test("room is the firm's equity less the floor and the open stop risk", () => {
+    const r = room(p10, held(), { BTC: 90_000 });
+    expect(r.floorUsd).toBe(154.5); // 9,714.5 - 60 - 9,500
+    expect(r.dailyUsd).toBe(197); // 9,654.5 - 9,750 x 0.97
+    expect(room(p10, held({ pendingRiskUsd: 40 })).floorUsd).toBe(114.5);
+  });
+  test("a ticket is sized, not refused, and only into the margin the position leaves free", () => {
+    const z = sizeOpen(p10, held(), open());
+    expect([z.ok, z.reason]).toEqual([true, undefined]);
+    expect(z.riskUsd).toBeGreaterThan(40);
+    expect(z.riskUsd).toBeLessThanOrEqual(48.5); // 0.5% of 9,700
+    const tight = sizeOpen(p10, held(), open({ stop: 89_700, targets: [92_000] }));
+    expect(tight.marginUsd).toBeLessThanOrEqual(5_714.5);
+  });
+  test("the held side counts for the hedge ban and the open-trade cap; no stop at the firm means no new risk", () => {
+    expect(sizeOpen(p10, held(), open({ coin: "ETH", entry: 3000, stop: 2950, targets: [3200] })).reason).toContain("hedge ban");
+    expect(sizeOpen(p10, held({ positions: [...firm.positions, { coin: "SOL", side: "short" }] }), open()).reason).toContain("max open");
+    expect(sizeOpen(p10, held({ openRiskUsd: null }), open()).reason).toContain("no stop");
+  });
+});
+
 describe("sizeOpen", () => {
   test("sizes to the policy risk", () => {
     const z = sizeOpen(a25, state(a25), open());

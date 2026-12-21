@@ -628,6 +628,20 @@ describe("Propr reader: every page, not the first", () => {
     expect((await c.activeAttempts()).map((a) => a.accountId)).toEqual(["urn:prp-account:FUNDED"]);
     expect((await readAccount(c, { PROPR_ACCOUNT_ID: "urn:prp-account:FUNDED" }, NOW, DEFAULT_EXEC.firm.fallbackLeverage)).startingBalance).toBe(50_000);
   });
+  test("isolated margin is part of the balance and the day start, in the executor's read and the journal's", async () => {
+    const f = (async (input: RequestInfo | URL) => {
+      const p = new URL(String(input)).pathname;
+      const data = p.endsWith("/challenge-attempts") ? [{ accountId: "A", status: "active", initialBalance: "10000" }] : [];
+      return new Response(JSON.stringify(p.endsWith("/A") ? { balance: "5683.66", isolatedPositionMargin: "4000", totalUnrealizedPnl: "-20", marginBalance: "9663.66" } : { data }), { status: 200 });
+    }) as typeof fetch;
+    const a = await readAccount(new ProprClient(KEY, undefined, f), { PROPR_ACCOUNT_ID: "A" }, NOW, DEFAULT_EXEC.firm.fallbackLeverage);
+    for (const x of [a, (await readPropr({ PROPR_API_KEY: KEY }, NOW, undefined, f)).live]) {
+      expect(x.balance).toBeCloseTo(9683.66, 6);
+      expect(x.equity).toBeCloseTo(9663.66, 6);
+      expect(x.dayStartBalance).toBeCloseTo(9683.66, 6);
+    }
+    expect(a.marginUsd).toBe(4000);
+  });
   test("with no PROPR_ACCOUNT_ID only an active challenge is picked; a passed or funded account has to be named", async () => {
     const funded = { accountId: "urn:prp-account:FUNDED", status: "passed", initialBalance: "50000" };
     const challenge = { accountId: "urn:prp-account:CHALLENGE", status: "active", initialBalance: "25000" };

@@ -2,7 +2,7 @@
 // (account, positions, orders, trades, leverage limits) and never places, changes or cancels anything.
 import { estimateDayStart, firmLeverage } from "../exec/execute.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
-import { OPEN_ORDER_STATUSES, ProprClient, pickAttempt, proprBaseUrl, scrub } from "../exec/propr.ts";
+import { OPEN_ORDER_STATUSES, ProprClient, pickAttempt, proprBaseUrl, scrub, proprFigures } from "../exec/propr.ts";
 import type { Fetch } from "../http.ts";
 import type { GateStamp, ProprLive, Trade } from "./engine.ts";
 import { newId } from "./util.ts";
@@ -82,11 +82,9 @@ export async function readPropr(env: Record<string, string | undefined>, now: nu
       client.trades(accountId, since),
       firmLeverage(base, f, DEFAULT_EXEC),
     ]);
-    const balance = first(acct, ["balance"]);
-    if (balance == null) throw new Error("account balance missing from Propr's answer");
-    const upnl = first(acct, ["totalUnrealizedPnl"]) ?? 0;
-    const iso = first(acct, ["isolatedPositionMargin"]) ?? 0;
-    const equity = Math.min(...[first(acct, ["marginBalance", "equity"]), balance + upnl + iso].filter((x): x is number => x != null));
+    const figures = proprFigures(acct);
+    if (!figures) throw new Error("account balance missing from Propr's answer");
+    const { balance, equity } = figures;
     const challenge = (attempt.challenge ?? {}) as Record<string, unknown>;
     const start = first(attempt, ["initialBalance", "startingBalance", "accountSize"]) ?? first(challenge, ["initialBalance", "startingBalance", "accountSize"]) ?? n(env.PROPR_STARTING_BALANCE);
     if (start == null) throw new Error("starting balance unknown: set PROPR_STARTING_BALANCE");

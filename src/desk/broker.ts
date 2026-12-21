@@ -2,7 +2,7 @@
 // places it by hand and reports the fill (`bun run desk fill`). "propr": the repo's Propr agent path (src/core/propr.ts),
 // dry run unless TRADING_ENABLED=true, the key and the account all say live, and in approval mode it only queues.
 import type { Kv } from "../journal/store.ts";
-import type { AccountState, AlertSink, BrokerKind, DeskAccount, Room, Ticket } from "./types.ts";
+import type { AccountState, AlertSink, BrokerKind, DeskAccount, FirmBook, Room, Ticket } from "./types.ts";
 import { manualBroker } from "./broker-manual.ts";
 import { proprBroker, type ProprOps } from "./broker-propr.ts";
 
@@ -17,7 +17,7 @@ export interface Broker {
   kind: BrokerKind;
   send(ticket: Ticket, account: DeskAccount, state: AccountState, room?: Room): Promise<BrokerResult>;
   /** Live balance and equity from the firm, when it has an API (Propr). */
-  refresh?(account: DeskAccount): Promise<{ balance: number; equity: number; dayStartBalance: number } | null>;
+  refresh?(account: DeskAccount): Promise<{ balance: number; equity: number; dayStartBalance: number; firm?: FirmBook } | null>;
 }
 
 /** What brokers write to: the desk's ledger (ledger.ts) behind two calls, so tests can hold it in memory. */

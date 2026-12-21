@@ -42,8 +42,10 @@ function openPnl(s: AccountState, marks: Marks): number | null {
   }
   return t;
 }
-/** Equity at the marks (balance + open P&L); the reported equity when some mark is missing. */
+/** Equity at the marks (balance + open P&L); the reported equity when some mark is missing, or when the firm's API
+ * reports it (the owner's own positions are in it, and the ledger does not hold them). */
 export function equityAt(s: AccountState, marks: Marks): number {
+  if (s.firm) return s.equity;
   const o = openPnl(s, marks);
   return o == null ? s.equity : s.balance + o;
 }
@@ -59,10 +61,19 @@ export function room(a: DeskAccount, s: AccountState, marks: Marks = {}): Room &
   const warnings: string[] = [];
   const eq = equityAt(s, marks);
   let worst = s.balance;
-  for (const p of s.positions) {
-    worst += worstPnl(a, p);
-    if (p.stop == null) warnings.push(`${p.coin} ${p.side} ${p.id} has no stop: counted as a total loss`);
-  }
+  if (s.firm) {
+    // The firm's own book: its equity, less what its open positions and resting entries lose at their stops.
+    const { openRiskUsd: open, pendingRiskUsd: resting } = s.firm;
+    if (open == null) warnings.push("a position at the firm has no stop: counted as a total loss");
+    if (resting == null) warnings.push("a resting entry at the firm has no stop: counted as a total loss");
+    worst = open == null || resting == null ? 0 : s.equity - open - resting;
+    if (open) warnings.push(`$${r2(open)} reserved for the stops of positions at the firm`);
+    if (resting) warnings.push(`$${r2(resting)} reserved for entries resting at the firm`);
+  } else
+    for (const p of s.positions) {
+      worst += worstPnl(a, p);
+      if (p.stop == null) warnings.push(`${p.coin} ${p.side} ${p.id} has no stop: counted as a total loss`);
+    }
   // equity after every stop hits = balance + sum of P&L at the stops (the open P&L drops out)
   const pend = pendingOpens(s).reduce((t, x) => t + (x.riskUsd ?? 0), 0);
   if (pend) warnings.push(`$${r2(pend)} reserved for unconfirmed tickets`);
@@ -94,7 +105,7 @@ const refuse = (reason: string, checks: string[] = [], warnings: string[] = []):
 /** Any desk account (this one included) holding or about to open the opposite side of `coin`: firms ban hedging. */
 export function hedgeConflict(coin: string, side: Side, all: AccountState[]): string | null {
   for (const s of all) {
-    for (const p of s.positions) if (p.coin === coin && p.side !== side) return `${s.accountId} holds ${p.side} ${coin}`;
+    for (const p of [...s.positions, ...(s.firm?.positions ?? [])]) if (p.coin === coin && p.side !== side) return `${s.accountId} holds ${p.side} ${coin}`;
     for (const t of pendingOpens(s)) if (t.intent.kind === "open" && t.intent.coin === coin && t.intent.side !== side) return `${s.accountId} has an unconfirmed ${t.intent.side} ${coin} ticket`;
   }
   return null;
@@ -142,7 +153,7 @@ export function sizeOpen(a: DeskAccount, s: AccountState, intent: Extract<Intent
   const conflict = hedgeConflict(coin, side, all.some((x) => x.accountId === s.accountId) ? all : [...all, s]);
   if (conflict) return refuse(`hedge ban: ${conflict}`);
   checks.push("no opposite position on this coin in any desk account");
-  const open = s.positions.length + pendingOpens(s).length;
+  const open = Math.max(s.positions.length, s.firm?.positions.length ?? 0) + pendingOpens(s).length;
   if (open >= a.policy.maxOpenTrades) return refuse(`max open trades reached (${open}/${a.policy.maxOpenTrades})`);
   checks.push(`open trades ${open}/${a.policy.maxOpenTrades}`);
 
@@ -157,6 +168,7 @@ export function sizeOpen(a: DeskAccount, s: AccountState, intent: Extract<Intent
 
   const rm = room(a, s, marks);
   const warnings = [...rm.warnings, ...(gate?.warnings ?? [])];
+  if (s.firm && (s.firm.openRiskUsd == null || s.firm.pendingRiskUsd == null)) return refuse(`${s.firm.openRiskUsd == null ? "an open position" : "a resting entry"} at the firm has no stop: no new risk until it does`, checks, warnings);
   if (rm.dailyUsd <= 0 || rm.floorUsd <= 0) return refuse(`no room: daily $${rm.dailyUsd}, floor $${rm.floorUsd}`, checks, warnings);
   const buffer = (a.size * a.policy.bufferPct) / 100;
   const avail = Math.min(rm.dailyUsd, rm.floorUsd) - buffer;
@@ -188,7 +200,7 @@ export function sizeOpen(a: DeskAccount, s: AccountState, intent: Extract<Intent
   // leverage and margin: margin of all positions and pending tickets may not exceed equity
   const eq = equityAt(s, marks);
   const lev = (c: string) => a.rules.leverage.byCoin[c] ?? a.rules.leverage.default;
-  const used = s.positions.reduce((t, p) => t + (p.qty * p.entry) / lev(p.coin), 0) + pendingOpens(s).reduce((t, x) => t + (x.notionalUsd ?? 0) / (x.leverage || 1), 0);
+  const used = Math.max(s.firm?.marginUsd ?? 0, s.positions.reduce((t, p) => t + (p.qty * p.entry) / lev(p.coin), 0)) + pendingOpens(s).reduce((t, x) => t + (x.notionalUsd ?? 0) / (x.leverage || 1), 0);
   const free = Math.max(0, eq - used);
   const cap = lev(coin);
   const fixed = a.rules.leverage.mode === "fixed";
