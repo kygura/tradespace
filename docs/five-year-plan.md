@@ -450,7 +450,7 @@ early side. Cash figures are the full ramp at 25% a year, flat sizing.
 
 | Expected (base) | Gate | Prop accounts | Dry powder (his wallets) | Market check |
 |---|---|---|---|---|
-| **Dec 2026-Mar 2027** | Phase 1 (0/7 open now) | Pass Propr 25K Turbo (running). Buy Propr 2-Step 100K, then 200K. Fill Breakout/Kraken toward $200K. **$300K funded by end Q1 2027** | Evaluation costs paid back | Scenario A, B or C resolved; hold tranches open on funded 2-Step accounts |
+| **Dec 2026-Mar 2027** | Phase 1 (0/7 open now) | Pass the Propr 10K Pro evaluation (the one live account since the Breakout 10K and 25K were breached; no Propr 25K bought, 21 Dec). Buy Propr 2-Step 100K, then 200K. Fill Breakout/Kraken toward $200K. **$300K funded by end Q1 2027** | Evaluation costs paid back | Scenario A, B or C resolved; hold tranches open on funded 2-Step accounts |
 | **Mid 2027** | Phase 1; Phase 2 if the early scenario runs | $500K funded | ~$20K | First payout checkpoint. Early check: hikes priced out, real yields off their peak, a binary catalyst |
 | **End 2027** | Phase 2 if 3-4 of 7 open | Holds paid out at checkpoints | ~$70K | Weekly close over 68K with ETF inflows: his breakout. If the gate opens early, holds on prop carry the first leg and payouts go straight to the sleeves |
 | **2028** | Phase 3 once 5+ of 7 hold for 4 weeks with both confirmations | $500K funded, ~$25K a quarter in payouts | ~$120K by Q2, ~$170K by Q4 | Base scenario: cuts, AI capex drag, halving in Apr, election in Nov |

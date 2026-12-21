@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { pathStatus, pathText } from "../src/desk/path.ts";
-import { loadAccounts, loadDeskConfig, parseAccount, proprRules } from "../src/desk/rules.ts";
+import { activeAccounts, loadAccounts, loadDeskConfig, parseAccount, proprRules } from "../src/desk/rules.ts";
 import type { AccountState } from "../src/desk/types.ts";
 import { handPropr } from "./fixtures/propr-hand.ts";
 
-const accounts = loadAccounts();
+const accounts = loadAccounts("test/fixtures/desk-accounts.json");
 const st = (accountId: string, balance: number): AccountState => ({ accountId, balance, equity: balance, dayStartBalance: balance, highWater: balance, positions: [], pending: [], updatedAt: "" });
 
 describe("pathStatus", () => {
@@ -35,8 +35,20 @@ describe("pathStatus", () => {
 });
 
 describe("desk-accounts.json", () => {
-  test("loads and validates", () => {
+  test("the live list: the Breakout evaluations are breached, so nothing sizes for them; Propr comes from the API", () => {
     const c = loadDeskConfig();
+    for (const id of ["breakout-10k-pro", "breakout-25k-pro"]) expect(c.accounts.find((a) => a.id === id)).toMatchObject({ status: "breached", enabled: false });
+    expect(activeAccounts(c.accounts)).toEqual([]);
+    expect(c.propr.fromApi).toBe(true);
+  });
+  test("a status that is neither active nor breached is refused; an older enabled:false reads as breached", () => {
+    const base = { id: "x", label: "x", platform: "breakout", broker: "manual", plan: "pro", size: 10_000, stage: "eval", policy: { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2 } };
+    expect(() => parseAccount({ ...base, status: "planned" })).toThrow(/active or breached/);
+    expect(parseAccount({ ...base, enabled: false })).toMatchObject({ status: "breached", enabled: false });
+    expect(parseAccount(base)).toMatchObject({ status: "active", enabled: true });
+  });
+  test("loads and validates", () => {
+    const c = loadDeskConfig("test/fixtures/desk-accounts.json");
     expect(c.accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro"]);
     expect(c.accounts[0]!.rules.leverage.byCoin.BTC).toBe(10);
     // Each account carries the owner's latest dashboard read (9 Dec 2026).

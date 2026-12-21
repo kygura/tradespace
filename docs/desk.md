@@ -3,11 +3,15 @@
 An agentic trading loop for the owner's prop-firm evaluation accounts, ported from the propr-desk agent and retargeted
 from the Propr paper competition (indices, gold, oil, ranking by P&L) to crypto perps and **passing evaluations**:
 
-1. Two **Breakout Pro 1-step evaluations** ($10K and $25K). Breakout has **no API**: the desk never places orders there. It
-   sends fully sized, rule-checked **tickets**; the owner places them by hand and reports the fill.
+1. The accounts are one list, `radar/desk-accounts.json`: each is `"status": "active"` (setups and sizing) or
+   `"breached"` (kept for its ledger and setups history, never sized for, left out of the routine's profiles). Propr
+   accounts come from Propr's API. As of 21 Dec 2026 the only live account is the **Propr 10K Pro evaluation**; the two
+   **Breakout Pro 1-step evaluations** ($10K and $25K) are breached. Breakout has **no API**: for a Breakout account the
+   desk sends fully sized, rule-checked **tickets**; the owner places them by hand and reports the fill. Adding one is
+   a line in `accounts`: `{ "id": "...", "label": "...", "profile": "breakout-eval", "size": 10000, "status": "active" }`.
 2. Pass, withdraw the profit as USDC, buy **Propr** evaluations with it (`bun run desk path`).
-3. Propr has an API. A Propr account is a line in `radar/desk-accounts.json` with `"broker": "propr"`; switching it on is a
-   config change (`"enabled": true`), no code change. Orders go through the repo's Propr agent path (`src/core/propr.ts`) and its order gateway (`src/orders/gateway.ts`: his journal limits before every entry),
+3. Propr has an API. With `propr.fromApi` on, every active Propr challenge or funded account the key can see is read
+   from it hourly (`src/desk/propr-accounts.ts`); one the API stops listing (breached, closed) drops out by itself. Orders go through the repo's Propr agent path (`src/core/propr.ts`) and its order gateway (`src/orders/gateway.ts`: his journal limits before every entry),
    dry run unless `TRADING_ENABLED=true`.
 
 Passing matters more than profit size: a breached daily limit or drawdown floor ends the account; a slow week costs nothing.
@@ -239,7 +243,7 @@ switch (`PROPR_KILL`, the desk's pause) refuses entries but not closes or cancel
 go to the phone like a Breakout ticket. Each account reads and trades its own Propr id; `PROPR_ACCOUNT_ID` is no longer
 needed by the desk.
 
-Breakout has no API: its accounts stay in the file, with the owner's last dashboard read in `lastRead` (balance, equity,
+Breakout has no API: its accounts stay in the file (breached ones too, for their history), with the owner's last dashboard read in `lastRead` (balance, equity,
 `dayStartBalance` if it differs from the balance, `readAt`). A newer read there replaces the ledger's figures while the
 account is flat; `bun run desk balance <id> <balance> [--day-start D]` does the same from the shell.
 

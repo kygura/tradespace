@@ -1,5 +1,5 @@
 {
-  "_comment": "Accounts the desk trades. Balances: the desk ledger (DESK_STATE_DIR/<id>.json, mirrored to desk:state:<id>) holds each account's live balance and every view reads it; an account's lastRead is only the owner's dashboard read the ledger starts from (and takes again when the read is newer than the ledger and no position is open). Rules (target, drawdown, daily limit, fixed leverage) come from src/desk/rules.ts, not from here. Policy is deliberately conservative for passing an evaluation: risk 0.5% of balance per trade on both (every $50 matters against a 5% = $500 static floor and a 3% = $300 daily limit; the 25K went from 0.75% to 0.5% on 7 Dec, when it sat $747 above its floor, about 3.4 losses at 0.75%); at most 2 open trades so two simultaneous stop-outs (1.0 to 1.5%) stay well inside the 3% daily limit; a 0.5% of size buffer is kept between the worst case of all stops and any limit; full size from an R:R of 2 (minRR); under it size shrinks smoothly toward zero as (R:R / minRR)^2, with no cutoff (R:R is fuzzy: a 1.86 trades at about 86% size, a 1.0 at 25%; owner 9 and 13 Dec 2026, \"No hard cutoffs\"), refused only when there is no reward after fees; inside 2% of the target risk shrinks so a loss cannot undo the pass. Policy defaults live in \"profiles\"; an account overrides any field. eventBlackout is false on every account (10 Dec 2026): a binary release priced in at obvious levels is worth positioning before and after, so the desk places resting entries at the priced levels ahead of it (stop beyond the expected spike, sized so a gap through the stop stays inside the daily limit) and entries on the reaction after it. Set it true on an account to refuse new manual tickets from 30m before to 15m after a high-impact release (src/desk/windows.ts); release bars measured 1.4-2.7x a normal hour's range with 29-38% of them 3-sigma moves (docs/sessions.md).",
+  "_comment": "The one account list. The desk, the setups log, the guard's view, the watch's account profiles (the signal queue the \"tradespace events\" routine and the duet relay read) and the daily brief all read it; nothing else lists accounts. Each account has a status: \"active\" gets setups and sizing, \"breached\" is kept for its history (ledger, past setups) and is never sized for or shown to the routine. Adding an account is one line in \"accounts\": { \"id\": \"breakout-10k-pro-2\", \"label\": \"Breakout 10K Pro\", \"profile\": \"breakout-eval\", \"size\": 10000, \"status\": \"active\" } (a profile below supplies platform, broker, plan, stage and policy; any field set on the account wins). Propr accounts are not listed here while propr.fromApi is on: the desk reads every active Propr challenge or funded account from Propr's API, and one the API stops listing (breached, closed) drops out by itself. Balances: the desk ledger (DESK_STATE_DIR/<id>.json, mirrored to desk:state:<id>) holds each account's live balance and every view reads it; an account's lastRead is only the owner's dashboard read the ledger starts from. Rules (target, drawdown, daily limit, fixed leverage) come from src/desk/rules.ts, not from here. Policy is deliberately conservative for passing an evaluation: risk 0.5% of balance per trade (every $50 matters against a 5% = $500 static floor and a 3% = $300 daily limit on a 10K); at most 2 open trades so two simultaneous stop-outs stay well inside the 3% daily limit; a 0.5% of size buffer is kept between the worst case of all stops and any limit; full size from an R:R of 2 (minRR); under it size shrinks smoothly toward zero as (R:R / minRR)^2, with no cutoff (owner 9 and 13 Dec 2026, \"No hard cutoffs\"), refused only when there is no reward after fees; inside 2% of the target risk shrinks so a loss cannot undo the pass. eventBlackout is false on every profile (10 Dec 2026): a binary release priced in at obvious levels is worth positioning before and after. Set it true to refuse new manual tickets from 30m before to 15m after a high-impact release (src/desk/windows.ts, docs/sessions.md).",
   "payoutSplitPct": 80,
   "proprEvalPrices": {
     "5k-turbo": 25,
@@ -77,7 +77,8 @@
       "label": "Breakout 10K Pro",
       "profile": "breakout-eval",
       "size": 10000,
-      "enabled": true,
+      "status": "breached",
+      "note": "Breached before 21 Dec 2026 (owner, 21 Dec). Kept for its ledger and setups history; never sized for.",
       "lastRead": {
         "breakoutName": "Pro Eval 8",
         "balance": 9773.96,
@@ -98,7 +99,8 @@
       "label": "Breakout 25K Pro",
       "profile": "breakout-eval",
       "size": 25000,
-      "enabled": true,
+      "status": "breached",
+      "note": "Breached before 21 Dec 2026 (owner, 21 Dec). Kept for its ledger and setups history; never sized for.",
       "lastRead": {
         "breakoutName": "Pro Eval 9",
         "balance": 24496.65,
@@ -116,7 +118,7 @@
     }
   ],
   "propr": {
-    "_comment": "fromApi is on since 13 Dec 2026 (the owner: \"Switch it\"): the desk reads every active Propr challenge or funded account from Propr's API (GET /challenge-attempts and GET /accounts/{id}, read only) with the PROPR_API_KEY secret, at start and every hour (src/desk/propr-accounts.ts); on Ample the key sits encrypted in /data/secrets/secrets.enc. The hand-listed Propr 10K Pro (propr-10k-pro, 8 to 13 Dec) was removed, since the loader refuses both: the API lists it as propr-<id>. Size, stage and balance come from the API; the plan (target and floor) from the challenge's name, else PROPR_PLAN, else the strictest floor. This policy applies to each of them: 0.5% risk, 2 open trades, full size from R:R 2 and shrinking smoothly toward zero under it with no cutoff, same as Breakout; on the 10K Pro that is $50 a trade against a $300 daily limit and a $500 floor.",
+    "_comment": "fromApi is on since 13 Dec 2026 (the owner: \"Switch it\"): the desk reads every active Propr challenge or funded account from Propr's API (GET /challenge-attempts and GET /accounts/{id}, read only) with the PROPR_API_KEY secret, at start and every hour (src/desk/propr-accounts.ts); on Ample the key sits encrypted in /data/secrets/secrets.enc. Only tradable attempts (active or funded) are listed, so a breached Propr account drops out on the next read. As of 21 Dec 2026 that is the one live account: the Propr 10K Pro evaluation (Explorer 1-Step Pro, bought 7 Dec), listed as propr-<id>. Size, stage and balance come from the API; the plan (target and floor) from the challenge's name, else PROPR_PLAN, else the strictest floor. This policy applies to each: 0.5% risk, 2 open trades, full size from R:R 2 and shrinking smoothly under it with no cutoff; on the 10K Pro that is $50 a trade against a $300 daily limit and a $500 floor.",
     "fromApi": true,
     "policy": {
       "riskPctPerTrade": 0.5,
@@ -128,5 +130,5 @@
     }
   },
   "_proprEvalPricesNote": "One-time USD fee per Propr challenge, paid in USDC. Verified on propr.xyz/rules (rulebook v1.0) on 3 Dec 2026. Keys: size-plan. 1-Step Classic 10% target / 6% static DD; Pro 12% / 5%; Turbo 9% / 3%; all 3% daily. Classic 2-Step 5% then 10%, 5% daily, 8% trailing DD.",
-  "payoutNote": "Breakout pays only profit made on the funded account (not eval profit): 80% on both accounts (owner, 3 Dec 2026), $50 minimum, USDC ERC-20, a payout resets the balance. Funded caps: Breakout $200K across all accounts, Propr: challenge accounts $200K of account value at once, funded accounts $300K of balance (propr.xyz/rules section 17)."
+  "payoutNote": "Breakout pays only profit made on the funded account (not eval profit): 80% split, $50 minimum, USDC ERC-20, a payout resets the balance. Funded caps: Breakout $200K across all accounts, Propr: challenge accounts $200K of account value at once, funded accounts $300K of balance (propr.xyz/rules section 17)."
 }

@@ -39,6 +39,7 @@ import { dueKeys, frameCadence, framesText, readFrames, readSources, sourcesText
 import { latestReport, newerSource, reportEarlyKey, reportView, REPORTS_DIR, type ReportCache } from "./reports.ts";
 import { chainEveryMin, chainText, readChain, type ChainDoc } from "../chain/index.ts";
 import { discoverPropr, mergePropr, proprReader, type ProprReader } from "./propr-accounts.ts";
+import { writeRoster } from "./roster.ts";
 import type { DeskCtx, Interval, Market, Radar, RadarSignal } from "./tools.ts";
 import type { AlertSink, DeskAccount } from "./types.ts";
 import { crowdGate, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
@@ -234,6 +235,13 @@ export async function syncPropr(d: Pick<Desk, "env" | "accounts" | "propr" | "ct
   }
 }
 const proprNoted = new WeakMap<object, string>();
+
+/** The Propr read, then the live account list (active only) to the store for the watch's `profiles`
+ * (src/desk/roster.ts). Not written by a one-off inspect tick. */
+export async function syncAccounts(d: Pick<Desk, "env" | "accounts" | "propr" | "ctx" | "kv" | "inspect">, reader?: ProprReader | null): Promise<void> {
+  await syncPropr(d, reader === undefined ? proprReader(d.env) : reader);
+  if (d.kv && !d.inspect) await writeRoster(d.kv, d.accounts, d.ctx.now()).catch((e) => d.ctx.journal(`account roster not saved (${String((e as Error).message).slice(0, 200)})`));
+}
 
 /** The HTF / LTF thesis documents (frames.ts) as last read: the text every wake's snapshot carries and the rewrites due. */
 export interface FramesCache { text: string; due: Array<{ key: string; reason: string }>; /** Raw markdown, LTF first. */ docs?: string[]; /** The Glassnode report files (reports.ts). */ reports?: ReportCache; /** The on-chain document (src/chain), re-read at most every CHAIN_READ_EVERY_MS. */ chain?: { doc: ChainDoc | null; readAt: number } }
@@ -543,13 +551,13 @@ async function deskDeps(d: Desk, frames: FramesCache, once: boolean) {
  * its own health server; the monolith (src/server/main.ts) with the supervisor's hooks. Returns only when hooks.sleep
  * says stop. */
 export async function deskLoop(d: Desk, hooks: DeskHooks = plainHooks, o: { health?: boolean } = {}): Promise<void> {
-  await syncPropr(d);
+  await syncAccounts(d);
   const frames: FramesCache = { text: "", due: [] };
   const deps = await deskDeps(d, frames, false);
   const inbox = inboxDeps(d);
   console.log(inbox ? `setups inbox: decider ${inbox.note}; auto without a fresh read -> ${inbox.deps.cfg.autoWithoutRead}` : "setups inbox: off (no Upstash store)");
   if (o.health) serveHealth(d.env);
-  const sync = setInterval(() => void syncPropr(d), 3_600_000);
+  const sync = setInterval(() => void syncAccounts(d), 3_600_000);
   const armed = new Set<string>(), wk = wakeKit(d);
   d.ctx.tune = { current: () => wk.tune.apply(wakeTuning(d.env, wk.base)), usedToday: wk.tune.usedToday, record: wk.tune.record };
   let next: Trigger[] = [{ tier: "hard", kind: "startup", key: "startup", reason: "startup" }];

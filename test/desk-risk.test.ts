@@ -4,7 +4,7 @@ import { checkIntent, rrSizeScale, dayStart, ladderAvg, qtyDecimals, room, sizeO
 import { loadAccounts, parseAccount } from "../src/desk/rules.ts";
 import type { AccountState, DeskAccount, Intent, OpenPosition, Ticket } from "../src/desk/types.ts";
 
-const accts = loadAccounts();
+const accts = loadAccounts("test/fixtures/desk-accounts.json");
 const a25 = accts.find((a) => a.id === "breakout-25k-pro")!;
 const a10 = accts.find((a) => a.id === "breakout-10k-pro")!;
 const state = (a: DeskAccount, o: Partial<AccountState> = {}): AccountState => ({ accountId: a.id, balance: a.size, equity: a.size, dayStartBalance: a.size, highWater: a.size, positions: [], pending: [], updatedAt: "", ...o });

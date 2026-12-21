@@ -109,7 +109,7 @@ describe("volatility windows: one vocabulary", () => {
 });
 
 describe("desk: the entry gate", () => {
-  const accts = loadAccounts();
+  const accts = loadAccounts("test/fixtures/desk-accounts.json");
   const a10 = accts.find((a) => a.id === "breakout-10k-pro")!;
   const st = (a: DeskAccount): AccountState => ({ accountId: a.id, balance: a.size, equity: a.size, dayStartBalance: a.size, highWater: a.size, positions: [], pending: [], updatedAt: "" });
   const open: Extract<Intent, { kind: "open" }> = { kind: "open", coin: "BTC", side: "long", orderType: "limit", entry: 90000, stop: 89000, targets: [93000], reason: "t" };

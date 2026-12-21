@@ -379,14 +379,14 @@ describe("risk profiles", () => {
     expect(() => withProfile({ id: "x", profile: "nope" }, profiles)).toThrow(/no profile "nope"/);
   });
   test("the repo's accounts file resolves to the same eval limits as before", () => {
-    const by = Object.fromEntries(loadDeskConfig().accounts.map((a) => [a.id, a]));
+    const by = Object.fromEntries(loadDeskConfig("test/fixtures/desk-accounts.json").accounts.map((a) => [a.id, a]));
     expect(by["breakout-10k-pro"]!.policy.riskPctPerTrade).toBe(0.5);
     expect(by["breakout-25k-pro"]!.policy.riskPctPerTrade).toBe(0.5);
     expect(by["breakout-25k-pro"]!.broker).toBe("manual");
     expect(by["breakout-25k-pro"]!.policy.eventBlackout).toBe(false);
     expect(Object.keys(by)).toEqual(["breakout-10k-pro", "breakout-25k-pro"]);
     // Propr accounts come from the API, under the same policy.
-    const pr = loadDeskConfig().propr;
+    const pr = loadDeskConfig("test/fixtures/desk-accounts.json").propr;
     expect([pr.fromApi, pr.policy.riskPctPerTrade, pr.policy.eventBlackout]).toEqual([true, 0.5, false]);
   });
 });
@@ -456,7 +456,7 @@ describe("the desk on the server's own store", () => {
   test("whatever the store's kind, the desk gets the server's kv: queue sink, setups log, ledger copy; no file mirror", async () => {
     const dir = mkdtempSync(join(tmpdir(), "server-desk-"));
     const accounts = join(dir, "accounts.json");
-    copyFileSync("radar/desk-accounts.json", accounts);
+    copyFileSync("test/fixtures/desk-accounts.json", accounts);
     const s = buildServer({ SERVER_LOOPS: "desk", SERVER_LEASES: "off", CHAIN: "off", DESK_DECIDER: "routine", JOURNAL_DATA: join(dir, "journal.json"), DESK_STATE_DIR: join(dir, "desk"), DESK_ACCOUNTS_PATH: accounts, SERVER_STATIC_DIR: join(dir, "none") }, { log: quiet });
     expect(s.kv.kind).toBe("file");
     expect(s.mirror).toBeNull();
