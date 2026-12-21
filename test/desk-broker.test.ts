@@ -102,23 +102,29 @@ describe("propr broker", () => {
   });
 
   test("the kill switch (the desk's pause) stops desk entries, not desk closes; TRADING_ENABLED=false keeps both dry", async () => {
+    // An account read from Propr's API carries its own id: a close or cancel is sent for it, not for PROPR_ACCOUNT_ID.
+    const own = { ...pr, proprAccountId: "urn:prp-account:acc" } as DeskAccount;
     const live = { TRADING_ENABLED: "true", PROPR_API_KEY: "pk_test_x", PROPR_ACCOUNT_ID: "acc" };
     const pos = { id: "P-1", accountId: pr.id, coin: "ETH", side: "short" as const, qty: 1, entry: 3000, stop: 3100, target: 2800, openedAt: "" };
     const close: Ticket = { ...open("TPR7", pr.id), intent: { kind: "close", positionId: "P-1", reason: "out" } };
     const s = setup({ env: { ...live, PROPR_KILL: "true" } });
     await s.broker(pr).send(open("TPR6", pr.id), pr, st(pr));
     expect(s.calls.at(-1)).toEqual(["ladder", expect.objectContaining({ dry_run: true })]);
-    await s.broker(pr).send(close, pr, st(pr, { positions: [pos] }));
-    expect(s.calls.at(-1)).toEqual(["close", { symbol: "ETH", side: "short", dry_run: false }]);
+    await s.broker(own).send(close, own, st(pr, { positions: [pos] }));
+    expect(s.calls.at(-1)).toEqual(["close", { symbol: "ETH", side: "short", dry_run: false, account: "urn:prp-account:acc" }]);
     const off = setup({ env: { ...live, TRADING_ENABLED: "false" } });
     await off.broker(pr).send(open("TPR6", pr.id), pr, st(pr));
     expect(off.calls.at(-1)).toEqual(["ladder", expect.objectContaining({ dry_run: true })]);
-    await off.broker(pr).send(close, pr, st(pr, { positions: [pos] }));
-    expect(off.calls.at(-1)).toEqual(["close", { symbol: "ETH", side: "short", dry_run: true }]);
+    await off.broker(own).send(close, own, st(pr, { positions: [pos] }));
+    expect(off.calls.at(-1)).toEqual(["close", { symbol: "ETH", side: "short", dry_run: true, account: "urn:prp-account:acc" }]);
     // The desk's own dry mode still keeps closes dry.
     const d = setup({ dry: true, env: { ...live, PROPR_KILL: "true" } });
-    await d.broker(pr).send({ ...open("TPR8", pr.id), intent: { kind: "close", positionId: "P-1", reason: "out" } }, pr, st(pr, { positions: [pos] }));
+    await d.broker(own).send({ ...open("TPR8", pr.id), intent: { kind: "close", positionId: "P-1", reason: "out" } }, own, st(pr, { positions: [pos] }));
     expect(d.calls.at(-1)![1].dry_run).toBe(true);
+    // A hand-listed account has no id of its own: PROPR_ACCOUNT_ID no longer makes its close live.
+    const hand = setup({ env: live });
+    await hand.broker(pr).send(close, pr, st(pr, { positions: [pos] }));
+    expect(hand.calls.at(-1)).toEqual(["close", { symbol: "ETH", side: "short", dry_run: true, account: undefined }]);
   });
 
   test("refresh reads balances only with a key", async () => {

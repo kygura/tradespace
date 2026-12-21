@@ -618,8 +618,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const now = Date.now();
       const modes = await readModes(journal.kv);
       const ver = await journal.kv.version(PROPOSALS_KEY);
-      const accountId = env.PROPR_ACCOUNT_ID?.trim() || null;
-      const tag = ["proposals", ver, JSON.stringify(modes), accountId, buildId(env)];
+      const tag = ["proposals", ver, JSON.stringify(modes), buildId(env)];
       const hit = notModified(req, tag, now);
       if (hit) return hit;
       const items = (await new ProposalStore(journal.kv).list(now)).map((p) => {
@@ -628,7 +627,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         return rest;
       });
       const until = nextAfter(items.map((p) => (p.status === "pending" ? Date.parse(p.expires) : null)), now);
-      return withEtag(json({ accountId, modes, items }), tag, until);
+      return withEtag(json({ modes, items }), tag, until);
     }
 
     const prm = /^\/api\/propr\/proposals\/([A-Za-z0-9-]+)\/(approve|reject)$/.exec(path);

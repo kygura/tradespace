@@ -8,6 +8,9 @@
 // Trade mode (src/engine/modes.ts, per account, kv desk:modes): a live ladder is sent only when the account is in auto.
 // Otherwise (approve or dry, the default) it passes every check, then waits in the desk's approval queue and nothing is sent;
 // the owner's approval runs it through this same path again (approveAgentLadder) at the live price, under the lock.
+import { accountsSource, type AccountsRead } from "../desk/accounts.ts";
+import { proprReader } from "../desk/propr-accounts.ts";
+import type { DeskAccount } from "../desk/types.ts";
 import { proprTradeMode } from "../engine/modes.ts";
 import { AGENT_SETUP, ProposalStore, proposalTtlMs, type AgentProposal, type Proposal } from "../exec/approvals.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
@@ -55,6 +58,8 @@ export type TradeCtx = {
   fetch?: Fetch;
   now?: () => number;
   caller: Caller;
+  /** The desk's account list, when the caller has one (tests, the engine). Left out, it is read from Propr's API per call. */
+  accounts?: () => Promise<AccountsRead>;
   /** Pins the mode for this one run (the desk's setups inbox decides per send); left out, the account's stored mode applies. */
   tradeMode?: "approval" | "auto";
 };
@@ -68,7 +73,7 @@ const entryLock = <T>(ctx: TradeCtx, fn: () => Promise<T>) =>
   accountLock(ctx.env, fn, { kv: ctx.kv }).catch((e) => {
     throw e instanceof LockBusy ? new Refused(e.message) : e;
   });
-const reduceLock = <T>(ctx: TradeCtx, fn: () => Promise<T>) => accountLock(ctx.env, fn, { kv: ctx.kv, reduce: true });
+const reduceLock = <T>(ctx: TradeCtx, fn: () => Promise<T>, accountId?: string) => accountLock(ctx.env, fn, { kv: ctx.kv, reduce: true, accountId });
 
 const n = (x: unknown): number | null => {
   const v = typeof x === "string" ? Number(x) : typeof x === "number" ? x : NaN;
@@ -119,6 +124,76 @@ function connect(env: Env, f: Fetch): Conn {
   return { base, client: key ? new ProprClient(key, base, f) : null };
 }
 
+// ---------- which account ----------
+
+/** Every active Propr account the desk lists (src/desk/accounts.ts: Propr's own API, read now), and the read itself. */
+async function activeProprAccounts(ctx: TradeCtx): Promise<{ list: DeskAccount[]; read: AccountsRead }> {
+  const source = ctx.accounts ?? accountsSource(ctx.env, { reader: proprReader(ctx.env, ctx.fetch ?? fetch), ttlMs: 0, now: ctx.now });
+  const read = await source();
+  const list = read.accounts.filter((a) => a.platform === "propr" && a.proprAccountId && a.enabled && a.status === "active");
+  // A list that is empty because Propr could not be read is an error, not "no account".
+  if (!list.length && read.error) throw new Error(scrub(`Propr accounts not readable: ${read.error}`));
+  return { list, read };
+}
+
+const accountLine = (a: DeskAccount) => `${a.id} (${a.proprAccountId})`;
+
+/** The account a call names (a desk id such as propr-nung1btt, or the full Propr id), or the only active one when none is
+ * named and exactly one is active. Never a guess: several active and none named is a refusal that names them. */
+function pickAccount(list: DeskAccount[], read: AccountsRead, wanted: string | undefined, what: string): DeskAccount {
+  const w = wanted?.trim();
+  if (w) {
+    const hit = list.find((a) => a.id.toLowerCase() === w.toLowerCase() || a.proprAccountId === w);
+    if (hit) return hit;
+    const known = read.manual.find((m) => m.id.toLowerCase() === w.toLowerCase());
+    const why = known && known.status !== "active" ? `is ${known.status}` : "is not an active Propr account";
+    throw new Refused(`account "${w}" ${why}: ${list.length ? `choose one of ${list.map(accountLine).join(", ")}` : "no Propr account is active"}`);
+  }
+  if (list.length === 1) return list[0]!;
+  if (!list.length) throw new Refused("no active Propr account");
+  throw new Refused(`${what} needs \`account\`: ${list.length} Propr accounts are active (${list.map(accountLine).join(", ")})`);
+}
+
+const accountArg = (v: unknown): string | undefined => {
+  if (v == null || v === "") return undefined;
+  if (typeof v !== "string") throw new InputError("account: a desk account id such as propr-nung1btt");
+  return v.trim() || undefined;
+};
+
+/** The context for one account: its own Propr id where the readers look for the server's (PROPR_ACCOUNT_ID). The env's
+ * PROPR_STARTING_BALANCE is for one account only, so it is kept only when the desk has no other. */
+function scoped(ctx: TradeCtx, a: DeskAccount, only: boolean): TradeCtx {
+  return { ...ctx, env: { ...ctx.env, PROPR_ACCOUNT_ID: a.proprAccountId, ...(only ? {} : { PROPR_STARTING_BALANCE: undefined }) } };
+}
+
+/** A read for one account, for the one active account (top level as before, plus `accounts`), or for every active one. */
+type Many<T> = Partial<T> & { source?: string; desk_account?: string; accounts?: unknown[]; note?: string };
+async function readAccounts<T extends Record<string, unknown>>(ctx: TradeCtx, account: string | undefined, simulated: () => Promise<Partial<T>>, one: (c: TradeCtx, a: DeskAccount) => Promise<T>): Promise<Many<T>> {
+  const conn = connect(ctx.env, ctx.fetch ?? fetch);
+  if (!conn.client) {
+    if (account) throw new Refused("PROPR_API_KEY is not set on the server");
+    return simulated();
+  }
+  const { list, read } = await activeProprAccounts(ctx);
+  if (account) {
+    const a = pickAccount(list, read, account, "read");
+    return { ...(await one(scoped(ctx, a, list.length === 1), a)), desk_account: a.id };
+  }
+  if (!list.length) return { source: "propr", accounts: [], note: read.notes.join("; ") || "no active Propr account" } as unknown as Many<T>;
+  if (list.length === 1) {
+    const a = list[0]!;
+    const r = await one(scoped(ctx, a, true), a);
+    return { ...r, desk_account: a.id, accounts: [{ desk_account: a.id, ...r }] };
+  }
+  const accounts = await Promise.all(
+    list.map(async (a) => {
+      const r = await settle(one(scoped(ctx, a, false), a));
+      return r.ok ? { desk_account: a.id, ...r.value } : { desk_account: a.id, account_id: a.proprAccountId, error: scrub(r.error) };
+    }),
+  );
+  return { source: "propr", accounts } as unknown as Many<T>;
+}
+
 type Snapshot = AccountSnapshot & { orders: Array<Record<string, unknown>>; trades: Array<Record<string, unknown>> };
 
 async function snapshot(ctx: TradeCtx, conn: Conn, now: number): Promise<Snapshot> {
@@ -161,10 +236,15 @@ const riskAccount = (s: Snapshot): RiskAccount => ({ equity: s.equity, balance: 
 const money = (x: number) => (Number.isFinite(x) ? Math.round(x * 100) / 100 : null);
 
 /** Balance, equity, room to the prop rules, open risk, and the server's limits. */
-export async function proprAccount(ctx0: TradeCtx) {
+export async function proprAccount(ctx0: TradeCtx, account?: string) {
+  const which = accountArg(account);
   // A read: an unreadable settings store must not hide the account. The guards then say entries are refused.
   const desk = await settle(withDesk(ctx0));
   const ctx = desk.ok ? desk.value : ctx0;
+  return readAccounts(ctx, which, () => accountView(ctx, desk.ok), (c) => accountView(c, desk.ok));
+}
+
+async function accountView(ctx: TradeCtx, deskOk: boolean) {
   const now = ctx.now?.() ?? Date.now();
   const cfg = riskConfigFromEnv(ctx.env);
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
@@ -186,7 +266,7 @@ export async function proprAccount(ctx0: TradeCtx) {
     unprotected: s.positions.filter((p) => p.stop == null).map((p) => p.coin),
     open_positions: s.positions.length,
     resting_entries: s.orders.filter((o) => isEntry(o) && isOpen(o)).length,
-    guards: { ...guardView(cfg, now), ...(desk.ok ? {} : { live_orders_allowed: false, desk_settings: "unreadable: new entries are refused until the store answers" }) },
+    guards: { ...guardView(cfg, now), ...(deskOk ? {} : { live_orders_allowed: false, desk_settings: "unreadable: new entries are refused until the store answers" }) },
   };
 }
 
@@ -207,7 +287,11 @@ function guardView(cfg: RiskConfig, now: number) {
   };
 }
 
-export async function proprPositions(ctx: TradeCtx) {
+export async function proprPositions(ctx: TradeCtx, account?: string) {
+  return readAccounts(ctx, accountArg(account), async () => ({ source: "simulated", positions: [] }), positionsView);
+}
+
+async function positionsView(ctx: TradeCtx) {
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
   if (!conn.client) return { source: "simulated", positions: [] };
   const s = await snapshot(ctx, conn, ctx.now?.() ?? Date.now());
@@ -255,12 +339,12 @@ const orderView = (o: Record<string, unknown>) => ({
   created: o.createdAt ?? null,
 });
 
-export async function proprOrders(ctx: TradeCtx, symbol?: string | null) {
-  const conn = connect(ctx.env, ctx.fetch ?? fetch);
-  if (!conn.client) return { source: "simulated", orders: [] };
-  const s = await snapshot(ctx, conn, ctx.now?.() ?? Date.now());
+export async function proprOrders(ctx: TradeCtx, symbol?: string | null, account?: string) {
   const coin = symbol?.trim().toUpperCase() || null;
-  return { source: "propr", orders: s.orders.filter((o) => isOpen(o) && (!coin || coinOf(o) === coin)).map(orderView) };
+  return readAccounts(ctx, accountArg(account), async () => ({ source: "simulated", orders: [] }), async (c) => {
+    const s = await snapshot(c, connect(c.env, c.fetch ?? fetch), c.now?.() ?? Date.now());
+    return { source: "propr", orders: s.orders.filter((o) => isOpen(o) && (!coin || coinOf(o) === coin)).map(orderView) };
+  });
 }
 
 // ---------- the ladder ----------
@@ -514,15 +598,23 @@ function reviewBody(x: LadderInput, p: LadderPlan, result: NonNullable<LadderRes
 // ---------- cancel and close ----------
 
 /** The gate for a cancel or a close (src/orders/state.ts). The kill switch and the desk's pause stop new entries only:
- * the operator who halts trading must still be able to pull resting orders and flatten. Live needs TRADING_ENABLED=true,
- * the key and the account id; otherwise it is a dry run and nothing reaches the firm. */
+ * the operator who halts trading must still be able to pull resting orders and flatten. Live needs TRADING_ENABLED=true
+ * and the key; otherwise it is a dry run and nothing reaches the firm. The account is named by the call (or is the only
+ * active one): resolveReduce. */
 const liveGate = (ctx: TradeCtx, dry: boolean) => {
-  const r = [...reduceStateReasons(switchesFromEnv(ctx.env), !dry), ...(dry ? [] : accountIdReasons(ctx.env))];
+  const r = reduceStateReasons(switchesFromEnv(ctx.env), !dry);
   if (r.length) throw new Refused(r.join("; "));
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
   if (!conn.client) throw new Refused("PROPR_API_KEY is not set on the server");
   return conn;
 };
+
+/** The account a cancel or close acts on and the context scoped to it. */
+async function resolveReduce(ctx: TradeCtx, account: unknown, what: string): Promise<{ a: DeskAccount; c: TradeCtx }> {
+  const { list, read } = await activeProprAccounts(ctx);
+  const a = pickAccount(list, read, accountArg(account), what);
+  return { a, c: scoped(ctx, a, list.length === 1) };
+}
 
 const sym = (v: unknown) => {
   const s = String(v ?? "").trim().toUpperCase();
@@ -537,7 +629,8 @@ export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
   const orderId = typeof b.order_id === "string" && b.order_id.trim() ? b.order_id.trim() : null;
   const dry = parseDryRun(b.dry_run);
   const conn = liveGate(ctx, dry);
-  return dry ? cancel(ctx, conn, symbol, orderId, dry) : reduceLock(ctx, () => cancel(ctx, conn, symbol, orderId, dry));
+  const { a, c } = await resolveReduce(ctx, b.account, "cancel");
+  return { ...(await (dry ? cancel(c, conn, symbol, orderId, dry) : reduceLock(c, () => cancel(c, conn, symbol, orderId, dry), a.proprAccountId))), desk_account: a.id };
 }
 
 async function cancel(ctx: TradeCtx, conn: Conn, symbol: string, orderId: string | null, dry: boolean) {
@@ -568,7 +661,8 @@ export async function proprClose(ctx: TradeCtx, b: Record<string, unknown>) {
   const side = b.side === "long" || b.side === "short" ? b.side : null;
   const dry = parseDryRun(b.dry_run);
   const conn = liveGate(ctx, dry);
-  return dry ? close(ctx, conn, symbol, side, dry) : reduceLock(ctx, () => close(ctx, conn, symbol, side, dry));
+  const { a, c } = await resolveReduce(ctx, b.account, "close");
+  return { ...(await (dry ? close(c, conn, symbol, side, dry) : reduceLock(c, () => close(c, conn, symbol, side, dry), a.proprAccountId))), desk_account: a.id };
 }
 
 async function close(ctx: TradeCtx, conn: Conn, symbol: string, side: "long" | "short" | null, dry: boolean) {
@@ -611,7 +705,8 @@ async function close(ctx: TradeCtx, conn: Conn, symbol: string, side: "long" | "
 
 // ---------- session end ----------
 
-const SWEEP_KEY = "agent:session-sweep";
+/** One record per Propr account: the day it was swept, whether that was complete, and its journal note. */
+const sweepKey = (proprId: string) => `agent:session-sweep:${proprId}`;
 
 /** Run by the cron: after SESSION_END, once per local day, cancel every unfilled entry order and flag open positions in
  * the journal. Cancels only when TRADING_ENABLED=true and the account is named; otherwise it only reports and nothing
@@ -621,11 +716,7 @@ const SWEEP_KEY = "agent:session-sweep";
 /** Local time until which a run after midnight still sweeps the day before. */
 const SWEEP_CATCH_UP_UNTIL = "02:00";
 
-export async function sessionEndSweep(ctx: TradeCtx) {
-  return reduceLock(ctx, () => sweep(ctx));
-}
-
-async function sweep(ctx: TradeCtx) {
+export async function sessionEndSweep(ctx: TradeCtx): Promise<Record<string, any> & { status: string }> {
   const now = ctx.now?.() ?? Date.now();
   const cfg = riskConfigFromEnv(ctx.env);
   if (!cfg.sessionEnd) return { status: "skipped", reason: "SESSION_END is not set" };
@@ -635,10 +726,33 @@ async function sweep(ctx: TradeCtx) {
   const catchUp = !pastSessionEnd(now, cfg) && localHHMM(now, cfg.timeZone) < SWEEP_CATCH_UP_UNTIL && cfg.sessionEnd >= SWEEP_CATCH_UP_UNTIL;
   if (!pastSessionEnd(now, cfg) && !catchUp) return { status: "skipped", reason: `before the session end (${localHHMM(now, cfg.timeZone)} < ${cfg.sessionEnd} ${cfg.timeZone})` };
   const day = localDay(catchUp ? now - 3 * 3_600_000 : now, cfg.timeZone);
-  const last = (await ctx.kv.get(SWEEP_KEY)) as { day?: string; complete?: boolean; journal_entry_id?: string | null } | null;
-  if (last?.day === day && last.complete !== false) return { status: "skipped", reason: `already swept for ${day}` };
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
   if (!conn.client) return { status: "skipped", reason: "PROPR_API_KEY is not set" };
+  // Each active account is swept on its own, under its own lock; one failing does not stop the others.
+  const { list } = await activeProprAccounts(ctx);
+  if (!list.length) return { status: "skipped", reason: "no active Propr account" };
+  // One after the other: each may write a journal note.
+  const runs: Array<{ a: DeskAccount; r: Awaited<ReturnType<typeof settle<Record<string, any> & { status: string }>>> }> = [];
+  for (const a of list) {
+    const c = scoped(ctx, a, list.length === 1);
+    runs.push({ a, r: await settle(reduceLock(c, () => sweep(c, conn, a, { now, cfg, catchUp, day }), a.proprAccountId)) });
+  }
+  if (list.length === 1) {
+    const { a, r } = runs[0]!;
+    if (!r.ok) throw new Error(r.error);
+    return { ...r.value, desk_account: a.id };
+  }
+  const accounts = runs.map(({ a, r }) => (r.ok ? { desk_account: a.id, ...r.value } : { desk_account: a.id, status: "failed", error: scrub(r.error) }));
+  const sts = accounts.map((x) => x.status);
+  const status = sts.some((x) => x === "partial" || x === "failed") ? "partial" : sts.includes("swept") ? "swept" : sts.includes("report_only") ? "report_only" : "skipped";
+  return { status, day, accounts };
+}
+
+async function sweep(ctx: TradeCtx, conn: Conn, a: DeskAccount, t: { now: number; cfg: RiskConfig; catchUp: boolean; day: string }): Promise<Record<string, any> & { status: string }> {
+  const { now, cfg, catchUp, day } = t;
+  const key = sweepKey(a.proprAccountId!);
+  const last = (await ctx.kv.get(key)) as { day?: string; complete?: boolean; journal_entry_id?: string | null } | null;
+  if (last?.day === day && last.complete !== false) return { status: "skipped", reason: `already swept for ${day}` };
   const s = await snapshot(ctx, conn, now);
   const unfilled = s.orders.filter((o) => isEntry(o) && isOpen(o));
   // Catching up sweeps yesterday's session: only entries placed before the local day turned. One placed since
@@ -649,12 +763,12 @@ async function sweep(ctx: TradeCtx) {
     return Number.isFinite(at) && localDay(at, cfg.timeZone) < today;
   };
   const entries = catchUp ? unfilled.filter(fromBefore) : unfilled;
-  const act = !reduceStateReasons(cfg, true).length && !accountIdReasons(ctx.env).length;
+  const act = !reduceStateReasons(cfg, true).length;
   const cancelled: string[] = [];
   const failed: string[] = [];
   if (act)
     for (const o of entries) {
-      const r = await settle(conn.client.cancelOrder(s.accountId!, String(o.orderId)));
+      const r = await settle(conn.client!.cancelOrder(s.accountId!, String(o.orderId)));
       (r.ok ? cancelled : failed).push(String(o.orderId));
     }
   // A retry after failed cancels does not write the day's note a second time.
@@ -674,7 +788,7 @@ async function sweep(ctx: TradeCtx) {
     flagged = e.id;
   }
   const complete = failed.length === 0 && (act || entries.length === 0);
-  await ctx.kv.set(SWEEP_KEY, { day, at: new Date(now).toISOString(), complete, journal_entry_id: flagged });
-  return { status: !act ? "report_only" : complete ? "swept" : "partial", day, unfilled_entries: entries.length, ...(catchUp ? { left_for_today: unfilled.length - entries.length } : {}), cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "nothing was cancelled: that needs TRADING_ENABLED=true and PROPR_ACCOUNT_ID" }) };
+  await ctx.kv.set(key, { day, at: new Date(now).toISOString(), complete, journal_entry_id: flagged });
+  return { status: !act ? "report_only" : complete ? "swept" : "partial", day, unfilled_entries: entries.length, ...(catchUp ? { left_for_today: unfilled.length - entries.length } : {}), cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "nothing was cancelled: that needs TRADING_ENABLED=true" }) };
 }
 

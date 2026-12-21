@@ -396,21 +396,22 @@ describe("the kill switch, the desk's pause and an unreadable settings store sto
   });
 });
 
-describe("live calls need PROPR_ACCOUNT_ID", () => {
-  test("without it nothing live is sent to the first active account; dry runs still work", async () => {
+describe("a live entry needs PROPR_ACCOUNT_ID; a cancel or close names its account (or the only active one is used)", () => {
+  test("without it a live ladder is refused and nothing is sent; dry runs work; cancel and close act on the one active account", async () => {
     const net = fakeVenue({ orders: [...restingBtc, ethStop], positions: ethPosition });
     const { post } = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true" }, net);
     const lad = await post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
     expect(lad.status).toBe(422);
     expect((lad.body.reasons as string[]).join()).toMatch(/PROPR_ACCOUNT_ID/);
-    for (const [path, body] of [["/api/v1/propr/cancel", { symbol: "BTC" }], ["/api/v1/propr/close", { symbol: "ETH" }]] as const) {
-      const r = await post(path, { ...body, dry_run: false });
-      expect(r.status).toBe(409);
-      expect(r.body.error).toMatch(/PROPR_ACCOUNT_ID/);
-      expect((await post(path, body)).body.status).toBe("dry_run");
-    }
     expect((await post("/api/v1/propr/ladder", solLadder())).body.status).toBe("dry_run");
     expect(net.posts()).toHaveLength(0);
+    // Exactly one active account: a cancel or close needs no name and no PROPR_ACCOUNT_ID.
+    for (const [path, body] of [["/api/v1/propr/cancel", { symbol: "BTC" }], ["/api/v1/propr/close", { symbol: "ETH" }]] as const) {
+      const d = await post(path, body);
+      expect([d.body.status, d.body.desk_account]).toEqual(["dry_run", "propr-t"]);
+    }
+    expect((await post("/api/v1/propr/cancel", { symbol: "BTC", dry_run: false })).body.status).toBe("cancelled");
+    expect((await post("/api/v1/propr/close", { symbol: "ETH", dry_run: false })).status).toBe(200);
   });
 });
 
@@ -589,7 +590,7 @@ describe("session-end sweep", () => {
     };
     const first = await cronOn({ TRADING_ENABLED: undefined });
     expect([first.status, first.unfilled_entries, first.cancelled]).toEqual(["report_only", 1, []]);
-    expect(((await kv.get("agent:session-sweep")) as { complete: boolean }).complete).toBe(false);
+    expect(((await kv.get(`agent:session-sweep:${ACCOUNT}`)) as { complete: boolean }).complete).toBe(false);
     const second = await cronOn({});
     expect([second.status, second.cancelled]).toEqual(["swept", ["E1"]]);
     // The note about the open position is written once across both runs.

@@ -114,9 +114,8 @@ export function proprPositionsReader(env: Env, f: Fetch = fetch): ProprPositions
   return key ? new ProprClient(key, proprBaseUrl(env.PROPR_API_URL), f) : null;
 }
 
-/** The Propr account id an account trades on: its own (read from the API), else PROPR_ACCOUNT_ID for a Propr account
- * listed by hand in radar/desk-accounts.json. */
-export const proprIdOf = (a: DeskAccount, env: Env): string | null => a.proprAccountId ?? (a.platform === "propr" ? env.PROPR_ACCOUNT_ID?.trim() || null : null);
+/** The Propr account id an account trades on: its own, read from Propr's API. A hand-listed account has none. */
+export const proprIdOf = (a: DeskAccount): string | null => a.proprAccountId ?? null;
 
 export interface PositionWatch {
   mem: AlertMemory;
@@ -154,11 +153,11 @@ export async function readProprPositions(w: PositionWatch, proprId: string, now:
 
 /** Every position to watch: Propr's own read for accounts read from it, the ledger for the rest. An account whose
  * Propr read failed is skipped this poll (stale stops would raise false alarms) and named in `notes`. */
-export async function watchedPositions(w: PositionWatch, accounts: DeskAccount[], states: AccountState[], env: Env, now: number): Promise<{ positions: WatchedPosition[]; notes: string[] }> {
+export async function watchedPositions(w: PositionWatch, accounts: DeskAccount[], states: AccountState[], now: number): Promise<{ positions: WatchedPosition[]; notes: string[] }> {
   const positions: WatchedPosition[] = [];
   const notes: string[] = [];
   for (const a of accounts.filter((x) => x.enabled)) {
-    const pid = w.reader ? proprIdOf(a, env) : null;
+    const pid = w.reader ? proprIdOf(a) : null;
     if (pid) {
       try {
         for (const p of await readProprPositions(w, pid, now)) positions.push({ accountId: a.id, label: a.label, key: p.key, coin: p.coin, side: p.side, qty: p.qty, entry: p.entry, stop: p.stop, mark: p.mark, source: "propr" });

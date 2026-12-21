@@ -375,7 +375,7 @@ export async function upkeep(d: Desk, mids: Record<string, number>): Promise<voi
   };
   for (const x of upkeepAlerts({ accounts: d.accounts, states, mids, now, expired, alerted: mem.once })) await send(x);
   // No stop, near the stop: Propr's own positions where the desk reads them, the ledger's for the rest.
-  const w = await watchedPositions(d.alerts, d.accounts, states, d.env, now);
+  const w = await watchedPositions(d.alerts, d.accounts, states, now);
   for (const n of w.notes) console.error(`position alerts: ${n}`);
   for (const x of positionAlerts(w.positions, mids)) if (mem.claim(x.key, d.alerts.cooldownMs)) await send(x);
 }
