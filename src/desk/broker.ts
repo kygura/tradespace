@@ -1,6 +1,6 @@
 // How a ticket reaches a firm. "manual" (Breakout, no API): the ticket is recorded and sent to the owner's phone, who
 // places it by hand and reports the fill (`bun run desk fill`). "propr": the repo's Propr agent path (src/core/propr.ts),
-// dry run unless PROPR_LIVE, the key, the account and TRADING_ENABLED all say live, and in approval mode it only queues.
+// dry run unless TRADING_ENABLED=true, the key and the account all say live, and in approval mode it only queues.
 import type { Kv } from "../journal/store.ts";
 import type { AccountState, AlertSink, BrokerKind, DeskAccount, Room, Ticket } from "./types.ts";
 import { manualBroker } from "./broker-manual.ts";
@@ -29,7 +29,7 @@ export interface TicketBook {
 export interface BrokerDeps {
   book: TicketBook;
   sinks: AlertSink[];
-  /** Build and show tickets but record and send nothing (`--once`, DESK_DRY=1). */
+  /** Build and show tickets but record and send nothing (`--once`, or TRADING_ENABLED not true). */
   dry: () => boolean;
   env: Record<string, string | undefined>;
   /** The desk's store (the server's kv): the Propr path's journal, approvals and switches. Absent or null: kvFromEnv. */

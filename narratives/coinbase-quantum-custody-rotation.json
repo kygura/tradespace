@@ -284,6 +284,11 @@
       "at": "2026-12-21T13:15:00Z",
       "note": "Wire 13:01Z: The Block on Saylor (key cracking takes quadrillions of years, opposes mandatory post-quantum upgrades), with the JPMorgan July post-quantum target re-run at 12:38Z. Same opinion line as his Dec 6 essay and the 11Z wire; no attack and no Coinbase-tagged transfer, so not a tell. BTC pricedIn +0.21%, OI 0% since 13Z; HL BTC 45,110, down about 4% on 24h with no dated cause tied to this story. Odds unchanged.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-21T13:50:00Z",
+      "note": "Wire 13:28Z: Bloomberg, Strategy buys more bitcoin as Saylor downplays the quantum threat. The Monday 8-K had not shown in search by 13:50Z; the buys in the dated Dec 7 and Dec 14 coverage (The Block) were about 500 BTC a week, far too small to move the tape. The quantum part repeats Saylor's Dec 6 line. No attack and no Coinbase-tagged transfer, so not a tell. pricedIn BTC -0.04%, OI +1.13% since 13Z; HL BTC 45,014, 13Z low 44,920 held above 44,789. Odds unchanged.",
+      "odds": 0.16
     }
   ]
 }

@@ -1,11 +1,12 @@
 // The Propr broker: tickets go through the repo's Propr agent path (src/core/propr.ts), with every guard it has: the kill
 // switch and the desk's pause, TRADING_ENABLED, the firm rules, the account lock, approval mode (a live ladder only
 // queues for the owner unless the desk saved "auto" for this account). Dry run unless src/exec's resolveMode says live
-// (PROPR_LIVE=true, PROPR_API_KEY, PROPR_ACCOUNT_ID) and the desk is not in dry mode. That path has no stop move or
+// (TRADING_ENABLED=true, PROPR_API_KEY, PROPR_ACCOUNT_ID) and the desk is not in dry mode. That path has no stop move or
 // partial reduce, so those go to the phone like a manual ticket.
 import { AgentJournal } from "../core/journal.ts";
 import { placeLadder, proprAccount, proprCancel, proprClose, type TradeCtx } from "../core/propr.ts";
 import { resolveMode } from "../exec/execute.ts";
+import { liveTradingEnabled } from "../orders/state.ts";
 import { scrub } from "../exec/propr.ts";
 import { kvFromEnv } from "../journal/store.ts";
 import type { Broker, BrokerDeps, BrokerResult } from "./broker.ts";
@@ -59,11 +60,11 @@ export function proprBroker(d: BrokerDeps): Broker {
     return c;
   };
   const dryRun = (a?: DeskAccount) => d.dry() || resolveMode(envOf(a)).mode !== "live";
-  /** A close or a cancel pulls risk: the kill switch, the desk's pause and TRADING_ENABLED=false do not make it a dry
-   * run (src/orders/state.ts). It still needs the desk out of dry mode and the firm's live flag, key and account. */
+  /** A close or a cancel pulls risk: the kill switch and the desk's pause do not make it a dry run
+   * (src/orders/state.ts). It still needs the desk out of dry mode, TRADING_ENABLED=true, the key and the account. */
   const dryReduce = (a?: DeskAccount) => {
     const env = envOf(a);
-    return d.dry() || env.PROPR_LIVE?.trim().toLowerCase() !== "true" || !env.PROPR_API_KEY?.trim() || !env.PROPR_ACCOUNT_ID?.trim();
+    return d.dry() || !liveTradingEnabled(env) || !env.PROPR_API_KEY?.trim() || !env.PROPR_ACCOUNT_ID?.trim();
   };
   const byHand = manualBroker(d);
 

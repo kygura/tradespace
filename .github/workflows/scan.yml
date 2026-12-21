@@ -31,7 +31,7 @@ jobs:
           key: perp-radar-state-${{ github.run_id }}
           restore-keys: perp-radar-state-
       - name: Scan and Propr executor
-        # The executor is a dry run unless all three are set: repo variable PROPR_LIVE=true, secret PROPR_API_KEY
+        # The executor is a dry run unless all three are set: repo variable TRADING_ENABLED=true, secret PROPR_API_KEY
         # and repo variable PROPR_ACCOUNT_ID. Repo variable PROPR_KILL=true stops it entirely. See README.
         env:
           # The regime's cycle overlay (Vector, WoC, HTF phase) is computed here once a UTC day and kept in the cached
@@ -48,7 +48,7 @@ jobs:
           ROUTINE_MIN_SCORE: ${{ vars.ROUTINE_MIN_SCORE }}
           PROPR_API_KEY: ${{ secrets.PROPR_API_KEY }}
           PROPR_ACCOUNT_ID: ${{ vars.PROPR_ACCOUNT_ID }}
-          PROPR_LIVE: ${{ vars.PROPR_LIVE }}
+          TRADING_ENABLED: ${{ vars.TRADING_ENABLED }}
           PROPR_KILL: ${{ vars.PROPR_KILL }}
           PROPR_STARTING_BALANCE: ${{ vars.PROPR_STARTING_BALANCE }}
           PROPR_RISK_PCT: ${{ vars.PROPR_RISK_PCT }}

@@ -13,7 +13,7 @@
 //   cancelled / expired
 //
 // Per-account modes sit on the same document: dry (default for every account), approve (Propr: the approval queue;
-// Breakout: a phone ticket), auto (Propr: sent at once, still behind PROPR_LIVE, TRADING_ENABLED and DESK_DRY).
+// Breakout: a phone ticket), auto (Propr: sent at once, still behind TRADING_ENABLED).
 //
 // Storage (Upstash, shared by Vercel, Ample and the watch): one capped document written only by compare-and-set,
 //   desk:inbox        { items: newest first, at most INBOX_MAX; modes; updatedAt }

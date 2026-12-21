@@ -46,6 +46,7 @@ import { tfEnv } from "../timeframe.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import { createCexFeedReader } from "../watch/cexfeed.ts";
 import { positionAlerts, positionWatch, watchedPositions, type PositionWatch } from "./position-alerts.ts";
+import { liveTradingEnabled } from "../orders/state.ts";
 
 type Env = Record<string, string | undefined>;
 const IV_HOURS: Record<Interval, number> = { "15m": 0.25, "1h": 1, "4h": 4, "1d": 24 };
@@ -574,10 +575,10 @@ export async function deskLoop(d: Desk, hooks: DeskHooks = plainHooks, o: { heal
   }
 }
 
-/** `bun run desk` (forever) and `bun run desk --once` (one manual tick, nothing written anywhere). DESK_DRY=1 runs the
- * full loop (routine wakes, takes handled once, the setups log) with no ledger ticket, phone push or firm call. */
+/** `bun run desk` (forever) and `bun run desk --once` (one manual tick, nothing written anywhere). TRADING_ENABLED not
+ * true runs the full loop (routine wakes, takes handled once, the setups log) with no ledger ticket, phone push or firm call. */
 export async function runDesk(env: Env, once: boolean): Promise<void> {
-  const dry = once || env.DESK_DRY === "1";
+  const dry = once || !liveTradingEnabled(env);
   const d = setupDesk(env, { dry, inspect: once });
   const proprNote = d.propr.fromApi && !proprReader(env) ? " | Propr: no PROPR_API_KEY, Propr accounts left off" : "";
   console.log(`desk: ${d.accounts.filter((a) => a.enabled).map((a) => a.id).join(", ")} | ${deskMode(d)}${once ? " | ONE TICK, nothing written" : dry ? ` | DRY: setups go to the log${d.ctx.setups ? "" : " (NO STORE: console only)"}, nothing is sent` : ""}${proprNote} | state ${d.dir}`);

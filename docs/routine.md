@@ -109,7 +109,7 @@ Vercel project environment variables:
 | `CLAUDE_ROUTINE_URL`, `CLAUDE_ROUTINE_TOKEN` | The Ask button's fire. The scheduled scan queues its items and never fires the routine. |
 | `CYCLE` | `off` skips the regime's cycle overlay (optional). The overlay is computed locally once a UTC day. |
 | `BGEOMETRICS_TOKEN` | A bitcoin-data.com key for the overlay (optional, sent as `?token=`). |
-| `CRON_EXECUTE` | `true` runs the Propr executor in the scheduled scan, by its own rules (dry run unless `PROPR_LIVE=true`). Unset: no orders from the server. If the desk's saved settings cannot be read, the executor does not run that run and a high `executor_halted` item says so. |
+| `CRON_EXECUTE` | `true` runs the Propr executor in the scheduled scan, by its own rules (dry run unless `TRADING_ENABLED=true`). Unset: no orders from the server. If the desk's saved settings cannot be read, the executor does not run that run and a high `executor_halted` item says so. |
 | `ROUTINE_MIN_SCORE` | The score bar between `idea` (high) and `idea_below_bar` (low) items (optional, default 4). |
 
 Run the scan in one place only. `.github/workflows/scan.yml` has no `schedule:` trigger (it runs by hand), and the

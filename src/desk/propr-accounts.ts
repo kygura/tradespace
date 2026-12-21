@@ -1,6 +1,6 @@
 // Propr accounts come from Propr's API, not from radar/desk-accounts.json: every challenge or funded account the key can
 // see (GET /challenge-attempts, then GET /accounts/{id} for its balance). Read only: this module makes GET calls and
-// nothing else, so it cannot place, change or cancel an order whatever the broker or PROPR_LIVE say. The key is the
+// nothing else, so it cannot place, change or cancel an order whatever the broker or TRADING_ENABLED say. The key is the
 // PROPR_API_KEY secret, sent only in the X-API-Key header by ProprClient and scrubbed from every error.
 import type { Fetch } from "../http.ts";
 import { ProprClient, proprBaseUrl, scrub } from "../exec/propr.ts";

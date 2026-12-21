@@ -1,7 +1,7 @@
 // The Propr executor: takes a scan report, keeps only the long shots, ladders them across the stall zone and either
 // logs the exact orders (dry run, the default) or sends each rung with its own stop and take-profit (live).
 //
-// Live needs all three: PROPR_LIVE=true, PROPR_API_KEY and PROPR_ACCOUNT_ID. Anything missing means dry run.
+// Live needs all three: TRADING_ENABLED=true, PROPR_API_KEY and PROPR_ACCOUNT_ID. Anything missing means dry run.
 // PROPR_KILL=true stops everything, including dry runs that would read the account.
 // A live run sends only when the account's trade mode is "auto" (src/exec/approvals.ts); in "approval", the default, it
 // proposes each order to the desk's queue instead, and the owner's approval runs this executor again for that one idea.
@@ -11,7 +11,7 @@ import { hlMids } from "../sources/hyperliquid.ts";
 import type { Report } from "../types.ts";
 import type { Kv } from "../journal/store.ts";
 import { entryLimitReasons, fromTrades, limitTradesSince, readLimits, submitOrders } from "../orders/gateway.ts";
-import { tradingState } from "../orders/state.ts";
+import { tradingState, truthy } from "../orders/state.ts";
 import { proposalTtlMs, tradeMode, type ProposalInput } from "./approvals.ts";
 import { execConfigFromEnv, type ExecConfig } from "./config.ts";
 import { accountReasons, dailyFloor, drawdownFloor, longShotReasons, openRisk, planOrder } from "./guards.ts";
@@ -38,17 +38,16 @@ const utcMidnight = (now: number) => {
 };
 
 export function resolveMode(env: Env): { mode: Mode; reason: string } {
-  // The one trading state (src/orders/state.ts): off and halted stop the executor, which only opens positions.
-  // Unarmed (TRADING_ENABLED unset) changes nothing here: the executor answers to PROPR_LIVE.
+  // The one trading state (src/orders/state.ts). The kill switch stops the executor, which only opens positions;
+  // TRADING_ENABLED not true keeps it a dry run.
   const state = tradingState(env);
-  if (state === "off") return { mode: "killed", reason: "trading is switched off (TRADING_ENABLED=false)" };
-  if (state === "halt_entries") return { mode: "killed", reason: "kill switch on (PROPR_KILL)" };
-  const wantLive = env.PROPR_LIVE?.trim().toLowerCase() === "true";
+  if (truthy(env.PROPR_KILL)) return { mode: "killed", reason: "kill switch on (PROPR_KILL)" };
+  const wantLive = state === "live";
   const key = !!env.PROPR_API_KEY?.trim();
   const acct = !!env.PROPR_ACCOUNT_ID?.trim();
-  if (wantLive && key && acct) return { mode: "live", reason: "PROPR_LIVE=true with key and account id" };
-  if (wantLive) return { mode: "dry_run", reason: `PROPR_LIVE is on but ${[key ? null : "PROPR_API_KEY", acct ? null : "PROPR_ACCOUNT_ID"].filter(Boolean).join(" and ")} missing` };
-  return { mode: "dry_run", reason: key ? "live flag off; account read-only" : "live flag off; no key, simulated account" };
+  if (wantLive && key && acct) return { mode: "live", reason: "TRADING_ENABLED=true with key and account id" };
+  if (wantLive) return { mode: "dry_run", reason: `TRADING_ENABLED is on but ${[key ? null : "PROPR_API_KEY", acct ? null : "PROPR_ACCOUNT_ID"].filter(Boolean).join(" and ")} missing` };
+  return { mode: "dry_run", reason: key ? "TRADING_ENABLED not true; account read-only" : "TRADING_ENABLED not true; no key, simulated account" };
 }
 
 /** Propr publishes no start-of-day balance in its API docs. Use the field if the account carries one, otherwise rebuild

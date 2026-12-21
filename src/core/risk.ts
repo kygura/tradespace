@@ -22,9 +22,9 @@ export type RiskConfig = {
   /** Local "HH:MM" after which no new entry is taken (SESSION_END), in `timeZone`. Null = no session end. */
   sessionEnd: string | null;
   timeZone: string;
-  /** TRADING_ENABLED: false stops new entries, dry runs included, but never a cancel or close; unset keeps agent
-   * calls dry; true arms them. See src/orders/state.ts. */
-  tradingEnabled: boolean | null;
+  /** TRADING_ENABLED=true: orders may go to the firm. False or unset: every call is a dry run, nothing is sent.
+   * See src/orders/state.ts. */
+  tradingEnabled: boolean;
   /** Smallest order Hyperliquid takes, in dollars (about $10; a little over for rounding). */
   minOrderUsd: number;
   /** Fee per side, % (Propr: 0.075). */
@@ -47,7 +47,7 @@ export const RISK_DEFAULTS: RiskConfig = {
   maxDrawdownPct: 6,
   sessionEnd: null,
   timeZone: "Atlantic/Canary",
-  tradingEnabled: null,
+  tradingEnabled: false,
   minOrderUsd: 11,
   feePct: 0.075,
   maxOrders: 20,
@@ -85,8 +85,8 @@ export function riskConfigFromEnv(env: Record<string, string | undefined>): Risk
   return c;
 }
 
-/** The gate for new entries, from the one trading state (src/orders/state.ts): off and halted (PROPR_KILL, or the
- * desk's pause) refuse dry runs too; unarmed refuses live. A cancel, a reduce-only close and the session sweep pull
+/** The gate for new entries, from the one trading state (src/orders/state.ts): the kill switch (PROPR_KILL, or the
+ * desk's pause) refuses dry runs too; TRADING_ENABLED not true refuses live. A cancel, a reduce-only close and the session sweep pull
  * risk and answer to reduceStateReasons instead. */
 export const killSwitchReasons = (cfg: RiskConfig, live: boolean): string[] => entryStateReasons(cfg, live);
 

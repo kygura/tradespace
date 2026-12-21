@@ -75,15 +75,15 @@ describe("propr broker", () => {
     expect(s.recorded).toEqual([]);
   });
 
-  test("live only with PROPR_LIVE, key and account; a queued proposal is recorded", async () => {
-    const s = setup({ env: { PROPR_LIVE: "true", PROPR_API_KEY: "pk_test_x", PROPR_ACCOUNT_ID: "acc" }, propr: { placeLadder: (async (_c: unknown, b: Record<string, unknown>) => (expect(b.dry_run).toBe(false), { status: "proposed", proposalId: "p1", reasons: [] })) as never } });
+  test("live only with TRADING_ENABLED, key and account; a queued proposal is recorded", async () => {
+    const s = setup({ env: { TRADING_ENABLED: "true", PROPR_API_KEY: "pk_test_x", PROPR_ACCOUNT_ID: "acc" }, propr: { placeLadder: (async (_c: unknown, b: Record<string, unknown>) => (expect(b.dry_run).toBe(false), { status: "proposed", proposalId: "p1", reasons: [] })) as never } });
     const r = await s.broker(pr).send(open("TPR2", pr.id), pr, st(pr));
     expect(r.status).toBe("proposed");
     expect(s.recorded.map((t) => t.id)).toEqual(["TPR2"]);
   });
 
-  test("the desk's dry mode wins over PROPR_LIVE", async () => {
-    const s = setup({ dry: true, env: { PROPR_LIVE: "true", PROPR_API_KEY: "pk_test_x", PROPR_ACCOUNT_ID: "acc" } });
+  test("the desk's dry mode wins over TRADING_ENABLED", async () => {
+    const s = setup({ dry: true, env: { TRADING_ENABLED: "true", PROPR_API_KEY: "pk_test_x", PROPR_ACCOUNT_ID: "acc" } });
     await s.broker(pr).send(open("TPR3", pr.id), pr, st(pr));
     expect(s.calls[0]![1].dry_run).toBe(true);
   });
@@ -101,17 +101,20 @@ describe("propr broker", () => {
     expect(s.alerts.length).toBe(1);
   });
 
-  test("the kill switch (the desk's pause) and TRADING_ENABLED=false stop desk entries, not desk closes", async () => {
-    const live = { PROPR_LIVE: "true", PROPR_API_KEY: "pk_test_x", PROPR_ACCOUNT_ID: "acc" };
+  test("the kill switch (the desk's pause) stops desk entries, not desk closes; TRADING_ENABLED=false keeps both dry", async () => {
+    const live = { TRADING_ENABLED: "true", PROPR_API_KEY: "pk_test_x", PROPR_ACCOUNT_ID: "acc" };
     const pos = { id: "P-1", accountId: pr.id, coin: "ETH", side: "short" as const, qty: 1, entry: 3000, stop: 3100, target: 2800, openedAt: "" };
-    for (const stop of [{ PROPR_KILL: "true" }, { TRADING_ENABLED: "false" }] as Record<string, string>[]) {
-      const s = setup({ env: { ...live, ...stop } });
-      await s.broker(pr).send(open("TPR6", pr.id), pr, st(pr));
-      expect(s.calls.at(-1)).toEqual(["ladder", expect.objectContaining({ dry_run: true })]);
-      const close: Ticket = { ...open("TPR7", pr.id), intent: { kind: "close", positionId: "P-1", reason: "out" } };
-      await s.broker(pr).send(close, pr, st(pr, { positions: [pos] }));
-      expect(s.calls.at(-1)).toEqual(["close", { symbol: "ETH", side: "short", dry_run: false }]);
-    }
+    const close: Ticket = { ...open("TPR7", pr.id), intent: { kind: "close", positionId: "P-1", reason: "out" } };
+    const s = setup({ env: { ...live, PROPR_KILL: "true" } });
+    await s.broker(pr).send(open("TPR6", pr.id), pr, st(pr));
+    expect(s.calls.at(-1)).toEqual(["ladder", expect.objectContaining({ dry_run: true })]);
+    await s.broker(pr).send(close, pr, st(pr, { positions: [pos] }));
+    expect(s.calls.at(-1)).toEqual(["close", { symbol: "ETH", side: "short", dry_run: false }]);
+    const off = setup({ env: { ...live, TRADING_ENABLED: "false" } });
+    await off.broker(pr).send(open("TPR6", pr.id), pr, st(pr));
+    expect(off.calls.at(-1)).toEqual(["ladder", expect.objectContaining({ dry_run: true })]);
+    await off.broker(pr).send(close, pr, st(pr, { positions: [pos] }));
+    expect(off.calls.at(-1)).toEqual(["close", { symbol: "ETH", side: "short", dry_run: true }]);
     // The desk's own dry mode still keeps closes dry.
     const d = setup({ dry: true, env: { ...live, PROPR_KILL: "true" } });
     await d.broker(pr).send({ ...open("TPR8", pr.id), intent: { kind: "close", positionId: "P-1", reason: "out" } }, pr, st(pr, { positions: [pos] }));

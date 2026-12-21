@@ -1,6 +1,6 @@
 // Alerts on the owner's own open positions (ported from hypertrade's src/server/desk/triggers.ts): a position with no
 // stop, and one with 25% or less of its entry-to-stop distance left. They concern positions already open at the firm,
-// not orders, so they go out in dry mode too (DESK_DRY=1: the desk places nothing, the owner places everything).
+// not orders, so they go out in dry mode too (TRADING_ENABLED not true: the desk places nothing, the owner places everything).
 //
 // Positions come from Propr's API for accounts read from it (GET positions every poll, GET orders for the stops when
 // the positions change or every DESK_PROPR_ORDERS_EVERY), and from the desk's ledger for the rest (positions the owner

@@ -7,7 +7,7 @@
 //
 // The page retunes the executor inside fixed ranges, in either direction: it can loosen as well as tighten. Over the
 // defaults it can raise leverage from 3x to 10x, risk per trade from 0.5% to 1% and entries a day from 2 to 3 (NUMERIC
-// below; the same ranges the env variables are clamped to). What it cannot do: it never sees or sets PROPR_LIVE,
+// below; the same ranges the env variables are clamped to). What it cannot do: it never sees or sets TRADING_ENABLED,
 // PROPR_API_KEY or PROPR_ACCOUNT_ID, and its "paused" switch can only turn the kill switch on.
 // Its trade mode (src/exec/approvals.ts) is set here and only here: "auto" is saved bound to the account the server
 // trades, and anything else, or a mode from the server's env, is approval.
@@ -85,7 +85,7 @@ export function mergeSettings(env: Env, page: Record<string, string>): Env {
   const merged: Env = { ...env, ...page };
   if (env.PROPR_KILL?.trim()) merged.PROPR_KILL = env.PROPR_KILL;
   if (page.PROPR_KILL === "true") merged.PROPR_KILL = "true";
-  for (const k of ["PROPR_LIVE", "PROPR_API_KEY", "PROPR_ACCOUNT_ID", "PROPR_API_URL"]) merged[k] = env[k];
+  for (const k of ["TRADING_ENABLED", "PROPR_API_KEY", "PROPR_ACCOUNT_ID", "PROPR_API_URL"]) merged[k] = env[k];
   // The trade mode comes from the desk's saved settings only, never the server's env: nothing saved is approval.
   for (const k of MODE_KEYS) merged[k] = page[k];
   return merged;
