@@ -319,6 +319,11 @@
       "at": "2026-12-21T17:10:00Z",
       "odds": 0.16,
       "note": "Wire 17:02Z (Google News): 'Accelerating Meta's Migration to Post-Quantum Cryptography' on the Engineering at Meta blog. One search: Meta's PQC framework post (engineering.fb.com, Apr 16 2026; ML-KEM/ML-DSA hybrid rollout) is corporate migration work, not an attack on any signature scheme and not a Coinbase-tagged transfer, so not a tell. pricedIn not measured this run (agent key unavailable). Odds kept."
+    },
+    {
+      "at": "2026-12-21T17:50:00Z",
+      "odds": 0.16,
+      "note": "Wire 17:21Z-17:36Z: Coinbase '92% of its bitcoin resists quantum attacks' (Cryptonews.net re-run), Meta PQC rollout for WhatsApp by 2027, Saylor against a rushed migration, early-miner address exposure. One search: Coinbase's stated target is 100% of custodied BTC resistant by Jan 19 2027 (Crypto Briefing); no primary source for the 92% figure found. Migration progress and commentary, not a Coinbase-tagged transfer read as selling, so not a tell. pricedIn BTC -0.32% px, +1.73% OI since 17Z. Odds kept."
     }
   ]
 }
