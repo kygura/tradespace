@@ -4,6 +4,7 @@
 // accepted decision is sent, as an auto account's would be. A decision that now fails a check is refused with the names
 // of the checks that failed; nothing is sent. The switches (kill, TRADING_ENABLED) still apply inside the executor.
 import { ticketText } from "../desk/alerts.ts";
+import { LockBusy, type LeaseOpts } from "../exec/lock.ts";
 import { ProprClient, proprBaseUrl } from "../exec/propr.ts";
 import type { EngineProposal, Proposal } from "../exec/approvals.ts";
 import type { Fetch } from "../http.ts";
@@ -12,7 +13,7 @@ import { appendItems, deskItem } from "../watch/queue.ts";
 import { recordOutside } from "./outside.ts";
 import { evaluate } from "./engine.ts";
 import { withEntryLock } from "./entrylock.ts";
-import { redecider } from "./redecide.ts";
+import { peersOf, redecider } from "./redecide.ts";
 import { executeDecision, type ExecResult, type ManualSend, type OrderPort } from "./executor.ts";
 import { resolveAccounts } from "./fresh.ts";
 import type { StateDeps } from "./readers/accounts.ts";
@@ -27,13 +28,15 @@ export interface ApproveDeps {
   client: OrderPort | null;
   manual?: ManualSend;
   now?: () => number;
+  /** The entry lock's waits (tests). */
+  entryLock?: LeaseOpts;
   /** The live mid for a coin (Hyperliquid), when it can be read: the intent's market view is refreshed with it. */
   mid?: (coin: string) => Promise<number | null>;
 }
 
 export type Approval = Pick<Proposal, "status" | "reasons" | "result"> & {
   execution: ExecResult | null;
-  /** Refused for a reason that is not about the trade (no live price): the proposal stays pending so it can be approved again. */
+  /** Refused for a reason that is not about the trade (no live price, another entry in progress): the proposal stays pending so it can be approved again. */
   retryable?: boolean;
 };
 
@@ -61,8 +64,13 @@ export const queueManualSend =
 
 /** The owner's go-ahead for one proposal. It holds the entry lock for the whole run (src/engine/entrylock.ts) and decides again
  * inside the account's lock before anything is sent (the figures it was read on may be used by then). */
-export function approveEngineProposal(p: EngineProposal, deps: ApproveDeps): Promise<Approval> {
-  return withEntryLock(() => approveInner(p, deps));
+export async function approveEngineProposal(p: EngineProposal, deps: ApproveDeps): Promise<Approval> {
+  try {
+    return await withEntryLock(deps, () => approveInner(p, deps));
+  } catch (e) {
+    if (e instanceof LockBusy) return { status: "refused", reasons: [`${e.message}; the proposal stays pending`], execution: null, retryable: true };
+    throw e;
+  }
 }
 
 async function approveInner(p: EngineProposal, deps: ApproveDeps): Promise<Approval> {
@@ -77,7 +85,7 @@ async function approveInner(p: EngineProposal, deps: ApproveDeps): Promise<Appro
   const { resolved } = await resolveAccounts(deps.state, now);
   const r = resolved.find((x) => x.id === p.accountId);
   if (!r || !r.ok) return refused([r && !r.ok ? r.reason : `account ${p.accountId} is not on the desk: nothing sent`]);
-  const peers = resolved.flatMap((x) => (x.ok && x.id !== p.accountId ? [x.snapshot] : []));
+  const peers = peersOf(deps.kv, resolved, now, p.accountId);
   // An account whose read failed (and has no last good snapshot) cannot be checked against: say so, never skip it quietly.
   const unchecked = resolved.filter((x) => !x.ok && x.id !== p.accountId && !x.inactive).map((x) => `${x.id}: ${x.ok ? "" : x.reason}`);
   const note = unchecked.length ? [`not checked against (unreadable): ${unchecked.join("; ")}`] : [];

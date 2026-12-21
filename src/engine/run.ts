@@ -13,8 +13,9 @@
 import type { Ticket } from "../desk/types.ts";
 import type { Kv } from "../journal/store.ts";
 import { evaluate } from "./engine.ts";
+import { LockBusy, type LeaseOpts } from "../exec/lock.ts";
 import { withEntryLock } from "./entrylock.ts";
-import { redecider } from "./redecide.ts";
+import { redecider, peersOf } from "./redecide.ts";
 import { capMode, executeDecision, ticketOf, type ExecResult, type ManualSend, type OrderPort } from "./executor.ts";
 import { resolveAccounts } from "./fresh.ts";
 import { engineRequests, type EngineRequest } from "./orders.ts";
@@ -30,6 +31,8 @@ export interface RunDeps {
   client: OrderPort | null;
   manual?: ManualSend;
   now?: () => number;
+  /** The entry lock's waits (tests). */
+  entryLock?: LeaseOpts;
   /** Who is asking, when it is the agent API (carried to an approve-mode proposal, so its approval can journal the ladder). */
   origin?: { agent: string };
 }
@@ -72,8 +75,14 @@ export type AccountOutcome = {
 
 /** A preview reads and evaluates only. A run that can send holds the entry lock (src/engine/entrylock.ts) for the whole
  * fan-out, so two intents never size on the same desk at once; the send itself decides again inside the account's lock. */
-export function runIntent(intent: Intent, deps: RunDeps, opts: RunOptions = {}): Promise<AccountOutcome[]> {
-  return opts.preview ? runInner(intent, deps, opts) : withEntryLock(() => runInner(intent, deps, opts));
+export async function runIntent(intent: Intent, deps: RunDeps, opts: RunOptions = {}): Promise<AccountOutcome[]> {
+  if (opts.preview) return runInner(intent, deps, opts);
+  try {
+    return await withEntryLock(deps, () => runInner(intent, deps, opts));
+  } catch (e) {
+    if (e instanceof LockBusy) return [{ accountId: "*", rejected: [e.message] }];
+    throw e;
+  }
 }
 
 async function runInner(intent: Intent, deps: RunDeps, opts: RunOptions): Promise<AccountOutcome[]> {
@@ -83,7 +92,7 @@ async function runInner(intent: Intent, deps: RunDeps, opts: RunOptions): Promis
 
   const { resolved, skipped } = await resolveAccounts(deps.state, now);
   // Every account read, named or not: the hedge ban and the other cross-account checks need them all.
-  const peers = resolved.flatMap((r) => (r.ok ? [r.snapshot] : []));
+  const peers = peersOf(deps.kv, resolved, now);
   const targets: Array<{ id: string; r?: (typeof resolved)[number]; why?: string }> = named
     ? [...new Set(named.map(String))].map((id) => {
         const r = resolved.find((x) => x.id === id);

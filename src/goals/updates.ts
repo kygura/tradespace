@@ -144,9 +144,21 @@ export function accounts1221Revision(g: GoalView): Revision | null {
   return { reason: "Accounts on Dec 21: Breakout 10K and 25K breached, the Propr 25K Turbo never bought (dropped until it is); the Propr 10K Pro evaluation is the live account", ops };
 }
 
+/** The milestone names no account: which ones are live comes from the desk's list, not from a sentence that goes stale. */
+export function liveAccountsRevision(g: GoalView): Revision | null {
+  const fund = byTitle(g, "$300K funded by end Q1 2027");
+  const old = "Pass the Propr 10K Pro evaluation (the one live account; the Breakout 10K and 25K are breached). ";
+  if (!fund?.body.includes(old)) return null;
+  return {
+    reason: "The funding milestone no longer names accounts: the desk's account list says which are live",
+    ops: [{ op: "update_node", node: fund.id, body: fund.body.replace(old, "Pass the live Propr evaluation (the desk's account list says which). ") }],
+  };
+}
+
 export const PLAN_UPDATES: PlanUpdate[] = [
   { id: "2026-12-06-wick-40k", goal: FIVE_YEAR_ID, build: wick40kRevision },
   { id: "2026-12-21-accounts", goal: FIVE_YEAR_ID, build: accounts1221Revision },
+  { id: "2026-12-21-live-accounts", goal: FIVE_YEAR_ID, build: liveAccountsRevision },
 ];
 
 /** Applies the plan updates not yet applied. Returns the ids it applied. */

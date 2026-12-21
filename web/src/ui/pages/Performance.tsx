@@ -1,3 +1,4 @@
+import { proprSize } from '../../lib/accounts'
 import { useMemo } from 'react'
 import { Navigate, useParams } from 'react-router'
 import { DataTable, EmptyBlock, HowToRead, LeanBar, MetricStat, PageContainer, Panel, PanelBody, PanelHeader, SectionTabs, type Column, type Term } from '../components'
@@ -36,7 +37,8 @@ export function Performance({ state }: { state: DeskState }) {
 
   const calc = useMemo(() => {
     if (!scope) return null
-    const start = scope === 'all' ? state.stats.propr.size + state.stats.breakout.size : state.stats[scope].size
+    const propr = proprSize(state)
+    const start = scope === 'all' ? propr + state.stats.breakout.size : scope === 'propr' ? propr : state.stats[scope].size
     const equity = equityCurve(state.rows, start, scope)
     const closed = closedRows(state.rows, scope)
     return {
@@ -48,7 +50,7 @@ export function Performance({ state }: { state: DeskState }) {
       days: byWeekday(state.rows, scope),
       maxDd: maxDrawdownPct(equity),
     }
-  }, [state.rows, state.stats, scope])
+  }, [state.rows, state.stats, state.propr, scope])
 
   // The weekly review: read once when the screen opens and after a run, never polled.
   const research = useResearch()

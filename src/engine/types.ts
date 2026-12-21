@@ -99,6 +99,8 @@ export interface AccountSnapshot {
   positions: PositionSnap[];
   /** Coins with an entry order resting. */
   working: string[];
+  /** The side of each resting entry, for the hedge ban: one that fills is an opposite position on another account. */
+  resting?: Array<{ coin: string; side: Side }>;
   /** Entry tickets/orders sent and not yet filled (the desk counts them against max open trades). */
   pendingEntries: number;
   /** What resting entries would lose at their stops if they all filled. Infinity when one has no stop. */

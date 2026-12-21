@@ -274,11 +274,12 @@ describe("the REST routes pass `account` through", () => {
 });
 
 describe("the journal's live sync", () => {
-  test("PROPR_ACCOUNT_ID no longer picks its account: the first active one, or the one it is given", async () => {
+  test("every active account is read, whatever PROPR_ACCOUNT_ID says; the one it already stood on stays first", async () => {
     const net = twoAccounts();
     const env = { PROPR_API_KEY: "pk_live_test", PROPR_ACCOUNT_ID: B };
-    expect((await readPropr(env, NOW, undefined, net.f)).live.accountId).toBe(A);
-    expect((await readPropr(env, NOW, undefined, net.f, B)).live.accountId).toBe(B);
-    await expect(readPropr(env, NOW, undefined, net.f, "urn:prp-account:NOPE")).rejects.toThrow(/not an active Propr account/);
+    const ids = async (prefer?: string) => (await readPropr(env, NOW, undefined, net.f, prefer)).accounts.map((a) => a.live.accountId);
+    expect(await ids()).toEqual([A, B]);
+    expect(await ids(B)).toEqual([B, A]);
+    expect(await ids("urn:prp-account:NOPE")).toEqual([A, B]);
   });
 });

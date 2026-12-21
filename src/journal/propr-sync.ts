@@ -2,7 +2,7 @@
 // (account, positions, orders, trades, leverage limits) and never places, changes or cancels anything.
 import { estimateDayStart, firmLeverage } from "../exec/execute.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
-import { OPEN_ORDER_STATUSES, ProprClient, pickAttempt, proprBaseUrl, scrub, proprFigures } from "../exec/propr.ts";
+import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, scrub, proprFigures } from "../exec/propr.ts";
 import type { Fetch } from "../http.ts";
 import type { GateStamp, ProprLive, Trade } from "./engine.ts";
 import { newId } from "./util.ts";
@@ -63,66 +63,83 @@ export function toLivePositions(pos: Array<Record<string, unknown>>, orders: Arr
     });
 }
 
-/** `since` bounds the trades read (see fillsSince); without it every page is walked. The journal mirrors one account (its
- * rows and live block hold no account id): `only` names it by its full Propr id, else the first active one. */
-export async function readPropr(env: Record<string, string | undefined>, now: number, since?: number, f: Fetch = fetch, only?: string): Promise<{ live: ProprLive; positions: LivePosition[]; fills: Array<Record<string, unknown>> }> {
+export type ProprRead = { live: ProprLive; positions: LivePosition[]; fills: Array<Record<string, unknown>> };
+/** Every active Propr account, the primary one first. `gone`: accounts asked about that are no longer active. */
+export type ProprReads = { accounts: ProprRead[]; errors: Array<{ accountId: string; error: string }>; gone: Array<{ accountId: string; fills: Array<Record<string, unknown>> }> };
+
+/** Reads every active Propr account. One that cannot be read is an error of its own; it throws only when none could be.
+ * `since` bounds the trades read (see fillsSince); without it every page is walked. `prefer` is the primary account: it
+ * stays first while it is active, else the first active challenge is. `owners`: accounts the journal has open rows on; for
+ * one that is no longer active its fills are read, so those rows close with their result when Propr still gives them. */
+export async function readPropr(env: Record<string, string | undefined>, now: number, since?: number, f: Fetch = fetch, prefer?: string | null, owners: string[] = []): Promise<ProprReads> {
   const key = env.PROPR_API_KEY?.trim();
   if (!key) throw new Error("PROPR_API_KEY is not set");
   const base = proprBaseUrl(env.PROPR_API_URL);
   const client: ReadOnlyPropr = new ProprClient(key, base, f);
+  const text = (e: unknown) => scrub(e instanceof Error ? e.message : String(e));
+  let attempts: Array<Record<string, unknown>>;
   try {
-    const attempts = await client.activeAttempts();
-    const wanted = only?.trim();
-    const attempt = pickAttempt(attempts, wanted);
-    if (!attempt) throw new Error(wanted ? `${wanted} is not an active Propr account` : "no active Propr account");
-    const accountId = String(attempt.accountId);
-    const [acct, pos, orders, trades, lev] = await Promise.all([
-      client.account(accountId),
-      client.positions(accountId),
-      client.orders(accountId),
-      client.trades(accountId, since),
-      firmLeverage(base, f, DEFAULT_EXEC),
-    ]);
-    const figures = proprFigures(acct);
-    if (!figures) throw new Error("account balance missing from Propr's answer");
-    const { balance, equity } = figures;
-    const challenge = (attempt.challenge ?? {}) as Record<string, unknown>;
-    const start = first(attempt, ["initialBalance", "startingBalance", "accountSize"]) ?? first(challenge, ["initialBalance", "startingBalance", "accountSize"]) ?? n(env.PROPR_STARTING_BALANCE);
-    if (start == null) throw new Error("starting balance unknown: set PROPR_STARTING_BALANCE");
-
-    const positions = toLivePositions(pos, orders);
-    let risk = 0;
-    const unprotected: string[] = [];
-    for (const p of positions) {
-      if (p.stop == null) {
-        unprotected.push(p.coin);
-        continue;
-      }
-      risk += Math.max(0, p.side === "long" ? p.mark - p.stop : p.stop - p.mark) * p.qty;
-    }
-    return {
-      live: {
-        readAt: new Date(now).toISOString(),
-        accountId,
-        startingBalance: start,
-        balance,
-        equity,
-        dayStartBalance: estimateDayStart(balance, acct, trades, now),
-        openRiskUsd: unprotected.length ? Infinity : risk,
-        unprotected,
-        firmLeverage: lev,
-      },
-      positions,
-      fills: trades,
-    };
+    attempts = (await client.activeAttempts()).filter((a) => a.accountId);
   } catch (e) {
-    throw new Error(scrub(e instanceof Error ? e.message : String(e)));
+    throw new Error(text(e));
   }
+  if (!attempts.length) throw new Error("no active Propr account");
+  const rank = (a: Record<string, unknown>) => (a.accountId === prefer ? 0 : a.status === "active" ? 1 : 2);
+  attempts = attempts.map((a, i) => ({ a, i })).sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i).map((x) => x.a);
+  const lev = await firmLeverage(base, f, DEFAULT_EXEC);
+  const ids = new Set(attempts.map((a) => String(a.accountId)));
+  const errors: ProprReads["errors"] = [];
+  const read = await Promise.all(
+    attempts.map((a) =>
+      readOne(client, a, env, now, since, lev).catch((e) => {
+        errors.push({ accountId: String(a.accountId), error: text(e) });
+        return null;
+      }),
+    ),
+  );
+  const accounts = read.filter((r): r is ProprRead => r != null);
+  if (!accounts.length) throw new Error(errors[0]!.error);
+  const gone = await Promise.all([...new Set(owners)].filter((id) => !ids.has(id)).map(async (accountId) => ({ accountId, fills: await client.trades(accountId, since).catch(() => []) })));
+  return { accounts, errors, gone };
 }
+
+async function readOne(client: ReadOnlyPropr, attempt: Record<string, unknown>, env: Record<string, string | undefined>, now: number, since: number | undefined, lev: ProprLive["firmLeverage"]): Promise<ProprRead> {
+  const accountId = String(attempt.accountId);
+  const [acct, pos, orders, trades] = await Promise.all([client.account(accountId), client.positions(accountId), client.orders(accountId), client.trades(accountId, since)]);
+  const figures = proprFigures(acct);
+  if (!figures) throw new Error("account balance missing from Propr's answer");
+  const { balance, equity } = figures;
+  const challenge = (attempt.challenge ?? {}) as Record<string, unknown>;
+  const start = first(attempt, ["initialBalance", "startingBalance", "accountSize"]) ?? first(challenge, ["initialBalance", "startingBalance", "accountSize"]) ?? n(env.PROPR_STARTING_BALANCE);
+  if (start == null) throw new Error("starting balance unknown: set PROPR_STARTING_BALANCE");
+
+  const positions = toLivePositions(pos, orders);
+  let risk = 0;
+  const unprotected: string[] = [];
+  for (const p of positions) {
+    if (p.stop == null) {
+      unprotected.push(p.coin);
+      continue;
+    }
+    risk += Math.max(0, p.side === "long" ? p.mark - p.stop : p.stop - p.mark) * p.qty;
+  }
+  return {
+    live: { readAt: new Date(now).toISOString(), accountId, startingBalance: start, balance, equity, dayStartBalance: estimateDayStart(balance, acct, trades, now), openRiskUsd: unprotected.length ? Infinity : risk, unprotected, firmLeverage: lev },
+    positions,
+    fills: trades,
+  };
+}
+
+/** The Propr account a row is on: its tag, else `legacy` (the one account mirrored before rows were tagged). */
+export const ownerOf = (t: Trade, legacy: string | null): string | null => t.propr_account ?? legacy;
+
+/** The accounts the journal has open Propr rows on. */
+export const openOwners = (trades: Trade[], legacy: string | null): string[] => [...new Set(trades.filter((t) => t.account === "propr" && t.status === "open" && t.propr_key).map((t) => ownerOf(t, legacy)).filter((x): x is string => !!x))];
 
 /** What the sync changes in the journal: new rows for positions it hasn't seen, live stop and target on open rows, and
  * closes for rows whose position is gone. `gate` judges a new row as of now (it is already on the exchange, so a BLOCK
- * marks it as entered against the gate rather than refusing it). */
+ * marks it as entered against the gate rather than refusing it). `on`: the account these positions are of. Rows on another
+ * account are never matched, changed or closed; without it every Propr row is this account's. */
 export function mergePositions(
   trades: Trade[],
   positions: LivePosition[],
@@ -130,17 +147,20 @@ export function mergePositions(
   startingBalance: number,
   now: number,
   gate: (t: Trade) => GateStamp,
+  on?: { accountId: string; legacy: string | null },
 ): { added: string[]; updated: string[]; closed: string[] } {
   const res = { added: [] as string[], updated: [] as string[], closed: [] as string[] };
   const iso = new Date(now).toISOString();
+  const mineRow = (t: Trade) => t.account === "propr" && (!on || ownerOf(t, on.legacy) === on.accountId);
   const riskPct = (p: LivePosition) => (p.stop == null ? null : Math.round(((p.qty * Math.abs(p.entry - p.stop)) / startingBalance) * 100 * 1000) / 1000);
   for (const p of positions) {
-    let row = trades.find((t) => t.account === "propr" && t.propr_key === p.key && t.status === "open");
+    let row = trades.find((t) => mineRow(t) && t.propr_key === p.key && t.status === "open");
     // A row he logged himself for the same coin and side in the last day becomes this position's row.
-    row ??= trades.find((t) => t.account === "propr" && !t.propr_key && (t.status === "open" || t.status === "planned") && t.pair === p.coin && t.side === p.side && now - (Date.parse(t.opened ?? "") || 0) < 86_400_000);
+    row ??= trades.find((t) => t.account === "propr" && !t.propr_key && (!on || !t.propr_account || t.propr_account === on.accountId) && (t.status === "open" || t.status === "planned") && t.pair === p.coin && t.side === p.side && now - (Date.parse(t.opened ?? "") || 0) < 86_400_000);
     if (row) {
       const before = JSON.stringify([row.entry, row.stop, row.target, row.status]);
       row.propr_key = p.key;
+      if (on) Object.assign(row, { propr_account: on.accountId, propr_size: startingBalance });
       row.status = "open";
       row.entry = p.entry;
       if (p.stop != null) row.stop = p.stop;
@@ -167,6 +187,7 @@ export function mergePositions(
       closed: null,
       source: "propr",
       propr_key: p.key,
+      ...(on ? { propr_account: on.accountId, propr_size: startingBalance } : {}),
       line: "",
       note: "",
       gate: null,
@@ -177,7 +198,7 @@ export function mergePositions(
   }
   const liveKeys = new Set(positions.map((p) => p.key));
   for (const t of trades) {
-    if (t.account !== "propr" || t.status !== "open" || !t.propr_key || liveKeys.has(t.propr_key)) continue;
+    if (!mineRow(t) || t.status !== "open" || !t.propr_key || liveKeys.has(t.propr_key)) continue;
     // Closing fills: same coin, after it opened, carrying realized P&L.
     const since = Date.parse(t.opened ?? "") || 0;
     const mine = fills.filter((f) => String(f.base ?? f.asset ?? "").toUpperCase() === t.pair && (Date.parse(String(f.executedAt ?? f.createdAt ?? "")) || 0) >= since && (n(f.realizedPnl) ?? 0) !== 0);

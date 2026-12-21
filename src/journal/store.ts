@@ -23,7 +23,9 @@ import type { MarketRegime } from "../regime.ts";
 /** `plans`: every written plan, placed or not (src/journal/plan.ts). `theses`: his own thesis per coin (src/journal/thesis.ts). */
 export type JournalData = { version: 1; accounts: Record<AcctId, Account>; trades: Trade[]; payouts: Payout[]; plans: Plan[]; theses: Thesis[]; gate: GateDoc };
 
-export type ProprCache = { live: ProprLive | null; at: number | null; triedAt: number | null; error: string | null; last: { added: string[]; updated: string[]; closed: string[] } | null };
+/** `live`, `at`, `error`: the primary Propr account, the one the gate and the firm card use. `accounts`: every active one by its
+ * Propr id, each with its last good read and its own error. */
+export type ProprCache = { live: ProprLive | null; accounts?: Record<string, { live: ProprLive | null; error: string | null }>; at: number | null; triedAt: number | null; error: string | null; last: { added: string[]; updated: string[]; closed: string[] } | null };
 /** `cycle` is the day's cycle overlay fetch (src/cycle/index.ts), kept here so the page reads bitcoin-data once a UTC day. */
 export type RegimeCache = { at: number; m: MarketRegime | null; error: string | null; cycle?: CycleCache | null };
 export type Meta = { propr: ProprCache; regime: RegimeCache | null };

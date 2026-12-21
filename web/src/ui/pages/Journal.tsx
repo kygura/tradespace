@@ -3,7 +3,8 @@ import { Badge, Button, DataTable, EmptyBlock, HowToRead, PageContainer, Panel, 
 import { LazyMount } from '../components/LazyMount'
 import { MarketChart, type PriceLevel } from '../components/charts/MarketChart'
 import { CooldownNotice } from '../components/plan/CooldownNotice'
-import { FIRM, PlanForm } from '../components/plan/PlanForm'
+import { acctName } from '../../lib/accounts'
+import { PlanForm } from '../components/plan/PlanForm'
 import { PlansList } from '../components/plan/PlansList'
 import { PositionBar } from '../components/plan/PositionBar'
 import { RevealPnl } from '../components/plan/RevealPnl'
@@ -74,7 +75,7 @@ function OpenTrades({ state }: { state: DeskState }) {
           <>
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-[var(--gutter)] p-[var(--panel-pad)]">
               {list.map((r) => (
-                <TradeCard key={r.id} r={r} mid={mids?.[r.pair] ?? null} />
+                <TradeCard key={r.id} r={r} name={acctName(r, state)} mid={mids?.[r.pair] ?? null} />
               ))}
             </div>
             <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={TRADE_CHART_TERMS}>
@@ -88,7 +89,7 @@ function OpenTrades({ state }: { state: DeskState }) {
   )
 }
 
-function TradeCard({ r, mid }: { r: Row; mid: number | null }) {
+function TradeCard({ r, mid, name }: { r: Row; mid: number | null; name: string }) {
   const { setState } = useDesk()
   const [tf, setTf] = useStoredTf()
   const [exit, setExit] = useState('')
@@ -121,7 +122,7 @@ function TradeCard({ r, mid }: { r: Row; mid: number | null }) {
       <div className="p-3 flex flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-md font-medium text-text-primary">
-            {FIRM[r.account]} · {r.pair}
+            {name} · {r.pair}
           </span>
           <SideBadge side={r.side} />
           <Badge tone="gray">{r.status === 'planned' ? 'Placed, not filled' : r.source === 'propr' ? 'From Propr' : 'Open'}</Badge>
@@ -213,7 +214,7 @@ function Closed({ state }: { state: DeskState }) {
   const list = useMemo(() => state.rows.filter((r) => r.status === 'closed'), [state.rows])
   const cols: Column<Row>[] = [
     { key: 'when', label: 'Closed', priority: 1, sortValue: (r) => r.closed ?? '', render: (r) => <span className="whitespace-nowrap">{when(r.closed)}</span> },
-    { key: 'acct', label: 'Account', priority: 3, sortValue: (r) => r.account, render: (r) => FIRM[r.account] },
+    { key: 'acct', label: 'Account', priority: 3, sortValue: (r) => acctName(r, state), render: (r) => acctName(r, state) },
     { key: 'pair', label: 'Coin', priority: 1, sortValue: (r) => r.pair, render: (r) => <span className="font-medium text-text-primary">{r.pair}</span> },
     { key: 'side', label: 'Side', priority: 2, sortValue: (r) => r.side, render: (r) => <SideBadge side={r.side} /> },
     { key: 'entry', label: 'Entry', priority: 3, align: 'right', render: (r) => px(r.entry) },
@@ -292,7 +293,7 @@ function GateLog({ state }: { state: DeskState }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone="red">{r.status === 'blocked' ? '✕ Blocked' : '✕ Entered anyway'}</Badge>
                   <span className="text-md text-text-primary">
-                    {FIRM[r.account]} · {r.pair} {r.side}
+                    {acctName(r, state)} · {r.pair} {r.side}
                   </span>
                   <span className="text-xs text-text-secondary">{when(r.opened)}</span>
                 </div>

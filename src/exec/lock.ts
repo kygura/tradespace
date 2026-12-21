@@ -38,6 +38,9 @@ export type LockOpts = {
   log?: (m: string) => void;
 };
 
+/** The lease's own options, shared by the account lock and the engine's entry lock (src/engine/entrylock.ts). */
+export type LeaseOpts = Omit<LockOpts, "accountId" | "kv"> & { /** What the other holder is doing, for the refusal. */ what?: string };
+
 const chains = new Map<string, Promise<unknown>>();
 
 function lockKey(env: Env, accountId: string): string {
@@ -64,7 +67,7 @@ export function accountLock<T>(env: Env, fn: () => Promise<T>, opts: LockOpts): 
 
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-async function withLease<T>(kv: Kv, key: string, fn: () => Promise<T>, o: LockOpts): Promise<T> {
+export async function withLease<T>(kv: Kv, key: string, fn: () => Promise<T>, o: LeaseOpts): Promise<T> {
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const token = crypto.randomUUID();
   const waitMs = o.waitMs ?? LEASE_WAIT_MS;
@@ -75,7 +78,7 @@ async function withLease<T>(kv: Kv, key: string, fn: () => Promise<T>, o: LockOp
     try {
       held = await kv.setNx(key, mine, o.ttlMs ?? LEASE_TTL_MS);
     } catch (e) {
-      if (!o.reduce) throw new LockBusy(`the account lock's store is not answering (${why(e)}): nothing sent`);
+      if (!o.reduce) throw new LockBusy(`the ${o.what ? "entry" : "account"} lock's store is not answering (${why(e)}): nothing sent`);
       o.log?.(`account lock: store not answering (${why(e)}); reduce-only run goes ahead`);
       return fn();
     }
@@ -85,7 +88,7 @@ async function withLease<T>(kv: Kv, key: string, fn: () => Promise<T>, o: LockOp
     waited += step;
   }
   if (!held) {
-    if (!o.reduce) throw new LockBusy(`another process has been changing this Propr account for over ${Math.round(waitMs / 1000)}s: nothing sent, try again`);
+    if (!o.reduce) throw new LockBusy(`another process has been ${o.what ?? "changing this Propr account"} for over ${Math.round(waitMs / 1000)}s: nothing sent, try again`);
     o.log?.("account lock: still held elsewhere; reduce-only run goes ahead");
     return fn();
   }

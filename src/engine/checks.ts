@@ -218,7 +218,8 @@ export const sameCoin: Check = ({ intent: i, account: a }) => {
 
 export const hedgeBan: Check = ({ intent: i, account: a, peers }) => {
   for (const x of [a, ...peers]) for (const p of x.positions) if (p.coin === i.coin && p.side !== i.side) return res("hedge_ban", false, `hedge ban: ${x.id} holds ${p.side} ${i.coin}`);
-  return res("hedge_ban", true, "no opposite position on this coin in any account");
+  for (const x of [a, ...peers]) for (const p of x.resting ?? []) if (p.coin === i.coin && p.side !== i.side) return res("hedge_ban", false, `hedge ban: ${x.id} has a ${p.side} ${i.coin} entry resting`);
+  return res("hedge_ban", true, "no opposite position or resting entry on this coin in any account");
 };
 
 export const oneAlt: Check = ({ intent: i, account: a, peers, profile: p }) => {

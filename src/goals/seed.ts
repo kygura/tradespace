@@ -79,7 +79,7 @@ export function fiveYearRevision(): { reason: string; ops: Record<string, unknow
         kind: "milestone",
         horizon: "mid",
         title: "$300K funded by end Q1 2027",
-        body: "Pass the Propr 10K Pro evaluation (the one live account; the Breakout 10K and 25K are breached). Buy Propr 2-Step 100K, then 200K. Fill Breakout/Kraken toward $200K. Evaluation costs paid back.",
+        body: "Pass the live Propr evaluation (the desk's account list says which). Buy Propr 2-Step 100K, then 200K. Fill Breakout/Kraken toward $200K. Evaluation costs paid back.",
         cadence: "monthly",
         due: "2027-03-31",
         options: [

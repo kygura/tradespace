@@ -70,6 +70,8 @@ export interface PlanBody {
   target: number | null
 }
 
+export type ProprLiveView = Omit<ProprLive, 'openRiskUsd'> & { openRiskUsd: number | null }
+
 export interface DeskState {
   now: string
   accounts: Record<AcctId, Account>
@@ -85,7 +87,9 @@ export interface DeskState {
     readAt: string | null
     error: string | null
     last: unknown
-    live: (Omit<ProprLive, 'openRiskUsd'> & { openRiskUsd: number | null }) | null
+    live: ProprLiveView | null
+    /** Every active Propr account; the primary one is `live`. Absent on an older server. */
+    accounts?: Array<{ accountId: string; primary: boolean; error: string | null; live: ProprLiveView | null }>
   }
   regime: { headline: string; label: string; asOf: string } | null
   regimeError: string | null

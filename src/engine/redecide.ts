@@ -7,11 +7,20 @@
 // is counted on top of it (src/engine/sent.ts), so a snapshot never hides an order this process just placed.
 import type { Kv } from "../journal/store.ts";
 import { evaluate } from "./engine.ts";
-import { resolveAccounts } from "./fresh.ts";
+import { resolveAccounts, type Resolved } from "./fresh.ts";
 import { ENGINE_ID_BUCKET_MS } from "./orders.ts";
 import type { StateDeps } from "./readers/accounts.ts";
 import { sentSince, withSent } from "./sent.ts";
-import type { AccountMode, Decision, Intent } from "./types.ts";
+import type { AccountMode, AccountSnapshot, Decision, Intent } from "./types.ts";
+
+/** What this process sent on the account that its read may not show. Stale: everything since that read. A hand-listed
+ * account's ticket may not be in the ledger the read comes from, so what went out in the last id bucket counts for it too. */
+const unseenSends = (kv: Kv | null, r: Extract<Resolved, { ok: true }>, now: number) =>
+  r.staleSnapshotAgeMs != null ? sentSince(kv, r.id, now - r.staleSnapshotAgeMs) : r.account.proprAccountId ? [] : sentSince(kv, r.id, now - ENGINE_ID_BUCKET_MS);
+
+/** Every readable account but `except`, for the checks that span accounts, with what this process just sent on each. */
+export const peersOf = (kv: Kv | null, resolved: Resolved[], now: number, except?: string): AccountSnapshot[] =>
+  resolved.flatMap((r) => (r.ok && r.id !== except ? [withSent(r.snapshot, unseenSends(kv, r, now))] : []));
 
 export type Redecision =
   | { decision: Decision; intent: Intent; staleSnapshotAgeMs: number | null }
@@ -29,11 +38,8 @@ export function redecider(deps: { state: StateDeps; kv: Kv; now: () => number },
     if (!r || !r.ok) return { unreadable: r && !r.ok ? r.reason : `account ${o.accountId} is not on the desk: nothing sent` };
     const intent = await o.intent();
     const stale = r.staleSnapshotAgeMs;
-    // Stale: everything sent since that read. A hand-listed account's ticket may not be in the ledger the read comes from,
-    // so what went out in the last id bucket counts for it as well.
-    const sends = stale != null ? sentSince(deps.kv, o.accountId, now - stale) : r.account.proprAccountId ? [] : sentSince(deps.kv, o.accountId, now - ENGINE_ID_BUCKET_MS);
-    const snapshot = withSent({ ...r.snapshot, mode: o.mode(r.snapshot.mode) }, sends);
-    const peers = resolved.flatMap((x) => (x.ok && x.id !== o.accountId ? [x.snapshot] : []));
+    const snapshot = withSent({ ...r.snapshot, mode: o.mode(r.snapshot.mode) }, unseenSends(deps.kv, r, now));
+    const peers = peersOf(deps.kv, resolved, now, o.accountId);
     return { decision: evaluate(intent, snapshot, r.profile, now, peers), intent, staleSnapshotAgeMs: stale };
   };
 }

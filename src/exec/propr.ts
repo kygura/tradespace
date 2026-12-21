@@ -79,14 +79,6 @@ const MAX_PAGES = 10;
 /** Challenge attempts that can trade: active challenges and passed (funded) ones. */
 const TRADABLE = new Set(["active", "passed", "funded"]);
 
-/** The attempt to read. With an id, the attempt it names (an active challenge, or a passed or funded one). Without one,
- * the first active challenge only: a passed or funded account is never picked by its place in the list, it has to be
- * named. The engine and the agent paths always name the account (the desk's own account id), never the environment. */
-export function pickAttempt(attempts: Array<Record<string, unknown>>, wanted: string | undefined): Record<string, unknown> | undefined {
-  const id = wanted?.trim();
-  return id ? attempts.find((a) => a.accountId === id) : attempts.find((a) => a.status === "active");
-}
-
 export class ProprClient {
   readonly #key: string;
   constructor(
