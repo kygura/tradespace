@@ -371,8 +371,8 @@ desk's ledger and the watch's files; Fly is scaled to 0 and Vercel runs no cron.
 
 ## Desk loop (Breakout evaluations by phone, Propr by API)
 
-`bun run desk` is an always-on loop for the owner's evaluation accounts (`radar/desk-accounts.json`: two Breakout Pro
-1-step evals, a Propr template). It reads the radar (this repo's scan and the watch's signals), wakes on price, levels,
+`bun run desk` is an always-on loop for the owner's evaluation accounts (every active Propr account from Propr's API, plus the
+active hand-listed accounts in `radar/manual-accounts.json`; the combined list is `GET /api/public/accounts`). It reads the radar (this repo's scan and the watch's signals), wakes on price, levels,
 fills and the clock, asks a cheap screener and then the decider (Claude, within a daily budget; rules-only without a key),
 and turns decisions into sized, rule-checked tickets: Breakout has no API, so each ticket goes to the signal queue (the
 owner's phone push) and the owner reports back (`bun run desk fill T7K2 --price ...`, `skip`, `close`, `balance`,

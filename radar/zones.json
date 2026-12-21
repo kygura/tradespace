@@ -18,7 +18,7 @@
       },
       "sweepOdds": "48.0-48.1K pocket (~$12.4M est. shorts, watch snapshot 13:05 UTC) ~45% touch before FOMC Dec 9; the 47.6-47.8K pocket (~$3.4M) is nearer",
       "overshoot": "0.3-0.9K past 48.1K (to ~48.4-49.0K) if a squeeze, not a breakout",
-      "note": "Limit short beyond the largest short pocket, after the 47,336 sweep of the old range top. R:R ~3.5 to 44,550 (above the 44.4-44.5K long pocket). Breakout 25K Pro 0.09 BTC at 0.75% x 0.5 regime scale ($94 at the stop); 10K Pro 0.024 BTC ($25). Better after a 1h reject close back under 48.0K. Cancel on a daily close over 48.3K. FOMC Dec 9 19:00 UTC and CPI Dec 10 13:30 UTC sit inside the hold. Never with the range-low long open on the other Breakout account."
+      "note": "Limit short beyond the largest short pocket, after the 47,336 sweep of the old range top. R:R ~3.5 to 44,550 (above the 44.4-44.5K long pocket). Size per active account from GET /api/public/accounts (Propr from its API, hand-listed accounts that are still active). Better after a 1h reject close back under 48.0K. Cancel on a daily close over 48.3K. FOMC Dec 9 19:00 UTC and CPI Dec 10 13:30 UTC sit inside the hold. Never with the range-low long open on another account (opposite positions across accounts are banned)."
     },
     {
       "id": "btc-range-low",
@@ -36,7 +36,7 @@
       },
       "sweepOdds": "retest of 40.8K ~35% before FOMC; 40.0-40.1K pocket (~$15M est. longs) ~30%",
       "overshoot": "0.5-1.0K under 40.0K (to ~39.0-39.5K)",
-      "note": "Long under the 40.0-40.1K long pocket, best after OI drops 4%+ and funding goes flat or negative. Size for Breakout 25K Pro; 10K Pro: 0.028 BTC ($25). Never both this and the range-top short open on the two Breakout accounts in opposite directions."
+      "note": "Long under the 40.0-40.1K long pocket, best after OI drops 4%+ and funding goes flat or negative. Size per active account from GET /api/public/accounts. Never both this and the range-top short open on two accounts in opposite directions."
     }
   ],
   "lines": [

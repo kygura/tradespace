@@ -28,7 +28,7 @@ During the owner's night hours the watcher wakes you only for a new high item (a
 The repo kygura/tradespace is cloned in the session. Always read from fresh main, never from memory: `git fetch origin main`, then `git show origin/main:<path>` for a file and `git ls-tree --name-only origin/main <dir>/` for a folder. The plan lives in files that change, so read them each run:
 
 - `docs/account-plan.md`: what each account is for, hold rules, shorts and hedges.
-- `radar/profiles.json`: each account's numbers.
+- The accounts to size for: `curl -sS "https://tradespace-projects-8bb1.vercel.app/api/public/accounts"` (keyless). It lists every active Propr account from Propr's API with its live balance, plus the active hand-listed accounts (`radar/manual-accounts.json`, Breakout, added only when the owner says so; none today). Each row has balance, `targetEquity`, `floorEquity`, `dailyLossEquity`, `riskPctPerTrade`, `riskUsdPerTrade`, `maxOpenTrades`, `minRR`. `breached` lists hand-listed accounts that are gone: never size for them. No account anywhere else (an old note, a thesis, a zone) is live.
 - `radar/zones.json`, `radar/assets.json`, `radar/config.json` (when present).
 - `narratives/*.json`: the open narratives.
 - `docs/theses/`: his written theses and week maps; read the newest ones that touch the assets in play.
@@ -53,7 +53,7 @@ Weigh each signal against both:
 
 The contrarian check runs on top: when the crowd is already positioned for the dominant story (the tag's `crowd` is "with", or a `narrative_crowded` event fires), the fade is worth a look on that side. Check the narrative's tells yourself before trusting its odds.
 
-This is a label, not a filter: it changes conviction and timing, never a fixed size. Sizes come from the profiles below.
+This is a label, not a filter: it changes conviction and timing, never a fixed size. Sizes come from the live account list below.
 
 Research scope:
 
@@ -164,7 +164,7 @@ Code grades every verdict afterwards (4h, 24h and 72h, against BTC too, and whet
 - Read each signal as a bet, in this order: state the obvious read first (what the crowd is positioned for, what the plain chart says); then what has to be true for the opposite to work, from the trapped-side map (`snapshot.forced` on the item, or `GET $BASE/api/v1/coins/<COIN>/forced`: the trapped side, the pressure levels with their ATR distance, whether it is `breaking` and the evidence); then where it is wrong (the kill), what it pays (the target) and whether the trapped side has started to break. Do not discount a call for going against the consensus narrative.
 - Code decides the crowded side, not you: at the ack it reads the trapped-side map and records a take against a crowded side that is not breaking (with sourced proof) as a `watch`, with code's reason, and does the same when the map is missing or older than 2h (the crowd is unknown). The desk checks it again before it tickets a take. The ack answers `downgraded` with each id and why; say it in the summary line for that coin.
 - Fields: `verdict` (take, watch, pass), `side` (long, short), `kill` (a price; required for take and watch), `target` (optional price beyond the mark on the side's way), `reason` (one line, at most 200 characters, with the cause), and on every take and watch: `p_target` (required: a number 0.01 to 0.99, the probability the target is touched before the kill within 72h; a take or watch without it is refused), `consensus` (`{"side":"long"|"short"|"none","evidence":"<one line: funding, L/S, OI build, narrative>"}`) and `against_consensus`. Code checks your consensus against its map and records both: `consensusBacked` false means the map disagrees with you, and with a fresh map `againstConsensus` is code's, not yours. No other fields: you never set an entry or a size in a verdict. The app checks the kill and target against the live Hyperliquid mark and refuses one on the wrong side. Code scores `p_target` against what happened (the calibration report, on the desk and on an agent key with journal:read) and a kind whose calls run worse than its base rate gets smaller size, so give your honest number, not a round one to be safe.
-- The verdict is separate from the orders below: a take still gets its orders from the profiles and the plan, a watch or pass gets none unless a plan zone calls for one.
+- The verdict is separate from the orders below: a take still gets its orders from the live account list and the plan, a watch or pass gets none unless a plan zone calls for one.
 - A **take** is also a trade decision for the desk loop (src/desk/verdicts.ts): within 30 minutes it reads every fresh take that has a kill and a target and sends it through the same guards and per-account sizing as any entry (daily room, floor, R:R after fees, entries per day), as a limit at the better of the mark you judged and the live mid, your kill as the stop and your target as the take-profit. Every setup it builds or refuses lands in the desk's setups log, one record per account with the size, stop, targets, $ risk against the daily room and the floor, the trigger and the refusal reason if any: read it with `curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/setups?limit=20"` (also `account=breakout-10k-pro` or `account=breakout`, `status=dry|ready|refused`) when the owner asks about a setup or to quote a sized ticket back to him. In dry mode (the default) that log is all the desk does: the owner places the ones he wants by hand. Outside dry mode a Breakout account also gets a `manual_order` item in a later wake. So give a take only when you would place it on the evaluation accounts now; when in doubt it is a watch. Passing the evaluations without blowing them is the priority over catching a move.
 
 Desk events (in the same batch, acked the same way):
@@ -190,8 +190,8 @@ Desk events (in the same batch, acked the same way):
 Orders, on every run that has a setup:
 
 - Weigh the long and the short with the same rigour: the zone, distance, sweep flags (a/b/c), the nearest clusters with size, funding and OI change, the probability of a sweep and the expected overshoot, and per account one exact order per side worth taking (entry, stop, target, size, R:R), or why none fits. A full a/b/c sweep leads.
-- Size from the profiles, not from fixed rules: each account in `radar/profiles.json` under the current regime. Use ATR and the clusters for stop and overshoot distance. When a profile is missing a number you need, say which.
-- Route each order by the account's role in `docs/account-plan.md`. Never put opposite positions on the two firms' accounts (both ban it, correlated assets included). If Propr's reserve news has turned (payouts capped or delayed), say it next to any Propr order.
+- Size from the live account list, not from fixed rules: each account in `GET /api/public/accounts` (read this run) under the current regime. An empty list means no account to size for: say so and give no size. Use ATR and the clusters for stop and overshoot distance. When an account row is missing a number you need, say which.
+- Route each order by the account's role in `docs/account-plan.md`. Never put opposite positions on two accounts (both ban it, correlated assets included). If Propr's reserve news has turned (payouts capped or delayed), say it next to any Propr order.
 - An event with `blockedBy` is on a coin cooling down after a stop-out: say so and offer no order. Code records a take on it as a watch.
 - If the range has moved, rewrite `radar/zones.json`; if a threshold is wrong for the regime, change `radar/config.json`. Say in the summary what you changed.
 
@@ -256,7 +256,7 @@ Ack the `desk_wake` with no verdict, and put each setup's read in one summary li
 
 ## Standing rules
 
-Account numbers and plans stay in `docs/account-plan.md` and `radar/profiles.json`; read them there.
+Account roles stay in `docs/account-plan.md`; the accounts and their numbers come only from `GET /api/public/accounts`.
 
 - Every candidate asset carries both sides in what you publish, even "short: no setup because ..." (his words, Nov 22: "You're only considering longs, so I want to consider shorts too. Enforce this.").
 - Before any idea, check positioning on fresh data: price over 1h, 4h and 24h; funding on Hyperliquid, Binance, Bybit and OKX; OI and its 1h, 4h and 24h change; long/short; taker flow; the nearest liquidation clusters with their dollar size. A number older than 30 minutes (a queued signal's snapshot can be) is fetched again or left out. Cross-check levels with two sources.

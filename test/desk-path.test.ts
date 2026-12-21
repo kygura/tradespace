@@ -35,13 +35,15 @@ describe("pathStatus", () => {
 });
 
 describe("desk-accounts.json", () => {
-  test("loads and validates", () => {
+  test("lists no account: Propr comes from its API, hand-listed accounts from radar/manual-accounts.json (empty)", () => {
+    const repo = JSON.parse(require("node:fs").readFileSync("radar/desk-accounts.json", "utf8"));
+    expect("accounts" in repo).toBe(false);
+    expect(JSON.parse(require("node:fs").readFileSync("radar/manual-accounts.json", "utf8")).accounts).toEqual([]);
+    expect(loadDeskConfig(undefined, "radar/manual-accounts.json").accounts).toEqual([]);
+    // The test fixture (test/setup.ts) supplies two Breakout accounts to size against.
     const c = loadDeskConfig();
     expect(c.accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro"]);
     expect(c.accounts[0]!.rules.leverage.byCoin.BTC).toBe(10);
-    // Each account carries the owner's latest dashboard read (9 Dec 2026).
-    expect(c.accounts.map((a) => a.lastRead?.balance)).toEqual([9773.96, 24496.65]);
-    // Propr accounts come from the API since 13 Dec 2026 (the loader refuses a hand-listed one alongside).
     expect(c.propr).toEqual({ fromApi: true, policy: { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2, eventBlackout: false } });
   });
   test("the Propr Explorer 1-Step Pro 10K: manual tickets, the owner's rules from platform propr + plan pro", () => {
@@ -57,23 +59,28 @@ describe("desk-accounts.json", () => {
     const { writeFileSync, mkdtempSync } = require("node:fs");
     const p = require("node:path").join(mkdtempSync(require("node:os").tmpdir() + "/d-"), "a.json");
     const policy = { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, rrFloor: 1.2, protectNearTargetPct: 2 };
-    writeFileSync(p, JSON.stringify({
-      profiles: { ev: { policy: { ...policy, rrFloor: 3 } } },
-      accounts: [
-        { id: "x", label: "x", platform: "breakout", broker: "manual", plan: "pro", size: 10_000, stage: "eval", policy },
-        { id: "y", label: "y", platform: "breakout", broker: "manual", plan: "pro", size: 10_000, stage: "eval", profile: "ev" },
-      ],
-      propr: { fromApi: false, policy },
-    }));
-    const c = loadDeskConfig(p);
+    const m = p.replace(/a\.json$/, "m.json");
+    writeFileSync(p, JSON.stringify({ profiles: { ev: { policy: { ...policy, rrFloor: 3 } } }, propr: { fromApi: false, policy } }));
+    writeFileSync(m, JSON.stringify({ accounts: [
+      { id: "x", label: "x", platform: "breakout", broker: "manual", plan: "pro", size: 10_000, stage: "eval", policy },
+      { id: "y", label: "y", platform: "breakout", broker: "manual", plan: "pro", size: 10_000, stage: "eval", profile: "ev" },
+    ] }));
+    const c = loadDeskConfig(p, m);
     for (const a of c.accounts) expect(a.policy).toEqual({ riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2 });
     expect("rrFloor" in c.propr.policy).toBe(false);
   });
   test("fails loudly on bad input", () => {
     const { writeFileSync, mkdtempSync } = require("node:fs");
     const p = require("node:path").join(mkdtempSync(require("node:os").tmpdir() + "/d-"), "a.json");
-    writeFileSync(p, JSON.stringify({ accounts: [{ id: "x", label: "x", platform: "breakout", broker: "propr", plan: "pro", size: 1, stage: "eval", policy: {} }] }));
-    expect(() => loadDeskConfig(p)).toThrow(/broker/);
+    const m = p.replace(/a\.json$/, "m.json");
+    writeFileSync(p, JSON.stringify({}));
+    writeFileSync(m, JSON.stringify({ accounts: [{ id: "x", label: "x", platform: "breakout", broker: "propr", plan: "pro", size: 1, stage: "eval", policy: {} }] }));
+    expect(() => loadDeskConfig(p, m)).toThrow(/broker/);
+    // Accounts listed in the settings file are refused: they belong in the hand list or come from Propr's API.
+    writeFileSync(p, JSON.stringify({ accounts: [] }));
+    expect(() => loadDeskConfig(p, m)).toThrow(/manual-accounts/);
+    writeFileSync(m, JSON.stringify({ accounts: [{ id: "x", label: "x", platform: "breakout", broker: "manual", plan: "pro", size: 10_000, stage: "eval", status: "gone", policy: { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2 } }] }));
+    expect(() => loadDeskConfig("radar/desk-accounts.json", m)).toThrow(/active or breached/);
   });
 });
 

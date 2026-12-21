@@ -42,7 +42,7 @@ bun run server
 | `scan` | `GET /api/cron/scan` in-process: the scan with its state in the store (`scan:state`), the queue, the feed, the eval refresh; the Propr executor only with `CRON_EXECUTE=true` | `SCAN_TIMES`, UTC, default `01:05,03:05,05:05,07:05,09:05,13:05,17:05,21:05` (the same slots as Vercel and `src/scheduler.ts`); `SCAN_ON_START=1` runs one at boot |
 | `session-end` | the agent API's session-end sweep | `SESSION_END_TIMES`, default every hour at :07 |
 | `goals` | the goals' daily job (macro gate read, goal checks) | `GOALS_TIMES`, default `12:10` |
-| `desk` | the desk loop (`docs/desk.md`) on `radar/desk-accounts.json` | polls every `DESK_POLL_SECONDS` (60) |
+| `desk` | the desk loop (`docs/desk.md`) on Propr's API accounts plus `radar/manual-accounts.json` | polls every `DESK_POLL_SECONDS` (60) |
 | `stops` | the stop map (`docs/stops.md`): hypertrade's crawler on BTC and ETH, snapshots in SQLite at `STOPS_DB`. Opt-in: `all` leaves it out, name it | crawl every 5 s, an order pass every `STOPS_EVERY` (15m) |
 
 Each loop is supervised on its own (`src/server/supervisor.ts`): a loop that throws, or returns, is logged and started
@@ -133,10 +133,11 @@ sensitive and Fly secrets are write-only, so no tool can copy them across.
 ## Accounts are risk profiles
 
 `radar/desk-accounts.json` has `profiles`: `breakout-eval` (manual tickets, eval-safe limits), `propr-eval` (the Propr
-API, dry unless `TRADING_ENABLED=true`), `funded` (no target; same daily limit and floor; a wider buffer). An account names one
+API, dry unless `TRADING_ENABLED=true`), `funded` (no target; same daily limit and floor; a wider buffer). A hand-listed account (`radar/manual-accounts.json`) names one
 with `"profile"` and overrides any field (its policy field by field). The firm's rules come from platform, plan and
-stage (`src/desk/rules.ts`); there is no per-profile code. A funded Breakout account is listed as a disabled template
-(`breakout-funded`): switch it on after a pass, with its real size.
+stage (`src/desk/rules.ts`); there is no per-profile code. Propr accounts take the `propr` block's policy; a hand-listed account is
+added only when the owner says so, and marked `"status": "breached"` when it is gone. `GET /api/public/accounts`
+(keyless) serves the combined active list.
 
 ## Ample runbook
 

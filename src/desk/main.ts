@@ -115,7 +115,8 @@ export interface Desk {
   /** The desk's store (the server's kv, or the env's configured one): the signal queue its routine wakes go on, and
    * the routine's verdicts. Null only when there is no store at all. */
   kv: Kv | null;
-  /** radar/desk-accounts.json's "propr" block: whether Propr accounts come from its API, and their policy. */
+  /** radar/desk-accounts.json's "propr" block: whether Propr accounts come from its API, and their policy. The desk's
+   * other accounts are only the active ones in radar/manual-accounts.json. */
   propr: DeskConfig["propr"];
   /** Alerts on open positions (no stop, near the stop) and the memory of every upkeep alert sent (position-alerts.ts). */
   alerts: PositionWatch;
@@ -128,7 +129,7 @@ export function setupDesk(env: Env, o: { dry: boolean; inspect?: boolean; market
   const dir = env.DESK_STATE_DIR?.trim() || "state/desk";
   mkdirSync(dir, { recursive: true });
   const now = o.now ?? Date.now;
-  const conf = loadDeskConfig(env.DESK_ACCOUNTS_PATH?.trim() || undefined);
+  const conf = loadDeskConfig(env.DESK_ACCOUNTS_PATH?.trim() || undefined, env.MANUAL_ACCOUNTS_PATH?.trim() || undefined);
   const accounts = conf.accounts;
   const cfg = loopConfig(env);
   // The desk's store: the one handed in (the server's kv, whatever its kind; null for none), else the env's configured

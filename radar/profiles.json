@@ -1,26 +1,6 @@
 {
-  "updatedAt": "2026-12-03T18:00:00Z",
+  "_comment": "No account is listed here any more. The accounts to size for are served live at GET /api/public/accounts (https://tradespace-projects-8bb1.vercel.app/api/public/accounts, keyless): every active Propr account from Propr's API with its balance, plus the active hand-listed accounts in radar/manual-accounts.json (Breakout, added or marked breached only when the owner says so). Each row carries balance, target, floor, daily-limit equity, risk % and $ per trade, max open trades and min R:R.",
+  "updatedAt": "2026-12-21T00:00:00Z",
   "plan": "docs/account-plan.md",
-  "accounts": [
-    { "id": "breakout-10k-pro", "platform": "breakout", "label": "Breakout 10K Pro", "size": 10000,
-      "stage": "evaluation (1-Step Pro)", "target": "12% ($1,200), on equity; auto-upgrade to funded on hitting it",
-      "floor": 9500, "floorType": "static 5% from start, equity-based",
-      "dailyLoss": "3% ($300) of the balance at 00:30 UTC, on equity",
-      "balance": "not recorded here: ask him, or read the desk ledger (bun run desk status)",
-      "riskPctPerTrade": 0.5, "riskUsdPerTrade": 50, "maxOpenTrades": 2, "minRR": 2,
-      "leverage": "fixed by the firm per coin: BTC 10x; ETH, SOL and most majors 5x; HYPE, ZEC, XPL, ENA, NEAR 3x; LIT 2x",
-      "role": "Pass the evaluation, then take payouts in USDC to buy Propr evaluations. Inside 2% of the target, size down so a loss cannot undo the pass.",
-      "payouts": "Once funded: on demand, $50 minimum, 80% split, USDC (ERC-20); the balance resets on payout.",
-      "notes": "No API: he places the orders by hand from the desk's tickets. No hedging against the 25K Pro or any other account. Limits mirror radar/desk-accounts.json." },
-    { "id": "breakout-25k-pro", "platform": "breakout", "label": "Breakout 25K Pro", "size": 25000,
-      "stage": "evaluation (1-Step Pro)", "target": "12% ($3,000), on equity; auto-upgrade to funded on hitting it",
-      "floor": 23750, "floorType": "static 5% from start, equity-based",
-      "dailyLoss": "3% ($750) of the balance at 00:30 UTC, on equity",
-      "balance": "not recorded here: ask him, or read the desk ledger (bun run desk status)",
-      "riskPctPerTrade": 0.75, "riskUsdPerTrade": 187, "maxOpenTrades": 2, "minRR": 2,
-      "leverage": "fixed by the firm per coin: BTC 10x; ETH, SOL and most majors 5x; HYPE, ZEC, XPL, ENA, NEAR 3x; LIT 2x",
-      "role": "Pass the evaluation, then take payouts in USDC to buy Propr evaluations. Inside 2% of the target, size down so a loss cannot undo the pass.",
-      "payouts": "Once funded: on demand, $50 minimum, 80% split, USDC (ERC-20); the balance resets on payout.",
-      "notes": "No API: he places the orders by hand from the desk's tickets. No hedging against the 10K Pro or any other account. Limits mirror radar/desk-accounts.json." }
-  ]
+  "accounts": []
 }

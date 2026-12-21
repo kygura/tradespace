@@ -658,7 +658,8 @@ describe("config without a deploy", () => {
     const { profiles, dropped } = parseProfiles(text);
     expect(dropped).toEqual([]);
     expect(profiles.plan).toBe("docs/account-plan.md");
-    expect(profiles.accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro"]);
+    // No account is listed by hand any more: the live list is GET /api/public/accounts.
+    expect(profiles.accounts).toEqual([]);
   });
 });
 

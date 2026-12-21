@@ -1,7 +1,7 @@
 # Account plan: Breakout and Propr
 
 Written 25 Nov 2026 from the owner's own words that night. The scan, the "tradespace events" routine, the hourly radar
-and the daily brief read this file next to `radar/profiles.json`. It describes what each account is for. It sets no
+and the daily brief read this file next to the live account list (`GET /api/public/accounts`). It describes what each firm's accounts are for. It sets no
 fixed risk numbers: size from the profile, the regime and the setup (his words, Nov 22: "you should not hard code any
 specific risk rules"). Longs and shorts get the same rigour on both accounts.
 
@@ -66,27 +66,23 @@ against our crypto plans.").
 - Signal use without Max: a Nasdaq capitulation, or the 30-session BTC and Nasdaq correlation dropping under 0.3, as
   a sign BTC is setting its own pace. These are read for the crypto book whether or not Max is held.
 
-## Current accounts (updated 7 Dec 2026)
+## Current accounts
 
-Two Breakout 1-Step Pro evaluations, both on the 80% split: **Breakout 10K Pro** and **Breakout 25K Pro**, and one
-Propr evaluation, **Propr 10K Pro** (Propr's Explorer 1-Step Pro, bought 7 Dec and paid in USDC; 12% target $11,200,
-5% static max drawdown on equity with open positions counted, floor $9,500; 3% daily loss from the 00:00 UTC closed
-balance, $300 on a $10,000 day; no time limit). Balances read 9 Dec 11:05 UTC in his Chrome: $9,773.96, $24,496.65 and
-$10,000.00, all flat (unchanged since 7 Dec). This week's plan:
-`docs/theses/fed-week-plan-2026-12-07.md`. Rules, verified on breakoutprop.com on 3 Dec: 12% target ($1,200 / $3,000), 5% static floor
-($9,500 / $23,750), 3% daily loss on equity from the 00:30 UTC balance ($300 / $750), auto-upgrade to funded on hitting
-the target, no consistency rule, minimum days or time limit. Hedging between the two accounts is banned like any other.
+No account is written in this file, in `radar/desk-accounts.json`, in `radar/profiles.json` or in any prompt (owner,
+21 Dec 2026: "for the Propr accounts, we just fetch them directly using the API key. And additional accounts are
+inputted manually through here when I tell you to, like Breakout accounts which have no APIs."). Two sources only:
 
-The path: pass both, take payouts (on demand, $50 minimum, USDC on Ethereum, the only way to pay Propr), and buy Propr
-evaluations with them (playbook below). The desk (`src/desk/`, `docs/desk.md`) sends a ticket for each order and he
-places it by hand, Propr included (the Propr 10K is on the desk from Propr's API since 13 Dec 2026, read only, still a manual broker); its eval-safe
-limits are in `radar/desk-accounts.json` (0.5% risk per trade on all three, 2 open, R:R ≥ 2, smaller inside 2% of the
-target).
+- **Propr**: every active challenge or funded account Propr's API lists for `PROPR_API_KEY`, with its live status and
+  balance (`src/desk/propr-accounts.ts`, GETs only). The desk re-reads it every hour, the guard every minute.
+- **Hand-listed** (accounts with no API, Breakout): `radar/manual-accounts.json`. Claude adds an account there, or
+  marks one `"status": "breached"`, only when the owner says so. It is empty today: the Breakout 10K Pro and 25K Pro
+  evaluations are breached and gone.
 
-Live balances have one home, the desk ledger (`bun run desk status`, the Accounts page, `docs/desk.md` "Where a balance
-lives"). The figures above and each account's `lastRead` in `radar/desk-accounts.json` are the dashboard reads the
-ledger starts from, not the live numbers. Check them against the owner's latest word before sizing; he places every
-order himself.
+Setups and sizing use only the active accounts from those two sources. The combined list, with each account's balance,
+target, floor, daily-limit equity and risk per trade, is served keyless at `GET /api/public/accounts` for the routine and
+the hourly brief. Policy defaults (0.5% risk per trade, 2 open, full size from R:R 2) are the profiles in
+`radar/desk-accounts.json`. Live balances have one home, the desk ledger (`bun run desk status`, the Accounts page,
+`docs/desk.md` "Where a balance lives"); for Propr accounts the API's read wins.
 
 ## Cycle-hold accounts: passed before the dip, held into the bull (added 26 Nov 2026)
 
@@ -160,10 +156,10 @@ Both firms ban opposite positions across accounts and against other venues, corr
 Propr hold is open, no crypto short anywhere, Breakout included. Shorts belong to the leg down, before the hold opens.
 
 ### Playbook (his orders, his purchases)
-1. **Now, the leg down (updated 3 Dec):** pass the Breakout 10K Pro and 25K Pro evaluations, trading in both
-   directions with the same direction on both (never one against the other). Shorts into 61.7-66K, bounce longs only
-   as trades. Once funded, payouts in USDC buy the Propr evaluations (14 Nov rule: every rung paid from payouts).
-   A target-sized gain once funded pays $960 (10K) and $2,400 (25K) at 80%.
+1. **Now, the leg down:** pass the active evaluations (the live list, `GET /api/public/accounts`), trading in both
+   directions with the same direction on every account (never one against another). Shorts into 61.7-66K, bounce longs
+   only as trades. Once funded, payouts in USDC buy the next Propr evaluations (14 Nov rule: every rung paid from
+   payouts). The Breakout 10K and 25K evaluations of 3 Dec are breached.
 2. **Evaluations to buy, in order:** Propr 2-Step 100K ($749), then 2-Step 200K ($1,499). Caps: $200K in Propr
    challenges at once, $300K funded. No time limit, so a half-passed 2-Step can wait for the dip. `bun run desk path`
    shows how many the payouts cover.
