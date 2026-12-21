@@ -17,6 +17,7 @@ import { ThesisStore } from "../thesis/store.ts";
 import { hydrateVerdicts, readVerdicts } from "../verdicts/record.ts";
 import { hydrate, readQueue, REVIEWED_KEEP } from "../watch/queue.ts";
 import { parseTimeframe } from "../timeframe.ts";
+import { readModes } from "../engine/modes.ts";
 import { readInbox, readInboxState } from "./inbox.ts";
 import { readSetups, SETUPS_MAX } from "./setups.ts";
 
@@ -34,10 +35,11 @@ if (!(env.KV_REST_API_URL?.trim() || env.UPSTASH_REDIS_REST_URL?.trim())) {
   process.exit(1);
 }
 const kv = kvFromEnv(env);
-const [inbox, state, setups] = await Promise.all([readInbox(kv), readInboxState(kv), readSetups(kv, { limit: SETUPS_MAX })]);
+const [inbox, state, setups, modes] = await Promise.all([readInbox(kv), readInboxState(kv), readSetups(kv, { limit: SETUPS_MAX }), readModes(kv)]);
 mkdirSync(dir, { recursive: true });
 const write = (name: string, v: unknown) => writeFileSync(join(dir, name), JSON.stringify(v, null, 2) + "\n");
 write("inbox.json", inbox);
+write("modes.json", modes);
 write("desk-state.json", state);
 write("setups.json", setups);
 console.log(`ledger: ${inbox.items.length} inbox items, ${setups.items.length} setups log entries`);

@@ -1,4 +1,12 @@
 import { MemoryKv } from "../src/journal/store.ts";
+import { setMode } from "../src/engine/modes.ts";
+
+/** A store with the Propr test account (urn:prp-account:TEST) on auto: the executor sends only for such an account. */
+async function autoKv() {
+  const kv = new MemoryKv();
+  await setMode(kv, 0, "propr-test", "auto");
+  return kv;
+}
 import { describe, expect, test } from "bun:test";
 import { convictionScore, DEFAULT_EXEC, execConfigFromEnv } from "../src/exec/config.ts";
 import { countEntriesToday, estimateDayStart, ladderRequests, pendingLadderRisk, readAccount, resolveMode, runExecutor, sweepLadders } from "../src/exec/execute.ts";
@@ -725,12 +733,12 @@ describe("executor end to end", () => {
     expect(e.decisions.every((d) => d.status === "skipped")).toBe(true);
   });
 
-  // Automatic mode for this account; the approval path is tested in test/approvals.test.ts.
-  const LIVE = { TRADING_ENABLED: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST", PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: "urn:prp-account:TEST" };
+  // Automatic mode for this account (autoKv); the approval path is tested in test/approvals.test.ts.
+  const LIVE = { TRADING_ENABLED: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST" };
 
   test("live: one request per rung, each with its stop and take-profit, key only in the header", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: LIVE, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: await autoKv(), report: report(), env: LIVE, fetch: f, now: NOW });
     const posts = calls.filter((c) => c.method === "POST" && c.url.includes("propr"));
     expect(posts).toHaveLength(5);
     expect(posts[0]!.body.orders.map((o: any) => o.type)).toEqual(["market", "stop_market", "take_profit_market"]);
@@ -746,7 +754,7 @@ describe("executor end to end", () => {
   test("idempotency: a re-run of the slot sends the same intent ids, whatever its clock or the report's timestamp", async () => {
     const ids = async (now: number, generatedAt: string) => {
       const { f, calls } = fakeNet();
-      await runExecutor({ kv: new MemoryKv(), report: report({ generatedAt }), env: LIVE, fetch: f, now });
+      await runExecutor({ kv: await autoKv(), report: report({ generatedAt }), env: LIVE, fetch: f, now });
       const posts = calls.filter((c) => c.method === "POST" && c.url.includes("propr"));
       expect(posts).toHaveLength(5);
       return posts.flatMap((p) => [p.body.orderGroupId, ...p.body.orders.map((o: any) => o.intentId)]);
@@ -764,7 +772,7 @@ describe("executor end to end", () => {
   test("ids the account already carries are not sent again: a ladder that opened and closed in this slot is skipped, not reported as placed", async () => {
     // Run one, to learn the slot's ids.
     const one = fakeNet();
-    await runExecutor({ kv: new MemoryKv(), report: report(), env: LIVE, fetch: one.f, now: NOW });
+    await runExecutor({ kv: await autoKv(), report: report(), env: LIVE, fetch: one.f, now: NOW });
     const sent = one.calls.filter((c) => c.method === "POST" && c.url.includes("propr")).flatMap((p) => p.body.orders as Array<Record<string, unknown>>);
     expect(sent).toHaveLength(15);
     // The ladder filled and stopped out minutes later: every order is closed, the stop reads cancelled, no position.
@@ -772,7 +780,7 @@ describe("executor end to end", () => {
     // A second run of the same slot with no memory of the first (separate repeat state): same idea, same bucket.
     for (const env of [LIVE, { PROPR_API_KEY: KEY }]) {
       const two = fakeNet({ orders: closed });
-      const e = await runExecutor({ kv: new MemoryKv(), report: report(), env, fetch: two.f, now: NOW + 90_000 });
+      const e = await runExecutor({ kv: await autoKv(), report: report(), env, fetch: two.f, now: NOW + 90_000 });
       const d = e.decisions.find((x) => x.coin === "BTC")!;
       expect([d.status, d.reasons.join()]).toEqual(["skipped", expect.stringContaining("already sent in this slot")]);
       // Nothing new, and above all no reduce-only market close off the old stop's "cancelled".
@@ -781,13 +789,13 @@ describe("executor end to end", () => {
     }
     // The next slot is a new ladder.
     const next = fakeNet({ orders: closed });
-    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: LIVE, fetch: next.f, now: NOW + LADDER_ID_BUCKET_MS });
+    const e = await runExecutor({ kv: await autoKv(), report: report(), env: LIVE, fetch: next.f, now: NOW + LADDER_ID_BUCKET_MS });
     expect(e.decisions.find((x) => x.coin === "BTC")!.status).toBe("placed");
   });
 
   test("live: a refused stop closes the position at market straight away", async () => {
     const { f, calls } = fakeNet({ stopStatus: "rejected" });
-    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: LIVE, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: await autoKv(), report: report(), env: LIVE, fetch: f, now: NOW });
     const posts = calls.filter((c) => c.method === "POST" && c.url.includes("propr"));
     expect(posts).toHaveLength(2);
     expect(posts[1]!.body.orders[0]).toMatchObject({ type: "market", side: "sell", reduceOnly: true, closePosition: true });
@@ -798,25 +806,25 @@ describe("executor end to end", () => {
 
   test("live: an account id that isn't active halts without sending", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: { ...LIVE, PROPR_ACCOUNT_ID: "urn:prp-account:OTHER" }, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: await autoKv(), report: report(), env: { ...LIVE, PROPR_ACCOUNT_ID: "urn:prp-account:OTHER" }, fetch: f, now: NOW });
     expect(e.halted).toContain("not an active");
     expect(calls.filter((c) => c.method === "POST" && c.url.includes("propr"))).toHaveLength(0);
   });
 
   test("no long shot: a dry run only reads public prices and limits (for the previews); a live run only reads and tidies, never opens", async () => {
     const dry = fakeNet();
-    const d = await runExecutor({ kv: new MemoryKv(), report: report({ ideas: [idea({ rr: 2.1 })] }), env: SIM, fetch: dry.f, now: NOW });
+    const d = await runExecutor({ kv: await autoKv(), report: report({ ideas: [idea({ rr: 2.1 })] }), env: SIM, fetch: dry.f, now: NOW });
     expect(dry.calls.every((c) => c.method === "GET" || c.url.includes("hyperliquid"))).toBe(true);
     expect(dry.calls.some((c) => c.headers["x-api-key"])).toBe(false);
     expect(d.decisions[0]!.status).toBe("skipped");
     const live = fakeNet();
-    await runExecutor({ kv: new MemoryKv(), report: report({ ideas: [idea({ rr: 2.1 })] }), env: LIVE, fetch: live.f, now: NOW });
+    await runExecutor({ kv: await autoKv(), report: report({ ideas: [idea({ rr: 2.1 })] }), env: LIVE, fetch: live.f, now: NOW });
     expect(live.calls.filter((c) => c.method === "POST" && !c.url.includes("hyperliquid"))).toHaveLength(0);
   });
 
   test("live: a resting rung whose stop is refused is cancelled before it can fill", async () => {
     const { f, calls } = fakeNet({ limitStopStatus: "rejected" });
-    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: LIVE, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: await autoKv(), report: report(), env: LIVE, fetch: f, now: NOW });
     const cancels = calls.filter((c) => c.url.endsWith("/cancel"));
     expect(cancels).toHaveLength(4);
     const d = e.decisions.find((x) => x.coin === "BTC")!;
@@ -828,7 +836,7 @@ describe("executor end to end", () => {
 describe("previews for the Trading Desk", () => {
   test("every idea gets a ladder, the filtered one says why, and nothing extra is sent", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: SIM, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: await autoKv(), report: report(), env: SIM, fetch: f, now: NOW });
     expect(e.previews).toHaveLength(2);
     const btc = e.previews!.find((d) => d.coin === "BTC")!;
     expect(btc.auto).toBe(true);
@@ -844,7 +852,7 @@ describe("previews for the Trading Desk", () => {
 
   test("a run whose ideas are all filtered still previews them", async () => {
     const { f } = fakeNet();
-    const e = await runExecutor({ kv: new MemoryKv(), report: report({ ideas: [idea({ rr: 2.1 })] }), env: SIM, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: await autoKv(), report: report({ ideas: [idea({ rr: 2.1 })] }), env: SIM, fetch: f, now: NOW });
     expect(e.decisions.every((d) => d.status === "skipped")).toBe(true);
     expect(e.previews).toHaveLength(1);
     expect(e.previews![0]!.plan).toBeDefined();
@@ -852,7 +860,7 @@ describe("previews for the Trading Desk", () => {
 
   test("no ideas, dry run: no account read, no previews", async () => {
     const { f, calls } = fakeNet();
-    const e = await runExecutor({ kv: new MemoryKv(), report: report({ ideas: [] }), env: SIM, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: await autoKv(), report: report({ ideas: [] }), env: SIM, fetch: f, now: NOW });
     expect(e.previews).toBeUndefined();
     expect(calls).toHaveLength(0);
   });
@@ -876,13 +884,13 @@ describe("regime limits", () => {
 });
 
 describe("executor through the order gateway", () => {
-  const LIVE = { TRADING_ENABLED: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST", PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: "urn:prp-account:TEST" };
+  const LIVE = { TRADING_ENABLED: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: "urn:prp-account:TEST" };
   const btcOf = (e: Awaited<ReturnType<typeof runExecutor>>) => e.decisions.find((d) => d.coin === "BTC")!;
   const posts = (calls: Call[]) => calls.filter((c) => c.method === "POST" && c.url.includes("propr") && c.url.endsWith("/orders"));
 
   test("TRADING_ENABLED=false keeps it a dry run: no order is sent", async () => {
     const off = fakeNet();
-    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: { ...LIVE, TRADING_ENABLED: "false" }, fetch: off.f, now: NOW });
+    const e = await runExecutor({ kv: await autoKv(), report: report(), env: { ...LIVE, TRADING_ENABLED: "false" }, fetch: off.f, now: NOW });
     expect(e.mode).toBe("dry_run");
     expect(e.modeReason).toMatch(/TRADING_ENABLED not true/);
     expect(posts(off.calls)).toHaveLength(0);
@@ -899,12 +907,12 @@ describe("executor through the order gateway", () => {
   test("a loss 10 minutes ago: the cooldown holds the idea back", async () => {
     const loss = { tradeId: "T1", positionId: "P1", base: "ETH", realizedPnl: "-120", fee: "0", executedAt: new Date(NOW - 10 * 60_000).toISOString() };
     const { f, calls } = fakeNet({ trades: [loss] });
-    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: LIVE, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: await autoKv(), report: report(), env: LIVE, fetch: f, now: NOW });
     expect(btcOf(e).reasons.join()).toMatch(/journal limit: cooldown after a loss/);
     expect(posts(calls)).toHaveLength(0);
   });
   test("his limits tightened on the desk (risk per trade 0.1%): refused with the cap", async () => {
-    const kv = new MemoryKv();
+    const kv = await autoKv();
     await kv.set("journal", { gate: { limits: { riskPropr: 0.1 }, pending: null, updatedAt: null } });
     const { f, calls } = fakeNet();
     const e = await runExecutor({ kv, report: report(), env: LIVE, fetch: f, now: NOW });
@@ -913,7 +921,7 @@ describe("executor through the order gateway", () => {
   });
   test("a lost reply after Propr took the rung: read back by intentId, not reported unsent", async () => {
     const { f } = fakeNet({ lostReply: true });
-    const e = await runExecutor({ kv: new MemoryKv(), report: report(), env: LIVE, fetch: f, now: NOW });
+    const e = await runExecutor({ kv: await autoKv(), report: report(), env: LIVE, fetch: f, now: NOW });
     expect(btcOf(e).status).toBe("placed");
     expect(btcOf(e).reasons.join()).toMatch(/the send errored but Propr has its orders/);
   });

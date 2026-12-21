@@ -2,6 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import type { AccountsRead } from "../../desk/accounts.ts";
 import { INBOX_KEY } from "../../desk/inbox-store.ts";
+import { MODES_KEY, setMode } from "../modes.ts";
 import { ledgerKey } from "../../desk/balances.ts";
 import { PROPR_POLICY } from "../../desk/propr-accounts.ts";
 import { rulesFor } from "../../desk/rules.ts";
@@ -141,19 +142,37 @@ describe("a hand-listed account", () => {
 });
 
 describe("modes and which accounts are read", () => {
-  test("an account with no stored mode is dry; the inbox's mode and the legacy auto binding are read", async () => {
+  test("an account with no stored mode is dry; the mode store is read, and old homes of the mode are folded in once", async () => {
     const kv = new MemoryKv();
-    await kv.set(INBOX_KEY, { items: [], modes: { "breakout-10k-pro": "approve" }, updatedAt: null });
     const id = "urn:prp-account:mode0001";
     const { src } = stubPropr({ [id]: { balance: 10_000, start: 10_000 } });
     const accounts = read([proprAcct("mode0001", 10_000, { proprAccountId: id }), manualAcct()]);
     const a = await readAccounts(deps({ accounts, propr: src, kv }), NOW);
-    expect(a.snapshots.map((s) => [s.id, s.mode])).toEqual([["propr-mode0001", "dry"], ["breakout-10k-pro", "approve"]]);
-    const b = await readAccounts(deps({ accounts, propr: src, kv, legacyTradeMode: { mode: "auto", account: id } }), NOW);
-    expect(b.snapshots[0]!.mode).toBe("auto");
+    expect(a.snapshots.map((s) => [s.id, s.mode])).toEqual([["propr-mode0001", "dry"], ["breakout-10k-pro", "dry"]]);
+    await setMode(kv, NOW, "breakout-10k-pro", "approve");
+    await setMode(kv, NOW, "propr-mode0001", "auto");
+    const b = await readAccounts(deps({ accounts, propr: src, kv }), NOW);
+    expect(b.snapshots.map((s) => [s.id, s.mode])).toEqual([["propr-mode0001", "auto"], ["breakout-10k-pro", "approve"]]);
     const c = await readAccounts(deps({ accounts, propr: src, kv: null }), NOW);
     expect(c.snapshots.every((s) => s.mode === "dry")).toBe(true);
-    expect(modeFor(proprAcct("zzzz0000", 1), {}, { mode: "auto", account: "urn:prp-account:other" })).toBe("dry");
+    expect(modeFor(proprAcct("zzzz0000", 1), { "propr-zzzz0000": "auto" })).toBe("auto");
+    expect(modeFor(proprAcct("zzzz0000", 1), { "propr-other": "auto" })).toBe("dry");
+    // Old homes: the inbox's modes and a legacy auto setting bound to a Propr account, folded in on the first read.
+    const old = new MemoryKv();
+    await old.setIfVersion(INBOX_KEY, 0, { items: [], modes: { "breakout-10k-pro": "approve" }, updatedAt: null });
+    await old.set("desk:settings", { settings: { tradeMode: "auto", tradeModeAccount: id }, updatedAt: "" });
+    const d = await readAccounts(deps({ accounts, propr: src, kv: old }), NOW);
+    expect(d.snapshots.map((s) => [s.id, s.mode])).toEqual([["propr-mode0001", "auto"], ["breakout-10k-pro", "approve"]]);
+    expect(((await old.getVersioned(MODES_KEY)).value as { migrated?: boolean }).migrated).toBe(true);
+  });
+
+  test("only reads the one account asked for", async () => {
+    const id = "urn:prp-account:only0001";
+    const { src } = stubPropr({ [id]: { balance: 10_000, start: 10_000 } });
+    const accounts = read([proprAcct("only0001", 10_000, { proprAccountId: id }), manualAcct()]);
+    const r = await readAccounts(deps({ accounts, propr: src }), NOW, { only: "breakout-10k-pro" });
+    expect(r.snapshots.map((s) => s.id)).toEqual(["breakout-10k-pro"]);
+    expect(Object.keys(r.accounts)).toEqual(["breakout-10k-pro"]);
   });
 
   test("breached accounts are not read and are listed as skipped", async () => {

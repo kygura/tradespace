@@ -4,3 +4,9 @@ export { DESK_DEFAULT, apiLimitsOf, defaultProfile, execLimitsOf, firmRulesOf } 
 export { ceilingCandidates, feeRateOf, firmLeverageOf, positionCapOf, rawLegs, riskCandidates, sizeIntent } from "./size.ts";
 export * from "./checks.ts";
 export { evaluate, evaluateAll } from "./engine.ts";
+export { MODES_KEY, modeOf, proprDeskId, proprTradeMode, readModes, setMode, type Modes } from "./modes.ts";
+export { executeDecision, ENGINE_LOG_KEY, readLog, type ExecCtx, type ExecResult } from "./executor.ts";
+export { engineRequests } from "./orders.ts";
+export { resolveAccounts, lastKey, type Resolved } from "./fresh.ts";
+export { runIntent } from "./run.ts";
+export { approveEngineProposal } from "./approve.ts";

@@ -22,8 +22,13 @@ import { newId, parseLine, parseNum } from "./util.ts";
 import { NO_RESEARCH, checkPlan, parsePlanInput, type Plan, type PlanChecks, type PlanInput } from "./plan.ts";
 import { stopValid } from "./plan-math.ts";
 import { applyStops, cooldownView, emptyCooldown, readCooldown, recordStopOuts, type CooldownDoc } from "./cooldown.ts";
-import { cleanDeskSettings, executorSettings, fetchDeskSettings, mergeSettings } from "../feed.ts";
-import { PROPOSALS_KEY, ProposalStore, approvalOutcome, claimProposal, finishProposal, tradeMode } from "../exec/approvals.ts";
+import { cleanDeskSettings, executorSettings } from "../feed.ts";
+import { PROPOSALS_KEY, ProposalStore, approvalOutcome, claimProposal, finishProposal } from "../exec/approvals.ts";
+import { readModes } from "../engine/modes.ts";
+import { approveEngineProposal, orderClientOf, queueManualSend } from "../engine/approve.ts";
+import { liveDeps, type StateDeps } from "../engine/readers/accounts.ts";
+import type { OrderPort } from "../engine/executor.ts";
+import { hlMids } from "../sources/hyperliquid.ts";
 import { runExecutor } from "../exec/execute.ts";
 import { readRuns, type FeedRow } from "./today.ts";
 import { LlmCapError } from "../llm-guard.ts";
@@ -103,6 +108,8 @@ export type AppDeps = {
   routineFetch?: Fetch;
   /** Stand-ins for the agent API's edit pass, network and clock (tests). */
   agent?: Omit<AgentDeps, "env" | "kv">;
+  /** Stand-ins for the execution engine's approval (tests): the account reads, the order client (null: no key), the clock, the live mid. */
+  engine?: { state?: StateDeps; client?: OrderPort | null; now?: () => number; fetch?: Fetch; mid?: (coin: string) => Promise<number | null> };
   /** Stand-ins for the eval refresh the scan's schedule runs after the scan (tests). */
   evalRefresh?: Omit<RefreshOptions, "env" | "kv"> & { fn?: typeof maybeRefreshEval };
   /** 1h candles for the verdict grading (tests); default Hyperliquid's. */
@@ -595,13 +602,9 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     }
 
     if (method === "PUT" && path === "/api/desk-settings") {
+      // The trade mode is not a desk setting any more: it is per account (PUT /api/desk-modes, src/engine/modes.ts).
       const raw = (await req.json()) as Record<string, unknown> | null;
-      const acct = env.PROPR_ACCOUNT_ID?.trim() ?? "";
-      if (raw?.tradeMode === "auto") {
-        if (!owner(req)) return bad("Automatic trading can only be switched on from your signed-in session (set APP_PASSWORD).", 403);
-        if (!acct) return bad("Automatic trading is saved per Propr account: set PROPR_ACCOUNT_ID on the server first.");
-      }
-      const doc = { settings: cleanDeskSettings(raw, acct), updatedAt: new Date().toISOString() };
+      const doc = { settings: cleanDeskSettings(raw), updatedAt: new Date().toISOString() };
       await journal.kv.set("desk:settings", doc);
       return json({ settings: doc });
     }
@@ -609,13 +612,14 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     // ---------- Propr approvals: orders the executor proposed in approval mode (src/exec/approvals.ts) ----------
 
     if (method === "GET" && path === "/api/propr/proposals") {
-      // Conditional (src/journal/etag.ts): the queue's version (read before the queue) and the trade mode the desk
-      // settings give; valid until the next pending proposal expires.
+      // Conditional (src/journal/etag.ts): the queue's version (read before the queue) and every account's mode (read
+      // first: the first read migrates the older homes of the mode into the store); valid until the next pending
+      // proposal expires.
       const now = Date.now();
-      const [ver, desk] = await Promise.all([journal.kv.version(PROPOSALS_KEY), fetchDeskSettings(journal.kv)]);
+      const modes = await readModes(journal.kv);
+      const ver = await journal.kv.version(PROPOSALS_KEY);
       const accountId = env.PROPR_ACCOUNT_ID?.trim() || null;
-      const mode = desk.readable ? tradeMode(mergeSettings(env, desk.env), accountId) : "approval";
-      const tag = ["proposals", ver, mode, accountId, buildId(env)];
+      const tag = ["proposals", ver, JSON.stringify(modes), accountId, buildId(env)];
       const hit = notModified(req, tag, now);
       if (hit) return hit;
       const items = (await new ProposalStore(journal.kv).list(now)).map((p) => {
@@ -624,7 +628,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         return rest;
       });
       const until = nextAfter(items.map((p) => (p.status === "pending" ? Date.parse(p.expires) : null)), now);
-      return withEtag(json({ accountId, tradeMode: mode, items }), tag, until);
+      return withEtag(json({ accountId, modes, items }), tag, until);
     }
 
     const prm = /^\/api\/propr\/proposals\/([A-Za-z0-9-]+)\/(approve|reject)$/.exec(path);
@@ -649,6 +653,26 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
           const r = await approveAgentLadder(ctx, p);
           execution = r;
           out = ladderOutcome(r);
+        } else if (p.source === "engine") {
+          // An engine proposal: its intent is evaluated again on that account read fresh (or its last good snapshot),
+          // and only an accepted decision is sent (src/engine/approve.ts).
+          const f = deps.engine?.fetch ?? deps.agent?.fetch ?? deps.scanJob?.fetch ?? fetch;
+          const now = deps.engine?.now ?? deps.agent?.now ?? Date.now;
+          const settings = await executorSettings(env, journal.kv);
+          if (!settings.env) out = { status: "refused", reasons: [`${settings.note}: nothing sent`] };
+          else {
+            const a = await approveEngineProposal(p, {
+              state: deps.engine?.state ?? liveDeps(settings.env, journal.kv, { fetch: f }),
+              env: settings.env,
+              kv: journal.kv,
+              client: deps.engine && "client" in deps.engine ? (deps.engine.client ?? null) : orderClientOf(env, f),
+              manual: queueManualSend(journal.kv, now),
+              now,
+              mid: deps.engine?.mid ?? (async (coin) => (await hlMids(f))[coin] ?? null),
+            });
+            execution = a.execution;
+            out = { status: a.status, reasons: a.reasons, ...(a.result ? { result: a.result } : {}) };
+          }
         } else {
           // The same settings the scan's executor runs on: the desk's pause and values, or nothing when unreadable.
           const f = deps.scanJob?.fetch ?? fetch;
@@ -1148,6 +1172,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       let name: string | null = null;
       let args: Record<string, unknown> = {};
       const b = async () => ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+      if (path === "/api/desk-modes" && method === "GET") return json({ modes: await readModes(journal.kv) });
       if (path === "/api/desk-modes" && method === "PUT") {
         args = await b();
         if (args.mode === "auto" && !owner(req)) return bad("Only your signed-in session can switch an account to auto (set APP_PASSWORD).", 403);

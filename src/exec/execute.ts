@@ -12,7 +12,8 @@ import type { Report } from "../types.ts";
 import type { Kv } from "../journal/store.ts";
 import { entryLimitReasons, fromTrades, limitTradesSince, readLimits, submitOrders } from "../orders/gateway.ts";
 import { tradingState, truthy } from "../orders/state.ts";
-import { proposalTtlMs, tradeMode, type ProposalInput } from "./approvals.ts";
+import { proprTradeMode } from "../engine/modes.ts";
+import { proposalTtlMs, type ProposalInput } from "./approvals.ts";
 import { execConfigFromEnv, type ExecConfig } from "./config.ts";
 import { accountReasons, dailyFloor, drawdownFloor, longShotReasons, openRisk, planOrder } from "./guards.ts";
 import { accountLock } from "./lock.ts";
@@ -435,7 +436,7 @@ async function execute(opts: ExecutorOpts): Promise<ExecutionReport> {
     openPositions: account.positions.length,
     entriesToday: account.entriesToday,
   };
-  if (mode === "live") rep.tradeMode = opts.approved ? "approved" : tradeMode(env, account.accountId);
+  if (mode === "live") rep.tradeMode = opts.approved ? "approved" : await proprTradeMode(opts.kv, account.accountId);
   if (!opts.report.ideas.length) return rep;
 
   const mids = await settle(hlMids(f));

@@ -12,11 +12,10 @@
 //   closed  he reports the exit (trade_close)
 //   cancelled / expired
 //
-// Per-account modes sit on the same document: dry (default for every account), approve (Propr: the approval queue;
-// Breakout: a phone ticket), auto (Propr: sent at once, still behind TRADING_ENABLED).
+// Per-account modes (dry by default, approve, auto) live in the engine's store, kv desk:modes (src/engine/modes.ts).
 //
 // Storage (Upstash, shared by Vercel, Ample and the watch): one capped document written only by compare-and-set,
-//   desk:inbox        { items: newest first, at most INBOX_MAX; modes; updatedAt }
+//   desk:inbox        { items: newest first, at most INBOX_MAX; updatedAt }
 // and the desk's own snapshot (accounts, rooms, the last cadence wake), written by the desk loop alone:
 //   desk:inbox:state  { accounts, at, lastReviewWakeAt }
 // An hourly GitHub Action copies both to the `ledger` branch (scripts/ledger-export.ts).
@@ -31,14 +30,14 @@ import { consensusBacked, crowdGate, crowdRead, FORCED_MAX_AGE_DEFAULT_MIN, type
 import type { ForcedFlow } from "../watch/forced.ts";
 import { checkLines, type Unbacked } from "../numbers-check.ts";
 import { edgeOf, nearestRung } from "./edge.ts";
+import { ACCOUNT_MODES, modeOf, setMode as setStoredMode, type AccountMode } from "../engine/modes.ts";
 export { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, readInboxIfMoved, SETUP_STATES, SetupError, type SetupState };
 
 export const ANNOTATIONS_MAX = 40;
 export const EVENTS_MAX = 60;
 export const TEXT_MAX = 1200;
 
-export const ACCOUNT_MODES = ["dry", "approve", "auto"] as const;
-export type AccountMode = (typeof ACCOUNT_MODES)[number];
+export { ACCOUNT_MODES, modeOf, type AccountMode };
 export const ANNOTATION_KINDS = ["narrative", "data", "risk", "note"] as const;
 export const DECISIONS = ["take", "skip", "hold"] as const;
 export type Decision = (typeof DECISIONS)[number];
@@ -155,8 +154,8 @@ export interface ManualSetup {
 
 export interface InboxDoc {
   items: ManualSetup[];
-  /** Per desk account; an account not listed is dry. */
-  modes: Record<string, AccountMode>;
+  /** Account modes live in the engine's store (src/engine/modes.ts, kv desk:modes), not here. Older docs still carry
+   * the field; it is read once, for the migration, and never written. */
   updatedAt: string | null;
 }
 
@@ -649,7 +648,7 @@ export async function submitSetup(kv: Kv, now: number, by: string, make: (taken:
   });
 }
 
-export function listInbox(doc: InboxDoc, q: { state?: unknown; account?: unknown; coin?: unknown; limit?: unknown } = {}): { items: ManualSetup[]; total: number; modes: Record<string, AccountMode> } {
+export function listInbox(doc: InboxDoc, q: { state?: unknown; account?: unknown; coin?: unknown; limit?: unknown } = {}, modes: Record<string, AccountMode> = {}): { items: ManualSetup[]; total: number; modes: Record<string, AccountMode> } {
   const st = typeof q.state === "string" ? q.state.trim().toLowerCase() : "";
   const acct = typeof q.account === "string" ? q.account.trim().toLowerCase() : "";
   const c = typeof q.coin === "string" ? q.coin.trim().toUpperCase() : "";
@@ -660,22 +659,18 @@ export function listInbox(doc: InboxDoc, q: { state?: unknown; account?: unknown
       (!acct || !x.accounts.length || x.accounts.includes(acct)) &&
       (!c || x.coin === c),
   );
-  return { items: items.slice(0, n), total: items.length, modes: doc.modes };
+  return { items: items.slice(0, n), total: items.length, modes };
 }
 
 export async function setMode(kv: Kv, now: number, accountId: string, mode: AccountMode): Promise<Record<string, AccountMode>> {
   if (!ACCOUNT_MODES.includes(mode)) throw new SetupError(`mode must be one of ${ACCOUNT_MODES.join(", ")}`);
-  const id = accountId.trim();
-  if (!/^[a-z0-9][a-z0-9:._-]{0,79}$/i.test(id)) throw new SetupError("give a desk account id (desk_accounts lists them)");
-  return changeInbox(kv, now, (doc) => {
-    const modes = { ...doc.modes };
-    if (mode === "dry") delete modes[id];
-    else modes[id] = mode;
-    return { doc: { ...doc, modes }, out: modes };
-  });
+  if (!/^[a-z0-9][a-z0-9:._-]{0,79}$/i.test(accountId.trim())) throw new SetupError("give a desk account id (desk_accounts lists them)");
+  try {
+    return await setStoredMode(kv, now, accountId, mode);
+  } catch (e) {
+    throw new SetupError(e instanceof Error ? e.message : String(e), "conflict");
+  }
 }
-
-export const modeOf = (modes: Record<string, AccountMode>, accountId: string): AccountMode => modes[accountId] ?? "dry";
 
 export async function readInboxState(kv: Kv): Promise<InboxState> {
   const v = (await kv.get(INBOX_STATE_KEY)) as Partial<InboxState> | null;

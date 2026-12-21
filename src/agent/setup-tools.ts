@@ -15,6 +15,7 @@ import {
 import type { Tool, ToolCtx } from "./tools.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import { byExpectedR, edgeOf } from "../desk/edge.ts";
+import { readModes } from "../engine/modes.ts";
 
 /** A setup with its edge: R:R after each firm's fees (full ladder and nearest rung), p_target and expected R. */
 export const withEdge = (s: ManualSetup) => ({ ...s, edge: edgeOf({ side: s.side, entries: s.entries, stop: s.stop, targets: s.targets, pTarget: s.read?.pTarget ?? null }) });
@@ -63,9 +64,9 @@ export const SETUP_TOOLS: Tool[] = [
     readOnly: true,
     inputSchema: { type: "object", properties: { state: { type: "string", description: "live (default), all, logged, armed, held, fired, skipped, open, closed, cancelled, expired" }, account: { type: "string" }, coin: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 300 }, sort: { type: "string", enum: ["newest", "edge"] } }, additionalProperties: false },
     run: async (a, c) => {
-      const [doc, st] = await Promise.all([readInbox(c.kv), readInboxState(c.kv)]);
+      const [doc, st, modes] = await Promise.all([readInbox(c.kv), readInboxState(c.kv), readModes(c.kv)]);
       const { sort, ...q } = a;
-      const l = listInbox(doc, { ...q, state: q.state ?? "live" });
+      const l = listInbox(doc, { ...q, state: q.state ?? "live" }, modes);
       const items = l.items.map(withEdge);
       return { ...l, items: sort === "edge" ? byExpectedR(items) : items, desk: st };
     },
@@ -197,7 +198,7 @@ export const SETUP_TOOLS: Tool[] = [
   {
     name: "desk_mode_set",
     title: "Set an account's mode",
-    description: "dry (default: log only) or approve (Propr approval queue, Breakout phone ticket). auto (Propr sends on a take, behind the desk's guards and TRADING_ENABLED) is switched on only from his signed-in desk page. trade:execute only.",
+    description: "dry (default: log only) or approve (Propr approval queue, Breakout phone ticket). auto (Propr sends on a take, behind the desk's guards and TRADING_ENABLED) is switched on only from his signed-in desk page. Modes are stored per account in the engine's mode store (kv desk:modes). trade:execute only.",
     scope: "trade:execute",
     readOnly: false,
     inputSchema: { type: "object", properties: { account: { type: "string", description: "Desk account id (setups_inbox lists them)." }, mode: { type: "string", enum: [...ACCOUNT_MODES] } }, required: ["account", "mode"], additionalProperties: false },

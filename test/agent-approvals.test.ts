@@ -7,6 +7,7 @@ import type { EditFn } from "../src/core/editor.ts";
 import { PROPOSAL_MAX_MS, PROPOSALS_KEY, ProposalStore, type AgentProposal } from "../src/exec/approvals.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
+import { proprDeskId, setMode } from "../src/engine/modes.ts";
 import { readQueue } from "../src/watch/queue.ts";
 
 const ACCOUNT = "urn:prp-account:T";
@@ -65,9 +66,9 @@ function fakeVenue() {
 
 const stubEditor: EditFn = async (r) => ({ title: r.title ?? "Edited", body: r.raw, model: "stub", warnings: [] });
 
-async function setup(opts: { env?: Record<string, string | undefined>; kv?: MemoryKv; mode?: { tradeMode: "auto"; tradeModeAccount: string } } = {}) {
+async function setup(opts: { env?: Record<string, string | undefined>; kv?: MemoryKv; mode?: { auto: string } } = {}) {
   const kv = opts.kv ?? new MemoryKv();
-  if (opts.mode) await kv.set("desk:settings", { settings: opts.mode, updatedAt: "" });
+  if (opts.mode) await setMode(kv, 0, proprDeskId(opts.mode.auto), "auto");
   const net = fakeVenue();
   const ks = new KeyStore(kv);
   const tradeKey = (await ks.create("trader", ["trade:read", "trade:execute"])).key;
@@ -143,10 +144,10 @@ describe("agent ladder in approval mode: proposed, not sent", () => {
   });
 
   test("auto saved for another account still proposes; auto for this account sends as before", async () => {
-    const other = await setup({ mode: { tradeMode: "auto", tradeModeAccount: "urn:prp-account:OLD" } });
+    const other = await setup({ mode: { auto: "urn:prp-account:OLD" } });
     expect((await other.ladder()).body.status).toBe("proposed");
     expect(other.net.orderPosts()).toHaveLength(0);
-    const auto = await setup({ mode: { tradeMode: "auto", tradeModeAccount: ACCOUNT } });
+    const auto = await setup({ mode: { auto: ACCOUNT } });
     const r = await auto.ladder();
     expect([r.status, r.body.status, r.body.proposalId]).toEqual([200, "placed", undefined]);
     expect(auto.net.orderPosts()).toHaveLength(3);
@@ -232,7 +233,7 @@ describe("approving an agent ladder", () => {
     const bearer = `Bearer ${tradeKey}`;
     expect((await approve(id, bearer)).status).toBe(401);
     expect((await call(`/api/propr/proposals/${id}/reject`, { method: "POST", auth: bearer })).status).toBe(401);
-    expect((await call("/api/desk-settings", { method: "PUT", auth: bearer, json: { tradeMode: "auto" } })).status).toBe(401);
+    expect((await call("/api/desk-modes", { method: "PUT", auth: bearer, json: { account: "propr-t", mode: "auto" } })).status).toBe(401);
     for (const act of ["approve", "reject"]) expect((await call(`/api/v1/propr/proposals/${id}/${act}`, { method: "POST", auth: bearer, json: {} })).status).toBe(404);
     // No tool for it either, over REST or MCP.
     const tools = (await call("/api/v1/tools", { auth: bearer })).body.tools as Array<{ name: string }>;

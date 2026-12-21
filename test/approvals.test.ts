@@ -1,12 +1,14 @@
-// Trade modes per Propr account: approval (the default) proposes, the owner approves on the desk, and approval re-runs
-// every guard at the live price; auto sends as before (test/exec.test.ts).
+// Trade modes per account (src/engine/modes.ts): anything but auto proposes, the owner approves on the desk, and approval
+// re-runs every guard at the live price; auto sends as before (test/exec.test.ts).
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_EXEC } from "../src/exec/config.ts";
-import { PROPOSALS_KEY, PROPOSAL_MAX_MS, ProposalStore, addProposal, approvalOutcome, claimProposal, proposalTtlMs, proposer, tradeMode, withExpiry, type ExecutorProposal } from "../src/exec/approvals.ts";
+import { PROPOSALS_KEY, PROPOSAL_MAX_MS, ProposalStore, addProposal, approvalOutcome, claimProposal, proposalTtlMs, proposer, withExpiry, type ExecutorProposal } from "../src/exec/approvals.ts";
+import { MODES_KEY, proprDeskId, proprTradeMode, setMode } from "../src/engine/modes.ts";
 import { runExecutor } from "../src/exec/execute.ts";
 import { executionItems } from "../src/exec/format.ts";
 import { scanItems } from "../src/routine.ts";
 import { cleanDeskSettings, mergeSettings, settingsToEnv } from "../src/feed.ts";
+import { SETUP_TOOLS } from "../src/agent/setup-tools.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
 import type { Features, Idea, Report } from "../src/types.ts";
@@ -50,23 +52,42 @@ function fakeNet(mid = "68930") {
 }
 
 describe("trade mode: fail closed to approval", () => {
-  test("auto only when switched on for exactly this account; missing, unknown or another account is approval", () => {
-    expect(tradeMode({}, ACCT)).toBe("approval");
-    expect(tradeMode({ PROPR_TRADE_MODE: "AUTO" }, ACCT)).toBe("approval");
-    expect(tradeMode({ PROPR_TRADE_MODE: "yes", PROPR_TRADE_MODE_ACCOUNT: ACCT }, ACCT)).toBe("approval");
-    expect(tradeMode({ PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: "urn:prp-account:OTHER" }, ACCT)).toBe("approval");
-    expect(tradeMode({ PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: ACCT }, null)).toBe("approval");
-    expect(tradeMode({ PROPR_TRADE_MODE: " auto ", PROPR_TRADE_MODE_ACCOUNT: ACCT }, ACCT)).toBe("auto");
+  test("auto only when the store says auto for exactly this account; no store, a missing entry, or another account is approval", async () => {
+    const kv = new MemoryKv();
+    expect(proprDeskId(ACCT)).toBe("propr-test");
+    expect(await proprTradeMode(kv, ACCT)).toBe("approval");
+    expect(await proprTradeMode(undefined, ACCT)).toBe("approval");
+    await setMode(kv, 0, "propr-other", "auto");
+    expect(await proprTradeMode(kv, ACCT)).toBe("approval");
+    expect(await proprTradeMode(kv, null)).toBe("approval");
+    await setMode(kv, 0, "propr-test", "approve");
+    expect(await proprTradeMode(kv, ACCT)).toBe("approval");
+    await setMode(kv, 0, "propr-test", "auto");
+    expect(await proprTradeMode(kv, ACCT)).toBe("auto");
+    await setMode(kv, 0, "propr-test", "dry");
+    expect(await proprTradeMode(kv, ACCT)).toBe("approval");
   });
-  test("the desk saves auto bound to the server's account; the server's env and a client-sent account never set it", () => {
-    expect(cleanDeskSettings({ tradeMode: "auto", tradeModeAccount: "urn:prp-account:EVIL" }, ACCT)).toEqual({ tradeMode: "auto", tradeModeAccount: ACCT });
-    expect(cleanDeskSettings({ tradeMode: "auto" })).toEqual({ tradeMode: "approval" });
-    expect(cleanDeskSettings({ tradeMode: "bogus" }, ACCT)).toEqual({});
-    expect(settingsToEnv({ tradeMode: "auto", tradeModeAccount: ACCT })).toEqual({ PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: ACCT });
-    expect(settingsToEnv({ tradeMode: "auto" })).toEqual({});
+  test("a store that cannot be read is approval", async () => {
+    const kv = new MemoryKv();
+    await setMode(kv, 0, "propr-test", "auto");
+    const broken = { get: async () => { throw new Error("down"); }, getVersioned: async () => { throw new Error("down"); }, setIfVersion: async () => false };
+    expect(await proprTradeMode(broken, ACCT)).toBe("approval");
+  });
+  test("the trade mode is no desk setting and no env variable any more", () => {
+    expect(cleanDeskSettings({ tradeMode: "auto", tradeModeAccount: "urn:prp-account:EVIL" })).toEqual({});
+    expect(cleanDeskSettings({ riskPct: 0.4, tradeMode: "approval" })).toEqual({ riskPct: 0.4 });
+    expect(settingsToEnv({ tradeMode: "auto", tradeModeAccount: ACCT })).toEqual({});
     const serverSaysAuto = { ...LIVE, PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: ACCT };
-    expect(tradeMode(mergeSettings(serverSaysAuto, {}), ACCT)).toBe("approval");
-    expect(tradeMode(mergeSettings(LIVE, settingsToEnv({ tradeMode: "auto", tradeModeAccount: ACCT })), ACCT)).toBe("auto");
+    expect(mergeSettings(serverSaysAuto, settingsToEnv({ tradeMode: "auto", tradeModeAccount: ACCT })).PROPR_TRADE_MODE).toBe("auto"); // inert: nothing reads it
+  });
+  test("desk_mode_set writes the store: a key can set approve, auto is the owner's alone", async () => {
+    const kv = new MemoryKv();
+    const tool = SETUP_TOOLS.find((t) => t.name === "desk_mode_set")!;
+    const ctx = (keyId: string) => ({ env: {}, kv, journal: null as never, caller: { keyId, name: "x" } });
+    expect(await tool.run({ account: "propr-test", mode: "approve" }, ctx("tsk_1"))).toEqual({ modes: { "propr-test": "approve" } });
+    await expect(tool.run({ account: "propr-test", mode: "auto" }, ctx("tsk_1"))).rejects.toThrow(/yours alone/);
+    expect(await tool.run({ account: "propr-test", mode: "auto" }, ctx("owner"))).toEqual({ modes: { "propr-test": "auto" } });
+    expect(((await kv.getVersioned(MODES_KEY)).value as { modes: object }).modes).toEqual({ "propr-test": "auto" });
   });
 });
 
@@ -132,7 +153,8 @@ describe("executor in approval mode", () => {
   test("auto saved for another account still proposes", async () => {
     const kv = new MemoryKv();
     const net = fakeNet();
-    const e = await runExecutor({ report: report(Date.now()), env: { ...LIVE, PROPR_TRADE_MODE: "auto", PROPR_TRADE_MODE_ACCOUNT: "urn:prp-account:OLD" }, fetch: net.f, propose: proposer(kv), kv });
+    await setMode(kv, 0, "propr-old", "auto");
+    const e = await runExecutor({ report: report(Date.now()), env: LIVE, fetch: net.f, propose: proposer(kv), kv });
     expect(e.decisions[0]!.status).toBe("proposed");
     expect(net.posts).toHaveLength(0);
   });
@@ -159,7 +181,7 @@ describe("desk: approve, reject, switch mode (owner session only)", () => {
 
   test("the desk lists the pending order with its plan; approving re-runs the guards at the live price and sends it once", async () => {
     const { net, call, basic, id, list } = await setup();
-    expect(list).toMatchObject({ accountId: ACCT, tradeMode: "approval", items: [{ id, status: "pending", coin: "BTC", side: "long" }] });
+    expect(list).toMatchObject({ accountId: ACCT, modes: {}, items: [{ id, status: "pending", coin: "BTC", side: "long" }] });
     expect(list.items[0].features).toBeUndefined();
     const r = await call(`/api/propr/proposals/${id}/approve`, { method: "POST", auth: basic });
     expect([r.status, r.body.proposal.status]).toEqual([200, "placed"]);
@@ -208,27 +230,28 @@ describe("desk: approve, reject, switch mode (owner session only)", () => {
     const { net, call, id } = await setup();
     const bearer = `Bearer ${AGENT_KEY}`;
     expect((await call(`/api/propr/proposals/${id}/approve`, { method: "POST", auth: bearer })).status).toBe(401);
-    expect((await call("/api/desk-settings", { method: "PUT", auth: bearer, json: { tradeMode: "auto" } })).status).toBe(401);
+    expect((await call("/api/desk-modes", { method: "PUT", auth: bearer, json: { account: "propr-test", mode: "auto" } })).status).toBe(401);
     expect((await call(`/api/v1/propr/proposals/${id}/approve`, { method: "POST", auth: bearer })).status).toBe(403);
     expect(net.posts).toHaveLength(0);
     const open = await setup({ ...LIVE, THESIS_AGENT_KEY: AGENT_KEY });
     expect((await open.call(`/api/propr/proposals/${open.id}/approve`, { method: "POST", auth: bearer })).status).toBe(403);
     expect((await open.call(`/api/propr/proposals/${open.id}/approve`, { method: "POST" })).status).toBe(403);
-    expect((await open.call("/api/desk-settings", { method: "PUT", json: { tradeMode: "auto" } })).status).toBe(403);
+    expect((await open.call("/api/desk-modes", { method: "PUT", json: { account: "propr-test", mode: "auto" } })).status).toBe(403);
     expect(open.net.posts).toHaveLength(0);
   });
 
-  test("the owner switches the account to automatic and back; the saved mode is bound to the server's account", async () => {
-    const { call, basic } = await setup();
-    const on = await call("/api/desk-settings", { method: "PUT", auth: basic, json: { riskPct: 0.4, tradeMode: "auto" } });
-    expect(on.body.settings.settings).toEqual({ riskPct: 0.4, tradeMode: "auto", tradeModeAccount: ACCT });
-    expect((await call("/api/propr/proposals", { auth: basic })).body.tradeMode).toBe("auto");
-    const off = await call("/api/desk-settings", { method: "PUT", auth: basic, json: { riskPct: 0.4 } });
-    expect(off.body.settings.settings).toEqual({ riskPct: 0.4 });
-    expect((await call("/api/propr/proposals", { auth: basic })).body.tradeMode).toBe("approval");
-    // Without PROPR_ACCOUNT_ID there is no account to bind it to: refused.
-    const app = createApp({ env: { TRADING_ENABLED: "true", PROPR_API_KEY: KEY, APP_PASSWORD: PASSWORD }, journal: new Journal(new MemoryKv()) });
-    const r = await app(new Request("https://desk.example/api/desk-settings", { method: "PUT", headers: { authorization: basic }, body: JSON.stringify({ tradeMode: "auto" }) }));
-    expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([400, expect.stringContaining("PROPR_ACCOUNT_ID")]);
+  test("the owner switches an account to automatic and back; the list shows every account's mode", async () => {
+    const { call, basic, kv } = await setup();
+    const on = await call("/api/desk-modes", { method: "PUT", auth: basic, json: { account: "propr-test", mode: "auto" } });
+    expect([on.status, on.body.modes]).toEqual([200, { "propr-test": "auto" }]);
+    expect((await call("/api/propr/proposals", { auth: basic })).body.modes).toEqual({ "propr-test": "auto" });
+    expect((await call("/api/desk-modes", { auth: basic })).body.modes).toEqual({ "propr-test": "auto" });
+    const off = await call("/api/desk-modes", { method: "PUT", auth: basic, json: { account: "propr-test", mode: "dry" } });
+    expect(off.body.modes).toEqual({});
+    expect((await call("/api/propr/proposals", { auth: basic })).body.modes).toEqual({});
+    // The desk settings no longer carry a trade mode: a client that still sends one saves nothing of it.
+    const sent = await call("/api/desk-settings", { method: "PUT", auth: basic, json: { riskPct: 0.4, tradeMode: "auto" } });
+    expect(sent.body.settings.settings).toEqual({ riskPct: 0.4 });
+    expect(((await kv.getVersioned(MODES_KEY)).value as { modes: object }).modes).toEqual({});
   });
 });

@@ -171,10 +171,25 @@ export interface ProprAgentProposal extends ProprProposalBase {
   caller: { keyId: string; name: string }
 }
 
-export type ProprProposal = ProprScanProposal | ProprAgentProposal
+/** What the execution engine sized for one account (src/engine/executor.ts), waiting for the owner. */
+export interface ProprEngineProposal extends ProprProposalBase {
+  source: 'engine'
+  label?: string
+  intent: { coin: string; side: 'long' | 'short'; reason: string; setup?: string }
+  sized: { legs: Array<{ price: number; qty: number }>; stop: number; targets: number[]; qty: number; avgEntry: number; notionalUsd: number; riskUsd: number; riskPct: number; rr: number; leverage: number; setLeverage: number; warnings: string[] }
+}
+
+export type ProprProposal = ProprScanProposal | ProprAgentProposal | ProprEngineProposal
+
+/** An account's mode (src/engine/modes.ts): an account with none stored is dry. */
+export type AccountMode = 'dry' | 'approve' | 'auto'
 
 export const proprApi = {
-  proposals: () => api<{ accountId: string | null; tradeMode: 'approval' | 'auto'; items: ProprProposal[] }>('/api/propr/proposals'),
+  proposals: () => api<{ accountId: string | null; modes: Record<string, AccountMode>; items: ProprProposal[] }>('/api/propr/proposals'),
+  /** The accounts the desk sizes for (keyless list): id and label. */
+  accounts: () => api<{ accounts: Array<{ id: string; label: string; platform: string }> }>('/api/public/accounts'),
+  /** Per-account mode; auto is the owner's signed-in session only (the server refuses it otherwise). */
+  setMode: (account: string, mode: AccountMode) => api<{ modes: Record<string, AccountMode> }>('/api/desk-modes', { method: 'PUT', body: { account, mode } }),
   /** Runs every guard again at the live price, then sends; a stale or failing proposal comes back refused with why. */
   approve: (id: string) => api<{ proposal: ProprProposal | null }>(`/api/propr/proposals/${encodeURIComponent(id)}/approve`, { method: 'POST', body: {} }),
   reject: (id: string) => api<{ proposal: ProprProposal }>(`/api/propr/proposals/${encodeURIComponent(id)}/reject`, { method: 'POST', body: {} }),
