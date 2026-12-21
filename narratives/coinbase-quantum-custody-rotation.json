@@ -329,6 +329,11 @@
       "at": "2026-12-21T18:50:00Z",
       "odds": 0.16,
       "note": "Wire 18:19Z (Google News): 'Post-quantum cryptography just moved up your roadmap' (DevPro Journal). One search: the article itself was not found; the coverage around it is enterprise PQC migration guidance (deadlines 2029-2035), not an attack on any signature scheme and not a Coinbase-tagged transfer, so not a tell. pricedIn BTC -0.08% px, -0.08% OI since 18Z. Odds kept."
+    },
+    {
+      "at": "2026-12-21T19:30:00Z",
+      "odds": 0.16,
+      "note": "Wire 18:36Z-19:00Z: 'Microsoft Accelerates Quantum-Safe Encryption' (RS Web Solutions re-run of the Dec 18 move of its PQC target from 2029 to end-2027, citing AI risk; Reuters/Bloomberg via TNW) and 'Adam Back expects Satoshi to move 1.1M BTC' (commentary; the 1.1M is Arkham's estimate of Nakamoto-linked coins, no transfer reported, Back puts the threat 20-40 years out). Neither is an attack nor a Coinbase-tagged transfer, so not a tell. pricedIn BTC -0.02% px, -2.05% OI since 19Z. Odds kept."
     }
   ]
 }
