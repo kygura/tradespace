@@ -324,6 +324,11 @@
       "at": "2026-12-21T17:50:00Z",
       "odds": 0.16,
       "note": "Wire 17:21Z-17:36Z: Coinbase '92% of its bitcoin resists quantum attacks' (Cryptonews.net re-run), Meta PQC rollout for WhatsApp by 2027, Saylor against a rushed migration, early-miner address exposure. One search: Coinbase's stated target is 100% of custodied BTC resistant by Jan 19 2027 (Crypto Briefing); no primary source for the 92% figure found. Migration progress and commentary, not a Coinbase-tagged transfer read as selling, so not a tell. pricedIn BTC -0.32% px, +1.73% OI since 17Z. Odds kept."
+    },
+    {
+      "at": "2026-12-21T18:50:00Z",
+      "odds": 0.16,
+      "note": "Wire 18:19Z (Google News): 'Post-quantum cryptography just moved up your roadmap' (DevPro Journal). One search: the article itself was not found; the coverage around it is enterprise PQC migration guidance (deadlines 2029-2035), not an attack on any signature scheme and not a Coinbase-tagged transfer, so not a tell. pricedIn BTC -0.08% px, -0.08% OI since 18Z. Odds kept."
     }
   ]
 }
