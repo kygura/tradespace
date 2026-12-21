@@ -274,6 +274,11 @@
       "at": "2026-12-21T09:55:00Z",
       "note": "Wire 09:45Z: 'Nation's largest bank sets July 1 target to deploy quantum-resistant encryption' (Credit Union Daily) is the Reuters story of Dec 17-18: Dimon told bank CEOs JPMorgan targets July 1 2027 for post-quantum encryption in parts of its business. A re-run of 3-day-old bank migration news, no attack and no Coinbase-tagged transfer, so not a tell. The 08Z drop (HL BTC 45,955 to 45,236, ETH -2.3%, SOL -2.2%) came before the headline with no dated cause found. HL BTC 45,357, funding +9% APR. Odds unchanged.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-21T11:40:00Z",
+      "note": "Wire 11:07-11:32Z: Saylor dismisses a forced quantum migration and warns rushed upgrades risk security (Crowdfund Insider), Adam Back says Satoshi could move his coins. Opinion on migration policy, in line with Saylor's Dec 6 essay on strategy.com; no attack and no Coinbase-tagged transfer, so not a tell. BTC -0.29%, OI -0.17% since 11Z. BTC broke the 24h low to 44,907 (HL 45,010 at 11:36Z, OI -1.9% since 08Z), spot-led with no dated cause; now about 1.1% from the 44,500 line, but the move is not this story. Odds unchanged.",
+      "odds": 0.16
     }
   ]
 }
