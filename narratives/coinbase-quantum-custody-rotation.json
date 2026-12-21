@@ -334,6 +334,11 @@
       "at": "2026-12-21T19:30:00Z",
       "odds": 0.16,
       "note": "Wire 18:36Z-19:00Z: 'Microsoft Accelerates Quantum-Safe Encryption' (RS Web Solutions re-run of the Dec 18 move of its PQC target from 2029 to end-2027, citing AI risk; Reuters/Bloomberg via TNW) and 'Adam Back expects Satoshi to move 1.1M BTC' (commentary; the 1.1M is Arkham's estimate of Nakamoto-linked coins, no transfer reported, Back puts the threat 20-40 years out). Neither is an attack nor a Coinbase-tagged transfer, so not a tell. pricedIn BTC -0.02% px, -2.05% OI since 19Z. Odds kept."
+    },
+    {
+      "at": "2026-12-21T20:05:00Z",
+      "odds": 0.16,
+      "note": "Wire 19:48Z (Google News): 'BitGo Unveils Post-Quantum Security Roadmap to Protect Bitcoin Assets by 2027' (FF News). One search: the dated BitGo material is its July 9 2026 quantum-risk tooling for UTXO wallets (scoring, UTXO selection, remediation; Business Wire), which BitGo says is no substitute for a protocol upgrade and that no quantum computer can break Bitcoin today; no 2027 BitGo milestones found, so likely a re-run. Not an attack and not a Coinbase-tagged transfer, so not a tell. pricedIn BTC -0.01% px, -2.3% OI since 19Z. Odds kept."
     }
   ]
 }
