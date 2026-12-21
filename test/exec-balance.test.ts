@@ -62,9 +62,9 @@ describe("closedBalance", () => {
 });
 
 describe("the three readers use it, and equity does not change", () => {
-  test("the executor's readAccount: balance closed, equity as before, day start built on the closed balance", async () => {
+  test("the account reader's readAccount: balance closed, equity as before, day start built on the closed balance", async () => {
     const { client } = api(ISO);
-    const a = await readAccount(client, { PROPR_ACCOUNT_ID: ID }, NOW, DEFAULT_EXEC.firm.fallbackLeverage);
+    const a = await readAccount(client, ID, NOW, DEFAULT_EXEC.firm.fallbackLeverage);
     expect(a.equity).toBeCloseTo(9736.68, 2);
     expect(a.balance).toBeCloseTo(9753.28, 2);
     expect(a.dayStartBalance).toBeCloseTo(9753.28, 2);
@@ -87,7 +87,7 @@ describe("the three readers use it, and equity does not change", () => {
   });
   test("with no position and no margin field every reader gives the bare balance", async () => {
     const acct = { balance: "10000", totalUnrealizedPnl: "0" };
-    const a = await readAccount(api(acct).client, { PROPR_ACCOUNT_ID: ID }, NOW, DEFAULT_EXEC.firm.fallbackLeverage);
+    const a = await readAccount(api(acct).client, ID, NOW, DEFAULT_EXEC.firm.fallbackLeverage);
     expect([a.balance, a.equity, a.dayStartBalance]).toEqual([10_000, 10_000, 10_000]);
     expect((await discoverPropr(api(acct).client, { env: {}, now: NOW })).accounts[0]!.lastRead!.balance).toBe(10_000);
   });

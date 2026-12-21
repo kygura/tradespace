@@ -4,8 +4,9 @@ import { describe, expect, test } from "bun:test";
 import type { BrokerResult } from "../src/desk/broker.ts";
 import type { LedgerState } from "../src/desk/ledger.ts";
 import { parseAccount } from "../src/desk/rules.ts";
-import { DEFAULT_GUARDS, apiTools, entryReasons, makeTools, manage, proposeOpen, runTool, ticketId, windowsText, type DeskCtx, type Radar } from "../src/desk/tools.ts";
+import { DEFAULT_GUARDS, apiTools, makeTools, manage, proposeOpen, runTool, ticketId, windowsText, type DeskCtx, type Radar } from "../src/desk/tools.ts";
 import type { DeskAccount, Ticket } from "../src/desk/types.ts";
+import { testEngine } from "./fixtures/desk-engine.ts";
 import type { Bar } from "../src/types.ts";
 import type { CalEvent } from "../src/intel/events.ts";
 
@@ -20,12 +21,12 @@ const bars = (c: number, tr: number): Bar[] => Array.from({ length: 48 }, (_, i)
 function fixture(o: { states?: LedgerState[]; mids?: Record<string, number>; accounts?: DeskAccount[] } = {}) {
   const accounts = o.accounts ?? [acct("bo-10k", 10_000), acct("bo-25k", 25_000)];
   const states = o.states ?? accounts.map((a) => state(a));
-  const sent: Ticket[] = [];
   const lines: string[] = [];
-  let entries = 0;
   const radar: Radar = { at: NOW, universe: ["BTC"], ideas: [], features: {}, signals: [] };
+  const { engine, sent } = testEngine({ accounts, states, now: () => NOW, onSend: (t) => ctx.book.record(t) });
   const ctx: DeskCtx = {
     accounts,
+    engine,
     book: {
       states: () => states,
       has: (id, t) => states.some((s) => s.accountId === id && s.pending.some((x) => x.id === t)),
@@ -41,28 +42,30 @@ function fixture(o: { states?: LedgerState[]; mids?: Record<string, number>; acc
     }),
     market: { mids: async () => o.mids ?? { BTC: 100_000 }, candles: async () => bars(100_000, 500), radar: async () => radar },
     guards: DEFAULT_GUARDS,
-    entries: { today: () => entries, reserve: (max) => (entries < max ? (entries++, true) : false), release: () => void entries-- },
     journal: (l) => void lines.push(l),
     thesisFile: "/tmp/desk-tools-test/THESIS.md",
     now: () => NOW,
   };
-  return { ctx, sent, lines, states, entriesUsed: () => entries };
+  return { ctx, sent, lines, states };
 }
 
 const LONG = { coin: "BTC", side: "long" as const, orderType: "limit" as const, entry: 99_500, stop: 98_500, targets: [102_500], reason: "range low reclaim" };
 
-describe("entry guards", () => {
-  const base = { side: "long" as const, orderType: "limit" as const, entry: 99_500, stop: 98_500, mid: 100_000, atr1h: 500, lastLossAt: null, entriesToday: 0, now: NOW };
-  test("a clean limit long passes", () => expect(entryReasons(base, DEFAULT_GUARDS)).toEqual([]));
-  test("a stop under 1 x the 1h ATR is refused as noise", () => expect(entryReasons({ ...base, stop: 99_200 }, DEFAULT_GUARDS).join()).toContain("noise-sized"));
-  test("a long limit above the mid fills at once: refused", () => expect(entryReasons({ ...base, entry: 100_500, stop: 99_000 }, DEFAULT_GUARDS).join()).toContain("through the mid"));
-  test("a limit too far from the mid is refused", () => expect(entryReasons({ ...base, entry: 90_000, stop: 89_000 }, DEFAULT_GUARDS).join()).toContain("too far"));
-  test("entries per day and the loss cooldown", () => {
-    expect(entryReasons({ ...base, entriesToday: 3 }, DEFAULT_GUARDS).join()).toContain("entries proposed today");
-    expect(entryReasons({ ...base, lastLossAt: NOW - 30 * 60_000 }, DEFAULT_GUARDS).join()).toContain("cooldown");
-    expect(entryReasons({ ...base, lastLossAt: NOW - 5 * 3_600_000 }, DEFAULT_GUARDS)).toEqual([]);
+describe("entry checks (the execution engine's, through proposeOpen)", () => {
+  const refused = async (over: Record<string, unknown>, mids?: Record<string, number>) => {
+    const f = fixture({ accounts: [acct("bo-10k", 10_000)], mids });
+    const out = await proposeOpen(f.ctx, { ...LONG, ...over });
+    expect(f.sent).toEqual([]);
+    return out;
+  };
+  test("a clean limit long goes out", async () => {
+    const f = fixture({ accounts: [acct("bo-10k", 10_000)] });
+    expect(await proposeOpen(f.ctx, LONG)).not.toContain("REFUSED");
+    expect(f.sent.length).toBe(1);
   });
-  test("no ATR: refused rather than guessed", () => expect(entryReasons({ ...base, atr1h: null }, DEFAULT_GUARDS).join()).toContain("no 1h ATR"));
+  test("a stop under 1 x the 1h ATR is refused as noise", async () => expect(await refused({ stop: 99_200 })).toContain("stop_distance_min_atr"));
+  test("a long limit above the mid fills at once: refused", async () => expect(await refused({ entry: 100_500, stop: 99_000 })).toMatch(/mid/));
+  test("a limit too far from the mid is refused", async () => expect(await refused({ entry: 90_000, stop: 89_000 })).toContain("too far"));
 });
 
 describe("ticket ids", () => {
@@ -75,7 +78,7 @@ describe("ticket ids", () => {
 });
 
 describe("proposeOpen", () => {
-  test("one proposal becomes a sized ticket per enabled account, and uses one entry slot", async () => {
+  test("one proposal becomes a sized ticket per enabled account", async () => {
     const f = fixture();
     const out = await proposeOpen(f.ctx, LONG);
     expect(f.sent.map((t) => t.accountId)).toEqual(["bo-10k", "bo-25k"]);
@@ -83,11 +86,18 @@ describe("proposeOpen", () => {
     expect(small!.riskUsd!).toBeLessThanOrEqual(50.01);
     expect(big!.riskUsd!).toBeGreaterThan(small!.riskUsd!);
     expect(small!.leverage).toBe(10); // Breakout's fixed BTC leverage
+    const qty = (t: Ticket) => t.qty ?? 0;
+    expect(qty(big!)).toBeGreaterThan(qty(small!) * 2); // one setup, a different quantity on each account
     expect(small!.id).not.toBe(big!.id);
     expect(Date.parse(small!.expiresAt) - NOW).toBe(DEFAULT_GUARDS.limitTtlMin * 60_000);
-    expect(f.entriesUsed()).toBe(1);
     expect(out).toContain("bo-10k: sent");
     expect(f.lines[0]).toStartWith("PROPOSE long BTC");
+  });
+
+  test("naming one account reaches only that one", async () => {
+    const f = fixture();
+    await proposeOpen(f.ctx, { ...LONG, accounts: ["bo-25k"] });
+    expect(f.sent.map((t) => t.accountId)).toEqual(["bo-25k"]);
   });
 
   test("hedge ban: a short is refused on every account while one holds a long", async () => {
@@ -97,7 +107,6 @@ describe("proposeOpen", () => {
     const out = await proposeOpen(f.ctx, { ...LONG, side: "short", entry: 100_500, stop: 101_500, targets: [97_500] });
     expect(f.sent).toEqual([]);
     expect(out).toContain("hedge ban");
-    expect(f.entriesUsed()).toBe(0); // released: nothing went out
   });
 
   test("the same idea again while its ticket is unconfirmed is skipped, not doubled", async () => {
@@ -133,7 +142,7 @@ describe("event blackout at sizing", () => {
     const f = fixture({ accounts });
     f.ctx.events = async () => [cpi];
     const out = await proposeOpen(f.ctx, LONG);
-    expect(out).toContain("bo-10k: not sent: event blackout");
+    expect(out).toContain("bo-10k: not sent: event_blackout");
     expect(out).toContain("event blackout");
     // the account without the policy still gets its ticket, with the window as a warning
     expect(f.sent.map((t) => t.accountId)).toEqual(["free-25k"]);
@@ -190,7 +199,7 @@ describe("tool plumbing", () => {
     expect((await runTool(tools, "nope", {})).content).toContain("unknown tool");
     const r = await runTool(tools, "propose_order", { coin: "btc", side: "long", order_type: "limit", entry: 99_500, stop: 99_400, targets: [102_000], reason: "tight" });
     expect(r.isError).toBe(true);
-    expect(r.content).toContain("noise-sized");
+    expect(r.content).toContain("stop_distance_min_atr");
   });
   test("get_accounts_state shows room and the funding path", async () => {
     const r = await runTool(makeTools(fixture().ctx), "get_accounts_state", {});

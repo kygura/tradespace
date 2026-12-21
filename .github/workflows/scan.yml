@@ -2,7 +2,7 @@ name: scan
 
 # By hand only (Run workflow). The scheduled scan runs on the desk's server: vercel.json, "schedules.scan", at 01:05,
 # 03:05, 05:05, 07:05, 09:05, 13:05, 17:05 and 21:05 UTC (docs/routine.md). This workflow keeps its own repeat state (the Actions cache), apart from
-# the server's, so a `schedule:` trigger here would alert, fire the routine and run the executor a second time for every
+# the server's, so a `schedule:` trigger here would alert and fire the routine a second time for every
 # slot. Do not add one without removing "schedules.scan" from vercel.json in the same change (test/schedule.test.ts
 # checks). A hand run is a second run too: it can repeat an alert the server already sent.
 # GitHub's runners are in the US, where Binance and Bybit refuse the requests; the scan then works from Hyperliquid
@@ -30,42 +30,22 @@ jobs:
           path: state
           key: perp-radar-state-${{ github.run_id }}
           restore-keys: perp-radar-state-
-      - name: Scan and Propr executor
-        # The executor is a dry run unless all three are set: repo variable TRADING_ENABLED=true, secret PROPR_API_KEY
-        # and repo variable PROPR_ACCOUNT_ID. Repo variable PROPR_KILL=true stops it entirely. See README.
+      - name: Scan
+        # The scan reports ideas and places no order: entries go through the execution engine (desk, routine, agent API).
         env:
           # The regime's cycle overlay (Vector, WoC, HTF phase) is computed here once a UTC day and kept in the cached
           # state file. Set the repo variable CYCLE to "off" to skip it. BGEOMETRICS_TOKEN is an optional bitcoin-data key.
           CYCLE: ${{ vars.CYCLE }}
           BGEOMETRICS_TOKEN: ${{ secrets.BGEOMETRICS_TOKEN }}
-          # Trading Desk feed (optional): each run goes to the desk and the executor takes the desk's settings.
+          # Trading Desk feed (optional): each run goes to the desk.
           # Upstash Redis is the journal web app's store (same URL and token as its Vercel project). Off until both
           # are set. See README, "Trading Desk feed".
           KV_REST_API_URL: ${{ vars.KV_REST_API_URL }}
           KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
-          # --routine queues fresh ideas (high at or above ROUTINE_MIN_SCORE, low below) and the executor's orders,
-          # approvals and halts on the signal queue in that same store; the watch wakes the routine. See docs/routine.md.
+          # --routine queues fresh ideas (high at or above ROUTINE_MIN_SCORE, low below) on the signal queue in that same
+          # store; the watch wakes the routine. See docs/routine.md.
           ROUTINE_MIN_SCORE: ${{ vars.ROUTINE_MIN_SCORE }}
-          PROPR_API_KEY: ${{ secrets.PROPR_API_KEY }}
-          PROPR_ACCOUNT_ID: ${{ vars.PROPR_ACCOUNT_ID }}
-          TRADING_ENABLED: ${{ vars.TRADING_ENABLED }}
-          PROPR_KILL: ${{ vars.PROPR_KILL }}
-          PROPR_STARTING_BALANCE: ${{ vars.PROPR_STARTING_BALANCE }}
-          PROPR_RISK_PCT: ${{ vars.PROPR_RISK_PCT }}
-          PROPR_LEVERAGE: ${{ vars.PROPR_LEVERAGE }}
-          PROPR_MAX_LEVERAGE: ${{ vars.PROPR_MAX_LEVERAGE }}
-          PROPR_HIGH_CONVICTION_SIGMA: ${{ vars.PROPR_HIGH_CONVICTION_SIGMA }}
-          PROPR_HIGH_CONVICTION_RR: ${{ vars.PROPR_HIGH_CONVICTION_RR }}
-          PROPR_HIGH_CONVICTION_RISK_PCT: ${{ vars.PROPR_HIGH_CONVICTION_RISK_PCT }}
-          PROPR_HIGH_CONVICTION_LEVERAGE: ${{ vars.PROPR_HIGH_CONVICTION_LEVERAGE }}
-          PROPR_LADDER_RUNGS: ${{ vars.PROPR_LADDER_RUNGS }}
-          PROPR_LADDER_RUNGS_BY_COIN: ${{ vars.PROPR_LADDER_RUNGS_BY_COIN }}
-          PROPR_LADDER_LEVERAGE: ${{ vars.PROPR_LADDER_LEVERAGE }}
-          PROPR_LADDER_LEVERAGE_MODE: ${{ vars.PROPR_LADDER_LEVERAGE_MODE }}
-          PROPR_LADDER_LEVERAGE_BY_COIN: ${{ vars.PROPR_LADDER_LEVERAGE_BY_COIN }}
-          PROPR_LADDER_TTL_HOURS: ${{ vars.PROPR_LADDER_TTL_HOURS }}
-          PROPR_LADDER_FIRST_AT_MARKET: ${{ vars.PROPR_LADDER_FIRST_AT_MARKET }}
-        run: bun run src/cli.ts --execute --publish --routine | tee scan.txt
+        run: bun run src/cli.ts --publish --routine | tee scan.txt
       - name: Save state
         uses: actions/cache/save@v4
         with:

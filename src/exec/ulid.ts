@@ -28,28 +28,13 @@ export function ulid(timeMs: number, seed: string): string {
 /** The start of the time bucket `timeMs` falls in: every send of one trade inside a bucket gets the same ids. The
  * guarantee has that window: a repeat that crosses a bucket boundary gets new ids. */
 export const idBucket = (timeMs: number, bucketMs: number) => Math.floor(timeMs / bucketMs) * bucketMs;
-/** The executor's bucket: a re-run of a scan slot (a retried job, a manual run minutes later) reuses the ids. It is
- * also how far a ladder's age, read back from its id, can run ahead of its real age. */
-export const LADDER_ID_BUCKET_MS = 15 * 60_000;
 /** The agent API's bucket: the same ladder or close sent again within the clock minute. */
 export const AGENT_ID_BUCKET_MS = 60_000;
 
 export const isUlid = (s: string) => /^[0-9A-HJKMNP-TV-Z]{26}$/.test(s);
 
-/** Ids for the executor's own ladder orders: the time part is the ladder's creation time (its bucket), then the tag
- * "PRX", then the rung, so a later run can find every order of a ladder, its age and its rung from the intentId alone. */
+/** The retired scan executor's orders carried "PRX" after the time part; they are still recognised on the account. */
 export const LADDER_TAG = "PRX";
-export function ladderId(ladderTimeMs: number, seed: string, rung: number, role: "entry" | "stop" | "tp" | "group"): string {
-  const base = ulid(ladderTimeMs, `${seed}:${rung}:${role}`);
-  return base.slice(0, 10) + LADDER_TAG + ALPHABET[rung % 32] + base.slice(14);
-}
-
-/** Milliseconds encoded in a ULID's first ten characters. */
-export function ulidTime(id: string): number {
-  let t = 0;
-  for (const c of id.slice(0, 10)) t = t * 32 + ALPHABET.indexOf(c);
-  return t;
-}
 
 export const isLadderId = (id: unknown): id is string => typeof id === "string" && isUlid(id) && id.slice(10, 13) === LADDER_TAG;
 

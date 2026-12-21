@@ -166,16 +166,6 @@ function byCoin(env: Record<string, string | undefined>, key: string, lo: number
 }
 
 /** Rungs for a coin: its own setting, else the general one. */
-export const rungsFor = (cfg: ExecConfig, coin: string) => cfg.ladder.rungsByCoin[coin] ?? cfg.ladder.rungs;
-
-/** The ladder's leverage cap if every rung fills, given how many rungs it has. Null = no cap beyond the ceiling. */
-export function ladderLeverage(cfg: ExecConfig, coin: string, rungs: number): number | null {
-  const L = cfg.ladder.leverage;
-  const x = L.byCoin[coin] ?? L.x;
-  if (x == null) return null;
-  return L.mode === "per_rung" ? x * rungs : x;
-}
-
 /** Defaults with the few allowed overrides applied, each clamped to a safe range. */
 export function execConfigFromEnv(env: Record<string, string | undefined>, base: ExecConfig = DEFAULT_EXEC): ExecConfig {
   const c: ExecConfig = structuredClone(base);
@@ -218,23 +208,3 @@ export function execConfigFromEnv(env: Record<string, string | undefined>, base:
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-
-/** Conviction from 0 to 1: the mean of how far the signal's σ and the R:R sit between the filter's minimum and full. */
-export function convictionScore(cfg: ExecConfig, sigma: number, rr: number): number {
-  const C = cfg.conviction;
-  const F = cfg.filter;
-  const s = clamp01((sigma - F.minSurprise) / Math.max(0.01, C.minSurprise - F.minSurprise));
-  const r = clamp01((rr - F.minRR) / Math.max(0.01, C.minRR - F.minRR));
-  return Math.round(((s + r) / 2) * 100) / 100;
-}
-
-/** Risk %, leverage and ladder leverage for a score: each slides from the base to its full-conviction value. */
-export function convictionTerms(cfg: ExecConfig, coin: string, rungs: number, score: number) {
-  const C = cfg.conviction;
-  const k = cfg.risk;
-  const riskPct = Math.round(lerp(k.riskPct, C.riskPct ?? k.riskPct, score) * 100) / 100;
-  const leverage = Math.round(lerp(k.maxLeverage, C.maxLeverage ?? k.maxLeverage, score) * 100) / 100;
-  const set = ladderLeverage(cfg, coin, rungs);
-  const ladder = set == null ? null : lerp(set, Math.max(set, C.maxLeverage ?? set), score);
-  return { riskPct, leverage, ladder };
-}

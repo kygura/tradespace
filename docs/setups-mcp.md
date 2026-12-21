@@ -60,15 +60,15 @@ went through are dropped; if all are, the entry goes in at market after the live
 
 ## Guards, in code, on every route
 
-- The desk's own entry guards and sizing (stop distance against the 1h ATR, limit through the mid, entries a day,
-  open trades, daily loss and the drawdown floor per account policy).
+- The execution engine's checks and sizing on every account (stop distance against the 1h ATR, limit through the mid,
+  daily loss and the drawdown floor per account policy); no count or time limits, only total-risk limits.
 - `SETUP_MAX_FIRES` setups (default 2) per `SETUP_WINDOW` (default `6h`).
-- `SETUP_MAX_RISK_PCT` and the setup's own `max_risk_pct`: a ticket over the cap is refused.
+- `SETUP_MAX_RISK_PCT` and the setup's own `max_risk_pct`: a cap on the risk per account; the engine sizes under it.
 - The read's `size_mult` and the decider's `risk_scale` only shrink risk; nothing raises it above the account policy.
 - Live re-check before routing: no price holds, past the stop skips, more than `SETUP_NEAR_PCT` away from the trigger
   holds, no reward left to the first target skips (a low R:R only shrinks size; no R:R cutoff).
 - `TRADING_ENABLED` not `true` (the Ample default is `false`) sends nothing in any mode; with it on, the firm's key and
-  account (`PROPR_API_KEY`, `PROPR_ACCOUNT_ID`) still apply. Those are the owner's to set.
+  key (`PROPR_API_KEY`; every Propr account it lists) still applies. Those are the owner's to set.
 
 ## REST
 

@@ -4,7 +4,8 @@ import type { Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Scope } from "../core/auth.ts";
 import { KINDS, NotFound, parseAddInput, parseSearch, type AgentJournal } from "../core/journal.ts";
-import { Refused, placeLadder, proprAccount, proprCancel, proprClose, proprOrders, proprPositions, type Caller, type TradeCtx } from "../core/propr.ts";
+import { proprLadder } from "../core/ladder.ts";
+import { Refused, proprAccount, proprCancel, proprClose, proprOrders, proprPositions, type Caller, type TradeCtx } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
 import { thesisService } from "../thesis/service.ts";
@@ -464,7 +465,7 @@ export const TOOLS: Tool[] = [
     name: "propr_place_ladder",
     title: "Place a limit ladder on Propr",
     description:
-      "Scale into a zone with N post-only limit orders spread evenly from range_high to range_low, each with its own reduce-only stop and optional targets. Size comes from the risk and the distance to the stop. Dry run by default: the answer shows the exact orders, size, risk in USD and R:R. The server refuses: a missing stop or one inside the range, risk over its per-trade cap, leverage over its cap, rungs that would cross the current price, new risk near the daily-loss or drawdown limit, entries after the session end, and anything while trading is switched off. A live ladder writes a trade_review draft to the journal with your reason. While the account is in approval mode (the default; only the owner can switch it to automatic), a live ladder that passes every check is not sent: it waits on the owner's desk and the answer is 202 {status: \"proposed\", proposalId, expiresAt}. The owner's approval runs every check again at the live price before anything is sent; it lapses after 4 hours. One agent ladder per coin and side waits at a time.",
+      "Scale into a zone with N post-only limit orders spread evenly from range_high to range_low, each with its own reduce-only stop and optional targets. The ladder fans out to EVERY active account (or only the desk accounts you name in `accounts`): each account is sized on its own figures, firm rules and room, so a bigger account gets a bigger ladder and the same idea reaches both. total_risk_usd or risk_pct is a CAP PER ACCOUNT, never a total split between them: each account risks at most that, and less when its own limits bind. The answer has the top-level view of the first accepted account and `accounts`, one entry per account with its sizing, checks, status and order ids. Dry run by default (a preview): exact orders, size, risk in USD and R:R per account, nothing logged, queued or sent. dry_run false runs each account in the mode the owner stored for it (dry, approve or auto; only the owner can set auto or approve a trade). The server refuses an account for: a missing stop or one inside the range, risk over its caps, leverage over its caps, rungs that would cross the current price, new risk near the daily-loss or drawdown limit, a second trade on the same coin, entries after the session end, and anything while trading is switched off. A live ladder that placed orders writes a trade_review draft to the journal with your reason, one per account. An account in approve mode does not send: the answer is 202 {status: \"proposed\", proposalId, expiresAt} for it, and the owner's approval runs every check again at the live price before anything is sent; it lapses after 4 hours. Unfilled entries stay resting until cancelled (propr_cancel).",
     scope: "trade:execute",
     readOnly: false,
     inputSchema: obj(
@@ -474,17 +475,18 @@ export const TOOLS: Tool[] = [
         range_low: num("Low edge of the entry zone."),
         range_high: num("High edge of the entry zone."),
         orders: { type: "integer", minimum: 1, maximum: 20, description: "How many limit orders across the zone." },
-        total_risk_usd: num("Loss at the stop if every order fills, in USD. Give this or risk_pct."),
-        risk_pct: num("Loss at the stop if every order fills, % of equity. Give this or total_risk_usd."),
+        total_risk_usd: num("Most each account may lose at the stop if every order fills, in USD (a cap per account). Give this or risk_pct."),
+        risk_pct: num("Most each account may lose at the stop if every order fills, % of its equity (a cap per account). Give this or total_risk_usd."),
         stop: num("Stop loss: under range_low for a long, over range_high for a short. Required."),
         targets: { type: "array", items: { type: "number" }, maxItems: 4, description: "Take-profit prices; each rung's size is split across them." },
         leverage: num("Most leverage the ladder may use if every order fills (and the setting on Propr)."),
-        dry_run: { type: "boolean", description: "Default true. False sends the orders." },
+        accounts: strs("Desk account ids to run on, such as propr-nung1btt. Leave out for every active account."),
+        dry_run: { type: "boolean", description: "Default true: a preview, nothing sent. False runs each account's stored mode." },
         reason: str("The thesis: why this zone, why now. Required; it goes into the journal's trade review."),
       },
       ["symbol", "side", "range_low", "range_high", "orders", "stop", "leverage", "reason"],
     ),
-    run: (a, c) => placeLadder(trade(c), a),
+    run: (a, c) => proprLadder(trade(c), a),
     statusOf: (out) => ((out as { status?: unknown }).status === "proposed" ? 202 : 200),
   },
   {

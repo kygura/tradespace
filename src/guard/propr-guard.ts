@@ -484,14 +484,14 @@ async function tighten(d: TickDeps, v: AcctView, a: TightenAction, seen: boolean
   let result: string;
   try {
     result = await accountLock(
-      { PROPR_API_URL: d.apiUrl, PROPR_ACCOUNT_ID: v.accountId },
+      { PROPR_API_URL: d.apiUrl },
       async () => {
         if (!stops.some((o) => at(o.px) && o.qty >= a.pos.qty * 0.99)) await submitReduce(d.client, v.accountId, { orders: [stopRequest(v.accountId, a.pos, a.to.stop, d.now)] });
         let gone = 0;
         for (const o of farther) if (await d.client.cancelOrder(v.accountId, o.orderId)) gone++;
         return `stop moved to ${a.to.stop}${farther.length ? `, ${gone}/${farther.length} old stop(s) cancelled` : ""}`;
       },
-      { kv: d.kv, reduce: true, log: d.log },
+      { kv: d.kv, reduce: true, log: d.log, accountId: v.accountId },
     );
   } catch (e) {
     result = `failed: ${scrub(e instanceof Error ? e.message : String(e))}`;
@@ -592,7 +592,7 @@ export async function guardTick(d: TickDeps): Promise<string> {
       try {
         if (a.kind === "close") {
           // Through the order gateway's reduce lane, under the account's lock (src/orders/send.ts, src/exec/lock.ts).
-          const sent = await accountLock({ PROPR_API_URL: d.apiUrl, PROPR_ACCOUNT_ID: v.accountId }, () => submitReduce(client, v.accountId, { orders: [closeRequest(v.accountId, a.pos, now)] }), { kv, reduce: true, log: d.log });
+          const sent = await accountLock({ PROPR_API_URL: d.apiUrl }, () => submitReduce(client, v.accountId, { orders: [closeRequest(v.accountId, a.pos, now)] }), { kv, reduce: true, log: d.log, accountId: v.accountId });
           result = sent.reconciled ? "closed (the send errored, Propr has the order)" : "closed";
           // Its loss, if any, is the guard's, not his: no cooldown, coin lock or loss count from it (locksFor).
           s.guardClosed[a.pos.key] = iso(now);

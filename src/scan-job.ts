@@ -1,17 +1,12 @@
 // One scheduled scan on the desk's server (GET /api/cron/scan, run by Vercel's schedule): the same run the CLI makes
 // with --publish --routine, with the scan's state in the desk's store instead of state/state.json. What the owner
-// should hear (fresh ideas, the executor's orders, approvals and halts, a state the store refused) goes to the signal
-// queue in the same store (src/routine.ts, scanItems); the watch wakes the routine with it.
+// should hear (fresh ideas, a state the store refused) goes to the signal queue in the same store (src/routine.ts,
+// scanItems); the watch wakes the routine with it.
 //
-// The Propr executor runs only when CRON_EXECUTE=true, and then by its own rules (a dry run unless TRADING_ENABLED=true and
-// the key and account are set). Without CRON_EXECUTE the desk's server places no order.
-// It does not run when the desk's saved settings cannot be read (src/feed.ts, executorSettings): the run says so in its
-// log and a high queue item, and the scan and its alerts go ahead.
+// The scan reports ideas and places no order: every entry goes through the execution engine (src/engine/run.ts), from
+// the desk, the routine or the agent API.
 import { DEFAULT_CONFIG } from "./config.ts";
-import { proposer } from "./exec/approvals.ts";
-import { haltItem } from "./exec/format.ts";
-import { runExecutor } from "./exec/execute.ts";
-import { executorSettings, publishReport } from "./feed.ts";
+import { publishReport } from "./feed.ts";
 import { calendarContext, etfFlows, forCoin } from "./flow-calendar.ts";
 import { updateLedger } from "./flow-ledger.ts";
 import { hlCandles } from "./sources/hyperliquid.ts";
@@ -42,7 +37,6 @@ export type ScanJobDeps = {
   /** Stand-ins for tests. */
   scanFn?: typeof scan;
   narrativesFn?: typeof loadNarratives;
-  executorFn?: typeof runExecutor;
   /** Skip the ETF flow fetch (tests). */
   noEtf?: boolean;
 };
@@ -85,31 +79,8 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
       }
     };
 
-    let settingsNote = "server variables";
-    /** The executor was due and did not run, or stopped part-way: queued below, never only logged. */
-    let execProblem: string | null = null;
-    if (env.CRON_EXECUTE?.trim().toLowerCase() === "true") {
-      try {
-        // Through the desk's own store, the one its pause is saved to and the agent path reads.
-        const settings = await executorSettings(env, kv);
-        settingsNote = settings.note;
-        if (settings.env) {
-          // In approval mode (the default) a live order goes to the desk's queue in this same store.
-          report.execution = await (deps.executorFn ?? runExecutor)({ report, env: settings.env, fetch: f, now, propose: proposer(kv), kv });
-          log.push(`executor: ${report.execution.mode}, ${report.execution.decisions.length} decision(s)`);
-        } else {
-          // Fail closed: without the saved settings the desk's pause and its tightened values are unknown.
-          execProblem = `not run, ${settings.note}. No order was sent this run; the scan and its alerts went ahead.`;
-          log.push(`executor: not run, ${settings.note}`);
-        }
-      } catch (e) {
-        execProblem = `the executor stopped with: ${why(e)}. It may have sent orders before that: check the Propr account.`;
-        log.push(`executor: FAILED (${why(e)})`);
-      }
-    } else log.push("executor: off (CRON_EXECUTE is not true)");
-
-    // The executor may have sent orders by now, so nothing below may stop the rest: each step is caught on its own, and
-    // the queue write (the executor's events with the run's ideas) goes first, ahead of the store and the feed.
+    // Nothing below may stop the rest: each step is caught on its own, and the queue write (the run's ideas) goes first,
+    // ahead of the store and the feed.
     const at = new Date(now).toISOString();
     // Stamped when they reach the queue (wall clock), not when the run started: see appendItems.
     const enqueue = (make: () => QueuedSignal[]) => step("queue", async () => {
@@ -118,9 +89,9 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
       const by = (sev: string) => items.filter((x) => x.severity === sev).length;
       return items.length ? `${n} new of ${items.length} (${by("high")} high, ${by("medium")} medium, ${by("low")} low)` : "nothing to queue";
     });
-    await enqueue(() => [...scanItems(report, routineConfigFromEnv(env)), ...(execProblem ? [haltItem(execProblem, at)] : [])]);
+    await enqueue(() => scanItems(report, routineConfigFromEnv(env)));
     const saved = await step("state", async () => (await kv.set(STATE_KEY, run.state), null));
-    await step("feed", () => publishReport(report, kv, settingsNote));
+    await step("feed", () => publishReport(report, kv, "server variables"));
     if (!saved) await enqueue(() => [unsavedItem(at)]);
     // Every climax and flush buy the scan read, logged with its calendar and narratives and scored after its hold.
     await step("flow ledger", () => updateLedger({ kv, report, now, ctx: calendar, bars: (coin, hours) => hlCandles(coin, "1h", hours, f, now) }));

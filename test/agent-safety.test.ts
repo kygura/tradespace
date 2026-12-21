@@ -3,12 +3,8 @@
 import { describe, expect, test } from "bun:test";
 import { KeyStore, audit, readAudit } from "../src/core/auth.ts";
 import type { EditFn } from "../src/core/editor.ts";
-import { RISK_DEFAULTS, InputError, parseDryRun, parseLadderInput, planLadder, type RiskAccount } from "../src/core/risk.ts";
-import { DEFAULT_EXEC } from "../src/exec/config.ts";
-import { runExecutor } from "../src/exec/execute.ts";
-import { openRisk, planOrder } from "../src/exec/guards.ts";
-import type { AccountSnapshot } from "../src/exec/types.ts";
-import { isAgentId } from "../src/exec/ulid.ts";
+import { InputError, parseDryRun } from "../src/core/risk.ts";
+import { ENGINE_ID_BUCKET_MS, isEngineId } from "../src/engine/orders.ts";
 import type { Features, Idea, Report } from "../src/types.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
@@ -16,7 +12,7 @@ import { proprDeskId, setMode } from "../src/engine/modes.ts";
 
 const NOW = Date.UTC(2026, 10, 18, 10, 0);
 const ACCOUNT = "urn:prp-account:T";
-const LIVE_ENV = { PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true", PROPR_ACCOUNT_ID: ACCOUNT };
+const LIVE_ENV = { PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true" };
 const COINS: Record<string, number> = { BTC: 90_000, ETH: 3_000, SOL: 200, HYPE: 40, DOGE: 0.2 };
 const SZ: Record<string, number> = { BTC: 5, ETH: 4, SOL: 2, HYPE: 2, DOGE: 0 };
 
@@ -38,6 +34,12 @@ function fakeVenue(opts: VenueOpts = {}) {
     sent.push({ url, method, body });
     const ok = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json" } });
     if (url.includes("hyperliquid")) {
+      // The hourly bars the engine's stop-distance check reads (an ATR of about 0.2% of the price).
+      if ((body as { type?: string } | undefined)?.type === "candleSnapshot") {
+        const px = COINS[(body as { req: { coin: string } }).req.coin] ?? 1;
+        const t0 = (opts.clock?.() ?? NOW) - 60 * 3_600_000;
+        return ok(Array.from({ length: 60 }, (_, i) => ({ t: t0 + i * 3_600_000, o: String(px), h: String(px * 1.001), l: String(px * 0.999), c: String(px), v: "1" })));
+      }
       const names = Object.keys(COINS);
       return ok([{ universe: names.map((name) => ({ name, maxLeverage: 40, szDecimals: SZ[name] })) }, names.map((c) => ({ markPx: String(COINS[c]), oraclePx: String(COINS[c]), funding: "0", openInterest: "1", dayNtlVlm: "1", prevDayPx: String(COINS[c]) }))]);
     }
@@ -186,84 +188,9 @@ describe("dry_run fails closed", () => {
 const stopFor = (base: string, trigger: string, qty: string, id: string) => ({ orderId: id, type: "stop_market", reduceOnly: true, status: "open", base, positionSide: "long", triggerPrice: trigger, quantity: qty });
 const position = (base: string, qty: string, px: string) => ({ positionId: `P-${base}`, base, positionSide: "long", quantity: qty, entryPrice: px, markPrice: px, status: "open" });
 
-describe("parity: one trade through the agent's planLadder and the executor's planOrder", () => {
-  const PX = 89_000;
-  const snap = (over: Partial<AccountSnapshot> = {}): AccountSnapshot => ({ source: "propr", accountId: ACCOUNT, startingBalance: 25_000, balance: 25_000, equity: 25_000, dayStartBalance: 25_000, positions: [], entriesToday: 0, pendingRisk: 0, working: [], firmLeverage: { defaultMax: 5, overrides: {} }, ...over });
-  const SINGLE = { ...DEFAULT_EXEC, ladder: { ...DEFAULT_EXEC.ladder, rungs: 1 } };
-  /** The shared guards a set of reasons trips, whatever the wording around them. */
-  const shared = (reasons: string[]) =>
-    [
-      ["same_coin", /position is already open/],
-      ["working", /already resting/],
-      ["stop_min", /% away, under/],
-      ["stop_max", /% away, over/],
-      ["daily", /daily-loss/],
-    ]
-      .filter(([, re]) => reasons.some((r) => (re as RegExp).test(r)))
-      .map(([tag]) => tag as string);
-  function both(stop: number, a: AccountSnapshot) {
-    const target = 95_000;
-    const idea: Idea = { coin: "BTC", side: "long", setup: "fade_extension", thesis: "", entry: PX, stop, target, rr: 3, invalidation: "", signals: [{ kind: "price_deviation", source: "price", z: -5, text: "" }], score: 6 };
-    const exec = planOrder({ idea, features: { atr1h: 600 } as Features, livePx: PX, szDecimals: 5, account: a, cfg: SINGLE });
-    const x = parseLadderInput({ symbol: "BTC", side: "long", range_low: PX, range_high: PX, orders: 1, risk_pct: 0.5, stop, targets: [target], leverage: 3, reason: "parity" });
-    const ra: RiskAccount = { equity: a.equity, balance: a.balance, startingBalance: a.startingBalance, dayStartBalance: a.dayStartBalance, openRiskUsd: openRisk(a), pendingRiskUsd: a.pendingRisk, positions: a.positions, working: a.working };
-    const agent = planLadder(x, ra, { mid: null, szDecimals: 5, firmMaxLeverage: 5 }, RISK_DEFAULTS);
-    return { exec, agent, execTags: shared(exec.reasons), agentTags: shared(agent.reasons) };
-  }
-  const cases: Array<[string, number, Partial<AccountSnapshot>, string[]]> = [
-    ["a clean trade is taken by both", 87_000, {}, []],
-    ["a stop 0.22% away", 88_800, {}, ["stop_min"]],
-    ["a stop 9% away", 81_000, {}, ["stop_max"]],
-    ["a position already open on the coin", 87_000, { positions: [{ coin: "BTC", side: "long", qty: 0.001, entry: PX, mark: PX, stop: 88_000 }] }, ["same_coin"]],
-    ["entry orders resting on the coin, whatever the case of its name", 87_000, { working: ["btc"] }, ["working"]],
-    // Room to the daily floor is $430 and the buffer $250: the plain risk ($123 + fees) fits, 1.5x stop slip does not.
-    ["a worst case that only fits without stop slip", 87_000, { equity: 24_680 }, ["daily"]],
-  ];
-  for (const [name, stop, over, want] of cases)
-    test(name, () => {
-      const r = both(stop, snap(over));
-      expect(r.agentTags).toEqual(want);
-      expect(r.execTags).toEqual(want);
-      if (!want.length) expect([r.agent.reasons, r.exec.reasons]).toEqual([[], []]);
-    });
-  test("both size a risk % on the lower of balance and equity, and assume the same worst case", () => {
-    const r = both(87_000, snap({ balance: 20_000, equity: 25_000 }));
-    expect(r.agent.plan!.riskUsd).toBe(r.exec.plan!.riskUsd);
-    expect(r.agent.plan!.riskUsd).toBeLessThanOrEqual(100);
-    expect(r.agent.plan!.riskUsd).toBeGreaterThan(99);
-    expect(r.agent.plan!.worstLossUsd).toBe(r.exec.plan!.worstLossUsd);
-  });
-});
-
 describe("agent ladders under the executor's account guards", () => {
   const reasons = (b: Record<string, any>) => (b.reasons as string[]).join("; ");
 
-  test("entries a day: a whole agent ladder counts once, and the third entry of the day is refused", async () => {
-    const net = fakeVenue();
-    const { post } = await setup(LIVE_ENV, net);
-    expect((await post("/api/v1/propr/ladder", btcLadder({ dry_run: false }))).body.status).toBe("placed");
-    // Three rungs resting, one entry: the second ladder still goes.
-    expect((await post("/api/v1/propr/ladder", ethLadder({ dry_run: false }))).body.status).toBe("placed");
-    const third = await post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
-    expect(third.status).toBe(422);
-    expect(reasons(third.body)).toMatch(/2 entries today, cap 2/);
-    expect(net.posts().filter((p) => p.url.endsWith("/orders"))).toHaveLength(6);
-  });
-  test("open-position cap", async () => {
-    const net = fakeVenue({ positions: [position("ETH", "1", "3000"), position("SOL", "10", "200")], orders: [stopFor("ETH", "2950", "1", "S-E"), stopFor("SOL", "195", "10", "S-S")] });
-    const { post } = await setup(LIVE_ENV, net);
-    const r = await post("/api/v1/propr/ladder", dogeLadder({ dry_run: false }));
-    expect(r.status).toBe(422);
-    expect(reasons(r.body)).toMatch(/2 positions open, cap 2/);
-    expect(net.posts()).toHaveLength(0);
-  });
-  test("daily halt once half the daily limit is used", async () => {
-    const net = fakeVenue({ account: { balance: "25000", marginBalance: "24600", totalUnrealizedPnl: "-400" } });
-    const { post } = await setup(LIVE_ENV, net);
-    const r = await post("/api/v1/propr/ladder", btcLadder({ dry_run: false }));
-    expect(reasons(r.body)).toMatch(/halted for the day/);
-    expect(net.posts()).toHaveLength(0);
-  });
   test("no second ladder on a coin with entries resting or a position open", async () => {
     const net = fakeVenue();
     const { post } = await setup(LIVE_ENV, net);
@@ -278,8 +205,8 @@ describe("agent ladders under the executor's account guards", () => {
   });
   test("stop distance: under 0.3% or over 8% of price is refused", async () => {
     const { post } = await setup(LIVE_ENV);
-    expect(reasons((await post("/api/v1/propr/ladder", btcLadder({ range_low: 88_950, range_high: 89_000, stop: 88_900 }))).body)).toMatch(/% away, under 0.3%/);
-    expect(reasons((await post("/api/v1/propr/ladder", btcLadder({ stop: 80_000 }))).body)).toMatch(/% away, over 8%/);
+    expect(reasons((await post("/api/v1/propr/ladder", btcLadder({ range_low: 88_950, range_high: 89_000, stop: 88_900 }))).body)).toMatch(/stop_distance_min_pct/);
+    expect(reasons((await post("/api/v1/propr/ladder", btcLadder({ stop: 80_000 }))).body)).toMatch(/stop_distance_max_pct/);
   });
   test("the desk's pause is the same kill switch", async () => {
     const kv = new MemoryKv();
@@ -291,7 +218,7 @@ describe("agent ladders under the executor's account guards", () => {
     expect(reasons(lad.body)).toMatch(/kill switch/);
     expect(net.posts()).toHaveLength(0);
     const acct = (await (await call("/api/v1/propr/account", tradeKey)).json()) as { guards: Record<string, unknown> };
-    expect(acct.guards).toMatchObject({ trading_enabled: true, kill_switch: true, live_orders_allowed: false, max_entries_per_day: 2, max_open_positions: 2 });
+    expect(acct.guards).toMatchObject({ trading_enabled: true, kill_switch: true, live_orders_allowed: false });
   });
 });
 
@@ -311,7 +238,7 @@ describe("the kill switch, the desk's pause and an unreadable settings store sto
   const cases: Array<[string, Record<string, string>, () => Promise<MemoryKv>, number]> = [
     ["PROPR_KILL=true", { PROPR_KILL: "true" }, async () => new MemoryKv(), 422],
     ["the desk's pause", {}, paused, 422],
-    ["unreadable desk settings", {}, async () => new NoSettingsKv(), 502],
+    ["unreadable desk settings", {}, async () => new NoSettingsKv(), 422],
   ];
   for (const [name, extra, store, ladderStatus] of cases) {
     test(`${name}: ladders are refused, dry runs too; cancel, close and the account read still work`, async () => {
@@ -320,9 +247,10 @@ describe("the kill switch, the desk's pause and an unreadable settings store sto
       for (const dry_run of [true, false]) {
         const lad = await post("/api/v1/propr/ladder", solLadder({ dry_run }));
         expect([dry_run, lad.status]).toEqual([dry_run, ladderStatus]);
-        expect(JSON.stringify(lad.body)).toMatch(ladderStatus === 502 ? /Storage error/ : /kill switch/);
+        expect(JSON.stringify(lad.body)).toMatch(name === "unreadable desk settings" ? /Storage error/ : /kill switch/);
       }
-      expect(net.sent.filter((s) => s.url.includes("propr.xyz"))).toHaveLength(0);
+      // The engine reads the account before it refuses; it writes nothing.
+      expect(net.sent.filter((s) => s.url.includes("propr.xyz") && s.method !== "GET")).toHaveLength(0);
 
       const acct = await call("/api/v1/propr/account", tradeKey);
       expect(acct.status).toBe(200);
@@ -366,8 +294,8 @@ describe("the kill switch, the desk's pause and an unreadable settings store sto
       const net = venue();
       const { post } = await setup(LIVE_ENV, net, kv);
       const lad = await post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
-      expect([JSON.stringify(doc), lad.status]).toEqual([JSON.stringify(doc), 502]);
-      expect(lad.body.error).toMatch(/settings unreadable/);
+      expect([JSON.stringify(doc), lad.status]).toEqual([JSON.stringify(doc), 422]);
+      expect(JSON.stringify(lad.body)).toMatch(/profile_ready|settings/);
       expect(net.posts()).toHaveLength(0);
       expect((await post("/api/v1/propr/cancel", { symbol: "BTC", dry_run: false })).body.status).toBe("cancelled");
     }
@@ -396,22 +324,25 @@ describe("the kill switch, the desk's pause and an unreadable settings store sto
   });
 });
 
-describe("a live entry needs PROPR_ACCOUNT_ID; a cancel or close names its account (or the only active one is used)", () => {
-  test("without it a live ladder is refused and nothing is sent; dry runs work; cancel and close act on the one active account", async () => {
+describe("no account id is named by the server: every active account is read from Propr's challenge attempts", () => {
+  test("a live ladder needs no PROPR_ACCOUNT_ID; with no active account it is refused and nothing is sent; cancel and close act on the one active account", async () => {
     const net = fakeVenue({ orders: [...restingBtc, ethStop], positions: ethPosition });
     const { post } = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true" }, net);
-    const lad = await post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
-    expect(lad.status).toBe(422);
-    expect((lad.body.reasons as string[]).join()).toMatch(/PROPR_ACCOUNT_ID/);
     expect((await post("/api/v1/propr/ladder", solLadder())).body.status).toBe("dry_run");
-    expect(net.posts()).toHaveLength(0);
-    // Exactly one active account: a cancel or close needs no name and no PROPR_ACCOUNT_ID.
+    const live = await post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
+    expect([live.status, live.body.status]).toEqual([200, "placed"]);
+    // Exactly one active account: a cancel or close needs no name.
     for (const [path, body] of [["/api/v1/propr/cancel", { symbol: "BTC" }], ["/api/v1/propr/close", { symbol: "ETH" }]] as const) {
       const d = await post(path, body);
       expect([d.body.status, d.body.desk_account]).toEqual(["dry_run", "propr-t"]);
     }
     expect((await post("/api/v1/propr/cancel", { symbol: "BTC", dry_run: false })).body.status).toBe("cancelled");
     expect((await post("/api/v1/propr/close", { symbol: "ETH", dry_run: false })).status).toBe(200);
+    const none = fakeVenue({ attempts: [] });
+    const bare = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true" }, none);
+    const refused = await bare.post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
+    expect(refused.status).toBe(422);
+    expect(none.posts()).toHaveLength(0);
   });
 });
 
@@ -428,22 +359,31 @@ describe("concurrent ladders cannot each pass an aggregate guard", () => {
     return kv;
   };
 
-  test("five REST calls at once: the account is read, checked and traded one call at a time", async () => {
+  // The engine shrinks a ladder to the room that is left instead of refusing it (a shortfall below the minimum order is
+  // the refusal), so five ladders in a row are all placed, each smaller than the one before once the room runs short.
+  const risks = (rows: Array<Record<string, any>>) => rows.map((b) => b.plan?.riskUsd as number);
+
+  test("five REST calls at once: the account is read, checked and traded one call at a time, so each sees the last one's risk", async () => {
     const net = fakeVenue();
     const { post } = await setup(ENV, net, await loose());
     const out = await Promise.all(five().map((b) => post("/api/v1/propr/ladder", b)));
-    const refused = out.filter((r) => r.body.status === "refused");
-    expect(out.filter((r) => r.body.status === "placed")).toHaveLength(3);
-    expect(refused).toHaveLength(2);
-    for (const r of refused) expect((r.body.reasons as string[]).join()).toMatch(/daily-loss limit/);
-    expect(net.posts().filter((p) => p.url.endsWith("/orders"))).toHaveLength(9);
+    expect(out.filter((r) => r.body.status === "placed")).toHaveLength(5);
+    const r = risks(out.map((o) => o.body)).sort((a, b) => b - a);
+    // Side by side every one of them would have seen an empty account and been sized at about $114.
+    expect(r[0]!).toBeLessThanOrEqual(125);
+    expect(r[4]!).toBeLessThan(r[0]! - 10);
+    expect(net.posts().filter((p) => p.url.endsWith("/orders"))).toHaveLength(15);
   });
-  test("one MCP batch of five: run in order, the fourth and fifth are refused", async () => {
+  test("one MCP batch of five: run in order, each later one is cut to the room the earlier ones left", async () => {
     const net = fakeVenue();
     const { mcp } = await setup(ENV, net, await loose());
     const out = (await mcp(five().map((b, i) => toolCall(i + 1, "propr_place_ladder", b)))) as Array<{ id: number; result: { content: Array<{ text: string }> } }>;
-    const status = [1, 2, 3, 4, 5].map((id) => JSON.parse(out.find((o) => o.id === id)!.result.content[0]!.text).status);
-    expect(status).toEqual(["placed", "placed", "placed", "refused", "refused"]);
+    const bodies = [1, 2, 3, 4, 5].map((id) => JSON.parse(out.find((o) => o.id === id)!.result.content[0]!.text) as Record<string, any>);
+    expect(bodies.map((b) => b.status)).toEqual(["placed", "placed", "placed", "placed", "placed"]);
+    const r = risks(bodies);
+    expect(r[2]!).toBeLessThan(r[1]!);
+    expect(r[3]!).toBeLessThan(r[2]!);
+    expect(r[4]!).toBeLessThan(r[3]!);
   });
   test("one MCP batch runs in the order sent: a read after a ladder sees the ladder's orders", async () => {
     // Not a second ladder: those would queue on the account's lock anyway. A read takes no lock, so only the batch's
@@ -456,36 +396,6 @@ describe("concurrent ladders cannot each pass an aggregate guard", () => {
     expect(body(1).status).toBe("placed");
     expect(body(2).orders).toHaveLength(9);
     expect(body(3).would_cancel).toHaveLength(9);
-  });
-  test("an agent ladder and the scan's executor take turns on the account: one entries-a-day slot, one of them placed", async () => {
-    const net = fakeVenue();
-    // The executor asks Hyperliquid for mids, the agent for contexts.
-    const f = (async (input: RequestInfo | URL, init?: RequestInit) =>
-      String(input).includes("hyperliquid") && String(init?.body ?? "").includes("allMids") ? new Response(JSON.stringify({ BTC: "68930" })) : net.f(input, init)) as typeof fetch;
-    // The executor's automatic mode for this account (approval would only propose): set in setup()'s store below.
-    const env = { ...LIVE_ENV, TRADING_ENABLED: "true", PROPR_MAX_ENTRIES_PER_DAY: "1" };
-    const { post, kv } = await setup(env, { ...net, f });
-    const feats = { mark: 68918, ret4hPct: -0.9, ret24hPct: -4.1, ret4hZ: -1.7, ret24hZ: -3.0, rangeZ: -5.0, range72h: { lo: 66000, hi: 76000, mid: 73500 }, hi24h: 72000, lo24h: 67500, atr1h: 600, fundingApr: 11, fundingZ: 0, fundingSpreadApr: null, oiChg4h: 0.006, oiChg24h: -0.055, oiChg4hZ: null, oiSource: "okx", regime: "long_liquidation", dayVolumeUsd: 3e9, oiUsd: 2e9 } as Features;
-    const idea: Idea = { coin: "BTC", side: "long", setup: "fade_extension", thesis: "", entry: 68918, stop: 67116, target: 73500, rr: 2.54, invalidation: "", signals: [{ kind: "price_deviation", source: "price", z: -5.0, text: "" }], score: 6.34 };
-    const report: Report = { generatedAt: new Date(NOW).toISOString(), venues: {}, universe: ["BTC"], sizeDecimals: { BTC: 5 }, ideas: [idea], watch: [], signals: {}, features: { BTC: feats } };
-    // Alone, each of them is placed.
-    const alone = fakeVenue();
-    const aloneF = (async (input: RequestInfo | URL, init?: RequestInit) => (String(init?.body ?? "").includes("allMids") ? new Response(JSON.stringify({ BTC: "68930" })) : alone.f(input, init))) as typeof fetch;
-    const aloneKv = new MemoryKv();
-    await setMode(aloneKv, NOW, proprDeskId(ACCOUNT), "auto");
-    expect((await runExecutor({ report, env, fetch: aloneF, now: NOW, kv: aloneKv })).decisions[0]!.status).toBe("placed");
-
-    const [agent, exec] = await Promise.all([post("/api/v1/propr/ladder", ethLadder({ dry_run: false })), runExecutor({ report, env, fetch: f, now: NOW, kv })]);
-    const placed = [agent.body.status === "placed", exec.decisions[0]!.status === "placed"];
-    expect(placed.filter(Boolean)).toHaveLength(1);
-    expect([agent.body.reasons, exec.decisions[0]!.reasons].flat().join()).toMatch(/1 entries today, cap 1/);
-    expect(new Set(net.orders.filter((o) => o.reduceOnly === false).map((o) => o.base)).size).toBe(1);
-  });
-  test("with the default caps only two of the five are placed", async () => {
-    const net = fakeVenue();
-    const { post } = await setup(LIVE_ENV, net);
-    const out = await Promise.all(five().map((b) => post("/api/v1/propr/ladder", b)));
-    expect(out.filter((r) => r.body.status === "placed")).toHaveLength(2);
   });
 });
 
@@ -531,16 +441,16 @@ describe("idempotent ids", () => {
   const ids = (b: Record<string, any>) => (b.requests as Array<{ orderGroupId: string; orders: Array<{ intentId: string }> }>).flatMap((r) => [r.orderGroupId, ...r.orders.map((o) => o.intentId)]);
   const at = async (now: number, body: Record<string, unknown>, path = "/api/v1/propr/ladder") => (await (await setup(LIVE_ENV, fakeVenue({ positions: ethPosition, orders: [ethStop] }), new MemoryKv(), () => now)).post(path, body)).body;
 
-  test("the same ladder inside the clock minute carries the same ids, whoever sends it and whatever the reason says", async () => {
+  test("the same ladder inside the engine's id window (15 minutes) carries the same ids, whoever sends it and whatever the reason says", async () => {
     const first = ids(await at(NOW, btcLadder()));
     expect(first).toHaveLength(12);
-    expect(first.every((id) => isAgentId(id))).toBe(true);
+    expect(first.every((id) => isEngineId(id))).toBe(true);
     expect(new Set(first).size).toBe(12);
     expect(ids(await at(NOW + 1, btcLadder()))).toEqual(first);
-    expect(ids(await at(NOW + 59_999, btcLadder({ reason: "sent again", dry_run: true })))).toEqual(first);
-    // Another trade, or the next minute, is another set of ids.
+    expect(ids(await at(NOW + ENGINE_ID_BUCKET_MS - 1, btcLadder({ reason: "sent again", dry_run: true })))).toEqual(first);
+    // Another trade, or the next window, is another set of ids.
     expect(ids(await at(NOW + 1, btcLadder({ stop: 86_800 })))).not.toEqual(first);
-    expect(ids(await at(NOW + 60_000, btcLadder()))).not.toEqual(first);
+    expect(ids(await at(NOW + ENGINE_ID_BUCKET_MS, btcLadder()))).not.toEqual(first);
   });
   test("a ladder whose ids the account already carries is refused, even when nothing of it is left resting", async () => {
     const net = fakeVenue();
@@ -648,58 +558,38 @@ describe("the order gateway: his journal limits bind before a ladder is sent", (
     const r = await post("/api/v1/propr/ladder", live());
     expect(r.body.status).toBe("placed");
   });
-  test("risk per trade over his cap (0.75% of $25K on BTC): refused, nothing sent", async () => {
+  test("risk per trade: the request is a cap, sized under the tightest limit (a 1% request is placed at the 0.5% the desk and executor allow, never over)", async () => {
     const net = fakeVenue();
     const { post } = await setup(LIVE_ENV, net);
     const r = await post("/api/v1/propr/ladder", live({ risk_pct: 1 }));
-    expect(r.body.status).toBe("refused");
-    expect((r.body.reasons as string[]).join()).toMatch(/journal limit: risks \$250 at its stop, over the 0.75% cap/);
-    expect(net.posts().filter((p) => p.url.endsWith("/orders"))).toHaveLength(0);
+    expect(r.body.status).toBe("placed");
+    expect(r.body.plan.riskUsd).toBeLessThanOrEqual(125);
+    expect(r.body.plan.riskUsd).toBeGreaterThan(100);
   });
-  test("open risk: a second 0.5% ladder fits under 1%, a third does not", async () => {
+  test("open risk: the ladders together stay under his 1% of the account; the third is cut to what is left", async () => {
     const net = fakeVenue();
     const { post } = await setup(LIVE_ENV, net);
-    expect((await post("/api/v1/propr/ladder", btcLadder({ dry_run: false }))).body.status).toBe("placed");
-    expect((await post("/api/v1/propr/ladder", ethLadder({ dry_run: false }))).body.status).toBe("placed");
-    const third = await post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
-    expect(third.body.status).toBe("refused");
-    expect((third.body.reasons as string[]).join()).toMatch(/journal limit: open risk would be/);
-  });
-  test("cooldown after a loss: refused until it runs out", async () => {
-    const net = fakeVenue({ trades: [lossAt(NOW - 10 * 60_000)] });
-    const { post } = await setup(LIVE_ENV, net);
-    const r = await post("/api/v1/propr/ladder", ethLadder({ dry_run: false }));
-    expect(r.body.status).toBe("refused");
-    expect((r.body.reasons as string[]).join()).toMatch(/journal limit: cooldown after a loss \(30m\)/);
-  });
-  test("a coin stopped out within 4h is locked; another coin is not (once the cooldown is over)", async () => {
-    const net = fakeVenue({ trades: [lossAt(NOW - 2 * 3_600_000)] });
-    const { post } = await setup(LIVE_ENV, net);
-    const btc = await post("/api/v1/propr/ladder", live());
-    expect(btc.body.status).toBe("refused");
-    expect((btc.body.reasons as string[]).join()).toMatch(/BTC locked after a stop-out/);
-    expect((await post("/api/v1/propr/ladder", ethLadder({ dry_run: false }))).body.status).toBe("placed");
+    const a = await post("/api/v1/propr/ladder", btcLadder({ dry_run: false }));
+    const b = await post("/api/v1/propr/ladder", ethLadder({ dry_run: false }));
+    const c = await post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
+    expect([a.body.status, b.body.status, c.body.status]).toEqual(["placed", "placed", "placed"]);
+    const total = [a, b, c].reduce((t, x) => t + (x.body.plan.riskUsd as number), 0);
+    expect(total).toBeLessThanOrEqual(250.01);
+    expect(c.body.plan.riskUsd).toBeLessThan(b.body.plan.riskUsd);
   });
   test("day stop: down 1.5% of the day-start balance, every entry refused", async () => {
     const net = fakeVenue({ account: { balance: "25000", marginBalance: "25000", totalUnrealizedPnl: "0", startOfDayBalance: "25500" } });
     const { post } = await setup(LIVE_ENV, net);
     const r = await post("/api/v1/propr/ladder", live());
     expect(r.body.status).toBe("refused");
-    expect((r.body.reasons as string[]).join()).toMatch(/journal limit: day stop/);
-  });
-  test("the dry run shows the same refusal", async () => {
-    const net = fakeVenue({ trades: [lossAt(NOW - 10 * 60_000)] });
-    const { post } = await setup(LIVE_ENV, net);
-    const r = await post("/api/v1/propr/ladder", ethLadder());
-    expect(r.body.status).toBe("refused");
-    expect((r.body.reasons as string[]).join()).toMatch(/cooldown after a loss/);
+    expect((r.body.reasons as string[]).join()).toMatch(/journal_day_stop/);
   });
   test("no target: refused (no R:R without one)", async () => {
     const net = fakeVenue();
     const { post } = await setup(LIVE_ENV, net);
     const r = await post("/api/v1/propr/ladder", live({ targets: [] }));
     expect(r.body.status).toBe("refused");
-    expect((r.body.reasons as string[]).join()).toMatch(/a target is required/);
+    expect((r.body.reasons as string[]).join()).toMatch(/targets_present/);
   });
   test("journal store unreadable: refused, nothing sent", async () => {
     class Broken extends MemoryKv {
@@ -712,7 +602,7 @@ describe("the order gateway: his journal limits bind before a ladder is sent", (
     const { post } = await setup(LIVE_ENV, net, new Broken());
     const r = await post("/api/v1/propr/ladder", live());
     expect(r.body.status).toBe("refused");
-    expect((r.body.reasons as string[]).join()).toMatch(/journal limits not readable/);
+    expect((r.body.reasons as string[]).join()).toMatch(/journal limits not readable|profile_ready/);
     expect(net.posts().filter((p) => p.url.endsWith("/orders"))).toHaveLength(0);
   });
   test("a lost reply after Propr took the rungs: read back by intentId, reported placed, not unsent", async () => {
@@ -722,5 +612,93 @@ describe("the order gateway: his journal limits bind before a ladder is sent", (
     expect(r.body.status).toBe("placed");
     expect((r.body.reasons as string[]).join()).toMatch(/the send errored but Propr has its orders/);
     expect(r.body.order_ids).toHaveLength(9);
+  });
+});
+
+describe("one agent call reaches every active account, each sized to its own balance", () => {
+  const SMALL = "urn:prp-account:SMALL0001";
+  const BIG = "urn:prp-account:BIG000002";
+  const attempts = [
+    { accountId: SMALL, status: "active", initialBalance: 25000 },
+    { accountId: BIG, status: "active", initialBalance: 100000 },
+  ];
+  /** Each account's own balance: the venue answers `/accounts/<id>` by id. */
+  function sized(net: ReturnType<typeof fakeVenue>) {
+    const inner = net.f;
+    net.f = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = decodeURIComponent(new URL(String(input instanceof Request ? input.url : input)).pathname);
+      if (/\/accounts\/[^/]+$/.test(path) && String(input).includes("propr")) {
+        const b = path.includes("BIG") ? "100000" : "25000";
+        return new Response(JSON.stringify({ balance: b, marginBalance: b, totalUnrealizedPnl: "0" }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return inner(input, init);
+    }) as typeof fetch;
+  }
+
+  test("a live call without `accounts` places on both, with a different quantity on the larger account", async () => {
+    const net = fakeVenue({ attempts });
+    sized(net);
+    const kv = new MemoryKv();
+    const { post } = await setup(LIVE_ENV, net, kv);
+    for (const id of [SMALL, BIG]) await setMode(kv, NOW, proprDeskId(id), "auto");
+    const r = await post("/api/v1/propr/ladder", btcLadder({ dry_run: false }));
+    expect(r.status).toBe(200);
+    const accts = r.body.accounts as Array<Record<string, any>>;
+    expect(accts.map((a) => a.accountId).sort()).toEqual([proprDeskId(BIG), proprDeskId(SMALL)].sort());
+    const qty = (id: string) => accts.find((a) => a.accountId === proprDeskId(id))!.plan.qty as number;
+    expect(qty(BIG)).toBeGreaterThan(qty(SMALL) * 3);
+    // The venue got one entry batch per account, in the account's own path.
+    const paths = net.posts().map((p) => decodeURIComponent(new URL(p.url).pathname));
+    expect(paths.some((p) => p.includes(SMALL))).toBe(true);
+    expect(paths.some((p) => p.includes(BIG))).toBe(true);
+  });
+
+  test("naming one account reaches only that one: nothing is sent on the other", async () => {
+    const net = fakeVenue({ attempts });
+    sized(net);
+    const kv = new MemoryKv();
+    const { post } = await setup(LIVE_ENV, net, kv);
+    for (const id of [SMALL, BIG]) await setMode(kv, NOW, proprDeskId(id), "auto");
+    const r = await post("/api/v1/propr/ladder", btcLadder({ dry_run: false, accounts: [proprDeskId(SMALL)] }));
+    expect(r.status).toBe(200);
+    expect((r.body.accounts as Array<Record<string, any>>).map((a) => a.accountId)).toEqual([proprDeskId(SMALL)]);
+    const paths = net.posts().map((p) => decodeURIComponent(new URL(p.url).pathname));
+    expect(paths.length).toBeGreaterThan(0);
+    expect(paths.every((p) => p.includes(SMALL))).toBe(true);
+    // A name that is no active account is refused in the answer, nothing placed on either.
+    const before = net.posts().length;
+    const bad = await post("/api/v1/propr/ladder", btcLadder({ dry_run: false, accounts: ["propr-nosuch00"] }));
+    expect(bad.status).toBe(422);
+    expect(net.posts().length).toBe(before);
+  });
+
+  test("a risk request is a cap per account: the same $ amount is asked of each, the smaller account is not pushed past it", async () => {
+    const net = fakeVenue({ attempts });
+    sized(net);
+    const kv = new MemoryKv();
+    const { post } = await setup(LIVE_ENV, net, kv);
+    for (const id of [SMALL, BIG]) await setMode(kv, NOW, proprDeskId(id), "auto");
+    const r = await post("/api/v1/propr/ladder", btcLadder({ dry_run: true, risk_pct: undefined, total_risk_usd: 100 }));
+    for (const a of r.body.accounts as Array<Record<string, any>>) expect(a.plan.riskUsd).toBeLessThanOrEqual(100.01);
+  });
+});
+
+describe("an account Propr gives no starting balance for is exit-only", () => {
+  const bare = [{ accountId: ACCOUNT, status: "active" }];
+  test("a ladder is refused with the reason and nothing is sent; cancel, close and the account view still work", async () => {
+    const net = fakeVenue({ attempts: bare, orders: [...restingBtc, ethStop], positions: ethPosition });
+    const { post, call, tradeKey } = await setup(LIVE_ENV, net);
+    // Unnamed, it is no account an entry can run on; named, it is refused with the reason.
+    const none = await post("/api/v1/propr/ladder", btcLadder({ dry_run: false }));
+    expect([none.status, none.body.status]).toEqual([422, "refused"]);
+    const lad = await post("/api/v1/propr/ladder", btcLadder({ dry_run: false, accounts: [proprDeskId(ACCOUNT)] }));
+    expect(lad.status).toBe(422);
+    expect(JSON.stringify(lad.body)).toMatch(/starting balance/i);
+    expect(net.posts()).toHaveLength(0);
+    // Exits need no starting balance.
+    expect((await post("/api/v1/propr/cancel", { symbol: "BTC", dry_run: false })).body.status).toBe("cancelled");
+    expect((await post("/api/v1/propr/close", { symbol: "ETH", dry_run: false })).status).toBe(200);
+    const view = await call("/api/v1/propr/account", tradeKey);
+    expect(view.status).toBe(200);
   });
 });

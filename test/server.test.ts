@@ -559,7 +559,7 @@ describe("desk owner endpoints", () => {
     const status = await req("GET", "/api/desk/status");
     expect(status.status).toBe(200);
     const s = (await status.json()) as { text: string; accounts: { accountId: string }[] };
-    expect(s.text).toContain("entries proposed today");
+    expect(s.text).toContain("room daily");
     expect(s.accounts.map((a) => a.accountId)).toContain("breakout-25k-pro");
     expect((await req("GET", "/api/desk/path")).status).toBe(200);
   });

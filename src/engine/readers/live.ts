@@ -26,6 +26,13 @@ type Env = Record<string, string | undefined>;
 /** The profile for a desk account, built from what `liveProfiles` read. */
 export type ProfileFor = (a: DeskAccount) => RiskProfile;
 
+/** The desk's stop and entry-distance guards from DESK_MIN_STOP_ATR, DESK_MAX_STOP_PCT and DESK_MAX_ENTRY_AWAY_PCT (the
+ * same bounds the desk's own loop config used), over the profile's own. */
+const deskGuard = (e: Env, k: string, lo: number, hi: number): number | null => {
+  const v = Number(e[k]?.trim());
+  return e[k]?.trim() && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : null;
+};
+
 const pct = (v: string | undefined) => {
   const x = Number(v?.trim());
   return v?.trim() && Number.isFinite(x) ? x : null;
@@ -64,8 +71,13 @@ export async function liveProfiles(env: Env, kv: Kv | null, now: number): Promis
     const dd = envDd == null ? R.maxDdPct : Math.min(R.maxDdPct, envDd);
     // The defaults' journal block and locks are dropped: the stored limits stand, or nothing (blocked).
     const { locks: _off, journal: _default, ...rest } = base;
+    const minStopAtr = deskGuard(e, "DESK_MIN_STOP_ATR", 0.5, 10);
+    const maxStopPct = deskGuard(e, "DESK_MAX_STOP_PCT", 1, 30);
+    const maxEntryAwayPct = deskGuard(e, "DESK_MAX_ENTRY_AWAY_PCT", 0.5, 20);
+    const desk = rest.desk ? { ...rest.desk, ...(minStopAtr != null ? { minStopAtr } : {}), ...(maxStopPct != null ? { maxStopPct } : {}), ...(maxEntryAwayPct != null ? { maxEntryAwayPct } : {}) } : undefined;
     return {
       ...rest,
+      ...(desk ? { desk } : {}),
       exec: { ...execLimitsOf(rc.exec), dailyLossPct: daily, maxDrawdownPct: dd },
       api: { ...apiLimitsOf(rc), dailyLossPct: daily, maxDrawdownPct: dd },
       ...(limits ? { journal: limits } : {}),

@@ -48,22 +48,20 @@ function net() {
 }
 
 describe("scheduled scan job", () => {
-  test("reads and saves state in the store, queues its ideas instead of firing the routine, leaves the executor off", async () => {
+  test("reads and saves state in the store, queues its ideas instead of firing the routine, and places no order", async () => {
     const kv = new MemoryKv();
     await kv.set(STATE_KEY, { hlOi: {}, sent: { old: { t: 1, entry: 2 } } });
     const seen: unknown[] = [];
     const { f, calls } = net();
-    let executed = false;
-    const res = await runScanJob({ env: ROUTINE, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()], seen), executorFn: (async () => ((executed = true), {})) as never });
+    const res = await runScanJob({ env: ROUTINE, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()], seen) });
     expect(res.status).toBe("done");
     expect(seen[0]).toMatchObject({ sent: { old: { t: 1, entry: 2 } } });
     expect(await kv.get(STATE_KEY)).toMatchObject({ hlOi: { BTC: { oi: 1 } } });
     expect(await kv.get(LOCK_KEY)).toBeNull();
-    expect(executed).toBe(false);
     // One wake path: the watch wakes the routine with the queue; the scan never calls it.
     expect(calls.filter((c) => c.url.includes("/routines/")).length).toBe(0);
     expect((await queued(kv)).map((x) => [x.kind, x.severity, x.coin])).toEqual([["idea", "high", "BTC"]]);
-    if (res.status === "done") expect(res.log).toContain("executor: off (CRON_EXECUTE is not true)");
+    if (res.status === "done") expect(res.log.join("\n")).not.toMatch(/executor|order/i);
   });
 
   test("ideas at or above ROUTINE_MIN_SCORE are high items, those below low; a second delivery of the run queues nothing twice", async () => {
@@ -79,14 +77,18 @@ describe("scheduled scan job", () => {
     expect((await queued(kv)).length).toBe(2);
   });
 
-  test("runs the executor only with CRON_EXECUTE=true", async () => {
-    let executed = false;
-    const exec = (async () => ((executed = true), { mode: "dry_run", modeReason: "x", at: "", decisions: [] })) as never;
-    await runScanJob({ env: { CRON_EXECUTE: "true" }, kv: new MemoryKv(), fetch: net().f, now: NOW, scanFn: fakeScan([]), executorFn: exec });
-    expect(executed).toBe(true);
+  test("the scan places no order whatever the environment says: the old executor variables do nothing", async () => {
+    const kv = new MemoryKv();
+    const { f, calls } = net();
+    const env = { ...ROUTINE, CRON_EXECUTE: "true", TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
+    const res = await runScanJob({ env, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]) });
+    expect(res.status).toBe("done");
+    expect(calls.some((c) => /propr/i.test(c.url))).toBe(false);
+    const items = await queued(kv);
+    expect(items.map((x) => x.kind)).toEqual(["idea"]);
+    if (res.status === "done") expect(res.report).not.toHaveProperty("execution");
   });
 
-  const placed = { mode: "live", modeReason: "x", at: "", decisions: [{ coin: "BTC", side: "long", setup: "fade_extension", status: "placed", reasons: [] }] };
   const DESK = { KV_REST_API_URL: "https://able-cat-123.upstash.io", KV_REST_API_TOKEN: "t" };
   /** net(), with Upstash answering the desk-settings read with `settings` (a Response, or a throw). */
   function deskNet(settings: () => Response) {
@@ -95,7 +97,7 @@ describe("scheduled scan job", () => {
     return { f, calls: n.calls };
   }
 
-  test("after the executor has run, a failing store stops nothing: the order is queued and published, the lost state queued", async () => {
+  test("a failing store stops nothing: the ideas are queued and published, the lost state queued", async () => {
     const kv = new MemoryKv();
     const set = kv.set.bind(kv);
     kv.set = async (key, value) => {
@@ -103,85 +105,21 @@ describe("scheduled scan job", () => {
       return set(key, value);
     };
     const { f, calls } = deskNet(() => new Response(JSON.stringify({ result: null })));
-    const env = { ...ROUTINE, ...DESK, CRON_EXECUTE: "true" };
-    const res = await runScanJob({ env, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: (async () => placed) as never });
+    const env = { ...ROUTINE, ...DESK };
+    const res = await runScanJob({ env, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]) });
     expect(res.status).toBe("done");
     if (res.status !== "done") return;
     const items = await queued(kv);
-    expect(items.find((x) => x.kind === "order_placed")).toMatchObject({ severity: "medium", coin: "BTC", text: expect.stringContaining("SENT BTC LONG") });
+    expect(items.find((x) => x.kind === "idea")).toMatchObject({ severity: "high", coin: "BTC" });
     expect(items.find((x) => x.kind === "scan_unsaved")).toMatchObject({ severity: "medium", text: expect.stringContaining("next run can repeat") });
-    // The run lands in the desk's own store's feed (no Upstash REST call), the executor's block with it.
-    const run = ((await kv.list("feed:runs", 1)) as Array<{ report: { execution: { decisions: Array<{ status: string }> } } }>)[0];
-    expect(run!.report.execution.decisions[0]!.status).toBe("placed");
+    // The run lands in the desk's own store's feed (no Upstash REST call).
+    expect(((await kv.list("feed:runs", 1)) as unknown[]).length).toBe(1);
     expect(res.log).toContain("feed: memory sent");
     expect(calls.some((c) => c.url.endsWith("/pipeline"))).toBe(false);
     expect(calls.some((c) => c.url.includes("/routines/"))).toBe(false);
     expect(res.log).toContain("state: FAILED (Storage error: 503)");
     expect(res.log.findIndex((l) => l.startsWith("queue: "))).toBeLessThan(res.log.findIndex((l) => l.startsWith("state:")));
     expect(await kv.get(LOCK_KEY)).toBeNull();
-  });
-
-  test("an executor that throws is queued as a high halt, and the scan's own ideas still go out", async () => {
-    const { f, calls } = net();
-    const boom = (async () => {
-      throw new Error("propr 502");
-    }) as never;
-    const kv = new MemoryKv();
-    const res = await runScanJob({ env: { CRON_EXECUTE: "true" }, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: boom, noEtf: true });
-    expect(res.status).toBe("done");
-    expect(calls).toEqual([]);
-    // The calendar line rides on every idea as context (src/flow-calendar.ts).
-    expect(res.status === "done" && res.report.ideas[0]!.calendar).toBeTruthy();
-    const items = await queued(kv);
-    expect(items.find((x) => x.kind === "executor_halted")).toMatchObject({ severity: "high", text: expect.stringMatching(/propr 502.*check the Propr account/) });
-    expect(items.some((x) => x.kind === "idea" && x.text.includes("BTC LONG"))).toBe(true);
-    expect(await kv.get(STATE_KEY)).toMatchObject({ hlOi: { BTC: { oi: 1 } } });
-  });
-
-  class NoSettingsKv extends MemoryKv {
-    override async get(key: string) {
-      if (key === "desk:settings") throw new Error("Storage error: 503");
-      return super.get(key);
-    }
-  }
-  const malformed = async () => {
-    const kv = new MemoryKv();
-    await kv.set("desk:settings", "paused");
-    return kv;
-  };
-
-  test("desk settings that cannot be read, or are not the desk's object: the executor does not run, and the run says so", async () => {
-    for (const kv of [new NoSettingsKv(), await malformed()]) {
-      const { f, calls } = net();
-      let executed = false;
-      const env = { ...DESK, CRON_EXECUTE: "true", TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
-      const res = await runScanJob({ env, kv, fetch: f, now: NOW, scanFn: fakeScan([idea()]), executorFn: (async () => ((executed = true), placed)) as never });
-      expect(executed).toBe(false);
-      expect(res.status).toBe("done");
-      if (res.status !== "done") return;
-      expect(res.report.execution).toBeUndefined();
-      expect(res.log.some((l) => l.startsWith("executor: not run, settings unreadable"))).toBe(true);
-      const items = (await readQueue(kv)).queue.items;
-      expect(items.some((x) => x.kind === "executor_halted" && x.severity === "high" && x.text.includes("settings unreadable") && x.text.includes("No order was sent"))).toBe(true);
-      expect(items.some((x) => x.kind === "idea" && x.text.includes("BTC LONG"))).toBe(true);
-      const run = ((await kv.list("feed:runs", 1)) as Array<{ report: { settings: string } }>)[0];
-      expect(run!.report.settings).toContain("settings unreadable");
-      expect(calls.some((c) => c.url.endsWith("/pipeline"))).toBe(false);
-    }
-  });
-
-  test("the desk's pause reaches the executor from the desk's own store, whatever the feed is pointed at", async () => {
-    // A store on a host the feed does not publish to, a file-store box with no KV variables, and Upstash.
-    for (const where of [{ KV_REST_API_URL: "https://redis.internal.example", KV_REST_API_TOKEN: "t" }, {}, DESK]) {
-      const kv = new MemoryKv();
-      await kv.set("desk:settings", { settings: { paused: true, maxEntriesPerDay: 1 }, updatedAt: new Date(NOW).toISOString() });
-      const seen: Array<Record<string, string | undefined>> = [];
-      const exec = (async (o: { env: Record<string, string | undefined> }) => (seen.push(o.env), { mode: "killed", modeReason: "x", at: "", decisions: [] })) as never;
-      const res = await runScanJob({ env: { ...where, CRON_EXECUTE: "true", TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" }, kv, fetch: net().f, now: NOW, scanFn: fakeScan([idea()]), executorFn: exec });
-      expect(seen).toHaveLength(1);
-      expect([seen[0]!.PROPR_KILL, seen[0]!.PROPR_MAX_ENTRIES_PER_DAY]).toEqual(["true", "1"]);
-      if (res.status === "done") expect(res.log.join()).not.toContain("feed off");
-    }
   });
 
   test("the same slot delivered twice at once runs once", async () => {

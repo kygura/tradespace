@@ -421,7 +421,7 @@ describe("desk events: one channel to the owner (the queue, then the routine's w
   const idea = (over: Partial<Idea> = {}): Idea => ({ coin: "BTC", side: "long", setup: "fade_extension", thesis: "", entry: 68918, stop: 67116, target: 73500, rr: 2.54, invalidation: "", signals: [], score: 6.34, ...over });
   const report = (ideas: Idea[], at = T0): Report => ({ generatedAt: new Date(at).toISOString(), venues: {}, universe: ["BTC"], ideas, watch: [], signals: {}, features: {} });
 
-  test("a high item written by Vercel (a proposal from the scan's executor) wakes the routine on the watch's next tick; the low one rides along", async () => {
+  test("a high item written by Vercel (an idea above the bar from the scan) wakes the routine on the watch's next tick; the low one rides along", async () => {
     // Fly's watch and Vercel's scan: two processes, one Upstash store.
     const up = fakeUpstash(() => T0);
     const watchKv = new RedisKv("https://x.upstash.io", "t", "p:", up.f);
@@ -430,20 +430,19 @@ describe("desk events: one channel to the owner (the queue, then the routine's w
     const desk = new WatchDesk(watchKv, { env: ENV, fetch: r.f, log: () => {} });
     await watchKv.setIfVersion(QUEUE_KEY, 0, { ...emptyQueue(), lastWakeAt: new Date(T0 - 2 * H).toISOString() });
     expect((await desk.tick(tickAt(T0))).call?.wake).toBe(false);
-    // The scan on Vercel: one idea below the bar, and the executor proposing an order (approval mode).
-    const proposed = { mode: "live", modeReason: "live", at: new Date(T0 + M).toISOString(), tradeMode: "approval", decisions: [{ coin: "ETH", side: "short", setup: "fade_extension", status: "proposed", reasons: ["awaiting approval on the desk until 2026-11-29T16:01:20.000Z"] }] };
-    const scanFn = (async () => ({ report: report([idea({ coin: "ETH", side: "short", score: 1 })], T0 + M), state: {} })) as unknown as typeof scan;
-    await runScanJob({ env: { CRON_EXECUTE: "true" }, kv: vercelKv, fetch: r.f, now: T0 + M, scanFn, executorFn: (async () => proposed) as never, noEtf: true });
+    // The scan on Vercel: one idea below the bar and one above it.
+    const scanFn = (async () => ({ report: report([idea({ coin: "ETH", side: "short", score: 1 }), idea()], T0 + M), state: {} })) as unknown as typeof scan;
+    await runScanJob({ env: {}, kv: vercelKv, fetch: r.f, now: T0 + M, scanFn, noEtf: true });
     expect(r.fires).toEqual([]);
     const items = (await readQueue(watchKv)).queue.items;
-    expect(items.map((x) => [x.kind, x.severity])).toEqual([["order_proposed", "high"], ["idea_below_bar", "low"]]);
+    expect(items.map((x) => [x.kind, x.severity])).toEqual([["idea", "high"], ["idea_below_bar", "low"]]);
     // The watch's next tick: its version check sees the write, and the new high item wakes the routine with both.
     const t = await desk.tick(tickAt(T0 + 5 * M));
-    expect([t.call?.wake, t.call?.reason, t.wakes]).toEqual([true, "urgent desk event", 1]);
+    expect([t.call?.wake, t.call?.reason, t.wakes]).toEqual([true, "high signal", 1]);
     expect(r.fires).toHaveLength(1);
-    expect(r.fires[0]).toContain("high order_proposed ETH");
+    expect(r.fires[0]).toContain("high idea BTC");
     expect(r.fires[0]).toContain("low idea_below_bar ETH");
-    expect(r.fires[0]).toContain("Today page");
+    expect(r.fires[0]).toContain("2 unreviewed signal(s)");
     expect(r.other).toEqual([]);
   });
 

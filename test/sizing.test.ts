@@ -1,7 +1,7 @@
 // The sizing kernel (src/orders/sizing.ts) that the agent's ladders and the scan executor both size through.
 import { describe, expect, test } from "bun:test";
 import { floorRoom, sizeRungs } from "../src/orders/sizing.ts";
-import { givenRungs, parseLadderInput, planLadder, RISK_DEFAULTS, type RiskAccount } from "../src/core/risk.ts";
+import { givenRungs, parseLadderInput, RISK_DEFAULTS } from "../src/core/risk.ts";
 
 describe("sizeRungs", () => {
   test("equal quantity per rung: a full fill to the stop loses the budget, rounded down", () => {
@@ -60,12 +60,4 @@ describe("floorRoom", () => {
     expect(floorRoom({ ...x, openRiskUsd: Infinity }).reasons[0]).toMatch(/open position has no stop/);
     expect(floorRoom({ ...x, pendingRiskUsd: Infinity }).reasons[0]).toMatch(/resting entry has no stop/);
   });
-});
-
-test("an agent ladder's size is the kernel's", () => {
-  const a: RiskAccount = { equity: 25_000, balance: 25_000, startingBalance: 25_000, dayStartBalance: 25_000, openRiskUsd: 0, pendingRiskUsd: 0, positions: [], working: [] };
-  const x = { symbol: "BTC", side: "long" as const, range_low: 84_000, range_high: 85_000, orders: 3, total_risk_usd: 100, risk_pct: null, stop: 83_000, targets: [90_000], leverage: 5, dry_run: true, reason: "t" };
-  const { plan } = planLadder(x, a, { mid: 86_000, szDecimals: 5, firmMaxLeverage: 5 }, RISK_DEFAULTS);
-  const k = sizeRungs({ prices: plan!.rungs.map((r) => r.px), stop: plan!.stop, budgetUsd: 100, szDecimals: 5 });
-  expect([plan!.qtyPerRung, plan!.qty]).toEqual([k.each, k.qty]);
 });

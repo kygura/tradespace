@@ -49,6 +49,9 @@ export interface Intent {
   expiryMin?: number;
   /** The entry the scan saw, to measure how far the price has drifted since (exec's maxDriftAtr). */
   scanEntry?: number;
+  /** The desk's read of the entry (confidence, rung, the level it sits at): carried onto a manual ticket and the setups
+   * log, never in the maths. */
+  quality?: { confidence?: number; rung?: number; level?: number };
   /** Market facts the caller read. Checks that need one fail when it is missing. */
   market?: {
     mid?: number;
@@ -96,6 +99,9 @@ export interface AccountSnapshot {
   pendingEntries: number;
   /** What resting entries would lose at their stops if they all filled. Infinity when one has no stop. */
   pendingRiskUsd: number;
+  /** Margin the resting entry tickets of a hand-listed account would take if they all filled (the desk's free-margin
+   * ceiling counts it; absent = 0). */
+  pendingMarginUsd?: number;
   /** New entries on the account since the day reset; a whole ladder counts once. */
   entriesToday: number;
   realisedPnlToday: number;

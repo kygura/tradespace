@@ -153,10 +153,13 @@ export function ticketOf(d: AcceptedDecision, intent: Intent, now: number): Tick
     riskPct: d.riskPct,
     rr: d.rr,
     checks: d.checks.filter((c) => c.ok).map((c) => `${c.name}: ${c.detail}`),
-    warnings: d.warnings,
+    warnings: intent.quality?.rung != null ? [...d.warnings, `rung R${intent.quality.rung}`] : d.warnings,
     createdAt: iso(now),
     expiresAt: iso(now + (intent.expiryMin != null && intent.expiryMin > 0 ? intent.expiryMin : 60) * 60_000),
     status: "sent",
+    ...(intent.quality?.confidence != null ? { confidence: intent.quality.confidence } : {}),
+    ...(intent.quality?.rung != null ? { rung: intent.quality.rung } : {}),
+    ...(intent.quality?.level != null ? { level: intent.quality.level } : {}),
   };
 }
 

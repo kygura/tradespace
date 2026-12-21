@@ -49,6 +49,7 @@ export async function readManualSnapshot(a: DeskAccount, o: { kv: Kv | null; mod
     working: [...new Set(open.map((t) => (t.intent.kind === "open" ? t.intent.coin.toUpperCase() : "")))].filter(Boolean),
     pendingEntries: open.length,
     pendingRiskUsd: open.reduce((s, t) => s + risk(t), 0),
+    pendingMarginUsd: open.reduce((s, t) => s + (fin(t.notionalUsd) ? t.notionalUsd / Math.max(1, t.leverage ?? 1) : 0), 0),
     entriesToday: ids.size,
     realisedPnlToday,
     losses: closed.filter((c) => c.pnl < 0 && now - c.at <= 2 * DAY).map((c) => ({ coin: c.coin, at: c.at })),

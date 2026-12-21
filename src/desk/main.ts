@@ -30,9 +30,11 @@ import { listSignals, QUEUE_KEY } from "../watch/queue.ts";
 import type { MessagesStream } from "../research/claude.ts";
 import { sendAll, sinksFromEnv } from "./alerts.ts";
 import { brokerFactory } from "./broker.ts";
+import { manualBroker } from "./broker-manual.ts";
+import { deskEngine } from "./engine.ts";
 import { expireTickets, loadAll, loadState, markToMarket, recordTicket, setBalance, type LedgerCtx } from "./ledger.ts";
 import { deciderFromEnv } from "./decider.ts";
-import { hlPerp, hlRange, forcedFromKv, inboxCfg, modeBrokers, queueInboxWake, runInbox, type InboxDeps } from "./inbox-run.ts";
+import { hlPerp, hlRange, forcedFromKv, inboxCfg, queueInboxWake, runInbox, type InboxDeps } from "./inbox-run.ts";
 import { bookKey, createSpend, gateTriggers, heldCoins, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger, type UpkeepAlert } from "./loop.ts";
 import { loadDeskConfig, type DeskConfig } from "./rules.ts";
 import { dueKeys, frameCadence, framesText, readFrames, readSources, sourcesText } from "./frames.ts";
@@ -85,13 +87,14 @@ export function liveMarket(env: Env, cfg: Pick<LoopConfig, "scanMin">, coins: st
   };
   return {
     mids: () => hlMids(),
+    sizeDecimals: (coin) => cached?.sizeDecimals?.[coin],
     candles: async (coin, iv, bars) => (await hlCandles(coin, iv, bars * IV_HOURS[iv] + IV_HOURS[iv], undefined, now())).slice(-bars),
     async radar() {
       if (cached && now() - cached.at < cfg.scanMin * 60_000) return cached;
       const narratives = await loadNarratives(env).catch(() => undefined);
       const r = await scan({ coins, env, state, now: now(), narratives, ...(cexFeed ? { cexFeed } : {}) });
       state = r.state;
-      cached = { at: now(), universe: r.report.universe, ideas: r.report.ideas, features: r.report.features, signals: await signals(), ...(r.report.tape ? { tape: r.report.tape.lines } : {}) };
+      cached = { at: now(), universe: r.report.universe, ideas: r.report.ideas, features: r.report.features, ...(r.report.sizeDecimals ? { sizeDecimals: r.report.sizeDecimals } : {}), signals: await signals(), ...(r.report.tape ? { tape: r.report.tape.lines } : {}) };
       return cached;
     },
   };
@@ -153,13 +156,15 @@ export function setupDesk(env: Env, o: { dry: boolean; inspect?: boolean; market
     record: (t: Parameters<typeof recordTicket>[0]) => void recordTicket(t, ledger),
   };
   const spend = createSpend(join(dir, "spend.json"), now);
+  // A hand-listed account's ticket from the engine: recorded in the ledger, then the phone (the manual broker).
+  const byHand = manualBroker({ book, sinks, dry: () => o.dry || inspect });
   const ctx: DeskCtx = {
     accounts,
     book,
     broker: brokerFactory({ book, sinks, dry: () => o.dry || inspect, env, kv }),
+    engine: deskEngine({ env, kv, accounts: () => accounts, now, manual: (t, a) => byHand.send(t, a, loadState(a.id, ledger)) }),
     market: o.market ?? liveMarket(env, cfg, deskCoins(), now, kv),
     guards: cfg.guards,
-    entries: spend.entries,
     journal,
     thesisFile,
     path: { payoutSplitPct: conf.payoutSplitPct, proprEvalPrices: conf.proprEvalPrices },
@@ -293,7 +298,7 @@ function scalerFor(kv: Kv, now: () => number) {
   return f;
 }
 
-/** Routine mode: each fresh take verdict goes through proposeOpen (guards, sizing per account, a ticket each). One
+/** Routine mode: each fresh take verdict goes through proposeOpen (the desk's checks, then the engine sizes it per account). One
  * handled take is marked seen, so a restart never tickets it twice. */
 export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" | "inspect"> & { env?: Record<string, string | undefined> }): Promise<string[]> {
   if (!d.kv || d.cfg.decider !== "routine") return [];
@@ -402,7 +407,6 @@ export function inboxDeps(d: Pick<Desk, "env" | "kv" | "ctx" | "sinks" | "dry" |
     note,
     deps: {
       kv, ctx: d.ctx, cfg: inboxCfg(d.env), decider,
-      brokerFor: modeBrokers({ book: d.ctx.book, sinks: d.sinks, dry: () => d.dry, env: d.env, kv }),
       wake: queueInboxWake(kv, d.ctx.now),
       perp: hlPerp(d.ctx.now),
       range: hlRange(),
@@ -452,11 +456,24 @@ export async function runPlans(d: Pick<Desk, "ctx" | "inspect">, mids: Record<st
     await runChases({
       store: ctx.chases, cfg: ctx.chaseCfg, now: ctx.now, journal: ctx.journal,
       cancel: (id, reason) => manage(ctx, { kind: "cancel", ticketId: id, reason }),
+      cancelOrders: async (j, reason) => {
+        const notes: string[] = [];
+        for (const o of j.orders ?? []) {
+          const a = ctx.accounts.find((x) => x.id === o.accountId);
+          if (!a?.proprAccountId) { notes.push(`${o.accountId}: not a Propr account`); return { ok: false, note: notes.join("; ") }; }
+          const r = await (ctx.broker(a).cancelOrders?.(a, j.coin, o.orderIds) ?? Promise.resolve({ ok: false, note: "no cancel by order id on this broker" }));
+          notes.push(`${o.accountId}: ${r.note}`);
+          if (!r.ok) return { ok: false, note: notes.join("; ") };
+        }
+        ctx.journal(`CHASE ${j.coin} ${j.side}: ${reason}: ${notes.join("; ")}`);
+        return { ok: true, note: notes.join("; ") };
+      },
       repropose: async (j, entry) => {
         const ids: string[] = [];
-        const accounts = states.flatMap((s) => s.pending.filter((t) => j.ticketIds.includes(t.id)).map(() => s.accountId));
-        await proposeOpen(ctx, { coin: j.coin, side: j.side, orderType: "limit", entry, stop: j.stop, targets: j.targets, reason: `${j.reason} (chase re-price)`, setup: "chase", accounts, mode: "chase", chaseOf: j.id, sentIds: ids, expiryMin: 30 });
-        return ids;
+        const orders: Array<{ accountId: string; orderIds: string[] }> = [];
+        const accounts = [...new Set([...states.flatMap((s) => s.pending.filter((t) => j.ticketIds.includes(t.id)).map(() => s.accountId)), ...(j.orders ?? []).map((o) => o.accountId)])];
+        await proposeOpen(ctx, { coin: j.coin, side: j.side, orderType: "market", entry, stop: j.stop, targets: j.targets, reason: `${j.reason} (chase re-price)`, setup: "chase", accounts, mode: "chase", chaseOf: j.id, sentIds: ids, sentOrders: orders, expiryMin: 30 });
+        return { ticketIds: ids, orders };
       },
       wake: (key, reason, coin) => wakes.push({ tier: "soft", kind: "chase", key, reason, coin }),
     }, states, mids);

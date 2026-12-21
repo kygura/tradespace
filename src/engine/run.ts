@@ -98,7 +98,9 @@ export async function runIntent(intent: Intent, deps: RunDeps, opts: RunOptions 
       out.push({ ...base, rejected: ["account_active: not active"] });
       continue;
     }
-    const d = evaluate(intent, snapshot, r.profile, now, peers);
+    // A preview sends nothing, so it is judged as a dry run is: TRADING_ENABLED not true does not refuse it (the kill
+    // switch still does), and a send of the same intent is refused by the real mode when it is made.
+    const d = evaluate(intent, opts.preview ? { ...snapshot, mode: "dry" } : snapshot, r.profile, now, peers);
     if (!d.accepted) {
       out.push({ ...base, decision: d, rejected: d.reasons, ...(opts.preview ? { preview: true as const } : {}) });
       continue;

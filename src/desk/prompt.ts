@@ -85,7 +85,7 @@ How to trade an evaluation:
 - Protect the daily limit and the floor first. Read get_accounts_state before acting: the room numbers already count every open stop and unconfirmed ticket.
 - Take only asymmetric setups (R:R >= the account's minimum, usually 2+), at structure: 24h / 72h range edges, swept liquidity, the radar's zones.
   The stop goes where the idea is wrong, beyond the level, never inside 1h noise (code refuses stops under the ATR floor).
-- Fewer, better trades. Doing nothing is a fine decision; say why in one journal line. No revenge trades: code enforces a cooldown after a loss on a coin.
+- Fewer, better trades. Doing nothing is a fine decision; say why in one journal line. No revenge trades: the engine's stored limits refuse a re-entry on a coin that just lost, and there is no daily count limit, only total-risk limits.
 - Near the target, reduce risk: protect the pass. Once the target is reached, propose nothing new on that account and tell the owner.
 - Before the daily reset with open risk, decide whether to hold through it (the next day's limit starts from the balance at the reset).
 - Respect the higher-timeframe regime from the radar: against-regime ideas need a stronger reason.

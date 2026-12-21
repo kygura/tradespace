@@ -1,11 +1,10 @@
 // The desk's brokers (src/desk/broker*.ts): the manual broker records and alerts once per ticket and does nothing in
-// dry run; the Propr broker maps tickets onto src/core/propr.ts (faked here), stays dry unless resolveMode says live,
-// and hands stop moves to the phone. No network.
+// dry run; the Propr broker maps tickets onto src/core/propr.ts (faked here), refuses entries (they go through the execution engine),
+// closes and cancels by order id only when live, and hands stop moves to the phone. No network.
 import { describe, expect, test } from "bun:test";
 import { brokerFactory, type TicketBook } from "../src/desk/broker.ts";
-import { ladderInput, type ProprOps } from "../src/desk/broker-propr.ts";
+import type { ProprOps } from "../src/desk/broker-propr.ts";
 import { parseAccount } from "../src/desk/rules.ts";
-import { parseLadderInput, planLadder, RISK_DEFAULTS } from "../src/core/risk.ts";
 import type { AccountState, AlertSink, DeskAccount, Ticket } from "../src/desk/types.ts";
 
 const policy = { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2 };
@@ -26,7 +25,6 @@ function setup(o: { dry?: boolean; env?: Record<string, string>; propr?: Partial
   const calls: Array<[string, Record<string, unknown>]> = [];
   const fake = (name: string, out: unknown) => async (_c: unknown, b: Record<string, unknown>) => (calls.push([name, b]), out);
   const propr = {
-    placeLadder: fake("ladder", { status: "dry_run", mode: "dry_run", reasons: [], requests: [{}], account: {}, market: {}, plan: null }),
     proprClose: fake("close", { status: "dry_run" }),
     proprCancel: fake("cancel", { status: "dry_run" }),
     proprAccount: async () => ({ source: "propr", balance: 25_300, equity: 25_250, day_start_balance: 25_100 }),
@@ -66,93 +64,82 @@ describe("manual broker", () => {
 });
 
 describe("propr broker", () => {
-  test("dry run by default: the ladder is built, nothing recorded", async () => {
-    const s = setup();
-    const r = await s.broker(pr).send(open("TPR1", pr.id), pr, st(pr));
-    expect(r.status).toBe("dry_run");
-    expect(s.calls[0]![0]).toBe("ladder");
-    expect(s.calls[0]![1]).toMatchObject({ symbol: "BTC", side: "long", range_low: 99_500, range_high: 99_500, orders: 1, total_risk_usd: 46, leverage: 10, dry_run: true });
+  const live = { TRADING_ENABLED: "true", PROPR_API_KEY: "pk_test_x" };
+  const own = { ...pr, proprAccountId: "urn:prp-account:acc" } as DeskAccount;
+  const pos = { id: "P-1", accountId: pr.id, coin: "ETH", side: "short" as const, qty: 1, entry: 3000, stop: 3100, target: 2800, openedAt: "" };
+  const close = (id: string): Ticket => ({ ...open(id, pr.id), intent: { kind: "close", positionId: "P-1", reason: "out" } });
+
+  test("an entry is refused here: it goes through the execution engine, and no ladder is built", async () => {
+    const s = setup({ env: live });
+    const r = await s.broker(own).send(open("TPR1", pr.id), own, st(pr));
+    expect(r.status).toBe("refused");
+    expect(r.detail).toContain("execution engine");
+    expect(s.calls).toEqual([]);
     expect(s.recorded).toEqual([]);
   });
 
-  test("live only with TRADING_ENABLED, key and account; a queued proposal is recorded", async () => {
-    const s = setup({ env: { TRADING_ENABLED: "true", PROPR_API_KEY: "pk_test_x", PROPR_ACCOUNT_ID: "acc" }, propr: { placeLadder: (async (_c: unknown, b: Record<string, unknown>) => (expect(b.dry_run).toBe(false), { status: "proposed", proposalId: "p1", reasons: [] })) as never } });
-    const r = await s.broker(pr).send(open("TPR2", pr.id), pr, st(pr));
-    expect(r.status).toBe("proposed");
-    expect(s.recorded.map((t) => t.id)).toEqual(["TPR2"]);
+  test("a close is dry by default and live only with TRADING_ENABLED, the key and the account's own id", async () => {
+    const dry = setup();
+    expect((await dry.broker(own).send(close("TPR4"), own, st(pr, { positions: [pos] }))).status).toBe("dry_run");
+    expect(dry.calls.at(-1)).toEqual(["close", { symbol: "ETH", side: "short", dry_run: true, account: "urn:prp-account:acc" }]);
+    const on = setup({ env: live, propr: { proprClose: (async (_c: unknown, b: Record<string, unknown>) => (expect(b.dry_run).toBe(false), { status: "placed" })) as never } });
+    const r = await on.broker(own).send(close("TPR5"), own, st(pr, { positions: [pos] }));
+    expect(r.status).toBe("placed");
+    expect(on.recorded.map((t) => t.id)).toEqual(["TPR5"]);
   });
 
-  test("the desk's dry mode wins over TRADING_ENABLED", async () => {
-    const s = setup({ dry: true, env: { TRADING_ENABLED: "true", PROPR_API_KEY: "pk_test_x", PROPR_ACCOUNT_ID: "acc" } });
-    await s.broker(pr).send(open("TPR3", pr.id), pr, st(pr));
-    expect(s.calls[0]![1].dry_run).toBe(true);
-  });
-
-  test("close goes through proprClose; a stop move goes to the phone", async () => {
+  test("a stop move goes to the phone", async () => {
     const s = setup();
-    const pos = { id: "P-1", accountId: pr.id, coin: "ETH", side: "short" as const, qty: 1, entry: 3000, stop: 3100, target: 2800, openedAt: "" };
-    const close: Ticket = { ...open("TPR4", pr.id), intent: { kind: "close", positionId: "P-1", reason: "done" } };
-    expect((await s.broker(pr).send(close, pr, st(pr, { positions: [pos] }))).status).toBe("dry_run");
-    expect(s.calls.at(-1)).toEqual(["close", { symbol: "ETH", side: "short", dry_run: true }]);
-    const mv: Ticket = { ...open("TPR5", pr.id), intent: { kind: "move_stop", positionId: "P-1", stop: 3050, reason: "tighten" } };
+    const mv: Ticket = { ...open("TPR6", pr.id), intent: { kind: "move_stop", positionId: "P-1", stop: 3050, reason: "tighten" } };
     const r = await s.broker(pr).send(mv, pr, st(pr, { positions: [pos] }));
     expect(r.status).toBe("sent");
     expect(r.detail).toContain("no API path for move_stop");
     expect(s.alerts.length).toBe(1);
   });
 
-  test("the kill switch (the desk's pause) stops desk entries, not desk closes; TRADING_ENABLED=false keeps both dry", async () => {
-    // An account read from Propr's API carries its own id: a close or cancel is sent for it, not for PROPR_ACCOUNT_ID.
-    const own = { ...pr, proprAccountId: "urn:prp-account:acc" } as DeskAccount;
-    const live = { TRADING_ENABLED: "true", PROPR_API_KEY: "pk_test_x", PROPR_ACCOUNT_ID: "acc" };
-    const pos = { id: "P-1", accountId: pr.id, coin: "ETH", side: "short" as const, qty: 1, entry: 3000, stop: 3100, target: 2800, openedAt: "" };
-    const close: Ticket = { ...open("TPR7", pr.id), intent: { kind: "close", positionId: "P-1", reason: "out" } };
-    const s = setup({ env: { ...live, PROPR_KILL: "true" } });
-    await s.broker(pr).send(open("TPR6", pr.id), pr, st(pr));
-    expect(s.calls.at(-1)).toEqual(["ladder", expect.objectContaining({ dry_run: true })]);
-    await s.broker(own).send(close, own, st(pr, { positions: [pos] }));
-    expect(s.calls.at(-1)).toEqual(["close", { symbol: "ETH", side: "short", dry_run: false, account: "urn:prp-account:acc" }]);
-    const off = setup({ env: { ...live, TRADING_ENABLED: "false" } });
-    await off.broker(pr).send(open("TPR6", pr.id), pr, st(pr));
-    expect(off.calls.at(-1)).toEqual(["ladder", expect.objectContaining({ dry_run: true })]);
-    await off.broker(own).send(close, own, st(pr, { positions: [pos] }));
-    expect(off.calls.at(-1)).toEqual(["close", { symbol: "ETH", side: "short", dry_run: true, account: "urn:prp-account:acc" }]);
-    // The desk's own dry mode still keeps closes dry.
+  test("the desk's own dry mode and TRADING_ENABLED=false keep closes dry; the kill switch does not stop a close", async () => {
     const d = setup({ dry: true, env: { ...live, PROPR_KILL: "true" } });
-    await d.broker(own).send({ ...open("TPR8", pr.id), intent: { kind: "close", positionId: "P-1", reason: "out" } }, own, st(pr, { positions: [pos] }));
+    await d.broker(own).send(close("TPR8"), own, st(pr, { positions: [pos] }));
     expect(d.calls.at(-1)![1].dry_run).toBe(true);
-    // A hand-listed account has no id of its own: PROPR_ACCOUNT_ID no longer makes its close live.
+    const off = setup({ env: { ...live, TRADING_ENABLED: "false" } });
+    await off.broker(own).send(close("TPR8"), own, st(pr, { positions: [pos] }));
+    expect(off.calls.at(-1)![1].dry_run).toBe(true);
+    const killed = setup({ env: { ...live, PROPR_KILL: "true" } });
+    await killed.broker(own).send(close("TPR8"), own, st(pr, { positions: [pos] }));
+    expect(killed.calls.at(-1)).toEqual(["close", { symbol: "ETH", side: "short", dry_run: false, account: "urn:prp-account:acc" }]);
+  });
+
+  test("a hand-listed account has no id of its own: its close stays dry whatever the environment says", async () => {
     const hand = setup({ env: live });
-    await hand.broker(pr).send(close, pr, st(pr, { positions: [pos] }));
+    await hand.broker(pr).send(close("TPR8"), pr, st(pr, { positions: [pos] }));
     expect(hand.calls.at(-1)).toEqual(["close", { symbol: "ETH", side: "short", dry_run: true, account: undefined }]);
+  });
+
+  test("a ticket the ledger holds for a Propr account is not cancelled by symbol", async () => {
+    const s = setup({ env: live });
+    const c: Ticket = { ...open("TPR9", pr.id), intent: { kind: "cancel", ticketId: "TOLD", reason: "x" } };
+    const r = await s.broker(own).send(c, own, st(pr));
+    expect(r.status).toBe("refused");
+    expect(s.calls).toEqual([]);
+  });
+
+  test("cancelOrders cancels each order by its id, for the account's own id, and stops at the first failure", async () => {
+    const s = setup({ env: live });
+    const r = await s.broker(own).cancelOrders!(own, "BTC", ["o1", "o2"]);
+    expect(r.ok).toBe(true);
+    expect(s.calls.map(([n, b]) => [n, b.order_id, b.dry_run, b.account, b.symbol])).toEqual([["cancel", "o1", false, "urn:prp-account:acc", "BTC"], ["cancel", "o2", false, "urn:prp-account:acc", "BTC"]]);
+    const bad = setup({ env: live, propr: { proprCancel: (async (_c: unknown, b: Record<string, unknown>) => { if (b.order_id === "o1") throw new Error("Propr said no"); return { status: "cancelled" }; }) as never } });
+    const f = await bad.broker(own).cancelOrders!(own, "BTC", ["o1", "o2"]);
+    expect(f.ok).toBe(false);
+    expect(f.note).toContain("Propr said no");
+    expect(f.note).not.toContain("o2");
+    const dry = setup({ dry: true, env: live });
+    expect((await dry.broker(own).cancelOrders!(own, "BTC", ["o1"])).ok).toBe(false);
+    expect(dry.calls).toEqual([]);
   });
 
   test("refresh reads balances only with a key", async () => {
     expect(await setup().broker(pr).refresh!(pr)).toBeNull();
     expect(await setup({ env: { PROPR_API_KEY: "pk_test_x" } }).broker(pr).refresh!(pr)).toEqual({ balance: 25_300, equity: 25_250, dayStartBalance: 25_100 });
-  });
-
-  test("ladderInput spans the ladder's prices", () => {
-    const t = open("TPR6", pr.id);
-    const i = { ...(t.intent as Extract<Ticket["intent"], { kind: "open" }>), ladder: [{ price: 99_000, qtyFrac: 0.5 }, { price: 99_800, qtyFrac: 0.5 }] };
-    expect(ladderInput(t, i, true)).toMatchObject({ range_low: 99_000, range_high: 99_800, orders: 2 });
-  });
-  test("ladderInput sends the desk's own rungs and shares, which the ladder path keeps", () => {
-    const t = open("TPR9", pr.id);
-    const ladder = [{ price: 99_600, qtyFrac: 0.2 }, { price: 99_100, qtyFrac: 0.3 }, { price: 98_900, qtyFrac: 0.5 }];
-    const i = { ...(t.intent as Extract<Ticket["intent"], { kind: "open" }>), ladder };
-    const raw = ladderInput(t, i, true);
-    expect(raw.rungs).toEqual([{ price: 99_600, weight: 0.2 }, { price: 99_100, weight: 0.3 }, { price: 98_900, weight: 0.5 }]);
-    const x = parseLadderInput(raw);
-    expect([x.range_low, x.range_high, x.orders]).toEqual([98_900, 99_600, 3]);
-    const { plan } = planLadder(x, { equity: 25_000, balance: 25_000, startingBalance: 25_000, dayStartBalance: 25_000, openRiskUsd: 0, pendingRiskUsd: 0, positions: [], working: [] }, { mid: 100_000, szDecimals: 5, firmMaxLeverage: 10 }, { ...RISK_DEFAULTS, maxLeverage: 10 });
-    // Not an even spread: the desk's prices, sized by its shares.
-    expect(plan!.rungs.map((r) => r.px)).toEqual([99_600, 99_100, 98_900]);
-    const q = plan!.rungs.map((r) => r.qty);
-    expect(q[2]! / q[0]!).toBeCloseTo(2.5, 1);
-    expect(q[1]! / q[0]!).toBeCloseTo(1.5, 1);
-    // Every rung filled and stopped loses the ticket's risk, not more.
-    expect(plan!.riskUsd).toBeLessThanOrEqual(46);
-    expect(plan!.riskUsd).toBeGreaterThan(45);
   });
 });

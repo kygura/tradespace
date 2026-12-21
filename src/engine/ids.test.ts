@@ -1,10 +1,9 @@
-// Engine order ids (tag ENG) in the old executor's helpers: a ladder is one entry for the day, and the stale-ladder
-// sweep (which owns "PRX" ids) never matches an engine order.
+// Engine order ids (tag ENG) in the old executor's helpers: a ladder is one entry for the day, and the
+// retired scan executor's "PRX" ids are never confused with an engine order.
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_EXEC } from "../exec/config.ts";
-import { countEntriesToday, sweepLadders } from "../exec/execute.ts";
+import { countEntriesToday } from "../exec/execute.ts";
 import { agentId } from "../core/propr.ts";
-import { ladderId, isLadderId, ulid } from "../exec/ulid.ts";
+import { isLadderId, LADDER_TAG, ulid } from "../exec/ulid.ts";
 import { evaluate } from "./engine.ts";
 import { engineRequests, isEngineId } from "./orders.ts";
 import { defaultProfile, type AccountSnapshot, type Intent } from "./index.ts";
@@ -22,6 +21,9 @@ const created = new Date(NOW).toISOString();
 /** What Propr would list for the engine's requests: every order of every leg. */
 const rows = engineRequests(d, intent, PID, NOW).flatMap((r) => r.orders.map((o) => ({ ...o, status: "open", createdAt: created, orderId: `id-${o.intentId}` })));
 
+/** An order of the retired scan executor: "PRX" after the time part (the id shape is still recognised on the account). */
+const oldLadderId = (rung: number) => { const u = ulid(NOW, `x-${rung}`); return u.slice(0, 10) + LADDER_TAG + u.slice(13); };
+
 describe("countEntriesToday", () => {
   test("an engine ladder of three legs is one entry, as the executor's and the agent's ladders are", () => {
     expect(rows.filter((o) => !o.reduceOnly)).toHaveLength(3);
@@ -30,7 +32,7 @@ describe("countEntriesToday", () => {
   });
   test("an engine ladder, an old ladder, an agent ladder and a manual order are four entries", () => {
     const t = created;
-    const old = (rung: number) => ({ type: "limit", reduceOnly: false, status: "open", base: "ETH", positionSide: "long", createdAt: t, intentId: ladderId(NOW, "x", rung, "entry") });
+    const old = (rung: number) => ({ type: "limit", reduceOnly: false, status: "open", base: "ETH", positionSide: "long", createdAt: t, intentId: oldLadderId(rung) });
     const agent = (rung: number) => ({ type: "limit", reduceOnly: false, status: "open", base: "SOL", positionSide: "long", createdAt: t, intentId: agentId(NOW, "y", rung, "entry") });
     const manual = { type: "limit", reduceOnly: false, status: "open", base: "LINK", positionSide: "long", createdAt: t, intentId: ulid(NOW, "manual") };
     expect(countEntriesToday([...rows, old(0), old(1), agent(0), agent(1), manual], NOW)).toBe(4);
@@ -42,13 +44,9 @@ describe("countEntriesToday", () => {
   });
 });
 
-describe("the stale-ladder sweep never matches an engine id", () => {
-  test("engine ids are not ladder ids, and a sweep over a day-old engine ladder with its position gone cancels nothing", async () => {
+describe("engine ids are never the retired executor's ids", () => {
+  test("engine ids are not ladder ids, so nothing treats an engine order as the old scan's", () => {
     expect(rows.some((o) => isLadderId(o.intentId))).toBe(false);
-    const cancelled: string[] = [];
-    const client = { cancelOrder: async (_a: string, id: string) => (cancelled.push(id), true), positions: async () => [] } as never;
-    const old = rows.map((o) => ({ ...o, status: o.reduceOnly ? "open" : "filled", cumulativeQuantity: o.reduceOnly ? "0" : o.quantity }));
-    const out = await sweepLadders(client, PID, old, [], NOW + 48 * 3_600_000, DEFAULT_EXEC);
-    expect([out, cancelled]).toEqual([[], []]);
+    expect(isLadderId(oldLadderId(0))).toBe(true);
   });
 });

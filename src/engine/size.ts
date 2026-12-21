@@ -70,8 +70,8 @@ export function ceilingCandidates(a: AccountSnapshot, p: RiskProfile, i: Intent)
   if (i.regimeMaxLeverage != null && i.regimeMaxLeverage > 0) c.push({ source: "regime", value: i.regimeMaxLeverage * a.equity });
   if (i.maxLeverage != null) c.push({ source: "requested leverage", value: i.maxLeverage * a.equity });
   if (p.desk) {
-    // margin of every open position at its coin's cap leaves what is free for the next one
-    const used = a.positions.reduce((t, x) => t + (x.qty * x.entry) / Math.max(1, firmLeverageOf(a, x.coin)), 0);
+    // margin of every open position (and every resting ticket of a hand-listed account) at its coin's cap leaves what is free for the next one
+    const used = a.positions.reduce((t, x) => t + (x.qty * x.entry) / Math.max(1, firmLeverageOf(a, x.coin)), 0) + (a.pendingMarginUsd ?? 0);
     c.push({ source: "desk free margin", value: Math.max(0, a.equity - used) * cap });
   }
   const pc = positionCapOf(a, p, i.coin);
@@ -145,11 +145,12 @@ export function sizeIntent(i: Intent, a: AccountSnapshot, p: RiskProfile): Sizin
   const ceilingUsd = tc ? tc.value : undefined;
   const sizeAt = (b: number) => sizeRungs({ prices, stop, budgetUsd: b, szDecimals: sz, ceilingUsd, weights });
   const feeRisk = (qtys: number[]) => qtys.reduce((t, q, k) => t + q * (Math.abs(prices[k]! - stop) + f * (prices[k]! + stop)), 0);
-  // The size is held to the budget with round-trip fees in (the desk's measure): scale down once if over.
+  // The size is held to the budget with round-trip fees in (the desk's measure): scale down once if over, by the fee
+  // share of the rounded size's own risk (scaling by the budget alone can land over it again when rounding took a lot).
   const build = (b: number) => {
     let z = sizeAt(b);
     const fr = feeRisk(z.qtys);
-    if (fr > b && fr > 0) z = sizeAt((b * b) / fr);
+    if (fr > b && fr > 0 && z.riskUsd > 0) z = sizeAt((b * z.riskUsd) / fr);
     return z;
   };
   let sized = build(budget);

@@ -161,9 +161,9 @@ describe("the watch's timing pass and the desk's gate", () => {
     const ctx = {
       accounts: [], book: { states: () => [], has: () => false, record: () => {} }, broker: () => ({ kind: "manual", send: async () => ({ status: "sent", detail: "" }) }),
       market: { mids: async () => ({ BTC: 104.9 }), candles: async () => [], radar: async () => null },
-      guards: DEFAULT_GUARDS, entries: { today: () => 0, reserve: () => true, release: () => {} }, journal: () => {}, thesisFile: "/tmp/timing-test/THESIS.md", now: () => NOW,
+      guards: DEFAULT_GUARDS, journal: () => {}, thesisFile: "/tmp/timing-test/THESIS.md", now: () => NOW,
     } as unknown as DeskCtx;
-    const d: InboxDeps = { kv, ctx, cfg: inboxCfg({}), decider, brokerFor: () => ({ kind: "manual", send: async () => ({ status: "sent", detail: "" }) }) as never, wake: async () => true, forced: async (c) => flowAt(c, NOW) };
+    const d: InboxDeps = { kv, ctx, cfg: inboxCfg({}), decider, wake: async () => true, forced: async (c) => flowAt(c, NOW) };
     return { d, asked: () => asked };
   }
   // Price already past the short's trigger (104.8 entry): only the timing decides whether the decider is asked.

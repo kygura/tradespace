@@ -1,6 +1,6 @@
 // Account state readers: one AccountSnapshot per active desk account, read from where each lives, plus the matching
 // RiskProfile. Read only. A failure on one account is reported and the others still return.
-//   Propr    by the account's own id from Propr's API (readers/propr.ts), never PROPR_ACCOUNT_ID.
+//   Propr    by the account's own id from Propr's API (readers/propr.ts); the environment names no account.
 //   manual   from the desk ledger's copy in the store (readers/manual.ts).
 // Mode per account: the engine's mode store (kv desk:modes, src/engine/modes.ts), else dry.
 // Nothing runs at import: no env, no network, no clock.
@@ -69,6 +69,8 @@ export async function readAccounts(deps: StateDeps, now: number, opts: { only?: 
   if (read.error) out.errors.push({ accountId: "*", reason: read.error });
   out.notes.push(...read.notes);
   for (const m of read.manual) if (m.status !== "active" && (!opts.only || m.id === opts.only)) out.skipped.push({ accountId: m.id, reason: `status ${m.status}` });
+  // Listed for exits only (Propr gives no starting balance): named in an intent it is refused with that reason.
+  for (const x of read.exitOnly ?? []) if (!opts.only || x.id === opts.only) out.skipped.push({ accountId: x.id, reason: "Propr gives no starting balance for it: exits only, no entry is sized" });
   const listed = opts.only ? read.accounts.filter((a) => a.id === opts.only) : read.accounts;
 
   // readModes never throws: a store that cannot be read leaves every account dry.

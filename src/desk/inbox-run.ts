@@ -1,14 +1,15 @@
 // The desk loop's pass over the setups inbox (inbox.ts), once per poll on Ample:
 //
 //   expire      a live setup past its expiry
-//   preview     size a new or edited setup for every target account (proposeOpen with nothing sent; logged to the
+//   preview     size a new or edited setup for every target account (the engine's preview: nothing sent; logged to the
 //               setups log only when the desk is dry)
 //               so he and the routine see entry, size, $ risk and room before anything fires
 //   near        an armed setup within SETUP_NEAR_PCT of its trigger wakes the "tradespace events" routine (a high
 //               desk_wake, which passes the watch's quiet hours) so it hydrates the setup before the trigger
 //   trigger     an armed setup whose trigger is met: the guards (max fires per window), then the decider (decider.ts),
-//               then a take goes through proposeOpen (guards, sizing, room, the setups log) with each account's mode:
-//               dry logs only, approve queues (Propr approval queue; Breakout phone ticket), auto sends (Propr)
+//               then a take goes through proposeOpen to the execution engine (checks, sizing, room, the setups log), which
+//               acts as each account's stored mode says: dry logs only, approve queues (Propr approval queue; Breakout
+//               phone ticket), auto sends. Auto without a fresh read is held to SETUP_AUTO_WITHOUT_READ (the engine's maxMode).
 //   cadence     on SETUP_REVIEW_EVERY (by default the scan schedule's slots; "4h", a cron line or "off") a desk_wake
 //               asks the routine to review and hydrate the live setups; none live, no wake
 //
@@ -17,7 +18,6 @@
 import type { Kv } from "../journal/store.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 import type { Severity, Side } from "../watch/types.ts";
-import { brokerFactory, type Broker, type BrokerDeps } from "./broker.ts";
 import { timingAllows } from "./timing.ts";
 import { codeGate, readMaxAgeMin, rulesCfg, type Decider, type DeciderInput, type PerpCtx, type RulesCfg } from "./decider.ts";
 import { crowdGate, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
@@ -32,8 +32,6 @@ import {
 } from "./inbox.ts";
 import { room } from "./risk.ts";
 import { readModes } from "../engine/modes.ts";
-import { placeLadder, proprAccount, proprCancel, proprClose } from "../core/propr.ts";
-import type { ProprOps } from "./broker-propr.ts";
 import { proposeOpen, type DeskCtx, type OpenIn } from "./tools.ts";
 import type { DeskAccount } from "./types.ts";
 
@@ -88,8 +86,6 @@ export interface InboxDeps {
   ctx: DeskCtx;
   cfg: InboxCfg;
   decider: Decider;
-  /** The broker an account gets in a mode (modeBrokers below). */
-  brokerFor: (mode: Exclude<AccountMode, "dry">, a: DeskAccount) => Broker;
   wake: (w: Wake) => Promise<boolean>;
   /** The trapped-side map for a coin as the watch last wrote it (forcedFromKv below); null with none. */
   forced: (coin: string) => Promise<ForcedFlow | null>;
@@ -170,18 +166,6 @@ export function liveRecheck(s: ManualSetup, trig: { op: "above" | "below"; level
   return { ok: true };
 }
 
-/** Brokers per mode, behind the desk's own dry flag. The Propr ladder path reads the account's mode from the engine's
- * store (src/engine/modes.ts) on its own; here each mode is pinned for the one send: approve forces the approval queue,
- * auto lets the ladder send (setupBroker has already turned auto without a fresh read into approve), the live flags
- * unchanged. The pin rides on the trade context (TradeCtx.tradeMode), not on the environment. */
-export function modeBrokers(d: Omit<BrokerDeps, "env"> & { env: Env }): InboxDeps["brokerFor"] {
-  const base: ProprOps = d.propr ?? { placeLadder, proprClose, proprCancel, proprAccount };
-  const pinned = (tradeMode: "approval" | "auto"): ProprOps => ({ ...base, placeLadder: (ctx, raw) => base.placeLadder({ ...ctx, tradeMode }, raw) });
-  const approve = brokerFactory({ ...d, propr: pinned("approval") });
-  const auto = brokerFactory({ ...d, propr: pinned("auto") });
-  return (mode, a) => (mode === "approve" ? approve(a) : auto(a));
-}
-
 /** The trapped-side map from the desk's store, read fresh at each trigger. */
 export const forcedFromKv = (kv: Kv) => async (coin: string): Promise<ForcedFlow | null> => (await readForcedMap(kv).catch(() => null))?.coins[coin] ?? null;
 
@@ -216,7 +200,6 @@ export function accountViews(ctx: DeskCtx, mids: Record<string, number>): Accoun
   });
 }
 
-/** proposeOpen's input for a setup. A ladder sizes at its average entry and splits evenly across the rungs. */
 /**
  * The order the desk proposes for a setup at the mark `mid`. Limit rungs the price already went through would fill at
  * once, which the entry guards refuse, so they are dropped and the rest keep resting; when every rung is through, the
@@ -242,36 +225,11 @@ export function openIn(s: ManualSetup, accounts: string[] | null, why: string, n
   };
 }
 
-/** A broker that applies the setup's risk cap and the account's mode: dry builds and sends nothing. */
-function setupBroker(d: InboxDeps, modes: Record<string, AccountMode>, capPct: number | null, hasRead: boolean) {
-  return (a: DeskAccount): Broker => {
-    const set = modeOf(modes, a.id);
-    // auto sends only on the back of a fresh read; without one it falls back (approve by default)
-    const mode: AccountMode = set === "auto" && !hasRead ? d.cfg.autoWithoutRead : set;
-    const live = mode === "dry" ? null : d.brokerFor(mode, a);
-    return {
-      kind: a.broker,
-      async send(t, acct, s, rm) {
-        if (capPct != null && t.riskPct != null && t.riskPct > capPct) return { status: "refused", detail: `${t.id}: risk ${t.riskPct}% over the setup's cap ${capPct}%` };
-        if (!live) return { status: "dry_run", detail: `${t.id}: ${acct.id} is in dry mode${mode !== set ? " (auto, no fresh read)" : ""}, nothing sent` };
-        const r = await live.send(t, acct, s, rm);
-        return { ...r, detail: `[${mode}${mode !== set ? `, auto without a fresh read` : ""}] ${r.detail}` };
-      },
-    };
-  };
-}
-
-/** Sizing for every target account, nothing sent and nothing logged. */
+/** Sizing for every target account through the engine's preview: nothing sent, queued or logged. */
 async function preview(d: InboxDeps, s: ManualSetup): Promise<string[]> {
-  const ctx: DeskCtx = {
-    ...d.ctx,
-    setups: d.logPreviews && !d.inspect ? d.ctx.setups : undefined,
-    journal: () => {},
-    entries: { today: () => d.ctx.entries.today(), reserve: () => true, release: () => {} },
-    broker: (a) => ({ kind: a.broker, send: async (t) => ({ status: "dry_run", detail: `${t.id}: preview` }) }),
-  };
+  const ctx: DeskCtx = { ...d.ctx, dry: true, setups: d.logPreviews && !d.inspect ? d.ctx.setups : undefined, journal: () => {} };
   const out = await proposeOpen(ctx, openIn(s, s.accounts.length ? s.accounts : null, "preview", d.ctx.now()));
-  return out.split("\n").map((l) => l.replace(/^(\S+): dry_run \S+: preview \| /, "$1: ")).slice(0, 10);
+  return out.split("\n").map((l) => l.replace(/^(\S+): ready \(preview, nothing sent\) \| /, "$1: ")).slice(0, 10);
 }
 
 /** Compare-and-set one setup if it has not changed since `seen`. Returns the new setup, or null if it moved. */
@@ -411,11 +369,15 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
       // calibration shrinks only: min(risk_scale, read.size_mult, calibrationScale), never above 1
       const cal = d.calibration ? await d.calibration(s.tags, s.side).catch(() => ({ scale: 1, note: "" })) : { scale: 1, note: "" };
       const scales = [r.risk_scale, read?.sizeMult, cal.scale].filter((x): x is number => x != null && x > 0 && x < 1);
-      const ctx: DeskCtx = { ...d.ctx, broker: setupBroker(d, modes, cap.length ? Math.min(...cap) : null, read != null) };
       const oin = openIn(s, pick ?? (s.accounts.length ? s.accounts : null), `${d.decider.name} take: ${r.reason}`, now, liveMid || mid);
       if (scales.length) oin.riskScale = Math.max(0.1, Math.min(...scales));
-      const res = await proposeOpen(ctx, oin).catch((e) => `routing failed: ${(e as Error).message}`);
-      const lines = [...(cal.note ? [cal.note] : []), ...res.split("\n")].slice(0, 10);
+      // The setup's own cap (and the desk-wide one) is a cap on the risk per account: the engine sizes under it.
+      if (cap.length) oin.riskCap = { pct: Math.min(...cap) };
+      // auto sends only on the back of a fresh read; without one it is held to SETUP_AUTO_WITHOUT_READ (approve by default)
+      const held = read == null && views.some((a) => targets.some((t) => t.id === a.id) && modeOf(modes, a.id) === "auto");
+      if (read == null) oin.maxMode = d.cfg.autoWithoutRead;
+      const res = await proposeOpen(d.ctx, oin).catch((e) => `routing failed: ${(e as Error).message}`);
+      const lines = [...(cal.note ? [cal.note] : []), ...(held ? [`auto without a fresh read: held to ${d.cfg.autoWithoutRead}`] : []), ...res.split("\n")].slice(0, 10);
       await commit(d, s.id, marked.updatedAt, (x) => ev({ ...x, fired: { at, lines } }, at, `routed: ${lines.join(" || ")}`));
       await d.wake({ id: `setup-fired-${s.id}`, severity: "high", text: `Setup ${s.id} ${s.side} ${s.coin} fired at ${mid} (${d.decider.name}: ${r.reason}). ${lines.join(" | ")}`.slice(0, 900), detail: { type: "setup_fired", setupId: s.id, coin: s.coin, mid, lines } });
       out.push(`setup ${s.id} fired: ${lines.join(" || ")}`);

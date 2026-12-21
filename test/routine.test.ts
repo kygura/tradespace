@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { askedEvent, DEFAULT_ROUTINE, fireRoutine, MAX_TEXT, ROUTINE_BETA, routineConfigFromEnv, routineText, scanItems } from "../src/routine.ts";
-import type { ExecutionReport } from "../src/exec/types.ts";
 import type { Idea, Report } from "../src/types.ts";
 
 const idea = (over: Partial<Idea> = {}): Idea => ({
@@ -29,8 +28,6 @@ const report = (over: Partial<Report> = {}): Report => ({
   ...over,
 });
 
-const exec = (over: Partial<ExecutionReport> = {}): ExecutionReport => ({ mode: "live", modeReason: "live", at: "2026-11-17T09:13:01.000Z", decisions: [], ...over });
-
 const ENV = { CLAUDE_ROUTINE_URL: "https://api.anthropic.com/v1/claude_code/routines/trig_TEST/fire", CLAUDE_ROUTINE_TOKEN: "sk-ant-oat01-TEST" };
 
 describe("the scan's queue items", () => {
@@ -49,40 +46,6 @@ describe("the scan's queue items", () => {
     expect(hype!.text).toStartWith("HYPE LONG (fade extension) score 7.0 R:R 2.5 · entry 68918 stop 67116 target 73500");
     expect(hype!.text).not.toContain("\n");
     expect(scanItems(r, { minScore: 8 }).filter((x) => x.kind === "idea")).toEqual([]);
-  });
-
-  test("the executor's events: halted, failed and proposed high, placed medium; skipped and would_place none", () => {
-    const r = report({
-      ideas: [idea({ score: 8 })],
-      execution: exec({
-        halted: "daily loss floor reached",
-        decisions: [
-          { coin: "ETH", side: "short", setup: "fade_extension", status: "failed", reasons: ["422"] },
-          { coin: "SOL", side: "long", setup: "flush_reversion", status: "skipped", reasons: ["cooldown"] },
-          { coin: "BTC", side: "long", setup: "fade_extension", status: "would_place", reasons: [] },
-          { coin: "HYPE", side: "long", setup: "flush_reversion", status: "placed", reasons: [] },
-        ],
-      }),
-    });
-    expect(scanItems(r).map((x) => [x.kind, x.severity])).toEqual([
-      ["executor_halted", "high"],
-      ["order_failed", "high"],
-      ["order_placed", "medium"],
-      ["idea", "high"],
-    ]);
-    // The idea carries the executor's decision on it, a dry run's "would send" included.
-    expect((scanItems(r).at(-1)!.payload as { detail: { decision: { status: string } } }).detail.decision.status).toBe("would_place");
-  });
-
-  test("executor events stand on their own: a proposal with no idea is still a high item", () => {
-    const r = report({ execution: exec({ decisions: [{ coin: "BTC", side: "long", setup: "agent_ladder", status: "proposed", reasons: ["awaiting approval on the desk until 2026-11-17T13:13:01.000Z"] }] }) });
-    expect(scanItems(r).map((x) => [x.kind, x.severity, x.coin])).toEqual([["order_proposed", "high", "BTC"]]);
-  });
-
-  test("a halt is one item a UTC day per reason, whatever its numbers", () => {
-    const a = scanItems(report({ execution: exec({ halted: "account not readable, nothing sent: 503" }) }));
-    const b = scanItems(report({ generatedAt: "2026-11-17T13:13:00.000Z", execution: exec({ at: "2026-11-17T13:13:01.000Z", halted: "account not readable, nothing sent: 502" }) }));
-    expect(a[0]!.id).toBe(b[0]!.id);
   });
 
   test("config from env, bad values fall back", () => {

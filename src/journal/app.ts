@@ -1,9 +1,9 @@
 // The journal's HTTP API: one fetch handler for /api/*. The frontend is built separately (docs/frontend-spec.md). src/journal/server.ts runs it locally and
-// api/server.ts runs it as one Vercel Function. The desk's own routes never place, change or cancel an order. Two
-// opt-in exceptions: the scheduled scan (GET /api/cron/scan) runs the Propr executor when CRON_EXECUTE=true, and the agent
-// API (src/agent/api.ts: /api/v1/*, /api/mcp) trades for keys holding trade:execute, behind src/core/risk.ts. In the
-// Propr account's approval mode (src/exec/approvals.ts) the executor proposes instead, and the owner's approval
-// (POST /api/propr/proposals/:id/approve, password session only) runs it again for that one idea.
+// api/server.ts runs it as one Vercel Function. The desk's own routes never place, change or cancel an order. The one
+// exception: the agent API (src/agent/api.ts: /api/v1/*, /api/mcp) trades for keys holding trade:execute, through the
+// execution engine (src/engine/run.ts). The scheduled scan (GET /api/cron/scan) reports ideas and places nothing. In an
+// account's approval mode (src/engine/modes.ts) the engine proposes instead, and the owner's approval
+// (POST /api/propr/proposals/:id/approve, password session only) evaluates it again for that one account.
 //
 // No timers: the Propr read (every 5 minutes at most, JOURNAL_PROPR_SYNC) and the regime read (hourly) run when the page
 // asks for its state and they're due, and their results are kept in the store, so a cold instance starts from the last read.
@@ -23,13 +23,12 @@ import { NO_RESEARCH, checkPlan, parsePlanInput, type Plan, type PlanChecks, typ
 import { stopValid } from "./plan-math.ts";
 import { applyStops, cooldownView, emptyCooldown, readCooldown, recordStopOuts, type CooldownDoc } from "./cooldown.ts";
 import { cleanDeskSettings, executorSettings } from "../feed.ts";
-import { PROPOSALS_KEY, ProposalStore, approvalOutcome, claimProposal, finishProposal } from "../exec/approvals.ts";
+import { PROPOSALS_KEY, ProposalStore, claimProposal, finishProposal, type Proposal } from "../exec/approvals.ts";
 import { readModes } from "../engine/modes.ts";
 import { approveEngineProposal, orderClientOf, queueManualSend } from "../engine/approve.ts";
 import { liveDeps, type StateDeps } from "../engine/readers/accounts.ts";
 import type { OrderPort } from "../engine/executor.ts";
 import { hlMids } from "../sources/hyperliquid.ts";
-import { runExecutor } from "../exec/execute.ts";
 import { readRuns, type FeedRow } from "./today.ts";
 import { LlmCapError } from "../llm-guard.ts";
 import { MAX_IMAGE_BYTES, readScreenshot } from "./vision.ts";
@@ -61,7 +60,6 @@ import { getTape, tapeCoins } from "../sources/hl-tape.ts";
 import { cachedDeskSnapshot } from "../sources/desk-snapshot.ts";
 import { InputError } from "../core/risk.ts";
 import { AgentJournal } from "../core/journal.ts";
-import { approveAgentLadder, ladderOutcome } from "../core/propr.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { gradedVerdicts, type Candles } from "../verdicts/read.ts";
 import { readCalibration } from "../verdicts/calibration.ts";
@@ -525,9 +523,10 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
 
   // ---------- Today: the scan's last runs, as it wrote them ----------
 
-  /** Drops the request bodies and order ids from the executor's block; the page shows plans, not payloads. */
+  /** Drops the request bodies and order ids from the executor's block of a run stored before the scan stopped placing
+   * orders (new runs have none); the page shows plans, not payloads. */
   const slimRun = (r: FeedRow) => {
-    const ex = r.report?.execution;
+    const ex = (r.report as { execution?: { decisions?: Array<Record<string, unknown>>; previews?: Array<Record<string, unknown>> } | null } | undefined)?.execution;
     const strip = (d: Record<string, unknown>) => {
       const { request: _q, result: _r, ...rest } = d;
       return rest;
@@ -623,7 +622,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (hit) return hit;
       const items = (await new ProposalStore(journal.kv).list(now)).map((p) => {
         if (p.source !== "executor") return p;
-        const { features: _f, ...rest } = p;
+        const { features: _f, ...rest } = p as typeof p & { features?: unknown };
         return rest;
       });
       const until = nextAfter(items.map((p) => (p.status === "pending" ? Date.parse(p.expires) : null)), now);
@@ -642,19 +641,13 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const claimed = await store.mutate((l) => claimProposal(l, id, "sending", Date.now()));
       if ("error" in claimed) return bad(claimed.error, claimed.status);
       const p = claimed.item;
-      let out: ReturnType<typeof approvalOutcome>;
+      let out: Pick<Proposal, "status" | "reasons" | "result">;
       let execution: unknown = null;
       try {
-        if (p.source === "agent") {
-          // An agent key's ladder: the ladder path again (desk pause, firm rules, size caps, stop, live price), under
-          // the account lock, as the key that sent it (the journal's trade review names it).
-          const ctx = { env, kv: journal.kv, journal: new AgentJournal(journal.kv, null, deps.agent?.now ?? Date.now), fetch: deps.agent?.fetch ?? deps.scanJob?.fetch, now: deps.agent?.now, caller: p.caller };
-          const r = await approveAgentLadder(ctx, p);
-          execution = r;
-          out = ladderOutcome(r);
-        } else if (p.source === "engine") {
+        if (p.source === "engine") {
           // An engine proposal: its intent is evaluated again on that account read fresh (or its last good snapshot),
-          // and only an accepted decision is sent (src/engine/approve.ts).
+          // against every other active account (the hedge and same-coin rules), and only an accepted decision is sent
+          // (src/engine/approve.ts).
           const f = deps.engine?.fetch ?? deps.agent?.fetch ?? deps.scanJob?.fetch ?? fetch;
           const now = deps.engine?.now ?? deps.agent?.now ?? Date.now;
           const settings = await executorSettings(env, journal.kv);
@@ -673,21 +666,9 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
             out = { status: a.status, reasons: a.reasons, ...(a.result ? { result: a.result } : {}) };
           }
         } else {
-          // The same settings the scan's executor runs on: the desk's pause and values, or nothing when unreadable.
-          const f = deps.scanJob?.fetch ?? fetch;
-          const settings = await executorSettings(env, journal.kv);
-          if (!settings.env) out = { status: "refused", reasons: [`${settings.note}: nothing sent`] };
-          else {
-            const rep = await (deps.scanJob?.executorFn ?? runExecutor)({
-              report: { ideas: [p.idea], features: { [p.coin]: p.features }, sizeDecimals: { [p.coin]: p.szDecimals } },
-              env: settings.env,
-              fetch: f,
-              approved: { accountId: p.accountId },
-              kv: journal.kv,
-            });
-            execution = rep;
-            out = approvalOutcome(rep, p.coin);
-          }
+          // Queued by the scan's executor or the agent's ladder before the execution engine took over: its sizing and
+          // checks are not the engine's, so it is never sent as it stands.
+          out = { status: "refused", reasons: [`queued by the ${p.source === "agent" ? "agent API" : "scan executor"} before the execution engine took over: nothing sent. Resubmit the idea (propr_place_ladder, or the desk) and approve the engine's proposal instead`] };
         }
       } catch (e) {
         out = { status: "failed", reasons: [`the approval run stopped: ${e instanceof Error ? e.message : String(e)}. Check the Propr account.`] };

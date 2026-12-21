@@ -48,8 +48,8 @@ account's buffer to the daily limit or the floor, or when the target is reached.
 **Position alerts** (`src/desk/position-alerts.ts`, from hypertrade's desk triggers): every poll, a position without a
 stop covering all of it (urgent) and one with 25% or less of its entry-to-stop distance left (high). For a Propr account
 the desk reads Propr's own positions when `PROPR_API_KEY` is set (GET positions every poll; GET orders, for the stops,
-when the positions change or every `DESK_PROPR_ORDERS_EVERY`), an account read from the API by its own id and a
-hand-listed one by `PROPR_ACCOUNT_ID`; a failed read skips that account for the poll. Every other account uses the
+when the positions change or every `DESK_PROPR_ORDERS_EVERY`), an account read from the API by its own id; a failed
+read skips that account for the poll. Every other account uses the
 ledger's positions (what the owner reported). Each key waits `DESK_POSITION_ALERT_COOLDOWN` (3h) before it is sent
 again; a moved stop is a new key. The keys sent, and the upkeep alerts' "sent once" keys, are kept in `alerts.json` in
 the state dir, so a restart resends nothing.
@@ -102,10 +102,13 @@ The **radar** is the repo's own scan (`src/scan.ts`: ideas, features, regime, na
 
 ### Guards on every entry (LLM or rules-only)
 
-Ported from propr-desk's `backend/src/guards.ts` and agent tools, adapted to crypto: stop at least `DESK_MIN_STOP_ATR`
-(1) × the 1h ATR14 from the entry and at most `DESK_MAX_STOP_PCT` (8%); a limit must rest (a long limit above the mid is
-refused) and sit within `DESK_MAX_ENTRY_AWAY_PCT` (4%) of the mid; at most `DESK_MAX_ENTRIES_PER_DAY` (3) proposals a UTC
-day across accounts; no re-entry on a coin for `DESK_COOLDOWN_MINUTES` (240) after a losing close. Then `risk.ts` sizes
+The desk's own judgement (price and chase gating, the entry quality read, the breakeven check, the event blackout, the
+duplicate-ticket skip, margin reclaim) decides whether to act and shapes one intent; the execution engine
+(`src/engine/run.ts`, through `src/desk/engine.ts`) sizes and checks it on every enabled account (or `accounts`) and sends
+it as each account's stored mode says. The desk's stop guards still apply, as the engine's desk limits: stop at least
+`DESK_MIN_STOP_ATR` (1) × the 1h ATR14 from the entry and at most `DESK_MAX_STOP_PCT` (8%); a limit must rest (a limit
+through the mid is refused, so a chase goes in at market) and sit within `DESK_MAX_ENTRY_AWAY_PCT` (4%) of the mid. There
+is no count or time limit (no entries a day, no cooldown after a loss): only total-risk limits. The engine sizes
 the ticket per enabled account (R:R after fees to the first target: full size from the account's `minRR`, shrinking
 smoothly toward zero under it, refused only with no reward after fees; room after every stop, the buffer, max open trades, Breakout's fixed leverage per coin, the firm's position caps, risk cut near the target) and refuses a side
 opposite to anything another desk account holds or has unconfirmed (hedge ban). The same idea is not ticketed twice
@@ -241,8 +244,7 @@ An account the API stops listing is disabled. While `TRADING_ENABLED` is not `tr
 log like any other account's and nothing is sent. With `TRADING_ENABLED=true` the account's trade mode decides the rest: in **Ask me first** (the default) each ladder
 waits in the desk's **Orders to approve**; only **Automatic**, switched on for that account on the desk, sends. The kill
 switch (`PROPR_KILL`, the desk's pause) refuses entries but not closes or cancels, which still go out live (see README, "Trading state"). Stop moves and partial reduces have no Propr API path here: they
-go to the phone like a Breakout ticket. Each account reads and trades its own Propr id; `PROPR_ACCOUNT_ID` is no longer
-needed by the desk.
+go to the phone like a Breakout ticket. Each account reads and trades its own Propr id; the environment names no account.
 
 Breakout has no API: an active Breakout account is listed in the file, added and marked breached only when the owner says so, with the owner's last dashboard read in `lastRead` (balance, equity,
 `dayStartBalance` if it differs from the balance, `readAt`). A newer read there replaces the ledger's figures while the
@@ -293,14 +295,14 @@ How the thesis fits with the HTF and LTF documents: propr-desk had one `THESIS.m
 | `DESK_POLL_SECONDS`, `DESK_SCAN_MINUTES`, `DESK_REVIEW_MINUTES`, `DESK_MAX_IDLE_MINUTES` | 60, 30, 60, 240 | |
 | `DESK_MOVE_ATR`, `DESK_MOVE_PCT`, `DESK_NEAR_ATR`, `DESK_RESET_WARN_MINUTES` | 1.5, 2, 0.3, 45 | Wake thresholds. |
 | `DESK_MAX_DECISIONS_PER_HOUR`, `DESK_MAX_TURNS`, `DESK_MIN_IDEA_SCORE` | 4, 12, 3 | |
-| `DESK_MIN_STOP_ATR`, `DESK_MAX_STOP_PCT`, `DESK_MAX_ENTRY_AWAY_PCT`, `DESK_MAX_ENTRIES_PER_DAY`, `DESK_COOLDOWN_MINUTES`, `DESK_LIMIT_TTL_MINUTES`, `DESK_MARKET_TTL_MINUTES` | 1, 8, 4, 3, 240, 240, 15 | Entry guards (clamped). |
+| `DESK_MIN_STOP_ATR`, `DESK_MAX_STOP_PCT`, `DESK_MAX_ENTRY_AWAY_PCT`, `DESK_LIMIT_TTL_MINUTES`, `DESK_MARKET_TTL_MINUTES` | 1, 8, 4, 3, 240, 240, 15 | Entry guards (clamped). |
 | `DESK_QUALITY`, `DESK_LEVEL_TOL_PCT`, `DESK_MIN_ENTRY_OFFSET_PCT`, `DESK_MIN_CONFIDENCE`, `DESK_CATALYST_HOURS` | on, 0.15, 0.1, 2, 12h | The entry quality gate: an entry must sit within the tolerance of a thesis level or a real 4h/daily swing, at least the offset away from the mid, and score at least the minimum confidence. `DESK_QUALITY=off` turns the gate off. |
 | `DESK_RISK_RUNGS` | `0.5,0.75,1,1,1` | Risk multipliers for confidence rungs 1 to 5. An account's `policy.riskRungs` overrides it. A rung only ever shrinks risk; it never raises it. |
 | `DESK_BREAKEVEN_R` | — | When set (0.5 to 5), every entry gets a breakeven plan this many R into profit, unless `breakeven_at` is given. |
 | `DESK_FRAMES_EVERY` | 5m | How often the poll re-reads the HTF / LTF documents the routine writes (a timeframe). They change at most once per frame cadence, so a re-read every 1m poll only spent store bandwidth. |
 | `DESK_CHASE_SLIP_PCT`, `DESK_CHASE_MAX_PCT`, `DESK_CHASE_MAX_TIME` | 0.05, 0.4, 20m | Chase entries: how far through the mid the limit sits, how far price may run from the first chase price, and how long a chase lasts (a timeframe such as `15m` or `1h`). |
 | `DESK_APPROACH_ATR`, `DESK_SOFT_PERSIST`, `DESK_SOFT_COOLDOWN`, `DESK_SESSION_REACT_AFTER` | 0.5, 1, 30m, 30m | Wake tuning starting points: level approaches within this many ATR, how many polls a soft trigger must hold, the gap between two soft wakes, and the delay of a session-open reaction wake. The decider may move them twice per UTC day within fixed bounds (`tune_wakes`). |
-| `PROPR_*` | — | Only for a Propr account: see above and README, "Propr executor". |
+| `PROPR_*` | — | Only for a Propr account: see above and README, "Execution engine". |
 
 ## Running it
 

@@ -528,6 +528,56 @@ describe("approving an engine proposal", () => {
     expect(off.status).toBe("refused");
     expect(f.calls.create).toHaveLength(0);
   });
+  describe("the other accounts are peers", () => {
+    const PID2 = "urn:prp-account:exec0002";
+    const ID2 = "propr-exec0002";
+    /** Two Propr accounts; the second holds a stopped BTC short unless `flat`, and its reads fail when `down`. */
+    const two = (o: { flat?: boolean; down?: boolean } = {}) => {
+      const short = { positionId: "p2", base: "BTC", positionSide: "short", quantity: "0.01", entryPrice: "100000", markPrice: "100000", status: "open" };
+      const stop = { orderId: "s2", base: "BTC", positionSide: "short", positionId: "p2", type: "stop_market", triggerPrice: "101000", quantity: "0.01", reduceOnly: true, status: "open" };
+      const src: ProprSource = {
+        activeAttempts: async () => [{ accountId: PID, status: "active", initialBalance: 10_000 }, { accountId: PID2, status: "active", initialBalance: 10_000 }],
+        account: async (id) => {
+          if (o.down && id === PID2) throw new Error("Propr is down");
+          return { balance: 10_000, totalUnrealizedPnl: 0 };
+        },
+        positions: async (id) => ((id === PID2 && !o.flat ? [short] : []) as never),
+        orders: async (id) => (id === PID2 && !o.flat ? [stop] : []),
+        trades: async () => [] as never,
+      };
+      return src;
+    };
+    const queuedTwo = async (src: ProprSource) => {
+      const kv = new MemoryKv();
+      await setMode(kv, NOW, ID, "approve");
+      const f = fakeClient();
+      const accounts = [proprAcct(), proprAcct({ id: ID2, proprAccountId: PID2, label: "Propr 10K Classic (exec0002)" })];
+      const deps = { state: stateDeps(kv, src, accounts), env: LIVE, kv, client: f.client, now: () => NOW };
+      // Proposed while the other account was flat; approved later with its short open.
+      await executeDecision(decide(), { env: LIVE, kv, now: () => NOW, intent: intent(), account: proprAcct(), client: f.client });
+      const [prop] = await new ProposalStore(kv).list(NOW);
+      return { prop: prop as Extract<typeof prop, { source: "engine" }>, deps, f };
+    };
+    test("a short open on another account bans the long: refused at approval, nothing sent", async () => {
+      const { prop, deps, f } = await queuedTwo(two());
+      const a = await approveEngineProposal(prop, deps);
+      expect(a.status).toBe("refused");
+      expect(a.reasons[0]).toContain("hedge_ban");
+      expect(f.calls.create).toHaveLength(0);
+    });
+    test("with the other account flat the same approval sends", async () => {
+      const { prop, deps, f } = await queuedTwo(two({ flat: true }));
+      expect((await approveEngineProposal(prop, deps)).status).toBe("placed");
+      expect(f.calls.create).toHaveLength(1);
+    });
+    test("an unreadable peer is named in the answer, never skipped quietly", async () => {
+      const { prop, deps, f } = await queuedTwo(two({ down: true }));
+      const a = await approveEngineProposal(prop, deps);
+      expect(a.reasons.join()).toContain(`not checked against (unreadable): ${ID2}`);
+      expect(a.status).toBe("placed");
+      expect(f.calls.create).toHaveLength(1);
+    });
+  });
   test("a read that fails with no last good snapshot is refused, not sent", async () => {
     const { prop, deps, p, f } = await queued();
     p.st.down = true;

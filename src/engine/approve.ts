@@ -47,9 +47,14 @@ export const queueManualSend =
 export async function approveEngineProposal(p: EngineProposal, deps: ApproveDeps): Promise<Approval> {
   const now = (deps.now ?? Date.now)();
   const refused = (reasons: string[], execution: ExecResult | null = null): Approval => ({ status: "refused", reasons, execution });
-  const { resolved } = await resolveAccounts(deps.state, now, [p.accountId]);
-  const r = resolved[0];
+  // Every active account is read, not just this one: the hedge ban, one alt and the coin cooldown look across the desk.
+  const { resolved } = await resolveAccounts(deps.state, now);
+  const r = resolved.find((x) => x.id === p.accountId);
   if (!r || !r.ok) return refused([r && !r.ok ? r.reason : `account ${p.accountId} is not on the desk: nothing sent`]);
+  const peers = resolved.flatMap((x) => (x.ok && x.id !== p.accountId ? [x.snapshot] : []));
+  // An account whose read failed (and has no last good snapshot) cannot be checked against: say so, never skip it quietly.
+  const unchecked = resolved.filter((x) => !x.ok && x.id !== p.accountId && !x.inactive).map((x) => `${x.id}: ${x.ok ? "" : x.reason}`);
+  const note = unchecked.length ? [`not checked against (unreadable): ${unchecked.join("; ")}`] : [];
 
   let intent = p.intent;
   if (deps.mid) {
@@ -57,12 +62,12 @@ export async function approveEngineProposal(p: EngineProposal, deps: ApproveDeps
     if (mid != null && mid > 0) intent = { ...intent, market: { ...intent.market, mid } };
   }
   // The owner's approval is the go-ahead for a live send, so it is checked as one.
-  const d = evaluate(intent, { ...r.snapshot, mode: "auto" }, r.profile, now);
-  if (!d.accepted) return refused([`checks now failing: ${d.failed.map((c) => c.name).join(", ") || "none named"}`, ...d.reasons]);
+  const d = evaluate(intent, { ...r.snapshot, mode: "auto" }, r.profile, now, peers);
+  if (!d.accepted) return refused([`checks now failing: ${d.failed.map((c) => c.name).join(", ") || "none named"}`, ...d.reasons, ...note]);
 
   const ex = await executeDecision(d, { env: deps.env, kv: deps.kv, now: () => now, intent, account: r.account, client: deps.client, manual: deps.manual, staleSnapshotAgeMs: r.staleSnapshotAgeMs, approved: true });
   const result = (ex.rows ?? []).map((x) => ({ type: x.type, orderId: x.orderId, status: x.status }));
-  const stale = ex.staleSnapshotAgeMs != null ? [`decided on a snapshot ${Math.round(ex.staleSnapshotAgeMs / 1000)}s old (the fresh read failed)`] : [];
+  const stale = [...(ex.staleSnapshotAgeMs != null ? [`decided on a snapshot ${Math.round(ex.staleSnapshotAgeMs / 1000)}s old (the fresh read failed)`] : []), ...note];
   if (ex.status === "placed" || ex.status === "ticketed") return { status: "placed", reasons: [...ex.reasons, ...stale], ...(result.length ? { result } : {}), execution: ex };
   if (ex.status === "failed") return { status: "failed", reasons: [...ex.reasons, ...stale], ...(result.length ? { result } : {}), execution: ex };
   return { status: "refused", reasons: ex.status === "dry_run" ? [`not live, nothing sent: ${ex.reasons[0] ?? ""}`] : ex.reasons, execution: ex };

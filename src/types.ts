@@ -117,8 +117,6 @@ export type Idea = {
 
 export type Report = {
   generatedAt: string;
-  /** What the Propr executor did or would do with this run's ideas (only with --execute). */
-  execution?: import("./exec/types.ts").ExecutionReport;
   venues: Record<string, string>;
   universe: string[];
   /** Hyperliquid size decimals per scanned coin (order quantity step). */

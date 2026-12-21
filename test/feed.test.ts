@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { execConfigFromEnv } from "../src/exec/config.ts";
-import { resolveMode } from "../src/exec/execute.ts";
+import { tradingState } from "../src/orders/state.ts";
 import { FEED_RUNS_KEY, FEED_RUNS_KEPT, cleanDeskSettings, feedRow, executorSettings, mergeSettings, publishReport, settingsToEnv } from "../src/feed.ts";
 import { readRuns } from "../src/journal/today.ts";
 import type { Report } from "../src/types.ts";
@@ -20,6 +20,9 @@ const report = (): Report => ({
   },
 });
 
+/** What the engine does with an environment: the kill switch halts entries, TRADING_ENABLED not true sends nothing. */
+const modeOf = (env: Record<string, string | undefined>) => ({ off: "dry_run", halt_entries: "killed", live: "live" })[tradingState(env)];
+
 describe("page settings", () => {
   test("maps known fields, clamps, drops junk", () => {
     const e = settingsToEnv({ riskPct: 0.75, leverage: 25, rungs: 7.9, ladderLeverageMode: "per_rung", firstAtMarket: false, ttlHours: "6", junk: 1, riskPctX: 2, highLeverage: "abc" });
@@ -29,17 +32,17 @@ describe("page settings", () => {
   });
 
   test("the page never turns live on, never unkills, can pause", () => {
-    const repo = { TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a", PROPR_KILL: "true", PROPR_RISK_PCT: "0.5" };
+    const repo = { TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_KILL: "true", PROPR_RISK_PCT: "0.5" };
     const sneaky = { TRADING_ENABLED: "false", PROPR_KILL: "false", PROPR_API_KEY: "x", PROPR_RISK_PCT: "0.8" };
     const m = mergeSettings(repo, sneaky);
     expect(m.TRADING_ENABLED).toBe("true");
     expect(m.PROPR_API_KEY).toBe("k");
     expect(m.PROPR_KILL).toBe("true");
     expect(m.PROPR_RISK_PCT).toBe("0.8");
-    const paused = mergeSettings({ TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" }, settingsToEnv({ paused: true }));
-    expect(resolveMode(paused).mode).toBe("killed");
+    const paused = mergeSettings({ TRADING_ENABLED: "true", PROPR_API_KEY: "k" }, settingsToEnv({ paused: true }));
+    expect(modeOf(paused)).toBe("killed");
     // A live flag never comes from the page.
-    expect(resolveMode(mergeSettings({}, { TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" })).mode).toBe("dry_run");
+    expect(modeOf(mergeSettings({}, { TRADING_ENABLED: "true", PROPR_API_KEY: "k" }))).toBe("dry_run");
   });
 
   test("the executor reads the page's values", () => {
@@ -57,11 +60,11 @@ describe("page settings", () => {
   });
 
   test("the executor gets no env when the saved settings cannot be read (the pause would be lost)", async () => {
-    const repo = { TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
+    const repo = { TRADING_ENABLED: "true", PROPR_API_KEY: "k" };
     const kv = new MemoryKv();
     await kv.set("desk:settings", { settings: { paused: true, leverage: 2 }, updatedAt: "2026-11-14T18:00:00Z" });
     const ok = await executorSettings(repo, kv);
-    expect(resolveMode(ok.env!).mode).toBe("killed");
+    expect(modeOf(ok.env!)).toBe("killed");
     expect(ok.env!.PROPR_LEVERAGE).toBe("2");
     const down = { kind: "redis" as const, get: async () => Promise.reject(new Error("timeout")) };
     const s = await executorSettings(repo, down);
@@ -72,7 +75,7 @@ describe("page settings", () => {
   });
 
   describe("the desk's own store, whatever host or kind it is", () => {
-    const repo = { TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
+    const repo = { TRADING_ENABLED: "true", PROPR_API_KEY: "k" };
     const withDoc = async (doc: unknown) => {
       const kv = new MemoryKv();
       await kv.set("desk:settings", doc);
@@ -84,12 +87,12 @@ describe("page settings", () => {
       const env = { ...repo, KV_REST_API_URL: "https://redis.internal.example", KV_REST_API_TOKEN: "t" };
       for (const e of [env, repo]) {
         const s = await executorSettings(e, kv);
-        expect(resolveMode(s.env!).mode).toBe("killed");
+        expect(modeOf(s.env!)).toBe("killed");
         expect(s.env!.PROPR_LEVERAGE).toBe("2");
         expect(s.note).toBe("desk settings (saved 2026-11-15T18:00:00Z)");
       }
       const none = await executorSettings(repo, new MemoryKv());
-      expect([resolveMode(none.env!).mode, none.note]).toEqual(["live", "repo variables (no settings saved on the desk)"]);
+      expect([modeOf(none.env!), none.note]).toEqual(["live", "repo variables (no settings saved on the desk)"]);
     });
     test("a store that throws, or a saved doc that is not the desk's object, is unreadable, never empty", async () => {
       const down = { kind: "redis" as const, get: async () => Promise.reject(new Error("Storage error: 503 secret-token")) };

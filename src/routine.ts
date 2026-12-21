@@ -9,7 +9,6 @@
 // fireRoutine() stays for the desk's Ask button (POST /api/routine): one idea the owner asked about, fired at once.
 // Off unless CLAUDE_ROUTINE_URL and CLAUDE_ROUTINE_TOKEN are both set. No filesystem access, so it runs anywhere.
 import type { Fetch } from "./http.ts";
-import { executionItems } from "./exec/format.ts";
 import { ideaAlert } from "./format.ts";
 import type { Idea, Report } from "./types.ts";
 import { deskItem, type QueuedSignal } from "./watch/queue.ts";
@@ -37,18 +36,16 @@ export function routineConfigFromEnv(env: Env): RoutineConfig {
 }
 
 /** What the routine needs from a run: a full Report, or the slimmer row the desk's feed keeps. */
-export type RoutineReport = Pick<Report, "generatedAt" | "ideas"> & { features: Record<string, unknown>; execution?: Report["execution"] | null; regime?: unknown };
+export type RoutineReport = Pick<Report, "generatedAt" | "ideas"> & { features: Record<string, unknown>; regime?: unknown };
 
 /** The run's queue items, by fixed rules only. Same report in, same items out. Repeats (`repeat`: sent in the last
- * 12h at a similar entry) are left out. Each idea carries its coin's features, the regime and the executor's decision
- * on it (a dry run's "would send" included). */
+ * 12h at a similar entry) are left out. Each idea carries its coin's features and the regime. The scan places no order,
+ * so no item says one was sent. */
 export function scanItems(report: RoutineReport, cfg: RoutineConfig = DEFAULT_ROUTINE): QueuedSignal[] {
   const at = report.generatedAt;
-  const ex = report.execution;
-  const out: QueuedSignal[] = ex ? executionItems(ex, ex.at || at) : [];
+  const out: QueuedSignal[] = [];
   for (const i of report.ideas.filter((x) => !x.repeat).sort((a, b) => b.score - a.score)) {
     const above = i.score >= cfg.minScore;
-    const decision = ex?.decisions.find((d) => d.coin === i.coin && d.side === i.side) ?? null;
     out.push(
       deskItem({
         id: `${at.replace(/[-:]/g, "").slice(0, 15)}-${i.coin.replace(/[^A-Za-z0-9]/g, "")}-${above ? "idea" : "idea_below_bar"}-${i.side}`,
@@ -57,7 +54,7 @@ export function scanItems(report: RoutineReport, cfg: RoutineConfig = DEFAULT_RO
         coin: i.coin,
         at,
         text: ideaAlert(i),
-        detail: { idea: i, features: report.features[i.coin] ?? null, regime: report.regime ?? null, decision },
+        detail: { idea: i, features: report.features[i.coin] ?? null, regime: report.regime ?? null },
       }),
     );
   }
@@ -73,7 +70,6 @@ export function routineText(report: RoutineReport, events: RoutineEvent[]): stri
     events,
     regime: report.regime ?? null,
     features: Object.fromEntries(coins.filter((c) => report.features[c]).map((c) => [c, report.features[c]])),
-    execution: report.execution ? { mode: report.execution.mode, modeReason: report.execution.modeReason, account: report.execution.account ?? null } : null,
   };
   // Too big: drop the context, then the event bodies. The header alone always fits and is still valid to act on.
   for (const b of [body, { ...body, features: {}, regime: null }]) {

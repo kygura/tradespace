@@ -43,7 +43,7 @@ async function main(): Promise<void> {
       const mids = await hlMids().catch(() => ({}) as Record<string, number>);
       const s = d.spend.state;
       console.log(roomText(d.accounts, d.ctx.book.states(), mids, Date.now()));
-      console.log(`\nentries proposed today ${s.entriesToday}/${d.cfg.guards.maxEntriesPerDay} | LLM $${s.usd.toFixed(3)} of $${d.cfg.dailyBudgetUsd} (${d.spend.mode(d.cfg.dailyBudgetUsd)}), ${s.screens} screens, ${s.decisions} decisions | ${d.call ? "LLM mode" : "rules-only (no ANTHROPIC_API_KEY)"}`);
+      console.log(`\nLLM $${s.usd.toFixed(3)} of $${d.cfg.dailyBudgetUsd} (${d.spend.mode(d.cfg.dailyBudgetUsd)}), ${s.screens} screens, ${s.decisions} decisions | ${d.call ? "LLM mode" : "rules-only (no ANTHROPIC_API_KEY)"}`);
       return;
     }
     case "fill":

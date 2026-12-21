@@ -25,6 +25,8 @@ export interface ManualEntry {
 export interface AccountsRead {
   /** Active accounts only: Propr from its API, then the active hand-listed ones. */
   accounts: DeskAccount[];
+  /** Propr accounts whose starting balance Propr does not give: never sized, but exits and reads reach them. */
+  exitOnly?: DeskAccount[];
   /** Every hand-listed account with its status (breached ones included). */
   manual: ManualEntry[];
   notes: string[];
@@ -41,6 +43,7 @@ export function accountsSource(env: Env, o: { reader?: ProprReader | null; now?:
   const reader = o.reader !== undefined ? o.reader : proprReader(env);
   let cached: { at: number; read: AccountsRead } | null = null;
   let lastPropr: DeskAccount[] = [];
+  let lastExitOnly: DeskAccount[] = [];
   let inflight: Promise<AccountsRead> | null = null;
   const load = async (): Promise<AccountsRead> => {
     const errors: string[] = [];
@@ -59,20 +62,23 @@ export function accountsSource(env: Env, o: { reader?: ProprReader | null; now?:
       errors.push(e instanceof Error ? e.message : String(e));
     }
     let propr: DeskAccount[] = [];
+    let exitOnly: DeskAccount[] = [];
     if (!fromApi) notes.push("Propr accounts: off (propr.fromApi is false)");
     else if (!reader) notes.push("Propr accounts: no PROPR_API_KEY, none read");
     else {
       try {
         const r = await discoverPropr(reader, { env, policy, now: now() });
         propr = lastPropr = r.accounts;
+        exitOnly = lastExitOnly = r.exitOnly;
         notes.push(...r.notes);
         if (!propr.length) notes.push("Propr accounts: the API lists no active challenge or funded account");
       } catch (e) {
         propr = lastPropr;
+        exitOnly = lastExitOnly;
         errors.push(`Propr read failed${lastPropr.length ? ", showing the last good read" : ""}: ${String(e instanceof Error ? e.message : e).slice(0, 200)}`);
       }
     }
-    return { accounts: [...propr, ...manual], manual: entries, notes, error: errors.length ? errors.join("; ") : null, at: new Date(now()).toISOString() };
+    return { accounts: [...propr, ...manual], exitOnly, manual: entries, notes, error: errors.length ? errors.join("; ") : null, at: new Date(now()).toISOString() };
   };
   return () => {
     if (cached && now() - cached.at < ttl) return Promise.resolve(cached.read);

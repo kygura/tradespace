@@ -2,7 +2,6 @@
 // TRADING_ENABLED not true sends nothing at all; the kill switch stops entries, never the way out.
 import { describe, expect, test } from "bun:test";
 import { entryStateReasons, reduceStateReasons, switchesFromEnv, tradingState } from "../src/orders/state.ts";
-import { resolveMode } from "../src/exec/execute.ts";
 
 const w = (env: Record<string, string>) => switchesFromEnv(env);
 
@@ -34,11 +33,11 @@ describe("tradingState", () => {
       expect(reduceStateReasons(w(env), true).join()).toMatch(/TRADING_ENABLED=true/);
     expect(reduceStateReasons(w({}), false)).toEqual([]);
   });
-  test("the executor reads the same state: the kill switch stops it, TRADING_ENABLED not true keeps it dry", () => {
-    const live = { TRADING_ENABLED: "true", PROPR_API_KEY: "k", PROPR_ACCOUNT_ID: "a" };
-    expect(resolveMode({ ...live, TRADING_ENABLED: "off" }).mode).toBe("dry_run");
-    expect(resolveMode({ ...live, TRADING_ENABLED: "false" }).mode).toBe("dry_run");
-    expect(resolveMode({ ...live, PROPR_KILL: "yes" }).mode).toBe("killed");
-    expect(resolveMode(live).mode).toBe("live");
+  test("the engine reads the same state: the kill switch halts entries, TRADING_ENABLED not true sends nothing", () => {
+    const live = { TRADING_ENABLED: "true", PROPR_API_KEY: "k" };
+    expect(tradingState({ ...live, TRADING_ENABLED: "off" })).toBe("off");
+    expect(tradingState({ ...live, TRADING_ENABLED: "false" })).toBe("off");
+    expect(tradingState({ ...live, PROPR_KILL: "yes" })).toBe("halt_entries");
+    expect(tradingState(live)).toBe("live");
   });
 });

@@ -4,7 +4,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { KeyStore, checkScopes, readAudit, redact } from "../src/core/auth.ts";
 import { lintStyle, type EditFn } from "../src/core/editor.ts";
 import { AgentJournal, parseAddInput, similarity } from "../src/core/journal.ts";
-import { agentId, isAgentId, ladderRequests, pendingEntryRisk } from "../src/core/propr.ts";
+import { pendingEntryRisk } from "../src/core/propr.ts";
 import {
   RISK_DEFAULTS,
   InputError,
@@ -13,16 +13,11 @@ import {
   orderTypeReasons,
   parseLadderInput,
   pastSessionEnd,
-  planLadder,
   riskConfigFromEnv,
-  ruleBufferReasons,
   rungPrices,
   sessionReasons,
-  stopReasons,
-  type RiskAccount,
   type RiskConfig,
 } from "../src/core/risk.ts";
-import { isLadderId } from "../src/exec/ulid.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
 import { proprDeskId, setMode } from "../src/engine/modes.ts";
@@ -31,12 +26,8 @@ import { seedBodies } from "../src/agent/seed.ts";
 // 18 Nov 2026, 10:00 UTC = 10:00 in the Canaries (WET, UTC+0 in winter).
 const NOW = Date.UTC(2026, 10, 18, 10, 0);
 const cfg = (over: Partial<RiskConfig> = {}): RiskConfig => ({ ...RISK_DEFAULTS, ...over });
-const acct = (over: Partial<RiskAccount> = {}): RiskAccount => ({ equity: 25_000, balance: 25_000, startingBalance: 25_000, dayStartBalance: 25_000, openRiskUsd: 0, pendingRiskUsd: 0, positions: [], working: [], ...over });
-const BTC = { mid: 85_500, szDecimals: 5, firmMaxLeverage: 5 };
 const ladder = (over: Record<string, unknown> = {}) =>
   parseLadderInput({ symbol: "BTC", side: "short", range_low: 86_000, range_high: 87_000, orders: 5, risk_pct: 0.5, stop: 88_000, targets: [80_000], leverage: 3, reason: "86K supply shelf", ...over });
-// A long under the market, for the cases that need one.
-const longLadder = (over: Record<string, unknown> = {}) => ladder({ side: "long", range_low: 84_000, range_high: 85_000, stop: 83_000, targets: [92_000], ...over });
 
 describe("risk: inputs", () => {
   test("a missing stop is refused before anything else", () => {
@@ -52,69 +43,11 @@ describe("risk: inputs", () => {
     expect(ladder({ dry_run: false }).dry_run).toBe(false);
     expect(ladder({ symbol: "btc-usdc" }).symbol).toBe("BTC");
   });
-  test("stop on the wrong side of the range", () => {
-    expect(stopReasons({ side: "long", range_low: 84_000, range_high: 85_000, stop: 84_500 })).toHaveLength(1);
-    expect(stopReasons({ side: "long", range_low: 84_000, range_high: 85_000, stop: 83_000 })).toEqual([]);
-    expect(stopReasons({ side: "short", range_low: 86_000, range_high: 87_000, stop: 86_500 })).toHaveLength(1);
-    const { plan, reasons } = planLadder(ladder({ stop: 86_500 }), acct(), BTC, cfg());
-    expect(plan).toBeNull();
-    expect(reasons.join()).toMatch(/must be over range_high/);
-  });
 });
 
-describe("risk: sizing", () => {
-  test("size comes from the risk and the distance to the stop, equal per rung", () => {
-    const { plan, reasons } = planLadder(ladder(), acct(), BTC, cfg());
-    expect(reasons).toEqual([]);
-    expect(plan!.rungs.map((r) => r.px)).toEqual([87_000, 86_750, 86_500, 86_250, 86_000]);
-    // $125 over distances 1000+1250+1500+1750+2000 = 7500 → 0.01666 BTC each.
-    expect(plan!.qtyPerRung).toBe(0.01666);
-    expect(plan!.riskUsd).toBeLessThanOrEqual(125);
-    expect(plan!.riskUsd).toBeGreaterThan(124.8);
-    expect(plan!.rr[0]!.fromAvg).toBeCloseTo((86_500 - 80_000) / 1500, 2);
-    expect(plan!.rr[0]!.fromWorst).toBeCloseTo((86_000 - 80_000) / 2000, 2);
-  });
-  test("oversize: risk over MAX_RISK_PCT of equity is refused", () => {
-    expect(planLadder(ladder({ risk_pct: 1.5 }), acct(), BTC, cfg()).reasons.join()).toMatch(/over the per-trade cap of \$250/);
-    expect(planLadder(ladder({ risk_pct: undefined, total_risk_usd: 300 }), acct(), BTC, cfg()).reasons.join()).toMatch(/per-trade cap/);
-    expect(planLadder(ladder({ risk_pct: 1 }), acct(), BTC, cfg()).reasons).toEqual([]);
-    // Under a 2% cap 1.5% passes the per-trade cap; with the stop slipping 1.5x it no longer fits the daily buffer.
-    const big = planLadder(ladder({ risk_pct: 1.5 }), acct(), BTC, cfg({ maxRiskPct: 2 })).reasons.join();
-    expect(big).not.toMatch(/per-trade cap/);
-    expect(big).toMatch(/daily-loss limit/);
-  });
-  test("leverage: over MAX_LEVERAGE or the firm's cap is refused, and so is a size that needs more than asked", () => {
-    expect(planLadder(ladder({ leverage: 6 }), acct(), { ...BTC, firmMaxLeverage: 10 }, cfg()).reasons.join()).toMatch(/over the cap of 5x/);
-    expect(planLadder(ladder({ leverage: 4 }), acct(), { ...BTC, firmMaxLeverage: 2 }, cfg()).reasons.join()).toMatch(/cap of 2x/);
-    // A 0.2% stop at 1% risk needs about 5x.
-    const tight = planLadder(ladder({ range_low: 86_900, range_high: 87_000, stop: 87_100, orders: 2, risk_pct: 1, leverage: 2 }), acct(), BTC, cfg());
-    expect(tight.reasons.join()).toMatch(/the size needs .*x, over the 2x asked for/);
-  });
-  test("prop-rule buffer: new risk is refused near the daily-loss or drawdown floor", () => {
-    // Daily floor 24,250. Equity 24,400 leaves 150 before the trade; the buffer is 250.
-    const near = planLadder(ladder(), acct({ equity: 24_400 }), BTC, cfg());
-    expect(near.reasons.join()).toMatch(/daily-loss limit/);
-    // Drawdown floor 23,500: 23,700 equity with a day start of 23,700 → daily fine, drawdown inside the buffer.
-    const dd = planLadder(ladder({ risk_pct: 0.2 }), acct({ equity: 23_700, balance: 23_700, dayStartBalance: 23_700 }), BTC, cfg());
-    expect(dd.reasons.join()).toMatch(/max drawdown/);
-    expect(dd.reasons.join()).not.toMatch(/daily-loss/);
-    expect(ruleBufferReasons(acct({ openRiskUsd: Infinity }), cfg(), 0).reasons.join()).toMatch(/no stop/);
-    expect(ruleBufferReasons(acct({ openRiskUsd: 500 }), cfg(), 0).reasons).toEqual([]);
-    expect(ruleBufferReasons(acct({ openRiskUsd: 600 }), cfg(), 0).reasons.join()).toMatch(/daily-loss/);
-  });
-  test("limit-only: rungs that would cross the current price are refused", () => {
-    expect(planLadder(ladder(), acct(), { ...BTC, mid: 86_600 }, cfg()).reasons.join()).toMatch(/would cross the current price/);
-    expect(planLadder(longLadder(), acct(), { ...BTC, mid: 84_500 }, cfg()).reasons.join()).toMatch(/would cross/);
-    expect(planLadder(longLadder(), acct(), BTC, cfg()).reasons).toEqual([]);
-  });
-  test("rungs under the minimum order are refused", () => {
-    expect(planLadder(ladder({ orders: 20, risk_pct: undefined, total_risk_usd: 2 }), acct(), BTC, cfg()).reasons.join()).toMatch(/under the \$11 minimum/);
-  });
-  test("R:R is reported, never used to refuse", () => {
-    const { plan, reasons } = planLadder(ladder({ targets: [85_900] }), acct(), BTC, cfg());
-    expect(plan!.rr[0]!.fromAvg).toBeLessThan(1);
-    expect(reasons).toEqual([]);
-  });
+// Sizing, the stop side, leverage, the per-trade cap, the room above the firm's floors, the minimum order and the R:R ramp are
+// the execution engine's now (src/engine/engine.test.ts); what stays here is the input parsing and the rung grid.
+describe("risk: rungs", () => {
   test("rung prices cover the range, both ends, Hyperliquid rounding", () => {
     expect(rungPrices(100, 110, 3, 2)).toEqual([110, 105, 100]);
     expect(rungPrices(100, 110, 1, 2)).toEqual([105]);
@@ -152,20 +85,7 @@ describe("risk: session end and kill switch", () => {
   });
 });
 
-describe("propr requests", () => {
-  test("one request per rung: post-only entry, reduce-only stop and split targets in one group", () => {
-    const { plan } = planLadder(ladder({ targets: [82_000, 80_000] }), acct(), BTC, cfg());
-    const reqs = ladderRequests(plan!, "urn:prp-account:T", "seed", NOW, 5);
-    expect(reqs).toHaveLength(5);
-    const r = reqs[0]!;
-    expect(r.orders.map((o) => o.type)).toEqual(["limit", "stop_market", "take_profit_market", "take_profit_market"]);
-    expect(r.orders[0]).toMatchObject({ side: "sell", positionSide: "short", timeInForce: "GTX", reduceOnly: false, price: "87000" });
-    expect(r.orders[1]).toMatchObject({ side: "buy", reduceOnly: true, triggerPrice: "88000" });
-    expect(Number(r.orders[2]!.quantity) + Number(r.orders[3]!.quantity)).toBeCloseTo(plan!.qtyPerRung, 8);
-    expect(orderTypeReasons(reqs.flatMap((x) => x.orders))).toEqual([]);
-    expect(r.orders.every((o) => isAgentId(o.intentId) && !isLadderId(o.intentId))).toBe(true);
-    expect(agentId(NOW, "s", 1, "entry")).toBe(agentId(NOW, "s", 1, "entry"));
-  });
+describe("pending entry risk", () => {
   test("pending entry risk: Infinity for a resting entry without a stop in its group", () => {
     const e = { type: "limit", reduceOnly: false, status: "open", price: "100", quantity: "2", orderGroupId: "G" };
     expect(pendingEntryRisk([e, { type: "stop_market", reduceOnly: true, status: "open", triggerPrice: "95", orderGroupId: "G" }])).toBe(10);
@@ -284,6 +204,8 @@ function fakeNet(opts: { positions?: unknown[]; orders?: unknown[] } = {}) {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     sent.push({ url, method, body });
     const ok = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json" } });
+    // Hourly bars for the engine's stop-distance check (an ATR of about 0.2% of the price).
+    if (url.includes("hyperliquid") && (body as { type?: string } | undefined)?.type === "candleSnapshot") return ok(Array.from({ length: 60 }, (_, i) => ({ t: NOW - (60 - i) * 3_600_000, o: "90000", h: "90090", l: "89910", c: "90000", v: "1" })));
     if (url.includes("hyperliquid")) return ok([{ universe: [{ name: "BTC", maxLeverage: 40, szDecimals: 5 }] }, [{ markPx: "90000", oraclePx: "90000", funding: "0", openInterest: "1", dayNtlVlm: "1", prevDayPx: "90000" }]]);
     const path = new URL(url).pathname.replace(/^\/v1/, "");
     if (path === "/leverage-limits/effective") return ok({ defaultMax: 2, overrides: { BTC: 5 } });
@@ -353,29 +275,45 @@ describe("REST /api/v1", () => {
     expect((await call("/api/v1/journal/je_nope", journalKey)).status).toBe(404);
     expect((await call("/api/v1/journal", journalKey, { method: "POST", json: { kind: "rant", raw: "x" } })).status).toBe(400);
   });
-  test("ladder dry run on a simulated account (no Propr key): exact orders, size, risk and R:R; nothing sent", async () => {
-    const { call, tradeKey, net } = await setup();
-    const r = await call("/api/v1/propr/ladder", tradeKey, { method: "POST", json: { symbol: "BTC", side: "long", range_low: 84000, range_high: 85000, orders: 4, risk_pct: 0.5, stop: 83000, targets: [92000], leverage: 3, reason: "test" } });
+  test("ladder dry run (the default) on the Propr account: exact orders, size, risk and R:R; nothing sent", async () => {
+    const { call, tradeKey, net } = await setup({ PROPR_API_KEY: "pk_live_test" });
+    const r = await call("/api/v1/propr/ladder", tradeKey, { method: "POST", json: { symbol: "BTC", side: "long", range_low: 88000, range_high: 89000, orders: 4, risk_pct: 0.5, stop: 86900, targets: [95000], leverage: 3, reason: "test" } });
     expect(r.status).toBe(200);
     const b = (await r.json()) as { status: string; mode: string; plan: { riskUsd: number; rr: unknown[] }; requests: unknown[]; account: { source: string } };
     expect(b.status).toBe("dry_run");
-    expect(b.account.source).toBe("simulated");
+    expect(b.account.source).toBe("propr");
     expect(b.plan.riskUsd).toBeLessThanOrEqual(125);
     expect(b.requests).toHaveLength(4);
     expect(net.sent.some((s) => s.method === "POST" && s.url.includes("/orders"))).toBe(false);
   });
-  test("ladder refusals come back as 422 with the reasons and the plan", async () => {
-    const { call, tradeKey } = await setup();
-    const r = await call("/api/v1/propr/ladder", tradeKey, { method: "POST", json: { symbol: "BTC", side: "long", range_low: 84000, range_high: 85000, orders: 4, risk_pct: 3, stop: 83000, leverage: 3, reason: "too big" } });
+  test("with no Propr key there is no account to run on: refused with the reason, nothing sent", async () => {
+    const { call, tradeKey, net } = await setup();
+    const r = await call("/api/v1/propr/ladder", tradeKey, { method: "POST", json: { symbol: "BTC", side: "long", range_low: 88000, range_high: 89000, orders: 4, risk_pct: 0.5, stop: 86900, targets: [95000], leverage: 3, reason: "test" } });
     expect(r.status).toBe(422);
-    const b = (await r.json()) as { reasons: string[]; plan: unknown };
-    expect(b.reasons.join()).toMatch(/per-trade cap/);
-    expect(b.plan).not.toBeNull();
+    expect(((await r.json()) as { reasons: string[] }).reasons.join()).toMatch(/no active account/);
+    expect(net.sent.some((s) => s.method === "POST" && s.url.includes("/orders"))).toBe(false);
+  });
+  test("a requested risk over the limits is a cap: the ladder is sized under the tightest limit, not refused", async () => {
+    const { call, tradeKey } = await setup({ PROPR_API_KEY: "pk_live_test" });
+    const r = await call("/api/v1/propr/ladder", tradeKey, { method: "POST", json: { symbol: "BTC", side: "long", range_low: 88000, range_high: 89000, orders: 4, risk_pct: 3, stop: 86900, targets: [95000], leverage: 3, reason: "too big" } });
+    expect(r.status).toBe(200);
+    const b = (await r.json()) as { status: string; plan: { riskUsd: number } };
+    expect(b.status).toBe("dry_run");
+    expect(b.plan.riskUsd).toBeLessThanOrEqual(125);
+  });
+  test("ladder refusals come back as 422 with the reasons", async () => {
+    const { call, tradeKey } = await setup({ PROPR_API_KEY: "pk_live_test" });
+    // A long whose stop sits inside its own range.
+    const r = await call("/api/v1/propr/ladder", tradeKey, { method: "POST", json: { symbol: "BTC", side: "long", range_low: 88000, range_high: 89000, orders: 4, risk_pct: 0.5, stop: 88500, targets: [95000], leverage: 3, reason: "stop inside the range" } });
+    expect(r.status).toBe(422);
+    const b = (await r.json()) as { reasons: string[]; status: string };
+    expect(b.status).toBe("refused");
+    expect(b.reasons.join()).toMatch(/stop/);
     expect((await call("/api/v1/propr/ladder", tradeKey, { method: "POST", json: { symbol: "BTC", side: "long", range_low: 1, range_high: 2, orders: 1, risk_pct: 0.5, leverage: 1, reason: "no stop" } })).status).toBe(400);
   });
   test("TRADING_ENABLED=false or unset: live ladders and live cancels are refused, nothing reaches the firm", async () => {
     const off = await setup({ TRADING_ENABLED: "false", PROPR_API_KEY: "pk_live_test" });
-    const body = { symbol: "BTC", side: "long", range_low: 84000, range_high: 85000, orders: 2, risk_pct: 0.5, stop: 83000, leverage: 3, reason: "x" };
+    const body = { symbol: "BTC", side: "long", range_low: 88000, range_high: 89000, orders: 2, risk_pct: 0.5, stop: 86900, leverage: 3, reason: "x" };
     const r = await off.call("/api/v1/propr/ladder", off.tradeKey, { method: "POST", json: { ...body, dry_run: false } });
     expect(r.status).toBe(422);
     expect(((await r.json()) as { reasons: string[] }).reasons.join()).toMatch(/TRADING_ENABLED=true/);
@@ -385,20 +323,24 @@ describe("REST /api/v1", () => {
     expect(((await live.json()) as { reasons: string[] }).reasons.join()).toMatch(/TRADING_ENABLED=true/);
   });
   test("session end refuses new entries", async () => {
-    const { call, tradeKey } = await setup({ SESSION_END: "09:00" });
-    const r = await call("/api/v1/propr/ladder", tradeKey, { method: "POST", json: { symbol: "BTC", side: "long", range_low: 84000, range_high: 85000, orders: 2, risk_pct: 0.5, stop: 83000, leverage: 3, reason: "x" } });
-    expect(((await r.json()) as { reasons: string[] }).reasons.join()).toMatch(/past the session end/);
+    const { call, tradeKey } = await setup({ SESSION_END: "09:00", PROPR_API_KEY: "pk_live_test" });
+    const r = await call("/api/v1/propr/ladder", tradeKey, { method: "POST", json: { symbol: "BTC", side: "long", range_low: 88000, range_high: 89000, orders: 2, risk_pct: 0.5, stop: 86900, leverage: 3, reason: "x" } });
+    expect(((await r.json()) as { reasons: string[] }).reasons.join()).toMatch(/session_window|session end/);
   });
-  test("live ladder: post-only rungs with stops are sent, and a trade_review draft is written to the journal", async () => {
+  test("live ladder: limit rungs with stops are sent, and a trade_review draft is written to the journal", async () => {
     const net = fakeNet();
-    const { call, tradeKey, journalKey } = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true", PROPR_ACCOUNT_ID: "urn:prp-account:T" }, net);
-    const r = await call("/api/v1/propr/ladder", tradeKey, { method: "POST", json: { symbol: "BTC", side: "long", range_low: 84000, range_high: 85000, orders: 3, risk_pct: 0.5, stop: 83000, targets: [92000], leverage: 3, dry_run: false, reason: "Stall zone under the 85K shelf." } });
+    const { call, tradeKey, journalKey } = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true", }, net);
+    const r = await call("/api/v1/propr/ladder", tradeKey, { method: "POST", json: { symbol: "BTC", side: "long", range_low: 88000, range_high: 89000, orders: 3, risk_pct: 0.5, stop: 86900, targets: [95000], leverage: 3, dry_run: false, reason: "Stall zone under the 85K shelf." } });
     const b = (await r.json()) as { status: string; journal_entry_id: string; result: Array<{ role: string; status: string }> };
     expect(b.status).toBe("placed");
     const posts = net.sent.filter((s) => s.method === "POST" && s.url.endsWith("/orders"));
     expect(posts).toHaveLength(3);
-    for (const p of posts) expect(orderTypeReasons((p.body as { orders: Array<{ type: string; reduceOnly: boolean; timeInForce: string }> }).orders)).toEqual([]);
-    expect(net.sent.some((s) => s.method === "PUT" && s.url.includes("margin-config"))).toBe(true);
+    // The engine's entries are plain GTC limits (not post-only: it refuses a rung through the mid instead), each with its own reduce-only stop.
+    for (const p of posts) {
+      const o = (p.body as { orders: Array<{ type: string; reduceOnly: boolean; timeInForce: string }> }).orders;
+      expect(o.map((x) => [x.type, x.reduceOnly])).toEqual([["limit", false], ["stop_market", true], ["take_profit_market", true]]);
+      expect(o[0]!.timeInForce).toBe("GTC");
+    }
     const e = (await (await call(`/api/v1/journal/${b.journal_entry_id}`, journalKey)).json()) as { kind: string; status: string; raw: string; linked_trades: string[]; source: string };
     expect(e).toMatchObject({ kind: "trade_review", status: "draft", raw: "Stall zone under the 85K shelf.", source: "agent:trader" });
     expect(e.linked_trades).toHaveLength(3);
@@ -410,7 +352,7 @@ describe("REST /api/v1", () => {
     ];
     const positions = [{ positionId: "P1", base: "BTC", positionSide: "long", quantity: "0.02", entryPrice: "85000", markPrice: "85500", status: "open" }];
     const net = fakeNet({ orders, positions });
-    const { call, tradeKey } = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true", PROPR_ACCOUNT_ID: "urn:prp-account:T" }, net);
+    const { call, tradeKey } = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true" }, net);
     const dry = (await (await call("/api/v1/propr/cancel", tradeKey, { method: "POST", json: { symbol: "BTC" } })).json()) as { status: string; would_cancel: Array<{ order_id: string }>; kept: Array<{ order_id: string }> };
     expect(dry.status).toBe("dry_run");
     expect(dry.would_cancel.map((o) => o.order_id)).toEqual(["E1"]);
@@ -449,7 +391,7 @@ describe("MCP /api/mcp (official SDK client)", () => {
   }
 
   test("list tools, add a journal entry, dry-run a ladder", async () => {
-    const { app, journalKey, tradeKey, kv } = await setup();
+    const { app, journalKey, tradeKey, kv } = await setup({ PROPR_API_KEY: "pk_live_test" });
     const j = await connect(journalKey, app);
     const jt = (await j.listTools()).tools.map((t) => t.name).sort();
     expect(jt).toEqual(["calibration", "desk_frame_write", "desk_frames_read", "desk_source_write", "forced_flow", "goal_create", "goal_read", "goal_revise", "goals_list", "guard_upkeep_verdict", "journal_add_entry", "journal_get_entry", "journal_link_trade", "journal_search", "journal_update_entry", "levels_read", "macro_read", "sectors_read", "setup_annotate", "setup_arm", "setup_cancel", "setup_get", "setup_hold", "setup_read", "setup_release", "setup_submit", "setup_update", "setups_inbox", "setups_list", "signals_ack", "signals_list", "tape_read", "thesis_list", "thesis_read", "thesis_revise", "trade_close", "trade_fill", "trade_log", "verdicts_list", "windows_read"]);
@@ -462,7 +404,7 @@ describe("MCP /api/mcp (official SDK client)", () => {
 
     const t = await connect(tradeKey, app);
     expect((await t.listTools()).tools.map((x) => x.name)).toContain("propr_place_ladder");
-    const lad = await t.callTool({ name: "propr_place_ladder", arguments: { symbol: "BTC", side: "short", range_low: 96000, range_high: 97000, orders: 5, total_risk_usd: 100, stop: 98000, targets: [88000], leverage: 3, reason: "supply" } });
+    const lad = await t.callTool({ name: "propr_place_ladder", arguments: { symbol: "BTC", side: "short", range_low: 91000, range_high: 92000, orders: 5, total_risk_usd: 100, stop: 93500, targets: [85000], leverage: 3, reason: "supply" } });
     expect(lad.isError).toBe(false);
     const sc = lad.structuredContent as { status: string; plan: { rungs: unknown[]; riskUsd: number } };
     expect(sc.status).toBe("dry_run");

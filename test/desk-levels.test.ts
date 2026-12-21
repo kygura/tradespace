@@ -8,6 +8,7 @@ import { parseAccount } from "../src/desk/rules.ts";
 import { DEFAULT_GUARDS, proposeOpen, type DeskCtx, type Radar } from "../src/desk/tools.ts";
 import type { LedgerState } from "../src/desk/ledger.ts";
 import type { DeskAccount, Ticket } from "../src/desk/types.ts";
+import { testEngine } from "./fixtures/desk-engine.ts";
 import type { Narrative } from "../src/watch/narratives.ts";
 import type { Bar } from "../src/types.ts";
 
@@ -179,16 +180,15 @@ describe("proposeOpen with quality on", () => {
   test("the rung scales each account's risk by its own policy, and the ticket carries the score", async () => {
     const accounts = [acct("full", [1, 1, 1, 1, 1]), acct("half", [0.5, 0.5, 0.5, 0.5, 0.5])];
     const states = accounts.map(state);
-    const sent: Ticket[] = [];
-    let n = 0;
+    const { engine, sent } = testEngine({ accounts, states, now: () => NOW });
     const radar: Radar = { at: NOW, universe: ["BTC"], ideas: [], features: {}, signals: [] };
     const ctx: DeskCtx = {
       accounts,
       book: { states: () => states, has: () => false, record: (t) => states.find((s) => s.accountId === t.accountId)!.pending.push(t) },
-      broker: () => ({ kind: "manual", send: async (t) => { sent.push(t); return { status: "sent", detail: t.id }; } }),
+      broker: () => ({ kind: "manual", send: async () => ({ status: "sent", detail: "" }) }),
+      engine,
       market: { mids: async () => ({ BTC: 90_000 }), candles: async (_c, iv) => (iv === "1h" ? flat(90_000, 48, H, 600) : iv === "15m" ? [bar(NOW - 30 * 60_000, 90_100, 89_900)] : iv === "4h" ? flat(90_000, 30, 4 * H, 2_000) : flat(90_000, 20, 24 * H, 2_000)), radar: async () => radar },
       guards: DEFAULT_GUARDS,
-      entries: { today: () => n, reserve: () => (n++, true), release: () => void n-- },
       journal: () => {},
       thesisFile: "/tmp/none/THESIS.md",
       now: () => NOW,

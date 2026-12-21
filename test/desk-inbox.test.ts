@@ -17,6 +17,8 @@ import { InputError } from "../src/core/risk.ts";
 import { NotFound } from "../src/core/journal.ts";
 import { Refused } from "../src/core/propr.ts";
 import { flowAt } from "./fixtures/flow.ts";
+import { testEngine } from "./fixtures/desk-engine.ts";
+import { ProposalStore } from "../src/exec/approvals.ts";
 
 const NOW = Date.UTC(2026, 11, 7, 3);
 const iso = (t: number) => new Date(t).toISOString();
@@ -32,26 +34,26 @@ const READ = { verdict: "go", bias: "long", confidence: 0.8, size_mult: 1, thesi
 function fixture(o: { mid?: number; live?: number } = {}) {
   const accounts = [acct("propr-10k", 10_000)];
   const states = accounts.map(state);
-  const sent: Ticket[] = [];
+  const kv = new MemoryKv();
+  // The desk's one engine over the same store the inbox keeps its modes in: an account is dry until setMode says more.
+  const { engine, sent } = testEngine({ accounts, states, kv, mode: null, now: () => NOW });
   const radar: Radar = { at: NOW, universe: ["BTC"], ideas: [], features: { BTC: { atr1h: 500 } as never }, signals: [] };
   let calls = 0;
   const ctx: DeskCtx = {
     accounts,
+    engine,
     book: { states: () => states, has: (id, t) => states.some((s) => s.accountId === id && s.pending.some((x) => x.id === t)), record: (t) => states.find((s) => s.accountId === t.accountId)!.pending.push(t) },
     broker: () => ({ kind: "manual", send: async (): Promise<BrokerResult> => ({ status: "sent", detail: "unused" }) }),
     // the first mids() call is the loop's own read; later ones are the live re-check
     market: { mids: async () => ({ BTC: calls++ === 0 ? (o.mid ?? 99_450) : (o.live ?? o.mid ?? 99_450) }), candles: async () => bars(99_500, 500), radar: async () => radar },
     guards: DEFAULT_GUARDS,
-    entries: { today: () => 0, reserve: () => true, release: () => {} },
     journal: () => {},
     thesisFile: "/tmp/desk-inbox-test/THESIS.md",
     now: () => NOW,
   };
-  const kv = new MemoryKv();
   const wakes: Wake[] = [];
   const deps: InboxDeps = {
     kv, ctx, cfg: inboxCfg({}), decider: rulesDecider(rulesCfg({})),
-    brokerFor: () => ({ kind: "manual", send: async (t: Ticket): Promise<BrokerResult> => (sent.push(t), { status: "sent", detail: `${t.id} sent` }) }),
     wake: async (w) => (wakes.push(w), true),
     forced: async (c) => flowAt(c, NOW),
   };
@@ -253,12 +255,13 @@ describe("runInbox", () => {
       const s = await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "you", taken }));
       await setMode(f.kv, NOW, "propr-10k", "auto");
       if (withRead) await changeSetup(f.kv, s.id, NOW, (x) => readSetupWrite(x, { id: s.id, ...READ, size_mult: 0.5 }, { now: NOW, by: "routine" }));
-      const modes: string[] = [];
-      f.deps.brokerFor = (mode) => ({ kind: "manual", send: async (t: Ticket): Promise<BrokerResult> => (modes.push(mode), f.sent.push(t), { status: "sent", detail: t.id }) });
       await runInbox(f.deps, f.mids);
       await runInbox(f.deps, f.mids);
-      expect(modes).toEqual([withRead ? "auto" : "approve"]);
-      if (withRead) expect(f.sent[0]!.riskPct).toBeCloseTo(0.25, 5);
+      const queued = (await new ProposalStore(f.kv).list(NOW)).filter((p) => p.source === "engine");
+      // With a read the ticket goes out as auto sends it; without one it is held to approve: queued, nothing sent.
+      expect([f.sent.length, queued.length]).toEqual(withRead ? [1, 0] : [0, 1]);
+      // Half of the policy's 0.5%, and a little under it: the engine counts the fees in the risk it sizes to.
+      if (withRead) expect(f.sent[0]!.riskPct!).toBeGreaterThan(0.2), expect(f.sent[0]!.riskPct!).toBeLessThanOrEqual(0.25);
     }
   });
   test("the crowded-side gate runs in code before any decider: against crowded shorts not breaking holds, and the decider is never asked", async () => {

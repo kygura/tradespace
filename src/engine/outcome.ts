@@ -106,6 +106,9 @@ export type AgentAccount = {
   undo?: Undo;
   /** The decision was made on a snapshot this old (ms) because the fresh read failed. */
   staleSnapshotAgeMs?: number;
+  /** The agent API's trade_review draft for this account (set by src/core/ladder.ts after the orders went out). */
+  journal_entry_id?: string;
+  journal_error?: string;
 };
 
 export type AgentResponse = Pick<LadderResult, "status" | "mode" | "reasons" | "account" | "market" | "plan" | "order_ids" | "proposalId" | "expiresAt"> & {
@@ -179,7 +182,7 @@ export function agentResponse(intent: Intent, outcomes: AccountOutcome[], o: { p
   return {
     status,
     mode: live ? "live" : "dry_run",
-    reasons: accounts.length > 1 ? accounts.flatMap((a) => a.reasons.map((r) => `${a.accountId}: ${r}`)) : (accounts[0]?.reasons ?? []),
+    reasons: !accounts.length ? ["no active account to run it on: check PROPR_API_KEY, that the account has an active challenge attempt or funded status, and any account named in the call"] : accounts.length > 1 ? accounts.flatMap((a) => a.reasons.map((r) => `${a.accountId}: ${r}`)) : (accounts[0]?.reasons ?? []),
     account: { source: lead?.figures?.source ?? "none", equity: lead?.figures?.equity ?? null, balance: lead?.figures?.balance ?? null },
     market: { symbol: intent.coin, mid: intent.market?.mid ?? null, sz_decimals: intent.market?.szDecimals ?? null },
     plan: leadAcc?.plan ?? null,
