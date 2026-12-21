@@ -8,8 +8,8 @@
 // No timers: the Propr read (every 5 minutes at most, JOURNAL_PROPR_SYNC) and the regime read (hourly) run when the page
 // asks for its state and they're due, and their results are kept in the store, so a cold instance starts from the last read.
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { deskAccountsFor, readDeskBalances } from "../desk/balances.ts";
-import type { DeskAccount } from "../desk/types.ts";
+import { readDeskBalances } from "../desk/balances.ts";
+import { accountsSource, publicAccounts, type AccountsRead } from "../desk/accounts.ts";
 import { KeyStore, SCOPES, auditKeyChange } from "../core/auth.ts";
 import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
 import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type Trade } from "./engine.ts";
@@ -115,8 +115,9 @@ export type AppDeps = {
   tape?: { fetch?: typeof fetch; now?: number };
   /** The desk snapshot's upstream reads (tests); `rubikGapMs` 0 skips the OKX pacing. */
   snapshot?: { fetch?: typeof fetch; now?: number; rubikGapMs?: number };
-  /** The desk's accounts whose balances /api/state shows (tests); default radar/desk-accounts.json. */
-  deskAccounts?: () => { accounts: DeskAccount[]; error: string | null };
+  /** The desk's accounts whose balances /api/state and /api/public/accounts show (tests); default Propr's API plus the
+   * active entries of radar/desk-accounts.json (src/desk/accounts.ts). */
+  deskAccounts?: () => Pick<AccountsRead, "accounts" | "error"> & Partial<AccountsRead> | Promise<Pick<AccountsRead, "accounts" | "error"> & Partial<AccountsRead>>;
   /** The monolith (src/server/main.ts): owner-only routes under a prefix (the desk's commands, src/server/desk-http.ts),
    * reached only signed in with the password; and which scheduled loops this process runs itself. */
   server?: {
@@ -206,7 +207,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const proprOn = !!env.PROPR_API_KEY?.trim();
   const SYNC_MS = proprSyncMs(env);
   const research = new ResearchStore(journal.kv);
-  const deskAccounts = deps.deskAccounts ?? deskAccountsFor(env);
+  const deskAccounts = deps.deskAccounts ?? accountsSource(env);
   const intel = new IntelStore(journal.kv);
   const evalStore = new EvalStore(journal.kv);
   const ledger = thesisService(journal.kv);
@@ -307,7 +308,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   /** Each desk account's balance from the desk ledger (src/desk/balances.ts): the one home for balances. `stats` keeps the
    * journal's own per-firm estimate from logged trades, which is legacy. */
   async function deskBalances() {
-    const { accounts, error } = deskAccounts();
+    const { accounts, error } = await deskAccounts();
     return { accounts: await readDeskBalances(journal.kv, accounts), error };
   }
   /** The page's whole state. `pre`: journal:meta and the journal as freshen() just read or wrote them, so a poll reads
@@ -1449,6 +1450,17 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return new Response(JSON.stringify(s), { headers: { "content-type": "application/json", "cache-control": "public, max-age=0, s-maxage=60, stale-while-revalidate=120", "access-control-allow-origin": "*" } });
   }
 
+  /** GET /api/public/accounts: the accounts setups are sized for, and nothing else: every active Propr account from
+   * Propr's API (live balance) and the active hand-listed ones (radar/desk-accounts.json, balance from the desk
+   * ledger), each with its dollar target, floor, daily limit and risk per trade; breached hand-listed accounts by name
+   * only. Keyless so the hourly brief can read it; holds no key and no full firm account id. Cached a minute. */
+  async function publicAccountsRoute(req: Request): Promise<Response> {
+    if (req.method !== "GET") return bad("GET only", 405);
+    const r = await deskAccounts();
+    const body = await publicAccounts({ accounts: r.accounts, error: r.error, manual: r.manual ?? [], notes: r.notes ?? [], at: r.at ?? new Date().toISOString() }, journal.kv);
+    return new Response(JSON.stringify(body), { headers: { "content-type": "application/json", "cache-control": "public, max-age=0, s-maxage=60, stale-while-revalidate=120", "access-control-allow-origin": "*" } });
+  }
+
   /** A scheduled call (CRON_SECRET bearer) for a loop the monolith runs elsewhere: answered "skipped", so Vercel's
    * schedule and the server never both run it. Null: go ahead (no live lease, or this process holds it). */
   async function cronYield(req: Request, path: string): Promise<Response | null> {
@@ -1478,6 +1490,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (path === "/api/public/tape") return await publicTape(req);
       // The hourly brief's free-API numbers in one call (src/sources/desk-snapshot.ts): public data only, no key.
       if (path === "/api/public/desk-snapshot") return await publicDeskSnapshot(req);
+      // The accounts setups are sized for: Propr's API plus the active hand-listed ones (src/desk/accounts.ts). No key.
+      if (path === "/api/public/accounts") return await publicAccountsRoute(req);
       const agent = await agentApi(req, path);
       if (agent) return agent;
       const auth = await signIn(req, path);

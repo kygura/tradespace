@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { balanceOf, deskAccountsFor, ledgerKey, readDeskBalances } from "../src/desk/balances.ts";
+import { balanceOf, ledgerKey, readDeskBalances } from "../src/desk/balances.ts";
+import { accountsSource, publicAccounts } from "../src/desk/accounts.ts";
+import type { ProprReader } from "../src/desk/propr-accounts.ts";
 import { loadState, setBalance } from "../src/desk/ledger.ts";
 import { loadAccounts } from "../src/desk/rules.ts";
 import { handPropr } from "./fixtures/propr-hand.ts";
@@ -54,11 +56,55 @@ describe("desk balances: the ledger first, then the seed, then the size", () => 
     expect(b!.from).toContain("store not read (down)");
   });
 
-  test("the account list: the repo's file, or none and the reason", () => {
-    expect(deskAccountsFor({})().accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro"]);
-    const bad = deskAccountsFor({ DESK_ACCOUNTS_PATH: "/nonexistent.json" })();
+  test("the account list: the active hand-listed ones plus Propr's API; a bad file gives the reason", async () => {
+    const fx = await accountsSource({ DESK_ACCOUNTS_PATH: "test/fixtures/desk-accounts.json" }, { reader: null })();
+    expect(fx.accounts.map((a) => a.id)).toEqual(["breakout-10k-pro", "breakout-25k-pro"]);
+    expect(fx.notes).toContain("Propr accounts: no PROPR_API_KEY, none read");
+    const bad = await accountsSource({ DESK_ACCOUNTS_PATH: "/nonexistent.json" }, { reader: null })();
     expect(bad.accounts).toEqual([]);
     expect(bad.error).toContain("nonexistent");
+  });
+});
+
+describe("the account sources", () => {
+  const reader = (balance: number): ProprReader => ({
+    activeAttempts: async () => [{ accountId: "urn:prp-account:abcdef0123456789", status: "active", initialBalance: 10_000, challenge: { name: "Explorer 1-Step Pro" } }],
+    account: async () => ({ balance, marginBalance: balance, totalUnrealizedPnl: 0 }),
+  }) as unknown as ProprReader;
+
+  test("the repo's own hand list is empty: with no Propr key there is no account at all", async () => {
+    const r = await accountsSource({}, { reader: null })();
+    expect([r.accounts, r.manual, r.error]).toEqual([[], [], null]);
+  });
+
+  test("Propr comes from the API with its live balance; breached hand-listed accounts are never sized", async () => {
+    const p = join(mkdtempSync(join(tmpdir(), "acc-")), "a.json");
+    const policy = { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2 };
+    await Bun.write(p, JSON.stringify({ propr: { fromApi: true }, accounts: [
+      { id: "bo-a", label: "Breakout A", platform: "breakout", broker: "manual", plan: "pro", stage: "eval", size: 10_000, status: "active", policy },
+      { id: "bo-b", label: "Breakout B", platform: "breakout", broker: "manual", plan: "pro", stage: "eval", size: 25_000, status: "breached", policy },
+    ] }));
+    const r = await accountsSource({ DESK_ACCOUNTS_PATH: p }, { reader: reader(10_250) })();
+    expect(r.accounts.map((a) => a.id)).toEqual(["propr-23456789", "bo-a"]);
+    const pub = await publicAccounts(r, new MemoryKv());
+    expect(pub.accounts.map((x) => [x.id, x.source, x.balance, x.riskUsdPerTrade, x.floorEquity, x.targetEquity])).toEqual([
+      ["propr-23456789", "propr-api", 10_250, 51.25, 9_500, 11_200],
+      ["bo-a", "manual", 10_000, 50, 9_500, 11_200],
+    ]);
+    expect(pub.breached).toEqual([{ id: "bo-b", label: "Breakout B", platform: "breakout", size: 25_000 }]);
+    expect(JSON.stringify(pub)).not.toContain("urn:prp-account");
+  });
+
+  test("a failed Propr read keeps the last good list and says so", async () => {
+    let fail = false;
+    const r0 = reader(10_000);
+    const flaky = { ...r0, activeAttempts: async () => { if (fail) throw new Error("503"); return r0.activeAttempts(); } } as unknown as ProprReader;
+    const src = accountsSource({}, { reader: flaky, ttlMs: 0 });
+    expect((await src()).accounts.map((a) => a.id)).toEqual(["propr-23456789"]);
+    fail = true;
+    const again = await src();
+    expect(again.accounts.map((a) => a.id)).toEqual(["propr-23456789"]);
+    expect(again.error).toContain("showing the last good read");
   });
 });
 
@@ -72,5 +118,17 @@ describe("the journal's /api/state", () => {
     expect(s.desk.error).toBeNull();
     expect(s.desk.accounts.map((b) => [b.id, b.balance, b.source])).toEqual([["breakout-25k-pro", 24_600, "ledger"], ["propr-10k-pro", 10_000, "seed"]]);
     expect(s.stats).toBeDefined();
+  });
+
+  test("GET /api/public/accounts: keyless, only the accounts setups are sized for", async () => {
+    const kv = new MemoryKv();
+    await kv.set(ledgerKey("breakout-25k-pro"), { accountId: "breakout-25k-pro", balance: 24_600, equity: 24_600, dayStartBalance: 24_500, positions: [], updatedAt: "2026-12-08T09:30:00.000Z" });
+    const app = createApp({ env: {}, journal: new Journal(kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), deskAccounts: () => ({ accounts: [by("breakout-25k-pro")], error: null, manual: [{ id: "bo-x", label: "Breakout X", platform: "breakout", size: 10_000, status: "breached" }] }) });
+    const res = await app(new Request("http://x/api/public/accounts"));
+    expect(res.status).toBe(200);
+    const b = (await res.json()) as { accounts: Array<{ id: string; source: string; balance: number; riskUsdPerTrade: number; dailyLossEquity: number }>; breached: Array<{ id: string }> };
+    expect(b.accounts.map((x) => [x.id, x.source, x.balance, x.riskUsdPerTrade, x.dailyLossEquity])).toEqual([["breakout-25k-pro", "manual", 24_600, 123, 23_765]]);
+    expect(b.breached.map((x) => x.id)).toEqual(["bo-x"]);
+    expect((await app(new Request("http://x/api/public/accounts", { method: "POST" }))).status).toBe(405);
   });
 });

@@ -28,7 +28,7 @@ During the owner's night hours the watcher wakes you only for a new high item (a
 The repo kygura/tradespace is cloned in the session. Always read from fresh main, never from memory: `git fetch origin main`, then `git show origin/main:<path>` for a file and `git ls-tree --name-only origin/main <dir>/` for a folder. The plan lives in files that change, so read them each run:
 
 - `docs/account-plan.md`: what each account is for, hold rules, shorts and hedges.
-- `radar/desk-accounts.json`: the one account list. Only accounts with `"status": "active"` are traded; a `breached` one is history, never sized for or routed to. Propr accounts are not listed there: the desk reads them from Propr's API. The live set with each account's numbers (size, floor, daily loss, risk per trade, max open, leverage) is the `profiles` at the top of `GET /api/v1/signals` (step 1 below), built from that file plus the Propr API, active accounts only.
+- The accounts: `curl -sS "$BASE/api/public/accounts"` (no key) is the live list setups are sized for: every active Propr account from Propr's API with its live balance, plus the active hand-listed accounts (`radar/desk-accounts.json`, accounts with no API such as Breakout, added only when the owner says so; none today). Each row has `balance`, `targetEquity`, `floorEquity`, `dailyLossEquity`, `riskPctPerTrade`, `riskUsdPerTrade`, `maxOpenTrades`, `minRR`; `breached` names accounts that are gone, never sized for or routed to. The `profiles` at the top of `GET /api/v1/signals` (step 1 below) carry the same active set without balances. No account named anywhere else (an old note, a thesis, a zone) is live.
 - `radar/zones.json`, `radar/assets.json`, `radar/config.json` (when present).
 - `narratives/*.json`: the open narratives.
 - `docs/theses/`: the written theses and week maps; read the newest ones that touch the assets in play.
@@ -256,7 +256,7 @@ Ack the `desk_wake` with no verdict, and put each setup's read in one summary li
 
 ## Standing rules
 
-Account numbers and plans stay in `docs/account-plan.md` and `radar/desk-accounts.json` (live: the queue's `profiles`); read them there. Only active accounts get orders.
+Account roles stay in `docs/account-plan.md`; the accounts and their numbers come only from `GET /api/public/accounts` (or the queue's `profiles`). Only active accounts get orders; an empty list means none.
 
 - Every candidate asset carries both sides in what you publish, even "short: no setup because ...".
 - Before any idea, check positioning on fresh data: price over 1h, 4h and 24h; funding on Hyperliquid, Binance, Bybit and OKX; OI and its 1h, 4h and 24h change; long/short; taker flow; the nearest liquidation clusters with their dollar size. A number older than 30 minutes (a queued signal's snapshot can be) is fetched again or left out. Cross-check levels with two sources.

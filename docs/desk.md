@@ -3,10 +3,11 @@
 An agentic trading loop for the owner's prop-firm evaluation accounts, ported from the propr-desk agent and retargeted
 from the Propr paper competition (indices, gold, oil, ranking by P&L) to crypto perps and **passing evaluations**:
 
-1. The accounts are one list, `radar/desk-accounts.json`: each is `"status": "active"` (setups and sizing) or
-   `"breached"` (kept for its ledger and setups history, never sized for, left out of the routine's profiles). Propr
-   accounts come from Propr's API. As of 21 Dec 2026 the only live account is the **Propr 10K Pro evaluation**; the two
-   **Breakout Pro 1-step evaluations** ($10K and $25K) are breached. Breakout has **no API**: for a Breakout account the
+1. Accounts come from two sources only: Propr's API (every active Propr account, live) and the hand-listed
+   `accounts` of `radar/desk-accounts.json` (accounts with no API, Breakout), each `"status": "active"` (setups and
+   sizing) or `"breached"` (never sized for, left out of the routine's profiles). The hand list is empty since 21 Dec
+   2026: the Breakout 10K and 25K evaluations are breached and removed. `GET /api/public/accounts` (keyless) serves
+   the combined active list with balances (`src/desk/accounts.ts`). Breakout has **no API**: for a Breakout account the
    desk sends fully sized, rule-checked **tickets**; the owner places them by hand and reports the fill. Adding one is
    a line in `accounts`: `{ "id": "...", "label": "...", "profile": "breakout-eval", "size": 10000, "status": "active" }`.
 2. Pass, withdraw the profit as USDC, buy **Propr** evaluations with it (`bun run desk path`).
@@ -21,7 +22,8 @@ Passing matters more than profit size: a breached daily limit or drawdown floor 
 | File | What it does |
 |---|---|
 | `src/desk/types.ts` | Shared contract: accounts, rules, state, intents, tickets, sizing. |
-| `src/desk/rules.ts` | `radar/desk-accounts.json` → accounts with the firm's rules (Breakout Pro, Propr). |
+| `src/desk/rules.ts` | `radar/desk-accounts.json` → hand-listed accounts with the firm's rules, profiles, Propr policy. |
+| `src/desk/accounts.ts` | The combined list (Propr's API + active hand-listed accounts) for `/api/state` and the keyless `GET /api/public/accounts`. |
 | `src/desk/risk.ts` | Room under the daily limit and the floor after every open stop and unconfirmed ticket; sizing per account (risk %, fixed leverage, position caps, near-target protection); the hedge ban; stop moves only tighten. |
 | `src/desk/ledger.ts` | One JSON state per account in `DESK_STATE_DIR` (balance, positions, unconfirmed tickets, history, closes). |
 | `src/desk/alerts.ts` | Ticket texts; delivery through the signal queue (one channel to the owner, see below). |
@@ -218,8 +220,7 @@ apart and is kept only for the gate's per-firm checks until those move to the de
 
 ## Propr accounts: by hand, or from its API
 
-Since 13 Dec 2026 the `propr` block's `fromApi` is on and the Propr 10K Pro (Propr's Explorer 1-Step Pro, bought 7 Dec
-2026 and paid in USDC) comes from the API as `propr-<id>`; on Ample `PROPR_API_KEY` sits encrypted in
+Since 13 Dec 2026 the `propr` block's `fromApi` is on and every Propr account comes from the API as `propr-<id>`; on Ample `PROPR_API_KEY` sits encrypted in
 `/data/secrets/secrets.enc` (`src/server/secrets.ts`). From 8 to 13 Dec it was listed by hand as `propr-10k-pro` with the
 `propr-eval` profile (manual broker, rules from platform `propr` and plan `pro`); the loader refuses a hand-listed Propr
 account while `fromApi` is on, since the API would list the same account again. Either way the broker stays manual and
@@ -243,7 +244,7 @@ switch (`PROPR_KILL`, the desk's pause) refuses entries but not closes or cancel
 go to the phone like a Breakout ticket. Each account reads and trades its own Propr id; `PROPR_ACCOUNT_ID` is no longer
 needed by the desk.
 
-Breakout has no API: its accounts stay in the file (breached ones too, for their history), with the owner's last dashboard read in `lastRead` (balance, equity,
+Breakout has no API: an active Breakout account is listed in the file, added and marked breached only when the owner says so, with the owner's last dashboard read in `lastRead` (balance, equity,
 `dayStartBalance` if it differs from the balance, `readAt`). A newer read there replaces the ledger's figures while the
 account is flat; `bun run desk balance <id> <balance> [--day-start D]` does the same from the shell.
 
