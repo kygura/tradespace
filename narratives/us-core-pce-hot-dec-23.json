@@ -1,0 +1,41 @@
+{
+  "slug": "us-core-pce-hot-dec-23",
+  "title": "November core PCE prints hot on Dec 23",
+  "status": "open",
+  "horizon": "short",
+  "outcome": "Wed Dec 23 13:30 UTC: November core PCE m/m at +0.3% or higher (nowcasts +0.20% to +0.26%; formal consensus not yet published)",
+  "odds": 0.35,
+  "assets": [
+    {
+      "symbol": "BTC",
+      "ifYes": "down",
+      "note": "FOMC Jan 27 already priced 85.5% for +25bp on Polymarket (macro block); a hot core firms the hike, a soft one is the surprise"
+    },
+    {
+      "symbol": "ETH",
+      "ifYes": "down"
+    },
+    {
+      "symbol": "SP500",
+      "ifYes": "down"
+    },
+    {
+      "symbol": "XYZ100",
+      "ifYes": "down"
+    }
+  ],
+  "expectedBy": "2026-12-23",
+  "tells": [
+    "Published consensus for core m/m at +0.3% in the week of the print",
+    "10Y over 5.00 into the print (macro block 10Y live 4.98 on 12-18)",
+    "Polymarket January hike odds over 90% before Dec 23"
+  ],
+  "nearing": false,
+  "history": [
+    {
+      "at": "2026-12-21T01:10:00Z",
+      "note": "Added on the 01:05 UTC radar wake (ETH liq burst, BTC/ETH ideas): dated high-impact print inside two weeks on woken assets; windows read has US PCE (Nov) in 2d12h. Oxford Economics nowcast core +0.2% m/m (3.3% y/y), Pantheon +0.26%; no consensus yet. Odds 0.35.",
+      "odds": 0.35
+    }
+  ]
+}
