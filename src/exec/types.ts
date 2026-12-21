@@ -10,6 +10,8 @@ export type OpenPosition = {
   mark: number;
   /** Trigger of its protective stop, or null when it has none (then the account is treated as unprotected). */
   stop: number | null;
+  /** The firm's id for it, which its own stops and targets carry. */
+  positionId?: string;
 };
 
 /** The account as the guards see it. Simulated in dry run when no key is set. */

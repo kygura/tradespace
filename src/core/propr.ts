@@ -69,6 +69,16 @@ const n = (x: unknown): number | null => {
 const isOpen = (o: Record<string, unknown>) => OPEN_ORDER_STATUSES.includes(String(o.status));
 const isEntry = (o: Record<string, unknown>) => (o.type === "market" || o.type === "limit") && o.reduceOnly !== true;
 const coinOf = (o: Record<string, unknown>) => String(o.base ?? o.asset ?? "").toUpperCase();
+/** The side of the position an order opens or reduces. The stop of a short opened by hand does not come back from Propr
+ * with `positionSide: "short"`, so a reduce-only order goes by what it can close: a buy closes a short. */
+const actsOn = (o: Record<string, unknown>): "long" | "short" => {
+  const side = String(o.side).toLowerCase();
+  if (o.reduceOnly === true && (side === "buy" || side === "sell")) return side === "buy" ? "short" : "long";
+  return o.positionSide === "short" ? "short" : "long";
+};
+/** Whether an order reduces this position: by Propr's position id, else by coin and side. */
+const reduces = (o: Record<string, unknown>, p: { coin: string; side: string; positionId?: string }) =>
+  o.reduceOnly === true && ((!!o.positionId && o.positionId === p.positionId) || (coinOf(o) === String(p.coin).toUpperCase() && actsOn(o) === p.side));
 
 // ---------- ids ----------
 
@@ -219,9 +229,9 @@ export function openOrders(s: Pick<Snapshot, "positions" | "orders">): FirmOrder
   return live.map((o) => {
     const coin = coinOf(o);
     const type = String(o.type);
-    const side = o.positionSide === "short" ? "short" : "long";
+    const side = actsOn(o);
     const kind = isEntry(o) ? "entry" : type.startsWith("stop") ? "stop" : type.startsWith("take_profit") ? "target" : "exit";
-    const held = s.positions.some((p) => String(p.coin).toUpperCase() === coin && p.side === side);
+    const held = s.positions.some((p) => reduces(o, p));
     return {
       coin, side, kind,
       qty: Math.max(0, Math.abs(n(o.quantity) ?? 0) - Math.abs(n(o.cumulativeQuantity) ?? 0)),
@@ -303,7 +313,7 @@ async function positionsView(ctx: TradeCtx, a: DeskAccount) {
     positions: live.map((p) => {
       const coin = String(p.base || p.asset || "?").toUpperCase();
       const side = p.positionSide === "short" ? "short" : "long";
-      const mine = s.orders.filter((o) => o.reduceOnly === true && isOpen(o) && coinOf(o) === coin && o.positionSide === side);
+      const mine = s.orders.filter((o) => isOpen(o) && reduces(o, { coin, side, positionId: p.positionId }));
       return {
         position_id: p.positionId,
         symbol: coin,
@@ -411,12 +421,13 @@ export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
 async function cancel(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, orderId: string | null, dry: boolean) {
   const s = await snapshot(ctx, conn, ctx.now?.() ?? Date.now(), a.proprAccountId!);
   const open = s.orders.filter((o) => isOpen(o) && coinOf(o) === symbol);
-  const hasPos = (side: unknown) => s.positions.some((p) => p.coin === symbol && p.side === side);
-  const targets = orderId ? open.filter((o) => o.orderId === orderId) : open.filter((o) => isEntry(o) || !hasPos(o.positionSide));
+  const heldBy = (o: Record<string, unknown>) => s.positions.find((p) => reduces(o, p));
+  const targets = orderId ? open.filter((o) => o.orderId === orderId) : open.filter((o) => isEntry(o) || !heldBy(o));
   const kept = orderId ? [] : open.filter((o) => !targets.includes(o));
   if (orderId && !targets.length) throw new InputError(`no open ${symbol} order ${orderId}`);
-  if (orderId && targets[0]!.reduceOnly === true && String(targets[0]!.type).startsWith("stop") && hasPos(targets[0]!.positionSide)) {
-    const covering = open.filter((o) => o !== targets[0] && o.reduceOnly === true && String(o.type).startsWith("stop") && o.positionSide === targets[0]!.positionSide);
+  const protectedPos = orderId && String(targets[0]!.type).startsWith("stop") ? heldBy(targets[0]!) : undefined;
+  if (protectedPos) {
+    const covering = open.filter((o) => o !== targets[0] && String(o.type).startsWith("stop") && reduces(o, protectedPos));
     if (!covering.length) throw new Refused("that is the only stop on an open position: close the position instead");
   }
   if (dry) return { status: "dry_run", would_cancel: targets.map(orderView), kept: kept.map(orderView) };
@@ -468,7 +479,7 @@ async function close(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, 
   if (dry) return { status: "dry_run", position: p, request: close };
   const out = (await submitReduce(conn.client!, s.accountId!, { orders: [close] })).rows;
   const st = String(out[0]?.status ?? "");
-  const leftovers = s.orders.filter((o) => isOpen(o) && coinOf(o) === symbol && o.reduceOnly === true && o.positionSide === p.side);
+  const leftovers = s.orders.filter((o) => isOpen(o) && reduces(o, p));
   const cancelled: string[] = [];
   if (st === "filled")
     for (const o of leftovers) {

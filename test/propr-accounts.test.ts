@@ -77,6 +77,24 @@ const refusal = async (p: Promise<unknown>) => {
   throw new Error("expected a refusal");
 };
 
+describe("the stop of a held short whose positionSide does not say short", () => {
+  const short = { ...position("ETH"), positionSide: "short" };
+  for (const [how, link] of [["position id", { positionId: "P-ETH" }], ["direction", { side: "buy" }]] as const) {
+    const net = () => twoAccounts({ attempts: [A], orders: { [A]: [entry("EA", "ETH"), { ...stop("SA", "ETH"), ...link }] }, positions: { [A]: [short] } });
+    test(`cancelling the coin keeps it, matched by ${how}`, async () => {
+      const n = net();
+      const r = (await proprCancel(ctxOf(n), { symbol: "ETH", dry_run: false })) as Record<string, any>;
+      expect(r.cancelled).toEqual(["EA"]);
+      expect(r.kept.map((o: Row) => o.order_id)).toEqual(["SA"]);
+    });
+    test(`cancelling it by id is refused, matched by ${how}`, async () => {
+      const n = net();
+      expect(await refusal(proprCancel(ctxOf(n), { symbol: "ETH", order_id: "SA", dry_run: false }))).toMatch(/only stop/);
+      expect(n.cancels()).toHaveLength(0);
+    });
+  }
+});
+
 describe("cancel and close with two active Propr accounts", () => {
   test("no account is refused, dry or live, naming both; nothing is sent", async () => {
     const net = twoAccounts();
