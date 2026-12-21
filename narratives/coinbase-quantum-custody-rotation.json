@@ -304,6 +304,11 @@
       "at": "2026-12-21T15:40:00Z",
       "note": "Wire 14:49Z-15:10Z: KDnuggets explainer on AI and quantum threats to encryption; Quantum X Labs QEEP item is a re-run of its Dec 7 product release (entropy checks on quantum RNG keys, no published test data), not a break of any crypto signature scheme; Bloomberg on Strategy buying as Saylor downplays quantum repeats the 13:28Z wire. No attack and no Coinbase-tagged transfer, so not a tell. pricedIn BTC +0.18%, OI +3.65% since 15Z; HL BTC 44,997, US-open low 44,624 held. Odds unchanged.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-21T16:00:00Z",
+      "note": "Wire 15:45Z (Bitcoin Magazine via Google News): 'Bitwise says quantum-resistant Bitcoin odds hit 60%'. One search: no Bitwise source for 60%; Polymarket priced a quantum-resistant upgrade by end-2028 at about 67% on Dec 8, and Bitwise's CIO frames finished upgrades as bullish (The Block, Dec 10). Upgrade-odds commentary, not an attack and not a Coinbase-tagged transfer, so not a tell. The 15:35Z CoinGape 'below $40K' piece is a price-prediction explainer. pricedIn BTC +0.26%, OI +3.9% since 15Z: nothing priced against BTC. Odds unchanged.",
+      "odds": 0.16
     }
   ]
 }
