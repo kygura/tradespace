@@ -354,6 +354,11 @@
       "at": "2026-12-21T21:50:00Z",
       "odds": 0.16,
       "note": "Wire 21:33Z (Google News): 'Anchorage Digital Tests Quantum-Resistant Bitcoin Transactions, Eyes 2027 Rollout' (Bitcoin News). One search: the test ran Dec 4 on mainnet and was disclosed Dec 18 (Crypto Briefing, CoinEdition); Anchorage says it is not production-ready (development hardware, unaudited code) and it covers only its own vault coins. Defensive custody news, a re-run, not an attack and not a Coinbase-tagged transfer, so not a tell. pricedIn BTC +0.23% px, -0.81% OI since 21Z. Odds kept."
+    },
+    {
+      "at": "2026-12-21T22:40:00Z",
+      "note": "Wire 22:31Z (Crypto Economy via Google News): 'Coinbase Plans Quantum-Resistant Upgrade to Protect Bitcoin Holdings'. One search: a re-run of the Dec 10 roadmap (cold storage quantum-resistant by Jan 19, 85% by Feb 28; Decrypt, Cointelegraph), no schedule change and no Coinbase-tagged transfer reported, so not a tell. pricedIn BTC +0.22% px, +0.61% OI since 22Z; BTC 45,044 (HL). Odds unchanged.",
+      "odds": 0.16
     }
   ]
 }
