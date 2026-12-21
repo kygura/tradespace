@@ -13,11 +13,14 @@
     "api/cexfeed.ts": {
       "maxDuration": 60,
       "includeFiles": "radar/assets.json"
+    },
+    "api/fredfeed.ts": {
+      "maxDuration": 60
     }
   },
   "rewrites": [
     {
-      "source": "/api/((?!cexfeed$).*)",
+      "source": "/api/((?!cexfeed$|fredfeed$).*)",
       "destination": "https://pedqpq3xjnzx.ample.run/api/$1"
     },
     {
