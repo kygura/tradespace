@@ -1,0 +1,297 @@
+// The execution engine's contract. Pure data in, pure data out: no I/O, no env, no clock (callers pass `now`).
+// One Intent (what the agent wants: no dollar size) is sized and checked per account against that account's own
+// figures, firm rules and risk profile, and comes back as one Decision.
+import type { Limits } from "../journal/limits.ts";
+import type { AcctId, Plan } from "../journal/firms.ts";
+
+export type Side = "long" | "short";
+export type Firm = AcctId;
+export type { Plan };
+/** Where the account's figures come from: Propr's API, or a hand-kept ledger (Breakout has no API). */
+export type AccountSource = "propr" | "manual";
+/** dry: size and check, send nothing. approve: an accepted decision is proposed to the owner. auto: it is sent. */
+export type AccountMode = "dry" | "approve" | "auto";
+
+/** One entry rung. `weight` is its share of the size (a desk ladder's qtyFrac); equal weights = equal quantity. */
+export type EntryLeg = { price: number; weight: number };
+
+/** What the agent loop wants done. No dollar size: the engine sizes it per account. */
+export interface Intent {
+  /** Caller's id for the idea, echoed nowhere in the maths. */
+  id?: string;
+  coin: string;
+  side: Side;
+  /** A single entry, or `ladder` for several rungs (ladder wins when both are given). */
+  entry?: number;
+  ladder?: EntryLeg[];
+  /** "limit" (default): rungs rest. "market": the entry fills at the mid. */
+  orderType?: "limit" | "market";
+  stop: number;
+  targets: number[];
+  reason: string;
+  setup?: string;
+  /** A read sizing the trade down (0..1); it only ever shrinks the risk. */
+  riskScale?: number;
+  /** A regime's leverage cap; it only ever lowers the notional ceiling. */
+  regimeMaxLeverage?: number;
+  /** The entry the scan saw, to measure how far the price has drifted since (exec's maxDriftAtr). */
+  scanEntry?: number;
+  /** Market facts the caller read. Checks that need one fail when it is missing. */
+  market?: {
+    mid?: number;
+    /** 1h ATR(14). */
+    atr1h?: number;
+    /** Venue quantity decimals; the desk's table is used when absent. */
+    szDecimals?: number;
+    /** A high-impact release's blackout text (src/desk/windows.ts), when one is open. */
+    blackout?: string | null;
+  };
+}
+
+export type PositionSnap = { coin: string; side: Side; qty: number; entry: number; mark: number; stop: number | null };
+
+/** An account as the engine sees it. Every field is a plain number or list, read by the caller (an adapter). */
+export interface AccountSnapshot {
+  id: string;
+  label?: string;
+  source: AccountSource;
+  firm: Firm;
+  plan: Plan;
+  /** Active accounts are sized; anything else is skipped with a reason (breached, dropped by the API, paused). */
+  active: boolean;
+  mode: AccountMode;
+  /** Realised balance and equity (balance + open P&L). */
+  balance: number;
+  equity: number;
+  /** Balance the challenge or funded account started at. */
+  startBalance: number;
+  /** Balance at the firm's last daily reset. */
+  dayStartBalance: number;
+  /** Balance at Monday 00:00 UTC (the journal's week stop). */
+  weekStartBalance: number;
+  /** For a trailing drawdown only. */
+  highWater?: number;
+  /** The firm's floors in dollars of equity when known (the account's own rules); the higher of this and the profile's wins. */
+  floorUsd?: number;
+  dailyFloorUsd?: number;
+  /** Equity that passes the evaluation; null/absent when funded. */
+  targetEquity?: number | null;
+  positions: PositionSnap[];
+  /** Coins with an entry order resting. */
+  working: string[];
+  /** Entry tickets/orders sent and not yet filled (the desk counts them against max open trades). */
+  pendingEntries: number;
+  /** What resting entries would lose at their stops if they all filled. Infinity when one has no stop. */
+  pendingRiskUsd: number;
+  /** New entries on the account since the day reset; a whole ladder counts once. */
+  entriesToday: number;
+  realisedPnlToday: number;
+  /** Losing closes in the last 48h (the guard's own closes left out). */
+  losses: Array<{ coin: string; at: number }>;
+  /** Journal probation (equity fell halfway to the floor) lasts until this time (ms). */
+  probationUntil?: number | null;
+  /** The firm's live per-coin leverage caps when read (Propr /leverage-limits/effective); else the firm table. */
+  firmLeverage?: { defaultMax: number; overrides: Record<string, number> };
+}
+
+/** Limits as the desk applies them (src/desk/risk.ts, src/desk/tools.ts GuardCfg). */
+export interface DeskLimits {
+  /** % of the current balance per trade. */
+  riskPct: number;
+  maxOpenTrades: number;
+  /** % of the starting balance kept between the worst case and a limit. */
+  bufferPct: number;
+  /** R:R from which a trade gets full size (smooth ramp under it). */
+  minRR: number;
+  protectNearTargetPct: number;
+  eventBlackout: boolean;
+  minStopAtr: number;
+  maxStopPct: number;
+  maxEntriesPerDay: number;
+  cooldownMin: number;
+  maxEntryAwayPct: number;
+}
+
+/** Limits as the scan executor applies them (src/exec/config.ts ExecConfig). */
+export interface ExecLimits {
+  /** % of the lower of balance and equity per trade. */
+  riskPct: number;
+  maxEntriesPerDay: number;
+  maxOpenPositions: number;
+  maxLeverage: number;
+  minStopPct: number;
+  maxStopPct: number;
+  stopSlipFactor: number;
+  feePct: number;
+  dailyBufferPct: number;
+  floorBufferPct: number;
+  haltDailyUsedShare: number;
+  maxDriftAtr: number;
+  /** R:R floor at the live price. */
+  minRR: number;
+  minRungUsd: number;
+  /** The executor's own copy of the firm's limits (defaults fit a Propr Classic account). */
+  dailyLossPct: number;
+  maxDrawdownPct: number;
+}
+
+/** Limits as the agent API applies them (src/core/risk.ts RiskConfig). */
+export interface ApiLimits {
+  /** Cap on risk per trade, % of the lower of balance and equity. */
+  maxRiskPct: number;
+  maxLeverage: number;
+  ruleBufferPct: number;
+  dailyLossPct: number;
+  maxDrawdownPct: number;
+  /** "HH:MM" local, or null for none. */
+  sessionEnd: string | null;
+  timeZone: string;
+  minOrderUsd: number;
+  feePct: number;
+  /** Most rungs in one ladder. */
+  maxOrders: number;
+  /** Entries must be post-only limits; a market entry is refused (orderTypeReasons). */
+  limitEntriesOnly: boolean;
+}
+
+/** The firm's own rules for this account. */
+export interface FirmRules {
+  dailyLossPct: number;
+  maxDdPct: number;
+  ddType: "static" | "trailing";
+  /** Fee per side, %. */
+  feePct: number;
+  /** "fixed": the firm sets the leverage (Breakout); "chosen": picked per position up to the cap (Propr). */
+  leverageMode: "fixed" | "chosen";
+  /** Per-position-size caps in USD by coin; the firm table (journal/firms.ts) when absent. */
+  maxPositionUsdByCoin?: Record<string, number>;
+}
+
+/**
+ * A risk profile: the firm's rules plus the limits of every path that exists today. A block left out means that path's
+ * limits are not applied. Where two blocks limit the same thing, the engine uses the tightest and names the winner.
+ */
+export interface RiskProfile {
+  id: string;
+  firm: FirmRules;
+  desk?: DeskLimits;
+  exec?: ExecLimits;
+  api?: ApiLimits;
+  /** The journal's own hard limits (src/journal/limits.ts). */
+  journal?: Limits;
+  /** TRADING_ENABLED and PROPR_KILL, read once by the caller. */
+  switches: { tradingEnabled: boolean; killed: boolean };
+}
+
+export type CheckResult = {
+  /** Stable machine name, e.g. "max_open_positions". */
+  name: string;
+  ok: boolean;
+  /** One line a person can read; names which source's limit won when several apply. */
+  detail: string;
+  /** The binding limit and the measured value, when the check is numeric; null otherwise. */
+  limit: number | null;
+  value: number | null;
+  /** The source whose limit won ("desk", "exec", "api", "journal", "firm"), when numeric. */
+  source?: string;
+};
+
+export type SizedLeg = { price: number; qty: number; notionalUsd: number; riskUsd: number };
+
+export type Sizing = {
+  ok: boolean;
+  /** Why no size could be worked out (bad geometry, no budget). */
+  reason?: string;
+  legs: SizedLeg[];
+  qty: number;
+  avgEntry: number;
+  stop: number;
+  targets: number[];
+  notionalUsd: number;
+  /** Loss at the stop if every rung fills, without fees. */
+  riskUsd: number;
+  /** The same with round-trip fees in (the desk's measure); the size is held to the budget on this. */
+  riskWithFeesUsd: number;
+  /** Stop slipping by the largest slip factor, plus fees both ways. */
+  worstLossUsd: number;
+  /** Risk budget the size was cut to, and the source that set it. */
+  budgetUsd: number;
+  budgetSource: string;
+  /** Each risk limit in dollars, for the report. */
+  budgetCandidates: Array<{ source: string; value: number }>;
+  /** Share of the budget the R:R left (desk and journal ramps, the smaller). */
+  rrScale: number;
+  /** R:R used by the checks: the lowest of fee-in to the first target, mean over targets, and from the worst fill. */
+  rr: number;
+  sizedBy: "risk" | "ceiling" | "position_cap";
+  ceilingUsd: number | null;
+  ceilingSource: string | null;
+  /** Notional over equity. */
+  leverage: number;
+  /** Leverage to set on the venue for the coin. */
+  setLeverage: number;
+  /** Risk as % of the lower of balance and equity. */
+  riskPct: number;
+  warnings: string[];
+};
+
+export type Action = "send" | "propose" | "dry_run";
+
+export type AcceptedDecision = {
+  accepted: true;
+  accountId: string;
+  mode: AccountMode;
+  /** auto = send, approve = propose to the owner, dry = nothing leaves. */
+  action: Action;
+  coin: string;
+  side: Side;
+  legs: SizedLeg[];
+  qty: number;
+  avgEntry: number;
+  stop: number;
+  targets: number[];
+  notionalUsd: number;
+  riskUsd: number;
+  riskPct: number;
+  worstLossUsd: number;
+  leverage: number;
+  setLeverage: number;
+  rr: number;
+  sizedBy: Sizing["sizedBy"];
+  budgetUsd: number;
+  budgetSource: string;
+  /** Equity above each floor if this trade and everything open stop out at the worst case. */
+  roomAfter: { dailyUsd: number; floorUsd: number };
+  checks: CheckResult[];
+  warnings: string[];
+};
+
+export type RejectedDecision = {
+  accepted: false;
+  accountId: string;
+  mode: AccountMode;
+  coin: string;
+  side: Side;
+  /** True when the account was not evaluated at all (not active). */
+  skipped: boolean;
+  /** Every failed check as one line, in check order. */
+  reasons: string[];
+  failed: CheckResult[];
+  /** Every check that ran, passed or failed. */
+  checks: CheckResult[];
+  /** What the size would have been, when it could be worked out: a dry run can show it next to the reasons. */
+  sizing: Sizing | null;
+};
+
+export type Decision = AcceptedDecision | RejectedDecision;
+
+/** What a check reads. */
+export type CheckCtx = {
+  intent: Intent;
+  account: AccountSnapshot;
+  profile: RiskProfile;
+  now: number;
+  sizing: Sizing;
+  /** The other accounts on the desk (hedge ban, one alt at a time, coin cooldown across accounts). */
+  peers: AccountSnapshot[];
+};
