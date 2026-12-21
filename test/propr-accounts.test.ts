@@ -17,7 +17,7 @@ const DA = "propr-aaaa1111";
 const DB = "propr-bbbb2222";
 type Row = Record<string, unknown>;
 
-const entry = (id: string, base: string) => ({ orderId: id, type: "limit", reduceOnly: false, status: "open", base, positionSide: "long", price: "1", quantity: "1", orderGroupId: `G-${id}`, createdAt: "2026-11-18T08:00:00Z" });
+const entry = (id: string, base: string) => ({ orderId: id, type: "limit", intentId: "0123456789AGT0000000000000", reduceOnly: false, status: "open", base, positionSide: "long", price: "1", quantity: "1", orderGroupId: `G-${id}`, createdAt: "2026-11-18T08:00:00Z" });
 const stop = (id: string, base: string) => ({ orderId: id, type: "stop_market", reduceOnly: true, status: "open", base, positionSide: "long", triggerPrice: "2950", quantity: "1" });
 const position = (base: string) => ({ positionId: `P-${base}`, base, positionSide: "long", quantity: "1", entryPrice: "3000", markPrice: "3000", status: "open" });
 

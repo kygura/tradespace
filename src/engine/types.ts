@@ -47,6 +47,10 @@ export interface Intent {
   invalidation?: string;
   /** Minutes a manual ticket stays valid (default 60). */
   expiryMin?: number;
+  /** Folded into the order ids and the ticket id, so a deliberate re-send of the same trade inside one id bucket (a
+   * chase's re-price: its old order was withdrawn, price may be back where it was) is not mistaken for a repeat of the
+   * withdrawn order. Absent for every other caller: their ids are the trade's alone. */
+  idSalt?: string;
   /** The entry the scan saw, to measure how far the price has drifted since (exec's maxDriftAtr). */
   scanEntry?: number;
   /** The desk's read of the entry (confidence, rung, the level it sits at): carried onto a manual ticket and the setups

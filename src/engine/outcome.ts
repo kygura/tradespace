@@ -169,12 +169,14 @@ export function agentResponse(intent: Intent, outcomes: AccountOutcome[], o: { p
       ...(x.result && x.result.staleSnapshotAgeMs != null ? { staleSnapshotAgeMs: x.result.staleSnapshotAgeMs } : {}),
     };
   });
-  const statuses = accounts.map((a) => a.status);
+  // An account listed but not tradable that the intent did not name is reported, and counts for nothing in the answer.
+  const statuses = accounts.filter((_, i) => !outcomes[i]!.unnamed).map((a) => a.status);
   const all = (s: string) => statuses.length > 0 && statuses.every((x) => x === s);
   const status: LadderResult["status"] = !statuses.length ? "refused" : all("refused") ? "refused" : all("placed") ? "placed" : all("dry_run") ? "dry_run" : all("proposed") ? "proposed" : all("failed") ? "failed" : statuses.includes("placed") ? "partial" : statuses.includes("proposed") ? "proposed" : statuses.includes("dry_run") ? "dry_run" : statuses.includes("failed") ? "failed" : "refused";
-  const lead = outcomes.find(acceptedOf) ?? outcomes[0];
+  const lead = outcomes.find(acceptedOf) ?? outcomes.find((x) => !x.unnamed) ?? outcomes[0];
   const leadAcc = accounts[outcomes.indexOf(lead!)];
-  const live = !o.preview && !(accounts.length > 0 && accounts.every((a) => a.mode === "dry_run"));
+  const counted = accounts.filter((_, i) => !outcomes[i]!.unnamed);
+  const live = !o.preview && !(counted.length > 0 && counted.every((a) => a.mode === "dry_run"));
   const proposed = accounts.find((a) => a.proposalId);
   const orderIds = accounts.flatMap((a) => a.order_ids ?? []);
   const withRows = accounts.find((a) => a.result?.length);
@@ -182,7 +184,7 @@ export function agentResponse(intent: Intent, outcomes: AccountOutcome[], o: { p
   return {
     status,
     mode: live ? "live" : "dry_run",
-    reasons: !accounts.length ? ["no active account to run it on: check PROPR_API_KEY, that the account has an active challenge attempt or funded status, and any account named in the call"] : accounts.length > 1 ? accounts.flatMap((a) => a.reasons.map((r) => `${a.accountId}: ${r}`)) : (accounts[0]?.reasons ?? []),
+    reasons: !counted.length ? ["no active account to run it on: check PROPR_API_KEY, that the account has an active challenge attempt or funded status, and any account named in the call", ...accounts.flatMap((a) => a.reasons.map((r) => `${a.accountId}: ${r}`))] : accounts.length > 1 ? accounts.flatMap((a) => a.reasons.map((r) => `${a.accountId}: ${r}`)) : (accounts[0]?.reasons ?? []),
     account: { source: lead?.figures?.source ?? "none", equity: lead?.figures?.equity ?? null, balance: lead?.figures?.balance ?? null },
     market: { symbol: intent.coin, mid: intent.market?.mid ?? null, sz_decimals: intent.market?.szDecimals ?? null },
     plan: leadAcc?.plan ?? null,

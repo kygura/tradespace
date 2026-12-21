@@ -13,6 +13,8 @@
 import type { Ticket } from "../desk/types.ts";
 import type { Kv } from "../journal/store.ts";
 import { evaluate } from "./engine.ts";
+import { withEntryLock } from "./entrylock.ts";
+import { redecider } from "./redecide.ts";
 import { capMode, executeDecision, ticketOf, type ExecResult, type ManualSend, type OrderPort } from "./executor.ts";
 import { resolveAccounts } from "./fresh.ts";
 import { engineRequests, type EngineRequest } from "./orders.ts";
@@ -28,6 +30,8 @@ export interface RunDeps {
   client: OrderPort | null;
   manual?: ManualSend;
   now?: () => number;
+  /** Who is asking, when it is the agent API (carried to an approve-mode proposal, so its approval can journal the ladder). */
+  origin?: { agent: string };
 }
 
 export interface RunOptions {
@@ -53,6 +57,9 @@ export type AccountOutcome = {
   unreadable?: string;
   /** Not evaluated: named by the intent but unknown, or not tradable (inactive, breached, dropped). */
   skipped?: string;
+  /** With `skipped`: the intent named no accounts and this one was listed but is not tradable. Reported, but it never counts
+   * for or against the answer (it does not make an accepted one a refusal). */
+  unnamed?: true;
   /** Carried out (never in a preview). */
   result?: ExecResult;
   /** Preview only: nothing was carried out. */
@@ -63,7 +70,13 @@ export type AccountOutcome = {
   ticket?: Ticket;
 };
 
-export async function runIntent(intent: Intent, deps: RunDeps, opts: RunOptions = {}): Promise<AccountOutcome[]> {
+/** A preview reads and evaluates only. A run that can send holds the entry lock (src/engine/entrylock.ts) for the whole
+ * fan-out, so two intents never size on the same desk at once; the send itself decides again inside the account's lock. */
+export function runIntent(intent: Intent, deps: RunDeps, opts: RunOptions = {}): Promise<AccountOutcome[]> {
+  return opts.preview ? runInner(intent, deps, opts) : withEntryLock(() => runInner(intent, deps, opts));
+}
+
+async function runInner(intent: Intent, deps: RunDeps, opts: RunOptions): Promise<AccountOutcome[]> {
   const now = (deps.now ?? Date.now)();
   const named = intent.accounts;
   if (named !== undefined && (!Array.isArray(named) || !named.length)) return [{ accountId: "*", rejected: ["accounts: an empty list names no account (leave it out for every active account): nothing sent"] }];
@@ -81,6 +94,8 @@ export async function runIntent(intent: Intent, deps: RunDeps, opts: RunOptions 
     : resolved.map((r) => ({ id: r.id, r }));
 
   const out: AccountOutcome[] = [];
+  // Listed accounts that are not tradable are said so, not dropped, when the intent names none.
+  if (!named) for (const s of skipped) if (!resolved.some((r) => r.id === s.accountId)) out.push({ accountId: s.accountId, skipped: `not tradable (${s.reason}): nothing sent`, unnamed: true });
   for (const t of targets) {
     const r = t.r;
     if (!r) {
@@ -88,7 +103,7 @@ export async function runIntent(intent: Intent, deps: RunDeps, opts: RunOptions 
       continue;
     }
     if (!r.ok) {
-      out.push(r.inactive ? { accountId: r.id, skipped: r.reason } : { accountId: r.id, unreadable: r.reason });
+      out.push(r.inactive ? { accountId: r.id, skipped: r.reason, ...(named ? {} : { unnamed: true as const }) } : { accountId: r.id, unreadable: r.reason });
       continue;
     }
     const mode = capMode(r.snapshot.mode, opts.maxMode);
@@ -110,8 +125,11 @@ export async function runIntent(intent: Intent, deps: RunDeps, opts: RunOptions 
       out.push({ ...base, decision: d, preview: true, ...(pid ? { requests: engineRequests(d, intent, pid, now) } : { ticket: ticketOf(d, intent, now) }) });
       continue;
     }
-    const result = await executeDecision(d, { env: deps.env, kv: deps.kv, now: () => now, intent, account: r.account, client: deps.client, manual: deps.manual, staleSnapshotAgeMs: r.staleSnapshotAgeMs, maxMode: opts.maxMode });
-    out.push({ ...base, decision: d, result });
+    const redecide = redecider({ state: deps.state, kv: deps.kv, now: deps.now ?? Date.now }, { accountId: r.id, intent: async () => intent, mode: (stored) => capMode(stored, opts.maxMode) });
+    const result = await executeDecision(d, { env: deps.env, kv: deps.kv, now: () => now, intent, account: r.account, client: deps.client, manual: deps.manual, staleSnapshotAgeMs: r.staleSnapshotAgeMs, maxMode: opts.maxMode, redecide, ...(deps.origin ? { origin: deps.origin } : {}) });
+    // The decision of the outcome is the one that was sent (or, refused inside the lock, the fresh one that failed).
+    const sent = result.decision ?? d;
+    out.push({ ...base, decision: sent, ...(sent.accepted ? {} : { rejected: result.reasons }), result });
   }
   return out;
 }

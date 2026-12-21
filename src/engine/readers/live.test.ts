@@ -140,12 +140,12 @@ describe("readAccounts and approval use it", () => {
     const [prop] = await new ProposalStore(kv).list(NOW);
     // The owner pauses the desk before approving: the approval is refused with the failing check named.
     await settings(kv, { paused: true });
-    const paused = await approveEngineProposal(prop as never, { state: deps(kv, ENV), env: ENV, kv, client, now: () => NOW });
+    const paused = await approveEngineProposal(prop as never, { state: deps(kv, ENV), env: ENV, kv, client, now: () => NOW, mid: async () => 100_200 });
     expect(paused.status).toBe("refused");
     expect(paused.reasons[0]).toMatch(/^checks now failing: .*trading_state/);
     // Unpaused, it goes through on the same profile.
     await settings(kv, {});
-    const ok = await approveEngineProposal(prop as never, { state: deps(kv, ENV), env: ENV, kv, client, now: () => NOW });
+    const ok = await approveEngineProposal(prop as never, { state: deps(kv, ENV), env: ENV, kv, client, now: () => NOW, mid: async () => 100_200 });
     expect(ok.status).toBe("placed");
   });
 });

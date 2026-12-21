@@ -472,7 +472,7 @@ export async function runPlans(d: Pick<Desk, "ctx" | "inspect">, mids: Record<st
         const ids: string[] = [];
         const orders: Array<{ accountId: string; orderIds: string[] }> = [];
         const accounts = [...new Set([...states.flatMap((s) => s.pending.filter((t) => j.ticketIds.includes(t.id)).map(() => s.accountId)), ...(j.orders ?? []).map((o) => o.accountId)])];
-        await proposeOpen(ctx, { coin: j.coin, side: j.side, orderType: "market", entry, stop: j.stop, targets: j.targets, reason: `${j.reason} (chase re-price)`, setup: "chase", accounts, mode: "chase", chaseOf: j.id, sentIds: ids, sentOrders: orders, expiryMin: 30 });
+        await proposeOpen(ctx, { coin: j.coin, side: j.side, orderType: "limit", entry, stop: j.stop, targets: j.targets, reason: `${j.reason} (chase re-price)`, setup: "chase", accounts, mode: "chase", chaseOf: j.id, idSalt: `${j.id}#${(j.n ?? 0) + 1}`, sentIds: ids, sentOrders: orders, expiryMin: 30 });
         return { ticketIds: ids, orders };
       },
       wake: (key, reason, coin) => wakes.push({ tier: "soft", kind: "chase", key, reason, coin }),

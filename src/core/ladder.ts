@@ -82,7 +82,7 @@ export async function proprLadder(ctx: TradeCtx, raw: Record<string, unknown>): 
   const gate = entryGate(now, calendar(), { coin: x.symbol });
   const intent = ladderIntent(x, { mid: m.mid, szDecimals: m.szDecimals, atr1h: atr(bars) ?? null, blackout: gate.blackout }, accounts);
 
-  const outcomes = await runIntent(intent, engineDeps(ctx), { preview: x.dry_run });
+  const outcomes = await runIntent(intent, { ...engineDeps(ctx), origin: { agent: ctx.caller.name } }, { preview: x.dry_run });
   const answer: LadderAnswer = agentResponse(intent, outcomes, { preview: x.dry_run });
   if (x.dry_run) return answer;
 
@@ -91,19 +91,7 @@ export async function proprLadder(ctx: TradeCtx, raw: Record<string, unknown>): 
   const notes: string[] = [];
   for (const a of answer.accounts) {
     if (a.status !== "placed" || !a.plan) continue;
-    const entryIds = (a.result ?? []).filter((r) => r.role === "entry" && r.order_id).map((r) => r.order_id!);
-    const e = await settle(
-      ctx.journal.addSystemDraft({
-        kind: "trade_review",
-        title: `${x.symbol} ${x.side} ladder ${Math.min(...a.plan.rungs.map((r) => r.px))} to ${Math.max(...a.plan.rungs.map((r) => r.px))} (${a.label ?? a.accountId})`,
-        body: reviewBody(x, a, now),
-        raw: x.reason,
-        assets: [x.symbol],
-        tags: ["agent-ladder"],
-        linked_trades: entryIds,
-        source: `agent:${ctx.caller.name}`,
-      }),
-    );
+    const e = await settle(writeLadderDraft(ctx.journal, { symbol: x.symbol, side: x.side, reason: x.reason }, a, now, ctx.caller.name));
     if (e.ok) {
       a.journal_entry_id = e.value.id;
       answer.journal_entry_id ??= e.value.id;
@@ -119,7 +107,26 @@ export async function proprLadder(ctx: TradeCtx, raw: Record<string, unknown>): 
   return answer;
 }
 
-function reviewBody(x: LadderInput, a: AgentAccount, now: number): string {
+/** What a ladder's journal draft needs of the idea: the coin, the side and the caller's thesis. */
+export type LadderNote = { symbol: string; side: "long" | "short"; reason: string };
+
+/** The trade_review draft for one account whose ladder placed orders (the live ladder, or the owner's approval of one the
+ * agent API queued). Throws when the journal cannot write it; callers decide what that means. */
+export function writeLadderDraft(journal: Pick<TradeCtx["journal"], "addSystemDraft">, x: LadderNote, a: AgentAccount, now: number, caller: string) {
+  const entryIds = (a.result ?? []).filter((r) => r.role === "entry" && r.order_id).map((r) => r.order_id!);
+  return journal.addSystemDraft({
+    kind: "trade_review",
+    title: `${x.symbol} ${x.side} ladder ${Math.min(...a.plan!.rungs.map((r) => r.px))} to ${Math.max(...a.plan!.rungs.map((r) => r.px))} (${a.label ?? a.accountId})`,
+    body: reviewBody(x, a, now),
+    raw: x.reason,
+    assets: [x.symbol],
+    tags: ["agent-ladder"],
+    linked_trades: entryIds,
+    source: `agent:${caller}`,
+  });
+}
+
+function reviewBody(x: LadderNote, a: AgentAccount, now: number): string {
   const p = a.plan!;
   const rr = p.rr.length ? p.rr.map((r) => `${r.target} (${r.fromAvg}R from the average, ${r.fromWorst}R from the worst fill)`).join(", ") : "none set";
   const rows = p.rungs.map((r, i) => {
@@ -129,7 +136,7 @@ function reviewBody(x: LadderInput, a: AgentAccount, now: number): string {
   return [
     `**Thesis.** ${x.reason}`,
     "",
-    `Placed ${new Date(now).toISOString().slice(0, 16).replace("T", " ")} UTC on ${a.label ?? a.accountId}: ${p.rungs.length} post-only limit${p.rungs.length === 1 ? "" : "s"} ${x.side} ${x.symbol} from ${Math.max(...p.rungs.map((r) => r.px))} to ${Math.min(...p.rungs.map((r) => r.px))}, stop ${p.stop}, targets ${rr}.`,
+    `Placed ${new Date(now).toISOString().slice(0, 16).replace("T", " ")} UTC on ${a.label ?? a.accountId}: ${p.rungs.length} limit${p.rungs.length === 1 ? "" : "s"} ${x.side} ${x.symbol} from ${Math.max(...p.rungs.map((r) => r.px))} to ${Math.min(...p.rungs.map((r) => r.px))}, stop ${p.stop}, targets ${rr}.`,
     `Risk $${p.riskUsd} (${p.riskPct}% of equity) if every rung fills, $${p.worstLossUsd} with fees; ${p.qty} ${x.symbol} at an average ${p.avgEntry}, ${p.leverage}x.`,
     "",
     "| rung | price | qty | status | order |",

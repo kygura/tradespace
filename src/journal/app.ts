@@ -23,9 +23,11 @@ import { NO_RESEARCH, checkPlan, parsePlanInput, type Plan, type PlanChecks, typ
 import { stopValid } from "./plan-math.ts";
 import { applyStops, cooldownView, emptyCooldown, readCooldown, recordStopOuts, type CooldownDoc } from "./cooldown.ts";
 import { cleanDeskSettings, executorSettings } from "../feed.ts";
-import { PROPOSALS_KEY, ProposalStore, claimProposal, finishProposal, type Proposal } from "../exec/approvals.ts";
+import { PROPOSALS_KEY, ProposalStore, backToPending, claimProposal, finishProposal, type Proposal } from "../exec/approvals.ts";
 import { readModes } from "../engine/modes.ts";
 import { approveEngineProposal, orderClientOf, queueManualSend } from "../engine/approve.ts";
+import { agentResponse } from "../engine/index.ts";
+import { writeLadderDraft } from "../core/ladder.ts";
 import { liveDeps, type StateDeps } from "../engine/readers/accounts.ts";
 import type { OrderPort } from "../engine/executor.ts";
 import { hlMids } from "../sources/hyperliquid.ts";
@@ -643,6 +645,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const p = claimed.item;
       let out: Pick<Proposal, "status" | "reasons" | "result">;
       let execution: unknown = null;
+      let retry = false;
       try {
         if (p.source === "engine") {
           // An engine proposal: its intent is evaluated again on that account read fresh (or its last good snapshot),
@@ -664,6 +667,17 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
             });
             execution = a.execution;
             out = { status: a.status, reasons: a.reasons, ...(a.result ? { result: a.result } : {}) };
+            if (a.retryable) retry = true;
+            // An agent ladder the owner approved: the journal draft the live ladder writes (src/core/ladder.ts). The orders are
+            // out by now, so a journal failure changes nothing about the approval.
+            if (a.status === "placed" && p.origin?.agent && a.execution?.decision?.accepted) {
+              try {
+                const one = agentResponse(p.intent, [{ accountId: p.accountId, ...(p.label ? { label: p.label } : {}), mode: "auto", decision: a.execution.decision, result: a.execution }]).accounts[0];
+                if (one?.plan) await writeLadderDraft(new AgentJournal(journal.kv), { symbol: p.coin, side: p.side, reason: p.intent.reason }, one, Date.now(), p.origin.agent);
+              } catch (e) {
+                console.error(`approved agent ladder placed without a journal entry (${e instanceof Error ? e.message : String(e)}): ${p.accountId}`);
+              }
+            }
           }
         } else {
           // Queued by the scan's executor or the agent's ladder before the execution engine took over: its sizing and
@@ -673,7 +687,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       } catch (e) {
         out = { status: "failed", reasons: [`the approval run stopped: ${e instanceof Error ? e.message : String(e)}. Check the Propr account.`] };
       }
-      const done = await store.mutate((l) => finishProposal(l, id, out, Date.now()));
+      // Refused for a reason that is not about the trade (no live price): back to pending, to be approved again.
+      const done = await store.mutate((l) => (retry ? backToPending(l, id, out.reasons) : finishProposal(l, id, out, Date.now())));
       return json({ proposal: "error" in done ? null : done.item, execution });
     }
 

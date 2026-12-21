@@ -14,7 +14,12 @@ import type { Kv } from "../journal/store.ts";
 /** A pending item never outlives 4 hours. */
 export const PROPOSAL_MAX_MS = 4 * 3_600_000;
 
-export type ProposalStatus = "pending" | "sending" | "placed" | "failed" | "refused" | "rejected" | "expired";
+/** `superseded`: a newer idea for the same trade replaced it while it was pending. `unknown`: it was `sending` and nothing
+ * finished it (the process died mid-send): it may have been sent, so it is never put back to pending. */
+export type ProposalStatus = "pending" | "sending" | "placed" | "failed" | "refused" | "rejected" | "expired" | "superseded" | "unknown";
+
+/** A proposal still `sending` after this long was cut off. */
+export const SENDING_STALE_MS = 5 * 60_000;
 
 type ProposalBase = {
   id: string;
@@ -45,6 +50,8 @@ export type EngineProposal = ProposalBase & {
   sized: { legs: Array<{ price: number; qty: number; notionalUsd: number; riskUsd: number }>; stop: number; targets: number[]; qty: number; avgEntry: number; notionalUsd: number; riskUsd: number; riskPct: number; rr: number; leverage: number; setLeverage: number; warnings: string[] };
   /** The account's label, for the page. */
   label?: string;
+  /** Set when the agent API queued it: who, so the approval can write the journal draft the live ladder would have. */
+  origin?: { agent: string };
 };
 
 export type Proposal = ExecutorProposal | AgentProposal | EngineProposal;
@@ -55,7 +62,7 @@ export const ENGINE_SETUP = "engine";
 /** The setup an agent ladder is queued under: one pending agent ladder per account, coin and side. */
 export const AGENT_SETUP = "agent_ladder";
 
-export type ProposalInput = Pick<EngineProposal, "source" | "accountId" | "intent" | "sized" | "label"> & { ttlMs: number };
+export type ProposalInput = Pick<EngineProposal, "source" | "accountId" | "intent" | "sized" | "label" | "origin"> & { ttlMs: number };
 
 /** Kept: the newest this many items, pending or decided. */
 export const PROPOSALS_KEPT = 50;
@@ -65,20 +72,33 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const tradeOf = (x: ProposalInput) => ({ accountId: x.accountId, coin: x.intent.coin, side: x.intent.side, setup: x.intent.setup ?? ENGINE_SETUP });
 const sameTrade = (p: Proposal, t: ReturnType<typeof tradeOf>) => p.accountId === t.accountId && p.coin === t.coin && p.side === t.side && p.setup === t.setup;
 
-/** Pending items past their expiry read as expired. */
+/** Pending items past their expiry read as expired; items stuck in `sending` read as `unknown` (see ProposalStatus). */
 export function withExpiry(list: Proposal[], now: number): Proposal[] {
-  return list.map((p) => (p.status === "pending" && Date.parse(p.expires) <= now ? { ...p, status: "expired", decidedAt: p.expires } : p));
+  return list.map((p) => {
+    if (p.status === "pending" && Date.parse(p.expires) <= now) return { ...p, status: "expired", decidedAt: p.expires };
+    if (p.status === "sending" && p.decidedAt && Date.parse(p.decidedAt) + SENDING_STALE_MS <= now)
+      return { ...p, status: "unknown", decidedAt: iso(now), reasons: ["unknown outcome: the approval started and never finished (the server stopped mid-send?). It may have been sent: check the Propr account before resubmitting"] };
+    return p;
+  });
 }
 
-/** Adds a pending proposal, unless the same trade (account, coin, side, setup) is already pending: then that one. */
+/** The parts of an intent that make it a different trade to approve: where it enters, where it stops, what it targets and
+ * how much it may risk. The words (reason, trigger) and the market read do not. */
+const ideaOf = (i: Intent) => JSON.stringify([i.orderType ?? "limit", i.entry ?? null, (i.ladder ?? []).map((l) => [l.price, l.weight]), i.stop, i.targets, i.riskCap ?? null, i.riskScale ?? null, i.maxLeverage ?? null, i.regimeMaxLeverage ?? null]);
+
+/** Adds a pending proposal. The same trade (account, coin, side, setup) already pending: an identical idea is that one;
+ * a different idea replaces it (the old one is marked superseded), so the owner never approves old numbers. One that is
+ * already `sending` is never touched. */
 export function addProposal(list: Proposal[], x: ProposalInput, now: number, id: string): { list: Proposal[]; item: Proposal; existing: boolean } {
   const cur = withExpiry(list, now);
   const t = tradeOf(x);
   const open = cur.find((p) => p.status === "pending" && sameTrade(p, t));
-  if (open) return { list: cur, item: open, existing: true };
+  if (open && open.source === "engine" && ideaOf(open.intent) === ideaOf(x.intent)) return { list: cur, item: open, existing: true };
+  if (open && open.source !== "engine") return { list: cur, item: open, existing: true };
   const head = { id, created: iso(now), expires: iso(now + x.ttlMs), ...t, status: "pending" as const, decidedAt: null, reasons: [] };
-  const item: Proposal = { ...head, source: "engine", intent: x.intent, sized: x.sized, ...(x.label ? { label: x.label } : {}) };
-  return { list: [item, ...cur].slice(0, PROPOSALS_KEPT), item, existing: false };
+  const item: Proposal = { ...head, source: "engine", intent: x.intent, sized: x.sized, ...(x.label ? { label: x.label } : {}), ...(x.origin ? { origin: x.origin } : {}) };
+  const rest = open ? cur.map((p) => (p === open ? ({ ...p, status: "superseded", decidedAt: iso(now), reasons: [`replaced by a newer proposal (${id}) for the same trade with different numbers`] } as Proposal) : p)) : cur;
+  return { list: [item, ...rest].slice(0, PROPOSALS_KEPT), item, existing: false };
 }
 
 /** Moves a pending item to `to` (approve: "sending"; reject: "rejected"). A string is why it cannot be. */
@@ -96,6 +116,13 @@ export function claimProposal(list: Proposal[], id: string, to: "sending" | "rej
 export function finishProposal(list: Proposal[], id: string, out: Pick<Proposal, "status" | "reasons" | "result">, now: number): { list: Proposal[]; item: Proposal | null } {
   let item: Proposal | null = null;
   const next = list.map((x) => (x.id === id ? (item = { ...x, ...out, decidedAt: iso(now) } as Proposal) : x));
+  return { list: next, item };
+}
+
+/** A `sending` item whose approval was refused for a reason that is not about the trade goes back to pending, with the reason. */
+export function backToPending(list: Proposal[], id: string, reasons: string[]): { list: Proposal[]; item: Proposal | null } {
+  let item: Proposal | null = null;
+  const next = list.map((x) => (x.id === id && x.status === "sending" ? (item = { ...x, status: "pending", decidedAt: null, reasons } as Proposal) : x));
   return { list: next, item };
 }
 

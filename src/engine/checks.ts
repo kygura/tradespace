@@ -10,7 +10,8 @@
 // loss, week, cooldown and probation locks are src/guard/propr-guard.ts locksFor, which cannot be imported without
 // pulling in the Propr client, the account lock and the store; they are re-expressed below from the snapshot.
 import { localHHMM } from "../core/risk.ts";
-import { maxLeverageForStop } from "../desk/risk.ts";
+import { maxLeverageForStop, qtyDecimals } from "../desk/risk.ts";
+import { roundPx } from "../exec/guards.ts";
 import { DAY, MAJORS } from "../journal/firms.ts";
 import { entryStateReasons } from "../orders/state.ts";
 import { floorRoom } from "../orders/sizing.ts";
@@ -145,18 +146,31 @@ export const entryOrderType: Check = ({ intent: i, profile: p }) => {
   return { ...res("entry_order_type", true, market ? `market entry allowed${pref ? "; limit is preferred" : ""}` : "limit entry (preferred)", null, null, p.api ? "api" : undefined), ...(note ? { note } : {}) };
 };
 
+/** How far through the mid a limit entry may sit, in % of the mid: a limit at the touch (a chase, a take at the current
+ * price) is allowed, one clearly through it (it would fill at once as a taker) is not. The old desk allowed the same
+ * 0.05% (git show ad1837b:src/desk/tools.ts, entryReasons). */
+export const ENTRY_THROUGH_MID_PCT = 0.05;
+
+/** How far a limit price sits through the mid in %, positive when through (a long above the mid, a short below it). */
+export const throughMidPct = (side: "long" | "short", px: number, mid: number): number => ((side === "long" ? px - mid : mid - px) / mid) * 100;
+
 export const entryDistance: Check = ({ intent: i, profile: p }) => {
   const mid = i.market?.mid;
-  const legs = rawLegs(i);
+  const raw = rawLegs(i);
   if (i.orderType === "market") return na("entry_distance", "market entry fills at the mid");
-  if (!(mid != null && mid > 0) || !legs) return res("entry_distance", false, "needs the mid price to see whether rungs rest");
-  const crossing = legs.filter((l) => (i.side === "long" ? l.price >= mid : l.price <= mid));
+  if (!(mid != null && mid > 0) || !raw) return res("entry_distance", false, "needs the mid price to see whether rungs rest");
+  // The price that goes out is the rung rounded to the venue's tick (roundPx, as the sizing does): judge that one, so the
+  // rounding can never carry a rung past the tolerance unseen.
+  const sz = i.market?.szDecimals ?? qtyDecimals(i.coin, raw.reduce((t, l) => t + l.price, 0) / raw.length);
+  const legs = raw.map((l) => ({ ...l, price: roundPx(l.price, sz) }));
+  // 1e-9: the through-figure is a float quotient, a rung exactly at the tolerance is inside it.
+  const crossing = legs.filter((l) => throughMidPct(i.side, l.price, mid) > ENTRY_THROUGH_MID_PCT + 1e-9);
   const away = Math.min(...legs.map((l) => (Math.abs(mid - l.price) / mid) * 100));
   const lim = p.desk?.maxEntryAwayPct;
   const bad: string[] = [];
-  if (crossing.length) bad.push(`${crossing.length} rung${crossing.length === 1 ? "" : "s"} (${crossing.map((l) => l.price).join(", ")}) would cross the mid ${num(mid)}: limit entries must rest (api, desk)`);
+  if (crossing.length) bad.push(`${crossing.length} rung${crossing.length === 1 ? "" : "s"} (${crossing.map((l) => l.price).join(", ")}) ${crossing.length === 1 ? "is" : "are"} more than ${ENTRY_THROUGH_MID_PCT}% through the mid ${num(mid)}: it would fill at once as a taker, use a price that rests or a market order (api, desk)`);
   if (lim != null && away > lim) bad.push(`nearest rung ${away.toFixed(1)}% from the mid, over ${lim}% (desk: too far to be a plan for today)`);
-  return res("entry_distance", !bad.length, bad.join("; ") || `nearest rung ${away.toFixed(2)}% from the mid, all rungs rest`, lim ?? null, +away.toFixed(4), lim != null ? "desk" : undefined);
+  return res("entry_distance", !bad.length, bad.join("; ") || `nearest rung ${away.toFixed(2)}% from the mid, none more than ${ENTRY_THROUGH_MID_PCT}% through it`, lim ?? null, +away.toFixed(4), lim != null ? "desk" : undefined);
 };
 
 export const entryDrift: Check = ({ intent: i, profile: p }) => {

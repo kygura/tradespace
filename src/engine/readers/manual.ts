@@ -7,6 +7,7 @@ import { dayStart } from "../../desk/risk.ts";
 import type { DeskAccount } from "../../desk/types.ts";
 import { weekStartMs } from "../../guard/propr-guard.ts";
 import type { Kv } from "../../journal/store.ts";
+import { liveOutside, outsideKey } from "../outside.ts";
 import type { AccountMode, AccountSnapshot } from "../types.ts";
 import { firmOf, floorsOf, planOf } from "./profile.ts";
 
@@ -25,9 +26,14 @@ export async function readManualSnapshot(a: DeskAccount, o: { kv: Kv | null; mod
   const closed = (L?.closed ?? []).map((c) => ({ coin: String(c.coin).toUpperCase(), pnl: c.pnl, at: Date.parse(c.closedAt) })).filter((c) => fin(c.pnl) && Number.isFinite(c.at));
   const realisedPnlToday = closed.filter((c) => c.at >= dayMs).reduce((s, c) => s + c.pnl, 0);
   const weekStartBalance = b.balance - closed.filter((c) => c.at >= weekStartMs(now)).reduce((s, c) => s + c.pnl, 0);
-  const open = (L?.pending ?? []).filter((t) => t.status === "sent" && t.intent.kind === "open");
+  // Tickets sent outside the desk process (the agent API, an approval) are in a record of their own (outside.ts); the ledger's
+  // own copy of a ticket (the owner filled it there) wins.
+  const outside = o.kv ? liveOutside(await o.kv.get(outsideKey(a.id)).catch(() => null), now) : [];
+  const known = new Set([...(L?.pending ?? []), ...(L?.history ?? [])].map((t) => t.id).concat((L?.positions ?? []).map((p) => String(p.ticketId ?? ""))));
+  const extra = outside.filter((t) => !known.has(t.id));
+  const open = [...(L?.pending ?? []), ...extra].filter((t) => t.status === "sent" && t.intent.kind === "open");
   const risk = (t: (typeof open)[number]) => (fin(t.riskUsd) ? t.riskUsd : t.intent.kind === "open" && fin(t.qty) ? t.qty * Math.abs(t.intent.entry - t.intent.stop) : Infinity);
-  const ids = new Set([...(L?.pending ?? []), ...(L?.history ?? [])].filter((t) => t.intent.kind === "open" && (t.status === "sent" || t.status === "filled") && Date.parse(t.createdAt) >= dayMs).map((t) => t.id));
+  const ids = new Set([...(L?.pending ?? []), ...extra, ...(L?.history ?? [])].filter((t) => t.intent.kind === "open" && (t.status === "sent" || t.status === "filled") && Date.parse(t.createdAt) >= dayMs).map((t) => t.id));
   const fl = floorsOf(a, dayStartBalance);
   return {
     id: a.id,

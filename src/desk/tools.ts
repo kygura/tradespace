@@ -12,7 +12,7 @@ import type { Broker, BrokerResult, TicketBook } from "./broker.ts";
 import type { LedgerState } from "./ledger.ts";
 import { pathStatus, pathText, type PathOpts } from "./path.ts";
 import { roomText } from "./prompt.ts";
-import { checkIntent, room } from "./risk.ts";
+import { checkIntent, qtyDecimals, room } from "./risk.ts";
 import type { AccountState, DeskAccount, Intent, Side, Ticket } from "./types.ts";
 import { setupEntry, sourceOf, statusOf, type SetupEntry } from "./setups.ts";
 import type { CalEvent } from "../intel/events.ts";
@@ -26,7 +26,7 @@ import type { AccountMode, Intent as EngineIntent } from "../engine/types.ts";
 import { assessEntry, type QualityCfg } from "./quality.ts";
 import { atR, breakevenError, planForPosition, planForTicket, type BreakevenStore } from "./breakeven.ts";
 import { cancelGrounds, parseVerdict, reviewInput, verifyGrounds, type CancelGrounds } from "./cancel.ts";
-import { chasePrice, type ChaseCfg, type ChaseStore } from "./chase.ts";
+import { chaseEntry, DEFAULT_CHASE, type ChaseCfg, type ChaseStore } from "./chase.ts";
 import { DECLINE_CHECKS, JUDGMENT_CHECKS, type DeclineCheck, type DutyRun } from "./duties.ts";
 import { parseBias } from "./levels.ts";
 import { planReclaim } from "./reclaim.ts";
@@ -148,7 +148,7 @@ function makeTicket(accountId: string, intent: Intent, now: number, ttlMin: numb
 
 const line = (a: DeskAccount, res: BrokerResult) => `${a.id}: ${res.status} ${res.detail}`;
 
-export interface OpenIn { coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; reason: string; setup?: string; expiryMin?: number; accounts?: string[]; trigger?: string; invalidation?: string; ladder?: { price: number; qtyFrac: number }[]; riskScale?: number; level?: number; breakevenAt?: number; mode?: "level" | "chase"; /** a chase re-price: skips the level anchoring */ chaseOf?: string; /** filled with the ids of the tickets sent */ sentIds?: string[]; /** filled with every own order a Propr account took, for a chase to withdraw by id */ sentOrders?: Array<{ accountId: string; orderIds: string[] }>; /** a cap on the risk per account (a setup's own maxRiskPct): the engine only ever sizes under it */ riskCap?: { pct?: number; usd?: number }; /** holds every account's stored mode to this (auto becomes approve): the inbox's "auto without a fresh read" */ maxMode?: AccountMode }
+export interface OpenIn { coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; reason: string; setup?: string; expiryMin?: number; accounts?: string[]; trigger?: string; invalidation?: string; ladder?: { price: number; qtyFrac: number }[]; riskScale?: number; level?: number; breakevenAt?: number; mode?: "level" | "chase"; /** a chase re-price: skips the level anchoring */ chaseOf?: string; /** a chase re-price: folded into its order ids so it is not mistaken for a repeat of the withdrawn order */ idSalt?: string; /** filled with the ids of the tickets sent */ sentIds?: string[]; /** filled with every own order a Propr account took, for a chase to withdraw by id */ sentOrders?: Array<{ accountId: string; orderIds: string[] }>; /** a cap on the risk per account (a setup's own maxRiskPct): the engine only ever sizes under it */ riskCap?: { pct?: number; usd?: number }; /** holds every account's stored mode to this (auto becomes approve): the inbox's "auto without a fresh read" */ maxMode?: AccountMode }
 
 const SENT = new Set(["placed", "ticketed", "proposed"]);
 
@@ -187,9 +187,10 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
     const w = await gateFor(ctx, coin, await ctx.market.radar().catch(() => null));
     if (!w.windows.active.length) return refuse("a chase needs a catalyst: no session, event or outlier window is open now", 0);
   }
-  // A chase is a market entry: a limit at the touch is through the mid, which the engine refuses (it would fill at once).
-  const orderType: "limit" | "market" = chase || x.chaseOf ? "market" : x.orderType;
-  let entry = chase ? chasePrice(x.side, mid, ctx.chaseCfg!.slipPct) : x.orderType === "market" ? mid : x.entry;
+  // A chase is a limit at the touch (the mid, a little through it, as far as the engine allows), re-priced every poll.
+  const orderType: "limit" | "market" = chase || x.chaseOf ? "limit" : x.orderType;
+  const sz = ctx.market.sizeDecimals?.(coin) ?? qtyDecimals(coin, mid);
+  let entry = chase || x.chaseOf ? chaseEntry(x.side, mid, ctx.chaseCfg?.slipPct ?? DEFAULT_CHASE.slipPct, sz) : x.orderType === "market" ? mid : x.entry;
   if (!(entry && entry > 0)) return refuse("a limit needs an entry price", 0);
   const bars = await ctx.market.candles(coin, "1h", 48).catch(() => [] as Bar[]);
   const radar = await ctx.market.radar().catch(() => null);
@@ -221,6 +222,7 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
     trigger: x.trigger ?? x.reason, invalidation: x.invalidation ?? `${x.side === "long" ? "a trade below" : "a trade above"} the stop ${x.stop}`,
     ...(scale != null && scale < 1 ? { riskScale: scale } : {}),
     ...(x.riskCap ? { riskCap: x.riskCap } : {}),
+    ...(x.idSalt ? { idSalt: x.idSalt } : {}),
     quality: { ...(q?.ok && q.confidence ? { confidence: q.confidence.score } : {}), ...(rung ? { rung: rung.rung } : {}), ...(q?.ok && q.level ? { level: q.level.px } : {}) },
     market: { mid, ...(atr1h != null ? { atr1h } : {}), ...(ctx.market.sizeDecimals?.(coin) != null ? { szDecimals: ctx.market.sizeDecimals(coin)! } : {}), blackout: gate.blackout },
   });
@@ -242,6 +244,8 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   const out: string[] = [];
   const outcomes: AccountOutcome[] = [...skipped];
   const sentIds: string[] = x.sentIds ?? [];
+  // The Propr orders this entry took (entry first): a chase withdraws exactly these by id, so they are always collected.
+  const sentOrders: Array<{ accountId: string; orderIds: string[] }> = x.sentOrders ?? [];
   let sent = 0;
   let firstIntent: EngineIntent | null = null;
   for (const g of groups.values()) {
@@ -270,7 +274,7 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
         const beAt = x.breakevenAt ?? (ctx.breakevenR ? atR(x.side, entry, x.stop, ctx.breakevenR) : null);
         if (beAt != null && ctx.breakevens && !ctx.dry) ctx.breakevens.add(planForTicket({ id: r.ticketId }, coin, x.side, beAt));
       }
-      if (r.orderIds?.length && x.sentOrders) x.sentOrders.push({ accountId: o.accountId, orderIds: entriesFirst(r.rows, r.orderIds) });
+      if (r.orderIds?.length) sentOrders.push({ accountId: o.accountId, orderIds: entriesFirst(r.rows, r.orderIds) });
     }
   }
   if (skipped.length && firstIntent) logged.push(...setupsOf(firstIntent, skipped, { now, accounts: ctx.accounts }));
@@ -279,8 +283,8 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   if (sent) ctx.duties?.entered.add(coin);
   if (chase && sent) {
     const c = ctx.chaseCfg!;
-    if (ctx.dry || !ctx.chases) out.push(`chase: market entry at the touch ${entry}; live, it would re-price every poll until filled, ${c.maxPct}% from here or ${c.maxMin}m (dry: not re-priced)`);
-    else ctx.chases.add({ id: sentIds[0] ?? `chase-${coin}-${now}`, coin, side: x.side, stop: x.stop, targets: x.targets, reason: x.reason, firstPx: entry, startedAt: now, ticketIds: sentIds, px: entry, ...(x.sentOrders?.length ? { orders: x.sentOrders } : {}) });
+    if (ctx.dry || !ctx.chases) out.push(`chase: limit at the touch ${entry}; live, it would re-price every poll until filled, ${c.maxPct}% from here or ${c.maxMin}m (dry: not re-priced)`);
+    else ctx.chases.add({ id: sentIds[0] ?? `chase-${coin}-${now}`, coin, side: x.side, stop: x.stop, targets: x.targets, reason: x.reason, firstPx: entry, startedAt: now, ticketIds: sentIds, px: entry, ...(sentOrders.length ? { orders: sentOrders } : {}) });
   }
   ctx.journal(`PROPOSE ${x.side} ${coin} ${orderType} ${r(entry)} stop ${x.stop} tp ${x.targets.join("/")}: ${out.join(" || ")}`);
   await flush();

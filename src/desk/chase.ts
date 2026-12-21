@@ -9,6 +9,8 @@
 // entry cannot be cancelled it has probably filled: the chase ends and leaves the stop and the targets alone. In dry mode
 // nothing is placed, so a chase is proposed once and the re-pricing is described in its warning, not run.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { roundPx } from "../exec/guards.ts";
+import { ENTRY_THROUGH_MID_PCT, throughMidPct } from "../engine/checks.ts";
 import type { AccountState, Intent, Side } from "./types.ts";
 
 const MIN = 60_000;
@@ -20,13 +22,28 @@ type Env = Record<string, string | undefined>;
 export function chaseConfig(env: Env, parseTf: (s: string) => number | null): ChaseCfg {
   const n = (k: string, d: number, lo: number, hi: number) => { const v = Number(env[k]?.trim()); return env[k]?.trim() && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
   const tf = env.DESK_CHASE_MAX_TIME?.trim() ? parseTf(env.DESK_CHASE_MAX_TIME) : null;
-  return { slipPct: n("DESK_CHASE_SLIP_PCT", DEFAULT_CHASE.slipPct, 0, 0.5), maxPct: n("DESK_CHASE_MAX_PCT", DEFAULT_CHASE.maxPct, 0.05, 3), maxMin: tf != null ? Math.min(240, Math.max(5, tf)) : DEFAULT_CHASE.maxMin };
+  // The limit sits at the touch, never further through the mid than the engine allows (entry_distance): a larger setting is held to that.
+  return { slipPct: n("DESK_CHASE_SLIP_PCT", DEFAULT_CHASE.slipPct, 0, ENTRY_THROUGH_MID_PCT), maxPct: n("DESK_CHASE_MAX_PCT", DEFAULT_CHASE.maxPct, 0.05, 3), maxMin: tf != null ? Math.min(240, Math.max(5, tf)) : DEFAULT_CHASE.maxMin };
 }
 
 /** The chase limit: the mid, slipPct through it on the marketable side. */
 export const chasePrice = (side: Side, mid: number, slipPct: number) => +(mid * (1 + (side === "long" ? 1 : -1) * (slipPct / 100))).toPrecision(6);
 
-export interface ChaseJob { id: string; coin: string; side: Side; stop: number; targets: number[]; reason: string; firstPx: number; startedAt: number; ticketIds: string[]; px: number;
+/** The limit price a chase sends: the touch (the mid, slipPct through it), at most the engine's tolerance through the mid, and
+ * rounded to the venue's tick the way the engine rounds it, stepping back toward the mid when the rounding would carry it over. */
+export function chaseEntry(side: Side, mid: number, slipPct: number, szDecimals: number): number {
+  let slip = Math.min(slipPct, ENTRY_THROUGH_MID_PCT);
+  for (let k = 0; k < 40; k++) {
+    const px = roundPx(chasePrice(side, mid, slip), szDecimals);
+    if (throughMidPct(side, px, mid) <= ENTRY_THROUGH_MID_PCT + 1e-9) return px;
+    slip *= 0.8;
+  }
+  return roundPx(mid, szDecimals);
+}
+
+export interface ChaseJob { id: string;
+  /** How many times it has been re-priced: each re-price's orders carry it in their ids (Intent.idSalt). */
+  n?: number; coin: string; side: Side; stop: number; targets: number[]; reason: string; firstPx: number; startedAt: number; ticketIds: string[]; px: number;
   /** A Propr account's own orders for this chase (entry first), by desk account id. */
   orders?: Array<{ accountId: string; orderIds: string[] }> }
 export interface ChaseStore { all(): ChaseJob[]; add(j: ChaseJob): void; remove(id: string): void }
@@ -104,7 +121,7 @@ export async function runChases(d: ChaseDeps, states: AccountState[], mids: Reco
       const re = await d.repropose(j, s.to).catch(() => ({ ticketIds: [] as string[], orders: [] as NonNullable<ChaseJob["orders"]> }));
       const ids = re.ticketIds;
       if (!ids.length && !re.orders.length) { d.store.remove(j.id); d.journal(`CHASE ended ${tag}: the re-priced entry at ${s.to} was refused`); d.wake(`chase:${j.id}`, `chase ended (re-price refused): ${j.coin} ${j.side}`, j.coin); continue; }
-      d.store.add({ ...j, ticketIds: ids, px: s.to, ...(re.orders.length ? { orders: re.orders } : { orders: undefined }) });
+      d.store.add({ ...j, n: (j.n ?? 0) + 1, ticketIds: ids, px: s.to, ...(re.orders.length ? { orders: re.orders } : { orders: undefined }) });
       d.journal(`CHASE re-priced ${tag}: ${j.px} -> ${s.to} (mid ${mids[j.coin]})`);
     }
   }

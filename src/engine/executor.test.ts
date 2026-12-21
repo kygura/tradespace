@@ -461,7 +461,8 @@ describe("a fresh read, or the last good one", () => {
 
     p.st.down = true;
     const later = NOW + 20 * 60_000; // a new id bucket
-    const stale = await runIntent(intent(), { ...deps, now: () => later });
+    // Another coin: the BTC order this process sent since that snapshot is counted on top of it (see the next test).
+    const stale = await runIntent(intent({ coin: "ETH", entry: 3_000, stop: 2_900, targets: [3_300], market: { mid: 3_001, atr1h: 20, szDecimals: 4 } }), { ...deps, now: () => later });
     expect(stale[0]!.result).toMatchObject({ status: "placed", staleSnapshotAgeMs: 20 * 60_000 });
     expect(f.calls.create).toHaveLength(2);
     const log = await readLog(kv);
@@ -504,7 +505,7 @@ describe("approving an engine proposal", () => {
     const f = fakeClient();
     const r = await executeDecision(decide(), { env: LIVE, kv, now: () => NOW, intent: intent(), account: proprAcct(), client: f.client });
     const [prop] = await new ProposalStore(kv).list(NOW);
-    return { kv, f, prop: prop as Extract<typeof prop, { source: "engine" }>, p, r, deps: { state: stateDeps(kv, p.src), env: LIVE, kv, client: f.client, now: () => NOW } };
+    return { kv, f, prop: prop as Extract<typeof prop, { source: "engine" }>, p, r, deps: { state: stateDeps(kv, p.src), env: LIVE, kv, client: f.client, now: () => NOW, mid: async () => 100_200 } };
   };
   test("evaluates again on the fresh account and sends as auto, whatever the stored mode", async () => {
     const { prop, deps, f } = await queued();
@@ -552,7 +553,7 @@ describe("approving an engine proposal", () => {
       await setMode(kv, NOW, ID, "approve");
       const f = fakeClient();
       const accounts = [proprAcct(), proprAcct({ id: ID2, proprAccountId: PID2, label: "Propr 10K Classic (exec0002)" })];
-      const deps = { state: stateDeps(kv, src, accounts), env: LIVE, kv, client: f.client, now: () => NOW };
+      const deps = { state: stateDeps(kv, src, accounts), env: LIVE, kv, client: f.client, now: () => NOW, mid: async () => 100_200 };
       // Proposed while the other account was flat; approved later with its short open.
       await executeDecision(decide(), { env: LIVE, kv, now: () => NOW, intent: intent(), account: proprAcct(), client: f.client });
       const [prop] = await new ProposalStore(kv).list(NOW);

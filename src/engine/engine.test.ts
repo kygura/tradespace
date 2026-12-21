@@ -1,5 +1,6 @@
 // The execution engine (src/engine): sizing math, every check, tightest-limit-wins, full failure lists, per-account sizes.
 import { describe, expect, test } from "bun:test";
+import { ENTRY_THROUGH_MID_PCT } from "./checks.ts";
 import { evaluate, evaluateAll, defaultProfile, sizeIntent, tightest, wonBy, ALL_CHECKS, CHECKS, runChecks, positionSizeCap, leverageCap, maxRiskPerTrade, openRiskCap } from "./index.ts";
 import type { AccountSnapshot, CheckResult, Decision, Intent, RiskProfile } from "./index.ts";
 
@@ -230,6 +231,22 @@ describe("each check, pass and fail", () => {
   test("entry_distance: rungs must rest and not be a wish", () => {
     expect(fails(run({ entry: 100_300 }), "entry_distance")).toBe(true); // through the mid
     expect(fails(run({ entry: 96_000, stop: 94_000, targets: [102_000] }), "entry_distance")).toBe(true); // 4.2% away over 4%
+  });
+  test("entry_distance: a limit at the current price, or up to 0.05% through it, is allowed; clearly through is not", () => {
+    // mid 100_200 in this file's intent
+    expect(fails(run({ entry: 100_200 }), "entry_distance")).toBe(false); // exactly the mid: a routine take
+    expect(fails(run({ entry: 100_250 }), "entry_distance")).toBe(false); // 0.0499% through
+    expect(fails(run({ entry: 100_260 }), "entry_distance")).toBe(true); // 0.0599% through
+    expect(fails(run({ side: "short", entry: 100_200, stop: 101_700, targets: [95_000] }), "entry_distance")).toBe(false);
+    expect(fails(run({ side: "short", entry: 100_150, stop: 101_700, targets: [95_000] }), "entry_distance")).toBe(false); // 0.0499% through
+    expect(fails(run({ side: "short", entry: 100_140, stop: 101_700, targets: [95_000] }), "entry_distance")).toBe(true);
+    expect(ENTRY_THROUGH_MID_PCT).toBe(0.05);
+  });
+  test("entry_distance: the tick rounding is judged too, so it cannot carry a rung past the tolerance", () => {
+    // mid 1.00006: 1.00056 is inside 0.05% raw, but goes out as 1.0006 (0.054% through)
+    const xrp = { coin: "XRP", entry: 1.00056, stop: 0.95, targets: [1.1], market: { mid: 1.00006, atr1h: 0.02, szDecimals: 0 } };
+    expect(fails(run(xrp), "entry_distance")).toBe(true);
+    expect(fails(run({ ...xrp, entry: 1.00052 }), "entry_distance")).toBe(false);
   });
   test("entry_drift: the price has run from the scan (limit entries only)", () => {
     expect(fails(run({ scanEntry: 99_000 }), "entry_drift")).toBe(true); // 1200 / 600 = 2 ATR over 0.3

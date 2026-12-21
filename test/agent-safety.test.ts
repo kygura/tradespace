@@ -122,7 +122,7 @@ const dogeLadder = (over: Record<string, unknown> = {}) => btcLadder({ symbol: "
 const toolCall = (id: number, name: string, args: Record<string, unknown>) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
 
 const restingBtc = [
-  { orderId: "E1", type: "limit", reduceOnly: false, status: "open", base: "BTC", positionSide: "long", price: "84000", quantity: "0.01", orderGroupId: "G1" },
+  { orderId: "E1", type: "limit", intentId: "0123456789AGT0000000000000", reduceOnly: false, status: "open", base: "BTC", positionSide: "long", price: "84000", quantity: "0.01", orderGroupId: "G1" },
   { orderId: "S1", type: "stop_market", reduceOnly: true, status: "open", base: "BTC", positionSide: "long", triggerPrice: "83000", quantity: "0.01", orderGroupId: "G1" },
 ];
 const ethPosition = [{ positionId: "P1", base: "ETH", positionSide: "long", quantity: "1", entryPrice: "3000", markPrice: "3000", status: "open" }];
@@ -475,7 +475,7 @@ describe("idempotent ids", () => {
 });
 
 describe("session-end sweep", () => {
-  const entry = (id: string, base: string) => ({ orderId: id, type: "limit", reduceOnly: false, status: "open", base, positionSide: "long", price: "1", quantity: "1", orderGroupId: `G-${id}` });
+  const entry = (id: string, base: string) => ({ orderId: id, type: "limit", intentId: "0123456789AGT0000000000000", reduceOnly: false, status: "open", base, positionSide: "long", price: "1", quantity: "1", orderGroupId: `G-${id}` });
   test("a failed cancel leaves the day unswept: the next run tries again, and the note is written once", async () => {
     let down = true;
     const net = fakeVenue({ orders: [entry("E1", "BTC"), entry("E2", "SOL"), ethStop], positions: ethPosition, failCancel: (id) => down && id === "E2" });
@@ -631,7 +631,14 @@ describe("one agent call reaches every active account, each sized to its own bal
         const b = path.includes("BIG") ? "100000" : "25000";
         return new Response(JSON.stringify({ balance: b, marginBalance: b, totalUnrealizedPnl: "0" }), { status: 200, headers: { "content-type": "application/json" } });
       }
-      return inner(input, init);
+      // The venue's order list is one for all accounts; each account reads back only its own.
+      const res = await inner(input, init);
+      if (/\/accounts\/[^/]+\/orders$/.test(path) && (init?.method ?? "GET") === "GET") {
+        const id = decodeURIComponent(path.split("/accounts/")[1]!.split("/")[0]!);
+        const body = (await res.clone().json()) as { data?: Array<{ accountId?: string }> };
+        if (Array.isArray(body.data)) return new Response(JSON.stringify({ ...body, data: body.data.filter((o) => !o.accountId || o.accountId === id) }), { status: res.status, headers: { "content-type": "application/json" } });
+      }
+      return res;
     }) as typeof fetch;
   }
 

@@ -347,7 +347,7 @@ describe("REST /api/v1", () => {
   });
   test("cancel keeps an open position's stop; close is reduce-only at market", async () => {
     const orders = [
-      { orderId: "E1", type: "limit", reduceOnly: false, status: "open", base: "BTC", positionSide: "long", price: "84000", quantity: "0.01", orderGroupId: "G1" },
+      { orderId: "E1", type: "limit", intentId: "0123456789AGT0000000000000", reduceOnly: false, status: "open", base: "BTC", positionSide: "long", price: "84000", quantity: "0.01", orderGroupId: "G1" },
       { orderId: "S1", type: "stop_market", reduceOnly: true, status: "open", base: "BTC", positionSide: "long", triggerPrice: "83000", quantity: "0.02", orderGroupId: "G1" },
     ];
     const positions = [{ positionId: "P1", base: "BTC", positionSide: "long", quantity: "0.02", entryPrice: "85000", markPrice: "85500", status: "open" }];
@@ -362,8 +362,23 @@ describe("REST /api/v1", () => {
     expect(close.status).toBe("dry_run");
     expect(close.request).toMatchObject({ type: "market", side: "sell", reduceOnly: true, closePosition: true, quantity: "0.02" });
   });
+  test("session-end cron: an order the owner placed by hand is never cancelled; the engine's, the agent's and the old executor's are", async () => {
+    const e = (orderId: string, intentId: string | undefined) => ({ orderId, ...(intentId ? { intentId } : {}), type: "limit", reduceOnly: false, status: "open", base: "BTC", positionSide: "long", price: "84000", quantity: "0.01", orderGroupId: `G-${orderId}` });
+    const orders = [
+      e("MINE-NOID", undefined),
+      e("MINE-ULID", "01HZZZZZZZZZZZZZZZZZZZZZZZ".slice(0, 26)),
+      e("ENG", "0123456789ENG0000000000000"),
+      e("AGT", "0123456789AGT0000000000000"),
+      e("PRX", "0123456789PRX0000000000000"),
+    ];
+    const net = fakeNet({ orders, positions: [] });
+    const { app } = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true", PROPR_ACCOUNT_ID: "urn:prp-account:T", SESSION_END: "09:00", CRON_SECRET: "cs" }, net);
+    const r = (await (await app(new Request("https://desk.example/api/server?__path=/api/cron/session-end", { headers: { authorization: "Bearer cs" } }))).json()) as { status: string; cancelled: string[] };
+    expect(r.status).toBe("swept");
+    expect([...r.cancelled].sort()).toEqual(["AGT", "ENG", "PRX"]);
+  });
   test("session-end cron: after SESSION_END, once a day, cancels unfilled entries and flags open positions", async () => {
-    const orders = [{ orderId: "E1", type: "limit", reduceOnly: false, status: "open", base: "BTC", positionSide: "long", price: "84000", quantity: "0.01", orderGroupId: "G1" }];
+    const orders = [{ orderId: "E1", type: "limit", intentId: "0123456789AGT0000000000000", reduceOnly: false, status: "open", base: "BTC", positionSide: "long", price: "84000", quantity: "0.01", orderGroupId: "G1" }];
     const positions = [{ positionId: "P1", base: "ETH", positionSide: "short", quantity: "1", entryPrice: "3000", markPrice: "2990", status: "open" }];
     const net = fakeNet({ orders, positions });
     const { app, call, journalKey } = await setup({ PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true", PROPR_ACCOUNT_ID: "urn:prp-account:T", SESSION_END: "09:00", CRON_SECRET: "cs" }, net);

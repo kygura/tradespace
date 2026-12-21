@@ -16,7 +16,7 @@ import { floorQty } from "../exec/guards.ts";
 import { accountLock, LockBusy } from "../exec/lock.ts";
 import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import type { AccountSnapshot } from "../exec/types.ts";
-import { AGENT_ID_BUCKET_MS, AGENT_TAG, idBucket, isAgentId, ulid } from "../exec/ulid.ts";
+import { AGENT_ID_BUCKET_MS, AGENT_TAG, idBucket, isAgentId, isLadderId, ulid } from "../exec/ulid.ts";
 import { fetchDeskSettings, mergeSettings } from "../feed.ts";
 import { settle, type Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
@@ -460,7 +460,7 @@ async function close(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, 
 /** One record per Propr account: the day it was swept, whether that was complete, and its journal note. */
 const sweepKey = (proprId: string) => `agent:session-sweep:${proprId}`;
 
-/** Run by the cron: after SESSION_END, once per local day, cancel every unfilled entry order and flag open positions in
+/** Run by the cron: after SESSION_END, once per local day, cancel every unfilled entry order this system placed (not the owner's own) and flag open positions in
  * the journal. Cancels only when TRADING_ENABLED=true and the account is named; otherwise it only reports and nothing
  * reaches the firm. The kill switch and the desk's pause do not stop it: it only pulls entries. The day counts as swept only
  * when nothing is left to cancel: after a failed cancel, or a report-only run that left entries resting, the next cron
@@ -505,7 +505,9 @@ async function sweep(ctx: TradeCtx, conn: Conn, a: DeskAccount, t: { now: number
   const last = (await ctx.kv.get(key)) as { day?: string; complete?: boolean; journal_entry_id?: string | null } | null;
   if (last?.day === day && last.complete !== false) return { status: "skipped", reason: `already swept for ${day}` };
   const s = await snapshot(ctx, conn, now, a.proprAccountId!);
-  const unfilled = s.orders.filter((o) => isEntry(o) && isOpen(o));
+  // Only entries this system placed (the engine's ENG ids, the agent API's AGT and the old executor's PRX): an order the owner
+  // placed by hand on the account is theirs, and a sweep never cancels it. (propr_cancel by symbol is an explicit request.)
+  const unfilled = s.orders.filter((o) => isEntry(o) && isOpen(o) && (isEngineId(o.intentId) || isAgentId(o.intentId) || isLadderId(o.intentId)));
   // Catching up sweeps yesterday's session: only entries placed before the local day turned. One placed since
   // midnight belongs to today's session, and one with no creation time cannot be told apart, so both are left.
   const today = localDay(now, cfg.timeZone);

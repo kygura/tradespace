@@ -12,6 +12,11 @@
 //                                 per leg, under that account's lock, leverage set first when the decision asks for it.
 //   auto, hand-listed account     a ticket with the engine's numbers goes to the manual broker (a phone alert).
 //
+// Sizing is decided inside the account's lock: an auto (or approved) send takes the lock, then reads the mode and the
+// switches again, reads the account and its peers again (`ctx.redecide`) and evaluates the same intent on what it finds.
+// The decision that is sent is that one (the result carries it); when it now fails, nothing is sent and the result is
+// refused with the failing checks. A caller without `redecide` sends the decision it passes.
+//
 // It cancels and closes in exactly one case, and only what this call itself placed: a leg whose entry Propr accepted but
 // whose stop it refused. That one entry is undone (a resting limit: the order id just placed is cancelled; any quantity
 // that filled, including a cancel that lost the race and a market entry: exactly that quantity is closed with a
@@ -31,8 +36,10 @@ import type { DeskAccount, Ticket } from "../desk/types.ts";
 import { deskItem, appendItems, type QueuedSignal } from "../watch/queue.ts";
 import { modeOf, readModes } from "./modes.ts";
 import { ENGINE_ID_BUCKET_MS, engineRequests, undoCloseRequest, type EngineRequest } from "./orders.ts";
-import type { AccountMode, AcceptedDecision, Intent } from "./types.ts";
+import type { AccountMode, AcceptedDecision, Decision, Intent } from "./types.ts";
 import { idBucket } from "../exec/ulid.ts";
+import type { Redecide } from "./redecide.ts";
+import { noteSent } from "./sent.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -78,6 +85,9 @@ export interface ExecResult {
   /** Set when an entry went in and its stop was refused (`undo` says what was done about it). */
   stopRefused?: boolean;
   undo?: Undo;
+  /** The decision this result is about: the one that was sent, or, refused inside the lock, the fresh one that now fails.
+   * Not kept in the engine log. */
+  decision?: Decision;
   /** Per order: what Propr answered. */
   rows?: Array<{ type: string; orderId?: string; status?: string }>;
 }
@@ -98,14 +108,23 @@ export interface ExecCtx {
   maxMode?: AccountMode;
   /** Tests: the lock's wait and sleep. */
   lock?: Partial<LockOpts>;
+  /** Decides the same intent again on the account as it is now; called inside the account's lock, before anything is sent. */
+  redecide?: Redecide;
+  /** Who queued an approve-mode proposal (the agent API's caller), carried to the proposal. */
+  origin?: { agent: string };
 }
 
 export const ENGINE_LOG_KEY = "engine:log";
 export const ENGINE_LOG_KEPT = 200;
 
-/** `mode` held to `max`: dry < approve < auto. Never raises a mode. */
-export const capMode = (mode: AccountMode, max: AccountMode | undefined): AccountMode => (max && RANK[max] < RANK[mode] ? max : mode);
-const RANK: Record<AccountMode, number> = { dry: 0, approve: 1, auto: 2 };
+/** `mode` held to `max`: dry < approve < auto. Never raises a mode: the result is `mode` or something lower, whatever `max`
+ * is (a cap that is not a mode, or a mode that is not one, leaves it as it is). */
+export const capMode = (mode: AccountMode, max: AccountMode | undefined): AccountMode => {
+  const m = RANK[mode];
+  const c = max ? RANK[max] : undefined;
+  return m !== undefined && c !== undefined && c < m ? max! : mode;
+};
+const RANK: Partial<Record<AccountMode, number>> = { dry: 0, approve: 1, auto: 2 };
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const msg = (e: unknown) => scrub(e instanceof Error ? e.message : String(e));
@@ -134,8 +153,8 @@ const sentence = (d: AcceptedDecision) =>
   `${d.side} ${d.coin}: ${d.legs.length} leg${d.legs.length === 1 ? "" : "s"} ${d.legs.map((l) => `${l.qty} at ${l.price}`).join(", ")}, stop ${d.stop}${d.targets.length ? `, targets ${d.targets.join(", ")}` : ""}, risk ${usd(d.riskUsd)} (${d.riskPct}%), ${d.setLeverage}x`;
 
 /** A short, typeable id the same trade gets again inside one bucket (the manual broker's ledger dedupes on it). */
-export function ticketId(d: AcceptedDecision, now: number): string {
-  const h = createHash("sha256").update([d.accountId, d.coin, d.side, d.stop, d.targets.join("/"), d.legs.map((l) => `${l.price}x${l.qty}`).join(","), idBucket(now, ENGINE_ID_BUCKET_MS)].join("|")).digest("hex");
+export function ticketId(d: AcceptedDecision, now: number, salt?: string): string {
+  const h = createHash("sha256").update([d.accountId, d.coin, d.side, d.stop, d.targets.join("/"), d.legs.map((l) => `${l.price}x${l.qty}`).join(","), idBucket(now, ENGINE_ID_BUCKET_MS), ...(salt ? [salt] : [])].join("|")).digest("hex");
   return `E${h.slice(0, 5).toUpperCase()}`;
 }
 
@@ -143,7 +162,7 @@ export function ticketId(d: AcceptedDecision, now: number): string {
 export function ticketOf(d: AcceptedDecision, intent: Intent, now: number): Ticket {
   const ladder = d.legs.length > 1 ? d.legs.map((l) => ({ price: l.price, qtyFrac: l.qty / d.qty })) : undefined;
   return {
-    id: ticketId(d, now),
+    id: ticketId(d, now, intent.idSalt),
     accountId: d.accountId,
     intent: { kind: "open", coin: d.coin, side: d.side, orderType: intent.orderType ?? "limit", entry: d.avgEntry, stop: d.stop, targets: d.targets, reason: intent.reason.slice(0, 480), ...(intent.setup ? { setup: intent.setup } : {}), ...(ladder ? { ladder } : {}) },
     qty: d.qty,
@@ -173,18 +192,29 @@ async function note(kv: Kv, items: QueuedSignal[], now: number): Promise<void> {
 
 type Finish = (r: Omit<ExecResult, "accountId" | "coin" | "side" | "approved" | "at" | "riskUsd" | "staleSnapshotAgeMs">) => Promise<ExecResult>;
 
-export async function executeDecision(d: AcceptedDecision, ctx: ExecCtx): Promise<ExecResult> {
+type Cur = { d: AcceptedDecision; intent: Intent; stale: number | null };
+
+export async function executeDecision(d0: AcceptedDecision, ctx: ExecCtx): Promise<ExecResult> {
   const now = (ctx.now ?? Date.now)();
   const approved = ctx.approved === true;
-  const base = { accountId: d.accountId, coin: d.coin, side: d.side, approved, at: iso(now), riskUsd: d.riskUsd, staleSnapshotAgeMs: ctx.staleSnapshotAgeMs ?? null };
+  // What is being sent: the decision passed in, until the lock is held and it is decided again on the account as it is.
+  const cur: Cur = { d: d0, intent: ctx.intent, stale: ctx.staleSnapshotAgeMs ?? null };
+  let verdict: Decision | undefined;
   const finish: Finish = async (r) => {
-    const out: ExecResult = { ...base, ...r };
-    await appendLog(ctx.kv, out);
+    // A send decided on the last good snapshot says how old it was, in the result and in the alert (it is the owner's choice to send anyway).
+    const aged = cur.stale != null && (r.status === "placed" || r.status === "ticketed" || r.status === "failed");
+    const ageNote = `decided on a snapshot ${Math.round((cur.stale ?? 0) / 1000)}s old (the fresh read failed)`;
+    const out: ExecResult = { accountId: cur.d.accountId, coin: cur.d.coin, side: cur.d.side, approved, at: iso(now), riskUsd: cur.d.riskUsd, staleSnapshotAgeMs: cur.stale, ...r, ...(aged ? { reasons: [...r.reasons, ageNote] } : {}), decision: verdict ?? cur.d };
+    const { decision: _kept, ...logged } = out;
+    await appendLog(ctx.kv, logged);
+    // What went out is remembered, so a later decision on a stale snapshot of this account counts it.
+    if (out.status === "placed" || out.status === "ticketed" || (out.orderIds?.length && !(out.undo?.ok))) noteSent(ctx.kv, cur.d.accountId, { at: now, coin: cur.d.coin, side: cur.d.side, riskUsd: cur.d.riskUsd, marginUsd: cur.d.notionalUsd / Math.max(1, cur.d.setLeverage || cur.d.leverage || 1) });
     return out;
   };
-  const modes = await readModes(ctx.kv);
-  const mode: AccountMode = approved ? "auto" : capMode(modeOf(modes, d.accountId), ctx.maxMode);
+  const modeNow = async () => (approved ? "auto" : capMode(modeOf(await readModes(ctx.kv), cur.d.accountId), ctx.maxMode)) as AccountMode;
+  const mode = await modeNow();
   const sw = switchesFromEnv(ctx.env);
+  const d = cur.d;
   if (sw.killed) return finish({ status: "refused", mode, reasons: ["kill switch on (PROPR_KILL, or the desk is paused): nothing sent"] });
   if (mode === "dry" || !sw.tradingEnabled) {
     const why = mode === "dry" ? "dry mode: nothing sent" : "TRADING_ENABLED is not true: behaves as dry, nothing sent";
@@ -195,7 +225,7 @@ export async function executeDecision(d: AcceptedDecision, ctx: ExecCtx): Promis
     const sized = { legs: d.legs, stop: d.stop, targets: d.targets, qty: d.qty, avgEntry: d.avgEntry, notionalUsd: d.notionalUsd, riskUsd: d.riskUsd, riskPct: d.riskPct, rr: d.rr, leverage: d.leverage, setLeverage: d.setLeverage, warnings: d.warnings };
     let q: Awaited<ReturnType<ProposalStore["add"]>>;
     try {
-      q = await new ProposalStore(ctx.kv).add({ source: "engine", accountId: d.accountId, intent: ctx.intent, sized, label: ctx.account.label, ttlMs: PROPOSAL_MAX_MS }, now);
+      q = await new ProposalStore(ctx.kv).add({ source: "engine", accountId: d.accountId, intent: ctx.intent, sized, label: ctx.account.label, ttlMs: PROPOSAL_MAX_MS, ...(ctx.origin ? { origin: ctx.origin } : {}) }, now);
     } catch (e) {
       return finish({ status: "failed", mode, reasons: [`not proposed, nothing sent: ${msg(e)}`] });
     }
@@ -205,24 +235,62 @@ export async function executeDecision(d: AcceptedDecision, ctx: ExecCtx): Promis
     return finish({ status: "proposed", mode, proposalId: q.id, reasons: [`awaiting approval on the desk until ${q.expires}`, sentence(d)] });
   }
 
-  // auto (or approved): it is sent.
+  // auto (or approved): it is sent, and decided once more inside the account's lock, on what the account is by then.
+  const recheck = async (): Promise<Parameters<Finish>[0] | null> => {
+    const m = await modeNow();
+    const s2 = switchesFromEnv(ctx.env);
+    if (s2.killed) return { status: "refused", mode: m, reasons: ["kill switch on (PROPR_KILL, or the desk is paused): nothing sent"] };
+    if (m === "dry" || !s2.tradingEnabled) return { status: "dry_run", mode: m, reasons: [m === "dry" ? "dry mode (changed while waiting for the account): nothing sent" : "TRADING_ENABLED is not true: behaves as dry, nothing sent", `would send ${sentence(cur.d)}`] };
+    if (m === "approve") return { status: "refused", mode: m, reasons: ["the account was put in approve mode while this waited for the account: nothing sent, run it again"] };
+    if (!ctx.redecide) return null;
+    let f: Awaited<ReturnType<Redecide>>;
+    try {
+      f = await ctx.redecide();
+    } catch (e) {
+      return { status: "refused", mode: m, reasons: [`the account could not be read again before sending (${msg(e)}): nothing sent`] };
+    }
+    if ("unreadable" in f) return { status: "refused", mode: m, reasons: [`the account could not be decided on again before sending (${f.unreadable})`] };
+    if (!f.decision.accepted) {
+      verdict = f.decision;
+      return { status: "refused", mode: m, reasons: [`checks now failing on the account as it is: ${f.decision.failed.map((c) => c.name).join(", ") || "none named"}`, ...f.decision.reasons, "nothing sent"] };
+    }
+    cur.d = f.decision;
+    cur.intent = f.intent;
+    cur.stale = f.staleSnapshotAgeMs;
+    return null;
+  };
+
   if (!ctx.account.proprAccountId) {
     if (!ctx.manual) return finish({ status: "refused", mode, reasons: ["no manual broker on this run: nothing sent"] });
-    const t = ticketOf(d, ctx.intent, now);
     try {
-      const r = await ctx.manual(t, ctx.account);
-      if (r.status === "sent") return finish({ status: "ticketed", mode, ticketId: t.id, reasons: [r.detail] });
-      if (r.status === "dry_run") return finish({ status: "dry_run", mode, ticketId: t.id, reasons: [r.detail] });
-      if (r.status === "duplicate") return finish({ status: "refused", mode, ticketId: t.id, reasons: [`already sent: ${r.detail}`] });
-      return finish({ status: r.status === "refused" ? "refused" : "failed", mode, ticketId: t.id, reasons: [r.detail] });
+      // One ticket at a time per hand-listed account, as one send at a time per Propr account.
+      return await accountLock(
+        ctx.env,
+        async () => {
+          const stop = await recheck();
+          if (stop) return finish(stop);
+          const t = ticketOf(cur.d, cur.intent, now);
+          try {
+            const r = await ctx.manual!(t, ctx.account);
+            if (r.status === "sent") return finish({ status: "ticketed", mode, ticketId: t.id, reasons: [r.detail] });
+            if (r.status === "dry_run") return finish({ status: "dry_run", mode, ticketId: t.id, reasons: [r.detail] });
+            if (r.status === "duplicate") return finish({ status: "refused", mode, ticketId: t.id, reasons: [`already sent: ${r.detail}`] });
+            return finish({ status: r.status === "refused" ? "refused" : "failed", mode, ticketId: t.id, reasons: [r.detail] });
+          } catch (e) {
+            return finish({ status: "failed", mode, reasons: [`the manual ticket failed: ${msg(e)}`] });
+          }
+        },
+        { kv: ctx.kv, accountId: `manual:${ctx.account.id}`, ...ctx.lock },
+      );
     } catch (e) {
-      return finish({ status: "failed", mode, reasons: [`the manual ticket failed: ${msg(e)}`] });
+      if (e instanceof LockBusy) return finish({ status: "refused", mode, reasons: [e.message] });
+      return finish({ status: "failed", mode, reasons: [`the ticket stopped: ${msg(e)}`] });
     }
   }
-  return placeOnPropr(d, ctx, mode, now, finish);
+  return placeOnPropr(cur, ctx, mode, now, finish, recheck);
 }
 
-async function placeOnPropr(d: AcceptedDecision, ctx: ExecCtx, mode: AccountMode, now: number, finish: Finish): Promise<ExecResult> {
+async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: number, finish: Finish, recheck: () => Promise<Parameters<Finish>[0] | null>): Promise<ExecResult> {
   const client = ctx.client;
   const pid = ctx.account.proprAccountId!;
   if (!client) return finish({ status: "refused", mode, reasons: ["no Propr client (PROPR_API_KEY missing): nothing sent"] });
@@ -230,7 +298,10 @@ async function placeOnPropr(d: AcceptedDecision, ctx: ExecCtx, mode: AccountMode
     return await accountLock(
       ctx.env,
       async () => {
-        const reqs = engineRequests(d, ctx.intent, pid, now);
+        const stop = await recheck();
+        if (stop) return finish(stop);
+        const d = cur.d;
+        const reqs = engineRequests(d, cur.intent, pid, now);
         // A trade whose ids the account already carries, in any status, is not sent again.
         let carried: Set<string>;
         try {
@@ -278,7 +349,7 @@ async function placeOnPropr(d: AcceptedDecision, ctx: ExecCtx, mode: AccountMode
           }
           if (!stop?.status || BAD.includes(stop.status)) {
             stopRefused = true;
-            undo = await undoEntry(client, pid, d, req, entry, i, now);
+            undo = await undoEntry(client, pid, d, req, entry, i, now, cur.intent.idSalt);
             reasons.push(`leg ${i + 1}: its ${d.coin} entry${entry.orderId ? ` ${entry.orderId}` : ""} was accepted but its stop was ${stop?.status ?? "not answered"}; ${undo.ok ? "the entry was undone" : `UNDO FAILED: PROTECT OR CLOSE THE ${d.coin} ${d.side.toUpperCase()} BY HAND`} (${undo.steps.join("; ")}); no further leg was sent`);
             break;
           }
@@ -293,9 +364,9 @@ async function placeOnPropr(d: AcceptedDecision, ctx: ExecCtx, mode: AccountMode
           const head = undo?.ok ? `ENGINE STOP REFUSED on ${ctx.account.label}: the entry was undone, nothing is left unprotected` : `ENGINE STOP REFUSED on ${ctx.account.label}: THE UNDO FAILED, ${d.coin} MAY BE OPEN OR RESTING WITHOUT A STOP`;
           await note(ctx.kv, [deskItem({ id: `engine-stop-refused-${d.accountId}-${d.coin}-${now}`, kind: "order_failed", severity: "high", coin: d.coin, at, text: `${head}: ${sentence(d)}. ${reasons.join(" ")}`, detail: { kind: "engine_stop_refused", accountId: d.accountId, rows, reasons, undo } })], now);
         } else if (status === "placed") {
-          await note(ctx.kv, [deskItem({ id: `engine-placed-${d.accountId}-${d.coin}-${now}`, kind: "order_placed", severity: "medium", coin: d.coin, at, text: `Engine ${ctx.account.label} SENT ${sentence(d)}`, detail: { engine: true, accountId: d.accountId, rows } })], now);
+          await note(ctx.kv, [deskItem({ id: `engine-placed-${d.accountId}-${d.coin}-${now}`, kind: "order_placed", severity: "medium", coin: d.coin, at, text: `Engine ${ctx.account.label} SENT ${sentence(d)}${cur.stale != null ? ` (decided on a snapshot ${Math.round(cur.stale / 1000)}s old: the fresh read failed)` : ""}`, detail: { engine: true, accountId: d.accountId, rows } })], now);
         } else {
-          await note(ctx.kv, [deskItem({ id: `engine-failed-${d.accountId}-${d.coin}-${now}`, kind: "order_failed", severity: "high", coin: d.coin, at, text: `Engine ${ctx.account.label} FAILED ${sentence(d)}: ${reasons.join("; ")}`, detail: { engine: true, accountId: d.accountId, rows, reasons } })], now);
+          await note(ctx.kv, [deskItem({ id: `engine-failed-${d.accountId}-${d.coin}-${now}`, kind: "order_failed", severity: "high", coin: d.coin, at, text: `Engine ${ctx.account.label} FAILED ${sentence(d)}${cur.stale != null ? ` (decided on a snapshot ${Math.round(cur.stale / 1000)}s old)` : ""}: ${reasons.join("; ")}`, detail: { engine: true, accountId: d.accountId, rows, reasons } })], now);
         }
         return finish({ status, mode, reasons, rows, orderIds, ...(stopRefused ? { stopRefused: true, ...(undo ? { undo } : {}) } : {}) });
       },
@@ -314,7 +385,7 @@ const fin = (x: unknown): number | null => {
 
 /** Undo one leg's entry (its stop was refused). Touches only that entry: cancels the order id just placed, reads back
  * what it filled and closes exactly that quantity, reduce-only, on this account. One attempt of each, no retry. */
-async function undoEntry(client: OrderPort, pid: string, d: AcceptedDecision, req: EngineRequest, entry: { orderId?: string; status?: string }, leg: number, now: number): Promise<Undo> {
+async function undoEntry(client: OrderPort, pid: string, d: AcceptedDecision, req: EngineRequest, entry: { orderId?: string; status?: string }, leg: number, now: number, salt?: string): Promise<Undo> {
   const entryReq = req.orders[0]!;
   const u: Undo = { ok: false, cancelled: null, filledQty: null, closedQty: 0, steps: [] };
   const orderId = entry.orderId;
@@ -351,7 +422,7 @@ async function undoEntry(client: OrderPort, pid: string, d: AcceptedDecision, re
   // 3. Close exactly that quantity, reduce-only.
   let closed = true;
   if (u.filledQty != null && u.filledQty > 0) {
-    const close = undoCloseRequest(d, pid, now, leg, u.filledQty);
+    const close = undoCloseRequest(d, pid, now, leg, u.filledQty, salt);
     try {
       const sent = await submitReduce(client, pid, { orders: [close] });
       const row = sent.rows.find((r) => String(r.intentId) === close.intentId);
