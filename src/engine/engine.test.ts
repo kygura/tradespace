@@ -65,7 +65,7 @@ describe("sizing math", () => {
   });
 
   test("the budget is a share of the lower of balance and equity for the executor and the API, of balance for the desk", () => {
-    const s = sizeIntent(intent(), acct({ balance: 10_000, equity: 9_800 }), profile());
+    const s = sizeIntent(intent(), acct({ balance: 10_000, equity: 9_800, dayStartBalance: 9_800 }), profile());
     const c = Object.fromEntries(s.budgetCandidates.map((x) => [x.source, x.value]));
     expect(c.desk).toBe(50);
     expect(c.exec).toBe(49);
@@ -211,23 +211,53 @@ describe("each check, pass and fail", () => {
     expect(fails(run({ market: { mid: 100_200, atr1h: 2_000 } }), "stop_distance_min_atr")).toBe(true);
     expect(fails(run({ market: { mid: 100_200 } }), "stop_distance_min_atr")).toBe(true);
   });
-  test("entry_order_type: the API refuses market entries", () => expect(fails(run({ entry: undefined, orderType: "market" }), "entry_order_type")).toBe(true));
+  test("entry_order_type: a market entry passes with a note that limit is preferred; a limit entry is plain", () => {
+    const d = run({ entry: undefined, orderType: "market" });
+    expect(d.accepted).toBe(true);
+    expect(by(d, "entry_order_type").ok).toBe(true);
+    expect(by(d, "entry_order_type").note).toContain("limit is preferred");
+    expect(d.accepted && d.warnings.join(" ")).toContain("limit is preferred");
+    expect(by(run(), "entry_order_type").note).toBeUndefined();
+  });
+  test("stop_present: an intent with no stop is refused outright", () => {
+    for (const stop of [0, NaN, undefined as unknown as number]) {
+      const d = run({ stop });
+      expect(d.accepted).toBe(false);
+      expect(fails(d, "stop_present")).toBe(true);
+    }
+    expect(by(run(), "stop_present").ok).toBe(true);
+  });
   test("entry_distance: rungs must rest and not be a wish", () => {
     expect(fails(run({ entry: 100_300 }), "entry_distance")).toBe(true); // through the mid
     expect(fails(run({ entry: 96_000, stop: 94_000, targets: [102_000] }), "entry_distance")).toBe(true); // 4.2% away over 4%
   });
-  test("entry_drift: the price has run from the scan", () => {
+  test("entry_drift: the price has run from the scan (limit entries only)", () => {
     expect(fails(run({ scanEntry: 99_000 }), "entry_drift")).toBe(true); // 1200 / 600 = 2 ATR over 0.3
     expect(fails(run({ scanEntry: 100_100 }), "entry_drift")).toBe(false);
+    expect(fails(run({ entry: undefined, orderType: "market", scanEntry: 99_000 }), "entry_drift")).toBe(false);
   });
-  test("min_rr: below the floor fails", () => expect(fails(run({ targets: [102_000] }), "min_rr")).toBe(true));
-  test("max_open_positions counts pending entries too", () => {
+  test("min_rr: only the journal's hard floor of 1.2 refuses; 1.1 fails", () => {
+    const d = run({ targets: [101_650] });
+    expect(by(d, "min_rr").value!).toBeLessThan(1.2);
+    expect(fails(d, "min_rr")).toBe(true);
+    expect(by(d, "min_rr").limit).toBe(1.2);
+    expect(by(d, "min_rr").source).toBe("journal");
+  });
+  test("max_open_positions counts pending entries too, and is off unless the profile sets it", () => {
     const pos = (coin: string) => ({ coin, side: "long" as const, qty: 1, entry: 100, mark: 100, stop: 95 });
-    expect(fails(run({}, { positions: [pos("ETH"), pos("SOL")] }), "max_open_positions")).toBe(true);
-    expect(fails(run({}, { positions: [pos("ETH")], pendingEntries: 1 }), "max_open_positions")).toBe(true);
-    expect(fails(run({}, { positions: [pos("ETH")] }), "max_open_positions")).toBe(false);
+    const on = profile({ locks: { maxOpenPositions: 2 } });
+    expect(fails(run({}, { positions: [pos("ETH"), pos("SOL")] }, on), "max_open_positions")).toBe(true);
+    expect(fails(run({}, { positions: [pos("ETH")], pendingEntries: 1 }, on), "max_open_positions")).toBe(true);
+    expect(fails(run({}, { positions: [pos("ETH")] }, on), "max_open_positions")).toBe(false);
+    const off = run({}, { positions: [pos("ETH"), pos("SOL"), pos("AVAX"), pos("LINK")], pendingEntries: 3 });
+    expect(by(off, "max_open_positions").ok).toBe(true);
+    expect(by(off, "max_open_positions").detail).toBe("off");
   });
-  test("max_entries_per_day", () => expect(fails(run({}, { entriesToday: 2 }), "max_entries_per_day")).toBe(true));
+  test("max_entries_per_day: off by default, enforced when set", () => {
+    expect(by(run({}, { entriesToday: 9 }), "max_entries_per_day").detail).toBe("off");
+    expect(fails(run({}, { entriesToday: 9 }), "max_entries_per_day")).toBe(false);
+    expect(fails(run({}, { entriesToday: 2 }, profile({ locks: { maxEntriesPerDay: 2 } })), "max_entries_per_day")).toBe(true);
+  });
   test("same_coin: an open position or a resting entry", () => {
     expect(fails(run({}, { positions: [{ coin: "BTC", side: "long", qty: 0.01, entry: 99_000, mark: 100_000, stop: 97_000 }] }), "same_coin")).toBe(true);
     expect(fails(run({}, { working: ["btc"] }), "same_coin")).toBe(true);
@@ -236,20 +266,25 @@ describe("each check, pass and fail", () => {
     const other = acct({ id: "manual", source: "manual", positions: [{ coin: "BTC", side: "short", qty: 0.1, entry: 101_000, mark: 100_000, stop: 103_000 }] });
     expect(fails(run({}, {}, profile(), [other]), "hedge_ban")).toBe(true);
   });
-  test("one_alt: a second alt across accounts is refused, majors are not", () => {
+  test("one_alt: off by default; when set, a second alt across accounts is refused, majors are not", () => {
     const holder = acct({ id: "manual", source: "manual", positions: [{ coin: "LINK", side: "long", qty: 10, entry: 20, mark: 20, stop: 19 }] });
     const alt = { coin: "AVAX", entry: 40, stop: 38, targets: [46], market: { mid: 40.2, atr1h: 0.5 } };
-    expect(fails(run(alt, {}, profile(), [holder]), "one_alt")).toBe(true);
-    expect(fails(run({}, {}, profile(), [holder]), "one_alt")).toBe(false);
+    const on = profile({ locks: { oneAlt: true } });
+    expect(fails(run(alt, {}, profile(), [holder]), "one_alt")).toBe(false);
+    expect(by(run(alt, {}, profile(), [holder]), "one_alt").detail).toBe("off");
+    expect(fails(run(alt, {}, on, [holder]), "one_alt")).toBe(true);
+    expect(fails(run({}, {}, on, [holder]), "one_alt")).toBe(false);
   });
   test("unprotected_positions", () => {
     expect(fails(run({}, { positions: [{ coin: "ETH", side: "long", qty: 1, entry: 3_000, mark: 3_000, stop: null }] }), "unprotected_positions")).toBe(true);
     expect(fails(run({}, { pendingRiskUsd: Infinity }), "unprotected_positions")).toBe(true);
   });
-  test("daily_halt: half the daily limit used", () => {
+  test("daily_halt: off by default; when set, half the daily limit used", () => {
     // equity 9850 = $150 down of the $300 limit
-    expect(fails(run({}, { equity: 9_850 }), "daily_halt")).toBe(true);
-    expect(fails(run({}, { equity: 9_900 }), "daily_halt")).toBe(false);
+    expect(by(run({}, { equity: 9_850 }), "daily_halt").detail).toBe("off");
+    const on = profile({ locks: { dailyHaltShare: 0.5 } });
+    expect(fails(run({}, { equity: 9_850 }, on), "daily_halt")).toBe(true);
+    expect(fails(run({}, { equity: 9_900 }, on), "daily_halt")).toBe(false);
   });
   test("daily_loss_room: the worst case must leave the buffer above the daily floor", () => {
     // 9760 equity: floor 9700, the worst case of this trade (about $80) leaves nothing
@@ -261,17 +296,25 @@ describe("each check, pass and fail", () => {
     expect(fails(d, "daily_loss_room")).toBe(false);
   });
   test("profit_target: reached means stop", () => expect(fails(run({}, { targetEquity: 10_000 }), "profit_target")).toBe(true));
-  test("journal_day_stop, journal_day_losses, journal_week_stop", () => {
+  test("journal_day_stop and journal_week_stop in dollars; journal_day_losses off unless set", () => {
     expect(fails(run({}, { equity: 9_840 }), "journal_day_stop")).toBe(true); // 1.6% over 1.5%
     const two = [{ coin: "ETH", at: NOW - 300 * MIN }, { coin: "SOL", at: NOW - 280 * MIN }];
-    expect(fails(run({}, { losses: two }), "journal_day_losses")).toBe(true);
+    expect(fails(run({}, { losses: two }), "journal_day_losses")).toBe(false);
+    expect(by(run({}, { losses: two }), "journal_day_losses").detail).toBe("off");
+    expect(fails(run({}, { losses: two }, profile({ locks: { maxLossesPerDay: 2 } })), "journal_day_losses")).toBe(true);
     expect(fails(run({}, { weekStartBalance: 10_400, equity: 10_000 }), "journal_week_stop")).toBe(true); // 4% over 3%
   });
-  test("journal_cooldown: a loss 10 minutes ago", () => expect(fails(run({}, { losses: [{ coin: "ETH", at: NOW - 10 * MIN }] }), "journal_cooldown")).toBe(true));
-  test("coin_cooldown: only that coin, 4 hours", () => {
-    expect(fails(run({}, { losses: [{ coin: "BTC", at: NOW - 100 * MIN }] }), "coin_cooldown")).toBe(true);
-    expect(fails(run({}, { losses: [{ coin: "BTC", at: NOW - 300 * MIN }] }), "coin_cooldown")).toBe(false);
-    expect(fails(run({}, { losses: [{ coin: "ETH", at: NOW - 100 * MIN }] }), "coin_cooldown")).toBe(false);
+  test("journal_cooldown: off by default; when set, a loss 10 minutes ago blocks", () => {
+    const a = { losses: [{ coin: "ETH", at: NOW - 10 * MIN }] };
+    expect(by(run({}, a), "journal_cooldown").detail).toBe("off");
+    expect(fails(run({}, a, profile({ locks: { cooldownMin: 30 } })), "journal_cooldown")).toBe(true);
+  });
+  test("coin_cooldown: off by default; when set, only that coin", () => {
+    const on = profile({ locks: { coinCooldownMin: 240 } });
+    expect(fails(run({}, { losses: [{ coin: "BTC", at: NOW - 100 * MIN }] }), "coin_cooldown")).toBe(false);
+    expect(fails(run({}, { losses: [{ coin: "BTC", at: NOW - 100 * MIN }] }, on), "coin_cooldown")).toBe(true);
+    expect(fails(run({}, { losses: [{ coin: "BTC", at: NOW - 300 * MIN }] }, on), "coin_cooldown")).toBe(false);
+    expect(fails(run({}, { losses: [{ coin: "ETH", at: NOW - 100 * MIN }] }, on), "coin_cooldown")).toBe(false);
   });
   test("probation", () => expect(fails(run({}, { probationUntil: NOW + MIN }), "probation")).toBe(true));
   test("size_valid", () => expect(fails(run({ stop: 101_000 }), "size_valid")).toBe(true));
@@ -280,9 +323,11 @@ describe("each check, pass and fail", () => {
     expect(by(d, "max_risk_per_trade").ok).toBe(true);
     expect(by(d, "max_risk_per_trade").limit).toBe(50);
   });
-  test("open_risk_cap: another position already risks the account's 1%", () => {
+  test("open_risk_cap: another position already risks the account's 1%; the size shrinks to what is left", () => {
     const d = run({}, { positions: [{ coin: "ETH", side: "long", qty: 1, entry: 3_000, mark: 3_000, stop: 2_940 }] });
-    expect(by(d, "open_risk_cap").ok).toBe(false); // $60 open + about $50 here is over the $100 cap
+    // $60 open + about $50 here is over the $100 cap: the size is cut to the $40 left, so the check holds
+    expect(by(d, "open_risk_cap").ok).toBe(true);
+    expect(d.accepted && d.riskUsd).toBeLessThanOrEqual(40.01);
   });
   test("leverage_cap is re-checked on the sized notional", () => {
     const d = run();
@@ -316,9 +361,10 @@ describe("each check, pass and fail", () => {
     const d = evaluate(intent({ stop: 94_000, targets: [112_000] }), b, defaultProfile("breakout", "pro"), NOW);
     expect(failedNames(d)).toContain("liquidation_buffer");
   });
-  test("rung_count: more rungs than the API allows", () => {
+  test("rung_count: off by default; when set, more rungs than allowed fail", () => {
     const ladder = Array.from({ length: 21 }, (_, k) => ({ price: 100_000 - k * 10, weight: 1 }));
-    expect(fails(run({ entry: undefined, ladder }), "rung_count")).toBe(true);
+    expect(fails(run({ entry: undefined, ladder }), "rung_count")).toBe(false);
+    expect(fails(run({ entry: undefined, ladder }, {}, profile({ locks: { maxRungs: 20 } })), "rung_count")).toBe(true);
   });
   test("a check that throws becomes a failed result, not an exception", () => {
     const d = runChecks({ intent: intent(), account: acct(), profile: profile({ api: { ...profile().api!, sessionEnd: "09:00", timeZone: "Not/AZone" } }), now: NOW, sizing: sizeIntent(intent(), acct(), profile()), peers: [] });
@@ -336,24 +382,6 @@ describe("the tightest limit wins, and says whose it was", () => {
     expect(tightest("max", [{ source: "a", value: 1 }, { source: "b", value: 4 }, { source: "c", value: undefined }])!.source).toBe("b");
     expect(tightest("min", [{ source: "a", value: undefined }])).toBeNull();
     expect(wonBy(tightest("min", [{ source: "exec", value: 3 }, { source: "api", value: 5 }])!)).toBe("exec 3 won (also api 5)");
-  });
-
-  test("entries a day: the executor's 2 beats the desk's 3", () => {
-    const d = run({ entriesToday: 2 }, profile());
-    expect(by(d, "max_entries_per_day").source).toBe("exec");
-    expect(by(d, "max_entries_per_day").limit).toBe(2);
-    expect(by(d, "max_entries_per_day").ok).toBe(false);
-    // take the executor's block away and the desk's 3 binds
-    const d2 = run({ entriesToday: 2 }, profile({ exec: undefined }));
-    expect(by(d2, "max_entries_per_day").limit).toBe(3);
-    expect(by(d2, "max_entries_per_day").source).toBe("desk");
-    expect(by(d2, "max_entries_per_day").ok).toBe(true);
-  });
-
-  test("open positions: whichever cap is lower", () => {
-    const a = profile();
-    expect(by(run({}, { ...a, desk: { ...a.desk!, maxOpenTrades: 4 }, exec: { ...a.exec!, maxOpenPositions: 1 } }), "max_open_positions").source).toBe("exec");
-    expect(by(run({}, { ...a, desk: { ...a.desk!, maxOpenTrades: 1 }, exec: { ...a.exec!, maxOpenPositions: 4 } }), "max_open_positions").source).toBe("desk");
   });
 
   test("the drawdown floor: Pro's 5% beats the executor's 6%; Classic ties and the firm is named first", () => {
@@ -381,22 +409,16 @@ describe("the tightest limit wins, and says whose it was", () => {
     expect(by(d, "drawdown_floor_room").source).toBe("exec");
   });
 
-  test("the R:R floor: the executor's 2.5 beats the journal's 1.2, and a trade at 2.3 is refused", () => {
+  test("the R:R floor: only the journal's 1.2 is a floor; 2.3 is accepted at full size, 1.1 is refused", () => {
     const d = evaluate(intent({ targets: [103_700] }), acct(), profile(), NOW);
-    expect(by(d, "min_rr").limit).toBe(2.5);
-    expect(by(d, "min_rr").source).toBe("exec");
-    expect(by(d, "min_rr").ok).toBe(false);
-    const j = evaluate(intent({ targets: [103_700] }), acct(), profile({ exec: undefined }), NOW);
-    expect(by(j, "min_rr").limit).toBe(1.2);
-    expect(by(j, "min_rr").ok).toBe(true);
-  });
-
-  test("the coin lock: the desk's 240 minutes and the journal's 4 hours agree; a longer journal lock wins", () => {
-    const p = profile({ journal: { ...profile().journal!, coinCooldownHours: 6 } });
-    const d = run({ losses: [{ coin: "BTC", at: NOW - 300 * MIN }] }, p);
-    expect(by(d, "coin_cooldown").source).toBe("journal");
-    expect(by(d, "coin_cooldown").limit).toBe(360);
-    expect(by(d, "coin_cooldown").ok).toBe(false);
+    expect(by(d, "min_rr").limit).toBe(1.2);
+    expect(by(d, "min_rr").source).toBe("journal");
+    expect(by(d, "min_rr").ok).toBe(true);
+    expect(d.accepted).toBe(true);
+    expect(d.accepted && d.rr).toBeGreaterThan(2);
+    const low = evaluate(intent({ targets: [101_650] }), acct(), profile(), NOW);
+    expect(low.accepted).toBe(false);
+    expect(failedNames(low)).toContain("min_rr");
   });
 
   test("the leverage cap: the lowest of firm, executor, API and regime", () => {
@@ -429,11 +451,12 @@ describe("a refusal lists every failing check", () => {
       ],
       losses: [{ coin: "BTC", at: NOW - 5 * MIN }],
     });
-    const d = evaluate(intent({ targets: [102_000] }), a, profile(), NOW);
+    const locked = profile({ locks: { maxEntriesPerDay: 2, maxOpenPositions: 2, cooldownMin: 30, coinCooldownMin: 240 } });
+    const d = evaluate(intent({ targets: [102_000] }), a, locked, NOW);
     expect(d.accepted).toBe(false);
     if (d.accepted) return;
     const names = d.failed.map((c) => c.name);
-    for (const n of ["trading_state", "max_entries_per_day", "max_open_positions", "unprotected_positions", "journal_cooldown", "coin_cooldown", "min_rr"]) expect(names).toContain(n);
+    for (const n of ["trading_state", "max_entries_per_day", "max_open_positions", "unprotected_positions", "journal_cooldown", "coin_cooldown"]) expect(names).toContain(n);
     expect(d.reasons.length).toBe(d.failed.length);
     expect(d.reasons.every((r, k) => r.startsWith(`${d.failed[k]!.name}: `))).toBe(true);
     expect(d.checks.length).toBe(ALL_CHECKS.length);
@@ -448,6 +471,92 @@ describe("a refusal lists every failing check", () => {
     if (d.accepted) return;
     expect(d.checks.length).toBe(ALL_CHECKS.length);
     expect(d.failed.map((c) => c.name)).toEqual(expect.arrayContaining(["stop_geometry", "targets_present", "size_valid"]));
+  });
+});
+
+describe("loosened rules: R:R ramp, room shrink, market entries, locks off", () => {
+  test("R:R 2.3 is accepted; R:R 1.6 is accepted at a reduced size; R:R 1.1 is refused", () => {
+    const full = evaluate(intent({ targets: [103_700] }), acct(), profile(), NOW);
+    expect(full.accepted).toBe(true);
+    expect(full.accepted && full.riskUsd).toBeGreaterThan(40);
+    const mid = evaluate(intent({ targets: [102_700] }), acct(), profile(), NOW);
+    expect(mid.accepted).toBe(true);
+    if (!mid.accepted || !full.accepted) return;
+    expect(mid.rr).toBeLessThan(2);
+    expect(mid.riskUsd).toBeLessThan(full.riskUsd);
+    expect(mid.warnings.join(" ")).toContain("size");
+    expect(evaluate(intent({ targets: [101_650] }), acct(), profile(), NOW).accepted).toBe(false);
+  });
+
+  test("a room shortfall shrinks the size and names the limit; the order is accepted", () => {
+    // $10K Classic: daily floor 9700 (+$100 buffer), drawdown floor 9400 (+$150 buffer)
+    const full = evaluate(intent(), acct(), profile(), NOW);
+    expect(full.accepted && full.shrink).toBeNull();
+    const daily = evaluate(intent(), acct({ equity: 9_860 }), profile(), NOW);
+    expect(daily.accepted).toBe(true);
+    if (!daily.accepted || !full.accepted) return;
+    expect(daily.shrink!.by).toContain("daily floor");
+    expect(daily.riskUsd).toBeLessThan(full.riskUsd);
+    expect(daily.budgetSource).toContain("room");
+    expect(daily.warnings.join(" ")).toContain("size cut");
+    expect(by(daily, "daily_loss_room").ok).toBe(true);
+    // equity 9600 with the day starting there: only the drawdown floor (9400 + $150) binds
+    const dd = evaluate(intent(), acct({ equity: 9_600, balance: 9_600, dayStartBalance: 9_600, weekStartBalance: 9_600 }), profile(), NOW);
+    expect(dd.accepted).toBe(true);
+    if (!dd.accepted) return;
+    expect(dd.shrink!.by).toContain("drawdown floor");
+    expect(dd.shrink!.toRiskUsd).toBeLessThan(dd.shrink!.fromRiskUsd);
+    expect(by(dd, "drawdown_floor_room").ok).toBe(true);
+  });
+
+  test("a shrink that lands under the $11 minimum order is refused, with the shrink in the reason", () => {
+    // equity 9550.1: ten cents of worst case fit above the drawdown floor and its buffer
+    const d = evaluate(intent(), acct({ equity: 9_550.1, balance: 9_550.1, dayStartBalance: 9_550.1, weekStartBalance: 9_550.1 }), profile(), NOW);
+    expect(d.accepted).toBe(false);
+    if (d.accepted) return;
+    expect(failedNames(d)).toContain("min_order_size");
+    expect(by(d, "min_order_size").detail).toContain("cut to fit the room");
+    expect(d.sizing?.shrink?.by).toContain("drawdown floor");
+  });
+
+  test("the open-risk cap shrinks the size to what is left of it", () => {
+    const d = evaluate(intent(), acct({ positions: [{ coin: "ETH", side: "long", qty: 1, entry: 3_000, mark: 3_000, stop: 2_920 }] }), profile(), NOW);
+    expect(d.accepted).toBe(true);
+    if (!d.accepted) return;
+    expect(d.shrink!.by).toContain("open-risk cap");
+    expect(d.riskUsd).toBeLessThanOrEqual(20 + 0.01); // $100 cap less the $80 open
+    expect(by(d, "open_risk_cap").ok).toBe(true);
+  });
+
+  test("a market entry is accepted, with a note that limit is preferred", () => {
+    const d = evaluate(intent({ entry: undefined, orderType: "market" }), acct(), profile(), NOW);
+    expect(d.accepted).toBe(true);
+    if (!d.accepted) return;
+    expect(by(d, "entry_order_type").note).toContain("limit is preferred");
+    expect(d.warnings.some((w) => w.includes("limit is preferred"))).toBe(true);
+  });
+
+  test("a missing stop is refused", () => {
+    const d = evaluate(intent({ stop: undefined as unknown as number }), acct(), profile(), NOW);
+    expect(d.accepted).toBe(false);
+    expect(failedNames(d)).toContain("stop_present");
+  });
+
+  test("the default profile has every lock off; each is enforced once set", () => {
+    const p = defaultProfile("propr", "classic");
+    expect(p.locks).toBeUndefined();
+    const busy = acct({
+      entriesToday: 10, pendingEntries: 5,
+      positions: [{ coin: "ETH", side: "long", qty: 0.1, entry: 3_000, mark: 3_000, stop: 2_940 }],
+      losses: [{ coin: "BTC", at: NOW - 5 * MIN }, { coin: "SOL", at: NOW - 10 * MIN }],
+    });
+    const off = evaluate(intent(), busy, p, NOW);
+    for (const n of ["max_open_positions", "max_entries_per_day", "journal_day_losses", "one_alt", "rung_count", "journal_cooldown", "coin_cooldown", "daily_halt"]) {
+      expect(by(off, n).ok).toBe(true);
+      expect(by(off, n).detail).toBe("off");
+    }
+    const on = evaluate(intent(), busy, { ...p, locks: { maxOpenPositions: 2, maxEntriesPerDay: 3, maxLossesPerDay: 2, cooldownMin: 30, coinCooldownMin: 240 } }, NOW);
+    expect(failedNames(on)).toEqual(expect.arrayContaining(["max_open_positions", "max_entries_per_day", "journal_day_losses", "journal_cooldown", "coin_cooldown"]));
   });
 });
 

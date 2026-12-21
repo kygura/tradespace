@@ -14,6 +14,7 @@ import { firmCaps } from "../journal/firms.ts";
 import { riskCap } from "../journal/engine.ts";
 import { rrScale as journalRrScale } from "../journal/limits.ts";
 import { sizeRungs, worstCaseLoss } from "../orders/sizing.ts";
+import { buffersOf, dailyFloor, drawdownFloor, openRiskUsd } from "./room.ts";
 import { tightest, wonBy, type Candidate } from "./tight.ts";
 import type { AccountSnapshot, EntryLeg, Intent, RiskProfile, Sizing } from "./types.ts";
 
@@ -38,7 +39,7 @@ export function rawLegs(i: Intent): EntryLeg[] | null {
 
 const refused = (i: Intent, reason: string): Sizing => ({
   ok: false, reason, legs: [], qty: 0, avgEntry: 0, stop: i.stop, targets: i.targets, notionalUsd: 0, riskUsd: 0, riskWithFeesUsd: 0, worstLossUsd: 0,
-  budgetUsd: 0, budgetSource: "", budgetCandidates: [], rrScale: 0, rr: 0, sizedBy: "risk", ceilingUsd: null, ceilingSource: null, leverage: 0, setLeverage: 0, riskPct: 0, warnings: [],
+  budgetUsd: 0, budgetSource: "", budgetCandidates: [], rrScale: 0, rr: 0, sizedBy: "risk", ceilingUsd: null, ceilingSource: null, leverage: 0, setLeverage: 0, riskPct: 0, shrink: null, warnings: [],
 });
 
 /** The dollar risk each source allows for this trade before any R:R ramp or riskScale. */
@@ -137,10 +138,47 @@ export function sizeIntent(i: Intent, a: AccountSnapshot, p: RiskProfile): Sizin
   const ceilingUsd = tc ? tc.value : undefined;
   const sizeAt = (b: number) => sizeRungs({ prices, stop, budgetUsd: b, szDecimals: sz, ceilingUsd, weights });
   const feeRisk = (qtys: number[]) => qtys.reduce((t, q, k) => t + q * (Math.abs(prices[k]! - stop) + f * (prices[k]! + stop)), 0);
-  let sized = sizeAt(budget);
   // The size is held to the budget with round-trip fees in (the desk's measure): scale down once if over.
-  const fr0 = feeRisk(sized.qtys);
-  if (fr0 > budget && fr0 > 0) sized = sizeAt((budget * budget) / fr0);
+  const build = (b: number) => {
+    let z = sizeAt(b);
+    const fr = feeRisk(z.qtys);
+    if (fr > b && fr > 0) z = sizeAt((b * b) / fr);
+    return z;
+  };
+  let sized = build(budget);
+
+  // Room: when the worst case would eat into a floor (daily or drawdown, buffer kept) or the open-risk cap, shrink the
+  // size to fit instead of refusing. A shrink below the minimum order is then refused by min_order_size.
+  const slip = Math.max(p.exec?.stopSlipFactor ?? 1, 1);
+  const worstOf = (z: typeof sized) => worstCaseLoss(z.riskUsd, z.notionalUsd, { stopSlipFactor: slip, feePct: f * 100 });
+  const others = openRiskUsd(a) + a.pendingRiskUsd;
+  let shrink: Sizing["shrink"] = null;
+  if (Number.isFinite(others) && sized.riskUsd > 0) {
+    const { dBuf, fBuf } = buffersOf(a, p);
+    const df = dailyFloor(a, p);
+    const ff = drawdownFloor(a, p);
+    const fromRisk = sized.riskUsd;
+    for (let it = 0; it < 6; it++) {
+      const w = worstOf(sized);
+      const lims: Array<{ by: string; k: number }> = [];
+      if (w > 0) {
+        lims.push({ by: `daily floor ${usd(df.usd)} (${df.source})`, k: (a.equity - others - df.usd - (dBuf?.value ?? 0)) / w });
+        lims.push({ by: `drawdown floor ${usd(ff.usd)} (${ff.source})`, k: (a.equity - others - ff.usd - (fBuf?.value ?? 0)) / w });
+      }
+      if (p.journal) lims.push({ by: `open-risk cap ${usd((p.journal.openRisk / 100) * a.startBalance)} (journal)`, k: ((p.journal.openRisk / 100) * a.startBalance - others) / sized.riskUsd });
+      const bind = lims.reduce((m, x) => (x.k < m.k ? x : m), { by: "", k: Infinity });
+      if (!(bind.k < 1 - 1e-9)) break;
+      shrink ??= { by: bind.by, fromRiskUsd: r2(fromRisk), toRiskUsd: 0 };
+      shrink.by = bind.by;
+      budget = Math.max(0, budget * bind.k * 0.9995);
+      sized = build(budget);
+      if (!(sized.riskUsd > 0)) break;
+    }
+    if (shrink) {
+      shrink.toRiskUsd = r2(sized.riskUsd);
+      warnings.push(`size cut from ${usd(shrink.fromRiskUsd)} to ${usd(shrink.toRiskUsd)} at the stop to fit the room under the ${shrink.by}`);
+    }
+  }
   const riskWithFees = feeRisk(sized.qtys);
 
   const capped = sized.sizedBy !== "risk";
@@ -151,15 +189,14 @@ export function sizeIntent(i: Intent, a: AccountSnapshot, p: RiskProfile): Sizin
   const zero = legs.some((l) => !(l.qty > 0));
   const qty = sized.qty;
   const notional = sized.notionalUsd;
-  const slip = Math.max(p.exec?.stopSlipFactor ?? 1, 1);
-  const worst = worstCaseLoss(sized.riskUsd, notional, { stopSlipFactor: slip, feePct: f * 100 });
+  const worst = worstOf(sized);
   const avgFilled = qty > 0 ? prices.reduce((t, px, k) => t + px * sized.qtys[k]!, 0) / sized.qtys.reduce((t, q) => t + q, 0) : avg;
   const lev = notional / a.equity;
   const firmLev = firmLeverageOf(a, i.coin);
   const base = riskBase(a);
   return {
     ok: qty > 0 && !zero,
-    ...(qty > 0 && !zero ? {} : { reason: "size rounds to zero on at least one rung (stop too wide for the budget, or a rung's share too small)" }),
+    ...(qty > 0 && !zero ? {} : { reason: shrink ? `size shrunk to fit the room under the ${shrink.by} rounds to zero` : "size rounds to zero on at least one rung (stop too wide for the budget, or a rung's share too small)" }),
     legs,
     qty,
     avgEntry: roundPx(avgFilled, sz),
@@ -170,7 +207,7 @@ export function sizeIntent(i: Intent, a: AccountSnapshot, p: RiskProfile): Sizin
     riskWithFeesUsd: r2(riskWithFees),
     worstLossUsd: r2(worst),
     budgetUsd: r2(budget),
-    budgetSource,
+    budgetSource: shrink ? `room (${shrink.by})` : budgetSource,
     budgetCandidates: cands.map((x) => ({ source: x.source, value: r2(x.value) })),
     rrScale: scale,
     rr: r2(rr),
@@ -180,6 +217,7 @@ export function sizeIntent(i: Intent, a: AccountSnapshot, p: RiskProfile): Sizin
     leverage: r2(lev),
     setLeverage: p.firm.leverageMode === "fixed" ? firmLev : Math.max(1, Math.min(Math.floor(firmLev), Math.ceil(lev))),
     riskPct: Math.round((sized.riskUsd / base) * 100 * 1000) / 1000,
+    shrink,
     warnings,
   };
 }

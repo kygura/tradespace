@@ -11,13 +11,15 @@
 // pulling in the Propr client, the account lock and the store; they are re-expressed below from the snapshot.
 import { localHHMM } from "../core/risk.ts";
 import { maxLeverageForStop } from "../desk/risk.ts";
-import { openRisk } from "../exec/guards.ts";
 import { DAY, MAJORS } from "../journal/firms.ts";
 import { entryStateReasons } from "../orders/state.ts";
 import { floorRoom } from "../orders/sizing.ts";
 import { firmLeverageOf, positionCapOf, rawLegs, riskCandidates } from "./size.ts";
-import { tightest, wonBy, type Tight } from "./tight.ts";
+import { buffersOf, dailyFloor, drawdownFloor, openRiskUsd } from "./room.ts";
+import { tightest, wonBy } from "./tight.ts";
 import type { AccountSnapshot, CheckCtx, CheckResult, RiskProfile } from "./types.ts";
+
+export { dailyFloor, drawdownFloor, openRiskUsd } from "./room.ts";
 
 export type Check = (c: CheckCtx) => CheckResult;
 
@@ -29,42 +31,13 @@ const noSize = (name: string) => res(name, true, "not evaluated: no size could b
 const midnight = (now: number) => Math.floor(now / DAY) * DAY;
 const pctOf = (v: number, of: number) => (of > 0 ? (v / of) * 100 : 0);
 
-/** The firm's daily-loss pct (smallest of every path's copy) and the dollar floor it gives (or the account's own, if higher). */
-export function dailyFloor(a: AccountSnapshot, p: RiskProfile): { usd: number; pct: Tight; source: string } {
-  const pct = tightest("min", [{ source: "firm", value: p.firm.dailyLossPct }, { source: "exec", value: p.exec?.dailyLossPct }, { source: "api", value: p.api?.dailyLossPct }])!;
-  const fl = tightest("max", [{ source: pct.source, value: a.dayStartBalance * (1 - pct.value / 100) }, { source: "account", value: a.dailyFloorUsd }])!;
-  return { usd: fl.value, pct, source: fl.source };
-}
-
-/** The drawdown floor: the smallest drawdown pct any path allows, static or trailing, or the account's own level if higher. */
-export function drawdownFloor(a: AccountSnapshot, p: RiskProfile): { usd: number; pct: Tight; source: string } {
-  const pct = tightest("min", [{ source: "firm", value: p.firm.maxDdPct }, { source: "exec", value: p.exec?.maxDrawdownPct }, { source: "api", value: p.api?.maxDrawdownPct }])!;
-  const dd = (a.startBalance * pct.value) / 100;
-  const level = p.firm.ddType === "static" ? a.startBalance - dd : Math.min(a.startBalance, Math.max(a.highWater ?? Math.max(a.startBalance, a.balance, a.equity), a.startBalance) - dd);
-  const fl = tightest("max", [{ source: pct.source, value: level }, { source: "account", value: a.floorUsd }])!;
-  return { usd: fl.value, pct, source: fl.source };
-}
-
-/** What open positions lose at their stops: the larger of the mark-based (exec) and entry-based (desk) measures. */
-export function openRiskUsd(a: AccountSnapshot): number {
-  const byMark = openRisk(a as unknown as Parameters<typeof openRisk>[0]);
-  let byEntry = 0;
-  for (const x of a.positions) {
-    if (x.stop == null) return Infinity;
-    byEntry += Math.abs(x.entry - x.stop) * x.qty;
-  }
-  return Math.max(byMark, byEntry);
-}
-
 /** Room above each floor after the worst case of this trade and everything open, and the buffers each must keep. */
 export function room(c: CheckCtx) {
   const { account: a, profile: p, sizing: s } = c;
   const df = dailyFloor(a, p);
   const ff = drawdownFloor(a, p);
   const r = floorRoom({ equity: a.equity, dayStartBalance: a.dayStartBalance, startingBalance: a.startBalance, dailyFloorUsd: df.usd, drawdownFloorUsd: ff.usd, openRiskUsd: openRiskUsd(a), pendingRiskUsd: a.pendingRiskUsd, worstUsd: s.worstLossUsd, dailyBufferPct: 0, floorBufferPct: 0 });
-  // Buffers in dollars: the desk's is a share of the starting balance, the executor's of the day-start (daily) and start (floor).
-  const dBuf = tightest("max", [{ source: "desk", value: p.desk ? (a.startBalance * p.desk.bufferPct) / 100 : undefined }, { source: "exec", value: p.exec ? (a.dayStartBalance * p.exec.dailyBufferPct) / 100 : undefined }, { source: "api", value: p.api ? (a.dayStartBalance * p.api.ruleBufferPct) / 100 : undefined }]);
-  const fBuf = tightest("max", [{ source: "desk", value: p.desk ? (a.startBalance * p.desk.bufferPct) / 100 : undefined }, { source: "exec", value: p.exec ? (a.startBalance * p.exec.floorBufferPct) / 100 : undefined }, { source: "api", value: p.api ? (a.startBalance * p.api.ruleBufferPct) / 100 : undefined }]);
+  const { dBuf, fBuf } = buffersOf(a, p);
   return { dailyUsd: r.dailyUsd, drawdownUsd: r.drawdownUsd, dBuf, fBuf, df, ff };
 }
 
@@ -101,6 +74,12 @@ export const marketPrice: Check = ({ intent: i }) => {
 };
 
 // ------------------------------------------------------------------------------------------------------- the trade
+
+/** Every intent must carry a stop: the one hard requirement on the order itself. */
+export const stopPresent: Check = ({ intent: i }) => {
+  const ok = typeof i.stop === "number" && Number.isFinite(i.stop) && i.stop > 0;
+  return res("stop_present", ok, ok ? `stop ${num(i.stop)}` : "no stop: every entry must have one", null, ok ? i.stop : null);
+};
 
 const wrong = (side: string, px: number, stop: number) => (side === "long" ? px <= stop : px >= stop);
 
@@ -156,9 +135,11 @@ export const stopDistanceAtr: Check = ({ intent: i, profile: p }) => {
 };
 
 export const entryOrderType: Check = ({ intent: i, profile: p }) => {
-  if (!p.api?.limitEntriesOnly) return na("entry_order_type", "market entries are allowed by the profile");
   const market = i.orderType === "market";
-  return res("entry_order_type", !market, market ? "market entry: api refuses (entries must be post-only limits; the executor's first-rung-at-market is not allowed here)" : "limit entry", null, null, "api");
+  const pref = p.api?.limitEntriesPreferred ?? true;
+  // never fails: a market entry is allowed, limit is only preferred
+  const note = market && pref ? "market entry allowed; a resting limit is preferred (better fill, lower fee)" : undefined;
+  return { ...res("entry_order_type", true, market ? `market entry allowed${pref ? "; limit is preferred" : ""}` : "limit entry (preferred)", null, null, p.api ? "api" : undefined), ...(note ? { note } : {}) };
 };
 
 export const entryDistance: Check = ({ intent: i, profile: p }) => {
@@ -178,6 +159,7 @@ export const entryDistance: Check = ({ intent: i, profile: p }) => {
 export const entryDrift: Check = ({ intent: i, profile: p }) => {
   const atr = i.market?.atr1h;
   const mid = i.market?.mid;
+  if (i.orderType === "market") return na("entry_drift", "market entry fills at the mid");
   if (!p.exec || i.scanEntry == null) return na("entry_drift", "no scan entry to measure the move from");
   if (!(atr != null && atr > 0) || !(mid != null && mid > 0)) return na("entry_drift", "no ATR or mid (exec skips the check without ATR)");
   const d = Math.abs(mid - i.scanEntry) / atr;
@@ -185,27 +167,29 @@ export const entryDrift: Check = ({ intent: i, profile: p }) => {
 };
 
 export const minRR: Check = ({ intent: i, profile: p, sizing: s }) => {
-  const t = tightest("max", [{ source: "journal", value: p.journal?.rrFloor }, { source: "exec", value: p.exec?.minRR }, { source: "desk", value: p.desk ? 0 : undefined }]);
-  if (!t) return na("min_rr", "no R:R floor set");
+  // the one hard R:R floor is the journal's; the desk's and journal's minRR are size ramps (see sizing), not floors
+  const floor = p.journal?.rrFloor;
+  if (floor == null) return na("min_rr", "no R:R floor set");
   if (!i.targets.length) return res("min_rr", true, "no target (see targets_present)");
   if (!s.targets.length) return noSize("min_rr");
-  // desk's own minRR is a size ramp, not a floor (owner, 13 Dec 2026: "No hard cutoffs"); it is applied in sizing.
-  return res("min_rr", s.rr >= t.value - 1e-9, `R:R ${s.rr} (lowest of fee-in, mean over targets, worst fill); floor: ${wonBy(t)}`, t.value, s.rr, t.source);
+  return res("min_rr", s.rr >= floor - 1e-9, `R:R ${s.rr} (lowest of fee-in, mean over targets, worst fill); hard floor ${floor} (journal), full size from ${p.journal!.minRR}${s.rrScale < 1 ? `, size at ${Math.round(s.rrScale * 100)}%` : ""}`, floor, s.rr, "journal");
 };
 
 // ------------------------------------------------------------------------------------------------------- the account
 
+const off = (name: string) => res(name, true, "off");
+
 export const maxOpenPositions: Check = ({ account: a, profile: p }) => {
-  const t = tightest("min", [{ source: "desk", value: p.desk?.maxOpenTrades }, { source: "exec", value: p.exec?.maxOpenPositions }]);
-  if (!t) return na("max_open_positions", "no cap set");
+  const cap = p.locks?.maxOpenPositions;
+  if (cap == null) return off("max_open_positions");
   const v = a.positions.length + a.pendingEntries;
-  return res("max_open_positions", v < t.value, `${a.positions.length} open + ${a.pendingEntries} pending = ${v}; cap: ${wonBy(t)}`, t.value, v, t.source);
+  return res("max_open_positions", v < cap, `${a.positions.length} open + ${a.pendingEntries} pending = ${v}; cap ${cap}`, cap, v, "profile");
 };
 
 export const maxEntriesPerDay: Check = ({ account: a, profile: p }) => {
-  const t = tightest("min", [{ source: "desk", value: p.desk?.maxEntriesPerDay }, { source: "exec", value: p.exec?.maxEntriesPerDay }]);
-  if (!t) return na("max_entries_per_day", "no cap set");
-  return res("max_entries_per_day", a.entriesToday < t.value, `${a.entriesToday} entries today; cap: ${wonBy(t)}`, t.value, a.entriesToday, t.source);
+  const cap = p.locks?.maxEntriesPerDay;
+  if (cap == null) return off("max_entries_per_day");
+  return res("max_entries_per_day", a.entriesToday < cap, `${a.entriesToday} entries today; cap ${cap}`, cap, a.entriesToday, "profile");
 };
 
 export const sameCoin: Check = ({ intent: i, account: a }) => {
@@ -221,9 +205,9 @@ export const hedgeBan: Check = ({ intent: i, account: a, peers }) => {
 };
 
 export const oneAlt: Check = ({ intent: i, account: a, peers, profile: p }) => {
-  if (!p.journal?.oneAlt) return na("one_alt", "the journal allows several alts");
+  if (!p.locks?.oneAlt) return off("one_alt");
   if (MAJORS.includes(i.coin)) return res("one_alt", true, `${i.coin} is a major`);
-  for (const x of [a, ...peers]) for (const q of x.positions) if (q.coin !== i.coin && !MAJORS.includes(q.coin)) return res("one_alt", false, `journal: one alt at a time, ${x.id} holds ${q.coin}`, 1, 1, "journal");
+  for (const x of [a, ...peers]) for (const q of x.positions) if (q.coin !== i.coin && !MAJORS.includes(q.coin)) return res("one_alt", false, `one alt at a time, ${x.id} holds ${q.coin}`, 1, 1, "profile");
   return res("one_alt", true, "no other alt open");
 };
 
@@ -234,24 +218,25 @@ export const unprotectedPositions: Check = ({ account: a }) => {
 };
 
 export const dailyHalt: Check = ({ account: a, profile: p }) => {
-  if (!p.exec) return na("daily_halt", "no halt share set");
+  const share = p.locks?.dailyHaltShare;
+  if (share == null) return off("daily_halt");
   const df = dailyFloor(a, p);
   const limit = a.dayStartBalance * (df.pct.value / 100);
   const used = Math.max(0, a.dayStartBalance - a.equity);
-  const cap = p.exec.haltDailyUsedShare * limit;
-  return res("daily_halt", !(limit > 0 && used >= cap), `${usd(used)} of the ${usd(limit)} daily limit used (realised today ${usd(a.realisedPnlToday)}); halt at ${p.exec.haltDailyUsedShare * 100}% = ${usd(cap)}: exec; daily limit ${wonBy(df.pct, (x) => `${x}%`)}`, cap, used, "exec");
+  const cap = share * limit;
+  return res("daily_halt", !(limit > 0 && used >= cap), `${usd(used)} of the ${usd(limit)} daily limit used (realised today ${usd(a.realisedPnlToday)}); halt at ${share * 100}% = ${usd(cap)}; daily limit ${wonBy(df.pct, (x) => `${x}%`)}`, cap, used, "profile");
 };
 
 export const dailyRoom: Check = (c) => {
   const { dailyUsd, dBuf, df } = room(c);
   if (!dBuf) return na("daily_loss_room", "no buffer set");
-  return res("daily_loss_room", dailyUsd >= dBuf.value, `worst case leaves ${usd(dailyUsd)} above the daily floor ${usd(df.usd)} (${df.source}, limit ${wonBy(df.pct, (x) => `${x}%`)}); buffer ${wonBy(dBuf, usd)}`, dBuf.value, dailyUsd, dBuf.source);
+  return res("daily_loss_room", dailyUsd >= dBuf.value - 0.005, `worst case leaves ${usd(dailyUsd)} above the daily floor ${usd(df.usd)} (${df.source}, limit ${wonBy(df.pct, (x) => `${x}%`)}); buffer ${wonBy(dBuf, usd)}`, dBuf.value, dailyUsd, dBuf.source);
 };
 
 export const drawdownRoom: Check = (c) => {
   const { drawdownUsd, fBuf, ff } = room(c);
   if (!fBuf) return na("drawdown_floor_room", "no buffer set");
-  return res("drawdown_floor_room", drawdownUsd >= fBuf.value, `worst case leaves ${usd(drawdownUsd)} above the drawdown floor ${usd(ff.usd)} (${ff.source}, drawdown ${wonBy(ff.pct, (x) => `${x}%`)}); buffer ${wonBy(fBuf, usd)}`, fBuf.value, drawdownUsd, fBuf.source);
+  return res("drawdown_floor_room", drawdownUsd >= fBuf.value - 0.005, `worst case leaves ${usd(drawdownUsd)} above the drawdown floor ${usd(ff.usd)} (${ff.source}, drawdown ${wonBy(ff.pct, (x) => `${x}%`)}); buffer ${wonBy(fBuf, usd)}`, fBuf.value, drawdownUsd, fBuf.source);
 };
 
 export const profitTarget: Check = ({ account: a, profile: p }) => {
@@ -271,10 +256,10 @@ export const journalDayStop: Check = ({ account: a, profile: p }) => {
 };
 
 export const journalDayLosses: Check = ({ account: a, profile: p, now }) => {
-  const L = p.journal;
-  if (!L) return na("journal_day_losses", "no journal limits");
+  const cap = p.locks?.maxLossesPerDay;
+  if (cap == null) return off("journal_day_losses");
   const n = a.losses.filter((x) => x.at >= midnight(now)).length;
-  return res("journal_day_losses", n < L.dayLosses, `${n} losing trades today, limit ${L.dayLosses}`, L.dayLosses, n, "journal");
+  return res("journal_day_losses", n < cap, `${n} losing trades today, limit ${cap}`, cap, n, "profile");
 };
 
 export const journalWeekStop: Check = ({ account: a, profile: p }) => {
@@ -286,19 +271,19 @@ export const journalWeekStop: Check = ({ account: a, profile: p }) => {
 };
 
 export const journalCooldown: Check = ({ account: a, profile: p, peers, now }) => {
-  const L = p.journal;
-  if (!L || !(L.cooldownMin > 0)) return na("journal_cooldown", "no cooldown after a loss");
+  const min = p.locks?.cooldownMin;
+  if (min == null || !(min > 0)) return off("journal_cooldown");
   const last = Math.max(0, ...[a, ...peers].flatMap((x) => x.losses.map((l) => l.at)));
-  const left = last + L.cooldownMin * 60_000 - now;
-  return res("journal_cooldown", !(last && left > 0), last && left > 0 ? `cooldown after a loss: ${Math.ceil(left / 60_000)} more minutes of ${L.cooldownMin}` : `no loss in the last ${L.cooldownMin} minutes`, L.cooldownMin, last ? Math.round((now - last) / 60_000) : null, "journal");
+  const left = last + min * 60_000 - now;
+  return res("journal_cooldown", !(last && left > 0), last && left > 0 ? `cooldown after a loss: ${Math.ceil(left / 60_000)} more minutes of ${min}` : `no loss in the last ${min} minutes`, min, last ? Math.round((now - last) / 60_000) : null, "profile");
 };
 
 export const coinCooldown: Check = ({ intent: i, account: a, profile: p, peers, now }) => {
-  const t = tightest("max", [{ source: "desk", value: p.desk?.cooldownMin }, { source: "journal", value: p.journal ? p.journal.coinCooldownHours * 60 : undefined }]);
-  if (!t || !(t.value > 0)) return na("coin_cooldown", "no coin lock after a loss");
+  const min = p.locks?.coinCooldownMin;
+  if (min == null || !(min > 0)) return off("coin_cooldown");
   const last = Math.max(0, ...[a, ...peers].flatMap((x) => x.losses.filter((l) => l.coin === i.coin).map((l) => l.at)));
-  const left = last + t.value * 60_000 - now;
-  return res("coin_cooldown", !(last && left > 0), last && left > 0 ? `a loss on ${i.coin} ${Math.round((now - last) / 60_000)}m ago, no re-entry for ${t.value}m (${wonBy(t, (x) => `${x}m`)})` : `no loss on ${i.coin} inside ${wonBy(t, (x) => `${x}m`)}`, t.value, last ? Math.round((now - last) / 60_000) : null, t.source);
+  const left = last + min * 60_000 - now;
+  return res("coin_cooldown", !(last && left > 0), last && left > 0 ? `a loss on ${i.coin} ${Math.round((now - last) / 60_000)}m ago, no re-entry for ${min}m` : `no loss on ${i.coin} inside ${min}m`, min, last ? Math.round((now - last) / 60_000) : null, "profile");
 };
 
 export const probation: Check = ({ account: a, profile: p, now }) => {
@@ -348,7 +333,7 @@ export const minOrderSize: Check = ({ profile: p, sizing: s }) => {
   if (!t) return na("min_order_size", "no minimum order");
   if (!s.legs.length) return noSize("min_order_size");
   const v = Math.min(...s.legs.map((l) => l.notionalUsd));
-  return res("min_order_size", v >= t.value, `smallest rung ${usd(v)}; minimum: ${wonBy(t, usd)}`, t.value, v, t.source);
+  return res("min_order_size", v >= t.value, `smallest rung ${usd(v)}; minimum: ${wonBy(t, usd)}${s.shrink ? `; the size was cut to fit the room under the ${s.shrink.by}, now below the minimum` : ""}`, t.value, v, t.source);
 };
 
 export const liquidationBuffer: Check = ({ account: a, profile: p, intent: i, sizing: s }) => {
@@ -360,9 +345,10 @@ export const liquidationBuffer: Check = ({ account: a, profile: p, intent: i, si
 };
 
 export const rungCount: Check = ({ profile: p, sizing: s, intent: i }) => {
-  if (!p.api) return na("rung_count", "no rung limit");
+  const max = p.locks?.maxRungs;
+  if (max == null) return off("rung_count");
   const n = rawLegs(i)?.length ?? 0;
-  return res("rung_count", n <= p.api.maxOrders, `${n} rungs, api allows at most ${p.api.maxOrders}${s.legs.length && s.legs.length < n ? ` (${s.legs.length} distinct at the tick size)` : ""}`, p.api.maxOrders, n, "api");
+  return res("rung_count", n <= max, `${n} rungs, at most ${max}${s.legs.length && s.legs.length < n ? ` (${s.legs.length} distinct at the tick size)` : ""}`, max, n, "profile");
 };
 
 /** Every check with the name it reports, in the order the report lists them: state, the trade, the account, the locks,
@@ -370,7 +356,7 @@ export const rungCount: Check = ({ profile: p, sizing: s, intent: i }) => {
 export const CHECKS: ReadonlyArray<readonly [string, Check]> = [
   ["account_active", accountActive], ["trading_state", tradingState], ["session_window", sessionWindow], ["event_blackout", eventBlackout],
   ["account_figures", accountFigures], ["market_price", marketPrice],
-  ["stop_geometry", stopGeometry], ["targets_present", targetsPresent], ["stop_distance_min_pct", stopDistanceMin], ["stop_distance_max_pct", stopDistanceMax],
+  ["stop_present", stopPresent], ["stop_geometry", stopGeometry], ["targets_present", targetsPresent], ["stop_distance_min_pct", stopDistanceMin], ["stop_distance_max_pct", stopDistanceMax],
   ["stop_distance_min_atr", stopDistanceAtr], ["entry_order_type", entryOrderType], ["entry_distance", entryDistance], ["entry_drift", entryDrift], ["min_rr", minRR],
   ["max_open_positions", maxOpenPositions], ["max_entries_per_day", maxEntriesPerDay], ["same_coin", sameCoin], ["hedge_ban", hedgeBan], ["one_alt", oneAlt],
   ["unprotected_positions", unprotectedPositions], ["daily_halt", dailyHalt], ["profit_target", profitTarget],

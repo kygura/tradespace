@@ -98,7 +98,6 @@ export interface AccountSnapshot {
 export interface DeskLimits {
   /** % of the current balance per trade. */
   riskPct: number;
-  maxOpenTrades: number;
   /** % of the starting balance kept between the worst case and a limit. */
   bufferPct: number;
   /** R:R from which a trade gets full size (smooth ramp under it). */
@@ -107,8 +106,6 @@ export interface DeskLimits {
   eventBlackout: boolean;
   minStopAtr: number;
   maxStopPct: number;
-  maxEntriesPerDay: number;
-  cooldownMin: number;
   maxEntryAwayPct: number;
 }
 
@@ -116,8 +113,6 @@ export interface DeskLimits {
 export interface ExecLimits {
   /** % of the lower of balance and equity per trade. */
   riskPct: number;
-  maxEntriesPerDay: number;
-  maxOpenPositions: number;
   maxLeverage: number;
   minStopPct: number;
   maxStopPct: number;
@@ -125,10 +120,7 @@ export interface ExecLimits {
   feePct: number;
   dailyBufferPct: number;
   floorBufferPct: number;
-  haltDailyUsedShare: number;
   maxDriftAtr: number;
-  /** R:R floor at the live price. */
-  minRR: number;
   minRungUsd: number;
   /** The executor's own copy of the firm's limits (defaults fit a Propr Classic account). */
   dailyLossPct: number;
@@ -148,10 +140,8 @@ export interface ApiLimits {
   timeZone: string;
   minOrderUsd: number;
   feePct: number;
-  /** Most rungs in one ladder. */
-  maxOrders: number;
-  /** Entries must be post-only limits; a market entry is refused (orderTypeReasons). */
-  limitEntriesOnly: boolean;
+  /** Limit entries are preferred: a market entry is allowed but carries a note. */
+  limitEntriesPreferred: boolean;
 }
 
 /** The firm's own rules for this account. */
@@ -167,6 +157,25 @@ export interface FirmRules {
   maxPositionUsdByCoin?: Record<string, number>;
 }
 
+/** Count and time locks. Every field is optional and OFF when undefined (its check passes with detail "off"); set one to
+ * re-enable it. Total-risk limits (dollars of risk, floors, stops) are not here: they always apply. */
+export interface OptionalLocks {
+  maxOpenPositions?: number;
+  maxEntriesPerDay?: number;
+  /** Losing closes today. */
+  maxLossesPerDay?: number;
+  /** One alt (anything but a major) open at a time across the desk. */
+  oneAlt?: boolean;
+  /** Most rungs in one ladder. */
+  maxRungs?: number;
+  /** Minutes with no new entry after any loss. */
+  cooldownMin?: number;
+  /** Minutes with no re-entry on a coin after it lost. */
+  coinCooldownMin?: number;
+  /** Halt new entries once this share (0..1) of the daily limit is used. */
+  dailyHaltShare?: number;
+}
+
 /**
  * A risk profile: the firm's rules plus the limits of every path that exists today. A block left out means that path's
  * limits are not applied. Where two blocks limit the same thing, the engine uses the tightest and names the winner.
@@ -179,6 +188,8 @@ export interface RiskProfile {
   api?: ApiLimits;
   /** The journal's own hard limits (src/journal/limits.ts). */
   journal?: Limits;
+  /** Optional count and time locks, off by default. */
+  locks?: OptionalLocks;
   /** TRADING_ENABLED and PROPR_KILL, read once by the caller. */
   switches: { tradingEnabled: boolean; killed: boolean };
 }
@@ -194,6 +205,8 @@ export type CheckResult = {
   value: number | null;
   /** The source whose limit won ("desk", "exec", "api", "journal", "firm"), when numeric. */
   source?: string;
+  /** A non-failing remark (e.g. limit entries are preferred). It is carried into the decision's warnings. */
+  note?: string;
 };
 
 export type SizedLeg = { price: number; qty: number; notionalUsd: number; riskUsd: number };
@@ -232,6 +245,8 @@ export type Sizing = {
   setLeverage: number;
   /** Risk as % of the lower of balance and equity. */
   riskPct: number;
+  /** Set when the size was cut to fit the room left under a limit: which limit, and the risk before and after. */
+  shrink: { by: string; fromRiskUsd: number; toRiskUsd: number } | null;
   warnings: string[];
 };
 
@@ -262,6 +277,8 @@ export type AcceptedDecision = {
   budgetSource: string;
   /** Equity above each floor if this trade and everything open stop out at the worst case. */
   roomAfter: { dailyUsd: number; floorUsd: number };
+  /** Set when the size was cut to fit the room under a limit (which one, and the risk before and after). */
+  shrink: Sizing["shrink"];
   checks: CheckResult[];
   warnings: string[];
 };

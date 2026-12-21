@@ -41,8 +41,9 @@ export function evaluate(intent: Intent, account: AccountSnapshot, profile: Risk
     budgetUsd: sizing.budgetUsd,
     budgetSource: sizing.budgetSource,
     roomAfter: { dailyUsd: Math.round(room?.value ?? 0), floorUsd: Math.round(floor?.value ?? 0) },
+    shrink: sizing.shrink,
     checks,
-    warnings: sizing.warnings,
+    warnings: [...sizing.warnings, ...checks.flatMap((c) => (c.note ? [c.note] : []))],
   };
 }
 
