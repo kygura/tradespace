@@ -1,11 +1,10 @@
 // One home for account balances: the desk ledger. The desk keeps each account's live balance in its ledger
 // (DESK_STATE_DIR/<id>.json, src/desk/ledger.ts) and mirrors it to the store on every save as desk:state:<id>. An
 // account's lastRead in radar/desk-accounts.json is only the owner's dashboard read the ledger starts from. Anything
-// that shows a balance outside the desk process (the journal's /api/state, so the web app's Accounts page) reads it
+// that shows a balance outside the desk process (the journal's /api/state, so the web app's Accounts page, and GET /api/public/accounts via src/desk/accounts.ts) reads it
 // here: the ledger's copy in the store when there is one, else the seed, else the account's starting size, and says
 // which. The journal's own per-firm balance (src/journal/engine.ts computeStats, from logged trades) is legacy.
 import type { Kv } from "../journal/store.ts";
-import { loadDeskConfig } from "./rules.ts";
 import type { DeskAccount } from "./types.ts";
 
 /** The store key the ledger mirrors one account to. */
@@ -61,19 +60,4 @@ export async function readDeskBalances(kv: Kv, accounts: DeskAccount[]): Promise
       }
     }),
   );
-}
-
-/** The desk's accounts as the journal app sees them (DESK_ACCOUNTS_PATH, else radar/desk-accounts.json), read once.
- * A missing or bad file gives none and the reason. */
-export function deskAccountsFor(env: Record<string, string | undefined>): () => { accounts: DeskAccount[]; error: string | null } {
-  let got: { accounts: DeskAccount[]; error: string | null } | null = null;
-  return () => {
-    if (got) return got;
-    try {
-      got = { accounts: loadDeskConfig(env.DESK_ACCOUNTS_PATH?.trim() || undefined).accounts, error: null };
-    } catch (e) {
-      got = { accounts: [], error: e instanceof Error ? e.message : String(e) };
-    }
-    return got;
-  };
 }

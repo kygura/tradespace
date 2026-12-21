@@ -35,11 +35,13 @@ describe("pathStatus", () => {
 });
 
 describe("desk-accounts.json", () => {
-  test("the live list: the Breakout evaluations are breached, so nothing sizes for them; Propr comes from the API", () => {
+  test("the repo's hand list is empty (the Breakout evaluations are gone); Propr comes only from the API", () => {
     const c = loadDeskConfig();
-    for (const id of ["breakout-10k-pro", "breakout-25k-pro"]) expect(c.accounts.find((a) => a.id === id)).toMatchObject({ status: "breached", enabled: false });
+    expect(c.accounts).toEqual([]);
     expect(activeAccounts(c.accounts)).toEqual([]);
     expect(c.propr.fromApi).toBe(true);
+    // A hand-listed Propr account is refused while the API supplies them.
+    expect(JSON.stringify(c)).not.toContain("propr-10k");
   });
   test("a status that is neither active nor breached is refused; an older enabled:false reads as breached", () => {
     const base = { id: "x", label: "x", platform: "breakout", broker: "manual", plan: "pro", size: 10_000, stage: "eval", policy: { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2 } };

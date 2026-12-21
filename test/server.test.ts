@@ -512,7 +512,7 @@ describe("desk owner endpoints", () => {
   });
   function setup() {
     const dir = mkdtempSync(join(tmpdir(), "desk-http-"));
-    const env = { APP_PASSWORD: "pw", DESK_STATE_DIR: dir };
+    const env = { APP_PASSWORD: "pw", DESK_STATE_DIR: dir, DESK_ACCOUNTS_PATH: "test/fixtures/desk-accounts.json" };
     const desk = setupDesk(env, { dry: false, market, call: null, now: () => T });
     desk.ledger.mirror = null;
     let changes = 0;

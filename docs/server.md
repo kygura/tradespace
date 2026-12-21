@@ -136,8 +136,9 @@ sensitive and Fly secrets are write-only, so no tool can copy them across.
 API, dry unless `TRADING_ENABLED=true`), `funded` (no target; same daily limit and floor; a wider buffer). An account names one
 with `"profile"` and overrides any field (its policy field by field). The firm's rules come from platform, plan and
 stage (`src/desk/rules.ts`); there is no per-profile code. Each account has a `status`: `active` is sized for,
-`breached` is kept for its history only. A new account (say a funded Breakout after a pass) is one line with
-`"profile"`, its real `size` and `"status": "active"`.
+`breached` is never sized for. A hand-listed account (say a funded Breakout after a pass) is added only when the owner
+says so: one line with `"profile"`, its real `size` and `"status": "active"`. Propr accounts come only from Propr's
+API. `GET /api/public/accounts` (keyless) serves the combined active list with balances.
 
 ## Ample runbook
 
