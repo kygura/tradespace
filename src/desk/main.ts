@@ -32,7 +32,7 @@ import { sendAll, sinksFromEnv } from "./alerts.ts";
 import { brokerFactory } from "./broker.ts";
 import { manualBroker } from "./broker-manual.ts";
 import { deskEngine } from "./engine.ts";
-import { expireTickets, loadAll, loadState, markToMarket, recordTicket, setBalance, type LedgerCtx } from "./ledger.ts";
+import { expireTickets, loadAll, loadState, markToMarket, noteFirmUnread, recordTicket, setBalance, type LedgerCtx } from "./ledger.ts";
 import { deciderFromEnv } from "./decider.ts";
 import { hlPerp, hlRange, forcedFromKv, inboxCfg, queueInboxWake, runInbox, type InboxDeps } from "./inbox-run.ts";
 import { bookKey, createSpend, gateTriggers, heldCoins, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger, type UpkeepAlert } from "./loop.ts";
@@ -44,6 +44,7 @@ import { discoverPropr, mergePropr, proprReader, type ProprReader } from "./prop
 import { writeRoster } from "./roster.ts";
 import type { DeskCtx, Interval, Market, Radar, RadarSignal } from "./tools.ts";
 import type { AlertSink, DeskAccount } from "./types.ts";
+import { scrub } from "../exec/propr.ts";
 import { crowdGate, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
 import { tfEnv } from "../timeframe.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
@@ -368,7 +369,9 @@ export async function upkeep(d: Desk, mids: Record<string, number>): Promise<voi
   // Reading balances changes nothing at the firm, so it runs in dry mode too.
   for (const a of d.accounts.filter((x) => x.enabled)) {
     const b = d.ctx.broker(a);
-    const live = b.refresh ? await b.refresh(a).catch(() => null) : null;
+    let why = "no key, or its answer had no balance";
+    const live = b.refresh ? await b.refresh(a).catch((e) => ((why = scrub(e instanceof Error ? e.message : String(e))), null)) : null;
+    if (b.refresh && !live) noteFirmUnread(a.id, why, d.ledger);
     if (live) setBalance(a.id, live.balance, live.equity, d.ledger, live.dayStartBalance, live.firm);
     else if (!loadState(a.id, d.ledger).firm && loadState(a.id, d.ledger).positions.length) markToMarket(a.id, mids, d.ledger);
   }

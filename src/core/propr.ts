@@ -8,7 +8,7 @@
 // (src/engine/run.ts), which sizes it per account and sends it as that account's mode says.
 import { accountsSource, type AccountsRead } from "../desk/accounts.ts";
 import { proprReader } from "../desk/propr-accounts.ts";
-import type { DeskAccount } from "../desk/types.ts";
+import type { DeskAccount, FirmOrder } from "../desk/types.ts";
 import { isEngineId } from "../engine/orders.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
 import { firmLeverage, readAccount, simulatedAccount } from "../exec/execute.ts";
@@ -211,6 +211,26 @@ function openRisk(s: AccountSnapshot): number {
   return total;
 }
 
+/** Every order working at the firm and what it belongs to: a held position's stop must never read as a leftover. A
+ * bracket whose own entry still rests belongs to that entry; any other reduce-only order to the position it reduces. */
+export function openOrders(s: Pick<Snapshot, "positions" | "orders">): FirmOrder[] {
+  const live = s.orders.filter(isOpen);
+  const entryGroups = new Set(live.filter((o) => isEntry(o) && o.orderGroupId).map((o) => o.orderGroupId));
+  return live.map((o) => {
+    const coin = coinOf(o);
+    const type = String(o.type);
+    const side = o.positionSide === "short" ? "short" : "long";
+    const kind = isEntry(o) ? "entry" : type.startsWith("stop") ? "stop" : type.startsWith("take_profit") ? "target" : "exit";
+    const held = s.positions.some((p) => String(p.coin).toUpperCase() === coin && p.side === side);
+    return {
+      coin, side, kind,
+      qty: Math.max(0, Math.abs(n(o.quantity) ?? 0) - Math.abs(n(o.cumulativeQuantity) ?? 0)),
+      price: n(kind === "stop" || kind === "target" ? o.triggerPrice : o.price),
+      of: kind === "entry" ? "new" : o.orderGroupId && entryGroups.has(o.orderGroupId) ? "entry" : held ? "position" : "none",
+    };
+  });
+}
+
 const riskAccount = (s: Snapshot): RiskAccount => ({ equity: s.equity, balance: s.balance, startingBalance: s.startingBalance, dayStartBalance: s.dayStartBalance, openRiskUsd: openRisk(s), pendingRiskUsd: pendingEntryRisk(s.orders), positions: s.positions, working: s.working });
 
 const money = (x: number) => (Number.isFinite(x) ? Math.round(x * 100) / 100 : null);
@@ -245,7 +265,8 @@ async function accountView(ctx: TradeCtx, deskOk: boolean, desk?: DeskAccount) {
     pending_entry_risk_usd: money(a.pendingRiskUsd),
     unprotected: s.positions.filter((p) => p.stop == null).map((p) => p.coin),
     open_positions: s.positions.length,
-    held: s.positions.map((p) => ({ coin: String(p.coin).toUpperCase(), side: p.side })),
+    held: s.positions.map((p) => ({ coin: String(p.coin).toUpperCase(), side: p.side, qty: p.qty, entry: p.entry, stop: p.stop })),
+    open_orders: openOrders(s),
     locked_margin_usd: money(s.marginUsd ?? 0),
     resting_entries: s.orders.filter((o) => isEntry(o) && isOpen(o)).length,
     guards: { ...guardView(cfg, now), ...(deskOk ? {} : { live_orders_allowed: false, desk_settings: "unreadable: new entries are refused until the store answers" }) },

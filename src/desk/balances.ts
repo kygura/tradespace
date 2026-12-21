@@ -32,7 +32,7 @@ export interface DeskBalance {
   from: string;
 }
 
-type Ledger = { accountId: string; balance: number; equity: number; dayStartBalance?: number; positions?: unknown[]; updatedAt?: string };
+type Ledger = { accountId: string; balance: number; equity: number; dayStartBalance?: number; positions?: unknown[]; firm?: { positions?: unknown[] }; updatedAt?: string };
 const fin = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const isLedger = (v: unknown, id: string): v is Ledger => !!v && typeof v === "object" && (v as Ledger).accountId === id && fin((v as Ledger).balance) && fin((v as Ledger).equity);
 
@@ -42,7 +42,7 @@ export function balanceOf(a: DeskAccount, ledger: unknown, note?: string): DeskB
   const tail = note ? `; ${note}` : "";
   if (isLedger(ledger, a.id)) {
     const at = typeof ledger.updatedAt === "string" ? ledger.updatedAt : null;
-    return { ...base, balance: ledger.balance, equity: ledger.equity, dayStartBalance: fin(ledger.dayStartBalance) ? ledger.dayStartBalance : ledger.balance, openPositions: Array.isArray(ledger.positions) ? ledger.positions.length : 0, at, source: "ledger", from: `the desk ledger${at ? `, written ${at}` : ""}${tail}` };
+    return { ...base, balance: ledger.balance, equity: ledger.equity, dayStartBalance: fin(ledger.dayStartBalance) ? ledger.dayStartBalance : ledger.balance, openPositions: (ledger.firm?.positions ?? ledger.positions)?.length ?? 0, at, source: "ledger", from: `the desk ledger${at ? `, written ${at}` : ""}${tail}` };
   }
   const r = a.lastRead;
   if (r) return { ...base, balance: r.balance, equity: r.equity, dayStartBalance: r.dayStartBalance, openPositions: 0, at: r.readAt, source: "seed", from: `radar/desk-accounts.json lastRead, the owner's dashboard read of ${r.readAt} (no ledger in the store yet)${tail}` };

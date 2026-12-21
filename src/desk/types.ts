@@ -84,6 +84,8 @@ export interface AccountState {
   /** What the account holds at the firm, read from its API (Propr): the ledger above only knows the desk's own tickets,
    * and the owner trades by hand. When set, room and margin are taken from here and `equity`, not from `positions`. */
   firm?: FirmBook;
+  /** Set while the firm's API cannot be read: `firm` is then the last good read (or absent), never proof of a flat book. */
+  firmUnread?: { since: string; why: string };
 }
 
 export interface FirmBook {
@@ -93,7 +95,23 @@ export interface FirmBook {
   pendingRiskUsd: number | null;
   /** Margin locked by isolated positions, already inside balance and equity. */
   marginUsd: number;
-  positions: { coin: string; side: Side }[];
+  positions: { coin: string; side: Side; qty?: number; entry?: number; stop?: number | null }[];
+  /** Every order working at the firm, the owner's own included. */
+  orders?: FirmOrder[];
+  /** When this was read (ISO). */
+  readAt?: string;
+}
+
+/** One order working at the firm. `side` is the position's side, not buy or sell. */
+export interface FirmOrder {
+  coin: string;
+  side: Side;
+  kind: "entry" | "stop" | "target" | "exit";
+  qty: number;
+  /** Limit or trigger price; null for a market order. */
+  price: number | null;
+  /** What it belongs to: a new position, a resting entry, a held position, or nothing found at the firm. */
+  of: "new" | "entry" | "position" | "none";
 }
 
 export interface OpenPosition {

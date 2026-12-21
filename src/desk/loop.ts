@@ -453,7 +453,7 @@ const ROUTINE_FLAT_SKIP = new Set<TriggerKind>(["review", "startup"]);
  * decider's (fingerprint gate), and at most maxPerHour items go per hour, triggers about open risk exempt. */
 export function routinePlan(t: Trigger[], o: { riskOpen: boolean; skip: string | null; wakeTimes: number[]; now: number; maxPerHour: number }): { send: Trigger[]; severity: DeskWake["severity"]; why: string } | { send: null; why: string } {
   const live = t.filter((x) => x.kind !== "signal" && (o.riskOpen || !ROUTINE_FLAT_SKIP.has(x.kind)));
-  if (!live.length) return { send: null, why: t.length ? "routine: only watch signals or a flat-book review (the watch handles those)" : "nothing" };
+  if (!live.length) return { send: null, why: t.length ? "routine: only watch signals or a review with no desk position or ticket open (the watch handles those)" : "nothing" };
   const exempt = live.some((x) => EXEMPT.has(x.kind));
   if (o.skip && !exempt) return { send: null, why: `routine: ${o.skip}` };
   if (!exempt && o.wakeTimes.filter((x) => o.now - x < HOUR).length >= o.maxPerHour) return { send: null, why: `routine: ${o.maxPerHour} desk wakes in the last hour` };
