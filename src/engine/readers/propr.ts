@@ -1,5 +1,4 @@
-// A Propr account's snapshot, read by the account's OWN id. src/exec/execute.ts readAccount picks the attempt from
-// env.PROPR_ACCOUNT_ID (or the first active one), so it is called here with a scoped env naming this id and a client
+// A Propr account's snapshot, read by the account's OWN id (src/exec/execute.ts readAccount, given the id), with a client
 // whose challenge-attempts list was read once for all accounts. GET calls only: ProprSource is a Pick of the client's
 // reads, so no order can be placed, changed or cancelled from here.
 import { pendingEntryRisk } from "../../core/propr.ts";
@@ -39,8 +38,11 @@ export async function readProprSnapshot(a: DeskAccount, o: { client: ProprSource
   const attempts = await o.client.activeAttempts();
   if (!attempts.some((x) => x.accountId === id)) throw new Error("Propr no longer lists this account as active or funded");
   const lev = await (o.client.leverageLimits?.() ?? Promise.resolve(undefined)).then((l) => (l ? { defaultMax: l.defaultMax, overrides: l.overrides ?? {} } : undefined)).catch(() => undefined);
-  // readAccount takes the full client; the scoped env names this account, and the size is the fallback start balance.
-  const r = await readAccount(o.client as unknown as ProprClient, { PROPR_ACCOUNT_ID: id, PROPR_STARTING_BALANCE: String(a.size) }, now, lev as never, limitTradesSince(now));
+  const r = await readAccount(o.client, id, now, lev as never, limitTradesSince(now));
+  // Propr's own figure, the desk's size for the account as the floor of it. No starting balance at all: an entry refuses
+  // (the drawdown floor hangs off it); cancels and closes do not read it.
+  const startBalance = Math.max(r.startingBalance, a.size);
+  if (!(startBalance > 0)) throw new Error("starting balance unknown: Propr does not give one for this account, so no entry is sized on it (exits still work)");
 
   const trades = r.trades as Array<Record<string, unknown>>;
   const at = (t: Record<string, unknown>) => Date.parse(String(t.executedAt ?? t.createdAt ?? ""));
@@ -75,13 +77,14 @@ export async function readProprSnapshot(a: DeskAccount, o: { client: ProprSource
     mode: o.mode,
     balance: r.balance,
     equity: r.equity,
-    startBalance: r.startingBalance,
+    startBalance,
     dayStartBalance: r.dayStartBalance,
     weekStartBalance,
     ...fl,
     positions: r.positions.map((p) => ({ coin: String(p.coin).toUpperCase(), side: p.side, qty: p.qty, entry: p.entry, mark: p.mark, stop: p.stop })),
     working: r.working.map((c) => c.toUpperCase()),
     pendingEntries: groups.size,
+    lockedMarginUsd: r.marginUsd,
     pendingRiskUsd: pendingEntryRisk(r.orders),
     entriesToday: r.entriesToday,
     realisedPnlToday,

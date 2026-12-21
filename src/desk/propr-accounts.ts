@@ -45,6 +45,9 @@ const k = (usd: number) => (usd >= 1000 ? `${Math.round(usd / 1000)}K` : `$${usd
 
 export interface ProprDiscovery {
   accounts: DeskAccount[];
+  /** Accounts whose starting balance Propr does not give: not sized, never traded in, but cancel, close, positions,
+   * orders and the session sweep still reach them (src/core/propr.ts). */
+  exitOnly: DeskAccount[];
   /** Plain-language notes for the journal (plan unknown, a balance unreadable...). Never holds the key. */
   notes: string[];
 }
@@ -56,15 +59,14 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
   const policy = { ...PROPR_POLICY, ...(o.policy ?? {}) };
   const attempts = await client.activeAttempts();
   const accounts: DeskAccount[] = [];
+  const exitOnly: DeskAccount[] = [];
   for (const at of attempts) {
     const proprAccountId = String(at.accountId ?? "");
     if (!proprAccountId) continue;
     const challenge = (at.challenge ?? {}) as Record<string, unknown>;
     const size = first(at, ["initialBalance", "startingBalance", "accountSize"]) ?? first(challenge, ["initialBalance", "startingBalance", "accountSize"]);
-    if (!size || size <= 0) {
-      notes.push(`Propr account ${short(proprAccountId)}: starting balance not in Propr's answer, left out`);
-      continue;
-    }
+    const noStart = !size || size <= 0;
+    if (noStart) notes.push(`Propr account ${short(proprAccountId)}: starting balance not in Propr's answer, no entry is sized on it (cancel, close, positions and orders still work)`);
     const named = planOf(at);
     const fallback = o.env.PROPR_PLAN?.trim().toLowerCase();
     const plan = named ?? (fallback && fallback in DD ? fallback : STRICTEST);
@@ -82,24 +84,24 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
     } catch (e) {
       notes.push(`Propr account ${short(proprAccountId)}: balance unreadable (${scrub(e instanceof Error ? e.message : String(e))})`);
     }
-    const label = `Propr ${k(size)} ${plan[0]!.toUpperCase()}${plan.slice(1)}${stage === "funded" ? " funded" : ""} (${short(proprAccountId)})`;
-    accounts.push({
+    const label = `Propr ${noStart ? "?" : k(size)} ${plan[0]!.toUpperCase()}${plan.slice(1)}${stage === "funded" ? " funded" : ""} (${short(proprAccountId)})`;
+    (noStart ? exitOnly : accounts).push({
       id: `propr-${short(proprAccountId)}`,
       label,
       platform: "propr",
       broker: "propr",
       plan,
-      size,
+      size: noStart ? 0 : size,
       stage,
       rules: rulesFor("propr", plan, stage),
       policy,
       status: "active",
-      enabled: true,
+      enabled: !noStart,
       proprAccountId,
       ...(lastRead ? { lastRead } : {}),
     });
   }
-  return { accounts, notes };
+  return { accounts, exitOnly, notes };
 }
 
 /** The reader from the environment, or null without PROPR_API_KEY. */

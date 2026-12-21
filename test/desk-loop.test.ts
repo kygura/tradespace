@@ -19,6 +19,7 @@ import type { MessagesStream } from "../src/research/claude.ts";
 import type { Idea } from "../src/types.ts";
 import { FORCED_KEY } from "../src/watch/forced-store.ts";
 import { flowAt } from "./fixtures/flow.ts";
+import { testEngine } from "./fixtures/desk-engine.ts";
 
 const NOW = Date.UTC(2026, 11, 3, 12);
 const MIN = 60_000;
@@ -45,13 +46,10 @@ describe("spend ledger", () => {
     const s = createSpend(f, () => t);
     s.add(1.2, "screen");
     s.markSeen(["idea:BTC:long:x"]);
-    expect(s.entries.reserve(1)).toBe(true);
-    expect(s.entries.reserve(1)).toBe(false);
     expect(createSpend(f, () => t).state.usd).toBeCloseTo(1.2);
     t = NOW + 13 * 3_600_000;
     const next = createSpend(f, () => t);
     expect(next.state.usd).toBe(0);
-    expect(next.entries.today()).toBe(0);
     expect(next.state.seen["idea:BTC:long:x"]).toBe(NOW);
   });
 
@@ -147,20 +145,19 @@ const msg = (content: unknown[], stop: string, model = "claude-opus-5-5") => ({ 
 
 function deskFixture(o: { ideas?: Idea[] } = {}) {
   const states = [state()];
-  const sent: Ticket[] = [];
   const lines: string[] = [];
-  let entries = 0;
+  const { engine, sent } = testEngine({ accounts: [bo], states, now: () => NOW });
   const ctx: DeskCtx = {
     accounts: [bo],
     book: { states: () => states, has: (_a, id) => states[0]!.pending.some((t) => t.id === id), record: (t) => void states[0]!.pending.push(t) },
-    broker: () => ({ kind: "manual", send: async (t) => (sent.push(t), states[0]!.pending.push(t), { status: "sent", detail: t.id }) }),
+    broker: () => ({ kind: "manual", send: async (t) => (states[0]!.pending.push(t), { status: "sent", detail: t.id }) }),
+    engine,
     market: {
       mids: async () => ({ BTC: 100_000 }),
       candles: async () => Array.from({ length: 48 }, (_, i) => ({ t: NOW - i * 3_600_000, o: 100_000, h: 100_250, l: 99_750, c: 100_000, v: 1 })),
       radar: async () => radar(o.ideas ?? []),
     },
     guards: loopConfig({}).guards,
-    entries: { today: () => entries, reserve: (max) => (entries < max ? (entries++, true) : false), release: () => void entries-- },
     journal: (l) => void lines.push(l),
     thesisFile: join(dir, "THESIS.md"),
     now: () => NOW,
@@ -337,7 +334,7 @@ describe("routine take verdicts become tickets", () => {
   test("a take recorded by the routine goes through proposeOpen to one ticket, once", async () => {
     const f = deskFixture();
     const kv = new MemoryKv(() => NOW);
-    await recordVerdicts(kv, [v({ mark: 100_000 })], new Date(NOW).toISOString());
+    await recordVerdicts(kv, [v()], new Date(NOW).toISOString());
     const d = { kv, cfg: loopConfig({}), ctx: f.ctx, spend: createSpend(null, () => NOW), inspect: false };
     await kv.set(FORCED_KEY, { at: new Date(NOW).toISOString(), coins: { BTC: flowAt("BTC", NOW) } });
     const out = await ticketTakes(d);
@@ -351,14 +348,14 @@ describe("routine take verdicts become tickets", () => {
   test("the crowded-side gate again at ticket time: against crowded longs that are not breaking, no ticket, marked seen", async () => {
     const f = deskFixture();
     const kv = new MemoryKv(() => NOW);
-    await recordVerdicts(kv, [v({ side: "short", kill: 101_500, target: 96_000, mark: 100_000 })], new Date(NOW).toISOString());
+    await recordVerdicts(kv, [v({ side: "short", kill: 101_500, target: 96_000, mark: 100_200 })], new Date(NOW).toISOString());
     await kv.set(FORCED_KEY, { at: new Date(NOW).toISOString(), coins: { BTC: flowAt("BTC", NOW, { crowd: "long" }) } });
     const d = { kv, cfg: loopConfig({}), ctx: f.ctx, spend: createSpend(null, () => NOW), inspect: false };
     expect(await ticketTakes(d)).toEqual(["take sig-1 not ticketed: code: against crowded longs on BTC (crowding 0.7), trapped side not breaking yet"]);
     expect(f.sent.length).toBe(0);
     expect(await ticketTakes(d)).toEqual([]);
     // Breaking, with backed proof: it goes through.
-    await recordVerdicts(kv, [v({ id: "sig-2", side: "short", kill: 101_500, target: 96_000, mark: 100_000 })], new Date(NOW).toISOString());
+    await recordVerdicts(kv, [v({ id: "sig-2", side: "short", kill: 101_500, target: 96_000, mark: 100_200 })], new Date(NOW).toISOString());
     await kv.set(FORCED_KEY, { at: new Date(NOW).toISOString(), coins: { BTC: flowAt("BTC", NOW, { crowd: "long", breaking: true }) } });
     expect((await ticketTakes(d)).length).toBe(1);
     expect(f.sent.length).toBe(1);
@@ -393,7 +390,6 @@ describe("routine mode, dry desk", () => {
     expect(logged.map((x) => [x.source, x.coin])).toEqual([["rules", "BTC"]]);
     expect(f.lines.some((l) => l.startsWith("RULES-ONLY setup: BTC long"))).toBe(true);
     expect(spend.state.seen[radarWake.key]).toBe(NOW);
-    expect(f.ctx.entries.today()).toBe(0); // the routine's takes keep the day's entry cap
     await tick(deps(f, wakes, spend), [{ tier: "hard", kind: "bigmove", key: "b", reason: "big move" }]);
     expect(logged).toHaveLength(1);
   });

@@ -17,6 +17,9 @@ export const ENGINE_TAG = "ENG";
 export const ENGINE_ID_BUCKET_MS = 15 * 60_000;
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
+/** An engine order id: ten characters of time, "ENG", the rung, the rest. */
+export const isEngineId = (id: unknown): id is string => typeof id === "string" && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(id) && id.slice(10, 13) === ENGINE_TAG;
+
 export function engineId(timeMs: number, seed: string, rung: number, role: string): string {
   const base = ulid(timeMs, `${seed}:${rung}:${role}`);
   return base.slice(0, 10) + ENGINE_TAG + ALPHABET[rung % 32] + base.slice(14);
@@ -25,8 +28,8 @@ export function engineId(timeMs: number, seed: string, rung: number, role: strin
 export type EngineRequest = { orderGroupId: string; orders: ProprOrderRequest[] };
 
 /** The trade's identity: account, coin, side and levels. Not the caller, the reason or the clock. */
-export const seedOf = (proprAccountId: string, d: Pick<AcceptedDecision, "coin" | "side" | "stop" | "targets" | "legs">) =>
-  [proprAccountId, d.coin, d.side, d.stop, d.targets.join("/"), d.legs.map((l) => `${l.price}x${l.qty}`).join(",")].join(":");
+export const seedOf = (proprAccountId: string, d: Pick<AcceptedDecision, "coin" | "side" | "stop" | "targets" | "legs">, salt?: string) =>
+  [proprAccountId, d.coin, d.side, d.stop, d.targets.join("/"), d.legs.map((l) => `${l.price}x${l.qty}`).join(","), ...(salt ? [salt] : [])].join(":");
 
 /** Quantity decimals for the coin: the intent's venue figure when it has one, else the desk's table. */
 export const decimalsOf = (d: Pick<AcceptedDecision, "coin" | "avgEntry">, intent: Pick<Intent, "market">): number => intent.market?.szDecimals ?? qtyDecimals(d.coin, d.avgEntry);
@@ -45,11 +48,11 @@ export function slices(qty: number, k: number, szDecimals: number): number[] {
   return out;
 }
 
-export function engineRequests(d: AcceptedDecision, intent: Pick<Intent, "orderType" | "market">, proprAccountId: string, now: number): EngineRequest[] {
+export function engineRequests(d: AcceptedDecision, intent: Pick<Intent, "orderType" | "market" | "idSalt">, proprAccountId: string, now: number): EngineRequest[] {
   const long = d.side === "long";
   const exit = long ? "sell" : "buy";
   const sz = decimalsOf(d, intent);
-  const seed = seedOf(proprAccountId, d);
+  const seed = seedOf(proprAccountId, d, intent.idSalt);
   const t = idBucket(now, ENGINE_ID_BUCKET_MS);
   const market = intent.orderType === "market";
   return d.legs.map((leg, i) => {
@@ -64,4 +67,16 @@ export function engineRequests(d: AcceptedDecision, intent: Pick<Intent, "orderT
     });
     return { orderGroupId: engineId(t, seed, i, "group"), orders };
   });
+}
+
+/** The reduce-only market order that undoes exactly `qty` of one leg's entry that filled before its stop was refused:
+ * the leg's own coin, side and positionSide, a quantity that is the filled amount and nothing more. The id is the
+ * leg's (tag ENG, role "undo"), so it can never be mistaken for another order. */
+export function undoCloseRequest(d: Pick<AcceptedDecision, "coin" | "side" | "stop" | "targets" | "legs">, proprAccountId: string, now: number, leg: number, qty: number, salt?: string): ProprOrderRequest {
+  const t = idBucket(now, ENGINE_ID_BUCKET_MS);
+  return {
+    accountId: proprAccountId, exchange: "hyperliquid", positionSide: d.side, productType: "perp", asset: d.coin, base: d.coin, quote: "USDC",
+    intentId: engineId(t, seedOf(proprAccountId, d, salt), leg, "undo"), type: "market", side: d.side === "long" ? "sell" : "buy", timeInForce: "IOC",
+    quantity: String(qty), reduceOnly: true, closePosition: false,
+  };
 }

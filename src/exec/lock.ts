@@ -23,9 +23,8 @@ export const LEASE_WAIT_MS = 20_000;
 export class LockBusy extends Error {}
 
 export type LockOpts = {
-  /** The Propr account to lock, when it is not the one the server's env names (PROPR_ACCOUNT_ID): the execution engine
-   * trades several accounts, each under its own lock. */
-  accountId?: string;
+  /** The Propr account to lock: every account is locked on its own, never "the account the server names". */
+  accountId: string;
   /** The shared store. Left out, the lock is this process's only. */
   kv?: Kv;
   /** The run only pulls risk (cancels, reduce-only closes): it goes ahead without the lease rather than wait or fail. */
@@ -41,17 +40,17 @@ export type LockOpts = {
 
 const chains = new Map<string, Promise<unknown>>();
 
-function lockKey(env: Env, accountId?: string): string {
+function lockKey(env: Env, accountId: string): string {
   let base = env.PROPR_API_URL?.trim() ?? "";
   try {
     base = proprBaseUrl(env.PROPR_API_URL);
   } catch {
     // An invalid URL refuses later, at connect; the raw text still names the lock.
   }
-  return `${base}|${accountId?.trim() || env.PROPR_ACCOUNT_ID?.trim() || ""}`;
+  return `${base}|${accountId.trim()}`;
 }
 
-export function accountLock<T>(env: Env, fn: () => Promise<T>, opts: LockOpts = {}): Promise<T> {
+export function accountLock<T>(env: Env, fn: () => Promise<T>, opts: LockOpts): Promise<T> {
   const key = lockKey(env, opts.accountId);
   const body = opts.kv ? () => withLease(opts.kv!, `lock:propr:${key}`, fn, opts) : fn;
   const run = (chains.get(key) ?? Promise.resolve()).then(body, body);

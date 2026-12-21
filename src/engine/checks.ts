@@ -10,7 +10,8 @@
 // loss, week, cooldown and probation locks are src/guard/propr-guard.ts locksFor, which cannot be imported without
 // pulling in the Propr client, the account lock and the store; they are re-expressed below from the snapshot.
 import { localHHMM } from "../core/risk.ts";
-import { maxLeverageForStop } from "../desk/risk.ts";
+import { maxLeverageForStop, qtyDecimals } from "../desk/risk.ts";
+import { roundPx } from "../exec/guards.ts";
 import { DAY, MAJORS } from "../journal/firms.ts";
 import { entryStateReasons } from "../orders/state.ts";
 import { floorRoom } from "../orders/sizing.ts";
@@ -49,6 +50,9 @@ export const tradingState: Check = ({ account: a, profile: p }) => {
   const why = entryStateReasons(p.switches, a.mode !== "dry");
   return res("trading_state", !why.length, why[0] ?? `entries allowed in ${a.mode} mode (TRADING_ENABLED ${p.switches.tradingEnabled}, kill ${p.switches.killed})`);
 };
+
+/** The profile could not be built live (stored limits or desk settings unreadable): no entry, with the reason named. */
+export const profileReady: Check = ({ profile: p }) => res("profile_ready", !p.blocked, p.blocked ?? "risk profile built from the server env, the desk's settings and the stored limits");
 
 export const sessionWindow: Check = ({ profile: p, now }) => {
   const end = p.api?.sessionEnd;
@@ -142,18 +146,31 @@ export const entryOrderType: Check = ({ intent: i, profile: p }) => {
   return { ...res("entry_order_type", true, market ? `market entry allowed${pref ? "; limit is preferred" : ""}` : "limit entry (preferred)", null, null, p.api ? "api" : undefined), ...(note ? { note } : {}) };
 };
 
+/** How far through the mid a limit entry may sit, in % of the mid: a limit at the touch (a chase, a take at the current
+ * price) is allowed, one clearly through it (it would fill at once as a taker) is not. The old desk allowed the same
+ * 0.05% (git show ad1837b:src/desk/tools.ts, entryReasons). */
+export const ENTRY_THROUGH_MID_PCT = 0.05;
+
+/** How far a limit price sits through the mid in %, positive when through (a long above the mid, a short below it). */
+export const throughMidPct = (side: "long" | "short", px: number, mid: number): number => ((side === "long" ? px - mid : mid - px) / mid) * 100;
+
 export const entryDistance: Check = ({ intent: i, profile: p }) => {
   const mid = i.market?.mid;
-  const legs = rawLegs(i);
+  const raw = rawLegs(i);
   if (i.orderType === "market") return na("entry_distance", "market entry fills at the mid");
-  if (!(mid != null && mid > 0) || !legs) return res("entry_distance", false, "needs the mid price to see whether rungs rest");
-  const crossing = legs.filter((l) => (i.side === "long" ? l.price >= mid : l.price <= mid));
+  if (!(mid != null && mid > 0) || !raw) return res("entry_distance", false, "needs the mid price to see whether rungs rest");
+  // The price that goes out is the rung rounded to the venue's tick (roundPx, as the sizing does): judge that one, so the
+  // rounding can never carry a rung past the tolerance unseen.
+  const sz = i.market?.szDecimals ?? qtyDecimals(i.coin, raw.reduce((t, l) => t + l.price, 0) / raw.length);
+  const legs = raw.map((l) => ({ ...l, price: roundPx(l.price, sz) }));
+  // 1e-9: the through-figure is a float quotient, a rung exactly at the tolerance is inside it.
+  const crossing = legs.filter((l) => throughMidPct(i.side, l.price, mid) > ENTRY_THROUGH_MID_PCT + 1e-9);
   const away = Math.min(...legs.map((l) => (Math.abs(mid - l.price) / mid) * 100));
   const lim = p.desk?.maxEntryAwayPct;
   const bad: string[] = [];
-  if (crossing.length) bad.push(`${crossing.length} rung${crossing.length === 1 ? "" : "s"} (${crossing.map((l) => l.price).join(", ")}) would cross the mid ${num(mid)}: limit entries must rest (api, desk)`);
+  if (crossing.length) bad.push(`${crossing.length} rung${crossing.length === 1 ? "" : "s"} (${crossing.map((l) => l.price).join(", ")}) ${crossing.length === 1 ? "is" : "are"} more than ${ENTRY_THROUGH_MID_PCT}% through the mid ${num(mid)}: it would fill at once as a taker, use a price that rests or a market order (api, desk)`);
   if (lim != null && away > lim) bad.push(`nearest rung ${away.toFixed(1)}% from the mid, over ${lim}% (desk: too far to be a plan for today)`);
-  return res("entry_distance", !bad.length, bad.join("; ") || `nearest rung ${away.toFixed(2)}% from the mid, all rungs rest`, lim ?? null, +away.toFixed(4), lim != null ? "desk" : undefined);
+  return res("entry_distance", !bad.length, bad.join("; ") || `nearest rung ${away.toFixed(2)}% from the mid, none more than ${ENTRY_THROUGH_MID_PCT}% through it`, lim ?? null, +away.toFixed(4), lim != null ? "desk" : undefined);
 };
 
 export const entryDrift: Check = ({ intent: i, profile: p }) => {
@@ -298,7 +315,7 @@ export const sizeValid: Check = ({ sizing: s }) => res("size_valid", s.ok, s.ok 
 
 export const maxRiskPerTrade: Check = ({ account: a, profile: p, intent: i, sizing: s }) => {
   if (!s.ok) return noSize("max_risk_per_trade");
-  const t = tightest("min", riskCandidates(a, p, i.coin));
+  const t = tightest("min", riskCandidates(a, p, i.coin, i));
   if (!t) return na("max_risk_per_trade", "no risk limit");
   return res("max_risk_per_trade", s.riskWithFeesUsd <= t.value + 0.005, `${usd(s.riskWithFeesUsd)} at the stop with fees (${s.riskPct}% of the lower of balance and equity); cap: ${wonBy(t, usd)}`, t.value, s.riskWithFeesUsd, t.source);
 };
@@ -315,7 +332,7 @@ export const openRiskCap: Check = ({ account: a, profile: p, sizing: s }) => {
 
 export const leverageCap: Check = ({ account: a, profile: p, intent: i, sizing: s }) => {
   if (!s.ok) return noSize("leverage_cap");
-  const t = tightest("min", [{ source: "firm", value: firmLeverageOf(a, i.coin) }, { source: "exec", value: p.exec?.maxLeverage }, { source: "api", value: p.api?.maxLeverage }, { source: "regime", value: i.regimeMaxLeverage }]);
+  const t = tightest("min", [{ source: "firm", value: firmLeverageOf(a, i.coin) }, { source: "exec", value: p.exec?.maxLeverage }, { source: "api", value: p.api?.maxLeverage }, { source: "regime", value: i.regimeMaxLeverage }, { source: "requested leverage", value: i.maxLeverage }]);
   if (!t) return na("leverage_cap", "no leverage cap");
   return res("leverage_cap", s.leverage <= t.value + 0.005, `${s.leverage}x of equity if every rung fills; cap: ${wonBy(t, (x) => `${x}x`)}`, t.value, s.leverage, t.source);
 };
@@ -354,7 +371,7 @@ export const rungCount: Check = ({ profile: p, sizing: s, intent: i }) => {
 /** Every check with the name it reports, in the order the report lists them: state, the trade, the account, the locks,
  * the size. A test holds each function to its registered name. */
 export const CHECKS: ReadonlyArray<readonly [string, Check]> = [
-  ["account_active", accountActive], ["trading_state", tradingState], ["session_window", sessionWindow], ["event_blackout", eventBlackout],
+  ["account_active", accountActive], ["profile_ready", profileReady], ["trading_state", tradingState], ["session_window", sessionWindow], ["event_blackout", eventBlackout],
   ["account_figures", accountFigures], ["market_price", marketPrice],
   ["stop_present", stopPresent], ["stop_geometry", stopGeometry], ["targets_present", targetsPresent], ["stop_distance_min_pct", stopDistanceMin], ["stop_distance_max_pct", stopDistanceMax],
   ["stop_distance_min_atr", stopDistanceAtr], ["entry_order_type", entryOrderType], ["entry_distance", entryDistance], ["entry_drift", entryDrift], ["min_rr", minRR],

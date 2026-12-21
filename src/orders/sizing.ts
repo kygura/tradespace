@@ -1,10 +1,5 @@
-// One sizing kernel for every Propr entry: the agent's ladders (src/core/risk.ts planLadder, which desk tickets on Propr
-// and approved proposals also go through) and the scan executor (src/exec/guards.ts planOrder). Each path keeps its own
-// policy (where the rungs go, what the budget is, which leverage it asks for); the arithmetic that turns a budget into
-// a quantity, and the check against the firm's floors, is here once.
-//
-// The desk's sizeOpen (src/desk/risk.ts) sets a ticket's budget for every firm, Breakout included. A Propr ticket's
-// order is sized again here, from that budget, when the desk sends it.
+// The sizing kernel behind the one execution engine (src/engine/size.ts): the arithmetic that turns a budget into a
+// quantity, and the check against the firm's floors, is here once.
 
 /** Round a quantity down to the coin's size step. */
 export const floorQty = (q: number, szDecimals: number) => {

@@ -16,7 +16,7 @@ const dirs: string[] = [];
 afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
 const bars = Array.from({ length: 48 }, (_, i) => ({ t: NOW - (48 - i) * 3600e3, o: 90_000, h: 90_400, l: 89_600, c: 90_000, v: 1 }));
-const market = (mids: Record<string, number> = { BTC: 90_000 }) => ({ mids: async () => mids, candles: async () => bars, radar: async () => ({ at: NOW, universe: ["BTC"], ideas: [], features: { BTC: { atr1h: 400 } }, signals: [] }) }) as never;
+const market = (mids: Record<string, number> = { BTC: 90_200 }) => ({ mids: async () => mids, candles: async () => bars, radar: async () => ({ at: NOW, universe: ["BTC"], ideas: [], features: { BTC: { atr1h: 400 } }, signals: [] }) }) as never;
 const take = (over: Partial<VerdictRecord> = {}): VerdictRecord => ({ id: "sig-x", coin: "BTC", kind: "oi_spike" as never, severity: "high", ts: new Date(NOW - 5 * MIN).toISOString(), px: 90_000, signalSide: "long", verdict: "take", side: "long", kill: 88_900, target: 93_500, reason: "reclaim of the range low", at: new Date(NOW - MIN).toISOString(), mark: 90_000, ...over });
 
 function desk(o: { dry: boolean; inspect?: boolean; kv: MemoryKv; mids?: Record<string, number> }) {
@@ -48,10 +48,13 @@ describe("setups log", () => {
       expect(x.riskOfDailyPct).toBeCloseTo((x.riskUsd! / x.room!.dailyUsd) * 100, 0);
       expect(x.trigger).toContain("oi_spike on BTC");
       expect(x.invalidation).toContain("88900");
-      expect(x.ticketId).toBeTruthy();
-      expect(x.expiresAt).toBeTruthy();
+      // A dry run through the engine only logs: no ticket exists, so there is no ticket id or expiry to show.
+      expect(x.ticketId).toBeUndefined();
     }
     expect(d.ctx.book.states().every((s) => s.pending.length === 0)).toBe(true);
+    // One routine take reached every enabled account, each sized to its own balance (the 25K account holds the larger quantity).
+    const qtyOf = (id: string) => items.find((x) => x.accountId === id)!.qty!;
+    expect(qtyOf("breakout-25k-pro")).toBeGreaterThan(qtyOf("breakout-10k-pro") * 2);
     // handled once: a second pass logs nothing new
     await ticketTakes(d);
     expect((await readSetups(kv)).items.length).toBe(enabled.length);

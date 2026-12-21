@@ -3,7 +3,6 @@ import { calendar, eventState, macroEvents, narrativesFor, parseEventsFile, type
 import { outlierWindows, windowsBlock, windowsNow } from "../src/intel/windows.ts";
 import { cell, sessionsReport, tagBars, replayRates } from "../src/intel/sessions-measure.ts";
 import { deskWindowsBlock, entryGate } from "../src/desk/windows.ts";
-import { sizeOpen } from "../src/desk/risk.ts";
 import { loadAccounts } from "../src/desk/rules.ts";
 import type { AccountState, DeskAccount, Intent } from "../src/desk/types.ts";
 import { DEFAULT_WINDOW_WAKE, dueWindows, parseWindowWake, windowItems } from "../src/watch/windows.ts";
@@ -119,23 +118,12 @@ describe("desk: the entry gate", () => {
     expect(a10.policy.eventBlackout).toBe(false);
   });
 
-  test("inside a blackout an account with eventBlackout refuses a new open; outside it sizes as before", () => {
-    const on: DeskAccount = { ...a10, policy: { ...a10.policy, eventBlackout: true } };
+  test("inside a blackout the gate says so, and the window after it is only a warning", () => {
     const g = entryGate(cpi.t - 10 * M, [cpi]);
     expect(g.blackout).toStartWith("event blackout: no new manual entries: US CPI in 10m");
-    const r = sizeOpen(on, st(on), open, {}, undefined, g);
-    expect(r.ok).toBe(false);
-    expect(r.reason).toBe(g.blackout!);
-    const plain = sizeOpen(on, st(on), open);
-    const after = sizeOpen(on, st(on), open, {}, undefined, entryGate(cpi.t + 30 * M, [cpi]));
-    expect(after.ok).toBe(true);
-    expect(after.qty).toBe(plain.qty);
+    const after = entryGate(cpi.t + 30 * M, [cpi]);
+    expect(after.blackout).toBeNull();
     expect(after.warnings.some((w) => w.startsWith("event window: US CPI (high) 30m ago (release bars measured 2.32x"))).toBe(true);
-  });
-
-  test("an account without eventBlackout (the repo's accounts) only gets the warning", () => {
-    const r = sizeOpen(a10, st(a10), open, {}, undefined, entryGate(cpi.t - 10 * M, [cpi]));
-    expect(r.ok).toBe(true);
   });
 
   test("session and outlier warnings; outliers only on the ticket's coin", () => {

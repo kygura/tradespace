@@ -151,11 +151,11 @@ describe("the store read and the desk", () => {
     const ctx = {
       accounts: [], book: { states: () => [], has: () => false, record: () => {} }, broker: () => ({ kind: "manual", send: async () => ({ status: "sent", detail: "" }) }),
       market: { mids: async () => ({ BTC: 104.9 }), candles: async () => [], radar: async () => null },
-      guards: DEFAULT_GUARDS, entries: { today: () => 0, reserve: () => true, release: () => {} }, journal: () => {}, thesisFile: "/tmp/cal-test/THESIS.md", now: () => NOW,
+      guards: DEFAULT_GUARDS, journal: () => {}, thesisFile: "/tmp/cal-test/THESIS.md", now: () => NOW,
     } as unknown as DeskCtx;
     const asked: Array<[readonly string[], string]> = [];
     const d: InboxDeps = {
-      kv, ctx, cfg: inboxCfg({}), decider, brokerFor: () => ({ kind: "manual", send: async () => ({ status: "sent", detail: "" }) }) as never, wake: async () => true, forced: async (c) => flowAt(c, NOW),
+      kv, ctx, cfg: inboxCfg({}), decider, wake: async () => true, forced: async (c) => flowAt(c, NOW),
       calibration: async (tags, side) => (asked.push([tags, side]), { scale: 0.5, note: "calibration scale 0.5 for level_sweep short" }),
     };
     const out = (await runInbox(d, { BTC: 104.9 })).join("\n");

@@ -34,8 +34,28 @@ export interface Intent {
   riskScale?: number;
   /** A regime's leverage cap; it only ever lowers the notional ceiling. */
   regimeMaxLeverage?: number;
+  /** Desk account ids to run on; absent = every active account. An empty list is an error, never "all". Cross-account
+   * checks (hedge ban, one alt) still see every active account. */
+  accounts?: string[];
+  /** A requested cap on the risk per account, % of the lower of balance and equity and/or dollars. It only ever
+   * lowers the size (the tightest limit wins and is named as the source); each account gets the same cap. */
+  riskCap?: { pct?: number; usd?: number };
+  /** A requested cap on leverage (notional over equity); it only ever lowers the notional ceiling. */
+  maxLeverage?: number;
+  /** What woke the idea and where it is wrong, for a manual ticket and the setups log (text only, never in the maths). */
+  trigger?: string;
+  invalidation?: string;
+  /** Minutes a manual ticket stays valid (default 60). */
+  expiryMin?: number;
+  /** Folded into the order ids and the ticket id, so a deliberate re-send of the same trade inside one id bucket (a
+   * chase's re-price: its old order was withdrawn, price may be back where it was) is not mistaken for a repeat of the
+   * withdrawn order. Absent for every other caller: their ids are the trade's alone. */
+  idSalt?: string;
   /** The entry the scan saw, to measure how far the price has drifted since (exec's maxDriftAtr). */
   scanEntry?: number;
+  /** The desk's read of the entry (confidence, rung, the level it sits at): carried onto a manual ticket and the setups
+   * log, never in the maths. */
+  quality?: { confidence?: number; rung?: number; level?: number };
   /** Market facts the caller read. Checks that need one fail when it is missing. */
   market?: {
     mid?: number;
@@ -83,6 +103,12 @@ export interface AccountSnapshot {
   pendingEntries: number;
   /** What resting entries would lose at their stops if they all filled. Infinity when one has no stop. */
   pendingRiskUsd: number;
+  /** Margin the resting entry tickets of a hand-listed account would take if they all filled (the desk's free-margin
+   * ceiling counts it; absent = 0). */
+  pendingMarginUsd?: number;
+  /** Margin the firm reports locked by isolated positions (Propr), hand-opened ones included; the free-margin ceiling uses
+   * it when it is above the estimate from the positions. */
+  lockedMarginUsd?: number;
   /** New entries on the account since the day reset; a whole ladder counts once. */
   entriesToday: number;
   realisedPnlToday: number;
@@ -192,6 +218,9 @@ export interface RiskProfile {
   locks?: OptionalLocks;
   /** TRADING_ENABLED and PROPR_KILL, read once by the caller. */
   switches: { tradingEnabled: boolean; killed: boolean };
+  /** Set when the live profile could not be built (the stored limits or the desk's settings were unreadable): every
+   * entry is refused with this as the reason (the profile_ready check). Absent = ready. */
+  blocked?: string;
 }
 
 export type CheckResult = {

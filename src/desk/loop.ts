@@ -92,8 +92,6 @@ export function loopConfig(env: Record<string, string | undefined>): LoopConfig 
     guards: {
       minStopAtr: numEnv(env, "DESK_MIN_STOP_ATR", DEFAULT_GUARDS.minStopAtr, 0.5, 10),
       maxStopPct: numEnv(env, "DESK_MAX_STOP_PCT", DEFAULT_GUARDS.maxStopPct, 1, 30),
-      maxEntriesPerDay: numEnv(env, "DESK_MAX_ENTRIES_PER_DAY", DEFAULT_GUARDS.maxEntriesPerDay, 0, 10),
-      cooldownMin: numEnv(env, "DESK_COOLDOWN_MINUTES", DEFAULT_GUARDS.cooldownMin, 0, 2880),
       limitTtlMin: numEnv(env, "DESK_LIMIT_TTL_MINUTES", DEFAULT_GUARDS.limitTtlMin, 10, 720),
       marketTtlMin: numEnv(env, "DESK_MARKET_TTL_MINUTES", DEFAULT_GUARDS.marketTtlMin, 5, 60),
       maxEntryAwayPct: numEnv(env, "DESK_MAX_ENTRY_AWAY_PCT", DEFAULT_GUARDS.maxEntryAwayPct, 0.5, 20),
@@ -113,7 +111,6 @@ export interface SpendState {
   calls: number;
   screens: number;
   decisions: number;
-  entriesToday: number;
   /** When the decider last ran, for the hourly cap (pruned to the last hour). */
   decisionTimes: number[];
   lastReviewAt: number | null;
@@ -127,7 +124,7 @@ export interface SpendState {
 
 const utcDay = (t: number) => new Date(t).toISOString().slice(0, 10);
 const freshSpend = (t: number, keep?: SpendState): SpendState => ({
-  day: utcDay(t), usd: 0, calls: 0, screens: 0, decisions: 0, entriesToday: 0,
+  day: utcDay(t), usd: 0, calls: 0, screens: 0, decisions: 0,
   decisionTimes: keep?.decisionTimes ?? [], lastReviewAt: keep?.lastReviewAt ?? null, seen: keep?.seen ?? {}, lastEval: keep?.lastEval ?? null, mode: keep?.mode ?? "ok", corruptUntil: keep?.corruptUntil ?? null,
 });
 
@@ -169,11 +166,6 @@ export function createSpend(file: string | null, now: () => number = Date.now) {
       for (const k of Object.keys(s.seen)) if (t - s.seen[k]! > DAY) delete s.seen[k];
       for (const k of keys) s.seen[k] = t;
       if (keys.length) save();
-    },
-    entries: {
-      today: () => { roll(); return s.entriesToday; },
-      reserve: (max: number) => { roll(); if (s.entriesToday >= max) return false; s.entriesToday++; save(); return true; },
-      release: () => { roll(); s.entriesToday = Math.max(0, s.entriesToday - 1); save(); },
     },
   };
 }
@@ -478,9 +470,7 @@ async function routineTick(d: LoopDeps, triggers: Trigger[], o: { now: number; m
   const skip = skipReason(spend.state.lastEval, fp, { kinds: triggers.map((t) => t.kind), maxIdleMin: cfg.maxIdleMin, atr, movePct: cfg.movePct });
   const plan = routinePlan(triggers, { riskOpen, skip, wakeTimes: spend.state.decisionTimes, now: o.now, maxPerHour: cfg.maxDecisionsPerHour });
   // Before the wake keys are marked seen: a radar wake and the rules setup are the same idea.
-  // A dry rules setup is for him to review, not an entry: it does not use up the day's entry cap the routine's takes need.
-  const review: DeskCtx = { ...ctx, entries: { today: () => ctx.entries.today(), reserve: () => true, release: () => {} } };
-  const rules = d.postIdeas && o.radar ? await rulesOnly(review, o.radar, spend.state.seen, cfg.minIdeaScore) : null;
+  const rules = d.postIdeas && o.radar ? await rulesOnly(ctx, o.radar, spend.state.seen, cfg.minIdeaScore) : null;
   if (rules?.lines.length) ctx.journal(`RULES-ONLY setup: ${rules.lines.join(" || ")}`);
   if (!d.dry) spend.markSeen([...o.onceKeys, ...(rules?.keys ?? [])]);
   spend.reviewed();

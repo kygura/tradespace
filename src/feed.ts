@@ -1,19 +1,15 @@
-// The Trading Desk feed: each run's ideas and the executor's plan for every one of them go where the Trading Desk reads
-// them ("Today" screen, src/journal/today.ts): the "feed:runs" list in the desk's own store (its Kv, whatever its kind:
-// the server's SQLite or file store, Redis), and the executor's settings can come from the desk instead of repo
-// variables.
+// The Trading Desk feed: each run's ideas go where the Trading Desk reads them ("Today" screen, src/journal/today.ts): the
+// "feed:runs" list in the desk's own store (its Kv, whatever its kind: the server's SQLite or file store, Redis). Runs
+// stored before the scan stopped placing orders carry an `execution` block; the readers tolerate it present or absent.
 //
-// The executor's settings are read through the same store the desk saves them to ("desk:settings").
+// The desk's saved settings ("desk:settings") retune the engine's live profile inside fixed ranges, in either direction
+// (src/engine/readers/live.ts reads them): over the defaults it can raise leverage from 3x to 10x and risk per trade
+// from 0.5% to 1% (NUMERIC below; the same ranges the env variables are clamped to). What it cannot do: it never sees or
+// sets TRADING_ENABLED or PROPR_API_KEY, and its "paused" switch can only turn the kill switch on. An account's trade mode
+// is per account, in the engine's store (src/engine/modes.ts).
 //
-// The page retunes the executor inside fixed ranges, in either direction: it can loosen as well as tighten. Over the
-// defaults it can raise leverage from 3x to 10x, risk per trade from 0.5% to 1% and entries a day from 2 to 3 (NUMERIC
-// below; the same ranges the env variables are clamped to). What it cannot do: it never sees or sets TRADING_ENABLED,
-// PROPR_API_KEY or PROPR_ACCOUNT_ID, and its "paused" switch can only turn the kill switch on.
-// Its trade mode (src/exec/approvals.ts) is set here and only here: "auto" is saved bound to the account the server
-// trades, and anything else, or a mode from the server's env, is approval.
-//
-// Saved settings that cannot be read stop the executor for that run (executorSettings): running on the env's defaults
-// would drop the pause switch and every value the desk had tightened.
+// Saved settings that cannot be read block every new entry (the profile comes back blocked): running on the env's
+// defaults would drop the pause switch and every value the desk had tightened.
 import type { Kv } from "./journal/store.ts";
 import type { Report } from "./types.ts";
 
@@ -74,7 +70,7 @@ export function mergeSettings(env: Env, page: Record<string, string>): Env {
   const merged: Env = { ...env, ...page };
   if (env.PROPR_KILL?.trim()) merged.PROPR_KILL = env.PROPR_KILL;
   if (page.PROPR_KILL === "true") merged.PROPR_KILL = "true";
-  for (const k of ["TRADING_ENABLED", "PROPR_API_KEY", "PROPR_ACCOUNT_ID", "PROPR_API_URL"]) merged[k] = env[k];
+  for (const k of ["TRADING_ENABLED", "PROPR_API_KEY", "PROPR_API_URL"]) merged[k] = env[k];
   return merged;
 }
 
@@ -108,16 +104,15 @@ export async function fetchDeskSettings(kv: DeskStore, secrets: Array<string | u
   }
 }
 
-/** The env the executor runs on: the repo's with the saved settings on top. `env` is null when the saved settings could
- * not be read; the caller must then not run the executor at all (fail closed), and `note` says why.
- * `kv` is the desk's own store (the scan job's, or kvFromEnv for the CLI), the same one the agent path reads
- * (src/core/propr.ts, withDesk). */
+/** The env an engine run (an owner's approval) goes on: the repo's with the saved settings on top. `env` is null when
+ * the saved settings could not be read; the caller must then send nothing (fail closed), and `note` says why. `kv` is
+ * the desk's own store. */
 export async function executorSettings(env: Env, kv: DeskStore): Promise<{ env: Env | null; note: string }> {
   const page = await fetchDeskSettings(kv, [env.KV_REST_API_TOKEN, env.UPSTASH_REDIS_REST_TOKEN]);
   return { env: page.readable ? mergeSettings(env, page.env) : null, note: page.note };
 }
 
-/** The slice of a report the page shows: ideas, a short watch list, the executor's block and the features of the
+/** The slice of a report the page shows: ideas, a short watch list and the features of the
  * coins those mention (not the whole universe). */
 export function feedRow(report: Report, settingsNote: string) {
   const watch = report.watch.slice(0, 8);
@@ -129,8 +124,8 @@ export function feedRow(report: Report, settingsNote: string) {
   }
   return {
     generated_at: report.generatedAt,
-    mode: report.execution?.mode ?? null,
-    report: { generatedAt: report.generatedAt, venues: report.venues, ideas: report.ideas, watch, features, execution: report.execution ?? null, settings: settingsNote, regime: regimeRow(report), volatility: report.volatility ?? null },
+    mode: null as string | null,
+    report: { generatedAt: report.generatedAt, venues: report.venues, ideas: report.ideas, watch, features, settings: settingsNote, regime: regimeRow(report), volatility: report.volatility ?? null },
   };
 }
 

@@ -186,18 +186,6 @@ export function parseLadderInput(raw: Record<string, unknown>): LadderInput {
   return { symbol, side: side!, range_low: low, range_high: high, orders, total_risk_usd: usd, risk_pct: pct, stop, targets, leverage, dry_run: dry, reason: reason.slice(0, 4000), ...(rungs ? { rungs } : {}) };
 }
 
-/** Stop beyond the far edge of the range: under range_low for a long, over range_high for a short. */
-export function stopReasons(x: Pick<LadderInput, "side" | "range_low" | "range_high" | "stop">): string[] {
-  if (x.side === "long" && !(x.stop < x.range_low)) return [`stop ${x.stop} must be under range_low ${x.range_low} for a long`];
-  if (x.side === "short" && !(x.stop > x.range_high)) return [`stop ${x.stop} must be over range_high ${x.range_high} for a short`];
-  return [];
-}
-
-export function targetReasons(x: Pick<LadderInput, "side" | "range_low" | "range_high" | "targets">): string[] {
-  const bad = x.targets.filter((t) => (x.side === "long" ? !(t > x.range_high) : !(t < x.range_low)));
-  return bad.length ? [`targets ${bad.join(", ")} must be ${x.side === "long" ? "over range_high" : "under range_low"}`] : [];
-}
-
 /** Rung prices spread evenly across the range, both ends included, rounded to Hyperliquid's price rules. */
 export function rungPrices(low: number, high: number, n: number, szDecimals: number): number[] {
   if (n <= 1 || low === high) return [roundPx((low + high) / 2, szDecimals)];
@@ -221,7 +209,7 @@ export function givenRungs(rungs: Array<{ price: number; weight: number }>, szDe
   return { prices, weights: prices.map((p) => by.get(p)!) };
 }
 
-/** The account as the guards see it. */
+/** The account as the account view reads its floors. */
 export type RiskAccount = {
   equity: number;
   balance: number;
@@ -231,12 +219,9 @@ export type RiskAccount = {
   openRiskUsd: number;
   /** What resting entries would add if all filled and stopped; Infinity when one has no stop. */
   pendingRiskUsd: number;
-  /** Open positions and coins with an entry order resting: no second trade on either. */
   positions: Array<{ coin: string }>;
   working: string[];
 };
-
-export type RiskMarket = { mid: number | null; szDecimals: number; firmMaxLeverage: number };
 
 export type LadderPlan = {
   symbol: string;
@@ -264,93 +249,8 @@ export type LadderPlan = {
   roomAfter: { dailyUsd: number; drawdownUsd: number };
 };
 
-const r2 = (v: number) => Math.round(v * 100) / 100;
-
 export const dailyFloor = (a: RiskAccount, cfg: RiskConfig) => a.dayStartBalance * (1 - cfg.dailyLossPct / 100);
 export const drawdownFloor = (a: RiskAccount, cfg: RiskConfig) => a.startingBalance * (1 - cfg.maxDrawdownPct / 100);
-
-/** Room to each prop-rule floor right now and after `extraLoss`, against the buffer. */
-export function ruleBufferReasons(a: RiskAccount, cfg: RiskConfig, extraLoss: number): { reasons: string[]; dailyUsd: number; drawdownUsd: number } {
-  return floorRoom({
-    equity: a.equity,
-    dayStartBalance: a.dayStartBalance,
-    startingBalance: a.startingBalance,
-    dailyFloorUsd: dailyFloor(a, cfg),
-    drawdownFloorUsd: drawdownFloor(a, cfg),
-    openRiskUsd: a.openRiskUsd,
-    pendingRiskUsd: a.pendingRiskUsd,
-    worstUsd: extraLoss,
-    dailyBufferPct: cfg.ruleBufferPct,
-    floorBufferPct: cfg.ruleBufferPct,
-  });
-}
-
-/** Size a ladder from its risk and run every per-trade guard. A plan comes back whenever the numbers can be worked
- * out, so a dry run can show it next to the reasons it would be refused. */
-export function planLadder(x: LadderInput, a: RiskAccount, m: RiskMarket, cfg: RiskConfig): { plan: LadderPlan | null; reasons: string[] } {
-  const reasons: string[] = [];
-  const k = cfg.exec.risk;
-  reasons.push(...stopReasons(x), ...targetReasons(x), ...sameCoinReasons(a, x.symbol));
-  if (x.orders > cfg.maxOrders) reasons.push(`orders: at most ${cfg.maxOrders}`);
-
-  const levCap = Math.min(cfg.maxLeverage, m.firmMaxLeverage);
-  if (x.leverage > levCap) reasons.push(`leverage ${x.leverage}x is over the cap of ${levCap}x (server ${cfg.maxLeverage}x, Propr ${m.firmMaxLeverage}x for ${x.symbol})`);
-
-  if (!(a.equity > 0)) return { plan: null, reasons: [...reasons, "account equity unreadable"] };
-  // Like the executor: a risk % is a share of the lower of balance and equity.
-  const base = riskBase(a);
-  if (!(base > 0)) return { plan: null, reasons: [...reasons, "account balance unreadable"] };
-  const budget = x.total_risk_usd ?? ((x.risk_pct ?? 0) / 100) * base;
-  const maxBudget = (cfg.maxRiskPct / 100) * base;
-  if (budget > maxBudget + 0.005) reasons.push(`risk $${r2(budget)} is over the per-trade cap of $${r2(maxBudget)} (${cfg.maxRiskPct}% of the lower of balance and equity)`);
-
-  if (stopReasons(x).length) return { plan: null, reasons };
-
-  const { prices, weights } = x.rungs?.length ? givenRungs(x.rungs.slice(0, cfg.maxOrders), m.szDecimals) : { prices: rungPrices(x.range_low, x.range_high, Math.min(x.orders, cfg.maxOrders), m.szDecimals), weights: undefined };
-  if (prices.length < Math.min(x.orders, cfg.maxOrders)) reasons.push(`the range only fits ${prices.length} distinct price${prices.length === 1 ? "" : "s"} at this coin's tick size`);
-  if (m.mid != null && m.mid > 0) {
-    const crossing = prices.filter((p) => (x.side === "long" ? p >= m.mid! : p <= m.mid!));
-    if (crossing.length) reasons.push(`limit-only entries: ${crossing.length} rung${crossing.length === 1 ? "" : "s"} (${crossing.join(", ")}) would cross the current price ${m.mid}; move the range ${x.side === "long" ? "under" : "over"} it`);
-  }
-  const stop = roundPx(x.stop, m.szDecimals);
-  // The rung farthest from the stop: the executor measures its stop distance from there too (its first rung).
-  const worstFill = x.side === "long" ? Math.max(...prices) : Math.min(...prices);
-  reasons.push(...stopDistanceReasons(worstFill, stop, k));
-  // Sized by the budget alone: a size over the leverage asked for is refused below, never shrunk.
-  const sized = sizeRungs({ prices, stop, budgetUsd: budget, szDecimals: m.szDecimals, weights });
-  const { each, notionalUsd: notional, riskUsd, smallestUsd: smallest } = sized;
-  if (!(each > 0) || smallest < cfg.minOrderUsd) reasons.push(`each rung is ${each} ${x.symbol} ($${r2(smallest)}), under the $${cfg.minOrderUsd} minimum order: fewer orders or more risk`);
-  const lev = notional / a.equity;
-  if (lev > x.leverage + 1e-9) reasons.push(`the size needs ${r2(lev)}x, over the ${x.leverage}x asked for: a wider stop, less risk or more leverage (cap ${levCap}x)`);
-
-  const worst = worstCaseLoss(riskUsd, notional, { stopSlipFactor: k.stopSlipFactor, feePct: cfg.feePct });
-  const room = ruleBufferReasons(a, cfg, worst);
-  reasons.push(...room.reasons);
-
-  // Size-weighted (the same as the plain mean when every rung is the same size).
-  const avg = sized.qty > 0 ? prices.reduce((s, p, i) => s + p * sized.qtys[i]!, 0) / sized.qtys.reduce((s, q) => s + q, 0) : prices.reduce((s, p) => s + p, 0) / prices.length;
-  const targets = x.targets.map((t) => roundPx(t, m.szDecimals));
-  const plan: LadderPlan = {
-    symbol: x.symbol,
-    side: x.side,
-    stop,
-    targets,
-    rungs: prices.map((px, i) => ({ px, qty: sized.qtys[i]! })),
-    qtyPerRung: each,
-    qty: sized.qty,
-    avgEntry: roundPx(avg, m.szDecimals),
-    notionalUsd: r2(notional),
-    leverage: r2(lev),
-    setLeverage: Math.max(1, Math.min(Math.floor(levCap), Math.ceil(Math.max(x.leverage, lev)))),
-    riskBudgetUsd: r2(budget),
-    riskUsd: r2(riskUsd),
-    riskPct: Math.round((riskUsd / a.equity) * 100 * 1000) / 1000,
-    worstLossUsd: r2(worst),
-    rr: targets.map((t) => ({ target: t, fromAvg: r2(Math.abs(t - avg) / Math.abs(avg - stop)), fromWorst: r2(Math.abs(t - worstFill) / Math.abs(worstFill - stop)) })),
-    roomAfter: { dailyUsd: Math.round(room.dailyUsd), drawdownUsd: Math.round(room.drawdownUsd) },
-  };
-  return { plan, reasons: [...new Set(reasons)] };
-}
 
 /** Last line of defence before a request leaves: entries are post-only limits, and anything at market is reduce-only
  * (a stop, a take-profit or a close). */

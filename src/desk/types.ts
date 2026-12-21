@@ -150,21 +150,6 @@ export interface Ticket {
   status: "sent" | "filled" | "skipped" | "expired" | "rejected";
 }
 
-export interface SizingResult {
-  ok: boolean;
-  reason?: string; // why refused
-  qty: number;
-  notionalUsd: number;
-  leverage: number;
-  marginUsd: number;
-  riskUsd: number;
-  riskPct: number;
-  rr: number | null;
-  sizedBy: "risk" | "leverage" | "room" | "position_cap";
-  checks: string[];
-  warnings: string[];
-}
-
 /** Notification channel. */
 export interface AlertSink {
   name: string;

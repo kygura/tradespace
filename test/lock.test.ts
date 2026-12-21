@@ -5,7 +5,8 @@ import { MemoryKv, type Kv } from "../src/journal/store.ts";
 import { accountLock, LockBusy } from "../src/exec/lock.ts";
 import { PROPR_LIVE_URL } from "../src/exec/propr.ts";
 
-const ENV = { PROPR_ACCOUNT_ID: "acc-1" };
+const ENV = {};
+const ID = { accountId: "acc-1" };
 const KEY = `lock:propr:${PROPR_LIVE_URL}|acc-1`;
 const noWait = { sleep: async () => {}, waitMs: 1000 };
 /** Another process holds the account. */
@@ -24,16 +25,16 @@ describe("accountLock across processes", () => {
   test("holds the lease for the run and frees it after, also when the run throws", async () => {
     const kv = new MemoryKv();
     let during: unknown = null;
-    expect(await accountLock(ENV, async () => ((during = await kv.get(KEY)), "ok"), { kv })).toBe("ok");
+    expect(await accountLock(ENV, async () => ((during = await kv.get(KEY)), "ok"), { ...ID, kv })).toBe("ok");
     expect(during).toMatchObject({ token: expect.any(String) });
     expect(await kv.get(KEY)).toBeNull();
-    await expect(accountLock(ENV, async () => { throw new Error("boom"); }, { kv })).rejects.toThrow("boom");
+    await expect(accountLock(ENV, async () => { throw new Error("boom"); }, { ...ID, kv })).rejects.toThrow("boom");
     expect(await kv.get(KEY)).toBeNull();
   });
   test("an entry finding the account busy elsewhere sends nothing; the other holder's lease is left", async () => {
     const kv = await heldElsewhere();
     let ran = false;
-    await expect(accountLock(ENV, async () => void (ran = true), { kv, ...noWait })).rejects.toBeInstanceOf(LockBusy);
+    await expect(accountLock(ENV, async () => void (ran = true), { ...ID, kv, ...noWait })).rejects.toBeInstanceOf(LockBusy);
     expect(ran).toBe(false);
     expect(await kv.get(KEY)).toEqual({ token: "other" });
   });
@@ -41,15 +42,15 @@ describe("accountLock across processes", () => {
     const kv = await heldElsewhere();
     let n = 0;
     const sleep = async () => void (++n === 2 && (await kv.del(KEY)));
-    expect(await accountLock(ENV, async () => "ran", { kv, sleep, waitMs: 5000 })).toBe("ran");
+    expect(await accountLock(ENV, async () => "ran", { ...ID, kv, sleep, waitMs: 5000 })).toBe("ran");
   });
   test("a close or cancel goes ahead when the account is busy elsewhere or the store is down", async () => {
     const kv = await heldElsewhere();
-    expect(await accountLock(ENV, async () => "closed", { kv, reduce: true, ...noWait })).toBe("closed");
+    expect(await accountLock(ENV, async () => "closed", { ...ID, kv, reduce: true, ...noWait })).toBe("closed");
     expect(await kv.get(KEY)).toEqual({ token: "other" });
     const down: Kv = new DownKv();
-    expect(await accountLock(ENV, async () => "closed", { kv: down, reduce: true, ...noWait })).toBe("closed");
-    await expect(accountLock(ENV, async () => "sent", { kv: down, ...noWait })).rejects.toThrow(/not answering .*: nothing sent/);
+    expect(await accountLock(ENV, async () => "closed", { ...ID, kv: down, reduce: true, ...noWait })).toBe("closed");
+    await expect(accountLock(ENV, async () => "sent", { ...ID, kv: down, ...noWait })).rejects.toThrow(/not answering .*: nothing sent/);
   });
   test("a lease that expired and was taken by another run is not freed by the late holder", async () => {
     let now = 0;
@@ -57,7 +58,7 @@ describe("accountLock across processes", () => {
     await accountLock(ENV, async () => {
       now = 200_000; // past the TTL
       expect(await kv.setNx(KEY, { token: "next" }, 60_000)).toBe(true);
-    }, { kv });
+    }, { ...ID, kv });
     expect(await kv.get(KEY)).toEqual({ token: "next" });
   });
   test("a run longer than the lease keeps it: it is renewed while the run holds it, then freed", async () => {
@@ -69,7 +70,7 @@ describe("accountLock across processes", () => {
         await new Promise((r) => setTimeout(r, 30));
       }
       return kv.get(KEY);
-    }, { kv, ttlMs: 100, renewEveryMs: 20 });
+    }, { ...ID, kv, ttlMs: 100, renewEveryMs: 20 });
     expect(out).toMatchObject({ token: expect.any(String) });
     expect(await kv.get(KEY)).toBeNull();
   });
@@ -80,13 +81,13 @@ describe("accountLock across processes", () => {
       await kv.del(KEY);
       await kv.setNx(KEY, { token: "other" }, 60_000);
       await new Promise((r) => setTimeout(r, 40));
-    }, { kv, renewEveryMs: 10, log: (m) => logs.push(m) });
+    }, { ...ID, kv, renewEveryMs: 10, log: (m) => logs.push(m) });
     expect(logs.join()).toMatch(/lease was lost/);
     expect(await kv.get(KEY)).toEqual({ token: "other" });
   });
   test("one key per account whether the API URL is unset or spelled out", async () => {
     const kv = await heldElsewhere();
-    await expect(accountLock({ ...ENV, PROPR_API_URL: PROPR_LIVE_URL }, async () => 1, { kv, ...noWait })).rejects.toBeInstanceOf(LockBusy);
-    expect(await accountLock({ PROPR_ACCOUNT_ID: "acc-2" }, async () => 2, { kv, ...noWait })).toBe(2);
+    await expect(accountLock({ ...ENV, PROPR_API_URL: PROPR_LIVE_URL }, async () => 1, { ...ID, kv, ...noWait })).rejects.toBeInstanceOf(LockBusy);
+    expect(await accountLock({}, async () => 2, { kv, accountId: "acc-2", ...noWait })).toBe(2);
   });
 });

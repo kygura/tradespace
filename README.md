@@ -11,7 +11,7 @@ Three variables decide whether anything reaches a prop firm. On the Ample server
 
 | Variable | Values | What it does |
 |---|---|---|
-| `TRADING_ENABLED` | `true` / `false` (unset = `false`) | The one live switch for every path: the desk, the agent API and MCP, the scan's executor, the session-end sweep. `true`: orders, cancels and closes may go to Propr (with `PROPR_API_KEY` and `PROPR_ACCOUNT_ID`). `false`: everything is a dry run, setups go to the setups log only, nothing is sent and resting orders are never touched. Replaces `PROPR_LIVE` and `DESK_DRY`, which are no longer read. |
+| `TRADING_ENABLED` | `true` / `false` (unset = `false`) | The one live switch for every path: the desk, the agent API and MCP, the engine's entries from every caller, the session-end sweep. `true`: orders, cancels and closes may go to Propr (with `PROPR_API_KEY`; every active account it lists is traded by its own id). `false`: everything is a dry run, setups go to the setups log only, nothing is sent and resting orders are never touched. Replaces `PROPR_LIVE` and `DESK_DRY`, which are no longer read. |
 | `PROPR_GUARD` | `dry` (default) / `live` / `off` | The account guard (`src/guard/propr-guard.ts`): checks each Propr account against his limits every minute. `dry` records what it would close, `live` closes trades that break them (reduce-only), `off` stops it. Independent of `TRADING_ENABLED`. |
 | `PROPR_KILL` | `true` / unset | Emergency stop (the desk's pause sets it too): refuses every new entry, dry runs included. With `TRADING_ENABLED=true` cancels and closes still go out, so a halt never traps a position. |
 
@@ -104,7 +104,7 @@ Five ways, cheapest first:
 
 1. **The Claude routine** that already runs at 9:13, 13:13, 17:13 and 21:13 (Canary time) can run this scan and post what it finds.
 2. **Your own machine**: cron `13 */6 * * * cd perp-radar && bun run scan --routine` (with the desk's KV variables set).
-3. **The desk's server on Vercel** (on): `vercel.json`, `schedules.scan`, calls `GET /api/cron/scan` eight times a day: every 2 hours overnight (01:05, 03:05, 05:05, 07:05 UTC) and every 4 hours by day (09:05, 13:05, 17:05, 21:05 UTC), the same run as `--publish --routine`, with the executor only when `CRON_EXECUTE=true`. Setup and variables: `docs/routine.md`, "On the desk server (Vercel)".
+3. **The desk's server on Vercel** (on): `vercel.json`, `schedules.scan`, calls `GET /api/cron/scan` eight times a day: every 2 hours overnight (01:05, 03:05, 05:05, 07:05 UTC) and every 4 hours by day (09:05, 13:05, 17:05, 21:05 UTC), the same run as `--publish --routine`; the scan places no order. Setup and variables: `docs/routine.md`, "On the desk server (Vercel)".
 4. **GitHub Actions** (by hand only): `.github/workflows/scan.yml` has no schedule; start it with Run workflow. The run's table is in its summary and its JSON in its artifact. It keeps its own repeat state, so a hand run can repeat an alert the server already sent.
 5. **A server (optional)**: `src/scheduler.ts` in a small container, same eight UTC slots. See the next section.
 
@@ -114,17 +114,17 @@ Schedule the scan in one place only. Each of these keeps its own repeat state (t
 
 Vercel runs the scan today. Deploy this only if you move the scan off Vercel, and then remove `schedules.scan` from `vercel.json` in the same change.
 
-`bun run scheduler` stays up and runs `bun run src/cli.ts --execute --publish --routine` at the same eight UTC slots as Vercel (01:05, 03:05, 05:05, 07:05, 09:05, 13:05, 17:05, 21:05), the same run as the Actions workflow: state in `state/`, the Today feed and the signal queue to Upstash, the Propr executor (dry run unless `TRADING_ENABLED=true`). Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
+`bun run scheduler` stays up and runs `bun run src/cli.ts --publish --routine` at the same eight UTC slots as Vercel (01:05, 03:05, 05:05, 07:05, 09:05, 13:05, 17:05, 21:05), the same run as the Actions workflow: state in `state/`, the Today feed and the signal queue to Upstash. Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
 
 In Coolify:
 
 1. **New resource → Private repository (GitHub App)**, repo `kygura/perp-radar`, branch `main`, build pack **Dockerfile**, Dockerfile location `/deploy/scan.Dockerfile`, base directory `/`.
 2. No domain and no port: it serves nothing. Turn Coolify's HTTP health check off; the image has its own (the scheduler's heartbeat in `state/scheduler.json`).
 3. **Persistent storage**: a volume mounted at `/app/state`, so cooldowns and seen ideas survive redeploys.
-4. **Environment variables**: copy them from the repo's Actions secrets and variables. `KV_REST_API_URL` and `KV_REST_API_TOKEN` (the Today feed and the signal queue), `CYCLE` and `BGEOMETRICS_TOKEN` (both optional, see Cycle overlay below), `ROUTINE_MIN_SCORE` (optional, see docs/routine.md), `PROPR_API_KEY`, `PROPR_ACCOUNT_ID` and `TRADING_ENABLED`, and any `PROPR_*` tuning you set (`PROPR_KILL`, `PROPR_RISK_PCT`, `PROPR_LEVERAGE`, the `PROPR_LADDER_*` and `PROPR_HIGH_CONVICTION_*` ones).
+4. **Environment variables**: copy them from the repo's Actions secrets and variables. `KV_REST_API_URL` and `KV_REST_API_TOKEN` (the Today feed and the signal queue), `CYCLE` and `BGEOMETRICS_TOKEN` (both optional, see Cycle overlay below), `ROUTINE_MIN_SCORE` (optional, see docs/routine.md), and `PROPR_API_KEY`.
 5. For the first deploy add `SCAN_ON_START=1` to see a run at once in the logs (`scan: exit 0`), then remove it.
 
-Optional: `SCAN_TIMES` (UTC, comma-separated, default `01:05,03:05,05:05,07:05,09:05,13:05,17:05,21:05`), `SCAN_ARGS` (default `--execute --publish --routine`), `SCAN_TIMEOUT_SECONDS` (300), `SCAN_KEEP_REPORTS` (timestamped files kept in `out/`, 56).
+Optional: `SCAN_TIMES` (UTC, comma-separated, default `01:05,03:05,05:05,07:05,09:05,13:05,17:05,21:05`), `SCAN_ARGS` (default `--publish --routine`), `SCAN_TIMEOUT_SECONDS` (300), `SCAN_KEEP_REPORTS` (timestamped files kept in `out/`, 56).
 
 ## Regime
 
@@ -150,65 +150,42 @@ The multipliers weight each idea's score (mean-reversion setups get another ×1.
 
 The report, the queued ideas and the Trading Desk feed (`report.regime`) carry the read; each idea gets a `regime` note.
 
-## Propr executor (dry run by default)
+## Execution engine (dry unless an account is set otherwise)
 
-`bun run scan --execute` hands the run's ideas to `src/exec/`. It keeps only long shots, sizes them against your Propr account and ladders the entry across the zone where price should stall (Propr API docs: propr.xyz/developers). Until you switch it on, it only writes the exact requests it would send.
+One engine (`src/engine/run.ts`) sizes and sends every entry. The desk (its decider, the routine's takes, the rules-only
+setups, the setups inbox, a chase's re-price) and the agent API (`propr_place_ladder`, REST and MCP) each make one
+intent and hand it over; nothing else sizes or sends an entry (`test/gateway.test.ts` checks that in the source). It
+runs on every active account unless the idea names accounts, reading each account's own figures, firm rules and risk
+profile, and acts per account as that account's stored mode says: **dry** (the default for an account with no stored
+mode) sizes and checks and sends nothing, **approve** queues the sized order for the owner (Today, Orders to approve),
+**auto** sends it. Only the owner sets a mode (`src/engine/modes.ts`, kv `desk:modes`) or approves a trade. No count or
+time limits apply by default, only total-risk limits: a stop is always required, limit entries are preferred and market
+entries are allowed. A requested risk (`total_risk_usd` or `risk_pct`) is a cap **per account**: a smaller account
+gets a smaller size, never more. If Propr accepts an entry but refuses its stop, the engine undoes that entry (cancels
+the order, or closes exactly the filled quantity). Unfilled limit entries rest until cancelled (`propr_cancel`); nothing
+ages them out.
 
-**Ladder** (`cfg.ladder`): equal rungs (5 by default), evenly spaced from the live price to the setup's level (the 24h low or high, or the 72h range edge for the squeeze setups), with the one stop beyond that level. The first rung goes in at market so a move that never comes back isn't missed; the rest rest as GTC limits. Each rung is its own request: the entry plus a reduce-only stop and take-profit for that rung's size, in one `orderGroupId`, so every rung is protected the moment it fills. All rungs share the stop and the target. The quantity per rung is the risk budget divided by the sum of every rung's distance to the stop, so if all five fill and the stop is hit you lose the same 0.5% a single entry would; if only the first fills you lose about a fifth of it. The last rung keeps at least 20% of the entry-to-stop distance (and 0.25 ATR) before the stop. A zone narrower than 0.25 ATR is one entry; rungs drop until each clears the $11 order minimum. Settings (repo variables):
+The scan (`bun run scan`, the scheduled scan, the GitHub workflow) reports ideas only and places no order. Runs stored
+before that carry an `execution` block, which the Today page still reads.
 
-| Variable | What it sets |
-|---|---|
-| `PROPR_LADDER_RUNGS` | rungs for every coin, 1 to 20 (default 5; 1 = a single entry) |
-| `PROPR_LADDER_RUNGS_BY_COIN` | rungs for some coins, over the general one: `BTC:8,LIT:3` |
-| `PROPR_LADDER_LEVERAGE` | optional leverage cap, 0.05 to 3 (unset = sized by risk only) |
-| `PROPR_LADDER_LEVERAGE_MODE` | `total` (default): the cap is for the whole ladder filled; `per_rung`: the cap is each rung's own, so the ladder can reach rungs × x |
-| `PROPR_LADDER_LEVERAGE_BY_COIN` | leverage for some coins, same mode: `BTC:2,SOL:1` |
-| `PROPR_LEVERAGE` (or `PROPR_MAX_LEVERAGE`) | the default leverage, 1 to 10 (default 3): the size ceiling and the leverage set on Propr at the lowest conviction; Propr's own cap per coin still applies |
-| `PROPR_HIGH_CONVICTION_SIGMA`, `PROPR_HIGH_CONVICTION_RR` | where conviction is full: this extreme (default 6σ) and this R:R (default 5) |
-| `PROPR_HIGH_CONVICTION_RISK_PCT` | risk at full conviction, up to 1% (unset = the base risk) |
-| `PROPR_HIGH_CONVICTION_LEVERAGE` | leverage at full conviction, 1 to 10 (unset = the default leverage) |
-| `PROPR_LADDER_TTL_HOURS` | hours before unfilled rungs are cancelled, default 8, max 24 |
-| `PROPR_LADDER_FIRST_AT_MARKET` | `false` for limits only |
+**Trade mode** (per account, one store: `src/engine/modes.ts`, kv `desk:modes`; any account not listed is **dry**):
+set on Today → Account modes, by the owner's signed-in session only (`APP_PASSWORD` set). An account on **approve**
+asks first: each sized order is saved as a pending proposal. Approving one evaluates its intent again on that account
+read fresh and against every other active account (the hedge and same-coin rules), and sends only if it still passes; an
+account whose read fails is named as not checked. Proposals queued by the scan's executor or the agent's old ladder
+before the engine took over are never sent: approving one answers "resubmit".
 
-**Conviction.** Every idea gets a score from 0 to 1: half from how extreme its signal is (from the filter's 3σ up to `PROPR_HIGH_CONVICTION_SIGMA`) and half from its R:R (from 2.5 up to `PROPR_HIGH_CONVICTION_RR`). Risk and leverage slide in a straight line from the default (score 0) to the full-conviction values (score 1), and a ladder leverage you set is lifted toward the full-conviction leverage the same way. A 5σ signal at R:R 2.5 scores 0.33, so with 0.5% base risk, 1% full risk, 3x default and 10x full leverage it trades at 0.67% risk and about 5x. The size is still capped by the risk budget, so more leverage only matters on tight stops; the leverage the plan chooses is what the executor sets on Propr for the coin.
-
-**Leverage on Propr.** Propr lets you set leverage per coin from 1x up to its cap (the app, or `PUT /margin-config`). With a stop on every trade, exposure is risk ÷ stop distance (0.5% ÷ 1.5% = 0.33x), so the ceiling only binds on tight stops or higher risk: 10x means a 0.1% stop at 1% risk. Before each live ladder the executor sets the coin's margin to cross at the leverage the plan chose from its conviction (never under what the ladder needs, never over the firm's cap); on cross margin that setting decides how much margin the position locks, and the small size keeps liquidation far past the stop.
-
-The size is always the smallest of three: the risk budget (0.5%), your leverage setting, and the 3x / firm ceiling. Leverage can only shrink a ladder, never push it past the risk budget; the run log says which one set the size (`sized by risk | leverage | ceiling`). At 0.5% risk a typical 1.5% stop works out to about 0.33x, so a leverage setting above that changes nothing unless `PROPR_RISK_PCT` goes up.
-
-**Housekeeping** (live only, every run, before any new idea): once a ladder's trade is over (a rung filled and the position is gone), its resting rungs and leftover stops and targets are cancelled; once a ladder is older than its TTL, its unfilled rungs are cancelled and the stops of filled ones stay. Only the executor's own orders are touched: their intent ids carry the tag `PRX` after the timestamp. Between runs (up to about 4 hours) resting rungs can still fill, each with its own stop.
-
-**Long-shot filter** (`src/exec/config.ts`): an idea from the radar's list, not a repeat, with a signal at |z| ≥ 3 (the radar starts at 2), R:R ≥ 2.5 at the live price, and ≥ $20M open interest and $25M daily volume on Hyperliquid. One order per run at most.
-
-**Guards**, all checked again on every run; any one failing means no order:
-
-| Guard | Default |
-|---|---|
-| Risk per trade | 0.5% of balance if every rung fills (`PROPR_RISK_PCT`, capped at 1%) |
-| New entries per UTC day, manual ones included | 2 (hard max 3); a whole ladder counts as one |
-| Open positions on the account | 2 (hard max 4) |
-| Leverage | 3x by default, settable up to 10x (`PROPR_LEVERAGE`), rising with conviction up to `PROPR_HIGH_CONVICTION_LEVERAGE`, and never above what Propr's `/leverage-limits/effective` allows for the coin; a cap shrinks the size |
-| Stop distance | 0.3% to 8% of price; stop and take-profit always attached, reduce-only |
-| Daily loss (3% of the 00:00 UTC balance, on equity) | the worst case (every open stop, every resting rung of other ladders, plus this whole ladder filled, stop slipping 1.5x, fees both ways) must leave 1% of the day-start balance above the floor |
-| Static drawdown (6% of the starting balance, on equity) | the same worst case must leave 1.5% of the starting balance above the floor |
-| Daily halt | no new trade once half the daily limit is used |
-| Other positions | any open position without a full stop blocks all trading; no second trade on a coin already open or with entry orders resting (no merging, no hedging) |
-| Stale signal | skipped if the live price moved more than 0.3 ATR from the scan's entry |
-| Refused stop | if Propr fills the market rung but refuses its stop, the position is closed at market at once; a resting rung whose stop is refused is cancelled |
-| Idempotency | intent ids come from the trade (account, coin, side, setup) and a 15-minute time bucket, so a re-run inside the same bucket builds the same ids. Before sending, the executor looks for those ids among the account's orders (any status, the newest thousand) and skips the idea as `already sent in this slot` when one is there; the agent ladder does the same with its one-minute bucket. How Propr itself answers a repeated intentId is not verified and not relied on. On the agent path a send that errors is read back by intentId before it is reported unsent (`src/orders/gateway.ts`). A re-run that crosses a bucket boundary gets new ids; by then the same-coin guard sees the first run's position or resting entries, if they are still there |
-
-**Modes**: `KILLED` if repo variable `PROPR_KILL` is `true` (no Propr call at all). `LIVE` only when repo variable `TRADING_ENABLED` is `true` **and** secret `PROPR_API_KEY` **and** repo variable `PROPR_ACCOUNT_ID` are all set, and that account is an active one. Anything else is `DRY RUN`: with the key it reads the account (GET only), without it it simulates a $25,000 account (`PROPR_SIM_BALANCE`).
-
-**Trade mode** (per account, one store: `src/engine/modes.ts`, kv `desk:modes`; any account not listed is **dry**): a `LIVE` run sends only when the owner set the account to **auto** (Today → Account modes, the account's select; the owner's signed-in session only, `APP_PASSWORD` set). An account on **approve**, and by default, asks first: each order the executor would send is saved as a pending proposal (push title `approve COIN side`; the routine sees `order_proposed` only alongside an idea that woke it) and listed under **Orders to approve** with Approve and Reject. The older homes of the mode (`desk:inbox` modes, and the desk setting `tradeMode`/`tradeModeAccount` bound to one Propr account) were folded into the store once, on the first read after the deploy, so no account changed mode; `PROPR_TRADE_MODE` and `PROPR_TRADE_MODE_ACCOUNT` are not read any more. Approve runs the executor again for that one idea against a fresh account read and the live Hyperliquid price, with every guard (stops on open positions, entries a day, floors, the 0.3 ATR drift check, the desk's pause); anything failing refuses it with the reason and sends nothing. A proposal expires after 4 hours (or the ladder TTL, if shorter). Agent ladders follow the same mode: a live `POST /api/v1/propr/ladder` (or MCP `propr_place_ladder`) that passes every check is queued in the same list instead of sent, with the same expiry, the same push, and one waiting per coin and side; the API answers `202 {status: "proposed", proposalId, expiresAt}`. The panel marks each item **scan** or **agent · key name** and shows an agent ladder's legs (each limit, the stop, the targets, the risk and the agent's reason). Approving an agent ladder runs the ladder path again under the account lock against a fresh account read and the live price (the desk's pause, the firm-rule floors, the risk and leverage caps, the stop, the entries-a-day and open-position caps, rungs that would now cross the price) and sends it once; anything failing refuses it with the reason. If the queue cannot be read or written, the ladder is refused, never sent. Agent ladders (and with them desk tickets on Propr and approvals) also pass his journal limits before anything is sent (`src/orders/gateway.ts`): day and week stop, losses a day, the cooldown after a loss, a coin locked after a stop-out, probation, risk per trade (`riskPropr` × the coin's tier), open risk and the R:R floor, with a target required. An unreadable journal store refuses the ladder. The executor goes through the same checks before every live send and every proposal (an approved run included), reads a failed send back by intentId, is a dry run unless `TRADING_ENABLED=true`, and stops when the kill switch is on. The guard's closes go through its reduce lane (reduce-only orders, under the same per-account lock); a test fails if anything else in `src/` sends orders to Propr. Agent ladders and the executor size through one kernel (`src/orders/sizing.ts`: equal quantity per rung from the budget over the sum of stop distances, the notional caps, and the room left above the daily-loss and drawdown floors); a desk ticket on Propr sets the budget and is sized there when sent. Every order-changing run on an account (agent and desk ladders, approvals, the executor's live run, cancels, closes, the sweep, the guard's closes) takes the account lock (`src/exec/lock.ts`): in-process, and across processes as a two-minute lease in the shared store, renewed every 40 s while the run lasts, so Vercel, the Ample server and the Actions scan take turns. An entry that cannot get the lease within 20 s, or finds the store down, sends nothing; a cancel or close goes ahead without it. Only the signed-in owner can approve or switch an account to auto, which needs `APP_PASSWORD` set; agent keys (`THESIS_AGENT_KEY`, `tsk_`) cannot approve, reject or switch an account to auto (they can set dry or approve). An account with no stored mode is dry; the mode is never read from env variables. The execution engine (`src/engine/`) follows the same store: `executeDecision` carries out one accepted decision for one account by the mode read at that moment (dry: logged in `engine:log`; approve: queued as an `engine` proposal; auto: Propr orders through the gateway, or a ticket for a hand-listed account), refuses on the kill switch, behaves as dry unless `TRADING_ENABLED=true`, and never cancels, modifies or closes anything. When an account's fresh read fails it decides on its last good snapshot (`engine:last:<account>`) and records the snapshot's age; with none it sends nothing. Approving an engine proposal evaluates its intent again on the fresh account.
-
-The key is read only from the environment, sent only in the `X-API-Key` header to `api.propr.xyz` or `api.beta.propr.xyz`, and scrubbed from every message. What the executor did or would do goes into the run summary and `out/latest.json` (`execution`); what it sent, failed to send, proposed for approval or halted on goes to the signal queue, and so to the routine's summary.
+The key is read only from the environment, sent only in the `X-API-Key` header to `api.propr.xyz` or
+`api.beta.propr.xyz`, and scrubbed from every message. What the engine did goes to the engine log (`engine:log`) and
+the signal queue.
 
 ### Going live
 
-1. Propr app → Settings → generate the API key. GitHub → this repo → Settings → Secrets and variables → Actions → **New repository secret** `PROPR_API_KEY`.
-2. Same page, Variables tab: `PROPR_ACCOUNT_ID` (the `urn:prp-account:...` of the account to trade, from the Propr dashboard or `GET /challenge-attempts?status=active`) and `PROPR_STARTING_BALANCE` (e.g. `25000`; used if Propr's answer doesn't carry it).
-3. Leave `TRADING_ENABLED` unset for a run or two: the summary then shows your real account and the exact orders it would send.
-4. Set variable `TRADING_ENABLED` to `true`. Turn it off again by setting it to `false`, or stop entries with `PROPR_KILL` set to `true`.
+1. Propr app → Settings → generate the API key. Set it as `PROPR_API_KEY` on the server (the desk's `ample.toml`
+   environment, or the repo's secrets for a hand-run workflow).
+2. Leave `TRADING_ENABLED` unset for a while: every account is dry and the answers show the exact orders each would send.
+3. Set `TRADING_ENABLED` to `true`, then set an account to approve (or auto) on the desk. Turn it off again by setting it
+   to `false`, or stop entries with `PROPR_KILL` set to `true`.
 
 ## Trading Desk web app (Today, journal and pre-trade gate, accounts)
 
@@ -446,27 +423,31 @@ repeats the call with `on_duplicate` `append`, `merge` or `create` and `duplicat
 `bun run agent seed` (into the store) or `bun run agent seed --url https://... --key tsk_...` (over REST).
 
 **Execution.** `propr_place_ladder` takes `symbol, side, range_low, range_high, orders, total_risk_usd | risk_pct,
-stop, targets[], leverage, dry_run, reason` and spreads N post-only (GTX) limits evenly across the range, or takes
-`rungs: [{price, weight}]` in place of the range and `orders` (desk tickets send their own rungs this way; each rung is
-sized by its weight). Each rung is
-one request with its reduce-only stop and a reduce-only take-profit per target, so a filled rung is protected at once.
-Size comes from the risk over the summed distances to the stop. The answer shows the exact requests, the size, the risk
-in USD and the R:R to each target from the average and the worst fill. A live ladder writes a `trade_review` draft
-linked to its order ids, with `reason` as its raw notes. `propr_cancel` keeps the stops of an open position;
-`propr_close` is a reduce-only market close. All three are dry runs unless `dry_run` is exactly `false` (or the
-string `"false"`); any other value that is not `true` is a 400, never a live order. Live calls run one at a time per
-account inside one server instance, and the scan executor's live run takes the same turn (two instances can still
-race), and an MCP batch runs in the order sent. If the
-journal draft cannot be written after the orders went out, the answer is still the placed ladder, with `order_ids` and
-`journal_error`: do not send it again.
+stop, targets[], leverage, dry_run, reason` and, optionally, `accounts` (desk account ids). It spreads N post-only limits
+evenly across the range, or takes `rungs: [{price, weight}]` in place of the range and `orders`, and hands it to the
+execution engine as one intent. The call **fans out to every active account** unless `accounts` names some, and
+`total_risk_usd` / `risk_pct` is a **cap per account**: each account is sized to at most that on its own equity and
+firm rules, so a smaller account gets a smaller quantity. Each rung is one request with its reduce-only stop and a
+reduce-only take-profit per target, so a filled rung is protected at once; if Propr refuses a stop, that entry is undone.
+`dry_run` defaults to **true**: a preview with the exact numbers and requests per account, nothing logged, queued or
+sent. `dry_run: false` runs each account's stored mode (dry, approve or auto). The answer keeps the single-account
+fields of the account that was accepted (`plan`, `order_ids`, `status`, `reasons`, `requests`) and adds `accounts`, one
+entry per account with its own status, plan, decision, order ids and journal id. `status` is `placed` when every
+account placed, `partial` when some did, `proposed` when an account is waiting on the owner (HTTP 202), `refused` (422)
+when none accepted it. A live call writes one `trade_review` draft per account that placed orders, linked to its order
+ids, with `reason` as its raw notes. `propr_cancel` keeps the stops of an open position; `propr_close` is a reduce-only
+market close. All three are dry runs unless `dry_run` is exactly `false` (or the string `"false"`); any other value that
+is not `true` is a 400, never a live order. Live calls on one account run one at a time inside one server instance, and
+an MCP batch runs in the order sent. If a journal draft cannot be written after the orders went out, the answer is
+still the placed ladder, with `order_ids` and `journal_error`: do not send it again.
 
-**Approval mode.** A live ladder is sent at once only when the owner switched the account to auto on the desk
-(see Trade mode above). Otherwise, the default, a ladder that passes every guard is not sent: the answer is HTTP 202
-`{status: "proposed", proposalId, expiresAt, existing, plan, reasons}` and the ladder waits under Orders to approve. A
-second ladder on the same coin and side while one waits answers that one (`existing: true`) and is not queued. The
-owner's approval re-runs every guard below at the live price before anything is sent; the agent learns the outcome from
-`propr_orders` and the journal's `trade_review` draft, which is written once the approved ladder is placed. Callers that
-read `status: "placed"` and `order_ids` from a live call must handle `proposed` (no orders yet).
+**Approval mode.** An order is sent at once only when the owner switched that account to auto on the desk (see Trade
+mode above). Otherwise, the default, an order that passes every check is not sent: that account's entry is HTTP 202
+`{status: "proposed", proposalId, expiresAt, accounts, plan, reasons}` and waits under Orders to approve. A second one on
+the same coin and side while one waits answers that one (`existing: true`) and is not queued. The owner's approval
+evaluates the intent again at the live price, against every other account, before anything is sent; the agent learns the
+outcome from `propr_orders`. Callers that read `status: "placed"` and `order_ids` from a live call must handle
+`proposed` (no orders yet).
 
 Guards (server side, env only, nothing the caller sends loosens them):
 
@@ -561,11 +542,11 @@ when a run asks for them, instead of hypertrade's Postgres candle tables (every 
 
 The Trading Desk page opens on **Today**: every idea of today's runs with the ladder the executor would build for it (rungs, size, stop, target, R:R, Propr leverage, risk in dollars), marked **Auto** when it passes the long-shot filter and would be sent in agentic mode. Its settings (risk, leverage, rungs, ladder leverage, TTL, entries a day, pause) are saved by the page and read by the executor at the start of each run, over the repo variables.
 
-The page retunes or pauses the executor, and retuning goes both ways: its values replace the repo variables whether they are tighter or looser. Inside the fixed ranges (`src/feed.ts`, the same ones the repo variables are clamped to) it can raise leverage from the default 3x up to 10x, risk per trade from 0.5% up to 1% and entries a day from 2 up to 3, as well as lower them. What it cannot do: it never sees or sets `TRADING_ENABLED`, `PROPR_API_KEY` or `PROPR_ACCOUNT_ID`, and its pause can turn the kill switch on, never off.
+The page retunes or pauses the engine's profile, and retuning goes both ways: its values replace the repo variables whether they are tighter or looser. Inside the fixed ranges (`src/feed.ts`, the same ones the repo variables are clamped to) it can raise leverage from the default 3x up to 10x, risk per trade from 0.5% up to 1% as well as lower them. What it cannot do: it never sees or sets `TRADING_ENABLED` or `PROPR_API_KEY`, and its pause can turn the kill switch on, never off.
 
-The executor reads them from the desk's own store, the one the page saves to and the agent API reads: Redis at `KV_REST_API_URL` on whatever host it is, or the journal's files (`JOURNAL_DATA`) on a box without Redis, so `bun run scan --execute` and `bun run scheduler` must see the same variables or files as the desk. With a file store, a Supabase page's row is read too, under the desk's values, and a pause on either one pauses.
+The engine reads them from the desk's own store, the one the page saves to and the agent API reads: Redis at `KV_REST_API_URL` on whatever host it is, or the journal's files (`JOURNAL_DATA`) on a box without Redis, so the desk, the agent API and the approval must see the same variables or files. With a file store, a Supabase page's row is read too, under the desk's values, and a pause on either one pauses.
 
-If settings are kept on the desk but cannot be read at the start of a run (the store is down or answers with an error, or what is saved is not the settings object the desk writes), the executor does not run at all that run: on the repo variables alone the pause and every tightened value would be lost. The scan, the feed and the idea alerts go ahead, and the run says `Propr executor not run: settings unreadable (...)` in its log and in a push. Nothing saved yet is not a failure: the repo variables apply. The settings are read on every `--execute` run, with or without `--publish`.
+If settings are kept on the desk but cannot be read at the start of a run (the store is down or answers with an error, or what is saved is not the settings object the desk writes), no new entry is sent: on the repo variables alone the pause and every tightened value would be lost. The scan, the feed and the idea alerts go ahead; the engine refuses every entry with the reason. Nothing saved yet is not a failure: the repo variables apply. The settings are read on every engine run.
 
 The scan sends each run to the desk's Redis feed when it is set:
 
@@ -573,8 +554,8 @@ The scan sends each run to the desk's Redis feed when it is set:
   accepted) and repo secret `KV_REST_API_TOKEN`, the same values as the Vercel project's Upstash store. The last 28 runs
   are kept (`perp-radar:feed:runs`), and the settings saved on the Today tab (`perp-radar:desk:settings`) are read first.
 
-Each run then logs `Trading Desk feed: sent` and `Executor settings: page settings (saved ...)`, `repo variables (...)` or `settings unreadable (...)`. With `--execute`, `execution.previews` holds the ladder for every idea, filtered or not, against the account as it stood before the run's own orders; `execution.decisions` is still what the executor did. Previews read only public prices and Propr's public leverage limits (plus the account, read-only, when a key is set); they send nothing.
+Each run then logs `Trading Desk feed: sent`.
 
 ## Output
 
-`out/latest.json` is a `Report` (`src/types.ts`): `ideas`, `watch`, per-coin `signals` and `features`, a `venues` line saying which sources answered, and with `--execute` the executor's `execution` block. `samples/` holds the first live run (13 Nov 2026, from GitHub Actions: Binance and Bybit refused the US runner, Hyperliquid and OKX answered).
+`out/latest.json` is a `Report` (`src/types.ts`): `ideas`, `watch`, per-coin `signals` and `features`, a `venues` line saying which sources answered. `samples/` holds the first live run (13 Nov 2026, from GitHub Actions: Binance and Bybit refused the US runner, Hyperliquid and OKX answered).

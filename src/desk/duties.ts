@@ -4,7 +4,7 @@
 // after the run (API mode). A duty left unanswered is journaled.
 import type { Trigger } from "./loop.ts";
 
-export const DECLINE_CHECKS = ["no_valid_level", "bias_against_move", "stop_beyond_liquidation", "blackout", "no_room", "entry_limit_reached", "loss_cooldown", "already_positioned", "quiet_regime"] as const;
+export const DECLINE_CHECKS = ["no_valid_level", "bias_against_move", "stop_beyond_liquidation", "blackout", "no_room", "already_positioned", "quiet_regime"] as const;
 export type DeclineCheck = (typeof DECLINE_CHECKS)[number];
 export const JUDGMENT_CHECKS: readonly DeclineCheck[] = ["no_valid_level", "bias_against_move", "stop_beyond_liquidation"];
 

@@ -173,33 +173,36 @@ describe("Propr's own positions", () => {
     const clock = { t: T0 };
     const w = positionWatch({}, null, () => clock.t, reader);
     const acct = { id: "propr-abc12345", label: "Propr 10K", platform: "propr", proprAccountId: P, enabled: true } as never;
-    let r = await watchedPositions(w, [acct], [], {}, clock.t);
+    let r = await watchedPositions(w, [acct], [], clock.t);
     expect(r.positions).toMatchObject([{ accountId: "propr-abc12345", coin: "ETH", side: "short", entry: 3000, stop: 3200, source: "propr" }]);
     // short 3000 -> 3200: 3160 leaves 20%
     expect(positionAlerts(r.positions, { ETH: 3160 }).map((x) => x.key)).toEqual(["nearstop:propr-abc12345:pos1:3200"]);
     clock.t += MIN;
-    r = await watchedPositions(w, [acct], [], {}, clock.t);
+    r = await watchedPositions(w, [acct], [], clock.t);
     expect([posReads, orderReads]).toEqual([2, 1]);
     rows = [...positions, { positionId: "pos2", base: "BTC", positionSide: "long", quantity: "0.1", entryPrice: "90000", markPrice: "90000", status: "open" }];
-    r = await watchedPositions(w, [acct], [], {}, clock.t);
+    r = await watchedPositions(w, [acct], [], clock.t);
     expect(orderReads).toBe(2);
     expect(positionAlerts(r.positions, {}).map((x) => x.key)).toContain("nostop:propr-abc12345:pos2");
     clock.t += 5 * MIN;
-    await watchedPositions(w, [acct], [], {}, clock.t);
+    await watchedPositions(w, [acct], [], clock.t);
     expect(orderReads).toBe(3);
     fail = true;
-    r = await watchedPositions(w, [acct], [], {}, clock.t);
+    r = await watchedPositions(w, [acct], [], clock.t);
     expect(r.positions).toEqual([]);
     expect(r.notes[0]).toContain("unreadable");
   });
 
-  test("a hand-listed Propr account is read live with PROPR_ACCOUNT_ID; without a key the ledger is used", async () => {
+  test("an account with its own Propr id is read live; a hand-listed one (no id) uses the ledger, PROPR_ACCOUNT_ID or not; without a key the ledger is used", async () => {
     const reader = { positions: async () => positions, orders: async () => [stopOrder] } as never;
-    const hand = { id: "propr-10k-pro", label: "Propr 10K Pro", platform: "propr", enabled: true } as never;
+    const hand = { id: "propr-10k-pro", label: "Propr 10K Pro", platform: "propr", enabled: true, proprAccountId: P } as never;
+    const noId = { id: "propr-10k-pro", label: "Propr 10K Pro", platform: "propr", enabled: true } as never;
     const ledger = [{ accountId: "propr-10k-pro", positions: [{ id: "P-X", accountId: "propr-10k-pro", coin: "SOL", side: "long", qty: 1, entry: 200, stop: null, target: null, openedAt: "" }] }] as never;
-    const live = await watchedPositions(positionWatch({}, null, () => T0, reader), [hand], ledger, { PROPR_ACCOUNT_ID: P }, T0);
+    const live = await watchedPositions(positionWatch({}, null, () => T0, reader), [hand], ledger, T0);
     expect(live.positions.map((p) => [p.coin, p.source])).toEqual([["ETH", "propr"]]);
-    const noKey = await watchedPositions(positionWatch({}, null, () => T0, null), [hand], ledger, { PROPR_ACCOUNT_ID: P }, T0);
+    const handListed = await watchedPositions(positionWatch({ PROPR_ACCOUNT_ID: P }, null, () => T0, reader), [noId], ledger, T0);
+    expect(handListed.positions.map((p) => [p.coin, p.source])).toEqual([["SOL", "ledger"]]);
+    const noKey = await watchedPositions(positionWatch({}, null, () => T0, null), [hand], ledger, T0);
     expect(noKey.positions.map((p) => [p.coin, p.source])).toEqual([["SOL", "ledger"]]);
   });
 });

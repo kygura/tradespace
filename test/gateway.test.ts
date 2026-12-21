@@ -112,4 +112,28 @@ describe("one gateway", () => {
     }
     expect(callers).toEqual([]);
   });
+  test("only the execution engine sends an entry: submitOrders is called nowhere else, every other caller is reduce-only", async () => {
+    const entry: string[] = [];
+    const reduce: string[] = [];
+    for (const f of new Glob("src/**/*.ts").scanSync(".")) {
+      if (f.endsWith(".test.ts") || f.startsWith("src/orders/")) continue;
+      const text = await Bun.file(f).text();
+      if (/\bsubmitOrders\(/.test(text)) entry.push(f);
+      if (/\bsubmitReduce\(/.test(text)) reduce.push(f);
+    }
+    expect(entry).toEqual(["src/engine/executor.ts"]);
+    // Closes and protective stops: the engine, the guard and the agent's close; none of them can open exposure.
+    expect(reduce.sort()).toEqual(["src/core/propr.ts", "src/engine/executor.ts", "src/guard/propr-guard.ts"]);
+  });
+  test("no old entry path or per-server account id is left in src/ or web/src/", async () => {
+    const hits: string[] = [];
+    const banned = /PROPR_ACCOUNT_ID|CRON_EXECUTE|\bplaceLadder\b|\bplanLadder\b|\bsizeOpen\b|\brunExecutor\b|\bsweepLadders\b|--execute/;
+    for (const dir of ["src", "web/src"]) {
+      for (const f of new Glob(`${dir}/**/*.{ts,tsx}`).scanSync(".")) {
+        const lines = (await Bun.file(f).text()).split("\n");
+        lines.forEach((l, i) => banned.test(l) && hits.push(`${f}:${i + 1}: ${l.trim().slice(0, 100)}`));
+      }
+    }
+    expect(hits).toEqual([]);
+  });
 });

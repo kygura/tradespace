@@ -100,7 +100,7 @@ export function deskHttp(deps: DeskHttpDeps): (req: Request, path: string) => Pr
         case "status": {
           const m = await mids().catch(() => ({}) as Record<string, number>);
           const s = d.spend.state;
-          const text = `${roomText(d.accounts, d.ctx.book.states(), m, d.ctx.now())}\n\nentries proposed today ${s.entriesToday}/${d.cfg.guards.maxEntriesPerDay} | LLM $${s.usd.toFixed(3)} of $${d.cfg.dailyBudgetUsd} (${d.spend.mode(d.cfg.dailyBudgetUsd)}), ${s.screens} screens, ${s.decisions} decisions | ${d.call ? "LLM mode" : "rules-only (no ANTHROPIC_API_KEY)"}`;
+          const text = `${roomText(d.accounts, d.ctx.book.states(), m, d.ctx.now())}\n\nLLM $${s.usd.toFixed(3)} of $${d.cfg.dailyBudgetUsd} (${d.spend.mode(d.cfg.dailyBudgetUsd)}), ${s.screens} screens, ${s.decisions} decisions | ${d.call ? "LLM mode" : "rules-only (no ANTHROPIC_API_KEY)"}`;
           return reply(req, text, { accounts: d.ctx.book.states(), spend: s });
         }
         case "path": {

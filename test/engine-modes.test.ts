@@ -103,25 +103,3 @@ describe("migration: no live account changes mode on deploy", () => {
     expect(await readModes(flaky)).toEqual({ "breakout-10k-pro": "auto" });
   });
 });
-
-describe("the setups inbox pins the mode of each send on the trade context, not the environment", () => {
-  test("approve forces the approval queue, auto lets the ladder send; PROPR_TRADE_MODE is never injected", async () => {
-    const { modeBrokers } = await import("../src/desk/inbox-run.ts");
-    const seen: Array<string | undefined> = [];
-    const envs: Array<Record<string, string | undefined>> = [];
-    const propr = {
-      placeLadder: async (ctx: { tradeMode?: string; env: Record<string, string | undefined> }) => (seen.push(ctx.tradeMode), envs.push(ctx.env), { status: "dry_run", reasons: [], requests: [] }),
-      proprClose: async () => ({}),
-      proprCancel: async () => ({}),
-      proprAccount: async () => ({}),
-    };
-    const a = { id: "propr-aaaa1111", broker: "propr", proprAccountId: A } as never;
-    const send = async (b: ReturnType<ReturnType<typeof modeBrokers>>) =>
-      b.send({ id: "T1", accountId: "propr-aaaa1111", intent: { kind: "open", coin: "BTC", side: "long", orderType: "limit", entry: 100, stop: 90, targets: [120], reason: "x" }, checks: [], warnings: [], createdAt: "", expiresAt: "", status: "sent" } as never, a, { positions: [], pending: [] } as never);
-    const brokerFor = modeBrokers({ book: { has: () => false, record: () => {} }, sinks: [], dry: () => false, env: { TRADING_ENABLED: "true" }, kv: new MemoryKv(), propr: propr as never });
-    await send(brokerFor("approve", a));
-    await send(brokerFor("auto", a));
-    expect(seen).toEqual(["approval", "auto"]);
-    expect(envs.every((e) => !("PROPR_TRADE_MODE" in e) && !("PROPR_TRADE_MODE_ACCOUNT" in e))).toBe(true);
-  });
-});

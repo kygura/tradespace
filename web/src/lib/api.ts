@@ -185,7 +185,7 @@ export type ProprProposal = ProprScanProposal | ProprAgentProposal | ProprEngine
 export type AccountMode = 'dry' | 'approve' | 'auto'
 
 export const proprApi = {
-  proposals: () => api<{ accountId: string | null; modes: Record<string, AccountMode>; items: ProprProposal[] }>('/api/propr/proposals'),
+  proposals: () => api<{ modes: Record<string, AccountMode>; items: ProprProposal[] }>('/api/propr/proposals'),
   /** The accounts the desk sizes for (keyless list): id and label. */
   accounts: () => api<{ accounts: Array<{ id: string; label: string; platform: string }> }>('/api/public/accounts'),
   /** Per-account mode; auto is the owner's signed-in session only (the server refuses it otherwise). */

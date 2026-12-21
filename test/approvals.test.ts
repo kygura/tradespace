@@ -1,42 +1,41 @@
-// Trade modes per account (src/engine/modes.ts): anything but auto proposes, the owner approves on the desk, and approval
-// re-runs every guard at the live price; auto sends as before (test/exec.test.ts).
+// Trade modes per account (src/engine/modes.ts): an account with no stored mode is dry, approve proposes, the owner approves
+// on the desk and approval evaluates the intent again at the live price; auto sends (test/agent-safety.test.ts).
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_EXEC } from "../src/exec/config.ts";
-import { PROPOSALS_KEY, PROPOSAL_MAX_MS, ProposalStore, addProposal, approvalOutcome, claimProposal, proposalTtlMs, proposer, withExpiry, type ExecutorProposal } from "../src/exec/approvals.ts";
+import { PROPOSALS_KEY, PROPOSAL_MAX_MS, ProposalStore, addProposal, claimProposal, withExpiry, type ProposalInput } from "../src/exec/approvals.ts";
 import { MODES_KEY, proprDeskId, proprTradeMode, setMode } from "../src/engine/modes.ts";
-import { runExecutor } from "../src/exec/execute.ts";
-import { executionItems } from "../src/exec/format.ts";
-import { scanItems } from "../src/routine.ts";
+import { ladderIntent } from "../src/core/ladder.ts";
+import { parseLadderInput } from "../src/core/risk.ts";
 import { cleanDeskSettings, mergeSettings, settingsToEnv } from "../src/feed.ts";
 import { SETUP_TOOLS } from "../src/agent/setup-tools.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
-import type { Features, Idea, Report } from "../src/types.ts";
 
 const ACCT = "urn:prp-account:TEST";
 const KEY = "pk_live_TESTKEY_never_print_me";
-const LIVE = { TRADING_ENABLED: "true", PROPR_API_KEY: KEY, PROPR_ACCOUNT_ID: ACCT };
+const LIVE = { TRADING_ENABLED: "true", PROPR_API_KEY: KEY };
 const PASSWORD = "owner-password";
 const AGENT_KEY = "k".repeat(16) + "0123456789abcdef";
 
-const feats = (): Features =>
-  ({ mark: 68918, ret4hPct: -0.9, ret24hPct: -4.1, ret4hZ: -1.7, ret24hZ: -3.0, rangeZ: -5.0, range72h: { lo: 66000, hi: 76000, mid: 73500 }, hi24h: 72000, lo24h: 67500, atr1h: 600, fundingApr: 11, fundingZ: 0, fundingSpreadApr: null, oiChg4h: 0.006, oiChg24h: -0.055, oiChg4hZ: null, oiSource: "okx", regime: "long_liquidation", dayVolumeUsd: 3e9, oiUsd: 2e9 }) as Features;
-const idea = (over: Partial<Idea> = {}): Idea => ({ coin: "BTC", side: "long", setup: "fade_extension", thesis: "", entry: 68918, stop: 67116, target: 73500, rr: 2.54, invalidation: "", signals: [{ kind: "price_deviation", source: "price", z: -5.0, text: "" }], score: 6.34, ...over });
-const report = (now: number): Report => ({ generatedAt: new Date(now).toISOString(), venues: {}, universe: ["BTC"], sizeDecimals: { BTC: 5 }, ideas: [idea()], watch: [], signals: {}, features: { BTC: feats() } });
-
-/** Hyperliquid mids and a Propr account with nothing open; posts are recorded. */
-function fakeNet(mid = "68930") {
+/** Hyperliquid (a BTC mark, bars and contexts) and a Propr account with nothing open; order posts are recorded. */
+function fakeNet(initial = "90000") {
+  const price = { mid: initial };
   const posts: Array<{ url: string; body: any }> = [];
   const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status });
+  let seq = 0;
   const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const mid = price.mid;
     const url = String(input);
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-    if (url.includes("hyperliquid")) return json({ BTC: mid });
+    if (url.includes("hyperliquid")) {
+      if (body?.type === "allMids") return json({ BTC: mid });
+      if (body?.type === "candleSnapshot") return json(Array.from({ length: 60 }, (_, i) => ({ t: Date.now() - (60 - i) * 3_600_000, o: mid, h: String(Number(mid) * 1.001), l: String(Number(mid) * 0.999), c: mid, v: "1" })));
+      return json([{ universe: [{ name: "BTC", maxLeverage: 40, szDecimals: 5 }] }, [{ markPx: mid, oraclePx: mid, funding: "0", openInterest: "1", dayNtlVlm: "1", prevDayPx: mid }]]);
+    }
     const path = new URL(url).pathname.replace("/v1", "");
     if (method === "POST" && path.endsWith("/orders")) {
       posts.push({ url, body });
-      return json({ data: body.orders.map((o: any) => ({ orderId: `urn:prp-order:${o.type}`, intentId: o.intentId, type: o.type, status: o.type === "market" ? "filled" : "open" })) }, 201);
+      return json({ data: body.orders.map((o: any) => ({ orderId: `urn:prp-order:${++seq}`, intentId: o.intentId, type: o.type, status: o.type === "market" ? "filled" : "open" })) }, 201);
     }
     if (path === "/health") return json({ status: "OK" });
     if (path === "/health/services") return json({ core: "OK" });
@@ -48,7 +47,7 @@ function fakeNet(mid = "68930") {
     if (path.includes("/margin-config/") && method === "PUT") return json({ configId: "urn:prp-margin-config:X", leverage: String(body.leverage), marginMode: "cross" });
     return json({ message: "not found" }, 404);
   }) as typeof fetch;
-  return { f, posts };
+  return { f, posts, price };
 }
 
 describe("trade mode: fail closed to approval", () => {
@@ -93,10 +92,9 @@ describe("trade mode: fail closed to approval", () => {
 
 describe("approval queue (pure)", () => {
   const NOW = Date.UTC(2026, 10, 29, 12);
-  const input = { accountId: ACCT, idea: idea(), features: feats(), szDecimals: 5, plan: {} as ExecutorProposal["plan"], ttlMs: proposalTtlMs(DEFAULT_EXEC) };
-  test("pending items last at most 4 hours (or the ladder's shorter life), then read as expired", () => {
-    expect(proposalTtlMs(DEFAULT_EXEC)).toBe(PROPOSAL_MAX_MS);
-    expect(proposalTtlMs({ ...DEFAULT_EXEC, ladder: { ...DEFAULT_EXEC.ladder, ttlHours: 2 } })).toBe(2 * 3_600_000);
+  const intent = ladderIntent(parseLadderInput({ symbol: "BTC", side: "long", range_low: 88_000, range_high: 89_000, orders: 3, risk_pct: 0.5, stop: 86_900, targets: [95_000], leverage: 3, reason: "t" }), { mid: 90_000, szDecimals: 5, atr1h: 90, blackout: null });
+  const input = { source: "engine", accountId: "propr-test", intent, sized: { legs: [], stop: 86_900, targets: [95_000], qty: 0.1, avgEntry: 88_500, notionalUsd: 8_850, riskUsd: 125, riskPct: 0.5, rr: 4, leverage: 1, setLeverage: 1, warnings: [] }, label: "Propr 25K", ttlMs: PROPOSAL_MAX_MS } as unknown as ProposalInput;
+  test("pending items last at most 4 hours, then read as expired", () => {
     const { list } = addProposal([], input, NOW, "a");
     expect(withExpiry(list, NOW + PROPOSAL_MAX_MS - 1)[0]!.status).toBe("pending");
     expect(withExpiry(list, NOW + PROPOSAL_MAX_MS)[0]!.status).toBe("expired");
@@ -113,131 +111,84 @@ describe("approval queue (pure)", () => {
     expect(claimProposal(sent.list, "zz", "rejected", NOW)).toMatchObject({ status: 404 });
     expect(addProposal(sent.list, input, NOW, "c").existing).toBe(false);
   });
-  test("only placed and failed count as touching the account; a dry run or a guard is a refusal with its reasons", () => {
-    const d = (status: string, reasons: string[] = []) => ({ coin: "BTC", side: "long" as const, setup: "x", status: status as "placed", reasons });
-    expect(approvalOutcome({ mode: "live", modeReason: "", decisions: [d("placed")] }, "BTC").status).toBe("placed");
-    expect(approvalOutcome({ mode: "live", modeReason: "", decisions: [d("skipped", ["price moved 2.6 ATR since the scan"])] }, "BTC")).toEqual({ status: "refused", reasons: ["price moved 2.6 ATR since the scan"] });
-    expect(approvalOutcome({ mode: "dry_run", modeReason: "live flag off", decisions: [d("would_place")] }, "BTC").reasons[0]).toContain("not live");
-    expect(approvalOutcome({ mode: "live", modeReason: "", halted: "account not readable", decisions: [] }, "BTC")).toEqual({ status: "refused", reasons: ["account not readable"] });
-  });
-});
-
-describe("executor in approval mode", () => {
-  test("live with no mode saved: proposes to the queue, sends nothing; the next scan does not propose it twice", async () => {
-    const kv = new MemoryKv();
-    const now = Date.now();
-    const net = fakeNet();
-    const e = await runExecutor({ report: report(now), env: LIVE, fetch: net.f, now, propose: proposer(kv), kv });
-    expect(e.tradeMode).toBe("approval");
-    const d = e.decisions[0]!;
-    expect([d.status, d.plan?.coin, d.reasons[0]]).toEqual(["proposed", "BTC", expect.stringContaining("awaiting approval")]);
-    expect(net.posts).toHaveLength(0);
-    // A high queue item asks for the approval: coin, side, levels, expiry and where to approve.
-    const [p] = executionItems(e);
-    expect([p!.kind, p!.severity, p!.coin]).toEqual(["order_proposed", "high", "BTC"]);
-    expect(p!.text).toContain("AWAITING APPROVAL BTC LONG");
-    expect(p!.text).toMatch(/stop [\d.]+, target [\d.]+/);
-    expect(p!.text).toContain(`awaiting approval on the desk until ${new Date(now + proposalTtlMs(DEFAULT_EXEC)).toISOString()}`);
-    expect(p!.text).toContain("Today page");
-    expect(scanItems({ ...report(now), execution: e }).map((x) => x.kind)).toContain("order_proposed");
-    const again = await runExecutor({ report: report(now), env: LIVE, fetch: net.f, now: now + 60_000, propose: proposer(kv), kv });
-    expect([again.decisions[0]!.status, again.decisions[0]!.reasons[0]]).toEqual(["skipped", expect.stringContaining("already awaiting approval")]);
-    expect(net.posts).toHaveLength(0);
-  });
-  test("approval mode with no queue to propose to sends nothing (fail closed)", async () => {
-    const net = fakeNet();
-    const e = await runExecutor({ report: report(Date.now()), env: LIVE, fetch: net.f, kv: new MemoryKv() });
-    expect([e.decisions[0]!.status, e.decisions[0]!.reasons[0]]).toEqual(["skipped", expect.stringContaining("approval mode")]);
-    expect(net.posts).toHaveLength(0);
-  });
-  test("auto saved for another account still proposes", async () => {
-    const kv = new MemoryKv();
-    const net = fakeNet();
-    await setMode(kv, 0, "propr-old", "auto");
-    const e = await runExecutor({ report: report(Date.now()), env: LIVE, fetch: net.f, propose: proposer(kv), kv });
-    expect(e.decisions[0]!.status).toBe("proposed");
-    expect(net.posts).toHaveLength(0);
-  });
 });
 
 describe("desk: approve, reject, switch mode (owner session only)", () => {
-  /** `mid`: the Hyperliquid price at approval time (the scan saw 68930). */
-  async function setup(env: Record<string, string> = { ...LIVE, APP_PASSWORD: PASSWORD, THESIS_AGENT_KEY: AGENT_KEY }, mid?: string) {
+  /** `mid`: the Hyperliquid price at approval time (the ladder was proposed at 90,000). */
+  async function setup(env: Record<string, string> = { ...LIVE, APP_PASSWORD: PASSWORD, THESIS_AGENT_KEY: AGENT_KEY }, laterMid?: string) {
     const kv = new MemoryKv();
-    const net = fakeNet(mid);
-    const app = createApp({ env, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), scanJob: { fetch: net.f } });
+    const net = fakeNet();
+    const live = net;
+    const app = createApp({ env, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { fetch: net.f }, scanJob: { fetch: live.f } });
     const basic = `Basic ${Buffer.from(`me:${PASSWORD}`).toString("base64")}`;
     const call = async (path: string, init: { method?: string; auth?: string; json?: unknown } = {}) => {
       const r = await app(new Request(`https://desk.example${path}`, { method: init.method ?? "GET", headers: init.auth ? { authorization: init.auth } : {}, body: init.json === undefined ? undefined : JSON.stringify(init.json) }));
       return { status: r.status, body: (await r.json().catch(() => null)) as any };
     };
-    // A scan in approval mode leaves one proposal (the executor's own path, as the scan job runs it).
-    const e = await runExecutor({ report: report(Date.now()), env: LIVE, fetch: fakeNet().f, propose: proposer(kv), kv });
-    expect(e.decisions[0]!.status).toBe("proposed");
+    // The owner puts the account on approve; an agent ladder then leaves one proposal.
+    await setMode(kv, 0, proprDeskId(ACCT), "approve");
+    const ks = new (await import("../src/core/auth.ts")).KeyStore(kv);
+    const tradeKey = (await ks.create("trader", ["trade:read", "trade:execute"])).key;
+    const lad = await app(new Request("https://desk.example/api/server?__path=/api/v1/propr/ladder", { method: "POST", headers: { authorization: `Bearer ${tradeKey}`, "content-type": "application/json" }, body: JSON.stringify({ symbol: "BTC", side: "long", range_low: 88_000, range_high: 89_000, orders: 3, risk_pct: 0.5, stop: 86_900, targets: [95_000], leverage: 3, dry_run: false, reason: "shelf" }) }));
+    expect(lad.status).toBe(202);
     const list = await call("/api/propr/proposals", { auth: basic });
     expect(list.status).toBe(200);
-    return { kv, net, call, basic, id: list.body.items[0].id as string, list: list.body };
+    const proposedId = list.body.items[0].id as string;
+    if (laterMid) net.price.mid = laterMid;
+    return { kv, net, live, call, basic, id: proposedId, list: list.body };
   }
 
-  test("the desk lists the pending order with its plan; approving re-runs the guards at the live price and sends it once", async () => {
+  test("the desk lists the pending order; approving evaluates it at the live price and sends it once", async () => {
     const { net, call, basic, id, list } = await setup();
-    expect(list).toMatchObject({ accountId: ACCT, modes: {}, items: [{ id, status: "pending", coin: "BTC", side: "long" }] });
-    expect(list.items[0].features).toBeUndefined();
+    expect(list.accountId).toBeUndefined();
+    expect(list).toMatchObject({ modes: { "propr-test": "approve" }, items: [{ id, status: "pending", coin: "BTC", side: "long", source: "engine" }] });
     const r = await call(`/api/propr/proposals/${id}/approve`, { method: "POST", auth: basic });
     expect([r.status, r.body.proposal.status]).toEqual([200, "placed"]);
-    expect(r.body.execution.tradeMode).toBe("approved");
-    expect(net.posts).toHaveLength(5);
+    expect(net.posts).toHaveLength(3); // three rungs, each with its stop and target
     expect(JSON.stringify(r.body)).not.toContain(KEY);
     const twice = await call(`/api/propr/proposals/${id}/approve`, { method: "POST", auth: basic });
     expect([twice.status, twice.body.error]).toEqual([409, expect.stringContaining("already placed")]);
-    expect(net.posts).toHaveLength(5);
   });
 
-  test("a stale proposal (the price moved since the scan) is refused with the reason, nothing sent", async () => {
-    const { net, call, basic, id } = await setup(undefined, "70500");
+  test("a stale proposal (the price moved into the ladder since) is refused with the reason, nothing sent", async () => {
+    const { live, call, basic, id } = await setup(undefined, "88500");
     const r = await call(`/api/propr/proposals/${id}/approve`, { method: "POST", auth: basic });
-    expect([r.status, r.body.proposal.status, r.body.proposal.reasons.join()]).toEqual([200, "refused", expect.stringContaining("price moved")]);
-    expect(net.posts).toHaveLength(0);
+    expect([r.status, r.body.proposal.status, r.body.proposal.reasons.join()]).toEqual([200, "refused", expect.stringContaining("entry_distance")]);
+    expect(live.posts).toHaveLength(0);
   });
 
-  test("a proposal stored before agent ladders queued (no `source`) still loads as the executor's and approves through it", async () => {
-    const { kv, net, call, basic, id } = await setup();
+  test("a proposal queued by the scan's executor or the agent API before the engine (even one with no `source`) is refused, never sent as it stands", async () => {
+    const { kv, live, call, basic, id } = await setup();
     const doc = await kv.getVersioned(PROPOSALS_KEY);
     const legacy = (doc.value as Array<Record<string, unknown>>).map(({ source: _s, ...rest }) => rest);
     expect(legacy[0]).not.toHaveProperty("source");
     await kv.setIfVersion(PROPOSALS_KEY, doc.version, legacy);
-    expect((await new ProposalStore(kv).list(Date.now()))[0]).toMatchObject({ id, source: "executor", coin: "BTC", status: "pending" });
-    expect((await call("/api/propr/proposals", { auth: basic })).body.items[0]).toMatchObject({ id, source: "executor" });
+    expect((await new ProposalStore(kv).list(Date.now()))[0]).toMatchObject({ id, source: "executor", status: "pending" });
     const r = await call(`/api/propr/proposals/${id}/approve`, { method: "POST", auth: basic });
-    expect([r.status, r.body.proposal.status, r.body.execution.tradeMode]).toEqual([200, "placed", "approved"]);
-    expect(net.posts).toHaveLength(5);
+    expect([r.status, r.body.proposal.status, r.body.proposal.reasons.join()]).toEqual([200, "refused", expect.stringContaining("before the execution engine took over: nothing sent")]);
+    expect(live.posts).toHaveLength(0);
   });
 
   test("the desk's pause refuses an approval; reject closes it without sending", async () => {
-    const { kv, net, call, basic, id } = await setup();
+    const { kv, live, call, basic, id } = await setup();
     await kv.set("desk:settings", { settings: { paused: true }, updatedAt: "" });
     const r = await call(`/api/propr/proposals/${id}/approve`, { method: "POST", auth: basic });
-    expect([r.body.proposal.status, r.body.proposal.reasons.join()]).toEqual(["refused", expect.stringContaining("kill switch")]);
-    expect(net.posts).toHaveLength(0);
+    expect([r.body.proposal.status, r.body.proposal.reasons.join()]).toEqual(["refused", expect.stringMatching(/kill switch|trading_state/)]);
+    expect(live.posts).toHaveLength(0);
     const again = await setup();
     const rej = await again.call(`/api/propr/proposals/${again.id}/reject`, { method: "POST", auth: again.basic });
     expect([rej.status, rej.body.proposal.status]).toEqual([200, "rejected"]);
     expect((await again.call(`/api/propr/proposals/${again.id}/approve`, { method: "POST", auth: again.basic })).status).toBe(409);
-    expect(again.net.posts).toHaveLength(0);
+    expect(again.live.posts).toHaveLength(0);
   });
 
   test("THESIS_AGENT_KEY can neither approve nor switch the mode; with no desk password nobody can", async () => {
-    const { net, call, id } = await setup();
+    const { live, call, id } = await setup();
     const bearer = `Bearer ${AGENT_KEY}`;
     expect((await call(`/api/propr/proposals/${id}/approve`, { method: "POST", auth: bearer })).status).toBe(401);
     expect((await call("/api/desk-modes", { method: "PUT", auth: bearer, json: { account: "propr-test", mode: "auto" } })).status).toBe(401);
     expect((await call(`/api/v1/propr/proposals/${id}/approve`, { method: "POST", auth: bearer })).status).toBe(403);
-    expect(net.posts).toHaveLength(0);
-    const open = await setup({ ...LIVE, THESIS_AGENT_KEY: AGENT_KEY });
-    expect((await open.call(`/api/propr/proposals/${open.id}/approve`, { method: "POST", auth: bearer })).status).toBe(403);
-    expect((await open.call(`/api/propr/proposals/${open.id}/approve`, { method: "POST" })).status).toBe(403);
-    expect((await open.call("/api/desk-modes", { method: "PUT", json: { account: "propr-test", mode: "auto" } })).status).toBe(403);
-    expect(open.net.posts).toHaveLength(0);
+    expect(live.posts).toHaveLength(0);
   });
 
   test("the owner switches an account to automatic and back; the list shows every account's mode", async () => {

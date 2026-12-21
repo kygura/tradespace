@@ -43,9 +43,12 @@ const refused = (i: Intent, reason: string): Sizing => ({
 });
 
 /** The dollar risk each source allows for this trade before any R:R ramp or riskScale. */
-export function riskCandidates(a: AccountSnapshot, p: RiskProfile, coin: string): Candidate[] {
+export function riskCandidates(a: AccountSnapshot, p: RiskProfile, coin: string, i?: Pick<Intent, "riskCap">): Candidate[] {
   const base = riskBase(a);
   const c: Candidate[] = [];
+  // A cap the caller asked for: one more limit, so it can only lower the size. The same cap applies to every account.
+  if (i?.riskCap?.pct != null) c.push({ source: "requested %", value: (base * i.riskCap.pct) / 100 });
+  if (i?.riskCap?.usd != null) c.push({ source: "requested $", value: i.riskCap.usd });
   if (p.desk) c.push({ source: "desk", value: (a.balance * p.desk.riskPct) / 100 });
   if (p.exec) c.push({ source: "exec", value: (base * p.exec.riskPct) / 100 });
   if (p.api) c.push({ source: "api", value: (base * p.api.maxRiskPct) / 100 });
@@ -65,9 +68,11 @@ export function ceilingCandidates(a: AccountSnapshot, p: RiskProfile, i: Intent)
   if (p.exec) c.push({ source: "exec", value: p.exec.maxLeverage * a.equity });
   if (p.api) c.push({ source: "api", value: p.api.maxLeverage * a.equity });
   if (i.regimeMaxLeverage != null && i.regimeMaxLeverage > 0) c.push({ source: "regime", value: i.regimeMaxLeverage * a.equity });
+  if (i.maxLeverage != null) c.push({ source: "requested leverage", value: i.maxLeverage * a.equity });
   if (p.desk) {
-    // margin of every open position at its coin's cap leaves what is free for the next one
-    const used = a.positions.reduce((t, x) => t + (x.qty * x.entry) / Math.max(1, firmLeverageOf(a, x.coin)), 0);
+    // margin of every open position (and every resting ticket of a hand-listed account) at its coin's cap leaves what is free for the next one;
+    // a position held at less than the cap locks more, so the firm's own figure wins when it is higher
+    const used = Math.max(a.lockedMarginUsd ?? 0, a.positions.reduce((t, x) => t + (x.qty * x.entry) / Math.max(1, firmLeverageOf(a, x.coin)), 0)) + (a.pendingMarginUsd ?? 0);
     c.push({ source: "desk free margin", value: Math.max(0, a.equity - used) * cap });
   }
   const pc = positionCapOf(a, p, i.coin);
@@ -84,6 +89,9 @@ export function sizeIntent(i: Intent, a: AccountSnapshot, p: RiskProfile): Sizin
   if (raw.some((l) => !(l.price > 0) || !(l.weight > 0))) return refused(i, "rungs need positive prices and weights");
   if (!(i.stop > 0)) return refused(i, "the stop must be a positive price");
   if (!(a.equity > 0) || !(a.balance > 0) || !(a.startBalance > 0)) return refused(i, "account figures unreadable");
+  const cap = i.riskCap;
+  if (cap && ((cap.pct != null && !(cap.pct > 0)) || (cap.usd != null && !(cap.usd > 0)))) return refused(i, "riskCap needs a positive pct and/or usd");
+  if (i.maxLeverage != null && !(i.maxLeverage > 0)) return refused(i, "maxLeverage must be positive");
 
   const long = i.side === "long";
   const avgRaw = raw.reduce((t, l) => t + l.price * l.weight, 0) / raw.reduce((t, l) => t + l.weight, 0);
@@ -117,7 +125,7 @@ export function sizeIntent(i: Intent, a: AccountSnapshot, p: RiskProfile): Sizin
   }
 
   // Risk budget: the tightest source, then the shrink-only multipliers.
-  const cands = riskCandidates(a, p, i.coin);
+  const cands = riskCandidates(a, p, i.coin, i);
   const tb = tightest("min", cands);
   if (!tb) return refused(i, "no risk limit in the profile");
   const read = i.riskScale != null && i.riskScale > 0 ? Math.min(1, i.riskScale) : 1;
@@ -138,11 +146,12 @@ export function sizeIntent(i: Intent, a: AccountSnapshot, p: RiskProfile): Sizin
   const ceilingUsd = tc ? tc.value : undefined;
   const sizeAt = (b: number) => sizeRungs({ prices, stop, budgetUsd: b, szDecimals: sz, ceilingUsd, weights });
   const feeRisk = (qtys: number[]) => qtys.reduce((t, q, k) => t + q * (Math.abs(prices[k]! - stop) + f * (prices[k]! + stop)), 0);
-  // The size is held to the budget with round-trip fees in (the desk's measure): scale down once if over.
+  // The size is held to the budget with round-trip fees in (the desk's measure): scale down once if over, by the fee
+  // share of the rounded size's own risk (scaling by the budget alone can land over it again when rounding took a lot).
   const build = (b: number) => {
     let z = sizeAt(b);
     const fr = feeRisk(z.qtys);
-    if (fr > b && fr > 0) z = sizeAt((b * b) / fr);
+    if (fr > b && fr > 0 && z.riskUsd > 0) z = sizeAt((b * z.riskUsd) / fr);
     return z;
   };
   let sized = build(budget);

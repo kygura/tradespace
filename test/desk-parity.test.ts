@@ -7,7 +7,7 @@ import { chaseConfig, chasePrice, chaseStep, chaseStore, runChases, DEFAULT_CHAS
 import { dutiesOf, dutyRun } from "../src/desk/duties.ts";
 import { depth, fundingTrend, imbalance, oiChange, oiLabel } from "../src/desk/flow.ts";
 import { planReclaim } from "../src/desk/reclaim.ts";
-import { liquidationStopError, maxLeverageForStop, sizeOpen } from "../src/desk/risk.ts";
+import { maxLeverageForStop } from "../src/desk/risk.ts";
 import { parseAccount } from "../src/desk/rules.ts";
 import { DEFAULT_GUARDS, cancelWithGrounds, declineDuty, proposeOpen, type DeskCtx, type Radar } from "../src/desk/tools.ts";
 import { narrativeFlips, narrativeView } from "../src/desk/wakes.ts";
@@ -76,24 +76,10 @@ describe("breakeven", () => {
   });
 });
 
-describe("liquidation buffer in sizing", () => {
-  const open = (stop: number): Extract<Intent, { kind: "open" }> => ({ kind: "open", coin: "BTC", side: "long", orderType: "limit", entry: 90_000, stop, targets: [90_000 + (90_000 - stop) * 3], reason: "t" });
+describe("liquidation buffer in sizing (the engine's liquidation_buffer check has its own tests in src/engine/engine.test.ts)", () => {
   test("the cap follows the stop distance", () => {
     expect(maxLeverageForStop(90_000, 88_000)).toBe(17); // exactly 18 sits on the line, so one less
     expect(maxLeverageForStop(90_000, 80_000)).toBe(3);
-    expect(liquidationStopError("long", 90_000, 80_000, 10)).toContain("too close to the estimated liquidation");
-    expect(liquidationStopError("long", 90_000, 88_000, 10)).toBeNull();
-  });
-  test("a fixed leverage over the cap refuses; a chosen one is capped", () => {
-    const b = acct("b", "breakout"), p = acct("p", "propr");
-    const fixedLev = b.rules.leverage.byCoin.BTC ?? b.rules.leverage.default;
-    const wide = 90_000 - Math.ceil((90_000 * 0.4) / (fixedLev - 0.5)); // a stop wide enough that the fixed leverage is over the cap
-    const r = sizeOpen(b, state(b), open(wide));
-    expect(r.ok).toBe(false);
-    expect(r.reason).toContain("liquidation");
-    const q = sizeOpen(p, state(p), open(80_000));
-    if (q.ok) expect(q.leverage).toBeLessThanOrEqual(3);
-    else expect(q.reason).not.toContain("liquidation");
   });
 });
 
@@ -121,7 +107,7 @@ describe("cancel grounds", () => {
       accounts: [a], book: { states: () => [st], has: () => false, record: () => {} },
       broker: () => ({ kind: "manual", send: async (t: Ticket) => ({ status: "sent", detail: t.id }) }),
       market: { mids: async () => ({ BTC: 89_500 }), candles: async () => [], radar: async () => ({ at: NOW, universe: [], ideas: [], features: {}, signals: [] }) },
-      guards: DEFAULT_GUARDS, entries: { today: () => 0, reserve: () => true, release: () => {} }, journal: (l: string) => lines.push(l),
+      guards: DEFAULT_GUARDS, journal: (l: string) => lines.push(l),
       thesisFile: "/tmp/none/THESIS.md", now: () => NOW, thesisDocs: () => ["| Support | 88,000 |"], reviewCancel,
     } as unknown as DeskCtx;
     return { ctx, lines, st };
@@ -175,7 +161,7 @@ describe("chase", () => {
     store.add(job());
     const cancels: string[] = [], wakes: string[] = [], lines: string[] = [];
     let now = NOW + MIN;
-    const deps = { store, cfg: DEFAULT_CHASE, cancel: async (id: string) => (cancels.push(id), "ok"), repropose: async () => ["T2"], journal: (l: string) => lines.push(l), wake: (k: string) => wakes.push(k), now: () => now };
+    const deps = { store, cfg: DEFAULT_CHASE, cancel: async (id: string) => (cancels.push(id), "ok"), repropose: async () => ({ ticketIds: ["T2"], orders: [] }), journal: (l: string) => lines.push(l), wake: (k: string) => wakes.push(k), now: () => now };
     await runChases(deps, live, { BTC: 90_200 });
     expect(cancels).toEqual(["T1"]);
     expect(store.all()[0]!.ticketIds).toEqual(["T2"]);
@@ -194,7 +180,7 @@ describe("chase", () => {
       accounts: [a], book: { states: () => [state(a)], has: () => false, record: () => {} },
       broker: () => ({ kind: "manual", send: async (t: Ticket) => ({ status: "sent", detail: t.id }) }),
       market: { mids: async () => ({ BTC: 90_000 }), candles: async () => [], radar: async () => radar },
-      guards: DEFAULT_GUARDS, entries: { today: () => 0, reserve: () => true, release: () => {} }, journal: () => {},
+      guards: DEFAULT_GUARDS, journal: () => {},
       thesisFile: "/tmp/none/THESIS.md", now: () => NOW, thesisDocs: () => ["## Bias\nBTC: BIAS short below 92,000"],
       chases: chaseStore(null), chaseCfg: DEFAULT_CHASE, dry: true,
     } as unknown as DeskCtx;
@@ -225,10 +211,9 @@ describe("decline-required duties", () => {
       accounts: [a], book: { states: () => [state(a)], has: () => false, record: () => {} },
       broker: () => ({ kind: "manual", send: async () => ({ status: "sent", detail: "" }) }),
       market: { mids: async () => ({ BTC: 87_000 }), candles: async () => [], radar: async () => ({ at: NOW, universe: [], ideas: [], features: {}, signals: [] }) },
-      guards: DEFAULT_GUARDS, entries: { today: () => 0, reserve: () => true, release: () => {} }, journal: () => {},
+      guards: DEFAULT_GUARDS, journal: () => {},
       thesisFile: "/tmp/none/THESIS.md", now: () => NOW, thesisDocs: () => [], duties,
     } as unknown as DeskCtx;
-    expect(await declineDuty(ctx, "BTC", "entry_limit_reached", "x")).toContain("is not true");
     expect(await declineDuty(ctx, "BTC", "already_positioned", "x")).toContain("is not true");
     expect(await declineDuty(ctx, "ETH", "no_valid_level", "x")).toContain("no big-move duty");
     expect(await declineDuty(ctx, "BTC", "no_valid_level", "nothing between 85k and 88k")).toContain("unverified");

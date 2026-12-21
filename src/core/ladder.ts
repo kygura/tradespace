@@ -1,0 +1,149 @@
+// The agent API's ladder (propr_place_ladder, REST and MCP): the caller's zone and risk become ONE intent, handed to the
+// execution engine (src/engine/run.ts), which sizes and checks it per account and sends it as each account's stored mode
+// says. Nothing is sized or sent here.
+//
+//   accounts   every active account, or the desk ids the call names (`accounts`); the answer says what each one did.
+//   risk       total_risk_usd or risk_pct is a CAP PER ACCOUNT: each account is sized to at most that, and a smaller account
+//              gets less (never more) by its own firm rules, equity and room.
+//   dry_run    true (the default) is a preview: the exact numbers and Propr requests per account, nothing logged, queued or
+//              sent. false runs each account's stored mode (dry, approve or auto).
+//   journal    one trade_review draft per account that actually placed orders.
+import { calendar } from "../intel/events.ts";
+import { entryGate } from "../desk/windows.ts";
+import { agentResponse, runIntent, type AgentAccount, type AgentResponse, type RunDeps } from "../engine/index.ts";
+import { orderClientOf, queueManualSend } from "../engine/approve.ts";
+import { liveDeps } from "../engine/readers/accounts.ts";
+import type { Intent } from "../engine/types.ts";
+import { AGENT_SETUP } from "../exec/approvals.ts";
+import { scrub } from "../exec/propr.ts";
+import { settle } from "../http.ts";
+import { hlCandles, hlContexts } from "../sources/hyperliquid.ts";
+import { atr } from "../stats.ts";
+import type { TradeCtx } from "./propr.ts";
+import { InputError, parseLadderInput, rungPrices, type LadderInput } from "./risk.ts";
+
+/** Hyperliquid's view of the coin: the mark, the quantity decimals and the venue's own leverage cap. */
+async function marketOf(symbol: string, f: typeof fetch): Promise<{ mid: number | null; szDecimals: number | null }> {
+  const r = await settle(hlContexts(f));
+  if (!r.ok) throw new Error(`Hyperliquid market data not readable (${r.error})`);
+  const c = r.value.find((x) => x.coin.toUpperCase() === symbol);
+  return { mid: c?.mark ?? null, szDecimals: c?.szDecimals ?? null };
+}
+
+/** `accounts` as sent: a desk id or a list of them. Absent means every active account. */
+export function accountsArg(v: unknown): string[] | undefined {
+  if (v == null || v === "") return undefined;
+  const list = Array.isArray(v) ? v : typeof v === "string" ? [v] : null;
+  if (!list || list.some((x) => typeof x !== "string" || !x.trim())) throw new InputError("accounts: a list of desk account ids such as propr-nung1btt (leave it out for every active account)");
+  return list.map((x) => String(x).trim());
+}
+
+/** The intent a ladder input is, with the market facts the checks need (mid, ATR, venue decimals, a release blackout). */
+export function ladderIntent(x: LadderInput, market: { mid: number | null; szDecimals: number; atr1h: number | null; blackout: string | null }, accounts?: string[]): Intent {
+  const px = x.rungs?.length ? x.rungs.map((r) => ({ price: r.price, weight: r.weight })) : rungPrices(x.range_low, x.range_high, x.orders, market.szDecimals).map((price) => ({ price, weight: 1 }));
+  return {
+    coin: x.symbol,
+    side: x.side,
+    orderType: "limit",
+    ...(px.length > 1 ? { ladder: px } : { entry: px[0]!.price }),
+    stop: x.stop,
+    targets: x.targets,
+    reason: x.reason,
+    setup: AGENT_SETUP,
+    riskCap: x.total_risk_usd != null ? { usd: x.total_risk_usd } : { pct: x.risk_pct! },
+    maxLeverage: x.leverage,
+    ...(accounts ? { accounts } : {}),
+    market: { ...(market.mid != null ? { mid: market.mid } : {}), ...(market.atr1h != null ? { atr1h: market.atr1h } : {}), szDecimals: market.szDecimals, blackout: market.blackout },
+  };
+}
+
+/** The engine's dependencies for a tool call: the live reads, the order client from the server's key, and the manual
+ * ticket's phone alert for a hand-listed account. `ctx.accounts` and `ctx.now` stand in for the live ones (tests). */
+export function engineDeps(ctx: TradeCtx): RunDeps {
+  const f = ctx.fetch ?? fetch;
+  const now = ctx.now ?? Date.now;
+  const state = liveDeps(ctx.env, ctx.kv, { fetch: f });
+  return { state: ctx.accounts ? { ...state, accounts: ctx.accounts } : state, env: ctx.env, kv: ctx.kv, client: orderClientOf(ctx.env, f), manual: queueManualSend(ctx.kv, now), now };
+}
+
+export type LadderAnswer = AgentResponse & { journal_entry_id?: string; journal_error?: string };
+
+/** The agent's ladder, through the engine. */
+export async function proprLadder(ctx: TradeCtx, raw: Record<string, unknown>): Promise<LadderAnswer> {
+  const x = parseLadderInput(raw);
+  const accounts = accountsArg(raw.accounts);
+  const f = ctx.fetch ?? fetch;
+  const now = (ctx.now ?? Date.now)();
+  const m = await marketOf(x.symbol, f);
+  const refused = (why: string): LadderAnswer => ({ status: "refused", mode: x.dry_run ? "dry_run" : "live", reasons: [why], account: { source: "none", equity: null, balance: null }, market: { symbol: x.symbol, mid: m.mid, sz_decimals: m.szDecimals }, plan: null, accounts: [] });
+  if (m.szDecimals == null) return refused(`${x.symbol} is not a Hyperliquid perp`);
+  // 1h ATR for the stop-distance check, best effort: the check refuses itself when it is missing.
+  const bars = await hlCandles(x.symbol, "1h", 49, f, now).catch(() => []);
+  const gate = entryGate(now, calendar(), { coin: x.symbol });
+  const intent = ladderIntent(x, { mid: m.mid, szDecimals: m.szDecimals, atr1h: atr(bars) ?? null, blackout: gate.blackout }, accounts);
+
+  const outcomes = await runIntent(intent, { ...engineDeps(ctx), origin: { agent: ctx.caller.name } }, { preview: x.dry_run });
+  const answer: LadderAnswer = agentResponse(intent, outcomes, { preview: x.dry_run });
+  if (x.dry_run) return answer;
+
+  // One trade_review draft for each account that actually placed orders. The orders are already at the venue: a journal
+  // failure must not turn the answer into an error the caller retries (a second ladder on top of the first).
+  const notes: string[] = [];
+  for (const a of answer.accounts) {
+    if (a.status !== "placed" || !a.plan) continue;
+    const e = await settle(writeLadderDraft(ctx.journal, { symbol: x.symbol, side: x.side, reason: x.reason }, a, now, ctx.caller.name));
+    if (e.ok) {
+      a.journal_entry_id = e.value.id;
+      answer.journal_entry_id ??= e.value.id;
+    } else {
+      const err = scrub(e.error);
+      a.journal_error = err;
+      answer.journal_error ??= err;
+      notes.push(`${a.accountId}: the orders are placed but the journal draft was not written (${err}): do not send the ladder again`);
+      console.error(`agent ladder placed without a journal entry (${err}): ${a.accountId} orders ${(a.order_ids ?? []).join(", ")}`);
+    }
+  }
+  if (notes.length) answer.reasons = [...answer.reasons, ...notes];
+  return answer;
+}
+
+/** What a ladder's journal draft needs of the idea: the coin, the side and the caller's thesis. */
+export type LadderNote = { symbol: string; side: "long" | "short"; reason: string };
+
+/** The trade_review draft for one account whose ladder placed orders (the live ladder, or the owner's approval of one the
+ * agent API queued). Throws when the journal cannot write it; callers decide what that means. */
+export function writeLadderDraft(journal: Pick<TradeCtx["journal"], "addSystemDraft">, x: LadderNote, a: AgentAccount, now: number, caller: string) {
+  const entryIds = (a.result ?? []).filter((r) => r.role === "entry" && r.order_id).map((r) => r.order_id!);
+  return journal.addSystemDraft({
+    kind: "trade_review",
+    title: `${x.symbol} ${x.side} ladder ${Math.min(...a.plan!.rungs.map((r) => r.px))} to ${Math.max(...a.plan!.rungs.map((r) => r.px))} (${a.label ?? a.accountId})`,
+    body: reviewBody(x, a, now),
+    raw: x.reason,
+    assets: [x.symbol],
+    tags: ["agent-ladder"],
+    linked_trades: entryIds,
+    source: `agent:${caller}`,
+  });
+}
+
+function reviewBody(x: LadderNote, a: AgentAccount, now: number): string {
+  const p = a.plan!;
+  const rr = p.rr.length ? p.rr.map((r) => `${r.target} (${r.fromAvg}R from the average, ${r.fromWorst}R from the worst fill)`).join(", ") : "none set";
+  const rows = p.rungs.map((r, i) => {
+    const e = (a.result ?? []).find((y) => y.rung === i + 1 && y.role === "entry");
+    return `| ${i + 1} | ${r.px} | ${r.qty} | ${e?.status ?? e?.error ?? "?"} | ${e?.order_id ?? ""} |`;
+  });
+  return [
+    `**Thesis.** ${x.reason}`,
+    "",
+    `Placed ${new Date(now).toISOString().slice(0, 16).replace("T", " ")} UTC on ${a.label ?? a.accountId}: ${p.rungs.length} limit${p.rungs.length === 1 ? "" : "s"} ${x.side} ${x.symbol} from ${Math.max(...p.rungs.map((r) => r.px))} to ${Math.min(...p.rungs.map((r) => r.px))}, stop ${p.stop}, targets ${rr}.`,
+    `Risk $${p.riskUsd} (${p.riskPct}% of equity) if every rung fills, $${p.worstLossUsd} with fees; ${p.qty} ${x.symbol} at an average ${p.avgEntry}, ${p.leverage}x.`,
+    "",
+    "| rung | price | qty | status | order |",
+    "|---|---|---|---|---|",
+    ...rows,
+    ...(a.reasons.length ? ["", a.reasons.join(". ") + "."] : []),
+    "",
+    "_Review: what happened, and was the zone right?_",
+  ].join("\n");
+}
