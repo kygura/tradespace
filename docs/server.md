@@ -135,8 +135,9 @@ sensitive and Fly secrets are write-only, so no tool can copy them across.
 `radar/desk-accounts.json` has `profiles`: `breakout-eval` (manual tickets, eval-safe limits), `propr-eval` (the Propr
 API, dry unless `TRADING_ENABLED=true`), `funded` (no target; same daily limit and floor; a wider buffer). An account names one
 with `"profile"` and overrides any field (its policy field by field). The firm's rules come from platform, plan and
-stage (`src/desk/rules.ts`); there is no per-profile code. A funded Breakout account is listed as a disabled template
-(`breakout-funded`): switch it on after a pass, with its real size.
+stage (`src/desk/rules.ts`); there is no per-profile code. Each account has a `status`: `active` is sized for,
+`breached` is kept for its history only. A new account (say a funded Breakout after a pass) is one line with
+`"profile"`, its real `size` and `"status": "active"`.
 
 ## Ample runbook
 

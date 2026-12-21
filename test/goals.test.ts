@@ -11,7 +11,7 @@ import { GoalInputError, parseRevision, type GoalDoc } from "../src/goals/contra
 import { goalService, dueNodes } from "../src/goals/service.ts";
 import { goalsPass, recheckDoc } from "../src/goals/recheck.ts";
 import { FIVE_YEAR_ID, fiveYearRevision, seedGoals } from "../src/goals/seed.ts";
-import { applyPlanUpdates, UPDATE_KEY, wick40kRevision } from "../src/goals/updates.ts";
+import { accounts1221Revision, applyPlanUpdates, UPDATE_KEY, wick40kRevision } from "../src/goals/updates.ts";
 import { GATE_LOG_KEY, LOG_MAX, diffReads, readGateLog, recordGate, toLogged } from "../src/goals/gate-log.ts";
 import { REVISE_TOOL_NAME, goalChat } from "../src/goals/chat.ts";
 
@@ -144,6 +144,26 @@ describe("plan updates", () => {
     expect(doc.nodes.find((n) => n.title === "BTC short into the old 48-53K band")!.parent).toBe(bottom.id);
     expect(doc.nodes.find((n) => n.title === "Break: the 150K top stops holding")!.horizon).toBe("long");
     expect(doc.nodes.find((n) => n.title === "When the next bull run starts")!.body).toContain("the 40.8K low holds");
+  });
+
+  test("the Dec 21 accounts update drops the Propr 25K Turbo a store seeded before it still holds", async () => {
+    const kv = new MemoryKv();
+    await seedGoals(kv, () => T0);
+    const goals = goalService(kv, () => T0);
+    // A fresh seed has nothing to drop.
+    expect(accounts1221Revision(await goals.view(FIVE_YEAR_ID))).toBeNull();
+    // The stored goal as seeded before 21 Dec 2026.
+    const fund = (await goals.read(FIVE_YEAR_ID)).nodes.find((n) => n.title === "$300K funded by end Q1 2027")!;
+    await goals.revise(FIVE_YEAR_ID, { reason: "old seed", ops: [
+      { op: "update_node", node: fund.id, body: "Pass Propr 25K Turbo (running). Buy Propr 2-Step 100K, then 200K." },
+      { op: "add_node", parent: fund.id, kind: "action", horizon: "short", title: "Pass Propr 25K Turbo", body: "Running. Then buy Propr 2-Step 100K.", cadence: "weekly" },
+    ] }, "system");
+    const drop = accounts1221Revision(await goals.view(FIVE_YEAR_ID))!;
+    expect(() => parseRevision(drop)).not.toThrow();
+    expect(await applyPlanUpdates(kv, () => T0)).toContain("2026-12-21-accounts");
+    const doc = await goals.read(FIVE_YEAR_ID);
+    expect(doc.nodes.some((n) => n.title.includes("25K Turbo"))).toBe(false);
+    expect(doc.nodes.find((n) => n.id === fund.id)!.body).toStartWith("Pass the Propr 10K Pro evaluation");
   });
 
   test("skips a dropped goal and a renamed thesis, and frees the key to try again", async () => {

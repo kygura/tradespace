@@ -27,6 +27,6 @@ const ENTRY = {
 };
 
 export function handPropr(): DeskAccount {
-  const file = JSON.parse(readFileSync(join(import.meta.dir, "../../radar/desk-accounts.json"), "utf8")) as { profiles?: Record<string, RiskProfile> };
+  const file = JSON.parse(readFileSync(join(import.meta.dir, "desk-accounts.json"), "utf8")) as { profiles?: Record<string, RiskProfile> };
   return parseAccount(structuredClone(ENTRY), file.profiles ?? {});
 }

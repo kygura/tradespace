@@ -27,7 +27,7 @@ journal's JSON file locally), the only store. Thresholds are starting values tha
 | The watch (`deploy/watch.Dockerfile`) | Fly app `tradespace-radar-watch`, one machine in `fra` | 20 s after every 5-minute boundary |
 | Fallback | `.github/workflows/watch.yml` | every 5 minutes; ticks only when the Fly app's `/healthz` doesn't answer 200 |
 | Signals | the queue `signals:queue` in the desk's store; with `RADAR_PUBLISH_GIT=1` also `signals/<YYYY-MM-DD>/<HHMMSS>-<COIN>-<kind>.json` on `main` | at most one write per tick |
-| Settings | `radar/zones.json`, `config.json`, `profiles.json` on `main` | read each tick |
+| Settings | `radar/zones.json`, `config.json`, `desk-accounts.json` on `main` | read each tick |
 | Wake | the tradespace events routine's API trigger, the one channel to the owner (no fallback push) | the wake policy below |
 | Cooldowns | read from the desk's store (Upstash), never written | on a tick that fired a signal, when `KV_REST_API_URL` is set |
 
@@ -666,7 +666,7 @@ How the watch (and the scan, the desk's narratives and calendar, the onchain lis
 Writes (signal files with `RADAR_PUBLISH_GIT=1`) always need the token.
 
 ```bash
-F=radar/zones.json   # or config.json, profiles.json, assets.json, or narratives/<slug>.json
+F=radar/zones.json   # or config.json, desk-accounts.json, assets.json, or narratives/<slug>.json
 SHA=$(gh api "repos/kygura/tradespace/contents/$F" --jq .sha 2>/dev/null)   # empty when the file is new
 gh api -X PUT "repos/kygura/tradespace/contents/$F" -f message="radar: <why>" \
   -f content="$(base64 -w0 zones.json)" ${SHA:+-f sha=$SHA}
@@ -706,23 +706,14 @@ gh api -X PUT "repos/kygura/tradespace/contents/$F" -f message="radar: <why>" \
 }
 ```
 
-**`radar/profiles.json`**: one entry per account the reader sizes for. Only `id` and `platform` are required; every
-other field is passed to the reader as written. The values below are an example of the shape, not the accounts' rules.
-A top-level `plan` names the account plan (`docs/account-plan.md`: each account's role and payout cadence), and
-the reader gets it with every signal.
-
-```json
-{
-  "updatedAt": "2026-11-22T18:00:00Z",
-  "accounts": [
-    { "id": "breakout-10k-turbo", "platform": "breakout", "label": "Breakout 10K Turbo", "size": 10000,
-      "floor": 9700, "riskPctPerTrade": 0.2, "weeklyLossCapUsd": 40, "minRR": 3,
-      "leverage": "fixed by the firm", "notes": "recovery mode" },
-    { "id": "propr-main", "platform": "propr", "label": "Propr", "size": 25000, "maxDrawdownPct": 6,
-      "riskPctPerTrade": 0.5, "minRR": 2.5, "leverage": { "adjustable": true, "max": 10 } }
-  ]
-}
-```
+**Account profiles** (`profiles` on the queue): built from the one account list, `radar/desk-accounts.json`, by
+`src/desk/roster.ts`. Only accounts with `"status": "active"` are in it; a breached account is never shown to the reader.
+The desk writes its live list (the file plus the Propr accounts its API lists) to the store as `desk:roster` at start
+and after each hourly Propr read; the watch carries that while it is under 3 hours old, else the file's active accounts
+alone. Each entry has the account's id, platform, label, status, size, stage, broker, target, floor, daily loss, risk
+per trade (% and $), max open trades, min R:R and leverage, and the top-level `plan` names the account plan
+(`docs/account-plan.md`: each account's role and payout cadence). `radar/profiles.json`, the hand-kept copy this
+replaced, is gone (21 Dec 2026).
 
 ## Set up
 

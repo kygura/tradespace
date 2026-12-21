@@ -27,7 +27,7 @@ const market = { mids: async () => ({ BTC: 90_000 }), candles: async () => [], r
 function desk(o: { kv?: Kv | null; env?: Record<string, string>; inspect?: boolean }) {
   const dir = tmp();
   const accounts = join(dir, "accounts.json");
-  copyFileSync("radar/desk-accounts.json", accounts);
+  copyFileSync("test/fixtures/desk-accounts.json", accounts);
   const env = { DESK_STATE_DIR: dir, DESK_ACCOUNTS_PATH: accounts, DESK_DECIDER: "routine", DESK_QUALITY: "off", ...(o.env ?? {}) };
   return setupDesk(env, { dry: true, inspect: o.inspect, market, call: null, now: () => NOW, ...(o.kv !== undefined ? { kv: o.kv } : {}) });
 }

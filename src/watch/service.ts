@@ -15,7 +15,8 @@ import { breadthDue, breadthSweep, type BreadthState } from "./breadth.ts";
 import { emptyNovelty, isNoveltyState, newerNovelty, noveltyDue, noveltyIo, noveltyStep, noveltyUniverse, NOVELTY_KEY, type NoveltyState } from "./novelty.ts";
 import { hlAtOiCap } from "../sources/hyperliquid.ts";
 import { settle } from "../http.ts";
-import { defaultConfig, parseConfig, parseProfiles, triggeredTtlMin, type Profiles, type RadarConfig } from "./config.ts";
+import { defaultConfig, parseConfig, triggeredTtlMin, type Profiles, type RadarConfig } from "./config.ts";
+import { profilesFromFile, readRoster } from "../desk/roster.ts";
 import { defaultAssets, hlDex, marketsOf, parseAssets, sessionCoins, type AssetsFile } from "./assets.ts";
 import { parseNarrative, type Narrative } from "./narratives.ts";
 import { ghConfig, ghReadConfig, listDir, PUBLIC_READ_CACHE_DEFAULT_MIN, parseZones, readFile, signalPath, stateJson, writeSignal } from "./publish.ts";
@@ -254,7 +255,7 @@ if (!feedOn && !dry) log("CEX feed off (RADAR_CEX_FEED not set): Binance and Byb
 /** Settings files read from GitHub at least once in this process. A tokenless read that fails before then falls back to
  * the deployed copy; after it, the last good copy is kept. */
 const readFromGit = new Set<string>();
-async function readControlFile(name: "assets" | "zones" | "config" | "profiles" | "sectors"): Promise<string | null> {
+async function readControlFile(name: "assets" | "zones" | "config" | "desk-accounts" | "sectors"): Promise<string | null> {
   if (ghRead) {
     try {
       const text = await readFile(ghRead, ghRead.branch, `radar/${name}.json`);
@@ -273,10 +274,11 @@ async function readControlFile(name: "assets" | "zones" | "config" | "profiles" 
 
 async function refreshControl() {
   const where = ghRead ? ghRead.branch : (env.RADAR_CONTROL_DIR ?? "radar");
-  const step = async (name: "assets" | "zones" | "config" | "profiles" | "sectors", apply: (text: string) => string) => {
+  const step = async (file: "assets" | "zones" | "config" | "desk-accounts" | "sectors", apply: (text: string) => string) => {
+    const name = file === "desk-accounts" ? "profiles" : file;
     try {
-      const text = await readControlFile(name);
-      control.notes[name] = text == null ? (name === "config" ? "defaults (no radar/config.json)" : name === "assets" ? "CORE crypto (no radar/assets.json)" : `none (no radar/${name}.json on ${where})`) : apply(text);
+      const text = await readControlFile(file);
+      control.notes[name] = text == null ? (name === "config" ? "defaults (no radar/config.json)" : name === "assets" ? "CORE crypto (no radar/assets.json)" : `none (no radar/${file}.json on ${where})`) : apply(text);
     } catch (err) {
       control.notes[name] = `kept the last good copy (${err instanceof Error ? err.message : err})`;
     }
@@ -301,10 +303,12 @@ async function refreshControl() {
       control.config = config;
       return `from radar/config.json (updated ${config.updatedAt ?? "?"})${dropped(d)}`;
     }),
-    step("profiles", (t) => {
-      const { profiles, dropped: d } = parseProfiles(t);
+    // The one account list (radar/desk-accounts.json), active accounts only. The desk's copy in the store, which adds
+    // the Propr accounts its API lists, replaces this on each tick while it is fresh (liveProfiles).
+    step("desk-accounts", (t) => {
+      const profiles = profilesFromFile(t, new Date().toISOString());
       control.profiles = profiles;
-      return `${profiles.accounts.length} accounts (updated ${profiles.updatedAt ?? "?"})${dropped(d)}`;
+      return `${profiles.accounts.length} active account(s) from radar/desk-accounts.json`;
     }),
     step("sectors", (t) => {
       const { file, dropped: d } = parseSectors(t);
@@ -313,6 +317,11 @@ async function refreshControl() {
       return `${file.sectors.length} sectors, ${new Set(file.sectors.flatMap((x) => x.coins)).size} coins (updated ${file.updatedAt ?? "?"})${dropped(d)}`;
     }),
   ]);
+}
+
+/** What the queue carries as `profiles`: the desk's live roster while fresh, else the account file's active accounts. */
+async function liveProfiles(now: number): Promise<Profiles> {
+  return (deskKv ? await readRoster(deskKv, now) : null) ?? control.profiles;
 }
 
 /** narratives/*.json, re-read only when a file's sha changes. A file that can't be parsed is named in the note. */
@@ -565,7 +574,7 @@ async function runTick() {
         payloads,
         cfg: wcfg,
         regime: regime?.value ?? null,
-        profiles: control.profiles,
+        profiles: await liveProfiles(now),
         fired: state.fired,
         breadth: breadth ?? undefined,
         items: [...win.items, ...wireQueued, ...sectorItems],

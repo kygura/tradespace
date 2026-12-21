@@ -1,0 +1,132 @@
+{
+  "_comment": "Test fixture: the desk's account file as it stood on 21 Dec 2026, with both Breakout evaluations active, so the desk tests keep two manual accounts to size for. The live list is radar/desk-accounts.json.",
+  "payoutSplitPct": 80,
+  "proprEvalPrices": {
+    "5k-turbo": 25,
+    "5k-pro": 45,
+    "5k-classic": 60,
+    "5k-classic2step": 50,
+    "10k-turbo": 50,
+    "10k-pro": 85,
+    "10k-classic": 110,
+    "10k-classic2step": 100,
+    "25k-turbo": 125,
+    "25k-pro": 185,
+    "25k-classic": 275,
+    "25k-classic2step": 250,
+    "50k-turbo": 245,
+    "50k-pro": 355,
+    "50k-classic": 495,
+    "50k-classic2step": 450,
+    "100k-turbo": 450,
+    "100k-pro": 699,
+    "100k-classic": 999,
+    "100k-classic2step": 749,
+    "200k-turbo": 899,
+    "200k-pro": 1399,
+    "200k-classic": 1998,
+    "200k-classic2step": 1499
+  },
+  "profiles": {
+    "_comment": "Risk profiles: one desk, different numbers. An account names one with \"profile\" and takes its fields; anything the account sets itself (policy fields included) wins. No profile has its own code path: the firm's rules come from platform + plan + stage (src/desk/rules.ts), the broker from \"broker\".",
+    "breakout-eval": {
+      "description": "Breakout 1-Step Pro evaluation: no API, manual tickets to the phone, eval-safe limits.",
+      "platform": "breakout",
+      "broker": "manual",
+      "plan": "pro",
+      "stage": "eval",
+      "policy": {
+        "riskPctPerTrade": 0.5,
+        "maxOpenTrades": 2,
+        "bufferPct": 0.5,
+        "minRR": 2,
+        "protectNearTargetPct": 2,
+        "eventBlackout": false
+      }
+    },
+    "propr-eval": {
+      "description": "Propr 1-Step Pro evaluation (sold as Explorer 1-Step Pro) declared here by hand: manual tickets like Breakout, no API calls; the rules (12% target, 5% static floor on equity, 3% daily from the 00:00 UTC closed balance, no time limit) come from platform propr + plan pro.",
+      "platform": "propr",
+      "broker": "manual",
+      "plan": "pro",
+      "stage": "eval",
+      "policy": {
+        "riskPctPerTrade": 0.5,
+        "maxOpenTrades": 2,
+        "bufferPct": 0.5,
+        "minRR": 2,
+        "protectNearTargetPct": 2,
+        "eventBlackout": false
+      }
+    },
+    "funded": {
+      "description": "A funded account (Breakout or Propr: set platform, broker and plan on the account). No target; the same daily limit and floor end it, so risk stays small and the protect-near-target rule has nothing to protect.",
+      "stage": "funded",
+      "policy": {
+        "riskPctPerTrade": 0.5,
+        "maxOpenTrades": 2,
+        "bufferPct": 0.75,
+        "minRR": 2,
+        "protectNearTargetPct": 0
+      }
+    }
+  },
+  "accounts": [
+    {
+      "id": "breakout-10k-pro",
+      "label": "Breakout 10K Pro",
+      "profile": "breakout-eval",
+      "size": 10000,
+      "lastRead": {
+        "breakoutName": "Pro Eval 8",
+        "balance": 9773.96,
+        "equity": 9773.96,
+        "totalPnl": -226.04,
+        "targetEquity": 11200,
+        "floor": 9500,
+        "dailyLossLimit": 9480.74,
+        "dayStartBalance": 9773.96,
+        "openPositions": 0,
+        "openOrders": 0,
+        "readAt": "2026-12-09T11:05Z",
+        "source": "portal.breakoutprop.com dashboard, read only in the owner's Chrome (unchanged since the 7 Dec 13:31 UTC read)"
+      },
+      "status": "active"
+    },
+    {
+      "id": "breakout-25k-pro",
+      "label": "Breakout 25K Pro",
+      "profile": "breakout-eval",
+      "size": 25000,
+      "lastRead": {
+        "breakoutName": "Pro Eval 9",
+        "balance": 24496.65,
+        "equity": 24496.65,
+        "totalPnl": -503.35,
+        "targetEquity": 28000,
+        "floor": 23750,
+        "dailyLossLimit": 23761.75,
+        "dayStartBalance": 24496.65,
+        "openPositions": 0,
+        "openOrders": 0,
+        "readAt": "2026-12-09T11:05Z",
+        "source": "portal.breakoutprop.com dashboard, read only in the owner's Chrome (unchanged since the 7 Dec 13:31 UTC read)"
+      },
+      "status": "active"
+    }
+  ],
+  "propr": {
+    "_comment": "fromApi is on since 13 Dec 2026 (the owner: \"Switch it\"): the desk reads every active Propr challenge or funded account from Propr's API (GET /challenge-attempts and GET /accounts/{id}, read only) with the PROPR_API_KEY secret, at start and every hour (src/desk/propr-accounts.ts); on Ample the key sits encrypted in /data/secrets/secrets.enc. The hand-listed Propr 10K Pro (propr-10k-pro, 8 to 13 Dec) was removed, since the loader refuses both: the API lists it as propr-<id>. Size, stage and balance come from the API; the plan (target and floor) from the challenge's name, else PROPR_PLAN, else the strictest floor. This policy applies to each of them: 0.5% risk, 2 open trades, full size from R:R 2 and shrinking smoothly toward zero under it with no cutoff, same as Breakout; on the 10K Pro that is $50 a trade against a $300 daily limit and a $500 floor.",
+    "fromApi": true,
+    "policy": {
+      "riskPctPerTrade": 0.5,
+      "maxOpenTrades": 2,
+      "bufferPct": 0.5,
+      "minRR": 2,
+      "protectNearTargetPct": 2,
+      "eventBlackout": false
+    }
+  },
+  "_proprEvalPricesNote": "One-time USD fee per Propr challenge, paid in USDC. Verified on propr.xyz/rules (rulebook v1.0) on 3 Dec 2026. Keys: size-plan. 1-Step Classic 10% target / 6% static DD; Pro 12% / 5%; Turbo 9% / 3%; all 3% daily. Classic 2-Step 5% then 10%, 5% daily, 8% trailing DD.",
+  "payoutNote": "Breakout pays only profit made on the funded account (not eval profit): 80% on both accounts (owner, 3 Dec 2026), $50 minimum, USDC ERC-20, a payout resets the balance. Funded caps: Breakout $200K across all accounts, Propr: challenge accounts $200K of account value at once, funded accounts $300K of balance (propr.xyz/rules section 17)."
+}

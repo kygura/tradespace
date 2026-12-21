@@ -7,6 +7,8 @@ export type Side = "long" | "short";
 /** How orders reach the firm: "manual" = alert only, the owner places it by hand (Breakout has no API); "propr" = API. */
 export type BrokerKind = "manual" | "propr";
 export type Stage = "eval" | "funded";
+/** radar/desk-accounts.json "status": active accounts get setups and sizing; breached ones are kept for their history. */
+export type AccountStatus = "active" | "breached";
 
 /** One firm account's rules, all % of the account's starting size unless said otherwise. */
 export interface EvalRules {
@@ -58,6 +60,9 @@ export interface DeskAccount {
      * Only ever shrinks risk. */
     riskRungs?: number[];
   };
+  /** As declared in the account list (Propr's API accounts: active). */
+  status: AccountStatus;
+  /** True while the desk may size for it: status active, and not dropped since (a Propr account the API stopped listing). */
   enabled: boolean;
   /** Propr: the firm's own account id (urn:prp-account:...) when the account was read from Propr's API. */
   proprAccountId?: string;

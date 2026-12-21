@@ -11,7 +11,7 @@ import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv, type Kv } from "../src/journal/store.ts";
 
 // The repo lists Breakout by hand; the Propr 10K is the old hand-listed copy, for the seed paths.
-const accounts = [...loadAccounts(), handPropr()];
+const accounts = [...loadAccounts("test/fixtures/desk-accounts.json"), handPropr()];
 const by = (id: string) => accounts.find((a) => a.id === id)!;
 const NOW = Date.parse("2026-12-08T10:00:00Z");
 
