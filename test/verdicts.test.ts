@@ -1,7 +1,7 @@
 // Verdicts (src/verdicts/): the routine's take/watch/pass per reviewed signal, recorded through the signal ack, and
 // their read-time grading on Hyperliquid 1h candles (4h/24h/72h, absolute and vs BTC, first touch of kill vs target,
 // clustered by UTC day, interval null under 5 clusters). Fixture candles, a fake Hyperliquid, no network.
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { KeyStore } from "../src/core/auth.ts";
@@ -17,6 +17,8 @@ import { ackSignalIds, parseAck } from "../src/verdicts/ack.ts";
 import { WatchQueue, readQueue, toQueued } from "../src/watch/queue.ts";
 import { FORCED_KEY } from "../src/watch/forced-store.ts";
 import { flowAt } from "./fixtures/flow.ts";
+import { fakeTurso } from "./fixtures/turso.ts";
+import { TursoHistory, resetHistory } from "../src/history/turso.ts";
 import type { RadarEvent } from "../src/watch/types.ts";
 
 const H = 3_600_000;
@@ -482,5 +484,55 @@ describe("the watch and scan images install no packages", () => {
     expect(packagesOf("src/watch-cli.ts")).toEqual([]);
     expect(packagesOf("src/scheduler.ts")).toEqual([]);
     expect(packagesOf("src/journal/app.ts")).toContain("zod"); // the walk does see packages
+  });
+});
+
+describe("the off-server history behind the verdict views", () => {
+  const NOW = t0 + 80 * H;
+  const withHistory = () => {
+    const t = fakeTurso();
+    const h = new TursoHistory("libsql://db-org.turso.io", "tok", 90 * 86_400_000, t.client, () => {});
+    resetHistory(h);
+    return { t, h };
+  };
+  afterEach(() => resetHistory());
+
+  test("an ack writes the full record to the history, crowd readings included, while the document stays slim", async () => {
+    const { h } = withHistory();
+    const kv = new MemoryKv();
+    const ts = new Date(t0).toISOString();
+    await queued(kv, [event("ETH", ts)], 100);
+    await kv.set(FORCED_KEY, { at: ts, coins: { ETH: flowAt("ETH", t0) } });
+    await ackSignalIds(kv, { ids: [sid("ETH", ts)], verdicts: { [sid("ETH", ts)]: { verdict: "watch", side: "long", kill: 95, target: 110, reason: "flush", p_target: 0.6 } } }, t0, { fetch: fakeHl({ ETH: 100 }) });
+    const stored = (await readVerdicts(kv)).items[0]!;
+    expect([stored.crowdStored, stored.crowd?.src.length]).toEqual([true, 0]);
+    const [row] = (await h.verdictsSince(0)) as VerdictRecord[];
+    expect(row!.id).toBe(sid("ETH", ts));
+    expect(row!.crowdStored).toBeUndefined();
+    expect(row!.crowd!.src.length).toBeGreaterThan(0);
+    expect(row!.crowd!.src[0]).toMatchObject({ venue: "hyperliquid" });
+  });
+
+  test("signals the queue let go still count, from the history's signal rows; the live queue wins per id", async () => {
+    const { h } = withHistory();
+    const kv = new MemoryKv();
+    const ts = new Date(t0).toISOString();
+    // SOL is still in the live queue (and in the history with an older copy); ETH and BTC only in the history.
+    await queued(kv, [event("SOL", ts, { facts: { z: 2.5 } })], 100);
+    const solId = sid("SOL", ts);
+    await h.signals([
+      { id: solId, ts, coin: "SOL", kind: "move_2sigma", severity: "low", side: "long", px: 1, text: "stale copy", facts: null },
+      { id: sid("ETH", ts), ts, coin: "ETH", kind: "move_2sigma", severity: "high", side: "long", px: 100, text: "ETH 2σ", facts: { z: -3 } },
+      { id: "desk-ev", ts, coin: "", kind: "sector_stage", severity: "low", side: null, px: null, text: "desk", facts: null },
+      { id: "too-old", ts: new Date(NOW - 40 * 86_400_000).toISOString(), coin: "ETH", kind: "move_2sigma", severity: "high", side: "long", px: 100, text: "old", facts: null },
+    ]);
+    const candles = async (coin: string) => (coin === "BTC" ? btc : coin === "ETH" ? eth : flat(100));
+    const r = await gradedVerdicts(kv, { graded: "1", days: "30" }, { now: NOW, candles });
+    expect(r.signals!.map((x) => [x.coin, x.severity, x.side, x.px])).toEqual([
+      ["ETH", "high", "long", 100],
+      ["SOL", "high", "short", 100],
+    ]);
+    expect(round(r.signals![0]!.grade?.horizons[0]!.ret)).toBe(0.04);
+    expect(r.summary!.byKind.map((x) => [x.group, x.n, x.graded])).toEqual([["move_2sigma", 2, 2]]);
   });
 });

@@ -3,7 +3,6 @@
 // command. GET /api/sectors and the sectors_read tool call sectorsRead, which computes every basket at read time from
 // the stored rows, as of the latest run.
 import type { HlCtx } from "../types.ts";
-import { history } from "../history/turso.ts";
 import { deskItem, type QueuedSignal } from "./queue.ts";
 import type { SectorStore } from "./sector-store.ts";
 import { sectorCoins, sectorFlows, sectorsTf, stageLine, stageTransitions, type SectorFlow, type SectorRow, type SectorsFile, type StageState, type StageStates } from "./sectors.ts";
@@ -34,8 +33,6 @@ export function sectorPass(store: SectorStore, file: SectorsFile, markets: HlCtx
   const iso = new Date(now).toISOString();
   const fresh = rowsFrom(markets, file, now);
   const wrote = store.append(fresh);
-  // The year of history (src/history/turso.ts); never throws, a no-op without Turso.
-  void history().sectorRows(fresh);
   store.setMeta(TAXONOMY_META, file, now);
   store.prune(now, retention);
   const rows = store.rows(sectorCoins(file), now - sectorsTf.lookbackMs(), now);

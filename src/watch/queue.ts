@@ -342,7 +342,7 @@ export async function writeQueue(kv: Kv, version: number, next: SignalQueue, pre
     const keep = new Set(items.map((x) => x.id));
     const gone = prev.items.filter((x) => !keep.has(x.id) && x.payload?.stored).map((x) => x.id);
     if (gone.length) await kv.hdel(PAYLOAD_KEY, gone).catch(() => {});
-    // The year of history (src/history/turso.ts): one short row per item new in this write. A no-op without Turso.
+    // The off-server history (src/history/turso.ts): one short row per item new in this write. A no-op without Turso.
     const had = new Set(prev.items.map((x) => x.id));
     const fresh = next.items.filter((x) => !had.has(x.id));
     if (fresh.length) await history().signals(fresh.map(signalRow));
@@ -371,7 +371,7 @@ export async function hydrate(kv: Kv, items: QueuedSignal[]): Promise<QueuedSign
 }
 
 /** Drops payloads whose item left the queue (a write that failed between the HSET and the compare-and-set). Returns
- * how many went. The daily ledger export runs it. */
+ * how many went. The server's daily upkeep runs it (src/server/main.ts). */
 export async function pruneOrphanPayloads(kv: Kv): Promise<number> {
   const [{ queue }, fields] = await Promise.all([readQueue(kv), kv.hkeys(PAYLOAD_KEY)]);
   const live = new Set(queue.items.map((x) => x.id));

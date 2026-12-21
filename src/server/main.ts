@@ -50,12 +50,12 @@ import { deskLoop, deskMode, setupDesk, type Desk } from "../desk/main.ts";
 import { createWatch, sectorsOn, watchStateDir } from "../watch/service.ts";
 import { SectorStore, sectorStoreConfig } from "../watch/sector-store.ts";
 import { sectorsRead } from "../watch/sectors-run.ts";
-import { parseSectors, sectorCoins, type SectorsFile } from "../watch/sectors.ts";
+import { parseSectors, type SectorsFile } from "../watch/sectors.ts";
 import { deskHttp, DESK_PREFIX } from "./desk-http.ts";
 import { applySecrets } from "./secrets.ts";
 import { setupPage } from "./setup-page.ts";
-import { TursoHistory, configureHistory } from "../history/turso.ts";
-import { backfillHistory } from "../history/backfill.ts";
+import { configureHistory } from "../history/turso.ts";
+import { makeUpkeep } from "./upkeep.ts";
 import { chainEveryMin, chainOn, chainTick } from "../chain/index.ts";
 import { guardClient, guardConfig, guardMemo, guardOn, guardTick } from "../guard/propr-guard.ts";
 import { LOOPS, OPT_IN_LOOPS, type LoopName } from "./lease.ts";
@@ -133,7 +133,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
   const env: Env = { ...env0, CRON_SECRET: env0.CRON_SECRET?.trim() || `internal-${crypto.randomUUID()}` };
   // Owner secrets stored encrypted on the disk (src/server/secrets.ts) fill what the host's env leaves unset.
   applySecrets(env, say);
-  // The year of history in Turso (src/history/turso.ts), off without TURSO_DATABASE_URL and TURSO_AUTH_TOKEN.
+  // The off-server history in Turso (src/history/turso.ts), off without TURSO_DATABASE_URL and TURSO_AUTH_TOKEN.
   const hist = configureHistory(env, { log: say });
   const setup = setupPage({ env, onStored: () => (say("secrets: history database stored from the owner page"), o.onSecret?.()) });
   const loops = parseLoops(env.SERVER_LOOPS);
@@ -405,20 +405,13 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
         }
       }
       sup.start();
-      if (hist.on) {
-        say("history: Turso on");
-        const upkeep = async () => {
-          const file = sectorCfg ? sectorsFallback() : null;
-          await backfillHistory(hist, { kv, stops: stopsCfg ? { store: openStops(), coins: stopsCfg.coins } : null, sectors: sectorCfg && file ? { store: openSectors(), coins: sectorCoins(file) } : null }, say).catch((e) => say(`history: first fill failed (${why(e)})`));
-          await hist.maybePrune(Date.now());
-          const st = hist.stats;
-          const mode = hist instanceof TursoHistory ? `, ${hist.writeMode} writes` : "";
-          const clash = "conflicts" in st && st.conflicts ? `, ${st.conflicts} clash(es) retried` : "";
-          say(`history: ${st.rows} row(s) written in ${st.requests} request(s) since start${mode}${clash}${st.failures ? `, ${st.failures} failed` : ""}`);
-        };
-        void upkeep();
-        historyTimer = setInterval(() => void upkeep(), 60 * 60_000);
-      }
+      // Hourly upkeep (src/server/upkeep.ts): the daily orphan payload prune on every server; with Turso, the first
+      // fill, the daily document snapshot and the daily prune.
+      if (hist.on) say("history: Turso on");
+      const upkeep = makeUpkeep({ kv, hist, log: say });
+      void upkeep();
+      historyTimer = setInterval(() => void upkeep(), 60 * 60_000);
+      historyTimer.unref?.();
     },
     async stop() {
       if (historyTimer) clearInterval(historyTimer);

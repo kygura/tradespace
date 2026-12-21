@@ -48,8 +48,9 @@ export const SECTORS = {
   returnWithin: "24h",
   /** A sample counts for a grid point this close to it (the sweep runs once an hour, a few minutes past it). */
   tolerance: "30m",
-  /** Rows read per coin: the 30d span and its tolerance. */
-  lookback: "31d",
+  /** Rows read per coin: the longest window (the 24h funding z reads 90 days, LTF_LOOKBACK) and a day of tolerance.
+   * sectors.db keeps 90 days (SECTORS_RETENTION) and the read is local, so the extra rows cost nothing. */
+  lookback: "91d",
   /** The latest rows older than this read as stale. */
   stale: "3h",
 } as const;

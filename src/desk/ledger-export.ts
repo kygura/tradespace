@@ -6,8 +6,8 @@
 // (src/watch/queue.ts) to <dir>/records/signals.json: the queue keeps a reviewed item only REVIEWED_KEEP after its
 // review, so the copy runs more often than that and every item reaches git with its payload. With --daily (once a day,
 // the workflow's 03:41 UTC run) it also writes the routine's verdicts (with their crowd readings put back), the thesis
-// ledger and the trade journal, and drops payloads whose item left the queue. Upstash bills every byte read, so the
-// big records go once a day.
+// ledger and the trade journal. Upstash bills every byte read, so the big records go once a day. (Payloads whose item
+// left the queue are dropped by the server's daily upkeep, src/server/main.ts.)
 //
 // Usage: bun run src/desk/ledger-export.ts <dir> [--signals] [--daily]
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { kvFromEnv } from "../journal/store.ts";
 import { ThesisStore } from "../thesis/store.ts";
 import { hydrateVerdicts, readVerdicts } from "../verdicts/record.ts";
-import { hydrate, pruneOrphanPayloads, readQueue, REVIEWED_KEEP } from "../watch/queue.ts";
+import { hydrate, readQueue, REVIEWED_KEEP } from "../watch/queue.ts";
 import { parseTimeframe } from "../timeframe.ts";
 import { readInbox, readInboxState } from "./inbox.ts";
 import { readSetups, SETUPS_MAX } from "./setups.ts";
@@ -43,12 +43,11 @@ write("setups.json", setups);
 console.log(`ledger: ${inbox.items.length} inbox items, ${setups.items.length} setups log entries`);
 
 if (signalsToo) {
-  const pruned = daily ? await pruneOrphanPayloads(kv).catch((e) => (console.error(`payload prune failed: ${(e as Error).message}`), 0)) : 0;
   const { queue, version } = await readQueue(kv);
   const signals = { ...queue, version, items: await hydrate(kv, queue.items) };
   mkdirSync(join(dir, "records"), { recursive: true });
   write("records/signals.json", signals);
-  console.log(`records: ${signals.items.length} signals (${signals.items.filter((x) => !x.payload?.stored).length} whole)${daily ? `; ${pruned} orphan payload(s) dropped` : ""}`);
+  console.log(`records: ${signals.items.length} signals (${signals.items.filter((x) => !x.payload?.stored).length} whole)`);
 }
 
 if (daily) {

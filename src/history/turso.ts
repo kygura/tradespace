@@ -1,9 +1,14 @@
-// Longer history in Turso (hosted SQLite, free plan), beside the live store in Upstash. Upstash keeps the hot window
-// (the queue, the inbox, locks, the last day or so of everything); this keeps a year of what no API can give back:
-//   verdicts     the routine's take / watch / pass, one row per verdict (calibration reads these)
-//   signals      one short row per queued signal: coin, kind, severity, side, mark, the event's facts
-//   stop_maps    the stops loop's stop and liquidation maps, one row per coin per map per 15m cycle
-//   sector_rows  the watch's hourly price / OI / funding per basket coin (Hyperliquid keeps no OI history)
+// The off-server history in Turso (hosted SQLite, free plan), beside the live store (SQLite on the Ample server,
+// src/journal/sqlite-kv.ts). The live store holds the hot window; this keeps 90 days of what no API can give back,
+// and is the one copy that lives off the server:
+//   verdicts  the routine's take / watch / pass, one row per verdict, the full record with its crowd readings
+//             (calibration and the verdict views read these once a verdict leaves the store's 1,000-record doc)
+//   signals   one short row per queued signal: coin, kind, severity, side, mark, the event's facts (the verdict views
+//             grade signals acked without a verdict from these once the live queue has let them go)
+//   docs      one snapshot a UTC day of the key store documents (journal, guard, desk, goals, theses, verdicts), so
+//             a lost server disk can be put back with src/history/restore.ts
+// stop_maps and sector_rows (older layouts) are no longer written or pruned: the server's own stops.db and sectors.db
+// serve every read. The tables stay until dropped by hand.
 // Only appends (INSERT OR IGNORE, so a repeat costs nothing), and a daily prune of rows older than HISTORY_KEEP.
 // Turso bills rows read and written, not bytes, so a big row costs the same as a small one.
 //
@@ -64,10 +69,12 @@ export const isConflict = (e: unknown) => /busy|conflict/i.test(errText(e));
 /** The database won't open a concurrent transaction at all (not MVCC, or concurrent writes switched off). */
 export const isNoConcurrent = (e: unknown) => !isConflict(e) && /concurrent|mvcc/i.test(errText(e));
 
-/** How long history is kept: HISTORY_KEEP, a timeframe (default 365d, 30d to 3y). */
-export const HISTORY_KEEP_DEFAULT_MIN = 365 * 1440;
-export const historyKeepMs = (env: Env) => tfEnv(env, ["HISTORY_KEEP"], HISTORY_KEEP_DEFAULT_MIN, 30 * 1440, 3 * 365 * 1440) * 60_000;
-/** One request's limit. The database is in Ireland and the server in US West; a chunk of stop maps runs to a few hundred KB. */
+/** How long history is kept: HISTORY_KEEP, a timeframe (default 90d, 90d to 3y). The floor is calibration's longest
+ * window (src/verdicts/calibration.ts, CAL_WINDOWS): a shorter keep would starve it. */
+export const HISTORY_KEEP_DEFAULT_MIN = 90 * 1440;
+export const HISTORY_KEEP_MIN_MIN = 90 * 1440;
+export const historyKeepMs = (env: Env) => tfEnv(env, ["HISTORY_KEEP"], HISTORY_KEEP_DEFAULT_MIN, HISTORY_KEEP_MIN_MIN, 3 * 365 * 1440) * 60_000;
+/** One request's limit. The database is in Ireland and the server in US West; a chunk of document snapshots can run to a few hundred KB. */
 export const HISTORY_TIMEOUT_MS = 30_000;
 /** Statements per pipeline request, so one request never carries a whole backfill (100 timed out on the live first fill). */
 export const PIPELINE_CHUNK = 25;
@@ -81,10 +88,8 @@ export const SCHEMA: string[] = [
   "CREATE INDEX IF NOT EXISTS verdicts_at ON verdicts (at_ms)",
   "CREATE TABLE IF NOT EXISTS signals (id TEXT PRIMARY KEY, ts_ms INTEGER NOT NULL, coin TEXT, kind TEXT, severity TEXT, side TEXT, px REAL, text TEXT, facts TEXT)",
   "CREATE INDEX IF NOT EXISTS signals_ts ON signals (ts_ms)",
-  "CREATE TABLE IF NOT EXISTS stop_maps (coin TEXT NOT NULL, map TEXT NOT NULL, ts_ms INTEGER NOT NULL, mark REAL, oi REAL, bucket_bps REAL, cells TEXT, extra TEXT, PRIMARY KEY (coin, map, ts_ms))",
-  "CREATE INDEX IF NOT EXISTS stop_maps_ts ON stop_maps (ts_ms)",
-  "CREATE TABLE IF NOT EXISTS sector_rows (coin TEXT NOT NULL, ts_ms INTEGER NOT NULL, price REAL, oi REAL, funding REAL, PRIMARY KEY (coin, ts_ms))",
-  "CREATE INDEX IF NOT EXISTS sector_rows_ts ON sector_rows (ts_ms)",
+  "CREATE TABLE IF NOT EXISTS docs (key TEXT NOT NULL, at_ms INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (key, at_ms))",
+  "CREATE INDEX IF NOT EXISTS docs_at ON docs (at_ms)",
   "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT, at_ms INTEGER)",
 ];
 
@@ -92,15 +97,17 @@ export const SCHEMA: string[] = [
 const TIMED: Array<[string, string]> = [
   ["verdicts", "at_ms"],
   ["signals", "ts_ms"],
-  ["stop_maps", "ts_ms"],
-  ["sector_rows", "ts_ms"],
+  ["docs", "at_ms"],
 ];
 
-/** A verdict as the history needs it: the record itself (already slim) plus the columns calibration filters on. */
+/** A verdict as the history needs it: the full record (crowd readings included) plus the columns calibration filters on. */
 export type VerdictIn = { id: string; at: string; coin: string; kind: string; verdict: string; side: string; pTarget?: number | null };
 export type SignalIn = { id: string; ts: string; coin: string; kind: string; severity: string; side: string | null; px: number | null; text: string; facts: unknown };
-export type StopMapIn = { coin: string; map: "stops" | "liq"; ts: number; mark: number | null; oi: number | null; bucketBps: number | null; cells: unknown; extra?: unknown };
-export type SectorRowIn = { coin: string; ts: number; price: number; oi: number | null; funding: number | null };
+/** A signal row read back: the columns as written, `facts` parsed (null when absent or unreadable). */
+export type SignalOut = { id: string; ts: string; coin: string; kind: string; severity: string; side: string | null; px: number | null; text: string | null; facts: unknown };
+/** One document snapshot: a store key, when it was taken and its value. */
+export type DocIn = { key: string; at: number; value: unknown };
+export type DocOut = { key: string; at: number; value: unknown };
 
 const cut = (s: string | null | undefined, n = TEXT_MAX) => (s == null ? null : s.length > n ? s.slice(0, n) : s);
 const json = (v: unknown, n = TEXT_MAX * 4) => (v == null ? null : cut(JSON.stringify(v), n));
@@ -114,14 +121,24 @@ export interface History {
   readonly on: boolean;
   verdicts(rows: Array<{ in: VerdictIn; rec: unknown }>): Promise<void>;
   signals(rows: SignalIn[]): Promise<void>;
-  stopMaps(rows: StopMapIn[]): Promise<void>;
-  sectorRows(rows: SectorRowIn[]): Promise<void>;
+  /** Document snapshots (the daily copy of the key store documents). */
+  docs(rows: DocIn[]): Promise<void>;
   /** Verdict records at or after `sinceMs`, newest first ([] when off or on a failed read). */
   verdictsSince(sinceMs: number): Promise<unknown[]>;
+  /** Signal rows at or after `sinceMs`, newest first ([] when off or on a failed read). */
+  signalsSince(sinceMs: number): Promise<SignalOut[]>;
+  /** Snapshots taken: every (key, at) pair, newest first, without values ([] when off or on a failed read). */
+  docsList(): Promise<Array<{ key: string; at: number; bytes: number }>>;
+  /** One key's snapshot: the newest, or the newest at or before `atMs`. Null when none. Throws on a failed read. */
+  docAt(key: string, atMs?: number): Promise<DocOut | null>;
   /** Rows older than the window go, at most once a day. Returns rows dropped (0 when not due). */
   maybePrune(now: number): Promise<number>;
   /** Run `fn` once per database (a `meta` marker), e.g. a backfill. True when it ran. */
   once(key: string, fn: () => Promise<void>): Promise<boolean>;
+  /** Run `fn` at most once per UTC day per database (a `meta` row `key` holding when it last ran), e.g. the document
+   * snapshot. The marker moves only when every write inside `fn` landed, so a failed day is tried again the next hour.
+   * True when it ran and landed. */
+  daily(key: string, now: number, fn: () => Promise<void>): Promise<boolean>;
   /** Rows written and requests made by this process, for the hourly log line. */
   readonly stats: { requests: number; rows: number; failures: number };
 }
@@ -131,15 +148,26 @@ export class OffHistory implements History {
   readonly stats = { requests: 0, rows: 0, failures: 0 };
   async verdicts(_rows: Array<{ in: VerdictIn; rec: unknown }>) {}
   async signals(_rows: SignalIn[]) {}
-  async stopMaps(_rows: StopMapIn[]) {}
-  async sectorRows(_rows: SectorRowIn[]) {}
+  async docs(_rows: DocIn[]) {}
   async verdictsSince(_sinceMs: number): Promise<unknown[]> {
     return [];
+  }
+  async signalsSince(_sinceMs: number): Promise<SignalOut[]> {
+    return [];
+  }
+  async docsList(): Promise<Array<{ key: string; at: number; bytes: number }>> {
+    return [];
+  }
+  async docAt(_key: string, _atMs?: number): Promise<DocOut | null> {
+    return null;
   }
   async maybePrune(_now: number) {
     return 0;
   }
   async once(_key: string, _fn: () => Promise<void>) {
+    return false;
+  }
+  async daily(_key: string, _now: number, _fn: () => Promise<void>) {
     return false;
   }
 }
@@ -151,6 +179,8 @@ export class TursoHistory implements History {
   #lastError = 0;
   #mode: WriteMode = "concurrent";
   #wrote = false;
+  /** The UTC day each daily job last ran or was seen done, so the rest of that day costs no read. */
+  #dailyDone = new Map<string, string>();
   constructor(
     readonly url: string,
     readonly token: string,
@@ -251,29 +281,65 @@ export class TursoHistory implements History {
     );
   }
 
-  stopMaps(rows: StopMapIn[]) {
-    return this.#write(rows.map((m) => ({ sql: "INSERT OR IGNORE INTO stop_maps (coin, map, ts_ms, mark, oi, bucket_bps, cells, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", args: [m.coin, m.map, m.ts, m.mark, m.oi, m.bucketBps, JSON.stringify(m.cells ?? null), m.extra == null ? null : JSON.stringify(m.extra)] })));
+  docs(rows: DocIn[]) {
+    return this.#write(rows.flatMap((d) => (d.value === undefined || d.value === null ? [] : [{ sql: "INSERT OR IGNORE INTO docs (key, at_ms, json) VALUES (?, ?, ?)", args: [d.key, Math.floor(d.at), JSON.stringify(d.value)] }])));
   }
 
-  sectorRows(rows: SectorRowIn[]) {
-    return this.#write(rows.map((r) => ({ sql: "INSERT OR IGNORE INTO sector_rows (coin, ts_ms, price, oi, funding) VALUES (?, ?, ?, ?, ?)", args: [r.coin, r.ts, r.price, r.oi, r.funding] })));
-  }
-
-  async verdictsSince(sinceMs: number): Promise<unknown[]> {
+  /** A read: schema first, rows back, a failure logged and turned into `fallback`. */
+  async #read<T>(stmts: Stmt[], fallback: T, map: (rows: Row[]) => T): Promise<T> {
     try {
       await this.#schema();
-      const rows = await this.run([{ sql: "SELECT rec FROM verdicts WHERE at_ms >= ? ORDER BY at_ms DESC", args: [Math.floor(sinceMs)] }]);
-      return rows.flatMap(([rec]) => {
+      return map(await this.run(stmts));
+    } catch (e) {
+      this.log(`history read failed: ${e instanceof Error ? e.message : String(e)}`);
+      return fallback;
+    }
+  }
+
+  signalsSince(sinceMs: number): Promise<SignalOut[]> {
+    return this.#read([{ sql: "SELECT id, ts_ms, coin, kind, severity, side, px, text, facts FROM signals WHERE ts_ms >= ? ORDER BY ts_ms DESC", args: [Math.floor(sinceMs)] }], [] as SignalOut[], (rows) =>
+      rows.flatMap(([id, ts, coin, kind, severity, side, px, text, facts]) => {
+        if (typeof id !== "string" || typeof ts !== "number") return [];
+        let f: unknown = null;
+        if (typeof facts === "string") {
+          try {
+            f = JSON.parse(facts);
+          } catch {
+            f = null;
+          }
+        }
+        return [{ id, ts: new Date(ts).toISOString(), coin: String(coin ?? ""), kind: String(kind ?? ""), severity: String(severity ?? ""), side: typeof side === "string" ? side : null, px: typeof px === "number" ? px : null, text: typeof text === "string" ? text : null, facts: f }];
+      }),
+    );
+  }
+
+  docsList(): Promise<Array<{ key: string; at: number; bytes: number }>> {
+    return this.#read([{ sql: "SELECT key, at_ms, LENGTH(json) FROM docs ORDER BY at_ms DESC, key" }], [] as Array<{ key: string; at: number; bytes: number }>, (rows) =>
+      rows.flatMap(([key, at, bytes]) => (typeof key === "string" && typeof at === "number" ? [{ key, at, bytes: typeof bytes === "number" ? bytes : 0 }] : [])),
+    );
+  }
+
+  async docAt(key: string, atMs?: number): Promise<DocOut | null> {
+    await this.#schema();
+    const [row] = await this.run([
+      atMs == null
+        ? { sql: "SELECT key, at_ms, json FROM docs WHERE key = ? ORDER BY at_ms DESC LIMIT 1", args: [key] }
+        : { sql: "SELECT key, at_ms, json FROM docs WHERE key = ? AND at_ms <= ? ORDER BY at_ms DESC LIMIT 1", args: [key, Math.floor(atMs)] },
+    ]);
+    if (!row || typeof row[2] !== "string" || typeof row[1] !== "number") return null;
+    return { key, at: row[1], value: JSON.parse(row[2]) as unknown };
+  }
+
+  verdictsSince(sinceMs: number): Promise<unknown[]> {
+    return this.#read([{ sql: "SELECT rec FROM verdicts WHERE at_ms >= ? ORDER BY at_ms DESC", args: [Math.floor(sinceMs)] }], [] as unknown[], (rows) =>
+      rows.flatMap(([rec]) => {
         try {
           return typeof rec === "string" ? [JSON.parse(rec) as unknown] : [];
         } catch {
           return [];
         }
-      });
-    } catch (e) {
-      this.log(`history read failed: ${e instanceof Error ? e.message : String(e)}`);
-      return [];
-    }
+      }),
+    );
   }
 
   async maybePrune(now: number): Promise<number> {
@@ -309,7 +375,32 @@ export class TursoHistory implements History {
       return false;
     }
   }
+
+  async daily(key: string, now: number, fn: () => Promise<void>): Promise<boolean> {
+    const day = utcDay(now);
+    if (this.#dailyDone.get(key) === day) return false;
+    try {
+      await this.#schema();
+      const [last] = await this.run([{ sql: "SELECT at_ms FROM meta WHERE key = ?", args: [key] }]);
+      if (last && typeof last[0] === "number" && utcDay(last[0]) === day) {
+        this.#dailyDone.set(key, day);
+        return false;
+      }
+      const failed = this.stats.failures;
+      await fn();
+      if (this.stats.failures > failed) throw new Error(`${this.stats.failures - failed} write(s) failed; will retry`);
+      await this.run([{ sql: "INSERT INTO meta (key, value, at_ms) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, at_ms = excluded.at_ms", args: [key, new Date(now).toISOString(), Math.floor(now)] }]);
+      this.#dailyDone.set(key, day);
+      return true;
+    } catch (e) {
+      this.log(`history ${key} failed: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
+  }
 }
+
+/** The UTC day of a time, YYYY-MM-DD. */
+export const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 export function historyFromEnv(env: Env, o: { client?: SqlClient; log?: (m: string) => void } = {}): History {
   const url = env.TURSO_DATABASE_URL?.trim();
