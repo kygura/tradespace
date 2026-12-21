@@ -80,9 +80,13 @@ DESK_DECIDER = "routine"
 #                  the firm, his own resting orders are never touched.
 # PROPR_GUARD      the account guard (src/guard/propr-guard.ts): "dry" (default) records what it would close, "live"
 #                  closes trades that break his limits (reduce-only, independent of TRADING_ENABLED), "off" stops it.
+# PROPR_GUARD_UPKEEP  order upkeep in the guard (src/guard/upkeep.ts): "off" (default) closes a trade over its risk
+#                  cap; "on" closes only one beyond saving, moves the stop closer on the rest so the loss fits, and has
+#                  the tradespace routine answer keep or close. Acts only as far as PROPR_GUARD allows (dry records).
 # PROPR_KILL       emergency stop, not set here: "true" refuses every new entry, dry runs included.
 TRADING_ENABLED = "false"
 PROPR_GUARD = "dry"
+PROPR_GUARD_UPKEEP = "off"
 RADAR_INTERVAL_SEC = "300"
 RADAR_TZ = "Atlantic/Canary"
 RADAR_QUIET = "23:00-09:00"
