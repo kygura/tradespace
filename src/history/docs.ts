@@ -1,0 +1,91 @@
+// The daily copy of the key store documents into the off-server history (src/history/turso.ts, table `docs`), so a
+// lost server disk can be put back with src/history/restore.ts. The server's hourly upkeep calls snapshotDocs; it
+// writes at most once per UTC day (History.daily). One row per key per day, the value as the store holds it:
+//   journal, journal:meta, guard:propr, desk:settings, desk:frame:htf, desk:frame:ltf    plain values
+//   desk:inbox, goal:index, goal:d:<id>, thesis:index, thesis:s:<subject>, signals:verdicts   versioned (the value)
+//   desk:setups                                                                          a list, newest first
+// Every goal:d:<id> named in goal:index and every thesis:s:<subject> named in thesis:index goes too. A key the store
+// does not hold is skipped. signals:verdicts is the slim document; the verdicts table keeps every record whole.
+import type { Kv } from "../journal/store.ts";
+import { GOAL_INDEX_KEY, goalKey } from "../goals/store.ts";
+import { INDEX_KEY as THESIS_INDEX_KEY } from "../thesis/store.ts";
+import { VERDICT_KEY } from "../verdicts/record.ts";
+import { SETUPS_KEY, SETUPS_MAX } from "../desk/setups.ts";
+import { INBOX_KEY } from "../desk/inbox-store.ts";
+import { DESK_SETTINGS_KEY } from "../feed.ts";
+import { frameKey } from "../desk/frames.ts";
+import type { DocIn, History } from "./turso.ts";
+
+export type DocKind = "plain" | "versioned" | "list";
+
+/** The fixed keys and how the store holds each. */
+export const DOC_KEYS: ReadonlyArray<{ key: string; kind: DocKind }> = [
+  { key: "journal", kind: "plain" },
+  { key: "journal:meta", kind: "plain" },
+  { key: "guard:propr", kind: "plain" }, // GUARD_KEY (src/guard/propr-guard.ts), not imported: it pulls the order path in
+  { key: INBOX_KEY, kind: "versioned" },
+  { key: SETUPS_KEY, kind: "list" },
+  { key: DESK_SETTINGS_KEY, kind: "plain" },
+  { key: frameKey("htf"), kind: "plain" },
+  { key: frameKey("ltf"), kind: "plain" },
+  { key: GOAL_INDEX_KEY, kind: "versioned" },
+  { key: THESIS_INDEX_KEY, kind: "versioned" },
+  { key: VERDICT_KEY, kind: "versioned" },
+];
+
+/** The meta row that gates the snapshot to once a UTC day. */
+export const DOCS_DAILY_KEY = "docs";
+
+/** How a key is held in the store: the fixed keys by the table above, goal and thesis documents versioned. Null for a
+ * key this snapshot never takes (the restore refuses it). */
+export function docKind(key: string): DocKind | null {
+  const fixed = DOC_KEYS.find((d) => d.key === key);
+  if (fixed) return fixed.kind;
+  if (key.startsWith("goal:d:") || key.startsWith("thesis:s:")) return "versioned";
+  return null;
+}
+
+/** One key's value as the store holds it, or null when absent (an empty list counts as absent). */
+export async function readDoc(kv: Kv, key: string, kind: DocKind): Promise<unknown> {
+  if (kind === "versioned") return (await kv.getVersioned(key)).value ?? null;
+  if (kind === "list") {
+    const items = await kv.list(key, SETUPS_MAX);
+    return items.length ? items : null;
+  }
+  return (await kv.get(key)) ?? null;
+}
+
+/** Every key a snapshot takes now: the fixed ones, the goals goal:index names and the subjects thesis:index names. */
+export async function docKeys(kv: Kv): Promise<Array<{ key: string; kind: DocKind; value?: unknown }>> {
+  const out: Array<{ key: string; kind: DocKind; value?: unknown }> = [];
+  for (const d of DOC_KEYS) out.push({ ...d, value: await readDoc(kv, d.key, d.kind) });
+  const goals = (out.find((d) => d.key === GOAL_INDEX_KEY)?.value as { goals?: Array<{ id?: unknown }> } | null)?.goals;
+  if (Array.isArray(goals)) for (const g of goals) if (typeof g?.id === "string" && g.id) out.push({ key: goalKey(g.id), kind: "versioned" });
+  const subjects = (out.find((d) => d.key === THESIS_INDEX_KEY)?.value as { subjects?: Record<string, unknown> } | null)?.subjects;
+  if (subjects && typeof subjects === "object") for (const id of Object.keys(subjects)) out.push({ key: `thesis:s:${id}`, kind: "versioned" });
+  return out;
+}
+
+/** The snapshot rows for `now`: every key the store holds, absent ones skipped. */
+export async function collectDocs(kv: Kv, now: number): Promise<DocIn[]> {
+  const rows: DocIn[] = [];
+  for (const d of await docKeys(kv)) {
+    const value = "value" in d ? d.value : await readDoc(kv, d.key, d.kind);
+    if (value != null) rows.push({ key: d.key, at: now, value });
+  }
+  return rows;
+}
+
+/** Writes today's snapshot if none landed yet today. Returns the keys written (null when not due, off or failed). */
+export async function snapshotDocs(h: History, kv: Kv, now: number, log: (m: string) => void = () => {}): Promise<string[] | null> {
+  if (!h.on) return null;
+  let keys: string[] = [];
+  const ran = await h.daily(DOCS_DAILY_KEY, now, async () => {
+    const rows = await collectDocs(kv, now);
+    keys = rows.map((r) => r.key);
+    await h.docs(rows);
+  });
+  if (!ran) return null;
+  log(`history: daily snapshot of ${keys.length} store document(s)`);
+  return keys;
+}

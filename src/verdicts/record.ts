@@ -251,9 +251,11 @@ export async function recordVerdicts(kv: Kv, recs: VerdictRecord[], at: string, 
       if (gone.length) await kv.hdel(VERDICT_SRC_KEY, gone).catch(() => {});
       const takes = recs.filter((x) => x.verdict === "take" && r.recorded.includes(x.id)).map((x) => x.id);
       if (takes.length) await markTakes(kv, takes, at).catch(() => {});
-      // The year of history (src/history/turso.ts): each verdict once, slim. A no-op without Turso; never throws.
+      // The off-server history (src/history/turso.ts): each verdict once, the full record with its crowd readings, so
+      // its provenance survives once the cap pushes it out of the document (and its readings out of VERDICT_SRC_KEY).
+      // A no-op without Turso; never throws.
       const fresh = new Set(r.recorded);
-      await history().verdicts(items.filter((x) => fresh.has(x.id)).map((x) => ({ in: { id: x.id, at: x.at, coin: x.coin, kind: x.kind, verdict: x.verdict, side: x.side, pTarget: x.pTarget ?? null }, rec: x })));
+      await history().verdicts(r.doc.items.filter((x) => fresh.has(x.id)).map((x) => ({ in: { id: x.id, at: x.at, coin: x.coin, kind: x.kind, verdict: x.verdict, side: x.side, pTarget: x.pTarget ?? null }, rec: x })));
       return { recorded: r.recorded, already: r.already };
     }
   }

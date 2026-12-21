@@ -25,10 +25,6 @@ import type { Cluster, MeasuredLiq } from "../watch/types.ts";
 import { bucketStops, coverage, parseClearinghouse, parseStopOrders, rankCandidates, walletsToPoll, type StopOrder } from "./crawl.ts";
 import { aggregateLiq, liqCoverage } from "./liqmap.ts";
 import { StopStore, type LiqSnapshot, type Snapshot } from "./store.ts";
-import { history } from "../history/turso.ts";
-
-/** A liquidation map's fields beyond the common ones, for the history row. */
-const liqExtra = ({ coin: _c, ts: _t, mark: _m, oi: _o, bucketBps: _b, cells: _x, ...rest }: LiqSnapshot) => rest;
 
 type Env = Record<string, string | undefined>;
 
@@ -273,11 +269,7 @@ export function createStops(d: StopsDeps) {
     // The measured liquidation map first: it needs only what the crawler already holds, so an order pass that fails
     // later still leaves it in SQLite and with the watch.
     const liqSnaps = liqSnapshotsOf(positions, ctxs, now());
-    if (liqSnaps.length) {
-      store.saveLiqSnapshots(liqSnaps);
-      // The year of history (src/history/turso.ts); never throws, a no-op without Turso.
-      void history().stopMaps(liqSnaps.map((x) => ({ coin: x.coin, map: "liq" as const, ts: x.ts, mark: x.mark, oi: x.oi, bucketBps: x.bucketBps, cells: x.cells, extra: liqExtra(x) })));
-    }
+    if (liqSnaps.length) store.saveLiqSnapshots(liqSnaps);
     const liq = liqLatestOf(liqSnaps);
     if (liq.length) d.onLiq?.(liq);
     const wallets = walletsToPoll(positions, coins, cfg.wallets);
@@ -323,10 +315,7 @@ export function createStops(d: StopsDeps) {
       );
       return [{ coin: c.coin, ts, mark: c.mark, oi: c.oi, bucketBps: BUCKET_BPS, cells, wallets: p.n, stopWalletsUsd: p.usd, trackedUsd: tracked.get(c.coin) ?? 0 }];
     });
-    if (snaps.length) {
-      store.saveSnapshots(snaps);
-      void history().stopMaps(snaps.map((x) => ({ coin: x.coin, map: "stops" as const, ts: x.ts, mark: x.mark, oi: x.oi, bucketBps: x.bucketBps, cells: x.cells, extra: { wallets: x.wallets, stopWalletsUsd: x.stopWalletsUsd, trackedUsd: x.trackedUsd } })));
-    }
+    if (snaps.length) store.saveSnapshots(snaps);
     counts.cycles++;
     if (d.kv && (snaps.length || liq.length)) {
       const latest: StopsLatest = {
