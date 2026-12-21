@@ -139,7 +139,7 @@ describe("ledger seeded from the firm's last read", () => {
     setBalance("breakout-10k-pro", 9683.66, 9714.5, c, 9750, firm);
     const accounts = c.accounts.map((a) => (a.id === "breakout-10k-pro" ? { ...a, lastRead: { balance: 9683.66, equity: 9720, dayStartBalance: 9683.66, readAt: new Date(now + 60_000).toISOString() } } : a));
     const s = loadState("breakout-10k-pro", { ...c, accounts, now: () => now + 120_000 });
-    expect([s.equity, s.dayStartBalance, s.firm]).toEqual([9720, 9750, firm]);
+    expect([s.equity, s.dayStartBalance, s.firm]).toEqual([9720, 9750, { ...firm, readAt: new Date(now).toISOString() }]);
   });
 
   test("lastRead parsing: equity and day start default to the balance; a bad date fails loudly", () => {

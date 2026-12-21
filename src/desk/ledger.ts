@@ -71,7 +71,7 @@ let marksEveryMs: number | null = null;
 const marksEvery = () => (marksEveryMs ??= tfEnv(process.env, ["DESK_LEDGER_MIRROR_EVERY"], LEDGER_MIRROR_MARKS_DEFAULT_MIN, 1, 60) * 60_000);
 /** What a mirror write last sent, per store and account: the state without the mark-driven fields, and when. */
 const mirrored = new WeakMap<Kv, Map<string, { sig: string; at: number }>>();
-const substance = (s: LedgerState) => JSON.stringify({ ...s, equity: 0, highWater: 0, updatedAt: "", firm: s.firm && { ...s.firm, openRiskUsd: s.firm.openRiskUsd == null ? null : 0 } });
+const substance = (s: LedgerState) => JSON.stringify({ ...s, equity: 0, highWater: 0, updatedAt: "", firm: s.firm && { ...s.firm, readAt: "", openRiskUsd: s.firm.openRiskUsd == null ? null : 0 } });
 
 /** Mirror one save to the store unless only the marks moved since the last write, and that was under marksEvery ago.
  * The store's copy is read for display (balances.ts) and to restore a lost disk (src/server/mirror.ts hydrateLedger):
@@ -292,8 +292,20 @@ export function setBalance(accountId: string, balance: number, equity?: number, 
   s.balance = balance;
   s.equity = equity ?? balance + open;
   if (dayStartBalance != null) s.dayStartBalance = dayStartBalance;
-  if (firm) s.firm = firm;
+  if (firm) {
+    s.firm = { ...firm, readAt: iso(nowOf(c)) };
+    delete s.firmUnread;
+  }
   touch(s, nowOf(c));
+  return save(c, s);
+}
+
+/** The firm's API could not be read: say so on the state (once, `since` the first failure) and keep the last good book.
+ * The figures' own stamp (updatedAt) does not move: nothing new was read. */
+export function noteFirmUnread(accountId: string, why: string, c: LedgerCtx = {}): LedgerState {
+  const s = loadState(accountId, c);
+  if (s.firmUnread) return s;
+  s.firmUnread = { since: iso(nowOf(c)), why: why.slice(0, 160) };
   return save(c, s);
 }
 

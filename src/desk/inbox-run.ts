@@ -195,7 +195,7 @@ export function accountViews(ctx: DeskCtx, mids: Record<string, number>): Accoun
       id: a.id, label: a.label, platform: a.platform, broker: a.broker, enabled: a.enabled,
       balance: s?.balance ?? null, equity: s?.equity ?? null,
       room: rm ? { dailyUsd: rm.dailyUsd, floorUsd: rm.floorUsd, toTargetUsd: rm.toTargetUsd, binding: rm.binding } : null,
-      openPositions: s?.positions.length ?? 0, pendingTickets: s?.pending.filter((t) => t.status === "sent").length ?? 0,
+      openPositions: (s?.firm?.positions ?? s?.positions)?.length ?? 0, pendingTickets: s?.pending.filter((t) => t.status === "sent").length ?? 0,
     };
   });
 }

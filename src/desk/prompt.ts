@@ -25,10 +25,28 @@ export function rulesText(accounts: DeskAccount[]): string {
     .join("\n");
 }
 
+const OF = { new: "opens a new position if filled", entry: "belongs to the resting entry, not live until it fills", position: "protects or closes the held position: leave it", none: "no matching position or entry found at Propr" } as const;
+
+/** What the account holds at Propr, trades placed by hand included. A failed or missing read says so: it never reads as
+ * a flat book. */
+function firmLines(s: AccountState, marks: Record<string, number>): string[] {
+  const f = s.firm, bad = s.firmUnread;
+  const unread = bad ? [`  PROPR NOT READ since ${bad.since.slice(0, 16)}Z (${bad.why}): positions and orders there are UNKNOWN, do not assume the account is flat${f ? "; the last good read follows" : ""}`] : [];
+  if (!f) return bad ? unread : ["  PROPR NOT READ yet: positions and orders there are UNKNOWN, do not assume the account is flat"];
+  const at = f.readAt ? ` (read ${f.readAt.slice(0, 16)}Z)` : "";
+  const held = f.positions.map((p) => {
+    const m = marks[p.coin];
+    const upnl = m == null || p.entry == null || p.qty == null ? "?" : usd((p.side === "long" ? 1 : -1) * (m - p.entry) * p.qty);
+    return `  HELD AT PROPR ${p.side} ${p.qty ?? "?"} ${p.coin} @${p.entry == null ? "?" : px(p.entry)} stop ${p.stop === undefined ? "?" : p.stop === null ? "NONE for the full size" : px(p.stop)} mark ${m == null ? "?" : px(m)} uPnL ${upnl}${at}`;
+  });
+  const orders = (f.orders ?? []).map((o) => `  ORDER AT PROPR ${o.kind} ${o.side} ${o.qty || "full size"} ${o.coin} at ${o.price == null ? "market" : px(o.price)}: ${OF[o.of]}`);
+  return [...unread, ...(held.length ? held : [`  no positions at Propr${at}`]), ...orders];
+}
+
 /** Live numbers per account: equity at the marks, room under the daily limit and the floor, positions and open tickets. */
 export function roomText(accounts: DeskAccount[], states: AccountState[], marks: Record<string, number>, now: number): string {
   return accounts
-    .filter((a) => a.enabled || states.some((s) => s.accountId === a.id && (s.positions.length || s.pending.length)))
+    .filter((a) => a.enabled || states.some((s) => s.accountId === a.id && (s.positions.length || s.pending.length || s.firm?.positions.length)))
     .map((a) => {
       const s = states.find((x) => x.accountId === a.id);
       if (!s) return `${a.id}: no state yet`;
@@ -47,7 +65,8 @@ export function roomText(accounts: DeskAccount[], states: AccountState[], marks:
       });
       return [
         `${a.id}${a.enabled ? "" : " (disabled)"}: balance ${usd(s.balance)} equity ${usd(eq)} day start ${usd(s.dayStartBalance)} | room daily ${usd(rm.dailyUsd)} floor ${usd(rm.floorUsd)} (floor at ${usd(floorLevel(a, s))})${rm.toTargetUsd == null ? "" : ` to target ${usd(rm.toTargetUsd)}`} | binding ${rm.binding} | reset in ${Math.round((nextReset - now) / 60_000)}m`,
-        ...(pos.length ? pos : ["  no positions"]),
+        ...(a.platform === "propr" ? firmLines(s, marks) : []),
+        ...(pos.length || a.platform === "propr" ? pos : ["  no positions"]),
         ...tix,
         ...rm.warnings.map((w) => `  ! ${w}`),
       ].join("\n");
