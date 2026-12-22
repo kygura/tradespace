@@ -4,7 +4,7 @@
   "status": "open",
   "horizon": "short",
   "outcome": "Coinbase's BTC custody wallet rotations (from Dec 16, target done around Jan 19) produce large on-chain transfers that the market reads as selling, and BTC trades lower into Dec 30.",
-  "odds": 0.16,
+  "odds": 0.13,
   "expectedBy": "2026-12-30",
   "assets": [
     {
@@ -464,6 +464,11 @@
       "at": "2026-12-22T19:50:00Z",
       "odds": 0.16,
       "note": "Wire 19:05Z-19:25Z: Zacks, post-quantum cryptography gains urgency, 3 stocks to benefit (equity stock-picking piece, same series as Zacks PQC lists since Feb); Cointribune, quantum could split Bitcoin into two rival chains (fork commentary in the Krueger vein, no new capability). No attack on deployed keys, no Coinbase-tagged transfer: not a tell. pricedIn BTC +0.01%, OI -0.58% since 19Z; BTC 45,293 (HL). Odds kept."
+    },
+    {
+      "at": "2026-12-22T21:15:00Z",
+      "odds": 0.13,
+      "note": "21:10Z wire_shock wake: Bitcoin Magazine 21:07Z, Claude publishes notes reviewing Bitcoin's proposed quantum upgrade (BIP-360 P2MR line; commentary, follows Anthropic's Dec 8 policy and Dec lattice paper, not a tell). Tape went the other way: BTC 47,362 (HL), +5.5% 24h, 20Z bar +3.6% to 47,087 high, 21Z 47,394; ZEC +22% 24h on the post-quantum rotation. No Coinbase transfer tell found. BTC now 0.8% under the 47.7-48.3K short pocket; odds cut 0.16 to 0.13."
     }
   ]
 }
