@@ -419,6 +419,11 @@
       "at": "2026-12-22T11:05:00Z",
       "odds": 0.16,
       "note": "Wire 10:33Z (SMBtech via Google News): year-end roundup, \"Record Hack, Quantum Proofing And Tokenised Securities Round-Out Crypto's 2026\". One search: no new exploit or attack found; a retrospective piece recycling the year's hack totals and the post-quantum work already logged here. Not a Coinbase-tagged transfer: not a tell. pricedIn BTC +0.53%, OI +0.35% since 10Z; BTC 45,627 (HL). Odds kept."
+    },
+    {
+      "at": "2026-12-22T11:40:00Z",
+      "note": "Wire 11:19Z (WEEX via Google News): Lightning Labs CTO drafts post-quantum encryption for Lightning nodes. A defensive engineering proposal (the CTO's zk-STARK/Taproot commitment work on the dev list, alongside the Sep 12 PQLN preprint), no attack, no custody move. pricedIn BTC -0.25%, OI -0.08% since 11Z: nothing priced. Not a tell; odds kept.",
+      "odds": 0.16
     }
   ]
 }
