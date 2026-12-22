@@ -379,6 +379,11 @@
       "at": "2026-12-22T04:20:00Z",
       "odds": 0.16,
       "note": "Wire 04:03Z (bloomingbit via Google News): \"Coinbase Says 92% of Custodied Bitcoin Is Protected Against Quantum Threats, Targets Jan. 19 Completion\". One search: the Jan 19 2027 target and the warning about large transfers between known Coinbase wallets match the Dec roadmap (Benzinga, CryptoBriefing); the 92% figure is not in a primary source found, coverage says \"most\" coins sit at addresses with undisclosed public keys. A progress recap on schedule, no delay, no Coinbase-tagged transfer, so not a new tell. pricedIn BTC -0.08% px, +2.17% OI since 04Z; BTC 45,811 (HL). Odds kept."
+    },
+    {
+      "at": "2026-12-22T05:35:00Z",
+      "odds": 0.16,
+      "note": "Wire 04:45Z (The Block via Google News): 'Strategy's Saylor warns against rushing Bitcoin's quantum upgrade, Ethereum OG moves $152 million'. One search: a newsletter roundup; Saylor's caution on hasty protocol changes matches his Dec comments (Cointelegraph, The Block Dec 10); the $152M Ethereum transfer not found in a primary source. No attack, no Coinbase-tagged transfer, so not a tell. pricedIn not read (no agent key this run); BTC 45,231 (HL), -0.8% 24h, HL funding about +11% APR. Odds kept."
     }
   ]
 }
