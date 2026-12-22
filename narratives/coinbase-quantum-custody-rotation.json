@@ -424,6 +424,11 @@
       "at": "2026-12-22T11:40:00Z",
       "note": "Wire 11:19Z (WEEX via Google News): Lightning Labs CTO drafts post-quantum encryption for Lightning nodes. A defensive engineering proposal (the CTO's zk-STARK/Taproot commitment work on the dev list, alongside the Sep 12 PQLN preprint), no attack, no custody move. pricedIn BTC -0.25%, OI -0.08% since 11Z: nothing priced. Not a tell; odds kept.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-22T14:08:00Z",
+      "odds": 0.16,
+      "note": "Wire 13:28Z-13:57Z: Quantum X Labs 'first live hardware test of QEEP' (StreetInsider) traces to its Dec 7 key-integrity product release, no attack on any signature scheme; US commission urging faster quantum-safe migration is policy; Binance '$6.3B hack' headline recycles the Oct 29 theft (withdrawals reopened Nov 26); Schiff on Strategy is commentary. No Coinbase-tagged transfer: not a tell. pricedIn BTC -0.1%, OI -1.74% since 13Z; BTC 45,266 (HL). Odds kept."
     }
   ]
 }
