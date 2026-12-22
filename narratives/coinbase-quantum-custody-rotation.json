@@ -399,6 +399,11 @@
       "at": "2026-12-22T07:30:00Z",
       "note": "Wire 07:02Z (Cryptonews via Google News): Coinbase says 92% of stored bitcoin resists quantum attacks. One search found no primary source for 92%; CryptoBriefing reports CFO Alesia Haas saying most custody BTC sits in wallets with unexposed public keys, target 100% by Jan 19, 2027. Reassurance on the rotation, no Coinbase-tagged transfer read as selling, so not a tell. BTC 44,861 (HL), pricedIn +0.05%, OI +0.02% since 07Z: nothing priced. Odds unchanged.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-22T08:30:00Z",
+      "odds": 0.16,
+      "note": "Wire 08:08Z (Crypto News via Google News, a token promo): 'JPMorgan flags record Bitcoin shorts on quantum fears'. One search: the JPMorgan note is dated Dec 16 (Panigirtzoglou; record IBIT short interest, sharpest CME positioning drop), covered by The Block on Dec 17. Six days old, recycled, and about positioning, not a Coinbase-tagged transfer: not a tell. pricedIn BTC -0.03% price, +0.09% OI since 08Z; BTC 45,100 (HL). Odds kept."
     }
   ]
 }
