@@ -384,6 +384,11 @@
       "at": "2026-12-22T05:35:00Z",
       "odds": 0.16,
       "note": "Wire 04:45Z (The Block via Google News): 'Strategy's Saylor warns against rushing Bitcoin's quantum upgrade, Ethereum OG moves $152 million'. One search: a newsletter roundup; Saylor's caution on hasty protocol changes matches his Dec comments (Cointelegraph, The Block Dec 10); the $152M Ethereum transfer not found in a primary source. No attack, no Coinbase-tagged transfer, so not a tell. pricedIn not read (no agent key this run); BTC 45,231 (HL), -0.8% 24h, HL funding about +11% APR. Odds kept."
+    },
+    {
+      "at": "2026-12-22T05:55:00Z",
+      "odds": 0.16,
+      "note": "Wire 05:44Z (Quantum Zeitgeist via Google News): 'Patero Offers Fixed-price Assessment For Quantum Cryptographic Exposure'. One search found no primary source; a vendor's PQC consulting offer, not an attack, not a Coinbase-tagged transfer, so not a tell. BTC fell 45,634 to 44,710 (HL) in the 05:15-05:45 bars with an OI drop and OKX long liquidations on ETH; the drop began before this headline and no news cause was found, so not attributed to it. pricedIn not read (no agent key this run). Odds kept."
     }
   ]
 }
