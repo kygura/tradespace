@@ -414,6 +414,11 @@
       "at": "2026-12-22T09:58:00Z",
       "odds": 0.16,
       "note": "Wire 09:47Z (The 420.in via Google News): 'AI and Quantum Computing Pose Growing Threat to Encryption Security, EY Warns'. One search: EY's insight piece (ai-joins-quantum-as-a-cryptography-and-cyber-threat) is consulting commentary tied to its 2026 Global Cybersecurity Leadership Insights study, harvest-now-decrypt-later and crypto-agility advice, no new attack and no date on the piece. Second headline (iPhone exploit kits stealing crypto, Help Net Security) is targeted malware, not an exchange or protocol break. Not a Coinbase-tagged transfer: not a tell. pricedIn BTC -0.34%, OI -0.44% since 09Z; BTC 45,394 (HL). Odds kept."
+    },
+    {
+      "at": "2026-12-22T11:05:00Z",
+      "odds": 0.16,
+      "note": "Wire 10:33Z (SMBtech via Google News): year-end roundup, \"Record Hack, Quantum Proofing And Tokenised Securities Round-Out Crypto's 2026\". One search: no new exploit or attack found; a retrospective piece recycling the year's hack totals and the post-quantum work already logged here. Not a Coinbase-tagged transfer: not a tell. pricedIn BTC +0.53%, OI +0.35% since 10Z; BTC 45,627 (HL). Odds kept."
     }
   ]
 }
