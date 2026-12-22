@@ -374,6 +374,11 @@
       "at": "2026-12-22T01:55:00Z",
       "odds": 0.16,
       "note": "Wire 01:24Z (cwibc.co.id via Google News): 'Meta Accelerates Post Quantum Cryptography Migration by 2027'. One search: Meta's dated source is its Apr 16 2026 engineering post (a multi-year PQC migration framework); no 2027 deadline found in a primary source. Corporate PQC commentary, not an attack, not a Coinbase-tagged transfer, so not a tell. pricedIn BTC +0.16% px, -0.17% OI since 01Z; BTC 45,071 (HL). Odds kept."
+    },
+    {
+      "at": "2026-12-22T04:20:00Z",
+      "odds": 0.16,
+      "note": "Wire 04:03Z (bloomingbit via Google News): \"Coinbase Says 92% of Custodied Bitcoin Is Protected Against Quantum Threats, Targets Jan. 19 Completion\". One search: the Jan 19 2027 target and the warning about large transfers between known Coinbase wallets match the Dec roadmap (Benzinga, CryptoBriefing); the 92% figure is not in a primary source found, coverage says \"most\" coins sit at addresses with undisclosed public keys. A progress recap on schedule, no delay, no Coinbase-tagged transfer, so not a new tell. pricedIn BTC -0.08% px, +2.17% OI since 04Z; BTC 45,811 (HL). Odds kept."
     }
   ]
 }
