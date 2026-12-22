@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "LIT trades under 1.80 (the 4h range low) at any point before Dec 31 2026 as the one-year team and investor lockup ends",
   "expectedBy": "2026-12-31",
-  "odds": 0.1,
+  "odds": 0.15,
   "assets": [
     {
       "symbol": "LIT",
@@ -159,6 +159,11 @@
       "at": "2026-12-20T03:30:00Z",
       "note": "2026-12-20 03:30 UTC radar wake: LIT 2.583 (HL), 43% over the 1.80 line with 10 days left; HL funding +11% APR, normalised with the majors (an against-tell), OI $68M, HL 24h volume about $5M. A 30% drop into the Dec 30 unlock is still possible on thin books but less likely; odds cut.",
       "odds": 0.1
+    },
+    {
+      "at": "2026-12-22T19:15:00Z",
+      "note": "19:00Z range_break wake: LIT 2.1705 (HL), two 1h closes under the 24h low (2.194, 2.176), -10% 24h, -16% from 2.58 on Dec 20; 21% over the 1.80 line. Trap score 7 (spot-led selloff), HL funding +11% APR level with Binance/Bybit/OKX, OI +0.8% 24h: longs not adding, no hedging tell. Tokenomist (July 2026) puts the cliff end at Dec 27, Coinlaunch at Dec 30 (about 13.9M LIT first tranche); date unconfirmed by Lighter. HL 24h volume about $8.9M. The path toward 1.80 shortened; odds 0.10 to 0.15.",
+      "odds": 0.15
     }
   ]
 }
