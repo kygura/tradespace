@@ -409,6 +409,11 @@
       "at": "2026-12-22T09:25:00Z",
       "note": "Wire 09:01Z (Crypto Briefing via Google News): Anthropic says Claude found a faster theoretical quantum attack on post-quantum encryption. Two searches: the four lattice papers came out Nov 30 (The Hacker News, eSecurityPlanet Dec 1); the Cryptography Incident Review Group calls the ML-KEM/ML-DSA attack galactic (far beyond 2^1000 quantum ops), no threat to bitcoin's keys today. Recycled, not a Coinbase-tagged transfer, so not a tell. pricedIn BTC +0.17%, OI +0.2% since 09Z; BTC 45,627 (HL). Odds unchanged.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-22T09:58:00Z",
+      "odds": 0.16,
+      "note": "Wire 09:47Z (The 420.in via Google News): 'AI and Quantum Computing Pose Growing Threat to Encryption Security, EY Warns'. One search: EY's insight piece (ai-joins-quantum-as-a-cryptography-and-cyber-threat) is consulting commentary tied to its 2026 Global Cybersecurity Leadership Insights study, harvest-now-decrypt-later and crypto-agility advice, no new attack and no date on the piece. Second headline (iPhone exploit kits stealing crypto, Help Net Security) is targeted malware, not an exchange or protocol break. Not a Coinbase-tagged transfer: not a tell. pricedIn BTC -0.34%, OI -0.44% since 09Z; BTC 45,394 (HL). Odds kept."
     }
   ]
 }
