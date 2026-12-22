@@ -449,6 +449,11 @@
       "at": "2026-12-22T18:05:00Z",
       "odds": 0.16,
       "note": "Wire 17:37Z: Yahoo Finance, D-Wave CEO says quantum could break todays encryption in 5 to 7 years. Recycled CEO commentary: Baratz has framed 5 to 7 years as useful quantum in general (Sherwood), D-Wave own letter puts gate-model 7 to 15 years out; no new capability, no attack, no Coinbase-tagged transfer: not a tell. pricedIn BTC -0.66%, OI +2.03% since 17Z, the 17Z leg to 44,919 started before the headline; BTC 45,063 (HL). Odds kept."
+    },
+    {
+      "at": "2026-12-22T18:35:00Z",
+      "odds": 0.16,
+      "note": "Wire 17:58Z-18:26Z: Quantum Zeitgeist, Danish QKD link runs two days with a finite-key security proof; BSV plans an open-source post-quantum wallet by 31 Mar 2027; Alloc Init EPOQUE quantum-resistant privacy paper. Defensive quantum crypto and roadmap news, no attack on deployed keys, no Coinbase-tagged transfer; search found no primary source for the Danish link: not a tell. pricedIn BTC +0.35%, OI -0.37% since 18Z; BTC 45,192 (HL). Odds kept."
     }
   ]
 }
