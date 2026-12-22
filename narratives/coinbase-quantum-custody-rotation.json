@@ -454,6 +454,11 @@
       "at": "2026-12-22T18:35:00Z",
       "odds": 0.16,
       "note": "Wire 17:58Z-18:26Z: Quantum Zeitgeist, Danish QKD link runs two days with a finite-key security proof; BSV plans an open-source post-quantum wallet by 31 Mar 2027; Alloc Init EPOQUE quantum-resistant privacy paper. Defensive quantum crypto and roadmap news, no attack on deployed keys, no Coinbase-tagged transfer; search found no primary source for the Danish link: not a tell. pricedIn BTC +0.35%, OI -0.37% since 18Z; BTC 45,192 (HL). Odds kept."
+    },
+    {
+      "at": "2026-12-22T19:30:00Z",
+      "odds": 0.16,
+      "note": "Wire 18:56Z: ShiftDelete.Net, WhatsApp starts rolling out post-quantum encryption. WABetaInfo shows it in Android beta 2.26.49.2, still under development, layered on top of E2E per Meta's multi-year PQC migration; no official launch post found. Consumer messaging hardening, no attack on deployed keys, no Coinbase-tagged transfer: not a tell. pricedIn BTC +0.33%, OI -0.57% since 18Z; BTC 45,202 (HL). Odds kept."
     }
   ]
 }
