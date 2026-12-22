@@ -459,6 +459,11 @@
       "at": "2026-12-22T19:30:00Z",
       "odds": 0.16,
       "note": "Wire 18:56Z: ShiftDelete.Net, WhatsApp starts rolling out post-quantum encryption. WABetaInfo shows it in Android beta 2.26.49.2, still under development, layered on top of E2E per Meta's multi-year PQC migration; no official launch post found. Consumer messaging hardening, no attack on deployed keys, no Coinbase-tagged transfer: not a tell. pricedIn BTC +0.33%, OI -0.57% since 18Z; BTC 45,202 (HL). Odds kept."
+    },
+    {
+      "at": "2026-12-22T19:50:00Z",
+      "odds": 0.16,
+      "note": "Wire 19:05Z-19:25Z: Zacks, post-quantum cryptography gains urgency, 3 stocks to benefit (equity stock-picking piece, same series as Zacks PQC lists since Feb); Cointribune, quantum could split Bitcoin into two rival chains (fork commentary in the Krueger vein, no new capability). No attack on deployed keys, no Coinbase-tagged transfer: not a tell. pricedIn BTC +0.01%, OI -0.58% since 19Z; BTC 45,293 (HL). Odds kept."
     }
   ]
 }
