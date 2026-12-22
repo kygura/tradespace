@@ -429,6 +429,11 @@
       "at": "2026-12-22T14:08:00Z",
       "odds": 0.16,
       "note": "Wire 13:28Z-13:57Z: Quantum X Labs 'first live hardware test of QEEP' (StreetInsider) traces to its Dec 7 key-integrity product release, no attack on any signature scheme; US commission urging faster quantum-safe migration is policy; Binance '$6.3B hack' headline recycles the Oct 29 theft (withdrawals reopened Nov 26); Schiff on Strategy is commentary. No Coinbase-tagged transfer: not a tell. pricedIn BTC -0.1%, OI -1.74% since 13Z; BTC 45,266 (HL). Odds kept."
+    },
+    {
+      "at": "2026-12-22T16:17:00Z",
+      "note": "Wire 15:34Z-16:03Z: Cisco Secure Access PQC readiness blog, Raconteur and TIKR on PQC migration, AAAI PQC call, A3Q campaign software, Schiff-to-Saylor op-ed. Vendor and policy commentary on defensive migration, no attack on deployed keys and no custody move; BTC -0.64% and OI -1.0% since 16Z moved with a market-wide 15m flush (ZEC, SOL, XPL), not the wire. Not a tell, odds kept.",
+      "odds": 0.16
     }
   ]
 }
