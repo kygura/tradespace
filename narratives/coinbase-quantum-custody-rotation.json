@@ -439,6 +439,11 @@
       "at": "2026-12-22T16:48:00Z",
       "note": "Wire 16:05Z-16:17Z: Cryptonews.net 1.56M BTC pulled from quantum-exposed wallets in 30 days (Glassnode counts over 1M BTC moved off exposed addresses in a month, Bitview has Binance and Upbit -588K BTC) and Marvell LiquidSecurity 2 NIST PQC nod. Exchange wallet hygiene and vendor news, not Coinbase-tagged transfers read as selling: not a tell. pricedIn BTC -0.25%, OI -1.13% since 16Z, moved with the market; BTC 45,397 (HL). Odds kept.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-22T17:25:00Z",
+      "odds": 0.16,
+      "note": "Wire 17:00Z-17:15Z: Samson Mow (Unchained) warns a contested post-quantum upgrade could bring a rival activation client as in 2017 (UASF), and A3Q campaign software PQC. Governance commentary on a future soft fork, no attack on keys and no Coinbase-tagged transfer: not a tell. pricedIn BTC -0.52%, OI +0.36% since 17Z, market drift; BTC 45,092 (HL). Odds kept."
     }
   ]
 }
