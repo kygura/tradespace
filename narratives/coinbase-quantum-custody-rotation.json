@@ -404,6 +404,11 @@
       "at": "2026-12-22T08:30:00Z",
       "odds": 0.16,
       "note": "Wire 08:08Z (Crypto News via Google News, a token promo): 'JPMorgan flags record Bitcoin shorts on quantum fears'. One search: the JPMorgan note is dated Dec 16 (Panigirtzoglou; record IBIT short interest, sharpest CME positioning drop), covered by The Block on Dec 17. Six days old, recycled, and about positioning, not a Coinbase-tagged transfer: not a tell. pricedIn BTC -0.03% price, +0.09% OI since 08Z; BTC 45,100 (HL). Odds kept."
+    },
+    {
+      "at": "2026-12-22T09:25:00Z",
+      "note": "Wire 09:01Z (Crypto Briefing via Google News): Anthropic says Claude found a faster theoretical quantum attack on post-quantum encryption. Two searches: the four lattice papers came out Nov 30 (The Hacker News, eSecurityPlanet Dec 1); the Cryptography Incident Review Group calls the ML-KEM/ML-DSA attack galactic (far beyond 2^1000 quantum ops), no threat to bitcoin's keys today. Recycled, not a Coinbase-tagged transfer, so not a tell. pricedIn BTC +0.17%, OI +0.2% since 09Z; BTC 45,627 (HL). Odds unchanged.",
+      "odds": 0.16
     }
   ]
 }
