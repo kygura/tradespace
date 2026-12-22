@@ -444,6 +444,11 @@
       "at": "2026-12-22T17:25:00Z",
       "odds": 0.16,
       "note": "Wire 17:00Z-17:15Z: Samson Mow (Unchained) warns a contested post-quantum upgrade could bring a rival activation client as in 2017 (UASF), and A3Q campaign software PQC. Governance commentary on a future soft fork, no attack on keys and no Coinbase-tagged transfer: not a tell. pricedIn BTC -0.52%, OI +0.36% since 17Z, market drift; BTC 45,092 (HL). Odds kept."
+    },
+    {
+      "at": "2026-12-22T18:05:00Z",
+      "odds": 0.16,
+      "note": "Wire 17:37Z: Yahoo Finance, D-Wave CEO says quantum could break todays encryption in 5 to 7 years. Recycled CEO commentary: Baratz has framed 5 to 7 years as useful quantum in general (Sherwood), D-Wave own letter puts gate-model 7 to 15 years out; no new capability, no attack, no Coinbase-tagged transfer: not a tell. pricedIn BTC -0.66%, OI +2.03% since 17Z, the 17Z leg to 44,919 started before the headline; BTC 45,063 (HL). Odds kept."
     }
   ]
 }
