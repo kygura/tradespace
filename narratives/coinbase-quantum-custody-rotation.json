@@ -389,6 +389,11 @@
       "at": "2026-12-22T05:55:00Z",
       "odds": 0.16,
       "note": "Wire 05:44Z (Quantum Zeitgeist via Google News): 'Patero Offers Fixed-price Assessment For Quantum Cryptographic Exposure'. One search found no primary source; a vendor's PQC consulting offer, not an attack, not a Coinbase-tagged transfer, so not a tell. BTC fell 45,634 to 44,710 (HL) in the 05:15-05:45 bars with an OI drop and OKX long liquidations on ETH; the drop began before this headline and no news cause was found, so not attributed to it. pricedIn not read (no agent key this run). Odds kept."
+    },
+    {
+      "at": "2026-12-22T06:25:00Z",
+      "odds": 0.16,
+      "note": "Wire 06:04Z (Crypto Briefing via Google News): 'Lightning Labs CTO drafts post-quantum encryption spec for Lightning nodes', plus 05:53Z EY 'AI joins quantum as a cryptography threat'. One search found no primary source for the Lightning Labs item; related work is defensive (Delving Bitcoin PQ Lightning layer-by-layer thread, Sep 2026 PQLN preprint). A defensive spec draft, not an attack and not a Coinbase-tagged transfer: not a tell. pricedIn BTC +0.35% price, +0.1% OI since 06:00Z; the 05Z drop predates both headlines. Odds kept."
     }
   ]
 }
