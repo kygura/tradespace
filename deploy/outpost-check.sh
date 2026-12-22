@@ -60,8 +60,14 @@ grep -q '"state": *"running"' "$WORK/status.json" || fail "desk not running: $(c
 grep -q '"restarts": *0' "$WORK/status.json" || fail "desk restarted: $(cat "$WORK/status.json")"
 
 echo "==> ledger is on the volume, not in the release"
-outpost server_exec --id tradespace -- sh -c 'ls /data/desk' >"$WORK/ls.json" || fail "server_exec failed"
-grep -q "spend.json\|journal.md\|\.json" "$WORK/ls.json" || fail "no desk state on /data/desk: $(cat "$WORK/ls.json")"
+# The first file lands when the first tick ends, after its market reads (about 10s, more on a slow network).
+kept=""
+for _ in $(seq 30); do
+  outpost server_exec --id tradespace -- sh -c 'ls /data/desk' >"$WORK/ls.json" || fail "server_exec failed"
+  grep -q "spend.json\|journal.md\|\.json" "$WORK/ls.json" && { kept=1; break; }
+  sleep 2
+done
+[ -n "$kept" ] || fail "no desk state on /data/desk: $(cat "$WORK/ls.json")"
 
 echo "==> second up is a no-op"
 outpost up "$ROOT" --name tradespace "${SECRETS[@]}" >"$WORK/up2.json" || fail "second up failed"
