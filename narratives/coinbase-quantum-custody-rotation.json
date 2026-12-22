@@ -434,6 +434,11 @@
       "at": "2026-12-22T16:17:00Z",
       "note": "Wire 15:34Z-16:03Z: Cisco Secure Access PQC readiness blog, Raconteur and TIKR on PQC migration, AAAI PQC call, A3Q campaign software, Schiff-to-Saylor op-ed. Vendor and policy commentary on defensive migration, no attack on deployed keys and no custody move; BTC -0.64% and OI -1.0% since 16Z moved with a market-wide 15m flush (ZEC, SOL, XPL), not the wire. Not a tell, odds kept.",
       "odds": 0.16
+    },
+    {
+      "at": "2026-12-22T16:48:00Z",
+      "note": "Wire 16:05Z-16:17Z: Cryptonews.net 1.56M BTC pulled from quantum-exposed wallets in 30 days (Glassnode counts over 1M BTC moved off exposed addresses in a month, Bitview has Binance and Upbit -588K BTC) and Marvell LiquidSecurity 2 NIST PQC nod. Exchange wallet hygiene and vendor news, not Coinbase-tagged transfers read as selling: not a tell. pricedIn BTC -0.25%, OI -1.13% since 16Z, moved with the market; BTC 45,397 (HL). Odds kept.",
+      "odds": 0.16
     }
   ]
 }
