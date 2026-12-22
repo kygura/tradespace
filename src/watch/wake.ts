@@ -11,9 +11,10 @@
 // queue. Off until CLAUDE_ROUTINE_TOKEN is set (the old RADAR_ROUTINE_TOKEN is still read as a fallback until Fly's
 // secrets are renamed).
 import type { Fetch } from "../http.ts";
+import type { Kv } from "../journal/store.ts";
 import { MAX_TEXT, ROUTINE_BETA } from "../routine.ts";
 import type { WakeOverride } from "./config.ts";
-import { ATTENTION_CAP, foldByCoin, type CoinRow, type QueuedSignal } from "./queue.ts";
+import { ATTENTION_CAP, foldByCoin, hydrate, type CoinRow, type QueuedSignal } from "./queue.ts";
 import type { RadarEvent, Severity } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
@@ -132,12 +133,29 @@ export function queueWake(items: QueuedSignal[], now: number, lastWake: number |
   return no("waiting to drain");
 }
 
+/** A desk wake's own picture of the book, when the item carries its full payload. */
+const deskPicture = (x: QueuedSignal): string | null => {
+  const s = x.kind === "desk_wake" ? (x.payload as { detail?: { snapshot?: unknown } | null } | undefined)?.detail?.snapshot : null;
+  return typeof s === "string" && s.trim() ? s.trim() : null;
+};
+
+/** The batch with the newest desk wakes' full payloads put back, for the snapshot in the wake's text. A store that
+ * cannot be read costs the snapshot, never the wake. */
+export async function withDeskPicture(kv: Kv, batch: QueuedSignal[]): Promise<QueuedSignal[]> {
+  const desk = batch.filter((x) => x.kind === "desk_wake");
+  if (!desk.length) return batch;
+  const full = new Map((await hydrate(kv, desk).catch(() => desk)).map((x) => [x.id, x]));
+  return batch.map((x) => full.get(x.id) ?? x);
+}
+
 /** The wake's text: a head line, then one line per item that stands alone (each needs its own answer: orders, thesis
  * breaks, desk events; queue.ts joinsCoinRow) and one per coin row (that coin's signals of the day folded, its kinds
  * named, every id on the line so the routine can ack them), strongest first up to `cap` coin rows; the weaker rows are
  * counted on one line, never the stand-alone items. Then the flags and every id of the batch as JSON (the routine acks
  * what it reviewed, the counted rows included). The routine reads the full items from GET /api/v1/signals?unreviewed=1
- * (byCoin=1 for the same fold); past MAX_TEXT the weakest lines are left out and counted. */
+ * (byCoin=1 for the same fold). The newest desk wake's snapshot (accounts, positions, stops,
+ * orders, prices) goes in whole when the batch carries it (withDeskPicture), so a run that cannot read the API can still
+ * review the wake; it is the first thing left out. Past MAX_TEXT the weakest lines are left out and counted. */
 export function wakeText(call: Pick<WakeCall, "batch" | "quiet" | "idle" | "reason">, generatedAt: string, cap: number = ATTENTION_CAP): string {
   const tag = (x: QueuedSignal) => {
     const a = x.payload?.event?.alignment;
@@ -157,6 +175,11 @@ export function wakeText(call: Pick<WakeCall, "batch" | "quiet" | "idle" | "reas
   const entries = [...f.own.map((x) => ({ sev: x.severity, line: one(x) })), ...f.rows.map((r) => ({ sev: r.severity, line: row(r) }))].map((e, i) => ({ ...e, i }));
   const lines = entries.sort((a, b) => RANK[b.sev] - RANK[a.sev] || a.i - b.i).map((e) => e.line);
   const overLine = f.overCap ? `${f.overCap} weaker over cap (${f.over.map((r) => r.coin).join(", ")}): GET /api/v1/signals?unreviewed=1&byCoin=1` : "";
+  const pic = call.batch.map((x) => ({ id: x.id, ts: x.ts, text: deskPicture(x) })).filter((x) => x.text).sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))[0];
+  if (pic) {
+    const t = `${head}\n${lines.join("\n")}${overLine ? `\n${overLine}` : ""}\n\nDesk snapshot of ${pic.id}:\n${pic.text}\n\n${json}`;
+    if (t.length <= MAX_TEXT) return t;
+  }
   for (let n = lines.length; n >= 0; n--) {
     const more = lines.length - n;
     const t = `${head}\n${lines.slice(0, n).join("\n")}${more ? `\n+${more} more in GET /api/v1/signals?unreviewed=1` : ""}${overLine ? `\n${overLine}` : ""}\n\n${json}`;

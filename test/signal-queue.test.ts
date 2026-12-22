@@ -46,6 +46,14 @@ describe("signal queue", () => {
     expect([q.regime, q.profiles, q.updatedAt]).toEqual([null, null, "x"]);
   });
 
+  test("a kept desk wake (a fill) is not replaced by a later one, and does not swallow earlier ones", () => {
+    const w = (t: number, text: string, keep?: boolean) => deskItem({ kind: "desk_wake", severity: "high", coin: "", text, at: new Date(t).toISOString(), detail: null, keep, id: text });
+    let q = appendSignals(emptyQueue(), [w(T0, "move 1")], ctx);
+    q = appendSignals(q, [w(T0 + M, "fill", true)], ctx);
+    q = appendSignals(q, [w(T0 + 2 * M, "move 2")], ctx);
+    expect(q.items.map((x) => [x.text, x.repeats ?? 0])).toEqual([["move 2", 1], ["fill", 0]]);
+  });
+
   test("repeats are dropped: the newest unreviewed item of a coin, kind and severity stands for the older ones and counts them", () => {
     const wire = (t: number, text: string) => deskItem({ kind: "wire_shock", severity: "high", coin: "", text, at: new Date(t).toISOString(), detail: null });
     const thesis = (t: number) => deskItem({ kind: "desk_wake", severity: "medium", coin: "", text: "LTF thesis rewrite due", at: new Date(t).toISOString(), detail: null });

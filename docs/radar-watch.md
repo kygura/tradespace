@@ -122,7 +122,8 @@ oi_drop, narrative_crowded, crowded_asymmetry, novelty), the newest stands for t
 wake line reads "+N earlier") and keeps the oldest one's time in `since`, so the drain still counts the wait from the
 first. The older ones are removed from the queue, payloads included, to keep storage to one item per ongoing condition.
 Repeats stored before this existed go on the watch's first sync after the deploy, which logs "signal queue: dropped N
-repeat(s), A → B item(s)". Orders, thesis breaks, sweeps, goals and other items that each need their own answer are never
+repeat(s), A → B item(s)". Orders, thesis breaks, sweeps, goals, a desk wake about a fill, a
+balance jump or a missing stop (`keep`) and other items that each need their own answer are never
 dropped, and different severities never fold into each other. Before this, a condition that kept firing (the same news
 story every 30 minutes, the hourly thesis reminder) became one more unreviewed item every time.
 

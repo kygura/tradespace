@@ -1,7 +1,7 @@
 // The desk's tick, ported from propr-desk's agent (main.ts, run.ts, wake.ts, screen.ts, decide.ts, gate.ts, budget.ts)
 // and retargeted at crypto evaluation accounts. Code does the cheap work on every poll: wake triggers from price moves
 // against the 1h ATR, stops and targets in reach, unconfirmed tickets at their entry, fresh radar ideas and watch
-// signals, an account's daily reset coming with risk open, the owner's fills, and an hourly review.
+// signals, an account's daily reset coming with risk open, what changed on the book (book.ts), and an hourly review.
 //
 // Routine mode (the default, DESK_DECIDER unset or "routine"): no model is called from here. A wake goes on the signal
 // queue as one `desk_wake` item (hard triggers high, soft medium) with the compact snapshot below, and the watch wakes the
@@ -21,6 +21,7 @@ import { estimateUsd, type LlmUsage } from "../llm-guard.ts";
 import { FALLBACK_BETA, cachedSystem, type MessagesStream } from "../research/claude.ts";
 import { SCREENER_SYSTEM, roomText, systemPrompt } from "./prompt.ts";
 import { breachText } from "./alerts.ts";
+import { bookChanges, bookKey } from "./book.ts";
 import { dayStart, room } from "./risk.ts";
 import { levelsInReach, thesisLevels } from "./levels.ts";
 import { REFUSAL_REVIEW_SYSTEM, dutiesOf, dutyBlock, dutyRun } from "./duties.ts";
@@ -180,10 +181,6 @@ export const RESTART_MIN = 20; // a restart this soon after an evaluation, with 
 
 const djb2 = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h >>> 0); };
 
-/** Positions, unconfirmed tickets and balances: changes when the owner reports a fill or the desk sends a ticket. */
-export const bookKey = (states: AccountState[]) =>
-  states.map((s) => [s.accountId, s.balance, ...s.positions.map((p) => `${p.id}:${p.qty}:${p.stop}`), ...s.pending.filter((t) => t.status === "sent").map((t) => t.id)].join(",")).sort().join("|");
-
 export const heldCoins = (states: AccountState[]) => [...new Set(states.flatMap((s) => [...s.positions.map((p) => p.coin), ...s.pending.flatMap((t) => (t.intent.kind === "open" ? [t.intent.coin] : []))]))].sort();
 
 export function fingerprint(i: { now: number; states: AccountState[]; mids: Record<string, number>; thesis: string; radar: Radar | null }): Fingerprint {
@@ -211,18 +208,21 @@ export function skipReason(prev: Fingerprint | null, cur: Fingerprint, o: { kind
 
 // ---------- wake triggers ----------
 
-export type TriggerKind = "startup" | "manual" | "fill" | "bigmove" | "move" | "stop" | "nostop" | "target" | "entry" | "runaway" | "radar" | "signal" | "reset" | "review" | "thesis" | "level" | "session" | "chase" | "breakeven" | "liquidation" | "flip";
+export type TriggerKind = "startup" | "manual" | "fill" | "balance" | "stopmove" | "ticket" | "bigmove" | "move" | "stop" | "nostop" | "target" | "entry" | "runaway" | "radar" | "signal" | "reset" | "review" | "thesis" | "level" | "session" | "chase" | "breakeven" | "liquidation" | "flip";
 export interface Trigger { tier: "hard" | "soft"; kind: TriggerKind; key: string; reason: string; /** The coin it is about, when one. */ coin?: string }
 /** Hard triggers about open risk: they run even at the hourly cap and at 80% of the budget. */
-const EXEMPT = new Set<TriggerKind>(["manual", "fill", "stop", "nostop", "target"]);
+const EXEMPT = new Set<TriggerKind>(["manual", "fill", "balance", "stop", "nostop", "target"]);
+/** Kinds that report one change, told once: their wake is never folded into a later desk wake on the queue. */
+const KEEP = new Set<TriggerKind>(["fill", "balance", "nostop"]);
 /** Kinds handled once: their keys are remembered so the same idea, signal or reset does not wake twice. */
 const ONCE = new Set<TriggerKind>(["radar", "signal", "reset", "thesis", "session", "flip"]);
 
-export interface Snap { at: number; mids: Record<string, number>; book: string }
+/** The market and the book as last judged: this poll is compared against it. */
+export interface Snap { at: number; mids: Record<string, number>; states: AccountState[] }
 export interface WakeIn {
   cfg: Pick<LoopConfig, "moveAtr" | "movePct" | "nearAtr" | "reviewMin" | "resetWarnMin" | "minIdeaScore">;
   last: Snap;
-  cur: Snap;
+  cur: Pick<Snap, "at" | "mids">;
   atr: Record<string, number | null | undefined>;
   accounts: DeskAccount[];
   states: AccountState[];
@@ -246,7 +246,7 @@ export function wakeTriggers(i: WakeIn): Trigger[] {
   const out: Trigger[] = [];
   const now = i.cur.at;
   const near = (coin: string, px: number) => (i.atr[coin] ?? px * 0.003) * i.cfg.nearAtr;
-  if (i.cur.book !== i.last.book) out.push({ tier: "hard", kind: "fill", key: `fill:${i.cur.book}`, reason: "the book changed (a fill, close or balance the owner reported)" });
+  out.push(...bookChanges(i.last.states, i.states, i.accounts));
 
   const watch = new Set(["BTC", ...heldCoins(i.states), ...(i.radar?.ideas ?? []).map((x) => x.coin)]);
   for (const c of watch) {
@@ -408,7 +408,7 @@ export interface LoopDeps {
 }
 
 /** One routine-mode wake: what the queue item carries. */
-export interface DeskWake { id: string; severity: "low" | "medium" | "high"; text: string; detail: { triggers: Trigger[]; snapshot: string } }
+export interface DeskWake { id: string; severity: "low" | "medium" | "high"; text: string; /** Never replaced on the queue by a later desk wake. */ keep?: boolean; detail: { triggers: Trigger[]; snapshot: string } }
 
 export interface TickResult { ran: "decider" | "screen" | "rules" | "routine" | "skip" | "none"; why: string; costUsd: number; text?: string; dropped?: boolean }
 
@@ -479,7 +479,7 @@ async function routineTick(d: LoopDeps, triggers: Trigger[], o: { now: number; m
   const reach = levelsInReach(thesisLevels(ctx.thesisDocs?.().join("\n\n") ?? "", o.mids), o.mids, atr);
   const flow = ctx.flow ? await ctx.flow(heldCoins(states)).catch(() => null) : null;
   const snapshot = snapshotText({ now: o.now, why: plan.why, accounts: ctx.accounts, states, mids: o.mids, radar: o.radar, thesis: d.thesis(), lastLine: d.journalTail(1), budget: "routine mode: no API spend", windows, extra: [reach, flow].filter((x): x is string => !!x) });
-  const w: DeskWake = { id: `desk-wake-${new Date(o.now).toISOString().slice(0, 16).replace(/[-:]/g, "")}`, severity: plan.severity, text: `desk wake (${plan.severity}): ${cut(plan.why, 600)}`, detail: { triggers: plan.send, snapshot } };
+  const w: DeskWake = { id: `desk-wake-${new Date(o.now).toISOString().slice(0, 16).replace(/[-:]/g, "")}`, severity: plan.severity, text: `desk wake (${plan.severity}): ${cut(plan.why, 600)}`, detail: { triggers: plan.send, snapshot }, ...(plan.send.some((t) => KEEP.has(t.kind)) ? { keep: true } : {}) };
   const sent = !d.dry && d.wake ? await d.wake(w) : false;
   if (!d.dry) { spend.decided(); spend.setEval(fp); }
   ctx.journal(`ROUTINE WAKE ${plan.severity}${sent ? "" : d.dry ? " [dry, not queued]" : " [NOT queued]"}: ${cut(plan.why, 300)}`);
