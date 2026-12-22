@@ -3,8 +3,8 @@
   "title": "November core PCE prints hot on Dec 23",
   "status": "open",
   "horizon": "short",
-  "outcome": "Wed Dec 23 13:30 UTC: November core PCE m/m at +0.3% or higher (nowcasts +0.20% to +0.26%; formal consensus not yet published)",
-  "odds": 0.38,
+  "outcome": "Wed Dec 23 13:30 UTC: November core PCE m/m at +0.3% or higher (published consensus +0.2%; Goldman +0.22%, Wells Fargo and DB +0.23%)",
+  "odds": 0.3,
   "assets": [
     {
       "symbol": "BTC",
@@ -41,6 +41,11 @@
       "at": "2026-12-21T22:40:00Z",
       "note": "Tell shown: 10Y live 5.01 (macro block, ^TNX 12-21 19:59Z), over 5.00 into the print; 2Y 4.81 (+18bp 4w), Jan 27 hike 85.6% on Polymarket (under the 90% tell). One search found no published 2026 consensus yet; nowcasts unchanged (Oxford +0.2%, Pantheon +0.26%). SP500 narrative_crowded wake: HL funding -5% APR with OI at its 7-day low, pricedIn +0.51% px, -8% OI since Dec 21 01Z. Nearing; odds 0.35 to 0.38.",
       "odds": 0.38
+    },
+    {
+      "at": "2026-12-22T14:15:00Z",
+      "note": "XYZ100 narrative_crowded wake (HL funding -11% APR, OI +12.8% 24h, pricedIn -0.87% px, +30.6% OI since Dec 21 01Z). Consensus now published at +0.2% m/m core (Trading Economics, Longbridge; Reuters poll 3.3% y/y, FactSet 3.2%; Goldman +0.22%, Wells Fargo and DB +0.23%): the +0.3% consensus tell did not show. 10Y live 5.02 still over 5.00; Jan 27 hike 85.3% on Polymarket, under 90%. A +0.3% print needs an upside miss of about 0.07pt on the bank estimates. Odds 0.38 to 0.30; nearing kept (resolves tomorrow).",
+      "odds": 0.3
     }
   ]
 }
