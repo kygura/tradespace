@@ -364,6 +364,11 @@
       "at": "2026-12-21T23:15:00Z",
       "odds": 0.16,
       "note": "Wire 23:01Z (Cryptonews.net via Google News): \"Bitwise Says Quantum Progress Lifts Odds of Bitcoin Upgrade in 2027 to Record 60%\". One search: no dated source gives a 60% Bitwise figure; Polymarket end-2027 fork odds were 28-34% in early December, end-2028 about 67%; Bitwise CIO Hougan (The Block Dec 10) argued upgrades could be bullish. Upgrade commentary, not an attack and not a Coinbase-tagged transfer, so not a tell. pricedIn BTC -0.24% px, -0.46% OI since 23Z; HL funding back to +1.8% APR from -7%, so the crowded-shorts flag has eased. Odds kept."
+    },
+    {
+      "at": "2026-12-22T01:30:00Z",
+      "odds": 0.16,
+      "note": "Wire 00:48Z (Businesskorea via Google News): 'Bitcoin Falls Below $45,000 as Quantum-Security Fears Deepen'. One search: a recap of the Dec 21 slip under 45K (Investing.com cites ETF outflows of about $902M in the week to Dec 18 plus security worries); no new attack, no exploit, no Coinbase-tagged transfer, so not a tell. pricedIn BTC -0.19% px, -1.55% OI since 00Z; BTC 44,936 (HL), -2.2% 24h, HL funding about +4.6% APR. Odds kept."
     }
   ]
 }
