@@ -394,6 +394,11 @@
       "at": "2026-12-22T06:25:00Z",
       "odds": 0.16,
       "note": "Wire 06:04Z (Crypto Briefing via Google News): 'Lightning Labs CTO drafts post-quantum encryption spec for Lightning nodes', plus 05:53Z EY 'AI joins quantum as a cryptography threat'. One search found no primary source for the Lightning Labs item; related work is defensive (Delving Bitcoin PQ Lightning layer-by-layer thread, Sep 2026 PQLN preprint). A defensive spec draft, not an attack and not a Coinbase-tagged transfer: not a tell. pricedIn BTC +0.35% price, +0.1% OI since 06:00Z; the 05Z drop predates both headlines. Odds kept."
+    },
+    {
+      "at": "2026-12-22T07:30:00Z",
+      "note": "Wire 07:02Z (Cryptonews via Google News): Coinbase says 92% of stored bitcoin resists quantum attacks. One search found no primary source for 92%; CryptoBriefing reports CFO Alesia Haas saying most custody BTC sits in wallets with unexposed public keys, target 100% by Jan 19, 2027. Reassurance on the rotation, no Coinbase-tagged transfer read as selling, so not a tell. BTC 44,861 (HL), pricedIn +0.05%, OI +0.02% since 07Z: nothing priced. Odds unchanged.",
+      "odds": 0.16
     }
   ]
 }
