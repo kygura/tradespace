@@ -369,6 +369,11 @@
       "at": "2026-12-22T01:30:00Z",
       "odds": 0.16,
       "note": "Wire 00:48Z (Businesskorea via Google News): 'Bitcoin Falls Below $45,000 as Quantum-Security Fears Deepen'. One search: a recap of the Dec 21 slip under 45K (Investing.com cites ETF outflows of about $902M in the week to Dec 18 plus security worries); no new attack, no exploit, no Coinbase-tagged transfer, so not a tell. pricedIn BTC -0.19% px, -1.55% OI since 00Z; BTC 44,936 (HL), -2.2% 24h, HL funding about +4.6% APR. Odds kept."
+    },
+    {
+      "at": "2026-12-22T01:55:00Z",
+      "odds": 0.16,
+      "note": "Wire 01:24Z (cwibc.co.id via Google News): 'Meta Accelerates Post Quantum Cryptography Migration by 2027'. One search: Meta's dated source is its Apr 16 2026 engineering post (a multi-year PQC migration framework); no 2027 deadline found in a primary source. Corporate PQC commentary, not an attack, not a Coinbase-tagged transfer, so not a tell. pricedIn BTC +0.16% px, -0.17% OI since 01Z; BTC 45,071 (HL). Odds kept."
     }
   ]
 }
