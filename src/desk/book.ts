@@ -3,14 +3,16 @@
 //
 // A Propr account's positions are the ones Propr itself holds (state.firm), trades placed by hand included; the desk's
 // own ledger only knows its tickets. A balance that moved with no position change is not a fill: funding and rounding
-// move it by cents all day, so it is reported only from BALANCE_JUMP_PCT of the account's size, under its own kind.
+// move it by cents all day, so it is reported only once it is worth half of one of the account's own trades (balanceJumpUsd),
+// under its own kind.
 // The day-start balance is never compared: the daily reset is not a trade.
 import type { ClosedTrade } from "./ledger.ts";
 import type { Trigger } from "./loop.ts";
 import type { AccountState, DeskAccount, Side, Ticket } from "./types.ts";
 
-/** A balance move with no position change wakes the desk from this share of the account's size ($25 on a 10K). */
-export const BALANCE_JUMP_PCT = 0.25;
+/** A balance move with no position change wakes the desk from half of what the account risks on one trade: its own size
+ * and its own riskPctPerTrade, so it follows each account's settings. */
+export const balanceJumpUsd = (a: DeskAccount) => (a.size * a.policy.riskPctPerTrade) / 100 / 2;
 
 /** One coin and side on one account. `stop`: null is none for the full size, undefined is not known. */
 export interface Holding { coin: string; side: Side; qty: number | null; entry: number | null; stop: number | null | undefined }
@@ -92,7 +94,7 @@ export function bookChanges(last: AccountState[], cur: AccountState[], accounts:
     const cents = Math.abs(d) < 0.005;
     if (fills.length) {
       out.push({ tier: "hard", kind: "fill", key: `fill:${s.accountId}:${bookKey([s])}`, reason: `${who}: ${fills.join("; ")}; balance ${cents ? `${usd(s.balance)}, unchanged` : `${usd(was.balance)} -> ${usd(s.balance)} (${signed(d)})`}` });
-    } else if (Math.abs(d) >= ((a?.size ?? was.balance) * BALANCE_JUMP_PCT) / 100) {
+    } else if (a && Math.abs(d) >= balanceJumpUsd(a)) {
       out.push({ tier: "hard", kind: "balance", key: `balance:${s.accountId}:${s.balance}`, reason: `${who}: balance ${usd(was.balance)} -> ${usd(s.balance)} (${signed(d)}), ${before && now ? "no open position changed" : "positions at Propr not read"}` });
     }
     const old = new Set(waiting(was).map((t) => t.id)), open = new Set(waiting(s).map((t) => t.id));

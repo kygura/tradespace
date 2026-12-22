@@ -71,7 +71,7 @@ Wake triggers:
 | Trigger | Tier |
 |---|---|
 | A position opened, closed or resized (`fill`), or its stop removed (`nostop`) | hard |
-| A balance move of 0.25% of the account's size or more with no position change (`balance`) | hard |
+| A balance move with no position change, worth at least half of what that account risks on one trade (`balance`) | hard |
 | A stop set or moved (`stopmove`), a ticket sent, skipped or expired (`ticket`) | soft |
 | A move of 2 × `DESK_MOVE_ATR` × the 1h ATR since the last tick (BTC, held coins, radar coins) | hard |
 | Price within `DESK_NEAR_ATR` × ATR of a position's stop or target; a position without a stop | hard |

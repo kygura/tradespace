@@ -23,8 +23,12 @@ describe("a balance that moved with no position change", () => {
     expect(bookKey([a])).toBe(bookKey([b]));
   });
   test("the daily reset moving the day-start balance: nothing", () => expect(say(propr(9_603.24, [short()], { dayStartBalance: 9_700 }), propr(9_603.24, [short()]))).toEqual([]));
-  test("a jump of 0.25% of the size is its own kind, not a fill", () => {
-    expect(say(propr(9_603.24, []), propr(9_579.24, []))).toEqual([]);
+  test("the bar follows each account's size and risk per trade", () => {
+    const at = (size: number, riskPctPerTrade: number, d: number) => bookChanges([propr(size, [])], [propr(size - d, [])], [{ ...p10, size, policy: { ...policy, riskPctPerTrade } }]).length;
+    expect([at(10_000, 0.5, 24), at(10_000, 0.5, 26), at(10_000, 1, 26), at(50_000, 0.5, 26), at(50_000, 0.5, 126)]).toEqual([0, 1, 0, 0, 1]);
+  });
+  test("a jump past half a trade's risk is its own kind, not a fill", () => {
+    expect(say(propr(9_603.24, []), propr(9_600, []))).toEqual([]);
     expect(say(propr(9_603.24, []), propr(9_403, []))).toEqual([["hard:balance", "Propr 10K: balance $9,603.24 -> $9,403.00 (-$200.24), no open position changed"]]);
   });
 });
