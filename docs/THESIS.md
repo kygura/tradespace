@@ -204,6 +204,5 @@ the row's review-by date). Nothing of the old code was removed: the page and its
 
 `prompts/routine.md`, section "Theses: the ledger, every run": read the open theses before acting, research what
 changed since the head revision, submit at most one revision per subject per run with cited URLs and a checkable
-invalidation, through the agent API with `THESIS_AGENT_KEY`, read from the tradespace Vercel project with the Vercel
-connector, at `https://tradespace-projects-8bb1.vercel.app`; `TRADESPACE_API_KEY` (a `journal:read`, `journal:write`
-`tsk_` key) at `TRADESPACE_URL` is the fallback.
+invalidation, through the agent API at `https://tradespace-projects-8bb1.vercel.app` with `THESIS_AGENT_KEY`. How the
+routine gets the key, and why there is one: docs/routine.md, "The key".

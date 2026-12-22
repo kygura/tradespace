@@ -81,7 +81,7 @@ describe("fingerprint gate", () => {
 
 describe("wake triggers", () => {
   const cfg = loopConfig({});
-  const snap = (mids: Record<string, number>, at = NOW, book = "b"): Snap => ({ at, mids, book });
+  const snap = (mids: Record<string, number>, at = NOW, states: Snap["states"] = []): Snap => ({ at, mids, states });
   const wi = (over: Partial<WakeIn> = {}): WakeIn => ({ cfg, last: snap({ BTC: 100_000 }), cur: snap({ BTC: 100_000 }, NOW + MIN), atr: { BTC: 500 }, accounts: [bo], states: [state()], radar: radar(), seen: {}, armed: new Set(), lastReviewAt: NOW, ...over });
   const kinds = (t: Trigger[]) => t.map((x) => `${x.tier}:${x.kind}`);
 
@@ -99,7 +99,7 @@ describe("wake triggers", () => {
     expect(kinds(wakeTriggers(near))).toEqual(["hard:stop"]);
   });
   test("a position without a stop is a hard wake", () => expect(kinds(wakeTriggers(wi({ states: [state({ positions: [pos({ stop: null })] })] })))).toEqual(["hard:nostop"]));
-  test("the owner's fill changes the book: hard", () => expect(kinds(wakeTriggers(wi({ cur: snap({ BTC: 100_000 }, NOW + MIN, "other") })))).toEqual(["hard:fill"]));
+  test("the owner's fill changes the book: hard", () => expect(kinds(wakeTriggers(wi({ last: snap({ BTC: 100_000 }, NOW, [state()]), states: [state({ positions: [pos()] })] })))).toEqual(["hard:fill"]));
   test("fresh radar ideas above the bar wake soft, once", () => {
     const r = radar([idea(), idea({ coin: "ETH", score: 1 }), idea({ coin: "SOL", repeat: true })]);
     expect(wakeTriggers(wi({ radar: r })).map((t) => t.key)).toEqual(["idea:BTC:long:flush_reversion"]);
@@ -295,6 +295,13 @@ describe("routine mode", () => {
     expect(wakes).toEqual([]);
   });
 
+  test("a wake about a fill is marked to stay on the queue; one about a move is not", async () => {
+    const wakes: DeskWake[] = [];
+    await tick(routineDeps(deskFixture(), wakes), [hard("fill")]);
+    await tick(routineDeps(deskFixture(), wakes), [hard("bigmove")]);
+    expect(wakes.map((w) => w.keep ?? false)).toEqual([true, false]);
+  });
+
   test("the hourly cap holds back a wake unless it is about open risk", () => {
     const full = [NOW - 50 * MIN, NOW - 40 * MIN, NOW - 30 * MIN, NOW - 20 * MIN];
     const o = { riskOpen: true, skip: null, wakeTimes: full, now: NOW, maxPerHour: 4 };
@@ -306,7 +313,7 @@ describe("routine mode", () => {
   test("a resting entry the market ran 1 ATR away from wakes once, re-arms under half an ATR", () => {
     const armed = new Set<string>();
     const t = { id: "T1", status: "sent", intent: { kind: "open", coin: "BTC", side: "long", entry: 99_000 } } as never;
-    const snap = (m: number): Snap => ({ at: NOW, mids: { BTC: m }, book: "b" });
+    const snap = (m: number): Snap => ({ at: NOW, mids: { BTC: m }, states: [] });
     const wi = (m: number): WakeIn => ({ cfg: loopConfig({}), last: snap(m), cur: snap(m), atr: { BTC: 500 }, accounts: [bo], states: [state({ pending: [t] })], radar: radar(), seen: {}, armed, lastReviewAt: NOW });
     expect(wakeTriggers(wi(99_600)).map((x) => x.kind)).toEqual(["runaway"]);
     expect(wakeTriggers(wi(99_600))).toEqual([]);
@@ -406,7 +413,7 @@ describe("routine mode, dry desk", () => {
   });
 
   test("a thesis rewrite due is a soft wake once per key, and it reaches the routine", async () => {
-    const base: WakeIn = { cfg: loopConfig({}), last: { at: NOW - MIN, mids: { BTC: 100_000 }, book: "" }, cur: { at: NOW, mids: { BTC: 100_000 }, book: "" }, atr: { BTC: 500 }, accounts: [bo], states: [state()], radar: null, seen: {}, armed: new Set(), lastReviewAt: NOW, thesisDue: [{ key: "thesis:ltf:1", reason: "LTF thesis never written: rewrite due" }] };
+    const base: WakeIn = { cfg: loopConfig({}), last: { at: NOW - MIN, mids: { BTC: 100_000 }, states: [state()] }, cur: { at: NOW, mids: { BTC: 100_000 } }, atr: { BTC: 500 }, accounts: [bo], states: [state()], radar: null, seen: {}, armed: new Set(), lastReviewAt: NOW, thesisDue: [{ key: "thesis:ltf:1", reason: "LTF thesis never written: rewrite due" }] };
     expect(wakeTriggers(base).map((t) => [t.kind, t.tier])).toEqual([["thesis", "soft"]]);
     expect(wakeTriggers({ ...base, seen: { "thesis:ltf:1": NOW } })).toEqual([]);
     const wakes: DeskWake[] = [];

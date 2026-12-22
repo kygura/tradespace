@@ -70,6 +70,8 @@ export type QueuedSignal = {
   /** Recorded, not for review: queued already reviewed, so no wake carries it and the unreviewed list leaves it out;
    * GET /api/v1/signals lists it only with `recordOnly=1` (the on-chain listener's alerts while they earn their record). */
   recordOnly?: boolean;
+  /** Reports one change nothing later repeats (a fill): never folded into a newer item of its kind (foldRepeats). */
+  keep?: boolean;
   /** How many unreviewed items of the same coin, kind and severity this one replaced, its own predecessors' included. */
   repeats?: number;
   /** With `repeats`: when the oldest repeat it replaced fired, so the drain counts the wait from there (wake.ts). */
@@ -122,8 +124,8 @@ export const isDeskKind = (kind: string): kind is DeskKind => (DESK_KINDS as rea
 
 /** One desk event as a queue item, unreviewed, its text on one line (the wake gives each item one line). `id` defaults to the signal-file form (time, coin, kind); a writer that
  * may send the same event twice passes a stable one, and the queue keeps the first. */
-export function deskItem(x: { kind: DeskKind; severity: Severity; coin: string; text: string; at: string; detail: unknown; id?: string; recordOnly?: boolean }): QueuedSignal {
-  const item: QueuedSignal = { id: x.id ?? signalId({ t: x.at, coin: x.coin, kind: x.kind }), ts: x.at, severity: x.severity, coin: x.coin, kind: x.kind, text: x.text.trim().replace(/\s*\n\s*/g, " · "), blocked: false, reviewedAt: null, payload: { generatedAt: x.at, detail: x.detail } };
+export function deskItem(x: { kind: DeskKind; severity: Severity; coin: string; text: string; at: string; detail: unknown; id?: string; recordOnly?: boolean; keep?: boolean }): QueuedSignal {
+  const item: QueuedSignal = { id: x.id ?? signalId({ t: x.at, coin: x.coin, kind: x.kind }), ts: x.at, severity: x.severity, coin: x.coin, kind: x.kind, text: x.text.trim().replace(/\s*\n\s*/g, " · "), blocked: false, reviewedAt: null, payload: { generatedAt: x.at, detail: x.detail }, ...(x.keep ? { keep: true } : {}) };
   return x.recordOnly ? { ...item, reviewedAt: x.at, recordOnly: true } : item;
 }
 
@@ -152,7 +154,7 @@ export type AppendCtx = { regime: unknown; profiles: unknown; at: string; fired?
  * keeps firing (funding still extreme, the same news story, an hourly thesis reminder) is one item for the routine,
  * not one per tick. Items that each ask for their own answer (orders, thesis breaks, sweeps, goals) are never folded. */
 export const SUPERSEDE_KINDS: ReadonlySet<string> = new Set(["desk_wake", "wire_shock", "breadth", "funding_extreme", "funding_spread", "range_break", "move_2sigma", "oi_drop", "narrative_crowded", "crowded_asymmetry", "novelty"]);
-const foldKey = (x: QueuedSignal) => (SUPERSEDE_KINDS.has(x.kind) && x.reviewedAt == null && !x.recordOnly ? `${x.coin}|${x.kind}|${x.severity}` : null);
+const foldKey = (x: QueuedSignal) => (SUPERSEDE_KINDS.has(x.kind) && x.reviewedAt == null && !x.recordOnly && !x.keep ? `${x.coin}|${x.kind}|${x.severity}` : null);
 
 /** Drops unreviewed repeats: for each key (SUPERSEDE_KINDS), the newest unreviewed item stays and counts the others in
  * `repeats` (and the oldest one's time in `since`); the others are removed from the queue, payloads and all, so storage

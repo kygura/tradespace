@@ -7,8 +7,9 @@ import { tick } from "../src/watch/run.ts";
 import { stepSweep, SWEEP } from "../src/watch/sweep.ts";
 import { coinCandidates, dedupe, lastClosed, lineCandidates, TRIGGERS } from "../src/watch/triggers.ts";
 import { emptyWatchState, type CoinRaw, type CoinSnapshot, type RadarEvent, type Zone } from "../src/watch/types.ts";
-import { DEFAULT_ROUTINE_URL, isQuiet, queueWake, routineTarget, wake, wakeConfig, wakeText } from "../src/watch/wake.ts";
-import { toQueued } from "../src/watch/queue.ts";
+import { DEFAULT_ROUTINE_URL, isQuiet, queueWake, routineTarget, wake, wakeConfig, wakeText, withDeskPicture } from "../src/watch/wake.ts";
+import { MemoryKv } from "../src/journal/store.ts";
+import { appendItems, deskItem, readQueue, toQueued } from "../src/watch/queue.ts";
 import { marketsOf, sessionCoins } from "../src/watch/assets.ts";
 
 const M = 60_000;
@@ -468,6 +469,22 @@ describe("wake", () => {
     expect(lines[1]).toBe("2026-11-22T120000-BTC-sweep_abc · high sweep_abc BTC · t");
     expect(JSON.parse(lines.at(-1)!)).toEqual({ generatedAt: "now", quiet: true, idle: false, reason: "high signal", ids: ["2026-11-22T120000-BTC-sweep_abc"] });
   });
+  test("a desk wake carries the desk's snapshot, read back from the store; over the cap it goes first", async () => {
+    const kv = new MemoryKv();
+    const at = new Date(T0).toISOString();
+    const item = deskItem({ id: "dw", kind: "desk_wake", severity: "high", coin: "", at, text: "desk wake (high): Propr 10K: opened short 0.05 BTC", detail: { triggers: [], snapshot: `HELD AT PROPR short 0.05 BTC\n${"x".repeat(4_000)}` } });
+    await appendItems(kv, [item], at);
+    const stored = (await readQueue(kv)).queue.items;
+    expect(wakeText({ batch: stored, quiet: false, idle: false, reason: "desk wake" }, "now")).not.toContain("HELD AT PROPR");
+    const batch = await withDeskPicture(kv, stored);
+    const text = wakeText({ batch, quiet: false, idle: false, reason: "desk wake" }, "now");
+    expect(text).toContain("Desk snapshot of dw:\nHELD AT PROPR short 0.05 BTC");
+    expect(JSON.parse(text.split("\n").at(-1)!).ids).toEqual(["dw"]);
+    const huge = { ...item, payload: { generatedAt: at, detail: { snapshot: "x".repeat(70_000) } } };
+    const cut = wakeText({ batch: [huge], quiet: false, idle: false, reason: "desk wake" }, "now");
+    expect(cut).toContain("opened short 0.05 BTC");
+    expect(cut).not.toContain("Desk snapshot");
+  });
   test("it targets the tradespace events routine with the scan's token unless told otherwise", async () => {
     expect(routineTarget({})).toEqual({ url: DEFAULT_ROUTINE_URL, token: null });
     expect(DEFAULT_ROUTINE_URL).toContain("trig_01XYmgZ4MZWToa4JgpNrBtFn");
@@ -667,7 +684,6 @@ describe("config without a deploy", () => {
   test("the desk's roster in the store wins while fresh, then the file", async () => {
     const { writeRoster, readRoster, ROSTER_MAX_AGE_MS } = await import("../src/desk/roster.ts");
     const { loadAccounts } = await import("../src/desk/rules.ts");
-    const { MemoryKv } = await import("../src/journal/store.ts");
     const kv = new MemoryKv();
     const t = Date.parse("2026-12-21T12:00:00Z");
     const accts = loadAccounts("test/fixtures/desk-accounts.json");

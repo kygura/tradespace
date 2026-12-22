@@ -70,7 +70,9 @@ Wake triggers:
 
 | Trigger | Tier |
 |---|---|
-| The book changed (the owner reported a fill, close or balance) | hard |
+| A position opened, closed or resized (`fill`), or its stop removed (`nostop`) | hard |
+| A balance move with no position change, worth at least half of what that account risks on one trade (`balance`) | hard |
+| A stop set or moved (`stopmove`), a ticket sent, skipped or expired (`ticket`) | soft |
 | A move of 2 × `DESK_MOVE_ATR` × the 1h ATR since the last tick (BTC, held coins, radar coins) | hard |
 | Price within `DESK_NEAR_ATR` × ATR of a position's stop or target; a position without a stop | hard |
 | An account's daily reset within `DESK_RESET_WARN_MINUTES` with risk open | hard |
@@ -78,6 +80,10 @@ Wake triggers:
 | An unconfirmed ticket's entry the market ran 1 × the 1h ATR away from, in the trade's direction (re-armed under 0.5 ATR) | soft |
 | A fresh radar idea at or above `DESK_MIN_IDEA_SCORE`, a new medium/high watch signal | soft |
 | The review backstop every `DESK_REVIEW_MINUTES` | soft |
+
+Book changes (`src/desk/book.ts`) compare the positions Propr itself holds, hand-placed trades included, or the ledger's on
+an account with no API. The reason names the account, side, coin, size, entry, stop (or `NO STOP`) and the balance before
+and after. Smaller balance moves (funding, rounding) and the daily reset of the day-start balance wake nothing.
 
 ### Routine mode (the default)
 

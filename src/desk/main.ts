@@ -35,7 +35,7 @@ import { deskEngine } from "./engine.ts";
 import { expireTickets, loadAll, loadState, markToMarket, noteFirmUnread, recordTicket, setBalance, type LedgerCtx } from "./ledger.ts";
 import { deciderFromEnv } from "./decider.ts";
 import { hlPerp, hlRange, forcedFromKv, inboxCfg, queueInboxWake, runInbox, type InboxDeps } from "./inbox-run.ts";
-import { bookKey, createSpend, gateTriggers, heldCoins, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger, type UpkeepAlert } from "./loop.ts";
+import { createSpend, gateTriggers, heldCoins, loopConfig, tick, upkeepAlerts, wakeTriggers, type DeskWake, type LoopConfig, type Snap, type Spend, type Trigger, type UpkeepAlert } from "./loop.ts";
 import { loadDeskConfig, type DeskConfig } from "./rules.ts";
 import { dueKeys, frameCadence, framesText, readFrames, readSources, sourcesText } from "./frames.ts";
 import { latestReport, newerSource, reportEarlyKey, reportView, REPORTS_DIR, type ReportCache } from "./reports.ts";
@@ -282,7 +282,7 @@ export function queueWake(kv: Kv | null, now: () => number = Date.now) {
     if (!kv) return false;
     const at = new Date(now()).toISOString();
     try {
-      await appendItems(kv, [deskItem({ id: w.id, kind: "desk_wake", severity: w.severity, coin: "", at, text: w.text, detail: w.detail })], at);
+      await appendItems(kv, [deskItem({ id: w.id, kind: "desk_wake", severity: w.severity, coin: "", at, text: w.text, detail: w.detail, keep: w.keep })], at);
       return true;
     } catch (e) {
       console.error("desk wake not queued:", (e as Error).message);
@@ -391,7 +391,7 @@ export async function upkeep(d: Desk, mids: Record<string, number>): Promise<voi
 async function snapshot(d: Desk, h: DeskHooks): Promise<Snap> {
   for (;;) {
     try {
-      return { at: d.ctx.now(), mids: await d.ctx.market.mids(), book: bookKey(d.ctx.book.states()) };
+      return { at: d.ctx.now(), mids: await d.ctx.market.mids(), states: d.ctx.book.states() };
     } catch (e) {
       console.error("snapshot failed, retrying:", (e as Error).message);
       h.fail?.(e);
@@ -521,7 +521,7 @@ async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed
       const radar = await d.ctx.market.radar().catch(() => null);
       const states = d.ctx.book.states();
       const atr = Object.fromEntries(Object.entries(radar?.features ?? {}).map(([c, f]) => [c, f.atr1h]));
-      const cur: Snap = { at: d.ctx.now(), mids, book: bookKey(states) };
+      const cur = { at: d.ctx.now(), mids };
       const tuning = wk.tune.apply(wakeTuning(d.env, wk.base));
       Object.assign(d.cfg, { moveAtr: tuning.moveAtr, nearAtr: tuning.nearAtr, maxIdleMin: tuning.maxIdleMin });
       const held = new Set(heldCoins(states));

@@ -17,7 +17,7 @@ import { WatchQueue, toQueued, type QueuedSignal, type SignalPayload } from "./q
 import { applyCooldown } from "./run.ts";
 import type { RadarEvent, Severity } from "./types.ts";
 import { formatTimeframe, tfEnv } from "../timeframe.ts";
-import { atOrAbove, queueWake, routineRefusedForGood, routineWent, wake, type WakeCall, type WakeConfig } from "./wake.ts";
+import { atOrAbove, queueWake, routineRefusedForGood, routineWent, wake, withDeskPicture, type WakeCall, type WakeConfig } from "./wake.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -107,7 +107,7 @@ export class WatchDesk {
     let woke = call?.reason ?? "no decision";
     let wakes = 0;
     if (call?.wake && s.wake) {
-      const r = await wake(call, t.generatedAt, this.deps.env, this.deps.fetch, t.cfg.attentionCap);
+      const r = await wake({ ...call, batch: await withDeskPicture(this.kv, call.batch) }, t.generatedAt, this.deps.env, this.deps.fetch, t.cfg.attentionCap);
       woke = `${call.reason}: ${call.batch.length} signal(s)${call.quiet ? ", quiet" : ""}, routine ${r.routine}`;
       if (routineWent(r.routine)) {
         wakes = 1;
