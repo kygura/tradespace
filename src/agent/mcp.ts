@@ -2,11 +2,13 @@
 // is all a serverless function can hold. Every request carries the bearer key. Implements initialize, ping, tools/list
 // and tools/call over the same tool list the REST routes use.
 import type { KeyView } from "../core/auth.ts";
+import { PRINCIPLE } from "../principle.ts";
 import { TOOLS, type Tool } from "./tools.ts";
 
 export const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER = { name: "tradespace", title: "Tradespace journal, thesis ledger and Propr execution", version: "1.0.0" };
 const INSTRUCTIONS =
+  `${PRINCIPLE} ` +
   "Journal tools write and search his trading journal: search before adding, keep one idea per lesson, and pass the notes as raw (an edit pass cleans them). Thesis tools keep one living thesis per subject (docs/THESIS.md): thesis_read it before thesis_revise, submit at most one revision per subject per run, cite the URLs you read, and leave at least one invalidation claim whose check code can evaluate; closing is the operator's. Propr tools read the prop accounts and place limit ladders under server-side risk limits; propr_place_ladder fans out to every active account unless you name some in accounts, and total_risk_usd or risk_pct is a cap per account (a smaller account gets a smaller size). propr_place_ladder, propr_cancel and propr_close are dry runs unless dry_run is false (propr_place_ladder defaults to a preview with the exact numbers per account), and an account that is not on auto (modes are per account, in the engine's mode store; dry is the default) only waits on the owner's desk (status \"proposed\") or sends nothing; you cannot approve it. Setup tools put his trade plans straight into the desk: setup_submit a plan (levels, stop, targets, accounts, trigger, expiry), setup_annotate it with narrative and data, setup_read the structured verdict the desk acts on at the trigger, and trade_fill, trade_close or trade_log to track trades. None of them sends an order: the desk loop decides at the trigger and routes by each account's mode (dry, approve, auto) behind its guards; desk_mode_set needs trade:execute.";
 
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };

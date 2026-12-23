@@ -19,7 +19,7 @@ import type { Kv } from "../journal/store.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 import type { Severity, Side } from "../watch/types.ts";
 import { timingAllows } from "./timing.ts";
-import { codeGate, readMaxAgeMin, rulesCfg, type Decider, type DeciderInput, type PerpCtx, type RulesCfg } from "./decider.ts";
+import { codeGate, readMaxAgeMin, rulesCfg, setupOdds, type Decider, type DeciderInput, type PerpCtx, type RulesCfg } from "./decider.ts";
 import { crowdGate, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
 import type { ForcedFlow } from "../watch/forced.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
@@ -155,7 +155,7 @@ export function hlPerp(now: () => number, fetchFn?: Fetch) {
 }
 
 /** The last look before routing, at a price read after the decider answered: past the stop skips, a mark that ran
- * away from the trigger by more than nearPct holds (no chasing), no reward left to the first target skips. */
+ * away from the trigger by more than nearPct holds (no chasing), no reward left to the first target skips, a p_target that no longer beats the break-even odds holds. */
 export function liveRecheck(s: ManualSetup, trig: { op: "above" | "below"; level: number } | null, mid: number, nearPct: number): { ok: true } | { ok: false; decision: "skip" | "hold"; reason: string } {
   if (!(mid > 0)) return { ok: false, decision: "hold", reason: "no live price at send time" };
   if (s.side === "long" ? mid <= s.stop : mid >= s.stop) return { ok: false, decision: "skip", reason: `live ${mid} is past the stop ${s.stop} at send time` };
@@ -163,6 +163,9 @@ export function liveRecheck(s: ManualSetup, trig: { op: "above" | "below"; level
   const rr = rrOf(s, mid);
   // No R:R cutoff here either: a low R:R only shrinks size when the ticket is sized; no reward at all skips.
   if (rr != null && rr <= 0) return { ok: false, decision: "skip", reason: `R:R from the live ${mid} is ${rr}: no reward to the first target` };
+  // A market entry's R:R moves with the price: the odds are tested again at the price it would go in at.
+  const odds = setupOdds(s, mid);
+  if (odds && !odds.ok) return { ok: false, decision: "hold", reason: odds.reason };
   return { ok: true };
 }
 
@@ -217,7 +220,7 @@ export function openIn(s: ManualSetup, accounts: string[] | null, why: string, n
   why = why + note;
   return {
     coin: s.coin, side: s.side, orderType: market ? "market" : "limit", ...(avg != null ? { entry: Number(avg.toPrecision(8)) } : {}), ...(ladder ? { ladder } : {}),
-    stop: s.stop, targets: s.targets, reason: `inbox ${s.id}: ${why} | ${s.rationale}`.slice(0, 480), setup: `inbox_${s.id}`,
+    stop: s.stop, targets: s.targets, reason: `inbox ${s.id}: ${why} | ${s.rationale}`.slice(0, 480), setup: `inbox_${s.id}`, ...(s.timeframe ? { timeframe: s.timeframe } : {}),
     ...(accounts?.length ? { accounts } : {}),
     trigger: t ? `setup ${s.id}: price ${t.op} ${t.level}` : `setup ${s.id}: market`,
     ...(s.invalidation ? { invalidation: s.invalidation } : {}),

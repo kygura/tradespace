@@ -31,7 +31,8 @@ import { guarded } from "../llm-guard.ts";
 import { formatTimeframe, longestGap, reviewCadence, tfEnv } from "../timeframe.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Fetch } from "../http.ts";
-import { DECISIONS, freshRead, rrOf, type AccountMode, type AccountView, type Decision, type ManualSetup } from "./inbox.ts";
+import { oddsGate, type Odds } from "./edge.ts";
+import { avgEntry, DECISIONS, freshRead, rrOf, type AccountMode, type AccountView, type Decision, type ManualSetup } from "./inbox.ts";
 import type { GuardCfg, RadarSignal } from "./tools.ts";
 import type { ForcedFlow } from "../watch/forced.ts";
 
@@ -99,6 +100,14 @@ export const rulesCfg = (env: Env): RulesCfg => ({
   holdMin: tfEnv(env, ["SETUP_HOLD", "SETUP_HOLD_MINUTES"], 15, 1, 1440),
 });
 
+/** The odds test on a setup (src/desk/edge.ts), from its average entry or the mark for a market entry, with the p_target
+ * of its latest read, whatever that read's age: a failing one never passes by going stale. Null with no p_target: there
+ * is nothing to test yet, and a setup without a fresh read is held to approve anyway. */
+export function setupOdds(s: ManualSetup, mid: number): Odds | null {
+  const p = s.read?.pTarget;
+  return p == null ? null : oddsGate({ side: s.side, entry: avgEntry(s, mid), stop: s.stop, target: s.targets[0], p });
+}
+
 /**
  * The gates code applies before any decider is asked, rules, llm or external alike (inbox-run.ts): a refusal here is
  * final, a decider can only be stricter. Null: every gate passed. Pure apart from the clock in `x.at`.
@@ -127,6 +136,8 @@ export function codeGate(x: DeciderInput, cfg: RulesCfg): DeciderOutput | null {
     if (read.verdict === "hold") return { decision: "hold", reason: `${who} says wait: ${read.thesis.slice(0, 200)}`, hold_minutes: cfg.holdMin };
     if (read.confidence < cfg.readMinConfidence) return { decision: "hold", reason: `${who} under the ${cfg.readMinConfidence} confidence bar`, hold_minutes: cfg.holdMin };
   }
+  const odds = setupOdds(s, mid);
+  if (odds && !odds.ok) return { decision: "hold", reason: odds.reason, hold_minutes: cfg.holdMin };
   if (cfg.requireContext && !read) {
     const since = Date.parse(x.at) - cfg.contextMaxAgeMin * 60_000;
     const fresh = s.annotations.filter((a) => (a.kind === "narrative" || a.kind === "data") && Date.parse(a.at) >= since);

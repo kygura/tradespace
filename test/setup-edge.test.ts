@@ -1,7 +1,8 @@
 // The setup edge (src/desk/edge.ts): R:R after each firm's fees for the full ladder and the nearest rung, expected R
-// from the routine's p_target, and the ranking. Nothing in it blocks a setup.
+// from the routine's p_target, the odds test (p against the break-even odds) and the ranking. No R:R blocks a setup.
 import { describe, expect, test } from "bun:test";
-import { byExpectedR, edgeOf, expectedR, nearestRung, rrAfterFees } from "../src/desk/edge.ts";
+import { FEE } from "../src/journal/firms.ts";
+import { breakEvenOdds, byExpectedR, edgeOf, expectedR, nearestRung, oddsGate, rrAfterFees } from "../src/desk/edge.ts";
 
 // The 9 Dec BTC short: two rungs, stop 50,300, TP1 47,050.
 const C = { side: "short" as const, entries: [49_350, 49_550], stop: 50_300, targets: [47_050, 46_000, 44_600] };
@@ -63,6 +64,53 @@ describe("edgeOf", () => {
     const m = { side: "short" as const, entries: [], stop: 50_300, targets: [47_050] };
     expect(edgeOf(m).firms.breakout.rr).toBeNull();
     expect(edgeOf(m, { mid: 48_560 }).firms.breakout.rr!).toBeLessThan(1);
+  });
+});
+
+describe("oddsGate: p against the break-even odds of the trade's own R:R after fees", () => {
+  const long = { side: "long" as const, entry: 100, stop: 95, target: 109 }; // 1.8 to 1 before fees
+  test("a probability test, not an R:R cutoff: a likely 1.8 to 1 passes, a long-shot 3 to 1 does not", () => {
+    const likely = oddsGate({ ...long, p: 0.5 });
+    expect(likely.ok).toBe(true);
+    expect(likely.rr!).toBeLessThan(1.8);
+    expect(oddsGate({ ...long, target: 115, p: 0.2 }).ok).toBe(false);
+    expect(oddsGate({ ...long, target: 102, p: 0.9 }).ok).toBe(true); // 0.4 to 1, very likely: still a yes
+  });
+  test("break-even is 1 / (1 + R:R), judged at the firm with the highest fees; at the line is not over it", () => {
+    expect(breakEvenOdds(1)).toBe(0.5);
+    const o = oddsGate({ ...long, p: 0.5 });
+    const worst = Math.min(rrAfterFees("long", 100, 95, 109, FEE.breakout)!, rrAfterFees("long", 100, 95, 109, FEE.propr)!);
+    expect(o.rr).toBe(worst);
+    expect(o.breakEven!).toBeCloseTo(1 / (1 + worst), 12);
+    expect(expectedR(o.breakEven!, worst)).toBeCloseTo(0, 12);
+    expect(oddsGate({ ...long, p: o.breakEven! }).ok).toBe(false);
+    expect(oddsGate({ ...long, p: o.breakEven! + 0.001 }).ok).toBe(true);
+  });
+  test("fees count: a p that beats the gross R:R's odds but not the net one's fails", () => {
+    const gross = breakEvenOdds(9 / 5), net = oddsGate({ ...long, p: 0.5 }).breakEven!;
+    expect(net).toBeGreaterThan(gross);
+    expect(oddsGate({ ...long, p: (gross + net) / 2 }).ok).toBe(false);
+  });
+  test("longs and shorts alike: the same distances give the same answer at the same p", () => {
+    for (const p of [0.2, 0.3, 0.35, 0.4, 0.6]) expect(oddsGate({ side: "short", entry: 100, stop: 105, target: 91, p }).ok).toBe(oddsGate({ ...long, p }).ok);
+  });
+  test("the reason carries the figures; the odds to beat never print under a p that failed", () => {
+    const r = oddsGate({ ...long, p: 0.36 }).reason;
+    expect(r).toContain("p_target 0.36 does not beat the break-even odds 0.3");
+    expect(Number(/odds ([\d.]+)/.exec(r)![1])).toBeGreaterThan(0.36);
+  });
+  test("no p, no target, or nothing left after fees: never a yes", () => {
+    expect(oddsGate({ ...long, p: null })).toMatchObject({ ok: false, reason: expect.stringContaining("no p_target") });
+    expect(oddsGate({ ...long, target: null, p: 0.9 })).toMatchObject({ ok: false, reason: expect.stringContaining("no target") });
+    expect(oddsGate({ ...long, target: 100.05, p: 0.99 })).toMatchObject({ ok: false, reason: expect.stringContaining("fees") });
+  });
+  test("edgeOf shows the odds to beat, and warns exactly when the test fails, even where expected R rounds to zero", () => {
+    const at = (p: number) => edgeOf({ side: "long", entries: [100], stop: 95, targets: [109], pTarget: p });
+    const be = at(0.5).breakEven!;
+    expect(be).toBeCloseTo(oddsGate({ ...long, p: 0.5 }).breakEven!, 3);
+    expect(at(be + 0.001).expectedR).toBe(0);
+    expect(at(be + 0.001).warnings).toEqual([]);
+    expect(at(be - 0.001).warnings.join()).toContain("the desk holds it");
   });
 });
 

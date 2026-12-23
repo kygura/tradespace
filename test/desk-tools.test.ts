@@ -64,6 +64,25 @@ describe("entry checks (the execution engine's, through proposeOpen)", () => {
     expect(f.sent.length).toBe(1);
   });
   test("a stop under 1 x the 1h ATR is refused as noise", async () => expect(await refused({ stop: 99_200 })).toContain("stop_distance_min_atr"));
+  test("the stop is judged on the entry's own timeframe: its candles are read, and a daily setup's stop must clear the daily ATR", async () => {
+    const f = fixture({ accounts: [acct("bo-10k", 10_000)] });
+    const read: string[] = [];
+    f.ctx.market.candles = async (_c, iv) => (read.push(iv), bars(100_000, iv === "1d" ? 4_000 : 500));
+    expect(await proposeOpen(f.ctx, { ...LONG, timeframe: "1d" })).toMatch(/REFUSED[^]*stop_distance_min_atr[^]*1d ATR/);
+    expect(read).toContain("1d");
+    const out = await proposeOpen(f.ctx, { ...LONG, timeframe: "1h" });
+    expect(out).not.toContain("REFUSED");
+    expect(out).not.toContain("no timeframe");
+  });
+  test("no timeframe: the 1h check, and the answer says so", async () => {
+    const f = fixture({ accounts: [acct("bo-10k", 10_000)] });
+    expect(await proposeOpen(f.ctx, LONG)).toContain("no timeframe given, measured against the 1h ATR");
+  });
+  test("a timeframe whose candles cannot be read is refused by name", async () => {
+    const f = fixture({ accounts: [acct("bo-10k", 10_000)] });
+    f.ctx.market.candles = async (_c, iv) => (iv === "1w" ? Promise.reject(new Error("down")) : bars(100_000, 500));
+    expect(await proposeOpen(f.ctx, { ...LONG, timeframe: "1w" })).toContain("no 1w ATR");
+  });
   test("a long limit above the mid fills at once: refused", async () => expect(await refused({ entry: 100_500, stop: 99_000 })).toMatch(/mid/));
   test("a limit too far from the mid is refused", async () => expect(await refused({ entry: 90_000, stop: 89_000 })).toContain("too far"));
 });

@@ -40,6 +40,9 @@ describe("risk: inputs", () => {
     expect(() => ladder({ total_risk_usd: 100 })).toThrow(/not both/);
     expect(() => ladder({ side: "up" })).toThrow(/side/);
     expect(ladder().dry_run).toBe(true);
+    expect(ladder().timeframe).toBeUndefined();
+    expect(ladder({ timeframe: "1D" }).timeframe).toBe("1d");
+    expect(() => ladder({ timeframe: "3d" })).toThrow(/timeframe: one of/);
     expect(ladder({ dry_run: false }).dry_run).toBe(false);
     expect(ladder({ symbol: "btc-usdc" }).symbol).toBe("BTC");
   });

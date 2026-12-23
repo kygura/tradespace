@@ -74,7 +74,7 @@ Never run two desk loops on the same accounts: each would send every ticket.
 - A ticket that expires before its fill is reported cannot be revived with `desk fill`; the position has to be entered
   by hand. Fix in `src/desk/ledger.ts` (fill from history).
 - The server's `/api/desk/*` has no page yet: buttons on the web frontend (status, fill, skip) would beat a Shortcut.
-- Minimum stop is 1.0 × 1h ATR (`DESK_MIN_STOP_ATR`). Consider 1.5 for hand-placed tickets, at the cost of fewer
+- Minimum stop is 1.0 × the ATR of the setup's timeframe, 1h when it names none (`DESK_MIN_STOP_ATR`). Consider 1.5 for hand-placed tickets, at the cost of fewer
   tickets.
 - Risk limits are the eval-safe defaults in `radar/desk-accounts.json` (0.5% per trade, 2 open, 3 entries a
   day, R:R ≥ 2). Adjust there, not in code. propr-desk's competition settings are not used and propr-desk stays as is.

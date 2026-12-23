@@ -8,6 +8,7 @@
 // This file is the contract: types, limits and the hand-written parsers every writer goes through. Bad input is a
 // GoalInputError naming the field, which the chat hands back to Claude as a tool error.
 import { InputError } from "../core/risk.ts";
+import { TIMEFRAMES, type Timeframe } from "../timeframe.ts";
 import { CMP_OPS, parseCheck, type CmpOp, type ThesisCheck } from "../thesis/contract.ts";
 
 export const GOAL_LIMITS = {
@@ -40,8 +41,7 @@ export const NODE_STATUSES = ["active", "met", "blocked", "dropped"] as const;
 export type NodeStatus = (typeof NODE_STATUSES)[number];
 export const GOAL_STATUSES = ["active", "met", "dropped"] as const;
 export type GoalStatus = (typeof GOAL_STATUSES)[number];
-export const TIMEFRAMES = ["15m", "1h", "4h", "1d", "1w"] as const;
-export type Timeframe = (typeof TIMEFRAMES)[number];
+export { TIMEFRAMES, type Timeframe };
 export const SIDES = ["long", "short"] as const;
 export type Side = (typeof SIDES)[number];
 export type GoalAuthor = "operator" | "agent" | "system";

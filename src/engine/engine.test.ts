@@ -217,9 +217,53 @@ describe("each check, pass and fail", () => {
     expect(fails(run({ stop: 99_800 }), "stop_distance_min_pct")).toBe(true); // 0.2% under the 0.3%
     expect(fails(run({ stop: 90_000, targets: [120_000] }), "stop_distance_max_pct")).toBe(true); // 10% over 8%
   });
+  test("a weekly setup's stop may sit up to 25% away; every other timeframe keeps the 8%", () => {
+    const market = { mid: 100_200, atr1h: 600, atrTf: 16_400 }; // BTC's weekly ATR on 23 Dec 2026
+    const week = (stop: number, tp: number, o = {}) => run({ timeframe: "1w", market, stop, targets: [tp], ...o });
+    const ok = week(82_000, 160_000); // 18%, over one weekly ATR
+    expect(ok.accepted).toBe(true);
+    expect(by(ok, "stop_distance_max_pct")).toMatchObject({ ok: true, limit: 25, detail: expect.stringContaining("for a weekly setup") });
+    expect(fails(week(74_000, 180_000), "stop_distance_max_pct")).toBe(true); // 26%
+    expect(week(118_500, 40_000, { side: "short", entry: 100_400 }).accepted).toBe(true); // a short the same way
+    expect(fails(week(126_000, 20_000, { side: "short", entry: 100_400 }), "stop_distance_max_pct")).toBe(true);
+    for (const timeframe of [undefined, "15m", "1h", "4h", "1d"] as const) expect(by(week(82_000, 160_000, { timeframe }), "stop_distance_max_pct")).toMatchObject({ ok: false, limit: 8 });
+  });
+  test("a wider weekly stop is a smaller position at the same dollar risk", () => {
+    const tight = sizeIntent(intent(), acct(), profile());
+    const wide = sizeIntent(intent({ timeframe: "1w", stop: 82_000, targets: [160_000] }), acct(), profile());
+    expect(wide.budgetUsd).toBe(tight.budgetUsd);
+    expect(wide.riskWithFeesUsd).toBeLessThanOrEqual(wide.budgetUsd);
+    expect(wide.qty).toBeLessThan(tight.qty / 5);
+  });
   test("stop_distance_min_atr (desk) and a missing ATR", () => {
     expect(fails(run({ market: { mid: 100_200, atr1h: 2_000 } }), "stop_distance_min_atr")).toBe(true);
     expect(fails(run({ market: { mid: 100_200 } }), "stop_distance_min_atr")).toBe(true);
+  });
+  test("stop_distance_min_atr is measured on the setup's own timeframe", () => {
+    const market = { mid: 100_200, atr1h: 600, atrTf: 5_000 };
+    // A 1,500 stop clears the 1h noise (600) but sits deep inside a daily candle's (5,000).
+    const day = run({ timeframe: "1d", market });
+    expect(fails(day, "stop_distance_min_atr")).toBe(true);
+    expect(by(day, "stop_distance_min_atr").detail).toContain("x 1d ATR 5000");
+    const wide = run({ timeframe: "1d", market, stop: 94_500, targets: [115_000] });
+    expect(by(wide, "stop_distance_min_atr").ok).toBe(true);
+    // A short the same way.
+    expect(fails(run({ side: "short", entry: 100_400, stop: 101_900, targets: [95_000], timeframe: "1d", market }), "stop_distance_min_atr")).toBe(true);
+    // 1h named: the 1h ATR, and nothing to add.
+    const hour = by(run({ timeframe: "1h", market }), "stop_distance_min_atr");
+    expect([hour.ok, hour.note]).toEqual([true, undefined]);
+  });
+  test("a named timeframe with no ATR fails by name, it never falls back to the 1h", () => {
+    const d = run({ timeframe: "1w", market: { mid: 100_200, atr1h: 600 } });
+    expect(fails(d, "stop_distance_min_atr")).toBe(true);
+    expect(by(d, "stop_distance_min_atr").detail).toContain("no 1w ATR");
+  });
+  test("with no timeframe the 1h check stands and the result says so, on the check and in the warnings", () => {
+    const d = run({});
+    expect(by(d, "stop_distance_min_atr")).toMatchObject({ ok: true, detail: expect.stringContaining("no timeframe given, measured against the 1h ATR") });
+    expect(d.accepted && d.warnings).toContain("stop distance: no timeframe given, measured against the 1h ATR");
+    const named = run({ timeframe: "1h" });
+    expect(named.accepted && named.warnings.join()).not.toContain("no timeframe");
   });
   test("entry_order_type: a market entry passes with a note that limit is preferred; a limit entry is plain", () => {
     const d = run({ entry: undefined, orderType: "market" });

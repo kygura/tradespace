@@ -118,24 +118,36 @@ export const stopDistanceMin: Check = ({ intent: i, profile: p }) => {
   return res("stop_distance_min_pct", v >= t.value, `${v.toFixed(2)}% from the nearest rung to the stop; ${wonBy(t, (x) => `${x}%`)} minimum`, t.value, +v.toFixed(4), t.source);
 };
 
+/** The maximum stop distance of a weekly setup, % of the entry. One weekly ATR is itself over the usual 8%: from September
+ * to December 2026 it ran up to 17% on BTC, 20% on ETH and 24% on SOL, so 25% leaves room for a stop that clears it. The
+ * dollar risk is the same at any distance, a wider stop is a smaller position. It only ever widens: a profile already over
+ * it keeps its own. */
+export const WEEKLY_MAX_STOP_PCT = 25;
+
 export const stopDistanceMax: Check = ({ intent: i, profile: p }) => {
-  const t = tightest("min", [{ source: "desk", value: p.desk?.maxStopPct }, { source: "exec", value: p.exec?.maxStopPct }]);
+  const cap = (v: number | undefined) => (v != null && i.timeframe === "1w" ? Math.max(v, WEEKLY_MAX_STOP_PCT) : v);
+  const t = tightest("min", [{ source: "desk", value: cap(p.desk?.maxStopPct) }, { source: "exec", value: cap(p.exec?.maxStopPct) }]);
   const legs = rawLegs(i);
   if (!t || !legs) return na("stop_distance_max_pct", "no maximum stop distance set");
   // the rung farthest from the stop is the binding one
   const v = Math.max(...legs.map((l) => stopPct(l.price, i.stop)));
-  return res("stop_distance_max_pct", v <= t.value, `${v.toFixed(2)}% from the farthest rung to the stop; ${wonBy(t, (x) => `${x}%`)} maximum`, t.value, +v.toFixed(4), t.source);
+  return res("stop_distance_max_pct", v <= t.value, `${v.toFixed(2)}% from the farthest rung to the stop; ${wonBy(t, (x) => `${x}%`)} maximum${i.timeframe === "1w" ? " for a weekly setup" : ""}`, t.value, +v.toFixed(4), t.source);
 };
 
 export const stopDistanceAtr: Check = ({ intent: i, profile: p }) => {
   if (!p.desk) return na("stop_distance_min_atr", "no ATR rule in the profile");
-  const atr = i.market?.atr1h;
+  // The stop is judged on the chart the setup is read on: a weekly swing's stop has to clear weekly noise. A named
+  // timeframe whose ATR could not be read fails, it never falls back to the 1h one.
+  const tf = i.timeframe ?? "1h";
+  const atr = tf === "1h" ? i.market?.atr1h : i.market?.atrTf;
+  const none = i.timeframe ? "" : "no timeframe given, measured against the 1h ATR";
   const legs = rawLegs(i);
-  if (!(atr != null && atr > 0)) return res("stop_distance_min_atr", false, "no 1h ATR for this coin: cannot check the stop distance (desk)", null, null, "desk");
+  if (!(atr != null && atr > 0)) return res("stop_distance_min_atr", false, `no ${tf} ATR for this coin: cannot check the stop distance${none ? ` (${none})` : ""} (desk)`, null, null, "desk");
   if (!legs) return res("stop_distance_min_atr", false, "no entry price");
   const need = p.desk.minStopAtr * atr;
   const v = Math.min(...legs.map((l) => Math.abs(l.price - i.stop)));
-  return res("stop_distance_min_atr", v >= need, `${num(v)} from the nearest rung to the stop vs ${p.desk.minStopAtr} x 1h ATR ${num(atr)} = ${num(need)} (desk)`, need, v, "desk");
+  const r = res("stop_distance_min_atr", v >= need, `${num(v)} from the nearest rung to the stop vs ${p.desk.minStopAtr} x ${tf} ATR ${num(atr)} = ${num(need)}${none ? `; ${none}` : ""} (desk)`, need, v, "desk");
+  return none ? { ...r, note: `stop distance: ${none}` } : r;
 };
 
 export const entryOrderType: Check = ({ intent: i, profile: p }) => {
