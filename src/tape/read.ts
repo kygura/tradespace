@@ -3,8 +3,8 @@
 // relay (OKX options when it has none), Deribit DVOL and Coinbase spot. Evidence for the agent's verdict: nothing here
 // blocks a trade or changes an idea's score, side, stop or size.
 //
-//   tape by timeframe   price change against combined OI change (OKX + Binance) over 4h, 1D and 1W, each with its own
-//                       move thresholds (TAPE_TF), so a 0.4% 4h move counts and a 0.4% week does not. 4h is the low
+//   tape by timeframe   price change against combined OI change (OKX + Binance) over 4h, 1D and 1W, each
+//                       against that coin's own usual change over the same length (MOVE_SIGMA). 4h is the low
 //                       timeframe, 1D and 1W the high; the line keeps them apart.
 //   OI in coins         every OI change, percentile and liquidation level below is computed on OI in coins. In dollars a
 //                       price move alone changes OI, which mislabelled 35-46% of BTC and ETH hours
@@ -23,6 +23,7 @@ import { getJson, settle, type Fetch } from "../http.ts";
 import { deribitDvol } from "../sources/deribit.ts";
 import { okxBars1h, okxFunding, okxOiUsd1H, okxOptionExpiries, okxOptionStrikes, okxTakerShare1H, okxTicker, type OkxBar } from "../sources/okx.ts";
 import { relayDesk, type RelayReply } from "../sources/relay.ts";
+import { robustSigma } from "../stats.ts";
 import { okxInst, okxSpotInst } from "../sources/symbols.ts";
 
 type Env = Record<string, string | undefined>;
@@ -30,27 +31,36 @@ const H = 3_600_000;
 
 export const TAPE_COINS = ["BTC", "ETH"] as const;
 
-/** Per timeframe: hours back, the liquidation map's range (± share of price), and what counts as a move for price (p,
- * percent) and OI (o, percent). The widget's numbers. */
+/** Per timeframe: hours back, and the liquidation map's range (± share of price). */
 export const TAPE_TF = {
-  "4h": { h: 4, r: 0.03, p: 0.3, o: 0.5 },
-  "1D": { h: 24, r: 0.06, p: 0.5, o: 1 },
-  "1W": { h: 168, r: 0.15, p: 1.5, o: 3 },
+  "4h": { h: 4, r: 0.03 },
+  "1D": { h: 24, r: 0.06 },
+  "1W": { h: 168, r: 0.15 },
 } as const;
 export type TapeTf = keyof typeof TAPE_TF;
 export const TAPE_TFS = Object.keys(TAPE_TF) as TapeTf[];
 
 /** Leverage mix of new positions (leverage, share), maintenance margin, bins across the range. */
 export const LIQ_MODEL = { lev: [[10, 0.3], [25, 0.3], [50, 0.25], [100, 0.15]] as Array<[number, number]>, mmr: 0.005, bins: 24, big: 0.4 };
+/** A change counts as a move from this many robust sigmas of the coin's own changes of the same length. */
+export const MOVE_SIGMA = 0.5;
 /** The 30-day percentile needs a price for at least this share of the OI hours. */
 const PCT_COVER = 0.9;
 /** Taker buy share is clamped to this band, so one lopsided hour cannot put all its OI on one side. */
 const BUY_CLAMP = [0.3, 0.7] as const;
 
-export type TapeVerdict = "Shorts adding" | "Longs unwinding" | "Longs adding" | "Shorts covering" | "Up on flat OI" | "Down on flat OI" | "OI building" | "OI falling" | "Quiet range";
+export type TapeVerdict = "Shorts adding" | "Longs unwinding" | "Longs adding" | "Shorts covering" | "Up on flat OI" | "Down on flat OI" | "OI building" | "OI falling" | "Quiet range" | "No history to size the move";
 
-/** Price change against OI change (percent) at the timeframe's thresholds. Pure. */
-export function tapeVerdict(chg: number, oiChg: number, k: { p: number; o: number }): TapeVerdict {
+/** What counts as a move over `h` hours for this series: MOVE_SIGMA of its own changes of that length, in percent.
+ * Newest first. Null under 48 samples. Pure. */
+export function moveSize(newestFirst: number[], h: number): number | null {
+  const ch = newestFirst.flatMap((v, i) => { const a = newestFirst[i + h]; return i > 0 && a && a > 0 && v > 0 ? [(v / a - 1) * 100] : []; });
+  return ch.length >= 48 ? MOVE_SIGMA * robustSigma(ch, 0.01) : null;
+}
+
+/** Price change against OI change (percent), given what counts as a move for each. Pure. */
+export function tapeVerdict(chg: number, oiChg: number, k: { p: number | null; o: number | null }): TapeVerdict {
+  if (k.p == null || k.o == null) return "No history to size the move";
   const up = chg >= k.p, dn = chg <= -k.p, oiUp = oiChg >= k.o, oiDn = oiChg <= -k.o;
   if (dn && oiUp) return "Shorts adding";
   if (dn && oiDn) return "Longs unwinding";
@@ -229,6 +239,8 @@ export function buildTape(x: TapeInputs): TapeRead | null {
     const v = [oT.get(t), bT.get(t)].filter((y): y is number => y != null && y > 0);
     return Math.min(BUY_CLAMP[1], Math.max(BUY_CLAMP[0], v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0.5));
   });
+  // The whole month each source answered with, not only the week read, to say what a move is.
+  const allPx = hours.map((b) => b.c), allOi = x.okxOi.map((r) => r.usd).reverse();
   const tf = {} as Record<TapeTf, TapeFrame>;
   for (const name of TAPE_TFS) {
     const k = TAPE_TF[name];
@@ -237,7 +249,7 @@ export function buildTape(x: TapeInputs): TapeRead | null {
     const chg = (x.price / ref - 1) * 100;
     const oiChg = (ois[0]! / ois[n]! - 1) * 100;
     const m = liqMap(x.price, ois, buy, (i) => byTs.get(tss[i]!) ?? null, n, k.r);
-    tf[name] = { chg: r2(chg), oiChg: r2(oiChg), read: tapeVerdict(chg, oiChg, k), liq: nearestClusters(m, x.price) };
+    tf[name] = { chg: r2(chg), oiChg: r2(oiChg), read: tapeVerdict(chg, oiChg, { p: moveSize(allPx, k.h), o: moveSize(allOi, k.h) }), liq: nearestClusters(m, x.price) };
   }
   const pct = okxCoins.length >= PCT_COVER * x.okxOi.length ? oiPercentile(okxCoins.map((r) => r.oi)) : null;
   const venues: VenueRow[] = [];

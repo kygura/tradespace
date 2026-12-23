@@ -27,50 +27,44 @@ export function detectSignals(f: Features, cfg: Config, liq: LiqSummary | null):
     out.push({ kind: "price_deviation", source: "price", z: strongest, text: `Extreme move: ${bits.join(", ")}` });
   }
 
-  const drop24 = f.oiChg24h != null && f.oiChg24h <= -t.oiDrop24h;
-  const drop4 = f.oiChg4h != null && f.oiChg4h <= -t.oiDrop4h;
-  if (drop24 || drop4) {
-    const chg = drop4 ? f.oiChg4h! : f.oiChg24h!;
-    const z = f.oiChg4hZ != null && drop4 ? f.oiChg4hZ : chg / 0.05;
-    const parts = [f.oiChg4h != null ? `4h ${pct(f.oiChg4h * 100)}` : null, f.oiChg24h != null ? `24h ${pct(f.oiChg24h * 100)}` : null].filter(Boolean);
-    out.push({ kind: "oi_collapse", source: "positioning", z, text: `OI collapse (${f.oiSource}): ${parts.join(", ")}` });
+  // Open interest and funding are read only against the coin's own last 7 days. Without that history there is no signal:
+  // a raw percentage says nothing about whether it is unusual for this coin.
+  const oiZs = [f.oiChg4hZ, f.oiChg24hZ].filter((z): z is number => z != null);
+  const oiLow = oiZs.length ? Math.min(...oiZs) : 0;
+  if (oiLow <= -t.oiZ) {
+    const parts = [
+      f.oiChg4h != null && f.oiChg4hZ != null ? `4h ${pct(f.oiChg4h * 100)} (${zs(f.oiChg4hZ)})` : null,
+      f.oiChg24h != null && f.oiChg24hZ != null ? `24h ${pct(f.oiChg24h * 100)} (${zs(f.oiChg24hZ)})` : null,
+    ].filter(Boolean);
+    out.push({ kind: "oi_collapse", source: "positioning", z: oiLow, text: `OI collapse (${f.oiSource}): ${parts.join(", ")}` });
   }
 
-  const fundExtreme = Math.abs(f.fundingApr) >= t.fundingAprExtreme || (f.fundingZ != null && Math.abs(f.fundingZ) >= t.fundingZ);
-  if (fundExtreme) {
-    out.push({
-      kind: "funding_extreme",
-      source: "flow",
-      z: f.fundingZ ?? f.fundingApr / 20,
-      text: `Funding ${f.fundingApr.toFixed(0)}% APR on Hyperliquid${f.fundingZ != null ? ` (${zs(f.fundingZ)} vs 7d)` : ""}`,
-    });
+  if (f.fundingZ != null && Math.abs(f.fundingZ) >= t.fundingZ) {
+    out.push({ kind: "funding_extreme", source: "flow", z: f.fundingZ, text: `Funding ${f.fundingApr.toFixed(0)}% APR on Hyperliquid (${zs(f.fundingZ)} vs 7d)` });
   }
-  if (f.fundingSpreadApr != null && f.fundingSpreadApr >= t.fundingSpreadApr) {
-    out.push({ kind: "funding_divergence", source: "flow", z: f.fundingSpreadApr / 12.5, text: `Funding spread ${f.fundingSpreadApr.toFixed(0)}% APR across venues` });
+  if (f.fundingSpreadZ != null && f.fundingSpreadZ >= t.fundingZ) {
+    out.push({ kind: "funding_divergence", source: "flow", z: f.fundingSpreadZ, text: `Funding spread ${f.fundingSpreadApr!.toFixed(0)}% APR across venues (${f.fundingSpreadZ.toFixed(1)} sigmas of its own funding)` });
   }
 
-  const build = f.oiChg24h != null && f.oiChg24h >= t.oiBuild24h;
-  const fundNeg = f.fundingApr <= -10 || (f.fundingZ != null && f.fundingZ <= -t.fundingZ);
-  const fundPos = f.fundingApr >= t.fundingAprExtreme || (f.fundingZ != null && f.fundingZ >= t.fundingZ);
-  if (build && f.ret24hPct != null) {
-    const oi = pct(f.oiChg24h! * 100);
-    if (fundNeg && f.ret24hPct > -2) {
-      out.push({ kind: "squeeze_loading", source: "positioning", z: f.oiChg24h! / 0.05, text: `Short squeeze loading: OI ${oi} in 24h, funding negative, price holding (${pct(f.ret24hPct)})` });
-    } else if (fundPos && f.ret24hPct < 2) {
-      out.push({ kind: "squeeze_loading", source: "positioning", z: -f.oiChg24h! / 0.05, text: `Long squeeze loading: OI ${oi} in 24h, funding hot, price stalling (${pct(f.ret24hPct)})` });
-    }
+  // One side adds and pays while price does not go its way. `dir` is the paying side's direction: +1 longs, -1 shorts.
+  const dir = Math.sign(f.fundingApr);
+  if (f.oiChg24hZ != null && f.oiChg24hZ >= t.oiZ && f.fundingZ != null && dir * f.fundingZ >= t.fundingZ && f.ret24hZ != null && dir * f.ret24hZ < 1) {
+    const oi = `OI ${pct(f.oiChg24h! * 100)} in 24h (${zs(f.oiChg24hZ)})`;
+    const who = dir > 0 ? "Long" : "Short";
+    out.push({ kind: "squeeze_loading", source: "positioning", z: -dir * f.oiChg24hZ, text: `${who} squeeze loading: ${oi}, ${who.toLowerCase()}s paying ${f.fundingApr.toFixed(0)}% APR (${zs(f.fundingZ)}), price not going their way (${pct(f.ret24hPct!)})` });
   }
 
+  // Forced closes, sized against the coin's own open interest and nearly all on one side.
   if (liq && liq.count >= 5) {
     const tot = liq.longUsd + liq.shortUsd;
     const share = tot > 0 ? liq.longUsd / tot : 0.5;
-    if (tot >= 1_000_000 && (share >= 0.8 || share <= 0.2)) {
-      const side = share >= 0.8 ? "long" : "short";
+    if (f.oiUsd > 0 && tot >= LIQ_OI_SHARE * f.oiUsd && Math.max(share, 1 - share) >= 0.8) {
+      const side = share > 0.5 ? "long" : "short";
       out.push({
         kind: "liq_flush",
         source: "positioning",
-        z: share >= 0.8 ? -2 : 2,
-        text: `${side} liquidations $${(tot / 1e6).toFixed(1)}M on OKX over ${liq.windowMin} min (${Math.round(Math.max(share, 1 - share) * 100)}% ${side}s)`,
+        z: side === "long" ? -t.returnZ : t.returnZ,
+        text: `${side} liquidations ${usd(tot)} on OKX over ${liq.windowMin} min (${Math.round(Math.max(share, 1 - share) * 100)}% ${side}s, ${((tot / f.oiUsd) * 100).toFixed(2)}% of Hyperliquid OI)`,
       });
     }
   }
@@ -88,29 +82,26 @@ export function detectSignals(f: Features, cfg: Config, liq: LiqSummary | null):
   }
 
   // Trend signals (src/auction.ts): a channel break out of value, or a daily trend pulled back into yesterday's value.
-  // Their z is a fixed base plus how far the close cleared the level in ATRs, so a trend setup ranks next to the
-  // stretch-based fades instead of losing to them by construction; the replay decides whether that base is right.
+  // Their z starts at the scan's own cut for an unusual move, plus how far the close cleared the level in ATRs.
   for (const b of [f.auction?.breakout1d, f.auction?.breakout4h]) {
     if (!b) continue;
     const clear = Math.abs(b.close - b.level) / b.atr;
-    const base = b.tf === "1D" ? 2.5 : 2;
     const sign = b.side === "long" ? 1 : -1;
     const bal = b.balance ? `, after ${BALANCE_TEXT} of overlapping value (${px(b.balance.lo)} to ${px(b.balance.hi)})` : "";
-    out.push({ kind: "range_breakout", source: "price", z: sign * (base + clear), text: `${b.tf} close ${px(b.close)} past the ${b.side === "long" ? "20-bar high" : "20-bar low"} and outside value (POC ${px(b.value.poc)})${bal}` });
+    out.push({ kind: "range_breakout", source: "price", z: sign * (t.returnZ + clear), text: `${b.tf} close ${px(b.close)} past the ${b.side === "long" ? "20-bar high" : "20-bar low"} and outside value (POC ${px(b.value.poc)})${bal}` });
   }
   const pb = f.auction?.pullback;
   if (pb) {
     const up = pb.trend.side === "long";
-    out.push({ kind: "trend_pullback", source: "price", z: up ? 2 : -2, text: `Daily trend ${up ? "up" : "down"} (past the 20-day midpoint ${px(pb.trend.mid)}), price back in yesterday's value ${px(pb.value.val)} to ${px(pb.value.vah)}` });
+    out.push({ kind: "trend_pullback", source: "price", z: up ? t.returnZ : -t.returnZ, text: `Daily trend ${up ? "up" : "down"} (past the 20-day midpoint ${px(pb.trend.mid)}), price back in yesterday's value ${px(pb.value.val)} to ${px(pb.value.vah)}` });
   }
 
-  // Rare forced-flow events (src/flow-events.ts). Both point up. The climax's z is its own sigma; the flush's starts at 3 for a
-  // 12% OI drop and adds one per further 4%, so a deeper wipe ranks higher.
+  // The coin's largest hour in 30 days (src/flow-events.ts), in either direction.
   const fc = f.flowEvents?.climax;
-  if (fc) out.push({ kind: "flow_event", source: "flow", z: fc.z, text: `Upside climax: a 1h close ${zs(fc.z)} on ${fc.volumeX!.toFixed(1)}x the 30-day mean volume, OI ${fc.oiChg1h != null ? pct(fc.oiChg1h * 100) : "n/a"} in that hour` });
-  const ff = f.flowEvents?.flush;
-  if (ff) out.push({ kind: "flow_event", source: "flow", z: 3 + (Math.abs(ff.oiChg24h!) - 0.12) / 0.04, text: `OI flush: OI ${pct(ff.oiChg24h! * 100)} over 24h with price ${pct(ff.ret24h! * 100)}` });
+  if (fc) out.push({ kind: "flow_event", source: "flow", z: fc.z, text: `${fc.side === "long" ? "Upside" : "Downside"} climax: its largest hour in 30 days (${zs(fc.z)}) on ${fc.volumeX.toFixed(1)}x the median hour's volume, OI ${pct(fc.oiChg1h * 100)} in that hour` });
   return out;
 }
 
 const BALANCE_TEXT = "three days";
+/** Liquidations count as a flush from this share of the coin's own open interest. */
+const LIQ_OI_SHARE = 0.001;

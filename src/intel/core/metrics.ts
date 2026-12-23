@@ -73,7 +73,7 @@ export function onchainRead(series: Partial<Record<OnchainMetric, Row[]>>, price
   if (sth) parts.push(`STH realized price (short-term holder cost basis) $${Math.round(sth.last).toLocaleString("en-US")} on ${sth.date}${price ? ` (price ${vs(sth.last)}% vs it)` : ""}${sth.d30 ? `, $${Math.round(sth.d30).toLocaleString("en-US")} a month before` : ""}`);
   if (lth) parts.push(`LTH realized price $${Math.round(lth.last).toLocaleString("en-US")}${price ? ` (price ${vs(lth.last)}% vs it)` : ""}`);
   const sopr = s["sth-sopr"];
-  if (sopr) parts.push(`STH-SOPR ${r2(sopr.last)} on ${sopr.date}${sopr.d7 != null ? ` (${r2(sopr.d7)} a week before)` : ""}; under 1 means short-term holders sell at a loss (capitulation)`);
+  if (sopr) parts.push(`STH-SOPR ${r2(sopr.last)} on ${sopr.date}${sopr.d7 != null ? ` (${r2(sopr.d7)} a week before)` : ""}; under 1 means short-term holders sell at a loss`);
   const nupl = s.nupl;
   if (nupl) parts.push(`NUPL ${r2(nupl.last)}${nupl.d30 != null ? ` (${r2(nupl.d30)} a month before)` : ""}`);
   const etf = series["etf-flow-btc"] ?? [];

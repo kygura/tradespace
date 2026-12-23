@@ -3,7 +3,7 @@
 // raises anything.
 import { CORE } from "../config.ts";
 import { refreshCycle, type CycleCache } from "../cycle/index.ts";
-import { regimeFor, stanceFor, type MarketRegime } from "../regime.ts";
+import { regimeLimits, type MarketRegime } from "../regime.ts";
 import { readRegime } from "../scan.ts";
 import type { RegimeFit } from "./engine.ts";
 import type { RegimeCache } from "./store.ts";
@@ -31,16 +31,9 @@ export async function readRegimeNow(env: Record<string, string | undefined>, now
 /** Hourly, or five minutes after a failed read. */
 export const regimeStale = (c: RegimeCache | null, now = Date.now()) => !c || now - c.at > (c.m ? TTL_MS : RETRY_MS);
 
-/** The same weighting the executor gives an idea, for a trade he types (no setup bonus). */
-export function regimeFit(m: MarketRegime | null, coin: string, side: "long" | "short"): RegimeFit | null {
+/** The same limits the scan puts on an idea, for a trade the owner types. The side does not enter. */
+export function regimeFit(m: MarketRegime | null, coin: string): RegimeFit | null {
   if (!m || !coin) return null;
-  const r = regimeFor(coin, m);
-  const s = stanceFor(r.label, r.zone, r.risk);
-  const w = Math.round((side === "long" ? s.long : s.short) * 100) / 100;
-  const fit: RegimeFit["fit"] = w >= 1.1 ? "with" : w <= 0.9 ? "against" : "neutral";
-  const riskScale = Math.round(Math.min(1, fit === "against" ? s.riskScale * 0.75 : s.riskScale) * 100) / 100;
-  const maxLeverage = fit === "with" ? s.maxLeverage : fit === "neutral" ? Math.max(2, Math.floor(s.maxLeverage / 2)) : Math.min(3, s.maxLeverage);
-  const where = r.label === "range" && r.zone ? `range, ${r.zone} part` : r.label.replace("_", " ");
-  const note = `${r.own ? coin : "Market"} ${where}: ${fit === "with" ? "with the regime" : fit === "against" ? "against the regime" : "neutral"}${riskScale < 1 ? `, risk ×${riskScale.toFixed(2)}` : ""}, Propr leverage up to ${maxLeverage}x.`;
-  return { riskScale, maxLeverage, fit, note };
+  const { riskScale, maxLeverage, note } = regimeLimits(coin, m);
+  return { riskScale, maxLeverage, note };
 }

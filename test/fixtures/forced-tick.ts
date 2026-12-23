@@ -45,6 +45,7 @@ export function snap(over: Partial<CoinSnapshot> = {}): CoinSnapshot {
     z: { m15: 0.2, h1: 0.5 },
     funding: { hl: 80, binance: 60, bybit: 55, okx: 50, spread: 30 },
     oi: { hlCoins: 110, hlUsd: 11_484, hl: { h1: 0.5, h4: 2, h24: 10 }, cex: null, h1: 0.5, h4: 2, h24: 10 },
+    oiZ: { h1: 0.3, h4: 1, h24: 2.5 },
     longShort: { binanceAccounts: 2.2, binanceTop: 1.5, bybitAccounts: null },
     takerBuyPct: { h1: 55, h4: 56 },
     liq: null,

@@ -26,10 +26,12 @@ export type Zone = {
   sweepOdds?: string;
   overshoot?: string;
   note?: string;
+  /** ISO time after which the zone no longer stands. Without it, ZONE_MAX_AGE_MS from the file's updatedAt. */
+  validUntil?: string;
 };
 
 /** A line whose close beyond it matters (range invalidation, a bull or bear marker). */
-export type Line = { id: string; coin: string; label: string; px: number; when: "close_above" | "close_below"; tf: "1h" | "4h" | "1d" };
+export type Line = { id: string; coin: string; label: string; px: number; when: "close_above" | "close_below"; tf: "1h" | "4h" | "1d"; validUntil?: string };
 
 export type ZonesFile = { updatedAt?: string; zones: Zone[]; lines?: Line[] };
 
@@ -146,7 +148,12 @@ export type CoinSnapshot = {
     h4: number | null;
     h24: number | null;
   };
+  /** Those OI changes against the coin's own changes of the same length over 7 days (units.ts oiChangeZ); null without
+   * two days of hourly OI. Absent on older snapshots. */
+  oiZ?: { h1: number | null; h4: number | null; h24: number | null };
   longShort: CoinRaw["longShort"];
+  /** The accounts ratio against its own last week on the same venue (units.ts ratioZ): + more long than usual. */
+  longShortZ?: number | null;
   /** Taker buy share of volume, % (the venue in sources.taker: Hyperliquid's own trades, else OKX or Binance). */
   takerBuyPct: { h1: number | null; h4: number | null };
   liq: { venue: string; long1h: number; short1h: number; long4h: number; short4h: number; windowMin: number } | null;
@@ -232,6 +239,9 @@ export type WatchState = {
   /** Hyperliquid OI in coins, one sample per UTC hour (the first tick of the hour, stamped at the hour), 7 days and
    * 2 hours kept: the hourly OI once it spans the week (collect.ts). Absent in state files from before it. */
   hlOi1h?: Record<string, OiPoint[]>;
+  /** The accounts long/short ratio, one sample per UTC hour for 7 days (the ratio in `oi`), on one venue: a change of
+   * venue starts it again. */
+  accounts1h?: Record<string, { venue: string; points: OiPoint[] }>;
   sweeps: Record<string, SweepMachine>;
   /** Dedupe: event key → last time it fired. */
   fired: Record<string, number>;

@@ -212,6 +212,12 @@ describe("each check, pass and fail", () => {
   test("targets_present", () => {
     expect(fails(run({ targets: [] }), "targets_present")).toBe(true);
     expect(fails(run({ targets: [101_000, 102_000, 103_000, 104_000, 105_000] }), "targets_present")).toBe(true);
+    // On purpose: the owner decides when to sell. Sized from the stop alone, at the policy's own risk.
+    const own = run({ targets: [], exit: "owner" });
+    expect(fails(own, "targets_present")).toBe(false);
+    expect(own.accepted && own.riskUsd).toBeGreaterThan(0);
+    const good = run({ targets: [120_000] });
+    expect(own.accepted && good.accepted && own.riskUsd <= good.riskUsd + 1e-9).toBe(true);
   });
   test("stop_distance_min_pct and _max_pct", () => {
     expect(fails(run({ stop: 99_800 }), "stop_distance_min_pct")).toBe(true); // 0.2% under the 0.3%
@@ -284,6 +290,12 @@ describe("each check, pass and fail", () => {
   test("entry_distance: rungs must rest and not be a wish", () => {
     expect(fails(run({ entry: 100_300 }), "entry_distance")).toBe(true); // through the mid
     expect(fails(run({ entry: 96_000, stop: 94_000, targets: [102_000] }), "entry_distance")).toBe(true); // 4.2% away over 4%
+    // A daily or weekly limit may wait as far as 20 of its bars usually carry price: at a 2,000 ATR, 8.9%.
+    const m = { mid: 100_200, atr1h: 500, atrTf: 2_000 };
+    expect(fails(run({ entry: 93_000, stop: 90_000, targets: [102_000], timeframe: "1d", market: m }), "entry_distance")).toBe(false);
+    expect(fails(run({ entry: 88_000, stop: 85_000, targets: [102_000], timeframe: "1d", market: m }), "entry_distance")).toBe(true);
+    expect(fails(run({ entry: 93_000, stop: 90_000, targets: [102_000], timeframe: "1d", market: { mid: 100_200, atr1h: 500 } }), "entry_distance")).toBe(true);
+    expect(fails(run({ entry: 88_000, stop: 80_000, targets: [120_000], timeframe: "1w", market: { ...m, atrTf: 6_000 } }), "entry_distance")).toBe(false);
   });
   test("entry_distance: a limit at the current price, or up to 0.05% through it, is allowed; clearly through is not", () => {
     // mid 100_200 in this file's intent

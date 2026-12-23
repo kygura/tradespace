@@ -46,7 +46,7 @@ describe("extract and match", () => {
 describe("on a setup read", () => {
   const PLAN = { coin: "btc", side: "long", entries: [99_500], stop: 98_500, targets: [102_500], rationale: "range low reclaim", accounts: [] as string[] };
   const mk = () => newSetup(PLAN, { now: NOW, by: "you", taken: new Set() });
-  const READ = { id: "X", verdict: "go", bias: "long", confidence: 0.8, size_mult: 1, sources: [] as string[] };
+  const READ = { id: "X", verdict: "go", bias: "long", sources: [] as string[] };
 
   test("lines citing the setup's levels, what code derives from them and the map pass; invented numbers are recorded, not dropped", () => {
     const s = readSetupWrite(
@@ -73,7 +73,7 @@ describe("on a setup read", () => {
     expect(s.read!.unbacked).toEqual([]);
   });
   test("the payload holds the setup's levels and the derived distances", () => {
-    const p = payloadNumbers(readPayload(mk(), null, { confidence: 0.8, sizeMult: 1, pTarget: 0.55 }));
-    for (const n of [99_500, 98_500, 102_500, 3, 0.55]) expect(p.some((x) => Math.abs(x - n) < 1e-6)).toBe(true);
+    const p = payloadNumbers(readPayload(mk(), null));
+    for (const n of [99_500, 98_500, 102_500, 3]) expect(p.some((x) => Math.abs(x - n) < 1e-6)).toBe(true);
   });
 });

@@ -19,7 +19,7 @@ import { defaultConfig, parseConfig, triggeredTtlMin, type Profiles, type RadarC
 import { profilesFromFile, readRoster } from "../desk/roster.ts";
 import { defaultAssets, hlDex, marketsOf, parseAssets, sessionCoins, type AssetsFile } from "./assets.ts";
 import { parseNarrative, type Narrative } from "./narratives.ts";
-import { ghConfig, ghReadConfig, listDir, PUBLIC_READ_CACHE_DEFAULT_MIN, parseZones, readFile, signalPath, stateJson, writeSignal } from "./publish.ts";
+import { ghConfig, ghReadConfig, listDir, liveZones, PUBLIC_READ_CACHE_DEFAULT_MIN, parseZones, readFile, signalPath, stateJson, writeSignal } from "./publish.ts";
 import { tick } from "./run.ts";
 import { VenueGate } from "./sources.ts";
 import { SpotPerpCache } from "./spot-perp.ts";
@@ -296,7 +296,8 @@ async function refreshControl() {
     step("zones", (t) => {
       const { file, dropped: d } = parseZones(t);
       control.zones = file;
-      return `${file.zones.length} zones, ${file.lines?.length ?? 0} lines (updated ${file.updatedAt ?? "?"})${dropped(d)}`;
+      const live = liveZones(file, Date.now());
+      return `${live.zones.length} of ${file.zones.length} zones and ${live.lines?.length ?? 0} of ${file.lines?.length ?? 0} lines still stand (updated ${file.updatedAt ?? "?"})${dropped(d)}`;
     }),
     step("config", (t) => {
       const { config, dropped: d } = parseConfig(t);
@@ -445,7 +446,7 @@ async function runTick() {
       log(`queue not read before the tick: ${err instanceof Error ? err.message : err}`);
     }
   }
-  const t = tick(raws, control.zones, state, now, { config: control.config, narratives, factors: marketsOf(assets), session: sessionCoins(assets), events: calendar?.events ?? [], measuredLiq: o.measuredLiq?.() ?? null });
+  const t = tick(raws, liveZones(control.zones, now), state, now, { config: control.config, narratives, factors: marketsOf(assets), session: sessionCoins(assets), events: calendar?.events ?? [], measuredLiq: o.measuredLiq?.() ?? null });
   state = t.state;
   const wcfg = wakeConfig(env, control.config.wake);
   // A level sweep that fired gets what it cleared (src/watch/sweep-fuel.ts): the stop and liquidation maps before the bar,

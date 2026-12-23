@@ -10,9 +10,10 @@
 // "Spot-led" from price vs OI alone is a proxy (price moved, OI did not). Where the measured spot-vs-perp volume flow
 // (src/watch/spot-perp.ts, OKX spot and swap 1h volume) has a lead in the same direction, it replaces the proxy label:
 // spot_led_* stays and is marked measured, a perp lead becomes perp_led_*. Without it the proxy stays, marked a proxy.
-import { mean, round } from "../stats.ts";
+import { atr, mean, round } from "../stats.ts";
 import type { Bar } from "../types.ts";
 import type { SpotPerpFlow } from "./spot-perp.ts";
+import { fundingLean } from "./units.ts";
 
 export type FlowRegime =
   | "crowded_long_build"
@@ -57,10 +58,13 @@ export type Trap = {
 
 const H = 3_600_000;
 const APR = 24 * 365;
-/** A move under this (%) is flat: no score. hypertrade's desk value. */
-const FLAT_PCT = 1.5;
-/** OI counts as moving at this % over the window (classifyRegime's default). */
-const OI_MOVE_PCT = 3;
+/** A move under this share of the coin's daily ATR is flat: no score. */
+const FLAT_ATR = 0.5;
+/** OI counts as moving at this many robust sigmas of the coin's own changes over the window. */
+const OI_MOVE_Z = 1;
+/** Funding counts as hot for the side paying it at this z on its week, or this far from resting (units.ts fundingLean). */
+const HOT_Z = 1.5;
+const HOT_LEAN = 0.03;
 /** Fewest base settlements a funding or premium z needs (hypertrade's zScore). */
 const MIN_BASE = 24;
 
@@ -75,20 +79,21 @@ function zPop(x: number, base: number[]): number | null {
   return Number.isFinite(sd) && sd > 0 ? (x - m) / sd : null;
 }
 
-/** hypertrade's classifyRegime with its desk thresholds. */
-export function classifyRegime(priceChangePct: number, oiChangePct: number | null, fundingZ: number | null, fundingApr: number | null): FlowRegime {
-  if (Math.abs(priceChangePct) < FLAT_PCT) return "range";
+/** hypertrade's classifyRegime, every cut in the coin's own units and the same for longs and shorts. `oiZ` null: OI is
+ * unread. Without the coin's daily range a move cannot be sized, so it reads as none. */
+export function classifyRegime(priceChangePct: number, oiZ: number | null, fundingZ: number | null, lean: number | null, atrPctD1: number | null): FlowRegime {
+  if (!atrPctD1 || Math.abs(priceChangePct) < FLAT_ATR * atrPctD1) return "range";
   const up = priceChangePct > 0;
-  const hotLong = (fundingZ ?? 0) >= 1.5 || (fundingApr ?? 0) >= 30;
-  const hotShort = (fundingZ ?? 0) <= -1.5 || (fundingApr ?? 0) <= -15;
-  if (oiChangePct == null) return up ? (hotLong ? "crowded_long_build" : "spot_led_rally") : hotShort ? "crowded_short_build" : "spot_led_selloff";
+  const hotLong = (fundingZ ?? 0) >= HOT_Z || (lean ?? 0) >= HOT_LEAN;
+  const hotShort = (fundingZ ?? 0) <= -HOT_Z || (lean ?? 0) <= -HOT_LEAN;
+  if (oiZ == null) return up ? (hotLong ? "crowded_long_build" : "spot_led_rally") : hotShort ? "crowded_short_build" : "spot_led_selloff";
   if (up) {
-    if (oiChangePct >= OI_MOVE_PCT) return hotLong ? "crowded_long_build" : "new_longs";
-    if (oiChangePct <= -OI_MOVE_PCT) return "short_covering";
+    if (oiZ >= OI_MOVE_Z) return hotLong ? "crowded_long_build" : "new_longs";
+    if (oiZ <= -OI_MOVE_Z) return "short_covering";
     return "spot_led_rally";
   }
-  if (oiChangePct >= OI_MOVE_PCT) return hotShort ? "crowded_short_build" : "new_shorts";
-  if (oiChangePct <= -OI_MOVE_PCT) return "long_liquidation";
+  if (oiZ >= OI_MOVE_Z) return hotShort ? "crowded_short_build" : "new_shorts";
+  if (oiZ <= -OI_MOVE_Z) return "long_liquidation";
   return "spot_led_selloff";
 }
 
@@ -113,6 +118,10 @@ export type TrapInput = {
   now: number;
   /** OI change over the window, % (coins). */
   oiChangePct: number | null;
+  /** That change against the coin's own (units.ts oiChangeZ); null or absent leaves OI unread. */
+  oiZ?: number | null;
+  /** Daily ATR, % of the mark; from the 1h bars when absent. */
+  atrPctD1?: number | null;
   /** Hourly funding rates and premiums (fundingHistory), oldest first; the last `windowH` are the window. */
   fundingHist?: number[] | null;
   premiumHist?: number[] | null;
@@ -143,7 +152,9 @@ export function trapOf(input: TrapInput): Trap | null {
   if (win.length < 2 || !(win[0]!.o > 0) || !(mark > 0)) return null;
 
   const priceChangePct = (mark / win[0]!.o - 1) * 100;
-  const direction: Trap["direction"] = Math.abs(priceChangePct) < FLAT_PCT ? "flat" : priceChangePct > 0 ? "up" : "down";
+  const atr1h = atr(bars, 14);
+  const atrPctD1 = input.atrPctD1 ?? (atr1h == null ? null : (atr1h / mark) * 100 * Math.sqrt(24));
+  const direction: Trap["direction"] = !atrPctD1 || Math.abs(priceChangePct) < FLAT_ATR * atrPctD1 ? "flat" : priceChangePct > 0 ? "up" : "down";
   const dir = direction === "down" ? -1 : 1;
   const oiChangePct = input.oiChangePct;
 
@@ -157,6 +168,7 @@ export function trapOf(input: TrapInput): Trap | null {
   const fundingAprWindow = fMean == null ? null : fMean * APR * 100;
   const fundingZ = fMean == null ? null : zPop(fMean, f.base);
   const pMean = p.win.length ? mean(p.win) : null;
+  const lean = fundingLean(fundingAprWindow, atrPctD1);
   const premiumBpsWindow = pMean == null ? null : pMean * 1e4;
   const premiumZ = pMean == null ? null : zPop(pMean, p.base);
 
@@ -171,14 +183,14 @@ export function trapOf(input: TrapInput): Trap | null {
   const hi = Math.max(...win.map((b) => b.h));
   const lo = Math.min(...win.map((b) => b.l));
   const offExtremePct = dir > 0 ? ((hi - mark) / hi) * 100 : ((mark - lo) / lo) * 100;
-  const { regime, basis: regimeBasis } = measuredRegime(classifyRegime(priceChangePct, oiChangePct, fundingZ, fundingAprWindow), direction, input.spotPerp);
+  const { regime, basis: regimeBasis } = measuredRegime(classifyRegime(priceChangePct, input.oiZ ?? null, fundingZ, lean, atrPctD1), direction, input.spotPerp);
 
   const components: TrapComponent[] = [];
   const add = (name: string, points: number, max: number, note: string) => components.push({ name, points: round(clamp(points, 0, max), 1), max, note });
   if (direction !== "flat") {
     add(
       "funding heat",
-      fundingZ == null ? (dir * (fundingAprWindow ?? 0) >= 30 ? 15 : 0) : ((dir * fundingZ) / 3) * 25,
+      fundingZ == null ? (dir * (lean ?? 0) >= HOT_LEAN ? 15 : 0) : ((dir * fundingZ) / 3) * 25,
       25,
       fundingZ == null ? `window funding ${fmt(fundingAprWindow)}% APR (no 7d base)` : `window funding z ${fmt(fundingZ)} vs 7d, ${fmt(fundingAprWindow)}% APR`,
     );
@@ -203,8 +215,8 @@ export function trapOf(input: TrapInput): Trap | null {
       15,
       withMoveVolumeShare == null ? "no volume" : `${fmt(withMoveVolumeShare * 100)}% of volume on bars closing with the move`,
     );
-    const sigmaMove = Math.abs(priceChangePct) / ((realizedVolAnn ?? 50) / Math.sqrt(APR / windowH));
-    add("extension", ((sigmaMove - 1.5) / 1.5) * 10, 10, `move is ${fmt(sigmaMove)}σ of its own realized vol over the window`);
+    const sigmaMove = realizedVolAnn ? Math.abs(priceChangePct) / (realizedVolAnn / Math.sqrt(APR / windowH)) : null;
+    add("extension", sigmaMove == null ? 0 : ((sigmaMove - 1.5) / 1.5) * 10, 10, sigmaMove == null ? "no volatility read" : `move is ${fmt(sigmaMove)}σ of its own realized vol over the window`);
   }
   const score = Math.round(components.reduce((a, c) => a + c.points, 0));
   const r = (x: number | null, d = 2) => (x == null ? null : round(x, d));

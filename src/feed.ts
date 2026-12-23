@@ -19,8 +19,6 @@ type Env = Record<string, string | undefined>;
 const NUMERIC: Array<{ field: string; env: string; lo: number; hi: number; int?: boolean }> = [
   { field: "riskPct", env: "PROPR_RISK_PCT", lo: 0.05, hi: 1 },
   { field: "leverage", env: "PROPR_LEVERAGE", lo: 1, hi: 10 },
-  { field: "highRiskPct", env: "PROPR_HIGH_CONVICTION_RISK_PCT", lo: 0.05, hi: 1 },
-  { field: "highLeverage", env: "PROPR_HIGH_CONVICTION_LEVERAGE", lo: 1, hi: 10 },
   { field: "rungs", env: "PROPR_LADDER_RUNGS", lo: 1, hi: 20, int: true },
   { field: "ladderLeverage", env: "PROPR_LADDER_LEVERAGE", lo: 0.05, hi: 10 },
   { field: "ttlHours", env: "PROPR_LADDER_TTL_HOURS", lo: 1, hi: 24 },

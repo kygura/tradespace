@@ -2,7 +2,7 @@
 import { auctionRead } from "./auction.ts";
 import { flowEventRead } from "./flow-events.ts";
 import { sweepRead } from "./levels.ts";
-import { aprFromHourly, atr, median, spanReturns, zRobust } from "./stats.ts";
+import { aprFromHourly, atr, median, robustSigma, spanReturns, zRobust } from "./stats.ts";
 import type { CoinData, Features, OiPoint } from "./types.ts";
 
 const H = 3_600_000;
@@ -18,10 +18,10 @@ export function oiChange(points: OiPoint[], hours: number): number | null {
   return last.oi / ref.oi - 1;
 }
 
-/** Non-overlapping `hours`-long OI changes before the latest one, for its z. */
-function oiChangeHistory(points: OiPoint[], hours: number): number[] {
+/** `hours`-long OI changes before the latest one, one every `step` points, for its z. */
+function oiChangeHistory(points: OiPoint[], hours: number, step = hours): number[] {
   const out: number[] = [];
-  for (let end = points.length - 1 - hours; end - hours >= 0; end -= hours) out.push(points[end]!.oi / points[end - hours]!.oi - 1);
+  for (let end = points.length - 1 - step; end - hours >= 0; end -= step) out.push(points[end]!.oi / points[end - hours]!.oi - 1);
   return out;
 }
 
@@ -65,15 +65,19 @@ export function computeFeatures(d: CoinData, now: number, hlPrev?: HlOiPrev): Fe
   const aprs = [fundingApr, ...d.funding.filter((f) => f.venue !== "hyperliquid").map((f) => f.apr)].filter(Number.isFinite);
   const fundingSpreadApr = aprs.length >= 2 ? Math.max(...aprs) - Math.min(...aprs) : null;
 
+  const fundingSpreadZ = fundingSpreadApr == null || d.fundingHist.length < 48 ? null : fundingSpreadApr / aprFromHourly(robustSigma(d.fundingHist, 5e-6));
+
   let oiChg4h: number | null = null;
   let oiChg24h: number | null = null;
   let oiChg4hZ: number | null = null;
+  let oiChg24hZ: number | null = null;
   let oiSource: Features["oiSource"] = null;
   if (d.oiHist && d.oiHist.points.length >= 6) {
     const pts = d.oiHist.points;
     oiChg4h = oiChange(pts, 4);
     oiChg24h = oiChange(pts, 24);
     oiChg4hZ = oiChg4h == null ? null : zRobust(oiChg4h, oiChangeHistory(pts, 4), 0.005, 12);
+    oiChg24hZ = oiChg24h == null ? null : zRobust(oiChg24h, oiChangeHistory(pts, 24, 1), 0.01, 48);
     oiSource = d.oiHist.venue;
   } else if (hlPrev && hlPrev.oi > 0) {
     // No venue history: diff Hyperliquid's OI against the snapshot the previous run stored.
@@ -86,9 +90,9 @@ export function computeFeatures(d: CoinData, now: number, hlPrev?: HlOiPrev): Fe
 
   let regime: Features["regime"] = null;
   if (ret24 != null && oiChg24h != null) {
-    const p = ret24 * 100;
-    const o = oiChg24h * 100;
-    regime = Math.abs(p) < 1 && Math.abs(o) < 3 ? "flat" : p >= 0 ? (o >= 0 ? "new_longs" : "short_covering") : o >= 0 ? "new_shorts" : "long_liquidation";
+    // Flat: both moves are ordinary for the coin (under half a sigma of its own history).
+    const flat = ret24hZ != null && oiChg24hZ != null && Math.abs(ret24hZ) < 0.5 && Math.abs(oiChg24hZ) < 0.5;
+    regime = flat ? "flat" : ret24 >= 0 ? (oiChg24h >= 0 ? "new_longs" : "short_covering") : oiChg24h >= 0 ? "new_shorts" : "long_liquidation";
   }
 
   return {
@@ -105,9 +109,11 @@ export function computeFeatures(d: CoinData, now: number, hlPrev?: HlOiPrev): Fe
     fundingApr,
     fundingZ,
     fundingSpreadApr,
+    fundingSpreadZ,
     oiChg4h,
     oiChg24h,
     oiChg4hZ,
+    oiChg24hZ,
     oiSource,
     regime,
     dayVolumeUsd: d.ctx.dayNtlVlm,

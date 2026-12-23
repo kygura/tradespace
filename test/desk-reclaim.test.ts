@@ -63,7 +63,7 @@ describe("margin reclaim", () => {
     const cancelled: string[] = [];
     const calls: boolean[] = [];
     const engine = async (_i: unknown, o?: { preview?: boolean }) => (calls.push(!!o?.preview), o?.preview ? [cut("mine")] : []);
-    const out = await proposeOpen(ctxOf({ accounts: [mine, other], states, engine, cancelled }), { coin: "BTC", side: "long", orderType: "limit", entry: 89_000, stop: 87_500, targets: [94_000], reason: "range low", accounts: ["mine"] });
+    const out = await proposeOpen(ctxOf({ accounts: [mine, other], states, engine, cancelled }), { origin: "setup", coin: "BTC", side: "long", orderType: "limit", entry: 89_000, stop: 87_500, targets: [94_000], reason: "range low", accounts: ["mine"] });
     expect(out).toContain("margin reclaim");
     expect(cancelled).toEqual(["OLD"]); // not the other account's, not a higher rung, not the position
     expect(calls).toEqual([true, false]); // previewed first, then run

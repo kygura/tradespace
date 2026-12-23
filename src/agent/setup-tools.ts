@@ -12,13 +12,30 @@ import {
   readSetupWrite, ReadSchema, releaseSetup, SetupError, setMode, SubmitSchema, submitSetup, updateSetup, UpdateSchema,
   type AccountMode, type ManualSetup,
 } from "../desk/inbox.ts";
+import { readSeries } from "../chain/history.ts";
+import { CONJECTURE_COINS, ConjectureSchema, type Catalog } from "../desk/conjecture.ts";
+import { checkQuote, quoteHosts } from "../desk/conjecture-quote.ts";
+import { CATALOG_HOURS, readCatalog, REQUESTS, requestOn, submitConjecture } from "../desk/conjecture-store.ts";
+import { loadEvents } from "../intel/events.ts";
+import { hlCandles } from "../sources/hyperliquid.ts";
 import type { Tool, ToolCtx } from "./tools.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
-import { byExpectedR, edgeOf } from "../desk/edge.ts";
+import { edgeOf } from "../desk/edge.ts";
 import { readModes } from "../engine/modes.ts";
 
-/** A setup with its edge: R:R after each firm's fees (full ladder and nearest rung), p_target and expected R. */
-export const withEdge = (s: ManualSetup) => ({ ...s, edge: edgeOf({ side: s.side, entries: s.entries, stop: s.stop, targets: s.targets, pTarget: s.read?.pTarget ?? null }) });
+/** A setup with its edge: R:R after each firm's fees (full ladder and nearest rung). */
+export const withEdge = (s: ManualSetup) => ({ ...s, edge: edgeOf({ side: s.side, entries: s.entries, stop: s.stop, targets: s.targets }) });
+
+/** The catalogue a conjecture may cite, read fresh. */
+async function catalogOf(c: ToolCtx, coin: string): Promise<Catalog> {
+  const [bars1h, events] = await Promise.all([hlCandles(coin, "1h", CATALOG_HOURS, c.fetch, now(c)), loadEvents(c.env).then((r) => r.events)]);
+  return readCatalog(c.kv, coin, now(c), { bars1h, mark: bars1h.at(-1)?.c ?? 0, events });
+}
+const coinOf = (a: Record<string, unknown>) => {
+  const coin = String(a.coin ?? "").trim().toUpperCase();
+  if (!(CONJECTURE_COINS as readonly string[]).includes(coin)) throw new InputError(`coin: ${CONJECTURE_COINS.join(" or ")}`);
+  return coin;
+};
 
 /** The routine's env key (THESIS_AGENT_KEY): its submits are logged, not armed, unless SETUP_ROUTINE_ARMS=1. */
 export const ROUTINE_KEY_ID = "env:THESIS_AGENT_KEY";
@@ -59,16 +76,14 @@ export const SETUP_TOOLS: Tool[] = [
     name: "setups_inbox",
     title: "List the setups inbox",
     description:
-      "His setups and logged trades on the desk, with each account's mode (dry, approve, auto) and the desk's latest account view (balance, room to the daily limit and the floor). state: live (logged, armed, held: the default), all, or one state. Each setup carries its levels, the desk's sizing preview, annotations, the routine's structured read, the decider's last answer, its events and `edge`: per firm the R:R to TP1 after fees with the whole ladder filled and with only the nearest rung, the read's p_target and expected R (p × R:R − (1 − p)), with warnings (no p yet, expected R at or under zero). `edge.breakEven` is the p_target a setup has to beat, 1 / (1 + R:R) after fees: at or under it the desk holds the setup at its trigger. R:R itself is an input to weigh, never a bar here. sort: newest (default) or edge (best expected R first; setups without a p after).",
+      "His setups and logged trades on the desk, with each account's mode (dry, approve, auto) and the desk's latest account view (balance, room to the daily limit and the floor). state: live (logged, armed, held: the default), all, or one state. Each setup carries its levels, the desk's sizing preview, annotations, the routine's structured read, the decider's last answer, its events and `edge`: per firm the R:R to TP1 after fees with the whole ladder filled and with only the nearest rung. R:R is an input to weigh, never a bar here. Newest first.",
     scope: "journal:read",
     readOnly: true,
-    inputSchema: { type: "object", properties: { state: { type: "string", description: "live (default), all, logged, armed, held, fired, skipped, open, closed, cancelled, expired" }, account: { type: "string" }, coin: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 300 }, sort: { type: "string", enum: ["newest", "edge"] } }, additionalProperties: false },
+    inputSchema: { type: "object", properties: { state: { type: "string", description: "live (default), all, logged, armed, held, fired, skipped, open, closed, cancelled, expired" }, account: { type: "string" }, coin: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 300 } }, additionalProperties: false },
     run: async (a, c) => {
       const [doc, st, modes] = await Promise.all([readInbox(c.kv), readInboxState(c.kv), readModes(c.kv)]);
-      const { sort, ...q } = a;
-      const l = listInbox(doc, { ...q, state: q.state ?? "live" }, modes);
-      const items = l.items.map(withEdge);
-      return { ...l, items: sort === "edge" ? byExpectedR(items) : items, desk: st };
+      const l = listInbox(doc, { ...a, state: a.state ?? "live" }, modes);
+      return { ...l, items: l.items.map(withEdge), desk: st };
     },
   },
   {
@@ -89,7 +104,7 @@ export const SETUP_TOOLS: Tool[] = [
     name: "setup_submit",
     title: "Submit a setup",
     description:
-      "A trade plan into the desk: coin, side, limit entries (a ladder when several) or a market entry, stop, 1 to 6 targets, the timeframe (15m, 1h, 4h, 1d or 1w: the chart it is read and its stop drawn on; the stop must clear that chart's ATR, and without one it is measured against the 1h ATR and the preview says so), the target accounts (empty: every enabled account), an optional trigger (default for a limit: price reaches the nearest entry), expiry (default 72 h), a risk cap and an R:R bar, the rationale and the invalidation (invalidation_level: a price that kills it). The desk retires it (cancelled, with `retired`) once its stop or invalidation level trades before entry, judged on the high and low since the levels were set, as well as on expiry and on replacement. It replaces every live setup on the same coin and side, and any live ids in `replaces`: those go to cancelled, marked with the new id, so one plan per coin and side stays live. The answer carries its `edge` (R:R after fees, expected R once the routine reads it). thesis_id: the ledger thesis it rests on (warned when missing); while it is open the setup can wait, and once it is invalidated or closed the setup goes stale and never fires. timing: {checks: ledger check objects (the same kinds as a thesis claim), forced: true to need the side opposite the trade trapped and breaking}; the watch reads it each tick (armed: waiting for trigger, never decided; triggered: the normal flow below). Armed by default: when the trigger is met the desk asks the decider and routes a take by each account's mode (dry logs it, approve queues it, auto sends it to Propr behind the desk's guards). arm=false only logs it. The desk sizes it for each account within a minute (preview). Nothing is sent by this call.",
+      "A trade plan into the desk: coin, side, limit entries (a ladder when several) or a market entry, stop, 1 to 6 targets, the timeframe (15m, 1h, 4h, 1d or 1w: the chart it is read and its stop drawn on; the stop must clear that chart's ATR, and without one it is measured against the 1h ATR and the preview says so), the target accounts (empty: every enabled account), an optional trigger (default for a limit: price reaches the nearest entry), expiry (default 72 h), a risk cap and an R:R bar, the rationale and the invalidation (invalidation_level: a price that kills it). The desk retires it (cancelled, with `retired`) once its stop or invalidation level trades before entry, judged on the high and low since the levels were set, as well as on expiry and on replacement. It replaces every live setup on the same coin and side, and any live ids in `replaces`: those go to cancelled, marked with the new id, so one plan per coin and side stays live. The answer carries its `edge` (R:R after fees, expected R once the routine reads it). thesis_id: the ledger thesis it rests on (warned when missing); while it is open the setup can wait, and once it is invalidated or closed the setup goes stale and never fires. timing: {checks: ledger check objects (the same kinds as a thesis claim), forced: true to need the side opposite the trade trapped and breaking}. crowd: {stance: with|against|none, why}: where the trade stands to the crowd; at the trigger code holds the setup unless that is what it reads, and with no crowd line it waits, against a crowded side, until that side breaks. The watch reads timing each tick (armed: waiting for trigger, never decided; triggered: the normal flow below). Armed by default: when the trigger is met the desk asks the decider and routes a take by each account's mode (dry logs it, approve queues it, auto sends it to Propr behind the desk's guards). arm=false only logs it. The desk sizes it for each account within a minute (preview). Nothing is sent by this call.",
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(SubmitSchema),
@@ -100,9 +115,51 @@ export const SETUP_TOOLS: Tool[] = [
     statusOf: () => 201,
   },
   {
+    name: "conjecture_catalog",
+    title: "What a conjecture may cite",
+    description:
+      "Everything code can read for a conjecture on one coin (BTC or ETH) right now: the crowded side, the facts with their source, the calendar events, the levels by id with price, the ATR per chart, and what is missing. For the horizon you give (horizon_h, default 336) each fact comes over several windows with its value and `rank`, the share of its own past it sits above: unusually high from 0.8, unusually low to 0.2. Code does not say which side a reading favours; that is yours to argue. Two kinds of level are not listed but accepted: round:<price> and range:<4h|1d|1w>:<bars>:high|low, the edge of the last so many closed bars. Read it before conjecture_submit.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: { type: "object", properties: { coin: { type: "string", enum: [...CONJECTURE_COINS] }, horizon_h: { type: "integer", minimum: 12, maximum: 3360, description: "Hours the idea has to play out" } }, required: ["coin"], additionalProperties: false },
+    run: (a, c) => call(async () => {
+      const { forced, events, facts, bars, ...k } = await catalogOf(c, coinOf(a));
+      const h = a.horizon_h == null ? 336 : Number(a.horizon_h);
+      if (!(h >= 12 && h <= 3360)) throw new InputError("horizon_h: 12 to 3360");
+      const windows = [1, 3, 7, 14, 30].filter((w) => w <= Math.ceil(h / 24));
+      const read = facts.map((f) => ({ id: f.id, label: f.label, unit: f.unit, source: f.source, venue: f.venue, windows: windows.map((w) => { const x = readSeries(f, w, h, k.at); return "error" in x ? { window_d: w, error: x.error } : { window_d: w, value: x.value, rank: Math.round(x.rank * 100) / 100, of_days: x.lookbackD, asOf: x.asOf }; }) }));
+      return { ...k, horizon_h: h, facts: read, bars: Object.fromEntries(Object.entries(bars).map(([tf, b]) => [tf, b.length])), at: new Date(k.at).toISOString(), crowd: forced ? { side: forced.trappedSide, crowding: forced.crowding, at: forced.at, src: forced.crowdingSrc } : null, events: events.filter((e) => e.t > k.at && e.t < k.at + 30 * 86_400_000).map((e) => ({ id: e.id, name: e.name, at: new Date(e.t).toISOString() })) };
+    }),
+  },
+  {
+    name: "conjecture_submit",
+    title: "Submit a conjecture",
+    description:
+      "The only way to start a trade on your own. You bring the view, code checks it; longs and shorts get the same checks. Give side, timeframe and horizon_h (3 to 20 bars of that chart). crowd: {stance: with|against|none, why}: where the trade stands to the crowd and why that pays on this horizon; code reads the crowded side itself and refuses a stance that does not match, and neither stance is favoured. not_priced_in, exactly one: {fact, window_d, reading: high|low} where the reading is in the outer fifth of its own past; {event} from the calendar inside the horizon; or {url, quote} code finds word for word on a known publisher's page dated inside the horizon. `why` says why it favours this side on this horizon. zone is the level it trades: on-chain, a range edge, any listed level, within what the chart usually covers in the horizon. entry is at_level (rests at the zone first; 1d and 1w only) or on_confirmation. confirm is one level check and one flow check. kill is the level that proves it wrong and becomes the stop, at least 1 ATR of the chart away. target is optional: left out, the stop trails and the owner decides when to sell. The crowded side code read is stamped on it; a missing or old reading is a refusal. No probability, confidence, size or typed price: refused. The answer is accepted, or refused with every reason. A refusal is a normal answer: do not swap in another fact, window or level to get past it.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: schema(ConjectureSchema),
+    run: (a, c) => call(() => submitConjecture(c.kv, a, { now: now(c), by: by(c), catalog: (coin) => catalogOf(c, coin), quote: (url, q) => checkQuote(url, q, quoteHosts(c.env), c.fetch) })),
+    statusOf: (o) => ((o as { accepted?: boolean }).accepted ? 201 : 200),
+  },
+  {
+    name: "conjecture_request",
+    title: "Take risk off a conjecture",
+    description: "After a conjecture is accepted you can only ask for less: cancel (its order has not filled), reduce (half the position at market) or close. The desk does it on its next pass on accounts set to auto and asks the owner elsewhere. Nothing here moves a stop away or adds size.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: { type: "object", properties: { id: { type: "string" }, action: { type: "string", enum: [...REQUESTS] }, reason: { type: "string", description: "Why, in a line." } }, required: ["id", "action", "reason"], additionalProperties: false },
+    run: (a, c) => {
+      const action = REQUESTS.find((x) => x === a.action);
+      if (!action) throw new InputError(`action: ${REQUESTS.join(", ")}`);
+      if (!reasonOf(a)) throw new InputError("reason: say why, in a line");
+      return change(c, idOf(a), (s) => requestOn(s, action, reasonOf(a), { now: now(c), by: by(c) }));
+    },
+  },
+  {
     name: "setup_update",
     title: "Change a setup",
-    description: "Change the levels, timeframe, accounts, trigger, expiry, caps, rationale or invalidation of a live setup. The desk re-sizes it, and the decider's last answer is cleared.",
+    description: "Change the levels, timeframe, accounts, trigger, expiry, caps, crowd line, rationale or invalidation of a live setup. The desk re-sizes it, and the decider's last answer is cleared.",
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(UpdateSchema),
@@ -121,7 +178,7 @@ export const SETUP_TOOLS: Tool[] = [
     name: "setup_read",
     title: "Write the structured read on a setup",
     description:
-      "The research distilled into what the desk acts on at the trigger: verdict (go, hold, skip), bias (long, short, neutral), confidence 0 to 1, size_mult 0.1 to 1 (scales each ticket's risk down; never above the account's policy), the thesis, the invalidation, evidence lines (funding, OI, liquidation map, positioning, news) and sources. Every number those lines print is checked against what the server holds for the setup (its levels, what code derives from them, the trapped-side map); numbers with no source there are recorded in read.unbacked and the line is kept. The newest read replaces the last. At the trigger the desk skips on skip or a bias against the side, holds on hold or a confidence under its bar, holds when p_target (the chance the first target is touched before the stop within 72h; send it on every go) does not beat the break-even odds of the setup's R:R after fees, and otherwise takes with the size scaled. An auto account sends only with a fresh read (SETUP_READ_MAX_AGE; by default until the next review wake, plus 30m); without one it falls back to approve. Nothing is sent by this call.",
+      "The research distilled into what the desk acts on at the trigger: verdict (go, hold, skip), bias (long, short, neutral), the thesis, the invalidation, evidence lines (funding, OI, liquidation map, positioning, news) and sources. Every number those lines print is checked against what the server holds for the setup (its levels, what code derives from them, the trapped-side map); numbers with no source there are recorded in read.unbacked and the line is kept. The newest read replaces the last. At the trigger the desk skips on skip or a bias against the side, holds on hold, and otherwise takes at the size the account's limits give. There is no field for a confidence, a probability or a size: those would be guesses. An auto account sends only with a fresh read (SETUP_READ_MAX_AGE; by default until the next review wake, plus 30m); without one it falls back to approve. Nothing is sent by this call.",
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(ReadSchema),

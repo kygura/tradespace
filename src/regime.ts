@@ -10,7 +10,9 @@ import type { Bar, Idea } from "./types.ts";
 
 const DAY = 86_400_000;
 
-export type RegimeLabel = "range" | "trend_up" | "trend_down" | "capitulation" | "bottoming" | "unclear";
+/** `stress`: price just broke out of its structure to a new one-year extreme, up or down, on a move large for the coin.
+ * `rebuilding`: the months after such an extreme. Both read the same whichever way price went. */
+export type RegimeLabel = "range" | "trend_up" | "trend_down" | "stress" | "rebuilding" | "unclear";
 export type Zone = "below" | "low" | "mid" | "high" | "above";
 
 export type Pivot = { i: number; t: number; px: number; kind: "high" | "low" };
@@ -25,7 +27,7 @@ export type RangeInfo = {
   zone: Zone;
   startT: number;
   ageDays: number;
-  /** Days in the last 120 when the low came within 5% of the range low (or the high within 5% of the range high). */
+  /** Days in the last 120 when the low came within a tenth of the range's height of its low (or the high of its high). */
   testsLow: number;
   testsHigh: number;
   /** Pivot lows inside the range, oldest first, and whether each is lower than the one before. */
@@ -59,6 +61,8 @@ export type AssetRegime = {
   rv30: number | null;
   rv30Pct: number | null;
   changeRisk: ChangeRisk;
+  /** Price just made a one-year extreme a long way from the opposite one, up or down. */
+  stretched: boolean;
   summary: string;
 };
 
@@ -74,14 +78,12 @@ export type CycleOverlay = {
   source: string;
 };
 
+/** What the structure asks of size, the same for a long and a short. It holds no view on which side to take. */
 export type Stance = {
-  /** Score multipliers for ideas on each side (the radar ranks by score). */
-  long: number;
-  short: number;
   /** Risk multiplier for the executor, never above 1: the regime can only make a trade smaller. */
   riskScale: number;
-  /** Ceiling on Propr's per-coin leverage for trades with the regime (against it: 3x at most). The firm's own cap still
-   * applies (10x BTC/ETH/SOL, lower elsewhere). Breakout's leverage is fixed, so there the regime acts through size. */
+  /** Ceiling on Propr's per-coin leverage. The firm's own cap still applies. Breakout's leverage is fixed, so there the
+   * regime acts through size. */
   maxLeverage: number;
   text: string;
 };
@@ -93,6 +95,7 @@ export type MarketRegime = {
   label: RegimeLabel;
   zone: Zone | null;
   changeRisk: ChangeRisk;
+  stretched: boolean;
   stance: Stance;
   headline: string;
   /** What to do with the prop evaluations under this regime. */
@@ -113,11 +116,12 @@ const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 const fmt = (x: number) => (x >= 1000 ? Math.round(x).toLocaleString("en-US") : x >= 10 ? x.toFixed(1) : x.toPrecision(3));
 
+/** The geometric average: read in percent moves, so a rise and the same fall weigh the same. */
 function sma(c: number[], k: number, i: number): number | null {
   if (i + 1 < k) return null;
   let s = 0;
-  for (let j = i - k + 1; j <= i; j++) s += c[j]!;
-  return s / k;
+  for (let j = i - k + 1; j <= i; j++) s += Math.log(c[j]!);
+  return Math.exp(s / k);
 }
 
 function realizedVol(c: number[], i: number, k = 30): number | null {
@@ -160,7 +164,7 @@ export function zigzag(bars: Bar[], thr: number): { pivots: Pivot[]; open: Pivot
     }
     if (dir === "up") {
       if (b.h >= ext.px) ext = { i, px: b.h, kind: "high" };
-      else if (b.l <= ext.px * (1 - thr)) {
+      else if (b.l <= ext.px / (1 + thr)) {
         pivots.push({ ...ext, t: bars[ext.i]!.t });
         dir = "down";
         ext = { i, px: b.l, kind: "low" };
@@ -193,7 +197,8 @@ export function swingThreshold(c: number[]): number {
 const MAX_RANGE_LOG = Math.log(2.2);
 const EDGE_SLACK = 0.2;
 const MIN_RANGE_PIVOTS = 4; // two lows and two highs at least
-const BREAK = 0.03; // a close 3% beyond a bound counts as outside
+const BREAK = 0.05; // a close beyond a bound by this share of the range's height (log) counts as outside
+const NEAR = 0.1; // within this share of the height of a bound counts as a test of it
 
 /** The current range from confirmed pivots, or null when the recent swings don't form one. Bounds come from every
  * daily high and low between the first pivot of the range and the last confirmed one; the open leg is left out so a
@@ -229,8 +234,8 @@ export function findRange(bars: Bar[], pivots: Pivot[], _open: Pivot | null): Om
   let testsLow = 0;
   let testsHigh = 0;
   for (let i = from; i < bars.length; i++) {
-    if (bars[i]!.l <= lo * 1.05) testsLow++;
-    if (bars[i]!.h >= hi * 0.95) testsHigh++;
+    if (bars[i]!.l <= lo * (hi / lo) ** NEAR) testsLow++;
+    if (bars[i]!.h >= hi / (hi / lo) ** NEAR) testsHigh++;
   }
   const lows = inRange.filter((p) => p.kind === "low");
   const highs = inRange.filter((p) => p.kind === "high");
@@ -242,8 +247,9 @@ export function findRange(bars: Bar[], pivots: Pivot[], _open: Pivot | null): Om
 }
 
 export function zoneOf(pos: number, close: number, lo: number, hi: number): Zone {
-  if (close < lo * (1 - BREAK)) return "below";
-  if (close > hi * (1 + BREAK)) return "above";
+  const slack = (hi / lo) ** BREAK;
+  if (close < lo / slack) return "below";
+  if (close > hi * slack) return "above";
   return pos < 0.4 ? "low" : pos > 0.6 ? "high" : "mid";
 }
 
@@ -259,8 +265,13 @@ type Point = {
   roc30: number | null;
   rv30: number | null;
   rv30Pct: number | null;
+  /** The coin's own swing threshold (swingThreshold): the unit every move below is read in. */
+  thr: number;
+  /** The one-year low and high: days since each was set, and price's distance from it (log, always positive). */
   daysSinceLow365: number | null;
-  lowFromLow365: number | null;
+  fromLow365: number | null;
+  daysSinceHigh365: number | null;
+  fromHigh365: number | null;
 };
 
 function pointAt(bars: Bar[], c: number[], i: number, thr: number): Point {
@@ -276,13 +287,17 @@ function pointAt(bars: Bar[], c: number[], i: number, thr: number): Point {
   const sma50 = sma(c, 50, i);
   const sma200 = sma(c, 200, i);
   const sma200Prev = i >= 30 ? sma(c, 200, i - 30) : null;
-  const slope30 = sma200 != null && sma200Prev != null ? sma200 / sma200Prev - 1 : null;
+  const slope30 = sma200 != null && sma200Prev != null ? Math.log(sma200 / sma200Prev) : null;
   const w0 = Math.max(0, i - 364);
   let hi365 = -Infinity;
   let lo365 = Infinity;
   let loI = i;
+  let hiI = i;
   for (let j = w0; j <= i; j++) {
-    hi365 = Math.max(hi365, bars[j]!.h);
+    if (bars[j]!.h > hi365) {
+      hi365 = bars[j]!.h;
+      hiI = j;
+    }
     if (bars[j]!.l < lo365) {
       lo365 = bars[j]!.l;
       loI = j;
@@ -298,34 +313,56 @@ function pointAt(bars: Bar[], c: number[], i: number, thr: number): Point {
   }
   const rv30Pct = rv30 != null && hist.length >= 30 ? hist.filter((v) => v <= rv30).length / hist.length : null;
   const daysSinceLow365 = i >= 120 ? i - loI : null;
-  const lowFromLow365 = i >= 120 ? close / lo365 - 1 : null;
+  const fromLow365 = i >= 120 ? Math.log(close / lo365) : null;
+  const daysSinceHigh365 = i >= 120 ? i - hiI : null;
+  const fromHigh365 = i >= 120 ? Math.log(hi365 / close) : null;
 
-  const p: Point = { label: "unclear", range, sma50, sma200, slope30, dd365, roc30, rv30, rv30Pct, daysSinceLow365, lowFromLow365 };
+  const p: Point = { label: "unclear", range, sma50, sma200, slope30, dd365, roc30, rv30, rv30Pct, thr, daysSinceLow365, fromLow365, daysSinceHigh365, fromHigh365 };
   p.label = classify(p, close);
   return p;
 }
 
-/** The label, in order of precedence: a fresh breakdown with forced selling is capitulation; the base after one is
- * bottoming; a live range is a range; otherwise the 200-day trend decides. */
+// Sizes of a move in the coin's own swing thresholds (12% to 30%, about 1.6 times its typical 30-day move), so a quiet and
+// a wild coin are read alike. Written for one direction and applied to both.
+const STRESS_MONTH = 0.74; // a 30-day move this large
+const STRETCH_YEAR = 2.3; // this far from the opposite one-year extreme
+const REBUILD_YEAR = 1.7; // still this far from it
+const REBUILD_OFF = 0.38; // and this far off the extreme just made
+const FRESH_DAYS = 10;
+const REBUILD_DAYS = 150;
+
+/** Did price just set a one-year extreme on `dir`'s side outside its range, on a move or volatility large for the coin? */
+function stressed(p: Omit<Point, "label">, dir: "down" | "up"): boolean {
+  const since = dir === "down" ? p.daysSinceLow365 : p.daysSinceHigh365;
+  const fresh = since != null && since <= FRESH_DAYS;
+  const broke = p.range ? p.range.zone === (dir === "down" ? "below" : "above") : fresh;
+  const month = p.roc30 == null ? null : Math.log(1 + p.roc30) * (dir === "down" ? -1 : 1);
+  const large = (month != null && month >= STRESS_MONTH * p.thr) || (p.rv30Pct != null && p.rv30Pct >= 0.8);
+  return broke && fresh && large;
+}
+
+/** A fresh one-year extreme a long way from the opposite one: a mature trend. It keeps its label and gets the tight limits. */
+const isStretched = (p: Point): boolean =>
+  (p.daysSinceLow365 != null && p.daysSinceLow365 <= FRESH_DAYS && p.fromHigh365! >= STRETCH_YEAR * p.thr) ||
+  (p.daysSinceHigh365 != null && p.daysSinceHigh365 <= FRESH_DAYS && p.fromLow365! >= STRETCH_YEAR * p.thr);
+
+/** The months after such an extreme: off it, still far from the other side, and turning or calming down. */
+function rebuilding(p: Omit<Point, "label">, close: number, dir: "down" | "up"): boolean {
+  const since = dir === "down" ? p.daysSinceLow365 : p.daysSinceHigh365;
+  const off = dir === "down" ? p.fromLow365 : p.fromHigh365;
+  const away = dir === "down" ? p.fromHigh365 : p.fromLow365;
+  if (since == null || since <= FRESH_DAYS || since > REBUILD_DAYS || off == null || off < REBUILD_OFF * p.thr || away == null || away < REBUILD_YEAR * p.thr) return false;
+  const turned = p.sma50 != null && (dir === "down" ? close > p.sma50 : close < p.sma50);
+  return (!p.range || p.range.ageDays < 120) && (turned || (p.rv30Pct != null && p.rv30Pct < 0.5));
+}
+
+/** The label, in order of precedence: a break to a new extreme under stress, then the months after one, then a live range,
+ * then the 200-day trend. Every test is mirrored: a chart and its inverse get the same label (up and down swapped). */
 export function classify(p: Omit<Point, "label">, close: number): RegimeLabel {
-  const stressed = (p.roc30 != null && p.roc30 <= -0.2) || (p.rv30Pct != null && p.rv30Pct >= 0.8) || (p.dd365 != null && p.dd365 <= -0.5);
-  const freshLow = p.daysSinceLow365 != null && p.daysSinceLow365 <= 10;
-  const brokeDown = p.range ? p.range.zone === "below" : freshLow;
-  if (brokeDown && freshLow && stressed) return "capitulation";
-  if (
-    p.daysSinceLow365 != null &&
-    p.daysSinceLow365 > 10 &&
-    p.daysSinceLow365 <= 150 &&
-    p.lowFromLow365 != null &&
-    p.lowFromLow365 >= 0.12 &&
-    p.dd365 != null &&
-    p.dd365 <= -0.4 &&
-    (!p.range || p.range.ageDays < 120 || p.range.zone === "low") &&
-    ((p.sma50 != null && close > p.sma50) || (p.rv30Pct != null && p.rv30Pct < 0.5))
-  )
-    return p.range && p.range.ageDays >= 120 ? "range" : "bottoming";
+  if (stressed(p, "down") || stressed(p, "up")) return "stress";
+  if (rebuilding(p, close, "down") || rebuilding(p, close, "up")) return "rebuilding";
   if (p.range) {
-    if (p.range.zone === "above" && p.slope30 != null && p.slope30 > 0) return "trend_up";
+    if (p.range.zone === "above") return "trend_up";
     if (p.range.zone === "below") return "trend_down";
     return "range";
   }
@@ -356,13 +393,14 @@ export function changeRisk(p: Point, close: number, leg: Leg | null, cycle: Cycl
     add(0.2, nearLow ? 1 - r.pos / 0.4 : (r.pos - 0.6) / 0.4, nearLow ? `close sits ${Math.round(r.pos * 100)}% up the range, near the low` : `close sits ${Math.round(r.pos * 100)}% up the range, near the high`, nearLow ? "down" : "up");
     add(0.1, (nearLow ? r.testsLow : r.testsHigh) / 20, `${nearLow ? r.testsLow : r.testsHigh} days near the ${nearLow ? "low" : "high"} bound in 120 days`, nearLow ? "down" : "up");
     add(0.1, r.lowerLows / 2, `${r.lowerLows} lower low${r.lowerLows === 1 ? "" : "s"} inside the range`, "down");
+    add(0.1, r.higherHighs / 2, `${r.higherHighs} higher high${r.higherHighs === 1 ? "" : "s"} inside the range`, "up");
     if (leg?.maturity != null) {
       const towardBound = (leg.dir === "down") === nearLow;
       add(0.15, towardBound ? (leg.maturity - 0.8) / 0.6 : 0, `the ${leg.dir} leg is ${Math.round(leg.maturity * 100)}% of a typical swing`, leg.dir === "down" ? "down" : "up");
     }
     if (p.rv30Pct != null) add(0.1, (0.3 - p.rv30Pct) / 0.3, `volatility compressed (rv30 in its ${Math.round(p.rv30Pct * 100)}th percentile)`, null);
-  } else if (p.label === "capitulation" || p.label === "bottoming") {
-    add(0.6, p.label === "bottoming" ? 0.6 : 0.3, p.label === "bottoming" ? "base forming after the low" : null, p.label === "bottoming" ? "up" : "down");
+  } else if (p.label === "stress" || p.label === "rebuilding") {
+    add(0.6, 0.6, p.label === "stress" ? "price just left its structure at a one-year extreme" : "a new structure is forming after a one-year extreme", null);
   } else {
     add(0.3, p.slope30 != null ? 1 - Math.abs(p.slope30) / 0.06 : 0, "200-day trend flattening", null);
   }
@@ -370,14 +408,14 @@ export function changeRisk(p: Point, close: number, leg: Leg | null, cycle: Cycl
     const s = cycle.vectorState === "strong_risk_off" ? 1 : cycle.vectorState === "mild_risk_off" ? 0.5 : 0;
     add(0.1, s, `Cycle Vector reads ${cycle.vectorState?.replace(/_/g, " ")}`, "down");
     const on = cycle.vectorState === "strong_risk_on" ? 1 : cycle.vectorState === "mild_risk_on" ? 0.5 : 0;
-    add(0.05, on, `Cycle Vector reads ${cycle.vectorState?.replace(/_/g, " ")}`, "up");
+    add(0.1, on, `Cycle Vector reads ${cycle.vectorState?.replace(/_/g, " ")}`, "up");
   }
   const s = Math.round(Math.min(100, score * 100));
   return {
     score: s,
     band: s >= 60 ? "high" : s >= 35 ? "elevated" : "low",
     lean: down > up * 1.2 && down > 0.05 ? "breakdown" : up > down * 1.2 && up > 0.05 ? "breakout" : "none",
-    drivers: drivers.slice(0, 4),
+    drivers: drivers.slice(0, 6),
   };
 }
 
@@ -385,8 +423,8 @@ const LABEL_WORD: Record<RegimeLabel, string> = {
   range: "range",
   trend_up: "uptrend",
   trend_down: "downtrend",
-  capitulation: "capitulation",
-  bottoming: "bottoming",
+  stress: "breaking to a new extreme",
+  rebuilding: "rebuilding after an extreme",
   unclear: "no clear structure",
 };
 const ZONE_WORD: Record<Zone, string> = { below: "below the range", low: "lower part", mid: "middle", high: "upper part", above: "above the range" };
@@ -410,7 +448,7 @@ export function assetRegime(coin: string, bars: Bar[], cycle: CycleOverlay | nul
   const { pivots, open } = zigzag(bars, thr);
   const recent = pivots.slice(-8);
   const legs: Array<{ pct: number; days: number }> = [];
-  for (let j = 1; j < recent.length; j++) legs.push({ pct: Math.abs(recent[j]!.px / recent[j - 1]!.px - 1), days: (recent[j]!.t - recent[j - 1]!.t) / DAY });
+  for (let j = 1; j < recent.length; j++) legs.push({ pct: Math.exp(Math.abs(Math.log(recent[j]!.px / recent[j - 1]!.px))) - 1, days: (recent[j]!.t - recent[j - 1]!.t) / DAY });
   const medianLegPct = median(legs.map((l) => l.pct));
   const medianLegDays = median(legs.map((l) => l.days));
   let leg: Leg | null = null;
@@ -423,7 +461,7 @@ export function assetRegime(coin: string, bars: Bar[], cycle: CycleOverlay | nul
       fromPx: from.px,
       pct: pct * 100,
       days: Math.round((last.t - from.t) / DAY),
-      maturity: medianLegPct ? Math.abs(pct) / medianLegPct : null,
+      maturity: medianLegPct ? Math.abs(Math.log(1 + pct)) / Math.log(1 + medianLegPct) : null,
     };
   }
   void open;
@@ -445,94 +483,80 @@ export function assetRegime(coin: string, bars: Bar[], cycle: CycleOverlay | nul
     rv30: now.rv30,
     rv30Pct: now.rv30Pct,
     changeRisk: cr,
+    stretched: isStretched(now),
     summary: `${coin} ${fmt(last.c)}: ${LABEL_WORD[now.label]}${r && now.label !== "range" ? ` (${where})` : r ? `, ${where}` : ""}${legTxt}. Change risk ${cr.score} (${cr.band}${cr.lean !== "none" ? `, lean ${cr.lean}` : ""}).`,
   };
 }
 
 // ---------- the market and the stance ----------
 
-/** What the regime asks of ideas and of the prop evaluations. */
-export function stanceFor(label: RegimeLabel, zone: Zone | null, risk: ChangeRisk): Stance {
-  const fragile = risk.band === "high" && risk.lean === "breakdown";
-  switch (label) {
-    case "range":
-      if (zone === "low")
-        return fragile
-          ? { long: 1.15, short: 0.85, riskScale: 0.75, maxLeverage: 5, text: "Range low: longs and mean reversion toward the middle, but the low is under pressure, so smaller size and stops under the range low." }
-          : { long: 1.25, short: 0.75, riskScale: 1, maxLeverage: 10, text: "Range low: favour longs and mean reversion toward the middle and top; shorts only as quick fades." };
-      if (zone === "high") return { long: 0.8, short: 1.2, riskScale: 1, maxLeverage: 5, text: "Range high: favour shorts and taking profit on longs; longs only on fresh flushes." };
-      return { long: 1, short: 1, riskScale: 0.9, maxLeverage: 5, text: "Middle of the range: no edge from location; trade only clean extremes." };
-    case "capitulation":
-      return { long: 0.9, short: 1, riskScale: 0.5, maxLeverage: 2, text: "Capitulation: protect the evaluation, half risk and 2x at most on everything; this is where higher-timeframe exposure gets built, not where the daily loss limit gets tested." };
-    case "bottoming":
-      return { long: 1.2, short: 0.8, riskScale: 0.75, maxLeverage: 2, text: "Bottoming: favour longs on higher lows at low leverage (2x at most), so the position survives the retests while the base holds." };
-    case "trend_up":
-      return { long: 1.2, short: 0.7, riskScale: 1, maxLeverage: 5, text: "Uptrend: buy pullbacks, fade only extremes." };
-    case "trend_down":
-      return { long: 0.7, short: 1.2, riskScale: 0.75, maxLeverage: 3, text: "Downtrend: sell rallies; longs only on flushes, smaller." };
-    default:
-      return { long: 1, short: 1, riskScale: 0.75, maxLeverage: 3, text: "No clear structure: smaller size, only the cleanest extremes." };
-  }
+/** The limits per structure: risk multiplier and leverage ceiling. Each is the tighter of what longs and shorts used to get
+ * there, so no trade is allowed more than before. */
+const LIMITS: Record<RegimeLabel | "range_mid" | "range_fragile" | "trend_far", { risk: number; lev: number; why: string }> = {
+  range: { risk: 0.75, lev: 3, why: "price is at an edge of its range" },
+  range_mid: { risk: 0.9, lev: 2, why: "price is in the middle of its range" },
+  range_fragile: { risk: 0.56, lev: 3, why: "price is at an edge of a range that may be giving way" },
+  trend_up: { risk: 0.56, lev: 3, why: "price is trending outside a range" },
+  trend_down: { risk: 0.56, lev: 3, why: "price is trending outside a range" },
+  trend_far: { risk: 0.37, lev: 2, why: "price is at a one-year extreme a long way from the opposite one" },
+  stress: { risk: 0.37, lev: 2, why: "price is breaking to a new one-year extreme" },
+  rebuilding: { risk: 0.56, lev: 2, why: "a new structure is still forming after a one-year extreme" },
+  unclear: { risk: 0.75, lev: 2, why: "the structure is not readable" },
+};
+
+/** What the regime asks of size: a function of the structure only, identical for a long and a short. */
+export function stanceFor(label: RegimeLabel, zone: Zone | null, risk: ChangeRisk, stretched = false): Stance {
+  const edge = zone !== "mid" && zone !== null;
+  const l = LIMITS[label.startsWith("trend") && stretched ? "trend_far" : label !== "range" ? label : !edge ? "range_mid" : risk.band === "high" ? "range_fragile" : "range"] ?? LIMITS.stress; // a stored read with a label from before gets the tightest
+  return { riskScale: l.risk, maxLeverage: l.lev, text: `Risk ×${l.risk} and up to ${l.lev}x for longs and shorts alike: ${l.why}. The side comes from the setup, not from here.` };
 }
 
-function propLine(label: RegimeLabel, zone: Zone | null, risk: ChangeRisk): string {
-  if (label === "range")
-    return risk.band === "high"
-      ? "Range still holds but the structure is getting old: push to pass the evaluations now, at steady risk, before a break raises the daily loss risk. Propr leverage up to 10x only on high-conviction range-low longs; 3-5x otherwise."
-      : "Range regime is the window to pass the evaluations: mean reversion from the bounds, normal risk. Propr leverage up to 10x only on high-conviction range-low entries; 3-5x otherwise.";
-  if (label === "capitulation") return "Capitulation: stop pushing the evaluations (half risk or flat, Propr 1-2x) and use funded accounts and capital to build higher-timeframe exposure in steps, at low leverage so a deeper wick can't liquidate it.";
-  if (label === "bottoming") return "Bottoming: hold the higher-timeframe exposure built in capitulation at 1-2x; evaluations resume at moderate risk on higher lows.";
-  if (label === "trend_up") return "Uptrend: hold exposure, trade evaluations with the trend.";
-  if (label === "trend_down") return "Downtrend: evaluations at reduced risk, shorts on rallies; wait for capitulation to build exposure.";
-  return `No clear structure${zone ? ` (${ZONE_WORD[zone]})` : ""}: evaluations at reduced risk until the structure is readable.`;
+function propLine(s: Stance): string {
+  return `Evaluations: up to ×${s.riskScale} of the account's own risk per trade, Propr leverage up to ${s.maxLeverage}x, either side.`;
 }
 
-/** The market regime: BTC and ETH weighted together, BTC first. When they disagree the lower-risk reading wins. */
+/** The market regime: BTC and ETH weighted together, BTC first. When they disagree the tighter limits win. */
 export function marketRegime(assets: Record<string, AssetRegime>, cycle: CycleOverlay | null, lead = ["BTC", "ETH"]): MarketRegime | null {
   const leads = lead.map((c) => assets[c]).filter((a): a is AssetRegime => !!a);
   if (!leads.length) return null;
   const primary = leads[0]!;
-  const order: RegimeLabel[] = ["capitulation", "trend_down", "unclear", "bottoming", "range", "trend_up"];
-  const label = leads.map((a) => a.label).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0]!;
-  const withLabel = leads.find((a) => a.label === label) ?? primary;
+  const tight = (a: AssetRegime) => {
+    const l = stanceFor(a.label, a.range?.zone ?? null, a.changeRisk, a.stretched);
+    return l.riskScale * l.maxLeverage;
+  };
+  const withLabel = leads.reduce((a, b) => (tight(b) < tight(a) ? b : a), primary);
+  const label = withLabel.label;
   const zone = withLabel.range?.zone ?? null;
   const score = Math.round(leads.reduce((s, a) => s + a.changeRisk.score, 0) / leads.length);
   const leans = leads.map((a) => a.changeRisk.lean);
   const changeRisk: ChangeRisk = {
     score,
     band: score >= 60 ? "high" : score >= 35 ? "elevated" : "low",
-    lean: leans.every((l) => l === leans[0]) ? leans[0]! : leans.includes("breakdown") ? "breakdown" : "none",
+    lean: leans.every((l) => l === leans[0]) ? leans[0]! : "none",
     drivers: [...new Set(leads.flatMap((a) => a.changeRisk.drivers.map((d) => `${a.coin}: ${d}`)))].slice(0, 5),
   };
-  const stance = stanceFor(label, zone, changeRisk);
+  const stance = stanceFor(label, zone, changeRisk, withLabel.stretched);
   const cyc = cycle?.vectorState ? ` Cycle Vector ${cycle.vectorState.replace(/_/g, " ")}${cycle.wocPhase ? `, WoC ${cycle.wocPhase}` : ""}.` : "";
   const headline = `${LABEL_WORD[label][0]!.toUpperCase()}${LABEL_WORD[label].slice(1)}${zone && label === "range" ? `, ${ZONE_WORD[zone]}` : ""}. ${leads.map((a) => a.summary).join(" ")}${cyc}`;
-  return { asOf: primary.asOf, lead: leads.map((a) => a.coin), label, zone, changeRisk, stance, headline, prop: propLine(label, zone, changeRisk), assets, cycle };
+  return { asOf: primary.asOf, lead: leads.map((a) => a.coin), label, zone, changeRisk, stance, headline, stretched: withLabel.stretched, prop: propLine(stance), assets, cycle };
 }
 
 /** The regime an idea is judged against: its own coin's when known, the market's otherwise. */
-export function regimeFor(coin: string, m: MarketRegime): { label: RegimeLabel; zone: Zone | null; risk: ChangeRisk; own: boolean } {
+export function regimeFor(coin: string, m: MarketRegime): { label: RegimeLabel; zone: Zone | null; risk: ChangeRisk; stretched: boolean; own: boolean } {
   const a = m.assets[coin];
-  if (a && a.label !== "unclear") return { label: a.label, zone: a.range?.zone ?? null, risk: a.changeRisk, own: true };
-  return { label: m.label, zone: m.zone, risk: m.changeRisk, own: false };
+  if (a && a.label !== "unclear") return { label: a.label, zone: a.range?.zone ?? null, risk: a.changeRisk, stretched: a.stretched, own: true };
+  return { label: m.label, zone: m.zone, risk: m.changeRisk, stretched: m.stretched, own: false };
 }
 
-export type IdeaRegime = { label: RegimeLabel; zone: Zone | null; fit: "with" | "neutral" | "against"; weight: number; riskScale: number; maxLeverage: number; note: string };
+export type IdeaRegime = { label: RegimeLabel; zone: Zone | null; riskScale: number; maxLeverage: number; note: string };
 
-/** Weights an idea's score by the regime and attaches the regime read. Never raises risk. */
-export function applyRegime(idea: Idea, m: MarketRegime): Idea {
-  const r = regimeFor(idea.coin, m);
-  const s = stanceFor(r.label, r.zone, r.risk);
-  let weight = idea.side === "long" ? s.long : s.short;
-  // Mean reversion is the native trade of a range; a flush long at the range low is the cleanest of all.
-  if (r.label === "range" && (idea.setup === "fade_extension" || idea.setup === "flush_reversion")) weight *= 1.1;
-  if (r.label === "capitulation" && idea.setup === "flush_reversion") weight *= 1.1;
-  weight = Math.round(weight * 100) / 100;
-  const fit: IdeaRegime["fit"] = weight >= 1.1 ? "with" : weight <= 0.9 ? "against" : "neutral";
-  const riskScale = Math.min(1, fit === "against" ? s.riskScale * 0.75 : s.riskScale);
-  // Full leverage only for trades with the regime; neutral trades get half the ceiling, trades against it 3x at most.
-  const maxLeverage = fit === "with" ? s.maxLeverage : fit === "neutral" ? Math.max(2, Math.floor(s.maxLeverage / 2)) : Math.min(3, s.maxLeverage);
-  const where = r.zone && r.label === "range" ? `range ${ZONE_WORD[r.zone]}` : LABEL_WORD[r.label];
-  const note = `${r.own ? idea.coin : "market"} ${where}: ${fit === "with" ? "with the regime" : fit === "against" ? "against the regime" : "neutral"}${riskScale < 1 ? `, risk ×${riskScale.toFixed(2)}` : ""}, Propr leverage ≤${maxLeverage}x`;
-  return { ...idea, score: idea.score * weight, regime: { label: r.label, zone: r.zone, fit, weight, riskScale: Math.round(riskScale * 100) / 100, maxLeverage, note } };
+/** The limits the regime puts on a trade in this coin, whichever side it takes. */
+export function regimeLimits(coin: string, m: MarketRegime): IdeaRegime {
+  const r = regimeFor(coin, m);
+  const s = stanceFor(r.label, r.zone, r.risk, r.stretched);
+  const where = r.zone && r.label === "range" ? `range ${ZONE_WORD[r.zone]}` : (LABEL_WORD[r.label] ?? r.label);
+  return { label: r.label, zone: r.zone, riskScale: s.riskScale, maxLeverage: s.maxLeverage, note: `${r.own ? coin : "market"} ${where}: risk ×${s.riskScale.toFixed(2)}, Propr leverage ≤${s.maxLeverage}x, both sides` };
 }
+
+/** Attaches the regime read to an idea. It never touches the side or the score, and never raises risk. */
+export const applyRegime = (idea: Idea, m: MarketRegime): Idea => ({ ...idea, regime: regimeLimits(idea.coin, m) });

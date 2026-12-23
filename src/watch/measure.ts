@@ -5,6 +5,7 @@ import type { Bar, OiPoint } from "../types.ts";
 import { clustersOf, estimateMap } from "./clusters.ts";
 import { spotPerpFlow, WINDOW_H } from "./spot-perp.ts";
 import { fundingOiBuild, trapOf } from "./trap.ts";
+import { oiChangeZ } from "./units.ts";
 import type { CoinRaw, CoinSnapshot, Crowd, Moves, Zone, ZoneRead } from "./types.ts";
 
 const M = 60_000;
@@ -296,9 +297,12 @@ export function crowdOf(fundingHourly: number, fundingHist: number[] | null | un
   const oh = (oi1h ?? []).map((p) => p.oi).filter((x) => x > 0);
   if (fh.length < MIN_SAMPLES || oh.length < MIN_SAMPLES || !fundingHourly || !Number.isFinite(fundingHourly)) return null;
   const pctile = (xs: number[], v: number) => round(xs.filter((x) => x <= v).length / xs.length, 3);
+  // Funding sits on one resting rate for days: hours equal to the current one count half, so a flat week reads as the
+  // middle of its history, not its top.
+  const midRank = (xs: number[], v: number) => round(xs.reduce((a, x) => a + (Math.abs(x - v) < 1e-12 ? 0.5 : x < v ? 1 : 0), 0) / xs.length, 3);
   // The floor keeps a flat-funding week (HL's 11% APR default) from turning any move into tens of sigmas.
   const fz = zRobust(fundingHourly, fh, Math.max(1e-6, 0.25 * Math.abs(median(fh))), MIN_SAMPLES);
-  return { fundingPctile: pctile(fh, fundingHourly), fundingZ: fz == null ? null : round(fz, 2), oiPctile: pctile(oh, oh.at(-1)!), z24h, hours: { funding: fh.length, oi: oh.length } };
+  return { fundingPctile: midRank(fh, fundingHourly), fundingZ: fz == null ? null : round(fz, 2), oiPctile: pctile(oh, oh.at(-1)!), z24h, hours: { funding: fh.length, oi: oh.length } };
 }
 
 /** Robust z of the latest 24h log change of hourly OI (coins) against the 24h changes ending at every earlier hour of
@@ -347,12 +351,14 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
   const hlUsd = Math.round(raw.hlOi * mark);
   const venuesUsd: Record<string, number> = { hyperliquid: hlUsd, ...Object.fromEntries(Object.entries(raw.perVenue ?? {}).flatMap(([v, r]) => (r.oiUsd != null && r.oiUsd > 0 ? [[v, r.oiUsd]] : []))) };
   const oi = { h1: hl.h1 ?? cex?.h1 ?? null, h4: hl.h4 ?? cex?.h4 ?? null, h24: hl.h24 ?? cex?.h24 ?? null };
+  const oiZ = { h1: oiChangeZ(oi.h1, raw.cexOi1h, 1), h4: oiChangeZ(oi.h4, raw.cexOi1h, 4), h24: oiChangeZ(oi.h24, raw.cexOi1h, 24) };
+  const atrD1 = atrPctOf(dailyFrom1h(raw.bars1h, now), mark);
   const spotPerp = raw.spotPerp === undefined ? undefined : spotPerpFlow(raw.spotPerp, priceZOf(raw.bars1h, now, WINDOW_H * H), now);
   return {
     coin: raw.coin,
     t: new Date(now).toISOString(),
     mark,
-    atrPct: { h1: atrPctOf(closed1h, mark), d1: atrPctOf(dailyFrom1h(raw.bars1h, now), mark) },
+    atrPct: { h1: atrPctOf(closed1h, mark), d1: atrD1 },
     chg: {
       m15: priceChange(raw.bars15m, mark, 15 * M, now),
       h1: priceChange(raw.bars15m, mark, H, now),
@@ -372,6 +378,7 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
       cex,
       ...oi,
     },
+    oiZ,
     longShort: raw.longShort,
     takerBuyPct: { h1: takerShare(H), h4: takerShare(4 * H) },
     liq: raw.liq ? { venue: raw.liq.venue, long1h: liqSum(H, "long"), short1h: liqSum(H, "short"), long4h: liqSum(4 * H, "long"), short4h: liqSum(4 * H, "short"), windowMin: raw.liq.windowMin } : null,
@@ -380,7 +387,7 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
     levelSweep: raw.bars1h.length >= 24 * 30 ? sweepRead(raw.bars1h, now, raw.liq) : null,
     moves,
     crowd: crowdOf(raw.hlFundingHourly, raw.fundingHist, raw.cexOi1h, moves.z.h24),
-    trap: trapOf({ bars1h: raw.bars1h, mark, now, oiChangePct: oi.h24, fundingHist: raw.fundingHist, premiumHist: raw.premiumHist, spotPerp }),
+    trap: trapOf({ bars1h: raw.bars1h, mark, now, oiChangePct: oi.h24, oiZ: oiZ.h24, atrPctD1: atrD1, fundingHist: raw.fundingHist, premiumHist: raw.premiumHist, spotPerp }),
     fundingOiBuild: fundingOiBuild({ fundingApr: hlApr, oiPct24h: oi.h24, oiZ24h: oiChangeZ24h(raw.cexOi1h), pricePct24h: priceChange(raw.bars1h, mark, 24 * H, now), priceZ24h: moves.z.h24 }),
     ...(spotPerp !== undefined ? { spotPerp } : {}),
     ...(raw.sources ? { sources: raw.sources } : {}),

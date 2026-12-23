@@ -1,4 +1,4 @@
-// The flow-event ledger: every climax buy and flush buy the scan reads (src/flow-events.ts), whether or not it made the
+// The flow-event ledger: every climax the scan reads, up or down (src/flow-events.ts), whether or not it made the
 // run's top ideas, logged with its calendar context (src/flow-calendar.ts) and the open narratives on its coin, then
 // scored once its 72h hold is over on Hyperliquid's hourly bars. Narratives have only been tracked as data since late
 // November 2026, too short to replay, so this is how they get tested: on real outcomes, going forward.
@@ -30,7 +30,7 @@ export type LedgerEntry = {
   target: number;
   signal: string;
   calendar: string;
-  /** The open narratives on the coin when it fired: alignment with the long and each one's title and odds. */
+  /** The open narratives on the coin when it fired: alignment with its side and each one's title and odds. */
   narratives: { alignment: string; note: string } | null;
   /** Whether it made the run's ideas, the watch, or neither (read from features only). */
   shown: "idea" | "watch" | "no";
@@ -49,7 +49,7 @@ export function newEntries(report: Report, ledger: LedgerEntry[], now: number, c
   const shownOf = (coin: string, setup: string): LedgerEntry["shown"] =>
     report.ideas.some((i) => i.coin === coin && i.setup === setup) ? "idea" : report.watch.some((i) => i.coin === coin && i.setup === setup) ? "watch" : "no";
   for (const [coin, f] of Object.entries(report.features)) {
-    if (!f.flowEvents?.climax && !f.flowEvents?.flush) continue;
+    if (!f.flowEvents?.climax) continue;
     for (const idea of flowEventIdeas(coin, f, report.signals[coin] ?? [])) {
       const recent = ledger.some((e) => e.coin === coin && e.setup === idea.setup && now - Date.parse(e.at) < HOLD_HOURS * H);
       if (recent) continue;

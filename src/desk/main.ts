@@ -17,7 +17,6 @@ import type { Narrative } from "../watch/narratives.ts";
 import type { Kv } from "../journal/store.ts";
 import { deskStore } from "./store.ts";
 import { readVerdicts, VERDICT_TAKES_KEY } from "../verdicts/record.ts";
-import { calibrationScaler } from "../verdicts/calibration.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 import { freshTakes, takeIntent, verdictKey } from "./verdicts.ts";
 import { gateFor, manage, proposeOpen } from "./tools.ts";
@@ -42,7 +41,6 @@ import { latestReport, newerSource, reportEarlyKey, reportView, REPORTS_DIR, typ
 import { chainEveryMin, chainText, readChain, type ChainDoc } from "../chain/index.ts";
 import { discoverPropr, mergePropr, proprReader, type ProprReader } from "./propr-accounts.ts";
 import { writeRoster } from "./roster.ts";
-import { oddsGate } from "./edge.ts";
 import type { DeskCtx, Market, Radar, RadarSignal } from "./tools.ts";
 import type { AlertSink, DeskAccount } from "./types.ts";
 import { scrub } from "../exec/propr.ts";
@@ -50,6 +48,11 @@ import { crowdGate, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
 import { TF_HOURS, tfEnv } from "../timeframe.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import { createCexFeedReader } from "../watch/cexfeed.ts";
+import { readHistory } from "../chain/history.ts";
+import { buildCatalog } from "./conjecture.ts";
+import { positionOps, runConjectures, type ConjectureDeps } from "./conjecture-run.ts";
+import { CATALOG_HOURS } from "./conjecture-store.ts";
+import { guardClient, type GuardClient } from "../guard/propr-guard.ts";
 import { positionAlerts, positionWatch, watchedPositions, type PositionWatch } from "./position-alerts.ts";
 import { liveTradingEnabled } from "../orders/state.ts";
 
@@ -291,15 +294,8 @@ export function queueWake(kv: Kv | null, now: () => number = Date.now) {
   };
 }
 
-const scalers = new WeakMap<Kv, ReturnType<typeof calibrationScaler>>();
-/** One calibration scaler per store, so its 15-minute report cache is shared by the inbox and the routine's takes. */
-function scalerFor(kv: Kv, now: () => number) {
-  let f = scalers.get(kv);
-  if (!f) scalers.set(kv, (f = calibrationScaler(kv, { now })));
-  return f;
-}
-
-/** Routine mode: each fresh take verdict goes through proposeOpen (the desk's checks, then the engine sizes it per account). One
+/** Routine mode: each fresh take verdict goes through proposeOpen as a dry record (the desk's checks, then the engine sizes it per
+ * account): a take on a signal opens nothing, only a conjecture or one of the owner's setups can (mayOpen in tools.ts). One
  * handled take is marked seen, so a restart never tickets it twice. */
 export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" | "inspect"> & { env?: Record<string, string | undefined> }): Promise<string[]> {
   if (!d.kv || d.cfg.decider !== "routine") return [];
@@ -309,31 +305,19 @@ export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" |
   if (!d.inspect && skipped.length) d.spend.markSeen(skipped.map((x) => verdictKey(x)));
   if (take.length) {
     const mids = await d.ctx.market.mids();
-    const cal = scalerFor(d.kv, d.ctx.now);
-    // The crowded-side gate again at ticket time, on the map as it stands now (src/gates.ts).
+    // The crowd gate again at ticket time, on the map as it stands now (src/gates.ts).
     const map = await readForcedMap(d.kv).catch(() => null);
     const maxAge = tfEnv(d.env ?? {}, ["FORCED_MAX_AGE"], FORCED_MAX_AGE_DEFAULT_MIN, 15, 1440);
     for (const v of take) {
-      const g = crowdGate(v.coin, v.side, map?.coins[v.coin], d.ctx.now(), maxAge);
+      const g = crowdGate(v.coin, v.side, map?.coins[v.coin], d.ctx.now(), maxAge, v.crowdClaim);
       if (!g.ok) {
         out.push(`take ${v.id} not ticketed: code: ${g.reason}`);
         if (!d.inspect) d.spend.markSeen([verdictKey(v)]);
         continue;
       }
       const oin = takeIntent(v, mids[v.coin]);
-      // The odds test again, on the entry that would go in (src/desk/edge.ts).
-      const odds = oddsGate({ side: v.side, entry: oin.entry!, stop: v.kill!, target: v.target, p: v.pTarget });
-      if (!odds.ok) {
-        out.push(`take ${v.id} not ticketed: code: ${odds.reason}`);
-        if (!d.inspect) d.spend.markSeen([verdictKey(v)]);
-        continue;
-      }
-      // calibrationScale (src/verdicts/calibration.ts) shrinks the take's risk when this kind and side's p_target has
-      // been worse than its base rate; never above 1
-      const c = await cal([v.kind], v.side).catch(() => ({ scale: 1, note: "" }));
-      if (c.scale < 1) oin.riskScale = Math.max(0.1, c.scale);
       const r = await proposeOpen(d.ctx, oin);
-      out.push(`routine take ${v.coin} ${v.side} (${v.id})${c.note ? ` [${c.note}]` : ""}: ${r}`);
+      out.push(`routine take ${v.coin} ${v.side} (${v.id}): ${r}`);
       if (!d.inspect) d.spend.markSeen([verdictKey(v)]);
     }
   }
@@ -407,6 +391,42 @@ async function snapshot(d: Desk, h: DeskHooks): Promise<Snap> {
   }
 }
 
+/** The conjecture pass (conjecture-run.ts), wired from the desk. Bars, the chain document and the calendar are re-read
+ * every 10 minutes per coin; the mark is this poll's. */
+export function conjectureDeps(d: Pick<Desk, "env" | "ctx" | "sinks" | "inspect">, inbox: InboxDeps, client: GuardClient | null = guardClient(d.env)): ConjectureDeps {
+  const { kv, ctx } = inbox;
+  const parts = new Map<string, () => Promise<Omit<Parameters<typeof buildCatalog>[0], "now" | "mark">>>();
+  const load = (coin: string) => {
+    let f = parts.get(coin);
+    if (!f) {
+      const once = async () => {
+        const [bars1h, chain, history, forced, events] = await Promise.all([
+          ctx.market.candles(coin, "1h", CATALOG_HOURS), readChain(kv), readHistory(kv), inbox.forced(coin), ctx.events ? ctx.events() : Promise.resolve([]),
+        ]);
+        return { coin, bars1h, chain, history, forced, events };
+      };
+      let at = -Infinity, v: Awaited<ReturnType<typeof once>> | null = null;
+      f = async () => {
+        if (v && ctx.now() - at < 10 * 60_000) return v;
+        v = await once();
+        at = ctx.now();
+        return v;
+      };
+      parts.set(coin, f);
+    }
+    return f();
+  };
+  return {
+    kv, ctx, maxFires: inbox.cfg.maxFires, windowMin: inbox.cfg.windowMin, readMaxAgeMin: inbox.cfg.readMaxAgeMin, maxRiskPct: inbox.cfg.maxRiskPct, forcedMaxAgeMin: inbox.cfg.forcedMaxAgeMin,
+    catalog: async (coin, mark) => buildCatalog({ ...(await load(coin)), now: ctx.now(), mark }),
+    range: inbox.range,
+    positions: client ? positionOps(client, { kv, now: ctx.now, apiUrl: d.env.PROPR_API_URL }) : null,
+    wake: inbox.wake,
+    ping: async (id, title, body, coin) => void (await sendAll(d.sinks, { id, title, body, coin, kind: "manual_order", priority: "high", tags: ["bell"] })),
+    inspect: d.inspect,
+  };
+}
+
 /** The routine's verdicts are read this often in routine mode. */
 /** The setups inbox pass (inbox-run.ts), wired from the desk: needs the Upstash store. */
 export function inboxDeps(d: Pick<Desk, "env" | "kv" | "ctx" | "sinks" | "dry" | "inspect">): { deps: InboxDeps; note: string } | null {
@@ -421,7 +441,6 @@ export function inboxDeps(d: Pick<Desk, "env" | "kv" | "ctx" | "sinks" | "dry" |
       perp: hlPerp(d.ctx.now),
       range: hlRange(),
       forced: forcedFromKv(kv),
-      calibration: scalerFor(kv, d.ctx.now),
       inspect: d.inspect,
       logPreviews: d.dry,
     },
@@ -482,7 +501,7 @@ export async function runPlans(d: Pick<Desk, "ctx" | "inspect">, mids: Record<st
         const ids: string[] = [];
         const orders: Array<{ accountId: string; orderIds: string[] }> = [];
         const accounts = [...new Set([...states.flatMap((s) => s.pending.filter((t) => j.ticketIds.includes(t.id)).map(() => s.accountId)), ...(j.orders ?? []).map((o) => o.accountId)])];
-        await proposeOpen(ctx, { coin: j.coin, side: j.side, orderType: "limit", entry, stop: j.stop, targets: j.targets, reason: `${j.reason} (chase re-price)`, setup: "chase", ...(j.timeframe ? { timeframe: j.timeframe } : {}), accounts, mode: "chase", chaseOf: j.id, idSalt: `${j.id}#${(j.n ?? 0) + 1}`, sentIds: ids, sentOrders: orders, expiryMin: 30 });
+        await proposeOpen(ctx, { ...(j.origin ? { origin: j.origin } : {}), coin: j.coin, side: j.side, orderType: "limit", entry, stop: j.stop, targets: j.targets, reason: `${j.reason} (chase re-price)`, setup: "chase", ...(j.timeframe ? { timeframe: j.timeframe } : {}), accounts, mode: "chase", chaseOf: j.id, idSalt: `${j.id}#${(j.n ?? 0) + 1}`, sentIds: ids, sentOrders: orders, expiryMin: 30 });
         return { ticketIds: ids, orders };
       },
       wake: (key, reason, coin) => wakes.push({ tier: "soft", kind: "chase", key, reason, coin }),
@@ -496,7 +515,7 @@ export function wakeKit(d: Pick<Desk, "cfg" | "dir" | "ctx">): WakeKit {
   return { base: { moveAtr: d.cfg.moveAtr, nearAtr: d.cfg.nearAtr, maxIdleMin: d.cfg.maxIdleMin }, tune: tuneStore(join(d.dir, "wake-tune.json"), d.ctx.now), gate: createSoftGate(), pending: [], narr: null, beatAt: 0 };
 }
 
-async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed: Set<string>, inbox: InboxDeps | null = null, frames: FramesCache = { text: "", due: [] }): Promise<Trigger[]> {
+async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed: Set<string>, inbox: InboxDeps | null = null, frames: FramesCache = { text: "", due: [] }, conj: ConjectureDeps | null = null): Promise<Trigger[]> {
   for (;;) {
     await nap(h, d.cfg.pollSec * 1000);
     try {
@@ -520,6 +539,7 @@ async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed
         const lines = await runInbox(inbox, mids).catch((e) => [`inbox pass failed: ${(e as Error).message}`]);
         for (const l of lines) d.ctx.journal(l);
       }
+      if (conj) for (const l of await runConjectures(conj, mids).catch((e) => [`conjecture pass failed: ${(e as Error).message}`])) d.ctx.journal(l);
       const framesEvery = tfEnv(d.env, ["DESK_FRAMES_EVERY"], FRAMES_EVERY_DEFAULT_MIN, 1, 60) * 60_000;
       if (d.ctx.now() - framesReadAt >= framesEvery) {
         framesReadAt = d.ctx.now();
@@ -582,6 +602,7 @@ export async function deskLoop(d: Desk, hooks: DeskHooks = plainHooks, o: { heal
   const frames: FramesCache = { text: "", due: [] };
   const deps = await deskDeps(d, frames, false);
   const inbox = inboxDeps(d);
+  const conj = inbox ? conjectureDeps(d, inbox.deps) : null;
   console.log(inbox ? `setups inbox: decider ${inbox.note}; auto without a fresh read -> ${inbox.deps.cfg.autoWithoutRead}` : "setups inbox: off (no Upstash store)");
   if (o.health) serveHealth(d.env);
   const sync = setInterval(() => void syncAccounts(d), 3_600_000);
@@ -600,7 +621,7 @@ export async function deskLoop(d: Desk, hooks: DeskHooks = plainHooks, o: { heal
         hooks.fail?.(e);
         try { d.ctx.journal(`tick error: ${msg}`); } catch {}
       }
-      next = await waitForWake(d, hooks, wk, await snapshot(d, hooks), armed, inbox?.deps ?? null, frames);
+      next = await waitForWake(d, hooks, wk, await snapshot(d, hooks), armed, inbox?.deps ?? null, frames, conj);
     }
   } catch (e) {
     if (e instanceof Stopped) return;

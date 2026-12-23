@@ -2,22 +2,24 @@ import { describe, expect, test } from "bun:test";
 import { dvolRead } from "../src/sources/deribit.ts";
 import { parseRelay, relayFunding, relayOiCoins } from "../src/sources/relay.ts";
 import { pickMovers } from "../src/tape/movers.ts";
-import { buildTape, liqMap, nearestClusters, oiInCoins, oiPercentile, okxOptionLevels, TAPE_TF, tapeBrief, tapeLines, tapeVerdict, venueFunding, type TapeInputs } from "../src/tape/read.ts";
+import { buildTape, liqMap, moveSize, nearestClusters, oiInCoins, oiPercentile, okxOptionLevels, TAPE_TF, tapeBrief, tapeLines, tapeVerdict, venueFunding, type TapeInputs } from "../src/tape/read.ts";
 import { tapeSnapshot } from "../src/tape/index.ts";
 
 const H = 3_600_000;
 
 describe("tape read by timeframe", () => {
-  test("the same move reads differently at each timeframe's thresholds", () => {
-    // +0.4% price, +0.8% OI: a move on the 4h, quiet-ish on the week.
-    expect(tapeVerdict(0.4, 0.8, TAPE_TF["4h"])).toBe("Longs adding");
-    expect(tapeVerdict(0.4, 0.8, TAPE_TF["1D"])).toBe("Quiet range");
-    expect(tapeVerdict(0.4, 0.8, TAPE_TF["1W"])).toBe("Quiet range");
-    expect(tapeVerdict(-2, 4, TAPE_TF["1W"])).toBe("Shorts adding");
-    expect(tapeVerdict(-2, -4, TAPE_TF["1W"])).toBe("Longs unwinding");
-    expect(tapeVerdict(2, -4, TAPE_TF["1W"])).toBe("Shorts covering");
-    expect(tapeVerdict(0.6, 0.2, TAPE_TF["1D"])).toBe("Up on flat OI");
-    expect(tapeVerdict(0.1, -1.2, TAPE_TF["1D"])).toBe("OI falling");
+  test("price against OI, each against what is a move for it; longs and shorts mirror", () => {
+    const k = { p: 1, o: 2 };
+    expect([tapeVerdict(1.2, 3, k), tapeVerdict(-1.2, 3, k)]).toEqual(["Longs adding", "Shorts adding"]);
+    expect([tapeVerdict(1.2, -3, k), tapeVerdict(-1.2, -3, k)]).toEqual(["Shorts covering", "Longs unwinding"]);
+    expect([tapeVerdict(1.2, 0, k), tapeVerdict(-1.2, 0, k)]).toEqual(["Up on flat OI", "Down on flat OI"]);
+    expect([tapeVerdict(0, 3, k), tapeVerdict(0, -3, k), tapeVerdict(0, 0, k)]).toEqual(["OI building", "OI falling", "Quiet range"]);
+    expect(tapeVerdict(5, 5, { p: null, o: 2 })).toBe("No history to size the move");
+  });
+  test("what counts as a move comes from the series: larger on a wilder one, null without history", () => {
+    const wave = (a: number) => Array.from({ length: 300 }, (_, i) => 100 + a * Math.sin(i * 0.9));
+    expect(moveSize(wave(4), 4)!).toBeGreaterThan(3 * moveSize(wave(1), 4)!);
+    expect(moveSize(wave(4).slice(0, 40), 4)).toBeNull();
   });
 
   test("OI percentile is the share of the 30 days below the newest value", () => {
@@ -174,7 +176,7 @@ describe("the assembled read", () => {
     expect(t.oiVenues).toBe("okx");
     expect(t.funding!.venues).toEqual(["okx"]);
     expect(t.options!.source).toBe("okx");
-    expect(tapeLines(t).join(" ")).not.toMatch(/breakout/i);
+    expect(tapeLines(t).join(" ")).not.toMatch(/breakout|fade/i);
   });
 
   test("too little OKX history reads nothing", () => {

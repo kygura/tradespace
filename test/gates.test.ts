@@ -6,6 +6,24 @@ import { flowAt } from "./fixtures/flow.ts";
 const NOW = Date.UTC(2026, 11, 8, 12);
 const M = 60_000;
 
+describe("crowdGate with the idea's own line", () => {
+  const why = "one line that says why it pays";
+  test("passes the stance code reads, with or against, for both sides, breaking or not", () => {
+    for (const side of ["long", "short"] as const) for (const crowd of ["long", "short", "none"] as const) for (const breaking of [false, true]) for (const stance of ["with", "against", "none"] as const) {
+      if (crowd === "none" && breaking) continue;
+      const is = crowd === "none" ? "none" : crowd === side ? "with" : "against";
+      const g = crowdGate("BTC", side, flowAt("BTC", NOW, { crowd, breaking }), NOW, 120, { stance, why });
+      expect([side, crowd, stance, g.ok, g.fresh]).toEqual([side, crowd, stance, stance === is, true]);
+    }
+  });
+  test("an unknown crowd still refuses", () => {
+    const claim = { stance: "none" as const, why };
+    expect(crowdGate("BTC", "long", null, NOW, 120, claim).ok).toBe(false);
+    expect(crowdGate("BTC", "long", flowAt("BTC", NOW - 121 * M), NOW, 120, claim).ok).toBe(false);
+    expect(crowdGate("BTC", "long", { ...flowAt("BTC", NOW), crowdingSrc: [] }, NOW, 120, claim)).toMatchObject({ ok: false, reason: expect.stringContaining("no source") });
+  });
+});
+
 describe("crowdGate", () => {
   test("no crowded side, or with the crowd: passes", () => {
     expect(crowdGate("BTC", "long", flowAt("BTC", NOW), NOW)).toMatchObject({ ok: true, fresh: true, reason: "no crowded side on BTC (crowding 0.1)" });

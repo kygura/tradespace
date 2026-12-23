@@ -24,6 +24,7 @@ const snap = (over: Partial<CoinSnapshot> = {}): CoinSnapshot => ({
   z: { m15: 0, h1: 0 },
   funding: { hl: 5, binance: null, bybit: null, okx: null, spread: null },
   oi: { hlCoins: 1_000, hlUsd: 3e6, hl: { h1: -6, h4: -6, h24: null }, cex: null, h1: -6, h4: -6, h24: null },
+  oiZ: { h1: -4, h4: -4, h24: null },
   longShort: { binanceAccounts: null, binanceTop: null, bybitAccounts: null },
   takerBuyPct: { h1: null, h4: null },
   liq: null,

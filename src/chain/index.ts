@@ -7,6 +7,7 @@
 // UTC day, its keyless quota is small) for the LTH and STH cost basis, and the CEX feed's hourly OI for leverage.
 // Each level carries both readings and how far apart they are; signals.ts turns the readings into states.
 import { settle, type Fetch } from "../http.ts";
+import { collectHistory, HISTORY_KEY, readHistory } from "./history.ts";
 import type { Kv } from "../journal/store.ts";
 import { src } from "../provenance.ts";
 import { tfEnv } from "../timeframe.ts";
@@ -201,7 +202,14 @@ export async function chainTick(kv: Kv, o: Omit<CollectOpts, "prev" | "kv"> & { 
   const doc = await collectChain({ ...o, prev, kv });
   if (empty(doc)) throw new Error(`every source failed: ${doc.errors.join("; ")}`);
   await kv.set(CHAIN_KEY, doc);
-  return { wrote: true, doc, note: `${doc.signals.length} signal(s)${doc.errors.length ? `, ${doc.errors.length} error(s)` : ""}` };
+  // The year behind it, for conjectures. It never holds up or undoes the document above.
+  const hist = await settle((async () => {
+    const h = await collectHistory({ now: o.now, prev: await readHistory(kv).catch(() => null), f: o.f });
+    await kv.set(HISTORY_KEY, h);
+    return h.errors;
+  })());
+  const missed = hist.ok ? hist.value : [hist.error];
+  return { wrote: true, doc, note: `${doc.signals.length} signal(s)${doc.errors.length ? `, ${doc.errors.length} error(s)` : ""}${missed.length ? `, history: ${missed.join("; ")}` : ""}` };
 }
 
 const n0 = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: 0 });

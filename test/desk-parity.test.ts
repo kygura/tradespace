@@ -184,7 +184,7 @@ describe("chase", () => {
       thesisFile: "/tmp/none/THESIS.md", now: () => NOW, thesisDocs: () => ["## Bias\nBTC: BIAS short below 92,000"],
       chases: chaseStore(null), chaseCfg: DEFAULT_CHASE, dry: true,
     } as unknown as DeskCtx;
-    const out = await proposeOpen(ctx, { coin: "BTC", side: "long", orderType: "limit", entry: 90_000, stop: 88_000, targets: [96_000], reason: "breakout", mode: "chase" });
+    const out = await proposeOpen(ctx, { origin: "setup", coin: "BTC", side: "long", orderType: "limit", entry: 90_000, stop: 88_000, targets: [96_000], reason: "breakout", mode: "chase" });
     expect(out).toContain("REFUSED");
     expect(out).toMatch(/BIAS/i);
   });

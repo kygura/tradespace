@@ -195,7 +195,7 @@ describe("tick", () => {
     expect(d.spend.state.decisions).toBe(0);
   });
 
-  test("screener escalates: the decider's tool calls run and a ticket goes out", async () => {
+  test("screener escalates: the decider's tool calls run; its own proposal is logged, never sent", async () => {
     const f = deskFixture({ ideas: [idea()] });
     const s = scripted([
       msg([{ type: "text", text: '{"escalate": true, "reason": "BTC at the range low"}' }], "end_turn", "claude-haiku-5-5"),
@@ -206,8 +206,7 @@ describe("tick", () => {
     const d = deps(f, s.call);
     const r = await tick(d, [radarWake]);
     expect(r).toMatchObject({ ran: "decider", text: "Proposed one long." });
-    expect(f.sent.length).toBe(1);
-    expect(f.sent[0]!.intent).toMatchObject({ kind: "open", coin: "BTC" });
+    expect(f.sent.length).toBe(0); // the model's own idea carries no conjecture
     expect(d.spend.state.decisions).toBe(1);
     expect(f.lines).toContain("long BTC at the range low");
     const results = (s.asked[2]!.messages[2] as { content: Array<{ tool_use_id: string; is_error: boolean }> }).content;
@@ -232,13 +231,12 @@ describe("tick", () => {
     expect(s.asked).toEqual([]);
   });
 
-  test("rules-only (no API key): the best fresh idea goes through the guards to a ticket", async () => {
+  test("rules-only (no API key): the best fresh idea is sized and logged; a radar idea opens nothing", async () => {
     const f = deskFixture({ ideas: [idea({ score: 4 }), idea({ coin: "BTC", side: "long", setup: "sweep_reclaim", score: 6, entry: 99_400, stop: 98_400, target: 102_400 }), idea({ coin: "ETH", score: 1 })] });
     const d = deps(f, null);
     const r = await tick(d, [radarWake]);
     expect(r.ran).toBe("rules");
-    expect(f.sent.length).toBe(1);
-    expect(f.sent[0]!.intent).toMatchObject({ kind: "open", setup: "sweep_reclaim", entry: 100_000 });
+    expect(f.sent.length).toBe(0);
     expect(d.spend.state.seen["idea:BTC:long:sweep_reclaim"]).toBe(NOW);
     expect(d.spend.state.seen["idea:ETH:long:flush_reversion"]).toBeUndefined(); // under the score bar
   });
@@ -339,7 +337,7 @@ describe("routine take verdicts become tickets", () => {
     expect(takeIntent(v({ side: "short", kill: 101_500, target: 96_000 }), 100_200).entry).toBe(100_200);
   });
 
-  test("a take recorded by the routine goes through proposeOpen to one ticket, once", async () => {
+  test("a take recorded by the routine is sized once through proposeOpen and opens nothing, in any mode", async () => {
     const f = deskFixture();
     const kv = new MemoryKv(() => NOW);
     await recordVerdicts(kv, [v()], new Date(NOW).toISOString());
@@ -347,10 +345,9 @@ describe("routine take verdicts become tickets", () => {
     await kv.set(FORCED_KEY, { at: new Date(NOW).toISOString(), coins: { BTC: flowAt("BTC", NOW) } });
     const out = await ticketTakes(d);
     expect(out.length).toBe(1);
-    expect(f.sent.length).toBe(1);
-    expect(f.sent[0]!.intent).toMatchObject({ kind: "open", coin: "BTC", side: "long", setup: "routine_oi_spike" });
+    expect(out[0]).not.toContain("REFUSED");
     expect(await ticketTakes(d)).toEqual([]);
-    expect(f.sent.length).toBe(1);
+    expect(f.sent.length).toBe(0); // the account is on auto, and a take still sends nothing
   });
 
   test("the crowded-side gate again at ticket time: against crowded longs that are not breaking, no ticket, marked seen", async () => {
@@ -362,24 +359,14 @@ describe("routine take verdicts become tickets", () => {
     expect(await ticketTakes(d)).toEqual(["take sig-1 not ticketed: code: against crowded longs on BTC (crowding 0.7), trapped side not breaking yet"]);
     expect(f.sent.length).toBe(0);
     expect(await ticketTakes(d)).toEqual([]);
+    // The take says it goes against that crowd: it goes through without waiting for the break.
+    await recordVerdicts(kv, [v({ id: "sig-3", side: "short", kill: 101_500, target: 96_000, mark: 100_200, crowdClaim: { stance: "against", why: "longs pay up into a level that has held" } })], new Date(NOW).toISOString());
+    expect((await ticketTakes(d))[0]).toMatch(/^routine take BTC short/);
     // Breaking, with backed proof: it goes through.
     await recordVerdicts(kv, [v({ id: "sig-2", side: "short", kill: 101_500, target: 96_000, mark: 100_200 })], new Date(NOW).toISOString());
     await kv.set(FORCED_KEY, { at: new Date(NOW).toISOString(), coins: { BTC: flowAt("BTC", NOW, { crowd: "long", breaking: true }) } });
-    expect((await ticketTakes(d)).length).toBe(1);
-    expect(f.sent.length).toBe(1);
-  });
-
-  test("the odds test again at ticket time: a take that does not beat its break-even odds, or has none to test, gets no ticket and is marked seen", async () => {
-    const f = deskFixture();
-    const kv = new MemoryKv(() => NOW);
-    await recordVerdicts(kv, [v({ id: "long-shot", pTarget: 0.2 }), v({ id: "no-p", pTarget: null })], new Date(NOW).toISOString());
-    await kv.set(FORCED_KEY, { at: new Date(NOW).toISOString(), coins: { BTC: flowAt("BTC", NOW) } });
-    const d = { kv, cfg: loopConfig({}), ctx: f.ctx, spend: createSpend(null, () => NOW), inspect: false };
-    const out = await ticketTakes(d);
-    expect(out.find((x) => x.includes("long-shot"))).toMatch(/^take long-shot not ticketed: code: p_target 0\.2 does not beat the break-even odds/);
-    expect(out.find((x) => x.includes("no-p"))).toMatch(/^take no-p not ticketed: code: no p_target/);
-    expect(f.sent).toEqual([]);
-    expect(await ticketTakes(d)).toEqual([]);
+    expect((await ticketTakes(d))[0]).toMatch(/^routine take BTC short/);
+    expect(f.sent.length).toBe(0);
   });
 
   test("the take's timeframe goes with the entry", () => {
@@ -425,7 +412,7 @@ describe("routine mode, dry desk", () => {
     const at = async (over: Partial<Idea>, quality = true) => {
       const f = deskFixture();
       const swings = (_c: string, _iv: string, n: number) => Promise.resolve(Array.from({ length: n }, (_, i) => ({ t: NOW - (n - i + 1) * 4 * 3_600_000, o: 100_000, h: 101_400, l: 98_600, c: 100_000, v: 1 })));
-      const ctx = { ...f.ctx, market: { ...f.ctx.market, candles: swings }, ...(quality ? { quality: { ...DEFAULT_QUALITY, minConfidence: 0 } } : {}) } as DeskCtx;
+      const ctx = { ...f.ctx, market: { ...f.ctx.market, candles: swings }, ...(quality ? { quality: DEFAULT_QUALITY } : {}) } as DeskCtx;
       const seen: number[] = [];
       ctx.engine = async (i, o) => (o?.preview || seen.push(i.entry!), []);
       await rulesOnly(ctx, radar([idea(over)]), {}, 1);
@@ -435,7 +422,7 @@ describe("routine mode, dry desk", () => {
     const short = { side: "short" as const, stop: mid + 1_000, target: mid - 3_000, zone: mid + 700 };
     const long = { side: "long" as const, stop: mid - 1_000, target: mid + 3_000, zone: mid - 700 };
     for (const setup of ["fade_extension", "sweep_reclaim", "long_squeeze_loading"] as const) expect(await at({ ...short, setup })).toEqual([mid]);
-    for (const setup of ["flush_reversion", "sweep_reclaim", "climax_buy"] as const) expect(await at({ ...long, setup })).toEqual([mid]);
+    for (const setup of ["flush_reversion", "sweep_reclaim", "climax_follow"] as const) expect(await at({ ...long, setup })).toEqual([mid]);
     for (const setup of ["trend_pullback", "balance_breakout"] as const) {
       expect(await at({ ...short, setup, stop: mid + 2_000 })).toEqual([mid + 700]);
       expect(await at({ ...long, setup, stop: mid - 2_000 })).toEqual([mid - 700]);

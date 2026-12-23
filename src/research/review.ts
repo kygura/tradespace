@@ -8,13 +8,13 @@ import { userTheses } from "../thesis/legacy.ts";
 import { newId } from "../journal/util.ts";
 import type { MarketRegime } from "../regime.ts";
 import { FALLBACK_BETA, MAX_TOKENS, ResearchError, cachedSystem, runToJson, strings, type MessagesStream } from "./claude.ts";
-import { againstRegime, againstThesis, lossClusters, researchStance, reviewNumbers, reviewWeek, weekTrades } from "./numbers.ts";
+import { againstThesis, lossClusters, researchStance, reviewNumbers, reviewWeek, weekTrades } from "./numbers.ts";
 import type { Finding, ReviewNumbers, WeeklyReview } from "./types.ts";
 
 export const REVIEW_SYSTEM = `You review one week of a discretionary crypto perps trader's journal. He trades prop-firm accounts and keeps a calm desk: every order starts as a written plan with a stop, risk is capped per trade, and a stop-out starts a cooldown.
 
 The user turn is JSON:
-- numbers: the week's figures, computed by code from the journal. R is profit or loss in units of the risk taken; win_rate is a fraction. by_coin and by_weekday group closed trades; by_research groups closed trades by the stance Claude's research took on the plan they came from (supports, challenges, mixed; none when the trade had no researched plan); against_regime and against_thesis are trades taken against the regime read or against his own written thesis; plans counts plans written, placed and refused by the checks; stop_outs and overrides (entries logged against the gate) count rule friction.
+- numbers: the week's figures, computed by code from the journal. R is profit or loss in units of the risk taken; win_rate is a fraction. by_coin and by_weekday group closed trades; by_research groups closed trades by the stance Claude's research took on the plan they came from (supports, challenges, mixed; none when the trade had no researched plan); against_thesis are trades taken against his own written thesis; plans counts plans written, placed and refused by the checks; stop_outs and overrides (entries logged against the gate) count rule friction.
 - clusters: how losses bunched together (longest losing streak, losses entered within 24 hours of the previous loss).
 - trades: the week's closed trades with entry, stop, target, exit, R, P&L %, the gate's verdict and his notes.
 - plans: the week's written plans with their status, the reasons a refused one was refused, and notes.
@@ -58,7 +58,7 @@ export async function reviewInput(journal: Journal, now: number, regimeArg?: Mar
   const regime = regimeArg !== undefined ? regimeArg : (meta.regime?.m ?? null);
   const rows = computeRows(d, limitsNow(d.gate, now));
   const theses = await userTheses(journal.kv, d.theses);
-  const numbers = reviewNumbers(rows, d.plans, cd, theses, regime, weekStart);
+  const numbers = reviewNumbers(rows, d.plans, cd, theses, weekStart);
   const closed = weekTrades(rows, weekStart);
   const a = Date.parse(weekStart + "T00:00:00Z");
   const plans = d.plans.filter((p) => {
@@ -83,7 +83,6 @@ export async function reviewInput(journal: Journal, now: number, regimeArg?: Mar
       pnl_pct: r.pnl_pct,
       from_plan: !!r.plan_id,
       gate: r.gate ? { verdict: r.gate.verdict, override: r.gate.override, regime: r.gate.regime } : null,
-      against_regime: againstRegime(r, regime),
       against_thesis: againstThesis(r, theses),
       research: researchStance(r, d.plans),
       flags: r.flags,

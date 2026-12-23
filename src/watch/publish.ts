@@ -183,7 +183,7 @@ export function parseZones(text: string): { file: ZonesFile; dropped: string[] }
     }
     const o = z.order;
     const order = o && num(o.entry) && num(o.stop) && num(o.target) ? { entry: o.entry, stop: o.stop, target: o.target, ...(num(o.size) ? { size: o.size } : {}), ...(num(o.riskUsd) ? { riskUsd: o.riskUsd } : {}) } : undefined;
-    zones.push({ id: z.id, coin: z.coin, label: z.label, lo: z.lo, hi: z.hi, side: z.side, ...(order ? { order } : {}), ...(str(z.sweepOdds) ? { sweepOdds: z.sweepOdds } : {}), ...(str(z.overshoot) ? { overshoot: z.overshoot } : {}), ...(typeof z.note === "string" ? { note: z.note.slice(0, 300) } : {}) });
+    zones.push({ id: z.id, coin: z.coin, label: z.label, lo: z.lo, hi: z.hi, side: z.side, ...(order ? { order } : {}), ...(str(z.sweepOdds) ? { sweepOdds: z.sweepOdds } : {}), ...(str(z.overshoot) ? { overshoot: z.overshoot } : {}), ...(typeof z.note === "string" ? { note: z.note.slice(0, 300) } : {}), ...(str(z.validUntil) ? { validUntil: z.validUntil } : {}) });
   }
   const lines: Line[] = [];
   for (const l of Array.isArray(raw.lines) ? (raw.lines as Array<Record<string, any>>) : []) {
@@ -192,9 +192,23 @@ export function parseZones(text: string): { file: ZonesFile; dropped: string[] }
       dropped.push(`line ${String(l?.id)}`);
       continue;
     }
-    lines.push({ id: l.id, coin: l.coin, label: l.label, px: l.px, when: l.when, tf: l.tf });
+    lines.push({ id: l.id, coin: l.coin, label: l.label, px: l.px, when: l.when, tf: l.tf, ...(str(l.validUntil) ? { validUntil: l.validUntil } : {}) });
   }
   return { file: { updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : undefined, zones, lines }, dropped };
+}
+
+/** How long a zone or line stands after the file's updatedAt when it names no end of its own. */
+export const ZONE_MAX_AGE_MS = 7 * 24 * 3_600_000;
+
+/** The zones and lines that still stand at `now`: a drawn level is a view of one market on one day, so it lapses at its
+ * `validUntil`, or a week after the file was written. One with neither date does not stand. Pure. */
+export function liveZones(file: ZonesFile, now: number): ZonesFile {
+  const written = Date.parse(file.updatedAt ?? "");
+  const live = (x: { validUntil?: string }) => {
+    const until = x.validUntil ? Date.parse(x.validUntil) : written + ZONE_MAX_AGE_MS;
+    return Number.isFinite(until) && now < until;
+  };
+  return { ...file, zones: file.zones.filter(live), lines: (file.lines ?? []).filter(live) };
 }
 
 export const EVENTS_KEEP_MS = 7 * 24 * 3_600_000;

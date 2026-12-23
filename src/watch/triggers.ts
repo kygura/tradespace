@@ -4,6 +4,7 @@ import type { Bar } from "../types.ts";
 import { FACTOR_COIN } from "./measure.ts";
 import { spotPerpBrief } from "./spot-perp.ts";
 import { trapBrief } from "./trap.ts";
+import { fundingLean, liqLarge } from "./units.ts";
 import type { CoinSnapshot, Line, RadarEvent, Severity, Side, WatchState } from "./types.ts";
 
 const M = 60_000;
@@ -16,37 +17,39 @@ export type Triggers = {
   edgeRearmPct: number;
   /** When set, the edge distance is this many 1h ATRs instead of edgePct (and the re-arm twice that). */
   edgeAtr: number | null;
-  oiDropPct: number;
-  oiDropHighPct: number;
-  fundingApr: number;
-  fundingHighApr: number;
-  fundingSpreadApr: number;
+  oiDropZ: number;
+  oiDropHighZ: number;
+  fundingLean: number;
+  fundingHighLean: number;
+  fundingSpreadLean: number;
   moveZ: number;
   moveHighZ: number;
   moveResidZ: number;
   moveResidHighZ: number;
   crowdFundingZ: number;
   crowdFundingPctile: number;
-  crowdMinApr: number;
+  crowdMinLean: number;
   crowdOiPctile: number;
   crowdMaxFollowZ: number;
-  liqUsd: number;
+  liqOiShare: number;
   liqOneSided: number;
   cooldownMs: Record<RadarEvent["kind"], number>;
 };
 
 export const DEFAULT_TRIGGERS: Triggers = {
-  /** Edge alert when price is this close to a zone (%), re-armed once it is this far again. */
+  /** Edge alert when price is within this many of the coin's 1h ATRs of a zone, re-armed at twice that. The % pair is
+   * used only for a coin whose ATR is not known yet. */
+  edgeAtr: 2,
   edgePct: 1,
   edgeRearmPct: 2,
-  edgeAtr: null,
-  /** OI drop in coins over 1h or 4h, %: medium at the first, high at the second. */
-  oiDropPct: 4,
-  oiDropHighPct: 10,
-  /** Hyperliquid funding, annualized %: medium, high. */
-  fundingApr: 40,
-  fundingHighApr: 100,
-  fundingSpreadApr: 25,
+  /** OI drop in coins over 1h or 4h, in robust sigmas of the coin's own changes of that length: medium, high. */
+  oiDropZ: 3,
+  oiDropHighZ: 5,
+  /** A day of funding away from resting as a share of the coin's daily ATR (units.ts fundingLean), either way: medium,
+   * high; and the same unit for the spread across venues. */
+  fundingLean: 0.03,
+  fundingHighLean: 0.09,
+  fundingSpreadLean: 0.025,
   /** |z| of the last closed 15m or 1h return: medium, high. Robust z of 15m and 1h returns runs fat-tailed: on a 30-day
    * replay over 7 crypto and 7 equity perps (docs/radar-watch.md "Replay and fire rates") 2/3 fired ~430 high a week,
    * 5/4 (with the residual cuts below) ~45; equities read by US session (measure.ts sessionBarZ). */
@@ -60,16 +63,16 @@ export const DEFAULT_TRIGGERS: Triggers = {
   moveResidZ: 2.4,
   moveResidHighZ: 4,
   /** crowded_asymmetry, hypertrade's DEFAULT_EXTREME_THRESHOLDS.crowded: HL funding at the `crowdFundingPctile` of its
-   * history and `crowdFundingZ` robust sigmas, at least `crowdMinApr` % APR either way; CEX OI (coins) at the
+   * history and `crowdFundingZ` robust sigmas, at least `crowdMinLean` away from resting either way; CEX OI (coins) at the
    * `crowdOiPctile` of its history; the 24h move in the crowd's direction at most `crowdMaxFollowZ` sigmas (flat or
    * against). History is the 7 days the watch has (hypertrade read 30). */
   crowdFundingZ: 5,
   crowdFundingPctile: 0.99,
-  crowdMinApr: 75,
+  crowdMinLean: 0.06,
   crowdOiPctile: 0.95,
   crowdMaxFollowZ: 0.5,
-  /** One-sided OKX liquidations in the last hour. */
-  liqUsd: 1_000_000,
+  /** One-sided OKX liquidations in the last hour, as a share of the coin's Hyperliquid OI. */
+  liqOiShare: 0.001,
   liqOneSided: 0.8,
   cooldownMs: {
     edge: 30 * M, // edgeSpent is the real gate: once per approach, re-armed when price leaves
@@ -163,24 +166,26 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
     }
   }
 
-  for (const [w, v] of [["1h", s.oi.h1], ["4h", s.oi.h4]] as const) {
-    if (v != null && v <= -cfg.oiDropPct) {
-      const high = v <= -cfg.oiDropHighPct;
+  for (const [w, v, z] of [["1h", s.oi.h1, s.oiZ?.h1], ["4h", s.oi.h4, s.oiZ?.h4]] as const) {
+    if (v != null && z != null && z <= -cfg.oiDropZ) {
+      const high = z <= -cfg.oiDropHighZ;
       // hypertrade's oi_flush side: OI collapsing while price falls flushed longs, while it rises flushed shorts.
       const flush = oiFlushSide(w === "1h" ? s.chg.h1 : s.chg.h4, s.atrPct.h1, w === "1h" ? 1 : 4);
       const move = flush.pricePct == null ? "price n/a" : `price ${pct(flush.pricePct)}${flush.side ? `: ${flush.side}s flushed` : ", flat"}`;
-      out.push({ key: `${c}|oi_drop|${w}|${high ? "high" : "med"}`, coin: c, kind: "oi_drop", severity: high ? "high" : "medium", pastCut: ratio(-v / (high ? cfg.oiDropHighPct : cfg.oiDropPct)), text: `${c} OI ${pct(v)} in ${w} (${move})`, facts: { window: w, oiPct: v, pricePct: flush.pricePct, flushed: flush.side, flatBelowPct: flush.flatBelowPct, chg: s.chg, funding: s.funding.hl } });
+      out.push({ key: `${c}|oi_drop|${w}|${high ? "high" : "med"}`, coin: c, kind: "oi_drop", severity: high ? "high" : "medium", pastCut: ratio(-z / (high ? cfg.oiDropHighZ : cfg.oiDropZ)), text: `${c} OI ${pct(v)} in ${w}, ${z.toFixed(1)}σ of its own (${move})`, facts: { window: w, oiPct: v, oiZ: z, pricePct: flush.pricePct, flushed: flush.side, flatBelowPct: flush.flatBelowPct, chg: s.chg, funding: s.funding.hl } });
     }
   }
 
-  const fa = Math.abs(s.funding.hl);
-  if (fa >= cfg.fundingApr) {
+  const lean = fundingLean(s.funding.hl, s.atrPct.d1);
+  const fa = lean != null && Math.sign(lean) === Math.sign(s.funding.hl) ? Math.abs(lean) : 0;
+  if (fa >= cfg.fundingLean) {
     const side: Side = s.funding.hl > 0 ? "long" : "short";
-    const high = fa >= cfg.fundingHighApr;
-    out.push({ key: `${c}|funding_extreme|${side}|${high ? "high" : "med"}`, coin: c, kind: "funding_extreme", severity: high ? "high" : "medium", pastCut: ratio(fa / (high ? cfg.fundingHighApr : cfg.fundingApr)), side, text: `${c} Hyperliquid funding ${s.funding.hl.toFixed(0)}% APR (${side}s paying)`, facts: { funding: s.funding } });
+    const high = fa >= cfg.fundingHighLean;
+    out.push({ key: `${c}|funding_extreme|${side}|${high ? "high" : "med"}`, coin: c, kind: "funding_extreme", severity: high ? "high" : "medium", pastCut: ratio(fa / (high ? cfg.fundingHighLean : cfg.fundingLean)), side, text: `${c} Hyperliquid funding ${s.funding.hl.toFixed(0)}% APR (${side}s paying ${(fa * 100).toFixed(1)}% of its daily ATR a day)`, facts: { funding: s.funding, lean } });
   }
-  if (s.funding.spread != null && s.funding.spread >= cfg.fundingSpreadApr) {
-    out.push({ key: `${c}|funding_spread`, coin: c, kind: "funding_spread", severity: "low", pastCut: ratio(s.funding.spread / cfg.fundingSpreadApr), text: `${c} funding spread ${s.funding.spread.toFixed(0)}% APR across venues`, facts: { funding: s.funding } });
+  const spreadLean = s.funding.spread != null && s.atrPct.d1 ? s.funding.spread / 365 / s.atrPct.d1 : null;
+  if (s.funding.spread != null && spreadLean != null && spreadLean >= cfg.fundingSpreadLean) {
+    out.push({ key: `${c}|funding_spread`, coin: c, kind: "funding_spread", severity: "low", pastCut: ratio(spreadLean / cfg.fundingSpreadLean), text: `${c} funding spread ${s.funding.spread.toFixed(0)}% APR across venues`, facts: { funding: s.funding } });
   }
 
   // A move is judged on its own z and, for every coin but a market itself (BTC, the equity index), on the same bar's
@@ -216,7 +221,7 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
   if (cr && s.funding.hl !== 0) {
     const d = Math.sign(s.funding.hl);
     const extreme = d > 0 ? cr.fundingPctile >= cfg.crowdFundingPctile && cr.fundingZ != null && cr.fundingZ >= cfg.crowdFundingZ : cr.fundingPctile <= 1 - cfg.crowdFundingPctile && cr.fundingZ != null && cr.fundingZ <= -cfg.crowdFundingZ;
-    if (extreme && Math.abs(s.funding.hl) >= cfg.crowdMinApr && cr.oiPctile >= cfg.crowdOiPctile && cr.z24h != null && d * cr.z24h <= cfg.crowdMaxFollowZ) {
+    if (extreme && lean != null && d * lean >= cfg.crowdMinLean && cr.oiPctile >= cfg.crowdOiPctile && cr.z24h != null && d * cr.z24h <= cfg.crowdMaxFollowZ) {
       const side: Side = d > 0 ? "short" : "long";
       const ord = (q: number, hours: number) => `${Math.min(100, Math.round(q * 100))}th pctile ${Math.round(hours / 24)}d`;
       out.push({
@@ -226,7 +231,7 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
         severity: "medium",
         side,
         // hypertrade's pastCut for crowded: the smaller of the funding z and the APR bar ratios (the z runs high on flat weeks).
-        pastCut: ratio(Math.min(Math.abs(cr.fundingZ!) / cfg.crowdFundingZ, Math.abs(s.funding.hl) / cfg.crowdMinApr)),
+        pastCut: ratio(Math.min(Math.abs(cr.fundingZ!) / cfg.crowdFundingZ, (d * lean) / cfg.crowdMinLean)),
         text: `${c} funding ${s.funding.hl.toFixed(0)}% APR (${ord(cr.fundingPctile, cr.hours.funding)}, ${cr.fundingZ!.toFixed(1)}σ), OI ${ord(cr.oiPctile, cr.hours.oi)}, 24h ${s.chg.h24 == null ? "n/a" : pct(s.chg.h24)} (${cr.z24h.toFixed(1)}σ)`,
         facts: { funding: s.funding, crowd: cr, chg: s.chg, trap: trapBrief(s.trap) },
       });
@@ -236,9 +241,9 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
   if (s.liq) {
     const tot = s.liq.long1h + s.liq.short1h;
     const longShare = tot > 0 ? s.liq.long1h / tot : 0;
-    if (tot >= cfg.liqUsd && Math.max(longShare, 1 - longShare) >= cfg.liqOneSided) {
+    if (liqLarge(tot, s.oi.hlUsd, cfg.liqOiShare) && Math.max(longShare, 1 - longShare) >= cfg.liqOneSided) {
       const side: Side = longShare >= 0.5 ? "long" : "short";
-      out.push({ key: `${c}|liq_burst|${side}`, coin: c, kind: "liq_burst", severity: "medium", pastCut: ratio(tot / cfg.liqUsd), side, text: `${c} ${usd(tot)} ${s.liq.venue} liquidations in 1h, ${Math.round(Math.max(longShare, 1 - longShare) * 100)}% ${side}s`, facts: { liq: s.liq } });
+      out.push({ key: `${c}|liq_burst|${side}`, coin: c, kind: "liq_burst", severity: "medium", pastCut: ratio(tot / (cfg.liqOiShare * s.oi.hlUsd)), side, text: `${c} ${usd(tot)} ${s.liq.venue} liquidations in 1h, ${Math.round(Math.max(longShare, 1 - longShare) * 100)}% ${side}s`, facts: { liq: s.liq } });
     }
   }
 

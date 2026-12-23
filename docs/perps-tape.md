@@ -68,9 +68,10 @@ per venue and a spread, but no number for where the bulk of open interest is pay
 venue's OI (OKX, Binance, Bybit) and the three OIs are summed. What it adds: one funding figure that reflects where the
 positions are, and the total size at stake.
 
-**4. Tape read by 4h, 1D and 1W with scaled thresholds.** The desk's flow line labelled price-vs-OI with one fixed
+**4. Tape read by 4h, 1D and 1W, each against the coin's own usual change.** The desk's flow line labelled price-vs-OI with one fixed
 flat band and no timeframe. A 0.4% move with OI up 0.8% means new longs on a 4h and nothing on a week. Each timeframe
-now has its own thresholds (4h 0.3% price / 0.5% OI, 1D 0.5% / 1%, 1W 1.5% / 3%), and the line keeps 4h (LTF) apart from
+now counts a move from half a robust sigma of the coin's own changes of that length over the month read (it says so when
+there is too little history), and the line keeps 4h (LTF) apart from
 1D and 1W (HTF). What it adds: who is adding or leaving at each horizon, without a small-timeframe wiggle reading as a
 weekly story.
 

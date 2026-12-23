@@ -1,7 +1,7 @@
 // Turn a coin's signals into trade ideas with an entry, a structural invalidation, a target and the R:R between them.
 // The scanner proposes; it never places orders.
 import type { Config } from "./config.ts";
-import { type FlowEvent, HOLD, TARGET_PCT } from "./flow-events.ts";
+import { HOLD } from "./flow-events.ts";
 import { confluence, round } from "./stats.ts";
 import type { Features, Idea, Signal } from "./types.ts";
 
@@ -48,8 +48,7 @@ export const ENTRY_AT: Record<Idea["setup"], "level" | "price"> = {
   squeeze_exhaustion: "price",
   short_squeeze_loading: "price",
   long_squeeze_loading: "price",
-  climax_buy: "price",
-  flush_buy: "price",
+  climax_follow: "price",
 };
 
 const fmt = (x: number) => (x >= 100 ? x.toFixed(1) : x >= 1 ? x.toFixed(3) : x.toPrecision(4));
@@ -74,12 +73,12 @@ export function buildIdeas(coin: string, f: Features, all: Signal[], cfg: Config
   const collapse = has("oi_collapse");
   const squeeze = has("squeeze_loading");
   const fundZ = f.fundingZ ?? 0;
-  const oiUp = f.oiChg24h != null && f.oiChg24h >= t.oiBuild24h;
+  const oiUp = f.oiChg24hZ != null && f.oiChg24hZ >= t.oiZ;
 
   // 1. Fade an extension that the crowd chased (funding hot or OI built into it) or that is already rejecting.
   if (dev && f.range72h && !collapse) {
     const up = (dev.z ?? 0) > 0;
-    const crowded = up ? fundZ >= 1.5 || f.fundingApr >= 20 : fundZ <= -1.5 || f.fundingApr <= -10;
+    const crowded = (up ? fundZ : -fundZ) >= t.fundingZ;
     const rejecting = up ? e <= f.hi24h - 0.5 * atr : e >= f.lo24h + 0.5 * atr;
     if (crowded || oiUp || rejecting) {
       const why = [crowded ? "funding crowded the same way" : null, oiUp ? "OI built into the move" : null, rejecting ? "already off the extreme" : null].filter(Boolean).join(", ");
@@ -91,13 +90,14 @@ export function buildIdeas(coin: string, f: Features, all: Signal[], cfg: Config
     }
   }
 
-  // 2. OI collapse: forced exits are done, the move that caused them tends to retrace.
+  // 2. OI collapse: positions closed on the move. The trade is that the move was the closing and gives half back; whether the
+  // closing is over is for the checks after this to show.
   if (collapse && f.ret24hPct != null) {
     const half = 0.5 * (f.hi24h - f.lo24h);
     if (f.ret24hPct < 0) {
-      push({ coin, side: "long", setup: "flush_reversion", entry: e, zone: f.lo24h, stop: f.lo24h - 0.5 * atr, target: f.lo24h + half, thesis: "Longs flushed (price down, OI collapsing); the forced selling is spent, half of the day's range retraces.", invalidation: `New low under ${fmt(f.lo24h - 0.5 * atr)} after the flush.` });
+      push({ coin, side: "long", setup: "flush_reversion", entry: e, zone: f.lo24h, stop: f.lo24h - 0.5 * atr, target: f.lo24h + half, thesis: "Longs closing (price down, OI collapsing). If that selling is done, half of the day's range is the retrace.", invalidation: `New low under ${fmt(f.lo24h - 0.5 * atr)} after the flush.` });
     } else {
-      push({ coin, side: "short", setup: "squeeze_exhaustion", entry: e, zone: f.hi24h, stop: f.hi24h + 0.5 * atr, target: f.hi24h - half, thesis: "Shorts squeezed out (price up, OI collapsing); without fresh buyers the squeeze gives back half the range.", invalidation: `New high above ${fmt(f.hi24h + 0.5 * atr)} with OI rebuilding.` });
+      push({ coin, side: "short", setup: "squeeze_exhaustion", entry: e, zone: f.hi24h, stop: f.hi24h + 0.5 * atr, target: f.hi24h - half, thesis: "Shorts closing (price up, OI collapsing). If that buying is done, half of the day's range is the retrace.", invalidation: `New high above ${fmt(f.hi24h + 0.5 * atr)} with OI rebuilding.` });
     }
   }
 
@@ -106,7 +106,7 @@ export function buildIdeas(coin: string, f: Features, all: Signal[], cfg: Config
     if ((squeeze.z ?? 0) > 0) {
       push({ coin, side: "long", setup: "short_squeeze_loading", entry: e, zone: f.range72h.lo, stop: f.range72h.lo - 0.25 * atr, target: f.range72h.hi, thesis: "Shorts adding and paying funding while price holds; a push through the range high forces them out.", invalidation: `Loss of the 72h range low ${fmt(f.range72h.lo)}.` });
     } else {
-      push({ coin, side: "short", setup: "long_squeeze_loading", entry: e, zone: f.range72h.hi, stop: f.range72h.hi + 0.25 * atr, target: f.range72h.lo, thesis: "Longs adding and paying hot funding while price stalls; a break of the range low forces them out.", invalidation: `Break above the 72h range high ${fmt(f.range72h.hi)}.` });
+      push({ coin, side: "short", setup: "long_squeeze_loading", entry: e, zone: f.range72h.hi, stop: f.range72h.hi + 0.25 * atr, target: f.range72h.lo, thesis: "Longs adding and paying funding while price stalls; a break of the range low forces them out.", invalidation: `Break above the 72h range high ${fmt(f.range72h.hi)}.` });
     }
   }
 
@@ -126,7 +126,7 @@ export function buildIdeas(coin: string, f: Features, all: Signal[], cfg: Config
   }
 
   out.push(...trendIdeas(coin, f, all, cfg.trendSetups));
-  out.push(...flowEventIdeas(coin, f, all, cfg.flowEventSetups));
+  out.push(...flowEventIdeas(coin, f, all));
   return out.sort((a, b) => b.score - a.score);
 }
 
@@ -197,30 +197,26 @@ export function trendIdeas(coin: string, f: Features, signals: Signal[], enabled
 const CHANNEL_TEXT = "20-bar";
 
 /**
- * The rare forced-flow setups (src/flow-events.ts): long only, read on the last closed hours and held 72h. Each scores on its
- * own signal. Stop 0.25 of the day's path under the 24h low; target the event's median 72h run in the replay; out after
- * 72h if neither is hit.
+ * With the climax (src/flow-events.ts), in whichever direction the hour went, read on the last closed hours and held 72h.
+ * The fade of the same move is proposed by fade_extension above; neither is preferred here. Stop: a quarter of the day's
+ * path beyond the 24h extreme on the other side. Target: the coin's own median 72h excursion.
  */
-export function flowEventIdeas(coin: string, f: Features, signals: Signal[], enabled: Config["flowEventSetups"] = ["climax_buy", "flush_buy"]): Idea[] {
-  const r = f.flowEvents;
-  if (!r) return [];
-  const on = new Set(enabled);
-  const out: Idea[] = [];
+export function flowEventIdeas(coin: string, f: Features, signals: Signal[]): Idea[] {
+  const ev = f.flowEvents?.climax;
+  const sig = signals.find((s) => s.kind === "flow_event");
+  if (!ev || !sig) return [];
+  const long = ev.side === "long";
   const e = f.mark;
-  const tf = `1h trigger, ${HOLD} hold`;
-  const sigs = signals.filter((s) => s.kind === "flow_event");
-  const add = (ev: FlowEvent, setup: "climax_buy" | "flush_buy", text: string, thesis: string) => {
-    const sig = sigs.find((s) => s.text.startsWith(text));
-    if (!sig) return;
-    const stop = ev.low24h - 0.25 * ev.dayPath;
-    const i = finish(
-      { coin, side: "long", setup, tf, entry: e, stop, target: e * (1 + TARGET_PCT[ev.kind]), thesis, invalidation: `A trade under ${fmt(stop)} (24h low less a quarter of the day's path), or ${HOLD} after the trigger.` },
-      f,
-      [sig],
-    );
-    if (i) out.push(i);
-  };
-  if (on.has("climax_buy") && r.climax) add(r.climax, "climax_buy", "Upside climax", `Forced buying: a ${r.climax.z.toFixed(1)} sigma hour on ${r.climax.volumeX!.toFixed(1)}x volume with OI holding; buy with it and hold ${HOLD}.`);
-  if (on.has("flush_buy") && r.flush) add(r.flush, "flush_buy", "OI flush", `Forced selling: OI ${(r.flush.oiChg24h! * 100).toFixed(1)}% in 24h on a falling price; buy the flush and hold ${HOLD}.`);
-  return out;
+  const stop = long ? ev.low24h - 0.25 * ev.dayPath : ev.high24h + 0.25 * ev.dayPath;
+  const i = finish(
+    {
+      coin, side: ev.side, setup: "climax_follow", tf: `1h trigger, ${HOLD} hold`, entry: e, stop,
+      target: e * (1 + (long ? ev.run72h : -ev.run72h)),
+      thesis: `The coin's largest ${long ? "up" : "down"} hour in 30 days with OI staying in. The trade is that it carries; target its usual 72h run of ${(ev.run72h * 100).toFixed(1)}%.`,
+      invalidation: `A trade ${long ? "under" : "over"} ${fmt(stop)} (24h ${long ? "low" : "high"} and a quarter of the day's path), or ${HOLD} after the trigger.`,
+    },
+    f,
+    [sig],
+  );
+  return i ? [i] : [];
 }

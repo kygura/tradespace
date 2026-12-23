@@ -61,7 +61,7 @@ async function rig() {
   const entries = () => t.v.entries(PA);
   const poll = async () => runPlans({ ctx, inspect: false } as never, { BTC: mid }, wakes);
   const setMid = (m: number, plusMin: number) => ((mid = m), (now = T0 + plusMin * MIN));
-  const start = () => proposeOpen(ctx, { coin: "BTC", side: "long", orderType: "limit", stop: 98_500, targets: [105_000], reason: "volatility breakout", mode: "chase" });
+  const start = () => proposeOpen(ctx, { origin: "setup", coin: "BTC", side: "long", orderType: "limit", stop: 98_500, targets: [105_000], reason: "volatility breakout", mode: "chase" });
   return { t, ctx, chases, wakes, log, entries, poll, setMid, start };
 }
 

@@ -29,7 +29,7 @@ const bars = (c: number, tr: number): Bar[] => Array.from({ length: 48 }, (_, i)
 
 const PLAN = { coin: "btc", side: "long", entries: [99_500], stop: 98_500, targets: [102_500], rationale: "range low reclaim after the sweep", accounts: [] as string[] };
 const mk = (over: Record<string, unknown> = {}, by = "you") => newSetup({ ...PLAN, ...over }, { now: NOW, by, taken: new Set() });
-const READ = { verdict: "go", bias: "long", confidence: 0.8, size_mult: 1, thesis: "shorts paid, OI reset after the flush", evidence: ["funding -0.01%/h"], sources: ["https://example.com/a"] };
+const READ = { verdict: "go", bias: "long", thesis: "shorts paid, OI reset after the flush", evidence: ["funding -0.01%/h"], sources: ["https://example.com/a"] };
 
 function fixture(o: { mid?: number; live?: number } = {}) {
   const accounts = [acct("propr-10k", 10_000)];
@@ -65,43 +65,14 @@ const input = (s: ManualSetup, mid: number, perp: DeciderInput["market"]["perp"]
   guards: { ...DEFAULT_GUARDS, maxFiresPerWindow: 2, windowMin: 360, firesInWindow: 0 } as DeciderInput["guards"],
 });
 
-describe("the odds test in the inbox: p_target against the setup's own break-even odds", () => {
-  const cfg = rulesCfg({});
-  const read = (s: ManualSetup, p: number | undefined, at = NOW) => readSetupWrite(s, { id: "X", ...READ, bias: s.side, ...(p != null ? { p_target: p } : {}) }, { now: at, by: "routine" });
-  const at18 = () => mk({ targets: [101_300] }); // 1.8 to 1 before fees
-  test("a go whose p does not beat the odds holds at the code gate; a likely 1.8 to 1 goes on", () => {
-    expect(codeGate(input(read(at18(), 0.5), 99_450), cfg)).toBeNull();
-    expect(codeGate(input(read(at18(), 0.3), 99_450), cfg)).toMatchObject({ decision: "hold", reason: expect.stringContaining("does not beat the break-even odds") });
-    expect(codeGate(input(read(mk(), 0.2), 99_450), cfg)).toMatchObject({ decision: "hold" }); // 3 to 1, a long shot
+describe("the model's own numbers are refused, not weighed", () => {
+  test("a read with a confidence, a size or a probability is refused whole", () => {
+    for (const x of [{ confidence: 0.9 }, { size_mult: 0.5 }, { p_target: 0.6 }]) expect(() => readSetupWrite(mk(), { id: "X", ...READ, ...x }, { now: NOW, by: "routine" })).toThrow();
   });
-  test("a short the same way", () => {
-    const short = () => mk({ side: "short", entries: [99_500], stop: 100_500, targets: [97_700] });
-    expect(codeGate(input(read(short(), 0.5), 99_550), cfg)).toBeNull();
-    expect(codeGate(input(read(short(), 0.3), 99_550), cfg)).toMatchObject({ decision: "hold" });
-  });
-  test("a failing p does not pass by going stale; with no p there is nothing to test", () => {
-    const stale = read(at18(), 0.3, NOW - 24 * 3_600_000);
-    expect(freshRead(stale, NOW, cfg.readMaxAgeMin)).toBeNull();
-    expect(codeGate(input(stale, 99_450), cfg)).toMatchObject({ decision: "hold" });
-    expect(codeGate(input(read(at18(), undefined), 99_450), cfg)).toBeNull();
-    expect(codeGate(input(at18(), 99_450), cfg)).toBeNull();
-  });
-  test("a market entry is tested again at the live price: a worse price can lose the odds", () => {
-    const m = read(mk({ order_type: "market", entries: [] }), 0.4);
-    expect(liveRecheck(m, null, 99_500, 1)).toEqual({ ok: true });
-    expect(liveRecheck(m, null, 101_000, 1)).toMatchObject({ ok: false, decision: "hold", reason: expect.stringContaining("break-even") });
-  });
-  test("runInbox holds it, routes nothing and wakes nobody; a better read lets it fire", async () => {
-    const f = fixture();
-    const s = await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "you", taken }));
-    await changeSetup(f.kv, s.id, NOW, (x) => read(x, 0.2));
-    await runInbox(f.deps, f.mids);
-    expect((await runInbox(f.deps, f.mids)).join()).toContain("held by the code decider: p_target 0.2 does not beat");
-    const held = (await readInbox(f.kv)).items[0]!;
-    expect([held.state, held.decision?.decision, held.decision?.by]).toEqual(["armed", "hold", "code"]);
-    expect(f.wakes.filter((w) => w.id.startsWith("setup-hold") || w.id.startsWith("setup-fired"))).toEqual([]);
-    await changeSetup(f.kv, s.id, NOW, (x) => ({ ...read(x, 0.5), decision: null }));
-    expect((await runInbox(f.deps, f.mids)).join()).toContain("fired");
+  test("a setup stored with an old read still runs, and its old numbers change nothing", () => {
+    const old = readSetupWrite(mk(), { id: "X", ...READ }, { now: NOW, by: "routine" });
+    const s = { ...old, read: { ...old.read!, pTarget: 0.05, confidence: 0.1, sizeMult: 0.1 } } as ManualSetup;
+    expect(codeGate(input(s, 99_450), rulesCfg({}))).toBeNull();
   });
 });
 
@@ -136,19 +107,18 @@ describe("inbox transitions and the read", () => {
   test("a read is data on the setup, the newest replaces the last, and it ages out", () => {
     const s = readSetupWrite(mk(), { id: "X", ...READ }, { now: NOW, by: "routine" });
     expect(s.state).toBe("armed");
-    expect(s.read).toMatchObject({ verdict: "go", bias: "long", confidence: 0.8, sizeMult: 1, by: "routine" });
+    expect(s.read).toMatchObject({ verdict: "go", bias: "long", by: "routine" });
     expect(freshRead(s, NOW + 60 * 60_000, 180)).not.toBeNull();
     expect(freshRead(s, NOW + 181 * 60_000, 180)).toBeNull();
   });
   test("the read records code's crowd next to the model's consensus: code decides against_consensus on a fresh map, the model's stays marked as the model's without one", () => {
-    const c = { consensus: { side: "short", evidence: "funding -40% APR" }, against_consensus: true, p_target: 0.5 };
+    const c = { consensus: { side: "short", evidence: "funding -40% APR" }, against_consensus: true };
     const fresh = readSetupWrite(mk(), { id: "X", ...READ, ...c }, { now: NOW, by: "routine", forced: flowAt("BTC", NOW, { crowd: "long" }) });
     expect(fresh.read).toMatchObject({ againstConsensus: false, againstBy: "code", consensusBacked: false, crowd: { crowdSide: "long", src: [{ venue: "hyperliquid" }] } });
     const none = readSetupWrite(mk(), { id: "X", ...READ, ...c }, { now: NOW, by: "routine", forced: null });
     expect(none.read).toMatchObject({ againstConsensus: true, againstBy: "model", consensusBacked: null, crowd: null });
   });
-  test("size_mult never goes over 1 and the read refuses unknown fields", () => {
-    expect(() => readSetupWrite(mk(), { id: "X", ...READ, size_mult: 1.5 }, { now: NOW, by: "routine" })).toThrow();
+  test("the read refuses unknown fields", () => {
     expect(() => readSetupWrite(mk(), { id: "X", ...READ, execute: true }, { now: NOW, by: "routine" })).toThrow();
   });
 });
@@ -157,15 +127,10 @@ describe("rules decider with the routine's read", () => {
   const d = rulesDecider(rulesCfg({ SETUP_RULES_MAX_FUNDING_BPS: "1" }));
   const withRead = (r: Partial<typeof READ>) => readSetupWrite(mk(), { id: "X", ...READ, ...r }, { now: NOW, by: "routine" });
   test("no read: takes on R:R alone", async () => expect((await d.decide(input(mk(), 99_450))).decision).toBe("take"));
-  test("a go read with a smaller size takes and scales the risk", async () => {
-    const r = await d.decide(input(withRead({ size_mult: 0.5 }), 99_450));
-    expect([r.decision, r.risk_scale]).toEqual(["take", 0.5]);
-  });
-  test("skip, a bias against the side, hold and low confidence", async () => {
+  test("skip, a bias against the side, and hold", async () => {
     expect((await d.decide(input(withRead({ verdict: "skip" }), 99_450))).decision).toBe("skip");
     expect((await d.decide(input(withRead({ bias: "short" }), 99_450))).decision).toBe("skip");
     expect((await d.decide(input(withRead({ verdict: "hold" }), 99_450))).decision).toBe("hold");
-    expect((await d.decide(input(withRead({ confidence: 0.4 }), 99_450))).decision).toBe("hold");
   });
   test("a veto annotation skips", async () => {
     const s = annotateSetup(mk(), { id: "X", kind: "risk", view: "against", text: "CPI in 20 minutes", veto: true }, { now: NOW, by: "routine" });
@@ -311,19 +276,19 @@ describe("runInbox", () => {
       expect(f.sent).toHaveLength(0);
     }
   });
-  test("auto without a fresh read falls back to approve; with one it sends, size scaled", async () => {
+  test("auto without a fresh read falls back to approve; with one it sends, at the policy's size", async () => {
     for (const withRead of [false, true]) {
       const f = fixture();
       const s = await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "you", taken }));
       await setMode(f.kv, NOW, "propr-10k", "auto");
-      if (withRead) await changeSetup(f.kv, s.id, NOW, (x) => readSetupWrite(x, { id: s.id, ...READ, size_mult: 0.5 }, { now: NOW, by: "routine" }));
+      if (withRead) await changeSetup(f.kv, s.id, NOW, (x) => readSetupWrite(x, { id: s.id, ...READ }, { now: NOW, by: "routine" }));
       await runInbox(f.deps, f.mids);
       await runInbox(f.deps, f.mids);
       const queued = (await new ProposalStore(f.kv).list(NOW)).filter((p) => p.source === "engine");
       // With a read the ticket goes out as auto sends it; without one it is held to approve: queued, nothing sent.
       expect([f.sent.length, queued.length]).toEqual(withRead ? [1, 0] : [0, 1]);
-      // Half of the policy's 0.5%, and a little under it: the engine counts the fees in the risk it sizes to.
-      if (withRead) expect(f.sent[0]!.riskPct!).toBeGreaterThan(0.2), expect(f.sent[0]!.riskPct!).toBeLessThanOrEqual(0.25);
+      // The policy's 0.5%, and a little under it: the engine counts the fees in the risk it sizes to.
+      if (withRead) expect(f.sent[0]!.riskPct!).toBeGreaterThan(0.4), expect(f.sent[0]!.riskPct!).toBeLessThanOrEqual(0.5);
     }
   });
   test("the crowded-side gate runs in code before any decider: against crowded shorts not breaking holds, and the decider is never asked", async () => {
@@ -343,6 +308,20 @@ describe("runInbox", () => {
         expect(f.wakes.filter((w) => /hold/.test(JSON.stringify(w)))).toHaveLength(0);
       } else expect([asked, item.state]).toEqual([1, "fired"]);
     }
+  });
+  test("a setup's own crowd line decides at the trigger: the matching stance fires, with or against, the other one holds; an update can set or clear it", async () => {
+    const why = "one line that says why it pays";
+    for (const [crowd, stance, fires] of [["short", "against", true], ["short", "with", false], ["long", "with", true], ["long", "against", false], ["none", "none", true], ["none", "against", false]] as const) {
+      const f = fixture();
+      f.deps.forced = async () => flowAt("BTC", NOW, { crowd });
+      await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN, crowd: { stance, why } }, { now: NOW, by: "you", taken }));
+      await runInbox(f.deps, f.mids);
+      await runInbox(f.deps, f.mids);
+      expect([crowd, stance, (await readInbox(f.kv)).items[0]!.state]).toEqual([crowd, stance, fires ? "fired" : "armed"]);
+    }
+    const s = newSetup({ ...PLAN }, { now: NOW, by: "you", taken: new Set() });
+    const set = updateSetup(s, { id: s.id, crowd: { stance: "against", why } }, { now: NOW, by: "you" });
+    expect([s.crowdClaim, set.crowdClaim, updateSetup(set, { id: s.id, tags: ["x"] }, { now: NOW, by: "you" }).crowdClaim, updateSetup(set, { id: s.id, crowd: null }, { now: NOW, by: "you" }).crowdClaim]).toEqual([null, { stance: "against", why }, { stance: "against", why }, null]);
   });
   test("a price that ran away before the send holds the take", async () => {
     const f = fixture({ live: 101_500 });
@@ -501,17 +480,16 @@ describe("one live plan per coin and side", () => {
     expect(all.find((x) => x.id === open.id)!.state).toBe("open");
     expect(n.replaces).toEqual([eth.id]);
   });
-  test("the list carries the edge and sorts by expected R on request; nothing under 2:1 is refused", async () => {
+  test("the list carries the edge, newest first; nothing under 2:1 is refused", async () => {
     const kv = new MemoryKv();
     const lo = (await tool("setup_submit").run({ ...PLAN, targets: [101_200] }, ctx(kv))) as ManualSetup; // ~1.6R
     const hi = (await tool("setup_submit").run({ ...PLAN, coin: "sol", entries: [100], stop: 95, targets: [115] }, ctx(kv))) as ManualSetup; // ~3R
-    await tool("setup_read").run({ id: lo.id, ...READ, p_target: 0.55 }, ctx(kv));
-    await tool("setup_read").run({ id: hi.id, ...READ, p_target: 0.2 }, ctx(kv));
-    type E = ManualSetup & { edge: { expectedR: number | null; firms: { breakout: { rr: number } } } };
-    const l = (await tool("setups_inbox").run({ sort: "edge" }, ctx(kv))) as { items: E[] };
-    expect(l.items.map((x) => x.id)).toEqual([lo.id, hi.id]);
-    expect(l.items[0]!.edge.firms.breakout.rr).toBeLessThan(2);
-    expect(l.items[0]!.state).toBe("armed");
-    expect(l.items[1]!.edge.expectedR!).toBeLessThan(0);
+    await tool("setup_read").run({ id: lo.id, ...READ }, ctx(kv));
+    await tool("setup_read").run({ id: hi.id, ...READ }, ctx(kv));
+    type E = ManualSetup & { edge: { firms: { breakout: { rr: number } } } };
+    const l = (await tool("setups_inbox").run({}, ctx(kv))) as { items: E[] };
+    expect(l.items.map((x) => x.id)).toEqual([hi.id, lo.id]);
+    expect(l.items[1]!.edge.firms.breakout.rr).toBeLessThan(2);
+    expect(l.items[1]!.state).toBe("armed");
   });
 });

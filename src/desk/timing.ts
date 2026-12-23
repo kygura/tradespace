@@ -177,6 +177,9 @@ const sameView = (a: TimingView | null | undefined, b: TimingView) =>
 /** How often an armed setup's live values are rewritten when nothing changed state (the store is on a free tier). */
 export const TIMING_REFRESH_MS = 15 * 60_000;
 
+/** Live setups, and a conjecture whose order rests or whose trade is open: its confirmation and thesis still matter. */
+const watched = (s: ManualSetup) => LIVE_STATES.includes(s.state) || (!!s.conjecture?.live && s.conjecture.live.phase !== "done");
+
 export type TimingPassResult = { line: string; armed: number; changed: number };
 
 /**
@@ -187,7 +190,7 @@ export type TimingPassResult = { line: string; armed: number; changed: number };
  */
 export async function timingPass(kv: Kv, tape: Tape, now: number, refreshMs = TIMING_REFRESH_MS, ttlMin: number | null = null): Promise<TimingPassResult> {
   const doc = await readInbox(kv);
-  const live = doc.items.filter((s) => LIVE_STATES.includes(s.state) && hasTiming(s));
+  const live = doc.items.filter((s) => watched(s) && hasTiming(s));
   if (!live.length) return { line: "no setups with timing", armed: 0, changed: 0 };
   const ids = [...new Set(live.map((s) => s.thesisId).filter((x): x is string => !!x))];
   const recs = new Map<string, ThesisRecord>();
@@ -215,7 +218,7 @@ export async function timingPass(kv: Kv, tape: Tape, now: number, refreshMs = TI
       let hit = false;
       const items = d.items.map((x) => {
         const v = next.get(x.id);
-        if (!v || !LIVE_STATES.includes(x.state)) return x;
+        if (!v || !watched(x)) return x;
         hit = true;
         const ev = x.timingState?.state !== v.state ? [...x.events, { at: v.at, by: "watch", what: `timing ${x.timingState?.state ?? "new"} → ${v.state}: ${v.reason}`.slice(0, 300) }].slice(-60) : x.events;
         return { ...x, timingState: v, events: ev };
