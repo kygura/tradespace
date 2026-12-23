@@ -1,0 +1,57 @@
+name: ample deploy
+
+# Puts main on the live server (Ample app `tradespace`, ample.toml) when code it runs changes, after the typecheck and
+# the tests pass. By hand: Actions > ample deploy > Run workflow, on main.
+#
+# Not listed below because the server or the routine reads them from main at runtime: narratives/, radar/events.json,
+# glassnode-reports/, prompts/. The web page is Vercel's. A commit to those must not restart the desk.
+#
+# ample.toml holds the trading switches (TRADING_ENABLED, PROPR_GUARD): a merge that changes one is live minutes later.
+#
+# Repo secrets (docs/server.md, "Ample runbook"): AMPLE_CLIENT_ID and AMPLE_CLIENT_SECRET (an Ample agent credential),
+# and the three ample.toml declares: APP_PASSWORD, CLAUDE_ROUTINE_TOKEN, THESIS_AGENT_KEY.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "package.json"
+      - "bun.lock"
+      - "tsconfig.json"
+      - "ample.toml"
+      - "radar/desk-accounts.json"
+      - "radar/assets.json"
+      - "radar/sectors.json"
+      - "deploy/ample-deploy.sh"
+      - ".github/workflows/ample-deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time, and never cut one off halfway.
+concurrency:
+  group: ample-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      # Bun's default 5s per test is tight for the simulation tests on a shared runner.
+      - run: bun test --timeout 30000
+      # The secrets reach this step only, so no dependency's install script or test sees them.
+      - name: Deploy and check
+        env:
+          AMPLE_CLIENT_ID: ${{ secrets.AMPLE_CLIENT_ID }}
+          AMPLE_CLIENT_SECRET: ${{ secrets.AMPLE_CLIENT_SECRET }}
+          APP_PASSWORD: ${{ secrets.APP_PASSWORD }}
+          CLAUDE_ROUTINE_TOKEN: ${{ secrets.CLAUDE_ROUTINE_TOKEN }}
+          THESIS_AGENT_KEY: ${{ secrets.THESIS_AGENT_KEY }}
+        run: bash deploy/ample-deploy.sh

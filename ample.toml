@@ -97,12 +97,11 @@ RADAR_QUIET = "23:00-09:00"
 # Ample's US address, so the watch reads Hyperliquid and the venues that answer here.
 APP_PASSWORD = { secret = true }
 CLAUDE_ROUTINE_TOKEN = { secret = true }
-# The routines' keys, served here now that /api/* is: THESIS_AGENT_KEY is the bearer the research and events routines
-# send to /api/v1/* (and signs the inbox feed links), RADAR_READ_KEY the key in GET /api/radar/today. Same values as the
-# Vercel project's (the routine reads RADAR_READ_KEY there with the Vercel connector). PROPR_API_KEY and the Turso pair
-# come from the owner secrets file on the volume (/setup/turso, SERVER_SECRETS_FILE), not from here.
+# The routines' key, served here now that /api/* is: THESIS_AGENT_KEY is the bearer the research and events routines
+# send to /api/v1/* (and signs the inbox feed links). Same value as the Vercel project's. PROPR_API_KEY and the Turso
+# pair come from the owner secrets file on the volume (/setup/turso, SERVER_SECRETS_FILE), not from here.
+# RADAR_READ_KEY is retired: no routine reads GET /api/radar/today any more, and without the key it answers 503.
 THESIS_AGENT_KEY = { secret = true }
-RADAR_READ_KEY = { secret = true }
 
 # The radar watch: fixed-code measurement every 5 minutes, Hyperliquid first, signals on the queue, the routine woken
 # through its API trigger (CLAUDE_ROUTINE_TOKEN). The desk's server runs it (SERVER_LOOPS above); the Fly copy
