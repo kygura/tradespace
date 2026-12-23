@@ -58,6 +58,13 @@ describe("grading one setup", () => {
     expect(g.netReturn).toBeCloseTo(0.02 - 0.0018, 6);
   });
 
+  test("a longer idea is given its own horizon: a stop on day five counts on a weekly, not on a 72h one", () => {
+    const bars = [bar(0, 102, 103, 101, 102), bar(1, 101, 101, 99, 100), ...flat(2, 120, 102), bar(120, 100, 100, 94, 95), ...flat(121, 230, 95)];
+    expect(gradeSetup(subject(), bars, NOW).exit).toMatchObject({ kind: "horizon" });
+    expect(gradeSetup(subject({ horizonH: horizonOf("1w") }), bars, NOW).exit).toMatchObject({ kind: "stop", at: new Date(T0 + 121 * H).toISOString() });
+    expect([horizonOf(null), horizonOf("15m"), horizonOf("1d"), horizonOf("1w"), horizonOf("1d", 336)]).toEqual([72, 72, 240, 1680, 336]);
+  });
+
   test("the stop inside the fill bar does count", () => {
     const g = gradeSetup(subject(), [bar(0, 102, 103, 101, 102), bar(1, 101, 101, 94, 96)], NOW);
     expect(g.exit).toMatchObject({ kind: "stop", px: 95 });
@@ -95,14 +102,14 @@ describe("grading one setup", () => {
     const slow = [...WIN.slice(0, 2), ...flat(2, 100, 101), bar(100, 101, 111, 101, 110)];
     expect(gradeSetup(subject(), slow, NOW).exit).toMatchObject({ kind: "horizon", px: 101 });
     expect(gradeSetup(subject({ horizonH: 168 }), slow, NOW).exit).toMatchObject({ kind: "target", px: 110 });
-    expect([horizonOf({}), horizonOf({ timeframe: "1d" }), horizonOf({ timeframe: "1d", horizonH: 96 })]).toEqual([72, 336, 96]);
+    expect([horizonOf(null), horizonOf("1d"), horizonOf("1d", 96)]).toEqual([72, 240, 96]);
   });
 
   test("type and horizon come from the record, else from the inbox setup it answers", () => {
     const at = new Date(T0).toISOString();
     const e = (over: object) => subjectOfEntry(setupEntry({ ...base, at, ...over }, { status: "dry" }), new Map([["C1", inboxItem("C1", "fired", { conjecture: { horizonH: 240 } as never, timeframe: "1d" })], ["T1", inboxItem("T1", "fired", { tags: ["Breakout"], timeframe: "4h" })]]));
-    expect([e({ type: "conjecture", horizonH: 240 }), e({ setup: "inbox_C1" }), e({ setup: "inbox_T1" }), e({ setup: "inbox_GONE" }), e({ setup: "routine_liq_burst" }), e({ setup: "sweep_reclaim", timeframe: "4h" }), e({})].map((s) => [s.type, s.horizonH])).toEqual([
-      ["conjecture", 240], ["conjecture", 240], ["breakout", 168], ["owner", 72], ["liq_burst", 72], ["sweep_reclaim", 168], ["routine", 72],
+    expect([e({ type: "conjecture", horizonH: 240 }), e({ setup: "inbox_C1" }), e({ setup: "inbox_T1" }), e({ setup: "inbox_GONE" }), e({ setup: "routine_liq_burst" }), e({ setup: "sweep_reclaim", timeframe: "1d" }), e({})].map((s) => [s.type, s.horizonH])).toEqual([
+      ["conjecture", 240], ["conjecture", 240], ["breakout", 72], ["owner", 72], ["liq_burst", 72], ["sweep_reclaim", 240], ["routine", 72],
     ]);
   });
 
@@ -121,8 +128,8 @@ describe("summary", () => {
     expect(of("type", "sweep_reclaim").r.mean!).toBeGreaterThan(1.9);
     expect(of("type", "fade_extension").r.mean!).toBeLessThan(-1);
     expect(of("horizon", "3-7d")).toMatchObject({ n: 1, stops: 1 });
-    expect(of("type_horizon", "fade_extension, 3-7d").evidence).toContain("(168h max");
-    expect(of("source", "routine").evidence).toContain("(72-168h max");
+    expect(of("type_horizon", "fade_extension, 3-7d").horizonH).toEqual([168, 168]);
+    expect(of("source", "routine").horizonH).toEqual([72, 168]);
   });
   test("a grade from the old rules is graded again when read by id, and still counts in the history", () => {
     const store = new GradeStore(":memory:");
@@ -141,7 +148,7 @@ describe("summary", () => {
     expect(routine).toMatchObject({ n: 2, graded: 1, notFilled: 1, targets: 1, stops: 0, timeouts: 0 });
     expect(routine.r).toMatchObject({ n: 1, clusters: 1, ci95: null });
     expect(groups.filter((g) => g.by === "status").map((g) => [g.group, g.n])).toEqual([["dry", 1], ["refused", 1]]);
-    expect(routine.evidence).toBe("setups source routine, stop/TP1 (72h max, funding not included): n 1 · 1 clusters · +1.97R net · 0 stop / 1 target / 0 time · 1 not filled");
+    expect(routine.evidence).toBe("setups source routine, stop/TP1 (each to its own horizon, funding not included): n 1 · 1 clusters · +1.97R net · 0 stop / 1 target / 0 time · 1 not filled");
     expect(evidenceLine({ ...routine, r: { n: 0, clusters: 0, hitRate: null, mean: null, ci95: null }, notFilled: 0 })).not.toContain("R net");
   });
 });

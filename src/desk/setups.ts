@@ -33,6 +33,8 @@ export interface SetupEntry {
   coin: string;
   side: Side;
   orderType: "limit" | "market";
+  /** The chart it was read on, when it named one. */
+  timeframe?: Timeframe;
   entry: number;
   stop: number;
   targets: number[];
@@ -52,8 +54,7 @@ export interface SetupEntry {
   /** What kind of setup it is, for grading by kind: "conjecture", the owner's first tag, a radar setup's name, the signal
    * kind a routine take answers. Absent on records from before it was kept: grade.ts works it out. */
   type?: string;
-  /** The chart it was read on and how long the idea was given, in hours: what it is graded over. */
-  timeframe?: Timeframe;
+  /** How long the idea was given, in hours: what it is graded over (else its chart says). */
   horizonH?: number;
   /** What woke it: the signal or idea it answers. */
   trigger: string;
@@ -86,7 +87,7 @@ export function statusOf(r: BrokerResult["status"]): SetupStatus {
   return r === "refused" ? "refused" : "failed";
 }
 
-type Base = Pick<SetupEntry, "at" | "source" | "coin" | "side" | "orderType" | "entry" | "stop" | "targets" | "setup" | "trigger" | "reason" | "invalidation"> & Pick<SetupEntry, "type" | "timeframe" | "horizonH">;
+type Base = Pick<SetupEntry, "at" | "source" | "coin" | "side" | "orderType" | "entry" | "stop" | "targets" | "setup" | "trigger" | "reason" | "invalidation" | "timeframe" | "type" | "horizonH">;
 
 /** One record. Pure. */
 export function setupEntry(base: Base, o: { account?: DeskAccount; status: SetupStatus; ticket?: Ticket; room?: Room; refusal?: string; checks?: string[]; warnings?: string[] }): SetupEntry {

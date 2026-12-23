@@ -10,7 +10,8 @@ import type { Bar } from "../types.ts";
 import { crowdText } from "../gates.ts";
 import type { ForcedFlow } from "../watch/forced.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
-import { buildCatalog, ConjectureSchema, judge, type Catalog, type Conjecture, type ConjectureInput, type ConjectureLive, type QuoteCheck } from "./conjecture.ts";
+import { buildCatalog, ConjectureSchema, findLevel, judge, type Catalog, type Conjecture, type ConjectureInput, type ConjectureLive, type QuoteCheck } from "./conjecture.ts";
+import { placeOf, readCases, recall, recordRefused, type Inputs, type Recall } from "./cases.ts";
 import { blankSetup, changeInbox, LIVE_STATES, SetupError, withEvent, type ManualSetup } from "./inbox.ts";
 
 /** Hours of 1h bars the catalogue reads: 12 weeks for the range, and enough weeks for a weekly ATR. */
@@ -36,7 +37,24 @@ async function thesisProblem(kv: Kv, x: ConjectureInput): Promise<string | null>
   return null;
 }
 
-export type Submitted = { accepted: true; setup: ManualSetup } | { accepted: false; refusals: string[] };
+/** What a submitted or planned conjecture is compared on. A part it leaves out is not compared. */
+export function inputsOf(x: { side: ConjectureInput["side"]; timeframe?: ConjectureInput["timeframe"]; crowd?: { stance: ConjectureInput["crowd"]["stance"] }; not_priced_in?: { fact?: string; reading?: string; event?: string; url?: string }; zone?: { level: string }; thesis_id?: string }): Inputs {
+  const n = x.not_priced_in;
+  return {
+    side: x.side, timeframe: x.timeframe ?? null, setup: x.zone ? placeOf(x.zone.level) : null, crowd: x.crowd?.stance ?? null,
+    evidence: n?.fact ? (n.reading ? `${n.fact} ${n.reading}` : null) : n?.event ? `event ${n.event.replace(/-\d{4}-\d{2}-\d{2}$/, "")}` : n?.url && x.thesis_id ? `story on ${x.thesis_id}` : null,
+  };
+}
+
+/** A refused conjecture goes in the trade record when its levels are real, so it is graded like the others. */
+async function keepRefused(kv: Kv, now: number, x: ConjectureInput, cat: Catalog, refusals: string[]): Promise<void> {
+  const px = (id: string) => { const l = findLevel(cat, id); return "error" in l ? null : l.px; };
+  const entry = px(x.entry === "at_level" ? x.zone.level : x.confirm.level.at), stop = px(x.kill.at), n = x.not_priced_in;
+  if (entry == null || stop == null) return;
+  await recordRefused(kv, now, { coin: x.coin, side: x.side, inputs: inputsOf(x), horizonH: x.horizon_h, entry, stop, target: x.target ? px(x.target.at) : null, idea: `Priced in: ${x.crowd.why}. Not priced in: ${n.why}`, refusals, different: x.different || null });
+}
+
+export type Submitted = { accepted: true; setup: ManualSetup; /** the past ideas like it, shown again with the answer */ past: Recall | null; ask?: string } | { accepted: false; refusals: string[] };
 
 /** Judge a conjecture and, when nothing is missing, store it armed. A refusal lists every reason and stores nothing. */
 export async function submitConjecture(kv: Kv, raw: unknown, o: { now: number; by: string; catalog: (coin: string) => Promise<Catalog>; quote: (url: string, quote: string) => Promise<QuoteCheck>; forcedMaxAgeMin?: number }): Promise<Submitted> {
@@ -44,9 +62,16 @@ export async function submitConjecture(kv: Kv, raw: unknown, o: { now: number; b
   const n = x.not_priced_in;
   const [cat, thesis, quote] = await Promise.all([o.catalog(x.coin), thesisProblem(kv, x), "url" in n ? o.quote(n.url, n.quote) : undefined]);
   const j = judge(x, cat, { quote, forcedMaxAgeMin: o.forcedMaxAgeMin });
-  if (!j.ok || thesis) return { accepted: false, refusals: [...(thesis ? [thesis] : []), ...(j.ok ? [] : j.refusals)] };
+  if (!j.ok || thesis) {
+    const refusals = [...(thesis ? [thesis] : []), ...(j.ok ? [] : j.refusals)];
+    await keepRefused(kv, o.now, x, cat, refusals).catch(() => {});
+    return { accepted: false, refusals };
+  }
   const c = j.conjecture;
   const fact = c.fact.kind === "series" ? `${c.fact.id} over ${c.fact.windowD}d ${c.fact.value} ${c.fact.unit}, above ${Math.round(c.fact.rank * 100)}% of its last ${c.fact.lookbackD} days (${c.fact.src.venue}, ${c.fact.asOf.slice(0, 10)})` : c.fact.kind === "event" ? `${c.fact.name} on ${c.fact.asOf.slice(0, 10)}` : `"${c.fact.quote}" (${c.fact.src.venue}, ${c.fact.asOf.slice(0, 10)})`;
+  // The past informs and nothing more: it is read after the verdict, and a record that cannot be read changes nothing.
+  const past = await readCases(kv).then((d) => recall(d.items, inputsOf(x)), () => null);
+  const different = x.different || null;
   const setup = await changeInbox(kv, o.now, (doc) => {
     // One conjecture per coin. One that already has an order or a trade stays; one still waiting is replaced. The
     // owner's own setups are never touched.
@@ -60,13 +85,20 @@ export async function submitConjecture(kv: Kv, raw: unknown, o: { now: number; b
       expiresAt: new Date(o.now + j.expiresH * 3_600_000).toISOString(),
       rationale: `Priced in: ${crowdText(c.pricedIn.crowd)}${c.pricedIn.stance === "none" ? "" : `, trade ${c.pricedIn.stance} them`}: ${c.pricedIn.why}. Not priced in: ${fact}. ${c.fact.why}`,
       invalidation: `${c.kill.id} at ${c.kill.px}`, tags: ["conjecture"], thesisId: x.thesis_id, timing: { checks: j.checks, forced: false },
-      replaces: same.map((y) => y.id), conjecture: c,
+      replaces: same.map((y) => y.id), conjecture: { ...c, past: past && { ids: past.cases.map((y) => y.id), different } },
     };
     const made = withEvent(s, at, o.by, `conjecture armed: ${c.rest ? `limit rests at ${c.zone.id}` : `waits for ${c.confirm.levelId} and the flow`}`);
     const items = doc.items.map((y) => (made.replaces!.includes(y.id) ? withEvent({ ...y, state: "cancelled" as const, replacedBy: made.id }, at, o.by, `replaced by ${made.id}`) : y));
     return { doc: { ...doc, items: [made, ...items] }, out: made };
   });
-  return { accepted: true, setup };
+  return { accepted: true, setup, past, ...(past?.alike && !different ? { ask: `It is accepted either way. Say what is different from the ${past.alike} past idea${past.alike === 1 ? "" : "s"} like it: POST /api/v1/conjectures/${setup.id}/different {"different":"..."}` } : {}) };
+}
+
+/** What the model says is different this time, after the fact. */
+export function sayDifferent(s: ManualSetup, text: string, o: { now: number; by: string }): ManualSetup {
+  if (!s.conjecture) throw new SetupError(`${s.id} is not a conjecture`);
+  const different = text.trim().slice(0, 600);
+  return withEvent({ ...s, conjecture: { ...s.conjecture, past: { ids: s.conjecture.past?.ids ?? [], different } } }, new Date(o.now).toISOString(), o.by, `different this time: ${different.slice(0, 200)}`);
 }
 
 export const REQUESTS = ["cancel", "close", "reduce"] as const;
@@ -77,7 +109,7 @@ export function requestOn(s: ManualSetup, action: (typeof REQUESTS)[number], rea
   const at = new Date(o.now).toISOString();
   if (!live) {
     if (action !== "cancel" || !LIVE_STATES.includes(s.state)) throw new SetupError(`${s.id} is ${s.state}: there is ${action === "cancel" ? "nothing to cancel" : `no trade to ${action}`}`);
-    return withEvent({ ...s, state: "cancelled" }, at, o.by, `cancelled: ${reason}`);
+    return withEvent({ ...s, state: "cancelled", conjecture: { ...s.conjecture, ended: { at, part: "asked", why: reason } } }, at, o.by, `cancelled: ${reason}`);
   }
   if (live.phase === "done") throw new SetupError(`${s.id} is over`);
   if (action === "cancel" ? live.phase !== "resting" : live.phase !== "open") throw new SetupError(`${s.id} is ${live.phase}: ${action} does not apply`);

@@ -96,6 +96,9 @@ export const ConjectureSchema = z
     kill: z.object({ at: id }).strict(),
     /** The level it is going to, when it has one. Left out: no take-profit, the stop trails and the owner sells. */
     target: z.object({ at: id }).strict().optional(),
+    /** What is different from the past ideas like it (the catalogue's `past`). Kept with the trade; leaving it out, or
+     * whatever it says, changes nothing about whether the trade is accepted or how it is sized. */
+    different: z.string().trim().transform((s) => s.slice(0, 600)).optional(),
   })
   .strict();
 export type ConjectureInput = z.output<typeof ConjectureSchema>;
@@ -225,10 +228,21 @@ export interface Conjecture {
   /** owner: no take-profit rests, he decides when to sell. */
   exit: { kind: "owner" } | { kind: "target"; id: string; px: number };
   entry: number;
+  /** The entry it was written with; `entry` follows the zone. Absent on conjectures from before it was kept. */
+  entry0?: number;
+  /** The past ideas shown when it was submitted (src/desk/cases.ts) and what the model said is different this time;
+   * null when it said nothing. Information only: nothing reads it to accept, size or rank a trade. */
+  past?: { ids: string[]; different: string | null } | null;
+  /** How it ended and which part ended it, for the trade record. */
+  ended?: Ended | null;
   /** A confirm-first conjecture must have been seen unconfirmed once: a check already true when written confirms nothing. */
   sawUnmet?: boolean;
   live?: ConjectureLive | null;
 }
+
+/** What ended a conjecture: one of its own parts, or something outside them. */
+export type EndPart = "crowd" | "fact" | "zone" | "thesis" | "kill" | "trailed_stop" | "target" | "asked" | "note" | "expired" | "account" | "firm";
+export interface Ended { at: string; part: EndPart; why: string }
 
 export interface LiveAccount { accountId: string; status: "paper" | "asked" | "resting" | "open" | "done"; orderIds: string[]; qty: number; riskUsd: number; note?: string }
 export interface ConjectureLive {
@@ -252,7 +266,7 @@ export interface ConjectureLive {
   /** Paper trades: parts taken off before the end, each a share of the whole position. */
   cuts?: Array<{ at: string; px: number; frac: number }>;
   /** What the model asked for: only ever less risk. */
-  request?: { at: string; action: "cancel" | "close" | "reduce"; reason: string } | null;
+  request?: { at: string; action: "cancel" | "close" | "reduce"; reason: string; /** set when code asked: the part that ended it */ part?: EndPart } | null;
 }
 
 export type Judged = { ok: true; conjecture: Conjecture; checks: ThesisCheck[]; stop: number; targets: number[]; entry: number; expiresH: number } | { ok: false; refusals: string[] };
@@ -360,14 +374,14 @@ export function judge(x: ConjectureInput, c: Catalog, o: { quote?: QuoteCheck; f
       v: 1, timeframe: tf, horizonH: x.horizon_h, rest, pricedIn: crowd, fact,
       zone: { id: zone.id, px: zone.px, asOf: zone.asOf, src: zone.src },
       confirm: { levelId: conf.id, px: conf.px }, kill: { id: kill.id, px: kill.px },
-      exit: tgt ? { kind: "target", id: tgt.id, px: tgt.px } : { kind: "owner" }, entry, live: null,
+      exit: tgt ? { kind: "target", id: tgt.id, px: tgt.px } : { kind: "owner" }, entry, entry0: entry, live: null,
     },
   };
 }
 
 // ------------------------------------------------------------------------------------------------------- the upkeep
 
-export type Upkeep = { act: "keep" } | { act: "cancel"; why: string } | { act: "move"; entry: number; zoneAsOf: string; why: string };
+export type Upkeep = { act: "keep" } | { act: "cancel"; part: "crowd" | "fact" | "zone"; why: string } | { act: "move"; entry: number; zoneAsOf: string; why: string };
 
 /** The fact, read again: gone once it is back past the middle of its own past, so noise at the edge of unusual does not
  * end a trade. A value that could not be read this time stands until its own age runs out. */
@@ -396,23 +410,23 @@ export const movedText = (p: Pick<Conjecture["pricedIn"], "crowd" | "stance">, n
  * on-chain level went. A chart level stays where it was when the conjecture was written. */
 export function restingUpkeep(x: Pick<Conjecture, "timeframe" | "horizonH" | "rest" | "pricedIn" | "fact" | "zone" | "kill" | "exit">, side: Side, entry: number, c: Catalog, maxAgeMin?: number): Upkeep {
   const moved = crowdMoved(x.pricedIn, side, c, maxAgeMin);
-  if (moved) return { act: "cancel", why: movedText(x.pricedIn, moved) };
+  if (moved) return { act: "cancel", part: "crowd", why: movedText(x.pricedIn, moved) };
   const gone = factGone(x.fact, x.horizonH, c);
-  if (gone) return { act: "cancel", why: `the fact no longer holds: ${gone}` };
+  if (gone) return { act: "cancel", part: "fact", why: `the fact no longer holds: ${gone}` };
   const long = side === "long";
   const a = c.atr[x.timeframe];
   if (!a) return { act: "keep" };
   const far = reach(a, x.timeframe, x.horizonH), away = Math.abs(c.mark - entry);
-  if (away > far * RAN_AWAY) return { act: "cancel", why: `price is ${r(away)} away, over ${RAN_AWAY} times what ${x.timeframe} bars usually cover in ${x.horizonH}h (${r(far)})` };
+  if (away > far * RAN_AWAY) return { act: "cancel", part: "zone", why: `price is ${r(away)} away, over ${RAN_AWAY} times what ${x.timeframe} bars usually cover in ${x.horizonH}h (${r(far)})` };
   if (!x.rest || !x.zone.id.startsWith("chain:")) return { act: "keep" };
   const z = findLevel(c, x.zone.id);
-  if ("error" in z) return c.at - Date.parse(x.zone.asOf) > LEVEL_MAX_AGE_H * H ? { act: "cancel", why: `the zone cannot be read: ${z.error}` } : { act: "keep" };
+  if ("error" in z) return c.at - Date.parse(x.zone.asOf) > LEVEL_MAX_AGE_H * H ? { act: "cancel", part: "zone", why: `the zone cannot be read: ${z.error}` } : { act: "keep" };
   if (Math.abs(z.px - entry) < SAME_ATR * a) return { act: "keep" };
   const what = `${x.zone.id} moved to ${r(z.px)}`;
   const dist = long ? z.px - x.kill.px : x.kill.px - z.px;
-  if (dist < MIN_STOP_ATR * a) return { act: "cancel", why: `${what}, too close to the kill ${r(x.kill.px)}` };
-  if (dist > far || (dist / z.px) * 100 > ACCOUNT_MAX_STOP_PCT(x.timeframe)) return { act: "cancel", why: `${what}, too far from the kill ${r(x.kill.px)}` };
-  if (x.exit.kind === "target" && (long ? z.px >= x.exit.px : z.px <= x.exit.px)) return { act: "cancel", why: `${what}, past the target` };
+  if (dist < MIN_STOP_ATR * a) return { act: "cancel", part: "zone", why: `${what}, too close to the kill ${r(x.kill.px)}` };
+  if (dist > far || (dist / z.px) * 100 > ACCOUNT_MAX_STOP_PCT(x.timeframe)) return { act: "cancel", part: "zone", why: `${what}, too far from the kill ${r(x.kill.px)}` };
+  if (x.exit.kind === "target" && (long ? z.px >= x.exit.px : z.px <= x.exit.px)) return { act: "cancel", part: "zone", why: `${what}, past the target` };
   if (long ? z.px > c.mark : z.px < c.mark) return { act: "keep" };
   return { act: "move", entry: z.px, zoneAsOf: z.asOf, why: what };
 }

@@ -2,7 +2,7 @@
 // lost server disk can be put back with src/history/restore.ts. The server's hourly upkeep calls snapshotDocs; it
 // writes at most once per UTC day (History.daily). One row per key per day, the value as the store holds it:
 //   journal, journal:meta, guard:propr, desk:settings, desk:frame:htf, desk:frame:ltf    plain values
-//   desk:inbox, goal:index, goal:d:<id>, thesis:index, thesis:s:<subject>, signals:verdicts   versioned (the value)
+//   desk:inbox, desk:cases, goal:index, goal:d:<id>, thesis:index, thesis:s:<subject>, signals:verdicts   versioned (the value)
 //   desk:modes, engine:log, engine:resting, propr:proposals                              versioned
 //   desk:inbox:state, desk:roster, desk:state:<account>, guard:upkeep, journal:cooldown, agent:keys   plain
 //   desk:setups                                                                          a list, newest first
@@ -13,6 +13,7 @@ import { GOAL_INDEX_KEY, goalKey } from "../goals/store.ts";
 import { INDEX_KEY as THESIS_INDEX_KEY } from "../thesis/store.ts";
 import { VERDICT_KEY } from "../verdicts/record.ts";
 import { SETUPS_KEY, SETUPS_MAX } from "../desk/setups.ts";
+import { CASES_KEY } from "../desk/cases.ts";
 import { INBOX_KEY } from "../desk/inbox-store.ts";
 import { DESK_SETTINGS_KEY } from "../feed.ts";
 import { frameKey } from "../desk/frames.ts";
@@ -27,6 +28,7 @@ export const DOC_KEYS: ReadonlyArray<{ key: string; kind: DocKind }> = [
   { key: "guard:propr", kind: "plain" }, // GUARD_KEY (src/guard/propr-guard.ts), not imported: it pulls the order path in
   { key: INBOX_KEY, kind: "versioned" },
   { key: SETUPS_KEY, kind: "list" },
+  { key: CASES_KEY, kind: "versioned" },
   { key: DESK_SETTINGS_KEY, kind: "plain" },
   { key: frameKey("htf"), kind: "plain" },
   { key: frameKey("ltf"), kind: "plain" },

@@ -76,6 +76,7 @@ import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/rep
 import { readSetups } from "../desk/setups.ts";
 import { parseTimeframe, tfEnv } from "../timeframe.ts";
 import { readLevels } from "../desk/chart-levels.ts";
+import { listCases, readCases } from "../desk/cases.ts";
 import { gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { SETUP_TOOLS } from "../agent/setup-tools.ts";
 import { NotFound } from "../core/journal.ts";
@@ -1168,6 +1169,11 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     if ((path === "/api/setups/graded" || path === "/api/setups") && method === "GET" && (path.endsWith("/graded") || ["1", "true"].includes(new URL(req.url).searchParams.get("graded") ?? ""))) {
       const args = Object.fromEntries([...new URL(req.url).searchParams].filter(([k]) => k !== "__path"));
       return json(await gradedSetups(journal.kv, args, { now: deps.agent?.now?.(), fetch: deps.agent?.fetch, candles: deps.verdictCandles, cache: deps.server?.setupGrades }));
+    }
+    // The trade record (src/desk/cases.ts): every idea with what came of it. Read only here.
+    if (path === "/api/cases" && method === "GET") {
+      const q = new URL(req.url).searchParams;
+      return json(listCases(await readCases(journal.kv), { coin: q.get("coin") ?? undefined, taken: q.get("taken") ?? undefined, outcome: q.get("outcome") ?? undefined, limit: Number(q.get("limit")) || undefined }));
     }
     if (path === "/api/setups" && method === "GET") {
       const q = new URL(req.url).searchParams;

@@ -51,10 +51,10 @@ const safeEqual = (x: string, y: string) => {
  * never the verdicts read, never close, never MCP, never any other /api/v1 route, never a trade scope. Off when unset or shorter than THESIS_KEY_MIN characters.
  */
 export const THESIS_KEY_MIN = 32;
-const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "setups_list", "desk_frames_read", "desk_frame_write", "desk_source_write", "macro_read", "windows_read", "goals_list", "goal_read", "goal_create", "goal_revise", "setups_inbox", "setup_get", "setup_submit", "setup_annotate", "setup_read", "setup_hold", "forced_flow", "sectors_read", "levels_read", "tape_read", "guard_upkeep_verdict", "conjecture_catalog", "conjecture_submit", "conjecture_request"]);
+const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "setups_list", "desk_frames_read", "desk_frame_write", "desk_source_write", "macro_read", "windows_read", "goals_list", "goal_read", "goal_create", "goal_revise", "setups_inbox", "setup_get", "setup_submit", "setup_annotate", "setup_read", "setup_hold", "forced_flow", "sectors_read", "levels_read", "tape_read", "guard_upkeep_verdict", "conjecture_catalog", "conjecture_submit", "conjecture_request", "conjecture_different", "cases_list", "case_review"]);
 /** The /api/v1 prefixes THESIS_AGENT_KEY may reach before its route is parsed; the tool check after parsing is the
  * real gate. Every REST route of a THESIS_KEY_TOOLS tool must sit under one (test/thesis.test.ts checks it). */
-export const THESIS_KEY_PATHS = /^\/api\/v1\/(thesis|signals|setups|frames|inbox|macro|windows|goals|coins|sectors|tape|guard|conjectures)(\/|$)/;
+export const THESIS_KEY_PATHS = /^\/api\/v1\/(thesis|signals|setups|frames|inbox|macro|windows|goals|coins|sectors|tape|guard|conjectures|cases)(\/|$)/;
 const THESIS_KEY_VIEW: KeyView = { id: "env:THESIS_AGENT_KEY", name: "THESIS_AGENT_KEY", scopes: ["journal:read", "journal:write"], created_at: "", revoked_at: null };
 
 function isThesisEnvKey(env: Record<string, string | undefined>, header: string | null): boolean {
@@ -147,14 +147,20 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
     return null;
   }
   {
-    const cj = /^\/api\/v1\/conjectures(?:\/([^/]+))?(\/request)?\/?$/.exec(path);
+    const cj = /^\/api\/v1\/conjectures(?:\/([^/]+))?(\/(?:request|different))?\/?$/.exec(path);
     if (cj) {
       const [, id, req2] = cj;
       if (!id && method === "POST") return body().then((b) => ({ tool: "conjecture_submit", args: b }));
       if (id && !req2 && method === "GET") return Promise.resolve({ tool: "conjecture_catalog", args: { ...q(), coin: decodeURIComponent(id) } });
-      if (id && req2 && method === "POST") return body().then((b) => ({ tool: "conjecture_request", args: { ...b, id: decodeURIComponent(id) } }));
+      if (id && req2 && method === "POST") return body().then((b) => ({ tool: req2 === "/different" ? "conjecture_different" : "conjecture_request", args: { ...b, id: decodeURIComponent(id) } }));
       return null;
     }
+  }
+  {
+    // The trade record: what came of every idea, and why (src/desk/cases.ts).
+    const cs = /^\/api\/v1\/cases(?:\/([^/]+)\/review)?\/?$/.exec(path);
+    if (cs && !cs[1] && method === "GET") return Promise.resolve({ tool: "cases_list", args: q() });
+    if (cs?.[1] && method === "POST") return body().then((b) => ({ tool: "case_review", args: { ...b, id: decodeURIComponent(cs[1]!) } }));
   }
   {
     // The setups inbox: his plans and logged trades; the desk loop decides and routes, never these routes.
@@ -264,7 +270,7 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     const envKey = isThesisEnvKey(env, auth);
     const key = envKey ? THESIS_KEY_VIEW : await keys.verify(auth);
     if (!key) return json({ error: "Send a valid API key: Authorization: Bearer tsk_..." }, 401, { "www-authenticate": 'Bearer realm="tradespace"' });
-    const envRefused = () => json({ error: "THESIS_AGENT_KEY only lists, reads and revises theses (GET /api/v1/thesis, GET /api/v1/thesis/:kind/:key, POST /api/v1/thesis/:kind/:key/revise), lists and acks radar signals (GET /api/v1/signals, POST /api/v1/signals/ack), lists the desk's setups (GET /api/v1/setups), reads and rewrites the desk's HTF and LTF thesis documents and stores the Glassnode source block (GET /api/v1/frames, PUT /api/v1/frames/:frame, PUT /api/v1/frames/glassnode), reads the macro block (GET /api/v1/macro) and the volatility windows (GET /api/v1/windows), lists and reads the setups inbox, submits setups (logged, not armed), annotates them, writes the structured read and holds them (GET /api/v1/inbox, GET /api/v1/inbox/:id, POST /api/v1/inbox, POST /api/v1/inbox/:id/annotate|read|hold) and lists, reads, creates and revises goals (GET /api/v1/goals, GET /api/v1/goals/:id, POST /api/v1/goals, POST /api/v1/goals/:id/revise), answers the guard's reviews (POST /api/v1/guard/upkeep/:id), and reads what a conjecture may cite, submits one and asks for less risk on it (GET /api/v1/conjectures/:coin, POST /api/v1/conjectures, POST /api/v1/conjectures/:id/request).", code: "thesis_key_scope" }, 403);
+    const envRefused = () => json({ error: "THESIS_AGENT_KEY only lists, reads and revises theses (GET /api/v1/thesis, GET /api/v1/thesis/:kind/:key, POST /api/v1/thesis/:kind/:key/revise), lists and acks radar signals (GET /api/v1/signals, POST /api/v1/signals/ack), lists the desk's setups (GET /api/v1/setups), reads and rewrites the desk's HTF and LTF thesis documents and stores the Glassnode source block (GET /api/v1/frames, PUT /api/v1/frames/:frame, PUT /api/v1/frames/glassnode), reads the macro block (GET /api/v1/macro) and the volatility windows (GET /api/v1/windows), lists and reads the setups inbox, submits setups (logged, not armed), annotates them, writes the structured read and holds them (GET /api/v1/inbox, GET /api/v1/inbox/:id, POST /api/v1/inbox, POST /api/v1/inbox/:id/annotate|read|hold) and lists, reads, creates and revises goals (GET /api/v1/goals, GET /api/v1/goals/:id, POST /api/v1/goals, POST /api/v1/goals/:id/revise), answers the guard's reviews (POST /api/v1/guard/upkeep/:id), reads what a conjecture may cite, submits one, says what is different this time and asks for less risk on it (GET /api/v1/conjectures/:coin, POST /api/v1/conjectures, POST /api/v1/conjectures/:id/different|request), and reads the trade record and writes why a trade worked or failed (GET /api/v1/cases, POST /api/v1/cases/:id/review).", code: "thesis_key_scope" }, 403);
     if (envKey && !THESIS_KEY_PATHS.test(path)) return envRefused();
 
     if (isMcp) return handleMcp(req, key, (tool, args) => invoke(tool, args, key, "mcp"));

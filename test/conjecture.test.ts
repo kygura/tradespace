@@ -5,7 +5,8 @@ import { lookbackOf, readSeries, type ChainHistory, type DayPoint, type FactSeri
 import type { ChainDoc } from "../src/chain/index.ts";
 import { buildCatalog, ConjectureSchema, findLevel, judge, restingUpkeep, trailedStop, weekBars, type Catalog } from "../src/desk/conjecture.ts";
 import { checkQuote, quoteHosts } from "../src/desk/conjecture-quote.ts";
-import { requestOn, submitConjecture } from "../src/desk/conjecture-store.ts";
+import { CASES_KEY, inputsOfSetup, readCases, runCases, type Case } from "../src/desk/cases.ts";
+import { inputsOf, requestOn, sayDifferent, submitConjecture } from "../src/desk/conjecture-store.ts";
 import { paperR, runConjectures, positionOps, type ConjectureDeps } from "../src/desk/conjecture-run.ts";
 import { changeSetup, readInbox, submitSetup, newSetup, updateSetup, cancelSetup, readSetupWrite, setMode } from "../src/desk/inbox.ts";
 import { runInbox, inboxCfg } from "../src/desk/inbox-run.ts";
@@ -347,6 +348,87 @@ describe("submitting", () => {
     const r = await k.submit();
     expect((await k.get(own.id)).state).toBe("armed");
     expect(() => updateSetup(r.accepted ? r.setup : own, { id: "x", stop: 50_000 }, { now: NOW, by: "routine" })).toThrow("submit a new one");
+  });
+});
+
+// Past trades inform the model and do nothing else (src/desk/cases.ts).
+describe("the past informs, it never decides", () => {
+  const lost = (i: number): Case => ({
+    id: `X${i}`, at: iso(NOW - (i + 1) * 10 * D), source: "conjecture", coin: "BTC", inputs: { side: "long", timeframe: "1d", setup: "chain:realized", evidence: "exchange_net low", crowd: "against" }, horizonH: 336, entry: 60_000, stop: 57_000, target: null, idea: "the same idea",
+    taken: "real", passedWhy: null, ideas: [`X${i}`], written: null, real: [], paper: null, result: { outcome: "lost", basis: "real", r: -1.1, how: "stop", note: "" }, parts: null, after: null, past: null, review: null, done: true, settled: true,
+  });
+  const fill = (kv: MemoryKv, items: Case[]) => kv.setIfVersion(CASES_KEY, 0, { v: 1, at: iso(NOW), items });
+  const place = async (k: Desk, x: object = LONG) => {
+    const r = await k.submit(x);
+    if (!r.accepted) throw new Error(r.refusals.join());
+    await k.timing(r.setup.id, "armed");
+    await k.run();
+    const { events: _e, past: _p, ...c } = { events: 0, ...(await k.get(r.setup.id)).conjecture! };
+    return { r, c, intent: { ...k.intents[0]!, setup: "", reason: "" } };
+  };
+  test("twenty straight losses on the same idea: the same verdict, the same order, the same size", async () => {
+    const clean = await desk(), full = await desk();
+    await fill(full.kv, Array.from({ length: 20 }, (_, i) => lost(i)));
+    const a = await place(clean), b = await place(full);
+    expect(b.c).toEqual(a.c);
+    expect(b.intent).toEqual(a.intent);
+    expect(a.r.accepted && a.r.past).toMatchObject({ alike: 0, cases: [] });
+    expect(b.r.accepted && b.r.past).toMatchObject({ alike: 20, made_money: 0, lost: 20 });
+    expect(b.r.accepted && b.r.past!.cases).toHaveLength(3);
+  });
+  test("a record that cannot be read leaves the trade as it was", async () => {
+    const k = await desk(), get = k.kv.getVersioned.bind(k.kv);
+    k.kv.getVersioned = async (key) => { if (key === CASES_KEY) throw new Error("down"); return get(key); };
+    const r = await k.submit();
+    expect(r).toMatchObject({ accepted: true, past: null, setup: { conjecture: { past: null } } });
+  });
+  test("what is different is asked for, kept, and never required", async () => {
+    const k = await desk();
+    await fill(k.kv, [lost(1)]);
+    const r = await k.submit();
+    expect(r).toMatchObject({ accepted: true, ask: expect.stringContaining("accepted either way"), setup: { state: "armed", conjecture: { past: { ids: ["X1"], different: null } } } });
+    const id = r.accepted ? r.setup.id : "";
+    await changeSetup(k.kv, id, NOW, (s) => sayDifferent(s, "coins leave exchanges twice as fast", { now: NOW, by: "routine" }));
+    expect(await k.get(id)).toMatchObject({ state: "armed", conjecture: { past: { ids: ["X1"], different: "coins leave exchanges twice as fast" } } });
+    const k2 = await desk();
+    await fill(k2.kv, [lost(1)]);
+    const said = await k2.submit({ ...LONG, different: "y".repeat(5000) });
+    expect(said).toMatchObject({ accepted: true, setup: { conjecture: { past: { different: "y".repeat(600) } } } });
+    expect("ask" in said).toBe(false);
+  });
+  test("a refused one is kept to be graded, once a day; one on levels that do not exist is not", async () => {
+    const k = await desk();
+    k.at({ crowd: "none" });
+    expect((await k.submit()).accepted).toBe(false);
+    expect((await k.submit()).accepted).toBe(false);
+    await k.submit({ ...LONG, zone: { level: "nowhere" } });
+    const { items } = await readCases(k.kv);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ taken: "passed", entry: 60_000, stop: 57_000, horizonH: 336, passedWhy: expect.stringContaining("code reads no crowded side"), ideas: [expect.any(String), expect.any(String)], done: false });
+    expect((await readInbox(k.kv)).items).toHaveLength(0);
+  });
+  test("a planned idea and the same one accepted compare as equal", async () => {
+    const r = await (await desk()).submit();
+    expect(r.accepted && inputsOfSetup(r.setup)).toEqual(inputsOf(ConjectureSchema.parse(LONG)));
+    expect(inputsOf(ConjectureSchema.parse(LONG))).toEqual({ side: "long", timeframe: "1d", setup: "chain:realized", evidence: "exchange_net low", crowd: "against" });
+  });
+  test("a paper trade stopped on its kill, end to end: the crowd turned first, and price then went its way", async () => {
+    const { k, id } = await rested();
+    k.at({ range: { hi: 63_000, lo: 59_990 } });
+    await k.run();
+    k.at({ crowd: "long" });
+    await k.run();
+    k.at({ now: NOW + 2 * D, chain: chain(NOW + 2 * D), range: { hi: 60_500, lo: 56_900 }, mark: 57_500 });
+    await k.run();
+    expect((await k.get(id)).conjecture!.ended).toMatchObject({ part: "kill" });
+    const bar = (h: number, lo: number, hi: number): Bar => ({ t: NOW + h * H, o: 61_000, h: hi, l: lo, c: 61_000, v: 1 });
+    const bars = Array.from({ length: 24 * 20 }, (_, i) => (i === 5 ? bar(i, 59_900, 61_000) : i === 40 ? bar(i, 56_900, 60_500) : i === 100 ? bar(i, 61_000, 69_000) : bar(i, 60_500, 61_500)));
+    const pass = (now: number) => runCases({ kv: k.kv, now, candles: async () => [bar(-2, 62_000, 63_000), bar(-1, 62_000, 63_000), ...bars], accounts: [] });
+    expect((await pass(NOW + 3 * D)).closed.map((c) => c.id)).toEqual([id]);
+    const mid = (await readCases(k.kv)).items[0]!;
+    expect(mid).toMatchObject({ taken: "paper", result: { outcome: "lost", basis: "paper", r: -1.04, how: "stop" }, parts: { pricedIn: { state: "broke" }, notPricedIn: { state: "held" }, confirmation: { state: "never came" }, kill: { state: "broke" } }, done: true, settled: false });
+    await pass(NOW + 16 * D);
+    expect((await readCases(k.kv)).items[0]).toMatchObject({ after: { r: 3 }, settled: true });
   });
 });
 

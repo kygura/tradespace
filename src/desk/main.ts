@@ -46,9 +46,11 @@ import type { AlertSink, DeskAccount } from "./types.ts";
 import { scrub } from "../exec/propr.ts";
 import { crowdGate, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
 import { TF_HOURS, tfEnv } from "../timeframe.ts";
+import { hlHourly, type Candles } from "../verdicts/read.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import { createCexFeedReader } from "../watch/cexfeed.ts";
 import { readHistory } from "../chain/history.ts";
+import { resultLine, runCases } from "./cases.ts";
 import { buildCatalog } from "./conjecture.ts";
 import { positionOps, runConjectures, type ConjectureDeps } from "./conjecture-run.ts";
 import { CATALOG_HOURS } from "./conjecture-store.ts";
@@ -392,6 +394,18 @@ async function snapshot(d: Desk, h: DeskHooks): Promise<Snap> {
   }
 }
 
+/** How often the trade record is brought up to date (a timeframe, DESK_CASES_EVERY). */
+const CASES_EVERY = "1h";
+let casesReadAt = -Infinity;
+const casesEveryMs = (env: Env) => tfEnv(env, ["DESK_CASES_EVERY"], parseTimeframe(CASES_EVERY)!, parseTimeframe("15m")!, parseTimeframe("1d")!) * 60_000;
+/** One pass over the trade record (cases.ts). A line when an idea ended; null otherwise. */
+export async function recordCases(d: Pick<Desk, "kv" | "ctx">, candles: Candles = hlHourly()): Promise<string | null> {
+  if (!d.kv) return null;
+  const r = await runCases({ kv: d.kv, now: d.ctx.now(), candles, accounts: d.ctx.accounts });
+  const bad = Object.keys(r.failed);
+  return r.closed.length || bad.length ? `trade record: ${r.closed.length} ideas ended${r.closed.length ? ` (${r.closed.slice(0, 5).map((c) => `${c.inputs.side} ${c.coin} ${resultLine(c)}`).join("; ")})` : ""}${bad.length ? `; no candles for ${bad.join(", ")}` : ""}` : null;
+}
+
 /** The conjecture pass (conjecture-run.ts), wired from the desk. Bars, the chain document and the calendar are re-read
  * every 10 minutes per coin; the mark is this poll's. */
 export function conjectureDeps(d: Pick<Desk, "env" | "ctx" | "sinks" | "inspect">, inbox: InboxDeps, client: GuardClient | null = guardClient(d.env)): ConjectureDeps {
@@ -543,6 +557,11 @@ async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed
       if (conj) for (const l of await runConjectures(conj, mids).catch((e) => [`conjecture pass failed: ${(e as Error).message}`])) d.ctx.journal(l);
       // Entries that outlived their plan are pulled (src/engine/expiry.ts).
       if (d.kv && !d.inspect && client) for (const l of await sweepExpired({ kv: d.kv, env: d.env, client, now: d.ctx.now() }).catch((e) => [`expiry sweep failed: ${scrub((e as Error).message)}`])) d.ctx.journal(l);
+      // The trade record: read and graded on its own clock. It feeds nothing back into this loop.
+      if (d.kv && !d.inspect && d.ctx.now() - casesReadAt >= casesEveryMs(d.env)) {
+        casesReadAt = d.ctx.now();
+        await recordCases(d).then((l) => l && d.ctx.journal(l), (e) => console.error("trade record:", (e as Error).message));
+      }
       const framesEvery = tfEnv(d.env, ["DESK_FRAMES_EVERY"], FRAMES_EVERY_DEFAULT_MIN, 1, 60) * 60_000;
       if (d.ctx.now() - framesReadAt >= framesEvery) {
         framesReadAt = d.ctx.now();

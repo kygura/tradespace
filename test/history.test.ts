@@ -263,6 +263,7 @@ describe("the daily document snapshot and its restore", () => {
     const held = Object.fromEntries(DOC_KEYS.map((d) => [d.key, d.kind]));
     expect(held).toMatchObject({ [MODES_KEY]: "versioned", [ENGINE_LOG_KEY]: "versioned", [RESTING_KEY]: "versioned", [PROPOSALS_KEY]: "versioned", [INBOX_STATE_KEY]: "plain", [ROSTER_KEY]: "plain", [UPKEEP_KEY]: "plain", [COOLDOWN_KEY]: "plain" });
     expect(docKind(ledgerKey("propr-1"))).toBe("plain");
+    expect(docKind("desk:cases")).toBe("versioned");
     expect(docKind("keys:audit")).toBeNull();
   });
 
