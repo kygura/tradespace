@@ -479,6 +479,11 @@
       "at": "2026-12-23T04:10:00Z",
       "odds": 0.08,
       "note": "04:00Z wire_shock wake: Benzinga 03:38Z headline says Claude found Bitcoin's proposed post-quantum key upgrade as hard as brute force to crack; related coverage (Benzinga, Longbridge, Decrypt) is about Anthropic's lattice research and the HAWK-256 candidate, which Bitcoin's BIP-360 path does not use. Reassuring, the opposite of this story. Tape: BTC 47,014 (HL), +2.6% 24h, faded from the 49,593 22Z high. No Coinbase-tagged transfer tell found. Odds 0.09 to 0.08. No app key this run (secret read blocked)."
+    },
+    {
+      "at": "2026-12-23T13:45:00Z",
+      "odds": 0.08,
+      "note": "13:40Z wire_shock wake: Cointribune headline (Anthropic solutions to the quantum threat) is more of the same coverage of the lattice research; outlets (BeInCrypto, Longbridge, Crypto Briefing) say ECDSA and Schnorr are not affected. BTC 46,986 (HL) after PCE, off the 49,593 high; no Coinbase-tagged transfer tell found. Odds kept 0.08."
     }
   ]
 }

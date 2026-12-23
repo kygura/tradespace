@@ -1,10 +1,10 @@
 {
   "slug": "us-core-pce-hot-dec-23",
   "title": "November core PCE prints hot on Dec 23",
-  "status": "open",
+  "status": "resolved",
   "horizon": "short",
   "outcome": "Wed Dec 23 13:30 UTC: November core PCE m/m at +0.3% or higher (published consensus +0.2%; Goldman +0.22%, Wells Fargo and DB +0.23%)",
-  "odds": 0.3,
+  "odds": 0.0,
   "assets": [
     {
       "symbol": "BTC",
@@ -46,6 +46,13 @@
       "at": "2026-12-22T14:15:00Z",
       "note": "XYZ100 narrative_crowded wake (HL funding -11% APR, OI +12.8% 24h, pricedIn -0.87% px, +30.6% OI since Dec 21 01Z). Consensus now published at +0.2% m/m core (Trading Economics, Longbridge; Reuters poll 3.3% y/y, FactSet 3.2%; Goldman +0.22%, Wells Fargo and DB +0.23%): the +0.3% consensus tell did not show. 10Y live 5.02 still over 5.00; Jan 27 hike 85.3% on Polymarket, under 90%. A +0.3% print needs an upside miss of about 0.07pt on the bank estimates. Odds 0.38 to 0.30; nearing kept (resolves tomorrow).",
       "odds": 0.3
+    },
+    {
+      "at": "2026-12-23T13:45:00Z",
+      "odds": 0.0,
+      "note": "Resolved no. BEA print 13:30Z: core PCE +0.2% m/m vs +0.2% consensus (prior +0.3%), +3.4% y/y (Seeking Alpha). Tape: HL BTC 13:30Z 15m bar 47,293 to low 46,856, mark 46,986; ETH 1,508.8. Risk sold the in-line print with y/y at a three-year high. No app key this run (secret read blocked)."
     }
-  ]
+  ],
+  "resolvedAt": "2026-12-23T13:30:00Z",
+  "resolution": "No: November core PCE +0.2% m/m (in line), +3.4% y/y (Seeking Alpha, Dec 23)."
 }
