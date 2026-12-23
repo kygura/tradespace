@@ -65,9 +65,13 @@ export type Features = {
   fundingApr: number;
   fundingZ: number | null;
   fundingSpreadApr: number | null;
+  /** That spread in robust sigmas of the coin's own funding over 7 days. */
+  fundingSpreadZ: number | null;
   oiChg4h: number | null;
   oiChg24h: number | null;
   oiChg4hZ: number | null;
+  /** The 24h OI change against the coin's own 24h changes over the last 7 days; null without that history. */
+  oiChg24hZ: number | null;
   oiSource: Venue | "hl-state" | null;
   /** price/OI quadrant over 24h. */
   regime: "new_longs" | "new_shorts" | "short_covering" | "long_liquidation" | "flat" | null;
@@ -77,14 +81,14 @@ export type Features = {
   sweep?: import("./levels.ts").SweepRead | null;
   /** Channel breaks, the daily trend and the pullback into value, with their auction levels (src/auction.ts). */
   auction?: import("./auction.ts").AuctionRead;
-  /** Rare forced-flow events on the last closed hours: an upside climax or a 12% OI flush (src/flow-events.ts). */
+  /** The coin's largest hour in 30 days, up or down, when one just closed (src/flow-events.ts). */
   flowEvents?: import("./flow-events.ts").FlowEventRead;
 };
 
 export type Idea = {
   coin: string;
   side: "long" | "short";
-  setup: "fade_extension" | "flush_reversion" | "squeeze_exhaustion" | "short_squeeze_loading" | "long_squeeze_loading" | "sweep_reclaim" | "balance_breakout" | "trend_pullback" | "climax_buy" | "flush_buy";
+  setup: "fade_extension" | "flush_reversion" | "squeeze_exhaustion" | "short_squeeze_loading" | "long_squeeze_loading" | "sweep_reclaim" | "balance_breakout" | "trend_pullback" | "climax_follow";
   /** The timeframe the setup is read on ("4h", "1D", "1D trend, 4h entry", or "1h trigger, 72h hold"); HTF and LTF are separate views. */
   tf?: string;
   thesis: string;
@@ -100,7 +104,7 @@ export type Idea = {
   score: number;
   /** Same coin, side and setup already reported in the last 12h at a similar entry. */
   repeat?: boolean;
-  /** How the idea sits against the higher-timeframe regime (src/regime.ts): score weight, risk scale, one-line note. */
+  /** The higher-timeframe structure's limits (src/regime.ts): risk scale and leverage cap, the same for both sides. */
   regime?: import("./regime.ts").IdeaRegime;
   /** The open narratives on this coin (narratives/*.json): for each, whether this idea's side goes with or against the
    * move it expects, its odds and where the crowd leans. Information only: it never changes score, stop or size. */

@@ -9,6 +9,7 @@ import { cooldownBlocks, type CooldownView } from "../journal/cooldown.ts";
 import { defaultConfig, type RadarConfig } from "./config.ts";
 import { narrativeCandidates, tagEvent, type Narrative } from "./narratives.ts";
 import { pricedInLookup } from "./priced-in.ts";
+import { fundingLean, ratioZ } from "./units.ts";
 import type { CoinRaw, CoinSnapshot, MeasuredLiq, RadarEvent, WatchState, ZonesFile } from "./types.ts";
 
 export type Tick = { generatedAt: string; coins: Record<string, CoinSnapshot>; events: RadarEvent[]; state: WatchState };
@@ -32,6 +33,9 @@ export type TickOptions = {
   measuredLiq?: MeasuredLiq[] | null;
 };
 
+/** The accounts ratio the watch reads and its venue: the one it picked, Binance's on older raws. */
+const accountsOf = (ls: CoinRaw["longShort"]) => ({ ratio: ls.accounts ?? ls.binanceAccounts, venue: ls.accounts != null ? (ls.accountsVenue ?? "binance") : "binance" });
+
 export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: number, opts: TickOptions = {}): Tick {
   const cfg = opts.config ?? defaultConfig();
   const cooldown = opts.cooldown ?? null;
@@ -50,15 +54,19 @@ export function tick(raws: CoinRaw[], zones: ZonesFile, prev: WatchState, now: n
     const ring = pushRing(state.hlOi[raw.coin], now, raw.hlOi);
     state.hlOi[raw.coin] = ring;
     (state.hlOi1h ??= {})[raw.coin] = pushHourly(state.hlOi1h[raw.coin], now, raw.hlOi);
+    const { ratio, venue } = accountsOf(raw.longShort);
+    const seen = state.accounts1h?.[raw.coin];
+    const past = seen && seen.venue === venue ? seen.points : [];
+    if (ratio != null) (state.accounts1h ??= {})[raw.coin] = { venue, points: pushHourly(past, now, ratio) };
     const measured = measure(raw, ring, zones.zones, now, marketOf(raw.coin), session.has(raw.coin));
-    const base = { ...measured, clusters: pickClusters(measured.clusters.estimated, opts.measuredLiq?.find((m) => m.coin === raw.coin), measured.mark, now, cfg.forced) };
+    const base = { ...measured, longShortZ: ratioZ(ratio, past), clusters: pickClusters(measured.clusters.estimated, opts.measuredLiq?.find((m) => m.coin === raw.coin), measured.mark, now, cfg.forced) };
     const done: Record<string, Array<"a" | "b" | "c" | "abc">> = {};
     const sweeps = zones.zones
       .filter((z) => z.coin === raw.coin)
       .map((z) => {
         const key = `${raw.coin}|${z.id}`;
         liveZones.add(key);
-        const s = stepSweep(state.sweeps[key], z, { now, bars15m: raw.bars15m, bars1h: raw.bars1h, ring, fundingApr: base.funding.hl }, cfg.sweep);
+        const s = stepSweep(state.sweeps[key], z, { now, bars15m: raw.bars15m, bars1h: raw.bars1h, ring, oi1h: raw.cexOi1h, fundingLean: fundingLean(base.funding.hl, base.atrPct.d1) }, cfg.sweep);
         state.sweeps[key] = s.machine;
         if (s.done.length) done[z.id] = s.done;
         return s.flags;

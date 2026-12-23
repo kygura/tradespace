@@ -60,7 +60,7 @@ function report(): Report {
   const f: Features = {
     mark, ret4hPct: null, ret24hPct: null, ret4hZ: null, ret24hZ: null, rangeZ: null, range72h: null,
     hi24h: Math.max(...bars.slice(-24).map((b) => b.h)), lo24h: Math.min(...bars.slice(-24).map((b) => b.l)),
-    atr1h: 0.3, fundingApr: 10, fundingZ: 0, fundingSpreadApr: null, oiChg4h: null, oiChg24h: null, oiChg4hZ: null,
+    atr1h: 0.3, fundingApr: 10, fundingZ: 0, fundingSpreadApr: null, fundingSpreadZ: null, oiChg4h: null, oiChg24h: null, oiChg4hZ: null, oiChg24hZ: null,
     oiSource: null, regime: null, dayVolumeUsd: 5e7, oiUsd: 5e7, flowEvents: flowEventRead(bars, flatOi(), NOW),
   };
   return { generatedAt: new Date(NOW).toISOString(), venues: {}, universe: ["SOL"], ideas: [], watch: [], signals: { SOL: detectSignals(f, DEFAULT_CONFIG, null) }, features: { SOL: f } };
@@ -71,16 +71,16 @@ describe("flow-event ledger", () => {
     const kv = new MemoryKv();
     const ctx = calendarContext(NOW);
     const line = await updateLedger({ kv, report: report(), now: NOW, ctx, bars: async () => [] });
-    expect(line).toContain("1 logged (SOL climax_buy)");
+    expect(line).toContain("1 logged (SOL climax_follow)");
     const l = await readLedger(kv);
     expect(l).toHaveLength(1);
-    expect(l[0]).toMatchObject({ coin: "SOL", setup: "climax_buy", side: "long", shown: "no", tf: "1h trigger, 72h hold" });
+    expect(l[0]).toMatchObject({ coin: "SOL", setup: "climax_follow", side: "long", shown: "no", tf: "1h trigger, 72h hold" });
     expect(l[0]!.calendar).toBe(ctx.line);
     expect(newEntries(report(), l, NOW + 10 * H, ctx)).toEqual([]);
     expect(newEntries(report(), l, NOW + (HOLD_HOURS + 1) * H, ctx)).toHaveLength(1);
   });
 
-  const entry = (over: Partial<LedgerEntry> = {}): LedgerEntry => ({ id: "x", coin: "SOL", setup: "climax_buy", tf: "", side: "long", at: new Date(NOW).toISOString(), entry: 100, stop: 95, target: 104.6, signal: "", calendar: "", narratives: null, shown: "no", ...over });
+  const entry = (over: Partial<LedgerEntry> = {}): LedgerEntry => ({ id: "x", coin: "SOL", setup: "climax_follow", tf: "", side: "long", at: new Date(NOW).toISOString(), entry: 100, stop: 95, target: 104.6, signal: "", calendar: "", narratives: null, shown: "no", ...over });
   const path = (fn: (k: number) => [number, number, number]) => Array.from({ length: 72 }, (_, k) => { const [h, l, c] = fn(k); return { t: NOW + k * H, o: 100, h, l, c, v: 1 }; });
 
   test("scoring: the target, the stop (first in a bar that touches both), or the close at 72h; nothing before the hold ends", () => {

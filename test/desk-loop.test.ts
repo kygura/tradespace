@@ -419,7 +419,7 @@ describe("routine mode, dry desk", () => {
     const short = { side: "short" as const, stop: mid + 1_000, target: mid - 3_000, zone: mid + 700 };
     const long = { side: "long" as const, stop: mid - 1_000, target: mid + 3_000, zone: mid - 700 };
     for (const setup of ["fade_extension", "sweep_reclaim", "long_squeeze_loading"] as const) expect(await at({ ...short, setup })).toEqual([mid]);
-    for (const setup of ["flush_reversion", "sweep_reclaim", "climax_buy"] as const) expect(await at({ ...long, setup })).toEqual([mid]);
+    for (const setup of ["flush_reversion", "sweep_reclaim", "climax_follow"] as const) expect(await at({ ...long, setup })).toEqual([mid]);
     for (const setup of ["trend_pullback", "balance_breakout"] as const) {
       expect(await at({ ...short, setup, stop: mid + 2_000 })).toEqual([mid + 700]);
       expect(await at({ ...long, setup, stop: mid - 2_000 })).toEqual([mid - 700]);

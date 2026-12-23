@@ -81,43 +81,53 @@ describe("estimated liquidation map", () => {
 
 describe("sweep state machine", () => {
   const ring = (vals: Array<[number, number]>): OiPoint[] => vals.map(([t, oi]) => ({ t, oi }));
+  /** A week of hourly OI wobbling about 1%: a 4h drop near 5% is far outside it. */
+  const oiWeek: OiPoint[] = Array.from({ length: 168 }, (_, k) => ({ t: T0 - (168 - k) * H, oi: 100 + Math.sin(k * 1.7) }));
   test("a → b → c on a short pocket: squeeze through the far edge, OI reset with flat funding, close back under", () => {
-    let m = stepSweep(undefined, shortZone, { now: T0, bars15m: flat15(T0 - 4 * H, 16, 61_500), bars1h: [], ring: [], fundingApr: 5 }).machine;
+    let m = stepSweep(undefined, shortZone, { now: T0, bars15m: flat15(T0 - 4 * H, 16, 61_500), bars1h: [], ring: [], oi1h: oiWeek, fundingLean: 0 }).machine;
     // The squeeze bar: opens under 63,400, wicks to 63,900.
     const sq = bar(T0 + 15 * M, 62_900, 63_900, 62_800, 63_500);
     const r1 = ring([[T0 - 2 * H, 100], [T0, 104], [T0 + 15 * M, 103]]);
-    let s = stepSweep(m, shortZone, { now: T0 + 20 * M, bars15m: [...flat15(T0 - 4 * H, 16, 61_500), bar(T0, 62_000, 62_900, 61_900, 62_900), sq], bars1h: [], ring: r1, fundingApr: 5 });
+    let s = stepSweep(m, shortZone, { now: T0 + 20 * M, bars15m: [...flat15(T0 - 4 * H, 16, 61_500), bar(T0, 62_000, 62_900, 61_900, 62_900), sq], bars1h: [], ring: r1, oi1h: oiWeek, fundingLean: 0 });
     expect(s.done).toEqual(["a"]);
     expect(s.flags).toMatchObject({ a: true, b: false, c: false, extreme: 63_900 });
     expect(s.flags.overshootPct).toBeCloseTo(0.79, 1);
     // OI falls 4.8% from the 104 peak, funding flat: b.
-    s = stepSweep(s.machine, shortZone, { now: T0 + 50 * M, bars15m: [sq, bar(T0 + 30 * M, 63_500, 63_600, 62_600, 62_700)], bars1h: [], ring: [...r1, { t: T0 + 45 * M, oi: 99 }], fundingApr: 3 });
+    s = stepSweep(s.machine, shortZone, { now: T0 + 50 * M, bars15m: [sq, bar(T0 + 30 * M, 63_500, 63_600, 62_600, 62_700)], bars1h: [], ring: [...r1, { t: T0 + 45 * M, oi: 99 }], oi1h: oiWeek, fundingLean: 0 });
     expect(s.done).toEqual(["b"]);
     // A 15m close under 62,200: c, and the pattern is complete.
-    s = stepSweep(s.machine, shortZone, { now: T0 + 65 * M, bars15m: [sq, bar(T0 + 30 * M, 63_500, 63_600, 62_600, 62_700), bar(T0 + 45 * M, 62_700, 62_750, 61_900, 62_000)], bars1h: [], ring: [...r1, { t: T0 + 45 * M, oi: 99 }], fundingApr: 3 });
+    s = stepSweep(s.machine, shortZone, { now: T0 + 65 * M, bars15m: [sq, bar(T0 + 30 * M, 63_500, 63_600, 62_600, 62_700), bar(T0 + 45 * M, 62_700, 62_750, 61_900, 62_000)], bars1h: [], ring: [...r1, { t: T0 + 45 * M, oi: 99 }], oi1h: oiWeek, fundingLean: 0 });
     expect(s.done).toEqual(["c", "abc"]);
     expect(s.flags).toMatchObject({ a: true, b: true, c: true });
     m = s.machine;
     // Nothing repeats on the next tick.
-    expect(stepSweep(m, shortZone, { now: T0 + 70 * M, bars15m: [bar(T0 + 60 * M, 62_000, 62_100, 61_800, 61_900)], bars1h: [], ring: [], fundingApr: 3 }).done).toEqual([]);
+    expect(stepSweep(m, shortZone, { now: T0 + 70 * M, bars15m: [bar(T0 + 60 * M, 62_000, 62_100, 61_800, 61_900)], bars1h: [], ring: [], oi1h: oiWeek, fundingLean: 0 }).done).toEqual([]);
   });
   test("no b while funding is hot", () => {
-    const m = stepSweep(undefined, longZone, { now: T0, bars15m: [], bars1h: [], ring: [], fundingApr: 0 }).machine;
+    const m = stepSweep(undefined, longZone, { now: T0, bars15m: [], bars1h: [], ring: [], oi1h: oiWeek, fundingLean: 0 }).machine;
     const fl = bar(T0 + 15 * M, 57_100, 57_200, 56_500, 56_800);
-    const s = stepSweep(m, longZone, { now: T0 + 20 * M, bars15m: [fl], bars1h: [], ring: [{ t: T0, oi: 100 }, { t: T0 + 20 * M, oi: 90 }], fundingApr: 25 });
+    const s = stepSweep(m, longZone, { now: T0 + 20 * M, bars15m: [fl], bars1h: [], ring: [{ t: T0, oi: 100 }, { t: T0 + 20 * M, oi: 90 }], oi1h: oiWeek, fundingLean: 0.03 });
     expect(s.done).toEqual(["a"]);
     expect(s.flags.b).toBe(false);
     expect(s.flags.oiResetPct).toBe(10);
   });
+  test("no b when the drop is ordinary for the coin, or its OI history is missing", () => {
+    const m = stepSweep(undefined, longZone, { now: T0, bars15m: [], bars1h: [], ring: [], oi1h: null, fundingLean: 0 }).machine;
+    const i = { now: T0 + 20 * M, bars15m: [bar(T0 + 15 * M, 57_100, 57_200, 56_500, 56_800)], bars1h: [], ring: [{ t: T0, oi: 100 }, { t: T0 + 20 * M, oi: 95 }], fundingLean: 0 };
+    const wild: OiPoint[] = Array.from({ length: 168 }, (_, k) => ({ t: T0 - (168 - k) * H, oi: 100 + 12 * Math.sin(k * 1.7) }));
+    expect(stepSweep(m, longZone, { ...i, oi1h: oiWeek }).flags.b).toBe(true);
+    expect(stepSweep(m, longZone, { ...i, oi1h: wild }).flags.b).toBe(false);
+    expect(stepSweep(m, longZone, { ...i, oi1h: null }).flags.b).toBe(false);
+  });
   test("a zone drawn with price already beyond the far edge does not arm until a fresh cross", () => {
-    const m = stepSweep(undefined, shortZone, { now: T0, bars15m: [], bars1h: [], ring: [], fundingApr: 0 }).machine;
-    const s = stepSweep(m, shortZone, { now: T0 + 20 * M, bars15m: [bar(T0 + 15 * M, 63_800, 64_000, 63_700, 63_900)], bars1h: [], ring: [], fundingApr: 0 });
+    const m = stepSweep(undefined, shortZone, { now: T0, bars15m: [], bars1h: [], ring: [], oi1h: oiWeek, fundingLean: 0 }).machine;
+    const s = stepSweep(m, shortZone, { now: T0 + 20 * M, bars15m: [bar(T0 + 15 * M, 63_800, 64_000, 63_700, 63_900)], bars1h: [], ring: [], oi1h: oiWeek, fundingLean: 0 });
     expect(s.done).toEqual([]);
   });
   test("an incomplete sweep expires", () => {
-    const m = stepSweep(undefined, longZone, { now: T0, bars15m: [], bars1h: [], ring: [], fundingApr: 0 }).machine;
-    const a = stepSweep(m, longZone, { now: T0 + 20 * M, bars15m: [bar(T0 + 15 * M, 57_100, 57_200, 56_500, 56_600)], bars1h: [], ring: [], fundingApr: 0 });
-    const later = stepSweep(a.machine, longZone, { now: T0 + 15 * M + SWEEP.expireMs + M, bars15m: [], bars1h: [], ring: [], fundingApr: 0 });
+    const m = stepSweep(undefined, longZone, { now: T0, bars15m: [], bars1h: [], ring: [], oi1h: oiWeek, fundingLean: 0 }).machine;
+    const a = stepSweep(m, longZone, { now: T0 + 20 * M, bars15m: [bar(T0 + 15 * M, 57_100, 57_200, 56_500, 56_600)], bars1h: [], ring: [], oi1h: oiWeek, fundingLean: 0 });
+    const later = stepSweep(a.machine, longZone, { now: T0 + 15 * M + SWEEP.expireMs + M, bars15m: [], bars1h: [], ring: [], oi1h: oiWeek, fundingLean: 0 });
     expect(later.flags.a).toBe(false);
   });
 });
@@ -151,15 +161,16 @@ describe("triggers", () => {
     dedupe(coinCandidates(away, {}, st), st, T0 + 40 * M);
     expect(dedupe(coinCandidates(snap(), {}, st), st, T0 + 45 * M).map((e) => e.kind)).toEqual(["edge"]);
   });
-  test("OI drop: medium at 4%, high at 10%, cooled down for 2h", () => {
+  test("OI drop: medium at 3σ of the coin's own, high at 5σ, cooled down for 2h; no history, no event", () => {
     const st = emptyWatchState();
     const z = [zoneRead(shortZone, 50_000)];
-    const e1 = dedupe(coinCandidates(snap({ zones: z, oi: { ...snap().oi, h1: -4.5 } }), {}, st), st, T0);
+    const e1 = dedupe(coinCandidates(snap({ zones: z, oi: { ...snap().oi, h1: -4.5 }, oiZ: { h1: -3.5, h4: null, h24: null } }), {}, st), st, T0);
     expect(e1.map((e) => [e.kind, e.severity])).toEqual([["oi_drop", "medium"]]);
-    expect(dedupe(coinCandidates(snap({ zones: z, oi: { ...snap().oi, h1: -5 } }), {}, st), st, T0 + H)).toEqual([]);
-    const e3 = dedupe(coinCandidates(snap({ zones: z, oi: { ...snap().oi, h4: -11 } }), {}, st), st, T0 + H);
+    expect(dedupe(coinCandidates(snap({ zones: z, oi: { ...snap().oi, h1: -5 }, oiZ: { h1: -4, h4: null, h24: null } }), {}, st), st, T0 + H)).toEqual([]);
+    expect(coinCandidates(snap({ zones: z, oi: { ...snap().oi, h1: -30 } }), {}, emptyWatchState())).toEqual([]);
+    const e3 = dedupe(coinCandidates(snap({ zones: z, oi: { ...snap().oi, h4: -11 }, oiZ: { h1: null, h4: -6, h24: null } }), {}, st), st, T0 + H);
     expect(e3.map((e) => e.severity)).toEqual(["high"]);
-    expect(dedupe(coinCandidates(snap({ zones: z, oi: { ...snap().oi, h1: -5 } }), {}, st), st, T0 + 2 * H + M).length).toBe(1);
+    expect(dedupe(coinCandidates(snap({ zones: z, oi: { ...snap().oi, h1: -5 }, oiZ: { h1: -4, h4: null, h24: null } }), {}, st), st, T0 + 2 * H + M).length).toBe(1);
   });
   test("funding, an outsized move and a one-sided liquidation burst", () => {
     const st = emptyWatchState();
@@ -167,7 +178,7 @@ describe("triggers", () => {
       zones: [],
       funding: { ...snap().funding, hl: -120 },
       z: { m15: -5.2, h1: 1 },
-      liq: { venue: "okx", long1h: 1_500_000, short1h: 100_000, long4h: 0, short4h: 0, windowMin: 60 },
+      liq: { venue: "okx", long1h: 2_500_000, short1h: 100_000, long4h: 0, short4h: 0, windowMin: 60 },
     });
     const ev = dedupe(coinCandidates(s, {}, st), st, T0);
     expect(ev.map((e) => `${e.kind}:${e.severity}`).sort()).toEqual(["funding_extreme:high", "liq_burst:medium", "move_2sigma:high"]);
@@ -311,9 +322,9 @@ describe("moves vs BTC (hypertrade's price_dislocation residual)", () => {
 
   test("events of one severity are ranked by how far past their cut they are", () => {
     const st = emptyWatchState();
-    const s = snap({ zones: [], funding: { ...snap().funding, hl: 300 }, oi: { ...snap().oi, h1: -10.5 } });
+    const s = snap({ zones: [], funding: { ...snap().funding, hl: 300 }, oi: { ...snap().oi, h1: -10.5 }, oiZ: { h1: -5.25, h4: null, h24: null } });
     const ev = dedupe(coinCandidates(s, {}, st), st, T0);
-    expect(ev.map((e) => [e.kind, e.pastCut])).toEqual([["funding_extreme", 3], ["oi_drop", 1.05]]);
+    expect(ev.map((e) => [e.kind, e.pastCut])).toEqual([["funding_extreme", 2.93], ["oi_drop", 1.05]]);
   });
 });
 
@@ -576,7 +587,7 @@ describe("tick", () => {
       bars1h: Array.from({ length: 48 }, (_, i) => bar(T0 - 48 * H + i * H, 61_000, 61_200, 60_900, 61_100)),
       funding: { binance: 4, bybit: 5, okx: null },
       cexOi: { venue: "binance", points: [{ t: now - H, oi: 100 }, { t: now, oi: 95 }] },
-      cexOi1h: null,
+      cexOi1h: Array.from({ length: 168 }, (_, k) => ({ t: T0 - (167 - k) * H, oi: 100 + Math.sin(k * 1.7) })),
       longShort: { binanceAccounts: 1.2, binanceTop: null, bybitAccounts: null },
       taker: [{ t: now - 10 * M, buy: 3, sell: 1 }],
       liq: null,
@@ -611,22 +622,30 @@ describe("tick", () => {
   test("events carry the open narratives on their asset, and crowding against one fires", () => {
     const now = T0 + 20 * M;
     const raw: CoinRaw = {
-      coin: "BTC", mark: 61_700, hlOi: 30_000, hlFundingHourly: -0.00002, bars15m: flat15(T0 - 24 * H, 97, 61_700), bars1h: [],
+      coin: "BTC", mark: 61_700, hlOi: 30_000, hlFundingHourly: -0.00006, bars15m: flat15(T0 - 24 * H, 97, 61_700), bars1h: Array.from({ length: 30 * 24 }, (_, i) => bar(T0 - (30 * 24 - i) * H, 61_700, 62_600, 60_800, 61_700)),
       funding: { binance: null, bybit: null, okx: null }, cexOi: null, cexOi1h: null,
       longShort: { binanceAccounts: 0.7, binanceTop: null, bybitAccounts: null }, taker: null, liq: null,
     };
     const n = { slug: "cut", title: "Fed cut", status: "open" as const, outcome: "cut", odds: 0.9, assets: [{ symbol: "BTC", ifYes: "up" as const }], expectedBy: new Date(now + 24 * H).toISOString(), tells: [], history: [] };
-    const t = tick([raw], { zones: [shortZone], lines: [] }, emptyWatchState(), now, { narratives: [n] });
+    // A week of this coin's own account ratio near 1.2: 0.7 is far short of it.
+    const st = { ...emptyWatchState(), accounts1h: { BTC: { venue: "binance", points: Array.from({ length: 100 }, (_, k) => ({ t: T0 - (100 - k) * H, oi: 1.2 + 0.05 * Math.sin(k) })) } } };
+    const t = tick([raw], { zones: [shortZone], lines: [] }, st, now, { narratives: [n] });
+    expect(t.coins.BTC!.longShortZ!).toBeLessThan(-3);
+    expect(t.state.accounts1h!.BTC!.points.at(-1)).toEqual({ t: T0, oi: 0.7 });
+    // The same ratio on another venue starts its own history: no reading until it has one.
+    const moved = tick([{ ...raw, longShort: { ...raw.longShort, accounts: 0.7, accountsVenue: "okx" } }], { zones: [shortZone], lines: [] }, st, now);
+    expect(moved.coins.BTC!.longShortZ).toBeNull();
+    expect(moved.state.accounts1h!.BTC!.points).toHaveLength(1);
     const edge = t.events.find((e) => e.kind === "edge")!;
     expect(edge).toMatchObject({ alignment: "against", narratives: [{ slug: "cut", expected: "up", alignment: "against" }] });
     expect(t.events.find((e) => e.kind === "narrative_crowded")).toMatchObject({ side: "long", severity: "high", alignment: "with" });
   });
   test("thresholds stay where the plan set them", () => {
-    expect([TRIGGERS.edgePct, TRIGGERS.oiDropPct, TRIGGERS.oiDropHighPct, SWEEP.resetPct]).toEqual([1, 4, 10, 4]);
+    expect([TRIGGERS.edgeAtr, TRIGGERS.oiDropZ, TRIGGERS.oiDropHighZ, SWEEP.resetZ]).toEqual([2, 3, 5, 2]);
     // Move cuts from the 30-day replay (docs/radar-watch.md); the residual cuts at hypertrade's ~0.8 residual/own ratio;
     // crowded as hypertrade's DEFAULT_EXTREME_THRESHOLDS.
     expect([TRIGGERS.moveZ, TRIGGERS.moveHighZ]).toEqual([3, 5]);
-    expect([TRIGGERS.moveResidZ, TRIGGERS.moveResidHighZ, TRIGGERS.crowdFundingZ, TRIGGERS.crowdFundingPctile, TRIGGERS.crowdMinApr, TRIGGERS.crowdOiPctile, TRIGGERS.crowdMaxFollowZ]).toEqual([2.4, 4, 5, 0.99, 75, 0.95, 0.5]);
+    expect([TRIGGERS.moveResidZ, TRIGGERS.moveResidHighZ, TRIGGERS.crowdFundingZ, TRIGGERS.crowdFundingPctile, TRIGGERS.crowdMinLean, TRIGGERS.crowdOiPctile, TRIGGERS.crowdMaxFollowZ]).toEqual([2.4, 4, 5, 0.99, 0.06, 0.95, 0.5]);
   });
 });
 
@@ -635,20 +654,20 @@ describe("config without a deploy", () => {
   test("radar/config.json overrides thresholds, cooldowns, the sweep and the wake; bad values are named and dropped", () => {
     const { config, dropped } = parseConfig(
       JSON.stringify({
-        triggers: { edgePct: 0.6, edgeAtr: 1.5, oiDropPct: 3, moveZ: 0.01, moveResidHighZ: 3, crowdMinApr: 100, cooldownMin: { oi_drop: 60, crowded_asymmetry: 720, nope: 5 } },
-        sweep: { resetPct: 3, expireHours: 6, bogus: 1 },
+        triggers: { edgePct: 0.6, edgeAtr: 1.5, oiDropZ: 2, oiDropPct: 3, moveZ: 0.01, moveResidHighZ: 3, crowdMinLean: 0.1, cooldownMin: { oi_drop: 60, crowded_asymmetry: 720, nope: 5 } },
+        sweep: { resetZ: 3, expireHours: 6, bogus: 1 },
         wake: { minSeverity: "medium", quiet: null, minGapMin: 10 },
       }),
     );
-    expect(config.triggers).toMatchObject({ edgePct: 0.6, edgeAtr: 1.5, oiDropPct: 3, moveZ: 3, moveResidHighZ: 3, crowdMinApr: 100 });
+    expect(config.triggers).toMatchObject({ edgePct: 0.6, edgeAtr: 1.5, oiDropZ: 2, moveZ: 3, moveResidHighZ: 3, crowdMinLean: 0.1 });
     expect(config.triggers.cooldownMs.oi_drop).toBe(60 * M);
     expect(config.triggers.cooldownMs.crowded_asymmetry).toBe(12 * H);
-    expect(config.sweep).toMatchObject({ resetPct: 3, expireMs: 6 * H });
+    expect(config.sweep).toMatchObject({ resetZ: 3, expireMs: 6 * H });
     expect(config.wake).toEqual({ minSeverity: "medium", quiet: null, minGapMin: 10 });
-    expect(dropped).toEqual(["triggers.moveZ", "triggers.cooldownMin.nope", "sweep.bogus"]);
+    expect(dropped).toEqual(["triggers.oiDropPct", "triggers.moveZ", "triggers.cooldownMin.nope", "sweep.bogus"]);
     expect(configView(config).triggers.cooldownMin.oi_drop).toBe(60);
     // The defaults themselves are untouched.
-    expect(TRIGGERS.oiDropPct).toBe(4);
+    expect(TRIGGERS.oiDropZ).toBe(3);
   });
   test("the wake from config.json wins over env, and null quiet means none", () => {
     const { config } = parseConfig(JSON.stringify({ wake: { minSeverity: "medium", quiet: null } }));

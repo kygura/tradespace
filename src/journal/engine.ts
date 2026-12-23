@@ -58,7 +58,7 @@ export type ProprLive = {
   firmLeverage: { defaultMax: number; overrides: Record<string, number> } | null;
 };
 
-export type RegimeFit = { riskScale: number; maxLeverage: number; fit: "with" | "neutral" | "against"; note: string };
+export type RegimeFit = { riskScale: number; maxLeverage: number; note: string };
 
 const ts = (s: string | null | undefined) => {
   const t = s ? Date.parse(s) : NaN;

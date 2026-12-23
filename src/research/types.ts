@@ -35,7 +35,6 @@ export type ReviewNumbers = {
   by_weekday: Bucket[];
   /** Closed trades grouped by their plan's research stance; "none" when the trade had no researched plan. */
   by_research: { key: ResearchStance | "none"; trades: number; total_r: number }[];
-  against_regime: { trades: number; total_r: number };
   against_thesis: { trades: number; total_r: number };
   plans: { saved: number; placed: number; refused: number };
   stop_outs: number;

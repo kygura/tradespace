@@ -98,7 +98,7 @@ describe("gate", () => {
     const j = { accounts: structuredClone(ACCOUNT_DEFAULT), trades: [], payouts: [] };
     const rows = computeRows(j, G);
     const stats = computeStats(j, rows, G, NOW);
-    const g = gateCheck({ account: "propr", pair: "ETH", side: "long", entry: 1850, stop: 1848, target: 1870, risk_pct: null, leverage: null }, { rows, stats, G, now: NOW, regime: { riskScale: 0.5, maxLeverage: 2, fit: "against", note: "" }, propr: null });
+    const g = gateCheck({ account: "propr", pair: "ETH", side: "long", entry: 1850, stop: 1848, target: 1870, risk_pct: null, leverage: null }, { rows, stats, G, now: NOW, regime: { riskScale: 0.5, maxLeverage: 2, note: "" }, propr: null });
     expect(g.per.propr.cap).toBe(0.375);
     expect(g.per.propr.blocks.join(" ")).toContain("regime's 2x");
   });

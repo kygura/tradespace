@@ -329,7 +329,7 @@ const fmt = (x: number | null | undefined, d = 5) => (x == null || !Number.isFin
 
 /** The radar's ideas and recent signals, compact. */
 export function radarText(radar: Radar, n = 6): string {
-  const ideas = radar.ideas.slice(0, n).map((i) => `IDEA ${i.coin} ${i.side} ${i.setup} entry ${fmt(i.entry)} stop ${fmt(i.stop)} target ${fmt(i.target)} zone ${fmt(i.zone)} R:R ${i.rr.toFixed(1)} score ${i.score.toFixed(1)}${i.regime ? ` regime ${i.regime.fit} (${i.regime.note})` : ""}${i.repeat ? " repeat" : ""} | ${i.thesis.slice(0, 160)}${i.evidence ? `\n  ${i.evidence.split("; tape:")[0]}` : ""}`);
+  const ideas = radar.ideas.slice(0, n).map((i) => `IDEA ${i.coin} ${i.side} ${i.setup} entry ${fmt(i.entry)} stop ${fmt(i.stop)} target ${fmt(i.target)} zone ${fmt(i.zone)} R:R ${i.rr.toFixed(1)} score ${i.score.toFixed(1)}${i.regime ? ` regime ${i.regime.note}` : ""}${i.repeat ? " repeat" : ""} | ${i.thesis.slice(0, 160)}${i.evidence ? `\n  ${i.evidence.split("; tape:")[0]}` : ""}`);
   const feats = Object.entries(radar.features).map(([c, f]) => `${c} ${fmt(f.mark)} 24h ${fmt(f.ret24hPct, 3)}% atr1h ${fmt(f.atr1h, 4)} 24h ${fmt(f.lo24h)}-${fmt(f.hi24h)} 72h ${f.range72h ? `${fmt(f.range72h.lo)}-${fmt(f.range72h.hi)}` : "-"} fund ${fmt(f.fundingApr, 3)}%apr`);
   const sigs = radar.signals.slice(0, n).map((s) => `SIGNAL ${s.ts.slice(5, 16)} ${s.severity} ${s.coin} ${s.kind}: ${s.text.slice(0, 160)}`);
   const tape = (radar.tape ?? []).map((l) => `TAPE ${l}`);

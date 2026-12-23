@@ -93,7 +93,7 @@ export async function runScanJob(deps: ScanJobDeps): Promise<ScanJobResult> {
     const saved = await step("state", async () => (await kv.set(STATE_KEY, run.state), null));
     await step("feed", () => publishReport(report, kv, "server variables"));
     if (!saved) await enqueue(() => [unsavedItem(at)]);
-    // Every climax and flush buy the scan read, logged with its calendar and narratives and scored after its hold.
+    // Every climax the scan read, logged with its calendar and narratives and scored after its hold.
     await step("flow ledger", () => updateLedger({ kv, report, now, ctx: calendar, bars: (coin, hours) => hlCandles(coin, "1h", hours, f, now) }));
     // Narratives the scan tagged on an idea attach to the coin's open thesis (src/thesis/bridge.ts); never opens one.
     await step("theses", async () => {

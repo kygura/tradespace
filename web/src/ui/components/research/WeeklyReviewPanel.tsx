@@ -17,7 +17,6 @@ const REVIEW_TERMS: readonly Term[] = [
   ['Plans', 'plans written in the week: saved, placed (logged as a trade) and refused (asked to place, a check said no).'],
   ['Stop-outs', 'trades closed at a loss, each of which started a cooldown.'],
   ['Overrides', 'positions recorded as “I already entered it” rather than placed from a plan.'],
-  ['Against the regime', 'trades whose side went against the regime’s lean when they were opened.'],
   ['Against your thesis', 'trades whose side went against the thesis you had written for the coin.'],
   ['By plan research', 'closed trades grouped by what the research said about their plan when it was written: supported, challenged, mixed, or none.'],
   ['Evidence', 'the trades, notes or numbers a finding rests on.'],
@@ -54,7 +53,6 @@ function ReviewBody({ review }: { review: WeeklyReview }) {
   const n = review.numbers
   const wr = winRatePct(n)
   const context: (ReviewGroup & { id: string })[] = [
-    { id: 'regime', key: 'Against the regime', trades: n.against_regime?.trades ?? 0, total_r: n.against_regime?.total_r ?? 0 },
     { id: 'thesis', key: 'Against your thesis', trades: n.against_thesis?.trades ?? 0, total_r: n.against_thesis?.total_r ?? 0 },
   ]
   // Absent on an older server: then the table isn't shown at all.

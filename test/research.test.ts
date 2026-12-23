@@ -189,7 +189,7 @@ describe("review numbers", () => {
   const trades: Trade[] = [
     // Mon: ETH long, +2.25R (exit at target).
     T({ id: "a", pair: "ETH", opened: at(0, 9), closed: at(0, 15), exit: 1940, gate: { verdict: "go", reasons: [], override: false, by: "app", checked_at: at(0), regime: "Market range: with the regime, Propr leverage up to 5x." } }),
-    // Tue: BTC short, stopped: −1R, against the regime and against the BTC thesis (long).
+    // Tue: BTC short, stopped: −1R, against the BTC thesis (long).
     T({ id: "b", pair: "BTC", side: "short", entry: 90000, stop: 91000, target: 88000, opened: at(1, 9), closed: at(1, 12), exit: 91000, gate: { verdict: "go", reasons: [], override: false, by: "app", checked_at: at(1), regime: "Market range: against the regime, risk ×0.75, Propr leverage up to 3x." } }),
     // Tue: BTC short again 2 h after the loss, −1R, logged as an override.
     T({ id: "c", pair: "BTC", side: "short", entry: 90500, stop: 91500, target: 88500, opened: at(1, 14), closed: at(1, 16), exit: 91500, gate: { verdict: "block", reasons: ["x"], override: true, by: "app", checked_at: at(1), regime: null } }),
@@ -216,8 +216,8 @@ describe("review numbers", () => {
     expect(reviewWeek(NOW)).toBe(W);
   });
 
-  test("trades, wins, R, buckets, against regime / thesis, plans, stop-outs, overrides", () => {
-    const n = reviewNumbers(rows, plans, { ...emptyCooldown(), stops: [{ tradeId: "zzz", pair: "SOL", account: "propr", closed: at(2), until: at(2, 14) }] }, theses, null, W);
+  test("trades, wins, R, buckets, against thesis, plans, stop-outs, overrides", () => {
+    const n = reviewNumbers(rows, plans, { ...emptyCooldown(), stops: [{ tradeId: "zzz", pair: "SOL", account: "propr", closed: at(2), until: at(2, 14) }] }, theses, W);
     expect(n).toEqual({
       week_start: W,
       trades: 3,
@@ -234,7 +234,6 @@ describe("review numbers", () => {
         { key: "Tue", trades: 2, total_r: -2 },
       ],
       by_research: [{ key: "none", trades: 3, total_r: 0.25 }],
-      against_regime: { trades: 1, total_r: -1 },
       against_thesis: { trades: 2, total_r: -2 },
       plans: { saved: 3, placed: 1, refused: 1 },
       stop_outs: 3,
@@ -262,7 +261,7 @@ describe("review numbers", () => {
       }),
       LIMITS_DEFAULT,
     );
-    expect(reviewNumbers(rs, ps, emptyCooldown(), [], null, W).by_research).toEqual([
+    expect(reviewNumbers(rs, ps, emptyCooldown(), [], W).by_research).toEqual([
       { key: "supports", trades: 1, total_r: 2.25 },
       { key: "challenges", trades: 2, total_r: -2 },
       { key: "none", trades: 2, total_r: 1.25 },
@@ -270,7 +269,7 @@ describe("review numbers", () => {
   });
 
   test("an empty week has nulls, not zeros, where nothing can be said", () => {
-    const n = reviewNumbers([], [], emptyCooldown(), [], null, W);
+    const n = reviewNumbers([], [], emptyCooldown(), [], W);
     expect(n).toMatchObject({ trades: 0, wins: 0, win_rate: null, total_r: null, avg_r: null, by_coin: [], by_weekday: [], by_research: [] });
   });
 

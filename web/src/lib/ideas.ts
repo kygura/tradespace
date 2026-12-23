@@ -54,7 +54,7 @@ export function narrativeLine(t: IdeaNarrativeTag): string {
   return `${stance} “${t.title}” (${Math.round(t.odds * 100)}%${move}${by})${crowd}`
 }
 
-export const REGIME_LABEL: Record<string, string> = { range: 'Range', trend_up: 'Uptrend', trend_down: 'Downtrend', capitulation: 'Capitulation', bottoming: 'Bottoming', unclear: 'No clear structure' }
+export const REGIME_LABEL: Record<string, string> = { range: 'Range', trend_up: 'Uptrend', trend_down: 'Downtrend', stress: 'Breaking to a new extreme', rebuilding: 'Rebuilding after an extreme', unclear: 'No clear structure' }
 
 export function regimeTitle(r: Pick<FeedRegime, 'label' | 'zone'>): string {
   return (REGIME_LABEL[r.label] ?? r.label) + (r.label === 'range' && r.zone ? `, ${r.zone} part` : '')
