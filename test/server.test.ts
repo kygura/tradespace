@@ -460,6 +460,9 @@ describe("the desk on the server's own store", () => {
     const s = buildServer({ SERVER_LOOPS: "desk", SERVER_LEASES: "off", CHAIN: "off", DESK_DECIDER: "routine", JOURNAL_DATA: join(dir, "journal.json"), DESK_STATE_DIR: join(dir, "desk"), DESK_ACCOUNTS_PATH: accounts, SERVER_STATIC_DIR: join(dir, "none") }, { log: quiet });
     expect(s.kv.kind).toBe("file");
     expect(s.mirror).toBeNull();
+    // No network: the first tick would read live exchanges, and stop() waits for it past the test's 5s when one is slow.
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = Object.assign(async () => { throw new Error("no network in this test"); }, { preconnect: () => {} }) as typeof fetch;
     await s.start();
     try {
       const d = s.desk!;
@@ -470,6 +473,7 @@ describe("the desk on the server's own store", () => {
       expect(d.ledger.mirror).toBe(s.kv);
     } finally {
       await s.stop();
+      globalThis.fetch = realFetch;
     }
   });
 });

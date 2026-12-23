@@ -44,7 +44,8 @@ Ample's spelling wins where the two differ: `version = 1`, `project`, `[volumes.
 `build = "true"` stops Ample building the web UI for the desk. Ample has no `bun` runtime; leave `runtime` unset and it
 builds Bun projects under `node`. A volume belongs to one service on Ample, so when the watch moves in it needs its own.
 
-The desk on Ample is deployed from this file (7 Dec 2026); the old hand-started service is deleted. Ample does not
+The desk on Ample is deployed from this file (7 Dec 2026), since 23 Dec by `.github/workflows/ample-deploy.yml` on
+merges to `main` (docs/server.md, "Ample runbook"); the old hand-started service is deleted. Ample does not
 set `PUBLIC_URL`; pass it with the other env on every deploy.
 
 ## Switching the desk (the steps in desk.md, on Outpost)
