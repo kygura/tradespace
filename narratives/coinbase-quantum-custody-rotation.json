@@ -484,6 +484,11 @@
       "at": "2026-12-23T13:45:00Z",
       "odds": 0.08,
       "note": "13:40Z wire_shock wake: Cointribune headline (Anthropic solutions to the quantum threat) is more of the same coverage of the lattice research; outlets (BeInCrypto, Longbridge, Crypto Briefing) say ECDSA and Schnorr are not affected. BTC 46,986 (HL) after PCE, off the 49,593 high; no Coinbase-tagged transfer tell found. Odds kept 0.08."
+    },
+    {
+      "at": "2026-12-23T16:30:00Z",
+      "odds": 0.08,
+      "note": "16:25Z wire_shock wake: Indian Television headline (AAAI urges advertising agencies to prepare for post-quantum cryptography) is ad-industry advice riding the Dec 2 NSA PQC advisory, not a shock. No new custody or key-break news found. HL BTC 46,824 (+3.4% vs prev day), funding +11% APR. Odds unchanged."
     }
   ]
 }
