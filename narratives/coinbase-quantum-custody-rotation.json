@@ -4,7 +4,7 @@
   "status": "open",
   "horizon": "short",
   "outcome": "Coinbase's BTC custody wallet rotations (from Dec 16, target done around Jan 19) produce large on-chain transfers that the market reads as selling, and BTC trades lower into Dec 30.",
-  "odds": 0.08,
+  "odds": 0.07,
   "expectedBy": "2026-12-30",
   "assets": [
     {
@@ -494,6 +494,11 @@
       "at": "2026-12-23T17:05:00Z",
       "note": "17:00Z wire_shock wake: Bitcoin Magazine headline (House leaders urge financial institutions to move to post-quantum cryptography 'immediately') is policy coverage in the same stream as the NYDFS Dec 3 letter and the FSOC report; no Coinbase custody transfer news. BTC 46,760 (HL), +3.1% 24h; not priced as a shock. Odds unchanged.",
       "odds": 0.08
+    },
+    {
+      "at": "2026-12-23T22:20:00Z",
+      "odds": 0.07,
+      "note": "22:15Z wire_shock wake: Cryptonews.net (Dec 23) says the quantum-exposed BTC share fell to 27.9% by Dec 20 (Glassnode, CryptoQuant), mostly Binance (about 506K BTC) and Upbit (about 200K) moving to new cold wallets. Not a shock. BTC 47,237 (HL) and higher on the week: large exchange rotations were not read as selling, which argues against this outcome. The article does not mention Coinbase. Odds 0.08 to 0.07."
     }
   ]
 }

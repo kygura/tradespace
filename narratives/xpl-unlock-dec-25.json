@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "XPL trades under 0.0220 (the Dec 22 low on Hyperliquid) at any point before Dec 29 2026 as about 227.8M XPL unlocks on Dec 25",
   "expectedBy": "2026-12-28",
-  "odds": 0.13,
+  "odds": 0.12,
   "assets": [
     {
       "symbol": "XPL",
@@ -24,6 +24,11 @@
       "at": "2026-12-23T21:10:00Z",
       "odds": 0.13,
       "note": "21:05Z radar wake (move_2sigma): opened. Tokenomist's Dec 21-27 digest (via search), BeInCrypto and CoinMarketCap (Dec 23) put 227.78M XPL, about $5.5-6.0M, on Dec 25, pending verification. XPL 0.0250 (HL), +5% vs prev day, 12% over the 0.0220 line; funding +11% APR at baseline, HL OI -8% 24h: no hedging tell. HL 24h volume $3.9M, so the tranche is large against HL turnover. Odds are a judgement from the distance and recent daily range."
+    },
+    {
+      "at": "2026-12-23T22:20:00Z",
+      "odds": 0.12,
+      "note": "22:15Z radar wake (two oi_drop signals): HL OI -7.0% in 1h at 21:50Z while price rose 2.3%, so shorts closed, the opposite of the hedging tell. XPL 0.0253, 15% over the 0.0220 line, funding +11% APR at baseline. Size still pending verification at Tokenomist; no new unlock news found. Odds 0.13 to 0.12."
     }
   ]
 }
