@@ -47,6 +47,7 @@ describe("flat is the default", () => {
     expect(d).not.toMatch(/do not demand perfection/i);
     expect(d).not.toMatch(/take the setups he planned/i);
     expect(d).toContain("Shorts are as valid as longs.");
+    expect(prompt("routine.md")).not.toContain("R:R of 3 or more");
     const duty = dutyBlock([{ coin: "BTC", dir: "up", reason: "+6%" }]);
     expect(duty).toContain("not a trade");
     expect(duty.indexOf("decline_required")).toBeLessThan(duty.indexOf("propose an entry"));

@@ -118,13 +118,20 @@ export const stopDistanceMin: Check = ({ intent: i, profile: p }) => {
   return res("stop_distance_min_pct", v >= t.value, `${v.toFixed(2)}% from the nearest rung to the stop; ${wonBy(t, (x) => `${x}%`)} minimum`, t.value, +v.toFixed(4), t.source);
 };
 
+/** The maximum stop distance of a weekly setup, % of the entry. One weekly ATR is itself over the usual 8%: from September
+ * to December 2026 it ran up to 17% on BTC, 20% on ETH and 24% on SOL, so 25% leaves room for a stop that clears it. The
+ * dollar risk is the same at any distance, a wider stop is a smaller position. It only ever widens: a profile already over
+ * it keeps its own. */
+export const WEEKLY_MAX_STOP_PCT = 25;
+
 export const stopDistanceMax: Check = ({ intent: i, profile: p }) => {
-  const t = tightest("min", [{ source: "desk", value: p.desk?.maxStopPct }, { source: "exec", value: p.exec?.maxStopPct }]);
+  const cap = (v: number | undefined) => (v != null && i.timeframe === "1w" ? Math.max(v, WEEKLY_MAX_STOP_PCT) : v);
+  const t = tightest("min", [{ source: "desk", value: cap(p.desk?.maxStopPct) }, { source: "exec", value: cap(p.exec?.maxStopPct) }]);
   const legs = rawLegs(i);
   if (!t || !legs) return na("stop_distance_max_pct", "no maximum stop distance set");
   // the rung farthest from the stop is the binding one
   const v = Math.max(...legs.map((l) => stopPct(l.price, i.stop)));
-  return res("stop_distance_max_pct", v <= t.value, `${v.toFixed(2)}% from the farthest rung to the stop; ${wonBy(t, (x) => `${x}%`)} maximum`, t.value, +v.toFixed(4), t.source);
+  return res("stop_distance_max_pct", v <= t.value, `${v.toFixed(2)}% from the farthest rung to the stop; ${wonBy(t, (x) => `${x}%`)} maximum${i.timeframe === "1w" ? " for a weekly setup" : ""}`, t.value, +v.toFixed(4), t.source);
 };
 
 export const stopDistanceAtr: Check = ({ intent: i, profile: p }) => {
