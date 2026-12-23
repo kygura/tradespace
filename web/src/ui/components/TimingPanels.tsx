@@ -155,13 +155,12 @@ export function CalibrationPanel() {
   const r = useOnce<CalibrationReport>(timingApi.calibration)
   const rows = calibrationRows(r)
   if (!r || !rows.length) return null
-  const shrunk = r.scales.filter((x) => x.scale < 1)
   return (
     <FoldPanel title="Calibration" aside={<span className="text-text-muted text-sm">90 days</span>}>
       <PanelBody>
         <DataTable columns={CAL_COLS} rows={rows} rowKey={(g) => `${g.by}:${g.group}`} />
         <p className="m-0 px-[var(--panel-pad)] py-2 border-t border-border text-sm text-text-secondary">
-          {shrunk.length ? `Size scaled: ${shrunk.map((x) => `${x.setup.replace(/_/g, ' ')} ${x.side} ×${x.scale}`).join(', ')}.` : 'No size is scaled.'}
+          A record of the model’s guesses. It gates and sizes nothing.
         </p>
         <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={[
           ['Brier / base', 'the routine’s p_target against what happened (lower is better), next to always saying the base rate. Above the base means its numbers add nothing.'],

@@ -208,7 +208,7 @@ describe("proposeOpen with quality on", () => {
       quality: DEFAULT_QUALITY,
       thesisDocs: () => [HTF],
     };
-    const out = await proposeOpen(ctx, { coin: "BTC", side: "long", orderType: "limit", entry: 89_000, level: 89_000, stop: 87_500, targets: [94_000], reason: "range low" });
+    const out = await proposeOpen(ctx, { origin: "setup", coin: "BTC", side: "long", orderType: "limit", entry: 89_000, level: 89_000, stop: 87_500, targets: [94_000], reason: "range low" });
     expect(out).not.toContain("REFUSED");
     const [full, half] = sent;
     expect(full!.confidence).toBeGreaterThanOrEqual(2);

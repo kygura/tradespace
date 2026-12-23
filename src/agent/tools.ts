@@ -18,7 +18,7 @@ import { seedGoals } from "../goals/seed.ts";
 import { CADENCES, GATE_CHECK_KINDS, HORIZONS, NODE_KINDS, NODE_STATUSES, OP_NAMES } from "../goals/contract.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
 import { VERDICT_DAYS, gradedVerdicts, type Candles } from "../verdicts/read.ts";
-import { CAL_BUCKETS, CAL_MIN_CLUSTERS, CAL_SCALE_MIN, CAL_WINDOWS, readCalibration } from "../verdicts/calibration.ts";
+import { CAL_BUCKETS, CAL_MIN_CLUSTERS, CAL_WINDOWS, readCalibration } from "../verdicts/calibration.ts";
 import { REASON_MAX, VERDICTS } from "../verdicts/record.ts";
 import { QUEUE_MAX, listSignals } from "../watch/queue.ts";
 import { wakeConfig } from "../watch/wake.ts";
@@ -206,7 +206,7 @@ const BARE_TOOLS: Tool[] = [
     name: "signals_ack",
     title: "Ack radar signals",
     description:
-      "Marks signals reviewed after one research pass over them. Idempotent: ids already reviewed are listed under `already`, ids not in the queue under `unknown`. Optional `verdicts`: one per acked id, take, watch or pass with the side, the kill level (the price where the idea is wrong; required for take and watch) and a target (required for a take to stand), checked against the live Hyperliquid mark (a long's kill below it, a short's above), and p_target, the chance the target is touched before the kill within 72h (required for take and watch). Code records a take as a watch, listed under `downgraded` with the reason, when p_target does not beat the break-even odds of its own R:R after fees (1 / (1 + R:R), what a random walk gives), on the crowded side, on a repeat within 24h or while the coin cools down. It tests the probability, not the R:R: a likely 1.8 to 1 stands. Any refused verdict refuses the whole ack (422, `errors` per id): nothing is acked or recorded. A verdict is written once per signal; a second one is listed under `verdicts.already`.",
+      "Marks signals reviewed after one research pass over them. Idempotent: ids already reviewed are listed under `already`, ids not in the queue under `unknown`. Optional `verdicts`: one per acked id, take, watch or pass with the side, the kill level (the price where the idea is wrong; required for take and watch) and a target (required for a take to stand), checked against the live Hyperliquid mark (a long's kill below it, a short's above). Code records a take as a watch, listed under `downgraded` with the reason, on the crowded side, on a repeat within 24h or while the coin cools down. A take opens nothing: only a conjecture (conjecture_submit) or one of the owner's setups can. Any refused verdict refuses the whole ack (422, `errors` per id): nothing is acked or recorded. A verdict is written once per signal; a second one is listed under `verdicts.already`.",
     scope: "journal:write",
     readOnly: false,
     inputSchema: obj(
@@ -220,8 +220,8 @@ const BARE_TOOLS: Tool[] = [
               verdict: { type: "string", enum: [...VERDICTS] },
               side: { type: "string", enum: ["long", "short"], description: "The side the verdict is about (a pass too: the side passed on)." },
               kill: num("Invalidation price: below the live mark for a long, above it for a short. Required for take and watch."),
-              target: num("Above the mark for a long, below it for a short. A take without one is recorded as a watch."),
-              p_target: num("0.01 to 0.99: the chance the target is touched before the kill within 72h. Required for take and watch."),
+              target: num("Above the mark for a long, below it for a short."),
+              p_target: num("Optional, 0.01 to 0.99: your guess that the target is touched before the kill within 72h. Recorded for the calibration report; it gates and sizes nothing."),
               timeframe: { type: "string", enum: [...TIMEFRAMES], description: "The chart the kill is drawn on: the desk measures the stop against its ATR. Left out: the 1h ATR." },
               consensus: obj({ side: { type: "string", enum: ["long", "short", "none"] }, evidence: str("One line: funding, long/short, OI build, narrative.") }, ["side", "evidence"]),
               against_consensus: { type: "boolean", description: "The verdict's side is against the consensus side." },
@@ -247,7 +247,7 @@ const BARE_TOOLS: Tool[] = [
   {
     name: "calibration",
     title: "Calibration of p_target",
-    description: `How well the routine's \`p_target\` matched what happened (docs/timing-spec.md section 4), over the last ${CAL_WINDOWS.join(" and ")} days. Each take or watch verdict with a p_target is graded on Hyperliquid 1h candles: outcome 1 when the target was touched before the kill within 72h, 0 when the kill was, left out while open or when neither was touched (\`excluded\` counts them). Groups per setup (signal kind), side, setup and side, coin group (majors, alts), against_consensus true vs false and forced vs none: n, UTC-day clusters, Brier, base rate, Brier of the base rate (the no-skill reference), skill and reliability in ${CAL_BUCKETS} buckets (mean predicted vs realized hit rate). Under ${CAL_MIN_CLUSTERS} day clusters a group is \`insufficient\`. \`scales\`: the size scale per setup and side (${CAL_SCALE_MIN} to 1, never above 1; 1 when insufficient or no worse than the base rate) that the desk applies through risk_scale.`,
+    description: `How well the routine's \`p_target\` matched what happened (docs/timing-spec.md section 4), over the last ${CAL_WINDOWS.join(" and ")} days. Each take or watch verdict with a p_target is graded on Hyperliquid 1h candles: outcome 1 when the target was touched before the kill within 72h, 0 when the kill was, left out while open or when neither was touched (\`excluded\` counts them). Groups per setup (signal kind), side, setup and side, coin group (majors, alts), against_consensus true vs false and forced vs none: n, UTC-day clusters, Brier, base rate, Brier of the base rate (the no-skill reference), skill and reliability in ${CAL_BUCKETS} buckets (mean predicted vs realized hit rate). Under ${CAL_MIN_CLUSTERS} day clusters a group is \`insufficient\`. A report only: nothing on the desk reads it.`,
     scope: "journal:read",
     readOnly: true,
     inputSchema: obj({}),

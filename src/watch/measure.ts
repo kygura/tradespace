@@ -296,9 +296,12 @@ export function crowdOf(fundingHourly: number, fundingHist: number[] | null | un
   const oh = (oi1h ?? []).map((p) => p.oi).filter((x) => x > 0);
   if (fh.length < MIN_SAMPLES || oh.length < MIN_SAMPLES || !fundingHourly || !Number.isFinite(fundingHourly)) return null;
   const pctile = (xs: number[], v: number) => round(xs.filter((x) => x <= v).length / xs.length, 3);
+  // Funding sits on one resting rate for days: hours equal to the current one count half, so a flat week reads as the
+  // middle of its history, not its top.
+  const midRank = (xs: number[], v: number) => round(xs.reduce((a, x) => a + (Math.abs(x - v) < 1e-12 ? 0.5 : x < v ? 1 : 0), 0) / xs.length, 3);
   // The floor keeps a flat-funding week (HL's 11% APR default) from turning any move into tens of sigmas.
   const fz = zRobust(fundingHourly, fh, Math.max(1e-6, 0.25 * Math.abs(median(fh))), MIN_SAMPLES);
-  return { fundingPctile: pctile(fh, fundingHourly), fundingZ: fz == null ? null : round(fz, 2), oiPctile: pctile(oh, oh.at(-1)!), z24h, hours: { funding: fh.length, oi: oh.length } };
+  return { fundingPctile: midRank(fh, fundingHourly), fundingZ: fz == null ? null : round(fz, 2), oiPctile: pctile(oh, oh.at(-1)!), z24h, hours: { funding: fh.length, oi: oh.length } };
 }
 
 /** Robust z of the latest 24h log change of hourly OI (coins) against the 24h changes ending at every earlier hour of

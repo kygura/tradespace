@@ -57,16 +57,14 @@ export interface Annotation {
 }
 /** The routine's structured read on a setup: the research distilled into what the desk acts on. One per setup, the
  * newest replaces the last (the old one stays in the events). The server reads it at the trigger:
- *   verdict skip / hold, or a bias against the side: no fire;  confidence under SETUP_READ_MIN_CONFIDENCE: hold;
- *   size_mult: scales the ticket's risk down (never above the account's policy);
+ *   verdict skip / hold, or a bias against the side: no fire;
+ *   it holds no confidence, probability or size: those are the model's guesses, and code acts on data and limits;
  *   no fresh read (SETUP_READ_MAX_AGE): auto accounts fall back to SETUP_AUTO_WITHOUT_READ (approve by default). */
 export interface SetupRead {
   at: string;
   by: string;
   verdict: ReadVerdict;
   bias: "long" | "short" | "neutral";
-  confidence: number;
-  sizeMult: number;
   thesis: string;
   invalidation: string | null;
   /** Positioning and flows behind it, in a line each: funding, OI, liquidation map, news. */
@@ -75,7 +73,7 @@ export interface SetupRead {
   /** Version 2 of the read (docs/timing-spec.md section 3); absent on older reads. */
   consensus?: { side: "long" | "short" | "none"; evidence: string } | null;
   againstConsensus?: boolean | null;
-  /** Probability the first target is touched before the stop within 72h. */
+  /** On reads from before the model's odds were dropped: kept for the calibration report, nothing else reads it. */
   pTarget?: number | null;
   /** Code's read of the crowd at write time (src/gates.ts), each reading with its source; null with no map. */
   crowd?: CrowdRead | null;
@@ -282,15 +280,12 @@ export const ReadSchema = z
     id: z.string().trim().min(1),
     verdict: z.enum(READ_VERDICTS),
     bias: z.enum(["long", "short", "neutral"]),
-    confidence: z.number().min(0).max(1),
-    size_mult: z.number().min(0.1).max(1).default(1),
     thesis: line(TEXT_MAX),
     invalidation: z.string().trim().max(400).optional(),
     evidence: z.array(line(300)).max(12).default([]),
     sources: z.array(z.string().trim().url().startsWith("https://")).max(12).default([]),
     consensus: ConsensusSchema.optional(),
     against_consensus: z.boolean().optional(),
-    p_target: z.number().min(0.01).max(0.99).optional(),
   })
   .strict()
   .superRefine((x, ctx) => {
@@ -483,25 +478,25 @@ export function readSetupWrite(s: ManualSetup, raw: unknown, o: { now: number; b
       ...x.evidence.map((text, i) => ({ line: `evidence ${i + 1}`, text })),
       { line: "consensus", text: x.consensus?.evidence },
     ],
-    readPayload(s, o.forced ?? null, { confidence: x.confidence, sizeMult: x.size_mult, pTarget: x.p_target ?? null }),
+    readPayload(s, o.forced ?? null),
   );
   const read: SetupRead = {
-    at, by: o.by, verdict: x.verdict, bias: x.bias, confidence: x.confidence, sizeMult: x.size_mult, thesis: x.thesis, invalidation: x.invalidation || null, evidence: x.evidence, sources: x.sources,
-    consensus: x.consensus ?? null, againstConsensus: against, pTarget: x.p_target ?? null,
+    at, by: o.by, verdict: x.verdict, bias: x.bias, thesis: x.thesis, invalidation: x.invalidation || null, evidence: x.evidence, sources: x.sources,
+    consensus: x.consensus ?? null, againstConsensus: against,
     crowd, consensusBacked: fresh ? consensusBacked(x.consensus, crowd) : null, againstBy: against == null ? null : fresh ? "code" : "model",
     unbacked,
   };
-  return event({ ...s, read }, at, o.by, `read: ${x.verdict}, ${x.bias} ${x.confidence}, size x${x.size_mult}${unbacked.length ? `, ${unbacked.length} line(s) with an unbacked number` : ""}`);
+  return event({ ...s, read }, at, o.by, `read: ${x.verdict}, ${x.bias}${unbacked.length ? `, ${unbacked.length} line(s) with an unbacked number` : ""}`);
 }
 
 /**
  * What the server holds for a setup when a read is written: the numbers a read's lines may cite. The setup's own levels
  * and caps, what code derives from them (distance from the nearest rung to the stop and each target in %, gross R:R
  * per target, R:R after each firm's fees), the trapped-side map for its coin (with each reading's raw value and the
- * watch's own evidence lines), and the read's own structured fields. Nothing here is fetched: no web page the model
+ * watch's own evidence lines). Nothing here is fetched: no web page the model
  * read is a source, so a figure taken from one shows as unbacked.
  */
-export function readPayload(s: ManualSetup, forced: ForcedFlow | null, own: { confidence: number; sizeMult: number; pTarget: number | null }): unknown {
+export function readPayload(s: ManualSetup, forced: ForcedFlow | null): unknown {
   const ref = s.entries.length ? nearestRung(s.side, s.entries) : (s.trigger?.level ?? null);
   const pct = (a: number, b: number) => (Math.abs(a - b) / b) * 100;
   const derived = ref
@@ -515,9 +510,8 @@ export function readPayload(s: ManualSetup, forced: ForcedFlow | null, own: { co
   return {
     setup: { entries: s.entries, stop: s.stop, targets: s.targets, trigger: s.trigger?.level ?? null, invalidationLevel: s.invalidationLevel ?? null, maxRiskPct: s.maxRiskPct, minRR: s.minRR },
     derived,
-    edge: s.entries.length ? edgeOf({ side: s.side, entries: s.entries, stop: s.stop, targets: s.targets, pTarget: own.pTarget }) : null,
+    edge: s.entries.length ? edgeOf({ side: s.side, entries: s.entries, stop: s.stop, targets: s.targets }) : null,
     forced,
-    own,
   };
 }
 

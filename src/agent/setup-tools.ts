@@ -14,11 +14,11 @@ import {
 } from "../desk/inbox.ts";
 import type { Tool, ToolCtx } from "./tools.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
-import { byExpectedR, edgeOf } from "../desk/edge.ts";
+import { edgeOf } from "../desk/edge.ts";
 import { readModes } from "../engine/modes.ts";
 
-/** A setup with its edge: R:R after each firm's fees (full ladder and nearest rung), p_target and expected R. */
-export const withEdge = (s: ManualSetup) => ({ ...s, edge: edgeOf({ side: s.side, entries: s.entries, stop: s.stop, targets: s.targets, pTarget: s.read?.pTarget ?? null }) });
+/** A setup with its edge: R:R after each firm's fees (full ladder and nearest rung). */
+export const withEdge = (s: ManualSetup) => ({ ...s, edge: edgeOf({ side: s.side, entries: s.entries, stop: s.stop, targets: s.targets }) });
 
 /** The routine's env key (THESIS_AGENT_KEY): its submits are logged, not armed, unless SETUP_ROUTINE_ARMS=1. */
 export const ROUTINE_KEY_ID = "env:THESIS_AGENT_KEY";
@@ -59,16 +59,14 @@ export const SETUP_TOOLS: Tool[] = [
     name: "setups_inbox",
     title: "List the setups inbox",
     description:
-      "His setups and logged trades on the desk, with each account's mode (dry, approve, auto) and the desk's latest account view (balance, room to the daily limit and the floor). state: live (logged, armed, held: the default), all, or one state. Each setup carries its levels, the desk's sizing preview, annotations, the routine's structured read, the decider's last answer, its events and `edge`: per firm the R:R to TP1 after fees with the whole ladder filled and with only the nearest rung, the read's p_target and expected R (p × R:R − (1 − p)), with warnings (no p yet, expected R at or under zero). `edge.breakEven` is the p_target a setup has to beat, 1 / (1 + R:R) after fees: at or under it the desk holds the setup at its trigger. R:R itself is an input to weigh, never a bar here. sort: newest (default) or edge (best expected R first; setups without a p after).",
+      "His setups and logged trades on the desk, with each account's mode (dry, approve, auto) and the desk's latest account view (balance, room to the daily limit and the floor). state: live (logged, armed, held: the default), all, or one state. Each setup carries its levels, the desk's sizing preview, annotations, the routine's structured read, the decider's last answer, its events and `edge`: per firm the R:R to TP1 after fees with the whole ladder filled and with only the nearest rung. R:R is an input to weigh, never a bar here. Newest first.",
     scope: "journal:read",
     readOnly: true,
-    inputSchema: { type: "object", properties: { state: { type: "string", description: "live (default), all, logged, armed, held, fired, skipped, open, closed, cancelled, expired" }, account: { type: "string" }, coin: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 300 }, sort: { type: "string", enum: ["newest", "edge"] } }, additionalProperties: false },
+    inputSchema: { type: "object", properties: { state: { type: "string", description: "live (default), all, logged, armed, held, fired, skipped, open, closed, cancelled, expired" }, account: { type: "string" }, coin: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 300 } }, additionalProperties: false },
     run: async (a, c) => {
       const [doc, st, modes] = await Promise.all([readInbox(c.kv), readInboxState(c.kv), readModes(c.kv)]);
-      const { sort, ...q } = a;
-      const l = listInbox(doc, { ...q, state: q.state ?? "live" }, modes);
-      const items = l.items.map(withEdge);
-      return { ...l, items: sort === "edge" ? byExpectedR(items) : items, desk: st };
+      const l = listInbox(doc, { ...a, state: a.state ?? "live" }, modes);
+      return { ...l, items: l.items.map(withEdge), desk: st };
     },
   },
   {
@@ -121,7 +119,7 @@ export const SETUP_TOOLS: Tool[] = [
     name: "setup_read",
     title: "Write the structured read on a setup",
     description:
-      "The research distilled into what the desk acts on at the trigger: verdict (go, hold, skip), bias (long, short, neutral), confidence 0 to 1, size_mult 0.1 to 1 (scales each ticket's risk down; never above the account's policy), the thesis, the invalidation, evidence lines (funding, OI, liquidation map, positioning, news) and sources. Every number those lines print is checked against what the server holds for the setup (its levels, what code derives from them, the trapped-side map); numbers with no source there are recorded in read.unbacked and the line is kept. The newest read replaces the last. At the trigger the desk skips on skip or a bias against the side, holds on hold or a confidence under its bar, holds when p_target (the chance the first target is touched before the stop within 72h; send it on every go) does not beat the break-even odds of the setup's R:R after fees, and otherwise takes with the size scaled. An auto account sends only with a fresh read (SETUP_READ_MAX_AGE; by default until the next review wake, plus 30m); without one it falls back to approve. Nothing is sent by this call.",
+      "The research distilled into what the desk acts on at the trigger: verdict (go, hold, skip), bias (long, short, neutral), the thesis, the invalidation, evidence lines (funding, OI, liquidation map, positioning, news) and sources. Every number those lines print is checked against what the server holds for the setup (its levels, what code derives from them, the trapped-side map); numbers with no source there are recorded in read.unbacked and the line is kept. The newest read replaces the last. At the trigger the desk skips on skip or a bias against the side, holds on hold, and otherwise takes at the size the account's limits give. There is no field for a confidence, a probability or a size: those would be guesses. An auto account sends only with a fresh read (SETUP_READ_MAX_AGE; by default until the next review wake, plus 30m); without one it falls back to approve. Nothing is sent by this call.",
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(ReadSchema),

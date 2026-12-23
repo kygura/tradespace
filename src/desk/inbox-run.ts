@@ -17,9 +17,9 @@
 // the write wins, and a setup is marked fired before it is routed, so it is never routed twice.
 import type { Kv } from "../journal/store.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
-import type { Severity, Side } from "../watch/types.ts";
+import type { Severity } from "../watch/types.ts";
 import { timingAllows } from "./timing.ts";
-import { codeGate, readMaxAgeMin, rulesCfg, setupOdds, type Decider, type DeciderInput, type PerpCtx, type RulesCfg } from "./decider.ts";
+import { codeGate, readMaxAgeMin, rulesCfg, type Decider, type DeciderInput, type PerpCtx, type RulesCfg } from "./decider.ts";
 import { crowdGate, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
 import type { ForcedFlow } from "../watch/forced.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
@@ -91,9 +91,6 @@ export interface InboxDeps {
   forced: (coin: string) => Promise<ForcedFlow | null>;
   /** The perp market for a coin at signal time (hlPerp below); null when unreachable. */
   perp?: (coin: string) => Promise<PerpCtx | null>;
-  /** calibrationScale (src/verdicts/calibration.ts) for a setup's tags (each tag a signal kind) and side: the lowest
-   * in [0.25, 1], 1 without data. Absent: no scale. */
-  calibration?: (setups: readonly string[], side: Side) => Promise<{ scale: number; note: string }>;
   /** The high and low a coin traded from `from` to now (hlRange below); null when unreachable. Absent: only the live
    * mid is checked against a setup's stop and invalidation level. */
   range?: (coin: string, from: number, now: number) => Promise<{ hi: number; lo: number } | null>;
@@ -155,7 +152,7 @@ export function hlPerp(now: () => number, fetchFn?: Fetch) {
 }
 
 /** The last look before routing, at a price read after the decider answered: past the stop skips, a mark that ran
- * away from the trigger by more than nearPct holds (no chasing), no reward left to the first target skips, a p_target that no longer beats the break-even odds holds. */
+ * away from the trigger by more than nearPct holds (no chasing), no reward left to the first target skips. */
 export function liveRecheck(s: ManualSetup, trig: { op: "above" | "below"; level: number } | null, mid: number, nearPct: number): { ok: true } | { ok: false; decision: "skip" | "hold"; reason: string } {
   if (!(mid > 0)) return { ok: false, decision: "hold", reason: "no live price at send time" };
   if (s.side === "long" ? mid <= s.stop : mid >= s.stop) return { ok: false, decision: "skip", reason: `live ${mid} is past the stop ${s.stop} at send time` };
@@ -163,9 +160,6 @@ export function liveRecheck(s: ManualSetup, trig: { op: "above" | "below"; level
   const rr = rrOf(s, mid);
   // No R:R cutoff here either: a low R:R only shrinks size when the ticket is sized; no reward at all skips.
   if (rr != null && rr <= 0) return { ok: false, decision: "skip", reason: `R:R from the live ${mid} is ${rr}: no reward to the first target` };
-  // A market entry's R:R moves with the price: the odds are tested again at the price it would go in at.
-  const odds = setupOdds(s, mid);
-  if (odds && !odds.ok) return { ok: false, decision: "hold", reason: odds.reason };
   return { ok: true };
 }
 
@@ -219,7 +213,7 @@ export function openIn(s: ManualSetup, accounts: string[] | null, why: string, n
   const note = market && s.orderType === "limit" ? " (the price went through every rung: at market)" : rungs.length < s.entries.length ? ` (${s.entries.length - rungs.length} rung(s) already through the mark dropped)` : "";
   why = why + note;
   return {
-    coin: s.coin, side: s.side, orderType: market ? "market" : "limit", ...(avg != null ? { entry: Number(avg.toPrecision(8)) } : {}), ...(ladder ? { ladder } : {}),
+    origin: "setup", coin: s.coin, side: s.side, orderType: market ? "market" : "limit", ...(avg != null ? { entry: Number(avg.toPrecision(8)) } : {}), ...(ladder ? { ladder } : {}),
     stop: s.stop, targets: s.targets, reason: `inbox ${s.id}: ${why} | ${s.rationale}`.slice(0, 480), setup: `inbox_${s.id}`, ...(s.timeframe ? { timeframe: s.timeframe } : {}),
     ...(accounts?.length ? { accounts } : {}),
     trigger: t ? `setup ${s.id}: price ${t.op} ${t.level}` : `setup ${s.id}: market`,
@@ -300,7 +294,7 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
         if (trig && !s.nearWakeAt && pct(mid, trig.level) <= d.cfg.nearPct && !d.inspect) {
           const ok = await d.wake({
             id: `setup-near-${s.id}`, severity: "high",
-            text: `Setup ${s.id} ${s.side} ${s.coin} is ${pct(mid, trig.level).toFixed(2)}% from its trigger (${trig.op} ${trig.level}, mark ${mid}): research it now and write a setup_read (verdict go/hold/skip, bias, confidence, size_mult, thesis) before it fires; the desk acts on that read.`,
+            text: `Setup ${s.id} ${s.side} ${s.coin} is ${pct(mid, trig.level).toFixed(2)}% from its trigger (${trig.op} ${trig.level}, mark ${mid}): research it now and write a setup_read (verdict go/hold/skip, bias, thesis, evidence) before it fires; the desk acts on that read.`,
             detail: { type: "setup_near", setupId: s.id, coin: s.coin, side: s.side, mid, trigger: trig },
           });
           if (ok) await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, nearWakeAt: at }, at, `near trigger at ${mid}, routine woken`));
@@ -369,18 +363,14 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
       if (!marked) { out.push(`setup ${s.id} changed under the decision; not routed`); continue; }
       const cap = [s.maxRiskPct, d.cfg.maxRiskPct].filter((x): x is number => x != null);
       const read = freshRead(s, now, d.cfg.readMaxAgeMin);
-      // calibration shrinks only: min(risk_scale, read.size_mult, calibrationScale), never above 1
-      const cal = d.calibration ? await d.calibration(s.tags, s.side).catch(() => ({ scale: 1, note: "" })) : { scale: 1, note: "" };
-      const scales = [r.risk_scale, read?.sizeMult, cal.scale].filter((x): x is number => x != null && x > 0 && x < 1);
       const oin = openIn(s, pick ?? (s.accounts.length ? s.accounts : null), `${d.decider.name} take: ${r.reason}`, now, liveMid || mid);
-      if (scales.length) oin.riskScale = Math.max(0.1, Math.min(...scales));
       // The setup's own cap (and the desk-wide one) is a cap on the risk per account: the engine sizes under it.
       if (cap.length) oin.riskCap = { pct: Math.min(...cap) };
       // auto sends only on the back of a fresh read; without one it is held to SETUP_AUTO_WITHOUT_READ (approve by default)
       const held = read == null && views.some((a) => targets.some((t) => t.id === a.id) && modeOf(modes, a.id) === "auto");
       if (read == null) oin.maxMode = d.cfg.autoWithoutRead;
       const res = await proposeOpen(d.ctx, oin).catch((e) => `routing failed: ${(e as Error).message}`);
-      const lines = [...(cal.note ? [cal.note] : []), ...(held ? [`auto without a fresh read: held to ${d.cfg.autoWithoutRead}`] : []), ...res.split("\n")].slice(0, 10);
+      const lines = [...(held ? [`auto without a fresh read: held to ${d.cfg.autoWithoutRead}`] : []), ...res.split("\n")].slice(0, 10);
       await commit(d, s.id, marked.updatedAt, (x) => ev({ ...x, fired: { at, lines } }, at, `routed: ${lines.join(" || ")}`));
       await d.wake({ id: `setup-fired-${s.id}`, severity: "high", text: `Setup ${s.id} ${s.side} ${s.coin} fired at ${mid} (${d.decider.name}: ${r.reason}). ${lines.join(" | ")}`.slice(0, 900), detail: { type: "setup_fired", setupId: s.id, coin: s.coin, mid, lines } });
       out.push(`setup ${s.id} fired: ${lines.join(" || ")}`);
@@ -398,7 +388,7 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
     const list = live.slice(0, 12).map((x) => `${x.id} ${x.state} ${x.side} ${x.coin}${x.annotations.length ? ` (${x.annotations.length} notes)` : ""}`).join("; ");
     const ok = await d.wake({
       id: `setup-review-${now}`, severity: d.cfg.reviewSeverity,
-      text: `Setup review (${describeCadence(d.cfg.review)}): ${live.length} live or open: ${list}. Research each one and write a fresh setup_read (verdict, bias, confidence, size_mult, thesis; annotations for the detail), and submit new setups worth watching.`,
+      text: `Setup review (${describeCadence(d.cfg.review)}): ${live.length} live or open: ${list}. Research each one and write a fresh setup_read (verdict, bias, thesis, evidence; annotations for the detail), and submit new setups worth watching.`,
       detail: { type: "setup_review", setups: live.map((x) => x.id) },
     });
     if (ok) {

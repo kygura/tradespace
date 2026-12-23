@@ -4,11 +4,9 @@
 // per setup and side, per coin group, for against_consensus true vs false and for forced triggers vs none, over the
 // last 30 and 90 days. A group under CAL_MIN_CLUSTERS UTC days is insufficient. Desk setups with a p_target and a final
 // grade (src/desk/grade.ts: first take-profit vs stop) are scored the same way in their own desk_setup groups
-// (setup:long, setup:short), apart from the verdict groups and the scales.
+// (setup:long, setup:short), apart from the verdict groups.
 //
-// calibrationScale shrinks size, never grows it: 1 when the data is insufficient or the setup's Brier is no worse than
-// its base rate's, else lower by how much worse, floored at CAL_SCALE_MIN. The desk passes it through the decider's
-// risk_scale as min(read.size_mult, calibrationScale), and a routine take's risk the same way.
+// A report to read, nothing more: p_target is the model's guess, so no gate and no size reads it or this.
 import type { Fetch } from "../http.ts";
 import { MAJORS } from "../journal/firms.ts";
 import type { Kv } from "../journal/store.ts";
@@ -23,9 +21,6 @@ export type CalWindow = (typeof CAL_WINDOWS)[number];
 /** A group needs this many UTC-day clusters before it says anything. */
 export const CAL_MIN_CLUSTERS = 30;
 export const CAL_BUCKETS = 5;
-export const CAL_SCALE_MIN = 0.25;
-/** The window calibrationScale reads. */
-export const CAL_SCALE_WINDOW: CalWindow = 90;
 
 export type CalRow = {
   atMs: number; setup: string; side: Side; coin: string; p: number; y: 0 | 1; against: boolean | null; forced: boolean;
@@ -64,8 +59,6 @@ export type CalibrationReport = {
   windows: Array<{ days: CalWindow; since: string; n: number; groups: CalGroup[] }>;
   /** Why verdicts in the longest window did not count. */
   excluded: CalExcluded;
-  /** calibrationScale per setup and side with any data in the scale window. */
-  scales: Array<{ setup: string; side: Side; scale: number; why: string }>;
   /** Coins whose candles could not be read: their verdicts are ungraded. */
   failed?: Record<string, string>;
 };
@@ -106,7 +99,7 @@ export function calStats(rows: readonly CalRow[], minClusters = CAL_MIN_CLUSTERS
   return { n, clusters, insufficient: clusters < minClusters, brier: round(brier), baseRate: round(baseRate), brierBase: round(brierBase), skill: brierBase > 0 ? round(1 - brier / brierBase) : null, reliability };
 }
 
-// The verdict groups read verdict rows only, so the scales (and calibrationScale) stay on verdicts; desk setups have their
+// The verdict groups read verdict rows only; desk setups have their
 // own group per side.
 const verdict = (f: (r: CalRow) => string | null) => (r: CalRow) => (r.from === "setup" ? null : f(r));
 const keyOf: Record<CalBy, (r: CalRow) => string | null> = {
@@ -142,27 +135,6 @@ export function calGroups(rows: readonly CalRow[], minClusters = CAL_MIN_CLUSTER
   });
 }
 
-/** The size scale for a setup and side from its group in the scale window, in [CAL_SCALE_MIN, 1]. Pure. */
-export function scaleOf(g: CalStats | null | undefined): { scale: number; why: string } {
-  if (!g || g.insufficient || g.brier == null || g.brierBase == null) return { scale: 1, why: g ? `insufficient: ${g.clusters} day clusters` : "no scored verdicts" };
-  if (g.brier <= g.brierBase) return { scale: 1, why: `Brier ${g.brier} no worse than the base rate's ${g.brierBase}` };
-  const worse = (g.brier - g.brierBase) / Math.max(g.brierBase, 0.01);
-  const scale = round(Math.max(CAL_SCALE_MIN, Math.min(1, 1 - worse)), 2);
-  return { scale, why: `Brier ${g.brier} worse than the base rate's ${g.brierBase} by ${Math.round(worse * 100)}%` };
-}
-
-/** calibrationScale(setup, side) over a report: the setup-and-side group of the scale window; when that group is
- * missing or insufficient (a manual setup whose tags no verdict carries, or a setup with no tags at all, setup ""),
- * the side group, so every setup is scaled by the data there is. Pure. */
-export function calibrationScaleOf(report: Pick<CalibrationReport, "windows">, setup: string, side: Side): { scale: number; why: string; group: string } {
-  const w = report.windows.find((x) => x.days === CAL_SCALE_WINDOW);
-  const own = setup ? w?.groups.find((g) => g.by === "setup_side" && g.group === setupSide(setup, side)) : undefined;
-  if (own && !own.insufficient) return { ...scaleOf(own), group: setupSide(setup, side) };
-  const bySide = w?.groups.find((g) => g.by === "side" && g.group === side);
-  return { ...scaleOf(bySide), group: `${side} (all setups)` };
-}
-export const calibrationScale = (report: Pick<CalibrationReport, "windows">, setup: string, side: Side): number => calibrationScaleOf(report, setup, side).scale;
-
 /** The report from scored rows. Pure. */
 export function calibrationReport(rows: readonly CalRow[], excluded: CalExcluded, now: number, minClusters = CAL_MIN_CLUSTERS): CalibrationReport {
   const windows = CAL_WINDOWS.map((days) => {
@@ -170,12 +142,7 @@ export function calibrationReport(rows: readonly CalRow[], excluded: CalExcluded
     const xs = rows.filter((r) => r.atMs >= since && r.atMs <= now);
     return { days, since: new Date(since).toISOString(), n: xs.filter((r) => r.from !== "setup").length, groups: calGroups(xs, minClusters) };
   });
-  const w = windows.find((x) => x.days === CAL_SCALE_WINDOW)!;
-  const scales = w.groups.filter((g) => g.by === "setup_side").map((g) => {
-    const [setup, side] = g.group.split(" ") as [string, Side];
-    return { setup, side, ...scaleOf(g) };
-  });
-  return { at: new Date(now).toISOString(), minClusters, windows, excluded, scales };
+  return { at: new Date(now).toISOString(), minClusters, windows, excluded };
 }
 
 /** GET /api/v1/calibration (tool `calibration`): the verdicts of the last 90 days graded on Hyperliquid 1h candles,
@@ -189,26 +156,4 @@ export async function readCalibration(kv: Kv, opts: { now?: number; fetch?: Fetc
   const r = calibrationReport([...rows, ...setups], excluded, now);
   if (view.failed) r.failed = view.failed;
   return r;
-}
-
-export const CAL_CACHE_MS = 15 * 60_000;
-
-/** calibrationScale for the desk, the report read at most every CAL_CACHE_MS. A failed read scales nothing (1) and
- * says why in `note`, so missing evidence is never punished. */
-export function calibrationScaler(kv: Kv, opts: { now?: () => number; fetch?: Fetch; candles?: Candles } = {}) {
-  let hit: { at: number; report: CalibrationReport } | null = null;
-  const now = opts.now ?? Date.now;
-  return async (setups: readonly string[], side: Side): Promise<{ scale: number; note: string }> => {
-    const t = now();
-    try {
-      if (!hit || t - hit.at > CAL_CACHE_MS) hit = { at: t, report: await readCalibration(kv, { now: t, fetch: opts.fetch, candles: opts.candles }) };
-    } catch (e) {
-      return { scale: 1, note: `calibration not read (${String((e as Error).message).slice(0, 120)}); size unchanged` };
-    }
-    // An untagged setup reads the side group (calibrationScaleOf).
-    const each = (setups.length ? setups : [""]).map((s) => calibrationScaleOf(hit!.report, s, side));
-    // The lowest scale; on a tie the setup's own group names it, not the side fallback.
-    const low = each.reduce((a, b) => (b.scale < a.scale || (b.scale === a.scale && a.group.endsWith("(all setups)")) ? b : a));
-    return { scale: low.scale, note: low.scale < 1 ? `calibration scale ${low.scale} for ${low.group}` : "" };
-  };
 }

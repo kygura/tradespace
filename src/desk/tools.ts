@@ -149,7 +149,12 @@ function makeTicket(accountId: string, intent: Intent, now: number, ttlMin: numb
 
 const line = (a: DeskAccount, res: BrokerResult) => `${a.id}: ${res.status} ${res.detail}`;
 
-export interface OpenIn { coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; reason: string; setup?: string; /** the chart the setup is read and its stop drawn on: the stop is measured against its ATR; absent: the 1h ATR */ timeframe?: Timeframe; expiryMin?: number; accounts?: string[]; trigger?: string; invalidation?: string; ladder?: { price: number; qtyFrac: number }[]; riskScale?: number; /** the level the limit waits at, when the setup waits for one */ level?: number; /** a limit at the current price: `entry` is not used */ atPrice?: boolean; breakevenAt?: number; mode?: "level" | "chase"; /** a chase re-price: skips the level anchoring */ chaseOf?: string; /** a chase re-price: folded into its order ids so it is not mistaken for a repeat of the withdrawn order */ idSalt?: string; /** filled with the ids of the tickets sent */ sentIds?: string[]; /** filled with every own order a Propr account took, for a chase to withdraw by id */ sentOrders?: Array<{ accountId: string; orderIds: string[] }>; /** a cap on the risk per account (a setup's own maxRiskPct): the engine only ever sizes under it */ riskCap?: { pct?: number; usd?: number }; /** holds every account's stored mode to this (auto becomes approve): the inbox's "auto without a fresh read" */ maxMode?: AccountMode }
+/** What may open a trade: one of the owner's own setups, or a conjecture code has checked (src/desk/conjecture.ts). A radar idea,
+ * a take verdict on a signal and the API decider's own proposal carry no origin: they are sized and logged, never sent. */
+export type OpenOrigin = "setup" | "conjecture";
+const mayOpen = (x: Pick<OpenIn, "origin">) => x.origin === "setup" || x.origin === "conjecture";
+
+export interface OpenIn { /** what the trade rests on; absent: a raw signal or the model's own idea, held to dry */ origin?: OpenOrigin; coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; reason: string; setup?: string; /** the chart the setup is read and its stop drawn on: the stop is measured against its ATR; absent: the 1h ATR */ timeframe?: Timeframe; expiryMin?: number; accounts?: string[]; trigger?: string; invalidation?: string; ladder?: { price: number; qtyFrac: number }[]; riskScale?: number; /** the level the limit waits at, when the setup waits for one */ level?: number; /** a limit at the current price: `entry` is not used */ atPrice?: boolean; breakevenAt?: number; mode?: "level" | "chase"; /** a chase re-price: skips the level anchoring */ chaseOf?: string; /** a chase re-price: folded into its order ids so it is not mistaken for a repeat of the withdrawn order */ idSalt?: string; /** filled with the ids of the tickets sent */ sentIds?: string[]; /** filled with every own order a Propr account took, for a chase to withdraw by id */ sentOrders?: Array<{ accountId: string; orderIds: string[] }>; /** a cap on the risk per account (a setup's own maxRiskPct): the engine only ever sizes under it */ riskCap?: { pct?: number; usd?: number }; /** holds every account's stored mode to this (auto becomes approve): the inbox's "auto without a fresh read" */ maxMode?: AccountMode }
 
 const SENT = new Set(["placed", "ticketed", "proposed"]);
 
@@ -167,6 +172,7 @@ function marginNeed(o: AccountOutcome): number {
 /** One entry idea to the engine: the desk's judgement first, then one Intent per confidence rung on every eligible
  * account (or `accounts`), sized and sent by the engine as each account's stored mode says. */
 export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
+  if (!mayOpen(x)) x = { ...x, maxMode: "dry" };
   const coin = x.coin.trim().toUpperCase();
   const now = ctx.now();
   const logged: SetupEntry[] = [];
@@ -286,7 +292,7 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   if (chase && sent) {
     const c = ctx.chaseCfg!;
     if (ctx.dry || !ctx.chases) out.push(`chase: limit at the touch ${entry}; live, it would re-price every poll until filled, ${c.maxPct}% from here or ${c.maxMin}m (dry: not re-priced)`);
-    else ctx.chases.add({ id: sentIds[0] ?? `chase-${coin}-${now}`, coin, side: x.side, stop: x.stop, targets: x.targets, reason: x.reason, ...(x.timeframe ? { timeframe: x.timeframe } : {}), firstPx: entry, startedAt: now, ticketIds: sentIds, px: entry, ...(sentOrders.length ? { orders: sentOrders } : {}) });
+    else ctx.chases.add({ id: sentIds[0] ?? `chase-${coin}-${now}`, coin, side: x.side, stop: x.stop, targets: x.targets, reason: x.reason, ...(x.origin ? { origin: x.origin } : {}), ...(x.timeframe ? { timeframe: x.timeframe } : {}), firstPx: entry, startedAt: now, ticketIds: sentIds, px: entry, ...(sentOrders.length ? { orders: sentOrders } : {}) });
   }
   ctx.journal(`PROPOSE ${x.side} ${coin} ${orderType} ${r(entry)} stop ${x.stop} tp ${x.targets.join("/")}: ${out.join(" || ")}`);
   await flush();

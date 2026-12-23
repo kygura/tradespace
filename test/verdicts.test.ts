@@ -165,9 +165,8 @@ describe("kill side and the ack schema", () => {
     refuse({ ids: ["a"], verdicts: { a: v({ verdict: "maybe" }) } }, /verdicts\.a\.verdict/);
     refuse({ ids: ["a"], verdicts: { a: v({ kill: undefined }) } }, /verdicts\.a\.kill: required for take and watch/);
     refuse({ ids: ["a"], verdicts: { a: v({ verdict: "watch", kill: undefined }) } }, /verdicts\.a\.kill/);
-    // p_target is required on take and watch (verdict version 3), so calibration has a number to grade on every one.
-    refuse({ ids: ["a"], verdicts: { a: v({ p_target: undefined }) } }, /verdicts\.a\.p_target: required for take and watch/);
-    refuse({ ids: ["a"], verdicts: { a: v({ verdict: "watch", p_target: undefined }) } }, /verdicts\.a\.p_target/);
+    // p_target is optional: the model's guess, kept for the calibration report only.
+    expect(parseAck({ ids: ["a"], verdicts: { a: v({ p_target: undefined }) } }).verdicts!.a!.verdict).toBe("take");
     expect(parseAck({ ids: ["a"], verdicts: { a: v({ verdict: "pass", kill: undefined, target: undefined, p_target: undefined }) } }).verdicts!.a!.verdict).toBe("pass");
     refuse({ ids: ["a"], verdicts: { a: v({ kill: -1 }) } }, /verdicts\.a\.kill/);
     refuse({ ids: ["a"], verdicts: { a: v({ reason: "two\nlines" }) } }, /verdicts\.a\.reason/);
@@ -282,38 +281,17 @@ describe("ack with verdicts", () => {
     expect([by.get(a), by.get(b), by.get(c), by.get(sol)]).toEqual(["take", "watch", "take", "watch"]);
   });
 
-  test("the odds test: a take whose p_target does not beat its own R:R's break-even is a watch, listed with the figures; a likely 1.8 to 1 stands", async () => {
+  test("p_target changes no verdict: a long shot and a missing one both stand on the code gates; a take without a target does not", async () => {
     const kv = new MemoryKv();
-    await queued(kv, [event("ETH", S1), event("SOL", S1), event("BTC", S1), event("HYPE", S1)]);
-    await seedMap(kv, NOW, Object.fromEntries(["ETH", "SOL", "BTC", "HYPE"].map((c) => [c, flowAt(c, NOW)])));
-    const [eth, sol, btc, hype] = [sid("ETH", S1), sid("SOL", S1), sid("BTC", S1), sid("HYPE", S1)];
-    const at100 = { ...take, kill: 95 };
-    const r = await ackSignalIds(kv, { ids: [eth, sol, btc, hype], verdicts: {
-      [eth]: { ...at100, target: 109, p_target: 0.5 }, // 1.8 to 1 and likely
-      [sol]: { ...at100, target: 115, p_target: 0.2 }, // 3 to 1 and a long shot
-      [btc]: { ...at100, side: "short", kill: 105, target: 85, p_target: 0.2 }, // the same trade short
-      [hype]: { ...at100, target: undefined },
-    } }, NOW, { fetch: fakeHl({ ETH: 100, SOL: 100, BTC: 100, HYPE: 100 }) });
-    expect(r.acked.length).toBe(4);
-    expect(r.downgraded!.map((x) => x.id)).toEqual([sol, btc, hype]);
-    expect(r.downgraded![0]!.reason).toMatch(/^p_target 0\.2 does not beat the break-even odds 0\.2\d+ of its R:R 2\.\d+ after fees/);
-    expect(r.downgraded![1]!.reason).toMatch(/^p_target 0\.2 does not beat/);
-    expect(r.downgraded![2]!.reason).toContain("no target");
+    await queued(kv, [event("ETH", S1), event("SOL", S1), event("HYPE", S1)]);
+    await seedMap(kv, NOW, Object.fromEntries(["ETH", "SOL", "HYPE"].map((c) => [c, flowAt(c, NOW)])));
+    const [eth, sol, hype] = [sid("ETH", S1), sid("SOL", S1), sid("HYPE", S1)];
+    const at100 = { ...take, kill: 95, target: 109 };
+    const r = await ackSignalIds(kv, { ids: [eth, sol, hype], verdicts: { [eth]: { ...at100, p_target: 0.05 }, [sol]: { ...at100, p_target: undefined }, [hype]: { ...at100, target: undefined } } }, NOW, { fetch: fakeHl({ ETH: 100, SOL: 100, HYPE: 100 }) });
+    expect(r.downgraded!.map((x) => x.id)).toEqual([hype]);
     const by = new Map((await readVerdicts(kv)).items.map((x) => [x.id, x]));
-    expect(by.get(eth)).toMatchObject({ verdict: "take", gate: { ok: true } });
-    expect(by.get(sol)).toMatchObject({ verdict: "watch", requested: "take", pTarget: 0.2, gate: { ok: false } });
-    expect((await readQueue(kv)).queue.items.find((x) => x.id === sol)!.verdict).toBe("watch");
-  });
-
-  test("the odds test touches takes only, and a take it turned into a watch does not count as standing", async () => {
-    const kv = new MemoryKv();
-    const S2 = "2026-11-29T19:30:20.000Z", S3 = "2026-11-29T19:40:20.000Z";
-    await queued(kv, [event("ETH", S1), event("ETH", S2, { kind: "level_sweep" }), event("ETH", S3, { kind: "liq_burst" })]);
-    await seedMap(kv, NOW, { ETH: flowAt("ETH", NOW) });
-    const [a, b, c] = [sid("ETH", S1), sid("ETH", S2, "level_sweep"), sid("ETH", S3, "liq_burst")];
-    const r = await ackSignalIds(kv, { ids: [a, b, c], verdicts: { [a]: { ...take, p_target: 0.05 }, [b]: take, [c]: { ...take, verdict: "watch", p_target: 0.05 } } }, NOW, { fetch: fakeHl({ ETH: 3000 }) });
-    expect(r.downgraded!.map((x) => x.id)).toEqual([a]);
-    expect((await readVerdicts(kv)).items.find((x) => x.id === b)!.verdict).toBe("take");
+    expect(by.get(eth)).toMatchObject({ verdict: "take", pTarget: 0.05 });
+    expect(by.get(sol)).toMatchObject({ verdict: "take", pTarget: null });
   });
 
   test("a verdict's timeframe is recorded when given; an unknown one is refused by name", async () => {

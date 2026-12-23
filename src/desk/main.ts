@@ -17,7 +17,6 @@ import type { Narrative } from "../watch/narratives.ts";
 import type { Kv } from "../journal/store.ts";
 import { deskStore } from "./store.ts";
 import { readVerdicts, VERDICT_TAKES_KEY } from "../verdicts/record.ts";
-import { calibrationScaler } from "../verdicts/calibration.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 import { freshTakes, takeIntent, verdictKey } from "./verdicts.ts";
 import { gateFor, manage, proposeOpen } from "./tools.ts";
@@ -42,7 +41,6 @@ import { latestReport, newerSource, reportEarlyKey, reportView, REPORTS_DIR, typ
 import { chainEveryMin, chainText, readChain, type ChainDoc } from "../chain/index.ts";
 import { discoverPropr, mergePropr, proprReader, type ProprReader } from "./propr-accounts.ts";
 import { writeRoster } from "./roster.ts";
-import { oddsGate } from "./edge.ts";
 import type { DeskCtx, Market, Radar, RadarSignal } from "./tools.ts";
 import type { AlertSink, DeskAccount } from "./types.ts";
 import { scrub } from "../exec/propr.ts";
@@ -291,15 +289,8 @@ export function queueWake(kv: Kv | null, now: () => number = Date.now) {
   };
 }
 
-const scalers = new WeakMap<Kv, ReturnType<typeof calibrationScaler>>();
-/** One calibration scaler per store, so its 15-minute report cache is shared by the inbox and the routine's takes. */
-function scalerFor(kv: Kv, now: () => number) {
-  let f = scalers.get(kv);
-  if (!f) scalers.set(kv, (f = calibrationScaler(kv, { now })));
-  return f;
-}
-
-/** Routine mode: each fresh take verdict goes through proposeOpen (the desk's checks, then the engine sizes it per account). One
+/** Routine mode: each fresh take verdict goes through proposeOpen as a dry record (the desk's checks, then the engine sizes it per
+ * account): a take on a signal opens nothing, only a conjecture or one of the owner's setups can (mayOpen in tools.ts). One
  * handled take is marked seen, so a restart never tickets it twice. */
 export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" | "inspect"> & { env?: Record<string, string | undefined> }): Promise<string[]> {
   if (!d.kv || d.cfg.decider !== "routine") return [];
@@ -309,7 +300,6 @@ export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" |
   if (!d.inspect && skipped.length) d.spend.markSeen(skipped.map((x) => verdictKey(x)));
   if (take.length) {
     const mids = await d.ctx.market.mids();
-    const cal = scalerFor(d.kv, d.ctx.now);
     // The crowded-side gate again at ticket time, on the map as it stands now (src/gates.ts).
     const map = await readForcedMap(d.kv).catch(() => null);
     const maxAge = tfEnv(d.env ?? {}, ["FORCED_MAX_AGE"], FORCED_MAX_AGE_DEFAULT_MIN, 15, 1440);
@@ -321,19 +311,8 @@ export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" |
         continue;
       }
       const oin = takeIntent(v, mids[v.coin]);
-      // The odds test again, on the entry that would go in (src/desk/edge.ts).
-      const odds = oddsGate({ side: v.side, entry: oin.entry!, stop: v.kill!, target: v.target, p: v.pTarget });
-      if (!odds.ok) {
-        out.push(`take ${v.id} not ticketed: code: ${odds.reason}`);
-        if (!d.inspect) d.spend.markSeen([verdictKey(v)]);
-        continue;
-      }
-      // calibrationScale (src/verdicts/calibration.ts) shrinks the take's risk when this kind and side's p_target has
-      // been worse than its base rate; never above 1
-      const c = await cal([v.kind], v.side).catch(() => ({ scale: 1, note: "" }));
-      if (c.scale < 1) oin.riskScale = Math.max(0.1, c.scale);
       const r = await proposeOpen(d.ctx, oin);
-      out.push(`routine take ${v.coin} ${v.side} (${v.id})${c.note ? ` [${c.note}]` : ""}: ${r}`);
+      out.push(`routine take ${v.coin} ${v.side} (${v.id}): ${r}`);
       if (!d.inspect) d.spend.markSeen([verdictKey(v)]);
     }
   }
@@ -421,7 +400,6 @@ export function inboxDeps(d: Pick<Desk, "env" | "kv" | "ctx" | "sinks" | "dry" |
       perp: hlPerp(d.ctx.now),
       range: hlRange(),
       forced: forcedFromKv(kv),
-      calibration: scalerFor(kv, d.ctx.now),
       inspect: d.inspect,
       logPreviews: d.dry,
     },
@@ -482,7 +460,7 @@ export async function runPlans(d: Pick<Desk, "ctx" | "inspect">, mids: Record<st
         const ids: string[] = [];
         const orders: Array<{ accountId: string; orderIds: string[] }> = [];
         const accounts = [...new Set([...states.flatMap((s) => s.pending.filter((t) => j.ticketIds.includes(t.id)).map(() => s.accountId)), ...(j.orders ?? []).map((o) => o.accountId)])];
-        await proposeOpen(ctx, { coin: j.coin, side: j.side, orderType: "limit", entry, stop: j.stop, targets: j.targets, reason: `${j.reason} (chase re-price)`, setup: "chase", ...(j.timeframe ? { timeframe: j.timeframe } : {}), accounts, mode: "chase", chaseOf: j.id, idSalt: `${j.id}#${(j.n ?? 0) + 1}`, sentIds: ids, sentOrders: orders, expiryMin: 30 });
+        await proposeOpen(ctx, { ...(j.origin ? { origin: j.origin } : {}), coin: j.coin, side: j.side, orderType: "limit", entry, stop: j.stop, targets: j.targets, reason: `${j.reason} (chase re-price)`, setup: "chase", ...(j.timeframe ? { timeframe: j.timeframe } : {}), accounts, mode: "chase", chaseOf: j.id, idSalt: `${j.id}#${(j.n ?? 0) + 1}`, sentIds: ids, sentOrders: orders, expiryMin: 30 });
         return { ticketIds: ids, orders };
       },
       wake: (key, reason, coin) => wakes.push({ tier: "soft", kind: "chase", key, reason, coin }),

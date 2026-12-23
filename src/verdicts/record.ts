@@ -39,7 +39,7 @@ const price = z.number().finite().positive();
 
 /** The read's version: 2 added consensus, against_consensus and p_target (docs/timing-spec.md section 3); 3 adds
  * provenance (the live mark's source, code's crowd read with every reading behind it), the crowded-side gate and
- * p_target required on take and watch. Records without `v` are version 1 and read the same, the new fields null. */
+ * p_target on take and watch. Records without `v` are version 1 and read the same, the new fields null. */
 export const VERDICT_VERSION = 3;
 
 /** What the crowd is positioned for and the one line that shows it (funding, L/S, OI build, narrative). */
@@ -52,8 +52,9 @@ export const ConsensusSchema = z
 export type Consensus = z.infer<typeof ConsensusSchema>;
 
 /** One verdict as the routine sends it. `kill` (the invalidation price) is required for take and watch; a pass may
- * name one. `target` is optional. Version 2 adds `consensus`, `against_consensus` and `p_target` (the probability the
- * target is touched before the kill within 72h). `timeframe` is the chart the kill is drawn on: the desk measures the
+ * name one. `target` is optional. Version 2 adds `consensus`, `against_consensus` and `p_target` (the model's
+ * own guess that the target is touched before the kill within 72h: optional, recorded for the calibration report, and it
+ * gates and sizes nothing). `timeframe` is the chart the kill is drawn on: the desk measures the
  * stop against that chart's ATR. Unknown fields are refused. */
 export const VerdictSchema = z
   .object({
@@ -70,7 +71,6 @@ export const VerdictSchema = z
   .strict()
   .superRefine((v, ctx) => {
     if (v.verdict !== "pass" && v.kill == null) ctx.addIssue({ code: "custom", path: ["kill"], message: "required for take and watch" });
-    if (v.verdict !== "pass" && v.p_target == null) ctx.addIssue({ code: "custom", path: ["p_target"], message: "required for take and watch: a number 0.01 to 0.99, the chance the target is touched before the kill within 72h" });
     if (v.kill != null && v.target != null && (v.side === "long" ? v.target <= v.kill : v.target >= v.kill)) ctx.addIssue({ code: "custom", path: ["target"], message: "on the far side of the kill: above it for a long, below it for a short" });
     const implied = againstOf(v.side, v.consensus);
     if (implied != null && v.against_consensus != null && implied !== v.against_consensus) ctx.addIssue({ code: "custom", path: ["against_consensus"], message: `contradicts consensus.side ${v.consensus!.side} for a ${v.side}` });

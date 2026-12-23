@@ -59,7 +59,7 @@ export type ForcedFlow = {
  * - eventHorizon: how far ahead an expiry or unlock counts as pressure.
  * - crowdedAt: |signed crowding| at which a side counts as trapped.
  * - fundingCrowdApr: |HL funding APR| from which holding the crowded side costs enough to list.
- * - fundingExtremeApr: the APR that reads as fully crowded, and the peak a funding reset is measured from.
+ * - fundingExtremeApr: the APR over (or under) the resting rate that reads as fully crowded, and the peak a funding reset is measured from.
  * - fundingResetFrac: funding back to this share of its peak (or below) is a reset.
  * - oiBuildPct: OI growth (coins, %) over oiBuildWindow that counts as a build.
  * - oiBuildNearAtr: the build counts only while the mark is within this many 1h ATR of the window's extreme.
@@ -153,6 +153,9 @@ const REGIME_LEAN: Record<FlowRegime, number> = {
   range: 0,
 };
 
+/** Hyperliquid's resting funding, 0.00125% an hour, annualized: what a perp pays with no premium either way. */
+export const RESTING_FUNDING_APR = aprFromHourly(0.0000125);
+
 export type ForcedInput = {
   /** This tick's snapshot of the coin (sweeps included; `forced` itself is ignored). */
   snap: Omit<CoinSnapshot, "forced">;
@@ -177,7 +180,8 @@ export function crowdingOf(i: ForcedInput, cfg: ForcedConfig = DEFAULT_FORCED): 
   const at = tickAt(i);
   const parts: Array<{ v: number; w: number; why: string; src: Src }> = [];
   const apr = s.funding.hl;
-  if (Number.isFinite(apr)) parts.push({ v: clamp(apr / cfg.fundingExtremeApr, -1, 1), w: 1, why: `HL funding ${pct(apr)} APR`, src: src("funding APR % (metaAndAssetCtxs)", "hyperliquid", at, apr) });
+  // Measured from the rate Hyperliquid charges when nobody leans: 10.95% APR is a quiet market, not a long crowd.
+  if (Number.isFinite(apr)) parts.push({ v: clamp((apr - RESTING_FUNDING_APR) / cfg.fundingExtremeApr, -1, 1), w: 1, why: `HL funding ${pct(apr)} APR (resting ${pct(RESTING_FUNDING_APR)})`, src: src("funding APR % (metaAndAssetCtxs)", "hyperliquid", at, apr) });
   if (s.crowd) parts.push({ v: clamp((s.crowd.fundingPctile - 0.5) * 2, -1, 1), w: 1, why: `funding at the ${Math.round(s.crowd.fundingPctile * 100)}th pctile of 7d`, src: src(`funding percentile over ${s.crowd.hours.funding}h of hourly settlements (measure.ts crowdOf)`, "hyperliquid", at, s.crowd.fundingPctile) });
   if (s.trap) parts.push({ v: REGIME_LEAN[s.trap.regime], w: 1, why: `flow ${s.trap.regime.replace(/_/g, " ")}`, src: src("flow regime from price, OI, funding, premium and volume over 24h (trap.ts)", "hyperliquid", at, s.trap.regime) });
   // The accounts ratio the watch picked (OKX first, then Binance, then Bybit; collect.ts), Binance's on older snapshots.

@@ -49,7 +49,7 @@ function fixture(o: { states?: LedgerState[]; mids?: Record<string, number>; acc
   return { ctx, sent, lines, states };
 }
 
-const LONG = { coin: "BTC", side: "long" as const, orderType: "limit" as const, entry: 99_500, stop: 98_500, targets: [102_500], reason: "range low reclaim" };
+const LONG = { origin: "setup" as const, coin: "BTC", side: "long" as const, orderType: "limit" as const, entry: 99_500, stop: 98_500, targets: [102_500], reason: "range low reclaim" };
 
 describe("entry checks (the execution engine's, through proposeOpen)", () => {
   const refused = async (over: Record<string, unknown>, mids?: Record<string, number>) => {
