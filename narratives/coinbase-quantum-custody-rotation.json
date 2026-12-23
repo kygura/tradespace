@@ -489,6 +489,11 @@
       "at": "2026-12-23T16:30:00Z",
       "odds": 0.08,
       "note": "16:25Z wire_shock wake: Indian Television headline (AAAI urges advertising agencies to prepare for post-quantum cryptography) is ad-industry advice riding the Dec 2 NSA PQC advisory, not a shock. No new custody or key-break news found. HL BTC 46,824 (+3.4% vs prev day), funding +11% APR. Odds unchanged."
+    },
+    {
+      "at": "2026-12-23T17:05:00Z",
+      "note": "17:00Z wire_shock wake: Bitcoin Magazine headline (House leaders urge financial institutions to move to post-quantum cryptography 'immediately') is policy coverage in the same stream as the NYDFS Dec 3 letter and the FSOC report; no Coinbase custody transfer news. BTC 46,760 (HL), +3.1% 24h; not priced as a shock. Odds unchanged.",
+      "odds": 0.08
     }
   ]
 }
