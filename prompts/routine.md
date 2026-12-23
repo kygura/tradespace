@@ -180,7 +180,6 @@ A conjecture is a trade on BTC or ETH that stands on data code can read, one ste
 
 1. **Priced in**: the crowded side. Code reads it from funding, open interest and the trapped-side map. You do not send it, and the trade has to be on the other side. No crowd, no conjecture.
 2. **Not priced in**: exactly one fact. A figure from the catalogue (holder cost basis, realized losses, long-term holder supply, exchange flows, ETF flows), an event on the calendar, or a sentence code finds word for word on a known publisher's dated page.
-   `mark_vs_sth_pct` (price under what recent buyers paid) cannot carry a short alone. Code looks for the second reason itself: the order at the top of the 12-week range (`range` in the catalogue) that no daily close has broken, or another fact leaning short. With another fact instead of the range top, the short waits for its confirmation on every chart.
 3. **Confirmation**: one price check at a listed level and one flow check that shows the crowd leaving.
 4. **Kill**: a listed level. It is the stop, and it never moves away.
 

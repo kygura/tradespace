@@ -73,7 +73,7 @@ function propose(c: Catalog, tf: ConjectureTf): { side: Side; j: Extract<ReturnT
   return "no kill between 1 ATR and the stop cap";
 }
 
-interface Trade { plan: "A" | "B"; tf: ConjectureTf; side: Side; written: string; mark: number; crowd: string; fact: string; second?: string; zone: string; confirm: string; kill: string; entry: number; stop: number; moves: number; end: string; filled?: string; out?: string; exit?: number; confirmedFirst?: boolean; confirmedAfter?: string; peakR?: number; worstR?: number; grossR?: number; R?: number }
+interface Trade { plan: "A" | "B"; tf: ConjectureTf; side: Side; written: string; mark: number; crowd: string; fact: string; zone: string; confirm: string; kill: string; entry: number; stop: number; moves: number; end: string; filled?: string; out?: string; exit?: number; confirmedFirst?: boolean; confirmedAfter?: string; peakR?: number; worstR?: number; grossR?: number; R?: number }
 function run(plan: "A" | "B", tf: ConjectureTf): { trades: Trade[]; none: Record<string, number> } {
   const trades: Trade[] = [], none: Record<string, number> = {};
   const n = X.hours.length;
@@ -81,16 +81,15 @@ function run(plan: "A" | "B", tf: ConjectureTf): { trades: Trade[]; none: Record
     const p = propose(cats[i]!, tf);
     if (typeof p === "string") { none[p] = (none[p] ?? 0) + 1; i++; continue; }
     const { side, j } = p, c = j.conjecture, long = side === "long", s = long ? 1 : -1;
-    const T: Trade = { plan, tf, side, written: iso(X.hours[i]![0]).slice(0, 16), mark: X.hours[i]![1], crowd: c.pricedIn.crowd, fact: c.fact.kind === "series" ? `${c.fact.id} ${c.fact.value} (${c.fact.asOf.slice(0, 10)})` : "", ...(c.second ? { second: c.second.kind === "range_top" ? `range top ${r2(c.second.px)}` : `${c.second.id} ${c.second.value}` } : {}), zone: `${c.zone.id} ${r2(c.zone.px)}`, confirm: `${c.confirm.levelId} ${r2(c.confirm.px)}`, kill: `${c.kill.id} ${r2(c.kill.px)}`, entry: r2(j.entry), stop: r2(j.stop), moves: 0, end: "expired" };
+    const T: Trade = { plan, tf, side, written: iso(X.hours[i]![0]).slice(0, 16), mark: X.hours[i]![1], crowd: c.pricedIn.crowd, fact: c.fact.kind === "series" ? `${c.fact.id} ${c.fact.value} (${c.fact.asOf.slice(0, 10)})` : "", zone: `${c.zone.id} ${r2(c.zone.px)}`, confirm: `${c.confirm.levelId} ${r2(c.confirm.px)}`, kill: `${c.kill.id} ${r2(c.kill.px)}`, entry: r2(j.entry), stop: r2(j.stop), moves: 0, end: "expired" };
     trades.push(T);
     const meets = (k: number) => { const [, m, , oi] = X.hours[k]!; return k >= 4 && s * (m - c.confirm.px) > 0 && oi != null && oi <= -1 && s * (m - X.hours[k - 4]![1]) > 0; };
-    const early = plan === "B" && c.rest; // a short that leans on a second fact waits even in B
-    let entry = j.entry, resting = early, unmet = !meets(i), k = i, fill = -1;
+    let entry = j.entry, resting = plan === "B", unmet = !meets(i), k = i, fill = -1;
     for (k = i; k < n - 1; k++) {
       const now = X.hours[k]![0], bar = bars[bars.findIndex((b) => b.t === now)];
       if (now - X.hours[i]![0] >= j.expiresH * H) break;
-      if (k > i || !early) {
-        const u = restingUpkeep(early ? c : { ...c, rest: false }, side, early ? entry : resting ? entry : X.hours[k]![1], cats[k]!);
+      if (k > i || plan === "A") {
+        const u = restingUpkeep(plan === "B" ? c : { ...c, rest: false }, side, plan === "B" ? entry : X.hours[k]![1], cats[k]!);
         if (u.act === "cancel") { T.end = `cancelled: ${u.why}`; break; }
         if (u.act === "move") { entry = u.entry; T.moves++; c.zone = { ...c.zone, px: u.entry, asOf: u.zoneAsOf }; }
       }

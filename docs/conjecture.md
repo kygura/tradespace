@@ -23,7 +23,7 @@ There is no field for a probability, a confidence, a size or a typed price. An u
 | Chart | Order | Farthest from price | Widest stop | Rests for |
 | --- | --- | --- | --- | --- |
 | 4h | waits for the confirmation, then a limit at the level that confirmed; needs a target | | 8% | 3 days, up to 7 |
-| 1d | limit rests at the zone at once (one kind of short waits, below) | 10% | 8% | 7 days, up to 14 |
+| 1d | limit rests at the zone at once | 10% | 8% | 7 days, up to 14 |
 | 1w | limit rests at the zone at once | 20% | 25% | 14 days, up to 30 |
 
 ## Which side each fact speaks for
@@ -40,18 +40,8 @@ refused.
 | `mark_vs_sth_pct` | | under what recent buyers paid (-0.5%) |
 | `etf_flow_7d`, last 5 trading days | inflow | outflow |
 
-`mark_vs_sth_pct` stays on for as long as price is under recent buyers' cost: 69% of the hours last summer. So it cannot
-carry a short alone (the owner, 23 Dec 2026). Code looks for a second reason itself and stamps it (`readSecond`):
-
-- **The top of the range.** The order sits within 1 daily ATR of the 12-week high, or above it, and no daily close has
-  broken that high. "You should be short at the top of the range until proven otherwise": a daily close above it is the
-  proof, and it stands until a daily close back under. A daily or weekly short may rest here ahead of its confirmation.
-- **Another catalogue fact leaning short.** "Other than that, it needs good timing": this short waits for its level and flow
-  to confirm on every chart, then rests at the level that confirmed.
-
-When the second reason goes, a resting order is cancelled; on an open trade the owner gets a ping. The range top is a
-reason, never a trade: the crowd, the zone, the confirmation and the kill are still required. The 1 ATR and the daily close
-are choices made here, not the owner's words.
+`mark_vs_sth_pct` stays on for as long as price is under recent buyers' cost. It was on for most of the summer, so it
+filters less than the others.
 
 ## After it is accepted
 

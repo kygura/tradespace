@@ -21,7 +21,7 @@ import type { Kv } from "../journal/store.ts";
 import { toLivePositions, type LivePosition } from "../journal/propr-sync.ts";
 import { submitReduce } from "../orders/send.ts";
 import { TF_HOURS } from "../timeframe.ts";
-import { crowdFlipped, factGone, restingUpkeep, secondGone, TF_RULES, topZone, trailedStop, type Catalog, type Conjecture, type ConjectureLive, type LiveAccount } from "./conjecture.ts";
+import { crowdFlipped, factGone, restingUpkeep, TF_RULES, topZone, trailedStop, type Catalog, type Conjecture, type ConjectureLive, type LiveAccount } from "./conjecture.ts";
 import { withLive } from "./conjecture-store.ts";
 import { changeInbox, freshRead, modeOf, readInboxIfMoved, withEvent, type ManualSetup } from "./inbox.ts";
 import { qtyDecimals } from "./risk.ts";
@@ -433,7 +433,7 @@ async function open(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
 
   const cat = await d.catalog(s.coin, mark);
   const top = c.exit.kind === "owner" ? topZone(s.side, live.entry, s.stop, cat) : null;
-  const gone = factGone(c.fact, s.side, cat) ?? secondGone(c.second, s.side, live.entry, cat);
+  const gone = factGone(c.fact, s.side, cat);
   const news: Array<[string, string, string]> = [];
   if (s.timingState?.state === "triggered" && !live.confirmedAt) news.push(["confirmed", `${s.coin} ${s.side} confirmed`, `${s.timingState.reason}. Entry ${r2(live.entry)}, now ${inR(mark)}R.`]);
   if (crowdFlipped(s.side, cat, d.forcedMaxAgeMin)) news.push(["crowd", `${s.coin}: the crowd is ${s.side} now`, `The trade is with the crowd at ${inR(mark)}R. Nothing is sold for you; the stop is ${live.stop}.`]);
