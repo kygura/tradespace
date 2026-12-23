@@ -1,0 +1,10 @@
+m_cbprem sign +1 4h: n=6165 (3043 long) weeks=78 net -12.1bp gross +1.9bp win 45% ci95 [-16,-8] random -14.1bp p95 -10.8 beats 83.4%
+   by coin bp: {'ADA': -10, 'AVAX': -3, 'BNB': -16, 'BTC': -5, 'DOGE': -16, 'ETH': -2, 'HYPE': -79, 'LINK': -8, 'LTC': -22, 'SOL': -15, 'XRP': -21, 'ZEC': -6} long/short bp {-1: -14, 1: -9}
+m_forced sign -1 24h: n=920 (655 long) weeks=76 net -22.6bp gross -8.6bp win 50% ci95 [-56,+10] random -15.7bp p95 +7.2 beats 31.1%
+   by coin bp: {'ADA': 49, 'AVAX': -22, 'BNB': -6, 'BTC': -16, 'DOGE': -60, 'ETH': -36, 'HYPE': 34, 'LINK': -37, 'LTC': 16, 'SOL': -18, 'XRP': -20, 'ZEC': -140} long/short bp {-1.0: -111, 1.0: 13}
+m_depthimb sign -1 24h: n=3401 (1727 long) weeks=78 net -6.2bp gross +7.8bp win 48% ci95 [-23,+10] random -12.6bp p95 -0.3 beats 82.4%
+   by coin bp: {'ADA': 12, 'AVAX': -11, 'BNB': -11, 'BTC': -2, 'DOGE': -24, 'ETH': -1, 'HYPE': -12, 'LINK': -41, 'LTC': -26, 'SOL': -18, 'XRP': 7, 'ZEC': 54} long/short bp {-1: 1, 1: -13}
+m_impact sign +1 24h: n=1679 (834 long) weeks=78 net -34.1bp gross -20.1bp win 48% ci95 [-68,-2] random -46.6bp p95 -30.4 beats 89.7%
+   by coin bp: {'ADA': -8, 'AVAX': -53, 'BNB': -12, 'BTC': -12, 'DOGE': -48, 'ETH': -10, 'HYPE': -35, 'LINK': -34, 'LTC': 9, 'SOL': -37, 'XRP': -49, 'ZEC': -129} long/short bp {-1: -52, 1: -15}
+vol ['dvol']: n=25870 base R2 0.482 with 0.484 gain +0.0023 t 0.3
+   by coin: {'BTC': -0.003, 'ETH': 0.008}

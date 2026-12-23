@@ -13,15 +13,20 @@ def cb(p):
     d = pd.DataFrame(json.load(open(f))).drop_duplicates(0).set_index(0).sort_index()
     return pd.Series(d[4].to_numpy(float), index=pd.to_datetime(d.index, unit="s") + pd.Timedelta("1h"))  # close, stamped at bar end
 
+def clean(x):  # the archive's depth feed freezes for days or drops to a stub (BTC bids Oct 10-15 2025): drop both
+    med = x.rolling(8640, min_periods=300).median().shift(1)
+    return x.where(~((x < 0.1 * med) | (x.diff().abs() < 1e-9 * x.abs())))
+
 def one(c):
     D = pd.read_pickle(f"{TAB}/{c}.pkl"); D = D[D.index >= "2022-12-01"]
+    for a in ("bid1", "ask1"): D[a] = clean(D[a])
     hr = lambda x, how: getattr(x.resample("1h", label="right", closed="left"), how)()  # value at t uses bars that opened before t
     r5 = np.log(D.c).diff(); H = pd.DataFrame({"c": hr(D.c, "last"), "q": hr(D.q, "sum")})
     H["rv"] = hr(r5**2, "sum"); H["net"] = 2 * hr(D.tbq, "sum") - H.q
     has = "sq" in D and D.sq.notna().any()
     H["sq"], H["snet"], H["sc"] = (hr(D.sq, "sum"), 2 * hr(D.stbq, "sum") - hr(D.sq, "sum"), hr(D.sc, "last")) if has else (np.nan,) * 3
     H["oi"] = D.oi.ffill(limit=6).reindex(H.index - pd.Timedelta("5min")).to_numpy()  # stamped at or before t-5m
-    for a in ("bid1", "ask1"): H[a] = hr(D[a], "mean")
+    for a in ("bid1", "ask1"): H[a] = hr(D[a], "mean").where(hr(D[a], "count") >= 6)
     r1 = np.log(H.c).diff(); s = r1.rolling(M30, min_periods=MIN).std(); F = pd.DataFrame(index=H.index)
     R = {k: np.log(H.c / H.c.shift(k)) for k in (1, 4, 24, 72)}
     # baseline

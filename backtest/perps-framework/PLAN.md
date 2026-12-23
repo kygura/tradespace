@@ -68,3 +68,11 @@ drop. It goes to the holdout as a fade (-1) over 24h. This was chosen with the s
 two more trials: 35 in all. It also gets a second comparison: the same fade after equally large moves without the OI drop.
 
 Already visible in the search: `cbprem` earns 6 bp gross against a 14 bp cost, so it can at best end as explain only.
+
+## Correction, after the first holdout read
+
+The archive's book-depth feed is broken about 2.5% of the time: frozen for days (mid April 2025, all coins) or one side
+stuck at a stub (BTC bids, Oct 10 to 15 2025). `features.py` now drops 5m depth that is identical to the bar before or under
+a tenth of its 30-day median, and an hour needs 6 good bars. The rule was set from the feed, not from returns. Search and
+holdout are rerun in full, so the holdout has been read twice; the first read's numbers are in git history.
+A real collapse of over 90% in depth is dropped with the broken data, so nothing here speaks to those hours.
