@@ -144,7 +144,7 @@ describe("the routes", () => {
   test("the routine's key lists what needs a reason and writes it; the page reads the counts", async () => {
     const kv = new MemoryKv();
     await kv.setIfVersion(CASES_KEY, 0, { v: 1, at: null, items: [made("A", -1), made("B", 2, { taken: "passed", source: "rules" })] });
-    const app = createApp({ env: { THESIS_AGENT_KEY: KEY }, journal: new Journal(kv) });
+    const app = createApp({ env: { AGENT_KEY: KEY }, journal: new Journal(kv) });
     const call = (path: string, body?: object, key = KEY) => app(new Request(`http://localhost${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) }));
     const due = await (await call("/api/v1/cases?review_due=1")).json();
     expect(due.items.map((c: Case) => c.id)).toEqual(["A"]);

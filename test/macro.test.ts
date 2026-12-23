@@ -447,12 +447,12 @@ describe("GET /api/v1/macro", () => {
     const kv = new MemoryKv();
     const readKey = (await new KeyStore(kv).create("reader", ["journal:read"])).key;
     const { f, calls } = stub();
-    const app = createApp({ env: { THESIS_AGENT_KEY: KEY }, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW.getTime(), fetch: f } });
+    const app = createApp({ env: { AGENT_KEY: KEY }, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW.getTime(), fetch: f } });
     const call = (path: string, key?: string) => app(new Request(`https://desk.example${path}`, { headers: key ? { authorization: `Bearer ${key}` } : {} }));
     return { call, calls, readKey };
   }
 
-  test("THESIS_AGENT_KEY and a journal:read key read it; no key is 401; the second read is cached", async () => {
+  test("AGENT_KEY and a journal:read key read it; no key is 401; the second read is cached", async () => {
     const { call, calls, readKey } = await setup();
     expect((await call("/api/v1/macro")).status).toBe(401);
     const r = await call("/api/v1/macro", KEY);

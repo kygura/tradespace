@@ -15,6 +15,7 @@ import { GoalConflictError } from "../goals/store.ts";
 import type { Candles } from "../verdicts/read.ts";
 import type { GradeCache } from "../desk/grade.ts";
 import { handleMcp } from "./mcp.ts";
+import { ROUTINE_KEY_ID } from "./setup-tools.ts";
 import { TOOLS, toolByName, type Tool } from "./tools.ts";
 
 export type AgentDeps = {
@@ -43,23 +44,25 @@ const safeEqual = (x: string, y: string) => {
 };
 
 /**
- * THESIS_AGENT_KEY: an env-held bearer secret for the research routine, which reads it from the Vercel project at run
+ * AGENT_KEY: an env-held bearer secret for the research routine, which reads it from the Vercel project at run
  * time (the RADAR_READ_KEY pattern) instead of holding a minted tsk_ key. It reaches the three REST thesis routes
  * (list, read, revise; author `agent`), the two signal queue routes (list, ack, the ack's verdicts included) and the read-only
  * macro block (GET /api/v1/macro, public data, no store), the volatility windows (GET /api/v1/windows) and the goals (GET/POST /api/v1/goals...) only:
  * and its keep or close on a trade the Propr guard tightened (POST /api/v1/guard/upkeep/:id; the guard acts on it):
- * never the verdicts read, never close, never MCP, never any other /api/v1 route, never a trade scope. Off when unset or shorter than THESIS_KEY_MIN characters.
+ * never the verdicts read, never close, never MCP, never any other /api/v1 route, never a trade scope. Off when unset or shorter than AGENT_KEY_MIN characters.
  */
-export const THESIS_KEY_MIN = 32;
-const THESIS_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "setups_list", "desk_frames_read", "desk_frame_write", "desk_source_write", "macro_read", "windows_read", "goals_list", "goal_read", "goal_create", "goal_revise", "setups_inbox", "setup_get", "setup_submit", "setup_annotate", "setup_read", "setup_hold", "forced_flow", "sectors_read", "levels_read", "tape_read", "guard_upkeep_verdict", "conjecture_catalog", "conjecture_submit", "conjecture_request", "conjecture_different", "cases_list", "case_review"]);
-/** The /api/v1 prefixes THESIS_AGENT_KEY may reach before its route is parsed; the tool check after parsing is the
- * real gate. Every REST route of a THESIS_KEY_TOOLS tool must sit under one (test/thesis.test.ts checks it). */
-export const THESIS_KEY_PATHS = /^\/api\/v1\/(thesis|signals|setups|frames|inbox|macro|windows|goals|coins|sectors|tape|guard|conjectures|cases)(\/|$)/;
-const THESIS_KEY_VIEW: KeyView = { id: "env:THESIS_AGENT_KEY", name: "THESIS_AGENT_KEY", scopes: ["journal:read", "journal:write"], created_at: "", revoked_at: null };
+export const AGENT_KEY_MIN = 32;
+/** The key's value: AGENT_KEY, else THESIS_AGENT_KEY, its name until Dec 2026, still read where only that one is set. */
+export const agentKey = (env: Record<string, string | undefined>): string | undefined => env.AGENT_KEY?.trim() || env.THESIS_AGENT_KEY?.trim();
+const AGENT_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "setups_list", "desk_frames_read", "desk_frame_write", "desk_source_write", "macro_read", "windows_read", "goals_list", "goal_read", "goal_create", "goal_revise", "setups_inbox", "setup_get", "setup_submit", "setup_annotate", "setup_read", "setup_hold", "forced_flow", "sectors_read", "levels_read", "tape_read", "guard_upkeep_verdict", "conjecture_catalog", "conjecture_submit", "conjecture_request", "conjecture_different", "cases_list", "case_review"]);
+/** The /api/v1 prefixes AGENT_KEY may reach before its route is parsed; the tool check after parsing is the
+ * real gate. Every REST route of an AGENT_KEY_TOOLS tool must sit under one (test/thesis.test.ts checks it). */
+export const AGENT_KEY_PATHS = /^\/api\/v1\/(thesis|signals|setups|frames|inbox|macro|windows|goals|coins|sectors|tape|guard|conjectures|cases)(\/|$)/;
+const AGENT_KEY_VIEW: KeyView = { id: ROUTINE_KEY_ID, name: "AGENT_KEY", scopes: ["journal:read", "journal:write"], created_at: "", revoked_at: null };
 
-function isThesisEnvKey(env: Record<string, string | undefined>, header: string | null): boolean {
-  const want = env.THESIS_AGENT_KEY?.trim();
-  return !!want && want.length >= THESIS_KEY_MIN && safeEqual(header ?? "", `Bearer ${want}`);
+function isAgentEnvKey(env: Record<string, string | undefined>, header: string | null): boolean {
+  const want = agentKey(env);
+  return !!want && want.length >= AGENT_KEY_MIN && safeEqual(header ?? "", `Bearer ${want}`);
 }
 
 /**
@@ -67,21 +70,21 @@ function isThesisEnvKey(env: Record<string, string | undefined>, header: string 
  * the Vercel connector's fetch, which takes a URL and nothing else, because its sandbox's proxy refuses this host.
  * GET /api/v1/inbox?feed=<token> lists the inbox (the setups_inbox tool) and GET /api/v1/frames?feed=<token> reads the
  * desk's HTF and LTF thesis documents (the desk_frames_read tool), both read only, and nothing more: no other route,
- * no other method, no write. The token is an HMAC of THESIS_AGENT_KEY over the UTC hour, so a URL that lands in a log
- * opens those two reads for at most two hours and never reveals the key. Off when THESIS_AGENT_KEY is off.
+ * no other method, no write. The token is an HMAC of AGENT_KEY over the UTC hour, so a URL that lands in a log
+ * opens those two reads for at most two hours and never reveals the key. Off when AGENT_KEY is off.
  */
 export const INBOX_FEED_PARAM = "feed";
 const FEED_HOUR_MS = 3_600_000;
 export function inboxFeedToken(key: string, at: number): string {
   return createHmac("sha256", key).update(`tradespace:inbox-feed:${Math.floor(at / FEED_HOUR_MS)}`).digest("hex").slice(0, 40);
 }
-/** May this request read the owner's figures without a session: THESIS_AGENT_KEY, a tsk_ key with journal:read, or the
+/** May this request read the owner's figures without a session: AGENT_KEY, a tsk_ key with journal:read, or the
  * hour's feed token (for the reader that cannot send headers)? */
 export async function readsPrivate(env: Record<string, string | undefined>, kv: Kv, req: Request, now: number): Promise<boolean> {
   const auth = req.headers.get("authorization");
-  if (auth) return isThesisEnvKey(env, auth) || !!(await new KeyStore(kv).verify(auth))?.scopes.includes("journal:read");
-  const want = env.THESIS_AGENT_KEY?.trim(), got = new URL(req.url).searchParams.get(INBOX_FEED_PARAM);
-  return !!want && want.length >= THESIS_KEY_MIN && !!got && [now, now - FEED_HOUR_MS].some((t) => safeEqual(got, inboxFeedToken(want, t)));
+  if (auth) return isAgentEnvKey(env, auth) || !!(await new KeyStore(kv).verify(auth))?.scopes.includes("journal:read");
+  const want = agentKey(env), got = new URL(req.url).searchParams.get(INBOX_FEED_PARAM);
+  return !!want && want.length >= AGENT_KEY_MIN && !!got && [now, now - FEED_HOUR_MS].some((t) => safeEqual(got, inboxFeedToken(want, t)));
 }
 
 /** The routes the feed token opens, each a read-only tool. */
@@ -91,10 +94,10 @@ const FEED_ROUTES: Array<[RegExp, string]> = [
 ];
 /** The read-only tool a valid feed token opens on this request, or null. */
 function feedTool(env: Record<string, string | undefined>, method: string, path: string, url: URL, now: number): string | null {
-  const want = env.THESIS_AGENT_KEY?.trim();
+  const want = agentKey(env);
   const got = url.searchParams.get(INBOX_FEED_PARAM);
   const tool = FEED_ROUTES.find(([re]) => re.test(path))?.[1];
-  if (!want || want.length < THESIS_KEY_MIN || !got || method !== "GET" || !tool) return null;
+  if (!want || want.length < AGENT_KEY_MIN || !got || method !== "GET" || !tool) return null;
   return [now, now - FEED_HOUR_MS].some((t) => safeEqual(got, inboxFeedToken(want, t))) ? tool : null;
 }
 
@@ -264,14 +267,14 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
       const tool = feedTool(env, req.method, path, feedUrl, deps.now?.() ?? Date.now());
       if (!tool) return json({ error: "The feed token is wrong or out of date, or this route takes none: only GET /api/v1/inbox and GET /api/v1/frames read with one.", code: "feed_token" }, 401);
       const args = tool === "setups_inbox" ? Object.fromEntries([...feedUrl.searchParams].filter(([k]) => k !== "__path" && k !== INBOX_FEED_PARAM)) : {};
-      const r = await invoke(toolByName(tool)!, args, THESIS_KEY_VIEW, "rest");
+      const r = await invoke(toolByName(tool)!, args, AGENT_KEY_VIEW, "rest");
       return json(r.body, r.status);
     }
-    const envKey = isThesisEnvKey(env, auth);
-    const key = envKey ? THESIS_KEY_VIEW : await keys.verify(auth);
+    const envKey = isAgentEnvKey(env, auth);
+    const key = envKey ? AGENT_KEY_VIEW : await keys.verify(auth);
     if (!key) return json({ error: "Send a valid API key: Authorization: Bearer tsk_..." }, 401, { "www-authenticate": 'Bearer realm="tradespace"' });
-    const envRefused = () => json({ error: "THESIS_AGENT_KEY only lists, reads and revises theses (GET /api/v1/thesis, GET /api/v1/thesis/:kind/:key, POST /api/v1/thesis/:kind/:key/revise), lists and acks radar signals (GET /api/v1/signals, POST /api/v1/signals/ack), lists the desk's setups (GET /api/v1/setups), reads and rewrites the desk's HTF and LTF thesis documents and stores the Glassnode source block (GET /api/v1/frames, PUT /api/v1/frames/:frame, PUT /api/v1/frames/glassnode), reads the macro block (GET /api/v1/macro) and the volatility windows (GET /api/v1/windows), lists and reads the setups inbox, submits setups (logged, not armed), annotates them, writes the structured read and holds them (GET /api/v1/inbox, GET /api/v1/inbox/:id, POST /api/v1/inbox, POST /api/v1/inbox/:id/annotate|read|hold) and lists, reads, creates and revises goals (GET /api/v1/goals, GET /api/v1/goals/:id, POST /api/v1/goals, POST /api/v1/goals/:id/revise), answers the guard's reviews (POST /api/v1/guard/upkeep/:id), reads what a conjecture may cite, submits one, says what is different this time and asks for less risk on it (GET /api/v1/conjectures/:coin, POST /api/v1/conjectures, POST /api/v1/conjectures/:id/different|request), and reads the trade record and writes why a trade worked or failed (GET /api/v1/cases, POST /api/v1/cases/:id/review).", code: "thesis_key_scope" }, 403);
-    if (envKey && !THESIS_KEY_PATHS.test(path)) return envRefused();
+    const envRefused = () => json({ error: "AGENT_KEY only lists, reads and revises theses (GET /api/v1/thesis, GET /api/v1/thesis/:kind/:key, POST /api/v1/thesis/:kind/:key/revise), lists and acks radar signals (GET /api/v1/signals, POST /api/v1/signals/ack), lists the desk's setups (GET /api/v1/setups), reads and rewrites the desk's HTF and LTF thesis documents and stores the Glassnode source block (GET /api/v1/frames, PUT /api/v1/frames/:frame, PUT /api/v1/frames/glassnode), reads the macro block (GET /api/v1/macro) and the volatility windows (GET /api/v1/windows), lists and reads the setups inbox, submits setups (logged, not armed), annotates them, writes the structured read and holds them (GET /api/v1/inbox, GET /api/v1/inbox/:id, POST /api/v1/inbox, POST /api/v1/inbox/:id/annotate|read|hold) and lists, reads, creates and revises goals (GET /api/v1/goals, GET /api/v1/goals/:id, POST /api/v1/goals, POST /api/v1/goals/:id/revise), answers the guard's reviews (POST /api/v1/guard/upkeep/:id), reads what a conjecture may cite, submits one, says what is different this time and asks for less risk on it (GET /api/v1/conjectures/:coin, POST /api/v1/conjectures, POST /api/v1/conjectures/:id/different|request), and reads the trade record and writes why a trade worked or failed (GET /api/v1/cases, POST /api/v1/cases/:id/review).", code: "agent_key_scope" }, 403);
+    if (envKey && !AGENT_KEY_PATHS.test(path)) return envRefused();
 
     if (isMcp) return handleMcp(req, key, (tool, args) => invoke(tool, args, key, "mcp"));
 
@@ -295,7 +298,7 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
       return json({ error: e instanceof Error ? e.message : String(e) }, 400);
     }
     if (!parsed) return json({ error: `No route ${req.method} ${path}` }, 404);
-    if (envKey && !THESIS_KEY_TOOLS.has(parsed.tool)) return envRefused();
+    if (envKey && !AGENT_KEY_TOOLS.has(parsed.tool)) return envRefused();
     const r = await invoke(toolByName(parsed.tool)!, parsed.args, key, "rest");
     return json(r.body, r.status);
   };

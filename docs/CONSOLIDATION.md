@@ -148,7 +148,7 @@ tradespace relative to the repo root.
 | Hyperion strategy-engine proxy | `routes/engine.ts` | — | none | — | **drop** | |
 | Ink terminal client | `tui/` | — | none | — | **drop** | |
 | Scheduling plumbing (job manifest, `run-due`, pg_cron adapter, in-process loop, leases) | `cron/jobs.ts`, `routes/cronRunDue.ts`, `db/cron/*` | Fly watch loop, Vercel `schedules`, GitHub Actions | none | — | **drop** | |
-| Auth (password cookie, `LAB_API_TOKEN` bearer, `PUBLIC_MODE`) | `auth.ts` | `src/core/auth.ts` (password, `tsk_` scoped keys, `THESIS_AGENT_KEY`, audit log) | — | — | **already equivalent** | tradespace's scoped keys are stricter. |
+| Auth (password cookie, `LAB_API_TOKEN` bearer, `PUBLIC_MODE`) | `auth.ts` | `src/core/auth.ts` (password, `tsk_` scoped keys, `AGENT_KEY`, audit log) | — | — | **already equivalent** | tradespace's scoped keys are stricter. |
 
 Counts: **ported** 19 (12 of them carried by the 9 port PRs below), **already equivalent** 18, **port** 0, **keep
 frozen** 20, **drop** 18, plus 3 tradespace-only rows listed for completeness. (A row counts once, by its bucket.)

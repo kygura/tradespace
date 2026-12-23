@@ -509,7 +509,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   }
 
   /** The owner: signed in with the desk password. With no password set there is no owner, so nothing owner-only runs;
-   * an agent key (THESIS_AGENT_KEY, tsk_) is a bearer token and never passes. */
+   * an agent key (AGENT_KEY, tsk_) is a bearer token and never passes. */
   const owner = (req: Request) => !!PASSWORD && authed(req);
 
   const noContent = (cookie: string) => new Response(null, { status: 204, headers: { "set-cookie": cookie, "cache-control": "no-store" } });
@@ -1513,14 +1513,14 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
 
   /** GET /api/public/accounts: the accounts setups are sized for, and nothing else: every active Propr account from
    * Propr's API and the active hand-listed ones (radar/desk-accounts.json). Anyone may read which accounts there are
-   * and their policy; the balance and every dollar figure only a signed-in session, a read key (THESIS_AGENT_KEY or a
+   * and their policy; the balance and every dollar figure only a signed-in session, a read key (AGENT_KEY or a
    * tsk_ key with journal:read) or the hour's feed token. `figures` says which list this is. Never cached at the edge:
    * its cache does not tell a reader with a key from one without. */
   async function publicAccountsRoute(req: Request): Promise<Response> {
     if (req.method !== "GET") return bad("GET only", 405);
     const [r, full] = await Promise.all([deskAccounts(), authed(req) || readsPrivate(env, journal.kv, req, deps.agent?.now?.() ?? Date.now())]);
     const body = await publicAccounts({ accounts: r.accounts, error: r.error, manual: r.manual ?? [], notes: r.notes ?? [], at: r.at ?? new Date().toISOString() }, journal.kv);
-    const out = full ? { ...body, figures: true } : { ...body, accounts: body.accounts.map(withoutFigures), figures: false, note: "Balances and dollar limits need a key: Authorization: Bearer THESIS_AGENT_KEY." };
+    const out = full ? { ...body, figures: true } : { ...body, accounts: body.accounts.map(withoutFigures), figures: false, note: "Balances and dollar limits need a key: Authorization: Bearer AGENT_KEY." };
     return new Response(JSON.stringify(out), { headers: { "content-type": "application/json", "cache-control": "private, no-store", "access-control-allow-origin": "*" } });
   }
 

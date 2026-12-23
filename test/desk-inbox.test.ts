@@ -8,7 +8,7 @@ import { DEFAULT_GUARDS, type DeskCtx, type Radar } from "../src/desk/tools.ts";
 import type { DeskAccount, Ticket } from "../src/desk/types.ts";
 import type { Bar } from "../src/types.ts";
 import { MemoryKv } from "../src/journal/store.ts";
-import { addSetup, annotateSetup, changeSetup, deadBy, freshRead, INBOX_STATE_KEY, newSetup, updateSetup, readInbox, readSetupWrite, setMode, SetupError, type ManualSetup } from "../src/desk/inbox.ts";
+import { addSetup, annotateSetup, changeSetup, deadBy, freshRead, INBOX_STATE_KEY, newSetup, updateSetup, readInbox, readSetupWrite, readUnlocks, setMode, SetupError, type ManualSetup } from "../src/desk/inbox.ts";
 import { codeGate, llmDecider, rulesCfg, rulesDecider, type DeciderInput } from "../src/desk/decider.ts";
 import { inboxCfg, liveRecheck, runInbox, type InboxDeps, type Wake } from "../src/desk/inbox-run.ts";
 import { SETUP_TOOLS, ROUTINE_KEY_ID } from "../src/agent/setup-tools.ts";
@@ -473,7 +473,7 @@ describe("the agent API over the inbox", async () => {
     const ks = new KeyStore(kv);
     const writeKey = (await ks.create("claude", ["journal:read", "journal:write"])).key;
     const execKey = (await ks.create("desk", ["trade:read", "trade:execute"])).key;
-    const app = createApp({ env: { THESIS_AGENT_KEY: ENV_KEY, ...env }, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW } });
+    const app = createApp({ env: { AGENT_KEY: ENV_KEY, ...env }, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW } });
     const call = (path: string, init: { method?: string; key?: string; json?: unknown } = {}) =>
       app(new Request(`https://desk.example${path}`, { method: init.method ?? "GET", headers: init.key ? { authorization: `Bearer ${init.key}` } : {}, body: init.json === undefined ? undefined : JSON.stringify(init.json) }));
     return { kv, call, writeKey, execKey };
@@ -491,11 +491,13 @@ describe("the agent API over the inbox", async () => {
     expect((await call("/api/v1/desk-modes", { method: "PUT", key: execKey, json: { account: "propr-10k", mode: "approve" } })).status).toBe(200);
   });
   test("the routine's key reads, submits (logged), annotates and writes reads; never modes, cancels or MCP", async () => {
-    const { call } = await setup();
+    const { call, kv } = await setup();
     const r = await call("/api/v1/inbox", { method: "POST", key: ENV_KEY, json: PLAN });
     const s = (await r.json()) as ManualSetup;
     expect([r.status, s.state]).toEqual([201, "logged"]);
     expect((await call(`/api/v1/inbox/${s.id}/read`, { method: "POST", key: ENV_KEY, json: READ })).status).toBe(200);
+    // A setup the routine armed under the key's old name stays locked to its own read: the saved id has not moved.
+    expect(readUnlocks({ armKey: "env:THESIS_AGENT_KEY" }, (await readInbox(kv)).items.find((x) => x.id === s.id)!.read)).toBe(false);
     expect((await call(`/api/v1/inbox/${s.id}/annotate`, { method: "POST", key: ENV_KEY, json: { kind: "narrative", view: "supports", text: "shorts crowded into the low" } })).status).toBe(200);
     expect((await call(`/api/v1/inbox/${s.id}/arm`, { method: "POST", key: ENV_KEY })).status).toBe(403);
     expect((await call(`/api/v1/inbox/${s.id}/cancel`, { method: "POST", key: ENV_KEY, json: {} })).status).toBe(403);

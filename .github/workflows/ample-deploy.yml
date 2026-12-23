@@ -9,7 +9,7 @@ name: ample deploy
 # ample.toml holds the trading switches (TRADING_ENABLED, PROPR_GUARD): a merge that changes one is live minutes later.
 #
 # Repo secrets (docs/server.md, "Ample runbook"): AMPLE_CLIENT_ID and AMPLE_CLIENT_SECRET (an Ample agent credential),
-# and the three ample.toml declares: APP_PASSWORD, CLAUDE_ROUTINE_TOKEN, THESIS_AGENT_KEY.
+# and the three ample.toml declares: APP_PASSWORD, CLAUDE_ROUTINE_TOKEN, AGENT_KEY.
 on:
   push:
     branches: [main]
@@ -53,5 +53,5 @@ jobs:
           AMPLE_CLIENT_SECRET: ${{ secrets.AMPLE_CLIENT_SECRET }}
           APP_PASSWORD: ${{ secrets.APP_PASSWORD }}
           CLAUDE_ROUTINE_TOKEN: ${{ secrets.CLAUDE_ROUTINE_TOKEN }}
-          THESIS_AGENT_KEY: ${{ secrets.THESIS_AGENT_KEY }}
+          AGENT_KEY: ${{ secrets.AGENT_KEY || secrets.THESIS_AGENT_KEY }} # the second is its old name
         run: bash deploy/ample-deploy.sh

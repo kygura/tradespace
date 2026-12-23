@@ -136,7 +136,7 @@ describe("the journal's /api/state", () => {
 
   test("GET /api/public/accounts: no balance or dollar limit without a key; a read key, the routine's key and the feed token get them", async () => {
     const kv = new MemoryKv(), KEY = "k".repeat(40), now = Date.now();
-    const app = createApp({ env: { APP_PASSWORD: "pw", THESIS_AGENT_KEY: KEY }, journal: new Journal(kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), deskAccounts: () => ({ accounts: [by("breakout-25k-pro")], error: null, manual: [] }) });
+    const app = createApp({ env: { APP_PASSWORD: "pw", AGENT_KEY: KEY }, journal: new Journal(kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), deskAccounts: () => ({ accounts: [by("breakout-25k-pro")], error: null, manual: [] }) });
     const get = async (q = "", auth?: string) => {
       const r = await app(new Request(`http://x/api/public/accounts${q}`, auth ? { headers: { authorization: `Bearer ${auth}` } } : {}));
       expect(r.headers.get("cache-control")).toBe("private, no-store");

@@ -21,7 +21,7 @@ const PID = "urn:prp-account:appr0001";
 const ID = "propr-appr0001";
 const PASSWORD = "owner-password";
 const AGENT_KEY = "k".repeat(16) + "0123456789abcdef";
-const ENV = { TRADING_ENABLED: "true", APP_PASSWORD: PASSWORD, THESIS_AGENT_KEY: AGENT_KEY };
+const ENV = { TRADING_ENABLED: "true", APP_PASSWORD: PASSWORD, AGENT_KEY: AGENT_KEY };
 
 const account: DeskAccount = { id: ID, label: "Propr 10K Classic (appr0001)", platform: "propr", broker: "propr", plan: "classic", size: 10_000, stage: "eval", rules: rulesFor("propr", "classic", "eval"), policy: PROPR_POLICY, status: "active", enabled: true, proprAccountId: PID };
 const snap: AccountSnapshot = { id: ID, source: "propr", firm: "propr", plan: "classic", active: true, mode: "approve", balance: 10_000, equity: 10_000, startBalance: 10_000, dayStartBalance: 10_000, weekStartBalance: 10_000, positions: [], working: [], pendingEntries: 0, pendingRiskUsd: 0, entriesToday: 0, realisedPnlToday: 0, losses: [] };
