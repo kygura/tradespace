@@ -9,7 +9,7 @@ import type { Kv } from "../journal/store.ts";
 import { balanceOf, ledgerKey } from "./balances.ts";
 import { discoverPropr, proprReader, type ProprReader } from "./propr-accounts.ts";
 import { activeAccounts, loadDeskConfig } from "./rules.ts";
-import type { DeskAccount } from "./types.ts";
+import type { DeskAccount, OwnLimits } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -52,12 +52,14 @@ export function accountsSource(env: Env, o: { reader?: ProprReader | null; now?:
     let entries: ManualEntry[] = [];
     let fromApi = true;
     let policy = {};
+    let own: Record<string, OwnLimits> | undefined;
     try {
       const c = loadDeskConfig(env.DESK_ACCOUNTS_PATH?.trim() || undefined);
       manual = activeAccounts(c.accounts);
       entries = c.accounts.map((a) => ({ id: a.id, label: a.label, platform: a.platform, size: a.size, status: a.status }));
       fromApi = c.propr.fromApi;
       policy = c.propr.policy;
+      own = c.propr.own;
     } catch (e) {
       errors.push(e instanceof Error ? e.message : String(e));
     }
@@ -67,7 +69,7 @@ export function accountsSource(env: Env, o: { reader?: ProprReader | null; now?:
     else if (!reader) notes.push("Propr accounts: no PROPR_API_KEY, none read");
     else {
       try {
-        const r = await discoverPropr(reader, { env, policy, now: now() });
+        const r = await discoverPropr(reader, { env, policy, own, now: now() });
         propr = lastPropr = r.accounts;
         exitOnly = lastExitOnly = r.exitOnly;
         notes.push(...r.notes);

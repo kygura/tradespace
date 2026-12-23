@@ -35,5 +35,8 @@ export function openRiskUsd(a: AccountSnapshot): number {
 export function buffersOf(a: AccountSnapshot, p: RiskProfile) {
   const dBuf = tightest("max", [{ source: "desk", value: p.desk ? (a.startBalance * p.desk.bufferPct) / 100 : undefined }, { source: "exec", value: p.exec ? (a.dayStartBalance * p.exec.dailyBufferPct) / 100 : undefined }, { source: "api", value: p.api ? (a.dayStartBalance * p.api.ruleBufferPct) / 100 : undefined }]);
   const fBuf = tightest("max", [{ source: "desk", value: p.desk ? (a.startBalance * p.desk.bufferPct) / 100 : undefined }, { source: "exec", value: p.exec ? (a.startBalance * p.exec.floorBufferPct) / 100 : undefined }, { source: "api", value: p.api ? (a.startBalance * p.api.ruleBufferPct) / 100 : undefined }]);
-  return { dBuf, fBuf };
+  const own = p.own?.floorBufferPct;
+  if (own == null) return { dBuf, fBuf };
+  // The account's own buffer over the floor replaces the shared ones; the daily buffer and the firm's floor stay.
+  return { dBuf, fBuf: tightest("max", [{ source: "account setting", value: (a.startBalance * own) / 100 }]) };
 }

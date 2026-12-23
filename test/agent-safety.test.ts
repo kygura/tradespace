@@ -83,14 +83,11 @@ function fakeVenue(opts: VenueOpts = {}) {
 
 const stubEditor: EditFn = async (r) => ({ title: r.title ?? "Edited", body: r.raw, model: "stub", warnings: [] });
 
-/** The account's "auto" in the mode store (src/engine/modes.ts) on top of whatever the kv holds: these suites test what a
- * sent ladder does (approval mode, the default, only proposes: test/agent-approvals.test.ts). A store whose desk
- * settings cannot be read is left as it is (the tests that refuse on it). */
+/** The account's "auto" in the mode store (src/engine/modes.ts): these suites test what a sent ladder, cancel or close does
+ * (approval mode only proposes: test/agent-approvals.test.ts; dry sends nothing: test/propr-accounts.test.ts). Written as
+ * a store that has been set before, so a desk settings row that cannot be read does not decide it. */
 async function autoMode(kv: MemoryKv) {
-  const cur = (await kv.get("desk:settings").catch(() => undefined)) as { settings?: unknown } | null | undefined;
-  // Unreadable or malformed (the tests that refuse on it): left alone.
-  if (cur !== null && (!cur || !cur.settings || typeof cur.settings !== "object" || Array.isArray(cur.settings))) return;
-  await setMode(kv, NOW, proprDeskId(ACCOUNT), "auto");
+  await kv.set("desk:modes", { v: 1, modes: { [proprDeskId(ACCOUNT)]: "auto" }, migrated: true });
 }
 
 async function setup(env: Record<string, string | undefined> = {}, net = fakeVenue(), kv: MemoryKv = new MemoryKv(), now: () => number = () => NOW) {

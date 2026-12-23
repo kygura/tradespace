@@ -326,6 +326,7 @@ export const coinCooldown: Check = ({ intent: i, account: a, profile: p, peers, 
 
 export const probation: Check = ({ account: a, profile: p, now }) => {
   if (!p.journal) return na("probation", "no journal limits");
+  if (p.own?.probation === false) return na("probation", "off for this account (its own setting)");
   const on = a.probationUntil != null && a.probationUntil > now;
   return res("probation", !on, on ? `probation: equity fell halfway to the floor, no new entry until ${new Date(a.probationUntil!).toISOString().slice(0, 16)}Z` : "not on probation", null, null, "journal");
 };

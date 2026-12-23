@@ -9,6 +9,7 @@
 import { accountsSource, type AccountsRead } from "../desk/accounts.ts";
 import { proprReader } from "../desk/propr-accounts.ts";
 import type { DeskAccount, FirmOrder } from "../desk/types.ts";
+import { modeOf, readModes } from "../engine/modes.ts";
 import { isEngineId } from "../engine/orders.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
 import { firmLeverage, readAccount, simulatedAccount } from "../exec/execute.ts";
@@ -401,6 +402,14 @@ async function resolveReduce(ctx: TradeCtx, account: unknown, what: string): Pro
   return { a: pickAccount(list, read, accountArg(account), what), c: ctx };
 }
 
+/** A live cancel or close also needs the account's own mode (src/engine/modes.ts; none stored, or a store that cannot be
+ * read, is dry): dry sends nothing, approve lets the system withdraw orders and never close, auto does both. */
+async function modeGate(ctx: TradeCtx, a: DeskAccount, what: "cancel" | "close"): Promise<void> {
+  const m = modeOf(await readModes(ctx.kv), a.id);
+  if (m === "auto" || (m === "approve" && what === "cancel")) return;
+  throw new Refused(m === "dry" ? `${a.id} is in dry mode (or its mode could not be read): nothing sent. Set its mode on the desk page, or ${what} by hand at Propr` : `${a.id} is in approve mode: a close is not sent without the owner. Close by hand at Propr`);
+}
+
 const sym = (v: unknown) => {
   const s = String(v ?? "").trim().toUpperCase();
   if (!/^[A-Z0-9:]{1,20}$/.test(s)) throw new InputError("symbol: a coin like BTC");
@@ -415,6 +424,7 @@ export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
   const dry = parseDryRun(b.dry_run);
   const conn = liveGate(ctx, dry);
   const { a, c } = await resolveReduce(ctx, b.account, "cancel");
+  if (!dry) await modeGate(c, a, "cancel");
   return { ...(await (dry ? cancel(c, conn, a, symbol, orderId, dry) : reduceLock(c, () => cancel(c, conn, a, symbol, orderId, dry), a.proprAccountId!))), desk_account: a.id };
 }
 
@@ -448,6 +458,7 @@ export async function proprClose(ctx: TradeCtx, b: Record<string, unknown>) {
   const dry = parseDryRun(b.dry_run);
   const conn = liveGate(ctx, dry);
   const { a, c } = await resolveReduce(ctx, b.account, "close");
+  if (!dry) await modeGate(c, a, "close");
   return { ...(await (dry ? close(c, conn, a, symbol, side, dry) : reduceLock(c, () => close(c, conn, a, symbol, side, dry), a.proprAccountId!))), desk_account: a.id };
 }
 
@@ -495,7 +506,7 @@ async function close(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, 
 const sweepKey = (proprId: string) => `agent:session-sweep:${proprId}`;
 
 /** Run by the cron: after SESSION_END, once per local day, cancel every unfilled entry order this system placed (not the owner's own) and flag open positions in
- * the journal. Cancels only when TRADING_ENABLED=true and the account is named; otherwise it only reports and nothing
+ * the journal. Cancels only when TRADING_ENABLED=true and the account's mode is not dry; otherwise it only reports and nothing
  * reaches the firm. The kill switch and the desk's pause do not stop it: it only pulls entries. The day counts as swept only
  * when nothing is left to cancel: after a failed cancel, or a report-only run that left entries resting, the next cron
  * run tries again. */
@@ -550,7 +561,8 @@ async function sweep(ctx: TradeCtx, conn: Conn, a: DeskAccount, t: { now: number
     return Number.isFinite(at) && localDay(at, cfg.timeZone) < today;
   };
   const entries = catchUp ? unfilled.filter(fromBefore) : unfilled;
-  const act = !reduceStateReasons(cfg, true).length;
+  const mode = modeOf(await readModes(ctx.kv), a.id);
+  const act = !reduceStateReasons(cfg, true).length && mode !== "dry";
   const cancelled: string[] = [];
   const failed: string[] = [];
   if (act)
@@ -576,6 +588,6 @@ async function sweep(ctx: TradeCtx, conn: Conn, a: DeskAccount, t: { now: number
   }
   const complete = failed.length === 0 && (act || entries.length === 0);
   await ctx.kv.set(key, { day, at: new Date(now).toISOString(), complete, journal_entry_id: flagged });
-  return { status: !act ? "report_only" : complete ? "swept" : "partial", day, unfilled_entries: entries.length, ...(catchUp ? { left_for_today: unfilled.length - entries.length } : {}), cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: "nothing was cancelled: that needs TRADING_ENABLED=true" }) };
+  return { status: !act ? "report_only" : complete ? "swept" : "partial", day, unfilled_entries: entries.length, ...(catchUp ? { left_for_today: unfilled.length - entries.length } : {}), cancelled, failed, open_positions: s.positions.length, journal_entry_id: flagged, ...(act ? {} : { note: mode === "dry" && cfg.tradingEnabled ? `nothing was cancelled: ${a.id} is in dry mode` : "nothing was cancelled: that needs TRADING_ENABLED=true" }) };
 }
 

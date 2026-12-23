@@ -6,7 +6,7 @@ import type { Fetch } from "../http.ts";
 import { ProprClient, proprBaseUrl, proprFigures, scrub } from "../exec/propr.ts";
 import { DD } from "../journal/firms.ts";
 import { rulesFor } from "./rules.ts";
-import type { DeskAccount, Stage } from "./types.ts";
+import type { DeskAccount, OwnLimits, Stage } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
 type Policy = DeskAccount["policy"];
@@ -54,7 +54,7 @@ export interface ProprDiscovery {
 
 /** Every tradable Propr account as a DeskAccount, its balance as `lastRead` (read now). `env.PROPR_PLAN` overrides the
  * plan for accounts whose plan the API does not name. */
-export async function discoverPropr(client: ProprReader, o: { env: Env; policy?: Partial<Policy>; now: number }): Promise<ProprDiscovery> {
+export async function discoverPropr(client: ProprReader, o: { env: Env; policy?: Partial<Policy>; own?: Record<string, OwnLimits>; now: number }): Promise<ProprDiscovery> {
   const notes: string[] = [];
   const policy = { ...PROPR_POLICY, ...(o.policy ?? {}) };
   const attempts = await client.activeAttempts();
@@ -85,8 +85,10 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
       notes.push(`Propr account ${short(proprAccountId)}: balance unreadable (${scrub(e instanceof Error ? e.message : String(e))})`);
     }
     const label = `Propr ${noStart ? "?" : k(size)} ${plan[0]!.toUpperCase()}${plan.slice(1)}${stage === "funded" ? " funded" : ""} (${short(proprAccountId)})`;
+    const id = `propr-${short(proprAccountId)}`;
+    const own = o.own?.[id];
     (noStart ? exitOnly : accounts).push({
-      id: `propr-${short(proprAccountId)}`,
+      id,
       label,
       platform: "propr",
       broker: "propr",
@@ -95,6 +97,7 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
       stage,
       rules: rulesFor("propr", plan, stage),
       policy,
+      ...(own ? { own } : {}),
       status: "active",
       enabled: !noStart,
       proprAccountId,

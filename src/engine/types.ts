@@ -3,6 +3,7 @@
 // figures, firm rules and risk profile, and comes back as one Decision.
 import type { Timeframe } from "../timeframe.ts";
 import type { Limits } from "../journal/limits.ts";
+import type { OwnLimits } from "../desk/types.ts";
 import type { AcctId, Plan } from "../journal/firms.ts";
 
 export type Side = "long" | "short";
@@ -225,6 +226,8 @@ export interface RiskProfile {
   api?: ApiLimits;
   /** The journal's own hard limits (src/journal/limits.ts). */
   journal?: Limits;
+  /** The account's own values where it set them (src/desk/types.ts OwnLimits): they stand in for every path's. */
+  own?: OwnLimits;
   /** Optional count and time locks, off by default. */
   locks?: OptionalLocks;
   /** TRADING_ENABLED and PROPR_KILL, read once by the caller. */
