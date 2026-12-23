@@ -33,6 +33,14 @@ export interface EvalRules {
   source: string;
 }
 
+/** Limits one account sets for itself. Absent = the limits every account has. The firm's own floor is never one of them. */
+export interface OwnLimits {
+  /** Room kept above the drawdown floor after a trade's worst case, % of the starting balance. */
+  floorBufferPct?: number;
+  /** false: equity falling halfway to the floor does not lock new entries. */
+  probation?: boolean;
+}
+
 export interface DeskAccount {
   id: string; // e.g. "breakout-10k-pro"
   label: string;
@@ -60,6 +68,8 @@ export interface DeskAccount {
      * Only ever shrinks risk. */
     riskRungs?: number[];
   };
+  /** This account's own values for limits that otherwise hold for every account (radar/desk-accounts.json, propr.accounts). */
+  own?: OwnLimits;
   /** As declared in the account list (Propr's API accounts: active). */
   status: AccountStatus;
   /** True while the desk may size for it: status active, and not dropped since (a Propr account the API stopped listing). */

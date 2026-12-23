@@ -6,8 +6,12 @@ import { ProprClient } from "../src/exec/propr.ts";
 import { loadState, setBalance } from "../src/desk/ledger.ts";
 import { syncPropr } from "../src/desk/main.ts";
 import { discoverPropr, mergePropr, planOf, PROPR_POLICY } from "../src/desk/propr-accounts.ts";
-import { loadAccounts, parseLastRead } from "../src/desk/rules.ts";
+import { loadAccounts, parseDeskConfig, parseLastRead } from "../src/desk/rules.ts";
 import type { DeskAccount } from "../src/desk/types.ts";
+import { evaluate } from "../src/engine/engine.ts";
+import { floorsOf, profileOf } from "../src/engine/readers/profile.ts";
+import type { AccountSnapshot, Intent } from "../src/engine/types.ts";
+import { LIMITS_DEFAULT } from "../src/journal/limits.ts";
 
 const KEY = "pk_test_abcdefghijklmnop";
 const NOW = Date.parse("2026-12-07T15:00:00Z");
@@ -63,6 +67,45 @@ describe("Propr accounts from the API", () => {
     const named = await discoverPropr(client, { env: { PROPR_PLAN: "pro" }, now: NOW });
     expect(named.accounts[0]!.plan).toBe("pro");
     expect(named.notes[0]).toContain("PROPR_PLAN");
+  });
+
+  test("an account's own limits (propr.accounts) reach that account alone: the engine takes it where the shared ones refuse", async () => {
+    const OTHER = "urn:prp-account:zzzzother001";
+    const at = (accountId: string) => ({ accountId, status: "active", initialBalance: "5000", challenge: { name: "Turbo 5K" } });
+    const bal = { balance: "4914.84", marginBalance: "4914.84", totalUnrealizedPnl: "0" };
+    const { client } = api([at(ID), at(OTHER)], { [ID]: bal, [OTHER]: bal });
+    const cfg = parseDeskConfig(JSON.stringify({ accounts: [], propr: { fromApi: true, accounts: { "propr-ef10kpro": { _note: "x", floorBufferPct: 0, probation: false } } } }));
+    const [mine, other] = (await discoverPropr(client, { env: {}, policy: cfg.propr.policy, own: cfg.propr.own, now: NOW })).accounts as [DeskAccount, DeskAccount];
+    expect([mine.own, other.own]).toEqual([{ floorBufferPct: 0, probation: false }, undefined]);
+    expect(mine.policy).toEqual(other.policy);
+    const decide = (a: DeskAccount, side: "long" | "short", equity = 4914.84) => {
+      const s = side === "long" ? 1 : -1;
+      const snap = {
+        id: a.id, label: a.label, source: "propr", firm: "propr", plan: "turbo", active: true, mode: "auto", balance: equity, equity, startBalance: 5000, dayStartBalance: equity, weekStartBalance: equity,
+        ...floorsOf(a, equity), positions: [], working: [], resting: [], pendingEntries: 0, lockedMarginUsd: 0, pendingRiskUsd: 0, entriesToday: 0, realisedPnlToday: 0, losses: [], probationUntil: NOW + 3_600_000,
+      } as unknown as AccountSnapshot;
+      const intent = { coin: "BTC", side, entry: 100_000, stop: 100_000 - s * 3000, targets: [], exit: "owner", reason: "t", timeframe: "1d", market: { mid: 100_000 + s * 300, atr1h: 500, atrTf: 2500 } } as unknown as Intent;
+      return evaluate(intent, snap, { ...profileOf(a, { tradingEnabled: true, killed: false }), journal: LIMITS_DEFAULT }, NOW);
+    };
+    for (const side of ["long", "short"] as const) {
+      const ok = decide(mine, side);
+      expect(ok.accepted).toBe(true);
+      if (ok.accepted) expect(ok.riskUsd).toBeLessThanOrEqual(4914.84 * 0.005 + 0.01);
+      const no = decide(other, side);
+      expect(no.accepted).toBe(false);
+      if (!no.accepted) expect(no.failed.map((c) => c.name)).toContain("probation");
+      // The firm's own floor still holds for the account with its own limits: no room, no trade.
+      expect(decide(mine, side, 4851).accepted && (decide(mine, side, 4851) as { riskUsd: number }).riskUsd > 1).toBe(false);
+    }
+  });
+
+  test("propr.accounts refuses a name it does not know, a bad id and a bad value", () => {
+    const cfg = (accounts: unknown) => () => parseDeskConfig(JSON.stringify({ accounts: [], propr: { fromApi: true, accounts } }));
+    expect(cfg({ "propr-ef10kpro": { floorBuffer: 0 } })).toThrow(/not a limit an account can set/);
+    expect(cfg({ "propr-ef10kpro": { riskPctPerTrade: 5 } })).toThrow(/not a limit an account can set/);
+    expect(cfg({ "urn:prp-account:x": {} })).toThrow(/not a desk account id/);
+    expect(cfg({ "propr-ef10kpro": { floorBufferPct: -1 } })).toThrow(/0 to 10/);
+    expect(cfg({ "propr-ef10kpro": { probation: "no" } })).toThrow(/true or false/);
   });
 
   test("a passed account is funded; an unreadable balance leaves the account in without a read", async () => {

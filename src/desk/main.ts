@@ -230,7 +230,7 @@ export async function syncPropr(d: Pick<Desk, "env" | "accounts" | "propr" | "ct
     for (const l of lines) d.ctx.journal(l);
   };
   try {
-    const r = await discoverPropr(reader, { env: d.env, policy: d.propr.policy, now: d.ctx.now() });
+    const r = await discoverPropr(reader, { env: d.env, policy: d.propr.policy, own: d.propr.own, now: d.ctx.now() });
     const m = mergePropr(d.accounts, r.accounts);
     const lines = [...r.notes];
     if (m.added.length) lines.push(`Propr accounts added from the API: ${m.added.join(", ")}`);

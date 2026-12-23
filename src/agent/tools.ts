@@ -501,7 +501,7 @@ const BARE_TOOLS: Tool[] = [
   {
     name: "propr_cancel",
     title: "Cancel Propr orders",
-    description: "Cancel one order (order_id) or every open order on a symbol, on one Propr account. Name it with `account`; without it the call is refused unless exactly one Propr account is active (the refusal lists them). An inactive or breached account is refused. Stops and targets of an open position are kept. Dry run by default.",
+    description: "Cancel one order (order_id) or every open order on a symbol, on one Propr account. Name it with `account`; without it the call is refused unless exactly one Propr account is active (the refusal lists them). An inactive or breached account is refused. Stops and targets of an open position are kept. Dry run by default; live is refused on an account in dry mode.",
     scope: "trade:execute",
     readOnly: false,
     inputSchema: obj({ symbol: str("e.g. BTC"), ...ACCOUNT, order_id: str("One order to cancel; omit to cancel all on the symbol."), dry_run: { type: "boolean", description: "Default true." } }, ["symbol"]),
@@ -510,7 +510,7 @@ const BARE_TOOLS: Tool[] = [
   {
     name: "propr_close",
     title: "Close a Propr position",
-    description: "Close a position at market, reduce-only, then cancel its leftover stops and targets, on one Propr account. Name it with `account`; without it the call is refused unless exactly one Propr account is active (the refusal lists them). An inactive or breached account is refused. Dry run by default.",
+    description: "Close a position at market, reduce-only, then cancel its leftover stops and targets, on one Propr account. Name it with `account`; without it the call is refused unless exactly one Propr account is active (the refusal lists them). An inactive or breached account is refused. Dry run by default; live only on an account in auto mode.",
     scope: "trade:execute",
     readOnly: false,
     inputSchema: obj({ symbol: str("e.g. BTC"), ...ACCOUNT, side: { type: "string", enum: ["long", "short"], description: "Needed only if both sides are open." }, dry_run: { type: "boolean", description: "Default true." } }, ["symbol"]),

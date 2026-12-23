@@ -4,7 +4,7 @@
 import { parseRungs } from "./confidence.ts";
 import { readFileSync } from "node:fs";
 import { BLEV, CAPS, DAILY_PCT, DD, RESET_OFFSET, TGT, firmCaps, type Plan } from "../journal/firms.ts";
-import type { AccountStatus, BrokerKind, DeskAccount, EvalRules, Platform, Stage } from "./types.ts";
+import type { AccountStatus, BrokerKind, DeskAccount, EvalRules, OwnLimits, Platform, Stage } from "./types.ts";
 
 export const ACCOUNTS_PATH = "radar/desk-accounts.json";
 const planOf = (p: string): Plan => (p in DD ? (p as Plan) : "classic");
@@ -57,7 +57,7 @@ export interface DeskConfig {
   proprEvalPrices: Record<string, number | null>;
   payoutSplitPct: number;
   /** Propr accounts come from its API (src/desk/propr-accounts.ts) when fromApi; policy overrides the defaults. */
-  propr: { fromApi: boolean; policy: Partial<DeskAccount["policy"]> };
+  propr: { fromApi: boolean; policy: Partial<DeskAccount["policy"]>; /** Per account id: its own limits. */ own?: Record<string, OwnLimits> };
 }
 
 const fail = (m: string): never => {
@@ -133,6 +133,26 @@ export function parseLastRead(raw: unknown, what = "lastRead"): DeskAccount["las
   return { balance, equity, dayStartBalance, readAt: new Date(Date.parse(readAt)).toISOString() };
 }
 
+/** propr.accounts: { "<desk account id>": { floorBufferPct?, probation?, _note? } }. A name that is not one of these is an
+ * error: a typo must not leave an account on limits the owner thinks he changed. */
+function ownOf(raw: unknown): Record<string, OwnLimits> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) fail("propr.accounts must be an object of account ids");
+  const out: Record<string, OwnLimits> = {};
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^propr-[a-z0-9]{1,8}$/.test(id)) fail(`propr.accounts: ${id} is not a desk account id (propr-<last 8 of its id>, lower case)`);
+    if (!v || typeof v !== "object" || Array.isArray(v)) fail(`propr.accounts.${id} must be an object`);
+    const own: OwnLimits = {};
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      if (k === "_note") continue;
+      if (k === "floorBufferPct") own.floorBufferPct = typeof x === "number" && x >= 0 && x <= 10 ? x : fail(`propr.accounts.${id}.floorBufferPct must be a number from 0 to 10`);
+      else if (k === "probation") own.probation = typeof x === "boolean" ? x : fail(`propr.accounts.${id}.probation must be true or false`);
+      else fail(`propr.accounts.${id}: ${k} is not a limit an account can set for itself`);
+    }
+    out[id] = own;
+  }
+  return out;
+}
+
 /** Read radar/desk-accounts.json, the one account list; throws on any bad field or duplicate id. */
 export function loadDeskConfig(path = ACCOUNTS_PATH): DeskConfig {
   return parseDeskConfig(readFileSync(path, "utf8"));
@@ -162,7 +182,7 @@ export function parseDeskConfig(text: string): DeskConfig {
   if (pp.riskRungs !== undefined) policy.riskRungs = rungsOf(pp.riskRungs, "propr.policy.riskRungs");
   if ((policy.riskPctPerTrade ?? 0) > 2) fail(`propr.policy.riskPctPerTrade ${policy.riskPctPerTrade}% is too high for an evaluation`);
   if (accounts.some((a) => a.platform === "propr") && pr.fromApi === true) fail("propr.fromApi is on: remove the Propr entries from accounts, the API lists them");
-  return { accounts, proprEvalPrices: prices, payoutSplitPct: split, propr: { fromApi: pr.fromApi === true, policy } };
+  return { accounts, proprEvalPrices: prices, payoutSplitPct: split, propr: { fromApi: pr.fromApi === true, policy, ...(pr.accounts !== undefined ? { own: ownOf(pr.accounts) } : {}) } };
 }
 
 export const loadAccounts = (path = ACCOUNTS_PATH): DeskAccount[] => loadDeskConfig(path).accounts;
