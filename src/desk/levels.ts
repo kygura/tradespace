@@ -13,7 +13,8 @@
 import type { Bar } from "../types.ts";
 import type { Side } from "./types.ts";
 
-export type LevelSource = "thesis" | "4h" | "1d";
+/** "setup": the level a rules idea waits at (a POC, a broken edge), its own and not from the pool below. */
+export type LevelSource = "thesis" | "4h" | "1d" | "setup";
 export interface Level { coin: string; px: number; source: LevelSource; label?: string }
 export interface Zone { coin: string; lo: number; hi: number; label: string }
 
@@ -118,7 +119,6 @@ export function parseBias(texts: readonly string[], coin: string): Bias | null {
 // ---------- candles ----------
 
 export const SWING_BARS = { "4h": 20, "1d": 10 } as const;
-export const EXTREME_PCT = 0.1;
 export const EMA_BARS = 20;
 
 /** Swing highs and lows (a pivot beats the bar on each side) of the last `bars` candles, plus the window's high and low. */
@@ -163,21 +163,6 @@ export function closedOnly(bars: readonly Bar[], periodMs: number, now: number):
   return bars.filter((b) => b.t + periodMs <= now);
 }
 
-/** A long limit within EXTREME_PCT of the last hour's high (a short's of its low) buys the top. */
-export function extremeError(side: Side, entry: number, lastHour: readonly Bar[]): string | null {
-  if (!lastHour.length) return null;
-  const hi = Math.max(...lastHour.map((k) => k.h)), lo = Math.min(...lastHour.map((k) => k.l));
-  if (side === "long" && entry >= hi * (1 - EXTREME_PCT / 100)) return `long limit ${entry} is within ${EXTREME_PCT}% of the last hour's high ${hi}: place it at a pullback`;
-  if (side === "short" && entry <= lo * (1 + EXTREME_PCT / 100)) return `short limit ${entry} is within ${EXTREME_PCT}% of the last hour's low ${lo}: place it at a bounce`;
-  return null;
-}
-
-/** A limit must rest at least `offsetPct` from the mid (a long below, a short above). */
-export function restError(side: Side, entry: number, mid: number, offsetPct: number): string | null {
-  const off = ((side === "long" ? mid - entry : entry - mid) / mid) * 100;
-  return off >= offsetPct - 1e-9 ? null : `a ${side} limit at ${entry} is ${off <= 0 ? "marketable" : `only ${off.toFixed(3)}% from the mid`} (${mid}): it must rest at least ${offsetPct}% ${side === "long" ? "below" : "above"} it`;
-}
-
 const near = (a: number, b: number, tolPct: number) => Math.abs(a - b) <= (b * tolPct) / 100;
 
 /** The real levels of one coin: the thesis's and the recent 4h and daily swings. */
@@ -193,16 +178,6 @@ export function levelPool(coin: string, thesis: readonly Level[], closed4h: read
 export function anchorOf(entry: number, pool: readonly Level[], tolPct: number): Level | null {
   const at = pool.filter((l) => near(entry, l.px, tolPct));
   return at.find((l) => l.source === "thesis") ?? at.sort((a, b) => Math.abs(a.px - entry) - Math.abs(b.px - entry))[0] ?? null;
-}
-
-/** The nearest real level on the resting side of the mid (below for a long, above for a short), at least `minOffsetPct`
- * and at most `maxAwayPct` from it. Thesis levels win a tie within the tolerance. */
-export function snapLevel(side: Side, mid: number, pool: readonly Level[], o: { minOffsetPct: number; maxAwayPct: number }): Level | null {
-  const ok = pool.filter((l) => {
-    const off = ((side === "long" ? mid - l.px : l.px - mid) / mid) * 100;
-    return off >= o.minOffsetPct - 1e-9 && off <= o.maxAwayPct;
-  });
-  return ok.sort((a, b) => Math.abs(a.px - mid) - Math.abs(b.px - mid) || (a.source === "thesis" ? -1 : 1))[0] ?? null;
 }
 
 /** About 2 x the 1h ATR x sqrt(hours) of price is "within reach this session". */

@@ -47,6 +47,7 @@ export function scoreEntry(i: ScoreIn): Confidence {
   const level = ((): FactorResult => {
     if (!i.level) return { ok: false, why: "the entry sits at no thesis level or swing" };
     if (i.level.source === "thesis") return { ok: true, why: `${i.level.px} is in a thesis Levels table` };
+    if (i.level.source === "setup") return { ok: true, why: `${i.level.px} is the level the setup waits at` };
     const t4 = levelTouches(i.closed4h, SWING_BARS["4h"], i.level.px, i.tolerancePct), t1 = levelTouches(i.closed1d, SWING_BARS["1d"], i.level.px, i.tolerancePct);
     if (t4 >= MIN_TOUCHES) return { ok: true, why: `${i.level.px} touched ${t4}x in the last ${SWING_BARS["4h"]} 4h candles` };
     if (t1 >= MIN_TOUCHES) return { ok: true, why: `${i.level.px} touched ${t1}x in the last ${SWING_BARS["1d"]} daily candles` };
@@ -59,8 +60,10 @@ export function scoreEntry(i: ScoreIn): Confidence {
   const htf = htfAgrees(i.side, i.closed4h, i.closed1d);
   const n = narrativeFor(i.coin, i.side, i.narratives);
   const narrative: FactorResult = n ? { ok: true, why: `narrative ${n.slug} at ${Math.round(n.odds * 100)}%` } : { ok: false, why: `no open narrative on ${i.coin} that expects a ${i.side}` };
-  const risk = Math.abs(i.entry - i.stop);
-  const rrv = risk > 0 ? Math.abs(i.target - i.entry) / risk : 0;
+  // Signed: a stop or a target on the wrong side of the entry is no R:R, not a large one.
+  const dir = i.side === "long" ? 1 : -1;
+  const risk = dir * (i.entry - i.stop);
+  const rrv = risk > 0 ? Math.max(0, dir * (i.target - i.entry)) / risk : 0;
   const rr: FactorResult = { ok: rrv >= RR_FACTOR - 1e-9, why: `R:R ${rrv.toFixed(2)} to the first target (needs ${RR_FACTOR})` };
   const factors = { level, catalyst, htf, narrative, rr };
   return { score: FACTORS.filter((f) => factors[f].ok).length, factors };

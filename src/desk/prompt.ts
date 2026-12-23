@@ -91,7 +91,8 @@ How orders reach the firms:
   coin, side, entry, stop, targets and the reason; you never pick a quantity. One proposal goes to every enabled account where it fits.
 - Never hedge: no account may hold or be sent the opposite side of a coin another desk account holds. Code refuses it; do not try.
 - move_stop, reduce, close and cancel_ticket also become tickets for the owner. Stops only ever tighten.
-- Entries anchor to the thesis: a limit entry must sit at a Levels price or a real 4h/daily swing (pass it as level), and code scores
+- The setup decides the entry: one that waits for a level (a pullback, a retest) rests there and passes it as level; one whose signal is the
+  move itself goes in with a limit near the current price. Code scores
   confidence 0 to 5 from the levels, the BIAS, the higher timeframe and the narratives; the score picks the account's risk rung.
 - mode "chase" goes WITH the coin's BIAS while a volatility window is open: the limit sits at the touch and code re-prices it for a while.
 - breakeven_at on propose_order (or set_breakeven on a position) moves the stop to entry once price crosses that price.
