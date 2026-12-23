@@ -6,9 +6,11 @@
 //   tape by timeframe   price change against combined OI change (OKX + Binance) over 4h, 1D and 1W, each with its own
 //                       move thresholds (TAPE_TF), so a 0.4% 4h move counts and a 0.4% week does not. 4h is the low
 //                       timeframe, 1D and 1W the high; the line keeps them apart.
-//   setup context       OKX's hourly OI against its own last 30 days: at or over the 80th percentile is fade context
-//                       (crowded positioning that unwinds against the move). Fade conditions only, by the owner's call of
-//                       Dec 16: no breakout label.
+//   OI in coins         every OI change, percentile and liquidation level below is computed on OI in coins. In dollars a
+//                       price move alone changes OI, which mislabelled 35-46% of BTC and ETH hours
+//                       (docs/perps-framework/research.md). Only the combined size is quoted in dollars.
+//   setup context       OKX's hourly OI against its own last 30 days, as a percentile: how much leverage is open. No side
+//                       and no label: fading a move at high OI lost money on BTC and ETH, 2023-2026 (same file).
 //   funding and OI      funding weighted by each venue's OI (OKX, Binance, Bybit) and their OI summed
 //   liquidations (est.) each hour's new OI at that hour's typical price, split long/short by that hour's taker buy share
 //                       (OKX and Binance), spread over a leverage mix; OI that leaves shrinks every open level; a level
@@ -40,8 +42,8 @@ export const TAPE_TFS = Object.keys(TAPE_TF) as TapeTf[];
 
 /** Leverage mix of new positions (leverage, share), maintenance margin, bins across the range. */
 export const LIQ_MODEL = { lev: [[10, 0.3], [25, 0.3], [50, 0.25], [100, 0.15]] as Array<[number, number]>, mmr: 0.005, bins: 24, big: 0.4 };
-/** Fade context: OKX OI at or over this percentile of its last 30 days. */
-export const FADE_PCT = 80;
+/** The 30-day percentile needs a price for at least this share of the OI hours. */
+const PCT_COVER = 0.9;
 /** Taker buy share is clamped to this band, so one lopsided hour cannot put all its OI on one side. */
 const BUY_CLAMP = [0.3, 0.7] as const;
 
@@ -68,10 +70,26 @@ export function oiPercentile(series: number[]): number | null {
   return Math.round((series.filter((v) => v < last).length / series.length) * 100);
 }
 
+/** Hourly USD OI (oldest first) in coins. A row stamped `t` is priced at either the open or the close of the bar opening
+ * at `t`, whichever leaves the smaller hour-to-hour changes over the last week: Binance stamps the start of the hour,
+ * and OKX moved from the start to the end on 2026-12-10. Priced an hour off, the coin series would still carry the
+ * price move. Rows with no bar are dropped. Pure. */
+export function oiInCoins(rows: Array<{ t: number; usd: number }>, bars: Array<{ t: number; o: number; c: number }>): Array<{ t: number; oi: number }> {
+  const byTs = new Map(bars.map((b) => [b.t, b]));
+  const at = (k: "o" | "c") => rows.flatMap((r) => {
+    const p = byTs.get(r.t)?.[k] ?? 0;
+    return p > 0 && r.usd > 0 ? [{ t: r.t, oi: r.usd / p }] : [];
+  });
+  const rough = (s: Array<{ oi: number }>) => s.slice(-168).reduce((a, p, i, w) => (i ? a + Math.log(p.oi / w[i - 1]!.oi) ** 2 : 0), 0);
+  const open = at("o"), close = at("c");
+  return rough(open) < rough(close) ? open : close;
+}
+
 export type LiqBins = { long: number[]; short: number[]; lo: number; step: number };
 
 /** The estimated liquidation map over ±r of price, newest-first inputs as the widget reads them: `ois[i]` the OI at hour
- * i (0 newest), `buy[i]` that hour's taker buy share, `bar(i)` the hour's 1h bar, `n` hours back. Pure. */
+ * i in coins (0 newest), `buy[i]` that hour's taker buy share, `bar(i)` the hour's 1h bar, `n` hours back. The bins are in dollars, each hour's new
+ * coins at that hour's typical price. Pure. */
 export function liqMap(px: number, ois: number[], buy: number[], bar: (i: number) => { h: number; l: number; c: number } | null, n: number, r: number): LiqBins {
   const levels: Array<{ p: number; v: number; long: boolean }> = [];
   for (let i = n - 1; i >= 0; i--) {
@@ -84,7 +102,7 @@ export function liqMap(px: number, ois: number[], buy: number[], bar: (i: number
       for (const x of levels) x.v *= f;
     } else if (d > 0) {
       const c = (k.h + k.l + k.c) / 3;
-      for (const [L, s] of LIQ_MODEL.lev) levels.push({ p: c * (1 - 1 / L + LIQ_MODEL.mmr), v: d * s * b, long: true }, { p: c * (1 + 1 / L - LIQ_MODEL.mmr), v: d * s * (1 - b), long: false });
+      for (const [L, s] of LIQ_MODEL.lev) levels.push({ p: c * (1 - 1 / L + LIQ_MODEL.mmr), v: d * c * s * b, long: true }, { p: c * (1 + 1 / L - LIQ_MODEL.mmr), v: d * c * s * (1 - b), long: false });
     }
   }
   const B = LIQ_MODEL.bins, lo = px * (1 - r), step = (2 * px * r) / B;
@@ -152,9 +170,11 @@ export type TapeRead = {
   price: number;
   /** Venues in the OI series the tape and liquidation map read: okx alone, or okx+binance. */
   oiVenues: string;
+  /** The unit of every OI change, percentile and liquidation input here. */
+  oiUnit: "coins";
   tf: Record<TapeTf, TapeFrame>;
-  /** OKX hourly OI against its last 30 days; `fade` at or over FADE_PCT. */
-  setup: { oiPct30d: number | null; fade: boolean };
+  /** OKX hourly OI against its last 30 days: how much leverage is open, no side. Null when bars don't cover it. */
+  setup: { oiPct30d: number | null };
   funding: ReturnType<typeof venueFunding>;
   options: OptionLevels | null;
   dvol: { now: number; chg24h: number | null } | null;
@@ -172,6 +192,7 @@ export type TapeInputs = {
   now: number;
   price: number;
   okxOi: Array<{ t: number; usd: number }>;
+  /** 1h swap bars; the 30-day percentile needs them to reach back as far as okxOi. */
   bars: OkxBar[];
   okxTaker: Array<{ t: number; buy: number }>;
   okxFundingApr: number | null;
@@ -184,15 +205,16 @@ export type TapeInputs = {
 };
 
 export function buildTape(x: TapeInputs): TapeRead | null {
-  if (x.okxOi.length < 25 || x.bars.length < 25) return null;
-  // Newest first, as the widget reads: the last 169 hours of OKX OI and the bars by open time.
-  const rows = x.okxOi.slice(-169).reverse();
+  const okxCoins = oiInCoins(x.okxOi, x.bars);
+  if (okxCoins.length < 25 || x.bars.length < 25) return null;
+  // Newest first, as the widget reads: the last 169 hours of OKX OI in coins and the bars by open time.
+  const rows = okxCoins.slice(-169).reverse();
   const tss = rows.map((r) => r.t);
-  const okx = rows.map((r) => r.usd);
+  const okx = rows.map((r) => r.oi);
   const byTs = new Map(x.bars.map((b) => [b.t, b]));
   const hours = [...x.bars].reverse();
-  // Binance OI by hour (relay, USD), carried over a missing hour, summed with OKX when it covers enough of the span.
-  const bMap = new Map((x.relay?.binance?.oi ?? []).map(([t, v]) => [t, v]));
+  // Binance OI by hour (relay, in coins too), carried over a missing hour, summed with OKX when it covers enough of the span.
+  const bMap = new Map(oiInCoins((x.relay?.binance?.oi ?? []).map(([t, usd]) => ({ t, usd })), x.bars).map((p) => [p.t, p.oi]));
   const bVals = tss.map((t) => bMap.get(t));
   const haveB = bVals.filter((v) => (v ?? 0) > 0).length >= Math.min(25, tss.length) / 2;
   let carry = bVals.find((v) => (v ?? 0) > 0) ?? 0;
@@ -217,7 +239,7 @@ export function buildTape(x: TapeInputs): TapeRead | null {
     const m = liqMap(x.price, ois, buy, (i) => byTs.get(tss[i]!) ?? null, n, k.r);
     tf[name] = { chg: r2(chg), oiChg: r2(oiChg), read: tapeVerdict(chg, oiChg, k), liq: nearestClusters(m, x.price) };
   }
-  const pct = oiPercentile(x.okxOi.map((r) => r.usd));
+  const pct = okxCoins.length >= PCT_COVER * x.okxOi.length ? oiPercentile(okxCoins.map((r) => r.oi)) : null;
   const venues: VenueRow[] = [];
   if (x.okxFundingApr != null) venues.push({ venue: "okx", oiUsd: x.okxOi.at(-1)!.usd, apr: x.okxFundingApr });
   const bLast = (x.relay?.binance?.oi ?? []).at(-1)?.[1];
@@ -230,8 +252,9 @@ export function buildTape(x: TapeInputs): TapeRead | null {
     at: x.now,
     price: x.price,
     oiVenues: haveB ? "okx+binance" : "okx",
+    oiUnit: "coins",
     tf,
-    setup: { oiPct30d: pct, fade: pct != null && pct >= FADE_PCT },
+    setup: { oiPct30d: pct },
     funding: venueFunding(venues),
     options,
     dvol: x.dvol,
@@ -243,10 +266,14 @@ export function buildTape(x: TapeInputs): TapeRead | null {
 /** One coin's read: every call settled, a failed optional source becomes a gap. Null when OKX's tape itself failed. */
 export async function readTape(coin: string, f: Fetch, now: number, env: Env = {}): Promise<{ read: TapeRead | null; gaps: string[] }> {
   const gaps: string[] = [];
-  const [tk, oi, bars, taker, fund, relay, spot, cb, dv, exps] = await Promise.all([
+  const inst = okxInst(coin), hour = Math.floor(now / H) * H;
+  const [tk, oi, bars, older, oldest, taker, fund, relay, spot, cb, dv, exps] = await Promise.all([
     settle(okxTicker(coin, f)),
     settle(okxOiUsd1H(coin, f)),
-    settle(okxBars1h(okxInst(coin), 170, f)),
+    settle(okxBars1h(inst, 300, f)),
+    // The other 420 of the 720 hours the 30-day percentile needs (300 bars a call).
+    settle(okxBars1h(inst, 300, f, hour - 299 * H)),
+    settle(okxBars1h(inst, 130, f, hour - 599 * H)),
     settle(okxTakerShare1H(coin, f)),
     settle(okxFunding(coin, f)),
     settle(relayDesk(coin, f, env)),
@@ -256,7 +283,7 @@ export async function readTape(coin: string, f: Fetch, now: number, env: Env = {
     settle(okxOptionExpiries(coin, f)),
   ]);
   const gap = (name: string, r: { ok: boolean; error?: string }) => void (!r.ok && gaps.push(`${name}: ${r.error}`));
-  gap("okx ticker", tk), gap("okx oi", oi), gap("okx bars", bars), gap("okx taker", taker), gap("okx funding", fund);
+  gap("okx ticker", tk), gap("okx oi", oi), gap("okx bars", bars), gap("okx bars 13-25d", older), gap("okx bars 25-30d", oldest), gap("okx taker", taker), gap("okx funding", fund);
   gap("perps-relay", relay), gap("okx spot", spot), gap("coinbase", cb), gap("deribit dvol", dv);
   if (!tk.ok || !oi.ok || !bars.ok) return { read: null, gaps };
   // OKX options only when the relay has no Deribit read.
@@ -275,7 +302,7 @@ export async function readTape(coin: string, f: Fetch, now: number, env: Env = {
     now,
     price: tk.value.last,
     okxOi: oi.value,
-    bars: bars.value,
+    bars: [...(oldest.ok ? oldest.value : []), ...(older.ok ? older.value : []), ...bars.value],
     okxTaker: taker.ok ? taker.value : [],
     okxFundingApr: fund.ok ? fund.value.apr : null,
     relay: relay.ok ? relay.value : null,
@@ -310,8 +337,8 @@ function liqText(c: { long: LiqCluster | null; short: LiqCluster | null }): stri
 /** The read as text, low timeframe apart from high: one line for an evidence note, several for the tool. */
 export function tapeLines(t: TapeRead): string[] {
   const lines: string[] = [];
-  lines.push(`${t.coin} ${px(t.price)} tape (${t.oiVenues} OI): LTF ${frameText("4h", t.tf["4h"])}; HTF ${frameText("1D", t.tf["1D"])}, ${frameText("1W", t.tf["1W"])}`);
-  if (t.setup.oiPct30d != null) lines.push(`setup: OKX OI ${nth(t.setup.oiPct30d)} pct of 30d${t.setup.fade ? ": fade context (crowded OI)" : ": no fade context"}`);
+  lines.push(`${t.coin} ${px(t.price)} tape (${t.oiVenues} OI in coins): LTF ${frameText("4h", t.tf["4h"])}; HTF ${frameText("1D", t.tf["1D"])}, ${frameText("1W", t.tf["1W"])}`);
+  if (t.setup.oiPct30d != null) lines.push(`leverage: OKX OI in coins at the ${nth(t.setup.oiPct30d)} pct of 30d`);
   if (t.funding) lines.push(`funding OI-weighted ${sgn(t.funding.per8hPct, 4)}%/8h (${sgn(t.funding.apr, 1)}% APR) over ${t.funding.venues.join(", ")}; combined OI ${usd(t.funding.oiUsd)}`);
   lines.push(`liq est. (taker split, ${t.oiVenues}): 4h ${liqText(t.tf["4h"].liq)}; 1D ${liqText(t.tf["1D"].liq)}; 1W ${liqText(t.tf["1W"].liq)}`);
   const o = t.options;
@@ -335,7 +362,7 @@ export const tapeLine = (t: TapeRead): string => `tape: ${tapeLines(t).join(" | 
 export function tapeBrief(t: TapeRead): string {
   const fr = (name: TapeTf) => `${name} ${t.tf[name].read} (${sgn(t.tf[name].chg)}%/OI ${sgn(t.tf[name].oiChg)}%)`;
   const parts = [`LTF ${fr("4h")}; HTF ${fr("1D")}, ${fr("1W")}`];
-  if (t.setup.oiPct30d != null) parts.push(`OI ${nth(t.setup.oiPct30d)} pct 30d${t.setup.fade ? " fade context" : ""}`);
+  if (t.setup.oiPct30d != null) parts.push(`OI ${nth(t.setup.oiPct30d)} pct 30d`);
   if (t.funding) parts.push(`funding ${sgn(t.funding.apr, 1)}% APR OI-weighted (${t.funding.venues.length} venues)`);
   const d = t.tf["1D"].liq;
   if (d.long || d.short) parts.push(`liq est. 1D ${d.long ? `L ${px(d.long.px)}` : "L none"} / ${d.short ? `S ${px(d.short.px)}` : "S none"}`);

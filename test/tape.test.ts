@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { dvolRead } from "../src/sources/deribit.ts";
 import { parseRelay, relayFunding, relayOiCoins } from "../src/sources/relay.ts";
 import { pickMovers } from "../src/tape/movers.ts";
-import { buildTape, liqMap, nearestClusters, oiPercentile, okxOptionLevels, TAPE_TF, tapeBrief, tapeLines, tapeVerdict, venueFunding, type TapeInputs } from "../src/tape/read.ts";
+import { buildTape, liqMap, nearestClusters, oiInCoins, oiPercentile, okxOptionLevels, TAPE_TF, tapeBrief, tapeLines, tapeVerdict, venueFunding, type TapeInputs } from "../src/tape/read.ts";
 import { tapeSnapshot } from "../src/tape/index.ts";
 
 const H = 3_600_000;
@@ -28,6 +28,23 @@ describe("tape read by timeframe", () => {
   });
 });
 
+describe("OI in coins", () => {
+  const t0 = Date.UTC(2026, 11, 1);
+  // Price swings a few percent an hour while the coins held never change.
+  const bars = Array.from({ length: 60 }, (_, i) => ({ t: t0 + i * H, o: 100 + 5 * Math.sin(i), c: 100 + 5 * Math.sin(i + 1) }));
+  test("a venue stamping the start of the hour and one stamping the end both come out flat", () => {
+    for (const k of ["o", "c"] as const) {
+      const s = oiInCoins(bars.map((b) => ({ t: b.t, usd: 1000 * b[k] })), bars);
+      expect(s).toHaveLength(60);
+      for (const p of s) expect(p.oi).toBeCloseTo(1000, 6);
+    }
+  });
+  test("an hour with no bar is dropped", () => {
+    expect(oiInCoins([{ t: t0, usd: 1000 }, { t: t0 - H, usd: 1000 }], bars)).toHaveLength(1);
+    expect(oiInCoins([], bars)).toEqual([]);
+  });
+});
+
 describe("liquidation estimate with the taker split", () => {
   // Newest first: OI rose by 100 in the one hour read, at a bar around 100.
   const bar = () => ({ h: 100.2, l: 99.8, c: 100 });
@@ -37,6 +54,11 @@ describe("liquidation estimate with the taker split", () => {
     expect(long).toBeGreaterThan(short * 2);
     // 10x longs liquidate about 9.5% below, inside ±15%.
     expect(long + short).toBeGreaterThan(0);
+  });
+  test("new coins are sized in dollars at the hour's price", () => {
+    const m = liqMap(100, [1100, 1000], [0.5], bar, 1, 0.15);
+    // 100 coins at $100, half long; the 10x to 100x levels all sit within 15%.
+    expect(m.long.reduce((a, b) => a + b, 0)).toBeCloseTo(5000, -1);
   });
   test("OI leaving shrinks the open levels; a level traded through is gone", () => {
     const grow = liqMap(100, [900, 1100, 1000], [0.5, 0.5], (i) => (i === 1 ? bar() : { h: 100.2, l: 99.8, c: 100 }), 2, 0.15);
@@ -104,21 +126,22 @@ describe("the assembled read", () => {
   const hours = 200;
   const t0 = now - hours * H;
   // Price drifts up 0.01%/h, OKX OI up 0.1%/h; Binance OI flat at half OKX's.
-  const bars = Array.from({ length: 170 }, (_, i) => {
-    const t = t0 + (hours - 170 + i) * H, c = 100 * (1 + 0.0001 * (hours - 170 + i));
+  const bars = Array.from({ length: hours }, (_, i) => {
+    const t = t0 + i * H, c = 100 * (1 + 0.0001 * i);
     return { t, o: c, h: c * 1.001, l: c * 0.999, c, usd: 1e6 };
   });
-  const okxOi = Array.from({ length: hours }, (_, i) => ({ t: t0 + i * H, usd: 1e9 * (1 + 0.001 * i) }));
+  const okxOi = bars.map((b, i) => ({ t: b.t, usd: 1e7 * (1 + 0.001 * i) * b.c }));
   const inputs = (over: Partial<TapeInputs> = {}): TapeInputs => ({
     coin: "BTC", now, price: bars.at(-1)!.c, okxOi, bars, okxTaker: [], okxFundingApr: 10,
     relay: { at: now, ccy: "BTC", options: { exp: now + 5 * 86_400_000, pain: 101, call: 110, put: 90, pc: 0.8, skew: 3, atmIv: 60, oi: 1 }, binance: { fund: 0.0001, oi: okxOi.map((p) => [p.t, 5e8] as [number, number]), taker: [] }, bybit: { fund: 0.0001, oi: 2e8 }, errors: [] },
     spotLast: 100, coinbase: 100.05, dvol: { now: 55, chg24h: -1.5 }, okxOptions: null, gaps: [], ...over,
   });
 
-  test("combined OI, fade context, venue funding, options and premium", () => {
+  test("combined OI, 30-day percentile, venue funding, options and premium", () => {
     const t = buildTape(inputs())!;
     expect(t.oiVenues).toBe("okx+binance");
-    expect(t.setup).toEqual({ oiPct30d: 100, fade: true });
+    expect(t.setup).toEqual({ oiPct30d: 100 });
+    expect(t.oiUnit).toBe("coins");
     expect(t.tf["4h"].oiChg).toBeGreaterThan(0);
     // Binance's flat OI dilutes OKX's 0.1%/h: the 1W OI change sits under OKX's own ~18%.
     expect(t.tf["1W"].oiChg).toBeLessThan(15);
@@ -128,8 +151,22 @@ describe("the assembled read", () => {
     const lines = tapeLines(t);
     expect(lines[0]).toContain("LTF 4h");
     expect(lines[0]).toContain("HTF 1D");
-    expect(lines.join(" ")).toContain("fade context");
-    expect(tapeBrief(t)).toMatch(/^tape: LTF 4h .*HTF 1D .*OI 100th pct 30d fade context/);
+    expect(lines.join(" ")).toContain("OKX OI in coins at the 100th pct of 30d");
+    expect([...lines, tapeBrief(t)].join(" ")).not.toMatch(/fade|crowded/i);
+    expect(tapeBrief(t)).toMatch(/^tape: LTF 4h .*HTF 1D .*OI 100th pct 30d;/);
+  });
+
+  test("a price move with the coins unchanged is not an OI change", () => {
+    // Price climbs 3% over the last day; dollar OI climbs with it, coins stay put.
+    const up = bars.map((b, i) => ({ ...b, o: 100 * (1 + 0.03 * Math.max(0, i - 176) / 24), c: 100 * (1 + 0.03 * Math.max(0, i - 175) / 24) }));
+    const t = buildTape(inputs({ bars: up, price: up.at(-1)!.c, okxOi: up.map((b) => ({ t: b.t, usd: 1e7 * b.c })), relay: null }))!;
+    expect(t.tf["1D"]).toMatchObject({ oiChg: 0, read: "Up on flat OI" });
+  });
+
+  test("no percentile when the bars cover too little of the 30 days; the rest of the read stands", () => {
+    const t = buildTape(inputs({ bars: bars.slice(-170) }))!;
+    expect(t.setup.oiPct30d).toBeNull();
+    expect(t.tf["4h"].oiChg).toBeGreaterThan(0);
   });
 
   test("without the relay: OKX alone, OKX options fallback, no breakout label ever", () => {

@@ -165,9 +165,10 @@ export async function okxOiUsd1H(coin: string, fetchFn?: Fetch): Promise<Array<{
 /** One 1h OHLC bar with its quote volume (USDT). */
 export type OkxBar = { t: number; o: number; h: number; l: number; c: number; usd: number };
 
-/** The last `limit` 1h bars of an OKX instrument (swap or spot), oldest first. */
-export async function okxBars1h(instId: string, limit = 170, fetchFn?: Fetch): Promise<OkxBar[]> {
-  const rows = await okx<string[][]>(`/api/v5/market/candles?instId=${encodeURIComponent(instId)}&bar=1H&limit=${limit}`, fetchFn);
+/** The last `limit` (300 at most) 1h bars of an OKX instrument (swap or spot), oldest first; with `before`, the last ones
+ * that opened before that time (OKX calls it "after"). */
+export async function okxBars1h(instId: string, limit = 170, fetchFn?: Fetch, before?: number): Promise<OkxBar[]> {
+  const rows = await okx<string[][]>(`/api/v5/market/candles?instId=${encodeURIComponent(instId)}&bar=1H&limit=${limit}${before ? `&after=${before}` : ""}`, fetchFn);
   return rows
     .map((r) => ({ t: Number(r[0]), o: Number(r[1]), h: Number(r[2]), l: Number(r[3]), c: Number(r[4]), usd: Number(r[7]) }))
     .filter((b) => b.t > 0 && b.c > 0)
