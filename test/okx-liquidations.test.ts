@@ -3,13 +3,14 @@ import { describe, expect, test } from "bun:test";
 import { okxLiquidations } from "../src/sources/okx.ts";
 
 const NOW = Date.parse("2026-12-20T12:00:00Z"), M = 60_000;
+// The contract size is the real one: okx.ts keeps the first it reads for the life of the process, other test files included.
 /** A feed with a fill every `every` ms back for `hours`; the page after `failAt` pages errors. */
 function feed(every: number, hours: number, failAt = Infinity) {
   const all = Array.from({ length: Math.floor((hours * 60 * M) / every) }, (_, i) => ({ posSide: i % 2 ? "short" : "long", side: "sell", sz: "1", bkPx: "100", ts: String(NOW - (i + 1) * every) }));
   let pages = 0;
   const f = (async (input: RequestInfo | URL) => {
     const u = new URL(String(input));
-    if (u.pathname.endsWith("/instruments")) return Response.json({ code: "0", msg: "", data: [{ instId: "BTC-USDT-SWAP", ctVal: "1" }] });
+    if (u.pathname.endsWith("/instruments")) return Response.json({ code: "0", msg: "", data: [{ instId: "BTC-USDT-SWAP", ctVal: "0.01" }] });
     if (++pages > failAt) return Response.json({ code: "50011", msg: "Too Many Requests", data: [] });
     const after = Number(u.searchParams.get("after") ?? Infinity);
     return Response.json({ code: "0", msg: "", data: [{ details: all.filter((x) => Number(x.ts) < after).slice(0, 100) }] });
