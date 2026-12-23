@@ -110,6 +110,11 @@ describe("ranking, bucketing, coverage", () => {
 });
 
 describe("the SQLite store", () => {
+  test("snapshots are kept a year, under a cap a year fits in", () => {
+    expect(stopsConfig({})).toMatchObject({ retentionDays: 365, maxBytes: 500 * 1024 * 1024 });
+    expect(stopsConfig({ STOPS_RETENTION_DAYS: "90", STOPS_MAX_MB: "200" })).toMatchObject({ retentionDays: 90, maxBytes: 200 * 1024 * 1024 });
+  });
+
   test("seen, polled, snapshot round trip, prune by age and by size", () => {
     const s = new StopStore(":memory:");
     s.seen([A, B, C], T0);

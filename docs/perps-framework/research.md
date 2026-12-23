@@ -1,6 +1,8 @@
 # Reading perps beyond funding and OI: research and test
 
-Dec 23 2026. Code, plan and raw output: `backtest/perps-framework/`. Nothing here is wired into Tradespace.
+Dec 23 2026. Code, plan and raw output: `backtest/perps-framework/`. The three fixes below and the agent
+version were approved and built the same day (`docs/perps-tape.md`, `docs/stops.md`, `prompts/routine.md`); the numbers
+here describe the code before them.
 Companions: [read-a-perp.md](read-a-perp.md) (plain words), [agent.md](agent.md) (for the agent).
 
 ## Result
