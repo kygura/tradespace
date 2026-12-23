@@ -27,10 +27,12 @@ import type { Fetch } from "../http.ts";
 import { describeCadence, formatTimeframe, reviewCadence, reviewDue, tfEnv, type Cadence } from "../timeframe.ts";
 import { hlCandles, hlContexts } from "../sources/hyperliquid.ts";
 import {
-  changeInbox, deadBy, freshRead, INBOX_STATE_KEY, levelsSince, LIVE_STATES, modeOf, readInboxIfMoved, readInboxState, rrOf, triggerMet, triggerOf,
+  typeOfInbox,
+  changeInbox, deadBy, freshRead, INBOX_STATE_KEY, levelsSince, LIVE_STATES, modeOf, readInboxIfMoved, readInboxState, readUnlocks, rrOf, triggerMet, triggerOf,
   type AccountMode, type AccountView, type ManualSetup,
 } from "./inbox.ts";
 import { room } from "./risk.ts";
+import { isOrphan, loggedFor, ROUTING, whileRouting } from "./routing.ts";
 import { readModes } from "../engine/modes.ts";
 import { proposeOpen, type DeskCtx, type OpenIn } from "./tools.ts";
 import type { DeskAccount } from "./types.ts";
@@ -214,11 +216,11 @@ export function openIn(s: ManualSetup, accounts: string[] | null, why: string, n
   why = why + note;
   return {
     origin: s.conjecture ? "conjecture" : "setup", coin: s.coin, side: s.side, orderType: market ? "market" : "limit", ...(avg != null ? { entry: Number(avg.toPrecision(8)) } : {}), ...(ladder ? { ladder } : {}),
-    stop: s.stop, targets: s.targets, ...(s.conjecture?.exit.kind === "owner" ? { exit: "owner" as const } : {}), reason: `inbox ${s.id}: ${why} | ${s.rationale}`.slice(0, 480), setup: `inbox_${s.id}`, ...(s.timeframe ? { timeframe: s.timeframe } : {}),
+    stop: s.stop, targets: s.targets, ...(s.conjecture?.exit.kind === "owner" ? { exit: "owner" as const } : {}), reason: `inbox ${s.id}: ${why} | ${s.rationale}`.slice(0, 480), setup: `inbox_${s.id}`, setupType: typeOfInbox(s), ...(s.conjecture ? { horizonH: s.conjecture.horizonH } : {}), ...(s.timeframe ? { timeframe: s.timeframe } : {}),
     ...(accounts?.length ? { accounts } : {}),
     trigger: t ? `setup ${s.id}: price ${t.op} ${t.level}` : `setup ${s.id}: market`,
     ...(s.invalidation ? { invalidation: s.invalidation } : {}),
-    ...(s.expiresAt ? { expiryMin: Math.max(10, Math.min(720, Math.round((Date.parse(s.expiresAt) - now) / 60_000))) } : {}),
+    ...(s.expiresAt ? { expiryMin: Math.max(10, Math.min(720, Math.round((Date.parse(s.expiresAt) - now) / 60_000))), restUntil: Date.parse(s.expiresAt) } : {}),
   };
 }
 
@@ -264,6 +266,20 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
   if (!reviewWakeSeen.has(d.kv)) reviewWakeSeen.set(d.kv, (await readInboxState(d.kv)).lastReviewWakeAt);
   const st = { lastReviewWakeAt: reviewWakeSeen.get(d.kv) ?? null };
 
+  // A send the last process did not live to finish: say what is known of it. Never sent again from here.
+  for (const s of d.inspect ? [] : doc.items.filter((x) => !x.conjecture && x.state === "fired" && isOrphan(x, now))) {
+    try {
+      const sent = await loggedFor(d.kv, s);
+      const lines = sent.length ? sent.map((r) => `${r.accountId}: ${r.status} ${r.reasons.join("; ")}`.slice(0, 300)).slice(0, 10) : [`a restart cut the send off and nothing was logged: check ${s.coin} orders at the firm; it is not sent again`];
+      if (!(await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, fired: { at: x.fired!.at, lines } }, at, `interrupted while routing: ${lines.join(" || ")}`)))) continue;
+      await d.wake({ id: `setup-cut-${s.id}`, severity: "high", text: `Setup ${s.id} ${s.side} ${s.coin} was being sent when the server restarted. ${lines.join(" | ")}`.slice(0, 900), detail: { type: "setup_interrupted", setupId: s.id, coin: s.coin, lines } });
+      out.push(`setup ${s.id} was interrupted while routing: ${lines.join(" || ")}`);
+    } catch (e) {
+      out.push(`setup ${s.id}: ${(e as Error).message}`);
+    }
+  }
+
+  let firedNow = 0;
   for (const s of doc.items.filter((x) => LIVE_STATES.includes(x.state))) {
     try {
       const dead = await deadNow(d, s, mids[s.coin], now);
@@ -315,7 +331,7 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
       if (s.decision?.holdUntil && Date.parse(s.decision.holdUntil) > now) continue;
       if (d.inspect) { out.push(`setup ${s.id} trigger met at ${mid} (inspect: not decided)`); continue; }
 
-      const fires = doc.items.filter((x) => x.fired && now - Date.parse(x.fired.at) < d.cfg.windowMin * 60_000).length;
+      const fires = doc.items.filter((x) => x.fired && now - Date.parse(x.fired.at) < d.cfg.windowMin * 60_000).length + firedNow;
       if (fires >= d.cfg.maxFires) {
         await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "skipped", decision: { at, by: "guard", decision: "skip", reason: `${fires} setup(s) already fired in the last ${formatTimeframe(d.cfg.windowMin)} (max ${d.cfg.maxFires})`, accounts: null, holdUntil: null } }, at, "skipped by the max-fires window"));
         out.push(`setup ${s.id} skipped: max fires per window`);
@@ -361,18 +377,20 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
         continue;
       }
       // take: mark fired first, so a lost race or a restart never routes it twice
-      const marked = await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "fired", decision, fired: { at, lines: ["routing"] } }, at, `decider (${by}) takes: ${r.reason}`));
+      const marked = await commit(d, s.id, s.updatedAt, (x) => ev({ ...x, state: "fired", decision, fired: { at, lines: [ROUTING] } }, at, `decider (${by}) takes: ${r.reason}`));
       if (!marked) { out.push(`setup ${s.id} changed under the decision; not routed`); continue; }
+      firedNow++;
       const cap = [s.maxRiskPct, d.cfg.maxRiskPct].filter((x): x is number => x != null);
-      const read = freshRead(s, now, d.cfg.readMaxAgeMin);
+      const fresh = freshRead(s, now, d.cfg.readMaxAgeMin);
+      const read = readUnlocks(s, fresh) ? fresh : null;
       const oin = openIn(s, pick ?? (s.accounts.length ? s.accounts : null), `${d.decider.name} take: ${r.reason}`, now, liveMid || mid);
       // The setup's own cap (and the desk-wide one) is a cap on the risk per account: the engine sizes under it.
       if (cap.length) oin.riskCap = { pct: Math.min(...cap) };
       // auto sends only on the back of a fresh read; without one it is held to SETUP_AUTO_WITHOUT_READ (approve by default)
       const held = read == null && views.some((a) => targets.some((t) => t.id === a.id) && modeOf(modes, a.id) === "auto");
       if (read == null) oin.maxMode = d.cfg.autoWithoutRead;
-      const res = await proposeOpen(d.ctx, oin).catch((e) => `routing failed: ${(e as Error).message}`);
-      const lines = [...(held ? [`auto without a fresh read: held to ${d.cfg.autoWithoutRead}`] : []), ...res.split("\n")].slice(0, 10);
+      const res = await whileRouting(s.id, () => proposeOpen(d.ctx, oin)).catch((e) => `routing failed: ${(e as Error).message}`);
+      const lines = [...(held ? [`auto without a fresh read${fresh ? " from anyone but the key that armed it" : ""}: held to ${d.cfg.autoWithoutRead}`] : []), ...res.split("\n")].slice(0, 10);
       await commit(d, s.id, marked.updatedAt, (x) => ev({ ...x, fired: { at, lines } }, at, `routed: ${lines.join(" || ")}`));
       await d.wake({ id: `setup-fired-${s.id}`, severity: "high", text: `Setup ${s.id} ${s.side} ${s.coin} fired at ${mid} (${d.decider.name}: ${r.reason}). ${lines.join(" | ")}`.slice(0, 900), detail: { type: "setup_fired", setupId: s.id, coin: s.coin, mid, lines } });
       out.push(`setup ${s.id} fired: ${lines.join(" || ")}`);

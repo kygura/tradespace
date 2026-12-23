@@ -30,6 +30,7 @@
 // tick for the price of one small read.
 import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, proprFigures, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import { estimateDayStart } from "../exec/execute.ts";
+import { reduces, restingGroups } from "../exec/match.ts";
 import { ulid } from "../exec/ulid.ts";
 import { accountLock } from "../exec/lock.ts";
 import { submitReduce } from "../orders/send.ts";
@@ -129,7 +130,8 @@ export function cleanGuard(raw: unknown): GuardState {
 /** `key`: the position it closed (Propr's positionId), when the fills carry one. */
 export type Loss = { coin: string; at: number; pnl: number; key?: string };
 export type EntryOrder = { orderId: string; coin: string };
-export type StopOrder = { orderId: string; px: number; qty: number };
+/** `entryId`: the entry still resting that this stop was placed with; its only protection once that entry fills. */
+export type StopOrder = { orderId: string; px: number; qty: number; entryId?: string };
 export type AcctView = {
   accountId: string;
   start: number;
@@ -375,11 +377,12 @@ async function view(client: GuardClient, attempt: Record<string, unknown>, now: 
 export function stopsOf(positions: LivePosition[], pos: Array<Record<string, unknown>>, orders: Array<Record<string, unknown>>): Record<string, StopOrder[]> {
   const out: Record<string, StopOrder[]> = {};
   const live = orders.filter((o) => o.reduceOnly === true && OPEN_ORDER_STATUSES.includes(String(o.status)) && (o.type === "stop_market" || o.type === "stop_limit") && o.orderId);
+  const groups = restingGroups(orders);
   for (const p of positions) {
     const raw = pos.find((x) => String(x.positionId ?? "") === p.key);
     out[p.key] = live
-      .filter((o) => (raw?.positionId && o.positionId === raw.positionId) || (String(o.base ?? o.asset).toUpperCase() === p.coin && o.positionSide === p.side))
-      .map((o) => ({ orderId: String(o.orderId), px: num(o.triggerPrice) ?? num(o.price) ?? NaN, qty: Math.abs(num(o.quantity) ?? 0) }))
+      .filter((o) => reduces(o, { coin: p.coin, side: p.side, positionId: raw?.positionId }))
+      .map((o) => ({ orderId: String(o.orderId), px: num(o.triggerPrice) ?? num(o.price) ?? NaN, qty: Math.abs(num(o.quantity) ?? 0), ...(groups.get(o.orderGroupId) ? { entryId: groups.get(o.orderGroupId)! } : {}) }))
       .filter((o) => Number.isFinite(o.px));
   }
   return out;
@@ -465,7 +468,8 @@ async function gateNow(kv: Kv, memo: GuardMemo, now: number): Promise<GateDoc> {
 type TightenAction = Extract<Action, { kind: "tighten" }>;
 
 /** Move a position's stop to `to`, tighter only: the new stop goes out first (unless one already rests there: a retry), then
- * every stop farther than it is cancelled, under the account's lock. Throws when it would loosen, or on a failed send. */
+ * every stop farther than it is cancelled, under the account's lock. A farther stop that belongs to an entry still resting
+ * is that entry's only stop, so the entry is withdrawn before anything else: a position being cut does not add size. Throws when it would loosen, or on a failed send. */
 export async function tightenTo(d: Pick<TickDeps, "kv" | "client" | "now" | "log" | "apiUrl">, accountId: string, pos: LivePosition, stops: StopOrder[], to: number): Promise<string> {
   const long = pos.side === "long";
   if (pos.stop != null && (long ? to < pos.stop : to > pos.stop)) throw new Error(`a stop at ${to} would be looser than ${pos.stop}`);
@@ -474,10 +478,19 @@ export async function tightenTo(d: Pick<TickDeps, "kv" | "client" | "now" | "log
   return accountLock(
     { PROPR_API_URL: d.apiUrl },
     async () => {
+      const entries = [...new Set(farther.flatMap((o) => (o.entryId ? [o.entryId] : [])))];
+      if (entries.length) {
+        for (const id of entries) await d.client.cancelOrder(accountId, id);
+        // One may have filled before its cancel landed: the new stop covers what is held now.
+        const [raw, orders] = await Promise.all([d.client.positions(accountId), d.client.orders(accountId)]);
+        const held = toLivePositions(raw, orders).find((p) => p.key === pos.key);
+        if (!held) return "the position is gone";
+        pos = held;
+      }
       if (!stops.some((o) => at(o.px) && o.qty >= pos.qty * 0.99)) await submitReduce(d.client, accountId, { orders: [stopRequest(accountId, pos, to, d.now)] });
       let gone = 0;
       for (const o of farther) if (await d.client.cancelOrder(accountId, o.orderId)) gone++;
-      return `stop moved to ${to}${farther.length ? `, ${gone}/${farther.length} old stop(s) cancelled` : ""}`;
+      return `stop moved to ${to}${entries.length ? `, ${entries.length} resting entr${entries.length === 1 ? "y" : "ies"} withdrawn` : ""}${farther.length ? `, ${gone}/${farther.length} old stop(s) cancelled` : ""}`;
     },
     { kv: d.kv, reduce: true, log: d.log, accountId },
   );
@@ -534,8 +547,13 @@ export async function guardTick(d: TickDeps): Promise<string> {
   const attempts = await client.activeAttempts();
   const notes: string[] = [];
   let acted = 0;
+  let unread = 0;
   for (const at of attempts) {
-    const v = await view(client, at, now);
+    // One account that cannot be read must not leave the others unguarded.
+    const v = await view(client, at, now).catch((e) => {
+      unread++;
+      return `account ${String(at.accountId ?? "?")}: unreadable (${scrub(e instanceof Error ? e.message : String(e))}), not guarded this pass`;
+    });
     if (typeof v === "string") {
       notes.push(v);
       continue;
@@ -594,7 +612,9 @@ export async function guardTick(d: TickDeps): Promise<string> {
         if (a.kind === "close") {
           // Through the order gateway's reduce lane, under the account's lock (src/orders/send.ts, src/exec/lock.ts).
           const sent = await accountLock({ PROPR_API_URL: d.apiUrl }, () => submitReduce(client, v.accountId, { orders: [closeRequest(v.accountId, a.pos, now)] }), { kv, reduce: true, log: d.log, accountId: v.accountId });
-          result = sent.reconciled ? "closed (the send errored, Propr has the order)" : "closed";
+          const st = String(sent.rows[0]?.status ?? "");
+          if (["rejected", "cancelled", "expired"].includes(st)) throw new Error(`Propr ${st} the close; the position is still open`);
+          result = `${st === "filled" ? "closed" : `close sent (${st || "no status"})`}${sent.reconciled ? " (the send errored, Propr has the order)" : ""}`;
           // Its loss, if any, is the guard's, not his: no cooldown, coin lock or loss count from it (locksFor).
           s.guardClosed[a.pos.key] = iso(now);
         } else result = (await client.cancelOrder(v.accountId, a.order.orderId)) ? "cancelled" : "already gone";
@@ -625,6 +645,7 @@ export async function guardTick(d: TickDeps): Promise<string> {
     memo.saved = out;
     memo.savedAt = now;
   }
+  if (unread && unread === attempts.length) throw new Error(`no account could be read: ${notes.join("; ")}`);
   return state.lastNote;
 }
 

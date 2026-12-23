@@ -6,6 +6,7 @@
 // 24+ characters) and SERVER_SETUP_LINK_UNTIL (an ISO time) on the host make /setup/turso?link=<token> work until that
 // time, for one save. The used token's hash goes into the secrets file, so a restart does not open it again. The
 // values are never logged, echoed back or written anywhere else. A save may replace values stored before.
+import { LoginLimit } from "../journal/login-limit.ts";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { appPassword } from "../app-password.ts";
 import { linkHash, storeSecrets, usedLinks } from "./secrets.ts";
@@ -71,6 +72,8 @@ const page = (body: string, status = 200, extra: Record<string, string> = {}) =>
   );
 
 export interface SetupPageDeps {
+  /** Wrong passwords, counted with the app\'s own sign-in. */
+  logins?: LoginLimit;
   env: Env;
   /** Called after a save (the monolith restarts itself here so the history store reads the values from boot). */
   onStored?: () => void;
@@ -81,6 +84,7 @@ export interface SetupPageDeps {
 export function setupPage(d: SetupPageDeps): (req: Request) => Promise<Response | null> {
   const forms = new Map<string, number>();
   const now = d.now ?? Date.now;
+  const logins = d.logins ?? new LoginLimit(now);
 
   /** The temporary link's token when this request carries a valid, unexpired, unused one. */
   const linkOf = (url: URL): string | null => {
@@ -98,7 +102,7 @@ export function setupPage(d: SetupPageDeps): (req: Request) => Promise<Response 
     if (!password) return page("<h1>Off</h1><p>Set APP_PASSWORD on the server first.</p>", 503);
     const link = linkOf(url);
     if (url.searchParams.has("link") && !link) return page("<h1>Link expired</h1><p>This link has expired or was already used. Ask for a new one.</p>", 410);
-    if (!link && !basicOk(req, password)) return page("<h1>Sign in</h1><p>Use the site password (any user name).</p>", 401, { "www-authenticate": 'Basic realm="tradespace owner", charset="UTF-8"' });
+    if (!link && !logins.check(req, () => basicOk(req, password))) return page("<h1>Sign in</h1><p>Use the site password (any user name).</p>", 401, { "www-authenticate": 'Basic realm="tradespace owner", charset="UTF-8"' });
     for (const [t, exp] of forms) if (exp < now()) forms.delete(t);
     const self = link ? `${SETUP_PATH}?link=${encodeURIComponent(link)}` : SETUP_PATH;
     const isSet = !!(d.env.TURSO_DATABASE_URL?.trim() && d.env.TURSO_AUTH_TOKEN?.trim());

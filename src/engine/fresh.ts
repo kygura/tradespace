@@ -3,9 +3,11 @@
 // Every successful read leaves its snapshot (and the desk account it was read for) at kv `engine:last:<accountId>`.
 // When the fresh read of an account fails (Propr's API is down, say), the decision is made on that last good snapshot
 // and the age is carried with it, so the result and the log show how stale it was ("send anyway" is the owner's choice
-// for an account on auto). With no last good snapshot at all there is nothing to size against: no send, and the reason
+// for an account on auto). That holds for STALE_MAX_MS and inside one trading day: an older snapshot, or one from before
+// the firm's daily reset, says nothing about today's room or what is open now. With no last good snapshot at all there is nothing to size against: no send, and the reason
 // is recorded.
 import type { DeskAccount } from "../desk/types.ts";
+import { RESET_OFFSET } from "../journal/firms.ts";
 import type { Kv } from "../journal/store.ts";
 import { modeOf, readModes } from "./modes.ts";
 import { readAccounts, type StateDeps } from "./readers/accounts.ts";
@@ -17,6 +19,18 @@ export interface LastRead {
   at: number;
   snapshot: AccountSnapshot;
   account: DeskAccount;
+}
+
+/** A last good snapshot older than this decides nothing. */
+export const STALE_MAX_MS = 30 * 60_000;
+
+/** Why a last good snapshot is too old to decide on; null when it still stands. */
+export function tooStale(last: Pick<LastRead, "at" | "account">, now: number): string | null {
+  const age = now - last.at;
+  if (age > STALE_MAX_MS) return `the last good snapshot is ${Math.round(age / 60_000)}m old, over the ${STALE_MAX_MS / 60_000}m limit`;
+  const off = last.account.platform === "breakout" ? RESET_OFFSET.breakout : RESET_OFFSET.propr;
+  const day = (t: number) => Math.floor((t - off) / 86_400_000);
+  return day(last.at) !== day(now) ? "the last good snapshot is from before the firm's daily reset" : null;
 }
 
 export async function saveLast(kv: Kv, id: string, v: LastRead): Promise<void> {
@@ -66,6 +80,11 @@ export async function resolveAccounts(deps: StateDeps, now: number, ids?: string
     const last = await loadLast(deps.kv, id);
     if (!last) {
       resolved.push({ ok: false, id, reason: `fresh read failed (${why}) and no last good snapshot is stored: nothing sent` });
+      continue;
+    }
+    const old = tooStale(last, now);
+    if (old) {
+      resolved.push({ ok: false, id, reason: `fresh read failed (${why}) and ${old}: nothing sent` });
       continue;
     }
     // The figures are old; the mode, the switches and the limits are not.

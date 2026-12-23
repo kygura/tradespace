@@ -53,7 +53,7 @@ export async function readManualSnapshot(a: DeskAccount, o: { kv: Kv | null; mod
     // The ledger keeps no mark per position: the entry stands in, so open risk is entry to stop.
     positions: (L?.positions ?? []).map((p) => ({ coin: p.coin.toUpperCase(), side: p.side, qty: p.qty, entry: p.entry, mark: p.entry, stop: p.stop })),
     working: [...new Set(open.map((t) => (t.intent.kind === "open" ? t.intent.coin.toUpperCase() : "")))].filter(Boolean),
-    resting: open.flatMap((t) => (t.intent.kind === "open" ? [{ coin: t.intent.coin.toUpperCase(), side: t.intent.side }] : [])),
+    resting: open.flatMap((t) => (t.intent.kind === "open" ? [{ coin: t.intent.coin.toUpperCase(), side: t.intent.side, riskUsd: risk(t) }] : [])),
     pendingEntries: open.length,
     pendingRiskUsd: open.reduce((s, t) => s + risk(t), 0),
     pendingMarginUsd: open.reduce((s, t) => s + (fin(t.notionalUsd) ? t.notionalUsd / Math.max(1, t.leverage ?? 1) : 0), 0),

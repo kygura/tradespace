@@ -1,12 +1,12 @@
 // Final setup grades (src/desk/grade.ts) in one SQLite file on the server's volume: SETUP_GRADES_DB, default
 // <DESK_STATE_DIR>/grades.db (state/desk/grades.db; /data/... on Ample). A grade is written once, when it is final, and
 // read back by setup id so a later read skips that setup's candles. A grade written under older rules (GRADE_VERSION) is
-// ignored and graded again. Same pattern as src/stops/store.ts: bun:sqlite, no dependency, $0, nothing in Upstash; a
+// graded again while its setup is still in the log, and kept as it was once it is not: it still says what the setup did. Same pattern as src/stops/store.ts: bun:sqlite, no dependency, $0, nothing in Upstash; a
 // fresh host starts empty and grades again from the candles.
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { GRADE_VERSION, type GradeCache, type SetupGrade } from "./grade.ts";
+import { GRADE_VERSION, TRADE_HORIZON_H, type GradeCache, type SetupGrade } from "./grade.ts";
 
 export const gradesDbPath = (env: Record<string, string | undefined>) =>
   env.SETUP_GRADES_DB?.trim() || join(env.DESK_STATE_DIR?.trim() || "state/desk", "grades.db");
@@ -42,15 +42,17 @@ export class GradeStore implements GradeCache {
   }
 
   finals(sinceMs: number): SetupGrade[] {
+    // Version 1 graded everything over 72h and kept no type: those are filled in on the way out.
     return this.db
-      .query<{ grade: string }, [number, number]>("SELECT grade FROM grades WHERE version = ? AND at_ms >= ? ORDER BY at_ms DESC")
-      .all(GRADE_VERSION, sinceMs)
-      .map((r) => JSON.parse(r.grade) as SetupGrade);
+      .query<{ grade: string }, [number]>("SELECT grade FROM grades WHERE at_ms >= ? ORDER BY at_ms DESC")
+      .all(sinceMs)
+      .map((r) => JSON.parse(r.grade) as SetupGrade)
+      .map((g) => ({ ...g, type: g.type ?? g.source, horizonH: g.horizonH ?? TRADE_HORIZON_H }));
   }
 
   /** Grades of setups older than `beforeMs` go (the setups log keeps 500 records; this keeps what calibration reads). */
   prune(beforeMs: number): number {
-    return this.db.prepare("DELETE FROM grades WHERE at_ms < ? OR version != ?").run(beforeMs, GRADE_VERSION).changes;
+    return this.db.prepare("DELETE FROM grades WHERE at_ms < ?").run(beforeMs).changes;
   }
 
   close(): void {

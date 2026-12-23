@@ -87,8 +87,7 @@ export type SignalQueue = { items: QueuedSignal[]; regime: unknown; profiles: un
 /** How long a reviewed item stays on the document after its review (a timeframe). Every writer and reader moves the
  * whole document, and Upstash bills each byte: kept to the cap, 499 of 500 items were reviewed ones (476 KB, read and
  * rewritten on every ack and every append, about 12 MB an hour of the store's 10 GB a month). Past this the item leaves
- * the document and its payload the hash; the ledger's git copy (src/desk/ledger-export.ts, every SIGNALS_EXPORT_EVERY)
- * has already kept both. Outlier windows read an hour back, the routine only unreviewed items. */
+ * the document and its payload the hash; the signals history (src/history/turso.ts) has already kept its row and facts. Outlier windows read an hour back, the routine only unreviewed items. */
 export const REVIEWED_KEEP = "6h";
 /** How long the id of an item that left the document is still known (a timeframe): a writer that sends the same id again
  * (a stable desk-event id, the executor's halt of the day) is not queued twice, as when the cap kept items about two days. */

@@ -63,8 +63,8 @@ export function metricOf(s: CoinSnapshot, m: Metric): number | null {
     case "ls_top": return s.longShort.binanceTop;
     case "taker_buy_1h": return s.takerBuyPct.h1;
     case "taker_buy_4h": return s.takerBuyPct.h4;
-    case "liq_long_1h_usd": return s.liq?.long1h ?? null;
-    case "liq_short_1h_usd": return s.liq?.short1h ?? null;
+    case "liq_long_1h_usd": return s.liq && s.liq.windowMin >= 60 ? s.liq.long1h : null;
+    case "liq_short_1h_usd": return s.liq && s.liq.windowMin >= 60 ? s.liq.short1h : null;
   }
 }
 

@@ -75,6 +75,15 @@ const FEED_HOUR_MS = 3_600_000;
 export function inboxFeedToken(key: string, at: number): string {
   return createHmac("sha256", key).update(`tradespace:inbox-feed:${Math.floor(at / FEED_HOUR_MS)}`).digest("hex").slice(0, 40);
 }
+/** May this request read the owner's figures without a session: THESIS_AGENT_KEY, a tsk_ key with journal:read, or the
+ * hour's feed token (for the reader that cannot send headers)? */
+export async function readsPrivate(env: Record<string, string | undefined>, kv: Kv, req: Request, now: number): Promise<boolean> {
+  const auth = req.headers.get("authorization");
+  if (auth) return isThesisEnvKey(env, auth) || !!(await new KeyStore(kv).verify(auth))?.scopes.includes("journal:read");
+  const want = env.THESIS_AGENT_KEY?.trim(), got = new URL(req.url).searchParams.get(INBOX_FEED_PARAM);
+  return !!want && want.length >= THESIS_KEY_MIN && !!got && [now, now - FEED_HOUR_MS].some((t) => safeEqual(got, inboxFeedToken(want, t)));
+}
+
 /** The routes the feed token opens, each a read-only tool. */
 const FEED_ROUTES: Array<[RegExp, string]> = [
   [/^\/api\/v1\/inbox\/?$/, "setups_inbox"],

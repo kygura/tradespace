@@ -24,6 +24,11 @@ concurrency:
   group: research-${{ github.event.inputs.kind || github.event.schedule }}
   cancel-in-progress: false
 
+# bash with pipefail: a failed command piped into tee fails its step.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   research:
     runs-on: ubuntu-latest

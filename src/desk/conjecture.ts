@@ -260,8 +260,11 @@ export interface ConjectureLive {
   filledAt?: string | null;
   /** Pings already sent, by key. */
   pings: string[];
-  /** Outcome in R from the entry to where it closed, before fees and funding (paper trades). */
+  /** Paper trades: outcome in R from the entry to where it closed, after fees both ways and slippage on every market
+   * fill (stops, and exits at the mark), the parts taken off early included; funding is not. */
   resultR?: number | null;
+  /** Paper trades: parts taken off before the end, each a share of the whole position. */
+  cuts?: Array<{ at: string; px: number; frac: number }>;
   /** What the model asked for: only ever less risk. */
   request?: { at: string; action: "cancel" | "close" | "reduce"; reason: string; /** set when code asked: the part that ended it */ part?: EndPart } | null;
 }

@@ -9,7 +9,7 @@ import { ago, fmtUtcStamp } from '../../lib/num'
 
 const SCOPE_TEXT: Record<AgentScope, string> = {
   'journal:read': 'Read the journal',
-  'journal:write': 'Add and edit journal entries',
+  'journal:write': 'Write to the journal, and submit and arm setups the desk can trade',
   'trade:read': 'Read accounts, positions and orders',
   'trade:execute': 'Place and cancel real orders',
 }

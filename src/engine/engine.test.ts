@@ -1,4 +1,6 @@
 // The execution engine (src/engine): sizing math, every check, tightest-limit-wins, full failure lists, per-account sizes.
+import { cleanLimits } from "../journal/limits.ts";
+import { sameSideRiskUsd } from "./room.ts";
 import { describe, expect, test } from "bun:test";
 import { ENTRY_THROUGH_MID_PCT } from "./checks.ts";
 import { evaluate, evaluateAll, defaultProfile, sizeIntent, tightest, wonBy, ALL_CHECKS, CHECKS, runChecks, positionSizeCap, leverageCap, maxRiskPerTrade, openRiskCap } from "./index.ts";
@@ -602,12 +604,37 @@ describe("loosened rules: R:R ramp, room shrink, market entries, locks off", () 
   });
 
   test("the open-risk cap shrinks the size to what is left of it", () => {
-    const d = evaluate(intent(), acct({ positions: [{ coin: "ETH", side: "long", qty: 1, entry: 3_000, mark: 3_000, stop: 2_920 }] }), profile(), NOW);
+    const d = evaluate(intent(), acct({ positions: [{ coin: "ETH", side: "short", qty: 1, entry: 3_000, mark: 3_000, stop: 3_080 }] }), profile(), NOW);
     expect(d.accepted).toBe(true);
     if (!d.accepted) return;
     expect(d.shrink!.by).toContain("open-risk cap");
     expect(d.riskUsd).toBeLessThanOrEqual(20 + 0.01); // $100 cap less the $80 open
     expect(by(d, "open_risk_cap").ok).toBe(true);
+  });
+
+  describe("the cap on one direction", () => {
+    const eth = (side: "long" | "short", risk: number) => ({ coin: "ETH", side, qty: 1, entry: 3_000, mark: 3_000, stop: side === "long" ? 3_000 - risk : 3_000 + risk });
+    test("a second long is cut to what is left of it; the same trade beside a short is not", () => {
+      const d = evaluate(intent(), acct({ positions: [eth("long", 50)] }), profile(), NOW);
+      if (!d.accepted) throw new Error("refused");
+      expect(d.shrink!.by).toContain("same-direction cap");
+      expect(d.riskUsd).toBeLessThanOrEqual(25 + 0.01); // $75 cap less the $50 open
+      expect(by(d, "same_side_risk_cap").ok).toBe(true);
+      const h = evaluate(intent(), acct({ positions: [eth("short", 50)] }), profile(), NOW);
+      expect(h.accepted && h.shrink).toBeNull();
+    });
+    test("none left: refused", () => {
+      expect(evaluate(intent(), acct({ positions: [eth("long", 75)] }), profile(), NOW).accepted).toBe(false);
+    });
+    test("resting entries count on their own side, and on both when their risk is not known", () => {
+      const a = acct({ pendingEntries: 2, pendingRiskUsd: 60, resting: [{ coin: "SOL", side: "short", riskUsd: 40 }, { coin: "ETH", side: "long", riskUsd: 20 }] });
+      expect([sameSideRiskUsd(a, "long"), sameSideRiskUsd(a, "short")]).toEqual([20, 40]);
+      expect(sameSideRiskUsd({ ...a, resting: [{ coin: "SOL", side: "short" }] }, "long")).toBe(60);
+    });
+    test("limits saved before it existed: three quarters of the open-risk cap, never under one full trade, never over the cap", () => {
+      const of = (x: object) => cleanLimits(x).sameSideRisk;
+      expect([of({}), of({ openRisk: 2 }), of({ openRisk: 0.5 }), of({ openRisk: 1, riskPropr: 1 }), of({ openRisk: 1, sameSideRisk: 3 })]).toEqual([0.75, 1.5, 0.5, 1, 1]);
+    });
   });
 
   test("a market entry is accepted, with a note that limit is preferred", () => {

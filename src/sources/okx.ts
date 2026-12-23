@@ -77,38 +77,55 @@ async function contractValues(fetchFn?: Fetch): Promise<Map<string, number>> {
   return ctValCache;
 }
 
-/** Filled liquidations OKX publishes for the coin's USDT swap, summed over the span the feed covers (capped at 24h). */
-export async function okxLiquidations(coin: string, mark: number, fetchFn?: Fetch, now = Date.now()): Promise<LiqSummary> {
+type LiqFill = { posSide: string; side: string; sz: string; bkPx: string; ts: string };
+/** Fills OKX sends per page, newest first; `after` asks for the ones before a time. It keeps about a day. */
+const LIQ_PAGE = 100;
+const LIQ_KEPT_H = 24;
+
+/** Filled liquidations OKX publishes for the coin's USDT swap, read back page by page until `reachH` (at most 24h) or
+ * `maxPages`. One page of BTC is often under two hours, so `windowMin` says how far back the list is complete: all 24h
+ * when OKX had no more to send, else to the oldest fill read. A page that fails ends the read there. */
+export async function okxLiquidations(coin: string, mark: number, fetchFn?: Fetch, now = Date.now(), o: { reachH?: number; maxPages?: number } = {}): Promise<LiqSummary> {
   const inst = okxInst(coin);
-  const [ct, data] = await Promise.all([
-    contractValues(fetchFn),
-    okx<Array<{ details: Array<{ posSide: string; side: string; sz: string; bkPx: string; ts: string }> }>>(
-      `/api/v5/public/liquidation-orders?instType=SWAP&uly=${inst.replace(/-SWAP$/, "")}&state=filled`,
-      fetchFn,
-    ),
-  ]);
+  const since = now - LIQ_KEPT_H * 3_600_000;
+  const reach = now - Math.min(LIQ_KEPT_H, o.reachH ?? LIQ_KEPT_H) * 3_600_000;
+  const page = (after: number | null) =>
+    okx<Array<{ details: LiqFill[] }>>(`/api/v5/public/liquidation-orders?instType=SWAP&uly=${inst.replace(/-SWAP$/, "")}&state=filled&limit=${LIQ_PAGE}${after == null ? "" : `&after=${after}`}`, fetchFn).then((d) => d.flatMap((x) => x.details));
+  const [ct, first] = await Promise.all([contractValues(fetchFn), page(null)]);
+  const data = [...first];
+  let last = first, complete = false;
+  for (let n = 1; ; n++) {
+    const oldestTs = Math.min(...last.map((x) => Number(x.ts)));
+    if (last.length < LIQ_PAGE || oldestTs <= since) { complete = true; break; }
+    if (oldestTs <= reach || n >= (o.maxPages ?? 40)) break;
+    // One past the oldest, so fills in that same millisecond on the next page are not lost; repeats are dropped below.
+    const next = await page(oldestTs + 1).catch(() => null);
+    if (!next) break;
+    const seen = new Set(data.filter((x) => Number(x.ts) === oldestTs).map((x) => JSON.stringify(x)));
+    const fresh = next.filter((x) => !seen.has(JSON.stringify(x)));
+    if (!fresh.length) { complete = next.length < LIQ_PAGE; break; }
+    data.push(...fresh);
+    last = next;
+  }
   const ctVal = ct.get(inst) ?? 0;
-  const since = now - 24 * 3_600_000;
   let longUsd = 0,
     shortUsd = 0,
     count = 0,
     oldest = now;
   const events: NonNullable<LiqSummary["events"]> = [];
-  for (const d of data) {
-    for (const x of d.details) {
-      const ts = Number(x.ts);
-      if (ts < since) continue;
-      const usd = Number(x.sz) * ctVal * (Number(x.bkPx) || mark);
-      // A liquidated long is closed by a sell.
-      const long = x.posSide === "long" || (x.posSide === "net" && x.side === "sell");
-      if (long) longUsd += usd;
-      else shortUsd += usd;
-      events.push({ t: ts, side: long ? "long" : "short", usd });
-      count++;
-      oldest = Math.min(oldest, ts);
-    }
+  for (const x of data) {
+    const ts = Number(x.ts);
+    if (ts < since) continue;
+    const usd = Number(x.sz) * ctVal * (Number(x.bkPx) || mark);
+    // A liquidated long is closed by a sell.
+    const long = x.posSide === "long" || (x.posSide === "net" && x.side === "sell");
+    if (long) longUsd += usd;
+    else shortUsd += usd;
+    events.push({ t: ts, side: long ? "long" : "short", usd });
+    count++;
+    oldest = Math.min(oldest, ts);
   }
-  return { venue: "okx", windowMin: Math.round((now - oldest) / 60_000), longUsd, shortUsd, count, events };
+  return { venue: "okx", windowMin: complete ? LIQ_KEPT_H * 60 : Math.floor((now - oldest) / 60_000), longUsd, shortUsd, count, events };
 }
 
 /** Current open interest on the USDT perp, in USD (OKX's own oiUsd). */

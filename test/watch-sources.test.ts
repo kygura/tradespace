@@ -232,6 +232,23 @@ describe("Hyperliquid hourly OI and taker flow", () => {
   });
 });
 
+describe("a silent Hyperliquid stream", () => {
+  test("counts as down and is opened again, even when the socket never reports its close", async () => {
+    let now = NOW;
+    const sockets: any[] = [];
+    const flow = new HlTakerFlow({ now: () => now, pingMs: 5, ws: () => { const s = { readyState: 1, send() {}, close() {}, onopen: null, onmessage: null, onclose: null, onerror: null }; sockets.push(s); return s as any; } });
+    flow.follow(["BTC"]);
+    sockets[0].onopen();
+    sockets[0].onmessage({ data: JSON.stringify({ channel: "subscriptionResponse", data: { subscription: { type: "trades", coin: "BTC" } } }) });
+    now = NOW + 5 * H;
+    await Bun.sleep(30);
+    expect(flow.rows("BTC")).toBeNull();
+    await Bun.sleep(1_100);
+    expect(sockets).toHaveLength(2);
+    flow.stop();
+  });
+});
+
 describe("OKX Rubik readers", () => {
   test("taker volume rows are [ts, sell, buy]; the long/short ratio is the newest row; 5m OI converts at the bar's close", async () => {
     const f = (async (url: string) => {

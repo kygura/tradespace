@@ -5,7 +5,8 @@ import type { Fetch } from "../http.ts";
 import { settle } from "../http.ts";
 import { isEngineId } from "../engine/orders.ts";
 import type { ExecConfig } from "./config.ts";
-import { OPEN_ORDER_STATUSES, ProprClient, proprFigures } from "./propr.ts";
+import { isEntry, isOpen, reduces } from "./match.ts";
+import { ProprClient, proprFigures } from "./propr.ts";
 import type { AccountSnapshot, OpenPosition } from "./types.ts";
 import { isAgentId, isLadderId } from "./ulid.ts";
 
@@ -41,10 +42,6 @@ export function estimateDayStart(balance: number, acct: Record<string, unknown>,
   return Math.max(balance, balance - realizedToday, field ?? 0);
 }
 
-const isEntry = (o: Record<string, unknown>) => (o.type === "market" || o.type === "limit") && o.reduceOnly !== true;
-const isOpen = (o: Record<string, unknown>) => OPEN_ORDER_STATUSES.includes(String(o.status));
-/** Orders and positions do not always spell a coin in the same case. */
-const sameCoin = (a: unknown, b: unknown) => String(a ?? "").toUpperCase() === String(b ?? "").toUpperCase();
 const livePos = (p: Record<string, string>) => (n(p.quantity) ?? 0) !== 0 && p.status !== "closed";
 
 function readPositions(rawPos: Array<Record<string, string>>, rawOrders: Array<Record<string, unknown>>): OpenPosition[] {
@@ -55,7 +52,7 @@ function readPositions(rawPos: Array<Record<string, string>>, rawOrders: Array<R
       const qty = Math.abs(n(p.quantity) ?? 0);
       const side = p.positionSide === "short" ? "short" : "long";
       const coin = p.base || p.asset || "?";
-      const mine = stops.filter((o) => (o.positionId && o.positionId === p.positionId) || (sameCoin(o.base, coin) && o.positionSide === side));
+      const mine = stops.filter((o) => reduces(o, { coin, side, positionId: p.positionId }));
       const covered = mine.reduce((s, o) => s + Math.abs(n(o.quantity) ?? 0), 0);
       // The farthest stop is the worst case; stops that cover less than the whole position leave it unprotected.
       // Ladder rungs each carry a stop for their own quantity, so together they cover the merged position.

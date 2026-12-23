@@ -5,7 +5,7 @@ At a setup's trigger the desk loop asks one decider for take, hold or skip. Pick
 | Value | What decides | Needs |
 |---|---|---|
 | `rules` (default) | Code only (below), fed by the routine's structured read | nothing |
-| `llm` | Claude with the prompt in `prompts/setup-decider.md`, falling back to `rules` on any failure | `ANTHROPIC_API_KEY`; optional `SETUP_DECIDER_MODEL` (default `claude-opus-5-5`), `SETUP_DECIDER_PROMPT`, `SETUP_DECIDER_TIMEOUT_MS`; daily caps `LLM_DAILY_CALLS`, `LLM_DAILY_USD` |
+| `llm` | Claude with the prompt in `prompts/setup-decider.md`, which on any failure takes nothing: `SETUP_DECIDER_FALLBACK` (`hold` by default, `skip`, or `rules` to let the code rules take) | `ANTHROPIC_API_KEY`; optional `SETUP_DECIDER_MODEL` (default `claude-opus-5-5`), `SETUP_DECIDER_PROMPT`, `SETUP_DECIDER_TIMEOUT_MS`; daily caps `LLM_DAILY_CALLS`, `LLM_DAILY_USD` |
 | `external` | Any HTTP service that takes the input below and answers the output | `SETUP_DECIDER_URL`, optional `SETUP_DECIDER_TOKEN` |
 
 A missing key or URL falls back to `rules` and the desk logs why at start.

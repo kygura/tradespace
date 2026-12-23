@@ -18,7 +18,7 @@
 //   desk:inbox        { items: newest first, at most INBOX_MAX; updatedAt }
 // and the desk's own snapshot (accounts, rooms, the last cadence wake), written by the desk loop alone:
 //   desk:inbox:state  { accounts, at, lastReviewWakeAt }
-// An hourly GitHub Action copies both to the `ledger` branch (scripts/ledger-export.ts).
+// The daily private backup (src/history/docs.ts, Turso) copies both. They never go to git: the repo is public.
 import type { Conjecture } from "./conjecture.ts";
 import { z } from "zod";
 import type { Kv } from "../journal/store.ts";
@@ -86,6 +86,8 @@ export interface SetupRead {
    * the setup backs (src/numbers-check.ts, readPayload below), with those numbers as printed. Kept, not dropped, so he
    * sees which claims had no source; empty when every number was backed; absent on reads from before the check. */
   unbacked?: Unbacked[];
+  /** The id of the key that wrote it. */
+  byKey?: string;
 }
 export const READ_VERDICTS = ["go", "hold", "skip"] as const;
 export type ReadVerdict = (typeof READ_VERDICTS)[number];
@@ -99,6 +101,10 @@ export interface ManualSetup {
   updatedAt: string;
   /** The key (or session) that submitted it. */
   by: string;
+  /** The id of the key that submitted it, and of the one that armed it or last changed its levels ("owner" on the desk
+   * page). Absent on setups from before they were kept. */
+  submitKey?: string;
+  armKey?: string;
   state: SetupState;
   /** Desk account ids; empty: every enabled account. */
   accounts: string[];
@@ -157,6 +163,9 @@ export interface ManualSetup {
   /** The newer setup that replaced it, when one did. */
   replacedBy?: string | null;
 }
+
+/** The kind a setup is graded under: a model's conjecture, the owner's first tag, else the owner's own ("owner"). */
+export const typeOfInbox = (s: Pick<ManualSetup, "conjecture" | "tags">): string => (s.conjecture ? "conjecture" : s.tags?.[0]?.trim().toLowerCase() || "owner");
 
 export interface InboxDoc {
   items: ManualSetup[];
@@ -351,7 +360,7 @@ export const withEvent = (s: ManualSetup, at: string, by: string, what: string):
 
 const event = (s: ManualSetup, at: string, by: string, what: string): ManualSetup => ({ ...s, updatedAt: at, events: [...s.events, { at, by, what: what.slice(0, 300) }].slice(-EVENTS_MAX) });
 
-export function newSetup(raw: unknown, o: { now: number; by: string; taken: ReadonlySet<string> }): ManualSetup {
+export function newSetup(raw: unknown, o: { now: number; by: string; key?: string; taken: ReadonlySet<string> }): ManualSetup {
   const x = SubmitSchema.parse(raw);
   const at = iso(o.now);
   const s: ManualSetup = {
@@ -359,6 +368,7 @@ export function newSetup(raw: unknown, o: { now: number; by: string; taken: Read
     createdAt: at,
     updatedAt: at,
     by: o.by,
+    ...(o.key ? { submitKey: o.key, ...(x.arm ? { armKey: o.key } : {}) } : {}),
     state: x.arm ? "armed" : "logged",
     accounts: x.accounts,
     coin: x.coin,
@@ -421,8 +431,14 @@ export function deadBy(s: ManualSetup, range: { hi: number; lo: number }): { why
 /** When a setup's stop and invalidation level took effect (setups from before levelsAt: their creation). */
 export const levelsSince = (s: ManualSetup) => Date.parse(s.levelsAt ?? s.createdAt);
 
+/** Whether a caller id is an agent's key, not the owner's own page. */
+export const isAgentKey = (k: string | undefined): boolean => k != null && k !== "owner" && k !== "session";
+
+/** The owner submitted it, or armed it himself: no agent retires it by submitting another. */
+const ownersOwn = (s: ManualSetup) => (s.submitKey == null ? s.by === "you" : !isAgentKey(s.submitKey)) || (s.armKey != null && !isAgentKey(s.armKey));
+
 /** The setup after an edit, checked as a whole again (a new stop must still sit beyond every entry). Only live setups. */
-export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: string }): ManualSetup {
+export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: string; key?: string }): ManualSetup {
   const x = UpdateSchema.parse(raw);
   if (!LIVE_STATES.includes(s.state)) throw new SetupError(`setup ${s.id} is ${s.state}; only logged, armed or held setups can change`);
   if (s.conjecture) throw new SetupError(`${s.id} is a conjecture: its levels were checked as a whole, so submit a new one instead of editing it`);
@@ -443,6 +459,9 @@ export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: 
   const ok = SubmitSchema.parse(merged);
   const at = iso(o.now);
   const changed = Object.keys(x).filter((k) => k !== "id");
+  // Another trade than the one that was read: the read no longer speaks for it.
+  const trade = (y: Pick<ManualSetup, "entries" | "stop" | "targets" | "timeframe" | "trigger">) => JSON.stringify([y.entries, y.stop, y.targets, y.timeframe ?? null, y.trigger ?? null]);
+  const newTrade = trade(s) !== trade({ entries: ok.entries, stop: ok.stop, targets: ok.targets, timeframe: x.timeframe !== undefined ? x.timeframe : s.timeframe, trigger: ok.trigger ?? null });
   const next: ManualSetup = {
     ...s,
     entries: ok.entries,
@@ -463,13 +482,14 @@ export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: 
     needsPreview: true,
     nearWakeAt: x.trigger !== undefined || x.entries ? null : s.nearWakeAt,
     decision: null,
+    ...(newTrade ? { read: null, ...(o.key ? { armKey: o.key } : {}) } : {}),
     ...(x.thesis_id !== undefined ? { thesisId: x.thesis_id } : {}),
     ...(x.timing !== undefined ? { timing: x.timing ? { checks: x.timing.checks, forced: x.timing.forced } : null } : {}),
     ...(x.crowd !== undefined ? { crowdClaim: x.crowd } : {}),
     // A new thesis or trigger is read again from scratch (it may lift a stale state).
     ...(x.thesis_id !== undefined || x.timing !== undefined ? { timingState: null } : {}),
   };
-  return event(next, at, o.by, `updated ${changed.join(", ") || "nothing"}`);
+  return event(next, at, o.by, `updated ${changed.join(", ") || "nothing"}${newTrade && s.read ? "; the read was for the old levels and is cleared" : ""}`);
 }
 
 export function annotateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: string }): ManualSetup {
@@ -482,7 +502,7 @@ export function annotateSetup(s: ManualSetup, raw: unknown, o: { now: number; by
 }
 
 /** The routine's (or his) structured read. Data only: it never changes the setup's state; the desk reads it at the trigger. */
-export function readSetupWrite(s: ManualSetup, raw: unknown, o: { now: number; by: string; forced?: ForcedFlow | null; forcedMaxAgeMin?: number }): ManualSetup {
+export function readSetupWrite(s: ManualSetup, raw: unknown, o: { now: number; by: string; key?: string; forced?: ForcedFlow | null; forcedMaxAgeMin?: number }): ManualSetup {
   const x = ReadSchema.parse(raw);
   if (!LIVE_STATES.includes(s.state) && s.state !== "open") throw new SetupError(`setup ${s.id} is ${s.state}; a read goes on a live or open setup`);
   const at = iso(o.now);
@@ -504,7 +524,7 @@ export function readSetupWrite(s: ManualSetup, raw: unknown, o: { now: number; b
     readPayload(s, o.forced ?? null),
   );
   const read: SetupRead = {
-    at, by: o.by, verdict: x.verdict, bias: x.bias, thesis: x.thesis, invalidation: x.invalidation || null, evidence: x.evidence, sources: x.sources,
+    at, by: o.by, ...(o.key ? { byKey: o.key } : {}), verdict: x.verdict, bias: x.bias, thesis: x.thesis, invalidation: x.invalidation || null, evidence: x.evidence, sources: x.sources,
     consensus: x.consensus ?? null, againstConsensus: against,
     crowd, consensusBacked: fresh ? consensusBacked(x.consensus, crowd) : null, againstBy: against == null ? null : fresh ? "code" : "model",
     unbacked,
@@ -538,6 +558,10 @@ export function readPayload(s: ManualSetup, forced: ForcedFlow | null): unknown 
   };
 }
 
+/** Whether a read may let an auto account send: not one written by the same agent key that armed the setup (or last set
+ * its levels). One key alone never takes a trade from idea to order. */
+export const readUnlocks = (s: Pick<ManualSetup, "armKey">, r: SetupRead | null): boolean => r != null && !(isAgentKey(r.byKey) && r.byKey === s.armKey);
+
 /** The read if it is younger than maxAgeMin at `now`. */
 export const freshRead = (s: Pick<ManualSetup, "read">, now: number, maxAgeMin: number): SetupRead | null =>
   s.read && now - Date.parse(s.read.at) <= maxAgeMin * 60_000 ? s.read : null;
@@ -548,17 +572,17 @@ export function holdSetup(s: ManualSetup, o: { now: number; by: string; reason: 
   return event({ ...s, state: "held", hold: { at, by: o.by, reason: o.reason || "held" } }, at, o.by, `held: ${o.reason || "no reason given"}`);
 }
 
-export function releaseSetup(s: ManualSetup, o: { now: number; by: string }): ManualSetup {
+export function releaseSetup(s: ManualSetup, o: { now: number; by: string; key?: string }): ManualSetup {
   if (s.state !== "held") throw new SetupError(`setup ${s.id} is ${s.state}, not held`);
   const at = iso(o.now);
-  return event({ ...s, state: "armed", hold: null, nearWakeAt: null, decision: null }, at, o.by, "released, armed");
+  return event({ ...s, state: "armed", ...(o.key ? { armKey: o.key } : {}), hold: null, nearWakeAt: null, decision: null }, at, o.by, "released, armed");
 }
 
-export function armSetup(s: ManualSetup, o: { now: number; by: string }): ManualSetup {
+export function armSetup(s: ManualSetup, o: { now: number; by: string; key?: string }): ManualSetup {
   if (s.state === "armed") return s;
   if (s.state !== "logged" && s.state !== "skipped") throw new SetupError(`setup ${s.id} is ${s.state}; only a logged or skipped setup can be armed (release a held one)`);
   const at = iso(o.now);
-  return event({ ...s, state: "armed", nearWakeAt: null, decision: null }, at, o.by, "armed");
+  return event({ ...s, state: "armed", ...(o.key ? { armKey: o.key } : {}), nearWakeAt: null, decision: null }, at, o.by, "armed");
 }
 
 export function cancelSetup(s: ManualSetup, o: { now: number; by: string; reason: string }): ManualSetup {
@@ -650,19 +674,28 @@ export async function addSetup(kv: Kv, now: number, make: (taken: ReadonlySet<st
 }
 
 /** A new setup replaces the live ones it names and every live one on the same coin and side: they go to cancelled,
- * marked with the new id, so stale rungs never stay live next to the newer plan. Open trades are never touched (the
+ * marked with the new id, so stale rungs never stay live next to the newer plan. Two things it never does: an agent's
+ * setup never retires one the owner submitted or armed, and one that is only logged never retires an armed or held one
+ * (unless the owner names it). What was named and kept is said on the new setup. Open trades are never touched (the
  * desk does not close positions). Pure: returns the items with the new setup first and the replaced ones changed. */
 export function supersede(items: readonly ManualSetup[], s: ManualSetup, o: { now: number; by: string }): { items: ManualSetup[]; replaced: string[] } {
   const named = new Set(s.replaces ?? []);
   const at = iso(o.now);
   const replaced: string[] = [];
+  const kept: string[] = [];
+  const agent = isAgentKey(s.submitKey);
   const rest = items.map((x) => {
     if (x.id === s.id || !LIVE_STATES.includes(x.state)) return x;
     if (!named.has(x.id) && !(x.coin === s.coin && x.side === s.side)) return x;
+    if ((agent && ownersOwn(x)) || (s.state !== "armed" && x.state !== "logged" && (agent || !named.has(x.id)))) {
+      kept.push(x.id);
+      return x;
+    }
     replaced.push(x.id);
     return event({ ...x, state: "cancelled", replacedBy: s.id }, at, o.by, `replaced by ${s.id}`);
   });
-  const s2 = replaced.length ? event({ ...s, replaces: replaced }, at, o.by, `replaces ${replaced.join(", ")}`) : { ...s, replaces: [] };
+  let s2: ManualSetup = replaced.length ? event({ ...s, replaces: replaced }, at, o.by, `replaces ${replaced.join(", ")}`) : { ...s, replaces: [] };
+  if (kept.length) s2 = event(s2, at, "desk", `${kept.join(", ")} stay${kept.length === 1 ? "s" : ""} live: ${agent ? "the owner's, or armed while this one is only logged" : "armed while this one is only logged"}`);
   return { items: [s2, ...rest], replaced };
 }
 

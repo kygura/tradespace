@@ -329,8 +329,10 @@ describe("liquidity levels and sweeps", () => {
 
   test("liquidations are summed inside the sweep bar on the swept side", () => {
     const liq = { venue: "okx" as const, windowMin: 60, longUsd: 3, shortUsd: 4, count: 3, events: [{ t: 10, side: "long" as const, usd: 1 }, { t: 20, side: "long" as const, usd: 2 }, { t: 15, side: "short" as const, usd: 4 }] };
-    expect(liqInWindow(liq, "long", 10, 10)).toBe(1);
-    expect(liqInWindow(liq, "short", 0, 100)).toBe(4);
-    expect(liqInWindow({ ...liq, events: undefined }, "long", 0, 100)).toBeNull();
+    expect(liqInWindow(liq, "long", 10, 10, 3_600_000)).toBe(1);
+    expect(liqInWindow(liq, "short", 0, 100, 3_600_000)).toBe(4);
+    expect(liqInWindow({ ...liq, events: undefined }, "long", 0, 100, 3_600_000)).toBeNull();
+    // The feed was read back 60 minutes and the bar opened before that: unknown, not a small number.
+    expect(liqInWindow(liq, "long", 10, 10, 3_600_011)).toBeNull();
   });
 });

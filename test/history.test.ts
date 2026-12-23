@@ -3,6 +3,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { backfillHistory } from "../src/history/backfill.ts";
 import { DOC_KEYS, docKind, snapshotDocs } from "../src/history/docs.ts";
+import { MODES_KEY } from "../src/engine/modes.ts";
+import { ENGINE_LOG_KEY } from "../src/engine/executor.ts";
+import { RESTING_KEY } from "../src/engine/expiry.ts";
+import { PROPOSALS_KEY } from "../src/exec/approvals.ts";
+import { INBOX_STATE_KEY } from "../src/desk/inbox-store.ts";
+import { ROSTER_KEY } from "../src/desk/roster.ts";
+import { UPKEEP_KEY } from "../src/guard/upkeep.ts";
+import { COOLDOWN_KEY } from "../src/journal/cooldown.ts";
+import { ledgerKey } from "../src/desk/balances.ts";
 import { applyRestore, planRestore } from "../src/history/restore.ts";
 import { CONFLICT_TRIES, OffHistory, TursoHistory, httpUrl, historyFromEnv, historyKeepMs, resetHistory } from "../src/history/turso.ts";
 import { framesVersion } from "../src/desk/frames.ts";
@@ -251,6 +260,9 @@ describe("the daily document snapshot and its restore", () => {
     expect(docKind("goal:d:abc")).toBe("versioned");
     expect(docKind("thesis:s:asset:BTC")).toBe("versioned");
     expect(docKind("desk:setups")).toBe("list");
+    const held = Object.fromEntries(DOC_KEYS.map((d) => [d.key, d.kind]));
+    expect(held).toMatchObject({ [MODES_KEY]: "versioned", [ENGINE_LOG_KEY]: "versioned", [RESTING_KEY]: "versioned", [PROPOSALS_KEY]: "versioned", [INBOX_STATE_KEY]: "plain", [ROSTER_KEY]: "plain", [UPKEEP_KEY]: "plain", [COOLDOWN_KEY]: "plain" });
+    expect(docKind(ledgerKey("propr-1"))).toBe("plain");
     expect(docKind("desk:cases")).toBe("versioned");
     expect(docKind("keys:audit")).toBeNull();
   });

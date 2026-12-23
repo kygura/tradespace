@@ -67,7 +67,8 @@ The size of the confirming flow (`pct`, `usd`) is an input that is not yet compa
 ## After it is accepted
 
 - **Size** comes from each account's limits and the stop. With no target there is no R:R, so the size is the policy risk.
-- **Mode** is the account's: `dry` follows it on paper, `approve` asks, `auto` sends, and only with `TRADING_ENABLED`.
+- **Mode** is the account's: `dry` follows it on paper (filled only when price trades through
+  the limit; the result in R is after fees, slippage on stops and market exits, and any part taken off early), `approve` asks, `auto` sends, and only with `TRADING_ENABLED`.
   An approval waits 4 hours, as for any order; one that lapses ends the conjecture.
 - **Resting:** kept, moved or cancelled every poll. It moves only to where an on-chain zone went (0.1 ATR or more), with the
   same stop and never more coins. It is cancelled when a side other than the one it was written on is crowded (for `none`, when any crowd forms), the reading is back in the

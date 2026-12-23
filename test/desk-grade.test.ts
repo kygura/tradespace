@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { KeyStore } from "../src/core/auth.ts";
 import { GradeStore } from "../src/desk/grade-store.ts";
-import { costsOf, evidenceLine, gradeSetup, gradedSetups, horizonOf, subjects, summarizeGrades, type GradeSubject, type SetupGrade } from "../src/desk/grade.ts";
+import { costsOf, evidenceLine, gradeSetup, gradedSetups, horizonOf, subjectOfEntry, subjects, summarizeGrades, type GradeSubject, type SetupGrade } from "../src/desk/grade.ts";
 import { INBOX_KEY, type ManualSetup } from "../src/desk/inbox.ts";
 import { SETUPS_KEY, setupEntry, type SetupEntry } from "../src/desk/setups.ts";
 import { createApp } from "../src/journal/app.ts";
@@ -21,7 +21,7 @@ const flat = (from: number, to: number, px: number): Bar[] => Array.from({ lengt
 
 const subject = (over: Partial<GradeSubject> = {}): GradeSubject => ({
   id: "s1", idea: "s1", source: "routine", status: "dry", accountId: "breakout-10k", platform: "breakout", coin: "BTC", side: "long", orderType: "limit",
-  atMs: T0, entry: 100, stop: 95, tp1: 110, expiresAtMs: null, horizonH: 72, pTarget: null, againstConsensus: null, forced: false, ...over,
+  atMs: T0, entry: 100, stop: 95, tp1: 110, expiresAtMs: null, pTarget: null, againstConsensus: null, forced: false, type: "routine", horizonH: 72, ...over,
 });
 
 // Limit long at 100, stop 95, TP1 110: no fill in bar 0, filled in bar 1, target in bar 3.
@@ -98,6 +98,21 @@ describe("grading one setup", () => {
     expect(g.netR).toBeCloseTo((ret * 100.5) / 4.5, 3);
   });
 
+  test("the horizon is the setup's own: a weekly idea still running after three days is not closed there", () => {
+    const slow = [...WIN.slice(0, 2), ...flat(2, 100, 101), bar(100, 101, 111, 101, 110)];
+    expect(gradeSetup(subject(), slow, NOW).exit).toMatchObject({ kind: "horizon", px: 101 });
+    expect(gradeSetup(subject({ horizonH: 168 }), slow, NOW).exit).toMatchObject({ kind: "target", px: 110 });
+    expect([horizonOf(null), horizonOf("1d"), horizonOf("1d", 96)]).toEqual([72, 240, 96]);
+  });
+
+  test("type and horizon come from the record, else from the inbox setup it answers", () => {
+    const at = new Date(T0).toISOString();
+    const e = (over: object) => subjectOfEntry(setupEntry({ ...base, at, ...over }, { status: "dry" }), new Map([["C1", inboxItem("C1", "fired", { conjecture: { horizonH: 240 } as never, timeframe: "1d" })], ["T1", inboxItem("T1", "fired", { tags: ["Breakout"], timeframe: "4h" })]]));
+    expect([e({ type: "conjecture", horizonH: 240 }), e({ setup: "inbox_C1" }), e({ setup: "inbox_T1" }), e({ setup: "inbox_GONE" }), e({ setup: "routine_liq_burst" }), e({ setup: "sweep_reclaim", timeframe: "1d" }), e({})].map((s) => [s.type, s.horizonH])).toEqual([
+      ["conjecture", 240], ["conjecture", 240], ["breakout", 72], ["owner", 72], ["liq_burst", 72], ["sweep_reclaim", 240], ["routine", 72],
+    ]);
+  });
+
   test("fee per firm", () => {
     expect(costsOf({ coin: "SOL", platform: "propr" })).toMatchObject({ feeBpsPerSide: 9, slippageBps: 5 });
     expect(costsOf({ coin: "DOGE", platform: "breakout" })).toMatchObject({ feeBpsPerSide: 8, slippageBps: 10 });
@@ -105,6 +120,25 @@ describe("grading one setup", () => {
 });
 
 describe("summary", () => {
+  test("by type and by horizon, so a kind that loses is not hidden by one that wins", () => {
+    const win = gradeSetup(subject({ id: "a", idea: "a", type: "sweep_reclaim" }), WIN, NOW);
+    const loss = gradeSetup(subject({ id: "b", idea: "b", type: "fade_extension", horizonH: 168, tp1: 200 }), [...WIN, bar(4, 100, 100, 90, 91)], NOW);
+    const g = summarizeGrades([win, loss]);
+    const of = (by: string, group: string) => g.find((x) => x.by === by && x.group === group)!;
+    expect(of("type", "sweep_reclaim").r.mean!).toBeGreaterThan(1.9);
+    expect(of("type", "fade_extension").r.mean!).toBeLessThan(-1);
+    expect(of("horizon", "3-7d")).toMatchObject({ n: 1, stops: 1 });
+    expect(of("type_horizon", "fade_extension, 3-7d").horizonH).toEqual([168, 168]);
+    expect(of("source", "routine").horizonH).toEqual([72, 168]);
+  });
+  test("a grade from the old rules is graded again when read by id, and still counts in the history", () => {
+    const store = new GradeStore(":memory:");
+    const { type: _t, horizonH: _h, ...old } = gradeSetup(subject(), WIN, NOW);
+    store.db.prepare("INSERT INTO grades (id, version, at_ms, grade) VALUES (?, 1, ?, ?)").run(old.id, T0, JSON.stringify(old));
+    expect(store.get(old.id)).toBeNull();
+    expect(store.finals(0)).toMatchObject([{ id: old.id, type: "routine", horizonH: 72 }]);
+    store.close();
+  });
   test("one idea on two accounts counts once; groups per source, side and status; evidence line", () => {
     const win = gradeSetup(subject({ id: "a", idea: "x" }), WIN, NOW);
     const twin = gradeSetup(subject({ id: "b", idea: "x", accountId: "propr", platform: "propr" }), WIN, NOW);

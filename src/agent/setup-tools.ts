@@ -105,12 +105,12 @@ export const SETUP_TOOLS: Tool[] = [
     name: "setup_submit",
     title: "Submit a setup",
     description:
-      "A trade plan into the desk: coin, side, limit entries (a ladder when several) or a market entry, stop, 1 to 6 targets, the timeframe (15m, 1h, 4h, 1d or 1w: the chart it is read and its stop drawn on; the stop must clear that chart's ATR, and without one it is measured against the 1h ATR and the preview says so), the target accounts (empty: every enabled account), an optional trigger (default for a limit: price reaches the nearest entry), expiry (default 72 h), a risk cap and an R:R bar, the rationale and the invalidation (invalidation_level: a price that kills it). The desk retires it (cancelled, with `retired`) once its stop or invalidation level trades before entry, judged on the high and low since the levels were set, as well as on expiry and on replacement. It replaces every live setup on the same coin and side, and any live ids in `replaces`: those go to cancelled, marked with the new id, so one plan per coin and side stays live. The answer carries its `edge` (R:R after fees, expected R once the routine reads it). thesis_id: the ledger thesis it rests on (warned when missing); while it is open the setup can wait, and once it is invalidated or closed the setup goes stale and never fires. timing: {checks: ledger check objects (the same kinds as a thesis claim), forced: true to need the side opposite the trade trapped and breaking}. crowd: {stance: with|against|none, why}: where the trade stands to the crowd; at the trigger code holds the setup unless that is what it reads, and with no crowd line it waits, against a crowded side, until that side breaks. The watch reads timing each tick (armed: waiting for trigger, never decided; triggered: the normal flow below). Armed by default: when the trigger is met the desk asks the decider and routes a take by each account's mode (dry logs it, approve queues it, auto sends it to Propr behind the desk's guards). arm=false only logs it. The desk sizes it for each account within a minute (preview). Nothing is sent by this call.",
+      "A trade plan into the desk: coin, side, limit entries (a ladder when several) or a market entry, stop, 1 to 6 targets, the timeframe (15m, 1h, 4h, 1d or 1w: the chart it is read and its stop drawn on; the stop must clear that chart's ATR, and without one it is measured against the 1h ATR and the preview says so), the target accounts (empty: every enabled account), an optional trigger (default for a limit: price reaches the nearest entry), expiry (default 72 h), a risk cap and an R:R bar, the rationale and the invalidation (invalidation_level: a price that kills it). The desk retires it (cancelled, with `retired`) once its stop or invalidation level trades before entry, judged on the high and low since the levels were set, as well as on expiry and on replacement. It replaces the live setups on the same coin and side, and any live ids in `replaces`: those go to cancelled, marked with the new id. A key never replaces a setup the owner submitted or armed, and a setup that is only logged never replaces an armed one: both then stay live, and the new setup's events say so. The answer carries its `edge` (R:R after fees, expected R once the routine reads it). thesis_id: the ledger thesis it rests on (warned when missing); while it is open the setup can wait, and once it is invalidated or closed the setup goes stale and never fires. timing: {checks: ledger check objects (the same kinds as a thesis claim), forced: true to need the side opposite the trade trapped and breaking}. crowd: {stance: with|against|none, why}: where the trade stands to the crowd; at the trigger code holds the setup unless that is what it reads, and with no crowd line it waits, against a crowded side, until that side breaks. The watch reads timing each tick (armed: waiting for trigger, never decided; triggered: the normal flow below). Armed by default: when the trigger is met the desk asks the decider and routes a take by each account's mode (dry logs it, approve queues it, auto sends it to Propr behind the desk's guards). arm=false only logs it. The desk sizes it for each account within a minute (preview). Nothing is sent by this call.",
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(SubmitSchema),
     run: async (a, c) => {
-      const s = withEdge(await call(() => submitSetup(c.kv, now(c), by(c), (taken) => newSetup(c.caller.keyId === ROUTINE_KEY_ID && c.env.SETUP_ROUTINE_ARMS !== "1" ? { ...a, arm: false } : a, { now: now(c), by: by(c), taken }))));
+      const s = withEdge(await call(() => submitSetup(c.kv, now(c), by(c), (taken) => newSetup(c.caller.keyId === ROUTINE_KEY_ID && c.env.SETUP_ROUTINE_ARMS !== "1" ? { ...a, arm: false } : a, { now: now(c), by: by(c), key: c.caller.keyId, taken }))));
       return s.thesisId ? s : { ...s, warnings: ["no thesis_id: no ledger thesis gates this setup; name the one it rests on (theses lists them)"] };
     },
     statusOf: () => 201,
@@ -209,7 +209,7 @@ export const SETUP_TOOLS: Tool[] = [
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(UpdateSchema),
-    run: (a, c) => change(c, idOf(a), (s) => updateSetup(s, a, { now: now(c), by: by(c) })),
+    run: (a, c) => change(c, idOf(a), (s) => updateSetup(s, a, { now: now(c), by: by(c), key: c.caller.keyId })),
   },
   {
     name: "setup_annotate",
@@ -224,14 +224,14 @@ export const SETUP_TOOLS: Tool[] = [
     name: "setup_read",
     title: "Write the structured read on a setup",
     description:
-      "The research distilled into what the desk acts on at the trigger: verdict (go, hold, skip), bias (long, short, neutral), the thesis, the invalidation, evidence lines (funding, OI, liquidation map, positioning, news) and sources. Every number those lines print is checked against what the server holds for the setup (its levels, what code derives from them, the trapped-side map); numbers with no source there are recorded in read.unbacked and the line is kept. The newest read replaces the last. At the trigger the desk skips on skip or a bias against the side, holds on hold, and otherwise takes at the size the account's limits give. There is no field for a confidence, a probability or a size: those would be guesses. An auto account sends only with a fresh read (SETUP_READ_MAX_AGE; by default until the next review wake, plus 30m); without one it falls back to approve. Nothing is sent by this call.",
+      "The research distilled into what the desk acts on at the trigger: verdict (go, hold, skip), bias (long, short, neutral), the thesis, the invalidation, evidence lines (funding, OI, liquidation map, positioning, news) and sources. Every number those lines print is checked against what the server holds for the setup (its levels, what code derives from them, the trapped-side map); numbers with no source there are recorded in read.unbacked and the line is kept. The newest read replaces the last. At the trigger the desk skips on skip or a bias against the side, holds on hold, and otherwise takes at the size the account's limits give. There is no field for a confidence, a probability or a size: those would be guesses. An auto account sends only with a fresh read (SETUP_READ_MAX_AGE; by default until the next review wake, plus 30m); without one it falls back to approve. A read by the same key that armed the setup, or last changed its levels, does not count for that: someone else has to read it. Changing the levels clears the read. Nothing is sent by this call.",
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(ReadSchema),
     run: async (a, c) => {
       // Code's trapped-side map at write time, so the read records code's crowd next to the model's consensus.
       const map = await readForcedMap(c.kv).catch(() => null);
-      return change(c, idOf(a), (s) => readSetupWrite(s, a, { now: now(c), by: by(c), forced: map?.coins[s.coin] ?? null }));
+      return change(c, idOf(a), (s) => readSetupWrite(s, a, { now: now(c), by: by(c), key: c.caller.keyId, forced: map?.coins[s.coin] ?? null }));
     },
   },
   {
@@ -250,7 +250,7 @@ export const SETUP_TOOLS: Tool[] = [
     scope: "journal:write",
     readOnly: false,
     inputSchema: idOnly,
-    run: (a, c) => change(c, idOf(a), (s) => releaseSetup(s, { now: now(c), by: by(c) })),
+    run: (a, c) => change(c, idOf(a), (s) => releaseSetup(s, { now: now(c), by: by(c), key: c.caller.keyId })),
   },
   {
     name: "setup_arm",
@@ -259,7 +259,7 @@ export const SETUP_TOOLS: Tool[] = [
     scope: "journal:write",
     readOnly: false,
     inputSchema: idOnly,
-    run: (a, c) => change(c, idOf(a), (s) => armSetup(s, { now: now(c), by: by(c) })),
+    run: (a, c) => change(c, idOf(a), (s) => armSetup(s, { now: now(c), by: by(c), key: c.caller.keyId })),
   },
   {
     name: "setup_cancel",

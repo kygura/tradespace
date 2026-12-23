@@ -97,7 +97,7 @@ describe("desk snapshot", () => {
     expect(btc.oi.binanceChg24hPct.v).toBe(10);
     expect(btc.oi.bybitUsdM.v).toBe(500);
     // 1000 contracts x 0.01 x $100 long, 500 x 0.01 x $100 short; the 30h-old fill is outside 24h.
-    expect(btc.liq24h.v).toEqual({ longUsdM: 0, shortUsdM: 0, longPct: 66.67, count: 2, windowMin: 180 });
+    expect(btc.liq24h.v).toEqual({ longUsdM: 0, shortUsdM: 0, longPct: 66.67, count: 2, windowMin: 1440 });
     expect(btc.liq24h.src).toContain("OKX");
     expect(btc.volume.spotUsdM.v).toEqual({ h24: 24, d7: 168, d7AvgDaily: 24 });
     expect(btc.volume.perpUsdM.v).toEqual({ h24: 24, d7: 168, d7AvgDaily: 24 });

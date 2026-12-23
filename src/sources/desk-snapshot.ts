@@ -194,7 +194,7 @@ async function okxRead(coin: string, mark: number | null, f: Fetch, now: number)
     settle(okxGet<string[][]>(`/api/v5/rubik/stat/taker-volume?ccy=${coin}&instType=SPOT&period=1D`, f)),
     settle(okxGet<string[][]>(`/api/v5/rubik/stat/taker-volume-contract?instId=${okxInst(coin)}&period=1H&unit=2&limit=24`, f)),
     settle(okxGet<string[][]>(`/api/v5/rubik/stat/taker-volume-contract?instId=${okxInst(coin)}&period=1D&unit=2&limit=7`, f)),
-    mark != null ? settle(okxLiquidations(coin, mark, f, now)) : Promise.resolve({ ok: false as const, error: "no mark price" }),
+    mark != null ? settle(okxLiquidations(coin, mark, f, now, { maxPages: 12 })) : Promise.resolve({ ok: false as const, error: "no mark price" }),
   ]);
   return { funding, oi, spotBars, swapBars, spotH, spotD, perpH, perpD, liq };
 }

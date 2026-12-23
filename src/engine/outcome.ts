@@ -65,7 +65,8 @@ export function setupsOf(intent: Intent, outcomes: AccountOutcome[], o: { now: n
     const entry = d?.accepted ? d.avgEntry : (d?.sizing?.avgEntry || intent.entry || (intent.ladder?.length ? intent.ladder.reduce((s, l) => s + l.price * l.weight, 0) / intent.ladder.reduce((s, l) => s + l.weight, 0) : 0) || 0);
     const base = {
       at, source: o.source ?? sourceOf(intent.setup, intent.reason), coin: intent.coin, side, orderType: intent.orderType ?? "limit", entry,
-      ...(intent.timeframe ? { timeframe: intent.timeframe } : {}), stop: intent.stop, targets: intent.targets, setup: intent.setup ?? null, trigger: intent.trigger ?? intent.reason, reason: intent.reason,
+      stop: intent.stop, targets: intent.targets, setup: intent.setup ?? null, trigger: intent.trigger ?? intent.reason, reason: intent.reason,
+      ...(intent.setupType ? { type: intent.setupType } : {}), ...(intent.timeframe ? { timeframe: intent.timeframe } : {}), ...(intent.horizonH ? { horizonH: intent.horizonH } : {}),
       invalidation: intent.invalidation ?? `${side === "long" ? "a trade below" : "a trade above"} the stop ${intent.stop}`,
     };
     const passed = d ? d.checks.filter((c) => c.ok).map((c) => `${c.name}: ${c.detail}`) : [];

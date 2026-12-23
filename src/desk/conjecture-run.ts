@@ -13,6 +13,8 @@
 import { ProposalStore, claimProposal } from "../exec/approvals.ts";
 import { accountLock } from "../exec/lock.ts";
 import { floorQty, roundPx } from "../exec/guards.ts";
+import { expireNow } from "../engine/expiry.ts";
+import { isOrphan, isRouting, loggedFor, ROUTING, whileRouting } from "./routing.ts";
 import { closeRequest, stopsOf, tightenTo, type GuardClient, type StopOrder } from "../guard/propr-guard.ts";
 import { tightRound } from "../guard/upkeep.ts";
 import { readModes } from "../engine/modes.ts";
@@ -23,7 +25,8 @@ import { submitReduce } from "../orders/send.ts";
 import { TF_HOURS } from "../timeframe.ts";
 import { crowdMoved, factGone, movedText, restingUpkeep, topZone, trailedStop, type Catalog, type Conjecture, type ConjectureLive, type Ended, type EndPart, type LiveAccount } from "./conjecture.ts";
 import { withLive } from "./conjecture-store.ts";
-import { changeInbox, freshRead, modeOf, readInboxIfMoved, withEvent, type ManualSetup } from "./inbox.ts";
+import { typeOfInbox, changeInbox, freshRead, modeOf, readInboxIfMoved, withEvent, type ManualSetup } from "./inbox.ts";
+import { costsOf } from "./grade.ts";
 import { qtyDecimals } from "./risk.ts";
 import { manage, proposeOpen, type DeskCtx, type OpenIn } from "./tools.ts";
 import type { DeskAccount } from "./types.ts";
@@ -137,7 +140,7 @@ export function accountsFrom(out: AccountOutcome[], sent: Array<{ accountId: str
 function order(s: ManualSetup, c: Conjecture, entry: number, now: number, o: { stop: number; accounts?: string[]; why: string; salt: string; riskCap?: OpenIn["riskCap"] }): OpenIn & { outcomes: AccountOutcome[]; sentOrders: Array<{ accountId: string; orderIds: string[] }> } {
   return {
     origin: "conjecture", coin: s.coin, side: s.side, orderType: "limit", entry, stop: o.stop, targets: s.targets, ...(c.exit.kind === "owner" ? { exit: "owner" as const } : {}), timeframe: c.timeframe,
-    reason: `conjecture ${s.id}: ${o.why} | ${s.rationale}`.slice(0, 480), setup: `inbox_${s.id}`, trigger: c.rest ? `limit at ${c.zone.id}` : `confirmed at ${c.confirm.levelId}`, invalidation: `kill ${c.kill.id} at ${c.kill.px}`,
+    reason: `conjecture ${s.id}: ${o.why} | ${s.rationale}`.slice(0, 480), setup: `inbox_${s.id}`, setupType: typeOfInbox(s), horizonH: c.horizonH, trigger: c.rest ? `limit at ${c.zone.id}` : `confirmed at ${c.confirm.levelId}`, invalidation: `kill ${c.kill.id} at ${c.kill.px}`,
     expiryMin: Math.max(10, Math.round((Date.parse(s.expiresAt!) - now) / MIN)), idSalt: o.salt, ...(o.accounts ? { accounts: o.accounts } : {}), ...(o.riskCap ? { riskCap: o.riskCap } : {}), outcomes: [], sentOrders: [],
   };
 }
@@ -155,6 +158,8 @@ export async function runConjectures(d: ConjectureDeps, mids: Record<string, num
       if (!c.live) {
         if (s.state !== "armed" || s.needsPreview) continue;
         if (await arm(d, s, c, mark, fires + placed >= d.maxFires, out)) placed++;
+      } else if (c.live.phase === "resting" && !c.live.accounts.length && isRouting(s)) {
+        if (isOrphan(s, d.ctx.now())) await cutOff(d, s, c.live, out);
       } else if (c.live.phase === "resting") await rest(d, s, c, c.live, mark, out);
       else if (c.live.phase === "open") await open(d, s, c, c.live, mark, out);
     } catch (e) {
@@ -162,6 +167,25 @@ export async function runConjectures(d: ConjectureDeps, mids: Record<string, num
     }
   }
   return out;
+}
+
+/** Its send was cut off by a restart. What the engine logged is taken up again; what it did not log is unknown, so any
+ * order from it is withdrawn at the next expiry sweep (a fill keeps its stop) and the owner is told. */
+async function cutOff(d: ConjectureDeps, s: ManualSetup, live: ConjectureLive, out: string[]): Promise<void> {
+  const now = d.ctx.now();
+  const sent = await loggedFor(d.kv, s);
+  const accounts: LiveAccount[] = [];
+  for (const r of sent) {
+    const base = { accountId: r.accountId, qty: r.riskUsd / Math.abs(live.entry - live.stop), riskUsd: r.riskUsd };
+    if (r.status === "placed") accounts.push({ ...base, status: "resting", orderIds: r.orderIds ?? [] });
+    else if (r.status === "proposed") accounts.push({ ...base, status: "asked", orderIds: [], note: `proposal ${r.proposalId ?? ""}` });
+    else if (r.status === "ticketed") accounts.push({ ...base, status: "asked", orderIds: [], note: `ticket ${r.ticketId ?? ""}` });
+  }
+  await expireNow(d.kv, { coin: s.coin, side: s.side, since: Date.parse(s.fired!.at), ...(accounts.length ? { except: accounts.map((a) => a.accountId) } : {}) }, now);
+  const what = accounts.length ? `sent before the restart: ${accounts.map((a) => `${a.accountId} ${a.status}`).join(", ")}` : "a restart cut its send off and nothing was logged: any order from it is being withdrawn";
+  if (!(await commit(d, s, (x) => ({ ...(accounts.length ? withLive(x, { ...live, accounts }) : end(x, "cancelled", live, { at: iso(now), part: "account", why: what })), fired: { at: x.fired!.at, lines: [what] } }), what))) return;
+  if (!accounts.length) await d.ping(`conjecture-cut-${s.id}`, `${s.coin} ${s.side}: send interrupted`, `Conjecture ${s.id} was being sent when the server restarted. Any resting order is withdrawn; check ${s.coin} at the firm for a fill.`, s.coin);
+  out.push(`conjecture ${s.id}: ${what}`);
 }
 
 /** An armed conjecture: read everything again, then rest its order or say what it waits for. True when an order went out. */
@@ -197,10 +221,10 @@ async function arm(d: ConjectureDeps, s: ManualSetup, c: Conjecture, mark: numbe
   // Marked before anything goes out, so a restart never sends it twice.
   const live: ConjectureLive = { phase: "resting", since: iso(now), stopSince: iso(now), entry, stop: s.stop, moves: 0, accounts: [], pings: [] };
   const zone = u.act === "move" ? { zone: { ...c.zone, px: u.entry, asOf: u.zoneAsOf } } : {};
-  const marked = await commit(d, s, (x) => ({ ...withLive(x, live, { ...zone, entry }), entries: [entry], state: "fired", fired: { at: iso(now), lines: ["routing"] } }), `resting a limit at ${r2(entry)}, stop ${s.stop}`);
+  const marked = await commit(d, s, (x) => ({ ...withLive(x, live, { ...zone, entry }), entries: [entry], state: "fired", fired: { at: iso(now), lines: [ROUTING] } }), `resting a limit at ${r2(entry)}, stop ${s.stop}`);
   if (!marked) return false;
   const oin = order(marked, c, entry, now, { stop: s.stop, why: c.rest ? `rests at ${c.zone.id}` : "confirmed, rests at the retest", salt: "c0", ...(d.maxRiskPct != null ? { riskCap: { pct: d.maxRiskPct } } : {}) });
-  const text = await proposeOpen(d.ctx, oin).catch((e) => `routing failed: ${(e as Error).message}`);
+  const text = await whileRouting(s.id, () => proposeOpen(d.ctx, oin)).catch((e) => `routing failed: ${(e as Error).message}`);
   const { accounts, no } = accountsFrom(oin.outcomes, oin.sentOrders);
   const lines = text.split("\n").slice(0, 10);
   if (!accounts.length) {
@@ -215,6 +239,13 @@ async function arm(d: ConjectureDeps, s: ManualSetup, c: Conjecture, mark: numbe
   await d.wake({ id: `conjecture-${s.id}`, severity: "high", text: `Conjecture ${s.id} ${s.side} ${s.coin}: limit resting at ${r2(entry)}, stop ${s.stop}. ${lines.join(" | ")}`.slice(0, 900), detail: { type: "conjecture_resting", setupId: s.id, coin: s.coin } });
   out.push(`conjecture ${s.id} rests at ${r2(entry)}: ${lines.join(" || ")}`.slice(0, 400));
   return true;
+}
+
+/** A paper trade in R after costs: the entry is a resting limit, each exit pays the fee, and one at market (a stop, a
+ * close at the mark) also the slippage. The same costs as the graded setups (grade.ts costsOf). Pure. */
+export function paperR(side: "long" | "short", entry: number, stop: number, exits: Array<{ px: number; frac: number; market: boolean }>, costs: { feeBpsPerSide: number; slippageBps: number }): number {
+  const dir = side === "long" ? 1 : -1, fee = costs.feeBpsPerSide / 1e4, slip = costs.slippageBps / 1e4;
+  return exits.reduce((t, x) => t + x.frac * (dir * (x.px - entry) - fee * (entry + x.px) - (x.market ? slip * x.px : 0)), 0) / Math.abs(entry - stop);
 }
 
 const force = (d: ConjectureDeps, id: string, fn: (x: ManualSetup) => ManualSetup) =>
@@ -242,7 +273,8 @@ async function look(d: ConjectureDeps, s: ManualSetup, live: ConjectureLive, a: 
   const long = s.side === "long", now = d.ctx.now();
   if (a.status === "paper") {
     const ext = long ? Math.min(range?.lo ?? mark, mark) : Math.max(range?.hi ?? mark, mark);
-    return (long ? ext <= live.entry : ext >= live.entry) ? { ...a, status: "open", note: "paper" } : a;
+    // A touch may leave a resting limit unfilled behind the queue: paper counts it only when price trades through.
+    return (long ? ext < live.entry : ext > live.entry) ? { ...a, status: "open", note: "paper" } : a;
   }
   const st = d.ctx.book.states().find((x) => x.accountId === a.accountId);
   if (a.status === "asked" && a.note?.startsWith("proposal")) {
@@ -267,7 +299,12 @@ async function rest(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
   const range = d.range ? await d.range(s.coin, Date.parse(live.since), now).catch(() => null) : null;
   const seen = await Promise.all(live.accounts.map((a) => (a.status === "open" || a.status === "done" ? a : look(d, s, live, a, range, mark))));
   const changed = JSON.stringify(seen) !== JSON.stringify(live.accounts);
-  if (seen.some((a) => a.status === "open")) return filled(d, s, c, { ...live, accounts: seen }, out);
+  if (seen.some((a) => a.status === "open")) {
+    // Price can go through the entry and the stop between two passes: to reach the stop it must have crossed the entry
+    // first, so on paper the stop is then checked from when the order went out, not from this pass.
+    const lo = Math.min(range?.lo ?? mark, mark), hi = Math.max(range?.hi ?? mark, mark);
+    return filled(d, s, c, { ...live, accounts: seen }, out, s.side === "long" ? lo <= live.stop : hi >= live.stop);
+  }
   if (seen.every((a) => a.status === "done")) {
     const why = seen.map((a) => `${a.accountId}: ${a.note ?? "gone"}`).join("; ");
     if (await commit(d, s, (x) => end(x, "cancelled", { ...live, accounts: seen }, { at: iso(now), part: "account", why }), `over without a trade: ${why}`)) out.push(`conjecture ${s.id} over: ${why}`);
@@ -327,10 +364,10 @@ async function rest(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
 }
 
 /** The first account filled: the trade is on. Orders still resting elsewhere stay with it. */
-async function filled(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: ConjectureLive, out: string[]): Promise<void> {
+async function filled(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: ConjectureLive, out: string[], ranStop = false): Promise<void> {
   const at = iso(d.ctx.now());
   const paper = live.accounts.every((a) => a.status === "done" || a.note === "paper" || a.status === "paper");
-  const next: ConjectureLive = { ...live, phase: "open", filledAt: at, stopSince: at };
+  const next: ConjectureLive = { ...live, phase: "open", filledAt: at, stopSince: paper && ranStop ? live.since : at };
   const ok = await commit(d, s, (x) => ({ ...withLive(x, next), state: "open", fill: { at, price: live.entry, qty: paper ? null : live.accounts.find((a) => a.status === "open")!.qty, accountId: paper ? null : live.accounts.find((a) => a.status === "open")!.accountId, note: paper ? "paper: no order was sent" : "" } }), `${paper ? "paper fill" : "filled"} at ${r2(live.entry)}, stop ${live.stop}`);
   if (!ok) return;
   out.push(`conjecture ${s.id} ${paper ? "filled on paper" : "filled"} at ${r2(live.entry)}`);
@@ -345,10 +382,14 @@ async function open(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
   const inR = (px: number) => r2(((long ? px - live.entry : live.entry - px) / risk0));
   const modes = await readModes(d.kv);
   const say = async (key: string, title: string, body: string) => { if (real.length) await d.ping(`${key}-${s.id}`, title, body, s.coin); out.push(`conjecture ${s.id}: ${title}`); };
+  // The dearest account's costs, when several follow it.
+  const costs = live.accounts.map((a) => costsOf({ coin: s.coin, platform: deskAccount(d, a.accountId)?.platform ?? null })).sort((a, b) => b.feeBpsPerSide - a.feeBpsPerSide)[0] ?? costsOf({ coin: s.coin, platform: null });
+  const cuts = live.cuts ?? [], left = 1 - cuts.reduce((t, x) => t + x.frac, 0);
+  // Only a paper trade closes at a price known here; a real one's result is the firm's. Only a target is a limit fill.
   const close = async (accounts: LiveAccount[], px: number | null, part: EndPart, how: string) => {
-    const res = px == null ? null : inR(px);
-    const ok = await commit(d, s, (x) => ({ ...end(x, "closed", { ...live, accounts, resultR: res }, { at: iso(now), part, why: how }), ...(px != null ? { close: { at: iso(now), price: px, pnlUsd: null, resultPct: r2(((long ? px - live.entry : live.entry - px) / live.entry) * 100), note: `${how}${res != null ? `, ${res}R before fees` : ""}${real.length ? "" : " (paper)"}` } } : {}) }), `closed: ${how}${res != null ? ` ${res}R` : ""}`);
-    if (ok) await say("conj-end", `${s.coin} ${s.side} closed: ${how}`, res != null ? `${res}R from the entry ${r2(live.entry)}, before fees.` : `Entry ${r2(live.entry)}.`);
+    const res = px == null ? null : r2(paperR(s.side, live.entry, s.stop, [...cuts.map((x) => ({ px: x.px, frac: x.frac, market: true })), { px, frac: left, market: part !== "target" }], costs));
+    const ok = await commit(d, s, (x) => ({ ...end(x, "closed", { ...live, accounts, resultR: res }, { at: iso(now), part, why: how }), ...(px != null ? { close: { at: iso(now), price: px, pnlUsd: null, resultPct: r2((res! * risk0 / live.entry) * 100), note: `${how}, ${res}R after fees${cuts.length ? `, ${Math.round((1 - left) * 100)}% taken off before` : ""}${real.length ? "" : " (paper)"}` } } : {}) }), `closed: ${how}${res != null ? ` ${res}R` : ""}`);
+    if (ok) await say("conj-end", `${s.coin} ${s.side} closed: ${how}`, res != null ? `${res}R from the entry ${r2(live.entry)}, after fees.` : `Entry ${r2(live.entry)}.`);
   };
 
   // Orders on other accounts that never filled are not left behind an open trade once the zone is gone.
@@ -371,7 +412,7 @@ async function open(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
     if (c.exit.kind === "target" && (long ? hi >= c.exit.px : lo <= c.exit.px)) return close(live.accounts.map((a) => ({ ...a, status: "done" })), c.exit.px, "target", "target reached");
     if (live.request && live.request.action !== "cancel") {
       if (live.request.action === "close") return close(live.accounts.map((a) => ({ ...a, status: "done" })), mark, "asked", `closed on request: ${live.request.reason.slice(0, 120)}`);
-      await commit(d, s, (x) => withLive(x, { ...live, request: null }), `paper: half taken off at ${mark}`);
+      await commit(d, s, (x) => withLive(x, { ...live, request: null, cuts: [...cuts, { at: iso(now), px: mark, frac: left / 2 }] }), `paper: half taken off at ${mark}`);
       return;
     }
   }

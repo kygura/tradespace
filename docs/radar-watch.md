@@ -61,8 +61,8 @@ machine's disk, so Fly after a deploy and the Actions fallback decide from the s
 
 A reviewed item stays on the document `REVIEWED_KEEP` (6h) after its review, then leaves it with its payload; its id
 stays in the queue's `seen` for `SEEN_KEEP` (2d), so a writer that sends the same id again is not queued twice and an
-ack of it reads `already`. The ledger workflow copies the queue with its payloads to git every 3h
-(`SIGNALS_EXPORT_EVERY`), inside that window. Before this, the 500-item cap held about two days and 499 of the 500
+ack of it reads `already`. Each signal's row and facts are already in the private signals history
+(`src/history/turso.ts`), written when it is queued. Before this, the 500-item cap held about two days and 499 of the 500
 items were reviewed ones: a 476 KB document read and rewritten on every ack and append, most of the store's bandwidth.
 Past 500 items, reviewed ones go first (oldest first); only when everything is unreviewed does the oldest medium go,
 before any high, and the watch logs how many. A write the store refuses keeps the tick's signals (and its wake record)

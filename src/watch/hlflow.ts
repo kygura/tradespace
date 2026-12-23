@@ -12,6 +12,10 @@ const BUCKET_MS = 5 * 60_000;
 /** Buckets kept: a little over the 4h the watch reads. */
 const KEEP_MS = 5 * 3_600_000;
 export const FLOW_NEEDS_MS = 4 * 3_600_000;
+/** The stream answers a ping every 30s: nothing at all for this long and the socket is dead, open or not. */
+const DEAD_MS = 100_000;
+/** Pings answered but not one trade on any followed coin: the subscriptions are gone. */
+const NO_TRADES_MS = 15 * 60_000;
 
 export class HlTakerFlow {
   /** coin → bucket start → volumes. */
@@ -22,7 +26,7 @@ export class HlTakerFlow {
   #coins: string[] = [];
   #stopped = false;
   #ping: ReturnType<typeof setInterval> | null = null;
-  constructor(private readonly opts: { ws?: (url: string) => Ws; log?: (m: string) => void; now?: () => number } = {}) {}
+  constructor(private readonly opts: { ws?: (url: string) => Ws; log?: (m: string) => void; now?: () => number; pingMs?: number } = {}) {}
 
   #now = () => (this.opts.now ?? Date.now)();
 
@@ -78,20 +82,33 @@ export class HlTakerFlow {
     const ws = (this.opts.ws ?? ((u: string) => new WebSocket(u) as unknown as Ws))(WS_URL);
     this.#ws = ws;
     const coins = this.#coins;
+    let heard = this.#now(), traded = heard;
+    let down = false;
     ws.onopen = () => {
       attempt = 0;
       for (const coin of coins) ws.send(JSON.stringify({ method: "subscribe", subscription: { type: "trades", coin } }));
-      this.#ping = setInterval(() => ws.readyState === 1 && ws.send(JSON.stringify({ method: "ping" })), 30_000);
+      heard = traded = this.#now();
+      this.#ping = setInterval(() => {
+        const now = this.#now();
+        if (now - heard > DEAD_MS || now - traded > NO_TRADES_MS) {
+          this.opts.log?.(`hl flow: ${now - heard > DEAD_MS ? "the stream went silent" : "no trades"}, reconnecting`);
+          // A half-open socket may never report its close.
+          closed();
+          ws.close();
+        } else if (ws.readyState === 1) ws.send(JSON.stringify({ method: "ping" }));
+      }, this.opts.pingMs ?? 30_000);
       this.opts.log?.(`hl flow: following ${coins.length} coin(s)`);
     };
     ws.onmessage = (e) => {
       try {
         const m = JSON.parse(String(e.data)) as { channel?: string; data?: unknown };
         const now = this.#now();
+        heard = now;
         if (m.channel === "subscriptionResponse") {
           const coin = (m.data as { subscription?: { coin?: string } })?.subscription?.coin;
           if (coin) this.live(coin, now);
         } else if (m.channel === "trades" && Array.isArray(m.data)) {
+          traded = now;
           this.ingest(m.data as Array<{ coin: string; side: string; sz: string; time: number }>);
           this.#prune(now);
         }
@@ -99,7 +116,9 @@ export class HlTakerFlow {
         /* a malformed frame is skipped */
       }
     };
-    ws.onclose = () => {
+    const closed = () => {
+      if (down) return;
+      down = true;
       if (this.#ping) clearInterval(this.#ping);
       // A break means a gap: every coin's 4h starts over.
       this.#since.clear();
@@ -108,6 +127,7 @@ export class HlTakerFlow {
       const wait = this.#coins === coins ? Math.min(60_000, 1000 * 2 ** Math.min(6, attempt)) : 0;
       setTimeout(() => this.#connect(this.#coins === coins ? attempt + 1 : 0), wait);
     };
+    ws.onclose = closed;
     ws.onerror = () => ws.close();
   }
 

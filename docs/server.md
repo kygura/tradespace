@@ -53,7 +53,8 @@ inside a loop is recorded (`errors`, `lastError`) and the loop goes on. A loop b
 
 No account data. 200 while every loop is fresh, 503 when one has not beaten for its `staleSec` (a hung tick) or is in a
 crash backoff. Per loop: `state` (`running`, `standby`, `backoff`, `stopped`), `stale`, `ageSec`, `lastOkAt`, `note` (the
-last tick, the next slot), `lastError`, `errors`, `restarts`, and the lease's holder. A hung tick cannot be killed
+last tick, the next slot), `lastError`, `errors`, `restarts`, and the lease's holder. `failing` names the loops
+whose last three or more ticks all failed; that alone stays 200, since a restart cures no venue outage. A hung tick cannot be killed
 from inside the process (a promise can't be stopped): it shows as stale; restart the service.
 
 ## The desk's owner commands from the phone
@@ -139,7 +140,8 @@ with `"profile"` and overrides any field (its policy field by field). The firm's
 stage (`src/desk/rules.ts`); there is no per-profile code. Each account has a `status`: `active` is sized for,
 `breached` is never sized for. A hand-listed account (say a funded Breakout after a pass) is added only when the owner
 says so: one line with `"profile"`, its real `size` and `"status": "active"`. Propr accounts come only from Propr's
-API. `GET /api/public/accounts` (keyless) serves the combined active list with balances.
+API. `GET /api/public/accounts` serves the combined active list: which accounts and their policy to anyone, balances
+and dollar limits only to a session, a read key or the feed token.
 
 ## Ample runbook
 

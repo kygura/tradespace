@@ -23,6 +23,7 @@ export type HlCtx = {
 
 export type LiqSummary = {
   venue: Venue;
+  /** How far back the list is complete, in minutes: a sum over a longer window is only a lower bound. */
   windowMin: number;
   longUsd: number;
   shortUsd: number;

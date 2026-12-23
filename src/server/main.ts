@@ -37,11 +37,12 @@
 // 404), SCAN_ON_START=1, DESK_STATE_DIR (default state/desk), RADAR_STATE_DIR (the watch's, default state),
 // SERVER_SECRETS_FILE (owner secrets read at boot, default <DESK_STATE_DIR>/../secrets/secrets.enc),
 // SETUP_GRADES_DB (final setup grades, default <DESK_STATE_DIR>/grades.db),
-// SERVER_LEASES=off, SERVER_LEASE_TTL (default 15m, 3m to 30m; renewed every third).
+// SERVER_LEASES=off, SERVER_LEASE_TTL (default 15m, 3m on a SQLite store; 3m to 30m; renewed every third).
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, normalize } from "node:path";
 import { hostname } from "node:os";
 import { createApp } from "../journal/app.ts";
+import { LoginLimit } from "../journal/login-limit.ts";
 import { Journal, kvFromEnv, type Kv } from "../journal/store.ts";
 import { tfEnv } from "../timeframe.ts";
 import { MAX_IMAGE_BYTES } from "../journal/vision.ts";
@@ -64,7 +65,7 @@ import { StopStore } from "../stops/store.ts";
 import type { GradeCache } from "../desk/grade.ts";
 import { GradeStore, gradesDbPath } from "../desk/grade-store.ts";
 import { fileMirror, hydrateLedger, type FileMirror } from "./mirror.ts";
-import { LEASE_TTL_DEFAULT_MS, slotLoop, staleLine, Supervisor, type LoopCtx, type LoopSpec } from "./supervisor.ts";
+import { LEASE_TTL_DEFAULT_MS, LEASE_TTL_LOCAL_MS, slotLoop, staleLine, Supervisor, type LoopCtx, type LoopSpec } from "./supervisor.ts";
 import { appPassword } from "../app-password.ts";
 import { liveTradingEnabled } from "../orders/state.ts";
 
@@ -136,7 +137,8 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
   applySecrets(env, say);
   // The off-server history in Turso (src/history/turso.ts), off without TURSO_DATABASE_URL and TURSO_AUTH_TOKEN.
   const hist = configureHistory(env, { log: say });
-  const setup = setupPage({ env, onStored: () => (say("secrets: history database stored from the owner page"), o.onSecret?.()) });
+  const logins = new LoginLimit();
+  const setup = setupPage({ env, logins, onStored: () => (say("secrets: history database stored from the owner page"), o.onSecret?.()) });
   const loops = parseLoops(env.SERVER_LOOPS);
   const kv = kvFromEnv(env);
   const journal = new Journal(kv);
@@ -322,7 +324,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
 
   // SERVER_LEASE_TTL: how long a loop's lease lasts (renewed every third of it, one store command each). Longer is fewer
   // Upstash commands but a slower takeover after a crash (a clean stop gives the lease back at once).
-  const leaseTtlMs = tfEnv(env, ["SERVER_LEASE_TTL"], LEASE_TTL_DEFAULT_MS / 60_000, 3, 30) * 60_000;
+  const leaseTtlMs = tfEnv(env, ["SERVER_LEASE_TTL"], (kv.kind === "sqlite" ? LEASE_TTL_LOCAL_MS : LEASE_TTL_DEFAULT_MS) / 60_000, 3, 30) * 60_000;
   const sup = new Supervisor(specs, { kv: leases ? kv : null, host, log: say, leaseTtlMs });
 
   const ownerHandle = async (req: Request, path: string): Promise<Response | null> => {
@@ -345,7 +347,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     return gradeStore;
   };
   const setupGrades: GradeCache = { get: (id) => grades()?.get(id) ?? null, put: (g) => grades()?.put(g), finals: (since) => grades()?.finals(since) ?? [] };
-  app = createApp({ env, journal, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, runs: (l) => sup.runs(l), stopsHistory: stopsCfg ? (coin, limit) => historyOf(openStops(), coin, limit) : undefined, liqHistory: stopsCfg ? (coin, limit) => liqHistoryOf(openStops(), coin, limit) : undefined, setupGrades, sectors: sectorCfg ? () => sectorsRead(openSectors(), Date.now(), sectorsFallback()) : undefined, stale: () => staleLine(sup.health().loops) } });
+  app = createApp({ env, journal, logins, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, runs: (l) => sup.runs(l), stopsHistory: stopsCfg ? (coin, limit) => historyOf(openStops(), coin, limit) : undefined, liqHistory: stopsCfg ? (coin, limit) => liqHistoryOf(openStops(), coin, limit) : undefined, setupGrades, sectors: sectorCfg ? () => sectorsRead(openSectors(), Date.now(), sectorsFallback()) : undefined, stale: () => staleLine(sup.health().loops) } });
 
   const staticDir = env.SERVER_STATIC_DIR?.trim() || "vercel-static";
   const fileAt = (p: string): string | null => {

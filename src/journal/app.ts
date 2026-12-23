@@ -7,9 +7,10 @@
 //
 // No timers: the Propr read (every 5 minutes at most, JOURNAL_PROPR_SYNC) and the regime read (hourly) run when the page
 // asks for its state and they're due, and their results are kept in the store, so a cold instance starts from the last read.
+import { LoginLimit } from "./login-limit.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { readDeskBalances } from "../desk/balances.ts";
-import { accountsSource, publicAccounts, type AccountsRead } from "../desk/accounts.ts";
+import { accountsSource, publicAccounts, withoutFigures, type AccountsRead } from "../desk/accounts.ts";
 import { KeyStore, SCOPES, auditKeyChange } from "../core/auth.ts";
 import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
 import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type ProprLive, type Trade } from "./engine.ts";
@@ -56,7 +57,7 @@ import { askedEvent, fireRoutine, routineEnabled } from "../routine.ts";
 import type { Fetch } from "../http.ts";
 import type { Idea } from "../types.ts";
 import { planView, researchPlan } from "../research/plan.ts";
-import { createAgentApi, type AgentDeps } from "../agent/api.ts";
+import { createAgentApi, readsPrivate, type AgentDeps } from "../agent/api.ts";
 import { briefingText, getBriefing } from "../news/briefing.ts";
 import { getTape, tapeCoins } from "../sources/hl-tape.ts";
 import { cachedDeskSnapshot } from "../sources/desk-snapshot.ts";
@@ -92,6 +93,8 @@ import { appPassword } from "../app-password.ts";
 
 type Env = Record<string, string | undefined>;
 export type AppDeps = {
+  /** Wrong passwords, shared with the server's other password checks. */
+  logins?: LoginLimit;
   env: Env;
   journal: Journal;
   /** Stand-ins for tests. */
@@ -200,6 +203,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const branches = new Branches(journal.kv);
   const WAIT = deps.waitMs ?? 8000;
   const PASSWORD = appPassword(env);
+  const logins = deps.logins ?? new LoginLimit();
   /** Other sites that serve this page and send its writes here (comma-separated origins, e.g. the Vercel site). */
   const APP_ORIGINS = (env.APP_ORIGINS ?? "")
     .split(",")
@@ -501,7 +505,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     const h = req.headers.get("authorization") ?? "";
     if (!h.startsWith("Basic ")) return false;
     const pass = Buffer.from(h.slice(6), "base64").toString("utf8").split(":").slice(1).join(":");
-    return safeEqual(pass, PASSWORD);
+    return logins.check(req, () => safeEqual(pass, PASSWORD));
   }
 
   /** The owner: signed in with the desk password. With no password set there is no owner, so nothing owner-only runs;
@@ -517,7 +521,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (!sameOrigin(req)) return bad("Cross-origin sign-in refused", 403);
       if (!PASSWORD) return json({ authed: true });
       const b = (await req.json().catch(() => ({}))) as { password?: unknown };
-      if (!safeEqual(String(b.password ?? ""), PASSWORD)) {
+      if (logins.blocked(req)) return bad("Too many wrong passwords. Try again in 15 minutes.", 429);
+      if (!logins.check(req, () => safeEqual(String(b.password ?? ""), PASSWORD))) {
         await new Promise((r) => setTimeout(r, 800));
         return bad("Wrong password", 401);
       }
@@ -1507,14 +1512,16 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   }
 
   /** GET /api/public/accounts: the accounts setups are sized for, and nothing else: every active Propr account from
-   * Propr's API (live balance) and the active hand-listed ones (radar/desk-accounts.json, balance from the desk
-   * ledger), each with its dollar target, floor, daily limit and risk per trade; breached hand-listed accounts by name
-   * only. Keyless so the hourly brief can read it; holds no key and no full firm account id. Cached a minute. */
+   * Propr's API and the active hand-listed ones (radar/desk-accounts.json). Anyone may read which accounts there are
+   * and their policy; the balance and every dollar figure only a signed-in session, a read key (THESIS_AGENT_KEY or a
+   * tsk_ key with journal:read) or the hour's feed token. `figures` says which list this is. Never cached at the edge:
+   * its cache does not tell a reader with a key from one without. */
   async function publicAccountsRoute(req: Request): Promise<Response> {
     if (req.method !== "GET") return bad("GET only", 405);
-    const r = await deskAccounts();
+    const [r, full] = await Promise.all([deskAccounts(), authed(req) || readsPrivate(env, journal.kv, req, deps.agent?.now?.() ?? Date.now())]);
     const body = await publicAccounts({ accounts: r.accounts, error: r.error, manual: r.manual ?? [], notes: r.notes ?? [], at: r.at ?? new Date().toISOString() }, journal.kv);
-    return new Response(JSON.stringify(body), { headers: { "content-type": "application/json", "cache-control": "public, max-age=0, s-maxage=60, stale-while-revalidate=120", "access-control-allow-origin": "*" } });
+    const out = full ? { ...body, figures: true } : { ...body, accounts: body.accounts.map(withoutFigures), figures: false, note: "Balances and dollar limits need a key: Authorization: Bearer THESIS_AGENT_KEY." };
+    return new Response(JSON.stringify(out), { headers: { "content-type": "application/json", "cache-control": "private, no-store", "access-control-allow-origin": "*" } });
   }
 
   /** A scheduled call (CRON_SECRET bearer) for a loop the monolith runs elsewhere: answered "skipped", so Vercel's
@@ -1546,7 +1553,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (path === "/api/public/tape") return await publicTape(req);
       // The hourly brief's free-API numbers in one call (src/sources/desk-snapshot.ts): public data only, no key.
       if (path === "/api/public/desk-snapshot") return await publicDeskSnapshot(req);
-      // The accounts setups are sized for: Propr's API plus the active hand-listed ones (src/desk/accounts.ts). No key.
+      // The accounts setups are sized for: Propr's API plus the active hand-listed ones (src/desk/accounts.ts). Balances only with a key.
       if (path === "/api/public/accounts") return await publicAccountsRoute(req);
       const agent = await agentApi(req, path);
       if (agent) return agent;
@@ -1556,6 +1563,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (!authed(req) && !PUBLIC_API.has(path)) return bad("Sign in", 401);
       const extra = deps.server?.ownerRoutes;
       if (extra && path.startsWith(extra.prefix)) {
+        if (req.method !== "GET" && !sameOrigin(req)) return bad("Cross-origin write refused", 403);
         if (!owner(req)) return bad("Only your signed-in session can use the desk's commands (set APP_PASSWORD).", 403);
         const r = await extra.handle(req, path);
         if (r) return r;

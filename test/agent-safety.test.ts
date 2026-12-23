@@ -565,7 +565,8 @@ describe("the order gateway: his journal limits bind before a ladder is sent", (
   });
   test("open risk: the ladders together stay under his 1% of the account; the third is cut to what is left", async () => {
     const net = fakeVenue();
-    const { post } = await setup(LIVE_ENV, net);
+    const { post, kv } = await setup(LIVE_ENV, net);
+    await kv.set("journal", { gate: { limits: { sameSideRisk: 1 }, pending: null, updatedAt: null } });
     const a = await post("/api/v1/propr/ladder", btcLadder({ dry_run: false }));
     const b = await post("/api/v1/propr/ladder", ethLadder({ dry_run: false }));
     const c = await post("/api/v1/propr/ladder", solLadder({ dry_run: false }));
@@ -573,6 +574,15 @@ describe("the order gateway: his journal limits bind before a ladder is sent", (
     const total = [a, b, c].reduce((t, x) => t + (x.body.plan.riskUsd as number), 0);
     expect(total).toBeLessThanOrEqual(250.01);
     expect(c.body.plan.riskUsd).toBeLessThan(b.body.plan.riskUsd);
+  });
+  test("one direction: three longs stop at 0.75% together, so the third has no room left", async () => {
+    const { post } = await setup(LIVE_ENV, fakeVenue());
+    const out = [];
+    for (const l of [btcLadder, ethLadder, solLadder]) out.push((await post("/api/v1/propr/ladder", l({ dry_run: false }))).body);
+    const sent = out.filter((b) => b.status === "placed");
+    expect(sent.length).toBe(2);
+    expect(sent.reduce((t, b) => t + (b.plan.riskUsd as number), 0)).toBeLessThanOrEqual(187.51);
+    expect(JSON.stringify(out[2])).toContain("same-direction cap");
   });
   test("day stop: down 1.5% of the day-start balance, every entry refused", async () => {
     const net = fakeVenue({ account: { balance: "25000", marginBalance: "25000", totalUnrealizedPnl: "0", startOfDayBalance: "25500" } });

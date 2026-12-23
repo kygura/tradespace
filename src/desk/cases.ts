@@ -259,7 +259,7 @@ export function buildCase(raw: Raw, prev: Case | null, o: { now: number; bars: B
   else if (closed.length && rs.length) {
     const r = round(rs.reduce((a, b) => a + b, 0) / rs.length, 2);
     result = say(money(r), "real", r, endHow(closed[0]!.exit), closed.length > 1 ? `the average of ${closed.length} accounts` : "the firm's own record");
-  } else if (paper?.r != null) result = say(money(paper.r), "paper", paper.r, c!.ended?.part === "kill" ? "stop" : c!.ended?.part === "trailed_stop" ? "trailed_stop" : c!.ended?.part === "target" ? "target" : "by_hand", "followed with no order, before fees");
+  } else if (paper?.r != null) result = say(money(paper.r), "paper", paper.r, c!.ended?.part === "kill" ? "stop" : c!.ended?.part === "trailed_stop" ? "trailed_stop" : c!.ended?.part === "target" ? "target" : "by_hand", "followed with no order, after fees");
   else {
     result = asWritten();
     if (taken === "real") result = { ...result, note: `${result.note}; the firm's own record of the trade was not found` };
@@ -355,7 +355,7 @@ function rawOfCase(c: Case): Raw {
   const at = Date.parse(c.at);
   return {
     key: c.ideas[0]!, id: c.id, source: c.source, inputs: c.inputs, idea: c.idea, setup: null, entries: [], refused: c.passedWhy,
-    subject: { id: c.id, idea: c.id, source: "inbox", status: "", accountId: null, platform: null, coin: c.coin, side: c.inputs.side, orderType: c.entry == null ? "market" : "limit", atMs: at, entry: c.entry, stop: c.stop, tp1: c.target, expiresAtMs: c.source === "conjecture" ? at + c.horizonH * H : null, horizonH: c.horizonH, pTarget: null, againstConsensus: null, forced: false },
+    subject: { id: c.id, idea: c.id, source: "inbox", type: c.source === "conjecture" ? "conjecture" : "owner", status: "", accountId: null, platform: null, coin: c.coin, side: c.inputs.side, orderType: c.entry == null ? "market" : "limit", atMs: at, entry: c.entry, stop: c.stop, tp1: c.target, expiresAtMs: c.source === "conjecture" ? at + c.horizonH * H : null, horizonH: c.horizonH, pTarget: null, againstConsensus: null, forced: false },
   };
 }
 

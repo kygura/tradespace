@@ -18,6 +18,11 @@ concurrency:
   group: forced-flow
   cancel-in-progress: true
 
+# bash with pipefail: a failed command piped into tee fails its step.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   events:
     runs-on: ubuntu-latest

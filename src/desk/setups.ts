@@ -51,6 +51,11 @@ export interface SetupEntry {
   riskOfDailyPct?: number;
   riskOfFloorPct?: number;
   setup: string | null;
+  /** What kind of setup it is, for grading by kind: "conjecture", the owner's first tag, a radar setup's name, the signal
+   * kind a routine take answers. Absent on records from before it was kept: grade.ts works it out. */
+  type?: string;
+  /** How long the idea was given, in hours: what it is graded over (else its chart says). */
+  horizonH?: number;
   /** What woke it: the signal or idea it answers. */
   trigger: string;
   /** Why the proposer wants it. */
@@ -82,7 +87,7 @@ export function statusOf(r: BrokerResult["status"]): SetupStatus {
   return r === "refused" ? "refused" : "failed";
 }
 
-type Base = Pick<SetupEntry, "at" | "source" | "coin" | "side" | "orderType" | "entry" | "stop" | "targets" | "setup" | "trigger" | "reason" | "invalidation" | "timeframe">;
+type Base = Pick<SetupEntry, "at" | "source" | "coin" | "side" | "orderType" | "entry" | "stop" | "targets" | "setup" | "trigger" | "reason" | "invalidation" | "timeframe" | "type" | "horizonH">;
 
 /** One record. Pure. */
 export function setupEntry(base: Base, o: { account?: DeskAccount; status: SetupStatus; ticket?: Ticket; room?: Room; refusal?: string; checks?: string[]; warnings?: string[] }): SetupEntry {

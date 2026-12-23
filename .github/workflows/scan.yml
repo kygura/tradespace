@@ -17,6 +17,11 @@ concurrency:
   group: scan
   cancel-in-progress: true
 
+# bash with pipefail: a failed command piped into tee fails its step.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   scan:
     runs-on: ubuntu-latest

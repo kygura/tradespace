@@ -32,6 +32,11 @@ concurrency:
   group: intel
   cancel-in-progress: false
 
+# bash with pipefail: a failed command piped into tee fails its step.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   intel:
     runs-on: ubuntu-latest

@@ -16,6 +16,12 @@ export const LEASE_TTL_DEFAULT_MS = 15 * 60_000;
 /** A standby loop that knows when the holder's lease runs out wakes this long after, to take it. */
 const STANDBY_EXPIRY_MARGIN_MS = 1_000;
 
+/** On a store in this machine's own file a renewal costs nothing, so the lease is short and a crash blocks the loops for
+ * minutes, not a quarter of an hour. */
+export const LEASE_TTL_LOCAL_MS = 3 * 60_000;
+/** This many failed ticks in a row and a loop is reported as failing. */
+export const FAILING_AFTER = 3;
+
 export type LoopState = "starting" | "standby" | "running" | "backoff" | "stopped";
 
 export interface LoopCtx {
@@ -52,6 +58,9 @@ export interface LoopStatus {
   note: string | null;
   lastError: { at: string; message: string } | null;
   errors: number;
+  /** Failed ticks in a row; `failing` from FAILING_AFTER on: the loop is alive and getting nothing done. */
+  failedInARow: number;
+  failing: boolean;
   restarts: number;
   lease: { host: string; until: string } | null;
 }
@@ -82,6 +91,7 @@ interface Slot {
   note: string | null;
   lastError: { at: number; message: string } | null;
   errors: number;
+  failed: number;
   restarts: number;
   lease: Lease | null;
   /** The lease key's version after our last write, so a renewal is one compare-and-set. Null: read before writing. */
@@ -120,7 +130,7 @@ export class Supervisor {
     this.startedAt = this.#o.now();
     for (const spec of specs) {
       if (this.#slots.has(spec.name)) throw new Error(`supervisor: two loops named ${spec.name}`);
-      this.#slots.set(spec.name, { spec, state: "starting", lastBeat: null, lastOk: null, note: null, lastError: null, errors: 0, restarts: 0, lease: null, leaseVersion: null, holder: null, ac: null, done: null });
+      this.#slots.set(spec.name, { spec, state: "starting", lastBeat: null, lastOk: null, note: null, lastError: null, errors: 0, failed: 0, restarts: 0, lease: null, leaseVersion: null, holder: null, ac: null, done: null });
     }
   }
 
@@ -152,11 +162,14 @@ export class Supervisor {
     return s ? this.#status(s) : null;
   }
 
-  health(): { ok: boolean; host: string; uptimeSec: number; loops: Record<string, LoopStatus> } {
+  /** `ok` is false for what a restart of the process can cure (a hung or crash-looping loop): the host restarts on it. A
+   * loop whose every tick fails (a venue is down, a key was refused) is in `failing` instead. */
+  health(): { ok: boolean; failing: string[]; host: string; uptimeSec: number; loops: Record<string, LoopStatus> } {
     const loops: Record<string, LoopStatus> = {};
     for (const [n, s] of this.#slots) loops[n] = this.#status(s);
     const ok = Object.values(loops).every((l) => !l.stale && l.state !== "backoff");
-    return { ok, host: this.host, uptimeSec: Math.round((this.#o.now() - this.startedAt) / 1000), loops };
+    const failing = Object.entries(loops).filter(([, l]) => l.failing).map(([n]) => n);
+    return { ok, failing, host: this.host, uptimeSec: Math.round((this.#o.now() - this.startedAt) / 1000), loops };
   }
 
   #status(s: Slot): LoopStatus {
@@ -176,6 +189,8 @@ export class Supervisor {
       note: s.note,
       lastError: s.lastError ? { at: new Date(s.lastError.at).toISOString(), message: s.lastError.message } : null,
       errors: s.errors,
+      failedInARow: s.failed,
+      failing: s.failed >= FAILING_AFTER,
       restarts: s.restarts,
       lease: lease ? { host: lease.host, until: new Date(lease.until).toISOString() } : null,
     };
@@ -218,10 +233,12 @@ export class Supervisor {
       beat,
       ok: (note) => {
         s.lastOk = o.now();
+        s.failed = 0;
         beat(note);
       },
       fail: (err) => {
         s.errors++;
+        s.failed++;
         s.lastError = { at: o.now(), message: msg(err).slice(0, 300) };
         beat();
         o.log(`${name}: ${msg(err)}`);
@@ -366,13 +383,13 @@ export function ageTf(sec: number): string {
   return h < 48 ? `${h}h` : `${Math.round(h / 24)}d`;
 }
 
-/** `watch 14m old · scan 5h old`: the loops past their stale threshold, from the supervisor's own view (LoopStatus);
+/** `watch 14m old · scan 5h old · guard failing (4 in a row)`: the loops whose ticks all fail, and those past their stale threshold, from the supervisor's own view (LoopStatus);
  * a stale loop that never beat reads "no beat yet". Null when every loop is fresh or there are none; a host without the
  * supervisor has no line at all (the caller passes nothing), so the reader is told nothing rather than a guess.
  * hypertrade's staleLine (src/ui/pages/queue/logic.ts). */
-export function staleLine(loops: Record<string, Pick<LoopStatus, "stale" | "ageSec">> | null | undefined): string | null {
+export function staleLine(loops: Record<string, Pick<LoopStatus, "stale" | "ageSec"> & Partial<Pick<LoopStatus, "failing" | "failedInARow">>> | null | undefined): string | null {
   const parts = Object.entries(loops ?? {})
-    .filter(([, l]) => l.stale)
-    .map(([name, l]) => (l.ageSec == null ? `${name} no beat yet` : `${name} ${ageTf(l.ageSec)} old`));
+    .filter(([, l]) => l.stale || l.failing)
+    .map(([name, l]) => (!l.stale ? `${name} failing (${l.failedInARow} in a row)` : l.ageSec == null ? `${name} no beat yet` : `${name} ${ageTf(l.ageSec)} old`));
   return parts.length ? parts.join(" · ") : null;
 }
