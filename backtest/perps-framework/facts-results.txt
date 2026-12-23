@@ -1,0 +1,35 @@
+1. 4h taker flow against price, R2 by coin (non-overlapping 4h)
+             ADA    AVAX     BNB     BTC    DOGE     ETH    HYPE    LINK     LTC     SOL     XRP     ZEC
+same 4h   0.1541  0.2106  0.1646  0.2787  0.2112  0.3141  0.2804  0.1619  0.1626  0.2687  0.1519  0.1366
+next 4h   0.0001  0.0000  0.0000  0.0000  0.0003  0.0001  0.0003  0.0000  0.0000  0.0001  0.0002  0.0001
+next 24h  0.0000  0.0000  0.0000  0.0003  0.0000  0.0001  0.0001  0.0000  0.0000  0.0005  0.0000  0.0026
+   flow and price disagree in sign: {'ADA': 0.33, 'AVAX': 0.31, 'BNB': 0.33, 'BTC': 0.23, 'DOGE': 0.31, 'ETH': 0.24, 'HYPE': 0.28, 'LINK': 0.33, 'LTC': 0.34, 'SOL': 0.27, 'XRP': 0.34, 'ZEC': 0.34}
+2. price against OI over 24h (Tradespace's 1D cuts 0.5%/1%), return over the next 24h in bp, all hours; se by week
+                             n    bp    se
+hold  lab                                 
+False Longs adding     45055.0   7.2  14.5
+      Longs unwinding  45224.0  29.0  16.6
+      Shorts adding    31305.0 -12.1  18.2
+      Shorts covering  32775.0  18.2  14.4
+      other            82595.0   1.7  10.3
+True  Longs adding     26241.0   0.4  20.1
+      Longs unwinding  28801.0   6.4  17.3
+      Shorts adding    21664.0 -18.0  20.5
+      Shorts covering  19986.0  -7.0  15.6
+      other            58516.0 -16.6  12.8
+3. depth within 1% around a 3-sigma hour, median ratio to the 24h before (side hit, other side)
+   n 6803 hours after 0,1,2,4,8,24,48
+   hit   [0.96, 0.91, 0.93, 0.94, 0.95, 0.96, 0.98] 
+   other [0.88, 0.91, 0.93, 0.95, 0.96, 0.98, 1.0]
+4. how often |next 24h move| exceeds what each yardstick called one sigma (BTC, ETH; 32% if right)
+   search  DVOL 0.211 7d realized 0.248
+   holdout DVOL 0.241 7d realized 0.262
+5. R2 of a coin's 4h move with BTC's
+   {'ADA': 0.51, 'AVAX': 0.47, 'BNB': 0.49, 'BTC': 1.0, 'DOGE': 0.52, 'ETH': 0.68, 'HYPE': 0.32, 'LINK': 0.49, 'LTC': 0.42, 'SOL': 0.55, 'XRP': 0.39, 'ZEC': 0.23}
+6. found after the holdout: long 24h after a 2-sigma hour, gross bp, 95% range by week
+   search  all hours 8.3 [-14.  31.]
+   search  2 sigma, no OI flush 79.4 [ 41. 115.]
+   search  forced 120.5 [ 66. 183.]
+   holdout all hours -8.5 [-32.  16.]
+   holdout 2 sigma, no OI flush 5.9 [-43.  57.]
+   holdout forced 47.4 [-14. 114.]

@@ -1,0 +1,10 @@
+BTC 4h label differs 27% of hours; on moves: 39%; 'Longs adding'/'Longs unwinding' shown when coin OI says otherwise: 40%
+BTC 1D label differs 28% of hours; on moves: 35%; 'Longs adding'/'Longs unwinding' shown when coin OI says otherwise: 35%
+BTC 1W label differs 35% of hours; on moves: 43%; 'Longs adding'/'Longs unwinding' shown when coin OI says otherwise: 44%
+   BTC usd OI>=80th pct 34% of hours; fading the last 24h move earns -7bp gross there, -3bp elsewhere, diff ci [-22.  14.]
+   BTC coin OI>=80th pct 29% of hours; fading the last 24h move earns -14bp gross there, -0bp elsewhere, diff ci [-35.   5.]
+ETH 4h label differs 32% of hours; on moves: 42%; 'Longs adding'/'Longs unwinding' shown when coin OI says otherwise: 45%
+ETH 1D label differs 33% of hours; on moves: 39%; 'Longs adding'/'Longs unwinding' shown when coin OI says otherwise: 40%
+ETH 1W label differs 38% of hours; on moves: 44%; 'Longs adding'/'Longs unwinding' shown when coin OI says otherwise: 46%
+   ETH usd OI>=80th pct 31% of hours; fading the last 24h move earns -20bp gross there, +5bp elsewhere, diff ci [-53.   1.]
+   ETH coin OI>=80th pct 34% of hours; fading the last 24h move earns -24bp gross there, +8bp elsewhere, diff ci [-55. -10.]

@@ -70,8 +70,8 @@ export function stopsConfig(env: Env): StopsConfig {
     wallets: num(env.STOPS_WALLETS, 100, 1, 500),
     everyMin: tfEnv(env, ["STOPS_EVERY"], 15, 5, 240),
     maxAgeMin: num(env.STOPS_MAX_AGE_MIN, 30, 5, 240),
-    retentionDays: num(env.STOPS_RETENTION_DAYS, 90, 1, 365),
-    maxBytes: num(env.STOPS_MAX_MB, 200, 10, 900) * 1024 * 1024,
+    retentionDays: num(env.STOPS_RETENTION_DAYS, 365, 1, 365),
+    maxBytes: num(env.STOPS_MAX_MB, 500, 10, 900) * 1024 * 1024,
   };
 }
 

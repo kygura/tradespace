@@ -78,9 +78,11 @@ watch a few dozen. The stops loop defaults to 120 + 150 = 270, which leaves head
 Every table is `CREATE TABLE IF NOT EXISTS`, so a file from before `liq_snapshots` gains it on open with its data kept.
 Retention and the size cap cover both kinds of snapshot.
 
-Retention: `STOPS_RETENTION_DAYS` (90). Hard cap: `STOPS_MAX_MB` (200); over it, the oldest tenth of snapshots goes
-until the file fits. On the Ample free plan (1 GB, about 906 MB free in Dec 2026) the worst case leaves well over half
-free. The file is not mirrored to the shared store: a fresh host starts with an empty map that fills within a pass or two.
+Retention: `STOPS_RETENTION_DAYS` (365: the measured liquidation map cannot be bought or rebuilt, and grading it needs
+a year of sweeps). Hard cap: `STOPS_MAX_MB` (500); over it, the oldest tenth of snapshots goes
+until the file fits. Measured on the server on Dec 23 2026: 37.5 MB, of which about 32 MB is wallets and positions, and
+both kinds of snapshot together grow about 0.5 MB a day, so a year needs roughly 230 MB plus wallet growth. On the Ample
+free plan (1 GB, about 906 MB free in Dec 2026) the cap leaves about 400 MB free. The file is not mirrored to the shared store: a fresh host starts with an empty map that fills within a pass or two.
 Pruning runs hourly and logs the file size, counts and the last hour's polls.
 
 ## Reading it
@@ -111,8 +113,8 @@ To switch it off: drop `stops` from `SERVER_LOOPS` and restart. The file stays o
 | `STOPS_WALLETS` | 100 | wallets asked for orders each pass |
 | `STOPS_EVERY` | `15m` | time between order passes (a timeframe) |
 | `STOPS_MAX_AGE_MIN` | 30 | a holder is polled again within this |
-| `STOPS_RETENTION_DAYS` | 90 | snapshot retention |
-| `STOPS_MAX_MB` | 200 | file size cap |
+| `STOPS_RETENTION_DAYS` | 365 | snapshot retention |
+| `STOPS_MAX_MB` | 500 | file size cap |
 
 ### What a level sweep cleared
 

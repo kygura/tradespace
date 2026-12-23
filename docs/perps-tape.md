@@ -5,7 +5,19 @@ blocks a trade or changes an idea's score, side, stop or size.
 
 Code: `src/tape/` (rules and assembly), `src/sources/relay.ts` (perps-relay), `src/sources/deribit.ts` (DVOL), new
 read-only calls in `src/sources/okx.ts`. The rules are a port of the Perps Tape widget, so the phone and the agent
-read the same numbers.
+read the same numbers, with one difference since Dec 23: here OI is counted in coins, and the widget still uses dollars.
+
+## OI in coins
+
+The venues publish hourly OI in dollars, so a price move alone changes it: with nobody trading, a 2% rise reads as OI up
+2% and gets labelled "Longs adding". Counting coins changed the label on 35-46% of BTC and ETH hours
+(`docs/perps-framework/research.md`). Every OI change, the 30-day percentile and the liquidation estimate now divide each
+hour's dollars by that hour's price (`oiInCoins`). `oiUnit: "coins"` on the read says so. The combined OI is still
+quoted in dollars.
+
+Which price belongs to a row depends on the venue. Binance stamps the start of the hour. OKX stamped the start until
+2026-12-10 01:00 UTC and the end since. The code tries both and keeps the one that leaves the smoother series over the
+last week, so another switch needs no change here.
 
 ## Where the agent sees it
 
@@ -20,7 +32,7 @@ read the same numbers.
 
 - Cached in process: the BTC and ETH read every `TAPE_EVERY` (default `15m`), movers every `TAPE_MOVERS_EVERY`
   (default `1h`). Both are timeframes (`15m`, `1h`, `4h`), parsed like every other timeframe setting.
-- Per read: about 11 public calls per coin (OKX, the relay, Coinbase, Deribit), 2 for movers.
+- Per read: about 13 public calls per coin (OKX, the relay, Coinbase, Deribit), 2 for movers.
 - Upstash: the tape writes and reads nothing. The only stored bytes it adds are the short `tape:` part on BTC and ETH
   ideas in the published run row (about 280 characters per idea).
 - The Fly feed for the other coins (item 1) is read only: `watch:cexfeed` (about 40 KB) when a scan is refused by
@@ -63,9 +75,11 @@ there is too little history), and the line keeps 4h (LTF) apart from
 1D and 1W (HTF). What it adds: who is adding or leaving at each horizon, without a small-timeframe wiggle reading as a
 weekly story.
 
-**5. Where OI sits in its last 30 days.** The watch ranked OI over its own 7 days, too short to
-say whether positioning is crowded. OKX publishes 30 days of hourly OI; at or over the 80th percentile is high,
-at or under the 20th is low. Which way that resolves is not computed: the "fade" label of Dec 16 is gone (23 Dec audit).
+**5. OI percentile on 30 days of OKX OI.** The watch ranked OI over its own 7 days, too short to
+say how much leverage is open. OKX publishes 30 days of hourly OI, and the read gives the newest hour's percentile, in
+coins. It carries no side. Until Dec 23 the 80th percentile and over was tagged "fade context"; fading the last 24h
+move in those hours lost 7 to 24 bp a trade before costs on BTC and ETH, so the tag is gone. No breakout label either.
+What it adds: how much could be forced out if a move runs.
 
 **6. Liquidation estimate with the taker split, beside the current model.** `src/watch/clusters.ts` splits new OI 50/50
 between longs and shorts. The tape's estimate splits each hour's new OI by that hour's taker buy share (OKX and

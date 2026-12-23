@@ -399,7 +399,7 @@ export function makeTools(ctx: DeskCtx): DeskTool[] {
     }),
     tool({
       name: "get_radar",
-      description: "The radar's latest scan ideas (setup, entry, stop, target, zone, R:R, score, regime fit), per-coin features (24h move, 1h ATR, 24h and 72h ranges, funding), the BTC/ETH evidence line (squeeze, OI, funding, spot vs perp), the Perps Tape read (TAPE lines: price vs OI by 4h/1D/1W, 30-day OI percentile and fade context, OI-weighted funding and combined OI, estimated liquidation levels with the taker split, options levels and DVOL, Coinbase premium, movers) and recent watch signals. The tape is evidence to weigh, never a rule.",
+      description: "The radar's latest scan ideas (setup, entry, stop, target, zone, R:R, score, regime fit), per-coin features (24h move, 1h ATR, 24h and 72h ranges, funding), the BTC/ETH evidence line (squeeze, OI, funding, spot vs perp), the Perps Tape read (TAPE lines: price vs OI in coins by 4h/1D/1W, 30-day OI percentile (how much leverage is open, no side), OI-weighted funding and combined OI, estimated liquidation levels with the taker split, options levels and DVOL, Coinbase premium, movers) and recent watch signals. The tape is evidence to weigh, never a rule.",
       schema: z.object({}),
       run: async () => radarText(await ctx.market.radar(), 10),
     }),

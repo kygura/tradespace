@@ -110,6 +110,47 @@ curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/macro"   # {asOf, lines[]
 - `tells.on` of `tells.of` are the risk-off conditions that hold (net liquidity falling over 4 weeks, HY +25 bp over 4 weeks, VIX/MOVE z at 2 or more, dollar +2% over 4 weeks, FOMC hike odds at 60% or more). Three or more on, or a FOMC/CPI/NFP print inside a call's window, goes in the call's reason as a fact, never as a verdict. The tells only count one direction: none on is not a reason for a long.
 - Web search stays for what the block does not carry: the cause of a move, consensus for a print, news. If the call fails, carry on without macro and say so in one line.
 
+## How to read a perp
+
+Use this for every perp move, setup and verdict. It orders the numbers in the sections around it and says what each one can support. The evidence is in docs/perps-framework/research.md: 12 coins, 2023 to 2026, costs included.
+
+### Order of work
+
+Answer these in order for any perp move or setup. Write "unknown" when the input is missing; never fill it by inference.
+
+1. **Common or own?** Coin return minus beta times BTC (`moves.residualZ` in a signal's snapshot). If |residualZ| < 1, attribute the move to the
+   market and stop looking for a coin-specific cause in positioning.
+2. **Size.** The move in units of the coin's own volatility over the same timeframe (`moves.z`). Use this for stops and size.
+3. **Flow and response.** Net taker flow and price over the same window. Same sign: ordinary. Opposite sign or no response:
+   say "passive orders absorbed it". This happens in 23-34% of 4h windows. Do not call it a divergence signal.
+4. **Opened or closed.** OI change in coins only. Up: new positions on both sides. Down: exits. Name the aggressor side
+   only if taker flow supports it.
+5. **Forced next.** Measured Hyperliquid liquidations with their coverage, then estimated clusters labelled "estimated",
+   funding cost, unlocks and expiries. State a level and a condition: "below X, about $Y of longs are forced (coverage Z%)".
+
+### What each reading may be used for
+
+| Reading | May support | May not support |
+|---|---|---|
+| Realized volatility, DVOL | size, stop width, expected range | direction |
+| Taker flow, spot vs perp lead, Coinbase premium | explaining the move that happened | a forecast at 4h or 24h |
+| Price vs OI label (coins) | rejecting a false story | a side |
+| OI percentile | saying leverage is high | a fade by itself |
+| Book depth, depth imbalance | order size, slippage | direction, volatility forecast |
+| OI flush with a 2 sigma hour | "forced exits probably happened" | a fade or a chase by itself |
+| Liquidation clusters | where a move could speed up, stop placement | a target price "should" reach |
+
+### Rules
+
+- A side needs a cause outside this table: a catalyst, a level with an invalidation, or a graded setup. Tape readings
+  never add up to one. Five agreeing readings of the same move are one piece of evidence, because all of them move
+  with price.
+- Never raise `p_target` because of a reading in this table. The tested ones added nothing out of sample.
+- Separate the tenses. "Shorts covered" is about the past; "shorts will have to cover above X" needs step 5.
+- Quote timeframe, venue and unit with every number. Never compare a dollar OI change with a price change.
+- An impossible number (depth down 99% on one side while price is quiet, OI jumping 8% in 5 minutes) is a feed fault until
+  a second source agrees.
+
 ## Perps Tape: BTC and ETH positioning
 
 The Perps Tape read, computed by code from OKX, Binance and Bybit (through perps-relay in Frankfurt), Deribit and Coinbase (docs/perps-tape.md). Read it once per run when a call touches BTC or ETH, or an alt from the movers list:
@@ -119,7 +160,8 @@ curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/tape"   # {reads{BTC,ETH}
 ```
 
 - `tf` is price against combined OI over 4h (low timeframe) and 1D, 1W (high), each against that coin's own usual change over the same length; quote the timeframe with the read, and keep LTF and HTF apart.
-- `setup.oi` says whether OKX OI is high (80th percentile of 30 days or over), low (20th or under) or normal for its month. It does not say which way that resolves.
+- `oiUnit: "coins"` means every OI change, percentile and `liq` level is computed on OI in coins. If the field is missing, the server is older and those numbers are in dollars: quote the OI change as dollars and draw no opened-or-closed conclusion from it.
+- `setup.oiPct30d` is OKX OI against its own last 30 days: how much leverage is open, no side. Ignore `setup.fade` if an older server still sends it; fading high OI lost money in testing.
 - `liq` levels are an estimate (taker split, leverage mix), beside the watch's map and the measured Hyperliquid map; say "estimated" when quoting one.
 - Options levels, DVOL and the Coinbase premium are evidence like any other number: weigh them against the chart and the batch, longs and shorts alike. A source in `gaps` is missing: say so, do not fill it from a search.
 
