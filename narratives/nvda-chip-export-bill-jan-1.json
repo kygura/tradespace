@@ -1,0 +1,35 @@
+{
+  "slug": "nvda-chip-export-bill-jan-1",
+  "title": "AI chip export bill: Trump signs, vetoes or lets it pass by Jan 1",
+  "status": "open",
+  "horizon": "short",
+  "outcome": "The Export Controls Modernization Act becomes law, signed or without a signature, by Jan 2 2027",
+  "expectedBy": "2027-01-02",
+  "odds": 0.3,
+  "assets": [
+    {
+      "symbol": "NVDA",
+      "ifYes": "down",
+      "note": "Limits the administration's power to license advanced AI chips to China. Reuters expects a limited immediate effect, since earlier curbs had already largely shut Nvidia and AMD out of China's data centers"
+    },
+    {
+      "symbol": "XYZ100",
+      "ifYes": "down",
+      "note": "Through NVDA and AMD, a smaller effect"
+    }
+  ],
+  "tells": [
+    "Trump or the White House says he will sign or veto",
+    "Polymarket veto odds (70% on Dec 23) move under 50% or over 85%",
+    "The Senate cancels its holiday pro forma sessions, which would reopen a pocket veto",
+    "NVDA perp gaps 2% or more against XYZ100 on a bill headline"
+  ],
+  "nearing": false,
+  "history": [
+    {
+      "at": "2026-12-23T21:50:00Z",
+      "odds": 0.3,
+      "note": "21:40Z radar wake (NVDA oi_drop): opened. The Senate passed the bill unanimously and the House 331-0; Trump received it Dec 21, said 'We'll see' on Dec 22, and has until Jan 1. With no action it becomes law; a veto not overridden by Jan 3 kills it (Reuters via WHTC, Dec 23; CNBC, Dec 22). Polymarket: veto 70% ($30K volume, thin). NVDA 140.6 (HL xyz), +3.7% vs prev day after -4.7% on Tuesday; press ties the bounce to doubts he will sign, so part of a veto is already priced. HL OI fell into the rise. Odds are the complement of the veto market."
+    }
+  ]
+}
