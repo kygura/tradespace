@@ -65,7 +65,13 @@ function twoAccounts(o: { attempts?: string[]; down?: Set<string>; orders?: Reco
 }
 
 const LIVE = { PROPR_API_KEY: "pk_live_test", TRADING_ENABLED: "true" };
-function ctxOf(net: ReturnType<typeof twoAccounts>, env: Record<string, string | undefined> = {}, extra: Partial<TradeCtx> = {}, kv = new MemoryKv()): TradeCtx {
+/** A store with these accounts' modes set (both on auto unless a test says otherwise). */
+function kvWith(modes: Record<string, string> = { [DA]: "auto", [DB]: "auto" }): MemoryKv {
+  const kv = new MemoryKv();
+  void kv.set("desk:modes", { v: 1, modes, migrated: true });
+  return kv;
+}
+function ctxOf(net: ReturnType<typeof twoAccounts>, env: Record<string, string | undefined> = {}, extra: Partial<TradeCtx> = {}, kv = kvWith()): TradeCtx {
   return { env: { ...LIVE, ...env }, kv, journal: new AgentJournal(kv), fetch: net.f, now: () => NOW, caller: { keyId: "k", name: "t" }, ...extra };
 }
 const refusal = async (p: Promise<unknown>) => {
@@ -164,6 +170,57 @@ describe("cancel and close with two active Propr accounts", () => {
   });
 });
 
+describe("a cancel, a close and the sweep respect the account's mode", () => {
+  const cancelA = (c: TradeCtx) => proprCancel(c, { symbol: "BTC", account: DA, dry_run: false });
+  const closeA = (c: TradeCtx) => proprClose(c, { symbol: "ETH", account: DA, dry_run: false });
+
+  test("dry, or no mode stored: a live cancel and close are refused and nothing is sent; dry runs still answer", async () => {
+    for (const kv of [new MemoryKv(), kvWith({}), kvWith({ [DB]: "auto" })]) {
+      const net = twoAccounts();
+      for (const run of [cancelA, closeA]) expect(await refusal(run(ctxOf(net, {}, {}, kv)))).toMatch(new RegExp(`${DA} is in dry mode`));
+      expect(((await proprCancel(ctxOf(net, {}, {}, kv), { symbol: "BTC", account: DA })) as Row).status).toBe("dry_run");
+      expect(((await proprClose(ctxOf(net, {}, {}, kv), { symbol: "ETH", account: DA })) as Row).status).toBe("dry_run");
+      expect([net.cancels().length, net.orderPosts().length]).toEqual([0, 0]);
+    }
+  });
+
+  test("approve: orders can be withdrawn, a close is refused", async () => {
+    const net = twoAccounts();
+    const kv = kvWith({ [DA]: "approve" });
+    expect(((await cancelA(ctxOf(net, {}, {}, kv))) as Row).status).toBe("cancelled");
+    expect(await refusal(closeA(ctxOf(net, {}, {}, kv)))).toMatch(/approve mode/);
+    expect(net.orderPosts()).toHaveLength(0);
+  });
+
+  test("auto on one account opens nothing on the other", async () => {
+    const net = twoAccounts();
+    const kv = kvWith({ [DA]: "auto" });
+    expect(((await closeA(ctxOf(net, {}, {}, kv))) as Row).status).toBe("closed");
+    expect(await refusal(proprCancel(ctxOf(net, {}, {}, kv), { symbol: "BTC", account: DB, dry_run: false }))).toMatch(new RegExp(`${DB} is in dry mode`));
+    expect(net.orders[B]!.find((o) => o.orderId === "EB")!.status).toBe("open");
+  });
+
+  test("a mode store that cannot be read is dry", async () => {
+    const net = twoAccounts();
+    const kv = kvWith();
+    const read = kv.getVersioned.bind(kv);
+    kv.getVersioned = (async (k: string) => {
+      if (k === "desk:modes") throw new Error("store down");
+      return read(k);
+    }) as typeof kv.getVersioned;
+    for (const run of [cancelA, closeA]) expect(await refusal(run(ctxOf(net, {}, {}, kv)))).toMatch(/could not be read/);
+    expect([net.cancels().length, net.orderPosts().length]).toEqual([0, 0]);
+  });
+
+  test("the session-end sweep only reports on a dry account and still sweeps the live one", async () => {
+    const net = twoAccounts();
+    const r = (await sessionEndSweep(ctxOf(net, { SESSION_END: "09:00" }, {}, kvWith({ [DA]: "auto" })))) as Record<string, any>;
+    expect(r.accounts.map((a: Row) => [a.desk_account, a.status, a.cancelled])).toEqual([[DA, "swept", ["EA"]], [DB, "report_only", []]]);
+    expect(r.accounts[1].note ?? JSON.stringify(r.accounts[1])).toContain("dry mode");
+    expect(net.orders[B]!.find((o) => o.orderId === "EB")!.status).toBe("open");
+  });
+});
+
 describe("reads", () => {
   test("two active accounts: both are returned, each with its own data; the account names one", async () => {
     const net = twoAccounts({ positions: { [A]: [position("ETH")], [B]: [] } });
@@ -218,7 +275,7 @@ describe("session-end sweep over several accounts", () => {
   const env = { SESSION_END: "09:00" };
   test("each active account is swept on its own: its entries cancelled, its stops kept, its own day record", async () => {
     const net = twoAccounts();
-    const kv = new MemoryKv();
+    const kv = kvWith();
     const r = (await sessionEndSweep(ctxOf(net, env, {}, kv))) as Record<string, any>;
     expect(r.status).toBe("swept");
     expect(r.accounts.map((a: Row) => [a.desk_account, a.status, a.cancelled])).toEqual([[DA, "swept", ["EA"]], [DB, "swept", ["EB"]]]);
@@ -230,7 +287,7 @@ describe("session-end sweep over several accounts", () => {
 
   test("one account failing does not stop the others; only the failed one is retried", async () => {
     const net = twoAccounts({ down: new Set([A]) });
-    const kv = new MemoryKv();
+    const kv = kvWith();
     const first = (await sessionEndSweep(ctxOf(net, env, {}, kv))) as Record<string, any>;
     expect(first.status).toBe("partial");
     const [a, b] = first.accounts as Row[];
@@ -258,7 +315,7 @@ describe("session-end sweep over several accounts", () => {
 describe("the REST routes pass `account` through", () => {
   test("GET orders?account= and POST cancel with account in the body", async () => {
     const net = twoAccounts();
-    const kv = new MemoryKv();
+    const kv = kvWith();
     const tradeKey = (await new KeyStore(kv).create("trader", ["trade:read", "trade:execute"])).key;
     const stub: EditFn = async (r) => ({ title: "x", body: r.raw, model: "stub", warnings: [] });
     const app = createApp({ env: { APP_PASSWORD: "pw", ...LIVE }, journal: new Journal(kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), agent: { editor: stub, fetch: net.f, now: () => NOW } });

@@ -128,7 +128,7 @@ sensitive and Fly secrets are write-only, so no tool can copy them across.
 | `STOPS_DB`, `STOPS_COINS`, `STOPS_*` | the stop map (`docs/stops.md`). On Ample `STOPS_DB=/data/stops/stops.db` |
 | `THESIS_AGENT_KEY` | the routines' key for `/api/v1/*`: same value as the Vercel project's |
 | `RADAR_READ_KEY` | retired, not set on Ample: `GET /api/radar/today` answers 503 without it |
-| `TRADING_ENABLED`, `PROPR_GUARD`, `PROPR_KILL` | the trading switches (README, "Trading switches"), kept in `ample.toml`. `TRADING_ENABLED=false` there: nothing is sent to a firm |
+| `TRADING_ENABLED`, `PROPR_GUARD`, `PROPR_KILL` | the trading switches (README, "Trading switches"), kept in `ample.toml`. `TRADING_ENABLED=true` there since 23 Dec 2026: orders go to a firm only on an account the owner took out of dry mode on Today |
 | `ANTHROPIC_API_KEY`, `PROPR_API_KEY`, `MAX_RISK_PCT`, `SESSION_END`, … | as they were on Vercel. `ANTHROPIC_API_KEY` is optional (screenshot reading, the editor pass, research buttons); `SESSION_END` switches the session-end sweep on (it then cancels unfilled Propr entries at that hour) |
 
 ## Accounts are risk profiles

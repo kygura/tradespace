@@ -160,7 +160,7 @@ balance, R:R, the room to the daily limit and to the floor before it and the ris
 signal, when, at what price, when the routine took it), the reason, the invalidation, the checks it passed, warnings and
 when it lapses. A refusal before any account (no price, a guard) is one record with no account.
 
-It is written in every mode. With `TRADING_ENABLED=false` (the Ample default) it is the desk's only output: the owner reads it on
+It is written in every mode. With `TRADING_ENABLED=false` it is the desk's only output: the owner reads it on
 Today and per firm on Accounts, copies a ticket as text (for the order form or a chat with Claude) or opens it in the
 Journal's plan form, and places what he wants by hand. The routine reads it with `GET /api/v1/setups`
 (`account`, `status`, `limit`) to talk a setup over. `GET /api/setups` is the web app's read.
@@ -257,10 +257,14 @@ accounts can never place, change or cancel an order. Each account gets:
 - **plan** (target and floor) from the challenge's name; if the API doesn't name one, `PROPR_PLAN`, else the strictest
   floor Propr sells (Turbo, 3%), so the desk never sizes against a floor lower than the real one. The journal says which;
 - **policy** from the `propr` block of `radar/desk-accounts.json` (0.5% a trade, 2 open, full size from R:R 2, shrinking smoothly toward zero under it with no cutoff);
+- **one account's own limits**, when it needs different ones: `propr.accounts["propr-<id>"]` in the same file takes
+  `floorBufferPct` (the room kept over the drawdown floor, % of the start) and `probation` (`false`: no lock when equity
+  falls halfway to the floor). They hold for that account alone; the firm's floors and the risk per trade are not among
+  them, and an unknown name is an error;
 - **balance** read now; it replaces the ledger's figures while the account is flat.
 
 An account the API stops listing is disabled. While `TRADING_ENABLED` is not `true` (dry mode) its setups go to the setups
-log like any other account's and nothing is sent. With `TRADING_ENABLED=true` the account's trade mode decides the rest: in **Ask me first** (the default) each ladder
+log like any other account's and nothing is sent. With `TRADING_ENABLED=true` the account's trade mode decides the rest: in **Dry run** (the default) nothing is sent, not even a cancel or a close; in **Ask me first** each ladder
 waits in the desk's **Orders to approve**; only **Automatic**, switched on for that account on the desk, sends. The kill
 switch (`PROPR_KILL`, the desk's pause) refuses entries but not closes or cancels, which still go out live (see README, "Trading state"). Stop moves and partial reduces have no Propr API path here: they
 go to the phone like a Breakout ticket. Each account reads and trades its own Propr id; the environment names no account.
@@ -306,7 +310,7 @@ How the thesis fits with the HTF and LTF documents: propr-desk had one `THESIS.m
 | `DESK_STATE_DIR` | `state/desk` | Ledger, `journal.md`, `THESIS.md`, `spend.json`. Keep it outside the checkout on a host. |
 | `DESK_ACCOUNTS_PATH` | `radar/desk-accounts.json` | |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | — | The desk's store: tickets and breaches go on the signal queue (the owner's one channel), watch signals come back as radar input, ledger states are mirrored. Without it alerts stay on the console. |
-| `TRADING_ENABLED` | — | Not `true` (the Ample default is `false`): dry mode. The loop runs in full (routine wakes, each take handled once, the journal) and every setup goes to the setups log, but no ticket is recorded in the ledger, pushed or sent to a firm. Alerts about open positions and the account's room still go out (see "Position alerts"). `true`: tickets are recorded and Propr accounts trade by their mode. `--once` writes nothing at all. Replaces `DESK_DRY`. |
+| `TRADING_ENABLED` | — | Not `true` (`ample.toml` sets `true` since 23 Dec 2026): dry mode. The loop runs in full (routine wakes, each take handled once, the journal) and every setup goes to the setups log, but no ticket is recorded in the ledger, pushed or sent to a firm. Alerts about open positions and the account's room still go out (see "Position alerts"). `true`: tickets are recorded and Propr accounts trade by their mode. `--once` writes nothing at all. Replaces `DESK_DRY`. |
 | `PROPR_API_KEY` | — | Secret. Lets the desk list the Propr accounts and read their balances (GETs only). Without it no Propr account is on the desk. Never printed; scrubbed from every error. |
 | `DESK_POSITION_ALERT_COOLDOWN`, `DESK_PROPR_ORDERS_EVERY` | 3h, 5m | Position alerts: the gap before the same alert (same position, same stop) is sent again, and how often Propr's orders are re-read for the stops while the positions stay the same (timeframes). |
 | `PROPR_PLAN` | — | `classic`, `pro` or `turbo`: the plan for a Propr account whose challenge name doesn't say. Unset: the strictest floor. |
