@@ -26,10 +26,12 @@ export type Zone = {
   sweepOdds?: string;
   overshoot?: string;
   note?: string;
+  /** ISO time after which the zone no longer stands. Without it, ZONE_MAX_AGE_MS from the file's updatedAt. */
+  validUntil?: string;
 };
 
 /** A line whose close beyond it matters (range invalidation, a bull or bear marker). */
-export type Line = { id: string; coin: string; label: string; px: number; when: "close_above" | "close_below"; tf: "1h" | "4h" | "1d" };
+export type Line = { id: string; coin: string; label: string; px: number; when: "close_above" | "close_below"; tf: "1h" | "4h" | "1d"; validUntil?: string };
 
 export type ZonesFile = { updatedAt?: string; zones: Zone[]; lines?: Line[] };
 

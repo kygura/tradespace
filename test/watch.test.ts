@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Bar, OiPoint } from "../src/types.ts";
 import { bucketBounds, bucketIndex, clustersOf, estimateMap, liqPx } from "../src/watch/clusters.ts";
 import { crowdOf, movesOf, nyOffset, pctChange, priorSessionClose, pushRing, sessionOf, zoneRead } from "../src/watch/measure.ts";
-import { parseZones, rollEvents, signalPath, writeSignal } from "../src/watch/publish.ts";
+import { liveZones, parseZones, rollEvents, signalPath, writeSignal } from "../src/watch/publish.ts";
 import { tick } from "../src/watch/run.ts";
 import { stepSweep, SWEEP } from "../src/watch/sweep.ts";
 import { coinCandidates, dedupe, lastClosed, lineCandidates, TRIGGERS } from "../src/watch/triggers.ts";
@@ -547,6 +547,14 @@ describe("zones file and publishing", () => {
     expect(file.zones[1]!.order).toEqual({ entry: 55_300, stop: 54_500, target: 57_700, size: 0.025 });
     expect(file.lines!.map((l) => l.id)).toEqual(["bear"]);
     expect(dropped).toEqual(["zone bad", "line nope"]);
+  });
+  test("a zone or line lapses at its own end, or a week after the file was written; undated never stands", () => {
+    const at = Date.parse("2026-12-06T13:20:00Z");
+    const file = { updatedAt: new Date(at).toISOString(), zones: [shortZone, { ...longZone, validUntil: new Date(at + 20 * 24 * H).toISOString() }], lines: [{ id: "b", coin: "BTC", label: "x", px: 1, when: "close_below" as const, tf: "1d" as const }] };
+    expect(liveZones(file, at + 24 * H).zones).toHaveLength(2);
+    const later = liveZones(file, at + 10 * 24 * H);
+    expect([later.zones.map((z) => z.id), later.lines]).toEqual([["long-57k"], []]);
+    expect(liveZones({ zones: [shortZone] }, at).zones).toEqual([]);
   });
   test("rollEvents keeps 7 days, newest first", () => {
     const old: RadarEvent = { id: "o", t: new Date(T0 - 8 * 24 * H).toISOString(), coin: "BTC", kind: "edge", severity: "low", text: "", facts: {} };

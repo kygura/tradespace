@@ -116,12 +116,8 @@ describe("confidence", () => {
 
 describe("rungs", () => {
   const conf = (score: number, catalyst = false, rr = false): Confidence => ({ score, factors: { level: { ok: true, why: "" }, catalyst: { ok: catalyst, why: "" }, htf: { ok: false, why: "" }, narrative: { ok: false, why: "" }, rr: { ok: rr, why: "" } } });
-  test("base from the score, +1 for catalyst and 3R, the win streak, no race steps", () => {
-    expect(pickRung(conf(2), [], 10_000).rung).toBe(1);
-    expect(pickRung(conf(4, true, true), [], 10_000).rung).toBe(4);
-    expect(pickRung(conf(3, true), [100, 200, 300], 10_000).rung).toBe(4);
-    expect(pickRung(conf(3, true), [5, -100], 10_000).rung).toBe(2); // the 5 is within 0.1% of equity: neutral, then a loss
-    expect(pickRung(conf(5, true, true), [100, 100], 10_000).rung).toBe(5);
+  test("the score alone sets the rung: nothing for a far target or a run of wins", () => {
+    expect([0, 2, 3, 4, 5].map((n) => pickRung(conf(n, true, true)).rung)).toEqual([1, 1, 2, 3, 4]);
   });
   test("risk share per rung, configurable", () => {
     expect(rungScale(1)).toBe(DEFAULT_RISK_RUNGS[0]);

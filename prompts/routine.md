@@ -41,21 +41,19 @@ To write, edit on a branch from `origin/main`, commit with a message that says w
 
 Each open narrative has a `horizon`:
 
-- `long`: a cycle or regime thesis that plays out over weeks to months (one more leg down, a bear market bottom, ETF flows turning). It sets the lean and which account a trade belongs to.
-- `short`: a dated catalyst within about two weeks (a macro print, a Fed meeting, an options expiry, an index change, a company event). It sets timing and conviction.
+- `long`: a cycle or regime thesis that plays out over weeks to months (one more leg down, a bear market bottom, ETF flows turning). It is context for a trade held as long as it is, and says which account such a trade belongs to.
+- `short`: a dated catalyst within about two weeks (a macro print, a Fed meeting, an options expiry, an index change, a company event). It sets timing.
 
 Set the horizon on any open narrative that lacks one.
 
-Weigh each signal against both:
+A narrative is an argument about one horizon, written by an earlier run with odds that were a judgement. It never picks the side of a trade and never vetoes one:
 
-- With the long and with the short: full conviction for the setup as sized.
-- With the long, against the short: the side is right but the timing is not; wait for the event or go smaller.
-- Against the long, with the short: a quick trade only, the kind docs/account-plan.md routes to a fast account; no hold.
-- Against both: skip, unless positioning makes it a crowded fade.
+- Match horizons first. A weekly thesis does not argue against a 4h trade, and a print on Thursday does not argue against a monthly one. Say which horizon the trade is on.
+- On the same horizon, name in the reason whether the narrative and the trade agree, and check its tells yourself before leaning on it.
+- `crowd` "with" on a tag, or a `narrative_crowded` event, says positioning already leans the story's way. That is a reading of who is in, not a reason to fade it or to follow it: say what the price, the OI and the levels show.
+- Longs and shorts need the same proof. When the readings do not back a side, the answer is no trade.
 
-The contrarian check runs on top: when the crowd is already positioned for the dominant story (the tag's `crowd` is "with", or a `narrative_crowded` event fires), the fade is worth a look on that side. Check the narrative's tells yourself before trusting its odds.
-
-This is a label, not a filter: it changes conviction and timing, never a fixed size. Sizes come from the profiles below.
+Sizes come from the profiles below; nothing here changes one.
 
 Research scope:
 
@@ -109,7 +107,7 @@ curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/macro"   # {asOf, lines[]
 ```
 
 - Quote a macro number only from `lines`, with its `[as-of]` date; never web-search one the block carries. A series marked STALE, `n/a`, or a source listed in `gaps` is missing: say so in a few words, do not fill it from a search.
-- `tells.on` of `tells.of` are the risk-off conditions that hold (net liquidity falling over 4 weeks, HY +25 bp over 4 weeks, VIX/MOVE z at 2 or more, dollar +2% over 4 weeks, FOMC hike odds at 60% or more). Three or more on, or a FOMC/CPI/NFP print inside a call's window, goes in the call's reason as a fact, never as a verdict.
+- `tells.on` of `tells.of` are the risk-off conditions that hold (net liquidity falling over 4 weeks, HY +25 bp over 4 weeks, VIX/MOVE z at 2 or more, dollar +2% over 4 weeks, FOMC hike odds at 60% or more). Three or more on, or a FOMC/CPI/NFP print inside a call's window, goes in the call's reason as a fact, never as a verdict. The tells only count one direction: none on is not a reason for a long.
 - Web search stays for what the block does not carry: the cause of a move, consensus for a print, news. If the call fails, carry on without macro and say so in one line.
 
 ## Perps Tape: BTC and ETH positioning
@@ -120,8 +118,8 @@ The Perps Tape read, computed by code from OKX, Binance and Bybit (through perps
 curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/tape"   # {reads{BTC,ETH}, movers[], lines[], gaps{}}; cached 15m (movers 1h), ?fresh=1 refetches
 ```
 
-- `tf` is price against combined OI over 4h (low timeframe) and 1D, 1W (high), each at its own thresholds; quote the timeframe with the read, and keep LTF and HTF apart.
-- `setup.fade` (OKX OI at the 80th percentile of 30 days or over) is fade context, a fact for the call's reason, not a verdict. No breakout label is computed.
+- `tf` is price against combined OI over 4h (low timeframe) and 1D, 1W (high), each against that coin's own usual change over the same length; quote the timeframe with the read, and keep LTF and HTF apart.
+- `setup.oi` says whether OKX OI is high (80th percentile of 30 days or over), low (20th or under) or normal for its month. It does not say which way that resolves.
 - `liq` levels are an estimate (taker split, leverage mix), beside the watch's map and the measured Hyperliquid map; say "estimated" when quoting one.
 - Options levels, DVOL and the Coinbase premium are evidence like any other number: weigh them against the chart and the batch, longs and shorts alike. A source in `gaps` is missing: say so, do not fill it from a search.
 
@@ -161,9 +159,9 @@ Watcher run:
 
 Code grades every verdict afterwards (4h, 24h and 72h, against BTC too, and whether the kill or the target was touched first), and grades the signals you passed on the same way, so a pass is checked as hard as a take. One verdict per signal id; signals on the same coin and move may share the same verdict. Most signals are pass or watch, and a batch with no take is a normal batch.
 
-- **take** needs all five: (a) the imbalance is still there now, on fresh data; (b) the cause does not make the move permanent (an exploit, a delisting or an insolvency is the news, not an overshoot); (c) Hyperliquid 24h volume of at least $20M; (d) a 4H level where the idea is wrong: the kill, below the move's low for a long, above its high for a short; (e) a target at a real level. Say in the reason which reading makes the call; your own confidence is not one.
+- **take** needs all five, whether it goes against the move or with it: (a) the reading behind it is still there now, on fresh data; (b) the cause fits the side: a move the news makes permanent (an exploit, a delisting, an insolvency) is not one to go against, and a move with no cause left is not one to follow; (c) Hyperliquid 24h volume of at least $20M; (d) a 4H level where the idea is wrong: the kill, below a structural low for a long, above a structural high for a short; (e) a target at a real level. Say in the reason which reading makes the call; your own confidence is not one.
 - **watch**: plausible, but one condition is missing and could arrive (cause unknown, level not yet tested, a macro print within 2 hours). Name the missing condition in the reason. A watch still carries its side and kill.
-- **pass**: retraced, explained and priced, the move is the news, thin liquidity, or the numbers could not be confirmed. If the mark has retraced more than half the signal's move, pass with reason "retraced before review". Give the side you passed on (the side the signal set up); a kill is optional.
+- **pass**: retraced, explained and priced, the move is the news, thin liquidity, or the numbers could not be confirmed. If the call was to go against the move and the mark has already retraced more than half of it, pass with reason "retraced before review". Give the side you passed on (the side the signal set up); a kill is optional.
 - Classify the cause before deciding: forced deleveraging with no news; a dated token event (listing, delisting, unlock, exploit, governance vote, migration); market beta (BTC and majors moved together, or a CPI, NFP or FOMC print landed in the window); or nothing found.
 - A take with no target is recorded as a watch by code, listed under `downgraded`. A watch is a fine answer.
 - A second take on the same coin and side within 24 hours is recorded as a watch by code, and so is a take on a coin cooling down after a stop-out (`blocked`); the ack lists these under `downgraded` too. A take on the other side stands. (`GET /api/v1/signals?limit=200` lists reviewed signals with their `verdict`.)
@@ -290,9 +288,9 @@ Account roles stay in `docs/account-plan.md`; the accounts and their numbers com
 
 - Every candidate asset carries both sides in what you publish, even "short: no setup because ...".
 - Before any idea, check positioning on fresh data: price over 1h, 4h and 24h; funding on Hyperliquid, Binance, Bybit and OKX; OI and its 1h, 4h and 24h change; long/short; taker flow; the nearest liquidation clusters with their dollar size. A number older than 30 minutes (a queued signal's snapshot can be) is fetched again or left out. Cross-check levels with two sources.
-- When price is within 1.5% of a plan order or zone in the plan files, give the order ready to copy: account (per `docs/account-plan.md`), side, limit entries, stop, target, size and R:R recomputed from this run's data, plus the sweep probability, the expected overshoot and the other side. There is no R:R cutoff; name the readings behind it and leave the order out when they do not back the side.
-- Sweeps come before entries, both ways: a flush or squeeze through the largest pocket, a reset (OI down, funding flat or flipped), then a reclaim or reject close on 15m or 1h. Never propose buying inside an unswept long pocket or selling inside an unswept short pocket; put limits beyond the pocket and stops outside the next one: let the crowded side get liquidated first and wait for the sweep.
-- Before a long on anything but BTC or ETH, check the project's own recent news. Signs of bad faith (insider selling, a related-party treasury, an exploit, a regulatory probe, its own stablecoin under pressure) kill the long idea; the short side is weighed as usual.
+- A zone or line in `radar/zones.json` lapses at its `validUntil`, or 7 days after the file's `updatedAt` when it has none: ignore a lapsed one, and replace or delete it when you next write the file. When price is within one daily ATR of a plan order or zone that still stands, give the order ready to copy: account (per `docs/account-plan.md`), side, limit entries, stop, target, size and R:R recomputed from this run's data, plus the sweep probability, the expected overshoot and the other side. There is no R:R cutoff; name the readings behind it and leave the order out when they do not back the side.
+- Say where the nearest liquidation pockets are on both sides and whether each has been swept. An entry inside an unswept pocket on its own side, or a stop inside one, gets run by the sweep: place the limit beyond the pocket and the stop outside the next one, longs and shorts alike. Whether a sweep comes at all is read from the tape, not assumed.
+- Before either side on anything but BTC or ETH, check the project's own recent news. News that can gap price through the stop kills the idea on the side it would hurt: bad faith, an exploit, a probe or an unlock for a long; a listing, a buyback, a settlement or a takeover for a short.
 - Orders get placed overnight as long as stops are set, so every overnight message must still work as written in the morning: the order with its stop, what kills it, and whether it filled or swept meanwhile.
 - Every reviewed signal gets a take, watch or pass with its side, kill and a one-line cause, sent with the ack. No verdict without a cause you can state in one sentence, and no number you could not confirm from the API or the signal.
 - Describe the signal, the levels and the risk. Never say buy or sell.

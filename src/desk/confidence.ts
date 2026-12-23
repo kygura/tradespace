@@ -4,9 +4,8 @@
 // the side's side of EMA20), narrative (an open narrative on the coin that expects this side), rr (3R to the first
 // target). Under the minimum, the entry is refused.
 //
-// The rung (1..5) maps the score to how much of the account's own risk the entry may use: base from the score, +1 when
-// the catalyst and the 3R both hold, + the win streak (max 2) at score 3+ with the catalyst or 3R. propr-desk's race
-// steps (prize line, prize zone) and its index step are left out on purpose. The fraction per rung is the account
+// The rung (1..4) maps the score to how much of the account's own risk the entry may use, and nothing else moves it: no
+// step up for a wide target or for recent wins, which say nothing about this trade. The fraction per rung is the account
 // policy's riskRungs (or DESK_RISK_RUNGS): it only ever shrinks risk, never raises it.
 //
 // Pure.
@@ -73,17 +72,10 @@ export const scoreTag = (c: Confidence) => `confidence ${c.score}/5 (${FACTORS.f
 
 const BASE = (score: number) => (score <= 2 ? 1 : score === 3 ? 2 : score === 4 ? 3 : 4);
 
-/** The rung 1..5. `outcomes` are closed trades' pnl, newest first; a close within 0.1% of equity is neither win nor loss. */
-export function pickRung(c: Confidence, outcomes: readonly number[], equity: number): { rung: number; steps: string[] } {
-  const real = outcomes.filter((p) => Math.abs(p) >= 0.001 * equity);
-  let rung = BASE(c.score);
-  const steps = [`base ${c.score}/5 -> R${rung}`];
-  if (c.factors.catalyst.ok && c.factors.rr.ok) { rung++; steps.push("+1 catalyst and 3R"); }
-  const firstLoss = real.findIndex((p) => !(p > 0)), streak = firstLoss === -1 ? real.length : firstLoss;
-  if (streak > 0 && c.score >= 3 && (c.factors.catalyst.ok || c.factors.rr.ok)) { const n = Math.min(2, streak); rung += n; steps.push(`+${n} win streak ${streak}`); }
-  const clamped = Math.min(5, Math.max(1, rung));
-  if (clamped !== rung) steps.push(`clamped to R${clamped}`);
-  return { rung: clamped, steps };
+/** The rung the score gives. */
+export function pickRung(c: Confidence): { rung: number; steps: string[] } {
+  const rung = BASE(c.score);
+  return { rung, steps: [`${c.score}/5 -> R${rung}`] };
 }
 
 /** The share of the account's own risk per rung, R1..R5. Rung 3 and up use the full risk. */

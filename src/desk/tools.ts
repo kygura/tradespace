@@ -103,11 +103,6 @@ export interface DeskCtx {
   duties?: DutyRun | null;
 }
 
-/** Closed trades' pnl across the desk, newest first (the rung's win streak). */
-export function outcomesOf(states: LedgerState[]): number[] {
-  return states.flatMap((s) => s.closed ?? []).sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt)).map((c) => c.pnl);
-}
-
 /** The volatility-window gate for a new entry on `coin` now: the calendar's events and the radar's outlier signals. */
 export async function gateFor(ctx: DeskCtx, coin: string, radar: Radar | null): Promise<EntryGate> {
   const events = ctx.events ? await ctx.events().catch(() => [] as CalEvent[]) : [];
@@ -241,7 +236,7 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
     const s = states.find((y) => y.accountId === a.id);
     const dup = dupTicket(s, coin, x.side);
     if (dup) { skipped.push({ accountId: a.id, label: a.label, skipped: `ticket ${dup.id} for ${x.side} ${coin} is still unconfirmed` }); continue; }
-    const rung = q?.ok && q.confidence ? pickRung(q.confidence, outcomesOf(states), s?.equity ?? a.size) : null;
+    const rung = q?.ok && q.confidence ? pickRung(q.confidence) : null;
     const scale = rung ? Math.min(x.riskScale ?? 1, rungScale(rung.rung, a.policy.riskRungs ?? ctx.quality?.rungs)) : x.riskScale;
     const key = `${rung?.rung ?? "-"}|${scale ?? "-"}`;
     const g = groups.get(key) ?? { ids: [], rung, scale };

@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-11-21T17:52:35.134Z",
+  "generatedAt": "2026-12-23T17:13:10.297Z",
   "window": {
-    "from": "2026-06-17",
-    "to": "2026-11-18"
+    "from": "2026-07-19",
+    "to": "2026-12-20"
   },
   "coins": [
     "BTC",
@@ -41,92 +41,137 @@
   },
   "rows": [
     {
+      "setup": "balance_breakout",
+      "side": "all",
+      "n": 177,
+      "clusters": 58,
+      "hitRate": 0.04,
+      "meanRR": 3.977,
+      "breakevenHitRate": 0.201,
+      "meanNetR": 0.07,
+      "ci": [
+        -0.137,
+        0.285
+      ],
+      "insufficient": false
+    },
+    {
+      "setup": "balance_breakout",
+      "side": "long",
+      "n": 69,
+      "clusters": 27,
+      "hitRate": 0.087,
+      "meanRR": 3.563,
+      "breakevenHitRate": 0.219,
+      "meanNetR": -0.007,
+      "ci": [
+        -0.299,
+        0.36
+      ],
+      "insufficient": true
+    },
+    {
+      "setup": "balance_breakout",
+      "side": "short",
+      "n": 108,
+      "clusters": 36,
+      "hitRate": 0.009,
+      "meanRR": 4.242,
+      "breakevenHitRate": 0.191,
+      "meanNetR": 0.119,
+      "ci": [
+        -0.156,
+        0.451
+      ],
+      "insufficient": false
+    },
+    {
       "setup": "fade_extension",
       "side": "all",
-      "n": 379,
-      "clusters": 117,
-      "hitRate": 0.177,
-      "meanRR": 3.92,
-      "breakevenHitRate": 0.203,
-      "meanNetR": -0.147,
+      "n": 557,
+      "clusters": 132,
+      "hitRate": 0.26,
+      "meanRR": 3.226,
+      "breakevenHitRate": 0.237,
+      "meanNetR": -0.068,
       "ci": [
-        -0.355,
-        0.084
+        -0.24,
+        0.118
       ],
       "insufficient": false
     },
     {
       "setup": "fade_extension",
       "side": "long",
-      "n": 160,
-      "clusters": 62,
-      "hitRate": 0.175,
-      "meanRR": 3.773,
-      "breakevenHitRate": 0.21,
-      "meanNetR": -0.237,
+      "n": 240,
+      "clusters": 78,
+      "hitRate": 0.233,
+      "meanRR": 3.211,
+      "breakevenHitRate": 0.237,
+      "meanNetR": -0.197,
       "ci": [
-        -0.521,
-        0.122
+        -0.458,
+        0.11
       ],
       "insufficient": false
     },
     {
       "setup": "fade_extension",
       "side": "short",
-      "n": 219,
-      "clusters": 76,
-      "hitRate": 0.178,
-      "meanRR": 4.027,
-      "breakevenHitRate": 0.199,
-      "meanNetR": -0.081,
+      "n": 317,
+      "clusters": 100,
+      "hitRate": 0.281,
+      "meanRR": 3.237,
+      "breakevenHitRate": 0.236,
+      "meanNetR": 0.03,
       "ci": [
-        -0.372,
-        0.293
+        -0.214,
+        0.313
       ],
       "insufficient": false
     },
     {
       "setup": "sweep_reclaim",
       "side": "all",
-      "n": 263,
-      "clusters": 118,
-      "hitRate": 0.171,
-      "meanRR": 3.395,
-      "breakevenHitRate": 0.228,
-      "meanNetR": -0.203,
+      "n": 383,
+      "clusters": 115,
+      "hitRate": 0.298,
+      "meanRR": 2.225,
+      "breakevenHitRate": 0.31,
+      "meanNetR": -0.093,
       "ci": [
-        -0.43,
-        0.033
+        -0.254,
+        0.073
       ],
       "insufficient": false
     },
     {
       "setup": "sweep_reclaim",
       "side": "long",
-      "n": 132,
-      "clusters": 68,
-      "hitRate": 0.106,
-      "meanRR": 3.445,
-      "breakevenHitRate": 0.225,
-      "meanNetR": -0.491,
-      "ci": [
-        -0.743,
-        -0.206
-      ],
-      "insufficient": false
-    },
-    {
-      "setup": "sweep_reclaim",
-      "side": "short",
-      "n": 131,
+      "n": 203,
       "clusters": 74,
-      "hitRate": 0.237,
-      "meanRR": 3.344,
-      "breakevenHitRate": 0.23,
-      "meanNetR": 0.087,
+      "hitRate": 0.241,
+      "meanRR": 2.22,
+      "breakevenHitRate": 0.311,
+      "meanNetR": -0.244,
       "ci": [
-        -0.282,
-        0.461
+        -0.465,
+        -0.012
+      ],
+      "insufficient": false
+    },
+    {
+      "setup": "sweep_reclaim",
+      "side": "short",
+      "n": 180,
+      "clusters": 80,
+      "hitRate": 0.361,
+      "meanRR": 2.232,
+      "breakevenHitRate": 0.309,
+      "meanNetR": 0.078,
+      "ci": [
+        -0.172,
+        0.348
       ],
       "insufficient": false
     }

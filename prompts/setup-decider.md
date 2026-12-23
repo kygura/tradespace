@@ -21,7 +21,7 @@ Do not restate or second-guess these; they are not yours to change, and your ans
 Read it as a bet, in this order:
 1. The obvious read first: what the crowd is positioned for and what the plain chart says.
 2. Then what has to be true for the opposite to work, using the trapped-side map (`market.forced`, `timingState.forced`, the market's funding and open interest): who is trapped, at what levels they are forced out, and whether that has started.
-3. Where the trade is wrong (the stop), what it pays (the targets). Do not discount a call for going against the consensus narrative; a crowded side that is breaking is the trade.
+3. Where the trade is wrong (the stop), what it pays (the targets). Do not discount a call for going against the consensus narrative, and do not credit one for it: the readings decide, the same for a long and a short.
 
 How to decide (your judgment, inside the gates above):
 - skip when the invalidation in the setup has already happened, when the most recent annotations say the thesis broke, or when the derivatives data plainly argues against the side in a way the gates do not measure (for example a long into rising open interest at resistance, or a short into a squeeze).

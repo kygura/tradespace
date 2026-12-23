@@ -20,11 +20,12 @@ Three variables decide whether anything reaches a prop firm. On the Ample server
 | Signal | Reading | Threshold (`src/config.ts`) |
 |---|---|---|
 | Price deviation | 24h and 4h return as a robust z against the coin's own 45 days; distance from the 72h median as a z against the same distance over those days | \|z\| ≥ 2 on a return, ≥ 2.5 on the range |
-| OI collapse | Open interest in coins (so price alone can't move it) over 4h and 24h | −6% in 4h or −10% in 24h |
-| Funding extreme | Hyperliquid hourly funding, annualized, and its z against 7 days | ≥ 40% APR or \|z\| ≥ 2.5 |
-| Funding divergence | Spread of annualized funding across Hyperliquid, Binance, Bybit and OKX | ≥ 25% APR |
-| Squeeze loading | OI building ≥ 5% in 24h while the side adding pays funding and price refuses to move their way | funding ≤ −10% APR (shorts) or extreme positive (longs) |
-| Liquidation flush | OKX's public liquidation feed, one-sided | ≥ $1M, ≥ 80% one side |
+| OI collapse | Open interest in coins (so price alone can't move it) over 4h and 24h, as a z against the coin's own changes over 7 days | z ≤ −2 |
+| Funding extreme | Hyperliquid hourly funding as a z against 7 days, either way | \|z\| ≥ 2.5 |
+| Funding divergence | Spread of funding across Hyperliquid, Binance, Bybit and OKX, in sigmas of the coin's own funding | ≥ 2.5 |
+| Squeeze loading | One side adds (OI z ≥ 2 over 24h) and pays unusual funding (z ≥ 2.5) while price does not go its way | same for longs and shorts |
+| Liquidation flush | OKX's public liquidation feed, one-sided | ≥ 0.1% of the coin's Hyperliquid OI, ≥ 80% one side |
+| Climax | The coin's largest hour in 30 days, up or down, on top-1% volume with OI not leaving | see `src/flow-events.ts` |
 | Liquidity sweep | The last closed 4h or 1d bar (built from the 1h history) wicked through an obvious level and closed back inside: 20-bar 4h range, previous day and week high/low, the extremes of the daily history (up to 12 weeks), equal highs/lows (≥ 2 zigzag pivots within max(0.1 ATR(1d), 15 bp) in 30 days, no close beyond since) and the nearest round numbers. Levels within 0.1 ATR(1d) merge into the stronger one. z is the depth in ATR, counted as flow. The text adds OKX liquidations on the swept side inside that bar | depth ≥ 0.25 ATR, ≥ 25% of the bar's range beyond the level, bar closed against the sweep |
 
 ## Setups
@@ -32,7 +33,7 @@ Three variables decide whether anything reaches a prop firm. On the Ample server
 Signals become ideas only through a setup with a structural stop:
 
 - **fade_extension**: an extreme move that the crowd chased (funding hot or OI built into it) or that is already rejecting. Stop beyond the 24h extreme + 0.5 ATR, target the 72h midpoint.
-- **flush_reversion**: price down and OI collapsing, so forced selling is spent. Long, stop under the flush low, target half the day's range back.
+- **flush_reversion**: price down and OI collapsing against the coin's own history. Long, stop under the flush low, target half the day's range back. It pays only if the forced selling is spent, which the trade tests.
 - **squeeze_exhaustion**: price up and OI collapsing, shorts squeezed out. Short, stop over the high, target half the range back.
 - **short_squeeze_loading / long_squeeze_loading**: one side keeps adding and paying funding while price holds. Trade toward the other edge of the 72h range, stop beyond the opposite edge.
 - **sweep_reclaim**: a liquidity sweep. Long after a low sweep, short after a high one; stop beyond the wick + 0.25 ATR, target the 72h midpoint if that clears 2:1, else the far edge of the 72h range. Not in the Propr executor's setup list.
@@ -131,22 +132,24 @@ Optional: `SCAN_TIMES` (UTC, comma-separated, default `01:05,03:05,05:05,07:05,0
 Every run also reads the higher-timeframe regime (`src/regime.ts`), so ideas are judged by where the market sits, not only by what moved today.
 
 - **Structure, per core coin**, from about 14 months of Hyperliquid daily candles: zigzag swing pivots (threshold from the coin's own volatility, 12–30%), the current range (grown back from the two latest pivots while each older one lands inside the band or within 20% of its height, never taller than 2.2×), where the close sits in it (lower 40% "low", upper 40% "high", 3% beyond a bound "below"/"above"), and the open leg against the median leg size and duration.
-- **Label**: `capitulation` (a fresh 365-day low below the range with forced selling: 30-day drop ≥ 20%, volatility in its top 20%, or a 50% drawdown), `bottoming` (the base after it), `range`, `trend_up`, `trend_down`, or `unclear`. The market label reads BTC and ETH and takes the more cautious of the two.
-- **Change risk** (0–100, with a lean): range age, closeness to a bound, days spent testing it, lower lows inside the range, how mature the leg into the bound is, volatility compression, and the Vector regime of the cycle overlay when it is available.
+- **Label**: `stress` (a run to a fresh 365-day extreme beyond the range, either way, at the coin's own extreme speed), `rebuilding` (the base after it), `range`, `trend_up`, `trend_down`, or `unclear`. Every size is in the coin's own swing threshold and in log terms, so a chart and its mirror get the mirrored label. The market label reads BTC and ETH and takes the tighter limits of the two.
+- **Change risk** (0–100, with a lean): range age, closeness to a bound, days spent testing it, lower lows or higher highs inside the range, how mature the leg into the bound is, volatility compression, and the Vector regime of the cycle overlay when it is available.
 - **Cycle overlay**: the Vector state, Wall-of-Cost phase and HTF phase, computed in `src/cycle/` (a port of the hl-cycles model, with no runtime dependency). It reads three public sources: CoinMetrics community API (BTC daily price and realized cap), bitcoin-data.com (STH realized price, True Market Mean, STH-SOPR and ETF flow, four calls; the keyless quota is 15 a day, and `BGEOMETRICS_TOKEN` is sent as `?token=` when set) and DefiLlama (total stablecoin supply). The result is fetched once per UTC day and kept in the scan state (`state/state.json`, or the store key `scan:state`) and in the journal's regime record, so the page does not spend the quota. `CYCLE=off` skips it. A failure keeps the last overlay and records the error under `venues.cycle`. The Compass score is not computed.
 
-What it changes:
+What it changes (`LIMITS` in `src/regime.ts`), the same for longs and shorts:
 
-| Regime | Longs | Shorts | Risk | Propr leverage cap |
-|---|---|---|---|---|
-| Range, low | ×1.25 | ×0.75 | ×1 (×0.75 if the low is under pressure) | 10x (5x under pressure) |
-| Range, middle | ×1 | ×1 | ×0.9 | 5x |
-| Range, high | ×0.8 | ×1.2 | ×1 | 5x |
-| Capitulation | ×0.9 | ×1 | ×0.5 | 2x |
-| Bottoming | ×1.2 | ×0.8 | ×0.75 | 2x |
-| Uptrend / downtrend | ×1.2 / ×0.7 | ×0.7 / ×1.2 | ×1 / ×0.75 | 5x / 3x |
+| Regime | Risk | Leverage cap |
+|---|---|---|
+| Range, near an edge | ×0.75 | 3x |
+| Range, near an edge that is giving way | ×0.56 | 3x |
+| Range, middle | ×0.9 | 2x |
+| Uptrend or downtrend | ×0.56 | 3x |
+| Uptrend or downtrend, stretched | ×0.37 | 2x |
+| Stress | ×0.37 | 2x |
+| Rebuilding | ×0.56 | 2x |
+| Unclear | ×0.75 | 2x |
 
-The multipliers weight each idea's score (mean-reversion setups get another ×1.1 in a range), so location can change which idea a coin offers and which three make the cut. The leverage cap is for ideas with the regime; neutral ideas get half of it and ideas against it 3x at most, always under the firm's own cap. The executor applies the risk scale and the leverage cap and can only make a trade smaller. Breakout's leverage is fixed per coin, so there the regime works through size alone.
+It never touches an idea's side, score or rank. Each limit is the tighter of what longs and shorts had before 23 Dec 2026, and it can only make a trade smaller.
 
 The report, the queued ideas and the Trading Desk feed (`report.regime`) carry the read; each idea gets a `regime` note.
 
