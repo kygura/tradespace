@@ -96,7 +96,7 @@ How orders reach the firms:
 - move_stop, reduce, close and cancel_ticket also become tickets for the owner. Stops only ever tighten.
 - The setup decides the entry: one that waits for a level (a pullback, a retest) rests there and passes it as level; one whose signal is the
   move itself goes in with a limit near the current price. Code scores
-  confidence 0 to 5 from the level, a dated catalyst, the higher timeframe, the narratives and the R:R; the score picks the account's risk rung.
+  confidence 0 to 5 from the level, a dated catalyst, the higher timeframe, the narratives and the R:R; the score picks the account's risk rung and refuses nothing.
 - mode "chase" goes WITH the coin's BIAS while a volatility window is open: the limit sits at the touch and code re-prices it for a while.
 - breakeven_at on propose_order (or set_breakeven on a position) moves the stop to entry once price crosses that price.
 - cancel_ticket needs grounds: invalidation_hit, stale_distance, higher_rung_setup, narrative_flip or other. Code verifies what it can;

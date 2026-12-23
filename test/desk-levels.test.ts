@@ -126,7 +126,7 @@ describe("rungs", () => {
     expect(parseRungs("1,0.5,1,1,1")).toBeNull();
     expect(parseRungs("0.5,1.2,1,1,1")).toBeNull();
     expect(qualityConfig({ DESK_QUALITY: "off" })).toBeNull();
-    expect(qualityConfig({ DESK_RISK_RUNGS: "0.3,0.5,0.7,0.9,1", DESK_MIN_CONFIDENCE: "3" })).toMatchObject({ rungs: [0.3, 0.5, 0.7, 0.9, 1], minConfidence: 3 });
+    expect(qualityConfig({ DESK_RISK_RUNGS: "0.3,0.5,0.7,0.9,1" })).toMatchObject({ rungs: [0.3, 0.5, 0.7, 0.9, 1] });
   });
   test("a policy's riskRungs must be five non-decreasing fractions", () => {
     const p = { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2 };
@@ -142,11 +142,10 @@ describe("assessEntry", () => {
   test("his own setups pass untouched", async () => {
     expect(await assessEntry({ ...base, source: "manual", entry: 89_777 })).toMatchObject({ ok: true, confidence: null });
   });
-  test("an entry that names no level may sit anywhere, and the level factor is not held against it", async () => {
+  test("an entry that names no level may sit anywhere", async () => {
     for (const source of ["agent", "routine", "rules"] as const) {
       const r = await assessEntry({ ...base, source, entry: 89_500 });
       expect(r).toMatchObject({ ok: true, level: null });
-      if (r.ok) expect(r.confidence!.score).toBeGreaterThanOrEqual(DEFAULT_QUALITY.minConfidence - 1);
     }
   });
   test("a level the decider names must be real and be where the entry is", async () => {
@@ -175,10 +174,12 @@ describe("assessEntry", () => {
     const s = await assessEntry({ ...base, source: "agent", orderType: "market", side: "short", entry: 90_000, stop: 91_500, target: 85_000 });
     expect(s.ok).toBe(true);
   });
-  test("under the minimum confidence: refused with the missing factors", async () => {
-    const r = await assessEntry({ ...base, cfg: { ...DEFAULT_QUALITY, minConfidence: 4 }, source: "agent", level: 89_000 });
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.why).toContain("under the minimum 4");
+  test("the score is shown and refuses nothing: 0 of 5 passes, long and short, at the smallest rung", async () => {
+    for (const x of [{ side: "long" as const, stop: 89_000, target: 90_500 }, { side: "short" as const, stop: 90_000, target: 88_500 }]) {
+      const r = await assessEntry({ ...base, ...x, cfg: { ...DEFAULT_QUALITY, catalystHorizonH: 0 }, source: "agent", entry: 89_500, candles: async () => [], docs: [] });
+      expect(r).toMatchObject({ ok: true, confidence: { score: 0 }, notes: ["confidence 0/5 (none)"] });
+      if (r.ok) expect(pickRung(r.confidence!).rung).toBe(1);
+    }
   });
 });
 

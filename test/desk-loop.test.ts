@@ -412,7 +412,7 @@ describe("routine mode, dry desk", () => {
     const at = async (over: Partial<Idea>, quality = true) => {
       const f = deskFixture();
       const swings = (_c: string, _iv: string, n: number) => Promise.resolve(Array.from({ length: n }, (_, i) => ({ t: NOW - (n - i + 1) * 4 * 3_600_000, o: 100_000, h: 101_400, l: 98_600, c: 100_000, v: 1 })));
-      const ctx = { ...f.ctx, market: { ...f.ctx.market, candles: swings }, ...(quality ? { quality: { ...DEFAULT_QUALITY, minConfidence: 0 } } : {}) } as DeskCtx;
+      const ctx = { ...f.ctx, market: { ...f.ctx.market, candles: swings }, ...(quality ? { quality: DEFAULT_QUALITY } : {}) } as DeskCtx;
       const seen: number[] = [];
       ctx.engine = async (i, o) => (o?.preview || seen.push(i.entry!), []);
       await rulesOnly(ctx, radar([idea(over)]), {}, 1);

@@ -2,7 +2,7 @@
 // Five factors, one point each, all computed in code: level (a thesis level, or a level price touched twice on the 4h
 // or daily), catalyst (a calendar event or a measured session edge within the horizon), htf (the 4h and daily close on
 // the side's side of EMA20), narrative (an open narrative on the coin that expects this side), rr (3R to the first
-// target). Under the minimum, the entry is refused.
+// target). It is shown and it picks the rung; it refuses nothing.
 //
 // The rung (1..4) maps the score to how much of the account's own risk the entry may use, and nothing else moves it: no
 // step up for a wide target or for recent wins, which say nothing about this trade. The fraction per rung is the account

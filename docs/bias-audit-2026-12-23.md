@@ -20,6 +20,7 @@ tests. Nothing was tuned on past results. Nothing here changes `TRADING_ENABLED`
 | Sweep machine (`src/watch/sweep.ts`) | A 4% OI drop is a reset, funding under 10% APR is flat. | A 2-sigma drop for the coin, funding near resting. |
 | Tape (`src/tape/read.ts`) | Fixed move sizes per timeframe. High OI was labelled "fade context". | Moves against the coin's own. OI is high, low or normal for its month, with no reading of where it goes. |
 | Zones (`radar/zones.json`) | A level drawn once stayed live forever. The file still held the 6 Dec range and a short at 48,250. | A zone lapses at its `validUntil`, or after 7 days. The 6 Dec zones no longer count. |
+| Desk score (`src/desk/confidence.ts`) | An entry under 2 of 5 was refused, and the points favour trades with the bigger trend and a stored story. | Shown, and it refuses nothing (the owner's call, 23 Dec). It still sets the size: 0 to 2 use half the account's risk, 3 three quarters, 4 and 5 all of it. |
 | Desk size steps (`src/desk/confidence.ts`) | Size up after wins, and for a far target with a catalyst. | Neither moves size. |
 | Executor "conviction" (`src/exec/config.ts`, settings page) | More risk and leverage at 6 sigma and 5R. | Deleted. Nothing was reading it. |
 | Desk prompt | "Against-regime ideas need a stronger reason." | The regime favours neither side; the trade names its timeframe, horizon and level. |
@@ -37,6 +38,7 @@ a trade at a range edge could use 10x and now stops at 3x. The desk's size steps
 
 ## What to expect
 
+- More desk entries get through: those scoring 0 or 1 used to be refused and now go in at half the account's risk.
 - Funding is compared with 7 days, all the watch keeps. Funding that stays hot for more than a week starts to read as normal in the
   scan. The trapped-side map also reads its absolute level, so it still sees it.
 - A coin without about two days of OI history gives no OI signal. The account-ratio part of the map stays out for the
@@ -51,7 +53,6 @@ a trade at a range edge could use 10x and now stops at 3x. The desk's size steps
 | --- | --- |
 | Account and firm limits, stop and order safety, data age and sources | Safety, not a market view. |
 | A setup with no crowd line, the owner's included: against a crowd it waits until the crowd breaks | The rule of 8 Dec, kept so the owner's setups work as they do now. Add `crowd` to a setup and the line decides instead. |
-| Desk score (`src/desk/confidence.ts`): 0 to 5, one point each for level, catalyst, higher timeframe, narrative and 3R; under 2 is refused | Same for both sides, but it prefers trades with the trend and with a stored narrative. Dropping one part alone tilts it further, so it stays whole. **The owner's call.** |
 | `trendSetups` in `src/config.ts`: only the 1d breakout is proposed | An on/off list that works both ways. It was picked from a replay, which is a view on what works. **The owner's call.** |
 | `docs/account-plan.md`: long-only once a cycle hold is open, no crypto short beside it | The owner's plan, in the owner's words. |
 | On-chain labels (`src/chain/signals.ts`), such as 3% weekly loss is "capitulation" | Labels on a page. A conjecture reads the raw series against its own past year, not the label. |
