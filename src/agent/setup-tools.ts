@@ -13,9 +13,10 @@ import {
   type AccountMode, type ManualSetup,
 } from "../desk/inbox.ts";
 import { readSeries } from "../chain/history.ts";
-import { CONJECTURE_COINS, ConjectureSchema, type Catalog } from "../desk/conjecture.ts";
+import { CONJECTURE_COINS, CONJECTURE_TFS, ConjectureSchema, type Catalog } from "../desk/conjecture.ts";
 import { checkQuote, quoteHosts } from "../desk/conjecture-quote.ts";
-import { CATALOG_HOURS, readCatalog, REQUESTS, requestOn, submitConjecture } from "../desk/conjecture-store.ts";
+import { inputsOfSetup, listCases, readCases, recallFor, reviewCase } from "../desk/cases.ts";
+import { CATALOG_HOURS, inputsOf, readCatalog, REQUESTS, requestOn, sayDifferent, submitConjecture } from "../desk/conjecture-store.ts";
 import { loadEvents } from "../intel/events.ts";
 import { hlCandles } from "../sources/hyperliquid.ts";
 import type { Tool, ToolCtx } from "./tools.ts";
@@ -89,7 +90,7 @@ export const SETUP_TOOLS: Tool[] = [
   {
     name: "setup_get",
     title: "Read one setup",
-    description: "One setup by id, with everything on it.",
+    description: "One setup by id, with everything on it, and `past`: the closest past ideas like it with how each ended (information only).",
     scope: "journal:read",
     readOnly: true,
     inputSchema: idOnly,
@@ -97,7 +98,7 @@ export const SETUP_TOOLS: Tool[] = [
       const id = idOf(a).toUpperCase();
       const s = (await readInbox(c.kv)).items.find((x) => x.id === id);
       if (!s) throw new NotFound(`no setup ${id}`);
-      return withEdge(s);
+      return { ...withEdge(s), past: await recallFor(c.kv, inputsOfSetup(s), { exclude: s.id }) };
     },
   },
   {
@@ -118,24 +119,29 @@ export const SETUP_TOOLS: Tool[] = [
     name: "conjecture_catalog",
     title: "What a conjecture may cite",
     description:
-      "Everything code can read for a conjecture on one coin (BTC or ETH) right now: the crowded side, the facts with their source, the calendar events, the levels by id with price, the ATR per chart, and what is missing. For the horizon you give (horizon_h, default 336) each fact comes over several windows with its value and `rank`, the share of its own past it sits above: unusually high from 0.8, unusually low to 0.2. Code does not say which side a reading favours; that is yours to argue. Two kinds of level are not listed but accepted: round:<price> and range:<4h|1d|1w>:<bars>:high|low, the edge of the last so many closed bars. Read it before conjecture_submit.",
+      "Everything code can read for a conjecture on one coin (BTC or ETH) right now: the crowded side, the facts with their source, the calendar events, the levels by id with price, the ATR per chart, and what is missing. For the horizon you give (horizon_h, default 336) each fact comes over several windows with its value and `rank`, the share of its own past it sits above: unusually high from 0.8, unusually low to 0.2. Code does not say which side a reading favours; that is yours to argue. Two kinds of level are not listed but accepted: round:<price> and range:<4h|1d|1w>:<bars>:high|low, the edge of the last so many closed bars. Name the idea you have in mind too (side, and what you know of timeframe, stance, zone, fact with reading, or event) and `past` lists the closest past ideas, the ones that made money next to the ones that lost, each with what was the same, what was not, which part held and why. It is information: it never blocks, sizes or ranks a trade. Read it before conjecture_submit.",
     scope: "journal:read",
     readOnly: true,
-    inputSchema: { type: "object", properties: { coin: { type: "string", enum: [...CONJECTURE_COINS] }, horizon_h: { type: "integer", minimum: 12, maximum: 3360, description: "Hours the idea has to play out" } }, required: ["coin"], additionalProperties: false },
+    inputSchema: { type: "object", properties: { coin: { type: "string", enum: [...CONJECTURE_COINS] }, horizon_h: { type: "integer", minimum: 12, maximum: 3360, description: "Hours the idea has to play out" }, side: { type: "string", enum: ["long", "short"], description: "With it, `past` is filled." }, timeframe: { type: "string", enum: [...CONJECTURE_TFS] }, stance: { type: "string", enum: ["with", "against", "none"] }, zone: { type: "string", description: "The level id it would trade at" }, fact: { type: "string" }, reading: { type: "string", enum: ["high", "low"] }, event: { type: "string" } }, required: ["coin"], additionalProperties: false },
     run: (a, c) => call(async () => {
-      const { forced, events, facts, bars, ...k } = await catalogOf(c, coinOf(a));
+      const one = <T extends string>(k: string, of: readonly T[]): T | undefined => { if (a[k] == null || a[k] === "") return undefined; const v = of.find((y) => y === a[k]); if (!v) throw new InputError(`${k}: ${of.join(", ")}`); return v; };
+      const text = (k: string) => (typeof a[k] === "string" && a[k].trim() ? a[k].trim() : undefined);
+      const side = one("side", ["long", "short"] as const), stance = one("stance", ["with", "against", "none"] as const), zone = text("zone");
+      const idea = side ? inputsOf({ side, timeframe: one("timeframe", CONJECTURE_TFS), ...(stance ? { crowd: { stance } } : {}), ...(zone ? { zone: { level: zone } } : {}), not_priced_in: { fact: text("fact"), reading: one("reading", ["high", "low"] as const), event: text("event") } }) : null;
+      const [cat, past] = await Promise.all([catalogOf(c, coinOf(a)), idea ? recallFor(c.kv, idea) : null]);
+      const { forced, events, facts, bars, ...k } = cat;
       const h = a.horizon_h == null ? 336 : Number(a.horizon_h);
       if (!(h >= 12 && h <= 3360)) throw new InputError("horizon_h: 12 to 3360");
       const windows = [1, 3, 7, 14, 30].filter((w) => w <= Math.ceil(h / 24));
       const read = facts.map((f) => ({ id: f.id, label: f.label, unit: f.unit, source: f.source, venue: f.venue, windows: windows.map((w) => { const x = readSeries(f, w, h, k.at); return "error" in x ? { window_d: w, error: x.error } : { window_d: w, value: x.value, rank: Math.round(x.rank * 100) / 100, of_days: x.lookbackD, asOf: x.asOf }; }) }));
-      return { ...k, horizon_h: h, facts: read, bars: Object.fromEntries(Object.entries(bars).map(([tf, b]) => [tf, b.length])), at: new Date(k.at).toISOString(), crowd: forced ? { side: forced.trappedSide, crowding: forced.crowding, at: forced.at, src: forced.crowdingSrc } : null, events: events.filter((e) => e.t > k.at && e.t < k.at + 30 * 86_400_000).map((e) => ({ id: e.id, name: e.name, at: new Date(e.t).toISOString() })) };
+      return { ...k, horizon_h: h, past: idea ? past : "add side (and timeframe, stance, zone, fact, reading) to see past ideas like yours", facts: read, bars: Object.fromEntries(Object.entries(bars).map(([tf, b]) => [tf, b.length])), at: new Date(k.at).toISOString(), crowd: forced ? { side: forced.trappedSide, crowding: forced.crowding, at: forced.at, src: forced.crowdingSrc } : null, events: events.filter((e) => e.t > k.at && e.t < k.at + 30 * 86_400_000).map((e) => ({ id: e.id, name: e.name, at: new Date(e.t).toISOString() })) };
     }),
   },
   {
     name: "conjecture_submit",
     title: "Submit a conjecture",
     description:
-      "The only way to start a trade on your own. You bring the view, code checks it; longs and shorts get the same checks. Give side, timeframe and horizon_h (3 to 20 bars of that chart). crowd: {stance: with|against|none, why}: where the trade stands to the crowd and why that pays on this horizon; code reads the crowded side itself and refuses a stance that does not match, and neither stance is favoured. not_priced_in, exactly one: {fact, window_d, reading: high|low} where the reading is in the outer fifth of its own past; {event} from the calendar inside the horizon; or {url, quote} code finds word for word on a known publisher's page dated inside the horizon. `why` says why it favours this side on this horizon. zone is the level it trades: on-chain, a range edge, any listed level, within what the chart usually covers in the horizon. entry is at_level (rests at the zone first; 1d and 1w only) or on_confirmation. confirm is one level check and one flow check. kill is the level that proves it wrong and becomes the stop, at least 1 ATR of the chart away. target is optional: left out, the stop trails and the owner decides when to sell. The crowded side code read is stamped on it; a missing or old reading is a refusal. No probability, confidence, size or typed price: refused. The answer is accepted, or refused with every reason. A refusal is a normal answer: do not swap in another fact, window or level to get past it.",
+      "The only way to start a trade on your own. You bring the view, code checks it; longs and shorts get the same checks. Give side, timeframe and horizon_h (3 to 20 bars of that chart). crowd: {stance: with|against|none, why}: where the trade stands to the crowd and why that pays on this horizon; code reads the crowded side itself and refuses a stance that does not match, and neither stance is favoured. not_priced_in, exactly one: {fact, window_d, reading: high|low} where the reading is in the outer fifth of its own past; {event} from the calendar inside the horizon; or {url, quote} code finds word for word on a known publisher's page dated inside the horizon. `why` says why it favours this side on this horizon. zone is the level it trades: on-chain, a range edge, any listed level, within what the chart usually covers in the horizon. entry is at_level (rests at the zone first; 1d and 1w only) or on_confirmation. confirm is one level check and one flow check. kill is the level that proves it wrong and becomes the stop, at least 1 ATR of the chart away. target is optional: left out, the stop trails and the owner decides when to sell. The crowded side code read is stamped on it; a missing or old reading is a refusal. different says what is different from the past ideas in the catalogue's `past`; it is kept with the trade and never decides anything. No probability, confidence, size or typed price: refused. The answer is accepted, or refused with every reason. A refusal is a normal answer: do not swap in another fact, window or level to get past it.",
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(ConjectureSchema),
@@ -154,6 +160,46 @@ export const SETUP_TOOLS: Tool[] = [
       if (!action) throw new InputError(`action: ${REQUESTS.join(", ")}`);
       if (!reasonOf(a)) throw new InputError("reason: say why, in a line");
       return change(c, idOf(a), (s) => requestOn(s, action, reasonOf(a), { now: now(c), by: by(c) }));
+    },
+  },
+  {
+    name: "conjecture_different",
+    title: "Say what is different this time",
+    description: "Write on an accepted conjecture what is different from the past ideas like it, when the submit left it out. Kept with the trade and shown when a later idea is like this one. It changes nothing about the trade.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: { type: "object", properties: { id: { type: "string" }, different: { type: "string", description: "One or two sentences." } }, required: ["id", "different"], additionalProperties: false },
+    run: (a, c) => {
+      const text = String(a.different ?? "").trim();
+      if (!text) throw new InputError("different: say it in a line");
+      return change(c, idOf(a), (s) => sayDifferent(s, text, { now: now(c), by: by(c) }));
+    },
+  },
+  {
+    name: "cases_list",
+    title: "The trade record",
+    description:
+      "Every trade idea and what came of it, newest first: conjectures (refused ones too), plans, the desk's own setups. Each has its result in R with its basis (real: the firm's own record; paper; as_written: graded on 1h candles to its own horizon), how it ended, the grade as written next to it, for a conjecture which of its four parts held, how far price went its way after it came off, and the reason once one is written. counts: made money, lost, stopped out, not filled, running, for real, paper and passed ideas. review_due=1: the ones that ended and still need a reason (case_review).",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: { type: "object", properties: { coin: { type: "string" }, taken: { type: "string", enum: ["real", "paper", "passed"] }, outcome: { type: "string", enum: ["made_money", "lost", "not_filled", "running", "unknown"] }, review_due: { type: "boolean" }, limit: { type: "integer", minimum: 1, maximum: 200 } }, additionalProperties: false },
+    run: async (a, c) => {
+      const s = (k: string) => (typeof a[k] === "string" && a[k].trim() ? a[k].trim() : undefined);
+      return listCases(await readCases(c.kv), { coin: s("coin"), taken: s("taken"), outcome: s("outcome"), review_due: a.review_due === true || a.review_due === "1" || a.review_due === "true", ...(a.limit != null ? { limit: Number(a.limit) } : {}) });
+    },
+  },
+  {
+    name: "case_review",
+    title: "Say why a trade worked or failed",
+    description: "Write the reason a finished idea in the trade record worked or failed: which part of the idea was right or wrong, from what code checked and what you can cite. A right idea that was stopped out early is not a bad idea: say which it was. Saved as a trade_review in the agent journal, linked to the trade, and shown when a later idea is like it. It changes no trade.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: { type: "object", properties: { id: { type: "string", description: "Case id (cases_list)." }, why: { type: "string", description: "Two or three sentences." } }, required: ["id", "why"], additionalProperties: false },
+    run: (a, c) => {
+      const why = String(a.why ?? "").trim().slice(0, 1200);
+      if (why.length < 10) throw new InputError("why: say it in a sentence or two");
+      const id = String(a.id ?? "").trim().toUpperCase();
+      return call(() => reviewCase(c.kv, c.journal, id, why, { now: now(c), by: `agent:${c.caller.name}` }));
     },
   },
   {

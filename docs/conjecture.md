@@ -81,6 +81,17 @@ The size of the confirming flow (`pct`, `usd`) is an input that is not yet compa
   `auto` the request, or a trailed stop, reaches the owner as a ping to do by hand.
 - One conjecture per coin. The owner's own setups are never replaced or edited by one.
 
+## What it learns from
+
+Every conjecture, refused ones too, ends up in the trade record (`src/desk/cases.ts`, `docs/desk.md` "The trade record").
+When one ends, code writes which of its four parts held: the crowd, the fact, the confirmation, the kill. The routine then
+writes why. Ask the catalogue with an idea on it (`side`, `timeframe`, `stance`, `zone`, `fact`, `reading` or `event`) and
+`past` shows the closest past ideas, winners next to losers. `different` on the submit says what is different this time.
+
+It informs and decides nothing. The past is read after the verdict, no rule reads it, a record that cannot be read changes
+nothing, and a missing `different` is asked for after the conjecture is accepted (`POST /api/v1/conjectures/<id>/different`).
+`test/conjecture.test.ts` holds it to that: twenty straight losses on an idea leave its verdict, its order and its size as they were.
+
 ## Tools
 
 `conjecture_catalog` (what can be cited, each fact ranked over several windows for the horizon you ask for, and what is missing), `conjecture_submit`, `conjecture_request`; REST in

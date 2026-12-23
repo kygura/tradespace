@@ -21,7 +21,7 @@ import type { Kv } from "../journal/store.ts";
 import { toLivePositions, type LivePosition } from "../journal/propr-sync.ts";
 import { submitReduce } from "../orders/send.ts";
 import { TF_HOURS } from "../timeframe.ts";
-import { crowdMoved, factGone, movedText, restingUpkeep, topZone, trailedStop, type Catalog, type Conjecture, type ConjectureLive, type LiveAccount } from "./conjecture.ts";
+import { crowdMoved, factGone, movedText, restingUpkeep, topZone, trailedStop, type Catalog, type Conjecture, type ConjectureLive, type Ended, type EndPart, type LiveAccount } from "./conjecture.ts";
 import { withLive } from "./conjecture-store.ts";
 import { changeInbox, freshRead, modeOf, readInboxIfMoved, withEvent, type ManualSetup } from "./inbox.ts";
 import { qtyDecimals } from "./risk.ts";
@@ -168,11 +168,11 @@ export async function runConjectures(d: ConjectureDeps, mids: Record<string, num
 async function arm(d: ConjectureDeps, s: ManualSetup, c: Conjecture, mark: number, full: boolean, out: string[]): Promise<boolean> {
   const now = d.ctx.now();
   const wait = (why: string) => { if (once(s.id, why)) out.push(`conjecture ${s.id} waits: ${why}`.slice(0, 300)); return false; };
-  const drop = async (why: string) => { if (await commit(d, s, (x) => ({ ...x, state: "cancelled" }), `cancelled before any order: ${why}`)) out.push(`conjecture ${s.id} cancelled: ${why}`); return false; };
+  const drop = async (why: string, part: EndPart) => { if (await commit(d, s, (x) => ({ ...x, state: "cancelled", conjecture: { ...x.conjecture!, ended: { at: iso(now), part, why } } }), `cancelled before any order: ${why}`)) out.push(`conjecture ${s.id} cancelled: ${why}`); return false; };
   const broke = thesisBroke(s);
-  if (broke) return drop(broke);
+  if (broke) return drop(broke, "thesis");
   const n = noted(s, now, d.readMaxAgeMin);
-  if (n) return n.act === "cancel" ? drop(n.why) : wait(n.why);
+  if (n) return n.act === "cancel" ? drop(n.why, "note") : wait(n.why);
   const t = s.timingState;
   if (!t || now - Date.parse(t.at) > TIMING_MAX_AGE_MIN * MIN) return wait("the watch has not read its checks");
   const blind = t.checks.filter((x) => x.status === "unknown");
@@ -182,13 +182,13 @@ async function arm(d: ConjectureDeps, s: ManualSetup, c: Conjecture, mark: numbe
   const cat = await d.catalog(s.coin, mark);
   let entry = s.entries[0]!;
   const u = restingUpkeep(c, s.side, entry, cat, d.forcedMaxAgeMin);
-  if (u.act === "cancel") return drop(u.why);
+  if (u.act === "cancel") return drop(u.why, u.part);
   if (!c.rest) {
     if (t.state !== "triggered") {
       if (!c.sawUnmet && t.checks.some((x) => x.status === "contradicted")) await commit(d, s, (x) => ({ ...x, conjecture: { ...x.conjecture!, sawUnmet: true } }), "seen unconfirmed");
       return wait(t.reason);
     }
-    if (!c.sawUnmet) return drop("its confirmation was already true when it was written, so it confirms nothing");
+    if (!c.sawUnmet) return drop("its confirmation was already true when it was written, so it confirms nothing", "note");
   }
   if (u.act === "move") entry = u.entry;
   if (s.side === "long" ? entry > mark : entry < mark) return wait(`price ${mark} is already through the entry ${r2(entry)}`);
@@ -260,7 +260,7 @@ async function look(d: ConjectureDeps, s: ManualSetup, live: ConjectureLive, a: 
   return st.firm.orders.some((o) => o.coin === s.coin && o.side === s.side && o.kind === "entry") ? a : { ...a, status: "done", note: "no order and no position at the firm: filled and closed, or cancelled by hand" };
 }
 
-const end = (x: ManualSetup, state: ManualSetup["state"], live: ConjectureLive): ManualSetup => ({ ...withLive(x, { ...live, phase: "done", request: null }), state });
+const end = (x: ManualSetup, state: ManualSetup["state"], live: ConjectureLive, ended: Ended): ManualSetup => ({ ...withLive(x, { ...live, phase: "done", request: null }, { ended }), state });
 
 async function rest(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: ConjectureLive, mark: number, out: string[]): Promise<void> {
   const now = d.ctx.now();
@@ -270,16 +270,16 @@ async function rest(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
   if (seen.some((a) => a.status === "open")) return filled(d, s, c, { ...live, accounts: seen }, out);
   if (seen.every((a) => a.status === "done")) {
     const why = seen.map((a) => `${a.accountId}: ${a.note ?? "gone"}`).join("; ");
-    if (await commit(d, s, (x) => end(x, "cancelled", { ...live, accounts: seen }), `over without a trade: ${why}`)) out.push(`conjecture ${s.id} over: ${why}`);
+    if (await commit(d, s, (x) => end(x, "cancelled", { ...live, accounts: seen }, { at: iso(now), part: "account", why }), `over without a trade: ${why}`)) out.push(`conjecture ${s.id} over: ${why}`);
     return;
   }
   const cat = await d.catalog(s.coin, mark);
   const n = noted(s, now, d.readMaxAgeMin);
   const broke = thesisBroke(s);
-  const u = live.request?.action === "cancel" ? { act: "cancel" as const, why: live.request.reason }
-    : Date.parse(s.expiresAt!) <= now ? { act: "cancel" as const, why: "expired" }
-    : broke ? { act: "cancel" as const, why: broke }
-    : n ? { act: "cancel" as const, why: n.why }
+  const u = live.request?.action === "cancel" ? { act: "cancel" as const, part: live.request.part ?? ("asked" as const), why: live.request.reason }
+    : Date.parse(s.expiresAt!) <= now ? { act: "cancel" as const, part: "expired" as const, why: "expired" }
+    : broke ? { act: "cancel" as const, part: "thesis" as const, why: broke }
+    : n ? { act: "cancel" as const, part: "note" as const, why: n.why }
     : restingUpkeep(c, s.side, live.entry, cat, d.forcedMaxAgeMin);
   if (u.act === "keep") {
     if (changed) await commit(d, s, (x) => withLive(x, { ...live, accounts: seen }), "accounts read");
@@ -296,8 +296,8 @@ async function rest(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
   const over = seen.filter((x) => x.status === "done");
   if (u.act === "cancel") {
     const accounts = [...over, ...stuck, ...back.map((a) => ({ ...a, status: "done" as const, orderIds: [], note: "withdrawn" }))];
-    const next = await commit(d, s, (x) => (stuck.length ? withLive(x, { ...live, accounts, request: { at: iso(now), action: "cancel", reason: u.why } }) : end(x, u.why === "expired" ? "expired" : "cancelled", { ...live, accounts })), `${stuck.length ? "withdrawing" : "withdrawn"}: ${u.why} (${notes.join("; ")})`);
-    if (!next) await force(d, s.id, (x) => (x.conjecture?.live ? withLive(x, { ...x.conjecture.live, accounts, request: { at: iso(now), action: "cancel", reason: u.why } }) : x));
+    const next = await commit(d, s, (x) => (stuck.length ? withLive(x, { ...live, accounts, request: { at: iso(now), action: "cancel", reason: u.why, part: u.part } }) : end(x, u.why === "expired" ? "expired" : "cancelled", { ...live, accounts }, { at: iso(now), part: u.part, why: u.why })), `${stuck.length ? "withdrawing" : "withdrawn"}: ${u.why} (${notes.join("; ")})`);
+    if (!next) await force(d, s.id, (x) => (x.conjecture?.live ? withLive(x, { ...x.conjecture.live, accounts, request: { at: iso(now), action: "cancel", reason: u.why, part: u.part } }) : x));
     if (once(s.id, `withdrawn ${u.why}`)) {
       out.push(`conjecture ${s.id} ${stuck.length ? "could not withdraw every order" : "withdrawn"}: ${u.why}`);
       await d.wake({ id: `conjecture-off-${s.id}`, severity: "medium", text: `Conjecture ${s.id} ${s.side} ${s.coin} withdrawn: ${u.why}`, detail: { type: "conjecture_withdrawn", setupId: s.id, coin: s.coin } });
@@ -345,9 +345,9 @@ async function open(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
   const inR = (px: number) => r2(((long ? px - live.entry : live.entry - px) / risk0));
   const modes = await readModes(d.kv);
   const say = async (key: string, title: string, body: string) => { if (real.length) await d.ping(`${key}-${s.id}`, title, body, s.coin); out.push(`conjecture ${s.id}: ${title}`); };
-  const close = async (accounts: LiveAccount[], px: number | null, how: string) => {
+  const close = async (accounts: LiveAccount[], px: number | null, part: EndPart, how: string) => {
     const res = px == null ? null : inR(px);
-    const ok = await commit(d, s, (x) => ({ ...end(x, "closed", { ...live, accounts, resultR: res }), ...(px != null ? { close: { at: iso(now), price: px, pnlUsd: null, resultPct: r2(((long ? px - live.entry : live.entry - px) / live.entry) * 100), note: `${how}${res != null ? `, ${res}R before fees` : ""}${real.length ? "" : " (paper)"}` } } : {}) }), `closed: ${how}${res != null ? ` ${res}R` : ""}`);
+    const ok = await commit(d, s, (x) => ({ ...end(x, "closed", { ...live, accounts, resultR: res }, { at: iso(now), part, why: how }), ...(px != null ? { close: { at: iso(now), price: px, pnlUsd: null, resultPct: r2(((long ? px - live.entry : live.entry - px) / live.entry) * 100), note: `${how}${res != null ? `, ${res}R before fees` : ""}${real.length ? "" : " (paper)"}` } } : {}) }), `closed: ${how}${res != null ? ` ${res}R` : ""}`);
     if (ok) await say("conj-end", `${s.coin} ${s.side} closed: ${how}`, res != null ? `${res}R from the entry ${r2(live.entry)}, before fees.` : `Entry ${r2(live.entry)}.`);
   };
 
@@ -367,10 +367,10 @@ async function open(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
   if (!real.length && paper.length) {
     const rg = d.range ? await d.range(s.coin, Date.parse(live.stopSince), now).catch(() => null) : null;
     const hi = Math.max(rg?.hi ?? 0, mark), lo = Math.min(rg?.lo ?? Infinity, mark);
-    if (long ? lo <= live.stop : hi >= live.stop) return close(live.accounts.map((a) => ({ ...a, status: "done" })), live.stop, live.stop === s.stop ? "the kill traded" : "the trailed stop traded");
-    if (c.exit.kind === "target" && (long ? hi >= c.exit.px : lo <= c.exit.px)) return close(live.accounts.map((a) => ({ ...a, status: "done" })), c.exit.px, "target reached");
+    if (long ? lo <= live.stop : hi >= live.stop) return close(live.accounts.map((a) => ({ ...a, status: "done" })), live.stop, live.stop === s.stop ? "kill" : "trailed_stop", live.stop === s.stop ? "the kill traded" : "the trailed stop traded");
+    if (c.exit.kind === "target" && (long ? hi >= c.exit.px : lo <= c.exit.px)) return close(live.accounts.map((a) => ({ ...a, status: "done" })), c.exit.px, "target", "target reached");
     if (live.request && live.request.action !== "cancel") {
-      if (live.request.action === "close") return close(live.accounts.map((a) => ({ ...a, status: "done" })), mark, `closed on request: ${live.request.reason.slice(0, 120)}`);
+      if (live.request.action === "close") return close(live.accounts.map((a) => ({ ...a, status: "done" })), mark, "asked", `closed on request: ${live.request.reason.slice(0, 120)}`);
       await commit(d, s, (x) => withLive(x, { ...live, request: null }), `paper: half taken off at ${mark}`);
       return;
     }
@@ -389,7 +389,7 @@ async function open(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
     }
     if (gone.size) {
       const accounts = live.accounts.map((a) => (gone.has(a.accountId) ? { ...a, status: "done" as const, note: "position closed" } : a));
-      if (gone.size === real.length) return close(accounts, null, "no position left at the firm");
+      if (gone.size === real.length) return close(accounts, null, "firm", "no position left at the firm");
       await commit(d, s, (x) => withLive(x, { ...live, accounts }), `closed on ${[...gone].join(", ")}`);
       return;
     }
