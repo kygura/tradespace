@@ -17,6 +17,7 @@ import { entryStateReasons } from "../orders/state.ts";
 import { floorRoom } from "../orders/sizing.ts";
 import { firmLeverageOf, positionCapOf, rawLegs, riskCandidates } from "./size.ts";
 import { buffersOf, dailyFloor, drawdownFloor, openRiskUsd } from "./room.ts";
+import type { Timeframe } from "../timeframe.ts";
 import { tightest, wonBy } from "./tight.ts";
 import type { AccountSnapshot, CheckCtx, CheckResult, RiskProfile } from "./types.ts";
 
@@ -102,6 +103,7 @@ export const targetsPresent: Check = ({ intent: i, profile: p }) => {
   const need = [p.desk && "desk", p.journal && "journal", p.exec && "exec"].filter(Boolean).join("/");
   if (!need) return na("targets_present", "no path requiring a target");
   const max = p.api ? 4 : Infinity;
+  if (!i.targets.length && i.exit === "owner") return res("targets_present", true, "no take-profit on purpose: the owner decides when to sell, the size comes from the stop alone");
   const ok = i.targets.length > 0 && i.targets.length <= max;
   return res("targets_present", ok, !i.targets.length ? `no target: R:R cannot be checked (${need} require one)` : i.targets.length > max ? `${i.targets.length} targets, api allows at most ${max}` : `${i.targets.length} target${i.targets.length === 1 ? "" : "s"}`, max === Infinity ? null : max, i.targets.length);
 };
@@ -166,6 +168,9 @@ export const ENTRY_THROUGH_MID_PCT = 0.05;
 /** How far a limit price sits through the mid in %, positive when through (a long above the mid, a short below it). */
 export const throughMidPct = (side: "long" | "short", px: number, mid: number): number => ((side === "long" ? px - mid : mid - px) / mid) * 100;
 
+/** How far a resting limit may wait from the mid, % by chart. It only ever widens the profile's own figure. */
+export const ENTRY_AWAY_PCT: Partial<Record<Timeframe, number>> = { "1d": 10, "1w": 20 };
+
 export const entryDistance: Check = ({ intent: i, profile: p }) => {
   const mid = i.market?.mid;
   const raw = rawLegs(i);
@@ -178,7 +183,9 @@ export const entryDistance: Check = ({ intent: i, profile: p }) => {
   // 1e-9: the through-figure is a float quotient, a rung exactly at the tolerance is inside it.
   const crossing = legs.filter((l) => throughMidPct(i.side, l.price, mid) > ENTRY_THROUGH_MID_PCT + 1e-9);
   const away = Math.min(...legs.map((l) => (Math.abs(mid - l.price) / mid) * 100));
-  const lim = p.desk?.maxEntryAwayPct;
+  // A daily or weekly limit waits at a level that is days away; only a shorter chart's has to be near.
+  const own = p.desk?.maxEntryAwayPct;
+  const lim = own != null && i.timeframe && ENTRY_AWAY_PCT[i.timeframe] ? Math.max(own, ENTRY_AWAY_PCT[i.timeframe]!) : own;
   const bad: string[] = [];
   if (crossing.length) bad.push(`${crossing.length} rung${crossing.length === 1 ? "" : "s"} (${crossing.map((l) => l.price).join(", ")}) ${crossing.length === 1 ? "is" : "are"} more than ${ENTRY_THROUGH_MID_PCT}% through the mid ${num(mid)}: it would fill at once as a taker, use a price that rests or a market order (api, desk)`);
   if (lim != null && away > lim) bad.push(`nearest rung ${away.toFixed(1)}% from the mid, over ${lim}% (desk: too far to be a plan for today)`);

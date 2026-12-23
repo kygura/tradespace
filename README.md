@@ -405,6 +405,7 @@ Against production, run them with the Redis env (`vercel env pull`). In Claude, 
 | `setup_submit`, `setup_update` | `POST /api/v1/inbox`, `PATCH /api/v1/inbox/:id` | journal:write |
 | `setup_annotate`, `setup_read` | `POST /api/v1/inbox/:id/annotate`, `/read` | journal:write |
 | `setup_hold`, `setup_release`, `setup_arm`, `setup_cancel` | `POST /api/v1/inbox/:id/hold` (`release`, `arm`, `cancel`) | journal:write |
+| `conjecture_catalog`, `conjecture_submit`, `conjecture_request` (docs/conjecture.md) | `GET /api/v1/conjectures/:coin`, `POST /api/v1/conjectures`, `POST /api/v1/conjectures/:id/request` | journal:read, journal:write |
 | `trade_fill`, `trade_close`, `trade_log` | `POST /api/v1/inbox/:id/fill` (`close`), `POST /api/v1/trades/log` | journal:write |
 | `desk_mode_set` (dry or approve; auto only from the signed-in page; writes the per-account mode store, `desk:modes`) | `PUT /api/v1/desk-modes` `{account, mode}` | trade:execute |
 | `propr_account` | `GET /api/v1/propr/account` | trade:read |

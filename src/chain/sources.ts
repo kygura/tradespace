@@ -69,8 +69,8 @@ export function parseCoinMetrics(json: unknown): CmDay[] {
 }
 
 /** The newest `days` daily rows. */
-export async function coinMetricsDays(days: number, f: Fetch = fetch): Promise<CmDay[]> {
-  const url = `${CM_URL}?assets=btc&frequency=1d&metrics=PriceUSD,CapMVRVCur,FlowInExNtv,FlowOutExNtv&page_size=${days}&paging_from=end`;
+export async function coinMetricsDays(days: number, f: Fetch = fetch, asset: "btc" | "eth" = "btc"): Promise<CmDay[]> {
+  const url = `${CM_URL}?assets=${asset}&frequency=1d&metrics=PriceUSD,CapMVRVCur,FlowInExNtv,FlowOutExNtv&page_size=${days}&paging_from=end`;
   return parseCoinMetrics(await getJson<unknown>(url, {}, f));
 }
 

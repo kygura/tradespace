@@ -19,6 +19,7 @@
 // and the desk's own snapshot (accounts, rooms, the last cadence wake), written by the desk loop alone:
 //   desk:inbox:state  { accounts, at, lastReviewWakeAt }
 // An hourly GitHub Action copies both to the `ledger` branch (scripts/ledger-export.ts).
+import type { Conjecture } from "./conjecture.ts";
 import { z } from "zod";
 import type { Kv } from "../journal/store.ts";
 import { CHECK_KINDS, parseCheck } from "../thesis/contract.ts";
@@ -147,6 +148,8 @@ export interface ManualSetup {
   timing?: SetupTiming | null;
   /** armed, triggered or stale, set by the watch each tick; null until first read. Never written by a client. */
   timingState?: TimingView | null;
+  /** Set on a trade the model started (src/desk/conjecture.ts); absent on the owner's own setups. */
+  conjecture?: Conjecture | null;
   /** The setups it replaced when it was submitted (supersede below). */
   replaces?: string[];
   /** The newer setup that replaced it, when one did. */
@@ -329,6 +332,18 @@ export function setupId(now: number, taken: ReadonlySet<string>): string {
   }
 }
 
+/** A setup with nothing in it yet, for a caller that fills in the trade (conjecture-store.ts). */
+export function blankSetup(o: { now: number; by: string; taken: ReadonlySet<string> }): ManualSetup {
+  const at = iso(o.now);
+  return {
+    id: setupId(o.now, o.taken), createdAt: at, updatedAt: at, by: o.by, state: "logged", accounts: [], coin: "", side: "long", orderType: "limit", entries: [], stop: 0, targets: [], timeframe: null,
+    trigger: null, expiresAt: null, maxRiskPct: null, minRR: null, rationale: "", invalidation: null, invalidationLevel: null, levelsAt: at, retired: null, tags: [], annotations: [], read: null, hold: null,
+    preview: null, needsPreview: true, nearWakeAt: null, decision: null, fired: null, fill: null, close: null, events: [], thesisId: null, timing: null, timingState: null, replaces: [], replacedBy: null,
+  };
+}
+
+export const withEvent = (s: ManualSetup, at: string, by: string, what: string): ManualSetup => event(s, at, by, what);
+
 const event = (s: ManualSetup, at: string, by: string, what: string): ManualSetup => ({ ...s, updatedAt: at, events: [...s.events, { at, by, what: what.slice(0, 300) }].slice(-EVENTS_MAX) });
 
 export function newSetup(raw: unknown, o: { now: number; by: string; taken: ReadonlySet<string> }): ManualSetup {
@@ -404,6 +419,7 @@ export const levelsSince = (s: ManualSetup) => Date.parse(s.levelsAt ?? s.create
 export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: string }): ManualSetup {
   const x = UpdateSchema.parse(raw);
   if (!LIVE_STATES.includes(s.state)) throw new SetupError(`setup ${s.id} is ${s.state}; only logged, armed or held setups can change`);
+  if (s.conjecture) throw new SetupError(`${s.id} is a conjecture: its levels were checked as a whole, so submit a new one instead of editing it`);
   const merged = {
     coin: s.coin,
     side: s.side,
@@ -540,6 +556,7 @@ export function armSetup(s: ManualSetup, o: { now: number; by: string }): Manual
 
 export function cancelSetup(s: ManualSetup, o: { now: number; by: string; reason: string }): ManualSetup {
   if (s.state === "closed" || s.state === "cancelled" || s.state === "expired") throw new SetupError(`setup ${s.id} is already ${s.state}`);
+  if (s.conjecture?.live && s.conjecture.live.phase === "resting") return { ...event({ ...s, conjecture: { ...s.conjecture, live: { ...s.conjecture.live, request: { at: iso(o.now), action: "cancel", reason: o.reason || "cancelled" } } } }, iso(o.now), o.by, `asked to cancel: ${o.reason || "no reason given"}`) };
   if (s.state === "open") throw new SetupError(`setup ${s.id} is open; report the exit with trade_close`);
   const at = iso(o.now);
   return event({ ...s, state: "cancelled" }, at, o.by, `cancelled: ${o.reason || "no reason given"}`);

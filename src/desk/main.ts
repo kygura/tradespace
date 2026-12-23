@@ -48,6 +48,10 @@ import { crowdGate, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
 import { TF_HOURS, tfEnv } from "../timeframe.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import { createCexFeedReader } from "../watch/cexfeed.ts";
+import { buildCatalog } from "./conjecture.ts";
+import { positionOps, runConjectures, type ConjectureDeps } from "./conjecture-run.ts";
+import { CATALOG_HOURS } from "./conjecture-store.ts";
+import { guardClient, type GuardClient } from "../guard/propr-guard.ts";
 import { positionAlerts, positionWatch, watchedPositions, type PositionWatch } from "./position-alerts.ts";
 import { liveTradingEnabled } from "../orders/state.ts";
 
@@ -386,6 +390,42 @@ async function snapshot(d: Desk, h: DeskHooks): Promise<Snap> {
   }
 }
 
+/** The conjecture pass (conjecture-run.ts), wired from the desk. Bars, the chain document and the calendar are re-read
+ * every 10 minutes per coin; the mark is this poll's. */
+export function conjectureDeps(d: Pick<Desk, "env" | "ctx" | "sinks" | "inspect">, inbox: InboxDeps, client: GuardClient | null = guardClient(d.env)): ConjectureDeps {
+  const { kv, ctx } = inbox;
+  const parts = new Map<string, () => Promise<Omit<Parameters<typeof buildCatalog>[0], "now" | "mark">>>();
+  const load = (coin: string) => {
+    let f = parts.get(coin);
+    if (!f) {
+      const once = async () => {
+        const [bars1h, chain, forced, events] = await Promise.all([
+          ctx.market.candles(coin, "1h", CATALOG_HOURS), readChain(kv), inbox.forced(coin), ctx.events ? ctx.events() : Promise.resolve([]),
+        ]);
+        return { coin, bars1h, chain, forced, events };
+      };
+      let at = -Infinity, v: Awaited<ReturnType<typeof once>> | null = null;
+      f = async () => {
+        if (v && ctx.now() - at < 10 * 60_000) return v;
+        v = await once();
+        at = ctx.now();
+        return v;
+      };
+      parts.set(coin, f);
+    }
+    return f();
+  };
+  return {
+    kv, ctx, maxFires: inbox.cfg.maxFires, windowMin: inbox.cfg.windowMin, readMaxAgeMin: inbox.cfg.readMaxAgeMin, maxRiskPct: inbox.cfg.maxRiskPct, forcedMaxAgeMin: inbox.cfg.forcedMaxAgeMin,
+    catalog: async (coin, mark) => buildCatalog({ ...(await load(coin)), now: ctx.now(), mark }),
+    range: inbox.range,
+    positions: client ? positionOps(client, { kv, now: ctx.now, apiUrl: d.env.PROPR_API_URL }) : null,
+    wake: inbox.wake,
+    ping: async (id, title, body, coin) => void (await sendAll(d.sinks, { id, title, body, coin, kind: "manual_order", priority: "high", tags: ["bell"] })),
+    inspect: d.inspect,
+  };
+}
+
 /** The routine's verdicts are read this often in routine mode. */
 /** The setups inbox pass (inbox-run.ts), wired from the desk: needs the Upstash store. */
 export function inboxDeps(d: Pick<Desk, "env" | "kv" | "ctx" | "sinks" | "dry" | "inspect">): { deps: InboxDeps; note: string } | null {
@@ -474,7 +514,7 @@ export function wakeKit(d: Pick<Desk, "cfg" | "dir" | "ctx">): WakeKit {
   return { base: { moveAtr: d.cfg.moveAtr, nearAtr: d.cfg.nearAtr, maxIdleMin: d.cfg.maxIdleMin }, tune: tuneStore(join(d.dir, "wake-tune.json"), d.ctx.now), gate: createSoftGate(), pending: [], narr: null, beatAt: 0 };
 }
 
-async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed: Set<string>, inbox: InboxDeps | null = null, frames: FramesCache = { text: "", due: [] }): Promise<Trigger[]> {
+async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed: Set<string>, inbox: InboxDeps | null = null, frames: FramesCache = { text: "", due: [] }, conj: ConjectureDeps | null = null): Promise<Trigger[]> {
   for (;;) {
     await nap(h, d.cfg.pollSec * 1000);
     try {
@@ -498,6 +538,7 @@ async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed
         const lines = await runInbox(inbox, mids).catch((e) => [`inbox pass failed: ${(e as Error).message}`]);
         for (const l of lines) d.ctx.journal(l);
       }
+      if (conj) for (const l of await runConjectures(conj, mids).catch((e) => [`conjecture pass failed: ${(e as Error).message}`])) d.ctx.journal(l);
       const framesEvery = tfEnv(d.env, ["DESK_FRAMES_EVERY"], FRAMES_EVERY_DEFAULT_MIN, 1, 60) * 60_000;
       if (d.ctx.now() - framesReadAt >= framesEvery) {
         framesReadAt = d.ctx.now();
@@ -560,6 +601,7 @@ export async function deskLoop(d: Desk, hooks: DeskHooks = plainHooks, o: { heal
   const frames: FramesCache = { text: "", due: [] };
   const deps = await deskDeps(d, frames, false);
   const inbox = inboxDeps(d);
+  const conj = inbox ? conjectureDeps(d, inbox.deps) : null;
   console.log(inbox ? `setups inbox: decider ${inbox.note}; auto without a fresh read -> ${inbox.deps.cfg.autoWithoutRead}` : "setups inbox: off (no Upstash store)");
   if (o.health) serveHealth(d.env);
   const sync = setInterval(() => void syncAccounts(d), 3_600_000);
@@ -578,7 +620,7 @@ export async function deskLoop(d: Desk, hooks: DeskHooks = plainHooks, o: { heal
         hooks.fail?.(e);
         try { d.ctx.journal(`tick error: ${msg}`); } catch {}
       }
-      next = await waitForWake(d, hooks, wk, await snapshot(d, hooks), armed, inbox?.deps ?? null, frames);
+      next = await waitForWake(d, hooks, wk, await snapshot(d, hooks), armed, inbox?.deps ?? null, frames, conj);
     }
   } catch (e) {
     if (e instanceof Stopped) return;

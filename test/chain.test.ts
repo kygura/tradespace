@@ -34,7 +34,14 @@ const DAY_LEVELS: Record<string, (k: number, n: number) => number> = {
   realized_loss_sum_1w: () => 33421891296.51,
   lth_supply: (k, n) => 15_330_000 - (k - (n - 6)) * 6_000 * Number(k >= n - 6),
   exposed_address_supply: (k, n) => 6_852_741 + (n - 1 - k) * 50_000,
+  true_market_mean: () => 68_000,
+  active_price: () => 75_000,
+  cost_basis_by_coin_median: () => 58_000,
+  sth_cost_basis_by_coin_p25: () => 49_000,
 };
+
+/** Farside's table: a day per row, the total last. */
+const farside = (usdM: number) => `<table>${["01", "02", "03", "04", "07"].map((d) => `<tr><td>${d} Dec 2026</td><td>1.0</td><td>${usdM < 0 ? `(${-usdM}.0)` : `${usdM}.0`}</td></tr>`).join("")}</table>`;
 
 function fakeFetch(calls: string[] = []) {
   return (async (input: string | URL | Request) => {
@@ -56,6 +63,9 @@ function fakeFetch(calls: string[] = []) {
         }),
       );
     }
+    if (url.startsWith("https://farside.co.uk/")) return new Response(farside(url.includes("eth") ? -10 : 100), { status: 200 });
+    if (url.startsWith("https://community-api.coinmetrics.io/") && url.includes("assets=eth"))
+      return ok({ data: [5, 6, 7].map((d) => ({ asset: "eth", time: `2026-12-0${d}T00:00:00.000000000Z`, CapMVRVCur: "0.8", FlowInExNtv: "100000", FlowOutExNtv: "130000", PriceUSD: "1600" })) });
     if (url.startsWith("https://community-api.coinmetrics.io/")) {
       // The live answer for Dec 5, 6 and 7.
       return ok({
@@ -116,6 +126,10 @@ describe("collect", () => {
     expect(doc.flows.old5y1w!.value).toBe(420_000);
     expect(doc.flows.old5yMedian4w!.value).toBe(140_000);
     for (const r of Object.values(doc.flows)) expect(r!.src.raw).toBe(r!.value);
+    // What a conjecture can cite beyond the signals: more cost-basis levels, ETH, and the week's ETF flow.
+    expect(doc.more).toMatchObject({ true_mean: { value: 68_000 }, active: { value: 75_000 }, median: { value: 58_000 }, sth_p25: { value: 49_000 } });
+    expect(doc.eth).toMatchObject({ realized: { value: 2_000, src: { venue: "coinmetrics" } }, exNet3d: { value: -90_000 } });
+    expect(doc.etf).toMatchObject({ BTC: { value: 500, asOf: "2026-12-07T00:00:00.000Z" }, ETH: { value: -50 } });
     const st = Object.fromEntries(doc.signals.map((s) => [s.id, s.state]));
     expect(st).toMatchObject({
       price_vs_realized: "below",

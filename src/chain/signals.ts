@@ -45,6 +45,8 @@ export const RULES = {
   lthFlatPct: 0.05,
   /** Three-day exchange net flow beyond ± this many BTC. */
   netflowBtc: 10_000,
+  /** The same share of supply on ETH (about 0.05%). */
+  netflowEth: 60_000,
   /** Four-day change of futures OI in BTC beyond ± this %. */
   leveragePct: 3,
   /** Weekly change of supply on exposed-key addresses beyond ± this many BTC. */

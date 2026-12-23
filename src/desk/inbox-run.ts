@@ -213,8 +213,8 @@ export function openIn(s: ManualSetup, accounts: string[] | null, why: string, n
   const note = market && s.orderType === "limit" ? " (the price went through every rung: at market)" : rungs.length < s.entries.length ? ` (${s.entries.length - rungs.length} rung(s) already through the mark dropped)` : "";
   why = why + note;
   return {
-    origin: "setup", coin: s.coin, side: s.side, orderType: market ? "market" : "limit", ...(avg != null ? { entry: Number(avg.toPrecision(8)) } : {}), ...(ladder ? { ladder } : {}),
-    stop: s.stop, targets: s.targets, reason: `inbox ${s.id}: ${why} | ${s.rationale}`.slice(0, 480), setup: `inbox_${s.id}`, ...(s.timeframe ? { timeframe: s.timeframe } : {}),
+    origin: s.conjecture ? "conjecture" : "setup", coin: s.coin, side: s.side, orderType: market ? "market" : "limit", ...(avg != null ? { entry: Number(avg.toPrecision(8)) } : {}), ...(ladder ? { ladder } : {}),
+    stop: s.stop, targets: s.targets, ...(s.conjecture?.exit.kind === "owner" ? { exit: "owner" as const } : {}), reason: `inbox ${s.id}: ${why} | ${s.rationale}`.slice(0, 480), setup: `inbox_${s.id}`, ...(s.timeframe ? { timeframe: s.timeframe } : {}),
     ...(accounts?.length ? { accounts } : {}),
     trigger: t ? `setup ${s.id}: price ${t.op} ${t.level}` : `setup ${s.id}: market`,
     ...(s.invalidation ? { invalidation: s.invalidation } : {}),
@@ -284,6 +284,8 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
         continue; // the next poll acts on the version just written
       }
       if (s.state !== "armed") continue;
+      // A conjecture has its own pass (conjecture-run.ts): no price trigger and no decider.
+      if (s.conjecture) continue;
       // The timing layer (src/desk/timing.ts): stale never goes on; armed waits for its trigger and never reaches the
       // decider, though the price may already be there.
       if (s.timingState?.state === "stale") continue;

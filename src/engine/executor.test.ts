@@ -115,6 +115,14 @@ function fakeClient(o: FakeOpts = {}) {
   return { client: client as unknown as OrderPort, calls };
 }
 
+test("a trade whose exit is the owner's goes out as the entry and its stop, no take-profit", async () => {
+  const own = intent({ targets: [], exit: "owner" });
+  const { c, f } = await ctx("auto", { intent: own });
+  const r = await executeDecision(decide(own), c);
+  expect(r.status).toBe("placed");
+  expect(f.calls.create[0]!.body.orders.map((o) => o.type)).toEqual(["limit", "stop_market"]);
+});
+
 async function ctx(mode: AccountMode | null, o: Partial<ExecCtx> = {}) {
   const kv = new MemoryKv();
   if (mode && mode !== "dry") await setMode(kv, NOW, ID, mode);

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { DEFAULT_FORCED, breakingEvidence, crowdingOf, forcedOf, type ForcedInput } from "../src/watch/forced.ts";
 import { forcedRead, forcedSignature, ForcedWriter, FORCED_KEY } from "../src/watch/forced-store.ts";
 import { parseConfig } from "../src/watch/config.ts";
+import { crowdOf } from "../src/watch/measure.ts";
 import { MemoryKv } from "../src/journal/store.ts";
 import { allBacked, isBacked, src } from "../src/provenance.ts";
 import type { CalEvent } from "../src/intel/events.ts";
@@ -43,6 +44,21 @@ describe("trapped side and crowding", () => {
     expect(f.breaking).toBe(false);
     expect(f.evidence).toEqual([]);
     expect(f.window).toBe("4h");
+  });
+  test("a week at Hyperliquid's resting funding (0.00125% an hour, 10.95% APR) is no crowd, negative funding leans short", () => {
+    const REST = 0.0000125, week = Array.from({ length: 168 }, () => REST);
+    const oi = Array.from({ length: 168 }, (_, k) => ({ t: NOW - (167 - k) * H, oi: 100 }));
+    const c = crowdOf(REST, week, oi, 0)!;
+    expect(c.fundingPctile).toBe(0.5);
+    const at = (hourly: number) => {
+      const i = base();
+      i.snap = { ...i.snap, funding: { ...i.snap.funding, hl: hourly * 24 * 365 * 100 }, crowd: crowdOf(hourly, week, oi, 0) };
+      return i;
+    };
+    expect(forcedOf(at(REST)).trappedSide).toBe("none");
+    expect(Math.abs(crowdingOf(at(REST)).signed)).toBeLessThan(0.05);
+    expect(crowdingOf(at(-REST)).signed).toBeLessThan(-0.2);
+    expect(crowdingOf(at(8 * REST)).signed).toBeGreaterThan(0.2);
   });
   test("shorts crowded: negative funding, a crowded short build", () => {
     const i = base();

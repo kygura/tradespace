@@ -30,6 +30,12 @@ A pass where every source failed throws and never overwrites a good document.
 | Wallets under 1 BTC, 1w | Bitview, sum of the 8 balance bands' `supply_delta_1w` | |
 | Coins 5y+ moved, 1w | Bitview, sum of the 7 age bands' `transfer_volume_sum_1w` | |
 | Realized volatility 1w | computed from Bitview's 4h closes | |
+| True market mean, active price, median cost basis, STH 25th percentile (`more`) | Bitview `true_market_mean`, `active_price`, `cost_basis_by_coin_median`, `sth_cost_basis_by_coin_p25` | none |
+| ETH realized price, exchange flows 3d (`eth`) | CoinMetrics, asset `eth` | none |
+| US spot ETF net flow, last 5 trading days (`etf`) | Farside, BTC and ETH | none |
+
+The last three rows are levels and facts a conjecture can cite (docs/conjecture.md); they are not signals. Not free:
+Glassnode's entity-adjusted figures and labels, any ETH holder split, liquidation history, and bitcoin-data's newest 7 days.
 
 Two sources further apart than 2% are marked DISAGREES in the snapshot. Glassnode's entity-adjusted figures (realized
 loss, owner change, exchange inflows by its own entity labels) differ by method and are not compared as numbers; its

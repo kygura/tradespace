@@ -356,7 +356,8 @@ Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR
   (`oi` for the regimes read from price vs OI). The score itself is unchanged.
 - **Trapped-side map** (`forced`, `src/watch/forced.ts`, spec in `docs/timing-spec.md`): who is crowded and what
   forces them out. `trappedSide` (long, short or none) and `crowding` 0-1 come from a weighted mean of HL funding
-  against `forced.fundingExtremeApr`, its 7-day percentile, the trap score's flow regime, the Binance account L/S (half
+  over its resting rate (10.95% APR, what a quiet market pays) against `forced.fundingExtremeApr`, its 7-day percentile
+  (hours equal to the current rate count half, so a flat week reads 50), the trap score's flow regime, the Binance account L/S (half
   weight) and OI built in coins with price over `forced.oiBuildWindow`; a side is trapped from `forced.crowdedAt`.
   `pressure`, nearest first, each with the side forced out, level, distance in 1h ATR and size when known:
   `liq_cluster` (the measured map from the stops loop's crawled positions when this process runs it, the map is at

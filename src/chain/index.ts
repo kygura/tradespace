@@ -12,6 +12,7 @@ import { src } from "../provenance.ts";
 import { tfEnv } from "../timeframe.ts";
 import { CEX_FEED_1H_KEY, isCexFeedHourly } from "../watch/cexfeed.ts";
 import type { SourceDoc } from "../desk/frames.ts";
+import { etfWeek } from "../flow-calendar.ts";
 import { BITVIEW, bitcoinDataLast, bitviewBulk, coinMetricsDays, CM_URL, BG_URL, type Points } from "./sources.ts";
 import { chainSignals, glassnodeCheck, LEVEL_IDS, LEVEL_LABEL, median, realizedVol, RULES, type FlowId, type Level, type LevelId, type Reading, type Signal } from "./signals.ts";
 
@@ -36,6 +37,13 @@ export interface ChainDoc {
   levels: Level[];
   flows: Partial<Record<FlowId, Reading>>;
   signals: Signal[];
+  /** More holder cost levels, for the conjecture's zones (src/desk/conjecture.ts): true market mean, active price, the
+   * median cost basis and the 25th percentile of short-term holders'. Absent on documents from before they were read. */
+  more?: Partial<Record<MoreLevelId, Reading>>;
+  /** ETH: what is free is its realized price (CoinMetrics price over MVRV) and its exchange flows. */
+  eth?: { realized: Reading | null; exNet3d: Reading | null };
+  /** US spot ETF net flow over the last five trading days, USD m (Farside). */
+  etf?: Partial<Record<"BTC" | "ETH", Reading>>;
   /** bitcoin-data is read once a UTC day: the day it was last read and what it said. */
   bg?: { day: string; lth?: Reading; sth?: Reading };
   /** One line per read that failed or was skipped. */
@@ -46,6 +54,8 @@ export const isChainDoc = (x: unknown): x is ChainDoc => !!x && typeof x === "ob
 
 // Bitview series, by what they feed.
 const DAY_LEVELS = ["price_close", "realized_price", "lth_realized_price", "sth_realized_price", "balanced_price", "realized_cap", "realized_loss_sum_1w", "lth_supply", "exposed_address_supply"] as const;
+export const MORE_LEVELS = { true_mean: "true_market_mean", active: "active_price", median: "cost_basis_by_coin_median", sth_p25: "sth_cost_basis_by_coin_p25" } as const;
+export type MoreLevelId = keyof typeof MORE_LEVELS;
 const LEVEL_SERIES: Record<LevelId, string> = { realized: "realized_price", lth: "lth_realized_price", sth: "sth_realized_price", balanced: "balanced_price" };
 export const SMALL_BANDS = ["1_to_10_sats", "10_to_100_sats", "100_to_1k_sats", "1k_to_10k_sats", "10k_to_100k_sats", "100k_to_1m_sats", "1m_to_10m_sats", "10m_to_100m_sats"].map((b) => `balance_${b}_supply_delta_1w`);
 export const OLD_AGES = ["5y_to_6y", "6y_to_7y", "7y_to_8y", "8y_to_10y", "10y_to_12y", "12y_to_15y", "over_15y"].map((a) => `age_${a}_transfer_volume_sum_1w`);
@@ -72,12 +82,15 @@ export interface CollectOpts {
 export async function collectChain(o: CollectOpts): Promise<ChainDoc> {
   const f = o.f ?? fetch;
   const errors: string[] = [];
-  const [a, b, h, cm, feed] = await Promise.all([
+  const [a, b, h, cm, feed, m, cmEth, etfRows] = await Promise.all([
     settle(bitviewBulk(DAY_LEVELS, "day1", 12, f)),
     settle(bitviewBulk([...SMALL_BANDS, ...OLD_AGES], "day1", 29, f)),
     settle(bitviewBulk(["price_close"], "hour4", 43, f)),
     settle(coinMetricsDays(6, f)),
     o.kv ? settle(o.kv.get(CEX_FEED_1H_KEY)) : Promise.resolve({ ok: false as const, error: "no store" }),
+    settle(bitviewBulk(Object.values(MORE_LEVELS), "day1", 6, f)),
+    settle(coinMetricsDays(6, f, "eth")),
+    settle(etfWeek(f)),
   ]);
   if (!a.ok) errors.push(`bitview levels: ${a.error}`);
   if (!b.ok) errors.push(`bitview bands and ages: ${b.error}`);
@@ -176,8 +189,29 @@ export async function collectChain(o: CollectOpts): Promise<ChainDoc> {
     else errors.push("futures OI: the CEX feed's hourly BTC series does not reach 4 days back");
   } else if (o.kv) errors.push(`futures OI: ${feed.ok ? "no CEX feed hourly series in the store" : feed.error}`);
 
+  const more: NonNullable<ChainDoc["more"]> = {};
+  if (m.ok) for (const [k, series] of Object.entries(MORE_LEVELS) as Array<[MoreLevelId, string]>) {
+    const p = lastOf(m.value[series]);
+    if (p) more[k] = read(p.v, p.t, bv(series, "day1"), "bitview");
+    else errors.push(`bitview ${series}: no value`);
+  } else errors.push(`bitview cost basis: ${m.error}`);
+
+  const eth: NonNullable<ChainDoc["eth"]> = { realized: null, exNet3d: null };
+  if (cmEth.ok) {
+    const last = [...cmEth.value].reverse().find((x) => x.price != null && x.mvrv != null && x.mvrv > 0);
+    if (last) eth.realized = read(last.price! / last.mvrv!, last.t, `${CM_URL} eth PriceUSD / CapMVRVCur`, "coinmetrics");
+    const l3 = cmEth.value.slice(-3);
+    if (l3.length === 3 && l3.every((x) => x.flowIn != null && x.flowOut != null)) eth.exNet3d = read(l3.reduce((s, x) => s + x.flowIn! - x.flowOut!, 0), l3.at(-1)!.t, `${CM_URL} eth FlowInExNtv minus FlowOutExNtv, 3 days`, "coinmetrics");
+  } else errors.push(`coinmetrics eth: ${cmEth.error}`);
+
+  const etf: NonNullable<ChainDoc["etf"]> = {};
+  if (etfRows.ok) {
+    for (const [asset, w] of Object.entries(etfRows.value.week) as Array<["BTC" | "ETH", { usdM: number; t: number }]>) etf[asset] = read(w.usdM, w.t, "Farside US spot ETF net flow, sum of the last 5 trading days, USD m", "farside");
+    errors.push(...etfRows.value.errors);
+  } else errors.push(`farside: ${etfRows.error}`);
+
   const signals = chainSignals(price, levels, flows);
-  return { v: 1, at: iso(o.now), by: o.by, price, levels, flows, signals, bg, errors };
+  return { v: 1, at: iso(o.now), by: o.by, price, levels, flows, signals, more, eth, etf, bg, errors };
 }
 
 export async function readChain(kv: Kv): Promise<ChainDoc | null> {

@@ -29,6 +29,9 @@ export interface Intent {
   orderType?: "limit" | "market";
   stop: number;
   targets: number[];
+  /** "owner": no take-profit on purpose, the owner decides when to sell (a daily or weekly bottom or top catch). The
+   * size then comes from the stop alone. Without it an intent with no target is refused. */
+  exit?: "owner";
   reason: string;
   setup?: string;
   /** A read sizing the trade down (0..1); it only ever shrinks the risk. */

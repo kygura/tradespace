@@ -96,8 +96,8 @@ re-sent (the watch already queued them) and a review or a startup with nothing o
 routine's verdicts (`signals:verdicts`, one small command) and reads the document only when it moved (a take only
 goes stale with time, never fresh, so an unchanged document has nothing new): a fresh `take` (under 30 minutes old) with a kill and a target goes through the guards and
 sizing below as a limit at the better of the mark it was judged at and the mid, one ticket per enabled account; a take
-without both levels, or whose `p_target` does not beat the break-even odds of its own R:R after fees, is journaled as not
-ticketed (the odds test, docs/decider.md). The routine decides; code sizes and refuses.
+without both levels is journaled as not ticketed. A take is sized and logged, never sent: what may open a trade is the
+owner's setup or a conjecture (docs/conjecture.md).
 
 ### API mode (`DESK_DECIDER=api`)
 
@@ -139,7 +139,7 @@ R:R is fuzzy, with no hard cutoff (owner, 9 Dec 2026: a high-probability setup a
 `(rr / minRR)^2` of the policy risk (`src/desk/risk.ts` `rrSizeScale`), smooth and approaching zero as the R:R falls:
 1.86 trades at about 86% size, 1.2 at 36%, 1.0 at 25%, 0.5 at about 6%. Only an R:R at or under 0 after fees (no reward
 to the first target) is refused, as invalid geometry. The ticket's checks and warnings name the share. An `rrFloor` left
-in a config file is ignored. A setup's `riskScale` (read or confidence rung)
+in a config file is ignored. A setup's `riskScale` (code's own rung)
 multiplies on top, and the room, buffer, near-target cut, leverage and position caps still cap the result.
 
 Event blackouts, the race and competition end date, session windows and the desk-HTTP/Blob heartbeat of propr-desk were

@@ -2,16 +2,23 @@
 
 Open work carried between sessions. Newest first. Remove an item when it is done.
 
+## Conjectures: what is left (23 Dec 2026)
+
+1. Everything is dry until the owner says otherwise. Paper fills and exits are tracked, so a forward record builds from
+   the first accepted conjecture; the summer replay (backtest/conjecture-summer) is too small to size on.
+2. The sides each fact speaks for, and ETH's 60K exchange-flow band, are assumptions to check with him (docs/conjecture.md).
+3. BTC and ETH only. ETH has realized price, exchange flows and ETF flows; no holder split is free.
+4. On accounts not set to `auto`, a trailed stop or a reduce is a ping to do by hand.
+
 ## Timing layer: what is left (8 Dec 2026)
 
 docs/timing-spec.md sections 1 to 5 are in (PR stacked on PR 84). Not done, or done thinner than the spec:
 
 1. Calibration scores verdicts only. A manual setup now falls back to its side's group, but setups have no graded
    outcome of their own yet.
-2. Nothing will show for weeks: calibration needs 30 UTC days with a scored call per group, and only verdicts with
-   `p_target` count (required from version 3).
+2. Calibration is a report only and needs verdicts with a `p_target`, which the prompt no longer asks for.
 3. Still the model's, by design: the llm decider's take or hold inside the gates, how it weighs narratives, the
-   free-text evidence lines and `p_target`. Evidence lines and `sources` on a setup read are the model's text; they
+   free-text evidence lines. Evidence lines and `sources` on a setup read are the model's text; they
    carry no venue or raw value and are not checked. The model's `consensus` is checked against the map only.
 4. The trapped-side map is written by the watch only (Ample); a desk or API without it holds every setup against an
    unknown crowd and records every take as a watch. That is the intended failure, but watch the map's age.

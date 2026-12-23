@@ -12,6 +12,11 @@ import {
   readSetupWrite, ReadSchema, releaseSetup, SetupError, setMode, SubmitSchema, submitSetup, updateSetup, UpdateSchema,
   type AccountMode, type ManualSetup,
 } from "../desk/inbox.ts";
+import { CONJECTURE_COINS, ConjectureSchema, type Catalog } from "../desk/conjecture.ts";
+import { checkQuote, quoteHosts } from "../desk/conjecture-quote.ts";
+import { CATALOG_HOURS, readCatalog, REQUESTS, requestOn, submitConjecture } from "../desk/conjecture-store.ts";
+import { loadEvents } from "../intel/events.ts";
+import { hlCandles } from "../sources/hyperliquid.ts";
 import type { Tool, ToolCtx } from "./tools.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import { edgeOf } from "../desk/edge.ts";
@@ -19,6 +24,17 @@ import { readModes } from "../engine/modes.ts";
 
 /** A setup with its edge: R:R after each firm's fees (full ladder and nearest rung). */
 export const withEdge = (s: ManualSetup) => ({ ...s, edge: edgeOf({ side: s.side, entries: s.entries, stop: s.stop, targets: s.targets }) });
+
+/** The catalogue a conjecture may cite, read fresh. */
+async function catalogOf(c: ToolCtx, coin: string): Promise<Catalog> {
+  const [bars1h, events] = await Promise.all([hlCandles(coin, "1h", CATALOG_HOURS, c.fetch, now(c)), loadEvents(c.env).then((r) => r.events)]);
+  return readCatalog(c.kv, coin, now(c), { bars1h, mark: bars1h.at(-1)?.c ?? 0, events });
+}
+const coinOf = (a: Record<string, unknown>) => {
+  const coin = String(a.coin ?? "").trim().toUpperCase();
+  if (!(CONJECTURE_COINS as readonly string[]).includes(coin)) throw new InputError(`coin: ${CONJECTURE_COINS.join(" or ")}`);
+  return coin;
+};
 
 /** The routine's env key (THESIS_AGENT_KEY): its submits are logged, not armed, unless SETUP_ROUTINE_ARMS=1. */
 export const ROUTINE_KEY_ID = "env:THESIS_AGENT_KEY";
@@ -96,6 +112,44 @@ export const SETUP_TOOLS: Tool[] = [
       return s.thesisId ? s : { ...s, warnings: ["no thesis_id: no ledger thesis gates this setup; name the one it rests on (theses lists them)"] };
     },
     statusOf: () => 201,
+  },
+  {
+    name: "conjecture_catalog",
+    title: "What a conjecture may cite",
+    description:
+      "Everything code can read for a conjecture on one coin (BTC or ETH) right now: the crowded side, the facts with their value, source, date and the side each speaks for, the calendar events, every level by id with its price, the ATR per chart, and what is missing. A conjecture names these ids; it never types a price or a value. Read it before conjecture_submit.",
+    scope: "journal:read",
+    readOnly: true,
+    inputSchema: { type: "object", properties: { coin: { type: "string", enum: [...CONJECTURE_COINS] } }, required: ["coin"], additionalProperties: false },
+    run: (a, c) => call(async () => {
+      const { forced, events, ...k } = await catalogOf(c, coinOf(a));
+      return { ...k, at: new Date(k.at).toISOString(), crowd: forced ? { side: forced.trappedSide, crowding: forced.crowding, at: forced.at, src: forced.crowdingSrc } : null, events: events.filter((e) => e.t > k.at && e.t < k.at + 30 * 86_400_000).map((e) => ({ id: e.id, name: e.name, at: new Date(e.t).toISOString() })) };
+    }),
+  },
+  {
+    name: "conjecture_submit",
+    title: "Submit a conjecture",
+    description:
+      "The only way to start a trade on your own. Four parts, all checked by code: the crowded side (stamped by code; you do not send it, and the trade must be opposite), not_priced_in (exactly one: {fact, op, value} from the catalogue, {event} from the calendar, or {url, quote} code finds word for word on a known publisher's dated page), confirm (one level check and one flow check), kill (a listed level, which becomes the stop). Every level is an id from conjecture_catalog. On 1d and 1w the limit rests at the on-chain zone before the confirmation; leave target out for a bottom or top catch (the owner decides when to sell), name one for a fade or a range trade. A 4h one waits for the confirmation and needs a target. No probability, confidence or size: those fields are refused. The answer is accepted, or refused with every reason. A refusal is a normal answer: do not swap in another fact or level to get past it.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: schema(ConjectureSchema),
+    run: (a, c) => call(() => submitConjecture(c.kv, a, { now: now(c), by: by(c), catalog: (coin) => catalogOf(c, coin), quote: (url, q) => checkQuote(url, q, quoteHosts(c.env), c.fetch) })),
+    statusOf: (o) => ((o as { accepted?: boolean }).accepted ? 201 : 200),
+  },
+  {
+    name: "conjecture_request",
+    title: "Take risk off a conjecture",
+    description: "After a conjecture is accepted you can only ask for less: cancel (its order has not filled), reduce (half the position at market) or close. The desk does it on its next pass on accounts set to auto and asks the owner elsewhere. Nothing here moves a stop away or adds size.",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: { type: "object", properties: { id: { type: "string" }, action: { type: "string", enum: [...REQUESTS] }, reason: { type: "string", description: "Why, in a line." } }, required: ["id", "action", "reason"], additionalProperties: false },
+    run: (a, c) => {
+      const action = REQUESTS.find((x) => x === a.action);
+      if (!action) throw new InputError(`action: ${REQUESTS.join(", ")}`);
+      if (!reasonOf(a)) throw new InputError("reason: say why, in a line");
+      return change(c, idOf(a), (s) => requestOn(s, action, reasonOf(a), { now: now(c), by: by(c) }));
+    },
   },
   {
     name: "setup_update",
