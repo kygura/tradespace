@@ -55,3 +55,16 @@ and volatility third. Pass: net mean above 0 and above the 95th percentile of ra
 that changes no stop and no size.
 
 **Verdicts.** Keep, drop, or explain only (true and useful to read, no edge). "None of them help" is a valid result.
+
+## Amendment, after the search and before the holdout was read
+
+Five measures passed the search on direction, none on volatility. By |t| the four that advance: `cbprem` +1 4h (3.8),
+`forced` 4h (3.3), `depthimb` -1 24h (3.3), `impact` +1 24h (3.1). `opening` 4h (3.0) passed and misses the cap of four.
+
+`forced` changes side and horizon. Its search score was cleaned of the 1h return, which is almost the same thing as the
+sign of the move, so the sign of that score is an artefact. The raw search trades show the reverse: after a forced hour
+price moves back 8 bp over 4h and 41 bp over 24h (1,915 events), against 3 and 13 bp after equally large hours without the OI
+drop. It goes to the holdout as a fade (-1) over 24h. This was chosen with the search data in view, so it counts as
+two more trials: 35 in all. It also gets a second comparison: the same fade after equally large moves without the OI drop.
+
+Already visible in the search: `cbprem` earns 6 bp gross against a 14 bp cost, so it can at best end as explain only.
