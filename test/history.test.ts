@@ -251,6 +251,7 @@ describe("the daily document snapshot and its restore", () => {
     expect(docKind("goal:d:abc")).toBe("versioned");
     expect(docKind("thesis:s:asset:BTC")).toBe("versioned");
     expect(docKind("desk:setups")).toBe("list");
+    expect(docKind("desk:cases")).toBe("versioned");
     expect(docKind("keys:audit")).toBeNull();
   });
 

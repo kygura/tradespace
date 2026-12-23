@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { KeyStore } from "../src/core/auth.ts";
 import { GradeStore } from "../src/desk/grade-store.ts";
-import { costsOf, evidenceLine, gradeSetup, gradedSetups, subjects, summarizeGrades, type GradeSubject, type SetupGrade } from "../src/desk/grade.ts";
+import { costsOf, evidenceLine, gradeSetup, gradedSetups, horizonOf, subjects, summarizeGrades, type GradeSubject, type SetupGrade } from "../src/desk/grade.ts";
 import { INBOX_KEY, type ManualSetup } from "../src/desk/inbox.ts";
 import { SETUPS_KEY, setupEntry, type SetupEntry } from "../src/desk/setups.ts";
 import { createApp } from "../src/journal/app.ts";
@@ -21,7 +21,7 @@ const flat = (from: number, to: number, px: number): Bar[] => Array.from({ lengt
 
 const subject = (over: Partial<GradeSubject> = {}): GradeSubject => ({
   id: "s1", idea: "s1", source: "routine", status: "dry", accountId: "breakout-10k", platform: "breakout", coin: "BTC", side: "long", orderType: "limit",
-  atMs: T0, entry: 100, stop: 95, tp1: 110, expiresAtMs: null, pTarget: null, againstConsensus: null, forced: false, ...over,
+  atMs: T0, entry: 100, stop: 95, tp1: 110, expiresAtMs: null, horizonH: 72, pTarget: null, againstConsensus: null, forced: false, ...over,
 });
 
 // Limit long at 100, stop 95, TP1 110: no fill in bar 0, filled in bar 1, target in bar 3.
@@ -56,6 +56,13 @@ describe("grading one setup", () => {
     expect(g.exit).toMatchObject({ kind: "horizon", px: 102, at: new Date(T0 + 73 * H).toISOString() });
     expect(g.grossR).toBe(0.4);
     expect(g.netReturn).toBeCloseTo(0.02 - 0.0018, 6);
+  });
+
+  test("a longer idea is given its own horizon: a stop on day five counts on a weekly, not on a 72h one", () => {
+    const bars = [bar(0, 102, 103, 101, 102), bar(1, 101, 101, 99, 100), ...flat(2, 120, 102), bar(120, 100, 100, 94, 95), ...flat(121, 230, 95)];
+    expect(gradeSetup(subject(), bars, NOW).exit).toMatchObject({ kind: "horizon" });
+    expect(gradeSetup(subject({ horizonH: horizonOf("1w") }), bars, NOW).exit).toMatchObject({ kind: "stop", at: new Date(T0 + 121 * H).toISOString() });
+    expect([horizonOf(null), horizonOf("15m"), horizonOf("1d"), horizonOf("1w"), horizonOf("1d", 336)]).toEqual([72, 72, 240, 1680, 336]);
   });
 
   test("the stop inside the fill bar does count", () => {
@@ -107,7 +114,7 @@ describe("summary", () => {
     expect(routine).toMatchObject({ n: 2, graded: 1, notFilled: 1, targets: 1, stops: 0, timeouts: 0 });
     expect(routine.r).toMatchObject({ n: 1, clusters: 1, ci95: null });
     expect(groups.filter((g) => g.by === "status").map((g) => [g.group, g.n])).toEqual([["dry", 1], ["refused", 1]]);
-    expect(routine.evidence).toBe("setups source routine, stop/TP1 (72h max, funding not included): n 1 · 1 clusters · +1.97R net · 0 stop / 1 target / 0 time · 1 not filled");
+    expect(routine.evidence).toBe("setups source routine, stop/TP1 (each to its own horizon, funding not included): n 1 · 1 clusters · +1.97R net · 0 stop / 1 target / 0 time · 1 not filled");
     expect(evidenceLine({ ...routine, r: { n: 0, clusters: 0, hitRate: null, mean: null, ci95: null }, notFilled: 0 })).not.toContain("R net");
   });
 });

@@ -170,10 +170,13 @@ Journal's plan form, and places what he wants by hand. The routine reads it with
 `GET /api/setups?graded=1` (also `/api/setups/graded`, and `graded` on the agent's `setups_list` / `GET /api/v1/setups`)
 grades every setup of the last `days` (default 30, at most 60) as if it had been placed as written
 (`src/desk/grade.ts`, ported from hypertrade's outcomes, paper broker and journal excursions): setups-log records with
-status `ready`, `dry`, `refused` or `skipped`, and inbox setups that fired, were skipped or expired without a log record.
+status `ready`, `dry`, `refused` or `skipped`, inbox setups that fired, were skipped or expired without a log record, and
+conjectures that closed or were cancelled (a replaced one is left to its successor).
 On Hyperliquid 1h candles: a limit fills at its entry if a bar reaches it before `expiresAt` (else 72h); a market entry
-at the next 1h open. From the fill, the first touch of the stop or TP1 within 72h decides the exit (the stop wins a bar
-that holds both; in a limit's fill bar only the stop counts); neither, the 72h close. R is gross and net of the firm's
+at the next 1h open. From the fill, the first touch of the stop or TP1 within the setup's own horizon decides the exit: the
+horizon it was written with (a conjecture), else 10 bars of its chart (1d: 10 days, 1w: 10 weeks), never under 72h, which is
+also what a setup that names no chart gets (the stop wins a bar
+that holds both; in a limit's fill bar only the stop counts); neither, the close at the horizon. R is gross and net of the firm's
 fee both ways (`src/journal/firms.ts` FEE, the higher firm's when the record has no account) and an assumed slippage per
 market fill (BTC 2, ETH 3, SOL 5, other 10 bps); funding is not included. MAE and MFE are in R. A setup without an R
 says why: `not_filled`, `not_yet_due`, `open` (MAE/MFE so far), `no_candles`, `bad_levels`. The summary groups the
@@ -185,6 +188,32 @@ Final grades are written once to SQLite on the server's volume (`SETUP_GRADES_DB
 Without the server (Vercel) every read grades again. Setups with the routine's `p_target` (an inbox setup's read) and a
 stop or target exit feed the calibration report as `desk_setup` groups (`setup:long`, `setup:short`), apart from the
 verdict groups and the size scales. Not modelled: an inbox trigger, ladder rungs past the nearest, partial take-profits.
+
+### The trade record
+
+One case per trade idea, kept in the store (`desk:cases`, `src/desk/cases.ts`) after the setups log and the inbox have dropped
+it: conjectures (refused ones when their levels are real), plans, and the desk's own setups, taken or not. The desk loop brings
+it up to date every `DESK_CASES_EVERY`. The first pass fills it from the log and the inbox as they stand.
+
+- **What happened.** The firm's own closed trade when there is one (from the journal's Propr sync, net, in R of the risk it was
+  sized with), or the close the owner typed; else the desk's paper trade; else the grade as written. `basis` says which
+  (`real`, `paper`, `as_written`), and the grade as written stays next to it.
+- **Which part held.** For a conjecture, code checks the crowd, the fact, the confirmation and the kill from what the desk
+  recorded while it watched.
+- **After.** When a trade came off before its horizon was over, how far price then went its way, in R. It tells a right idea
+  stopped out early from a wrong one.
+- **Why.** The routine's words (`POST /api/v1/cases/:id/review`), saved as a `trade_review` in the agent journal linked to the
+  case. It is asked again when price goes 1R its way after the reason was written.
+
+**Similarity** compares five inputs: side, chart, the kind of place it trades, the evidence, the stance to the crowd. At least
+three have to match. Price levels are left out, since they go stale; what an idea did not say is not compared. There is no list
+of good or bad setups. The same source raising the same idea again within a day counts on the first case.
+
+**Recall** (`past` on the conjecture catalogue and on `setup_get`) gives up to three that made money, three that lost and one
+that never filled, closest first, with the counts and no rate. Nothing in the engine, the judge or the sizing reads it.
+
+Read it on the Journal page (Trade record), or `GET /api/v1/cases` (`cases_list`). Not covered: partial closes are one result,
+funding is only in a firm's own figure, and a Breakout trade is real only when the owner logs it.
 
 ### The chart on Today
 
@@ -322,6 +351,7 @@ How the thesis fits with the HTF and LTF documents: propr-desk had one `THESIS.m
 | `DESK_QUALITY`, `DESK_LEVEL_TOL_PCT`, `DESK_CATALYST_HOURS` | on, 0.15, 12h | The entry quality gate. The setup decides the entry and nothing moves it: trend pullbacks and breakouts wait at their own level, every other rules setup is a limit at the current price, a routine take uses the routine's price. An entry needs its stop on the right side. The confidence score is shown and sets the risk rung; since 23 Dec 2026 it refuses nothing. The tolerance is how close an entry must be to the level it names. `DESK_QUALITY=off` turns the gate off. |
 | `DESK_RISK_RUNGS` | `0.5,0.75,1,1,1` | Risk multipliers for confidence rungs 1 to 5. An account's `policy.riskRungs` overrides it. A rung only ever shrinks risk; it never raises it. |
 | `DESK_BREAKEVEN_R` | — | When set (0.5 to 5), every entry gets a breakeven plan this many R into profit, unless `breakeven_at` is given. |
+| `DESK_CASES_EVERY` | 1h | How often the trade record is brought up to date (a timeframe, 15m to 1d). |
 | `DESK_FRAMES_EVERY` | 5m | How often the poll re-reads the HTF / LTF documents the routine writes (a timeframe). They change at most once per frame cadence, so a re-read every 1m poll only spent store bandwidth. |
 | `DESK_CHASE_SLIP_PCT`, `DESK_CHASE_MAX_PCT`, `DESK_CHASE_MAX_TIME` | 0.05, 0.4, 20m | Chase entries: how far through the mid the limit sits, how far price may run from the first chase price, and how long a chase lasts (a timeframe such as `15m` or `1h`). |
 | `DESK_APPROACH_ATR`, `DESK_SOFT_PERSIST`, `DESK_SOFT_COOLDOWN`, `DESK_SESSION_REACT_AFTER` | 0.5, 1, 30m, 30m | Wake tuning starting points: level approaches within this many ATR, how many polls a soft trigger must hold, the gap between two soft wakes, and the delay of a session-open reaction wake. The decider may move them twice per UTC day within fixed bounds (`tune_wakes`). |

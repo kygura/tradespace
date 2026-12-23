@@ -5,6 +5,7 @@ import type { VerdictsView } from '../../../src/verdicts/read.ts'
 import type { CalibrationReport, ForcedView, ManualSetup } from './timing'
 import type { FrameView } from '../../../src/desk/frames.ts'
 import type { SetupEntry } from '../../../src/desk/setups.ts'
+import type { CasesView, CaseView } from '../../../src/desk/cases.ts'
 import type { ChartLevelsView } from '../../../src/desk/chart-levels.ts'
 import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, WeeklyReview } from './types'
 import type { LedgerThesis, ReviseBody, ThesisListItem, ThesisMemory, ThesisRevision, ThesisSubject } from './thesis'
@@ -219,6 +220,17 @@ export const setupsApi = {
     if (q.status) p.set('status', q.status)
     p.set('limit', String(q.limit ?? 50))
     return api<{ items: SetupEntry[]; total: number; more?: boolean }>(`/api/setups?${p}`)
+  },
+}
+
+/** The trade record (src/desk/cases.ts): every idea with what came of it, newest first. */
+export type { CasesView, CaseView }
+export const casesApi = {
+  list: (q: { taken?: string; limit?: number } = {}) => {
+    const p = new URLSearchParams()
+    if (q.taken) p.set('taken', q.taken)
+    p.set('limit', String(q.limit ?? 50))
+    return api<CasesView>(`/api/cases?${p}`)
   },
 }
 

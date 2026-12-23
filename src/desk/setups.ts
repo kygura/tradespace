@@ -8,6 +8,7 @@
 // Store key (Upstash): desk:setups, a list, newest first, capped at SETUPS_MAX.
 import type { Kv } from "../journal/store.ts";
 import type { BrokerResult } from "./broker.ts";
+import type { Timeframe } from "../timeframe.ts";
 import type { DeskAccount, Room, Side, Ticket } from "./types.ts";
 
 export const SETUPS_KEY = "desk:setups";
@@ -32,6 +33,8 @@ export interface SetupEntry {
   coin: string;
   side: Side;
   orderType: "limit" | "market";
+  /** The chart it was read on, when it named one. */
+  timeframe?: Timeframe;
   entry: number;
   stop: number;
   targets: number[];
@@ -79,7 +82,7 @@ export function statusOf(r: BrokerResult["status"]): SetupStatus {
   return r === "refused" ? "refused" : "failed";
 }
 
-type Base = Pick<SetupEntry, "at" | "source" | "coin" | "side" | "orderType" | "entry" | "stop" | "targets" | "setup" | "trigger" | "reason" | "invalidation">;
+type Base = Pick<SetupEntry, "at" | "source" | "coin" | "side" | "orderType" | "entry" | "stop" | "targets" | "setup" | "trigger" | "reason" | "invalidation" | "timeframe">;
 
 /** One record. Pure. */
 export function setupEntry(base: Base, o: { account?: DeskAccount; status: SetupStatus; ticket?: Ticket; room?: Room; refusal?: string; checks?: string[]; warnings?: string[] }): SetupEntry {
