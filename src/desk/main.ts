@@ -42,18 +42,18 @@ import { latestReport, newerSource, reportEarlyKey, reportView, REPORTS_DIR, typ
 import { chainEveryMin, chainText, readChain, type ChainDoc } from "../chain/index.ts";
 import { discoverPropr, mergePropr, proprReader, type ProprReader } from "./propr-accounts.ts";
 import { writeRoster } from "./roster.ts";
-import type { DeskCtx, Interval, Market, Radar, RadarSignal } from "./tools.ts";
+import { oddsGate } from "./edge.ts";
+import type { DeskCtx, Market, Radar, RadarSignal } from "./tools.ts";
 import type { AlertSink, DeskAccount } from "./types.ts";
 import { scrub } from "../exec/propr.ts";
 import { crowdGate, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
-import { tfEnv } from "../timeframe.ts";
+import { TF_HOURS, tfEnv } from "../timeframe.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import { createCexFeedReader } from "../watch/cexfeed.ts";
 import { positionAlerts, positionWatch, watchedPositions, type PositionWatch } from "./position-alerts.ts";
 import { liveTradingEnabled } from "../orders/state.ts";
 
 type Env = Record<string, string | undefined>;
-const IV_HOURS: Record<Interval, number> = { "15m": 0.25, "1h": 1, "4h": 4, "1d": 24 };
 
 /** Crypto coins on Hyperliquid's main perps from radar/assets.json (equities and HIP-3 markets are not traded here). */
 export function deskCoins(path = "radar/assets.json"): string[] {
@@ -89,7 +89,7 @@ export function liveMarket(env: Env, cfg: Pick<LoopConfig, "scanMin">, coins: st
   return {
     mids: () => hlMids(),
     sizeDecimals: (coin) => cached?.sizeDecimals?.[coin],
-    candles: async (coin, iv, bars) => (await hlCandles(coin, iv, bars * IV_HOURS[iv] + IV_HOURS[iv], undefined, now())).slice(-bars),
+    candles: async (coin, iv, bars) => (await hlCandles(coin, iv, bars * TF_HOURS[iv] + TF_HOURS[iv], undefined, now())).slice(-bars),
     async radar() {
       if (cached && now() - cached.at < cfg.scanMin * 60_000) return cached;
       const narratives = await loadNarratives(env).catch(() => undefined);
@@ -320,10 +320,17 @@ export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" |
         if (!d.inspect) d.spend.markSeen([verdictKey(v)]);
         continue;
       }
+      const oin = takeIntent(v, mids[v.coin]);
+      // The odds test again, on the entry that would go in (src/desk/edge.ts).
+      const odds = oddsGate({ side: v.side, entry: oin.entry!, stop: v.kill!, target: v.target, p: v.pTarget });
+      if (!odds.ok) {
+        out.push(`take ${v.id} not ticketed: code: ${odds.reason}`);
+        if (!d.inspect) d.spend.markSeen([verdictKey(v)]);
+        continue;
+      }
       // calibrationScale (src/verdicts/calibration.ts) shrinks the take's risk when this kind and side's p_target has
       // been worse than its base rate; never above 1
       const c = await cal([v.kind], v.side).catch(() => ({ scale: 1, note: "" }));
-      const oin = takeIntent(v, mids[v.coin]);
       if (c.scale < 1) oin.riskScale = Math.max(0.1, c.scale);
       const r = await proposeOpen(d.ctx, oin);
       out.push(`routine take ${v.coin} ${v.side} (${v.id})${c.note ? ` [${c.note}]` : ""}: ${r}`);
@@ -475,7 +482,7 @@ export async function runPlans(d: Pick<Desk, "ctx" | "inspect">, mids: Record<st
         const ids: string[] = [];
         const orders: Array<{ accountId: string; orderIds: string[] }> = [];
         const accounts = [...new Set([...states.flatMap((s) => s.pending.filter((t) => j.ticketIds.includes(t.id)).map(() => s.accountId)), ...(j.orders ?? []).map((o) => o.accountId)])];
-        await proposeOpen(ctx, { coin: j.coin, side: j.side, orderType: "limit", entry, stop: j.stop, targets: j.targets, reason: `${j.reason} (chase re-price)`, setup: "chase", accounts, mode: "chase", chaseOf: j.id, idSalt: `${j.id}#${(j.n ?? 0) + 1}`, sentIds: ids, sentOrders: orders, expiryMin: 30 });
+        await proposeOpen(ctx, { coin: j.coin, side: j.side, orderType: "limit", entry, stop: j.stop, targets: j.targets, reason: `${j.reason} (chase re-price)`, setup: "chase", ...(j.timeframe ? { timeframe: j.timeframe } : {}), accounts, mode: "chase", chaseOf: j.id, idSalt: `${j.id}#${(j.n ?? 0) + 1}`, sentIds: ids, sentOrders: orders, expiryMin: 30 });
         return { ticketIds: ids, orders };
       },
       wake: (key, reason, coin) => wakes.push({ tier: "soft", kind: "chase", key, reason, coin }),

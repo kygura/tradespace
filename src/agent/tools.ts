@@ -27,6 +27,8 @@ import { GRADE_DAYS, gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, readSources, writeFrame, writeSource } from "../desk/frames.ts";
 import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
 import { SETUP_TOOLS } from "./setup-tools.ts";
+import { PRINCIPLE } from "../principle.ts";
+import { TIMEFRAMES } from "../timeframe.ts";
 import { forcedRead } from "../watch/forced-store.ts";
 import { readLevels } from "../desk/chart-levels.ts";
 import { tapeSnapshot } from "../tape/index.ts";
@@ -100,7 +102,7 @@ const REVISION = {
   },
 };
 
-export const TOOLS: Tool[] = [
+const BARE_TOOLS: Tool[] = [
   {
     name: "thesis_list",
     title: "List theses",
@@ -204,7 +206,7 @@ export const TOOLS: Tool[] = [
     name: "signals_ack",
     title: "Ack radar signals",
     description:
-      "Marks signals reviewed after one research pass over them. Idempotent: ids already reviewed are listed under `already`, ids not in the queue under `unknown`. Optional `verdicts`: one per acked id, take, watch or pass with the side, the kill level (the price where the idea is wrong; required for take and watch) and an optional target, checked against the live Hyperliquid mark (a long's kill below it, a short's above). Any refused verdict refuses the whole ack (422, `errors` per id): nothing is acked or recorded. A verdict is written once per signal; a second one is listed under `verdicts.already`.",
+      "Marks signals reviewed after one research pass over them. Idempotent: ids already reviewed are listed under `already`, ids not in the queue under `unknown`. Optional `verdicts`: one per acked id, take, watch or pass with the side, the kill level (the price where the idea is wrong; required for take and watch) and a target (required for a take to stand), checked against the live Hyperliquid mark (a long's kill below it, a short's above), and p_target, the chance the target is touched before the kill within 72h (required for take and watch). Code records a take as a watch, listed under `downgraded` with the reason, when p_target does not beat the break-even odds of its own R:R after fees (1 / (1 + R:R), what a random walk gives), on the crowded side, on a repeat within 24h or while the coin cools down. It tests the probability, not the R:R: a likely 1.8 to 1 stands. Any refused verdict refuses the whole ack (422, `errors` per id): nothing is acked or recorded. A verdict is written once per signal; a second one is listed under `verdicts.already`.",
     scope: "journal:write",
     readOnly: false,
     inputSchema: obj(
@@ -218,7 +220,11 @@ export const TOOLS: Tool[] = [
               verdict: { type: "string", enum: [...VERDICTS] },
               side: { type: "string", enum: ["long", "short"], description: "The side the verdict is about (a pass too: the side passed on)." },
               kill: num("Invalidation price: below the live mark for a long, above it for a short. Required for take and watch."),
-              target: num("Optional: above the mark for a long, below it for a short."),
+              target: num("Above the mark for a long, below it for a short. A take without one is recorded as a watch."),
+              p_target: num("0.01 to 0.99: the chance the target is touched before the kill within 72h. Required for take and watch."),
+              timeframe: { type: "string", enum: [...TIMEFRAMES], description: "The chart the kill is drawn on: the desk measures the stop against its ATR. Left out: the 1h ATR." },
+              consensus: obj({ side: { type: "string", enum: ["long", "short", "none"] }, evidence: str("One line: funding, long/short, OI build, narrative.") }, ["side", "evidence"]),
+              against_consensus: { type: "boolean", description: "The verdict's side is against the consensus side." },
               reason: str(`One line, at most ${REASON_MAX} characters: the cause and why this verdict.`),
             },
             ["verdict", "side", "reason"],
@@ -478,6 +484,7 @@ export const TOOLS: Tool[] = [
         total_risk_usd: num("Most each account may lose at the stop if every order fills, in USD (a cap per account). Give this or risk_pct."),
         risk_pct: num("Most each account may lose at the stop if every order fills, % of its equity (a cap per account). Give this or total_risk_usd."),
         stop: num("Stop loss: under range_low for a long, over range_high for a short. Required."),
+        timeframe: { type: "string", enum: [...TIMEFRAMES], description: "The chart the ladder is read and its stop drawn on: the stop must clear that chart's ATR. Left out: the 1h ATR, and the answer says so." },
         targets: { type: "array", items: { type: "number" }, maxItems: 4, description: "Take-profit prices; each rung's size is split across them." },
         leverage: num("Most leverage the ladder may use if every order fills (and the setting on Propr)."),
         accounts: strs("Desk account ids to run on, such as propr-nung1btt. Leave out for every active account."),
@@ -526,5 +533,8 @@ export const TOOLS: Tool[] = [
   },
   ...SETUP_TOOLS,
 ];
+
+/** Every tool the agent API and the MCP server list, each description opening with the desk's principle. */
+export const TOOLS: Tool[] = BARE_TOOLS.map((t) => ({ ...t, description: `${PRINCIPLE} ${t.description}` }));
 
 export const toolByName = (name: string) => TOOLS.find((t) => t.name === name) ?? null;

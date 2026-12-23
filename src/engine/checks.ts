@@ -129,13 +129,18 @@ export const stopDistanceMax: Check = ({ intent: i, profile: p }) => {
 
 export const stopDistanceAtr: Check = ({ intent: i, profile: p }) => {
   if (!p.desk) return na("stop_distance_min_atr", "no ATR rule in the profile");
-  const atr = i.market?.atr1h;
+  // The stop is judged on the chart the setup is read on: a weekly swing's stop has to clear weekly noise. A named
+  // timeframe whose ATR could not be read fails, it never falls back to the 1h one.
+  const tf = i.timeframe ?? "1h";
+  const atr = tf === "1h" ? i.market?.atr1h : i.market?.atrTf;
+  const none = i.timeframe ? "" : "no timeframe given, measured against the 1h ATR";
   const legs = rawLegs(i);
-  if (!(atr != null && atr > 0)) return res("stop_distance_min_atr", false, "no 1h ATR for this coin: cannot check the stop distance (desk)", null, null, "desk");
+  if (!(atr != null && atr > 0)) return res("stop_distance_min_atr", false, `no ${tf} ATR for this coin: cannot check the stop distance${none ? ` (${none})` : ""} (desk)`, null, null, "desk");
   if (!legs) return res("stop_distance_min_atr", false, "no entry price");
   const need = p.desk.minStopAtr * atr;
   const v = Math.min(...legs.map((l) => Math.abs(l.price - i.stop)));
-  return res("stop_distance_min_atr", v >= need, `${num(v)} from the nearest rung to the stop vs ${p.desk.minStopAtr} x 1h ATR ${num(atr)} = ${num(need)} (desk)`, need, v, "desk");
+  const r = res("stop_distance_min_atr", v >= need, `${num(v)} from the nearest rung to the stop vs ${p.desk.minStopAtr} x ${tf} ATR ${num(atr)} = ${num(need)}${none ? `; ${none}` : ""} (desk)`, need, v, "desk");
+  return none ? { ...r, note: `stop distance: ${none}` } : r;
 };
 
 export const entryOrderType: Check = ({ intent: i, profile: p }) => {

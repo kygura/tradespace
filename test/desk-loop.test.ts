@@ -324,7 +324,7 @@ describe("routine mode", () => {
 });
 
 describe("routine take verdicts become tickets", () => {
-  const v = (over: Partial<VerdictRecord> = {}): VerdictRecord => ({ id: "sig-1", coin: "BTC", kind: "oi_spike" as never, severity: "high", ts: new Date(NOW - 5 * MIN).toISOString(), px: 100_000, signalSide: "long", verdict: "take", side: "long", kill: 98_500, target: 103_500, reason: "reclaim of the range low", at: new Date(NOW - 2 * MIN).toISOString(), mark: 99_800, ...over });
+  const v = (over: Partial<VerdictRecord> = {}): VerdictRecord => ({ id: "sig-1", coin: "BTC", kind: "oi_spike" as never, severity: "high", ts: new Date(NOW - 5 * MIN).toISOString(), px: 100_000, signalSide: "long", verdict: "take", side: "long", kill: 98_500, target: 103_500, reason: "reclaim of the range low", at: new Date(NOW - 2 * MIN).toISOString(), mark: 99_800, pTarget: 0.55, ...over });
 
   test("only fresh, unseen takes with a kill and a target; oldest first", () => {
     const items = [v({ id: "a", at: new Date(NOW - 3 * MIN).toISOString() }), v({ id: "b", verdict: "watch" }), v({ id: "c", at: new Date(NOW - 60 * MIN).toISOString() }), v({ id: "d", target: null }), v({ id: "e", at: new Date(NOW - 4 * MIN).toISOString() })];
@@ -367,6 +367,24 @@ describe("routine take verdicts become tickets", () => {
     await kv.set(FORCED_KEY, { at: new Date(NOW).toISOString(), coins: { BTC: flowAt("BTC", NOW, { crowd: "long", breaking: true }) } });
     expect((await ticketTakes(d)).length).toBe(1);
     expect(f.sent.length).toBe(1);
+  });
+
+  test("the odds test again at ticket time: a take that does not beat its break-even odds, or has none to test, gets no ticket and is marked seen", async () => {
+    const f = deskFixture();
+    const kv = new MemoryKv(() => NOW);
+    await recordVerdicts(kv, [v({ id: "long-shot", pTarget: 0.2 }), v({ id: "no-p", pTarget: null })], new Date(NOW).toISOString());
+    await kv.set(FORCED_KEY, { at: new Date(NOW).toISOString(), coins: { BTC: flowAt("BTC", NOW) } });
+    const d = { kv, cfg: loopConfig({}), ctx: f.ctx, spend: createSpend(null, () => NOW), inspect: false };
+    const out = await ticketTakes(d);
+    expect(out.find((x) => x.includes("long-shot"))).toMatch(/^take long-shot not ticketed: code: p_target 0\.2 does not beat the break-even odds/);
+    expect(out.find((x) => x.includes("no-p"))).toMatch(/^take no-p not ticketed: code: no p_target/);
+    expect(f.sent).toEqual([]);
+    expect(await ticketTakes(d)).toEqual([]);
+  });
+
+  test("the take's timeframe goes with the entry", () => {
+    expect(takeIntent(v({ timeframe: "4h" }), 100_000).timeframe).toBe("4h");
+    expect(takeIntent(v(), 100_000).timeframe).toBeUndefined();
   });
 
   test("api or rules mode never reads verdicts", async () => {

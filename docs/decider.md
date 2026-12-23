@@ -23,7 +23,8 @@ dayVolumeUsd, change24hPct, premiumPct}}, accounts: [{id, balance, room, floor, 
 carries its annotations, the routine's `read` and its `timingState`. The read's version 2 fields, all optional:
 `consensus {side: long|short|none, evidence}` (what the crowd is positioned for, one line), `againstConsensus`
 (derived from the consensus and the bias when the routine leaves it out) and `pTarget` (0.01 to 0.99, the chance the
-first target is touched before the stop within 72h). Signal verdicts carry the same three (`consensus`,
+first target is touched before the stop within 72h). `setup.timeframe` (15m, 1h, 4h, 1d, 1w or null) is the chart it is
+read and its stop drawn on. Signal verdicts carry the same three (`consensus`,
 `against_consensus`, `p_target` in the ack; src/verdicts/record.ts, records stamped `v: 3`, older ones read with the
 new fields null) plus the trapped-side map at ack time (`forced.breaking`). `p_target` is required on every take and
 watch from version 3.
@@ -42,6 +43,19 @@ prompt." Every rule that decides state, take, watch, pass, a gate or size runs i
   take ("not ticketed: code: ...").
 - The setup gates (src/desk/decider.ts `codeGate`, the rules below up to the take) run before every decider, rules,
   llm or external, so a model answer never meets a setup that failed one.
+- Sitting still is the default (src/principle.ts): one short text, word for word at the top of `prompts/routine.md`,
+  `prompts/setup-decider.md`, `prompts/brief.md`, the API decider and its screener (src/desk/prompt.ts), the MCP
+  instructions and every agent tool description. test/principle.test.ts fails when a copy drifts; edit them together.
+- The odds test (src/desk/edge.ts `oddsGate`): `p_target` has to beat the break-even odds of the trade's own R:R after
+  fees, `1 / (1 + R:R)`, at the firm whose fees cost the most. That is how often a random walk touches the target first,
+  so at or under it the trade is noise. It is a probability test, not an R:R cutoff: 1.8 to 1 passes at any `p_target`
+  over about 0.36, 3 to 1 needs about 0.25, longs and shorts alike. It runs in three places:
+  - at the ack, from the live mark: the take is recorded as a watch, `requested: "take"`, listed under `downgraded` with
+    the figures. A take with no target has no odds to test and is a watch too;
+  - when the desk tickets a take, from the entry that would go in ("not ticketed: code: ...");
+  - in the inbox, for every decider: a hold by `code` with no wake, from the average entry (the mark for a market entry),
+    with the latest read's `pTarget` whatever its age, and once more at the live re-check. A setup whose read has no
+    `pTarget` is not tested; one with no fresh read is held to approve as before.
 - Takes (src/verdicts/ack.ts `takeRules`): a coin cooling down after a stop-out, or a second take on the same coin and
   side within 24h, is recorded as a watch.
 - Triggered timing expires (src/desk/timing.ts): after `timing.triggeredTtl` in radar/config.json (timeframe, default

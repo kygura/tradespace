@@ -4,6 +4,14 @@
 
 import { DEFAULT_SCAN_TIMES, parseTimes } from "./schedule.ts";
 
+/** The chart a setup or a goal's proposal is read on. A setup's stop is measured against this chart's ATR. */
+export const TIMEFRAMES = ["15m", "1h", "4h", "1d", "1w"] as const;
+export type Timeframe = (typeof TIMEFRAMES)[number];
+/** Hours in one candle of each. */
+export const TF_HOURS: Record<Timeframe, number> = { "15m": 0.25, "1h": 1, "4h": 4, "1d": 24, "1w": 168 };
+/** A chart name as written ("1D", "4h") when it is exactly one of them, else null ("1D trend, 4h entry"). */
+export const asTimeframe = (s: string | null | undefined): Timeframe | null => TIMEFRAMES.find((t) => t === s?.trim().toLowerCase()) ?? null;
+
 type Env = Record<string, string | undefined>;
 
 const UNIT_MIN: Record<string, number> = {

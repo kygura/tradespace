@@ -65,6 +65,68 @@ const input = (s: ManualSetup, mid: number, perp: DeciderInput["market"]["perp"]
   guards: { ...DEFAULT_GUARDS, maxFiresPerWindow: 2, windowMin: 360, firesInWindow: 0 } as DeciderInput["guards"],
 });
 
+describe("the odds test in the inbox: p_target against the setup's own break-even odds", () => {
+  const cfg = rulesCfg({});
+  const read = (s: ManualSetup, p: number | undefined, at = NOW) => readSetupWrite(s, { id: "X", ...READ, bias: s.side, ...(p != null ? { p_target: p } : {}) }, { now: at, by: "routine" });
+  const at18 = () => mk({ targets: [101_300] }); // 1.8 to 1 before fees
+  test("a go whose p does not beat the odds holds at the code gate; a likely 1.8 to 1 goes on", () => {
+    expect(codeGate(input(read(at18(), 0.5), 99_450), cfg)).toBeNull();
+    expect(codeGate(input(read(at18(), 0.3), 99_450), cfg)).toMatchObject({ decision: "hold", reason: expect.stringContaining("does not beat the break-even odds") });
+    expect(codeGate(input(read(mk(), 0.2), 99_450), cfg)).toMatchObject({ decision: "hold" }); // 3 to 1, a long shot
+  });
+  test("a short the same way", () => {
+    const short = () => mk({ side: "short", entries: [99_500], stop: 100_500, targets: [97_700] });
+    expect(codeGate(input(read(short(), 0.5), 99_550), cfg)).toBeNull();
+    expect(codeGate(input(read(short(), 0.3), 99_550), cfg)).toMatchObject({ decision: "hold" });
+  });
+  test("a failing p does not pass by going stale; with no p there is nothing to test", () => {
+    const stale = read(at18(), 0.3, NOW - 24 * 3_600_000);
+    expect(freshRead(stale, NOW, cfg.readMaxAgeMin)).toBeNull();
+    expect(codeGate(input(stale, 99_450), cfg)).toMatchObject({ decision: "hold" });
+    expect(codeGate(input(read(at18(), undefined), 99_450), cfg)).toBeNull();
+    expect(codeGate(input(at18(), 99_450), cfg)).toBeNull();
+  });
+  test("a market entry is tested again at the live price: a worse price can lose the odds", () => {
+    const m = read(mk({ order_type: "market", entries: [] }), 0.4);
+    expect(liveRecheck(m, null, 99_500, 1)).toEqual({ ok: true });
+    expect(liveRecheck(m, null, 101_000, 1)).toMatchObject({ ok: false, decision: "hold", reason: expect.stringContaining("break-even") });
+  });
+  test("runInbox holds it, routes nothing and wakes nobody; a better read lets it fire", async () => {
+    const f = fixture();
+    const s = await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "you", taken }));
+    await changeSetup(f.kv, s.id, NOW, (x) => read(x, 0.2));
+    await runInbox(f.deps, f.mids);
+    expect((await runInbox(f.deps, f.mids)).join()).toContain("held by the code decider: p_target 0.2 does not beat");
+    const held = (await readInbox(f.kv)).items[0]!;
+    expect([held.state, held.decision?.decision, held.decision?.by]).toEqual(["armed", "hold", "code"]);
+    expect(f.wakes.filter((w) => w.id.startsWith("setup-hold") || w.id.startsWith("setup-fired"))).toEqual([]);
+    await changeSetup(f.kv, s.id, NOW, (x) => ({ ...read(x, 0.5), decision: null }));
+    expect((await runInbox(f.deps, f.mids)).join()).toContain("fired");
+  });
+});
+
+describe("a setup's timeframe", () => {
+  test("kept on submit, changed and cleared on update, refused when unknown", () => {
+    const s = mk({ timeframe: "1w" });
+    expect(s.timeframe).toBe("1w");
+    expect(mk().timeframe).toBeNull();
+    expect(updateSetup(s, { id: "X", stop: 98_400 }, { now: NOW, by: "you" }).timeframe).toBe("1w");
+    expect(updateSetup(s, { id: "X", timeframe: "4h" }, { now: NOW, by: "you" }).timeframe).toBe("4h");
+    expect(updateSetup(s, { id: "X", timeframe: null }, { now: NOW, by: "you" }).timeframe).toBeNull();
+    expect(() => mk({ timeframe: "3d" })).toThrow();
+  });
+  test("the preview says which ATR it used: a weekly setup's stop fails on weekly noise, one with no timeframe says 1h", async () => {
+    const line = async (over: Record<string, unknown>) => {
+      const f = fixture({ mid: 99_800 });
+      f.deps.ctx.market.candles = async (_c, iv) => bars(99_500, iv === "1w" ? 15_000 : 500);
+      await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN, ...over }, { now: NOW, by: "you", taken }));
+      return (await runInbox(f.deps, f.mids)).join();
+    };
+    expect(await line({ timeframe: "1w" })).toContain("1w ATR 15000");
+    expect(await line({})).toContain("no timeframe given");
+  });
+});
+
 describe("inbox transitions and the read", () => {
   test("a submit is armed, uppercased and waits for its preview", () => {
     const s = mk();

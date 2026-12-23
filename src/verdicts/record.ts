@@ -18,6 +18,7 @@ import { signalSide } from "./grade.ts";
 import { consensusBacked, type CrowdRead } from "../gates.ts";
 import type { Src } from "../provenance.ts";
 import { history } from "../history/turso.ts";
+import { TIMEFRAMES, type Timeframe } from "../timeframe.ts";
 
 export const VERDICT_KEY = "signals:verdicts";
 /** The readings behind each record's crowd read (crowd.src and crowd.proof), one hash field per verdict id, beside the
@@ -52,7 +53,8 @@ export type Consensus = z.infer<typeof ConsensusSchema>;
 
 /** One verdict as the routine sends it. `kill` (the invalidation price) is required for take and watch; a pass may
  * name one. `target` is optional. Version 2 adds `consensus`, `against_consensus` and `p_target` (the probability the
- * target is touched before the kill within 72h), all optional. Unknown fields are refused. */
+ * target is touched before the kill within 72h). `timeframe` is the chart the kill is drawn on: the desk measures the
+ * stop against that chart's ATR. Unknown fields are refused. */
 export const VerdictSchema = z
   .object({
     verdict: z.enum(VERDICTS),
@@ -63,6 +65,7 @@ export const VerdictSchema = z
     consensus: ConsensusSchema.optional(),
     against_consensus: z.boolean().optional(),
     p_target: z.number().min(0.01).max(0.99).optional(),
+    timeframe: z.enum(TIMEFRAMES).optional(),
   })
   .strict()
   .superRefine((v, ctx) => {
@@ -109,6 +112,8 @@ export type VerdictRecord = {
   consensus?: Consensus | null;
   againstConsensus?: boolean | null;
   pTarget?: number | null;
+  /** The chart the kill is drawn on, when the routine named it. */
+  timeframe?: Timeframe;
   /** The trapped-side map for the coin when the verdict was recorded (src/watch/forced.ts): `breaking` true when the
    * side opposite the verdict was trapped and breaking, a forced trigger. Null when there was no map. */
   forced?: { trappedSide: Side | "none"; breaking: boolean } | null;
@@ -119,7 +124,7 @@ export type VerdictRecord = {
    * agreed (null without a map). */
   crowd?: CrowdRead | null;
   consensusBacked?: boolean | null;
-  /** The crowded-side gate at ack time. A take it refused is recorded as a watch, with `requested: "take"`. */
+  /** The take gates at ack time: the crowded side, the repeat and cooldown rules, the odds test. A take it refused is recorded as a watch, with `requested: "take"`. */
   gate?: { ok: boolean; reason: string } | null;
   requested?: Verdict | null;
   /** The crowd's readings (src, proof) are in VERDICT_SRC_KEY, not on the document. */
@@ -151,6 +156,7 @@ export function toRecord(item: QueuedSignal, v: VerdictInput, at: string, mark: 
     v: VERDICT_VERSION, consensus: v.consensus ?? null,
     againstConsensus: rd.gate !== undefined ? (fresh ? crowd!.against : null) : (v.against_consensus ?? againstOf(v.side, v.consensus)),
     pTarget: v.p_target ?? null,
+    ...(v.timeframe ? { timeframe: v.timeframe } : {}),
     forced: forced ? { trappedSide: forced.trappedSide, breaking: forced.trappedSide !== "none" && forced.trappedSide !== v.side && forced.breaking } : null,
     ...(rd.gate !== undefined
       ? { markSrc: rd.markSrc ?? null, crowd, consensusBacked: fresh ? consensusBacked(v.consensus, crowd) : null, gate: rd.gate ? { ok: rd.gate.ok, reason: rd.gate.reason } : null, requested: refused ? "take" : null }

@@ -30,6 +30,7 @@ import { consensusBacked, crowdGate, crowdRead, FORCED_MAX_AGE_DEFAULT_MIN, type
 import type { ForcedFlow } from "../watch/forced.ts";
 import { checkLines, type Unbacked } from "../numbers-check.ts";
 import { edgeOf, nearestRung } from "./edge.ts";
+import { TIMEFRAMES, type Timeframe } from "../timeframe.ts";
 import { ACCOUNT_MODES, modeOf, setMode as setStoredMode, type AccountMode } from "../engine/modes.ts";
 export { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, readInboxIfMoved, SETUP_STATES, SetupError, type SetupState };
 
@@ -109,6 +110,8 @@ export interface ManualSetup {
   entries: number[];
   stop: number;
   targets: number[];
+  /** The chart it is read and its stop drawn on: the stop is measured against that chart's ATR. Null or absent: the 1h. */
+  timeframe?: Timeframe | null;
   /** When the desk asks the decider. Absent: a limit fires when the price reaches its nearest entry, a market at once. */
   trigger: Trigger | null;
   expiresAt: string | null;
@@ -179,6 +182,7 @@ export interface InboxState { at: string | null; accounts: AccountView[]; lastRe
 const price = z.number().finite().positive();
 const line = (max: number) => z.string().trim().min(1).max(max);
 const coin = z.string().trim().min(1).max(20).transform((s) => s.toUpperCase());
+const timeframe = z.enum(TIMEFRAMES).describe("The chart the setup is read and its stop drawn on: the desk measures the stop against this chart's ATR. Left out: the 1h ATR.");
 const accountIds = z.array(z.string().trim().min(1).max(80)).max(10);
 const thesisId = z.string().trim().min(1).max(80).regex(/^[A-Za-z0-9_.:-]+$/, "a ledger thesis id");
 /** A ledger check object (docs/THESIS.md), parsed by the ledger's own parser so the kinds and bounds stay one contract. */
@@ -207,6 +211,8 @@ export const SubmitSchema = z
     entries: z.array(price).max(10).default([]),
     stop: price,
     targets: z.array(price).min(1).max(6),
+    /** The chart the setup is read and its stop drawn on: the stop must clear that chart's ATR. Left out: the 1h ATR. */
+    timeframe: timeframe.optional(),
     accounts: accountIds.default([]),
     trigger: z.object({ op: z.enum(["above", "below"]), level: price }).strict().optional(),
     thesis_id: thesisId.optional(),
@@ -244,6 +250,7 @@ export const UpdateSchema = z
     entries: z.array(price).max(10).optional(),
     stop: price.optional(),
     targets: z.array(price).min(1).max(6).optional(),
+    timeframe: z.union([timeframe, z.null()]).optional(),
     accounts: accountIds.optional(),
     trigger: z.union([z.object({ op: z.enum(["above", "below"]), level: price }).strict(), z.null()]).optional(),
     thesis_id: z.union([thesisId, z.null()]).optional(),
@@ -345,6 +352,7 @@ export function newSetup(raw: unknown, o: { now: number; by: string; taken: Read
     entries: x.entries,
     stop: x.stop,
     targets: x.targets,
+    timeframe: x.timeframe ?? null,
     trigger: x.trigger ?? null,
     expiresAt: iso(o.now + (x.expires_in_hours ?? DEFAULT_TTL_H) * 3_600_000),
     maxRiskPct: x.max_risk_pct ?? null,
@@ -423,6 +431,7 @@ export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: 
     entries: ok.entries,
     stop: ok.stop,
     targets: ok.targets,
+    ...(x.timeframe !== undefined ? { timeframe: x.timeframe } : {}),
     accounts: ok.accounts,
     trigger: ok.trigger ?? null,
     rationale: ok.rationale,

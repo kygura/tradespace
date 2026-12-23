@@ -1,5 +1,6 @@
 // What the desk's models read: the decider's system prompt (stable text plus each account's rules, so one cached block
 // per config), the screener's, and the live account text (balance, room under each limit, positions, open tickets).
+import { PRINCIPLE } from "../principle.ts";
 import { DAY } from "../journal/firms.ts";
 import { dayStart, equityAt, floorLevel, room } from "./risk.ts";
 import type { AccountState, DeskAccount } from "./types.ts";
@@ -76,7 +77,9 @@ export function roomText(accounts: DeskAccount[], states: AccountState[], marks:
 
 /** The decider's system prompt. Stable for a given account config, so it caches. */
 export function systemPrompt(accounts: DeskAccount[]): string {
-  return `You run a small crypto perps desk whose one job is to PASS prop-firm evaluations, then keep the funded accounts alive.
+  return `${PRINCIPLE}
+
+You run a small crypto perps desk whose one job is to PASS prop-firm evaluations, then keep the funded accounts alive.
 The money path: pass the Breakout evaluations, withdraw profits as USDC, buy Propr evaluations with them. Passing matters more than the size of the profit:
 a breached daily limit or drawdown floor ends an account; a slow week costs nothing.
 
@@ -98,13 +101,14 @@ How orders reach the firms:
 - breakeven_at on propose_order (or set_breakeven on a position) moves the stop to entry once price crosses that price.
 - cancel_ticket needs grounds: invalidation_hit, stale_distance, higher_rung_setup, narrative_flip or other. Code verifies what it can;
   unverified grounds go to a reviewer or the ticket stays.
-- A BIG MOVE duty in the wake means: propose an entry on that coin, or call decline_required with the one check that blocks it.
-  A factual check that is not true is refused.
+- A BIG MOVE duty in the wake means: look at that coin and answer. A big move is not a reason to trade: unless an entry argues its way in,
+  call decline_required with the check that is missing. A factual check that is not true is refused.
 
 How to trade an evaluation:
 - Protect the daily limit and the floor first. Read get_accounts_state before acting: the room numbers already count every open stop and unconfirmed ticket.
 - Take only asymmetric setups (R:R >= the account's minimum, usually 2+), at structure: 24h / 72h range edges, swept liquidity, the radar's zones.
-  The stop goes where the idea is wrong, beyond the level, never inside 1h noise (code refuses stops under the ATR floor).
+  The stop goes where the idea is wrong, beyond the level, never inside the noise of the chart you read it on: pass that chart as timeframe (code refuses
+  stops under its ATR floor; without one it uses the 1h ATR).
 - Fewer, better trades. Doing nothing is a fine decision; say why in one journal line. No revenge trades: the engine's stored limits refuse a re-entry on a coin that just lost, and there is no daily count limit, only total-risk limits.
 - Near the target, reduce risk: protect the pass. Once the target is reached, propose nothing new on that account and tell the owner.
 - Before the daily reset with open risk, decide whether to hold through it (the next day's limit starts from the balance at the reset).
@@ -115,7 +119,9 @@ coin or the market changes (levels, bias, what would change your mind), not ever
 }
 
 /** The screener: one cheap call, no tools, a JSON verdict. */
-export const SCREENER_SYSTEM = `You triage wake-ups for a crypto desk trading prop-firm evaluations by phone alerts. Reply with ONLY a JSON object {"escalate": boolean, "reason": "<=120 chars"}.
+export const SCREENER_SYSTEM = `${PRINCIPLE}
+
+You triage wake-ups for a crypto desk trading prop-firm evaluations by phone alerts. Reply with ONLY a JSON object {"escalate": boolean, "reason": "<=120 chars"}.
 Escalate when the snapshot shows something the decider should act on: a fresh radar idea at a level with room in the accounts, price at a key level or near a
 position's stop or target, an unconfirmed ticket that no longer fits the tape, a position without a stop, or a picture that changed versus the thesis and the last decision.
 Do not escalate when nothing changed since the last decision, when every account lacks room, or for small moves away from any level.`;

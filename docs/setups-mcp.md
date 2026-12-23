@@ -60,8 +60,11 @@ went through are dropped; if all are, the entry goes in at market after the live
 
 ## Guards, in code, on every route
 
-- The execution engine's checks and sizing on every account (stop distance against the 1h ATR, limit through the mid,
+- The execution engine's checks and sizing on every account (stop distance against the ATR of the setup's own `timeframe`, or the 1h ATR when it names none, and the
+  preview says so; limit through the mid,
   daily loss and the drawdown floor per account policy); no count or time limits, only total-risk limits.
+- The odds test: a `p_target` that does not beat the break-even odds of the setup's R:R after fees (`edge.breakEven`,
+  `1 / (1 + R:R)`) holds the setup at its trigger (docs/decider.md). A likely 1.8 to 1 passes.
 - `SETUP_MAX_FIRES` setups (default 2) per `SETUP_WINDOW` (default `6h`).
 - `SETUP_MAX_RISK_PCT` and the setup's own `max_risk_pct`: a cap on the risk per account; the engine sizes under it.
 - The read's `size_mult` and the decider's `risk_scale` only shrink risk; nothing raises it above the account policy.

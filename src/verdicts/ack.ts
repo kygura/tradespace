@@ -12,6 +12,7 @@ import { VerdictSchema, levelProblem, liveMarks, readVerdictsVersioned, recordVe
 import { crowdGate, crowdRead, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
 import { src } from "../provenance.ts";
 import { tfEnv } from "../timeframe.ts";
+import { oddsGate } from "../desk/edge.ts";
 
 const SignalId = z.string().min(1).max(120);
 const AckSchema = z
@@ -46,6 +47,14 @@ export function takeRules<G extends { ok: boolean; reason: string }>(g: G, item:
   return g;
 }
 
+/** The odds test on a take, from the live mark: a p_target that does not beat the break-even odds of the take's own R:R
+ * after fees (src/desk/edge.ts), or a take with no target to measure, is a watch. Pure. */
+export function takeOdds<G extends { ok: boolean; reason: string }>(g: G, v: { side: "long" | "short"; kill?: number; target?: number; p_target?: number }, mark: number | null): G {
+  if (mark == null || v.kill == null) return { ...g, ok: false, reason: "no mark or kill: the odds cannot be measured" };
+  const o = oddsGate({ side: v.side, entry: mark, stop: v.kill, target: v.target, p: v.p_target });
+  return o.ok ? g : { ...g, ok: false, reason: o.reason };
+}
+
 /** What an ack answers. Refused (a verdict failed its check): `status` "refused" (HTTP 422), `errors` per id, and
  * nothing acked or recorded. */
 export type AckResult = {
@@ -54,7 +63,7 @@ export type AckResult = {
   unknown: string[];
   reviewedAt: string | null;
   verdicts?: { recorded: string[]; already: string[] };
-  /** Takes the crowded-side gate refused (src/gates.ts): recorded as watch, with code's reason. */
+  /** Takes code refused (the crowded side, a repeat or a cooldown, the odds test): recorded as watch, with the reason. */
   downgraded?: Array<{ id: string; reason: string }>;
   status?: "refused";
   code?: "verdict_refused";
@@ -101,7 +110,8 @@ export async function ackSignalIds(kv: Kv, args: Record<string, unknown>, now: n
         const f = forcedMap?.coins[item.coin];
         // Code decides the crowd, from the map, on every verdict; a take it refuses is recorded as a watch.
         const g0 = crowdGate(item.coin, v.side, f, now, maxAge);
-        const g = v.verdict === "take" && g0.ok ? takeRules(g0, item, v.side, standing) : g0;
+        const g1 = v.verdict === "take" && g0.ok ? takeRules(g0, item, v.side, standing) : g0;
+        const g = v.verdict === "take" && g1.ok ? takeOdds(g1, v, mark) : g1;
         if (v.verdict === "take" && g.ok) standing.push({ id, coin: item.coin, side: v.side });
         const fresh = g.fresh;
         const markSrc = mark != null ? src(`mark (${(markets[item.coin] ?? item.coin).includes(":") ? "metaAndAssetCtxs" : "allMids"})`, "hyperliquid", now, mark) : null;

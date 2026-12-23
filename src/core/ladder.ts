@@ -19,6 +19,7 @@ import { scrub } from "../exec/propr.ts";
 import { settle } from "../http.ts";
 import { hlCandles, hlContexts } from "../sources/hyperliquid.ts";
 import { atr } from "../stats.ts";
+import { TF_HOURS } from "../timeframe.ts";
 import type { TradeCtx } from "./propr.ts";
 import { InputError, parseLadderInput, rungPrices, type LadderInput } from "./risk.ts";
 
@@ -39,7 +40,7 @@ export function accountsArg(v: unknown): string[] | undefined {
 }
 
 /** The intent a ladder input is, with the market facts the checks need (mid, ATR, venue decimals, a release blackout). */
-export function ladderIntent(x: LadderInput, market: { mid: number | null; szDecimals: number; atr1h: number | null; blackout: string | null }, accounts?: string[]): Intent {
+export function ladderIntent(x: LadderInput, market: { mid: number | null; szDecimals: number; atr1h: number | null; atrTf?: number | null; blackout: string | null }, accounts?: string[]): Intent {
   const px = x.rungs?.length ? x.rungs.map((r) => ({ price: r.price, weight: r.weight })) : rungPrices(x.range_low, x.range_high, x.orders, market.szDecimals).map((price) => ({ price, weight: 1 }));
   return {
     coin: x.symbol,
@@ -50,10 +51,11 @@ export function ladderIntent(x: LadderInput, market: { mid: number | null; szDec
     targets: x.targets,
     reason: x.reason,
     setup: AGENT_SETUP,
+    ...(x.timeframe ? { timeframe: x.timeframe } : {}),
     riskCap: x.total_risk_usd != null ? { usd: x.total_risk_usd } : { pct: x.risk_pct! },
     maxLeverage: x.leverage,
     ...(accounts ? { accounts } : {}),
-    market: { ...(market.mid != null ? { mid: market.mid } : {}), ...(market.atr1h != null ? { atr1h: market.atr1h } : {}), szDecimals: market.szDecimals, blackout: market.blackout },
+    market: { ...(market.mid != null ? { mid: market.mid } : {}), ...(market.atr1h != null ? { atr1h: market.atr1h } : {}), ...(market.atrTf != null ? { atrTf: market.atrTf } : {}), szDecimals: market.szDecimals, blackout: market.blackout },
   };
 }
 
@@ -77,10 +79,12 @@ export async function proprLadder(ctx: TradeCtx, raw: Record<string, unknown>): 
   const m = await marketOf(x.symbol, f);
   const refused = (why: string): LadderAnswer => ({ status: "refused", mode: x.dry_run ? "dry_run" : "live", reasons: [why], account: { source: "none", equity: null, balance: null }, market: { symbol: x.symbol, mid: m.mid, sz_decimals: m.szDecimals }, plan: null, accounts: [] });
   if (m.szDecimals == null) return refused(`${x.symbol} is not a Hyperliquid perp`);
-  // 1h ATR for the stop-distance check, best effort: the check refuses itself when it is missing.
-  const bars = await hlCandles(x.symbol, "1h", 49, f, now).catch(() => []);
+  // The ATR for the stop-distance check, 1h and the ladder's own timeframe, best effort: the check refuses itself when
+  // the one it needs is missing.
+  const own = x.timeframe && x.timeframe !== "1h" ? x.timeframe : null;
+  const [bars, tfBars] = await Promise.all([hlCandles(x.symbol, "1h", 49, f, now).catch(() => []), own ? hlCandles(x.symbol, own, 49 * TF_HOURS[own], f, now).catch(() => []) : []]);
   const gate = entryGate(now, calendar(), { coin: x.symbol });
-  const intent = ladderIntent(x, { mid: m.mid, szDecimals: m.szDecimals, atr1h: atr(bars) ?? null, blackout: gate.blackout }, accounts);
+  const intent = ladderIntent(x, { mid: m.mid, szDecimals: m.szDecimals, atr1h: atr(bars) ?? null, atrTf: atr(tfBars) ?? null, blackout: gate.blackout }, accounts);
 
   const outcomes = await runIntent(intent, { ...engineDeps(ctx), origin: { agent: ctx.caller.name } }, { preview: x.dry_run });
   const answer: LadderAnswer = agentResponse(intent, outcomes, { preview: x.dry_run });

@@ -1,5 +1,7 @@
 # Daily trading brief
 
+Flat is the default: having no position needs no justification. Most short-term movement is noise, and a trade, long or short alike, has to argue its way in. Doing nothing is a complete answer. This is about new risk: a position already open is still managed, its stop first.
+
 Prompt for the "Trading brief diario" routine (trig_01EkTdkxmUsuAxPcX8iiLq6i). The routine only reads this file and follows it; to change what it does, edit here.
 
 ## Scope
