@@ -40,6 +40,7 @@ import type { AccountMode, AcceptedDecision, Decision, Intent } from "./types.ts
 import { idBucket } from "../exec/ulid.ts";
 import type { Redecide } from "./redecide.ts";
 import { noteSent } from "./sent.ts";
+import { noteResting, restUntilOf } from "./expiry.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -310,6 +311,16 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
           return finish({ status: "refused", mode, reasons: [`the account's orders could not be read (${msg(e)}): nothing sent`] });
         }
         if (reqs.some((r) => r.orders.some((o) => carried.has(o.intentId)))) return finish({ status: "refused", mode, reasons: ["already sent in this slot: the account carries this trade's order ids"] });
+
+        const until = cur.intent.orderType === "market" ? null : restUntilOf(cur.intent, now);
+        if (until != null) {
+          if (until <= now) return finish({ status: "refused", mode, reasons: ["the plan has expired: nothing sent"] });
+          try {
+            await noteResting(ctx.kv, { accountId: d.accountId, proprId: pid, coin: d.coin, side: d.side, at: now, until, ids: reqs.map((r) => r.orders[0]!.intentId) });
+          } catch (e) {
+            return finish({ status: "refused", mode, reasons: [`its expiry could not be recorded (${msg(e)}): nothing sent`] });
+          }
+        }
 
         if (d.setLeverage > 0) {
           try {

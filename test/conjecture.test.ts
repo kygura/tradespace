@@ -351,6 +351,25 @@ describe("submitting", () => {
 });
 
 describe("resting at the zone", () => {
+  test("a send cut off by a restart: what the engine logged is followed again; what it did not is withdrawn, never sent twice", async () => {
+    for (const logged of [true, false]) {
+      const { k, id } = await rested({ live: true });
+      const sends = k.intents.length;
+      const s = await k.get(id);
+      const at = iso(NOW - 6 * 60_000);
+      await changeSetup(k.kv, id, NOW, (x) => ({ ...x, fired: { at, lines: ["routing"] }, conjecture: { ...x.conjecture!, live: { ...x.conjecture!.live!, accounts: [] } } }));
+      const rec = { accountId: "acc", proprId: "urn:prp-account:x", coin: "BTC", side: "long", at: NOW - 6 * 60_000, until: NOW + 14 * D, ids: ["i1"] };
+      await k.kv.setIfVersion("engine:resting", 0, [rec]);
+      if (logged) await k.kv.setIfVersion("engine:log", await k.kv.version("engine:log"), [{ at: iso(NOW - 5.5 * 60_000), accountId: "acc", coin: "BTC", side: "long", status: "placed", riskUsd: 30, orderIds: ["e1", "s1"], reasons: [] }]);
+      await k.run();
+      const now = await k.get(id);
+      const until = ((await k.kv.getVersioned("engine:resting")).value as Array<{ until: number }>)[0]!.until;
+      expect(k.intents.length).toBe(sends);
+      expect(s.state).toBe("fired");
+      if (logged) expect([now.conjecture!.live!.accounts.map((x) => [x.status, x.orderIds, x.qty]), until]).toEqual([[["resting", ["e1", "s1"], 0.01]], NOW + 14 * D]);
+      else expect([now.state, until, k.pings.join().includes("send interrupted")]).toEqual(["cancelled", NOW, true]);
+    }
+  });
   test("rests before the confirmation, sized from the stop alone, with no take-profit; dry sends nothing", async () => {
     const { k, id } = await rested();
     const s = await k.get(id);

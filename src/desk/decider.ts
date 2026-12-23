@@ -17,7 +17,8 @@
 //             SETUP_DECIDER_TIMEOUT_MS; a failure, a timeout or a bad answer falls back to SETUP_DECIDER_FALLBACK
 //             (hold by default, or rules, or skip). Any provider or service plugs in here.
 //   llm       Claude through the SDK with ANTHROPIC_API_KEY and the prompt in prompts/setup-decider.md (edit it
-//             freely; SETUP_DECIDER_PROMPT names another file). No key, no credits or a bad answer: the rules decide.
+//             freely; SETUP_DECIDER_PROMPT names another file). No key: the rules decide. No credits or a
+//             bad answer: SETUP_DECIDER_FALLBACK too, where hold (the default) keeps a skip or hold of the rules.
 //
 // The routine's research reaches every decider the same way: annotations on the setup (narrative, data, risk), a veto
 // (skip) or a hold, all written to Upstash before the trigger. The routine never sends anything.
@@ -152,13 +153,17 @@ export function rulesDecider(cfg: RulesCfg): Decider {
   };
 }
 
+const fallbackOf = (env: Env): "hold" | "rules" | "skip" => {
+  const fb = env.SETUP_DECIDER_FALLBACK?.trim().toLowerCase();
+  return fb === "rules" || fb === "skip" ? fb : "hold";
+};
+
 export interface ExternalCfg { url: string; token: string | null; timeoutMs: number; fallback: "hold" | "rules" | "skip" }
 
 export function externalCfg(env: Env): ExternalCfg | null {
   const url = env.SETUP_DECIDER_URL?.trim();
   if (!url || !/^https?:\/\//.test(url)) return null;
-  const fb = env.SETUP_DECIDER_FALLBACK?.trim().toLowerCase();
-  return { url, token: env.SETUP_DECIDER_TOKEN?.trim() || null, timeoutMs: numEnv(env, "SETUP_DECIDER_TIMEOUT_MS", 20_000, 1000, 120_000), fallback: fb === "rules" || fb === "skip" ? fb : "hold" };
+  return { url, token: env.SETUP_DECIDER_TOKEN?.trim() || null, timeoutMs: numEnv(env, "SETUP_DECIDER_TIMEOUT_MS", 20_000, 1000, 120_000), fallback: fallbackOf(env) };
 }
 
 /** POSTs the input to his endpoint. Any failure is answered by the fallback, never thrown. */
@@ -230,11 +235,14 @@ export function llmUserText(x: DeciderInput): string {
   return `Decide this setup now. Contract version ${x.version}, time ${x.at}.\n\n${JSON.stringify({ ...x, setup }, null, 1)}`;
 }
 
-/** Claude decides; any failure (no credits, rate limit, refusal, bad JSON, the daily LLM caps) goes to the rules. */
-export function llmDecider(cfg: LlmCfg, rules: Decider, guard: { kv: Kv; env: Env } | null, fetchFn?: Fetch): Decider {
+/** Claude decides. On any failure (no credits, rate limit, refusal, bad JSON, the daily LLM caps) nothing is taken that
+ * Claude did not look at: the rules may still skip or hold, and their take becomes a hold unless `onFail` is "rules". */
+export function llmDecider(cfg: LlmCfg, rules: Decider, guard: { kv: Kv; env: Env } | null, fetchFn?: Fetch, onFail: ExternalCfg["fallback"] = "hold"): Decider {
   const client = new Anthropic({ apiKey: cfg.apiKey, maxRetries: 1, timeout: cfg.timeoutMs, ...(fetchFn ? { fetch: fetchFn } : {}) });
   const fallback = async (x: DeciderInput, why: string): Promise<DeciderOutput> => {
+    if (onFail === "skip") return { decision: "skip", reason: `llm decider unavailable (${why})`.slice(0, 600) };
     const r = await rules.decide(x);
+    if (r.decision === "take" && onFail === "hold") return { decision: "hold", hold_minutes: 15, reason: `llm decider unavailable (${why}); held, not taken` };
     return { ...r, reason: `llm decider unavailable (${why}); rules: ${r.reason}`.slice(0, 600) };
   };
   return {
@@ -285,7 +293,7 @@ export function deciderFromEnv(env: Env, fetchFn?: Fetch, guard?: { kv: Kv; env:
   if (want === "llm") {
     const lc = llmCfg(env);
     if ("error" in lc) return { decider: rules, note: `SETUP_DECIDER=llm but ${lc.error}: using ${rulesNote}` };
-    return { decider: llmDecider(lc, rules, guard ?? null, fetchFn), note: `llm (${lc.model}, prompt ${lc.promptFile}, fallback ${rulesNote})` };
+    return { decider: llmDecider(lc, rules, guard ?? null, fetchFn, fallbackOf(env)), note: `llm (${lc.model}, prompt ${lc.promptFile}, fallback ${fallbackOf(env)}; ${rulesNote})` };
   }
   if (want !== "external") return { decider: rules, note: rulesNote };
   const ec = externalCfg(env);

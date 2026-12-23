@@ -53,7 +53,8 @@ inside a loop is recorded (`errors`, `lastError`) and the loop goes on. A loop b
 
 No account data. 200 while every loop is fresh, 503 when one has not beaten for its `staleSec` (a hung tick) or is in a
 crash backoff. Per loop: `state` (`running`, `standby`, `backoff`, `stopped`), `stale`, `ageSec`, `lastOkAt`, `note` (the
-last tick, the next slot), `lastError`, `errors`, `restarts`, and the lease's holder. A hung tick cannot be killed
+last tick, the next slot), `lastError`, `errors`, `restarts`, and the lease's holder. `failing` names the loops
+whose last three or more ticks all failed; that alone stays 200, since a restart cures no venue outage. A hung tick cannot be killed
 from inside the process (a promise can't be stopped): it shows as stale; restart the service.
 
 ## The desk's owner commands from the phone

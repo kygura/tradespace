@@ -13,6 +13,8 @@
 import { ProposalStore, claimProposal } from "../exec/approvals.ts";
 import { accountLock } from "../exec/lock.ts";
 import { floorQty, roundPx } from "../exec/guards.ts";
+import { expireNow } from "../engine/expiry.ts";
+import { isOrphan, isRouting, loggedFor, ROUTING, whileRouting } from "./routing.ts";
 import { closeRequest, stopsOf, tightenTo, type GuardClient, type StopOrder } from "../guard/propr-guard.ts";
 import { tightRound } from "../guard/upkeep.ts";
 import { readModes } from "../engine/modes.ts";
@@ -155,6 +157,8 @@ export async function runConjectures(d: ConjectureDeps, mids: Record<string, num
       if (!c.live) {
         if (s.state !== "armed" || s.needsPreview) continue;
         if (await arm(d, s, c, mark, fires + placed >= d.maxFires, out)) placed++;
+      } else if (c.live.phase === "resting" && !c.live.accounts.length && isRouting(s)) {
+        if (isOrphan(s, d.ctx.now())) await cutOff(d, s, c.live, out);
       } else if (c.live.phase === "resting") await rest(d, s, c, c.live, mark, out);
       else if (c.live.phase === "open") await open(d, s, c, c.live, mark, out);
     } catch (e) {
@@ -162,6 +166,25 @@ export async function runConjectures(d: ConjectureDeps, mids: Record<string, num
     }
   }
   return out;
+}
+
+/** Its send was cut off by a restart. What the engine logged is taken up again; what it did not log is unknown, so any
+ * order from it is withdrawn at the next expiry sweep (a fill keeps its stop) and the owner is told. */
+async function cutOff(d: ConjectureDeps, s: ManualSetup, live: ConjectureLive, out: string[]): Promise<void> {
+  const now = d.ctx.now();
+  const sent = await loggedFor(d.kv, s);
+  const accounts: LiveAccount[] = [];
+  for (const r of sent) {
+    const base = { accountId: r.accountId, qty: r.riskUsd / Math.abs(live.entry - live.stop), riskUsd: r.riskUsd };
+    if (r.status === "placed") accounts.push({ ...base, status: "resting", orderIds: r.orderIds ?? [] });
+    else if (r.status === "proposed") accounts.push({ ...base, status: "asked", orderIds: [], note: `proposal ${r.proposalId ?? ""}` });
+    else if (r.status === "ticketed") accounts.push({ ...base, status: "asked", orderIds: [], note: `ticket ${r.ticketId ?? ""}` });
+  }
+  await expireNow(d.kv, { coin: s.coin, side: s.side, since: Date.parse(s.fired!.at), ...(accounts.length ? { except: accounts.map((a) => a.accountId) } : {}) }, now);
+  const what = accounts.length ? `sent before the restart: ${accounts.map((a) => `${a.accountId} ${a.status}`).join(", ")}` : "a restart cut its send off and nothing was logged: any order from it is being withdrawn";
+  if (!(await commit(d, s, (x) => ({ ...(accounts.length ? withLive(x, { ...live, accounts }) : end(x, "cancelled", live)), fired: { at: x.fired!.at, lines: [what] } }), what))) return;
+  if (!accounts.length) await d.ping(`conjecture-cut-${s.id}`, `${s.coin} ${s.side}: send interrupted`, `Conjecture ${s.id} was being sent when the server restarted. Any resting order is withdrawn; check ${s.coin} at the firm for a fill.`, s.coin);
+  out.push(`conjecture ${s.id}: ${what}`);
 }
 
 /** An armed conjecture: read everything again, then rest its order or say what it waits for. True when an order went out. */
@@ -197,10 +220,10 @@ async function arm(d: ConjectureDeps, s: ManualSetup, c: Conjecture, mark: numbe
   // Marked before anything goes out, so a restart never sends it twice.
   const live: ConjectureLive = { phase: "resting", since: iso(now), stopSince: iso(now), entry, stop: s.stop, moves: 0, accounts: [], pings: [] };
   const zone = u.act === "move" ? { zone: { ...c.zone, px: u.entry, asOf: u.zoneAsOf } } : {};
-  const marked = await commit(d, s, (x) => ({ ...withLive(x, live, { ...zone, entry }), entries: [entry], state: "fired", fired: { at: iso(now), lines: ["routing"] } }), `resting a limit at ${r2(entry)}, stop ${s.stop}`);
+  const marked = await commit(d, s, (x) => ({ ...withLive(x, live, { ...zone, entry }), entries: [entry], state: "fired", fired: { at: iso(now), lines: [ROUTING] } }), `resting a limit at ${r2(entry)}, stop ${s.stop}`);
   if (!marked) return false;
   const oin = order(marked, c, entry, now, { stop: s.stop, why: c.rest ? `rests at ${c.zone.id}` : "confirmed, rests at the retest", salt: "c0", ...(d.maxRiskPct != null ? { riskCap: { pct: d.maxRiskPct } } : {}) });
-  const text = await proposeOpen(d.ctx, oin).catch((e) => `routing failed: ${(e as Error).message}`);
+  const text = await whileRouting(s.id, () => proposeOpen(d.ctx, oin)).catch((e) => `routing failed: ${(e as Error).message}`);
   const { accounts, no } = accountsFrom(oin.outcomes, oin.sentOrders);
   const lines = text.split("\n").slice(0, 10);
   if (!accounts.length) {

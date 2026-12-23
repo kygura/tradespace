@@ -3,6 +3,7 @@
 import { estimateDayStart, firmLeverage } from "../exec/execute.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
 import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, scrub, proprFigures } from "../exec/propr.ts";
+import { reduces } from "../exec/match.ts";
 import type { Fetch } from "../http.ts";
 import type { GateStamp, ProprLive, Trade } from "./engine.ts";
 import { newId } from "./util.ts";
@@ -50,7 +51,7 @@ export function toLivePositions(pos: Array<Record<string, unknown>>, orders: Arr
       const qty = Math.abs(n(p.quantity) ?? 0);
       const side = p.positionSide === "short" ? "short" : "long";
       const coin = String(p.base || p.asset || "?").toUpperCase();
-      const mine = live.filter((o) => (o.positionId && o.positionId === p.positionId) || (String(o.base ?? o.asset).toUpperCase() === coin && o.positionSide === side));
+      const mine = live.filter((o) => reduces(o, { coin, side, positionId: p.positionId }));
       const trig = (types: string[]) => mine.filter((o) => types.includes(String(o.type))).map((o) => ({ px: n(o.triggerPrice) ?? n(o.price), qty: Math.abs(n(o.quantity) ?? 0) })).filter((x): x is { px: number; qty: number } => x.px != null);
       const stops = trig(["stop_market", "stop_limit"]);
       const tps = trig(["take_profit_market", "take_profit_limit"]);

@@ -3,6 +3,8 @@
 // writes at most once per UTC day (History.daily). One row per key per day, the value as the store holds it:
 //   journal, journal:meta, guard:propr, desk:settings, desk:frame:htf, desk:frame:ltf    plain values
 //   desk:inbox, goal:index, goal:d:<id>, thesis:index, thesis:s:<subject>, signals:verdicts   versioned (the value)
+//   desk:modes, engine:log, engine:resting, propr:proposals                              versioned
+//   desk:inbox:state, desk:roster, desk:state:<account>, guard:upkeep, journal:cooldown, agent:keys   plain
 //   desk:setups                                                                          a list, newest first
 // Every goal:d:<id> named in goal:index and every thesis:s:<subject> named in thesis:index goes too. A key the store
 // does not hold is skipped. signals:verdicts is the slim document; the verdicts table keeps every record whole.
@@ -31,6 +33,16 @@ export const DOC_KEYS: ReadonlyArray<{ key: string; kind: DocKind }> = [
   { key: GOAL_INDEX_KEY, kind: "versioned" },
   { key: THESIS_INDEX_KEY, kind: "versioned" },
   { key: VERDICT_KEY, kind: "versioned" },
+  // The desk's own switches and records. Named here, not imported, for the same reason as guard:propr.
+  { key: "desk:modes", kind: "versioned" },
+  { key: "engine:log", kind: "versioned" },
+  { key: "engine:resting", kind: "versioned" },
+  { key: "propr:proposals", kind: "versioned" },
+  { key: "desk:inbox:state", kind: "plain" },
+  { key: "desk:roster", kind: "plain" },
+  { key: "guard:upkeep", kind: "plain" },
+  { key: "journal:cooldown", kind: "plain" },
+  { key: "agent:keys", kind: "plain" }, // hashes of random keys: a copy signs nobody in
 ];
 
 /** The meta row that gates the snapshot to once a UTC day. */
@@ -41,6 +53,7 @@ export const DOCS_DAILY_KEY = "docs";
 export function docKind(key: string): DocKind | null {
   const fixed = DOC_KEYS.find((d) => d.key === key);
   if (fixed) return fixed.kind;
+  if (key.startsWith("desk:state:")) return "plain";
   if (key.startsWith("goal:d:") || key.startsWith("thesis:s:")) return "versioned";
   return null;
 }
@@ -55,12 +68,15 @@ export async function readDoc(kv: Kv, key: string, kind: DocKind): Promise<unkno
   return (await kv.get(key)) ?? null;
 }
 
-/** Every key a snapshot takes now: the fixed ones, the goals goal:index names and the subjects thesis:index names. */
+/** Every key a snapshot takes now: the fixed ones, the goals goal:index names, the subjects thesis:index names
+ * and the ledger of every account on the roster. */
 export async function docKeys(kv: Kv): Promise<Array<{ key: string; kind: DocKind; value?: unknown }>> {
   const out: Array<{ key: string; kind: DocKind; value?: unknown }> = [];
   for (const d of DOC_KEYS) out.push({ ...d, value: await readDoc(kv, d.key, d.kind) });
   const goals = (out.find((d) => d.key === GOAL_INDEX_KEY)?.value as { goals?: Array<{ id?: unknown }> } | null)?.goals;
   if (Array.isArray(goals)) for (const g of goals) if (typeof g?.id === "string" && g.id) out.push({ key: goalKey(g.id), kind: "versioned" });
+  const accounts = (out.find((d) => d.key === "desk:roster")?.value as { accounts?: Array<{ id?: unknown }> } | null)?.accounts;
+  if (Array.isArray(accounts)) for (const a of accounts) if (typeof a?.id === "string" && a.id) out.push({ key: `desk:state:${a.id}`, kind: "plain" });
   const subjects = (out.find((d) => d.key === THESIS_INDEX_KEY)?.value as { subjects?: Record<string, unknown> } | null)?.subjects;
   if (subjects && typeof subjects === "object") for (const id of Object.keys(subjects)) out.push({ key: `thesis:s:${id}`, kind: "versioned" });
   return out;

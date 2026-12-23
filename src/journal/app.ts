@@ -7,6 +7,7 @@
 //
 // No timers: the Propr read (every 5 minutes at most, JOURNAL_PROPR_SYNC) and the regime read (hourly) run when the page
 // asks for its state and they're due, and their results are kept in the store, so a cold instance starts from the last read.
+import { LoginLimit } from "./login-limit.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { readDeskBalances } from "../desk/balances.ts";
 import { accountsSource, publicAccounts, type AccountsRead } from "../desk/accounts.ts";
@@ -91,6 +92,8 @@ import { appPassword } from "../app-password.ts";
 
 type Env = Record<string, string | undefined>;
 export type AppDeps = {
+  /** Wrong passwords, shared with the server's other password checks. */
+  logins?: LoginLimit;
   env: Env;
   journal: Journal;
   /** Stand-ins for tests. */
@@ -199,6 +202,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const branches = new Branches(journal.kv);
   const WAIT = deps.waitMs ?? 8000;
   const PASSWORD = appPassword(env);
+  const logins = deps.logins ?? new LoginLimit();
   /** Other sites that serve this page and send its writes here (comma-separated origins, e.g. the Vercel site). */
   const APP_ORIGINS = (env.APP_ORIGINS ?? "")
     .split(",")
@@ -500,7 +504,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     const h = req.headers.get("authorization") ?? "";
     if (!h.startsWith("Basic ")) return false;
     const pass = Buffer.from(h.slice(6), "base64").toString("utf8").split(":").slice(1).join(":");
-    return safeEqual(pass, PASSWORD);
+    return logins.check(req, () => safeEqual(pass, PASSWORD));
   }
 
   /** The owner: signed in with the desk password. With no password set there is no owner, so nothing owner-only runs;
@@ -516,7 +520,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (!sameOrigin(req)) return bad("Cross-origin sign-in refused", 403);
       if (!PASSWORD) return json({ authed: true });
       const b = (await req.json().catch(() => ({}))) as { password?: unknown };
-      if (!safeEqual(String(b.password ?? ""), PASSWORD)) {
+      if (logins.blocked(req)) return bad("Too many wrong passwords. Try again in 15 minutes.", 429);
+      if (!logins.check(req, () => safeEqual(String(b.password ?? ""), PASSWORD))) {
         await new Promise((r) => setTimeout(r, 800));
         return bad("Wrong password", 401);
       }
@@ -1550,6 +1555,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (!authed(req) && !PUBLIC_API.has(path)) return bad("Sign in", 401);
       const extra = deps.server?.ownerRoutes;
       if (extra && path.startsWith(extra.prefix)) {
+        if (req.method !== "GET" && !sameOrigin(req)) return bad("Cross-origin write refused", 403);
         if (!owner(req)) return bad("Only your signed-in session can use the desk's commands (set APP_PASSWORD).", 403);
         const r = await extra.handle(req, path);
         if (r) return r;

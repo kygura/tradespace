@@ -203,11 +203,13 @@ describe("llm decider", () => {
     const r = await d.decide(input(mk(), 99_450));
     expect([r.decision, r.hold_minutes]).toEqual(["hold", 5]);
   });
-  test("an API error falls back to the rules", async () => {
-    const d = llmDecider(cfg, rulesDecider(rulesCfg({})), null, reply({ type: "error", error: { type: "invalid_request_error", message: "credit balance is too low" } }, 400));
-    const r = await d.decide(input(mk(), 99_450));
-    expect(r.decision).toBe("take");
+  test("an API error takes nothing unless the owner lets the rules decide", async () => {
+    const down = reply({ type: "error", error: { type: "invalid_request_error", message: "credit balance is too low" } }, 400);
+    const r = await llmDecider(cfg, rulesDecider(rulesCfg({})), null, down).decide(input(mk(), 99_450));
+    expect(r.decision).toBe("hold");
     expect(r.reason).toContain("llm decider unavailable");
+    expect((await llmDecider(cfg, rulesDecider(rulesCfg({})), null, down, "rules").decide(input(mk(), 99_450))).decision).toBe("take");
+    expect((await llmDecider(cfg, rulesDecider(rulesCfg({})), null, down, "skip").decide(input(mk(), 99_450))).decision).toBe("skip");
   });
   test("bad JSON falls back to the rules", async () => {
     const d = llmDecider(cfg, rulesDecider(rulesCfg({})), null, reply(msg("not json")));
@@ -373,6 +375,61 @@ describe("runInbox", () => {
     await runInbox(g.deps, g.mids);
     await runInbox(g.deps, g.mids);
     expect(g.wakes.filter((w) => w.detail.type === "setup_review")).toHaveLength(0);
+  });
+});
+
+describe("who can send, and how often", () => {
+  test("one pass never fires more setups than the limit", async () => {
+    const f = fixture();
+    f.deps.cfg = { ...f.deps.cfg, maxFires: 1 };
+    // Two live plans on one side need the second to be submitted by hand into the store.
+    const a = mk(), b = { ...mk(), id: "SECOND" };
+    await f.kv.setIfVersion("desk:inbox", 0, { items: [a, b].map((s) => ({ ...s, needsPreview: false })), updatedAt: iso(NOW) });
+    await runInbox(f.deps, f.mids);
+    expect((await readInbox(f.kv)).items.filter((x) => x.state === "fired")).toHaveLength(1);
+  });
+  test("a send cut off by a restart is settled from the engine's log, or said to be unknown; never sent again", async () => {
+    for (const logged of [true, false]) {
+      const f = fixture();
+      const at = iso(NOW - 6 * 60_000);
+      await f.kv.setIfVersion("desk:inbox", 0, { items: [{ ...mk(), state: "fired", fired: { at, lines: ["routing"] } }], updatedAt: iso(NOW) });
+      if (logged) await f.kv.setIfVersion("engine:log", 0, [{ at: iso(NOW - 5.5 * 60_000), accountId: "propr-10k", coin: "BTC", side: "long", status: "placed", reasons: ["2 orders"] }]);
+      await runInbox(f.deps, f.mids);
+      const s = (await readInbox(f.kv)).items[0]!;
+      expect(s.state).toBe("fired");
+      expect(s.fired!.lines.join()).toContain(logged ? "propr-10k: placed" : "a restart cut the send off");
+      expect([f.sent.length, f.wakes.filter((w) => w.id.startsWith("setup-cut-")).length]).toEqual([0, 1]);
+    }
+  });
+  test("new levels clear the read; a note does not", () => {
+    const s = readSetupWrite(mk(), { id: "x", ...READ }, { now: NOW, by: "routine" });
+    expect(updateSetup(s, { id: "x", stop: 98_000 }, { now: NOW, by: "you" }).read).toBeNull();
+    expect(updateSetup(s, { id: "x", rationale: "same trade, better words" }, { now: NOW, by: "you" }).read).not.toBeNull();
+  });
+  test("a read by the key that armed the setup does not unlock auto; another key's does", async () => {
+    for (const reader of ["k1", "k2"]) {
+      const f = fixture();
+      const s = await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "claude-ai", key: "k1", taken }));
+      await setMode(f.kv, NOW, "propr-10k", "auto");
+      await changeSetup(f.kv, s.id, NOW, (x) => readSetupWrite(x, { id: s.id, ...READ }, { now: NOW, by: "claude-ai", key: reader }));
+      await runInbox(f.deps, f.mids);
+      await runInbox(f.deps, f.mids);
+      expect([reader, f.sent.length]).toEqual([reader, reader === "k1" ? 0 : 1]);
+    }
+  });
+  test("an agent's setup never retires the owner's, and a logged one never retires an armed one", async () => {
+    const add = async (first: [string, boolean], second: [string, boolean]) => {
+      const kv = new MemoryKv();
+      const submit = SETUP_TOOLS.find((t) => t.name === "setup_submit")!;
+      for (const [keyId, arm] of [first, second]) await submit.run({ ...PLAN, arm }, { env: {}, kv, journal: null as never, caller: { keyId, name: keyId }, now: () => NOW });
+      const [b, a] = (await readInbox(kv)).items;
+      return [a!.state, b!.state];
+    };
+    expect(await add(["owner", true], ["k1", true])).toEqual(["armed", "armed"]);
+    expect(await add(["owner", false], ["k1", true])).toEqual(["logged", "armed"]);
+    expect(await add(["k1", true], ["k2", false])).toEqual(["armed", "logged"]);
+    expect(await add(["k1", true], ["owner", true])).toEqual(["cancelled", "armed"]);
+    expect(await add(["k1", true], ["k2", true])).toEqual(["cancelled", "armed"]);
   });
 });
 

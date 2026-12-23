@@ -13,9 +13,10 @@ import { modeOf, readModes } from "../engine/modes.ts";
 import { isEngineId } from "../engine/orders.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
 import { firmLeverage, readAccount, simulatedAccount } from "../exec/execute.ts";
+import { actsOn, coinOf, isEntry, isOpen, reduces, restingGroups } from "../exec/match.ts";
 import { floorQty } from "../exec/guards.ts";
 import { accountLock, LockBusy } from "../exec/lock.ts";
-import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
+import { ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import type { AccountSnapshot } from "../exec/types.ts";
 import { AGENT_ID_BUCKET_MS, AGENT_TAG, idBucket, isAgentId, isLadderId, ulid } from "../exec/ulid.ts";
 import { fetchDeskSettings, mergeSettings } from "../feed.ts";
@@ -67,19 +68,6 @@ const n = (x: unknown): number | null => {
   const v = typeof x === "string" ? Number(x) : typeof x === "number" ? x : NaN;
   return Number.isFinite(v) ? v : null;
 };
-const isOpen = (o: Record<string, unknown>) => OPEN_ORDER_STATUSES.includes(String(o.status));
-const isEntry = (o: Record<string, unknown>) => (o.type === "market" || o.type === "limit") && o.reduceOnly !== true;
-const coinOf = (o: Record<string, unknown>) => String(o.base ?? o.asset ?? "").toUpperCase();
-/** The side of the position an order opens or reduces. The stop of a short opened by hand does not come back from Propr
- * with `positionSide: "short"`, so a reduce-only order goes by what it can close: a buy closes a short. */
-const actsOn = (o: Record<string, unknown>): "long" | "short" => {
-  const side = String(o.side).toLowerCase();
-  if (o.reduceOnly === true && (side === "buy" || side === "sell")) return side === "buy" ? "short" : "long";
-  return o.positionSide === "short" ? "short" : "long";
-};
-/** Whether an order reduces this position: by Propr's position id, else by coin and side. */
-const reduces = (o: Record<string, unknown>, p: { coin: string; side: string; positionId?: string }) =>
-  o.reduceOnly === true && ((!!o.positionId && o.positionId === p.positionId) || (coinOf(o) === String(p.coin).toUpperCase() && actsOn(o) === p.side));
 
 // ---------- ids ----------
 
@@ -226,7 +214,7 @@ function openRisk(s: AccountSnapshot): number {
  * bracket whose own entry still rests belongs to that entry; any other reduce-only order to the position it reduces. */
 export function openOrders(s: Pick<Snapshot, "positions" | "orders">): FirmOrder[] {
   const live = s.orders.filter(isOpen);
-  const entryGroups = new Set(live.filter((o) => isEntry(o) && o.orderGroupId).map((o) => o.orderGroupId));
+  const entryGroups = restingGroups(live);
   return live.map((o) => {
     const coin = coinOf(o);
     const type = String(o.type);
@@ -451,7 +439,8 @@ async function cancel(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string,
   return { status: failed.length ? "partial" : "cancelled", cancelled: done, failed, kept: kept.map(orderView) };
 }
 
-/** Close a position at market, reduce-only, then pull its leftover stops and targets. Dry run by default. */
+/** Close a position at market, reduce-only. Entries still resting on its coin and side go first (filling after the close
+ * they would open a new position), its leftover stops and targets last. Dry run by default. */
 export async function proprClose(ctx: TradeCtx, b: Record<string, unknown>) {
   const symbol = sym(b.symbol);
   const side = b.side === "long" || b.side === "short" ? b.side : null;
@@ -464,11 +453,26 @@ export async function proprClose(ctx: TradeCtx, b: Record<string, unknown>) {
 
 async function close(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, side: "long" | "short" | null, dry: boolean) {
   const now = ctx.now?.() ?? Date.now();
-  const s = await snapshot(ctx, conn, now, a.proprAccountId!);
+  let s = await snapshot(ctx, conn, now, a.proprAccountId!);
   const pos = s.positions.filter((p) => p.coin === symbol && (!side || p.side === side));
   if (!pos.length) throw new InputError(`no open ${symbol}${side ? ` ${side}` : ""} position`);
   if (pos.length > 1) throw new InputError(`${symbol} has a long and a short open: give side`);
-  const p = pos[0]!;
+  let p = pos[0]!;
+  const entriesOf = (x: Snapshot) => x.orders.filter((o) => isOpen(o) && isEntry(o) && coinOf(o) === symbol && actsOn(o) === p.side);
+  const pulled: string[] = [];
+  const entryErrors: Array<{ order_id: unknown; error: string }> = [];
+  const resting = entriesOf(s);
+  if (!dry && resting.length) {
+    for (const o of resting) {
+      const r = await settle(conn.client!.cancelOrder(s.accountId!, String(o.orderId)));
+      if (!r.ok) entryErrors.push({ order_id: o.orderId, error: scrub(r.error) });
+      else if (r.value) pulled.push(String(o.orderId));
+    }
+    // One may have filled before its cancel landed: close what is held now. Unreadable: the first read still closes it.
+    const again = await settle(snapshot(ctx, conn, now, a.proprAccountId!));
+    const held = again.ok ? again.value.positions.find((x) => x.coin === symbol && x.side === p.side) : undefined;
+    if (again.ok && held) [s, p] = [again.value, held];
+  }
   const close: ProprOrderRequest = {
     accountId: s.accountId!,
     intentId: agentId(idBucket(now, AGENT_ID_BUCKET_MS), `${s.accountId}:close:${symbol}:${p.side}`, 0, "close"),
@@ -487,17 +491,24 @@ async function close(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, 
   };
   const why = orderTypeReasons([close]);
   if (why.length) throw new Refused(why.join("; "));
-  if (dry) return { status: "dry_run", position: p, request: close };
+  if (dry) return { status: "dry_run", position: p, request: close, would_cancel_entries: resting.map(orderView) };
   const out = (await submitReduce(conn.client!, s.accountId!, { orders: [close] })).rows;
   const st = String(out[0]?.status ?? "");
-  const leftovers = s.orders.filter((o) => isOpen(o) && reduces(o, p));
+  // Propr can accept the close before it reports the fill, so anything but "filled" is settled by reading the account.
+  const after = await settle(snapshot(ctx, conn, now, a.proprAccountId!));
+  if (after.ok) s = after.value;
+  const gone = after.ok ? !s.positions.some((x) => x.coin === symbol && x.side === p.side) : st === "filled";
+  // The bracket of an entry that is still working stays: it is that entry's only stop.
+  const groups = restingGroups(s.orders);
+  const leftovers = s.orders.filter((o) => isOpen(o) && reduces(o, p) && !groups.has(o.orderGroupId));
   const cancelled: string[] = [];
-  if (st === "filled")
+  if (st === "filled" || gone)
     for (const o of leftovers) {
       const r = await settle(conn.client!.cancelOrder(s.accountId!, String(o.orderId)));
       if (r.ok) cancelled.push(String(o.orderId));
     }
-  return { status: st === "filled" ? "closed" : st || "sent", order_id: out[0]?.orderId ?? null, position: p, leftover_orders_cancelled: cancelled };
+  const working = entriesOf(s).map((o) => String(o.orderId));
+  return { status: st === "filled" || gone ? "closed" : st || "sent", order_id: out[0]?.orderId ?? null, position: p, entries_cancelled: pulled, leftover_orders_cancelled: cancelled, ...(entryErrors.length ? { entry_cancels_failed: entryErrors } : {}), ...(working.length ? { entries_still_working: working } : {}) };
 }
 
 // ---------- session end ----------

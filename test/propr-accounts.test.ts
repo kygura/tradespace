@@ -133,6 +133,16 @@ describe("cancel and close with two active Propr accounts", () => {
     expect(net.orderPosts().map((s) => s.body.orders[0].accountId)).toEqual([A]);
   });
 
+  test("a close pulls the rungs still resting first, then everything left on the coin", async () => {
+    const rung = (id: string, g: string) => ({ ...entry(id, "ETH"), price: "2980", orderGroupId: g });
+    const net = twoAccounts({ attempts: [A], orders: { [A]: [stop("S1", "ETH"), rung("E2", "G2"), { ...stop("S2", "ETH"), orderGroupId: "G2" }, entry("EB", "BTC")] }, positions: { [A]: [position("ETH")] } });
+    const r = (await proprClose(ctxOf(net), { symbol: "ETH", account: DA, dry_run: false })) as Record<string, any>;
+    expect([r.status, r.entries_cancelled, r.leftover_orders_cancelled]).toEqual(["closed", ["E2"], ["S1", "S2"]]);
+    const order = net.sent.filter((s) => s.method === "POST").map((s) => decodeURIComponent(s.url).split("/").slice(-2).join("/"));
+    expect(order[0]).toBe("E2/cancel");
+    expect(net.orders[A]!.filter((o) => o.status === "open").map((o) => o.orderId)).toEqual(["EB"]);
+  });
+
   test("an unknown, inactive or breached account is refused with the reason and the choices", async () => {
     const net = twoAccounts();
     const unknown = await refusal(proprCancel(ctxOf(net), { symbol: "BTC", account: "propr-zzzz9999", dry_run: false }));

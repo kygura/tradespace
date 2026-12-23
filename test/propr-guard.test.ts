@@ -156,7 +156,7 @@ describe("guardTick with a memo (the store spared)", () => {
     orders: async () => [{ orderId: "s1", base: "BTC", positionSide: "long", positionId: "p1", type: "stop_market", triggerPrice: "49700", quantity: "0.3", reduceOnly: true, status: "open" }],
     trades: async () => [],
     cancelOrder: async (_a: string, id: string) => (calls.push(`cancel ${id}`), true),
-    createOrders: async (_a: string, b: { orders: Array<{ side: string }> }) => (calls.push(`close ${b.orders[0]!.side}`), []),
+    createOrders: async (_a: string, b: { orders: Array<{ side: string }> }) => (calls.push(`close ${b.orders[0]!.side}`), b.orders.map((o) => ({ ...o, orderId: "c1", status: "filled" }))),
   });
   /** Every store command the guard sends, as "get key" / "set key". */
   const counted = (kv: MemoryKv, log: string[]) =>
