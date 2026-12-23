@@ -152,7 +152,7 @@ moves as medium, 13 wakes (4 in quiet hours) within 65 minutes. A routine that n
 
 The API, in the desk app: `GET /api/v1/signals?unreviewed=1&limit=50` (newest first; `brief=1` without payloads) and
 `POST /api/v1/signals/ack` `{"ids": [...]}` (answers `acked`, `already` and `unknown`; idempotent), for a `tsk_` key
-with `journal:read` / `journal:write` or `THESIS_AGENT_KEY`. The desk's session has the same at `/api/signals` and
+with `journal:read` / `journal:write` or `AGENT_KEY`. The desk's session has the same at `/api/signals` and
 `/api/signals/ack`; the Today page lists the queue, unreviewed first.
 
 ## Verdicts
@@ -163,7 +163,7 @@ ack: `{"ids": [...], "verdicts": {"<id>": {"verdict", "side", "kill", "target"?,
 fields refused). Before anything is written, code reads the live Hyperliquid mark (`allMids`, or `metaAndAssetCtxs`
 for a HIP-3 dex) and refuses a kill that is not below the mark for a long or above it for a short, a target on the
 wrong side, an id not in the queue, or a level with no mark: 422 `verdict_refused` with `errors` per id, and nothing
-acked or recorded. `THESIS_AGENT_KEY` writes verdicts this way only; it cannot read them back except as the `verdict`
+acked or recorded. `AGENT_KEY` writes verdicts this way only; it cannot read them back except as the `verdict`
 tag on queue items.
 
 ```
@@ -440,7 +440,7 @@ sector is a basket of coins read as one composite, which is how rotation into pr
   id `sector|<id>|<stage>|<since>`), silent when the sector queued one within `12h` or returns to the stage it left
   within `24h` (`SECTORS` in `sectors.ts`). The stage state sits in the same SQLite file and is written only once the
   items are queued.
-- **Read**: `GET /api/sectors` (signed in), `GET /api/v1/sectors` and the MCP tool `sectors_read` (THESIS_AGENT_KEY
+- **Read**: `GET /api/sectors` (signed in), `GET /api/v1/sectors` and the MCP tool `sectors_read` (AGENT_KEY
   too), computed at read time as of the latest run, with `committed` per sector and `stale` past `3h`. Where the watch
   does not run they answer that the rows live on the watch's server.
 

@@ -38,7 +38,8 @@ const coinOf = (a: Record<string, unknown>) => {
   return coin;
 };
 
-/** The routine's env key (THESIS_AGENT_KEY): its submits are logged, not armed, unless SETUP_ROUTINE_ARMS=1. */
+/** The routine's env key (AGENT_KEY). The id keeps the key's old name on purpose: setups on file carry it (armKey), and
+ * a new id would let the routine's own read unlock a setup it armed itself (readUnlocks). Its submits are logged, not armed, unless SETUP_ROUTINE_ARMS=1. */
 export const ROUTINE_KEY_ID = "env:THESIS_AGENT_KEY";
 /** The caller id the desk page's signed-in session uses (src/journal/app.ts); no API key can carry it. */
 export const OWNER = "owner";

@@ -115,7 +115,7 @@ describe("approval queue (pure)", () => {
 
 describe("desk: approve, reject, switch mode (owner session only)", () => {
   /** `mid`: the Hyperliquid price at approval time (the ladder was proposed at 90,000). */
-  async function setup(env: Record<string, string> = { ...LIVE, APP_PASSWORD: PASSWORD, THESIS_AGENT_KEY: AGENT_KEY }, laterMid?: string) {
+  async function setup(env: Record<string, string> = { ...LIVE, APP_PASSWORD: PASSWORD, AGENT_KEY: AGENT_KEY }, laterMid?: string) {
     const kv = new MemoryKv();
     const net = fakeNet();
     const live = net;
@@ -182,7 +182,7 @@ describe("desk: approve, reject, switch mode (owner session only)", () => {
     expect(again.live.posts).toHaveLength(0);
   });
 
-  test("THESIS_AGENT_KEY can neither approve nor switch the mode; with no desk password nobody can", async () => {
+  test("AGENT_KEY can neither approve nor switch the mode; with no desk password nobody can", async () => {
     const { live, call, id } = await setup();
     const bearer = `Bearer ${AGENT_KEY}`;
     expect((await call(`/api/propr/proposals/${id}/approve`, { method: "POST", auth: bearer })).status).toBe(401);

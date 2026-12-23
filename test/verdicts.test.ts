@@ -422,7 +422,7 @@ describe("GET /api/v1/verdicts and the operator mirror", () => {
     await kv.set(FORCED_KEY, { at: ts, coins: { ETH: flowAt("ETH", t0) } });
     await ackSignalIds(kv, { ids: [sid("ETH", ts)], verdicts: { [sid("ETH", ts)]: { verdict: "take", side: "long", kill: 95, target: 110, reason: "flush", p_target: 0.6, crowd: { stance: "none", why: "nobody is leaning on either side" } } } }, t0, { fetch: f });
     const candles = async (coin: string) => (coin === "BTC" ? btc : coin === "ETH" ? eth : flat(100));
-    const app = createApp({ env: { THESIS_AGENT_KEY: ENV_KEY }, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW, fetch: f }, verdictCandles: candles });
+    const app = createApp({ env: { AGENT_KEY: ENV_KEY }, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW, fetch: f }, verdictCandles: candles });
     const call = (path: string, key?: string, init: { method?: string; json?: unknown } = {}) =>
       app(new Request(`https://desk.example${path}`, { method: init.method ?? "GET", headers: key ? { authorization: `Bearer ${key}` } : {}, body: init.json === undefined ? undefined : JSON.stringify(init.json) }));
     return { kv, call, readKey, candles };
@@ -442,7 +442,7 @@ describe("GET /api/v1/verdicts and the operator mirror", () => {
     expect(r.summary!.byKind.map((x) => [x.group, x.n, x.graded])).toEqual([["move_2sigma", 2, 2], ["funding_spread", 1, 0]]);
   });
 
-  test("a tsk_ read key and the desk's session read it (brief leaves out the lists); THESIS_AGENT_KEY may not", async () => {
+  test("a tsk_ read key and the desk's session read it (brief leaves out the lists); AGENT_KEY may not", async () => {
     const { call, readKey } = await setup();
     let r = await call("/api/v1/verdicts?graded=1&brief=1", readKey);
     expect(r.status).toBe(200);
@@ -454,10 +454,10 @@ describe("GET /api/v1/verdicts and the operator mirror", () => {
     r = await call("/api/verdicts");
     expect((await r.json()).summary).toBeUndefined(); // not graded: no candles read
     r = await call("/api/v1/verdicts", ENV_KEY);
-    expect([r.status, (await r.json()).code]).toEqual([403, "thesis_key_scope"]);
+    expect([r.status, (await r.json()).code]).toEqual([403, "agent_key_scope"]);
   });
 
-  test("calibration and the trapped-side map: the desk's session and a read key; THESIS_AGENT_KEY may not", async () => {
+  test("calibration and the trapped-side map: the desk's session and a read key; AGENT_KEY may not", async () => {
     const { call, readKey } = await setup();
     let r = await call("/api/calibration");
     let body = await r.json();
@@ -465,13 +465,13 @@ describe("GET /api/v1/verdicts and the operator mirror", () => {
     r = await call("/api/v1/calibration", readKey);
     expect(r.status).toBe(200);
     r = await call("/api/v1/calibration", ENV_KEY);
-    expect([r.status, (await r.json()).code]).toEqual([403, "thesis_key_scope"]);
+    expect([r.status, (await r.json()).code]).toEqual([403, "agent_key_scope"]);
     r = await call("/api/forced");
     body = await r.json();
     expect([r.status, Object.keys(body.coins), body.coins.ETH.crowdingSrc[0].venue]).toEqual([200, ["ETH"], "hyperliquid"]);
   });
 
-  test("THESIS_AGENT_KEY writes verdicts only through the ack: 422 with nothing acked on a wrong-side kill, 200 once right; the desk's ack too", async () => {
+  test("AGENT_KEY writes verdicts only through the ack: 422 with nothing acked on a wrong-side kill, 200 once right; the desk's ack too", async () => {
     const { call } = await setup();
     const post = (path: string, json: unknown, key?: string) => call(path, key, { method: "POST", json });
     const sol = sid("SOL", new Date(t0).toISOString());

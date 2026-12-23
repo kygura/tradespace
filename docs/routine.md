@@ -67,15 +67,15 @@ https://api.anthropic.com/v1/claude_code/routines/trig_01XYmgZ4MZWToa4JgpNrBtFn/
 ## The key
 
 The app is on the public internet, so `/api/v1/*` needs a key: without one anyone could read the positions and the theses,
-ack (hide) signals, or write a `take` verdict or a setup read that the desk acts on. `THESIS_AGENT_KEY` is that key for the
-routines. It opens the routes listed in `src/agent/api.ts` (`THESIS_KEY_TOOLS`), never an order, an approval or an account
+ack (hide) signals, or write a `take` verdict or a setup read that the desk acts on. `AGENT_KEY` is that key for the
+routines (called `THESIS_AGENT_KEY` until Dec 2026; the old name still works wherever only it is set). It opens the routes listed in `src/agent/api.ts` (`AGENT_KEY_TOOLS`), never an order, an approval or an account
 mode. The server that checks it runs on Ample; the copy on Vercel is only where the routine used to look it up.
 
 Reviewing a desk wake needs no key: the wake's text carries what changed and the desk's snapshot. Acking it, and reading or
 writing theses, frames and setups, does.
 
 Save the key once as a network secret on the routine's cloud environment (**Tradespace**): environment settings, Network
-secrets, host `tradespace-projects-8bb1.vercel.app`, header `Authorization`, prefix `Bearer`, value the `THESIS_AGENT_KEY`
+secrets, host `tradespace-projects-8bb1.vercel.app`, header `Authorization`, prefix `Bearer`, value the `AGENT_KEY`
 from the Vercel project's environment variables. The network adds it to the routine's requests and the session never sees
 it, so nothing has to be read from Vercel. Until then the routine falls back to that read, which auto mode can refuse.
 

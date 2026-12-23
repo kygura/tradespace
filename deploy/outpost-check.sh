@@ -37,7 +37,7 @@ curl -fsS "$OUTPOST_URL/healthz" >/dev/null || fail "daemon did not start"
 # The server needs APP_PASSWORD off localhost. The store is the SQLite file ample.toml names (KV_SQLITE, on the drill's
 # own volume); the Upstash pair stays empty so nothing reaches the live store. The routines' keys are dummies.
 SECRETS=(--env KV_REST_API_URL= --env KV_REST_API_TOKEN= --env ANTHROPIC_API_KEY=
-  --env APP_PASSWORD=drill --env CLAUDE_ROUTINE_TOKEN= --env THESIS_AGENT_KEY= --env RADAR_READ_KEY=)
+  --env APP_PASSWORD=drill --env CLAUDE_ROUTINE_TOKEN= --env AGENT_KEY= --env RADAR_READ_KEY=)
 
 echo "==> up without secrets must ask for them"
 outpost up "$ROOT" --name tradespace >"$WORK/up0.json"; code=$?

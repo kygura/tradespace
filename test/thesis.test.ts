@@ -607,7 +607,7 @@ describe("routes", () => {
     expect((await call("/api/v1/thesis/asset/SOL", { key: readKey })).status).toBe(404);
   });
 
-  // THESIS_AGENT_KEY: the research routine's env-held key (src/agent/api.ts). Thesis list, read and revise only.
+  // AGENT_KEY: the research routine's env-held key (src/agent/api.ts). Thesis list, read and revise only.
   const ENV_KEY = "k".repeat(16) + "0123456789abcdef"; // 32 characters
   const others: Array<[string, string, unknown?]> = [
     ["GET", "/api/v1"],
@@ -629,7 +629,7 @@ describe("routes", () => {
 
   test("the inbox feed token reads the live inbox and nothing else, for the current or the last UTC hour only", async () => {
     const { inboxFeedToken } = await import("../src/agent/api.ts");
-    const { call } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
+    const { call } = await setup({ AGENT_KEY: ENV_KEY });
     const tok = inboxFeedToken(ENV_KEY, NOW);
     let r = await call(`/api/v1/inbox?state=live&sort=edge&feed=${tok}`);
     expect(r.status).toBe(200);
@@ -652,7 +652,7 @@ describe("routes", () => {
 
   test("the same feed token reads the HTF and LTF frames, read only, and no frame write", async () => {
     const { inboxFeedToken } = await import("../src/agent/api.ts");
-    const { call } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
+    const { call } = await setup({ AGENT_KEY: ENV_KEY });
     const tok = inboxFeedToken(ENV_KEY, NOW);
     let r = await call(`/api/v1/frames?feed=${tok}`);
     expect(r.status).toBe(200);
@@ -672,8 +672,8 @@ describe("routes", () => {
     }
   });
 
-  test("THESIS_AGENT_KEY lists, reads and revises theses as agent", async () => {
-    const { call, kv } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
+  test("AGENT_KEY lists, reads and revises theses as agent", async () => {
+    const { call, kv } = await setup({ AGENT_KEY: ENV_KEY });
     const r = await call("/api/v1/thesis/asset/ETH/revise", { method: "POST", key: ENV_KEY, json: body });
     expect(r.status).toBe(201);
     expect((await r.json()).revision.author).toBe("agent");
@@ -683,8 +683,8 @@ describe("routes", () => {
     expect(log.filter((a) => a.key_id === "env:THESIS_AGENT_KEY").map((a) => a.tool).sort()).toEqual(["thesis_list", "thesis_read", "thesis_revise"]);
   });
 
-  test("THESIS_AGENT_KEY also lists and acks radar signals; the desk's session mirrors both", async () => {
-    const { call, kv, readKey } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
+  test("AGENT_KEY also lists and acks radar signals; the desk's session mirrors both", async () => {
+    const { call, kv, readKey } = await setup({ AGENT_KEY: ENV_KEY });
     const { WatchQueue, toQueued } = await import("../src/watch/queue.ts");
     const event: RadarEvent = { id: "e", t: "2026-11-29T19:00:20.000Z", coin: "BTC", kind: "move_2sigma", severity: "medium", text: "BTC 2σ", facts: {} };
     await new WatchQueue(kv).sync([toQueued({ event, asset: null, snapshot: null, narratives: [], generatedAt: "" })], { regime: null, profiles: null, at: "" });
@@ -703,8 +703,8 @@ describe("routes", () => {
     expect((await call("/api/signals/ack", { method: "POST", json: { ids: "x" } })).status).toBe(400);
   });
 
-  test("THESIS_AGENT_KEY reads the volatility windows (GET /api/v1/windows), as prompts/routine.md has it do", async () => {
-    const { call } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
+  test("AGENT_KEY reads the volatility windows (GET /api/v1/windows), as prompts/routine.md has it do", async () => {
+    const { call } = await setup({ AGENT_KEY: ENV_KEY });
     const r = await call("/api/v1/windows", { key: ENV_KEY });
     expect(r.status).toBe(200);
     const w = await r.json();
@@ -712,44 +712,53 @@ describe("routes", () => {
     expect(Array.isArray(w.lines)).toBe(true);
   });
 
-  test("THESIS_AGENT_KEY reads the trapped-side map (GET /api/v1/coins/:coin/forced)", async () => {
-    const { call } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
+  test("AGENT_KEY reads the trapped-side map (GET /api/v1/coins/:coin/forced)", async () => {
+    const { call } = await setup({ AGENT_KEY: ENV_KEY });
     const r = await call("/api/v1/coins/BTC/forced", { key: ENV_KEY });
     expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ coin: "BTC", forced: null, note: expect.stringContaining("no map yet") });
     expect((await call("/api/v1/coins/forced", { key: ENV_KEY })).status).toBe(200);
   });
 
-  test("THESIS_AGENT_KEY reads the sector baskets (GET /api/v1/sectors); off the watch's server they say where they live", async () => {
-    const { call } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
+  test("AGENT_KEY reads the sector baskets (GET /api/v1/sectors); off the watch's server they say where they live", async () => {
+    const { call } = await setup({ AGENT_KEY: ENV_KEY });
     const r = await call("/api/v1/sectors", { key: ENV_KEY });
     expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ asOf: null, sectors: [], note: expect.stringContaining("server that runs the watch") });
   });
 
-  test("every REST route of a tool THESIS_AGENT_KEY may call passes its path gate", async () => {
-    const { THESIS_KEY_PATHS } = await import("../src/agent/api.ts");
+  test("every REST route of a tool AGENT_KEY may call passes its path gate", async () => {
+    const { AGENT_KEY_PATHS } = await import("../src/agent/api.ts");
     const routes = ["/api/v1/thesis", "/api/v1/thesis/asset/ETH", "/api/v1/thesis/asset/ETH/revise", "/api/v1/signals", "/api/v1/signals/ack", "/api/v1/setups", "/api/v1/macro", "/api/v1/windows", "/api/v1/goals", "/api/v1/goals/g1", "/api/v1/goals/g1/revise", "/api/v1/inbox", "/api/v1/inbox/s1", "/api/v1/inbox/s1/annotate", "/api/v1/inbox/s1/read", "/api/v1/inbox/s1/hold", "/api/v1/coins/BTC/forced", "/api/v1/coins/forced", "/api/v1/sectors"];
-    expect(routes.filter((p) => !THESIS_KEY_PATHS.test(p))).toEqual([]);
-    expect(["/api/v1/verdicts", "/api/v1/journal", "/api/v1/propr/orders", "/api/v1/windowsx"].filter((p) => THESIS_KEY_PATHS.test(p))).toEqual([]);
+    expect(routes.filter((p) => !AGENT_KEY_PATHS.test(p))).toEqual([]);
+    expect(["/api/v1/verdicts", "/api/v1/journal", "/api/v1/propr/orders", "/api/v1/windowsx"].filter((p) => AGENT_KEY_PATHS.test(p))).toEqual([]);
   });
 
-  test("THESIS_AGENT_KEY is refused on close and on every other agent route", async () => {
-    const { call, writeKey } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
+  test("AGENT_KEY is refused on close and on every other agent route", async () => {
+    const { call, writeKey } = await setup({ AGENT_KEY: ENV_KEY });
     const created = await (await call("/api/v1/thesis/asset/ETH/revise", { method: "POST", key: writeKey, json: body })).json();
     const close = await call(`/api/v1/thesis/${created.thesis.id}/close`, { method: "POST", key: ENV_KEY, json: { reason: "x" } });
     expect([close.status, (await close.json()).code]).toEqual([403, "operator_only"]);
     for (const [method, path, json] of others) {
       const r = await call(path, { method, key: ENV_KEY, json });
-      expect([path, r.status, (await r.json()).code]).toEqual([path, 403, "thesis_key_scope"]);
+      expect([path, r.status, (await r.json()).code]).toEqual([path, 403, "agent_key_scope"]);
     }
     // A thesis path that is no route: no tool to reach.
     expect((await call("/api/v1/thesis/asset/ETH", { method: "DELETE", key: ENV_KEY })).status).toBe(404);
     expect((await call("/api/v1/thesis")).status).toBe(401);
   });
 
-  test("THESIS_AGENT_KEY is off when unset or shorter than 32 characters; tsk_ keys are unchanged", async () => {
-    for (const env of [{}, { THESIS_AGENT_KEY: ENV_KEY.slice(1) }, { THESIS_AGENT_KEY: "   " }] as Array<Record<string, string>>) {
+  test("the key's old name still works alone, an empty AGENT_KEY falls back to it, and AGENT_KEY wins when both are set", async () => {
+    const other = "o".repeat(40);
+    const opens = async (env: Record<string, string>, key: string) => (await (await setup(env)).call("/api/v1/thesis", { key })).status;
+    expect(await opens({ THESIS_AGENT_KEY: ENV_KEY }, ENV_KEY)).toBe(200);
+    expect(await opens({ AGENT_KEY: " ", THESIS_AGENT_KEY: ENV_KEY }, ENV_KEY)).toBe(200);
+    expect(await opens({ AGENT_KEY: ENV_KEY, THESIS_AGENT_KEY: other }, ENV_KEY)).toBe(200);
+    expect(await opens({ AGENT_KEY: ENV_KEY, THESIS_AGENT_KEY: other }, other)).toBe(401);
+  });
+
+  test("AGENT_KEY is off when unset or shorter than 32 characters; tsk_ keys are unchanged", async () => {
+    for (const env of [{}, { AGENT_KEY: ENV_KEY.slice(1) }, { AGENT_KEY: "   " }] as Array<Record<string, string>>) {
       const { call, writeKey, readKey } = await setup(env);
       expect((await call("/api/v1/thesis", { key: ENV_KEY })).status).toBe(401);
       expect((await call("/api/v1/thesis", { key: ENV_KEY.slice(1) })).status).toBe(401);
@@ -757,7 +766,7 @@ describe("routes", () => {
       expect((await call("/api/v1/thesis", { key: readKey })).status).toBe(200);
     }
     // Set: a near miss is not the key; tsk_ keys keep every route their scopes allow.
-    const { call, writeKey } = await setup({ THESIS_AGENT_KEY: ENV_KEY });
+    const { call, writeKey } = await setup({ AGENT_KEY: ENV_KEY });
     expect((await call("/api/v1/thesis", { key: ENV_KEY.slice(0, -1) + "X" })).status).toBe(401);
     expect((await call("/api/v1/thesis", { key: `${ENV_KEY}x` })).status).toBe(401);
     expect((await call("/api/v1/journal", { key: writeKey })).status).toBe(200);

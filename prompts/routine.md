@@ -73,12 +73,12 @@ You reach it through the app's agent API at `https://tradespace-projects-8bb1.ve
 The key, in this order; stop at the first that works:
 
 1. The environment supplies it: a network secret saved for that host is added to each request outside the session, so you never see it. Set `KEY=supplied-by-environment` (a placeholder, not a key) and check: `curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $KEY" "$BASE/api/v1/windows"`. 200 means every call below works as written.
-2. On 401 only: load `mcp__Vercel__filter_project_envs` with ToolSearch and read the variable `THESIS_AGENT_KEY` (target production) from the Vercel project prj_rA6AcFOlm7do206Elb4owtswVluX (team team_KxXs0T21TtNX9YaD7rfQQ8BF, projects-8bb1). Never copy it into a message, note, file or commit: keep it in a shell variable. If the read is refused, do not try it another way.
+2. On 401 only: load `mcp__Vercel__filter_project_envs` with ToolSearch and read the variable `AGENT_KEY`, or `THESIS_AGENT_KEY` when there is no `AGENT_KEY` (its old name, the same key; target production) from the Vercel project prj_rA6AcFOlm7do206Elb4owtswVluX (team team_KxXs0T21TtNX9YaD7rfQQ8BF, projects-8bb1). Never copy it into a message, note, file or commit: keep it in a shell variable. If the read is refused, do not try it another way.
 3. No key: still review the wake. A desk wake's own text carries what changed and the desk's snapshot (accounts, room, positions with their stops, orders, prices), and `GET $BASE/api/public/accounts` needs no key. Answer each trigger from those and public market data, skip the theses, frames, inbox and the ack, and say in one summary line that nothing was acked because no key was available.
 
 ```bash
 BASE=https://tradespace-projects-8bb1.vercel.app
-KEY=supplied-by-environment   # or THESIS_AGENT_KEY as read in step 2; never echo it, never write it down
+KEY=supplied-by-environment   # or AGENT_KEY as read in step 2; never echo it, never write it down
 curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/thesis?status=open"
 curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/thesis/asset/ETH"
 ```

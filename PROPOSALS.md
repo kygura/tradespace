@@ -132,7 +132,7 @@ Repo secrets, under Settings > Secrets and variables > Actions:
 |---|---|
 | `AMPLE_CLIENT_ID`, `AMPLE_CLIENT_SECRET` | `ample auth login`, then `ample auth agent create --name github-deploy --scope servers:read,servers:write`. The secret is shown once. |
 | `APP_PASSWORD` | A new password. It signs the owner out, and what was encrypted with the old one may need entering again. |
-| `THESIS_AGENT_KEY` | A new random value, the same one in the Vercel project. |
+| `AGENT_KEY` | A new random value, the same one in the Vercel project. |
 | `CLAUDE_ROUTINE_TOKEN` | Already set, age unknown. Replace it with a new token from the "tradespace routine": an old one deploys fine, but the desk can no longer wake the routine. |
 
 Then Actions > ample deploy > Run workflow, on `main`. Check that `/healthz` is ok, trading is still off and a desk wake

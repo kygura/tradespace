@@ -24,7 +24,7 @@ docs/timing-spec.md sections 1 to 5 are in (PR stacked on PR 84). Not done, or d
    carry no venue or raw value and are not checked. The model's `consensus` is checked against the map only.
 4. The trapped-side map is written by the watch only (Ample); a desk or API without it holds every setup against an
    unknown crowd and records every take as a watch. That is the intended failure, but watch the map's age.
-5. The routine's key (THESIS_AGENT_KEY) cannot read `GET /api/v1/calibration`, like the verdicts read. Lessons that cite
+5. The routine's key (AGENT_KEY) cannot read `GET /api/v1/calibration`, like the verdicts read. Lessons that cite
    calibration rows need that key widened or the routine to read it another way.
 6. `replay` does not read the trigger states.
 7. The new desk panels are built and typecheck, but have not been seen on the deployed desk.

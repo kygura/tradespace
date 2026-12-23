@@ -307,7 +307,7 @@ describe("goal routes", () => {
   test("the agent key lists, reads and revises goals", async () => {
     const kv = new MemoryKv();
     const KEY = "k".repeat(40);
-    const app = createApp({ env: { THESIS_AGENT_KEY: KEY }, journal: new Journal(kv), readRegimeFn: regime, goals: { fetch: down, now: T0 }, agent: { editor: null, fetch: down, now: () => T0 } });
+    const app = createApp({ env: { AGENT_KEY: KEY }, journal: new Journal(kv), readRegimeFn: regime, goals: { fetch: down, now: T0 }, agent: { editor: null, fetch: down, now: () => T0 } });
     const auth = { authorization: `Bearer ${KEY}`, "content-type": "application/json" };
     const list = (await (await app(new Request("http://x/api/v1/goals", { headers: auth }))).json()) as { goals: { id: string }[] };
     expect(list.goals.map((g) => g.id)).toEqual([FIVE_YEAR_ID]);

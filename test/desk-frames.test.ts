@@ -82,7 +82,7 @@ describe("the agent routes", async () => {
   const { Journal } = await import("../src/journal/store.ts");
   const ENV_KEY = "k".repeat(16) + "0123456789abcdef";
   const kv = new MemoryKv();
-  const app = createApp({ env: { THESIS_AGENT_KEY: ENV_KEY }, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW } });
+  const app = createApp({ env: { AGENT_KEY: ENV_KEY }, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW } });
   const call = (path: string, init: { method?: string; json?: unknown } = {}) =>
     app(new Request(`https://desk.example${path}`, { method: init.method ?? "GET", headers: { authorization: `Bearer ${ENV_KEY}` }, body: init.json === undefined ? undefined : JSON.stringify(init.json) }));
 
@@ -179,7 +179,7 @@ describe("the Glassnode route", async () => {
   const { Journal } = await import("../src/journal/store.ts");
   const ENV_KEY = "k".repeat(16) + "0123456789abcdef";
   const kv = new MemoryKv();
-  const app = createApp({ env: { THESIS_AGENT_KEY: ENV_KEY }, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW } });
+  const app = createApp({ env: { AGENT_KEY: ENV_KEY }, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW } });
   const call = (path: string, init: { method?: string; json?: unknown } = {}) =>
     app(new Request(`https://desk.example${path}`, { method: init.method ?? "GET", headers: { authorization: `Bearer ${ENV_KEY}` }, body: init.json === undefined ? undefined : JSON.stringify(init.json) }));
 
