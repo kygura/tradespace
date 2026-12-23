@@ -12,6 +12,7 @@ import {
   readSetupWrite, ReadSchema, releaseSetup, SetupError, setMode, SubmitSchema, submitSetup, updateSetup, UpdateSchema,
   type AccountMode, type ManualSetup,
 } from "../desk/inbox.ts";
+import { readSeries } from "../chain/history.ts";
 import { CONJECTURE_COINS, ConjectureSchema, type Catalog } from "../desk/conjecture.ts";
 import { checkQuote, quoteHosts } from "../desk/conjecture-quote.ts";
 import { CATALOG_HOURS, readCatalog, REQUESTS, requestOn, submitConjecture } from "../desk/conjecture-store.ts";
@@ -117,20 +118,24 @@ export const SETUP_TOOLS: Tool[] = [
     name: "conjecture_catalog",
     title: "What a conjecture may cite",
     description:
-      "Everything code can read for a conjecture on one coin (BTC or ETH) right now: the crowded side, the facts with their value, source, date and the side each speaks for, the calendar events, every level by id with its price, the ATR per chart, and what is missing. A conjecture names these ids; it never types a price or a value. Read it before conjecture_submit.",
+      "Everything code can read for a conjecture on one coin (BTC or ETH) right now: the crowded side, the facts with their source, the calendar events, the levels by id with price, the ATR per chart, and what is missing. For the horizon you give (horizon_h, default 336) each fact comes over several windows with its value and `rank`, the share of its own past it sits above: unusually high from 0.8, unusually low to 0.2. Code does not say which side a reading favours; that is yours to argue. Two kinds of level are not listed but accepted: round:<price> and range:<4h|1d|1w>:<bars>:high|low, the edge of the last so many closed bars. Read it before conjecture_submit.",
     scope: "journal:read",
     readOnly: true,
-    inputSchema: { type: "object", properties: { coin: { type: "string", enum: [...CONJECTURE_COINS] } }, required: ["coin"], additionalProperties: false },
+    inputSchema: { type: "object", properties: { coin: { type: "string", enum: [...CONJECTURE_COINS] }, horizon_h: { type: "integer", minimum: 12, maximum: 3360, description: "Hours the idea has to play out" } }, required: ["coin"], additionalProperties: false },
     run: (a, c) => call(async () => {
-      const { forced, events, ...k } = await catalogOf(c, coinOf(a));
-      return { ...k, at: new Date(k.at).toISOString(), crowd: forced ? { side: forced.trappedSide, crowding: forced.crowding, at: forced.at, src: forced.crowdingSrc } : null, events: events.filter((e) => e.t > k.at && e.t < k.at + 30 * 86_400_000).map((e) => ({ id: e.id, name: e.name, at: new Date(e.t).toISOString() })) };
+      const { forced, events, facts, bars, ...k } = await catalogOf(c, coinOf(a));
+      const h = a.horizon_h == null ? 336 : Number(a.horizon_h);
+      if (!(h >= 12 && h <= 3360)) throw new InputError("horizon_h: 12 to 3360");
+      const windows = [1, 3, 7, 14, 30].filter((w) => w <= Math.ceil(h / 24));
+      const read = facts.map((f) => ({ id: f.id, label: f.label, unit: f.unit, source: f.source, venue: f.venue, windows: windows.map((w) => { const x = readSeries(f, w, h, k.at); return "error" in x ? { window_d: w, error: x.error } : { window_d: w, value: x.value, rank: Math.round(x.rank * 100) / 100, of_days: x.lookbackD, asOf: x.asOf }; }) }));
+      return { ...k, horizon_h: h, facts: read, bars: Object.fromEntries(Object.entries(bars).map(([tf, b]) => [tf, b.length])), at: new Date(k.at).toISOString(), crowd: forced ? { side: forced.trappedSide, crowding: forced.crowding, at: forced.at, src: forced.crowdingSrc } : null, events: events.filter((e) => e.t > k.at && e.t < k.at + 30 * 86_400_000).map((e) => ({ id: e.id, name: e.name, at: new Date(e.t).toISOString() })) };
     }),
   },
   {
     name: "conjecture_submit",
     title: "Submit a conjecture",
     description:
-      "The only way to start a trade on your own. Four parts, all checked by code: the crowded side (stamped by code; you do not send it, and the trade must be opposite), not_priced_in (exactly one: {fact, op, value} from the catalogue, {event} from the calendar, or {url, quote} code finds word for word on a known publisher's dated page), confirm (one level check and one flow check), kill (a listed level, which becomes the stop). Every level is an id from conjecture_catalog. On 1d and 1w the limit rests at the on-chain zone before the confirmation; leave target out for a bottom or top catch (the owner decides when to sell), name one for a fade or a range trade. A 4h one waits for the confirmation and needs a target. No probability, confidence or size: those fields are refused. The answer is accepted, or refused with every reason. A refusal is a normal answer: do not swap in another fact or level to get past it.",
+      "The only way to start a trade on your own. You bring the view, code checks it; longs and shorts get the same checks. Give side, timeframe and horizon_h (3 to 20 bars of that chart). not_priced_in, exactly one: {fact, window_d, reading: high|low} where the reading is in the outer fifth of its own past; {event} from the calendar inside the horizon; or {url, quote} code finds word for word on a known publisher's page dated inside the horizon. `why` says why it favours this side on this horizon. zone is the level it trades: on-chain, a range edge, any listed level, within what the chart usually covers in the horizon. entry is at_level (rests at the zone first; 1d and 1w only) or on_confirmation. confirm is one level check and one flow check. kill is the level that proves it wrong and becomes the stop, at least 1 ATR of the chart away. target is optional: left out, the stop trails and the owner decides when to sell. The crowded side is stamped by code and the trade must be opposite. No probability, confidence, size or typed price: refused. The answer is accepted, or refused with every reason. A refusal is a normal answer: do not swap in another fact, window or level to get past it.",
     scope: "journal:write",
     readOnly: false,
     inputSchema: schema(ConjectureSchema),

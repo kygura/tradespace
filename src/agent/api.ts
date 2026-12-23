@@ -142,7 +142,7 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
     if (cj) {
       const [, id, req2] = cj;
       if (!id && method === "POST") return body().then((b) => ({ tool: "conjecture_submit", args: b }));
-      if (id && !req2 && method === "GET") return Promise.resolve({ tool: "conjecture_catalog", args: { coin: decodeURIComponent(id) } });
+      if (id && !req2 && method === "GET") return Promise.resolve({ tool: "conjecture_catalog", args: { ...q(), coin: decodeURIComponent(id) } });
       if (id && req2 && method === "POST") return body().then((b) => ({ tool: "conjecture_request", args: { ...b, id: decodeURIComponent(id) } }));
       return null;
     }

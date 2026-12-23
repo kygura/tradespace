@@ -176,21 +176,24 @@ Code grades every verdict afterwards (4h, 24h and 72h, against BTC too, and whet
 
 ## Conjectures: the one way you start a trade
 
-A conjecture is a trade on BTC or ETH that stands on data code can read, one step ahead of what the crowd is positioned for and never two. You name the parts; code reads every value, stamps its source and date, and refuses the whole thing when one is missing, stale or not checkable. Four parts:
+A conjecture is a trade on BTC or ETH that stands on data code can read, one step ahead of what the crowd is positioned for and never two. You bring the view for the market as it is now; code has none of its own. It checks that what you cite is real, dated, fresh, unusual for itself and placed on levels that exist. Longs and shorts get the same checks. Four parts:
 
 1. **Priced in**: the crowded side. Code reads it from funding, open interest and the trapped-side map. You do not send it, and the trade has to be on the other side. No crowd, no conjecture.
-2. **Not priced in**: exactly one fact. A figure from the catalogue (holder cost basis, realized losses, long-term holder supply, exchange flows, ETF flows), an event on the calendar, or a sentence code finds word for word on a known publisher's dated page.
+2. **Not priced in**: exactly one fact. A reading that is unusually high or low against its own past, an event on the calendar, or a sentence code finds word for word on a known publisher's dated page. `why` says why it favours this side over this horizon. Code cannot check that argument, so make it one a reader could dispute.
 3. **Confirmation**: one price check at a listed level and one flow check that shows the crowd leaving.
-4. **Kill**: a listed level. It is the stop, and it never moves away.
+4. **Kill**: the listed level that proves it wrong. It is the stop, and it never moves away.
+
+Fit the parts to each other: chart, horizon, window of the reading, zone, confirmation and kill belong to the same move. A range trade names the range (`range:<4h|1d|1w>:<bars>:high|low`) and a kill past its edge.
 
 Steps, once per batch at most, and only when the trapped-side map shows a crowded side on BTC or ETH:
 
 1. Have an open ledger thesis on the coin whose stance is the trade's side (thesis section). None: write no conjecture.
-2. `curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/conjectures/BTC"`: the crowd, the facts with the side each speaks for, the events, every level by id, and `gaps`. Anything in `gaps` does not exist for you.
-3. `curl -sS -X POST "$BASE/api/v1/conjectures" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{"thesis_id":"<id>","coin":"BTC","side":"long","timeframe":"1d","not_priced_in":{"fact":"exchange_net_3d","op":"<=","value":-10000,"why":"<one line>"},"zone":{"level":"chain:realized","within_pct":10},"confirm":{"level":{"kind":"price_held","at":"round:63000","op":">","window_h":4},"flow":{"kind":"oi_change","window_h":4,"op":"<=","pct":-1,"price_dir":"up"}},"kill":{"at":"round:57000"}}'`
-   - `timeframe` `1d` or `1w`: the limit rests at the on-chain zone before the confirmation. Leave `target` out for a bottom or top catch: no take-profit rests and the owner decides when to sell. Give a `target` level for a fade or a range trade. `4h`: waits for the confirmation, then rests at the level that confirmed, and needs a target.
-   - The on-chain level picks the zone. Levels and flow pick the moment.
-   - 201: accepted. 200 with `accepted: false`: refused, with every reason. A refusal is a normal answer. Do not swap in another fact or level to get past it; correct only an id you mistyped.
+2. `curl -sS -H "Authorization: Bearer $KEY" "$BASE/api/v1/conjectures/BTC?horizon_h=336"`: the crowd, each fact over several windows with its `rank` in its own past (unusually high from 0.8, unusually low to 0.2), the events, the levels by id, the ATR per chart, and `gaps`. Anything in `gaps` does not exist for you. Pick the horizon first, from the move you expect, not to make a reading look unusual.
+3. `curl -sS -X POST "$BASE/api/v1/conjectures" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{"thesis_id":"<id>","coin":"<COIN>","side":"<long|short>","timeframe":"<4h|1d|1w>","horizon_h":<hours>,"not_priced_in":{"fact":"<id>","window_d":<days>,"reading":"<high|low>","why":"<one line>"},"zone":{"level":"<id>"},"entry":"<at_level|on_confirmation>","confirm":{"level":{"kind":"price_held","at":"<id>","op":"<gt or lt sign>","window_h":<hours>},"flow":{"kind":"oi_change","window_h":<hours>,"op":"<=","pct":<number>,"price_dir":"<up|down>"}},"kill":{"at":"<id>"}}'`
+   - `horizon_h`: 3 to 20 bars of the chart. `entry`: `at_level` rests the limit at the zone before the confirmation (1d and 1w only); `on_confirmation` waits, then rests at the level that confirmed.
+   - `confirm.level.op`: `>` for a long, `<` for a short. `price_dir`: `up` for a long, `down` for a short.
+   - `target` is a level, when the trade has one to go to. Left out: no take-profit rests, the stop trails and the owner decides when to sell.
+   - 201: accepted. 200 with `accepted: false`: refused, with every reason. A refusal is a normal answer. Do not swap in another fact, window, horizon or level to get past it; correct only an id you mistyped.
 4. After that code runs it: it moves the resting order when the zone moves, cancels it when the crowd flips or the fact is gone, trails the stop on a trade with no target, and tells the owner. You can only ask for less: `POST $BASE/api/v1/conjectures/<setup id>/request` with `{"action":"cancel"|"reduce"|"close","reason":"<one line>"}`. A `desk_wake` whose `payload.detail.type` starts with `conjecture_` reports one: say it in the summary, and reduce or close only when a named reading changed.
 
 Most batches have no conjecture. Never write one to have something to show.

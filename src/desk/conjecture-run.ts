@@ -1,11 +1,11 @@
 // The desk loop's pass over conjectures (conjecture.ts, docs/conjecture.md), once per poll, all of it code:
 //
-//   armed     every part is read again. A daily or weekly one rests its limit at the on-chain zone at once; a 4h one waits
-//             for the confirmation, then rests at the level that confirmed. The engine sizes it from each account's own
+//   armed     every part is read again. One that asked for `at_level` rests its limit at the zone at once; the others
+//             wait for the confirmation, then rest at the level that confirmed. The engine sizes it from each account's own
 //             limits and acts as the account's mode says: dry follows it on paper, approve asks, auto sends.
 //   resting   the order is kept, moved to where the zone went, or cancelled (the crowd flipped, the fact is gone or
 //             stale, the thesis broke, it expired). A move never touches the stop and never adds size.
-//   open      the stop rests at the exchange. On a trade with no take-profit it follows daily or weekly swings, tighter
+//   open      the stop rests at the exchange. On a trade with no take-profit it follows the swings of its own chart, tighter
 //             only. The owner gets a ping when the crowd flips to his side or price reaches a likely end of the move.
 //             Nothing but the stop, a target set at entry, or a request to reduce or close takes the trade off.
 //
@@ -21,7 +21,7 @@ import type { Kv } from "../journal/store.ts";
 import { toLivePositions, type LivePosition } from "../journal/propr-sync.ts";
 import { submitReduce } from "../orders/send.ts";
 import { TF_HOURS } from "../timeframe.ts";
-import { crowdFlipped, factGone, restingUpkeep, TF_RULES, topZone, trailedStop, type Catalog, type Conjecture, type ConjectureLive, type LiveAccount } from "./conjecture.ts";
+import { crowdFlipped, factGone, restingUpkeep, topZone, trailedStop, type Catalog, type Conjecture, type ConjectureLive, type LiveAccount } from "./conjecture.ts";
 import { withLive } from "./conjecture-store.ts";
 import { changeInbox, freshRead, modeOf, readInboxIfMoved, withEvent, type ManualSetup } from "./inbox.ts";
 import { qtyDecimals } from "./risk.ts";
@@ -426,14 +426,14 @@ async function open(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
         else notes.push(`${a.accountId}: move it by hand`);
       }
       if (failed) { if (once(s.id, `trail ${to}`)) await say(`conj-trail-failed-${to}`, `${s.coin} stop not moved to ${to}`, notes.join(" | ")); return; }
-      if (await commit(d, s, (x) => withLive(x, { ...live, stop: to, stopSince: iso(now) }), `stop ${live.stop} to ${to}, behind the last ${c.timeframe} swing`)) await say(`conj-trail-${to}`, `${s.coin} ${s.side} stop to ${to} (${inR(to)}R)`, `Behind the last ${c.timeframe === "1w" ? "weekly" : "daily"} swing. ${notes.join(" | ")}`);
+      if (await commit(d, s, (x) => withLive(x, { ...live, stop: to, stopSince: iso(now) }), `stop ${live.stop} to ${to}, behind the last ${c.timeframe} swing`)) await say(`conj-trail-${to}`, `${s.coin} ${s.side} stop to ${to} (${inR(to)}R)`, `Behind the last ${c.timeframe} swing. ${notes.join(" | ")}`);
       return;
     }
   }
 
   const cat = await d.catalog(s.coin, mark);
-  const top = c.exit.kind === "owner" ? topZone(s.side, live.entry, s.stop, cat) : null;
-  const gone = factGone(c.fact, s.side, cat);
+  const top = c.exit.kind === "owner" ? topZone(s.side, live.entry, s.stop, c.timeframe, cat) : null;
+  const gone = factGone(c.fact, c.horizonH, cat);
   const news: Array<[string, string, string]> = [];
   if (s.timingState?.state === "triggered" && !live.confirmedAt) news.push(["confirmed", `${s.coin} ${s.side} confirmed`, `${s.timingState.reason}. Entry ${r2(live.entry)}, now ${inR(mark)}R.`]);
   if (crowdFlipped(s.side, cat, d.forcedMaxAgeMin)) news.push(["crowd", `${s.coin}: the crowd is ${s.side} now`, `The trade is with the crowd at ${inR(mark)}R. Nothing is sold for you; the stop is ${live.stop}.`]);
@@ -450,6 +450,3 @@ async function open(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
     await d.wake({ id: `conjecture-${k}-${s.id}`, severity: "high", text: `Conjecture ${s.id}: ${title}. ${body} You may reduce or close (conjecture_request); never add.`, detail: { type: "conjecture_open", setupId: s.id, coin: s.coin, what: k } });
   }
 }
-
-/** The limits a chart gives its order, for the docs and the tools. */
-export const orderLimits = TF_RULES;

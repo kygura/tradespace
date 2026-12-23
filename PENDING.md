@@ -6,7 +6,9 @@ Open work carried between sessions. Newest first. Remove an item when it is done
 
 1. Everything is dry until the owner says otherwise. Paper fills and exits are tracked, so a forward record builds from
    the first accepted conjecture; the summer replay (backtest/conjecture-summer) is too small to size on.
-2. The sides each fact speaks for, and ETH's 60K exchange-flow band, are assumptions to check with him (docs/conjecture.md).
+2. Code has no view on which side a fact favours, so it cannot refuse a bad argument; only outcomes will show those.
+   The size of the confirming flow is not compared with its own past yet. ETF history has not been read from Farside by
+   this code against the live page (it answers 403 from the build container).
 3. BTC and ETH only. ETH has realized price, exchange flows and ETF flows; no holder split is free.
 4. On accounts not set to `auto`, a trailed stop or a reduce is a ping to do by hand.
 

@@ -1,17 +1,18 @@
 // The past summer (BTC, Jun 5 to Sep 22, 2026), hour by hour, through the live code: the same catalogue, judge, upkeep and
 // trailed stop as the desk (src/desk/conjecture.ts). Run: bun backtest/conjecture-summer/replay.ts
 //
-// What stands in for the model is a fixed rule, written before its results were read: at each hour with no conjecture of
-// that timeframe live, take the side opposite the crowd, the first fact that speaks for it, the nearest on-chain level the
-// order could rest at, the nearest level past it that clears the stop rules as the kill, and the nearest level ahead of price
-// as the confirmation, with open interest down 1% over 4 hours as the flow. No take-profit.
-//   B  the limit rests at the on-chain level at once (what the desk does).
-//   A  the same conjecture waits for its confirmation, then rests at the level that confirmed.
+// This checks the mechanics, not a strategy. What stands in for the model is a fixed rule with fixed opinions (VIEWS below),
+// which live only in this file: at each hour with no conjecture of that timeframe live, take the side opposite the crowd, the
+// first fact whose 7-day reading is unusual and which VIEWS reads for that side, the nearest on-chain level as the zone, the
+// nearest level past the entry that clears the stop rules as the kill, and the nearest level ahead of price as the
+// confirmation, with open interest down 1% over 4 hours as the flow. No take-profit.
+//   B  entry at_level         A  entry on_confirmation
 import { gunzipSync } from "node:zlib";
+import { btcHistory, etfSeries, readSeries, UNUSUAL, type ChainHistory, type DayPoint } from "../../src/chain/history.ts";
 import type { ChainDoc } from "../../src/chain/index.ts";
-import { buildCatalog, ConjectureSchema, judge, restingUpkeep, roundStep, TF_RULES, trailedStop, weekBars, type Catalog, type ConjectureTf } from "../../src/desk/conjecture.ts";
+import type { Points } from "../../src/chain/sources.ts";
+import { buildCatalog, ConjectureSchema, judge, restingUpkeep, roundStep, trailedStop, weekBars, type Catalog, type ConjectureTf } from "../../src/desk/conjecture.ts";
 import { resample } from "../../src/levels.ts";
-import { src } from "../../src/provenance.ts";
 import type { Bar, Side } from "../../src/types.ts";
 import { flowAt } from "../../test/fixtures/flow.ts";
 
@@ -23,54 +24,50 @@ const X = JSON.parse(gunzipSync(await Bun.file(new URL("./inputs.json.gz", impor
 const bars: Bar[] = X.bars.map(([t, o, h, l, c, v]) => ({ t: t!, o: o!, h: h!, l: l!, c: c!, v: v! }));
 const iso = (t: number) => new Date(t).toISOString();
 const r2 = (x: number) => Math.round(x * 100) / 100;
-/** The newest point published by `now`: a day's figure is usable `lagH` hours after that day opened. */
-const known = (s: Pt[], now: number, lagH: number) => s.findLast(([t]) => t + lagH * H <= now) ?? null;
-const rd = (p: Pt | null, id: string, venue = "bitview") => (p ? { value: p[1], asOf: iso(p[0]), src: src(id, venue, p[0], p[1]) } : null);
-
-function chainAt(now: number): ChainDoc {
-  const c = (k: string) => rd(known(X.chain[k]!, now, 30), k);
-  const ex = X.ex.filter(([t]) => t + 30 * H <= now).slice(-3), etf = X.etf.filter(([t, v]) => t + 36 * H <= now && v !== 0).slice(-5);
-  const lv = (id: string, k: string) => ({ id, primary: c(k), second: null, diffPct: null });
-  const more: Record<string, unknown> = {};
-  for (const [id, k] of [["true_mean", "true_mean"], ["active", "active"], ["median", "median"], ["sth_p25", "sth_p25"]]) { const v = c(k!); if (v) more[id!] = v; }
-  return {
-    v: 1, at: iso(now), by: "replay", price: c("price_close"), signals: [], errors: [], more, eth: { realized: null, exNet3d: null },
-    levels: [lv("realized", "realized_price"), lv("sth", "sth_realized_price"), lv("lth", "lth_realized_price"), lv("balanced", "balanced_price")],
-    flows: { realizedLoss1w: c("realized_loss_sum_1w"), realizedCap: c("realized_cap"), exNet3d: ex.length === 3 ? rd([ex[2]![0], ex[0]![1] + ex[1]![1] + ex[2]![1]], "exchange flows", "coinmetrics") : null },
-    etf: etf.length === 5 ? { BTC: rd([etf[4]![0], etf.reduce((s, p) => s + p[1], 0)], "etf", "farside") } : {},
-  } as unknown as ChainDoc;
+/** The year of readings as it stood at `now`: a day's on-chain figure is usable 30 hours after that day opened, an ETF session 36. */
+function historyAt(now: number): ChainHistory {
+  const upTo = (s: Pt[], lagH: number) => s.filter(([t]) => t + lagH * H <= now && t > now - 420 * D);
+  const days = (s: Pt[]): DayPoint[] => s.map(([t, v]) => [Math.floor(t / D), v]);
+  const bv = btcHistory(Object.fromEntries(Object.entries(X.chain).map(([k, s]) => [k, upTo(s, 30).map(([t, v]) => ({ t, v }))])) as Record<string, Points>);
+  const ex = { id: "exchange_net", label: "net flow into exchanges", kind: "flow" as const, unit: "BTC", source: "exchange flows", venue: "coinmetrics", points: days(upTo(X.ex, 30)) };
+  return { v: 1, at: iso(now), errors: [], coins: { BTC: { levels: bv.levels, facts: [...bv.facts, ex, etfSeries(days(upTo(X.etf, 36)), "etf-flow-btc", "bitcoin-data", "BTC")] } } };
 }
+const doc = null as ChainDoc | null; // the levels all come from the history here: there is no second source to compare
 const cats: Catalog[] = X.hours.map(([now, mark, side]) => {
   const i = bars.findIndex((b) => b.t >= now);
-  return buildCatalog({ coin: "BTC", now, mark, bars1h: bars.slice(Math.max(0, i - 24 * 120), i < 0 ? undefined : i), chain: chainAt(now), forced: flowAt("BTC", now, { crowd: side }), events: [] });
+  return buildCatalog({ coin: "BTC", now, mark, bars1h: bars.slice(Math.max(0, i - 24 * 120), i < 0 ? undefined : i), chain: doc, history: historyAt(now), forced: flowAt("BTC", now, { crowd: side }), events: [] });
 });
 
-const BOUND: Record<string, [Side extends string ? string : never, number, string, number]> = {
-  // long op, long bound, short op, short bound: the edges at which the fact starts to speak for a side
-  etf_flow_7d: [">", 0, "<", 0], exchange_net_3d: ["<=", -10_000, ">=", 10_000], realized_loss_7d_pct: [">=", 1, ">=", 999], mark_vs_realized_pct: ["<=", 0.5, "<=", -999], mark_vs_sth_pct: ["<=", -999, "<=", -0.5],
-};
-function propose(c: Catalog, tf: ConjectureTf): { side: Side; j: Extract<ReturnType<typeof judge>, { ok: true }> } | string {
+/** The stand-in's opinions: [fact, reading, side]. The first that is unusual and on the side wins. */
+const VIEWS: Array<[string, "high" | "low", Side]> = [
+  ["realized_loss", "high", "long"], ["realized_profit", "high", "short"], ["exchange_net", "low", "long"], ["exchange_net", "high", "short"],
+  ["etf_flow", "high", "long"], ["etf_flow", "low", "short"], ["lth_supply", "high", "long"], ["lth_supply", "low", "short"],
+];
+const HORIZON: Record<string, number> = { "1d": 14 * 24, "1w": 28 * 24 };
+function propose(c: Catalog, tf: ConjectureTf, plan: "A" | "B"): { side: Side; j: Extract<ReturnType<typeof judge>, { ok: true }> } | string {
   const crowd = c.forced!.trappedSide;
   if (crowd === "none") return "no crowded side";
   const side: Side = crowd === "long" ? "short" : "long", long = side === "long", s = long ? 1 : -1;
-  const f = c.facts.find((x) => x.leans === side && BOUND[x.id]);
-  if (!f) return "no fact on this side";
-  const b = BOUND[f.id]!;
+  const v = VIEWS.find(([id, reading, sd]) => {
+    const f = c.facts.find((x) => x.id === id), x = f && sd === side ? readSeries(f, 7, HORIZON[tf]!, c.at) : null;
+    return !!x && !("error" in x) && (reading === "high" ? x.rank >= 1 - UNUSUAL : x.rank <= UNUSUAL);
+  });
+  if (!v) return "no unusual reading on this side";
   const step = roundStep(c.mark), rounds = Array.from({ length: 41 }, (_, i) => (Math.round(c.mark / step) - 20 + i) * step).map((px) => ({ id: `round:${px}`, px }));
   const lv = [...c.levels.filter((l) => !l.id.startsWith("round")), ...rounds];
   const near = (from: number, dir: number) => lv.filter((l) => dir * (l.px - from) > 0).sort((p, q) => Math.abs(p.px - from) - Math.abs(q.px - from));
-  const zones = near(c.mark, -s).filter((l) => l.id.startsWith("chain:") && Math.abs(c.mark / l.px - 1) * 100 <= TF_RULES[tf].maxAwayPct);
-  if (!zones.length) return "no on-chain level in reach";
   const conf = near(c.mark, s)[0]!;
-  for (const z of zones) for (const k of near(z.px, -s)) {
+  let last = "no on-chain level on that side";
+  for (const z of near(c.mark, -s).filter((l) => l.id.startsWith("chain:"))) for (const k of near(plan === "B" ? z.px : conf.px, -s)) {
     const x = ConjectureSchema.parse({
-      thesis_id: "replay", coin: "BTC", side, timeframe: tf, not_priced_in: { fact: f.id, op: long ? b[0] : b[2], value: long ? b[1] : b[3], why: "stand-in rule for the model" },
-      zone: { level: z.id, within_pct: 20 }, confirm: { level: { kind: "price_vs_level", at: conf.id, op: long ? ">" : "<" }, flow: { kind: "oi_change", window_h: 4, op: "<=", pct: -1, price_dir: long ? "up" : "down" } }, kill: { at: k.id },
+      thesis_id: "replay", coin: "BTC", side, timeframe: tf, horizon_h: HORIZON[tf], entry: plan === "B" ? "at_level" : "on_confirmation", not_priced_in: { fact: v[0], window_d: 7, reading: v[1], why: "stand-in rule for the model" },
+      zone: { level: z.id }, confirm: { level: { kind: "price_vs_level", at: conf.id, op: long ? ">" : "<" }, flow: { kind: "oi_change", window_h: 4, op: "<=", pct: -1, price_dir: long ? "up" : "down" } }, kill: { at: k.id },
     });
     const j = judge(x, c);
     if (j.ok) return { side, j };
+    last = j.refusals.some((y) => y.startsWith("zone")) ? "no on-chain level in reach" : "no kill that fits the chart's noise and the horizon";
   }
-  return "no kill between 1 ATR and the stop cap";
+  return last;
 }
 
 interface Trade { plan: "A" | "B"; tf: ConjectureTf; side: Side; written: string; mark: number; crowd: string; fact: string; zone: string; confirm: string; kill: string; entry: number; stop: number; moves: number; end: string; filled?: string; out?: string; exit?: number; confirmedFirst?: boolean; confirmedAfter?: string; peakR?: number; worstR?: number; grossR?: number; R?: number }
@@ -78,10 +75,10 @@ function run(plan: "A" | "B", tf: ConjectureTf): { trades: Trade[]; none: Record
   const trades: Trade[] = [], none: Record<string, number> = {};
   const n = X.hours.length;
   for (let i = 0; i < n - 1; ) {
-    const p = propose(cats[i]!, tf);
+    const p = propose(cats[i]!, tf, plan);
     if (typeof p === "string") { none[p] = (none[p] ?? 0) + 1; i++; continue; }
     const { side, j } = p, c = j.conjecture, long = side === "long", s = long ? 1 : -1;
-    const T: Trade = { plan, tf, side, written: iso(X.hours[i]![0]).slice(0, 16), mark: X.hours[i]![1], crowd: c.pricedIn.crowd, fact: c.fact.kind === "series" ? `${c.fact.id} ${c.fact.value} (${c.fact.asOf.slice(0, 10)})` : "", zone: `${c.zone.id} ${r2(c.zone.px)}`, confirm: `${c.confirm.levelId} ${r2(c.confirm.px)}`, kill: `${c.kill.id} ${r2(c.kill.px)}`, entry: r2(j.entry), stop: r2(j.stop), moves: 0, end: "expired" };
+    const T: Trade = { plan, tf, side, written: iso(X.hours[i]![0]).slice(0, 16), mark: X.hours[i]![1], crowd: c.pricedIn.crowd, fact: c.fact.kind === "series" ? `${c.fact.id} 7d ${c.fact.value} ${c.fact.unit}, rank ${c.fact.rank} (${c.fact.asOf.slice(0, 10)})` : "", zone: `${c.zone.id} ${r2(c.zone.px)}`, confirm: `${c.confirm.levelId} ${r2(c.confirm.px)}`, kill: `${c.kill.id} ${r2(c.kill.px)}`, entry: r2(j.entry), stop: r2(j.stop), moves: 0, end: "expired" };
     trades.push(T);
     const meets = (k: number) => { const [, m, , oi] = X.hours[k]!; return k >= 4 && s * (m - c.confirm.px) > 0 && oi != null && oi <= -1 && s * (m - X.hours[k - 4]![1]) > 0; };
     let entry = j.entry, resting = plan === "B", unmet = !meets(i), k = i, fill = -1;
@@ -89,7 +86,7 @@ function run(plan: "A" | "B", tf: ConjectureTf): { trades: Trade[]; none: Record
       const now = X.hours[k]![0], bar = bars[bars.findIndex((b) => b.t === now)];
       if (now - X.hours[i]![0] >= j.expiresH * H) break;
       if (k > i || plan === "A") {
-        const u = restingUpkeep(plan === "B" ? c : { ...c, rest: false }, side, plan === "B" ? entry : X.hours[k]![1], cats[k]!);
+        const u = restingUpkeep(c, side, plan === "B" ? entry : X.hours[k]![1], cats[k]!);
         if (u.act === "cancel") { T.end = `cancelled: ${u.why}`; break; }
         if (u.act === "move") { entry = u.entry; T.moves++; c.zone = { ...c.zone, px: u.entry, asOf: u.zoneAsOf }; }
       }
@@ -98,7 +95,6 @@ function run(plan: "A" | "B", tf: ConjectureTf): { trades: Trade[]; none: Record
         if (!meets(k)) { unmet = true; continue; }
         if (!unmet) continue;
         entry = c.confirm.px;
-        if ((Math.abs(entry - j.stop) / entry) * 100 > TF_RULES[tf].maxStopPct) { T.end = "confirmed, but the stop would be too wide"; break; }
         T.confirmedFirst = true;
         resting = true;
         continue; // the order rests from the next hour

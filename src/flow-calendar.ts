@@ -84,24 +84,6 @@ export async function etfFlows(f: Fetch = fetch, timeoutMs = 8000): Promise<EtfF
   return out.sort((a, b) => a.asset.localeCompare(b.asset));
 }
 
-/** The last five published trading days per asset, summed, dated by the newest. Fewer than five rows is no reading. */
-export async function etfWeek(f: Fetch = fetch, timeoutMs = 8000): Promise<{ week: Partial<Record<EtfFlow["asset"], { usdM: number; t: number }>>; errors: string[] }> {
-  const week: Partial<Record<EtfFlow["asset"], { usdM: number; t: number }>> = {};
-  const errors: string[] = [];
-  await Promise.all((Object.keys(FARSIDE) as EtfFlow["asset"][]).map(async (asset) => {
-    try {
-      const r = await f(FARSIDE[asset], { headers: { "user-agent": "Mozilla/5.0", accept: "text/html" }, signal: AbortSignal.timeout(timeoutMs) });
-      if (!r.ok) return void errors.push(`farside ${asset}: HTTP ${r.status}`);
-      const rows = parseFarside(await r.text()).slice(-5);
-      if (rows.length < 5) return void errors.push(`farside ${asset}: ${rows.length} row(s)`);
-      week[asset] = { usdM: rows.reduce((s, x) => s + x.usdM, 0), t: rows.at(-1)!.day };
-    } catch (e) {
-      errors.push(`farside ${asset}: ${(e as Error).message}`);
-    }
-  }));
-  return { week, errors };
-}
-
 const ago = (h: number) => {
   const a = Math.abs(h);
   const s = a >= 48 ? `${Math.round(a / 24)}d` : `${Math.round(a)}h`;

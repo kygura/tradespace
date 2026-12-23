@@ -2,6 +2,7 @@
 // both the agent API and the desk read. A conjecture is an inbox setup with a `conjecture` on it, tied to its ledger
 // thesis; there is no second store.
 import type { Kv } from "../journal/store.ts";
+import { readHistory } from "../chain/history.ts";
 import { readChain } from "../chain/index.ts";
 import type { CalEvent } from "../intel/events.ts";
 import { ThesisStore } from "../thesis/store.ts";
@@ -15,8 +16,8 @@ import { blankSetup, changeInbox, LIVE_STATES, SetupError, withEvent, type Manua
 export const CATALOG_HOURS = 24 * 120;
 
 export async function readCatalog(kv: Kv, coin: string, now: number, o: { bars1h: Bar[]; mark: number; events: CalEvent[]; forced?: ForcedFlow | null }): Promise<Catalog> {
-  const [chain, map] = await Promise.all([readChain(kv).catch(() => null), o.forced === undefined ? readForcedMap(kv).catch(() => null) : null]);
-  return buildCatalog({ coin, now, mark: o.mark, bars1h: o.bars1h, chain, forced: o.forced === undefined ? map?.coins[coin] ?? null : o.forced, events: o.events });
+  const [chain, history, map] = await Promise.all([readChain(kv).catch(() => null), readHistory(kv).catch(() => null), o.forced === undefined ? readForcedMap(kv).catch(() => null) : null]);
+  return buildCatalog({ coin, now, mark: o.mark, bars1h: o.bars1h, chain, history, forced: o.forced === undefined ? map?.coins[coin] ?? null : o.forced, events: o.events });
 }
 
 export const isLiveConjecture = (s: ManualSetup) => !!s.conjecture && (LIVE_STATES.includes(s.state) || (!!s.conjecture.live && s.conjecture.live.phase !== "done"));
@@ -44,7 +45,7 @@ export async function submitConjecture(kv: Kv, raw: unknown, o: { now: number; b
   const j = judge(x, cat, { quote, forcedMaxAgeMin: o.forcedMaxAgeMin });
   if (!j.ok || thesis) return { accepted: false, refusals: [...(thesis ? [thesis] : []), ...(j.ok ? [] : j.refusals)] };
   const c = j.conjecture;
-  const fact = c.fact.kind === "series" ? `${c.fact.id} ${c.fact.value} ${c.fact.unit} (${c.fact.src.venue}, ${c.fact.asOf.slice(0, 10)})` : c.fact.kind === "event" ? `${c.fact.name} on ${c.fact.asOf.slice(0, 10)}` : `"${c.fact.quote}" (${c.fact.src.venue}, ${c.fact.asOf.slice(0, 10)})`;
+  const fact = c.fact.kind === "series" ? `${c.fact.id} over ${c.fact.windowD}d ${c.fact.value} ${c.fact.unit}, above ${Math.round(c.fact.rank * 100)}% of its last ${c.fact.lookbackD} days (${c.fact.src.venue}, ${c.fact.asOf.slice(0, 10)})` : c.fact.kind === "event" ? `${c.fact.name} on ${c.fact.asOf.slice(0, 10)}` : `"${c.fact.quote}" (${c.fact.src.venue}, ${c.fact.asOf.slice(0, 10)})`;
   const setup = await changeInbox(kv, o.now, (doc) => {
     // One conjecture per coin. One that already has an order or a trade stays; one still waiting is replaced. The
     // owner's own setups are never touched.

@@ -1,58 +1,78 @@
 # Conjectures: trades the model starts
 
-The model may start a trade when data backs it, never on its own conviction. It names the parts; code reads every value,
-stamps the source and date, and refuses the whole thing when any part is missing, stale or not checkable.
+The model may start a trade when data backs it, never on its own conviction. The conjecture brings the market view. Code
+holds none: no list of which side a fact favours, no fixed size for a big reading, no rule about where the market is. It
+checks the inputs, and longs and shorts go through the same checks.
 
 A conjecture is a setup in the setups inbox, tied to a thesis in the ledger, with its confirmation written as ledger
-checks. It has no store of its own. Code: `src/desk/conjecture.ts` (schema and rules, pure), `conjecture-store.ts`
-(submit), `conjecture-quote.ts` (narratives), `conjecture-run.ts` (the desk's pass).
+checks. It has no store of its own. Code: `src/desk/conjecture.ts` (schema and rules, pure), `src/chain/history.ts` (the
+year of readings), `conjecture-store.ts` (submit), `conjecture-quote.ts` (narratives), `conjecture-run.ts` (the desk's pass).
 
-## The four parts
+## What it brings, and what code checks
 
-| Part | Who fills it | What code requires |
-| --- | --- | --- |
-| Priced in | code | a crowded side on a trapped-side map under 2h old, with sources, opposite the trade |
-| Not priced in | model names one | a catalogue figure that is true now, fresh and speaks for the trade's side; a calendar event before expiry; or a sentence found word for word on a known publisher's page dated within 7 days |
-| Confirmation | model names a level and a flow | one price check at a listed level on the trade's side; one flow check (OI falling with price going the trade's way, funding sign, or the crowd liquidated) |
-| Kill | model names a level | a listed level on the losing side, at least 1 ATR of the trade's chart away and inside the stop cap. It is the stop |
+| Input | What code requires |
+| --- | --- |
+| `side`, `timeframe` (4h, 1d, 1w), `horizon_h` | 3 to 20 bars of that chart. The horizon sets how far back readings are compared, how far price can be expected to go, how old news may be and how long the order rests |
+| `not_priced_in`: a fact, over `window_d` days, reading `high` or `low` | it exists, is fresh, the window fits inside the horizon, and the reading is in the outer fifth of its own past (20 horizons back, 90 to 365 days, at least 10 separate windows) |
+| or an event | on the calendar, inside the horizon |
+| or a page and a sentence | the sentence is on a known publisher's page, word for word, dated inside the horizon |
+| `why` | written down. **Code does not check that the reading favours the side** (below) |
+| `zone`: where it trades | a level that exists now, within reach: ATR of the chart times the square root of the horizon's bars |
+| `entry`: `at_level` or `on_confirmation` | `at_level` rests the limit before the confirmation, on 1d and 1w only |
+| `confirm`: a level and a flow | a listed level on the trade's side and in reach; OI falling with price going the trade's way, funding sign, or the crowd liquidated |
+| `kill`: what proves it wrong | a listed level past the zone and the entry, not already traded, at least 1 ATR of the chart away, no farther than reach or than the accounts allow. It is the stop |
+| `target`, optional | beyond the entry. Left out, the stop trails and the owner sells |
 
-Plus the **zone**: an on-chain level (`chain:...`). On-chain data picks the zone, levels and flow pick the moment.
+Code adds the **priced in** part itself: a crowded side on a trapped-side map under 2h old, with sources, opposite the trade.
+
+Levels are ids, never prices: on-chain (`chain:...`), the chart's own (`PDH`, `PWL`, equal highs...), `round:<price>`, and
+`range:<4h|1d|1w>:<bars>:high|low`, the edge of the last so many closed bars. Shorting the top of a range is a conjecture like
+any other, with its own range, chart, timing and kill. So is buying the bottom of one.
 
 There is no field for a probability, a confidence, a size or a typed price. An unknown field is refused.
 
-| Chart | Order | Farthest from price | Widest stop | Rests for |
-| --- | --- | --- | --- | --- |
-| 4h | waits for the confirmation, then a limit at the level that confirmed; needs a target | | 8% | 3 days, up to 7 |
-| 1d | limit rests at the zone at once | 10% | 8% | 7 days, up to 14 |
-| 1w | limit rests at the zone at once | 20% | 25% | 14 days, up to 30 |
+## The facts
 
-## Which side each fact speaks for
+Daily, no side attached: `realized_loss`, `realized_profit`, `lth_supply`, `exchange_net`, `etf_flow`, and price against a cost
+level (`price_vs_realized`, `price_vs_sth`, `price_vs_lth`, `price_vs_true_mean`). ETH has `exchange_net`, `etf_flow` and
+`price_vs_realized`. Flows are summed over the window, supply is its change, price against cost is averaged.
 
-These are assumptions, set in code, to be checked by the owner. A fact that speaks for neither side, or the other one, is
-refused.
+A state that has lasted most of the year is not unusual, so it cannot carry a trade by lasting.
 
-| Fact | Long | Short |
+**What code cannot check: that the reading favours the side.** Coins leaving exchanges can be argued either way, and code
+accepts both when the rest holds. The argument is stored in `why` and the outcome is recorded next to it.
+
+A model can also look for a window or a horizon that makes a reading look unusual. The window must fit the horizon and the
+same horizon sets the order's life and the stop, which limits that and does not end it.
+
+## What is still fixed, and why
+
+| Fixed | Value | Why |
 | --- | --- | --- |
-| `realized_loss_7d_pct`, losses over the realized cap | 1% or more | |
-| `lth_supply_5d_pct`, long-term holder supply | up 0.05% | down 0.05% |
-| `exchange_net_3d` | 10K BTC (60K ETH) out | the same in |
-| `mark_vs_realized_pct` | at or under realized price (+0.5%) | |
-| `mark_vs_sth_pct` | | under what recent buyers paid (-0.5%) |
-| `etf_flow_7d`, last 5 trading days | inflow | outflow |
+| Unusual | outer fifth, 10 separate windows | a statistical cut, the same for every fact and side |
+| Noise | stop at least 1 ATR of its chart; two prices within 0.1 ATR are one place | measured from current volatility |
+| Reach | ATR times the square root of the bars | how far prices that wander usually get; a resting order is dropped at 1.5 times that |
+| Horizon | 3 to 20 bars | shorter is noise on that chart, longer has too little history |
+| Freshness | the longest pause the series normally takes, plus 48h to publish | follows each source |
+| Against the crowd, always | | the owner's definition of priced in. The map's own cut for "crowded" is in `src/watch/forced.ts` |
+| 4h waits for its confirmation | | the owner asked to rest first on daily and weekly only |
+| Widest stop | 8%, 25% on 1w | account limit |
+| Farthest entry, in the engine | what 20 bars usually cover, on 1d and 1w | follows volatility; it applies to the owner's setups too |
+| BTC and ETH, one conjecture per coin | | the owner's start |
+| Trailed stop | behind a swing of 2 bars each side, 0.1 ATR | how a swing is drawn |
 
-`mark_vs_sth_pct` stays on for as long as price is under recent buyers' cost. It was on for most of the summer, so it
-filters less than the others.
+The size of the confirming flow (`pct`, `usd`) is an input that is not yet compared with its own past.
 
 ## After it is accepted
 
 - **Size** comes from each account's limits and the stop. With no target there is no R:R, so the size is the policy risk.
 - **Mode** is the account's: `dry` follows it on paper, `approve` asks, `auto` sends, and only with `TRADING_ENABLED`.
   An approval waits 4 hours, as for any order; one that lapses ends the conjecture.
-- **Resting:** kept, moved or cancelled every poll. It moves only to where the on-chain level went (0.5% or more), with the
-  same stop and never more coins. It is cancelled when the crowd flips to the trade's side, the fact stops being true or
-  goes stale, the thesis breaks, price runs too far, or it expires. A cancel that fails leaves the order and its stop alone
+- **Resting:** kept, moved or cancelled every poll. It moves only to where an on-chain zone went (0.1 ATR or more), with the
+  same stop and never more coins. It is cancelled when the crowd flips to the trade's side, the reading is back in the
+  ordinary half of its past or goes stale, the thesis breaks, price runs too far, or it expires. A cancel that fails leaves the order and its stop alone
   and tries again.
-- **Open, no target:** the stop follows daily or weekly swings formed after the entry, tighter only. The owner gets one ping
+- **Open, no target:** the stop follows swings of its own chart formed after the entry, tighter only. The owner gets one ping
   when the crowd flips to the trade's side, when price reaches a likely end of the move, when the fact or thesis goes, and when the confirmation
   arrives. Nothing sells for the owner except the stop.
 - **Open, with a target:** stop and target rest at the exchange.
@@ -62,9 +82,9 @@ filters less than the others.
 
 ## Tools
 
-`conjecture_catalog` (what can be cited, and what is missing), `conjecture_submit`, `conjecture_request`; REST in
+`conjecture_catalog` (what can be cited, each fact ranked over several windows for the horizon you ask for, and what is missing), `conjecture_submit`, `conjecture_request`; REST in
 README.md. `CONJECTURE_SOURCES` adds publisher hosts for narratives (comma separated).
 
 ## Tested on
 
-`backtest/conjecture-summer/README.md`: the past summer, point in time, with where hindsight leaks.
+`backtest/conjecture-summer/README.md`: the past summer, a check of the mechanics only.

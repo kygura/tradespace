@@ -17,7 +17,6 @@ import { entryStateReasons } from "../orders/state.ts";
 import { floorRoom } from "../orders/sizing.ts";
 import { firmLeverageOf, positionCapOf, rawLegs, riskCandidates } from "./size.ts";
 import { buffersOf, dailyFloor, drawdownFloor, openRiskUsd } from "./room.ts";
-import type { Timeframe } from "../timeframe.ts";
 import { tightest, wonBy } from "./tight.ts";
 import type { AccountSnapshot, CheckCtx, CheckResult, RiskProfile } from "./types.ts";
 
@@ -168,8 +167,9 @@ export const ENTRY_THROUGH_MID_PCT = 0.05;
 /** How far a limit price sits through the mid in %, positive when through (a long above the mid, a short below it). */
 export const throughMidPct = (side: "long" | "short", px: number, mid: number): number => ((side === "long" ? px - mid : mid - px) / mid) * 100;
 
-/** How far a resting limit may wait from the mid, % by chart. It only ever widens the profile's own figure. */
-export const ENTRY_AWAY_PCT: Partial<Record<Timeframe, number>> = { "1d": 10, "1w": 20 };
+/** How far a resting daily or weekly limit may wait from the mid: what that chart's bars usually cover in 20 of them, its
+ * ATR times the square root. It follows current volatility and only ever widens the profile's own figure. */
+export const ENTRY_AWAY_BARS = 20;
 
 export const entryDistance: Check = ({ intent: i, profile: p }) => {
   const mid = i.market?.mid;
@@ -185,7 +185,8 @@ export const entryDistance: Check = ({ intent: i, profile: p }) => {
   const away = Math.min(...legs.map((l) => (Math.abs(mid - l.price) / mid) * 100));
   // A daily or weekly limit waits at a level that is days away; only a shorter chart's has to be near.
   const own = p.desk?.maxEntryAwayPct;
-  const lim = own != null && i.timeframe && ENTRY_AWAY_PCT[i.timeframe] ? Math.max(own, ENTRY_AWAY_PCT[i.timeframe]!) : own;
+  const atr = i.timeframe === "1d" || i.timeframe === "1w" ? i.market?.atrTf : null;
+  const lim = own != null && atr ? Math.max(own, +((atr * Math.sqrt(ENTRY_AWAY_BARS) * 100) / mid).toFixed(1)) : own;
   const bad: string[] = [];
   if (crossing.length) bad.push(`${crossing.length} rung${crossing.length === 1 ? "" : "s"} (${crossing.map((l) => l.price).join(", ")}) ${crossing.length === 1 ? "is" : "are"} more than ${ENTRY_THROUGH_MID_PCT}% through the mid ${num(mid)}: it would fill at once as a taker, use a price that rests or a market order (api, desk)`);
   if (lim != null && away > lim) bad.push(`nearest rung ${away.toFixed(1)}% from the mid, over ${lim}% (desk: too far to be a plan for today)`);

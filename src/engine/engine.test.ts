@@ -290,10 +290,12 @@ describe("each check, pass and fail", () => {
   test("entry_distance: rungs must rest and not be a wish", () => {
     expect(fails(run({ entry: 100_300 }), "entry_distance")).toBe(true); // through the mid
     expect(fails(run({ entry: 96_000, stop: 94_000, targets: [102_000] }), "entry_distance")).toBe(true); // 4.2% away over 4%
-    // A daily limit may wait up to 10% away, a weekly one up to 20%.
-    expect(fails(run({ entry: 93_000, stop: 90_000, targets: [102_000], timeframe: "1d" }), "entry_distance")).toBe(false);
-    expect(fails(run({ entry: 88_000, stop: 85_000, targets: [102_000], timeframe: "1d" }), "entry_distance")).toBe(true);
-    expect(fails(run({ entry: 88_000, stop: 80_000, targets: [120_000], timeframe: "1w" }), "entry_distance")).toBe(false);
+    // A daily or weekly limit may wait as far as 20 of its bars usually carry price: at a 2,000 ATR, 8.9%.
+    const m = { mid: 100_200, atr1h: 500, atrTf: 2_000 };
+    expect(fails(run({ entry: 93_000, stop: 90_000, targets: [102_000], timeframe: "1d", market: m }), "entry_distance")).toBe(false);
+    expect(fails(run({ entry: 88_000, stop: 85_000, targets: [102_000], timeframe: "1d", market: m }), "entry_distance")).toBe(true);
+    expect(fails(run({ entry: 93_000, stop: 90_000, targets: [102_000], timeframe: "1d", market: { mid: 100_200, atr1h: 500 } }), "entry_distance")).toBe(true);
+    expect(fails(run({ entry: 88_000, stop: 80_000, targets: [120_000], timeframe: "1w", market: { ...m, atrTf: 6_000 } }), "entry_distance")).toBe(false);
   });
   test("entry_distance: a limit at the current price, or up to 0.05% through it, is allowed; clearly through is not", () => {
     // mid 100_200 in this file's intent

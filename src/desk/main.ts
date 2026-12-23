@@ -48,6 +48,7 @@ import { crowdGate, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
 import { TF_HOURS, tfEnv } from "../timeframe.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import { createCexFeedReader } from "../watch/cexfeed.ts";
+import { readHistory } from "../chain/history.ts";
 import { buildCatalog } from "./conjecture.ts";
 import { positionOps, runConjectures, type ConjectureDeps } from "./conjecture-run.ts";
 import { CATALOG_HOURS } from "./conjecture-store.ts";
@@ -399,10 +400,10 @@ export function conjectureDeps(d: Pick<Desk, "env" | "ctx" | "sinks" | "inspect"
     let f = parts.get(coin);
     if (!f) {
       const once = async () => {
-        const [bars1h, chain, forced, events] = await Promise.all([
-          ctx.market.candles(coin, "1h", CATALOG_HOURS), readChain(kv), inbox.forced(coin), ctx.events ? ctx.events() : Promise.resolve([]),
+        const [bars1h, chain, history, forced, events] = await Promise.all([
+          ctx.market.candles(coin, "1h", CATALOG_HOURS), readChain(kv), readHistory(kv), inbox.forced(coin), ctx.events ? ctx.events() : Promise.resolve([]),
         ]);
-        return { coin, bars1h, chain, forced, events };
+        return { coin, bars1h, chain, history, forced, events };
       };
       let at = -Infinity, v: Awaited<ReturnType<typeof once>> | null = null;
       f = async () => {

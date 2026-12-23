@@ -126,7 +126,7 @@ to 17% on BTC, 20% on ETH and 24% on SOL from September to December 2026, so und
 dollar risk per trade does not change, a wider stop is a smaller position. The liquidation check still applies: at
 Breakout's fixed leverage it allows a stop up to about 4% on BTC (10x), 8% on ETH and SOL (5x) and 13% on HYPE (3x), so
 weekly setups on these fit Propr only. A limit must also rest (a limit
-through the mid is refused, so a chase goes in at market) and sit within `DESK_MAX_ENTRY_AWAY_PCT` (4%) of the mid. There
+through the mid is refused, so a chase goes in at market) and sit within `DESK_MAX_ENTRY_AWAY_PCT` (4%) of the mid, or on `1d` and `1w` as far as 20 of those bars usually cover (ATR times the square root of 20). There
 is no count or time limit (no entries a day, no cooldown after a loss): only total-risk limits. The engine sizes
 the ticket per enabled account (R:R after fees to the first target: full size from the account's `minRR`, shrinking
 smoothly toward zero under it, refused only with no reward after fees; room after every stop, the buffer, max open trades, Breakout's fixed leverage per coin, the firm's position caps, risk cut near the target) and refuses a side
