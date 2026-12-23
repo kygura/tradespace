@@ -206,6 +206,6 @@ describe("calibration", () => {
     const rep = calibrationReport(rows, { noP: 0, open: 0, none: 0, ungraded: 0 }, NOW);
     const w = rep.windows.find((x) => x.days === 30)!;
     expect(w.groups.map((x) => [x.by, x.group, x.n])).toEqual([["desk_setup", "setup:long", 1], ["desk_setup", "setup:short", 1]]);
-    expect([w.n, rep.scales]).toEqual([0, []]);
+    expect(w.n).toBe(0);
   });
 });

@@ -12,7 +12,7 @@
 //             SETUP_RULES_REQUIRE_CONTEXT=1 holds a setup no one has hydrated recently, everything else takes
 //             SETUP_RULES_MAX_FUNDING_BPS skips a side the perp market already crowds (funding at signal time).
 //             The routine's fresh structured read (setup_read) is an input: skip/hold verdicts and a bias against the
-//             side stop it, confidence under SETUP_READ_MIN_CONFIDENCE holds, size_mult scales the risk down
+//             side stop it. It carries no number of the model's own: none gates or sizes anything
 //   external  POST the input as JSON to SETUP_DECIDER_URL (Bearer SETUP_DECIDER_TOKEN), answer within
 //             SETUP_DECIDER_TIMEOUT_MS; a failure, a timeout or a bad answer falls back to SETUP_DECIDER_FALLBACK
 //             (hold by default, or rules, or skip). Any provider or service plugs in here.
@@ -65,11 +65,10 @@ export const DeciderOutputSchema = z
     reason: z.string().trim().min(1).max(600),
     accounts: z.array(z.string().trim().min(1)).max(10).optional(),
     hold_minutes: z.number().positive().max(24 * 60).optional(),
-    risk_scale: z.number().min(0.1).max(1).optional(),
   })
   .passthrough();
-/** risk_scale: 0.1 to 1, shrinks each ticket's risk below the account's policy (never above). */
-export type DeciderOutput = { decision: Decision; reason: string; accounts?: string[]; hold_minutes?: number; risk_scale?: number };
+/** No size in the answer: size comes from the account's limits in code. A risk_scale from an old decider is ignored. */
+export type DeciderOutput = { decision: Decision; reason: string; accounts?: string[]; hold_minutes?: number };
 
 export interface Decider {
   name: string;
@@ -82,7 +81,7 @@ const numEnv = (env: Env, k: string, d: number, min: number, max: number) => {
   return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : d;
 };
 
-export interface RulesCfg { requireContext: boolean; contextMaxAgeMin: number; holdMin: number; maxFundingBps: number | null; readMaxAgeMin: number; readMinConfidence: number }
+export interface RulesCfg { requireContext: boolean; contextMaxAgeMin: number; holdMin: number; maxFundingBps: number | null; readMaxAgeMin: number }
 /** How long a read stays fresh. SETUP_READ_MAX_AGE as a timeframe (2h, "90 minutes"); by default the longest wait
  *  between two review wakes plus 30m, so a read written on one review lasts until the next (4h30m on the scan
  *  schedule), or 3h with reviews off. */
@@ -92,7 +91,6 @@ export const readMaxAgeMin = (env: Env) => {
 };
 export const rulesCfg = (env: Env): RulesCfg => ({
   readMaxAgeMin: readMaxAgeMin(env),
-  readMinConfidence: numEnv(env, "SETUP_READ_MIN_CONFIDENCE", 0.6, 0, 1),
   maxFundingBps: env.SETUP_RULES_MAX_FUNDING_BPS?.trim() ? numEnv(env, "SETUP_RULES_MAX_FUNDING_BPS", 1, 0.01, 100) : null,
   requireContext: env.SETUP_RULES_REQUIRE_CONTEXT === "1",
   contextMaxAgeMin: tfEnv(env, ["SETUP_RULES_CONTEXT_MAX_AGE", "SETUP_RULES_CONTEXT_MAX_AGE_MIN"], 240, 10, 10_080),
@@ -121,11 +119,10 @@ export function codeGate(x: DeciderInput, cfg: RulesCfg): DeciderOutput | null {
   }
   const read = freshRead(s, Date.parse(x.at), cfg.readMaxAgeMin);
   if (read) {
-    const who = `${read.by}'s read (${read.verdict}, ${read.bias} ${read.confidence})`;
+    const who = `${read.by}'s read (${read.verdict}, ${read.bias})`;
     if (read.verdict === "skip") return { decision: "skip", reason: `${who}: ${read.thesis.slice(0, 200)}` };
     if (read.bias !== "neutral" && read.bias !== s.side) return { decision: "skip", reason: `${who} is against the ${s.side}: ${read.thesis.slice(0, 200)}` };
     if (read.verdict === "hold") return { decision: "hold", reason: `${who} says wait: ${read.thesis.slice(0, 200)}`, hold_minutes: cfg.holdMin };
-    if (read.confidence < cfg.readMinConfidence) return { decision: "hold", reason: `${who} under the ${cfg.readMinConfidence} confidence bar`, hold_minutes: cfg.holdMin };
   }
   if (cfg.requireContext && !read) {
     const since = Date.parse(x.at) - cfg.contextMaxAgeMin * 60_000;
@@ -149,8 +146,7 @@ export function rulesDecider(cfg: RulesCfg): Decider {
       const against = s.annotations.filter((a) => a.view === "against").length;
       return {
         decision: "take",
-        reason: `R:R ${rr}${s.minRR != null ? ` ≥ the setup's min_rr ${s.minRR}` : ""}, no veto${read ? `, ${read.by}'s read ${read.bias} ${read.confidence}${read.sizeMult < 1 ? ` (size x${read.sizeMult})` : ""}` : ", no fresh read"}${against ? `, ${against} annotation(s) against noted` : ""}`,
-        ...(read && read.sizeMult < 1 ? { risk_scale: read.sizeMult } : {}),
+        reason: `R:R ${rr}${s.minRR != null ? ` ≥ the setup's min_rr ${s.minRR}` : ""}, no veto${read ? `, ${read.by}'s read ${read.bias}` : ", no fresh read"}${against ? `, ${against} annotation(s) against noted` : ""}`,
       };
     },
   };
@@ -193,7 +189,7 @@ export function externalDecider(cfg: ExternalCfg, rules: Decider, holdMin: numbe
       const body = await res.json().catch(() => null);
       const p = DeciderOutputSchema.safeParse(body);
       if (!p.success) return fallback(x, `bad answer: ${p.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ").slice(0, 200)}`);
-      return { decision: p.data.decision, reason: p.data.reason, ...(p.data.accounts ? { accounts: p.data.accounts } : {}), ...(p.data.hold_minutes ? { hold_minutes: p.data.hold_minutes } : {}), ...(p.data.risk_scale ? { risk_scale: p.data.risk_scale } : {}) };
+      return { decision: p.data.decision, reason: p.data.reason, ...(p.data.accounts ? { accounts: p.data.accounts } : {}), ...(p.data.hold_minutes ? { hold_minutes: p.data.hold_minutes } : {}) };
     },
   };
 }
@@ -211,9 +207,8 @@ const LLM_SCHEMA = {
     reason: { type: "string", description: "One or two plain sentences: the deciding evidence." },
     accounts: { type: "array", items: { type: "string" }, description: "Subset of the input accounts to send to; empty means all targets." },
     hold_minutes: { type: "number", description: "With hold: minutes until the trigger is re-checked (5 to 240). 0 otherwise." },
-    risk_scale: { type: "number", description: "0.1 to 1: share of the account's normal risk to use. 1 is full size." },
   },
-  required: ["decision", "reason", "accounts", "hold_minutes", "risk_scale"],
+  required: ["decision", "reason", "accounts", "hold_minutes"],
 };
 
 export interface LlmCfg { apiKey: string; model: string; prompt: string; promptFile: string; timeoutMs: number }
@@ -266,9 +261,8 @@ export function llmDecider(cfg: LlmCfg, rules: Decider, guard: { kv: Kv; env: En
       const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
       let body: unknown;
       try { body = JSON.parse(text); } catch { return fallback(x, "answer was not JSON"); }
-      const b = (body ?? {}) as { hold_minutes?: number; risk_scale?: number };
-      const rs = typeof b.risk_scale === "number" ? Math.min(1, Math.max(0.1, b.risk_scale)) : undefined;
-      const p = DeciderOutputSchema.safeParse({ ...(body as object), hold_minutes: b.hold_minutes || undefined, risk_scale: rs });
+      const b = (body ?? {}) as { hold_minutes?: number };
+      const p = DeciderOutputSchema.safeParse({ ...(body as object), hold_minutes: b.hold_minutes || undefined });
       if (!p.success) return fallback(x, "answer did not fit the contract");
       const known = new Set(x.accounts.map((a) => a.id));
       const accounts = (p.data.accounts ?? []).filter((id) => known.has(id));
@@ -276,7 +270,6 @@ export function llmDecider(cfg: LlmCfg, rules: Decider, guard: { kv: Kv; env: En
         decision: p.data.decision, reason: p.data.reason,
         ...(accounts.length ? { accounts } : {}),
         ...(p.data.decision === "hold" ? { hold_minutes: Math.min(240, Math.max(5, p.data.hold_minutes ?? 15)) } : {}),
-        ...(p.data.decision === "take" && p.data.risk_scale != null && p.data.risk_scale < 1 ? { risk_scale: p.data.risk_scale } : {}),
       };
     },
   };

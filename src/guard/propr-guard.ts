@@ -336,7 +336,7 @@ export function lossesFrom(fills: Array<Record<string, unknown>>, now: number): 
   return [...groups.values()].filter((g) => g.pnl < 0);
 }
 
-type GuardClient = Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades" | "cancelOrder" | "createOrders">;
+export type GuardClient = Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades" | "cancelOrder" | "createOrders">;
 
 async function view(client: GuardClient, attempt: Record<string, unknown>, now: number): Promise<AcctView | string> {
   const accountId = String(attempt.accountId ?? "");
@@ -464,6 +464,25 @@ async function gateNow(kv: Kv, memo: GuardMemo, now: number): Promise<GateDoc> {
 
 type TightenAction = Extract<Action, { kind: "tighten" }>;
 
+/** Move a position's stop to `to`, tighter only: the new stop goes out first (unless one already rests there: a retry), then
+ * every stop farther than it is cancelled, under the account's lock. Throws when it would loosen, or on a failed send. */
+export async function tightenTo(d: Pick<TickDeps, "kv" | "client" | "now" | "log" | "apiUrl">, accountId: string, pos: LivePosition, stops: StopOrder[], to: number): Promise<string> {
+  const long = pos.side === "long";
+  if (pos.stop != null && (long ? to < pos.stop : to > pos.stop)) throw new Error(`a stop at ${to} would be looser than ${pos.stop}`);
+  const at = (px: number) => Math.abs(px - to) <= Math.abs(to) * 1e-9;
+  const farther = stops.filter((o) => !at(o.px) && (long ? o.px < to : o.px > to));
+  return accountLock(
+    { PROPR_API_URL: d.apiUrl },
+    async () => {
+      if (!stops.some((o) => at(o.px) && o.qty >= pos.qty * 0.99)) await submitReduce(d.client, accountId, { orders: [stopRequest(accountId, pos, to, d.now)] });
+      let gone = 0;
+      for (const o of farther) if (await d.client.cancelOrder(accountId, o.orderId)) gone++;
+      return `stop moved to ${to}${farther.length ? `, ${gone}/${farther.length} old stop(s) cancelled` : ""}`;
+    },
+    { kv: d.kv, reduce: true, log: d.log, accountId },
+  );
+}
+
 /** Upkeep's tightening on one position. Dry: recorded once. Live: the new stop goes out first (unless one already rests
  * at that price: a retry), then every stop farther than it is cancelled, under the account's lock. A failure is
  * recorded and the next tick tries again (the position still breaks the cap until its farthest stop is gone). */
@@ -472,22 +491,9 @@ async function tighten(d: TickDeps, v: AcctView, a: TightenAction, seen: boolean
     if (!seen) d.log?.(`guard (dry) would tighten ${a.pos.coin} ${a.pos.side}: ${a.reason}`);
     return { result: "would act (dry)", event: !seen, review: false };
   }
-  const long = a.pos.side === "long";
-  const stops = v.stops?.[a.pos.key] ?? [];
-  const at = (px: number) => Math.abs(px - a.to.stop) <= Math.abs(a.to.stop) * 1e-9;
-  const farther = stops.filter((o) => !at(o.px) && (long ? o.px < a.to.stop : o.px > a.to.stop));
   let result: string;
   try {
-    result = await accountLock(
-      { PROPR_API_URL: d.apiUrl },
-      async () => {
-        if (!stops.some((o) => at(o.px) && o.qty >= a.pos.qty * 0.99)) await submitReduce(d.client, v.accountId, { orders: [stopRequest(v.accountId, a.pos, a.to.stop, d.now)] });
-        let gone = 0;
-        for (const o of farther) if (await d.client.cancelOrder(v.accountId, o.orderId)) gone++;
-        return `stop moved to ${a.to.stop}${farther.length ? `, ${gone}/${farther.length} old stop(s) cancelled` : ""}`;
-      },
-      { kv: d.kv, reduce: true, log: d.log, accountId: v.accountId },
-    );
+    result = await tightenTo(d, v.accountId, a.pos, v.stops?.[a.pos.key] ?? [], a.to.stop);
   } catch (e) {
     result = `failed: ${scrub(e instanceof Error ? e.message : String(e))}`;
   }

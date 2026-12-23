@@ -7,6 +7,7 @@
 //     against what the narrative expects;
 //   - narrative_crowded: a narrative nearing resolution while positioning on its asset is crowded the other way.
 import { firstSeenOf, type PricedIn, type PricedInLookup } from "./priced-in.ts";
+import { fundingLean } from "./units.ts";
 import type { CoinSnapshot, RadarEvent, Severity, Side } from "./types.ts";
 
 const D = 86_400_000;
@@ -68,15 +69,14 @@ export type NarrativeTag = {
 export type NarrativeConfig = {
   /** Within this many days of expectedBy (or past it, still open) a narrative counts as nearing resolution. */
   nearDays: number;
-  /** Positioning that counts as crowded: Hyperliquid funding (annualized %) and Binance's account long/short ratio. */
-  crowdLongApr: number;
-  crowdShortApr: number;
-  crowdLsHigh: number;
-  crowdLsLow: number;
+  /** Positioning that counts as crowded, the same distance either way: funding away from resting (units.ts fundingLean),
+   * and the accounts long/short ratio in robust sigmas of its own last week. */
+  crowdLean: number;
+  crowdLsZ: number;
 };
 
 /** Starting values only; radar/config.json can change each under "narratives". */
-export const DEFAULT_NARRATIVE: NarrativeConfig = { nearDays: 7, crowdLongApr: 30, crowdShortApr: -5, crowdLsHigh: 2.5, crowdLsLow: 0.9 };
+export const DEFAULT_NARRATIVE: NarrativeConfig = { nearDays: 7, crowdLean: 0.015, crowdLsZ: 2 };
 
 const obj = (x: unknown): Record<string, unknown> => (x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : {});
 const str = (x: unknown): string | undefined => (typeof x === "string" && x.trim() ? x.trim() : undefined);
@@ -195,16 +195,15 @@ export function narrativeCandidates(s: CoinSnapshot, ns: Narrative[], now: numbe
     if (!expected || !near) continue;
     const ls = s.longShort.accounts ?? s.longShort.binanceAccounts;
     const lsVenue = s.longShort.accounts != null ? (s.longShort.accountsVenue ?? "binance") : "binance";
-    // Crowded the other way: for an expected rise, shorts crowded (funding below crowdShortApr, accounts tilted short);
-    // for an expected fall, longs crowded.
-    const fundingCrowded = expected === "up" ? s.funding.hl <= cfg.crowdShortApr : s.funding.hl >= cfg.crowdLongApr;
-    const lsCrowded = ls != null && (expected === "up" ? ls <= cfg.crowdLsLow : ls >= cfg.crowdLsHigh);
+    // Crowded the other way: shorts for an expected rise, longs for an expected fall.
+    const fundingCrowded = crowdOn(expected, fundingLean(s.funding.hl, s.atrPct.d1), cfg) === "against";
+    const lsCrowded = s.longShortZ != null && (expected === "up" ? -s.longShortZ : s.longShortZ) >= cfg.crowdLsZ;
     if (!fundingCrowded && !lsCrowded) continue;
     const soon = n.nearing === true || (daysLeft != null && daysLeft <= 2);
     const severity: Severity = soon && fundingCrowded && lsCrowded ? "high" : "medium";
     const crowd = expected === "up" ? "shorts" : "longs";
     const when = n.nearing ? "a tell has shown" : daysLeft == null ? "no date" : daysLeft < 0 ? `${Math.round(-daysLeft)}d overdue` : `${daysLeft.toFixed(1)}d left`;
-    const parts = [fundingCrowded ? `HL funding ${s.funding.hl.toFixed(0)}% APR` : null, lsCrowded ? `${lsVenue[0]!.toUpperCase()}${lsVenue.slice(1)} accounts L/S ${ls!.toFixed(2)}` : null].filter(Boolean);
+    const parts = [fundingCrowded ? `HL funding ${s.funding.hl.toFixed(0)}% APR` : null, lsCrowded ? `${lsVenue[0]!.toUpperCase()}${lsVenue.slice(1)} accounts L/S ${ls!.toFixed(2)} (${s.longShortZ!.toFixed(1)}σ of its week)` : null].filter(Boolean);
     out.push({
       key: `${s.coin}|narrative_crowded|${n.slug}`,
       coin: s.coin,
@@ -229,22 +228,22 @@ export type IdeaNarrativeTag = NarrativeTag & { outcome: string; crowd: Crowd };
  * the stop, the size or whether the idea is reported. */
 export type IdeaNarratives = { tags: IdeaNarrativeTag[]; alignment: Alignment; note: string };
 
-/** The crowd from Hyperliquid funding (annualized %), using the same thresholds as narrative_crowded. */
-export function crowdOn(expected: Direction | null, fundingApr: number | null | undefined, cfg: NarrativeConfig = DEFAULT_NARRATIVE): Crowd {
-  if (!expected || fundingApr == null || !Number.isFinite(fundingApr)) return null;
-  const crowded: Direction | null = fundingApr >= cfg.crowdLongApr ? "up" : fundingApr <= cfg.crowdShortApr ? "down" : null;
+/** The crowd from funding (units.ts fundingLean), using the same cut as narrative_crowded. */
+export function crowdOn(expected: Direction | null, lean: number | null | undefined, cfg: NarrativeConfig = DEFAULT_NARRATIVE): Crowd {
+  if (!expected || lean == null || !Number.isFinite(lean)) return null;
+  const crowded: Direction | null = lean >= cfg.crowdLean ? "up" : lean <= -cfg.crowdLean ? "down" : null;
   if (!crowded) return null;
   return crowded === expected ? "with" : "against";
 }
 
 /** Tag a scanner idea with the open narratives on its coin: for each, whether the idea's side goes with or against the
  * move the narrative expects, its odds and where the crowd leans. Null when no open narrative touches the coin. */
-export function tagIdea(idea: { coin: string; side: Side }, ns: Narrative[], fundingApr: number | null | undefined, cfg: NarrativeConfig = DEFAULT_NARRATIVE): IdeaNarratives | null {
+export function tagIdea(idea: { coin: string; side: Side }, ns: Narrative[], lean: number | null | undefined, cfg: NarrativeConfig = DEFAULT_NARRATIVE): IdeaNarratives | null {
   const dir: Direction = idea.side === "long" ? "up" : "down";
   const tags = openOn(ns, idea.coin).map((n): IdeaNarrativeTag => {
     const expected = expectedMove(n, idea.coin);
     const alignment: Alignment = expected ? (dir === expected ? "with" : "against") : "none";
-    return { slug: n.slug, title: n.title, outcome: n.outcome, odds: n.odds, horizon: n.horizon ?? null, expected, expectedBy: n.expectedBy ?? null, alignment, crowd: crowdOn(expected, fundingApr, cfg) };
+    return { slug: n.slug, title: n.title, outcome: n.outcome, odds: n.odds, horizon: n.horizon ?? null, expected, expectedBy: n.expectedBy ?? null, alignment, crowd: crowdOn(expected, lean, cfg) };
   });
   if (!tags.length) return null;
   const views = new Set(tags.map((t) => t.alignment).filter((a) => a !== "none"));

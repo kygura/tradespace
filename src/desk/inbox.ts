@@ -19,6 +19,7 @@
 // and the desk's own snapshot (accounts, rooms, the last cadence wake), written by the desk loop alone:
 //   desk:inbox:state  { accounts, at, lastReviewWakeAt }
 // An hourly GitHub Action copies both to the `ledger` branch (scripts/ledger-export.ts).
+import type { Conjecture } from "./conjecture.ts";
 import { z } from "zod";
 import type { Kv } from "../journal/store.ts";
 import { CHECK_KINDS, parseCheck } from "../thesis/contract.ts";
@@ -26,10 +27,11 @@ import { ConsensusSchema } from "../verdicts/record.ts";
 import type { SetupTiming, TimingView } from "./timing.ts";
 import type { Room, Side } from "./types.ts";
 import { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, readInboxIfMoved, SETUP_STATES, SetupError, type SetupState } from "./inbox-store.ts";
-import { consensusBacked, crowdGate, crowdRead, FORCED_MAX_AGE_DEFAULT_MIN, type CrowdRead } from "../gates.ts";
+import { consensusBacked, crowdGate, CrowdClaimSchema, crowdRead, FORCED_MAX_AGE_DEFAULT_MIN, type CrowdClaim, type CrowdRead } from "../gates.ts";
 import type { ForcedFlow } from "../watch/forced.ts";
 import { checkLines, type Unbacked } from "../numbers-check.ts";
 import { edgeOf, nearestRung } from "./edge.ts";
+import { TIMEFRAMES, type Timeframe } from "../timeframe.ts";
 import { ACCOUNT_MODES, modeOf, setMode as setStoredMode, type AccountMode } from "../engine/modes.ts";
 export { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, readInboxIfMoved, SETUP_STATES, SetupError, type SetupState };
 
@@ -56,16 +58,14 @@ export interface Annotation {
 }
 /** The routine's structured read on a setup: the research distilled into what the desk acts on. One per setup, the
  * newest replaces the last (the old one stays in the events). The server reads it at the trigger:
- *   verdict skip / hold, or a bias against the side: no fire;  confidence under SETUP_READ_MIN_CONFIDENCE: hold;
- *   size_mult: scales the ticket's risk down (never above the account's policy);
+ *   verdict skip / hold, or a bias against the side: no fire;
+ *   it holds no confidence, probability or size: those are the model's guesses, and code acts on data and limits;
  *   no fresh read (SETUP_READ_MAX_AGE): auto accounts fall back to SETUP_AUTO_WITHOUT_READ (approve by default). */
 export interface SetupRead {
   at: string;
   by: string;
   verdict: ReadVerdict;
   bias: "long" | "short" | "neutral";
-  confidence: number;
-  sizeMult: number;
   thesis: string;
   invalidation: string | null;
   /** Positioning and flows behind it, in a line each: funding, OI, liquidation map, news. */
@@ -74,7 +74,7 @@ export interface SetupRead {
   /** Version 2 of the read (docs/timing-spec.md section 3); absent on older reads. */
   consensus?: { side: "long" | "short" | "none"; evidence: string } | null;
   againstConsensus?: boolean | null;
-  /** Probability the first target is touched before the stop within 72h. */
+  /** On reads from before the model's odds were dropped: kept for the calibration report, nothing else reads it. */
   pTarget?: number | null;
   /** Code's read of the crowd at write time (src/gates.ts), each reading with its source; null with no map. */
   crowd?: CrowdRead | null;
@@ -109,6 +109,8 @@ export interface ManualSetup {
   entries: number[];
   stop: number;
   targets: number[];
+  /** The chart it is read and its stop drawn on: the stop is measured against that chart's ATR. Null or absent: the 1h. */
+  timeframe?: Timeframe | null;
   /** When the desk asks the decider. Absent: a limit fires when the price reaches its nearest entry, a market at once. */
   trigger: Trigger | null;
   expiresAt: string | null;
@@ -146,6 +148,10 @@ export interface ManualSetup {
   timing?: SetupTiming | null;
   /** armed, triggered or stale, set by the watch each tick; null until first read. Never written by a client. */
   timingState?: TimingView | null;
+  /** With the crowd, against it or no crowd, and why, as the submitter wrote it. Checked at the trigger (src/gates.ts). */
+  crowdClaim?: CrowdClaim | null;
+  /** Set on a trade the model started (src/desk/conjecture.ts); absent on the owner's own setups. */
+  conjecture?: Conjecture | null;
   /** The setups it replaced when it was submitted (supersede below). */
   replaces?: string[];
   /** The newer setup that replaced it, when one did. */
@@ -179,6 +185,7 @@ export interface InboxState { at: string | null; accounts: AccountView[]; lastRe
 const price = z.number().finite().positive();
 const line = (max: number) => z.string().trim().min(1).max(max);
 const coin = z.string().trim().min(1).max(20).transform((s) => s.toUpperCase());
+const timeframe = z.enum(TIMEFRAMES).describe("The chart the setup is read and its stop drawn on: the desk measures the stop against this chart's ATR. Left out: the 1h ATR.");
 const accountIds = z.array(z.string().trim().min(1).max(80)).max(10);
 const thesisId = z.string().trim().min(1).max(80).regex(/^[A-Za-z0-9_.:-]+$/, "a ledger thesis id");
 /** A ledger check object (docs/THESIS.md), parsed by the ledger's own parser so the kinds and bounds stay one contract. */
@@ -207,10 +214,14 @@ export const SubmitSchema = z
     entries: z.array(price).max(10).default([]),
     stop: price,
     targets: z.array(price).min(1).max(6),
+    /** The chart the setup is read and its stop drawn on: the stop must clear that chart's ATR. Left out: the 1h ATR. */
+    timeframe: timeframe.optional(),
     accounts: accountIds.default([]),
     trigger: z.object({ op: z.enum(["above", "below"]), level: price }).strict().optional(),
     thesis_id: thesisId.optional(),
     timing: timingSchema.optional(),
+    /** Where the trade stands to the crowd, and why. Left out: against a crowd it waits until the crowd breaks. */
+    crowd: CrowdClaimSchema.optional(),
     expires_in_hours: z.number().positive().max(24 * 30).optional(),
     max_risk_pct: z.number().positive().max(10).optional(),
     min_rr: z.number().positive().max(20).optional(),
@@ -244,10 +255,12 @@ export const UpdateSchema = z
     entries: z.array(price).max(10).optional(),
     stop: price.optional(),
     targets: z.array(price).min(1).max(6).optional(),
+    timeframe: z.union([timeframe, z.null()]).optional(),
     accounts: accountIds.optional(),
     trigger: z.union([z.object({ op: z.enum(["above", "below"]), level: price }).strict(), z.null()]).optional(),
     thesis_id: z.union([thesisId, z.null()]).optional(),
     timing: z.union([timingSchema, z.null()]).optional(),
+    crowd: z.union([CrowdClaimSchema, z.null()]).optional(),
     expires_in_hours: z.number().positive().max(24 * 30).optional(),
     max_risk_pct: z.union([z.number().positive().max(10), z.null()]).optional(),
     min_rr: z.union([z.number().positive().max(20), z.null()]).optional(),
@@ -275,15 +288,12 @@ export const ReadSchema = z
     id: z.string().trim().min(1),
     verdict: z.enum(READ_VERDICTS),
     bias: z.enum(["long", "short", "neutral"]),
-    confidence: z.number().min(0).max(1),
-    size_mult: z.number().min(0.1).max(1).default(1),
     thesis: line(TEXT_MAX),
     invalidation: z.string().trim().max(400).optional(),
     evidence: z.array(line(300)).max(12).default([]),
     sources: z.array(z.string().trim().url().startsWith("https://")).max(12).default([]),
     consensus: ConsensusSchema.optional(),
     against_consensus: z.boolean().optional(),
-    p_target: z.number().min(0.01).max(0.99).optional(),
   })
   .strict()
   .superRefine((x, ctx) => {
@@ -327,6 +337,18 @@ export function setupId(now: number, taken: ReadonlySet<string>): string {
   }
 }
 
+/** A setup with nothing in it yet, for a caller that fills in the trade (conjecture-store.ts). */
+export function blankSetup(o: { now: number; by: string; taken: ReadonlySet<string> }): ManualSetup {
+  const at = iso(o.now);
+  return {
+    id: setupId(o.now, o.taken), createdAt: at, updatedAt: at, by: o.by, state: "logged", accounts: [], coin: "", side: "long", orderType: "limit", entries: [], stop: 0, targets: [], timeframe: null,
+    trigger: null, expiresAt: null, maxRiskPct: null, minRR: null, rationale: "", invalidation: null, invalidationLevel: null, levelsAt: at, retired: null, tags: [], annotations: [], read: null, hold: null,
+    preview: null, needsPreview: true, nearWakeAt: null, decision: null, fired: null, fill: null, close: null, events: [], thesisId: null, timing: null, timingState: null, replaces: [], replacedBy: null,
+  };
+}
+
+export const withEvent = (s: ManualSetup, at: string, by: string, what: string): ManualSetup => event(s, at, by, what);
+
 const event = (s: ManualSetup, at: string, by: string, what: string): ManualSetup => ({ ...s, updatedAt: at, events: [...s.events, { at, by, what: what.slice(0, 300) }].slice(-EVENTS_MAX) });
 
 export function newSetup(raw: unknown, o: { now: number; by: string; taken: ReadonlySet<string> }): ManualSetup {
@@ -345,6 +367,7 @@ export function newSetup(raw: unknown, o: { now: number; by: string; taken: Read
     entries: x.entries,
     stop: x.stop,
     targets: x.targets,
+    timeframe: x.timeframe ?? null,
     trigger: x.trigger ?? null,
     expiresAt: iso(o.now + (x.expires_in_hours ?? DEFAULT_TTL_H) * 3_600_000),
     maxRiskPct: x.max_risk_pct ?? null,
@@ -369,6 +392,7 @@ export function newSetup(raw: unknown, o: { now: number; by: string; taken: Read
     thesisId: x.thesis_id ?? null,
     timing: x.timing ? { checks: x.timing.checks, forced: x.timing.forced } : null,
     timingState: null,
+    crowdClaim: x.crowd ?? null,
     replaces: x.replaces,
     replacedBy: null,
   };
@@ -401,6 +425,7 @@ export const levelsSince = (s: ManualSetup) => Date.parse(s.levelsAt ?? s.create
 export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: string }): ManualSetup {
   const x = UpdateSchema.parse(raw);
   if (!LIVE_STATES.includes(s.state)) throw new SetupError(`setup ${s.id} is ${s.state}; only logged, armed or held setups can change`);
+  if (s.conjecture) throw new SetupError(`${s.id} is a conjecture: its levels were checked as a whole, so submit a new one instead of editing it`);
   const merged = {
     coin: s.coin,
     side: s.side,
@@ -423,6 +448,7 @@ export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: 
     entries: ok.entries,
     stop: ok.stop,
     targets: ok.targets,
+    ...(x.timeframe !== undefined ? { timeframe: x.timeframe } : {}),
     accounts: ok.accounts,
     trigger: ok.trigger ?? null,
     rationale: ok.rationale,
@@ -439,6 +465,7 @@ export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: 
     decision: null,
     ...(x.thesis_id !== undefined ? { thesisId: x.thesis_id } : {}),
     ...(x.timing !== undefined ? { timing: x.timing ? { checks: x.timing.checks, forced: x.timing.forced } : null } : {}),
+    ...(x.crowd !== undefined ? { crowdClaim: x.crowd } : {}),
     // A new thesis or trigger is read again from scratch (it may lift a stale state).
     ...(x.thesis_id !== undefined || x.timing !== undefined ? { timingState: null } : {}),
   };
@@ -461,7 +488,7 @@ export function readSetupWrite(s: ManualSetup, raw: unknown, o: { now: number; b
   const at = iso(o.now);
   // Code's crowd for the setup's side, from the trapped-side map at write time. When it is fresh it decides
   // againstConsensus and checks the model's consensus line; without it the model's line stays, marked as the model's.
-  const g = crowdGate(s.coin, s.side, o.forced ?? null, o.now, o.forcedMaxAgeMin ?? FORCED_MAX_AGE_DEFAULT_MIN);
+  const g = crowdGate(s.coin, s.side, o.forced ?? null, o.now, o.forcedMaxAgeMin ?? FORCED_MAX_AGE_DEFAULT_MIN, s.crowdClaim);
   const crowd = g.crowd ?? crowdRead(o.forced ?? null, s.side);
   const fresh = g.fresh && !!crowd;
   const modelAgainst = x.against_consensus ?? (x.consensus && x.consensus.side !== "none" && x.bias !== "neutral" ? x.consensus.side !== x.bias : null);
@@ -474,25 +501,25 @@ export function readSetupWrite(s: ManualSetup, raw: unknown, o: { now: number; b
       ...x.evidence.map((text, i) => ({ line: `evidence ${i + 1}`, text })),
       { line: "consensus", text: x.consensus?.evidence },
     ],
-    readPayload(s, o.forced ?? null, { confidence: x.confidence, sizeMult: x.size_mult, pTarget: x.p_target ?? null }),
+    readPayload(s, o.forced ?? null),
   );
   const read: SetupRead = {
-    at, by: o.by, verdict: x.verdict, bias: x.bias, confidence: x.confidence, sizeMult: x.size_mult, thesis: x.thesis, invalidation: x.invalidation || null, evidence: x.evidence, sources: x.sources,
-    consensus: x.consensus ?? null, againstConsensus: against, pTarget: x.p_target ?? null,
+    at, by: o.by, verdict: x.verdict, bias: x.bias, thesis: x.thesis, invalidation: x.invalidation || null, evidence: x.evidence, sources: x.sources,
+    consensus: x.consensus ?? null, againstConsensus: against,
     crowd, consensusBacked: fresh ? consensusBacked(x.consensus, crowd) : null, againstBy: against == null ? null : fresh ? "code" : "model",
     unbacked,
   };
-  return event({ ...s, read }, at, o.by, `read: ${x.verdict}, ${x.bias} ${x.confidence}, size x${x.size_mult}${unbacked.length ? `, ${unbacked.length} line(s) with an unbacked number` : ""}`);
+  return event({ ...s, read }, at, o.by, `read: ${x.verdict}, ${x.bias}${unbacked.length ? `, ${unbacked.length} line(s) with an unbacked number` : ""}`);
 }
 
 /**
  * What the server holds for a setup when a read is written: the numbers a read's lines may cite. The setup's own levels
  * and caps, what code derives from them (distance from the nearest rung to the stop and each target in %, gross R:R
  * per target, R:R after each firm's fees), the trapped-side map for its coin (with each reading's raw value and the
- * watch's own evidence lines), and the read's own structured fields. Nothing here is fetched: no web page the model
+ * watch's own evidence lines). Nothing here is fetched: no web page the model
  * read is a source, so a figure taken from one shows as unbacked.
  */
-export function readPayload(s: ManualSetup, forced: ForcedFlow | null, own: { confidence: number; sizeMult: number; pTarget: number | null }): unknown {
+export function readPayload(s: ManualSetup, forced: ForcedFlow | null): unknown {
   const ref = s.entries.length ? nearestRung(s.side, s.entries) : (s.trigger?.level ?? null);
   const pct = (a: number, b: number) => (Math.abs(a - b) / b) * 100;
   const derived = ref
@@ -506,9 +533,8 @@ export function readPayload(s: ManualSetup, forced: ForcedFlow | null, own: { co
   return {
     setup: { entries: s.entries, stop: s.stop, targets: s.targets, trigger: s.trigger?.level ?? null, invalidationLevel: s.invalidationLevel ?? null, maxRiskPct: s.maxRiskPct, minRR: s.minRR },
     derived,
-    edge: s.entries.length ? edgeOf({ side: s.side, entries: s.entries, stop: s.stop, targets: s.targets, pTarget: own.pTarget }) : null,
+    edge: s.entries.length ? edgeOf({ side: s.side, entries: s.entries, stop: s.stop, targets: s.targets }) : null,
     forced,
-    own,
   };
 }
 
@@ -537,6 +563,7 @@ export function armSetup(s: ManualSetup, o: { now: number; by: string }): Manual
 
 export function cancelSetup(s: ManualSetup, o: { now: number; by: string; reason: string }): ManualSetup {
   if (s.state === "closed" || s.state === "cancelled" || s.state === "expired") throw new SetupError(`setup ${s.id} is already ${s.state}`);
+  if (s.conjecture?.live && s.conjecture.live.phase === "resting") return { ...event({ ...s, conjecture: { ...s.conjecture, live: { ...s.conjecture.live, request: { at: iso(o.now), action: "cancel", reason: o.reason || "cancelled" } } } }, iso(o.now), o.by, `asked to cancel: ${o.reason || "no reason given"}`) };
   if (s.state === "open") throw new SetupError(`setup ${s.id} is open; report the exit with trade_close`);
   const at = iso(o.now);
   return event({ ...s, state: "cancelled" }, at, o.by, `cancelled: ${o.reason || "no reason given"}`);

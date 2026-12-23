@@ -1,6 +1,7 @@
 // Guardrails for agent-placed trades. Pure functions: a ladder request, the account and the market in, a sized plan or
 // the reasons it was refused out. Every limit comes from the server's environment; nothing the caller sends can loosen
 // one. R:R is reported, never used to refuse a trade.
+import { TIMEFRAMES, asTimeframe, type Timeframe } from "../timeframe.ts";
 import { DEFAULT_EXEC, execConfigFromEnv, type ExecConfig } from "../exec/config.ts";
 import { entryStateReasons, switchesFromEnv } from "../orders/state.ts";
 import { riskBase, roundPx, sameCoinReasons, stopDistanceReasons } from "../exec/guards.ts";
@@ -123,6 +124,8 @@ export type LadderInput = {
   /** Rungs given one by one (a desk ladder): each price and its share of the size. Range and orders come from them;
    * left out, `orders` rungs are spread evenly across the range with equal sizes. */
   rungs?: Array<{ price: number; weight: number }> | null;
+  /** The chart the stop is drawn on; absent: the stop is measured against the 1h ATR. */
+  timeframe?: Timeframe;
 };
 
 export class InputError extends Error {}
@@ -176,6 +179,8 @@ export function parseLadderInput(raw: Record<string, unknown>): LadderInput {
   if (!(leverage >= 1)) errs.push("leverage: 1 or more");
   const reason = typeof raw.reason === "string" ? raw.reason.trim() : "";
   if (!reason) errs.push("reason: the thesis for the trade (it goes into the journal's trade review)");
+  const timeframe = raw.timeframe == null || raw.timeframe === "" ? null : asTimeframe(String(raw.timeframe));
+  if (raw.timeframe != null && raw.timeframe !== "" && !timeframe) errs.push(`timeframe: one of ${TIMEFRAMES.join(", ")}`);
   let dry = true;
   try {
     dry = parseDryRun(raw.dry_run);
@@ -183,7 +188,7 @@ export function parseLadderInput(raw: Record<string, unknown>): LadderInput {
     errs.push((e as Error).message);
   }
   if (errs.length) throw new InputError(errs.join("; "));
-  return { symbol, side: side!, range_low: low, range_high: high, orders, total_risk_usd: usd, risk_pct: pct, stop, targets, leverage, dry_run: dry, reason: reason.slice(0, 4000), ...(rungs ? { rungs } : {}) };
+  return { symbol, side: side!, range_low: low, range_high: high, orders, total_risk_usd: usd, risk_pct: pct, stop, targets, leverage, dry_run: dry, reason: reason.slice(0, 4000), ...(rungs ? { rungs } : {}), ...(timeframe ? { timeframe } : {}) };
 }
 
 /** Rung prices spread evenly across the range, both ends included, rounded to Hyperliquid's price rules. */

@@ -38,36 +38,34 @@ export const triggeredTtlMin = (c: Pick<RadarConfig, "timing"> | null | undefine
 const TRIGGER_RANGE: Record<Exclude<keyof Triggers, "cooldownMs" | "edgeAtr">, [number, number]> = {
   edgePct: [0.05, 20],
   edgeRearmPct: [0.1, 40],
-  oiDropPct: [0.5, 50],
-  oiDropHighPct: [1, 80],
-  fundingApr: [1, 2000],
-  fundingHighApr: [1, 5000],
-  fundingSpreadApr: [1, 2000],
+  oiDropZ: [0.5, 20],
+  oiDropHighZ: [0.5, 40],
+  fundingLean: [0.001, 5],
+  fundingHighLean: [0.001, 10],
+  fundingSpreadLean: [0.001, 5],
   moveZ: [0.5, 10],
   moveHighZ: [0.5, 20],
   moveResidZ: [0, 10],
   moveResidHighZ: [0, 20],
   crowdFundingZ: [0, 100],
   crowdFundingPctile: [0.5, 1],
-  crowdMinApr: [0, 5000],
+  crowdMinLean: [0, 10],
   crowdOiPctile: [0, 1],
   crowdMaxFollowZ: [-10, 10],
-  liqUsd: [1_000, 1e10],
+  liqOiShare: [0.00001, 0.5],
   liqOneSided: [0.5, 1],
 };
-const SWEEP_RANGE: Record<"resetPct" | "flatFundingApr" | "expireHours" | "peakLookbackHours", [number, number]> = {
-  resetPct: [0.5, 50],
-  flatFundingApr: [0, 500],
+const SWEEP_RANGE: Record<"resetZ" | "flatFundingLean" | "expireHours" | "peakLookbackHours", [number, number]> = {
+  resetZ: [0.5, 20],
+  flatFundingLean: [0, 1],
   expireHours: [1, 96],
   peakLookbackHours: [0.5, 48],
 };
 
 const NARRATIVE_RANGE: Record<keyof NarrativeConfig, [number, number]> = {
   nearDays: [0, 90],
-  crowdLongApr: [0, 2000],
-  crowdShortApr: [-2000, 50],
-  crowdLsHigh: [1, 20],
-  crowdLsLow: [0.05, 1],
+  crowdLean: [0.001, 5],
+  crowdLsZ: [0.5, 10],
 };
 
 const inRange = (x: unknown, [lo, hi]: [number, number]): x is number => typeof x === "number" && Number.isFinite(x) && x >= lo && x <= hi;
@@ -163,7 +161,7 @@ export function configView(c: RadarConfig) {
   return {
     updatedAt: c.updatedAt ?? null,
     triggers: { ...rest, cooldownMin: Object.fromEntries(Object.entries(cooldownMs).map(([k, v]) => [k, v / M])) },
-    sweep: { resetPct: c.sweep.resetPct, flatFundingApr: c.sweep.flatFundingApr, expireHours: c.sweep.expireMs / (60 * M), peakLookbackHours: c.sweep.peakLookbackMs / (60 * M) },
+    sweep: { resetZ: c.sweep.resetZ, flatFundingLean: c.sweep.flatFundingLean, expireHours: c.sweep.expireMs / (60 * M), peakLookbackHours: c.sweep.peakLookbackMs / (60 * M) },
     wake: c.wake,
     narratives: c.narratives,
     forced: c.forced,

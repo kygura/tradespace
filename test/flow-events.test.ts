@@ -30,77 +30,64 @@ function oi(tail?: (h: number) => number | null): OiPoint[] {
   return out;
 }
 
-const upHour = (k: number, v = 9000) => bars((i, b, n) => (i === n - k ? { ...b, c: b.o * 1.06, h: b.o * 1.065, v } : b));
-const climaxBars = () => upHour(1);
+const hour = (dir: 1 | -1, k = 1, v = 9000) => bars((i, b, n) => (i === n - k ? { ...b, c: b.o * (1 + dir * 0.06), h: b.o * (dir > 0 ? 1.065 : 1.001), l: b.o * (dir > 0 ? 0.999 : 0.935), v } : b));
 
 function feats(bs: Bar[], points: OiPoint[] | null): Features {
   const mark = bs.at(-1)!.c;
   return {
     mark, ret4hPct: null, ret24hPct: null, ret4hZ: null, ret24hZ: null, rangeZ: null, range72h: null,
     hi24h: Math.max(...bs.slice(-24).map((b) => b.h)), lo24h: Math.min(...bs.slice(-24).map((b) => b.l)),
-    atr1h: 0.3, fundingApr: 10, fundingZ: 0, fundingSpreadApr: null, oiChg4h: null, oiChg24h: null, oiChg4hZ: null,
+    atr1h: 0.3, fundingApr: 10, fundingZ: 0, fundingSpreadApr: null, fundingSpreadZ: null, oiChg4h: null, oiChg24h: null, oiChg4hZ: null, oiChg24hZ: null,
     oiSource: null, regime: null, dayVolumeUsd: 5e7, oiUsd: 5e7, flowEvents: flowEventRead(bs, points, NOW),
   };
 }
 
 describe("flowEventRead", () => {
-  test("a 4+ sigma up hour on 6x volume with OI holding is a climax", () => {
-    const r = flowEventRead(climaxBars(), oi(), NOW);
-    expect(r.climax?.kind).toBe("climax");
-    expect(r.climax!.z).toBeGreaterThanOrEqual(4);
-    expect(r.climax!.volumeX).toBeGreaterThanOrEqual(6);
+  test("the largest hour of 30 days on top volume with OI staying is a climax, up or down alike", () => {
+    const up = flowEventRead(hour(1), oi(), NOW).climax!;
+    const down = flowEventRead(hour(-1), oi(), NOW).climax!;
+    expect([up.side, down.side]).toEqual(["long", "short"]);
+    expect(Math.abs(up.z + down.z)).toBeLessThan(1);
+    expect(up.volumeX).toBe(9);
   });
 
-  test("no climax when OI fell 2% or more in that hour (a cascade, not a climax)", () => {
-    expect(flowEventRead(climaxBars(), oi((h) => (h === 0 ? 970 : 1000)), NOW).climax).toBeNull();
+  test("not one when OI left unusually fast in that hour, on ordinary volume, or without OI", () => {
+    for (const dir of [1, -1] as const) {
+      expect(flowEventRead(hour(dir), oi((h) => (h === 0 ? 970 : 1000)), NOW).climax).toBeNull();
+      expect(flowEventRead(hour(dir, 1, 900), oi(), NOW).climax).toBeNull();
+      expect(flowEventRead(hour(dir), null, NOW).climax).toBeNull();
+    }
   });
 
-  test("no climax without volume, without OI, or on a down hour", () => {
-    expect(flowEventRead(upHour(1, 2000), oi(), NOW).climax).toBeNull();
-    expect(flowEventRead(climaxBars(), null, NOW).climax).toBeNull();
-    const down = bars((i, b, n) => (i === n - 1 ? { ...b, c: b.o * 0.94, l: b.o * 0.935, v: 9000 } : b));
-    expect(flowEventRead(down, oi(), NOW).climax).toBeNull();
+  test("the cut is the coin's own: the same 6% hour is nothing for a coin that had a larger one", () => {
+    const wild = bars((i, b, n) => (i === n - 200 ? { ...b, c: b.o * 0.9, l: b.o * 0.89 } : i === n - 1 ? { ...b, c: b.o * 1.06, h: b.o * 1.065, v: 9000 } : b));
+    expect(flowEventRead(wild, oi(), NOW).climax).toBeNull();
   });
 
   test("a climax up to 4 closed hours back is still read; older is not", () => {
-    expect(flowEventRead(upHour(4), oi(), NOW).climax).not.toBeNull();
-    expect(flowEventRead(upHour(6), oi(), NOW).climax).toBeNull();
-  });
-
-  test("OI down 12% over 24h on a falling price is a flush; on a rising price, or at 10%, it is not", () => {
-    const falling = bars((i, b, n) => (i >= n - 24 ? { ...b, c: b.c * (1 - 0.002 * (i - (n - 24))), l: b.l * 0.99 } : b));
-    const wipe = oi((h) => (h <= 2 ? 870 : 1000));
-    expect(flowEventRead(falling, wipe, NOW).flush?.oiChg24h).toBeCloseTo(-0.13, 5);
-    const rising = bars((i, b, n) => (i >= n - 24 ? { ...b, c: b.c * (1 + 0.002 * (i - (n - 24))), h: b.h * 1.01 } : b));
-    expect(flowEventRead(rising, wipe, NOW).flush).toBeNull();
-    expect(flowEventRead(falling, oi((h) => (h <= 2 ? 900 : 1000)), NOW).flush).toBeNull();
+    expect(flowEventRead(hour(1, 4), oi(), NOW).climax).not.toBeNull();
+    expect(flowEventRead(hour(1, 6), oi(), NOW).climax).toBeNull();
   });
 });
 
 describe("flow-event ideas", () => {
-  test("a climax gives one long climax_buy, tagged by timeframe, stop under the 24h low, target +4.6%", () => {
-    const f = feats(climaxBars(), oi());
-    const ideas = flowEventIdeas("BTC", f, detectSignals(f, DEFAULT_CONFIG, null));
-    expect(ideas.map((i) => [i.setup, i.side, i.tf])).toEqual([["climax_buy", "long", "1h trigger, 72h hold"]]);
-    const i = ideas[0]!;
-    expect(i.stop).toBeLessThan(f.lo24h!);
-    expect(i.target).toBeCloseTo(f.mark * 1.046, 4);
-    expect(i.signals.every((s) => s.kind === "flow_event")).toBe(true);
+  test("one idea with the move, mirrored: stop beyond the far 24h extreme, target the coin's own 72h run", () => {
+    for (const dir of [1, -1] as const) {
+      const f = feats(hour(dir), oi());
+      const ideas = flowEventIdeas("BTC", f, detectSignals(f, DEFAULT_CONFIG, null));
+      expect(ideas.map((i) => [i.setup, i.side, i.tf])).toEqual([["climax_follow", dir > 0 ? "long" : "short", "1h trigger, 72h hold"]]);
+      const i = ideas[0]!;
+      if (dir > 0) expect(i.stop).toBeLessThan(f.lo24h!);
+      else expect(i.stop).toBeGreaterThan(f.hi24h!);
+      expect(i.target).toBeCloseTo(f.mark * (1 + dir * f.flowEvents!.climax!.run72h), 3);
+      expect(i.signals.every((s) => s.kind === "flow_event")).toBe(true);
+    }
   });
 
-  test("the default config proposes both; the event's signal does not lift the stretch setups", () => {
-    const f = feats(climaxBars(), oi());
-    const sig = detectSignals(f, DEFAULT_CONFIG, null);
-    const ideas = buildIdeas("BTC", f, sig, DEFAULT_CONFIG);
-    expect(DEFAULT_CONFIG.flowEventSetups).toEqual(["climax_buy", "flush_buy"]);
-    expect(ideas.filter((i) => i.setup === "climax_buy")).toHaveLength(1);
-    for (const i of ideas.filter((i) => i.setup !== "climax_buy")) expect(i.signals.some((s) => s.kind === "flow_event")).toBe(false);
-    expect(flowEventIdeas("BTC", f, sig, [])).toEqual([]);
-  });
-
-  test("no short is ever proposed", () => {
-    const down = bars((i, b, n) => (i === n - 1 ? { ...b, c: b.o * 0.94, l: b.o * 0.935, v: 9000 } : b));
-    const f = feats(down, oi((h) => (h <= 2 ? 850 : 1000)));
-    for (const i of flowEventIdeas("BTC", f, detectSignals(f, DEFAULT_CONFIG, null))) expect(i.side).toBe("long");
+  test("the event's signal does not lift the stretch setups", () => {
+    const f = feats(hour(1), oi());
+    const ideas = buildIdeas("BTC", f, detectSignals(f, DEFAULT_CONFIG, null), DEFAULT_CONFIG);
+    expect(ideas.filter((i) => i.setup === "climax_follow")).toHaveLength(1);
+    for (const i of ideas.filter((i) => i.setup !== "climax_follow")) expect(i.signals.some((s) => s.kind === "flow_event")).toBe(false);
   });
 });

@@ -24,6 +24,9 @@ function path(start: number, legs: Array<[px: number, days: number]>): Bar[] {
   return out;
 }
 
+/** The same chart upside down in log terms. */
+const mirror = (bars: Bar[]): Bar[] => bars.map((b) => ({ ...b, o: 1e7 / b.o, h: 1e7 / b.l, l: 1e7 / b.h, c: 1e7 / b.c }));
+
 // ETH-like: a markdown from 4,000 into a range between ~1,500 and ~2,800 with ~35-70% legs, now in the lower part.
 const RANGE_LEGS: Array<[number, number]> = [
   [4000, 40],
@@ -77,22 +80,44 @@ describe("swings and range", () => {
     expect(a.summary).toContain("ETH");
   });
 
-  test("a breakdown below the range with forced selling is capitulation", () => {
-    const a = assetRegime("ETH", path(3000, [...RANGE_LEGS, [1250, 8]]));
-    expect(a.label).toBe("capitulation");
-    expect(stanceFor(a.label, a.range?.zone ?? null, a.changeRisk).riskScale).toBe(0.5);
+  test("a break below the range to a new low under stress, and the mirror of it", () => {
+    const down = path(3000, [...RANGE_LEGS, [1250, 8]]);
+    const a = assetRegime("ETH", down), b = assetRegime("ETH", mirror(down));
+    expect(a.label).toBe("stress");
+    expect(b.label).toBe("stress");
+    for (const x of [a, b]) expect(stanceFor(x.label, x.range?.zone ?? null, x.changeRisk)).toMatchObject({ riskScale: 0.37, maxLeverage: 2 });
+  });
+
+  test("no side is favoured: a chart and its inverse get mirrored labels, zones and leans, and the same limits", () => {
+    const charts: Array<Array<[number, number]>> = [RANGE_LEGS, [...RANGE_LEGS, [1250, 8]], [...RANGE_LEGS, [3600, 60]], [[60000, 400]], [[900, 400]], [[1000, 200], [500, 20], [800, 60]], [[4000, 100], [1500, 90], [2200, 50]]];
+    const flip: Record<string, string> = { trend_up: "trend_down", trend_down: "trend_up", low: "high", high: "low", below: "above", above: "below", breakout: "breakdown", breakdown: "breakout" };
+    const f = (x: string | null | undefined) => (x == null ? null : (flip[x] ?? x));
+    for (const legs of charts) {
+      const bars = path(3000, legs);
+      const a = assetRegime("X", bars), b = assetRegime("X", mirror(bars));
+      expect(b.label as string).toBe(f(a.label)!);
+      expect(b.range?.zone ?? null).toBe(f(a.range?.zone) as never);
+      expect(b.changeRisk.lean as string).toBe(f(a.changeRisk.lean)!);
+      expect(b.changeRisk.score).toBeCloseTo(a.changeRisk.score, 1);
+      const la = stanceFor(a.label, a.range?.zone ?? null, a.changeRisk, a.stretched), lb = stanceFor(b.label, b.range?.zone ?? null, b.changeRisk, b.stretched);
+      expect([lb.riskScale, lb.maxLeverage]).toEqual([la.riskScale, la.maxLeverage]);
+    }
   });
 
   test("a steady climb is an uptrend", () => {
     const a = assetRegime("BTC", path(20000, [[60000, 400]]));
     expect(a.label).toBe("trend_up");
+    // Far from its one-year low, so it takes the tightest limits; the same climb upside down does too.
+    expect(a.stretched).toBe(true);
+    expect(stanceFor(a.label, null, a.changeRisk, a.stretched)).toMatchObject({ riskScale: 0.37, maxLeverage: 2 });
   });
 });
 
 describe("classify and change risk", () => {
-  const base = { range: null, sma50: 100, sma200: 100, slope30: 0, dd365: -0.2, roc30: 0, rv30: 0.5, rv30Pct: 0.5, daysSinceLow365: 200, lowFromLow365: 0.4 };
-  test("bottoming: 365d low 10-150 days back, well off it, deep drawdown, price over the 50-day", () => {
-    expect(classify({ ...base, daysSinceLow365: 40, lowFromLow365: 0.2, dd365: -0.55, sma50: 90 }, 100)).toBe("bottoming");
+  const base = { range: null, sma50: 100, sma200: 100, slope30: 0, dd365: -0.2, roc30: 0, rv30: 0.5, rv30Pct: 0.5, thr: 0.17, daysSinceLow365: 200, fromLow365: 0.34, daysSinceHigh365: 200, fromHigh365: 0.22 };
+  test("rebuilding: a one-year extreme some weeks back, off it, still far from the other side, turning; either way up", () => {
+    expect(classify({ ...base, daysSinceLow365: 40, fromLow365: 0.18, fromHigh365: 0.8, sma50: 90 }, 100)).toBe("rebuilding");
+    expect(classify({ ...base, daysSinceHigh365: 40, fromHigh365: 0.18, fromLow365: 0.8, sma50: 110 }, 100)).toBe("rebuilding");
   });
   test("downtrend without a range", () => {
     expect(classify({ ...base, sma200: 120, slope30: -0.05 }, 100)).toBe("trend_down");
@@ -125,19 +150,17 @@ describe("ideas under the regime", () => {
     expect(m.headline).toContain("BTC");
   });
 
-  test("a flush long at the range low is with the regime and outranks a short", () => {
+  test("both sides get the same limits, and neither the side nor the score moves", () => {
     const long = applyRegime(idea({}), m);
     const short = applyRegime(idea({ side: "short", setup: "squeeze_exhaustion", stop: 1900, target: 1700 }), m);
-    expect(long.regime!.fit).toBe("with");
-    expect(short.regime!.fit).toBe("against");
-    expect(long.score).toBeGreaterThan(short.score);
+    expect(long.regime).toEqual(short.regime);
+    expect([long.score, short.score]).toEqual([3, 3]);
   });
 
-  test("leverage: up to 10x with the range-low regime, 3x against it, 2x in capitulation", () => {
-    expect(applyRegime(idea({}), m).regime!.maxLeverage).toBe(10);
-    expect(applyRegime(idea({ side: "short", setup: "squeeze_exhaustion" }), m).regime!.maxLeverage).toBeLessThanOrEqual(3);
-    expect(stanceFor("capitulation", null, m.changeRisk).maxLeverage).toBe(2);
-    expect(stanceFor("bottoming", null, m.changeRisk).maxLeverage).toBe(2);
+  test("the limits are no looser than the tighter side used to get", () => {
+    for (const zone of ["low", "high"] as const) expect(stanceFor("range", zone, m.changeRisk).maxLeverage).toBeLessThanOrEqual(3);
+    expect(stanceFor("range", "mid", m.changeRisk).maxLeverage).toBe(2);
+    for (const l of ["stress", "rebuilding", "unclear"] as const) expect(stanceFor(l, null, m.changeRisk).maxLeverage).toBe(2);
   });
 
   test("the regime never raises risk", () => {

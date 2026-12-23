@@ -24,8 +24,7 @@ also in git.
 2. The next desk poll sizes it per account (`preview`), nothing sent.
 3. Near the trigger (`SETUP_NEAR_PCT`, default 1%) the desk wakes the routine once (`setup_near`). On the review
    cadence it wakes it with every live setup (`setup_review`); with nothing live there is no review wake.
-4. The routine researches and writes `setup_read`: verdict go, hold or skip; bias; confidence 0 to 1; size_mult 0.1
-   to 1; thesis; invalidation; evidence; sources. Annotations carry the long-form narrative.
+4. The routine researches and writes `setup_read`: verdict go, hold or skip; bias; thesis; invalidation; evidence; sources. Annotations carry the long-form narrative.
    Every number its thesis, invalidation, evidence lines and consensus line print is checked against what the server
    holds for the setup (`src/numbers-check.ts`, ported from hypertrade): the setup's levels and caps, what code
    derives from them (distance to the stop and targets in %, R:R gross and after fees), the trapped-side map for the
@@ -60,11 +59,14 @@ went through are dropped; if all are, the entry goes in at market after the live
 
 ## Guards, in code, on every route
 
-- The execution engine's checks and sizing on every account (stop distance against the 1h ATR, limit through the mid,
+- The execution engine's checks and sizing on every account (stop distance against the ATR of the setup's own `timeframe`, or the 1h ATR when it names none, and the
+  preview says so; limit through the mid,
   daily loss and the drawdown floor per account policy); no count or time limits, only total-risk limits.
 - `SETUP_MAX_FIRES` setups (default 2) per `SETUP_WINDOW` (default `6h`).
 - `SETUP_MAX_RISK_PCT` and the setup's own `max_risk_pct`: a cap on the risk per account; the engine sizes under it.
-- The read's `size_mult` and the decider's `risk_scale` only shrink risk; nothing raises it above the account policy.
+- Size comes from the account policy. The read and the decider carry no size and no confidence.
+- A trade the model starts is a conjecture (docs/conjecture.md). It sits in this inbox, tagged `conjecture`, and never
+  replaces a setup of the owner's.
 - Live re-check before routing: no price holds, past the stop skips, more than `SETUP_NEAR_PCT` away from the trigger
   holds, no reward left to the first target skips (a low R:R only shrinks size; no R:R cutoff).
 - `TRADING_ENABLED` not `true` (the Ample default is `false`) sends nothing in any mode; with it on, the firm's key and

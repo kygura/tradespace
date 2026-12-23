@@ -1,5 +1,7 @@
 # Daily trading brief
 
+Flat is the default: having no position needs no justification. Most short-term movement is noise, and a trade, long or short alike, has to argue its way in. Doing nothing is a complete answer. This is about new risk: a position already open is still managed, its stop first.
+
 Prompt for the "Trading brief diario" routine (trig_01EkTdkxmUsuAxPcX8iiLq6i). The routine only reads this file and follows it; to change what it does, edit here.
 
 ## Scope
@@ -31,7 +33,7 @@ Always use the most direct source (the official calendar, the agency's own site,
 ## The post
 
 Each morning, write a post in English, at most about 170 words:
-1. First line: what matters most today for the plan (for example, CPI at 13:30 or heavy ETF outflows).
+1. First line: what matters most today for the plan (for example, CPI at 13:30 or an outsized ETF flow, in or out).
 2. **Macro:** today's events with time and consensus, and what matters this week.
 3. **Risk and flows:** DXY, the 10-year and risk-off tells (from the macro block), ETFs, funding and OI in one or two lines.
 4. **Narratives:** open narratives that could resolve soon or that changed, one line each with the expected outcome, the probability and the effect on BTC and the linked assets; say which ones were added or updated in the repo. If none moved, one line saying so.

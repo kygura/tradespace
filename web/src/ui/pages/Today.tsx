@@ -841,8 +841,6 @@ const AS_NUM: { key: string; label: string; placeholder: string; mode: 'decimal'
   { key: 'riskPct', label: 'Risk per trade %', placeholder: 'default', mode: 'decimal' },
   { key: 'rungs', label: 'Orders per trade', placeholder: 'default', mode: 'numeric' },
   { key: 'leverage', label: 'Propr leverage (1–10x)', placeholder: 'default', mode: 'decimal' },
-  { key: 'highRiskPct', label: 'Risk at full conviction %', placeholder: 'same', mode: 'decimal' },
-  { key: 'highLeverage', label: 'Leverage at full conviction', placeholder: 'same', mode: 'decimal' },
   { key: 'ladderLeverage', label: 'Ladder leverage cap', placeholder: 'none', mode: 'decimal' },
   { key: 'ttlHours', label: 'Orders live for (h)', placeholder: 'default', mode: 'decimal' },
   { key: 'maxEntriesPerDay', label: 'New trades a day (0–3)', placeholder: 'default', mode: 'numeric' },

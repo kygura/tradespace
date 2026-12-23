@@ -53,7 +53,7 @@ type DeskNote = { id: string; created: string; model: string; summary: string; c
 type ReviewNumbers = { week_start: string; trades: number; wins: number; win_rate: number | null; total_r: number | null;
   avg_r: number | null; by_coin: { key: string; trades: number; total_r: number }[];
   by_weekday: { key: string; trades: number; total_r: number }[];
-  against_regime: { trades: number; total_r: number }; against_thesis: { trades: number; total_r: number };
+  against_thesis: { trades: number; total_r: number };
   plans: { saved: number; placed: number; refused: number }; stop_outs: number; overrides: number };
 type Finding = { title: string; detail: string; evidence: string[] };
 type WeeklyReview = { id: string; created: string; model: string; numbers: ReviewNumbers; findings: Finding[];

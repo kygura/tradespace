@@ -2,25 +2,27 @@
 //
 // Short side (a short pocket above price):
 //   a. a 15m bar opens under the pocket's far edge and trades through it (the squeeze takes the stops);
-//   b. OI in coins falls ≥ SWEEP.resetPct from its peak in the 4h before a, with Hyperliquid funding flat;
+//   b. OI in coins falls from its peak in the 4h before a by SWEEP.resetZ of the coin's own 4h OI changes, with funding
+//      back near its resting rate;
 //   c. a closed 15m or 1h bar since a closes back under the pocket's near edge.
 // Long side mirrors it (a long pocket below: flush through the low edge, close back over the high edge).
 // The flags are facts. Whether a+b+c is a trade is the interpretation layer's call.
 import { round } from "../stats.ts";
 import type { Bar, OiPoint } from "../types.ts";
+import { oiChangeZ } from "./units.ts";
 import type { SweepFlags, SweepMachine, Zone } from "./types.ts";
 
 const M = 60_000;
 const H = 60 * M;
 
-export type SweepConfig = { resetPct: number; flatFundingApr: number; expireMs: number; peakLookbackMs: number };
+export type SweepConfig = { resetZ: number; flatFundingLean: number; expireMs: number; peakLookbackMs: number };
 
 /** Starting values; radar/config.json overrides them (src/watch/config.ts). */
 export const DEFAULT_SWEEP: SweepConfig = {
-  /** OI drop from the pre-sweep peak that counts as a reset, %. */
-  resetPct: 4,
-  /** |Hyperliquid funding| at or under this annualized % counts as flat. */
-  flatFundingApr: 10,
+  /** OI drop from the pre-sweep peak that counts as a reset, in robust sigmas of the coin's own 4h OI changes. */
+  resetZ: 2,
+  /** Funding this close to its resting rate counts as flat (units.ts fundingLean), either way. */
+  flatFundingLean: 0.015,
   /** A sweep that has not completed in this long is dropped, and a completed one stops being reported. */
   expireMs: 12 * H,
   /** Window before a in which the OI peak is taken. */
@@ -28,7 +30,7 @@ export const DEFAULT_SWEEP: SweepConfig = {
 };
 export const SWEEP = DEFAULT_SWEEP;
 
-export type SweepInput = { now: number; bars15m: Bar[]; bars1h: Bar[]; ring: OiPoint[]; fundingApr: number };
+export type SweepInput = { now: number; bars15m: Bar[]; bars1h: Bar[]; ring: OiPoint[]; /** The coin's hourly OI, for what a reset is. */ oi1h: OiPoint[] | null; fundingLean: number | null };
 export type SweepStep = { machine: SweepMachine; flags: SweepFlags; done: Array<"a" | "b" | "c" | "abc"> };
 
 const fresh = (z: Zone, now: number): SweepMachine => ({ zoneId: z.id, side: z.side, armedAt: null, extreme: null, oiPeak: null, oiLow: null, b: false, c: false, lastBarT: now });
@@ -62,7 +64,8 @@ export function stepSweep(prev: SweepMachine | undefined, zone: Zone, i: SweepIn
     const after = i.ring.filter((p) => p.t >= m.armedAt!);
     if (after.length) m.oiLow = Math.min(m.oiLow ?? Infinity, ...after.map((p) => p.oi));
     const reset = m.oiPeak && m.oiLow != null ? (1 - m.oiLow / m.oiPeak) * 100 : null;
-    if (!m.b && reset != null && reset >= cfg.resetPct && Math.abs(i.fundingApr) <= cfg.flatFundingApr) {
+    const resetZ = reset == null ? null : oiChangeZ(-reset, i.oi1h, 4);
+    if (!m.b && resetZ != null && resetZ <= -cfg.resetZ && i.fundingLean != null && Math.abs(i.fundingLean) <= cfg.flatFundingLean) {
       m.b = true;
       done.push("b");
     }

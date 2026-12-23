@@ -101,8 +101,8 @@ function feats(window: Bar[], now: number): Features {
   return {
     mark, ret4hPct: null, ret24hPct: null, ret4hZ: null, ret24hZ: null, rangeZ: null, range72h: null,
     hi24h: Math.max(...window.slice(-24).map((b) => b.h)), lo24h: Math.min(...window.slice(-24).map((b) => b.l)),
-    atr1h: atr(window, 14), fundingApr: 0, fundingZ: null, fundingSpreadApr: null, oiChg4h: null, oiChg24h: null,
-    oiChg4hZ: null, oiSource: null, regime: null, dayVolumeUsd: 0, oiUsd: 0, auction: auctionRead(window, mark, now),
+    atr1h: atr(window, 14), fundingApr: 0, fundingZ: null, fundingSpreadApr: null, fundingSpreadZ: null, oiChg4h: null, oiChg24h: null,
+    oiChg4hZ: null, oiChg24hZ: null, oiSource: null, regime: null, dayVolumeUsd: 0, oiUsd: 0, auction: auctionRead(window, mark, now),
   };
 }
 

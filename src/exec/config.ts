@@ -2,22 +2,6 @@
 // variables (repo variables in GitHub Actions), every one of them clamped so a typo can't open the risk up.
 
 export type ExecConfig = {
-  /** Long-shot filter: only ideas this far out are sent. */
-  filter: {
-    /** Largest |z| among the idea's signals (price deviation, OI collapse, funding). The radar itself starts at 2. */
-    minSurprise: number;
-    /** Reward:risk at the live price. The radar's own floor is 2. */
-    minRR: number;
-    /** Ideas already sent by the radar inside 12h are never traded again. */
-    skipRepeats: boolean;
-    /** Liquidity floor on Hyperliquid, so a gamble is never in a thin market (Propr itself lists OI > $1M). */
-    minOiUsd: number;
-    minDayVolumeUsd: number;
-    /** Setups allowed to trade. */
-    setups: string[];
-    /** At most this many orders per scan. */
-    maxPerRun: number;
-  };
   risk: {
     /** Risk per trade, % of the current balance (hard max 1). */
     riskPct: number;
@@ -43,19 +27,6 @@ export type ExecConfig = {
     haltDailyUsedShare: number;
     /** Skip an idea when the live price has moved more than this many 1h ATRs from the scan's entry. */
     maxDriftAtr: number;
-  };
-  /** Each idea gets a conviction score from 0 to 1: half from how extreme its signal is (from the filter's minimum σ up to
-   * `minSurprise`) and half from its R:R (from the filter's minimum up to `minRR`). Risk and leverage slide from the base
-   * (score 0) to the values here (score 1). Null = same as the base, so nothing changes until you set them. */
-  conviction: {
-    /** σ at which the signal half of the score is full. */
-    minSurprise: number;
-    /** R:R at which the R:R half of the score is full. */
-    minRR: number;
-    /** Risk % at full conviction. */
-    riskPct: number | null;
-    /** Leverage at full conviction: the size ceiling and the leverage set on Propr. */
-    maxLeverage: number | null;
   };
   /** Entries laddered across the stall zone instead of one fill at the live price. */
   ladder: {
@@ -98,15 +69,6 @@ export type ExecConfig = {
 };
 
 export const DEFAULT_EXEC: ExecConfig = {
-  filter: {
-    minSurprise: 3,
-    minRR: 2.5,
-    skipRepeats: true,
-    minOiUsd: 20_000_000,
-    minDayVolumeUsd: 25_000_000,
-    setups: ["fade_extension", "flush_reversion", "squeeze_exhaustion", "short_squeeze_loading", "long_squeeze_loading"],
-    maxPerRun: 1,
-  },
   risk: {
     riskPct: 0.5,
     maxEntriesPerDay: 2,
@@ -121,7 +83,6 @@ export const DEFAULT_EXEC: ExecConfig = {
     haltDailyUsedShare: 0.5,
     maxDriftAtr: 0.3,
   },
-  conviction: { minSurprise: 6, minRR: 5, riskPct: null, maxLeverage: null },
   ladder: {
     rungs: 5,
     rungsByCoin: {},
@@ -181,14 +142,6 @@ export function execConfigFromEnv(env: Record<string, string | undefined>, base:
   if (daily != null) c.firm.dailyLossPct = clamp(daily, 1, 5);
   const maxLev = num(env, "PROPR_LEVERAGE") ?? num(env, "PROPR_MAX_LEVERAGE");
   if (maxLev != null) c.risk.maxLeverage = clamp(maxLev, 1, 10);
-  const hiSigma = num(env, "PROPR_HIGH_CONVICTION_SIGMA");
-  if (hiSigma != null) c.conviction.minSurprise = clamp(hiSigma, c.filter.minSurprise + 0.5, 10);
-  const hiRR = num(env, "PROPR_HIGH_CONVICTION_RR");
-  if (hiRR != null) c.conviction.minRR = clamp(hiRR, c.filter.minRR + 0.5, 10);
-  const hiRisk = num(env, "PROPR_HIGH_CONVICTION_RISK_PCT");
-  if (hiRisk != null) c.conviction.riskPct = clamp(hiRisk, 0.05, 1);
-  const hiLev = num(env, "PROPR_HIGH_CONVICTION_LEVERAGE");
-  if (hiLev != null) c.conviction.maxLeverage = clamp(hiLev, 1, 10);
   const rungs = num(env, "PROPR_LADDER_RUNGS");
   if (rungs != null) c.ladder.rungs = clamp(Math.floor(rungs), 1, 20);
   const rungsCoin = byCoin(env, "PROPR_LADDER_RUNGS_BY_COIN", 1, 20, true);
@@ -205,6 +158,3 @@ export function execConfigFromEnv(env: Record<string, string | undefined>, base:
   if (mkt === "false" || mkt === "0" || mkt === "no") c.ladder.firstAtMarket = false;
   return c;
 }
-
-const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;

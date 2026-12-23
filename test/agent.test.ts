@@ -40,6 +40,9 @@ describe("risk: inputs", () => {
     expect(() => ladder({ total_risk_usd: 100 })).toThrow(/not both/);
     expect(() => ladder({ side: "up" })).toThrow(/side/);
     expect(ladder().dry_run).toBe(true);
+    expect(ladder().timeframe).toBeUndefined();
+    expect(ladder({ timeframe: "1D" }).timeframe).toBe("1d");
+    expect(() => ladder({ timeframe: "3d" })).toThrow(/timeframe: one of/);
     expect(ladder({ dry_run: false }).dry_run).toBe(false);
     expect(ladder({ symbol: "btc-usdc" }).symbol).toBe("BTC");
   });
@@ -409,7 +412,7 @@ describe("MCP /api/mcp (official SDK client)", () => {
     const { app, journalKey, tradeKey, kv } = await setup({ PROPR_API_KEY: "pk_live_test" });
     const j = await connect(journalKey, app);
     const jt = (await j.listTools()).tools.map((t) => t.name).sort();
-    expect(jt).toEqual(["calibration", "desk_frame_write", "desk_frames_read", "desk_source_write", "forced_flow", "goal_create", "goal_read", "goal_revise", "goals_list", "guard_upkeep_verdict", "journal_add_entry", "journal_get_entry", "journal_link_trade", "journal_search", "journal_update_entry", "levels_read", "macro_read", "sectors_read", "setup_annotate", "setup_arm", "setup_cancel", "setup_get", "setup_hold", "setup_read", "setup_release", "setup_submit", "setup_update", "setups_inbox", "setups_list", "signals_ack", "signals_list", "tape_read", "thesis_list", "thesis_read", "thesis_revise", "trade_close", "trade_fill", "trade_log", "verdicts_list", "windows_read"]);
+    expect(jt).toEqual(["calibration", "conjecture_catalog", "conjecture_request", "conjecture_submit", "desk_frame_write", "desk_frames_read", "desk_source_write", "forced_flow", "goal_create", "goal_read", "goal_revise", "goals_list", "guard_upkeep_verdict", "journal_add_entry", "journal_get_entry", "journal_link_trade", "journal_search", "journal_update_entry", "levels_read", "macro_read", "sectors_read", "setup_annotate", "setup_arm", "setup_cancel", "setup_get", "setup_hold", "setup_read", "setup_release", "setup_submit", "setup_update", "setups_inbox", "setups_list", "signals_ack", "signals_list", "tape_read", "thesis_list", "thesis_read", "thesis_revise", "trade_close", "trade_fill", "trade_log", "verdicts_list", "windows_read"]);
     const added = await j.callTool({ name: "journal_add_entry", arguments: { kind: "lesson", raw: "Levels over stories.", tags: ["levels"] } });
     expect(added.isError).toBe(false);
     expect((added.structuredContent as { status: string }).status).toBe("created");

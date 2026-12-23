@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { DEFAULT_FORCED, breakingEvidence, crowdingOf, forcedOf, type ForcedInput } from "../src/watch/forced.ts";
 import { forcedRead, forcedSignature, ForcedWriter, FORCED_KEY } from "../src/watch/forced-store.ts";
 import { parseConfig } from "../src/watch/config.ts";
+import { crowdOf } from "../src/watch/measure.ts";
 import { MemoryKv } from "../src/journal/store.ts";
 import { allBacked, isBacked, src } from "../src/provenance.ts";
 import type { CalEvent } from "../src/intel/events.ts";
@@ -28,9 +29,9 @@ describe("trapped side and crowding", () => {
   test("the accounts ratio comes from the venue the watch picked (OKX on Ample), with its own source and time", () => {
     const i = base();
     const at = "2026-12-08T16:00:00.000Z";
-    i.snap = { ...i.snap, longShort: { accounts: 0.6, accountsVenue: "okx", okxAccounts: 0.6, binanceAccounts: null, binanceTop: null, bybitAccounts: null }, sources: { longShort: { venue: "okx", at } } };
+    i.snap = { ...i.snap, longShort: { accounts: 0.6, accountsVenue: "okx", okxAccounts: 0.6, binanceAccounts: null, binanceTop: null, bybitAccounts: null }, longShortZ: -3, sources: { longShort: { venue: "okx", at } } };
     const c = crowdingOf(i);
-    expect(c.parts).toContain("OKX accounts L/S 0.6");
+    expect(c.parts).toContain("OKX accounts L/S 0.6 (-3 sigma of its week)");
     const s = c.src.find((x) => x.venue === "okx")!;
     expect(s.at).toBe(at);
     expect(c.signed).toBeLessThan(0);
@@ -44,6 +45,21 @@ describe("trapped side and crowding", () => {
     expect(f.evidence).toEqual([]);
     expect(f.window).toBe("4h");
   });
+  test("a week at Hyperliquid's resting funding (0.00125% an hour, 10.95% APR) is no crowd, negative funding leans short", () => {
+    const REST = 0.0000125, week = Array.from({ length: 168 }, () => REST);
+    const oi = Array.from({ length: 168 }, (_, k) => ({ t: NOW - (167 - k) * H, oi: 100 }));
+    const c = crowdOf(REST, week, oi, 0)!;
+    expect(c.fundingPctile).toBe(0.5);
+    const at = (hourly: number) => {
+      const i = base();
+      i.snap = { ...i.snap, funding: { ...i.snap.funding, hl: hourly * 24 * 365 * 100 }, crowd: crowdOf(hourly, week, oi, 0) };
+      return i;
+    };
+    expect(forcedOf(at(REST)).trappedSide).toBe("none");
+    expect(Math.abs(crowdingOf(at(REST)).signed)).toBeLessThan(0.05);
+    expect(crowdingOf(at(-REST)).signed).toBeLessThan(-0.2);
+    expect(crowdingOf(at(8 * REST)).signed).toBeGreaterThan(0.2);
+  });
   test("shorts crowded: negative funding, a crowded short build", () => {
     const i = base();
     i.snap = { ...i.snap, funding: { ...i.snap.funding, hl: -90 }, crowd: { ...i.snap.crowd!, fundingPctile: 0.02 }, trap: trap({ regime: "crowded_short_build", direction: "down" }), longShort: { binanceAccounts: 0.7, binanceTop: null, bybitAccounts: null } };
@@ -51,6 +67,23 @@ describe("trapped side and crowding", () => {
     expect(f.trappedSide).toBe("short");
     expect(f.crowding).toBeGreaterThan(0.6);
     expect(crowdingOf(i).signed).toBeLessThan(0);
+  });
+});
+
+describe("the same reading on both sides", () => {
+  test("mirrored funding, accounts, OI and price give the mirrored crowd, and no cut depends on the side", () => {
+    const REST = 10.95;
+    const at = (d: 1 | -1) => {
+      const i = base({ bars1h: dailyWave() });
+      i.snap = { ...i.snap, funding: { ...i.snap.funding, hl: REST + d * 60 }, crowd: { ...i.snap.crowd!, fundingPctile: d > 0 ? 0.95 : 0.05 }, longShortZ: d * 2, trap: trap({ regime: d > 0 ? "crowded_long_build" : "crowded_short_build", direction: d > 0 ? "up" : "down" }) };
+      return i;
+    };
+    expect(crowdingOf(at(1)).signed).toBeCloseTo(-crowdingOf(at(-1)).signed, 3);
+    expect([forcedOf(at(1)).trappedSide, forcedOf(at(-1)).trappedSide]).toEqual(["long", "short"]);
+  });
+  test("funding is read in the coin's own daily range: the same APR is a crowd on a quiet coin and nothing on a wild one", () => {
+    const on = (d1: number) => crowdingOf({ ...base(), snap: { ...base().snap, crowd: null, funding: { ...base().snap.funding, hl: 40 }, atrPct: { h1: 1, d1 } } }).signed;
+    expect(on(1)).toBeGreaterThan(3 * on(10));
   });
 });
 
@@ -95,8 +128,8 @@ describe("pressure kinds", () => {
     const i = base({ bars1h: dailyWave(3), liq: null, fundingHist: null, ring: [] });
     i.snap = { ...i.snap, atrPct: { h1: null, d1: null }, clusters: { estimated: null }, crowd: null, trap: null, funding: { ...i.snap.funding, hl: 80 } };
     const f = forcedOf(i);
-    expect(kinds(f)).toEqual(["funding_cost"]); // only the funding the tick holds
-    expect(f.pressure[0]!.distanceAtr).toBeUndefined();
+    // Without the coin's range there is no saying whether 80% APR is a lot for it.
+    expect(kinds(f)).toEqual([]);
     expect(breakingEvidence(i, "long")).toEqual([]);
   });
 });
@@ -174,9 +207,9 @@ describe("acceptance tick", () => {
 
 describe("config and store", () => {
   test("radar/config.json forced: timeframes and bounds, a bad value dropped", () => {
-    const { config, dropped } = parseConfig(JSON.stringify({ forced: { window: "1h", volumeTf: "15m", oiBuildWindow: "4h", crowdedAt: 0.4, flushUsd: 5, eventHorizon: "90 seconds", nope: 1 } }));
-    expect(config.forced).toMatchObject({ window: "1h", volumeTf: "15m", oiBuildWindow: "4h", crowdedAt: 0.4, flushUsd: DEFAULT_FORCED.flushUsd, eventHorizon: "7d" });
-    expect(dropped).toEqual(["forced.flushUsd", "forced.eventHorizon", "forced.nope"]);
+    const { config, dropped } = parseConfig(JSON.stringify({ forced: { window: "1h", volumeTf: "15m", oiBuildWindow: "4h", crowdedAt: 0.4, flushOiShare: 5, eventHorizon: "90 seconds", nope: 1 } }));
+    expect(config.forced).toMatchObject({ window: "1h", volumeTf: "15m", oiBuildWindow: "4h", crowdedAt: 0.4, flushOiShare: DEFAULT_FORCED.flushOiShare, eventHorizon: "7d" });
+    expect(dropped).toEqual(["forced.flushOiShare", "forced.eventHorizon", "forced.nope"]);
     expect(parseConfig(JSON.stringify({ forced: { volumeTf: "2h" } })).dropped).toEqual(["forced.volumeTf"]);
   });
   test("the window changes what counts: a 15m window misses a sweep from 4h ago", () => {

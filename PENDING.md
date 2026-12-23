@@ -2,16 +2,25 @@
 
 Open work carried between sessions. Newest first. Remove an item when it is done.
 
+## Conjectures: what is left (23 Dec 2026)
+
+1. Everything is dry until the owner says otherwise. Paper fills and exits are tracked, so a forward record builds from
+   the first accepted conjecture; the summer replay (backtest/conjecture-summer) is too small to size on.
+2. Code has no view on which side a fact favours, so it cannot refuse a bad argument; only outcomes will show those.
+   The size of the confirming flow is not compared with its own past yet. ETF history has not been read from Farside by
+   this code against the live page (it answers 403 from the build container).
+3. BTC and ETH only. ETH has realized price, exchange flows and ETF flows; no holder split is free.
+4. On accounts not set to `auto`, a trailed stop or a reduce is a ping to do by hand.
+
 ## Timing layer: what is left (8 Dec 2026)
 
 docs/timing-spec.md sections 1 to 5 are in (PR stacked on PR 84). Not done, or done thinner than the spec:
 
 1. Calibration scores verdicts only. A manual setup now falls back to its side's group, but setups have no graded
    outcome of their own yet.
-2. Nothing will show for weeks: calibration needs 30 UTC days with a scored call per group, and only verdicts with
-   `p_target` count (required from version 3).
+2. Calibration is a report only and needs verdicts with a `p_target`, which the prompt no longer asks for.
 3. Still the model's, by design: the llm decider's take or hold inside the gates, how it weighs narratives, the
-   free-text evidence lines and `p_target`. Evidence lines and `sources` on a setup read are the model's text; they
+   free-text evidence lines. Evidence lines and `sources` on a setup read are the model's text; they
    carry no venue or raw value and are not checked. The model's `consensus` is checked against the map only.
 4. The trapped-side map is written by the watch only (Ample); a desk or API without it holds every setup against an
    unknown crowd and records every take as a watch. That is the intended failure, but watch the map's age.
@@ -74,7 +83,7 @@ Never run two desk loops on the same accounts: each would send every ticket.
 - A ticket that expires before its fill is reported cannot be revived with `desk fill`; the position has to be entered
   by hand. Fix in `src/desk/ledger.ts` (fill from history).
 - The server's `/api/desk/*` has no page yet: buttons on the web frontend (status, fill, skip) would beat a Shortcut.
-- Minimum stop is 1.0 × 1h ATR (`DESK_MIN_STOP_ATR`). Consider 1.5 for hand-placed tickets, at the cost of fewer
+- Minimum stop is 1.0 × the ATR of the setup's timeframe, 1h when it names none (`DESK_MIN_STOP_ATR`). Consider 1.5 for hand-placed tickets, at the cost of fewer
   tickets.
 - Risk limits are the eval-safe defaults in `radar/desk-accounts.json` (0.5% per trade, 2 open, 3 entries a
   day, R:R ≥ 2). Adjust there, not in code. propr-desk's competition settings are not used and propr-desk stays as is.

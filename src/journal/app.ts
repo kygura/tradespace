@@ -243,7 +243,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
 
   function gateFor(d: JournalData, meta: Meta, draft: Draft, now = Date.now(), proprId?: string) {
     const c = context(d, meta, now, proprId);
-    return gateCheck(draft, { rows: c.rows, stats: c.stats, G: c.G, now, regime: regimeFit(c.reg?.m ?? null, draft.pair, draft.side), propr: c.live, proprId: c.proprId });
+    return gateCheck(draft, { rows: c.rows, stats: c.stats, G: c.G, now, regime: regimeFit(c.reg?.m ?? null, draft.pair), propr: c.live, proprId: c.proprId });
   }
 
   /** The calm checks for a plan against the journal as saved; losing closes not yet in the cooldown count too. */
@@ -251,7 +251,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   function planChecks(d: JournalData, meta: Meta, cd: CooldownDoc, p: PlanInput, now: number, theses: Thesis[]): PlanChecks {
     const c = context(d, meta, now);
     const cooldown = cooldownView(applyStops(cd, c.rows, c.G, now).doc, now);
-    return checkPlan(p, { rows: c.rows, stats: c.stats, G: c.G, now, regime: regimeFit(c.reg?.m ?? null, p.pair, p.side), propr: c.live, cooldown, theses });
+    return checkPlan(p, { rows: c.rows, stats: c.stats, G: c.G, now, regime: regimeFit(c.reg?.m ?? null, p.pair), propr: c.live, cooldown, theses });
   }
   /** The per-coin theses every reader takes, from the ledger (the old rows synced in first). */
   const thesesNow = async (d?: JournalData) => userTheses(journal.kv, (d ?? (await journal.read())).theses);

@@ -30,10 +30,11 @@ import { chaseEntry, DEFAULT_CHASE, type ChaseCfg, type ChaseStore } from "./cha
 import { DECLINE_CHECKS, JUDGMENT_CHECKS, type DeclineCheck, type DutyRun } from "./duties.ts";
 import { parseBias } from "./levels.ts";
 import { planReclaim } from "./reclaim.ts";
+import { TIMEFRAMES, type Timeframe } from "../timeframe.ts";
 import { planTune, regimeOf, type WakeTuning } from "./wakes.ts";
 
 export interface GuardCfg {
-  /** Stop at least this many 1h ATR14 from the entry. */
+  /** Stop at least this many ATR14 from the entry, on the setup's own timeframe (1h when it names none). */
   minStopAtr: number;
   /** ...and at most this far, % of the entry. */
   maxStopPct: number;
@@ -48,7 +49,7 @@ export const DEFAULT_GUARDS: GuardCfg = { minStopAtr: 1, maxStopPct: 8, limitTtl
 export interface RadarSignal { id: string; ts: string; coin: string; kind: string; severity: string; text: string }
 /** The radar as the desk sees it: the latest scan's ideas and features, and recent watch signals. */
 export interface Radar { at: number; universe: string[]; ideas: Idea[]; features: Record<string, Features>; /** Venue quantity decimals by coin, from the scan. */ sizeDecimals?: Record<string, number>; signals: RadarSignal[]; /** The Perps Tape read (src/tape/), as text: evidence only. */ tape?: string[] }
-export type Interval = "15m" | "1h" | "4h" | "1d";
+export type Interval = Timeframe;
 export interface Market {
   mids(): Promise<Record<string, number>>;
   candles(coin: string, interval: Interval, bars: number): Promise<Bar[]>;
@@ -102,11 +103,6 @@ export interface DeskCtx {
   duties?: DutyRun | null;
 }
 
-/** Closed trades' pnl across the desk, newest first (the rung's win streak). */
-export function outcomesOf(states: LedgerState[]): number[] {
-  return states.flatMap((s) => s.closed ?? []).sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt)).map((c) => c.pnl);
-}
-
 /** The volatility-window gate for a new entry on `coin` now: the calendar's events and the radar's outlier signals. */
 export async function gateFor(ctx: DeskCtx, coin: string, radar: Radar | null): Promise<EntryGate> {
   const events = ctx.events ? await ctx.events().catch(() => [] as CalEvent[]) : [];
@@ -148,7 +144,12 @@ function makeTicket(accountId: string, intent: Intent, now: number, ttlMin: numb
 
 const line = (a: DeskAccount, res: BrokerResult) => `${a.id}: ${res.status} ${res.detail}`;
 
-export interface OpenIn { coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; reason: string; setup?: string; expiryMin?: number; accounts?: string[]; trigger?: string; invalidation?: string; ladder?: { price: number; qtyFrac: number }[]; riskScale?: number; /** the level the limit waits at, when the setup waits for one */ level?: number; /** a limit at the current price: `entry` is not used */ atPrice?: boolean; breakevenAt?: number; mode?: "level" | "chase"; /** a chase re-price: skips the level anchoring */ chaseOf?: string; /** a chase re-price: folded into its order ids so it is not mistaken for a repeat of the withdrawn order */ idSalt?: string; /** filled with the ids of the tickets sent */ sentIds?: string[]; /** filled with every own order a Propr account took, for a chase to withdraw by id */ sentOrders?: Array<{ accountId: string; orderIds: string[] }>; /** a cap on the risk per account (a setup's own maxRiskPct): the engine only ever sizes under it */ riskCap?: { pct?: number; usd?: number }; /** holds every account's stored mode to this (auto becomes approve): the inbox's "auto without a fresh read" */ maxMode?: AccountMode }
+/** What may open a trade: one of the owner's own setups, or a conjecture code has checked (src/desk/conjecture.ts). A radar idea,
+ * a take verdict on a signal and the API decider's own proposal carry no origin: they are sized and logged, never sent. */
+export type OpenOrigin = "setup" | "conjecture";
+const mayOpen = (x: Pick<OpenIn, "origin">) => x.origin === "setup" || x.origin === "conjecture";
+
+export interface OpenIn { /** what the trade rests on; absent: a raw signal or the model's own idea, held to dry */ origin?: OpenOrigin; coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; /** no take-profit on purpose (engine Intent.exit) */ exit?: "owner"; /** filled with each account's outcome, for a caller that acts on it */ outcomes?: AccountOutcome[]; reason: string; setup?: string; /** the chart the setup is read and its stop drawn on: the stop is measured against its ATR; absent: the 1h ATR */ timeframe?: Timeframe; expiryMin?: number; accounts?: string[]; trigger?: string; invalidation?: string; ladder?: { price: number; qtyFrac: number }[]; riskScale?: number; /** the level the limit waits at, when the setup waits for one */ level?: number; /** a limit at the current price: `entry` is not used */ atPrice?: boolean; breakevenAt?: number; mode?: "level" | "chase"; /** a chase re-price: skips the level anchoring */ chaseOf?: string; /** a chase re-price: folded into its order ids so it is not mistaken for a repeat of the withdrawn order */ idSalt?: string; /** filled with the ids of the tickets sent */ sentIds?: string[]; /** filled with every own order a Propr account took, for a chase to withdraw by id */ sentOrders?: Array<{ accountId: string; orderIds: string[] }>; /** a cap on the risk per account (a setup's own maxRiskPct): the engine only ever sizes under it */ riskCap?: { pct?: number; usd?: number }; /** holds every account's stored mode to this (auto becomes approve): the inbox's "auto without a fresh read" */ maxMode?: AccountMode }
 
 const SENT = new Set(["placed", "ticketed", "proposed"]);
 
@@ -166,6 +167,7 @@ function marginNeed(o: AccountOutcome): number {
 /** One entry idea to the engine: the desk's judgement first, then one Intent per confidence rung on every eligible
  * account (or `accounts`), sized and sent by the engine as each account's stored mode says. */
 export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
+  if (!mayOpen(x)) x = { ...x, maxMode: "dry" };
   const coin = x.coin.trim().toUpperCase();
   const now = ctx.now();
   const logged: SetupEntry[] = [];
@@ -195,6 +197,8 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   const bars = await ctx.market.candles(coin, "1h", 48).catch(() => [] as Bar[]);
   const radar = await ctx.market.radar().catch(() => null);
   const atr1h = atr(bars) ?? radar?.features[coin]?.atr1h ?? null;
+  // The stop is judged on the setup's own chart. Unreadable: the engine's check fails and says so, never the 1h instead.
+  const atrTf = x.timeframe && x.timeframe !== "1h" ? atr(await ctx.market.candles(coin, x.timeframe, 48).catch(() => [] as Bar[])) : null;
   const states = ctx.book.states();
   const q = ctx.quality && !x.chaseOf
     ? await assessEntry({
@@ -216,14 +220,14 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   const intentFor = (accounts: string[], rung: { rung: number; steps: string[] } | null, scale: number | undefined): EngineIntent => ({
     coin, side: x.side, orderType,
     ...(x.ladder?.length ? { ladder: x.ladder.map((l) => ({ price: l.price, weight: l.qtyFrac })) } : orderType === "limit" ? { entry } : {}),
-    stop: x.stop, targets: x.targets, reason: x.reason, ...(x.setup ? { setup: x.setup } : {}),
+    stop: x.stop, targets: x.targets, ...(x.exit ? { exit: x.exit } : {}), reason: x.reason, ...(x.setup ? { setup: x.setup } : {}), ...(x.timeframe ? { timeframe: x.timeframe } : {}),
     accounts, expiryMin: ttl,
     trigger: x.trigger ?? x.reason, invalidation: x.invalidation ?? `${x.side === "long" ? "a trade below" : "a trade above"} the stop ${x.stop}`,
     ...(scale != null && scale < 1 ? { riskScale: scale } : {}),
     ...(x.riskCap ? { riskCap: x.riskCap } : {}),
     ...(x.idSalt ? { idSalt: x.idSalt } : {}),
     quality: { ...(q?.ok && q.confidence ? { confidence: q.confidence.score } : {}), ...(rung ? { rung: rung.rung } : {}), ...(q?.ok && q.level ? { level: q.level.px } : {}) },
-    market: { mid, ...(atr1h != null ? { atr1h } : {}), ...(ctx.market.sizeDecimals?.(coin) != null ? { szDecimals: ctx.market.sizeDecimals(coin)! } : {}), blackout: gate.blackout },
+    market: { mid, ...(atr1h != null ? { atr1h } : {}), ...(atrTf != null ? { atrTf } : {}), ...(ctx.market.sizeDecimals?.(coin) != null ? { szDecimals: ctx.market.sizeDecimals(coin)! } : {}), blackout: gate.blackout },
   });
 
   const skipped: AccountOutcome[] = [];
@@ -232,7 +236,7 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
     const s = states.find((y) => y.accountId === a.id);
     const dup = dupTicket(s, coin, x.side);
     if (dup) { skipped.push({ accountId: a.id, label: a.label, skipped: `ticket ${dup.id} for ${x.side} ${coin} is still unconfirmed` }); continue; }
-    const rung = q?.ok && q.confidence ? pickRung(q.confidence, outcomesOf(states), s?.equity ?? a.size) : null;
+    const rung = q?.ok && q.confidence ? pickRung(q.confidence) : null;
     const scale = rung ? Math.min(x.riskScale ?? 1, rungScale(rung.rung, a.policy.riskRungs ?? ctx.quality?.rungs)) : x.riskScale;
     const key = `${rung?.rung ?? "-"}|${scale ?? "-"}`;
     const g = groups.get(key) ?? { ids: [], rung, scale };
@@ -263,6 +267,7 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
     }
     const res = await ctx.engine(intent, { preview: ctx.dry === true, ...(x.maxMode ? { maxMode: x.maxMode } : {}) }).catch((e) => [{ accountId: "*", rejected: [`the engine failed: ${(e as Error).message}`] } as AccountOutcome]);
     outcomes.push(...res);
+    x.outcomes?.push(...res);
     logged.push(...setupsOf(intent, res, { now, accounts: ctx.accounts }).map((e) => ({ ...e, ...(notes.length ? { warnings: [...notes, ...e.warnings] } : {}) })));
     for (const o of res) {
       const r = o.result;
@@ -283,7 +288,7 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   if (chase && sent) {
     const c = ctx.chaseCfg!;
     if (ctx.dry || !ctx.chases) out.push(`chase: limit at the touch ${entry}; live, it would re-price every poll until filled, ${c.maxPct}% from here or ${c.maxMin}m (dry: not re-priced)`);
-    else ctx.chases.add({ id: sentIds[0] ?? `chase-${coin}-${now}`, coin, side: x.side, stop: x.stop, targets: x.targets, reason: x.reason, firstPx: entry, startedAt: now, ticketIds: sentIds, px: entry, ...(sentOrders.length ? { orders: sentOrders } : {}) });
+    else ctx.chases.add({ id: sentIds[0] ?? `chase-${coin}-${now}`, coin, side: x.side, stop: x.stop, targets: x.targets, reason: x.reason, ...(x.origin ? { origin: x.origin } : {}), ...(x.timeframe ? { timeframe: x.timeframe } : {}), firstPx: entry, startedAt: now, ticketIds: sentIds, px: entry, ...(sentOrders.length ? { orders: sentOrders } : {}) });
   }
   ctx.journal(`PROPOSE ${x.side} ${coin} ${orderType} ${r(entry)} stop ${x.stop} tp ${x.targets.join("/")}: ${out.join(" || ")}`);
   await flush();
@@ -319,7 +324,7 @@ const fmt = (x: number | null | undefined, d = 5) => (x == null || !Number.isFin
 
 /** The radar's ideas and recent signals, compact. */
 export function radarText(radar: Radar, n = 6): string {
-  const ideas = radar.ideas.slice(0, n).map((i) => `IDEA ${i.coin} ${i.side} ${i.setup} entry ${fmt(i.entry)} stop ${fmt(i.stop)} target ${fmt(i.target)} zone ${fmt(i.zone)} R:R ${i.rr.toFixed(1)} score ${i.score.toFixed(1)}${i.regime ? ` regime ${i.regime.fit} (${i.regime.note})` : ""}${i.repeat ? " repeat" : ""} | ${i.thesis.slice(0, 160)}${i.evidence ? `\n  ${i.evidence.split("; tape:")[0]}` : ""}`);
+  const ideas = radar.ideas.slice(0, n).map((i) => `IDEA ${i.coin} ${i.side} ${i.setup} entry ${fmt(i.entry)} stop ${fmt(i.stop)} target ${fmt(i.target)} zone ${fmt(i.zone)} R:R ${i.rr.toFixed(1)} score ${i.score.toFixed(1)}${i.regime ? ` regime ${i.regime.note}` : ""}${i.repeat ? " repeat" : ""} | ${i.thesis.slice(0, 160)}${i.evidence ? `\n  ${i.evidence.split("; tape:")[0]}` : ""}`);
   const feats = Object.entries(radar.features).map(([c, f]) => `${c} ${fmt(f.mark)} 24h ${fmt(f.ret24hPct, 3)}% atr1h ${fmt(f.atr1h, 4)} 24h ${fmt(f.lo24h)}-${fmt(f.hi24h)} 72h ${f.range72h ? `${fmt(f.range72h.lo)}-${fmt(f.range72h.hi)}` : "-"} fund ${fmt(f.fundingApr, 3)}%apr`);
   const sigs = radar.signals.slice(0, n).map((s) => `SIGNAL ${s.ts.slice(5, 16)} ${s.severity} ${s.coin} ${s.kind}: ${s.text.slice(0, 160)}`);
   const tape = (radar.tape ?? []).map((l) => `TAPE ${l}`);
@@ -368,7 +373,7 @@ export async function declineDuty(ctx: DeskCtx, coin: string, check: DeclineChec
   else if (check === "already_positioned") bad = states.some((s) => s.positions.some((p) => p.coin === coin) || s.pending.some((t) => t.intent.kind === "open" && t.intent.coin === coin)) ? null : `no position or ticket on ${coin}`;
   else if (check === "quiet_regime") bad = regimeOf(coin, gate.windows, new Set()) === "quiet" ? null : `${coin} is in an active window`;
   else if (check === "no_room") bad = ctx.accounts.filter((a) => a.enabled).every((a) => { const s = states.find((y) => y.accountId === a.id); if (!s) return true; const rm = room(a, s, mids); return Math.min(rm.dailyUsd, rm.floorUsd) <= (a.size * a.policy.bufferPct) / 100; }) ? null : "an enabled account still has room above its buffer";
-  if (bad) return `REFUSED: ${check} is not true: ${bad}. Propose an entry, or decline with the check that really blocks it`;
+  if (bad) return `REFUSED: ${check} is not true: ${bad}. Decline with the check that is really missing (no_edge when nothing argues for a trade), or propose an entry that argues its way in`;
   const verified = !JUDGMENT_CHECKS.includes(check);
   run.declined.set(coin, { check, detail, verified });
   ctx.journal(`DECLINED ${coin} ${check} (${verified ? "verified" : "unverified"}): ${detail}`);
@@ -400,7 +405,7 @@ export function makeTools(ctx: DeskCtx): DeskTool[] {
     }),
     tool({
       name: "propose_order",
-      description: "Propose an entry. Code checks the stop (>= the 1h ATR floor, <= the max %) and limit placement, then the execution engine sizes it on every enabled account (or only `accounts`) against that account's own figures and sends it as the account's mode says: Propr per its stored mode (dry, approval queue or live orders), Breakout as a phone ticket. Prefer limit entries with an expiry; market only for a setup valid right now.",
+      description: "Propose an entry. Code checks the stop (>= the ATR floor on `timeframe`, <= the max %) and limit placement, then the execution engine sizes it on every enabled account (or only `accounts`) against that account's own figures and sends it as the account's mode says: Propr per its stored mode (dry, approval queue or live orders), Breakout as a phone ticket. Prefer limit entries with an expiry; market only for a setup valid right now.",
       schema: z.object({
         coin: coinS,
         side: z.enum(["long", "short"]),
@@ -410,13 +415,14 @@ export function makeTools(ctx: DeskCtx): DeskTool[] {
         targets: z.array(z.number().positive()).min(1).max(3).describe("Take-profit prices, nearest first; R:R is checked on the first"),
         expiry_min: z.number().int().min(10).max(720).optional().describe("Ticket life in minutes (default 240 limit, 15 market)"),
         setup: z.string().max(60).optional(),
+        timeframe: z.enum(TIMEFRAMES).optional().describe("The chart the setup is read and its stop drawn on; the stop must clear that chart's ATR. Left out: the 1h ATR"),
         accounts: z.array(z.string()).optional().describe("Only these account ids (default: every enabled one)"),
         level: z.number().positive().optional().describe("Only when the setup waits for a level: the thesis or 4h/1d level the limit sits at; code checks it is real and within tolerance of the entry"),
         breakeven_at: z.number().positive().optional().describe("Once price crosses this (above the entry for a long, below for a short) code moves the stop to the entry"),
         mode: z.enum(["level", "chase"]).optional().describe('"level" (default): a limit at `entry`. "chase": get filled WITH the thesis now: only with the BIAS for this coin on this side and a volatility window open; the limit goes at the touch and code re-prices it each poll until filled or abandoned'),
         reason: reasonS,
       }),
-      run: (x) => proposeOpen(ctx, { coin: x.coin, side: x.side, orderType: x.mode === "chase" ? "limit" : x.order_type, entry: x.entry, stop: x.stop, targets: x.targets, reason: x.reason, setup: x.setup, expiryMin: x.expiry_min, accounts: x.accounts, level: x.level, breakevenAt: x.breakeven_at, mode: x.mode }),
+      run: (x) => proposeOpen(ctx, { coin: x.coin, side: x.side, orderType: x.mode === "chase" ? "limit" : x.order_type, entry: x.entry, stop: x.stop, targets: x.targets, reason: x.reason, setup: x.setup, timeframe: x.timeframe, expiryMin: x.expiry_min, accounts: x.accounts, level: x.level, breakevenAt: x.breakeven_at, mode: x.mode }),
     }),
     tool({
       name: "set_breakeven",
@@ -478,7 +484,7 @@ export function makeTools(ctx: DeskCtx): DeskTool[] {
     })] : []),
     ...(ctx.duties?.duties.length ? [tool({
       name: "decline_required",
-      description: `Answer a BIG MOVE duty without an entry: name the ONE check that blocks it. ${DECLINE_CHECKS.filter((c) => !JUDGMENT_CHECKS.includes(c)).join(", ")} are verified by code now and a false claim is rejected; ${JUDGMENT_CHECKS.join(", ")} are your judgment, accepted as unverified and read by a reviewer.`,
+      description: `Answer a BIG MOVE duty without an entry: name the ONE check that is missing (no_edge: nothing makes a trade here likelier than chance). ${DECLINE_CHECKS.filter((c) => !JUDGMENT_CHECKS.includes(c)).join(", ")} are verified by code now and a false claim is rejected; ${JUDGMENT_CHECKS.join(", ")} are your judgment, accepted as unverified and read by a reviewer.`,
       schema: z.object({ coin: coinS, check: z.enum(DECLINE_CHECKS), detail: z.string().min(3).max(400).describe("the concrete blocker: the level, the number or the position") }),
       run: (x) => declineDuty(ctx, x.coin.toUpperCase(), x.check, x.detail),
     })] : []),

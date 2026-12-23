@@ -1,12 +1,13 @@
 // Decline-required duties, ported from propr-desk (agent/src/vol.ts). A big move (a hard "bigmove" wake) on a coin obliges
-// the decider to either propose an entry on it or call decline_required with the ONE check that blocks it. Code verifies
+// the decider to answer: call decline_required with the ONE check that is missing (no_edge when nothing argues for a
+// trade), or propose an entry that argues its way in. Staying flat is the default, the answer is what is required. Code verifies
 // the factual checks at call time; the judgment checks are accepted and marked unverified, and a reviewer model reads those
 // after the run (API mode). A duty left unanswered is journaled.
 import type { Trigger } from "./loop.ts";
 
-export const DECLINE_CHECKS = ["no_valid_level", "bias_against_move", "stop_beyond_liquidation", "blackout", "no_room", "already_positioned", "quiet_regime"] as const;
+export const DECLINE_CHECKS = ["no_edge", "no_valid_level", "bias_against_move", "stop_beyond_liquidation", "blackout", "no_room", "already_positioned", "quiet_regime"] as const;
 export type DeclineCheck = (typeof DECLINE_CHECKS)[number];
-export const JUDGMENT_CHECKS: readonly DeclineCheck[] = ["no_valid_level", "bias_against_move", "stop_beyond_liquidation"];
+export const JUDGMENT_CHECKS: readonly DeclineCheck[] = ["no_edge", "no_valid_level", "bias_against_move", "stop_beyond_liquidation"];
 
 export interface Duty { coin: string; dir: "up" | "down"; reason: string }
 export interface Decline { check: DeclineCheck; detail: string; verified: boolean }
@@ -22,7 +23,7 @@ export function dutiesOf(triggers: readonly Trigger[]): Duty[] {
 }
 
 export const dutyBlock = (ds: Duty[]) =>
-  ds.map((d) => `BIG MOVE on ${d.coin} (${d.dir}): ${d.reason}. A decision is required: propose an entry on ${d.coin} (the normal rules apply) or call decline_required with the check that blocks it.`).join("\n");
+  ds.map((d) => `BIG MOVE on ${d.coin} (${d.dir}): ${d.reason}. An answer is required, not a trade: call decline_required with the check that is missing, or propose an entry on ${d.coin} if one argues its way in (the normal rules apply).`).join("\n");
 
 /** What one run did with its duties: filled by propose_order and decline_required. */
 export function dutyRun(duties: Duty[]) {
@@ -31,4 +32,4 @@ export function dutyRun(duties: Duty[]) {
 }
 export type DutyRun = ReturnType<typeof dutyRun>;
 
-export const REFUSAL_REVIEW_SYSTEM = "You review a trading desk agent's refusal to act on a big move. It named a judgment check that code cannot verify. Answer only JSON: {\"verdict\":\"valid\"|\"invalid\",\"objection\":\"...\"}. Valid when the thesis levels, the bias and the detail given support the refusal; invalid when they contradict it or it is vague.";
+export const REFUSAL_REVIEW_SYSTEM = "You review a trading desk agent's refusal to act on a big move. It named a judgment check that code cannot verify. Answer only JSON: {\"verdict\":\"valid\"|\"invalid\",\"objection\":\"...\"}. No position is the default and a big move alone is no reason to trade, so a refusal does not have to prove the trade wrong. Valid unless the thesis levels, the bias or the detail given contradict the reason it names.";

@@ -18,9 +18,10 @@ import { refreshCycle, type CycleCache } from "./cycle/index.ts";
 import { readVolatility, withEvidence, VOL_COINS } from "./volatility.ts";
 import { applyRegime, assetRegime, marketRegime, type AssetRegime, type CycleOverlay, type MarketRegime } from "./regime.ts";
 import { binanceSymbol, bybitSymbol } from "./sources/symbols.ts";
-import type { CoinData, FundingQuote, HlCtx, Idea, Report, Venue } from "./types.ts";
+import type { CoinData, FundingQuote, HlCtx, Idea, Report, Venue, Features } from "./types.ts";
 import type { LoadedNarratives } from "./narratives-load.ts";
 import { tagIdea } from "./watch/narratives.ts";
+import { fundingLean } from "./watch/units.ts";
 
 export type State = {
   /** Hyperliquid OI per coin at the last run: the OI fallback when no CEX history answers. */
@@ -219,8 +220,8 @@ export async function scan(
   const ns = opts.narratives?.list ?? [];
   if (opts.narratives) venues.narratives = opts.narratives.note;
   // Narratives annotate an idea and change nothing else about it: a bias on the setup, never a filter or a weight.
-  const withNarratives = (i: Idea, fundingApr: number): Idea => {
-    const n = ns.length ? tagIdea(i, ns, fundingApr) : null;
+  const withNarratives = (i: Idea, f: Features): Idea => {
+    const n = ns.length ? tagIdea(i, ns, fundingLean(f.fundingApr, f.atr1h == null ? null : (f.atr1h / f.mark) * 100 * Math.sqrt(24))) : null;
     return n ? { ...i, narratives: n } : i;
   };
   // The tape's short form after the squeeze line on a BTC or ETH idea.
@@ -239,7 +240,7 @@ export async function scan(
     next.hlOi[d.coin] = { t: now, oi: d.ctx.oi };
     // The regime reweights every idea before the best one per coin is chosen, so location can change the pick.
     const best = bestIdea(buildIdeas(d.coin, feats, sigs, cfg).map((i) => (regime ? applyRegime(i, regime) : i)), cfg);
-    if (best) candidates.push(withNarratives(withTape(volatility ? withEvidence(best, volatility, feats) : best), feats.fundingApr));
+    if (best) candidates.push(withNarratives(withTape(volatility ? withEvidence(best, volatility, feats) : best), feats));
   }
 
   const picked = selectIdeas(candidates, (c) => report.features[c]?.atr1h ?? 0, prev.sent, now, cfg);

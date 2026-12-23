@@ -157,7 +157,7 @@ export async function gatherContext(deps: ContextDeps): Promise<{ ctx: DeskConte
         target: r.target,
         planned_rr: r.planned_rr,
         opened: r.opened,
-        regime_fit: regimeFit(m, r.pair, r.side)?.fit ?? null,
+        regime_limits: regimeFit(m, r.pair)?.note ?? null,
       })),
       theses,
       regime_thesis: thesis ? compactThesis(thesis) : null,

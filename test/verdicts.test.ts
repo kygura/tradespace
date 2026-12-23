@@ -165,9 +165,8 @@ describe("kill side and the ack schema", () => {
     refuse({ ids: ["a"], verdicts: { a: v({ verdict: "maybe" }) } }, /verdicts\.a\.verdict/);
     refuse({ ids: ["a"], verdicts: { a: v({ kill: undefined }) } }, /verdicts\.a\.kill: required for take and watch/);
     refuse({ ids: ["a"], verdicts: { a: v({ verdict: "watch", kill: undefined }) } }, /verdicts\.a\.kill/);
-    // p_target is required on take and watch (verdict version 3), so calibration has a number to grade on every one.
-    refuse({ ids: ["a"], verdicts: { a: v({ p_target: undefined }) } }, /verdicts\.a\.p_target: required for take and watch/);
-    refuse({ ids: ["a"], verdicts: { a: v({ verdict: "watch", p_target: undefined }) } }, /verdicts\.a\.p_target/);
+    // p_target is optional: the model's guess, kept for the calibration report only.
+    expect(parseAck({ ids: ["a"], verdicts: { a: v({ p_target: undefined }) } }).verdicts!.a!.verdict).toBe("take");
     expect(parseAck({ ids: ["a"], verdicts: { a: v({ verdict: "pass", kill: undefined, target: undefined, p_target: undefined }) } }).verdicts!.a!.verdict).toBe("pass");
     refuse({ ids: ["a"], verdicts: { a: v({ kill: -1 }) } }, /verdicts\.a\.kill/);
     refuse({ ids: ["a"], verdicts: { a: v({ reason: "two\nlines" }) } }, /verdicts\.a\.reason/);
@@ -206,7 +205,7 @@ async function queued(kv: MemoryKv, events: RadarEvent[], snapshotMark = 2950) {
 
 describe("ack with verdicts", () => {
   const NOW = Date.parse("2026-11-29T20:00:00Z");
-  const take = { verdict: "take", side: "long", kill: 2900, target: 3200, reason: "forced flush, no news, 4H low at 2900 holds", p_target: 0.55 };
+  const take = { verdict: "take", side: "long", kill: 2900, target: 3200, reason: "forced flush, no news, 4H low at 2900 holds", p_target: 0.55, crowd: { stance: "none" as const, why: "one line that says why it pays" } };
   /** The trapped-side map as the watch writes it, each coin's reading backed (test/fixtures/flow.ts). */
   const seedMap = (kv: MemoryKv, at: number, coins: Record<string, ReturnType<typeof flowAt>>) => kv.set(FORCED_KEY, { at: new Date(at).toISOString(), coins });
 
@@ -227,11 +226,11 @@ describe("ack with verdicts", () => {
     expect(doc.items.find((x) => x.id === eth)).toEqual({
       id: eth, coin: "ETH", kind: "move_2sigma", severity: "high", ts: S1, px: 2950, signalSide: "long",
       verdict: "take", side: "long", kill: 2900, target: 3200, reason: take.reason, at: new Date(NOW).toISOString(), mark: 3000,
-      v: 3, consensus: null, againstConsensus: false, pTarget: 0.55, forced: { trappedSide: "none", breaking: false },
+      v: 3, consensus: null, crowdClaim: take.crowd, againstConsensus: false, pTarget: 0.55, forced: { trappedSide: "none", breaking: false },
       // Every number code cites carries its source: the mark from Hyperliquid at ack time, the crowd from the map.
       markSrc: { source: "mark (allMids)", venue: "hyperliquid", at: new Date(NOW).toISOString(), raw: 3000 },
       crowd: expect.objectContaining({ coin: "ETH", crowdSide: "none", against: false, src: [expect.objectContaining({ venue: "hyperliquid" })] }),
-      consensusBacked: null, gate: { ok: true, reason: "no crowded side on ETH (crowding 0.1)" }, requested: null,
+      consensusBacked: null, gate: { ok: true, reason: "no crowded side on ETH, as the idea says: one line that says why it pays" }, requested: null,
     });
     expect(doc.items.find((x) => x.id === nvda)).toMatchObject({ verdict: "pass", kill: null, target: null, mark: 180 });
     expect((await readQueue(kv)).queue.items.map((x) => [x.id, !!x.reviewedAt, x.verdict])).toEqual([[eth, true, "take"], [nvda, true, "pass"]]);
@@ -245,7 +244,7 @@ describe("ack with verdicts", () => {
     await queued(kv, [event("ETH", S1)]);
     const eth = sid("ETH", S1);
     await seedMap(kv, NOW, { ETH: flowAt("ETH", NOW, { crowd: "short", breaking: true }) });
-    const v2 = { ...take, consensus: { side: "short", evidence: "funding -40% APR, OI +6% into the low" }, p_target: 0.55 };
+    const v2 = { ...take, crowd: { ...take.crowd, stance: "against" }, consensus: { side: "short", evidence: "funding -40% APR, OI +6% into the low" }, p_target: 0.55 };
     const r = (await ackSignalIds(kv, { ids: [eth], verdicts: { [eth]: v2 } }, NOW, { fetch: fakeHl({ ETH: 3000 }) })) as Record<string, unknown>;
     expect(r).toMatchObject({ verdicts: { recorded: [eth] } });
     expect(r.downgraded).toBeUndefined();
@@ -253,16 +252,23 @@ describe("ack with verdicts", () => {
     expect((await readVerdicts(kv)).items[0]).toMatchObject({ v: 3, verdict: "take", consensus: v2.consensus, againstConsensus: true, consensusBacked: true, pTarget: 0.55, forced: { trappedSide: "short", breaking: true }, gate: { ok: true }, requested: null });
   });
 
-  test("the crowded-side gate in code: a take against a crowded side that is not breaking is recorded as a watch, with code's reason", async () => {
+  test("the crowd line in code: a take stands with or against the crowd when it says which; the wrong line or none is a watch", async () => {
     const kv = new MemoryKv();
     await queued(kv, [event("ETH", S1)]);
     const eth = sid("ETH", S1);
     await seedMap(kv, NOW, { ETH: flowAt("ETH", NOW, { crowd: "short" }) });
     // The model calls the crowd long: code's map says short, so its consensus is marked unbacked.
-    const r = (await ackSignalIds(kv, { ids: [eth], verdicts: { [eth]: { ...take, consensus: { side: "long", evidence: "felt crowded" } } } }, NOW, { fetch: fakeHl({ ETH: 3000 }) })) as Record<string, unknown>;
-    expect(r).toMatchObject({ verdicts: { recorded: [eth] }, downgraded: [{ id: eth, reason: "against crowded shorts on ETH (crowding 0.7), trapped side not breaking yet" }] });
+    const r = (await ackSignalIds(kv, { ids: [eth], verdicts: { [eth]: { ...take, crowd: { ...take.crowd, stance: "with" }, consensus: { side: "long", evidence: "felt crowded" } } } }, NOW, { fetch: fakeHl({ ETH: 3000 }) })) as Record<string, unknown>;
+    expect(r).toMatchObject({ verdicts: { recorded: [eth] }, downgraded: [{ id: eth, reason: "the idea says it goes with the crowd, but code reads crowded shorts on ETH (crowding 0.7), so a long is against it" }] });
     expect((await readVerdicts(kv)).items[0]).toMatchObject({ verdict: "watch", requested: "take", againstConsensus: true, consensusBacked: false, gate: { ok: false } });
     expect((await readQueue(kv)).queue.items[0]!.verdict).toBe("watch");
+    for (const [crowd, stance, verdict] of [["short", "against", "take"], ["long", "with", "take"], ["short", null, "watch"], ["long", null, "watch"]] as const) {
+      const k = new MemoryKv();
+      await queued(k, [event("ETH", S1)]);
+      await seedMap(k, NOW, { ETH: flowAt("ETH", NOW, { crowd }) });
+      await ackSignalIds(k, { ids: [eth], verdicts: { [eth]: { ...take, crowd: stance ? { ...take.crowd, stance } : undefined } } }, NOW, { fetch: fakeHl({ ETH: 3000 }) });
+      expect([crowd, stance, (await readVerdicts(k)).items[0]!.verdict]).toEqual([crowd, stance, verdict]);
+    }
   });
 
   test("a coin cooling down after a stop-out, and a repeat take on the same coin and side within 24h, are recorded as watches", async () => {
@@ -280,6 +286,29 @@ describe("ack with verdicts", () => {
     ]);
     const by = new Map((await readVerdicts(kv)).items.map((x) => [x.id, x.verdict]));
     expect([by.get(a), by.get(b), by.get(c), by.get(sol)]).toEqual(["take", "watch", "take", "watch"]);
+  });
+
+  test("p_target changes no verdict: a long shot and a missing one both stand on the code gates; a take without a target does not", async () => {
+    const kv = new MemoryKv();
+    await queued(kv, [event("ETH", S1), event("SOL", S1), event("HYPE", S1)]);
+    await seedMap(kv, NOW, Object.fromEntries(["ETH", "SOL", "HYPE"].map((c) => [c, flowAt(c, NOW)])));
+    const [eth, sol, hype] = [sid("ETH", S1), sid("SOL", S1), sid("HYPE", S1)];
+    const at100 = { ...take, kill: 95, target: 109 };
+    const r = await ackSignalIds(kv, { ids: [eth, sol, hype], verdicts: { [eth]: { ...at100, p_target: 0.05 }, [sol]: { ...at100, p_target: undefined }, [hype]: { ...at100, target: undefined } } }, NOW, { fetch: fakeHl({ ETH: 100, SOL: 100, HYPE: 100 }) });
+    expect(r.downgraded!.map((x) => x.id)).toEqual([hype]);
+    const by = new Map((await readVerdicts(kv)).items.map((x) => [x.id, x]));
+    expect(by.get(eth)).toMatchObject({ verdict: "take", pTarget: 0.05 });
+    expect(by.get(sol)).toMatchObject({ verdict: "take", pTarget: null });
+  });
+
+  test("a verdict's timeframe is recorded when given; an unknown one is refused by name", async () => {
+    const kv = new MemoryKv();
+    await queued(kv, [event("ETH", S1)]);
+    await seedMap(kv, NOW, { ETH: flowAt("ETH", NOW) });
+    const eth = sid("ETH", S1);
+    await ackSignalIds(kv, { ids: [eth], verdicts: { [eth]: { ...take, timeframe: "4h" } } }, NOW, { fetch: fakeHl({ ETH: 3000 }) });
+    expect((await readVerdicts(kv)).items[0]!.timeframe).toBe("4h");
+    expect(() => parseAck({ ids: ["a"], verdicts: { a: { ...take, timeframe: "3d" } } })).toThrow(/verdicts\.a\.timeframe/);
   });
 
   test("no map, a stale map or a map written before provenance: the crowd is unknown, a take is recorded as a watch", async () => {
@@ -391,7 +420,7 @@ describe("GET /api/v1/verdicts and the operator mirror", () => {
     await queued(kv, [event("ETH", ts), event("SOL", ts, { facts: { z: 2.5 } }), event("BTC", ts, { kind: "funding_spread", severity: "low" })], 100);
     const f = fakeHl({ ETH: 100 });
     await kv.set(FORCED_KEY, { at: ts, coins: { ETH: flowAt("ETH", t0) } });
-    await ackSignalIds(kv, { ids: [sid("ETH", ts)], verdicts: { [sid("ETH", ts)]: { verdict: "take", side: "long", kill: 95, target: 110, reason: "flush", p_target: 0.6 } } }, t0, { fetch: f });
+    await ackSignalIds(kv, { ids: [sid("ETH", ts)], verdicts: { [sid("ETH", ts)]: { verdict: "take", side: "long", kill: 95, target: 110, reason: "flush", p_target: 0.6, crowd: { stance: "none", why: "nobody is leaning on either side" } } } }, t0, { fetch: f });
     const candles = async (coin: string) => (coin === "BTC" ? btc : coin === "ETH" ? eth : flat(100));
     const app = createApp({ env: { THESIS_AGENT_KEY: ENV_KEY }, journal: new Journal(kv), readRegimeFn: async (_e, now) => ({ at: now, m: null, error: null }), agent: { editor: null, now: () => NOW, fetch: f }, verdictCandles: candles });
     const call = (path: string, key?: string, init: { method?: string; json?: unknown } = {}) =>

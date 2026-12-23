@@ -324,7 +324,6 @@ export interface ReviewNumbers {
   avg_r: number | null
   by_coin: ReviewGroup[]
   by_weekday: ReviewGroup[]
-  against_regime: { trades: number; total_r: number }
   against_thesis: { trades: number; total_r: number }
   plans: { saved: number; placed: number; refused: number }
   stop_outs: number

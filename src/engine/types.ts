@@ -1,6 +1,7 @@
 // The execution engine's contract. Pure data in, pure data out: no I/O, no env, no clock (callers pass `now`).
 // One Intent (what the agent wants: no dollar size) is sized and checked per account against that account's own
 // figures, firm rules and risk profile, and comes back as one Decision.
+import type { Timeframe } from "../timeframe.ts";
 import type { Limits } from "../journal/limits.ts";
 import type { AcctId, Plan } from "../journal/firms.ts";
 
@@ -28,6 +29,9 @@ export interface Intent {
   orderType?: "limit" | "market";
   stop: number;
   targets: number[];
+  /** "owner": no take-profit on purpose, the owner decides when to sell (a daily or weekly bottom or top catch). The
+   * size then comes from the stop alone. Without it an intent with no target is refused. */
+  exit?: "owner";
   reason: string;
   setup?: string;
   /** A read sizing the trade down (0..1); it only ever shrinks the risk. */
@@ -56,11 +60,16 @@ export interface Intent {
   /** The desk's read of the entry (confidence, rung, the level it sits at): carried onto a manual ticket and the setups
    * log, never in the maths. */
   quality?: { confidence?: number; rung?: number; level?: number };
+  /** The chart the idea is read and its stop drawn on: the minimum stop distance is measured against this chart's ATR.
+   * Absent: against the 1h ATR, and the decision says so. */
+  timeframe?: Timeframe;
   /** Market facts the caller read. Checks that need one fail when it is missing. */
   market?: {
     mid?: number;
     /** 1h ATR(14). */
     atr1h?: number;
+    /** ATR(14) on `timeframe`'s own candles, when the intent names one other than 1h. */
+    atrTf?: number;
     /** Venue quantity decimals; the desk's table is used when absent. */
     szDecimals?: number;
     /** A high-impact release's blackout text (src/desk/windows.ts), when one is open. */

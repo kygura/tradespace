@@ -102,6 +102,7 @@ export const targetsPresent: Check = ({ intent: i, profile: p }) => {
   const need = [p.desk && "desk", p.journal && "journal", p.exec && "exec"].filter(Boolean).join("/");
   if (!need) return na("targets_present", "no path requiring a target");
   const max = p.api ? 4 : Infinity;
+  if (!i.targets.length && i.exit === "owner") return res("targets_present", true, "no take-profit on purpose: the owner decides when to sell, the size comes from the stop alone");
   const ok = i.targets.length > 0 && i.targets.length <= max;
   return res("targets_present", ok, !i.targets.length ? `no target: R:R cannot be checked (${need} require one)` : i.targets.length > max ? `${i.targets.length} targets, api allows at most ${max}` : `${i.targets.length} target${i.targets.length === 1 ? "" : "s"}`, max === Infinity ? null : max, i.targets.length);
 };
@@ -118,24 +119,36 @@ export const stopDistanceMin: Check = ({ intent: i, profile: p }) => {
   return res("stop_distance_min_pct", v >= t.value, `${v.toFixed(2)}% from the nearest rung to the stop; ${wonBy(t, (x) => `${x}%`)} minimum`, t.value, +v.toFixed(4), t.source);
 };
 
+/** The maximum stop distance of a weekly setup, % of the entry. One weekly ATR is itself over the usual 8%: from September
+ * to December 2026 it ran up to 17% on BTC, 20% on ETH and 24% on SOL, so 25% leaves room for a stop that clears it. The
+ * dollar risk is the same at any distance, a wider stop is a smaller position. It only ever widens: a profile already over
+ * it keeps its own. */
+export const WEEKLY_MAX_STOP_PCT = 25;
+
 export const stopDistanceMax: Check = ({ intent: i, profile: p }) => {
-  const t = tightest("min", [{ source: "desk", value: p.desk?.maxStopPct }, { source: "exec", value: p.exec?.maxStopPct }]);
+  const cap = (v: number | undefined) => (v != null && i.timeframe === "1w" ? Math.max(v, WEEKLY_MAX_STOP_PCT) : v);
+  const t = tightest("min", [{ source: "desk", value: cap(p.desk?.maxStopPct) }, { source: "exec", value: cap(p.exec?.maxStopPct) }]);
   const legs = rawLegs(i);
   if (!t || !legs) return na("stop_distance_max_pct", "no maximum stop distance set");
   // the rung farthest from the stop is the binding one
   const v = Math.max(...legs.map((l) => stopPct(l.price, i.stop)));
-  return res("stop_distance_max_pct", v <= t.value, `${v.toFixed(2)}% from the farthest rung to the stop; ${wonBy(t, (x) => `${x}%`)} maximum`, t.value, +v.toFixed(4), t.source);
+  return res("stop_distance_max_pct", v <= t.value, `${v.toFixed(2)}% from the farthest rung to the stop; ${wonBy(t, (x) => `${x}%`)} maximum${i.timeframe === "1w" ? " for a weekly setup" : ""}`, t.value, +v.toFixed(4), t.source);
 };
 
 export const stopDistanceAtr: Check = ({ intent: i, profile: p }) => {
   if (!p.desk) return na("stop_distance_min_atr", "no ATR rule in the profile");
-  const atr = i.market?.atr1h;
+  // The stop is judged on the chart the setup is read on: a weekly swing's stop has to clear weekly noise. A named
+  // timeframe whose ATR could not be read fails, it never falls back to the 1h one.
+  const tf = i.timeframe ?? "1h";
+  const atr = tf === "1h" ? i.market?.atr1h : i.market?.atrTf;
+  const none = i.timeframe ? "" : "no timeframe given, measured against the 1h ATR";
   const legs = rawLegs(i);
-  if (!(atr != null && atr > 0)) return res("stop_distance_min_atr", false, "no 1h ATR for this coin: cannot check the stop distance (desk)", null, null, "desk");
+  if (!(atr != null && atr > 0)) return res("stop_distance_min_atr", false, `no ${tf} ATR for this coin: cannot check the stop distance${none ? ` (${none})` : ""} (desk)`, null, null, "desk");
   if (!legs) return res("stop_distance_min_atr", false, "no entry price");
   const need = p.desk.minStopAtr * atr;
   const v = Math.min(...legs.map((l) => Math.abs(l.price - i.stop)));
-  return res("stop_distance_min_atr", v >= need, `${num(v)} from the nearest rung to the stop vs ${p.desk.minStopAtr} x 1h ATR ${num(atr)} = ${num(need)} (desk)`, need, v, "desk");
+  const r = res("stop_distance_min_atr", v >= need, `${num(v)} from the nearest rung to the stop vs ${p.desk.minStopAtr} x ${tf} ATR ${num(atr)} = ${num(need)}${none ? `; ${none}` : ""} (desk)`, need, v, "desk");
+  return none ? { ...r, note: `stop distance: ${none}` } : r;
 };
 
 export const entryOrderType: Check = ({ intent: i, profile: p }) => {
@@ -154,6 +167,10 @@ export const ENTRY_THROUGH_MID_PCT = 0.05;
 /** How far a limit price sits through the mid in %, positive when through (a long above the mid, a short below it). */
 export const throughMidPct = (side: "long" | "short", px: number, mid: number): number => ((side === "long" ? px - mid : mid - px) / mid) * 100;
 
+/** How far a resting daily or weekly limit may wait from the mid: what that chart's bars usually cover in 20 of them, its
+ * ATR times the square root. It follows current volatility and only ever widens the profile's own figure. */
+export const ENTRY_AWAY_BARS = 20;
+
 export const entryDistance: Check = ({ intent: i, profile: p }) => {
   const mid = i.market?.mid;
   const raw = rawLegs(i);
@@ -166,7 +183,10 @@ export const entryDistance: Check = ({ intent: i, profile: p }) => {
   // 1e-9: the through-figure is a float quotient, a rung exactly at the tolerance is inside it.
   const crossing = legs.filter((l) => throughMidPct(i.side, l.price, mid) > ENTRY_THROUGH_MID_PCT + 1e-9);
   const away = Math.min(...legs.map((l) => (Math.abs(mid - l.price) / mid) * 100));
-  const lim = p.desk?.maxEntryAwayPct;
+  // A daily or weekly limit waits at a level that is days away; only a shorter chart's has to be near.
+  const own = p.desk?.maxEntryAwayPct;
+  const atr = i.timeframe === "1d" || i.timeframe === "1w" ? i.market?.atrTf : null;
+  const lim = own != null && atr ? Math.max(own, +((atr * Math.sqrt(ENTRY_AWAY_BARS) * 100) / mid).toFixed(1)) : own;
   const bad: string[] = [];
   if (crossing.length) bad.push(`${crossing.length} rung${crossing.length === 1 ? "" : "s"} (${crossing.map((l) => l.price).join(", ")}) ${crossing.length === 1 ? "is" : "are"} more than ${ENTRY_THROUGH_MID_PCT}% through the mid ${num(mid)}: it would fill at once as a taker, use a price that rests or a market order (api, desk)`);
   if (lim != null && away > lim) bad.push(`nearest rung ${away.toFixed(1)}% from the mid, over ${lim}% (desk: too far to be a plan for today)`);

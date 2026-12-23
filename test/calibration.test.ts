@@ -1,17 +1,11 @@
 // Calibration of p_target (src/verdicts/calibration.ts, docs/timing-spec.md section 4): a hand-computed Brier and
-// reliability fixture, the exclusions, the 30-cluster floor, calibrationScale's bounds, the store read on fake candles
-// and the desk passing the scale through risk_scale.
+// reliability fixture, the exclusions, the 30-cluster floor and the store read on fake candles. The report is a record: nothing on the desk reads it.
 import { describe, expect, test } from "bun:test";
 import { MemoryKv } from "../src/journal/store.ts";
-import { CAL_SCALE_MIN, calStats, calibrationReport, calibrationScale, calibrationScaleOf, calibrationScaler, outcomeRows, readCalibration, scaleOf, type CalRow } from "../src/verdicts/calibration.ts";
+import { calStats, calibrationReport, outcomeRows, readCalibration, type CalRow } from "../src/verdicts/calibration.ts";
 import { recordVerdicts, type VerdictRecord } from "../src/verdicts/record.ts";
 import type { VerdictRow } from "../src/verdicts/read.ts";
 import type { Bar } from "../src/types.ts";
-import { addSetup, changeSetup, newSetup } from "../src/desk/inbox.ts";
-import { inboxCfg, runInbox, type InboxDeps } from "../src/desk/inbox-run.ts";
-import type { Decider } from "../src/desk/decider.ts";
-import { DEFAULT_GUARDS, type DeskCtx } from "../src/desk/tools.ts";
-import { flowAt } from "./fixtures/flow.ts";
 
 const H = 3_600_000, D = 24 * H;
 const NOW = Date.parse("2026-12-08T12:00:00Z");
@@ -71,36 +65,6 @@ describe("Brier and reliability", () => {
     expect(groups("against_consensus")).toEqual([["false", 10], ["true", 10]]);
     expect(groups("forced")).toEqual([["none", 25], ["forced", 5]]);
     expect(r.windows[0]!.groups.every((g) => g.insufficient)).toBe(true);
-    expect(r.scales).toEqual([{ setup: "level_sweep", side: "long", scale: 0.75, why: expect.stringContaining("worse than the base rate") }]);
-  });
-});
-
-describe("calibrationScale", () => {
-  test("1 without enough data, 1 when no worse than the base rate", () => {
-    expect(scaleOf(null).scale).toBe(1);
-    expect(scaleOf(calStats(OVERCONFIDENT.slice(0, 29))).scale).toBe(1);
-    const sharp = Array.from({ length: 30 }, (_, i) => row(i, i < 15 ? 0.9 : 0.1, i < 15 ? 1 : 0));
-    expect(scaleOf(calStats(sharp)).scale).toBe(1);
-  });
-  test("below 1 by how much worse, never under 0.25, never above 1", () => {
-    // (0.276667 - 0.222222) / 0.222222 = 0.245 worse: 0.755, rounded 0.75
-    expect(scaleOf(calStats(OVERCONFIDENT)).scale).toBe(0.75);
-    const awful = Array.from({ length: 30 }, (_, i) => row(i, 0.99, i < 3 ? 1 : 0));
-    expect(scaleOf(calStats(awful)).scale).toBe(CAL_SCALE_MIN);
-    for (let k = 0; k < 200; k++) {
-      const xs = Array.from({ length: 30 }, (_, i) => row(i, 0.01 + ((k * 37 + i * 13) % 99) / 100, ((k + i * 7) % 5 < 2 ? 1 : 0) as 0 | 1));
-      const s = scaleOf(calStats(xs)).scale;
-      expect(s).toBeGreaterThanOrEqual(CAL_SCALE_MIN);
-      expect(s).toBeLessThanOrEqual(1);
-    }
-  });
-  test("per setup and side; a setup with no data of its own (or no tags) reads its side's group; a side with none stays at 1", () => {
-    const r = calibrationReport(OVERCONFIDENT, { noP: 0, open: 0, none: 0, ungraded: 0 }, NOW);
-    expect(calibrationScale(r, "level_sweep", "long")).toBe(0.75);
-    expect(calibrationScale(r, "level_sweep", "short")).toBe(1);
-    expect(calibrationScaleOf(r, "zone", "long")).toMatchObject({ scale: 0.75, group: "long (all setups)" });
-    expect(calibrationScaleOf(r, "", "long")).toMatchObject({ scale: 0.75, group: "long (all setups)" });
-    expect(calibrationScale(r, "zone", "short")).toBe(1);
   });
 });
 
@@ -127,39 +91,5 @@ describe("the store read and the desk", () => {
     const { kv, candles } = await store((i) => i % 2 === 0);
     const r = await readCalibration(kv, { now: NOW, candles });
     expect(r.windows[1]!.n).toBe(30);
-    expect(r.scales).toEqual([{ setup: "level_sweep", side: "long", scale: 0.36, why: "Brier 0.41 worse than the base rate's 0.25 by 64%" }]);
-  });
-  test("calibrationScaler caches the report and takes the lowest tag", async () => {
-    const { kv, candles, reads } = await store((i) => i % 2 === 0);
-    const f = calibrationScaler(kv, { now: () => NOW, candles });
-    expect(await f(["other", "level_sweep"], "long")).toEqual({ scale: 0.36, note: "calibration scale 0.36 for level_sweep long" });
-    // A tag no verdict carries, and a manual setup with no tags, read the side's group: the calibration gap closed.
-    expect(await f(["other"], "long")).toEqual({ scale: 0.36, note: "calibration scale 0.36 for long (all setups)" });
-    expect(await f([], "long")).toEqual({ scale: 0.36, note: "calibration scale 0.36 for long (all setups)" });
-    expect(await f([], "short")).toEqual({ scale: 1, note: "" });
-    expect(reads()).toBe(1); // one report, one candle read (BTC is both the coin and the reference)
-  });
-  test("a failed read scales nothing", async () => {
-    const f = calibrationScaler(new MemoryKv(), { now: () => NOW, candles: async () => { throw new Error("down"); } });
-    expect((await f(["level_sweep"], "long")).scale).toBe(1);
-  });
-  test("the desk passes the scale through risk_scale on a take", async () => {
-    const kv = new MemoryKv();
-    const s = await addSetup(kv, NOW, (taken) => newSetup({ coin: "BTC", side: "short", entries: [104.8], stop: 106.5, targets: [101], rationale: "test", accounts: [], tags: ["level_sweep"] }, { now: NOW, by: "you", taken }));
-    await changeSetup(kv, s.id, NOW, (x) => ({ ...x, needsPreview: false }));
-    const decider: Decider = { name: "spy", decide: async () => ({ decision: "take", reason: "spy", risk_scale: 0.8 }) };
-    const ctx = {
-      accounts: [], book: { states: () => [], has: () => false, record: () => {} }, broker: () => ({ kind: "manual", send: async () => ({ status: "sent", detail: "" }) }),
-      market: { mids: async () => ({ BTC: 104.9 }), candles: async () => [], radar: async () => null },
-      guards: DEFAULT_GUARDS, journal: () => {}, thesisFile: "/tmp/cal-test/THESIS.md", now: () => NOW,
-    } as unknown as DeskCtx;
-    const asked: Array<[readonly string[], string]> = [];
-    const d: InboxDeps = {
-      kv, ctx, cfg: inboxCfg({}), decider, wake: async () => true, forced: async (c) => flowAt(c, NOW),
-      calibration: async (tags, side) => (asked.push([tags, side]), { scale: 0.5, note: "calibration scale 0.5 for level_sweep short" }),
-    };
-    const out = (await runInbox(d, { BTC: 104.9 })).join("\n");
-    expect(asked).toEqual([[["level_sweep"], "short"]]);
-    expect(out).toContain(`setup ${s.id} fired: calibration scale 0.5 for level_sweep short`);
   });
 });

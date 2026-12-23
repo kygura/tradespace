@@ -93,6 +93,31 @@ describe("features and signals", () => {
     expect(ideas[0]?.side).toBe("long");
   });
 
+  test("the scan has no side: a market and its inverse give mirrored signals and ideas", () => {
+    const flip = (b: Bar[]): Bar[] => b.map((x) => ({ ...x, o: 1e4 / x.o, h: 1e4 / x.l, l: 1e4 / x.h, c: 1e4 / x.c }));
+    const r = rng(9);
+    const fund = Array.from({ length: 168 }, () => r() * 0.00002);
+    const oiOf = (b: Bar[], end: number) => ({ venue: "binance" as const, points: b.slice(-168).map((x, i) => ({ t: x.t, oi: 1000 * (1 + 0.01 * Math.sin(i)) * (i < 162 ? 1 : 1 + (end * (i - 161)) / 6) })) });
+    let seen = 0;
+    for (const [spike, rate, end] of [[12, 0.00008, 0.15], [9, 0.00001, -0.15], [0, 0.00008, 0.15], [-9, -0.00008, 0], [0, 0.00001, 0]] as const) {
+      const b = bars(100, spike, 6, 3), m = flip(b);
+      const of = (x: Bar[], sign: 1 | -1) => {
+        const d = coin(x, { oiHist: oiOf(x, end), fundingHist: fund.map((f) => sign * f) });
+        const f = computeFeatures({ ...d, ctx: { ...d.ctx, funding: sign * rate } }, NOW);
+        const s = detectSignals(f, DEFAULT_CONFIG, null).filter((x) => x.kind !== "liquidity_sweep"); // round-number levels do not mirror
+        return { s, ideas: buildIdeas("TEST", f, s, DEFAULT_CONFIG) };
+      };
+      const a = of(b, 1), c = of(m, -1);
+      const sideless = ["oi_collapse", "funding_divergence"];
+      const key = (x: Signal, k: 1 | -1) => `${x.kind} ${((sideless.includes(x.kind) ? 1 : k) * x.z!).toFixed(1)}`;
+      expect(c.s.map((x) => key(x, -1))).toEqual(a.s.map((x) => key(x, 1)));
+      const pair: Record<string, string> = { flush_reversion: "squeeze_exhaustion", squeeze_exhaustion: "flush_reversion", short_squeeze_loading: "long_squeeze_loading", long_squeeze_loading: "short_squeeze_loading" };
+      expect(c.ideas.map((i) => `${i.side === "long" ? "short" : "long"} ${pair[i.setup] ?? i.setup}`).sort()).toEqual(a.ideas.map((i) => `${i.side} ${i.setup}`).sort());
+      seen += a.ideas.length;
+    }
+    expect(seen).toBeGreaterThan(3);
+  });
+
   test("oiChange needs enough span", () => {
     expect(oiChange([{ t: 0, oi: 1 }, { t: H, oi: 2 }], 4)).toBeNull();
   });

@@ -305,8 +305,8 @@ Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR
   percentile of its last 7 days,
   and the 24h move's z. Null under 40 hours of either.
 - **Regime**: the scan's higher-timeframe read (`src/regime.ts`) from daily bars, refreshed hourly: label (range,
-  trend, capitulation, bottoming), where price sits in the range, change risk, and its stance (risk scale and
-  leverage ceiling with or against the regime).
+  uptrend, downtrend, stress, rebuilding), where price sits in the range, change risk, and its limits (risk scale and
+  leverage ceiling, the same for longs and shorts).
 - **Funding**: APR on Hyperliquid, Binance, Bybit, OKX, and the spread between them.
 - **Open interest**: Hyperliquid OI in coins (its own 25-hour ring, so a price move does not look like OI), with 1h,
   4h, 24h change; a CEX series (Sources) only until the ring spans 24h.
@@ -319,7 +319,8 @@ Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR
   are cleared; OI that leaves shrinks every cell. A map of where stops probably rest, not a count.
 - **Zones**: distance from mark to each zone in `radar/zones.json`, 0 inside.
 - **Sweep machine** per zone, both sides: **a** a 15m bar that opened on the near side trades through the far edge
-  (extreme and overshoot kept); **b** OI falls by `sweep.resetPct` from its peak before a, with funding flat; **c** a
+  (extreme and overshoot kept); **b** OI falls from its peak before a by `sweep.resetZ` of the coin's
+  own 4h OI changes, with funding within `sweep.flatFundingLean` of resting; **c** a
   closed 15m or 1h bar back across the near edge. A zone drawn while price is already past it does not arm until a
   fresh cross; an unfinished sweep expires.
 - **Level sweeps**: the scan's `sweepRead` on closed bars.
@@ -328,7 +329,7 @@ Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR
   points), perp premium (the same on the premium HL settled funding on, 15), OI vs price (the flow regime: covering or
   liquidation 20, crowded build 15, fresh positioning 7; OI in coins, HL ring else CEX), volume trend (24h notional
   against the 24h before, 15 when it thins), bar participation (share of the volume on bars closing with the move, 15)
-  and extension (the move in sigmas of its own realized vol, 10). Under 1.5% it is `no move` (0). Labels: elevated at
+  and extension (the move in sigmas of its own realized vol, 10). Under half the coin's daily ATR it is `no move` (0). Labels: elevated at
   55, mixed at 30. Informational only: it fires nothing and changes no severity. It sits on every snapshot and, as
   `facts.trap` (score, label, regime, the components that scored as reasons), on `move_2sigma` and `crowded_asymmetry`
   events. Same numbers as hypertrade's `rallyDiagnostics` on the same inputs (`test/breadth.test.ts`); its funding and
@@ -356,14 +357,15 @@ Universe: `CORE` in `src/config.ts` (BTC, ETH, HYPE, SOL, LIT, ZEC, XPL); `RADAR
   (`oi` for the regimes read from price vs OI). The score itself is unchanged.
 - **Trapped-side map** (`forced`, `src/watch/forced.ts`, spec in `docs/timing-spec.md`): who is crowded and what
   forces them out. `trappedSide` (long, short or none) and `crowding` 0-1 come from a weighted mean of HL funding
-  against `forced.fundingExtremeApr`, its 7-day percentile, the trap score's flow regime, the Binance account L/S (half
-  weight) and OI built in coins with price over `forced.oiBuildWindow`; a side is trapped from `forced.crowdedAt`.
+  over its resting rate (10.95% APR, what a quiet market pays) as a share of the coin's daily ATR against `forced.fundingExtremeLean`, its 7-day percentile
+  (hours equal to the current rate count half, so a flat week reads 50), the trap score's flow regime, the account L/S as a z of its own last week on that venue
+  (half weight, left out until two days are in) and OI built in coins with price over `forced.oiBuildWindow`; a side is trapped from `forced.crowdedAt`.
   `pressure`, nearest first, each with the side forced out, level, distance in 1h ATR and size when known:
   `liq_cluster` (the measured map from the stops loop's crawled positions when this process runs it, the map is at
   most `forced.liqMeasuredMaxAge` old and its coverage is at least `forced.liqMeasuredMinCoverage`; otherwise the
   estimated map; the snapshot's `clusters.use` and `clusters.source` say which, `docs/stops.md`), `stop_pool` (the obvious levels of `src/levels.ts`: equal highs/lows, prior day
   and week, range edges, round numbers; highs are shorts' stops, lows longs'), `funding_cost` (the side paying past
-  `forced.fundingCrowdApr` or a 2-sigma funding), `oi_build_at_level` (OI up `forced.oiBuildPct` while price moved one
+  `forced.fundingCrowdLean` or a 2-sigma funding), `oi_build_at_level` (OI up `forced.oiBuildZ` of its own changes while price moved one
   way and the mark is still near the extreme), `expiry` and `unlock` (radar/events.json entries of those kinds; an
   unlock needs its `coin`, an expiry without one is market-wide). `breaking` is set, with one `evidence` line per fact,
   when inside the last `forced.window` the trapped side shows a one-sided liquidation flush with OI falling and price
@@ -495,18 +497,21 @@ fewer markets old enough to judge and no OI family.
 Each event has a kind, a severity, a one-line text of facts and the numbers behind it. Repeats are held back by key
 and cooldown; the log keeps 7 days. The numbers below are the defaults; `config.json` changes any of them.
 
+Funding cuts are in one unit, the *lean* (`src/watch/units.ts`): a day of funding away from the 10.95% APR resting rate,
+as a share of the coin's daily ATR. 0.03 is 33 points of APR over or under resting for a coin that moves 3% a day.
+
 | Kind | Fires when (default) | Severity | Repeats (default) |
 | --- | --- | --- | --- |
-| `edge` | mark within `edgePct` (1%) of a zone, or `edgeAtr` × 1h ATR when set | medium | once per approach; re-armed at twice the distance |
+| `edge` | mark within `edgeAtr` (2) × 1h ATR of a zone; `edgePct` (1%) only while the ATR is unknown | medium | once per approach; re-armed at twice the distance |
 | `sweep_a`, `sweep_b` | that step | medium | once per sweep |
 | `sweep_c` | step c | high if b is in | once per sweep |
 | `sweep_abc` | all three | high | once per sweep |
-| `oi_drop` | OI down `oiDropPct` (4%) in 1h or 4h. `facts.flushed` (hypertrade's `oi_flush` side): price down over the window = longs flushed, up = shorts flushed, null when the move is under 0.5 × 1h ATR × √hours (`facts.flatBelowPct`) or unknown; `facts.pricePct` is the move used | high at `oiDropHighPct` (10%) | 2 h |
-| `funding_extreme` | funding `fundingApr` (40% APR) either way | high at `fundingHighApr` (100%) | 4 h |
-| `funding_spread` | venues `fundingSpreadApr` (25%) apart | low | 8 h |
+| `oi_drop` | OI down `oiDropZ` (3σ of the coin's own changes of that length) in 1h or 4h. `facts.flushed` (hypertrade's `oi_flush` side): price down over the window = longs flushed, up = shorts flushed, null when the move is under 0.5 × 1h ATR × √hours (`facts.flatBelowPct`) or unknown; `facts.pricePct` is the move used | high at `oiDropHighZ` (5σ) | 2 h |
+| `funding_extreme` | funding lean at `fundingLean` (0.03) either way | high at `fundingHighLean` (0.09) | 4 h |
+| `funding_spread` | venues `fundingSpreadLean` (0.025) apart | low | 8 h |
 | `move_2sigma` | last 15m or 1h bar at `moveZ` (3σ) of its own recent moves (equities by session, above) | high at `moveHighZ` (5σ) **and**, for every coin but BTC and `XYZ100`, the same bar's residual vs its market at `moveResidHighZ` (4σ, same sign); medium needs `moveResidZ` (2.4σ); below it the move is low (the market carried it: one BTC event, not one per coin); without a residual, medium at most. Cuts set from the replay below | 1 h |
-| `crowded_asymmetry` | HL funding at the `crowdFundingPctile` (99th) of its 7 days and `crowdFundingZ` (5σ), at least `crowdMinApr` (75% APR); CEX OI at the `crowdOiPctile` (95th) of its 7 days; the 24h move in the crowd's direction at most `crowdMaxFollowZ` (0.5σ). Side against the crowd. hypertrade read 30 days of both | medium | 24 h |
-| `liq_burst` | `liqUsd` ($1M) OKX liquidations in 1h, `liqOneSided` (80%) one side | medium | 2 h |
+| `crowded_asymmetry` | HL funding at the `crowdFundingPctile` (99th) of its 7 days and `crowdFundingZ` (5σ), at least `crowdMinLean` (0.06) from resting; CEX OI at the `crowdOiPctile` (95th) of its 7 days; the 24h move in the crowd's direction at most `crowdMaxFollowZ` (0.5σ). Side against the crowd. hypertrade read 30 days of both | medium | 24 h |
+| `liq_burst` | OKX liquidations in 1h of `liqOiShare` (0.1%) of the coin's Hyperliquid OI, never under $100K, `liqOneSided` (80%) one side | medium | 2 h |
 | `line_close` | a closed 1h/4h/1d bar beyond a line in zones.json | high | once per bar |
 | `level_sweep` | the scan's level sweep on a closed bar. Facts also carry what it cleared (below) | medium | once per bar |
 | `range_break` | a closed 1h bar closes outside the high or low of the 24 closed 1h bars before it (ported from propr-desk's volatility wake; its other half, a bar's range in ATRs, is `move_2sigma`). Side: the break's direction | medium | once per bar |
@@ -630,15 +635,15 @@ where each asset goes if it does, so the expected move is `ifYes` when odds are 
 ```
 
 `narrative_crowded` fires when an open narrative is within `nearDays` (7) of `expectedBy`, past it, or flagged
-`nearing`, and positioning on the asset leans against the move it expects: for an expected rise, Hyperliquid funding at
-or below `crowdShortApr` (-5% APR) or Binance accounts long/short at or below `crowdLsLow` (0.9); for an expected fall,
-funding at or above `crowdLongApr` (30%) or long/short at or above `crowdLsHigh` (2.5). All five live under
+`nearing`, and positioning on the asset leans against the move it expects: Hyperliquid funding
+`crowdLean` (0.015) from resting on the other side, or the accounts long/short ratio `crowdLsZ` (2σ) from its own week on
+the other side. The same distance for an expected rise and an expected fall. All three live under
 `narratives` in `radar/config.json`.
 
 **The scanner reads them too.** Each scan (`src/scan.ts`, the Vercel cron and the CLI) tags every idea with the open
 narratives on its coin (`tagIdea`): for each, whether the idea's side goes `with` or `against` the move it expects, its
 odds and date, and `crowd`, where Hyperliquid funding leans against that move (`with` when the crowd is already
-positioned for it, `against` when it leans the other way; the `crowdLongApr` and `crowdShortApr` defaults above). The
+positioned for it, `against` when it leans the other way; the `crowdLean` default above). The
 Today page shows the stance as a column and one line per narrative on the selected idea. It is a bias on the setup and
 nothing more: it changes no score, stop, size or selection. The scan reads `narratives/` from GitHub when
 `RADAR_GITHUB_TOKEN` is set (fresh every run) or, without a token, when `RADAR_PUBLIC_READ=1` (within the read cache,
@@ -675,6 +680,8 @@ gh api -X PUT "repos/kygura/tradespace/contents/$F" -f message="radar: <why>" \
 
 **`radar/zones.json`**: what to measure distance and sweeps against. `side` is the trade a zone is for. `order`,
 `sweepOdds`, `overshoot` and `note` are carried to the reader untouched; the watch uses `lo`, `hi`, `side`.
+A zone or line is a view of one market on one day: it lapses at its `validUntil` (ISO time), or 7 days after the file's
+`updatedAt` when it has none, and a file with neither date has no live zones (`liveZones`).
 
 ```json
 {
@@ -696,13 +703,13 @@ gh api -X PUT "repos/kygura/tradespace/contents/$F" -f message="radar: <why>" \
 ```json
 {
   "updatedAt": "2026-11-22T18:00:00Z",
-  "triggers": { "edgeAtr": 1.5, "oiDropPct": 4, "moveZ": 2.5, "cooldownMin": { "oi_drop": 90 } },
-  "sweep": { "resetPct": 4, "flatFundingApr": 10, "expireHours": 12, "peakLookbackHours": 4 },
+  "triggers": { "edgeAtr": 1.5, "oiDropZ": 3, "moveZ": 2.5, "cooldownMin": { "oi_drop": 90 } },
+  "sweep": { "resetZ": 2, "flatFundingLean": 0.015, "expireHours": 12, "peakLookbackHours": 4 },
   "wake": { "minSeverity": "medium", "quiet": "23:00-09:00", "minGapMin": 30 },
-  "narratives": { "nearDays": 7, "crowdLongApr": 30, "crowdShortApr": -5, "crowdLsHigh": 2.5, "crowdLsLow": 0.9 },
+  "narratives": { "nearDays": 7, "crowdLean": 0.015, "crowdLsZ": 2 },
   "forced": { "window": "4h", "volumeTf": "1h", "oiBuildWindow": "1d", "eventHorizon": "7d", "crowdedAt": 0.25,
-              "fundingCrowdApr": 20, "fundingExtremeApr": 50, "fundingResetFrac": 0.5, "oiBuildPct": 3,
-              "oiBuildNearAtr": 3, "flushUsd": 1000000, "flushOneSided": 0.8, "poolsPerSide": 2,
+              "fundingCrowdLean": 0.015, "fundingExtremeLean": 0.045, "fundingResetFrac": 0.5, "oiBuildZ": 1,
+              "oiBuildNearAtr": 3, "flushOiShare": 0.001, "flushOneSided": 0.8, "poolsPerSide": 2,
               "liqMeasuredMinCoverage": 0.25, "liqMeasuredMaxAge": "1h" }
 }
 ```

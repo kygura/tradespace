@@ -96,7 +96,8 @@ re-sent (the watch already queued them) and a review or a startup with nothing o
 routine's verdicts (`signals:verdicts`, one small command) and reads the document only when it moved (a take only
 goes stale with time, never fresh, so an unchanged document has nothing new): a fresh `take` (under 30 minutes old) with a kill and a target goes through the guards and
 sizing below as a limit at the better of the mark it was judged at and the mid, one ticket per enabled account; a take
-without both levels is journaled as not ticketed. The routine decides; code sizes and refuses.
+without both levels is journaled as not ticketed. A take is sized and logged, never sent: what may open a trade is the
+owner's setup or a conjecture (docs/conjecture.md).
 
 ### API mode (`DESK_DECIDER=api`)
 
@@ -117,8 +118,15 @@ The desk's own judgement (price and chase gating, the entry quality read, the br
 duplicate-ticket skip, margin reclaim) decides whether to act and shapes one intent; the execution engine
 (`src/engine/run.ts`, through `src/desk/engine.ts`) sizes and checks it on every enabled account (or `accounts`) and sends
 it as each account's stored mode says. The desk's stop guards still apply, as the engine's desk limits: stop at least
-`DESK_MIN_STOP_ATR` (1) × the 1h ATR14 from the entry and at most `DESK_MAX_STOP_PCT` (8%); a limit must rest (a limit
-through the mid is refused, so a chase goes in at market) and sit within `DESK_MAX_ENTRY_AWAY_PCT` (4%) of the mid. There
+`DESK_MIN_STOP_ATR` (1) × the ATR14 of the setup's own timeframe from the entry (`timeframe` on a verdict, an inbox setup,
+`propose_order` or `propr_place_ladder`: 15m, 1h, 4h, 1d or 1w; with none it is the 1h ATR, and the check, the preview
+and the ticket's warnings say so; a named timeframe whose ATR cannot be read is refused, never swapped for the 1h) and at
+most `DESK_MAX_STOP_PCT` (8%), or 25% for a `1w` setup (`WEEKLY_MAX_STOP_PCT`, src/engine/checks.ts): one weekly ATR ran up
+to 17% on BTC, 20% on ETH and 24% on SOL from September to December 2026, so under 8% no weekly stop could pass both. The
+dollar risk per trade does not change, a wider stop is a smaller position. The liquidation check still applies: at
+Breakout's fixed leverage it allows a stop up to about 4% on BTC (10x), 8% on ETH and SOL (5x) and 13% on HYPE (3x), so
+weekly setups on these fit Propr only. A limit must also rest (a limit
+through the mid is refused, so a chase goes in at market) and sit within `DESK_MAX_ENTRY_AWAY_PCT` (4%) of the mid, or on `1d` and `1w` as far as 20 of those bars usually cover (ATR times the square root of 20). There
 is no count or time limit (no entries a day, no cooldown after a loss): only total-risk limits. The engine sizes
 the ticket per enabled account (R:R after fees to the first target: full size from the account's `minRR`, shrinking
 smoothly toward zero under it, refused only with no reward after fees; room after every stop, the buffer, max open trades, Breakout's fixed leverage per coin, the firm's position caps, risk cut near the target) and refuses a side
@@ -131,7 +139,7 @@ R:R is fuzzy, with no hard cutoff (owner, 9 Dec 2026: a high-probability setup a
 `(rr / minRR)^2` of the policy risk (`src/desk/risk.ts` `rrSizeScale`), smooth and approaching zero as the R:R falls:
 1.86 trades at about 86% size, 1.2 at 36%, 1.0 at 25%, 0.5 at about 6%. Only an R:R at or under 0 after fees (no reward
 to the first target) is refused, as invalid geometry. The ticket's checks and warnings name the share. An `rrFloor` left
-in a config file is ignored. A setup's `riskScale` (read or confidence rung)
+in a config file is ignored. A setup's `riskScale` (code's own rung)
 multiplies on top, and the room, buffer, near-target cut, leverage and position caps still cap the result.
 
 Event blackouts, the race and competition end date, session windows and the desk-HTTP/Blob heartbeat of propr-desk were
@@ -306,8 +314,8 @@ How the thesis fits with the HTF and LTF documents: propr-desk had one `THESIS.m
 | `DESK_POLL_SECONDS`, `DESK_SCAN_MINUTES`, `DESK_REVIEW_MINUTES`, `DESK_MAX_IDLE_MINUTES` | 60, 30, 60, 240 | |
 | `DESK_MOVE_ATR`, `DESK_MOVE_PCT`, `DESK_NEAR_ATR`, `DESK_RESET_WARN_MINUTES` | 1.5, 2, 0.3, 45 | Wake thresholds. |
 | `DESK_MAX_DECISIONS_PER_HOUR`, `DESK_MAX_TURNS`, `DESK_MIN_IDEA_SCORE` | 4, 12, 3 | |
-| `DESK_MIN_STOP_ATR`, `DESK_MAX_STOP_PCT`, `DESK_MAX_ENTRY_AWAY_PCT`, `DESK_LIMIT_TTL_MINUTES`, `DESK_MARKET_TTL_MINUTES` | 1, 8, 4, 3, 240, 240, 15 | Entry guards (clamped). |
-| `DESK_QUALITY`, `DESK_LEVEL_TOL_PCT`, `DESK_MIN_CONFIDENCE`, `DESK_CATALYST_HOURS` | on, 0.15, 2, 12h | The entry quality gate. The setup decides the entry and nothing moves it: trend pullbacks and breakouts wait at their own level, every other rules setup is a limit at the current price, a routine take uses the routine's price. An entry needs its stop on the right side and the minimum confidence; a setup that waits for no level needs one point fewer, since the level factor is not asked of it. The tolerance is how close an entry must be to the level it names. `DESK_QUALITY=off` turns the gate off. |
+| `DESK_MIN_STOP_ATR`, `DESK_MAX_STOP_PCT`, `DESK_MAX_ENTRY_AWAY_PCT`, `DESK_LIMIT_TTL_MINUTES`, `DESK_MARKET_TTL_MINUTES` | 1, 8, 4, 3, 240, 240, 15 | Entry guards (clamped). The minimum stop is in ATRs of the setup's timeframe (1h when it names none). A `1w` setup's maximum is 25%. |
+| `DESK_QUALITY`, `DESK_LEVEL_TOL_PCT`, `DESK_CATALYST_HOURS` | on, 0.15, 12h | The entry quality gate. The setup decides the entry and nothing moves it: trend pullbacks and breakouts wait at their own level, every other rules setup is a limit at the current price, a routine take uses the routine's price. An entry needs its stop on the right side. The confidence score is shown and sets the risk rung; since 23 Dec 2026 it refuses nothing. The tolerance is how close an entry must be to the level it names. `DESK_QUALITY=off` turns the gate off. |
 | `DESK_RISK_RUNGS` | `0.5,0.75,1,1,1` | Risk multipliers for confidence rungs 1 to 5. An account's `policy.riskRungs` overrides it. A rung only ever shrinks risk; it never raises it. |
 | `DESK_BREAKEVEN_R` | — | When set (0.5 to 5), every entry gets a breakeven plan this many R into profit, unless `breakeven_at` is given. |
 | `DESK_FRAMES_EVERY` | 5m | How often the poll re-reads the HTF / LTF documents the routine writes (a timeframe). They change at most once per frame cadence, so a re-read every 1m poll only spent store bandwidth. |

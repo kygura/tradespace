@@ -58,7 +58,7 @@ export async function changeInbox<T>(kv: Kv, now: number, fn: (doc: InboxDoc) =>
 /** Past INBOX_MAX the oldest finished setups go first; live and open ones are kept. Order kept (newest first). */
 export function capInbox(items: ManualSetup[]): ManualSetup[] {
   if (items.length <= INBOX_MAX) return items;
-  const keep = new Set(items.filter((x) => LIVE_STATES.includes(x.state) || x.state === "open").map((x) => x.id));
+  const keep = new Set(items.filter((x) => LIVE_STATES.includes(x.state) || x.state === "open" || (x.conjecture?.live && x.conjecture.live.phase !== "done")).map((x) => x.id));
   const done = items.filter((x) => !keep.has(x.id));
   const drop = new Set(done.slice(Math.max(0, done.length - (items.length - INBOX_MAX))).map((x) => x.id));
   return items.filter((x) => !drop.has(x.id));

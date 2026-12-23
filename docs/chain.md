@@ -31,6 +31,14 @@ A pass where every source failed throws and never overwrites a good document.
 | Coins 5y+ moved, 1w | Bitview, sum of the 7 age bands' `transfer_volume_sum_1w` | |
 | Realized volatility 1w | computed from Bitview's 4h closes | |
 
+A second document, `desk:chain:history`, holds 420 days of daily readings for conjectures (docs/conjecture.md): exchange flows
+(CoinMetrics, BTC and ETH), ETF flows (Farside), realized profit and loss, long-term holder supply and price against holder
+cost levels (Bitview; for ETH the realized price only, CoinMetrics). `src/chain/history.ts` writes it in the same pass. A source
+that fails keeps what was stored, with its old date. These readings carry no threshold and no side.
+
+Not free: Glassnode's entity-adjusted figures and labels, any ETH holder split, liquidation history, and bitcoin-data's
+newest 7 days.
+
 Two sources further apart than 2% are marked DISAGREES in the snapshot. Glassnode's entity-adjusted figures (realized
 loss, owner change, exchange inflows by its own entity labels) differ by method and are not compared as numbers; its
 named levels are (realized price, LTH cost basis, balanced price, STH cost basis), with the same 2%.

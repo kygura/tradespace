@@ -119,7 +119,7 @@ describe("narrative_crowded", () => {
   });
 
   test("fires when shorts are crowded into an expected rise", () => {
-    const s = snap({ funding: { hl: -12, binance: -8, bybit: -9, okx: -10, spread: 4 }, longShort: { binanceAccounts: 0.8, binanceTop: 0.9, bybitAccounts: 0.85 } });
+    const s = snap({ funding: { hl: -12, binance: -8, bybit: -9, okx: -10, spread: 4 }, longShort: { binanceAccounts: 0.8, binanceTop: 0.9, bybitAccounts: 0.85 }, longShortZ: -2.5 });
     const c = narrativeCandidates(s, [nar({ expectedBy: new Date(T0 + 1 * D).toISOString() })], T0);
     expect(c).toHaveLength(1);
     expect(c[0]).toMatchObject({ kind: "narrative_crowded", side: "long", severity: "high" });
@@ -140,47 +140,47 @@ describe("narrative_crowded", () => {
   });
 
   test("thresholds come from radar/config.json under narratives", () => {
-    const { config, dropped } = parseConfig(JSON.stringify({ narratives: { nearDays: 14, crowdLsLow: 5 } }));
+    const { config, dropped } = parseConfig(JSON.stringify({ narratives: { nearDays: 14, crowdLsZ: 50 } }));
     expect(config.narratives.nearDays).toBe(14);
-    expect(dropped).toEqual(["narratives.crowdLsLow"]);
+    expect(dropped).toEqual(["narratives.crowdLsZ"]);
   });
 });
 
 describe("scanner ideas", () => {
   test("tagIdea: with or against each open narrative on the coin, with odds; null when none touches it", () => {
-    const long = tagIdea({ coin: "BTC", side: "long" }, [nar()], 5);
+    const long = tagIdea({ coin: "BTC", side: "long" }, [nar()], 0);
     expect(long?.alignment).toBe("with");
     expect(long?.tags[0]).toMatchObject({ slug: "fed-cut-dec", odds: 0.9, expected: "up", alignment: "with", crowd: null });
     expect(long?.note).toContain('with "Fed cuts 25bp in December" (90%, expects up');
-    expect(tagIdea({ coin: "BTC", side: "short" }, [nar()], 5)?.alignment).toBe("against");
-    expect(tagIdea({ coin: "ETH", side: "long" }, [nar()], 5)).toBeNull();
-    expect(tagIdea({ coin: "BTC", side: "long" }, [nar({ status: "resolved" })], 5)).toBeNull();
+    expect(tagIdea({ coin: "BTC", side: "short" }, [nar()], 0)?.alignment).toBe("against");
+    expect(tagIdea({ coin: "ETH", side: "long" }, [nar()], 0)).toBeNull();
+    expect(tagIdea({ coin: "BTC", side: "long" }, [nar({ status: "resolved" })], 0)).toBeNull();
   });
 
   test("tagIdea: odds under 50% flip the expected move; split narratives give no overall stance", () => {
-    expect(tagIdea({ coin: "BTC", side: "short" }, [nar({ odds: 0.3 })], 5)?.alignment).toBe("with");
-    const split = tagIdea({ coin: "BTC", side: "long" }, [nar(), nar({ slug: "b", assets: [{ symbol: "BTC", ifYes: "down" }] })], 5);
+    expect(tagIdea({ coin: "BTC", side: "short" }, [nar({ odds: 0.3 })], 0)?.alignment).toBe("with");
+    const split = tagIdea({ coin: "BTC", side: "long" }, [nar(), nar({ slug: "b", assets: [{ symbol: "BTC", ifYes: "down" }] })], 0);
     expect(split?.tags.map((t) => t.alignment)).toEqual(["with", "against"]);
     expect(split?.alignment).toBe("none");
-    expect(tagIdea({ coin: "BTC", side: "long" }, [nar({ odds: 0.5 })], 5)?.tags[0]?.alignment).toBe("none");
+    expect(tagIdea({ coin: "BTC", side: "long" }, [nar({ odds: 0.5 })], 0)?.tags[0]?.alignment).toBe("none");
   });
 
   test("tagIdea and tagEvent carry the horizon, and the note names it", () => {
-    const idea = tagIdea({ coin: "BTC", side: "short" }, [nar({ horizon: "long", assets: [{ symbol: "BTC", ifYes: "down" }] })], 5);
+    const idea = tagIdea({ coin: "BTC", side: "short" }, [nar({ horizon: "long", assets: [{ symbol: "BTC", ifYes: "down" }] })], 0);
     expect(idea?.tags[0]?.horizon).toBe("long");
     expect(idea?.note).toContain('with long-term "');
-    expect(tagIdea({ coin: "BTC", side: "long" }, [nar()], 5)?.tags[0]?.horizon).toBeNull();
+    expect(tagIdea({ coin: "BTC", side: "long" }, [nar()], 0)?.tags[0]?.horizon).toBeNull();
     expect(tagEvent(ev({ coin: "BTC", side: "long" }), [nar({ horizon: "short" })]).narratives[0]?.horizon).toBe("short");
   });
 
   test("crowdOn: funding past the narrative_crowded thresholds, read against the expected move", () => {
-    expect(crowdOn("up", 40)).toBe("with");
-    expect(crowdOn("up", -8)).toBe("against");
-    expect(crowdOn("down", -8)).toBe("with");
-    expect(crowdOn("down", 40)).toBe("against");
-    expect(crowdOn("up", 10)).toBeNull();
-    expect(crowdOn(null, 40)).toBeNull();
-    const t = tagIdea({ coin: "BTC", side: "long" }, [nar()], 40)!;
+    expect(crowdOn("up", 0.02)).toBe("with");
+    expect(crowdOn("up", -0.02)).toBe("against");
+    expect(crowdOn("down", -0.02)).toBe("with");
+    expect(crowdOn("down", 0.02)).toBe("against");
+    expect(crowdOn("up", 0.01)).toBeNull();
+    expect(crowdOn(null, 0.02)).toBeNull();
+    const t = tagIdea({ coin: "BTC", side: "long" }, [nar()], 0.02)!;
     expect(t.tags[0]?.crowd).toBe("with");
     expect(t.note).toContain("crowd already long for it");
   });

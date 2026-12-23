@@ -38,7 +38,7 @@ The user turn is the plan and the desk's data as JSON:
 - coin, side: the plan's coin and direction.
 - plan: his ladder of entries (price, size), the average entry, stop, target, reward to risk at full fill, the stop's loss as % of the account, the plan's status (draft, placed or refused) and his own note: his reasons for the trade.
 - thesis: his own written thesis for the coin (bias, text, invalidation price, review_by date, when he last updated it; stale = past its review date), or null when he has not written one.
-- regime: the higher-timeframe market read and this coin's own read; regime_fit says whether this side is with or against it; regime_note says why the regime is missing, if it is.
+- regime: the higher-timeframe market read and this coin's own read; regime_limits is the risk multiplier and leverage cap the structure sets, the same for both sides, and is no opinion on the plan's side; regime_note says why the regime is missing, if it is.
 - market: Hyperliquid mark price, 24 h move %, funding (annualized %), open interest and 24 h volume for the coin; market_note says why it is missing, if it is.
 
 What to do:
@@ -91,7 +91,7 @@ export type PlanContext = {
   };
   thesis: (Thesis & { stale: boolean }) | null;
   regime: Record<string, unknown> | null;
-  regime_fit: RegimeFit | null;
+  regime_limits: RegimeFit | null;
   regime_note: string | null;
   market: MarketLine | null;
   market_note: string | null;
@@ -136,7 +136,7 @@ export async function gatherPlanContext(plan: Plan, deps: Pick<ResearchDeps, "en
     },
     thesis: t ? { ...t, stale: thesisStale(t, now) } : null,
     regime: row ? { asOf: row.asOf, headline: row.headline, label: row.label, zone: row.zone, changeRisk: row.changeRisk, stance: row.stance, cycle: row.cycle, coin: row.assets[plan.pair] ?? null } : null,
-    regime_fit: regimeFit(m, plan.pair, plan.side),
+    regime_limits: regimeFit(m, plan.pair),
     regime_note: m ? null : (reg?.error ?? "no regime read yet"),
     market,
     market_note,

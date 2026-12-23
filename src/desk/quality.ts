@@ -1,12 +1,12 @@
 // Entry quality, ported from propr-desk's open_bracket: before sizing, a desk-built entry (the API decider's, a
-// routine take, a rules-only idea) must have its stop on the right side and score enough confidence. His own inbox
+// routine take, a rules-only idea) must have its stop on the right side, and it gets a confidence score. His own inbox
 // setups skip this: they are his levels. Configured with DESK_* (qualityConfig); off when the ctx has none.
 //
 // - The setup decides where the entry goes; nothing here moves it. A setup that waits for a level names it (`level`): the
 //   decider's must be a thesis Levels price or a recent 4h / daily swing, a rules idea's is its own (src/setups.ts
-//   ENTRY_AT). An entry that names none may sit anywhere, and the level factor does not count against it.
+//   ENTRY_AT). An entry that names none may sit anywhere, and it is not refused for it.
 // - Market entries chase: they must go with the coin's BIAS (newest journal line, then LTF, then HTF).
-// - Confidence 0..5 (confidence.ts); under minConfidence refused. The rung sets each account's risk share.
+// - Confidence 0..5 (confidence.ts); shown, never a reason to refuse. The rung sets each account's risk share.
 import type { Narrative } from "../watch/narratives.ts";
 import type { Bar } from "../types.ts";
 import { DEFAULT_RISK_RUNGS, parseRungs, scoreEntry, scoreTag, type Confidence } from "./confidence.ts";
@@ -21,15 +21,14 @@ const H = 3_600_000;
 export interface QualityCfg {
   /** An entry within this % of a level sits at it. */
   levelTolerancePct: number;
-  minConfidence: number;
   /** A catalyst counts within this many hours. */
   catalystHorizonH: number;
   /** Default share of the account's risk per rung, R1..R5. */
   rungs: number[];
 }
-export const DEFAULT_QUALITY: QualityCfg = { levelTolerancePct: 0.15, minConfidence: 2, catalystHorizonH: 12, rungs: [...DEFAULT_RISK_RUNGS] };
+export const DEFAULT_QUALITY: QualityCfg = { levelTolerancePct: 0.15, catalystHorizonH: 12, rungs: [...DEFAULT_RISK_RUNGS] };
 
-/** DESK_QUALITY=off turns it off; otherwise DESK_LEVEL_TOL_PCT, DESK_MIN_CONFIDENCE,
+/** DESK_QUALITY=off turns it off; otherwise DESK_LEVEL_TOL_PCT,
  * DESK_CATALYST_HOURS (a timeframe like 12h is read as hours) and DESK_RISK_RUNGS ("0.5,0.75,1,1,1"). */
 export function qualityConfig(env: Env): QualityCfg | null {
   if (/^(off|0|false)$/i.test(env.DESK_QUALITY?.trim() ?? "")) return null;
@@ -39,7 +38,6 @@ export function qualityConfig(env: Env): QualityCfg | null {
   };
   return {
     levelTolerancePct: n("DESK_LEVEL_TOL_PCT", DEFAULT_QUALITY.levelTolerancePct, 0.01, 2),
-    minConfidence: n("DESK_MIN_CONFIDENCE", DEFAULT_QUALITY.minConfidence, 0, 5),
     catalystHorizonH: n("DESK_CATALYST_HOURS", DEFAULT_QUALITY.catalystHorizonH, 1, 72),
     rungs: parseRungs(env.DESK_RISK_RUNGS) ?? [...DEFAULT_QUALITY.rungs],
   };
@@ -89,11 +87,5 @@ export async function assessEntry(i: QualityIn): Promise<QualityOut> {
     if (bias !== i.side) return { ok: false, why: `a market entry chases: it must go with the ${i.coin} BIAS, which is ${bias ?? "missing"} (write "BIAS ${i.coin} long|short|flat" in the journal or the LTF thesis)` };
   }
   const confidence = scoreEntry({ coin: i.coin, side: i.side, now: i.now, entry, stop: i.stop, target: i.target, level, tolerancePct: tol, horizonH: i.cfg.catalystHorizonH, closed4h, closed1d, events: i.events, narratives: i.narratives });
-  // Of a setup that waits for no level, the level factor is not asked: one point fewer to find.
-  const min = i.orderType === "limit" && i.level == null ? i.cfg.minConfidence - 1 : i.cfg.minConfidence;
-  if (confidence.score < min) {
-    const why = (Object.entries(confidence.factors) as [string, { ok: boolean; why: string }][]).filter(([, f]) => !f.ok).map(([k, f]) => `${k}: ${f.why}`).join("; ");
-    return { ok: false, why: `${scoreTag(confidence)} is under the minimum ${min} (${why})` };
-  }
   return { ok: true, level, confidence, notes: [scoreTag(confidence)] };
 }
