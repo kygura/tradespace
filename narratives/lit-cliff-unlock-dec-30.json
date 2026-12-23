@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "LIT trades under 1.80 (the 4h range low) at any point before Dec 31 2026 as the one-year team and investor lockup ends",
   "expectedBy": "2026-12-31",
-  "odds": 0.12,
+  "odds": 0.1,
   "assets": [
     {
       "symbol": "LIT",
@@ -169,6 +169,11 @@
       "at": "2026-12-22T23:20:00Z",
       "odds": 0.12,
       "note": "23:10Z radar wake (narrative_crowded at -9% APR HL funding): fresh HL read LIT 2.333, funding back to -2.6% APR, OI $63.6M, HL 24h volume $16.8M. The hedging tell faded within the hour; price is 30% over the 1.80 line with 8 days left after bouncing off 2.17 with the market-wide squeeze. Odds 0.15 to 0.12."
+    },
+    {
+      "at": "2026-12-23T20:08:00Z",
+      "odds": 0.1,
+      "note": "20:06Z radar wake (oi_drop, move_2sigma): LIT 2.304 (HL), +5% 24h, 28% over the 1.80 line with 8 days left. HL funding +11% APR, level with the majors, and HL OI -1.6% in 1h at 19:30Z: the against tell (funding normalised with OI falling) is showing again. Trackers put the first tranche at 13.5M (CoinGlass) to 17.4M LIT (Blockworks), 1.4-1.7% of supply, monthly after that; still no Lighter primary source. HL 24h volume $24M. Odds 0.12 to 0.10."
     }
   ]
 }
