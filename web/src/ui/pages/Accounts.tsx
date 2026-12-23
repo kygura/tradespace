@@ -600,6 +600,7 @@ const LIMIT_FIELDS: { key: Exclude<keyof Limits, 'oneAlt'>; label: string; mode:
   { key: 'riskBreakout', label: 'Risk Breakout %', mode: 'decimal' },
   { key: 'riskPropr', label: 'Risk Propr %', mode: 'decimal' },
   { key: 'openRisk', label: 'Open risk %', mode: 'decimal' },
+  { key: 'sameSideRisk', label: 'One direction %', mode: 'decimal' },
   { key: 'dayLossPct', label: 'Day stop %', mode: 'decimal' },
   { key: 'dayLosses', label: 'Losses a day', mode: 'numeric' },
   { key: 'weekLossPct', label: 'Week stop %', mode: 'decimal' },

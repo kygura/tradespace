@@ -50,6 +50,9 @@ export interface Intent {
   /** What woke the idea and where it is wrong, for a manual ticket and the setups log (text only, never in the maths). */
   trigger?: string;
   invalidation?: string;
+  /** The kind of setup and the hours the idea was given, for the setups log and its grading (text only). */
+  setupType?: string;
+  horizonH?: number;
   /** Minutes a manual ticket stays valid (default 60). */
   expiryMin?: number;
   /** When a limit entry stops being wanted (ms): the desk loop cancels it if it still rests then (expiry.ts). Absent:
@@ -113,7 +116,7 @@ export interface AccountSnapshot {
   /** Coins with an entry order resting. */
   working: string[];
   /** The side of each resting entry, for the hedge ban: one that fills is an opposite position on another account. */
-  resting?: Array<{ coin: string; side: Side }>;
+  resting?: Array<{ coin: string; side: Side; /** what it would lose at its stop if it filled */ riskUsd?: number }>;
   /** Entry tickets/orders sent and not yet filled (the desk counts them against max open trades). */
   pendingEntries: number;
   /** What resting entries would lose at their stops if they all filled. Infinity when one has no stop. */

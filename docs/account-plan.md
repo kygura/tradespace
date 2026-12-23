@@ -84,7 +84,7 @@ like Breakout accounts which have no APIs." So:
   only when the owner says so. Empty today: the Breakout 10K Pro and 25K Pro evaluations are breached and removed.
 
 The combined active list, with each account's balance, target, floor, daily-limit equity and risk per trade, is served
-keyless at `GET /api/public/accounts`; the routine and the hourly brief read it there. The desk (`src/desk/`,
+at `GET /api/public/accounts` (balances only with the read key); the routine and the hourly brief read it there. The desk (`src/desk/`,
 `docs/desk.md`) sends a ticket for each order and he places it by hand; its eval-safe limits are the profiles and the
 `propr` policy in `radar/desk-accounts.json` (0.5% risk per trade, 2 open, full size from R:R 2, smaller inside 2% of
 the target).

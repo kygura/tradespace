@@ -188,17 +188,17 @@ async function snapshot(ctx: TradeCtx, conn: Conn, now: number, accountId: strin
 }
 
 /** What every resting entry would lose at the stop in its own group if all filled. Infinity when one has none. */
-export function pendingEntryRisk(orders: Array<Record<string, unknown>>): number {
-  let total = 0;
-  for (const e of orders.filter((o) => isEntry(o) && isOpen(o))) {
-    const stop = orders.find((o) => o.orderGroupId && o.orderGroupId === e.orderGroupId && (o.type === "stop_market" || o.type === "stop_limit") && isOpen(o));
-    const px = n(e.price);
-    const trig = n(stop?.triggerPrice);
-    if (px == null || trig == null) return Infinity;
-    const left = Math.abs(n(e.quantity) ?? 0) - Math.abs(n(e.cumulativeQuantity) ?? 0);
-    total += Math.max(0, left) * Math.abs(px - trig);
-  }
-  return total;
+export const pendingEntryRisk = (orders: Array<Record<string, unknown>>): number =>
+  orders.filter((o) => isEntry(o) && isOpen(o)).reduce((t, e) => t + restingRisk(e, orders), 0);
+
+/** The same for one resting entry. */
+export function restingRisk(e: Record<string, unknown>, orders: Array<Record<string, unknown>>): number {
+  const stop = orders.find((o) => o.orderGroupId && o.orderGroupId === e.orderGroupId && (o.type === "stop_market" || o.type === "stop_limit") && isOpen(o));
+  const px = n(e.price);
+  const trig = n(stop?.triggerPrice);
+  if (px == null || trig == null) return Infinity;
+  const left = Math.abs(n(e.quantity) ?? 0) - Math.abs(n(e.cumulativeQuantity) ?? 0);
+  return Math.max(0, left) * Math.abs(px - trig);
 }
 
 function openRisk(s: AccountSnapshot): number {

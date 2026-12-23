@@ -365,6 +365,7 @@ export function breakingProof(i: ForcedInput, trapped: Side, cfg: ForcedConfig =
   const ev = i.liq?.events;
   if (ev) {
     const inW = ev.filter((e) => e.t >= now - W);
+    const covered = i.liq!.windowMin * M >= W;
     const mine = inW.filter((e) => e.side === trapped).reduce((a, e) => a + e.usd, 0);
     const theirs = inW.filter((e) => e.side !== trapped).reduce((a, e) => a + e.usd, 0);
     if (liqLarge(mine, s.oi.hlUsd, cfg.flushOiShare) && mine / (mine + theirs) >= cfg.flushOneSided) {
@@ -381,7 +382,7 @@ export function breakingProof(i: ForcedInput, trapped: Side, cfg: ForcedConfig =
         const ext = trapped === "long" ? Math.min(...winBars.map((b) => b.l)) : Math.max(...winBars.map((b) => b.h));
         const lastFill = Math.max(...inW.filter((e) => e.side === trapped).map((e) => e.t));
         out.push({
-          line: `${trapped} liquidation flush ${usd(mine)} (${Math.round((mine / (mine + theirs)) * 100)}% one-sided) in the last ${cfg.window}, OI ${pct(oi)} since, price holding ${trapped === "long" ? "above" : "below"} the ${px(ext)} ${trapped === "long" ? "low" : "high"}`,
+          line: `${trapped} liquidation flush ${usd(mine)} (${Math.round((mine / (mine + theirs)) * 100)}% one-sided) in the last ${cfg.window}${covered ? "" : ` (the feed covers only its last ${i.liq!.windowMin}m)`}, OI ${pct(oi)} since, price holding ${trapped === "long" ? "above" : "below"} the ${px(ext)} ${trapped === "long" ? "low" : "high"}`,
           src: [
             src(`${trapped} liquidation fills summed over ${cfg.window} (USD)`, i.liq?.venue ?? "okx", lastFill, Math.round(mine)),
             src(`opposite liquidation fills over ${cfg.window} (USD)`, i.liq?.venue ?? "okx", lastFill, Math.round(theirs)),

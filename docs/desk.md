@@ -6,8 +6,8 @@ from the Propr paper competition (indices, gold, oil, ranking by P&L) to crypto 
 1. Accounts come from two sources only: Propr's API (every active Propr account, live) and the hand-listed
    `accounts` of `radar/desk-accounts.json` (accounts with no API, Breakout), each `"status": "active"` (setups and
    sizing) or `"breached"` (never sized for, left out of the routine's profiles). The hand list is empty since 21 Dec
-   2026: the Breakout 10K and 25K evaluations are breached and removed. `GET /api/public/accounts` (keyless) serves
-   the combined active list with balances (`src/desk/accounts.ts`). Breakout has **no API**: for a Breakout account the
+   2026: the Breakout 10K and 25K evaluations are breached and removed. `GET /api/public/accounts` serves
+   the combined active list, with balances only for a reader with a key (`src/desk/accounts.ts`). Breakout has **no API**: for a Breakout account the
    desk sends fully sized, rule-checked **tickets**; the owner places them by hand and reports the fill. Adding one is
    a line in `accounts`: `{ "id": "...", "label": "...", "profile": "breakout-eval", "size": 10000, "status": "active" }`.
 2. Pass, withdraw the profit as USDC, buy **Propr** evaluations with it (`bun run desk path`).
@@ -23,7 +23,7 @@ Passing matters more than profit size: a breached daily limit or drawdown floor 
 |---|---|
 | `src/desk/types.ts` | Shared contract: accounts, rules, state, intents, tickets, sizing. |
 | `src/desk/rules.ts` | `radar/desk-accounts.json` → hand-listed accounts with the firm's rules, profiles, Propr policy. |
-| `src/desk/accounts.ts` | The combined list (Propr's API + active hand-listed accounts) for `/api/state` and the keyless `GET /api/public/accounts`. |
+| `src/desk/accounts.ts` | The combined list (Propr's API + active hand-listed accounts) for `/api/state` and `GET /api/public/accounts` (balances only with a key). |
 | `src/desk/risk.ts` | Room under the daily limit and the floor after every open stop and unconfirmed ticket; sizing per account (risk %, fixed leverage, position caps, near-target protection); the hedge ban; stop moves only tighten. |
 | `src/desk/ledger.ts` | One JSON state per account in `DESK_STATE_DIR` (balance, positions, unconfirmed tickets, history, closes). |
 | `src/desk/alerts.ts` | Ticket texts; delivery through the signal queue (one channel to the owner, see below). |
@@ -172,12 +172,14 @@ grades every setup of the last `days` (default 30, at most 60) as if it had been
 (`src/desk/grade.ts`, ported from hypertrade's outcomes, paper broker and journal excursions): setups-log records with
 status `ready`, `dry`, `refused` or `skipped`, and inbox setups that fired, were skipped or expired without a log record.
 On Hyperliquid 1h candles: a limit fills at its entry if a bar reaches it before `expiresAt` (else 72h); a market entry
-at the next 1h open. From the fill, the first touch of the stop or TP1 within 72h decides the exit (the stop wins a bar
-that holds both; in a limit's fill bar only the stop counts); neither, the 72h close. R is gross and net of the firm's
+at the next 1h open. From the fill, the first touch of the stop or TP1 within the setup's horizon decides the exit (the stop wins a bar
+that holds both; in a limit's fill bar only the stop counts); neither, the close at the horizon. The horizon is the one the setup was
+given (a conjecture's), else its chart's: 15m 1 day, 1h 3 days, 4h 7 days, 1d 14 days, 1w 42 days, none 3 days. R is gross and net of the firm's
 fee both ways (`src/journal/firms.ts` FEE, the higher firm's when the record has no account) and an assumed slippage per
 market fill (BTC 2, ETH 3, SOL 5, other 10 bps); funding is not included. MAE and MFE are in R. A setup without an R
 says why: `not_filled`, `not_yet_due`, `open` (MAE/MFE so far), `no_candles`, `bad_levels`. The summary groups the
-distinct ideas (one record per account counts once) by source, side and status: net R with UTC-day clusters and a 95%
+distinct ideas (one record per account counts once) by source, side, status, setup type (`conjecture`, the owner's
+first tag or `owner`, a radar setup's name, the signal kind a take answers), horizon, and type with horizon: net R with UTC-day clusters and a 95%
 interval from 5 clusters, stop / target / time counts and an evidence line.
 
 Final grades are written once to SQLite on the server's volume (`SETUP_GRADES_DB`, default

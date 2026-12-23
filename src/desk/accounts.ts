@@ -3,7 +3,7 @@
 //           GETs only), with its live balance.
 //   manual  the active entries of radar/desk-accounts.json "accounts" (accounts with no API, Breakout), added or marked
 //           breached by hand when the owner says so.
-// The journal's /api/state and the keyless GET /api/public/accounts read this; the desk loop builds the same list
+// The journal's /api/state and GET /api/public/accounts (balances only with a key) read this; the desk loop builds the same list
 // (setupDesk + syncAccounts) and publishes it as desk:roster for the watch. Breached accounts are named but never sized.
 import type { Kv } from "../journal/store.ts";
 import { balanceOf, ledgerKey } from "./balances.ts";
@@ -132,6 +132,12 @@ export function publicRow(a: DeskAccount, ledger: unknown) {
     maxOpenTrades: a.policy.maxOpenTrades,
     minRR: a.policy.minRR,
   };
+}
+
+/** A row without the owner's money: what the account is and the policy it is sized with. */
+export function withoutFigures(r: ReturnType<typeof publicRow>) {
+  const { balance: _b, equity: _e, dayStartBalance: _d, balanceAt: _a, balanceFrom: _f, targetEquity: _t, floorEquity: _fl, dailyLossEquity: _dl, riskUsdPerTrade: _r, ...rest } = r;
+  return rest;
 }
 
 /** The whole public list: active accounts with balances (ledger first for manual ones), breached hand-listed ones

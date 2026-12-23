@@ -9,7 +9,8 @@
 //            under it, a short's high at or over it), before the entry lapses (expiresAt, else ENTRY_WINDOW_H). Filled
 //            at the limit. A market entry: the open of the first bar opening at or after the setup. An inbox ladder is
 //            graded on its nearest rung (a long's highest, a short's lowest); an inbox trigger is not modelled.
-//   exit     from the fill bar, the first touch of the stop or the first take-profit within TRADE_HORIZON_H: the stop
+//   exit     from the fill bar, the first touch of the stop or the first take-profit within the setup's own
+//            horizon (horizonOf: the hours it was given, else what its chart calls for, TF_HORIZON_H): the stop
 //            wins a bar that holds both (`ambiguous`) and fills at the open when the bar gapped through it; in the fill
 //            bar itself only the stop counts (the order of the entry and a target inside one bar is unknown). Neither:
 //            out at the last 1h close of the horizon.
@@ -28,20 +29,26 @@ import type { Kv } from "../journal/store.ts";
 import { src, type Src } from "../provenance.ts";
 import { clusterStats, dayBucket, round, type ClusterStats } from "../stats.ts";
 import type { Bar } from "../types.ts";
+import type { Timeframe } from "../timeframe.ts";
 import { barTouch, pxAt } from "../verdicts/grade.ts";
 import { hlHourly, type Candles } from "../verdicts/read.ts";
-import { readInbox, type ManualSetup, type SetupState } from "./inbox.ts";
+import { readInbox, typeOfInbox, type ManualSetup, type SetupState } from "./inbox.ts";
 import { SETUPS_KEY, SETUPS_MAX, type SetupEntry, type SetupSource, type SetupStatus } from "./setups.ts";
 import type { Side } from "./types.ts";
 
 const H = 3_600_000;
 const D = 24 * H;
 /** Bumped when the grading rules change, so cached grades from older rules are graded again. */
-export const GRADE_VERSION = 1;
+export const GRADE_VERSION = 2;
 /** How long a limit waits for its fill when the setup gives no expiry. */
 export const ENTRY_WINDOW_H = 72;
-/** How long a filled setup runs before it is closed at the horizon's last close. */
+/** How long a filled setup runs before it is closed at the horizon's last close, when it names neither a horizon nor a
+ * chart. */
 export const TRADE_HORIZON_H = 72;
+/** The same by the chart it was read on: a weekly idea closed after three days says nothing about the idea. */
+export const TF_HORIZON_H: Record<Timeframe, number> = { "15m": 24, "1h": 72, "4h": 168, "1d": 336, "1w": 1008 };
+export const horizonOf = (x: { horizonH?: number | null; timeframe?: Timeframe | null }): number =>
+  x.horizonH != null && x.horizonH > 0 ? x.horizonH : (x.timeframe && TF_HORIZON_H[x.timeframe]) || TRADE_HORIZON_H;
 export const GRADE_DAYS = { default: 30, max: 60 } as const;
 /** Slippage per market fill in bps (a market entry, a stop, a horizon exit): the same assumption as the flip backtest
  * (src/backtest/flip-cli.ts), 10 bps for every other coin. An assumption, not a measurement. */
@@ -77,6 +84,9 @@ export type GradeSubject = {
   pTarget: number | null;
   againstConsensus: boolean | null;
   forced: boolean;
+  /** What kind of setup it is (SetupEntry.type), and the hours it runs after its fill. */
+  type: string;
+  horizonH: number;
 };
 
 export type Costs = { feeBpsPerSide: number; slippageBps: number; fundingBps: null; note: string };
@@ -98,6 +108,8 @@ export type SetupGrade = {
   pTarget: number | null;
   againstConsensus: boolean | null;
   forced: boolean;
+  type: string;
+  horizonH: number;
   /** Filled and out, or never filled once the entry lapsed: it will not change. */
   final: boolean;
   /** Why there is no R yet (open: filled and still running; MAE/MFE so far are given). Null when graded. */
@@ -115,6 +127,14 @@ export type SetupGrade = {
 };
 
 const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : null);
+
+/** The kind of a setups-log record: as stored, else from what it answers. Pure. */
+export function typeOfEntry(e: Pick<SetupEntry, "type" | "setup" | "source">, inbox?: ManualSetup): string {
+  if (e.type) return e.type;
+  if (inbox) return typeOfInbox(inbox);
+  if (e.setup?.startsWith("inbox_")) return "owner";
+  return e.setup?.replace(/^routine_/, "") || e.source;
+}
 
 /** A setups-log record to a subject. Pure. `inbox`: the inbox setups by id, for the p_target of a manual setup's read. */
 export function subjectOfEntry(e: SetupEntry, inbox: ReadonlyMap<string, ManualSetup> = new Map()): GradeSubject {
@@ -137,6 +157,8 @@ export function subjectOfEntry(e: SetupEntry, inbox: ReadonlyMap<string, ManualS
     pTarget: m?.read?.pTarget ?? null,
     againstConsensus: m?.read?.againstConsensus ?? null,
     forced: m?.timing?.forced === true,
+    type: typeOfEntry(e, m),
+    horizonH: horizonOf({ horizonH: e.horizonH ?? m?.conjecture?.horizonH, timeframe: e.timeframe ?? m?.timeframe }),
   };
 }
 
@@ -161,6 +183,8 @@ export function subjectOfInbox(s: ManualSetup): GradeSubject {
     pTarget: s.read?.pTarget ?? null,
     againstConsensus: s.read?.againstConsensus ?? null,
     forced: s.timing?.forced === true,
+    type: typeOfInbox(s),
+    horizonH: horizonOf({ horizonH: s.conjecture?.horizonH, timeframe: s.timeframe }),
   };
 }
 
@@ -195,7 +219,7 @@ export function gradeSetup(s: GradeSubject, bars: readonly Bar[] | null, now: nu
   const costs = costsOf(s);
   const base = {
     id: s.id, idea: s.idea, source: s.source, status: s.status, accountId: s.accountId, platform: s.platform, coin: s.coin, side: s.side, orderType: s.orderType,
-    at: new Date(s.atMs).toISOString(), entry: s.entry, stop: s.stop, tp1: s.tp1, pTarget: s.pTarget, againstConsensus: s.againstConsensus, forced: s.forced, costs,
+    at: new Date(s.atMs).toISOString(), entry: s.entry, stop: s.stop, tp1: s.tp1, pTarget: s.pTarget, againstConsensus: s.againstConsensus, forced: s.forced, type: s.type, horizonH: s.horizonH, costs,
   };
   const none = (ungraded: Ungraded, final: boolean, extra: Partial<SetupGrade> = {}): SetupGrade =>
     ({ ...base, final, ungraded, fill: null, exit: null, grossR: null, netR: null, netReturn: null, maeR: null, mfeR: null, src: [], ...extra });
@@ -226,7 +250,7 @@ export function gradeSetup(s: GradeSubject, bars: readonly Bar[] | null, now: nu
 
   // Exit: in a limit's fill bar only the stop counts, then the first touch. MAE/MFE run from the fill price over every
   // bar before the exit and, in the exit bar, up to the exit price only (the order of its wicks is unknown).
-  const tradeEnd = fillBar.t + TRADE_HORIZON_H * H;
+  const tradeEnd = fillBar.t + s.horizonH * H;
   let exit: SetupGrade["exit"] = null;
   let hi = fillPx, lo = fillPx;
   for (let i = fillIdx; i < bars.length; i++) {
@@ -267,8 +291,10 @@ export function gradeSetup(s: GradeSubject, bars: readonly Bar[] | null, now: nu
 // ---------- summary (hypertrade's groupStats and evidenceLine) ----------
 
 export type GradeGroup = {
-  by: "source" | "side" | "status";
+  by: "source" | "side" | "status" | "type" | "horizon" | "type_horizon";
   group: string;
+  /** The shortest and longest horizon in it, hours. */
+  horizonH: [number, number];
   /** Distinct ideas (one setups-log record per account counts once). */
   n: number;
   graded: number;
@@ -298,21 +324,24 @@ export function evidenceLine(g: Omit<GradeGroup, "evidence">): string {
   if (g.notFilled) parts.push(`${g.notFilled} not filled`);
   if (g.open) parts.push(`${g.open} open`);
   if (g.ungraded) parts.push(`${g.ungraded} ungraded`);
-  return `setups ${g.by} ${g.group}, stop/TP1 (${TRADE_HORIZON_H}h max, funding not included): ${parts.join(" · ")}`;
+  return `setups ${g.by} ${g.group}, stop/TP1 (${[...new Set(g.horizonH)].join("-")}h max, funding not included): ${parts.join(" · ")}`;
 }
 
-/** One row per source, side and status over the distinct ideas (the first record of each). Pure. */
+/** The horizon a grade counts under. */
+export const horizonGroup = (h: number): string => (h <= 24 ? "up to 1d" : h <= 72 ? "1-3d" : h <= 168 ? "3-7d" : h <= 336 ? "1-2w" : "over 2w");
+
+/** One row per source, side, status, type, horizon, and type with horizon, over the distinct ideas (the first record of each). Pure. */
 export function summarizeGrades(grades: readonly SetupGrade[]): GradeGroup[] {
   const seen = new Set<string>();
   const ideas = grades.filter((g) => (seen.has(g.idea) ? false : (seen.add(g.idea), true)));
-  const kinds = [["source", (g: SetupGrade) => g.source], ["side", (g: SetupGrade) => g.side], ["status", (g: SetupGrade) => g.status]] as const;
+  const kinds = [["source", (g: SetupGrade) => g.source], ["side", (g: SetupGrade) => g.side], ["status", (g: SetupGrade) => g.status], ["type", (g: SetupGrade) => g.type], ["horizon", (g: SetupGrade) => horizonGroup(g.horizonH)], ["type_horizon", (g: SetupGrade) => `${g.type}, ${horizonGroup(g.horizonH)}`]] as const;
   return kinds.flatMap(([by, key]) => {
     const groups = new Map<string, SetupGrade[]>();
     for (const g of ideas) groups.set(key(g), [...(groups.get(key(g)) ?? []), g]);
     return [...groups.entries()].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1)).map(([group, xs]) => {
       const done = xs.filter((g) => g.netR != null);
       const row = {
-        by, group, n: xs.length, graded: done.length,
+        by, group, horizonH: [Math.min(...xs.map((g) => g.horizonH)), Math.max(...xs.map((g) => g.horizonH))] as [number, number], n: xs.length, graded: done.length,
         notFilled: xs.filter((g) => g.ungraded === "not_filled").length,
         open: xs.filter((g) => g.ungraded === "open").length,
         ungraded: xs.filter((g) => g.ungraded && g.ungraded !== "not_filled" && g.ungraded !== "open").length,

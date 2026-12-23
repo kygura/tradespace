@@ -18,7 +18,7 @@
 //   desk:inbox        { items: newest first, at most INBOX_MAX; updatedAt }
 // and the desk's own snapshot (accounts, rooms, the last cadence wake), written by the desk loop alone:
 //   desk:inbox:state  { accounts, at, lastReviewWakeAt }
-// An hourly GitHub Action copies both to the `ledger` branch (scripts/ledger-export.ts).
+// The daily private backup (src/history/docs.ts, Turso) copies both. They never go to git: the repo is public.
 import type { Conjecture } from "./conjecture.ts";
 import { z } from "zod";
 import type { Kv } from "../journal/store.ts";
@@ -163,6 +163,9 @@ export interface ManualSetup {
   /** The newer setup that replaced it, when one did. */
   replacedBy?: string | null;
 }
+
+/** The kind a setup is graded under: a model's conjecture, the owner's first tag, else the owner's own ("owner"). */
+export const typeOfInbox = (s: Pick<ManualSetup, "conjecture" | "tags">): string => (s.conjecture ? "conjecture" : s.tags?.[0]?.trim().toLowerCase() || "owner");
 
 export interface InboxDoc {
   items: ManualSetup[];

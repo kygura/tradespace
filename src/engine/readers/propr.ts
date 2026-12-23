@@ -1,7 +1,7 @@
 // A Propr account's snapshot, read by the account's OWN id (src/exec/execute.ts readAccount, given the id), with a client
 // whose challenge-attempts list was read once for all accounts. GET calls only: ProprSource is a Pick of the client's
 // reads, so no order can be placed, changed or cancelled from here.
-import { pendingEntryRisk } from "../../core/propr.ts";
+import { pendingEntryRisk, restingRisk } from "../../core/propr.ts";
 import type { DeskAccount } from "../../desk/types.ts";
 import { readAccount } from "../../exec/execute.ts";
 import type { ProprClient } from "../../exec/propr.ts";
@@ -83,7 +83,7 @@ export async function readProprSnapshot(a: DeskAccount, o: { client: ProprSource
     ...fl,
     positions: r.positions.map((p) => ({ coin: String(p.coin).toUpperCase(), side: p.side, qty: p.qty, entry: p.entry, mark: p.mark, stop: p.stop })),
     working: r.working.map((c) => c.toUpperCase()),
-    resting: resting.map((x) => ({ coin: String(x.base ?? x.asset).toUpperCase(), side: x.positionSide === "short" ? ("short" as const) : ("long" as const) })),
+    resting: resting.map((x) => ({ coin: String(x.base ?? x.asset).toUpperCase(), side: x.positionSide === "short" ? ("short" as const) : ("long" as const), riskUsd: restingRisk(x, r.orders) })),
     pendingEntries: groups.size,
     lockedMarginUsd: r.marginUsd,
     pendingRiskUsd: pendingEntryRisk(r.orders),

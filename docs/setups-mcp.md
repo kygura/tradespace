@@ -2,9 +2,9 @@
 
 Submit a trade plan from any client (Claude, Claude Duet, Claude Code, curl) straight into the desk. No PR, no
 hardcoded position: the plan lands in Upstash (`desk:inbox`), the desk loop on Ample watches it, the "tradespace
-events" routine researches it, and the desk decides at the trigger and routes by each account's mode. The hourly
-`ledger` workflow copies the inbox, the modes and the setups log to the `ledger` branch as JSON, so the history is
-also in git.
+events" routine researches it, and the desk decides at the trigger and routes by each account's mode. The
+inbox, the modes and the setups log are copied once a day to the private history (`src/history/docs.ts`), never to git:
+the repo is public.
 
 ## Add the connector
 

@@ -66,6 +66,7 @@ export function setupsOf(intent: Intent, outcomes: AccountOutcome[], o: { now: n
     const base = {
       at, source: o.source ?? sourceOf(intent.setup, intent.reason), coin: intent.coin, side, orderType: intent.orderType ?? "limit", entry,
       stop: intent.stop, targets: intent.targets, setup: intent.setup ?? null, trigger: intent.trigger ?? intent.reason, reason: intent.reason,
+      ...(intent.setupType ? { type: intent.setupType } : {}), ...(intent.timeframe ? { timeframe: intent.timeframe } : {}), ...(intent.horizonH ? { horizonH: intent.horizonH } : {}),
       invalidation: intent.invalidation ?? `${side === "long" ? "a trade below" : "a trade above"} the stop ${intent.stop}`,
     };
     const passed = d ? d.checks.filter((c) => c.ok).map((c) => `${c.name}: ${c.detail}`) : [];

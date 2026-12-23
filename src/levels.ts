@@ -30,8 +30,8 @@ export type SweepRead = Sweep & {
   extreme: number;
   /** ATR of the sweep's timeframe, the unit of depthAtr. */
   atr: number;
-  /** OKX liquidations on the swept side inside the sweep bar (low sweep: longs). Null without the feed. The feed only
-   * reaches back as far as its last few hundred events, so an older bar can read short. */
+  /** OKX liquidations on the swept side inside the sweep bar (low sweep: longs). Null without the feed, or when
+   * the feed does not reach back to the bar's open. */
   liqUsd: number | null;
 };
 
@@ -171,9 +171,10 @@ export function sweepOf(bar: Bar, levels: LiqLevel[], atrv: number, tf: Sweep["t
   return cands.sort((a, b) => b.depthAtr - a.depthAtr)[0] ?? null;
 }
 
-/** OKX liquidations on one side inside [t, t + span). Null when the feed carried no event list. */
-export function liqInWindow(liq: LiqSummary | null, side: "long" | "short", t: number, span: number): number | null {
-  if (!liq?.events) return null;
+/** OKX liquidations on one side inside [t, t + span). Null when the feed carried no event list, or its list starts after
+ * `t`: a short sum must not read as a quiet bar. */
+export function liqInWindow(liq: LiqSummary | null, side: "long" | "short", t: number, span: number, now: number): number | null {
+  if (!liq?.events || now - liq.windowMin * 60_000 > t) return null;
   return liq.events.filter((e) => e.side === side && e.t >= t && e.t < t + span).reduce((a, e) => a + e.usd, 0);
 }
 
@@ -194,7 +195,7 @@ export function sweepRead(bars1h: Bar[], now: number, liq: LiqSummary | null = n
     const levels = liquidityLevels({ mark, c4h: c4h.filter((b) => b.t < bar.t), c1d: d1, atr1d, now: bar.t });
     const s = sweepOf(bar, levels, atrTf, tf);
     if (!s || s.depthAtr < MIN_SWEEP_ATR || s.wickShare < MIN_WICK_SHARE || !s.reclaimed) continue;
-    return { ...s, t: bar.t, spanMs: span, extreme: s.side === "high" ? bar.h : bar.l, atr: atrTf, liqUsd: liqInWindow(liq, s.side === "low" ? "long" : "short", bar.t, span) };
+    return { ...s, t: bar.t, spanMs: span, extreme: s.side === "high" ? bar.h : bar.l, atr: atrTf, liqUsd: liqInWindow(liq, s.side === "low" ? "long" : "short", bar.t, span, now) };
   }
   return null;
 }

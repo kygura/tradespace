@@ -140,7 +140,8 @@ with `"profile"` and overrides any field (its policy field by field). The firm's
 stage (`src/desk/rules.ts`); there is no per-profile code. Each account has a `status`: `active` is sized for,
 `breached` is never sized for. A hand-listed account (say a funded Breakout after a pass) is added only when the owner
 says so: one line with `"profile"`, its real `size` and `"status": "active"`. Propr accounts come only from Propr's
-API. `GET /api/public/accounts` (keyless) serves the combined active list with balances.
+API. `GET /api/public/accounts` serves the combined active list: which accounts and their policy to anyone, balances
+and dollar limits only to a session, a read key or the feed token.
 
 ## Ample runbook
 

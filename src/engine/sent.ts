@@ -43,7 +43,7 @@ export function withSent(a: AccountSnapshot, sends: SentOrder[]): AccountSnapsho
     pendingRiskUsd: a.pendingRiskUsd + byCoin.reduce((t, s) => t + s.riskUsd, 0),
     pendingMarginUsd: (a.pendingMarginUsd ?? 0) + byCoin.reduce((t, s) => t + s.marginUsd, 0),
     working: [...a.working, ...byCoin.map((s) => s.coin)],
-    resting: [...(a.resting ?? []), ...byCoin.map((s) => ({ coin: s.coin, side: s.side }))],
+    resting: [...(a.resting ?? []), ...byCoin.map((s) => ({ coin: s.coin, side: s.side, riskUsd: s.riskUsd }))],
     entriesToday: a.entriesToday + byCoin.length,
   };
 }

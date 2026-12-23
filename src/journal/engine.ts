@@ -225,6 +225,8 @@ export type AcctState = {
   own_day_room: number;
   week_room: number;
   open_risk: number;
+  /** Risk open per direction, %. What Propr's own stops add over the journal's rows counts on both sides. */
+  side_risk: Record<Side, number>;
   today_losses: number;
   halved: boolean;
   source: "journal" | "propr";
@@ -268,6 +270,8 @@ export function computeStats(j: Journal, rows: Row[], G: Limits, now: number, pr
     const ownDay = sum(today.map((r) => r.pnl_pct!));
     const weekPnl = sum(closed.filter((r) => ts(r.closed)! >= weekStart(now)).map((r) => r.pnl_pct!));
     let open = sum(mine.filter((r) => r.status === "open").map((r) => r.risk_pct ?? 0));
+    const logged = open;
+    const sideRisk = (side: Side) => sum(mine.filter((r) => r.status === "open" && r.side === side).map((r) => r.risk_pct ?? 0)) + Math.max(0, open - logged);
     let dailyRoomUsd = ((c.daily / 100) * anchorBal + dayPnl - open) / 100 * S;
     let floorRoomUsd = ((dd + bal - open) / 100) * S;
     let source: AcctState["source"] = "journal";
@@ -304,6 +308,7 @@ export function computeStats(j: Journal, rows: Row[], G: Limits, now: number, pr
       own_day_room: round2(G.dayLossPct + ownDay - open) ?? 0,
       week_room: round2(G.weekLossPct + weekPnl - open) ?? 0,
       open_risk: round2(open) ?? 0,
+      side_risk: { long: round2(sideRisk("long")) ?? 0, short: round2(sideRisk("short")) ?? 0 },
       today_losses: today.filter((r) => r.pnl_pct! < 0).length,
       halved: bal <= -4,
       source,
@@ -386,6 +391,7 @@ export function gateCheck(t: Draft, ctx: { rows: Row[]; stats: Stats; G: Limits;
     else if (st.own_day_room - risk < -1e-9) blocks.push(`Its stop would take your day past −${G.dayLossPct}%.`);
     if (st.week_room - risk < -1e-9) blocks.push(`Its stop would take your week past −${G.weekLossPct}%.`);
     if (st.open_risk + risk > G.openRisk + 1e-9) blocks.push(`Open risk would be ${fx(st.open_risk + risk)}%, over your ${G.openRisk}%.`);
+    if (st.side_risk[t.side] + risk > G.sameSideRisk + 1e-9) blocks.push(`Open ${t.side} risk would be ${fx(st.side_risk[t.side] + risk)}%, over your ${G.sameSideRisk}% in one direction.`);
     if (riskUsd > st.daily_room_usd + ACCT_ROOM_EPS) blocks.push(`Its stop would break ${NAME[id]}'s daily loss limit (${usd(Math.max(0, st.daily_room_usd))} left).`);
     if (riskUsd > st.floor_room_usd + ACCT_ROOM_EPS) blocks.push(`Its stop would break the ${st.dd}% floor (${usd(Math.max(0, st.floor_room_usd))} left).`);
     if (levNeed != null && levNeed > caps.lev + 1e-9) blocks.push(`The size needs ${fx(levNeed, 1)}x, over ${NAME[id]}'s ${caps.lev}x on ${t.pair}.`);

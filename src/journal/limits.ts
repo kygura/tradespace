@@ -7,6 +7,9 @@ export type Limits = {
   riskPropr: number;
   /** Total risk open on one account, %. */
   openRisk: number;
+  /** Total risk open in one direction on one account, %: crypto falls and rises together, so three longs are close to
+   * one bigger long. Never above openRisk. */
+  sameSideRisk: number;
   /** Own day stop: % lost, or this many losing trades, per account. */
   dayLossPct: number;
   dayLosses: number;
@@ -26,7 +29,7 @@ export type Limits = {
   coinCooldownHours: number;
 };
 
-export const LIMITS_DEFAULT: Limits = { riskBreakout: 0.5, riskPropr: 0.75, openRisk: 1, dayLossPct: 1.5, dayLosses: 2, weekLossPct: 3, minRR: 2, rrFloor: 1.2, cooldownMin: 30, oneAlt: true, planRiskPct: 1, coinCooldownHours: 4 };
+export const LIMITS_DEFAULT: Limits = { riskBreakout: 0.5, riskPropr: 0.75, openRisk: 1, sameSideRisk: 0.75, dayLossPct: 1.5, dayLosses: 2, weekLossPct: 3, minRR: 2, rrFloor: 1.2, cooldownMin: 30, oneAlt: true, planRiskPct: 1, coinCooldownHours: 4 };
 export const LOOSEN_DELAY_MS = 24 * 3_600_000;
 
 type NumKey = Exclude<keyof Limits, "oneAlt">;
@@ -35,6 +38,7 @@ const NUM: Array<[NumKey, number, number, boolean, "down" | "up"]> = [
   ["riskBreakout", 0.05, 2, false, "down"],
   ["riskPropr", 0.05, 2, false, "down"],
   ["openRisk", 0.1, 3, false, "down"],
+  ["sameSideRisk", 0.1, 3, false, "down"],
   ["dayLossPct", 0.25, 3, false, "down"],
   ["dayLosses", 1, 5, true, "down"],
   ["weekLossPct", 0.5, 6, false, "down"],
@@ -59,6 +63,9 @@ export function cleanLimits(raw: unknown): Limits {
   }
   if (typeof r.oneAlt === "boolean") o.oneAlt = r.oneAlt;
   o.rrFloor = Math.min(o.rrFloor, o.minRR);
+  // Limits saved before this one existed: three quarters of the open-risk cap, and room for one full-size trade.
+  if (r.sameSideRisk == null || r.sameSideRisk === "") o.sameSideRisk = Math.round(Math.max(0.75 * o.openRisk, o.riskPropr, o.riskBreakout) * 100) / 100;
+  o.sameSideRisk = Math.min(o.sameSideRisk, o.openRisk);
   return o;
 }
 
@@ -108,6 +115,7 @@ export function rulesText(G: Limits): string[] {
     `Full size from an R:R of ${G.minRR}; under it the risk cap shrinks in step, to nothing at ${G.rrFloor}. Under ${G.rrFloor} is blocked.`,
     `Risk per trade: ${G.riskBreakout}% on Breakout, ${G.riskPropr}% on Propr for BTC, ETH and SOL. Other majors 0.7× that, other alts 0.5×. Halved once an account is down 4%, and the regime can lower it.`,
     `Open risk at most ${G.openRisk}% per account${G.oneAlt ? ", and one alt open at a time" : ""}.`,
+    `Open risk in one direction at most ${G.sameSideRisk}% per account: longs fall together, and shorts squeeze together. A new trade is cut to what is left.`,
     `Day stop at −${G.dayLossPct}% or ${G.dayLosses} losses, week stop at −${G.weekLossPct}%, per account.`,
     G.cooldownMin > 0 ? `${G.cooldownMin} minutes with no new entry after a losing trade closes.` : "No cooldown after a loss.",
     `Every order comes from a written plan with a stop, and the plan loses at most ${G.planRiskPct}% of the account at its stop, fully filled.`,

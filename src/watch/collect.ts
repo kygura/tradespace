@@ -35,6 +35,8 @@ type Env = Record<string, string | undefined>;
 export type SlowCache = Record<string, { t: number; bars1h: Bar[]; oi1h: OiPoint[] | null; oi1hSource?: Source | null; fundingHist?: number[] | null; premiumHist?: number[] | null; fundingHour?: number }>;
 const SLOW_TTL_MS = 15 * 60_000;
 const H = 3_600_000;
+/** A tick needs the last 4h of liquidations and the last closed 4h bar, up to 8h back. */
+const LIQ_READ = { reachH: 8, maxPages: 12 };
 /** Own hourly samples needed before Hyperliquid's hourly OI replaces the fallback (7 days less a few gaps). */
 export const HL_OI1H_MIN = 160;
 /** Hyperliquid's own failures are never parked, and the feed is not a venue; any other venue that refuses this host by
@@ -131,7 +133,7 @@ export async function collect(assets: Asset[], env: Env, cache: SlowCache, f: Fe
       settle(hlCandles(hl, "15m", 72, f, now)),
       slowFresh ? Promise.resolve({ ok: true as const, value: slow.bars1h }) : settle(hlCandles(hl, "1h", 45 * 24, f, now)),
       cex ? settle(okxFunding(coin, f)) : skip,
-      cex ? settle(okxLiquidations(coin, ctx.mark, f, now)) : skip,
+      cex ? settle(okxLiquidations(coin, ctx.mark, f, now, LIQ_READ)) : skip,
       fhFresh ? Promise.resolve({ ok: true as const, value: null }) : settle(hlFundingRows(hl, 7 * 24, f, now)),
     ]);
     for (const [k, r] of [["hyperliquid:15m", b15], ["hyperliquid:1h", b1h], ["hyperliquid:funding", fh], ...(cex ? ([["okx", okxF], ["okx:liq", liq]] as const) : [])] as const) note(k, r as { ok: boolean; error?: string });

@@ -156,7 +156,9 @@ export type CoinSnapshot = {
   longShortZ?: number | null;
   /** Taker buy share of volume, % (the venue in sources.taker: Hyperliquid's own trades, else OKX or Binance). */
   takerBuyPct: { h1: number | null; h4: number | null };
-  liq: { venue: string; long1h: number; short1h: number; long4h: number; short4h: number; windowMin: number } | null;
+  /** Sums over the last 1h and 4h. windowMin: how far back the feed was read; a 1h sum is a lower bound under 60, and a
+   * 4h sum it does not cover is null. */
+  liq: { venue: string; long1h: number; short1h: number; long4h: number | null; short4h: number | null; windowMin: number } | null;
   clusters: {
     /** Modelled from OI added at price and a leverage mix (src/watch/clusters.ts). An estimate, not a position list. */
     estimated: ClusterSet | null;

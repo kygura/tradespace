@@ -6,7 +6,7 @@ import type { ChainDoc } from "../src/chain/index.ts";
 import { buildCatalog, ConjectureSchema, findLevel, judge, restingUpkeep, trailedStop, weekBars, type Catalog } from "../src/desk/conjecture.ts";
 import { checkQuote, quoteHosts } from "../src/desk/conjecture-quote.ts";
 import { requestOn, submitConjecture } from "../src/desk/conjecture-store.ts";
-import { runConjectures, positionOps, type ConjectureDeps } from "../src/desk/conjecture-run.ts";
+import { paperR, runConjectures, positionOps, type ConjectureDeps } from "../src/desk/conjecture-run.ts";
 import { changeSetup, readInbox, submitSetup, newSetup, updateSetup, cancelSetup, readSetupWrite, setMode } from "../src/desk/inbox.ts";
 import { runInbox, inboxCfg } from "../src/desk/inbox-run.ts";
 import { rulesDecider, rulesCfg } from "../src/desk/decider.ts";
@@ -527,13 +527,51 @@ describe("an open trade", () => {
     await k.run();
     expect((await k.get(id)).state).toBe("closed");
   });
-  test("on paper: filled when price trades the limit, closed on the kill at -1R", async () => {
+  test("on paper: filled when price trades the limit, closed on the kill at -1R and its costs", async () => {
     const { k, id } = await opened(false);
     expect((await k.get(id)).fill).toMatchObject({ price: 60_000, note: "paper: no order was sent" });
     k.at({ range: { hi: 60_500, lo: 56_900 }, mark: 57_500 });
     await k.run();
-    expect(await k.get(id)).toMatchObject({ state: "closed", close: { price: 57_000 }, conjecture: { live: { resultR: -1 } } });
+    expect(await k.get(id)).toMatchObject({ state: "closed", close: { price: 57_000 }, conjecture: { live: { resultR: -1.04 } } });
     expect(k.pings).toEqual([]);
+  });
+  test("on paper: a touch of the limit is not a fill, a trade through it is", async () => {
+    const { k, id } = await rested();
+    k.at({ range: { hi: 63_000, lo: 60_000 } });
+    await k.run();
+    expect((await k.get(id)).conjecture!.live!.phase).toBe("resting");
+    k.at({ range: { hi: 63_000, lo: 59_999 } });
+    await k.run();
+    expect((await k.get(id)).conjecture!.live!.phase).toBe("open");
+  });
+  test("on paper: price through the entry and the stop between two passes is a loss, not an open trade", async () => {
+    const { k, id } = await rested();
+    const from: number[] = [];
+    k.d.range = async (_c, t) => (from.push(t), { hi: 63_000, lo: 56_000 });
+    const since = Date.parse((await k.get(id)).conjecture!.live!.since);
+    k.at({ now: NOW + 5 * 60_000 });
+    await k.run();
+    await k.run();
+    expect(from.at(-1)).toBe(since);
+    expect(await k.get(id)).toMatchObject({ state: "closed", close: { price: 57_000 } });
+  });
+  test("on paper: half taken off counts in the result", async () => {
+    const { k, id } = await opened(false);
+    k.at({ mark: 66_000, range: { hi: 66_000, lo: 60_500 } });
+    await changeSetup(k.kv, id, NOW, (s) => requestOn(s, "reduce", "crowd turned", { now: NOW, by: "routine" }));
+    await k.run();
+    expect((await k.get(id)).conjecture!.live!.cuts).toMatchObject([{ px: 66_000, frac: 0.5 }]);
+    k.at({ mark: 57_500, range: { hi: 66_000, lo: 56_900 } });
+    await k.run();
+    // Half at +2R, half at -1R: +0.5R, less fees and slippage.
+    const s = await k.get(id);
+    expect(s.conjecture!.live!.resultR!).toBeCloseTo(0.46, 2);
+    expect(s.close!.note).toContain("50% taken off before");
+  });
+  test("a paper result after costs", () => {
+    const c = { feeBpsPerSide: 9, slippageBps: 2 };
+    expect(paperR("long", 100, 95, [{ px: 110, frac: 1, market: false }], c)).toBeCloseTo((10 - 0.0009 * 210) / 5, 9);
+    expect(paperR("short", 100, 105, [{ px: 105, frac: 1, market: true }], c)).toBeCloseTo((-5 - 0.0009 * 205 - 0.0002 * 105) / 5, 9);
   });
   test("a confirmation that comes after the fill is noted", async () => {
     const { k, id } = await opened();

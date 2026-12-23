@@ -10,7 +10,7 @@
 import { LoginLimit } from "./login-limit.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { readDeskBalances } from "../desk/balances.ts";
-import { accountsSource, publicAccounts, type AccountsRead } from "../desk/accounts.ts";
+import { accountsSource, publicAccounts, withoutFigures, type AccountsRead } from "../desk/accounts.ts";
 import { KeyStore, SCOPES, auditKeyChange } from "../core/auth.ts";
 import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
 import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type ProprLive, type Trade } from "./engine.ts";
@@ -57,7 +57,7 @@ import { askedEvent, fireRoutine, routineEnabled } from "../routine.ts";
 import type { Fetch } from "../http.ts";
 import type { Idea } from "../types.ts";
 import { planView, researchPlan } from "../research/plan.ts";
-import { createAgentApi, type AgentDeps } from "../agent/api.ts";
+import { createAgentApi, readsPrivate, type AgentDeps } from "../agent/api.ts";
 import { briefingText, getBriefing } from "../news/briefing.ts";
 import { getTape, tapeCoins } from "../sources/hl-tape.ts";
 import { cachedDeskSnapshot } from "../sources/desk-snapshot.ts";
@@ -1506,14 +1506,16 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   }
 
   /** GET /api/public/accounts: the accounts setups are sized for, and nothing else: every active Propr account from
-   * Propr's API (live balance) and the active hand-listed ones (radar/desk-accounts.json, balance from the desk
-   * ledger), each with its dollar target, floor, daily limit and risk per trade; breached hand-listed accounts by name
-   * only. Keyless so the hourly brief can read it; holds no key and no full firm account id. Cached a minute. */
+   * Propr's API and the active hand-listed ones (radar/desk-accounts.json). Anyone may read which accounts there are
+   * and their policy; the balance and every dollar figure only a signed-in session, a read key (THESIS_AGENT_KEY or a
+   * tsk_ key with journal:read) or the hour's feed token. `figures` says which list this is. Never cached at the edge:
+   * its cache does not tell a reader with a key from one without. */
   async function publicAccountsRoute(req: Request): Promise<Response> {
     if (req.method !== "GET") return bad("GET only", 405);
-    const r = await deskAccounts();
+    const [r, full] = await Promise.all([deskAccounts(), authed(req) || readsPrivate(env, journal.kv, req, deps.agent?.now?.() ?? Date.now())]);
     const body = await publicAccounts({ accounts: r.accounts, error: r.error, manual: r.manual ?? [], notes: r.notes ?? [], at: r.at ?? new Date().toISOString() }, journal.kv);
-    return new Response(JSON.stringify(body), { headers: { "content-type": "application/json", "cache-control": "public, max-age=0, s-maxage=60, stale-while-revalidate=120", "access-control-allow-origin": "*" } });
+    const out = full ? { ...body, figures: true } : { ...body, accounts: body.accounts.map(withoutFigures), figures: false, note: "Balances and dollar limits need a key: Authorization: Bearer THESIS_AGENT_KEY." };
+    return new Response(JSON.stringify(out), { headers: { "content-type": "application/json", "cache-control": "private, no-store", "access-control-allow-origin": "*" } });
   }
 
   /** A scheduled call (CRON_SECRET bearer) for a loop the monolith runs elsewhere: answered "skipped", so Vercel's
@@ -1545,7 +1547,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (path === "/api/public/tape") return await publicTape(req);
       // The hourly brief's free-API numbers in one call (src/sources/desk-snapshot.ts): public data only, no key.
       if (path === "/api/public/desk-snapshot") return await publicDeskSnapshot(req);
-      // The accounts setups are sized for: Propr's API plus the active hand-listed ones (src/desk/accounts.ts). No key.
+      // The accounts setups are sized for: Propr's API plus the active hand-listed ones (src/desk/accounts.ts). Balances only with a key.
       if (path === "/api/public/accounts") return await publicAccountsRoute(req);
       const agent = await agentApi(req, path);
       if (agent) return agent;

@@ -16,7 +16,7 @@ import { DAY, MAJORS } from "../journal/firms.ts";
 import { entryStateReasons } from "../orders/state.ts";
 import { floorRoom } from "../orders/sizing.ts";
 import { firmLeverageOf, positionCapOf, rawLegs, riskCandidates } from "./size.ts";
-import { buffersOf, dailyFloor, drawdownFloor, openRiskUsd } from "./room.ts";
+import { buffersOf, dailyFloor, drawdownFloor, openRiskUsd, sameSideRiskUsd } from "./room.ts";
 import { tightest, wonBy } from "./tight.ts";
 import type { AccountSnapshot, CheckCtx, CheckResult, RiskProfile } from "./types.ts";
 
@@ -352,6 +352,16 @@ export const openRiskCap: Check = ({ account: a, profile: p, sizing: s }) => {
   return res("open_risk_cap", open + s.riskUsd <= cap + 0.005, `open risk would be ${usd(open + s.riskUsd)} (${usd(open)} + ${usd(s.riskUsd)}), cap ${usd(cap)} (${L.openRisk}% of the account)`, cap, open + s.riskUsd, "journal");
 };
 
+export const sameSideRiskCap: Check = ({ account: a, profile: p, intent: i, sizing: s }) => {
+  const L = p.journal;
+  if (!L) return na("same_side_risk_cap", "no journal limits");
+  if (!s.ok) return noSize("same_side_risk_cap");
+  const cap = (L.sameSideRisk / 100) * a.startBalance;
+  const open = sameSideRiskUsd(a, i.side);
+  if (!Number.isFinite(open)) return res("same_side_risk_cap", false, `${i.side} risk unknown (a position or resting entry has no stop)`, cap, null, "journal");
+  return res("same_side_risk_cap", open + s.riskUsd <= cap + 0.005, `${i.side} risk would be ${usd(open + s.riskUsd)} (${usd(open)} + ${usd(s.riskUsd)}), cap ${usd(cap)} in one direction (${L.sameSideRisk}% of the account)`, cap, open + s.riskUsd, "journal");
+};
+
 export const leverageCap: Check = ({ account: a, profile: p, intent: i, sizing: s }) => {
   if (!s.ok) return noSize("leverage_cap");
   const t = tightest("min", [{ source: "firm", value: firmLeverageOf(a, i.coin) }, { source: "exec", value: p.exec?.maxLeverage }, { source: "api", value: p.api?.maxLeverage }, { source: "regime", value: i.regimeMaxLeverage }, { source: "requested leverage", value: i.maxLeverage }]);
@@ -401,7 +411,7 @@ export const CHECKS: ReadonlyArray<readonly [string, Check]> = [
   ["unprotected_positions", unprotectedPositions], ["daily_halt", dailyHalt], ["profit_target", profitTarget],
   ["journal_day_stop", journalDayStop], ["journal_day_losses", journalDayLosses], ["journal_week_stop", journalWeekStop], ["journal_cooldown", journalCooldown],
   ["coin_cooldown", coinCooldown], ["probation", probation],
-  ["size_valid", sizeValid], ["max_risk_per_trade", maxRiskPerTrade], ["open_risk_cap", openRiskCap], ["daily_loss_room", dailyRoom], ["drawdown_floor_room", drawdownRoom],
+  ["size_valid", sizeValid], ["max_risk_per_trade", maxRiskPerTrade], ["open_risk_cap", openRiskCap], ["same_side_risk_cap", sameSideRiskCap], ["daily_loss_room", dailyRoom], ["drawdown_floor_room", drawdownRoom],
   ["leverage_cap", leverageCap], ["position_size_cap", positionSizeCap], ["min_order_size", minOrderSize], ["liquidation_buffer", liquidationBuffer], ["rung_count", rungCount],
 ];
 export const ALL_CHECKS: Check[] = CHECKS.map(([, f]) => f);

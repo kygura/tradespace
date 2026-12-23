@@ -243,7 +243,7 @@ export function coinCandidates(s: CoinSnapshot, sweepDone: Record<string, Array<
     const longShare = tot > 0 ? s.liq.long1h / tot : 0;
     if (liqLarge(tot, s.oi.hlUsd, cfg.liqOiShare) && Math.max(longShare, 1 - longShare) >= cfg.liqOneSided) {
       const side: Side = longShare >= 0.5 ? "long" : "short";
-      out.push({ key: `${c}|liq_burst|${side}`, coin: c, kind: "liq_burst", severity: "medium", pastCut: ratio(tot / (cfg.liqOiShare * s.oi.hlUsd)), side, text: `${c} ${usd(tot)} ${s.liq.venue} liquidations in 1h, ${Math.round(Math.max(longShare, 1 - longShare) * 100)}% ${side}s`, facts: { liq: s.liq } });
+      out.push({ key: `${c}|liq_burst|${side}`, coin: c, kind: "liq_burst", severity: "medium", pastCut: ratio(tot / (cfg.liqOiShare * s.oi.hlUsd)), side, text: `${c} ${usd(tot)} ${s.liq.venue} liquidations in ${s.liq.windowMin < 60 ? `the last ${s.liq.windowMin}m the feed covers` : "1h"}, ${Math.round(Math.max(longShare, 1 - longShare) * 100)}% ${side}s`, facts: { liq: s.liq } });
     }
   }
 

@@ -342,6 +342,7 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
     return rows.length && tot > 0 ? round((buy / tot) * 100, 1) : null;
   };
   const liqSum = (ms: number, side: "long" | "short") => Math.round((raw.liq?.events ?? []).filter((e) => e.side === side && e.t >= now - ms).reduce((a, e) => a + e.usd, 0));
+  const liq4h = (side: "long" | "short") => (raw.liq && raw.liq.windowMin * M >= 4 * H ? liqSum(4 * H, side) : null);
   const estimated = raw.cexOi1h?.length && raw.bars1h.length ? clustersOf(estimateMap(raw.bars1h.slice(-168), raw.cexOi1h, mark), mark) : null;
   const closed1h = raw.bars1h.filter((b) => b.t + 3_600_000 <= now);
   const moves = movesOf(raw, market?.raw ?? null, now, market?.coin ?? null, session);
@@ -381,7 +382,7 @@ export function measure(raw: CoinRaw, ring: OiPoint[], zones: Zone[], now: numbe
     oiZ,
     longShort: raw.longShort,
     takerBuyPct: { h1: takerShare(H), h4: takerShare(4 * H) },
-    liq: raw.liq ? { venue: raw.liq.venue, long1h: liqSum(H, "long"), short1h: liqSum(H, "short"), long4h: liqSum(4 * H, "long"), short4h: liqSum(4 * H, "short"), windowMin: raw.liq.windowMin } : null,
+    liq: raw.liq ? { venue: raw.liq.venue, long1h: liqSum(H, "long"), short1h: liqSum(H, "short"), long4h: liq4h("long"), short4h: liq4h("short"), windowMin: raw.liq.windowMin } : null,
     clusters: { estimated },
     zones: zones.filter((z) => z.coin === raw.coin).map((z) => zoneRead(z, mark)),
     levelSweep: raw.bars1h.length >= 24 * 30 ? sweepRead(raw.bars1h, now, raw.liq) : null,

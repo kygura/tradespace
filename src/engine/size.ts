@@ -14,7 +14,7 @@ import { firmCaps } from "../journal/firms.ts";
 import { riskCap } from "../journal/engine.ts";
 import { rrScale as journalRrScale } from "../journal/limits.ts";
 import { sizeRungs, worstCaseLoss } from "../orders/sizing.ts";
-import { buffersOf, dailyFloor, drawdownFloor, openRiskUsd } from "./room.ts";
+import { buffersOf, dailyFloor, drawdownFloor, openRiskUsd, sameSideRiskUsd } from "./room.ts";
 import { tightest, wonBy, type Candidate } from "./tight.ts";
 import type { AccountSnapshot, EntryLeg, Intent, RiskProfile, Sizing } from "./types.ts";
 
@@ -161,6 +161,7 @@ export function sizeIntent(i: Intent, a: AccountSnapshot, p: RiskProfile): Sizin
   const slip = Math.max(p.exec?.stopSlipFactor ?? 1, 1);
   const worstOf = (z: typeof sized) => worstCaseLoss(z.riskUsd, z.notionalUsd, { stopSlipFactor: slip, feePct: f * 100 });
   const others = openRiskUsd(a) + a.pendingRiskUsd;
+  const sameSide = sameSideRiskUsd(a, i.side);
   let shrink: Sizing["shrink"] = null;
   if (Number.isFinite(others) && sized.riskUsd > 0) {
     const { dBuf, fBuf } = buffersOf(a, p);
@@ -175,6 +176,7 @@ export function sizeIntent(i: Intent, a: AccountSnapshot, p: RiskProfile): Sizin
         lims.push({ by: `drawdown floor ${usd(ff.usd)} (${ff.source})`, k: (a.equity - others - ff.usd - (fBuf?.value ?? 0)) / w });
       }
       if (p.journal) lims.push({ by: `open-risk cap ${usd((p.journal.openRisk / 100) * a.startBalance)} (journal)`, k: ((p.journal.openRisk / 100) * a.startBalance - others) / sized.riskUsd });
+      if (p.journal) lims.push({ by: `same-direction cap ${usd((p.journal.sameSideRisk / 100) * a.startBalance)} (journal)`, k: ((p.journal.sameSideRisk / 100) * a.startBalance - sameSide) / sized.riskUsd });
       const bind = lims.reduce((m, x) => (x.k < m.k ? x : m), { by: "", k: Infinity });
       if (!(bind.k < 1 - 1e-9)) break;
       shrink ??= { by: bind.by, fromRiskUsd: r2(fromRisk), toRiskUsd: 0 };

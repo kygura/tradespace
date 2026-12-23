@@ -1,7 +1,7 @@
 // Floors and room, shared by the sizer (which shrinks to fit) and the checks (which verify the result).
 import { openRisk } from "../exec/guards.ts";
 import { tightest, type Tight } from "./tight.ts";
-import type { AccountSnapshot, RiskProfile } from "./types.ts";
+import type { AccountSnapshot, RiskProfile, Side } from "./types.ts";
 
 /** The firm's daily-loss pct (smallest of every path's copy) and the dollar floor it gives (or the account's own, if higher). */
 export function dailyFloor(a: AccountSnapshot, p: RiskProfile): { usd: number; pct: Tight; source: string } {
@@ -28,6 +28,14 @@ export function openRiskUsd(a: AccountSnapshot): number {
     byEntry += Math.abs(x.entry - x.stop) * x.qty;
   }
   return Math.max(byMark, byEntry);
+}
+
+/** What the account would lose on one side if every stop on that side traded, resting entries included: crypto moves
+ * together, so same-side stops go in the same hour. A resting entry whose own risk is not known counts on both sides. */
+export function sameSideRiskUsd(a: AccountSnapshot, side: Side): number {
+  if (!Number.isFinite(a.pendingRiskUsd)) return Infinity;
+  const other = (a.resting ?? []).filter((x) => x.side !== side).reduce((t, x) => t + (x.riskUsd ?? 0), 0);
+  return openRiskUsd({ ...a, positions: a.positions.filter((x) => x.side === side) }) + Math.max(0, a.pendingRiskUsd - other);
 }
 
 /** Buffers in dollars the room must keep: the desk's is a share of the starting balance, the executor's of the day-start

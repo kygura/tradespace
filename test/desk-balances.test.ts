@@ -3,6 +3,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { balanceOf, ledgerKey, readDeskBalances } from "../src/desk/balances.ts";
+import { KeyStore } from "../src/core/auth.ts";
+import { inboxFeedToken } from "../src/agent/api.ts";
 import { accountsSource, publicAccounts } from "../src/desk/accounts.ts";
 import type { ProprReader } from "../src/desk/propr-accounts.ts";
 import { loadState, setBalance } from "../src/desk/ledger.ts";
@@ -130,5 +132,22 @@ describe("the journal's /api/state", () => {
     expect(b.accounts.map((x) => [x.id, x.source, x.balance, x.riskUsdPerTrade, x.dailyLossEquity])).toEqual([["breakout-25k-pro", "manual", 24_600, 123, 23_765]]);
     expect(b.breached.map((x) => x.id)).toEqual(["bo-x"]);
     expect((await app(new Request("http://x/api/public/accounts", { method: "POST" }))).status).toBe(405);
+  });
+
+  test("GET /api/public/accounts: no balance or dollar limit without a key; a read key, the routine's key and the feed token get them", async () => {
+    const kv = new MemoryKv(), KEY = "k".repeat(40), now = Date.now();
+    const app = createApp({ env: { APP_PASSWORD: "pw", THESIS_AGENT_KEY: KEY }, journal: new Journal(kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), deskAccounts: () => ({ accounts: [by("breakout-25k-pro")], error: null, manual: [] }) });
+    const get = async (q = "", auth?: string) => {
+      const r = await app(new Request(`http://x/api/public/accounts${q}`, auth ? { headers: { authorization: `Bearer ${auth}` } } : {}));
+      expect(r.headers.get("cache-control")).toBe("private, no-store");
+      return (await r.json()) as { figures: boolean; accounts: Array<Record<string, unknown>> };
+    };
+    const open = await get();
+    expect(open.figures).toBe(false);
+    expect(open.accounts[0]).toMatchObject({ id: "breakout-25k-pro", riskPctPerTrade: 0.5 });
+    expect(Object.keys(open.accounts[0]!).filter((k) => /balance|equity|usd/i.test(k))).toEqual([]);
+    const ks = new KeyStore(kv);
+    const read = (await ks.create("r", ["journal:read"])).key, trade = (await ks.create("t", ["trade:read"])).key;
+    expect(await Promise.all([get("", KEY), get("", read), get(`?feed=${inboxFeedToken(KEY, now)}`), get("", "nope"), get("", trade), get("?feed=nope")]).then((x) => x.map((r) => r.figures))).toEqual([true, true, true, false, false, false]);
   });
 });
