@@ -2,7 +2,7 @@
 // (conjecture-run.ts): resting at the zone, moving, cancelling, the trailed stop, pings, requests. No network.
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { ChainDoc } from "../src/chain/index.ts";
-import { buildCatalog, ConjectureSchema, findLevel, judge, restingUpkeep, trailedStop, weekBars, type Catalog } from "../src/desk/conjecture.ts";
+import { buildCatalog, ConjectureSchema, dailyRange, findLevel, judge, restingUpkeep, trailedStop, weekBars, type Catalog } from "../src/desk/conjecture.ts";
 import { checkQuote, quoteHosts } from "../src/desk/conjecture-quote.ts";
 import { requestOn, submitConjecture } from "../src/desk/conjecture-store.ts";
 import { runConjectures, positionOps, type ConjectureDeps } from "../src/desk/conjecture-run.ts";
@@ -77,7 +77,8 @@ describe("the judge", () => {
     expect(l.ok && [l.entry, l.stop, l.targets, l.conjecture.exit.kind, l.conjecture.pricedIn.crowd, l.conjecture.rest]).toEqual([60_000, 57_000, [], "owner", "short", true]);
     expect(l.ok && l.conjecture.fact).toMatchObject({ kind: "series", value: -15_000, src: { venue: "bitview" } });
     const s = J(SHORT, cat({ crowd: "long" }));
-    expect(s.ok && [s.entry, s.stop, s.conjecture.pricedIn.crowd]).toEqual([68_000, 71_000, "long"]);
+    // Under recent buyers' cost, and resting above the 12-week range high, which no daily close has broken.
+    expect(s.ok && [s.entry, s.stop, s.conjecture.pricedIn.crowd, s.conjecture.rest, s.conjecture.second?.kind]).toEqual([68_000, 71_000, "long", true, "range_top"]);
   });
   test("priced in: no crowd, the same side, or an old map", () => {
     expect(why(LONG, cat({ crowd: "none" }))).toContain("no crowded side");
@@ -119,6 +120,45 @@ describe("the judge", () => {
   test("every failure is listed, not only the first", () => {
     const j = J({ ...LONG, kill: { at: "round:61000" }, target: { at: "nowhere" } }, cat({ crowd: "none" }));
     expect(j.ok ? 0 : j.refusals.length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("a short on price under recent buyers' cost", () => {
+  /** The same bars with one spike to 80,000 forty days back: the range top is far above price. */
+  const high = (o: { net?: number } = {}): Catalog => {
+    const bars = wave(NOW).map((b, i) => (i === 24 * 80 ? { ...b, h: 80_000 } : b));
+    return buildCatalog({ coin: "BTC", now: NOW, mark: 63_000, bars1h: bars, chain: chain(NOW, { net: o.net ?? 0 }), forced: flowAt("BTC", NOW, { crowd: "long" }), events: [] });
+  };
+  test("away from the range top it is refused alone", () => {
+    expect(why(SHORT, high())).toContain("mark_vs_sth_pct is not enough for a short by itself");
+    expect(why(SHORT, high())).toContain("is not at the range top 80000");
+  });
+  test("with another fact leaning short it stands, and waits for its confirmation even on the daily", () => {
+    const j = J({ ...SHORT, kill: { at: "round:65000" } }, high({ net: 15_000 }));
+    expect(j.ok && [j.conjecture.second, j.conjecture.rest, j.entry, j.conjecture.exit.kind]).toMatchObject([{ kind: "fact", id: "exchange_net_3d", value: 15_000 }, false, 62_000, "owner"]);
+    // The second fact goes: the order goes.
+    if (j.ok) expect(restingUpkeep(j.conjecture, "short", j.entry, high())).toMatchObject({ act: "cancel", why: expect.stringContaining("second reason") });
+  });
+  test("a fact that is enough alone needs no second, and longs are untouched", () => {
+    const j = J({ ...SHORT, not_priced_in: { fact: "exchange_net_3d", op: ">=", value: 10_000, why: "coins move to exchanges while longs pay up" } }, high({ net: 15_000 }));
+    expect(j.ok && [j.conjecture.second, j.conjecture.rest]).toEqual([undefined, true]);
+    const l = J(LONG, cat());
+    expect(l.ok && l.conjecture.second).toBeUndefined();
+  });
+  test("a daily close above the range top proves it wrong, until price closes back under it", () => {
+    const s = J(SHORT, cat({ crowd: "long" }));
+    if (!s.ok) throw new Error(s.refusals.join());
+    const c = cat({ crowd: "long" });
+    expect(restingUpkeep(s.conjecture, "short", 68_000, c)).toEqual({ act: "keep" });
+    const broken = { ...c, range: { ...c.range!, brokeAbove: 63_770 } };
+    expect(restingUpkeep(s.conjecture, "short", 68_000, broken)).toMatchObject({ act: "cancel", why: expect.stringContaining("closed above the range top 63770") });
+    expect(why(SHORT, broken)).toContain("closed above the range top");
+    const day = (i: number, h: number, cl: number): Bar => ({ t: NOW - H - (40 - i) * D, o: cl, h, l: cl - 5, c: cl, v: 1 });
+    const flat = Array.from({ length: 36 }, (_, i) => day(i, 110, 100)), at = NOW;
+    expect(dailyRange([...flat, day(36, 115, 109)], at)).toMatchObject({ high: 115, brokeAbove: null }); // a wick is no close
+    expect(dailyRange([...flat, day(36, 115, 112), day(37, 116, 111)], at)).toMatchObject({ high: 116, brokeAbove: 110 });
+    expect(dailyRange([...flat, day(36, 115, 112), day(37, 113, 108)], at)!.brokeAbove).toBeNull();
+    expect(dailyRange(flat.slice(0, 20), at)).toBeNull();
   });
 });
 

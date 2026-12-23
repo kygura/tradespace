@@ -56,7 +56,7 @@ export async function submitConjecture(kv: Kv, raw: unknown, o: { now: number; b
       ...blankSetup({ now: o.now, by: o.by, taken: new Set(doc.items.map((y) => y.id)) }),
       state: "armed", coin: x.coin, side: x.side, orderType: "limit", entries: [j.entry], stop: j.stop, targets: j.targets, timeframe: x.timeframe,
       expiresAt: new Date(o.now + j.expiresH * 3_600_000).toISOString(),
-      rationale: `Priced in: crowded ${c.pricedIn.crowd}s. Not priced in: ${fact}. ${c.fact.why}`,
+      rationale: `Priced in: crowded ${c.pricedIn.crowd}s. Not priced in: ${fact}${c.second ? `, and ${c.second.kind === "range_top" ? `the order is at the 12-week range top ${c.second.px}` : `${c.second.id} ${c.second.value} ${c.second.unit}`}` : ""}. ${c.fact.why}`,
       invalidation: `${c.kill.id} at ${c.kill.px}`, tags: ["conjecture"], thesisId: x.thesis_id, timing: { checks: j.checks, forced: false },
       replaces: same.map((y) => y.id), conjecture: c,
     };

@@ -102,8 +102,27 @@ export interface Catalog {
   facts: Fact[];
   events: CalEvent[];
   forced: ForcedFlow | null;
+  /** The 12-week range on closed daily bars; null when there are too few. */
+  range: DailyRange | null;
   /** What could not be read and why. */
   gaps: string[];
+}
+
+/** `brokeAbove`: the old high price closed above and has not closed back under. While it is set the top is not a top. */
+export interface DailyRange { high: number; low: number; asOf: string; brokeAbove: number | null; src: Src }
+
+/** The range src/levels.ts reads (daily bars of the last 12 weeks, 28 at least), and whether a daily close broke its top. */
+export function dailyRange(c1d: Bar[], now: number): DailyRange | null {
+  const h = c1d.filter((b) => b.t >= now - 84 * D && b.t + D <= now);
+  if (h.length < 28) return null;
+  let broke: number | null = null, top = -Infinity;
+  h.forEach((b, i) => {
+    if (broke != null && b.c < broke) broke = null;
+    else if (broke == null && i >= 27 && b.c > top) broke = top;
+    top = Math.max(top, b.h);
+  });
+  const low = Math.min(...h.map((b) => b.l)), at = h.at(-1)!.t + D;
+  return { high: top, low, asOf: iso(at), brokeAbove: broke, src: src(`high of ${h.length} closed daily bars`, "hyperliquid", at, top) };
 }
 
 const r = (x: number, d = 2) => Math.round(x * 10 ** d) / 10 ** d;
@@ -184,7 +203,7 @@ export function buildCatalog(o: { coin: string; now: number; mark: number; bars1
 
   const at: Catalog["atr"] = {};
   for (const [tf, b] of [["4h", c4h], ["1d", c1d], ["1w", c1w]] as const) { const v = atr(b, tf === "1w" ? Math.min(14, Math.max(2, b.length - 1)) : 14); if (v) at[tf] = v; }
-  return { coin, at: now, mark, atr: at, levels, facts, events: o.events.filter((e) => !e.coin || e.coin === coin), forced: o.forced, gaps };
+  return { coin, at: now, mark, atr: at, levels, facts, events: o.events.filter((e) => !e.coin || e.coin === coin), forced: o.forced, range: dailyRange(c1d, now), gaps };
 }
 
 /** Closed Monday-to-Sunday bars from closed daily ones. */
@@ -231,6 +250,8 @@ export interface Conjecture {
   rest: boolean;
   pricedIn: { crowd: Side; crowding: number; at: string; src: Src[] };
   fact: FactStamp;
+  /** What stands beside a fact that is not enough alone (NEEDS_SECOND). Found by code; absent when none is needed. */
+  second?: Second | null;
   zone: { id: string; px: number; withinPct: number; asOf: string; src: Src };
   confirm: { levelId: string; px: number };
   kill: { id: string; px: number };
@@ -294,6 +315,49 @@ export function readFact(f: ConjectureInput["not_priced_in"], side: Side, c: Cat
   return { kind: "narrative", url: f.url, quote: f.quote, asOf: quote.publishedAt, maxAgeH: MAX_AGE_H.narrative, src: src(f.quote.slice(0, 120), new URL(f.url).hostname, t, f.url), why: f.why };
 }
 
+/** Facts that are true for months at a time, by the side they cannot carry alone. Price sat under recent buyers' cost most
+ * of the summer: by itself it would justify a short on almost any day. */
+export const NEEDS_SECOND: Readonly<Record<string, Side>> = { mark_vs_sth_pct: "short" };
+/** The order is at the top of the range when it sits within this many daily ATRs of the range high, or above it. */
+export const RANGE_TOP_ATR = 1;
+
+export type Second =
+  | { kind: "range_top"; px: number; asOf: string; src: Src }
+  | { kind: "fact"; id: string; value: number; unit: string; asOf: string; maxAgeH: number; src: Src };
+
+const needsSecond = (f: FactStamp, side: Side) => f.kind === "series" && NEEDS_SECOND[f.id] === side;
+
+/** The second reason, read by code: the order at the top of a 12-week range no daily close has broken, or another catalogue
+ * fact that speaks for the same side now. */
+export function readSecond(f: FactStamp, side: Side, entry: number, c: Catalog): Second | null | { error: string } {
+  if (!needsSecond(f, side)) return null;
+  const top = side === "short" && !topGone(c.range?.high ?? 0, entry, c) ? c.range! : null;
+  if (top) return { kind: "range_top", px: top.high, asOf: top.asOf, src: top.src };
+  const x = c.facts.find((y) => f.kind === "series" && y.id !== f.id && y.leans === side && NEEDS_SECOND[y.id] !== side && c.at - Date.parse(y.asOf) <= y.maxAgeH * H);
+  if (x) return { kind: "fact", id: x.id, value: x.value, unit: x.unit, asOf: x.asOf, maxAgeH: x.maxAgeH, src: x.src };
+  const why = c.range ? topGone(c.range.high, entry, c) : "the 12-week range could not be read";
+  return { error: `not priced in: ${f.kind === "series" ? f.id : f.kind} is not enough for a ${side} by itself, and nothing stands beside it: ${why}, and no other fact speaks for a ${side}` };
+}
+
+/** Why `entry` is not at an unbroken range top; null when it is. `high` is the range high it was written at. */
+function topGone(high: number, entry: number, c: Catalog): string | null {
+  const a = c.atr["1d"];
+  if (!c.range || !a) return "the 12-week range could not be read";
+  if (c.range.brokeAbove != null) return `price closed above the range top ${r(c.range.brokeAbove)}`;
+  if (entry < high - RANGE_TOP_ATR * a) return `the entry ${r(entry)} is not at the range top ${r(high)}`;
+  return null;
+}
+
+/** The second reason, read again. An unreadable value stands until its own age runs out, as for the fact. */
+export function secondGone(s: Second | null | undefined, side: Side, entry: number, c: Catalog): string | null {
+  if (!s) return null;
+  if (s.kind === "range_top") return c.range && c.atr["1d"] ? topGone(s.px, entry, c) : null;
+  const x = c.facts.find((y) => y.id === s.id);
+  if (!x) return c.at - Date.parse(s.asOf) > s.maxAgeH * H ? `${s.id} has not been readable for ${s.maxAgeH}h` : null;
+  if (c.at - Date.parse(x.asOf) > x.maxAgeH * H) return `${s.id} is stale (${x.asOf.slice(0, 10)})`;
+  return x.leans === side ? null : `${s.id} is now ${x.value} ${x.unit}`;
+}
+
 /** The crowd on the other side, from a fresh, backed map. */
 export function readCrowd(side: Side, c: Catalog, maxAgeMin = FORCED_MAX_AGE_DEFAULT_MIN): Conjecture["pricedIn"] | { error: string } {
   const f = crowdRead(c.forced, side);
@@ -337,8 +401,14 @@ export function judge(x: ConjectureInput, c: Catalog, o: { quote?: QuoteCheck; f
   if (fc.kind === "oi_change" && (fc.price_dir !== (long ? "up" : "down"))) bad.push(`confirmation: the flow must come with price going ${long ? "up" : "down"}`);
   if (fc.kind === "liquidations" && fc.side !== other(x.side)) bad.push(`confirmation: a ${x.side} is confirmed by ${other(x.side)}s being liquidated`);
 
-  const entry = tf.rest ? (zone?.px ?? null) : (conf?.px ?? null);
-  if (entry != null && tf.rest && (long ? entry > c.mark : entry < c.mark)) bad.push(`zone: price is already through ${x.zone.level} (${r(entry)}), so a resting ${x.side} would fill at once`);
+  // At the top of the range a short may rest ahead of its confirmation. Away from it, one that leans on a fact that is not
+  // enough alone needs its timing too: it waits for the confirmation, on any chart.
+  const at0 = tf.rest ? zone?.px : conf?.px;
+  const second = "error" in fact || at0 == null ? null : readSecond(fact, x.side, at0, c);
+  if (second && "error" in second) bad.push(second.error);
+  const rest = tf.rest && !(second && !("error" in second) && second.kind === "fact");
+  const entry = rest ? (zone?.px ?? null) : (conf?.px ?? null);
+  if (entry != null && rest && (long ? entry > c.mark : entry < c.mark)) bad.push(`zone: price is already through ${x.zone.level} (${r(entry)}), so a resting ${x.side} would fill at once`);
   if (entry != null && kill) {
     const dist = long ? entry - kill.px : kill.px - entry;
     const pct = (Math.abs(dist) / entry) * 100;
@@ -352,7 +422,7 @@ export function judge(x: ConjectureInput, c: Catalog, o: { quote?: QuoteCheck; f
   if (!x.target && !tf.rest) bad.push("target: a 4h trade needs one; only a daily or weekly one leaves the exit to the owner");
   if (tgt && entry != null && (long ? tgt.px <= entry : tgt.px >= entry)) bad.push(`target: ${tgt.id} (${r(tgt.px)}) is not beyond the entry ${r(entry)}`);
 
-  if (bad.length || "error" in crowd || "error" in fact || !zone || !kill || !conf || entry == null) return { ok: false, refusals: bad };
+  if (bad.length || "error" in crowd || "error" in fact || (second && "error" in second) || !zone || !kill || !conf || entry == null) return { ok: false, refusals: bad };
   const checks: ThesisCheck[] = [
     lc.kind === "price_held" ? { kind: "price_held", asset: c.coin, op: lc.op, level: conf.px, window_h: lc.window_h! } : { kind: "price_vs_level", asset: c.coin, op: lc.op, level: conf.px },
     { ...fc, asset: c.coin } as ThesisCheck,
@@ -360,7 +430,7 @@ export function judge(x: ConjectureInput, c: Catalog, o: { quote?: QuoteCheck; f
   return {
     ok: true, checks, stop: kill.px, targets: tgt ? [tgt.px] : [], entry, expiresH,
     conjecture: {
-      v: 1, timeframe: x.timeframe, rest: tf.rest, pricedIn: crowd, fact,
+      v: 1, timeframe: x.timeframe, rest, pricedIn: crowd, fact, ...(second ? { second } : {}),
       zone: { id: zone.id, px: zone.px, withinPct: x.zone.within_pct, asOf: zone.asOf, src: zone.src },
       confirm: { levelId: conf.id, px: conf.px }, kill: { id: kill.id, px: kill.px },
       exit: tgt ? { kind: "target", id: tgt.id, px: tgt.px } : { kind: "owner" }, entry, live: null,
@@ -392,10 +462,12 @@ export function crowdFlipped(side: Side, c: Catalog, maxAgeMin = FORCED_MAX_AGE_
 
 /** What to do with an order that has not filled. Pure. The stop is fixed: only the entry can move, and only to where the
  * on-chain level went. */
-export function restingUpkeep(x: Pick<Conjecture, "timeframe" | "rest" | "fact" | "zone" | "kill" | "exit">, side: Side, entry: number, c: Catalog, maxAgeMin?: number): Upkeep {
+export function restingUpkeep(x: Pick<Conjecture, "second" | "timeframe" | "rest" | "fact" | "zone" | "kill" | "exit">, side: Side, entry: number, c: Catalog, maxAgeMin?: number): Upkeep {
   if (crowdFlipped(side, c, maxAgeMin)) return { act: "cancel", why: `the crowd is now ${side}, the same side as the trade` };
   const gone = factGone(x.fact, side, c);
   if (gone) return { act: "cancel", why: `the fact no longer holds: ${gone}` };
+  const lost = secondGone(x.second, side, entry, c);
+  if (lost) return { act: "cancel", why: `its second reason no longer holds: ${lost}` };
   const long = side === "long";
   const tf = TF_RULES[x.timeframe];
   const away = Math.abs(c.mark / entry - 1) * 100;
@@ -408,6 +480,8 @@ export function restingUpkeep(x: Pick<Conjecture, "timeframe" | "rest" | "fact" 
   const dist = long ? z.px - x.kill.px : x.kill.px - z.px;
   const a = c.atr[x.timeframe];
   if (!a) return { act: "keep" };
+  const off = secondGone(x.second, side, z.px, c);
+  if (off) return { act: "cancel", why: `${what}, and its second reason no longer holds: ${off}` };
   if (dist < MIN_STOP_ATR * a) return { act: "cancel", why: `${what}, too close to the kill ${r(x.kill.px)}` };
   if ((dist / z.px) * 100 > tf.maxStopPct) return { act: "cancel", why: `${what}, over ${tf.maxStopPct}% from the kill` };
   if (x.exit.kind === "target" && (long ? z.px >= x.exit.px : z.px <= x.exit.px)) return { act: "cancel", why: `${what}, past the target` };
