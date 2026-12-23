@@ -104,3 +104,55 @@ short stop clusters, about 6,000 writes a month, well inside the 500K free budge
 - [Hyperliquid node requirements](https://github.com/hyperliquid-dex/node)
 - [Hetzner AX102](https://hetzner.com/dedicated-rootserver/ax102)
 - [Hyperliquid at 9% of perp OI](https://cryptobriefing.com/hyperliquid-record-9-percent-perp-open-interest/)
+
+## 2. Deploy the server to Ample from GitHub Actions (23 Dec 2026)
+
+**Status:** the workflow is merged (`.github/workflows/ample-deploy.yml`, `deploy/ample-deploy.sh`, PR #169) but off in
+practice: four of its five repo secrets are not set. Its first run passed the typecheck and tests, then stopped before
+reaching Ample. The live server is still on #167. The entry fix (#168) goes live with the first deploy that works.
+
+### Why
+
+Vercel deploys the web page on every merge. The server does not: Ample runs an uploaded copy of the code, so each
+server change waits for a hand deploy. That deploy must also pass every secret again, because Ample unsets any it isn't
+given.
+
+### How it works
+
+A push to `main` that touches server code, `ample.toml` or the `radar/` files shipped with a release runs the typecheck
+and tests, deploys the `tradespace` app and waits for `/healthz`. Docs, prompts, narratives and web changes don't trigger
+it. It deploys nothing when a secret is missing or the Ample account has no `tradespace` app. Ample rolls back a release
+that fails to start.
+
+### What it needs from the owner
+
+Repo secrets, under Settings > Secrets and variables > Actions:
+
+| Secret | Where it comes from |
+|---|---|
+| `AMPLE_CLIENT_ID`, `AMPLE_CLIENT_SECRET` | `ample auth login`, then `ample auth agent create --name github-deploy --scope servers:read,servers:write`. The secret is shown once. |
+| `APP_PASSWORD` | A new password. It signs the owner out, and what was encrypted with the old one may need entering again. |
+| `THESIS_AGENT_KEY` | A new random value, the same one in the Vercel project. |
+| `CLAUDE_ROUTINE_TOKEN` | Already set, age unknown. Replace it with a new token from the "tradespace routine": an old one deploys fine, but the desk can no longer wake the routine. |
+
+Then Actions > ample deploy > Run workflow, on `main`. Check that `/healthz` is ok, trading is still off and a desk wake
+reaches the routine.
+
+### Options
+
+| Option | What you get | Catch |
+|---|---|---|
+| A. Deploy on every server merge (as merged) | Nothing to remember. | A merge is a production deploy, after tests but with no second look. |
+| B. Same, with an approval click (a GitHub environment with a required reviewer) | A pause before anything goes live. | One more step per merge. |
+| C. Run it by hand only (drop the `push` trigger) | Several merges in one deploy. | Easy to forget, which is today's problem. |
+
+**Recommended:** A while `TRADING_ENABLED` is `"false"`. Move to B before turning trading on: `ample.toml` holds
+`TRADING_ENABLED` and `PROPR_GUARD`, so under A a merged change to either is live minutes later.
+
+### Until the secrets are set
+
+Every merge that touches server code shows a failed `ample deploy` run and changes nothing on the server.
+
+### Not proven yet
+
+The Ample login and deploy from a GitHub runner. Everything before them has run there.
