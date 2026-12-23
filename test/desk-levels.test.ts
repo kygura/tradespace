@@ -2,7 +2,7 @@
 // (src/desk/levels.ts, confidence.ts, quality.ts), ported from propr-desk. Pure, plus proposeOpen on fakes.
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_RISK_RUNGS, parseRungs, pickRung, rungScale, scoreEntry, type Confidence } from "../src/desk/confidence.ts";
-import { anchorOf, extremeError, htfAgrees, levelsInReach, levelTouches, namesACoin, parseBias, restError, snapLevel, swingLevels, thesisLevels, thesisZones, type Level } from "../src/desk/levels.ts";
+import { anchorOf, htfAgrees, levelsInReach, levelTouches, namesACoin, parseBias, swingLevels, thesisLevels, thesisZones, type Level } from "../src/desk/levels.ts";
 import { DEFAULT_QUALITY, assessEntry, qualityConfig } from "../src/desk/quality.ts";
 import { parseAccount } from "../src/desk/rules.ts";
 import { DEFAULT_GUARDS, proposeOpen, type DeskCtx, type Radar } from "../src/desk/tools.ts";
@@ -82,18 +82,10 @@ describe("candle levels", () => {
     expect(htfAgrees("long", up, up).ok).toBe(true);
     expect(htfAgrees("short", up, up).ok).toBe(false);
   });
-  test("anti-chase: the last hour's extreme and the resting offset", () => {
-    expect(extremeError("long", 99.95, [bar(0, 100, 98)])).toContain("last hour's high");
-    expect(extremeError("long", 99, [bar(0, 100, 98)])).toBeNull();
-    expect(restError("long", 99.95, 100, 0.1)).toContain("must rest");
-    expect(restError("short", 100.2, 100, 0.1)).toBeNull();
-  });
-  test("anchor and snap", () => {
+  test("anchor", () => {
     const pool: Level[] = [{ coin: "BTC", px: 89_000, source: "4h" }, { coin: "BTC", px: 89_050, source: "thesis" }, { coin: "BTC", px: 91_000, source: "1d" }];
     expect(anchorOf(89_010, pool, 0.15)?.source).toBe("thesis");
     expect(anchorOf(85_000, pool, 0.15)).toBeNull();
-    expect(snapLevel("long", 90_000, pool, { minOffsetPct: 0.1, maxAwayPct: 4 })?.px).toBe(89_050);
-    expect(snapLevel("short", 90_000, pool, { minOffsetPct: 0.1, maxAwayPct: 4 })?.px).toBe(91_000);
   });
 });
 
@@ -109,6 +101,11 @@ describe("confidence", () => {
     expect(c.factors.narrative.ok).toBe(true);
     expect(c.factors.rr.ok).toBe(true);
     expect(c.score).toBe(4);
+  });
+  test("a stop on the wrong side is no R:R, on either side", () => {
+    expect(scoreEntry({ ...base, stop: 89_100, level: null }).factors.rr).toMatchObject({ ok: false, why: "R:R 0.00 to the first target (needs 3)" });
+    expect(scoreEntry({ ...base, side: "short", stop: 88_900, target: 80_000, level: null }).factors.rr.ok).toBe(false);
+    expect(scoreEntry({ ...base, side: "short", stop: 90_000, target: 86_000, level: null }).factors.rr.ok).toBe(true);
   });
   test("a narrative whose likelier outcome goes the other way does not count", () => {
     const c = scoreEntry({ ...base, level: null, narratives: [narrative({ odds: 0.3 })] });
@@ -144,20 +141,36 @@ describe("rungs", () => {
 
 describe("assessEntry", () => {
   const b4 = flat(90_000, 30, 4 * H, 2_000); // swings 91,000 / 89,000
-  const candles = async (iv: "15m" | "4h" | "1d") => (iv === "15m" ? [bar(NOW - 30 * 60_000, 90_100, 89_900)] : iv === "4h" ? b4 : flat(90_000, 20, 24 * H, 2_000));
-  const base = { cfg: DEFAULT_QUALITY, coin: "BTC", side: "long" as const, orderType: "limit" as const, entry: 89_000, stop: 87_500, target: 94_000, mid: 90_000, mids: { BTC: 90_000 }, now: NOW, maxAwayPct: 4, candles, docs: [HTF], journal: "", events: [], narratives: [] };
+  const candles = async (iv: "4h" | "1d") => (iv === "4h" ? b4 : flat(90_000, 20, 24 * H, 2_000));
+  const base = { cfg: DEFAULT_QUALITY, coin: "BTC", side: "long" as const, orderType: "limit" as const, entry: 89_000, stop: 87_500, target: 94_000, mids: { BTC: 90_000 }, now: NOW, candles, docs: [HTF], journal: "", events: [], narratives: [] };
   test("his own setups pass untouched", async () => {
-    expect(await assessEntry({ ...base, source: "manual", entry: 89_777 })).toMatchObject({ ok: true, entry: 89_777, confidence: null });
+    expect(await assessEntry({ ...base, source: "manual", entry: 89_777 })).toMatchObject({ ok: true, confidence: null });
   });
-  test("the decider's limit off every level is refused with the nearest named", async () => {
-    const r = await assessEntry({ ...base, source: "agent", entry: 89_500 });
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.why).toContain("sits at no real level");
+  test("an entry that names no level may sit anywhere, and the level factor is not held against it", async () => {
+    for (const source of ["agent", "routine", "rules"] as const) {
+      const r = await assessEntry({ ...base, source, entry: 89_500 });
+      expect(r).toMatchObject({ ok: true, level: null });
+      if (r.ok) expect(r.confidence!.score).toBeGreaterThanOrEqual(DEFAULT_QUALITY.minConfidence - 1);
+    }
   });
-  test("a routine take off-level snaps to the nearest resting level", async () => {
-    const r = await assessEntry({ ...base, source: "routine", entry: 89_900 });
-    expect(r).toMatchObject({ ok: true, entry: 89_000 });
-    if (r.ok) expect(r.notes[0]).toContain("snapped");
+  test("a level the decider names must be real and be where the entry is", async () => {
+    expect(await assessEntry({ ...base, source: "agent", level: 89_000 })).toMatchObject({ ok: true, level: { px: 89_000 } });
+    const off = await assessEntry({ ...base, source: "agent", entry: 89_500, level: 89_500 });
+    if (!off.ok) expect(off.why).toContain("is not a thesis level");
+    expect(off.ok).toBe(false);
+    expect((await assessEntry({ ...base, source: "agent", entry: 89_500, level: 89_000 })).ok).toBe(false);
+  });
+  test("a rules setup's own level counts as its level", async () => {
+    const r = await assessEntry({ ...base, source: "rules", entry: 89_500, level: 89_500 });
+    expect(r).toMatchObject({ ok: true, level: { px: 89_500, source: "setup" } });
+    if (r.ok) expect(r.confidence!.factors.level.ok).toBe(true);
+  });
+  test("a stop on the wrong side of the entry is refused, long and short", async () => {
+    for (const x of [{ side: "short" as const, entry: 47_306, stop: 47_131.64, target: 45_617.5 }, { side: "long" as const, entry: 0.02254, stop: 0.023116, target: 0.03 }]) {
+      const r = await assessEntry({ ...base, ...x, source: "rules" });
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.why).toContain("wrong side");
+    }
   });
   test("a market entry must go with the BIAS", async () => {
     const r = await assessEntry({ ...base, source: "agent", orderType: "market", entry: 90_000 });
@@ -167,7 +180,7 @@ describe("assessEntry", () => {
     expect(s.ok).toBe(true);
   });
   test("under the minimum confidence: refused with the missing factors", async () => {
-    const r = await assessEntry({ ...base, cfg: { ...DEFAULT_QUALITY, minConfidence: 4 }, source: "agent" });
+    const r = await assessEntry({ ...base, cfg: { ...DEFAULT_QUALITY, minConfidence: 4 }, source: "agent", level: 89_000 });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.why).toContain("under the minimum 4");
   });
@@ -195,7 +208,7 @@ describe("proposeOpen with quality on", () => {
       quality: DEFAULT_QUALITY,
       thesisDocs: () => [HTF],
     };
-    const out = await proposeOpen(ctx, { coin: "BTC", side: "long", orderType: "limit", entry: 89_000, stop: 87_500, targets: [94_000], reason: "range low" });
+    const out = await proposeOpen(ctx, { coin: "BTC", side: "long", orderType: "limit", entry: 89_000, level: 89_000, stop: 87_500, targets: [94_000], reason: "range low" });
     expect(out).not.toContain("REFUSED");
     const [full, half] = sent;
     expect(full!.confidence).toBeGreaterThanOrEqual(2);

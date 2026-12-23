@@ -1,13 +1,14 @@
 // The desk's tick loop (src/desk/loop.ts), the parts ported from propr-desk's agent: the spend ledger (budget.ts), the
 // fingerprint gate (gate.ts), wake triggers (wake.ts), routing (decide.ts), the screener verdict (screen.ts), the tool
 // loop (run.ts), plus rules-only mode and the code-side upkeep alerts. No network: the Anthropic stream is a fake.
+import { DEFAULT_QUALITY } from "../src/desk/quality.ts";
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BetaMessage } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import type { LedgerState } from "../src/desk/ledger.ts";
-import { budgetMode, createSpend, fingerprint, loopConfig, parseScreen, route, routinePlan, skipReason, tick, upkeepAlerts, wakeTriggers, type DeskWake, type Snap, type Trigger, type WakeIn } from "../src/desk/loop.ts";
+import { budgetMode, createSpend, fingerprint, loopConfig, parseScreen, route, routinePlan, skipReason, tick, upkeepAlerts, wakeTriggers, type DeskWake, type Snap, type Trigger, type WakeIn, rulesOnly } from "../src/desk/loop.ts";
 import { ticketTakes } from "../src/desk/main.ts";
 import { freshTakes, takeIntent } from "../src/desk/verdicts.ts";
 import { MemoryKv } from "../src/journal/store.ts";
@@ -237,7 +238,7 @@ describe("tick", () => {
     const r = await tick(d, [radarWake]);
     expect(r.ran).toBe("rules");
     expect(f.sent.length).toBe(1);
-    expect(f.sent[0]!.intent).toMatchObject({ kind: "open", setup: "sweep_reclaim", entry: 99_400 });
+    expect(f.sent[0]!.intent).toMatchObject({ kind: "open", setup: "sweep_reclaim", entry: 100_000 });
     expect(d.spend.state.seen["idea:BTC:long:sweep_reclaim"]).toBe(NOW);
     expect(d.spend.state.seen["idea:ETH:long:flush_reversion"]).toBeUndefined(); // under the score bar
   });
@@ -399,6 +400,34 @@ describe("routine mode, dry desk", () => {
     expect(spend.state.seen[radarWake.key]).toBe(NOW);
     await tick(deps(f, wakes, spend), [{ tier: "hard", kind: "bigmove", key: "b", reason: "big move" }]);
     expect(logged).toHaveLength(1);
+  });
+
+  // 22 Dec 2026: BTC at 46,650, short, stop 47,131; the desk moved the limit to an unrelated 4h swing at 47,306, past the stop.
+  test("the setup decides the entry: its own level, or the current price", async () => {
+    const at = async (over: Partial<Idea>, quality = true) => {
+      const f = deskFixture();
+      const swings = (_c: string, _iv: string, n: number) => Promise.resolve(Array.from({ length: n }, (_, i) => ({ t: NOW - (n - i + 1) * 4 * 3_600_000, o: 100_000, h: 101_400, l: 98_600, c: 100_000, v: 1 })));
+      const ctx = { ...f.ctx, market: { ...f.ctx.market, candles: swings }, ...(quality ? { quality: { ...DEFAULT_QUALITY, minConfidence: 0 } } : {}) } as DeskCtx;
+      const seen: number[] = [];
+      ctx.engine = async (i, o) => (o?.preview || seen.push(i.entry!), []);
+      await rulesOnly(ctx, radar([idea(over)]), {}, 1);
+      return seen;
+    };
+    const mid = (await deskFixture().ctx.market.mids()).BTC!;
+    const short = { side: "short" as const, stop: mid + 1_000, target: mid - 3_000, zone: mid + 700 };
+    const long = { side: "long" as const, stop: mid - 1_000, target: mid + 3_000, zone: mid - 700 };
+    for (const setup of ["fade_extension", "sweep_reclaim", "long_squeeze_loading"] as const) expect(await at({ ...short, setup })).toEqual([mid]);
+    for (const setup of ["flush_reversion", "sweep_reclaim", "climax_buy"] as const) expect(await at({ ...long, setup })).toEqual([mid]);
+    for (const setup of ["trend_pullback", "balance_breakout"] as const) {
+      expect(await at({ ...short, setup, stop: mid + 2_000 })).toEqual([mid + 700]);
+      expect(await at({ ...long, setup, stop: mid - 2_000 })).toEqual([mid - 700]);
+      // price has already gone past the level: a better price, taken now
+      expect(await at({ ...short, setup, zone: mid - 500 })).toEqual([mid]);
+      expect(await at({ ...long, setup, zone: mid + 500 })).toEqual([mid]);
+      // the level is past the stop: no trade, the entry is not moved
+      expect(await at({ ...short, setup, zone: mid + 1_200 })).toEqual([]);
+      expect(await at({ ...long, setup, zone: mid - 1_200 })).toEqual([]);
+    }
   });
 
   test("with no wake to send, the setup is still logged; without postIdeas nothing is", async () => {

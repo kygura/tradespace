@@ -37,6 +37,21 @@ export function scoreIdea(signals: Signal[]): number {
   return round(surprise * confluence(k), 3);
 }
 
+/** Where each setup enters. "level": the signal is about a level, so the limit waits at the idea's own `zone`. "price":
+ * the signal is the move itself (or the reclaim, once it has closed back inside), so the limit goes at the current price. */
+export const ENTRY_AT: Record<Idea["setup"], "level" | "price"> = {
+  trend_pullback: "level",
+  balance_breakout: "level",
+  sweep_reclaim: "price",
+  fade_extension: "price",
+  flush_reversion: "price",
+  squeeze_exhaustion: "price",
+  short_squeeze_loading: "price",
+  long_squeeze_loading: "price",
+  climax_buy: "price",
+  flush_buy: "price",
+};
+
 const fmt = (x: number) => (x >= 100 ? x.toFixed(1) : x >= 1 ? x.toFixed(3) : x.toPrecision(4));
 
 const TREND_KINDS: Signal["kind"][] = ["range_breakout", "trend_pullback", "flow_event"];

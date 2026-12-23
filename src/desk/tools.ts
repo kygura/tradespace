@@ -148,7 +148,7 @@ function makeTicket(accountId: string, intent: Intent, now: number, ttlMin: numb
 
 const line = (a: DeskAccount, res: BrokerResult) => `${a.id}: ${res.status} ${res.detail}`;
 
-export interface OpenIn { coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; reason: string; setup?: string; expiryMin?: number; accounts?: string[]; trigger?: string; invalidation?: string; ladder?: { price: number; qtyFrac: number }[]; riskScale?: number; level?: number; breakevenAt?: number; mode?: "level" | "chase"; /** a chase re-price: skips the level anchoring */ chaseOf?: string; /** a chase re-price: folded into its order ids so it is not mistaken for a repeat of the withdrawn order */ idSalt?: string; /** filled with the ids of the tickets sent */ sentIds?: string[]; /** filled with every own order a Propr account took, for a chase to withdraw by id */ sentOrders?: Array<{ accountId: string; orderIds: string[] }>; /** a cap on the risk per account (a setup's own maxRiskPct): the engine only ever sizes under it */ riskCap?: { pct?: number; usd?: number }; /** holds every account's stored mode to this (auto becomes approve): the inbox's "auto without a fresh read" */ maxMode?: AccountMode }
+export interface OpenIn { coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; reason: string; setup?: string; expiryMin?: number; accounts?: string[]; trigger?: string; invalidation?: string; ladder?: { price: number; qtyFrac: number }[]; riskScale?: number; /** the level the limit waits at, when the setup waits for one */ level?: number; /** a limit at the current price: `entry` is not used */ atPrice?: boolean; breakevenAt?: number; mode?: "level" | "chase"; /** a chase re-price: skips the level anchoring */ chaseOf?: string; /** a chase re-price: folded into its order ids so it is not mistaken for a repeat of the withdrawn order */ idSalt?: string; /** filled with the ids of the tickets sent */ sentIds?: string[]; /** filled with every own order a Propr account took, for a chase to withdraw by id */ sentOrders?: Array<{ accountId: string; orderIds: string[] }>; /** a cap on the risk per account (a setup's own maxRiskPct): the engine only ever sizes under it */ riskCap?: { pct?: number; usd?: number }; /** holds every account's stored mode to this (auto becomes approve): the inbox's "auto without a fresh read" */ maxMode?: AccountMode }
 
 const SENT = new Set(["placed", "ticketed", "proposed"]);
 
@@ -190,7 +190,7 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   // A chase is a limit at the touch (the mid, a little through it, as far as the engine allows), re-priced every poll.
   const orderType: "limit" | "market" = chase || x.chaseOf ? "limit" : x.orderType;
   const sz = ctx.market.sizeDecimals?.(coin) ?? qtyDecimals(coin, mid);
-  let entry = chase || x.chaseOf ? chaseEntry(x.side, mid, ctx.chaseCfg?.slipPct ?? DEFAULT_CHASE.slipPct, sz) : x.orderType === "market" ? mid : x.entry;
+  const entry = chase || x.chaseOf ? chaseEntry(x.side, mid, ctx.chaseCfg?.slipPct ?? DEFAULT_CHASE.slipPct, sz) : x.orderType === "market" || x.atPrice ? mid : x.entry;
   if (!(entry && entry > 0)) return refuse("a limit needs an entry price", 0);
   const bars = await ctx.market.candles(coin, "1h", 48).catch(() => [] as Bar[]);
   const radar = await ctx.market.radar().catch(() => null);
@@ -199,13 +199,12 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   const q = ctx.quality && !x.chaseOf
     ? await assessEntry({
         cfg: ctx.quality, source: sourceOf(x.setup, x.reason), coin, side: x.side, orderType: chase ? "market" : x.orderType, entry, stop: x.stop, target: x.targets[0] ?? entry, level: x.level,
-        mid, mids, now, maxAwayPct: ctx.guards.maxEntryAwayPct, candles: (iv, n) => ctx.market.candles(coin, iv, n),
+        mids, now, candles: (iv, n) => ctx.market.candles(coin, iv, n),
         docs: ctx.thesisDocs?.() ?? [], journal: ctx.journalTail?.() ?? "",
         events: ctx.events ? await ctx.events().catch(() => []) : [], narratives: ctx.narratives ? await ctx.narratives().catch(() => []) : [],
       })
     : null;
   if (q && !q.ok) return refuse(q.why, entry);
-  if (q?.ok && !chase) entry = q.entry;
   const notes = q?.ok ? q.notes : [];
   if (x.breakevenAt != null) { const e = breakevenError(x.side, entry, x.breakevenAt, mid); if (e) return refuse(e, entry); }
   const gate = await gateFor(ctx, coin, radar);
@@ -412,9 +411,9 @@ export function makeTools(ctx: DeskCtx): DeskTool[] {
         expiry_min: z.number().int().min(10).max(720).optional().describe("Ticket life in minutes (default 240 limit, 15 market)"),
         setup: z.string().max(60).optional(),
         accounts: z.array(z.string()).optional().describe("Only these account ids (default: every enabled one)"),
-        level: z.number().positive().optional().describe("The thesis or 4h/1d level the limit entry sits at; code checks it is within tolerance of the entry"),
+        level: z.number().positive().optional().describe("Only when the setup waits for a level: the thesis or 4h/1d level the limit sits at; code checks it is real and within tolerance of the entry"),
         breakeven_at: z.number().positive().optional().describe("Once price crosses this (above the entry for a long, below for a short) code moves the stop to the entry"),
-        mode: z.enum(["level", "chase"]).optional().describe('"level" (default): a limit resting at a level. "chase": get filled WITH the thesis now: only with the BIAS for this coin on this side and a volatility window open; the limit goes at the touch and code re-prices it each poll until filled or abandoned'),
+        mode: z.enum(["level", "chase"]).optional().describe('"level" (default): a limit at `entry`. "chase": get filled WITH the thesis now: only with the BIAS for this coin on this side and a volatility window open; the limit goes at the touch and code re-prices it each poll until filled or abandoned'),
         reason: reasonS,
       }),
       run: (x) => proposeOpen(ctx, { coin: x.coin, side: x.side, orderType: x.mode === "chase" ? "limit" : x.order_type, entry: x.entry, stop: x.stop, targets: x.targets, reason: x.reason, setup: x.setup, expiryMin: x.expiry_min, accounts: x.accounts, level: x.level, breakevenAt: x.breakeven_at, mode: x.mode }),

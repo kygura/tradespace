@@ -13,6 +13,7 @@
 // with a cap (80%: only position triggers, 100%: none), a decisions-per-hour cap, and a fingerprint gate that skips a
 // review when nothing material changed. Without an API key the tick runs rules-only: the radar's best fresh idea goes
 // through the same guards and sizing as the decider's proposals, so the owner still gets alerts.
+import { ENTRY_AT } from "../setups.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { BetaContentBlock, BetaMessageParam, BetaToolResultBlockParam } from "@anthropic-ai/sdk/resources/beta/messages/messages";
@@ -427,7 +428,8 @@ export function snapshotText(i: { now: number; why: string; accounts: DeskAccoun
   ].join("\n"), 7000);
 }
 
-/** Rules-only: the best fresh radar idea at or above the score bar, as a limit at the better of its entry and the mid. */
+/** Rules-only: the best fresh radar idea at or above the score bar, as a limit where its setup enters (ENTRY_AT): at the
+ * idea's own level, or at the current price. A level price has already gone past is a better price now: enter there. */
 export async function rulesOnly(ctx: DeskCtx, radar: Radar, seen: Readonly<Record<string, number>>, minScore: number): Promise<{ lines: string[]; keys: string[] }> {
   const mids = await ctx.market.mids();
   const fresh = radar.ideas.filter((x) => x.score >= minScore && !x.repeat && !seen[`idea:${x.coin}:${x.side}:${x.setup}`]).sort((a, b) => b.score - a.score);
@@ -435,8 +437,9 @@ export async function rulesOnly(ctx: DeskCtx, radar: Radar, seen: Readonly<Recor
   for (const x of fresh) {
     keys.push(`idea:${x.coin}:${x.side}:${x.setup}`);
     const mid = mids[x.coin] ?? x.entry;
-    const entry = x.side === "long" ? Math.min(x.entry, mid) : Math.max(x.entry, mid);
-    const r = await proposeOpen(ctx, { coin: x.coin, side: x.side, orderType: "limit", entry, stop: x.stop, targets: [x.target], setup: x.setup, reason: `rules-only ${x.setup} score ${x.score.toFixed(1)}: ${x.thesis.slice(0, 200)}`, trigger: `radar idea ${x.setup} score ${x.score.toFixed(1)} (R:R ${x.rr.toFixed(1)})${x.signals.length ? `: ${x.signals.slice(0, 3).map((g) => g.text).join("; ")}` : ""}`, ...(x.invalidation ? { invalidation: x.invalidation } : {}) });
+    const waits = ENTRY_AT[x.setup] === "level" && x.zone != null && (x.side === "long" ? x.zone < mid : x.zone > mid);
+    const at = waits ? { entry: x.zone!, level: x.zone! } : { atPrice: true };
+    const r = await proposeOpen(ctx, { coin: x.coin, side: x.side, orderType: "limit", ...at, stop: x.stop, targets: [x.target], setup: x.setup, reason: `rules-only ${x.setup} score ${x.score.toFixed(1)}: ${x.thesis.slice(0, 200)}`, trigger: `radar idea ${x.setup} score ${x.score.toFixed(1)} (R:R ${x.rr.toFixed(1)})${x.signals.length ? `: ${x.signals.slice(0, 3).map((g) => g.text).join("; ")}` : ""}`, ...(x.invalidation ? { invalidation: x.invalidation } : {}) });
     lines.push(`${x.coin} ${x.side}: ${r}`);
     if (!r.startsWith("REFUSED")) break; // one proposal per tick
   }
