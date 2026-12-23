@@ -51,6 +51,7 @@ const cat = (o: { now?: number; mark?: number; crowd?: "long" | "short" | "none"
 };
 const LONG = {
   thesis_id: "th_btc", coin: "BTC", side: "long", timeframe: "1d", horizon_h: 336, entry: "at_level",
+  crowd: { stance: "against", why: "shorts pay to stay short at a level that has held" },
   not_priced_in: { fact: "exchange_net", window_d: 3, reading: "low", why: "coins leave exchanges while shorts pay to stay short" },
   zone: { level: "chain:realized" },
   confirm: { level: { kind: "price_held", at: "round:63000", op: ">", window_h: 1 }, flow: { kind: "oi_change", window_h: 4, op: "<=", pct: -1, price_dir: "up" } },
@@ -69,7 +70,7 @@ describe("the schema", () => {
     expect(ConjectureSchema.safeParse(LONG).success).toBe(true);
     for (const x of [{ p_target: 0.6 }, { confidence: 0.8 }, { size_mult: 1 }, { risk_pct: 1 }, { entry: 60_000 }, { priced_in: "shorts" }, { horizon_h: undefined }, { entry: undefined }]) expect(ConjectureSchema.safeParse({ ...LONG, ...x }).success).toBe(false);
     expect(ConjectureSchema.safeParse({ ...LONG, kill: { at: 57_000 } }).success).toBe(false);
-    for (const k of ["not_priced_in", "horizon_h", "entry", "timeframe", "zone", "confirm", "kill", "thesis_id"]) { const { [k]: _, ...rest } = LONG as Record<string, unknown>; expect(ConjectureSchema.safeParse(rest).success).toBe(false); }
+    for (const k of ["crowd", "not_priced_in", "horizon_h", "entry", "timeframe", "zone", "confirm", "kill", "thesis_id"]) { const { [k]: _, ...rest } = LONG as Record<string, unknown>; expect(ConjectureSchema.safeParse(rest).success).toBe(false); }
     expect(ConjectureSchema.safeParse({ ...LONG, confirm: { level: LONG.confirm.level } }).success).toBe(false);
     expect(ConjectureSchema.safeParse({ ...LONG, not_priced_in: { why: "everyone feels it is the bottom" } }).success).toBe(false);
     expect(ConjectureSchema.safeParse({ ...LONG, coin: "SOL" }).success).toBe(false);
@@ -85,8 +86,8 @@ describe("the judge", () => {
     expect(s.ok && [s.entry, s.stop, s.conjecture.pricedIn.crowd]).toEqual([68_000, 71_000, "long"]);
   });
   test("priced in: no crowd, the same side, or an old map", () => {
-    expect(why(LONG, cat({ crowd: "none" }))).toContain("no crowded side");
-    expect(why(LONG, cat({ crowd: "long" }))).toContain("same side as the trade");
+    expect(why(LONG, cat({ crowd: "none" }))).toContain("code reads no crowded side");
+    expect(why(LONG, cat({ crowd: "long" }))).toContain("so a long is with it");
     expect(why(LONG, cat({ mapAt: NOW - 5 * H }))).toContain("300m old");
   });
   test("not priced in: unknown, ordinary for itself, too long a window, stale, or no past to compare with", () => {
@@ -124,6 +125,31 @@ describe("the judge", () => {
     expect(top.ok && [top.entry, top.stop]).toEqual([63_770, 66_000]);
     const low = J({ ...LONG, zone: { level: "range:1d:20:low" }, kill: { at: "round:60000" } }, cat());
     expect(low.ok && [low.entry, low.stop]).toEqual([62_230, 60_000]);
+  });
+  test("the stance is an input: with, against or none, for a long and a short, each only when code reads the same", () => {
+    const sideOf = { long: LONG, short: SHORT } as const;
+    for (const side of ["long", "short"] as const) for (const crowd of ["long", "short", "none"] as const) {
+      const c = cat({ crowd, net: side === "long" ? -5000 : 5000 });
+      const is = crowd === "none" ? "none" : crowd === side ? "with" : "against";
+      for (const stance of ["with", "against", "none"] as const) {
+        const j = J({ ...sideOf[side], crowd: { stance, why: "one line that says why it pays" } }, c);
+        expect([side, crowd, stance, j.ok]).toEqual([side, crowd, stance, stance === is]);
+        if (j.ok) expect(j.conjecture.pricedIn).toMatchObject({ crowd, stance });
+        else expect(j.refusals.join("\n")).toContain("priced in: the idea says");
+      }
+    }
+    const bare = cat({ crowd: "none" });
+    expect(J({ ...LONG, crowd: { stance: "none", why: "nobody is leaning on either side" } }, { ...bare, forced: { ...bare.forced!, crowdingSrc: [] } })).toMatchObject({ ok: false, refusals: [expect.stringContaining("carries no source")] });
+  });
+  test("the crowd that ends an order depends on what the idea said", () => {
+    const written = (stance: "with" | "against" | "none", crowd: "long" | "short" | "none") => {
+      const j = J({ ...LONG, crowd: { stance, why: "one line that says why it pays" } }, cat({ crowd }));
+      if (!j.ok) throw new Error(j.refusals.join("; "));
+      return (now: "long" | "short" | "none") => restingUpkeep(j.conjecture, "long", 60_000, cat({ crowd: now })).act;
+    };
+    expect((["long", "short", "none"] as const).map(written("with", "long"))).toEqual(["keep", "cancel", "keep"]);
+    expect((["long", "short", "none"] as const).map(written("against", "short"))).toEqual(["cancel", "keep", "keep"]);
+    expect((["long", "short", "none"] as const).map(written("none", "none"))).toEqual(["cancel", "cancel", "keep"]);
   });
   test("no side is built in: the same reading can be argued for either side, against the crowd", () => {
     const fact = { ...LONG.not_priced_in };
@@ -196,7 +222,7 @@ describe("resting upkeep", () => {
   test("keeps, moves with the zone, cancels on a flip or a lost fact", () => {
     expect(restingUpkeep(c(), "long", 60_000, cat())).toEqual({ act: "keep" });
     expect(restingUpkeep(c(), "long", 60_000, cat({ crowd: "none" }))).toEqual({ act: "keep" });
-    expect(restingUpkeep(c(), "long", 60_000, cat({ crowd: "long" }))).toMatchObject({ act: "cancel", why: expect.stringContaining("crowd is now long") });
+    expect(restingUpkeep(c(), "long", 60_000, cat({ crowd: "long" }))).toMatchObject({ act: "cancel", why: expect.stringContaining("the crowd is long now; the idea was written against crowded shorts") });
     expect(restingUpkeep(c(), "long", 60_000, cat({ chain: chain(NOW, { realized: 60_900 }) }))).toMatchObject({ act: "move", entry: 60_900 });
     expect(restingUpkeep(c(), "long", 60_000, cat({ chain: chain(NOW, { realized: 57_500 }) }))).toMatchObject({ act: "cancel", why: expect.stringContaining("too close to the kill") });
     expect(restingUpkeep(c(), "long", 60_000, cat({ net: 900 }))).toMatchObject({ act: "cancel", why: expect.stringContaining("fact") });

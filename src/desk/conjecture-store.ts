@@ -7,6 +7,7 @@ import { readChain } from "../chain/index.ts";
 import type { CalEvent } from "../intel/events.ts";
 import { ThesisStore } from "../thesis/store.ts";
 import type { Bar } from "../types.ts";
+import { crowdText } from "../gates.ts";
 import type { ForcedFlow } from "../watch/forced.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import { buildCatalog, ConjectureSchema, judge, type Catalog, type Conjecture, type ConjectureInput, type ConjectureLive, type QuoteCheck } from "./conjecture.ts";
@@ -57,7 +58,7 @@ export async function submitConjecture(kv: Kv, raw: unknown, o: { now: number; b
       ...blankSetup({ now: o.now, by: o.by, taken: new Set(doc.items.map((y) => y.id)) }),
       state: "armed", coin: x.coin, side: x.side, orderType: "limit", entries: [j.entry], stop: j.stop, targets: j.targets, timeframe: x.timeframe,
       expiresAt: new Date(o.now + j.expiresH * 3_600_000).toISOString(),
-      rationale: `Priced in: crowded ${c.pricedIn.crowd}s. Not priced in: ${fact}. ${c.fact.why}`,
+      rationale: `Priced in: ${crowdText(c.pricedIn.crowd)}${c.pricedIn.stance === "none" ? "" : `, trade ${c.pricedIn.stance} them`}: ${c.pricedIn.why}. Not priced in: ${fact}. ${c.fact.why}`,
       invalidation: `${c.kill.id} at ${c.kill.px}`, tags: ["conjecture"], thesisId: x.thesis_id, timing: { checks: j.checks, forced: false },
       replaces: same.map((y) => y.id), conjecture: c,
     };

@@ -1,5 +1,6 @@
 // The agent API's tools: one list that both the REST routes (src/agent/rest.ts) and the MCP server (src/agent/mcp.ts)
 // call. Each tool names its scope and its input schema and hands off to src/core; no business logic lives here.
+import { STANCES } from "../gates.ts";
 import type { Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Scope } from "../core/auth.ts";
@@ -206,7 +207,7 @@ const BARE_TOOLS: Tool[] = [
     name: "signals_ack",
     title: "Ack radar signals",
     description:
-      "Marks signals reviewed after one research pass over them. Idempotent: ids already reviewed are listed under `already`, ids not in the queue under `unknown`. Optional `verdicts`: one per acked id, take, watch or pass with the side, the kill level (the price where the idea is wrong; required for take and watch) and a target (required for a take to stand), checked against the live Hyperliquid mark (a long's kill below it, a short's above). Code records a take as a watch, listed under `downgraded` with the reason, on the crowded side, on a repeat within 24h or while the coin cools down. A take opens nothing: only a conjecture (conjecture_submit) or one of the owner's setups can. Any refused verdict refuses the whole ack (422, `errors` per id): nothing is acked or recorded. A verdict is written once per signal; a second one is listed under `verdicts.already`.",
+      "Marks signals reviewed after one research pass over them. Idempotent: ids already reviewed are listed under `already`, ids not in the queue under `unknown`. Optional `verdicts`: one per acked id, take, watch or pass with the side, the kill level (the price where the idea is wrong; required for take and watch) and a target (required for a take to stand), checked against the live Hyperliquid mark (a long's kill below it, a short's above). Code records a take as a watch, listed under `downgraded` with the reason, when its `crowd` line is missing or does not match the crowd code reads, on a repeat within 24h or while the coin cools down. A take opens nothing: only a conjecture (conjecture_submit) or one of the owner's setups can. Any refused verdict refuses the whole ack (422, `errors` per id): nothing is acked or recorded. A verdict is written once per signal; a second one is listed under `verdicts.already`.",
     scope: "journal:write",
     readOnly: false,
     inputSchema: obj(
@@ -225,6 +226,7 @@ const BARE_TOOLS: Tool[] = [
               timeframe: { type: "string", enum: [...TIMEFRAMES], description: "The chart the kill is drawn on: the desk measures the stop against its ATR. Left out: the 1h ATR." },
               consensus: obj({ side: { type: "string", enum: ["long", "short", "none"] }, evidence: str("One line: funding, long/short, OI build, narrative.") }, ["side", "evidence"]),
               against_consensus: { type: "boolean", description: "The verdict's side is against the consensus side." },
+              crowd: obj({ stance: { type: "string", enum: [...STANCES] }, why: str("One line, 10 characters or more: why going with it, against it, or without one pays here.") }, ["stance", "why"]),
               reason: str(`One line, at most ${REASON_MAX} characters: the cause and why this verdict.`),
             },
             ["verdict", "side", "reason"],

@@ -3,10 +3,10 @@
 //   armed     every part is read again. One that asked for `at_level` rests its limit at the zone at once; the others
 //             wait for the confirmation, then rest at the level that confirmed. The engine sizes it from each account's own
 //             limits and acts as the account's mode says: dry follows it on paper, approve asks, auto sends.
-//   resting   the order is kept, moved to where the zone went, or cancelled (the crowd flipped, the fact is gone or
+//   resting   the order is kept, moved to where the zone went, or cancelled (the crowd is no longer where the idea said, the fact is gone or
 //             stale, the thesis broke, it expired). A move never touches the stop and never adds size.
 //   open      the stop rests at the exchange. On a trade with no take-profit it follows the swings of its own chart, tighter
-//             only. The owner gets a ping when the crowd flips to his side or price reaches a likely end of the move.
+//             only. The owner gets a ping when the crowd is no longer where the idea said or price reaches a likely end of the move.
 //             Nothing but the stop, a target set at entry, or a request to reduce or close takes the trade off.
 //
 // Every write is a compare-and-set against the setup read, and a setup is marked before its orders go out.
@@ -21,7 +21,7 @@ import type { Kv } from "../journal/store.ts";
 import { toLivePositions, type LivePosition } from "../journal/propr-sync.ts";
 import { submitReduce } from "../orders/send.ts";
 import { TF_HOURS } from "../timeframe.ts";
-import { crowdFlipped, factGone, restingUpkeep, topZone, trailedStop, type Catalog, type Conjecture, type ConjectureLive, type LiveAccount } from "./conjecture.ts";
+import { crowdMoved, factGone, movedText, restingUpkeep, topZone, trailedStop, type Catalog, type Conjecture, type ConjectureLive, type LiveAccount } from "./conjecture.ts";
 import { withLive } from "./conjecture-store.ts";
 import { changeInbox, freshRead, modeOf, readInboxIfMoved, withEvent, type ManualSetup } from "./inbox.ts";
 import { qtyDecimals } from "./risk.ts";
@@ -436,7 +436,8 @@ async function open(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
   const gone = factGone(c.fact, c.horizonH, cat);
   const news: Array<[string, string, string]> = [];
   if (s.timingState?.state === "triggered" && !live.confirmedAt) news.push(["confirmed", `${s.coin} ${s.side} confirmed`, `${s.timingState.reason}. Entry ${r2(live.entry)}, now ${inR(mark)}R.`]);
-  if (crowdFlipped(s.side, cat, d.forcedMaxAgeMin)) news.push(["crowd", `${s.coin}: the crowd is ${s.side} now`, `The trade is with the crowd at ${inR(mark)}R. Nothing is sold for you; the stop is ${live.stop}.`]);
+  const moved = crowdMoved(c.pricedIn, s.side, cat, d.forcedMaxAgeMin);
+  if (moved) news.push(["crowd", `${s.coin}: the crowd is ${moved} now`, `Your ${s.side} is at ${inR(mark)}R; ${movedText(c.pricedIn, moved)}. Nothing is sold for you; the stop is ${live.stop}.`]);
   if (top) news.push([`top:${top.id}`, `${s.coin} is at ${top.id} (${r2(top.px)})`, `A likely ${long ? "top" : "bottom"} zone, ${inR(mark)}R from the entry. Nothing is sold for you; the stop is ${live.stop}.`]);
   if (gone) news.push(["fact", `${s.coin} ${s.side}: the reason for the trade is gone`, `${gone}. ${inR(mark)}R from the entry, stop ${live.stop}.`]);
   const broke = thesisBroke(s);

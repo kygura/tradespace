@@ -27,7 +27,7 @@ import { ConsensusSchema } from "../verdicts/record.ts";
 import type { SetupTiming, TimingView } from "./timing.ts";
 import type { Room, Side } from "./types.ts";
 import { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, readInboxIfMoved, SETUP_STATES, SetupError, type SetupState } from "./inbox-store.ts";
-import { consensusBacked, crowdGate, crowdRead, FORCED_MAX_AGE_DEFAULT_MIN, type CrowdRead } from "../gates.ts";
+import { consensusBacked, crowdGate, CrowdClaimSchema, crowdRead, FORCED_MAX_AGE_DEFAULT_MIN, type CrowdClaim, type CrowdRead } from "../gates.ts";
 import type { ForcedFlow } from "../watch/forced.ts";
 import { checkLines, type Unbacked } from "../numbers-check.ts";
 import { edgeOf, nearestRung } from "./edge.ts";
@@ -148,6 +148,8 @@ export interface ManualSetup {
   timing?: SetupTiming | null;
   /** armed, triggered or stale, set by the watch each tick; null until first read. Never written by a client. */
   timingState?: TimingView | null;
+  /** With the crowd, against it or no crowd, and why, as the submitter wrote it. Checked at the trigger (src/gates.ts). */
+  crowdClaim?: CrowdClaim | null;
   /** Set on a trade the model started (src/desk/conjecture.ts); absent on the owner's own setups. */
   conjecture?: Conjecture | null;
   /** The setups it replaced when it was submitted (supersede below). */
@@ -218,6 +220,8 @@ export const SubmitSchema = z
     trigger: z.object({ op: z.enum(["above", "below"]), level: price }).strict().optional(),
     thesis_id: thesisId.optional(),
     timing: timingSchema.optional(),
+    /** Where the trade stands to the crowd, and why. Left out: against a crowd it waits until the crowd breaks. */
+    crowd: CrowdClaimSchema.optional(),
     expires_in_hours: z.number().positive().max(24 * 30).optional(),
     max_risk_pct: z.number().positive().max(10).optional(),
     min_rr: z.number().positive().max(20).optional(),
@@ -256,6 +260,7 @@ export const UpdateSchema = z
     trigger: z.union([z.object({ op: z.enum(["above", "below"]), level: price }).strict(), z.null()]).optional(),
     thesis_id: z.union([thesisId, z.null()]).optional(),
     timing: z.union([timingSchema, z.null()]).optional(),
+    crowd: z.union([CrowdClaimSchema, z.null()]).optional(),
     expires_in_hours: z.number().positive().max(24 * 30).optional(),
     max_risk_pct: z.union([z.number().positive().max(10), z.null()]).optional(),
     min_rr: z.union([z.number().positive().max(20), z.null()]).optional(),
@@ -387,6 +392,7 @@ export function newSetup(raw: unknown, o: { now: number; by: string; taken: Read
     thesisId: x.thesis_id ?? null,
     timing: x.timing ? { checks: x.timing.checks, forced: x.timing.forced } : null,
     timingState: null,
+    crowdClaim: x.crowd ?? null,
     replaces: x.replaces,
     replacedBy: null,
   };
@@ -459,6 +465,7 @@ export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: 
     decision: null,
     ...(x.thesis_id !== undefined ? { thesisId: x.thesis_id } : {}),
     ...(x.timing !== undefined ? { timing: x.timing ? { checks: x.timing.checks, forced: x.timing.forced } : null } : {}),
+    ...(x.crowd !== undefined ? { crowdClaim: x.crowd } : {}),
     // A new thesis or trigger is read again from scratch (it may lift a stale state).
     ...(x.thesis_id !== undefined || x.timing !== undefined ? { timingState: null } : {}),
   };
@@ -481,7 +488,7 @@ export function readSetupWrite(s: ManualSetup, raw: unknown, o: { now: number; b
   const at = iso(o.now);
   // Code's crowd for the setup's side, from the trapped-side map at write time. When it is fresh it decides
   // againstConsensus and checks the model's consensus line; without it the model's line stays, marked as the model's.
-  const g = crowdGate(s.coin, s.side, o.forced ?? null, o.now, o.forcedMaxAgeMin ?? FORCED_MAX_AGE_DEFAULT_MIN);
+  const g = crowdGate(s.coin, s.side, o.forced ?? null, o.now, o.forcedMaxAgeMin ?? FORCED_MAX_AGE_DEFAULT_MIN, s.crowdClaim);
   const crowd = g.crowd ?? crowdRead(o.forced ?? null, s.side);
   const fresh = g.fresh && !!crowd;
   const modelAgainst = x.against_consensus ?? (x.consensus && x.consensus.side !== "none" && x.bias !== "neutral" ? x.consensus.side !== x.bias : null);

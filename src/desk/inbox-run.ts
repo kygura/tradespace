@@ -333,7 +333,7 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
         guards: { ...d.ctx.guards, maxFiresPerWindow: d.cfg.maxFires, windowMin: d.cfg.windowMin, firesInWindow: fires },
       };
       // Code's gates first, whichever decider is set: a refusal here is final and the decider is never asked.
-      const crowd = crowdGate(s.coin, s.side, forced, now, d.cfg.forcedMaxAgeMin);
+      const crowd = crowdGate(s.coin, s.side, forced, now, d.cfg.forcedMaxAgeMin, s.crowdClaim);
       const gate = codeGate(input, d.cfg.rules) ?? (crowd.ok ? null : { decision: "hold" as const, reason: crowd.reason, hold_minutes: d.cfg.rules.holdMin });
       const by = gate ? "code" : d.decider.name;
       let r = gate ?? (await d.decider.decide(input).catch((e) => ({ decision: "hold" as const, reason: `decider threw: ${String((e as Error).message).slice(0, 160)}`, hold_minutes: 15 }) as Awaited<ReturnType<Decider["decide"]>>));

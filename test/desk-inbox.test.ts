@@ -309,6 +309,20 @@ describe("runInbox", () => {
       } else expect([asked, item.state]).toEqual([1, "fired"]);
     }
   });
+  test("a setup's own crowd line decides at the trigger: the matching stance fires, with or against, the other one holds; an update can set or clear it", async () => {
+    const why = "one line that says why it pays";
+    for (const [crowd, stance, fires] of [["short", "against", true], ["short", "with", false], ["long", "with", true], ["long", "against", false], ["none", "none", true], ["none", "against", false]] as const) {
+      const f = fixture();
+      f.deps.forced = async () => flowAt("BTC", NOW, { crowd });
+      await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN, crowd: { stance, why } }, { now: NOW, by: "you", taken }));
+      await runInbox(f.deps, f.mids);
+      await runInbox(f.deps, f.mids);
+      expect([crowd, stance, (await readInbox(f.kv)).items[0]!.state]).toEqual([crowd, stance, fires ? "fired" : "armed"]);
+    }
+    const s = newSetup({ ...PLAN }, { now: NOW, by: "you", taken: new Set() });
+    const set = updateSetup(s, { id: s.id, crowd: { stance: "against", why } }, { now: NOW, by: "you" });
+    expect([s.crowdClaim, set.crowdClaim, updateSetup(set, { id: s.id, tags: ["x"] }, { now: NOW, by: "you" }).crowdClaim, updateSetup(set, { id: s.id, crowd: null }, { now: NOW, by: "you" }).crowdClaim]).toEqual([null, { stance: "against", why }, { stance: "against", why }, null]);
+  });
   test("a price that ran away before the send holds the take", async () => {
     const f = fixture({ live: 101_500 });
     await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "you", taken }));

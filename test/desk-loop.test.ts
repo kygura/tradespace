@@ -359,6 +359,9 @@ describe("routine take verdicts become tickets", () => {
     expect(await ticketTakes(d)).toEqual(["take sig-1 not ticketed: code: against crowded longs on BTC (crowding 0.7), trapped side not breaking yet"]);
     expect(f.sent.length).toBe(0);
     expect(await ticketTakes(d)).toEqual([]);
+    // The take says it goes against that crowd: it goes through without waiting for the break.
+    await recordVerdicts(kv, [v({ id: "sig-3", side: "short", kill: 101_500, target: 96_000, mark: 100_200, crowdClaim: { stance: "against", why: "longs pay up into a level that has held" } })], new Date(NOW).toISOString());
+    expect((await ticketTakes(d))[0]).toMatch(/^routine take BTC short/);
     // Breaking, with backed proof: it goes through.
     await recordVerdicts(kv, [v({ id: "sig-2", side: "short", kill: 101_500, target: 96_000, mark: 100_200 })], new Date(NOW).toISOString());
     await kv.set(FORCED_KEY, { at: new Date(NOW).toISOString(), coins: { BTC: flowAt("BTC", NOW, { crowd: "long", breaking: true }) } });

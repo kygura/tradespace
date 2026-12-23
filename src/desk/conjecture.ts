@@ -3,8 +3,8 @@
 // its own. It checks that every input is real, sourced, fresh for that horizon, unusual against its own past, placed on
 // levels that exist, and wide enough for that chart's noise. Longs and shorts go through the same checks.
 //
-//   priced in      the crowded side, stamped by code from the trapped-side map (src/watch/forced.ts). The trade is always
-//                  on the other side: one level above the tape, never two.
+//   priced in      with the crowd, against it, or no crowd, and why. Code reads the crowded side itself from the
+//                  trapped-side map (src/watch/forced.ts), stamps it, and refuses a claim that does not match.
 //   not priced in  exactly one fact: a series code reads and ranks in its own past, a dated event on the calendar, or a
 //                  published sentence code finds on the page. Each carries its source and date.
 //   confirmation   one level check and one flow check, in the thesis ledger's own check kinds.
@@ -17,7 +17,7 @@ import { z } from "zod";
 import { PUBLISH_LAG_H, readSeries, UNUSUAL, type ChainHistory, type FactSeries } from "../chain/history.ts";
 import type { ChainDoc } from "../chain/index.ts";
 import { LEVEL_LABEL, RULES } from "../chain/signals.ts";
-import { crowdRead, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
+import { claimProblem, CrowdClaimSchema, crowdRead, FORCED_MAX_AGE_DEFAULT_MIN, type CrowdClaim } from "../gates.ts";
 import type { CalEvent } from "../intel/events.ts";
 import { WEEKLY_MAX_STOP_PCT } from "../engine/checks.ts";
 import { liquidityLevels, resample } from "../levels.ts";
@@ -84,6 +84,8 @@ export const ConjectureSchema = z
     timeframe: z.enum(CONJECTURE_TFS),
     /** Hours the idea has to play out: 3 to 20 bars of the chart. The order rests no longer than this. */
     horizon_h: z.number().int().min(12).max(20 * 168),
+    /** Where the trade stands to the crowd on this timeframe and horizon, and why that pays. */
+    crowd: CrowdClaimSchema,
     not_priced_in: factSchema,
     /** Where it trades: an on-chain level, a range edge, any listed level. */
     zone: z.object({ level: id }).strict(),
@@ -214,7 +216,8 @@ export interface Conjecture {
   horizonH: number;
   /** True: the limit rests at the zone before the confirmation. */
   rest: boolean;
-  pricedIn: { crowd: Side; crowding: number; at: string; src: Src[] };
+  /** The crowded side code read when it was written, and the stance the idea took to it. */
+  pricedIn: { crowd: Side | "none"; crowding: number; at: string; src: Src[]; stance: CrowdClaim["stance"]; why: string };
   fact: FactStamp;
   zone: { id: string; px: number; asOf: string; src: Src };
   confirm: { levelId: string; px: number };
@@ -281,16 +284,16 @@ export function readFact(f: ConjectureInput["not_priced_in"], horizonH: number, 
   return { kind: "narrative", url: f.url, quote: f.quote, asOf: quote.publishedAt, maxAgeH: horizonH, src: src(f.quote.slice(0, 120), new URL(f.url).hostname, t, f.url), why: f.why };
 }
 
-/** The crowd on the other side, from a fresh, backed map. */
-export function readCrowd(side: Side, c: Catalog, maxAgeMin = FORCED_MAX_AGE_DEFAULT_MIN): Conjecture["pricedIn"] | { error: string } {
+/** The crowd from a fresh, backed map, when it is what the idea says it is. */
+export function readCrowd(claim: CrowdClaim, side: Side, c: Catalog, maxAgeMin = FORCED_MAX_AGE_DEFAULT_MIN): Conjecture["pricedIn"] | { error: string } {
   const f = crowdRead(c.forced, side);
   if (!f) return { error: `priced in: no trapped-side map for ${c.coin}` };
   const age = (c.at - Date.parse(f.at)) / 60_000;
   if (!(age <= maxAgeMin)) return { error: `priced in: the trapped-side map is ${Number.isFinite(age) ? `${Math.round(age)}m old` : "undated"}` };
-  if (f.crowdSide === "none") return { error: `priced in: no crowded side on ${c.coin}, so there is nothing to be one step ahead of` };
   if (!allBacked(f.src)) return { error: "priced in: the crowd reading carries no source" };
-  if (!f.against) return { error: `priced in: the crowd is ${f.crowdSide}, the same side as the trade` };
-  return { crowd: f.crowdSide, crowding: f.crowding, at: f.at, src: f.src };
+  const bad = claimProblem(claim, side, f);
+  if (bad) return { error: `priced in: ${bad}` };
+  return { crowd: f.crowdSide, crowding: f.crowding, at: f.at, src: f.src, stance: claim.stance, why: claim.why };
 }
 
 /** Every rule on one conjecture. All failures are listed, not only the first. */
@@ -305,7 +308,7 @@ export function judge(x: ConjectureInput, c: Catalog, o: { quote?: QuoteCheck; f
   if (!a) bad.push(`no ${tf} ATR to measure distances against`);
   if (!(c.mark > 0)) bad.push(`no live price for ${c.coin}`);
 
-  const crowd = readCrowd(x.side, c, o.forcedMaxAgeMin);
+  const crowd = readCrowd(x.crowd, x.side, c, o.forcedMaxAgeMin);
   if ("error" in crowd) bad.push(crowd.error);
   const fact = readFact(x.not_priced_in, x.horizon_h, c, o.quote);
   if ("error" in fact) bad.push(fact.error);
@@ -321,7 +324,7 @@ export function judge(x: ConjectureInput, c: Catalog, o: { quote?: QuoteCheck; f
   };
   inReach("zone", zone);
   inReach("confirmation", conf);
-  // Confirmation: the level on the trade's side, the flow showing the crowd leaving.
+  // Confirmation: the level on the trade's side, the flow showing the other side giving way.
   const lc = x.confirm.level, fc = x.confirm.flow;
   if (long ? !lc.op.startsWith(">") : !lc.op.startsWith("<")) bad.push(`confirmation: a ${x.side} is confirmed ${long ? "above" : "below"} its level, not ${lc.op}`);
   if (lc.kind === "price_held" && lc.window_h == null) bad.push("confirmation: price_held needs window_h");
@@ -375,16 +378,22 @@ export function factGone(f: FactStamp, horizonH: number, c: Catalog): string | n
   return (f.reading === "high" ? x.rank < 0.5 : x.rank > 0.5) ? `${f.id} over ${f.windowD}d is back to ${x.value} ${f.unit}, the ordinary half of its past` : null;
 }
 
-/** The crowd moved to the trade's own side: there is no one left to be ahead of. A crowd that only thinned out is no flip. */
-export function crowdFlipped(side: Side, c: Catalog, maxAgeMin = FORCED_MAX_AGE_DEFAULT_MIN): boolean {
+/** The side that is crowded now, when it is not the one the idea was written on: the crowd it leaned on or stood against
+ * is on the other side, or one formed where it said there was none. Null otherwise: a crowd that only thinned out has not
+ * proved the idea wrong, and a map that is old or unsourced says nothing. */
+export function crowdMoved(p: Pick<Conjecture["pricedIn"], "crowd">, side: Side, c: Catalog, maxAgeMin = FORCED_MAX_AGE_DEFAULT_MIN): Side | null {
   const f = crowdRead(c.forced, side);
-  return !!f && f.crowdSide === side && allBacked(f.src) && c.at - Date.parse(f.at) <= maxAgeMin * 60_000;
+  if (!f || f.crowdSide === "none" || f.crowdSide === p.crowd || !allBacked(f.src)) return null;
+  return c.at - Date.parse(f.at) <= maxAgeMin * 60_000 ? f.crowdSide : null;
 }
+/** The idea's claim about the crowd against what it is now, in words. */
+export const movedText = (p: Pick<Conjecture["pricedIn"], "crowd" | "stance">, now: Side) => `the crowd is ${now} now; the idea was written ${p.stance === "none" ? "on no crowd" : `${p.stance} crowded ${p.crowd}s`}`;
 
 /** What to do with an order that has not filled. Pure. The stop is fixed: only the entry can move, and only to where the
  * on-chain level went. A chart level stays where it was when the conjecture was written. */
-export function restingUpkeep(x: Pick<Conjecture, "timeframe" | "horizonH" | "rest" | "fact" | "zone" | "kill" | "exit">, side: Side, entry: number, c: Catalog, maxAgeMin?: number): Upkeep {
-  if (crowdFlipped(side, c, maxAgeMin)) return { act: "cancel", why: `the crowd is now ${side}, the same side as the trade` };
+export function restingUpkeep(x: Pick<Conjecture, "timeframe" | "horizonH" | "rest" | "pricedIn" | "fact" | "zone" | "kill" | "exit">, side: Side, entry: number, c: Catalog, maxAgeMin?: number): Upkeep {
+  const moved = crowdMoved(x.pricedIn, side, c, maxAgeMin);
+  if (moved) return { act: "cancel", why: movedText(x.pricedIn, moved) };
   const gone = factGone(x.fact, x.horizonH, c);
   if (gone) return { act: "cancel", why: `the fact no longer holds: ${gone}` };
   const long = side === "long";

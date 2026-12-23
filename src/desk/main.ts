@@ -305,11 +305,11 @@ export async function ticketTakes(d: Pick<Desk, "kv" | "cfg" | "ctx" | "spend" |
   if (!d.inspect && skipped.length) d.spend.markSeen(skipped.map((x) => verdictKey(x)));
   if (take.length) {
     const mids = await d.ctx.market.mids();
-    // The crowded-side gate again at ticket time, on the map as it stands now (src/gates.ts).
+    // The crowd gate again at ticket time, on the map as it stands now (src/gates.ts).
     const map = await readForcedMap(d.kv).catch(() => null);
     const maxAge = tfEnv(d.env ?? {}, ["FORCED_MAX_AGE"], FORCED_MAX_AGE_DEFAULT_MIN, 15, 1440);
     for (const v of take) {
-      const g = crowdGate(v.coin, v.side, map?.coins[v.coin], d.ctx.now(), maxAge);
+      const g = crowdGate(v.coin, v.side, map?.coins[v.coin], d.ctx.now(), maxAge, v.crowdClaim);
       if (!g.ok) {
         out.push(`take ${v.id} not ticketed: code: ${g.reason}`);
         if (!d.inspect) d.spend.markSeen([verdictKey(v)]);

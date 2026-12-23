@@ -15,7 +15,7 @@ import { hlContexts, hlMids } from "../sources/hyperliquid.ts";
 import type { QueuedSignal } from "../watch/queue.ts";
 import type { Severity, Side } from "../watch/types.ts";
 import { signalSide } from "./grade.ts";
-import { consensusBacked, type CrowdRead } from "../gates.ts";
+import { consensusBacked, CrowdClaimSchema, type CrowdClaim, type CrowdRead } from "../gates.ts";
 import type { Src } from "../provenance.ts";
 import { history } from "../history/turso.ts";
 import { TIMEFRAMES, type Timeframe } from "../timeframe.ts";
@@ -65,6 +65,8 @@ export const VerdictSchema = z
     reason: z.string().trim().min(1).max(REASON_MAX).regex(/^[^\r\n]*$/, "one line"),
     consensus: ConsensusSchema.optional(),
     against_consensus: z.boolean().optional(),
+    /** With the crowd, against it or no crowd, and why. A take without it is recorded as a watch. */
+    crowd: CrowdClaimSchema.optional(),
     p_target: z.number().min(0.01).max(0.99).optional(),
     timeframe: z.enum(TIMEFRAMES).optional(),
   })
@@ -123,6 +125,8 @@ export type VerdictRecord = {
    * when the map was fresh; the routine's `consensus` is kept as its claim, `consensusBacked` says whether the data
    * agreed (null without a map). */
   crowd?: CrowdRead | null;
+  /** The routine's own claim about the crowd, checked against `crowd` by the gate. */
+  crowdClaim?: CrowdClaim | null;
   consensusBacked?: boolean | null;
   /** The take gates at ack time: the crowded side, the repeat and cooldown rules, the odds test. A take it refused is recorded as a watch, with `requested: "take"`. */
   gate?: { ok: boolean; reason: string } | null;
@@ -157,6 +161,7 @@ export function toRecord(item: QueuedSignal, v: VerdictInput, at: string, mark: 
     againstConsensus: rd.gate !== undefined ? (fresh ? crowd!.against : null) : (v.against_consensus ?? againstOf(v.side, v.consensus)),
     pTarget: v.p_target ?? null,
     ...(v.timeframe ? { timeframe: v.timeframe } : {}),
+    ...(v.crowd ? { crowdClaim: v.crowd } : {}),
     forced: forced ? { trappedSide: forced.trappedSide, breaking: forced.trappedSide !== "none" && forced.trappedSide !== v.side && forced.breaking } : null,
     ...(rd.gate !== undefined
       ? { markSrc: rd.markSrc ?? null, crowd, consensusBacked: fresh ? consensusBacked(v.consensus, crowd) : null, gate: rd.gate ? { ok: rd.gate.ok, reason: rd.gate.reason } : null, requested: refused ? "take" : null }

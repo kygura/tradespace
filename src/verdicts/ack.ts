@@ -100,9 +100,10 @@ export async function ackSignalIds(kv: Kv, args: Record<string, unknown>, now: n
       else {
         const f = forcedMap?.coins[item.coin];
         // Code decides the crowd, from the map, on every verdict; a take it refuses is recorded as a watch.
-        const g0 = crowdGate(item.coin, v.side, f, now, maxAge);
+        const g0 = crowdGate(item.coin, v.side, f, now, maxAge, v.crowd);
         const g1 = v.verdict === "take" && g0.ok ? takeRules(g0, item, v.side, standing) : g0;
-        const g = v.verdict === "take" && g1.ok && v.target == null ? { ...g1, ok: false, reason: "no target: nothing to grade the take against" } : g1;
+        const g2 = v.verdict === "take" && g1.ok && !v.crowd ? { ...g1, ok: false, reason: "no crowd claim: say whether the trade goes with the crowd, against it or there is none, and why" } : g1;
+        const g = v.verdict === "take" && g2.ok && v.target == null ? { ...g2, ok: false, reason: "no target: nothing to grade the take against" } : g2;
         if (v.verdict === "take" && g.ok) standing.push({ id, coin: item.coin, side: v.side });
         const fresh = g.fresh;
         const markSrc = mark != null ? src(`mark (${(markets[item.coin] ?? item.coin).includes(":") ? "metaAndAssetCtxs" : "allMids"})`, "hyperliquid", now, mark) : null;

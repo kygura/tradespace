@@ -14,7 +14,7 @@ The setup may also carry `thesisId` and `timingState`: you are only asked once c
 Code already decided these before asking you, from data, and you are asked only when every one passed (src/desk/decider.ts codeGate, src/gates.ts):
 - a veto annotation, the mark past the stop, no reward to the first target, R:R from the mark under the setup's own min_rr (when it sets one; there is no other R:R bar, a low R:R only shrinks size), funding past the desk's cap for the side: skip.
 - a fresh read that says skip or leans against the side: skip; one that says hold: hold.
-- the crowded side: a trade against the crowded side on the trapped-side map goes on only while that side is breaking, with sourced proof; with no fresh map the crowd is unknown and the setup holds. `market.forced` is the map code read, each reading with its source.
+- the crowd: a setup that says it goes with the crowd, against it or that there is none goes on when the trapped-side map shows the same; one that says nothing waits, against a crowded side, until that side is breaking with sourced proof. With no fresh map the crowd is unknown and the setup holds. `market.forced` is the map code read, each reading with its source.
 - after you, the guards in code (daily room, floor, max risk, fires per window, the live-price re-check) and the sizing.
 Do not restate or second-guess these; they are not yours to change, and your answer cannot undo one.
 

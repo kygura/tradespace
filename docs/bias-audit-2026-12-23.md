@@ -24,6 +24,9 @@ tests. Nothing was tuned on past results. Nothing here changes `TRADING_ENABLED`
 | Executor "conviction" (`src/exec/config.ts`, settings page) | More risk and leverage at 6 sigma and 5R. | Deleted. Nothing was reading it. |
 | Desk prompt | "Against-regime ideas need a stronger reason." | The regime favours neither side; the trade names its timeframe, horizon and level. |
 | Routine prompt | The long-term story "sets the lean"; against both stories skip, unless it is a crowded fade; a take had to be an overshoot; news could only kill a long. | A story counts only on its own horizon and never picks or vetoes a side. A take can go with or against a move. News can kill either side. |
+| Conjectures (`src/desk/conjecture.ts`) | Every trade goes against the crowd; no crowd, no trade. A resting order was cancelled when the crowd joined it. | The idea says with, against or none, and why. Code reads the crowd and refuses a stance that does not match. The order is cancelled when the crowd is no longer where the idea said. |
+| Crowd gate (`src/gates.ts`), for signal takes and setups | With the crowd passes; against it waits until the crowd breaks. | The same line, checked the same way. A take without it is a watch. |
+| On-chain summary (`src/intel/core/metrics.ts`) | Short-term holders selling at a loss is "capitulation". | It says they sell at a loss. |
 | Setup prompt | "A crowded side that is breaking is the trade." | No credit for going against the crowd, and no penalty. |
 
 ## Smaller size, on purpose
@@ -47,10 +50,11 @@ a trade at a range edge could use 10x and now stops at 3x. The desk's size steps
 | Where | Why |
 | --- | --- |
 | Account and firm limits, stop and order safety, data age and sources | Safety, not a market view. |
-| Crowd gate (`src/gates.ts`): a trade against the crowd waits until the crowd is breaking, one with the crowd passes | Asked for on 8 Dec. It treats longs and shorts alike, but "do not stand in front of a crowd" is a view. **The owner's call.** |
+| A setup with no crowd line, the owner's included: against a crowd it waits until the crowd breaks | The rule of 8 Dec, kept so the owner's setups work as they do now. Add `crowd` to a setup and the line decides instead. |
 | Desk score (`src/desk/confidence.ts`): 0 to 5, one point each for level, catalyst, higher timeframe, narrative and 3R; under 2 is refused | Same for both sides, but it prefers trades with the trend and with a stored narrative. Dropping one part alone tilts it further, so it stays whole. **The owner's call.** |
 | `trendSetups` in `src/config.ts`: only the 1d breakout is proposed | An on/off list that works both ways. It was picked from a replay, which is a view on what works. **The owner's call.** |
 | `docs/account-plan.md`: long-only once a cycle hold is open, no crypto short beside it | The owner's plan, in the owner's words. |
 | On-chain labels (`src/chain/signals.ts`), such as 3% weekly loss is "capitulation" | Labels on a page. A conjecture reads the raw series against its own past year, not the label. |
 | Macro tells (`src/macro.ts`) | They only count risk-off. They decide no trade, and the prompt now says that none on is no reason for a long. |
+| Goals (`src/goals`), with their dated BTC levels | The owner's plan. Its checks send alerts and open no trade. |
 | Narratives and theses | Dated inputs with sources. |

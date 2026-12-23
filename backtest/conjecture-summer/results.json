@@ -17,7 +17,7 @@
     "entry": 63760,
     "stop": 67000,
     "moves": 0,
-    "end": "cancelled: the crowd is now short, the same side as the trade"
+    "end": "cancelled: the crowd is short now; the idea was written against crowded longs"
    },
    {
     "plan": "B",
@@ -33,7 +33,7 @@
     "entry": 53693.26,
     "stop": 51000,
     "moves": 0,
-    "end": "cancelled: the crowd is now long, the same side as the trade"
+    "end": "cancelled: the crowd is long now; the idea was written against crowded shorts"
    },
    {
     "plan": "B",
@@ -72,7 +72,7 @@
     "entry": 53372.98,
     "stop": 51000,
     "moves": 0,
-    "end": "cancelled: the crowd is now long, the same side as the trade"
+    "end": "cancelled: the crowd is long now; the idea was written against crowded shorts"
    },
    {
     "plan": "B",
@@ -88,7 +88,7 @@
     "entry": 61680,
     "stop": 65000,
     "moves": 1,
-    "end": "cancelled: the crowd is now short, the same side as the trade"
+    "end": "cancelled: the crowd is short now; the idea was written against crowded longs"
    },
    {
     "plan": "B",
@@ -104,7 +104,7 @@
     "entry": 53160.27,
     "stop": 50000,
     "moves": 0,
-    "end": "cancelled: the crowd is now long, the same side as the trade"
+    "end": "cancelled: the crowd is long now; the idea was written against crowded shorts"
    },
    {
     "plan": "B",
@@ -193,7 +193,7 @@
     "entry": 62000,
     "stop": 64752,
     "moves": 0,
-    "end": "cancelled: the crowd is now short, the same side as the trade"
+    "end": "cancelled: the crowd is short now; the idea was written against crowded longs"
    },
    {
     "plan": "A",
@@ -209,7 +209,7 @@
     "entry": 63919,
     "stop": 61000,
     "moves": 0,
-    "end": "cancelled: the crowd is now long, the same side as the trade"
+    "end": "cancelled: the crowd is long now; the idea was written against crowded shorts"
    },
    {
     "plan": "A",
@@ -368,7 +368,7 @@
     "entry": 63760,
     "stop": 71000,
     "moves": 0,
-    "end": "cancelled: the crowd is now short, the same side as the trade"
+    "end": "cancelled: the crowd is short now; the idea was written against crowded longs"
    },
    {
     "plan": "B",
@@ -384,7 +384,7 @@
     "entry": 53693.26,
     "stop": 47000,
     "moves": 0,
-    "end": "cancelled: the crowd is now long, the same side as the trade"
+    "end": "cancelled: the crowd is long now; the idea was written against crowded shorts"
    },
    {
     "plan": "B",
@@ -434,7 +434,7 @@
     "entry": 62000,
     "stop": 68530,
     "moves": 0,
-    "end": "cancelled: the crowd is now short, the same side as the trade"
+    "end": "cancelled: the crowd is short now; the idea was written against crowded longs"
    },
    {
     "plan": "A",

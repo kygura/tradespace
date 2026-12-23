@@ -60,7 +60,7 @@ function propose(c: Catalog, tf: ConjectureTf, plan: "A" | "B"): { side: Side; j
   let last = "no on-chain level on that side";
   for (const z of near(c.mark, -s).filter((l) => l.id.startsWith("chain:"))) for (const k of near(plan === "B" ? z.px : conf.px, -s)) {
     const x = ConjectureSchema.parse({
-      thesis_id: "replay", coin: "BTC", side, timeframe: tf, horizon_h: HORIZON[tf], entry: plan === "B" ? "at_level" : "on_confirmation", not_priced_in: { fact: v[0], window_d: 7, reading: v[1], why: "stand-in rule for the model" },
+      thesis_id: "replay", coin: "BTC", side, timeframe: tf, horizon_h: HORIZON[tf], entry: plan === "B" ? "at_level" : "on_confirmation", crowd: { stance: "against", why: "stand-in rule for the model" }, not_priced_in: { fact: v[0], window_d: 7, reading: v[1], why: "stand-in rule for the model" },
       zone: { level: z.id }, confirm: { level: { kind: "price_vs_level", at: conf.id, op: long ? ">" : "<" }, flow: { kind: "oi_change", window_h: 4, op: "<=", pct: -1, price_dir: long ? "up" : "down" } }, kill: { at: k.id },
     });
     const j = judge(x, c);

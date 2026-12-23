@@ -34,8 +34,9 @@ His rule (8 Dec 2026): "We need to enforce deterministic action from determinist
 prompt." Every rule that decides state, take, watch, pass, a gate or size runs in code; the model writes reasons
 and judges inside the gates. Each is in one place:
 
-- The crowded-side gate (src/gates.ts `crowdGate`): a trade against the crowded side on the trapped-side map goes on
-  only while that side is breaking with sourced proof. With no map, a map older than `FORCED_MAX_AGE` (timeframe,
+- The crowd gate (src/gates.ts `crowdGate`): an idea says `crowd: {stance: with|against|none, why}`, and code lets it go
+  on when the trapped-side map shows the same, whichever it is. A take without the line is recorded as a watch. A setup
+  without it keeps the rule of 8 Dec: against a crowded side it waits until that side is breaking with sourced proof. With no map, a map older than `FORCED_MAX_AGE` (timeframe,
   default `2h`), one with no reading time, or a crowded side with no sourced reading, the crowd is unknown and that
   fails too. It runs on a setup before any decider (a hold by `code`, no wake), on a verdict at the ack (a take is
   recorded as a watch, `requested: "take"`, and listed in the ack's `downgraded`), and again when the desk tickets a
