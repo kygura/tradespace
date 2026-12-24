@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-24T15:43:00Z",
-  "source": "Range high swept, Dec 24 2026 15:45 UTC (tradespace events run). BTC traded 49,886 on Hyperliquid, over the Dec 22 high 49,593 and through the old short stop 49,700, then fell back to about 49,350. Pockets are estimated (perps tape 15:40 UTC, okx+binance, taker split): shorts 50,250 ($33M, 1W); longs 47,968 ($8M, 1D) and 45,317 ($35M, 1W). No sizes here: size from the active accounts profiles.",
+  "updatedAt": "2026-12-24T19:06:00Z",
+  "source": "Failed break confirmed, Dec 24 2026 19:06 UTC (tradespace events run). BTC reached 49,945 on Hyperliquid and the 18Z 1h bar closed 48,672, under 48,744, so the short is live on a retest. Pockets are estimated (perps tape 19:01 UTC, okx+binance, taker split): shorts 50,093 ($40M, 1W) and 50,397 ($18M, 1D); longs 47,968 ($21M, 1D) and 45,843 ($43M, 1W). No sizes here: size from the active accounts profiles.",
   "zones": [
     {
       "id": "btc-failed-break",
@@ -11,13 +11,13 @@
       "side": "short",
       "validUntil": "2026-12-30T20:00:00Z",
       "order": {
-        "entry": 49150,
-        "stop": 50450,
+        "entry": 49250,
+        "stop": 50550,
         "target": 46200
       },
-      "sweepOdds": "49,593 (Dec 22 high) was swept to 49,886 on Dec 24 15Z; the 50,250 est. short pocket ($33M, 1W) is unswept, 1.8% above price",
-      "overshoot": "past 50,250 it is a breakout, not a sweep",
-      "note": "Only after a 1h close back under 48,744. Stop past the 50,250 pocket. R:R 2.3 to 46,200, above the Dec 23 low 46,138. Cancel on a 1h close over 49,886. Replaces the 48,250 short, whose stop traded."
+      "sweepOdds": "49,593 (Dec 22 high) was swept to 49,945 on Dec 24 16Z; the est. short pockets at 50,093 ($40M, 1W) and 50,397 ($18M, 1D) are unswept, 3.1% and 3.8% above price",
+      "overshoot": "past 50,397 it is a breakout, not a sweep",
+      "note": "Live: the 18Z 1h bar closed 48,672, under 48,744. Entry past the measured short liquidations at 49,095-49,217, stop past the 50,397 pocket. R:R 2.3 to 46,200, above the Dec 23 low 46,138. Cancel on a 1h close over 49,886."
     },
     {
       "id": "btc-range-low",
