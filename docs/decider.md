@@ -41,6 +41,10 @@ and judges inside the gates. Each is in one place:
   fails too. It runs on a setup before any decider (a hold by `code`, no wake), on a verdict at the ack (a take is
   recorded as a watch, `requested: "take"`, and listed in the ack's `downgraded`), and again when the desk tickets a
   take ("not ticketed: code: ...").
+- A stop at a cluster (src/engine/checks.ts `clusterCheck`): an account on auto refuses a new entry whose stop sits at a
+  liquidation or stop cluster read now, unless the trade carries `stop_at_cluster: {at, why}` with `at` inside that
+  cluster; the why is recorded with the decision. Dry, approve and owner-approved entries get a warning. A missing or old
+  map refuses nothing.
 - The setup gates (src/desk/decider.ts `codeGate`, the rules below up to the take) run before every decider, rules,
   llm or external, so a model answer never meets a setup that failed one.
 - Sitting still is the default (src/principle.ts): one short text, word for word at the top of `prompts/routine.md`,

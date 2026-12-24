@@ -520,6 +520,24 @@ describe("upkeep of a live resting order", () => {
     expect(live.accounts[0]!.qty).toBeLessThanOrEqual(q0);
     expect(k.intents[1]!.stop).toBe(57_000);
   });
+  test("why its stop stays at a cluster goes with the order, and with the one that replaces it", async () => {
+    const k = await desk({ live: true });
+    await setMode(k.kv, NOW, "acc", "auto");
+    const c = { priceLo: 56_900, priceHi: 57_100, distancePct: 8, notionalUsd: 50e6 };
+    await k.kv.set("stops:latest", { coins: [], liq: [{ coin: "BTC", at: new Date(NOW).toISOString(), coverage: 0.5, positions: 9, trackedUsd: 1, long: c, biggestLong: c, short: null, biggestShort: null }] });
+    const bare = await k.submit();
+    expect(bare.accepted && bare.market).toContain("an account on auto refuses this entry");
+    const claim = { at: 57_000, why: "past this pocket the idea is wrong" };
+    const r = await k.submit({ ...LONG, stop_at_cluster: claim });
+    if (!r.accepted) throw new Error(r.refusals.join());
+    expect(r.market).toContain(claim.why);
+    expect(r.market).not.toContain("refuses");
+    await k.timing(r.setup.id, "armed");
+    await k.run();
+    k.at({ chain: chain(NOW, { realized: 59_000 }) });
+    await k.run();
+    expect(k.intents.map((x) => x.stopAtCluster)).toEqual([claim, claim]);
+  });
   test("an order that cannot be withdrawn is left with its stop, and nothing new goes out", async () => {
     const { k, id } = await rested({ live: true });
     k.at({ chain: chain(NOW, { realized: 59_000 }), cancelOk: false });

@@ -46,6 +46,8 @@ export const PRICE_MAX_AGE_MS = 10_000;
 export interface RunOptions {
   /** Read and evaluate only: no execute, no engine:log write, no proposal. */
   preview?: boolean;
+  /** With `preview`: judge it in the account's real mode, so what a send would refuse is refused here too. */
+  asSent?: boolean;
   /** Caps the stored mode: auto becomes approve; never raises a mode. */
   maxMode?: AccountMode;
 }
@@ -140,7 +142,7 @@ async function runInner(asIs: Intent, deps: RunDeps, opts: RunOptions, asked: nu
     }
     // A preview sends nothing, so it is judged as a dry run is: TRADING_ENABLED not true does not refuse it (the kill
     // switch still does), and a send of the same intent is refused by the real mode when it is made.
-    const d = evaluate(intent, opts.preview ? { ...snapshot, mode: "dry" } : snapshot, r.profile, now, peers);
+    const d = evaluate(intent, opts.preview && !opts.asSent ? { ...snapshot, mode: "dry" } : snapshot, r.profile, now, peers);
     if (!d.accepted) {
       out.push({ ...base, decision: d, rejected: d.reasons, ...(opts.preview ? { preview: true as const } : {}) });
       continue;

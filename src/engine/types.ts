@@ -1,6 +1,7 @@
 // The execution engine's contract. Pure data in, pure data out: no I/O, no env, no clock (callers pass `now`).
 // One Intent (what the agent wants: no dollar size) is sized and checked per account against that account's own
 // figures, firm rules and risk profile, and comes back as one Decision.
+import type { StopAtCluster } from "../gates.ts";
 import type { MarketRead } from "../market-read.ts";
 import type { Timeframe } from "../timeframe.ts";
 import type { Limits } from "../journal/limits.ts";
@@ -35,6 +36,10 @@ export interface Intent {
    * size then comes from the stop alone. Without it an intent with no target is refused. */
   exit?: "owner";
   reason: string;
+  /** Why the stop belongs at the cluster it sits at. Without it an account on auto refuses such an entry. */
+  stopAtCluster?: StopAtCluster;
+  /** The owner approved this send by hand (set by approve.ts alone): a stop at a cluster is then a warning. */
+  ownerApproved?: true;
   setup?: string;
   /** A read sizing the trade down (0..1); it only ever shrinks the risk. */
   riskScale?: number;

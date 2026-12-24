@@ -1,3 +1,7 @@
+import { clusterArg, ladderIntent } from "../src/core/ladder.ts";
+import { parseLadderInput } from "../src/core/risk.ts";
+import { newSetup, updateSetup } from "../src/desk/inbox.ts";
+import { openIn } from "../src/desk/inbox-run.ts";
 import { describe, expect, test } from "bun:test";
 import { breakevenStore, planForPosition, runBreakevens } from "../src/desk/breakeven.ts";
 import type { AccountState } from "../src/desk/types.ts";
@@ -107,15 +111,60 @@ describe("day protection against the clusters", () => {
 });
 
 describe("the other actions", () => {
-  test("an entry is told where its stop and entry sit; it is never refused for it", () => {
-    const at = (r: MarketRead | undefined) => clusterCheck({ intent: { coin: "ETH", side: "long", orderType: "limit", entry: 3_000, stop: 2_945, targets: [], reason: "", market: { atr1h: 20, read: r } } } as unknown as CheckCtx);
-    expect(at(undefined)).toMatchObject({ ok: true });
-    expect(at(read([[2_800, 2_810]])).note).toBeUndefined();
-    const hit = at(read([[2_940, 2_950]]));
-    expect(hit.ok).toBe(true);
-    expect(hit.note).toContain("clear of it is under 2938");
-    expect(at(read([[2_995, 3_005]])).note).toContain("the entry 3000 sits at");
-    expect(at({ ...read([]), gaps: ["no resting-stop map"] }).note).toBe("not known: no resting-stop map");
+  const why = "the sweep of this pocket is the trade";
+  const judge = (r: MarketRead | undefined, mode = "dry", o: object = {}) => clusterCheck({ account: { mode }, intent: { coin: "ETH", side: "long", orderType: "limit", entry: 3_000, stop: 2_945, targets: [], reason: "", market: { atr1h: 20, read: r }, ...o } } as unknown as CheckCtx);
+
+  test("an entry is told where its stop and entry sit; dry and approve accounts are only warned", () => {
+    expect(judge(undefined)).toMatchObject({ ok: true });
+    expect(judge(read([[2_800, 2_810]])).note).toBeUndefined();
+    for (const mode of ["dry", "approve"]) {
+      const hit = judge(read([[2_940, 2_950]]), mode);
+      expect(hit.ok).toBe(true);
+      expect(hit.note).toContain("clear of it is under 2938");
+      expect(hit.note).toContain("an account on auto refuses");
+    }
+    expect(judge({ ...read([]), gaps: ["no resting-stop map"] }).note).toBe("not known: no resting-stop map");
+  });
+
+  test("auto refuses a stop at a cluster, names it and the clear price; an entry there or a missing map never refuses", () => {
+    const hit = judge(read([[2_940, 2_950]]), "auto");
+    expect(hit.ok).toBe(false);
+    expect(hit.detail).toContain(read([[2_940, 2_950]]).zones.long[0]!.name);
+    expect(hit.detail).toContain("clear of it is under 2938");
+    const entry = judge(read([[2_995, 3_005]]), "auto");
+    expect([entry.ok, entry.note]).toEqual([true, expect.stringContaining("the entry 3000 sits at")]);
+    expect(judge(undefined, "auto").ok).toBe(true);
+    expect(judge({ ...read([]), gaps: ["the watch has no map of it"] }, "auto").ok).toBe(true);
+    expect(judge(read([[2_940, 2_950]]), "auto", { ownerApproved: true })).toMatchObject({ ok: true, note: expect.stringContaining("clear of it is") });
+  });
+
+  test("a stated reason for that cluster lifts the refusal and is recorded; ordinary reason text or another cluster does not", () => {
+    const at = (o: object) => judge(read([[2_940, 2_950], [2_800, 2_810]]), "auto", o);
+    const kept = at({ stopAtCluster: { at: 2_942, why } });
+    expect(kept.ok).toBe(true);
+    expect(kept.detail).toContain(why);
+    expect(kept.note).toContain(why);
+    expect(at({ reason: `stop at the cluster 2940-2950 because ${why}` }).ok).toBe(false);
+    const other = at({ stopAtCluster: { at: 2_805, why } });
+    expect(other.ok).toBe(false);
+    expect(other.detail).toContain("names 2805, which is not in that cluster");
+  });
+
+  test("a ladder and a setup carry the reason to the engine; a new stop on a setup drops it", () => {
+    const body = { symbol: "ETH", side: "long", range_low: 3_000, range_high: 3_000, orders: 1, risk_pct: 0.5, stop: 2_945, leverage: 2, reason: "r" };
+    const market = { mid: 3_010, szDecimals: 3, atr1h: 20, blackout: null };
+    const claim = { at: 2_942, why };
+    expect(ladderIntent(parseLadderInput(body), market, undefined, clusterArg(claim)).stopAtCluster).toEqual(claim);
+    expect(ladderIntent(parseLadderInput(body), market, undefined, clusterArg(undefined)).stopAtCluster).toBeUndefined();
+    for (const bad of [{ at: 2_942 }, { at: 2_942, why: "short" }, "yes", true]) expect(() => clusterArg(bad)).toThrow("stop_at_cluster");
+
+    const s = newSetup({ coin: "ETH", side: "long", entries: [3_000], stop: 2_945, targets: [3_200], rationale: "r", stop_at_cluster: claim }, { now: NOW, by: "t", taken: new Set() });
+    expect(openIn(s, null, "t", NOW).stopAtCluster).toEqual(claim);
+    const edit = (x: object) => updateSetup(s, { id: s.id, ...x }, { now: NOW, by: "t" }).stopAtCluster ?? null;
+    expect(edit({ targets: [3_300] })).toEqual(claim);
+    expect(edit({ stop: 2_940 })).toBeNull();
+    expect(edit({ stop: 2_940, stop_at_cluster: claim })).toEqual(claim);
+    expect(edit({ stop_at_cluster: null })).toBeNull();
   });
 
   test("a breakeven at a cluster goes past it, or waits and is said once", async () => {

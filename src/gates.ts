@@ -38,6 +38,11 @@ export type Stance = (typeof STANCES)[number];
 export const CrowdClaimSchema = z.object({ stance: z.enum(STANCES), why: z.string().trim().min(10).max(300).regex(/^[^\r\n]*$/, "one line") }).strict();
 export type CrowdClaim = z.output<typeof CrowdClaimSchema>;
 
+/** Why a trade's stop belongs at a cluster: `at` is a price inside that cluster, checked against the clusters read when the
+ * trade goes in (stopAtCluster in market-read.ts). Apart from the general reason, so ordinary reason text never counts. */
+export const StopAtClusterSchema = z.object({ at: z.number().finite().positive(), why: z.string().trim().min(10).max(300).regex(/^[^\r\n]*$/, "one line") }).strict();
+export type StopAtCluster = z.output<typeof StopAtClusterSchema>;
+
 /** The stance of a trade, by code's reading. */
 export const stanceOf = (c: Pick<CrowdRead, "crowdSide" | "against">): Stance => (c.crowdSide === "none" ? "none" : c.against ? "against" : "with");
 /** The crowd as code read it, in words. */

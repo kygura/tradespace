@@ -27,7 +27,7 @@ import { ConsensusSchema } from "../verdicts/record.ts";
 import type { SetupTiming, TimingView } from "./timing.ts";
 import type { Room, Side } from "./types.ts";
 import { capInbox, changeInbox, emptyInbox, INBOX_KEY, INBOX_MAX, INBOX_STATE_KEY, LIVE_STATES, readInbox, readInboxIfMoved, SETUP_STATES, SetupError, type SetupState } from "./inbox-store.ts";
-import { consensusBacked, crowdGate, CrowdClaimSchema, crowdRead, FORCED_MAX_AGE_DEFAULT_MIN, type CrowdClaim, type CrowdRead } from "../gates.ts";
+import { consensusBacked, crowdGate, CrowdClaimSchema, crowdRead, FORCED_MAX_AGE_DEFAULT_MIN, StopAtClusterSchema, type CrowdClaim, type CrowdRead, type StopAtCluster } from "../gates.ts";
 import type { ForcedFlow } from "../watch/forced.ts";
 import { checkLines, type Unbacked } from "../numbers-check.ts";
 import { edgeOf, nearestRung } from "./edge.ts";
@@ -156,6 +156,8 @@ export interface ManualSetup {
   timingState?: TimingView | null;
   /** With the crowd, against it or no crowd, and why, as the submitter wrote it. Checked at the trigger (src/gates.ts). */
   crowdClaim?: CrowdClaim | null;
+  /** Why the stop belongs at the cluster it sits at, as the submitter wrote it. It speaks for this stop only. */
+  stopAtCluster?: StopAtCluster | null;
   /** Set on a trade the model started (src/desk/conjecture.ts); absent on the owner's own setups. */
   conjecture?: Conjecture | null;
   /** The setups it replaced when it was submitted (supersede below). */
@@ -231,6 +233,8 @@ export const SubmitSchema = z
     timing: timingSchema.optional(),
     /** Where the trade stands to the crowd, and why. Left out: against a crowd it waits until the crowd breaks. */
     crowd: CrowdClaimSchema.optional(),
+    /** Why the stop belongs at the cluster it sits at: without it an account on auto refuses the entry. */
+    stop_at_cluster: StopAtClusterSchema.optional(),
     expires_in_hours: z.number().positive().max(24 * 30).optional(),
     max_risk_pct: z.number().positive().max(10).optional(),
     min_rr: z.number().positive().max(20).optional(),
@@ -270,6 +274,7 @@ export const UpdateSchema = z
     thesis_id: z.union([thesisId, z.null()]).optional(),
     timing: z.union([timingSchema, z.null()]).optional(),
     crowd: z.union([CrowdClaimSchema, z.null()]).optional(),
+    stop_at_cluster: z.union([StopAtClusterSchema, z.null()]).optional(),
     expires_in_hours: z.number().positive().max(24 * 30).optional(),
     max_risk_pct: z.union([z.number().positive().max(10), z.null()]).optional(),
     min_rr: z.union([z.number().positive().max(20), z.null()]).optional(),
@@ -403,6 +408,7 @@ export function newSetup(raw: unknown, o: { now: number; by: string; key?: strin
     timing: x.timing ? { checks: x.timing.checks, forced: x.timing.forced } : null,
     timingState: null,
     crowdClaim: x.crowd ?? null,
+    ...(x.stop_at_cluster ? { stopAtCluster: x.stop_at_cluster } : {}),
     replaces: x.replaces,
     replacedBy: null,
   };
@@ -486,6 +492,8 @@ export function updateSetup(s: ManualSetup, raw: unknown, o: { now: number; by: 
     ...(x.thesis_id !== undefined ? { thesisId: x.thesis_id } : {}),
     ...(x.timing !== undefined ? { timing: x.timing ? { checks: x.timing.checks, forced: x.timing.forced } : null } : {}),
     ...(x.crowd !== undefined ? { crowdClaim: x.crowd } : {}),
+    // It was written for the old stop.
+    ...(x.stop_at_cluster !== undefined ? { stopAtCluster: x.stop_at_cluster } : ok.stop !== s.stop && s.stopAtCluster ? { stopAtCluster: null } : {}),
     // A new thesis or trigger is read again from scratch (it may lift a stale state).
     ...(x.thesis_id !== undefined || x.timing !== undefined ? { timingState: null } : {}),
   };

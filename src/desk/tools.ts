@@ -3,6 +3,7 @@
 // the entry quality read (level anchoring, anti-chase, confidence rung), breakeven sanity, the event blackout, the
 // duplicate-ticket skip, margin reclaim. The sizing, the checks and the sending are the engine's (src/engine/run.ts, via
 // ctx.engine): one Intent, every account it names (default every active one), each sized on its own figures.
+import type { StopAtCluster } from "../gates.ts";
 import { clearOf, edgeOf, marketLine, zoneAt, type MarketRead } from "../market-read.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -152,7 +153,7 @@ const line = (a: DeskAccount, res: BrokerResult) => `${a.id}: ${res.status} ${re
 export type OpenOrigin = "setup" | "conjecture";
 const mayOpen = (x: Pick<OpenIn, "origin">) => x.origin === "setup" || x.origin === "conjecture";
 
-export interface OpenIn { /** what the trade rests on; absent: a raw signal or the model's own idea, held to dry */ origin?: OpenOrigin; coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; /** no take-profit on purpose (engine Intent.exit) */ exit?: "owner"; /** filled with each account's outcome, for a caller that acts on it */ outcomes?: AccountOutcome[]; reason: string; setup?: string; /** the chart the setup is read and its stop drawn on: the stop is measured against its ATR; absent: the 1h ATR */ timeframe?: Timeframe; expiryMin?: number; /** when a resting entry is withdrawn, ms (engine Intent.restUntil) */ restUntil?: number; accounts?: string[]; trigger?: string; invalidation?: string; /** for the setups log and its grading */ setupType?: string; horizonH?: number; ladder?: { price: number; qtyFrac: number }[]; riskScale?: number; /** the level the limit waits at, when the setup waits for one */ level?: number; /** a limit at the current price: `entry` is not used */ atPrice?: boolean; breakevenAt?: number; mode?: "level" | "chase"; /** a chase re-price: skips the level anchoring */ chaseOf?: string; /** a chase re-price: folded into its order ids so it is not mistaken for a repeat of the withdrawn order */ idSalt?: string; /** filled with the ids of the tickets sent */ sentIds?: string[]; /** filled with every own order a Propr account took, for a chase to withdraw by id */ sentOrders?: Array<{ accountId: string; orderIds: string[] }>; /** a cap on the risk per account (a setup's own maxRiskPct): the engine only ever sizes under it */ riskCap?: { pct?: number; usd?: number }; /** holds every account's stored mode to this (auto becomes approve): the inbox's "auto without a fresh read" */ maxMode?: AccountMode }
+export interface OpenIn { /** what the trade rests on; absent: a raw signal or the model's own idea, held to dry */ origin?: OpenOrigin; coin: string; side: Side; orderType: "limit" | "market"; entry?: number; stop: number; targets: number[]; /** no take-profit on purpose (engine Intent.exit) */ exit?: "owner"; /** filled with each account's outcome, for a caller that acts on it */ outcomes?: AccountOutcome[]; reason: string; /** why the stop belongs at the cluster it sits at (engine Intent.stopAtCluster) */ stopAtCluster?: StopAtCluster; setup?: string; /** the chart the setup is read and its stop drawn on: the stop is measured against its ATR; absent: the 1h ATR */ timeframe?: Timeframe; expiryMin?: number; /** when a resting entry is withdrawn, ms (engine Intent.restUntil) */ restUntil?: number; accounts?: string[]; trigger?: string; invalidation?: string; /** for the setups log and its grading */ setupType?: string; horizonH?: number; ladder?: { price: number; qtyFrac: number }[]; riskScale?: number; /** the level the limit waits at, when the setup waits for one */ level?: number; /** a limit at the current price: `entry` is not used */ atPrice?: boolean; breakevenAt?: number; mode?: "level" | "chase"; /** a chase re-price: skips the level anchoring */ chaseOf?: string; /** a chase re-price: folded into its order ids so it is not mistaken for a repeat of the withdrawn order */ idSalt?: string; /** filled with the ids of the tickets sent */ sentIds?: string[]; /** filled with every own order a Propr account took, for a chase to withdraw by id */ sentOrders?: Array<{ accountId: string; orderIds: string[] }>; /** a cap on the risk per account (a setup's own maxRiskPct): the engine only ever sizes under it */ riskCap?: { pct?: number; usd?: number }; /** holds every account's stored mode to this (auto becomes approve): the inbox's "auto without a fresh read" */ maxMode?: AccountMode }
 
 const SENT = new Set(["placed", "ticketed", "proposed"]);
 
@@ -223,7 +224,7 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   const intentFor = (accounts: string[], rung: { rung: number; steps: string[] } | null, scale: number | undefined): EngineIntent => ({
     coin, side: x.side, orderType,
     ...(x.ladder?.length ? { ladder: x.ladder.map((l) => ({ price: l.price, weight: l.qtyFrac })) } : orderType === "limit" ? { entry } : {}),
-    stop: x.stop, targets: x.targets, ...(x.exit ? { exit: x.exit } : {}), reason: x.reason, ...(x.setup ? { setup: x.setup } : {}), ...(x.timeframe ? { timeframe: x.timeframe } : {}), ...(x.setupType ? { setupType: x.setupType } : {}), ...(x.horizonH ? { horizonH: x.horizonH } : {}),
+    stop: x.stop, targets: x.targets, ...(x.exit ? { exit: x.exit } : {}), reason: x.reason, ...(x.stopAtCluster ? { stopAtCluster: x.stopAtCluster } : {}), ...(x.setup ? { setup: x.setup } : {}), ...(x.timeframe ? { timeframe: x.timeframe } : {}), ...(x.setupType ? { setupType: x.setupType } : {}), ...(x.horizonH ? { horizonH: x.horizonH } : {}),
     accounts, expiryMin: ttl, ...(x.restUntil ? { restUntil: x.restUntil } : {}),
     trigger: x.trigger ?? x.reason, invalidation: x.invalidation ?? `${x.side === "long" ? "a trade below" : "a trade above"} the stop ${x.stop}`,
     ...(scale != null && scale < 1 ? { riskScale: scale } : {}),
@@ -258,8 +259,9 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
     const intent = intentFor(g.ids, g.rung, g.scale);
     firstIntent ??= intent;
     // Margin reclaim: a higher-rung entry cut by free margin first withdraws the unconfirmed tickets that rank below it.
+    // Judged as sent, so nothing is withdrawn for an entry its account would refuse.
     if (g.rung && !ctx.dry) {
-      const look = await ctx.engine(intent, { preview: true, ...(x.maxMode ? { maxMode: x.maxMode } : {}) }).catch(() => [] as AccountOutcome[]);
+      const look = await ctx.engine(intent, { preview: true, asSent: true, ...(x.maxMode ? { maxMode: x.maxMode } : {}) }).catch(() => [] as AccountOutcome[]);
       for (const o of look) {
         const need = marginNeed(o);
         const s = states.find((y) => y.accountId === o.accountId);
@@ -291,7 +293,7 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   if (chase && sent) {
     const c = ctx.chaseCfg!;
     if (ctx.dry || !ctx.chases) out.push(`chase: limit at the touch ${entry}; live, it would re-price every poll until filled, ${c.maxPct}% from here or ${c.maxMin}m (dry: not re-priced)`);
-    else ctx.chases.add({ id: sentIds[0] ?? `chase-${coin}-${now}`, coin, side: x.side, stop: x.stop, targets: x.targets, reason: x.reason, ...(x.origin ? { origin: x.origin } : {}), ...(x.timeframe ? { timeframe: x.timeframe } : {}), firstPx: entry, startedAt: now, ticketIds: sentIds, px: entry, ...(sentOrders.length ? { orders: sentOrders } : {}) });
+    else ctx.chases.add({ id: sentIds[0] ?? `chase-${coin}-${now}`, coin, side: x.side, stop: x.stop, targets: x.targets, reason: x.reason, ...(x.stopAtCluster ? { stopAtCluster: x.stopAtCluster } : {}), ...(x.origin ? { origin: x.origin } : {}), ...(x.timeframe ? { timeframe: x.timeframe } : {}), firstPx: entry, startedAt: now, ticketIds: sentIds, px: entry, ...(sentOrders.length ? { orders: sentOrders } : {}) });
   }
   ctx.journal(`PROPOSE ${x.side} ${coin} ${orderType} ${r(entry)} stop ${x.stop} tp ${x.targets.join("/")}: ${out.join(" || ")}`);
   await flush();

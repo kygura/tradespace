@@ -11,6 +11,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { roundPx } from "../exec/guards.ts";
 import { ENTRY_THROUGH_MID_PCT, throughMidPct } from "../engine/checks.ts";
+import type { StopAtCluster } from "../gates.ts";
 import type { AccountState, Intent, Side } from "./types.ts";
 import type { Timeframe } from "../timeframe.ts";
 
@@ -44,7 +45,7 @@ export function chaseEntry(side: Side, mid: number, slipPct: number, szDecimals:
 
 export interface ChaseJob { id: string;
   /** How many times it has been re-priced: each re-price's orders carry it in their ids (Intent.idSalt). */
-  n?: number; coin: string; side: Side; stop: number; targets: number[]; reason: string; /** the chart the stop is drawn on, for each re-price's stop check */ timeframe?: Timeframe; /** what the first entry rested on (OpenIn.origin): a re-price goes out on the same */ origin?: "setup" | "conjecture"; firstPx: number; startedAt: number; ticketIds: string[]; px: number;
+  n?: number; coin: string; side: Side; stop: number; targets: number[]; reason: string; /** why the stop belongs at its cluster, for each re-price */ stopAtCluster?: StopAtCluster; /** the chart the stop is drawn on, for each re-price's stop check */ timeframe?: Timeframe; /** what the first entry rested on (OpenIn.origin): a re-price goes out on the same */ origin?: "setup" | "conjecture"; firstPx: number; startedAt: number; ticketIds: string[]; px: number;
   /** A Propr account's own orders for this chase (entry first), by desk account id. */
   orders?: Array<{ accountId: string; orderIds: string[] }> }
 export interface ChaseStore { all(): ChaseJob[]; add(j: ChaseJob): void; remove(id: string): void }

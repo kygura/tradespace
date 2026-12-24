@@ -501,6 +501,7 @@ const BARE_TOOLS: Tool[] = [
         leverage: num("Most leverage the ladder may use if every order fills (and the setting on Propr)."),
         accounts: strs("Desk account ids to run on, such as propr-nung1btt. Leave out for every active account."),
         dry_run: { type: "boolean", description: "Default true: a preview, nothing sent. False runs each account's stored mode." },
+        stop_at_cluster: { type: "object", properties: { at: num("A price inside that cluster."), why: str("Why the stop belongs there: one line, 10 to 300 characters.") }, required: ["at", "why"], additionalProperties: false, description: "Only when the stop sits at a liquidation or stop cluster on purpose (the preview names it). Without it an account on auto refuses the ladder." },
         reason: str("The thesis: why this zone, why now. Required; it goes into the journal's trade review."),
       },
       ["symbol", "side", "range_low", "range_high", "orders", "stop", "leverage", "reason"],

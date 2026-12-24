@@ -30,6 +30,18 @@ Read each named setup with `GET /api/v1/inbox/<id>` (all live: `GET /api/v1/inbo
 
 `POST /api/v1/inbox`, a setup of your own that waits for a level: `coin`, `side`, `entries`, `stop`, `targets`, `timeframe` (15m, 1h, 4h, 1d, 1w), `accounts`, `rationale`, `invalidation`, `thesis_id`, and `timing` `{"checks":[<thesis check objects>],"forced":true}` when it should wait for the trapped side to break. It is logged, not armed: the owner arms it. The stop must clear one ATR of `timeframe`. On a 400 naming `timeframe` as unknown, send once more without it.
 
+## A stop at a cluster
+
+An account on auto refuses a new entry whose stop sits at a liquidation or stop cluster; the refusal names the cluster and the clear price. The normal answer is to move the stop past it. When the idea needs the stop there, say why in `stop_at_cluster`, on a setup, a conjecture or a ladder:
+
+```json
+{"stop_at_cluster":{"at":<a price inside that cluster>,"why":"<one line, 10 to 300 characters>"}}
+```
+
+- Code reads the clusters again when the trade goes in: `at` must be inside the cluster the stop sits at then. The `rationale` doesn't count.
+- Leave it out when no preview or answer named a cluster. A new `stop` on a setup drops it.
+- Dry and approve accounts get a warning. A missing or old map, or an entry at a cluster, refuses nothing.
+
 ## Conjectures
 
 BTC or ETH only, at most one per batch. It needs an open ledger thesis on the coin whose stance is the trade's side; without one, write none. Four parts that belong to the same move:
