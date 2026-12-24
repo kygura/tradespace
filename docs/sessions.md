@@ -142,7 +142,7 @@ No threshold or score changed: the triggers, the scan's scoring and the sizing m
   waiting out the 60-minute gap; session items are not queued in quiet hours. `radar/config.json`
   `{"wake": {"windows": {"sessions": [...], "events": ["high"], "graceMin": 10}}}` changes the set without a deploy.
   That is about two session wakes per weekday, one on Sunday evening, and two per high release.
-- **The routine** (`prompts/routine.md`, "Volatility windows"): reads `GET /api/v1/windows` (`windows_read`) once per
+- **The routine** (`prompts/routine.md`, "Read" and "Check"): reads `GET /api/v1/windows` (`windows_read`) once per
   run, opens its summary with where the clock is, and treats a blackout as information, positioning before and after a
   priced-in release.
 - **The research layer**: the desk note's context carries `windows` (`src/research/context.ts`), and the intel

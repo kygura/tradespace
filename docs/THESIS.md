@@ -202,7 +202,7 @@ the row's review-by date). Nothing of the old code was removed: the page and its
 
 ## Research routine
 
-`prompts/routine.md`, section "Theses: the ledger, every run": read the open theses before acting, research what
+`prompts/routine.md` ("Read", "Write") and `prompts/routine/api.md` ("Thesis"): read the open theses before acting, research what
 changed since the head revision, submit at most one revision per subject per run with cited URLs and a checkable
 invalidation, through the agent API at `https://tradespace-projects-8bb1.vercel.app` with `AGENT_KEY`. How the
 routine gets the key, and why there is one: docs/routine.md, "The key".

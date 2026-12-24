@@ -333,7 +333,7 @@ repo (FRED WSHOBL, RPONTSYD) and spot BTC ETF flows (bitcoin-data.com, fetched t
   15 minutes. No change, no message; a source going missing is not a flip. `bun run goals show five-year` prints it.
 - The routine that reviews the queue cross-checks a `gate_change` with what the code can't read keylessly: the Fed
   funds futures curve, global M2 and a second source for ETF flows, and reviews due goal nodes against live data
-  (`prompts/routine.md`, desk events 5 to 7).
+  (`prompts/routine/events.md`, `gate_change`, `goal_check` and `goal_review`).
 - Thresholds and phase rules live in `MACRO.gate`, changed only in a commit.
 - Where the scorer differs from the table above: the Fed path uses the next FOMC's hike odds (Polymarket) and the 2-year
   yield under the funds floor as "cuts priced", since no keyless source gives the futures curve; condition 5 uses the

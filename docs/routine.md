@@ -48,22 +48,21 @@ that the context is dropped first, then everything but the header.
 
 ## The routine
 
-Created on claude.ai as **tradespace events**, id `trig_01XYmgZ4MZWToa4JgpNrBtFn`. Two things start it: the Fly
-watcher's API fire on the signal queue (its own signals and every desk event) and the desk's Ask button. It has no schedule. Each run starts a fresh
+On claude.ai as **tradespace execution**, id `trig_01J6McQ4byakKC4gqy8p5QmP` (it replaced "tradespace events",
+`trig_01XYmgZ4MZWToa4JgpNrBtFn`, which is deleted; elsewhere in these docs "tradespace events" means this routine). Two things start it: the
+watch's API fire on the signal queue (its own signals and every desk event) and the desk's Ask button. It has no schedule. Each run starts a fresh
 cloud session, weighs the signals against the narratives, and its end summary goes to the owner's phone as a push.
-It then hands the summary to the **tradespace duet relay** routine (`trig_01NAHi1ytPbwvkB7Yce87KGz`) with
-`fire_trigger`, which posts it on Claude Duet in English. Duet is the post archive, not a phone push
-(docs/radar-watch.md, "One push per event").
+The hand-off of each summary to Claude Duet was removed on Dec 24 2026.
 
-Both routines keep their instructions in this repo: the events routine's stored prompt is only "Read prompts/routine.md
-and follow it", and the relay reads `prompts/duet-relay.md`. Edit the files, not the routines. The old scheduled Duet
+Its instructions are in this repo: the stored prompt loads the API key, then reads `prompts/routine.md`, which opens
+`prompts/routine/*.md` when a batch needs them. Edit the files, not the routine. The old scheduled Duet
 radar (`trig_01RwAKjQis6KFE1tkRg14Xt9`) is deleted: setups under the score bar
 reach the routine as low `idea_below_bar` items (and the Today page), and the watch's breadth items through the same queue.
 
 Fire URL:
 
 ```
-https://api.anthropic.com/v1/claude_code/routines/trig_01XYmgZ4MZWToa4JgpNrBtFn/fire
+https://api.anthropic.com/v1/claude_code/routines/trig_01J6McQ4byakKC4gqy8p5QmP/fire
 ```
 
 ## The key
@@ -86,7 +85,7 @@ it, so nothing has to be read from Vercel. Until then the routine falls back to 
 Three steps happen in the claude.ai web UI, because the API trigger and its token cannot be managed from the CLI or
 from a cloud session:
 
-1. Open claude.ai/code/routines, edit **tradespace events**, and under Advanced settings add the repository
+1. Open claude.ai/code/routines, edit **tradespace execution**, and under Advanced settings add the repository
    `kygura/tradespace` (cloned from its default branch at the start of every run).
 2. In the Trigger row, click **+**, choose **API**, and click **Generate token**. The token is shown once.
    Regenerating it revokes the old one; deleting it removes the API trigger.
@@ -146,8 +145,8 @@ ideas twice.
 
 ## Routine prompt
 
-The stored prompt only says to read [`prompts/routine.md`](../prompts/routine.md) and follow it, so that file is the
-one copy. The fire payload arrives as a `<routine-fire-payload>` block labeled untrusted; prompts/routine.md tells
+The stored prompt loads the key, then says to read [`prompts/routine.md`](../prompts/routine.md) and follow it, so that
+file and its references in `prompts/routine/` are the one copy. The fire payload arrives as a `<routine-fire-payload>` block labeled untrusted; prompts/routine.md tells
 the watcher's runs and the Ask button's apart by it.
 
 ## Limits

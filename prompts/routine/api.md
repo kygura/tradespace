@@ -1,0 +1,80 @@
+# API bodies, limits and refusals
+
+Reference for `prompts/routine.md`. Every call sends `Authorization: Bearer $KEY`; every write also sends `Content-Type: application/json`:
+
+```bash
+curl -sS -X POST "$BASE/api/v1/<route>" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '<body>'
+```
+
+Unknown fields are refused. No body takes a confidence, probability or size.
+
+## Ack and verdicts: `POST /api/v1/signals/ack`
+
+```json
+{"ids":["<id>"],"verdicts":{"<id>":{"verdict":"take","side":"long","kill":2900,"target":3200,"reason":"<one line: the cause and why>","consensus":{"side":"short","evidence":"<one line: funding, L/S, OI build, narrative>"},"against_consensus":true,"crowd":{"stance":"against","why":"<one line>"},"timeframe":"4h"}}}
+```
+
+- `verdict`: take, watch, pass. `side`: long, short; on a pass, the side the signal set up.
+- `kill`: a price, required for take and watch. `target`: beyond the mark on the trade's side, required for a take to stand.
+- `reason`: one line, at most 200 characters.
+- `consensus`: `side` long, short or none; `evidence` one line, at most 200 characters. `against_consensus` must agree with it. Send both on every take and watch.
+- `crowd`: `stance` with, against or none; `why` one line, 10 to 300 characters. Send it on every take and watch; a take without it does not stand.
+- `timeframe`: 15m, 1h, 4h, 1d or 1w, the chart the kill is drawn on, normally 4h. The desk refuses a stop inside one ATR of it, and uses the 1h ATR when it is left out.
+
+Answers:
+
+- 200: acked. `verdicts.recorded`; `verdicts.already` (the first verdict on an id is kept); `downgraded` lists takes recorded as a watch, with the reason: no target, no `crowd`, a stance that differs from code's reading, a trapped-side map missing or older than 2h, a second take on the same coin and side within 24h, or a coin cooling down. Report a downgrade on that coin's line.
+- 422 `verdict_refused`: nothing was acked. `errors` names each id. Kill on the wrong side of the mark: correct it once from the 4H structure or make it a watch. "not in the signal queue": copy the id exactly. "no live mark": wait a minute and send once more.
+- 400: the message names the field; fix it once. If it names `timeframe` or `crowd` as unknown, the server is older: send once more without it.
+- Any other failure: one summary line, no loop.
+
+`GET /api/v1/signals?limit=200` lists reviewed signals with their `verdict`. `GET /api/v1/setups?limit=20` is the desk's setups log.
+
+## Thesis: `POST /api/v1/thesis/asset/<COIN>/revise`
+
+```json
+{"stance":"long","summary":"<the whole view after this revision>","reason":"<what changed since rev N and why>","addClaims":[{"kind":"invalidation","text":"ETH holds under 2000 for 4h","check":{"kind":"price_held","asset":"ETH","op":"<","level":2000,"window_h":4}}],"retireClaimIds":["<live id>"],"evidence":[{"claimRef":null,"polarity":"confirms","source":{"url":"https://...","title":"...","ts":"<ISO time of the source>"},"note":"<one line>"}]}
+```
+
+- Read first: `thesis.status`, the head `summary` and `stance`, each live claim's `id`, `check`, `status` and `lastValue`, and the evidence already cited. Research only what changed since the head's `at`.
+- `stance`: long, short, neutral. Claim `kind`: claim, invalidation. `polarity`: confirms, contradicts, neutral. `claimRef`: a live claim id, an index into `addClaims`, or null. `source.ts`: ISO time with offset, or null.
+- At least one live `invalidation` must remain. Its check is TRUE when the thesis is wrong, with numbers from this run.
+- Checks:
+  - `price_vs_level` {asset, op, level}
+  - `price_held` {asset, op, level, window_h}: every closed 1h bar
+  - `funding_sign` {asset, sign: positive|negative}
+  - `oi_change` {asset, window_h, op, pct, price_dir?: up|down}
+  - `vs_btc` {asset, window_h, op, pct}: % move minus BTC's, in points
+  - `liquidations` {asset, side, window_h, op, usd}: OKX, up to 24h
+  - `metric_threshold` {series, op, value}: a watch series such as `funding_apr:ETH` or `z_1h:ETH`
+  - `funding_z` and `event_exists` are accepted but read unknown. `unknown` only for a claim no check can express, never for the invalidation you rely on.
+- Don't send `author` or `observed`.
+- 200 or 201: stored. 400: `field` names the problem; fix it once. 422 `code`: `no_invalidation`, `retire_not_live` (re-read), `bad_claim_ref`. 409 `conflict`: re-read and retry once. Anything else, or a second failure: report it.
+
+## Frames: `PUT /api/v1/frames/htf` and `PUT /api/v1/frames/ltf`
+
+```json
+{"markdown":"<the whole document>","reason":"<one line: what changed>"}
+```
+
+HTF covers 1d and 4h: the week's bias, key levels, what flips it. LTF covers 1h and 15m: today's plan and the setups being worked. You are their only writer.
+
+- The whole document, not a diff, at most 8000 characters, both sides. Sections: `## Bias`, `## Levels`, `## Plan` (long and short, each with zone, trigger, stop and target, or why there is none), `## Flips it`.
+- `## Levels` is required and must be a table with at least one level, or the write is refused. Name coins as columns (`| Level | BTC | ETH | What happens |`) or in a `coin` column, one row per level. A range like `88,000-89,000` is a zone.
+- One bias line per coin you trade: `BTC: BIAS short below 92,000` (long, short or flat). A line with no coin applies to every coin without its own.
+- Code reads both: entries must sit at one of these levels or a real 4h or daily swing, a chase only goes with the coin's BIAS, and the desk wakes when price nears a level.
+- HTF: read the newest Glassnode report first, from `sources` or the newest file in `glassnode-reports/` (the Glassnode watch writes both, the first through `PUT /api/v1/frames/glassnode`; you only read). Put its 1d and 4h levels in the table with source and week in the last cell, and use only numbers it holds. If it is stale (data over 8 days old) or a teaser, say so in the Bias and weigh it less than price.
+
+## Goals: `POST /api/v1/goals/<goalId>/revise`
+
+`{"reason":"<one line>","ops":[{"op":"review","node":"<id>","note":"<one line>"}]}`: a `review` on every due node, plus `update_node` or `add_node` only where data changed the picture (a level that moved, a dead proposal, a new long or short the thesis implies).
+
+## Guard review: `POST /api/v1/guard/upkeep/<id>`
+
+`{"verdict":"keep","reason":"<one line>"}`, with the item's id. `keep` or `close`. `close` makes the guard close at market on its next tick; no answer keeps the stop. 409: already settled, so report it and don't retry.
+
+## Narrative files: `narratives/<slug>.json`
+
+- Required: `odds` (0 to 1, the chance `outcome` happens) and `assets` (`{symbol, ifYes: "up"|"down", note?}`, symbols from `radar/assets.json`).
+- Also: `slug`, `title`, `status` (open, resolved, dropped), `horizon` (`long`: weeks to months; `short`: a dated catalyst within about two weeks), `outcome`, `expectedBy` (ISO date) or `window` (text), `tells` (list), `nearing`, `history`, and `resolvedAt` and `resolution` once resolved.
+- Every change appends `{at, note, odds}` to `history`. Never rewrite earlier lines.
