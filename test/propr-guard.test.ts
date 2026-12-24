@@ -19,9 +19,11 @@ const reasons = (r: ReturnType<typeof run>) => r.actions.map((a) => a.reason);
 
 describe("config", () => {
   test("dry by default, timeframes, off switches", () => {
-    expect(cfg).toEqual({ mode: "dry", everyMin: 1, graceMin: 2, maxEntries: 3, roomLosses: 8, probationMin: 2880, upkeep: false });
+    expect(cfg).toEqual({ mode: "dry", everyMin: 1, graceMin: 2, maxEntries: 3, roomLosses: 8, probationMin: 2880, upkeep: false, protect: { at: 100, minR: 1, gapR: 0.25, tf: "4h" } });
     expect(guardConfig({ PROPR_GUARD_UPKEEP: "on" }).upkeep).toBe(true);
     expect(guardConfig({ PROPR_GUARD: "live", PROPR_GUARD_EVERY: "5m", PROPR_GUARD_ROOM: "off", PROPR_GUARD_PROBATION: "off" })).toMatchObject({ mode: "live", everyMin: 5, roomLosses: null, probationMin: null });
+    expect(guardConfig({ PROPR_GUARD_PROTECT: "off" }).protect).toBeNull();
+    expect(guardConfig({ PROPR_GUARD_PROTECT_AT: "80", PROPR_GUARD_PROTECT_R: "2", PROPR_GUARD_PROTECT_GAP: "x", PROPR_GUARD_PROTECT_TF: "1d" }).protect).toEqual({ at: 80, minR: 2, gapR: 0.25, tf: "1d" });
     expect(guardOn({ PROPR_API_KEY: "k" }, new Set(["desk"]))).toBe(true);
     expect(guardOn({ PROPR_API_KEY: "k", PROPR_GUARD: "off" }, new Set(["desk"]))).toBe(false);
     expect(guardOn({}, new Set(["desk"]))).toBe(false);

@@ -17,6 +17,8 @@
 //   PROPR_GUARD_UPKEEP   off (default) | on: order upkeep (src/guard/upkeep.ts). On, a trade over its risk cap or over
 //                        the account's open risk is no longer closed outright: one beyond saving is closed, one a
 //                        tighter stop can save gets that stop, and the agent loop reviews it (keep or close)
+//   PROPR_GUARD_PROTECT* day protection (src/guard/protect.ts): stops of trades well in profit move when every open stop
+//                        hitting would pass the day stop
 //
 // Room to the floor is measured from the closed balance: Propr's `balance` leaves out the margin an isolated position
 // holds (equity is balance + uPnL + that margin), so it is read back as balance + margin, never as cash lost. A close
@@ -45,10 +47,13 @@ import { limitsNow, type GateDoc, type Limits } from "../journal/limits.ts";
 import { toLivePositions, type LivePosition } from "../journal/propr-sync.ts";
 import type { Kv } from "../journal/store.ts";
 import { journalVersion, normalize } from "../journal/store.ts";
-import { planOf } from "../desk/propr-accounts.ts";
-import { parseTimeframe } from "../timeframe.ts";
+import { deskIdOf, planOf } from "../desk/propr-accounts.ts";
+import { asTimeframe, parseTimeframe, TF_HOURS, type Timeframe } from "../timeframe.ts";
 import type { Fetch } from "../http.ts";
 import { deskItem, appendItems } from "../watch/queue.ts";
+import { readSetupsSince } from "../desk/setups.ts";
+import type { Bar } from "../types.ts";
+import { dayAtStops, protectMoves, winning, type Held, type ProtectConfig } from "./protect.ts";
 import { REVIEW_TTL_MS, UPKEEP_KEY, cleanUpkeep, rrOf, upkeepCall, type Room, type Tightened } from "./upkeep.ts";
 
 type Env = Record<string, string | undefined>;
@@ -62,7 +67,7 @@ const EVENTS_MAX = 200;
 const TOLERANCE = 1.1;
 
 export type GuardMode = "off" | "dry" | "live";
-export type GuardConfig = { mode: GuardMode; everyMin: number; graceMin: number; maxEntries: number; roomLosses: number | null; probationMin: number | null; upkeep: boolean };
+export type GuardConfig = { mode: GuardMode; everyMin: number; graceMin: number; maxEntries: number; roomLosses: number | null; probationMin: number | null; upkeep: boolean; /** Day protection; null when off. */ protect: ProtectConfig | null };
 
 export function guardMode(env: Env): GuardMode {
   const v = env.PROPR_GUARD?.trim().toLowerCase();
@@ -84,6 +89,13 @@ const int = (env: Env, key: string, def: number | null, allowOff = false): numbe
   return Number.isFinite(n) && n > 0 ? n : def;
 };
 
+/** A number from the environment inside [lo, hi], or the default. */
+const between = (env: Env, key: string, def: number, lo: number, hi: number) => {
+  const v = env[key]?.trim();
+  const n = v ? Number(v) : NaN;
+  return Number.isFinite(n) && n >= lo && n <= hi ? n : def;
+};
+
 export function guardConfig(env: Env): GuardConfig {
   return {
     mode: guardMode(env),
@@ -93,6 +105,9 @@ export function guardConfig(env: Env): GuardConfig {
     roomLosses: int(env, "PROPR_GUARD_ROOM", 8, true),
     probationMin: tf(env, "PROPR_GUARD_PROBATION", 2 * 1440, true),
     upkeep: ["on", "true", "1"].includes(env.PROPR_GUARD_UPKEEP?.trim().toLowerCase() ?? ""),
+    protect: ["off", "false", "0"].includes(env.PROPR_GUARD_PROTECT?.trim().toLowerCase() ?? "")
+      ? null
+      : { at: between(env, "PROPR_GUARD_PROTECT_AT", 100, 10, 100), minR: between(env, "PROPR_GUARD_PROTECT_R", 1, 0.1, 20), gapR: between(env, "PROPR_GUARD_PROTECT_GAP", 0.25, 0.01, 5), tf: asTimeframe(env.PROPR_GUARD_PROTECT_TF) ?? "4h" },
   };
 }
 
@@ -101,7 +116,7 @@ export const guardOn = (env: Env, loops: Set<string>) => guardMode(env) !== "off
 
 // ---------------------------------------------------------------------------------------------------------------- state
 
-export type PosMemo = { firstSeen: string; stop0: number | null };
+export type PosMemo = { firstSeen: string; stop0: number | null; /** Distance from entry to the first stop seen on the losing side: one R. */ risk0?: number };
 export type AcctState = {
   seen: Record<string, PosMemo>;
   entries: { day: string; keys: string[] };
@@ -161,7 +176,7 @@ export type AcctView = {
 export type Action =
   | { kind: "close"; pos: LivePosition; reason: string }
   | { kind: "cancel"; order: EntryOrder; reason: string }
-  | { kind: "tighten"; pos: LivePosition; to: Tightened; reason: string; facts: Record<string, unknown> };
+  | { kind: "tighten"; /** Day protection moved it (src/guard/protect.ts): no review by the agent. */ protect?: true; pos: LivePosition; to: Tightened; reason: string; facts: Record<string, unknown> };
 export type Lock = { reason: string; since: number; until: number; flatten: boolean; coin?: string };
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -210,6 +225,8 @@ export function remember(v: AcctView, s: AcctState, cfg: GuardConfig, now: numbe
       // A ladder adds to one position; a second position on the same coin the same day is still one entry.
       if (utcDay(Date.parse(m.firstSeen)) === day && !s.entries.keys.includes(p.key)) s.entries.keys.push(p.key);
     }
+    const away = p.stop == null ? 0 : p.side === "long" ? p.entry - p.stop : p.stop - p.entry;
+    if (m.risk0 == null && away > 0) m.risk0 = away;
     // The stop only ratchets: a tighter stop becomes the reference, a looser one is a break (judge()).
     if (p.stop != null && (m.stop0 == null || (p.side === "long" ? p.stop > m.stop0 : p.stop < m.stop0))) m.stop0 = p.stop;
   }
@@ -455,7 +472,7 @@ export const reviewId = (accountId: string, key: string, stop: number) => `gu_${
 /** What one run of the loop keeps between ticks. `state`: the guard's own state, read from the store on the first tick
  * and kept here after; `saved`: what the store last got (lastRun / lastNote left out), `savedAt` when. `gate`: the
  * journal's gate doc as of `journalVer`, fetched at `gateAt`. */
-export type GuardMemo = { /** Each account's day start, so the store is asked once a day. */ dayStarts?: Record<string, { day: string; balance: number }>; state: GuardState | null; saved: string | null; savedAt: number; gate: GateDoc | null; journalVer: number | null; gateAt: number };
+export type GuardMemo = { /** Day protection: each position's chart, and the closed bars read for it. */ charts?: Record<string, { tf: Timeframe; coin: string }>; bars?: Record<string, { slot: number; bars: Bar[] }>; /** Each account's day start, so the store is asked once a day. */ dayStarts?: Record<string, { day: string; balance: number }>; state: GuardState | null; saved: string | null; savedAt: number; gate: GateDoc | null; journalVer: number | null; gateAt: number };
 export const guardMemo = (): GuardMemo => ({ state: null, saved: null, savedAt: 0, gate: null, journalVer: null, gateAt: 0 });
 
 /** The state as it matters to a reader: everything but the per-tick lastRun / lastNote. */
@@ -468,7 +485,7 @@ const GATE_REREAD_EVERY = HOUR;
 
 /** `apiUrl`: the server's PROPR_API_URL, so a close takes the same per-account lock as the agent path and the executor.
  * `memo`: kept by the loop across ticks (guardMemo()); without it every tick reads the store afresh. */
-export type TickDeps = { kv: Kv; client: GuardClient; cfg: GuardConfig; now: number; log?: (m: string) => void; apiUrl?: string; memo?: GuardMemo };
+export type TickDeps = { /** Candles of a Hyperliquid market over the last `hours`. */ candles?: (coin: string, tf: Timeframe, hours: number) => Promise<Bar[]>; kv: Kv; client: GuardClient; cfg: GuardConfig; now: number; log?: (m: string) => void; apiUrl?: string; memo?: GuardMemo };
 
 /** The gate doc: the cached one unless journal:ver moved since (or the backstop is due). The version is read before
  * the document, the order writeJournal relies on. A store error throws, as a failed journal read always did. */
@@ -541,7 +558,7 @@ async function tighten(d: TickDeps, v: AcctView, a: TightenAction, seen: boolean
   }
   d.log?.(`guard tighten ${a.pos.coin} ${a.pos.side}: ${a.reason} → ${result}`);
   const failed = result.startsWith("failed");
-  return { result, event: !seen || failed, review: !failed };
+  return { result, event: !seen || failed, review: !failed && !a.protect };
 }
 
 /** A tightened trade goes to the agent loop: a review in the guard's state and a high guard_upkeep item on the signal
@@ -560,6 +577,71 @@ async function openReview(d: TickDeps, state: GuardState, v: AcctView, a: Tighte
   } catch (e) {
     d.log?.(`guard review ${id}: queue write failed (${scrub(e instanceof Error ? e.message : String(e))}); the stop stands`);
   }
+}
+
+/** The chart each position was read on: the newest setup sent on this account for its coin and side before it opened.
+ * Asked once per position. */
+async function chartOf(d: TickDeps, memo: GuardMemo, v: AcctView, p: LivePosition, def: Timeframe): Promise<{ tf: Timeframe; coin: string }> {
+  const known = memo.charts?.[p.key];
+  if (known) return known;
+  const id = deskIdOf(v.accountId);
+  const opened = p.opened ? Date.parse(p.opened) : d.now;
+  const log = await readSetupsSince(d.kv, opened - 14 * DAY, { cap: 500 }).catch(() => null);
+  const s = log?.find((x) => x.accountId === id && x.status === "ready" && x.timeframe && x.coin.toUpperCase() === p.coin && x.side === p.side && Date.parse(x.at) <= opened + MIN);
+  // A dex prefix is lower case at Hyperliquid (xyz:NVDA); Propr's reads come back in capitals.
+  const out = { tf: s?.timeframe ?? def, coin: s?.coin ?? p.coin.replace(/^[^:]+:/, (x) => x.toLowerCase()) };
+  if (log) (memo.charts ??= {})[p.key] = out;
+  return out;
+}
+
+/** Closed bars of one chart, fetched again only once the next bar has closed. None when they cannot be read: the entry
+ * is then the only place a stop can go. */
+async function closedBars(d: TickDeps, memo: GuardMemo, coin: string, tf: Timeframe): Promise<Bar[]> {
+  const span = TF_HOURS[tf] * HOUR;
+  const key = `${coin}:${tf}`;
+  const slot = Math.floor(d.now / span);
+  const kept = memo.bars?.[key];
+  if (kept?.slot === slot) return kept.bars;
+  const bars = await d.candles?.(coin, tf, PROTECT_BARS * TF_HOURS[tf]).catch(() => null);
+  if (!bars) return [];
+  const closed = bars.filter((b) => b.t + span <= d.now);
+  (memo.bars ??= {})[key] = { slot, bars: closed };
+  return closed;
+}
+const PROTECT_BARS = 60;
+
+/** Day protection for one account: `actions` with the stops it moves added. A note when moving them is not enough. */
+async function protectDay(d: TickDeps, memo: GuardMemo, v: AcctView, s: AcctState, L: Limits, actions: Action[]): Promise<{ actions: Action[]; note?: string }> {
+  const cfg = d.cfg.protect;
+  if (!cfg) return { actions };
+  const closing = new Set(actions.flatMap((a) => (a.kind === "close" ? [a.pos.key] : [])));
+  const moved = new Map(actions.flatMap((a) => (a.kind === "tighten" ? [[a.pos.key, a.to.stop] as const] : [])));
+  // A position with no stop has no loss to add: the grace rule closes it.
+  const open = v.positions.filter((p) => p.stop != null && !closing.has(p.key)).map((pos) => ({ pos, stop: moved.get(pos.key) ?? pos.stop! }));
+  // His own day stop, or the firm's daily limit where that is tighter.
+  const limitUsd = (Math.min(L.dayLossPct, v.dailyPct ?? DAILY_PCT) / 100) * v.dayStart;
+  const day = dayAtStops({ dayStart: v.dayStart, equity: v.equity, limitUsd }, open, cfg);
+  if (!(day.overUsd > 0) || !open.length) return { actions };
+  const held: Held[] = [];
+  for (const h of open) {
+    const base: Held = { ...h, risk0: s.seen[h.pos.key]?.risk0 ?? null, tf: cfg.tf, bars: [] };
+    if (!winning(base, cfg)) continue;
+    const c = await chartOf(d, memo, v, h.pos, cfg.tf);
+    held.push({ ...base, tf: c.tf, bars: await closedBars(d, memo, c.coin, c.tf) });
+  }
+  const { moves, leftUsd } = protectMoves(day.overUsd, held, cfg);
+  const keys = new Set(moves.map((m) => m.pos.key));
+  const why = `every stop hitting would put the day down ${usd(day.lossUsd)}, over ${usd(day.lineUsd)}`;
+  return {
+    actions: [
+      ...actions.filter((a) => a.kind !== "tighten" || !keys.has(a.pos.key)),
+      ...moves.map((m): Action => {
+        const risk = riskOf({ ...m.pos, stop: m.stop })!;
+        return { kind: "tighten", protect: true, pos: m.pos, to: { stop: m.stop, risk, keep: 0 }, reason: `${why}; stop ${m.pos.stop} → ${m.stop} (${m.basis}), ${usd(m.frees)} less to lose`, facts: {} };
+      }),
+    ],
+    ...(leftUsd > 0.5 ? { note: `${deskIdOf(v.accountId)}: ${why}, ${usd(leftUsd)} of it not covered by trades in profit` } : {}),
+  };
 }
 
 /** One pass over every tradable Propr account. Returns a short note for the loop's heartbeat. */
@@ -590,7 +672,10 @@ export async function guardTick(d: TickDeps): Promise<string> {
     const s = (state.accounts[v.accountId] ??= emptyAcct());
     s.guardClosed ??= {};
     remember(v, s, cfg, now);
-    const { actions, locks } = judge(v, s, L, cfg, now);
+    const judged = judge(v, s, L, cfg, now);
+    const { locks } = judged;
+    const { actions, note } = await protectDay(d, memo, v, s, L, judged.actions);
+    if (note) notes.push(note);
     // The agent loop's answers on this account's open reviews: a close goes out with this tick's actions.
     const open = Object.values(state.reviews).filter((r) => r.accountId === v.accountId && r.status === "open");
     if (open.length) {
