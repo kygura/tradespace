@@ -265,15 +265,18 @@ export const dailyHalt: Check = ({ account: a, profile: p }) => {
   return res("daily_halt", !(limit > 0 && used >= cap), `${usd(used)} of the ${usd(limit)} daily limit used (realised today ${usd(a.realisedPnlToday)}); halt at ${share * 100}% = ${usd(cap)}; daily limit ${wonBy(df.pct, (x) => `${x}%`)}`, cap, used, "profile");
 };
 
+const NO_BUFFER = { value: 0, source: "none", all: [{ source: "none", value: 0 }] };
+
 export const dailyRoom: Check = (c) => {
-  const { dailyUsd, dBuf, df } = room(c);
-  if (!dBuf) return na("daily_loss_room", "no buffer set");
+  // The limit binds with no buffer set too.
+  const { dailyUsd, dBuf: set, df } = room(c);
+  const dBuf = set ?? NO_BUFFER;
   return res("daily_loss_room", dailyUsd >= dBuf.value - 0.005, `worst case leaves ${usd(dailyUsd)} above the daily floor ${usd(df.usd)} (${df.source}, limit ${wonBy(df.pct, (x) => `${x}%`)}); buffer ${wonBy(dBuf, usd)}`, dBuf.value, dailyUsd, dBuf.source);
 };
 
 export const drawdownRoom: Check = (c) => {
-  const { drawdownUsd, fBuf, ff } = room(c);
-  if (!fBuf) return na("drawdown_floor_room", "no buffer set");
+  const { drawdownUsd, fBuf: set, ff } = room(c);
+  const fBuf = set ?? NO_BUFFER;
   return res("drawdown_floor_room", drawdownUsd >= fBuf.value - 0.005, `worst case leaves ${usd(drawdownUsd)} above the drawdown floor ${usd(ff.usd)} (${ff.source}, drawdown ${wonBy(ff.pct, (x) => `${x}%`)}); buffer ${wonBy(fBuf, usd)}`, fBuf.value, drawdownUsd, fBuf.source);
 };
 

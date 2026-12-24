@@ -379,6 +379,11 @@ describe("each check, pass and fail", () => {
     expect(fails(d, "drawdown_floor_room")).toBe(true);
     expect(fails(d, "daily_loss_room")).toBe(false);
   });
+  test("both limits bind with no buffer set", () => {
+    const bare = { ...profile(), desk: undefined, exec: undefined, api: undefined };
+    expect(fails(run({}, { equity: 9_690, dayStartBalance: 10_000 }, bare), "daily_loss_room")).toBe(true);
+    expect(fails(run({}, { equity: 9_390, balance: 9_390, dayStartBalance: 9_390 }, bare), "drawdown_floor_room")).toBe(true);
+  });
   test("profit_target: reached means stop", () => expect(fails(run({}, { targetEquity: 10_000 }), "profit_target")).toBe(true));
   test("journal_day_stop and journal_week_stop in dollars; journal_day_losses off unless set", () => {
     expect(fails(run({}, { equity: 9_840 }), "journal_day_stop")).toBe(true); // 1.6% over 1.5%

@@ -243,7 +243,9 @@ export async function proprAccount(ctx0: TradeCtx, account?: string) {
 
 async function accountView(ctx: TradeCtx, deskOk: boolean, desk?: DeskAccount) {
   const now = ctx.now?.() ?? Date.now();
-  const cfg = riskConfigFromEnv(ctx.env);
+  const env = riskConfigFromEnv(ctx.env);
+  // The account's own plan where it is tighter, as the engine sizes it (src/engine/readers/live.ts).
+  const cfg = desk ? { ...env, dailyLossPct: Math.min(env.dailyLossPct, desk.rules.dailyLossPct), maxDrawdownPct: Math.min(env.maxDrawdownPct, desk.rules.maxDdPct) } : env;
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
   const s = await snapshot(ctx, conn, now, desk?.proprAccountId ?? "");
   const a = riskAccount(s);

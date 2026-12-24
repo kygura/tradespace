@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ProprClient } from "../src/exec/propr.ts";
 import { loadState, setBalance } from "../src/desk/ledger.ts";
 import { syncPropr } from "../src/desk/main.ts";
-import { discoverPropr, mergePropr, planOf, PROPR_POLICY } from "../src/desk/propr-accounts.ts";
+import { discoverPropr, isTwoStep, mergePropr, planOf, PROPR_POLICY } from "../src/desk/propr-accounts.ts";
 import { loadAccounts, parseDeskConfig, parseLastRead } from "../src/desk/rules.ts";
 import type { DeskAccount } from "../src/desk/types.ts";
 import { evaluate } from "../src/engine/engine.ts";
@@ -114,6 +114,15 @@ describe("Propr accounts from the API", () => {
     expect([r.accounts[0]!.stage, r.accounts[0]!.rules.targetPct, r.accounts[0]!.lastRead]).toEqual(["funded", null, undefined]);
     expect(r.notes[0]).toContain("balance unreadable");
     expect(r.notes.join(" ")).not.toContain(KEY);
+  });
+
+  test("a 2-Step account is never sized; its exits still reach it", async () => {
+    const { client } = api([{ accountId: ID, status: "active", initialBalance: "10000", challenge: { name: "Classic 2-Step 10K" } }], { [ID]: { balance: "10500", marginBalance: "10500", totalUnrealizedPnl: "0" } });
+    const r = await discoverPropr(client, { env: {}, now: NOW });
+    expect([r.accounts.length, r.exitOnly.length, r.exitOnly[0]!.enabled]).toEqual([0, 1, false]);
+    expect(r.notes[0]).toContain("2-Step");
+    for (const name of ["Classic 2-Step", "classic_2_step", "classic-2step", "Two Step"]) expect(isTwoStep({ challenge: { name } })).toBe(true);
+    for (const name of ["Explorer 1-Step Pro 10K", "1-Step Max", "12 steps"]) expect(isTwoStep({ challenge: { name } })).toBe(false);
   });
 
   test("plan words: one plan named counts, two or none do not", () => {

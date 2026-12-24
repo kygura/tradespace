@@ -37,6 +37,13 @@ export function planOf(attempt: Record<string, unknown>): string | null {
   return hits.length === 1 ? hits[0]! : null;
 }
 
+/** A 2-Step account by the attempt's own words. Its floor trails the highest equity it ever had, floating profit
+ * included, and Propr's API does not give that figure. */
+export function isTwoStep(attempt: Record<string, unknown>): boolean {
+  const text = JSON.stringify([attempt.challenge ?? null, attempt.challengeName, attempt.name, attempt.type, attempt.plan, attempt.program]).toLowerCase();
+  return /(?:^|[^0-9a-z])(?:2|two)[\s_-]*steps?(?![a-z0-9])/.test(text);
+}
+
 /** With the plan unknown, the strictest floor of the plans Propr sells, so the desk never sizes against a floor lower
  * than the real one. */
 const STRICTEST = Object.entries(DD).sort((a, b) => a[1] - b[1])[0]![0];
@@ -47,7 +54,7 @@ const k = (usd: number) => (usd >= 1000 ? `${Math.round(usd / 1000)}K` : `$${usd
 
 export interface ProprDiscovery {
   accounts: DeskAccount[];
-  /** Accounts whose starting balance Propr does not give: not sized, never traded in, but cancel, close, positions,
+  /** Accounts whose floor cannot be worked out (no starting balance from Propr, or a 2-Step): not sized, never traded in, but cancel, close, positions,
    * orders and the session sweep still reach them (src/core/propr.ts). */
   exitOnly: DeskAccount[];
   /** Plain-language notes for the journal (plan unknown, a balance unreadable...). Never holds the key. */
@@ -69,6 +76,8 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
     const size = first(at, ["initialBalance", "startingBalance", "accountSize"]) ?? first(challenge, ["initialBalance", "startingBalance", "accountSize"]);
     const noStart = !size || size <= 0;
     if (noStart) notes.push(`Propr account ${short(proprAccountId)}: starting balance not in Propr's answer, no entry is sized on it (cancel, close, positions and orders still work)`);
+    const twoStep = isTwoStep(at);
+    if (twoStep) notes.push(`Propr account ${short(proprAccountId)}: 2-Step, whose floor trails the highest equity and is not in Propr's answer, no entry is sized on it (cancel, close, positions and orders still work)`);
     const named = planOf(at);
     const fallback = o.env.PROPR_PLAN?.trim().toLowerCase();
     const plan = named ?? (fallback && fallback in DD ? fallback : STRICTEST);
@@ -89,7 +98,7 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
     const label = `Propr ${noStart ? "?" : k(size)} ${plan[0]!.toUpperCase()}${plan.slice(1)}${stage === "funded" ? " funded" : ""} (${short(proprAccountId)})`;
     const id = `propr-${short(proprAccountId)}`;
     const own = o.own?.[id];
-    (noStart ? exitOnly : accounts).push({
+    (noStart || twoStep ? exitOnly : accounts).push({
       id,
       label,
       platform: "propr",
@@ -101,7 +110,7 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
       policy,
       ...(own ? { own } : {}),
       status: "active",
-      enabled: !noStart,
+      enabled: !noStart && !twoStep,
       proprAccountId,
       ...(lastRead ? { lastRead } : {}),
     });
