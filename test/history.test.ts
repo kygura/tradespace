@@ -189,7 +189,7 @@ describe("TursoHistory", () => {
   });
 
   test("the first fill copies the live verdicts once, whole, with their crowd readings put back", async () => {
-    const { t, h } = make();
+    const { h } = make();
     const kv = new MemoryKv();
     await kv.set("signals:verdicts", { items: [{ ...rec("v1", "2026-12-15T00:00:00Z"), crowd: { src: [], proof: [] }, crowdStored: true }], updatedAt: null });
     await kv.hset("signals:verdicts:src", { v1: { src: [{ venue: "hyperliquid" }], proof: ["p"] } });

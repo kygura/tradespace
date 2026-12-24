@@ -5,7 +5,7 @@ import type { BrokerResult } from "../src/desk/broker.ts";
 import type { LedgerState } from "../src/desk/ledger.ts";
 import { parseAccount } from "../src/desk/rules.ts";
 import { DEFAULT_GUARDS, type DeskCtx, type Radar } from "../src/desk/tools.ts";
-import type { DeskAccount, Ticket } from "../src/desk/types.ts";
+import type { DeskAccount } from "../src/desk/types.ts";
 import type { Bar } from "../src/types.ts";
 import { MemoryKv } from "../src/journal/store.ts";
 import { addSetup, annotateSetup, changeSetup, deadBy, freshRead, INBOX_STATE_KEY, newSetup, updateSetup, readInbox, readSetupWrite, readUnlocks, setMode, SetupError, type ManualSetup } from "../src/desk/inbox.ts";

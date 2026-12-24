@@ -28,7 +28,6 @@ import { detectSignals } from "../../src/signals.ts";
 import { atr } from "../../src/stats.ts";
 import type { Bar, Features, Idea } from "../../src/types.ts";
 
-const M15 = 15 * 60_000;
 const H = 3_600_000;
 const DAY = 24 * H;
 const FEE = 0.0012;

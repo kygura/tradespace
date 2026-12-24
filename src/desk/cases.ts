@@ -27,7 +27,7 @@ import { TF_HOURS, type Timeframe } from "../timeframe.ts";
 import type { Bar } from "../types.ts";
 import type { Candles } from "../verdicts/read.ts";
 import type { Conjecture, Ended } from "./conjecture.ts";
-import { GRADED_STATUSES, gradeSetup, horizonOf, ideaOf, subjectOfEntry, subjectOfInbox, type GradeSubject, type SetupGrade } from "./grade.ts";
+import { GRADED_STATUSES, gradeSetup, ideaOf, subjectOfEntry, subjectOfInbox, type GradeSubject, type SetupGrade } from "./grade.ts";
 import { LIVE_STATES, readInbox, SetupError } from "./inbox-store.ts";
 import type { ManualSetup } from "./inbox.ts";
 import { SETUPS_KEY, SETUPS_MAX, type SetupEntry } from "./setups.ts";

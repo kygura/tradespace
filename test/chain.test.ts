@@ -12,7 +12,6 @@ import { parseBgLast, parseBitview, parseCoinMetrics } from "../src/chain/source
 import { chainSignals, glassnodeCheck, realizedVol, RULES } from "../src/chain/signals.ts";
 import { CHAIN_KEY, chainOn, chainText, chainTick, collectChain, OLD_AGES, readChain, SMALL_BANDS, type ChainDoc } from "../src/chain/index.ts";
 
-const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 8, 23);
 /** Bitview's day1 index of Dec 8, 2026 (live: start 6550 for that date). */
 const DEC8 = 6550;

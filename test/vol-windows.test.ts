@@ -4,7 +4,6 @@ import { outlierWindows, windowsBlock, windowsNow } from "../src/intel/windows.t
 import { cell, sessionsReport, tagBars, replayRates } from "../src/intel/sessions-measure.ts";
 import { deskWindowsBlock, entryGate } from "../src/desk/windows.ts";
 import { loadAccounts } from "../src/desk/rules.ts";
-import type { AccountState, DeskAccount, Intent } from "../src/desk/types.ts";
 import { DEFAULT_WINDOW_WAKE, dueWindows, parseWindowWake, windowItems } from "../src/watch/windows.ts";
 import { parseConfig } from "../src/watch/config.ts";
 import { queueWake, wakeConfig } from "../src/watch/wake.ts";
@@ -110,8 +109,6 @@ describe("volatility windows: one vocabulary", () => {
 describe("desk: the entry gate", () => {
   const accts = loadAccounts("test/fixtures/desk-accounts.json");
   const a10 = accts.find((a) => a.id === "breakout-10k-pro")!;
-  const st = (a: DeskAccount): AccountState => ({ accountId: a.id, balance: a.size, equity: a.size, dayStartBalance: a.size, highWater: a.size, positions: [], pending: [], updatedAt: "" });
-  const open: Extract<Intent, { kind: "open" }> = { kind: "open", coin: "BTC", side: "long", orderType: "limit", entry: 90000, stop: 89000, targets: [93000], reason: "t" };
   const cpi = ev({ id: "cpi-2026-12-10", name: "US CPI", kind: "cpi" });
 
   test("the Breakout accounts have the blackout off: priced-in releases are positioned before and after", () => {

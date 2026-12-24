@@ -15,11 +15,10 @@ import { isOurs } from "../engine/expiry.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
 import { firmLeverage, readAccount, simulatedAccount } from "../exec/execute.ts";
 import { actsOn, coinOf, isEntry, isOpen, reduces, restingGroups } from "../exec/match.ts";
-import { floorQty } from "../exec/guards.ts";
-import { accountLock, LockBusy } from "../exec/lock.ts";
+import { accountLock } from "../exec/lock.ts";
 import { ProprClient, proprBaseUrl, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import type { AccountSnapshot } from "../exec/types.ts";
-import { AGENT_ID_BUCKET_MS, AGENT_TAG, idBucket, isAgentId, isLadderId, ulid } from "../exec/ulid.ts";
+import { AGENT_ID_BUCKET_MS, AGENT_TAG, idBucket, isAgentId, ulid } from "../exec/ulid.ts";
 import { fetchDeskSettings, mergeSettings } from "../feed.ts";
 import { settle, type Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
@@ -31,16 +30,12 @@ import {
   InputError,
   dailyFloor,
   drawdownFloor,
-  killSwitchReasons,
   localDay,
   localHHMM,
   orderTypeReasons,
   parseDryRun,
-  parseLadderInput,
   pastSessionEnd,
   riskConfigFromEnv,
-  sessionReasons,
-  type LadderInput,
   type LadderPlan,
   type RiskAccount,
   type RiskConfig,

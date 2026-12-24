@@ -14,7 +14,7 @@ import { pathStatus, pathText, type PathOpts } from "./path.ts";
 import { roomText } from "./prompt.ts";
 import { checkIntent, qtyDecimals, room } from "./risk.ts";
 import type { AccountState, DeskAccount, Intent, Side, Ticket } from "./types.ts";
-import { setupEntry, sourceOf, statusOf, type SetupEntry } from "./setups.ts";
+import { setupEntry, sourceOf, type SetupEntry } from "./setups.ts";
 import type { CalEvent } from "../intel/events.ts";
 import { deskWindowsBlock, entryGate, type EntryGate } from "./windows.ts";
 import type { Narrative } from "../watch/narratives.ts";
@@ -366,7 +366,7 @@ export async function cancelWithGrounds(ctx: DeskCtx, ticketId: string, g: Cance
 export async function declineDuty(ctx: DeskCtx, coin: string, check: DeclineCheck, detail: string): Promise<string> {
   const run = ctx.duties;
   if (!run?.duties.some((d) => d.coin === coin)) return `REFUSED: no big-move duty for ${coin} in this run (${run?.duties.map((d) => d.coin).join(", ") || "none"})`;
-  const states = ctx.book.states(), mids = await ctx.market.mids(), now = ctx.now();
+  const states = ctx.book.states(), mids = await ctx.market.mids();
   const radar = await ctx.market.radar().catch(() => null), gate = await gateFor(ctx, coin, radar);
   let bad: string | null = null;
   if (check === "blackout") bad = gate.blackout ? null : "no event blackout is active now";

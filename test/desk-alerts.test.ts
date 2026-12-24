@@ -13,11 +13,6 @@ const t: Ticket = {
   qty: 0.15, notionalUsd: 13687.5, leverage: 10, riskUsd: 187, riskPct: 0.75, rr: 2.2, checks: [], warnings: [], createdAt: "", expiresAt: new Date(now + 90 * 60_000).toISOString(), status: "sent",
 };
 
-function mock() {
-  const calls: { url: string; init: RequestInit }[] = [];
-  const f = (async (url: string, init: RequestInit) => (calls.push({ url, init }), { ok: true })) as unknown as typeof fetch;
-  return { calls, f };
-}
 
 describe("ticketText", () => {
   test("manual order ticket", () => {

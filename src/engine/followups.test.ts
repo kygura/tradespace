@@ -15,7 +15,7 @@ import type { StateDeps } from "./readers/accounts.ts";
 import { agentResponse, deskLines } from "./outcome.ts";
 import { runIntent } from "./run.ts";
 import type { AccountMode, Intent } from "./types.ts";
-import { A, BTC, LIVE, NOW, PA, setup } from "./venue.fixture.ts";
+import { A, BTC, LIVE, NOW, setup } from "./venue.fixture.ts";
 
 describe("capMode", () => {
   const modes: AccountMode[] = ["dry", "approve", "auto"];

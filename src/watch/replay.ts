@@ -18,7 +18,6 @@ import { emptyWatchState, type CoinRaw, type RadarEvent, type Severity } from ".
 const M = 60_000;
 const H = 60 * M;
 const D = 24 * H;
-const WEEK = 7 * D;
 /** The watch ticks this long after each 5-minute boundary (src/watch-cli.ts OFFSET_MS), so the bar that just closed is in. */
 const OFFSET_MS = 20_000;
 /** What the live collect hands a tick: 72h of 15m bars, 45 days of 1h bars, 7 days of hourly funding. */

@@ -6,7 +6,6 @@ import { VenueGate } from "../src/watch/sources.ts";
 import type { Asset } from "../src/watch/assets.ts";
 import type { CoinRaw } from "../src/watch/types.ts";
 
-const H = 3_600_000;
 const NOW = Date.UTC(2026, 11, 8, 16, 50);
 const adapter = (v: string) => EXTRA_VENUES.find((a) => a.venue === v) as VenueAdapter;
 

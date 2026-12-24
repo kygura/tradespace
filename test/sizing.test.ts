@@ -1,7 +1,7 @@
 // The sizing kernel (src/orders/sizing.ts) that the agent's ladders and the scan executor both size through.
 import { describe, expect, test } from "bun:test";
 import { floorRoom, sizeRungs } from "../src/orders/sizing.ts";
-import { givenRungs, parseLadderInput, RISK_DEFAULTS } from "../src/core/risk.ts";
+import { givenRungs, parseLadderInput } from "../src/core/risk.ts";
 
 describe("sizeRungs", () => {
   test("equal quantity per rung: a full fill to the stop loses the budget, rounded down", () => {

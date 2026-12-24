@@ -35,7 +35,6 @@ import { room } from "./risk.ts";
 import { isOrphan, loggedFor, ROUTING, whileRouting } from "./routing.ts";
 import { readModes } from "../engine/modes.ts";
 import { proposeOpen, type DeskCtx, type OpenIn } from "./tools.ts";
-import type { DeskAccount } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
 const numEnv = (env: Env, k: string, d: number, min: number, max: number) => {

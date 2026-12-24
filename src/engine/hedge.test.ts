@@ -4,7 +4,7 @@ import { approveEngineProposal } from "./approve.ts";
 import { ENTRY_LOCK_KEY } from "./entrylock.ts";
 import { resolveAccounts } from "./fresh.ts";
 import { runIntent } from "./run.ts";
-import { A, B, BTC, LIVE, NOW, PA, PB, setup } from "./venue.fixture.ts";
+import { A, B, BTC, NOW, PA, PB, setup } from "./venue.fixture.ts";
 
 const SHORT = { side: "short" as const, entry: 100_400, stop: 101_900, targets: [95_400] };
 const two = (o: { delay?: number } = {}) => setup({ accounts: [[A, PA], [B, PB]], ...o });

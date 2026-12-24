@@ -7,7 +7,7 @@ import { DEFAULT_QUALITY, assessEntry, qualityConfig } from "../src/desk/quality
 import { parseAccount } from "../src/desk/rules.ts";
 import { DEFAULT_GUARDS, proposeOpen, type DeskCtx, type Radar } from "../src/desk/tools.ts";
 import type { LedgerState } from "../src/desk/ledger.ts";
-import type { DeskAccount, Ticket } from "../src/desk/types.ts";
+import type { DeskAccount } from "../src/desk/types.ts";
 import { testEngine } from "./fixtures/desk-engine.ts";
 import type { Narrative } from "../src/watch/narratives.ts";
 import type { Bar } from "../src/types.ts";
