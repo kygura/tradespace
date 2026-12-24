@@ -1,14 +1,14 @@
 name: ample deploy
 
 # Puts main on the live server (Ample app `tradespace`, ample.toml) when code it runs changes, after the typecheck and
-# the tests pass. By hand: Actions > ample deploy > Run workflow, on main.
+# the tests pass and the owner approves the run (the `production` environment's required reviewer). By hand: Actions > ample deploy > Run workflow, on main.
 #
 # Not listed below because the server or the routine reads them from main at runtime: narratives/, radar/events.json,
 # glassnode-reports/, prompts/. The web page is Vercel's. A commit to those must not restart the desk.
 #
-# ample.toml holds the trading switches (TRADING_ENABLED, PROPR_GUARD): a merge that changes one is live minutes later.
+# ample.toml holds the trading switches (TRADING_ENABLED, PROPR_GUARD): a merge that changes one is live once approved.
 #
-# Repo secrets (docs/server.md, "Ample runbook"): AMPLE_CLIENT_ID and AMPLE_CLIENT_SECRET (an Ample agent credential),
+# Secrets of the `production` environment, not of the repo (docs/server.md, "Ample runbook"): AMPLE_CLIENT_ID and AMPLE_CLIENT_SECRET (an Ample agent credential),
 # and the three ample.toml declares: APP_PASSWORD, CLAUDE_ROUTINE_TOKEN, AGENT_KEY.
 on:
   push:
@@ -29,24 +29,44 @@ on:
 permissions:
   contents: read
 
-# One deploy at a time, and never cut one off halfway.
-concurrency:
-  group: ample-deploy
-  cancel-in-progress: false
-
 jobs:
-  deploy:
+  check:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # reads the environment's protection rules
     steps:
+      # GitHub creates an environment a job names when there is none, with no rules. So it must be there, with a reviewer.
+      - name: Is the production environment set to ask the owner?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/$GITHUB_REPOSITORY/environments/production" --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length') || n=0
+          case "$n" in
+            [1-9]*) echo "production asks a reviewer before a deploy" ;;
+            *) echo "::error::No deploy: the production environment needs a required reviewer (docs/server.md, Ample runbook)."; exit 1 ;;
+          esac
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       # Bun's default 5s per test is tight for the simulation tests on a shared runner.
       - run: bun test --timeout 30000
-      # The secrets reach this step only, so no dependency's install script or test sees them.
+
+  # Waits for the owner's approval. The secrets reach this job only, which installs nothing and runs no test.
+  deploy:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    # One deploy at a time, and never cut one off halfway.
+    concurrency:
+      group: ample-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
       - name: Deploy and check
         env:
           AMPLE_CLIENT_ID: ${{ secrets.AMPLE_CLIENT_ID }}

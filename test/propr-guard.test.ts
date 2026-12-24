@@ -101,6 +101,14 @@ describe("judge", () => {
   });
 });
 
+describe("a stop past the entry", () => {
+  test("locks profit in: no risk is counted, for a long or a short", () => {
+    const long = pos({ qty: 1, mark: 53_000, stop: 52_000, target: null });
+    const short = pos({ key: "p2", coin: "ETH", side: "short", qty: 10, entry: 3_000, mark: 2_700, stop: 2_800, target: null });
+    expect(run(view({ positions: [long, short] })).actions).toEqual([]);
+  });
+});
+
 describe("helpers", () => {
   test("losses from fills: per position, net of fees, losers only", () => {
     const fills = [

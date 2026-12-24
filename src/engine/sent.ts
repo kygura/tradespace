@@ -45,5 +45,6 @@ export function withSent(a: AccountSnapshot, sends: SentOrder[]): AccountSnapsho
     working: [...a.working, ...byCoin.map((s) => s.coin)],
     resting: [...(a.resting ?? []), ...byCoin.map((s) => ({ coin: s.coin, side: s.side, riskUsd: s.riskUsd }))],
     entriesToday: a.entriesToday + byCoin.length,
+    ...(a.guard ? { guard: { ...a.guard, entriesToday: a.guard.entriesToday + byCoin.length } } : {}),
   };
 }

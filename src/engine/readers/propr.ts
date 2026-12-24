@@ -3,10 +3,12 @@
 // reads, so no order can be placed, changed or cancelled from here.
 import { pendingEntryRisk, restingRisk } from "../../core/propr.ts";
 import type { DeskAccount } from "../../desk/types.ts";
-import { readAccount } from "../../exec/execute.ts";
+import { countEntriesToday, readAccount } from "../../exec/execute.ts";
 import type { ProprClient } from "../../exec/propr.ts";
 import { OPEN_ORDER_STATUSES } from "../../exec/propr.ts";
 import { cleanGuard, GUARD_KEY, lossesFrom, weekStartMs } from "../../guard/propr-guard.ts";
+import { DD } from "../../journal/firms.ts";
+import { planOf as planOfAttempt } from "../../desk/propr-accounts.ts";
 import type { Kv } from "../../journal/store.ts";
 import { limitTradesSince } from "../../orders/gateway.ts";
 import type { AccountMode, AccountSnapshot } from "../types.ts";
@@ -36,7 +38,8 @@ export async function readProprSnapshot(a: DeskAccount, o: { client: ProprSource
   if (!id) throw new Error("not a Propr API account (no proprAccountId)");
   const { now } = o;
   const attempts = await o.client.activeAttempts();
-  if (!attempts.some((x) => x.accountId === id)) throw new Error("Propr no longer lists this account as active or funded");
+  const attempt = attempts.find((x) => x.accountId === id);
+  if (!attempt) throw new Error("Propr no longer lists this account as active or funded");
   const lev = await (o.client.leverageLimits?.() ?? Promise.resolve(undefined)).then((l) => (l ? { defaultMax: l.defaultMax, overrides: l.overrides ?? {} } : undefined)).catch(() => undefined);
   const r = await readAccount(o.client, id, now, lev as never, limitTradesSince(now));
   // Propr's own figure, the desk's size for the account as the floor of it. No starting balance at all: an entry refuses
@@ -54,11 +57,15 @@ export async function readProprSnapshot(a: DeskAccount, o: { client: ProprSource
   // The guard's memo (store key guard:propr): probation, and which closes were the guard's own (not his losses).
   let probationUntil: number | null | undefined;
   let guardClosed: Record<string, string> = {};
+  let seenToday: string[] = [];
+  let belowHalf = false;
   if (o.kv) {
     const s = cleanGuard(await o.kv.get(GUARD_KEY)).accounts[id];
     const until = s?.probation ? Date.parse(s.probation.until) : NaN;
     probationUntil = Number.isFinite(until) ? until : null;
     guardClosed = s?.guardClosed ?? {};
+    belowHalf = s?.belowHalf === true;
+    if (s?.entries?.day === new Date(now).toISOString().slice(0, 10)) seenToday = s.entries.keys;
   }
   const losses = lossesFrom(trades, now)
     .filter((l) => !(l.key && l.key in guardClosed))
@@ -66,6 +73,21 @@ export async function readProprSnapshot(a: DeskAccount, o: { client: ProprSource
 
   const resting = r.orders.filter((x) => isEntry(x) && isOpen(x));
   const groups = new Set(resting.map((x) => String(x.orderGroupId ?? x.orderId ?? JSON.stringify(x))));
+  // Entries as the guard counts them (positions first seen today), plus what could still become one: every resting entry,
+  // whatever day it was placed. An order that ended unfilled is none. Fills the guard has not seen yet are in the orders.
+  const created = (x: Record<string, unknown>) => Date.parse(String(x.createdAt ?? ""));
+  const took = r.orders.filter((x) => isOpen(x) || x.status === "filled" || Math.abs(num(x.cumulativeQuantity)) > 0);
+  const older = new Set(resting.filter((x) => !(created(x) >= utcMidnight(now))).map((x) => String(x.orderGroupId ?? x.orderId ?? JSON.stringify(x))));
+  const opened = new Set([...seenToday, ...r.rawPositions.filter((p) => created(p) >= utcMidnight(now)).map((p) => String(p.positionId ?? ""))]);
+  const plan = planOfAttempt(attempt);
+  const start = r.startingBalance || startBalance;
+  const floorPct = plan ? DD[plan as keyof typeof DD] : Math.min(...Object.values(DD));
+  const guard = {
+    start,
+    floorPct,
+    probationDue: !belowHalf && r.equity <= start * (1 - floorPct / 200),
+    entriesToday: Math.max(countEntriesToday(took, now) + older.size, opened.size + groups.size),
+  };
   const fl = floorsOf(a, r.dayStartBalance);
   return {
     id: a.id,
@@ -88,6 +110,7 @@ export async function readProprSnapshot(a: DeskAccount, o: { client: ProprSource
     lockedMarginUsd: r.marginUsd,
     pendingRiskUsd: pendingEntryRisk(r.orders),
     entriesToday: r.entriesToday,
+    guard,
     realisedPnlToday,
     losses,
     ...(probationUntil !== undefined ? { probationUntil } : {}),

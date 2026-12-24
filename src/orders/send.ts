@@ -29,6 +29,16 @@ export async function submitOrders(client: SendClient, accountId: string, req: {
   }
 }
 
+/** Statuses that mean the venue did not keep the order. */
+const NOT_TAKEN = ["rejected", "cancelled", "canceled", "expired", "failed"];
+
+/** The status the venue gave one request's order: its own row by intentId, else the only row. Null when it did not say. */
+export const statusOf = (s: Submitted, intentId: string): string | null => {
+  const row = s.rows.find((r) => r.intentId === intentId) ?? (s.rows.length === 1 && s.rows[0]!.intentId == null ? s.rows[0] : undefined);
+  return row?.status == null ? null : String(row.status);
+};
+export const notTaken = (status: string | null): boolean => status != null && NOT_TAKEN.includes(status);
+
 /** The reduce lane: closes and other reduce-only orders. Refuses, before sending, a request that could open or add. */
 export async function submitReduce(client: SendClient, accountId: string, req: { orderGroupId?: string; orders: ProprOrderRequest[] }): Promise<Submitted> {
   if (!req.orders.length || req.orders.some((o) => o.reduceOnly !== true)) throw new Error("the reduce lane takes reduce-only orders only: nothing sent");

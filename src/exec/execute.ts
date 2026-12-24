@@ -99,7 +99,7 @@ export function countEntriesToday(orders: Array<Record<string, unknown>>, now: n
 
 /** `tradesSince`: how far back the account's trades are read, by default the start of the UTC day (the day-start
  * balance). The order gateway reads back further for the week stop and recent losses (src/orders/gateway.ts). */
-export async function readAccount(client: Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades">, accountId: string, now: number, leverage: AccountSnapshot["firmLeverage"], tradesSince: number = utcMidnight(now)): Promise<AccountSnapshot & { marginUsd: number; orders: Array<Record<string, unknown>>; trades: Array<Record<string, string>> }> {
+export async function readAccount(client: Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades">, accountId: string, now: number, leverage: AccountSnapshot["firmLeverage"], tradesSince: number = utcMidnight(now)): Promise<AccountSnapshot & { marginUsd: number; orders: Array<Record<string, unknown>>; trades: Array<Record<string, string>>; rawPositions: Array<Record<string, unknown>> }> {
   const attempts = await client.activeAttempts();
   // The account is named by the caller, never picked: an id that is not an active challenge or a funded account is an error.
   const attempt = attempts.find((a) => a.accountId === accountId);
@@ -126,6 +126,7 @@ export async function readAccount(client: Pick<ProprClient, "activeAttempts" | "
     marginUsd,
     orders,
     trades,
+    rawPositions: pos.filter(livePos),
   };
 }
 

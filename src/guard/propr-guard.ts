@@ -7,7 +7,8 @@
 // entry orders. It never opens anything and never loosens a stop.
 //
 // Settings (timeframes as the desk writes them: "1m", "2m", "2d"):
-//   PROPR_GUARD          dry (default) | live | off
+//   PROPR_GUARD          dry (default) | live | off. Live, the engine applies the same limits before it opens a trade
+//                        (src/engine/readers/live.ts), so the two agree on what may be held
 //   PROPR_GUARD_EVERY    how often it checks, default 1m
 //   PROPR_GUARD_GRACE    how long a new position may sit without a stop, default 2m
 //   PROPR_GUARD_ENTRIES  new positions per UTC day per account, default 3 (a ladder on one coin counts once)
@@ -33,7 +34,7 @@ import { estimateDayStart } from "../exec/execute.ts";
 import { reduces, restingGroups } from "../exec/match.ts";
 import { ulid } from "../exec/ulid.ts";
 import { accountLock } from "../exec/lock.ts";
-import { submitReduce } from "../orders/send.ts";
+import { notTaken, statusOf, submitReduce } from "../orders/send.ts";
 import { DAILY_PCT, DD, tierOf } from "../journal/firms.ts";
 import { limitsNow, type GateDoc, type Limits } from "../journal/limits.ts";
 import { toLivePositions, type LivePosition } from "../journal/propr-sync.ts";
@@ -160,7 +161,8 @@ const midnight = (ms: number) => Date.parse(`${utcDay(ms)}T00:00:00Z`);
 /** Monday 00:00 UTC of the week `ms` falls in. */
 export const weekStartMs = (ms: number) => midnight(ms) - ((new Date(ms).getUTCDay() + 6) % 7) * DAY;
 const usd = (x: number) => `$${Math.round(x).toLocaleString("en-US")}`;
-const riskOf = (p: LivePosition) => (p.stop == null ? null : p.qty * Math.abs(p.entry - p.stop));
+/** What the position loses at its stop; one past the entry locks profit in and risks nothing. */
+const riskOf = (p: LivePosition) => (p.stop == null ? null : p.qty * Math.max(0, p.side === "long" ? p.entry - p.stop : p.stop - p.entry));
 
 /** The locks in force for one account now. Pure. */
 export function locksFor(v: AcctView, s: AcctState, L: Limits, now: number): Lock[] {
@@ -467,8 +469,20 @@ async function gateNow(kv: Kv, memo: GuardMemo, now: number): Promise<GateDoc> {
 
 type TightenAction = Extract<Action, { kind: "tighten" }>;
 
-/** Move a position's stop to `to`, tighter only: the new stop goes out first (unless one already rests there: a retry), then
- * every stop farther than it is cancelled, under the account's lock. A farther stop that belongs to an entry still resting
+/** Send a position's new stop and return only once Propr has it working: by its answer, else by reading the orders back.
+ * Throws otherwise, so the stops it was to replace are left alone. */
+async function placeStop(client: GuardClient, accountId: string, req: ProprOrderRequest): Promise<void> {
+  const st = statusOf(await submitReduce(client, accountId, { orders: [req] }), req.intentId);
+  if (st != null && OPEN_ORDER_STATUSES.includes(st)) return;
+  if (!notTaken(st)) {
+    const row = (await client.orders(accountId)).find((o) => o.intentId === req.intentId);
+    if (row && OPEN_ORDER_STATUSES.includes(String(row.status))) return;
+  }
+  throw new Error(`the new stop at ${req.triggerPrice} is not working (${st ?? "no status"}): the old stop stays`);
+}
+
+/** Move a position's stop to `to`, tighter only: the new stop goes out first (unless one already rests there: a retry), then,
+ * once it is working, every stop farther than it is cancelled, under the account's lock. A farther stop that belongs to an entry still resting
  * is that entry's only stop, so the entry is withdrawn before anything else: a position being cut does not add size. Throws when it would loosen, or on a failed send. */
 export async function tightenTo(d: Pick<TickDeps, "kv" | "client" | "now" | "log" | "apiUrl">, accountId: string, pos: LivePosition, stops: StopOrder[], to: number): Promise<string> {
   const long = pos.side === "long";
@@ -487,7 +501,7 @@ export async function tightenTo(d: Pick<TickDeps, "kv" | "client" | "now" | "log
         if (!held) return "the position is gone";
         pos = held;
       }
-      if (!stops.some((o) => at(o.px) && o.qty >= pos.qty * 0.99)) await submitReduce(d.client, accountId, { orders: [stopRequest(accountId, pos, to, d.now)] });
+      if (!stops.some((o) => at(o.px) && o.qty >= pos.qty * 0.99)) await placeStop(d.client, accountId, stopRequest(accountId, pos, to, d.now));
       let gone = 0;
       for (const o of farther) if (await d.client.cancelOrder(accountId, o.orderId)) gone++;
       return `stop moved to ${to}${entries.length ? `, ${entries.length} resting entr${entries.length === 1 ? "y" : "ies"} withdrawn` : ""}${farther.length ? `, ${gone}/${farther.length} old stop(s) cancelled` : ""}`;

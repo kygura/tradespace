@@ -51,8 +51,10 @@ inside a loop is recorded (`errors`, `lastError`) and the loop goes on. A loop b
 
 ### /healthz
 
-No account data. 200 while every loop is fresh, 503 when one has not beaten for its `staleSec` (a hung tick) or is in a
-crash backoff. Per loop: `state` (`running`, `standby`, `backoff`, `stopped`), `stale`, `ageSec`, `lastOkAt`, `note` (the
+Public, so states only. 200 while every loop is fresh, 503 when one has not beaten for its `staleSec` (a hung tick) or is in a
+crash backoff. Per loop: `state` (`running`, `standby`, `backoff`, `stopped`), `stale` and `failing`; then `uptimeSec`, and
+`desk` (`on`, `off`, `not set up`). The rest is the owner's: `GET /api/desk/health` (signed in, or
+`curl -u me:$APP_PASSWORD "$URL/api/desk/health"`) adds, per loop, `ageSec`, `lastOkAt`, `note` (the
 last tick, the next slot), `lastError`, `errors`, `restarts`, and the lease's holder. `failing` names the loops
 whose last three or more ticks all failed; that alone stays 200, since a restart cures no venue outage. A hung tick cannot be killed
 from inside the process (a promise can't be stopped): it shows as stale; restart the service.
@@ -116,7 +118,7 @@ sensitive and Fly secrets are write-only, so no tool can copy them across.
 | `PORT`, `HOST`, `PUBLIC_URL`, `SERVER_PING_SECONDS` | HTTP; `PUBLIC_URL` makes the server ping its own `/healthz` every 25 s so a host that pauses idle servers (Ample) keeps it awake |
 | `SERVER_LOOPS`, `SERVER_NAME`, `SERVER_LEASES=off`, `SERVER_STATIC_DIR` | loops, the name in leases and `/healthz`, leases off (never in production), the frontend's folder |
 | `SERVER_WEB_URL` | where a page goes when this host has no frontend built (`SERVER_STATIC_DIR` empty): a 302 to the same path there. Default the Vercel site `https://tradespace-projects-8bb1.vercel.app`; `off` keeps the 404. `/api/*` and `/healthz` are never redirected |
-| `SERVER_SECRETS_FILE` | owner secrets read at boot for names the env leaves unset: `PROPR_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, AES-256-GCM with a key derived from `APP_PASSWORD`, file mode 600. Default `<DESK_STATE_DIR>/../secrets/secrets.enc` (`/data/secrets/secrets.enc` on Ample). A changed `APP_PASSWORD` makes the file unreadable (ignored). `/setup/turso` writes the Turso pair from a browser (site password, or a temporary link: `SERVER_SETUP_LINK`, 24+ characters, until `SERVER_SETUP_LINK_UNTIL`, one save) and restarts the server |
+| `SERVER_SECRETS_FILE` | owner secrets read at boot for names the env leaves unset: `PROPR_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, AES-256-GCM with a key derived from `APP_PASSWORD`, file mode 600. Default `<DESK_STATE_DIR>/../secrets/secrets.enc` (`/data/secrets/secrets.enc` on Ample). To change `APP_PASSWORD`, set the old one as `APP_PASSWORD_PREVIOUS` on the service for one start: the file is sealed again under the new one. Without it the file stays as it is, unread, and `/setup/turso` refuses to save over it. `/setup/turso` writes the Turso pair from a browser (site password, or a temporary link: `SERVER_SETUP_LINK`, 24+ characters, until `SERVER_SETUP_LINK_UNTIL`, one save) and restarts the server |
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `HISTORY_KEEP` | the off-server history and backup in Turso (src/history/turso.ts), through Turso's serverless driver (`@tursodatabase/serverless`). Three tables: `verdicts` (each verdict once, the full record with its crowd readings, written on the ack), `signals` (one short row per queued signal, written as the queue takes it) and `docs` (one snapshot a UTC day of the key store documents: `journal`, `journal:meta`, `guard:propr`, `desk:inbox`, `desk:setups`, `desk:cases`, `desk:settings`, `desk:frame:htf`, `desk:frame:ltf`, `goal:index` and each goal it names, `thesis:index` and each subject it names, `signals:verdicts`; absent keys skipped). The verdict views and calibration read `verdicts` and `signals` for what the live store no longer holds (a signal acked without a verdict leaves the queue 6h after its review). The old `stop_maps` and `sector_rows` tables are no longer written or pruned (the server's `STOPS_DB` and `SECTORS_DB` serve those reads); they stay until dropped by hand. Each write chunk is one `BEGIN CONCURRENT` transaction (the database is a Turso/MVCC one), retried on a clash; a database that refuses concurrent transactions drops to one writer at a time and logs it once. Writes come from the server (the watch's signals, the routine's verdict acks, which Vercel forwards here, and the hourly upkeep's snapshot); the scan writes none. Each process logs its first write that lands (`history: first write landed, …`). Off without both. `HISTORY_KEEP` (a timeframe, default and floor `90d`, calibration's longest window; at most `3y`) is how long rows stay; the server's hourly upkeep (src/server/upkeep.ts) prunes once a day, takes the document snapshot once a UTC day, fills the history once from the live verdict record, and on every server drops orphan signal payloads once a day. `bun run src/history/restore.ts --list` lists the snapshots; `--key <k> [--at <iso>]` prints one; add `--to-store` for a dry run of putting it back into the configured store and `--write` to write it (then restart the server). Never run automatically |
 | `CRON_SECRET` | optional here (the loops call the routes in-process with a random one); set it if anything outside should call `/api/cron/*` |
 | `SCAN_TIMES`, `SCAN_ON_START`, `EVAL_REFRESH`, `CYCLE` | the scan. It reports ideas only: every entry goes through the execution engine (the desk, the routine's takes, the agent API) |
@@ -147,14 +149,16 @@ and dollar limits only to a session, a read key or the feed token.
 
 The server is one Ample app (`tradespace`, service `desk`, deployed from `ample.toml`).
 
-1. **Deploy**: automatic. A merge to `main` that changes server code runs `.github/workflows/ample-deploy.yml`:
-   typecheck, tests, deploy, `/healthz`. By hand: Actions > ample deploy > Run workflow. `ample.toml` is part of it, so
-   a merged change to `TRADING_ENABLED` or `PROPR_GUARD` goes live too. It needs these repo secrets:
+1. **Deploy**: on approval. A merge to `main` that changes server code runs `.github/workflows/ample-deploy.yml`:
+   typecheck, tests, then it waits for the owner's click (Review deployments on the run), deploys and checks `/healthz`. By hand: Actions > ample deploy > Run workflow. `ample.toml` is part of it, so
+   a merged change to `TRADING_ENABLED` or `PROPR_GUARD` goes live too. It stops before the tests unless the
+   environment `production` (Settings > Environments) has a required reviewer; limit its deployment branches to `main`. The
+   secrets go in that environment, not in the repo's own secrets, so only an approved run reads them:
    - `AMPLE_CLIENT_ID`, `AMPLE_CLIENT_SECRET`: from `ample auth agent create --name github-deploy --scope
      servers:read,servers:write` (`ample auth agent revoke` ends it).
    - `APP_PASSWORD`, `CLAUDE_ROUTINE_TOKEN`, `AGENT_KEY`: what `ample.toml` declares. A deploy builds the env
      from the manifest and Ample unsets any secret it isn't given, so a deploy from anywhere else must pass all three
-     with `--name tradespace`. To rotate one, change the repo secret and run the workflow (`AGENT_KEY` also
+     with `--name tradespace`. To rotate one, change the environment secret and run the workflow (`AGENT_KEY` also
      in the Vercel project).
 
    `PROPR_API_KEY` and the Turso pair live in the owner secrets file on the volume (`/setup/turso`), not in the deploy.

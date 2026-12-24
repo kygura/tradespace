@@ -23,7 +23,7 @@ const position = (base: string) => ({ positionId: `P-${base}`, base, positionSid
 
 type Sent = { url: string; method: string; body: any };
 /** Two active Propr accounts, each with its own orders and positions. `down` makes an account's order and position reads fail. */
-function twoAccounts(o: { attempts?: string[]; down?: Set<string>; orders?: Record<string, Row[]>; positions?: Record<string, Row[]> } = {}) {
+function twoAccounts(o: { attempts?: string[]; down?: Set<string>; orders?: Record<string, Row[]>; positions?: Record<string, Row[]>; onCancel?: (id: string) => Response | null; closeStatus?: string } = {}) {
   const sent: Sent[] = [];
   const ids = o.attempts ?? [A, B];
   const orders: Record<string, Row[]> = o.orders ?? { [A]: [entry("EA", "BTC"), stop("SA", "ETH")], [B]: [entry("EB", "BTC"), stop("SB", "ETH")] };
@@ -49,10 +49,14 @@ function twoAccounts(o: { attempts?: string[]; down?: Set<string>; orders?: Reco
       if (down.has(m[1]!) && m[2] !== "trades") return ok({ message: "upstream down" }, 503);
       return page(m[2] === "positions" ? (positions[m[1]!] ?? []) : m[2] === "orders" ? (orders[m[1]!] ?? []) : []);
     }
-    if (m && m[2] === "orders" && method === "POST") return ok({ data: (body.orders as Row[]).map((r, i) => ({ ...r, orderId: `urn:prp-order:N${i}`, status: "filled" })) }, 201);
+    // A filled market close empties the position, as at Propr.
+    if (m && m[2] === "orders" && method === "POST") for (const r of body.orders as Row[]) if (r.closePosition && r.type === "market" && !o.closeStatus) positions[m[1]!] = (positions[m[1]!] ?? []).filter((p) => p.base !== r.base);
+    if (m && m[2] === "orders" && method === "POST") return ok({ data: (body.orders as Row[]).map((r, i) => ({ ...r, orderId: `urn:prp-order:N${i}`, status: o.closeStatus ?? "filled" })) }, 201);
     const c = /^\/accounts\/([^/]+)\/orders\/([^/]+)\/cancel$/.exec(path);
     if (c) {
       if (down.has(c[1]!)) return ok({ message: "upstream down" }, 503);
+      const special = o.onCancel?.(c[2]!);
+      if (special) return special;
       const row = (orders[c[1]!] ?? []).find((x) => x.orderId === c[2]);
       if (row) row.status = "cancelled";
       return ok({}, 201);
@@ -141,6 +145,44 @@ describe("cancel and close with two active Propr accounts", () => {
     const order = net.sent.filter((s) => s.method === "POST").map((s) => decodeURIComponent(s.url).split("/").slice(-2).join("/"));
     expect(order[0]).toBe("E2/cancel");
     expect(net.orders[A]!.filter((o) => o.status === "open").map((o) => o.orderId)).toEqual(["EB"]);
+  });
+
+  const grouped = () => [{ ...entry("E1", "BTC"), orderGroupId: "G1" }, { ...stop("S1", "BTC"), orderGroupId: "G1" }];
+  test("cancel by coin: an entry that was already filled is reported, and its stop stays", async () => {
+    for (const visible of [true, false]) {
+      const orders: Record<string, Row[]> = { [A]: grouped() }, positions: Record<string, Row[]> = { [A]: [] };
+      const net = twoAccounts({ attempts: [A], orders, positions, onCancel: (id) => {
+        if (id !== "E1") return null;
+        orders[A]![0]!.status = "filled";
+        if (visible) positions[A] = [position("BTC")];
+        return new Response(JSON.stringify({ message: "order already filled" }), { status: 400 });
+      } });
+      const r = (await proprCancel(ctxOf(net), { symbol: "BTC", account: DA, dry_run: false })) as Record<string, any>;
+      expect([r.status, r.cancelled, r.kept.map((o: Row) => o.order_id)]).toEqual(["partial", [], ["S1"]]);
+      expect(r.failed[0].order_id).toBe("E1");
+      expect(orders[A]![1]!.status).toBe("open");
+    }
+  });
+
+  test("cancel by coin: a plain withdrawal takes the entry, then its bracket", async () => {
+    const net = twoAccounts({ attempts: [A], orders: { [A]: grouped() }, positions: { [A]: [] } });
+    const r = (await proprCancel(ctxOf(net), { symbol: "BTC", account: DA, dry_run: false })) as Record<string, any>;
+    expect([r.status, r.cancelled]).toEqual(["cancelled", ["E1", "S1"]]);
+  });
+
+  test("a second close in the same minute is a new order, and the stop stays while the position is held", async () => {
+    const orders: Record<string, Row[]> = { [A]: [stop("SA", "ETH")] }, positions: Record<string, Row[]> = { [A]: [position("ETH")] };
+    const net = twoAccounts({ attempts: [A], orders, positions });
+    await proprClose(ctxOf(net), { symbol: "ETH", account: DA, dry_run: false });
+    const first = net.orderPosts()[0]!.body.orders[0];
+    // Held again, with a new stop, and the first close in the account's history.
+    orders[A] = [{ ...first, orderId: "C1", status: "filled" }, stop("SB", "ETH")];
+    positions[A] = [position("ETH")];
+    const again = twoAccounts({ attempts: [A], orders, positions, closeStatus: "partially_filled" });
+    const r = (await proprClose(ctxOf(again), { symbol: "ETH", account: DA, dry_run: false })) as Record<string, any>;
+    expect(again.orderPosts()[0]!.body.orders[0].intentId).not.toBe(first.intentId);
+    expect([r.status, r.still_open, r.leftover_orders_cancelled]).toEqual(["partially_filled", 1, []]);
+    expect(again.cancels()).toHaveLength(0);
   });
 
   test("an unknown, inactive or breached account is refused with the reason and the choices", async () => {

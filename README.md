@@ -12,7 +12,7 @@ Three variables decide whether anything reaches a prop firm. On the Ample server
 | Variable | Values | What it does |
 |---|---|---|
 | `TRADING_ENABLED` | `true` / `false` (unset = `false`) | The one live switch for every path: the desk, the agent API and MCP, the engine's entries from every caller, the session-end sweep. `true`: orders, cancels and closes may go to Propr (with `PROPR_API_KEY`; every active account it lists is traded by its own id), each only as far as its mode allows: dry sends nothing, not even a cancel or a close; approve lets the system withdraw orders; auto sends all three. `false`: everything is a dry run, setups go to the setups log only, nothing is sent and resting orders are never touched. Replaces `PROPR_LIVE` and `DESK_DRY`, which are no longer read. |
-| `PROPR_GUARD` | `dry` (default) / `live` / `off` | The account guard (`src/guard/propr-guard.ts`): checks each Propr account against his limits every minute. `dry` records what it would close, `live` closes trades that break them (reduce-only), `off` stops it. Independent of `TRADING_ENABLED`. |
+| `PROPR_GUARD` | `dry` (default) / `live` / `off` | The account guard (`src/guard/propr-guard.ts`): checks each Propr account against his limits every minute. `dry` records what it would close, `live` closes trades that break them (reduce-only) and makes the engine apply the same limits before it opens one, `off` stops it. Independent of `TRADING_ENABLED`. |
 | `PROPR_KILL` | `true` / unset | Emergency stop (the desk's pause sets it too): refuses every new entry, dry runs included. With `TRADING_ENABLED=true` cancels and closes still go out on an account in auto mode, so a halt never traps a position. |
 
 ## What it looks for

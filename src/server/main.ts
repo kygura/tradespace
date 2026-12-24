@@ -7,7 +7,8 @@
 //   bun run server
 //
 // HTTP (PORT, default 8080):
-//   GET /healthz           every loop's heartbeat; 503 when one is stale or crash-looping. No account data.
+//   GET /healthz           every loop's state; 503 when one is stale or crash-looping. Public: states only.
+//   GET /api/desk/health   the same with notes, errors and leases, behind APP_PASSWORD
 //   /api/*                 the journal app, the agent API and MCP (src/journal/app.ts), as on Vercel
 //   /api/desk/*            the desk's owner commands (src/server/desk-http.ts), behind APP_PASSWORD
 //   anything else          the built frontend (vercel-static/, `bun run build:web`) when it is there
@@ -89,10 +90,20 @@ export function parseLoops(spec: string | undefined): Set<LoopName> {
   return out;
 }
 
-/** A /healthz answer from the supervisor's view. */
-export function healthResponse(sup: Supervisor, extra: Record<string, unknown> = {}): Response {
+const healthJson = (ok: boolean, body: Record<string, unknown>) => Response.json(body, { status: ok ? 200 : 503, headers: { "cache-control": "no-store" } });
+
+/** The public /healthz answer: which loops run, by a fixed list of fields. Notes and errors are free text, so they are only
+ * in the owner's view. */
+export function healthResponse(sup: Supervisor, desk?: "on" | "off" | "not set up"): Response {
   const h = sup.health();
-  return Response.json({ ...h, ...extra }, { status: h.ok ? 200 : 503, headers: { "cache-control": "no-store" } });
+  const loops = Object.fromEntries(Object.entries(h.loops).map(([n, l]) => [n, { state: l.state, stale: l.stale, failing: l.failing }]));
+  return healthJson(h.ok, { ok: h.ok, uptimeSec: h.uptimeSec, failing: h.failing, loops, ...(desk ? { desk } : {}) });
+}
+
+/** The owner's view (GET /api/desk/health): the supervisor's own, in full. */
+export function healthDetail(sup: Supervisor, extra: Record<string, unknown> = {}): Response {
+  const h = sup.health();
+  return healthJson(h.ok, { ...h, ...extra });
 }
 
 const log = (m: string) => console.log(`[${new Date().toISOString()}] ${m}`);
@@ -328,6 +339,8 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
   const sup = new Supervisor(specs, { kv: leases ? kv : null, host, log: say, leaseTtlMs });
 
   const ownerHandle = async (req: Request, path: string): Promise<Response | null> => {
+    // Before the desk check: it says why the desk is not there.
+    if (path === `${DESK_PREFIX}health` && req.method === "GET") return healthDetail(sup, { desk: desk ? deskMode(desk) : deskProblem ? `not set up: ${deskProblem}` : "off" });
     if (!desk) return Response.json({ ok: false, text: loops.has("desk") ? `the desk is not set up: ${deskProblem}` : "the desk loop is off on this server (SERVER_LOOPS)" }, { status: 503 });
     return deskHttp({ desk, onChange: () => mirror?.flush().then(() => {}) })(req, path);
   };
@@ -358,7 +371,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
 
   const fetchHandler = async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
-    if (url.pathname === "/healthz") return healthResponse(sup, { desk: desk ? deskMode(desk) : deskProblem ? `not set up: ${deskProblem}` : "off" });
+    if (url.pathname === "/healthz") return healthResponse(sup, desk ? "on" : deskProblem ? "not set up" : "off");
     if (url.pathname.startsWith("/api/") || url.pathname === "/api") return app(req);
     const sec = await setup(req);
     if (sec) return sec;

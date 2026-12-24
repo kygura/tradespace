@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildServer } from "../src/server/main.ts";
-import { applySecrets, openSecrets, readSecrets, secretsFile, sealSecrets, storeSecret } from "../src/server/secrets.ts";
+import { applySecrets, secretsLocked, storeSecrets, usedLinks, linkHash, openSecrets, readSecrets, secretsFile, sealSecrets, storeSecret } from "../src/server/secrets.ts";
 
 const quiet = () => {};
 // Made up per run, so no literal looks like a credential.
@@ -44,6 +44,25 @@ describe("owner secrets on disk", () => {
     // Another password cannot open it: ignored, not a crash. The old name still opens it.
     expect(applySecrets({ APP_PASSWORD: OTHER_PW, DESK_STATE_DIR: env.DESK_STATE_DIR }, quiet)).toEqual([]);
     expect(readSecrets({ JOURNAL_PASSWORD: PW, DESK_STATE_DIR: env.DESK_STATE_DIR })).toEqual({ PROPR_API_KEY: KEY });
+  });
+
+  test("a changed password: the file is left as it is until the previous one opens it, then sealed under the new one", () => {
+    const base = { DESK_STATE_DIR: join(mkdtempSync(join(tmpdir(), "secrets-")), "desk") };
+    const old = { ...base, APP_PASSWORD: PW };
+    storeSecrets(old, { PROPR_API_KEY: KEY }, "a-link");
+    const file = secretsFile(old);
+    const before = readFileSync(file, "utf8");
+    const changed = { ...base, APP_PASSWORD: OTHER_PW };
+    expect(secretsLocked(changed)).toBe(true);
+    expect(() => storeSecret(changed, "TURSO_AUTH_TOKEN", "t")).toThrow("APP_PASSWORD_PREVIOUS");
+    expect(readFileSync(file, "utf8")).toBe(before);
+
+    const moving: Record<string, string | undefined> = { ...changed, APP_PASSWORD_PREVIOUS: PW };
+    expect(applySecrets(moving, quiet)).toEqual(["PROPR_API_KEY"]);
+    expect(readSecrets(changed)).toEqual({ PROPR_API_KEY: KEY });
+    expect(usedLinks(changed)).toEqual([linkHash("a-link")]);
+    storeSecret(changed, "TURSO_AUTH_TOKEN", "t");
+    expect(readSecrets(changed)).toEqual({ PROPR_API_KEY: KEY, TURSO_AUTH_TOKEN: "t" });
   });
 
   test("the key page is gone: its path goes to the website like any other page", async () => {

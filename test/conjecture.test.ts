@@ -667,7 +667,7 @@ describe("the exchange side", () => {
   const P = { key: "p1", coin: "BTC", side: "long" as const, qty: 0.02, entry: 60_000, mark: 64_000, stop: 57_000, target: null, opened: null };
   test("a stop only tightens: the new one goes out before the old is cancelled, a looser one is refused", async () => {
     const log: string[] = [];
-    const client = { createOrders: async (_a: string, r: { orders: Array<{ type: string; triggerPrice?: string; reduceOnly: boolean; quantity: string }> }) => (log.push(`new ${r.orders[0]!.type} ${r.orders[0]!.triggerPrice ?? r.orders[0]!.quantity} ${r.orders[0]!.reduceOnly}`), []), cancelOrder: async (_a: string, id: string) => (log.push(`cancel ${id}`), true), orders: async () => [], positions: async () => [] } as never;
+    const client = { createOrders: async (_a: string, r: { orders: Array<{ type: string; triggerPrice?: string; reduceOnly: boolean; quantity: string }> }) => (log.push(`new ${r.orders[0]!.type} ${r.orders[0]!.triggerPrice ?? r.orders[0]!.quantity} ${r.orders[0]!.reduceOnly}`), r.orders.map((x) => ({ ...x, orderId: "n1", status: x.type === "market" ? "filled" : "open" }))), cancelOrder: async (_a: string, id: string) => (log.push(`cancel ${id}`), true), orders: async () => [], positions: async () => [] } as never;
     const ops = positionOps(client, { kv: new MemoryKv(), now: () => NOW });
     const stops = [{ orderId: "old", px: 57_000, qty: 0.02 }];
     await ops.tighten("a", P, stops, 60_000);
@@ -675,5 +675,36 @@ describe("the exchange side", () => {
     await expect(ops.tighten("a", P, stops, 56_000)).rejects.toThrow("looser");
     await ops.reduce("a", P, 0.5);
     expect(log.at(-1)).toBe("new market 0.01 true");
+  });
+
+  /** An account holding 0.02 BTC, with the engine's entry still resting for more. */
+  const partly = (o: { status?: string; grows?: string; cancelFails?: boolean } = {}) => {
+    const log: string[] = [];
+    let qty = "0.02";
+    const entry = { orderId: "e1", intentId: "0123456789ENG0000000000000", base: "BTC", side: "buy", positionSide: "long", type: "limit", reduceOnly: false, status: "open" };
+    const hand = { ...entry, orderId: "h1", intentId: "by-hand" };
+    const client = {
+      positions: async () => [{ positionId: "p1", base: "BTC", positionSide: "long", quantity: qty, entryPrice: "60000", markPrice: "64000" }],
+      orders: async () => [entry, hand],
+      cancelOrder: async (_a: string, id: string) => {
+        if (o.cancelFails) throw new Error("upstream down");
+        log.push(`cancel ${id}`);
+        entry.status = "cancelled";
+        qty = o.grows ?? qty;
+        return true;
+      },
+      createOrders: async (_a: string, r: { orders: Array<Record<string, unknown>> }) => (log.push(`${r.orders[0]!.type} ${r.orders[0]!.quantity}`), r.orders.map((x) => ({ ...x, orderId: "c1", status: o.status ?? "filled" }))),
+    } as never;
+    return { log, ops: positionOps(client, { kv: new MemoryKv(), now: () => NOW }) };
+  };
+  test("a close withdraws the engine's resting entry first, leaves the owner's, and closes what is held after it", async () => {
+    const v = partly({ grows: "0.03" });
+    expect(await v.ops.reduce("a", P, 1)).toBe("closed at market");
+    expect(v.log).toEqual(["cancel e1", "market 0.03"]);
+  });
+  test("a close says what Propr answered: refused is an error, unfilled is not confirmed, an entry left resting is named", async () => {
+    for (const status of ["rejected", "cancelled", "expired"]) await expect(partly({ status }).ops.reduce("a", P, 1)).rejects.toThrow(status);
+    expect(await partly({ status: "pending" }).ops.reduce("a", P, 1)).toContain("not confirmed");
+    expect(await partly({ cancelFails: true }).ops.reduce("a", P, 1)).toContain("e1 could NOT be withdrawn");
   });
 });

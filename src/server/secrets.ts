@@ -36,29 +36,57 @@ function openRaw(text: string, password: string): Record<string, unknown> {
 }
 
 export function openSecrets(text: string, password: string): Record<string, string> {
-  const out = openRaw(text, password);
-  const clean: Record<string, string> = {};
-  for (const n of SECRET_NAMES) if (typeof out[n] === "string" && out[n]) clean[n] = out[n] as string;
-  return clean;
+  return named(openRaw(text, password));
 }
+
+/** What is on disk: no file (or no password), a file APP_PASSWORD opens, or one it does not (`locked`). While the password is being
+ * changed, APP_PASSWORD_PREVIOUS opens it too (`previous`). */
+type Stored = { state: "none" } | { state: "open"; raw: Record<string, unknown>; previous: boolean } | { state: "locked" };
+function stored(env: Env): Stored {
+  const password = appPassword(env);
+  const file = secretsFile(env);
+  if (!password || !existsSync(file)) return { state: "none" };
+  const before = env.APP_PASSWORD_PREVIOUS?.trim();
+  for (const p of before ? [password, before] : [password])
+    try {
+      return { state: "open", raw: openRaw(readFileSync(file, "utf8"), p), previous: p !== password };
+    } catch {
+      // the next password, else locked
+    }
+  return { state: "locked" };
+}
+
+export const LOCKED_HELP = "stored under another APP_PASSWORD: start once with APP_PASSWORD_PREVIOUS set to the old one, or move the file away to begin again";
+
+/** True when there is a secrets file this password does not open: nothing may be written over it. */
+export const secretsLocked = (env: Env): boolean => stored(env).state === "locked";
+
+const named = (raw: Record<string, unknown>): Record<string, string> => {
+  const clean: Record<string, string> = {};
+  for (const n of SECRET_NAMES) if (typeof raw[n] === "string" && raw[n]) clean[n] = raw[n] as string;
+  return clean;
+};
 
 /** The stored secrets, or {} when there is no file or no password. A file that will not open (another password) is
  * reported by name only. */
 export function readSecrets(env: Env, log: (m: string) => void = () => {}): Record<string, string> {
-  const password = appPassword(env);
-  const file = secretsFile(env);
-  if (!password || !existsSync(file)) return {};
-  try {
-    return openSecrets(readFileSync(file, "utf8"), password);
-  } catch {
-    log(`secrets: ${file} could not be opened (APP_PASSWORD changed?); ignored`);
-    return {};
-  }
+  const s = stored(env);
+  if (s.state === "locked") log(`secrets: ${secretsFile(env)} could not be opened, left as it is (${LOCKED_HELP})`);
+  return s.state === "open" ? named(s.raw) : {};
 }
 
-/** Fill env with stored secrets it does not already set. Returns the names filled. */
+/** Fill env with stored secrets it does not already set. Returns the names filled. A file the previous password opened is
+ * sealed again under the current one. */
 export function applySecrets(env: Env, log: (m: string) => void = () => {}): string[] {
   const got = readSecrets(env, log);
+  const s = stored(env);
+  if (s.state === "open" && s.previous)
+    try {
+      write(env, s.raw);
+      log("secrets: sealed again under the current APP_PASSWORD; APP_PASSWORD_PREVIOUS can go");
+    } catch (e) {
+      log(`secrets: could not be sealed under the current APP_PASSWORD (${(e as Error).message})`);
+    }
   const filled: string[] = [];
   for (const [k, v] of Object.entries(got)) {
     if (env[k]?.trim()) continue;
@@ -71,33 +99,32 @@ export function applySecrets(env: Env, log: (m: string) => void = () => {}): str
 
 /** Hashes of setup-link tokens already used (src/server/setup-page.ts), kept in the file so a restart can't reopen one. */
 export function usedLinks(env: Env): string[] {
-  const password = appPassword(env);
-  const file = secretsFile(env);
-  if (!password || !existsSync(file)) return [];
-  try {
-    const u = openRaw(readFileSync(file, "utf8"), password)._usedLinks;
-    return Array.isArray(u) ? u.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
+  const s = stored(env);
+  const u = s.state === "open" ? s.raw._usedLinks : null;
+  return Array.isArray(u) ? u.filter((x): x is string => typeof x === "string") : [];
 }
 
 export const linkHash = (t: string) => createHash("sha256").update("setup-link:" + t).digest("hex");
 
-/** Store several secrets in one write; `usedLink` (a setup-link token) is recorded as used in the same write. */
-export function storeSecrets(env: Env, values: Partial<Record<SecretName, string>>, usedLink?: string): void {
-  const password = appPassword(env);
-  if (!password) throw new Error("no APP_PASSWORD");
+function write(env: Env, all: Record<string, unknown>): void {
   const file = secretsFile(env);
-  const used = usedLinks(env);
-  if (usedLink) used.push(linkHash(usedLink));
-  const all: Record<string, unknown> = { ...readSecrets(env), ...values, ...(used.length ? { _usedLinks: used } : {}) };
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   chmodSync(dirname(file), 0o700);
   const tmp = `${file}.tmp-${process.pid}`;
-  writeFileSync(tmp, sealSecrets(all, password), { mode: 0o600 });
+  writeFileSync(tmp, sealSecrets(all, appPassword(env)), { mode: 0o600 });
   renameSync(tmp, file);
   chmodSync(file, 0o600);
+}
+
+/** Store several secrets in one write; `usedLink` (a setup-link token) is recorded as used in the same write. Throws, and
+ * leaves the file as it is, when there is one this password does not open. */
+export function storeSecrets(env: Env, values: Partial<Record<SecretName, string>>, usedLink?: string): void {
+  if (!appPassword(env)) throw new Error("no APP_PASSWORD");
+  const s = stored(env);
+  if (s.state === "locked") throw new Error(`${secretsFile(env)}: ${LOCKED_HELP}`);
+  const used = usedLinks(env);
+  if (usedLink) used.push(linkHash(usedLink));
+  write(env, { ...(s.state === "open" ? s.raw : {}), ...values, ...(used.length ? { _usedLinks: used } : {}) });
 }
 
 export function storeSecret(env: Env, name: SecretName, value: string): void {
