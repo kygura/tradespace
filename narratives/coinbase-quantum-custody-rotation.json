@@ -499,6 +499,11 @@
       "at": "2026-12-23T22:20:00Z",
       "odds": 0.07,
       "note": "22:15Z wire_shock wake: Cryptonews.net (Dec 23) says the quantum-exposed BTC share fell to 27.9% by Dec 20 (Glassnode, CryptoQuant), mostly Binance (about 506K BTC) and Upbit (about 200K) moving to new cold wallets. Not a shock. BTC 47,237 (HL) and higher on the week: large exchange rotations were not read as selling, which argues against this outcome. The article does not mention Coinbase. Odds 0.08 to 0.07."
+    },
+    {
+      "at": "2026-12-24T01:15:00Z",
+      "odds": 0.07,
+      "note": "01:10Z wire_shock wake: the NeoTeo headline is a product rollout, not a shock. Meta's engineering post (Dec 21) says hybrid post-quantum encryption started on WhatsApp one-to-one messages, with more surfaces in the first half of 2027. No Coinbase custody news in it. BTC 47,150 (HL), +0.15% since the headline's hour opened. Odds unchanged."
     }
   ]
 }

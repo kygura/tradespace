@@ -29,6 +29,11 @@
       "at": "2026-12-23T22:20:00Z",
       "odds": 0.12,
       "note": "22:15Z radar wake (two oi_drop signals): HL OI -7.0% in 1h at 21:50Z while price rose 2.3%, so shorts closed, the opposite of the hedging tell. XPL 0.0253, 15% over the 0.0220 line, funding +11% APR at baseline. Size still pending verification at Tokenomist; no new unlock news found. Odds 0.13 to 0.12."
+    },
+    {
+      "at": "2026-12-24T01:15:00Z",
+      "odds": 0.12,
+      "note": "01:10Z radar wake (two oi_drop signals): HL OI -8.1% in 4h at 00:50Z with price +1.9%, then -3.5% in 4h at 01:00Z on a flat price, -10% over 24h; positions closed and funding is at the +11% APR baseline, so no hedging tell. XPL 0.0249, 13% over the 0.0220 line. Size is disputed: DefiLlama (via search) lists only the 88.89M ecosystem part for Dec 25, Tokenomist 227.78M pending verification. Odds unchanged."
     }
   ]
 }
