@@ -9,7 +9,7 @@
 //
 // A stop inside a zone, or just in front of or behind it, is hit by the run into the zone itself. `clearOf` gives the
 // price past its far side. Where an account limit needs a tighter stop than that, the limit wins (src/guard).
-import { FORCED_MAX_AGE_DEFAULT_MIN } from "./gates.ts";
+import { FORCED_MAX_AGE_DEFAULT_MIN, type StopAtCluster } from "./gates.ts";
 import type { Kv } from "./journal/store.ts";
 import { parseTimeframe, tfEnv } from "./timeframe.ts";
 import type { Bar } from "./types.ts";
@@ -130,9 +130,10 @@ export async function readMarket(kv: Kv | null, coin: string, mark: number | nul
 /** FORCED_MAX_AGE (a timeframe): how old the watch's map may be, in minutes. */
 export const mapMaxAge = (env: Record<string, string | undefined>) => tfEnv(env, ["FORCED_MAX_AGE"], FORCED_MAX_AGE_DEFAULT_MIN, 15, 1440);
 
+const within = (z: Zone, at: number, edge: number) => at > z.lo - edge * (1 - 1e-9) && at < z.hi + edge * (1 - 1e-9);
 /** The zone a price of this side's trade (its stop, or its entry) sits in or within `edge` of; null when clear. */
 export const zoneAt = (r: MarketRead | null | undefined, side: Side, at: number, edge: number): Zone | null =>
-  r?.zones[side].find((z) => at > z.lo - edge * (1 - 1e-9) && at < z.hi + edge * (1 - 1e-9)) ?? null;
+  r?.zones[side].find((z) => within(z, at, edge)) ?? null;
 
 /** The nearest price away from the market that is clear of every zone, and the zones it had to pass. */
 export function clearOf(r: MarketRead | null | undefined, side: Side, at: number, edge: number): { px: number; past: Zone[] } {
@@ -144,6 +145,19 @@ export function clearOf(r: MarketRead | null | undefined, side: Side, at: number
   }
   return { px: to, past };
 }
+
+/** A new entry whose stop sits at a cluster read now: which one, in words with the clear price, and whether the trade's own
+ * `claim` is about that cluster. Null when the stop is clear, or no map says otherwise. */
+export function stopAtCluster(r: MarketRead | null | undefined, side: Side, stop: number, atr: number | null | undefined, claim?: StopAtCluster | null): { kept: boolean; words: string } | null {
+  const edge = edgeOf(stop, atr);
+  const first = zoneAt(r, side, stop, edge);
+  if (!first) return null;
+  const named = claim ? r!.zones[side].find((z) => within(z, stop, edge) && within(z, claim.at, edge)) : undefined;
+  if (named) return { kept: true, words: `the stop ${px(stop)} sits at ${named.name} on purpose: ${claim!.why}` };
+  return { kept: false, words: `the stop ${px(stop)} sits at ${first.name}: clear of it is ${side === "long" ? "under" : "over"} ${px(clearOf(r, side, stop, edge).px)}${claim ? `; stop_at_cluster names ${px(claim.at)}, which is not in that cluster` : ""}` };
+}
+/** What follows for accounts that do not refuse it themselves. */
+export const AUTO_REFUSES = "an account on auto refuses this entry unless stop_at_cluster says why the stop stays there";
 
 /** Share of a bar's range its wick must take for an entry on it to count as a sweep. */
 const WICK_SHARE = 0.5;

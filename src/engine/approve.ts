@@ -82,7 +82,7 @@ async function approveInner(p: EngineProposal, deps: ApproveDeps, held: Held): P
   const live = deps.mid ? await deps.mid(p.coin).catch(() => null) : null;
   if (!(live != null && live > 0)) return { ...refused([`no live price for ${p.coin}: nothing sent, the proposal stays pending: approve it again when the price can be read`]), retryable: true };
   const read = await readMarket(deps.kv, p.coin, live, now, mapMaxAge(deps.env));
-  const fresh = (): Intent => ({ ...p.intent, market: { ...p.intent.market, mid: live, read } });
+  const fresh = (): Intent => ({ ...p.intent, ownerApproved: true, market: { ...p.intent.market, mid: live, read } });
   // Every active account is read, not just this one: the hedge ban, one alt and the coin cooldown look across the desk.
   const { resolved } = await resolveAccounts(deps.state, now);
   const r = resolved.find((x) => x.id === p.accountId);

@@ -15,6 +15,7 @@ import { orderClientOf, queueManualSend } from "../engine/approve.ts";
 import { liveDeps } from "../engine/readers/accounts.ts";
 import type { Intent } from "../engine/types.ts";
 import { AGENT_SETUP } from "../exec/approvals.ts";
+import { StopAtClusterSchema, type StopAtCluster } from "../gates.ts";
 import { scrub } from "../exec/propr.ts";
 import { settle } from "../http.ts";
 import { hlCandles, hlContexts, hlMids } from "../sources/hyperliquid.ts";
@@ -39,8 +40,16 @@ export function accountsArg(v: unknown): string[] | undefined {
   return list.map((x) => String(x).trim());
 }
 
+/** `stop_at_cluster` as sent: why the stop belongs at the cluster it sits at. */
+export function clusterArg(v: unknown): StopAtCluster | undefined {
+  if (v == null) return undefined;
+  const r = StopAtClusterSchema.safeParse(v);
+  if (!r.success) throw new InputError("stop_at_cluster: {at: a price inside the cluster, why: one line of 10 to 300 characters}");
+  return r.data;
+}
+
 /** The intent a ladder input is, with the market facts the checks need (mid, ATR, venue decimals, a release blackout). */
-export function ladderIntent(x: LadderInput, market: { mid: number | null; szDecimals: number; atr1h: number | null; atrTf?: number | null; blackout: string | null }, accounts?: string[]): Intent {
+export function ladderIntent(x: LadderInput, market: { mid: number | null; szDecimals: number; atr1h: number | null; atrTf?: number | null; blackout: string | null }, accounts?: string[], claim?: StopAtCluster): Intent {
   const px = x.rungs?.length ? x.rungs.map((r) => ({ price: r.price, weight: r.weight })) : rungPrices(x.range_low, x.range_high, x.orders, market.szDecimals).map((price) => ({ price, weight: 1 }));
   return {
     coin: x.symbol,
@@ -50,6 +59,7 @@ export function ladderIntent(x: LadderInput, market: { mid: number | null; szDec
     stop: x.stop,
     targets: x.targets,
     reason: x.reason,
+    ...(claim ? { stopAtCluster: claim } : {}),
     setup: AGENT_SETUP,
     ...(x.timeframe ? { timeframe: x.timeframe } : {}),
     riskCap: x.total_risk_usd != null ? { usd: x.total_risk_usd } : { pct: x.risk_pct! },
@@ -74,6 +84,7 @@ export type LadderAnswer = AgentResponse & { journal_entry_id?: string; journal_
 export async function proprLadder(ctx: TradeCtx, raw: Record<string, unknown>): Promise<LadderAnswer> {
   const x = parseLadderInput(raw);
   const accounts = accountsArg(raw.accounts);
+  const claim = clusterArg(raw.stop_at_cluster);
   const f = ctx.fetch ?? fetch;
   const now = (ctx.now ?? Date.now)();
   const m = await marketOf(x.symbol, f);
@@ -84,7 +95,7 @@ export async function proprLadder(ctx: TradeCtx, raw: Record<string, unknown>): 
   const own = x.timeframe && x.timeframe !== "1h" ? x.timeframe : null;
   const [bars, tfBars] = await Promise.all([hlCandles(x.symbol, "1h", 49, f, now).catch(() => []), own ? hlCandles(x.symbol, own, 49 * TF_HOURS[own], f, now).catch(() => []) : []]);
   const gate = entryGate(now, calendar(), { coin: x.symbol });
-  const intent = ladderIntent(x, { mid: m.mid, szDecimals: m.szDecimals, atr1h: atr(bars) ?? null, atrTf: atr(tfBars) ?? null, blackout: gate.blackout }, accounts);
+  const intent = ladderIntent(x, { mid: m.mid, szDecimals: m.szDecimals, atr1h: atr(bars) ?? null, atrTf: atr(tfBars) ?? null, blackout: gate.blackout }, accounts, claim);
 
   const outcomes = await runIntent(intent, { ...engineDeps(ctx), origin: { agent: ctx.caller.name } }, { preview: x.dry_run });
   const answer: LadderAnswer = agentResponse(intent, outcomes, { preview: x.dry_run });

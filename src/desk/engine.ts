@@ -17,7 +17,7 @@ import type { Fetch } from "../http.ts";
 import type { AccountsRead } from "./accounts.ts";
 import type { DeskAccount } from "./types.ts";
 
-export type DeskEngine = (intent: Intent, o?: { preview?: boolean; maxMode?: AccountMode }) => Promise<AccountOutcome[]>;
+export type DeskEngine = (intent: Intent, o?: { preview?: boolean; asSent?: boolean; maxMode?: AccountMode }) => Promise<AccountOutcome[]>;
 
 export interface DeskEngineDeps {
   env: Record<string, string | undefined>;

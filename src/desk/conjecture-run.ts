@@ -161,7 +161,7 @@ export function accountsFrom(out: AccountOutcome[], sent: Array<{ accountId: str
 function order(s: ManualSetup, c: Conjecture, entry: number, now: number, o: { stop: number; accounts?: string[]; why: string; salt: string; riskCap?: OpenIn["riskCap"] }): OpenIn & { outcomes: AccountOutcome[]; sentOrders: Array<{ accountId: string; orderIds: string[] }> } {
   return {
     origin: "conjecture", coin: s.coin, side: s.side, orderType: "limit", entry, stop: o.stop, targets: s.targets, ...(c.exit.kind === "owner" ? { exit: "owner" as const } : {}), timeframe: c.timeframe,
-    reason: `conjecture ${s.id}: ${o.why} | ${s.rationale}`.slice(0, 480), setup: `inbox_${s.id}`, setupType: typeOfInbox(s), horizonH: c.horizonH, trigger: c.rest ? `limit at ${c.zone.id}` : `confirmed at ${c.confirm.levelId}`, invalidation: `kill ${c.kill.id} at ${c.kill.px}`,
+    reason: `conjecture ${s.id}: ${o.why} | ${s.rationale}`.slice(0, 480), ...(s.stopAtCluster ? { stopAtCluster: s.stopAtCluster } : {}), setup: `inbox_${s.id}`, setupType: typeOfInbox(s), horizonH: c.horizonH, trigger: c.rest ? `limit at ${c.zone.id}` : `confirmed at ${c.confirm.levelId}`, invalidation: `kill ${c.kill.id} at ${c.kill.px}`,
     expiryMin: Math.max(10, Math.round((Date.parse(s.expiresAt!) - now) / MIN)), idSalt: o.salt, ...(o.accounts ? { accounts: o.accounts } : {}), ...(o.riskCap ? { riskCap: o.riskCap } : {}), outcomes: [], sentOrders: [],
   };
 }

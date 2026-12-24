@@ -8,7 +8,7 @@ import type { CalEvent } from "../intel/events.ts";
 import { ThesisStore } from "../thesis/store.ts";
 import type { Bar } from "../types.ts";
 import { crowdText } from "../gates.ts";
-import { marketLine, readMarket } from "../market-read.ts";
+import { AUTO_REFUSES, marketLine, readMarket, stopAtCluster } from "../market-read.ts";
 import type { ForcedFlow } from "../watch/forced.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import { buildCatalog, ConjectureSchema, findLevel, judge, type Catalog, type Conjecture, type ConjectureInput, type ConjectureLive, type QuoteCheck } from "./conjecture.ts";
@@ -85,14 +85,16 @@ export async function submitConjecture(kv: Kv, raw: unknown, o: { now: number; b
       state: "armed", coin: x.coin, side: x.side, orderType: "limit", entries: [j.entry], stop: j.stop, targets: j.targets, timeframe: x.timeframe,
       expiresAt: new Date(o.now + j.expiresH * 3_600_000).toISOString(),
       rationale: `Priced in: ${crowdText(c.pricedIn.crowd)}${c.pricedIn.stance === "none" ? "" : `, trade ${c.pricedIn.stance} them`}: ${c.pricedIn.why}. Not priced in: ${fact}. ${c.fact.why}`,
-      invalidation: `${c.kill.id} at ${c.kill.px}`, tags: ["conjecture"], thesisId: x.thesis_id, timing: { checks: j.checks, forced: false },
+      invalidation: `${c.kill.id} at ${c.kill.px}`, tags: ["conjecture"], ...(x.stop_at_cluster ? { stopAtCluster: x.stop_at_cluster } : {}), thesisId: x.thesis_id, timing: { checks: j.checks, forced: false },
       replaces: same.map((y) => y.id), conjecture: { ...c, past: past && { ids: past.cases.map((y) => y.id), different } },
     };
     const made = withEvent(s, at, o.by, `conjecture armed: ${c.rest ? `limit rests at ${c.zone.id}` : `waits for ${c.confirm.levelId} and the flow`}`);
     const items = doc.items.map((y) => (made.replaces!.includes(y.id) ? withEvent({ ...y, state: "cancelled" as const, replacedBy: made.id }, at, o.by, `replaced by ${made.id}`) : y));
     return { doc: { ...doc, items: [made, ...items] }, out: made };
   });
-  const market = marketLine(await readMarket(kv, x.coin, cat.mark, o.now, o.forcedMaxAgeMin), x.side, { stop: j.stop, atr: cat.atr[x.timeframe] });
+  const read = await readMarket(kv, x.coin, cat.mark, o.now, o.forcedMaxAgeMin), atr = cat.atr[x.timeframe];
+  const at = stopAtCluster(read, x.side, j.stop, atr, x.stop_at_cluster);
+  const market = [...(at ? [at.kept ? at.words : `${at.words} (${AUTO_REFUSES})`] : []), marketLine(read, x.side)].filter(Boolean).join("; ");
   return { accepted: true, setup, past, ...(market ? { market } : {}), ...(past?.alike && !different ? { ask: `It is accepted either way. Say what is different from the ${past.alike} past idea${past.alike === 1 ? "" : "s"} like it: POST /api/v1/conjectures/${setup.id}/different {"different":"..."}` } : {}) };
 }
 

@@ -18,7 +18,7 @@ import { floorRoom } from "../orders/sizing.ts";
 import { firmLeverageOf, positionCapOf, rawLegs, riskCandidates } from "./size.ts";
 import { buffersOf, dailyFloor, drawdownFloor, openRiskUsd, sameSideRiskUsd } from "./room.ts";
 import { tightest, wonBy } from "./tight.ts";
-import { clearOf, edgeOf, marketLine, zoneAt } from "../market-read.ts";
+import { AUTO_REFUSES, edgeOf, marketLine, stopAtCluster, zoneAt } from "../market-read.ts";
 import type { CheckCtx, CheckResult } from "./types.ts";
 
 export { dailyFloor, drawdownFloor, openRiskUsd } from "./room.ts";
@@ -151,24 +151,26 @@ export const stopDistanceAtr: Check = ({ intent: i, profile: p }) => {
   return none ? { ...r, note: `stop distance: ${none}` } : r;
 };
 
-/** Where the stop and the entries sit against the clusters read now. It informs and never fails: the stop is the price that
- * proves the idea wrong, so code does not move it; the warning says where the clear side is. */
-export const clusterCheck: Check = ({ intent: i }) => {
+/** Where the stop and the entries sit against the clusters read now. On auto a stop at a cluster is refused, unless the trade
+ * says why it belongs at that one (Intent.stopAtCluster). Dry and approve accounts, and a send the owner approved, get a
+ * warning. Code never moves the stop, and a missing map or an entry at a cluster never refuses. */
+export const clusterCheck: Check = ({ intent: i, account: a }) => {
   const name = "stop_and_entry_vs_clusters";
   const m = i.market?.read;
   if (!m) return na(name, "the market around the coin was not read");
   const atr = i.market?.atrTf ?? i.market?.atr1h;
   const said: string[] = [];
-  const edge = edgeOf(i.stop, atr);
-  const z = zoneAt(m, i.side, i.stop, edge);
-  if (z) said.push(`the stop ${num(i.stop)} sits at ${z.name}: clear of it is ${i.side === "long" ? "under" : "over"} ${num(clearOf(m, i.side, i.stop, edge).px)}`);
+  const at = stopAtCluster(m, i.side, i.stop, atr, i.stopAtCluster);
+  const refuse = at != null && !at.kept && a.mode === "auto" && !i.ownerApproved;
+  if (at) said.push(at.kept || i.ownerApproved ? at.words : refuse ? `${at.words}; move the stop past it, or say in stop_at_cluster why it stays there` : `${at.words} (${AUTO_REFUSES})`);
   for (const l of rawLegs(i) ?? []) {
     const e = zoneAt(m, i.side, l.price, edgeOf(l.price, atr));
     if (e) said.push(`the entry ${num(l.price)} sits at ${e.name}: price can run through it`);
   }
   const line = marketLine(m, i.side);
+  const detail = [...said, line].filter(Boolean).join("; ") || "no cluster known on this side";
   if (m.gaps.length) said.push(`not known: ${m.gaps.join(", ")}`);
-  return { ...res(name, true, [...said.filter((x) => !x.startsWith("not known")), line].filter(Boolean).join("; ") || "no cluster known on this side"), ...(said.length ? { note: said.join("; ") } : {}) };
+  return { ...res(name, !refuse, detail), ...(said.length ? { note: said.join("; ") } : {}) };
 };
 
 export const entryOrderType: Check = ({ intent: i, profile: p }) => {

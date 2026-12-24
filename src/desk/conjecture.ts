@@ -17,7 +17,7 @@ import { z } from "zod";
 import { PUBLISH_LAG_H, readSeries, UNUSUAL, type ChainHistory, type FactSeries } from "../chain/history.ts";
 import type { ChainDoc } from "../chain/index.ts";
 import { LEVEL_LABEL, RULES } from "../chain/signals.ts";
-import { claimProblem, CrowdClaimSchema, crowdRead, FORCED_MAX_AGE_DEFAULT_MIN, type CrowdClaim } from "../gates.ts";
+import { claimProblem, CrowdClaimSchema, crowdRead, FORCED_MAX_AGE_DEFAULT_MIN, StopAtClusterSchema, type CrowdClaim } from "../gates.ts";
 import type { CalEvent } from "../intel/events.ts";
 import { WEEKLY_MAX_STOP_PCT } from "../engine/checks.ts";
 import { liquidityLevels, resample } from "../levels.ts";
@@ -94,6 +94,8 @@ export const ConjectureSchema = z
     entry: z.enum(["at_level", "on_confirmation"]),
     confirm: z.object({ level: levelCheck, flow: flowCheck }).strict(),
     kill: z.object({ at: id }).strict(),
+    /** Why the kill belongs at the cluster it sits at: without it an account on auto refuses the entry. */
+    stop_at_cluster: StopAtClusterSchema.optional(),
     /** The level it is going to, when it has one. Left out: no take-profit, the stop trails and the owner sells. */
     target: z.object({ at: id }).strict().optional(),
     /** What is different from the past ideas like it (the catalogue's `past`). Kept with the trade; leaving it out, or

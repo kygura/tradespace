@@ -283,3 +283,37 @@ describe("requested caps only ever lower the size, and the tightest is named", (
     }
   });
 });
+
+describe("a stop at a cluster", () => {
+  const WHY = "the sweep of this pocket is the trade";
+  const c = { priceLo: 98_400, priceHi: 98_600, distancePct: 1.7, notionalUsd: 20e6 };
+  const clustered = async (at = NOW) => {
+    const t = await setup({ modes: { [A]: "auto", [B]: "approve" } });
+    await t.kv.set("stops:latest", { coins: [], liq: [{ coin: "BTC", at: new Date(at).toISOString(), coverage: 0.5, positions: 9, trackedUsd: 1, long: c, biggestLong: c, short: null, biggestShort: null }] });
+    return t;
+  };
+  test("auto refuses and sends nothing, approve still queues it with the warning", async () => {
+    const t = await clustered();
+    const [a, b] = await runIntent(intent(), t.deps);
+    expect(a!.rejected!.join()).toMatch(/98400-98600.*clear of it is under 98340/);
+    expect(t.c.calls.create).toHaveLength(0);
+    expect(b!.result?.status).toBe("proposed");
+    expect(b!.decision?.accepted && b!.decision.warnings.join()).toContain("clear of it is under 98340");
+  });
+  test("a preview says what auto would do; judged as sent, it is refused there too", async () => {
+    const t = await clustered();
+    const [a] = await runIntent(intent({ accounts: [A] }), t.deps, { preview: true });
+    expect(a!.decision?.accepted && a!.decision.warnings.join()).toContain("an account on auto refuses this entry");
+    expect((await runIntent(intent({ accounts: [A] }), t.deps, { preview: true, asSent: true }))[0]!.rejected!.join()).toContain("stop_and_entry_vs_clusters");
+  });
+  test("with its reason auto sends it, and the reason is on the decision", async () => {
+    const t = await clustered();
+    const [a] = await runIntent(intent({ accounts: [A], stopAtCluster: { at: 98_500, why: WHY } }), t.deps);
+    expect(a!.result?.status).toBe("placed");
+    expect(a!.decision?.accepted && a!.decision.warnings.join()).toContain(WHY);
+  });
+  test("a map that is too old does not block", async () => {
+    const t = await clustered(NOW - 48 * 3_600_000);
+    expect((await runIntent(intent({ accounts: [A] }), t.deps))[0]!.result?.status).toBe("placed");
+  });
+});

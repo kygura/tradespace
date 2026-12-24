@@ -86,6 +86,14 @@ describe("engine proposals on the desk", () => {
     expect((await call(`/api/propr/proposals/${id}/approve`, { method: "POST", auth: basic })).status).toBe(409);
     expect(sent).toHaveLength(1);
   });
+  test("a stop at a cluster is a warning on an entry the owner approves", async () => {
+    const { call, basic, id, sent, kv } = await setup();
+    const c = { priceLo: 98_400, priceHi: 98_600, distancePct: 1.7, notionalUsd: 20e6 };
+    await kv.set("stops:latest", { coins: [], liq: [{ coin: "BTC", at: new Date(NOW).toISOString(), coverage: 0.5, positions: 9, trackedUsd: 1, long: c, biggestLong: c, short: null, biggestShort: null }] });
+    const r = await call(`/api/propr/proposals/${id}/approve`, { method: "POST", auth: basic });
+    expect(r.body.proposal.status).toBe("placed");
+    expect(sent).toHaveLength(1);
+  });
   test("a check that now fails refuses it, with the check names, and sends nothing", async () => {
     const { call, basic, id, sent, setMid } = await setup();
     setMid(98_000);
