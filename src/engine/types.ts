@@ -83,6 +83,8 @@ export interface Intent {
     atr1h?: number;
     /** ATR(14) on `timeframe`'s own candles, when the intent names one other than 1h. */
     atrTf?: number;
+    /** A normal day's range: ATR(14) on closed 1d candles. Context for the stop (stop_vs_day_range), never a limit. */
+    atr1d?: number;
     /** Venue quantity decimals; the desk's table is used when absent. */
     szDecimals?: number;
     /** A high-impact release's blackout text (src/desk/windows.ts), when one is open. */

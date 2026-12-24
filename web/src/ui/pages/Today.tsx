@@ -11,7 +11,7 @@ import { useDesk } from '../../lib/desk'
 import { fundingAprPct, type Market } from '../../lib/hl'
 import { prefersReducedMotion } from '../../lib/ease'
 import { useMarkets, useStoredTf, useVisiblePoll } from '../../lib/hooks'
-import { ladderRungs, narrativeBadge, narrativeLine, regimeTitle, todayIdeas, type IdeaRow } from '../../lib/ideas'
+import { ladderRungs, narrativeBadge, narrativeLine, regimeTitle, todayIdeas, volatilityLine, type IdeaRow } from '../../lib/ideas'
 import { UNIVERSE } from '../../lib/research'
 import { foldLine, signalRows as signalRowsOf, type SignalRow } from '../../lib/signals'
 import { DeskNotePanel, useResearch } from '../components/research'
@@ -268,6 +268,8 @@ export function Today() {
   const ex = latest?.report?.execution
   const mode = MODE[ex?.mode ?? latest?.mode ?? '']
   const feedRegime = latest?.report?.regime ?? null
+  // The selected coin's daily volatility, BTC's when the scan does not read that coin.
+  const volLine = volatilityLine(runs, coin) ?? volatilityLine(runs, 'BTC')
 
   return (
     <PageContainer className="py-3 flex flex-col gap-[var(--gutter)]">
@@ -292,6 +294,7 @@ export function Today() {
               (state?.regimeError ? `Regime not read yet (${state.regimeError}), so its caps aren’t applied.` : state ? 'Regime not read yet, so its caps aren’t applied.' : 'Reading the regime…')}
           </p>
           {feedRegime?.prop && <p className="m-0 text-sm text-text-muted max-w-[110ch]">{feedRegime.prop}</p>}
+          {volLine && <p className="m-0 text-sm text-text-secondary max-w-[110ch]">Volatility: {volLine}</p>}
           {feedRegime && (
             <div className="flex flex-wrap gap-1.5">
               {feedRegime.stance?.riskScale != null && <Badge tone="gray">Risk ×{fmt(feedRegime.stance.riskScale)}</Badge>}

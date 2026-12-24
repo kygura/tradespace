@@ -273,6 +273,29 @@ describe("each check, pass and fail", () => {
     const named = run({ timeframe: "1h" });
     expect(named.accepted && named.warnings.join()).not.toContain("no timeframe");
   });
+  test("stop_vs_day_range says what the stop is worth in normal days and never fails, sizes or warns", () => {
+    const name = "stop_vs_day_range";
+    const at = (atr1d?: number, i: Partial<Intent> = {}) => run({ market: { mid: 100_200, atr1h: 600, ...(atr1d ? { atr1d } : {}) }, ...i });
+    const none = at();
+    expect(by(none, name)).toMatchObject({ ok: true, value: null, detail: expect.stringContaining("not applicable") });
+    // The stop is 1,500 from the entry: half of a 3,000 day, a tenth of a 15,000 one, 100 times a 15 one.
+    for (const [d, x] of [[3_000, "0.50x"], [15_000, "0.10x"], [15, "100.00x"]] as const) {
+      const r = at(d);
+      expect(by(r, name).ok).toBe(true);
+      expect(by(r, name).detail).toContain(`= ${x} a normal 1d range`);
+      expect(by(r, name).detail).toContain("a stop one normal day wide would be");
+      // Same trade, same size, same warnings as without it.
+      const strip = (y: Decision) => ({ ...y, checks: y.checks.filter((c) => c.name !== name) });
+      expect(strip(r)).toEqual(strip(none));
+    }
+    // Half a normal day away is twice the size of a one-day stop.
+    const r = at(3_000);
+    if (!r.accepted) throw new Error("refused");
+    const oneDay = Number(/would be ([\d.]+)/.exec(by(r, name).detail)![1]);
+    expect(oneDay).toBeCloseTo(r.riskUsd / 3_000, 3);
+    // A trade refused for another reason still says it.
+    expect(by(at(3_000, { stop: 101_000 }), name).ok).toBe(true);
+  });
   test("entry_order_type: a market entry passes with a note that limit is preferred; a limit entry is plain", () => {
     const d = run({ entry: undefined, orderType: "market" });
     expect(d.accepted).toBe(true);

@@ -78,13 +78,13 @@ const sdPop = (a: number[]) => {
   const m = mean(a);
   return Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / a.length);
 };
-const sdSample = (a: number[]) => {
+export const sdSample = (a: number[]) => {
   const m = mean(a);
   return Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / (a.length - 1));
 };
 
 /** Share (0–100) of the `lookback` values before index i that sit below series[i]. Null until there are enough. */
-function percentileAt(series: Array<number | null>, i: number, lookback: number): number | null {
+export function percentileAt(series: Array<number | null>, i: number, lookback: number): number | null {
   const v = series[i];
   if (v == null || i < lookback) return null;
   let n = 0;

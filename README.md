@@ -40,6 +40,8 @@ Signals become ideas only through a setup with a structural stop:
 
 Stops are never tighter than 0.75 ATR (1h), so a tight stop can't inflate R:R. There is no hard R:R line: an idea's rank is its score weighed by its R:R, at full weight from 2:1 and shrinking smoothly below it (a 1.8 to 1 still ranks, a little lower); only an idea with no reward after its stop goes to the watchlist for its R:R.
 
+**Volatility**: every idea says how its stop compares with a normal day's range for that coin, and what size follows. The same daily read (ATR 14, realized volatility over 7d, 14d and 30d, DVOL, each ranked on the coin's own past year) is in the desk snapshot, the relay, the desk agent's context and Today (`docs/volatility.md`). It informs only.
+
 **Score** = largest |z| among the coin's signals × confluence (1 + 0.25 per extra independent class among price, positioning and flow, capped at 1.5, as in hypertrade's `intel/diff.ts`). It measures how unusual the reading is, not how good the trade is. R:R is not in it: stop and target both come off the stretch, so the quoted R:R grows with the same move that makes the z, and in the replay the ideas quoted at the highest R:R reached their target least often. R:R is still shown, and it weighs the rank without a hard line: rank = score × min(1, (R:R / 2)²). Best idea per coin (the highest rank), top three per run. An idea already sent in the last 12h at a similar entry is marked `repeat` and not pushed again.
 
 ### Replay

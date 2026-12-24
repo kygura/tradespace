@@ -85,3 +85,8 @@ export function stopLean(pnlPct: number, stopPct: number): number {
   if (!(stopPct > 0) || !Number.isFinite(pnlPct)) return 0
   return Math.max(-1, Math.min(1, pnlPct / stopPct))
 }
+
+/** The scan's one-line volatility read for a coin; null when the newest run has none. */
+export function volatilityLine(runs: readonly Run[], coin: string): string | null {
+  return runs[0]?.report?.dayVol?.[coin] ?? null
+}

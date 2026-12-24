@@ -33,6 +33,7 @@ import { DECLINE_CHECKS, JUDGMENT_CHECKS, type DeclineCheck, type DutyRun } from
 import { parseBias } from "./levels.ts";
 import { planReclaim } from "./reclaim.ts";
 import { TIMEFRAMES, type Timeframe } from "../timeframe.ts";
+import { dayVolLine, type DayVol } from "../volatility-day.ts";
 import { planTune, regimeOf, type WakeTuning } from "./wakes.ts";
 
 export interface GuardCfg {
@@ -50,7 +51,7 @@ export const DEFAULT_GUARDS: GuardCfg = { minStopAtr: 1, maxStopPct: 8, limitTtl
 
 export interface RadarSignal { id: string; ts: string; coin: string; kind: string; severity: string; text: string }
 /** The radar as the desk sees it: the latest scan's ideas and features, and recent watch signals. */
-export interface Radar { at: number; universe: string[]; ideas: Idea[]; features: Record<string, Features>; /** Venue quantity decimals by coin, from the scan. */ sizeDecimals?: Record<string, number>; signals: RadarSignal[]; /** The Perps Tape read (src/tape/), as text: evidence only. */ tape?: string[] }
+export interface Radar { at: number; universe: string[]; ideas: Idea[]; features: Record<string, Features>; /** Venue quantity decimals by coin, from the scan. */ sizeDecimals?: Record<string, number>; signals: RadarSignal[]; /** The shared daily volatility read by coin (src/volatility-day.ts): context for stops and size. */ dayVol?: Record<string, DayVol>; /** The Perps Tape read (src/tape/), as text: evidence only. */ tape?: string[] }
 export type Interval = Timeframe;
 export interface Market {
   mids(): Promise<Record<string, number>>;
@@ -203,6 +204,8 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
   const atr1h = atr(bars) ?? radar?.features[coin]?.atr1h ?? null;
   // The stop is judged on the setup's own chart. Unreadable: the engine's check fails and says so, never the 1h instead.
   const atrTf = x.timeframe && x.timeframe !== "1h" ? atr(await ctx.market.candles(coin, x.timeframe, 48).catch(() => [] as Bar[])) : null;
+  // A normal day's range, for the line that says what the stop is worth in days: the scan's read, else closed 1d candles.
+  const atr1d = radar?.dayVol?.[coin]?.range.abs ?? atr((await ctx.market.candles(coin, "1d", 20).catch(() => [] as Bar[])).filter((b) => b.t + 86_400_000 <= now));
   const states = ctx.book.states();
   const q = ctx.quality && !x.chaseOf
     ? await assessEntry({
@@ -231,7 +234,7 @@ export async function proposeOpen(ctx: DeskCtx, x: OpenIn): Promise<string> {
     ...(x.riskCap ? { riskCap: x.riskCap } : {}),
     ...(x.idSalt ? { idSalt: x.idSalt } : {}),
     quality: { ...(q?.ok && q.confidence ? { confidence: q.confidence.score } : {}), ...(rung ? { rung: rung.rung } : {}), ...(q?.ok && q.level ? { level: q.level.px } : {}) },
-    market: { mid, ...(atr1h != null ? { atr1h } : {}), ...(atrTf != null ? { atrTf } : {}), ...(ctx.market.sizeDecimals?.(coin) != null ? { szDecimals: ctx.market.sizeDecimals(coin)! } : {}), blackout: gate.blackout },
+    market: { mid, ...(atr1h != null ? { atr1h } : {}), ...(atrTf != null ? { atrTf } : {}), ...(atr1d != null ? { atr1d } : {}), ...(ctx.market.sizeDecimals?.(coin) != null ? { szDecimals: ctx.market.sizeDecimals(coin)! } : {}), blackout: gate.blackout },
   });
 
   const skipped: AccountOutcome[] = [];
@@ -340,8 +343,9 @@ export function radarText(radar: Radar, n = 6): string {
   const ideas = radar.ideas.slice(0, n).map((i) => `IDEA ${i.coin} ${i.side} ${i.setup} entry ${fmt(i.entry)} stop ${fmt(i.stop)} target ${fmt(i.target)} zone ${fmt(i.zone)} R:R ${i.rr.toFixed(1)} score ${i.score.toFixed(1)}${i.regime ? ` regime ${i.regime.note}` : ""}${i.repeat ? " repeat" : ""} | ${i.thesis.slice(0, 160)}${i.evidence ? `\n  ${i.evidence.split("; tape:")[0]}` : ""}`);
   const feats = Object.entries(radar.features).map(([c, f]) => `${c} ${fmt(f.mark)} 24h ${fmt(f.ret24hPct, 3)}% atr1h ${fmt(f.atr1h, 4)} 24h ${fmt(f.lo24h)}-${fmt(f.hi24h)} 72h ${f.range72h ? `${fmt(f.range72h.lo)}-${fmt(f.range72h.hi)}` : "-"} fund ${fmt(f.fundingApr, 3)}%apr`);
   const sigs = radar.signals.slice(0, n).map((s) => `SIGNAL ${s.ts.slice(5, 16)} ${s.severity} ${s.coin} ${s.kind}: ${s.text.slice(0, 160)}`);
+  const vol = Object.values(radar.dayVol ?? {}).map((v) => `VOL ${dayVolLine(v)}`);
   const tape = (radar.tape ?? []).map((l) => `TAPE ${l}`);
-  return [`radar at ${new Date(radar.at).toISOString().slice(0, 16)}Z`, ...(ideas.length ? ideas : ["no ideas"]), ...feats, ...tape, ...sigs].join("\n");
+  return [`radar at ${new Date(radar.at).toISOString().slice(0, 16)}Z`, ...(ideas.length ? ideas : ["no ideas"]), ...feats, ...vol, ...tape, ...sigs].join("\n");
 }
 
 export function stateText(ctx: DeskCtx, states: AccountState[], mids: Record<string, number>): string {

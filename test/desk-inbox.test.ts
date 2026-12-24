@@ -311,6 +311,22 @@ describe("runInbox", () => {
       } else expect([asked, item.state]).toEqual([1, "fired"]);
     }
   });
+  test("the decider gets the coin's daily volatility and the stop in normal days, and null when the scan has none", async () => {
+    const vol = { coin: "BTC", tf: "1d", at: NOW, close: 99_450, range: { abs: 3_800, pct: 3.82, rank: 62, days: 365, trend: "rising" }, realized: { d7: null, d14: null, d30: null }, dvol: null };
+    for (const dayVol of [{ BTC: vol }, undefined]) {
+      const f = fixture();
+      const seen: DeciderInput[] = [];
+      f.deps.decider = { name: "llm", decide: async (x) => (seen.push(x), { decision: "hold" as const, reason: "wait", hold_minutes: 15 }) };
+      const radar = { ...(await f.deps.ctx.market.radar()), dayVol } as Radar;
+      f.deps.ctx.market.radar = async () => radar;
+      await addSetup(f.kv, NOW, (taken) => newSetup({ ...PLAN }, { now: NOW, by: "you", taken }));
+      await runInbox(f.deps, f.mids);
+      await runInbox(f.deps, f.mids);
+      expect(seen).toHaveLength(1);
+      if (dayVol) expect(seen[0]!.market.volatility).toMatch(/^BTC normal 1d range 3\.8% \(62nd percentile of its 1y, rising\); stop 0\.96% away is 0\.25x a normal 1d range/);
+      else expect(seen[0]!.market.volatility).toBeNull();
+    }
+  });
   test("a setup's own crowd line decides at the trigger: the matching stance fires, with or against, the other one holds; an update can set or clear it", async () => {
     const why = "one line that says why it pays";
     for (const [crowd, stance, fires] of [["short", "against", true], ["short", "with", false], ["long", "with", true], ["long", "against", false], ["none", "none", true], ["none", "against", false]] as const) {

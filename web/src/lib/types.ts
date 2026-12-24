@@ -225,6 +225,8 @@ export interface Run {
   report?: {
     ideas?: Idea[]
     regime?: FeedRegime | null
+    /** The shared daily volatility read, one plain line per coin (src/volatility-day.ts). */
+    dayVol?: Record<string, string>
     execution?: { mode?: string; modeReason?: string; halted?: string; previews?: Preview[]; decisions?: Decision[] } | null
   }
 }

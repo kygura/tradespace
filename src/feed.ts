@@ -10,6 +10,7 @@
 //
 // Saved settings that cannot be read block every new entry (the profile comes back blocked): running on the env's
 // defaults would drop the pause switch and every value the desk had tightened.
+import { dayVolLine } from "./volatility-day.ts";
 import type { Kv } from "./journal/store.ts";
 import type { Report } from "./types.ts";
 
@@ -123,7 +124,7 @@ export function feedRow(report: Report, settingsNote: string) {
   return {
     generated_at: report.generatedAt,
     mode: null as string | null,
-    report: { generatedAt: report.generatedAt, venues: report.venues, ideas: report.ideas, watch, features, settings: settingsNote, regime: regimeRow(report), volatility: report.volatility ?? null },
+    report: { generatedAt: report.generatedAt, venues: report.venues, ideas: report.ideas, watch, features, settings: settingsNote, regime: regimeRow(report), volatility: report.volatility ?? null, dayVol: Object.fromEntries(Object.entries(report.dayVol ?? {}).map(([c, r]) => [c, dayVolLine(r)])) },
   };
 }
 

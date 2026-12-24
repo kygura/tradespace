@@ -43,7 +43,7 @@ export interface DeciderInput {
   at: string;
   setup: ManualSetup;
   trigger: { op: "above" | "below"; level: number } | null;
-  market: { coin: string; mid: number; atr1h: number | null; rr: number | null; signals: RadarSignal[]; idea: unknown | null; perp: PerpCtx | null; forced?: ForcedFlow | null };
+  market: { coin: string; mid: number; atr1h: number | null; rr: number | null; signals: RadarSignal[]; idea: unknown | null; perp: PerpCtx | null; forced?: ForcedFlow | null; /** The coin's daily volatility read and what the setup's stop is worth in normal days (src/volatility-day.ts). Context only. */ volatility?: string | null };
   accounts: (AccountView & { mode: AccountMode })[];
   guards: GuardCfg & { maxFiresPerWindow: number; windowMin: number; firesInWindow: number };
 }

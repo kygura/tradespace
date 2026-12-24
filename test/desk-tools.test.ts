@@ -58,6 +58,17 @@ describe("entry checks (the execution engine's, through proposeOpen)", () => {
     expect(f.sent).toEqual([]);
     return out;
   };
+  test("the preview line says the stop in normal days: the scan's 1d range, else closed 1d candles; the size is the same", async () => {
+    const f = fixture({ accounts: [acct("bo-10k", 10_000)] });
+    const plain = await proposeOpen({ ...f.ctx, dry: true }, LONG);
+    // The fixture's 1d candles (range 500): only bars already closed count.
+    expect(plain).toMatch(/= \d+\.\d\dx a normal 1d range/);
+    const radar = { ...(await f.ctx.market.radar()), dayVol: { BTC: { range: { abs: 4_000 } } } } as unknown as Radar;
+    const read = await proposeOpen({ ...f.ctx, dry: true, market: { ...f.ctx.market, radar: async () => radar } }, LONG);
+    expect(read).toContain("= 0.25x a normal 1d range");
+    const qty = (s: string) => /qty ([\d.]+)/.exec(s)![1];
+    expect(qty(read)).toBe(qty(plain));
+  });
   test("a clean limit long goes out", async () => {
     const f = fixture({ accounts: [acct("bo-10k", 10_000)] });
     expect(await proposeOpen(f.ctx, LONG)).not.toContain("REFUSED");

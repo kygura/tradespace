@@ -19,12 +19,13 @@ waits ("waiting for trigger" in the journal, once per reason) and `stale` (the t
 on. A setup with neither runs as before.
 
 Input: `{version, at, setup, trigger, market: {coin, mid, atr1h, rr, signals, idea, perp: {fundingHourly, oiUsd,
-dayVolumeUsd, change24hPct, premiumPct}}, accounts: [{id, balance, room, floor, mode, ...}], guards}`. The `setup`
+dayVolumeUsd, change24hPct, premiumPct}, volatility}, accounts: [{id, balance, room, floor, mode, ...}], guards}`. The `setup`
 carries its annotations, the routine's `read` and its `timingState`. The read's version 2 fields, all optional:
 `consensus {side: long|short|none, evidence}` (what the crowd is positioned for, one line), `againstConsensus`
 (derived from the consensus and the bias when the routine leaves it out) and `pTarget` (0.01 to 0.99, the chance the
 first target is touched before the stop within 72h). `setup.timeframe` (15m, 1h, 4h, 1d, 1w or null) is the chart it is
-read and its stop drawn on. Signal verdicts carry the same three (`consensus`,
+read and its stop drawn on. `market.volatility` is the coin's daily volatility and the stop in normal days, as text for context
+(docs/volatility.md); no gate reads it. Signal verdicts carry the same three (`consensus`,
 `against_consensus`, optional `p_target` in the ack; src/verdicts/record.ts, records stamped `v: 3`, older ones read with the
 new fields null) plus the trapped-side map at ack time (`forced.breaking`).
 

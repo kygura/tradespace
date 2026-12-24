@@ -7,7 +7,7 @@ Reference for `prompts/routine.md`. Evidence: `docs/perps-framework/research.md`
 Answer in order. Write "unknown" for a missing input.
 
 1. **Common or own?** `moves.residualZ` (the coin's return minus beta times BTC). Under 1 either way: it is the market, so stop looking for a coin-specific cause.
-2. **Size.** `moves.z`, the move in the coin's own volatility on that timeframe. Use it for stops and size.
+2. **Size.** `moves.z`, the move in the coin's own volatility on that timeframe. Use it for stops and size. `assets[].volatility` in `GET $BASE/api/public/desk-snapshot` has the normal 1d range, realized volatility and DVOL ranked on the coin's own past year: say what the stop is in normal days.
 3. **Flow and response.** Taker flow and price over the same window. Opposite signs, or no response: "passive orders absorbed it", not a divergence signal.
 4. **Opened or closed.** OI change in coins only. Up: new positions on both sides. Down: exits. Name the aggressor only if taker flow supports it.
 5. **Forced next.** Measured Hyperliquid liquidations with their coverage, then clusters labelled "estimated", funding cost, unlocks and expiries. Give a level and a condition: "below X, about $Y of longs are forced (coverage Z%)".
