@@ -61,6 +61,7 @@ import { createAgentApi, readsPrivate, type AgentDeps } from "../agent/api.ts";
 import { briefingText, getBriefing } from "../news/briefing.ts";
 import { getTape, tapeCoins } from "../sources/hl-tape.ts";
 import { cachedDeskSnapshot } from "../sources/desk-snapshot.ts";
+import { marketParts, missingOf, readRelay, type Market, type MarketPart } from "../relay/relay.ts";
 import { InputError } from "../core/risk.ts";
 import { AgentJournal } from "../core/journal.ts";
 import { ackSignalIds } from "../verdicts/ack.ts";
@@ -1489,13 +1490,51 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return json({ gate: gateRead, goals: pass });
   }
 
+  // What the public market routes read, by their ?coins= and ?hours=; the relay asks the same functions.
+  const hoursOf = (u: URL) => {
+    const h = Number(u.searchParams.get("hours"));
+    return Number.isFinite(h) && h > 0 ? h : undefined;
+  };
+  const readBriefing = (u: URL) => getBriefing({ env, fetch: deps.briefing?.fetch, now: deps.briefing?.now, hours: hoursOf(u) });
+  const readTape = (u: URL) => getTape(tapeCoins(u.searchParams.get("coins")), deps.tape?.fetch, deps.tape?.now ?? Date.now());
+  const readSnapshot = (u: URL, briefing: boolean) =>
+    cachedDeskSnapshot(tapeCoins(u.searchParams.get("coins")), { env, fetch: deps.snapshot?.fetch, now: deps.snapshot?.now, rubikGapMs: deps.snapshot?.rubikGapMs, hours: hoursOf(u) ?? 2, briefing });
+
+  /** GET /api/public/relay[?after=<id or cursor>][&market=1|snapshot,tape,briefing][&coins=][&hours=]: the execution
+   * routine's last summaries and the desk's live setups, each with an id and when it was saved, and on request the market
+   * data of the routes below with `missing` naming every field that has no value (src/relay/relay.ts). Keyless: setups and
+   * levels only, cleaned there. The snapshot's own briefing is left null; ask for the briefing part. */
+  async function publicRelay(req: Request): Promise<Response> {
+    const cors = { "content-type": "application/json", "access-control-allow-origin": "*" };
+    if (req.method !== "GET") return bad("GET only", 405);
+    const u = new URL(req.url);
+    try {
+      const parts = marketParts(u.searchParams.get("market"));
+      const desk = await readRelay(journal.kv, u.searchParams.get("after")?.trim() || null);
+      const at = new Date(deps.agent?.now?.() ?? Date.now()).toISOString();
+      let market: Market | null = null;
+      const failed: Partial<Record<MarketPart, string>> = {};
+      if (parts) {
+        const read: Record<MarketPart, () => Promise<unknown>> = { snapshot: () => readSnapshot(u, false), tape: () => readTape(u), briefing: () => readBriefing(u) };
+        market = Object.fromEntries(await Promise.all(parts.map(async (p) => [p, await read[p]().catch((e: unknown) => {
+          failed[p] = `not read: ${e instanceof Error ? e.message : String(e)}`;
+          return null;
+        })] as const))) as Market;
+      }
+      const body = { v: 1, at, ...desk, market, missing: market ? missingOf(market, failed) : null };
+      return new Response(JSON.stringify(body), { headers: { ...cors, "cache-control": `public, max-age=0, s-maxage=${market ? 60 : 15}` } });
+    } catch (e) {
+      if (e instanceof InputError) return new Response(JSON.stringify({ error: e.message }), { status: 400, headers: { ...cors, "cache-control": "no-store" } });
+      throw e;
+    }
+  }
+
   /** GET /api/public/briefing[?format=text][&hours=N]: headlines, the macro block and the calendar. Keyless: every part
    * is public data and nothing from the store is read. The edge caches it for 5 minutes. */
   async function publicBriefing(req: Request): Promise<Response> {
     if (req.method !== "GET") return bad("GET only", 405);
     const u = new URL(req.url);
-    const h = Number(u.searchParams.get("hours"));
-    const b = await getBriefing({ env, fetch: deps.briefing?.fetch, now: deps.briefing?.now, hours: Number.isFinite(h) && h > 0 ? h : undefined });
+    const b = await readBriefing(u);
     const cacheHeader = { "cache-control": "public, max-age=0, s-maxage=300, stale-while-revalidate=600", "access-control-allow-origin": "*" };
     if (u.searchParams.get("format") === "text") return new Response(briefingText(b), { headers: { "content-type": "text/plain; charset=utf-8", ...cacheHeader } });
     return new Response(JSON.stringify(b), { headers: { "content-type": "application/json", ...cacheHeader } });
@@ -1506,7 +1545,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
    * button reads it through the Vercel connector. */
   async function publicTape(req: Request): Promise<Response> {
     if (req.method !== "GET") return bad("GET only", 405);
-    const t = await getTape(tapeCoins(new URL(req.url).searchParams.get("coins")), deps.tape?.fetch, deps.tape?.now ?? Date.now());
+    const t = await readTape(new URL(req.url));
     return new Response(JSON.stringify(t), { headers: { "content-type": "application/json", "cache-control": "public, max-age=0, s-maxage=10, stale-while-revalidate=20", "access-control-allow-origin": "*" } });
   }
 
@@ -1517,15 +1556,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   async function publicDeskSnapshot(req: Request): Promise<Response> {
     if (req.method !== "GET") return bad("GET only", 405);
     const u = new URL(req.url);
-    const h = Number(u.searchParams.get("hours"));
-    const s = await cachedDeskSnapshot(tapeCoins(u.searchParams.get("coins")), {
-      env,
-      fetch: deps.snapshot?.fetch,
-      now: deps.snapshot?.now,
-      rubikGapMs: deps.snapshot?.rubikGapMs,
-      hours: Number.isFinite(h) && h > 0 ? h : 2,
-      briefing: u.searchParams.get("briefing") !== "0",
-    });
+    const s = await readSnapshot(u, u.searchParams.get("briefing") !== "0");
     return new Response(JSON.stringify(s), { headers: { "content-type": "application/json", "cache-control": "public, max-age=0, s-maxage=60, stale-while-revalidate=120", "access-control-allow-origin": "*" } });
   }
 
@@ -1571,6 +1602,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (path === "/api/public/tape") return await publicTape(req);
       // The hourly brief's free-API numbers in one call (src/sources/desk-snapshot.ts): public data only, no key.
       if (path === "/api/public/desk-snapshot") return await publicDeskSnapshot(req);
+      // The desk's runs and live setups for the other routines, with the market data on request (src/relay/relay.ts): no key, nothing private.
+      if (path === "/api/public/relay") return await publicRelay(req);
       // The accounts setups are sized for: Propr's API plus the active hand-listed ones (src/desk/accounts.ts). Balances only with a key.
       if (path === "/api/public/accounts") return await publicAccountsRoute(req);
       const agent = await agentApi(req, path);

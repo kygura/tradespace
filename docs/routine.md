@@ -52,12 +52,42 @@ On claude.ai as **tradespace execution**, id `trig_01J6McQ4byakKC4gqy8p5QmP` (it
 `trig_01XYmgZ4MZWToa4JgpNrBtFn`, which is deleted; elsewhere in these docs "tradespace events" means this routine). Two things start it: the
 watch's API fire on the signal queue (its own signals and every desk event) and the desk's Ask button. It has no schedule. Each run starts a fresh
 cloud session, weighs the signals against the narratives, and its end summary goes to the owner's phone as a push.
-The hand-off of each summary to Claude Duet was removed on Dec 24 2026.
+Before that the routine saves the summary for the public relay (below). The hand-off that pushed each summary to Claude
+Duet was removed on Dec 24 2026.
 
 Its instructions are in this repo: the stored prompt loads the API key, then reads `prompts/routine.md`, which opens
 `prompts/routine/*.md` when a batch needs them. Edit the files, not the routine. The old scheduled Duet
 radar (`trig_01RwAKjQis6KFE1tkRg14Xt9`) is deleted: setups under the score bar
 reach the routine as low `idea_below_bar` items (and the Today page), and the watch's breadth items through the same queue.
+
+## The relay
+
+`GET /api/public/relay` is the one read for any routine that follows the desk (`src/relay/`). No key, GET only, any origin.
+The execution routine writes it at the end of each run with `POST /api/v1/relay` `{summary}` (the `relay_save` tool).
+
+| Query | Gives |
+|---|---|
+| none | the last 5 runs and every live setup |
+| `after=<run id, setup id or cursor>` | only what was saved after it (up to 50 runs are kept); an unknown one is a 400 |
+| `market=1`, or any of `snapshot,tape,briefing` | also what `/api/public/desk-snapshot`, `tape` and `briefing` serve; `coins=` and `hours=` as there |
+
+```
+{ v, at,
+  cursor,                                  // pass as after= next time
+  runs:   [{ id, savedAt, lines[], withheld }],
+  setups: [{ id, savedAt, createdAt, state, coin, side, orderType, entries[], stop, targets[], timeframe,
+             trigger{op,level}|null, invalidationLevel, timing, expiresAt }],
+  live:   [setup ids],                     // all of them, also with after=: one that is gone has ended
+  market: { snapshot, tape, briefing } | null,
+  missing: [{ field, why }] | null }       // every market field with no value, for the reader to fetch itself
+```
+
+A setup's `savedAt` is its last change. `lines` and `withheld`: the server cleans each summary when it is saved and again
+when it is read (`src/relay/scrub.ts`), and leaves out any line with an account or firm, a position or fill, a size, a
+balance, a risk, a dollar figure under a million, an id, a key or a link. Lines left out are only counted; the full text stays in the
+private audit log, as for every agent API call. Setups are built from a
+list of allowed fields, so their notes, accounts and sizing never appear. The rules lean to leaving out: a market line that
+says "risk" or "margin" goes too. Cached at the edge for 15 seconds, 60 with `market`.
 
 Fire URL:
 

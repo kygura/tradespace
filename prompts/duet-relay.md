@@ -2,7 +2,7 @@
 
 Stored prompt of the "tradespace duet relay" routine (`trig_01NAHi1ytPbwvkB7Yce87KGz`), which posts in the owner's
 Claude Duet channel. It has no schedule and nothing fires it: the hand-off in
-prompts/routine.md was removed on Dec 24 2026. The routine on claude.ai only says to read this file, so
+prompts/routine.md was removed on Dec 24 2026; `GET /api/public/relay` (docs/routine.md) serves the summaries instead. The routine on claude.ai only says to read this file, so
 edit it here.
 
 ## What to do

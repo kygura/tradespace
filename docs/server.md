@@ -154,7 +154,8 @@ stage (`src/desk/rules.ts`); there is no per-profile code. Each account has a `s
 `breached` is never sized for. A hand-listed account (say a funded Breakout after a pass) is added only when the owner
 says so: one line with `"profile"`, its real `size` and `"status": "active"`. Propr accounts come only from Propr's
 API. `GET /api/public/accounts` serves the combined active list: which accounts and their policy to anyone, balances
-and dollar limits only to a session, a read key or the feed token.
+and dollar limits only to a session, a read key or the feed token. `GET /api/public/relay` serves run summaries and live
+setups to anyone, with no account, size or balance in them (docs/routine.md, "The relay").
 
 ## Ample runbook
 

@@ -34,6 +34,7 @@ import { forcedRead } from "../watch/forced-store.ts";
 import { readLevels } from "../desk/chart-levels.ts";
 import { tapeSnapshot } from "../tape/index.ts";
 import { GUARD_KEY, cleanGuard } from "../guard/propr-guard.ts";
+import { SUMMARY_MAX, saveRun } from "../relay/relay.ts";
 import { UpkeepRefused, recordVerdict } from "../guard/upkeep.ts";
 
 /** `stale`: the monolith's stale loops as one line (src/server/supervisor.ts staleLine); absent where no supervisor runs. */
@@ -104,6 +105,15 @@ const REVISION = {
 };
 
 const BARE_TOOLS: Tool[] = [
+  {
+    name: "relay_save",
+    title: "Save a run's summary for the relay",
+    description: "Save a finished run's final summary for the public relay (GET /api/public/relay). Anyone can read it, so the server leaves out every line that names an account, a position, a size, a balance, a risk, a dollar figure, an id or a key. Answers what the public reads: id, savedAt, lines, and withheld (how many lines were left out).",
+    scope: "journal:write",
+    readOnly: false,
+    inputSchema: obj({ summary: { type: "string", maxLength: SUMMARY_MAX, description: "The run's final message, exactly as sent." } }, ["summary"]),
+    run: (a, c) => saveRun(c.kv, a, c.now?.() ?? Date.now()),
+  },
   {
     name: "thesis_list",
     title: "List theses",
