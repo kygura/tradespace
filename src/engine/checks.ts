@@ -18,6 +18,7 @@ import { floorRoom } from "../orders/sizing.ts";
 import { firmLeverageOf, positionCapOf, rawLegs, riskCandidates } from "./size.ts";
 import { buffersOf, dailyFloor, drawdownFloor, openRiskUsd, sameSideRiskUsd } from "./room.ts";
 import { tightest, wonBy } from "./tight.ts";
+import { clearOf, edgeOf, marketLine, zoneAt } from "../market-read.ts";
 import type { CheckCtx, CheckResult } from "./types.ts";
 
 export { dailyFloor, drawdownFloor, openRiskUsd } from "./room.ts";
@@ -148,6 +149,26 @@ export const stopDistanceAtr: Check = ({ intent: i, profile: p }) => {
   const v = Math.min(...legs.map((l) => Math.abs(l.price - i.stop)));
   const r = res("stop_distance_min_atr", v >= need, `${num(v)} from the nearest rung to the stop vs ${p.desk.minStopAtr} x ${tf} ATR ${num(atr)} = ${num(need)}${none ? `; ${none}` : ""} (desk)`, need, v, "desk");
   return none ? { ...r, note: `stop distance: ${none}` } : r;
+};
+
+/** Where the stop and the entries sit against the clusters read now. It informs and never fails: the stop is the price that
+ * proves the idea wrong, so code does not move it; the warning says where the clear side is. */
+export const clusterCheck: Check = ({ intent: i }) => {
+  const name = "stop_and_entry_vs_clusters";
+  const m = i.market?.read;
+  if (!m) return na(name, "the market around the coin was not read");
+  const atr = i.market?.atrTf ?? i.market?.atr1h;
+  const said: string[] = [];
+  const edge = edgeOf(i.stop, atr);
+  const z = zoneAt(m, i.side, i.stop, edge);
+  if (z) said.push(`the stop ${num(i.stop)} sits at ${z.name}: clear of it is ${i.side === "long" ? "under" : "over"} ${num(clearOf(m, i.side, i.stop, edge).px)}`);
+  for (const l of rawLegs(i) ?? []) {
+    const e = zoneAt(m, i.side, l.price, edgeOf(l.price, atr));
+    if (e) said.push(`the entry ${num(l.price)} sits at ${e.name}: price can run through it`);
+  }
+  const line = marketLine(m, i.side);
+  if (m.gaps.length) said.push(`not known: ${m.gaps.join(", ")}`);
+  return { ...res(name, true, [...said.filter((x) => !x.startsWith("not known")), line].filter(Boolean).join("; ") || "no cluster known on this side"), ...(said.length ? { note: said.join("; ") } : {}) };
 };
 
 export const entryOrderType: Check = ({ intent: i, profile: p }) => {
@@ -410,7 +431,7 @@ export const CHECKS: ReadonlyArray<readonly [string, Check]> = [
   ["account_active", accountActive], ["profile_ready", profileReady], ["trading_state", tradingState], ["session_window", sessionWindow], ["event_blackout", eventBlackout],
   ["account_figures", accountFigures], ["market_price", marketPrice],
   ["stop_present", stopPresent], ["stop_geometry", stopGeometry], ["targets_present", targetsPresent], ["stop_distance_min_pct", stopDistanceMin], ["stop_distance_max_pct", stopDistanceMax],
-  ["stop_distance_min_atr", stopDistanceAtr], ["entry_order_type", entryOrderType], ["entry_distance", entryDistance], ["entry_drift", entryDrift], ["min_rr", minRR],
+  ["stop_distance_min_atr", stopDistanceAtr], ["stop_and_entry_vs_clusters", clusterCheck], ["entry_order_type", entryOrderType], ["entry_distance", entryDistance], ["entry_drift", entryDrift], ["min_rr", minRR],
   ["max_open_positions", maxOpenPositions], ["max_entries_per_day", maxEntriesPerDay], ["same_coin", sameCoin], ["hedge_ban", hedgeBan], ["one_alt", oneAlt],
   ["unprotected_positions", unprotectedPositions], ["daily_halt", dailyHalt], ["profit_target", profitTarget],
   ["journal_day_stop", journalDayStop], ["journal_day_losses", journalDayLosses], ["journal_week_stop", journalWeekStop], ["journal_cooldown", journalCooldown],

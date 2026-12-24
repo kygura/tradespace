@@ -3,6 +3,7 @@
 // fails, with the age recorded), the live price is put into the intent when the caller can read one, and only an
 // accepted decision is sent, as an auto account's would be. A decision that now fails a check is refused with the names
 // of the checks that failed; nothing is sent. The switches (kill, TRADING_ENABLED) still apply inside the executor.
+import { mapMaxAge, readMarket } from "../market-read.ts";
 import { ticketText } from "../desk/alerts.ts";
 import { LockBusy, type LeaseOpts, type Held } from "../exec/lock.ts";
 import { ProprClient, proprBaseUrl } from "../exec/propr.ts";
@@ -80,7 +81,8 @@ async function approveInner(p: EngineProposal, deps: ApproveDeps, held: Held): P
   // The live price first: the proposal's own mid may be hours old, and an entry is judged against the price it goes in at.
   const live = deps.mid ? await deps.mid(p.coin).catch(() => null) : null;
   if (!(live != null && live > 0)) return { ...refused([`no live price for ${p.coin}: nothing sent, the proposal stays pending: approve it again when the price can be read`]), retryable: true };
-  const fresh = (): Intent => ({ ...p.intent, market: { ...p.intent.market, mid: live } });
+  const read = await readMarket(deps.kv, p.coin, live, now, mapMaxAge(deps.env));
+  const fresh = (): Intent => ({ ...p.intent, market: { ...p.intent.market, mid: live, read } });
   // Every active account is read, not just this one: the hedge ban, one alt and the coin cooldown look across the desk.
   const { resolved } = await resolveAccounts(deps.state, now);
   const r = resolved.find((x) => x.id === p.accountId);

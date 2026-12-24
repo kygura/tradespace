@@ -88,7 +88,8 @@ DESK_DECIDER = "routine"
 #                  cap; "on" closes only one beyond saving, moves the stop closer on the rest so the loss fits, and has
 #                  the tradespace routine answer keep or close. Acts only as far as PROPR_GUARD allows (dry records).
 # PROPR_GUARD_PROTECT  day protection in the guard (src/guard/protect.ts): "on" (default) moves the stops of trades well in
-#                  profit, to the entry or the last swing, when every open stop hitting would pass the day stop. Its
+#                  profit, to the entry or the last swing, when every open stop hitting would pass the day stop. A place
+#                  at a liquidation or stop cluster goes past it; at one only when nothing else fits the limit. Its
 #                  thresholds are PROPR_GUARD_PROTECT_AT (% of the day stop it acts at: 90 keeps room for fees
 #                  and slippage), _R, _GAP and _TF. Acts only as far as PROPR_GUARD allows.
 # PROPR_KILL       emergency stop, not set here: "true" refuses every new entry, dry runs included.

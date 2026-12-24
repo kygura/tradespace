@@ -13,6 +13,7 @@
 import { ProposalStore, claimProposal } from "../exec/approvals.ts";
 import { accountLock } from "../exec/lock.ts";
 import { floorQty, roundPx } from "../exec/guards.ts";
+import { atr } from "../stats.ts";
 import { expireNow } from "../engine/expiry.ts";
 import { isOrphan, isRouting, loggedFor, ROUTING, whileRouting } from "./routing.ts";
 import { closeRequest, stopsOf, tightenTo, type GuardClient, type StopOrder } from "../guard/propr-guard.ts";
@@ -26,6 +27,7 @@ import { actsOn, coinOf, isEntry, isOpen } from "../exec/match.ts";
 import { isEngineId } from "../engine/orders.ts";
 import { TF_HOURS } from "../timeframe.ts";
 import { crowdMoved, factGone, movedText, restingUpkeep, topZone, trailedStop, type Catalog, type Conjecture, type ConjectureLive, type Ended, type EndPart, type LiveAccount } from "./conjecture.ts";
+import { clearOf, edgeOf, marketLine, readMarket } from "../market-read.ts";
 import { withLive } from "./conjecture-store.ts";
 import { typeOfInbox, changeInbox, freshRead, modeOf, readInboxIfMoved, withEvent, type ManualSetup } from "./inbox.ts";
 import { costsOf } from "./grade.ts";
@@ -343,6 +345,7 @@ async function rest(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
     if (changed) await commit(d, s, (x) => withLive(x, { ...live, accounts: seen }), "accounts read");
     return;
   }
+  const seen0 = marketLine(await readMarket(d.kv, s.coin, mark, now, d.forcedMaxAgeMin), s.side, { stop: live.stop, atr: cat.atr[c.timeframe] });
   // Withdraw first. One that cannot be withdrawn is left alone with its stop: the next pass reads whether it filled.
   const back: LiveAccount[] = [], stuck: LiveAccount[] = [];
   const notes: string[] = [];
@@ -354,7 +357,7 @@ async function rest(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
   const over = seen.filter((x) => x.status === "done");
   if (u.act === "cancel") {
     const accounts = [...over, ...stuck, ...back.map((a) => ({ ...a, status: "done" as const, orderIds: [], note: "withdrawn" }))];
-    const next = await commit(d, s, (x) => (stuck.length ? withLive(x, { ...live, accounts, request: { at: iso(now), action: "cancel", reason: u.why, part: u.part } }) : end(x, u.why === "expired" ? "expired" : "cancelled", { ...live, accounts }, { at: iso(now), part: u.part, why: u.why })), `${stuck.length ? "withdrawing" : "withdrawn"}: ${u.why} (${notes.join("; ")})`);
+    const next = await commit(d, s, (x) => (stuck.length ? withLive(x, { ...live, accounts, request: { at: iso(now), action: "cancel", reason: u.why, part: u.part } }) : end(x, u.why === "expired" ? "expired" : "cancelled", { ...live, accounts }, { at: iso(now), part: u.part, why: u.why })), `${stuck.length ? "withdrawing" : "withdrawn"}: ${u.why} (${notes.join("; ")})${seen0 ? ` | market: ${seen0}` : ""}`);
     if (!next) await force(d, s.id, (x) => (x.conjecture?.live ? withLive(x, { ...x.conjecture.live, accounts, request: { at: iso(now), action: "cancel", reason: u.why, part: u.part } }) : x));
     if (once(s.id, `withdrawn ${u.why}`)) {
       out.push(`conjecture ${s.id} ${stuck.length ? "could not withdraw every order" : "withdrawn"}: ${u.why}`);
@@ -471,7 +474,8 @@ async function open(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
       if (canSend(a)) notes.push(`${a.accountId}: ${await d.positions!.reduce(deskAccount(d, a.accountId)!.proprAccountId!, h!.pos, q.action === "close" ? 1 : 0.5).catch((e) => ((failed = true), `failed: ${(e as Error).message}`))}`);
       else notes.push(`${a.accountId}: ${q.action === "close" ? "close it" : "take half off"} by hand`);
     }
-    await say(`conj-${q.action}-${now}`, `${s.coin} ${s.side}: ${q.action} ${failed ? "FAILED" : "asked"}`, `${q.reason} | ${notes.join(" | ")}`.slice(0, 500));
+    const around = marketLine(await readMarket(d.kv, s.coin, mark, now, d.forcedMaxAgeMin), s.side, { stop: live.stop });
+    await say(`conj-${q.action}-${now}`, `${s.coin} ${s.side}: ${q.action} ${failed ? "FAILED" : "asked"}`, `${q.reason} | ${notes.join(" | ")}${around ? ` | market: ${around}` : ""}`.slice(0, 700));
     return;
   }
 
@@ -480,7 +484,22 @@ async function open(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
     const span = TF_HOURS[c.timeframe] * 60 * MIN;
     const bars = (await d.ctx.market.candles(s.coin, c.timeframe, 60).catch(() => [])).filter((b) => b.t + span <= now);
     const raw = trailedStop(s.side, live.stop, Date.parse(live.filledAt!), bars, mark);
-    const to = raw == null ? null : tightRound(roundPx(raw, qtyDecimals(s.coin, mark)), s.side);
+    let to = raw == null ? null : tightRound(roundPx(raw, qtyDecimals(s.coin, mark)), s.side);
+    let where = `behind the last ${c.timeframe} swing`, around = "";
+    if (to != null) {
+      // A swing that sits at a cluster: the stop goes past it, or stays where it is when that is no tighter.
+      const read = await readMarket(d.kv, s.coin, mark, now, d.forcedMaxAgeMin), a = atr(bars, Math.min(14, Math.max(2, bars.length - 1)));
+      const { px, past } = clearOf(read, s.side, to, edgeOf(to, a));
+      if (past.length) {
+        const names = past.map((z) => z.name).join(" and ");
+        const clear = tightRound(px, long ? "short" : "long");
+        if (!(long ? clear > live.stop : clear < live.stop)) {
+          if (once(s.id, `held ${to}`)) out.push(`conjecture ${s.id}: stop stays at ${live.stop}, the last ${c.timeframe} swing ${to} sits at ${names} and past it is no tighter`);
+          to = null;
+        } else [to, where] = [clear, `past ${names}, where the last ${c.timeframe} swing sits`];
+      }
+      if (to != null) around = marketLine(read, s.side, { stop: to, atr: a });
+    }
     if (to != null && (long ? to > live.stop && to < mark : to < live.stop && to > mark)) {
       const notes: string[] = [];
       let failed = false;
@@ -491,7 +510,7 @@ async function open(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
         else notes.push(`${a.accountId}: move it by hand`);
       }
       if (failed) { if (once(s.id, `trail ${to}`)) await say(`conj-trail-failed-${to}`, `${s.coin} stop not moved to ${to}`, notes.join(" | ")); return; }
-      if (await commit(d, s, (x) => withLive(x, { ...live, stop: to, stopSince: iso(now) }), `stop ${live.stop} to ${to}, behind the last ${c.timeframe} swing`)) await say(`conj-trail-${to}`, `${s.coin} ${s.side} stop to ${to} (${inR(to)}R)`, `Behind the last ${c.timeframe} swing. ${notes.join(" | ")}`);
+      if (await commit(d, s, (x) => withLive(x, { ...live, stop: to, stopSince: iso(now) }), `stop ${live.stop} to ${to}, ${where}${around ? ` | market: ${around}` : ""}`)) await say(`conj-trail-${to}`, `${s.coin} ${s.side} stop to ${to} (${inR(to)}R)`, `${where[0]!.toUpperCase()}${where.slice(1)}. ${notes.join(" | ")}`);
       return;
     }
   }

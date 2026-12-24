@@ -1,6 +1,7 @@
 // The execution engine's contract. Pure data in, pure data out: no I/O, no env, no clock (callers pass `now`).
 // One Intent (what the agent wants: no dollar size) is sized and checked per account against that account's own
 // figures, firm rules and risk profile, and comes back as one Decision.
+import type { MarketRead } from "../market-read.ts";
 import type { Timeframe } from "../timeframe.ts";
 import type { Limits } from "../journal/limits.ts";
 import type { OwnLimits } from "../desk/types.ts";
@@ -81,6 +82,8 @@ export interface Intent {
     szDecimals?: number;
     /** A high-impact release's blackout text (src/desk/windows.ts), when one is open. */
     blackout?: string | null;
+    /** Clusters, crowd and dated events around the coin now (src/market-read.ts); the engine reads it before every decision. */
+    read?: MarketRead;
   };
 }
 
