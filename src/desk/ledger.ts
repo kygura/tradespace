@@ -118,14 +118,14 @@ function fresh(a: DeskAccount, ms: number): LedgerState {
 
 /** A firm read newer than the ledger's last write replaces its figures while the ledger holds no position (with one
  * open, the ledger's own marks are newer than any copied number). The day start is taken only for the same firm day,
- * and never lowers one the account refresh worked out from the day's trades (s.firm set). */
+ * and never replaces one the account refresh worked out from the day's trades (s.firm set). */
 function adoptRead(s: LedgerState, a: DeskAccount, ms: number): boolean {
   const r = a.lastRead;
   const at = r ? Date.parse(r.readAt) : NaN;
   if (!r || s.positions.length || !(at > Date.parse(s.updatedAt)) || at > ms) return false;
   s.balance = r.balance;
   s.equity = r.equity;
-  if (dayStart(Date.parse(r.readAt), a.rules.resetOffsetMin) === s.dayStartMs) s.dayStartBalance = s.firm ? Math.max(s.dayStartBalance, r.dayStartBalance) : r.dayStartBalance;
+  if (dayStart(Date.parse(r.readAt), a.rules.resetOffsetMin) === s.dayStartMs && !s.firm) s.dayStartBalance = r.dayStartBalance;
   s.highWater = Math.max(s.highWater, r.equity);
   s.updatedAt = r.readAt;
   return true;

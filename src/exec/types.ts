@@ -24,7 +24,7 @@ export type AccountSnapshot = {
   balance: number;
   /** Balance + unrealized P&L: what Propr checks both limits against. */
   equity: number;
-  /** Balance at 00:00 UTC (Propr's daily-loss anchor). Never lower than the real one: see estimateDayStart. */
+  /** Balance at 00:00 UTC (Propr's daily-loss anchor). See src/exec/day-start.ts. */
   dayStartBalance: number;
   positions: OpenPosition[];
   /** New entries placed on the account since 00:00 UTC; a whole ladder counts as one. */

@@ -36,11 +36,16 @@ describe("account figures", () => {
     expect(openRisk(acct({ positions: [{ coin: "ETH", side: "long", qty: 2, entry: 2000, mark: 1950, stop: 1900 }] }))).toBe(100);
     expect(openRisk(acct({ positions: [{ coin: "ETH", side: "short", qty: 2, entry: 2000, mark: 1950, stop: 1940 }] }))).toBe(0);
   });
-  test("day-start anchor never comes out lower than the balance", () => {
+  test("the day starts from the realized balance at 00:00 UTC", () => {
     const today = new Date(NOW - 3_600_000).toISOString();
-    expect(estimateDayStart(25_100, {}, [{ executedAt: today, realizedPnl: "120", fee: "20" }], NOW)).toBe(25_100);
+    expect(estimateDayStart(25_100, {}, [{ executedAt: today, realizedPnl: "120", fee: "20" }], NOW)).toBe(25_000);
     expect(estimateDayStart(24_900, {}, [{ executedAt: today, realizedPnl: "-90", fee: "10" }], NOW)).toBe(25_000);
     expect(estimateDayStart(24_900, { startOfDayBalance: "25200" }, [], NOW)).toBe(25_200);
+    const won = [{ executedAt: today, realizedPnl: "120", fee: "20" }];
+    // $15 of funding paid since: the figure kept for the day holds.
+    expect(estimateDayStart(25_085, {}, won, NOW, 25_000)).toBe(25_000);
+    // A payout, or a fill not listed yet: the two are far apart, so the stricter reading counts.
+    expect(estimateDayStart(25_000, {}, won, NOW, 27_000)).toBe(25_000);
   });
 });
 

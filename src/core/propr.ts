@@ -6,6 +6,7 @@
 // The Propr key stays in the server's environment. It is only ever sent to Propr, and every message is scrubbed.
 // An entry is not sent from here: the ladder tool (src/core/ladder.ts) hands its intent to the execution engine
 // (src/engine/run.ts), which sizes it per account and sends it as that account's mode says.
+import { keptDayStart } from "../exec/day-start.ts";
 import { accountsSource, type AccountsRead } from "../desk/accounts.ts";
 import { proprReader } from "../desk/propr-accounts.ts";
 import type { DeskAccount, FirmOrder } from "../desk/types.ts";
@@ -110,7 +111,7 @@ function connect(env: Env, f: Fetch): Conn {
  * account whose starting balance Propr does not give is listed too (`exitOnly`): reads, cancels, closes and the session
  * sweep work on it, the engine never sizes an entry on it. */
 async function activeProprAccounts(ctx: TradeCtx): Promise<{ list: DeskAccount[]; read: AccountsRead }> {
-  const source = ctx.accounts ?? accountsSource(ctx.env, { reader: proprReader(ctx.env, ctx.fetch ?? fetch), ttlMs: 0, now: ctx.now });
+  const source = ctx.accounts ?? accountsSource(ctx.env, { reader: proprReader(ctx.env, ctx.fetch ?? fetch), ttlMs: 0, now: ctx.now, kv: ctx.kv });
   const read = await source();
   const list = [...read.accounts.filter((a) => a.enabled), ...(read.exitOnly ?? [])].filter((a) => a.platform === "propr" && a.proprAccountId && a.status === "active");
   // A list that is empty because Propr could not be read is an error, not "no account".
@@ -178,7 +179,7 @@ async function snapshot(ctx: TradeCtx, conn: Conn, now: number, accountId: strin
   if (!conn.client) return { ...simulatedAccount(ctx.env, lev), orders: [], trades: [] };
   try {
     // Trades back to the week's start: the journal limits (week stop, recent losses) read them.
-    return await readAccount(conn.client, accountId, now, lev, limitTradesSince(now));
+    return await readAccount(conn.client, accountId, now, lev, limitTradesSince(now), await keptDayStart(ctx.kv, accountId, now));
   } catch (e) {
     throw new Error(scrub(`Propr account not readable: ${e instanceof Error ? e.message : String(e)}`));
   }

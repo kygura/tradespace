@@ -5,6 +5,7 @@ import type { Fetch } from "../http.ts";
 import { settle } from "../http.ts";
 import { isEngineId } from "../engine/orders.ts";
 import type { ExecConfig } from "./config.ts";
+import { settleDayStart } from "./day-start.ts";
 import { coverOf, isEntry, isOpen, reduces } from "./match.ts";
 import { ProprClient, proprFigures } from "./propr.ts";
 import type { AccountSnapshot, OpenPosition } from "./types.ts";
@@ -28,9 +29,9 @@ const utcMidnight = (now: number) => {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
 };
 
-/** Propr publishes no start-of-day balance in its API docs. Use the field if the account carries one, otherwise rebuild
- * it from today's realized P&L and fees. Take the highest candidate: a higher anchor means a higher floor, i.e. less room. */
-export function estimateDayStart(balance: number, acct: Record<string, unknown>, trades: Array<Record<string, string>>, now: number): number {
+/** The realized balance at 00:00 UTC (src/exec/day-start.ts): the balance less today's realized P&L and fees, checked
+ * against the figure kept for the day. A field of Propr's own counts when it is higher (a higher start is less room). */
+export function estimateDayStart(balance: number, acct: Record<string, unknown>, trades: Array<Record<string, string>>, now: number, kept: number | null = null): number {
   const field = firstNum(acct, ["startOfDayBalance", "dayStartBalance", "dailyStartBalance", "dailyBalance", "sodBalance"]);
   const since = utcMidnight(now);
   let realizedToday = 0;
@@ -39,7 +40,7 @@ export function estimateDayStart(balance: number, acct: Record<string, unknown>,
     if (!(at >= since)) continue;
     realizedToday += (n(t.realizedPnl) ?? 0) - (n(t.fee) ?? 0);
   }
-  return Math.max(balance, balance - realizedToday, field ?? 0);
+  return Math.max(settleDayStart(balance - realizedToday, kept, balance), field ?? 0);
 }
 
 const livePos = (p: Record<string, string>) => (n(p.quantity) ?? 0) !== 0 && p.status !== "closed";
@@ -99,8 +100,9 @@ export function countEntriesToday(orders: Array<Record<string, unknown>>, now: n
 }
 
 /** `tradesSince`: how far back the account's trades are read, by default the start of the UTC day (the day-start
- * balance). The order gateway reads back further for the week stop and recent losses (src/orders/gateway.ts). */
-export async function readAccount(client: Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades">, accountId: string, now: number, leverage: AccountSnapshot["firmLeverage"], tradesSince: number = utcMidnight(now)): Promise<AccountSnapshot & { marginUsd: number; orders: Array<Record<string, unknown>>; trades: Array<Record<string, string>>; rawPositions: Array<Record<string, unknown>> }> {
+ * balance). The order gateway reads back further for the week stop and recent losses (src/orders/gateway.ts). `kept`: the
+ * day start kept for the account (src/exec/day-start.ts). */
+export async function readAccount(client: Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades">, accountId: string, now: number, leverage: AccountSnapshot["firmLeverage"], tradesSince: number = utcMidnight(now), kept: number | null = null): Promise<AccountSnapshot & { marginUsd: number; orders: Array<Record<string, unknown>>; trades: Array<Record<string, string>>; rawPositions: Array<Record<string, unknown>> }> {
   const attempts = await client.activeAttempts();
   // The account is named by the caller, never picked: an id that is not an active challenge or a funded account is an error.
   const attempt = attempts.find((a) => a.accountId === accountId);
@@ -118,7 +120,7 @@ export async function readAccount(client: Pick<ProprClient, "activeAttempts" | "
     startingBalance: detected ?? 0,
     balance,
     equity,
-    dayStartBalance: estimateDayStart(balance, acct, trades, now),
+    dayStartBalance: estimateDayStart(balance, acct, trades, now, kept),
     positions: readPositions(pos, orders),
     entriesToday: countEntriesToday(orders, now),
     pendingRisk: pendingLadderRisk(orders),

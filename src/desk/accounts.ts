@@ -37,7 +37,7 @@ export interface AccountsRead {
 
 /** Both sources, cached `ttlMs` (default 5 minutes: the Propr read is 1 + N GETs). A failed Propr read keeps the last
  * good Propr list and says so. */
-export function accountsSource(env: Env, o: { reader?: ProprReader | null; now?: () => number; ttlMs?: number } = {}): () => Promise<AccountsRead> {
+export function accountsSource(env: Env, o: { reader?: ProprReader | null; now?: () => number; ttlMs?: number; kv?: Kv | null } = {}): () => Promise<AccountsRead> {
   const now = o.now ?? Date.now;
   const ttl = o.ttlMs ?? 5 * 60_000;
   const reader = o.reader !== undefined ? o.reader : proprReader(env);
@@ -69,7 +69,7 @@ export function accountsSource(env: Env, o: { reader?: ProprReader | null; now?:
     else if (!reader) notes.push("Propr accounts: no PROPR_API_KEY, none read");
     else {
       try {
-        const r = await discoverPropr(reader, { env, policy, own, now: now() });
+        const r = await discoverPropr(reader, { env, policy, own, now: now(), kv: o.kv });
         propr = lastPropr = r.accounts;
         exitOnly = lastExitOnly = r.exitOnly;
         notes.push(...r.notes);

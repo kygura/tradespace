@@ -227,7 +227,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const proprOn = !!env.PROPR_API_KEY?.trim();
   const SYNC_MS = proprSyncMs(env);
   const research = new ResearchStore(journal.kv);
-  const deskAccounts = deps.deskAccounts ?? accountsSource(env);
+  const deskAccounts = deps.deskAccounts ?? accountsSource(env, { kv: journal.kv });
   const intel = new IntelStore(journal.kv);
   const evalStore = new EvalStore(journal.kv);
   const ledger = thesisService(journal.kv);
@@ -366,7 +366,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         // The account mirrored so far: untagged rows are its, and it stays the primary one while it is active.
         const legacy = base.propr.live?.accountId ?? null;
         const open = (await journal.read()).trades;
-        const r = await readP(env, now, fillsSince(open, now), fetch, legacy, openOwners(open, legacy));
+        const r = await readP(env, now, fillsSince(open, now), fetch, legacy, openOwners(open, legacy), journal.kv);
         const main = r.accounts.find((a) => a.live.accountId === legacy) ?? (r.errors.some((e) => e.accountId === legacy) ? null : r.accounts[0]!);
         const mine = legacy ?? main?.live.accountId ?? null;
         const mainError = main ? null : (r.errors.find((e) => e.accountId === legacy)?.error ?? null);

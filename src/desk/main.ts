@@ -222,7 +222,7 @@ export function cached<T>(load: () => Promise<T>, initial: T, now: () => number 
 
 /** Read the Propr accounts from its API (GETs only) into the desk's account list. Without PROPR_API_KEY, or with the
  * "propr" block off, nothing changes. A failed read keeps the accounts already known. */
-export async function syncPropr(d: Pick<Desk, "env" | "accounts" | "propr" | "ctx">, reader: ProprReader | null = proprReader(d.env)): Promise<string[]> {
+export async function syncPropr(d: Pick<Desk, "env" | "accounts" | "propr" | "ctx"> & Partial<Pick<Desk, "kv">>, reader: ProprReader | null = proprReader(d.env)): Promise<string[]> {
   // No key: expected (dry mode, Breakout only). The startup line says so once; the journal keeps what the desk did.
   if (!d.propr.fromApi || !reader) return [];
   // The hourly re-read journals only what changed: the same note every hour is noise.
@@ -233,7 +233,7 @@ export async function syncPropr(d: Pick<Desk, "env" | "accounts" | "propr" | "ct
     for (const l of lines) d.ctx.journal(l);
   };
   try {
-    const r = await discoverPropr(reader, { env: d.env, policy: d.propr.policy, own: d.propr.own, now: d.ctx.now() });
+    const r = await discoverPropr(reader, { env: d.env, policy: d.propr.policy, own: d.propr.own, now: d.ctx.now(), kv: d.kv });
     const m = mergePropr(d.accounts, r.accounts);
     const lines = [...r.notes];
     if (m.added.length) lines.push(`Propr accounts added from the API: ${m.added.join(", ")}`);

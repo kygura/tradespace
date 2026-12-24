@@ -23,6 +23,9 @@
 // the guard makes (or the agent's close on a review) is not his loss: it starts no cooldown, no coin lock and does not
 // count toward the losing trades of the day. The equity-based day and week stops still see the money.
 //
+// The day stop measures from the realized balance at 00:00 UTC, as Propr's own daily limit does; the guard keeps the first
+// figure of each day for the other readers (src/exec/day-start.ts).
+//
 // The store (Upstash, shared with everything else) is spared on the 1m cadence: the loop keeps its own state in memory
 // (a GuardMemo, one per run of the loop, so a lease lost and won back starts from the store again) and writes
 // GUARD_KEY only when something the gateway or the next host needs changed (a new position seen, a stop ratcheted, a
@@ -31,6 +34,7 @@
 // tick for the price of one small read.
 import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, proprFigures, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import { estimateDayStart } from "../exec/execute.ts";
+import { keepDayStart, keptDayStart } from "../exec/day-start.ts";
 import { reduces, restingGroups } from "../exec/match.ts";
 import { ulid } from "../exec/ulid.ts";
 import { accountLock } from "../exec/lock.ts";
@@ -342,7 +346,7 @@ export function lossesFrom(fills: Array<Record<string, unknown>>, now: number): 
 
 export type GuardClient = Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades" | "cancelOrder" | "createOrders">;
 
-async function view(client: GuardClient, attempt: Record<string, unknown>, now: number): Promise<AcctView | string> {
+async function view(client: GuardClient, attempt: Record<string, unknown>, now: number, kv: Kv, memo: GuardMemo): Promise<AcctView | string> {
   const accountId = String(attempt.accountId ?? "");
   const challenge = (attempt.challenge ?? {}) as Record<string, unknown>;
   const start = first(attempt, ["initialBalance", "startingBalance", "accountSize"]) ?? first(challenge, ["initialBalance", "startingBalance", "accountSize"]);
@@ -360,13 +364,18 @@ async function view(client: GuardClient, attempt: Record<string, unknown>, now: 
     .filter((o) => o.reduceOnly !== true && (o.type === "limit" || o.type === "market") && OPEN_ORDER_STATUSES.includes(String(o.status)) && o.orderId)
     .map((o) => ({ orderId: String(o.orderId), coin: String(o.base ?? o.asset ?? "?").toUpperCase() }));
   const positions = toLivePositions(pos, orders);
+  const known = memo.dayStarts?.[accountId];
+  const kept = known?.day === utcDay(now) ? known.balance : await keptDayStart(kv, accountId, now);
+  const dayStart = estimateDayStart(balance, acct, fills, now, kept);
+  if (kept == null) await keepDayStart(kv, accountId, dayStart, now).catch(() => {});
+  (memo.dayStarts ??= {})[accountId] = { day: utcDay(now), balance: kept ?? dayStart };
   return {
     accountId,
     start,
     floorPct,
     balance,
     equity,
-    dayStart: estimateDayStart(balance, acct, fills, now),
+    dayStart,
     weekStart: balance - realizedWeek,
     positions,
     entryOrders,
@@ -440,7 +449,7 @@ export const reviewId = (accountId: string, key: string, stop: number) => `gu_${
 /** What one run of the loop keeps between ticks. `state`: the guard's own state, read from the store on the first tick
  * and kept here after; `saved`: what the store last got (lastRun / lastNote left out), `savedAt` when. `gate`: the
  * journal's gate doc as of `journalVer`, fetched at `gateAt`. */
-export type GuardMemo = { state: GuardState | null; saved: string | null; savedAt: number; gate: GateDoc | null; journalVer: number | null; gateAt: number };
+export type GuardMemo = { /** Each account's day start, so the store is asked once a day. */ dayStarts?: Record<string, { day: string; balance: number }>; state: GuardState | null; saved: string | null; savedAt: number; gate: GateDoc | null; journalVer: number | null; gateAt: number };
 export const guardMemo = (): GuardMemo => ({ state: null, saved: null, savedAt: 0, gate: null, journalVer: null, gateAt: 0 });
 
 /** The state as it matters to a reader: everything but the per-tick lastRun / lastNote. */
@@ -564,7 +573,7 @@ export async function guardTick(d: TickDeps): Promise<string> {
   let unread = 0;
   for (const at of attempts) {
     // One account that cannot be read must not leave the others unguarded.
-    const v = await view(client, at, now).catch((e) => {
+    const v = await view(client, at, now, kv, memo).catch((e) => {
       unread++;
       return `account ${String(at.accountId ?? "?")}: unreadable (${scrub(e instanceof Error ? e.message : String(e))}), not guarded this pass`;
     });

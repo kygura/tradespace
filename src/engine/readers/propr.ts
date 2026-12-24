@@ -3,6 +3,7 @@
 // reads, so no order can be placed, changed or cancelled from here.
 import { pendingEntryRisk, restingRisk } from "../../core/propr.ts";
 import type { DeskAccount } from "../../desk/types.ts";
+import { keptDayStart } from "../../exec/day-start.ts";
 import { countEntriesToday, readAccount } from "../../exec/execute.ts";
 import type { ProprClient } from "../../exec/propr.ts";
 import { OPEN_ORDER_STATUSES } from "../../exec/propr.ts";
@@ -41,7 +42,7 @@ export async function readProprSnapshot(a: DeskAccount, o: { client: ProprSource
   const attempt = attempts.find((x) => x.accountId === id);
   if (!attempt) throw new Error("Propr no longer lists this account as active or funded");
   const lev = await (o.client.leverageLimits?.() ?? Promise.resolve(undefined)).then((l) => (l ? { defaultMax: l.defaultMax, overrides: l.overrides ?? {} } : undefined)).catch(() => undefined);
-  const r = await readAccount(o.client, id, now, lev as never, limitTradesSince(now));
+  const r = await readAccount(o.client, id, now, lev as never, limitTradesSince(now), await keptDayStart(o.kv, id, now));
   // Propr's own figure, the desk's size for the account as the floor of it. No starting balance at all: an entry refuses
   // (the drawdown floor hangs off it); cancels and closes do not read it.
   const startBalance = Math.max(r.startingBalance, a.size);

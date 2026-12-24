@@ -1,5 +1,7 @@
 // Reads the Propr account and mirrors its positions into the journal. Read-only: it uses only Propr's GET endpoints
 // (account, positions, orders, trades, leverage limits) and never places, changes or cancels anything.
+import type { Kv } from "./store.ts";
+import { keptDayStart } from "../exec/day-start.ts";
 import { estimateDayStart, firmLeverage } from "../exec/execute.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
 import { OPEN_ORDER_STATUSES, ProprClient, ProprError, proprBaseUrl, scrub, proprFigures } from "../exec/propr.ts";
@@ -76,7 +78,7 @@ const notGiven = (e: unknown): [] | null => (e instanceof ProprError && [403, 40
  * `since` bounds the trades read (see fillsSince); without it every page is walked. `prefer` is the primary account: it
  * stays first while it is active, else the first active challenge is. `owners`: accounts the journal has open rows on; for
  * one that is no longer active its fills are read, so those rows close with their result when Propr still gives them. */
-export async function readPropr(env: Record<string, string | undefined>, now: number, since?: number, f: Fetch = fetch, prefer?: string | null, owners: string[] = []): Promise<ProprReads> {
+export async function readPropr(env: Record<string, string | undefined>, now: number, since?: number, f: Fetch = fetch, prefer?: string | null, owners: string[] = [], kv: Kv | null = null): Promise<ProprReads> {
   const key = env.PROPR_API_KEY?.trim();
   if (!key) throw new Error("PROPR_API_KEY is not set");
   const base = proprBaseUrl(env.PROPR_API_URL);
@@ -96,7 +98,7 @@ export async function readPropr(env: Record<string, string | undefined>, now: nu
   const errors: ProprReads["errors"] = [];
   const read = await Promise.all(
     attempts.map((a) =>
-      readOne(client, a, env, now, since, lev).catch((e) => {
+      readOne(client, a, env, now, since, lev, kv).catch((e) => {
         errors.push({ accountId: String(a.accountId), error: text(e) });
         return null;
       }),
@@ -108,7 +110,7 @@ export async function readPropr(env: Record<string, string | undefined>, now: nu
   return { accounts, errors, gone };
 }
 
-async function readOne(client: ReadOnlyPropr, attempt: Record<string, unknown>, env: Record<string, string | undefined>, now: number, since: number | undefined, lev: ProprLive["firmLeverage"]): Promise<ProprRead> {
+async function readOne(client: ReadOnlyPropr, attempt: Record<string, unknown>, env: Record<string, string | undefined>, now: number, since: number | undefined, lev: ProprLive["firmLeverage"], kv: Kv | null): Promise<ProprRead> {
   const accountId = String(attempt.accountId);
   const [acct, pos, orders, trades] = await Promise.all([client.account(accountId), client.positions(accountId), client.orders(accountId), client.trades(accountId, since)]);
   const figures = proprFigures(acct);
@@ -129,7 +131,7 @@ async function readOne(client: ReadOnlyPropr, attempt: Record<string, unknown>, 
     risk += Math.max(0, p.side === "long" ? p.mark - p.stop : p.stop - p.mark) * p.qty;
   }
   return {
-    live: { readAt: new Date(now).toISOString(), accountId, startingBalance: start, balance, equity, dayStartBalance: estimateDayStart(balance, acct, trades, now), openRiskUsd: unprotected.length ? Infinity : risk, unprotected, firmLeverage: lev },
+    live: { readAt: new Date(now).toISOString(), accountId, startingBalance: start, balance, equity, dayStartBalance: estimateDayStart(balance, acct, trades, now, await keptDayStart(kv, accountId, now)), openRiskUsd: unprotected.length ? Infinity : risk, unprotected, firmLeverage: lev },
     positions,
     fills: trades,
   };

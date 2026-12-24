@@ -126,7 +126,8 @@ regimes, we'll probably need proper."
   not the 6% or 8% max loss, is what sizes a hold.
 - Unrealized profit is room. Equity includes it and the balance doesn't, so a position up $20K on a $100K account can
   give back about $23K before a breach (Propr's own worked example logic).
-- Realizing profit shrinks that room: the balance rises, so the daily floor rises with it. Keep gains open while the
+- Realizing profit shrinks that room from the next 00:00 UTC on: the day then starts from the higher balance, so the
+  daily floor rises with it (it does not move during the day). Keep gains open while the
   hold needs room to add; realized profit only protects against the static floor and funding.
 - Skipping payouts keeps everything. The floor only resets on a payout, and a payout needs every position closed and
   sweeps all profit. No time limit, no inactivity rule, no position-size rule beyond leverage.
