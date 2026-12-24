@@ -37,6 +37,7 @@ retried.
 | Binance spot mirror | `data-api.binance.vision/api/v3/klines` 1d×1000 | public | daily bars before a coin's HL listing | branches replays | `candles:1d:<coin>` | fallback for HL daily candles |
 | Propr | `api.propr.xyz/v1` accounts, challenge attempts, positions, orders | `PROPR_API_KEY` | balances, equity, positions | desk 1m; attempts hourly | desk ledger, alerts | `.catch(() => null)` |
 | Tradespace `/api/public/tape` | serves HL price, 24h change, funding, OI | public | for the Live Desk Refresh button | on request | response only | — |
+| Tradespace `/api/public/relay` | run summaries (`relay:runs`), live setups (`desk:inbox`), and the snapshot, tape and briefing on `?market=1` | public, saved with `AGENT_KEY` | for other routines | on request | response only | a dead part is null and listed in `missing` |
 
 ## On-chain, macro, news
 

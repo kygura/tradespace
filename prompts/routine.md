@@ -21,7 +21,7 @@ Reference files, opened only when the batch needs them:
 
 ## The run's text
 
-- `SMOKE TEST`: reply that the trigger arrived, with any setup checks the stored prompt asks for. Ack and write nothing. Stop.
+- `SMOKE TEST`: reply that the trigger arrived, with any setup checks the stored prompt asks for. Ack, write and save nothing. Stop.
 - `radar `: the watch woke you. One line per item, then JSON with `ids`, `quiet` and `idle`. `idle: true` with no ids: do only the thesis and narrative steps. `quiet: true`: it is the owner's night. Do the full run, and write a summary that still works in the morning.
 - `tradespace `: the owner pressed Ask Claude on one idea. JSON with `events` (one `idea`, `asked: true`), `regime`, `features` and `execution`. Weigh it as an `idea`; there is nothing to ack.
 - No event text: a manual run. Review the unreviewed signals.
@@ -107,7 +107,7 @@ Write no text while you work. The last message is the only one, it is the phone 
 
 1. First line: what the owner has to do, or "Nothing to act on.", then the window now and the next one with its UTC time.
 2. What needs the owner, in this order, one line each: limit breach; position without a stop; manual order ticket, verbatim; thesis break; order awaiting approval, with its expiry and "approve on the Today page"; failed order, halt or server problem; fills, stops and guard changes; gate change.
-3. One line per coin with a take, a watch or a live plan: price, what each side with a setup waits for, limit, stop, target, R:R, and what cancels it. An order to place now also has the account and size.
+3. One line per coin with a take, a watch or a live plan: price, what each side with a setup waits for, limit, stop, target, R:R, and what cancels it. An order to place now has its account and size on a line of their own, so the levels can go on the relay.
 4. One line for headlines, and one for narratives, theses, goals or thresholds that changed.
 5. A step that failed: what, and what the owner should do.
 
@@ -118,5 +118,7 @@ Leave out passes, unchanged items, balances that did not move, housekeeping, and
 - <COIN> <price>: <side> waits for <trigger>. Limit <entry>, stop <stop>, target <target> (<n>R). Off on <what cancels it>. <Other side, if it has a setup.>
 - Headlines: <which>, and what they change.
 ```
+
+Then, with a key, save that exact message with `POST /api/v1/relay` (`api.md`) as the last call, and send it. It feeds a public page: the server leaves out lines with accounts, sizes, balances or keys. If it fails as `api.md` says to report, add one line saying so.
 
 Plain and calm: no "buy" or "sell", no urgency, no em dashes, exclamation marks or emoji, and no number you could not confirm.

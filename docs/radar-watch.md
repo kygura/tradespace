@@ -780,7 +780,8 @@ policy. There is no second channel.
 | Idle liveness wake | none: the watch's idle wake | the watch |
 
 A dry run's "would send" is not an event: the run summary and the Today page carry it, and the idea's item carries the
-executor's decision on it. The hand-off to Duet was removed on Dec 24 2026.
+executor's decision on it. The hand-off to Duet was removed on Dec 24 2026;
+other routines read `GET /api/public/relay` (docs/routine.md, "The relay").
 
 Expected routine runs: the watch's own signals keep their budget (13 to 16 wakes on the busiest filed day, the
 simulated day in `test/signal-queue.test.ts`). The scan no longer fires the routine on its own (up to 8 runs a day

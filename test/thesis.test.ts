@@ -729,7 +729,7 @@ describe("routes", () => {
 
   test("every REST route of a tool AGENT_KEY may call passes its path gate", async () => {
     const { AGENT_KEY_PATHS } = await import("../src/agent/api.ts");
-    const routes = ["/api/v1/thesis", "/api/v1/thesis/asset/ETH", "/api/v1/thesis/asset/ETH/revise", "/api/v1/signals", "/api/v1/signals/ack", "/api/v1/setups", "/api/v1/macro", "/api/v1/windows", "/api/v1/goals", "/api/v1/goals/g1", "/api/v1/goals/g1/revise", "/api/v1/inbox", "/api/v1/inbox/s1", "/api/v1/inbox/s1/annotate", "/api/v1/inbox/s1/read", "/api/v1/inbox/s1/hold", "/api/v1/coins/BTC/forced", "/api/v1/coins/forced", "/api/v1/sectors"];
+    const routes = ["/api/v1/thesis", "/api/v1/thesis/asset/ETH", "/api/v1/thesis/asset/ETH/revise", "/api/v1/signals", "/api/v1/signals/ack", "/api/v1/setups", "/api/v1/macro", "/api/v1/windows", "/api/v1/goals", "/api/v1/goals/g1", "/api/v1/goals/g1/revise", "/api/v1/inbox", "/api/v1/inbox/s1", "/api/v1/inbox/s1/annotate", "/api/v1/inbox/s1/read", "/api/v1/inbox/s1/hold", "/api/v1/coins/BTC/forced", "/api/v1/coins/forced", "/api/v1/sectors", "/api/v1/relay"];
     expect(routes.filter((p) => !AGENT_KEY_PATHS.test(p))).toEqual([]);
     expect(["/api/v1/verdicts", "/api/v1/journal", "/api/v1/propr/orders", "/api/v1/windowsx"].filter((p) => AGENT_KEY_PATHS.test(p))).toEqual([]);
   });
