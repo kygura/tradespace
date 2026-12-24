@@ -44,6 +44,8 @@ const STRICTEST = Object.entries(DD).sort((a, b) => a[1] - b[1])[0]![0];
 
 const stageOf = (status: unknown): Stage => (status === "active" ? "eval" : "funded");
 const short = (id: string) => id.replace(/^urn:prp-account:/, "").slice(-8).toLowerCase();
+/** The desk's id for a Propr account. */
+export const deskIdOf = (proprAccountId: string) => `propr-${short(proprAccountId)}`;
 const k = (usd: number) => (usd >= 1000 ? `${Math.round(usd / 1000)}K` : `$${usd}`);
 
 export interface ProprDiscovery {
@@ -98,7 +100,7 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
       notes.push(`Propr account ${short(proprAccountId)}: balance unreadable (${scrub(e instanceof Error ? e.message : String(e))})`);
     }
     const label = `Propr ${noStart ? "?" : k(size)} ${plan[0]!.toUpperCase()}${plan.slice(1)}${limits.trailing ? " 2-Step" : ""}${stage === "funded" ? " funded" : ""} (${short(proprAccountId)})`;
-    const id = `propr-${short(proprAccountId)}`;
+    const id = deskIdOf(proprAccountId);
     const own = o.own?.[id];
     (noStart ? exitOnly : accounts).push({
       id,

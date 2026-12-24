@@ -19,13 +19,14 @@ export function drawdownFloor(a: AccountSnapshot, p: RiskProfile): { usd: number
   return { usd: fl.value, pct, source: fl.source };
 }
 
-/** What open positions lose at their stops: the larger of the mark-based (exec) and entry-based (desk) measures. */
+/** What open positions lose at their stops: the larger of the mark-based (exec) and entry-based (desk) measures. A stop
+ * past the entry risks nothing from the entry, only the profit between the price and it. */
 export function openRiskUsd(a: AccountSnapshot): number {
   const byMark = openRisk(a as unknown as Parameters<typeof openRisk>[0]);
   let byEntry = 0;
   for (const x of a.positions) {
     if (x.stop == null) return Infinity;
-    byEntry += Math.abs(x.entry - x.stop) * x.qty;
+    byEntry += Math.max(0, x.side === "long" ? x.entry - x.stop : x.stop - x.entry) * x.qty;
   }
   return Math.max(byMark, byEntry);
 }

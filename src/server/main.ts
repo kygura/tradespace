@@ -39,6 +39,7 @@
 // SERVER_SECRETS_FILE (owner secrets read at boot, default <DESK_STATE_DIR>/../secrets/secrets.enc),
 // SETUP_GRADES_DB (final setup grades, default <DESK_STATE_DIR>/grades.db),
 // SERVER_LEASES=off, SERVER_LEASE_TTL (default 15m, 3m on a SQLite store; 3m to 30m; renewed every third).
+import { hlCandles } from "../sources/hyperliquid.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, normalize } from "node:path";
 import { hostname } from "node:os";
@@ -318,7 +319,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
         const memo = guardMemo();
         for (;;) {
           try {
-            ctx.ok(await guardTick({ kv, client, cfg, now: Date.now(), log: (m) => ctx.log(m), apiUrl: env.PROPR_API_URL, memo }));
+            ctx.ok(await guardTick({ kv, client, cfg, now: Date.now(), log: (m) => ctx.log(m), apiUrl: env.PROPR_API_URL, memo, candles: (coin, tf, hours) => hlCandles(coin, tf, hours) }));
           } catch (e) {
             ctx.fail(e);
           }
