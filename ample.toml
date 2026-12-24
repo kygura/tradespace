@@ -89,11 +89,13 @@ DESK_DECIDER = "routine"
 #                  the tradespace routine answer keep or close. Acts only as far as PROPR_GUARD allows (dry records).
 # PROPR_GUARD_PROTECT  day protection in the guard (src/guard/protect.ts): "on" (default) moves the stops of trades well in
 #                  profit, to the entry or the last swing, when every open stop hitting would pass the day stop. Its
-#                  thresholds are PROPR_GUARD_PROTECT_AT, _R, _GAP and _TF. Acts only as far as PROPR_GUARD allows.
+#                  thresholds are PROPR_GUARD_PROTECT_AT (% of the day stop it acts at: 90 keeps room for fees
+#                  and slippage), _R, _GAP and _TF. Acts only as far as PROPR_GUARD allows.
 # PROPR_KILL       emergency stop, not set here: "true" refuses every new entry, dry runs included.
 TRADING_ENABLED = "true"
 PROPR_GUARD = "dry"
 PROPR_GUARD_UPKEEP = "off"
+PROPR_GUARD_PROTECT_AT = "90"
 RADAR_INTERVAL_SEC = "300"
 RADAR_TZ = "Atlantic/Canary"
 RADAR_QUIET = "23:00-09:00"
