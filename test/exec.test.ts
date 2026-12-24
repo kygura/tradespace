@@ -147,8 +147,9 @@ describe("Propr reader: every page, not the first", () => {
       true,
     );
     expect(await c.orders("urn:prp-account:TEST")).toHaveLength(100);
-    // The second page brought nothing new, so there is no third.
-    expect(urls.filter((u) => u.includes("/orders?"))).toHaveLength(2);
+    // The second page brought nothing new, so there is no third; the orders still working are then asked for by status.
+    expect(urls.filter((u) => u.includes("/orders?") && !u.includes("status="))).toHaveLength(2);
+    expect(urls.filter((u) => u.includes("status="))).toHaveLength(3);
     const a = await readAccount(c, "urn:prp-account:TEST", NOW, FIRM);
     expect(a.positions[0]!.stop).toBeNull();
     expect(openRisk(a)).toBe(Infinity); // an open position without a stop reads as unbounded risk
@@ -175,7 +176,7 @@ describe("Propr reader: every page, not the first", () => {
   test("pages are bounded at ten, and trades stop at the start of the day", async () => {
     const many = paged({ "/orders": filler(1500) });
     expect(await many.c.orders("A")).toHaveLength(1000);
-    expect(many.urls).toHaveLength(10);
+    expect(many.urls.filter((u) => !u.includes("status="))).toHaveLength(10);
     const day = Date.UTC(2026, 10, 14);
     const trades = Array.from({ length: 450 }, (_, i) => ({ executedAt: new Date(NOW - i * 3 * 60_000).toISOString(), realizedPnl: "-1", fee: "0" }));
     const t = paged({ "/trades": trades });

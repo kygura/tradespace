@@ -13,7 +13,7 @@
 // Lock order is always entry lock first, then an account's lock. Nothing that holds an account lock ever waits for the
 // entry lock: the guard's closes, cancels and the session sweep (reduce-only, they only take the account lock) never
 // enter an entry run, and an entry run takes account locks one at a time, inside this one. So the two cannot deadlock.
-import { withLease, type LeaseOpts } from "../exec/lock.ts";
+import { withLease, type Held, type LeaseOpts } from "../exec/lock.ts";
 import type { Kv } from "../journal/store.ts";
 
 export const ENTRY_LOCK_KEY = "lock:engine:entry";
@@ -21,7 +21,7 @@ export const ENTRY_LOCK_KEY = "lock:engine:entry";
 const WAIT_MS = 45_000;
 let tail: Promise<unknown> = Promise.resolve();
 
-export function withEntryLock<T>(o: { kv: Kv; entryLock?: LeaseOpts }, fn: () => Promise<T>): Promise<T> {
+export function withEntryLock<T>(o: { kv: Kv; entryLock?: LeaseOpts }, fn: (held: Held) => Promise<T>): Promise<T> {
   const body = () => withLease(o.kv, ENTRY_LOCK_KEY, fn, { waitMs: WAIT_MS, what: "sending an entry", ...o.entryLock });
   const run = tail.then(body, body);
   tail = run.catch(() => {});

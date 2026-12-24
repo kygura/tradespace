@@ -53,9 +53,13 @@ function lockKey(env: Env, accountId: string): string {
   return `${base}|${accountId.trim()}`;
 }
 
-export function accountLock<T>(env: Env, fn: () => Promise<T>, opts: LockOpts): Promise<T> {
+/** Whether the run still holds its lease: false once it was lost, or not renewed for a whole TTL. A run that adds exposure
+ * asks before each send. */
+export type Held = () => boolean;
+
+export function accountLock<T>(env: Env, fn: (held: Held) => Promise<T>, opts: LockOpts): Promise<T> {
   const key = lockKey(env, opts.accountId);
-  const body = opts.kv ? () => withLease(opts.kv!, `lock:propr:${key}`, fn, opts) : fn;
+  const body = opts.kv ? () => withLease(opts.kv!, `lock:propr:${key}`, fn, opts) : () => fn(() => true);
   const run = (chains.get(key) ?? Promise.resolve()).then(body, body);
   const tail = run.catch(() => {});
   chains.set(key, tail);
@@ -67,7 +71,7 @@ export function accountLock<T>(env: Env, fn: () => Promise<T>, opts: LockOpts): 
 
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export async function withLease<T>(kv: Kv, key: string, fn: () => Promise<T>, o: LeaseOpts): Promise<T> {
+export async function withLease<T>(kv: Kv, key: string, fn: (held: Held) => Promise<T>, o: LeaseOpts): Promise<T> {
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const token = crypto.randomUUID();
   const waitMs = o.waitMs ?? LEASE_WAIT_MS;
@@ -80,7 +84,7 @@ export async function withLease<T>(kv: Kv, key: string, fn: () => Promise<T>, o:
     } catch (e) {
       if (!o.reduce) throw new LockBusy(`the ${o.what ? "entry" : "account"} lock's store is not answering (${why(e)}): nothing sent`);
       o.log?.(`account lock: store not answering (${why(e)}); reduce-only run goes ahead`);
-      return fn();
+      return fn(() => false);
     }
     if (held || waited >= waitMs) break;
     const step = 150 + Math.floor(Math.random() * 100);
@@ -90,25 +94,27 @@ export async function withLease<T>(kv: Kv, key: string, fn: () => Promise<T>, o:
   if (!held) {
     if (!o.reduce) throw new LockBusy(`another process has been ${o.what ?? "changing this Propr account"} for over ${Math.round(waitMs / 1000)}s: nothing sent, try again`);
     o.log?.("account lock: still held elsewhere; reduce-only run goes ahead");
-    return fn();
+    return fn(() => false);
   }
   // Renewed every third of its life while the run holds it, so a slow run never outlives its lease. Renewal touches
   // the lease only while it is still this run's (renewIf), so a lost lease is never extended for someone else.
   const ttl = o.ttlMs ?? LEASE_TTL_MS;
   let lost = false;
+  let good = Date.now();
   const renew = async () => {
+    const asked = Date.now();
     try {
       if (!lost && !(await kv.renewIf(key, mine, ttl))) {
         lost = true;
         o.log?.("account lock: the lease was lost mid-run (expired and taken, or deleted)");
-      }
+      } else if (!lost) good = asked;
     } catch (e) {
       o.log?.(`account lock: renewal failed (${why(e)}); trying again`);
     }
   };
   const timer = setInterval(() => void renew(), o.renewEveryMs ?? Math.max(1_000, Math.floor(ttl / 3)));
   try {
-    return await fn();
+    return await fn(() => !lost && Date.now() - good < ttl);
   } finally {
     clearInterval(timer);
     // Free it only if it is still ours: past the TTL another run may hold it.

@@ -5,7 +5,7 @@ import type { Fetch } from "../http.ts";
 import { settle } from "../http.ts";
 import { isEngineId } from "../engine/orders.ts";
 import type { ExecConfig } from "./config.ts";
-import { isEntry, isOpen, reduces } from "./match.ts";
+import { coverOf, isEntry, isOpen, reduces } from "./match.ts";
 import { ProprClient, proprFigures } from "./propr.ts";
 import type { AccountSnapshot, OpenPosition } from "./types.ts";
 import { isAgentId, isLadderId } from "./ulid.ts";
@@ -52,10 +52,11 @@ function readPositions(rawPos: Array<Record<string, string>>, rawOrders: Array<R
       const qty = Math.abs(n(p.quantity) ?? 0);
       const side = p.positionSide === "short" ? "short" : "long";
       const coin = p.base || p.asset || "?";
-      const mine = stops.filter((o) => reduces(o, { coin, side, positionId: p.positionId }));
-      const covered = mine.reduce((s, o) => s + Math.abs(n(o.quantity) ?? 0), 0);
+      const mine = stops.filter((o) => reduces(o, { coin, side, positionId: p.positionId }) && coverOf(o, rawOrders) > 0);
+      const covered = mine.reduce((s, o) => s + coverOf(o, rawOrders), 0);
       // The farthest stop is the worst case; stops that cover less than the whole position leave it unprotected.
-      // Ladder rungs each carry a stop for their own quantity, so together they cover the merged position.
+      // Ladder rungs each carry a stop for their own quantity, so together they cover the merged position;
+      // the stop of a rung that has not filled covers nothing held yet.
       const triggers = mine.map((o) => n(o.triggerPrice)).filter((x): x is number => x != null);
       const stop = covered >= qty * 0.99 && triggers.length ? (side === "long" ? Math.min(...triggers) : Math.max(...triggers)) : null;
       return { coin, side, qty, entry: n(p.entryPrice) ?? 0, mark: n(p.markPrice) ?? n(p.entryPrice) ?? 0, stop, ...(p.positionId ? { positionId: p.positionId } : {}) } as OpenPosition;

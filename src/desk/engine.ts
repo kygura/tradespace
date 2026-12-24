@@ -5,6 +5,7 @@
 //   accounts   the desk's own list (ctx.accounts: Propr's API accounts merged in by syncPropr, then the hand-listed ones).
 //   manual     a hand-listed account's ticket goes through the manual broker: recorded in the desk ledger, then the phone.
 //   preview    read and evaluate only (a dry desk and `--once`): nothing recorded, queued, sent or logged.
+import { hlMids } from "../sources/hyperliquid.ts";
 import type { Kv } from "../journal/store.ts";
 import { MemoryKv } from "../journal/store.ts";
 import { orderClientOf } from "../engine/approve.ts";
@@ -45,6 +46,6 @@ export function deskEngine(d: DeskEngineDeps): DeskEngine {
     const kv = d.kv ?? fallback;
     const state = liveDeps(d.env, d.kv, { fetch: d.fetch });
     const now = d.now;
-    return runIntent(intent, { state: { ...state, accounts: async () => accountsRead(d.accounts(), now()) }, env: d.env, kv, client: orderClientOf(d.env, d.fetch), manual: d.manual, now }, o);
+    return runIntent(intent, { state: { ...state, accounts: async () => accountsRead(d.accounts(), now()) }, env: d.env, kv, client: orderClientOf(d.env, d.fetch), manual: d.manual, mid: async (coin) => (await hlMids(d.fetch))[coin] ?? null, now }, o);
   };
 }

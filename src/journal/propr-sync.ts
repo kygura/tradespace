@@ -3,7 +3,7 @@
 import { estimateDayStart, firmLeverage } from "../exec/execute.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
 import { OPEN_ORDER_STATUSES, ProprClient, ProprError, proprBaseUrl, scrub, proprFigures } from "../exec/propr.ts";
-import { reduces } from "../exec/match.ts";
+import { coverOf, reduces } from "../exec/match.ts";
 import type { Fetch } from "../http.ts";
 import type { GateStamp, ProprLive, Trade } from "./engine.ts";
 import { newId } from "./util.ts";
@@ -52,12 +52,12 @@ export function toLivePositions(pos: Array<Record<string, unknown>>, orders: Arr
       const side = p.positionSide === "short" ? "short" : "long";
       const coin = String(p.base || p.asset || "?").toUpperCase();
       const mine = live.filter((o) => reduces(o, { coin, side, positionId: p.positionId }));
-      const trig = (types: string[]) => mine.filter((o) => types.includes(String(o.type))).map((o) => ({ px: n(o.triggerPrice) ?? n(o.price), qty: Math.abs(n(o.quantity) ?? 0) })).filter((x): x is { px: number; qty: number } => x.px != null);
-      const stops = trig(["stop_market", "stop_limit"]);
+      const trig = (types: string[]) => mine.filter((o) => types.includes(String(o.type))).map((o) => ({ px: n(o.triggerPrice) ?? n(o.price), qty: coverOf(o, orders) })).filter((x): x is { px: number; qty: number } => x.px != null);
+      const stops = trig(["stop_market", "stop_limit"]).filter((x) => x.qty > 0);
       const tps = trig(["take_profit_market", "take_profit_limit"]);
       const covered = stops.reduce((s, x) => s + x.qty, 0);
       // The farthest stop is the worst case; a stop covering less than the whole position leaves it unprotected.
-      const stop = stops.length && (covered >= qty * 0.99 || stops.some((x) => x.qty === 0)) ? (side === "long" ? Math.min(...stops.map((x) => x.px)) : Math.max(...stops.map((x) => x.px))) : null;
+      const stop = stops.length && covered >= qty * 0.99 ? (side === "long" ? Math.min(...stops.map((x) => x.px)) : Math.max(...stops.map((x) => x.px))) : null;
       const target = tps.length ? (side === "long" ? Math.max(...tps.map((x) => x.px)) : Math.min(...tps.map((x) => x.px))) : null;
       const entry = n(p.entryPrice) ?? 0;
       return { key: String(p.positionId ?? `${coin}:${side}`), coin, side, qty, entry, mark: n(p.markPrice) ?? entry, stop, target, opened: (p.createdAt || p.openedAt || null) as string | null };

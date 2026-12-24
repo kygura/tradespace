@@ -12,7 +12,7 @@ ledger, the watch's files and the stop map. There is no Upstash and no second ho
 | The radar watch (`src/watch-cli.ts`) | Fly app `tradespace-radar-watch` (scaled to 0) | loop `watch` (`src/watch/service.ts`, the same tick) |
 | The scheduled scan (`GET /api/cron/scan`) | Vercel cron | loop `scan` at `SCAN_TIMES` |
 | The session-end sweep, the goals job | Vercel cron | loops `session-end`, `goals` |
-| The journal, the agent API and MCP (`src/journal/app.ts`) | Vercel function `api/server.ts` | `/api/*`, the same app |
+| The journal, the agent API and MCP (`src/journal/app.ts`) | a Vercel function | `/api/*`, the same app |
 | The store | Upstash Redis | SQLite on the volume (`KV_SQLITE`) |
 | The desk loop (`src/desk/`) | an Ample stopgap | loop `desk`, plus `/api/desk/*` for the owner |
 
@@ -63,6 +63,9 @@ The owner is told once when a loop goes down (three failed ticks in a row, one f
 session-end sweeps, three crashes in a row, or no beat for its `staleSec`) and once when it works again: a `server_loop`
 item on the signal queue. When the watch is the loop that is down, or the queue cannot be written, the server wakes the
 routine itself (`CLAUDE_ROUTINE_TOKEN`). A process that is gone altogether tells nobody: watch `/healthz` from outside.
+
+An off-server backup that is not set up (monthly) or whose last snapshot is over 36 hours old (weekly) is a
+`server_backup` item on the same queue.
 
 A scheduled loop keeps its last slot in the store (`server:slot:<loop>`). The newest slot that passed while the server
 was down, or whose run a restart cut off, is run at the next start.
@@ -174,9 +177,8 @@ The server is one Ample app (`tradespace`, service `desk`, deployed from `ample.
    (`sqlite`) and "password on". Through Vercel: `GET https://tradespace-projects-8bb1.vercel.app/api/session` answers.
 3. **Change the loops**: edit `SERVER_LOOPS` and redeploy, or set it on the service and restart.
 
-Rollback of the storage move: point `vercel.json`'s `/api/*` rewrite back at `/api/server`, put the Vercel cron
-schedules back, and set the Upstash pair again on both (removing `KV_SQLITE`, which wins over it). Writes made since
-the move exist only in the SQLite file. `src/server/kv-copy.ts` is the one-time copy of the Upstash store into it.
+The store moved from Upstash to SQLite once (`src/server/kv-copy.ts` made the copy) and there is no way back to it:
+everything since is only in the SQLite file and its daily snapshot in Turso.
 
 ## Files
 

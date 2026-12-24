@@ -399,7 +399,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
   const staticDir = env.SERVER_STATIC_DIR?.trim() || "vercel-static";
   const fileAt = (p: string): string | null => {
     const f = normalize(join(staticDir, p));
-    if (!f.startsWith(normalize(staticDir))) return null;
+    if (!f.startsWith(join(normalize(staticDir), "/"))) return null;
     return existsSync(f) && statSync(f).isFile() ? f : null;
   };
 
@@ -459,7 +459,16 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
       // Hourly upkeep (src/server/upkeep.ts): the daily orphan payload prune on every server; with Turso, the first
       // fill, the daily document snapshot and the daily prune.
       if (hist.on) say("history: Turso on");
-      const upkeep = makeUpkeep({ kv, hist, log: say, files: backup });
+      const upkeep = makeUpkeep({
+        kv,
+        hist,
+        log: say,
+        files: backup,
+        tell: async (text) => {
+          const at = new Date().toISOString();
+          await appendItems(kv, [deskItem({ id: `server-backup-${at.slice(0, 10)}`, kind: "server_backup", severity: "medium", coin: "", at, text, detail: {} })], at);
+        },
+      });
       void upkeep();
       historyTimer = setInterval(() => void upkeep(), 60 * 60_000);
       historyTimer.unref?.();
