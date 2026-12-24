@@ -1,7 +1,9 @@
 // Reads the Propr account and mirrors its positions into the journal. Read-only: it uses only Propr's GET endpoints
 // (account, positions, orders, trades, leverage limits) and never places, changes or cancels anything.
 import type { Kv } from "./store.ts";
-import { keptDayStart } from "../exec/day-start.ts";
+import { planOf } from "../desk/propr-accounts.ts";
+import { floorUsdOf, highWaterOf, limitsOf } from "../exec/propr-limits.ts";
+import { firmDayStart, keptDayStart } from "../exec/day-start.ts";
 import { estimateDayStart, firmLeverage } from "../exec/execute.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
 import { OPEN_ORDER_STATUSES, ProprClient, ProprError, proprBaseUrl, scrub, proprFigures } from "../exec/propr.ts";
@@ -25,7 +27,7 @@ const first = (o: Record<string, unknown> | undefined, keys: string[]) => {
 export type LivePosition = { key: string; coin: string; side: "long" | "short"; qty: number; entry: number; mark: number; stop: number | null; target: number | null; opened: string | null };
 
 /** Only the reads this app needs, so nothing else on the client can be reached from here. */
-type ReadOnlyPropr = Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades">;
+type ReadOnlyPropr = Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades" | "dailyMetrics">;
 
 /** How far back the sync needs the account's trades: to the start of the UTC day (the day-start balance) and to the
  * opening of the oldest journal row still open on Propr (its closing fills). Undefined when such a row has no usable
@@ -112,7 +114,7 @@ export async function readPropr(env: Record<string, string | undefined>, now: nu
 
 async function readOne(client: ReadOnlyPropr, attempt: Record<string, unknown>, env: Record<string, string | undefined>, now: number, since: number | undefined, lev: ProprLive["firmLeverage"], kv: Kv | null): Promise<ProprRead> {
   const accountId = String(attempt.accountId);
-  const [acct, pos, orders, trades] = await Promise.all([client.account(accountId), client.positions(accountId), client.orders(accountId), client.trades(accountId, since)]);
+  const [acct, firm, pos, orders, trades] = await Promise.all([client.account(accountId), firmDayStart(client, accountId, now), client.positions(accountId), client.orders(accountId), client.trades(accountId, since)]);
   const figures = proprFigures(acct);
   if (!figures) throw new Error("account balance missing from Propr's answer");
   const { balance, equity } = figures;
@@ -120,6 +122,7 @@ async function readOne(client: ReadOnlyPropr, attempt: Record<string, unknown>, 
   const start = first(attempt, ["initialBalance", "startingBalance", "accountSize"]) ?? first(challenge, ["initialBalance", "startingBalance", "accountSize"]) ?? n(env.PROPR_STARTING_BALANCE);
   if (start == null) throw new Error("starting balance unknown: set PROPR_STARTING_BALANCE");
 
+  const limits = limitsOf(attempt, planOf(attempt));
   const positions = toLivePositions(pos, orders);
   let risk = 0;
   const unprotected: string[] = [];
@@ -131,7 +134,7 @@ async function readOne(client: ReadOnlyPropr, attempt: Record<string, unknown>, 
     risk += Math.max(0, p.side === "long" ? p.mark - p.stop : p.stop - p.mark) * p.qty;
   }
   return {
-    live: { readAt: new Date(now).toISOString(), accountId, startingBalance: start, balance, equity, dayStartBalance: estimateDayStart(balance, acct, trades, now, await keptDayStart(kv, accountId, now)), openRiskUsd: unprotected.length ? Infinity : risk, unprotected, firmLeverage: lev },
+    live: { readAt: new Date(now).toISOString(), accountId, startingBalance: start, balance, equity, dayStartBalance: estimateDayStart(balance, acct, trades, now, await keptDayStart(kv, accountId, now), firm), ...(limits.trailing ? { floorUsd: floorUsdOf(limits, start, highWaterOf(acct, equity, start).high), dailyPct: limits.dailyPct } : {}), openRiskUsd: unprotected.length ? Infinity : risk, unprotected, firmLeverage: lev },
     positions,
     fills: trades,
   };

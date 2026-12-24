@@ -116,6 +116,22 @@ describe("Propr accounts from the API", () => {
     expect(r.notes.join(" ")).not.toContain(KEY);
   });
 
+  test("a 2-Step account is sized against its trailing floor, from the highest equity Propr reports", async () => {
+    const phases = [
+      { phaseId: "p-1", profitTargetPercent: "5", maxDailyLossPercent: "5", maxDrawdownPercent: "8", drawdownType: "trailing" },
+      { phaseId: "p-2", profitTargetPercent: "10", maxDailyLossPercent: "5", maxDrawdownPercent: "8", drawdownType: "trailing" },
+    ];
+    const at = { accountId: ID, status: "active", initialBalance: "10000", currentPhaseId: "ap-1", phases: [{ attemptPhaseId: "ap-1", phaseId: "p-1" }], challenge: { name: "Classic 2-Step 10K", phases } };
+    const { client } = api([at], { [ID]: { balance: "10200", marginBalance: "10200", totalUnrealizedPnl: "0", highWaterMark: "10500" } });
+    const r = await discoverPropr(client, { env: {}, now: NOW });
+    expect([r.accounts.length, r.exitOnly.length]).toEqual([1, 0]);
+    const a = r.accounts[0]!;
+    expect(a.enabled).toBe(true);
+    expect(a.rules).toMatchObject({ dailyLossPct: 5, maxDdPct: 8, ddType: "trailing", targetPct: 5 });
+    expect(a.lastRead!.highWater).toBe(10_500);
+    expect(r.notes).toEqual([]);
+  });
+
   test("plan words: one plan named counts, two or none do not", () => {
     expect(planOf({ challenge: { name: "1-Step Turbo" } })).toBe("turbo");
     expect(planOf({ challenge: { name: "Pro or Classic" } })).toBe(null);

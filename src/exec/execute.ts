@@ -5,7 +5,7 @@ import type { Fetch } from "../http.ts";
 import { settle } from "../http.ts";
 import { isEngineId } from "../engine/orders.ts";
 import type { ExecConfig } from "./config.ts";
-import { settleDayStart } from "./day-start.ts";
+import { firmDayStart, settleDayStart } from "./day-start.ts";
 import { coverOf, isEntry, isOpen, reduces } from "./match.ts";
 import { ProprClient, proprFigures } from "./propr.ts";
 import type { AccountSnapshot, OpenPosition } from "./types.ts";
@@ -30,8 +30,9 @@ const utcMidnight = (now: number) => {
 };
 
 /** The realized balance at 00:00 UTC (src/exec/day-start.ts): the balance less today's realized P&L and fees, checked
- * against the figure kept for the day. A field of Propr's own counts when it is higher (a higher start is less room). */
-export function estimateDayStart(balance: number, acct: Record<string, unknown>, trades: Array<Record<string, string>>, now: number, kept: number | null = null): number {
+ * against the figure kept for the day. `firm`: Propr's own answer, which settles it. A field of Propr's own counts when it is higher (a higher start is less room). */
+export function estimateDayStart(balance: number, acct: Record<string, unknown>, trades: Array<Record<string, string>>, now: number, kept: number | null = null, firm: number | null = null): number {
+  if (firm != null) return firm;
   const field = firstNum(acct, ["startOfDayBalance", "dayStartBalance", "dailyStartBalance", "dailyBalance", "sodBalance"]);
   const since = utcMidnight(now);
   let realizedToday = 0;
@@ -102,12 +103,12 @@ export function countEntriesToday(orders: Array<Record<string, unknown>>, now: n
 /** `tradesSince`: how far back the account's trades are read, by default the start of the UTC day (the day-start
  * balance). The order gateway reads back further for the week stop and recent losses (src/orders/gateway.ts). `kept`: the
  * day start kept for the account (src/exec/day-start.ts). */
-export async function readAccount(client: Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades">, accountId: string, now: number, leverage: AccountSnapshot["firmLeverage"], tradesSince: number = utcMidnight(now), kept: number | null = null): Promise<AccountSnapshot & { marginUsd: number; orders: Array<Record<string, unknown>>; trades: Array<Record<string, string>>; rawPositions: Array<Record<string, unknown>> }> {
+export async function readAccount(client: Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades"> & Partial<Pick<ProprClient, "dailyMetrics">>, accountId: string, now: number, leverage: AccountSnapshot["firmLeverage"], tradesSince: number = utcMidnight(now), kept: number | null = null): Promise<AccountSnapshot & { marginUsd: number; orders: Array<Record<string, unknown>>; trades: Array<Record<string, string>>; rawPositions: Array<Record<string, unknown>>; /** The attempt and the account as Propr answered them. */ attempt: Record<string, unknown>; acct: Record<string, unknown> }> {
   const attempts = await client.activeAttempts();
   // The account is named by the caller, never picked: an id that is not an active challenge or a funded account is an error.
   const attempt = attempts.find((a) => a.accountId === accountId);
   if (!attempt) throw new Error(`${accountId} is not an active challenge or funded account`);
-  const [acct, pos, orders, trades] = await Promise.all([client.account(accountId), client.positions(accountId), client.orders(accountId), client.trades(accountId, Math.min(tradesSince, utcMidnight(now)))]);
+  const [acct, firm, pos, orders, trades] = await Promise.all([client.account(accountId), firmDayStart(client, accountId, now), client.positions(accountId), client.orders(accountId), client.trades(accountId, Math.min(tradesSince, utcMidnight(now)))]);
   const figures = proprFigures(acct);
   if (!figures) throw new Error("account balance missing from Propr's answer");
   const { balance, equity, marginUsd } = figures;
@@ -120,7 +121,7 @@ export async function readAccount(client: Pick<ProprClient, "activeAttempts" | "
     startingBalance: detected ?? 0,
     balance,
     equity,
-    dayStartBalance: estimateDayStart(balance, acct, trades, now, kept),
+    dayStartBalance: estimateDayStart(balance, acct, trades, now, kept, firm),
     positions: readPositions(pos, orders),
     entriesToday: countEntriesToday(orders, now),
     pendingRisk: pendingLadderRisk(orders),
@@ -130,6 +131,8 @@ export async function readAccount(client: Pick<ProprClient, "activeAttempts" | "
     orders,
     trades,
     rawPositions: pos.filter(livePos),
+    attempt,
+    acct,
   };
 }
 

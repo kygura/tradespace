@@ -8,7 +8,7 @@ import { countEntriesToday, readAccount } from "../../exec/execute.ts";
 import type { ProprClient } from "../../exec/propr.ts";
 import { OPEN_ORDER_STATUSES } from "../../exec/propr.ts";
 import { cleanGuard, GUARD_KEY, lossesFrom, weekStartMs } from "../../guard/propr-guard.ts";
-import { DD } from "../../journal/firms.ts";
+import { floorUsdOf, highWaterOf, limitsOf } from "../../exec/propr-limits.ts";
 import { planOf as planOfAttempt } from "../../desk/propr-accounts.ts";
 import type { Kv } from "../../journal/store.ts";
 import { limitTradesSince } from "../../orders/gateway.ts";
@@ -16,7 +16,7 @@ import type { AccountMode, AccountSnapshot } from "../types.ts";
 import { firmOf, floorsOf, planOf } from "./profile.ts";
 
 /** What the engine reads from Propr. */
-export type ProprSource = Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades"> & Partial<Pick<ProprClient, "leverageLimits">>;
+export type ProprSource = Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades"> & Partial<Pick<ProprClient, "leverageLimits" | "dailyMetrics">>;
 
 const num = (x: unknown): number => {
   const v = typeof x === "string" ? Number(x) : typeof x === "number" ? x : NaN;
@@ -30,7 +30,7 @@ const isEntry = (o: Record<string, unknown>) => (o.type === "market" || o.type =
 export function attemptsOnce(src: ProprSource): { list: () => Promise<Array<Record<string, unknown>>>; client: ProprSource } {
   let memo: Promise<Array<Record<string, unknown>>> | null = null;
   const list = () => (memo ??= src.activeAttempts());
-  const client: ProprSource = { activeAttempts: list, account: (id) => src.account(id), positions: (id) => src.positions(id), orders: (id, p) => src.orders(id, p), trades: (id, s) => src.trades(id, s), ...(src.leverageLimits ? { leverageLimits: () => src.leverageLimits!() } : {}) };
+  const client: ProprSource = { activeAttempts: list, account: (id) => src.account(id), positions: (id) => src.positions(id), orders: (id, p) => src.orders(id, p), trades: (id, s) => src.trades(id, s), ...(src.dailyMetrics ? { dailyMetrics: (id: string) => src.dailyMetrics!(id) } : {}), ...(src.leverageLimits ? { leverageLimits: () => src.leverageLimits!() } : {}) };
   return { list, client };
 }
 
@@ -82,11 +82,15 @@ export async function readProprSnapshot(a: DeskAccount, o: { client: ProprSource
   const opened = new Set([...seenToday, ...r.rawPositions.filter((p) => created(p) >= utcMidnight(now)).map((p) => String(p.positionId ?? ""))]);
   const plan = planOfAttempt(attempt);
   const start = r.startingBalance || startBalance;
-  const floorPct = plan ? DD[plan as keyof typeof DD] : Math.min(...Object.values(DD));
+  const limits = limitsOf(attempt, plan);
+  const floorPct = limits.ddPct;
+  const { high } = highWaterOf(r.acct, r.equity, start);
+  const floorUsd = floorUsdOf(limits, start, high);
   const guard = {
     start,
     floorPct,
-    probationDue: !belowHalf && r.equity <= start * (1 - floorPct / 200),
+    floorUsd,
+    probationDue: !belowHalf && r.equity <= floorUsd + (start * floorPct) / 200,
     entriesToday: Math.max(countEntriesToday(took, now) + older.size, opened.size + groups.size),
   };
   const fl = floorsOf(a, r.dayStartBalance);
@@ -104,6 +108,8 @@ export async function readProprSnapshot(a: DeskAccount, o: { client: ProprSource
     dayStartBalance: r.dayStartBalance,
     weekStartBalance,
     ...fl,
+    // A floor that trails is the engine's to work out from the high (src/engine/room.ts); a fixed one is the account's own.
+    ...(limits.trailing ? { highWater: high, floorUsd: floorUsdOf(limits, startBalance, high) } : {}),
     positions: r.positions.map((p) => ({ coin: String(p.coin).toUpperCase(), side: p.side, qty: p.qty, entry: p.entry, mark: p.mark, stop: p.stop })),
     working: r.working.map((c) => c.toUpperCase()),
     resting: resting.map((x) => ({ coin: String(x.base ?? x.asset).toUpperCase(), side: x.positionSide === "short" ? ("short" as const) : ("long" as const), riskUsd: restingRisk(x, r.orders) })),

@@ -131,7 +131,7 @@ export interface AccountSnapshot {
   entriesToday: number;
   /** The account as the guard measures it (Propr only): the starting balance and floor it uses, and the entries that count or could
    * still count today (filled, resting from any day, or a position first seen today). */
-  guard?: { start: number; floorPct: number; entriesToday: number; /** equity is past the halfway line and the guard has not noted it yet: its next tick starts probation */ probationDue: boolean };
+  guard?: { start: number; floorPct: number; /** The floor in dollars, when it is not simply floorPct under the start. */ floorUsd?: number; entriesToday: number; /** equity is past the halfway line and the guard has not noted it yet: its next tick starts probation */ probationDue: boolean };
   realisedPnlToday: number;
   /** Losing closes in the last 48h (the guard's own closes left out). */
   losses: Array<{ coin: string; at: number }>;

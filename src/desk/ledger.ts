@@ -113,7 +113,7 @@ const addDay = (s: LedgerState, a: DeskAccount, ms: number) => {
 
 function fresh(a: DeskAccount, ms: number): LedgerState {
   const r = a.lastRead && Date.parse(a.lastRead.readAt) <= ms ? a.lastRead : undefined;
-  return { accountId: a.id, balance: r?.balance ?? a.size, equity: r?.equity ?? a.size, dayStartBalance: r?.dayStartBalance ?? a.size, highWater: Math.max(a.size, r?.equity ?? 0), positions: [], pending: [], updatedAt: iso(ms), dayStartMs: dayStart(ms, a.rules.resetOffsetMin), daysTraded: [], closed: [], history: [] };
+  return { accountId: a.id, balance: r?.balance ?? a.size, equity: r?.equity ?? a.size, dayStartBalance: r?.dayStartBalance ?? a.size, highWater: Math.max(a.size, r?.highWater ?? 0, r?.equity ?? 0), positions: [], pending: [], updatedAt: iso(ms), dayStartMs: dayStart(ms, a.rules.resetOffsetMin), daysTraded: [], closed: [], history: [] };
 }
 
 /** A firm read newer than the ledger's last write replaces its figures while the ledger holds no position (with one
@@ -126,7 +126,7 @@ function adoptRead(s: LedgerState, a: DeskAccount, ms: number): boolean {
   s.balance = r.balance;
   s.equity = r.equity;
   if (dayStart(Date.parse(r.readAt), a.rules.resetOffsetMin) === s.dayStartMs && !s.firm) s.dayStartBalance = r.dayStartBalance;
-  s.highWater = Math.max(s.highWater, r.equity);
+  s.highWater = r.highWater ?? Math.max(s.highWater, r.equity);
   s.updatedAt = r.readAt;
   return true;
 }

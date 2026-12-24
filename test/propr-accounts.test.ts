@@ -322,6 +322,8 @@ describe("reads", () => {
     expect([r.source, r.account_id, r.balance, r.desk_account]).toEqual(["propr", A, 25000, DA]);
     expect(r.accounts).toHaveLength(1);
     expect(r.accounts[0]).toMatchObject({ desk_account: DA, account_id: A, balance: 25000 });
+    // Plan not named: the view shows the strictest floor, as the engine sizes it.
+    expect(r.max_drawdown).toMatchObject({ limit_pct: 3, floor: 24_250 });
     const p = (await proprPositions(ctxOf(net))) as Record<string, any>;
     expect([p.source, p.positions.length, p.accounts[0].desk_account]).toEqual(["propr", 1, DA]);
   });

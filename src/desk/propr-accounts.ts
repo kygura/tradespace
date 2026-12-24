@@ -2,7 +2,8 @@
 // see (GET /challenge-attempts, then GET /accounts/{id} for its balance). Read only: this module makes GET calls and
 // nothing else, so it cannot place, change or cancel an order whatever the broker or TRADING_ENABLED say. The key is the
 // PROPR_API_KEY secret, sent only in the X-API-Key header by ProprClient and scrubbed from every error.
-import { keptDayStart } from "../exec/day-start.ts";
+import { highWaterOf, limitsOf, wordsOf, type ProprLimits } from "../exec/propr-limits.ts";
+import { firmDayStart, keptDayStart } from "../exec/day-start.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Fetch } from "../http.ts";
 import { ProprClient, proprBaseUrl, proprFigures, scrub } from "../exec/propr.ts";
@@ -13,7 +14,7 @@ import type { DeskAccount, OwnLimits, Stage } from "./types.ts";
 type Env = Record<string, string | undefined>;
 type Policy = DeskAccount["policy"];
 /** What the desk reads from Propr. Only GETs, so the type itself keeps order calls out of reach. */
-export type ProprReader = Pick<ProprClient, "activeAttempts" | "account">;
+export type ProprReader = Pick<ProprClient, "activeAttempts" | "account"> & Partial<Pick<ProprClient, "dailyMetrics">>;
 
 /** Defaults for every Propr account the API returns (radar/desk-accounts.json's "propr" block can override them). */
 export const PROPR_POLICY: Policy = { riskPctPerTrade: 0.5, maxOpenTrades: 2, bufferPct: 0.5, minRR: 2, protectNearTargetPct: 2, eventBlackout: false };
@@ -32,7 +33,7 @@ const first = (o: Record<string, unknown>, keys: string[]) => {
 
 /** The plan (classic | pro | turbo) from the attempt's own words (challenge name, type, slug...). Unknown → null. */
 export function planOf(attempt: Record<string, unknown>): string | null {
-  const text = JSON.stringify([attempt.challenge ?? null, attempt.challengeName, attempt.name, attempt.type, attempt.plan, attempt.program]).toLowerCase();
+  const text = wordsOf(attempt);
   const hits = Object.keys(DD).filter((p) => new RegExp(`\\b${p}\\b`).test(text));
   return hits.length === 1 ? hits[0]! : null;
 }
@@ -47,12 +48,16 @@ const k = (usd: number) => (usd >= 1000 ? `${Math.round(usd / 1000)}K` : `$${usd
 
 export interface ProprDiscovery {
   accounts: DeskAccount[];
-  /** Accounts whose starting balance Propr does not give: not sized, never traded in, but cancel, close, positions,
+  /** Accounts whose floor cannot be worked out (no starting balance from Propr): not sized, never traded in, but cancel, close, positions,
    * orders and the session sweep still reach them (src/core/propr.ts). */
   exitOnly: DeskAccount[];
   /** Plain-language notes for the journal (plan unknown, a balance unreadable...). Never holds the key. */
   notes: string[];
 }
+
+/** The plan's rules with the limits Propr itself sets on the account. */
+const withLimits = (r: DeskAccount["rules"], l: ProprLimits, stage: Stage): DeskAccount["rules"] =>
+  l.trailing ? { ...r, dailyLossPct: l.dailyPct, maxDdPct: l.ddPct, ddType: "trailing", targetPct: stage === "eval" ? (l.targetPct ?? r.targetPct) : null } : { ...r, dailyLossPct: l.dailyPct, maxDdPct: l.ddPct };
 
 /** Every tradable Propr account as a DeskAccount, its balance as `lastRead` (read now). `env.PROPR_PLAN` overrides the
  * plan for accounts whose plan the API does not name. */
@@ -74,19 +79,25 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
     const plan = named ?? (fallback && fallback in DD ? fallback : STRICTEST);
     if (!named) notes.push(`Propr account ${short(proprAccountId)}: plan not named by the API, using ${plan}${fallback && fallback in DD ? " (PROPR_PLAN)" : " (strictest floor)"}`);
     const stage = stageOf(at.status);
+    const limits = limitsOf(at, named ?? (fallback && fallback in DD ? fallback : null));
     let lastRead: DeskAccount["lastRead"];
     try {
       const a = await client.account(proprAccountId);
       const figures = proprFigures(a);
       if (figures && figures.balance > 0) {
         const { balance, equity } = figures;
-        const dayStartBalance = first(a, ["dayStartBalance", "startOfDayBalance", "dailyStartBalance"]) ?? (await keptDayStart(o.kv, proprAccountId, o.now)) ?? balance;
+        const dayStartBalance = first(a, ["dayStartBalance", "startOfDayBalance", "dailyStartBalance"]) ?? (await firmDayStart(client, proprAccountId, o.now)) ?? (await keptDayStart(o.kv, proprAccountId, o.now)) ?? balance;
         lastRead = { balance, equity, dayStartBalance, readAt: new Date(o.now).toISOString() };
+        if (limits.trailing) {
+          const h = highWaterOf(a, equity, size ?? 0);
+          lastRead.highWater = h.high;
+          if (!h.known) notes.push(`Propr account ${short(proprAccountId)}: highest equity not in Propr's answer, its floor is measured from today's equity`);
+        }
       } else notes.push(`Propr account ${short(proprAccountId)}: balance missing from Propr's answer`);
     } catch (e) {
       notes.push(`Propr account ${short(proprAccountId)}: balance unreadable (${scrub(e instanceof Error ? e.message : String(e))})`);
     }
-    const label = `Propr ${noStart ? "?" : k(size)} ${plan[0]!.toUpperCase()}${plan.slice(1)}${stage === "funded" ? " funded" : ""} (${short(proprAccountId)})`;
+    const label = `Propr ${noStart ? "?" : k(size)} ${plan[0]!.toUpperCase()}${plan.slice(1)}${limits.trailing ? " 2-Step" : ""}${stage === "funded" ? " funded" : ""} (${short(proprAccountId)})`;
     const id = `propr-${short(proprAccountId)}`;
     const own = o.own?.[id];
     (noStart ? exitOnly : accounts).push({
@@ -97,7 +108,7 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
       plan,
       size: noStart ? 0 : size,
       stage,
-      rules: rulesFor("propr", plan, stage),
+      rules: withLimits(rulesFor("propr", plan, stage), limits, stage),
       policy,
       ...(own ? { own } : {}),
       status: "active",

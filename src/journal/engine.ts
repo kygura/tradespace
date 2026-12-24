@@ -52,6 +52,9 @@ export type ProprLive = {
   balance: number;
   equity: number;
   dayStartBalance: number;
+  /** A 2-Step account: its trailing floor in dollars and its daily limit, %. */
+  floorUsd?: number;
+  dailyPct?: number;
   /** What the open positions lose at their stops; Infinity when one has no stop. */
   openRiskUsd: number;
   unprotected: string[];
@@ -282,8 +285,8 @@ export function computeStats(j: Journal, rows: Row[], G: Limits, now: number, pr
       const riskUsd = Number.isFinite(propr.openRiskUsd) ? propr.openRiskUsd : propr.equity;
       bal = (propr.balance / start - 1) * 100;
       open = Math.max(open, (riskUsd / start) * 100);
-      dailyRoomUsd = propr.equity - propr.dayStartBalance * (1 - c.daily / 100) - riskUsd;
-      floorRoomUsd = propr.equity - start * (1 - dd / 100) - riskUsd;
+      dailyRoomUsd = propr.equity - propr.dayStartBalance * (1 - (propr.dailyPct ?? c.daily) / 100) - riskUsd;
+      floorRoomUsd = propr.equity - (propr.floorUsd ?? start * (1 - dd / 100)) - riskUsd;
       unprotected = propr.unprotected;
       source = "propr";
     }

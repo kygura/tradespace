@@ -78,7 +78,7 @@ export interface DeskAccount {
   proprAccountId?: string;
   /** The firm's last figures (owner's read of the dashboard, or Propr's API). They seed the ledger and replace it
    * while the ledger holds no position and was last written before readAt. */
-  lastRead?: { balance: number; equity: number; dayStartBalance: number; readAt: string };
+  lastRead?: { balance: number; equity: number; dayStartBalance: number; readAt: string; /** The highest equity Propr has on record, for a floor that trails it. */ highWater?: number };
 }
 
 /** Live numbers for one account. For manual accounts the owner reports them (ledger.ts); Propr reads its API. */

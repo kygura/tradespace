@@ -173,6 +173,10 @@ export class ProprClient {
   account(accountId: string) {
     return this.req<Record<string, unknown>>("GET", `/accounts/${encodeURIComponent(accountId)}`);
   }
+  /** Today's opening figures: startingBalance, startingIsolatedPositionMargin, date. */
+  dailyMetrics(accountId: string) {
+    return this.req<Record<string, unknown>>("GET", `/accounts/${encodeURIComponent(accountId)}/daily-metrics`);
+  }
   positions(accountId: string) {
     return this.whole<Record<string, string>>(`/accounts/${encodeURIComponent(accountId)}/positions`, ["positionId"], { status: "open" });
   }
