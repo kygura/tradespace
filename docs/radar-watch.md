@@ -753,7 +753,7 @@ nothing.
 
 Every event that should reach the owner, and how. The rule: one channel. Every event becomes an item on the signal
 queue (`signals:queue`, `src/watch/queue.ts`), the watch's wake policy above wakes the tradespace events routine with
-the unreviewed batch, and the routine's final summary is the phone push (relayed to Duet). Writers outside the watch
+the unreviewed batch, and the routine's final summary is the phone push. Writers outside the watch
 (the Vercel scan, the agent API, the server scan's `--routine`) append with the queue's own compare-and-set
 (`appendItems`); the watch's per-tick version check sees their write, so a high item wakes the routine on the next tick
 (at most 5 minutes) once `RADAR_WAKE_MIN_GAP_MIN` has passed since the last wake, quiet hours included. The urgent
@@ -780,9 +780,7 @@ policy. There is no second channel.
 | Idle liveness wake | none: the watch's idle wake | the watch |
 
 A dry run's "would send" is not an event: the run summary and the Today page carry it, and the idea's item carries the
-executor's decision on it. Duet is a reading surface, not a second channel: at the end of every run with something to
-report the routine fires the Duet relay trigger once (`trig_01NAHi1ytPbwvkB7Yce87KGz`, never retried, text in English)
-so every post is archived there. The relay's instructions are `prompts/duet-relay.md`.
+executor's decision on it. The hand-off to Duet was removed on Dec 24 2026.
 
 Expected routine runs: the watch's own signals keep their budget (13 to 16 wakes on the busiest filed day, the
 simulated day in `test/signal-queue.test.ts`). The scan no longer fires the routine on its own (up to 8 runs a day
@@ -795,7 +793,7 @@ thesis breaks (at most one per claim per 6 hours), approvals and failed orders, 
 
 The full prompt for **tradespace events** lives in [`prompts/routine.md`](../prompts/routine.md). The routine
 reads that file on each run, so it is the one copy: edit there to change what the routine does. It covers the
-watcher's wakes (its signals and the desk events) and the desk's Ask button; the hand-off of each summary to the Duet relay; it has no schedule of its own. The brief's prompt sits beside it (`prompts/brief.md`).
+watcher's wakes (its signals and the desk events) and the desk's Ask button; long references are in `prompts/routine/`; it has no schedule of its own. The brief's prompt sits beside it (`prompts/brief.md`).
 
 ## Code
 
