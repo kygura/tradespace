@@ -84,7 +84,7 @@ The execution routine writes it at the end of each run with `POST /api/v1/relay`
 
 A setup's `savedAt` is its last change. `lines` and `withheld`: the server cleans each summary when it is saved and again
 when it is read (`src/relay/scrub.ts`), and leaves out any line with an account or firm, a position or fill, a size, a
-balance, a risk, a dollar figure under a million, an id, a key or a link. Lines left out are only counted; the full text stays in the
+balance, a risk, a result, a dollar figure under a million, an id, a key or a link. Lines left out are only counted; the full text stays in the
 private audit log, as for every agent API call. Setups are built from a
 list of allowed fields, so their notes, accounts and sizing never appear. The rules lean to leaving out: a market line that
 says "risk" or "margin" goes too. Cached at the edge for 15 seconds, 60 with `market`.

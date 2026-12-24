@@ -49,6 +49,12 @@ describe("what a summary line may not hold", () => {
     "- BTC lost 46,000 on the 4h; $64M of longs liquidated, funding 0.012% per 8h.",
     "- Headlines: CPI at 13:30 UTC, risk-off tells 2 of 7, the Fed balance sheet shrank.",
     "- BTC holds the 50K level; past it the breakout is real.",
+    "BTC 63,100: long waits for a 1h close over 63,400. Limit 63,200, stop 62,100, target 66,000 (2.5R). Off below 62,000.",
+    "- SOL 121.4: long waits for a hold of 118 on the 4h. Limit 119, stop 114.5, target 131 (2.7R). Short waits for a retest of 128.",
+    "- BTC up 2.1% today, ETH is down 1.4% on the week.",
+    "- BTC held 47,900 and holds the range low; OI rose 4% in 24h.",
+    "- Longs liquidated at 46,060; the short pocket is at 48,004.",
+    "- Headlines: Nvidia at 21:20 UTC, FOMC next week.",
   ];
   for (const l of keep) test(`kept: ${l.slice(0, 50)}`, () => expect(publicLines(l)).toEqual({ lines: [l], withheld: 0 }));
 
@@ -56,7 +62,10 @@ describe("what a summary line may not hold", () => {
     "Propr 10K Pro (nung1btt): 0.12 BTC", "- propr-nung1btt is at 9,950", "Breakout 25K: stop missing", "- On the 10K, place it at 48,250", "Balance 9,812.50 after the stop", "Equity is down 1.2% today", "Room 210 to the daily limit",
     "Limit breach near on the evaluation", "Risk 0.5% on this one", "Risk $50, target 44,650", "- Short 0.12 BTC at 48,250", "- BTC 0.12 at 48,250", "- 12 AVAX at 31.2", "Qty 3.1, stop 49,700", "Size 0.4, entry 48,250", "at 5x", "Lost 120 today",
     "$4,950 left", "9950 USDT free", "BTC position without a stop", "- BTC short filled at 48,250", "Ticket T7K2, expires in 20m", "T7K2 lapses at 14:00", "PnL +1.1%", "approve on the Today page", "key tsk_ab12_x", "Bearer abc", "AGENT_KEY is set",
-    "see https://example.com/a", "mail a@b.co", "0x12ab34cd56ef", "id 3f2b8c1a-1234-4abc", "aGVsbG8gd29ybGQgMTIzNDU2Nzg5", "**Account** two is fine", "P\u200bropr 10K", "$*4*950 left", "Ｐropr 10K",
+    "see https://example.com/a", "mail a@b.co", "0x12ab34cd56ef", "id 3f2b8c1a-1234-4abc", "aGVsbG8gd29ybGQgMTIzNDU2Nzg5", "**Account** two is fine", "We hold a BTC short from 61,200", "Holding the BTC short", "BTC short from 61,200", "- BTC: still short, stop 62,100", "In a long on ETH since 2,870", "ETH long at 2,870, stop 2,790", "Already long ETH", "The BTC short is running", "Bought ETH at 2,870",
+    "Closed half of the BTC short", "You are short BTC", "The desk is flat", "I'm long SOL", "BTC exposure unchanged", "- Keep the ETH long, stop to 2,900", "Stop on the short moved to break even", "Average entry 61,200",
+    "Flat, day loss 1.2%", "Flat, down 1.2% on the day", "Down 1.2% today", "Today: -1.2%", "Week +2.4%", "Month to date 3.1%", "Weekly result 0.8%", "A gain of 2% this week", "Lost 1.2% this month", "The week is up 2%", "Day's return 0.4%", "-1R on the last one", "Up 2.5R so far", "A losing week", "Losses: 1.2%", "MTD −0.8%", "In the red",
+    "P\u200bropr 10K", "$*4*950 left", "Ｐropr 10K",
   ];
   for (const l of drop) test(`left out: ${l.slice(0, 50)}`, () => expect(publicLines(l)).toEqual({ lines: [], withheld: 1 }));
 

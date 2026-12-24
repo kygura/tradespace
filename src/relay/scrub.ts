@@ -1,6 +1,6 @@
 // What a line of a run's summary may not hold before anyone without a key can read it. The relay (src/relay/relay.ts) is
 // public: setups and levels only, so a line that names an account or a firm, a position or a fill, a size, a balance, a risk
-// or a dollar figure, an account or ticket id, a key, an address or a link is left out whole. It errs toward leaving out: a market line lost
+// or a dollar figure, a gain or loss, an account or ticket id, a key, an address or a link is left out whole. It errs toward leaving out: a market line lost
 // is a smaller harm than an account line published. Pure.
 
 const PRIVATE: RegExp[] = [
@@ -26,6 +26,21 @@ const PRIVATE: RegExp[] = [
   // What is held or was done with it, and the desk's own plumbing.
   /\bpositions?\b|\bfill(s|ed)?\b|\bstopped out\b|\bopen (trade|long|short)s?\b/i, /\btickets?\b/i, /\bT(?=[A-Z0-9]*\d)[A-Z0-9]{3,5}\b/,
   /today page|awaiting approval|\bguard\b|\bdry mode\b/i,
+  // Held or traded, however it is said. Whoever holds it is never named on a public line, so neither are we, you or the desk.
+  /\b(we|we['’](re|ve|ll|d)|our|ours|ourselves|my|mine|you|you['’](re|ve)|your|yours|desk|owner)\b/i, /\bI(['’](m|ve|d|ll))?\b/, /\b(us|me)\b/,
+  /\bholding\b|\b(holds?|held|carry|carries|carrying|carried|keeps?|kept|keeping|riding|sitting|running)\s+(\S+\s+){0,3}(longs?|shorts?|trades?)\b/i,
+  /\b(in|into|on|out of)\s+(a|an|the|one|two|both)\s+(\S+\s+){0,2}(long|short|trade)\b/i,
+  /\b(long|short)\s+(?!pocket|cluster|liquidation|side|zone|setup|waits)(\S+\s+){0,2}(from|since|at|@|off|taken|entered|opened|open|on|live|running|in place|active)(?![a-z])/i,
+  /\b(is|are|am|was|were|be|been|being|still|already|currently|now|net|remains?|stays?|staying|went|gone|got|going)\s+(a\s+)?(long|short)\b/i,
+  /\b(opened|closed|entered|exited|trimmed|cut|covered|scaled|added|reduced|took|taken|flipped)\b.*\b(longs?|shorts?|trades?)\b|\b(longs?|shorts?|trades?)\b.*\b(opened|closed|entered|exited|trimmed|covered|scaled|added|reduced)\b/i,
+  /\b(bought|sold|exposure|exposed|holdings?|underwater|break[\s-]?even|in the money|(avg|average|our) (entry|price)|entered (at|from)|(is|are) (on|live|open|running) (from|since))\b/i,
+  // What was won or lost: any loss, and a gain or a move over a day, a week or a month unless a market is named before it.
+  /(?<!stop[\s-]?)\bloss(es)?\b|\b(losing|winning|losers?|winners?|booked|banked|reali[sz]ed (gains?|results?)|win[\s-]rate|streak|in the (red|green)|(red|green) (day|week|month))\b/i,
+  /\b(day|daily|week|weekly|month|monthly|year|yearly|today|yesterday|session|overnight|mtd|wtd|ytd|qtd)(['’]?s)?\W+(\w+\W+){0,3}?(gains?|gained|results?|returns?|performance|made|lost)\b/i,
+  /\b(gains?|gained|results?|returns?|performance|made|lost)\W+([^\s]+\s+){0,5}?(day|week|month|year|today|yesterday|session|overnight|mtd|wtd|ytd|qtd)\b/i,
+  /\b(day|week|month|year|today|yesterday|session|overnight|mtd|wtd|ytd|qtd)(\s+(so far|to date|is|was|at|ended|closed))*[\s:,=]*(up|down|flat at)?\s*[+\-−–]?\s?\d+(\.\d+)?\s?(%|percent|pct|R\b)/i,
+  /(?<!\b[A-Z][A-Z0-9]{1,9}(\s(is|was))?\s)\b([Uu]p|[Dd]own|[Oo]ff|[Mm]ade|[Ll]ost|[Gg]ained|[+\-−–])\s?\d+(\.\d+)?\s?(%|percent|pct|R\b)(?=.*\b(day|week|month|year|today|yesterday|session|overnight|so far|mtd|wtd|ytd|qtd)\b)/,
+  /(^|[\s(])[+\-−–]\d+(\.\d+)?\s?R\b|\b(up|down|made|lost|gained)\s+\d+(\.\d+)?\s?R\b/i,
   // Keys, ids, addresses and links.
   /https?:|www\.|@|\bbearer\b|\bsecret\b|password|credential|api[\s_-]?key|\bAGENT_KEY\b|\b[A-Z]{2,}_[A-Z_]{2,}\b/i, /\b(tsk|sk|pk|ghp|ghs|gho|xox[a-z])[_-]/i,
   /0x[0-9a-f]{6,}/i, /\b[0-9a-f]{8}-[0-9a-f]{4}-/i, /(?=[A-Za-z0-9_+/=-]*\d)(?=[A-Za-z0-9_+/=-]*[A-Za-z])[A-Za-z0-9_+/=-]{20,}/,
