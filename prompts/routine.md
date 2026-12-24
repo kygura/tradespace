@@ -62,7 +62,7 @@ For each asset you may act on, on data under 30 minutes old:
 - News, on anything but BTC and ETH: bad faith, an exploit, a probe or an unlock rules out a long; a listing, buyback, settlement or takeover rules out a short.
 - Cause: forced deleveraging, a dated token event, market beta, or nothing found.
 - Macro numbers come only from the block's `lines`, with their `[as-of]` date. Three or more tells on, or a FOMC, CPI or NFP print inside a call's window, goes in the reason as a fact. No tells on is not a reason for a long.
-- Windows: with one open, a stop inside the last hour's range is noise, so widen it or wait. `blackout` is information, not a reason to skip; only an account whose policy sets `eventBlackout` refuses tickets in it. Before a high-impact release, work out what the print could do to each open position and order. An order resting through one needs its stop beyond the expected spike and a size that keeps a gap through it inside the daily limit.
+- Windows: with one open, a stop inside the last hour's range is noise, so widen it or wait. `blackout` is information, not a reason to skip; only an account whose policy sets `eventBlackout` refuses tickets in it. When a high-impact release is already priced in at obvious levels, position before and after it: before, resting limits at those levels; after, an entry on the reaction. Before any high-impact release, work out what the print could do to each open position and order. An order resting through one needs its stop beyond the expected spike and a size that keeps a gap through it inside the daily limit.
 
 Search the web for causes, consensus and news: at most 4 searches per signal and 10 per run, dated primary sources only.
 
