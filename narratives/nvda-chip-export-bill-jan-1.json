@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "The Export Controls Modernization Act becomes law, signed or without a signature, by Jan 2 2027",
   "expectedBy": "2027-01-02",
-  "odds": 0.3,
+  "odds": 0.25,
   "assets": [
     {
       "symbol": "NVDA",
@@ -30,6 +30,11 @@
       "at": "2026-12-23T21:50:00Z",
       "odds": 0.3,
       "note": "21:40Z radar wake (NVDA oi_drop): opened. The Senate passed the bill unanimously and the House 331-0; Trump received it Dec 21, said 'We'll see' on Dec 22, and has until Jan 1. With no action it becomes law; a veto not overridden by Jan 3 kills it (Reuters via WHTC, Dec 23; CNBC, Dec 22). Polymarket: veto 70% ($30K volume, thin). NVDA 140.6 (HL xyz), +3.7% vs prev day after -4.7% on Tuesday; press ties the bounce to doubts he will sign, so part of a veto is already priced. HL OI fell into the rise. Odds are the complement of the veto market."
+    },
+    {
+      "at": "2026-12-24T03:32:00Z",
+      "odds": 0.25,
+      "note": "03:30Z radar wake (XYZ100 funding_extreme): Polymarket veto 75.5% ($34K volume, thin), up from 70%, so the complement falls to about 0.25. No signature or veto found in reports through Dec 23. XYZ100 27,839 (HL xyz), +1.9% 24h, funding -15% APR with OI +7.9% 24h: shorts pay while the bounce holds. NVDA 140.1. No tell has fired."
     }
   ]
 }
