@@ -1,23 +1,23 @@
 {
-  "updatedAt": "2026-12-23T20:08:00Z",
-  "source": "Range reset, Dec 23 2026 20:08 UTC (tradespace events run). The Dec 6 zones had lapsed and BTC left that range: since Dec 15 it has traded 42,489 to 49,593 on Hyperliquid. Pockets are estimated (perps tape 20:05 UTC, okx+binance, taker split): shorts 47,473 ($9M, 1D) and 48,004 ($26M, 1W); longs 46,060 ($21M, 1D) and 44,470 ($35M, 1W). No sizes here: size from the active accounts' profiles.",
+  "updatedAt": "2026-12-24T15:43:00Z",
+  "source": "Range high swept, Dec 24 2026 15:45 UTC (tradespace events run). BTC traded 49,886 on Hyperliquid, over the Dec 22 high 49,593 and through the old short stop 49,700, then fell back to about 49,350. Pockets are estimated (perps tape 15:40 UTC, okx+binance, taker split): shorts 50,250 ($33M, 1W); longs 47,968 ($8M, 1D) and 45,317 ($35M, 1W). No sizes here: size from the active accounts profiles.",
   "zones": [
     {
-      "id": "btc-pocket-48k",
+      "id": "btc-failed-break",
       "coin": "BTC",
-      "label": "short beyond the 48.0K pocket",
-      "lo": 48000,
-      "hi": 48800,
+      "label": "short on a failed break of the range high",
+      "lo": 49050,
+      "hi": 49886,
       "side": "short",
       "validUntil": "2026-12-30T20:00:00Z",
       "order": {
-        "entry": 48250,
-        "stop": 49700,
-        "target": 44650
+        "entry": 49150,
+        "stop": 50450,
+        "target": 46200
       },
-      "sweepOdds": "48,004 est. short pocket ($26M, 1W) is 1.9% above price, unswept since the Dec 23 00Z high of 48,145",
-      "overshoot": "0.2-0.6K past 48.0K, to about 48.2-48.6K; past 48.8K it is a breakout, not a sweep",
-      "note": "Only after a 1h wick into the zone that closes back under 48.0K. Stop over the Dec 22 high 49,593. R:R 2.5 to 44,650, above the 44.5K long pocket. Cancel on a 4h close over 48,800 with OI rising."
+      "sweepOdds": "49,593 (Dec 22 high) was swept to 49,886 on Dec 24 15Z; the 50,250 est. short pocket ($33M, 1W) is unswept, 1.8% above price",
+      "overshoot": "past 50,250 it is a breakout, not a sweep",
+      "note": "Only after a 1h close back under 48,744. Stop past the 50,250 pocket. R:R 2.3 to 46,200, above the Dec 23 low 46,138. Cancel on a 1h close over 49,886. Replaces the 48,250 short, whose stop traded."
     },
     {
       "id": "btc-range-low",
@@ -32,7 +32,7 @@
         "stop": 42400,
         "target": 47900
       },
-      "sweepOdds": "44,470 est. long pocket ($35M, 1W) is 5.6% below price; the 46,060 pocket ($21M, 1D) comes first and was missed by 78 dollars on Dec 23 (low 46,138)",
+      "sweepOdds": "44,470 est. long pocket ($35M, 1W, read Dec 23) is about 10% below price; 45,317 ($35M, 1W, read Dec 24) comes first",
       "overshoot": "0.3-0.6K under 44.5K, to about 43.9-44.2K",
       "note": "Against the daily downtrend: only after OI falls 4% or more in the sweep and a 1h close back over 44,470. Stop under the Dec 16 low 42,489. R:R 2.3 to 47,900, below the 48.0K short pocket. Never open with the short on another account."
     }
