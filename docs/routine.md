@@ -19,6 +19,7 @@ routine's summary is the phone push. A quiet market queues nothing and costs no 
 | `order_placed` | medium | A live order went out |
 | `executor_halted` | high | The executor stopped before looking at ideas (account unreadable, no price), or was due and did not run (desk settings unreadable, an error); one item a UTC day per reason |
 | `server_loop` | high, medium | A loop of the server went down (high), or works again (medium) |
+| `server_backup` | medium | The off-server backup is late or not set up |
 | `scan_unsaved` | medium | The store refused the scan's state, so the next run can repeat its alerts |
 
 Agent ladders proposed through the agent API (`src/core/propr.ts`) queue the same `order_proposed` item, and the

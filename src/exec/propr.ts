@@ -76,6 +76,10 @@ type Rows<T> = { data?: T[]; total?: number } | T[];
 const rows = <T>(b: Rows<T>): T[] => (Array.isArray(b) ? b : (b.data ?? []));
 const PAGE = 100;
 const MAX_PAGES = 10;
+/** Trades are read back to a time, so they may take more pages. */
+const TRADE_PAGES = 50;
+/** The statuses of an order still working that Propr can filter its list by (its openapi.json). */
+const WORKING = ["open", "pending", "partially_filled"];
 /** Challenge attempts that can trade: active challenges and passed (funded) ones. */
 const TRADABLE = new Set(["active", "passed", "funded"]);
 
@@ -118,16 +122,16 @@ export class ProprClient {
   }
 
   /** Every page of a list (limit/offset; Propr's default page is 20): until a short page, the reported total, or
-   * `until` says the rest is older than needed (lists come newest first). At most ten pages of a hundred. One page
+   * `until` says the rest is older than needed (lists come newest first). At most `pages` of a hundred; `cut` says rows are missing. One page
    * was not enough: an open order past the first hundred (a held position's stop) made the position look bare.
    * That Propr honours `offset` is not verified, so a row counts once: rows are told apart by the first of `idKeys`
    * they carry (the whole row when they carry none), and a page that brings nothing new ends the walk. An API that
    * ignored `offset` would otherwise hand back the same hundred rows ten times, and a stop counted ten times covers a
    * position it does not. */
-  private async all<T extends Record<string, unknown>>(path: string, idKeys: string[], params: Record<string, string | number | undefined> = {}, until?: (r: T) => boolean): Promise<T[]> {
+  private async all<T extends Record<string, unknown>>(path: string, idKeys: string[], params: Record<string, string | number | undefined> = {}, until?: (r: T) => boolean, pages = MAX_PAGES): Promise<{ rows: T[]; cut: boolean }> {
     const out: T[] = [];
     const seen = new Set<string>();
-    for (let page = 0; page < MAX_PAGES; page++) {
+    for (let page = 0; page < pages; page++) {
       const b = await this.req<Rows<T>>("GET", path, { params: { ...params, limit: PAGE, offset: page * PAGE } });
       const got = rows(b);
       const before = out.length;
@@ -139,9 +143,17 @@ export class ProprClient {
         out.push(r);
       }
       const total = Array.isArray(b) ? undefined : b.total;
-      if (got.length < PAGE || out.length === before || (total != null && out.length >= total) || (until && got.length && until(got[got.length - 1]!))) break;
+      if ((total != null && out.length >= total) || (until && got.length && until(got[got.length - 1]!))) return { rows: out, cut: false };
+      if (got.length < PAGE) return { rows: out, cut: false };
+      if (out.length === before) break;
     }
-    return out;
+    return { rows: out, cut: true };
+  }
+  /** The whole list, or an error: a missing row must not read as "there is none". */
+  private async whole<T extends Record<string, unknown>>(...a: Parameters<ProprClient["all"]>): Promise<T[]> {
+    const { rows, cut } = await this.all<T>(...(a as unknown as [string, string[]]));
+    if (cut) throw new ProprError(0, null, `GET ${a[0]}: the list is longer than ${rows.length} rows and could not be read whole`);
+    return rows;
   }
 
   health() {
@@ -155,22 +167,36 @@ export class ProprClient {
   }
   /** Challenge attempts that can trade (active, or passed and funded). */
   async activeAttempts() {
-    return (await this.all<Record<string, unknown>>("/challenge-attempts", ["attemptId", "id", "accountId"])).filter((a) => TRADABLE.has(String(a.status)));
+    return (await this.whole<Record<string, unknown>>("/challenge-attempts", ["attemptId", "id", "accountId"])).filter((a) => TRADABLE.has(String(a.status)));
   }
   /** Balance, margin balance, unrealized P&L... (the SDK's get_account). */
   account(accountId: string) {
     return this.req<Record<string, unknown>>("GET", `/accounts/${encodeURIComponent(accountId)}`);
   }
   positions(accountId: string) {
-    return this.all<Record<string, string>>(`/accounts/${encodeURIComponent(accountId)}/positions`, ["positionId"], { status: "open" });
+    return this.whole<Record<string, string>>(`/accounts/${encodeURIComponent(accountId)}/positions`, ["positionId"], { status: "open" });
   }
-  /** Every order (open ones can be days old: a held position's stop), up to a thousand. */
-  orders(accountId: string, params: Record<string, string | number | undefined> = {}) {
-    return this.all<Record<string, unknown>>(`/accounts/${encodeURIComponent(accountId)}/orders`, ["orderId"], params);
+  /** The latest orders, and every one still working however old (a held position's stop can be weeks old). */
+  async orders(accountId: string, params: Record<string, string | number | undefined> = {}) {
+    const path = `/accounts/${encodeURIComponent(accountId)}/orders`;
+    const { rows, cut } = await this.all<Record<string, unknown>>(path, ["orderId"], params);
+    if (!cut) return rows;
+    if (params.status !== undefined) throw new ProprError(0, null, `GET ${path}: the list is longer than ${rows.length} rows and could not be read whole`);
+    // More than the pages hold: those still working are asked for by status. Rows past the cut are the oldest only when the
+    // list runs newest first; one seen to run the other way is refused.
+    const at = (r: Record<string, unknown> | undefined) => Date.parse(String(r?.createdAt ?? ""));
+    if (at(rows[0]) < at(rows[rows.length - 1])) throw new ProprError(0, null, `GET ${path}: the list runs oldest first and is too long to read whole`);
+    const working = (await Promise.all(WORKING.map((status) => this.whole<Record<string, unknown>>(path, ["orderId"], { ...params, status })))).flat();
+    const byId = new Map(rows.map((r) => [r.orderId, r]));
+    for (const r of working) byId.set(r.orderId, r);
+    return [...byId.values()];
   }
   /** Trades, newest first; with `since`, only back to that time (the day's realized P&L). */
-  trades(accountId: string, since?: number) {
-    return this.all<Record<string, string>>(`/accounts/${encodeURIComponent(accountId)}/trades`, ["tradeId", "id"], {}, since == null ? undefined : (r) => Date.parse(String(r.executedAt ?? r.createdAt ?? "")) < since);
+  async trades(accountId: string, since?: number) {
+    const path = `/accounts/${encodeURIComponent(accountId)}/trades`;
+    const { rows, cut } = await this.all<Record<string, string>>(path, ["tradeId", "id"], {}, since == null ? undefined : (r) => Date.parse(String(r.executedAt ?? r.createdAt ?? "")) < since, TRADE_PAGES);
+    if (cut && since != null && rows.length >= TRADE_PAGES * PAGE) throw new ProprError(0, null, `GET ${path}: more than ${rows.length} trades since ${new Date(since).toISOString()}, not read whole`);
+    return rows;
   }
   marginConfig(accountId: string, asset: string) {
     return this.req<{ configId: string; leverage: string; marginMode: string }>("GET", `/accounts/${encodeURIComponent(accountId)}/margin-config/${encodeURIComponent(asset)}`);

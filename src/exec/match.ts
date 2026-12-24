@@ -20,6 +20,15 @@ export const actsOn = (o: Row): "long" | "short" => {
 export const reduces = (o: Row, p: { coin: string; side: string; positionId?: unknown }): boolean =>
   o.reduceOnly === true && ((!!o.positionId && o.positionId === p.positionId) || (coinOf(o) === String(p.coin).toUpperCase() && actsOn(o) === p.side));
 
+/** How much of the held position a stop covers. One in the group of an entry still resting covers only what that entry has
+ * filled so far; one with no quantity, or that closes the position, covers it all (Infinity). */
+export const coverOf = (stop: Row, orders: Row[]): number => {
+  const abs = (v: unknown) => Math.abs(Number(v ?? 0)) || 0;
+  const entry = stop.orderGroupId ? orders.find((o) => o.orderGroupId === stop.orderGroupId && isEntry(o) && isOpen(o)) : undefined;
+  const qty = stop.closePosition === true ? Infinity : abs(stop.quantity) || Infinity;
+  return entry ? Math.min(qty, abs(entry.cumulativeQuantity)) : qty;
+};
+
 /** Order group → the id of the entry in it that is still working. A bracket in one of these belongs to that entry: once
  * the entry fills, its stop is the only one covering that part. */
 export const restingGroups = (orders: Row[]): Map<unknown, string> =>

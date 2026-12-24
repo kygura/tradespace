@@ -6,6 +6,10 @@ set -euo pipefail
 
 APP=tradespace
 API=https://api.ample.computer
+# The Ample CLI this deploy runs, held to one build: it sees the secrets. To move up, take the version and the
+# ample-linux-amd64 hash from https://get.ample.computer/releases/<version>/release.json.
+CLI_VERSION=0.1.47
+CLI_SHA256=e94cf88164ff871cdf4cd2f7ec0cc9d91905418fa972ecfc94d2a5c57616ddf9
 cd "$(dirname "$0")/.."
 
 declared=$(grep -oE '^[A-Z][A-Z0-9_]* *= *\{ *secret *= *true *\}' ample.toml | grep -oE '^[A-Z0-9_]+' | sort -u)
@@ -22,7 +26,8 @@ for k in $declared; do env_args+=(--env "$k=${!k}"); done
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export AMPLE_CONFIG_PATH="$work/config.json" AMPLE_NO_REPORTS=1
-curl -fsSL --retry 3 -o "$work/ample" https://get.ample.computer/latest/ample-linux-amd64
+curl -fsSL --retry 3 -o "$work/ample" "https://get.ample.computer/releases/$CLI_VERSION/ample-linux-amd64"
+echo "$CLI_SHA256  $work/ample" | sha256sum -c --quiet - || { echo "::error::Not deployed. The Ample CLI is not the build this script names."; exit 1; }
 chmod +x "$work/ample"
 "$work/ample" --version
 

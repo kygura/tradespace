@@ -1,2 +1,0 @@
-# /api/* is forwarded to the Ample server (vercel.json); the only function deployed here is api/cexfeed.ts.
-/api/server.ts

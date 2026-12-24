@@ -22,6 +22,9 @@ const unseenSends = (kv: Kv | null, r: Extract<Resolved, { ok: true }>, now: num
 export const peersOf = (kv: Kv | null, resolved: Resolved[], now: number, except?: string): AccountSnapshot[] =>
   resolved.flatMap((r) => (r.ok && r.id !== except ? [withSent(r.snapshot, unseenSends(kv, r, now))] : []));
 
+/** The accounts the checks that span accounts could not see, with why. */
+export const unreadable = (resolved: Resolved[]): string[] => resolved.flatMap((x) => (!x.ok && !x.inactive ? [`${x.id}: ${x.reason}`] : []));
+
 export type Redecision =
   | { decision: Decision; intent: Intent; staleSnapshotAgeMs: number | null }
   /** The account could not be read at all (no last good snapshot), or is not tradable: nothing to decide on. */

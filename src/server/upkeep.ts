@@ -10,9 +10,30 @@ import { TursoHistory, utcDay, type History } from "../history/turso.ts";
 import type { FileMirror } from "./mirror.ts";
 import { pruneOrphanPayloads } from "../watch/queue.ts";
 
+/** A snapshot this late is told to the owner, and told again every week it stays so. No backup set up: once a month. */
+const BACKUP_LATE_MS = 36 * 3_600_000;
+const TELL_LATE_MS = 7 * 86_400_000;
+const TELL_OFF_MS = 30 * 86_400_000;
+export const BACKUP_KEY = "server:backup";
+type Backup = { ok: number | null; since: number; told: number | null };
+
+/** Keeps when the last snapshot landed, and says when there is none or it is late. */
+async function watchBackup(kv: Kv, on: boolean, landed: boolean, t: number, tell: (text: string) => Promise<void>): Promise<void> {
+  const was = (await kv.get(BACKUP_KEY)) as Backup | null;
+  const b: Backup = was ?? { ok: null, since: t, told: null };
+  if (landed) return void (await kv.set(BACKUP_KEY, { ok: t, since: t, told: null }));
+  const last = b.ok ?? b.since;
+  const due = b.told == null || t - b.told >= (on ? TELL_LATE_MS : TELL_OFF_MS);
+  if (due && (!on || t - last >= BACKUP_LATE_MS)) {
+    await tell(on ? `The off-server backup is late: ${b.ok ? `the last snapshot landed ${new Date(b.ok).toISOString().slice(0, 16)}Z` : "no snapshot has landed yet"}` : "No off-server backup is set up: the journal, theses and desk records exist only on the server's disk (docs/server.md, /setup/turso)");
+    b.told = t;
+  } else if (was) return;
+  await kv.set(BACKUP_KEY, b);
+}
+
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function makeUpkeep(o: { kv: Kv; hist: History; log: (m: string) => void; now?: () => number; /** The desk's files, copied to the store so the snapshot has them. */ files?: Pick<FileMirror, "flush"> | null }): () => Promise<void> {
+export function makeUpkeep(o: { kv: Kv; hist: History; log: (m: string) => void; now?: () => number; /** The desk's files, copied to the store so the snapshot has them. */ files?: Pick<FileMirror, "flush"> | null; /** Tells the owner the backup is missing or late. */ tell?: (text: string) => Promise<void> }): () => Promise<void> {
   const now = o.now ?? Date.now;
   let orphansDay: string | null = null;
   return async () => {
@@ -27,10 +48,12 @@ export function makeUpkeep(o: { kv: Kv; hist: History; log: (m: string) => void;
       }
     }
     const h = o.hist;
-    if (!h.on) return;
+    const backup = (landed: boolean) => (o.tell ? watchBackup(o.kv, h.on, landed, t, o.tell).catch((e) => o.log(`backup check failed (${why(e)})`)) : undefined);
+    if (!h.on) return void (await backup(false));
     await backfillHistory(h, { kv: o.kv }, o.log).catch((e) => o.log(`history: first fill failed (${why(e)})`));
     await o.files?.flush().catch((e) => o.log(`history: desk files not copied (${why(e)})`));
-    await snapshotDocs(h, o.kv, t, o.log).catch((e) => o.log(`history: document snapshot failed (${why(e)})`));
+    const kept = await snapshotDocs(h, o.kv, t, o.log).catch((e) => (o.log(`history: document snapshot failed (${why(e)})`), null));
+    await backup(kept != null);
     await h.maybePrune(t);
     const st = h.stats;
     const mode = h instanceof TursoHistory ? `, ${h.writeMode} writes` : "";

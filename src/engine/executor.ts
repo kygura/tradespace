@@ -24,7 +24,7 @@
 // never touches another order or position, never closes more than the entry filled, never retries the undo, and sends
 // no further leg. When the undo itself fails or the fill cannot be read, the result and the alert say so loudly.
 import { createHash } from "node:crypto";
-import { accountLock, LockBusy, type LockOpts } from "../exec/lock.ts";
+import { accountLock, LockBusy, type LockOpts, type Held } from "../exec/lock.ts";
 import { PROPOSAL_MAX_MS, ProposalStore } from "../exec/approvals.ts";
 import type { ProprClient } from "../exec/propr.ts";
 import { scrub } from "../exec/propr.ts";
@@ -113,6 +113,8 @@ export interface ExecCtx {
   lock?: Partial<LockOpts>;
   /** Decides the same intent again on the account as it is now; called inside the account's lock, before anything is sent. */
   redecide?: Redecide;
+  /** Whether the entry run still holds the desk-wide entry lock (src/engine/entrylock.ts). */
+  held?: Held;
   /** Who queued an approve-mode proposal (the agent API's caller), carried to the proposal. */
   origin?: { agent: string };
 }
@@ -195,6 +197,8 @@ async function note(kv: Kv, items: QueuedSignal[], now: number): Promise<void> {
 
 type Finish = (r: Omit<ExecResult, "accountId" | "coin" | "side" | "approved" | "at" | "riskUsd" | "staleSnapshotAgeMs">) => Promise<ExecResult>;
 
+const LOST = "the lock was lost while this ran, so another run may be sending: nothing more sent";
+
 type Cur = { d: AcceptedDecision; intent: Intent; stale: number | null };
 
 export async function executeDecision(d0: AcceptedDecision, ctx: ExecCtx): Promise<ExecResult> {
@@ -269,9 +273,10 @@ export async function executeDecision(d0: AcceptedDecision, ctx: ExecCtx): Promi
       // One ticket at a time per hand-listed account, as one send at a time per Propr account.
       return await accountLock(
         ctx.env,
-        async () => {
+        async (held) => {
           const stop = await recheck();
           if (stop) return finish(stop);
+          if (!held() || ctx.held?.() === false) return finish({ status: "refused", mode, reasons: [LOST] });
           const t = ticketOf(cur.d, cur.intent, now);
           try {
             const r = await ctx.manual!(t, ctx.account);
@@ -300,7 +305,8 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
   try {
     return await accountLock(
       ctx.env,
-      async () => {
+      async (heldAccount) => {
+        const held = () => heldAccount() && ctx.held?.() !== false;
         const stop = await recheck();
         if (stop) return finish(stop);
         const d = cur.d;
@@ -340,6 +346,10 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
         let unsure = false;
         let undo: Undo | undefined;
         for (const [i, req] of reqs.entries()) {
+          if (!held()) {
+            reasons.push(i ? `legs ${i + 1} and on not sent: ${LOST}` : LOST);
+            break;
+          }
           let sent: Awaited<ReturnType<typeof submitOrders>>;
           try {
             sent = await submitOrders(client, pid, req);

@@ -4,7 +4,7 @@
 // accepted decision is sent, as an auto account's would be. A decision that now fails a check is refused with the names
 // of the checks that failed; nothing is sent. The switches (kill, TRADING_ENABLED) still apply inside the executor.
 import { ticketText } from "../desk/alerts.ts";
-import { LockBusy, type LeaseOpts } from "../exec/lock.ts";
+import { LockBusy, type LeaseOpts, type Held } from "../exec/lock.ts";
 import { ProprClient, proprBaseUrl } from "../exec/propr.ts";
 import type { EngineProposal, Proposal } from "../exec/approvals.ts";
 import type { Fetch } from "../http.ts";
@@ -13,7 +13,7 @@ import { appendItems, deskItem } from "../watch/queue.ts";
 import { recordOutside } from "./outside.ts";
 import { evaluate } from "./engine.ts";
 import { withEntryLock } from "./entrylock.ts";
-import { peersOf, redecider } from "./redecide.ts";
+import { peersOf, redecider, unreadable } from "./redecide.ts";
 import { executeDecision, type ExecResult, type ManualSend, type OrderPort } from "./executor.ts";
 import { resolveAccounts } from "./fresh.ts";
 import type { StateDeps } from "./readers/accounts.ts";
@@ -66,14 +66,14 @@ export const queueManualSend =
  * inside the account's lock before anything is sent (the figures it was read on may be used by then). */
 export async function approveEngineProposal(p: EngineProposal, deps: ApproveDeps): Promise<Approval> {
   try {
-    return await withEntryLock(deps, () => approveInner(p, deps));
+    return await withEntryLock(deps, (held) => approveInner(p, deps, held));
   } catch (e) {
     if (e instanceof LockBusy) return { status: "refused", reasons: [`${e.message}; the proposal stays pending`], execution: null, retryable: true };
     throw e;
   }
 }
 
-async function approveInner(p: EngineProposal, deps: ApproveDeps): Promise<Approval> {
+async function approveInner(p: EngineProposal, deps: ApproveDeps, held: Held): Promise<Approval> {
   const now = (deps.now ?? Date.now)();
   const clock = deps.now ?? Date.now;
   const refused = (reasons: string[], execution: ExecResult | null = null): Approval => ({ status: "refused", reasons, execution });
@@ -87,7 +87,7 @@ async function approveInner(p: EngineProposal, deps: ApproveDeps): Promise<Appro
   if (!r || !r.ok) return refused([r && !r.ok ? r.reason : `account ${p.accountId} is not on the desk: nothing sent`]);
   const peers = peersOf(deps.kv, resolved, now, p.accountId);
   // An account whose read failed (and has no last good snapshot) cannot be checked against: say so, never skip it quietly.
-  const unchecked = resolved.filter((x) => !x.ok && x.id !== p.accountId && !x.inactive).map((x) => `${x.id}: ${x.ok ? "" : x.reason}`);
+  const unchecked = unreadable(resolved);
   const note = unchecked.length ? [`not checked against (unreadable): ${unchecked.join("; ")}`] : [];
 
   const intent = fresh();
@@ -96,7 +96,7 @@ async function approveInner(p: EngineProposal, deps: ApproveDeps): Promise<Appro
   if (!d.accepted) return refused([`checks now failing: ${d.failed.map((c) => c.name).join(", ") || "none named"}`, ...d.reasons, ...note]);
 
   const redecide = redecider({ state: deps.state, kv: deps.kv, now: clock }, { accountId: p.accountId, intent: async () => fresh(), mode: () => "auto" });
-  const ex = await executeDecision(d, { env: deps.env, kv: deps.kv, now: () => now, intent, account: r.account, client: deps.client, manual: deps.manual, staleSnapshotAgeMs: r.staleSnapshotAgeMs, approved: true, redecide });
+  const ex = await executeDecision(d, { env: deps.env, kv: deps.kv, now: () => now, intent, account: r.account, client: deps.client, manual: deps.manual, staleSnapshotAgeMs: r.staleSnapshotAgeMs, approved: true, redecide, held });
   const result = (ex.rows ?? []).map((x) => ({ type: x.type, orderId: x.orderId, status: x.status }));
   const stale = note;
   if (ex.status === "placed" || ex.status === "ticketed") return { status: "placed", reasons: [...ex.reasons, ...stale], ...(result.length ? { result } : {}), execution: ex };

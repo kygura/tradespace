@@ -1,12 +1,18 @@
 // Orders that outlive what they were for: a position closed over resting rungs, a stop moved over a rung's own stop, a
 // limit past its plan's expiry, a decision taken on an old account read. No network.
+import { coverOf } from "../src/exec/match.ts";
+import { createApp } from "../src/journal/app.ts";
+import { Journal } from "../src/journal/store.ts";
+import { KeyStore } from "../src/core/auth.ts";
+import { makeUpkeep } from "../src/server/upkeep.ts";
+import type { History } from "../src/history/turso.ts";
 import { describe, expect, test } from "bun:test";
 import { runIntent } from "../src/engine/run.ts";
 import { askWithdraw, expireNow, RESTING_KEY, sweepExpired, UNSURE_WATCH_MS, WITHDRAW_KEY, type RestingEntry } from "../src/engine/expiry.ts";
 import { STALE_MAX_MS, tooStale } from "../src/engine/fresh.ts";
 import { setMode } from "../src/engine/modes.ts";
 import { A, acct, BTC, LIVE, NOW, PA, setup } from "../src/engine/venue.fixture.ts";
-import { ProprError, type ProprClient } from "../src/exec/propr.ts";
+import { ProprClient, ProprError } from "../src/exec/propr.ts";
 import { guardConfig, guardTick, stopsOf, tightenTo } from "../src/guard/propr-guard.ts";
 import { toLivePositions } from "../src/journal/propr-sync.ts";
 import { LoginLimit } from "../src/journal/login-limit.ts";
@@ -341,5 +347,134 @@ describe("a scheduled slot across a restart", () => {
   test("one a restart cut off is run again, but not for ever", async () => {
     expect((await run(nine + H, { slot: nine, tries: 1 })).runs).toBe(1);
     expect((await run(nine + H, { slot: nine, tries: 2 })).runs).toBe(0);
+  });
+});
+
+describe("lists longer than the pages read", () => {
+  /** An API that filters by status and pages; rows newest first unless told otherwise. */
+  const api = (all: Row[]) => new ProprClient("k", undefined, (async (u: string) => {
+    const q = new URL(u).searchParams;
+    const rows = all.filter((r) => !q.get("status") || r.status === q.get("status"));
+    return Response.json({ data: rows.slice(Number(q.get("offset")), Number(q.get("offset")) + Number(q.get("limit"))), total: rows.length });
+  }) as unknown as typeof fetch);
+  const old = (n: number): Row[] => Array.from({ length: n }, (_, i) => ({ orderId: `o${i}`, status: "filled", createdAt: new Date(NOW - i * 1000).toISOString() }));
+  const stop = { orderId: "STOP", status: "open", type: "stop_market", createdAt: new Date(NOW - 90 * 24 * H).toISOString() };
+  test("an old order still working is always there, once", async () => {
+    const got = await api([...old(1500), stop]).orders("A");
+    expect(got.filter((o) => o.orderId === "STOP")).toHaveLength(1);
+    expect(got).toHaveLength(1001);
+  });
+  test("a list that cannot be read whole is an error, not a short answer", async () => {
+    await expect(api([...old(1500), stop].reverse()).orders("A")).rejects.toThrow("oldest first");
+    await expect(api(old(1500).map((o) => ({ ...o, status: "open" }))).orders("A")).rejects.toThrow("could not be read whole");
+    await expect(api(old(1500).map((o) => ({ ...o, status: "open", positionId: o.orderId }))).positions("A")).rejects.toThrow("could not be read whole");
+  });
+});
+
+describe("what a stop covers", () => {
+  const pos = [{ positionId: "P", base: "ETH", positionSide: "long", quantity: "2", entryPrice: "3000", status: "open" }];
+  const rung = (id: string, status: string, filled: number): Row[] => [
+    { orderId: `${id}e`, type: "limit", side: "buy", base: "ETH", positionSide: "long", quantity: "2", cumulativeQuantity: String(filled), reduceOnly: false, status, orderGroupId: id },
+    { orderId: `${id}s`, type: "stop_market", side: "sell", base: "ETH", positionSide: "long", quantity: "2", triggerPrice: "2900", reduceOnly: true, status: "open", orderGroupId: id },
+  ];
+  const read = (orders: Row[]) => toLivePositions(pos, orders)[0]!.stop;
+  test("a rung still resting covers only what it has filled", () => {
+    expect(read(rung("a", "filled", 2))).toBe(2900);
+    expect(read(rung("a", "open", 0))).toBeNull();
+    expect(read(rung("a", "partially_filled", 1))).toBeNull();
+    expect(read(rung("a", "partially_filled", 2))).toBe(2900);
+    expect([coverOf({ quantity: "0" }, []), coverOf({ quantity: "1", closePosition: true }, [])]).toEqual([Infinity, Infinity]);
+  });
+});
+
+describe("an entry at the moment it is sent", () => {
+  test("one whose lock was lost is not sent", async () => {
+    const s = await setup();
+    const renew = s.kv.renewIf.bind(s.kv);
+    s.kv.renewIf = async () => false;
+    const orders = s.v.port.orders;
+    s.v.port.orders = async (id: string) => (await Bun.sleep(40), orders(id));
+    const [r] = await runIntent(BTC(), { ...s.deps, entryLock: { renewEveryMs: 5 } });
+    expect([s.v.calls.length, r!.result!.status === "placed"]).toEqual([0, false]);
+    expect(r!.result!.reasons.join()).toContain("lock was lost");
+    s.kv.renewIf = renew;
+  });
+  test("one that waited is judged on a new price, and is not sent without one", async () => {
+    const real = Date.now;
+    try {
+      for (const [mid, sent] of [[100_200, 1], [90_000, 0], [null, 0]] as const) {
+        let skew = 0, asked = 0;
+        Date.now = () => real() + skew;
+        const s = await setup();
+        const nx = s.kv.setNx.bind(s.kv);
+        s.kv.setNx = async (...a: Parameters<typeof nx>) => ((skew = 30_000), nx(...a));
+        await runIntent(BTC(), { ...s.deps, mid: async () => (asked++, mid) });
+        expect([asked > 0, s.v.calls.length]).toEqual([true, sent]);
+      }
+    } finally {
+      Date.now = real;
+    }
+  });
+  test("an account the desk-wide checks could not see is named", async () => {
+    const s = await setup({ accounts: [[A, PA], ["other", "urn:other"]], down: ["urn:other"] });
+    const r = await runIntent(BTC({ accounts: [A] }), s.deps);
+    expect(r[0]!.result!.status).toBe("placed");
+    expect(r[0]!.result!.reasons.join()).toContain("not checked against (unreadable): other");
+  });
+});
+
+describe("signing in", () => {
+  test("a browser that signed in before is not kept out by other callers' wrong passwords", async () => {
+    const app = createApp({ env: { APP_PASSWORD: "right" }, journal: new Journal(new MemoryKv()), deskAccounts: () => ({ accounts: [], error: null }) });
+    const login = (password: string, cookie = "", ip = "1.1.1.1") => app(new Request("https://x.example/api/login", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ip, cookie }, body: JSON.stringify({ password }) }));
+    const ok = await login("right");
+    const device = ok.headers.getSetCookie().find((c) => c.startsWith("desk_device="))!.split(";")[0]!;
+    expect(ok.headers.getSetCookie()).toHaveLength(2);
+    // The device cookie alone opens nothing.
+    expect(((await (await app(new Request("https://x.example/api/session", { headers: { cookie: device } }))).json()) as Row).authed).toBe(false);
+    const l = new LoginLimit(() => NOW);
+    const from = (ip: string) => new Request("https://x.example", { headers: { "x-forwarded-for": ip } });
+    for (let i = 0; i < 200; i++) l.check(from(`3.3.3.${i}`), () => false);
+    expect([l.blocked(from("4.4.4.4")), l.blocked(from("4.4.4.4"), "dev")]).toEqual([true, false]);
+    for (let i = 0; i < 10; i++) l.check(from("4.4.4.4"), () => false, "dev");
+    expect(l.blocked(from("5.5.5.5"), "dev")).toBe(true);
+    const forged = `desk_device=${device.split("=")[1]!.split(".")[0]}.x`;
+    await Promise.all(Array.from({ length: 10 }, () => login("wrong", forged)));
+    expect([(await login("right", forged)).status, (await login("right", device)).status]).toEqual([429, 204]);
+  });
+});
+
+describe("agent keys", () => {
+  test("keys made while another is revoked all stand, and the revoke does", async () => {
+    const kv = new MemoryKv();
+    const store = new KeyStore(kv);
+    const first = await store.create("one", ["journal:read"]);
+    const get = kv.get.bind(kv);
+    kv.get = async (k: string) => { const v = await get(k); await Bun.sleep(5); return v; };
+    await Promise.all([store.create("two", ["journal:read"]), store.revoke(first.record.id), store.create("three", ["journal:read"])]);
+    const all = await store.all();
+    expect(all.map((k) => k.name).sort()).toEqual(["one", "three", "two"]);
+    expect(all.find((k) => k.name === "one")!.revoked_at).not.toBeNull();
+  });
+});
+
+describe("the off-server backup", () => {
+  const D = 24 * H;
+  test("one that is late is told once a week, one not set up once a month, and a good one says nothing", async () => {
+    for (const [on, want] of [[true, 2], [false, 1]] as const) {
+      const told: string[] = [];
+      let now = NOW;
+      const hist = { on, stats: { requests: 0, rows: 0, failures: 0 }, daily: async () => false, maybePrune: async () => {}, docs: async () => {}, run: async () => [] } as unknown as History;
+      const up = makeUpkeep({ kv: new MemoryKv(), hist, log: () => {}, now: () => now, tell: async (t) => void told.push(t) });
+      for (let h = 0; h < 10 * 24; h += 6) { await up(); now += 6 * H; }
+      expect(told).toHaveLength(want);
+      expect(told[0]).toContain("off-server backup");
+    }
+    const told: string[] = [];
+    let now = NOW;
+    const hist = { on: true, stats: { requests: 0, rows: 0, failures: 0 }, daily: async (_k: string, _n: number, fn: () => Promise<void>) => (await fn(), true), maybePrune: async () => {}, docs: async () => {} } as unknown as History;
+    const up = makeUpkeep({ kv: new MemoryKv(), hist, log: () => {}, now: () => now, tell: async (t) => void told.push(t) });
+    for (let d = 0; d < 5; d++) { await up(); now += D; }
+    expect(told).toEqual([]);
   });
 });

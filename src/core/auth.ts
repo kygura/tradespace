@@ -3,6 +3,7 @@
 // (trade:execute) holds trade scopes only, so it is always a separate key handed out on purpose.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Kv } from "../journal/store.ts";
+import { withLease } from "../exec/lock.ts";
 import { formatTimeframe, tfEnv } from "../timeframe.ts";
 
 export const SCOPES = ["journal:read", "journal:write", "trade:read", "trade:execute"] as const;
@@ -57,16 +58,23 @@ export class KeyStore {
     const id = randomBytes(5).toString("hex");
     const key = `tsk_${id}_${randomBytes(24).toString("base64url")}`;
     const rec: ApiKey = { id, name: clean, hash: sha(key), scopes: sc, created_at: new Date(now).toISOString(), revoked_at: null };
-    await this.kv.set(KEYS, [...(await this.all()), rec]);
+    await this.#change(false, async () => this.kv.set(KEYS, [...(await this.all()), rec]));
     return { key, record: view(rec) };
   }
   async revoke(id: string, now = Date.now()): Promise<boolean> {
-    const all = await this.all();
-    const k = all.find((x) => x.id === id);
-    if (!k || k.revoked_at) return false;
-    k.revoked_at = new Date(now).toISOString();
-    await this.kv.set(KEYS, all);
-    return true;
+    return this.#change(true, async () => {
+      const all = await this.all();
+      const k = all.find((x) => x.id === id);
+      if (!k || k.revoked_at) return false;
+      k.revoked_at = new Date(now).toISOString();
+      await this.kv.set(KEYS, all);
+      return true;
+    });
+  }
+  /** One change to the key list at a time, so a key made at the same moment never writes a revoked one back. A revoke does
+   * not wait for ever on the lock. */
+  #change<T>(revoke: boolean, fn: () => Promise<T>): Promise<T> {
+    return withLease(this.kv, "lock:agent:keys", fn, { what: "changing the agent keys", waitMs: 5_000, ttlMs: 30_000, reduce: revoke });
   }
   /** The live key behind an Authorization header, or null. */
   async verify(header: string | null): Promise<KeyView | null> {

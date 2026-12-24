@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Runs the journal locally: bun run journal → http://127.0.0.1:8787. On Vercel, api/server.ts runs the same app.
+// Runs the journal locally: bun run journal → http://127.0.0.1:8787. The server (src/server/main.ts) runs the same app.
 // Env (see .env.example): APP_PASSWORD (required off localhost), PROPR_API_KEY (read-only sync), ANTHROPIC_API_KEY
 // (screenshot reading), JOURNAL_DATA, JOURNAL_HOST, JOURNAL_PORT, and the Redis REST URL and token to use Redis instead
 // of local files.

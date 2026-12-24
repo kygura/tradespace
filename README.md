@@ -1,8 +1,8 @@
 # tradespace
 
-A proactive radar for crypto perps. Every run it reads public market data, looks for the dislocations that make an asymmetric trade, and proposes at most three ideas, each with an entry, a structural invalidation, a target and the R:R between them. The scanner itself never places orders and needs no keys. An optional executor (below) can send the most extreme ideas to a Propr account; it is a dry run until you switch it on.
+A proactive radar for crypto perps. Every run it reads public market data, looks for the dislocations that make an asymmetric trade, and proposes at most three ideas, each with an entry, a structural invalidation, a target and the R:R between them. The scanner itself never places orders and needs no keys. Around it are a journal, a trading desk and an execution engine that can send orders to prop accounts, each account in its own mode (dry until you switch it); they run on one server (`docs/server.md`) with a web page in front.
 
-It is the scanner half of [hypertrade](https://github.com/kygura/hypertrade) pulled out on its own: the same Hyperliquid calls, robust statistics (median, MAD sigma) and score shape (surprise × confluence), without the server, database or UI.
+The scanner began as that half of [hypertrade](https://github.com/kygura/hypertrade): the same Hyperliquid calls, robust statistics (median, MAD sigma) and score shape (surprise × confluence).
 
 ## Trading switches
 

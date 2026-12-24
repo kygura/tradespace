@@ -534,6 +534,12 @@ async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed
   let pollFailed = false;
   for (;;) {
     await nap(h, d.cfg.pollSec * 1000);
+    let swept = false;
+    // Entries that outlived their plan are pulled (src/engine/expiry.ts).
+    const sweep = async () => {
+      swept = true;
+      if (d.kv && !d.inspect && client) for (const l of await sweepExpired({ kv: d.kv, env: d.env, client, now: d.ctx.now(), accounts: d.accounts }).catch((e) => [`expiry sweep failed: ${scrub((e as Error).message)}`])) d.ctx.journal(l);
+    };
     try {
       const mids = await d.ctx.market.mids();
       await upkeep(d, mids);
@@ -556,8 +562,7 @@ async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed
         for (const l of lines) d.ctx.journal(l);
       }
       if (conj) for (const l of await runConjectures(conj, mids).catch((e) => [`conjecture pass failed: ${(e as Error).message}`])) d.ctx.journal(l);
-      // Entries that outlived their plan are pulled (src/engine/expiry.ts).
-      if (d.kv && !d.inspect && client) for (const l of await sweepExpired({ kv: d.kv, env: d.env, client, now: d.ctx.now(), accounts: d.accounts }).catch((e) => [`expiry sweep failed: ${scrub((e as Error).message)}`])) d.ctx.journal(l);
+      await sweep();
       // The trade record: read and graded on its own clock. It feeds nothing back into this loop.
       if (d.kv && !d.inspect && d.ctx.now() - casesReadAt >= casesEveryMs(d.env)) {
         casesReadAt = d.ctx.now();
@@ -592,6 +597,8 @@ async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed
     } catch (e) {
       console.error("poll failed:", (e as Error).message);
       pollFailed = true;
+      // A withdrawal needs no price, so a feed that is down does not hold it up.
+      if (!swept) await sweep().catch((err) => console.error("expiry sweep:", (err as Error).message));
       h.fail?.(e);
     }
   }

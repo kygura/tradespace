@@ -1,5 +1,5 @@
 // The journal's HTTP API: one fetch handler for /api/*. The frontend is built separately (docs/frontend-spec.md). src/journal/server.ts runs it locally and
-// api/server.ts runs it as one Vercel Function. The desk's own routes never place, change or cancel an order. The one
+// the server (src/server/main.ts) runs it live. The desk's own routes never place, change or cancel an order. The one
 // exception: the agent API (src/agent/api.ts: /api/v1/*, /api/mcp) trades for keys holding trade:execute, through the
 // execution engine (src/engine/run.ts). The scheduled scan (GET /api/cron/scan) reports ideas and places nothing. In an
 // account's approval mode (src/engine/modes.ts) the engine proposes instead, and the owner's approval
@@ -8,7 +8,7 @@
 // No timers: the Propr read (every 5 minutes at most, JOURNAL_PROPR_SYNC) and the regime read (hourly) run when the page
 // asks for its state and they're due, and their results are kept in the store, so a cold instance starts from the last read.
 import { LoginLimit } from "./login-limit.ts";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { readDeskBalances } from "../desk/balances.ts";
 import { accountsSource, publicAccounts, withoutFigures, type AccountsRead } from "../desk/accounts.ts";
 import { KeyStore, SCOPES, auditKeyChange } from "../core/auth.ts";
@@ -156,6 +156,14 @@ export const ASK_GAP_MS = 60_000;
 const SESSION_COOKIE = "desk_session";
 const SESSION_DAYS = 30;
 /** Reachable without a session. */
+const DEVICE_COOKIE = "desk_device";
+const cookieKeys = new Map<string, Buffer>();
+/** The cookies' key for a password, worked out once per process. */
+function cookieKey(password: string): Buffer {
+  let k = cookieKeys.get(password);
+  if (!k) cookieKeys.set(password, (k = scryptSync(password, "tradespace:desk-cookie", 32, { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 })));
+  return k;
+}
 const PUBLIC_API = new Set(["/api/login", "/api/session"]);
 
 const branchName = (x: unknown) => (typeof x === "string" && x.trim() ? x.trim().slice(0, 120) : null);
@@ -469,9 +477,16 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return a.length === b.length && timingSafeEqual(a, b);
   };
 
-  // A signed session cookie: "<expiry seconds>.<HMAC of it keyed by the password>". No server-side state, and changing
-  // APP_PASSWORD signs everyone out.
-  const sign = (exp: number) => createHmac("sha256", PASSWORD).update("desk-session:" + exp).digest("base64url");
+  // A signed session cookie: "<expiry seconds>.<HMAC of it>", keyed by a slow hash of the password, so a cookie is no quick
+  // way to test guesses of it. No server-side state, and changing APP_PASSWORD signs everyone out.
+  const mac = (text: string) => createHmac("sha256", cookieKey(PASSWORD)).update(text).digest("base64url");
+  const sign = (exp: number) => mac("desk-session:" + exp);
+
+  /** The id of a browser that has signed in before, from its own signed cookie. It opens nothing: see LoginLimit. */
+  function deviceOf(req: Request): string | null {
+    const [id, sig] = (cookieOf(req, DEVICE_COOKIE) ?? "").split(".");
+    return id && sig && safeEqual(sig, mac("desk-device:" + id)) ? id : null;
+  }
 
   function cookieOf(req: Request, name: string): string | null {
     for (const part of (req.headers.get("cookie") ?? "").split(";")) {
@@ -490,13 +505,13 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return safeEqual(sig, sign(exp));
   }
 
-  function setSession(req: Request, value: string, maxAge: number): string {
+  function setSession(req: Request, value: string, maxAge: number, name = SESSION_COOKIE): string {
     // Behind Vercel's /api forward and Ample's proxy the request reaches this process over plain http; the browser's
     // own https origin (a listed APP_ORIGINS one) still makes the cookie Secure.
     const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
     const o = allowedOrigin(req.headers.get("origin"));
     const secure = new URL(req.url).protocol === "https:" || proto === "https" || o?.protocol === "https:";
-    return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+    return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
   }
 
   /** The page's session cookie, or Basic auth for scripts and curl. */
@@ -513,7 +528,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
    * an agent key (AGENT_KEY, tsk_) is a bearer token and never passes. */
   const owner = (req: Request) => !!PASSWORD && authed(req);
 
-  const noContent = (cookie: string) => new Response(null, { status: 204, headers: { "set-cookie": cookie, "cache-control": "no-store" } });
+  const noContent = (...cookies: string[]) => new Response(null, { status: 204, headers: [...cookies.map((c): [string, string] => ["set-cookie", c]), ["cache-control", "no-store"]] });
 
   /** POST /api/login {password}, POST /api/logout, GET /api/session; null for any other path. */
   async function signIn(req: Request, path: string): Promise<Response | null> {
@@ -522,13 +537,15 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (!sameOrigin(req)) return bad("Cross-origin sign-in refused", 403);
       if (!PASSWORD) return json({ authed: true });
       const b = (await req.json().catch(() => ({}))) as { password?: unknown };
-      if (logins.blocked(req)) return bad("Too many wrong passwords. Try again in 15 minutes.", 429);
-      if (!logins.check(req, () => safeEqual(String(b.password ?? ""), PASSWORD))) {
+      const device = deviceOf(req);
+      if (logins.blocked(req, device)) return bad("Too many wrong passwords. Try again in 15 minutes.", 429);
+      if (!logins.check(req, () => safeEqual(String(b.password ?? ""), PASSWORD), device)) {
         await new Promise((r) => setTimeout(r, 800));
         return bad("Wrong password", 401);
       }
       const exp = Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400;
-      return noContent(setSession(req, `${exp}.${sign(exp)}`, SESSION_DAYS * 86400));
+      const id = device ?? randomBytes(12).toString("base64url");
+      return noContent(setSession(req, `${exp}.${sign(exp)}`, SESSION_DAYS * 86400), setSession(req, `${id}.${mac("desk-device:" + id)}`, 365 * 86400, DEVICE_COOKIE));
     }
     if (path === "/api/logout" && req.method === "POST") return noContent(setSession(req, "", 0));
     return null;
@@ -588,7 +605,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return json({ readAt: new Date().toISOString(), source, runs: runs.slice(0, n).map(slimRun) });
   }
 
-  /** The path asked for. On Vercel every path is rewritten to /api/server?__path=/<path>. */
+  /** The path asked for; /api/server?__path=/<path> is an old host's way of writing it. */
   function pathOf(url: URL): string {
     const p = url.searchParams.get("__path");
     if (p != null) return "/" + p.replace(/^\/+/, "");

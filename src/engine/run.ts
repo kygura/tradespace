@@ -13,9 +13,9 @@
 import type { Ticket } from "../desk/types.ts";
 import type { Kv } from "../journal/store.ts";
 import { evaluate } from "./engine.ts";
-import { LockBusy, type LeaseOpts } from "../exec/lock.ts";
+import { LockBusy, type Held, type LeaseOpts } from "../exec/lock.ts";
 import { withEntryLock } from "./entrylock.ts";
-import { redecider, peersOf } from "./redecide.ts";
+import { redecider, peersOf, unreadable } from "./redecide.ts";
 import { capMode, executeDecision, ticketOf, type ExecResult, type ManualSend, type OrderPort } from "./executor.ts";
 import { resolveAccounts } from "./fresh.ts";
 import { engineRequests, type EngineRequest } from "./orders.ts";
@@ -31,11 +31,16 @@ export interface RunDeps {
   client: OrderPort | null;
   manual?: ManualSend;
   now?: () => number;
+  /** The live mid for a coin. An entry that waited over PRICE_MAX_AGE_MS before its send is judged on a new one. */
+  mid?: (coin: string) => Promise<number | null>;
   /** The entry lock's waits (tests). */
   entryLock?: LeaseOpts;
   /** Who is asking, when it is the agent API (carried to an approve-mode proposal, so its approval can journal the ladder). */
   origin?: { agent: string };
 }
+
+/** How old the intent's price may be when it is sent. */
+export const PRICE_MAX_AGE_MS = 10_000;
 
 export interface RunOptions {
   /** Read and evaluate only: no execute, no engine:log write, no proposal. */
@@ -76,16 +81,17 @@ export type AccountOutcome = {
 /** A preview reads and evaluates only. A run that can send holds the entry lock (src/engine/entrylock.ts) for the whole
  * fan-out, so two intents never size on the same desk at once; the send itself decides again inside the account's lock. */
 export async function runIntent(intent: Intent, deps: RunDeps, opts: RunOptions = {}): Promise<AccountOutcome[]> {
-  if (opts.preview) return runInner(intent, deps, opts);
+  const asked = Date.now();
+  if (opts.preview) return runInner(intent, deps, opts, asked);
   try {
-    return await withEntryLock(deps, () => runInner(intent, deps, opts));
+    return await withEntryLock(deps, (held) => runInner(intent, deps, opts, asked, held));
   } catch (e) {
     if (e instanceof LockBusy) return [{ accountId: "*", rejected: [e.message] }];
     throw e;
   }
 }
 
-async function runInner(intent: Intent, deps: RunDeps, opts: RunOptions): Promise<AccountOutcome[]> {
+async function runInner(intent: Intent, deps: RunDeps, opts: RunOptions, asked: number, held?: Held): Promise<AccountOutcome[]> {
   const now = (deps.now ?? Date.now)();
   const named = intent.accounts;
   if (named !== undefined && (!Array.isArray(named) || !named.length)) return [{ accountId: "*", rejected: ["accounts: an empty list names no account (leave it out for every active account): nothing sent"] }];
@@ -93,6 +99,14 @@ async function runInner(intent: Intent, deps: RunDeps, opts: RunOptions): Promis
   const { resolved, skipped } = await resolveAccounts(deps.state, now);
   // Every account read, named or not: the hedge ban and the other cross-account checks need them all.
   const peers = peersOf(deps.kv, resolved, now);
+  const unread = unreadable(resolved);
+  /** The intent at the price it goes in at: read again when it waited, and nothing is sent without one. */
+  const priced = async (): Promise<Intent> => {
+    if (!deps.mid || intent.market?.mid == null || Date.now() - asked < PRICE_MAX_AGE_MS) return intent;
+    const mid = await deps.mid(intent.coin).catch(() => null);
+    if (!(mid != null && mid > 0)) throw new Error(`no live price for ${intent.coin} after the wait`);
+    return { ...intent, market: { ...intent.market, mid } };
+  };
   const targets: Array<{ id: string; r?: (typeof resolved)[number]; why?: string }> = named
     ? [...new Set(named.map(String))].map((id) => {
         const r = resolved.find((x) => x.id === id);
@@ -134,8 +148,10 @@ async function runInner(intent: Intent, deps: RunDeps, opts: RunOptions): Promis
       out.push({ ...base, decision: d, preview: true, ...(pid ? { requests: engineRequests(d, intent, pid, now) } : { ticket: ticketOf(d, intent, now) }) });
       continue;
     }
-    const redecide = redecider({ state: deps.state, kv: deps.kv, now: deps.now ?? Date.now }, { accountId: r.id, intent: async () => intent, mode: (stored) => capMode(stored, opts.maxMode) });
-    const result = await executeDecision(d, { env: deps.env, kv: deps.kv, now: () => now, intent, account: r.account, client: deps.client, manual: deps.manual, staleSnapshotAgeMs: r.staleSnapshotAgeMs, maxMode: opts.maxMode, redecide, ...(deps.origin ? { origin: deps.origin } : {}) });
+    const redecide = redecider({ state: deps.state, kv: deps.kv, now: deps.now ?? Date.now }, { accountId: r.id, intent: priced, mode: (stored) => capMode(stored, opts.maxMode) });
+    const result = await executeDecision(d, { env: deps.env, kv: deps.kv, now: () => now, intent, account: r.account, client: deps.client, manual: deps.manual, staleSnapshotAgeMs: r.staleSnapshotAgeMs, maxMode: opts.maxMode, redecide, ...(held ? { held } : {}), ...(deps.origin ? { origin: deps.origin } : {}) });
+    const others = unread.filter((x) => !x.startsWith(`${r.id}: `));
+    if (others.length) result.reasons = [...result.reasons, `not checked against (unreadable): ${others.join("; ")}`];
     // The decision of the outcome is the one that was sent (or, refused inside the lock, the fresh one that failed).
     const sent = result.decision ?? d;
     out.push({ ...base, decision: sent, ...(sent.accepted ? {} : { rejected: result.reasons }), result });
