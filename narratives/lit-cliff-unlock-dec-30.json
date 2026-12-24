@@ -179,6 +179,11 @@
       "at": "2026-12-24T08:05:00Z",
       "odds": 0.08,
       "note": "08:00Z radar wake (range_break): LIT closed the 07Z bar at 2.381 over the 24h high 2.372; mark 2.393 (HL), 33% over the 1.80 line with 7 days left. HL funding +11% APR, level with Binance, Bybit and OKX, and HL OI -1.9% over 24h: no unlock hedging. HL 24h volume only $12.9M. No new Lighter unlock schedule or buyback news found. Odds 0.10 to 0.08."
+    },
+    {
+      "at": "2026-12-24T09:16:00Z",
+      "odds": 0.08,
+      "note": "09:10Z radar wake (range_break): LIT closed the 08Z bar at 2.4174 over the 24h high 2.3977; mark 2.409 (HL), 34% over the 1.80 line. Funding +11% APR at baseline, HL OI -0.6% over 24h: no hedging tell. The date is disputed: Tokenomist (via search, page answered 403) puts the cliff on Dec 27 and about 3.2M LIT a week after it, other trackers Dec 30. No Lighter primary source found. Odds unchanged."
     }
   ]
 }

@@ -4,7 +4,7 @@
   "status": "open",
   "horizon": "short",
   "outcome": "Coinbase's BTC custody wallet rotations (from Dec 16, target done around Jan 19) produce large on-chain transfers that the market reads as selling, and BTC trades lower into Dec 30.",
-  "odds": 0.07,
+  "odds": 0.05,
   "expectedBy": "2026-12-30",
   "assets": [
     {
@@ -509,6 +509,11 @@
       "at": "2026-12-24T08:05:00Z",
       "odds": 0.07,
       "note": "08:00Z wire_shock wake: the IOSCO headline (BigGo, 07:25Z) covers a push to migrate to post-quantum cryptography; press dated an IOSCO report with that message to Nov 19, and no primary source for a new December statement was found. Not a shock, and no Coinbase custody news in it. BTC 47,900 (HL), +0.4% since the headline's hour opened. No report found of Coinbase transfers read as selling. Odds unchanged."
+    },
+    {
+      "at": "2026-12-24T09:16:00Z",
+      "odds": 0.05,
+      "note": "09:10Z radar wake (range_break, wire_shock): CryptoBriefing (read through search only, the page answered 403) reports that 92% of Coinbase's BTC is already in quantum-resistant storage and every BTC cold wallet now uses single-use keys; search dates it Dec 21, not confirmed. If right, most of the rotation is done and was not read as selling: BTC 48,071 (HL), over the prior 24h high. The WhatsApp headline (09:03Z) repeats Meta's Dec 21 rollout: not a shock. Odds 0.07 to 0.05."
     }
   ]
 }
