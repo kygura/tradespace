@@ -13,7 +13,8 @@ import type { ChainDoc } from "../../src/chain/index.ts";
 import type { Points } from "../../src/chain/sources.ts";
 import { buildCatalog, ConjectureSchema, judge, restingUpkeep, roundStep, trailedStop, weekBars, type Catalog, type ConjectureTf } from "../../src/desk/conjecture.ts";
 import { resample } from "../../src/levels.ts";
-import type { Bar, Side } from "../../src/types.ts";
+import type { Side } from "../../src/desk/types.ts";
+import type { Bar } from "../../src/types.ts";
 import { flowAt } from "../../test/fixtures/flow.ts";
 
 const H = 3_600_000, D = 24 * H, FEE = 0.0014;

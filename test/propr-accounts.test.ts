@@ -220,19 +220,39 @@ describe("cancel and close with two active Propr accounts", () => {
     expect(msg).toMatch(/only stop/);
     expect(net.cancels()).toHaveLength(0);
   });
+
+  test("a stop goes only when the others cover the whole position, and a resting entry keeps its own", async () => {
+    const net = twoAccounts();
+    const sa = net.orders[A]!.find((o) => o.orderId === "SA")!;
+    const off = (id: string) => proprCancel(ctxOf(net), { symbol: "ETH", account: DA, order_id: id, dry_run: false });
+    const group = "g-rung";
+    net.orders[A]!.push({ ...sa, orderId: "RS", orderGroupId: group }, { ...net.orders[A]!.find((o) => o.orderId === "EA")!, orderId: "RE", base: "ETH", asset: "ETH", orderGroupId: group });
+    expect(await refusal(off("SA"))).toMatch(/only stop/); // the rung's stop is not cover for what is held
+    expect(await refusal(off("RS"))).toMatch(/still resting/);
+    net.orders[A]!.push({ ...sa, orderId: "HALF", quantity: String(Number(sa.quantity) / 2) });
+    expect(await refusal(off("SA"))).toMatch(/other stops cover/);
+    expect(net.cancels()).toHaveLength(0);
+    net.orders[A]!.push({ ...sa, orderId: "FULL" });
+    expect(((await off("SA")) as Row).status).toBe("cancelled");
+  });
 });
 
 describe("a cancel, a close and the sweep respect the account's mode", () => {
   const cancelA = (c: TradeCtx) => proprCancel(c, { symbol: "BTC", account: DA, dry_run: false });
   const closeA = (c: TradeCtx) => proprClose(c, { symbol: "ETH", account: DA, dry_run: false });
 
-  test("dry, or no mode stored: a live cancel and close are refused and nothing is sent; dry runs still answer", async () => {
+  test("dry, or no mode stored: a close is refused, and a cancel takes only this system's entries; dry runs still answer", async () => {
     for (const kv of [new MemoryKv(), kvWith({}), kvWith({ [DB]: "auto" })]) {
       const net = twoAccounts();
-      for (const run of [cancelA, closeA]) expect(await refusal(run(ctxOf(net, {}, {}, kv)))).toMatch(new RegExp(`${DA} is in dry mode`));
+      expect(await refusal(closeA(ctxOf(net, {}, {}, kv)))).toMatch(new RegExp(`${DA} is in dry mode`));
       expect(((await proprCancel(ctxOf(net, {}, {}, kv), { symbol: "BTC", account: DA })) as Row).status).toBe("dry_run");
       expect(((await proprClose(ctxOf(net, {}, {}, kv), { symbol: "ETH", account: DA })) as Row).status).toBe("dry_run");
       expect([net.cancels().length, net.orderPosts().length]).toEqual([0, 0]);
+      const byHand = { ...net.orders[A]!.find((o) => o.orderId === "EA")!, orderId: "HAND", intentId: "by-hand" };
+      net.orders[A]!.push(byHand);
+      for (const id of ["HAND", "SA"]) expect(await refusal(proprCancel(ctxOf(net, {}, {}, kv), { symbol: id === "SA" ? "ETH" : "BTC", account: DA, order_id: id, dry_run: false }))).toMatch(/dry mode|only stop/);
+      expect(((await cancelA(ctxOf(net, {}, {}, kv))) as Row).cancelled).toEqual(["EA"]);
+      expect(net.orders[A]!.find((o) => o.orderId === "HAND")!.status).toBe("open");
     }
   });
 
@@ -248,7 +268,7 @@ describe("a cancel, a close and the sweep respect the account's mode", () => {
     const net = twoAccounts();
     const kv = kvWith({ [DA]: "auto" });
     expect(((await closeA(ctxOf(net, {}, {}, kv))) as Row).status).toBe("closed");
-    expect(await refusal(proprCancel(ctxOf(net, {}, {}, kv), { symbol: "BTC", account: DB, dry_run: false }))).toMatch(new RegExp(`${DB} is in dry mode`));
+    expect(await refusal(proprClose(ctxOf(net, {}, {}, kv), { symbol: "ETH", account: DB, dry_run: false }))).toMatch(new RegExp(`${DB} is in dry mode`));
     expect(net.orders[B]!.find((o) => o.orderId === "EB")!.status).toBe("open");
   });
 
@@ -260,16 +280,14 @@ describe("a cancel, a close and the sweep respect the account's mode", () => {
       if (k === "desk:modes") throw new Error("store down");
       return read(k);
     }) as typeof kv.getVersioned;
-    for (const run of [cancelA, closeA]) expect(await refusal(run(ctxOf(net, {}, {}, kv)))).toMatch(/could not be read/);
+    expect(await refusal(closeA(ctxOf(net, {}, {}, kv)))).toMatch(/could not be read/);
     expect([net.cancels().length, net.orderPosts().length]).toEqual([0, 0]);
   });
 
-  test("the session-end sweep only reports on a dry account and still sweeps the live one", async () => {
+  test("the session-end sweep withdraws this system's entries on a dry account too", async () => {
     const net = twoAccounts();
     const r = (await sessionEndSweep(ctxOf(net, { SESSION_END: "09:00" }, {}, kvWith({ [DA]: "auto" })))) as Record<string, any>;
-    expect(r.accounts.map((a: Row) => [a.desk_account, a.status, a.cancelled])).toEqual([[DA, "swept", ["EA"]], [DB, "report_only", []]]);
-    expect(r.accounts[1].note ?? JSON.stringify(r.accounts[1])).toContain("dry mode");
-    expect(net.orders[B]!.find((o) => o.orderId === "EB")!.status).toBe("open");
+    expect(r.accounts.map((a: Row) => [a.desk_account, a.status, a.cancelled])).toEqual([[DA, "swept", ["EA"]], [DB, "swept", ["EB"]]]);
   });
 });
 

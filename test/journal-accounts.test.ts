@@ -4,8 +4,11 @@ import { createApp, type AppDeps } from "../src/journal/app.ts";
 import { computeRows, computeStats, gateCheck, type ProprLive, type Trade } from "../src/journal/engine.ts";
 import { ACCOUNT_DEFAULT } from "../src/journal/firms.ts";
 import { LIMITS_DEFAULT as G } from "../src/journal/limits.ts";
-import type { LivePosition, ProprRead, ProprReads } from "../src/journal/propr-sync.ts";
+import { readPropr, type LivePosition, type ProprRead, type ProprReads } from "../src/journal/propr-sync.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
+
+/** No network: the desk's account list is not what these tests read. */
+const noAccounts = () => ({ accounts: [], error: null });
 
 const A = "urn:prp-account:AAAA1111";
 const B = "urn:prp-account:BBBB2222";
@@ -28,7 +31,7 @@ function desk() {
     if (next instanceof Error) throw next;
     return next;
   }) as unknown as AppDeps["readProprFn"];
-  const app = createApp({ env: { PROPR_API_KEY: "k" }, journal, readRegimeFn: async (_e, n) => ({ at: n, m: null, error: "offline" }), waitMs: 2000, readProprFn });
+  const app = createApp({ env: { PROPR_API_KEY: "k" }, journal, deskAccounts: noAccounts, readRegimeFn: async (_e, n) => ({ at: n, m: null, error: "offline" }), waitMs: 2000, readProprFn });
   const sync = async (r: ProprReads | Error) => {
     next = r;
     const res = await app(new Request("https://j.example/api/propr/sync", { method: "POST", headers: { origin: "https://j.example" } }));
@@ -90,6 +93,26 @@ describe("the sync over several Propr accounts", () => {
     const [a, b] = await d.trades();
     expect([a!.status, a!.result_pct, b!.status]).toEqual(["closed", -0.5, "open"]);
     expect(st.propr.live.accountId).toBe(B);
+  });
+  test("when those fills cannot be read, the rows wait for a read that has them", async () => {
+    const d = desk();
+    await d.sync(reads([read(A, 10_000, [pos()]), read(B, 25_000)]));
+    await d.sync(reads([read(B, 25_000)], { gone: [{ accountId: A, fills: null }] }));
+    expect((await d.trades())[0]!.status).toBe("open");
+    await d.sync(reads([read(B, 25_000)], { gone: [{ accountId: A, fills: loss }] }));
+    expect([(await d.trades())[0]!.status, (await d.trades())[0]!.result_pct]).toEqual(["closed", -0.5]);
+  });
+  test("readPropr tells a failed read of them from an account Propr no longer serves", async () => {
+    for (const [status, want] of [[503, null], [404, []]] as const) {
+      const f = (async (u: string) => {
+        const p = new URL(u).pathname;
+        if (p.includes("/old/")) return Response.json({}, { status });
+        if (p.endsWith("/challenge-attempts")) return Response.json({ data: [{ accountId: "new", status: "active", initialBalance: 5_000 }] });
+        if (p.endsWith("/accounts/new")) return Response.json({ balance: 5_000 });
+        return Response.json({ data: [] });
+      }) as unknown as typeof fetch;
+      expect((await readPropr({ PROPR_API_KEY: "k" }, now(), undefined, f, null, ["old"])).gone).toEqual([{ accountId: "old", fills: want as never }]);
+    }
   });
 });
 

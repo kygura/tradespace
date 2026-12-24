@@ -531,6 +531,7 @@ export function wakeKit(d: Pick<Desk, "cfg" | "dir" | "ctx">): WakeKit {
 }
 
 async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed: Set<string>, inbox: InboxDeps | null = null, frames: FramesCache = { text: "", due: [] }, conj: ConjectureDeps | null = null, client: GuardClient | null = null): Promise<Trigger[]> {
+  let pollFailed = false;
   for (;;) {
     await nap(h, d.cfg.pollSec * 1000);
     try {
@@ -556,7 +557,7 @@ async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed
       }
       if (conj) for (const l of await runConjectures(conj, mids).catch((e) => [`conjecture pass failed: ${(e as Error).message}`])) d.ctx.journal(l);
       // Entries that outlived their plan are pulled (src/engine/expiry.ts).
-      if (d.kv && !d.inspect && client) for (const l of await sweepExpired({ kv: d.kv, env: d.env, client, now: d.ctx.now() }).catch((e) => [`expiry sweep failed: ${scrub((e as Error).message)}`])) d.ctx.journal(l);
+      if (d.kv && !d.inspect && client) for (const l of await sweepExpired({ kv: d.kv, env: d.env, client, now: d.ctx.now(), accounts: d.accounts }).catch((e) => [`expiry sweep failed: ${scrub((e as Error).message)}`])) d.ctx.journal(l);
       // The trade record: read and graded on its own clock. It feeds nothing back into this loop.
       if (d.kv && !d.inspect && d.ctx.now() - casesReadAt >= casesEveryMs(d.env)) {
         casesReadAt = d.ctx.now();
@@ -583,10 +584,14 @@ async function waitForWake(d: Desk, h: DeskHooks, wk: WakeKit, last: Snap, armed
       w.extra.push(...(wk.pending.splice(0) as never[]));
       const t = wakeTriggers({ cfg: d.cfg, last, cur, atr, accounts: d.accounts, states, radar, seen: d.spend.state.seen, armed, lastReviewAt: d.spend.state.lastReviewAt, thesisDue: frames.due, quiet: w.quiet, extra: w.extra });
       const g = gateTriggers(t, { quiet: w.quiet, held, gate: wk.gate, now: cur.at, tuning });
+      // A good poll ends a run of failed ones, so three far apart never read as three in a row.
+      if (pollFailed) h.ok?.();
+      pollFailed = false;
       h.beat?.();
       if (g.length) return g;
     } catch (e) {
       console.error("poll failed:", (e as Error).message);
+      pollFailed = true;
       h.fail?.(e);
     }
   }

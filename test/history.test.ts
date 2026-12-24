@@ -252,6 +252,9 @@ describe("the daily document snapshot and its restore", () => {
     await kv.setIfVersion("thesis:index", 0, { subjects: { "asset:ETH": ["th1"] } });
     await kv.setIfVersion("thesis:s:asset:ETH", 0, { subject: "asset:ETH", theses: [] });
     await kv.setIfVersion("signals:verdicts", 0, { items: [], updatedAt: null });
+    await kv.set("agent:journal", [{ id: "je_1", kind: "lesson" }]);
+    await kv.set("goal:chat:g1", [{ role: "user", text: "x" }]);
+    await kv.set("server:file:desk/breakevens.json", { at: 1, text: "{}" });
     return kv;
   }
 
@@ -272,11 +275,11 @@ describe("the daily document snapshot and its restore", () => {
     const kv = await seeded();
     const logs: string[] = [];
     const keys = await snapshotDocs(h, kv, NOW, (m) => logs.push(m));
-    expect(keys!.sort()).toEqual(["desk:frame:htf", "desk:inbox", "desk:setups", "goal:d:g1", "goal:index", "guard:propr", "journal", "journal:meta", "signals:verdicts", "thesis:index", "thesis:s:asset:ETH"]);
-    expect(logs).toEqual(["history: daily snapshot of 11 store document(s)"]);
+    expect(keys!.sort()).toEqual(["agent:journal", "desk:frame:htf", "desk:inbox", "desk:setups", "goal:chat:g1", "goal:d:g1", "goal:index", "guard:propr", "journal", "journal:meta", "server:file:desk/breakevens.json", "signals:verdicts", "thesis:index", "thesis:s:asset:ETH"]);
+    expect(logs).toEqual(["history: daily snapshot of 14 store document(s)"]);
     expect(await snapshotDocs(h, kv, NOW + 13 * 3_600_000)).toBeNull(); // 23:00 the same UTC day
     expect(t.db.query("SELECT COUNT(DISTINCT at_ms) AS n FROM docs").get()).toEqual({ n: 1 });
-    expect((await snapshotDocs(h, kv, NOW + 14 * 3_600_000))!.length).toBe(11); // 00:00 the next day
+    expect((await snapshotDocs(h, kv, NOW + 14 * 3_600_000))!.length).toBe(14); // 00:00 the next day
     expect(t.db.query("SELECT COUNT(DISTINCT at_ms) AS n FROM docs").get()).toEqual({ n: 2 });
     expect(await snapshotDocs(new OffHistory(), kv, NOW)).toBeNull();
   });

@@ -59,6 +59,14 @@ last tick, the next slot), `lastError`, `errors`, `restarts`, and the lease's ho
 whose last three or more ticks all failed; that alone stays 200, since a restart cures no venue outage. A hung tick cannot be killed
 from inside the process (a promise can't be stopped): it shows as stale; restart the service.
 
+The owner is told once when a loop goes down (three failed ticks in a row, one failed scan or goals job, two failed
+session-end sweeps, three crashes in a row, or no beat for its `staleSec`) and once when it works again: a `server_loop`
+item on the signal queue. When the watch is the loop that is down, or the queue cannot be written, the server wakes the
+routine itself (`CLAUDE_ROUTINE_TOKEN`). A process that is gone altogether tells nobody: watch `/healthz` from outside.
+
+A scheduled loop keeps its last slot in the store (`server:slot:<loop>`). The newest slot that passed while the server
+was down, or whose run a restart cut off, is run at the next start.
+
 ## The desk's owner commands from the phone
 
 The same commands as `bun run desk <cmd>`, behind `APP_PASSWORD`: the web page's session cookie, or Basic auth with
@@ -91,9 +99,9 @@ not on this server. With no `APP_PASSWORD` there is no owner and every command i
 |---|---|
 | Journal, theses, goals, signal queue, the scan's repeat state and lock, agent keys and audit, setups, the novelty state | the store: SQLite at `KV_SQLITE` (`/data/kv/store.db` on Ample) |
 | The desk's ledger (one per account) | `DESK_STATE_DIR/<id>.json` (`/data/desk`) |
-| The desk's `spend.json`, `THESIS.md`, `journal.md`; the watch's `watch.json`, `novelty.json` | on disk in `DESK_STATE_DIR` and `RADAR_STATE_DIR` (`/data/watch`). Nothing is mirrored: the store is on the same disk (the mirror runs only with a remote Redis store) |
+| The desk's `spend.json`, `THESIS.md`, `journal.md`, `breakevens.json`, `chases.json`; the watch's `watch.json`, `novelty.json` | on disk in `DESK_STATE_DIR` and `RADAR_STATE_DIR` (`/data/watch`). The desk's files are copied to the store once an hour, so the daily off-server snapshot has them; the watch's are copied only to a remote Redis store |
 | The stop map, sector rows, setup grades | their own SQLite files on the volume (`STOPS_DB`, `SECTORS_DB`, `SETUP_GRADES_DB`) |
-| The off-server history and backup | Turso (`TURSO_*`, below), the one copy kept off the box: 90 days of verdicts and signals and a daily snapshot of the key store documents |
+| The off-server history and backup | Turso (`TURSO_*`, below), the one copy kept off the box: 90 days of verdicts and signals and a daily snapshot of the key store documents: the trade journal, the agent journal (lessons, notes, reviews), the guard, the desk's ledgers and files, setups, goals, theses, research |
 
 Without `KV_SQLITE` (or the old Upstash pair, which `KV_SQLITE` overrides) a local run keeps everything in files
 (`JOURNAL_DATA`, default `data/journal.json`, and `state/`).

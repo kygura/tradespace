@@ -2,7 +2,7 @@
 // (account, positions, orders, trades, leverage limits) and never places, changes or cancels anything.
 import { estimateDayStart, firmLeverage } from "../exec/execute.ts";
 import { DEFAULT_EXEC } from "../exec/config.ts";
-import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, scrub, proprFigures } from "../exec/propr.ts";
+import { OPEN_ORDER_STATUSES, ProprClient, ProprError, proprBaseUrl, scrub, proprFigures } from "../exec/propr.ts";
 import { reduces } from "../exec/match.ts";
 import type { Fetch } from "../http.ts";
 import type { GateStamp, ProprLive, Trade } from "./engine.ts";
@@ -65,8 +65,12 @@ export function toLivePositions(pos: Array<Record<string, unknown>>, orders: Arr
 }
 
 export type ProprRead = { live: ProprLive; positions: LivePosition[]; fills: Array<Record<string, unknown>> };
-/** Every active Propr account, the primary one first. `gone`: accounts asked about that are no longer active. */
-export type ProprReads = { accounts: ProprRead[]; errors: Array<{ accountId: string; error: string }>; gone: Array<{ accountId: string; fills: Array<Record<string, unknown>> }> };
+/** Every active Propr account, the primary one first. `gone`: accounts asked about that are no longer active; `fills` null when
+ * they could not be read (their rows wait for the next read). */
+export type ProprReads = { accounts: ProprRead[]; errors: Array<{ accountId: string; error: string }>; gone: Array<{ accountId: string; fills: Array<Record<string, unknown>> | null }> };
+
+/** An account Propr no longer serves has no fills to give; any other failure is not an answer. */
+const notGiven = (e: unknown): [] | null => (e instanceof ProprError && [403, 404, 410].includes(e.status) ? [] : null);
 
 /** Reads every active Propr account. One that cannot be read is an error of its own; it throws only when none could be.
  * `since` bounds the trades read (see fillsSince); without it every page is walked. `prefer` is the primary account: it
@@ -100,7 +104,7 @@ export async function readPropr(env: Record<string, string | undefined>, now: nu
   );
   const accounts = read.filter((r): r is ProprRead => r != null);
   if (!accounts.length) throw new Error(errors[0]!.error);
-  const gone = await Promise.all([...new Set(owners)].filter((id) => !ids.has(id)).map(async (accountId) => ({ accountId, fills: await client.trades(accountId, since).catch(() => []) })));
+  const gone = await Promise.all([...new Set(owners)].filter((id) => !ids.has(id)).map(async (accountId) => ({ accountId, fills: await client.trades(accountId, since).catch(notGiven) })));
   return { accounts, errors, gone };
 }
 

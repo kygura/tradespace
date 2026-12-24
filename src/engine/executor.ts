@@ -29,7 +29,7 @@ import { PROPOSAL_MAX_MS, ProposalStore } from "../exec/approvals.ts";
 import type { ProprClient } from "../exec/propr.ts";
 import { scrub } from "../exec/propr.ts";
 import { OPEN_ORDER_STATUSES } from "../exec/propr.ts";
-import { submitOrders, submitReduce } from "../orders/send.ts";
+import { SendUnsure, submitOrders, submitReduce } from "../orders/send.ts";
 import { switchesFromEnv } from "../orders/state.ts";
 import type { Kv } from "../journal/store.ts";
 import type { DeskAccount, Ticket } from "../desk/types.ts";
@@ -40,7 +40,7 @@ import type { AccountMode, AcceptedDecision, Decision, Intent } from "./types.ts
 import { idBucket } from "../exec/ulid.ts";
 import type { Redecide } from "./redecide.ts";
 import { noteSent } from "./sent.ts";
-import { noteResting, restUntilOf } from "./expiry.ts";
+import { noteResting, restUntilOf, UNSURE_WATCH_MS } from "./expiry.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -86,6 +86,8 @@ export interface ExecResult {
   /** Set when an entry went in and its stop was refused (`undo` says what was done about it). */
   stopRefused?: boolean;
   undo?: Undo;
+  /** A send got no clear answer: its entry may be at Propr. It is withdrawn as soon as it shows (src/engine/expiry.ts). */
+  unsure?: boolean;
   /** The decision this result is about: the one that was sent, or, refused inside the lock, the fresh one that now fails.
    * Not kept in the engine log. */
   decision?: Decision;
@@ -209,7 +211,7 @@ export async function executeDecision(d0: AcceptedDecision, ctx: ExecCtx): Promi
     const { decision: _kept, ...logged } = out;
     await appendLog(ctx.kv, logged);
     // What went out is remembered, so a later decision on a stale snapshot of this account counts it.
-    if (out.status === "placed" || out.status === "ticketed" || (out.orderIds?.length && !(out.undo?.ok))) noteSent(ctx.kv, cur.d.accountId, { at: now, coin: cur.d.coin, side: cur.d.side, riskUsd: cur.d.riskUsd, marginUsd: cur.d.notionalUsd / Math.max(1, cur.d.setLeverage || cur.d.leverage || 1) });
+    if (out.status === "placed" || out.status === "ticketed" || out.unsure || (out.orderIds?.length && !(out.undo?.ok))) noteSent(ctx.kv, cur.d.accountId, { at: now, coin: cur.d.coin, side: cur.d.side, riskUsd: cur.d.riskUsd, marginUsd: cur.d.notionalUsd / Math.max(1, cur.d.setLeverage || cur.d.leverage || 1) });
     return out;
   };
   const modeNow = async () => (approved ? "auto" : capMode(modeOf(await readModes(ctx.kv), cur.d.accountId), ctx.maxMode)) as AccountMode;
@@ -335,13 +337,23 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
         const reasons: string[] = [];
         let working = 0;
         let stopRefused = false;
+        let unsure = false;
         let undo: Undo | undefined;
         for (const [i, req] of reqs.entries()) {
           let sent: Awaited<ReturnType<typeof submitOrders>>;
           try {
             sent = await submitOrders(client, pid, req);
           } catch (e) {
-            reasons.push(`leg ${i + 1} not sent (${msg(e)})`);
+            if (e instanceof SendUnsure) {
+              unsure = true;
+              let watched = "it is withdrawn if it shows up";
+              try {
+                await noteResting(ctx.kv, { accountId: d.accountId, proprId: pid, coin: d.coin, side: d.side, at: now, until: now, ids: [req.orders[0]!.intentId], watchUntil: Math.max(now, Date.now()) + UNSURE_WATCH_MS });
+              } catch (err) {
+                watched = `it could NOT be recorded for withdrawal (${msg(err)}): check ${d.coin} at Propr`;
+              }
+              reasons.push(`leg ${i + 1} not confirmed (${msg(e)}); ${watched}`);
+            } else reasons.push(`leg ${i + 1} not sent (${msg(e)})`);
             if (i === 0) break;
             continue;
           }
@@ -374,12 +386,14 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
         if (stopRefused) {
           const head = undo?.ok ? `ENGINE STOP REFUSED on ${ctx.account.label}: the entry was undone, nothing is left unprotected` : `ENGINE STOP REFUSED on ${ctx.account.label}: THE UNDO FAILED, ${d.coin} MAY BE OPEN OR RESTING WITHOUT A STOP`;
           await note(ctx.kv, [deskItem({ id: `engine-stop-refused-${d.accountId}-${d.coin}-${now}`, kind: "order_failed", severity: "high", coin: d.coin, at, text: `${head}: ${sentence(d)}. ${reasons.join(" ")}`, detail: { kind: "engine_stop_refused", accountId: d.accountId, rows, reasons, undo } })], now);
+        } else if (unsure) {
+          await note(ctx.kv, [deskItem({ id: `engine-unsure-${d.accountId}-${d.coin}-${now}`, kind: "order_failed", severity: "high", coin: d.coin, at, text: `Engine ${ctx.account.label} ${status === "placed" ? "SENT IN PART" : "NOT CONFIRMED"} ${sentence(d)}: ${reasons.join("; ")}`, detail: { kind: "engine_unsure", accountId: d.accountId, rows, reasons } })], now);
         } else if (status === "placed") {
           await note(ctx.kv, [deskItem({ id: `engine-placed-${d.accountId}-${d.coin}-${now}`, kind: "order_placed", severity: "medium", coin: d.coin, at, text: `Engine ${ctx.account.label} SENT ${sentence(d)}${cur.stale != null ? ` (decided on a snapshot ${Math.round(cur.stale / 1000)}s old: the fresh read failed)` : ""}`, detail: { engine: true, accountId: d.accountId, rows } })], now);
         } else {
           await note(ctx.kv, [deskItem({ id: `engine-failed-${d.accountId}-${d.coin}-${now}`, kind: "order_failed", severity: "high", coin: d.coin, at, text: `Engine ${ctx.account.label} FAILED ${sentence(d)}${cur.stale != null ? ` (decided on a snapshot ${Math.round(cur.stale / 1000)}s old)` : ""}: ${reasons.join("; ")}`, detail: { engine: true, accountId: d.accountId, rows, reasons } })], now);
         }
-        return finish({ status, mode, reasons, rows, orderIds, ...(stopRefused ? { stopRefused: true, ...(undo ? { undo } : {}) } : {}) });
+        return finish({ status, mode, reasons, rows, orderIds, ...(unsure ? { unsure: true } : {}), ...(stopRefused ? { stopRefused: true, ...(undo ? { undo } : {}) } : {}) });
       },
       { kv: ctx.kv, accountId: pid, ...ctx.lock },
     );

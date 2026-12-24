@@ -17,6 +17,7 @@
     "src",
     "test",
     "api",
+    "backtest",
     "web/src/lib/*.test.ts"
   ]
 }

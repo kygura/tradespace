@@ -11,7 +11,7 @@ Three variables decide whether anything reaches a prop firm. On the Ample server
 
 | Variable | Values | What it does |
 |---|---|---|
-| `TRADING_ENABLED` | `true` / `false` (unset = `false`) | The one live switch for every path: the desk, the agent API and MCP, the engine's entries from every caller, the session-end sweep. `true`: orders, cancels and closes may go to Propr (with `PROPR_API_KEY`; every active account it lists is traded by its own id), each only as far as its mode allows: dry sends nothing, not even a cancel or a close; approve lets the system withdraw orders; auto sends all three. `false`: everything is a dry run, setups go to the setups log only, nothing is sent and resting orders are never touched. Replaces `PROPR_LIVE` and `DESK_DRY`, which are no longer read. |
+| `TRADING_ENABLED` | `true` / `false` (unset = `false`) | The one live switch for every path: the desk, the agent API and MCP, the engine's entries from every caller, the session-end sweep. `true`: orders, cancels and closes may go to Propr (with `PROPR_API_KEY`; every active account it lists is traded by its own id), each only as far as its mode allows: dry sends no order and no close, and only withdraws resting entries this system placed (switching an account to dry withdraws them all); approve lets the system withdraw orders; auto sends all three. `false`: everything is a dry run, setups go to the setups log only, nothing is sent and resting orders are never touched. Replaces `PROPR_LIVE` and `DESK_DRY`, which are no longer read. |
 | `PROPR_GUARD` | `dry` (default) / `live` / `off` | The account guard (`src/guard/propr-guard.ts`): checks each Propr account against his limits every minute. `dry` records what it would close, `live` closes trades that break them (reduce-only) and makes the engine apply the same limits before it opens one, `off` stops it. Independent of `TRADING_ENABLED`. |
 | `PROPR_KILL` | `true` / unset | Emergency stop (the desk's pause sets it too): refuses every new entry, dry runs included. With `TRADING_ENABLED=true` cancels and closes still go out on an account in auto mode, so a halt never traps a position. |
 
@@ -73,7 +73,7 @@ A venue that fails (Binance and Bybit refuse US IPs, for one) is listed in the r
 ## Run it
 
 ```bash
-bun install          # dev types only; the scanner has no runtime dependencies
+bun install
 bun run scan         # table + ideas; writes out/latest.json and a timestamped copy
 bun run scan --json  # the report as JSON
 bun run scan --coins BTC,ETH,HYPE
@@ -104,8 +104,8 @@ The radar watch is an always-on loop (the `watch` loop of `bun run server` on Am
 Five ways, cheapest first:
 
 1. **The Claude routine** that already runs at 9:13, 13:13, 17:13 and 21:13 (Canary time) can run this scan and post what it finds.
-2. **Your own machine**: cron `13 */6 * * * cd perp-radar && bun run scan --routine` (with the desk's KV variables set).
-3. **The desk's server on Vercel** (on): `vercel.json`, `schedules.scan`, calls `GET /api/cron/scan` eight times a day: every 2 hours overnight (01:05, 03:05, 05:05, 07:05 UTC) and every 4 hours by day (09:05, 13:05, 17:05, 21:05 UTC), the same run as `--publish --routine`; the scan places no order. Setup and variables: `docs/routine.md`, "On the desk server (Vercel)".
+2. **Your own machine**: cron `13 */6 * * * cd perp-radar && bun run scan --routine` (with the desk's store set).
+3. **The server** (on): the `scan` loop of `bun run server` on Ample (`docs/server.md`), eight times a day: every 2 hours overnight (01:05, 03:05, 05:05, 07:05 UTC) and every 4 hours by day (09:05, 13:05, 17:05, 21:05 UTC), the same run as `--publish --routine`; the scan places no order. A slot missed by a restart is run when the server is back.
 4. **GitHub Actions** (by hand only): `.github/workflows/scan.yml` has no schedule; start it with Run workflow. The run's table is in its summary and its JSON in its artifact. It keeps its own repeat state, so a hand run can repeat an alert the server already sent.
 5. **A server (optional)**: `src/scheduler.ts` in a small container, same eight UTC slots. See the next section.
 
@@ -113,16 +113,16 @@ Schedule the scan in one place only. Each of these keeps its own repeat state (t
 
 ## Scan on the Hetzner box (Coolify), optional
 
-Vercel runs the scan today. Deploy this only if you move the scan off Vercel, and then remove `schedules.scan` from `vercel.json` in the same change.
+The server's `scan` loop runs the scan today. Deploy this only in its place, and take `scan` out of `SERVER_LOOPS` in the same change. Its results reach the desk only through a store both can open.
 
-`bun run scheduler` stays up and runs `bun run src/cli.ts --publish --routine` at the same eight UTC slots as Vercel (01:05, 03:05, 05:05, 07:05, 09:05, 13:05, 17:05, 21:05), the same run as the Actions workflow: state in `state/`, the Today feed and the signal queue to Upstash. Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
+`bun run scheduler` stays up and runs `bun run src/cli.ts --publish --routine` at the same eight UTC slots as the server (01:05, 03:05, 05:05, 07:05, 09:05, 13:05, 17:05, 21:05), the same run as the Actions workflow: state in `state/`, the Today feed and the signal queue to the store the box is given. Runs never overlap and are stopped after 5 minutes. It uses next to nothing between runs, so it fits on a small box next to other services.
 
 In Coolify:
 
 1. **New resource → Private repository (GitHub App)**, repo `kygura/perp-radar`, branch `main`, build pack **Dockerfile**, Dockerfile location `/deploy/scan.Dockerfile`, base directory `/`.
 2. No domain and no port: it serves nothing. Turn Coolify's HTTP health check off; the image has its own (the scheduler's heartbeat in `state/scheduler.json`).
 3. **Persistent storage**: a volume mounted at `/app/state`, so cooldowns and seen ideas survive redeploys.
-4. **Environment variables**: copy them from the repo's Actions secrets and variables. `KV_REST_API_URL` and `KV_REST_API_TOKEN` (the Today feed and the signal queue), `CYCLE` and `BGEOMETRICS_TOKEN` (both optional, see Cycle overlay below), `ROUTINE_MIN_SCORE` (optional, see docs/routine.md), and `PROPR_API_KEY`.
+4. **Environment variables**: copy them from the repo's Actions secrets and variables. `KV_REST_API_URL` and `KV_REST_API_TOKEN` (a shared remote store for the Today feed and the signal queue; the server itself uses `KV_SQLITE`), `CYCLE` and `BGEOMETRICS_TOKEN` (both optional, see Cycle overlay below), `ROUTINE_MIN_SCORE` (optional, see docs/routine.md), and `PROPR_API_KEY`.
 5. For the first deploy add `SCAN_ON_START=1` to see a run at once in the logs (`scan: exit 0`), then remove it.
 
 Optional: `SCAN_TIMES` (UTC, comma-separated, default `01:05,03:05,05:05,07:05,09:05,13:05,17:05,21:05`), `SCAN_ARGS` (default `--publish --routine`), `SCAN_TIMEOUT_SECONDS` (300), `SCAN_KEEP_REPORTS` (timestamped files kept in `out/`, 56).
@@ -226,7 +226,7 @@ screen still loads. What the desk covers:
   Hyperliquid coin can be added and is kept in the browser), the selected coin's price chart with a funding strip, the
   last 24 hours of scan ideas (one per coin, side and setup, newest kept) with the ladder the executor would build for
   each and whether it would take it, drawn on the chart when selected, and the auto-trader settings. "Gate it" puts an idea in
-  the journal's form and runs the gate. It reads only what the scan stored (see Trading Desk feed below): one Redis read
+  the journal's form and runs the gate. It reads only what the scan stored (see Trading Desk feed below): one store read
   when the tab opens or on Refresh, nothing in the background.
 - **Journal:** the gate, open and planned trades as cards with their price chart and entry, stop and target lines,
   closed trades and the gate log, as below.
@@ -363,7 +363,7 @@ budget: [Outpost](https://github.com/kygura/outpost) (self-hosted, same tools), 
 
 ## Agent API (journal and Propr execution)
 
-One API for agents, served by the same Vercel function: REST under `/api/v1/*` and an MCP server (Streamable HTTP,
+One API for agents, served by the same server (Vercel forwards `/api/*` to it): REST under `/api/v1/*` and an MCP server (Streamable HTTP,
 stateless, JSON responses) at `/api/mcp`. Both call the same tools (`src/agent/tools.ts`), which hand off to
 `src/core/`: `journal.ts` (entries, duplicate check, search), `editor.ts` (the edit pass), `propr.ts` (Propr through the
 repo's client) and `risk.ts` (the guards, pure functions).
@@ -379,7 +379,7 @@ bun run agent key list | revoke <id>
 bun run agent audit 20
 ```
 
-Against production, run them with the Redis env (`vercel env pull`). In Claude, add the MCP server
+They act on the store the environment names, so run them on the server for production. In Claude, add the MCP server
 `https://<your deployment>/api/mcp` with the header `Authorization: Bearer tsk_...`.
 
 | Variable | What it sets |
@@ -511,7 +511,7 @@ replay the same branch from every week of its history to show how much the start
   what was put in, the share at or above `targetUsd`, and the share that ran out (withdrawals). The Simulate page draws
   it as a fan (p10–p90 and p25–p75 bands, median) with those odds.
 - **Config** (`src/branches/config.ts`): the same shape and limits as hypertrade's `BranchConfigSchema`, checked by
-  hand (this package has no runtime dependencies), so a branch exported from hypertrade loads here as it is.
+  hand, so a branch exported from hypertrade loads here as it is.
 - **Candles** (`src/branches/candles.ts`): Hyperliquid daily bars, then Binance spot `<COIN>USDT` from
   `data-api.binance.vision` below a coin's Hyperliquid history (kPEPE-style coins scaled by 1000). The replay card says
   where Binance filled in. Completed days are kept per coin in the desk's store (`cachedCandles`), so a later run only
@@ -519,12 +519,11 @@ replay the same branch from every week of its history to show how much the start
   0.4 s instead of 3 s for four coins back to 2017). Today's bar is still forming, so it is fetched each time and never
   kept; a start earlier than what is kept refetches that coin's whole range; a store that fails falls back to fetching.
   One request reads each coin from the store once, however many paths it runs.
-- **Storage**: the desk's own store (Redis on Vercel, `data/` locally): `branches` for the list, `branch-result-<id>`
+- **Storage**: the desk's own store (SQLite on the server, `data/` locally): `branches` for the list, `branch-result-<id>`
   for each branch's last run, `candles:1d:<COIN>` for each coin's completed daily bars (`[ts, close, low, high]`).
-  Editing a branch's config drops its last run. Candle cost on Upstash's free plan (250 MB, 500K commands and 10 GB
-  of bandwidth a month): about 120 KB per coin with history back to 2017 (25 KB for a coin listed in 2024), one read
-  per coin per question and at most one write per coin per day. Bandwidth is the limit to watch: a question over four
-  long-history coins reads about 400 KB, so even 30 such questions a day is under 0.4 GB a month.
+  Editing a branch's config drops its last run. Candles take about 120 KB per coin with
+  history back to 2017 (25 KB for a coin listed in 2024): one read per coin per question, at most one write per coin per
+  day.
 - **API** (same session and same-origin rule as the rest of the desk): `GET/POST /api/branches`,
   `GET/PUT/DELETE /api/branches/:id`, `POST /api/branches/:id/run`. A coin with no candles on either venue is a 422
   naming it.
@@ -540,7 +539,7 @@ replay the same branch from every week of its history to show how much the start
   question; 503 without `ANTHROPIC_API_KEY`, 502 when the Claude call fails. Model: `RESEARCH_MODEL`, as research.
   Nothing is saved unless he presses SAVE AS BRANCH on a path. The thread lives in his browser only.
 
-Different from hypertrade by design: the candle cache keeps completed daily bars per coin in the desk's Redis, filled
+Different from hypertrade by design: the candle cache keeps completed daily bars per coin in the desk's own store, filled
 when a run asks for them, instead of hypertrade's Postgres candle tables (every timeframe, kept warm by a cron backfill).
 
 ## Trading Desk feed
@@ -549,15 +548,12 @@ The Trading Desk page opens on **Today**: every idea of today's runs with the la
 
 The page retunes or pauses the engine's profile, and retuning goes both ways: its values replace the repo variables whether they are tighter or looser. Inside the fixed ranges (`src/feed.ts`, the same ones the repo variables are clamped to) it can raise leverage from the default 3x up to 10x, risk per trade from 0.5% up to 1% as well as lower them. What it cannot do: it never sees or sets `TRADING_ENABLED` or `PROPR_API_KEY`, and its pause can turn the kill switch on, never off.
 
-The engine reads them from the desk's own store, the one the page saves to and the agent API reads: Redis at `KV_REST_API_URL` on whatever host it is, or the journal's files (`JOURNAL_DATA`) on a box without Redis, so the desk, the agent API and the approval must see the same variables or files. With a file store, a Supabase page's row is read too, under the desk's values, and a pause on either one pauses.
+The engine reads them from the desk's own store, the one the page saves to and the agent API reads: the SQLite file at `KV_SQLITE` on the server, or the journal's files (`JOURNAL_DATA`) on a local run, so the desk, the agent API and the approval must see the same variables or files. With a file store, a Supabase page's row is read too, under the desk's values, and a pause on either one pauses.
 
 If settings are kept on the desk but cannot be read at the start of a run (the store is down or answers with an error, or what is saved is not the settings object the desk writes), no new entry is sent: on the repo variables alone the pause and every tightened value would be lost. The scan, the feed and the idea alerts go ahead; the engine refuses every entry with the reason. Nothing saved yet is not a failure: the repo variables apply. The settings are read on every engine run.
 
-The scan sends each run to the desk's Redis feed when it is set:
-
-- **Upstash Redis (the web app):** repo variable `KV_REST_API_URL` (`https://<name>.upstash.io`; nothing else is
-  accepted) and repo secret `KV_REST_API_TOKEN`, the same values as the Vercel project's Upstash store. The last 28 runs
-  are kept (`perp-radar:feed:runs`), and the settings saved on the Today tab (`perp-radar:desk:settings`) are read first.
+The server's scan writes each run to the desk's own store. The last 28 runs are kept (`feed:runs`), and the settings
+saved on the Today tab (`desk:settings`) are read first.
 
 Each run then logs `Trading Desk feed: sent`.
 

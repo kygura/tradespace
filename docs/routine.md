@@ -18,6 +18,7 @@ routine's summary is the phone push. A quiet market queues nothing and costs no 
 | `order_failed` | high | Propr refused an order |
 | `order_placed` | medium | A live order went out |
 | `executor_halted` | high | The executor stopped before looking at ideas (account unreadable, no price), or was due and did not run (desk settings unreadable, an error); one item a UTC day per reason |
+| `server_loop` | high, medium | A loop of the server went down (high), or works again (medium) |
 | `scan_unsaved` | medium | The store refused the scan's state, so the next run can repeat its alerts |
 
 Agent ladders proposed through the agent API (`src/core/propr.ts`) queue the same `order_proposed` item, and the
@@ -28,8 +29,8 @@ Each item has the queue's shape (`{id, ts, severity, coin, kind, text, blocked, 
 holding what its writer knew (the idea, its features and the regime; the decision; the thesis and its claims). Every
 writer appends with the queue's own compare-and-set (`appendItems`), and the watch sees the write on its next tick's
 version check: a high item wakes the routine within one tick (5 minutes) once `RADAR_WAKE_MIN_GAP_MIN` has passed
-since the last wake, quiet hours included. `thesis_break`, `order_proposed`, `order_failed` and `executor_halted`
-bypass the gap: at most one such wake per 10 minutes, and an unacked one backs off like any item.
+since the last wake, quiet hours included. `thesis_break`, `order_proposed`, `order_failed`, `executor_halted`
+and `server_loop` bypass the gap: at most one such wake per 10 minutes, and an unacked one backs off like any item.
 
 ## The desk's Ask button
 

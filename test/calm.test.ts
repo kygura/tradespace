@@ -6,6 +6,9 @@ import { computeRows, type Row, type Trade } from "../src/journal/engine.ts";
 import { LIMITS_DEFAULT, cleanLimits, rulesText } from "../src/journal/limits.ts";
 import { COOLDOWN_KEY, applyStops, cooldownView, emptyCooldown, nextReset, recordStopOuts } from "../src/journal/cooldown.ts";
 
+/** No network: the desk's account list is not what these tests read. */
+const noAccounts = () => ({ accounts: [], error: null });
+
 const NOW = Date.UTC(2026, 10, 16, 12, 0);
 const HOUR = 3_600_000;
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -13,7 +16,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const regime = async (_env: Record<string, string | undefined>, now: number) => ({ at: now, m: null, error: "offline in tests" });
 const make = (kv = new MemoryKv(), extra: Partial<AppDeps> = {}) => {
   const journal = new Journal(kv);
-  return { kv, journal, app: createApp({ env: {}, journal, readRegimeFn: regime, waitMs: 2000, ...extra }) };
+  return { kv, journal, app: createApp({ env: {}, journal, deskAccounts: noAccounts, readRegimeFn: regime, waitMs: 2000, ...extra }) };
 };
 const req = (path: string, method = "GET", body?: unknown) => new Request("https://j.example" + path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
 
@@ -292,7 +295,7 @@ describe("cooldown", () => {
     const readProprFn = (async () => ({ accounts: [{ live, positions: [], fills }], errors: [], gone: [] })) as unknown as AppDeps["readProprFn"];
     const kv = new MemoryKv();
     const journal = new Journal(kv);
-    const app = createApp({ env: { PROPR_API_KEY: "k" }, journal, readRegimeFn: regime, readProprFn, waitMs: 2000 });
+    const app = createApp({ env: { PROPR_API_KEY: "k" }, journal, deskAccounts: noAccounts, readRegimeFn: regime, readProprFn, waitMs: 2000 });
     await journal.update((d) => void d.trades.push(trade({ id: "p1", propr_key: "pos1", source: "propr" })));
     const st = await (await app(req("/api/propr/sync", "POST"))).json();
     expect(st.state.cooldown.coins).toEqual([{ pair: "ETH", until: iso(NOW - 60_000 + 4 * HOUR), tradeId: "p1" }]);

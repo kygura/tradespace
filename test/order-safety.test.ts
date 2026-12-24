@@ -2,16 +2,18 @@
 // limit past its plan's expiry, a decision taken on an old account read. No network.
 import { describe, expect, test } from "bun:test";
 import { runIntent } from "../src/engine/run.ts";
-import { expireNow, RESTING_KEY, sweepExpired, type RestingEntry } from "../src/engine/expiry.ts";
+import { askWithdraw, expireNow, RESTING_KEY, sweepExpired, UNSURE_WATCH_MS, WITHDRAW_KEY, type RestingEntry } from "../src/engine/expiry.ts";
 import { STALE_MAX_MS, tooStale } from "../src/engine/fresh.ts";
 import { setMode } from "../src/engine/modes.ts";
-import { A, BTC, LIVE, NOW, PA, setup } from "../src/engine/venue.fixture.ts";
-import type { ProprClient } from "../src/exec/propr.ts";
+import { A, acct, BTC, LIVE, NOW, PA, setup } from "../src/engine/venue.fixture.ts";
+import { ProprError, type ProprClient } from "../src/exec/propr.ts";
 import { guardConfig, guardTick, stopsOf, tightenTo } from "../src/guard/propr-guard.ts";
 import { toLivePositions } from "../src/journal/propr-sync.ts";
 import { LoginLimit } from "../src/journal/login-limit.ts";
 import { MemoryKv } from "../src/journal/store.ts";
-import { staleLine, Supervisor } from "../src/server/supervisor.ts";
+import { nextRun, parseTimes } from "../src/schedule.ts";
+import { loopAlerts } from "../src/server/main.ts";
+import { slotLoop, staleLine, Supervisor, type LoopCtx, type SlotMark } from "../src/server/supervisor.ts";
 
 const H = 3_600_000;
 type Row = Record<string, unknown>;
@@ -120,14 +122,15 @@ describe("a limit entry past its expiry", () => {
     expect(s.v.cancels).toContain(String(e.orderId));
     expect(s.v.orders.get(PA)!.filter((x) => x.orderGroupId === e.orderGroupId && x.type === "stop_market").map((x) => x.status)).toEqual(["open"]);
   });
-  test("a dry account or TRADING_ENABLED off sends nothing, says so once and keeps the record", async () => {
+  test("TRADING_ENABLED off sends nothing, says so once and keeps the record; a dry account's entry is still withdrawn", async () => {
     const s = await sent();
     expect((await s.sweep(NOW + 6 * H, {})).join()).toContain("TRADING_ENABLED");
     expect(await s.sweep(NOW + 6 * H, {})).toEqual([]);
-    await setMode(s.kv, NOW, A, "dry");
-    expect((await s.sweep(NOW + 6 * H)).join()).toContain("dry mode");
     expect(s.v.cancels).toEqual([]);
     expect(await s.kept()).toHaveLength(1);
+    await setMode(s.kv, NOW, A, "dry");
+    expect((await s.sweep(NOW + 6 * H)).join()).toContain("expired unfilled");
+    expect(s.open()).toBe(0);
   });
   test("an order nobody recorded is never touched, and an interrupted send can be expired at once", async () => {
     const s = await sent();
@@ -195,5 +198,148 @@ describe("wrong passwords", () => {
     const l = new LoginLimit(() => NOW);
     for (let i = 0; i < 200; i++) l.check(from(`3.3.3.${i}`), () => false);
     expect(l.blocked(from("4.4.4.4"))).toBe(true);
+  });
+});
+
+describe("an account put in dry mode", () => {
+  const pass = (s: Awaited<ReturnType<typeof setup>>, env: Record<string, string> = LIVE) => sweepExpired({ kv: s.kv, env, client: s.v.port as unknown as ProprClient, now: NOW + 1, accounts: [acct(A, PA)] });
+  const asked = async (s: Awaited<ReturnType<typeof setup>>) => (await s.kv.getVersioned(WITHDRAW_KEY)).value;
+  const placed = async () => {
+    const s = await setup();
+    await runIntent(BTC(), s.deps); // no expiry, so nothing else would withdraw it
+    s.v.seed(PA, "SOL", 100, 95, 1); // not this system's
+    await setMode(s.kv, NOW, A, "dry");
+    await askWithdraw(s.kv, A, NOW);
+    return s;
+  };
+  test("the entries this system left resting are withdrawn with their brackets, the owner's stay", async () => {
+    const s = await placed();
+    expect((await pass(s)).join()).toContain("withdrawn");
+    expect(s.v.orders.get(PA)!.filter((x) => x.status === "open").map((x) => x.base)).toEqual(["SOL", "SOL"]);
+    expect(await asked(s)).toEqual({});
+  });
+  test("with trading off it waits; switched back on first, the entries stay", async () => {
+    const s = await placed();
+    expect((await pass(s, {})).join()).toContain("TRADING_ENABLED");
+    expect(await pass(s, {})).toEqual([]);
+    await setMode(s.kv, NOW, A, "auto");
+    expect(await pass(s)).toEqual([]);
+    expect([s.v.cancels, await asked(s)]).toEqual([[], {}]);
+  });
+  test("a failed cancel is tried again", async () => {
+    const s = await placed();
+    const cancel = s.v.port.cancelOrder;
+    s.v.port.cancelOrder = async () => { throw new Error("503"); };
+    expect((await pass(s)).join()).toContain("not withdrawn yet");
+    s.v.port.cancelOrder = cancel;
+    expect((await pass(s)).join()).toContain("withdrawn");
+  });
+});
+
+describe("a send with no clear answer", () => {
+  /** The send errors; `late` puts its orders on the account when called. */
+  const lost = async (error: Error = new Error("timeout"), o: Row = {}) => {
+    const s = await setup();
+    const create = s.v.port.createOrders;
+    let late = async () => {};
+    s.v.port.createOrders = (async (id: string, body: never) => {
+      late = async () => void (await create(id, body));
+      throw error;
+    }) as never;
+    const [r] = await runIntent(BTC(o as never), s.deps);
+    const sweep = (now: number) => sweepExpired({ kv: s.kv, env: LIVE, client: s.v.port as unknown as ProprClient, now });
+    const kept = async () => ((await s.kv.getVersioned(RESTING_KEY)).value ?? []) as RestingEntry[];
+    return { ...s, r: r!.result!, late: () => late(), sweep, kept };
+  };
+  test("is not reported as unsent, and is withdrawn when it shows up", async () => {
+    for (const o of [{}, { restUntil: NOW + 5 * H }]) {
+      const s = await lost(undefined, o);
+      expect([s.r.status, s.r.unsure]).toEqual(["failed", true]);
+      expect(s.r.reasons.join()).toContain("not confirmed");
+      expect(await s.sweep(NOW + 1)).toEqual([]);
+      await s.late();
+      expect((await s.sweep(NOW + 2)).join()).toContain("withdrawn");
+      expect(s.v.orders.get(PA)!.filter((x) => x.status === "open")).toEqual([]);
+      expect(await s.kept()).toEqual([]);
+    }
+  });
+  test("one that filled keeps its stop and the owner is told", async () => {
+    const s = await lost();
+    await s.late();
+    for (const e of s.v.entries(PA)) e.status = "filled";
+    expect((await s.sweep(NOW + 1)).join()).toContain("FILLED");
+    expect(s.v.cancels).toEqual([]);
+    expect(JSON.stringify(await s.kv.getVersioned("signals:queue"))).toContain("engine_unsure_filled");
+  });
+  test("is forgotten once its watch is over; a refusal is a plain refusal", async () => {
+    const s = await lost();
+    expect((await s.sweep(Date.now() + UNSURE_WATCH_MS + H)).join()).toContain("nothing of it is at Propr");
+    expect(await s.kept()).toEqual([]);
+    const no = await lost(new ProprError(422, 1, "bad order"));
+    expect([no.r.status, no.r.unsure, await no.kept()]).toEqual(["failed", undefined, []]);
+  });
+});
+
+describe("a loop the owner should hear of", () => {
+  const wait = async (f: () => boolean) => { for (let i = 0; i < 400 && !f(); i++) await Bun.sleep(5); expect(f()).toBe(true); };
+  const o = { backoffMinMs: 1, backoffMaxMs: 2, beatMs: 5, watchEveryMs: 5, log: () => {} };
+  test("is told once while it fails, and once when it works again; an alert that did not go is sent again", async () => {
+    const got: Array<[string, boolean]> = [];
+    let bad = true, refuse = true;
+    const sup = new Supervisor([{ name: "x", staleMs: 10_000, run: async (c) => { for (;;) { bad ? c.fail(new Error("down")) : c.ok(); if (!(await c.sleep(2))) return; } } }], { ...o, onAlert: (a) => { if (refuse) { refuse = false; throw new Error("no"); } got.push([a.text, a.down]); } });
+    sup.start();
+    await wait(() => got.length === 1);
+    await Bun.sleep(40);
+    expect(got).toHaveLength(1);
+    expect(got[0]![0]).toContain("down");
+    bad = false;
+    await wait(() => got.length === 2);
+    expect(got[1]![1]).toBe(false);
+    await sup.stop();
+  });
+  test("one that crashes at every start, and one that hangs", async () => {
+    const got: string[] = [];
+    const sup = new Supervisor([{ name: "crash", staleMs: 10_000, run: async () => { throw new Error("no config"); } }, { name: "hung", staleMs: 20, run: (c) => new Promise((r) => c.signal.addEventListener("abort", () => r())) }], { ...o, onAlert: (a) => void got.push(a.text) });
+    sup.start();
+    await wait(() => got.length === 2);
+    expect(got.join()).toContain("crashed");
+    expect(got.join()).toContain("has not answered");
+    await sup.stop();
+  });
+  test("goes on the queue; the routine is woken directly when the watch is the one down or the queue fails", async () => {
+    const kv = new MemoryKv();
+    const posts: string[] = [];
+    const f = (async (_u: string, i: RequestInit) => (posts.push(String(i.body)), new Response("{}"))) as unknown as typeof fetch;
+    const send = loopAlerts({ kv, env: { CLAUDE_ROUTINE_TOKEN: "t" }, watchHere: true, fetch: f });
+    await send({ loop: "scan", down: true, text: "scan down", at: NOW });
+    expect([posts.length, JSON.stringify(await kv.getVersioned("signals:queue")).includes("scan down")]).toEqual([0, true]);
+    await send({ loop: "watch", down: true, text: "watch down", at: NOW });
+    expect(posts).toHaveLength(1);
+    kv.getVersioned = async () => { throw new Error("store down"); };
+    await send({ loop: "scan", down: true, text: "scan down", at: NOW });
+    expect(posts).toHaveLength(2);
+    await expect(loopAlerts({ kv, env: {}, watchHere: true })({ loop: "scan", down: true, text: "x", at: NOW })).rejects.toThrow("queue not written");
+  });
+});
+
+describe("a scheduled slot across a restart", () => {
+  const D = Date.UTC(2026, 11, 16);
+  const run = async (now: number, mark: SlotMark | null) => {
+    let m = mark, runs = 0;
+    const ac = new AbortController();
+    const ctx = { signal: ac.signal, beat() {}, ok() {}, fail() {}, log() {}, sleep: async () => (ac.abort(), false) } as unknown as LoopCtx;
+    await slotLoop({ times: parseTimes("01:05,09:05"), nextRun, now: () => now, job: async () => (runs++, "done"), store: { get: async () => m, set: async (x) => void (m = x) } })(ctx);
+    return { runs, m };
+  };
+  const nine = D + 9 * H + 5 * 60_000, one = D + H + 5 * 60_000;
+  test("a missed one is run once, a done one is not, and a first start has missed nothing", async () => {
+    expect(await run(nine + H, { slot: one })).toEqual({ runs: 1, m: { slot: nine } });
+    expect(await run(nine + H, { slot: nine })).toEqual({ runs: 0, m: { slot: nine } });
+    expect(await run(nine + H, null)).toEqual({ runs: 0, m: { slot: nine } });
+    expect((await run(D, { slot: nine - 3 * 24 * H })).runs).toBe(1); // yesterday's last
+  });
+  test("one a restart cut off is run again, but not for ever", async () => {
+    expect((await run(nine + H, { slot: nine, tries: 1 })).runs).toBe(1);
+    expect((await run(nine + H, { slot: nine, tries: 2 })).runs).toBe(0);
   });
 });

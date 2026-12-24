@@ -31,7 +31,8 @@ export type Entry = {
   style_warnings?: string[];
 };
 
-const KEY = "agent:journal";
+export const AGENT_JOURNAL_KEY = "agent:journal";
+const KEY = AGENT_JOURNAL_KEY;
 const MAX_RAW = 20_000;
 const SIM_THRESHOLD = 0.45;
 

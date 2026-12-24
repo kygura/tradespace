@@ -386,6 +386,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
           for (const a of r.accounts) merge(a.live.accountId, a.positions, a.fills, a.live.startingBalance);
           // No longer active: nothing is open on it, so its open rows close. One that only failed to read is left alone.
           for (const g of r.gone) {
+            if (!g.fills) continue; // not read: closing now would lose the result
             const size = base.propr.accounts?.[g.accountId]?.live?.startingBalance ?? (g.accountId === legacy ? base.propr.live?.startingBalance : undefined) ?? d.trades.find((t) => t.propr_account === g.accountId)?.propr_size ?? d.accounts.propr.size;
             merge(g.accountId, [], g.fills, size);
           }

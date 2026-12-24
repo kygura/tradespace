@@ -65,20 +65,55 @@ export async function hlDexes(fetchFn?: Fetch): Promise<string[]> {
   return (Array.isArray(raw) ? raw : []).map((d) => (d && typeof d === "object" ? (d as { name?: unknown }).name : null)).filter((n): n is string => typeof n === "string" && n.length > 0);
 }
 
-export async function getTape(syms: string[], fetchFn?: Fetch, now = Date.now()): Promise<Tape> {
+/** How long a read of the main perps, and of every HIP-3 dex, is served again. */
+export const TAPE_MAIN_TTL_MS = 10_000;
+export const TAPE_DEX_TTL_MS = 60_000;
+/** A failed read is not tried again for this long. */
+const FAIL_TTL_MS = 5_000;
+
+/** One read at a time, its answer (or its failure) kept `ttlMs`, however many callers ask. */
+function kept<T>(ttlMs: number, read: () => Promise<T>): (now: number) => Promise<{ v: T; at: number }> {
+  let last: { at: number; ttl: number; p: Promise<T> } | null = null;
+  return async (now) => {
+    if (!last || now < last.at || now - last.at >= last.ttl) {
+      const mine = { at: now, ttl: ttlMs, p: read() };
+      last = mine;
+      mine.p.catch(() => (mine.ttl = Math.min(ttlMs, FAIL_TTL_MS)));
+    }
+    const { at, p } = last;
+    return { v: await p, at };
+  };
+}
+
+export type TapeReads = ReturnType<typeof tapeReads>;
+/** The tape's upstream reads. They do not depend on what is asked for, so no caller can add to them. */
+export function tapeReads(fetchFn?: Fetch) {
+  return {
+    main: kept(TAPE_MAIN_TTL_MS, () => hlContexts(fetchFn)),
+    dexes: kept(TAPE_DEX_TTL_MS, async () => {
+      const names = await hlDexes(fetchFn).catch(() => ["xyz"]);
+      // One dex failing leaves the others standing.
+      const ctxs = await Promise.all(names.map((d) => hlContexts(fetchFn, d).catch(() => [] as HlCtx[])));
+      return { names, ctxs: ctxs.flat() };
+    }),
+  };
+}
+const shared = tapeReads();
+
+/** `at` is the time of the oldest read in the answer. */
+export async function getTape(syms: string[], fetchFn?: Fetch, now = Date.now(), reads: TapeReads = fetchFn ? tapeReads(fetchFn) : shared): Promise<Tape> {
   const want = syms.length ? syms : TAPE_DEFAULT;
-  const main = await hlContexts(fetchFn);
-  let ctxs = main;
+  const m = await reads.main(now);
+  let ctxs = m.v, at = m.at;
   let dexes: string[] = [];
-  const left = pickTape(want, main).missing;
-  if (left.length) {
-    dexes = await hlDexes(fetchFn).catch(() => ["xyz"]);
-    // One dex failing leaves the others standing.
-    const more = await Promise.all(dexes.map((d) => hlContexts(fetchFn, d).catch(() => [] as HlCtx[])));
-    ctxs = main.concat(...more);
+  if (pickTape(want, m.v).missing.length) {
+    const d = await reads.dexes(now);
+    dexes = d.v.names;
+    ctxs = m.v.concat(d.v.ctxs);
+    at = Math.min(at, d.at);
   }
   const { rows, missing } = pickTape(want, ctxs);
-  return { src: "Hyperliquid", url: "https://app.hyperliquid.xyz/trade", at: new Date(now).toISOString(), rows, missing, dexes };
+  return { src: "Hyperliquid", url: "https://app.hyperliquid.xyz/trade", at: new Date(at).toISOString(), rows, missing, dexes };
 }
 
 /** Upper-case tickers from ?coins=, at most 20, letters and digits only. */

@@ -23,6 +23,7 @@ import type { Tool, ToolCtx } from "./tools.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import { edgeOf } from "../desk/edge.ts";
 import { readModes } from "../engine/modes.ts";
+import { askWithdraw } from "../engine/expiry.ts";
 
 /** A setup with its edge: R:R after each firm's fees (full ladder and nearest rung). */
 export const withEdge = (s: ManualSetup) => ({ ...s, edge: edgeOf({ side: s.side, entries: s.entries, stop: s.stop, targets: s.targets }) });
@@ -302,7 +303,7 @@ export const SETUP_TOOLS: Tool[] = [
   {
     name: "desk_mode_set",
     title: "Set an account's mode",
-    description: "dry (default: log only) or approve (Propr approval queue, Breakout phone ticket). auto (Propr sends on a take, behind the desk's guards and TRADING_ENABLED) is switched on only from his signed-in desk page. Modes are stored per account in the engine's mode store (kv desk:modes). trade:execute only.",
+    description: "dry (default: log only; the entries the desk left resting there are withdrawn) or approve (Propr approval queue, Breakout phone ticket). auto (Propr sends on a take, behind the desk's guards and TRADING_ENABLED) is switched on only from his signed-in desk page. Modes are stored per account in the engine's mode store (kv desk:modes). trade:execute only.",
     scope: "trade:execute",
     readOnly: false,
     inputSchema: { type: "object", properties: { account: { type: "string", description: "Desk account id (setups_inbox lists them)." }, mode: { type: "string", enum: [...ACCOUNT_MODES] } }, required: ["account", "mode"], additionalProperties: false },
@@ -310,7 +311,11 @@ export const SETUP_TOOLS: Tool[] = [
       call(async () => {
         // auto lets the desk send on its own: his signed-in session switches it on, never a key
         if (a.mode === "auto" && c.caller.keyId !== OWNER) throw new Refused("Switching an account to auto is yours alone: do it from the desk page signed in. A key can set dry or approve.");
-        return { modes: await setMode(c.kv, now(c), String(a.account ?? ""), a.mode as AccountMode) };
+        const account = String(a.account ?? "").trim();
+        const modes = await setMode(c.kv, now(c), account, a.mode as AccountMode);
+        // Dry sends nothing new; what this system left resting there is withdrawn by the desk's next pass.
+        if (a.mode === "dry") await askWithdraw(c.kv, account, now(c));
+        return { modes };
       }),
   },
 ];

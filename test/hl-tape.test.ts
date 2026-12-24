@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
-import { getTape, tapeCoins } from "../src/sources/hl-tape.ts";
+import { getTape, TAPE_DEX_TTL_MS, TAPE_MAIN_TTL_MS, tapeCoins, tapeReads } from "../src/sources/hl-tape.ts";
 
 const NOW = Date.parse("2026-12-14T15:30:00Z");
 const ctx = (mark: number, prev: number, funding: number, oi: number, vlm = 1e8) => ({
@@ -50,6 +50,31 @@ describe("hl tape", () => {
     const t = await getTape(["BTC", "ETH"], fakeFetch(calls), NOW);
     expect(t.rows.map((r) => r.sym)).toEqual(["BTC", "ETH"]);
     expect(calls).toEqual(["metaAndAssetCtxs"]);
+  });
+
+  test("whatever is asked for, the upstream is read once per window", async () => {
+    const calls: string[] = [];
+    const reads = tapeReads(fakeFetch(calls));
+    const ask = (sym: string, now: number) => getTape([sym], undefined, now, reads);
+    await Promise.all(["A1", "B2", "C3", "NVDA"].map((x) => ask(x, NOW)));
+    const once = calls.length;
+    expect(calls.filter((x) => x === "metaAndAssetCtxs" || x === "perpDexs")).toHaveLength(2); // one read of the main perps, one of the dex list
+    await ask("D4", NOW + TAPE_MAIN_TTL_MS - 1);
+    expect(calls).toHaveLength(once);
+    const t = await ask("NVDA", NOW + TAPE_MAIN_TTL_MS);
+    expect(calls).toHaveLength(once + 1);
+    expect(t.at).toBe(new Date(NOW).toISOString()); // as old as its oldest read
+    await ask("E5", NOW + TAPE_DEX_TTL_MS);
+    expect(calls).toHaveLength(2 * once + 1);
+  });
+
+  test("a failed read is not repeated at once, and is tried again after", async () => {
+    let n = 0;
+    const reads = tapeReads((async () => (n++, new Response("no", { status: 429 }))) as unknown as typeof fetch);
+    for (let i = 0; i < 3; i++) await expect(getTape(["BTC"], undefined, NOW + i, reads)).rejects.toThrow();
+    const first = n;
+    await expect(getTape(["BTC"], undefined, NOW + 6_000, reads)).rejects.toThrow();
+    expect(n).toBe(2 * first);
   });
 
   test("coins are cleaned", () => {

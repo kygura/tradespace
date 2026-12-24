@@ -1,16 +1,23 @@
 // How the order gateway sends (src/orders/gateway.ts): one request at a time, read back by intentId when the send
 // errors. submitReduce is the reduce lane the guard uses: reduce-only orders only, no entry checks.
-import type { ProprClient, ProprOrderRequest } from "../exec/propr.ts";
+import { ProprError, type ProprClient, type ProprOrderRequest } from "../exec/propr.ts";
 
 type SendClient = Pick<ProprClient, "createOrders" | "orders">;
+
+/** The send got no clear answer and the account does not show the orders (or could not be read): Propr may still have
+ * taken them, or take them in a moment. Never read as "not sent". */
+export class SendUnsure extends Error {}
+
+/** Propr answered and said no. A timeout, a dropped connection, a 5xx or an unreadable answer says nothing either way. */
+const refused = (e: unknown) => e instanceof ProprError && e.status >= 400 && e.status < 500 && e.status !== 408;
+
 export type Submitted = { rows: Array<Record<string, unknown>>; reconciled: boolean };
 
 /**
  * Send one request (one entry with its stop and targets, or one close). When the send errors, the account's orders are
  * read back: orders carrying this request's intentIds were taken by Propr, and they are returned (reconciled) instead
- * of the error, so the caller never reports as unsent, or sends again, what is already at the venue. Only when none of
- * them is there does the error stand. When the read-back fails too, the original error is thrown with a warning that
- * the orders may have gone through.
+ * of the error, so the caller never reports as unsent, or sends again, what is already at the venue. When none of them
+ * is there, a refusal stands as it is; any other error is thrown as SendUnsure, as is a failed read-back.
  */
 export async function submitOrders(client: SendClient, accountId: string, req: { orderGroupId?: string; orders: ProprOrderRequest[] }): Promise<Submitted> {
   try {
@@ -22,9 +29,12 @@ export async function submitOrders(client: SendClient, accountId: string, req: {
     try {
       seen = (await client.orders(accountId)).filter((o) => ids.has(String(o.intentId)));
     } catch {
-      throw new Error(`${msg} (the orders could not be read back: check the account before sending again)`);
+      throw new SendUnsure(`${msg} (the orders could not be read back: check the account before sending again)`);
     }
-    if (!seen.length) throw e instanceof Error ? e : new Error(msg);
+    if (!seen.length) {
+      if (refused(e)) throw e;
+      throw new SendUnsure(`${msg} (not on the account yet: Propr may still take it)`);
+    }
     return { rows: seen, reconciled: true };
   }
 }
