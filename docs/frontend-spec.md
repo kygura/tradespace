@@ -148,7 +148,7 @@ Hypertrade's app shell (`AppShell`, `SectionTabs`, `Panel`, `MetricStat`, `StatC
 
 1. **Sign-in.** One password field and a button, in a centered panel. No user name. A wrong password says so inline.
    Hidden `username` input with `autocomplete="username"` so password managers save it.
-2. **Today** (default). Regime headline as a strip at the top. A **markets** table for his universe (BTC, ETH, HYPE,
+2. **Today** (default). Regime headline as a strip at the top, with one plain volatility line for the selected coin. A **markets** table for his universe (BTC, ETH, HYPE,
    SOL, LIT, ZEC, XPL, plus a box to add any Hyperliquid coin, kept in `localStorage`): price, 24 h change, funding
    (hourly and annualised), open interest in dollars, 24 h volume, all from `metaAndAssetCtxs`. Selecting a coin opens its
    price chart with a funding strip under it. Under that, the scan's ideas, when there are any, as a table (coin, side, setup, entry

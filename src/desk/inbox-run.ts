@@ -19,6 +19,7 @@ import type { Kv } from "../journal/store.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
 import type { Severity } from "../watch/types.ts";
 import { timingAllows } from "./timing.ts";
+import { dayVolLine, stopNote } from "../volatility-day.ts";
 import { codeGate, readMaxAgeMin, rulesCfg, type Decider, type DeciderInput, type PerpCtx, type RulesCfg } from "./decider.ts";
 import { crowdGate, FORCED_MAX_AGE_DEFAULT_MIN } from "../gates.ts";
 import type { ForcedFlow } from "../watch/forced.ts";
@@ -339,11 +340,12 @@ export async function runInbox(d: InboxDeps, mids: Record<string, number>): Prom
 
       const targets = views.filter((a) => a.enabled && (!s.accounts.length || s.accounts.includes(a.id)));
       const radar = await d.ctx.market.radar().catch(() => null);
+      const vol = radar?.dayVol?.[s.coin];
       const perp = d.perp ? await d.perp(s.coin).catch(() => null) : null;
       const forced = await d.forced(s.coin).catch(() => null);
       const input: DeciderInput = {
         version: 1, at, setup: s, trigger: trig,
-        market: { coin: s.coin, mid, atr1h: radar?.features[s.coin]?.atr1h ?? null, rr: rrOf(s, mid), signals: (radar?.signals ?? []).filter((x) => !x.coin || x.coin === s.coin).slice(0, 12), idea: radar?.ideas.find((i) => i.coin === s.coin) ?? null, perp, forced },
+        market: { coin: s.coin, mid, atr1h: radar?.features[s.coin]?.atr1h ?? null, rr: rrOf(s, mid), signals: (radar?.signals ?? []).filter((x) => !x.coin || x.coin === s.coin).slice(0, 12), idea: radar?.ideas.find((i) => i.coin === s.coin) ?? null, perp, forced, volatility: vol ? [dayVolLine(vol), stopNote(mid, s.stop, vol.range.abs)].filter(Boolean).join("; ") : null },
         accounts: targets.map((a) => ({ ...a, mode: modeOf(modes, a.id) })),
         guards: { ...d.ctx.guards, maxFiresPerWindow: d.cfg.maxFires, windowMin: d.cfg.windowMin, firesInWindow: fires },
       };

@@ -114,6 +114,11 @@ describe("publish", () => {
     expect(Object.keys(row.report.features)).toEqual(["BTC"]);
     expect(row.generated_at).toBe("2026-11-14T17:13:00.000Z");
     expect(row.mode).toBeNull();
+    expect(row.report.dayVol).toEqual({});
+  });
+  test("the daily volatility read goes out as one line a coin, no history", () => {
+    const r = { coin: "SOL", tf: "1d", at: 0, close: 100, range: { abs: 5, pct: 5, rank: 40, days: 365, trend: "rising" }, realized: { d7: null, d14: null, d30: { pct: 60, rank: 51, days: 365 } }, dvol: null } as const;
+    expect(feedRow({ ...report(), dayVol: { SOL: r } }, "x").report.dayVol).toEqual({ SOL: "SOL normal 1d range 5.0% (40th percentile of its 1y, rising); realized, annualized: 30d 60% (51st)" });
   });
 });
 

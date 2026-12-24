@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ladderRungs, narrativeBadge, narrativeLine, planStage, pnlFromRoom, regimeTitle, stopLean, todayIdeas } from "./ideas";
+import { ladderRungs, narrativeBadge, narrativeLine, planStage, pnlFromRoom, regimeTitle, stopLean, todayIdeas, volatilityLine } from "./ideas";
 import type { Idea, Run } from "./types";
 
 const idea = (coin: string, side: "long" | "short" = "long", setup = "range_low"): Idea => ({ coin, side, setup, entry: 100, stop: 98, target: 106, rr: 3 });
@@ -69,5 +69,16 @@ describe("narratives on an idea", () => {
     expect(narrativeLine(tag())).toBe("With “Fed cuts in December” (90%, expects up by 2026-12-10)");
     expect(narrativeLine(tag({ crowd: "with" }))).toBe("With “Fed cuts in December” (90%, expects up by 2026-12-10). Crowd already long for it");
     expect(narrativeLine(tag({ alignment: "against", expected: "down", crowd: "against", expectedBy: null }))).toBe("Against “Fed cuts in December” (90%, expects down). Crowd long against it");
+  });
+});
+
+describe("volatilityLine", () => {
+  test("the newest run's line for the coin, null when it has none", () => {
+    const r = run("2026-11-16T12:00:00Z", []);
+    const withVol: Run = { ...r, report: { ...r.report, dayVol: { BTC: "BTC normal 1d range 4.0%" } } };
+    expect(volatilityLine([withVol, r], "BTC")).toBe("BTC normal 1d range 4.0%");
+    expect(volatilityLine([withVol], "SOL")).toBeNull();
+    expect(volatilityLine([r, withVol], "BTC")).toBeNull();
+    expect(volatilityLine([], "BTC")).toBeNull();
   });
 });

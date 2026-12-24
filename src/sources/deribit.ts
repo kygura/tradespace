@@ -22,3 +22,13 @@ export function dvolRead(rows: Array<[number, number, number, number, number]>):
   const then = [...d].reverse().find((r) => r[0] <= last[0] - 24 * H) ?? (d.length > 1 && last[0] - d[0]![0] >= 20 * H ? d[0] : undefined);
   return { now: last[4], chg24h: then ? Math.round((last[4] - then[4]) * 100) / 100 : null };
 }
+
+/** DVOL's daily closes over the last `days`, oldest first; the last row is today's, still open, so its value is now's. */
+export async function deribitDvolDays(coin: string, now: number, days: number, fetchFn?: Fetch): Promise<Array<{ t: number; v: number }>> {
+  const j = await getJson<{ result?: { data?: Array<[number, number, number, number, number]> } }>(
+    `${BASE}/get_volatility_index_data?currency=${coin}&resolution=1D&start_timestamp=${now - days * 24 * H}&end_timestamp=${now}`,
+    {},
+    fetchFn,
+  );
+  return (j.result?.data ?? []).filter((r) => r[4] > 0).map((r) => ({ t: r[0], v: r[4] })).sort((a, b) => a.t - b.t);
+}

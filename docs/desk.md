@@ -111,6 +111,7 @@ skipped for up to `DESK_MAX_IDLE_MINUTES`; a restart within 20 minutes with the 
 
 The **radar** is the repo's own scan (`src/scan.ts`: ideas, features, regime, narratives) over the crypto coins of
 `radar/assets.json`, re-run every `DESK_SCAN_MINUTES`, plus the watch's signal queue when the desk's store is configured.
+It carries one `VOL` line a coin, the shared daily volatility read (docs/volatility.md).
 
 ### Guards on every entry (LLM or rules-only)
 
@@ -125,7 +126,8 @@ most `DESK_MAX_STOP_PCT` (8%), or 25% for a `1w` setup (`WEEKLY_MAX_STOP_PCT`, s
 to 17% on BTC, 20% on ETH and 24% on SOL from September to December 2026, so under 8% no weekly stop could pass both. The
 dollar risk per trade does not change, a wider stop is a smaller position. The liquidation check still applies: at
 Breakout's fixed leverage it allows a stop up to about 4% on BTC (10x), 8% on ETH and SOL (5x) and 13% on HYPE (3x), so
-weekly setups on these fit Propr only. A limit must also rest (a limit
+weekly setups on these fit Propr only. Each order line also says what the stop is worth in normal days
+(`stop_vs_day_range`, docs/volatility.md): context that never refuses. A limit must also rest (a limit
 through the mid is refused, so a chase goes in at market) and sit within `DESK_MAX_ENTRY_AWAY_PCT` (4%) of the mid, or on `1d` and `1w` as far as 20 of those bars usually cover (ATR times the square root of 20). There
 is no count or time limit (no entries a day, no cooldown after a loss): only total-risk limits. The engine sizes
 the ticket per enabled account (R:R after fees to the first target: full size from the account's `minRR`, shrinking
@@ -351,6 +353,7 @@ How the thesis fits with the HTF and LTF documents: propr-desk had one `THESIS.m
 | `DESK_MIN_STOP_ATR`, `DESK_MAX_STOP_PCT`, `DESK_MAX_ENTRY_AWAY_PCT`, `DESK_LIMIT_TTL_MINUTES`, `DESK_MARKET_TTL_MINUTES` | 1, 8, 4, 3, 240, 240, 15 | Entry guards (clamped). The minimum stop is in ATRs of the setup's timeframe (1h when it names none). A `1w` setup's maximum is 25%. |
 | `DESK_QUALITY`, `DESK_LEVEL_TOL_PCT`, `DESK_CATALYST_HOURS` | on, 0.15, 12h | The entry quality gate. The setup decides the entry and nothing moves it: trend pullbacks and breakouts wait at their own level, every other rules setup is a limit at the current price, a routine take uses the routine's price. An entry needs its stop on the right side. The confidence score is shown and sets the risk rung; since 23 Dec 2026 it refuses nothing. The tolerance is how close an entry must be to the level it names. `DESK_QUALITY=off` turns the gate off. |
 | `DESK_RISK_RUNGS` | `0.5,0.75,1,1,1` | Risk multipliers for confidence rungs 1 to 5. An account's `policy.riskRungs` overrides it. A rung only ever shrinks risk; it never raises it. |
+| `VOL_EVERY` | 1h | How long the daily volatility read is kept in process (a timeframe, 5m to 1d). |
 | `DESK_BREAKEVEN_R` | — | When set (0.5 to 5), every entry gets a breakeven plan this many R into profit, unless `breakeven_at` is given. |
 | `DESK_CASES_EVERY` | 1h | How often the trade record is brought up to date (a timeframe, 15m to 1d). |
 | `DESK_FRAMES_EVERY` | 5m | How often the poll re-reads the HTF / LTF documents the routine writes (a timeframe). They change at most once per frame cadence, so a re-read every 1m poll only spent store bandwidth. |

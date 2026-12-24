@@ -35,6 +35,11 @@ const outcomes = (i = intent()): AccountOutcome[] => {
 };
 
 describe("deskLines", () => {
+  test("says what the stop is worth in normal days when a 1d range was read, and nothing when it was not", () => {
+    expect(deskLines(outcomes())).not.toContain("normal 1d range");
+    const d = decide(intent({ market: { mid: 100_200, atr1h: 600, atr1d: 3_000 } }), snap("propr-aaaa0001"));
+    expect(deskLines([{ accountId: "x", decision: d, preview: true }])).toContain("= 0.50x a normal 1d range (3.00%)");
+  });
   test("one line per account in proposeOpen's format, and no REFUSED while one account accepted", () => {
     const text = deskLines(outcomes());
     const lines = text.split("\n");

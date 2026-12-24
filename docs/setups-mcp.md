@@ -60,7 +60,7 @@ went through are dropped; if all are, the entry goes in at market after the live
 ## Guards, in code, on every route
 
 - The execution engine's checks and sizing on every account (stop distance against the ATR of the setup's own `timeframe`, or the 1h ATR when it names none, and the
-  preview says so; limit through the mid,
+  preview says so; the stop in normal days, for context (docs/volatility.md); limit through the mid,
   daily loss and the drawdown floor per account policy); no count or time limits, only total-risk limits.
 - `SETUP_MAX_FIRES` setups (default 2) per `SETUP_WINDOW` (default `6h`).
 - `SETUP_MAX_RISK_PCT` and the setup's own `max_risk_pct`: a cap on the risk per account; the engine sizes under it.

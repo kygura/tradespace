@@ -16,6 +16,7 @@ import { tapeBrief } from "./tape/read.ts";
 import { feedMaxAgeMs, freshFrom, type CexFeed, type CexFeedCoin } from "./watch/cexfeed.ts";
 import { refreshCycle, type CycleCache } from "./cycle/index.ts";
 import { readVolatility, withEvidence, VOL_COINS } from "./volatility.ts";
+import { closedDays, readDayVol, withDayVol } from "./volatility-day.ts";
 import { applyRegime, assetRegime, marketRegime, type AssetRegime, type CycleOverlay, type MarketRegime } from "./regime.ts";
 import { binanceSymbol, bybitSymbol } from "./sources/symbols.ts";
 import type { CoinData, FundingQuote, HlCtx, Idea, Report, Venue, Features } from "./types.ts";
@@ -36,8 +37,6 @@ export const emptyState = (): State => ({ hlOi: {}, sent: {} });
 const REPEAT_MS = 12 * 3_600_000;
 /** Hourly history per coin: 45 days gives the 24h-return z about 44 independent days to stand on. */
 const HISTORY_DAYS = 45;
-/** Daily history per core coin for the regime: about 14 months, enough for a 365-day low and a 200-day average. */
-const REGIME_DAYS = 420;
 
 /** The cycle overlay for this run, kept per UTC day in the state. Never throws. `venues.cycle` says where it came from. */
 export async function readCycle(prev: CycleCache | null, enabled: boolean, f: Fetch, now: number, env: Record<string, string | undefined>, venues: Record<string, string>): Promise<CycleCache | null> {
@@ -57,10 +56,10 @@ export async function readRegime(coins: string[], f: Fetch, now: number, cycle: 
   const assets: Record<string, AssetRegime> = {};
   const errs: string[] = [];
   await pool(coins, 4, async (coin) => {
-    const r = await settle(hlCandles(coin, "1d", REGIME_DAYS * 24, f, now));
+    // Closed days only, about 14 months: enough for a 365-day low and a 200-day average. Shared with the volatility read.
+    const r = await settle(closedDays(coin, f, now));
     if (!r.ok) return void errs.push(`${coin}: ${r.error}`);
-    // Drop today's unfinished bar so the regime reads closed days only.
-    const bars = r.value.filter((b) => b.t + 86_400_000 <= now);
+    const bars = r.value;
     if (bars.length >= 150) assets[coin] = assetRegime(coin, bars, cycle);
   });
   venues.daily = Object.keys(assets).length ? (errs.length ? `partial (${errs[0]})` : "ok") : errs[0] ?? "too little history";
@@ -210,13 +209,19 @@ export async function scan(
 
   // The 4h compression read plus live venue volume: an evidence line on BTC and ETH ideas, never a block or a weight.
   const volatility = opts.regime === false ? undefined : await readVolatility(VOL_COINS.filter((c) => byCoin.has(c)), f, now, venues);
+  // The shared daily volatility read for every coin of the run (src/volatility-day.ts): evidence and stop context only.
+  const dayVol = opts.regime === false ? undefined : await readDayVol(universe, f, now, opts.env);
+  if (dayVol) {
+    const gaps = Object.entries(dayVol.gaps);
+    venues.dayvol = Object.keys(dayVol.reads).length ? (gaps.length ? `partial (${gaps[0]!.join(": ")})` : "ok") : gaps[0]?.join(": ") ?? "no coins";
+  }
   // The Perps Tape read for BTC and ETH and the movers screen (src/tape/): evidence beside the squeeze line, cached in
   // process per timeframe. Never a block or a weight.
   const tape = opts.regime === false ? undefined : await tapeSnapshot({ fetch: f, now, env: opts.env ?? {} });
   if (tape) venues.tape = Object.keys(tape.reads).length ? (Object.keys(tape.gaps).length ? `partial (${Object.entries(tape.gaps).map(([c, g]) => `${c}: ${g[0]}`)[0]})` : "ok") : `unread (${Object.values(tape.gaps)[0]?.[0] ?? "no data"})`;
 
   const sizeDecimals = Object.fromEntries(universe.map((c) => [c, byCoin.get(c)!.szDecimals]).filter(([, v]) => v != null)) as Record<string, number>;
-  const report: Report = { generatedAt: new Date(now).toISOString(), venues, universe, sizeDecimals, ideas: [], watch: [], signals: {}, features: {}, regime, ...(volatility ? { volatility } : {}), ...(tape && tape.lines.length ? { tape: { at: new Date(tape.at).toISOString(), lines: tape.lines } } : {}) };
+  const report: Report = { generatedAt: new Date(now).toISOString(), venues, universe, sizeDecimals, ideas: [], watch: [], signals: {}, features: {}, regime, ...(volatility ? { volatility } : {}), ...(dayVol ? { dayVol: dayVol.reads } : {}), ...(tape && tape.lines.length ? { tape: { at: new Date(tape.at).toISOString(), lines: tape.lines } } : {}) };
   const ns = opts.narratives?.list ?? [];
   if (opts.narratives) venues.narratives = opts.narratives.note;
   // Narratives annotate an idea and change nothing else about it: a bias on the setup, never a filter or a weight.
@@ -240,7 +245,7 @@ export async function scan(
     next.hlOi[d.coin] = { t: now, oi: d.ctx.oi };
     // The regime reweights every idea before the best one per coin is chosen, so location can change the pick.
     const best = bestIdea(buildIdeas(d.coin, feats, sigs, cfg).map((i) => (regime ? applyRegime(i, regime) : i)), cfg);
-    if (best) candidates.push(withNarratives(withTape(volatility ? withEvidence(best, volatility, feats) : best), feats));
+    if (best) candidates.push(withNarratives(withTape(withDayVol(volatility ? withEvidence(best, volatility, feats) : best, dayVol?.reads[d.coin])), feats));
   }
 
   const picked = selectIdeas(candidates, (c) => report.features[c]?.atr1h ?? 0, prev.sent, now, cfg);

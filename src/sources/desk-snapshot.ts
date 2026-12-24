@@ -15,6 +15,8 @@
 //                                     and swap taker volume in USD; 24h from hourly rows, 7d from the last 7 daily rows
 //                                     (OKX daily rows start at 16:00 UTC, today's partial row included). Taker flow is who
 //                                     crossed the spread, not money in or out.
+//   volatility                        Hyperliquid 1d candles (ATR 14 as % of price, realized 7d/14d/30d) and Deribit DVOL (BTC and
+//                                     ETH), each ranked against the coin's own past year (src/volatility-day.ts)
 // Plus: equity structure levels (3-month and prior-day high/low from Hyperliquid daily candles on its HIP-3 markets),
 // Fear & Greed (alternative.me), the last US spot ETF day (Farside, BTC and ETH) and the news briefing.
 //
@@ -28,6 +30,8 @@ import { hlUrl } from "./hyperliquid.ts";
 import { okxBars1h, okxFunding, okxLiquidations, okxOiUsd1H, type OkxBar } from "./okx.ts";
 import { relayDesk, RELAY_COINS, type RelayReply } from "./relay.ts";
 import { okxInst, okxSpotInst } from "./symbols.ts";
+import { dayVolLine, readDayVol, type DayVol, type Ranked, type VolTrend } from "../volatility-day.ts";
+import { VOL_COINS } from "../volatility.ts";
 
 type Env = Record<string, string | undefined>;
 const H = 3_600_000;
@@ -67,6 +71,9 @@ export type SnapshotAsset = {
   };
   /** Taker buy minus taker sell, $M. */
   takerNetUsdM: { spot: Val<Pair>; perp: Val<Pair>; binancePerpBuyShare24h: Val<number> };
+  /** The shared daily volatility read (src/volatility-day.ts). `rank`: 0–100 against the coin's own past `days` (up to 1y).
+   * `line` says it in one line, when there is a read. */
+  volatility: { range1d: Val<Ranked & { trend: VolTrend | null }>; realized: Val<DayVol["realized"]>; dvol: Val<Ranked & { trend: VolTrend | null }>; line?: string };
 };
 
 export type SnapshotEquity = { sym: string; market: string | null; price: number | null; chg24h: number | null; hi3m: number | null; lo3m: number | null; prevHi: number | null; prevLo: number | null; src: string; at: string | null; note?: string };
@@ -247,7 +254,16 @@ async function equity(row: TapeRow | undefined, sym: string, f: Fetch, now: numb
   }
 }
 
-function assetFrom(sym: string, row: TapeRow | undefined, tapeAt: number, tapeNote: string | null, o: Awaited<ReturnType<typeof okxRead>>, relay: { ok: true; value: RelayReply } | { ok: false; error: string } | null, cb: { ok: true; value: { usd: number | null; listed: boolean } } | { ok: false; error: string }, now: number, gaps: string[]): SnapshotAsset {
+/** The shared daily read as snapshot fields. */
+function volatilityOf(sym: string, r: DayVol | undefined, why: string | undefined): SnapshotAsset["volatility"] {
+  const src = "Hyperliquid 1d candles", iv = "Deribit DVOL";
+  const none = VOL_COINS.includes(sym) ? (why ?? "no value") : "Deribit has DVOL for BTC and ETH only";
+  if (!r) return { range1d: nil(src, why ?? "not read"), realized: nil(src, why ?? "not read"), dvol: nil(iv, none) };
+  const { abs: _, ...range } = r.range;
+  return { range1d: val(range, src, r.at), realized: val(r.realized, src, r.at), dvol: r.dvol ? val({ pct: r.dvol.pct, rank: r.dvol.rank, days: r.dvol.days, trend: r.dvol.trend }, iv, r.dvol.at) : nil(iv, none), line: dayVolLine(r) };
+}
+
+function assetFrom(sym: string, row: TapeRow | undefined, tapeAt: number, tapeNote: string | null, o: Awaited<ReturnType<typeof okxRead>>, relay: { ok: true; value: RelayReply } | { ok: false; error: string } | null, cb: { ok: true; value: { usd: number | null; listed: boolean } } | { ok: false; error: string }, now: number, gaps: string[], vol: DayVol | undefined, volGap: string | undefined): SnapshotAsset {
   const HL = "Hyperliquid";
   const hlMiss = tapeNote ?? `${sym} not on Hyperliquid`;
   const gap = (field: string, note: string | undefined) => (note ? gaps.push(`${sym} ${field}: ${note}`) : undefined);
@@ -333,6 +349,7 @@ function assetFrom(sym: string, row: TapeRow | undefined, tapeAt: number, tapeNo
     liq24h: liq,
     volume: { spotUsdM: spotV, perpUsdM: perpV, hlPerpUsdM24h: row ? val(row.volUsdM, HL, tapeAt) : nil(HL, hlMiss), coinbaseSpotUsdM24h: cbV },
     takerNetUsdM: { spot: spotT, perp: perpT, binancePerpBuyShare24h: binShare },
+    volatility: volatilityOf(sym, vol, volGap),
   };
 }
 
@@ -348,6 +365,7 @@ export async function getDeskSnapshot(coins: string[], d: SnapshotDeps = {}): Pr
   const tapeP = settle(getTape([...want, ...SNAPSHOT_EQUITIES], raw, now));
   const sideP = Promise.all([fearGreed(raw), settle(etfFlows(raw)), d.briefing === false ? Promise.resolve(null) : settle(getBriefing({ env, fetch: raw, now, hours: d.hours }))]);
   const relayP = Promise.all(want.map((c) => (RELAY_COINS.has(c) ? settle(relayDesk(c, raw, env)) : Promise.resolve(null))));
+  const volP = readDayVol(want, raw, now, env);
   const cbP = Promise.all(want.map((c) => settle(coinbaseSpot(c, raw))));
 
   const tape = await tapeP;
@@ -356,15 +374,17 @@ export async function getDeskSnapshot(coins: string[], d: SnapshotDeps = {}): Pr
   const tapeAt = tape.ok ? Date.parse(tape.value.at) : now;
   const tapeNote = tape.ok ? null : tape.error;
 
-  const [okx, relays, cbs, eqs, [fg, etf, briefing]] = await Promise.all([
+  const [okx, relays, cbs, eqs, [fg, etf, briefing], vols] = await Promise.all([
     Promise.all(want.map((c) => okxRead(c, rows.get(c)?.price ?? null, f, now))),
     relayP,
     cbP,
     Promise.all(SNAPSHOT_EQUITIES.map((s) => equity(rows.get(s), s, raw, now, iso(tapeAt)!))),
     sideP,
+    volP,
   ]);
 
-  const assets = want.map((c, i) => assetFrom(c, rows.get(c), tapeAt, tapeNote, okx[i]!, relays[i] ?? null, cbs[i]!, now, gaps));
+  const assets = want.map((c, i) => assetFrom(c, rows.get(c), tapeAt, tapeNote, okx[i]!, relays[i] ?? null, cbs[i]!, now, gaps, vols.reads[c], vols.gaps[c]));
+  for (const [c, why] of Object.entries(vols.gaps)) gaps.push(`${c} volatility: ${why}`);
   for (const e of eqs) if (e.note) gaps.push(`${e.sym} levels: ${e.note}`);
   if (fg.note) gaps.push(`fear & greed: ${fg.note}`);
   const etfSrc = "Farside (US spot ETF daily net flow, $M)";

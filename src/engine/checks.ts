@@ -19,6 +19,7 @@ import { firmLeverageOf, positionCapOf, rawLegs, riskCandidates } from "./size.t
 import { buffersOf, dailyFloor, drawdownFloor, openRiskUsd, sameSideRiskUsd } from "./room.ts";
 import { tightest, wonBy } from "./tight.ts";
 import { AUTO_REFUSES, edgeOf, marketLine, stopAtCluster, zoneAt } from "../market-read.ts";
+import { stopInDays } from "../volatility-day.ts";
 import type { CheckCtx, CheckResult } from "./types.ts";
 
 export { dailyFloor, drawdownFloor, openRiskUsd } from "./room.ts";
@@ -149,6 +150,20 @@ export const stopDistanceAtr: Check = ({ intent: i, profile: p }) => {
   const v = Math.min(...legs.map((l) => Math.abs(l.price - i.stop)));
   const r = res("stop_distance_min_atr", v >= need, `${num(v)} from the nearest rung to the stop vs ${p.desk.minStopAtr} x ${tf} ATR ${num(atr)} = ${num(need)}${none ? `; ${none}` : ""} (desk)`, need, v, "desk");
   return none ? { ...r, note: `stop distance: ${none}` } : r;
+};
+
+/** The stop against a normal day's range, and the size that follows from that distance. Context: it never fails. */
+export const STOP_VS_DAY = "stop_vs_day_range";
+export const stopVsDayRange: Check = ({ intent: i, sizing: s }) => {
+  const legs = rawLegs(i);
+  const w = legs?.reduce((a, l) => a + l.weight, 0) ?? 0;
+  const entry = s.avgEntry > 0 ? s.avgEntry : w > 0 ? legs!.reduce((a, l) => a + l.price * l.weight, 0) / w : 0;
+  const d = stopInDays(entry, i.stop, i.market?.atr1d);
+  if (!d) return na(STOP_VS_DAY, "no normal 1d range read for this coin");
+  const says = `stop ${d.stopPct.toFixed(2)}% from the average entry = ${d.days.toFixed(2)}x a normal 1d range (${d.dayPct.toFixed(2)}%)`;
+  const oneDay = s.riskUsd / i.market!.atr1d!;
+  const size = s.qty > 0 && s.riskUsd > 0 ? `; size ${num(s.qty)} ${i.coin} (${usd(s.notionalUsd)}), a stop one normal day wide would be ${+oneDay.toPrecision(3)} (${usd(oneDay * entry)}) for the same risk` : "";
+  return res(STOP_VS_DAY, true, says + size, null, +d.days.toFixed(4));
 };
 
 /** Where the stop and the entries sit against the clusters read now. On auto a stop at a cluster is refused, unless the trade
@@ -433,7 +448,7 @@ export const CHECKS: ReadonlyArray<readonly [string, Check]> = [
   ["account_active", accountActive], ["profile_ready", profileReady], ["trading_state", tradingState], ["session_window", sessionWindow], ["event_blackout", eventBlackout],
   ["account_figures", accountFigures], ["market_price", marketPrice],
   ["stop_present", stopPresent], ["stop_geometry", stopGeometry], ["targets_present", targetsPresent], ["stop_distance_min_pct", stopDistanceMin], ["stop_distance_max_pct", stopDistanceMax],
-  ["stop_distance_min_atr", stopDistanceAtr], ["stop_and_entry_vs_clusters", clusterCheck], ["entry_order_type", entryOrderType], ["entry_distance", entryDistance], ["entry_drift", entryDrift], ["min_rr", minRR],
+  ["stop_distance_min_atr", stopDistanceAtr], [STOP_VS_DAY, stopVsDayRange], ["stop_and_entry_vs_clusters", clusterCheck], ["entry_order_type", entryOrderType], ["entry_distance", entryDistance], ["entry_drift", entryDrift], ["min_rr", minRR],
   ["max_open_positions", maxOpenPositions], ["max_entries_per_day", maxEntriesPerDay], ["same_coin", sameCoin], ["hedge_ban", hedgeBan], ["one_alt", oneAlt],
   ["unprotected_positions", unprotectedPositions], ["daily_halt", dailyHalt], ["profit_target", profitTarget],
   ["journal_day_stop", journalDayStop], ["journal_day_losses", journalDayLosses], ["journal_week_stop", journalWeekStop], ["journal_cooldown", journalCooldown],

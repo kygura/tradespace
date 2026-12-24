@@ -22,6 +22,12 @@ const okx = (data: unknown) => Response.json({ code: "0", msg: "", data });
 const hours = (n: number, row: (t: number, i: number) => unknown[]) => Array.from({ length: n }, (_, i) => row(HOUR - i * H, i));
 const days = (n: number, row: (t: number) => unknown[]) => Array.from({ length: n }, (_, i) => row(HOUR - i * 24 * H));
 
+const DAY0 = Math.floor(NOW / (24 * H)) * 24 * H;
+const dailyRows = () => Array.from({ length: 420 }, (_, i) => {
+  const [o, c] = i % 2 ? [100, 102 + (i % 3)] : [102 + (i % 3), 100];
+  return { t: DAY0 - (419 - i) * 24 * H, o: String(o), h: String(Math.max(o, c)), l: String(Math.min(o, c)), c: String(c), v: "1" };
+});
+
 type Opts = { okxDown?: boolean; spotTakerUnit?: number };
 function fakeFetch(calls: string[] = [], o: Opts = {}): typeof fetch {
   return (async (input: string | URL | Request, init?: RequestInit) => {
@@ -31,8 +37,11 @@ function fakeFetch(calls: string[] = [], o: Opts = {}): typeof fetch {
       const b = JSON.parse(String(init?.body ?? "{}"));
       if (b.type === "perpDexs") return Response.json([null, { name: "xyz" }, { name: "vntl" }]);
       if (b.type === "metaAndAssetCtxs") return Response.json(!b.dex ? MAIN : b.dex === "xyz" ? XYZ : VNTL);
+      // A coin's own 1d candles: 420 days, alternating 2% to 4% moves, the last one today's open bar.
+      if (b.type === "candleSnapshot" && !b.req.coin.includes(":")) return Response.json(dailyRows());
       if (b.type === "candleSnapshot") return Response.json([{ t: 1, h: "110", l: "90" }, { t: 2, h: "120", l: "95" }, { t: 3, h: "105", l: "99" }]);
     }
+    if (url.startsWith("https://www.deribit.com/")) return Response.json({ result: { data: Array.from({ length: 421 }, (_, i) => [DAY0 - (420 - i) * 24 * H, 0, 0, 0, 40 + (i % 10)]) } });
     if (url.startsWith("https://www.okx.com")) {
       if (o.okxDown) return new Response("down", { status: 503 });
       const u = new URL(url);
@@ -109,7 +118,16 @@ describe("desk snapshot", () => {
     expect(btc.takerNetUsdM.perp.v).toEqual({ h24: 4.8, d7: -14 });
     expect(btc.takerNetUsdM.binancePerpBuyShare24h.v).toBe(0.6);
 
+    // The shared daily volatility read: closed days only, DVOL for BTC and ETH, and the same line the desk and Today show.
+    expect(btc.volatility.range1d).toMatchObject({ v: { days: 365 }, src: "Hyperliquid 1d candles", at: new Date(DAY0).toISOString() });
+    expect(btc.volatility.range1d.v!.pct).toBeGreaterThan(1);
+    expect(btc.volatility.realized.v!.d30!.rank).not.toBeNull();
+    expect(btc.volatility.dvol).toMatchObject({ v: { pct: 40 }, src: "Deribit DVOL" });
+    expect(btc.volatility.line).toStartWith("BTC normal 1d range");
+
     const sol = s.assets.find((a) => a.sym === "SOL")!;
+    expect(sol.volatility.range1d.v).not.toBeNull();
+    expect(sol.volatility.dvol).toMatchObject({ v: null, note: "Deribit has DVOL for BTC and ETH only" });
     expect(sol.funding8h.binance.v).toBeNull();
     expect(sol.funding8h.binance.note).toContain("BTC and ETH only");
     expect(sol.volume.coinbaseSpotUsdM24h.note).toContain("not listed");

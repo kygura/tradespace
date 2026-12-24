@@ -9,6 +9,7 @@ import type { LadderPlan } from "../core/risk.ts";
 import type { LadderResult } from "../core/propr.ts";
 import { setupEntry, sourceOf, type SetupEntry, type SetupSource, type SetupStatus } from "../desk/setups.ts";
 import type { DeskAccount, Room } from "../desk/types.ts";
+import { STOP_VS_DAY } from "./checks.ts";
 import { ticketOf, type ExecStatus, type Undo } from "./executor.ts";
 import type { EngineRequest } from "./orders.ts";
 import type { AccountOutcome } from "./run.ts";
@@ -39,7 +40,8 @@ export function deskLines(outcomes: AccountOutcome[], opts: { coin?: string } = 
       if (o.skipped) return `${o.accountId}: skipped, ${o.skipped}`;
       return `${o.accountId}: not sent: ${whyNot(o)}`;
     }
-    const tail = `qty ${d.qty} ${d.coin} risk ${usd(d.riskUsd)} (${d.riskPct}%) R:R ${d.rr} lev ${d.setLeverage}x${d.warnings.length ? ` | ${d.warnings.join("; ")}` : ""}`;
+    const day = d.checks.find((c) => c.name === STOP_VS_DAY && c.value != null);
+    const tail = `qty ${d.qty} ${d.coin} risk ${usd(d.riskUsd)} (${d.riskPct}%) R:R ${d.rr} lev ${d.setLeverage}x${day ? ` | ${day.detail}` : ""}${d.warnings.length ? ` | ${d.warnings.join("; ")}` : ""}`;
     if (o.preview) return `${o.accountId}: ready (preview, nothing sent) | ${tail}`;
     const r = o.result;
     const detail = r ? r.reasons.join("; ") || (r.orderIds?.length ? `${r.orderIds.length} orders (${r.orderIds.join(", ")})` : "") : "";

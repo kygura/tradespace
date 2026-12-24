@@ -162,6 +162,31 @@ describe("scan end to end on a fake exchange", () => {
     expect(report.signals.PUMPY!.length).toBeGreaterThan(0);
   });
 
+  test("the daily volatility read reaches every coin's idea as evidence and changes nothing else about it", async () => {
+    const DAY = 24 * H, today = Math.floor(NOW / DAY) * DAY;
+    const px = b.at(-1)!.c;
+    const daily = Array.from({ length: 420 }, (_, i) => ({ t: today - (419 - i) * DAY, o: String(px), h: String(px * (1.02 + (i % 7) / 500)), l: String(px * 0.98), c: String(px * (1 + (i % 5) / 200)), v: "1" }));
+    const withDays = (async (u: RequestInfo | URL, init?: RequestInit) => {
+      const body = String(u).includes("hyperliquid") ? JSON.parse(String(init?.body)) : null;
+      return body?.type === "candleSnapshot" && body.req.interval === "1d" ? Response.json(daily) : fakeFetch(u, init);
+    }) as typeof fetch;
+    const noDays = (async (u: RequestInfo | URL, init?: RequestInit) => {
+      const body = String(u).includes("hyperliquid") ? JSON.parse(String(init?.body)) : null;
+      return body?.type === "candleSnapshot" && body.req.interval === "1d" ? Response.json([]) : fakeFetch(u, init);
+    }) as typeof fetch;
+    // No core coin has a regime in either run, so the only difference is the volatility read.
+    const cfg = { ...DEFAULT_CONFIG, core: [], emergingSlots: 2 };
+    const [a, z] = await Promise.all([scan({ fetch: withDays, now: NOW, config: cfg, cycle: false }), scan({ fetch: noDays, now: NOW, config: cfg, cycle: false })]);
+    expect(Object.keys(a.report.dayVol!)).toEqual(a.report.universe);
+    expect(z.report.dayVol).toEqual({});
+    expect(z.report.venues.dayvol).toContain("too few closed 1d candles");
+    const all = [...a.report.ideas, ...a.report.watch];
+    expect(all.length).toBeGreaterThan(0);
+    for (const i of all) expect(i.evidence).toContain(`${i.coin} normal 1d range`);
+    const bare = (r: typeof a) => [...r.report.ideas, ...r.report.watch].map(({ evidence: _, ...i }) => i);
+    expect(bare(a)).toEqual(bare(z));
+  });
+
   test("the cycle overlay: skipped with cycle false, otherwise kept in the state and reused within the UTC day", async () => {
     const cfg = { ...DEFAULT_CONFIG, core: ["BTC"], emergingSlots: 1 };
     const off = await scan({ fetch: fakeFetch, now: NOW, config: cfg, cycle: false });

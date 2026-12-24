@@ -28,6 +28,8 @@ last week, so another switch needs no change here.
 | Routine (`GET /api/v1/tape`, MCP `tape_read`) | the full read as numbers and `lines`, plus `gaps` |
 | Intel (thesis rewrite) | a `perps-tape` snapshot; the positioning snapshot gets Binance and Bybit back; Coinbase premium is spot against spot |
 
+The daily volatility read (normal 1d range, realized volatility, DVOL on its own past year) is separate: `docs/volatility.md`.
+
 ## Cadence and cost
 
 - Cached in process: the BTC and ETH read every `TAPE_EVERY` (default `15m`), movers every `TAPE_MOVERS_EVERY`

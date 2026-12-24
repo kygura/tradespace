@@ -426,7 +426,7 @@ export function snapshotText(i: { now: number; why: string; accounts: DeskAccoun
     i.radar ? radarText(i.radar, 5) : "radar unavailable",
     `thesis: ${cut(i.thesis.replace(/\s+/g, " "), 800)}`,
     `last journal: ${cut(i.lastLine, 300)}`,
-  ].join("\n"), 7000);
+  ].join("\n"), 8500);
 }
 
 /** Rules-only: the best fresh radar idea at or above the score bar, as a limit where its setup enters (ENTRY_AT): at the
