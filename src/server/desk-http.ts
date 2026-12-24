@@ -3,6 +3,7 @@
 // (the page's session cookie, or Basic auth with any user name and APP_PASSWORD: src/journal/app.ts).
 //
 //   GET  /api/desk/status                          accounts, room under each limit, positions, unconfirmed tickets, spend
+//   GET  /api/desk/health                          every loop with its note, last error and lease (src/server/main.ts)
 //   GET  /api/desk/path                            the Breakout -> USDC -> Propr funding path
 //   POST /api/desk/fill     ticket, price [, qty]  a ticket was executed
 //   POST /api/desk/ack      ticket [, price, qty]  same as fill, for stop moves, reduces and closes

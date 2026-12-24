@@ -14,7 +14,7 @@ missing=()
 env_args=()
 for k in AMPLE_CLIENT_ID AMPLE_CLIENT_SECRET $declared; do [ -n "${!k:-}" ] || missing+=("$k"); done
 if [ ${#missing[@]} -gt 0 ]; then
-  echo "::error::Not deployed. Missing repo secrets: ${missing[*]} (docs/server.md, Ample runbook)"
+  echo "::error::Not deployed. Missing secrets: ${missing[*]} (docs/server.md, Ample runbook)"
   exit 1
 fi
 for k in $declared; do env_args+=(--env "$k=${!k}"); done

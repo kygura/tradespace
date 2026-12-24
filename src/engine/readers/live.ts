@@ -6,6 +6,8 @@
 //   stored journal limits the gate doc (src/orders/gateway.ts readLimits), the same read the old gateway refuses on.
 // What is NOT turned on from any of them: the count and time locks (maxEntriesPerDay, maxOpenPositions, cooldowns...).
 // Only total-risk limits apply (the owner's decision), so `locks` stays undefined however the env or the page is set.
+// The one exception is a live guard (PROPR_GUARD=live): it closes what breaks its limits, count and time ones included, so
+// on Propr accounts the engine then applies the same ones before it opens (`locks` and `guard`). Dry or off: nothing changes.
 //
 // Read once per call (`liveProfiles`), then applied to each account by a plain function. A source that cannot be read
 // does not throw and does not fall back to defaults: the profile comes back `blocked` with the reason, and the
@@ -14,6 +16,7 @@ import { riskConfigFromEnv } from "../../core/risk.ts";
 import type { DeskAccount } from "../../desk/types.ts";
 import { fetchDeskSettings, mergeSettings } from "../../feed.ts";
 import type { Kv } from "../../journal/store.ts";
+import { guardConfig } from "../../guard/propr-guard.ts";
 import { readLimits } from "../../orders/gateway.ts";
 import { switchesFromEnv } from "../../orders/state.ts";
 import { scrub } from "../../exec/propr.ts";
@@ -61,6 +64,7 @@ export async function liveProfiles(env: Env, kv: Kv | null, now: number): Promis
   }
   const rc = riskConfigFromEnv(e);
   const switches = switchesFromEnv(e);
+  const gc = guardConfig(env);
   const envDaily = pct(e.PROPR_DAILY_LOSS_PCT) != null ? rc.dailyLossPct : null;
   const envDd = pct(e.PROPR_MAX_DRAWDOWN_PCT) != null ? rc.maxDrawdownPct : null;
   const profileFor: ProfileFor = (a) => {
@@ -75,8 +79,15 @@ export async function liveProfiles(env: Env, kv: Kv | null, now: number): Promis
     const maxStopPct = deskGuard(e, "DESK_MAX_STOP_PCT", 1, 30);
     const maxEntryAwayPct = deskGuard(e, "DESK_MAX_ENTRY_AWAY_PCT", 0.5, 20);
     const desk = rest.desk ? { ...rest.desk, ...(minStopAtr != null ? { minStopAtr } : {}), ...(maxStopPct != null ? { maxStopPct } : {}), ...(maxEntryAwayPct != null ? { maxEntryAwayPct } : {}) } : undefined;
+    const guarded = gc.mode === "live" && a.platform === "propr" && limits ? limits : null;
     return {
       ...rest,
+      ...(guarded
+        ? {
+            locks: { maxEntriesPerDay: gc.maxEntries, maxLossesPerDay: guarded.dayLosses, cooldownMin: guarded.cooldownMin, coinCooldownMin: guarded.coinCooldownHours * 60 },
+            guard: { riskPct: guarded.riskPropr, roomLosses: gc.roomLosses, probation: gc.probationMin != null },
+          }
+        : {}),
       ...(desk ? { desk } : {}),
       exec: { ...execLimitsOf(rc.exec), dailyLossPct: daily, maxDrawdownPct: dd },
       api: { ...apiLimitsOf(rc), dailyLossPct: daily, maxDrawdownPct: dd },

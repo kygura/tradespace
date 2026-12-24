@@ -10,7 +10,7 @@
 import { givenRungs } from "../core/risk.ts";
 import { qtyDecimals, rrSizeScale } from "../desk/risk.ts";
 import { riskBase, roundPx } from "../exec/guards.ts";
-import { firmCaps } from "../journal/firms.ts";
+import { DD, firmCaps, tierOf } from "../journal/firms.ts";
 import { riskCap } from "../journal/engine.ts";
 import { rrScale as journalRrScale } from "../journal/limits.ts";
 import { sizeRungs, worstCaseLoss } from "../orders/sizing.ts";
@@ -57,7 +57,16 @@ export function riskCandidates(a: AccountSnapshot, p: RiskProfile, coin: string,
     c.push({ source: "journal", value: (a.startBalance * riskCap(p.journal, a.firm, coin, halved)) / 100 });
     c.push({ source: "journal plan", value: (a.startBalance * p.journal.planRiskPct) / 100 });
   }
+  if (p.guard) c.push({ source: "guard", value: guardCap(a, p.guard, coin) });
   return c;
+}
+
+/** The most the live guard lets one trade risk (judge() in src/guard/propr-guard.ts), without its tolerance. */
+function guardCap(a: AccountSnapshot, g: NonNullable<RiskProfile["guard"]>, coin: string): number {
+  const start = a.guard?.start ?? a.startBalance;
+  const floorPct = a.guard?.floorPct ?? Math.min(...Object.values(DD));
+  const cap = (g.riskPct / 100) * start * tierOf(coin);
+  return g.roomLosses == null ? cap : Math.min(cap, Math.max(0, a.balance - start * (1 - floorPct / 100)) / g.roomLosses);
 }
 
 /** The notional (USD) each source lets the whole entry reach. */

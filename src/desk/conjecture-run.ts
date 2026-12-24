@@ -21,7 +21,9 @@ import { readModes } from "../engine/modes.ts";
 import type { AccountOutcome } from "../engine/run.ts";
 import type { Kv } from "../journal/store.ts";
 import { toLivePositions, type LivePosition } from "../journal/propr-sync.ts";
-import { submitReduce } from "../orders/send.ts";
+import { notTaken, statusOf, submitReduce } from "../orders/send.ts";
+import { actsOn, coinOf, isEntry, isOpen } from "../exec/match.ts";
+import { isEngineId } from "../engine/orders.ts";
 import { TF_HOURS } from "../timeframe.ts";
 import { crowdMoved, factGone, movedText, restingUpkeep, topZone, trailedStop, type Catalog, type Conjecture, type ConjectureLive, type Ended, type EndPart, type LiveAccount } from "./conjecture.ts";
 import { withLive } from "./conjecture-store.ts";
@@ -57,11 +59,28 @@ export function positionOps(client: GuardClient, o: { kv: Kv; now: () => number;
     },
     tighten: (id, pos, stops, to) => tightenTo({ kv: o.kv, client, now: o.now(), apiUrl: o.apiUrl }, id, pos, stops, to),
     async reduce(id, pos, frac) {
-      const qty = frac >= 1 ? pos.qty : floorQty(pos.qty * frac, qtyDecimals(pos.coin, pos.mark));
-      if (!(qty > 0)) throw new Error("the part to take off rounds to nothing");
-      const req = { ...closeRequest(id, pos, o.now()), quantity: String(qty), closePosition: frac >= 1 };
-      await accountLock({ PROPR_API_URL: o.apiUrl }, () => submitReduce(client, id, { orders: [req] }), { kv: o.kv, reduce: true, accountId: id });
-      return `${frac >= 1 ? "closed" : `reduced by ${qty}`} at market`;
+      const held = async () => toLivePositions(await client.positions(id), await client.orders(id)).find((x) => x.key === pos.key);
+      return accountLock({ PROPR_API_URL: o.apiUrl }, async () => {
+        // A position being cut does not add size: what still rests of the engine's entry goes first.
+        const resting = (await client.orders(id)).filter((x) => isOpen(x) && isEntry(x) && isEngineId(x.intentId) && coinOf(x) === pos.coin && actsOn(x) === pos.side && x.orderId);
+        const stuck: string[] = [];
+        for (const x of resting) await client.cancelOrder(id, String(x.orderId)).catch(() => stuck.push(String(x.orderId)));
+        const rest = stuck.length ? `; entry ${stuck.join(", ")} could NOT be withdrawn` : "";
+        // It may have filled more before the cancel landed.
+        const now = resting.length ? await held() : pos;
+        if (!now) return `no position left${rest}`;
+        const qty = frac >= 1 ? now.qty : floorQty(now.qty * frac, qtyDecimals(now.coin, now.mark));
+        if (!(qty > 0)) throw new Error("the part to take off rounds to nothing");
+        const req = { ...closeRequest(id, now, o.now()), quantity: String(qty), closePosition: frac >= 1 };
+        const st = statusOf(await submitReduce(client, id, { orders: [req] }), req.intentId);
+        if (notTaken(st)) throw new Error(`Propr ${st} the order, the position is unchanged${rest}`);
+        if (st !== "filled") {
+          // Taken but not reported filled: the account says what came of it.
+          const left = await held().catch(() => now);
+          if ((left?.qty ?? 0) > now.qty - qty + 1e-9) return `${frac >= 1 ? "close" : `reduce by ${qty}`} sent, not confirmed yet (${st ?? "no status"})${rest}`;
+        }
+        return `${frac >= 1 ? "closed" : `reduced by ${qty}`} at market${rest}`;
+      }, { kv: o.kv, reduce: true, accountId: id });
     },
   };
 }
@@ -429,6 +448,8 @@ async function open(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
       } else if (!(st.firm?.positions ?? st.positions).some((p) => p.coin === s.coin && p.side === s.side)) gone.add(a.accountId);
     }
     if (gone.size) {
+      // What never filled of its entry does not outlive the trade; one already gone is refused, which is fine.
+      for (const a of real) if (gone.has(a.accountId) && a.orderIds.length) await d.ctx.broker(deskAccount(d, a.accountId)!).cancelOrders?.(deskAccount(d, a.accountId)!, s.coin, a.orderIds).catch(() => null);
       const accounts = live.accounts.map((a) => (gone.has(a.accountId) ? { ...a, status: "done" as const, note: "position closed" } : a));
       if (gone.size === real.length) return close(accounts, null, "firm", "no position left at the firm");
       await commit(d, s, (x) => withLive(x, { ...live, accounts }), `closed on ${[...gone].join(", ")}`);
@@ -439,15 +460,16 @@ async function open(d: ConjectureDeps, s: ManualSetup, c: Conjecture, live: Conj
   const canSend = (a: LiveAccount) => !d.ctx.dry && !!d.positions && held.has(a.accountId) && modeOf(modes, a.accountId) === "auto";
   if (live.request && live.request.action !== "cancel" && real.length) {
     const q = live.request, notes: string[] = [];
+    let failed = false;
     // Cleared before it is sent: a request is carried out once.
     const cleared = await commit(d, s, (x) => withLive(x, { ...live, request: null }), `carrying out ${q.action}`);
     if (!cleared) return;
     for (const a of real) {
       const h = held.get(a.accountId);
-      if (canSend(a)) notes.push(`${a.accountId}: ${await d.positions!.reduce(deskAccount(d, a.accountId)!.proprAccountId!, h!.pos, q.action === "close" ? 1 : 0.5).catch((e) => `failed: ${(e as Error).message}`)}`);
+      if (canSend(a)) notes.push(`${a.accountId}: ${await d.positions!.reduce(deskAccount(d, a.accountId)!.proprAccountId!, h!.pos, q.action === "close" ? 1 : 0.5).catch((e) => ((failed = true), `failed: ${(e as Error).message}`))}`);
       else notes.push(`${a.accountId}: ${q.action === "close" ? "close it" : "take half off"} by hand`);
     }
-    await say(`conj-${q.action}-${now}`, `${s.coin} ${s.side}: ${q.action} asked`, `${q.reason} | ${notes.join(" | ")}`.slice(0, 500));
+    await say(`conj-${q.action}-${now}`, `${s.coin} ${s.side}: ${q.action} ${failed ? "FAILED" : "asked"}`, `${q.reason} | ${notes.join(" | ")}`.slice(0, 500));
     return;
   }
 

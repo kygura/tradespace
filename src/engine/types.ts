@@ -129,6 +129,9 @@ export interface AccountSnapshot {
   lockedMarginUsd?: number;
   /** New entries on the account since the day reset; a whole ladder counts once. */
   entriesToday: number;
+  /** The account as the guard measures it (Propr only): the starting balance and floor it uses, and the entries that count or could
+   * still count today (filled, resting from any day, or a position first seen today). */
+  guard?: { start: number; floorPct: number; entriesToday: number; /** equity is past the halfway line and the guard has not noted it yet: its next tick starts probation */ probationDue: boolean };
   realisedPnlToday: number;
   /** Losing closes in the last 48h (the guard's own closes left out). */
   losses: Array<{ coin: string; at: number }>;
@@ -236,6 +239,9 @@ export interface RiskProfile {
   own?: OwnLimits;
   /** Optional count and time locks, off by default. */
   locks?: OptionalLocks;
+  /** Set while the account guard is live (PROPR_GUARD=live) on this account: its own caps (src/guard/propr-guard.ts), so the engine
+   * opens nothing the guard would close. Its count and time limits come as `locks`. No account setting loosens them. */
+  guard?: { riskPct: number; roomLosses: number | null; probation: boolean };
   /** TRADING_ENABLED and PROPR_KILL, read once by the caller. */
   switches: { tradingEnabled: boolean; killed: boolean };
   /** Set when the live profile could not be built (the stored limits or the desk's settings were unreadable): every

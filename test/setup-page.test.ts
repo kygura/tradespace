@@ -1,9 +1,9 @@
 // /setup/turso (src/server/setup-page.ts): the Turso address and token from the browser into the encrypted file.
 import { expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readSecrets } from "../src/server/secrets.ts";
+import { readSecrets, storeSecrets } from "../src/server/secrets.ts";
 import { SETUP_PATH, setupPage } from "../src/server/setup-page.ts";
 
 const base = "https://srv.example";
@@ -63,4 +63,16 @@ test("bad values, a stale form and another site's POST are refused; nothing stor
   const t3 = await formToken((await h(new Request(base + path)))!);
   expect((await h(post(path, { t: t3, url: "libsql://db-org.turso.io", token: "x" }, { "sec-fetch-site": "cross-site" })))!.status).toBe(403);
   expect(readSecrets(env)).toEqual({});
+});
+
+test("a secrets file another password sealed: the page says so, a link does not open, nothing is written", async () => {
+  const env = envOf();
+  storeSecrets(env, { PROPR_API_KEY: "k" });
+  const before = readFileSync(env.SERVER_SECRETS_FILE, "utf8");
+  const h = setupPage({ env: { ...env, APP_PASSWORD: "new", SERVER_SETUP_LINK: LINK, SERVER_SETUP_LINK_UNTIL: new Date(Date.now() + 3600_000).toISOString() } });
+  expect((await h(new Request(`${base}${SETUP_PATH}?link=${LINK}`)))!.status).toBe(410);
+  const res = (await h(new Request(base + SETUP_PATH, { headers: { authorization: `Basic ${btoa("x:new")}` } })))!;
+  expect(res.status).toBe(409);
+  expect(await res.text()).toContain("APP_PASSWORD_PREVIOUS");
+  expect(readFileSync(env.SERVER_SECRETS_FILE, "utf8")).toBe(before);
 });

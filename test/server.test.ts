@@ -11,7 +11,7 @@ import type { Ticket } from "../src/desk/types.ts";
 import type { Market } from "../src/desk/tools.ts";
 import { deskHttp, DESK_PREFIX } from "../src/server/desk-http.ts";
 import { acquireLease, leaseKey, liveHolder, releaseLease, renewLease } from "../src/server/lease.ts";
-import { buildServer, DEFAULT_GOALS_TIMES, DEFAULT_SESSION_END_TIMES, healthResponse, parseLoops, webUrl, WEB_URL_DEFAULT } from "../src/server/main.ts";
+import { buildServer, DEFAULT_GOALS_TIMES, DEFAULT_SESSION_END_TIMES, healthDetail, healthResponse, parseLoops, webUrl, WEB_URL_DEFAULT } from "../src/server/main.ts";
 import { watchStateDir } from "../src/watch/service.ts";
 import { DEFAULT_SCAN_TIMES, parseTimes } from "../src/schedule.ts";
 import { fileMirror, fileKey, hydrateLedger } from "../src/server/mirror.ts";
@@ -122,7 +122,7 @@ describe("supervisor", () => {
     const body = (await res.json()) as ReturnType<Supervisor["health"]>;
     expect(body.ok).toBe(false);
     expect(body.loops.stuck!.stale).toBe(true);
-    expect(body.loops.stuck!.lastOkAt).not.toBeNull();
+    expect(((await healthDetail(sup).json()) as ReturnType<Supervisor["health"]>).loops.stuck!.lastOkAt).not.toBeNull();
     expect(body.loops.fine!.stale).toBe(false);
     release();
     await sup.stop(50);
@@ -475,6 +475,29 @@ describe("the desk on the server's own store", () => {
       await s.stop();
       globalThis.fetch = realFetch;
     }
+  });
+});
+
+describe("health", () => {
+  test("/healthz answers states only; the owner's view adds the notes", async () => {
+    const sup = new Supervisor([{ name: "desk", staleMs: 1000, run: beating() }], fast);
+    sup.start();
+    await wait(10);
+    const pub = (await healthResponse(sup, "on").json()) as Record<string, any>;
+    expect(Object.keys(pub).sort()).toEqual(["desk", "failing", "loops", "ok", "uptimeSec"]);
+    expect(Object.keys(pub.loops.desk).sort()).toEqual(["failing", "stale", "state"]);
+    expect(Object.keys(((await healthDetail(sup).json()) as Record<string, any>).loops.desk)).toEqual(expect.arrayContaining(["note", "lastError", "lease"]));
+    await sup.stop();
+  });
+
+  test("/api/desk/health needs the owner's sign-in, and answers with the desk off", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "health-"));
+    const s = buildServer({ APP_PASSWORD: "pw", SERVER_LOOPS: "none", SERVER_LEASES: "off", JOURNAL_DATA: join(dir, "journal.json"), DESK_STATE_DIR: join(dir, "desk"), SERVER_STATIC_DIR: join(dir, "none") }, { log: quiet });
+    const url = "https://x.ample.run/api/desk/health";
+    expect((await s.fetch(new Request(url))).status).toBe(401);
+    const r = await s.fetch(new Request(url, { headers: { authorization: `Basic ${btoa("me:pw")}` } }));
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { desk: string }).desk).toBe("off");
   });
 });
 

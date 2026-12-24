@@ -107,8 +107,11 @@ short stop clusters, about 6,000 writes a month, well inside the 500K free budge
 
 ## 2. Deploy the server to Ample from GitHub Actions (23 Dec 2026)
 
+**Update (24 Dec 2026):** option B is in the workflow: a deploy waits for the owner's approval, and stops when the
+`production` environment has no required reviewer. The secrets below go in that environment (docs/server.md, Ample runbook).
+
 **Status:** the workflow is merged (`.github/workflows/ample-deploy.yml`, `deploy/ample-deploy.sh`, PR #169) but off in
-practice: four of its five repo secrets are not set. Its first run passed the typecheck and tests, then stopped before
+practice: four of its five secrets are not set. Its first run passed the typecheck and tests, then stopped before
 reaching Ample. The live server is still on #167. The entry fix (#168) goes live with the first deploy that works.
 
 ### Why
@@ -126,7 +129,8 @@ that fails to start.
 
 ### What it needs from the owner
 
-Repo secrets, under Settings > Secrets and variables > Actions:
+Under Settings > Environments > `production`: the owner as required reviewer, `main` as the only deployment branch, and these
+secrets:
 
 | Secret | Where it comes from |
 |---|---|

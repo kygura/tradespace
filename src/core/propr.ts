@@ -23,6 +23,7 @@ import { fetchDeskSettings, mergeSettings } from "../feed.ts";
 import { settle, type Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import { limitTradesSince, submitReduce } from "../orders/gateway.ts";
+import { statusOf } from "../orders/send.ts";
 import { reduceStateReasons, stateOf, switchesFromEnv } from "../orders/state.ts";
 import type { AgentJournal } from "./journal.ts";
 import {
@@ -431,11 +432,31 @@ async function cancel(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string,
   if (dry) return { status: "dry_run", would_cancel: targets.map(orderView), kept: kept.map(orderView) };
   const done: string[] = [];
   const failed: Array<{ order_id: unknown; error: string }> = [];
-  for (const o of targets) {
+  const pull = async (o: Record<string, unknown>) => {
     const r = await settle(conn.client!.cancelOrder(s.accountId!, String(o.orderId)));
-    if (r.ok) done.push(String(o.orderId));
-    else failed.push({ order_id: o.orderId, error: scrub(r.error) });
+    // An entry that was no longer cancellable may have filled: it is not a cancelled one. An exit already gone is.
+    if (r.ok && (r.value || !isEntry(o))) done.push(String(o.orderId));
+    else failed.push({ order_id: o.orderId, error: r.ok ? "not cancelled: already filled, cancelled or expired" : scrub(r.error) });
+  };
+  const entries = targets.filter(isEntry);
+  let exits = targets.filter((o) => !isEntry(o));
+  for (const o of entries) await pull(o);
+  if (entries.length && exits.length) {
+    // Read again before any exit goes: the stop of an entry that filled, even in part, or still rests, stays.
+    const after = await settle(snapshot(ctx, conn, ctx.now?.() ?? Date.now(), a.proprAccountId!));
+    const keeps = (x: Record<string, unknown>) => {
+      if (!after.ok || after.value.positions.some((p) => reduces(x, p))) return true;
+      return entries.some((e) => {
+        if (e.orderGroupId && x.orderGroupId && e.orderGroupId !== x.orderGroupId) return false;
+        const now = after.value.orders.find((y) => y.orderId === e.orderId);
+        return !now || isOpen(now) || now.status === "filled" || Math.abs(n(now.cumulativeQuantity) ?? 0) > 0;
+      });
+    };
+    if (!after.ok) failed.push(...exits.map((o) => ({ order_id: o.orderId, error: `kept: the account could not be read again (${scrub(after.error)})` })));
+    kept.push(...exits.filter(keeps));
+    exits = exits.filter((o) => !keeps(o));
   }
+  for (const o of exits) await pull(o);
   return { status: failed.length ? "partial" : "cancelled", cancelled: done, failed, kept: kept.map(orderView) };
 }
 
@@ -473,9 +494,14 @@ async function close(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, 
     const held = again.ok ? again.value.positions.find((x) => x.coin === symbol && x.side === p.side) : undefined;
     if (again.ok && held) [s, p] = [again.value, held];
   }
+  // One id per close: a later close in the same minute must not carry the id of one the account already has.
+  const used = new Set(s.orders.map((o) => String(o.intentId)));
+  const idFor = (k: number) => agentId(idBucket(now, AGENT_ID_BUCKET_MS), `${s.accountId}:close:${symbol}:${p.side}${k ? `:${k}` : ""}`, 0, "close");
+  let nth = 0;
+  while (used.has(idFor(nth))) nth++;
   const close: ProprOrderRequest = {
     accountId: s.accountId!,
-    intentId: agentId(idBucket(now, AGENT_ID_BUCKET_MS), `${s.accountId}:close:${symbol}:${p.side}`, 0, "close"),
+    intentId: idFor(nth),
     exchange: "hyperliquid",
     type: "market",
     side: p.side === "long" ? "sell" : "buy",
@@ -492,23 +518,35 @@ async function close(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, 
   const why = orderTypeReasons([close]);
   if (why.length) throw new Refused(why.join("; "));
   if (dry) return { status: "dry_run", position: p, request: close, would_cancel_entries: resting.map(orderView) };
-  const out = (await submitReduce(conn.client!, s.accountId!, { orders: [close] })).rows;
-  const st = String(out[0]?.status ?? "");
+  const sent = await submitReduce(conn.client!, s.accountId!, { orders: [close] });
+  const out = sent.rows;
+  const st = statusOf(sent, close.intentId) ?? "";
   // Propr can accept the close before it reports the fill, so anything but "filled" is settled by reading the account.
-  const after = await settle(snapshot(ctx, conn, now, a.proprAccountId!));
-  if (after.ok) s = after.value;
-  const gone = after.ok ? !s.positions.some((x) => x.coin === symbol && x.side === p.side) : st === "filled";
+  const look = async () => {
+    const r = await settle(snapshot(ctx, conn, now, a.proprAccountId!));
+    if (r.ok) s = r.value;
+    return { ok: r.ok, still: r.ok ? s.positions.find((x) => x.coin === symbol && x.side === p.side) : undefined };
+  };
+  let after = await look();
+  if (st === "filled" && after.still) {
+    // The position list can trail the fill: one more look before saying it is still held.
+    await new Promise((r) => setTimeout(r, 300));
+    after = await look();
+  }
+  const still = after.still;
+  const gone = after.ok && !still;
   // The bracket of an entry that is still working stays: it is that entry's only stop.
   const groups = restingGroups(s.orders);
   const leftovers = s.orders.filter((o) => isOpen(o) && reduces(o, p) && !groups.has(o.orderGroupId));
   const cancelled: string[] = [];
-  if (st === "filled" || gone)
+  // Exits go only once the account shows no position: reduce-only leftovers can wait, a held position's stop cannot go.
+  if (gone)
     for (const o of leftovers) {
       const r = await settle(conn.client!.cancelOrder(s.accountId!, String(o.orderId)));
       if (r.ok) cancelled.push(String(o.orderId));
     }
   const working = entriesOf(s).map((o) => String(o.orderId));
-  return { status: st === "filled" || gone ? "closed" : st || "sent", order_id: out[0]?.orderId ?? null, position: p, entries_cancelled: pulled, leftover_orders_cancelled: cancelled, ...(entryErrors.length ? { entry_cancels_failed: entryErrors } : {}), ...(working.length ? { entries_still_working: working } : {}) };
+  return { status: gone || (st === "filled" && !still) ? "closed" : st || "sent", ...(still ? { still_open: still.qty } : {}), order_id: out[0]?.orderId ?? null, position: p, entries_cancelled: pulled, leftover_orders_cancelled: cancelled, ...(entryErrors.length ? { entry_cancels_failed: entryErrors } : {}), ...(working.length ? { entries_still_working: working } : {}) };
 }
 
 // ---------- session end ----------

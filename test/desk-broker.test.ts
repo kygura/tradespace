@@ -26,7 +26,7 @@ function setup(o: { dry?: boolean; env?: Record<string, string>; propr?: Partial
   const fake = (name: string, out: unknown) => async (_c: unknown, b: Record<string, unknown>) => (calls.push([name, b]), out);
   const propr = {
     proprClose: fake("close", { status: "dry_run" }),
-    proprCancel: fake("cancel", { status: "dry_run" }),
+    proprCancel: fake("cancel", { status: "cancelled" }),
     proprAccount: async () => ({ source: "propr", balance: 25_300, equity: 25_250, day_start_balance: 25_100, open_risk_usd: 40, pending_entry_risk_usd: 0, locked_margin_usd: 900, held: [{ coin: "ETH", side: "short" }] }),
     ...o.propr,
   } as unknown as ProprOps;
@@ -133,6 +133,8 @@ describe("propr broker", () => {
     expect(f.ok).toBe(false);
     expect(f.note).toContain("Propr said no");
     expect(f.note).not.toContain("o2");
+    const late = setup({ env: live, propr: { proprCancel: (async () => ({ status: "partial" })) as never } });
+    expect((await late.broker(own).cancelOrders!(own, "BTC", ["o1", "o2"])).ok).toBe(false);
     const dry = setup({ dry: true, env: live });
     expect((await dry.broker(own).cancelOrders!(own, "BTC", ["o1"])).ok).toBe(false);
     expect(dry.calls).toEqual([]);

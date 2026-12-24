@@ -226,7 +226,8 @@ export const maxOpenPositions: Check = ({ account: a, profile: p }) => {
 export const maxEntriesPerDay: Check = ({ account: a, profile: p }) => {
   const cap = p.locks?.maxEntriesPerDay;
   if (cap == null) return off("max_entries_per_day");
-  return res("max_entries_per_day", a.entriesToday < cap, `${a.entriesToday} entries today; cap ${cap}`, cap, a.entriesToday, "profile");
+  const v = p.guard ? (a.guard?.entriesToday ?? a.entriesToday) : a.entriesToday;
+  return res("max_entries_per_day", v < cap, `${v} entries today; cap ${cap}`, cap, v, p.guard ? "guard" : "profile");
 };
 
 export const sameCoin: Check = ({ intent: i, account: a }) => {
@@ -326,7 +327,8 @@ export const coinCooldown: Check = ({ intent: i, account: a, profile: p, peers, 
 
 export const probation: Check = ({ account: a, profile: p, now }) => {
   if (!p.journal) return na("probation", "no journal limits");
-  if (p.own?.probation === false) return na("probation", "off for this account (its own setting)");
+  if (p.own?.probation === false && !p.guard?.probation) return na("probation", "off for this account (its own setting)");
+  if (p.guard?.probation && a.guard?.probationDue) return res("probation", false, "equity fell halfway to the floor: the guard starts probation on its next tick", null, null, "guard");
   const on = a.probationUntil != null && a.probationUntil > now;
   return res("probation", !on, on ? `probation: equity fell halfway to the floor, no new entry until ${new Date(a.probationUntil!).toISOString().slice(0, 16)}Z` : "not on probation", null, null, "journal");
 };

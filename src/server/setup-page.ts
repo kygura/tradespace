@@ -9,7 +9,7 @@
 import { LoginLimit } from "../journal/login-limit.ts";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { appPassword } from "../app-password.ts";
-import { linkHash, storeSecrets, usedLinks } from "./secrets.ts";
+import { linkHash, LOCKED_HELP, secretsLocked, storeSecrets, usedLinks } from "./secrets.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -92,7 +92,8 @@ export function setupPage(d: SetupPageDeps): (req: Request) => Promise<Response 
     const until = Date.parse(d.env.SERVER_SETUP_LINK_UNTIL?.trim() ?? "");
     const got = url.searchParams.get("link") ?? "";
     if (want.length < 24 || !Number.isFinite(until) || now() >= until || !got || !eq(got, want)) return null;
-    return usedLinks(d.env).includes(linkHash(want)) ? null : want;
+    // A file that does not open cannot say which links were used: none counts as fresh.
+    return secretsLocked(d.env) || usedLinks(d.env).includes(linkHash(want)) ? null : want;
   };
 
   return async (req) => {
@@ -103,6 +104,7 @@ export function setupPage(d: SetupPageDeps): (req: Request) => Promise<Response 
     const link = linkOf(url);
     if (url.searchParams.has("link") && !link) return page("<h1>Link expired</h1><p>This link has expired or was already used. Ask for a new one.</p>", 410);
     if (!link && !logins.check(req, () => basicOk(req, password))) return page("<h1>Sign in</h1><p>Use the site password (any user name).</p>", 401, { "www-authenticate": 'Basic realm="tradespace owner", charset="UTF-8"' });
+    if (secretsLocked(d.env)) return page(`<h1>Not available</h1><p>The secrets file on the server is ${esc(LOCKED_HELP)}. Nothing was changed.</p>`, 409);
     for (const [t, exp] of forms) if (exp < now()) forms.delete(t);
     const self = link ? `${SETUP_PATH}?link=${encodeURIComponent(link)}` : SETUP_PATH;
     const isSet = !!(d.env.TURSO_DATABASE_URL?.trim() && d.env.TURSO_AUTH_TOKEN?.trim());

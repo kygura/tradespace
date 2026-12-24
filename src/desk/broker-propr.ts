@@ -76,6 +76,7 @@ export function proprBroker(d: BrokerDeps): Broker {
         try {
           const r = (await ops.proprCancel(tradeCtx(a), { symbol, order_id: id, dry_run: false, account: a.proprAccountId })) as { status: string };
           notes.push(`${id}: ${r.status}`);
+          if (r.status !== "cancelled") return { ok: false, note: notes.join("; ") };
         } catch (e) {
           notes.push(`${id}: ${err(e)}`);
           return { ok: false, note: notes.join("; ") };

@@ -89,14 +89,14 @@ describe("judge with upkeep on", () => {
 // The Dec 21 case on the Propr 10K Pro: an isolated ETH short whose margin Propr leaves out of `balance`.
 const ATTEMPT = { accountId: "a1", status: "active", initialBalance: 10_000, challenge: { name: "Explorer 1-Step Pro" } };
 type Call = string;
-const venue = (calls: Call[], o: { stop?: number; positions?: boolean; trades?: Array<Record<string, unknown>> } = {}) => ({
+const venue = (calls: Call[], o: { stop?: number; positions?: boolean; trades?: Array<Record<string, unknown>>; answer?: (x: Record<string, unknown>) => Array<Record<string, unknown>> } = {}) => ({
   activeAttempts: async () => [ATTEMPT],
   account: async () => ({ balance: 9_400, isolatedPositionMargin: 380, totalUnrealizedPnl: -10 }),
   positions: async () => (o.positions === false ? [] : [{ positionId: "p1", base: "ETH", positionSide: "short", quantity: "1", entryPrice: "3000", markPrice: "3010", createdAt: new Date(NOW - 600_000).toISOString() }]),
   orders: async () => (o.positions === false ? [] : [{ orderId: "s1", base: "ETH", positionSide: "short", positionId: "p1", type: "stop_market", triggerPrice: String(o.stop ?? 3_043), quantity: "1", reduceOnly: true, status: "open" }]),
   trades: async () => o.trades ?? [],
   cancelOrder: async (_a: string, id: string) => (calls.push(`cancel ${id}`), true),
-  createOrders: async (_a: string, b: { orders: Array<{ type: string; side: string; triggerPrice?: string }> }) => (calls.push(`${b.orders[0]!.type} ${b.orders[0]!.side}${b.orders[0]!.triggerPrice ? ` ${b.orders[0]!.triggerPrice}` : ""}`), []),
+  createOrders: async (_a: string, b: { orders: Array<{ type: string; side: string; triggerPrice?: string }> }) => (calls.push(`${b.orders[0]!.type} ${b.orders[0]!.side}${b.orders[0]!.triggerPrice ? ` ${b.orders[0]!.triggerPrice}` : ""}`), o.answer ? o.answer(b.orders[0]!) : b.orders.map((x) => ({ ...x, orderId: "n1", status: x.type === "market" ? "filled" : "open" }))),
 });
 
 describe("guardTick: room, upkeep and the agent's verdict", () => {
@@ -121,6 +121,20 @@ describe("guardTick: room, upkeep and the agent's verdict", () => {
     const q = (await kv.get(QUEUE_KEY)) as { items: Array<{ kind: string; severity: string; id: string }> };
     expect(q.items.map((x) => [x.kind, x.severity, x.id])).toEqual([["guard_upkeep", "high", review.id]]);
     expect(st.events.map((e) => e.kind)).toEqual(["tighten"]);
+  });
+
+  test("live: the old stop is cancelled only once the new one is confirmed working", async () => {
+    for (const answer of [
+      (x: Record<string, unknown>) => [{ ...x, orderId: "n1", status: "rejected" }],
+      (x: Record<string, unknown>) => [{ ...x, orderId: "n1", status: "cancelled" }],
+      () => [],
+    ]) {
+      const calls: Call[] = [];
+      const memo = guardMemo();
+      await guardTick({ kv: new MemoryKv(), client: venue(calls, { answer }) as never, cfg: { ...live, upkeep: true }, now: NOW, memo });
+      expect(calls).toEqual(["stop_market buy 3035"]);
+      expect((memo.state as GuardState).events.at(-1)!.result).toContain("failed");
+    }
   });
 
   test("the agent's close: closed on the next tick, and the guard's close starts no cooldown", async () => {
