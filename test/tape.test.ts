@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { dvolRead } from "../src/sources/deribit.ts";
 import { parseRelay, relayFunding, relayOiCoins } from "../src/sources/relay.ts";
 import { pickMovers } from "../src/tape/movers.ts";
-import { buildTape, liqMap, moveSize, nearestClusters, oiInCoins, oiPercentile, okxOptionLevels, TAPE_TF, tapeBrief, tapeLines, tapeVerdict, venueFunding, type TapeInputs } from "../src/tape/read.ts";
+import { buildTape, liqMap, moveSize, nearestClusters, oiInCoins, oiPercentile, okxOptionLevels, tapeBrief, tapeLines, tapeVerdict, venueFunding, type TapeInputs } from "../src/tape/read.ts";
 import { tapeSnapshot } from "../src/tape/index.ts";
 
 const H = 3_600_000;

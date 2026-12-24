@@ -15,7 +15,7 @@ import { MemoryKv } from "../src/journal/store.ts";
 import { recordVerdicts, type VerdictRecord } from "../src/verdicts/record.ts";
 import { parseAccount } from "../src/desk/rules.ts";
 import type { DeskCtx, Radar } from "../src/desk/tools.ts";
-import type { DeskAccount, Ticket } from "../src/desk/types.ts";
+import type { DeskAccount } from "../src/desk/types.ts";
 import type { MessagesStream } from "../src/research/claude.ts";
 import type { Idea } from "../src/types.ts";
 import { FORCED_KEY } from "../src/watch/forced-store.ts";

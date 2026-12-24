@@ -9,6 +9,9 @@ import { createApp, proprSyncMs, type AppDeps } from "../src/journal/app.ts";
 import { ResearchStore } from "../src/research/store.ts";
 import { JOURNAL_VER_KEY, Journal, MemoryKv, RedisKv, journalVersion, kvFromEnv } from "../src/journal/store.ts";
 
+/** No network: the desk's account list is not what these tests read. */
+const noAccounts = () => ({ accounts: [], error: null });
+
 const NOW = Date.UTC(2026, 10, 16, 12, 0);
 const iso = (ms: number) => new Date(ms).toISOString();
 const G = LIMITS_DEFAULT;
@@ -217,7 +220,7 @@ describe("app (Vercel shape)", () => {
   const regime = async (_env: Record<string, string | undefined>, now: number) => ({ at: now, m: null, error: "offline in tests" });
   const make = (env: Record<string, string | undefined> = {}, extra: Partial<AppDeps> = {}) => {
     const journal = new Journal(new MemoryKv());
-    return { journal, app: createApp({ env, journal, readRegimeFn: regime, waitMs: 2000, ...extra }) };
+    return { journal, app: createApp({ env, journal, deskAccounts: noAccounts, readRegimeFn: regime, waitMs: 2000, ...extra }) };
   };
   const req = (path: string, init?: RequestInit) => new Request("https://j.example" + path, init);
 
@@ -344,7 +347,7 @@ describe("desk (Today and Accounts)", () => {
   test("Today reads the scan's runs from the store, newest first, without order bodies", async () => {
     const kv = new MemoryKv();
     await kv.set("feed:runs", [run("2026-11-15T17:13:00Z", "BTC"), run("2026-11-15T13:13:00Z", "ETH")]);
-    const app = createApp({ env: {}, journal: new Journal(kv), readRegimeFn: regime, waitMs: 2000 });
+    const app = createApp({ env: {}, journal: new Journal(kv), deskAccounts: noAccounts, readRegimeFn: regime, waitMs: 2000 });
     const body = await (await app(req("/api/today"))).json();
     expect(body.runs.map((r: any) => r.report.ideas[0].coin)).toEqual(["BTC", "ETH"]);
     expect(body.settings).toBeNull();
@@ -358,9 +361,9 @@ describe("desk (Today and Accounts)", () => {
   test("the radar reads the scan's runs with its own key, never with the site password", async () => {
     const kv = new MemoryKv();
     await kv.set("feed:runs", [run("2026-11-15T17:13:00Z", "BTC"), run("2026-11-15T13:13:00Z", "ETH"), run("2026-11-15T09:13:00Z", "SOL")]);
-    const off = createApp({ env: { APP_PASSWORD: "pw" }, journal: new Journal(kv), readRegimeFn: regime, waitMs: 2000 });
+    const off = createApp({ env: { APP_PASSWORD: "pw" }, journal: new Journal(kv), deskAccounts: noAccounts, readRegimeFn: regime, waitMs: 2000 });
     expect((await off(req("/api/radar/today?key=x"))).status).toBe(503);
-    const app = createApp({ env: { APP_PASSWORD: "pw", RADAR_READ_KEY: "k123" }, journal: new Journal(kv), readRegimeFn: regime, waitMs: 2000 });
+    const app = createApp({ env: { APP_PASSWORD: "pw", RADAR_READ_KEY: "k123" }, journal: new Journal(kv), deskAccounts: noAccounts, readRegimeFn: regime, waitMs: 2000 });
     expect((await app(req("/api/radar/today"))).status).toBe(401);
     expect((await app(req("/api/radar/today?key=pw"))).status).toBe(401);
     // The key opens this one read and nothing else.
@@ -374,7 +377,7 @@ describe("desk (Today and Accounts)", () => {
 
   test("desk settings are cleaned and saved where the scan reads them", async () => {
     const kv = new MemoryKv();
-    const app = createApp({ env: {}, journal: new Journal(kv), readRegimeFn: regime, waitMs: 2000 });
+    const app = createApp({ env: {}, journal: new Journal(kv), deskAccounts: noAccounts, readRegimeFn: regime, waitMs: 2000 });
     const r = await app(req("/api/desk-settings", { method: "PUT", body: JSON.stringify({ riskPct: "0,4", leverage: 25, rungs: "", paused: true, junk: 1, ladderLeverageMode: "nope" }) }));
     expect(r.status).toBe(200);
     const saved = (await kv.get("desk:settings")) as { settings: Record<string, unknown>; updatedAt: string };
@@ -384,13 +387,13 @@ describe("desk (Today and Accounts)", () => {
   });
 
   test("a cross-site write to the desk settings is refused", async () => {
-    const app = createApp({ env: {}, journal: new Journal(new MemoryKv()), readRegimeFn: regime, waitMs: 2000 });
+    const app = createApp({ env: {}, journal: new Journal(new MemoryKv()), deskAccounts: noAccounts, readRegimeFn: regime, waitMs: 2000 });
     const r = await app(req("/api/desk-settings", { method: "PUT", headers: { origin: "https://evil.example" }, body: "{}" }));
     expect(r.status).toBe(403);
   });
 
   test("an account's target, floor and daily limit can be set, and go back to the plan's with an empty value", async () => {
-    const app = createApp({ env: {}, journal: new Journal(new MemoryKv()), readRegimeFn: regime, waitMs: 2000 });
+    const app = createApp({ env: {}, journal: new Journal(new MemoryKv()), deskAccounts: noAccounts, readRegimeFn: regime, waitMs: 2000 });
     const put = async (body: unknown) => (await (await app(req("/api/accounts/propr", { method: "PUT", body: JSON.stringify(body) }))).json()).state;
     const before = (await put({ plan: "classic", size: 10000 })).stats.propr;
     expect([before.tgt, before.dd, before.daily]).toEqual([10, 6, 3]);
@@ -408,7 +411,7 @@ describe("desk (Today and Accounts)", () => {
   });
 
   test("an account can be marked passed, funding pending", async () => {
-    const app = createApp({ env: {}, journal: new Journal(new MemoryKv()), readRegimeFn: regime, waitMs: 2000 });
+    const app = createApp({ env: {}, journal: new Journal(new MemoryKv()), deskAccounts: noAccounts, readRegimeFn: regime, waitMs: 2000 });
     const r = await app(req("/api/accounts/propr", { method: "PUT", body: JSON.stringify({ stage: "passed" }) }));
     const st = (await r.json()).state;
     expect(st.accounts.propr.stage).toBe("passed");
@@ -512,7 +515,7 @@ describe("the state poll's store reads", () => {
     const journal = new Journal(kv);
     let reads = 0;
     const readProprFn = (async () => (reads++, { accounts: [{ live: live(10_000 + reads), positions: [], fills: [] }], errors: [], gone: [] })) as unknown as AppDeps["readProprFn"];
-    const app = createApp({ env: { PROPR_API_KEY: "k" }, journal, readRegimeFn: regime, waitMs: 2000, readProprFn });
+    const app = createApp({ env: { PROPR_API_KEY: "k" }, journal, deskAccounts: noAccounts, readRegimeFn: regime, waitMs: 2000, readProprFn });
     const research = new ResearchStore(kv);
     await research.saveNote({ id: "n1", created: iso(NOW) } as never);
 
@@ -558,7 +561,7 @@ describe("the state poll's store reads", () => {
     const kv = new MemoryKv();
     const journal = new Journal(kv);
     const readProprFn = (async () => ({ accounts: [{ live: live(10_000), positions: [], fills: [] }], errors: [], gone: [] })) as unknown as AppDeps["readProprFn"];
-    const app = createApp({ env: { PROPR_API_KEY: "k" }, journal, readRegimeFn: regime, waitMs: 2000, readProprFn });
+    const app = createApp({ env: { PROPR_API_KEY: "k" }, journal, deskAccounts: noAccounts, readRegimeFn: regime, waitMs: 2000, readProprFn });
     const sets: string[] = [];
     const set = kv.set.bind(kv);
     kv.set = async (k: string, v: unknown) => (sets.push(k), set(k, v));

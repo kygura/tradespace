@@ -65,9 +65,12 @@ import { createStops, historyOf, liqHistoryOf, stopsConfig, type LiqLatestCoin }
 import { StopStore } from "../stops/store.ts";
 import type { GradeCache } from "../desk/grade.ts";
 import { GradeStore, gradesDbPath } from "../desk/grade-store.ts";
-import { fileMirror, hydrateLedger, type FileMirror } from "./mirror.ts";
-import { LEASE_TTL_DEFAULT_MS, LEASE_TTL_LOCAL_MS, slotLoop, staleLine, Supervisor, type LoopCtx, type LoopSpec } from "./supervisor.ts";
+import { fileMirror, hydrateLedger, type FileMirror, type MirroredFile } from "./mirror.ts";
+import { LEASE_TTL_DEFAULT_MS, LEASE_TTL_LOCAL_MS, slotLoop, staleLine, Supervisor, type LoopAlert, type LoopCtx, type LoopSpec, type SlotMark } from "./supervisor.ts";
 import { appPassword } from "../app-password.ts";
+import { scrub } from "../exec/propr.ts";
+import { appendItems, deskItem } from "../watch/queue.ts";
+import { postRoutine, routineTarget, routineWent } from "../watch/wake.ts";
 import { liveTradingEnabled } from "../orders/state.ts";
 
 type Env = Record<string, string | undefined>;
@@ -120,6 +123,22 @@ export interface ServerParts {
   stop(): Promise<void>;
 }
 
+/** The last slot a scheduled loop ran, in the store: a restart across a slot runs it late instead of never. */
+const slotKey = (loop: string) => `server:slot:${loop}`;
+
+/** Tells the owner a loop is down, or back: a high item on the signal queue. The watch is what wakes the routine for the
+ * queue, so when it is the one down (or runs elsewhere), or the queue cannot be written, the routine is woken directly. */
+export function loopAlerts(o: { kv: Kv; env: Env; watchHere: boolean; fetch?: typeof fetch }): (a: LoopAlert) => Promise<void> {
+  return async (a) => {
+    const at = new Date(a.at).toISOString();
+    const text = scrub(a.text);
+    const queued = await appendItems(o.kv, [deskItem({ id: `server-${a.loop}-${a.down ? "down" : "up"}-${a.at}`, kind: "server_loop", severity: a.down ? "high" : "medium", coin: "", at, text, detail: { loop: a.loop, down: a.down } })], at).then(() => true, () => false);
+    if (queued && ((o.watchHere && a.loop !== "watch") || !a.down)) return;
+    const r = routineTarget(o.env).token ? await postRoutine(`${text}. Tell the owner in one line; the detail is on the server's health page.`, o.env, o.fetch) : null;
+    if (!queued && !(r && routineWent(r))) throw new Error(`queue not written${r ? `, routine: ${r}` : ""}`);
+  };
+}
+
 /** Everything wired from the environment; nothing runs until start(). */
 /** How often the file mirror pushes what changed to the store (SERVER_MIRROR_EVERY). */
 /** Where the site lives (Vercel), for pages this host has no frontend for. SERVER_WEB_URL overrides; "off" keeps the 404. */
@@ -161,15 +180,23 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
   const deskDir = env.DESK_STATE_DIR?.trim() || "state/desk";
   // Files are copied only to a remote store (Redis): any other kind (file, SQLite) sits on the same persistent disk.
   const mirrorOn = o.mirror ?? kv.kind === "redis";
+  // What the desk keeps only in files: its journal, thesis, spend, and the breakeven plans and chases on open trades.
+  const deskFiles: MirroredFile[] = [
+    { path: join(deskDir, "spend.json"), key: "desk/spend.json" },
+    { path: join(deskDir, "THESIS.md"), key: "desk/THESIS.md" },
+    { path: join(deskDir, "journal.md"), key: "desk/journal.md", maxBytes: 256 * 1024 },
+    { path: join(deskDir, "breakevens.json"), key: "desk/breakevens.json" },
+    { path: join(deskDir, "chases.json"), key: "desk/chases.json" },
+  ];
   const mirror = mirrorOn
     ? fileMirror(kv, [
         { path: join(watchStateDir(env), "watch.json"), key: "state/watch.json" },
         { path: join(watchStateDir(env), "novelty.json"), key: "state/novelty.json" },
-        { path: join(deskDir, "spend.json") },
-        { path: join(deskDir, "THESIS.md") },
-        { path: join(deskDir, "journal.md"), maxBytes: 256 * 1024 },
+        ...deskFiles,
       ], say)
     : null;
+  // On a store beside the files the copy is for the daily off-server snapshot, and for a restore onto a new disk.
+  const backup = mirror ?? (kv.kind === "memory" ? null : fileMirror(kv, deskFiles, say));
 
   const specs: LoopSpec[] = [];
   let app: (req: Request) => Promise<Response>;
@@ -186,7 +213,14 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
   const slots = (name: LoopName, spec: string, path: string, staleMin: number, onStart = false): LoopSpec => ({
     name,
     staleMs: staleMin * 60_000,
-    run: slotLoop({ times: parseTimes(spec), nextRun, onStart, job: () => cron(path) }),
+    alertAfter: name === "session-end" ? 2 : 1,
+    run: slotLoop({
+      times: parseTimes(spec),
+      nextRun,
+      onStart,
+      job: () => cron(path),
+      store: { get: async () => ((await kv.get(slotKey(name))) as SlotMark | null) ?? null, set: (m) => kv.set(slotKey(name), m) },
+    }),
   });
 
   // The stop map's SQLite file opens on first use (the loop's start or a read), so a server without the loop never
@@ -336,7 +370,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
   // SERVER_LEASE_TTL: how long a loop's lease lasts (renewed every third of it, one store command each). Longer is fewer
   // Upstash commands but a slower takeover after a crash (a clean stop gives the lease back at once).
   const leaseTtlMs = tfEnv(env, ["SERVER_LEASE_TTL"], (kv.kind === "sqlite" ? LEASE_TTL_LOCAL_MS : LEASE_TTL_DEFAULT_MS) / 60_000, 3, 30) * 60_000;
-  const sup = new Supervisor(specs, { kv: leases ? kv : null, host, log: say, leaseTtlMs });
+  const sup = new Supervisor(specs, { kv: leases ? kv : null, host, log: say, leaseTtlMs, onAlert: loopAlerts({ kv, env, watchHere: loops.has("watch") }) });
 
   const ownerHandle = async (req: Request, path: string): Promise<Response | null> => {
     // Before the desk check: it says why the desk is not there.
@@ -394,9 +428,9 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     },
     mirror,
     async start() {
-      if (mirror) {
+      if (backup) {
         try {
-          const restored = await mirror.hydrate();
+          const restored = await backup.hydrate();
           if (restored.length) say(`mirror: restored ${restored.join(", ")} from the store`);
         } catch (e) {
           say(`mirror: restore failed (${why(e)})`);
@@ -425,7 +459,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
       // Hourly upkeep (src/server/upkeep.ts): the daily orphan payload prune on every server; with Turso, the first
       // fill, the daily document snapshot and the daily prune.
       if (hist.on) say("history: Turso on");
-      const upkeep = makeUpkeep({ kv, hist, log: say });
+      const upkeep = makeUpkeep({ kv, hist, log: say, files: backup });
       void upkeep();
       historyTimer = setInterval(() => void upkeep(), 60 * 60_000);
       historyTimer.unref?.();

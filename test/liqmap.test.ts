@@ -20,7 +20,6 @@ import { NOW, dailyWave, snap } from "./fixtures/forced-tick.ts";
 
 const A = "0x" + "a".repeat(40);
 const B = "0x" + "b".repeat(40);
-const C = "0x" + "c".repeat(40);
 const T0 = Date.parse("2026-12-13T12:00:00Z");
 const MARK = 100_000;
 const opts = { mark: MARK, bucketBps: 25, rangePct: 0.15 };

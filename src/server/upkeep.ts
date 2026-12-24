@@ -7,11 +7,12 @@ import type { Kv } from "../journal/store.ts";
 import { backfillHistory } from "../history/backfill.ts";
 import { snapshotDocs } from "../history/docs.ts";
 import { TursoHistory, utcDay, type History } from "../history/turso.ts";
+import type { FileMirror } from "./mirror.ts";
 import { pruneOrphanPayloads } from "../watch/queue.ts";
 
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function makeUpkeep(o: { kv: Kv; hist: History; log: (m: string) => void; now?: () => number }): () => Promise<void> {
+export function makeUpkeep(o: { kv: Kv; hist: History; log: (m: string) => void; now?: () => number; /** The desk's files, copied to the store so the snapshot has them. */ files?: Pick<FileMirror, "flush"> | null }): () => Promise<void> {
   const now = o.now ?? Date.now;
   let orphansDay: string | null = null;
   return async () => {
@@ -28,6 +29,7 @@ export function makeUpkeep(o: { kv: Kv; hist: History; log: (m: string) => void;
     const h = o.hist;
     if (!h.on) return;
     await backfillHistory(h, { kv: o.kv }, o.log).catch((e) => o.log(`history: first fill failed (${why(e)})`));
+    await o.files?.flush().catch((e) => o.log(`history: desk files not copied (${why(e)})`));
     await snapshotDocs(h, o.kv, t, o.log).catch((e) => o.log(`history: document snapshot failed (${why(e)})`));
     await h.maybePrune(t);
     const st = h.stats;

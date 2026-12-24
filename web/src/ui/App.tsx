@@ -1,6 +1,6 @@
 import { lazy, Suspense, type ReactNode } from 'react'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
-import { AppShell, ErrorBlock, OfflineBlock, PageContainer, SkeletonRows } from './components'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router'
+import { AppShell, ErrorBlock, ErrorBoundary, OfflineBlock, PageContainer, SkeletonRows } from './components'
 import { DeskProvider, useDesk } from '../lib/desk'
 import type { DeskState } from '../lib/types'
 import { Login } from './pages/Login'
@@ -35,6 +35,7 @@ function WithState({ children }: { children: (state: DeskState) => ReactNode }) 
 }
 
 function Root() {
+  const { pathname } = useLocation()
   const { session, sessionError, retrySession } = useDesk()
   if (session === 'checking') {
     return (
@@ -59,53 +60,57 @@ function Root() {
   if (session === 'out') return <Login />
   return (
     <AppShell>
-      <Routes>
-        <Route path="/today" element={<Today />} />
-        <Route path="/regime" element={<Regime />} />
-        <Route
-          path="/goals/:id?"
-          element={
-            <Suspense fallback={<PageContainer className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
-              <Goals />
-            </Suspense>
-          }
-        />
-        <Route path="/theses/:kind?/:key?" element={<Theses />} />
-        <Route path="/journal" element={<WithState>{(s) => <Journal state={s} />}</WithState>} />
-        <Route
-          path="/performance/:scope?"
-          element={
-            <WithState>
-              {(s) => (
-                <Suspense fallback={<PageContainer className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
-                  <Performance state={s} />
-                </Suspense>
-              )}
-            </WithState>
-          }
-        />
-        <Route
-          path="/simulate/:tab?"
-          element={
-            <Suspense fallback={<PageContainer className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
-              <Simulate />
-            </Suspense>
-          }
-        />
-        <Route path="/accounts" element={<WithState>{(s) => <Accounts state={s} />}</WithState>} />
-        <Route path="/keys" element={<AgentKeys />} />
-        <Route path="*" element={<Navigate to="/today" replace />} />
-      </Routes>
+      <ErrorBoundary resetKey={pathname}>
+        <Routes>
+          <Route path="/today" element={<Today />} />
+          <Route path="/regime" element={<Regime />} />
+          <Route
+            path="/goals/:id?"
+            element={
+              <Suspense fallback={<PageContainer className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
+                <Goals />
+              </Suspense>
+            }
+          />
+          <Route path="/theses/:kind?/:key?" element={<Theses />} />
+          <Route path="/journal" element={<WithState>{(s) => <Journal state={s} />}</WithState>} />
+          <Route
+            path="/performance/:scope?"
+            element={
+              <WithState>
+                {(s) => (
+                  <Suspense fallback={<PageContainer className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
+                    <Performance state={s} />
+                  </Suspense>
+                )}
+              </WithState>
+            }
+          />
+          <Route
+            path="/simulate/:tab?"
+            element={
+              <Suspense fallback={<PageContainer className="py-3"><SkeletonRows rows={4} /></PageContainer>}>
+                <Simulate />
+              </Suspense>
+            }
+          />
+          <Route path="/accounts" element={<WithState>{(s) => <Accounts state={s} />}</WithState>} />
+          <Route path="/keys" element={<AgentKeys />} />
+          <Route path="*" element={<Navigate to="/today" replace />} />
+        </Routes>
+      </ErrorBoundary>
     </AppShell>
   )
 }
 
 export default function App() {
   return (
-    <BrowserRouter>
-      <DeskProvider>
-        <Root />
-      </DeskProvider>
-    </BrowserRouter>
+    <ErrorBoundary>
+      <BrowserRouter>
+        <DeskProvider>
+          <Root />
+        </DeskProvider>
+      </BrowserRouter>
+    </ErrorBoundary>
   )
 }

@@ -1,5 +1,6 @@
 // Trade modes per account (src/engine/modes.ts): an account with no stored mode is dry, approve proposes, the owner approves
 // on the desk and approval evaluates the intent again at the live price; auto sends (test/agent-safety.test.ts).
+import { WITHDRAW_KEY } from "../src/engine/expiry.ts";
 import { describe, expect, test } from "bun:test";
 import { PROPOSALS_KEY, PROPOSAL_MAX_MS, ProposalStore, addProposal, claimProposal, withExpiry, type ProposalInput } from "../src/exec/approvals.ts";
 import { MODES_KEY, proprDeskId, proprTradeMode, setMode } from "../src/engine/modes.ts";
@@ -87,6 +88,10 @@ describe("trade mode: fail closed to approval", () => {
     await expect(tool.run({ account: "propr-test", mode: "auto" }, ctx("tsk_1"))).rejects.toThrow(/yours alone/);
     expect(await tool.run({ account: "propr-test", mode: "auto" }, ctx("owner"))).toEqual({ modes: { "propr-test": "auto" } });
     expect(((await kv.getVersioned(MODES_KEY)).value as { modes: object }).modes).toEqual({ "propr-test": "auto" });
+    // Dry also asks for what the system left resting there to be withdrawn.
+    expect((await kv.getVersioned(WITHDRAW_KEY)).value).toBeNull();
+    expect(await tool.run({ account: "propr-test", mode: "dry" }, ctx("tsk_1"))).toEqual({ modes: {} });
+    expect(Object.keys((await kv.getVersioned(WITHDRAW_KEY)).value as object)).toEqual(["propr-test"]);
   });
 });
 

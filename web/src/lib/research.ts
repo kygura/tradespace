@@ -3,7 +3,7 @@
 // generation that can't start, and plan research (stance words, what to show, when to poll). No React, no fetch:
 // tested in research.test.ts.
 import { px } from './num'
-import type { NoteFit, Plan, PlanResearchStatus, PlanThesisFit, ResearchStance, Side, Source, Thesis, ThesisBias, ThesisCheck } from './types'
+import type { NoteFit, Plan, PlanResearchStatus, PlanThesisFit, ResearchStance, Side, Source, Thesis, ThesisCheck } from './types'
 
 /** The coins the desk always shows (Today's markets). */
 export const UNIVERSE = ['BTC', 'ETH', 'HYPE', 'SOL', 'LIT', 'ZEC', 'XPL']

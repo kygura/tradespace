@@ -18,7 +18,7 @@ import { floorRoom } from "../orders/sizing.ts";
 import { firmLeverageOf, positionCapOf, rawLegs, riskCandidates } from "./size.ts";
 import { buffersOf, dailyFloor, drawdownFloor, openRiskUsd, sameSideRiskUsd } from "./room.ts";
 import { tightest, wonBy } from "./tight.ts";
-import type { AccountSnapshot, CheckCtx, CheckResult, RiskProfile } from "./types.ts";
+import type { CheckCtx, CheckResult } from "./types.ts";
 
 export { dailyFloor, drawdownFloor, openRiskUsd } from "./room.ts";
 
@@ -30,7 +30,6 @@ const res = (name: string, ok: boolean, detail: string, limit: number | null = n
 const na = (name: string, why: string) => res(name, true, `not applicable: ${why}`);
 const noSize = (name: string) => res(name, true, "not evaluated: no size could be worked out (see size_valid)");
 const midnight = (now: number) => Math.floor(now / DAY) * DAY;
-const pctOf = (v: number, of: number) => (of > 0 ? (v / of) * 100 : 0);
 
 /** Room above each floor after the worst case of this trade and everything open, and the buffers each must keep. */
 export function room(c: CheckCtx) {

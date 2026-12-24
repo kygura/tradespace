@@ -7,7 +7,6 @@
 // be tried once more (two attempts in all). A "running" one older than 6 minutes counts as failed (the request died).
 // Same machinery as the note (src/research/note.ts): streamed call, web search, structured output with the two-call
 // fallback, and only URLs that came back from the search kept as sources.
-import type { Journal } from "../journal/store.ts";
 import { regimeFit } from "../journal/regime.ts";
 import { thesisStale, type Thesis } from "../journal/thesis.ts";
 import { userTheses } from "../thesis/legacy.ts";

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { FEE } from "../src/journal/firms.ts";
 import { checkIntent, rrSizeScale, dayStart, qtyDecimals, room } from "../src/desk/risk.ts";
 import { loadAccounts, parseAccount } from "../src/desk/rules.ts";
 import type { AccountState, DeskAccount, Intent, OpenPosition, Ticket } from "../src/desk/types.ts";
@@ -11,7 +10,6 @@ const state = (a: DeskAccount, o: Partial<AccountState> = {}): AccountState => (
 const pos = (a: DeskAccount, o: Partial<OpenPosition> = {}): OpenPosition => ({ id: "P1", accountId: a.id, coin: "BTC", side: "long", qty: 0.1, entry: 90000, stop: 89000, target: 93000, openedAt: "", ...o });
 type Open = Extract<Intent, { kind: "open" }>;
 const open = (o: Partial<Open> = {}): Open => ({ kind: "open", coin: "BTC", side: "long", orderType: "limit", entry: 90000, stop: 89000, targets: [93000], reason: "t", ...o });
-const loose = (a: DeskAccount, risk: number): DeskAccount => ({ ...a, policy: { ...a.policy, riskPctPerTrade: risk } });
 
 describe("dayStart", () => {
   test("00:30 UTC reset", () => {

@@ -246,6 +246,8 @@ async function arm(d: ConjectureDeps, s: ManualSetup, c: Conjecture, mark: numbe
   const text = await whileRouting(s.id, () => proposeOpen(d.ctx, oin)).catch((e) => `routing failed: ${(e as Error).message}`);
   const { accounts, no } = accountsFrom(oin.outcomes, oin.sentOrders);
   const lines = text.split("\n").slice(0, 10);
+  const unsure = oin.outcomes.filter((o) => o.result?.unsure).map((o) => o.accountId);
+  if (unsure.length) await d.ping(`conjecture-unsure-${s.id}-${now}`, `${s.coin} ${s.side}: send not confirmed`, `Conjecture ${s.id}: Propr gave no clear answer on ${unsure.join(", ")}. The order is withdrawn if it shows up; check ${s.coin} at the firm for a fill.`, s.coin);
   if (!accounts.length) {
     const why = `no account took it: ${(no.join(" | ") || text).slice(0, 220)}`;
     await commit(d, marked, (x) => ({ ...x, state: "armed", fired: null, conjecture: { ...x.conjecture!, live: null }, decision: { at: iso(now), by: "engine", decision: "hold", reason: why, accounts: null, holdUntil: iso(now + 4 * 60 * MIN) } }), why);

@@ -5,7 +5,6 @@ import { KeyStore, audit, readAudit } from "../src/core/auth.ts";
 import type { EditFn } from "../src/core/editor.ts";
 import { InputError, parseDryRun } from "../src/core/risk.ts";
 import { ENGINE_ID_BUCKET_MS, isEngineId } from "../src/engine/orders.ts";
-import type { Features, Idea, Report } from "../src/types.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
 import { proprDeskId, setMode } from "../src/engine/modes.ts";
@@ -547,7 +546,6 @@ describe("session-end sweep", () => {
 
 describe("the order gateway: his journal limits bind before a ladder is sent", () => {
   const live = (over: Record<string, unknown> = {}) => btcLadder({ dry_run: false, ...over });
-  const lossAt = (ms: number, pnl = -150, coin = "BTC") => ({ tradeId: `T${ms}`, positionId: `P${ms}`, base: coin, realizedPnl: String(pnl), fee: "0", executedAt: new Date(ms).toISOString() });
 
   test("within the limits: placed as before", async () => {
     const net = fakeVenue();

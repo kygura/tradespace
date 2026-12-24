@@ -12,7 +12,7 @@ import { CI_MIN_CLUSTERS, clusterStats, dayBucket } from "../src/stats.ts";
 import type { Bar } from "../src/types.ts";
 import { barTouch, gradeOne, pxAt, signalSide, summarize } from "../src/verdicts/grade.ts";
 import { gradedVerdicts } from "../src/verdicts/read.ts";
-import { VERDICTS_MAX, VERDICT_KEY, VERDICT_SRC_KEY, addVerdicts, hydrateVerdicts, levelProblem, liveMarks, readVerdicts, recordVerdicts, slimVerdict, upgradeRecord, type VerdictRecord } from "../src/verdicts/record.ts";
+import { VERDICTS_MAX, VERDICT_KEY, addVerdicts, hydrateVerdicts, levelProblem, liveMarks, readVerdicts, upgradeRecord, type VerdictRecord } from "../src/verdicts/record.ts";
 import { ackSignalIds, parseAck } from "../src/verdicts/ack.ts";
 import { WatchQueue, readQueue, toQueued } from "../src/watch/queue.ts";
 import { FORCED_KEY } from "../src/watch/forced-store.ts";

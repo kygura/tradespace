@@ -2,6 +2,7 @@
 export { Button, type ButtonTier, type ButtonProps } from './Button'
 export { Badge, StatusDot, type Tone, type DotStatus } from './Badge'
 export { Panel, PanelHeader, PanelBody, FoldPanel } from './Panel'
+export { ErrorBoundary } from './ErrorBoundary'
 export { SkeletonRows, EmptyBlock, OfflineBlock, ErrorBlock, AsyncBody } from './state'
 export { Segmented, type SegmentOption, type SegmentedProps } from './Segmented'
 export { SectionTabs, type SectionTab } from './SectionTabs'

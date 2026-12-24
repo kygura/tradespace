@@ -4,8 +4,7 @@
 import { TIMEFRAMES, asTimeframe, type Timeframe } from "../timeframe.ts";
 import { DEFAULT_EXEC, execConfigFromEnv, type ExecConfig } from "../exec/config.ts";
 import { entryStateReasons, switchesFromEnv } from "../orders/state.ts";
-import { riskBase, roundPx, sameCoinReasons, stopDistanceReasons } from "../exec/guards.ts";
-import { floorRoom, sizeRungs, worstCaseLoss } from "../orders/sizing.ts";
+import { roundPx } from "../exec/guards.ts";
 
 export type Side = "long" | "short";
 
