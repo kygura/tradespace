@@ -4,17 +4,24 @@
 //
 // A plan made with an entry ticket (propose_order's breakeven_at, or DESK_BREAKEVEN_R) waits for the position that ticket
 // fills into (OpenPosition.ticketId); it never inherits a position by coin and side alone. One made with set_breakeven
-// belongs to a position from the start. A failed move backs off 1, 2, 5, then 10 minutes and is dropped after the 4th.
+// belongs to a position from the start. The clusters are read when the plan fires (src/market-read.ts): an entry that sits
+// at one puts the stop past its far side, or leaves the stop where it is when that is no tighter. A failed move backs off 1, 2, 5, then 10 minutes and is dropped after the 4th.
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { tightRound } from "../guard/upkeep.ts";
+import { clearOf, edgeOf, type MarketRead } from "../market-read.ts";
 import type { AccountState, Intent, OpenPosition, Side, Ticket } from "./types.ts";
 
 const MIN = 60_000;
 export const BACKOFF_MIN = [1, 2, 5, 10];
+/** A plan held back by a cluster looks at the maps again after this long. */
+const HELD_MIN = 15;
 
 export interface BePlan {
   id: string; coin: string; side: Side; at: number;
   ticketId?: string; positionId?: string;
   failures: number; nextTryAt: number;
+  /** Said once that it waits: the entry sits at a cluster and no clear stop is tighter. */
+  held?: boolean;
 }
 export type BeMap = Record<string, BePlan>;
 
@@ -84,6 +91,17 @@ export interface BreakevenDeps {
   manage: (intent: Extract<Intent, { kind: "move_stop" }>) => Promise<string>;
   journal: (line: string) => void;
   now: () => number;
+  /** The market around the coin (src/market-read.ts). Absent or failing: the stop goes to the entry. */
+  around?: (coin: string, mark: number | null) => Promise<MarketRead>;
+}
+
+/** Where the stop goes: the entry, or past the cluster it sits at. Null when that would not tighten the stop. */
+async function placeOf(d: BreakevenDeps, p: OpenPosition, mark: number | null): Promise<{ stop: number | null; at: string }> {
+  const read = d.around ? await d.around(p.coin, mark).catch(() => null) : null;
+  const { px, past } = clearOf(read, p.side, p.entry, edgeOf(p.entry, null));
+  if (!past.length) return { stop: p.entry, at: "" };
+  const stop = tightRound(px, p.side === "long" ? "short" : "long");
+  return { stop: p.stop == null || (p.side === "long" ? stop > p.stop : stop < p.stop) ? stop : null, at: past.map((z) => z.name).join(" and ") };
 }
 
 /** One pass per poll. Returns how many stops were moved (or proposed). */
@@ -95,8 +113,16 @@ export async function runBreakevens(d: BreakevenDeps, states: AccountState[], mi
   for (const x of dropped) d.journal(`BREAKEVEN plan dropped (${x.plan.coin} ${x.plan.side} at ${x.plan.at}): ${x.why}`);
   let moved = 0;
   for (const { plan, position: p } of due) {
-    const out = await d.manage({ kind: "move_stop", positionId: p.id, stop: p.entry, reason: `breakeven: price crossed ${plan.at}` }).catch((e) => `REFUSED: ${(e as Error).message}`);
-    if (!out.startsWith("REFUSED")) { d.journal(`BREAKEVEN ${p.coin} ${p.side} ${p.id}: price crossed ${plan.at}, stop to entry ${p.entry}: ${out}`); moved++; continue; }
+    const to = await placeOf(d, p, mids[p.coin] ?? null);
+    if (to.stop == null) {
+      // The entry sits at a cluster and past it is no tighter: the stop stays, and the plan looks again later.
+      if (!plan.held) d.journal(`BREAKEVEN ${p.coin} ${p.side} ${p.id} waits: the entry ${p.entry} sits at ${to.at}, and a stop past it is no tighter than ${p.stop}`);
+      next[plan.id] = { ...plan, positionId: p.id, held: true, nextTryAt: now + HELD_MIN * MIN };
+      continue;
+    }
+    const where = to.at ? `${to.stop}, past ${to.at} where the entry sits` : `entry ${p.entry}`;
+    const out = await d.manage({ kind: "move_stop", positionId: p.id, stop: to.stop, reason: `breakeven: price crossed ${plan.at}${to.at ? `, stop past ${to.at}` : ""}` }).catch((e) => `REFUSED: ${(e as Error).message}`);
+    if (!out.startsWith("REFUSED")) { d.journal(`BREAKEVEN ${p.coin} ${p.side} ${p.id}: price crossed ${plan.at}, stop to ${where}: ${out}`); moved++; continue; }
     const failures = plan.failures + 1;
     if (failures > BACKOFF_MIN.length) { d.journal(`BREAKEVEN gave up on ${p.coin} ${p.side} ${p.id} after ${plan.failures} tries: ${out}`); continue; }
     const wait = BACKOFF_MIN[failures - 1]!;

@@ -12,6 +12,7 @@
 // mode for this call (auto becomes approve; it never raises one).
 import type { Ticket } from "../desk/types.ts";
 import type { Kv } from "../journal/store.ts";
+import { mapMaxAge, readMarket } from "../market-read.ts";
 import { evaluate } from "./engine.ts";
 import { LockBusy, type Held, type LeaseOpts } from "../exec/lock.ts";
 import { withEntryLock } from "./entrylock.ts";
@@ -91,12 +92,13 @@ export async function runIntent(intent: Intent, deps: RunDeps, opts: RunOptions 
   }
 }
 
-async function runInner(intent: Intent, deps: RunDeps, opts: RunOptions, asked: number, held?: Held): Promise<AccountOutcome[]> {
+async function runInner(asIs: Intent, deps: RunDeps, opts: RunOptions, asked: number, held?: Held): Promise<AccountOutcome[]> {
   const now = (deps.now ?? Date.now)();
-  const named = intent.accounts;
+  const named = asIs.accounts;
   if (named !== undefined && (!Array.isArray(named) || !named.length)) return [{ accountId: "*", rejected: ["accounts: an empty list names no account (leave it out for every active account): nothing sent"] }];
 
-  const { resolved, skipped } = await resolveAccounts(deps.state, now);
+  const [{ resolved, skipped }, read] = await Promise.all([resolveAccounts(deps.state, now), readMarket(deps.kv, asIs.coin, asIs.market?.mid ?? null, now, mapMaxAge(deps.env))]);
+  const intent: Intent = { ...asIs, market: { ...asIs.market, read } };
   // Every account read, named or not: the hedge ban and the other cross-account checks need them all.
   const peers = peersOf(deps.kv, resolved, now);
   const unread = unreadable(resolved);

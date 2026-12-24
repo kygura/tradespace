@@ -79,7 +79,7 @@ A narrative never picks a side, vetoes a trade or creates one. Compare it only w
 Orders for the owner, when a signal earned a take or price is within one daily ATR of a plan order or zone that still stands:
 
 - Per account from `profiles`, routed by role in `docs/account-plan.md`: side, limit entries, stop, target, size, R:R. No R:R cutoff. If a profile lacks a number you need, say which.
-- Put the entry beyond an unswept pocket and the stop outside the next one, using ATR and the clusters for distance.
+- Put the entry beyond an unswept pocket and the stop outside the next one, using ATR and the clusters for distance. Previews and submits read the clusters again and name one that the stop or entry sits at (`warnings`, `market`): move the stop past it and size down, or say why it stays.
 - Never opposite positions on two accounts, correlated assets included.
 - `blockedBy` or `blocked`: the coin is cooling down after a stop-out, so no order.
 - If news says Propr's payouts are capped or delayed, say it next to any Propr order.

@@ -19,7 +19,7 @@ const reasons = (r: ReturnType<typeof run>) => r.actions.map((a) => a.reason);
 
 describe("config", () => {
   test("dry by default, timeframes, off switches", () => {
-    expect(cfg).toEqual({ mode: "dry", everyMin: 1, graceMin: 2, maxEntries: 3, roomLosses: 8, probationMin: 2880, upkeep: false, protect: { at: 100, minR: 1, gapR: 0.25, tf: "4h" } });
+    expect(cfg).toEqual({ mode: "dry", everyMin: 1, graceMin: 2, maxEntries: 3, roomLosses: 8, probationMin: 2880, upkeep: false, protect: { at: 100, minR: 1, gapR: 0.25, tf: "4h" }, mapMaxAgeMin: 120 });
     expect(guardConfig({ PROPR_GUARD_UPKEEP: "on" }).upkeep).toBe(true);
     expect(guardConfig({ PROPR_GUARD: "live", PROPR_GUARD_EVERY: "5m", PROPR_GUARD_ROOM: "off", PROPR_GUARD_PROBATION: "off" })).toMatchObject({ mode: "live", everyMin: 5, roomLosses: null, probationMin: null });
     expect(guardConfig({ PROPR_GUARD_PROTECT: "off" }).protect).toBeNull();
@@ -223,8 +223,8 @@ describe("guardTick with a memo (the store spared)", () => {
     log.length = 0;
     expect(await guardTick({ kv: counted(kv, log), client: c, cfg: live, now: NOW + 60_000, memo })).toBe("live: 1 account(s), 1 action(s)");
     expect(calls).toEqual(["close sell"]);
-    // The journal fetched again, and the new event written at once.
-    expect(log.filter((x) => !x.includes("lock"))).toEqual(["get journal:ver", "get journal", "set guard:propr"]);
+    // The journal fetched again, the maps for the record of the close, and the new event written at once.
+    expect(log.filter((x) => !x.includes("lock"))).toEqual(["get journal:ver", "get journal", "get watch:forced", "get stops:latest", "set guard:propr"]);
     const st = (await kv.get(GUARD_KEY)) as ReturnType<typeof emptyGuard>;
     expect(st.events.map((e) => [e.kind, e.result])).toEqual([["close", "closed"]]);
   });

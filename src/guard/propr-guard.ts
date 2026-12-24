@@ -53,6 +53,7 @@ import type { Fetch } from "../http.ts";
 import { deskItem, appendItems } from "../watch/queue.ts";
 import { readSetupsSince } from "../desk/setups.ts";
 import type { Bar } from "../types.ts";
+import { loadMaps, mapMaxAge, marketLine, marketRead, marketWords, type MarketRead, type Maps } from "../market-read.ts";
 import { dayAtStops, protectMoves, winning, type Held, type ProtectConfig } from "./protect.ts";
 import { REVIEW_TTL_MS, UPKEEP_KEY, cleanUpkeep, rrOf, upkeepCall, type Room, type Tightened } from "./upkeep.ts";
 
@@ -67,7 +68,7 @@ const EVENTS_MAX = 200;
 const TOLERANCE = 1.1;
 
 export type GuardMode = "off" | "dry" | "live";
-export type GuardConfig = { mode: GuardMode; everyMin: number; graceMin: number; maxEntries: number; roomLosses: number | null; probationMin: number | null; upkeep: boolean; /** Day protection; null when off. */ protect: ProtectConfig | null };
+export type GuardConfig = { mode: GuardMode; everyMin: number; graceMin: number; maxEntries: number; roomLosses: number | null; probationMin: number | null; upkeep: boolean; /** Day protection; null when off. */ protect: ProtectConfig | null; /** How old the watch's map may be, in minutes. */ mapMaxAgeMin?: number };
 
 export function guardMode(env: Env): GuardMode {
   const v = env.PROPR_GUARD?.trim().toLowerCase();
@@ -99,6 +100,7 @@ const between = (env: Env, key: string, def: number, lo: number, hi: number) => 
 export function guardConfig(env: Env): GuardConfig {
   return {
     mode: guardMode(env),
+    mapMaxAgeMin: mapMaxAge(env),
     everyMin: Math.max(1, tf(env, "PROPR_GUARD_EVERY", 1)!),
     graceMin: tf(env, "PROPR_GUARD_GRACE", 2)!,
     maxEntries: int(env, "PROPR_GUARD_ENTRIES", 3)!,
@@ -126,7 +128,7 @@ export type AcctState = {
   /** Positions the guard closed (key → when): their loss is not his, so no cooldown, coin lock or loss count. */
   guardClosed?: Record<string, string>;
 };
-export type GuardEvent = { at: string; accountId: string; mode: GuardMode; kind: "close" | "cancel" | "lock" | "tighten" | "verdict"; target: string; reason: string; result: string };
+export type GuardEvent = { at: string; accountId: string; mode: GuardMode; kind: "close" | "cancel" | "lock" | "tighten" | "verdict"; target: string; reason: string; result: string; /** The market when it acted (src/market-read.ts). */ market?: string };
 /** A tightened trade waiting on the agent loop's keep or close (src/guard/upkeep.ts). */
 export type Review = { id: string; accountId: string; key: string; coin: string; side: "long" | "short"; from: number; to: number; at: string; status: "open" | "kept" | "closed" | "gone" | "expired"; verdict?: string };
 export type GuardState = { accounts: Record<string, AcctState>; events: GuardEvent[]; done: Record<string, string>; reviews: Record<string, Review>; lastRun: string | null; lastNote: string | null };
@@ -610,8 +612,10 @@ async function closedBars(d: TickDeps, memo: GuardMemo, coin: string, tf: Timefr
 }
 const PROTECT_BARS = 60;
 
+type ReadOf = (p: Pick<LivePosition, "coin" | "mark">) => Promise<MarketRead>;
+
 /** Day protection for one account: `actions` with the stops it moves added. A note when moving them is not enough. */
-async function protectDay(d: TickDeps, memo: GuardMemo, v: AcctView, s: AcctState, L: Limits, actions: Action[]): Promise<{ actions: Action[]; note?: string }> {
+async function protectDay(d: TickDeps, memo: GuardMemo, v: AcctView, s: AcctState, L: Limits, actions: Action[], market: ReadOf): Promise<{ actions: Action[]; note?: string }> {
   const cfg = d.cfg.protect;
   if (!cfg) return { actions };
   const closing = new Set(actions.flatMap((a) => (a.kind === "close" ? [a.pos.key] : [])));
@@ -627,7 +631,7 @@ async function protectDay(d: TickDeps, memo: GuardMemo, v: AcctView, s: AcctStat
     const base: Held = { ...h, risk0: s.seen[h.pos.key]?.risk0 ?? null, tf: cfg.tf, bars: [] };
     if (!winning(base, cfg)) continue;
     const c = await chartOf(d, memo, v, h.pos, cfg.tf);
-    held.push({ ...base, tf: c.tf, bars: await closedBars(d, memo, c.coin, c.tf) });
+    held.push({ ...base, tf: c.tf, bars: await closedBars(d, memo, c.coin, c.tf), read: await market(h.pos) });
   }
   const { moves, leftUsd } = protectMoves(day.overUsd, held, cfg);
   const keys = new Set(moves.map((m) => m.pos.key));
@@ -657,6 +661,9 @@ export async function guardTick(d: TickDeps): Promise<string> {
   const L = limitsNow(await gateNow(kv, memo, now), now);
   const attempts = await client.activeAttempts();
   const notes: string[] = [];
+  // The market around each trade, read once a tick and only when something is to be done. Never stops an action.
+  let maps: Promise<Maps> | null = null;
+  const market: ReadOf = async (p) => marketRead(await (maps ??= loadMaps(kv)), p.coin, p.mark > 0 ? p.mark : null, now, cfg.mapMaxAgeMin);
   let acted = 0;
   let unread = 0;
   for (const at of attempts) {
@@ -674,7 +681,7 @@ export async function guardTick(d: TickDeps): Promise<string> {
     remember(v, s, cfg, now);
     const judged = judge(v, s, L, cfg, now);
     const { locks } = judged;
-    const { actions, note } = await protectDay(d, memo, v, s, L, judged.actions);
+    const { actions, note } = await protectDay(d, memo, v, s, L, judged.actions, market);
     if (note) notes.push(note);
     // The agent loop's answers on this account's open reviews: a close goes out with this tick's actions.
     const open = Object.values(state.reviews).filter((r) => r.accountId === v.accountId && r.status === "open");
@@ -705,10 +712,17 @@ export async function guardTick(d: TickDeps): Promise<string> {
     for (const a of actions) {
       const target = a.kind === "cancel" ? `${a.order.coin} order ${a.order.orderId}` : `${a.pos.coin} ${a.pos.side}`;
       const key = `${v.accountId}:${a.kind}:${a.kind === "cancel" ? a.order.orderId : a.kind === "tighten" ? `${a.pos.key}:${a.to.stop}` : a.pos.key}`;
+      const seen = async (): Promise<string> => {
+        if (a.kind === "cancel") return marketWords(await market({ coin: a.order.coin, mark: NaN }));
+        const l = marketLine(await market(a.pos), a.pos.side, { stop: a.kind === "tighten" ? a.to.stop : null });
+        // A stop the limits put at a cluster stays there: farther would break the limit.
+        return a.kind === "tighten" && l.startsWith("stop ") ? `${l} (the account's limit sets it)` : l;
+      };
       if (a.kind === "tighten") {
         const res = await tighten(d, v, a, state.done[key] != null);
-        if (res.event) state.events.push({ at: iso(now), accountId: v.accountId, mode: cfg.mode, kind: "tighten", target, reason: a.reason, result: res.result });
-        if (res.review) await openReview(d, state, v, a, now);
+        const line = res.event || res.review ? await seen() : "";
+        if (res.event) state.events.push({ at: iso(now), accountId: v.accountId, mode: cfg.mode, kind: "tighten", target, reason: a.reason, result: res.result, market: line });
+        if (res.review) await openReview(d, state, v, { ...a, facts: { ...a.facts, market: line } }, now);
         state.done[key] ??= iso(now);
         if (res.event) acted++;
         continue;
@@ -716,7 +730,7 @@ export async function guardTick(d: TickDeps): Promise<string> {
       if (cfg.mode === "dry") {
         if (state.done[key]) continue;
         state.done[key] = iso(now);
-        state.events.push({ at: iso(now), accountId: v.accountId, mode: "dry", kind: a.kind, target, reason: a.reason, result: "would act (dry)" });
+        state.events.push({ at: iso(now), accountId: v.accountId, mode: "dry", kind: a.kind, target, reason: a.reason, result: "would act (dry)", market: await seen() });
         d.log?.(`guard (dry) would ${a.kind} ${target}: ${a.reason}`);
         acted++;
         continue;
@@ -736,7 +750,7 @@ export async function guardTick(d: TickDeps): Promise<string> {
         result = `failed: ${scrub(e instanceof Error ? e.message : String(e))}`;
       }
       // Live: retried every tick until the position or order is gone; logged on first try and on failures.
-      if (!state.done[key] || result.startsWith("failed")) state.events.push({ at: iso(now), accountId: v.accountId, mode: "live", kind: a.kind, target, reason: a.reason, result });
+      if (!state.done[key] || result.startsWith("failed")) state.events.push({ at: iso(now), accountId: v.accountId, mode: "live", kind: a.kind, target, reason: a.reason, result, market: await seen() });
       state.done[key] = iso(now);
       d.log?.(`guard ${a.kind} ${target}: ${a.reason} → ${result}`);
       acted++;

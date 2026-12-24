@@ -8,6 +8,7 @@ import type { CalEvent } from "../intel/events.ts";
 import { ThesisStore } from "../thesis/store.ts";
 import type { Bar } from "../types.ts";
 import { crowdText } from "../gates.ts";
+import { marketLine, readMarket } from "../market-read.ts";
 import type { ForcedFlow } from "../watch/forced.ts";
 import { readForcedMap } from "../watch/forced-store.ts";
 import { buildCatalog, ConjectureSchema, findLevel, judge, type Catalog, type Conjecture, type ConjectureInput, type ConjectureLive, type QuoteCheck } from "./conjecture.ts";
@@ -54,7 +55,7 @@ async function keepRefused(kv: Kv, now: number, x: ConjectureInput, cat: Catalog
   await recordRefused(kv, now, { coin: x.coin, side: x.side, inputs: inputsOf(x), horizonH: x.horizon_h, entry, stop, target: x.target ? px(x.target.at) : null, idea: `Priced in: ${x.crowd.why}. Not priced in: ${n.why}`, refusals, different: x.different || null });
 }
 
-export type Submitted = { accepted: true; setup: ManualSetup; /** the past ideas like it, shown again with the answer */ past: Recall | null; ask?: string } | { accepted: false; refusals: string[] };
+export type Submitted = { accepted: true; setup: ManualSetup; /** the past ideas like it, shown again with the answer */ past: Recall | null; ask?: string; /** the clusters, crowd and events around its entry and kill */ market?: string } | { accepted: false; refusals: string[] };
 
 /** Judge a conjecture and, when nothing is missing, store it armed. A refusal lists every reason and stores nothing. */
 export async function submitConjecture(kv: Kv, raw: unknown, o: { now: number; by: string; catalog: (coin: string) => Promise<Catalog>; quote: (url: string, quote: string) => Promise<QuoteCheck>; forcedMaxAgeMin?: number }): Promise<Submitted> {
@@ -91,7 +92,8 @@ export async function submitConjecture(kv: Kv, raw: unknown, o: { now: number; b
     const items = doc.items.map((y) => (made.replaces!.includes(y.id) ? withEvent({ ...y, state: "cancelled" as const, replacedBy: made.id }, at, o.by, `replaced by ${made.id}`) : y));
     return { doc: { ...doc, items: [made, ...items] }, out: made };
   });
-  return { accepted: true, setup, past, ...(past?.alike && !different ? { ask: `It is accepted either way. Say what is different from the ${past.alike} past idea${past.alike === 1 ? "" : "s"} like it: POST /api/v1/conjectures/${setup.id}/different {"different":"..."}` } : {}) };
+  const market = marketLine(await readMarket(kv, x.coin, cat.mark, o.now, o.forcedMaxAgeMin), x.side, { stop: j.stop, atr: cat.atr[x.timeframe] });
+  return { accepted: true, setup, past, ...(market ? { market } : {}), ...(past?.alike && !different ? { ask: `It is accepted either way. Say what is different from the ${past.alike} past idea${past.alike === 1 ? "" : "s"} like it: POST /api/v1/conjectures/${setup.id}/different {"different":"..."}` } : {}) };
 }
 
 /** What the model says is different this time, after the fact. */

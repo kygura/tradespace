@@ -6,6 +6,7 @@
 // The Propr key stays in the server's environment. It is only ever sent to Propr, and every message is scrubbed.
 // An entry is not sent from here: the ladder tool (src/core/ladder.ts) hands its intent to the execution engine
 // (src/engine/run.ts), which sizes it per account and sends it as that account's mode says.
+import { mapMaxAge, readMarket } from "../market-read.ts";
 import { floorUsdOf, highWaterOf } from "../exec/propr-limits.ts";
 import { keptDayStart } from "../exec/day-start.ts";
 import { accountsSource, type AccountsRead } from "../desk/accounts.ts";
@@ -406,6 +407,12 @@ const sym = (v: unknown) => {
   return s;
 };
 
+/** What rests around the coin now, both sides, for the caller to weigh (src/market-read.ts). */
+async function around(ctx: TradeCtx, symbol: string) {
+  const r = await readMarket(ctx.kv, symbol, null, ctx.now?.() ?? Date.now(), mapMaxAge(ctx.env));
+  return { clusters: [...r.zones.long, ...r.zones.short].map((z) => z.name), crowd: r.crowd, events: r.events, not_known: r.gaps };
+}
+
 /** Cancel one order, or every open order on a symbol. Stops and targets of an open position are kept unless the
  * position is gone, so a cancel never leaves a position without its stop. Dry run by default. */
 export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
@@ -415,7 +422,7 @@ export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
   const conn = liveGate(ctx, dry);
   const { a, c } = await resolveReduce(ctx, b.account, "cancel");
   const ownOnly = dry ? false : (await modeGate(c, a, "cancel")).ownOnly;
-  return { ...(await (dry ? cancel(c, conn, a, symbol, orderId, dry) : reduceLock(c, () => cancel(c, conn, a, symbol, orderId, dry, ownOnly), a.proprAccountId!))), desk_account: a.id };
+  return { ...(await (dry ? cancel(c, conn, a, symbol, orderId, dry) : reduceLock(c, () => cancel(c, conn, a, symbol, orderId, dry, ownOnly), a.proprAccountId!))), desk_account: a.id, market: await around(c, symbol) };
 }
 
 async function cancel(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, orderId: string | null, dry: boolean, ownOnly = false) {
@@ -478,7 +485,7 @@ export async function proprClose(ctx: TradeCtx, b: Record<string, unknown>) {
   const conn = liveGate(ctx, dry);
   const { a, c } = await resolveReduce(ctx, b.account, "close");
   if (!dry) await modeGate(c, a, "close");
-  return { ...(await (dry ? close(c, conn, a, symbol, side, dry) : reduceLock(c, () => close(c, conn, a, symbol, side, dry), a.proprAccountId!))), desk_account: a.id };
+  return { ...(await (dry ? close(c, conn, a, symbol, side, dry) : reduceLock(c, () => close(c, conn, a, symbol, side, dry), a.proprAccountId!))), desk_account: a.id, market: await around(c, symbol) };
 }
 
 async function close(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, side: "long" | "short" | null, dry: boolean) {

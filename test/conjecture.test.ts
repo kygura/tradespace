@@ -588,6 +588,27 @@ describe("an open trade", () => {
     expect(k.moved).toHaveLength(1);
     expect((await k.get(id)).conjecture!.live!.stop).toBe(k.moved[0]!);
   });
+  test("a swing at a liquidation cluster: the stop goes past it, or stays until past it is tighter", async () => {
+    const day = (i: number, l: number): Bar => ({ t: NOW + i * D, o: l + 500, h: l + 1500, l, c: l + 1000, v: 1 });
+    const now = NOW + 8 * D;
+    const run = async (lo: number) => {
+      const { k, id } = await opened();
+      const c = { priceLo: lo, priceHi: 60_600, distancePct: 1, notionalUsd: 50e6 };
+      await k.kv.set("stops:latest", { coins: [], liq: [{ coin: "BTC", at: iso(now), coverage: 0.5, positions: 9, trackedUsd: 1, long: c, biggestLong: c, short: null, biggestShort: null }] });
+      k.at({ now, chain: chain(now), mark: 65_000, bars: [day(0, 61_000), day(1, 60_800), day(2, 60_500), day(3, 61_500), day(4, 62_000), day(5, 63_000), day(6, 63_500)] });
+      const out = [...(await k.run()), ...(await k.run())];
+      return { k, s: await k.get(id), out };
+    };
+    const kept = await run(57_050);
+    expect(kept.k.moved).toEqual([]);
+    expect(kept.s.conjecture!.live!.stop).toBe(57_000);
+    expect(kept.out.filter((x) => x.includes("stop stays at 57000"))).toHaveLength(1);
+    const past = await run(59_000);
+    expect(past.k.moved).toHaveLength(1);
+    expect(past.k.moved[0]!).toBeLessThan(59_000);
+    expect(past.k.moved[0]!).toBeGreaterThan(57_000);
+    expect(past.s.events!.some((e) => JSON.stringify(e).includes("past long liquidations 59000-60600"))).toBe(true);
+  });
   test("on an account that is not auto it asks the owner instead of sending", async () => {
     const { k, id } = await opened();
     await setMode(k.kv, NOW, "acc", "approve");

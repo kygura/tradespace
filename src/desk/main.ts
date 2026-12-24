@@ -2,6 +2,7 @@
 // it polls prices every DESK_POLL_SECONDS, runs the code-side upkeep (expired tickets, stops and targets crossed, room
 // near a limit, Propr balances) and waits for a wake trigger (loop.ts). Run exactly one per state dir: two loops send
 // every ticket twice.
+import { mapMaxAge, readMarket } from "../market-read.ts";
 import Anthropic from "@anthropic-ai/sdk";
 import { existsSync, mkdirSync, readFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
@@ -186,6 +187,7 @@ export function setupDesk(env: Env, o: { dry: boolean; inspect?: boolean; market
     chases: chaseStore(inspect ? null : join(dir, "chases.json")),
     chaseCfg: chaseConfig(env, parseTimeframe),
     dry: o.dry || inspect,
+    around: (coin, mark) => readMarket(kv, coin, mark, now(), mapMaxAge(env)),
     ...(o.market ? {} : { flow: createFlow(undefined, now) }),
     ...(kv && !inspect ? { setups: (items: SetupEntry[]) => appendSetups(kv, items) } : {}),
   };
@@ -495,7 +497,7 @@ export function breakevenR(env: Env): number | null {
 export async function runPlans(d: Pick<Desk, "ctx" | "inspect">, mids: Record<string, number>, wakes: Trigger[]): Promise<void> {
   if (d.inspect) return;
   const ctx = d.ctx, states = ctx.book.states();
-  if (ctx.breakevens) await runBreakevens({ store: ctx.breakevens, manage: (i) => manage(ctx, i), journal: ctx.journal, now: ctx.now }, states, mids);
+  if (ctx.breakevens) await runBreakevens({ store: ctx.breakevens, manage: (i) => manage(ctx, i), journal: ctx.journal, now: ctx.now, around: ctx.around }, states, mids);
   if (ctx.chases && ctx.chaseCfg && !ctx.dry) {
     await runChases({
       store: ctx.chases, cfg: ctx.chaseCfg, now: ctx.now, journal: ctx.journal,

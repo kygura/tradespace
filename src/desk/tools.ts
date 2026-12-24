@@ -3,6 +3,7 @@
 // the entry quality read (level anchoring, anti-chase, confidence rung), breakeven sanity, the event blackout, the
 // duplicate-ticket skip, margin reclaim. The sizing, the checks and the sending are the engine's (src/engine/run.ts, via
 // ctx.engine): one Intent, every account it names (default every active one), each sized on its own figures.
+import { clearOf, edgeOf, marketLine, zoneAt, type MarketRead } from "../market-read.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
@@ -93,6 +94,8 @@ export interface DeskCtx {
   chases?: ChaseStore;
   chaseCfg?: ChaseCfg;
   dry?: boolean;
+  /** The market around a coin now: clusters, crowd, dated events (src/market-read.ts). Read before every change to a trade. */
+  around?: (coin: string, mark: number | null) => Promise<MarketRead>;
   /** The wake settings the agent may tune (wakes.ts). */
   tune?: { current: () => WakeTuning; usedToday: () => number; record: (patch: Partial<WakeTuning>, line: string) => void };
   /** A reviewer model for cancel grounds code cannot verify (API mode); absent: such a cancel is refused. */
@@ -311,11 +314,19 @@ export async function manage(ctx: DeskCtx, intent: Exclude<Intent, { kind: "open
   const mids = await ctx.market.mids();
   const c = checkIntent(a, s, intent, mids, states);
   if (!c.ok) return `REFUSED: ${c.reason}`;
+  const on = intent.kind === "cancel" ? s.pending.find((t) => t.id === intent.ticketId)?.intent : s.positions.find((p) => p.id === intent.positionId);
+  const at = on && "coin" in on && "side" in on ? on : null;
+  const read = at && ctx.around ? await ctx.around(at.coin, mids[at.coin] ?? null).catch(() => null) : null;
+  const seen = read && at ? marketLine(read, at.side, { stop: intent.kind === "move_stop" ? intent.stop : null }) : "";
+  if (read && at && intent.kind === "move_stop") {
+    const edge = edgeOf(intent.stop, null), z = zoneAt(read, at.side, intent.stop, edge);
+    if (z) c.warnings.push(`the stop ${intent.stop} sits at ${z.name}: clear of it is ${at.side === "long" ? "under" : "over"} ${r(clearOf(read, at.side, intent.stop, edge).px)}`);
+  }
   const ttl = intent.kind === "close" ? ctx.guards.marketTtlMin : ctx.guards.limitTtlMin;
   const t = makeTicket(a.id, intent, ctx.now(), ttl, takenIds(states), { checks: c.checks, warnings: c.warnings });
   const res = await ctx.broker(a).send(t, a, s, room(a, s, mids));
-  ctx.journal(`${intent.kind.toUpperCase()} ${intent.kind === "cancel" ? intent.ticketId : intent.positionId}: ${line(a, res)} (${intent.reason})`);
-  return line(a, res);
+  ctx.journal(`${intent.kind.toUpperCase()} ${intent.kind === "cancel" ? intent.ticketId : intent.positionId}: ${line(a, res)} (${intent.reason})${seen ? ` | market: ${seen}` : ""}`);
+  return `${line(a, res)}${seen ? ` | market: ${seen}` : ""}`;
 }
 
 // ---------- views ----------
