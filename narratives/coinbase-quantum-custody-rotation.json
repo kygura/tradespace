@@ -504,6 +504,11 @@
       "at": "2026-12-24T01:15:00Z",
       "odds": 0.07,
       "note": "01:10Z wire_shock wake: the NeoTeo headline is a product rollout, not a shock. Meta's engineering post (Dec 21) says hybrid post-quantum encryption started on WhatsApp one-to-one messages, with more surfaces in the first half of 2027. No Coinbase custody news in it. BTC 47,150 (HL), +0.15% since the headline's hour opened. Odds unchanged."
+    },
+    {
+      "at": "2026-12-24T08:05:00Z",
+      "odds": 0.07,
+      "note": "08:00Z wire_shock wake: the IOSCO headline (BigGo, 07:25Z) covers a push to migrate to post-quantum cryptography; press dated an IOSCO report with that message to Nov 19, and no primary source for a new December statement was found. Not a shock, and no Coinbase custody news in it. BTC 47,900 (HL), +0.4% since the headline's hour opened. No report found of Coinbase transfers read as selling. Odds unchanged."
     }
   ]
 }
