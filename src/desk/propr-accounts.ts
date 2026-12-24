@@ -2,6 +2,8 @@
 // see (GET /challenge-attempts, then GET /accounts/{id} for its balance). Read only: this module makes GET calls and
 // nothing else, so it cannot place, change or cancel an order whatever the broker or TRADING_ENABLED say. The key is the
 // PROPR_API_KEY secret, sent only in the X-API-Key header by ProprClient and scrubbed from every error.
+import { keptDayStart } from "../exec/day-start.ts";
+import type { Kv } from "../journal/store.ts";
 import type { Fetch } from "../http.ts";
 import { ProprClient, proprBaseUrl, proprFigures, scrub } from "../exec/propr.ts";
 import { DD } from "../journal/firms.ts";
@@ -54,7 +56,7 @@ export interface ProprDiscovery {
 
 /** Every tradable Propr account as a DeskAccount, its balance as `lastRead` (read now). `env.PROPR_PLAN` overrides the
  * plan for accounts whose plan the API does not name. */
-export async function discoverPropr(client: ProprReader, o: { env: Env; policy?: Partial<Policy>; own?: Record<string, OwnLimits>; now: number }): Promise<ProprDiscovery> {
+export async function discoverPropr(client: ProprReader, o: { env: Env; policy?: Partial<Policy>; own?: Record<string, OwnLimits>; now: number; kv?: Kv | null }): Promise<ProprDiscovery> {
   const notes: string[] = [];
   const policy = { ...PROPR_POLICY, ...(o.policy ?? {}) };
   const attempts = await client.activeAttempts();
@@ -78,7 +80,7 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
       const figures = proprFigures(a);
       if (figures && figures.balance > 0) {
         const { balance, equity } = figures;
-        const dayStartBalance = first(a, ["dayStartBalance", "startOfDayBalance", "dailyStartBalance"]) ?? balance;
+        const dayStartBalance = first(a, ["dayStartBalance", "startOfDayBalance", "dailyStartBalance"]) ?? (await keptDayStart(o.kv, proprAccountId, o.now)) ?? balance;
         lastRead = { balance, equity, dayStartBalance, readAt: new Date(o.now).toISOString() };
       } else notes.push(`Propr account ${short(proprAccountId)}: balance missing from Propr's answer`);
     } catch (e) {

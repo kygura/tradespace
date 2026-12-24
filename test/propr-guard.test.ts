@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { keptDayStart } from "../src/exec/day-start.ts";
 import { LIMITS_DEFAULT } from "../src/journal/limits.ts";
 import { Journal, MemoryKv, type Kv } from "../src/journal/store.ts";
 import type { LivePosition } from "../src/journal/propr-sync.ts";
@@ -148,6 +149,26 @@ describe("guardTick", () => {
     expect(st.events.map((e) => [e.kind, e.result])).toEqual([["close", "would act (dry)"]]);
   });
 
+  test("profit banked and given back is no loss on the day; the start is kept for the day and for the other readers", async () => {
+    const kv = new MemoryKv();
+    const acct = { balance: 5000, marginBalance: 5000 };
+    let trades: Array<Record<string, string>> = [];
+    const c = { ...client([]), positions: async () => [], orders: async () => [], account: async () => acct, trades: async () => trades } as never;
+    const won = { positionId: "w", base: "ETH", realizedPnl: "150", fee: "0", executedAt: new Date(NOW + 60_000).toISOString() };
+    const memo = guardMemo();
+    const locked = async (now: number, m = memo) => (await guardTick({ kv, client: c, cfg, now, memo: m }), ((await kv.get(GUARD_KEY)) as ReturnType<typeof emptyGuard>).events.some((e) => e.reason.startsWith("day stop")));
+    await locked(NOW);
+    expect(await keptDayStart(kv, "a1", NOW)).toBe(5000);
+    // 5,150 after the win, equity back at 5,000: level on the day (75 is his day stop here).
+    Object.assign(acct, { balance: 5150, marginBalance: 5000 });
+    trades = [won];
+    expect(await locked(NOW + 120_000)).toBe(false);
+    // A real loss from the start still stops the day, for a guard that starts fresh too.
+    Object.assign(acct, { marginBalance: 4900 });
+    expect(await locked(NOW + 180_000, guardMemo())).toBe(true);
+    expect(await keptDayStart(kv, "a1", NOW + 12 * 3_600_000)).toBeNull();
+  });
+
   test("live closes the oversized trade", async () => {
     const kv = new MemoryKv();
     const calls: string[] = [];
@@ -181,7 +202,7 @@ describe("guardTick with a memo (the store spared)", () => {
     const c = client([]) as never;
     expect(await guardTick({ kv: counted(kv, log), client: c, cfg: loose, now: NOW, memo })).toBe("dry: 1 account(s), 0 action(s)");
     // First tick: loads its state and the journal, and saves (a new position was seen).
-    expect(log).toEqual(["get guard:propr", "get journal:ver", "get journal", "set guard:propr"]);
+    expect(log).toEqual(["get guard:propr", "get journal:ver", "get journal", "get propr:day-start:a1", "set propr:day-start:a1", "set guard:propr"]);
     log.length = 0;
     for (let i = 1; i <= 5; i++) await guardTick({ kv: counted(kv, log), client: c, cfg: loose, now: NOW + i * 60_000, memo });
     expect(log).toEqual(Array(5).fill("get journal:ver"));

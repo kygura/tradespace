@@ -109,7 +109,7 @@ export function liveDeps(env: Env, kv: Kv | null, o: { fetch?: Fetch; accountsTt
   const key = env.PROPR_API_KEY?.trim();
   const propr = key ? new ProprClient(key, proprBaseUrl(env.PROPR_API_URL), o.fetch ?? fetch) : null;
   return {
-    accounts: accountsSource(env, { reader: propr, ttlMs: o.accountsTtlMs ?? 0 }),
+    accounts: accountsSource(env, { reader: propr, ttlMs: o.accountsTtlMs ?? 0, kv }),
     propr,
     kv,
     switches: { tradingEnabled: /^(1|true|yes|on)$/i.test(env.TRADING_ENABLED?.trim() ?? ""), killed: /^(1|true|yes|on)$/i.test(env.PROPR_KILL?.trim() ?? "") },
