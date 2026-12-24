@@ -2,8 +2,9 @@
 // Propr's rulebook (propr.xyz/rules, section 06): the realized balance is taken at 00:00 UTC, the floor for the day is that
 // less the daily limit, and equity is checked against it. Profit banked during the day does not move the floor.
 //
-// Propr's API does not give the figure. It is worked back from today's trades, and the guard keeps the first one of the
-// day, because what the trades do not show (funding, a payout) moves the balance later on.
+// Propr gives the figure (GET /accounts/{id}/daily-metrics). When that does not answer it is worked back from today's
+// trades, checked against the first one of the day, which the guard keeps: what the trades do not show (funding, a
+// payout) moves the balance later on.
 import type { Kv } from "../journal/store.ts";
 
 type Kept = { day: string; balance: number };
@@ -11,6 +12,15 @@ const keyOf = (accountId: string) => `propr:day-start:${accountId}`;
 const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 /** Funding moves a balance by less than this in a day; more means a payout, or a fill the list does not show yet. */
 const DRIFT = 0.01;
+
+/** Propr's own start of today for an account: the balance at 00:00 UTC with the margin isolated positions held then. Null
+ * when it does not answer, or its figure is not today's. */
+export async function firmDayStart(client: { dailyMetrics?: (accountId: string) => Promise<Record<string, unknown>> }, accountId: string, now: number): Promise<number | null> {
+  const m = await client.dailyMetrics?.(accountId).catch(() => null);
+  const day = String(m?.date ?? m?.snapshotAt ?? "").slice(0, 10);
+  const balance = Number(m?.startingBalance ?? NaN) + Number(m?.startingIsolatedPositionMargin ?? 0);
+  return day === utcDay(now) && Number.isFinite(balance) && balance > 0 ? balance : null;
+}
 
 /** The start of the day kept for an account today, or null (none yet, or the store does not answer). */
 export async function keptDayStart(kv: Kv | null | undefined, accountId: string, now: number): Promise<number | null> {

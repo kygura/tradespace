@@ -66,7 +66,7 @@ function guardCap(a: AccountSnapshot, g: NonNullable<RiskProfile["guard"]>, coin
   const start = a.guard?.start ?? a.startBalance;
   const floorPct = a.guard?.floorPct ?? Math.min(...Object.values(DD));
   const cap = (g.riskPct / 100) * start * tierOf(coin);
-  return g.roomLosses == null ? cap : Math.min(cap, Math.max(0, a.balance - start * (1 - floorPct / 100)) / g.roomLosses);
+  return g.roomLosses == null ? cap : Math.min(cap, Math.max(0, a.balance - (a.guard?.floorUsd ?? start * (1 - floorPct / 100))) / g.roomLosses);
 }
 
 /** The notional (USD) each source lets the whole entry reach. */

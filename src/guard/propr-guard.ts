@@ -34,12 +34,13 @@
 // tick for the price of one small read.
 import { OPEN_ORDER_STATUSES, ProprClient, proprBaseUrl, proprFigures, scrub, type ProprOrderRequest } from "../exec/propr.ts";
 import { estimateDayStart } from "../exec/execute.ts";
-import { keepDayStart, keptDayStart } from "../exec/day-start.ts";
+import { floorUsdOf, highWaterOf, limitsOf } from "../exec/propr-limits.ts";
+import { firmDayStart, keepDayStart, keptDayStart } from "../exec/day-start.ts";
 import { reduces, restingGroups } from "../exec/match.ts";
 import { ulid } from "../exec/ulid.ts";
 import { accountLock } from "../exec/lock.ts";
 import { notTaken, statusOf, submitReduce } from "../orders/send.ts";
-import { DAILY_PCT, DD, tierOf } from "../journal/firms.ts";
+import { DAILY_PCT, tierOf } from "../journal/firms.ts";
 import { limitsNow, type GateDoc, type Limits } from "../journal/limits.ts";
 import { toLivePositions, type LivePosition } from "../journal/propr-sync.ts";
 import type { Kv } from "../journal/store.ts";
@@ -141,6 +142,10 @@ export type AcctView = {
   accountId: string;
   start: number;
   floorPct: number;
+  /** The floor in dollars when it trails the highest equity (2-Step); else floorPct under the start. */
+  floorUsd?: number;
+  /** Propr's daily limit on this account, %; else DAILY_PCT. */
+  dailyPct?: number;
   /** The closed balance: Propr's balance plus the margin isolated positions hold (see the header). */
   balance: number;
   equity: number;
@@ -165,6 +170,7 @@ const midnight = (ms: number) => Date.parse(`${utcDay(ms)}T00:00:00Z`);
 /** Monday 00:00 UTC of the week `ms` falls in. */
 export const weekStartMs = (ms: number) => midnight(ms) - ((new Date(ms).getUTCDay() + 6) % 7) * DAY;
 const usd = (x: number) => `$${Math.round(x).toLocaleString("en-US")}`;
+const floorOf = (v: Pick<AcctView, "start" | "floorPct" | "floorUsd">) => v.floorUsd ?? v.start * (1 - v.floorPct / 100);
 /** What the position loses at its stop; one past the entry locks profit in and risks nothing. */
 const riskOf = (p: LivePosition) => (p.stop == null ? null : p.qty * Math.max(0, p.side === "long" ? p.entry - p.stop : p.stop - p.entry));
 
@@ -208,7 +214,7 @@ export function remember(v: AcctView, s: AcctState, cfg: GuardConfig, now: numbe
     if (p.stop != null && (m.stop0 == null || (p.side === "long" ? p.stop > m.stop0 : p.stop < m.stop0))) m.stop0 = p.stop;
   }
   if (cfg.probationMin != null) {
-    const half = v.start * (1 - v.floorPct / 200);
+    const half = floorOf(v) + (v.start * v.floorPct) / 200;
     if (v.equity <= half) {
       if (!s.belowHalf) s.probation = { since: iso(now), until: iso(now + cfg.probationMin * MIN) };
       s.belowHalf = true;
@@ -236,9 +242,9 @@ export function judge(v: AcctView, s: AcctState, L: Limits, cfg: GuardConfig, no
     for (const o of v.entryOrders) if (!lk.coin || lk.coin === o.coin) actions.push({ kind: "cancel", order: o, reason: lk.reason });
   }
 
-  const floor = v.start * (1 - v.floorPct / 100);
+  const floor = floorOf(v);
   const room = Math.max(0, v.balance - floor);
-  const rooms: Room = { floor: room, day: Math.max(0, v.balance - v.dayStart * (1 - DAILY_PCT / 100)) };
+  const rooms: Room = { floor: room, day: Math.max(0, v.balance - v.dayStart * (1 - (v.dailyPct ?? DAILY_PCT) / 100)) };
   const tightened = new Map<string, Tightened>();
   // Over a risk cap: closed, or with upkeep on, sorted by upkeepCall (closed when beyond saving, else tightened to fit).
   const overCap = (p: LivePosition, risk: number, cap: number, why: string) => {
@@ -344,17 +350,15 @@ export function lossesFrom(fills: Array<Record<string, unknown>>, now: number): 
   return [...groups.values()].filter((g) => g.pnl < 0);
 }
 
-export type GuardClient = Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades" | "cancelOrder" | "createOrders">;
+export type GuardClient = Pick<ProprClient, "activeAttempts" | "account" | "positions" | "orders" | "trades" | "cancelOrder" | "createOrders"> & Partial<Pick<ProprClient, "dailyMetrics">>;
 
 async function view(client: GuardClient, attempt: Record<string, unknown>, now: number, kv: Kv, memo: GuardMemo): Promise<AcctView | string> {
   const accountId = String(attempt.accountId ?? "");
   const challenge = (attempt.challenge ?? {}) as Record<string, unknown>;
   const start = first(attempt, ["initialBalance", "startingBalance", "accountSize"]) ?? first(challenge, ["initialBalance", "startingBalance", "accountSize"]);
   if (!accountId || !start) return `account ${accountId || "?"}: starting balance unknown, skipped`;
-  const plan = planOf(attempt);
-  // Unknown plan: the strictest floor Propr sells, so room is never overstated.
-  const floorPct = plan ? DD[plan as keyof typeof DD] : Math.min(...Object.values(DD));
-  const [acct, pos, orders, fills] = await Promise.all([client.account(accountId), client.positions(accountId), client.orders(accountId), client.trades(accountId, Math.min(weekStartMs(now), now - 2 * DAY))]);
+  const limits = limitsOf(attempt, planOf(attempt));
+  const [acct, firm, pos, orders, fills] = await Promise.all([client.account(accountId), firmDayStart(client, accountId, now), client.positions(accountId), client.orders(accountId), client.trades(accountId, Math.min(weekStartMs(now), now - 2 * DAY))]);
   // The closed balance, with the margin isolated positions hold put back (see proprFigures).
   const figures = proprFigures(acct);
   if (!figures) return `account ${accountId}: balance missing, skipped`;
@@ -366,13 +370,15 @@ async function view(client: GuardClient, attempt: Record<string, unknown>, now: 
   const positions = toLivePositions(pos, orders);
   const known = memo.dayStarts?.[accountId];
   const kept = known?.day === utcDay(now) ? known.balance : await keptDayStart(kv, accountId, now);
-  const dayStart = estimateDayStart(balance, acct, fills, now, kept);
+  const dayStart = estimateDayStart(balance, acct, fills, now, kept, firm);
   if (kept == null) await keepDayStart(kv, accountId, dayStart, now).catch(() => {});
   (memo.dayStarts ??= {})[accountId] = { day: utcDay(now), balance: kept ?? dayStart };
   return {
     accountId,
     start,
-    floorPct,
+    floorPct: limits.ddPct,
+    ...(limits.trailing ? { floorUsd: floorUsdOf(limits, start, highWaterOf(acct, equity, start).high) } : {}),
+    dailyPct: limits.dailyPct,
     balance,
     equity,
     dayStart,

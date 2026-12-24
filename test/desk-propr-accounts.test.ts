@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ProprClient } from "../src/exec/propr.ts";
 import { loadState, setBalance } from "../src/desk/ledger.ts";
 import { syncPropr } from "../src/desk/main.ts";
-import { discoverPropr, isTwoStep, mergePropr, planOf, PROPR_POLICY } from "../src/desk/propr-accounts.ts";
+import { discoverPropr, mergePropr, planOf, PROPR_POLICY } from "../src/desk/propr-accounts.ts";
 import { loadAccounts, parseDeskConfig, parseLastRead } from "../src/desk/rules.ts";
 import type { DeskAccount } from "../src/desk/types.ts";
 import { evaluate } from "../src/engine/engine.ts";
@@ -116,13 +116,20 @@ describe("Propr accounts from the API", () => {
     expect(r.notes.join(" ")).not.toContain(KEY);
   });
 
-  test("a 2-Step account is never sized; its exits still reach it", async () => {
-    const { client } = api([{ accountId: ID, status: "active", initialBalance: "10000", challenge: { name: "Classic 2-Step 10K" } }], { [ID]: { balance: "10500", marginBalance: "10500", totalUnrealizedPnl: "0" } });
+  test("a 2-Step account is sized against its trailing floor, from the highest equity Propr reports", async () => {
+    const phases = [
+      { phaseId: "p-1", profitTargetPercent: "5", maxDailyLossPercent: "5", maxDrawdownPercent: "8", drawdownType: "trailing" },
+      { phaseId: "p-2", profitTargetPercent: "10", maxDailyLossPercent: "5", maxDrawdownPercent: "8", drawdownType: "trailing" },
+    ];
+    const at = { accountId: ID, status: "active", initialBalance: "10000", currentPhaseId: "ap-1", phases: [{ attemptPhaseId: "ap-1", phaseId: "p-1" }], challenge: { name: "Classic 2-Step 10K", phases } };
+    const { client } = api([at], { [ID]: { balance: "10200", marginBalance: "10200", totalUnrealizedPnl: "0", highWaterMark: "10500" } });
     const r = await discoverPropr(client, { env: {}, now: NOW });
-    expect([r.accounts.length, r.exitOnly.length, r.exitOnly[0]!.enabled]).toEqual([0, 1, false]);
-    expect(r.notes[0]).toContain("2-Step");
-    for (const name of ["Classic 2-Step", "classic_2_step", "classic-2step", "Two Step"]) expect(isTwoStep({ challenge: { name } })).toBe(true);
-    for (const name of ["Explorer 1-Step Pro 10K", "1-Step Max", "12 steps"]) expect(isTwoStep({ challenge: { name } })).toBe(false);
+    expect([r.accounts.length, r.exitOnly.length]).toEqual([1, 0]);
+    const a = r.accounts[0]!;
+    expect(a.enabled).toBe(true);
+    expect(a.rules).toMatchObject({ dailyLossPct: 5, maxDdPct: 8, ddType: "trailing", targetPct: 5 });
+    expect(a.lastRead!.highWater).toBe(10_500);
+    expect(r.notes).toEqual([]);
   });
 
   test("plan words: one plan named counts, two or none do not", () => {

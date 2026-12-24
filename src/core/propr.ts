@@ -6,6 +6,7 @@
 // The Propr key stays in the server's environment. It is only ever sent to Propr, and every message is scrubbed.
 // An entry is not sent from here: the ladder tool (src/core/ladder.ts) hands its intent to the execution engine
 // (src/engine/run.ts), which sizes it per account and sends it as that account's mode says.
+import { floorUsdOf, highWaterOf } from "../exec/propr-limits.ts";
 import { keptDayStart } from "../exec/day-start.ts";
 import { accountsSource, type AccountsRead } from "../desk/accounts.ts";
 import { proprReader } from "../desk/propr-accounts.ts";
@@ -171,7 +172,7 @@ async function readAccounts<T extends Record<string, unknown>>(ctx: TradeCtx, ac
   return { source: "propr", accounts } as unknown as Many<T>;
 }
 
-type Snapshot = AccountSnapshot & { marginUsd?: number; orders: Array<Record<string, unknown>>; trades: Array<Record<string, unknown>> };
+type Snapshot = AccountSnapshot & { marginUsd?: number; acct?: Record<string, unknown>; orders: Array<Record<string, unknown>>; trades: Array<Record<string, unknown>> };
 
 async function snapshot(ctx: TradeCtx, conn: Conn, now: number, accountId: string): Promise<Snapshot> {
   const f = ctx.fetch ?? fetch;
@@ -244,13 +245,14 @@ export async function proprAccount(ctx0: TradeCtx, account?: string) {
 async function accountView(ctx: TradeCtx, deskOk: boolean, desk?: DeskAccount) {
   const now = ctx.now?.() ?? Date.now();
   const env = riskConfigFromEnv(ctx.env);
-  // The account's own plan where it is tighter, as the engine sizes it (src/engine/readers/live.ts).
-  const cfg = desk ? { ...env, dailyLossPct: Math.min(env.dailyLossPct, desk.rules.dailyLossPct), maxDrawdownPct: Math.min(env.maxDrawdownPct, desk.rules.maxDdPct) } : env;
+  // The account's own limits, or a tighter one the env names, as the engine sizes it (src/engine/readers/live.ts).
+  const own = (key: string, set: number, rule: number) => (ctx.env[key]?.trim() ? Math.min(set, rule) : rule);
+  const cfg = desk ? { ...env, dailyLossPct: own("PROPR_DAILY_LOSS_PCT", env.dailyLossPct, desk.rules.dailyLossPct), maxDrawdownPct: own("PROPR_MAX_DRAWDOWN_PCT", env.maxDrawdownPct, desk.rules.maxDdPct) } : env;
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
   const s = await snapshot(ctx, conn, now, desk?.proprAccountId ?? "");
   const a = riskAccount(s);
   const dFloor = dailyFloor(a, cfg);
-  const fFloor = drawdownFloor(a, cfg);
+  const fFloor = desk?.rules.ddType === "trailing" ? floorUsdOf({ ddPct: cfg.maxDrawdownPct, trailing: true }, a.startingBalance, highWaterOf(s.acct, a.equity, a.startingBalance).high) : drawdownFloor(a, cfg);
   return {
     source: s.source,
     account_id: s.accountId,

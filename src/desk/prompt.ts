@@ -1,5 +1,6 @@
 // What the desk's models read: the decider's system prompt (stable text plus each account's rules, so one cached block
 // per config), the screener's, and the live account text (balance, room under each limit, positions, open tickets).
+import { floorUsdOf } from "../exec/propr-limits.ts";
 import { PRINCIPLE } from "../principle.ts";
 import { DAY } from "../journal/firms.ts";
 import { dayStart, equityAt, floorLevel, room } from "./risk.ts";
@@ -18,7 +19,7 @@ export function rulesText(accounts: DeskAccount[]): string {
       const lev = r.leverage.mode === "fixed" ? `FIXED by the firm per coin (${Object.entries(r.leverage.byCoin).map(([c, x]) => `${c} ${x}x`).join(", ")}; others ${r.leverage.default}x): size through quantity only` : `chosen per position up to ${r.leverage.default}x (coin caps apply)`;
       return [
         `- ${a.id} (${a.label}): ${a.platform} ${a.stage}, size ${usd(a.size)}, orders ${a.broker === "manual" ? "placed BY HAND by the owner from a phone alert" : "through the Propr API"}.`,
-        `  Target ${r.targetPct == null ? "none (funded)" : `+${r.targetPct}% = ${usd((a.size * r.targetPct) / 100)}`}; max drawdown ${r.maxDdPct}% ${r.ddType} (floor ${usd(a.size * (1 - r.maxDdPct / 100))}); daily loss ${r.dailyLossPct}% of the balance at the ${hhmm(r.resetOffsetMin)} UTC reset, measured on equity.`,
+        `  Target ${r.targetPct == null ? "none (funded)" : `+${r.targetPct}% = ${usd((a.size * r.targetPct) / 100)}`}; max drawdown ${r.maxDdPct}% ${r.ddType} (floor ${usd(floorUsdOf({ ddPct: r.maxDdPct, trailing: r.ddType === "trailing" }, a.size, a.lastRead?.highWater ?? 0))}); daily loss ${r.dailyLossPct}% of the balance at the ${hhmm(r.resetOffsetMin)} UTC reset, measured on equity.`,
         `  Leverage ${lev}.`,
         `  Desk policy: risk ${p.riskPctPerTrade}% of balance per trade, at most ${p.maxOpenTrades} open trades, keep ${p.bufferPct}% of size clear of every limit after all stops, full size from R:R ${p.minRR}, under it size shrinks smoothly toward zero ((R:R / ${p.minRR})^2, no cutoff; refused only with no reward after fees), within ${p.protectNearTargetPct}% of the target risk shrinks so one loss cannot undo the pass.`,
       ].join("\n");
