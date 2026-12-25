@@ -60,6 +60,8 @@ export interface Algo {
   createdAt: number;
   startedAt: number;
   pausedAt?: number;
+  /** What a pause goes back to. */
+  heldFrom?: "waiting" | "running";
   szDecimals: number;
   minUsd: number;
   /** Clips made so far: the next one's number. */
@@ -80,6 +82,10 @@ export interface Algo {
   nextAt: number;
   lastSendAt: number;
   lastFillAt: number;
+  /** The first fill: the day the position opened. */
+  firstFillAt?: number;
+  /** When the venue last took an order of its. */
+  orderedAt?: number;
   /** Stops placed for the whole of what it holds: the next one's number. */
   folds: number;
   /** The owner was told its position is short of a stop. */

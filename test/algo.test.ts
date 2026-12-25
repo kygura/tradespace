@@ -24,7 +24,7 @@ describe("plans", () => {
     expect(step(prog(s, { filled: 0.1 }), look({ now: 90_000 })).take!.qty).toBeCloseTo(0.3, 6);
     expect(step(prog(s, { filled: 0.5 }), look({ now: 5 * MIN })).take!.qty).toBeCloseTo(0.5, 6);
     expect(step(prog(s, { filled: 1 }), look({ now: 1 })).done).toBe("filled");
-    expect(step(prog(s, { filled: 0.5 }), look({ now: 7 * MIN })).done).toBe("time is up");
+    expect(step(prog(s, { filled: 0.5 }), look({ now: 8 * MIN })).done).toBe("time is up");
   });
   test("randomized slots stay in order, within a fifth, and are the same after a restart", () => {
     const s: AlgoSpec = { type: "twap", minutes: 60, randomize: true };
@@ -115,7 +115,11 @@ describe("what an algo counts for", () => {
     expect(withAlgos(s, [{ ...a, status: "waiting" }])).toBe(s);
   });
   test("judging the whole again leaves its own position and entry out", () => {
-    expect(withoutOwn(s, a, T0)).toMatchObject({ positions: [], working: [], entriesToday: 0 });
+    const mine = { ...a, orderedAt: T0, firstFillAt: T0 };
+    expect(withoutOwn(s, mine, T0)).toMatchObject({ positions: [], entriesToday: 0 });
+    // Someone else's order on the coin still counts, and so does an entry it never made.
+    expect(withoutOwn(s, mine, T0)).toMatchObject({ working: ["BTC"] });
+    expect(withoutOwn(s, { ...a, filled: 0 }, T0)).toMatchObject({ entriesToday: 1 });
   });
   test("room: the risk allowed less the risk held, under the notional ceiling", () => {
     const x = { qty: 10, filled: 0, cost: 0 };
@@ -330,7 +334,7 @@ describe("entries on paper", () => {
     await x.run(MIN);
     expect(await x.algo(id)).toMatchObject({ status: "waiting", orders_sent: 0 });
     x.st.mid = 90_510;
-    await x.run(80_000);
+    await x.run(4 * MIN);
     // Filled at the ask, a little past the price it was sized at: the last sliver is left, not bought over the risk cap.
     const a = await x.algo(id);
     expect(a).toMatchObject({ status: "ended" });
@@ -476,6 +480,101 @@ describe("when the venue misbehaves", () => {
   });
 });
 
+describe("found in review", () => {
+  const J = (o: unknown) => new Response(JSON.stringify(o), { headers: { "content-type": "application/json" } });
+  /** A desk whose loop runs through `bad`, a fault in front of the paper venue. */
+  const behind = async (bad: (url: string, init: RequestInit | undefined, go: () => Promise<Response>) => Promise<Response>) => {
+    const x = await desk();
+    const ctx = () => paperCtx({ env: { APP_PASSWORD: "pw" }, kv: x.kv, journal: new AgentJournal(x.kv, null), fetch: x.f, now: () => x.st.now, caller: { keyId: "system", name: "algos" } });
+    const tick = async (ms = 5_000) => {
+      x.st.now += ms;
+      const c = ctx();
+      const good = c.fetch!;
+      await tickAlgos({ ...c, fetch: (async (i: RequestInfo | URL, init?: RequestInit) => bad(String(i instanceof Request ? i.url : i), init, () => good(i, init))) as typeof fetch }, { auditKv: x.kv });
+    };
+    return { ...x, ctx, tick };
+  };
+  test("an algo that waits for its trigger can be paused, and goes back to waiting", async () => {
+    const x = await desk();
+    const id = await x.start({ type: "market", trigger_price: 90_500 });
+    await x.call("POST", `algos/${id}/pause`);
+    await x.run(20_000);
+    x.st.mid = 90_510;
+    await x.run(60_000);
+    expect(await x.algo(id)).toMatchObject({ status: "paused", orders_sent: 0 });
+    x.st.mid = 90_000;
+    await x.call("POST", `algos/${id}/resume`);
+    await x.run(20_000);
+    expect(await x.algo(id)).toMatchObject({ status: "waiting", orders_sent: 0 });
+  });
+  test("a pause whose cancel fails stays a pause, and the order is taken off on the next pass", async () => {
+    let fail = false;
+    const x = await behind(async (u, _i, go) => (fail && /\/cancel$/.test(u) ? new Response("{}", { status: 504 }) : go()));
+    const id = await x.start({ type: "chase" });
+    await x.tick();
+    fail = true;
+    await x.call("POST", `algos/${id}/pause`);
+    await x.tick();
+    expect((await x.algo(id)).status).toBe("paused");
+    expect(await x.orders()).not.toEqual([]);
+    fail = false;
+    x.st.mid += 300;
+    await x.tick();
+    expect(await x.algo(id)).toMatchObject({ status: "paused", orders_sent: 1 });
+    expect(await x.orders()).toEqual([]);
+  });
+  test("a trigger that fires while another entry rests on the coin buys nothing", async () => {
+    const x = await desk();
+    const id = await x.start({ type: "twap", minutes: 5, trigger_price: 90_500 });
+    expect((await x.call("POST", "order", { ...BUY, type: "limit", price: 89_500, dry_run: false })).body.status).toBe("placed");
+    x.st.mid = 90_510;
+    await x.run(40_000);
+    const a = await x.algo(id);
+    expect(a.filled).toBe(0);
+    expect(a.note).toMatch(/same_coin/);
+  });
+  test("cancelled while the position still shows less than it filled: the stop is not cut to the stale size", async () => {
+    let stale: unknown = null;
+    const x = await behind(async (u, _i, go) => (stale && /\/positions/.test(u) ? J(stale) : go()));
+    const id = await x.start({ type: "twap", minutes: 5 });
+    for (let i = 0; i < 14; i++) await x.tick();
+    const c = x.ctx();
+    stale = await (await c.fetch!("https://api.propr.xyz/v1/accounts/urn%3Aprp-account%3Apaper/positions")).json();
+    const before = (await x.algo(id)).filled;
+    for (let i = 0; i < 12 && (await x.algo(id)).filled === before; i++) await x.tick();
+    expect((await x.algo(id)).filled).toBeGreaterThan(before);
+    await x.call("POST", `algos/${id}/cancel`);
+    await x.tick();
+    const held = async () => (await x.ctx().venue.read()).book.positions[0]!.qty;
+    expect(covered(await x.orders())).toBeGreaterThanOrEqual((await held()) * 0.999);
+    // Even when it never catches up, no stop goes.
+    for (let i = 0; i < 5; i++) await x.tick();
+    expect((await x.algo(id)).status).toBe("cancelled");
+    expect(covered(await x.orders())).toBeGreaterThanOrEqual((await held()) * 0.999);
+  });
+  test("a post-only order the venue cancels at once counts as a refusal, however late the loop sees it", async () => {
+    let seen = 0;
+    const x = await behind(async (u, i, go) => {
+      const r = await go();
+      if (!/\/orders\?/.test(u) || i?.method === "POST") return r;
+      const j = (await r.json()) as { data: Array<Record<string, unknown>> };
+      if (++seen > 2) for (const o of j.data) if (o.timeInForce === "GTX" && o.status === "open") Object.assign(o, { status: "cancelled", updatedAt: o.createdAt });
+      return J(j);
+    });
+    const id = await x.start({ type: "chase" });
+    for (let i = 0; i < 3; i++) await x.tick();
+    const a = await x.algo(id);
+    expect(a.status).toBe("running");
+    expect(a.orders_sent).toBeGreaterThan(1);
+  });
+  test("many clips leave one expiry record", async () => {
+    const x = await desk();
+    await x.start({ type: "chase", limit: 99_000 });
+    await x.run(2 * MIN, 10_000, () => void (x.st.mid += 20));
+    expect((await x.kv.get("paper:engine:resting")) as unknown[]).toHaveLength(1);
+  });
+});
+
 describe("exits on paper", () => {
   const open = async () => {
     const x = await desk();
@@ -519,6 +618,18 @@ describe("exits on paper", () => {
     expect((await x.algo(r.algo_id)).status).toBe("filled");
     expect(await x.position()).toEqual([]);
   });
+  test("a trailing stop closes what was added after it was set", async () => {
+    const x = await open();
+    const r = (await x.call("POST", "trailing-stop", { account: "paper", symbol: "BTC", trail_usd: 500, dry_run: false })).body;
+    const c = paperCtx({ env: {}, kv: x.kv, journal: new AgentJournal(x.kv, null), fetch: x.f, now: () => x.st.now, caller: { keyId: "", name: "" } });
+    const o = { accountId: "urn:prp-account:paper", exchange: "hyperliquid", type: "market", side: "buy", positionSide: "long", productType: "perp", timeInForce: "IOC", asset: "BTC", base: "BTC", quote: "USDC", quantity: "0.001", reduceOnly: false, closePosition: false, intentId: "added" };
+    const res = await c.fetch!("https://api.propr.xyz/v1/accounts/urn%3Aprp-account%3Apaper/orders", { method: "POST", body: JSON.stringify({ orders: [o] }) });
+    expect(res.status).toBeLessThan(300);
+    x.st.mid = 89_400;
+    await x.run(30_000);
+    expect((await x.algo(r.algo_id)).status).toBe("filled");
+    expect(await x.position()).toEqual([]);
+  });
   test("exits: the stop moves up, never down; a part is added to what is there", async () => {
     const x = await open();
     const set = (b: Record<string, unknown>) => x.call("POST", "exits", { account: "paper", symbol: "BTC", dry_run: false, ...b });
@@ -550,6 +661,12 @@ describe("request_id, rates and skew", () => {
     const two = await x.call("POST", "algos", b);
     expect(two.body).toMatchObject({ repeated: true, status: "placed" });
     expect(two.body.accounts[0].algo_id).toBe(one.body.accounts[0].algo_id);
+    // The text "false" is live too, so it is the same protection.
+    expect((await x.call("POST", "algos", { ...b, dry_run: "false", request_id: "r3" })).status).toBe(422);
+    const c = { account: "paper", symbol: "BTC", take_profit: 95_000, percent: 50, dry_run: "false", request_id: "r4" };
+    await x.run(MIN);
+    expect((await x.call("POST", "exits", c)).body.status).toBe("set");
+    expect((await x.call("POST", "exits", c)).body.repeated).toBe(true);
     expect((await x.call("POST", "algos", { ...b, minutes: 20 })).status).toBe(409);
     const bad = { ...BUY, type: "market", dry_run: false, request_id: "r2" };
     expect((await x.call("POST", "order", bad)).status).toBe(422);

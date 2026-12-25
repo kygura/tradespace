@@ -344,7 +344,7 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
         if (until != null) {
           if (until <= now) return finish({ status: "refused", mode, reasons: ["the plan has expired: nothing sent"] });
           try {
-            await noteResting(ctx.kv, { accountId: d.accountId, proprId: pid, coin: d.coin, side: d.side, at: now, until, ids: reqs.map((r) => r.orders[0]!.intentId) });
+            await noteResting(ctx.kv, { accountId: d.accountId, proprId: pid, coin: d.coin, side: d.side, at: now, until, ids: reqs.map((r) => r.orders[0]!.intentId), ...(cur.intent.clip ? { algo: cur.intent.clip.algo } : {}) });
           } catch (e) {
             return finish({ status: "refused", mode, reasons: [`its expiry could not be recorded (${msg(e)}): nothing sent`] });
           }
@@ -376,9 +376,11 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
           } catch (e) {
             if (e instanceof SendUnsure) {
               unsure = true;
-              let watched = "it is withdrawn if it shows up";
+              // The algo looks for its own clip by its id; two would pull at one order.
+              const own = cur.intent.clip != null;
+              let watched = own ? "its algo looks for it" : "it is withdrawn if it shows up";
               try {
-                await noteResting(ctx.kv, { accountId: d.accountId, proprId: pid, coin: d.coin, side: d.side, at: now, until: now, ids: [req.orders[0]!.intentId], watchUntil: Math.max(now, Date.now()) + UNSURE_WATCH_MS });
+                if (!own) await noteResting(ctx.kv, { accountId: d.accountId, proprId: pid, coin: d.coin, side: d.side, at: now, until: now, ids: [req.orders[0]!.intentId], watchUntil: Math.max(now, Date.now()) + UNSURE_WATCH_MS });
               } catch (err) {
                 watched = `it could NOT be recorded for withdrawal (${msg(err)}): check ${d.coin} at Propr`;
               }

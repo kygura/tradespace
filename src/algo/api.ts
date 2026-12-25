@@ -277,7 +277,8 @@ export async function setExits(ctx: TradeCtx, raw: Raw) {
       }
       const bare = left > p.qty * 0.001;
       const worst = stops.length ? (long ? Math.min(...stops.map(trig)) : Math.max(...stops.map(trig))) : null;
-      if (all && !bare && qty * (long ? p.entry - stop : stop - p.entry) > loss * (1 + 1e-6) + 1e-6 + (loss < 0 ? -loss * 2e-6 : 0)) throw new Refused(`the stops there now lose less than one at ${stop} would (the loosest is at ${worst}): a stop only tightens`);
+      // Judged on the part that has a stop: a bare rest is no licence to loosen it.
+      if (all && worst != null && (p.qty - left) * (long ? p.entry - stop : stop - p.entry) > loss + Math.abs(loss) * 1e-6 + 1e-6) throw new Refused(`the stops there now lose less than one at ${stop} would (the loosest is at ${worst}): a stop only tightens${bare ? `. ${floorQty(left, h.dec)} has no stop of its own: give that as quantity to cover it` : ""}`);
       if (!all && !bare && worst != null && (long ? stop < worst : stop > worst)) throw new Refused(`the position is stopped at ${worst} already: a stop for a part must be tighter`);
       add("stop_market", stop);
       if (all) drop.push(...stops.map((o) => String(o.orderId)));

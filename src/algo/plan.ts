@@ -47,7 +47,7 @@ export const GIVE_UP_MIN = 1440;
 /** How far past the touch a market clip may trade. Hyperdash allows 8%; the engine sizes a market entry at the mid, so this stays close to it. */
 export const SWEEP_CAP_PCT = 0.5;
 /** A last sweep that did not fill is tried again for this long after the end. */
-export const OVERTIME_MS = MIN;
+export const OVERTIME_MS = 3 * MIN;
 const SWARM_PER_TICK = [1, 2, 5, 10, 20];
 
 export const durationMs = (s: AlgoSpec) => (s.minutes ?? GIVE_UP_MIN) * MIN;

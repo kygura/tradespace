@@ -95,19 +95,15 @@ export async function tickAlgos(ctx0: TradeCtx, o: RunnerOptions): Promise<numbe
 
 /** An account without what the algo itself has on it, so the whole trade can be judged again as if it were new. */
 export function withoutOwn(s: AccountSnapshot, a: Algo, now: number): AccountSnapshot {
-  if (!a.filled && !a.live.length) return s;
-  const own = (s.resting ?? []).filter((r) => r.coin === a.coin && r.side === a.side);
-  const risk = own.reduce((t, r) => t + (r.riskUsd ?? 0), 0);
-  const today = a.live.length > 0 || Math.floor(a.lastFillAt / 86_400_000) === Math.floor(now / 86_400_000) ? 1 : 0;
+  const day = (t: number | undefined) => t != null && Math.floor(t / 86_400_000) === Math.floor(now / 86_400_000);
+  // Its own resting clip is off the book before another goes out, so anything that rests on the coin is someone else's.
+  const today = day(a.orderedAt) ? 1 : 0;
+  const guarded = today || day(a.firstFillAt) ? 1 : 0;
   return {
     ...s,
     positions: a.filled ? s.positions.filter((p) => p.coin !== a.coin || p.side !== a.side) : s.positions,
-    working: s.working.filter((c) => c !== a.coin),
-    resting: (s.resting ?? []).filter((r) => !own.includes(r)),
-    pendingEntries: Math.max(0, s.pendingEntries - own.length),
-    pendingRiskUsd: Number.isFinite(risk) && Number.isFinite(s.pendingRiskUsd) ? Math.max(0, s.pendingRiskUsd - risk) : s.pendingRiskUsd,
     entriesToday: Math.max(0, s.entriesToday - today),
-    ...(s.guard ? { guard: { ...s.guard, entriesToday: Math.max(0, s.guard.entriesToday - today) } } : {}),
+    ...(s.guard ? { guard: { ...s.guard, entriesToday: Math.max(0, s.guard.entriesToday - guarded) } } : {}),
   };
 }
 
@@ -153,18 +149,22 @@ class Worker {
     const now = this.now();
     if (a.want === "cancel") return this.end("cancelled", a.wantWhy ?? "cancelled");
     if (!a.reduce && !a.approved && a.by.keyId && this.o.revoked?.has(a.by.keyId)) return this.end("cancelled", `the key that started it (${a.by.name}) was revoked`);
-    if (a.want === "pause" && a.status === "running") {
-      await this.hold("paused");
+    if (a.want === "pause" && a.status !== "paused") {
+      // Stored before its order is pulled: a pull that fails is tried again, and nothing new goes out.
+      a.heldFrom = a.status;
       a.status = "paused";
       a.pausedAt = now;
-      return this.save();
+      a.note = "paused";
+      await this.save();
     }
     if (a.want === "run" && a.status === "paused") {
       a.startedAt += now - (a.pausedAt ?? now);
+      a.status = a.heldFrom ?? "running";
       delete a.pausedAt;
-      a.status = "running";
+      delete a.heldFrom;
     }
     if (a.status === "paused") {
+      if (a.live.length && (await this.pull()) === "ended") return;
       // The position it holds so far still needs its stop.
       if (now >= a.nextAt) {
         a.nextAt = now + LOOK_MS;
@@ -193,6 +193,12 @@ class Worker {
       a.note = "waiting for the venue to show the last order";
       return this.save();
     }
+    if (a.rejects >= MAX_REJECTS && a.reduce) {
+      // An exit is never given up while the position is open: it says so, waits a moment and goes on.
+      a.rejects = 0;
+      a.nextAt = now + CLIP_MS;
+      await this.tell("high", `the venue refused ${MAX_REJECTS} exit orders in a row (${a.note}); the position is still open and it is tried again`);
+    }
     if (a.rejects >= MAX_REJECTS) return this.end("error", `the venue refused ${MAX_REJECTS} orders in a row: ${a.note}`);
     if (a.n >= MAX_CLIPS) return this.end("ended", `${MAX_CLIPS} orders sent, the most one algo may`);
     if (a.spec.type === "pov") await this.volume(now, bid, ask);
@@ -212,6 +218,7 @@ class Worker {
       if (st.take && !wait) {
         if (rest) {
           if ((pos = await this.pull()) === "ended") return;
+          if (a.odd) break;
           continue;
         }
         a.sweeps = Math.max(a.sweeps, sweepIndex(this.progress(pos), now));
@@ -221,6 +228,7 @@ class Worker {
       if (rest && st.rest && now - a.lastSendAt < (a.n > SLOW_AFTER ? MOVE_SLOW_MS : MOVE_MS)) break;
       if (rest) {
         if ((pos = await this.pull()) === "ended") return;
+        if (a.odd) break;
         continue;
       }
       if (st.rest && !wait) {
@@ -297,6 +305,11 @@ class Worker {
       a.note = `waits for ${round(at!)}`;
       return false;
     }
+    if (a.spec.trail) {
+      // It closes the whole position, whatever was added or taken off since it was set.
+      const pos = await this.position();
+      if (pos) a.qty = pos.qty;
+    }
     a.status = "running";
     a.startedAt = now;
     a.nextAt = 0;
@@ -338,7 +351,10 @@ class Worker {
     await this.counted();
     const pos = await this.position();
     if (this.#outside) {
-      await this.end("ended", "its order was cancelled outside the algo");
+      const why = "its order was cancelled outside the algo";
+      // Stored first: should ending it fail now, the next pass still ends it.
+      await wish(this.ctx.kv, a.id, "cancel", why);
+      await this.end("ended", why);
       return "ended";
     }
     const held = pos?.qty ?? 0;
@@ -371,6 +387,7 @@ class Worker {
       const r = this.#rows.find((x) => String(x.intentId) === c.intentId);
       if (!r) return c.orderId != null || now - c.sentAt < LOST_MS;
       c.orderId = String(r.orderId);
+      if (r.status !== "rejected") a.orderedAt = c.sentAt;
       const stop = a.reduce ? undefined : this.#rows.find((x) => String(x.intentId) === this.idOf(c.n, "stop"));
       if (stop) c.stopId = String(stop.orderId);
       const done = Math.max(c.filled, Math.abs(num(r.cumulativeQuantity)) || (r.status === "filled" ? c.qty : 0));
@@ -379,6 +396,9 @@ class Worker {
         a.filled = round(a.filled + more);
         a.cost += more * (num(r.averageFillPrice) || c.px);
         a.lastFillAt = now;
+        a.firstFillAt ??= now;
+        // A new fill may take its own moment to show.
+        if (a.odd) a.odd = now;
         a.rejects = 0;
         c.filled = done;
       }
@@ -386,7 +406,9 @@ class Worker {
       if (done > 0 && c.stopId) a.stops.push(c.stopId);
       else if (stop && isOpen(stop)) this.#orphans.push(String(stop.orderId));
       // A post-only order that would have crossed may come back rejected, or cancelled at once.
-      const crossed = c.rest && !c.pulled && r.status !== "filled" && now - c.sentAt < CROSSED_MS;
+      // The venue's own times say so when it gives them: the loop may see it a few passes later.
+      const lived = Date.parse(String(r.updatedAt ?? "")) - Date.parse(String(r.createdAt ?? ""));
+      const crossed = c.rest && a.spec.type !== "iceberg" && a.spec.type !== "limit" && !c.pulled && r.status !== "filled" && (Number.isFinite(lived) ? lived : now - c.sentAt - 2 * MOVE_MS) < CROSSED_MS;
       if (!done && (r.status === "rejected" || crossed) && a.spec.type !== "swarm") {
         a.rejects++;
         a.note = "the venue rejected the order";
@@ -430,7 +452,9 @@ class Worker {
     }
     a.stops = a.stops.filter((id) => open.has(id));
     const targets = last ? a.decision!.targets : [];
-    const fold = need > 0 && (cover < need * 0.999 || a.stops.length > STOPS_KEPT || (last && a.stops.length > 1));
+    // Stops are only put together when the account shows all that filled: a stale read would make one too small.
+    const whole = pos.qty >= a.filled * 0.999;
+    const fold = need > 0 && (cover < need * 0.999 || (whole && (a.stops.length > STOPS_KEPT || (last && a.stops.length > 1))));
     if (!fold && !targets.length) return;
     a.folds++;
     await this.save();
@@ -454,7 +478,8 @@ class Worker {
             const old = a.stops;
             a.stops = [id];
             await this.save();
-            for (const x of old) await this.client.cancelOrder(a.proprId, x);
+            if (whole) for (const x of old) await this.client.cancelOrder(a.proprId, x);
+            else a.stops = [id, ...old];
           }
           const parts = slices(floorQty(pos.qty, a.szDecimals), targets.length, a.szDecimals);
           for (const [i, q] of parts.entries()) if (q > 0) await one(exit(`tp${i}`, "take_profit_market", q, targets[i]!));
@@ -615,9 +640,12 @@ class Worker {
       if (a.live.some((c) => !c.orderId || this.#rows.some((r) => String(r.intentId) === c.intentId && isOpen(r)))) throw new Error(`ending (${why}): waiting for its last order`);
       const pos = await this.position();
       // Right after a fill the position may not show it: no stop goes on that word.
-      if (a.filled && this.now() - a.lastFillAt < LAG_MS && (a.reduce ? !!pos : !pos)) throw new Error(`ending (${why}): waiting for the account to show the last fill`);
+      if (a.filled && this.now() - a.lastFillAt < LAG_MS && (a.reduce ? !!pos : (pos?.qty ?? 0) < a.filled * 0.999)) throw new Error(`ending (${why}): waiting for the account to show the last fill`);
       if (pos && !a.reduce) await this.protect(pos, true);
-      if (!pos) {
+      // An empty read is believed when an exit order explains it (or the algo was the exit); else the stops stay.
+      const closed = a.reduce || this.#rows.some((r) => !isEntry(r) && coinOf(r) === a.coin && (r.status === "filled" || num(r.cumulativeQuantity) !== 0) && !(Date.parse(String(r.createdAt ?? "")) < a.createdAt - MIN));
+      if (!pos && a.filled && !closed) await this.tell("high", `the account shows no ${a.coin} position though it filled ${a.filled}, and no exit order of that time: its stops were left in place, check Propr`);
+      if (!pos && closed) {
         // Reduce-only leftovers of a position that is gone.
         const groups = restingGroups(this.#rows);
         for (const r of this.#rows) if (isOpen(r) && !isEntry(r) && coinOf(r) === a.coin && reduces(r, { coin: a.coin, side: a.side }) && !groups.has(r.orderGroupId)) await this.client.cancelOrder(a.proprId, String(r.orderId));

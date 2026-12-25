@@ -41,8 +41,8 @@ export async function once(kv: Kv, key: Pick<KeyView, "id">, tool: Tool, args: R
   const { request_id: id, ...rest } = args;
   if (!tool.once || id == null || id === "") return run(tool.once ? rest : args);
   if (typeof id !== "string" || id.length > 64) return { status: 400, out: { error: "request_id: text of up to 64 characters" } };
-  // A preview does nothing, so there is nothing to protect.
-  if (rest.dry_run !== false) return run(rest);
+  // A preview does nothing, so there is nothing to protect. The tools read the text "false" as false too.
+  if (rest.dry_run !== false && rest.dry_run !== "false") return run(rest);
   const k = `agent:req:${key.id}:${createHash("sha256").update(id).digest("hex").slice(0, 32)}`;
   const mark = createHash("sha256").update(JSON.stringify([tool.name, Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1))])).digest("hex").slice(0, 32);
   if (!(await kv.setNx(k, mark, DAY))) {

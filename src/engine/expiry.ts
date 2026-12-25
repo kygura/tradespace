@@ -35,6 +35,8 @@ export interface RestingEntry {
   until: number;
   /** The entries' intent ids. */
   ids: string[];
+  /** A running algo's clip: only its latest is kept, since it rests one at a time. */
+  algo?: string;
   /** Its send got no clear answer: looked for until then (ms), and withdrawn when it shows. */
   watchUntil?: number;
   /** Said once that it could not be pulled, and why. */
@@ -55,7 +57,7 @@ async function change(kv: Kv, fn: (l: RestingEntry[]) => RestingEntry[]): Promis
   throw new Error("the resting-entry record kept moving");
 }
 
-const same = (a: RestingEntry, b: RestingEntry) => a.proprId === b.proprId && a.ids.join() === b.ids.join();
+const same = (a: RestingEntry, b: RestingEntry) => a.proprId === b.proprId && (a.algo != null ? a.algo === b.algo : a.ids.join() === b.ids.join());
 
 export async function noteResting(kv: Kv, e: RestingEntry): Promise<void> {
   await change(kv, (l) => {

@@ -52,8 +52,11 @@ Where this differs from Hyperdash:
 - **Long runs** are 240 slots at most, so past two hours the clips are further apart. 24 hours is the longest.
 - **Chase** is one order, not two half-size ones.
 - **Swarm** sends its clips one after another: Propr takes one entry a request, under the account's lock.
-- **Five refusals in a row** end every type but swarm. Hyperdash documents that for chase, VWAP and POV.
-- **A pause stops the clock.** A VWAP that was paused keeps its old curve, so it runs behind the real one.
+- **Five refusals in a row** end every entry but a swarm. Hyperdash documents that for chase, VWAP and POV. An exit is never
+  given up that way while the position is open: you are told, and it is tried again.
+- **A last sweep** that did not fill, or whose answer was lost, is tried for three minutes past the end.
+- **A pause stops the clock.** A VWAP that was paused keeps its old curve, so it runs behind the real one. A paused trailing
+  stop does not follow the price or fire.
 - **An iceberg** does not look for your own opposite order: the engine refuses a second entry on a coin anyway.
 
 ## How one runs
