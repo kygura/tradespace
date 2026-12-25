@@ -15,6 +15,7 @@ import { GoalConflictError } from "../goals/store.ts";
 import type { Candles } from "../verdicts/read.ts";
 import type { GradeCache } from "../desk/grade.ts";
 import { handleMcp } from "./mcp.ts";
+import { once, overRate } from "./limits.ts";
 import { ROUTINE_KEY_ID } from "./setup-tools.ts";
 import { TOOLS, toolByName, type Tool } from "./tools.ts";
 
@@ -195,12 +196,22 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
   if (/^\/api\/v1\/signals\/ack\/?$/.test(path) && method === "POST") return body().then((b) => ({ tool: "signals_ack", args: b }));
   if (/^\/api\/v1\/verdicts\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "verdicts_list", args: q() });
   if (/^\/api\/v1\/calibration\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "calibration", args: q() });
-  const p = /^\/api\/v1\/propr\/(account|positions|orders|order|ladder|cancel|close|paper\/reset)\/?$/.exec(path);
+  const al = /^\/api\/v1\/propr\/algos(?:\/([^/]+)(?:\/(pause|resume|cancel))?)?\/?$/.exec(path);
+  if (al) {
+    const id = al[1] ? decodeURIComponent(al[1]) : undefined;
+    if (!al[2] && method === "GET") return Promise.resolve({ tool: "propr_algos", args: { ...q(), ...(id ? { id } : {}) } });
+    if (!id && method === "POST") return body().then((b) => ({ tool: "propr_place_algo", args: b }));
+    if (id && al[2] && method === "POST") return Promise.resolve({ tool: "propr_algo_action", args: { id, action: al[2] } });
+    return null;
+  }
+  const p = /^\/api\/v1\/propr\/(account|positions|orders|order|ladder|cancel|close|exits|trailing-stop|paper\/reset)\/?$/.exec(path);
   if (p) {
     const what = p[1]!;
     if (method === "GET" && ["account", "positions", "orders"].includes(what)) return Promise.resolve({ tool: `propr_${what}`, args: q() });
     if (method === "POST" && what === "ladder") return body().then((b) => ({ tool: "propr_place_ladder", args: b }));
     if (method === "POST" && what === "order") return body().then((b) => ({ tool: "propr_place_order", args: b }));
+    if (method === "POST" && what === "exits") return body().then((b) => ({ tool: "propr_set_exits", args: b }));
+    if (method === "POST" && what === "trailing-stop") return body().then((b) => ({ tool: "propr_trailing_stop", args: b }));
     if (method === "POST" && what === "paper/reset") return body().then((b) => ({ tool: "propr_paper_reset", args: b }));
     if (method === "POST" && (what === "cancel" || what === "close")) return body().then((b) => ({ tool: `propr_${what}`, args: b }));
   }
@@ -215,14 +226,11 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
 
   async function invoke(tool: Tool, args: Record<string, unknown>, key: KeyView | null, via: "rest" | "mcp" | "cron") {
     const t0 = Date.now();
-    let status = 200;
-    let out: unknown;
-    if (key && !key.scopes.includes(tool.scope)) {
-      status = 403;
-      out = { error: `this key lacks ${tool.scope}` };
-    } else {
+    const run = async (input: Record<string, unknown>): Promise<{ status: number; out: unknown }> => {
+      let status = 200;
+      let out: unknown;
       try {
-        out = await tool.run(args, { env, kv, journal, caller: { keyId: key?.id ?? "system", name: key?.name ?? "system" }, fetch: deps.fetch, now: deps.now, candles: deps.candles, setupGrades: deps.setupGrades, stale: deps.stale, sectors: deps.sectors });
+        out = await tool.run(input, { env, kv, journal, caller: { keyId: key?.id ?? "system", name: key?.name ?? "system" }, fetch: deps.fetch, now: deps.now, candles: deps.candles, setupGrades: deps.setupGrades, stale: deps.stale, sectors: deps.sectors });
         const st = (out as { status?: unknown } | null)?.status;
         if (st === "refused") status = 422;
         else if (tool.statusOf) status = tool.statusOf(out);
@@ -238,7 +246,18 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
           if (status === 502) console.error(`agent tool ${tool.name}:`, msg);
         }
       }
-    }
+      return { status, out };
+    };
+    let status: number;
+    let out: unknown;
+    const over = key && key.scopes.includes(tool.scope) ? await overRate(kv, key, tool, args, (deps.now ?? Date.now)()) : null;
+    if (key && !key.scopes.includes(tool.scope)) {
+      status = 403;
+      out = { error: `this key lacks ${tool.scope}` };
+    } else if (over) {
+      status = 429;
+      out = over;
+    } else ({ status, out } = await once(kv, key ?? { id: "system" }, tool, args, run));
     await audit(kv, { at: new Date(deps.now?.() ?? Date.now()).toISOString(), key_id: key?.id ?? null, key_name: key?.name ?? null, via, tool: tool.name, args, ok: status < 400, status, result: out, ms: Date.now() - t0 });
     return { ok: status < 400, status, body: out };
   }

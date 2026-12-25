@@ -6,6 +6,7 @@
 // for an account on auto). That holds for STALE_MAX_MS and inside one trading day: an older snapshot, or one from before
 // the firm's daily reset, says nothing about today's room or what is open now. With no last good snapshot at all there is nothing to size against: no send, and the reason
 // is recorded.
+import { activeAlgos, withAlgos } from "../algo/store.ts";
 import type { DeskAccount } from "../desk/types.ts";
 import { RESET_OFFSET } from "../journal/firms.ts";
 import type { Kv } from "../journal/store.ts";
@@ -53,11 +54,13 @@ export type Resolved =
   | { ok: false; id: string; reason: string; inactive?: boolean };
 
 /** Fresh or last good for each id (every account the desk reads when `ids` is left out). Never throws.
+ * What the running algos have still to send counts as pending on their accounts, but for the algo `except`.
  * `skipped` is every listed account that is not tradable, with why (so a caller that named one can say so). */
-export async function resolveAccounts(deps: StateDeps, now: number, ids?: string[]): Promise<{ resolved: Resolved[]; notes: string[]; skipped: Array<{ accountId: string; reason: string }> }> {
+export async function resolveAccounts(deps: StateDeps, now: number, ids?: string[], except?: string): Promise<{ resolved: Resolved[]; notes: string[]; skipped: Array<{ accountId: string; reason: string }> }> {
   const only = ids?.length === 1 ? ids[0] : undefined;
   const state = await readAccounts(deps, now, only ? { only } : {});
   const modes = await readModes(deps.kv);
+  const algos = deps.kv ? await activeAlgos(deps.kv) : [];
   // The stored modes name accounts only when the account list itself could not be read: then the last good snapshots
   // are all there is. Otherwise an id that is no longer on the desk is not resurrected from its mode.
   const listFailed = state.errors.some((e) => e.accountId === "*");
@@ -67,8 +70,9 @@ export async function resolveAccounts(deps: StateDeps, now: number, ids?: string
     const snap = state.snapshots.find((s) => s.id === id);
     const acct = state.accounts[id];
     if (snap && acct) {
+      // Saved as read: the algos running are counted again whenever it is used.
       if (deps.kv) await saveLast(deps.kv, id, { at: now, snapshot: snap, account: acct }).catch(() => {});
-      resolved.push({ ok: true, id, snapshot: snap, profile: state.profiles[id] ?? state.profileFor(acct), account: acct, staleSnapshotAgeMs: null });
+      resolved.push({ ok: true, id, snapshot: withAlgos(snap, algos, except), profile: state.profiles[id] ?? state.profileFor(acct), account: acct, staleSnapshotAgeMs: null });
       continue;
     }
     const inactive = state.skipped.find((e) => e.accountId === id);
@@ -88,7 +92,7 @@ export async function resolveAccounts(deps: StateDeps, now: number, ids?: string
       continue;
     }
     // The figures are old; the mode, the switches and the limits are not.
-    const snapshot: AccountSnapshot = { ...last.snapshot, mode: modeOf(modes, id) };
+    const snapshot = withAlgos({ ...last.snapshot, mode: modeOf(modes, id) }, algos, except);
     resolved.push({ ok: true, id, snapshot, profile: state.profileFor(last.account), account: last.account, staleSnapshotAgeMs: Math.max(0, now - last.at) });
   }
   return { resolved, notes: state.notes, skipped: state.skipped };

@@ -10,7 +10,7 @@ import { qtyDecimals } from "../desk/risk.ts";
 import type { ProprOrderRequest } from "../exec/propr.ts";
 import { idBucket, ulid } from "../exec/ulid.ts";
 import { floorQty } from "../orders/sizing.ts";
-import type { AcceptedDecision, Intent } from "./types.ts";
+import type { AcceptedDecision, ClipOrder, Intent } from "./types.ts";
 
 export const ENGINE_TAG = "ENG";
 /** Sent again inside this window, a trade gets the same ids. */
@@ -31,6 +31,9 @@ export type EngineRequest = { orderGroupId: string; orders: ProprOrderRequest[] 
 export const seedOf = (proprAccountId: string, d: Pick<AcceptedDecision, "coin" | "side" | "stop" | "targets" | "legs">, salt?: string) =>
   [proprAccountId, d.coin, d.side, d.stop, d.targets.join("/"), d.legs.map((l) => `${l.price}x${l.qty}`).join(","), ...(salt ? [salt] : [])].join(":");
 
+/** The id of a clip's entry or stop, known before it is sent (the runner looks for it after a restart). */
+export const clipId = (proprAccountId: string, c: ClipOrder, role: "entry" | "stop" | "group") => engineId(idBucket(c.idAt, ENGINE_ID_BUCKET_MS), `${proprAccountId}:${c.algo}:${c.n}`, 0, role);
+
 /** Quantity decimals for the coin: the intent's venue figure when it has one, else the desk's table. */
 export const decimalsOf = (d: Pick<AcceptedDecision, "coin" | "avgEntry">, intent: Pick<Intent, "market">): number => intent.market?.szDecimals ?? qtyDecimals(d.coin, d.avgEntry);
 
@@ -48,13 +51,27 @@ export function slices(qty: number, k: number, szDecimals: number): number[] {
   return out;
 }
 
-export function engineRequests(d: AcceptedDecision, intent: Pick<Intent, "orderType" | "market" | "idSalt">, proprAccountId: string, now: number): EngineRequest[] {
+export function engineRequests(d: AcceptedDecision, intent: Pick<Intent, "orderType" | "market" | "idSalt" | "clip">, proprAccountId: string, now: number): EngineRequest[] {
   const long = d.side === "long";
   const exit = long ? "sell" : "buy";
   const sz = decimalsOf(d, intent);
   const seed = seedOf(proprAccountId, d, intent.idSalt);
   const t = idBucket(now, ENGINE_ID_BUCKET_MS);
   const market = intent.orderType === "market";
+  const c = intent.clip;
+  if (c) {
+    const leg = d.legs[0]!;
+    const common = { accountId: proprAccountId, exchange: "hyperliquid" as const, positionSide: d.side, productType: "perp" as const, asset: d.coin, base: d.coin, quote: "USDC" as const, closePosition: false, quantity: String(leg.qty) };
+    return [
+      {
+        orderGroupId: clipId(proprAccountId, c, "group"),
+        orders: [
+          { ...common, intentId: clipId(proprAccountId, c, "entry"), type: "limit", side: long ? "buy" : "sell", timeInForce: c.tif, price: String(c.price), reduceOnly: false },
+          { ...common, intentId: clipId(proprAccountId, c, "stop"), type: "stop_market", side: exit, timeInForce: "GTC", triggerPrice: String(d.stop), reduceOnly: true },
+        ],
+      },
+    ];
+  }
   return d.legs.map((leg, i) => {
     const common = { accountId: proprAccountId, exchange: "hyperliquid" as const, positionSide: d.side, productType: "perp" as const, asset: d.coin, base: d.coin, quote: "USDC" as const, closePosition: false };
     const entry: ProprOrderRequest = market

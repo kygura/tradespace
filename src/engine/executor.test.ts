@@ -1,5 +1,6 @@
 // The executor (src/engine/executor.ts): one accepted decision per account, by the mode read at that moment. Stubs only:
 // no network, no env, no disk.
+import { BEAT_KEY, activeAlgos } from "../algo/store.ts";
 import { describe, expect, test } from "bun:test";
 import type { AccountsRead } from "../desk/accounts.ts";
 import { PROPR_POLICY } from "../desk/propr-accounts.ts";
@@ -515,6 +516,36 @@ describe("approving an engine proposal", () => {
     const [prop] = await new ProposalStore(kv).list(NOW);
     return { kv, f, prop: prop as Extract<typeof prop, { source: "engine" }>, p, r, deps: { state: stateDeps(kv, p.src), env: LIVE, kv, client: f.client, now: () => NOW, mid: async () => 100_200 } };
   };
+  test("an algo is one proposal; approving it starts the algo, for an account in approve mode, and sends nothing itself", async () => {
+    const kv = new MemoryKv();
+    await setMode(kv, NOW, ID, "approve");
+    await kv.set(BEAT_KEY, NOW);
+    const f = fakeClient();
+    const worked = { ...intent(), algo: { type: "iceberg" as const, clips: 10, limit: 100_000 } };
+    const r = await executeDecision(decide(), { env: LIVE, kv, now: () => NOW, intent: worked, account: proprAcct(), client: f.client, origin: { agent: "bot", keyId: "k1" } });
+    expect(r.status).toBe("proposed");
+    expect(await activeAlgos(kv)).toEqual([]);
+    const [prop] = await new ProposalStore(kv).list(NOW);
+    const p = propr();
+    const deps = { state: stateDeps(kv, p.src), env: LIVE, kv, client: f.client, now: () => NOW, mid: async () => 100_200 };
+    const a = await approveEngineProposal(prop as never, deps);
+    expect(a.status).toBe("placed");
+    expect(f.calls.create).toHaveLength(0);
+    const [algo] = await activeAlgos(kv);
+    expect(algo).toMatchObject({ approved: true, coin: "BTC", spec: { type: "iceberg" }, by: { name: "bot", keyId: "k1" }, status: "running" });
+    expect(algo!.qty).toBe(a.execution!.decision!.accepted ? a.execution!.decision!.qty : -1);
+  });
+  test("a clip is never proposed or previewed: outside auto it is refused", async () => {
+    const kv = new MemoryKv();
+    await setMode(kv, NOW, ID, "approve");
+    const f = fakeClient();
+    const clip = { ...intent(), clip: { algo: "al_1", n: 0, tif: "GTC" as const, price: 100_000, idAt: NOW } };
+    const run = (x: object = {}) => executeDecision(decide(), { env: LIVE, kv, now: () => NOW, intent: clip, account: proprAcct(), client: f.client, ...x });
+    expect((await run()).status).toBe("refused");
+    expect((await run({ env: { ...LIVE, TRADING_ENABLED: "false" }, approved: true })).status).toBe("refused");
+    expect(await new ProposalStore(kv).list(NOW)).toEqual([]);
+    expect(f.calls.create).toHaveLength(0);
+  });
   test("evaluates again on the fresh account and sends as auto, whatever the stored mode", async () => {
     const { prop, deps, f } = await queued();
     const a = await approveEngineProposal(prop, deps);

@@ -728,7 +728,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
             if (a.retryable) retry = true;
             // An agent ladder the owner approved: the journal draft the live ladder writes (src/core/ladder.ts). The orders are
             // out by now, so a journal failure changes nothing about the approval.
-            if (a.status === "placed" && p.origin?.agent && a.execution?.decision?.accepted) {
+            if (a.status === "placed" && p.origin?.agent && !p.intent.algo && a.execution?.decision?.accepted) {
               try {
                 const one = agentResponse(p.intent, [{ accountId: p.accountId, ...(p.label ? { label: p.label } : {}), mode: "auto", decision: a.execution.decision, result: a.execution }]).accounts[0];
                 if (one?.plan) await writeLadderDraft(new AgentJournal(journal.kv), { symbol: p.coin, side: p.side, reason: p.intent.reason }, one, Date.now(), p.origin.agent);

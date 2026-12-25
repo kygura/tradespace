@@ -1,6 +1,7 @@
 // The execution engine's contract. Pure data in, pure data out: no I/O, no env, no clock (callers pass `now`).
 // One Intent (what the agent wants: no dollar size) is sized and checked per account against that account's own
 // figures, firm rules and risk profile, and comes back as one Decision.
+import type { AlgoSpec } from "../algo/plan.ts";
 import type { StopAtCluster } from "../gates.ts";
 import type { MarketRead } from "../market-read.ts";
 import type { Timeframe } from "../timeframe.ts";
@@ -18,6 +19,17 @@ export type AccountMode = "dry" | "approve" | "auto";
 
 /** One entry rung. `weight` is its share of the size (a desk ladder's qtyFrac); equal weights = equal quantity. */
 export type EntryLeg = { price: number; weight: number };
+
+/** One order of a running algo (src/algo): the gateway sends it as a limit at `price` with this time in force, under ids that
+ * depend only on the algo and the clip, and with its stop but no targets (the algo keeps those for the whole position). */
+export interface ClipOrder {
+  algo: string;
+  n: number;
+  tif: "GTX" | "GTC" | "IOC";
+  price: number;
+  /** The time in its ids: the algo's start, so all of its clips count as one entry of the day. */
+  idAt: number;
+}
 
 /** What the agent loop wants done. No dollar size: the engine sizes it per account. */
 export interface Intent {
@@ -68,6 +80,10 @@ export interface Intent {
    * chase's re-price: its old order was withdrawn, price may be back where it was) is not mistaken for a repeat of the
    * withdrawn order. Absent for every other caller: their ids are the trade's alone. */
   idSalt?: string;
+  /** Work it as an algo (src/algo): where an order would be sent, the algo is started for the whole size instead. */
+  algo?: AlgoSpec;
+  /** This is one clip of a running algo. */
+  clip?: ClipOrder;
   /** The entry the scan saw, to measure how far the price has drifted since (exec's maxDriftAtr). */
   scanEntry?: number;
   /** The desk's read of the entry (confidence, rung, the level it sits at): carried onto a manual ticket and the setups

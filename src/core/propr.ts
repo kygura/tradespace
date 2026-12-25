@@ -6,6 +6,7 @@
 // The Propr key stays in the server's environment. It is only ever sent to Propr, and every message is scrubbed.
 // An entry is not sent from here: the ladder tool (src/core/ladder.ts) hands its intent to the execution engine
 // (src/engine/run.ts), which sizes it per account and sends it as that account's mode says.
+import { activeAlgos, cancelOn } from "../algo/store.ts";
 import { mapMaxAge, readMarket } from "../market-read.ts";
 import { floorUsdOf, highWaterOf } from "../exec/propr-limits.ts";
 import { keptDayStart } from "../exec/day-start.ts";
@@ -64,7 +65,7 @@ export class Refused extends Error {}
 
 /** The account lock (src/exec/lock.ts), across processes through the store. A cancel, close or sweep goes ahead when the
  * account is busy elsewhere (it cannot add exposure). */
-const reduceLock = <T>(ctx: TradeCtx, fn: () => Promise<T>, accountId: string) => accountLock(ctx.env, fn, { kv: ctx.kv, reduce: true, accountId });
+export const reduceLock = <T>(ctx: TradeCtx, fn: () => Promise<T>, accountId: string) => accountLock(ctx.env, fn, { kv: ctx.kv, reduce: true, accountId });
 
 const n = (x: unknown): number | null => {
   const v = typeof x === "string" ? Number(x) : typeof x === "number" ? x : NaN;
@@ -177,7 +178,7 @@ async function readAccounts<T extends Record<string, unknown>>(ctx: TradeCtx, ac
 
 type Snapshot = AccountSnapshot & { marginUsd?: number; acct?: Record<string, unknown>; orders: Array<Record<string, unknown>>; trades: Array<Record<string, unknown>> };
 
-async function snapshot(ctx: TradeCtx, conn: Conn, now: number, accountId: string): Promise<Snapshot> {
+export async function snapshot(ctx: TradeCtx, conn: Conn, now: number, accountId: string): Promise<Snapshot> {
   const f = ctx.fetch ?? fetch;
   const lev = await firmLeverage(conn.base, f, DEFAULT_EXEC);
   if (!conn.client) return { ...simulatedAccount(ctx.env, lev), orders: [], trades: [] };
@@ -381,7 +382,7 @@ export type LadderResult = {
  * the operator who halts trading must still be able to pull resting orders and flatten. Live needs TRADING_ENABLED=true
  * and the key; otherwise it is a dry run and nothing reaches the firm. The account is named by the call (or is the only
  * active one): resolveReduce. */
-const liveGate = (ctx: TradeCtx, dry: boolean) => {
+export const liveGate = (ctx: TradeCtx, dry: boolean) => {
   const r = reduceStateReasons(switchesFromEnv(ctx.env), !dry);
   if (r.length) throw new Refused(r.join("; "));
   const conn = connect(ctx.env, ctx.fetch ?? fetch);
@@ -390,20 +391,20 @@ const liveGate = (ctx: TradeCtx, dry: boolean) => {
 };
 
 /** The account a cancel or close acts on. */
-async function resolveReduce(ctx: TradeCtx, account: unknown, what: string): Promise<{ a: DeskAccount; c: TradeCtx }> {
+export async function resolveReduce(ctx: TradeCtx, account: unknown, what: string): Promise<{ a: DeskAccount; c: TradeCtx }> {
   const { list, read } = await activeProprAccounts(ctx);
   return { a: pickAccount(list, read, accountArg(account), what), c: ctx };
 }
 
 /** A live cancel or close also needs the account's own mode (src/engine/modes.ts; none stored, or a store that cannot be
  * read, is dry): dry only withdraws what this system placed, approve withdraws any order and never closes, auto does both. */
-async function modeGate(ctx: TradeCtx, a: DeskAccount, what: "cancel" | "close"): Promise<{ ownOnly: boolean }> {
+export async function modeGate(ctx: TradeCtx, a: DeskAccount, what: "cancel" | "close"): Promise<{ ownOnly: boolean }> {
   const m = modeOf(await readModes(ctx.kv), a.id);
   if (m === "auto" || what === "cancel") return { ownOnly: m === "dry" };
   throw new Refused(m === "dry" ? `${a.id} is in dry mode (or its mode could not be read): nothing sent. Set its mode on the desk page, or close by hand at Propr` : `${a.id} is in approve mode: a close is not sent without the owner. Close by hand at Propr`);
 }
 
-const sym = (v: unknown) => {
+export const sym = (v: unknown) => {
   const s = String(v ?? "").trim().toUpperCase();
   if (!/^[A-Z0-9:]{1,20}$/.test(s)) throw new InputError("symbol: a coin like BTC");
   return s;
@@ -424,14 +425,22 @@ export async function proprCancel(ctx: TradeCtx, b: Record<string, unknown>) {
   const conn = liveGate(ctx, dry);
   const { a, c } = await resolveReduce(ctx, b.account, "cancel");
   const ownOnly = dry ? false : (await modeGate(c, a, "cancel")).ownOnly;
-  return { ...(await (dry ? cancel(c, conn, a, symbol, orderId, dry) : reduceLock(c, () => cancel(c, conn, a, symbol, orderId, dry, ownOnly), a.proprAccountId!))), desk_account: a.id, market: await around(c, symbol) };
+  // Running algos keep their orders unless the call says to stop them too.
+  const running = (await activeAlgos(c.kv)).filter((x) => x.accountId === a.id && x.coin === symbol);
+  const stop = b.algos === true && !orderId;
+  if (stop && !dry) await cancelOn(c.kv, a.id, symbol, "every order on the coin was cancelled");
+  const keep = stop || orderId ? new Set<string>() : new Set(running.flatMap((x) => x.live.flatMap((l) => (l.orderId ? [l.orderId] : []))));
+  const note = !running.length || orderId ? {} : stop ? { [dry ? "would_stop_algos" : "algos_stopped"]: running.map((x) => x.id) } : { algos_running: running.map((x) => x.id) };
+  return { ...note, ...(await (dry ? cancel(c, conn, a, symbol, orderId, dry, false, keep) : reduceLock(c, () => cancel(c, conn, a, symbol, orderId, dry, ownOnly, keep), a.proprAccountId!))), desk_account: a.id, market: await around(c, symbol) };
 }
 
-async function cancel(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, orderId: string | null, dry: boolean, ownOnly = false) {
+async function cancel(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, orderId: string | null, dry: boolean, ownOnly = false, keep = new Set<string>()) {
   const s = await snapshot(ctx, conn, ctx.now?.() ?? Date.now(), a.proprAccountId!);
   const open = s.orders.filter((o) => isOpen(o) && coinOf(o) === symbol);
   const heldBy = (o: Record<string, unknown>) => s.positions.find((p) => reduces(o, p));
-  const targets = orderId ? open.filter((o) => o.orderId === orderId) : open.filter((o) => (isEntry(o) || !heldBy(o)) && (!ownOnly || isOurs(o)));
+  // An algo's clip, and the stop in its group.
+  const theirs = new Set(open.filter((o) => keep.has(String(o.orderId))).flatMap((o) => [o.orderId, ...(o.orderGroupId ? [o.orderGroupId] : [])]));
+  const targets = orderId ? open.filter((o) => o.orderId === orderId) : open.filter((o) => !theirs.has(o.orderId) && !(o.orderGroupId && theirs.has(o.orderGroupId)) && (isEntry(o) || !heldBy(o)) && (!ownOnly || isOurs(o)));
   const kept = orderId ? [] : open.filter((o) => !targets.includes(o));
   if (orderId && !targets.length) throw new InputError(`no open ${symbol} order ${orderId}`);
   if (orderId && ownOnly && (!isOurs(targets[0]!) || (!isEntry(targets[0]!) && heldBy(targets[0]!)))) throw new Refused(`${a.id} is in dry mode (or its mode could not be read): only the resting entries this system placed are withdrawn. Cancel ${orderId} by hand at Propr`);
@@ -487,7 +496,9 @@ export async function proprClose(ctx: TradeCtx, b: Record<string, unknown>) {
   const conn = liveGate(ctx, dry);
   const { a, c } = await resolveReduce(ctx, b.account, "close");
   if (!dry) await modeGate(c, a, "close");
-  return { ...(await (dry ? close(c, conn, a, symbol, side, dry) : reduceLock(c, () => close(c, conn, a, symbol, side, dry), a.proprAccountId!))), desk_account: a.id, market: await around(c, symbol) };
+  // An algo on the coin would go on buying, or selling, around the close.
+  const algos = dry ? (await activeAlgos(c.kv)).filter((x) => x.accountId === a.id && x.coin === symbol && (!side || x.side === side)).map((x) => x.id) : await cancelOn(c.kv, a.id, symbol, "the position was closed by hand", side);
+  return { ...(algos.length ? { [dry ? "would_stop_algos" : "algos_stopped"]: algos } : {}), ...(await (dry ? close(c, conn, a, symbol, side, dry) : reduceLock(c, () => close(c, conn, a, symbol, side, dry), a.proprAccountId!))), desk_account: a.id, market: await around(c, symbol) };
 }
 
 async function close(ctx: TradeCtx, conn: Conn, a: DeskAccount, symbol: string, side: "long" | "short" | null, dry: boolean) {

@@ -43,6 +43,7 @@ bun run server
 | `session-end` | the agent API's session-end sweep | `SESSION_END_TIMES`, default every hour at :07 |
 | `goals` | the goals' daily job (macro gate read, goal checks) | `GOALS_TIMES`, default `12:10` |
 | `desk` | the desk loop (`docs/desk.md`) on `radar/desk-accounts.json` | polls every `DESK_POLL_SECONDS` (60) |
+| `algos` | works the running execution algos (`docs/algos.md`), real and paper; it starts none itself | every 5 s |
 | `stops` | the stop map (`docs/stops.md`): hypertrade's crawler on BTC and ETH, snapshots in SQLite at `STOPS_DB`. Opt-in: `all` leaves it out, name it | crawl every 5 s, an order pass every `STOPS_EVERY` (15m) |
 
 Each loop is supervised on its own (`src/server/supervisor.ts`): a loop that throws, or returns, is logged and started

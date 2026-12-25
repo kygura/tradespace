@@ -91,7 +91,7 @@ export class KeyStore {
   }
 }
 
-export type AuditRow = { at: string; key_id: string | null; key_name: string | null; via: "rest" | "mcp" | "cron" | "web" | "cli"; tool: string; args: unknown; ok: boolean; status: number; result: unknown; ms: number };
+export type AuditRow = { at: string; key_id: string | null; key_name: string | null; via: "rest" | "mcp" | "cron" | "web" | "cli" | "algo"; tool: string; args: unknown; ok: boolean; status: number; result: unknown; ms: number };
 
 const SECRET_KEYS = /key|token|secret|password|authorization/i;
 /** Args and results as stored: secret-looking fields dropped, long text cut, the whole row kept small. */

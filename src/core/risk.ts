@@ -112,6 +112,8 @@ export type LadderInput = {
   side: Side;
   range_low: number;
   range_high: number;
+  /** The last order's weight over the first's (range_low over range_high); 1 or absent is even. */
+  skew?: number;
   orders: number;
   total_risk_usd: number | null;
   risk_pct: number | null;

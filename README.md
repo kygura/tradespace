@@ -419,6 +419,10 @@ They act on the store the environment names, so run them on the server for produ
 | `propr_account` | `GET /api/v1/propr/account` | trade:read |
 | `propr_positions`, `propr_orders` | `GET /api/v1/propr/positions`, `/orders?symbol=` | trade:read |
 | `propr_place_ladder`, `propr_place_order` | `POST /api/v1/propr/ladder`, `/order` | trade:execute |
+| `propr_place_algo` | `POST /api/v1/propr/algos` | trade:execute |
+| `propr_algos` | `GET /api/v1/propr/algos`, `/algos/:id` (`?account=paper` for paper) | trade:read |
+| `propr_algo_action` | `POST /api/v1/propr/algos/:id/pause`, `/resume`, `/cancel` | trade:execute |
+| `propr_set_exits`, `propr_trailing_stop` | `POST /api/v1/propr/exits`, `/trailing-stop` | trade:execute |
 | `propr_paper_reset` | `POST /api/v1/propr/paper/reset` `{balance?}` | trade:execute |
 | `propr_cancel`, `propr_close` | `POST /api/v1/propr/cancel`, `/close` | trade:execute |
 
@@ -453,7 +457,12 @@ still the placed ladder, with `order_ids` and `journal_error`: do not send it ag
 
 `propr_place_order` is the same path for one entry: `type` `market` or `limit` (with `price`) in place of the range. Name
 `paper` in `account` or `accounts` on any `propr_*` tool to run it on the paper account: live prices, nothing sent
-(`docs/algos.md`, which also has the plan for TWAP and the other execution algos).
+(`docs/algos.md`).
+
+`propr_place_algo` works an order over time: TWAP, chase TWAP, VWAP, POV, chase, iceberg, swarm, or an order that waits for a
+price. The whole size passes every check before the first clip and each clip is checked again. The server's `algos` loop works
+it (`docs/algos.md`). `propr_place_ladder` takes `skew` to weight one end of the range. `request_id` on a place or a close makes
+a resend within 24 hours safe.
 
 **Approval mode.** An order is sent at once only when the owner switched that account to auto on the desk (see Trade
 mode above). Otherwise, the default, an order that passes every check is not sent: that account's entry is HTTP 202

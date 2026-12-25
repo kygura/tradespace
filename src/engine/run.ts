@@ -37,7 +37,7 @@ export interface RunDeps {
   /** The entry lock's waits (tests). */
   entryLock?: LeaseOpts;
   /** Who is asking, when it is the agent API (carried to an approve-mode proposal, so its approval can journal the ladder). */
-  origin?: { agent: string };
+  origin?: { agent: string; keyId?: string };
 }
 
 /** How old the intent's price may be when it is sent. */
@@ -149,7 +149,7 @@ async function runInner(asIs: Intent, deps: RunDeps, opts: RunOptions, asked: nu
     }
     if (opts.preview) {
       const pid = r.account.proprAccountId;
-      out.push({ ...base, decision: d, preview: true, ...(pid ? { requests: engineRequests(d, intent, pid, now) } : { ticket: ticketOf(d, intent, now) }) });
+      out.push({ ...base, decision: d, preview: true, ...(intent.algo ? {} : pid ? { requests: engineRequests(d, intent, pid, now) } : { ticket: ticketOf(d, intent, now) }) });
       continue;
     }
     const redecide = redecider({ state: deps.state, kv: deps.kv, now: deps.now ?? Date.now }, { accountId: r.id, intent: priced, mode: (stored) => capMode(stored, opts.maxMode) });

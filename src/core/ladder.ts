@@ -8,6 +8,7 @@
 //   dry_run    true (the default) is a preview: the exact numbers and Propr requests per account, nothing logged, queued or
 //              sent. false runs each account's stored mode (dry, approve or auto).
 //   journal    one trade_review draft per account that actually placed orders.
+import type { AlgoSpec } from "../algo/plan.ts";
 import { calendar } from "../intel/events.ts";
 import { entryGate } from "../desk/windows.ts";
 import { agentResponse, runIntent, type AgentAccount, type AgentResponse, type RunDeps } from "../engine/index.ts";
@@ -51,7 +52,7 @@ export function clusterArg(v: unknown): StopAtCluster | undefined {
 
 /** The intent a ladder input is, with the market facts the checks need (mid, ATR, venue decimals, a release blackout). */
 export function ladderIntent(x: LadderInput, market: { mid: number | null; szDecimals: number; atr1h: number | null; atrTf?: number | null; atr1d?: number | null; blackout: string | null }, accounts?: string[], claim?: StopAtCluster): Intent {
-  const px = x.rungs?.length ? x.rungs.map((r) => ({ price: r.price, weight: r.weight })) : rungPrices(x.range_low, x.range_high, x.orders, market.szDecimals).map((price) => ({ price, weight: 1 }));
+  const px = x.rungs?.length ? x.rungs.map((r) => ({ price: r.price, weight: r.weight })) : rungPrices(x.range_low, x.range_high, x.orders, market.szDecimals).map((price, i, all) => ({ price, weight: all.length > 1 ? 1 + (((x.skew ?? 1) - 1) * i) / (all.length - 1) : 1 }));
   return {
     coin: x.symbol,
     side: x.side,
@@ -82,7 +83,12 @@ export function engineDeps(ctx: TradeCtx): RunDeps {
 export type LadderAnswer = AgentResponse & { journal_entry_id?: string; journal_error?: string };
 
 /** The agent's ladder, through the engine. */
-export const proprLadder = (ctx: TradeCtx, raw: Record<string, unknown>): Promise<LadderAnswer> => enter(ctx, raw, parseLadderInput(raw), false);
+export const proprLadder = (ctx: TradeCtx, raw: Record<string, unknown>): Promise<LadderAnswer> => {
+  const x = parseLadderInput(raw);
+  const skew = raw.skew == null || raw.skew === "" ? 1 : Number(raw.skew);
+  if (!(skew >= 0.1 && skew <= 10)) throw new InputError("skew: 0.1 to 10");
+  return enter(ctx, raw, { ...x, skew }, false);
+};
 
 /** One entry, market or limit, through the engine: a ladder of one rung, with the same stop, caps, checks and modes. */
 export async function proprOrder(ctx: TradeCtx, raw: Record<string, unknown>): Promise<LadderAnswer> {
@@ -97,7 +103,14 @@ export async function proprOrder(ctx: TradeCtx, raw: Record<string, unknown>): P
   return enter(ctx, raw, parseLadderInput({ ...raw, range_low: at, range_high: at, orders: 1 }), type === "market");
 }
 
-async function enter(ctx: TradeCtx, raw: Record<string, unknown>, x: LadderInput, market: boolean): Promise<LadderAnswer> {
+/** One entry worked as an algo: the same parser, checks, caps and modes as a market order, for the whole size at once. */
+export const proprAlgoEntry = (ctx: TradeCtx, raw: Record<string, unknown>, algo: AlgoSpec): Promise<LadderAnswer> => {
+  const at = algo.type === "limit" || algo.type === "iceberg" ? algo.limit! : (algo.trigger?.px ?? null);
+  const px = at ?? 1;
+  return enter(ctx, raw, parseLadderInput({ ...raw, range_low: px, range_high: px, orders: 1 }), algo.type !== "limit" && algo.type !== "iceberg", algo);
+};
+
+async function enter(ctx: TradeCtx, raw: Record<string, unknown>, x: LadderInput, market: boolean, algo?: AlgoSpec): Promise<LadderAnswer> {
   const accounts = accountsArg(raw.accounts);
   const claim = clusterArg(raw.stop_at_cluster);
   const f = ctx.fetch ?? fetch;
@@ -112,12 +125,12 @@ async function enter(ctx: TradeCtx, raw: Record<string, unknown>, x: LadderInput
   const gate = entryGate(now, calendar(), { coin: x.symbol });
   const limit = ladderIntent(x, { mid: m.mid, szDecimals: m.szDecimals, atr1h: atr(bars) ?? null, atrTf: atr(tfBars) ?? null, atr1d: atr(days), blackout: gate.blackout }, accounts, claim);
   const { entry: _none, ...unpriced } = limit;
-  const intent: Intent = market ? { ...unpriced, orderType: "market" } : limit;
+  const intent: Intent = { ...(market ? { ...unpriced, orderType: "market" as const } : limit), ...(algo ? { algo } : {}) };
 
-  const outcomes = await runIntent(intent, { ...engineDeps(ctx), origin: { agent: ctx.caller.name } }, { preview: x.dry_run });
+  const outcomes = await runIntent(intent, { ...engineDeps(ctx), origin: { agent: ctx.caller.name, keyId: ctx.caller.keyId } }, { preview: x.dry_run });
   const answer: LadderAnswer = agentResponse(intent, outcomes, { preview: x.dry_run });
   // The paper account keeps its own record (its fills): the journal is for real trades.
-  if (x.dry_run || ctx.paper) return answer;
+  if (x.dry_run || ctx.paper || algo) return answer;
 
   // One trade_review draft for each account that actually placed orders. The orders are already at the venue: a journal
   // failure must not turn the answer into an error the caller retries (a second ladder on top of the first).

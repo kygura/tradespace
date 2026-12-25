@@ -1,7 +1,7 @@
 # Execution algos and the paper account
 
-What Hyperdash's trading agent does (https://hyperdash.com/products/trade/api, https://docs.hyperdash.com), which of it
-holds up on a Propr account, and the order it is built in. Read on 25 Dec 2026.
+The orders Hyperdash's trading agent has, on a Propr account: what each does here, how the server works it, and the paper
+account to try it on.
 
 ## What Propr gives us
 
@@ -19,35 +19,87 @@ Not documented, so not assumed: the most open orders an account may hold, the sm
 order that would cross, and whether a resting limit is in Hyperliquid's book. Fees are stated two ways (0.075% maker and
 taker in the API docs, Hyperliquid's own fees in the rulebook), so a cheaper maker fill is not proven either.
 
-## Which hold up
+## The algos
 
-| Algo | On Propr | Why |
+Built from Hyperdash's order pages (https://docs.hyperdash.com/orders/), read on 25 Dec 2026. What is different here, and
+why, is under each table.
+
+| Type | What it does | Its own fields |
 |---|---|---|
-| Single market and limit | Yes | Native. |
-| Move a stop or target, all or part | Yes | New one first, then the old one cancelled, so the position is never bare. |
-| Trailing stop | Yes | The real stop stays at Propr and the server only tightens it. If the server dies, the last stop still stands. (Hyperdash's rests nowhere.) |
-| TWAP | Yes | Few orders, no dependence on the book. |
-| VWAP | Yes | TWAP with a volume curve from Hyperliquid's candles. |
-| POV | Yes | Follows Hyperliquid's volume. Slices are small against it at these account sizes, so it mostly acts as a pace. |
-| Chase, chase TWAP | With care | Each re-price is a cancel and a new order. The gain is a maker fee we have not confirmed. Needs a floor on how often it re-prices. |
-| Iceberg | Works, little gained | It hides size from a book our size does not move, and that the order may not be in. |
-| Swarm | Weakest | 200 clips with a stop and a target each is 600 orders: what the frequency clause is about. If built, far fewer clips. |
+| `twap` | Equal market clips, one every 30s, against a cumulative target | `minutes` (5 to 1440) |
+| `chase_twap` | Each clip rests post-only at the touch; what it missed is swept at market at intervals, so it ends on time | `minutes` |
+| `vwap` | The same, paced by the coin's usual volume: eight weeks of half hours, New York time, weekdays and each weekend day apart | `minutes` (180 to 1440, default 720) |
+| `pov` | The same, for `rate` % of the volume of the last closed minute. Volume past the limit does not count, a backlog over about two minutes is dropped, no final sweep | `rate` (1 to 30, default 5) |
+| `chase` | The whole size rests post-only one tick ahead of the touch and only moves toward the market. Ends when the market passes the limit | |
+| `iceberg` | One clip at the limit, the next when it fills | `limit`, `clips` (10 to 200) |
+| `swarm` | Immediate clips, 1, 2, 5, 10 or 20 a step, none retried | `clips` (2 to 200), `aggression` (1 to 5) |
+| `market`, `limit` | One order, started by a trigger | `trigger_price` |
 
-## The order
+All take an optional `limit`. The timed ones and the split ones take `randomize` (size and timing, up to 20%). `twap`,
+`chase_twap`, `market` and `limit` can wait for a `trigger_price`, above or below the price now. A part under the smallest
+order ($11, the desk's figure: Propr publishes none) is carried into the next one.
 
-1. The paper account, and single market and limit orders. **Built.**
-2. The runner, TWAP, and the tools to place, follow, pause, resume and cancel.
-3. Moving stops and targets, and the trailing stop.
-4. Limits per key: accounts, markets, IP addresses, rate. Before any algo runs on an account in auto.
-5. VWAP and POV.
-6. Chase, then chase TWAP, once a post-only order that would cross has been seen on a real account.
-7. Browser sign-in (OAuth) for the MCP server.
-8. Iceberg. Swarm last, if at all.
+**Exits.** `reduce_only: true` works the same types out of an open position, all or part of it. It never sells more than is
+held, so it cannot flip it. With a trigger it is a take-profit or stop by limit, chase or TWAP. `propr_trailing_stop` closes
+at market or by chase once the price turns back from its best. `propr_set_exits` sets or moves the plain stop and target at
+Propr, all or part.
 
-How the runner will work: a supervised, leased loop on the Tradespace server (`src/server`), with each parent order in the
-shared store, so the MCP server on Vercel only writes the request. The engine sizes and checks the parent for its whole
-size before the first clip. Each clip is checked again on the account as it is by then, carries its own stop, and goes
-through the order gateway. Its id is stored before it is sent, so a restart finds it at Propr instead of sending it twice.
+Where this differs from Hyperdash:
+
+- **Speed.** Propr has no order stream and no amend, so the server looks every 5s and a resting order moves at most that
+  often (every 30s after 60 orders). Hyperdash moves a chase every second.
+- **Sweeps** may trade 0.5% past the touch, not 8%.
+- **Long runs** are 240 slots at most, so past two hours the clips are further apart. 24 hours is the longest.
+- **Chase** is one order, not two half-size ones.
+- **Swarm** sends its clips one after another: Propr takes one entry a request, under the account's lock.
+- **Five refusals in a row** end every type but swarm. Hyperdash documents that for chase, VWAP and POV.
+- **A pause stops the clock.** A VWAP that was paused keeps its old curve, so it runs behind the real one.
+- **An iceberg** does not look for your own opposite order: the engine refuses a second entry on a coin anyway.
+
+## How one runs
+
+1. The engine sizes the whole trade from its stop and risk cap and runs every check on it, per account, as for any order.
+2. The account's mode decides. Dry: evaluated only. Approve: one proposal for the whole algo. Auto, or approved: started.
+3. The `algos` loop on the server (`src/algo/run.ts`) asks the plan (`src/algo/plan.ts`) what should be on the book now. For
+   each clip the engine judges the whole trade again on the account as it is, less what the algo already holds. The clip
+   is cut to what the risk cap and the notional ceiling still leave, and goes out through the executor and the gateway with
+   its own stop. Each one is a row in the audit log.
+4. A clip a check refuses is not sent. The algo says why and tries again 30s later, until its time is up.
+5. When it ends, one stop covers all it filled, and the targets go on.
+
+What is left to buy counts as pending risk and takes the coin on that account, so no other entry uses that room.
+
+**Restarts.** A clip is stored before it is sent, under an id made from the algo and the clip's number. After a restart the
+account is asked for that id, and nothing new goes out until its outcome is known. Each write also carries a revision, so two
+runners cannot both act on one algo.
+
+**It ends early when** the position is not what it filled (its stop hit, or someone closed it), its order was cancelled
+elsewhere, the venue refused a clip's stop, or five orders in a row. What filled is kept, with its stop.
+
+**It waits when** `TRADING_ENABLED` is off, the account leaves auto, or the kill switch or the desk's pause is on (exits go on
+through those last two, as a close does). Its resting order is taken off meanwhile.
+
+**If the server is down** nothing is sent. Every filled part keeps its stop at Propr, but a trailing stop, a trigger or an
+order left resting is not looked after until the loop is back. Starting one is refused when the loop is not running.
+
+## Getting out, resends and keys
+
+- `propr_cancel` leaves running algos and their orders alone unless `algos: true`. `propr_close` always stops the algos on the
+  position first.
+- `request_id` on a place or a close: a resend within 24 hours gives the first result with `repeated: true`. A refused call may
+  be tried again. One with no known outcome is an error, so nothing is doubled.
+- Rates per key: 120 reads, 30 orders and 30 exits a minute (30,000, 5,000 and 5,000 a day). Cancels, closes, stops, exits and
+  pauses count as exits, so a key that used up its orders can still get out.
+- **A revoked key.** Hyperdash leaves its algos running. Here, what it was buying stops (what filled keeps its stop and gets
+  its targets), and its exits go on. An algo the owner approved by hand also goes on.
+
+## What is left
+
+1. Limits per key: accounts, markets and IP addresses.
+2. Browser sign-in (OAuth) for the MCP server.
+3. On a real account: see what Propr does with a post-only order that would cross (a rejection and an instant cancel are both
+   handled), whether a chase saves any fee, and whether many small orders draw the frequency clause. Start small, and leave
+   swarm for last.
 
 ## The paper account
 

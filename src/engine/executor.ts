@@ -24,6 +24,8 @@
 // never touches another order or position, never closes more than the entry filled, never retries the undo, and sends
 // no further leg. When the undo itself fails or the fill cannot be read, the result and the alert say so loudly.
 import { createHash } from "node:crypto";
+import { entryAlgo } from "../algo/new.ts";
+import { addAlgo, runnerAlive } from "../algo/store.ts";
 import { accountLock, LockBusy, type LockOpts, type Held } from "../exec/lock.ts";
 import { PROPOSAL_MAX_MS, ProposalStore } from "../exec/approvals.ts";
 import type { ProprClient } from "../exec/propr.ts";
@@ -81,6 +83,8 @@ export interface ExecResult {
   /** null: the account was read fresh. A number: the decision was made on the last good snapshot this many ms old. */
   staleSnapshotAgeMs: number | null;
   proposalId?: string;
+  /** The algo this started (the trade was to be worked, not sent at once). */
+  algoId?: string;
   orderIds?: string[];
   ticketId?: string;
   /** Set when an entry went in and its stop was refused (`undo` says what was done about it). */
@@ -116,7 +120,7 @@ export interface ExecCtx {
   /** Whether the entry run still holds the desk-wide entry lock (src/engine/entrylock.ts). */
   held?: Held;
   /** Who queued an approve-mode proposal (the agent API's caller), carried to the proposal. */
-  origin?: { agent: string };
+  origin?: { agent: string; keyId?: string };
 }
 
 export const ENGINE_LOG_KEY = "engine:log";
@@ -213,7 +217,8 @@ export async function executeDecision(d0: AcceptedDecision, ctx: ExecCtx): Promi
     const ageNote = `decided on a snapshot ${Math.round((cur.stale ?? 0) / 1000)}s old (the fresh read failed)`;
     const out: ExecResult = { accountId: cur.d.accountId, coin: cur.d.coin, side: cur.d.side, approved, at: iso(now), riskUsd: cur.d.riskUsd, staleSnapshotAgeMs: cur.stale, ...r, ...(aged ? { reasons: [...r.reasons, ageNote] } : {}), decision: verdict ?? cur.d };
     const { decision: _kept, ...logged } = out;
-    await appendLog(ctx.kv, logged);
+    // A clip is in the audit log, written by its algo; hundreds of them would push every other trade out of this one.
+    if (!ctx.intent.clip) await appendLog(ctx.kv, logged);
     // What went out is remembered, so a later decision on a stale snapshot of this account counts it.
     if (out.status === "placed" || out.status === "ticketed" || out.unsure || (out.orderIds?.length && !(out.undo?.ok))) noteSent(ctx.kv, cur.d.accountId, { at: now, coin: cur.d.coin, side: cur.d.side, riskUsd: cur.d.riskUsd, marginUsd: cur.d.notionalUsd / Math.max(1, cur.d.setLeverage || cur.d.leverage || 1) });
     return out;
@@ -222,6 +227,8 @@ export async function executeDecision(d0: AcceptedDecision, ctx: ExecCtx): Promi
   const mode = await modeNow();
   const sw = switchesFromEnv(ctx.env);
   const d = cur.d;
+  // A clip is sent or refused: it is never proposed (its algo was) and never previewed.
+  if (ctx.intent.clip && (mode !== "auto" || !sw.tradingEnabled)) return finish({ status: "refused", mode, reasons: [mode !== "auto" ? `the account is in ${mode} mode: the clip is not sent` : "TRADING_ENABLED is not true: the clip is not sent"] });
   if (sw.killed) return finish({ status: "refused", mode, reasons: ["kill switch on (PROPR_KILL, or the desk is paused): nothing sent"] });
   if (mode === "dry" || !sw.tradingEnabled) {
     const why = mode === "dry" ? "dry mode: nothing sent" : "TRADING_ENABLED is not true: behaves as dry, nothing sent";
@@ -268,6 +275,7 @@ export async function executeDecision(d0: AcceptedDecision, ctx: ExecCtx): Promi
   };
 
   if (!ctx.account.proprAccountId) {
+    if (ctx.intent.algo) return finish({ status: "refused", mode, reasons: ["algos run on Propr accounts only: nothing sent"] });
     if (!ctx.manual) return finish({ status: "refused", mode, reasons: ["no manual broker on this run: nothing sent"] });
     try {
       // One ticket at a time per hand-listed account, as one send at a time per Propr account.
@@ -310,6 +318,18 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
         const stop = await recheck();
         if (stop) return finish(stop);
         const d = cur.d;
+        if (cur.intent.algo) {
+          const a = entryAlgo(d, cur.intent, { proprId: pid, approved: ctx.approved === true, by: ctx.origin ? { name: ctx.origin.agent, ...(ctx.origin.keyId ? { keyId: ctx.origin.keyId } : {}) } : { name: "owner" }, now });
+          if (!(await runnerAlive({ kv: ctx.kv, now: () => now }))) return finish({ status: "refused", mode, reasons: ["the algo loop is not running on the server (SERVER_LOOPS must include algos): nothing started"] });
+          try {
+            await addAlgo(ctx.kv, a);
+          } catch (e) {
+            return finish({ status: "refused", mode, reasons: [`${msg(e)}: nothing started`] });
+          }
+          const line = `${a.spec.type} ${a.id} ${a.status === "waiting" ? "waits for its trigger" : "started"}: ${sentence(d)}`;
+          await note(ctx.kv, [deskItem({ id: `algo-started-${a.id}`, kind: "order_placed", severity: "medium", coin: d.coin, at: iso(now), text: `Algo on ${ctx.account.label}: ${line}`, detail: { algo: a.id, accountId: d.accountId } })], now);
+          return finish({ status: "placed", mode, algoId: a.id, reasons: [line] });
+        }
         const reqs = engineRequests(d, cur.intent, pid, now);
         // A trade whose ids the account already carries, in any status, is not sent again.
         let carried: Set<string>;
@@ -393,7 +413,9 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
         const orderIds = rows.flatMap((r) => (r.orderId ? [r.orderId] : []));
         const status: ExecStatus = stopRefused || working === 0 ? "failed" : "placed";
         const at = iso(now);
-        if (stopRefused) {
+        if (cur.intent.clip && !stopRefused && !unsure) {
+          // Its algo reports for all of its clips.
+        } else if (stopRefused) {
           const head = undo?.ok ? `ENGINE STOP REFUSED on ${ctx.account.label}: the entry was undone, nothing is left unprotected` : `ENGINE STOP REFUSED on ${ctx.account.label}: THE UNDO FAILED, ${d.coin} MAY BE OPEN OR RESTING WITHOUT A STOP`;
           await note(ctx.kv, [deskItem({ id: `engine-stop-refused-${d.accountId}-${d.coin}-${now}`, kind: "order_failed", severity: "high", coin: d.coin, at, text: `${head}: ${sentence(d)}. ${reasons.join(" ")}`, detail: { kind: "engine_stop_refused", accountId: d.accountId, rows, reasons, undo } })], now);
         } else if (unsure) {
