@@ -514,6 +514,11 @@
       "at": "2026-12-24T09:16:00Z",
       "odds": 0.05,
       "note": "09:10Z radar wake (range_break, wire_shock): CryptoBriefing (read through search only, the page answered 403) reports that 92% of Coinbase's BTC is already in quantum-resistant storage and every BTC cold wallet now uses single-use keys; search dates it Dec 21, not confirmed. If right, most of the rotation is done and was not read as selling: BTC 48,071 (HL), over the prior 24h high. The WhatsApp headline (09:03Z) repeats Meta's Dec 21 rollout: not a shock. Odds 0.07 to 0.05."
+    },
+    {
+      "at": "2026-12-25T15:03:00Z",
+      "odds": 0.05,
+      "note": "14:55Z radar wake (wire_shock): Coinbase confirmed a deposit bug let attackers take corporate cash (first dated reports 13:02Z, Dec 25); analysts count $80-86M out, mostly USDC. This is an exploit, not a custody rotation transfer, so it is not this story's tell. BTC fell 1.6% over 13Z and 14Z to 49,457 (HL) with it as the likely cause. No report found of rotation transfers read as selling. Odds unchanged."
     }
   ]
 }
