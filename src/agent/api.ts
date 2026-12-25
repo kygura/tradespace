@@ -195,11 +195,13 @@ function restRoute(method: string, path: string, url: URL, body: () => Promise<R
   if (/^\/api\/v1\/signals\/ack\/?$/.test(path) && method === "POST") return body().then((b) => ({ tool: "signals_ack", args: b }));
   if (/^\/api\/v1\/verdicts\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "verdicts_list", args: q() });
   if (/^\/api\/v1\/calibration\/?$/.test(path) && method === "GET") return Promise.resolve({ tool: "calibration", args: q() });
-  const p = /^\/api\/v1\/propr\/(account|positions|orders|ladder|cancel|close)\/?$/.exec(path);
+  const p = /^\/api\/v1\/propr\/(account|positions|orders|order|ladder|cancel|close|paper\/reset)\/?$/.exec(path);
   if (p) {
     const what = p[1]!;
     if (method === "GET" && ["account", "positions", "orders"].includes(what)) return Promise.resolve({ tool: `propr_${what}`, args: q() });
     if (method === "POST" && what === "ladder") return body().then((b) => ({ tool: "propr_place_ladder", args: b }));
+    if (method === "POST" && what === "order") return body().then((b) => ({ tool: "propr_place_order", args: b }));
+    if (method === "POST" && what === "paper/reset") return body().then((b) => ({ tool: "propr_paper_reset", args: b }));
     if (method === "POST" && (what === "cancel" || what === "close")) return body().then((b) => ({ tool: `propr_${what}`, args: b }));
   }
   return null;

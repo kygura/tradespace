@@ -55,6 +55,8 @@ export type TradeCtx = {
   caller: Caller;
   /** The desk's account list, when the caller has one (tests, the engine). Left out, it is read from Propr's API per call. */
   accounts?: () => Promise<AccountsRead>;
+  /** The paper account's own context (src/paper/index.ts): nothing in it reaches Propr, the desk or the journal. */
+  paper?: true;
 };
 
 /** A refusal the caller can fix (409 over REST): kill switch, session end, missing key... */

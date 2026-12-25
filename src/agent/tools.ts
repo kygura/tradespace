@@ -5,7 +5,8 @@ import type { Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Scope } from "../core/auth.ts";
 import { KINDS, NotFound, parseAddInput, parseSearch, type AgentJournal } from "../core/journal.ts";
-import { proprLadder } from "../core/ladder.ts";
+import { proprLadder, proprOrder } from "../core/ladder.ts";
+import { onNamedAccount, paperReset } from "../paper/index.ts";
 import { Refused, proprAccount, proprCancel, proprClose, proprOrders, proprPositions, type Caller, type TradeCtx } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
@@ -57,7 +58,9 @@ const num = (description: string) => ({ type: "number", description });
 const strs = (description: string) => ({ type: "array", items: { type: "string" }, description });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
 const trade = (c: ToolCtx): TradeCtx => c;
-const ACCOUNT = { account: str("The Propr account: a desk account id such as propr-nung1btt (or its full Propr id). Reads without it return every active Propr account; with exactly one active it is that one. A cancel or close without it is refused unless exactly one Propr account is active.") };
+const ACCOUNT = { account: str("The Propr account: a desk account id such as propr-nung1btt (or its full Propr id). Reads without it return every active Propr account; with exactly one active it is that one. A cancel or close without it is refused unless exactly one Propr account is active. `paper` is the paper account: live prices, no real order, never included unless named.") };
+
+const ACCOUNTS = strs('Desk account ids to run on, such as propr-nung1btt. Leave out for every active account. ["paper"] runs it on the paper account instead (on its own, never with real ones).');
 
 const ENTRY_FIELDS = {
   kind: { type: "string", enum: [...KINDS], description: "lesson, market_note, trade_review or thesis" },
@@ -459,7 +462,7 @@ const BARE_TOOLS: Tool[] = [
     scope: "trade:read",
     readOnly: true,
     inputSchema: obj({ ...ACCOUNT }),
-    run: (a, c) => proprAccount(trade(c), a.account as never),
+    run: (a, c) => onNamedAccount(trade(c), a, (t, x) => proprAccount(t, x.account as never)),
   },
   {
     name: "propr_positions",
@@ -468,7 +471,7 @@ const BARE_TOOLS: Tool[] = [
     scope: "trade:read",
     readOnly: true,
     inputSchema: obj({ ...ACCOUNT }),
-    run: (a, c) => proprPositions(trade(c), a.account as never),
+    run: (a, c) => onNamedAccount(trade(c), a, (t, x) => proprPositions(t, x.account as never)),
   },
   {
     name: "propr_orders",
@@ -477,7 +480,7 @@ const BARE_TOOLS: Tool[] = [
     scope: "trade:read",
     readOnly: true,
     inputSchema: obj({ symbol: str("e.g. BTC"), ...ACCOUNT }),
-    run: (a, c) => proprOrders(trade(c), typeof a.symbol === "string" ? a.symbol : null, a.account as never),
+    run: (a, c) => onNamedAccount(trade(c), a, (t, x) => proprOrders(t, typeof x.symbol === "string" ? x.symbol : null, x.account as never)),
   },
   {
     name: "propr_place_ladder",
@@ -499,15 +502,53 @@ const BARE_TOOLS: Tool[] = [
         timeframe: { type: "string", enum: [...TIMEFRAMES], description: "The chart the ladder is read and its stop drawn on: the stop must clear that chart's ATR. Left out: the 1h ATR, and the answer says so." },
         targets: { type: "array", items: { type: "number" }, maxItems: 4, description: "Take-profit prices; each rung's size is split across them." },
         leverage: num("Most leverage the ladder may use if every order fills (and the setting on Propr)."),
-        accounts: strs("Desk account ids to run on, such as propr-nung1btt. Leave out for every active account."),
+        accounts: ACCOUNTS,
         dry_run: { type: "boolean", description: "Default true: a preview, nothing sent. False runs each account's stored mode." },
         stop_at_cluster: { type: "object", properties: { at: num("A price inside that cluster."), why: str("Why the stop belongs there: one line, 10 to 300 characters.") }, required: ["at", "why"], additionalProperties: false, description: "Only when the stop sits at a liquidation or stop cluster on purpose (the preview names it). Without it an account on auto refuses the ladder." },
         reason: str("The thesis: why this zone, why now. Required; it goes into the journal's trade review."),
       },
       ["symbol", "side", "range_low", "range_high", "orders", "stop", "leverage", "reason"],
     ),
-    run: (a, c) => proprLadder(trade(c), a),
+    run: (a, c) => onNamedAccount(trade(c), a, proprLadder),
     statusOf: (out) => ((out as { status?: unknown }).status === "proposed" ? 202 : 200),
+  },
+  {
+    name: "propr_place_order",
+    title: "Place one market or limit order on Propr",
+    description:
+      "One entry, market or limit, with its own reduce-only stop and optional targets. Everything else is propr_place_ladder's: it goes to EVERY active account (or only those in `accounts`), total_risk_usd or risk_pct is a cap per account and the engine sizes under it, and each account's checks and mode decide what happens. A limit is a plain GTC order; one more than 0.05% through the current price is refused. A market order is sized at the mid and fills at the book. Dry run by default (a preview, nothing sent). dry_run false runs each account's stored mode: dry (evaluated, not sent), approve (status `proposed`, HTTP 202, it waits for the owner) or auto (sent). Try it on accounts [\"paper\"] first.",
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj(
+      {
+        symbol: str("Hyperliquid perp, e.g. BTC"),
+        side: { type: "string", enum: ["long", "short"] },
+        type: { type: "string", enum: ["market", "limit"] },
+        price: num("The limit price. Required for a limit, refused for a market order."),
+        total_risk_usd: num("Most each account may lose at the stop, in USD (a cap per account). Give this or risk_pct."),
+        risk_pct: num("Most each account may lose at the stop, % of its equity (a cap per account). Give this or total_risk_usd."),
+        stop: num("Stop loss. Required."),
+        timeframe: { type: "string", enum: [...TIMEFRAMES], description: "The chart the stop is drawn on: it must clear that chart's ATR. Left out: the 1h ATR." },
+        targets: { type: "array", items: { type: "number" }, maxItems: 4, description: "Take-profit prices; the size is split across them." },
+        leverage: num("Most leverage the order may use (and the setting on Propr)."),
+        accounts: ACCOUNTS,
+        dry_run: { type: "boolean", description: "Default true: a preview, nothing sent. False runs each account's stored mode." },
+        stop_at_cluster: { type: "object", properties: { at: num("A price inside that cluster."), why: str("Why the stop belongs there: one line, 10 to 300 characters.") }, required: ["at", "why"], additionalProperties: false, description: "Only when the stop sits at a liquidation or stop cluster on purpose (the preview names it)." },
+        reason: str("The thesis: why here, why now. Required; it goes into the journal's trade review."),
+      },
+      ["symbol", "side", "type", "stop", "leverage", "reason"],
+    ),
+    run: (a, c) => onNamedAccount(trade(c), a, proprOrder),
+    statusOf: (out) => ((out as { status?: unknown }).status === "proposed" ? 202 : 200),
+  },
+  {
+    name: "propr_paper_reset",
+    title: "Reset the paper account",
+    description: "Start the paper account over with a new balance (default 10,000 USD): its positions, orders and fills are cleared, and the run it ends is kept with its result and fills (the last 20). Touches the paper account only.",
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj({ balance: num("Starting balance in USD, 1,000 to 1,000,000. Default 10,000.") }),
+    run: (a, c) => paperReset(trade(c), a),
   },
   {
     name: "propr_cancel",
@@ -516,7 +557,7 @@ const BARE_TOOLS: Tool[] = [
     scope: "trade:execute",
     readOnly: false,
     inputSchema: obj({ symbol: str("e.g. BTC"), ...ACCOUNT, order_id: str("One order to cancel; omit to cancel all on the symbol."), dry_run: { type: "boolean", description: "Default true." } }, ["symbol"]),
-    run: (a, c) => proprCancel(trade(c), a),
+    run: (a, c) => onNamedAccount(trade(c), a, proprCancel),
   },
   {
     name: "propr_close",
@@ -525,7 +566,7 @@ const BARE_TOOLS: Tool[] = [
     scope: "trade:execute",
     readOnly: false,
     inputSchema: obj({ symbol: str("e.g. BTC"), ...ACCOUNT, side: { type: "string", enum: ["long", "short"], description: "Needed only if both sides are open." }, dry_run: { type: "boolean", description: "Default true." } }, ["symbol"]),
-    run: (a, c) => proprClose(trade(c), a),
+    run: (a, c) => onNamedAccount(trade(c), a, proprClose),
   },
   {
     name: "guard_upkeep_verdict",

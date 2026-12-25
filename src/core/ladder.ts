@@ -82,8 +82,22 @@ export function engineDeps(ctx: TradeCtx): RunDeps {
 export type LadderAnswer = AgentResponse & { journal_entry_id?: string; journal_error?: string };
 
 /** The agent's ladder, through the engine. */
-export async function proprLadder(ctx: TradeCtx, raw: Record<string, unknown>): Promise<LadderAnswer> {
-  const x = parseLadderInput(raw);
+export const proprLadder = (ctx: TradeCtx, raw: Record<string, unknown>): Promise<LadderAnswer> => enter(ctx, raw, parseLadderInput(raw), false);
+
+/** One entry, market or limit, through the engine: a ladder of one rung, with the same stop, caps, checks and modes. */
+export async function proprOrder(ctx: TradeCtx, raw: Record<string, unknown>): Promise<LadderAnswer> {
+  const type = raw.type;
+  if (type !== "market" && type !== "limit") throw new InputError("type: market or limit");
+  const priced = raw.price != null && raw.price !== "";
+  if (type === "limit" && !priced) throw new InputError("price: a limit order needs one");
+  if (type === "market" && priced) throw new InputError("price: a market order takes none (send type limit to name a price)");
+  if (raw.rungs != null || raw.range_low != null || raw.range_high != null || raw.orders != null) throw new InputError("this is one order: use propr_place_ladder for a range");
+  // A market order has no price of its own: it is sized at the mid, read below. The 1 only satisfies the parser.
+  const at = type === "limit" ? raw.price : 1;
+  return enter(ctx, raw, parseLadderInput({ ...raw, range_low: at, range_high: at, orders: 1 }), type === "market");
+}
+
+async function enter(ctx: TradeCtx, raw: Record<string, unknown>, x: LadderInput, market: boolean): Promise<LadderAnswer> {
   const accounts = accountsArg(raw.accounts);
   const claim = clusterArg(raw.stop_at_cluster);
   const f = ctx.fetch ?? fetch;
@@ -96,11 +110,14 @@ export async function proprLadder(ctx: TradeCtx, raw: Record<string, unknown>): 
   const own = x.timeframe && x.timeframe !== "1h" ? x.timeframe : null;
   const [bars, tfBars, days] = await Promise.all([hlCandles(x.symbol, "1h", 49, f, now).catch(() => []), own ? hlCandles(x.symbol, own, 49 * TF_HOURS[own], f, now).catch(() => []) : [], closedDays(x.symbol, f, now, ctx.env).catch(() => [])]);
   const gate = entryGate(now, calendar(), { coin: x.symbol });
-  const intent = ladderIntent(x, { mid: m.mid, szDecimals: m.szDecimals, atr1h: atr(bars) ?? null, atrTf: atr(tfBars) ?? null, atr1d: atr(days), blackout: gate.blackout }, accounts, claim);
+  const limit = ladderIntent(x, { mid: m.mid, szDecimals: m.szDecimals, atr1h: atr(bars) ?? null, atrTf: atr(tfBars) ?? null, atr1d: atr(days), blackout: gate.blackout }, accounts, claim);
+  const { entry: _none, ...unpriced } = limit;
+  const intent: Intent = market ? { ...unpriced, orderType: "market" } : limit;
 
   const outcomes = await runIntent(intent, { ...engineDeps(ctx), origin: { agent: ctx.caller.name } }, { preview: x.dry_run });
   const answer: LadderAnswer = agentResponse(intent, outcomes, { preview: x.dry_run });
-  if (x.dry_run) return answer;
+  // The paper account keeps its own record (its fills): the journal is for real trades.
+  if (x.dry_run || ctx.paper) return answer;
 
   // One trade_review draft for each account that actually placed orders. The orders are already at the venue: a journal
   // failure must not turn the answer into an error the caller retries (a second ladder on top of the first).
