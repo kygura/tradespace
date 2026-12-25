@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-24T19:06:00Z",
-  "source": "Failed break confirmed, Dec 24 2026 19:06 UTC (tradespace events run). BTC reached 49,945 on Hyperliquid and the 18Z 1h bar closed 48,672, under 48,744, so the short is live on a retest. Pockets are estimated (perps tape 19:01 UTC, okx+binance, taker split): shorts 50,093 ($40M, 1W) and 50,397 ($18M, 1D); longs 47,968 ($21M, 1D) and 45,843 ($43M, 1W). No sizes here: size from the active accounts profiles.",
+  "updatedAt": "2026-12-25T08:05:00Z",
+  "source": "Range high extended, Dec 25 2026 08:05 UTC (tradespace events run). BTC swept 49,945 to 50,200 on Hyperliquid at 07:50Z and the 07Z 1h bar closed 49,823, under 49,886. Levels unchanged; the short waits for a 1h close under 49,250. Pockets are estimated (perps tape 08:01 UTC, okx+binance, taker split): shorts 50,373 ($18M, 1D) and 51,306 ($67M, 1W); longs 47,885 ($28M, 1D) and 47,574 ($40M, 1W). No sizes here: size from the active accounts profiles.",
   "zones": [
     {
       "id": "btc-failed-break",
@@ -15,9 +15,9 @@
         "stop": 50550,
         "target": 46200
       },
-      "sweepOdds": "49,593 (Dec 22 high) was swept to 49,945 on Dec 24 16Z; the est. short pockets at 50,093 ($40M, 1W) and 50,397 ($18M, 1D) are unswept, 3.1% and 3.8% above price",
+      "sweepOdds": "49,945 (Dec 24 high) was swept to 50,200 on Dec 25 07:50Z; the est. short pockets at 50,373 ($18M, 1D) and 51,306 ($67M, 1W) are unswept",
       "overshoot": "past 50,397 it is a breakout, not a sweep",
-      "note": "Live: the 18Z 1h bar closed 48,672, under 48,744. Entry past the measured short liquidations at 49,095-49,217, stop past the 50,397 pocket. R:R 2.3 to 46,200, above the Dec 23 low 46,138. Cancel on a 1h close over 49,886."
+      "note": "Waiting: price is back over the entry, so it needs a new 1h close under 49,250. Stop past the 50,200 high and the 50,373 pocket. R:R 2.3 to 46,200, above the Dec 23 low 46,138. Cancel on a 1h close over 49,886."
     },
     {
       "id": "btc-range-low",
