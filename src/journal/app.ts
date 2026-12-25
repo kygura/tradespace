@@ -39,6 +39,7 @@ import { normalizeCoins, parseBranchConfig } from "../branches/config.ts";
 import { cachedCandles, type loadCandles } from "../branches/candles.ts";
 import { NoPriceDataError, runBranch } from "../branches/sim.ts";
 import { Branches } from "../branches/store.ts";
+import { liquidityRuns, NoVenueError, parseLiquidityInput } from "../branches/liquidity.ts";
 import { backtestBranches, calendarPayload, windowConfig, type CalendarSource } from "../branches/calendar.ts";
 import { parseThesisInput, cleanCoin, type Thesis } from "./thesis.ts";
 import { userTheses } from "../thesis/legacy.ts";
@@ -103,6 +104,8 @@ export type AppDeps = {
   readRegimeFn?: (env: Env, now: number, cycle?: CycleCache | null) => Promise<RegimeCache>;
   /** Daily candles for a branch replay; tests pass fixtures. Default: fetched, with completed days kept in the store. */
   loadCandlesFn?: typeof loadCandles;
+  /** The network the cash-out runs read leverage caps, funding and Bitget from (tests). */
+  liquidityFetch?: Fetch;
   /** Stand-ins for the research desk's Claude call, Hyperliquid read and regime read (tests). */
   research?: Omit<ResearchDeps, "env" | "journal">;
   /** How long a page load waits for a due Propr or regime read before answering with the last one. */
@@ -1082,6 +1085,20 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         return json(calendarPayload(src, config, runBranch(config, candles, now), notes, now));
       } catch (e) {
         if (e instanceof NoPriceDataError) return bad(e.message, 422);
+        throw e;
+      }
+    }
+    // Cash out: one perp trade at several sizes and leverages, marked to market against what the day's volume would have
+    // let through (src/branches/liquidity.ts). Nothing is saved.
+    if (path === "/api/branches/liquidity") {
+      if (method !== "POST") return bad("Method not allowed", 405);
+      const now = Date.now();
+      const input = parseLiquidityInput(await req.json().catch(() => null), now);
+      if (!input.ok) return bad(input.error);
+      try {
+        return json(await liquidityRuns(input.input, { loadCandles: candleLoader(), store: journal.kv, fetchFn: deps.liquidityFetch, now }));
+      } catch (e) {
+        if (e instanceof NoPriceDataError || e instanceof NoVenueError) return bad(e.message, 422);
         throw e;
       }
     }

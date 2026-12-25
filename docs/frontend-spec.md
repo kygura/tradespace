@@ -184,6 +184,9 @@ Hypertrade's app shell (`AppShell`, `SectionTabs`, `Panel`, `MetricStat`, `StatC
    then the picked path in full: start holdings and scheduled moves with fill dates, CAGR / vol / Sharpe / Sortino /
    Calmar / longest drawdown, the curve against holding BTC and USDC with the moves marked, drawdown, month returns,
    warnings and SAVE AS BRANCH. A 503 says the chat is off (no `ANTHROPIC_API_KEY`).
+   **Cash out** (`/simulate/cashout`, `pages/CashOut.tsx`) runs one perp trade at several sizes and leverages over
+   `POST /api/branches/liquidity`: a table with the gain on paper and cashed out per run, then the picked run in full
+   (both curves, what took the difference, entry and exit through the day's volume, warnings).
 
 Header: tradespace name, Propr sync state with a Sync button, theme switcher, sign out.
 

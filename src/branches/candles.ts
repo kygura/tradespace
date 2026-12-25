@@ -17,9 +17,12 @@ export function branchCoins(c: BranchConfig): string[] {
   return [...new Set(["BTC", ...c.allocations.map((a) => a.coin), ...(c.dca ?? []).map((d) => d.coin), ...moves])].filter((x) => !STABLES.has(x));
 }
 
+/** The day's volume in coins, left out when the venue didn't send one. */
+const volume = (v: unknown, scale = 1): { v?: number } => (v != null && Number.isFinite(Number(v)) ? { v: Number(v) / scale } : {});
+
 export async function hlDaily(coin: string, from: number, to: number, fetchFn?: Fetch): Promise<DailyClose[]> {
-  const rows = await postJson<Array<{ t: number; h: string; l: string; c: string }>>(hlUrl(), { type: "candleSnapshot", req: { coin, interval: "1d", startTime: from, endTime: to } }, fetchFn);
-  return rows.map((r) => ({ ts: r.t, c: +r.c, l: +r.l, h: +r.h })).filter((b) => b.c > 0).sort((a, b) => a.ts - b.ts);
+  const rows = await postJson<Array<{ t: number; h: string; l: string; c: string; v?: string }>>(hlUrl(), { type: "candleSnapshot", req: { coin, interval: "1d", startTime: from, endTime: to } }, fetchFn);
+  return rows.map((r) => ({ ts: r.t, c: +r.c, l: +r.l, h: +r.h, ...volume(r.v) })).filter((b) => b.c > 0).sort((a, b) => a.ts - b.ts);
 }
 
 /** HL lists some coins in thousands (kPEPE = 1000 PEPE); Binance quotes the token, so its prices scale up. */
@@ -45,7 +48,7 @@ export async function binanceDaily(coin: string, from: number, before: number, f
       throw e;
     }
     for (const r of rows) {
-      const bar = { ts: Number(r[0]), h: Number(r[2]) * m.scale, l: Number(r[3]) * m.scale, c: Number(r[4]) * m.scale };
+      const bar = { ts: Number(r[0]), h: Number(r[2]) * m.scale, l: Number(r[3]) * m.scale, c: Number(r[4]) * m.scale, ...volume(r[5], m.scale) };
       if ([bar.ts, bar.h, bar.l, bar.c].every(Number.isFinite) && bar.c > 0 && bar.ts < before) out.push(bar);
     }
     if (rows.length < 1000) break;
@@ -83,12 +86,13 @@ async function loadWith(config: BranchConfig, one: CoinLoader): Promise<Loaded> 
 
 // ---------- the desk's candle cache ----------
 
-/** What the store keeps per coin: completed daily bars from `from` on, compact ([ts, close, low, high]). */
+/** What the store keeps per coin: completed daily bars from `from` on, compact ([ts, close, low, high, volume in coins]).
+ * v 1 had no volume: such an entry is refetched. */
 interface CacheEntry {
-  v: 1;
+  v: 2;
   /** The earliest day asked for when the series was fetched: anything the venues have from here on is in `bars`. */
   from: number;
-  bars: [number, number, number, number][];
+  bars: [number, number, number, number, number | null][];
   note?: string;
 }
 
@@ -97,13 +101,13 @@ export const candleKey = (coin: string) => `candles:1d:${coin}`;
 const MAX_ENTRY_BYTES = 8_000_000;
 
 const toEntry = (from: number, bars: DailyClose[], note?: string): CacheEntry => ({
-  v: 1,
+  v: 2,
   from,
-  bars: bars.map((b) => [b.ts, b.c, b.l ?? b.c, b.h ?? b.c]),
+  bars: bars.map((b) => [b.ts, b.c, b.l ?? b.c, b.h ?? b.c, b.v ?? null]),
   ...(note && { note }),
 });
-const fromEntry = (e: CacheEntry): DailyClose[] => e.bars.map(([ts, c, l, h]) => ({ ts, c, l, h }));
-const isEntry = (x: unknown): x is CacheEntry => !!x && typeof x === "object" && (x as CacheEntry).v === 1 && Array.isArray((x as CacheEntry).bars);
+const fromEntry = (e: CacheEntry): DailyClose[] => e.bars.map(([ts, c, l, h, v]) => ({ ts, c, l, h, ...volume(v) }));
+const isEntry = (x: unknown): x is CacheEntry => !!x && typeof x === "object" && (x as CacheEntry).v === 2 && Array.isArray((x as CacheEntry).bars);
 
 /** The store calls the cache needs (the desk's Kv has them). */
 export interface CandleStore {
