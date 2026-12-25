@@ -549,12 +549,16 @@ replay the same branch from every week of its history to show how much the start
   - Exit: the same limit, planned backwards from the last day, so its first day is when selling had to start.
   - Slippage: `slippageX` x daily volatility (30 days) x sqrt(share of the day's volume). An estimate, and fresh each
     day, so a long exit is understated. Fees: the venue's taker rate. Funding: Hyperliquid's real history, by day.
-  - Isolated margin, liquidated on the day's low at a maintenance margin of half the initial margin at the coin's top
-    leverage. The gap between the two numbers is split into time, slippage, funding, fees and what could not be sold.
+  - Isolated margin, liquidated on the day's low at the venue's maintenance margin (Hyperliquid: half the initial margin
+    at the coin's top leverage). The gap between the two numbers is split into time, slippage, funding, fees and what could not be sold.
   - Venue: Hyperliquid up to its leverage cap for the coin; above it (or when it doesn't list the coin) Bitget's perp,
     with its own price and volume. Binance's perp is far larger, but its futures API refuses US servers, so it is not read.
-  - A run whose position ends larger than the venue's whole open interest is struck through: nobody could hold it.
-    Only today's open interest is known, so a run that ends in the past has no such check.
+  - Leverage limits are the venue's own tiers by position size, as they are today (Bitget: `query-position-lever`). A run
+    over its tier, or that ends larger than the venue's whole open interest, is struck through: nobody could hold it.
+    Only today's tiers and open interest are known, so a run that ends in the past has no open-interest check.
+  - Each run reports the account's max drawdown and every price fall of 20% or more with the profit it took back.
+    `levels` repeats each size at 1, 2, 3, 4, 5, 10 and 20x (as far as a venue goes) with profit, drawdown, the fall that
+    liquidates it and `survivalPct`: the share of the window's days it could have been opened on and held to the end.
   - `sizeIs` says what a size means: `margin` (a branch's weight: $100k at 3x holds $300k) or `notional`.
   - `POST /api/branches/liquidity` `{ coin, accountUsd, positionsUsd, leverages, sizeIs?, startDate, endDate?, sharePct,
     slippageX? }`. Nothing is saved except candles and `funding:1d:<COIN>` (completed days). 422 when no venue has the

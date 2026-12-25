@@ -1,6 +1,6 @@
 // Cash out (src/branches/liquidity.ts): fills through a day's volume, the venues, the funding cache and the route.
 import { describe, expect, test } from "bun:test";
-import { dailyFunding, dailyVol, execute, fundingKey, parseLiquidityInput, type ExecuteOptions } from "../src/branches/liquidity.ts";
+import { dailyFunding, dailyVol, drawdown, execute, falls, fundingKey, liquidationDrop, survival, parseLiquidityInput, type ExecuteOptions } from "../src/branches/liquidity.ts";
 import type { DailyClose } from "../src/branches/sim.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
@@ -9,7 +9,7 @@ const DAY = 86_400_000;
 const t0 = Date.parse("2025-12-01");
 /** Flat days (high = low = close) with a volume in coins. */
 const bars = (rows: [price: number, volume: number, low?: number][]): DailyClose[] => rows.map(([c, v, l], i) => ({ ts: t0 + i * DAY, c, h: c, l: l ?? c, v }));
-const opts = (o: Partial<ExecuteOptions> = {}): ExecuteOptions => ({ accountUsd: 10_000, notionalUsd: 1000, leverage: 1, share: 0.1, feeRate: 0, maintenance: 1 / 6, slippageX: 0, funding: new Map(), ...o });
+const opts = (o: Partial<ExecuteOptions> = {}): ExecuteOptions => ({ accountUsd: 10_000, notionalUsd: 1000, leverage: 1, share: 0.1, feeRate: 0, maintenance: () => 1 / 6, slippageX: 0, funding: new Map(), ...o });
 
 describe("execute", () => {
   test("the entry waits for volume and the exit starts early enough to be flat on the last day", () => {
@@ -59,6 +59,26 @@ describe("execute", () => {
   });
 });
 
+test("drawdown and falls: high to low before the high is passed again, and the profit each took", () => {
+  const b = bars([[10, 1], [20, 1], [15, 1], [10, 1], [18, 1], [25, 1], [24, 1], [30, 1], [21, 1]]);
+  const equity = b.map((x) => ({ ts: x.ts, value: 1000 + (x.c - 10) * 10 }));
+  expect(drawdown(equity)).toEqual({ usd: 100, pct: (100 / 1100) * 100, from: "2025-12-02", to: "2025-12-04" });
+  const f = falls(b, equity, 1000);
+  expect(f.map((x) => [x.from, x.to, Math.round(x.pricePct), Math.round(x.lostUsd), Math.round(x.ofProfitPct!)])).toEqual([
+    ["2025-12-02", "2025-12-04", 50, 100, 100],
+    ["2025-12-08", "2025-12-09", 30, 90, 45], // still open at the end counts
+  ]);
+});
+
+test("survival counts the entry days no later low would have closed", () => {
+  expect(liquidationDrop(1, 1 / 6)).toBe(1);
+  expect(liquidationDrop(3, 1 / 6)).toBeCloseTo(0.2, 9);
+  // Entries at 10, 20 and 10 with lows 10, 9, 10 after them: only the one at 20 falls 20%.
+  const b = bars([[10, 1], [20, 1, 10], [10, 1, 9], [12, 1, 10]]);
+  expect(survival(b, 0.2)).toBeCloseTo((2 / 3) * 100, 9);
+  expect(survival(b, 1)).toBe(100);
+});
+
 test("dailyFunding sums hours per day, keeps completed days and then asks only for the rest", async () => {
   const kv = new MemoryKv();
   const starts: number[] = [];
@@ -102,6 +122,7 @@ describe("cash-out route", () => {
     if (u.host.includes("bitget")) {
       const row = (b: DailyClose) => [b.ts, b.c, b.h, b.l, b.c, b.v, 0].map(String);
       if (u.pathname.endsWith("/contracts")) return Response.json({ data: [{ maxLever: "20", takerFeeRate: "0.0006" }] });
+      if (u.pathname.endsWith("/query-position-lever")) return Response.json({ data: [{ endUnit: "600000", leverage: "20", keepMarginRate: "0.025" }, { endUnit: "1000000", leverage: "2", keepMarginRate: "0.3" }] });
       if (u.pathname.endsWith("/open-interest")) return Response.json({ data: { openInterestList: [{ size: "1000" }] } });
       if (u.pathname.endsWith("/candles")) return Response.json({ data: series(50_000).slice(-2).map(row) });
       return Response.json({ data: series(50_000).filter((b) => b.ts < +u.searchParams.get("endTime")!).slice(-90).map(row) });
@@ -132,6 +153,19 @@ describe("cash-out route", () => {
     // 1000 coins open on Bitget: the 5x run could not exist there.
     expect(body.runs[2].size.oiPct).toBeGreaterThan(100);
     expect(body.runs[2].warnings[0]).toContain("Not a real position");
+  });
+
+  test("every leverage side by side; a size the venue won't open at that leverage is a ghost", async () => {
+    const { body } = await post(ask);
+    const [{ runs }] = body.levels;
+    expect(runs.map((r: any) => r.leverage)).toEqual([1, 2, 3, 4, 5, 10, 20, 30]);
+    expect(runs[0].paper).toBeUndefined(); // no curves here
+    const at = (l: number) => runs.find((r: any) => r.leverage === l);
+    expect(at(2).ghost).toBe(false);
+    expect(at(10).warnings[0]).toContain("at $1M it allows 2x"); // $100k x 10
+    expect(at(20).warnings[0]).toContain("no position");
+    expect(at(1).survivalPct).toBe(100);
+    expect(at(1).liquidationDropPct).toBe(100);
   });
 
   test("a start before the coin's first bar is a 422; a bad input a 400", async () => {

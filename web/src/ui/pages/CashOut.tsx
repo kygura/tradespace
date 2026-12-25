@@ -3,7 +3,7 @@ import { Badge, Button, DataTable, EmptyBlock, ErrorBlock, Panel, PanelBody, Pan
 import { GapChart } from '../components/charts/GapChart'
 import { SaveButton } from './SaveButton'
 import { errText } from '../../lib/api'
-import { fmt, px, signClass, usd, usdCompact, usdSigned } from '../../lib/num'
+import { fmt, pct, px, signClass, usd, usdCompact, usdSigned } from '../../lib/num'
 import { cashedPct, EXAMPLE, runLiquidity, toInput, type CashOutForm, type LiquidityResult, type LiquidityRun } from '../../lib/liquidity'
 
 // Cash out: one long perp trade at several sizes and leverages (src/branches/liquidity.ts). Per run the paper gain, the
@@ -12,8 +12,16 @@ import { cashedPct, EXAMPLE, runLiquidity, toInput, type CashOutForm, type Liqui
 const signed = (n: number) => <span className={signClass(Math.round(n))}>{usdSigned(n)}</span>
 const plain = (n: number | null | undefined, d = 0) => (n == null ? '—' : `${fmt(n, d)}%`)
 const days = (n: number | undefined) => (n === undefined ? '—' : `${n}d`)
-/** A run whose position outgrew its venue: its cashed-out number is a ghost too. */
-const ghost = (r: LiquidityRun) => (r.size?.oiPct ?? 0) >= 100
+const down = (n: number | undefined) => (n === undefined ? '—' : pct(-n, 1))
+/** A cashed-out gain; struck through when no venue could have held the position. */
+const cashed = (n: number, ghost: boolean | undefined) =>
+  ghost ? (
+    <span className="text-text-muted line-through" title="No venue here could hold this position">
+      {usdSigned(n)}
+    </span>
+  ) : (
+    signed(n)
+  )
 
 const COLUMNS: Column<LiquidityRun>[] = [
   { key: 'run', label: 'Run', priority: 1, render: (r) => <span className="whitespace-nowrap">{`${usdCompact(r.positionUsd).replace('.0', '')} ${r.leverage}x`}</span> },
@@ -24,12 +32,24 @@ const COLUMNS: Column<LiquidityRun>[] = [
     label: 'Cashed out',
     priority: 1,
     align: 'right',
-    render: (r) => (!r.real ? '—' : ghost(r) ? <span className="text-text-muted line-through" title="Larger than the venue's whole open interest">{usdSigned(r.real.pnlUsd)}</span> : signed(r.real.pnlUsd)),
+    render: (r) => (r.real ? cashed(r.real.pnlUsd, r.ghost) : '—'),
   },
   { key: 'kept', label: 'Kept', priority: 3, align: 'right', render: (r) => plain(cashedPct(r)) },
+  { key: 'dd', label: 'Max DD', priority: 3, align: 'right', render: (r) => down(r.drawdown?.pct) },
   { key: 'in', label: 'Days in', priority: 3, align: 'right', render: (r) => days(r.real?.entry?.days) },
   { key: 'out', label: 'Days out', priority: 3, align: 'right', render: (r) => days(r.real?.exit?.days) },
   { key: 'oi', label: 'Of open interest', priority: 3, align: 'right', render: (r) => plain(r.size?.oiPct) },
+]
+
+type Level = LiquidityResult['levels'][number]['runs'][number]
+const LEVEL_COLUMNS: Column<Level>[] = [
+  { key: 'lev', label: 'Lev', priority: 1, render: (r) => `${r.leverage}x` },
+  { key: 'venue', label: 'Venue', priority: 3, render: (r) => r.venue ?? 'none' },
+  { key: 'paper', label: 'On paper', priority: 3, align: 'right', render: (r) => (r.paperUsd === undefined ? '—' : signed(r.paperUsd)) },
+  { key: 'real', label: 'Cashed out', priority: 1, align: 'right', render: (r) => (r.realUsd === undefined ? '—' : cashed(r.realUsd, r.ghost)) },
+  { key: 'dd', label: 'Max DD', priority: 1, align: 'right', render: (r) => down(r.drawdown?.pct) },
+  { key: 'liq', label: 'Closed by a fall of', priority: 3, align: 'right', render: (r) => (r.liquidationDropPct === undefined ? '—' : r.liquidationDropPct >= 100 ? 'never' : `${plain(r.liquidationDropPct)}${r.liquidatedOn ? `, on ${r.liquidatedOn}` : ''}`) },
+  { key: 'ok', label: 'Survives', priority: 1, align: 'right', render: (r) => plain(r.survivalPct) },
 ]
 
 function RunDetail({ run, account }: { run: LiquidityRun; account: number }) {
@@ -108,6 +128,30 @@ function RunDetail({ run, account }: { run: LiquidityRun; account: number }) {
           </tbody>
         </table>
       </div>
+      {(run.falls ?? []).length > 0 && (
+        <table className="text-sm tabular w-full">
+          <thead>
+            <tr className="text-text-secondary">
+              <th className="label text-left py-1">Falls on the way</th>
+              <th className="label text-right py-1">Price</th>
+              <th className="label text-right py-1">Account lost</th>
+              <th className="label text-right py-1">Of its profit</th>
+            </tr>
+          </thead>
+          <tbody>
+            {run.falls!.map((f) => (
+              <tr key={f.from} className="border-t border-border">
+                <td className="py-1 text-text-secondary">
+                  {f.from.slice(2)} → {f.to.slice(5)}
+                </td>
+                <td className="py-1 text-right">{down(f.pricePct)}</td>
+                <td className="py-1 text-right">{signed(-f.lostUsd)}</td>
+                <td className="py-1 text-right">{plain(f.ofProfitPct)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       {run.config && (
         <div className="flex items-center gap-2">
           <SaveButton key={run.name} branch={{ name: `${run.name} (paper)`, config: run.config }} />
@@ -122,6 +166,7 @@ function Results({ res }: { res: LiquidityResult }) {
   const [pick, setPick] = useState(res.runs[0]?.name ?? '')
   const run = res.runs.find((r) => r.name === pick) ?? res.runs[0]!
   const low = res.monthLow
+  const levels = res.levels.find((l) => l.positionUsd === run.positionUsd)
   return (
     <Panel>
       <PanelHeader title={`${res.coin} from ${res.input.startDate} to ${res.input.endDate ?? 'today'}`}>
@@ -143,6 +188,17 @@ function Results({ res }: { res: LiquidityResult }) {
         </div>
         <DataTable columns={COLUMNS} rows={res.runs} rowKey={(r) => r.name} onRowClick={(r) => setPick(r.name)} isSelected={(r) => r.name === run.name} />
         <RunDetail run={run} account={res.input.accountUsd} />
+        {levels && (
+          <div className="flex flex-col gap-1.5">
+            <div className="text-sm text-text-primary">
+              {usd(levels.positionUsd)} {res.input.sizeIs === 'margin' ? 'of margin' : 'position'} at each leverage
+            </div>
+            <DataTable columns={LEVEL_COLUMNS} rows={levels.runs} rowKey={(r) => r.name} isSelected={(r) => r.leverage === run.leverage} />
+            <div className="text-xs text-text-secondary">
+              Survives: of all the days in this window, the share you could have bought on and held to the end without being liquidated. Max DD is the whole account's.
+            </div>
+          </div>
+        )}
         <ul className="flex flex-col gap-0.5 text-xs text-text-secondary list-disc pl-4">
           {low && low.date !== res.input.startDate && (
             <li>
@@ -151,6 +207,12 @@ function Results({ res }: { res: LiquidityResult }) {
           )}
           {res.notes.map((n) => (
             <li key={n}>{n}</li>
+          ))}
+          {res.venues.map((v) => (
+            <li key={v.name}>
+              {v.name} leverage today: {v.tiers.length ? v.tiers.map((t) => `${t.leverage}x${t.toUsd == null ? '' : ` to ${usdCompact(t.toUsd).replace('.0', '')}`}`).join(', ') : 'unknown'}
+              {v.tiers.some((t) => t.toUsd != null) && ' of position'}.
+            </li>
           ))}
           <li>
             Each day the trade is at most {fmt(res.input.sharePct)}% of the volume, at the day's average price. Slippage is an estimate: {fmt(res.input.slippageX)} × daily volatility × √(share of the day). It starts fresh every

@@ -11,6 +11,10 @@ import { NoPriceDataError, simulate, type DailyClose, type EquityPoint } from ".
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
+/** The leverages compared side by side for each size, as far as a venue goes. */
+const LEVELS = [1, 2, 3, 4, 5, 10, 20];
+/** A fall of the price worth its own line. */
+const FALL = 0.2;
 /** Days of closes behind each day's volatility. */
 const VOL_DAYS = 30;
 const ymd = (ts: number) => new Date(ts).toISOString().slice(0, 10);
@@ -71,7 +75,8 @@ export interface ExecuteOptions {
   /** Fractions, not percents. */
   share: number;
   feeRate: number;
-  maintenance: number;
+  /** Maintenance margin rate for a position worth this many dollars. */
+  maintenance: (valueUsd: number) => number;
   slippageX: number;
   /** Funding summed per UTC day (a fraction of notional; longs pay a positive one). */
   funding: Map<number, number>;
@@ -180,7 +185,7 @@ export function execute(bars: DailyClose[], i0: number, i1: number, o: ExecuteOp
     if (qty > 0) {
       const low = b.l ?? b.c;
       const margin = basis / o.leverage - openFunding;
-      if (margin + qty * low - basis <= o.maintenance * qty * low) {
+      if (margin + qty * low - basis <= o.maintenance(qty * low) * qty * low) {
         realized -= margin;
         qty = basis = openFunding = 0;
         liquidatedOn = ymd(b.ts);
@@ -226,11 +231,77 @@ export function execute(bars: DailyClose[], i0: number, i1: number, o: ExecuteOp
   };
 }
 
+/** The deepest fall of an account curve from an earlier high. */
+export function drawdown(equity: EquityPoint[]) {
+  let peak = equity[0]!;
+  let worst = { usd: 0, pct: 0, from: ymd(peak.ts), to: ymd(peak.ts) };
+  for (const p of equity) {
+    if (p.value > peak.value) peak = p;
+    const pct = peak.value > 0 ? ((peak.value - p.value) / peak.value) * 100 : 0;
+    if (pct > worst.pct) worst = { usd: peak.value - p.value, pct, from: ymd(peak.ts), to: ymd(p.ts) };
+  }
+  return worst;
+}
+
+export interface Fall {
+  from: string;
+  to: string;
+  pricePct: number;
+  /** What the account lost between the two closes, and that as a share of the profit it had at the top (null when none). */
+  lostUsd: number;
+  ofProfitPct: number | null;
+}
+/** Every fall of 20% or more on closes, from a high to the lowest close before that high was passed again, with what it
+ * took from the account. */
+export function falls(window: DailyClose[], equity: EquityPoint[], accountUsd: number): Fall[] {
+  const out: Fall[] = [];
+  const value = new Map(equity.map((p) => [p.ts, p.value]));
+  let hi = window[0]!;
+  let lo = hi;
+  const close = () => {
+    if (lo.c > hi.c * (1 - FALL)) return;
+    const top = value.get(hi.ts) ?? accountUsd;
+    const lost = top - (value.get(lo.ts) ?? accountUsd);
+    out.push({ from: ymd(hi.ts), to: ymd(lo.ts), pricePct: (1 - lo.c / hi.c) * 100, lostUsd: lost, ofProfitPct: top > accountUsd ? (lost / (top - accountUsd)) * 100 : null });
+  };
+  for (const b of window) {
+    if (b.c > hi.c) {
+      close();
+      hi = lo = b;
+    } else if (b.c < lo.c) lo = b;
+  }
+  close();
+  return out;
+}
+
+/** How far the price can fall from the entry before an isolated long closes, as a fraction (1: never). */
+export const liquidationDrop = (leverage: number, maintenance: number) => 1 - (1 - 1 / leverage) / (1 - maintenance);
+
+/** Share of the window's days on which buying at the close and holding to its end was never liquidated, on daily lows. */
+export function survival(window: DailyClose[], drop: number): number | null {
+  if (window.length < 2) return null;
+  let low = Infinity;
+  let ok = 0;
+  for (let i = window.length - 1; i > 0; i--) {
+    low = Math.min(low, window[i]!.l ?? window[i]!.c);
+    if (drop >= 1 || low > window[i - 1]!.c * (1 - drop)) ok++;
+  }
+  return (ok / (window.length - 1)) * 100;
+}
+
 // ---------- the venues ----------
 
+/** Up to `toUsd` of position, the venue allows `leverage` and asks for `maintenance` margin. */
+interface Tier {
+  toUsd: number;
+  leverage: number;
+  maintenance: number;
+}
 interface Venue {
   name: string;
   maxLeverage: number;
+  /** By position size, as the venue sets them today. */
+  tiers: Tier[];
   feeBps: number;
   bars: DailyClose[];
   /** Open interest now, in dollars. */
@@ -251,6 +322,8 @@ export async function bitgetVenue(coin: string, from: number, now: number, fetch
     throw e;
   }
   if (!contract) return null;
+  const levels = (await getJson<{ data: { endUnit: string; leverage: string; keepMarginRate: string }[] | null }>(`${BITGET}/query-position-lever?${q()}`, {}, fetchFn)).data ?? [];
+  const tiers = levels.map((t) => ({ toUsd: +t.endUnit, leverage: +t.leverage, maintenance: +t.keepMarginRate })).sort((a, b) => a.toUsd - b.toUsd);
   type Rows = { data: string[][] | null };
   const byTs = new Map<number, DailyClose>();
   const add = (rows: string[][] | null) => {
@@ -270,7 +343,7 @@ export async function bitgetVenue(coin: string, from: number, now: number, fetch
   const bars = [...byTs.values()].sort((a, b) => a.ts - b.ts);
   const oi = await getJson<{ data: { openInterestList: { size: string }[] } }>(`${BITGET}/open-interest?${q()}`, {}, fetchFn).catch(() => null);
   const size = Number(oi?.data?.openInterestList?.[0]?.size);
-  return { name: "Bitget", maxLeverage: Number(contract.maxLever), feeBps: +(Number(contract.takerFeeRate) * 10_000).toFixed(2), bars, oiUsd: size > 0 && bars.length ? size * bars.at(-1)!.c : null };
+  return { name: "Bitget", maxLeverage: Number(contract.maxLever), tiers, feeBps: +(Number(contract.takerFeeRate) * 10_000).toFixed(2), bars, oiUsd: size > 0 && bars.length ? size * bars.at(-1)!.c : null };
 }
 
 interface FundingEntry {
@@ -321,6 +394,16 @@ export interface LiquidityRun {
   /** The whole paper position against one day's volume (the start day; the last 7 days' average), and the coins the real
    * entry got against the venue's open interest now (only for a run that ends today). */
   size?: { entryDayPct: number | null; exitDayPct: number | null; oiPct: number | null };
+  /** The deepest fall of the account on the way, with the trade going through real volume. */
+  drawdown?: ReturnType<typeof drawdown>;
+  /** The price's falls of 20% or more on the way, and what each took back. */
+  falls?: Fall[];
+  /** How far under the entry the position closes, percent (100: never), and the share of the window's days it could have
+   * been opened on and held to the end. */
+  liquidationDropPct?: number;
+  survivalPct?: number | null;
+  /** Nobody could have held it: over the venue's size limit for this leverage, or over its whole open interest. */
+  ghost?: boolean;
   /** Reasons not to trust even the cashed-out number. */
   warnings?: string[];
 }
@@ -343,7 +426,7 @@ export async function liquidityRuns(input: LiquidityInput, deps: LiquidityDeps) 
   const coin = config.allocations[0]!.coin;
   const dex = coin.includes(":") ? coin.split(":")[0]! : "";
   const notes: string[] = [];
-  const topLev = Math.max(...input.leverages);
+  const topLev = Math.max(...input.leverages, ...LEVELS);
 
   const [loaded, ctxs, funding] = await Promise.all([
     deps.loadCandles(config, now),
@@ -355,7 +438,7 @@ export async function liquidityRuns(input: LiquidityInput, deps: LiquidityDeps) 
   const venues: Venue[] = [];
   if (ctx || !ctxs) {
     if (!ctxs) notes.push("Hyperliquid's leverage cap and open interest could not be read: its cap is not applied.");
-    venues.push({ name: "Hyperliquid", maxLeverage: ctx?.maxLeverage ?? Infinity, feeBps: 4.5, bars: loaded.candles[coin] ?? [], oiUsd: ctx ? ctx.oi * ctx.mark : null });
+    venues.push({ name: "Hyperliquid", maxLeverage: ctx?.maxLeverage ?? Infinity, tiers: ctx ? [{ toUsd: Infinity, leverage: ctx.maxLeverage, maintenance: 1 / (2 * ctx.maxLeverage) }] : [], feeBps: 4.5, bars: loaded.candles[coin] ?? [], oiUsd: ctx ? ctx.oi * ctx.mark : null });
   }
   if (!venues.length || topLev > venues[0]!.maxLeverage || !venues[0]!.bars.length) {
     try {
@@ -404,14 +487,19 @@ export async function liquidityRuns(input: LiquidityInput, deps: LiquidityDeps) 
     const window = bars.slice(i0, i1 + 1);
     const paper = simulate(branch, { BTC: window, [coin]: window });
     const paperPnl = paper.stats.finalValue - input.accountUsd;
+    // The venue's own size limits, as they are today. Over them the run still shows what the leverage would have done, at
+    // the usual maintenance of half the initial margin.
+    const tier = venue.tiers.find((t) => notionalUsd <= t.toUsd);
+    const allowed = venue.tiers.length ? (tier?.leverage ?? 0) : Infinity;
+    const usual = 1 / (2 * leverage);
+    const maintenance = (value: number) => (allowed < leverage || !venue.tiers.length ? usual : (venue.tiers.find((t) => value <= t.toUsd) ?? venue.tiers.at(-1)!).maintenance);
     const opts: ExecuteOptions = {
       accountUsd: input.accountUsd,
       notionalUsd,
       leverage,
       share: input.sharePct / 100,
       feeRate: venue.feeBps / 10_000,
-      // Hyperliquid's rule: half the initial margin at the coin's top leverage. Above that cap, half of this run's own.
-      maintenance: 1 / (2 * Math.max(leverage, ctx?.maxLeverage ?? 1)),
+      maintenance,
       slippageX: input.slippageX,
       funding: funding ?? new Map(),
     };
@@ -429,6 +517,7 @@ export async function liquidityRuns(input: LiquidityInput, deps: LiquidityDeps) 
     const held = real.entry ? (real.entry.usd / real.entry.avgPx) * bars[i1]!.c : 0;
     const oiPct = venue.oiUsd && end >= now - 2 * DAY && !real.liquidatedOn ? (held / venue.oiUsd) * 100 : null;
     const warnings: string[] = [];
+    if (allowed < leverage) warnings.push(`${venue.name} would not open this: at ${compact(notionalUsd)} it allows ${allowed ? `${allowed}x` : "no position"} today. Shown for what ${leverage}x would have done.`);
     if (oiPct !== null && oiPct >= 100) warnings.push(`Not a real position: by the end it is ${(oiPct / 100).toFixed(1)}x everything open on ${venue.name} now (${compact(venue.oiUsd!)}). There is no counterparty for it, so read the cashed-out gain as out of reach too.`);
     else if (oiPct !== null && oiPct >= 20) warnings.push(`By the end it is ${Math.round(oiPct)}% of everything open on ${venue.name} now (${compact(venue.oiUsd!)}): the exit would likely cost more than shown.`);
     if (real.unfilledUsd > 0) warnings.push(`The entry never filled: ${compact(real.unfilledUsd)} found no volume.`);
@@ -447,12 +536,28 @@ export async function liquidityRuns(input: LiquidityInput, deps: LiquidityDeps) 
         exitDayPct: weekVol > 0 ? (positionNow / weekVol) * 100 : null,
         oiPct,
       },
+      drawdown: drawdown(real.equity),
+      falls: falls(window, real.equity, input.accountUsd),
+      liquidationDropPct: Math.min(1, liquidationDrop(leverage, maintenance(notionalUsd))) * 100,
+      survivalPct: survival(window, liquidationDrop(leverage, maintenance(notionalUsd))),
+      ghost: allowed < leverage || (oiPct ?? 0) >= 100,
       warnings,
     };
   };
   const runs = input.positionsUsd.flatMap((p) => input.leverages.map((l) => one(p, l)));
 
-  const used = venues.filter((v) => runs.some((r) => r.venue === v.name));
+  // The same trade at every leverage a venue offers, without the curves: leverage, drawdown and profit side by side.
+  const most = Math.max(...venues.map((v) => (Number.isFinite(v.maxLeverage) ? v.maxLeverage : topLev)));
+  const steps = [...new Set([...LEVELS.filter((l) => l <= most), ...input.leverages])].sort((a, b) => a - b);
+  const levels = input.positionsUsd.map((positionUsd) => ({
+    positionUsd,
+    runs: steps
+      .map((l) => (input.sizeIs === "margin" || positionUsd / l <= input.accountUsd ? one(positionUsd, l) : null))
+      .filter((r) => r !== null)
+      .map(({ paper, real, config: _config, ...r }) => ({ ...r, ...(paper && { paperUsd: paper.pnlUsd }), ...(real && { realUsd: real.pnlUsd, liquidatedOn: real.liquidatedOn }) })),
+  }));
+
+  const used = venues.filter((v) => [...runs, ...levels.flatMap((l) => l.runs)].some((r) => r.venue === v.name));
   if (used.some((v) => v.name === "Bitget")) {
     const cap = ctx ? `Hyperliquid caps ${coin} at ${ctx.maxLeverage}x today` : `Hyperliquid doesn't list ${coin}`;
     notes.push(`${cap}. The runs marked Bitget trade its perp at its own price and volume; their funding is Hyperliquid's: Bitget only publishes the last few months.`);
@@ -462,9 +567,10 @@ export async function liquidityRuns(input: LiquidityInput, deps: LiquidityDeps) 
     input: { ...input, coin },
     computed_at: new Date(now).toISOString(),
     runs,
+    levels,
     venues: used.map((v) => {
       const bar = v.bars.find((b) => b.ts >= start)!;
-      return { name: v.name, maxLeverage: Number.isFinite(v.maxLeverage) ? v.maxLeverage : null, feeBps: v.feeBps, startPx: bar.c, startVolumeUsd: volumeUsd(bar), oiUsd: v.oiUsd };
+      return { name: v.name, maxLeverage: Number.isFinite(v.maxLeverage) ? v.maxLeverage : null, tiers: v.tiers.map((t) => ({ toUsd: Number.isFinite(t.toUsd) ? t.toUsd : null, leverage: t.leverage })), feeBps: v.feeBps, startPx: bar.c, startVolumeUsd: volumeUsd(bar), oiUsd: v.oiUsd };
     }),
     monthLow: low && { date: ymd(low.ts), px: low.c },
     notes,
