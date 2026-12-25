@@ -1,23 +1,23 @@
 {
-  "updatedAt": "2026-12-25T08:05:00Z",
-  "source": "Range high extended, Dec 25 2026 08:05 UTC (tradespace events run). BTC swept 49,945 to 50,200 on Hyperliquid at 07:50Z and the 07Z 1h bar closed 49,823, under 49,886. Levels unchanged; the short waits for a 1h close under 49,250. Pockets are estimated (perps tape 08:01 UTC, okx+binance, taker split): shorts 50,373 ($18M, 1D) and 51,306 ($67M, 1W); longs 47,885 ($28M, 1D) and 47,574 ($40M, 1W). No sizes here: size from the active accounts profiles.",
+  "updatedAt": "2026-12-25T09:50:00Z",
+  "source": "Range high broken, Dec 25 2026 09:50 UTC (tradespace events run). BTC closed the 08Z 1h bar at 50,057, over the 49,886 line that cancels the failed-break short, and reached 50,380 in the 09Z hour. The short is removed; the broken line is now a retest zone for a long. Pockets are estimated (perps tape 09:46 UTC, okx+binance, taker split): shorts 50,443 ($11M, 1D) and 51,260 ($77M, 1W); longs 48,933 ($10M, 1D) and 48,745 ($29M, 1W). No sizes here: size from the active accounts profiles.",
   "zones": [
     {
-      "id": "btc-failed-break",
+      "id": "btc-break-retest",
       "coin": "BTC",
-      "label": "short on a failed break of the range high",
-      "lo": 49050,
+      "label": "long on a held retest of the broken range high",
+      "lo": 49600,
       "hi": 49886,
-      "side": "short",
+      "side": "long",
       "validUntil": "2026-12-30T20:00:00Z",
       "order": {
-        "entry": 49250,
-        "stop": 50550,
-        "target": 46200
+        "entry": 49800,
+        "stop": 48600,
+        "target": 51600
       },
-      "sweepOdds": "49,945 (Dec 24 high) was swept to 50,200 on Dec 25 07:50Z; the est. short pockets at 50,373 ($18M, 1D) and 51,306 ($67M, 1W) are unswept",
-      "overshoot": "past 50,397 it is a breakout, not a sweep",
-      "note": "Waiting: price is back over the entry, so it needs a new 1h close under 49,250. Stop past the 50,200 high and the 50,373 pocket. R:R 2.3 to 46,200, above the Dec 23 low 46,138. Cancel on a 1h close over 49,886."
+      "sweepOdds": "49,217-49,340 ($3.5M, est.) and 48,933 ($10M, 1D, est.) long pockets sit under the zone",
+      "overshoot": "to about 49,250; a 1h close under it means the break failed",
+      "note": "Waiting: needs a dip into 49,600-49,886 and a 1h close back over 49,886. Stop past the 48,933 and 48,745 long pockets. R:R 1.5 to 51,600, just under the 51,700 realized price (data Dec 8). Cancel on a 1h close under 49,250. Never next to a short on another account."
     },
     {
       "id": "btc-range-low",
