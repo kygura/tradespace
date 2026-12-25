@@ -31,7 +31,7 @@ const share = (x: number | null) => (x == null ? '—' : `${Math.round(x * 100)}
 const FORCED_COLS: Column<ForcedFlow>[] = [
   { key: 'coin', label: 'Coin', priority: 1, render: (f) => <span className="font-medium text-text-primary">{f.coin}</span> },
   { key: 'side', label: 'Trapped', priority: 1, render: (f) => (f.trappedSide === 'none' ? <span className="text-text-muted">none</span> : `${f.trappedSide}s, crowding ${fmt(f.crowding, 2)}`) },
-  { key: 'pressure', label: 'Nearest pressure', priority: 2, render: (f) => <PressureList f={f} /> },
+  { key: 'pressure', label: 'Nearest pressure', priority: 2, render: (f) => <PressureList f={f} />, list: 'line' },
   { key: 'breaking', label: 'Breaking', priority: 1, render: (f) => (f.breaking ? <Evidence f={f} /> : <span className="text-text-muted">no</span>) },
 ]
 
@@ -134,7 +134,7 @@ export function SetupTimingPanel() {
           ['triggered', 'every check met (and the trapped side breaking, when asked): the price trigger then goes to the decider as before.'],
           ['stale', 'its thesis was invalidated or closed. It never reaches the decider.'],
         ]}>
-          The watch sets the state each tick from the thesis ledger and the trapped-side map. No model sets it.
+          The watch sets the state on each pass from the thesis ledger and the trapped-side map. No model sets it.
         </HowToRead>
       </PanelBody>
     </Panel>
@@ -177,8 +177,8 @@ export function CalibrationPanel() {
 // ---- Per verdict, in the journal ----
 
 const CALL_COLS: Column<VerdictRow>[] = [
-  { key: 'when', label: 'When', priority: 1, render: (v) => ago(v.at) },
-  { key: 'call', label: 'Call', priority: 1, render: (v) => <span className="text-text-primary">{v.verdict} {v.coin} {v.side}</span> },
+  { key: 'when', label: 'When', priority: 1, render: (v) => ago(v.at), list: 'end' },
+  { key: 'call', label: 'Call', priority: 1, render: (v) => <span className="text-text-primary">{v.verdict} {v.coin} {v.side}</span>, list: 'head' },
   { key: 'crowd', label: 'Crowd', priority: 2, render: (v) => (v.consensus ? `${v.consensus.side}${v.againstConsensus ? ', against it' : v.againstConsensus === false ? ', with it' : ''}` : '—') },
   { key: 'p', label: 'p target', priority: 1, align: 'right', render: (v) => share(v.pTarget ?? null) },
   { key: 'out', label: 'Outcome', priority: 1, render: (v) => verdictOutcome(v) },

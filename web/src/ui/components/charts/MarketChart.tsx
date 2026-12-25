@@ -39,7 +39,8 @@ import { alpha, css } from './theme'
 // open-interest pane; the premium pane reads fundingHistory's `premium`, the
 // same call as funding. Added: `lines`, horizontal price lines for a trade's
 // entry ladder, stop and targets, and `context`, the liquidation and stop
-// clusters (GET /api/levels), each titled with its source.
+// clusters (GET /api/levels). The levels are named in a list under the chart,
+// not on the canvas: names drawn there cover the candles and pile up.
 
 type Timeframe = Interval
 const TIMEFRAMES = INTERVALS
@@ -72,7 +73,7 @@ const fmtPct = (v: number, o: { decimals?: number; sign?: boolean } = {}) => {
 
 const TERMS: readonly Term[] = [
   ['Candles', 'One bar per timeframe step, in UTC. Green closed at or above its open, red below. The newest bar updates every few seconds.'],
-  ['O H L C · Δ', 'In the readout: open, high, low and close of the bar under the cursor (the latest bar otherwise). Δ is the close against the previous bar\'s close.'],
+  ['Open, high, low, close', 'Of the bar under the cursor, or the latest one. Change is the close against the previous bar\'s close.'],
   ['Volume', 'Bars at the bottom of the price pane: amount traded in the bar, in coins, coloured like its candle.'],
   ['Funding', 'Its own strip under the price: the mean hourly funding rate during the bar, scaled to a yearly percent. Green above zero means longs paid shorts; red below zero means shorts paid longs.'],
   ['Premium', 'Its own strip when on: how far the perp traded from the oracle (spot) price during the bar, in basis points (1 bp = 0.01%), from the premium Hyperliquid set each hour\'s funding from. Above zero the perp is rich to spot.'],
@@ -83,7 +84,7 @@ const LEVEL_TERMS: readonly Term[] = [
   ['Entry lines', 'Dashed lines at each planned or filled entry price. A ladder shows one line per order.'],
   ['Stop line', 'Red line at the stop price: where the trade is wrong and closes at a loss.'],
   ['Target line', 'Green line at the target price; a ladder of take-profits shows one line per target (TP 1, TP 2).'],
-  ['Source', 'After the dot on each line\'s label: inbox is your submitted setup, setups log the desk\'s sized entry.'],
+  ['Source', 'After the dot in the list under the chart: inbox is your submitted setup, setups log the desk\'s sized entry.'],
 ]
 const CONTEXT_TERMS: readonly Term[] = [
   ['Liq lines', 'Amber dashed lines: where positions on Hyperliquid get liquidated, nearest and biggest cluster each side. Longs\' liquidations sit below the price, shorts\' above. measured: summed from crawled positions\' liquidation prices (a sample, with its coverage on the server); estimated (~): modelled by the watch from open interest added at price.'],
@@ -342,16 +343,20 @@ export function MarketChart({
   }, [precision, chartVersion])
 
   // ── price levels: entry ladder, stop, targets; under them the liquidation and stop clusters ──
-  const drawn = useMemo(() => [...(overlays.levels ? (context ?? []) : []), ...(lines ?? [])], [overlays.levels, context, lines])
+  const drawn = useMemo(() => [...(overlays.levels ? (context ?? []) : []), ...(lines ?? [])].filter((l) => Number.isFinite(l.price) && l.price > 0), [overlays.levels, context, lines])
   const linesKey = drawn.map((l) => `${l.kind}:${l.price}:${l.label}`).join('|')
   useEffect(() => {
     const s = seriesRef.current
     if (!s || !drawn.length) return
     const color: Record<PriceLevel['kind'], string> = { entry: s.colors.text, exit: s.colors.muted, stop: s.colors.down, target: s.colors.up, tp: s.colors.up, liq: alpha(s.colors.amber, 0.8), stops: alpha(s.colors.muted, 0.8) }
     const style: Record<PriceLevel['kind'], LineStyle> = { entry: LineStyle.Dashed, exit: LineStyle.Dashed, stop: LineStyle.Solid, target: LineStyle.Solid, tp: LineStyle.Solid, liq: LineStyle.LargeDashed, stops: LineStyle.Dotted }
-    const made = drawn
-      .filter((l) => Number.isFinite(l.price) && l.price > 0)
-      .map((l) => s.candle.createPriceLine({ price: l.price, color: color[l.kind], lineWidth: 1, lineStyle: style[l.kind], axisLabelVisible: true, title: l.label }))
+    // The axis carries one price per kind of trade level, so labels never pile up there; the list has every one.
+    const labelled = new Set<string>()
+    const made = drawn.map((l) => {
+      const onAxis = l.kind !== 'liq' && l.kind !== 'stops' && !labelled.has(l.kind)
+      if (onAxis) labelled.add(l.kind)
+      return s.candle.createPriceLine({ price: l.price, color: color[l.kind], lineWidth: 1, lineStyle: style[l.kind], axisLabelVisible: onAxis, title: '' })
+    })
     return () => {
       // The series is gone when the chart was rebuilt; its lines went with it.
       if (seriesRef.current === s) made.forEach((pl) => s.candle.removePriceLine(pl))
@@ -441,17 +446,17 @@ export function MarketChart({
   return (
     <div className="flex flex-col">
       <div className="panel-header flex-shrink-0">
-        <span className="panel-title">
+        <h2 className="panel-title">
           {/* A ticker keeps its own case whatever the theme does to titles. */}
           <span style={{ textTransform: 'none' }}>{coin}</span>
           {title ? ` · ${title}` : ''}
-        </span>
+        </h2>
       </div>
       {header}
-      {/* One toolbar row that never wraps: timeframes on the left, panes on the right; it scrolls sideways when narrow. */}
-      <div className="chart-toolbar flex-shrink-0 flex items-center justify-between gap-3 px-2 py-1.5 border-b border-border overflow-x-auto">
-        <Segmented label="timeframe" size="md" options={TF_OPTIONS} value={tf} onChange={onTfChange} />
-        <div role="group" aria-label="chart panes" className="seg seg--md">
+      {/* Timeframes on the left, panes on the right; on a phone the panes go under the timeframes. */}
+      <div className="chart-toolbar flex-shrink-0 flex flex-wrap items-center justify-between gap-2 px-2 py-1.5 border-b border-border">
+        <Segmented className="seg--wrap" label="timeframe" size="md" options={TF_OPTIONS} value={tf} onChange={onTfChange} />
+        <div role="group" aria-label="chart panes" className="seg seg--md seg--wrap">
           {OVERLAYS.filter((o) => (funding || !FUNDED.includes(o.id)) && (o.id !== 'levels' || !!context?.length)).map((o) => (
             <button key={o.id} type="button" role="checkbox" aria-checked={overlays[o.id]} title={o.title} onClick={() => toggle(o.id)} className="seg-item">
               {o.label}
@@ -473,7 +478,7 @@ export function MarketChart({
           skeleton={
             <div className="flex flex-col gap-2 p-[var(--panel-pad)]">
               <SkeletonRows />
-              <span className="text-xs text-text-secondary text-center busy-label">Loading candles from Hyperliquid…</span>
+              <span className="text-xs text-text-secondary text-center busy-label">Loading candles…</span>
             </div>
           }
           empty={{ label: `Hyperliquid has no ${TF_LABEL[tf]} candles for ${coin}. Check the ticker: it must be a perp listed there.` }}
@@ -481,6 +486,7 @@ export function MarketChart({
         >
           {() => (
             <>
+              {legendBar && <Legend tf={tf} {...legendBar} overlays={overlays} />}
               <div className="relative">
                 <div
                   ref={containerRef}
@@ -489,20 +495,19 @@ export function MarketChart({
                   role="img"
                   aria-label={`${coin} ${tf} price chart with ${OVERLAYS.filter((o) => overlays[o.id]).map((o) => o.title).join(', ')}`}
                 />
-                {/* The readout sits over the chart: it changes on every mouse move, and in the flow it would push the page around. */}
-                {legendBar && <Legend coin={coin} tf={tf} {...legendBar} overlays={overlays} />}
                 {data.loadingOlder && <span className="absolute left-2 bottom-8 text-xs text-text-secondary busy-label">Loading history…</span>}
               </div>
             </>
           )}
         </AsyncBody>
       </div>
+      <LevelList levels={drawn} last={lastPrice} />
       <Footnote first={data.bars[0]?.t ?? null} hasMore={data.hasMore} fundingFrom={data.fundingFrom} overlays={overlays} />
       {guide && (
         <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={[...TERMS, ...(lines?.length ? LEVEL_TERMS : []), ...(context?.length ? CONTEXT_TERMS : [])]}>
           Price candles from Hyperliquid with volume{funding ? ' and a funding strip on the same time axis' : ''}.
           {lines?.length ? ' The solid and dashed lines are this trade’s entry, stop and targets.' : ' Look at where price moved while funding was far from zero.'}
-          {context?.length ? ' Amber and dotted lines are where liquidations and resting stops sit; each label ends with its source.' : ''}
+          {context?.length ? ' Amber and dotted lines are where liquidations and resting stops sit; the list under the chart names each one.' : ''}
         </HowToRead>
       )}
     </div>
@@ -516,13 +521,11 @@ function chartHeight(o: Record<Overlay, boolean>, price?: number): string {
 }
 
 function Legend({
-  coin,
   tf,
   bar,
   prev,
   overlays,
 }: {
-  coin: string
   tf: Timeframe
   bar: ChartBar
   prev: ChartBar | null
@@ -530,44 +533,68 @@ function Legend({
 }) {
   const change = prev && prev.c > 0 ? (bar.c / prev.c - 1) * 100 : bar.o > 0 ? (bar.c / bar.o - 1) * 100 : 0
   const tone = change > 0 ? 'text-green-text' : change < 0 ? 'text-red-text' : 'text-text-secondary'
-  // Each value has a fixed width in tabular figures, so the row never re-wraps as the numbers change.
-  const cell = (label: string, value: string, cls = 'text-text-primary', ch = 8) => (
-    <span className="whitespace-nowrap">
-      <span className="text-text-secondary">{label} </span>
-      <span className={`inline-block ${cls}`} style={{ minWidth: `${ch}ch` }}>
-        {value}
-      </span>
-    </span>
+  // Its own strip above the candles. The cells keep their places while the numbers change, so moving the cursor never
+  // pushes the chart around.
+  const cell = (label: string, value: string, cls = 'text-text-primary') => (
+    <div className="min-w-0 sm:flex sm:gap-1.5">
+      <dt className="text-text-secondary">{label}</dt>
+      <dd className={`m-0 whitespace-nowrap sm:min-w-[9ch] ${cls}`}>{value}</dd>
+    </div>
   )
   return (
-    <div className="chart-legend absolute left-0 top-0 z-10 pointer-events-none px-2 pt-1.5 pb-1 flex flex-wrap gap-x-2 gap-y-0.5 text-xs tabular bg-panel/80" style={{ maxWidth: 'calc(100% - 72px)' }}>
-      <span className="text-text-secondary whitespace-nowrap">
-        {coin}-PERP · {TF_LABEL[tf]} · {fmtBarTime(bar.t, tf)} UTC
-      </span>
-      {cell('O', fmtPrice(bar.o))}
-      {cell('H', fmtPrice(bar.h))}
-      {cell('L', fmtPrice(bar.l))}
-      {cell('C', fmtPrice(bar.c), tone)}
-      {cell('Δ', fmtPct(change, { sign: true }), tone, 7)}
-      {overlays.vol && cell('Vol', fmtCompact(bar.v), undefined, 8)}
-      {overlays.funding && cell('Funding', bar.f == null ? '--' : `${fmtPct(fundingAprPct(bar.f), { decimals: 1, sign: true })} APR`, undefined, 11)}
-      {overlays.premium && cell('Premium', bar.p == null ? '--' : fmtBp(bar.p * 1e4), undefined, 8)}
+    <div className="chart-legend px-2 pt-1.5 pb-1 text-2xs leading-snug tabular">
+      <div className="text-text-secondary">{fmtBarTime(bar.t, tf)} UTC</div>
+      <dl className="m-0 mt-0.5 grid grid-cols-4 gap-x-2 gap-y-1 sm:flex sm:flex-wrap sm:gap-x-3">
+        {cell('Open', fmtPrice(bar.o))}
+        {cell('High', fmtPrice(bar.h))}
+        {cell('Low', fmtPrice(bar.l))}
+        {cell('Close', fmtPrice(bar.c), tone)}
+        {cell('Change', fmtPct(change, { sign: true }), tone)}
+        {overlays.vol && cell('Volume', fmtCompact(bar.v))}
+        {overlays.funding && cell('Funding', bar.f == null ? '--' : fmtPct(fundingAprPct(bar.f), { decimals: 1, sign: true }))}
+        {overlays.premium && cell('Premium', bar.p == null ? '--' : fmtBp(bar.p * 1e4))}
+      </dl>
     </div>
+  )
+}
+
+const SWATCH: Record<PriceLevel['kind'], string> = {
+  entry: 'border-dashed border-text-primary',
+  exit: 'border-dashed border-text-muted',
+  stop: 'border-solid border-red',
+  target: 'border-solid border-green',
+  tp: 'border-solid border-green',
+  liq: 'border-dashed border-amber',
+  stops: 'border-dotted border-text-secondary',
+}
+
+/** Every level drawn on the chart, highest price first, with its line, its name and how far it is from the last price. */
+function LevelList({ levels, last }: { levels: readonly PriceLevel[]; last: number }) {
+  if (!levels.length) return null
+  const rows = [...levels].sort((a, b) => b.price - a.price)
+  return (
+    <ul aria-label="Levels on the chart" className="m-0 list-none px-2 py-1.5 border-t border-border grid grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-x-6 gap-y-1 text-xs tabular">
+      {rows.map((l, i) => (
+        <li key={`${l.kind} ${l.price} ${i}`} className="flex items-center gap-2 min-w-0">
+          <span aria-hidden="true" className={`w-4 flex-shrink-0 border-t-2 ${SWATCH[l.kind]}`} />
+          <span className="min-w-0 break-words text-text-secondary">{l.label}</span>
+          <span className="ml-auto whitespace-nowrap text-text-primary">{fmtPrice(l.price)}</span>
+          {last > 0 && <span className="w-[7ch] text-right whitespace-nowrap text-text-secondary">{fmtPct((l.price / last - 1) * 100, { decimals: 1, sign: true })}</span>}
+        </li>
+      ))}
+    </ul>
   )
 }
 
 function Footnote({ first, hasMore, fundingFrom, overlays }: { first: number | null; hasMore: boolean; fundingFrom: number | null; overlays: Record<Overlay, boolean> }) {
   const date = (ms: number) => new Date(ms).toISOString().slice(0, 10)
   const parts: string[] = []
-  parts.push(first != null ? `Hyperliquid candles from ${date(first)}${hasMore ? ' · scroll left for more' : ' · full history'}` : 'Hyperliquid candles')
-  if (overlays.funding || overlays.premium) parts.push(fundingFrom != null ? `${overlays.funding ? 'funding' : 'premium'}${overlays.funding && overlays.premium ? ' and premium' : ''} from Hyperliquid fundingHistory, ${date(fundingFrom)} on (hourly, up to 1,500 hours back)` : 'funding loading')
-  // One line per part, each cut rather than wrapped, and always rendered: its height never changes with the data.
+  parts.push(first != null ? `Candles from ${date(first)}${hasMore ? ', drag left for more' : ', the full history'}` : 'Candles from Hyperliquid')
+  if (overlays.funding || overlays.premium) parts.push(fundingFrom != null ? `${overlays.funding && overlays.premium ? 'Funding and premium' : overlays.funding ? 'Funding' : 'Premium'} from ${date(fundingFrom)}` : 'Funding loading')
   return (
-    <div className="px-2 py-1.5 border-t border-border text-xs text-text-secondary flex flex-col md:flex-row gap-x-3 gap-y-0.5">
+    <div className="px-2 py-1.5 border-t border-border text-xs text-text-secondary flex flex-wrap gap-x-4 gap-y-0.5">
       {parts.map((p) => (
-        <span key={p} className="truncate">
-          {p}
-        </span>
+        <span key={p}>{p}</span>
       ))}
     </div>
   )

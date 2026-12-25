@@ -191,7 +191,7 @@ describe('errors', () => {
     expect(thesisErrorText(new ApiError('summary: too long', 400))).toBe('summary: too long')
     expect(thesisErrorText(new ApiError('boom', 500, 'some_new_code'))).toBe('boom')
     expect(thesisErrorText(new Error('offline'))).toBe('offline')
-    expect(thesisErrorText('x')).toBe('Request failed')
+    expect(thesisErrorText('x')).toBe('Something went wrong. Try again in a minute.')
   })
 })
 

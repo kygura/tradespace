@@ -7,6 +7,7 @@ import { api, errText, levelsApi, proprApi, signalsApi, thesisApi, type AccountM
 import { ThesisMark } from '../components/ThesisMark'
 import { CalibrationPanel, SetupTimingPanel, TrappedSidePanel } from '../components/TimingPanels'
 import { openMarks } from '../../lib/thesis'
+import { reasonText } from '../../lib/errors'
 import { useDesk } from '../../lib/desk'
 import { fundingAprPct, type Market } from '../../lib/hl'
 import { prefersReducedMotion } from '../../lib/ease'
@@ -54,7 +55,7 @@ const MARKET_TERMS: readonly Term[] = [
 ]
 
 export function Today() {
-  const { state, today, todayError, todayLoading, loadToday, writePlan, setTodaySettings } = useDesk()
+  const { state, stateError, stateRetrying, refresh, today, todayError, todayLoading, loadToday, writePlan, setTodaySettings } = useDesk()
   const navigate = useNavigate()
   const markets = useMarkets()
   const [extra, setExtra] = useState(loadCoins)
@@ -180,8 +181,8 @@ export function Today() {
         </span>
       ),
     },
-    { key: 'px', label: 'Price', priority: 1, align: 'right', sortValue: (m) => m.mark, render: (m) => <EasedNumber value={m.mark} /> },
-    { key: 'chg', label: '24 h', priority: 1, align: 'right', sortValue: (m) => m.changePct, render: (m) => <span className={signClass(m.changePct)}>{pct(m.changePct)}</span> },
+    { key: 'px', label: 'Price', priority: 1, align: 'right', sortValue: (m) => m.mark, render: (m) => <EasedNumber value={m.mark} />, list: 'end' },
+    { key: 'chg', label: '24 h', priority: 1, align: 'right', sortValue: (m) => m.changePct, render: (m) => <span className={signClass(m.changePct)}>{pct(m.changePct)}</span>, list: 'end' },
     { key: 'fh', label: 'Funding / h', priority: 3, align: 'right', sortValue: (m) => m.funding, render: (m) => <span className={signClass(m.funding)}>{pct(m.funding * 100, 4)}</span> },
     { key: 'fy', label: 'Funding / yr', priority: 2, align: 'right', sortValue: (m) => m.funding, render: (m) => <span className={signClass(m.funding)}>{pct(fundingAprPct(m.funding), 1)}</span> },
     { key: 'oi', label: 'Open interest', priority: 3, align: 'right', sortValue: (m) => m.oiUsd, render: (m) => usdCompact(m.oiUsd) },
@@ -211,7 +212,7 @@ export function Today() {
 
   const ideaCols: Column<IdeaRow>[] = [
     { key: 'coin', label: 'Coin', priority: 1, render: (x) => <span className="inline-flex items-center gap-1.5"><span className="font-medium text-text-primary">{x.idea.coin}</span><ThesisMark mark={marks.get(x.idea.coin.toUpperCase())} /></span> },
-    { key: 'side', label: 'Side', priority: 1, render: (x) => <Badge tone={x.idea.side === 'long' ? 'green' : 'red'}>{x.idea.side === 'long' ? '▲ Long' : '▼ Short'}</Badge> },
+    { key: 'side', label: 'Side', priority: 1, render: (x) => <Badge tone={x.idea.side === 'long' ? 'green' : 'red'}>{x.idea.side === 'long' ? '▲ Long' : '▼ Short'}</Badge>, list: 'head' },
     { key: 'setup', label: 'Setup', priority: 3, render: (x) => String(x.idea.setup).replace(/_/g, ' ') },
     {
       key: 'entry',
@@ -249,6 +250,7 @@ export function Today() {
     {
       key: 'gate',
       label: '',
+      list: 'line',
       priority: 1,
       align: 'right',
       render: (x) => (
@@ -272,7 +274,7 @@ export function Today() {
   const volLine = volatilityLine(runs, coin) ?? volatilityLine(runs, 'BTC')
 
   return (
-    <PageContainer className="py-3 flex flex-col gap-[var(--gutter)]">
+    <PageContainer title="Today" className="py-3 flex flex-col gap-[var(--gutter)]">
       {/* Regime strip */}
       <Panel>
         <div className="p-[var(--panel-pad)] flex flex-col gap-1.5">
@@ -291,8 +293,15 @@ export function Today() {
             {feedRegime?.stance?.text ??
               feedRegime?.headline ??
               state?.regime?.headline ??
-              (state?.regimeError ? `Regime not read yet (${state.regimeError}), so its caps aren’t applied.` : state ? 'Regime not read yet, so its caps aren’t applied.' : 'Reading the regime…')}
+              (state ? 'The regime hasn’t been read yet, so its caps aren’t applied.' : stateError ? `The regime couldn’t be read. ${stateRetrying ? 'Trying again in a few seconds.' : stateError}` : 'Reading the regime…')}
           </p>
+          {!state && stateError && (
+            <div>
+              <Button tier="ghost" onClick={() => void refresh()}>
+                Try again
+              </Button>
+            </div>
+          )}
           {feedRegime?.prop && <p className="m-0 text-sm text-text-muted max-w-[110ch]">{feedRegime.prop}</p>}
           {volLine && <p className="m-0 text-sm text-text-secondary max-w-[110ch]">Volatility: {volLine}</p>}
           {feedRegime && (
@@ -329,7 +338,7 @@ export function Today() {
             ) : markets.loading ? (
               <SkeletonRows rows={5} />
             ) : (
-              <ErrorBlock message={`Couldn’t read Hyperliquid: ${markets.error ?? 'no answer'}.`} onRetry={markets.refetch} />
+              <ErrorBlock message={markets.error ?? 'Hyperliquid isn’t answering right now.'} onRetry={markets.refetch} />
             )}
             {missing.length > 0 && <p className="m-0 px-[var(--panel-pad)] pt-2 text-xs text-text-secondary">Not listed on Hyperliquid right now: {missing.join(', ')}.</p>}
             <form onSubmit={addCoin} className="flex flex-wrap items-end gap-2 p-[var(--panel-pad)]">
@@ -365,9 +374,10 @@ export function Today() {
               <>
                 <PerpHeader coin={coin} market={markets.data?.find((m) => m.coin === coin) ?? null} />
                 {levelView && levelView.setups.length > 0 && (
-                  <div className="flex items-center gap-2 px-[var(--panel-pad)] py-1.5 border-b border-border overflow-x-auto">
+                  <div className="flex flex-wrap items-center gap-2 px-[var(--panel-pad)] py-1.5 border-b border-border">
                     <span className="label shrink-0">Setups</span>
                     <Segmented<string>
+                      className="seg--wrap"
                       label={`${coin} setups to draw`}
                       value={chartPick === 'levels' ? (shownSetup ?? '') : ''}
                       onChange={(id) => (setLevelSetup(id), setLogPick(null), setIdeaKey(null))}
@@ -390,17 +400,13 @@ export function Today() {
           </Button>
         </PanelHeader>
         <PanelBody>
-          {todayError && <ErrorBlock message={`Couldn’t read the scan feed: ${todayError}`} onRetry={() => loadToday(true)} />}
+          {todayError && <ErrorBlock message={`Couldn’t read the scan’s ideas. ${todayError}`} onRetry={() => loadToday(true)} />}
           {!today && !todayError ? (
             <SkeletonRows />
           ) : !latest ? (
             !todayError && (
               <EmptyBlock
-                label={
-                  today?.source === 'redis' || today?.source === 'feed'
-                    ? 'No scan ideas are in yet. The markets and charts above come straight from Hyperliquid and don’t need the scan. To fill this, give the scan’s GitHub Action the repository variable KV_REST_API_URL and the secret KV_REST_API_TOKEN.'
-                    : 'No scan ideas are in yet. The markets and charts above come straight from Hyperliquid and don’t need the scan. To fill this on this machine, run: bun run scan.'
-                }
+                label="No scan ideas yet. They show here after the next scan; the markets and charts above don’t need it."
               />
             )
           ) : (
@@ -408,7 +414,7 @@ export function Today() {
               <p className="m-0 px-[var(--panel-pad)] py-2 text-sm text-text-muted">
                 Last scan {ago(latest.generated_at)} ({when(latest.generated_at)}).{' '}
                 {ideas.length ? `${ideas.length} idea${ideas.length === 1 ? '' : 's'} in the last 24 hours.` : 'No idea cleared the filters in the last 24 hours.'}
-                {ex?.halted ? ` Auto-trader stopped: ${ex.halted}` : ''}
+                {ex?.halted ? ` Auto-trader stopped: ${reasonText(ex.halted, 'it couldn’t finish its checks.')}` : ''}
               </p>
               {ideas.length === 0 ? (
                 <EmptyBlock label="Nothing to trade from the radar right now. That’s a fine answer in the middle of a range." />
@@ -470,12 +476,15 @@ export function Today() {
   )
 }
 
+/** "liquidation_cascade" as words. */
+const words = (id: string) => id.replace(/_/g, ' ')
+
 const SIGNAL_COLS: Column<SignalRow>[] = [
-  { key: 'when', label: 'When', priority: 1, render: (x) => ago(x.ts) },
-  { key: 'coin', label: 'Coin', priority: 1, render: (x) => <span className="font-medium text-text-primary">{x.coin}</span> },
-  { key: 'sev', label: 'Severity', priority: 2, render: (x) => <Badge tone={x.severity === 'high' ? 'amber' : 'gray'}>{x.severity}</Badge> },
-  { key: 'kinds', label: 'Kinds', priority: 2, render: (x) => `${x.kinds.join(' + ')}${x.count > 1 ? ` · ${x.count}` : ''}` },
-  { key: 'text', label: 'Signal', priority: 1, render: (x) => `${x.text}${x.blocked ? ' (cooling down)' : ''}` },
+  { key: 'when', label: 'When', priority: 1, render: (x) => ago(x.ts), list: 'end' },
+  { key: 'coin', label: 'Coin', priority: 1, render: (x) => <span className="font-medium text-text-primary">{x.coin}</span>, list: 'head' },
+  { key: 'sev', label: 'Severity', priority: 2, render: (x) => <Badge tone={x.severity === 'high' ? 'amber' : 'gray'}>{x.severity}</Badge>, list: 'head' },
+  { key: 'kinds', label: 'Kinds', priority: 2, render: (x) => `${x.kinds.map(words).join(' + ')}${x.count > 1 ? ` · ${x.count}` : ''}` },
+  { key: 'text', label: 'Signal', priority: 1, render: (x) => `${x.text}${x.blocked ? ' (cooling down)' : ''}`, list: 'line' },
   { key: 'review', label: 'Reviewed', priority: 2, render: (x) => (x.reviewedAt ? `${x.verdict ? `${x.verdict} · ` : ''}${ago(x.reviewedAt)}` : <Badge tone="info">pending</Badge>) },
 ]
 
@@ -513,7 +522,7 @@ const share = (x: number | null) => (x == null ? '—' : `${Math.round(x * 100)}
 
 function verdictCols(label: string, touches: boolean): Column<VerdictGroup>[] {
   const cols: Column<VerdictGroup>[] = [
-    { key: 'group', label, priority: 1, render: (x) => <span className="font-medium text-text-primary">{x.group}</span> },
+    { key: 'group', label, priority: 1, render: (x) => <span className="font-medium text-text-primary">{words(x.group)}</span> },
     { key: 'n', label: 'n', priority: 1, align: 'right', render: (x) => (x.graded === x.n ? x.n : `${x.graded}/${x.n}`) },
     { key: 'hit', label: 'Hit 24h', priority: 1, align: 'right', render: (x) => share(h24(x).abs.hitRate) },
     {
@@ -592,7 +601,7 @@ function IdeaDetail({ x }: { x: IdeaRow }) {
           {p.rrAvg ? `, R:R ${fmt(p.rrAvg)}` : ''} · Propr {fmt(p.proprLeverage ?? p.leverage, 1)}x · {usd(p.riskUsd)} at risk ({fmt(p.riskPct)}%)
         </p>
       )}
-      {!x.preview?.auto && x.preview?.reasons?.length ? <p className="m-0 text-text-secondary">Auto-trader skips it: {x.preview.reasons.join(' · ')}</p> : null}
+      {!x.preview?.auto && x.preview?.reasons?.length ? <p className="m-0 text-text-secondary">Auto-trader skips it: {x.preview.reasons.map((r) => reasonText(r, 'a check couldn’t be read')).join(' · ')}</p> : null}
       <AskClaude key={x.key} x={x} />
     </div>
   )
@@ -730,7 +739,7 @@ function ProposalRow({ p, onChange }: { p: ProprProposal; onChange: () => void }
               : 'As proposed at the scan. Approving rebuilds it at the live price and runs every check again; if anything fails, nothing is sent.'}
         </p>
       )}
-      {p.status !== 'pending' && p.reasons.length > 0 && <p className="m-0 text-text-secondary">{p.reasons.join(' · ')}</p>}
+      {p.status !== 'pending' && p.reasons.length > 0 && <p className="m-0 text-text-secondary">{p.reasons.map((r) => reasonText(r, 'a check couldn’t be read')).join(' · ')}</p>}
       {p.status === 'pending' && (
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <Button tier="neutral" onClick={() => act('approve')} disabled={busy != null}>
@@ -817,9 +826,9 @@ function AccountModes({ modes, onChanged }: { modes: Record<string, AccountMode>
     <FoldPanel title="Account modes">
       <div className="p-[var(--panel-pad)] flex flex-col gap-3">
         <p className="m-0 text-sm text-text-muted max-w-[90ch]">
-          Each account has its own mode. Dry run sends nothing (the default). Ask me first queues each order under Orders to approve. Automatic sends it; only your signed-in session can switch an account to it, and orders still need the live switch on the server.
+          Each account has its own mode. Dry run sends nothing (the default). Ask me first queues each order under Orders to approve. Automatic sends it; only your signed-in session can switch an account to it, and orders still need live trading to be switched on for the desk.
         </p>
-        {!rows.length && <p className="m-0 text-sm text-text-muted">{accounts.data ? 'No account is listed on the desk.' : 'Loading the accounts…'}</p>}
+        {!rows.length && <p className="m-0 text-sm text-text-muted">{accounts.data ? 'No account is listed on the desk.' : (accounts.error ?? 'Loading the accounts…')}</p>}
         {rows.map((a) => (
           <label key={a.id} className="field">
             <span className="label">{a.label}</span>
@@ -895,8 +904,8 @@ function AutoSettings({ doc, onSaved }: { doc: TodayFeed['settings']; onSaved: (
     <FoldPanel title="Auto-trader settings">
       <div className="p-[var(--panel-pad)] flex flex-col gap-3">
         <p className="m-0 text-sm text-text-muted max-w-[90ch]">
-          These size the ladders above and the auto-trader’s next run on Propr. Going live stays a repo setting; pausing here can only stop it. Empty
-          fields use the repo’s defaults.
+          These size the ladders above and the auto-trader’s next run on Propr. Going live is set outside this page; pausing here can only stop it. Empty
+          fields use the defaults.
         </p>
         <div className="field-grid">
           {AS_NUM.map((f) => (
@@ -927,7 +936,7 @@ function AutoSettings({ doc, onSaved }: { doc: TodayFeed['settings']; onSaved: (
             {saving ? 'Saving…' : 'Save settings'}
           </Button>
           <span aria-live="polite" className={`text-sm ${status?.error ? 'text-red-text' : 'text-text-secondary'}`}>
-            {status?.text ?? (doc?.updatedAt ? `Saved ${ago(doc.updatedAt)}.` : 'Using the repo’s defaults.')}
+            {status?.text ?? (doc?.updatedAt ? `Saved ${ago(doc.updatedAt)}.` : 'Using the defaults.')}
           </span>
         </div>
       </div>

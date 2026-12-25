@@ -15,6 +15,6 @@
     "allowImportingTsExtensions": true,
     "jsx": "react-jsx"
   },
-  "include": ["web/src", "vite.config.ts"],
+  "include": ["web/src", "web/fixtures", "vite.config.ts", "vite.fixtures.config.ts"],
   "exclude": ["web/src/**/*.test.ts"]
 }

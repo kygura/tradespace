@@ -73,7 +73,7 @@ export function TradeRecord() {
   return (
     <Panel>
       <PanelHeader title="Trade record">
-        <Segmented<Taken> value={taken} onChange={setTaken} label="Which ideas" options={[{ value: 'real', label: label('real', 'Real') }, { value: 'paper', label: label('paper', 'Paper') }, { value: 'passed', label: label('passed', 'Passed') }]} />
+        <Segmented<Taken> className="seg--wrap" value={taken} onChange={setTaken} label="Which ideas" options={[{ value: 'real', label: label('real', 'Real') }, { value: 'paper', label: label('paper', 'Paper') }, { value: 'passed', label: label('passed', 'Passed') }]} />
       </PanelHeader>
       <PanelBody>
         {t && t.ideas > 0 && (

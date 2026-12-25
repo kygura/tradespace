@@ -249,6 +249,14 @@ body {
   /* CHANGED from Hyperion: pages scroll. overflow-x stays clipped so a
      wide table can never cause page-level horizontal scroll (§4.4). */
   overflow-x: hidden;
+  /* One very long word (a link, an id) breaks instead of widening its panel.
+     Tables opt out: DataTable needs their real width to know when to become a list. */
+  overflow-wrap: anywhere;
+}
+.dt,
+.btn,
+.label {
+  overflow-wrap: break-word;
 }
 
 * {
@@ -292,8 +300,10 @@ body {
 
 .panel-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 6px 12px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--color-border);
   background: var(--color-panel-header);
@@ -303,11 +313,23 @@ body {
 }
 
 .panel-title {
+  margin: 0;
+  min-width: 0;
   text-transform: var(--label-case);
   letter-spacing: calc(var(--label-tracking) + 0.02em);
   font-weight: var(--label-weight);
   font-size: 13px;
   color: var(--color-text-secondary);
+}
+
+/* What sits at the right of a panel's title. It drops under the title when the two don't fit on one line. */
+.panel-aside {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .panel-body {
@@ -380,6 +402,19 @@ textarea:focus {
   border: 1px solid var(--seg-border);
   border-radius: var(--seg-radius);
 }
+/* Too many choices for one row (chart panes, setups): the cells wrap instead of running off the side. */
+.seg--wrap {
+  flex-wrap: wrap;
+  flex-shrink: 1;
+  max-width: 100%;
+}
+.seg--wrap .seg-item {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+.seg--wrap .seg-item:not([aria-checked='true']) {
+  box-shadow: none;
+}
 .seg-item {
   --seg-h: var(--control-sm);
   height: calc(var(--seg-h) - 2 * var(--seg-pad) - 2px);
@@ -402,7 +437,20 @@ textarea:focus {
     color 400ms var(--ease-calm),
     background-color 400ms var(--ease-calm);
 }
-.seg--md .seg-item {
+.seg--md /* Too many choices for one row (chart panes, setups): the cells wrap instead of running off the side. */
+.seg--wrap {
+  flex-wrap: wrap;
+  flex-shrink: 1;
+  max-width: 100%;
+}
+.seg--wrap .seg-item {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+.seg--wrap .seg-item:not([aria-checked='true']) {
+  box-shadow: none;
+}
+.seg-item {
   --seg-h: var(--control-md);
 }
 .seg-item + .seg-item {
@@ -588,6 +636,10 @@ details[open] > summary .fold-mark::after {
 }
 
 .badge {
+  max-width: 100%;
+}
+.dt .badge,
+.dt .btn {
   white-space: nowrap;
 }
 
@@ -690,7 +742,23 @@ html {
   font-size: 15px;
 }
 :root[data-theme] .app-tab span:last-child {
-  font-size: 12px;
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+@media (min-width: 480px) {
+  :root[data-theme] .app-tab span:last-child {
+    font-size: 13px;
+  }
+}
+.page-title {
+  margin: 0;
+  padding: 2px 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--color-text-primary);
 }
 /* Desk keeps its own card look on top of the comfort scale. */
 :root[data-theme='desk'] {
@@ -705,4 +773,123 @@ html {
 }
 :root[data-theme='desk'] details:not([open]) > summary.panel-header {
   padding-bottom: 18px;
+}
+
+/* ── Tables that don't fit ────────────────────────────────────────────
+   DataTable swaps to these rows when its columns are wider than its panel: what the row is about and its main figures on
+   the first line, the rest under it with their names. */
+.row-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.row-list > li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 44px;
+  padding: 10px var(--panel-pad);
+  border-bottom: 1px solid var(--color-border-subtle);
+  font-size: var(--text-sm);
+}
+.row-list > li:last-child {
+  border-bottom: 0;
+}
+.row-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 12px;
+  min-width: 0;
+}
+.row-line > * {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  min-width: 0;
+}
+.row-line > .row-end {
+  margin-left: auto;
+  justify-content: flex-end;
+  text-align: right;
+  font-size: var(--text-md);
+}
+.row-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  margin: 0;
+  color: var(--color-text-muted);
+}
+.row-facts > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.row-facts > .row-wide {
+  flex-basis: 100%;
+}
+.row-facts dt {
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+}
+.row-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A sortable column's name: the header cell's own look, pressable. */
+.sort-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  white-space: nowrap;
+}
+.sort-btn:hover {
+  color: var(--color-text-primary);
+}
+
+@media (max-width: 480px) {
+  :root[data-theme] .seg--wrap .seg-item {
+    padding: 0 9px;
+  }
+}
+
+/* ── Fingers ──────────────────────────────────────────────────────────
+   On a touch screen everything you can press is at least 44 px tall. */
+@media (pointer: coarse) {
+  .link-btn,
+  .sort-btn,
+  .tap,
+  .app-topbar .app-wordmark {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--tap-min);
+  }
+  .link-btn {
+    min-width: 32px;
+  }
+  .seg-item {
+    min-height: var(--tap-min);
+  }
+  summary:not(.panel-header) {
+    padding-block: 11px;
+  }
+  label:has(> input[type='checkbox']) {
+    min-height: var(--tap-min);
+  }
+  input[type='checkbox'] {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+  }
 }

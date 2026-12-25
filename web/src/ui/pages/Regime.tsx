@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Badge, EmptyBlock, ErrorBlock, HowToRead, SkeletonRows, LeanBar, PageContainer, Panel, PanelBody, PanelHeader, type Term, type Tone } from '../components'
+import { Badge, DataTable, EmptyBlock, ErrorBlock, HowToRead, SkeletonRows, LeanBar, PageContainer, Panel, PanelBody, PanelHeader, type Column, type Term, type Tone } from '../components'
 import { errText, intel, type IntelFeed } from '../../lib/api'
 import { ago } from '../../lib/num'
 import type { RegimeThesis, Stance } from '../../../../src/intel/core/types.ts'
@@ -28,6 +28,13 @@ const TERMS: readonly Term[] = [
 
 const signed = (x: number) => `${x > 0 ? '+' : ''}${x}`
 
+const LEVEL_COLS: Column<RegimeThesis['key_levels'][number]>[] = [
+  { key: 'metric', label: 'Metric', priority: 1, render: (k) => k.metric },
+  { key: 'level', label: 'Level', priority: 1, render: (k) => k.level, list: 'end' },
+  { key: 'status', label: 'Status', priority: 1, render: (k) => k.status },
+  { key: 'meaning', label: 'Meaning', priority: 1, render: (k) => <span className="text-text-secondary">{k.meaning}</span>, list: 'line' },
+]
+
 export function Regime() {
   const [feed, setFeed] = useState<IntelFeed | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -41,7 +48,7 @@ export function Regime() {
   useEffect(load, [])
 
   return (
-    <PageContainer className="py-3 flex flex-col gap-[var(--gutter)]">
+    <PageContainer title="Regime" className="py-3 flex flex-col gap-[var(--gutter)]">
       <Panel>
         <PanelHeader title="Regime thesis">{feed?.thesis && <ThesisBadges t={feed.thesis} />}</PanelHeader>
         <PanelBody>
@@ -50,7 +57,7 @@ export function Regime() {
           ) : error ? (
             <ErrorBlock message={error} onRetry={load} />
           ) : feed ? (
-            <EmptyBlock label="No thesis yet. The intel workflow writes it (bun run intel seed, then bun run intel update)." />
+            <EmptyBlock label="No regime thesis yet. It’s written when the first intelligence arrives." />
           ) : (
             <SkeletonRows />
           )}
@@ -130,27 +137,8 @@ function ThesisView({ t }: { t: RegimeThesis }) {
         </ul>
       )}
       {t.key_levels.length > 0 && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="text-text-secondary">
-              <tr>
-                <th className="py-1 pr-3 font-normal">Metric</th>
-                <th className="py-1 pr-3 font-normal">Level</th>
-                <th className="py-1 pr-3 font-normal">Status</th>
-                <th className="py-1 font-normal">Meaning</th>
-              </tr>
-            </thead>
-            <tbody>
-              {t.key_levels.map((k, i) => (
-                <tr key={i} className="border-t border-border-subtle align-top">
-                  <td className="py-1.5 pr-3 text-text-primary">{k.metric}</td>
-                  <td className="py-1.5 pr-3 tabular-nums">{k.level}</td>
-                  <td className="py-1.5 pr-3">{k.status}</td>
-                  <td className="py-1.5 text-text-secondary">{k.meaning}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="-mx-[var(--panel-pad)] border-y border-border-subtle">
+          <DataTable columns={LEVEL_COLS} rows={t.key_levels} rowKey={(k) => `${k.metric} ${k.level}`} />
         </div>
       )}
       {t.scenarios.length > 0 && (

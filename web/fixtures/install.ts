@@ -1,0 +1,98 @@
+// Replaces fetch, localStorage and WebSocket before the app starts, so the page can't reach a server, keep anything or
+// place, cancel or close an order. Reads answer from data.ts; every write is refused.
+import { hyperliquid } from './hyperliquid'
+import { answer } from './data'
+import { SCENARIOS, type Scenario } from './scenario'
+
+const SLOW_MS = 3_000
+
+export function scenario(): Scenario {
+  const q = new URLSearchParams(location.search).get('data')
+  const kept = sessionStorage.getItem('fixtures.data')
+  const s = SCENARIOS.find((x) => x === (q ?? kept)) ?? 'ordinary'
+  sessionStorage.setItem('fixtures.data', s)
+  return s
+}
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** What a broken server really sends: driver text, setting names, commands. None of it may show on a page. */
+const RAW = [
+  'SQLITE_BUSY: database is locked at /srv/app/store.ts:118',
+  'Set KV_REST_API_URL and KV_REST_API_TOKEN, then run: bun run journal',
+  'fetch failed: connect ECONNREFUSED 10.0.0.7:6379',
+]
+
+function memoryStorage(): Storage {
+  const m = new Map<string, string>()
+  return {
+    get length() {
+      return m.size
+    },
+    clear: () => m.clear(),
+    getItem: (k) => m.get(k) ?? null,
+    key: (i) => [...m.keys()][i] ?? null,
+    removeItem: (k) => void m.delete(k),
+    setItem: (k, v) => void m.set(k, String(v)),
+  }
+}
+
+/** Connects to nothing and never sends a message. */
+class SilentSocket extends EventTarget {
+  static readonly CONNECTING = 0
+  static readonly OPEN = 1
+  static readonly CLOSING = 2
+  static readonly CLOSED = 3
+  readyState = 0
+  onopen: ((e: Event) => void) | null = null
+  onclose: ((e: Event) => void) | null = null
+  onmessage: ((e: Event) => void) | null = null
+  onerror: ((e: Event) => void) | null = null
+  constructor(readonly url: string) {
+    super()
+    setTimeout(() => {
+      if (this.readyState !== 0) return
+      this.readyState = 1
+      const e = new Event('open')
+      this.onopen?.(e)
+      this.dispatchEvent(e)
+    }, 0)
+  }
+  send() {}
+  close() {
+    this.readyState = 3
+  }
+}
+
+export function install() {
+  const s = scenario()
+  const theme = new URLSearchParams(location.search).get('theme')
+  const store = memoryStorage()
+  if (theme) store.setItem('tradespace.theme', theme)
+  Object.defineProperty(window, 'localStorage', { value: store, configurable: true })
+  window.WebSocket = SilentSocket as unknown as typeof WebSocket
+
+  let n = 0
+  let stateReads = 0
+  window.fetch = async (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href)
+    const method = (init?.method ?? 'GET').toUpperCase()
+    if (s === 'slow') await wait(SLOW_MS)
+    if (url.hostname === 'api.hyperliquid.xyz') {
+      if (url.pathname !== '/info') return json({ error: 'fixtures: only reads' }, 403)
+      if (s === 'failed') return new Response('upstream connect error', { status: 500 })
+      return json(hyperliquid(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>))
+    }
+    if (url.origin !== location.origin) return Promise.reject(new TypeError('fixtures: no network'))
+    if (url.pathname === '/api/session') return json({ authed: true, passwordRequired: true })
+    // Two posts only work something out and save nothing.
+    const reads = method === 'GET' || (method === 'POST' && (url.pathname === '/api/plans/check' || url.pathname === '/api/branches/calendar' || url.pathname === '/api/branches/chat' || url.pathname === '/api/branches/liquidity'))
+    if (!reads) return json({ error: 'This is a test copy with made-up data. Nothing is saved or sent.' }, 403)
+    if (s === 'failed') return json({ error: RAW[n++ % RAW.length] }, 500)
+    // One failed read of the desk's state, then a healthy server.
+    if (s === 'blip' && url.pathname === '/api/state' && stateReads++ < 1) return json({ error: RAW[0] }, 500)
+    const body = answer(url, s, init?.body ? (JSON.parse(String(init.body)) as unknown) : undefined)
+    return body === undefined ? json({ error: 'not found' }, 404) : json(body)
+  }
+}

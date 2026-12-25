@@ -8,6 +8,7 @@ import type { SetupEntry } from '../../../src/desk/setups.ts'
 import type { CasesView, CaseView } from '../../../src/desk/cases.ts'
 import type { ChartLevelsView } from '../../../src/desk/chart-levels.ts'
 import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, WeeklyReview } from './types'
+import { serverText } from './errors'
 import type { LedgerThesis, ReviseBody, ThesisListItem, ThesisMemory, ThesisRevision, ThesisSubject } from './thesis'
 
 export class ApiError extends Error {
@@ -37,10 +38,10 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
       body: opts.form ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined),
     })
   } catch {
-    throw new ApiError("Can't reach the desk's API. Check the connection and try again.", 0)
+    throw new ApiError(serverText(null, 0), 0)
   }
   if (r.status === 204) return undefined as T
-  // The function answers in plain text when it can't start (no APP_PASSWORD, no storage): keep its words.
+  // The function answers in plain text when it can't start.
   const raw = await r.text().catch(() => '')
   let body: { error?: string; code?: string } = {}
   try {
@@ -49,11 +50,24 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
     if (!r.ok && raw.length < 300 && !raw.trimStart().startsWith('<')) body = { error: raw.trim() }
   }
   if (r.status === 401 && path !== '/api/login') onSignedOut?.()
-  if (!r.ok) throw new ApiError(body.error || r.statusText || `Request failed (${r.status})`, r.status, typeof body.code === 'string' ? body.code : undefined)
+  if (!r.ok) {
+    const own = typeof body.error === 'string' ? body.error : ''
+    const text = serverText(own, r.status, isWrite(path, opts))
+    // The words that don't fit on a page are still worth having when looking for the cause.
+    if (own && own !== text) console.error(`${path} (${r.status}): ${own}`)
+    throw new ApiError(text, r.status, typeof body.code === 'string' ? body.code : undefined)
+  }
   return body as T
 }
 
-export const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Request failed')
+/** Posts that only work something out and save nothing. */
+const READ_POSTS = ['/api/plans/check', '/api/branches/']
+function isWrite(path: string, opts: { method?: string; body?: unknown; form?: FormData }): boolean {
+  const method = opts.method ?? (opts.body !== undefined || opts.form ? 'POST' : 'GET')
+  return method !== 'GET' && !READ_POSTS.some((p) => path.startsWith(p))
+}
+
+export { errText } from './errors'
 
 // ---- Plans (docs/calm-desk-spec.md §2): the only way an entry reaches the journal as planned or open. ----
 

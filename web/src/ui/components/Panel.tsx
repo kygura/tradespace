@@ -31,8 +31,8 @@ export function PanelHeader({
 }) {
   return (
     <div className={`panel-header ${className}`}>
-      <span className="panel-title">{title}</span>
-      {children && <div className="flex items-center gap-2">{children}</div>}
+      <h2 className="panel-title">{title}</h2>
+      {children && <div className="panel-aside">{children}</div>}
     </div>
   )
 }
@@ -46,10 +46,10 @@ export function FoldPanel({ title, children, defaultOpen = false, aside }: { tit
   return (
     <details className="panel" open={defaultOpen || undefined}>
       <summary className="panel-header">
-        <span className="panel-title">
+        <h2 className="panel-title">
           {title} <span aria-hidden="true" className="fold-mark text-text-secondary" />
-        </span>
-        {aside && <div className="flex items-center gap-2">{aside}</div>}
+        </h2>
+        {aside && <div className="panel-aside">{aside}</div>}
       </summary>
       {children}
     </details>

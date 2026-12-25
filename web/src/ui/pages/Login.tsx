@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 import { Button } from '../components/Button'
+import { usePageTitle } from '../components/PageContainer'
 import { ErrorBlock } from '../components/state'
-import { api, ApiError } from '../../lib/api'
+import { api, ApiError, errText } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
 
 // Ported from hypertrade (src/ui/pages/Login.tsx).
@@ -10,6 +11,7 @@ import { useDesk } from '../../lib/desk'
 // username field is there so password managers save and fill the entry.
 
 export function Login() {
+  usePageTitle('Sign in')
   const { signedIn } = useDesk()
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -24,7 +26,7 @@ export function Login() {
       await api('/api/login', { body: { password } })
       signedIn()
     } catch (err) {
-      setError(err instanceof ApiError && err.status === 401 ? 'Wrong password. Check it and try again.' : err instanceof Error ? err.message : 'Request failed')
+      setError(err instanceof ApiError && err.status === 401 ? 'Wrong password. Check it and try again.' : errText(err))
       inputRef.current?.focus()
       inputRef.current?.select()
     } finally {
@@ -36,10 +38,10 @@ export function Login() {
     <div className="flex items-center justify-center px-4" style={{ minHeight: '100dvh' }}>
       <form onSubmit={submit} className="panel w-full max-w-[320px]">
         <div className="p-4 flex flex-col gap-3">
-          <div className="app-wordmark flex items-center gap-1.5 text-lg uppercase font-semibold tracking-wider font-display">
+          <h1 className="app-wordmark m-0 flex items-center gap-1.5 text-lg uppercase font-semibold tracking-wider font-display">
             Tradespace
             <span className="app-wordmark-dot inline-block w-1.5 h-1.5 bg-accent" />
-          </div>
+          </h1>
 
           <input type="text" name="username" autoComplete="username" value="desk" readOnly hidden />
           <label className="flex flex-col gap-1">

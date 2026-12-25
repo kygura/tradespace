@@ -64,7 +64,7 @@ export function PerpHeader({ coin, market }: { coin: string; market: Market | nu
         </StatCell>
         <span className="ml-auto flex items-center gap-1.5 self-center">
           {atCap && <Badge tone="amber">At OI cap</Badge>}
-          <span className="src-tag src-tag--hl" title="metaAndAssetCtxs, predictedFundings and perpsAtOpenInterestCap from Hyperliquid’s public API">
+          <span className="src-tag src-tag--hl" title="Read from Hyperliquid’s public market data">
             Hyperliquid
           </span>
         </span>

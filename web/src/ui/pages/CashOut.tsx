@@ -3,6 +3,7 @@ import { Badge, Button, DataTable, EmptyBlock, ErrorBlock, Panel, PanelBody, Pan
 import { GapChart } from '../components/charts/GapChart'
 import { SaveButton } from './SaveButton'
 import { errText } from '../../lib/api'
+import { reasonText } from '../../lib/errors'
 import { fmt, pct, px, signClass, usd, usdCompact, usdSigned } from '../../lib/num'
 import { cashedPct, EXAMPLE, runLiquidity, toInput, type CashOutForm, type LiquidityResult, type LiquidityRun } from '../../lib/liquidity'
 
@@ -53,7 +54,7 @@ const LEVEL_COLUMNS: Column<Level>[] = [
 ]
 
 function RunDetail({ run, account }: { run: LiquidityRun; account: number }) {
-  if (run.error || !run.paper || !run.real || !run.gap) return <ErrorBlock message={run.error ?? 'This run has no result'} />
+  if (run.error || !run.paper || !run.real || !run.gap) return <ErrorBlock message={reasonText(run.error, 'This run has no result.')} />
   const { paper, real, gap, size } = run
   const causes: [string, number][] = [
     ['Days spent getting in and out', gap.timingUsd],
@@ -121,8 +122,8 @@ function RunDetail({ run, account }: { run: LiquidityRun; account: number }) {
             ).map(([label, a, b]) => (
               <tr key={label} className="border-t border-border">
                 <td className="py-1 text-text-secondary">{label}</td>
-                <td className="py-1 text-right">{a ?? '—'}</td>
-                <td className="py-1 text-right">{b ?? '—'}</td>
+                <td className="py-1 pl-3 text-right">{a ?? '—'}</td>
+                <td className="py-1 pl-3 text-right">{b ?? '—'}</td>
               </tr>
             ))}
           </tbody>
