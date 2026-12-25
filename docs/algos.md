@@ -59,7 +59,8 @@ finished run.
   public leverage table, without a key.
 - It is in no fan-out. A call that does not name it never touches it, and it cannot share a call with a real account.
 - Its account is always on auto and always enabled, in its own context only. `TRADING_ENABLED`, `PROPR_GUARD` and the
-  account modes on the server are not changed. `PROPR_KILL` and the desk's pause stop its entries too.
+  account modes on the server are not changed. `PROPR_KILL` and the desk's pause stop its entries too, and
+  with `PROPR_GUARD=live` the guard's entry limits (entries a day, cooldowns) apply to it. The guard itself never closes it.
 - Its writes sit under `paper:` in the store, so the desk's queue, logs, locks and journal do not see it.
 
 Fills are worked out on each read from one-minute bars since the last one:

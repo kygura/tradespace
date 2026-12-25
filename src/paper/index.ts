@@ -1,12 +1,11 @@
 // The paper account (`paper`, desk id propr-paper): a tool call that names it runs the same code as one on a real Propr
 // account, in a context of its own. That context holds one account, a stand-in for Propr (src/paper/venue.ts), a store
-// whose writes all sit under `paper:` (src/paper/kv.ts), no real key, and orders on. The server's TRADING_ENABLED,
-// PROPR_GUARD and account modes are neither used for sending nor changed; the kill switch and the desk's pause still stop
-// new entries. A call that does not name it never sees it, and it is in no fan-out.
+// whose writes all sit under `paper:` (src/paper/kv.ts), no real key, and orders on. The server's TRADING_ENABLED
+// and account modes are neither used nor changed. The kill switch, the desk's pause and, with PROPR_GUARD=live, the guard's
+// entry limits hold here as they do on a real account. A call that does not name it never sees it, and it is in no fan-out.
 import type { TradeCtx } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
-import { discoverPropr, deskIdOf } from "../desk/propr-accounts.ts";
-import { proprReader } from "../desk/propr-accounts.ts";
+import { deskIdOf, discoverPropr, proprReader } from "../desk/propr-accounts.ts";
 import { uPnl } from "./book.ts";
 import { paperKv } from "./kv.ts";
 import { PAPER_ACCOUNT, paperVenue, type PaperVenue } from "./venue.ts";
