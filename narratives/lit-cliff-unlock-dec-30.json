@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "LIT trades under 1.80 (the 4h range low) at any point before Dec 31 2026 as the one-year team and investor lockup ends",
   "expectedBy": "2026-12-31",
-  "odds": 0.06,
+  "odds": 0.05,
   "assets": [
     {
       "symbol": "LIT",
@@ -189,6 +189,11 @@
       "at": "2026-12-24T12:02:00Z",
       "odds": 0.06,
       "note": "12:00Z radar wake (range_break): LIT closed the 11Z bar at 2.483 over the 24h high 2.4368; mark 2.490 (HL), 38% over the 1.80 line with 7 days left. Funding +11% APR, level with Binance, Bybit and OKX, and HL OI +0.6% over 24h: no unlock hedging. HL 24h volume only $13M. No new Lighter unlock schedule or buyback news found. Odds 0.08 to 0.06."
+    },
+    {
+      "at": "2026-12-25T00:40:00Z",
+      "note": "00:35Z radar wake (move_2sigma, range_break): LIT closed the Dec 24 23Z bar at 2.5862 over the 24h high 2.5475; mark 2.624 (HL), 46% over the 1.80 line with 6 days left. Funding +11% APR at baseline and HL OI -2.5% over 24h: no unlock hedging. HL 24h volume about $15M. No new Lighter unlock schedule or buyback news found. Odds 0.06 to 0.05.",
+      "odds": 0.05
     }
   ]
 }

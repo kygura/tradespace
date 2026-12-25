@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "The Export Controls Modernization Act becomes law, signed or without a signature, by Jan 2 2027",
   "expectedBy": "2027-01-02",
-  "odds": 0.32,
+  "odds": 0.75,
   "assets": [
     {
       "symbol": "NVDA",
@@ -24,7 +24,7 @@
     "The Senate cancels its holiday pro forma sessions, which would reopen a pocket veto",
     "NVDA perp gaps 2% or more against XYZ100 on a bill headline"
   ],
-  "nearing": false,
+  "nearing": true,
   "history": [
     {
       "at": "2026-12-23T21:50:00Z",
@@ -40,6 +40,11 @@
       "at": "2026-12-24T11:02:00Z",
       "odds": 0.32,
       "note": "11:00Z radar wake (XYZ100 funding_extreme): Polymarket veto 67.5% ($40K volume, thin), down from 75.5%, so the complement rises to about 0.32. No signature or veto found in reports through Dec 23. XYZ100 27,916 and NVDA 140.3 (HL xyz), little changed since 03:30Z. No tell has fired."
+    },
+    {
+      "at": "2026-12-25T00:40:00Z",
+      "note": "00:35Z radar wake (NVDA funding_extreme): two tells fired. Trump told NBC News (Dec 24, 17:38Z, updated Dec 25 00:25Z) \"I'm not going to do a veto\" and that he will sign \"soon, as it gets sent to me\"; Reuters carries the same (23:52Z). Polymarket veto fell from 67.5% to 5.5% ($96K volume). Its signing-date market (thin) puts about 70% on a signature by Dec 31, and the bill was not reported as sent to him yet, so the date is the open risk. NVDA 140.6 (HL xyz), about 1.4% under the 142.58 close of the hour before the interview; NBC says Nvidia closed slightly higher while other chip names fell. Odds 0.32 to 0.75.",
+      "odds": 0.75
     }
   ]
 }

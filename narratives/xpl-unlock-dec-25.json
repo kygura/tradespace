@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "XPL trades under 0.0220 (the Dec 22 low on Hyperliquid) at any point before Dec 29 2026 as about 227.8M XPL unlocks on Dec 25",
   "expectedBy": "2026-12-28",
-  "odds": 0.1,
+  "odds": 0.07,
   "assets": [
     {
       "symbol": "XPL",
@@ -39,6 +39,11 @@
       "at": "2026-12-24T09:16:00Z",
       "odds": 0.1,
       "note": "09:10Z radar wake (range_break): XPL closed the 08Z bar at 0.02544 over the 24h high 0.025355; mark 0.02555 (HL), 16% over the 0.0220 line. Funding +11% APR at baseline and HL OI -0.3% over 24h: no hedging tell a day before the unlock. HL 24h volume only $2.7M. Size still 227.78M at Tokenomist, pending verification. Odds 0.12 to 0.10."
+    },
+    {
+      "at": "2026-12-25T00:40:00Z",
+      "note": "00:35Z radar wake, unlock day: XPL 0.02614 (HL), 19% over the 0.0220 line, Dec 24 close 0.026068. Funding +11% APR at baseline and HL OI -2.1% over 24h: no hedging tell. Size still disputed: DefiLlama (via search) lists 88.89M for Dec 25, Tokenomist 227.78M. HL 24h volume under $1M. Odds 0.10 to 0.07.",
+      "odds": 0.07
     }
   ]
 }
