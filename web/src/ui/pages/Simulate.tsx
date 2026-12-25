@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { Badge, Button, DataTable, EmptyBlock, ErrorBlock, PageContainer, Panel, PanelBody, PanelHeader, SectionTabs, Segmented, SkeletonRows, StatCell, type Column } from '../components'
 import { BranchCalendar } from './BranchCalendar'
+import { CashOut } from './CashOut'
+import { SaveButton } from './SaveButton'
 import { DrawdownChart } from '../components/charts/DrawdownChart'
 import { PathChart } from '../components/charts/PathChart'
 import { ProjectionChart } from '../components/charts/ProjectionChart'
 import { ApiError, errText } from '../../lib/api'
 import { fmt, pct, signClass, usd } from '../../lib/num'
-import { EXAMPLES, legsText, loadThread, moveRows, pathsOf, returnPct, saveBranch, simChat, storeThread, type ChatTurn, type SimBranch, type SimRun } from '../../lib/sim'
+import { EXAMPLES, legsText, loadThread, moveRows, pathsOf, returnPct, simChat, storeThread, type ChatTurn, type SimBranch, type SimRun } from '../../lib/sim'
 
 // Simulate: he describes a portfolio idea in words, Claude turns it into 1-4 branches, the engine replays them on daily
 // candles (src/branches/chat.ts). Each answer carries its runs: the paths side by side, then one path in full (curve
@@ -29,31 +31,6 @@ const COLUMNS: Column<SimBranch & { letter: string }>[] = [
   { key: 'ldd', label: 'Longest DD', priority: 3, align: 'right', render: (b) => (b.result ? `${b.result.stats.longestDrawdownDays}d` : '—') },
   { key: 'btc', label: 'vs BTC', priority: 3, align: 'right', render: (b) => (b.result ? <span className={signClass(b.result.stats.vsBtcPct)}>{pct1(b.result.stats.vsBtcPct)}</span> : '—') },
 ]
-
-function SaveButton({ branch }: { branch: SimBranch }) {
-  const [state, setState] = useState<'idle' | 'saving' | 'saved' | string>('idle')
-  if (state === 'saved') return <span className="text-xs text-text-secondary">Saved to branches</span>
-  return (
-    <span className="flex items-center gap-2">
-      <Button
-        tier="ghost"
-        disabled={state === 'saving'}
-        onClick={async () => {
-          setState('saving')
-          try {
-            await saveBranch(branch.name, branch.config)
-            setState('saved')
-          } catch (e) {
-            setState(errText(e))
-          }
-        }}
-      >
-        {state === 'saving' ? 'Saving…' : 'Save as branch'}
-      </Button>
-      {state !== 'idle' && state !== 'saving' && <span className="text-xs text-red-text">{state}</span>}
-    </span>
-  )
-}
 
 function BranchDetail({ branch }: { branch: SimBranch }) {
   const r = branch.result
@@ -228,9 +205,11 @@ function RunCard({ run }: { run: SimRun }) {
 const TABS = [
   { to: '/simulate', label: 'Chat', match: (p: string) => p === '/simulate' || p === '/simulate/' },
   { to: '/simulate/calendar', label: 'Calendar', short: 'Cal' },
+  { to: '/simulate/cashout', label: 'Cash out', short: 'Cash' },
 ]
 
-/** Simulate has two tabs: the chat, and the calendar of one branch replayed Jan 2025 to Dec 2026. */
+/** Simulate has three tabs: the chat, the calendar of one branch replayed Jan 2025 to Dec 2026, and one perp trade's
+ * paper gain against what the volume would have let him cash out. */
 export function Simulate() {
   const { tab } = useParams()
   if (tab === 'calendar') {
@@ -238,6 +217,14 @@ export function Simulate() {
       <PageContainer className="pb-3 flex flex-col gap-[var(--gutter)]">
         <SectionTabs label="simulate" tabs={TABS} />
         <BranchCalendar />
+      </PageContainer>
+    )
+  }
+  if (tab === 'cashout') {
+    return (
+      <PageContainer className="pb-3 flex flex-col gap-[var(--gutter)]">
+        <SectionTabs label="simulate" tabs={TABS} />
+        <CashOut />
       </PageContainer>
     )
   }

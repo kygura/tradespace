@@ -6,6 +6,7 @@ export interface DailyClose {
   c: number;
   l?: number; // intraday low/high, only used for perp liquidation checks
   h?: number;
+  v?: number; // volume that day in coins; only the cash-out runs (liquidity.ts) read it
 }
 
 export interface EquityPoint {

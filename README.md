@@ -524,7 +524,7 @@ replay the same branch from every week of its history to show how much the start
   kept; a start earlier than what is kept refetches that coin's whole range; a store that fails falls back to fetching.
   One request reads each coin from the store once, however many paths it runs.
 - **Storage**: the desk's own store (SQLite on the server, `data/` locally): `branches` for the list, `branch-result-<id>`
-  for each branch's last run, `candles:1d:<COIN>` for each coin's completed daily bars (`[ts, close, low, high]`).
+  for each branch's last run, `candles:1d:<COIN>` for each coin's completed daily bars (`[ts, close, low, high, volume]`).
   Editing a branch's config drops its last run. Candles take about 120 KB per coin with
   history back to 2017 (25 KB for a coin listed in 2024): one read per coin per question, at most one write per coin per
   day.
@@ -542,6 +542,27 @@ replay the same branch from every week of its history to show how much the start
   `POST /api/branches/chat` `{ messages: [{ role, text, paths? }] }` → `{ reply, runs }`; at most 4 tool rounds per
   question; 503 without `ANTHROPIC_API_KEY`, 502 when the Claude call fails. Model: `RESEARCH_MODEL`, as research.
   Nothing is saved unless he presses SAVE AS BRANCH on a path. The thread lives in his browser only.
+- **Cash out** (`src/branches/liquidity.ts`, the **Cash out** tab of Simulate): one long perp trade at several position
+  sizes and leverages, each run valued twice. *On paper* is the branch engine's number: in at the start day's close,
+  marked at the last close, no costs. *Cashed out* sends every fill through the day's volume:
+  - Entry: at most `sharePct` of each day's volume, at the day's average price ((high + low + close) / 3), until full.
+  - Exit: the same limit, planned backwards from the last day, so its first day is when selling had to start.
+  - Slippage: `slippageX` x daily volatility (30 days) x sqrt(share of the day's volume). An estimate, and fresh each
+    day, so a long exit is understated. Fees: the venue's taker rate. Funding: Hyperliquid's real history, by day.
+  - Isolated margin, liquidated on the day's low at the venue's maintenance margin (Hyperliquid: half the initial margin
+    at the coin's top leverage). The gap between the two numbers is split into time, slippage, funding, fees and what could not be sold.
+  - Venue: Hyperliquid up to its leverage cap for the coin; above it (or when it doesn't list the coin) Bitget's perp,
+    with its own price and volume. Binance's perp is far larger, but its futures API refuses US servers, so it is not read.
+  - Leverage limits are the venue's own tiers by position size, as they are today (Bitget: `query-position-lever`). A run
+    over its tier, or that ends larger than the venue's whole open interest, is struck through: nobody could hold it.
+    Only today's tiers and open interest are known, so a run that ends in the past has no open-interest check.
+  - Each run reports the account's max drawdown and every price fall of 20% or more with the profit it took back.
+    `levels` repeats each size at 1, 2, 3, 4, 5, 10 and 20x (as far as a venue goes) with profit, drawdown, the fall that
+    liquidates it and `survivalPct`: the share of the window's days it could have been opened on and held to the end.
+  - `sizeIs` says what a size means: `margin` (a branch's weight: $100k at 3x holds $300k) or `notional`.
+  - `POST /api/branches/liquidity` `{ coin, accountUsd, positionsUsd, leverages, sizeIs?, startDate, endDate?, sharePct,
+    slippageX? }`. Nothing is saved except candles and `funding:1d:<COIN>` (completed days). 422 when no venue has the
+    coin on the start date.
 
 Different from hypertrade by design: the candle cache keeps completed daily bars per coin in the desk's own store, filled
 when a run asks for them, instead of hypertrade's Postgres candle tables (every timeframe, kept warm by a cron backfill).

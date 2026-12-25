@@ -1047,6 +1047,17 @@ describe("cachedCandles", () => {
     expect(nextDay.candles.kPEPE!.at(-1)!.ts).toBe(Date.parse("2024-01-02"));
   });
 
+  test("volume is kept with each day, scaled like the price; an entry from before volume is refetched", async () => {
+    const { store, kv } = counting();
+    await kv.set(candleKey("kPEPE"), { v: 1, from: start - DAY, bars: [[start, 1, 1, 1]] });
+    const first = (await cachedCandles(store, markets([]))(cfg(["kPEPE"]), day1)).candles.kPEPE!;
+    expect(first.length).toBeGreaterThan(700);
+    expect(first[0]!.v).toBe(0.009); // Binance's 9 PEPE = 0.009 kPEPE
+    const again = (await cachedCandles(store, markets([]))(cfg(["kPEPE"]), day1)).candles.kPEPE!;
+    expect(again[0]!.v).toBe(0.009);
+    expect(again.at(-1)!.v).toBeUndefined(); // the fake Hyperliquid sends none
+  });
+
   test("a start before what is kept refetches the whole range", async () => {
     const { store, kv } = counting();
     await cachedCandles(store, markets([]))(cfg(["BTC"], "2023-01-01"), day1);
