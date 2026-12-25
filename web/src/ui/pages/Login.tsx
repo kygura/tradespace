@@ -38,9 +38,8 @@ export function Login() {
     <div className="flex items-center justify-center px-4" style={{ minHeight: '100dvh' }}>
       <form onSubmit={submit} className="panel w-full max-w-[320px]">
         <div className="p-4 flex flex-col gap-3">
-          <h1 className="app-wordmark m-0 flex items-center gap-1.5 text-lg uppercase font-semibold tracking-wider font-display">
+          <h1 className="page-title">
             Tradespace
-            <span className="app-wordmark-dot inline-block w-1.5 h-1.5 bg-accent" />
           </h1>
 
           <input type="text" name="username" autoComplete="username" value="desk" readOnly hidden />
@@ -67,7 +66,7 @@ export function Login() {
             </div>
           )}
 
-          <Button tier="neutral" type="submit" disabled={submitting} className="w-full" style={{ height: 'var(--control-lg)' }}>
+          <Button tier="primary" type="submit" disabled={submitting} className="w-full">
             <span className={submitting ? 'busy-label' : undefined}>{submitting ? 'Signing in…' : 'Sign in'}</span>
           </Button>
         </div>

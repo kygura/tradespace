@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Badge, Button, DataTable, EmptyBlock, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, type Column, type Term } from '../components'
+import { Tag, Button, DataTable, EmptyBlock, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, PressButton, type Column, type Term } from '../components'
 import { LazyMount } from '../components/LazyMount'
 import { MarketChart, type PriceLevel } from '../components/charts/MarketChart'
 import { CooldownNotice } from '../components/plan/CooldownNotice'
@@ -13,6 +13,7 @@ import { TradeRecord } from '../components/TradeRecord'
 import { VerdictCallsPanel } from '../components/TimingPanels'
 import { api, errText } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
+import { say } from '../../lib/said'
 import { useMids, useStoredTf } from '../../lib/hooks'
 import { fmt, pct, px, rMult, signClass, usdSigned, when } from '../../lib/num'
 import { openPnlUsd } from '../../lib/position'
@@ -25,7 +26,7 @@ import type { DeskState, Row } from '../../lib/types'
 const tradeLine = (r: Row) =>
   `${px(r.entry)} → stop ${px(r.stop)} · target ${px(r.target)} · ${fmt(r.risk_pct)}% risk · ${r.planned_rr != null ? 'R:R ' + fmt(r.planned_rr) : 'no R:R'}${r.leverage ? ' · ' + fmt(r.leverage, 1) + 'x' : ''}`
 
-const SideBadge = ({ side }: { side: 'long' | 'short' }) => <Badge tone={side === 'long' ? 'green' : 'red'}>{side === 'long' ? '▲ Long' : '▼ Short'}</Badge>
+const SideBadge = ({ side }: { side: 'long' | 'short' }) => <Tag tone={side === 'long' ? 'green' : 'red'}>{side === 'long' ? '▲ Long' : '▼ Short'}</Tag>
 
 export function Journal({ state }: { state: DeskState }) {
   const now = useMinuteNow()
@@ -121,14 +122,14 @@ function TradeCard({ r, mid, name }: { r: Row; mid: number | null; name: string 
 
   return (
     <article className="border border-border rounded-panel overflow-hidden flex flex-col min-w-0 bg-panel">
-      <div className="p-3 flex flex-col gap-1.5">
+      <div className="p-[var(--panel-pad)] flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-md font-medium text-text-primary">
+          <span className="text-base font-medium text-text-primary">
             {name} · {r.pair}
           </span>
           <SideBadge side={r.side} />
-          <Badge tone="gray">{r.status === 'planned' ? 'Placed, not filled' : r.source === 'propr' ? 'From Propr' : 'Open'}</Badge>
-          {r.gate?.override && <Badge tone="red">✕ Against the gate</Badge>}
+          <Tag tone="gray">{r.status === 'planned' ? 'Placed, not filled' : r.source === 'propr' ? 'From Propr' : 'Open'}</Tag>
+          {r.gate?.override && <Tag tone="red">✕ Against the gate</Tag>}
         </div>
         <div className="text-sm tabular text-text-primary">{tradeLine(r)}</div>
         <div className="text-xs text-text-secondary">
@@ -136,7 +137,7 @@ function TradeCard({ r, mid, name }: { r: Row; mid: number | null; name: string 
           {r.note && !noting ? ` · ${r.note}` : ''}
         </div>
         {r.status === 'open' && (
-          <div className="flex flex-col gap-1.5 pt-1">
+          <div className="flex flex-col gap-2 pt-1">
             <PositionBar side={r.side} entry={r.entry} stop={r.stop} target={r.target} mid={mid} />
             <div className="flex flex-wrap items-baseline gap-3 text-xs text-text-secondary tabular">
               {mid != null && <span>Mid {px(mid)}</span>}
@@ -153,14 +154,14 @@ function TradeCard({ r, mid, name }: { r: Row; mid: number | null; name: string 
         </div>
       </LazyMount>
 
-      <div className="p-3 border-t border-border flex flex-col gap-2">
+      <div className="p-[var(--panel-pad)] border-t border-border flex flex-col gap-2">
         <div className="flex flex-wrap items-end gap-2">
           {r.status === 'planned' ? (
             <>
-              <Button tier="neutral" disabled={busy} onClick={() => void act(`/api/trades/${r.id}/fill`, {})}>
+              <Button tier="plain" disabled={busy} onClick={() => void act(`/api/trades/${r.id}/fill`, {})}>
                 Filled
               </Button>
-              <Button tier="ghost" disabled={busy} onClick={() => void act(`/api/trades/${r.id}/cancel`, {})}>
+              <Button tier="plain" disabled={busy} onClick={() => void act(`/api/trades/${r.id}/cancel`, {})}>
                 Cancel
               </Button>
             </>
@@ -176,15 +177,15 @@ function TradeCard({ r, mid, name }: { r: Row; mid: number | null; name: string 
                 <span className="label">or result $</span>
                 <input value={resultUsd} onChange={(e) => setResultUsd(e.target.value)} inputMode="decimal" placeholder="-120" />
               </label>
-              <Button tier="neutral" disabled={busy || (!exit.trim() && !resultUsd.trim())} onClick={() => void act(`/api/trades/${r.id}/close`, { exit: exit.trim(), result_usd: resultUsd.trim() })}>
+              <Button tier="plain" disabled={busy || (!exit.trim() && !resultUsd.trim())} onClick={() => void act(`/api/trades/${r.id}/close`, { exit: exit.trim(), result_usd: resultUsd.trim() })}>
                 Close
               </Button>
-              <Button tier="ghost" disabled={busy} onClick={() => void act(`/api/trades/${r.id}/cancel`, {})}>
+              <Button tier="plain" disabled={busy} onClick={() => void act(`/api/trades/${r.id}/cancel`, {})}>
                 Didn’t fill
               </Button>
             </>
           )}
-          <Button tier="ghost" disabled={busy} onClick={() => (setNote(r.note), setNoting((v) => !v))}>
+          <Button tier="plain" disabled={busy} onClick={() => (setNote(r.note), setNoting((v) => !v))}>
             {noting ? 'Close note' : r.note ? 'Edit note' : 'Add note'}
           </Button>
         </div>
@@ -194,7 +195,7 @@ function TradeCard({ r, mid, name }: { r: Row; mid: number | null; name: string 
               <span className="label">Note (prices and risk stay as the plan set them)</span>
               <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} />
             </label>
-            <Button tier="neutral" disabled={busy} onClick={async () => (await act(`/api/trades/${r.id}/edit`, { note })) && setNoting(false)}>
+            <Button tier="plain" disabled={busy} onClick={async () => (await act(`/api/trades/${r.id}/edit`, { note })) && setNoting(false)}>
               Save note
             </Button>
           </div>
@@ -231,7 +232,7 @@ function Closed({ state }: { state: DeskState }) {
       render: (r) =>
         r.flags.length ? (
           <span title={r.flags.join(' · ')}>
-            <Badge tone="red">✕ {r.flags.length} broken</Badge>
+            <Tag tone="red">✕ {r.flags.length} broken</Tag>
           </span>
         ) : (
           <span className="text-text-secondary">—</span>
@@ -262,17 +263,12 @@ function Closed({ state }: { state: DeskState }) {
 // ---------- gate log ----------
 
 function GateLog({ state }: { state: DeskState }) {
-  const { setState } = useDesk()
+  const { setState, refresh } = useDesk()
   const a = state.stats.all
   const list = useMemo(() => state.rows.filter((r) => r.status === 'blocked' || r.gate?.override).slice(0, 30), [state.rows])
-  const [error, setError] = useState<string | null>(null)
   const remove = async (id: string) => {
-    setError(null)
-    try {
-      setState((await api<{ state: DeskState }>(`/api/trades/${id}`, { method: 'DELETE' })).state)
-    } catch (e) {
-      setError(`Not removed: ${errText(e)}`)
-    }
+    setState((await api<{ state: DeskState }>(`/api/trades/${id}`, { method: 'DELETE' })).state)
+    say('Removed from the gate log')
   }
   return (
     <Panel>
@@ -281,20 +277,15 @@ function GateLog({ state }: { state: DeskState }) {
         <p className="m-0 px-[var(--panel-pad)] py-2 text-sm text-text-muted">
           This week: {a.blocked_week} blocked, {a.override_week} entered against the gate.
         </p>
-        {error && (
-          <p role="alert" className="m-0 px-[var(--panel-pad)] pb-2 text-sm text-red-text">
-            {error}
-          </p>
-        )}
         {list.length === 0 ? (
           <EmptyBlock label="Nothing blocked yet." />
         ) : (
           <ul className="m-0 p-0 list-none">
             {list.map((r) => (
-              <li key={r.id} className="px-[var(--panel-pad)] py-2.5 border-t border-border-subtle flex flex-col gap-1">
+              <li key={r.id} className="px-[var(--panel-pad)] py-3 border-t border-border-subtle flex flex-col gap-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone="red">{r.status === 'blocked' ? '✕ Blocked' : '✕ Entered anyway'}</Badge>
-                  <span className="text-md text-text-primary">
+                  <Tag tone="red">{r.status === 'blocked' ? '✕ Blocked' : '✕ Entered anyway'}</Tag>
+                  <span className="text-base text-text-primary">
                     {acctName(r, state)} · {r.pair} {r.side}
                   </span>
                   <span className="text-xs text-text-secondary">{when(r.opened)}</span>
@@ -302,9 +293,17 @@ function GateLog({ state }: { state: DeskState }) {
                 <div className="text-sm tabular text-text-muted">{tradeLine(r)}</div>
                 {(r.gate?.reasons ?? []).length > 0 && <p className="m-0 text-sm text-red-text">{r.gate!.reasons.join(' · ')}</p>}
                 <div>
-                  <button type="button" className="link-btn text-sm" onClick={() => void remove(r.id)}>
+                  <PressButton
+                    tier="danger"
+                    waiting="Removing…"
+                    failed="Not removed"
+                    recheck={refresh}
+                    confirm={{ ask: 'Remove it from the log for good?', go: 'Remove entry' }}
+                    aria-label={`Remove the ${r.pair} ${r.side} entry`}
+                    onPress={() => remove(r.id)}
+                  >
                     Remove
-                  </button>
+                  </PressButton>
                 </div>
               </li>
             ))}

@@ -1,11 +1,7 @@
-// Ported from hypertrade (src/ui/components/Segmented.tsx).
 import { useRef, type KeyboardEvent, type ReactNode } from 'react'
 
-// Segmented — one-of-N toggle (timeframes, enums, on/off, theme). A
-// radiogroup with roving focus: Tab lands on the checked segment, arrow keys
-// move and select, like native radios. Looks come entirely from .seg /
-// .seg-item and the --seg-* tokens (index.css), so each theme restyles it
-// without touching this file.
+// Segmented: one of a few (timeframes, on or off, the look). A radio group with roving focus: Tab lands on the checked
+// one, arrow keys move and pick, like native radios.
 
 export interface SegmentOption<T extends string | number | boolean> {
   value: T
@@ -24,7 +20,6 @@ export interface SegmentedProps<T extends string | number | boolean> {
   onChange: (value: T) => void
   /** Accessible name for the group. */
   label: string
-  size?: 'sm' | 'md'
   disabled?: boolean
   id?: string
   className?: string
@@ -35,7 +30,6 @@ export function Segmented<T extends string | number | boolean>({
   value,
   onChange,
   label,
-  size = 'sm',
   disabled = false,
   id,
   className = '',
@@ -62,7 +56,7 @@ export function Segmented<T extends string | number | boolean>({
       aria-label={label}
       aria-disabled={disabled || undefined}
       onKeyDown={disabled ? undefined : onKeyDown}
-      className={`seg seg--${size} ${className}`}
+      className={`seg ${className}`}
     >
       {options.map((o, i) => {
         const checked = i === checkedIdx

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Badge, Button, DataTable, EmptyBlock, FoldPanel, HowToRead, LeanBar, MetricStat, PageContainer, Panel, PanelBody, PanelHeader, Reveal, SetupsLog, type Column, type Term } from '../components'
+import { Tag, Button, DataTable, EmptyBlock, FoldPanel, HowToRead, LeanBar, Meter, MetricStat, PageContainer, Panel, PanelBody, PanelHeader, PressButton, Reveal, SetupsLog, type Column, type Term } from '../components'
 import { api, errText } from '../../lib/api'
 import { reasonText } from '../../lib/errors'
 import { useDesk } from '../../lib/desk'
@@ -42,17 +42,17 @@ export function Accounts({ state }: { state: DeskState }) {
         <div className="p-[var(--panel-pad)] flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <span className="label">Propr sync</span>
           {!p.enabled ? (
-            <span className="text-md text-text-primary">Propr isn’t connected, so its numbers below come from the journal.</span>
+            <span className="text-base text-text-primary">Propr isn’t connected, so its numbers below come from the journal.</span>
           ) : p.error ? (
-            <span role="alert" className="text-md text-red-text">
+            <span role="alert" className="text-base text-red-text">
               The last read of Propr failed. {reasonText(p.error, '')} {p.readAt ? `Showing the read from ${ago(p.readAt)}.` : 'Showing the journal’s own numbers.'} Use Sync in the top bar to try again.
             </span>
           ) : p.readAt ? (
-            <span className="text-md text-text-primary">
+            <span className="text-base text-text-primary">
               Read {ago(p.readAt)} ({when(p.readAt)}). Balance, equity, positions and stops are Propr’s own; the desk only reads them.
             </span>
           ) : (
-            <span className="text-md text-text-secondary">Reading Propr…</span>
+            <span className="text-base text-text-secondary">Reading Propr…</span>
           )}
         </div>
       </Panel>
@@ -72,11 +72,7 @@ export function Accounts({ state }: { state: DeskState }) {
           <SetupsLog key={id} account={id} title={`${FIRM[id]} setups`} limit={15} />
         ))}
       </div>
-      <Panel>
-        <HowToRead className="p-[var(--panel-pad)]" terms={ACCT_TERMS}>
-          Each account against the firm’s rules and your own stops. The gate uses these same numbers to say GO or BLOCK.
-        </HowToRead>
-      </Panel>
+      <HowToRead terms={ACCT_TERMS}>Each account against the firm’s rules and your own stops. The gate uses these same numbers to say go or block.</HowToRead>
 
       <RolesPanel />
 
@@ -84,7 +80,7 @@ export function Accounts({ state }: { state: DeskState }) {
       <Panel>
         <PanelHeader title="$10K to $100K on both firms" />
         <PanelBody>
-          <p className="m-0 px-[var(--panel-pad)] pt-3 text-md text-text-primary">
+          <p className="m-0 px-[var(--panel-pad)] pt-3 text-base text-text-primary">
             {passed.length
               ? passed.map((id) => `${FIRM[id]} ${cap(a[id].plan)} ${usd(a[id].size)} passed its evaluation; funding waits on your KYC and the agreement.`).join(' ')
               : IDS.every((id) => a[id].stage === 'funded')
@@ -207,7 +203,7 @@ function DeskBalances({ desk }: { desk: DeskState['desk'] }) {
                   delta={`${pct(((b.balance - b.size) / b.size) * 100)} on ${usd(b.size)}${b.openPositions ? ` · equity ${usd(b.equity)} · ${b.openPositions} open` : ''}`}
                   deltaPositive={b.balance === b.size ? null : b.balance > b.size}
                 />
-                <span className="px-3 pb-3 text-xs text-text-secondary" >
+                <span className="px-[var(--panel-pad)] pb-3 text-xs text-text-secondary" >
                   {SOURCE[b.source]}
                   {b.at ? `, ${ago(b.at)}` : ''}
                 </span>
@@ -279,12 +275,12 @@ function RolesPanel() {
 
 // ---------- one account ----------
 
-function Meter({ label, pnl, stop, note }: { label: string; pnl: number; stop: number; note: string }) {
+function StopMeter({ label, pnl, stop, note }: { label: string; pnl: number; stop: number; note: string }) {
   return (
-    <div className="flex flex-col gap-1 p-3 min-w-0">
+    <div className="flex flex-col gap-1 p-[var(--panel-pad)] min-w-0">
       <span className="label">{label}</span>
       <div className="flex items-center gap-2">
-        <span className={`text-md tabular shrink-0 ${signClass(pnl)}`}>{pct(pnl)}</span>
+        <span className={`text-base tabular shrink-0 ${signClass(pnl)}`}>{pct(pnl)}</span>
         <LeanBar lean={stopLean(pnl, stop)} width="auto" className="!shrink flex-1 min-w-0" />
       </div>
       <span className="text-xs text-text-secondary tabular">{note}</span>
@@ -300,9 +296,9 @@ function AccountCard({ id, s, acct, limits }: { id: AcctId; s: AcctState; acct: 
   return (
     <Panel>
       <PanelHeader title={s.firm}>
-        <Badge tone={acct.stage === 'funded' ? 'green' : acct.stage === 'passed' ? 'info' : 'gray'}>{STAGE[acct.stage]}</Badge>
-        <Badge tone="gray">{s.source === 'propr' ? 'From Propr' : 'Journal estimate'}</Badge>
-        <Button tier="ghost" aria-expanded={editing} onClick={() => setEditing((v) => !v)}>
+        <Tag tone={acct.stage === 'funded' ? 'green' : acct.stage === 'passed' ? 'gray' : 'gray'}>{STAGE[acct.stage]}</Tag>
+        <Tag tone="gray">{s.source === 'propr' ? 'From Propr' : 'Journal estimate'}</Tag>
+        <Button tier="plain" aria-expanded={editing} onClick={() => setEditing((v) => !v)}>
           {editing ? 'Done' : 'Edit'}
         </Button>
       </PanelHeader>
@@ -312,14 +308,12 @@ function AccountCard({ id, s, acct, limits }: { id: AcctId; s: AcctState; acct: 
           <MetricStat label={`Target ${s.tgt}%`} value={usd(s.progress_usd)} delta={`of ${usd(s.target_usd)} · ${fmt(prog * 100, 0)}% of the way`} />
           <MetricStat label="Plan" value={usd(s.size)} delta={`${cap(s.plan)} · ${acct.split}% split · ${s.dd}% floor`} />
         </div>
-        <div className="px-3 pb-3">
-          <div className="progress" role="progressbar" aria-label={`Progress to the ${s.tgt}% target`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(prog * 100)}>
-            <i style={{ width: `${(prog * 100).toFixed(1)}%` }} />
-          </div>
+        <div className="px-[var(--panel-pad)] pb-3">
+          <Meter value={prog} label={`Progress to the ${s.tgt}% target`} />
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 border-t border-border">
-          <Meter label={`Day P&L against your −${limits.dayLossPct}% stop`} pnl={dayPnl} stop={limits.dayLossPct} note={`${fmt(s.own_day_room)}% room · ${s.today_losses} of ${limits.dayLosses} losses today`} />
-          <Meter label={`Week P&L against your −${limits.weekLossPct}% stop`} pnl={weekPnl} stop={limits.weekLossPct} note={`${fmt(s.week_room)}% room`} />
+          <StopMeter label={`Day P&L against your −${limits.dayLossPct}% stop`} pnl={dayPnl} stop={limits.dayLossPct} note={`${fmt(s.own_day_room)}% room · ${s.today_losses} of ${limits.dayLosses} losses today`} />
+          <StopMeter label={`Week P&L against your −${limits.weekLossPct}% stop`} pnl={weekPnl} stop={limits.weekLossPct} note={`${fmt(s.week_room)}% room`} />
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 border-t border-border">
           <MetricStat label="Open risk" value={`${fmt(s.open_risk)}%`} delta={`cap ${limits.openRisk}%`} deltaPositive={s.open_risk > limits.openRisk ? false : null} />
@@ -333,7 +327,7 @@ function AccountCard({ id, s, acct, limits }: { id: AcctId; s: AcctState; acct: 
           </div>
         )}
         {(s.unprotected.length > 0 || s.halved) && (
-          <div className="px-3 py-2 border-t border-border flex flex-col gap-1 text-sm text-red-text" role="alert">
+          <div className="px-[var(--panel-pad)] py-2 border-t border-border flex flex-col gap-1 text-sm text-red-text" role="alert">
             {s.unprotected.length > 0 && <span>No stop on {s.unprotected.join(', ')}.</span>}
             {s.halved && <span>Down 4% or more: risk caps are halved.</span>}
           </div>
@@ -346,7 +340,7 @@ function AccountCard({ id, s, acct, limits }: { id: AcctId; s: AcctState; acct: 
 // ---------- payouts ----------
 
 function Payouts({ state }: { state: DeskState }) {
-  const { setState } = useDesk()
+  const { setState, refresh } = useDesk()
   const [account, setAccount] = useState<AcctId>('breakout')
   const [net, setNet] = useState('')
   const [date, setDate] = useState('')
@@ -374,9 +368,17 @@ function Payouts({ state }: { state: DeskState }) {
       priority: 1,
       align: 'right',
       render: (p) => (
-        <button type="button" className="link-btn" disabled={busy} aria-label={`Remove the ${usd(p.net_usd)} payout of ${p.date.slice(0, 10)}`} onClick={() => void run(() => api(`/api/payouts/${p.id}`, { method: 'DELETE' }))}>
+        <PressButton
+          tier="danger"
+          waiting="Removing…"
+          failed="Not removed"
+          recheck={refresh}
+          confirm={{ ask: 'Remove this payout?', go: 'Remove payout' }}
+          aria-label={`Remove the ${usd(p.net_usd)} payout of ${p.date.slice(0, 10)}`}
+          onPress={async () => setState((await api<{ state: DeskState }>(`/api/payouts/${p.id}`, { method: 'DELETE' })).state)}
+        >
           Remove
-        </button>
+        </PressButton>
       ),
     },
   ]
@@ -409,7 +411,7 @@ function Payouts({ state }: { state: DeskState }) {
             </label>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <Button tier="neutral" type="submit" disabled={busy || !net.trim()}>
+            <Button tier="plain" type="submit" disabled={busy || !net.trim()}>
               Add payout
             </Button>
             {error && (
@@ -526,7 +528,7 @@ function AccountForm({ id, acct, s }: { id: AcctId; acct: Account; s: AcctState 
         firm’s own when it differs. The gate blocks against these.
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        <Button tier="neutral" onClick={save} disabled={busy || !dirty}>
+        <Button tier="plain" onClick={save} disabled={busy || !dirty}>
           {busy ? 'Saving…' : `Save ${FIRM[id]}`}
         </Button>
         <span aria-live="polite" className={`text-sm ${status?.error ? 'text-red-text' : 'text-text-secondary'}`}>
@@ -588,9 +590,9 @@ function LimitsPanel({ state }: { state: DeskState }) {
   const changed = pend ? LIMIT_FIELDS.filter((f) => pend.limits[f.key] !== state.limits[f.key]) : []
   return (
     <Panel>
-      <PanelHeader title="Limits: what blocks a trade">{pend && <Badge tone="amber">Looser limits pending</Badge>}</PanelHeader>
+      <PanelHeader title="Limits: what blocks a trade">{pend && <Tag tone="amber">Looser limits pending</Tag>}</PanelHeader>
       <PanelBody className="p-[var(--panel-pad)] flex flex-col gap-3">
-        <ul className="m-0 pl-5 list-disc text-md text-text-primary">
+        <ul className="m-0 pl-5 list-disc text-base text-text-primary">
           {state.rules.map((r) => (
             <li key={r}>{r}</li>
           ))}
@@ -617,11 +619,11 @@ function LimitsPanel({ state }: { state: DeskState }) {
             </label>
           ))}
         </div>
-        <label className="inline-flex items-center gap-2 text-md">
+        <label className="inline-flex items-center gap-2 text-base">
           <input type="checkbox" checked={form.oneAlt} onChange={(e) => edit({ oneAlt: e.target.checked })} /> One alt at a time
         </label>
         <div className="flex flex-wrap items-center gap-3">
-          <Button tier="neutral" onClick={save} disabled={busy}>
+          <Button tier="plain" onClick={save} disabled={busy}>
             Save limits
           </Button>
           <span aria-live="polite" className={`text-sm ${status?.error ? 'text-red-text' : 'text-text-secondary'}`}>

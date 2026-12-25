@@ -1,120 +1,53 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { THEMES, useTheme } from '../themes/registry'
+import { LOOKS, useLook } from '../../lib/look'
+import { Button } from './Button'
+import { Segmented } from './Segmented'
+import { Sheet } from './Sheet'
 
-// AppMenu — the top bar's overflow: theme choice and sign out. Replaces the
-// segmented theme toggle, which took a third of the bar for a setting changed
-// once. Closes on outside click, Escape, or after a choice.
+// AppMenu: how the desk looks, the agent keys and signing out.
 
 export function AppMenu({ passwordRequired, onSignOut }: { passwordRequired: boolean; onSignOut: () => void }) {
   const [open, setOpen] = useState(false)
-  const [theme, setTheme] = useTheme()
-  const root = useRef<HTMLDivElement>(null)
+  const [look, setLook] = useLook()
   const button = useRef<HTMLButtonElement>(null)
-  const id = useId()
   const navigate = useNavigate()
-
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: PointerEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false)
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setOpen(false)
-        button.current?.focus()
-      }
-    }
-    document.addEventListener('pointerdown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('pointerdown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
-
-  const item =
-    'app-menu-item w-full flex items-center gap-2 px-3 h-[var(--control-md)] text-left text-xs rounded-control hover:bg-hover focus-visible:bg-hover outline-none'
-
+  const close = () => setOpen(false)
   return (
-    <div ref={root} className="relative flex-shrink-0">
-      <button
-        ref={button}
-        type="button"
-        aria-label="Menu"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => setOpen((o) => !o)}
-        className={`app-menu-button inline-flex items-center justify-center w-[var(--control-md)] h-[var(--control-md)] rounded-control border border-border text-text-secondary hover:text-text-primary hover:bg-hover transition-colors duration-300 ${
-          open ? 'bg-hover text-text-primary' : ''
-        }`}
-      >
-        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden fill="currentColor">
-          <rect x="1" y="3" width="12" height="1.4" />
-          <rect x="1" y="6.3" width="12" height="1.4" />
-          <rect x="1" y="9.6" width="12" height="1.4" />
+    <>
+      <Button ref={button} aria-label="Menu" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} className="!px-0 w-[var(--control)] flex-shrink-0">
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+          <path d="M2 4h12M2 8h12M2 12h12" />
         </svg>
-      </button>
-
-      {open && (
-        <div
-          id={id}
-          role="menu"
-          aria-label="Menu"
-          className="app-menu absolute right-0 top-[calc(100%+6px)] z-50 min-w-[200px] p-1 bg-elevated border border-border rounded-panel shadow-[var(--shadow-overlay)]"
-        >
-          <div className="px-3 pt-1.5 pb-1 text-2xs text-text-secondary font-control [text-transform:var(--control-case)] tracking-[var(--control-tracking)]">Theme</div>
-          {THEMES.map((t) => {
-            const on = t.id === theme
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="menuitemradio"
-                aria-checked={on}
-                onClick={() => {
-                  setTheme(t.id)
-                  setOpen(false)
-                }}
-                className={`${item} ${on ? 'text-text-primary' : 'text-text-secondary'}`}
-              >
-                <span aria-hidden className={`inline-block w-1.5 h-1.5 flex-shrink-0 ${on ? 'bg-accent' : 'bg-transparent'}`} />
-                <span className="font-control [text-transform:var(--control-case)] tracking-[var(--control-tracking)] font-[number:var(--control-weight)]">{t.label}</span>
-              </button>
-            )
-          })}
+      </Button>
+      <Sheet open={open} onClose={close} anchor={button} label="Menu" width={280}>
+        <div className="p-4 flex flex-col gap-4">
+          <div className="flex flex-col gap-2">
+            <span className="label">Look</span>
+            <Segmented className="seg--wrap" label="Look" options={LOOKS} value={look} onChange={setLook} />
+          </div>
           {passwordRequired && (
-            <>
-              <div role="separator" className="my-1 border-t border-border-subtle" />
-              <button
-                type="button"
-                role="menuitem"
+            <div className="flex flex-col gap-2 border-t border-border pt-4">
+              <Button
                 onClick={() => {
-                  setOpen(false)
+                  close()
                   navigate('/keys')
                 }}
-                className={`${item} text-text-secondary hover:text-text-primary`}
               >
-                <span aria-hidden className="inline-block w-1.5 h-1.5 flex-shrink-0" />
-                <span className="font-control [text-transform:var(--control-case)] tracking-[var(--control-tracking)] font-[number:var(--control-weight)]">Agent keys</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
+                Agent keys
+              </Button>
+              <Button
                 onClick={() => {
-                  setOpen(false)
+                  close()
                   onSignOut()
                 }}
-                className={`${item} text-text-secondary hover:text-text-primary`}
               >
-                <span aria-hidden className="inline-block w-1.5 h-1.5 flex-shrink-0" />
-                <span className="font-control [text-transform:var(--control-case)] tracking-[var(--control-tracking)] font-[number:var(--control-weight)]">Sign out</span>
-              </button>
-            </>
+                Sign out
+              </Button>
+            </div>
           )}
         </div>
-      )}
-    </div>
+      </Sheet>
+    </>
   )
 }

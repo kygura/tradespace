@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { EmptyBlock, ErrorBlock, HowToRead, Panel, PanelBody, PanelHeader, Segmented, SkeletonRows, type Term } from '../components'
 import { errText, evalApi, type EvalFeed } from '../../lib/api'
-import { ago } from '../../lib/num'
+import { ago, fixed, level } from '../../lib/num'
 import type { AssetView } from '../../../../src/eval/service.ts'
 
 // The eval (docs/eval.md): per asset, today's regime, the simulated path fan with the odds of touching each level the
@@ -9,12 +9,11 @@ import type { AssetView } from '../../../../src/eval/service.ts'
 
 const TERMS: readonly Term[] = [
   ['FAN', 'thousands of simulated 60-day paths built from history: shocks drawn from past stretches in the same regime, rescaled to today’s implied vol. Dark band: half the paths. Light band: nine in ten. Line: the median.'],
-  ['TOUCH', 'share of paths that reach the level at least once before the horizon.'],
-  ['CLOSE', 'share of paths that end the horizon beyond the level.'],
+  ['Touch', 'share of paths that reach the level at least once before the horizon.'],
+  ['Close', 'share of paths that end the horizon beyond the level.'],
   ['NOW', 'what the champion spec would hold today, as a fraction of a full position. Information only.'],
 ]
 
-const fmt = (x: number) => (x >= 1000 ? Math.round(x).toLocaleString('en-US') : x >= 10 ? x.toFixed(1) : x.toFixed(3))
 const pct = (x: number | null | undefined) => (x == null || !Number.isFinite(x) ? '–' : `${Math.round(x * 100)}%`)
 
 /** Levels the operator watches, saved in the browser. Format: BTC:58500,66000;ETH:1500 */
@@ -43,7 +42,7 @@ function Fan({ a }: { a: AssetView }) {
   const r = a.paths
   const W = 640
   const H = 240
-  const pad = { l: 56, r: 84, t: 8, b: 20 }
+  const pad = { l: 60, r: 100, t: 8, b: 20 }
   const lo = Math.min(...r.bands.map((b) => b.p5), ...r.levels.map((l) => l.level))
   const hi = Math.max(...r.bands.map((b) => b.p95), ...r.levels.map((l) => l.level))
   const x = (d: number) => pad.l + (d / r.horizon) * (W - pad.l - pad.r)
@@ -62,19 +61,19 @@ function Fan({ a }: { a: AssetView }) {
       {r.levels.map((l) => (
         <g key={l.level}>
           <line x1={pad.l} x2={W - pad.r} y1={y(l.level)} y2={y(l.level)} stroke="var(--color-amber)" strokeDasharray="4 4" strokeWidth={1} />
-          <text x={W - pad.r + 4} y={y(l.level) + 4} fontSize={10} fill="var(--color-text-secondary)">
-            {fmt(l.level)} · {pct(l.touch)}
+          <text x={W - pad.r + 4} y={y(l.level) + 4} fontSize={12} fill="var(--color-text-secondary)">
+            {level(l.level)} · {pct(l.touch)}
           </text>
         </g>
       ))}
       {[0, Math.round(r.horizon / 2), r.horizon].map((d) => (
-        <text key={d} x={x(d)} y={H - 4} fontSize={10} textAnchor="middle" fill="var(--color-text-secondary)">
+        <text key={d} x={x(d)} y={H - 4} fontSize={12} textAnchor="middle" fill="var(--color-text-secondary)">
           +{d}d
         </text>
       ))}
       {[lo, Math.sqrt(lo * hi), hi].map((v) => (
-        <text key={v} x={pad.l - 6} y={y(v) + 4} fontSize={10} textAnchor="end" fill="var(--color-text-secondary)">
-          {fmt(v)}
+        <text key={v} x={pad.l - 6} y={y(v) + 4} fontSize={12} textAnchor="end" fill="var(--color-text-secondary)">
+          {level(v)}
         </text>
       ))}
     </svg>
@@ -85,31 +84,31 @@ function AssetPanel({ a }: { a: AssetView }) {
   const last = a.paths.bands[a.paths.bands.length - 1]!
   return (
     <Panel>
-      <PanelHeader title={`${a.asset} · ${a.regime.toUpperCase()}`}>
+      <PanelHeader title={`${a.asset} · ${a.regime}`}>
         <span className="text-xs text-text-secondary">
-          {fmt(a.spot)} · vol {Math.round(a.paths.vol0)}%{a.ivSource === 'realized' ? ' (realized)' : ''}
+          {level(a.spot)} · vol {Math.round(a.paths.vol0)}%{a.ivSource === 'realized' ? ' (realized)' : ''}
         </span>
       </PanelHeader>
       <PanelBody>
         <div className="p-[var(--panel-pad)]">
           <Fan a={a} />
           <p className="text-sm text-text-primary px-1 py-2">
-            In {a.paths.horizon} days: median {fmt(last.p50)}, half the paths {fmt(last.p25)}–{fmt(last.p75)}, nine in ten {fmt(last.p5)}–{fmt(last.p95)}.
-            {a.sthRp ? ` STH cost basis ${fmt(a.sthRp)}${a.sthSource === 'proxy' ? ' (155-day stand-in)' : ''}.` : ''}
+            In {a.paths.horizon} days: median {level(last.p50)}, half the paths {level(last.p25)}–{level(last.p75)}, nine in ten {level(last.p5)}–{level(last.p95)}.
+            {a.sthRp ? ` STH cost basis ${level(a.sthRp)}${a.sthSource === 'proxy' ? ' (155-day stand-in)' : ''}.` : ''}
           </p>
           <table className="w-full text-xs">
             <thead className="text-text-secondary">
               <tr>
-                <th className="text-left font-normal">LEVEL</th>
-                <th className="text-left font-normal">TOUCH</th>
-                <th className="text-left font-normal">CLOSE</th>
+                <th className="text-left font-normal">Level</th>
+                <th className="text-left font-normal">Touch</th>
+                <th className="text-left font-normal">Close</th>
                 <th className="text-left font-normal">DAY</th>
               </tr>
             </thead>
             <tbody>
               {a.paths.levels.map((l) => (
                 <tr key={l.level} className="border-t border-border-subtle">
-                  <td>{fmt(l.level)}</td>
+                  <td>{level(l.level)}</td>
                   <td>{pct(l.touch)}</td>
                   <td>{pct(l.close)}</td>
                   <td>{l.medianDay ?? '–'}</td>
@@ -119,15 +118,15 @@ function AssetPanel({ a }: { a: AssetView }) {
           </table>
           {a.paths.races.map((q) => (
             <p key={`${q.lo}-${q.hi}`} className="text-xs text-text-secondary pt-2">
-              {fmt(q.lo)} before {fmt(q.hi)}: {pct(q.loFirst)} · {fmt(q.hi)} first: {pct(q.hiFirst)}
+              {level(q.lo)} before {level(q.hi)}: {pct(q.loFirst)} · {level(q.hi)} first: {pct(q.hiFirst)}
             </p>
           ))}
           <table className="w-full text-xs mt-3">
             <thead className="text-text-secondary">
               <tr>
-                <th className="text-left font-normal">CHAMPION</th>
+                <th className="text-left font-normal">Champion</th>
                 <th className="text-left font-normal">NOW</th>
-                <th className="text-left font-normal">1Y SHARPE</th>
+                <th className="text-left font-normal">1Y Sharpe</th>
                 <th className="text-left font-normal">1Y MAX DD</th>
               </tr>
             </thead>
@@ -135,8 +134,8 @@ function AssetPanel({ a }: { a: AssetView }) {
               {a.champions.map((c) => (
                 <tr key={c.key} className="border-t border-border-subtle" title={`${c.why}\n${c.key}`}>
                   <td>{c.name}</td>
-                  <td className={c.now > 0 ? 'text-green-text' : c.now < 0 ? 'text-red-text' : 'text-text-secondary'}>{c.now === 0 ? 'flat' : c.now.toFixed(2)}</td>
-                  <td>{c.lastYear.sharpe.toFixed(2)}</td>
+                  <td className={c.now > 0 ? 'text-green-text' : c.now < 0 ? 'text-red-text' : 'text-text-secondary'}>{c.now === 0 ? 'flat' : fixed(c.now)}</td>
+                  <td>{fixed(c.lastYear.sharpe)}</td>
                   <td>{pct(c.lastYear.maxDD)}</td>
                 </tr>
               ))}

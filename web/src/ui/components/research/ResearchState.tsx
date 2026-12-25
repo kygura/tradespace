@@ -23,7 +23,7 @@ export function ResearchGate({ r, empty, children }: { r: Research; empty: strin
   if (r.feed && !r.feed.enabled) return <EmptyBlock label="Research is switched off. The rest of the desk works without it." />
   return (
     <>
-      {r.error && r.avail === 'ok' && <ErrorBlock message={`Showing the last read. ${r.error}`} onRetry={() => void r.reload()} />}
+      {r.error && r.avail === 'ok' && <ErrorBlock since={r.readAt} message={r.error} onRetry={() => void r.reload()} />}
       {children ?? <EmptyBlock label={empty} />}
     </>
   )
@@ -48,7 +48,7 @@ export function GenerateButton({ r, kind }: { r: Research; kind: 'review' }) {
   const can = r.avail === 'ok' && !!r.feed?.enabled
   if (!can) return null
   return (
-    <Button tier="ghost" onClick={() => void r.generate(kind)} disabled={r.busy[kind]}>
+    <Button tier="plain" onClick={() => void r.generate(kind)} disabled={r.busy[kind]}>
       {REVIEW_BUTTON}
     </Button>
   )

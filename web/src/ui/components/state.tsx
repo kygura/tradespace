@@ -1,22 +1,19 @@
 import type { ReactNode } from 'react'
 import { Button } from './Button'
-import { StatusDot } from './Badge'
+import { StatusDot } from './Tag'
 import { reasonText } from '../../lib/errors'
-import { fmtUtcStamp } from '../../lib/num'
+import { when } from '../../lib/num'
+import { Notice } from './Notice'
 
-// Ported from hypertrade (src/ui/components/state.tsx). Calm desk (docs/calm-desk-spec.md §4, §5): skeletons are still
-// bars that fade in once (no pulse), and the empty, offline and error states read calmly.
-// State vocabulary — docs/design/README.md §6. Named patterns referenced by name from
-// every API-backed surface (see §13 state → view matrix). Loading is
-// SkeletonRows only and must resolve to data, EmptyBlock, or ErrorBlock —
-// never stay pending forever. No spinners anywhere.
+// What a panel shows while it has nothing, something old, or a failure. Loading is still grey rows (never a spinner) and
+// always ends in the data, an empty line or a failure in plain words. A failed re-read keeps the numbers and says how
+// old they are.
 
-// SkeletonRows (first load) — still gray bars of decreasing width that fade in once. Pass
-// `colSpan` to render as <tr>/<td> rows inside a <table> body; omit it for a
-// block panel and it renders plain divs instead.
+/** Grey rows in the height of the rows to come. They wait 200 ms (index.css), so a quick answer never shows them.
+ * `colSpan` draws them as rows of a table. */
 export function SkeletonRows({ rows = 3, colSpan }: { rows?: number; colSpan?: number }) {
   const bars = Array.from({ length: rows }, (_, i) => (
-    <div key={i} className="h-3 bg-elevated skeleton-bar" style={{ width: `${55 - i * 8}%` }} />
+    <div key={i} className="h-3 bg-elevated w-full skeleton-bar" style={{ width: `${55 - i * 8}%` }} />
   ))
   if (colSpan != null) {
     return (
@@ -31,11 +28,10 @@ export function SkeletonRows({ rows = 3, colSpan }: { rows?: number; colSpan?: n
       </>
     )
   }
-  return <div className="space-y-2 p-2">{bars}</div>
+  return <div aria-busy="true" className="flex flex-col px-[var(--panel-pad)]">{bars.map((bar, i) => <div key={i} className="h-[var(--row-h)] flex items-center">{bar}</div>)}</div>
 }
 
-// EmptyBlock (loaded, zero items) — centered 11px text-secondary, printed as written so a sentence stays a sentence
-// line, optional single ghost action beneath.
+/** Read, and nothing there. Says when something will be. */
 export function EmptyBlock({
   label,
   action,
@@ -45,9 +41,9 @@ export function EmptyBlock({
 }) {
   return (
     <div className="flex flex-col items-center justify-center gap-2 py-8 px-3 text-center">
-      <span className="state-title text-sm tracking-[var(--label-tracking)] font-[number:var(--label-weight)] text-text-secondary">{label}</span>
+      <span className=" text-sm text-text-secondary">{label}</span>
       {action && (
-        <Button tier="ghost" onClick={action.onClick}>
+        <Button tier="plain" onClick={action.onClick}>
           {action.label}
         </Button>
       )}
@@ -55,7 +51,7 @@ export function EmptyBlock({
   )
 }
 
-// OfflineBlock (API unreachable, no cached data). Never a spinner.
+/** Nothing read and no way to read it. */
 export function OfflineBlock({
   title = 'Can’t reach the desk',
   message = 'Nothing is lost. Try again whenever you like.',
@@ -71,10 +67,10 @@ export function OfflineBlock({
   return (
     <div className={`flex flex-col items-center justify-center gap-2 px-3 text-center ${compact ? 'py-3' : 'py-8'}`}>
       <StatusDot status="unknown" />
-      <span className="state-title text-sm [text-transform:var(--label-case)] tracking-[var(--label-tracking)] font-[number:var(--label-weight)] text-text-secondary">{title}</span>
+      <span className=" text-sm text-text-secondary">{title}</span>
       <span className="text-xs text-text-secondary">{message}</span>
       {onRetry && (
-        <Button tier="ghost" onClick={onRetry}>
+        <Button tier="plain" onClick={onRetry}>
           Try again
         </Button>
       )}
@@ -82,30 +78,19 @@ export function OfflineBlock({
   )
 }
 
-// ErrorBlock (request failed with a message) — what happened in plain words, in the soft down tint; one quiet retry
-// beside it. The words come through lib/errors.ts; anything technical that slips past it is caught here.
-export function ErrorBlock({ message, onRetry }: { message: string; onRetry?: () => void }) {
+/** A read or a write that failed, in plain words, with one way to try again. With `since` there are still numbers under
+ * it from an earlier read, so it warns and says their age. The words come through lib/errors.ts; anything technical that
+ * slips past it is caught here. */
+export function ErrorBlock({ message, onRetry, since }: { message: string; onRetry?: () => void; since?: number | null }) {
+  const why = reasonText(message, 'Something went wrong. Try again in a minute.')
   return (
-    <div
-      role="alert"
-      className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 text-md text-red-text bg-red-bg"
-    >
-      <span className="text-left min-w-0 break-words">{reasonText(message, 'Something went wrong. Try again in a minute.')}</span>
-      {onRetry && (
-        <Button tier="ghost" onClick={onRetry} className="flex-shrink-0">
-          Try again
-        </Button>
-      )}
-    </div>
+    <Notice tone={since == null ? 'failed' : 'warn'} action={onRetry && { label: 'Try again', onClick: onRetry }}>
+      {since == null ? why : `These numbers are from ${when(new Date(since).toISOString())}. ${why}`}
+    </Notice>
   )
 }
 
-// AsyncBody — the §6 ladder as one component. With data, children(data) renders (or the
-// EmptyBlock when `empty` is given and the data is empty) and a failed refetch adds an
-// ErrorBlock above it instead of dropping the data; without data it is
-// SkeletonRows while loading, then OfflineBlock, then ErrorBlock, else the EmptyBlock
-// (or nothing when no `empty` is given).
-// `offline` takes useApi's boolean or usePoll's reason string (used as the message).
+/** The whole ladder: data (with a line above it when the last re-read failed), else loading, offline, failed or empty. */
 export interface AsyncBodyProps<T> {
   loading: boolean
   data: T | null | undefined
@@ -162,49 +147,4 @@ export function AsyncBody<T>({
   if (offline) return renderOffline ? <>{renderOffline(offlineText)}</> : <OfflineBlock title={offlineTitle} message={offlineText} onRetry={onRetry} />
   if (error) return <ErrorBlock message={error} onRetry={onRetry} />
   return empty ? <EmptyBlock label={empty.label} action={empty.action} /> : null
-}
-
-function ageHours(generatedAt: string): number {
-  return (Date.now() - new Date(generatedAt).getTime()) / 3_600_000
-}
-
-/** Amber strip with minute/second copy (StaleBanner is hour-based, so the same look with free words). */
-export function StaleStrip({ children }: { children: ReactNode }) {
-  return <div className="px-3 py-1.5 text-xs uppercase tracking-wider text-amber bg-amber-bg border-b border-border-subtle">{children}</div>
-}
-
-// StaleBanner (NEW, §6) — full-width strip at panel top, shown when routine
-// data age exceeds `thresholdHours`. Content below is NOT dimmed.
-export function StaleBanner({
-  generatedAt,
-  thresholdHours,
-  noun,
-}: {
-  generatedAt: string
-  thresholdHours: number
-  noun: string
-}) {
-  if (ageHours(generatedAt) <= thresholdHours) return null
-  const hours = Math.floor(ageHours(generatedAt))
-  return (
-    <StaleStrip>
-      {noun} {hours}h old — generated {fmtUtcStamp(generatedAt)}
-    </StaleStrip>
-  )
-}
-
-// AgeStamp (NEW, §6) — companion pattern: routine-backed panel headers carry
-// a right-aligned `GEN 4H AGO`, quiet gray under threshold, amber over it.
-export function AgeStamp({ generatedAt, thresholdHours }: { generatedAt: string; thresholdHours: number }) {
-  const hours = ageHours(generatedAt)
-  const stale = hours > thresholdHours
-  const full = fmtUtcStamp(generatedAt)
-  return (
-    <span
-      className={`text-xs tabular ${stale ? 'text-amber' : 'text-text-secondary'}`}
-      title={full}
-    >
-      GEN {Math.floor(hours)}H AGO
-    </span>
-  )
 }

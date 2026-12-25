@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { casesApi, type CaseView } from '../../lib/api'
 import { useVisiblePoll } from '../../lib/hooks'
 import { ago, px, rMult, when } from '../../lib/num'
-import { Badge, type Tone } from './Badge'
+import { Tag, type Tone } from './Tag'
 import { EmptyBlock } from './state'
 import { HowToRead, type Term } from './HowToRead'
 import { Panel, PanelBody, PanelHeader } from './Panel'
@@ -15,7 +15,7 @@ const OUTCOME: Record<CaseView['result']['outcome'], { label: string; tone: Tone
   made_money: { label: 'Made money', tone: 'green' },
   lost: { label: 'Lost', tone: 'red' },
   not_filled: { label: 'Never filled', tone: 'gray' },
-  running: { label: 'Running', tone: 'info' },
+  running: { label: 'Running', tone: 'gray' },
   unknown: { label: 'Not graded', tone: 'gray' },
 }
 /** An idea nobody traded made or lost nothing: its grade is what would have happened. */
@@ -43,11 +43,11 @@ function Line({ k, v }: { k: string; v: string }) {
 function CaseCard({ x }: { x: CaseView }) {
   const o = OUTCOME[x.result.outcome], side = x.inputs.side
   return (
-    <li className="border-t border-border first:border-t-0 px-[var(--panel-pad)] py-2.5 flex flex-col gap-1">
+    <li className="border-t border-border first:border-t-0 px-[var(--panel-pad)] py-3 flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <Badge tone={side === 'long' ? 'green' : 'red'}>{side === 'long' ? '▲ Long' : '▼ Short'}</Badge>
+        <Tag tone={side === 'long' ? 'green' : 'red'}>{side === 'long' ? '▲ Long' : '▼ Short'}</Tag>
         <span className="font-medium text-text-primary">{x.coin}{x.inputs.timeframe ? ` ${x.inputs.timeframe}` : ''}</span>
-        <Badge tone={o.tone}>{labelOf(x)}</Badge>
+        <Tag tone={o.tone}>{labelOf(x)}</Tag>
         {x.result.r != null && <span className="text-sm text-text-primary tabular">{rMult(x.result.r)}</span>}
         <span className="text-xs text-text-secondary">
           {SOURCE[x.source] ?? x.source} · <span title={when(x.at)}>{ago(x.at)}</span>{x.ideas.length > 1 ? ` · raised ${x.ideas.length} times` : ''}

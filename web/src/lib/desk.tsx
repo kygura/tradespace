@@ -28,6 +28,8 @@ interface Desk {
   passwordRequired: boolean
   state: DeskState | null
   stateError: string | null
+  /** When the state on screen was read; null before the first good read. */
+  stateAt: number | null
   /** The last read of the state failed and another one is due in a few seconds. */
   stateRetrying: boolean
   setState: (s: DeskState) => void
@@ -71,6 +73,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [passwordRequired, setPasswordRequired] = useState(true)
   const [state, setStateRaw] = useState<DeskState | null>(null)
   const [stateError, setStateError] = useState<string | null>(null)
+  const [stateAt, setStateAt] = useState<number | null>(null)
   const [stateRetrying, setStateRetrying] = useState(false)
   const [refreshCount, setRefreshCount] = useState(0)
   const [today, setToday] = useState<TodayFeed | null>(null)
@@ -121,6 +124,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       stopRetry()
       setStateRetrying(false)
       setStateRaw(s)
+      setStateAt(Date.now())
       setStateError(null)
     },
     [stopRetry],
@@ -243,6 +247,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       passwordRequired,
       state,
       stateError,
+      stateAt,
       stateRetrying,
       setState,
       refresh,
@@ -274,6 +279,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       passwordRequired,
       state,
       stateError,
+      stateAt,
       stateRetrying,
       setState,
       refresh,

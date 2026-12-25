@@ -23,12 +23,12 @@ const Simulate = lazy(() => import('./pages/Simulate').then((m) => ({ default: m
 /** A screen that needs the journal's state: a skeleton until the first good read, with a line saying so when one fails.
  * After that the last good read stays, whatever later ones do. */
 function WithState({ title, children }: { title: string; children: (state: DeskState) => ReactNode }) {
-  const { state, stateError, stateRetrying, refresh } = useDesk()
+  const { state, stateAt, stateError, stateRetrying, refresh } = useDesk()
   const problem = stateError && stateRetrying ? 'The desk didn’t answer. Trying again in a few seconds.' : stateError
   if (state) {
     return (
       <>
-        {stateError && <ErrorBlock message={`Showing the last read. ${problem}`} onRetry={() => void refresh()} />}
+        {stateError && <ErrorBlock since={stateAt} message={problem!} onRetry={() => void refresh()} />}
         {children(state)}
       </>
     )

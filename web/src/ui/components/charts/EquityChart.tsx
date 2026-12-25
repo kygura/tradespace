@@ -33,7 +33,7 @@ export function fmtChartDate(ts: number): string {
 export function EquityChart({ equity, start, height = 300 }: { equity: Point[]; start: number; height?: number }) {
   return (
     <div>
-      <div className="flex items-center gap-4 text-xs text-text-secondary mb-1.5">
+      <div className="flex items-center gap-4 text-xs text-text-secondary mb-2">
         <span className="flex items-center gap-1">
           <span style={{ color: 'var(--color-equity)' }}>—</span> Equity
         </span>
@@ -49,13 +49,13 @@ export function EquityChart({ equity, start, height = 300 }: { equity: Point[]; 
             domain={['dataMin', 'dataMax']}
             scale="time"
             tickFormatter={fmtChartDate}
-            tick={{ fontSize: 13, fill: 'var(--color-text-secondary)' }}
+            tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }}
             stroke="var(--color-border)"
           />
           <YAxis
             domain={['auto', 'auto']}
             tickFormatter={usdCompact}
-            tick={{ fontSize: 13, fill: 'var(--color-text-secondary)' }}
+            tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }}
             stroke="var(--color-border)"
             width={64}
           />

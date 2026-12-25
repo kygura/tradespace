@@ -67,9 +67,9 @@ class SilentSocket extends EventTarget {
 
 export function install() {
   const s = scenario()
-  const theme = new URLSearchParams(location.search).get('theme')
+  const look = new URLSearchParams(location.search).get('look')
   const store = memoryStorage()
-  if (theme) store.setItem('tradespace.theme', theme)
+  if (look) store.setItem('tradespace.theme', look)
   Object.defineProperty(window, 'localStorage', { value: store, configurable: true })
   window.WebSocket = SilentSocket as unknown as typeof WebSocket
 

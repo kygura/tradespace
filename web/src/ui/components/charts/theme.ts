@@ -1,9 +1,5 @@
-// Chart theme helpers: read CSS tokens and tint colours for canvas charts.
-
-export function css(name: string, fallback: string): string {
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-  return v || fallback
-}
+// Colours for canvas charts: tokens as painted now, and tints of them.
+export { paint as css } from '../../../lib/look'
 
 /** Scales a hex or rgb(a) color's opacity by `a` (theme tokens may already carry alpha). */
 export function alpha(color: string, a: number): string {

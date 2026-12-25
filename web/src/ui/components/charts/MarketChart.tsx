@@ -19,8 +19,8 @@ import { useCandles, type ChartBar } from '../../../lib/hooks'
 import type { PriceLevel } from '../../../lib/chart-levels'
 import { PRICE_CADENCE_MS } from '../../../lib/ease'
 import { useHlReconnect, useHlSubscription, type WsCandle } from '../../../lib/hlWs'
-import { px as fmtPrice } from '../../../lib/num'
-import { useScheme, useTheme } from '../../themes/registry'
+import { bp, compact, pct, px as fmtPrice } from '../../../lib/num'
+import { useScheme } from '../../../lib/look'
 import { HowToRead, type Term } from '../HowToRead'
 import { Segmented } from '../Segmented'
 import { AsyncBody, SkeletonRows } from '../state'
@@ -47,8 +47,7 @@ const TIMEFRAMES = INTERVALS
 // Minutes stay lowercase so 1m and 1M (month) never read alike.
 const TF_LABEL: Record<Timeframe, string> = { '5m': '5m', '15m': '15m', '1h': '1H', '4h': '4H', '1d': '1D', '1w': '1W' }
 const TF_TITLE: Record<Timeframe, string> = { '5m': '5-minute candles', '15m': '15-minute candles', '1h': 'Hourly candles', '4h': '4-hour candles', '1d': 'Daily candles', '1w': 'Weekly candles' }
-// Inline style: the theme uppercases control labels, which would make 1m and 1M identical.
-const TF_OPTIONS = TIMEFRAMES.map((v) => ({ value: v, title: TF_TITLE[v], label: <span style={{ textTransform: 'none' }}>{TF_LABEL[v]}</span> }))
+const TF_OPTIONS = TIMEFRAMES.map((v) => ({ value: v, title: TF_TITLE[v], label: TF_LABEL[v] }))
 
 type Overlay = 'vol' | 'funding' | 'premium' | 'levels'
 const OVERLAYS: { id: Overlay; label: string; title: string }[] = [
@@ -61,15 +60,6 @@ const OVERLAYS: { id: Overlay; label: string; title: string }[] = [
 const FUNDED: readonly Overlay[] = ['funding', 'premium']
 
 export type { PriceLevel }
-
-/** Basis points with a sign: +3.2bp, −1.0bp. */
-const fmtBp = (v: number) => (Number.isFinite(v) ? `${v < 0 ? '−' : v > 0 ? '+' : ''}${Math.abs(v).toFixed(1)}bp` : '--')
-
-const fmtPct = (v: number, o: { decimals?: number; sign?: boolean } = {}) => {
-  if (!Number.isFinite(v)) return '--%'
-  const body = `${Math.abs(v).toFixed(o.decimals ?? 2)}%`
-  return v < 0 ? `−${body}` : o.sign && v > 0 ? `+${body}` : body
-}
 
 const TERMS: readonly Term[] = [
   ['Candles', 'One bar per timeframe step, in UTC. Green closed at or above its open, red below. The newest bar updates every few seconds.'],
@@ -121,14 +111,6 @@ const sec = (ms: number) => (ms / 1000) as UTCTimestamp
 function precisionFor(price: number): number {
   if (!(price > 0)) return 2
   return Math.min(10, Math.max(0, 4 - Math.floor(Math.log10(price))))
-}
-
-function fmtCompact(n: number): string {
-  const a = Math.abs(n)
-  if (a >= 1e9) return (n / 1e9).toFixed(2) + 'B'
-  if (a >= 1e6) return (n / 1e6).toFixed(2) + 'M'
-  if (a >= 1e3) return (n / 1e3).toFixed(2) + 'K'
-  return n.toFixed(2)
 }
 
 function fmtBarTime(ms: number, tf: Timeframe): string {
@@ -192,7 +174,6 @@ export function MarketChart({
   const [prefs, setOverlays] = useState(loadPrefs)
   const overlays = useMemo(() => ({ ...prefs, funding: funding && prefs.funding, premium: funding && prefs.premium, levels: !!context?.length && prefs.levels }), [prefs, funding, context?.length])
   const data = useCandles(coin, tf, overlays.funding || overlays.premium)
-  const [theme] = useTheme()
   const scheme = useScheme()
   const [logScale, setLogScale] = useState(false)
   const [hover, setHover] = useState<number | null>(null)
@@ -202,7 +183,7 @@ export function MarketChart({
   const seriesRef = useRef<Series | null>(null)
   const [chartVersion, setChartVersion] = useState(0)
   const pushed = useRef<{ version: number; generation: number; first: number; last: number; len: number; funded: boolean } | null>(null)
-  /** Last visible time range, so a rebuild (theme, pane toggle) keeps the view. */
+  /** Last visible time range, so a rebuild (dark or light, pane toggle) keeps the view. */
   const view = useRef<{ generation: number; range: { from: Time; to: Time } } | null>(null)
 
   // Latest values for imperative callbacks.
@@ -219,17 +200,17 @@ export function MarketChart({
   const lastPrice = data.bars[data.bars.length - 1]?.c ?? 0
   const precision = precisionFor(lastPrice)
 
-  // ── chart lifecycle: rebuilt when the theme or the pane set changes ──
+  // ── chart lifecycle: rebuilt when the scheme or the pane set changes ──
   useEffect(() => {
     const el = containerRef.current
     if (!el || !hasBars) return
-    const text = css('--color-text-secondary', '#928d86')
-    const border = css('--color-border', 'rgba(255,255,255,0.08)')
-    const up = css('--color-green', '#6ea788')
-    const down = css('--color-red', '#c58484')
-    const primary = css('--color-text-primary', '#ffffff')
-    const amber = css('--color-amber', '#f99c00')
-    const font = css('--font-mono', 'ui-monospace, monospace')
+    const text = css('--color-text-secondary', '#8f9896')
+    const border = css('--color-border', '#2c3233')
+    const up = css('--color-green', '#81ba9b')
+    const down = css('--color-red', '#d29592')
+    const primary = css('--color-text-primary', '#eceeed')
+    const amber = css('--color-amber', '#dcb862')
+    const font = 'Geist, system-ui, sans-serif'
 
     const chart = createChart(el, {
       autoSize: true,
@@ -237,7 +218,7 @@ export function MarketChart({
         background: { type: ColorType.Solid, color: 'transparent' },
         textColor: text,
         fontFamily: font,
-        fontSize: 13,
+        fontSize: 12,
         attributionLogo: false,
         panes: { separatorColor: border, separatorHoverColor: alpha(text, 0.2), enableResize: true },
       },
@@ -255,6 +236,7 @@ export function MarketChart({
     })
 
     const candle = chart.addSeries(CandlestickSeries, {
+      priceLineColor: css('--color-accent', '#8fb2ff'),
       upColor: up,
       downColor: down,
       wickUpColor: up,
@@ -266,7 +248,7 @@ export function MarketChart({
     if (overlays.vol) {
       series.vol = chart.addSeries(HistogramSeries, {
         priceScaleId: 'vol',
-        priceFormat: { type: 'custom', formatter: fmtCompact, minMove: 1e-8 },
+        priceFormat: { type: 'custom', formatter: compact, minMove: 1e-8 },
         lastValueVisible: false,
         priceLineVisible: false,
       })
@@ -282,7 +264,7 @@ export function MarketChart({
         {
           title: 'Funding APR',
           priceLineVisible: false,
-          priceFormat: { type: 'custom', formatter: (v: number) => fmtPct(v, { decimals: 1 }), minMove: 0.01 },
+          priceFormat: { type: 'custom', formatter: (v: number) => pct(v, 1), minMove: 0.01 },
         },
         pane++,
       )
@@ -297,7 +279,7 @@ export function MarketChart({
           color: text,
           lineWidth: 1,
           priceLineVisible: false,
-          priceFormat: { type: 'custom', formatter: (v: number) => fmtBp(v), minMove: 0.01 },
+          priceFormat: { type: 'custom', formatter: (v: number) => bp(v / 1e4), minMove: 0.01 },
         },
         pane++,
       )
@@ -332,7 +314,7 @@ export function MarketChart({
       seriesRef.current = null
     }
     // tf is read for axis formatting; a tf change also swaps the data generation.
-  }, [theme, scheme, overlayKey, hasBars, tf]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [scheme, overlayKey, hasBars, tf]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     chartRef.current?.priceScale('right').applyOptions({ mode: logScale ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal })
@@ -447,22 +429,21 @@ export function MarketChart({
     <div className="flex flex-col">
       <div className="panel-header flex-shrink-0">
         <h2 className="panel-title">
-          {/* A ticker keeps its own case whatever the theme does to titles. */}
-          <span style={{ textTransform: 'none' }}>{coin}</span>
+          {coin}
           {title ? ` · ${title}` : ''}
         </h2>
       </div>
       {header}
       {/* Timeframes on the left, panes on the right; on a phone the panes go under the timeframes. */}
-      <div className="chart-toolbar flex-shrink-0 flex flex-wrap items-center justify-between gap-2 px-2 py-1.5 border-b border-border">
-        <Segmented className="seg--wrap" label="timeframe" size="md" options={TF_OPTIONS} value={tf} onChange={onTfChange} />
-        <div role="group" aria-label="chart panes" className="seg seg--md seg--wrap">
+      <div className="chart-toolbar flex-shrink-0 flex flex-wrap items-center justify-between gap-2 px-2 py-2 border-b border-border">
+        <Segmented className="seg--wrap" label="timeframe" options={TF_OPTIONS} value={tf} onChange={onTfChange} />
+        <div role="group" aria-label="chart panes" className="toggles">
           {OVERLAYS.filter((o) => (funding || !FUNDED.includes(o.id)) && (o.id !== 'levels' || !!context?.length)).map((o) => (
-            <button key={o.id} type="button" role="checkbox" aria-checked={overlays[o.id]} title={o.title} onClick={() => toggle(o.id)} className="seg-item">
+            <button key={o.id} type="button" role="checkbox" aria-checked={overlays[o.id]} title={o.title} onClick={() => toggle(o.id)}>
               {o.label}
             </button>
           ))}
-          <button type="button" role="checkbox" aria-checked={logScale} title="Logarithmic price scale" onClick={() => setLogScale((v) => !v)} className="seg-item">
+          <button type="button" role="checkbox" aria-checked={logScale} title="Logarithmic price scale" onClick={() => setLogScale((v) => !v)}>
             Log
           </button>
         </div>
@@ -536,23 +517,23 @@ function Legend({
   // Its own strip above the candles. The cells keep their places while the numbers change, so moving the cursor never
   // pushes the chart around.
   const cell = (label: string, value: string, cls = 'text-text-primary') => (
-    <div className="min-w-0 sm:flex sm:gap-1.5">
+    <div className="min-w-0 sm:flex sm:gap-2">
       <dt className="text-text-secondary">{label}</dt>
       <dd className={`m-0 whitespace-nowrap sm:min-w-[9ch] ${cls}`}>{value}</dd>
     </div>
   )
   return (
-    <div className="chart-legend px-2 pt-1.5 pb-1 text-2xs leading-snug tabular">
+    <div className="chart-legend px-2 pt-2 pb-1 text-xs leading-snug tabular">
       <div className="text-text-secondary">{fmtBarTime(bar.t, tf)} UTC</div>
-      <dl className="m-0 mt-0.5 grid grid-cols-4 gap-x-2 gap-y-1 sm:flex sm:flex-wrap sm:gap-x-3">
+      <dl className="m-0 mt-1 grid grid-cols-4 gap-x-2 gap-y-1 sm:flex sm:flex-wrap sm:gap-x-3">
         {cell('Open', fmtPrice(bar.o))}
         {cell('High', fmtPrice(bar.h))}
         {cell('Low', fmtPrice(bar.l))}
         {cell('Close', fmtPrice(bar.c), tone)}
-        {cell('Change', fmtPct(change, { sign: true }), tone)}
-        {overlays.vol && cell('Volume', fmtCompact(bar.v))}
-        {overlays.funding && cell('Funding', bar.f == null ? '--' : fmtPct(fundingAprPct(bar.f), { decimals: 1, sign: true }))}
-        {overlays.premium && cell('Premium', bar.p == null ? '--' : fmtBp(bar.p * 1e4))}
+        {cell('Change', pct(change), tone)}
+        {overlays.vol && cell('Volume', compact(bar.v))}
+        {overlays.funding && cell('Funding', bar.f == null ? '—' : pct(fundingAprPct(bar.f), 1))}
+        {overlays.premium && cell('Premium', bar.p == null ? '—' : bp(bar.p))}
       </dl>
     </div>
   )
@@ -573,13 +554,13 @@ function LevelList({ levels, last }: { levels: readonly PriceLevel[]; last: numb
   if (!levels.length) return null
   const rows = [...levels].sort((a, b) => b.price - a.price)
   return (
-    <ul aria-label="Levels on the chart" className="m-0 list-none px-2 py-1.5 border-t border-border grid grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-x-6 gap-y-1 text-xs tabular">
+    <ul aria-label="Levels on the chart" className="m-0 list-none px-2 py-2 border-t border-border grid grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-x-6 gap-y-1 text-xs tabular">
       {rows.map((l, i) => (
         <li key={`${l.kind} ${l.price} ${i}`} className="flex items-center gap-2 min-w-0">
           <span aria-hidden="true" className={`w-4 flex-shrink-0 border-t-2 ${SWATCH[l.kind]}`} />
           <span className="min-w-0 break-words text-text-secondary">{l.label}</span>
           <span className="ml-auto whitespace-nowrap text-text-primary">{fmtPrice(l.price)}</span>
-          {last > 0 && <span className="w-[7ch] text-right whitespace-nowrap text-text-secondary">{fmtPct((l.price / last - 1) * 100, { decimals: 1, sign: true })}</span>}
+          {last > 0 && <span className="w-[7ch] text-right whitespace-nowrap text-text-secondary">{pct((l.price / last - 1) * 100, 1)}</span>}
         </li>
       ))}
     </ul>
@@ -592,7 +573,7 @@ function Footnote({ first, hasMore, fundingFrom, overlays }: { first: number | n
   parts.push(first != null ? `Candles from ${date(first)}${hasMore ? ', drag left for more' : ', the full history'}` : 'Candles from Hyperliquid')
   if (overlays.funding || overlays.premium) parts.push(fundingFrom != null ? `${overlays.funding && overlays.premium ? 'Funding and premium' : overlays.funding ? 'Funding' : 'Premium'} from ${date(fundingFrom)}` : 'Funding loading')
   return (
-    <div className="px-2 py-1.5 border-t border-border text-xs text-text-secondary flex flex-wrap gap-x-4 gap-y-0.5">
+    <div className="px-2 py-2 border-t border-border text-xs text-text-secondary flex flex-wrap gap-x-4 gap-y-1">
       {parts.map((p) => (
         <span key={p}>{p}</span>
       ))}

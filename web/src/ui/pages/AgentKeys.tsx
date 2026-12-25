@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Badge, Button, EmptyBlock, ErrorBlock, PageContainer, Panel, PanelBody, PanelHeader, SkeletonRows } from '../components'
+import { Tag, Button, EmptyBlock, ErrorBlock, PageContainer, Panel, PanelBody, PanelHeader, PressButton, SkeletonRows } from '../components'
 import { agentKeys, errText, type AgentKeyView, type AgentScope } from '../../lib/api'
 import { ago, fmtUtcStamp } from '../../lib/num'
+import { copyText, say } from '../../lib/said'
 
 // Agent keys: the bearer keys (tsk_…) that the agent API (/api/v1) and the MCP connector (/api/mcp) take. The same
 // create, list and revoke as `bun run agent key`, against the same store. The plain key shows once, right after it is
@@ -86,12 +87,7 @@ function CreateKey({ onMade }: { onMade: () => void }) {
 
   const copy = async () => {
     if (!made) return
-    try {
-      await navigator.clipboard.writeText(made.key)
-      setCopied(true)
-    } catch {
-      setCopied(false)
-    }
+    setCopied(await copyText(made.key))
   }
 
   return (
@@ -100,15 +96,15 @@ function CreateKey({ onMade }: { onMade: () => void }) {
       <PanelBody className="p-[var(--panel-pad)]">
         {made ? (
           <div className="flex flex-col gap-2">
-            <p className="m-0 text-md">
+            <p className="m-0 text-base">
               Key for <span className="font-medium">{made.name}</span>. Copy it now: it won’t be shown again.
             </p>
-            <code className="block p-2 text-xs break-all bg-elevated border border-border select-all">{made.key}</code>
+            <code className="block p-2 text-xs break-all bg-elevated rounded-control select-all">{made.key}</code>
             <div className="flex flex-wrap items-center gap-2">
-              <Button tier="neutral" type="button" onClick={copy}>
+              <Button tier="primary" type="button" onClick={copy}>
                 {copied ? 'Copied' : 'Copy key'}
               </Button>
-              <Button tier="ghost" type="button" onClick={() => setMade(null)}>
+              <Button tier="plain" type="button" onClick={() => setMade(null)}>
                 Done
               </Button>
             </div>
@@ -119,15 +115,15 @@ function CreateKey({ onMade }: { onMade: () => void }) {
               <span className="label">Name</span>
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder="claude" maxLength={40} required autoComplete="off" />
             </label>
-            <fieldset className="flex flex-col gap-1.5 border-0 p-0 m-0">
+            <fieldset className="flex flex-col gap-2 border-0 p-0 m-0">
               <legend className="label mb-1">What it can do</legend>
               {READ_WRITE.map((s) => (
-                <label key={s} className={`inline-flex items-center gap-2 text-md ${execute ? 'text-text-disabled' : ''}`}>
+                <label key={s} className={`inline-flex items-center gap-2 text-base ${execute ? 'text-text-disabled' : ''}`}>
                   <input type="checkbox" disabled={execute} checked={chosen.includes(s)} onChange={(e) => toggle(s, e.target.checked)} />
                   <span className={execute ? '' : 'text-text-primary'}>{SCOPE_TEXT[s]}</span>
                 </label>
               ))}
-              <label className="inline-flex items-center gap-2 text-md mt-1">
+              <label className="inline-flex items-center gap-2 text-base mt-1">
                 <input
                   type="checkbox"
                   checked={execute}
@@ -140,7 +136,7 @@ function CreateKey({ onMade }: { onMade: () => void }) {
               </label>
             </fieldset>
             {execute && (
-              <div role="alert" className="flex flex-col gap-2 px-3 py-2 text-md text-red-text bg-red-bg">
+              <div role="alert" className="flex flex-col gap-2 px-3 py-2 text-base text-red-text bg-red-bg">
                 <span>This key can place and cancel real orders on your Propr accounts. It can’t read or write the journal, so make a separate key for that.</span>
                 <label className="inline-flex items-center gap-2">
                   <input type="checkbox" checked={confirmExecute} onChange={(e) => setConfirmExecute(e.target.checked)} /> I want this key to trade
@@ -149,7 +145,7 @@ function CreateKey({ onMade }: { onMade: () => void }) {
             )}
             {error && <ErrorBlock message={error} />}
             <div>
-              <Button tier={execute ? 'danger' : 'neutral'} type="submit" disabled={busy || !name.trim() || chosen.length === 0 || (execute && !confirmExecute)}>
+              <Button tier={execute ? 'danger' : 'primary'} type="submit" disabled={busy || !name.trim() || chosen.length === 0 || (execute && !confirmExecute)}>
                 {busy ? 'Creating…' : 'Create key'}
               </Button>
             </div>
@@ -161,39 +157,26 @@ function CreateKey({ onMade }: { onMade: () => void }) {
 }
 
 function KeyList({ keys, onChange }: { keys: AgentKeyView[]; onChange: (k: AgentKeyView[]) => void }) {
-  const [confirming, setConfirming] = useState<string | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
   const revoke = async (id: string) => {
-    setBusy(id)
-    setError(null)
-    try {
-      onChange((await agentKeys.revoke(id)).keys)
-      setConfirming(null)
-    } catch (e) {
-      setError(errText(e))
-    } finally {
-      setBusy(null)
-    }
+    onChange((await agentKeys.revoke(id)).keys)
+    say('Key revoked')
   }
 
   return (
     <div className="flex flex-col">
-      {error && <ErrorBlock message={error} />}
       {keys.map((k) => (
         <div key={k.id} className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-border-subtle last:border-b-0">
           <div className="flex flex-col gap-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className={`font-medium ${k.revoked_at ? 'text-text-secondary line-through' : ''}`}>{k.name}</span>
-              <code className="text-2xs text-text-secondary">tsk_{k.id}_…</code>
-              {k.revoked_at ? <Badge tone="gray">Revoked</Badge> : null}
+              <code className="text-xs text-text-secondary">tsk_{k.id}_…</code>
+              {k.revoked_at ? <Tag tone="gray">Revoked</Tag> : null}
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-2">
               {k.scopes.map((s) => (
-                <Badge key={s} tone={s === 'trade:execute' ? 'red' : 'gray'}>
+                <Tag key={s} tone={s === 'trade:execute' ? 'red' : 'gray'}>
                   {SCOPE_SHORT[s]}
-                </Badge>
+                </Tag>
               ))}
             </div>
             <span className="text-xs text-text-secondary">
@@ -203,21 +186,11 @@ function KeyList({ keys, onChange }: { keys: AgentKeyView[]; onChange: (k: Agent
               {k.revoked_at && ` · revoked ${fmtUtcStamp(k.revoked_at)}`}
             </span>
           </div>
-          {!k.revoked_at &&
-            (confirming === k.id ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button tier="danger" type="button" disabled={busy === k.id} onClick={() => void revoke(k.id)}>
-                  {busy === k.id ? 'Revoking…' : 'Revoke now'}
-                </Button>
-                <Button tier="ghost" type="button" onClick={() => setConfirming(null)}>
-                  Cancel
-                </Button>
-              </div>
-            ) : (
-              <Button tier="ghost" type="button" aria-label={`Revoke ${k.name}`} onClick={() => setConfirming(k.id)}>
-                Revoke
-              </Button>
-            ))}
+          {!k.revoked_at && (
+            <PressButton tier="danger" waiting="Revoking…" failed="Not revoked" confirm={{ ask: 'Whatever uses it stops working at once.', go: 'Revoke key' }} aria-label={`Revoke ${k.name}`} onPress={() => revoke(k.id)}>
+              Revoke
+            </PressButton>
+          )}
         </div>
       ))}
     </div>

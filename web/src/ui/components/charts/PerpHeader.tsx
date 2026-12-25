@@ -1,7 +1,7 @@
 import { fundingAprPct, hlOiCapped, hlPredicted, predictedAprPct, type Market } from '../../../lib/hl'
 import { useVisiblePoll } from '../../../lib/hooks'
-import { pct, px, usdCompact } from '../../../lib/num'
-import { Badge } from '../Badge'
+import { bp, pct, px, usdCompact } from '../../../lib/num'
+import { Tag } from '../Tag'
 import { HowToRead, type Term } from '../HowToRead'
 import { StatCell } from '../StatCell'
 
@@ -21,8 +21,6 @@ const TERMS: readonly Term[] = [
   ['At OI cap', 'Hyperliquid reports the perp at its open-interest cap: new positions can only reduce.'],
 ]
 
-const bp = (frac: number | null) => (frac == null ? '—' : `${frac > 0 ? '+' : frac < 0 ? '−' : ''}${Math.abs(frac * 1e4).toFixed(1)} bp`)
-
 export function PerpHeader({ coin, market }: { coin: string; market: Market | null }) {
   const predicted = useVisiblePoll(() => hlPredicted(coin), 60_000, [coin])
   const capped = useVisiblePoll(() => hlOiCapped(), 60_000)
@@ -30,7 +28,7 @@ export function PerpHeader({ coin, market }: { coin: string; market: Market | nu
   const venues = (predicted.data ?? []).slice().sort((a, b) => (a.venue === 'HlPerp' ? -1 : b.venue === 'HlPerp' ? 1 : a.venue.localeCompare(b.venue)))
   return (
     <div className="border-b border-border">
-      <div className="flex flex-wrap items-start gap-x-5 gap-y-2 px-[var(--panel-pad)] py-2 text-sm">
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-2 px-[var(--panel-pad)] py-2 text-sm">
         <StatCell label="Mark">
           {market ? (
             <>
@@ -62,16 +60,13 @@ export function PerpHeader({ coin, market }: { coin: string; market: Market | nu
             '—'
           )}
         </StatCell>
-        <span className="ml-auto flex items-center gap-1.5 self-center">
-          {atCap && <Badge tone="amber">At OI cap</Badge>}
-          <span className="src-tag src-tag--hl" title="Read from Hyperliquid’s public market data">
-            Hyperliquid
-          </span>
+        <span className="ml-auto flex items-center gap-2 self-center">
+          {atCap && <Tag tone="amber">At OI cap</Tag>}
+          <HowToRead inline terms={TERMS}>
+            {coin} on Hyperliquid: how far the perp trades from spot, who pays to hold, how much is open, and what each venue will charge next.
+          </HowToRead>
         </span>
       </div>
-      <HowToRead className="px-[var(--panel-pad)] py-1.5 border-t border-border" terms={TERMS}>
-        {coin} on Hyperliquid: how far the perp trades from spot, who pays to hold, how much is open, and what each venue will charge next.
-      </HowToRead>
     </div>
   )
 }

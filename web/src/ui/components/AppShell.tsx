@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router'
 import { EasedNumber } from './EasedNumber'
-import { StatusDot, type DotStatus } from './Badge'
+import { StatusDot, type DotStatus } from './Tag'
 import { AppMenu } from './AppMenu'
+import { Said } from './Said'
 import { api, errText } from '../../lib/api'
 import { reasonText } from '../../lib/errors'
 import { useDesk } from '../../lib/desk'
@@ -79,20 +80,19 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-dvh flex flex-col">
-      <header className="app-topbar sticky top-0 z-40 h-[var(--topbar-h)] flex items-center gap-3 px-3 border-b border-border bg-topbar">
-        <Link to="/today" className="app-wordmark flex-shrink-0 flex items-center gap-1.5 text-sm uppercase font-semibold tracking-wider font-display">
+      <header className="app-topbar sticky top-0 z-40 h-[var(--topbar-h)] flex items-center gap-3 px-[var(--gutter)] border-b border-border bg-panel">
+        <Link to="/today" className="app-wordmark flex-shrink-0 text-base font-semibold text-text-primary no-underline">
           Tradespace
-          <span className="app-wordmark-dot inline-block w-1.5 h-1.5 bg-accent" />
         </Link>
 
-        <nav aria-label="Main" className="app-nav hidden min-[1200px]:flex items-center gap-3 min-w-0">
+        <nav aria-label="Main" className="app-nav hidden min-[1200px]:flex items-center self-stretch gap-4 min-w-0">
           {NAV.map((item) => (
             <Link
               key={item.to}
               to={item.to}
               aria-current={isActive(pathname, item.to) ? 'page' : undefined}
-              className={`app-nav-link whitespace-nowrap text-xs font-control [text-transform:var(--control-case)] tracking-[var(--control-tracking)] font-[number:var(--control-weight)] pb-1 ${
-                isActive(pathname, item.to) ? 'tab-active' : 'text-text-secondary hover:text-text-primary'
+              className={`app-nav-link whitespace-nowrap text-sm font-medium no-underline h-full inline-flex items-center border-y-2 border-transparent ${
+                isActive(pathname, item.to) ? 'border-b-text-primary text-text-primary' : 'text-text-muted hover:text-text-primary'
               }`}
             >
               {item.label}
@@ -104,7 +104,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {mids && (
             <span className="app-ticker hidden 2xl:flex items-center text-xs tabular" title="Hyperliquid mid prices, refreshed every 15 seconds">
               {TICKER.map((c) => (
-                <span key={c} className="app-ticker-cell whitespace-nowrap px-2.5 first:pl-0 border-l border-border-subtle first:border-l-0">
+                <span key={c} className="app-ticker-cell whitespace-nowrap px-3 first:pl-0 border-l border-border-subtle first:border-l-0">
                   <span className="text-text-secondary">{c}</span> <EasedNumber className="text-text-primary" value={mids[c]} />
                 </span>
               ))}
@@ -117,7 +117,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             aria-disabled={!canSync || syncing}
             aria-label={canSync ? `Propr: ${propr.label}. Sync now` : propr.label}
             title={[syncError ?? propr.title, canSync ? 'Sync now.' : null].filter(Boolean).join(' ')}
-            className={`app-propr group inline-flex items-center gap-1.5 h-[var(--control-md)] px-2.5 rounded-control border text-xs whitespace-nowrap transition-colors duration-300 ${
+            className={`app-propr group inline-flex items-center gap-2 h-[var(--control)] px-3 rounded-control border text-sm whitespace-nowrap transition-colors duration-300 ${
               tone === 'down' ? 'border-red/40 bg-red-bg' : 'border-border'
             } ${canSync ? 'cursor-pointer hover:bg-hover' : 'cursor-default'}`}
           >
@@ -139,7 +139,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <nav
         aria-label="Main"
-        className="app-tabbar min-[1200px]:hidden fixed bottom-0 left-0 right-0 z-40 flex bg-topbar border-t border-border"
+        className="app-tabbar min-[1200px]:hidden fixed bottom-0 left-0 right-0 z-40 flex bg-panel border-t border-border"
         style={{ height: 'calc(56px + env(safe-area-inset-bottom))', paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
         {NAV.map((item) => {
@@ -149,16 +149,17 @@ export function AppShell({ children }: { children: ReactNode }) {
               key={item.to}
               to={item.to}
               aria-current={active ? 'page' : undefined}
-              className={`app-tab flex-1 basis-0 min-w-0 flex flex-col items-center justify-center gap-0.5 border-t-2 ${
-                active ? 'border-accent text-text-primary' : 'border-transparent text-text-secondary'
+              className={`app-tab flex-1 basis-0 min-w-0 flex flex-col items-center justify-center gap-1 no-underline ${
+                active ? 'text-accent' : 'text-text-muted'
               }`}
             >
-              <span aria-hidden="true" className="text-md leading-none">{item.glyph}</span>
-              <span className="text-2xs font-control [text-transform:var(--control-case)] whitespace-nowrap tracking-normal font-[number:var(--control-weight)]">{item.tab}</span>
+              <span aria-hidden="true" className="text-base leading-none">{item.glyph}</span>
+              <span className="text-xs whitespace-nowrap">{item.tab}</span>
             </Link>
           )
         })}
       </nav>
+      <Said />
     </div>
   )
 }

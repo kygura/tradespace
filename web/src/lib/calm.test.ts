@@ -1,5 +1,5 @@
 // Calm desk acceptance (docs/calm-desk-spec.md §4, §5, Acceptance): scans every stylesheet and source file under
-// web/src for motion and copy the spec forbids, and checks each theme's up/down palette is muted and readable.
+// web/src for motion and copy the spec forbids, and checks the up/down colours are muted and all text is readable in light and dark.
 import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -160,12 +160,6 @@ function luminance([r, g, b]: RGBA): number {
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 }
 
-/** Paints `top` (with its alpha) over the opaque `under`. */
-function over(top: RGBA, under: RGBA): RGBA {
-  const a = top[3]
-  return [top[0] * a + under[0] * (1 - a), top[1] * a + under[1] * (1 - a), top[2] * a + under[2] * (1 - a), 1]
-}
-
 function contrast(a: RGBA, b: RGBA): number {
   const x = luminance(a)
   const y = luminance(b)
@@ -204,30 +198,37 @@ function readCss(rel: string): string {
   return code(FILES.find((f) => f.rel === rel)!)
 }
 
-/** Each look's tokens, layered like the cascade: base (Hyperion) < theme < theme's dark block. */
-function palettes(): Record<string, Record<string, string>> {
-  const base = readCss(join('ui', 'index.css'))
-  const baseTokens = tokens(blockAfter(base, base.indexOf('@theme')))
-  const theme = (id: string) => {
-    const css = readCss(join('ui', 'themes', `${id}.css`))
-    return { css, own: tokens(blockAfter(css, css.indexOf(`:root[data-theme='${id}']`))) }
-  }
-  const hd = theme('hyperdash')
-  const xyz = theme('tradexyz')
-  const desk = theme('desk')
-  const darkAt = desk.css.indexOf('@media (prefers-color-scheme: dark)')
-  const deskDark = tokens(blockAfter(desk.css, desk.css.indexOf(`:root[data-theme='desk']`, darkAt)))
-  return {
-    'base (no theme)': baseTokens,
-    hyperdash: { ...baseTokens, ...hd.own },
-    tradexyz: { ...baseTokens, ...xyz.own },
-    'desk light': { ...baseTokens, ...desk.own },
-    'desk dark': { ...baseTokens, ...desk.own, ...deskDark },
-  }
+/** The desk's tokens in each scheme: every colour is light-dark(light, dark) or the same in both. */
+function palettes(): Record<'light' | 'dark', Record<string, string>> {
+  const css = readCss(join('ui', 'index.css'))
+  const all = tokens(blockAfter(css, css.indexOf('@theme')))
+  const pick = (i: 0 | 1) =>
+    Object.fromEntries(
+      Object.entries(all).map(([k, v]) => {
+        const m = /^light-dark\((.*)\)$/.exec(v)
+        return [k, m ? topLevelParts(m[1]!)[i]!.trim() : v]
+      }),
+    )
+  return { light: pick(0), dark: pick(1) }
 }
 
 const MUTED = /^--color-(green|red)|^--color-mom-(neg|pos)|^--color-drawdown/
-const TEXT_ON_PANEL = ['--color-green', '--color-green-text', '--color-red', '--color-red-text']
+/** Every colour text is written in, and every surface it is written on. */
+const TEXT = ['--color-text-primary', '--color-text-muted', '--color-text-secondary', '--color-accent', '--color-green', '--color-green-text', '--color-red', '--color-red-text', '--color-amber']
+const SURFACES = ['--color-body', '--color-panel', '--color-elevated']
+/** Text on a tint of its own, or on a filled button. */
+const PAIRS = [
+  ['--color-green-text', '--color-green-bg'],
+  ['--color-red-text', '--color-red-bg'],
+  ['--color-amber', '--color-amber-bg'],
+  ['--color-accent', '--color-selected'],
+  ['--color-text-primary', '--color-selected'],
+  ['--color-text-muted', '--color-selected'],
+  ['--color-text-secondary', '--color-selected'],
+  ['--color-on-accent', '--color-accent'],
+  ['--color-on-accent', '--color-accent-hover'],
+  ['--color-body', '--color-text-primary'],
+]
 const MAX_CHROMA = 0.1
 
 describe('calm palette', () => {
@@ -243,19 +244,14 @@ describe('calm palette', () => {
       expect(loud).toEqual([])
     })
 
-    test(`${name}: up/down text clears 4.5:1 on the panel, and on its own tint`, () => {
-      const panel = parseColor(t['--color-panel']!)!
+    test(`${name}: all text clears 4.5:1 on every surface it is written on`, () => {
       const low: string[] = []
-      for (const k of TEXT_ON_PANEL) {
-        const c = parseColor(t[k]!)!
-        const r = contrast(c, panel)
-        if (r < 4.5) low.push(`${k} ${t[k]} on panel ${r.toFixed(2)}`)
+      const check = (text: string, on: string) => {
+        const r = contrast(parseColor(t[text]!)!, parseColor(t[on]!)!)
+        if (r < 4.5) low.push(`${text} on ${on} ${r.toFixed(2)}`)
       }
-      for (const side of ['green', 'red']) {
-        const bg = over(parseColor(t[`--color-${side}-bg`]!)!, panel)
-        const r = contrast(parseColor(t[`--color-${side}-text`]!)!, bg)
-        if (r < 4.5) low.push(`--color-${side}-text on --color-${side}-bg ${r.toFixed(2)}`)
-      }
+      for (const text of TEXT) for (const on of SURFACES) check(text, on)
+      for (const [text, on] of PAIRS) check(text!, on!)
       expect(low).toEqual([])
     })
 
@@ -263,4 +259,38 @@ describe('calm palette', () => {
       expect(Object.keys(t).filter((k) => k.startsWith('--color-flash'))).toEqual([])
     })
   }
+})
+
+// ---------- one system ----------
+
+describe('one look', () => {
+  test('no component sets a colour, a size of text or capitals of its own', () => {
+    const bad: string[] = []
+    for (const f of SOURCES.filter((x) => x.rel.startsWith(join('ui', '')) && x.path.endsWith('.tsx'))) {
+      const s = code(f)
+      for (const m of s.matchAll(/\buppercase\b|\bfont-mono\b|\btracking-\w+|text-\[\d|(?:bg|text|border)-\[#|(?:color|background|fill|stroke)[:=]\s*["'`]#[0-9a-f]{3}/gi)) bad.push(`${f.rel}:${lineOf(s, m.index!)} ${m[0]}`)
+    }
+    expect(bad).toEqual([])
+  })
+
+  test('the stylesheet uses only the seven sizes and never capitals', () => {
+    const css = code(FILES.find((f) => f.rel === join('ui', 'index.css'))!)
+    const sizes = [...css.matchAll(/font-size:\s*(\d+)px/g)].map((m) => Number(m[1]))
+    expect(sizes.filter((n) => n !== 16)).toEqual([])
+    expect(css).not.toMatch(/text-transform:\s*uppercase|monospace/)
+  })
+
+  test('every colour token a class names exists', () => {
+    const { light } = palettes()
+    const bad = new Set<string>()
+    for (const f of SOURCES) for (const m of code(f).matchAll(/var\((--color-[\w-]+)|'(--color-[\w-]+)'/g)) if (!((m[1] ?? m[2])! in light)) bad.add(`${f.rel} ${m[1] ?? m[2]}`)
+    expect([...bad]).toEqual([])
+  })
+})
+
+// ---------- effects ----------
+
+test('no effect hands back what a scroll returns: newer Chrome gives a promise, which React would call as the cleanup', () => {
+  const bad = SOURCES.filter((f) => /use(?:Layout)?Effect\(\(\) => [^{\n]*\bscroll\w*\(/.test(code(f))).map((f) => f.rel)
+  expect(bad).toEqual([])
 })

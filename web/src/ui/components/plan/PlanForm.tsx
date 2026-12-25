@@ -2,8 +2,9 @@
 // target; the numbers below come from the same maths the server checks with (src/journal/plan-math.ts), then from
 // the server's own check. Placing logs a journal trade; nothing here talks to an exchange.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Badge, Button, Panel, PanelBody, PanelHeader, StatCell } from '..'
+import { Tag, Button, Panel, PanelBody, PanelHeader, StatCell } from '..'
 import { ApiError, api, errText, plans } from '../../../lib/api'
+import { usePress } from '../../../lib/press'
 import { useDesk } from '../../../lib/desk'
 import { prefersReducedMotion } from '../../../lib/ease'
 import { fmt, parseNum, px, usd } from '../../../lib/num'
@@ -109,7 +110,7 @@ async function shrink(file: File): Promise<File> {
 }
 
 export function PlanForm({ state, now }: { state: DeskState; now: number }) {
-  const { setState, refreshCount, handoff, researchPlan } = useDesk()
+  const { setState, refresh, refreshCount, handoff, researchPlan } = useDesk()
   const [f, setF] = useState<Form>(BLANK)
   const [line, setLine] = useState('')
   const [source, setSource] = useState<'manual' | 'screenshot'>('manual')
@@ -117,15 +118,18 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
   const [checkErr, setCheckErr] = useState<string | null>(null)
   // A check is scheduled or in flight: the verdict on screen may be for what he typed a moment ago.
   const [checking, setChecking] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const press = usePress()
+  // Which button is waiting, so only that one says so.
+  const [doing, setDoing] = useState<'draft' | 'place' | 'filled' | 'record'>('draft')
+  const busy = press.locked
   const [armed, setArmed] = useState(false)
-  const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null)
   const [shot, setShot] = useState<{ text: string; error?: boolean } | null>(null)
   const [over, setOver] = useState(false)
   // The plan just saved, whose research lands under the numbers (docs/research-spec.md, research per plan).
   const [saved, setSaved] = useState<{ id: string; pair: string; side: Side } | null>(null)
   const seq = useRef(0)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [lineLost, setLineLost] = useState(false)
   const lineTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const fRef = useRef(f)
   fRef.current = f
@@ -174,7 +178,7 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
   const update = (patch: Partial<Form>) => {
     const next = { ...fRef.current, ...patch }
     setF(next)
-    setStatus(null)
+    press.clear()
     schedule(next)
   }
   const setRung = (i: number, patch: Partial<RungF>) => update({ ladder: fRef.current.ladder.map((r, k) => (k === i ? { ...r, ...patch } : r)) })
@@ -202,7 +206,7 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
     setLine('')
     setSource('manual')
     setShot(null)
-    setStatus(null)
+    press.clear()
     setF(next)
     void runCheck(next)
     panelRef.current?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' })
@@ -211,6 +215,7 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
   // The one-line parser fills a single-rung plan; the size stays as it was.
   const onLine = (v: string) => {
     setLine(v)
+    setLineLost(false)
     if (lineTimer.current) clearTimeout(lineTimer.current)
     if (!v.trim()) return
     lineTimer.current = setTimeout(async () => {
@@ -231,7 +236,8 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
         setSource('manual')
         schedule(next)
       } catch {
-        // The fields stay as they are; he can type them instead.
+        // The fields stay as they are.
+        setLineLost(true)
       }
     }, 250)
   }
@@ -324,62 +330,54 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
     setArmed(false)
   }
 
-  const save = async (mode: 'draft' | 'place' | 'filled') => {
-    setBusy(true)
-    setStatus({ text: 'Saving the plan…' })
-    try {
-      const r = await plans.save({ ...body, note: f.note.trim() || undefined, place: mode !== 'draft', filled: mode === 'filled' || undefined })
-      setState(r.state)
-      // Research the plan once, draft, placed or refused. Fire and forget: saving and placing never wait on it.
-      if (r.plan?.id) {
-        setSaved({ id: r.plan.id, pair: r.plan.pair ?? body.pair, side: r.plan.side ?? body.side })
-        researchPlan(r.plan.id)
-      }
-      const blocks = r.checks?.blocks ?? r.plan?.checks?.blocks ?? []
-      setStatus(
-        r.saved === 'placed'
-          ? { text: mode === 'filled' ? 'Plan placed and logged as open.' : 'Plan placed. It’s in the journal as planned.' }
-          : r.saved === 'refused'
-            ? { text: `Plan saved, not placed. ${blocks.join(' ')}` }
-            : { text: 'Plan saved as a draft.' },
-      )
-      reset()
-    } catch (e) {
-      setStatus({ text: `Not saved: ${errText(e)}`, error: true })
-    } finally {
-      setBusy(false)
-    }
+  const save = (mode: 'draft' | 'place' | 'filled') => {
+    if (press.locked) return
+    setDoing(mode)
+    void press.run(
+      async () => {
+        const r = await plans.save({ ...body, note: f.note.trim() || undefined, place: mode !== 'draft', filled: mode === 'filled' || undefined })
+        setState(r.state)
+        // Research the plan once, draft, placed or refused. Fire and forget: saving and placing never wait on it.
+        if (r.plan?.id) {
+          setSaved({ id: r.plan.id, pair: r.plan.pair ?? body.pair, side: r.plan.side ?? body.side })
+          researchPlan(r.plan.id)
+        }
+        reset()
+        const why = r.checks?.blocks ?? r.plan?.checks?.blocks ?? []
+        if (r.saved === 'placed') return mode === 'filled' ? 'Plan placed and logged as open.' : 'Plan placed. It’s in the journal as planned.'
+        return r.saved === 'refused' ? `Plan saved, not placed. ${why.join(' ')}` : 'Plan saved as a draft.'
+      },
+      { recheck: refresh, failed: 'Not saved' },
+    )
   }
 
   // A position already on the exchange: a record of a fact, not an order. It still needs a stop.
-  const recordEntered = async () => {
-    if (!hasStop || !local) return
-    setBusy(true)
-    setStatus({ text: 'Recording…' })
-    try {
-      const r = await api<{ saved: string; state: DeskState }>('/api/trades', {
-        body: {
-          account: body.account,
-          pair: body.pair,
-          side: body.side,
-          entry: local.avgEntry,
-          stop: body.stop,
-          target: body.target,
-          risk_pct: local.lossPct,
-          note: f.note.trim(),
-          line,
-          source,
-          kind: 'override',
-        },
-      })
-      setState(r.state)
-      setStatus({ text: 'Recorded as a position already on the exchange.' })
-      reset()
-    } catch (e) {
-      setStatus({ text: `Not recorded: ${errText(e)}`, error: true })
-    } finally {
-      setBusy(false)
-    }
+  const recordEntered = () => {
+    if (!hasStop || !local || press.locked) return
+    setDoing('record')
+    void press.run(
+      async () => {
+        const r = await api<{ saved: string; state: DeskState }>('/api/trades', {
+          body: {
+            account: body.account,
+            pair: body.pair,
+            side: body.side,
+            entry: local.avgEntry,
+            stop: body.stop,
+            target: body.target,
+            risk_pct: local.lossPct,
+            note: f.note.trim(),
+            line,
+            source,
+            kind: 'override',
+          },
+        })
+        setState(r.state)
+        reset()
+        return 'Recorded as a position already on the exchange.'
+      },
+      { recheck: refresh, failed: 'Not recorded' },
+    )
   }
 
   const blocks = checks?.blocks ?? []
@@ -408,8 +406,8 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
             spellCheck={false}
             placeholder="propr eth long 1850 sl 1810 tp 1940"
           />
-          <span id="line-hint" className="text-sm text-text-muted">
-            Fills one rung, the stop and the target. Spanish numbers are fine: 91.200 is 91200. The size stays yours to set.
+          <span id="line-hint" role="status" className="text-sm text-text-muted">
+            {lineLost ? 'That line couldn’t be read, so nothing below changed. Fill in the fields instead.' : 'Fills one rung, the stop and the target. Spanish numbers are fine: 91.200 is 91200. The size stays yours to set.'}
           </span>
         </label>
 
@@ -454,16 +452,16 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
                 <span className="label">Size{body.pair ? `, ${body.pair}` : ', coin units'}</span>
                 <input value={r.size} onChange={(e) => setRung(i, { size: e.target.value })} inputMode="decimal" />
               </label>
-              <Button tier="ghost" disabled={f.ladder.length < 2} onClick={() => update({ ladder: f.ladder.filter((_, k) => k !== i) })} aria-label={`Remove rung ${i + 1}`}>
+              <Button tier="plain" disabled={f.ladder.length < 2} onClick={() => update({ ladder: f.ladder.filter((_, k) => k !== i) })} aria-label={`Remove rung ${i + 1}`}>
                 Remove
               </Button>
             </div>
           ))}
           <div className="flex flex-wrap items-center gap-2">
-            <Button tier="ghost" disabled={f.ladder.length >= 10} onClick={() => update({ ladder: [...f.ladder, EMPTY_RUNG] })}>
+            <Button tier="plain" disabled={f.ladder.length >= 10} onClick={() => update({ ladder: [...f.ladder, EMPTY_RUNG] })}>
               Add a rung
             </Button>
-            <Button tier="ghost" disabled={!resized} onClick={sizeToRisk} title="Scales the sizes, keeping their proportions, so the stop loses the per-trade cap at full fill.">
+            <Button tier="plain" disabled={!resized} onClick={sizeToRisk} title="Scales the sizes, keeping their proportions, so the stop loses the per-trade cap at full fill.">
               Size to {fmt(riskPct)}% risk
             </Button>
           </div>
@@ -476,7 +474,7 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
 
         {state.vision && (
           <div
-            className={`drop text-md ${over ? 'drop--over' : ''}`}
+            className={`drop text-base ${over ? 'drop--over' : ''}`}
             onDragOver={(e) => {
               e.preventDefault()
               setOver(true)
@@ -517,7 +515,7 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
             <>
               {checks.ok ? (
                 <p className="m-0 text-sm text-text-primary">
-                  <Badge tone="gray">Within the limits</Badge> The plan passes every check{setLev && body.account === 'propr' ? `. Set Propr to ${fmt(setLev, 1)}x.` : '.'}
+                  <Tag tone="gray">Within the limits</Tag> The plan passes every check{setLev && body.account === 'propr' ? `. Set Propr to ${fmt(setLev, 1)}x.` : '.'}
                 </p>
               ) : (
                 <div className="flex flex-col gap-1">
@@ -536,26 +534,24 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
         {saved && <SavedPlanResearch saved={saved} state={state} />}
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button tier="neutral" disabled={!canPlace} onClick={() => void save('place')}>
-            Place plan
+          <Button tier="primary" disabled={!canPlace} onClick={() => save('place')}>
+            {busy && doing === 'place' ? 'Placing…' : 'Place plan'}
           </Button>
-          <Button tier="ghost" disabled={!canSave} onClick={() => void save('draft')}>
-            Save plan
+          <Button tier="plain" disabled={!canSave} onClick={() => save('draft')}>
+            {busy && doing === 'draft' ? 'Saving…' : 'Save plan'}
           </Button>
-          <Button tier="ghost" disabled={!canPlace} onClick={() => void save('filled')} title="Places the plan and logs it as open: it has already filled.">
-            Already filled
+          <Button tier="plain" disabled={!canPlace} onClick={() => save('filled')} title="Places the plan and logs it as open: it has already filled.">
+            {busy && doing === 'filled' ? 'Saving…' : 'Already filled'}
           </Button>
           {checks && !checks.ok && !checking && hasStop && !lock && (
-            <Button tier="ghost" disabled={busy} onClick={() => (armed ? void recordEntered() : setArmed(true))}>
-              {armed ? 'Tap again to record it: a record, not an order' : 'I already entered it'}
+            <Button tier="plain" disabled={busy} onClick={() => (armed ? recordEntered() : setArmed(true))}>
+              {busy && doing === 'record' ? 'Recording…' : armed ? 'Tap again to record it: a record, not an order' : 'I already entered it'}
             </Button>
           )}
         </div>
-        {status && (
-          <p aria-live="polite" className={`m-0 text-sm ${status.error ? 'text-red-text' : 'text-text-secondary'}`}>
-            {status.text}
-          </p>
-        )}
+        <p role="status" className={`m-0 text-sm empty:hidden ${press.state.phase === 'failed' ? 'text-red-text' : 'text-text-muted'}`}>
+          {press.state.message}
+        </p>
         <p className="m-0 text-xs text-text-secondary">
           Every plan is saved to the journal, placed or not. Placing logs it as a planned trade; no order is placed, changed or cancelled from this page.
         </p>

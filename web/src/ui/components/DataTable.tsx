@@ -151,7 +151,7 @@ export function DataTable<T>({
                       key={col.key}
                       scope="col"
                       aria-sort={canSort ? (active ? (sort!.dir === 'asc' ? 'ascending' : 'descending') : 'none') : undefined}
-                      className={`px-2 py-1.5 label ${col.align === 'right' ? 'text-right' : 'text-left'} ${priorityClass(col.priority)} ${active ? 'text-text-primary' : ''}`}
+                      className={`px-2 py-2 label ${col.align === 'right' ? 'text-right' : 'text-left'} ${priorityClass(col.priority)} ${active ? 'text-text-primary' : ''}`}
                     >
                       {canSort ? (
                         <button type="button" className="sort-btn" onClick={() => toggleSort(col.key)}>

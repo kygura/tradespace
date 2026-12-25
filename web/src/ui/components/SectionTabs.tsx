@@ -41,15 +41,15 @@ export function SectionTabs({ label, tabs: all }: { label: string; tabs: readonl
       t.dot === undefined ? (
         t.label
       ) : (
-        <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" className={`inline-block w-1.5 h-1.5 ${t.dot ? 'bg-green' : 'bg-text-secondary/40'}`} />
+        <span className="inline-flex items-center gap-2">
+          <span aria-hidden="true" className={`inline-block w-2 h-2 rounded-full ${t.dot ? 'bg-green' : 'bg-text-secondary/40'}`} />
           {t.label}
         </span>
       ),
   }))
   return (
     <div className="sticky top-[var(--topbar-h)] z-30 h-[var(--subnav-h)] flex items-center bg-body overflow-x-auto">
-      <Segmented label={label} size="md" options={options} value={current} onChange={(to) => navigate(to)} />
+      <Segmented label={label} options={options} value={current} onChange={(to) => navigate(to)} />
     </div>
   )
 }

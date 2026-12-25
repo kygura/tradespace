@@ -94,10 +94,10 @@ function ReviewBody({ review }: { review: WeeklyReview }) {
         {review.findings?.length ? (
           review.findings.map((f, i) => (
             <section key={i} className="flex flex-col gap-1 max-w-[110ch]">
-              <h3 className="m-0 text-md font-medium text-text-primary">{f.title}</h3>
+              <h3 className="m-0 text-base font-medium text-text-primary">{f.title}</h3>
               <p className="m-0 text-sm text-text-primary">{f.detail}</p>
               {f.evidence?.length > 0 && (
-                <div className="flex flex-col gap-0.5">
+                <div className="flex flex-col gap-1">
                   <span className="text-xs text-text-secondary">Evidence</span>
                   <ul className="m-0 pl-5 list-disc text-sm text-text-muted">
                     {f.evidence.map((e, k) => (

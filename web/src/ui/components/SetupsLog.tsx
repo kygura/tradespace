@@ -5,10 +5,11 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { setupsApi, type SetupEntry } from '../../lib/api'
 import { reasonText } from '../../lib/errors'
+import { copyText } from '../../lib/said'
 import { useDesk } from '../../lib/desk'
 import { useVisiblePoll } from '../../lib/hooks'
 import { ago, fmt, px, usd, when } from '../../lib/num'
-import { Badge, type Tone } from './Badge'
+import { Tag, type Tone } from './Tag'
 import { Button } from './Button'
 import { EmptyBlock } from './state'
 import { HowToRead, type Term } from './HowToRead'
@@ -20,7 +21,7 @@ type Filter = 'all' | 'live' | 'refused'
 const FILTER_STATUS: Record<Filter, string | undefined> = { all: undefined, live: 'ready,dry', refused: 'refused,skipped,failed' }
 const STATUS: Record<SetupEntry['status'], { label: string; tone: Tone }> = {
   ready: { label: 'Ready', tone: 'green' },
-  dry: { label: 'Dry run', tone: 'info' },
+  dry: { label: 'Dry run', tone: 'gray' },
   refused: { label: 'Refused', tone: 'red' },
   skipped: { label: 'Skipped', tone: 'gray' },
   failed: { label: 'Failed', tone: 'amber' },
@@ -66,25 +67,19 @@ function Field({ k, v, tone }: { k: string; v: string; tone?: string }) {
 function SetupCard({ x, onChart, charted }: { x: SetupEntry; onChart?: (x: SetupEntry) => void; charted: boolean }) {
   const { writePlan } = useDesk()
   const navigate = useNavigate()
-  const [copied, setCopied] = useState(false)
   const st = STATUS[x.status]
-  const copy = () => {
-    void navigator.clipboard?.writeText(setupText(x)).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    })
-  }
+  const copy = () => void copyText(setupText(x))
   const toPlan = () => {
     writePlan({ account: x.platform === 'breakout' ? 'breakout' : 'propr', pair: x.coin, side: x.side, ladder: [{ price: x.entry, size: x.qty ?? null }], stop: x.stop, target: x.targets[0] ?? null, note: `${SOURCE[x.source]}: ${x.reason}`.slice(0, 200) })
     navigate('/journal')
   }
   return (
-    <li className={`border-t border-border first:border-t-0 px-[var(--panel-pad)] py-2.5 flex flex-col gap-1${charted ? ' bg-selected' : ''}`} aria-current={charted || undefined}>
+    <li className={`border-t border-border first:border-t-0 px-[var(--panel-pad)] py-3 flex flex-col gap-1${charted ? ' bg-selected' : ''}`} aria-current={charted || undefined}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <Badge tone={x.side === 'long' ? 'green' : 'red'}>{x.side === 'long' ? '▲ Long' : '▼ Short'}</Badge>
+        <Tag tone={x.side === 'long' ? 'green' : 'red'}>{x.side === 'long' ? '▲ Long' : '▼ Short'}</Tag>
         <span className="font-medium text-text-primary">{x.coin}</span>
         <span className="text-sm text-text-primary">{x.orderType} {px(x.entry)}</span>
-        <Badge tone={st.tone}>{st.label}</Badge>
+        <Tag tone={st.tone}>{st.label}</Tag>
         <span className="text-xs text-text-secondary">{x.accountLabel ?? 'All accounts'} · {SOURCE[x.source]} · <span title={when(x.at)}>{ago(x.at)}</span></span>
       </div>
       {x.qty != null && <Field k="Size" v={`${fmt(x.qty, 6)} ${x.coin} = ${usd(x.notionalUsd)} @ ${x.leverage}x`} />}
@@ -104,12 +99,12 @@ function SetupCard({ x, onChart, charted }: { x: SetupEntry; onChart?: (x: Setup
       {x.expiresAt && <Field k="Lapses" v={`${when(x.expiresAt)}`} />}
       <div className="flex flex-wrap gap-2 pt-1">
         {onChart && x.status !== 'refused' && (
-          <Button tier="ghost" onClick={() => onChart(x)} aria-pressed={charted}>
+          <Button tier="plain" onClick={() => onChart(x)} aria-pressed={charted}>
             {charted ? 'On the chart' : 'Show on chart'}
           </Button>
         )}
-        <Button tier="ghost" onClick={copy}>{copied ? 'Copied' : 'Copy'}</Button>
-        {x.accountId && x.status !== 'refused' && <Button tier="ghost" onClick={toPlan}>Write a plan</Button>}
+        <Button tier="plain" onClick={copy}>Copy</Button>
+        {x.accountId && x.status !== 'refused' && <Button tier="plain" onClick={toPlan}>Write a plan</Button>}
       </div>
     </li>
   )

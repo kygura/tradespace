@@ -8,7 +8,7 @@ import { Panel, PanelBody, PanelHeader } from '..'
 function LossEntry({ row, id }: { row: Row | undefined; id: string }) {
   if (!row) return <p className="m-0 text-sm text-text-secondary">The journal entry for this loss ({id}) isn’t in the recent list.</p>
   return (
-    <div className="flex flex-col gap-0.5 text-sm">
+    <div className="flex flex-col gap-1 text-sm">
       <span className="tabular text-text-primary">
         {row.pair} {row.side} · entry {px(row.entry)} · stop {px(row.stop)} · exit {px(row.exit)} · {rMult(row.realized_r)}
         {row.pnl_usd != null ? ` · ${usdSigned(row.pnl_usd)}` : row.pnl_pct != null ? ` · ${fmt(row.pnl_pct)}%` : ''}
@@ -32,16 +32,16 @@ export function CooldownNotice({ cooldown, rows, now }: { cooldown: Cooldown | n
       <PanelHeader title="Resting after a loss" />
       <PanelBody className="p-[var(--panel-pad)] flex flex-col gap-3">
       {dayLeft && cooldown.day && (
-        <div className="flex flex-col gap-1.5">
-          <p className="m-0 text-md text-text-primary">Two stop-outs today. New entries rest on every coin until the daily reset, {dayLeft} from now.</p>
+        <div className="flex flex-col gap-2">
+          <p className="m-0 text-base text-text-primary">Two stop-outs today. New entries rest on every coin until the daily reset, {dayLeft} from now.</p>
           {cooldown.day.tradeIds.map((id) => (
             <LossEntry key={id} id={id} row={byId(id)} />
           ))}
         </div>
       )}
       {coins.map((c) => (
-        <div key={c.pair} className="flex flex-col gap-1.5">
-          <p className="m-0 text-md text-text-primary">
+        <div key={c.pair} className="flex flex-col gap-2">
+          <p className="m-0 text-base text-text-primary">
             New entries on {c.pair} rest for {c.left}.
           </p>
           <LossEntry id={c.tradeId} row={byId(c.tradeId)} />

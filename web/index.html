@@ -1,17 +1,17 @@
 <!doctype html>
-<html lang="en" data-theme="hyperdash">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <link rel="icon" href="data:," />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="robots" content="noindex, nofollow" />
-  <meta name="theme-color" content="#141210" />
-  <!-- Paint the stored theme before the bundle loads (key/default mirror
-       web/src/ui/themes/registry.ts); an unknown value is corrected on init. -->
+  <meta name="theme-color" content="#121415" />
+  <!-- Hold a saved Dark or Light before the bundle loads (same key and values as web/src/lib/look.ts). Without one the
+       page follows the device. -->
   <script>
     try {
       var t = localStorage.getItem('tradespace.theme')
-      if (t) document.documentElement.setAttribute('data-theme', t)
+      if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-look', t)
     } catch (e) {}
   </script>
   <title>Tradespace</title>

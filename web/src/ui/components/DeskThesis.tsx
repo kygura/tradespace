@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 import { framesApi, type FrameView } from '../../lib/api'
 import { useVisiblePoll } from '../../lib/hooks'
 import { ago } from '../../lib/num'
-import { Badge } from './Badge'
+import { Tag } from './Tag'
 import { EmptyBlock } from './state'
 import { Panel, PanelBody, PanelHeader } from './Panel'
 
@@ -39,7 +39,7 @@ export function MarkdownLite({ text }: { text: string }) {
         <div key={`t${i}`} className="overflow-x-auto mt-1">
           <table className="text-sm w-full">
             {head && <thead><tr>{cells(head).map((c, j) => <th key={j} className="text-left text-text-secondary font-normal pr-3 pb-1">{inline(c)}</th>)}</tr></thead>}
-            <tbody>{rest.map((r, k) => <tr key={k}>{cells(r).map((c, j) => <td key={j} className="pr-3 py-0.5 align-top text-text-primary">{inline(c)}</td>)}</tr>)}</tbody>
+            <tbody>{rest.map((r, k) => <tr key={k}>{cells(r).map((c, j) => <td key={j} className="pr-3 py-1 align-top text-text-primary">{inline(c)}</td>)}</tr>)}</tbody>
           </table>
         </div>,
       )
@@ -61,7 +61,7 @@ function Frame({ f }: { f: FrameView }) {
   return (
     <Panel className="xl:col-span-6">
       <PanelHeader title={`Thesis · ${f.label}`}>
-        {f.due && <Badge tone="amber">{f.doc ? 'Rewrite due' : 'Not written yet'}</Badge>}
+        {f.due && <Tag tone="amber">{f.doc ? 'Rewrite due' : 'Not written yet'}</Tag>}
         <span className="text-xs text-text-secondary">every {f.every}</span>
       </PanelHeader>
       <PanelBody className="p-[var(--panel-pad)]">

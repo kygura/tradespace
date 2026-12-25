@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { Badge, Button, DataTable, EasedNumber, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, Segmented, SetupsLog, DeskThesis, SkeletonRows, type Column, type Term } from '../components'
+import { Tag, Button, DataTable, EasedNumber, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, PressButton, Segmented, SetupsLog, DeskThesis, SkeletonRows, type Column, type Term } from '../components'
 import { MarketChart, type PriceLevel } from '../components/charts/MarketChart'
 import { PerpHeader } from '../components/charts/PerpHeader'
 import { api, errText, levelsApi, proprApi, signalsApi, thesisApi, type AccountMode, type ProprAgentProposal, type ProprEngineProposal, type ProprProposal, type ProprScanProposal, type VerdictGroup, type VerdictsView } from '../../lib/api'
@@ -211,8 +211,8 @@ export function Today() {
   }
 
   const ideaCols: Column<IdeaRow>[] = [
-    { key: 'coin', label: 'Coin', priority: 1, render: (x) => <span className="inline-flex items-center gap-1.5"><span className="font-medium text-text-primary">{x.idea.coin}</span><ThesisMark mark={marks.get(x.idea.coin.toUpperCase())} /></span> },
-    { key: 'side', label: 'Side', priority: 1, render: (x) => <Badge tone={x.idea.side === 'long' ? 'green' : 'red'}>{x.idea.side === 'long' ? '▲ Long' : '▼ Short'}</Badge>, list: 'head' },
+    { key: 'coin', label: 'Coin', priority: 1, render: (x) => <span className="inline-flex items-center gap-2"><span className="font-medium text-text-primary">{x.idea.coin}</span><ThesisMark mark={marks.get(x.idea.coin.toUpperCase())} /></span> },
+    { key: 'side', label: 'Side', priority: 1, render: (x) => <Tag tone={x.idea.side === 'long' ? 'green' : 'red'}>{x.idea.side === 'long' ? '▲ Long' : '▼ Short'}</Tag>, list: 'head' },
     { key: 'setup', label: 'Setup', priority: 3, render: (x) => String(x.idea.setup).replace(/_/g, ' ') },
     {
       key: 'entry',
@@ -243,7 +243,7 @@ export function Today() {
       priority: 2,
       render: (x) => {
         const b = narrativeBadge(x.idea.narratives)
-        return b ? <Badge tone={b.tone}>{b.label}</Badge> : <span className="text-text-secondary">—</span>
+        return b ? <Tag tone={b.tone}>{b.label}</Tag> : <span className="text-text-secondary">—</span>
       },
     },
     { key: 'auto', label: 'Auto-trader', priority: 2, render: (x) => <AutoBadge x={x} /> },
@@ -255,7 +255,7 @@ export function Today() {
       align: 'right',
       render: (x) => (
         <Button
-          tier="ghost"
+          tier="plain"
           onClick={(e) => {
             e.stopPropagation()
             toPlan(x)
@@ -277,7 +277,7 @@ export function Today() {
     <PageContainer title="Today" className="py-3 flex flex-col gap-[var(--gutter)]">
       {/* Regime strip */}
       <Panel>
-        <div className="p-[var(--panel-pad)] flex flex-col gap-1.5">
+        <div className="p-[var(--panel-pad)] flex flex-col gap-2">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <span className="label">Regime</span>
             {feedRegime ? (
@@ -289,7 +289,7 @@ export function Today() {
               <span className="text-xs text-text-secondary">as of {when(state.regime.asOf)}</span>
             ) : null}
           </div>
-          <p className="m-0 text-md text-text-primary max-w-[110ch]">
+          <p className="m-0 text-base text-text-primary max-w-[110ch]">
             {feedRegime?.stance?.text ??
               feedRegime?.headline ??
               state?.regime?.headline ??
@@ -297,7 +297,7 @@ export function Today() {
           </p>
           {!state && stateError && (
             <div>
-              <Button tier="ghost" onClick={() => void refresh()}>
+              <Button tier="plain" onClick={() => void refresh()}>
                 Try again
               </Button>
             </div>
@@ -305,14 +305,14 @@ export function Today() {
           {feedRegime?.prop && <p className="m-0 text-sm text-text-muted max-w-[110ch]">{feedRegime.prop}</p>}
           {volLine && <p className="m-0 text-sm text-text-secondary max-w-[110ch]">Volatility: {volLine}</p>}
           {feedRegime && (
-            <div className="flex flex-wrap gap-1.5">
-              {feedRegime.stance?.riskScale != null && <Badge tone="gray">Risk ×{fmt(feedRegime.stance.riskScale)}</Badge>}
-              {feedRegime.stance?.maxLeverage != null && <Badge tone="gray">Propr up to {fmt(feedRegime.stance.maxLeverage, 0)}x</Badge>}
+            <div className="flex flex-wrap gap-2">
+              {feedRegime.stance?.riskScale != null && <Tag tone="gray">Risk ×{fmt(feedRegime.stance.riskScale)}</Tag>}
+              {feedRegime.stance?.maxLeverage != null && <Tag tone="gray">Propr up to {fmt(feedRegime.stance.maxLeverage, 0)}x</Tag>}
               {feedRegime.changeRisk?.band && (
-                <Badge tone={feedRegime.changeRisk.band === 'high' ? 'amber' : 'gray'}>
+                <Tag tone={feedRegime.changeRisk.band === 'high' ? 'amber' : 'gray'}>
                   Change risk {feedRegime.changeRisk.band}
                   {feedRegime.changeRisk.lean && feedRegime.changeRisk.lean !== 'none' ? `, leaning ${feedRegime.changeRisk.lean}` : ''}
-                </Badge>
+                </Tag>
               )}
             </div>
           )}
@@ -329,10 +329,10 @@ export function Today() {
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-[var(--gutter)] items-start">
         <Panel className="xl:col-span-6">
           <PanelHeader title="Markets">
-            <span className="src-tag src-tag--hl">Hyperliquid</span>
+            <Tag>Hyperliquid</Tag>
           </PanelHeader>
           <PanelBody>
-            {markets.error && markets.data && <ErrorBlock message={`Showing the last read. ${markets.error}`} onRetry={markets.refetch} />}
+            {markets.error && markets.data && <ErrorBlock since={markets.readAt} message={markets.error} onRetry={markets.refetch} />}
             {markets.data ? (
               <DataTable columns={marketCols} rows={rows} rowKey={(m) => m.coin} sortable onRowClick={(m) => (setCoin(m.coin), setIdeaKey(null), setLogPick(null))} isSelected={(m) => m.coin === coin} />
             ) : markets.loading ? (
@@ -346,7 +346,7 @@ export function Today() {
                 <span className="label">Add a coin</span>
                 <input value={add} onChange={(e) => (setAdd(e.target.value), setAddError(null))} placeholder="DOGE" autoComplete="off" spellCheck={false} aria-invalid={addError ? true : undefined} aria-describedby={addError ? 'add-coin-error' : undefined} />
               </label>
-              <Button tier="ghost" type="submit" disabled={!add.trim()}>
+              <Button tier="plain" type="submit" disabled={!add.trim()}>
                 Add
               </Button>
               {addError && (
@@ -374,7 +374,7 @@ export function Today() {
               <>
                 <PerpHeader coin={coin} market={markets.data?.find((m) => m.coin === coin) ?? null} />
                 {levelView && levelView.setups.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2 px-[var(--panel-pad)] py-1.5 border-b border-border">
+                  <div className="flex flex-wrap items-center gap-2 px-[var(--panel-pad)] py-2 border-b border-border">
                     <span className="label shrink-0">Setups</span>
                     <Segmented<string>
                       className="seg--wrap"
@@ -394,8 +394,8 @@ export function Today() {
       {/* Ideas */}
       <Panel>
         <PanelHeader title="Scan ideas">
-          {mode && <Badge tone={mode.tone}>Auto-trader {mode.label}</Badge>}
-          <Button tier="ghost" onClick={() => loadToday(true)} disabled={todayLoading}>
+          {mode && <Tag tone={mode.tone}>Auto-trader {mode.label}</Tag>}
+          <Button tier="plain" onClick={() => loadToday(true)} disabled={todayLoading}>
             {todayLoading ? 'Reading…' : 'Refresh'}
           </Button>
         </PanelHeader>
@@ -445,7 +445,7 @@ export function Today() {
       {signals.data && (
         <Panel>
           <PanelHeader title="Radar signals">
-            <Badge tone={signals.data.unreviewed ? 'amber' : 'gray'}>{signals.data.unreviewed} unreviewed</Badge>
+            <Tag tone={signals.data.unreviewed ? 'amber' : 'gray'}>{signals.data.unreviewed} unreviewed</Tag>
           </PanelHeader>
           <PanelBody>
             {signals.data.stale && <p className="m-0 px-[var(--panel-pad)] py-1 text-sm text-text-muted">{signals.data.stale}</p>}
@@ -482,10 +482,10 @@ const words = (id: string) => id.replace(/_/g, ' ')
 const SIGNAL_COLS: Column<SignalRow>[] = [
   { key: 'when', label: 'When', priority: 1, render: (x) => ago(x.ts), list: 'end' },
   { key: 'coin', label: 'Coin', priority: 1, render: (x) => <span className="font-medium text-text-primary">{x.coin}</span>, list: 'head' },
-  { key: 'sev', label: 'Severity', priority: 2, render: (x) => <Badge tone={x.severity === 'high' ? 'amber' : 'gray'}>{x.severity}</Badge>, list: 'head' },
+  { key: 'sev', label: 'Severity', priority: 2, render: (x) => <Tag tone={x.severity === 'high' ? 'amber' : 'gray'}>{x.severity}</Tag>, list: 'head' },
   { key: 'kinds', label: 'Kinds', priority: 2, render: (x) => `${x.kinds.map(words).join(' + ')}${x.count > 1 ? ` · ${x.count}` : ''}` },
   { key: 'text', label: 'Signal', priority: 1, render: (x) => `${x.text}${x.blocked ? ' (cooling down)' : ''}`, list: 'line' },
-  { key: 'review', label: 'Reviewed', priority: 2, render: (x) => (x.reviewedAt ? `${x.verdict ? `${x.verdict} · ` : ''}${ago(x.reviewedAt)}` : <Badge tone="info">pending</Badge>) },
+  { key: 'review', label: 'Reviewed', priority: 2, render: (x) => (x.reviewedAt ? `${x.verdict ? `${x.verdict} · ` : ''}${ago(x.reviewedAt)}` : <Tag tone="gray">pending</Tag>) },
 ]
 
 /** The routine's verdicts and the raw signals, graded at read time. Read once when Today opens (it reads candles for
@@ -504,7 +504,7 @@ function VerdictsPanel() {
   return (
     <Panel>
       <PanelHeader title="Verdicts">
-        <Badge tone="gray">{view.days} days</Badge>
+        <Tag tone="gray">{view.days} days</Tag>
       </PanelHeader>
       <PanelBody>
         <DataTable columns={verdictCols('Verdict', true)} rows={s.byVerdict} rowKey={(x) => x.group} />
@@ -562,10 +562,10 @@ const IDEA_TERMS: readonly Term[] = [
 function AutoBadge({ x }: { x: IdeaRow }) {
   const d = x.decision
   const p = x.preview
-  if (d?.status === 'proposed') return <Badge tone="amber">Auto: awaiting your approval</Badge>
-  if (d && (d.status === 'placed' || d.status === 'would_place')) return <Badge tone="green">{d.status === 'placed' ? 'Auto: placed on Propr' : 'Auto: would place'}</Badge>
-  if (p?.auto) return <Badge tone="green">Auto: would take it</Badge>
-  if (p?.reasons?.length) return <Badge tone="gray">Auto: skips it</Badge>
+  if (d?.status === 'proposed') return <Tag tone="amber">Auto: awaiting your approval</Tag>
+  if (d && (d.status === 'placed' || d.status === 'would_place')) return <Tag tone="green">{d.status === 'placed' ? 'Auto: placed on Propr' : 'Auto: would place'}</Tag>
+  if (p?.auto) return <Tag tone="green">Auto: would take it</Tag>
+  if (p?.reasons?.length) return <Tag tone="gray">Auto: skips it</Tag>
   return <span className="text-text-secondary">—</span>
 }
 
@@ -574,9 +574,9 @@ function IdeaDetail({ x }: { x: IdeaRow }) {
   const p = x.preview?.plan
   const rungs = p?.rungs ?? []
   return (
-    <div className="px-[var(--panel-pad)] py-3 border-t border-border flex flex-col gap-1.5 text-sm">
+    <div className="px-[var(--panel-pad)] py-3 border-t border-border flex flex-col gap-2 text-sm">
       <div className="flex flex-wrap items-baseline gap-2">
-        <span className="text-md font-medium text-text-primary">
+        <span className="text-base font-medium text-text-primary">
           {i.coin} {i.side}
         </span>
         <span className="text-text-secondary">
@@ -644,7 +644,7 @@ function AskClaude({ x }: { x: IdeaRow }) {
   }
   return (
     <div className="flex flex-wrap items-center gap-2 pt-1">
-      <Button tier="neutral" onClick={ask} disabled={busy || (res != null && !res.error)}>
+      <Button onClick={ask} disabled={busy || (res != null && !res.error)}>
         {busy ? 'Starting…' : 'Ask Claude'}
       </Button>
       {res?.error && <span className="text-red-text">{res.error}</span>}
@@ -684,7 +684,7 @@ function Approvals({ data, onChange }: { data: { modes: Record<string, AccountMo
   return (
     <Panel>
       <PanelHeader title="Orders to approve">
-        <Badge tone={pending.length ? 'amber' : 'gray'}>{pending.length} waiting</Badge>
+        <Tag tone={pending.length ? 'amber' : 'gray'}>{pending.length} waiting</Tag>
       </PanelHeader>
       <PanelBody>
         <div className="p-[var(--panel-pad)] flex flex-col gap-3">
@@ -694,7 +694,7 @@ function Approvals({ data, onChange }: { data: { modes: Record<string, AccountMo
             </p>
           )}
           {[...pending, ...recent].map((p) => (
-            <ProposalRow key={p.id} p={p} onChange={onChange} />
+            <ProposalRow key={p.id} p={p} first={p === pending[0]} onChange={onChange} />
           ))}
         </div>
       </PanelBody>
@@ -702,17 +702,14 @@ function Approvals({ data, onChange }: { data: { modes: Record<string, AccountMo
   )
 }
 
-function ProposalRow({ p, onChange }: { p: ProprProposal; onChange: () => void }) {
+function ProposalRow({ p, first, onChange }: { p: ProprProposal; first: boolean; onChange: () => void }) {
+  // One answer per order: while one button waits, the other is locked too.
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const st = PROPOSAL_STATUS[p.status]
   const act = async (what: 'approve' | 'reject') => {
     setBusy(what)
-    setError(null)
     try {
       await (what === 'approve' ? proprApi.approve(p.id) : proprApi.reject(p.id))
-    } catch (e) {
-      setError(errText(e))
     } finally {
       setBusy(null)
       onChange()
@@ -721,12 +718,12 @@ function ProposalRow({ p, onChange }: { p: ProprProposal; onChange: () => void }
   return (
     <div className="flex flex-col gap-1 text-sm border-b border-border-subtle pb-2 last:border-b-0 last:pb-0">
       <div className="flex flex-wrap items-baseline gap-2">
-        <span className="text-md font-medium text-text-primary">
+        <span className="text-base font-medium text-text-primary">
           {p.coin} {p.side}
         </span>
-        <Badge tone="gray">{p.source === 'agent' ? `agent · ${p.caller.name}` : p.source === 'engine' ? `engine · ${p.label ?? p.accountId}` : 'scan'}</Badge>
+        <Tag tone="gray">{p.source === 'agent' ? `agent · ${p.caller.name}` : p.source === 'engine' ? `engine · ${p.label ?? p.accountId}` : 'scan'}</Tag>
         {p.source === 'executor' && <span className="text-text-secondary">{p.setup.replace(/_/g, ' ')}</span>}
-        <Badge tone={st.tone}>{st.label}</Badge>
+        <Tag tone={st.tone}>{st.label}</Tag>
         <span className="text-xs text-text-secondary">{p.status === 'pending' ? `proposed ${ago(p.created)}, expires ${when(p.expires)}` : `${ago(p.decidedAt)}`}</span>
       </div>
       {p.source === 'agent' ? <AgentLegs p={p} /> : p.source === 'engine' ? <EngineLegs p={p} /> : <ScanPlan p={p} />}
@@ -742,15 +739,14 @@ function ProposalRow({ p, onChange }: { p: ProprProposal; onChange: () => void }
       {p.status !== 'pending' && p.reasons.length > 0 && <p className="m-0 text-text-secondary">{p.reasons.map((r) => reasonText(r, 'a check couldn’t be read')).join(' · ')}</p>}
       {p.status === 'pending' && (
         <div className="flex flex-wrap items-center gap-2 pt-1">
-          <Button tier="neutral" onClick={() => act('approve')} disabled={busy != null}>
-            {busy === 'approve' ? 'Checking and sending…' : 'Approve'}
-          </Button>
-          <Button tier="ghost" onClick={() => act('reject')} disabled={busy != null}>
-            {busy === 'reject' ? 'Rejecting…' : 'Reject'}
-          </Button>
+          <PressButton tier={first ? 'primary' : 'plain'} waiting="Checking and sending…" failed="Not sent" recheck={onChange} disabled={busy === 'reject'} onPress={() => act('approve')}>
+            Approve
+          </PressButton>
+          <PressButton waiting="Rejecting…" failed="Not rejected" recheck={onChange} disabled={busy === 'approve'} onPress={() => act('reject')}>
+            Reject
+          </PressButton>
         </div>
       )}
-      {error && <span className="text-red-text">{error}</span>}
     </div>
   )
 }
@@ -770,7 +766,7 @@ function ScanPlan({ p }: { p: ProprScanProposal }) {
 function AgentLegs({ p }: { p: ProprAgentProposal }) {
   const l = p.ladder
   return (
-    <div className="flex flex-col gap-0.5 tabular text-text-secondary">
+    <div className="flex flex-col gap-1 tabular text-text-secondary">
       <ul className="m-0 pl-4">
         {l.rungs.map((r, i) => (
           <li key={i}>
@@ -790,7 +786,7 @@ function AgentLegs({ p }: { p: ProprAgentProposal }) {
 function EngineLegs({ p }: { p: ProprEngineProposal }) {
   const z = p.sized
   return (
-    <div className="flex flex-col gap-0.5 tabular text-text-secondary">
+    <div className="flex flex-col gap-1 tabular text-text-secondary">
       <p className="m-0">
         {z.legs.map((l) => `${l.qty} at ${px(l.price)}`).join(', ')} · stop {px(z.stop)} · {z.targets.length ? `target${z.targets.length === 1 ? '' : 's'} ${z.targets.map((t) => px(t)).join(', ')}` : 'no target'} · {usd(z.riskUsd)} at risk ({fmt(z.riskPct)}%) · R:R {fmt(z.rr)} · {fmt(z.setLeverage, 1)}x
       </p>
@@ -923,16 +919,16 @@ function AutoSettings({ doc, onSaved }: { doc: TodayFeed['settings']; onSaved: (
             </select>
           </label>
         </div>
-        <div className="flex flex-wrap gap-x-5 gap-y-2">
-          <label className="inline-flex items-center gap-2 text-md">
+        <div className="flex flex-wrap gap-x-6 gap-y-2">
+          <label className="inline-flex items-center gap-2 text-base">
             <input type="checkbox" checked={form.firstAtMarket} onChange={(e) => edit({ firstAtMarket: e.target.checked })} /> First order at market
           </label>
-          <label className="inline-flex items-center gap-2 text-md">
+          <label className="inline-flex items-center gap-2 text-base">
             <input type="checkbox" checked={form.paused} onChange={(e) => edit({ paused: e.target.checked })} /> Pause the auto-trader
           </label>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Button tier="neutral" onClick={save} disabled={saving}>
+          <Button onClick={save} disabled={saving}>
             {saving ? 'Saving…' : 'Save settings'}
           </Button>
           <span aria-live="polite" className={`text-sm ${status?.error ? 'text-red-text' : 'text-text-secondary'}`}>
