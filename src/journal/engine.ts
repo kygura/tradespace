@@ -42,6 +42,8 @@ export type Trade = {
   /** Its targets with a share each, when there is more than the one in `target` (the first reached). */
   targets?: PlanTarget[] | null;
   plan_id?: string | null;
+  /** Shared by the trades one press placed on several accounts. */
+  plan_group?: string | null;
 };
 
 export type Payout = { id: string; date: string; account: AcctId; net_usd: number; note: string };

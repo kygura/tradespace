@@ -5,6 +5,7 @@ import { Journal, MemoryKv, normalize } from "../src/journal/store.ts";
 import { computeRows, type Row, type Trade } from "../src/journal/engine.ts";
 import { LIMITS_DEFAULT, cleanLimits, rulesText } from "../src/journal/limits.ts";
 import { COOLDOWN_KEY, applyStops, cooldownView, emptyCooldown, nextReset, recordStopOuts } from "../src/journal/cooldown.ts";
+import { limitPrice } from "../src/journal/plan.ts";
 
 /** No network: the desk's account list is not what these tests read. */
 const noAccounts = () => ({ accounts: [], error: null });
@@ -323,5 +324,39 @@ describe("cooldown", () => {
     const doc = (await kv.get(COOLDOWN_KEY)) as { stops: unknown[]; day: unknown };
     expect(doc.stops).toHaveLength(1);
     expect(doc.day).toBeNull();
+  });
+});
+
+describe("limit price and fees", () => {
+  const m = { avgEntry: 100, totalSize: 10 };
+  test("the first limit reached is named, for both sides", () => {
+    expect(limitPrice({ side: "long", stop: 95 }, m, { today: 80, floor: 300 }, null)).toEqual({ price: 92, by: "today", beyond: false });
+    expect(limitPrice({ side: "short", stop: 105 }, m, { today: 300, floor: 80 }, null)).toEqual({ price: 108, by: "floor", beyond: false });
+    // Half the margin's distance at 10x is 5%.
+    expect(limitPrice({ side: "long", stop: 94 }, m, { today: 80, floor: 300 }, 10)).toEqual({ price: 95, by: "liquidation", beyond: true });
+    expect(limitPrice({ side: "short", stop: 104 }, m, { today: 80, floor: 300 }, 10)).toEqual({ price: 105, by: "liquidation", beyond: false });
+  });
+  test("a stop past it is beyond, one on it is not, and a price under zero is none", () => {
+    expect(limitPrice({ side: "long", stop: 91 }, m, { today: 80, floor: 300 }, null)!.beyond).toBe(true);
+    expect(limitPrice({ side: "long", stop: 92 }, m, { today: 80, floor: 300 }, null)!.beyond).toBe(false);
+    expect(limitPrice({ side: "long", stop: 91 }, m, { today: 5000, floor: 5000 }, null)).toBeNull();
+  });
+  test("the check answers both, at the account's own rate, and refuses a stop past the liquidation", async () => {
+    const { app } = make();
+    const ok = await check(app, PLAN);
+    expect(ok.limit.beyond).toBe(false);
+    expect(ok.fees.pct).toBe(0.09);
+    expect(ok.fees.entryUsd).toBeCloseTo(ok.math.notional * 0.0009);
+    const b = await check(app, { ...PLAN, account: "breakout", pair: "BTC", ladder: [{ price: 100, size: 1 }], stop: 94, target: 130 });
+    expect(b.limit).toMatchObject({ by: "liquidation", beyond: true });
+    expect(b.blocks.join(" ")).toContain("estimated liquidation");
+  });
+  test("plans written together carry the same group onto their trades", async () => {
+    const { app, journal } = make();
+    await app(req("/api/plans", "POST", { ...PLAN, place: true, group: "demo-group-1" }));
+    await app(req("/api/plans", "POST", { ...PLAN, group: "<script>" }));
+    const d = await journal.read();
+    expect(d.trades[0]!.plan_group).toBe("demo-group-1");
+    expect(d.plans[1]!.group).toBeUndefined();
   });
 });

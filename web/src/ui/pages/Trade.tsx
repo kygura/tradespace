@@ -9,6 +9,7 @@ import type { Fill } from '../components/charts/tradeLayer'
 import { PerpHeader } from '../components/charts/PerpHeader'
 import { PlanForm } from '../components/plan/PlanForm'
 import { ClosedTable, OpenTable, PlansTable, SideTag, closedRows, liveRows, rowLines } from '../components/plan/TradeTables'
+import { useEdges } from '../components/trade/Edges'
 import { useMinuteNow } from '../components/plan/useMinuteNow'
 import { LevelsBook, OrderBook, TradesList } from '../components/trade/LevelsBook'
 import { CoinPicker } from '../components/trade/Markets'
@@ -149,7 +150,7 @@ export function Trade() {
     () =>
       (state?.rows ?? []).flatMap((r) => {
         if (!isHere(r.pair) || r.status === 'planned' || r.status === 'blocked') return []
-        const at = (iso: string | null, price: number | null, buy: boolean) => (price != null && ms(iso) > 0 ? [{ t: ms(iso), price, buy }] : [])
+        const at = (iso: string | null, price: number | null, buy: boolean) => (price != null && ms(iso) > 0 ? [{ t: ms(iso), price, buy, size: r.size_usd && r.entry ? r.size_usd / r.entry : null }] : [])
         return [...at(r.opened, r.entry, r.side === 'long'), ...at(r.closed, r.exit, r.side === 'short')]
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -179,6 +180,7 @@ export function Trade() {
       document.documentElement.classList.remove('has-full')
     }
   }, [full])
+  const edges = useEdges()
   const planButton = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const closeTicket = useCallback(() => {
@@ -194,7 +196,7 @@ export function Trade() {
       <h1 className="sr-only">Trade {nameOf(coin)}</h1>
       {state && problem && <ErrorBlock since={stateAt} message={problem} onRetry={() => void refresh()} />}
       {!problem && markets.data && markets.error && <ErrorBlock since={markets.readAt} message={markets.error} onRetry={markets.refetch} />}
-      <div className="trade" data-pane={pane} data-ticket={ticket || undefined} data-full={full || undefined}>
+      <div className="trade" style={edges.style} data-pane={pane} data-ticket={ticket || undefined} data-full={full || undefined}>
         <Panel className="trade-chart" label="Chart">
           <PerpHeader coin={coin} market={market} account={account} now={now}>
             <CoinPicker markets={markets} coins={coins} coin={coin} account={account} now={now} onPick={pickCoin} />
@@ -239,13 +241,14 @@ export function Trade() {
         </Panel>
 
         {state ? (
-          <PlanForm state={state} now={now} coin={pair} mark={market?.px ?? null} onCoin={pickCoin} onLines={setTyped} want={want} hands={hands} onBox={setAsking} open={ticket} onClose={closeTicket} />
+          <PlanForm state={state} now={now} coin={pair} market={coin} mark={market?.px ?? null} onCoin={pickCoin} onLines={setTyped} want={want} hands={hands} onBox={setAsking} open={ticket} onClose={closeTicket} />
         ) : (
           <Panel className="trade-ticket" label="Ticket">
             {missing}
           </Panel>
         )}
 
+        {edges.handles}
         <Panel className="trade-dock" label="Running">
           <Tabs
             label="Running"

@@ -2,7 +2,8 @@
 // trade. The calm checks come first (a stop, risk under `planRiskPct`, the day's possible loss inside the own day stop
 // and the firm's daily limit, no cooldown), then the gate's own reasons for that account. Pure: the app passes the
 // journal's rows and stats, the cooldown and the time.
-import { ACCOUNT_DEFAULT, NAME, type AcctId, type Side } from "./firms.ts";
+import { liquidationPrice } from "../desk/risk.ts";
+import { ACCOUNT_DEFAULT, FEE, NAME, firmCaps, type AcctId, type Side } from "./firms.ts";
 import { gateCheck, type GateResult, type ProprLive, type RegimeFit, type Row, type Stats } from "./engine.ts";
 import type { Limits } from "./limits.ts";
 import { blendedTarget, cleanLadder, cleanTargets, planMath, stopValid, targetBlocks, type PlanMath, type PlanTarget, type Rung } from "./plan-math.ts";
@@ -12,12 +13,30 @@ import { thesisFit, type Thesis, type ThesisFit } from "./thesis.ts";
 import type { PlanResearch, PlanResearchStatus } from "../research/types.ts";
 
 /** `thesis`: how the plan sits against his own thesis for the coin. Advice only: never in `blocks`, never changes `ok`. */
-export type PlanChecks = { math: PlanMath | null; blocks: string[]; ok: boolean; gate: GateResult | null; thesis: ThesisFit };
+export type PlanChecks = { math: PlanMath | null; blocks: string[]; ok: boolean; gate: GateResult | null; thesis: ThesisFit; limit: PlanLimit | null; fees: PlanFees | null };
+
+/** Where this size meets the first of the account's limits, the open trades at their stops counted in. */
+export type PlanLimit = { price: number; by: "today" | "floor" | "liquidation"; /** The stop is on the far side of it. */ beyond: boolean };
+/** At the account's own rate, on the whole size: getting in at the average entry and out at the stop. */
+export type PlanFees = { pct: number; entryUsd: number; exitUsd: number };
+
+/** The price at which a loss of `room` is reached, or the estimated liquidation at `leverage`, whichever comes first. */
+export function limitPrice(p: Pick<PlanInput, "side" | "stop">, m: Pick<PlanMath, "avgEntry" | "totalSize">, room: { today: number; floor: number }, leverage: number | null): PlanLimit | null {
+  const s = p.side === "short" ? -1 : 1;
+  const at = (usd: number) => m.avgEntry - (s * Math.max(0, usd)) / m.totalSize;
+  const all: Array<Omit<PlanLimit, "beyond">> = [{ price: at(room.today), by: "today" }, { price: at(room.floor), by: "floor" }];
+  if (leverage != null && leverage > 0) all.push({ price: liquidationPrice(p.side, m.avgEntry, leverage), by: "liquidation" });
+  const first = all.filter((x) => Number.isFinite(x.price)).sort((a, b) => s * (b.price - a.price))[0];
+  // Under zero there is no price: a long this small can't reach it.
+  if (!first || first.price <= 0) return null;
+  return { ...first, beyond: p.stop != null && s * (first.price - p.stop) > first.price * 1e-9 };
+}
 
 export type PlanInput = { account: AcctId; pair: string; side: Side; ladder: Rung[]; stop: number | null; target: number | null; leverage?: number | null } & Targets;
 
 /** `target` is the first one reached. Absent on a plan with that one target for the whole position. */
-export type Targets = { targets?: PlanTarget[] | null; restByHand?: boolean };
+/** Plans written together for several accounts share `group`. */
+export type Targets = { group?: string; targets?: PlanTarget[] | null; restByHand?: boolean };
 
 export type Plan = Targets & {
   id: string;
@@ -124,6 +143,11 @@ export function checkPlan(p: PlanInput, ctx: PlanCtx): PlanChecks {
     const stopLine = (r: string) => r.startsWith("No stop.") || r.startsWith("The stop is on the wrong side");
     blocks.push(...gate.per[p.account].blocks.filter((r) => !(stopLine(r) && blocks.some(stopLine))));
   }
+  const lev = p.account === "breakout" ? firmCaps("breakout", p.pair).lev : (gate?.per.propr.setLev ?? null);
+  const limit = math ? limitPrice(p, math, { today: Math.min(st.daily_room_usd, ownDayRoomUsd), floor: st.floor_room_usd }, lev) : null;
+  if (limit?.beyond && limit.by === "liquidation" && hasStop) blocks.push(`The stop is past the estimated liquidation at ${fx(limit.price, limit.price < 1 ? 6 : 2)}${lev ? `, at ${fx(lev, 1)}x` : ""}. A smaller size or a closer stop fixes it.`);
+  const fee = FEE[p.account];
+  const fees = math ? { pct: fee, entryUsd: (math.notional * fee) / 100, exitUsd: (math.totalSize * (hasStop ? p.stop! : math.avgEntry) * fee) / 100 } : null;
   const uniq = [...new Set(blocks)];
-  return { math, blocks: uniq, ok: uniq.length === 0, gate, thesis: thesisFit(ctx.theses ?? [], p.pair, p.side, now) };
+  return { math, limit, fees, blocks: uniq, ok: uniq.length === 0, gate, thesis: thesisFit(ctx.theses ?? [], p.pair, p.side, now) };
 }

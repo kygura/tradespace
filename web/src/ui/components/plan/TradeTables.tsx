@@ -64,7 +64,12 @@ export function OpenTable({ state, onChart }: { state: DeskState; onChart: (r: R
     { key: 'line', label: '', priority: 1, listOnly: true, render: (r) => unseen(state, r) ? <span className="text-text-secondary">Last seen on this account {ago(unseen(state, r))}</span> : <PositionBar wide waiting={r.status === 'planned'} side={r.side} entry={r.entry} stop={r.stop} target={r.target} mid={mid(r)} />, list: 'line' },
     { key: 'risk', label: 'Risk', priority: 2, align: 'right', sortValue: (r) => r.risk_pct ?? 0, render: (r) => `${fmt(r.risk_pct)}%`, list: 'hide' },
     { key: 'rules', label: 'Rules', priority: 3, render: (r) => (r.gate?.override || r.flags.length ? <Tag tone="amber">Against the rules</Tag> : <span className="text-text-muted">Kept</span>), list: 'hide' },
-    { key: 'acct', label: 'Account', priority: 3, sortValue: (r) => acctName(r, state), render: (r) => acctName(r, state), list: 'hide' },
+    { key: 'acct', label: 'Account', priority: 3, sortValue: (r) => acctName(r, state), render: (r) => (
+        <>
+          {acctName(r, state)}
+          {r.plan_group && list.some((x) => x !== r && x.plan_group === r.plan_group) && <span className="text-text-secondary"> same plan</span>}
+        </>
+      ), list: 'hide' },
   ]
   return <DataTable columns={cols} rows={list} rowKey={(r) => r.id} sortable openLabel={(r) => `${r.pair} ${r.side}`} renderOpen={(r) => <TradeDetail r={r} old={!!unseen(state, r)} mid={mid(r)} onChart={() => onChart(r)} />} />
 }

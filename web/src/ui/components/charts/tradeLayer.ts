@@ -10,6 +10,8 @@ export interface Fill {
   t: number
   price: number
   buy: boolean
+  /** In coins; null when it isn't known. */
+  size: number | null
 }
 export interface LayerColors {
   up: string
@@ -86,6 +88,11 @@ export class TradeLayer implements ISeriesPrimitive<Time> {
   set(data: LayerData) {
     this.data = data
     this.on?.requestUpdate()
+  }
+  /** Where each word was drawn, for what it says when pointed at. */
+  private words: { f: Fill; x: number; y: number; w: number }[] = []
+  fillAt(x: number, y: number): Fill | null {
+    return this.words.find((r) => x >= r.x - 4 && x <= r.x + r.w + 4 && y >= r.y - 12 && y <= r.y + 26)?.f ?? null
   }
   updateAllViews() {
     this.onDraw?.()
@@ -182,6 +189,7 @@ export class TradeLayer implements ISeriesPrimitive<Time> {
     x.textBaseline = 'middle'
     const scale = this.on?.chart.timeScale()
     x.textAlign = 'center'
+    this.words = []
     for (const f of data.fills) {
       const t = barAt(data.times, f.t)
       const at = t == null ? null : (scale?.timeToCoordinate((t / 1000) as UTCTimestamp) ?? null)
@@ -191,11 +199,14 @@ export class TradeLayer implements ISeriesPrimitive<Time> {
       const wide = x.measureText(word).width + 10
       const top = f.buy ? y + 8 : y - 26
       if (top < 0 || top + 18 > h) continue
+      // Whole words only, also at the left edge.
+      const left = Math.max(2, at - wide / 2)
+      this.words.push({ f, x: left, y: top, w: wide })
       x.fillStyle = f.buy ? c.up : c.down
       x.fillRect(at - 4, y - 1, 8, 2)
-      pill(x, at - wide / 2, top, wide, 18, c.panel, f.buy ? c.up : c.down)
+      pill(x, left, top, wide, 18, c.panel, f.buy ? c.up : c.down)
       x.fillStyle = f.buy ? c.upText : c.downText
-      x.fillText(word, at, top + 9.5)
+      x.fillText(word, left + wide / 2, top + 9.5)
     }
     const tags = data.plan.flatMap((l) => {
       // A line of the draft has its name in the page (PlanLines.tsx), where it can be taken hold of.

@@ -16,14 +16,14 @@ export type TargetF = { price: string; share: string }
  * `size` is the whole of it when the size was typed. */
 export type RangeF = { first: string; last: string; count: number; weight: string; size: string }
 /** `risk` is the share of the account the stop may cost, in percent; null when the size was typed. */
-export type Form = { side: Side; ladder: RungF[]; range?: RangeF | null; stop: string; targets: TargetF[]; byHand: boolean; note: string; risk?: number | null }
+export type Form = { side: Side; ladder: RungF[]; range?: RangeF | null; stop: string; targets: TargetF[]; byHand: boolean; note: string; risk?: number | null; /** The most slippage he takes on what fills right away, percent. */ maxSlip?: string; /** The other accounts the same plan goes to. */ also?: AcctId[] }
 
 /** One price in the ticket: a box he can be typing in, and a line on the chart. */
 export type Box = 'stop' | 'first' | 'last' | `entry${number}` | `target${number}`
 
 export const EMPTY_RUNG: RungF = { price: '', size: '' }
 export const EMPTY_TARGET: TargetF = { price: '', share: '100' }
-export const BLANK: Form = { side: 'long', ladder: [EMPTY_RUNG], stop: '', targets: [EMPTY_TARGET], byHand: false, note: '' }
+export const BLANK: Form = { side: 'long', ladder: [EMPTY_RUNG], stop: '', targets: [EMPTY_TARGET], byHand: false, note: '', maxSlip: '0.1', also: [] }
 
 export const num = (s: string): number | null => {
   const n = parseNum(s)
@@ -71,7 +71,7 @@ export const isForm = (v: unknown): v is Form => {
 }
 export const fromSaved = (f: Form): Form => {
   const { target, ...rest } = f as Form & { target?: string }
-  return { ...rest, targets: f.targets ?? [{ price: target ?? '', share: '100' }], byHand: f.byHand === true }
+  return { ...rest, maxSlip: typeof f.maxSlip === 'string' ? f.maxSlip : BLANK.maxSlip, also: Array.isArray(f.also) ? f.also.filter((a) => a === 'propr' || a === 'breakout') : [], targets: f.targets ?? [{ price: target ?? '', share: '100' }], byHand: f.byHand === true }
 }
 
 export const isBlank = (f: Form) => !f.stop && !f.note && f.targets.every((t) => !t.price) && f.ladder.every((r) => !r.price && !r.size) && !f.range?.first && !f.range?.last
