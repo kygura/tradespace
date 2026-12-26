@@ -2636,6 +2636,28 @@ kbd {
   color: var(--color-text-primary);
   font-weight: 600;
 }
+.chart-legend .own,
+.chart-legend .own > div {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+.chart-legend .own {
+  width: 100%;
+}
+.chart-legend .own > div {
+  column-gap: 4px;
+}
+.chart-legend .own dd {
+  margin: 0;
+}
+@media (max-width: 639px) {
+  /* One line of names, so it stays clear of the target. RSI has its own at its scale. */
+  .chart-legend .own dd,
+  .chart-legend .own > [data-under] {
+    display: none;
+  }
+}
 .chart-menu {
   display: grid;
   gap: 8px;
