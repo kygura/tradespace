@@ -54,7 +54,7 @@ export function limitsWrong(f: LimitsForm): string | null {
 export function dayOf(iso: string, now = Date.now()): string {
   const d = new Date(iso)
   const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86_400_000)
-  return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
+  return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : d.toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long' })
 }
 
 /** An order that waits, as the numbers of a ticket, for "Change it". A change to an open position has none. */

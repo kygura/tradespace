@@ -8,7 +8,7 @@ import type { Hands } from '../components/charts/PlanLines'
 import type { Fill } from '../components/charts/tradeLayer'
 import { PerpHeader } from '../components/charts/PerpHeader'
 import { PlanForm } from '../components/plan/PlanForm'
-import { ClosedTable, OpenTable, PlansTable, SideTag, closedRows, liveRows, positionOf, rowLines } from '../components/plan/TradeTables'
+import { ClosedTable, OpenTable, PlansTable, SideTag, closedRows, liveRows, openRows, positionOf, rowLines } from '../components/plan/TradeTables'
 import { MovePanel, type Moved } from '../components/trade/Manage'
 import { RestingList, RunningList, useRunning } from '../components/trade/Running'
 import { useEdges } from '../components/trade/Edges'
@@ -302,7 +302,7 @@ export function Trade() {
             value={dock}
             onChange={setDock}
             tabs={[
-              { id: 'open', label: 'Positions', count: state ? liveRows(state).length : undefined, body: () => (state ? <OpenTable state={state} onChart={chartRow} manage={manage} /> : missing) },
+              { id: 'open', label: 'Positions', count: state ? openRows(state).length : undefined, body: () => (state ? <OpenTable state={state} onChart={chartRow} manage={manage} /> : missing) },
               { id: 'running', label: 'Running', count: (run.data?.algos.length ?? 0) + waiting, body: () => <RunningList running={run} /> },
               { id: 'setups', label: 'Setups', body: () => <SetupsLog bare chartedId={pick?.key ?? null} onChart={(x) => draw(x.coin, { key: x.id, title: '', lines: entryLines(x) })} /> },
               { id: 'resting', label: 'Resting', count: run.data?.orders?.length, body: () => <RestingList running={run} /> },

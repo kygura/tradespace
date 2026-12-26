@@ -16,15 +16,17 @@ import { pct, px, signClass, usdCompact } from '../../lib/num'
 import { ALL_PAGES } from '../../lib/places'
 import { tradePath } from '../../lib/trade'
 import type { AcctId } from '../../lib/types'
+import { leanOf, plainWords } from '../../lib/words'
 import { Dialog } from './Dialog'
-import { SideTag, liveRows } from './plan/TradeTables'
+import { SideTag, openRows } from './plan/TradeTables'
 
 // Find: coins, pages and a few commands from one box. It opens things and changes what this browser shows; it never
 // writes to the server.
 
 /** Rest on a coin this long and its levels are read. */
 const REST_MS = 300
-const FRAME = { htf: 'Higher time frame', ltf: 'Lower time frame' } as const
+/** The two notes read the market from Bitcoin, so they stand beside Bitcoin or a page, never under another coin. */
+const FRAME = { htf: 'The market, higher time frame', ltf: 'The market, lower time frame' } as const
 
 export function Find({ onClose, onPlan, onKeys }: { onClose: () => void; onPlan: () => void; onKeys: () => void }) {
   const { state, account, setAccount } = useDesk()
@@ -50,7 +52,7 @@ export function Find({ onClose, onPlan, onKeys }: { onClose: () => void; onPlan:
   const by = useMemo(() => new Map((markets.data ?? []).map((m) => [m.coin, m])), [markets.data])
   const everyCoin = useMemo(() => [...mine, ...[...(markets.data ?? [])].sort((a, b) => b.volumeUsd - a.volumeUsd).map((m) => m.coin)], [mine, markets.data])
   const groups = findGroups(query, {
-    open: state ? liveRows(state).map((r) => findMarket(markets.data, r.pair)?.coin ?? r.pair) : [],
+    open: state ? openRows(state).map((r) => findMarket(markets.data, r.pair)?.coin ?? r.pair) : [],
     recent,
     coins: everyCoin,
     pages: ALL_PAGES.map((p) => ({ id: `page:${p.to}`, label: p.label, note: p.section })),
@@ -199,10 +201,10 @@ function Preview({ coin, market }: { coin: string | null; market: Market | undef
           </dl>
         </section>
       )}
-      {(frames.data ?? []).map((f) => (
+      {(coin == null || coin === 'BTC' ? (frames.data ?? []) : []).map((f) => (
         <section key={f.frame}>
           <h4>{FRAME[f.frame]}</h4>
-          <p className="find-read">{(f.doc && frameGlance(f.doc.markdown).read) || 'Not written yet.'}</p>
+          <p className="find-read">{(f.doc && plainWords(frameGlance(f.doc.markdown).read ?? '', leanOf(f.doc.markdown))) || 'Not written yet.'}</p>
         </section>
       ))}
     </aside>

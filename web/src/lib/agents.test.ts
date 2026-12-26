@@ -18,7 +18,7 @@ test('limits go through the form and back, and an empty box is no limit', () => 
 })
 test('the days of a list', () => {
   const now = new Date(2026, 11, 26, 9).getTime()
-  expect([dayOf(new Date(2026, 11, 26, 0, 5).toISOString(), now), dayOf(new Date(2026, 11, 25, 23, 55).toISOString(), now), dayOf(new Date(2026, 11, 20).toISOString(), now)]).toEqual(['Today', 'Yesterday', 'Sunday 20 December'])
+  expect([dayOf(new Date(2026, 11, 26, 0, 5).toISOString(), now), dayOf(new Date(2026, 11, 25, 23, 55).toISOString(), now), dayOf(new Date(2026, 11, 20).toISOString(), now)]).toEqual(['Today', 'Yesterday', 'Sunday, December 20'])
 })
 test('a waiting order becomes a ticket, a change to a position does not', () => {
   const p = { source: 'agent', coin: 'BTC', side: 'long', input: { reason: 'Range low' }, ladder: { rungs: [{ px: '60000', qty: '0.01' }], stop: 59000, targets: [63000] } } as unknown as ProprProposal
