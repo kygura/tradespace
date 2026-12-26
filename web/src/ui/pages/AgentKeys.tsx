@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Tag, Button, EmptyBlock, ErrorBlock, PageContainer, Panel, PanelBody, PanelHeader, PressButton, SkeletonRows } from '../components'
+import { DeskSettingsPanels } from '../components/DeskSettings'
 import { agentKeys, errText, proprApi, type AgentKeyView, type AgentScope } from '../../lib/api'
 import { makeKey } from '../../lib/agentKey'
 import { ago, fmtUtcStamp } from '../../lib/num'
@@ -76,6 +77,7 @@ export function AgentKeys() {
           {keys && keys.length > 0 && <KeyList keys={keys} accounts={accounts} onChange={setKeys} />}
         </PanelBody>
       </Panel>
+      <DeskSettingsPanels />
     </PageContainer>
   )
 }

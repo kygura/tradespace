@@ -163,7 +163,7 @@ export function Trade() {
   useEffect(() => {
     if (!asks || answered.current === asks) return
     answered.current = asks
-    ask({ focus: true })
+    ask({ focus: true, price: link?.price })
   }, [asks])
   useEffect(() => {
     if (!full) return

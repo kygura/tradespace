@@ -113,7 +113,7 @@ export function FundingView({ coin, range }: { coin: string; range: Range }) {
             <div ref={box} className="absolute inset-0" role="img" aria-label={`Funding of ${nameOf(coin)} over ${days === 1 ? 'one day' : `${days} days`}`} />
             <div className="lanes">
               {lane('Funding a year', (p) => p.apr, (x) => pct(x, 1))}
-              {lane(isXyz(coin) ? 'Against its index' : 'Against spot', (p) => p.gap, bp)}
+              {lane(isXyz(coin) ? 'Against index' : 'Against spot', (p) => p.gap, bp)}
             </div>
           </div>
         )}

@@ -55,8 +55,11 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
   and the header, the chart's tag, the levels, the book, the ticket and the bottom line all read the same row. Figures change
   every two seconds at most and ease for 300 ms. After ten seconds without a message the table is read every five seconds and
   the bottom line says "Slow". One connection per tab, closed while it is hidden. The book and the trades are in `lib/depth.ts`.
-- **Today** puts the briefing beside the BTC and ETH levels, then setups, orders waiting and what comes next. On a phone
-  an order waiting comes first.
+- **Today**: the briefing and the coins beside the BTC and ETH levels, live setups, orders waiting, then what comes next
+  (releases from the server's calendar and three headlines that name one of his markets, `lib/coming.ts`). On a phone an
+  order waiting comes first, and the page stays under four screens. A level or a live setup pressed opens Trade with it in
+  the ticket. Approve asks once more with side, size, account and loss. What the scan and the watch found is on
+  Research, Ideas; account modes and the auto-trader's settings are on Agents.
 - **Every market** (`lib/markets.ts`). Hyperliquid's coins and trade.xyz's stocks, indices and commodities are one list. The
   latter go by a plain name with the ticker beside it, in the address as `xyz:SP500` or `SP500`; the journal saves the
   ticker. The picker has Yours, Crypto, Stocks and indices, and Commodities; a star keeps a market in Yours, which starts as

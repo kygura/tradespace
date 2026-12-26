@@ -74,14 +74,19 @@ const COLS: Column<SetupRow>[] = [
   { key: 'status', label: 'Status', priority: 1, sortValue: (x) => x.ended ?? x.status, render: (x) => <Tag tone={x.ended ? 'gray' : STATUS[x.status].tone}>{x.ended ? ENDED[x.ended] : STATUS[x.status].label}</Tag>, list: 'end' },
 ]
 
-/** What a row opens to: the reasons, the size against the room, and what to do with it. */
-function SetupDetail({ x, onChart, charted }: { x: SetupRow; onChart?: (x: SetupRow) => void; charted: boolean }) {
+/** Puts a setup in the ticket on Trade. Nothing is saved or sent. */
+function useTake() {
   const { writePlan } = useDesk()
   const navigate = useNavigate()
-  const toPlan = () => {
+  return (x: SetupRow) => {
     writePlan({ account: x.platform === 'breakout' ? 'breakout' : 'propr', pair: x.coin, side: x.side, ladder: [{ price: x.entry, size: x.qty ?? null }], stop: x.stop, target: x.targets[0] ?? null, note: `${SOURCE[x.source]}: ${x.reason}`.slice(0, 200) })
     navigate(tradePath(x.coin), { state: { ticket: true } })
   }
+}
+
+/** What a row opens to: the reasons, the size against the room, and what to do with it. */
+function SetupDetail({ x, onChart, charted }: { x: SetupRow; onChart?: (x: SetupRow) => void; charted: boolean }) {
+  const toPlan = useTake()
   const says: [string, string, string?][] = [
     ['Why', x.reason],
     ['Trigger', x.trigger],
@@ -119,7 +124,7 @@ function SetupDetail({ x, onChart, charted }: { x: SetupRow; onChart?: (x: Setup
         ))}
       </dl>
       <div className="flex flex-wrap gap-2">
-        {x.accountId && x.state === 'live' && <Button onClick={toPlan}>Write a plan</Button>}
+        {x.accountId && x.state === 'live' && <Button onClick={() => toPlan(x)}>Write a plan</Button>}
         {onChart && x.state !== 'refused' && (
           <Button onClick={() => onChart(x)} disabled={charted}>
             {charted ? 'On the chart' : 'Show on chart'}
@@ -132,11 +137,22 @@ function SetupDetail({ x, onChart, charted }: { x: SetupRow; onChart?: (x: Setup
 }
 
 /** `account`: a desk account id or a platform (breakout, propr); all accounts when absent. `onChart` draws a setup's
- * entry, stop and targets; `chartedId` marks the one drawn. `bare` leaves the panel out, for a tab of the dock. */
-export function SetupsLog({ account, title = 'Setups', limit = 30, onChart, chartedId = null, bare = false }: { account?: string; title?: string; limit?: number; onChart?: (x: SetupRow) => void; chartedId?: string | null; bare?: boolean }) {
+ * entry, stop and targets; `chartedId` marks the one drawn. `bare` leaves the panel out, for a tab of the dock. `take`: a live row opens Trade with it in the ticket; the others open in place. */
+export function SetupsLog({ account, title = 'Setups', limit = 30, onChart, chartedId = null, bare = false, take = false }: { account?: string; title?: string; limit?: number; onChart?: (x: SetupRow) => void; chartedId?: string | null; bare?: boolean; take?: boolean }) {
+  const toTicket = useTake()
   const [filter, setFilter] = useState<SetupState>('live')
   const q = useVisiblePoll(() => setupsApi.byState({ state: filter, account, limit }), 120_000, [account, limit, filter])
-  if (q.error && !q.data) return bare ? <ErrorBlock message={q.error} onRetry={q.refetch} /> : null
+  if (q.error && !q.data) {
+    const failed = <ErrorBlock message={q.error} onRetry={q.refetch} />
+    return bare ? (
+      failed
+    ) : (
+      <Panel>
+        <PanelHeader title={title} />
+        {failed}
+      </Panel>
+    )
+  }
   const rows = (q.data ?? []).slice(0, limit)
   const picker = (
     <Segmented<SetupState>
@@ -163,7 +179,7 @@ export function SetupsLog({ account, title = 'Setups', limit = 30, onChart, char
         sortable
         isSelected={(x) => x.id === chartedId}
         openLabel={(x) => `${x.coin} ${x.side} setup`}
-        renderOpen={(x) => <SetupDetail x={x} onChart={onChart} charted={x.id === chartedId} />}
+        {...(take && filter === 'live' ? { onRowClick: toTicket } : { renderOpen: (x: SetupRow) => <SetupDetail x={x} onChart={onChart} charted={x.id === chartedId} /> })}
       />
     )
   if (bare) {
