@@ -17,6 +17,9 @@ describe('the desk’s shorthand in plain words', () => {
     expect(plainWords('Invalidation', 'long')).toBe('Wrong below')
     expect(plainWords('Invalidation', null)).toBe('Wrong past')
   })
+  test('a smaller size, and prices with their thousands apart', () => {
+    expect(plainWords('BIAS flat, size down. Long from 63360, stop under 62,464 in 2026.')).toBe('No side, smaller size. Long from 63,360, stop under 62,464 in 2026.')
+  })
   test('leaves ordinary words alone', () => {
     const s = 'Longs carry the risk here; a daily close decides.'
     expect(plainWords(s)).toBe(s)

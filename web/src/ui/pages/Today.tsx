@@ -13,7 +13,7 @@ import { useDesk } from '../../lib/desk'
 import type { Market } from '../../lib/hl'
 import { useVisiblePoll } from '../../lib/hooks'
 import { useMarkets } from '../../lib/live'
-import { ago } from '../../lib/num'
+import { ago, clock, weekday } from '../../lib/num'
 import { useProposals } from '../../lib/proposals'
 import { tradePath } from '../../lib/trade'
 
@@ -74,8 +74,8 @@ export function Today() {
 const soon = (iso: string, now: number, about = false) => {
   const d = new Date(iso)
   const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000)
-  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-  return `${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}${about ? ', about' : ''} ${time}`
+  const time = clock(d.getTime())
+  return `${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : weekday(iso)}${about ? ', about' : ''} ${time}`
 }
 
 /** What happens next: the big releases, what the desk already knows, and the latest news on his markets. */
@@ -84,7 +84,6 @@ function ComingUp({ pending }: { pending: ProprProposal[] }) {
   const { coins } = useCoins()
   const now = useMinuteNow()
   const feed = useVisiblePoll(() => api<BriefingFeed>('/api/public/briefing'), 600_000)
-  const day = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
   const big = useMemo(() => (feed.data ? releases(feed.data, now) : []), [feed.data, now])
   const news = useMemo(() => (feed.data ? headlinesOn(feed.data, coins) : []), [feed.data, coins])
   const desk = [
@@ -92,7 +91,7 @@ function ComingUp({ pending }: { pending: ProprProposal[] }) {
     ...(state?.cooldown?.day ? [{ at: Date.parse(state.cooldown.day.until), when: soon(state.cooldown.day.until, now), what: 'New entries open again' }] : []),
     ...(state?.cooldown?.coins ?? []).map((c) => ({ at: Date.parse(c.until), when: soon(c.until, now), what: `${c.pair} entries open again` })),
     { at: resetAt(account, now), when: soon(new Date(resetAt(account, now)).toISOString(), now), what: 'The trading day starts again' },
-    ...(state?.theses ?? []).flatMap((t) => (t.review_by ? [{ at: Date.parse(t.review_by), when: day(t.review_by), what: `Review the ${t.coin} thesis` }] : [])),
+    ...(state?.theses ?? []).flatMap((t) => (t.review_by ? [{ at: Date.parse(t.review_by), when: weekday(t.review_by), what: `Review the ${t.coin} thesis` }] : [])),
   ]
     .filter((x) => x.at > now)
     .sort((a, b) => a.at - b.at)

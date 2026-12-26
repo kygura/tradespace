@@ -309,7 +309,7 @@ const research = (): ResearchFeed => ({
     coins: (['BTC', 'ETH', 'SOL'] as const).map((coin, i) => ({ coin, read: 'Holding the low of the range with flat funding. Volume is light.', thesis_fit: (['agrees', 'mixed', 'no_thesis'] as const)[i]!, catalysts: ['Inflation data on Thursday'], risks: ['A thin holiday book'], sources: [0] })),
   },
   review: {
-    id: id('review'), created: ago(3 * D), model: 'made-up', usage: { input_tokens: 0, output_tokens: 0 }, keep_doing: ['Waiting for the retest before entering.'], change: ['Skip trades in the middle of the range.'], findings: [{ title: 'The middle of the range costs you', detail: 'Three of four losses were opened there.', evidence: [id('trade-2'), id('trade-3')] }],
+    id: id('review'), created: ago(3 * D), model: 'made-up', usage: { input_tokens: 0, output_tokens: 0 }, keep_doing: ['Waiting for the retest before entering.'], change: ['Skip trades in the middle of the range.'], findings: [{ title: 'The middle of the range costs you', detail: 'Three of four losses were opened there.', evidence: ['BTC long, Dec 20: −1R.', 'ETH short, Dec 21: −1R.'] }],
     numbers: { week_start: day(7 * D), trades: 7, wins: 3, win_rate: 43, total_r: 1.4, avg_r: 0.2, by_coin: [{ key: 'BTC', trades: 4, total_r: 2.1 }, { key: 'ETH', trades: 3, total_r: -0.7 }], by_weekday: [{ key: 'Mon', trades: 3, total_r: 1.2 }, { key: 'Thu', trades: 4, total_r: 0.2 }], against_thesis: { trades: 1, total_r: -1 }, plans: { saved: 9, placed: 7, refused: 2 }, stop_outs: 4, overrides: 1 },
   },
 })
