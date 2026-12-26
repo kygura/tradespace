@@ -37,6 +37,7 @@ All JSON, same origin, session cookie (`credentials: "same-origin"`). Any 401 me
 
 - `GET /api/session` → `{ authed, passwordRequired }`. Public.
 - `POST /api/login` `{ password }` → 204 and an HttpOnly cookie for 30 days; 401 on a wrong password. Public.
+- Approving an order, switching an account to Automatic and changing exchange keys can answer 428 `{ code: "fingerprint", options }`: sign `options` with the phone and send the same request again with `fingerprint` (`web/src/lib/fingerprint.ts`).
 - `POST /api/logout` → 204, clears the cookie.
 - `GET /api/state` → the whole desk: `accounts`, `limits`, `pending` (limit changes waiting their 24 h), `rules`,
   `rows` (trades, newest first, with computed R:R, R, P&L), `stats` (per account: firm, balance, progress to target,

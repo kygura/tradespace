@@ -10,6 +10,7 @@ import type { ChartLevelsView } from '../../../src/desk/chart-levels.ts'
 import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, WeeklyReview } from './types'
 import { plainReasons } from '../../../src/engine/words.ts'
 import { serverText } from './errors'
+import { withFingerprint } from './fingerprint'
 import { OLD_STATUS, setupRows, type SetupRow, type SetupState } from './setups'
 import type { LedgerThesis, ReviseBody, ThesisListItem, ThesisMemory, ThesisRevision, ThesisSubject } from './thesis'
 
@@ -19,6 +20,8 @@ export class ApiError extends Error {
     readonly status: number,
     /** The server's machine-readable reason, when it sends one (the thesis ledger: no_invalidation, not_open, ...). */
     readonly code?: string,
+    /** With code "fingerprint": what the phone has to sign (lib/fingerprint.ts). */
+    readonly options?: unknown,
   ) {
     super(message)
   }
@@ -45,7 +48,7 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
   if (r.status === 204) return undefined as T
   // The function answers in plain text when it can't start.
   const raw = await r.text().catch(() => '')
-  let body: { error?: string; code?: string; reasons?: unknown } = {}
+  let body: { error?: string; code?: string; reasons?: unknown; options?: unknown } = {}
   try {
     body = raw ? (JSON.parse(raw) as typeof body) : {}
   } catch {
@@ -59,7 +62,7 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
     const text = serverText(own, r.status, isWrite(path, opts))
     // The words that don't fit on a page are still worth having when looking for the cause.
     if (own && own !== text) console.error(`${path} (${r.status}): ${own}`)
-    throw new ApiError(text, r.status, typeof body.code === 'string' ? body.code : undefined)
+    throw new ApiError(text, r.status, typeof body.code === 'string' ? body.code : undefined, body.options)
   }
   return body as T
 }
@@ -215,9 +218,9 @@ export const proprApi = {
   /** The accounts the desk sizes for (keyless list): id and label. */
   accounts: () => api<{ accounts: Array<{ id: string; label: string; platform: string }> }>('/api/public/accounts'),
   /** Per-account mode; auto is the owner's signed-in session only (the server refuses it otherwise). */
-  setMode: (account: string, mode: AccountMode) => api<{ modes: Record<string, AccountMode> }>('/api/desk-modes', { method: 'PUT', body: { account, mode } }),
+  setMode: (account: string, mode: AccountMode) => withFingerprint<{ modes: Record<string, AccountMode> }>('/api/desk-modes', { method: 'PUT', body: { account, mode } }),
   /** Runs every guard again at the live price, then sends; a stale or failing proposal comes back refused with why. */
-  approve: (id: string) => api<{ proposal: ProprProposal | null }>(`/api/propr/proposals/${encodeURIComponent(id)}/approve`, { method: 'POST', body: {} }),
+  approve: (id: string) => withFingerprint<{ proposal: ProprProposal | null }>(`/api/propr/proposals/${encodeURIComponent(id)}/approve`, { method: 'POST', body: {} }),
   reject: (id: string) => api<{ proposal: ProprProposal }>(`/api/propr/proposals/${encodeURIComponent(id)}/reject`, { method: 'POST', body: {} }),
 }
 
@@ -396,8 +399,8 @@ export interface ExchangeKeyFound {
 export const exchangeKeys = {
   list: () => api<{ providers: ExchangeProvider[]; locked: boolean }>('/api/exchange-keys'),
   check: (key: string, provider?: string) => api<ExchangeKeyFound | { choose: { id: string; name: string }[] }>('/api/exchange-keys/check', { body: { key, provider } }),
-  save: (key: string, provider: string) => api<ExchangeKeyFound & { providers: ExchangeProvider[]; restarting: boolean }>('/api/exchange-keys', { body: { key, provider } }),
-  remove: (id: string) => api<{ providers: ExchangeProvider[]; restarting: boolean }>(`/api/exchange-keys/${encodeURIComponent(id)}/remove`, { method: 'POST', body: {} }),
+  save: (key: string, provider: string) => withFingerprint<ExchangeKeyFound & { providers: ExchangeProvider[]; restarting: boolean }>('/api/exchange-keys', { body: { key, provider } }),
+  remove: (id: string) => withFingerprint<{ providers: ExchangeProvider[]; restarting: boolean }>(`/api/exchange-keys/${encodeURIComponent(id)}/remove`, { method: 'POST', body: {} }),
 }
 
 export const agentKeys = {

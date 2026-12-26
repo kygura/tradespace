@@ -220,7 +220,37 @@ Accounts, "This phone", on a phone: Turn on alerts, Send a test, Remove. The pan
   file is lost, turn alerts on again on each phone.
 - **Phones** are in `push:phones` in the store. The server posts only to the push services of Chrome, Firefox, Safari and
   Edge. A phone whose service says it is gone is taken off the list.
-- **Signing out** leaves alerts on. Remove turns them off.
+- **Signing out** leaves alerts on. Remove turns them off and signs the phone out.
+
+## Devices and fingerprints
+
+Sign-in is the password, for 30 days. Each session cookie names its device, and the server keeps the list
+(`desk:devices`, `src/devices/`). Accounts shows it: "This phone" and "Signed in". Remove ends one device's sign-in,
+alerts and fingerprint. A cookie from before devices had names keeps working and is replaced at the next page load.
+
+**What takes a fingerprint** on a phone: approving an order, switching an account to Automatic, saving or removing an
+exchange key, and allowing a computer. The phone's PIN works too. The server answers the press with a challenge (428), the
+phone signs it, and the page sends the press again. The challenge is made for that order with its numbers, works once and
+lasts 2 minutes. The second question, the fresh check at the live price, the 4 hour expiry and `TRADING_ENABLED` are as
+before.
+
+**How a phone can't pass for a computer.** The server never goes by what a browser says it is, only by what is on record
+for the device its signed cookie names:
+
+1. A device with a fingerprint on record gives it every time.
+2. A computer approves with its two presses once a phone's fingerprint has allowed it (Accounts, "Signed in", Allow).
+3. Anything else is refused from the first fingerprint on, a script with the password included. That stays so when the
+   phone is removed.
+
+Until the first fingerprint is set up everything works as before, except that a phone is asked to set one up.
+
+- **After setting it up,** allow each computer you approve from, once. It keeps the OK through later sign-ins.
+- **Another phone:** sign in there and set up its fingerprint within 10 minutes of typing the password. An older sign-in
+  has to sign in again first, so a stolen cookie alone can't add a fingerprint.
+- **A lost phone:** remove it from any signed-in device, then sign in on another phone and set up its fingerprint.
+- **A changed `APP_PASSWORD`** signs every device out for good. Set up the phone again, then allow the computers again.
+- **What it doesn't cover:** someone with the password who sets up their own phone, and agent keys, which can't approve
+  an order or switch an account to Automatic.
 
 ## Hyperliquid
 
