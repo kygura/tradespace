@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "LIT trades under 1.80 (the 4h range low) at any point before Dec 31 2026 as the one-year team and investor lockup ends",
   "expectedBy": "2026-12-31",
-  "odds": 0.04,
+  "odds": 0.02,
   "assets": [
     {
       "symbol": "LIT",
@@ -199,6 +199,11 @@
       "at": "2026-12-26T00:03:00Z",
       "note": "00:00Z radar wake (level_sweep, narrative_crowded): LIT 2.64 (HL), 47% over the 1.80 line with 5 days left; the Dec 25 daily bar dipped to 2.4183 and closed 2.6394. Funding +11% APR on HL, Binance, Bybit and OKX, HL OI +1.6% over 24h: no unlock hedging. Dates conflict, read through search only: Coinglass and CryptoRank list about 13.5M LIT on Dec 30, DefiLlama a linear unlock from Jan 28 2027. CoinCentral (search) counts $5.78M of buybacks in the 30 days to Dec 21. No Lighter primary source found. Odds 0.05 to 0.04.",
       "odds": 0.04
+    },
+    {
+      "at": "2026-12-26T17:50:00Z",
+      "odds": 0.02,
+      "note": "17:45Z radar wake (narrative_crowded, idea_below_bar): LIT 2.573 (HL), 43% over the 1.80 line with 5 days left. OKX accounts L/S fell to 0.85-0.90 from 1.61 at 10:55Z, but HL funding is +11% APR at baseline and OKX OI in coins is flat since 10Z, so no unlock hedging shows in funding. HL 24h volume $12M. One search found no Lighter primary source for the date. A 30% fall in 5 days is over 3 sigma at its 7d realized volatility (105%). Odds 0.04 to 0.02."
     }
   ]
 }
