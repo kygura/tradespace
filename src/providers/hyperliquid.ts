@@ -2,9 +2,8 @@
 // SDK's words, "does not have permission to transfer or withdraw funds". A main wallet's key looks the same and can move
 // everything, so only a key Hyperliquid itself calls an agent is taken. The key never leaves the server: the check sends
 // its public address.
-import { HlApi, hlBase, ownerKey, ownerOf, readMoney } from "../hyperliquid/api.ts";
-import { observe } from "../hyperliquid/floor.ts";
-import { FLOOR_PCT, hlDeskId } from "../hyperliquid/ids.ts";
+import { HlApi, hlBase, readMoney } from "../hyperliquid/api.ts";
+import { hlDeskId } from "../hyperliquid/ids.ts";
 import { addressOf, isWalletKey } from "../hyperliquid/sign.ts";
 import { CheckError, type Provider } from "./types.ts";
 
@@ -38,17 +37,8 @@ export const hyperliquid: Provider = {
     return {
       accounts: [{ id: hlDeskId(owner), label: `Hyperliquid ${short(owner)}`, balance: money.equity }],
       can: ["Read this account’s positions and orders", "Place and cancel orders on it", "It can’t withdraw or transfer funds"],
-      notes: [`Nothing new opens there once the account has lost ${FLOOR_PCT.default}%, until you reset it. You can change the figure after saving.`, until ? `The key expires on ${new Date(until).toISOString().slice(0, 10)}. Make a new one before then.` : "Hyperliquid did not say when this key expires."],
+      notes: [until ? `The key expires on ${new Date(until).toISOString().slice(0, 10)}. Make a new one before then.` : "Hyperliquid did not say when this key expires."],
     };
-  },
-  floorOf: async (key, d) => {
-    const owner = await d.kv.get(ownerKey(new HlApi(key, d.env, fetch)));
-    return typeof owner === "string" ? hlDeskId(owner) : null;
-  },
-  async begin(key, d) {
-    const api = new HlApi(key, d.env, d.fetch, 0);
-    const owner = await ownerOf(api, d.kv);
-    await observe(d.kv, hlDeskId(owner), api, owner, d.now);
   },
   steps: ["Open Hyperliquid’s API page and connect your wallet.", "Give the API wallet a name, generate it and authorise it.", "Copy the API wallet’s private key, not your main wallet’s, and paste it here."],
   link: "https://app.hyperliquid.xyz/API",

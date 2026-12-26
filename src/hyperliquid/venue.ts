@@ -9,7 +9,6 @@
 //   Targets go out once the entry is done. Sent with it, one that fills cancels the stop.
 //   One net position per coin: an entry against what is held or resting is refused, as it would close it instead.
 //   Ids. Every order carries a 128-bit id made from our own (cloid), and that is the order id the rest of Tradespace sees.
-// The floor (floor.ts) is checked again on every entry, last thing before it is signed.
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { withLease } from "../exec/lock.ts";
@@ -19,7 +18,6 @@ import type { Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import { HlApi, HlRefused, HlUnsure, fillsSince, isSpot, ownerOf, readMoney, type HlFill, type HlPosition } from "./api.ts";
 import { hlAccountId, hlDeskId, isHlAccount } from "./ids.ts";
-import { lockedWhy, observe, readFloor, startOf } from "./floor.ts";
 
 type Env = Record<string, string | undefined>;
 type Side = "long" | "short";
@@ -100,7 +98,7 @@ export interface HlOptions {
   now?: () => number;
   cacheMs?: number;
 }
-export type HlVenue = { fetch: Fetch; /** Keep every filled part under a stop, place targets, follow the floor. Lines worth logging. */ tend: () => Promise<{ busy: boolean; lines: string[] }>; owner: () => Promise<string> };
+export type HlVenue = { fetch: Fetch; /** Keep every filled part under a stop, place targets. Lines worth logging. */ tend: () => Promise<{ busy: boolean; lines: string[] }>; owner: () => Promise<string> };
 
 export function hyperliquidVenue(o: HlOptions): HlVenue {
   const api = new HlApi(o.key, o.env, o.fetch, o.cacheMs);
@@ -341,9 +339,6 @@ export function hyperliquidVenue(o: HlOptions): HlVenue {
     const pos = money.positions.find((p) => p.coin === a.name);
     const held = pos && num(pos.szi) > 0 === (side === "long") ? Math.abs(num(pos.szi)) : 0;
     if (entry) {
-      const { floor } = await observe(o.kv, hlDeskId(addr), api, addr, now(), true);
-      const locked = lockedWhy(floor);
-      if (locked) throw new Refusal(403, null, locked);
       if (!reqs.some((r) => r.type === "stop_market")) throw new Refusal(400, null, "an entry needs its stop in the same request");
       if (!body.orderGroupId) throw new Refusal(400, 13059, "orderGroupId is required for several orders");
       if (pos && !held) throw new Refusal(400, null, `Hyperliquid holds one position per coin: ${coin} is open the other way, so this would close it. Close it first`);
@@ -550,14 +545,19 @@ export function hyperliquidVenue(o: HlOptions): HlVenue {
   /** This account as an entry of Propr's challenge list. */
   async function attempt(addr: string) {
     const id = hlDeskId(addr);
-    let f = await readFloor(o.kv, id);
+    // The value kept from the last good read stands in while Hyperliquid does not answer, so the account stays listed.
+    const key = `hl:value:${id}`;
+    const kept = await o.kv.get(key);
+    let value = typeof kept === "number" ? kept : 0;
     let note: string | null = null;
     try {
-      f = (await observe(o.kv, id, api, addr, now())).floor;
+      const { equity } = await readMoney(api, addr);
+      if (Math.abs(equity - value) > value * 0.01) await o.kv.set(key, equity);
+      value = equity;
     } catch (e) {
       note = e instanceof Error ? e.message : String(e);
     }
-    return { attemptId: id, accountId: hlAccountId(addr), status: "active", venue: "hyperliquid", ...(f ? { initialBalance: startOf(f), maxDrawdownPercent: f.pct, blocked: lockedWhy(f) } : {}), ...(note ? { note } : {}) };
+    return { attemptId: id, accountId: hlAccountId(addr), status: "active", venue: "hyperliquid", ...(value > 0 ? { initialBalance: value } : {}), ...(note ? { note } : {}) };
   }
 
   async function answer(method: string, path: string, q: URLSearchParams, body: () => unknown): Promise<Response> {
@@ -639,11 +639,9 @@ export function hyperliquidVenue(o: HlOptions): HlVenue {
     owner,
     tend: async () => {
       const addr = await owner();
-      const { floor } = await observe(o.kv, hlDeskId(addr), api, addr, now());
-      if (!trading()) return { busy: false, lines: floor.lockedAt ? [lockedWhy(floor)!] : [] };
+      if (!trading()) return { busy: false, lines: [] };
       // Not while an order is going out: the next pass is seconds away.
-      const r = await alone(addr, false, () => tendIn(addr));
-      return { busy: r.busy, lines: [...(floor.lockedAt ? [lockedWhy(floor)!] : []), ...r.lines] };
+      return await alone(addr, false, () => tendIn(addr));
     },
   };
 }

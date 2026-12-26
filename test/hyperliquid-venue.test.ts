@@ -1,113 +1,16 @@
-// Trading on a Hyperliquid account (src/hyperliquid): the floor, the stops Hyperliquid does not place by itself, and the whole
+// Trading on a Hyperliquid account (src/hyperliquid): the stops Hyperliquid does not place by itself, and the whole
 // path through the agent API, against a fake Hyperliquid (test/hyperliquid.fixture.ts). Keys are made up per run.
 import { describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { KeyStore } from "../src/core/auth.ts";
 import { ProprClient, type ProprOrderRequest } from "../src/exec/propr.ts";
-import { HlApi } from "../src/hyperliquid/api.ts";
-import { changeFloor, floorView, observe, readFloor } from "../src/hyperliquid/floor.ts";
 import { hlPrice, hlSize, hyperliquidVenue } from "../src/hyperliquid/venue.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
-import { HL_ACCOUNT, HL_ID, OWNER, fakeHl } from "./hyperliquid.fixture.ts";
+import { HL_ACCOUNT, HL_ID, fakeHl } from "./hyperliquid.fixture.ts";
 
 const T0 = Date.UTC(2026, 10, 18, 10, 0);
 const newKey = () => randomBytes(32).toString("hex");
-
-describe("the floor", () => {
-  const setup = (o: { cash?: number; mode?: string } = {}) => {
-    const x = fakeHl({ now: T0, ...o });
-    const kv = new MemoryKv();
-    const api = new HlApi(newKey(), {}, x.f, 0);
-    const look = async (fresh = false) => {
-      x.st.now += 11_000;
-      return (await observe(kv, HL_ID, api, OWNER, x.st.now, fresh)).floor;
-    };
-    const lose = (share: number) => {
-      const usd = x.value() * share;
-      x.st.now += 1_000;
-      x.st.cash -= usd;
-      x.st.fills.push({ coin: "BTC", px: "1", sz: "1", side: "A", time: x.st.now, closedPnl: String(-usd), fee: "0", oid: 1, tid: x.st.now, startPosition: "1" });
-    };
-    return { ...x, kv, look, lose };
-  };
-
-  test("10% down locks it, it stays locked when the value comes back, and only a reset opens it", async () => {
-    const x = setup();
-    await x.look();
-    x.lose(0.099);
-    expect((await x.look()).lockedAt).toBeNull();
-    x.lose(0.002);
-    expect((await x.look()).lockedAt).not.toBeNull();
-    x.lose(-0.5);
-    expect((await x.look()).lockedAt).not.toBeNull();
-    // Another percentage is not a reset.
-    expect((await changeFloor(x.kv, HL_ID, { pct: 40 }, T0))!.lockedAt).not.toBeNull();
-    expect(await changeFloor(x.kv, HL_ID, { reset: true }, T0)).toMatchObject({ lockedAt: null, index: 1, pct: 40 });
-  });
-  test("open losses count", async () => {
-    const x = setup();
-    await x.look();
-    x.st.pos.BTC = { szi: 0.1, entry: 90_000 };
-    x.st.mids.BTC = 79_900;
-    x.st.now += 3 * 60_000;
-    expect((await x.look()).lockedAt).not.toBeNull();
-  });
-  for (const mode of ["disabled", "unifiedAccount"])
-    test(`${mode}: a withdrawal is no loss, a deposit hides none`, async () => {
-      const out = setup({ mode });
-      await out.look();
-      out.lose(0.05);
-      out.pay(-9_000);
-      const f = await out.look();
-      expect(f.lockedAt).toBeNull();
-      expect(f.index).toBeCloseTo(0.95, 6);
-      // 500 left: the floor follows it down.
-      expect(floorView(HL_ID, f)).toMatchObject({ equity: 500, change_pct: -5, floor_usd: 473.68 });
-
-      const put = setup({ mode });
-      await put.look();
-      put.lose(0.09);
-      put.pay(1_000_000);
-      expect((await put.look()).index).toBeCloseTo(0.91, 6);
-      put.lose(0.02);
-      expect((await put.look()).lockedAt).not.toBeNull();
-    });
-  test("a loss after a deposit in the same stretch counts on the whole", async () => {
-    const x = setup({ cash: 1_000 });
-    await x.look();
-    x.pay(9_000);
-    x.lose(0.05);
-    expect((await x.look()).index).toBeCloseTo(0.95, 6);
-  });
-  test("all of it out and back in keeps the loss", async () => {
-    const x = setup();
-    await x.look();
-    x.lose(0.08);
-    x.pay(-x.value());
-    expect((await x.look()).index).toBeCloseTo(0.92, 6);
-    x.pay(5_000);
-    expect((await x.look()).index).toBeCloseTo(0.92, 6);
-  });
-  test("money that moved before the records show it: entries wait, then it counts as a move", async () => {
-    const x = setup();
-    await x.look();
-    x.pay(-5_000, false);
-    expect(await x.look()).toMatchObject({ index: 1, equity: 10_000 });
-    expect(await x.look(true).catch((e: Error) => e.message)).toContain("try again");
-    x.st.now += 3 * 60_000;
-    expect(await x.look()).toMatchObject({ index: 1, equity: 5_000, lockedAt: null });
-  });
-  test("another account mode starts from its own figure; portfolio margin is not taken", async () => {
-    const x = setup();
-    await x.look();
-    x.st.mode = "unifiedAccount";
-    x.st.cash = 3_000;
-    expect(await x.look()).toMatchObject({ index: 1, equity: 3_000, mode: "unified" });
-    x.st.mode = "portfolioMargin";
-    expect(await x.look().catch((e: Error) => e.message)).toContain("not supported");
-  });
-});
 
 test("prices and sizes as Hyperliquid takes them", () => {
   expect([hlPrice(90_123.456, 5), hlPrice(123_456, 5), hlPrice(1.234567, 1), hlPrice(0.00012345678, 0), hlPrice(3_000.5, 4)]).toEqual(["90123", "123456", "1.2346", "0.000123", "3000.5"]);
@@ -223,18 +126,22 @@ describe("orders and their stops", () => {
     expect(await x.fails(x.client.createOrders(HL_ACCOUNT, { orders: [exit({ type: "market" })] }))).toContain("needs an open position");
     expect(x.st.actions).toEqual([]);
   });
-  test("under the floor nothing opens, and closing works", async () => {
+  test("no loss floor: after losing most of the account an entry still opens", async () => {
     const x = venue();
-    await x.client.createOrders(HL_ACCOUNT, bracket({ type: "market", timeInForce: "IOC" }));
     await x.client.activeAttempts();
+    x.st.cash -= 9_000;
     x.st.now += 3 * 60_000;
-    x.st.mids.BTC = 88_500;
-    x.st.funding.push({ time: x.st.now - 1_000, delta: { usdc: "-1100" } });
-    x.st.cash -= 1_100;
-    expect(await x.fails(x.client.createOrders(HL_ACCOUNT, bracket({ price: "88400" })))).toContain("nothing new opens there until the owner resets");
-    expect((await x.client.activeAttempts())[0]).toMatchObject({ accountId: HL_ACCOUNT, maxDrawdownPercent: 10, blocked: expect.stringContaining("Closing still works") });
-    await x.client.createOrders(HL_ACCOUNT, { orders: [exit({ type: "market", timeInForce: "IOC", closePosition: true })] });
-    expect(x.st.pos.BTC).toBeUndefined();
+    const [at] = await x.client.activeAttempts();
+    expect(at).toMatchObject({ accountId: HL_ACCOUNT, initialBalance: 1_000 });
+    expect(at).not.toHaveProperty("maxDrawdownPercent");
+    await x.client.createOrders(HL_ACCOUNT, bracket({ price: "88400" }));
+    expect(x.st.actions.filter((a) => a.type === "order")).toHaveLength(1);
+  });
+  test("Hyperliquid down: the account stays listed at its last value, with why", async () => {
+    const x = venue();
+    await x.client.activeAttempts();
+    x.st.down = true;
+    expect((await x.client.activeAttempts())[0]).toMatchObject({ accountId: HL_ACCOUNT, initialBalance: 10_000, note: expect.any(String) });
   });
   test("TRADING_ENABLED off: reads work, nothing is sent", async () => {
     const x = venue({});
@@ -302,7 +209,7 @@ describe("through the agent API", () => {
     expect(r.body).toMatchObject({ status: "placed" });
     const pos = await x.call("GET", "/api/v1/propr/positions");
     expect(pos.body.positions).toMatchObject([{ symbol: "BTC", side: "long", stop: 88_000, targets: [{ trigger: 96_000 }] }]);
-    expect((await x.call("GET", "/api/v1/propr/account")).body).toMatchObject({ max_drawdown: { limit_pct: 10 }, unprotected: [] });
+    expect((await x.call("GET", "/api/v1/propr/account")).body).toMatchObject({ max_drawdown: { limit_pct: null, floor: null }, daily_loss: { limit_pct: null }, unprotected: [] });
     const c = await x.call("POST", "/api/v1/propr/close", { symbol: "BTC", dry_run: false });
     expect(c.body.status).toBe("closed");
     expect(x.st.pos).toEqual({});
@@ -324,19 +231,22 @@ describe("through the agent API", () => {
       expect(x.st.actions).toEqual([]);
     }
   });
-  test("the floor reaches the engine: nothing opens, a close goes out, and an agent key cannot reset it", async () => {
+  test("no loss floor through the engine either, whatever Propr's own is set to", async () => {
+    const x = await desk("auto", { env: { PROPR_MAX_DRAWDOWN_PCT: "3" } });
+    expect((await x.call("GET", "/api/v1/propr/account")).body.max_drawdown.limit_pct).toBeNull();
+    x.st.cash = 5_000;
+    x.st.now += 60_000;
+    const r = await x.call("POST", "/api/v1/propr/ladder", LADDER);
+    expect([r.body.status, r.body.reasons]).toEqual(["placed", expect.any(Array)]);
+  });
+  test("the journal's own day stop still refuses an entry", async () => {
     const x = await desk("auto");
-    await x.call("POST", "/api/v1/propr/order", { symbol: "BTC", side: "long", type: "market", risk_pct: 0.3, stop: 88_000, targets: [96_000], leverage: 2, reason: "test", dry_run: false });
-    const f = (await readFloor(x.kv, HL_ID))!;
-    await x.kv.setIfVersion(`hl:floor:${HL_ID}`, await x.kv.version(`hl:floor:${HL_ID}`), { ...f, index: 0.89, lockedAt: new Date(x.st.now).toISOString() });
-    x.st.actions.length = 0;
-    const r = await x.call("POST", "/api/v1/propr/ladder", { ...LADDER, symbol: "ETH", range_low: 2_900, range_high: 2_950, stop: 2_850, targets: [3_200] });
+    x.st.pos.ETH = { szi: 1, entry: 3_900 };
+    x.st.orders.push({ oid: 1, coin: "ETH", side: "A", px: 2_900, sz: 1, orig: 1, r: true, status: "open", at: x.st.now, end: 0, cloid: null, tif: "Gtc", trig: { px: 2_900, tpsl: "sl" } });
+    const r = await x.call("POST", "/api/v1/propr/ladder", LADDER);
     expect(r.body.status).toBe("refused");
-    expect(JSON.stringify(r.body)).toContain("until the owner resets the floor");
+    expect(JSON.stringify(r.body)).toContain("own day stop");
     expect(x.st.actions).toEqual([]);
-    expect((await x.call("POST", "/api/exchange-keys/hyperliquid/floor", { reset: true })).status).toBe(401);
-    expect((await readFloor(x.kv, HL_ID))!.lockedAt).not.toBeNull();
-    expect((await x.call("POST", "/api/v1/propr/close", { symbol: "BTC", dry_run: false })).body.status).toBe("closed");
   });
   test("beside Propr: both are listed, a tied key stays on its own, and paper never sees it", async () => {
     const x = await desk("auto", { propr: "up" });

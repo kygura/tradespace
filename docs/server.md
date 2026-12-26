@@ -214,14 +214,7 @@ key's address is and takes only an agent's. The key signs on the server and is n
 `src/hyperliquid/venue.ts` answers Propr's calls for the account `hl:0x...` (desk id `hl-...`), so the same engine, modes,
 checks, algos and audit log work on it. A new account starts in dry, and with `TRADING_ENABLED` off nothing is sent.
 
-- **The floor** (`src/hyperliquid/floor.ts`). Once the account has lost 10%, nothing new opens there until you reset it.
-  Closing, cancelling and stops go on working. Set it from 1 to 50% on the Exchange keys page. Only the owner's session can
-  change or reset it, never an agent key, and a new percentage doesn't open an account that is already locked.
-- **What counts as a loss.** Trading results, fees, funding and open P&L. Deposits, withdrawals and transfers don't: after
-  one, the percentage lost so far stays the same and the dollar floor moves with the balance. If the value changes and
-  Hyperliquid's records don't explain it, new entries wait up to two minutes for them. What is still unexplained then
-  counts as money moved.
-- **No firm's daily limit.** The desk's own day stop still applies.
+- **No loss floor and no firm's daily limit.** The desk's risk per trade and the journal's own day and week stops still apply.
 - **One position per coin.** Hyperliquid nets, so an entry against an open position or a resting entry is refused.
 - **Part fills need the server running.** Hyperliquid places the stop sent with an entry only when the entry has filled
   whole. For a part fill the server's `hyperliquid` loop places one, looking every 5 seconds while an entry works. It also

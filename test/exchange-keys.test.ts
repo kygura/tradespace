@@ -10,7 +10,6 @@ import { readModes, setMode } from "../src/engine/modes.ts";
 import { createApp } from "../src/journal/app.ts";
 import { Journal, MemoryKv } from "../src/journal/store.ts";
 import type { ProviderKeysDeps } from "../src/providers/keys.ts";
-import { readFloor } from "../src/hyperliquid/floor.ts";
 import { propr } from "../src/providers/propr.ts";
 import { CheckError } from "../src/providers/types.ts";
 import { applySecrets, readSecrets, SECRET_NAMES, secretsFile, storeSecret, storeSecrets } from "../src/server/secrets.ts";
@@ -200,27 +199,14 @@ describe("a Hyperliquid key", () => {
     return { ...x, kv, call, mine, key: randomBytes(32).toString("hex") };
   };
 
-  test("saved: dry whatever TRADING_ENABLED says, with a 10% floor counted from now", async () => {
+  test("saved: dry whatever TRADING_ENABLED says", async () => {
     const x = await start();
     expect((await x.call("/check", { key: x.key })).body).toMatchObject({ provider: { id: "hyperliquid" }, accounts: [{ id: HL_ID, balance: 10_000, mode: "dry" }] });
-    expect(await readFloor(x.kv, HL_ID)).toBeNull();
     await setMode(x.kv, 0, HL_ID, "auto");
     const r = await x.call("", { key: x.key });
     expect([r.status, (await readModes(x.kv))[HL_ID] ?? "dry"]).toEqual([201, "dry"]);
-    expect(x.mine(r)).toMatchObject({ set: true, floor: { account: HL_ID, pct: 10, equity: 10_000, change_pct: 0, floor_usd: 9_000, locked_at: null } });
+    expect(x.mine(r)).toMatchObject({ set: true });
     expect(x.st.actions).toEqual([]);
-  });
-  test("the floor is the owner's to change and reset, 1 to 50, and each change is in the audit log", async () => {
-    const x = await start();
-    expect((await x.call("/hyperliquid/floor", { reset: true })).status).toBe(404);
-    await x.call("", { key: x.key });
-    expect(x.mine(await x.call("/hyperliquid/floor", { pct: 15 })).floor).toMatchObject({ pct: 15, floor_usd: 8_500 });
-    for (const b of [{ pct: 0 }, { pct: 51 }, { pct: "x" }, { other: 1 }]) expect([b, (await x.call("/hyperliquid/floor", b)).status]).toEqual([b, 400]);
-    expect((await x.call("/propr/floor", { pct: 5 })).status).toBe(404);
-    const agent = await new KeyStore(x.kv).create("t", ["trade:read", "trade:execute"], HL_ID);
-    expect((await x.call("/hyperliquid/floor", { pct: 50 }, `Bearer ${agent.key}`)).status).toBe(401);
-    expect((await readFloor(x.kv, HL_ID))!.pct).toBe(15);
-    expect((await readAudit(x.kv, 20)).filter((a) => (a as { tool?: string }).tool === "exchange_floor_set")).toHaveLength(1);
   });
   test("an account in portfolio margin is not saved", async () => {
     const x = await start();

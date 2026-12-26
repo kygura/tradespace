@@ -14,7 +14,7 @@ const TAKER = 0.00045;
 export function fakeHl(o: { now: number; cash?: number; mode?: string; propr?: (path: string, init?: RequestInit) => Response | null }) {
   const st = {
     now: o.now, cash: o.cash ?? 10_000, spot: 0, mode: o.mode ?? "disabled", mids: { BTC: 90_000, ETH: 3_000 } as Record<string, number>,
-    pos: {} as Record<string, { szi: number; entry: number }>, orders: [] as O[], fills: [] as Row[], ledger: [] as Row[], funding: [] as Row[], lev: {} as Record<string, number>,
+    pos: {} as Record<string, { szi: number; entry: number }>, orders: [] as O[], fills: [] as Row[], lev: {} as Record<string, number>,
     actions: [] as Row[], seen: [] as string[], down: false, lose: 0, role: { role: "agent", data: { user: OWNER } } as unknown,
     /** Makes an order fail: the words Hyperliquid answers with, or null. */
     refuse: (_: O): string | null => null,
@@ -126,8 +126,6 @@ export function fakeHl(o: { now: number; cash?: number; mode?: string; propr?: (
       }
       case "userFills": return ok([...st.fills].reverse());
       case "userFillsByTime": return ok(span(st.fills));
-      case "userNonFundingLedgerUpdates": return ok(span(st.ledger));
-      case "userFunding": return ok(span(st.funding));
     }
     return ok([]);
   }) as typeof fetch;
@@ -153,12 +151,6 @@ export function fakeHl(o: { now: number; cash?: number; mode?: string; propr?: (
           fill(x, sz, x.trig ? px : x.px);
         }
       }
-    },
-    /** Money in or out, as Hyperliquid records it. */
-    pay: (usd: number, note = true) => {
-      st.now += 1_000;
-      st.cash += usd;
-      if (note) st.ledger.push({ time: st.now, delta: usd > 0 ? { type: "deposit", usdc: String(usd) } : { type: "withdraw", usdc: String(-usd), fee: "1.0" } });
     },
     value: () => st.cash + upnl(),
   };

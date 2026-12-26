@@ -100,7 +100,7 @@ export async function ownerOf(api: HlApi, kv: Kv): Promise<string> {
 
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 export type HlPosition = { coin: string; szi: string; entryPx?: string; unrealizedPnl?: string; liquidationPx?: string | null; marginUsed?: string; positionValue?: string; leverage?: { type?: string; value?: number } };
-export type Money = { equity: number; upnl: number; at: number; mode: "standard" | "unified"; positions: HlPosition[] };
+export type Money = { equity: number; upnl: number; positions: HlPosition[] };
 
 /** What the account is worth. Standard: the perps account. Unified: the USDC balance, which already holds the open P&L and
  * isolated margin (it equals Hyperliquid's own portfolio figure). Portfolio margin borrows against other coins: refused. */
@@ -114,11 +114,11 @@ export async function readMoney(api: HlApi, owner: string, fresh = false): Promi
   if (!Number.isFinite(value) || !perp.time || !Array.isArray(perp.assetPositions)) throw new Error("Hyperliquid's account answer is incomplete");
   const positions = perp.assetPositions.map((p) => p.position).filter((p) => num(p.szi) !== 0);
   const upnl = positions.reduce((t, p) => t + num(p.unrealizedPnl), 0);
-  if (abs === "disabled" || abs === "default") return { equity: value, upnl, at: perp.time, mode: "standard", positions };
+  if (abs === "disabled" || abs === "default") return { equity: value, upnl, positions };
   if (abs !== "unifiedAccount") throw new Error(`Hyperliquid's ${String(abs)} account mode is not supported: switch the account to unified or standard`);
   const spot = await api.info<{ balances?: Array<{ coin?: string; total?: string }> }>({ type: "spotClearinghouseState", user: owner }, o);
   if (!Array.isArray(spot.balances)) throw new Error("Hyperliquid's balance answer is incomplete");
-  return { equity: num(spot.balances.find((b) => b.coin === "USDC")?.total), upnl, at: perp.time, mode: "unified", positions };
+  return { equity: num(spot.balances.find((b) => b.coin === "USDC")?.total), upnl, positions };
 }
 
 export type HlFill = { coin: string; px: string; sz: string; side: "A" | "B"; time: number; closedPnl?: string; fee?: string; feeToken?: string; oid: number; tid: number; dir?: string; startPosition?: string };

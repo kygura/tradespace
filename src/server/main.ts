@@ -25,8 +25,8 @@
 //   guard        the Propr guardian (src/guard/propr-guard.ts): his limits made binding on Propr, every PROPR_GUARD_EVERY
 //                (default 1m). Dry by default (records what it would close); PROPR_GUARD=live closes, =off stops it.
 //                It runs whenever the desk loop does and PROPR_API_KEY is set, like chain.
-//   hyperliquid  keeps a stop under every filled part of an entry on Hyperliquid, places its targets and follows the account's
-//                floor (src/hyperliquid). It runs whenever HYPERLIQUID_AGENT_KEY is set.
+//   hyperliquid  keeps a stop under every filled part of an entry on Hyperliquid and places its targets (src/hyperliquid).
+//                It runs whenever HYPERLIQUID_AGENT_KEY is set.
 //   algos        works the running algos (src/algo, docs/algos.md): every 5s while one runs, on paper and on accounts in
 //                auto mode. It starts nothing on its own; an agent does, with propr_place_algo.
 //   stops        the stop map (docs/stops.md): hypertrade's crawler on BTC and ETH, snapshots in SQLite at STOPS_DB.

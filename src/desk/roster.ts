@@ -2,7 +2,7 @@
 // The desk publishes its live list (the file plus the Propr accounts its API lists) to the store after every Propr read;
 // the watch puts it on the signal queue as `profiles`, falling back to the file alone when the desk has not written
 // one lately. Only active accounts are in it, so nothing downstream sizes for a breached account.
-import { floorUsdOf } from "../exec/propr-limits.ts";
+import { floorUsdOf, NO_LIMIT } from "../exec/propr-limits.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Profiles } from "../watch/config.ts";
 import { activeAccounts, parseDeskConfig } from "./rules.ts";
@@ -30,8 +30,8 @@ export function accountProfile(a: DeskAccount): Profiles["accounts"][number] {
     broker: a.broker === "manual" ? "manual: he places the orders by hand from the desk's tickets" : "Propr API",
     ...(r.targetPct == null ? {} : { target: `${r.targetPct}% (${usd((a.size * r.targetPct) / 100)}), on equity` }),
     floor: Math.round(floorUsdOf({ ddPct: r.maxDdPct, trailing: r.ddType === "trailing" }, a.size, a.lastRead?.highWater ?? 0)),
-    floorType: r.ddType === "trailing" ? `trailing ${r.maxDdPct}% of the start under the highest equity, never above the start` : `${r.ddType} ${r.maxDdPct}% from start, equity-based`,
-    dailyLoss: `${r.dailyLossPct}% of the balance at ${String(Math.floor(r.resetOffsetMin / 60)).padStart(2, "0")}:${String(r.resetOffsetMin % 60).padStart(2, "0")} UTC, on equity`,
+    floorType: r.maxDdPct >= NO_LIMIT ? "none" : r.ddType === "trailing" ? `trailing ${r.maxDdPct}% of the start under the highest equity, never above the start` : `${r.ddType} ${r.maxDdPct}% from start, equity-based`,
+    dailyLoss: r.dailyLossPct >= NO_LIMIT ? "no firm limit" : `${r.dailyLossPct}% of the balance at ${String(Math.floor(r.resetOffsetMin / 60)).padStart(2, "0")}:${String(r.resetOffsetMin % 60).padStart(2, "0")} UTC, on equity`,
     balance: "not recorded here: read the desk ledger (bun run desk status, the Accounts page) or ask him",
     riskPctPerTrade: a.policy.riskPctPerTrade,
     riskUsdPerTrade: Math.round((a.size * a.policy.riskPctPerTrade) / 100),

@@ -1,7 +1,6 @@
 // A provider is one file in this folder: how its key looks, a read-only call that proves the key and lists what it
 // reaches, and the steps to make one. Add a provider by writing that file and listing it in keys.ts PROVIDERS.
 import type { Fetch } from "../http.ts";
-import type { Kv } from "../journal/store.ts";
 import type { SecretName } from "../server/secrets.ts";
 
 export type Env = Record<string, string | undefined>;
@@ -30,10 +29,6 @@ export interface Provider {
   recognise(key: string): boolean;
   /** Proves the key with reads only. Throws CheckError with a sentence for the page when it does not work. */
   check(key: string, d: { env: Env; fetch: Fetch; now: number }): Promise<Found>;
-  /** The desk account of a saved key when the owner sets a floor for it (src/hyperliquid/floor.ts); null until it is known. */
-  floorOf?(key: string, d: { env: Env; kv: Kv }): Promise<string | null>;
-  /** Run after the check and before the key is kept: a failure leaves things as they were. */
-  begin?(key: string, d: { env: Env; kv: Kv; fetch: Fetch; now: number }): Promise<void>;
   /** How to make a key, shown beside the paste box. */
   steps: string[];
   link: string;

@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { Button, ErrorBlock, Field, Notice, PageContainer, Panel, PanelBody, PanelHeader, PressButton, SkeletonRows, Tag } from '../components'
 import { errText, exchangeKeys, type ExchangeKeyFound, type ExchangeProvider } from '../../lib/api'
-import { say } from '../../lib/said'
 
 // Exchange keys: paste a provider's key, see whose it is and what it reaches, then save it. The key stays in this
 // page's memory until it is saved or dropped, and the server never sends it back.
@@ -41,7 +40,7 @@ export function ExchangeKeys() {
           <PanelHeader title="Your exchange keys" />
           <PanelBody className="p-[var(--panel-pad)] flex flex-col">
             {providers.map((p) => (
-              <ProviderRow key={p.id} p={p} onRemoved={changed} onFloor={setProviders} />
+              <ProviderRow key={p.id} p={p} onRemoved={changed} />
             ))}
           </PanelBody>
         </Panel>
@@ -204,42 +203,9 @@ function Confirm({ found, onSave, onCancel }: { found: ExchangeKeyFound; onSave:
   )
 }
 
-function FloorRow({ p, floor, onChanged }: { p: ExchangeProvider; floor: NonNullable<ExchangeProvider['floor']>; onChanged: (all: ExchangeProvider[]) => void }) {
-  const [pct, setPct] = useState(String(floor.pct))
-  const send = async (b: { pct?: number; reset?: boolean }) => {
-    onChanged((await exchangeKeys.floor(p.id, b)).providers)
-    say(b.reset ? 'Floor reset' : 'Floor changed')
-  }
-  const change = Math.abs(floor.change_pct) < 0.05 ? 'unchanged' : `${Math.abs(floor.change_pct).toFixed(1)}% ${floor.change_pct < 0 ? 'down' : 'up'}`
-  return (
-    <div className="flex flex-col gap-2 w-full">
-      {floor.locked_at ? (
-        <p role="alert" className="m-0 px-3 py-2 text-base text-red-text bg-red-bg">
-          The account fell to its loss floor, so nothing new opens there until you reset it. Closing still works.
-        </p>
-      ) : (
-        <p className="m-0 text-text-secondary">
-          Worth {usd(floor.equity)}, {change} since {floor.since.slice(0, 10)}. Nothing new opens if it falls to {usd(floor.floor_usd)}. Deposits and withdrawals don’t count as gains or losses.
-        </p>
-      )}
-      <Field label="Stop new trades after a loss of (%)" note="1 to 50.">
-        <input type="number" min={1} max={50} step="any" value={pct} onChange={(e) => setPct(e.target.value)} />
-      </Field>
-      <div className="flex flex-wrap items-center gap-2">
-        <PressButton waiting="Saving…" failed="Not saved" disabled={!pct || Number(pct) === floor.pct} onPress={() => send({ pct: Number(pct) })}>
-          Save floor
-        </PressButton>
-        <PressButton tier="danger" waiting="Resetting…" failed="Not reset" confirm={{ ask: `Losses count from today’s value again${floor.locked_at ? ', and new trades can open' : ''}.`, go: 'Reset floor', keep: 'Not now' }} onPress={() => send({ reset: true })}>
-          Reset
-        </PressButton>
-      </div>
-    </div>
-  )
-}
-
-function ProviderRow({ p, onRemoved, onFloor }: { p: ExchangeProvider; onRemoved: (what: string, r: { providers: ExchangeProvider[]; restarting: boolean }) => void; onFloor: (all: ExchangeProvider[]) => void }) {
+function ProviderRow({ p, onRemoved }: { p: ExchangeProvider; onRemoved: (what: string, r: { providers: ExchangeProvider[]; restarting: boolean }) => void }) {
   const remove = async () => onRemoved(`${p.name} key removed.`, await exchangeKeys.remove(p.id))
-  const warning = `Tradespace stops watching and trading your ${p.name} accounts. Orders and positions already open stay open there. The key itself keeps working until you replace it at ${p.name}.${p.floor ? ' Cancel resting entries first: Tradespace places the stop when one fills only in part.' : ''}`
+  const warning = `Tradespace stops watching and trading your ${p.name} accounts. Orders and positions already open stay open there. The key itself keeps working until you replace it at ${p.name}.${p.id === 'hyperliquid' ? ' Cancel resting entries first: Tradespace places the stop when one fills only in part.' : ''}`
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-border-subtle last:border-b-0">
       <div className="flex flex-wrap items-center gap-2">
@@ -253,7 +219,6 @@ function ProviderRow({ p, onRemoved, onFloor }: { p: ExchangeProvider; onRemoved
           Remove
         </PressButton>
       )}
-      {p.floor && <FloorRow p={p} floor={p.floor} onChanged={onFloor} />}
     </div>
   )
 }

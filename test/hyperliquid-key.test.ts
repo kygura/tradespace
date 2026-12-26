@@ -30,7 +30,6 @@ describe("the check", () => {
     const r = await x.check();
     expect(r.accounts).toEqual([{ id: "hl-abababab", label: "Hyperliquid 0xabab…abab", balance: 1234.5 }]);
     expect(r.notes.join()).toContain("2027-05-01");
-    expect(r.notes.join()).toContain("lost 10%");
     expect(x.sent[0]).toContain(addressOf(key));
     expect(x.sent.join()).not.toContain(key);
   });

@@ -8,7 +8,7 @@
 // (src/engine/run.ts), which sizes it per account and sends it as that account's mode says.
 import { activeAlgos, cancelOn } from "../algo/store.ts";
 import { mapMaxAge, readMarket } from "../market-read.ts";
-import { floorUsdOf, highWaterOf } from "../exec/propr-limits.ts";
+import { floorUsdOf, highWaterOf, NO_LIMIT } from "../exec/propr-limits.ts";
 import { keptDayStart } from "../exec/day-start.ts";
 import { accountsSource, type AccountsRead } from "../desk/accounts.ts";
 import { proprReader } from "../desk/propr-accounts.ts";
@@ -252,7 +252,7 @@ async function accountView(ctx: TradeCtx, deskOk: boolean, desk?: DeskAccount) {
   const env = riskConfigFromEnv(ctx.env);
   // The account's own limits, or a tighter one the env names, as the engine sizes it (src/engine/readers/live.ts).
   const own = (key: string, set: number, rule: number) => (ctx.env[key]?.trim() ? Math.min(set, rule) : rule);
-  const cfg = desk ? { ...env, dailyLossPct: own("PROPR_DAILY_LOSS_PCT", env.dailyLossPct, desk.rules.dailyLossPct), maxDrawdownPct: own("PROPR_MAX_DRAWDOWN_PCT", env.maxDrawdownPct, desk.rules.maxDdPct) } : env;
+  const cfg = desk ? { ...env, dailyLossPct: own("PROPR_DAILY_LOSS_PCT", env.dailyLossPct, desk.rules.dailyLossPct), maxDrawdownPct: desk.platform === "hyperliquid" ? desk.rules.maxDdPct : own("PROPR_MAX_DRAWDOWN_PCT", env.maxDrawdownPct, desk.rules.maxDdPct) } : env;
   const conn = connect(ctx.env, ctx.fetch ?? fetch, ctx.kv);
   const s = await snapshot(ctx, conn, now, desk?.proprAccountId ?? "");
   const a = riskAccount(s);
@@ -265,8 +265,8 @@ async function accountView(ctx: TradeCtx, deskOk: boolean, desk?: DeskAccount) {
     balance: money(s.balance),
     equity: money(s.equity),
     day_start_balance: money(s.dayStartBalance),
-    daily_loss: { limit_pct: cfg.dailyLossPct, floor: money(dFloor), used_usd: money(Math.max(0, s.dayStartBalance - s.equity)), room_usd: money(s.equity - dFloor) },
-    max_drawdown: s.startingBalance > 0 ? { limit_pct: cfg.maxDrawdownPct, floor: money(fFloor), drawdown_usd: money(Math.max(0, s.startingBalance - s.equity)), room_usd: money(s.equity - fFloor) } : { limit_pct: cfg.maxDrawdownPct, floor: null, drawdown_usd: null, room_usd: null, note: "Propr gives no starting balance for this account: exits work, entries are refused" },
+    daily_loss: cfg.dailyLossPct >= NO_LIMIT ? { limit_pct: null, floor: null, used_usd: money(Math.max(0, s.dayStartBalance - s.equity)), room_usd: null, note: "no firm limit on this account" } : { limit_pct: cfg.dailyLossPct, floor: money(dFloor), used_usd: money(Math.max(0, s.dayStartBalance - s.equity)), room_usd: money(s.equity - dFloor) },
+    max_drawdown: cfg.maxDrawdownPct >= NO_LIMIT ? { limit_pct: null, floor: null, drawdown_usd: null, room_usd: null, note: "no loss floor on this account" } : s.startingBalance > 0 ? { limit_pct: cfg.maxDrawdownPct, floor: money(fFloor), drawdown_usd: money(Math.max(0, s.startingBalance - s.equity)), room_usd: money(s.equity - fFloor) } : { limit_pct: cfg.maxDrawdownPct, floor: null, drawdown_usd: null, room_usd: null, note: "Propr gives no starting balance for this account: exits work, entries are refused" },
     open_risk_usd: money(a.openRiskUsd),
     pending_entry_risk_usd: money(a.pendingRiskUsd),
     unprotected: s.positions.filter((p) => p.stop == null).map((p) => p.coin),

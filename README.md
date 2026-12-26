@@ -180,7 +180,7 @@ read fresh and against every other active account (the hedge and same-coin rules
 account whose read fails is named as not checked. Proposals queued by the scan's executor or the agent's old ladder
 before the engine took over are never sent: approving one answers "resubmit".
 
-Your own Hyperliquid account can be traded too, with an API wallet's key and a loss floor: see
+Your own Hyperliquid account can be traded too, with an API wallet's key: see
 [Hyperliquid](docs/server.md#hyperliquid).
 
 Add or replace the key on the site's **Exchange keys** page (under Accounts): paste it, see which provider it is from and

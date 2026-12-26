@@ -118,7 +118,6 @@ export async function discoverPropr(client: ProprReader, o: { env: Env; policy?:
       rules: withLimits(rulesFor(hl ? "hyperliquid" : "propr", plan, stage), limits, stage),
       policy,
       ...(own ? { own } : {}),
-      ...(typeof at.blocked === "string" ? { blocked: at.blocked } : {}),
       status: "active",
       enabled: !noStart,
       proprAccountId,

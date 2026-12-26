@@ -70,8 +70,6 @@ export interface DeskAccount {
   };
   /** This account's own values for limits that otherwise hold for every account (radar/desk-accounts.json, propr.accounts). */
   own?: OwnLimits;
-  /** Why nothing new may open on it (a Hyperliquid account under its floor). Closing is not affected. */
-  blocked?: string;
   /** As declared in the account list (Propr's API accounts: active). */
   status: AccountStatus;
   /** True while the desk may size for it: status active, and not dropped since (a Propr account the API stopped listing). */
