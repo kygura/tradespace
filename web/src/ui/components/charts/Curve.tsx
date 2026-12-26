@@ -10,7 +10,6 @@ export interface Mark {
   tone: 'warn' | 'down' | 'up'
 }
 const TONE = { warn: 'amber', down: 'red-text', up: 'green-text' } as const
-const RIGHT = 58
 const TOP = 12
 const BOTTOM = 26
 
@@ -32,6 +31,9 @@ export function Curve({ points, base = 0, format, marks = [], label, tall = fals
   const hi0 = Math.max(...values)
   const pad = (hi0 - lo0 || Math.abs(base) * 0.01 || 1) * 0.06
   const [lo, hi] = [lo0 - pad, hi0 + pad]
+  const steps = ticks(lo, hi, Math.max(3, Math.min(8, Math.floor(h / 46))))
+  // Room at the right for the longest figure on the scale.
+  const RIGHT = Math.max(58, ...steps.map((t) => format(t).length * 7 + 14))
   const from = points[0]?.ts ?? 0
   const span = (points[points.length - 1]?.ts ?? 1) - from || 1
   const plot = Math.max(10, w - 12 - RIGHT)
@@ -86,7 +88,7 @@ export function Curve({ points, base = 0, format, marks = [], label, tall = fals
               <rect x="0" y={y(base)} width={w} height={Math.max(0, h - y(base))} />
             </clipPath>
           </defs>
-          {ticks(lo, hi, Math.max(3, Math.min(8, Math.floor(h / 46)))).map((t) => (
+          {steps.map((t) => (
             <g key={t}>
               <line x1="12" x2={12 + plot} y1={y(t)} y2={y(t)} className="stroke-border" />
               <text x={w - RIGHT + 8} y={y(t) + 4}>

@@ -1,26 +1,9 @@
 import { Area, AreaChart, ReferenceDot, ResponsiveContainer, XAxis, YAxis } from 'recharts'
 import { drawdown, type Point } from '../../../lib/perf'
-import { HowToRead, type Term } from '../HowToRead'
-import { fmtChartDate } from './EquityChart'
+import { fmtChartDate } from './theme'
 
 // Ported from hypertrade (src/ui/components/branches/DrawdownChart.tsx); the
 // drawdown series comes from lib/perf.ts.
-
-const DRAWDOWN_TERMS: readonly Term[] = [
-  ['shaded area', 'the fall from the highest value reached so far, after each closed trade. A wide area is a long stretch below the old high.'],
-  ['square', 'the deepest point: the max drawdown printed above the chart.'],
-  ['vertical axis', 'percent below the running high. 0% at the top means a new high.'],
-  ['horizontal axis', 'date, as month/day.'],
-]
-
-/** How to read the drawdown chart. The page renders it under the chart. */
-export function DrawdownGuide({ className }: { className?: string }) {
-  return (
-    <HowToRead terms={DRAWDOWN_TERMS} className={className}>
-      How far the value sits below its own highest point so far. It shows the losses you would have had to sit through: how deep they went and how long they lasted.
-    </HowToRead>
-  )
-}
 
 // Drawdown panel chart — docs/design/README.md §9.2. Values <= 0, 0 sits naturally at
 // the top since it's the greatest value on the axis. Worst point gets a

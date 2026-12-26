@@ -22,3 +22,9 @@ export function inkOn(color: string): string {
   const [r, g, b] = rgb.map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4))
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! > 0.179 ? 'black' : 'white'
 }
+
+/** A day on the axis of a simulated curve, month/day in UTC. */
+export function fmtChartDate(ts: number): string {
+  const d = new Date(ts)
+  return `${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCDate()).padStart(2, '0')}`
+}

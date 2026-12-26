@@ -46,10 +46,8 @@ export function drawdown(equity: readonly Point[]): Point[] {
   })
 }
 
-/** The deepest drawdown as a positive percent. */
-export function maxDrawdownPct(equity: readonly Point[]): number {
-  return Math.abs(Math.min(0, ...drawdown(equity).map((p) => p.value)))
-}
+/** Under this many closed trades a rate or an average says nothing yet, so the pages say so instead of a figure. */
+export const ENOUGH_TRADES = 10
 
 export interface RBucket {
   /** Printed on the axis: "< −2", "−1 to 0", "≥ 3". */
@@ -172,6 +170,12 @@ function groupBy(rows: Row[], keyOf: (r: Row) => string): Map<string, Group> {
 /** P&L per coin, biggest absolute P&L first. */
 export function byCoin(rows: readonly Row[], scope: Scope = 'all'): Group[] {
   return [...groupBy(closedRows(rows, scope), (r) => r.pair).values()].sort((a, b) => Math.abs(b.pnlUsd) - Math.abs(a.pnlUsd) || a.key.localeCompare(b.key))
+}
+
+/** Closed trades by something written down about them; the ones with nothing written come last, under `none`. */
+export function byNote(rows: readonly Row[], noteOf: (r: Row) => string | null | undefined, none = 'Not written down'): Group[] {
+  const all = [...groupBy(closedRows(rows), (r) => noteOf(r) ?? none).values()]
+  return [...all.filter((g) => g.key !== none).sort((a, b) => b.totalR - a.totalR || a.key.localeCompare(b.key)), ...all.filter((g) => g.key === none)]
 }
 
 export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const

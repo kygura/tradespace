@@ -225,9 +225,9 @@ candles, funding), with no key and no call to any other project of ours; the new
 websocket, which closes while the tab is hidden. With Propr unset, the scan feed empty and screenshot reading off, every
 screen still loads. What the desk covers:
 
-- **Performance:** per account and combined, from the journal's closed trades: equity curve, drawdown, R-multiple
-  distribution, win rate, average R, expectancy, profit factor, best and worst trade, longest losing streak, and P&L by
-  coin and by weekday. Worked out in the browser (`web/src/lib/perf.ts`).
+- **Journal:** the closed trades in R: six figures, the curve, a calendar, what each coin, setup, time frame and weekday
+  made, more figures (expectancy, deepest drop, longest losing streak, how many trades landed in each range of R) and the
+  weekly review. Worked out in the browser (`web/src/lib/perf.ts`); setup and time frame come from the trade record.
 - **Today:** the regime, a markets table for his coins (price, 24 h change, funding, open interest, volume; any
   Hyperliquid coin can be added and is kept in the browser), the selected coin's price chart with a funding strip, the
   last 24 hours of scan ideas (one per coin, side and setup, newest kept) with the ladder the executor would build for
