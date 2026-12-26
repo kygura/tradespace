@@ -117,6 +117,11 @@ export function DataTable<T>({
 
   const { box, list, narrow } = useListMode(columns.length, all.some((c) => c.list === 'line' && !c.listOnly))
 
+  // A table can be a few rows high on a laptop: what a row opens to is brought up, not left under its edge.
+  useEffect(() => {
+    if (openKey != null) box.current?.querySelector('.row-open')?.scrollIntoView({ block: 'nearest' })
+  }, [openKey, box])
+
   if (rows.length === 0 && emptyLabel) return <>{emptyLabel}</>
 
   const toggleSort = (key: string) =>
