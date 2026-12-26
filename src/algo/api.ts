@@ -78,6 +78,7 @@ export const inWords = (s: AlgoSpec): string =>
   [
     `Algo: ${s.type}`, s.minutes != null ? `over ${s.minutes}m` : "", s.rate != null ? `${s.rate}% of volume` : "", s.clips != null ? `${s.clips} clips` : "", s.limit != null ? `limit ${s.limit}` : "",
     s.trigger ? `once the price is ${s.trigger.above ? "at or over" : "at or under"} ${s.trigger.px}` : "",
+    s.trail ? `${s.trail.pct != null ? `${s.trail.pct}%` : `$${s.trail.usd}`} behind the best price since it was set` : "",
   ].filter(Boolean).join(", ");
 
 /** The market facts an algo needs before it starts: the trigger's side, and a VWAP's schedule. */

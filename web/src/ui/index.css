@@ -2321,6 +2321,9 @@ kbd {
   white-space: nowrap;
   vertical-align: bottom;
 }
+.tk.tk--away {
+  display: none;
+}
 .manage-sheet {
   display: grid;
   gap: 12px;
