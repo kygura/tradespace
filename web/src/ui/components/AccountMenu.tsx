@@ -63,7 +63,7 @@ export function AccountMenu({ className = '' }: { className?: string }) {
         <span className="min-w-0">
           <span className="block truncate">{state ? accountName(state, account) : 'Account'}</span>
           {answers.tone === 'down' ? (
-            <span className="who-left text-amber">{answers.text}</span>
+            <span className="who-left who-left--down">{answers.text}</span>
           ) : (
             line && <span className="who-left">{line.noStop.length ? 'A trade has no stop' : `${usd(line.leftToday)} left today`}</span>
           )}
