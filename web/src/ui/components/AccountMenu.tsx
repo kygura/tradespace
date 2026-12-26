@@ -1,11 +1,13 @@
 import { useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { accountLine, accountName, modeWord } from '../../lib/accountLine'
+import { accountLine, accountName, modeWord, nextReset } from '../../lib/accountLine'
 import { api, errText } from '../../lib/api'
+import { connection } from '../../lib/connection'
 import { useDesk } from '../../lib/desk'
 import { reasonText } from '../../lib/errors'
 import { LOOKS, THEMES, useLook, useTheme } from '../../lib/look'
 import { ago, fmt, usd } from '../../lib/num'
+import { ACCOUNTS } from '../../lib/places'
 import { useProposals } from '../../lib/proposals'
 import type { AcctId, DeskState } from '../../lib/types'
 import { Button } from './Button'
@@ -25,8 +27,10 @@ export function proprLine(p: DeskState['propr'], now = Date.now()): { text: stri
   return { text: `Propr read ${ago(p.readAt, now)}.` }
 }
 
-export function AccountMenu() {
-  const { state, setState, account, setAccount, passwordRequired, signOut } = useDesk()
+/** The account's button: in the account line on a desktop, in the top bar on a phone. */
+export function AccountMenu({ className = '' }: { className?: string }) {
+  const desk = useDesk()
+  const { state, setState, account, setAccount, passwordRequired, signOut } = desk
   const proposals = useProposals()
   const [open, setOpen] = useState(false)
   const [look, setLook] = useLook()
@@ -37,6 +41,7 @@ export function AccountMenu() {
   const close = () => setOpen(false)
   const mode = state && modeWord(state, account, proposals.data?.modes)
   const line = state && accountLine(state, account)
+  const answers = connection(desk)
 
   const sync = async () => {
     setSyncing(true)
@@ -54,10 +59,14 @@ export function AccountMenu() {
 
   return (
     <>
-      <button ref={button} type="button" className="who" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+      <button ref={button} type="button" className={`who ${className}`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
         <span className="min-w-0">
           <span className="block truncate">{state ? accountName(state, account) : 'Account'}</span>
-          {line && <span className="who-left">{line.noStop.length ? 'A trade has no stop' : `${usd(line.leftToday)} left today`}</span>}
+          {answers.tone === 'down' ? (
+            <span className="who-left text-amber">{answers.text}</span>
+          ) : (
+            line && <span className="who-left">{line.noStop.length ? 'A trade has no stop' : `${usd(line.leftToday)} left today`}</span>
+          )}
         </span>
         {trouble ? <Tag tone="amber">Not synced</Tag> : mode && <Tag tone="amber">{mode}</Tag>}
         <span className="chev" aria-hidden="true" />
@@ -81,6 +90,7 @@ export function AccountMenu() {
                     ['Above the floor', line.noStop.length ? '—' : usd(line.aboveFloor)],
                     ['At risk now', line.noStop.length ? `No stop: ${line.noStop.join(', ')}` : `${fmt(line.riskPct)}% of ${fmt(state.limits.openRisk)}%`],
                     ...(line.target != null ? [['To target', `${usd(line.toTarget)} of ${usd(line.targetUsd)}`]] : []),
+                    ['Day starts again', nextReset(account, Date.now())],
                   ] as [string, string][]
                 ).map(([k, v]) => (
                   <div key={k}>
@@ -110,7 +120,7 @@ export function AccountMenu() {
             <Segmented label="Brightness" options={LOOKS} value={look} onChange={setLook} />
           </div>
           <div className="menu-list border-t border-border pt-2 -mb-1">
-            <Link to="/accounts" className="menu-row" onClick={close}>
+            <Link to={ACCOUNTS} className="menu-row" onClick={close}>
               Accounts and limits
             </Link>
             {passwordRequired && (

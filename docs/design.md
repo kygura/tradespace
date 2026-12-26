@@ -37,10 +37,15 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
 
 ## Layout
 
-- **Frame.** A bar with Trade, Today, Journal, Accounts, Research and Agents, any order waiting, and the account.
-  Under it the limits line: balance, left today, above the floor, at risk, to target. It counts every open stop as if it had
-  filled (`lib/accountLine.ts`), so it never moves with the price. A line of prices closes the page. Under 1,024 px the
-  menu is five words at the bottom and the limits are behind the account button.
+- **Frame.** A bar with Trade, Today, Research, Journal and Agents, any order waiting, and Find. Under it the account line: a
+  button with the account and its mode, then balance, left today, above the floor, at risk, to target, and a link to
+  Accounts. It counts every open stop as if it had filled (`lib/accountLine.ts`), so it never moves with the price. The last
+  line says whether the desk answers, with the prices. Under 1,024 px the same five words are at the bottom, and the account
+  button is at the top with what is left today, or since when there has been no answer.
+- **Addresses** are in `lib/places.ts`, with where each old one goes now. A page's address starts with its section:
+  `/research/theses/asset/BTC`. Trade's holds the coin, the timeframe and the dock's tab, so a copied one opens the same view.
+- **Find** (Ctrl K) lists open positions, recent coins, pages and a few commands. **Keys** are in `lib/keys.ts` and "?" shows
+  them. Both only open and move: neither ever writes to the server.
 - **Trade** (`/trade/:coin`) is where the app opens. From 1,024 px it fits one window and each panel scrolls by itself: the
   chart, levels and order book, the ticket, and a dock with positions, plans, setups and history. On a phone the chart
   comes first with the positions under it, and "Plan a long" or "Plan a short" slides the ticket up under a shorter chart.
@@ -71,6 +76,7 @@ get no louder than the theme allows, and that no component brings its own colour
 | `OpenRow` | One line that opens in place, instead of a page or a dialog. |
 | `Notice`, `ErrorBlock` | Something old, failed, or simply said, across a panel. |
 | `Sheet` | A short task over the page: from the bottom on a phone, beside its button on a desktop. |
+| `Dialog` | The same from the keyboard, in the middle of the window: Find and the list of keys. |
 | `say()` | One quiet notice for something finished ("Copied"). A new one replaces the last. |
 
 ## How it answers

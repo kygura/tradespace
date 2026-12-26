@@ -151,7 +151,7 @@ export function PlanForm({
   /** On a phone the ticket is a screen of its own, and this says it is up. */
   open: boolean
   /** A side or a price pressed somewhere else on the page. `n` tells one press from the next. */
-  want: { n: number; side?: Side; price?: number } | null
+  want: { n: number; side?: Side; price?: number; /** Put the keyboard on the entry, where the ticket stands beside the chart. */ focus?: boolean } | null
 }) {
   const { setState, refresh, refreshCount, handoff, researchPlan, account, setAccount } = useDesk()
   const [f, setFRaw] = useState<Form>(() => readDraft(coin, isForm)?.data ?? BLANK)
@@ -271,6 +271,7 @@ export function PlanForm({
     if (!want || want.n === wanted.current) return
     wanted.current = want.n
     if (want.side) update({ side: want.side })
+    if (want.focus && matchMedia('(min-width: 1024px)').matches) entryRef.current?.focus()
     if (want.price != null) {
       const p = String(want.price)
       if (lastBox.current === 'entry') setRung(0, { price: p })

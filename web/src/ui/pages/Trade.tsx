@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { Button, EmptyBlock, ErrorBlock, Panel, SetupsLog, SkeletonRows } from '../components'
 import { usePageTitle } from '../components/PageContainer'
 import { Tabs } from '../components/Tabs'
@@ -13,7 +13,8 @@ import { LevelsBook, OrderBook } from '../components/trade/LevelsBook'
 import { CoinPicker } from '../components/trade/Markets'
 import { levelsApi, type ChartLevelsView } from '../../lib/api'
 import { contextLines, entryLines, pickSetup, setupLines, type PriceLevel } from '../../lib/chart-levels'
-import { useCoins } from '../../lib/coins'
+import { noteCoin, useCoins } from '../../lib/coins'
+import { INTERVALS } from '../../lib/hl'
 import { useDesk } from '../../lib/desk'
 import { useMarkets, useStoredTf, useVisiblePoll } from '../../lib/hooks'
 import { px } from '../../lib/num'
@@ -28,6 +29,8 @@ import type { Row, Side } from '../../lib/types'
 
 const isCoin = (v: unknown): v is string => typeof v === 'string' && /^[\w:.-]{1,24}$/.test(v)
 const DOCK = ['open', 'plans', 'setups', 'closed'] as const
+const isDock = oneOf(DOCK)
+const isTf = oneOf(INTERVALS)
 const SIDE = ['levels', 'setups'] as const
 const NONE: PriceLevel[] = []
 const ms = (iso: string | null) => (iso ? Date.parse(iso) : NaN)
@@ -35,34 +38,68 @@ const ms = (iso: string | null) => (iso ? Date.parse(iso) : NaN)
 export function Trade() {
   const { coin: param } = useParams()
   const navigate = useNavigate()
-  const link = useLocation().state as TradeLink | null
+  const here = useLocation()
+  const link = here.state as TradeLink | null
+  const [params] = useSearchParams()
   const { state, stateAt, stateError, stateRetrying, refresh } = useDesk()
   const now = useMinuteNow()
   const markets = useMarkets()
   const coins = useCoins()
-  const [tf, setTf] = useStoredTf()
-  const [dock, setDock] = useSaved<(typeof DOCK)[number]>('trade.dock', 'open', oneOf(DOCK))
+  const [keptTf, keepTf] = useStoredTf()
+  const [keptDock, keepDock] = useSaved<(typeof DOCK)[number]>('trade.dock', 'open', oneOf(DOCK))
+  // What the address says goes first, then what this browser kept.
+  const tfAsked = params.get('tf')
+  const dockAsked = params.get('tab')
+  const tf = isTf(tfAsked) ? tfAsked : keptTf
+  const dock = isDock(dockAsked) ? dockAsked : keptDock
   const [side, setSide] = useSaved<(typeof SIDE)[number]>('trade.side', 'levels', oneOf(SIDE))
   const [ticket, setTicket] = useState(!!link?.ticket)
   const [typed, setTyped] = useState<PriceLevel[]>(NONE)
   const [pane, setPane] = useState<'chart' | 'levels'>('chart')
-  const [want, setWant] = useState<{ n: number; side?: Side; price?: number } | null>(null)
+  const [want, setWant] = useState<{ n: number; side?: Side; price?: number; focus?: boolean } | null>(null)
   const [picked, setPicked] = useState<(Pick & { coin: string }) | null>(null)
 
   const asked = isCoin(param) ? param : (readSaved('trade.coin', isCoin) ?? 'BTC')
   const market = useMemo(() => markets.data?.find((m) => m.coin.toLowerCase() === asked.toLowerCase()) ?? null, [markets.data, asked])
   const coin = market?.coin ?? asked
-  usePageTitle(market ? `${coin} ${px(market.mark)}` : coin)
-  useEffect(() => save('trade.coin', coin), [coin])
+  usePageTitle(coin)
+  useEffect(() => {
+    save('trade.coin', coin)
+    noteCoin(coin)
+  }, [coin])
+
+  // The address always names the coin, the timeframe and the tab, so a copied one opens the same view. Coins are steps
+  // that Back returns through; a timeframe or a tab isn't.
+  const address = (c: string, t: string = tf, d: string = dock) => {
+    const q = new URLSearchParams(params)
+    q.set('tf', t)
+    q.set('tab', d)
+    return { pathname: tradePath(c), search: `?${q}` }
+  }
+  // The asked-for ticket opens once, not again with every change of the address.
+  const kept = link && { ...link, ticket: undefined }
+  const whole = isCoin(param) && tfAsked === tf && dockAsked === dock
+  useEffect(() => {
+    if (!whole) navigate(address(asked), { state: kept, replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [whole])
+  const setTf = (t: typeof tf) => {
+    keepTf(t)
+    navigate(address(coin, t), { state: kept, replace: true })
+  }
+  const setDock = (d: typeof dock) => {
+    keepDock(d)
+    navigate(address(coin, tf, d), { state: kept, replace: true })
+  }
 
   // Every 5 minutes: the stop map changes every 15, and each read costs the store.
   const levels = useVisiblePoll(() => levelsApi.get(coin), 300_000, [coin])
   const view = levels.data?.coin === coin.toUpperCase() ? levels.data : null
 
-  const go = useCallback((c: string, more?: TradeLink) => navigate(tradePath(c), { state: more ?? null, replace: true }), [navigate])
+  const go = (c: string) => c !== coin && navigate(address(c))
   const draw = (c: string, p: Pick) => {
     setPicked({ ...p, coin: c })
-    if (c !== coin) go(c)
+    go(c)
   }
 
   // One trade's levels at a time: what was picked, else the trade that is on, else the first live setup. What is typed in
@@ -97,11 +134,19 @@ export function Trade() {
     [state?.rows, coin],
   )
   // Under 1024 px the ticket is a sheet, so a side or a price pressed on the page brings it up.
-  const ask = (w: { side?: Side; price?: number }) => {
+  const ask = (w: { side?: Side; price?: number; focus?: boolean }) => {
     setWant((old) => ({ ...w, n: (old?.n ?? 0) + 1 }))
     setPane('chart')
     setTicket(true)
   }
+  // "New plan" from the keyboard or Find, here already or not.
+  const asks = link?.ticket ? here.key : null
+  const answered = useRef<string | null>(null)
+  useEffect(() => {
+    if (!asks || answered.current === asks) return
+    answered.current = asks
+    ask({ focus: true })
+  }, [asks])
   const planButton = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const closeTicket = useCallback(() => {

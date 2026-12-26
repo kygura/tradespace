@@ -5,6 +5,7 @@ import { useMinuteNow } from '../components/plan/useMinuteNow'
 import { thesisApi } from '../../lib/api'
 import { useVisiblePoll, type Loaded } from '../../lib/hooks'
 import { ago } from '../../lib/num'
+import { THESES } from '../../lib/places'
 import {
   brokenClaims,
   buildRevision,
@@ -41,7 +42,7 @@ import {
 } from '../../lib/thesis'
 
 // Theses (docs/THESIS.md): one living thesis per coin or theme, kept in the ledger. The list is on the left (on a phone,
-// the whole screen until one is opened), the open thesis on the right at /theses/:kind/:key. Claims are checked by the
+// the whole screen until one is opened), the open thesis on the right at /research/theses/:kind/:key. Claims are checked by the
 // watch every five minutes; nothing on this page sets a status.
 
 type Filter = LedgerThesisStatus | 'all'
@@ -81,7 +82,7 @@ export function Theses() {
   const [composing, setComposing] = useState(false)
   const list = useVisiblePoll(() => thesisApi.list(filter === 'all' ? '' : filter).then((r) => r.items), 60_000, [filter])
 
-  // Links from before the ledger: /theses?coin=ETH.
+  // Links from before the ledger: ?coin=ETH.
   const coin = params.get('coin')
   if (!kind && coin && cleanAsset(coin)) return <Navigate to={subjectPath({ kind: 'asset', key: cleanAsset(coin) })} replace />
 
@@ -99,13 +100,13 @@ export function Theses() {
             selected={selected}
             onNew={() => {
               setComposing(true)
-              if (selected) navigate('/theses')
+              if (selected) navigate(THESES)
             }}
           />
         </div>
         {showDetail && (
           <div className="min-w-0 flex flex-col gap-[var(--gutter)]">
-            <Link to="/theses" onClick={() => setComposing(false)} className="tap md:hidden text-sm text-text-secondary w-fit">
+            <Link to={THESES} onClick={() => setComposing(false)} className="tap md:hidden text-sm text-text-secondary w-fit">
               ← All theses
             </Link>
             {selected ? (

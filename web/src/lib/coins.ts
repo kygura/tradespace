@@ -1,6 +1,6 @@
 // His coins: the desk's own list and the ones he added, kept in this browser.
 import { useMemo } from 'react'
-import { useSaved } from './saved'
+import { readSaved, save, useSaved } from './saved'
 import { UNIVERSE } from './research'
 
 const isList = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 60 && v.every((x) => typeof x === 'string')
@@ -16,4 +16,11 @@ export function useCoins() {
       remove: (c: string) => setExtra(extra.filter((x) => x !== c)),
     }
   }, [extra, setExtra])
+}
+
+const RECENT = 'coins.recent'
+/** The coins opened on Trade, the last one first. */
+export const recentCoins = (): string[] => readSaved(RECENT, isList) ?? []
+export function noteCoin(coin: string) {
+  save(RECENT, [coin, ...recentCoins().filter((c) => c.toUpperCase() !== coin.toUpperCase())].slice(0, 8))
 }

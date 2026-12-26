@@ -201,7 +201,7 @@ describe('Today’s marks', () => {
   test('open asset theses only, with the warning', () => {
     const m = openMarks([item('ETH', 'open', [claim('a', 'claim', 'contradicted')]), item('BTC', 'open', []), item('SOL', 'invalidated', []), item('eth-etf', 'open', [], 'theme')])
     expect([...m.keys()].sort()).toEqual(['BTC', 'ETH'])
-    expect(m.get('ETH')).toEqual({ stance: 'short', warn: true, href: '/theses/asset/ETH' })
+    expect(m.get('ETH')).toEqual({ stance: 'short', warn: true, href: '/research/theses/asset/ETH' })
     expect(m.get('BTC')?.warn).toBe(false)
     expect(openMarks(null).size).toBe(0)
   })

@@ -1,6 +1,7 @@
 import { Link } from 'react-router'
 import { Tag } from '../Tag'
 import { coinOf, PLAN_FIT_LABEL, planThesisFit, thesisFor } from '../../../lib/research'
+import { subjectPath } from '../../../lib/thesis'
 import type { DeskState, Side, ThesisCheck } from '../../../lib/types'
 
 // The plan form's thesis line (docs/research-spec.md): how the plan sits against his own thesis for the coin. Advice,
@@ -12,7 +13,7 @@ export function ThesisFitLine({ state, pair, side, server, now }: { state: DeskS
   const check = server ?? (state.theses ? planThesisFit(thesisFor(state.theses, pair), pair, side, now) : null)
   if (!check?.note) return null
   const label = PLAN_FIT_LABEL[check.fit] ?? 'Thesis'
-  const to = `/theses/asset/${encodeURIComponent(coinOf(pair))}`
+  const to = subjectPath({ kind: 'asset', key: coinOf(pair) })
   return (
     <p className="m-0 text-sm text-text-secondary flex flex-wrap items-baseline gap-x-2 gap-y-1">
       <Tag tone={check.fit === 'against' || check.fit === 'stale' ? 'gray' : 'gray'}>{label}</Tag>

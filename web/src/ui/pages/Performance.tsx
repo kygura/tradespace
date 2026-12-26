@@ -7,6 +7,7 @@ import { EquityChart, EquityGuide } from '../components/charts/EquityChart'
 import { RDistChart, RDistGuide } from '../components/charts/RDistChart'
 import { fmt, pct, rMult, signClass, usd, usdSigned } from '../../lib/num'
 import { byCoin, byWeekday, closedRows, equityCurve, maxDrawdownPct, perfStats, rBuckets, type Group, type Scope } from '../../lib/perf'
+import { PERFORMANCE } from '../../lib/places'
 import type { DeskState, Row } from '../../lib/types'
 import { WeeklyReviewPanel, useResearch } from '../components/research'
 
@@ -14,9 +15,9 @@ import { WeeklyReviewPanel, useResearch } from '../components/research'
 // weekly review at the bottom, which the server writes (docs/research-spec.md).
 
 const TABS = [
-  { to: '/performance/all', label: 'Combined', short: 'Both' },
-  { to: '/performance/propr', label: 'Propr' },
-  { to: '/performance/breakout', label: 'Breakout', short: 'BO' },
+  { to: `${PERFORMANCE}/all`, label: 'Combined', short: 'Both' },
+  { to: `${PERFORMANCE}/propr`, label: 'Propr' },
+  { to: `${PERFORMANCE}/breakout`, label: 'Breakout', short: 'BO' },
 ]
 const NAME: Record<Scope, string> = { all: 'both accounts', propr: 'Propr', breakout: 'Breakout' }
 
@@ -55,7 +56,7 @@ export function Performance({ state }: { state: DeskState }) {
   // The weekly review: read once when the screen opens and after a run, never polled.
   const research = useResearch()
 
-  if (!scope || !calc) return <Navigate to="/performance/all" replace />
+  if (!scope || !calc) return <Navigate to={`${PERFORMANCE}/all`} replace />
   const s = calc.stats
 
   return (

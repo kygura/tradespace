@@ -788,6 +788,169 @@ input[aria-invalid='true'] {
   }
 }
 
+/* ── Dialog: in the middle of the window; Find fills a phone ────────── */
+
+.dialog {
+  position: fixed;
+  inset: 12dvh 0 auto;
+  margin: 0 auto;
+  padding: 0;
+  max-width: calc(100vw - 24px);
+  max-height: 76dvh;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 10px;
+  background: var(--color-elevated);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-overlay);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.dialog[open] {
+  animation: calm-fade-in 300ms var(--ease-calm) both;
+}
+.dialog::backdrop {
+  background: var(--color-scrim);
+}
+.keys {
+  margin: 0;
+}
+.keys > div {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.keys > div:last-child {
+  border-bottom: 0;
+}
+.keys dd {
+  margin: 0;
+}
+.keys kbd {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.dialog--full {
+  overflow: hidden;
+}
+.find {
+  display: flex;
+  flex-direction: column;
+  height: min(520px, 76dvh);
+}
+.find-top {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+.find-top > input {
+  flex: 1;
+  min-width: 0;
+  height: max(40px, var(--field));
+}
+.find-top > .btn {
+  height: max(40px, var(--field));
+}
+.find-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.find-list {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.find-list h3,
+.find-side h4 {
+  margin: 0;
+  padding: 10px 10px 4px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+.find-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: max(34px, var(--tap-min));
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  font-weight: 600;
+  cursor: pointer;
+}
+.find-row[aria-selected='true'] {
+  background: var(--color-well);
+}
+.find-row > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.find-row > :nth-child(2) {
+  flex: none;
+  font-weight: 500;
+}
+.find-row small {
+  margin-right: 8px;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+.find-row > small {
+  margin: 0;
+}
+.find-side {
+  flex: none;
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+  border-left: 1px solid var(--color-border);
+  overflow-y: auto;
+}
+.find-side h3 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
+.find-side h4 {
+  padding: 0 0 4px;
+}
+.find-side .kv {
+  margin-top: 12px;
+}
+.find-read {
+  margin: 0;
+  color: var(--color-text-muted);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+@media (max-width: 767px) {
+  .dialog--full {
+    inset: 0;
+    width: 100% !important;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .find {
+    height: 100%;
+  }
+}
+
 /* ── Tables that don't fit ────────────────────────────────────────────
    DataTable swaps to these rows when its columns are wider than its panel: what the row is about and its main figures on
    the first line, the rest under it with their names. */
@@ -1160,6 +1323,43 @@ input[aria-invalid='true'] {
 .who:hover {
   background: color-mix(in srgb, var(--color-btn) 94%, var(--color-text-primary));
 }
+.who--bar {
+  display: none;
+}
+.who--line {
+  flex: none;
+  height: calc(var(--strip-h) - 6px);
+  background: none;
+}
+.who--line .tag {
+  padding-block: 0;
+}
+.find-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: max(32px, var(--control));
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--color-well);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.find-btn:hover {
+  color: var(--color-text-primary);
+}
+.find-btn > span {
+  padding-right: 24px;
+}
+kbd {
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
 .who-left {
   display: none;
   font-size: var(--text-xs);
@@ -1248,32 +1448,42 @@ input[aria-invalid='true'] {
   flex: none;
   display: flex;
   align-items: center;
+  gap: 4px;
   height: var(--strip-h);
   margin: 0 var(--edge) var(--gutter);
-  padding: 0 4px;
+  padding: 0 2px;
   border: 1px solid var(--color-panel-edge);
   border-radius: var(--radius-panel);
   background: var(--color-panel);
+  white-space: nowrap;
+}
+.app-strip > dl {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  margin: 0;
   /* What doesn't fit drops out whole, last first. */
   flex-wrap: wrap;
   align-content: flex-start;
   overflow: hidden;
-  white-space: nowrap;
 }
-.app-strip > div {
+.app-strip > dl > div {
   margin-block: calc((var(--strip-h) - 16px) / 2);
   display: flex;
   align-items: center;
   gap: 8px;
   height: 14px;
   padding: 0 12px;
-  border-right: 1px solid var(--color-border-strong);
+  border-left: 1px solid var(--color-border-strong);
 }
-.app-strip > div:nth-last-child(-n + 2) {
-  border-right: 0;
-}
-.app-strip > .strip-end {
+.app-strip > dl > .strip-end {
   margin-left: auto;
+  border-left: 0;
+}
+.app-strip > .app-nav-link {
+  min-height: calc(var(--strip-h) - 6px);
 }
 .app-strip dt {
   color: var(--color-text-secondary);
@@ -1295,7 +1505,7 @@ input[aria-invalid='true'] {
   width: 44px;
 }
 @media (max-width: 1279px) {
-  .app-strip .meter {
+  .app-strip :is(.meter, dd > small) {
     display: none;
   }
 }
@@ -1361,6 +1571,8 @@ input[aria-invalid='true'] {
   text-decoration: none;
 }
 .app-tabbar > [aria-current] {
+  border-radius: 0;
+  background: none;
   color: var(--color-nav);
   box-shadow: inset 0 2px var(--color-rule);
 }
@@ -1381,8 +1593,18 @@ input[aria-invalid='true'] {
   .app-main {
     padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
   }
-  .who {
+  .who--bar {
+    display: flex;
     height: 40px;
+  }
+  .find-btn {
+    width: 40px;
+    height: 40px;
+    justify-content: center;
+    padding: 0;
+  }
+  .find-btn > :is(span, kbd) {
+    display: none;
   }
   .who-left {
     display: block;
@@ -1398,6 +1620,16 @@ input[aria-invalid='true'] {
   }
 }
 @media (max-width: 479px) {
+  .app-topbar {
+    gap: 6px;
+    padding: 0 8px;
+  }
+  .app-right {
+    gap: 6px;
+  }
+  .app-topbar .who {
+    padding: 0 8px;
+  }
   .app-topbar:has(.waiting) .app-wordmark {
     display: none;
   }

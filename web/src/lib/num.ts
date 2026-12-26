@@ -100,3 +100,6 @@ export function fmtUtcStamp(iso: string): string {
   if (Number.isNaN(d.getTime())) return iso
   return d.toISOString().replace('T', ' ').slice(0, 16) + ' UTC'
 }
+
+/** A time of day on this device: "14:05". */
+export const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })

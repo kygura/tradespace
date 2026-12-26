@@ -1,55 +1,59 @@
-import { useRef, useState, type ReactNode } from 'react'
-import { Link, useLocation } from 'react-router'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { AccountMenu } from './AccountMenu'
 import { BottomLine, Prices } from './BottomLine'
+import { Find } from './Find'
+import { KeysHelp } from './KeysHelp'
 import { LimitsLine } from './LimitsLine'
 import { Said } from './Said'
-import { Sheet } from './Sheet'
 import { proprApi } from '../../lib/api'
+import { recentCoins } from '../../lib/coins'
 import { useVisiblePoll } from '../../lib/hooks'
+import { keyAction } from '../../lib/keys'
+import { MENU, pageOf, sectionOf } from '../../lib/places'
 import { ProposalsCtx, useProposals } from '../../lib/proposals'
+import { tradePath } from '../../lib/trade'
 
-// AppShell: the menu, the account's limits in one line under it, the page, and a line of prices along the bottom. On a
-// phone the menu is a row of five words at the bottom and the limits are in the account button.
+// AppShell: the menu, the account line under it, the page, and a line of prices along the bottom. On a phone the menu is
+// the same five words at the bottom, and the account line is the button at the top. Find and the keyboard live here.
 
-interface Place {
-  to: string
-  label: string
-}
-/** The pages of a menu item that has more than one. */
-const RESEARCH: Place[] = [
-  { to: '/regime', label: 'Regime' },
-  { to: '/theses', label: 'Theses' },
-  { to: '/simulate', label: 'Simulate' },
-]
-const JOURNAL: Place[] = [
-  { to: '/journal', label: 'Trades' },
-  { to: '/performance', label: 'Performance' },
-  { to: '/goals', label: 'Goals' },
-]
-const ACCOUNTS: Place[] = [
-  { to: '/accounts', label: 'Accounts' },
-  { to: '/exchange-keys', label: 'Exchange keys' },
-]
-const NAV: (Place & { pages?: Place[] })[] = [
-  { to: '/trade', label: 'Trade' },
-  { to: '/today', label: 'Today' },
-  { to: '/journal', label: 'Journal', pages: JOURNAL },
-  { to: '/accounts', label: 'Accounts', pages: ACCOUNTS },
-  { to: '/regime', label: 'Research', pages: RESEARCH },
-  { to: '/keys', label: 'Agents' },
-]
-/** The phone's fifth word opens the rest. */
-const PHONE = NAV.slice(0, 4)
-const MORE: Place[] = [...RESEARCH, { to: '/keys', label: 'Agents' }]
-
-const isActive = (pathname: string, to: string) => pathname === to || pathname.startsWith(`${to}/`)
-const isUp = (pathname: string, item: (typeof NAV)[number]) => (item.pages ?? [item]).some((p) => isActive(pathname, p.to))
+const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || (t.matches('input, textarea, select') && !t.matches('[type=checkbox], [type=radio], [type=button]')))
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation()
+  const navigate = useNavigate()
   const proposals = useVisiblePoll(() => proprApi.proposals(), 60_000)
-  const pages = NAV.find((item) => isUp(pathname, item))?.pages
+  const [over, setOver] = useState<'find' | 'keys' | null>(null)
+  const section = sectionOf(pathname)
+  const page = section?.pages && pageOf(pathname, section.pages)
+  const menu = MENU.map((item) => (
+    <Link key={item.label} to={item.to} aria-current={item === section ? 'page' : undefined} className="app-nav-link">
+      {item.label}
+    </Link>
+  ))
+  const newPlan = () => navigate(tradePath(recentCoins()[0] ?? 'BTC'), { state: { ticket: true } })
+
+  const onKey = (e: KeyboardEvent) => {
+    const a = keyAction(e, { typing: typing(e.target), dialog: !!document.querySelector('dialog[open]') })
+    if (!a || e.defaultPrevented) return
+    e.preventDefault()
+    if (a.do === 'find') setOver('find')
+    else if (a.do === 'help') setOver('keys')
+    else if (a.do === 'page') navigate(MENU[a.n - 1]!.to)
+    else if (a.do === 'plan') newPlan()
+    else {
+      // On Trade the first of the list is the coin on the chart already.
+      const coin = recentCoins()[section?.to === '/trade' ? 1 : 0]
+      if (coin) navigate(tradePath(coin))
+    }
+  }
+  const key = useRef(onKey)
+  key.current = onKey
+  useEffect(() => {
+    const listen = (e: KeyboardEvent) => key.current(e)
+    document.addEventListener('keydown', listen)
+    return () => document.removeEventListener('keydown', listen)
+  }, [])
 
   return (
     <ProposalsCtx.Provider value={proposals}>
@@ -59,25 +63,28 @@ export function AppShell({ children }: { children: ReactNode }) {
             Tradespace
           </Link>
           <nav aria-label="Main" className="app-nav">
-            {NAV.map((item) => (
-              <Link key={item.label} to={item.to} aria-current={isUp(pathname, item) ? 'page' : undefined} className="app-nav-link">
-                {item.label}
-              </Link>
-            ))}
+            {menu}
           </nav>
           <Prices />
           <div className="app-right">
             <Waiting />
-            <AccountMenu />
+            <button type="button" className="find-btn" aria-label="Find" aria-haspopup="dialog" aria-keyshortcuts="Control+K" onClick={() => setOver('find')}>
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.25" />
+                <path d="m10.25 10.25 3.25 3.25" />
+              </svg>
+              <span>Find</span>
+              <kbd>Ctrl K</kbd>
+            </button>
+            <AccountMenu className="who--bar" />
           </div>
         </header>
 
-        {/* Accounts shows every limit in full. */}
-        {!isActive(pathname, '/accounts') && <LimitsLine />}
-        {pages && (
+        <LimitsLine account={<AccountMenu className="who--line" />} />
+        {section?.pages && (
           <nav aria-label="Pages here" className="app-subnav">
-            {pages.map((p) => (
-              <Link key={p.to} to={p.to} aria-current={isActive(pathname, p.to) ? 'page' : undefined} className="app-nav-link">
+            {section.pages.map((p) => (
+              <Link key={p.to} to={p.to} aria-current={p === page ? 'page' : undefined} className="app-nav-link">
                 {p.label}
               </Link>
             ))}
@@ -88,14 +95,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         <BottomLine />
 
         <nav aria-label="Main" className="app-tabbar">
-          {PHONE.map((item) => (
-            <Link key={item.label} to={item.to} aria-current={isUp(pathname, item) ? 'page' : undefined}>
-              {item.label}
-            </Link>
-          ))}
-          <More pathname={pathname} />
+          {menu}
         </nav>
         <Said />
+        {over === 'find' && <Find onClose={() => setOver((o) => (o === 'find' ? null : o))} onPlan={newPlan} onKeys={() => setOver('keys')} />}
+        {over === 'keys' && <KeysHelp onClose={() => setOver((o) => (o === 'keys' ? null : o))} />}
       </div>
     </ProposalsCtx.Provider>
   )
@@ -109,27 +113,5 @@ function Waiting() {
     <Link to="/today#waiting" className="waiting">
       {n} to approve
     </Link>
-  )
-}
-
-/** The pages the phone's tab bar has no room for. */
-function More({ pathname }: { pathname: string }) {
-  const [open, setOpen] = useState(false)
-  const button = useRef<HTMLButtonElement>(null)
-  return (
-    <>
-      <button ref={button} type="button" aria-haspopup="dialog" aria-expanded={open} aria-current={MORE.some((m) => isActive(pathname, m.to)) ? 'true' : undefined} onClick={() => setOpen(true)}>
-        More
-      </button>
-      <Sheet open={open} onClose={() => setOpen(false)} anchor={button} label="More pages" width={200}>
-        <nav aria-label="More pages" className="menu-list p-2">
-          {MORE.map((m) => (
-            <Link key={m.to} to={m.to} onClick={() => setOpen(false)} aria-current={isActive(pathname, m.to) ? 'page' : undefined} className="menu-row">
-              {m.label}
-            </Link>
-          ))}
-        </nav>
-      </Sheet>
-    </>
   )
 }
