@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-26T06:03:00Z",
-  "source": "Failed break, reviewed Dec 26 2026 06:03 UTC (tradespace events run). BTC closed the 03Z hour at 48,996, under the 49,250 line that ended the retest long, and the 05Z hour at 48,976. Pockets: shorts 50,210-50,336 ($3.7M) and 50,462-50,588 ($18.9M), measured on Hyperliquid, coverage 25%; 51,098 ($57M, 1W) estimated from the perps tape; longs 48,589 ($19M, 1D) and 48,650 ($32M, 1W) estimated. No sizes here: size from the active accounts profiles.",
+  "updatedAt": "2026-12-26T09:08:00Z",
+  "source": "Failed break, reviewed Dec 26 2026 09:08 UTC (tradespace events run). BTC held 48,708 and closed the 04Z 4h bar at 49,215, no close under 48,684; the 08Z hour closed at 49,122. Pockets: shorts 49,711-49,836 ($4.9M) and 50,462-50,588 ($19.1M), longs 42,370-42,476 ($59.7M), measured on Hyperliquid, coverage 25%; shorts 51,232 ($74M, 1W) and longs 48,778 ($33M, 1W) estimated from the perps tape. No sizes here: size from the active accounts profiles.",
   "zones": [
     {
       "id": "btc-failed-break",
@@ -12,12 +12,12 @@
       "validUntil": "2026-12-30T20:00:00Z",
       "order": {
         "entry": 49980,
-        "stop": 51200,
+        "stop": 51350,
         "target": 47150
       },
-      "sweepOdds": "round 50,000 sits at the top of the zone, unswept since the failure; the 49,836-49,960 pocket is no longer on the measured map, and 50,210-50,336 ($3.7M, measured) is the next one above the entry",
+      "sweepOdds": "round 50,000 sits at the top of the zone, unswept since the failure; the measured 49,711-49,836 pocket ($4.9M) is under the entry, and 50,462-50,588 ($19.1M) is the next one above it",
       "overshoot": "to about 50,110, the Dec 26 02Z high; a 1h close over it ends the failed break",
-      "note": "Replaces btc-break-retest, ended by the Dec 26 03Z 1h close at 48,996. Stop past the 51,098 est. short pocket. R:R 2.3 to 47,150, above the Dec 24 low. Cancel on a 1h close over 50,110 or if 47,150 trades first. Never next to a long on another account."
+      "note": "Replaces btc-break-retest, ended by the Dec 26 03Z 1h close at 48,996. Stop moved from 51,200 to 51,350 on Dec 26 09:08Z: the est. short pocket shifted to 51,232 and the old stop sat on it. R:R 2.1 to 47,150, above the Dec 24 low. Cancel on a 1h close over 50,110 or if 47,150 trades first. Never next to a long on another account."
     },
     {
       "id": "btc-range-low",
@@ -34,7 +34,7 @@
       },
       "sweepOdds": "44,470 est. long pocket ($35M, 1W, read Dec 23) is about 10% below price; 45,317 ($35M, 1W, read Dec 24) comes first",
       "overshoot": "0.3-0.6K under 44.5K, to about 43.9-44.2K",
-      "note": "Against the daily downtrend: only after OI falls 4% or more in the sweep and a 1h close back over 44,470. Stop under the Dec 16 low 42,489. R:R 2.3 to 47,900, below the 48.0K short pocket. Never open with the short on another account."
+      "note": "Against the daily downtrend: only after OI falls 4% or more in the sweep and a 1h close back over 44,470. Stop under the Dec 16 low 42,489. R:R 2.3 to 47,900, below the 48.0K short pocket. Never open with the short on another account. Dec 26 09:08Z: a measured $59.7M long pocket sits at 42,370-42,476, right at the 42,400 stop; plan the stop again under it before any use."
     }
   ],
   "lines": [
