@@ -225,7 +225,7 @@
   --kind-radius: 0px;
   --kind-gap: 18px;
   --menu-prices: none;
-  --foot-prices: contents;
+  --foot-prices: flex;
 }
 :root[data-look='light'] {
   color-scheme: light;
@@ -396,12 +396,13 @@ code {
   justify-content: space-between;
   gap: 4px 12px;
   min-height: var(--head-h);
-  padding: 2px var(--panel-pad);
+  padding: 3px var(--panel-pad);
   border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
 }
 .panel-title {
   margin: 0;
+  padding-block: 4px;
   min-width: 0;
   font-size: var(--text-base);
   font-weight: 600;
@@ -1047,47 +1048,6 @@ input[aria-invalid='true'] {
   overflow-wrap: anywhere;
 }
 
-/* A row that opens in place (components/OpenRow.tsx). */
-.open-row > button {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: var(--row-h);
-  padding: 6px var(--panel-pad);
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font-size: inherit;
-  text-align: left;
-}
-.open-row > button:hover {
-  background: var(--color-hover);
-}
-.open-row > button:focus-visible {
-  outline-offset: -2px;
-}
-.open-row > button::after {
-  content: '';
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin-left: auto;
-  border: solid var(--color-text-secondary);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
-  transition: transform 300ms var(--ease-calm);
-}
-.open-row > button[aria-expanded='true']::after {
-  transform: rotate(-135deg);
-}
-.open-row + .open-row {
-  border-top: 1px solid var(--color-border);
-}
-.open-row-body {
-  padding: 0 var(--panel-pad) 12px;
-}
-
 .sort-mark {
   display: inline-block;
   width: 5px;
@@ -1369,6 +1329,9 @@ input[aria-invalid='true'] {
 .who:hover {
   background: color-mix(in srgb, var(--color-btn) 94%, var(--color-text-primary));
 }
+.who .tag {
+  flex: none;
+}
 .who--bar {
   display: none;
 }
@@ -1591,6 +1554,16 @@ kbd {
   white-space: nowrap;
   overflow: hidden;
 }
+.app-foot > .prices {
+  flex: 1 1 0;
+  /* What doesn't fit drops out whole. */
+  flex-wrap: wrap;
+  height: 16px;
+  gap: 8px 18px;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 16px;
+}
 .app-foot a {
   color: var(--color-text-muted);
 }
@@ -1661,6 +1634,9 @@ kbd {
   }
   .who-left {
     display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .waiting {
     height: 40px;
@@ -1669,10 +1645,15 @@ kbd {
     padding: 8px 8px 0;
   }
   .page {
-    padding-top: 8px;
+    padding-top: 4px;
   }
 }
 @media (max-width: 479px) {
+  /* A small phone has less room to give away between panels, whatever the theme. */
+  .app {
+    --gutter: 5px;
+    --head-h: 36px;
+  }
   .app-topbar {
     gap: 6px;
     padding: 0 8px;
@@ -3581,9 +3562,6 @@ button.book-row:focus-visible {
     grid-column: 2;
     grid-row: 2 / span 2;
   }
-  .today-wide {
-    grid-column: 1 / -1;
-  }
 }
 @media (min-width: 1200px) and (max-width: 1439px) {
   .today {
@@ -3604,6 +3582,143 @@ button.book-row:focus-visible {
 }
 @media (min-width: 1200px) {
   .cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1200px) {
+  .cols--wide {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+}
+
+/* ── Research and Goals ────────────────────────────────────────────── */
+
+/* A plain list of dated notes: a small first line, then what it says. */
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+.rows > li {
+  display: grid;
+  gap: 2px;
+  padding: 10px var(--panel-pad);
+  overflow-wrap: anywhere;
+}
+.rows > li + li {
+  border-top: 1px solid var(--color-border-subtle);
+}
+.rows b {
+  font-weight: 600;
+}
+.rows small {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+.rows p {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+.odds {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.odds > section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  padding-top: var(--panel-pad);
+  border-top: 1px solid var(--color-border);
+}
+.odds h3,
+.odds p {
+  margin: 0;
+  padding: 0 var(--panel-pad);
+  font-size: var(--text-sm);
+}
+.odds h3 {
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+.odds h3 span,
+.odds p {
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--color-text-secondary);
+}
+.odds-levels {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px var(--panel-pad);
+}
+.odds-levels input {
+  flex: 1;
+  min-width: 0;
+}
+.fan {
+  display: block;
+  width: 100%;
+  max-width: 640px;
+  padding: 0 var(--panel-pad);
+}
+@media (min-width: 1000px) {
+  .odds {
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  }
+  .odds > section + section {
+    border-left: 1px solid var(--color-border);
+  }
+}
+.goal-part h3 {
+  margin: 0;
+  padding: 14px var(--panel-pad) 2px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+.goal-part ul {
+  margin: 0;
+  padding: 0 var(--panel-pad);
+  list-style: none;
+}
+.goal-node {
+  display: grid;
+  gap: 8px;
+  padding-block: 10px;
+}
+.goal-node + .goal-node,
+.goal-part + .goal-part {
+  border-top: 1px solid var(--color-border-subtle);
+}
+.sim-ask {
+  display: grid;
+  gap: 16px;
+  padding: var(--panel-pad);
+}
+.sim-ask section {
+  display: grid;
+  align-content: start;
+}
+.sim-ask section button {
+  min-height: var(--tap-min, 0);
+  padding: 10px 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: none;
+  text-align: left;
+  font-size: var(--text-sm);
+  color: var(--color-text-primary);
+}
+.sim-ask section button:hover {
+  color: var(--color-accent);
+}
+@media (min-width: 1000px) {
+  .sim-ask {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -3707,9 +3822,6 @@ button.book-row:focus-visible {
 }
 .cal > [data-day] {
   background: var(--color-hover);
-}
-.cal > .cal-name {
-  height: 16px;
 }
 .cal > [data-r='up'] {
   background: var(--color-green-bg);

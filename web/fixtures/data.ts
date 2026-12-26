@@ -386,7 +386,7 @@ const goalView = (): GoalView => {
 
 const curve = (days: number, start: number, drift: number, w: number): Pt[] => Array.from({ length: days }, (_, i) => ({ ts: NOW - (days - i) * D, value: start * (1 + drift * (i / days) + w * Math.sin(i / 17) + (w / 2) * Math.sin(i / 5)) }))
 const months = () => Array.from({ length: 14 }, (_, i) => { const d = new Date(NOW); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - 13 + i); return { month: d.toISOString().slice(0, 7), returnPct: sig(6 * Math.sin(i * 1.3) + 1) } })
-const stats = { finalValue: 128_400, cagrPct: 26, maxDrawdownPct: -14, vsBtcPct: 6, vsUsdcPct: 22, volPct: 31, sharpe: 0.9, sortino: 1.3, calmar: 1.8, longestDrawdownDays: 61, feesUsd: 420, fundingUsd: 310 }
+const stats = { finalValue: 128_400, cagrPct: 26, maxDrawdownPct: 14, vsBtcPct: 6, vsUsdcPct: 22, volPct: 31, sharpe: 0.9, sortino: 1.3, calmar: 1.8, longestDrawdownDays: 61, feesUsd: 420, fundingUsd: 310 }
 const config = { startDate: day(420 * D), initialCapitalUsd: 100_000, allocations: [{ coin: 'BTC', weightPct: 60 }, { coin: 'USDC', weightPct: 40 }], rebalance: 'monthly' as const }
 const simResult = (): SimResult => ({ equity: curve(420, 100_000, 0.28, 0.05), benchmarks: { btc: curve(420, 100_000, 0.2, 0.12), usdc: curve(420, 100_000, 0.05, 0) }, stats, monthly: months(), warnings: [] })
 const simRun = (): SimRun => ({ id: id('run'), title: '60/40 against Bitcoin', assumptions: ['Rebalanced on the first of the month.'], branches: [{ name: '60/40', config, result: simResult(), warnings: [] }, { name: 'All Bitcoin', config: { ...config, allocations: [{ coin: 'BTC', weightPct: 100 }] }, result: simResult(), warnings: [] }] })
@@ -533,6 +533,10 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     case '/api/cases': return empty ? { at: null, total: 0, counts: { real: ZERO, paper: ZERO, passed: ZERO }, items: [] } : cases()
     case '/api/agent-keys': return { keys: empty ? [] : keys(), scopes: ['journal:read', 'journal:write', 'trade:read', 'trade:execute'], ...(old ? {} : { paused: { all: null, routine: null }, routine: !empty }) }
     case '/api/agent-activity': return old ? undefined : activity(empty, url.searchParams)
+    case '/api/exchange-keys': return { locked: false, providers: [
+      { id: 'propr', name: 'Propr', set: !empty, pending: false, by_host: false, link: 'https://example.com', steps: ['Open the settings of your Propr account.', 'Make a new key and copy it.', 'Paste it above.'] },
+      { id: 'hyperliquid', name: 'Hyperliquid', set: false, pending: false, by_host: false, link: 'https://example.com', steps: ['Open the API page.', 'Make an agent wallet and copy its key.', 'Paste it above.'] },
+    ] }
     case '/api/branches/calendar': return body ? calendarRun() : empty ? [] : calendarOptions
     case '/api/branches/chat': return { reply: 'Here are both paths.', runs: [simRun()] }
     case '/api/branches/liquidity': return cashOut()

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { EmptyBlock, ErrorBlock, Panel, PanelBody, PanelHeader, SkeletonRows, StatCell } from '../components'
 import { errText } from '../../lib/api'
-import { fmt, pct, signClass, usd, usdCompact } from '../../lib/num'
+import { dayText, fmt, pct, signClass, usd, usdCompact } from '../../lib/num'
 import { dayCells, flatFrom, heat, listCalendar, MONTHS, monthWeeks, runCalendar, windowMonths, yearRows, type CalendarOption, type CalendarRun } from '../../lib/calendar'
 
 // Branch calendar: one branch replayed January 2025 to December 2026 (src/branches/calendar.ts), laid out as a month
@@ -160,19 +160,19 @@ export function BranchCalendar() {
         {run && !loading && (
           <>
             <div className="text-xs text-text-secondary">
-              Jan 2025 to Dec 2026{reached && reached < run.to ? `, replayed to ${reached}` : ''} · starts {run.config.startDate} with {usd(run.config.initialCapitalUsd)}
-              {flat && ` · all in USDC from ${flat}, flat after that`}
+              Jan 2025 to Dec 2026{reached && reached < run.to ? `, replayed to ${dayText(reached)}` : ''}. Starts {dayText(run.config.startDate)} with {usd(run.config.initialCapitalUsd)}
+              {flat && `. All in USDC from ${dayText(flat)}, flat after that`}
             </div>
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               <StatCell label="Final">{usd(run.stats.finalValue)}</StatCell>
               <StatCell label="Return">
                 <span className={signClass(totalPct)}>{totalPct === undefined ? '—' : pct1(totalPct)}</span>
               </StatCell>
-              <StatCell label="Max DD">{pct1(-run.stats.maxDrawdownPct)}</StatCell>
+              <StatCell label="Deepest drop">{pct1(-run.stats.maxDrawdownPct)}</StatCell>
               <StatCell label="BTC held">
                 <span className={signClass(btcPct)}>{btcPct === undefined ? '—' : pct1(btcPct)}</span>
               </StatCell>
-              <StatCell label="Longest DD">{fmt(run.stats.longestDrawdownDays, 0)}d</StatCell>
+              <StatCell label="Longest below a high">{fmt(run.stats.longestDrawdownDays, 0)} days</StatCell>
             </div>
             <MonthTable run={run} month={month} onPick={setMonth} />
             {month && (
@@ -193,7 +193,7 @@ export function BranchCalendar() {
                       .filter((m) => m.date.startsWith(month))
                       .map((m) => (
                         <li key={m.step}>
-                          <span className="tabular text-text-primary">{m.date}</span> {run.config.schedule?.[m.step]?.note ?? 'move'} · {usd(m.valueUsd)}
+                          <span className="tabular text-text-primary">{dayText(m.date)}</span> {run.config.schedule?.[m.step]?.note ?? 'Move'}, {usd(m.valueUsd)}
                         </li>
                       ))}
                   </ul>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { Button, DataTable, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, PanelBody, SkeletonRows, Tag, type Column, type Term } from '../components'
+import { Button, DataTable, EmptyBlock, ErrorBlock, FoldPanel, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, SkeletonRows, Tag, type Column, type Term } from '../components'
 import { CalibrationPanel, SetupTimingPanel, TrappedSidePanel, VerdictCallsPanel } from '../components/TimingPanels'
 import { VerdictsPanel } from '../components/VerdictsPanel'
 import { DeskNotePanel, useResearch } from '../components/research'
@@ -10,7 +10,7 @@ import { reasonText } from '../../lib/errors'
 import { useVisiblePoll } from '../../lib/hooks'
 import { ladderRungs, narrativeBadge, narrativeLine, todayIdeas, type IdeaRow } from '../../lib/ideas'
 import { ago, fmt, px, usd } from '../../lib/num'
-import { foldLine, signalRows as signalRowsOf, type SignalRow } from '../../lib/signals'
+import { signalRows as signalRowsOf, type SignalRow } from '../../lib/signals'
 import { tradePath, type Pick } from '../../lib/trade'
 
 // Ideas: what the scan and the watch found, which side is trapped, and the desk's note. A row opens on Trade.
@@ -42,6 +42,8 @@ export function Ideas() {
   useEffect(() => {
     loadToday()
   }, [loadToday])
+  // Nothing written and nothing on its way: the note has no panel yet.
+  const hasNote = !!research.feed?.note || !!research.feed?.running?.note
   const runs = today?.runs ?? []
   const latest = runs[0]
   const ideas = useMemo(() => todayIdeas(runs), [runs])
@@ -109,57 +111,58 @@ export function Ideas() {
   const ex = latest?.report?.execution
   const mode = MODE[ex?.mode ?? latest?.mode ?? '']
   return (
-    <PageContainer title="Ideas" className="py-3">
+    <PageContainer title="Ideas" quiet className="flex flex-col gap-[var(--gutter)]">
+      <Panel>
+        <PanelHeader title="Scan ideas">
+          {mode && <Tag tone={mode.tone}>Auto-trader {mode.label}</Tag>}
+          {latest && <span className="text-sm text-text-secondary">{ago(latest.generated_at)}</span>}
+          <Button onClick={() => loadToday(true)} disabled={todayLoading}>
+            {todayLoading ? 'Reading…' : 'Read again'}
+          </Button>
+        </PanelHeader>
+        <PanelBody>
+          {todayError && <ErrorBlock message={`Couldn’t read the scan’s ideas. ${todayError}`} onRetry={() => loadToday(true)} />}
+          {ex?.halted && <p className="m-0 px-[var(--panel-pad)] py-2 text-text-muted">Auto-trader stopped: {reasonText(ex.halted, 'it couldn’t finish its checks.')}</p>}
+          {!today && !todayError ? (
+            <SkeletonRows />
+          ) : !latest ? (
+            !todayError && <EmptyBlock label="No scan ideas yet. They show here after the next scan." />
+          ) : ideas.length === 0 ? (
+            <EmptyBlock label="No idea cleared the filters in the last 24 hours." />
+          ) : (
+            <DataTable
+              columns={ideaCols}
+              rows={ideas}
+              rowKey={(x) => x.key}
+              openLabel={(x) => `${x.idea.coin} ${x.idea.side} idea`}
+              renderOpen={(x) => <IdeaDetail x={x} onPlan={() => toPlan(x)} onChart={() => toChart(x.idea.coin, ideaPick(x))} />}
+            />
+          )}
+          <HowToRead className="px-[var(--panel-pad)] py-2" terms={IDEA_TERMS}>
+            What the scan found in the last 24 hours, one row per coin, side and setup. Open a row for why, to see it on the chart, or to put it in the
+            ticket on Trade. Nothing is saved or sent from this page.
+          </HowToRead>
+        </PanelBody>
+      </Panel>
       <div className="cols">
         <div>
-          <FoldPanel defaultOpen title="Scan ideas" aside={<span className="text-text-secondary">{[ideas.length ? `${ideas.length}` : null, latest ? ago(latest.generated_at) : null].filter(Boolean).join(', ')}</span>}>
-            <PanelBody>
-              <div className="flex items-center justify-between gap-2 px-[var(--panel-pad)] pb-2">
-                {mode ? <Tag tone={mode.tone}>Auto-trader {mode.label}</Tag> : <span />}
-                <Button onClick={() => loadToday(true)} disabled={todayLoading}>
-                  {todayLoading ? 'Reading…' : 'Read again'}
-                </Button>
-              </div>
-              {todayError && <ErrorBlock message={`Couldn’t read the scan’s ideas. ${todayError}`} onRetry={() => loadToday(true)} />}
-              {ex?.halted && <p className="m-0 px-[var(--panel-pad)] py-2 text-text-muted">Auto-trader stopped: {reasonText(ex.halted, 'it couldn’t finish its checks.')}</p>}
-              {!today && !todayError ? (
-                <SkeletonRows />
-              ) : !latest ? (
-                !todayError && <EmptyBlock label="No scan ideas yet. They show here after the next scan." />
-              ) : ideas.length === 0 ? (
-                <EmptyBlock label="No idea cleared the filters in the last 24 hours." />
-              ) : (
-                <DataTable
-                  columns={ideaCols}
-                  rows={ideas}
-                  rowKey={(x) => x.key}
-                  openLabel={(x) => `${x.idea.coin} ${x.idea.side} idea`}
-                  renderOpen={(x) => <IdeaDetail x={x} onPlan={() => toPlan(x)} onChart={() => toChart(x.idea.coin, ideaPick(x))} />}
-                />
-              )}
-              <HowToRead className="px-[var(--panel-pad)] py-2" terms={IDEA_TERMS}>
-                What the scan found in the last 24 hours, one row per coin, side and setup. Open a row for why, to see it on the chart, or to put it in the
-                ticket on Trade. Nothing is saved or sent from this page.
-              </HowToRead>
-            </PanelBody>
-          </FoldPanel>
-          <SetupTimingPanel />
-          <VerdictsPanel />
-        </div>
-        <div>
-          {signals.data && (
-            <FoldPanel title="Radar signals" aside={<Tag tone={signals.data.unreviewed ? 'amber' : 'gray'}>{signals.data.unreviewed} unreviewed</Tag>}>
+          {signals.data && signalRows.length > 0 && (
+            <FoldPanel defaultOpen title="Radar signals" aside={<Tag tone={signals.data.unreviewed ? 'amber' : 'gray'}>{signals.data.unreviewed} not reviewed</Tag>}>
               <PanelBody>
                 {signals.data.stale && <p className="m-0 px-[var(--panel-pad)] py-1 text-text-muted">{signals.data.stale}</p>}
-                {foldLine(signals.data) && <p className="m-0 px-[var(--panel-pad)] py-1 text-text-muted">{foldLine(signals.data)}</p>}
-                {signalRows.length === 0 ? <EmptyBlock label="The watch hasn’t queued a signal yet." /> : <DataTable columns={SIGNAL_COLS} rows={signalRows} rowKey={(x) => x.id} />}
+                {(signals.data.folded?.overCap ?? 0) > 0 && <p className="m-0 px-[var(--panel-pad)] py-1 text-text-muted">{signals.data.folded!.overCap} weaker, not shown: {signals.data.folded!.over.map((r) => r.coin).join(', ')}</p>}
+                <DataTable columns={SIGNAL_COLS} rows={signalRows} rowKey={(x) => x.id} />
               </PanelBody>
             </FoldPanel>
           )}
+          <SetupTimingPanel />
           <TrappedSidePanel />
-          <DeskNotePanel r={research} theses={state?.theses} />
+        </div>
+        <div>
+          <VerdictsPanel />
           <VerdictCallsPanel />
           <CalibrationPanel />
+          {hasNote && <DeskNotePanel r={research} theses={state?.theses} />}
         </div>
       </div>
     </PageContainer>
@@ -173,9 +176,9 @@ const SIGNAL_COLS: Column<SignalRow>[] = [
   { key: 'when', label: 'When', priority: 1, render: (x) => ago(x.ts), list: 'end' },
   { key: 'coin', label: 'Coin', priority: 1, render: (x) => <span className="font-semibold text-text-primary">{x.coin}</span>, list: 'head' },
   { key: 'sev', label: 'Severity', priority: 2, render: (x) => <Tag tone={x.severity === 'high' ? 'amber' : 'gray'}>{x.severity}</Tag>, list: 'head' },
-  { key: 'kinds', label: 'Kinds', priority: 2, render: (x) => `${x.kinds.map(words).join(' + ')}${x.count > 1 ? ` · ${x.count}` : ''}` },
+  { key: 'kinds', label: 'Kinds', priority: 2, render: (x) => `${x.kinds.map(words).join(' + ')}${x.count > 1 ? `, ${x.count} times` : ''}` },
   { key: 'text', label: 'Signal', priority: 1, render: (x) => `${x.text}${x.blocked ? ' (cooling down)' : ''}`, list: 'line' },
-  { key: 'review', label: 'Reviewed', priority: 2, render: (x) => (x.reviewedAt ? `${x.verdict ? `${x.verdict} · ` : ''}${ago(x.reviewedAt)}` : <Tag tone="gray">pending</Tag>) },
+  { key: 'review', label: 'Reviewed', priority: 2, render: (x) => (x.reviewedAt ? `${x.verdict ? `${x.verdict}, ` : ''}${ago(x.reviewedAt)}` : <Tag tone="gray">Not yet</Tag>) },
 ]
 
 const IDEA_TERMS: readonly Term[] = [

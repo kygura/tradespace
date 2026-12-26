@@ -71,7 +71,7 @@ export function TrappedSidePanel() {
   const rows = forcedRows(v)
   if (!v || !rows.length) return null
   return (
-    <FoldPanel title="Trapped side" aside={v.at ? <span className="text-text-muted text-sm">{ago(v.at)}</span> : undefined}>
+    <FoldPanel defaultOpen title="Trapped side" aside={v.at ? <span className="text-text-muted text-sm">{ago(v.at)}</span> : undefined}>
       <PanelBody>
         <DataTable columns={FORCED_COLS} rows={rows} rowKey={(f) => f.coin} />
         <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={FORCED_TERMS}>
@@ -94,8 +94,7 @@ function SetupTiming({ s }: { s: ManualSetup }) {
         </span>
         <Tag tone="gray">{t?.state ?? 'not read yet'}</Tag>
         <span className="text-text-muted">
-          {s.id} · {s.state}
-          {t ? ` · since ${ago(t.since)}` : ''}
+          {t ? `since ${ago(t.since)}` : ''}
         </span>
       </div>
       {t?.reason && <p className="m-0 text-text-secondary max-w-[110ch]">{t.reason}</p>}
@@ -176,12 +175,14 @@ export function CalibrationPanel() {
 
 // ---- Per verdict, in the journal ----
 
+const OUTCOME: Record<ReturnType<typeof verdictOutcome>, string> = { target: 'Target first', kill: 'Stop first', open: 'Still open', neither: 'Neither', 'not graded': 'Not graded', 'no kill': 'No stop given' }
+
 const CALL_COLS: Column<VerdictRow>[] = [
   { key: 'when', label: 'When', priority: 1, render: (v) => ago(v.at), list: 'end' },
-  { key: 'call', label: 'Call', priority: 1, render: (v) => <span className="text-text-primary">{v.verdict} {v.coin} {v.side}</span>, list: 'head' },
+  { key: 'call', label: 'Call', priority: 1, render: (v) => <span className="text-text-primary">{v.verdict === 'take' ? 'Take' : 'Watch'} the {v.coin} {v.side}</span>, list: 'head' },
   { key: 'crowd', label: 'Crowd', priority: 2, render: (v) => (v.consensus ? `${v.consensus.side}${v.againstConsensus ? ', against it' : v.againstConsensus === false ? ', with it' : ''}` : '—') },
-  { key: 'p', label: 'p target', priority: 1, align: 'right', render: (v) => share(v.pTarget ?? null) },
-  { key: 'out', label: 'Outcome', priority: 1, render: (v) => verdictOutcome(v) },
+  { key: 'p', label: 'Chance it gave', priority: 1, align: 'right', render: (v) => share(v.pTarget ?? null) },
+  { key: 'out', label: 'Outcome', priority: 1, render: (v) => OUTCOME[verdictOutcome(v)] },
 ]
 
 export function VerdictCallsPanel() {
@@ -189,12 +190,12 @@ export function VerdictCallsPanel() {
   const rows = verdictCalls(v?.verdicts)
   if (!rows.length) return null
   return (
-    <FoldPanel title="The routine’s calls">
+    <FoldPanel defaultOpen title="The routine’s calls">
       <PanelBody>
         <DataTable columns={CALL_COLS} rows={rows} rowKey={(x) => x.id} />
         <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={[
           ['Crowd', 'the side the routine read the crowd on, and whether the call went against it.'],
-          ['p target', 'the chance it gave the target before the kill within 72 hours.'],
+          ['Chance it gave', 'the chance it gave the target before the kill within 72 hours.'],
           ['Outcome', 'which level the 1h candles touched first; open while under 72 hours, neither when both stayed untouched.'],
         ]}>
           Take and watch calls of the last 30 days. Calibration scores them together.

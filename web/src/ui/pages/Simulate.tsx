@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { useParams } from 'react-router'
-import { Tag, Button, DataTable, EmptyBlock, ErrorBlock, PageContainer, Panel, PanelBody, PanelHeader, SectionTabs, Segmented, SkeletonRows, StatCell, type Column } from '../components'
+import { useNavigate, useParams } from 'react-router'
+import { Tag, Button, DataTable, ErrorBlock, HowToRead, PageContainer, Panel, PanelBody, PanelHeader, Segmented, SkeletonRows, StatCell, type Column } from '../components'
 import { BranchCalendar } from './BranchCalendar'
 import { CashOut } from './CashOut'
 import { SaveButton } from './SaveButton'
@@ -8,9 +8,10 @@ import { DrawdownChart } from '../components/charts/DrawdownChart'
 import { PathChart } from '../components/charts/PathChart'
 import { ProjectionChart } from '../components/charts/ProjectionChart'
 import { ApiError, errText } from '../../lib/api'
-import { fixed, fmt, pct, signClass, usd } from '../../lib/num'
+import { dayText, fixed, fmt, pct, signClass, usd } from '../../lib/num'
 import { prefersReducedMotion } from '../../lib/ease'
 import { SIMULATE } from '../../lib/places'
+import { MONTHS } from '../../lib/calendar'
 import { EXAMPLES, legsText, loadThread, moveRows, pathsOf, returnPct, simChat, storeThread, type ChatTurn, type SimBranch, type SimRun } from '../../lib/sim'
 
 // Simulate: he describes a portfolio idea in words, Claude turns it into 1-4 branches, the engine replays them on daily
@@ -27,11 +28,11 @@ const COLUMNS: Column<SimBranch & { letter: string }>[] = [
   { key: 'name', label: 'Path', priority: 1, render: (b) => `${b.letter} · ${b.name}` },
   { key: 'final', label: 'Final', priority: 3, align: 'right', render: (b) => (b.result ? usd(b.result.stats.finalValue) : '—') },
   { key: 'ret', label: 'Return', priority: 1, align: 'right', render: (b) => (b.result ? <span className={signClass(returnPct(b))}>{pct1(returnPct(b))}</span> : '—'), list: 'end' },
-  { key: 'dd', label: 'Max DD', priority: 1, align: 'right', render: (b) => (b.result ? pct1(-b.result.stats.maxDrawdownPct) : '—') },
-  { key: 'vol', label: 'Vol', priority: 3, align: 'right', render: (b) => (b.result ? plain(b.result.stats.volPct) : '—') },
+  { key: 'dd', label: 'Deepest drop', priority: 1, align: 'right', render: (b) => (b.result ? pct1(-b.result.stats.maxDrawdownPct) : '—') },
+  { key: 'vol', label: 'Moves a year', priority: 3, align: 'right', render: (b) => (b.result ? plain(b.result.stats.volPct) : '—') },
   { key: 'sharpe', label: 'Sharpe', priority: 3, align: 'right', render: (b) => (b.result ? fixed(b.result.stats.sharpe) : '—') },
-  { key: 'ldd', label: 'Longest DD', priority: 3, align: 'right', render: (b) => (b.result ? `${b.result.stats.longestDrawdownDays}d` : '—') },
-  { key: 'btc', label: 'vs BTC', priority: 3, align: 'right', render: (b) => (b.result ? <span className={signClass(b.result.stats.vsBtcPct)}>{pct1(b.result.stats.vsBtcPct)}</span> : '—') },
+  { key: 'ldd', label: 'Longest below a high', priority: 3, align: 'right', render: (b) => (b.result ? `${b.result.stats.longestDrawdownDays} days` : '—') },
+  { key: 'btc', label: 'Against BTC', priority: 3, align: 'right', render: (b) => (b.result ? <span className={signClass(b.result.stats.vsBtcPct)}>{pct1(b.result.stats.vsBtcPct)}</span> : '—') },
 ]
 
 function BranchDetail({ branch }: { branch: SimBranch }) {
@@ -59,8 +60,8 @@ function BranchDetail({ branch }: { branch: SimBranch }) {
           </ol>
         )}
         <div className="text-xs text-text-secondary">
-          From {c.startDate}
-          {c.endDate ? ` to ${c.endDate}` : ' to today'} · {usd(c.initialCapitalUsd)}
+          From {dayText(c.startDate)}
+          {c.endDate ? ` to ${dayText(c.endDate)}` : ' to today'} · {usd(c.initialCapitalUsd)}
           {c.cashflow && ` ${c.cashflow.amountUsd > 0 ? '+' : '−'}${usd(Math.abs(c.cashflow.amountUsd))} ${c.cashflow.every}`} · rebalance {c.rebalance} ·{' '}
           {c.costs ? `fees ${c.costs.feeBps} bps${c.costs.fundingAprPct !== undefined ? `, funding ${c.costs.fundingAprPct}% a year` : ''}` : 'no fees or funding'}
         </div>
@@ -69,15 +70,15 @@ function BranchDetail({ branch }: { branch: SimBranch }) {
       {r && (
         <>
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-            <StatCell label="CAGR">
+            <StatCell label="A year">
               <span className={signClass(r.stats.cagrPct)}>{pct1(r.stats.cagrPct)}</span>
             </StatCell>
-            <StatCell label="Vol">{plain(r.stats.volPct)}</StatCell>
+            <StatCell label="Moves a year">{plain(r.stats.volPct)}</StatCell>
             <StatCell label="Sharpe / Sortino">
               {fixed(r.stats.sharpe)} / {fixed(r.stats.sortino)}
             </StatCell>
             <StatCell label="Calmar">{fixed(r.stats.calmar)}</StatCell>
-            <StatCell label="Longest DD">{r.stats.longestDrawdownDays}d</StatCell>
+            <StatCell label="Longest below a high">{r.stats.longestDrawdownDays} days</StatCell>
             {c.cashflow && (
               <>
                 <StatCell label="Time-weighted">
@@ -95,7 +96,7 @@ function BranchDetail({ branch }: { branch: SimBranch }) {
           </div>
           <PathChart result={r} />
           <div>
-            <div className="text-xs text-text-secondary mb-1">Drawdown · max {pct1(-r.stats.maxDrawdownPct)}</div>
+            <div className="text-xs text-text-secondary mb-1">Below its high, {pct1(-r.stats.maxDrawdownPct)} at the deepest</div>
             <DrawdownChart equity={r.equity} height={110} />
           </div>
           {r.montecarlo && c.scenario && (
@@ -144,7 +145,7 @@ function BranchDetail({ branch }: { branch: SimBranch }) {
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular">
               {r.monthly.map((m) => (
                 <span key={m.month}>
-                  <span className="text-text-secondary">{m.month}</span> <span className={signClass(m.returnPct)}>{pct1(m.returnPct)}</span>
+                  <span className="text-text-secondary">{MONTHS[+m.month.slice(5) - 1]} {m.month.slice(0, 4)}</span> <span className={signClass(m.returnPct)}>{pct1(m.returnPct)}</span>
                 </span>
               ))}
             </div>
@@ -194,8 +195,8 @@ function RunCard({ run }: { run: SimRun }) {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <StatCell label="Final">{branch.result ? usd(branch.result.stats.finalValue) : '—'}</StatCell>
             <StatCell label="Return">{branch.result ? <span className={signClass(returnPct(branch))}>{pct1(returnPct(branch))}</span> : '—'}</StatCell>
-            <StatCell label="Max DD">{branch.result ? pct1(-branch.result.stats.maxDrawdownPct) : '—'}</StatCell>
-            <StatCell label="vs BTC">{branch.result ? <span className={signClass(branch.result.stats.vsBtcPct)}>{pct1(branch.result.stats.vsBtcPct)}</span> : '—'}</StatCell>
+            <StatCell label="Deepest drop">{branch.result ? pct1(-branch.result.stats.maxDrawdownPct) : '—'}</StatCell>
+            <StatCell label="Against BTC">{branch.result ? <span className={signClass(branch.result.stats.vsBtcPct)}>{pct1(branch.result.stats.vsBtcPct)}</span> : '—'}</StatCell>
           </div>
         )}
         <BranchDetail key={pick} branch={branch} />
@@ -205,32 +206,24 @@ function RunCard({ run }: { run: SimRun }) {
 }
 
 const TABS = [
-  { to: SIMULATE, label: 'Chat', match: (p: string) => p.replace(/\/$/, '') === SIMULATE },
-  { to: `${SIMULATE}/calendar`, label: 'Calendar', short: 'Cal' },
-  { to: `${SIMULATE}/cashout`, label: 'Cash out', short: 'Cash' },
-]
+  { value: 'chat', label: 'Describe it' },
+  { value: 'calendar', label: 'Calendar' },
+  { value: 'cashout', label: 'Cash out' },
+] as const
+type View = (typeof TABS)[number]['value']
 
-/** Simulate has three tabs: the chat, the calendar of one branch replayed Jan 2025 to Dec 2026, and one perp trade's
- * paper gain against what the volume would have let him cash out. */
+/** Simulate has three views: a portfolio in words, the calendar of one branch replayed Jan 2025 to Dec 2026, and one
+ * perp trade's paper gain against what the volume would have let him cash out. */
 export function Simulate() {
   const { tab } = useParams()
-  if (tab === 'calendar') {
-    return (
-      <PageContainer title="Simulate" className="py-3 flex flex-col gap-[var(--gutter)]">
-        <SectionTabs label="simulate" tabs={TABS} />
-        <BranchCalendar />
-      </PageContainer>
-    )
-  }
-  if (tab === 'cashout') {
-    return (
-      <PageContainer title="Simulate" className="py-3 flex flex-col gap-[var(--gutter)]">
-        <SectionTabs label="simulate" tabs={TABS} />
-        <CashOut />
-      </PageContainer>
-    )
-  }
-  return <SimulateChat />
+  const navigate = useNavigate()
+  const view: View = tab === 'calendar' || tab === 'cashout' ? tab : 'chat'
+  return (
+    <PageContainer title="Simulate" quiet className="flex flex-col gap-[var(--gutter)]">
+      <Segmented<View> label="Simulate" value={view} options={TABS} onChange={(v) => navigate(v === 'chat' ? SIMULATE : `${SIMULATE}/${v}`)} />
+      {view === 'calendar' ? <BranchCalendar /> : view === 'cashout' ? <CashOut /> : <SimulateChat />}
+    </PageContainer>
+  )
 }
 
 function SimulateChat() {
@@ -277,33 +270,7 @@ function SimulateChat() {
   const pending = !busy && turns.at(-1)?.role === 'user'
 
   return (
-    <PageContainer title="Simulate" className="py-3 flex flex-col gap-[var(--gutter)]">
-      <SectionTabs label="simulate" tabs={TABS} />
-      <Panel>
-        <PanelHeader title="Describe a portfolio">
-          {turns.length > 0 && (
-            <Button tier="plain" disabled={busy} onClick={() => (setTurns([]), setError(null))}>
-              New thread
-            </Button>
-          )}
-        </PanelHeader>
-        <PanelBody className="p-[var(--panel-pad)] flex flex-col gap-2 text-sm text-text-secondary">
-          <p>
-            Describe a portfolio or a positioning in words: starting size, coins, leverage, when you'd enter and exit. Claude turns it into paths, the desk replays them
-            on daily candles, and you get the curve, drawdown, volatility and month-by-month result. Follow-ups edit the last paths (“same but 2x”, “without the October exit”).
-          </p>
-          {turns.length === 0 && (
-            <div className="flex flex-col gap-2">
-              {EXAMPLES.map((e) => (
-                <button key={e} type="button" className="tap text-left text-text-primary hover:underline" onClick={() => send(e)} disabled={busy}>
-                  {e}
-                </button>
-              ))}
-            </div>
-          )}
-        </PanelBody>
-      </Panel>
-
+    <>
       {turns.map((t, i) =>
         t.role === 'user' ? (
           <div key={i} className="self-end max-w-[85%] rounded-control border border-border px-3 py-2 text-sm text-text-primary whitespace-pre-wrap">
@@ -330,38 +297,63 @@ function SimulateChat() {
       {error && (
         <ErrorBlock message={error.message} onRetry={pending && !error.off ? () => void ask(turns) : undefined} />
       )}
-      {turns.length === 0 && !busy && !error && <EmptyBlock label="No simulations yet. Pick an example or write your own below." />}
-
-      <form
-        className="flex flex-col gap-2"
-        onSubmit={(e) => {
-          e.preventDefault()
-          send()
-        }}
-      >
-        <textarea
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault()
-              send()
-            }
-          }}
-          rows={3}
-          maxLength={4000}
-          className="w-full"
-          placeholder={turns.length ? 'Follow up: same but 2x, add a mid-April entry, end in September…' : 'Start with $2.5M in cash in 2025, buy the April bottom with 2-3x on BTC and ETH…'}
-          disabled={busy}
-        />
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs text-text-muted">Historical simulation on daily candles. Funding is a flat rate, not history; perp legs liquidate only at 100% margin loss; no slippage.</span>
-          <Button tier="primary" type="submit" disabled={busy || !draft.trim()}>
-            {busy ? 'Simulating…' : 'Simulate'}
-          </Button>
-        </div>
-      </form>
+      <Panel>
+        <PanelHeader title={turns.length ? 'Follow up' : 'Describe a portfolio'}>
+          {turns.length > 0 && (
+            <Button tier="plain" disabled={busy} onClick={() => (setTurns([]), setError(null))}>
+              Start again
+            </Button>
+          )}
+        </PanelHeader>
+        <PanelBody>
+          <HowToRead>
+            Say it in words: starting size, coins, leverage, when you’d enter and exit. Claude turns it into paths and the desk replays them on daily candles. Funding is a flat rate, not history; perp legs
+            liquidate only at 100% margin loss; there is no slippage. Follow-ups change the last paths.
+          </HowToRead>
+          <div className={turns.length ? 'p-[var(--panel-pad)]' : 'sim-ask'}>
+            <form
+              className="flex flex-col gap-2"
+              onSubmit={(e) => {
+                e.preventDefault()
+                send()
+              }}
+            >
+              <textarea
+                aria-label="The portfolio, in words"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault()
+                    send()
+                  }
+                }}
+                rows={turns.length ? 3 : 6}
+                maxLength={4000}
+                className="w-full"
+                placeholder={turns.length ? 'Same but 2x, add a mid-April entry, end in September…' : 'Start with $2.5M in cash in 2025, buy the April bottom with 2-3x on BTC and ETH…'}
+                disabled={busy}
+              />
+              <div className="flex justify-end">
+                <Button tier="primary" type="submit" disabled={busy || !draft.trim()}>
+                  {busy ? 'Simulating…' : 'Simulate'}
+                </Button>
+              </div>
+            </form>
+            {turns.length === 0 && (
+              <section aria-label="Examples">
+                <h3 className="label m-0">Or try one</h3>
+                {EXAMPLES.map((e) => (
+                  <button key={e} type="button" onClick={() => send(e)} disabled={busy}>
+                    {e}
+                  </button>
+                ))}
+              </section>
+            )}
+          </div>
+        </PanelBody>
+      </Panel>
       <div ref={end} />
-    </PageContainer>
+    </>
   )
 }

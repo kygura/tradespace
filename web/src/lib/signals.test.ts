@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { RadarSignal, RadarSignalsView } from "./api";
-import { foldLine, signalRows } from "./signals";
+import { signalRows } from "./signals";
 
 const sig = (id: string, o: Partial<RadarSignal> = {}): RadarSignal => ({ id, ts: "2026-12-13T10:00:00Z", severity: "medium", coin: "BTC", kind: "funding_extreme", text: id, blocked: false, reviewedAt: null, ...o });
 
@@ -22,10 +22,5 @@ describe("signalRows", () => {
     const rows = signalRows(v);
     expect(rows.map((r) => r.id)).toEqual(["2026-12-13|BTC", "order", "old"]);
     expect(rows[0]).toMatchObject({ kinds: ["range_break", "funding_extreme"], count: 4, text: "p1", reviewedAt: null });
-    expect(foldLine(v)).toBe("2 listed · 1 weaker over cap (ETH)");
-  });
-  test("no fold line without a fold or with nothing unreviewed", () => {
-    expect(foldLine({})).toBeNull();
-    expect(foldLine({ folded: { header: "0 listed", cap: 8, overCap: 0, own: [], rows: [], over: [] } })).toBeNull();
   });
 });

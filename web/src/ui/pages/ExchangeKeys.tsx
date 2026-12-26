@@ -6,7 +6,7 @@ import { errText, exchangeKeys, type ExchangeKeyFound, type ExchangeProvider } f
 // Exchange keys: paste a provider's key, see whose it is and what it reaches, then save it. The key stays in this
 // page's memory until it is saved or dropped, and the server never sends it back.
 
-const MODE_TEXT = { dry: 'Dry: sends no orders', approve: 'Approve: asks you first', auto: 'Auto: sends orders by itself' } as const
+const MODE_TEXT = { dry: 'Practice: sends no orders', approve: 'Asks you first', auto: 'Sends orders by itself' } as const
 const usd = (x: number) => x.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
 
 export function ExchangeKeys() {
@@ -27,23 +27,25 @@ export function ExchangeKeys() {
   }
 
   return (
-    <PageContainer title="Exchange keys" className="py-3 flex flex-col gap-3 max-w-[880px]">
-      <p className="m-0 text-base text-text-secondary">
-        Exchange keys let Tradespace reach your trading accounts. They are not <Link to="/agents" className="underline">agent keys</Link>, which let an agent reach Tradespace.
-      </p>
+    <PageContainer title="Exchange keys" quiet className="flex flex-col gap-[var(--gutter)]">
       {done && <Notice>{done}</Notice>}
       {error && <ErrorBlock message={error} onRetry={load} />}
       {!providers && !error && <SkeletonRows rows={4} />}
-      {providers && <AddKey providers={providers} onSaved={changed} onStart={() => setDone(null)} />}
       {providers && (
-        <Panel>
+        <div className="cols">
+        <div><AddKey providers={providers} onSaved={changed} onStart={() => setDone(null)} /></div>
+        <div><Panel>
           <PanelHeader title="Your exchange keys" />
           <PanelBody className="p-[var(--panel-pad)] flex flex-col">
             {providers.map((p) => (
               <ProviderRow key={p.id} p={p} onRemoved={changed} />
             ))}
+            <p className="m-0 pt-3 text-sm text-text-secondary">
+              These let Tradespace reach your trading accounts. An agent reaches Tradespace with its own key, on <Link to="/agents" className="link-btn">Agents</Link>.
+            </p>
           </PanelBody>
-        </Panel>
+        </Panel></div>
+        </div>
       )}
     </PageContainer>
   )

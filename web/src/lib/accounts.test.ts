@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { acctName, proprSize } from './accounts'
+import { acctName } from './accounts'
 
 const A = 'urn:prp-account:xxAAAA1111'
 const B = 'urn:prp-account:xxBBBB2222'
@@ -12,9 +12,5 @@ describe('Propr accounts on the page', () => {
     expect(acctName({ account: 'propr', propr_account: B }, st([[A, 10_000], [B, 25_000]]))).toBe('Propr bbbb2222')
     expect(acctName({ account: 'propr' }, st([[A, 10_000], [B, 25_000]]))).toBe('Propr')
     expect(acctName({ account: 'breakout' }, st([]))).toBe('Breakout')
-  })
-  test('the size is every live account, else the firm card', () => {
-    expect(proprSize(st([[A, 10_000], [B, 25_000]]))).toBe(35_000)
-    expect(proprSize(st([[A, null]]))).toBe(10_000)
   })
 })

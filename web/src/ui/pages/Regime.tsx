@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Tag, DataTable, EmptyBlock, ErrorBlock, HowToRead, SkeletonRows, LeanBar, PageContainer, Panel, PanelBody, PanelHeader, type Column, type Term, type Tone } from '../components'
+import { Tag, DataTable, EmptyBlock, ErrorBlock, HowToRead, SkeletonRows, LeanBar, FoldPanel, PageContainer, Panel, PanelBody, PanelHeader, type Column, type Term, type Tone } from '../components'
 import { errText, intel, type IntelFeed } from '../../lib/api'
-import { ago, fixed } from '../../lib/num'
+import { MINUS, ago, dayText, spaced } from '../../lib/num'
 import type { RegimeThesis, Stance } from '../../../../src/intel/core/types.ts'
 import { EvalSection } from './Eval'
 
@@ -21,16 +21,16 @@ const LINE_TEXT = { bull_confirm: 'Confirms the bull case', bear_trigger: 'Trigg
 
 const TERMS: readonly Term[] = [
   ['Lean', 'how a source reads the market from here, from −2 (strongly bearish) to +2 (strongly bullish).'],
-  ['Weight', 'how much a read counts: the source’s weight times how firmly it says it. Glassnode carries the most; his own notes the least, since they repeat the others.'],
-  ['Field', 'the weighted mean lean of every source, computed from the reads, never written by the model.'],
+  ['Order', 'how much a read counts: the source’s weight times how firmly it says it. Glassnode carries the most; his own notes the least, since they repeat the others.'],
+  ['Together', 'the weighted mean lean of every source, computed from the reads, never written by the model.'],
   ['Agreement', 'aligned (one side, little spread), split (spread out), contested (real weight on both sides) or thin (under three sources).'],
 ]
 
-const signed = (x: number) => `${x > 0 ? '+' : ''}${x}`
+const signed = (x: number) => `${x > 0 ? '+' : ''}${x}`.replace('-', MINUS)
 
 const LEVEL_COLS: Column<RegimeThesis['key_levels'][number]>[] = [
   { key: 'metric', label: 'Metric', priority: 1, render: (k) => k.metric },
-  { key: 'level', label: 'Level', priority: 1, render: (k) => k.level, list: 'end' },
+  { key: 'level', label: 'Level', priority: 1, render: (k) => spaced(k.level), list: 'end' },
   { key: 'status', label: 'Status', priority: 1, render: (k) => k.status },
   { key: 'meaning', label: 'Meaning', priority: 1, render: (k) => <span className="text-text-secondary">{k.meaning}</span>, list: 'line' },
 ]
@@ -47,48 +47,53 @@ export function Regime() {
   }
   useEffect(load, [])
 
+  const thesis = feed?.thesis
   return (
-    <PageContainer title="Regime" className="py-3 flex flex-col gap-[var(--gutter)]">
-      <Panel>
-        <PanelHeader title="Regime thesis">{feed?.thesis && <ThesisBadges t={feed.thesis} />}</PanelHeader>
-        <PanelBody>
-          {feed?.thesis ? (
-            <ThesisView t={feed.thesis} />
-          ) : error ? (
-            <ErrorBlock message={error} onRetry={load} />
-          ) : feed ? (
-            <EmptyBlock label="No regime thesis yet. It’s written when the first intelligence arrives." />
-          ) : (
-            <SkeletonRows />
-          )}
-        </PanelBody>
-      </Panel>
-      {feed?.thesis && <Sources t={feed.thesis} />}
-      {feed && feed.history.length > 0 && (
-        <Panel>
-          <PanelHeader title="Changelog" />
-          <PanelBody>
-            <ol className="m-0 list-none p-[var(--panel-pad)] flex flex-col gap-3">
-              {feed.history.map((h) => (
-                <li key={h.id} className="text-sm">
-                  <div className="flex flex-wrap items-baseline gap-2">
-                    <span className="font-medium text-text-primary">{h.phase}</span>
-                    <span className="text-text-secondary text-xs">
-                      {h.version ? `v${h.version} · ` : ''}
-                      {h.created.slice(0, 10)}
-                    </span>
-                  </div>
-                  <p className="m-0 mt-1 text-text-secondary">{h.changelog}</p>
-                </li>
-              ))}
-            </ol>
-          </PanelBody>
-        </Panel>
-      )}
+    <PageContainer title="Regime" quiet className="flex flex-col gap-[var(--gutter)]">
+      <div className={thesis ? 'cols' : undefined}>
+        <div>
+          <Panel>
+            <PanelHeader title="Regime">{thesis && <ThesisBadges t={thesis} />}</PanelHeader>
+            <PanelBody>
+              <HowToRead>
+                One document about where the market sits, rewritten when new intelligence arrives. Glassnode is the reference; every other source counts beside it. It informs your plans and never places one.
+              </HowToRead>
+              {thesis ? (
+                <ThesisView t={thesis} />
+              ) : error ? (
+                <ErrorBlock message={error} onRetry={load} />
+              ) : feed ? (
+                <EmptyBlock label="Nothing written yet. It shows here when the first intelligence arrives." />
+              ) : (
+                <SkeletonRows />
+              )}
+            </PanelBody>
+          </Panel>
+        </div>
+        {thesis && (
+          <div>
+            <Sources t={thesis} />
+            {feed.history.length > 0 && (
+              <FoldPanel defaultOpen title="How the call moved">
+                <PanelBody>
+                  <ol className="rows">
+                    {feed.history.map((h) => (
+                      <li key={h.id}>
+                        <span className="flex flex-wrap items-baseline justify-between gap-x-3">
+                          <b>{h.phase}</b>
+                          <small>{dayText(h.created)}</small>
+                        </span>
+                        <p>{h.changelog}</p>
+                      </li>
+                    ))}
+                  </ol>
+                </PanelBody>
+              </FoldPanel>
+            )}
+          </div>
+        )}
+      </div>
       <EvalSection />
-      <HowToRead terms={TERMS}>
-        One document about where the market sits, rewritten when new intelligence arrives. Glassnode is the reference; every other source counts beside it. It informs your plans and never places one.
-      </HowToRead>
     </PageContainer>
   )
 }
@@ -110,20 +115,20 @@ function ThesisView({ t }: { t: RegimeThesis }) {
       <div>
         <p className="m-0 text-base font-medium text-text-primary">{t.phase}</p>
         <p className="m-0 mt-1 text-xs text-text-secondary">
-          v{t.version} · written {ago(t.created)} · {t.source_reads.length} sources · field {c.label} ({signed(c.score)}), {c.agreement}
+          Written {ago(t.created)} from {t.source_reads.length} sources. Together they lean {c.label} ({signed(c.score)}) and are {c.agreement}.
         </p>
       </div>
-      {t.tldr && <p className="m-0 text-text-primary">{t.tldr}</p>}
+      {t.tldr && <p className="m-0 text-text-primary">{spaced(t.tldr)}</p>}
       {t.macro && (
         <p className="m-0 text-text-secondary">
           <span className="text-text-primary font-medium">Macro. </span>
-          {t.macro}
+          {spaced(t.macro)}
         </p>
       )}
       {t.alts && (
         <p className="m-0 text-text-secondary">
           <span className="text-text-primary font-medium">Alts. </span>
-          {t.alts}
+          {spaced(t.alts)}
         </p>
       )}
       {t.lines.length > 0 && (
@@ -131,7 +136,7 @@ function ThesisView({ t }: { t: RegimeThesis }) {
           {t.lines.map((l, i) => (
             <li key={i}>
               <span className="text-text-primary font-medium">{LINE_TEXT[l.kind]}: </span>
-              <span className="text-text-secondary">{l.text}</span>
+              <span className="text-text-secondary">{spaced(l.text)}</span>
             </li>
           ))}
         </ul>
@@ -156,7 +161,7 @@ function ThesisView({ t }: { t: RegimeThesis }) {
             .filter((x) => x.status === 'upcoming')
             .map((x, i) => (
               <li key={i}>
-                <span className="tabular-nums text-text-secondary">{x.date ?? 'TBD'}</span> <span className="text-text-primary">{x.event}</span> <span className="text-text-secondary">· {x.why}</span>
+                <span className="tabular-nums text-text-secondary">{x.date ? dayText(x.date) : 'No date yet'}</span> <span className="text-text-primary">{x.event}</span> <span className="text-text-secondary">{x.why}</span>
               </li>
             ))}
         </ul>
@@ -186,10 +191,11 @@ function Sources({ t }: { t: RegimeThesis }) {
     <Panel>
       <PanelHeader title="How the sources lean">
         <Tag tone={c.score <= -0.4 ? 'red' : c.score >= 0.4 ? 'green' : 'gray'}>
-          Field {signed(c.score)} · {c.agreement}
+          Together {signed(c.score)}
         </Tag>
       </PanelHeader>
       <PanelBody>
+        <HowToRead terms={TERMS}>What each source says about the market from here, the firmest and most trusted first.</HowToRead>
         <div className="p-[var(--panel-pad)] flex flex-col gap-3 text-sm">
           {ref ? (
             <p className="m-0 text-text-secondary">
@@ -203,9 +209,9 @@ function Sources({ t }: { t: RegimeThesis }) {
           <ul className="m-0 p-0 list-none flex flex-col gap-2">
             {reads.map((r) => (
               <li key={r.source} className="flex flex-col gap-1 border-t border-border-subtle pt-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <LeanBar lean={r.lean / 2} width={64} />
-                  <span className="tabular-nums w-6 text-right">{signed(r.lean)}</span>
+                  <span className="tabular-nums w-6 flex-none text-right">{signed(r.lean)}</span>
                   {r.url ? (
                     <a href={r.url} target="_blank" rel="noreferrer" className="text-text-primary underline decoration-border">
                       {r.name}
@@ -213,9 +219,7 @@ function Sources({ t }: { t: RegimeThesis }) {
                   ) : (
                     <span className="text-text-primary">{r.name}</span>
                   )}
-                  <span className="text-xs text-text-secondary">
-                    {r.kind.replace('_', ' ')} · {fixed(r.weight * r.confidence)}
-                  </span>
+                  <span className="text-xs text-text-secondary">{r.kind.replace(/_/g, ' ')}</span>
                 </div>
                 <p className="m-0 text-text-secondary">{r.claim}</p>
               </li>

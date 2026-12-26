@@ -23,8 +23,7 @@ export function inkOn(color: string): string {
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! > 0.179 ? 'black' : 'white'
 }
 
-/** A day on the axis of a simulated curve, month/day in UTC. */
+/** A day on the axis of a simulated curve: "Nov 14", in UTC. */
 export function fmtChartDate(ts: number): string {
-  const d = new Date(ts)
-  return `${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCDate()).padStart(2, '0')}`
+  return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 }

@@ -4,6 +4,7 @@
 import type { ForcedFlow, Pressure } from '../../../src/watch/forced.ts'
 import type { ManualSetup } from '../../../src/desk/inbox.ts'
 import type { CalGroup, CalibrationReport } from '../../../src/verdicts/calibration.ts'
+import { level } from './num'
 import type { VerdictRow } from '../../../src/verdicts/read.ts'
 
 export type { ForcedFlow, Pressure, ManualSetup, CalGroup, CalibrationReport, VerdictRow }
@@ -28,7 +29,7 @@ const KIND: Record<string, string> = { liq_cluster: 'liquidations', stop_pool: '
 
 /** One pressure item as a line: "stop pool 105.2 (0.8 ATR), longs out". */
 export function pressureLine(p: Pressure): string {
-  const at = p.level != null ? ` ${p.level}` : ''
+  const at = p.level != null ? ` ${level(p.level)}` : ''
   const d = p.distanceAtr != null ? ` (${Math.abs(p.distanceAtr).toFixed(1)} ATR)` : ''
   return `${KIND[p.kind] ?? p.kind}${at}${d}, ${p.side === 'long' ? 'longs' : 'shorts'} out`
 }

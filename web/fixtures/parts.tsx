@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../src/ui/index.css'
-import { Button, Gauge, ErrorBlock, Field, HowToRead, Meter, Notice, OpenRow, Panel, PanelBody, PanelHeader, PressButton, Segmented, SkeletonRows, Tag } from '../src/ui/components'
+import { Button, Gauge, ErrorBlock, Field, HowToRead, Meter, Notice, Panel, PanelBody, PanelHeader, PressButton, Segmented, SkeletonRows, Tag } from '../src/ui/components'
 import { Said } from '../src/ui/components/Said'
 import { initLook } from '../src/lib/look'
 import { say } from '../src/lib/said'
@@ -57,18 +57,6 @@ function Parts() {
         <PanelBody className="p-[var(--panel-pad)]">
           <Gauge big floor={23_750} start={25_000} target={27_500} now={25_140} />
           <HowToRead terms={[['Floor', 'the balance at which the firm closes the account.']]}>Where the account is between its floor and its target.</HowToRead>
-        </PanelBody>
-      </Panel>
-      <Panel>
-        <PanelHeader title="Rows that open" />
-        <PanelBody>
-          <OpenRow head={<><b>BTC</b> <span className="text-green-text">Long</span></>} figures={['48,900', '2.1R']} defaultOpen>
-            <p className="mt-0 text-text-muted">Stop 47,900, first target 50,400, 0.125 BTC, $125 at risk.</p>
-            <Button>Write a plan</Button>
-          </OpenRow>
-          <OpenRow head={<><b>ETH</b> <span className="text-red-text">Short</span></>} figures={['1,638', '2.3R']}>
-            <p className="m-0 text-text-muted">Stop 1,672.</p>
-          </OpenRow>
         </PanelBody>
       </Panel>
       <Panel>

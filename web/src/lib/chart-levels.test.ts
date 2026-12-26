@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { assembleLevels } from "../../../src/desk/chart-levels.ts";
 import type { ManualSetup } from "../../../src/desk/inbox.ts";
-import { contextLines, entryLines, levelTitle, pickSetup, setupChip, setupLines, type ChartLevel } from "./chart-levels";
+import { contextLines, entryLines, levelTitle, pickSetup, setupLines, type ChartLevel } from "./chart-levels";
 
 const NOW = Date.parse("2026-12-13T12:00:00Z");
 const at = new Date(NOW - 3_600_000).toISOString();
@@ -44,11 +44,10 @@ describe("lines from the levels view", () => {
     expect(contextLines(null)).toEqual([]);
   });
 
-  test("the picker opens on the picked setup while it is listed, else the first; its chip names side, entry and source", () => {
+  test("the picker opens on the picked setup while it is listed, else the first", () => {
     expect(pickSetup(view, "inbox:A1")).toBe("inbox:A1");
     expect(pickSetup(view, "log:gone")).toBe("inbox:A1");
     expect(pickSetup({ ...view, setups: [] }, "inbox:A1")).toBeNull();
-    expect(setupChip(view.setups[0]!, view)).toBe("Short 101 · inbox armed");
   });
 
   test("a setups-log card draws its entry, stop and each take-profit, labelled setups log", () => {

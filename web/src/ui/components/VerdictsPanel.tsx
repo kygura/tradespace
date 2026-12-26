@@ -21,7 +21,7 @@ export function VerdictsPanel() {
   if (!view || !s || (!view.counts.verdicts && !view.counts.signals)) return null
   return (
     <Panel>
-      <PanelHeader title="Verdicts">
+      <PanelHeader title="What came after each verdict">
         <Tag tone="gray">{view.days} days</Tag>
       </PanelHeader>
       <PanelBody>
@@ -41,11 +41,11 @@ const share = (x: number | null) => (x == null ? '—' : `${Math.round(x * 100)}
 function verdictCols(label: string, touches: boolean): Column<VerdictGroup>[] {
   const cols: Column<VerdictGroup>[] = [
     { key: 'group', label, priority: 1, render: (x) => <span className="font-medium text-text-primary">{words(x.group)}</span> },
-    { key: 'n', label: 'n', priority: 1, align: 'right', render: (x) => (x.graded === x.n ? x.n : `${x.graded}/${x.n}`) },
-    { key: 'hit', label: 'Hit 24h', priority: 1, align: 'right', render: (x) => share(h24(x).abs.hitRate) },
+    { key: 'n', label: 'Graded', priority: 1, align: 'right', render: (x) => (x.graded === x.n ? x.n : `${x.graded}/${x.n}`) },
+    { key: 'hit', label: 'Right after a day', priority: 1, align: 'right', render: (x) => share(h24(x).abs.hitRate) },
     {
       key: 'btc',
-      label: 'vs BTC 24h',
+      label: 'Against BTC',
       priority: 2,
       align: 'right',
       render: (x) => {
@@ -56,15 +56,15 @@ function verdictCols(label: string, touches: boolean): Column<VerdictGroup>[] {
       },
     },
   ]
-  if (touches) cols.push({ key: 'touch', label: 'Target / kill first', priority: 2, align: 'right', render: (x) => (x.touch ? `${x.touch.target} / ${x.touch.kill}${x.touch.open ? ` · ${x.touch.open} open` : ''}` : '—') })
+  if (touches) cols.push({ key: 'touch', label: 'Target or kill first', priority: 2, align: 'right', render: (x) => (x.touch ? `${x.touch.target} / ${x.touch.kill}${x.touch.open ? ` · ${x.touch.open} open` : ''}` : '—') })
   return cols
 }
 
 const VERDICT_TERMS: readonly Term[] = [
   ['Verdict', 'take, watch or pass, sent by the routine with the ack: a side, a kill level (where the idea is wrong) and a one-line reason. Graded from the ack on its own side, a pass too.'],
   ['Signal kind', 'every watch signal, answered or not, graded from its own time on the side its kind sets up (against a 2-sigma move, against the side paying funding, the flushed side after liquidations). Funding spreads and crowded narratives have no side and are counted only.'],
-  ['n', 'graded at 24h over all; the rest are under 24 hours old or had no candles.'],
-  ['Hit 24h', 'share whose price 24 hours later was on the right side of the start.'],
-  ['vs BTC 24h', 'mean return minus BTC’s over the same 24 hours, each UTC day counted once; the 95% interval shows from 5 days, below that the day count.'],
-  ['Target / kill first', 'which level the 1h candles touched first within 72 hours; the kill when one candle holds both.'],
+  ['Graded', 'graded at 24h over all; the rest are under 24 hours old or had no candles.'],
+  ['Right after a day', 'share whose price 24 hours later was on the right side of the start.'],
+  ['Against BTC', 'mean return minus BTC’s over the same 24 hours, each UTC day counted once; the 95% interval shows from 5 days, below that the day count.'],
+  ['Target or kill first', 'which level the 1h candles touched first within 72 hours; the kill when one candle holds both.'],
 ]

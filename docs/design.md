@@ -83,6 +83,8 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
   did as sentences from `GET /api/agent-activity`. Older rows go under the others, so the list never moves.
 - **Journal and Accounts.** One quiet panel until a trade has closed. Rates and averages wait for ten closed trades and say
   "Needs more trades" before that. Setup and time frame come from the trade record, never from a form.
+- **Research.** Opens on the newest thesis. Ideas has the scan's table across the top and, under it, what came of earlier
+  calls. Dates are written "Dec 31" (`dayText`) and written levels get their commas (`spaced`), both in `lib/num.ts`.
 - **Changing what is there.** Close, Move stop and Move target open in the position's row, show the result first and never send:
   the press asks for approval or, on an account that can't yet, is written down (`lib/orders.ts`). The open position's stop
   and target are lines on the chart too; a stop only gets tighter. Running lists what the server works over time and what
@@ -107,7 +109,6 @@ get no louder than the theme allows, and that no component brings its own colour
 | `Gauge` | An account between its floor and its target. |
 | `Curve` | One line over time, green above its base and red below, with marks such as a limit. |
 | `Tabs` | A tile with several views, each with its count. |
-| `OpenRow` | One line that opens in place, instead of a page or a dialog. |
 | `Notice`, `ErrorBlock` | Something old, failed, or simply said, across a panel. |
 | `Sheet` | A short task over the page: from the bottom on a phone, beside its button on a desktop. |
 | `Dialog` | The same from the keyboard, in the middle of the window: Find and the list of keys. |
