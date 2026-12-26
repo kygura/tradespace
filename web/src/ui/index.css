@@ -1997,6 +1997,71 @@ kbd {
     animation: calm-fade-in 300ms var(--ease-calm) both;
   }
 }
+/* What fills right away: the slippage, and the most he takes. */
+.right-away > .pair {
+  grid-template-columns: minmax(0, 1fr) 112px;
+  align-items: center;
+}
+.slip {
+  color: var(--color-text-secondary);
+}
+.slip > b {
+  color: var(--color-text-primary);
+}
+/* The other account under the ticket. */
+.also-on,
+.right-away {
+  display: grid;
+  gap: 6px;
+}
+.also-on > label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap-min, 24px);
+}
+.also {
+  display: grid;
+  gap: 4px;
+  padding-left: 24px;
+  color: var(--color-text-secondary);
+}
+/* The edges between panels: dragged, moved with the arrows, put back by a double click. */
+.edge {
+  display: none;
+}
+@media (min-width: 1024px) {
+  .edge {
+    display: block;
+    z-index: 5;
+    touch-action: none;
+  }
+  .edge:hover,
+  .edge:focus-visible {
+    background: var(--color-focus);
+  }
+  .edge--dock {
+    grid-area: dock;
+    align-self: start;
+    height: max(4px, var(--gutter));
+    margin-top: calc(-1 * max(4px, var(--gutter)));
+    cursor: row-resize;
+  }
+}
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .edge--side {
+    display: none;
+  }
+}
+@media (min-width: 1280px) {
+  .edge--side {
+    grid-area: side;
+    justify-self: start;
+    width: max(4px, var(--gutter));
+    margin-left: calc(-1 * max(4px, var(--gutter)));
+    cursor: col-resize;
+  }
+}
 /* The draft's lines over the chart: a strip to take hold of along each, and its name at the left. */
 .plan-lines {
   position: absolute;

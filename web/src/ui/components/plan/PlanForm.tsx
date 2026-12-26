@@ -17,6 +17,8 @@ import { planResearchView } from '../../../lib/research'
 import { BLANK, EMPTY_RUNG, EMPTY_TARGET, MAX_RUNGS, MAX_TARGETS, addTarget, asRange, bodyOf, boxName, boxValue, dropTarget, entryOf, formLines, fromSaved, isBlank, isForm, multipleOf, nudge, num, setBox, sized as sizedTo, sizeStr, stopAt, str, targetAt, wrongWay, type Box, type Form, type RangeF, type RungF } from '../../../lib/ticket'
 import type { Hands } from '../charts/PlanLines'
 import type { AcctId, DeskState, GateResponse, PlanChecks, PlanMath, Side } from '../../../lib/types'
+import { crossing } from '../../../lib/slippage'
+import { AlsoOn, RightAway, type Other } from './TicketParts'
 import { ThesisFitLine } from '../research/ThesisFitLine'
 import { PlanResearchView } from '../research/PlanResearchView'
 import { planMath, stopValid } from '../../../../../src/journal/plan-math.ts'
@@ -49,6 +51,8 @@ export function withShares(server: PlanMath, local?: PlanMath | null): PlanMath 
   const fix = (x: number | null, l: number | null | undefined) => (x != null ? x : l != null ? l : Infinity)
   return { ...server, dayUsedPct: fix(server.dayUsedPct, local?.dayUsedPct), ddUsedPct: fix(server.ddUsedPct, local?.ddUsedPct) }
 }
+
+const LIMIT = { today: 'today’s room', floor: 'the floor', liquidation: 'liquidation' }
 
 const share = (x: number | null) => (x == null ? '—' : x === Infinity ? 'all of it' : `${fmt(x, 0)}%`)
 
@@ -172,6 +176,7 @@ export function PlanForm({
   state,
   now,
   coin,
+  market,
   mark,
   onCoin,
   onLines,
@@ -184,6 +189,8 @@ export function PlanForm({
   state: DeskState
   now: number
   coin: string
+  /** The coin as Hyperliquid names it, for its order book. */
+  market: string
   /** The coin's price, for the Mark button and the distances beside the fields. */
   mark: number | null
   /** A line or a screenshot named another coin. */
@@ -503,8 +510,19 @@ export function PlanForm({
   const lock = lockFor(state.cooldown, body.pair, now)
   const lockLeft = lock ? timeLeft(lock.until, now) : null
   const canSave = hasRung && !!body.pair && !busy
+  const past = !checking && checks?.limit?.beyond ? checks.limit : null
   const wrong = wrongWay(f)
-  const canPlace = canSave && hasStop && !wrong && !checking && !!checks?.ok && !checkErr && !lock
+  const [tooMuch, setTooMuch] = useState(false)
+  // Another account the plan goes to as well: ready once its own check passed.
+  const others = useMemo<AcctId[]>(() => (['propr', 'breakout'] as const).filter((a) => a !== account), [account])
+  const [ready, setReady] = useState<Partial<Record<AcctId, Other | null>>>({})
+  const onReady = useCallback((id: AcctId, o: Other | null) => setReady((r) => ({ ...r, [id]: o })), [])
+  const also = others.filter((a) => f.also?.includes(a))
+  const alsoReady = also.flatMap((a) => (ready[a]?.ok ? [ready[a]!.body] : []))
+  const placeable = canSave && hasStop && !wrong && !tooMuch && !checking
+  const canPlace = placeable && !!checks?.ok && !checkErr && !lock
+  /** One account refused doesn't stop the other. */
+  const canPlaceAny = canPlace || (placeable && alsoReady.length > 0)
   const setLev = checks?.gate?.per[body.account]?.setLev
 
   const reset = () => {
@@ -520,6 +538,35 @@ export function PlanForm({
     setCheckErr(null)
     setChecking(false)
     setArmed(false)
+  }
+
+  /** The plan on every ticked account whose check passed, each answered by itself. */
+  const placeAll = () => {
+    if (press.locked) return
+    setDoing('place')
+    const list = [...(canPlace ? [body] : []), ...alsoReady]
+    const group = crypto.randomUUID()
+    void press.run(
+      async () => {
+        const said: string[] = []
+        for (const b of list) {
+          const name = accountName(state, b.account)
+          try {
+            const r = await plans.save({ ...b, group, note: f.note.trim() || undefined, place: true })
+            setState(r.state)
+            if (r.plan?.id && !said.length) researchPlan(r.plan.id)
+            said.push(r.saved === 'placed' ? `${name}: placed.` : `${name}: not placed. ${(r.checks?.blocks ?? r.plan?.checks?.blocks ?? []).join(' ')}`)
+          } catch (e) {
+            // With one plan in, a second press would write it twice: this one is named and left.
+            if (!said.length) throw e
+            said.push(`${name}: not saved, ${errText(e)}`)
+          }
+        }
+        reset()
+        return said.join(' ')
+      },
+      { recheck: refresh, failed: 'Not saved' },
+    )
   }
 
   const save = (mode: 'draft' | 'place' | 'filled') => {
@@ -622,7 +669,7 @@ export function PlanForm({
       setMissing(`Set a stop ${word === 'long' ? 'below' : 'above'} the entry. No plan goes in without one.`)
       stopRef.current?.focus()
     } else if (!hasRung) setMissing('Set a size, or a risk to work it out from.')
-    else if (canPlace) save('place')
+    else if (also.length ? canPlaceAny : canPlace) also.length ? placeAll() : save('place')
   }
   const results: [string, string, string?][] =
     loss == null
@@ -632,6 +679,8 @@ export function PlanForm({
           ...(gain != null ? [[f.targets.length > 1 ? 'At the targets' : 'At the target', usdSigned(gain), 'text-green-text'] as [string, string, string]] : []),
           ['Reward to risk', m?.rrFull == null ? 'No target' : fmt(m.rrFull, 1)],
           ...(ladder ? [['Average entry', px(m?.avgEntry)] as [string, string]] : []),
+          ...(checks?.limit && !checking ? [[`Limit price, ${LIMIT[checks.limit.by]}`, px(checks.limit.price), past ? 'text-red-text' : undefined] as [string, string, string?]] : []),
+          ...(checks?.fees && !checking ? [[`Fees, in and out at ${fmt(checks.fees.pct, 3)}%`, `$${checks.fees.entryUsd.toFixed(2)} + $${checks.fees.exitUsd.toFixed(2)}`] as [string, string]] : []),
           ['Left today after it', !line0.known ? '—' : usd(line0.leftToday - loss)],
           ['Above the floor after it', !line0.known ? '—' : usd(line0.aboveFloor - loss)],
         ]
@@ -779,11 +828,22 @@ export function PlanForm({
           <small>{m?.notional ? `${usd(m.notional)}, ${risk != null ? 'worked out from the stop' : 'typed by you'}` : 'Worked out from the stop'}</small>
         </label>
 
-        <button type="button" className={`go ${f.side === 'short' ? 'go--short' : ''}`} disabled={busy || !!wrong || (hasRung && hasStop && !canPlace)} onClick={go}>
-          {busy && doing === 'place' ? 'Placing…' : checking && hasRung && hasStop ? 'Checking…' : `Place ${word} plan`}
+        {!wrong && crossing(f.side, body.ladder, mark).length > 0 && <RightAway coin={market} form={f} ladder={body.ladder} set={(maxSlip) => setF({ ...fRef.current, maxSlip })} onTooMuch={setTooMuch} />}
+        {others.map((id) => (
+          <div key={id} className="also-on">
+            <label>
+              <input type="checkbox" checked={also.includes(id)} onChange={(e) => update({ also: e.target.checked ? [...(f.also ?? []), id] : (f.also ?? []).filter((a) => a !== id) })} />
+              Also on {accountName(state, id)}
+            </label>
+            {also.includes(id) && !wrong && <AlsoOn state={state} id={id} form={f} pair={body.pair} startRisk={startRisk} now={now} onReady={onReady} />}
+          </div>
+        ))}
+        <button type="button" className={`go ${f.side === 'short' ? 'go--short' : ''}`} disabled={busy || !!wrong || (hasRung && hasStop && !(also.length ? canPlaceAny : canPlace))} onClick={go}>
+          {busy && doing === 'place' ? 'Placing…' : checking && hasRung && hasStop ? 'Checking…' : also.length ? `Place ${word} plan on ${Number(canPlace) + alsoReady.length || also.length + 1} ${Number(canPlace) + alsoReady.length === 1 ? 'account' : 'accounts'}` : `Place ${word} plan`}
         </button>
         <div role="status" aria-live="polite" className="contents">
           {wrong && <p className="note note--warn">{wrong}</p>}
+          {!wrong && past && <p className="note note--warn">The stop is past the limit price: {LIMIT[past.by]} ends at {px(past.price)}, before it.</p>}
           {oneTarget && <p className="note note--warn">This server keeps only the first target until it’s updated.</p>}
           {missing && <p className="note note--warn">{missing}</p>}
           {lock && (

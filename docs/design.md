@@ -51,6 +51,10 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
 - **Trade** (`/trade/:coin`) is where the app opens. From 1,024 px it fits one window and each panel scrolls by itself: the
   chart, levels and order book, the ticket, and a dock with positions, plans, setups and history. On a phone the chart
   comes first with the positions under it, and "Plan a long" or "Plan a short" slides the ticket up under a shorter chart.
+- Under the ticket: the limit price (today’s room, the floor or liquidation, whichever comes first), the fees both ways, and,
+  for an entry that crosses the price, what the live book makes of it (`lib/slippage.ts`). "Also on" writes the same plan for
+  the other account from its own risk and limits. The edges beside the levels and above the dock drag, answer to the arrows,
+  and go back on a double click (`trade/Edges.tsx`).
 - **One price.** `lib/live.ts` holds the markets: the coins on screen stream from Hyperliquid, the rest come from its table,
   and the header, the chart's tag, the levels, the book, the ticket and the bottom line all read the same row. Figures change
   every two seconds at most and ease for 300 ms. After ten seconds without a message the table is read every five seconds and

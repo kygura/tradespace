@@ -307,6 +307,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       ladder: plan.ladder,
       ...(plan.targets ? { targets: plan.targets } : {}),
       plan_id: plan.id,
+      ...(plan.group ? { plan_group: plan.group } : {}),
     };
   }
 
@@ -820,6 +821,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
           stop: p.stop,
           target: p.target,
           ...(p.targets ? { targets: p.targets, restByHand: p.restByHand } : {}),
+          ...(typeof b.group === "string" && /^[\w-]{8,64}$/.test(b.group) ? { group: b.group } : {}),
           note: typeof b.note === "string" ? b.note.slice(0, 500) : "",
           status: b.place === true ? (checks.ok ? "placed" : "refused") : "draft",
           trade_id: null,

@@ -21,7 +21,7 @@ import { PRICE_CADENCE_MS } from '../../../lib/ease'
 import { useHlReconnect, useHlSubscription, type WsCandle } from '../../../lib/hlWs'
 import { closedRuns } from '../../../lib/hours'
 import { nameOf } from '../../../lib/markets'
-import { compact, pct, px as fmtPrice } from '../../../lib/num'
+import { compact, fmt, pct, px as fmtPrice } from '../../../lib/num'
 import { usePainted } from '../../../lib/look'
 import { useSaved } from '../../../lib/saved'
 import { onTick } from '../../../lib/ticket'
@@ -176,6 +176,7 @@ export function MarketChart({
   const [logScale, setLogScale] = useSaved('chart.log', false, isBool)
   const [viewOpen, setViewOpen] = useState(false)
   const viewRef = useRef<HTMLButtonElement>(null)
+  const [tip, setTip] = useState<Fill | null>(null)
   const [hover, setHover] = useState<number | null>(null)
 
   const containerRef = useRef<HTMLDivElement>(null)
@@ -282,6 +283,7 @@ export function MarketChart({
 
     const onCrosshair = (param: MouseEventParams) => {
       setHover(param.time == null ? null : (param.time as number) * 1000)
+      setTip(param.point ? layer.fillAt(param.point.x, param.point.y) : null)
       // The + stays where the cursor last was, so it can be reached.
       const plus = plusRef.current
       if (!plus || !param.point) return
@@ -290,6 +292,7 @@ export function MarketChart({
       plus.style.transform = `translate(${chart.paneSize().width}px, ${param.point.y}px)`
     }
     const onClick = (param: MouseEventParams) => {
+      if (param.point) setTip(layer.fillAt(param.point.x, param.point.y))
       if (!askingRef.current || !param.point) return
       const price = candle.coordinateToPrice(param.point.y)
       const level = layer.clusterAt(param.point.x, param.point.y)
@@ -552,6 +555,11 @@ export function MarketChart({
               <button ref={plusRef} hidden type="button" tabIndex={-1} aria-hidden="true" className="chart-plus" title="Set the entry here" onMouseDown={(e) => e.preventDefault()} onClick={plus}>
                 +
               </button>
+              {tip && !asking && (
+                <p className="chart-hint" role="status">
+                  {tip.buy ? 'Bought' : 'Sold'} {tip.size != null && `${fmt(tip.size, 4)} ${nameOf(coin)} `}at {fmtPrice(tip.price)}
+                </p>
+              )}
               {asking && (
                 <p className="chart-hint">
                   <span className="fine">Click</span>

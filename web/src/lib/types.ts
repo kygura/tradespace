@@ -3,9 +3,10 @@
 import type { AcctState, GateResult, Payout, ProprLive, Row, Stats } from '../../../src/journal/engine.ts'
 import type { Account, AcctId, Plan as FirmPlan, Side } from '../../../src/journal/firms.ts'
 import type { Limits } from '../../../src/journal/limits.ts'
+import type { PlanFees, PlanLimit } from '../../../src/journal/plan.ts'
 import type { PlanMath, PlanTarget, Rung } from '../../../src/journal/plan-math.ts'
 
-export type { AcctState, GateResult, Payout, Row, Stats, Account, AcctId, FirmPlan, Side, Limits, PlanMath, Rung }
+export type { AcctState, GateResult, Payout, Row, Stats, Account, AcctId, FirmPlan, Side, Limits, PlanLimit, PlanMath, Rung }
 
 // ---- Plans and cooldown (docs/calm-desk-spec.md) ----
 
@@ -19,6 +20,9 @@ export interface PlanChecks {
   /** How the plan sits against his own thesis for the coin. Advice only: never in `blocks`, never changes `ok`. Absent on
    *  an older server. */
   thesis?: ThesisCheck | null
+  /** Where this size meets the account's first limit, and the fees. Absent on an older server. */
+  limit?: PlanLimit | null
+  fees?: PlanFees | null
 }
 
 export type PlanStatus = 'draft' | 'placed' | 'refused'
@@ -73,6 +77,8 @@ export interface PlanBody {
   target: number | null
   targets?: PlanTarget[]
   restByHand?: boolean
+  /** Shared by the plans one press wrote on several accounts. */
+  group?: string
 }
 
 export type ProprLiveView = Omit<ProprLive, 'openRiskUsd'> & { openRiskUsd: number | null }
