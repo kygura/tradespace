@@ -112,7 +112,7 @@ export const SETUP_TOOLS: Tool[] = [
     readOnly: false,
     inputSchema: schema(SubmitSchema),
     run: async (a, c) => {
-      const s = withEdge(await call(() => submitSetup(c.kv, now(c), by(c), (taken) => newSetup(c.caller.keyId === ROUTINE_KEY_ID && c.env.SETUP_ROUTINE_ARMS !== "1" ? { ...a, arm: false } : a, { now: now(c), by: by(c), key: c.caller.keyId, taken }))));
+      const s = withEdge(await call(() => submitSetup(c.kv, now(c), by(c), (taken) => newSetup(c.caller.keyId === ROUTINE_KEY_ID && c.env.SETUP_ROUTINE_ARMS !== "1" ? { ...a, arm: false } : a, { now: now(c), by: by(c), key: c.caller.keyId, taken }), c.caller.account)));
       return s.thesisId ? s : { ...s, warnings: ["no thesis_id: no ledger thesis gates this setup; name the one it rests on (theses lists them)"] };
     },
     statusOf: () => 201,

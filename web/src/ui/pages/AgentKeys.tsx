@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Tag, Button, EmptyBlock, ErrorBlock, PageContainer, Panel, PanelBody, PanelHeader, PressButton, SkeletonRows } from '../components'
-import { agentKeys, errText, type AgentKeyView, type AgentScope } from '../../lib/api'
+import { agentKeys, errText, proprApi, type AgentKeyView, type AgentScope } from '../../lib/api'
 import { ago, fmtUtcStamp } from '../../lib/num'
 import { copyText, say } from '../../lib/said'
 
@@ -24,6 +24,22 @@ const SCOPE_SHORT: Record<AgentScope, string> = {
 
 const READ_WRITE: AgentScope[] = ['journal:read', 'journal:write', 'trade:read']
 
+type Account = { id: string; label: string }
+const PAPER: Account = { id: 'propr-paper', label: 'Paper' }
+
+function AccountSelect({ value, onChange, accounts, empty }: { value: string; onChange: (id: string) => void; accounts: Account[]; empty: string }) {
+  return (
+    <select aria-label="Account" className="min-w-0 max-w-full" value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{empty}</option>
+      {accounts.map((a) => (
+        <option key={a.id} value={a.id}>
+          {a.label === a.id ? a.id : `${a.label} (${a.id})`}
+        </option>
+      ))}
+    </select>
+  )
+}
+
 export function AgentKeys() {
   const [keys, setKeys] = useState<AgentKeyView[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -35,24 +51,36 @@ export function AgentKeys() {
       .catch((e) => setError(errText(e)))
   }
   useEffect(load, [])
+  const [accounts, setAccounts] = useState<Account[]>([PAPER])
+  const [accountsError, setAccountsError] = useState<string | null>(null)
+  const loadAccounts = () => {
+    setAccountsError(null)
+    proprApi
+      .accounts()
+      .then((r) => setAccounts([...r.accounts, PAPER]))
+      .catch((e) => setAccountsError(`Accounts not loaded: ${errText(e)}`))
+  }
+  useEffect(loadAccounts, [])
 
   return (
     <PageContainer title="Agent keys" className="py-3 flex flex-col gap-3 max-w-[880px]">
-      <CreateKey onMade={load} />
+      {accountsError && <ErrorBlock message={accountsError} onRetry={loadAccounts} />}
+      <CreateKey onMade={load} accounts={accounts} />
       <Panel>
         <PanelHeader title="Keys" />
         <PanelBody className="p-[var(--panel-pad)] flex flex-col gap-2">
           {error && <ErrorBlock message={error} onRetry={load} />}
           {!keys && !error && <SkeletonRows rows={3} />}
           {keys && keys.length === 0 && <EmptyBlock label="No agent keys yet." />}
-          {keys && keys.length > 0 && <KeyList keys={keys} onChange={setKeys} />}
+          {keys && keys.length > 0 && <KeyList keys={keys} accounts={accounts} onChange={setKeys} />}
         </PanelBody>
       </Panel>
     </PageContainer>
   )
 }
 
-function CreateKey({ onMade }: { onMade: () => void }) {
+function CreateKey({ onMade, accounts }: { onMade: () => void; accounts: Account[] }) {
+  const [account, setAccount] = useState('')
   const [name, setName] = useState('')
   const [scopes, setScopes] = useState<AgentScope[]>(['journal:read', 'journal:write'])
   const [execute, setExecute] = useState(false)
@@ -72,9 +100,10 @@ function CreateKey({ onMade }: { onMade: () => void }) {
     setError(null)
     setCopied(false)
     try {
-      const r = await agentKeys.create({ name, scopes: chosen, ...(execute ? { confirm_execute: confirmExecute } : {}) })
+      const r = await agentKeys.create({ name, scopes: chosen, ...(account ? { account } : {}), ...(execute ? { confirm_execute: confirmExecute } : {}) })
       setMade({ key: r.key, name: r.record.name })
       setName('')
+      setAccount('')
       setExecute(false)
       setConfirmExecute(false)
       onMade()
@@ -135,9 +164,13 @@ function CreateKey({ onMade }: { onMade: () => void }) {
                 <span className="text-text-primary">{SCOPE_TEXT['trade:execute']}</span>
               </label>
             </fieldset>
+            <label className="field">
+              <span className="label">Account</span>
+              <AccountSelect value={account} onChange={setAccount} accounts={accounts} empty={execute ? 'Choose one' : 'Every account'} />
+            </label>
             {execute && (
               <div role="alert" className="flex flex-col gap-2 px-3 py-2 text-base text-red-text bg-red-bg">
-                <span>This key can place and cancel real orders on your Propr accounts. It can’t read or write the journal, so make a separate key for that.</span>
+                <span>This key can place and cancel real orders on the account you choose, and on no other. It can’t read or write the journal, so make a separate key for that.</span>
                 <label className="inline-flex items-center gap-2">
                   <input type="checkbox" checked={confirmExecute} onChange={(e) => setConfirmExecute(e.target.checked)} /> I want this key to trade
                 </label>
@@ -145,7 +178,7 @@ function CreateKey({ onMade }: { onMade: () => void }) {
             )}
             {error && <ErrorBlock message={error} />}
             <div>
-              <Button tier={execute ? 'danger' : 'primary'} type="submit" disabled={busy || !name.trim() || chosen.length === 0 || (execute && !confirmExecute)}>
+              <Button tier={execute ? 'danger' : 'primary'} type="submit" disabled={busy || !name.trim() || chosen.length === 0 || (execute && (!confirmExecute || !account))}>
                 {busy ? 'Creating…' : 'Create key'}
               </Button>
             </div>
@@ -156,10 +189,14 @@ function CreateKey({ onMade }: { onMade: () => void }) {
   )
 }
 
-function KeyList({ keys, onChange }: { keys: AgentKeyView[]; onChange: (k: AgentKeyView[]) => void }) {
+function KeyList({ keys, accounts, onChange }: { keys: AgentKeyView[]; accounts: Account[]; onChange: (k: AgentKeyView[]) => void }) {
   const revoke = async (id: string) => {
     onChange((await agentKeys.revoke(id)).keys)
     say('Key revoked')
+  }
+  const tie = async (id: string, account: string) => {
+    onChange((await agentKeys.setAccount(id, account)).keys)
+    say('Key tied to its account')
   }
 
   return (
@@ -171,6 +208,7 @@ function KeyList({ keys, onChange }: { keys: AgentKeyView[]; onChange: (k: Agent
               <span className={`font-medium ${k.revoked_at ? 'text-text-secondary line-through' : ''}`}>{k.name}</span>
               <code className="text-xs text-text-secondary">tsk_{k.id}_…</code>
               {k.revoked_at ? <Tag tone="gray">Revoked</Tag> : null}
+              <span className="text-xs text-text-secondary">{k.account ? (accounts.find((a) => a.id === k.account)?.label ?? k.account) : 'Every account'}</span>
             </div>
             <div className="flex flex-wrap gap-2">
               {k.scopes.map((s) => (
@@ -185,6 +223,7 @@ function KeyList({ keys, onChange }: { keys: AgentKeyView[]; onChange: (k: Agent
               {k.last_used_at ? `last used ${ago(k.last_used_at)}` : 'not used yet'}
               {k.revoked_at && ` · revoked ${fmtUtcStamp(k.revoked_at)}`}
             </span>
+            {!k.revoked_at && !k.account && k.scopes.includes('trade:execute') && <TieKey name={k.name} accounts={accounts} onTie={(a) => tie(k.id, a)} />}
           </div>
           {!k.revoked_at && (
             <PressButton tier="danger" waiting="Revoking…" failed="Not revoked" confirm={{ ask: 'Whatever uses it stops working at once.', go: 'Revoke key' }} aria-label={`Revoke ${k.name}`} onPress={() => revoke(k.id)}>
@@ -193,6 +232,20 @@ function KeyList({ keys, onChange }: { keys: AgentKeyView[]; onChange: (k: Agent
           )}
         </div>
       ))}
+    </div>
+  )
+}
+
+/** A trading key from before keys had an account: it reaches every account until one is chosen, which can't be undone. */
+function TieKey({ name, accounts, onTie }: { name: string; accounts: Account[]; onTie: (account: string) => Promise<void> }) {
+  const [account, setAccount] = useState('')
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <span className="text-red-text">Trades on every account. Tie it to one:</span>
+      <AccountSelect value={account} onChange={setAccount} accounts={accounts} empty="Choose one" />
+      <PressButton key={account} tier="plain" disabled={!account} waiting="Tying…" failed="Not tied" confirm={{ ask: 'This can’t be changed later.', go: 'Tie key', keep: 'Not now' }} aria-label={`Tie ${name}`} onPress={() => onTie(account)}>
+        Tie key
+      </PressButton>
     </div>
   )
 }

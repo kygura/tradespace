@@ -2,13 +2,15 @@
 // Agent API admin, against the same store the server uses (Upstash Redis when KV_REST_API_URL / KV_REST_API_TOKEN are
 // set, e.g. after `vercel env pull`; local JSON files otherwise).
 //
-//   bun run agent key create <name> <scope,scope>   prints the key once (the desk's Agent keys page does the same)
+//   bun run agent key create <name> <scope,scope> [account]   prints the key once (the desk's Agent keys page does the same);
+//       with trade:execute the account is required: a desk id such as propr-nung1btt, or paper
+//   bun run agent key account <id> <account>        ties a key that has no account to one, for good
 //   bun run agent key list
 //   bun run agent key revoke <id>
 //   bun run agent audit [n]                         newest audit rows
 //   bun run agent seed [--url https://... --key tsk_...]
 //       posts the first lessons through the edit pass: straight into the store, or over REST to a deployment
-import { KeyStore, SCOPES, auditKeyChange, readAudit } from "../core/auth.ts";
+import { KeyStore, SCOPES, accountFor, auditKeyChange, readAudit } from "../core/auth.ts";
 import { claudeEditor } from "../core/editor.ts";
 import { AgentJournal, parseAddInput } from "../core/journal.ts";
 import { kvFromEnv } from "../journal/store.ts";
@@ -25,14 +27,20 @@ const flag = (name: string) => {
 async function main() {
   if (cmd === "key") {
     const keys = new KeyStore(kv);
-    const [sub, a, b] = rest;
+    const [sub, a, b, acct] = rest;
     if (sub === "create") {
-      if (!a || !b) throw new Error(`usage: key create <name> <scopes>, scopes from ${SCOPES.join(", ")}`);
-      const { key, record } = await keys.create(a, b.split(","));
+      if (!a || !b) throw new Error(`usage: key create <name> <scopes> [account], scopes from ${SCOPES.join(", ")}`);
+      const { key, record } = await keys.create(a, b.split(","), accountFor(b.split(",").map((s) => s.trim()), acct));
       await auditKeyChange(kv, "cli", "key_create", record);
       console.log(JSON.stringify(record, null, 2));
       console.log(`\nKey (shown once, store it in the agent's secret settings):\n${key}`);
       return;
+    }
+    if (sub === "account") {
+      if (!a || !b) throw new Error("usage: key account <id> <account>");
+      const record = await keys.tie(a, b);
+      await auditKeyChange(kv, "cli", "key_account", record);
+      return console.log(JSON.stringify(record, null, 2));
     }
     if (sub === "list") return console.log(JSON.stringify(await keys.list(), null, 2));
     if (sub === "revoke") {
@@ -41,7 +49,7 @@ async function main() {
       if (ok && rec) await auditKeyChange(kv, "cli", "key_revoke", rec);
       return console.log(ok ? `revoked ${a}` : `no live key ${a}`);
     }
-    throw new Error("usage: key create|list|revoke");
+    throw new Error("usage: key create|account|list|revoke");
   }
   if (cmd === "audit") return console.log(JSON.stringify(await readAudit(kv, Number(rest[0]) || 20), null, 2));
   if (cmd === "seed") {
@@ -64,7 +72,7 @@ async function main() {
     }
     return;
   }
-  console.log("usage: bun run agent key create|list|revoke, audit [n], seed [--url URL --key KEY]");
+  console.log("usage: bun run agent key create|account|list|revoke, audit [n], seed [--url URL --key KEY]");
 }
 
 main().catch((e) => {

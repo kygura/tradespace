@@ -9,7 +9,9 @@ import { formatTimeframe, tfEnv } from "../timeframe.ts";
 export const SCOPES = ["journal:read", "journal:write", "trade:read", "trade:execute"] as const;
 export type Scope = (typeof SCOPES)[number];
 
-export type ApiKey = { id: string; name: string; hash: string; scopes: Scope[]; created_at: string; revoked_at: string | null; last_used_at?: string | null };
+export type ApiKey = { id: string; name: string; hash: string; scopes: Scope[]; created_at: string; revoked_at: string | null; last_used_at?: string | null;
+  /** The one desk account this key acts on (src/agent/reach.ts). Absent: not limited. */
+  account?: string };
 export type KeyView = Omit<ApiKey, "hash">;
 
 const KEYS = "agent:keys";
@@ -38,6 +40,21 @@ export function checkScopes(scopes: string[]): Scope[] {
   return out as Scope[];
 }
 
+/** A desk account id as a key holds it. */
+export function checkAccount(v: unknown): string {
+  const a = String(v ?? "").trim().toLowerCase();
+  if (a === "paper") return "propr-paper";
+  if (!/^[a-z0-9][a-z0-9._-]{0,79}$/.test(a)) throw new Error("account: a desk account id such as propr-nung1btt, or paper");
+  return a;
+}
+
+/** The account a new key is made with. One that can trade always has one. */
+export function accountFor(scopes: string[], v: unknown): string | undefined {
+  if (v != null && v !== "") return checkAccount(v);
+  if (scopes.includes("trade:execute")) throw new Error("a key with trade:execute acts on one account: choose it");
+  return undefined;
+}
+
 export class KeyStore {
   constructor(readonly kv: Kv) {}
   async all(): Promise<ApiKey[]> {
@@ -51,13 +68,13 @@ export class KeyStore {
     return all.map((k, i) => ({ ...view(k), last_used_at: typeof used[i] === "string" ? (used[i] as string) : (k.last_used_at ?? null) }));
   }
   /** A new key. The plain key is returned once and never stored. */
-  async create(name: string, scopes: string[], now = Date.now()): Promise<{ key: string; record: KeyView }> {
+  async create(name: string, scopes: string[], account?: string, now = Date.now()): Promise<{ key: string; record: KeyView }> {
     const clean = name.trim().toLowerCase().replace(/[^a-z0-9_.\-]/g, "-").slice(0, 40);
     if (!clean) throw new Error("name the key after the agent that will hold it, e.g. claude");
     const sc = checkScopes(scopes);
     const id = randomBytes(5).toString("hex");
     const key = `tsk_${id}_${randomBytes(24).toString("base64url")}`;
-    const rec: ApiKey = { id, name: clean, hash: sha(key), scopes: sc, created_at: new Date(now).toISOString(), revoked_at: null };
+    const rec: ApiKey = { id, name: clean, hash: sha(key), scopes: sc, created_at: new Date(now).toISOString(), revoked_at: null, ...(account ? { account: checkAccount(account) } : {}) };
     await this.#change(false, async () => this.kv.set(KEYS, [...(await this.all()), rec]));
     return { key, record: view(rec) };
   }
@@ -69,6 +86,19 @@ export class KeyStore {
       k.revoked_at = new Date(now).toISOString();
       await this.kv.set(KEYS, all);
       return true;
+    });
+  }
+  /** Tie a live key that has no account to one. It stays there: another account takes another key. */
+  async tie(id: string, account: string): Promise<KeyView> {
+    const to = checkAccount(account);
+    return this.#change(false, async () => {
+      const all = await this.all();
+      const k = all.find((x) => x.id === id);
+      if (!k || k.revoked_at) throw new Error("no such live key");
+      if (k.account) throw new Error(`this key is already tied to ${k.account}: make a new key for another account`);
+      k.account = to;
+      await this.kv.set(KEYS, all);
+      return view(k);
     });
   }
   /** One change to the key list at a time, so a key made at the same moment never writes a revoked one back. A revoke does
@@ -140,6 +170,6 @@ export const readAudit = (kv: Kv, n = 100) => kv.list(AUDIT, n);
 
 /** A key made or revoked by hand (the desk's Agent keys page, or `bun run agent key`), in the same audit log. Never the
  * plain key: the row holds the id, the name and the scopes. */
-export async function auditKeyChange(kv: Kv, via: "web" | "cli", action: "key_create" | "key_revoke", rec: { id: string; name: string | null; scopes?: Scope[] }, ok = true): Promise<void> {
-  await audit(kv, { at: new Date().toISOString(), key_id: rec.id, key_name: rec.name, via, tool: action, args: { name: rec.name, ...(rec.scopes ? { scopes: rec.scopes } : {}) }, ok, status: ok ? 200 : 404, result: { id: rec.id }, ms: 0 });
+export async function auditKeyChange(kv: Kv, via: "web" | "cli", action: "key_create" | "key_revoke" | "key_account", rec: { id: string; name: string | null; scopes?: Scope[]; account?: string }, ok = true): Promise<void> {
+  await audit(kv, { at: new Date().toISOString(), key_id: rec.id, key_name: rec.name, via, tool: action, args: { name: rec.name, ...(rec.scopes ? { scopes: rec.scopes } : {}), ...(rec.account ? { account: rec.account } : {}) }, ok, status: ok ? 200 : 404, result: { id: rec.id }, ms: 0 });
 }

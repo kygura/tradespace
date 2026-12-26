@@ -373,11 +373,14 @@ repo's client) and `risk.ts` (the guards, pure functions).
 
 **Keys.** Bearer keys `tsk_...`, stored as SHA-256 hashes in the store with scopes `journal:read`, `journal:write`,
 `trade:read`, `trade:execute`. A key with `trade:execute` holds trade scopes only, so it is always a separate key.
+A key that can trade is tied to one account: a call that names none uses it, one that names another is refused
+(`src/agent/reach.ts`, `docs/setups-mcp.md`).
 Every call (key, tool, args, result, time) goes to the audit log (`agent:audit`): rows older than `AUDIT_KEEP` (a timeframe, default `7d`) leave once a day, and the newest 5,000 is the hard cap.
 
 ```bash
 bun run agent key create claude journal:read,journal:write
-bun run agent key create trader trade:read,trade:execute
+bun run agent key create trader trade:read,trade:execute propr-nung1btt   # or paper
+bun run agent key account <id> <account>                                  # ties a key that has none, for good
 bun run agent key list | revoke <id>
 bun run agent audit 20
 ```

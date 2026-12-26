@@ -46,7 +46,7 @@ import {
 } from "./risk.ts";
 
 type Env = Record<string, string | undefined>;
-export type Caller = { keyId: string; name: string };
+export type Caller = { keyId: string; name: string; /** The one account the key is tied to. */ account?: string };
 export type TradeCtx = {
   env: Env;
   kv: Kv;

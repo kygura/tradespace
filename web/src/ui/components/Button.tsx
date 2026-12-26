@@ -26,7 +26,7 @@ export interface PressButtonProps {
   disabled?: boolean
   children: ReactNode
   /** Asks once, in place, before doing it: the sentence, and what the button that goes ahead says. */
-  confirm?: { ask: string; go: string }
+  confirm?: { ask: string; go: string; keep?: string }
   'aria-label'?: string
 }
 
@@ -54,7 +54,7 @@ export function PressButton({ tier = 'plain', waiting, onPress, recheck, failed,
             {label ?? confirm!.go}
           </Button>
           <Button autoFocus disabled={press.locked} onClick={keep}>
-            Keep it
+            {confirm?.keep ?? 'Keep it'}
           </Button>
         </span>
       ) : (

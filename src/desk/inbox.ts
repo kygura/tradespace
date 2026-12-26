@@ -685,8 +685,8 @@ export async function addSetup(kv: Kv, now: number, make: (taken: ReadonlySet<st
  * marked with the new id, so stale rungs never stay live next to the newer plan. Two things it never does: an agent's
  * setup never retires one the owner submitted or armed, and one that is only logged never retires an armed or held one
  * (unless the owner names it). What was named and kept is said on the new setup. Open trades are never touched (the
- * desk does not close positions). Pure: returns the items with the new setup first and the replaced ones changed. */
-export function supersede(items: readonly ManualSetup[], s: ManualSetup, o: { now: number; by: string }): { items: ManualSetup[]; replaced: string[] } {
+ * desk does not close positions). `only`: the submitter's one account; a setup that reaches any other stays. Pure: returns the items with the new setup first and the replaced ones changed. */
+export function supersede(items: readonly ManualSetup[], s: ManualSetup, o: { now: number; by: string; only?: string }): { items: ManualSetup[]; replaced: string[] } {
   const named = new Set(s.replaces ?? []);
   const at = iso(o.now);
   const replaced: string[] = [];
@@ -695,7 +695,7 @@ export function supersede(items: readonly ManualSetup[], s: ManualSetup, o: { no
   const rest = items.map((x) => {
     if (x.id === s.id || !LIVE_STATES.includes(x.state)) return x;
     if (!named.has(x.id) && !(x.coin === s.coin && x.side === s.side)) return x;
-    if ((agent && ownersOwn(x)) || (s.state !== "armed" && x.state !== "logged" && (agent || !named.has(x.id)))) {
+    if ((o.only && !(x.accounts.length === 1 && x.accounts[0]!.toLowerCase() === o.only)) || (agent && ownersOwn(x)) || (s.state !== "armed" && x.state !== "logged" && (agent || !named.has(x.id)))) {
       kept.push(x.id);
       return x;
     }
@@ -703,15 +703,15 @@ export function supersede(items: readonly ManualSetup[], s: ManualSetup, o: { no
     return event({ ...x, state: "cancelled", replacedBy: s.id }, at, o.by, `replaced by ${s.id}`);
   });
   let s2: ManualSetup = replaced.length ? event({ ...s, replaces: replaced }, at, o.by, `replaces ${replaced.join(", ")}`) : { ...s, replaces: [] };
-  if (kept.length) s2 = event(s2, at, "desk", `${kept.join(", ")} stay${kept.length === 1 ? "s" : ""} live: ${agent ? "the owner's, or armed while this one is only logged" : "armed while this one is only logged"}`);
+  if (kept.length) s2 = event(s2, at, "desk", `${kept.join(", ")} stay${kept.length === 1 ? "s" : ""} live: ${agent ? `the owner's, ${o.only ? "for another account, " : ""}or armed while this one is only logged` : "armed while this one is only logged"}`);
   return { items: [s2, ...rest], replaced };
 }
 
 /** Submit: add the setup and retire what it replaces, in one compare-and-set. */
-export async function submitSetup(kv: Kv, now: number, by: string, make: (taken: ReadonlySet<string>) => ManualSetup): Promise<ManualSetup> {
+export async function submitSetup(kv: Kv, now: number, by: string, make: (taken: ReadonlySet<string>) => ManualSetup, only?: string): Promise<ManualSetup> {
   return changeInbox(kv, now, (doc) => {
     const s = make(new Set(doc.items.map((x) => x.id)));
-    const r = supersede(doc.items, s, { now, by });
+    const r = supersede(doc.items, s, { now, by, only });
     return { doc: { ...doc, items: r.items }, out: r.items[0]! };
   });
 }

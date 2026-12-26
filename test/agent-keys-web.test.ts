@@ -51,7 +51,7 @@ describe("agent keys from the web app", () => {
     const { call } = setup();
     expect((await call("/api/agent-keys", basic, { json: { name: "trader", scopes: ["trade:read", "trade:execute"] } })).status).toBe(400);
     expect((await call("/api/agent-keys", basic, { json: { name: "x", scopes: ["journal:read", "trade:execute"], confirm_execute: true } })).status).toBe(400);
-    expect((await call("/api/agent-keys", basic, { json: { name: "trader", scopes: ["trade:read", "trade:execute"], confirm_execute: true } })).status).toBe(201);
+    expect((await call("/api/agent-keys", basic, { json: { name: "trader", scopes: ["trade:read", "trade:execute"], account: "paper", confirm_execute: true } })).status).toBe(201);
     expect((await call("/api/agent-keys", basic, { json: { name: "x", scopes: ["nope"] } })).status).toBe(400);
   });
 
