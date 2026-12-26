@@ -180,7 +180,8 @@ read fresh and against every other active account (the hedge and same-coin rules
 account whose read fails is named as not checked. Proposals queued by the scan's executor or the agent's old ladder
 before the engine took over are never sent: approving one answers "resubmit".
 
-The key is read only from the environment, sent only in the `X-API-Key` header to `api.propr.xyz` or
+Add or replace the key on the site's **Exchange keys** page (under Accounts): paste it, see which provider it is from and
+what it reaches, then save. A `PROPR_API_KEY` set on the host wins over a saved one. The key is read from the environment, sent only in the `X-API-Key` header to `api.propr.xyz` or
 `api.beta.propr.xyz`, and scrubbed from every message. What the engine did goes to the engine log (`engine:log`) and
 the signal queue.
 

@@ -27,11 +27,15 @@ const JOURNAL: Place[] = [
   { to: '/performance', label: 'Performance' },
   { to: '/goals', label: 'Goals' },
 ]
+const ACCOUNTS: Place[] = [
+  { to: '/accounts', label: 'Accounts' },
+  { to: '/exchange-keys', label: 'Exchange keys' },
+]
 const NAV: (Place & { pages?: Place[] })[] = [
   { to: '/trade', label: 'Trade' },
   { to: '/today', label: 'Today' },
   { to: '/journal', label: 'Journal', pages: JOURNAL },
-  { to: '/accounts', label: 'Accounts' },
+  { to: '/accounts', label: 'Accounts', pages: ACCOUNTS },
   { to: '/regime', label: 'Research', pages: RESEARCH },
   { to: '/keys', label: 'Agents' },
 ]

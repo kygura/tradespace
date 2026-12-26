@@ -127,6 +127,15 @@ export function storeSecrets(env: Env, values: Partial<Record<SecretName, string
   write(env, { ...(s.state === "open" ? s.raw : {}), ...values, ...(used.length ? { _usedLinks: used } : {}) });
 }
 
+/** Take one secret out of the file. The running server keeps the value it read at boot until it restarts. */
+export function removeSecret(env: Env, name: SecretName): void {
+  const s = stored(env);
+  if (s.state === "locked") throw new Error(`${secretsFile(env)}: ${LOCKED_HELP}`);
+  if (s.state !== "open") return;
+  const { [name]: _gone, ...rest } = s.raw;
+  write(env, rest);
+}
+
 export function storeSecret(env: Env, name: SecretName, value: string): void {
   storeSecrets(env, { [name]: value });
 }
