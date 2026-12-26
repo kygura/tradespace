@@ -15,7 +15,7 @@ const RUNS_KEY = "runs";
 const RUNS_KEPT = 20;
 const RESET = { min: 1_000, max: 1_000_000, default: 10_000 };
 
-const names = (v: unknown) => typeof v === "string" && ["paper", PAPER_ID, PAPER_ACCOUNT].includes(v.trim().toLowerCase());
+export const isPaperName = (v: unknown) => typeof v === "string" && ["paper", PAPER_ID, PAPER_ACCOUNT].includes(v.trim().toLowerCase());
 
 export function paperCtx(ctx: TradeCtx): TradeCtx & { venue: PaperVenue } {
   const kv = paperKv(ctx.kv, PAPER_ID);
@@ -40,9 +40,9 @@ export function paperCtx(ctx: TradeCtx): TradeCtx & { venue: PaperVenue } {
  * it is. Paper and real accounts do not share a call. */
 export async function onNamedAccount<T>(ctx: TradeCtx, args: Record<string, unknown>, run: (c: TradeCtx, a: Record<string, unknown>) => Promise<T>): Promise<T | (T & { paper: true })> {
   const list = Array.isArray(args.accounts) ? args.accounts : args.accounts == null ? [] : [args.accounts];
-  const paper = names(args.account) || list.some(names);
+  const paper = isPaperName(args.account) || list.some(isPaperName);
   if (!paper) return run(ctx, args);
-  if (list.some((x) => !names(x)) || (args.account != null && args.account !== "" && !names(args.account))) throw new InputError("the paper account runs on its own: send one call for paper and another for the real accounts");
+  if (list.some((x) => !isPaperName(x)) || (args.account != null && args.account !== "" && !isPaperName(args.account))) throw new InputError("the paper account runs on its own: send one call for paper and another for the real accounts");
   const out = await run(paperCtx(ctx), { ...args, ...(list.length ? { accounts: [PAPER_ID] } : {}), ...(args.account != null ? { account: PAPER_ID } : {}) });
   return { paper: true, ...out };
 }

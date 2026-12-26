@@ -11,7 +11,8 @@ import { LoginLimit } from "./login-limit.ts";
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { readDeskBalances } from "../desk/balances.ts";
 import { accountsSource, publicAccounts, withoutFigures, type AccountsRead } from "../desk/accounts.ts";
-import { KeyStore, SCOPES, auditKeyChange } from "../core/auth.ts";
+import { KeyStore, SCOPES, accountFor, auditKeyChange, checkAccount } from "../core/auth.ts";
+import { PAPER_ID } from "../paper/index.ts";
 import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
 import { computeRows, computeStats, gateCheck, type Draft, type GateStamp, type ProprLive, type Trade } from "./engine.ts";
 import { limitsNow, pendingLoosen, rulesText, saveLimits } from "./limits.ts";
@@ -631,19 +632,40 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     if (path === "/api/agent-keys" || path.startsWith("/api/agent-keys/")) {
       if (!owner(req)) return bad("Only your signed-in session can manage agent keys (set APP_PASSWORD).", 403);
       const keys = new KeyStore(journal.kv);
+      /** A key is tied only to an account the desk lists now, or to paper. */
+      const listed = async (account: string) => {
+        if (account === PAPER_ID) return;
+        const r = await deskAccounts();
+        const ids = [...r.accounts, ...(r.exitOnly ?? [])].map((a) => a.id);
+        if (!ids.includes(account)) throw new Error(ids.length || !r.error ? `account ${account} is not one the desk lists (${[...ids, "paper"].join(", ")})` : `the accounts can't be read now, so the key was not tied: ${r.error}`);
+      };
       if (method === "GET" && path === "/api/agent-keys") return json({ keys: (await keys.list()).reverse(), scopes: SCOPES });
       if (method === "POST" && path === "/api/agent-keys") {
-        const b = ((await req.json().catch(() => null)) ?? {}) as { name?: unknown; scopes?: unknown; confirm_execute?: unknown };
+        const b = ((await req.json().catch(() => null)) ?? {}) as { name?: unknown; scopes?: unknown; confirm_execute?: unknown; account?: unknown };
         const scopes = Array.isArray(b.scopes) ? b.scopes.map(String) : [];
         if (scopes.includes("trade:execute") && b.confirm_execute !== true) return bad("A key with trade:execute can place real orders: confirm it on the page first.");
         let made: Awaited<ReturnType<KeyStore["create"]>>;
         try {
-          made = await keys.create(String(b.name ?? ""), scopes);
+          const account = accountFor(scopes, b.account);
+          if (account) await listed(account);
+          made = await keys.create(String(b.name ?? ""), scopes, account);
         } catch (e) {
           return bad(e instanceof Error ? e.message : String(e));
         }
         await auditKeyChange(journal.kv, "web", "key_create", made.record);
         return json(made, 201);
+      }
+      const tie = /^\/api\/agent-keys\/([0-9a-f]{10})\/account$/.exec(path);
+      if (method === "POST" && tie) {
+        const b = ((await req.json().catch(() => null)) ?? {}) as { account?: unknown };
+        try {
+          const account = checkAccount(b.account);
+          await listed(account);
+          await auditKeyChange(journal.kv, "web", "key_account", await keys.tie(tie[1]!, account));
+        } catch (e) {
+          return bad(e instanceof Error ? e.message : String(e));
+        }
+        return json({ keys: (await keys.list()).reverse() });
       }
       const m = /^\/api\/agent-keys\/([0-9a-f]{10})\/revoke$/.exec(path);
       if (method === "POST" && m) {
