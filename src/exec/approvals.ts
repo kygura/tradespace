@@ -54,10 +54,22 @@ export type EngineProposal = ProposalBase & {
   origin?: { agent: string };
 };
 
-export type Proposal = ExecutorProposal | AgentProposal | EngineProposal;
+/** A change to what is already there, asked for on the screen: close, move the exits, cancel, or let a paused algo go on.
+ * Approval runs the agent API's own function for it, with that function's checks and the account's mode as they are then. */
+export type Change =
+  | { kind: "close"; positionId: string; percent: number }
+  | { kind: "exits"; positionId: string; stop?: number; takeProfit?: number }
+  | { kind: "cancel"; orderId: string }
+  | { kind: "resume"; algoId: string };
+export type ChangeProposal = ProposalBase & { source: "change"; change: Change; /** In words, for the page. */ text: string; label?: string };
+
+export type Proposal = ExecutorProposal | AgentProposal | EngineProposal | ChangeProposal;
 
 /** The setup an engine proposal is queued under when its intent names none. */
 export const ENGINE_SETUP = "engine";
+
+/** The setup an order from the screen's ticket is queued under. */
+export const SCREEN_SETUP = "ticket";
 
 /** The setup an agent ladder is queued under: one pending agent ladder per account, coin and side. */
 export const AGENT_SETUP = "agent_ladder";
@@ -98,6 +110,20 @@ export function addProposal(list: Proposal[], x: ProposalInput, now: number, id:
   const head = { id, created: iso(now), expires: iso(now + x.ttlMs), ...t, status: "pending" as const, decidedAt: null, reasons: [] };
   const item: Proposal = { ...head, source: "engine", intent: x.intent, sized: x.sized, ...(x.label ? { label: x.label } : {}), ...(x.origin ? { origin: x.origin } : {}) };
   const rest = open ? cur.map((p) => (p === open ? ({ ...p, status: "superseded", decidedAt: iso(now), reasons: [`replaced by a newer proposal (${id}) for the same trade with different numbers`] } as Proposal) : p)) : cur;
+  return { list: [item, ...rest].slice(0, PROPOSALS_KEPT), item, existing: false };
+}
+
+/** What a change acts on: one pending change of a kind per position, order or algo. */
+const changeOn = (c: Change) => `${c.kind}:${"positionId" in c ? c.positionId : "orderId" in c ? c.orderId : c.algoId}`;
+
+/** Adds a pending change. The same one already pending is that one; another for the same thing replaces it. */
+export function addChange(list: Proposal[], x: Pick<ChangeProposal, "accountId" | "coin" | "side" | "change" | "text" | "label">, now: number, id: string): { list: Proposal[]; item: Proposal; existing: boolean } {
+  const cur = withExpiry(list, now);
+  const setup = changeOn(x.change);
+  const open = cur.find((p) => p.status === "pending" && p.source === "change" && p.accountId === x.accountId && p.setup === setup) as ChangeProposal | undefined;
+  if (open && JSON.stringify(open.change) === JSON.stringify(x.change)) return { list: cur, item: open, existing: true };
+  const item: Proposal = { ...x, id, created: iso(now), expires: iso(now + PROPOSAL_MAX_MS), setup, status: "pending", decidedAt: null, reasons: [], source: "change" };
+  const rest = open ? cur.map((p) => (p === open ? ({ ...p, status: "superseded", decidedAt: iso(now), reasons: [`replaced by a newer proposal (${id})`] } as Proposal) : p)) : cur;
   return { list: [item, ...rest].slice(0, PROPOSALS_KEPT), item, existing: false };
 }
 

@@ -34,6 +34,8 @@ export interface ApproveDeps {
   entryLock?: LeaseOpts;
   /** The live mid for a coin (Hyperliquid), when it can be read: the intent's market view is refreshed with it. */
   mid?: (coin: string) => Promise<number | null>;
+  /** The live book, for a market order that names the most slippage it may have. */
+  book?: (coin: string) => Promise<Book>;
 }
 
 export type Approval = Pick<Proposal, "status" | "reasons" | "result"> & {
@@ -63,6 +65,21 @@ export const queueManualSend =
     await appendItems(kv, [deskItem({ id: `engine-ticket-${t.id}`, kind: "manual_order", severity: "high", coin, at, text: `${text.title}\n${text.body}`, detail: { ticket: t, engine: true } })], at);
     return { status: "sent", detail: `${t.id}: ${text.title} (alert queued; not recorded in the desk ledger)` };
   };
+
+type Book = { bids: Array<{ px: number; sz: number }>; asks: Array<{ px: number; sz: number }> };
+/** What taking `qty` now costs against the best price, %; null when the book shown can't fill it. */
+export function slipOf(b: Book, side: "long" | "short", qty: number): number | null {
+  const rows = side === "long" ? b.asks : b.bids;
+  let left = qty;
+  let paid = 0;
+  for (const l of rows) {
+    const got = Math.min(left, l.sz);
+    paid += got * l.px;
+    left -= got;
+    if (left <= qty * 1e-9) return (Math.abs(paid / qty - rows[0]!.px) / rows[0]!.px) * 100;
+  }
+  return null;
+}
 
 /** The owner's go-ahead for one proposal. It holds the entry lock for the whole run (src/engine/entrylock.ts) and decides again
  * inside the account's lock before anything is sent (the figures it was read on may be used by then). */
@@ -97,6 +114,12 @@ async function approveInner(p: EngineProposal, deps: ApproveDeps, held: Held): P
   // The owner's approval is the go-ahead for a live send, so it is checked as one.
   const d = evaluate(intent, { ...r.snapshot, mode: "auto" }, r.profile, now, peers);
   if (!d.accepted) return refused([`checks now failing: ${d.failed.map((c) => c.name).join(", ") || "none named"}`, ...d.reasons, ...note]);
+
+  if (intent.maxSlipPct != null) {
+    const slip = await deps.book?.(p.coin).then((b) => slipOf(b, p.side, d.qty), () => null);
+    if (slip == null) return { ...refused([`the order book for ${p.coin} can't be read, or is too small for this size: nothing sent, the proposal stays pending`]), retryable: true };
+    if (slip > intent.maxSlipPct) return { ...refused([`it would slip ${slip.toFixed(3)}% now, over the ${intent.maxSlipPct}% it was given: nothing sent, the proposal stays pending`]), retryable: true };
+  }
 
   const redecide = redecider({ state: deps.state, kv: deps.kv, now: clock }, { accountId: p.accountId, intent: async () => fresh(), mode: () => "auto" });
   const ex = await executeDecision(d, { env: deps.env, kv: deps.kv, now: () => now, intent, account: r.account, client: deps.client, manual: deps.manual, staleSnapshotAgeMs: r.staleSnapshotAgeMs, approved: true, redecide, held, ...(p.origin ? { origin: p.origin } : {}) });

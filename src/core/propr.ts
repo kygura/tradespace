@@ -60,6 +60,8 @@ export type TradeCtx = {
   accounts?: () => Promise<AccountsRead>;
   /** The paper account's own context (src/paper/index.ts): nothing in it reaches Propr, the desk or the journal. */
   paper?: true;
+  /** A press on the desk's own screen (src/orders/screen.ts): whatever the account's mode, an entry stops at a proposal. */
+  screen?: { /** The most slippage a market order may have when it is approved, %. */ maxSlipPct?: number };
 };
 
 /** A refusal the caller can fix (409 over REST): kill switch, session end, missing key... */
