@@ -29,7 +29,7 @@ export function ExchangeKeys() {
   return (
     <PageContainer title="Exchange keys" className="py-3 flex flex-col gap-3 max-w-[880px]">
       <p className="m-0 text-base text-text-secondary">
-        Exchange keys let Tradespace reach your trading accounts. They are not <Link to="/keys" className="underline">agent keys</Link>, which let an agent reach Tradespace.
+        Exchange keys let Tradespace reach your trading accounts. They are not <Link to="/agents" className="underline">agent keys</Link>, which let an agent reach Tradespace.
       </p>
       {done && <Notice>{done}</Notice>}
       {error && <ErrorBlock message={error} onRetry={load} />}
