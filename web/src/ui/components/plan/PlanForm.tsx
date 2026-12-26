@@ -1,13 +1,14 @@
-// The plan form: the only way an entry reaches the journal. Coin, side, a ladder of price and size, a stop and a
-// target; the numbers below come from the same maths the server checks with (src/journal/plan-math.ts), then from
+// The ticket on Trade: the only way an entry reaches the journal. Side, one price or a ladder of them, a stop and a
+// target, for the coin on the chart. What is typed is kept per coin in this browser and drawn on the chart. The numbers below come from the same maths the server checks with (src/journal/plan-math.ts), then from
 // the server's own check. Placing logs a journal trade; nothing here talks to an exchange.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Tag, Button, Panel, PanelBody, PanelHeader, StatCell } from '..'
+import { Tag, Button, Panel, PanelBody } from '..'
 import { ApiError, api, errText, plans } from '../../../lib/api'
 import { usePress } from '../../../lib/press'
 import { useDesk } from '../../../lib/desk'
-import { prefersReducedMotion } from '../../../lib/ease'
-import { fmt, parseNum, px, usd } from '../../../lib/num'
+import type { PriceLevel } from '../../../lib/chart-levels'
+import { readDraft, saveDraft } from '../../../lib/saved'
+import { fmt, parseNum, pct, px, usd } from '../../../lib/num'
 import { lockFor, sizeLadderToRisk, timeLeft } from '../../../lib/position'
 import { planResearchView } from '../../../lib/research'
 import type { AcctId, DeskState, GateResponse, PlanBody, PlanChecks, PlanMath, Side } from '../../../lib/types'
@@ -18,9 +19,9 @@ import { cleanLadder, planMath, stopValid } from '../../../../../src/journal/pla
 export const FIRM: Record<AcctId, string> = { breakout: 'Breakout', propr: 'Propr' }
 
 type RungF = { price: string; size: string }
-type Form = { account: AcctId; pair: string; side: Side; ladder: RungF[]; stop: string; target: string; note: string }
+type Form = { side: Side; ladder: RungF[]; stop: string; target: string; note: string }
 const EMPTY_RUNG: RungF = { price: '', size: '' }
-const BLANK: Form = { account: 'propr', pair: '', side: 'long', ladder: [EMPTY_RUNG], stop: '', target: '', note: '' }
+const BLANK: Form = { side: 'long', ladder: [EMPTY_RUNG], stop: '', target: '', note: '' }
 
 const str = (v: unknown) => (v == null || v === '' || (typeof v === 'number' && !Number.isFinite(v)) ? '' : String(v))
 const num = (s: string): number | null => {
@@ -34,10 +35,16 @@ const sizeStr = (x: number) => {
   return String(Number((Math.floor(x / step) * step).toPrecision(4)))
 }
 
-export function bodyOf(f: Form): PlanBody {
+const isForm = (v: unknown): v is Form => {
+  const f = v as Form | null
+  return typeof f === 'object' && f != null && (f.side === 'long' || f.side === 'short') && [f.stop, f.target, f.note].every((x) => typeof x === 'string') && Array.isArray(f.ladder) && f.ladder.length > 0 && f.ladder.every((r) => typeof r?.price === 'string' && typeof r.size === 'string')
+}
+const isBlank = (f: Form) => !f.stop && !f.target && !f.note && f.ladder.every((r) => !r.price && !r.size)
+
+function bodyOf(f: Form, account: AcctId, pair: string): PlanBody {
   return {
-    account: f.account,
-    pair: f.pair.trim().toUpperCase(),
+    account,
+    pair: pair.toUpperCase(),
     side: f.side,
     ladder: cleanLadder(f.ladder.map((r) => ({ price: num(r.price), size: num(r.size) }))),
     stop: num(f.stop),
@@ -72,21 +79,28 @@ export function withShares(server: PlanMath, local?: PlanMath | null): PlanMath 
 
 const share = (x: number | null) => (x == null ? '—' : x === Infinity ? 'all of it' : `${fmt(x, 0)}%`)
 
-/** The plan's numbers as a row of quiet stat cells. */
-export function PlanNumbers({ m, pair }: { m: PlanMath; pair: string }) {
+const BLANK_NUMBERS: [string, string][] = ['Loss at the stop', 'Reward to risk', 'Order value', 'Size', 'Average entry', 'Of today’s room', 'Of the room to the floor'].map((k) => [k, '—'])
+
+/** The plan's numbers, name on the left and figure on the right. */
+export function PlanNumbers({ m, pair }: { m: PlanMath | null; pair: string }) {
+  const rows: [string, string][] = !m ? BLANK_NUMBERS : [
+    ['Loss at the stop', m.lossUsd != null ? `${usd(m.lossUsd)} · ${fmt(m.lossPct)}%` : '—'],
+    ['Reward to risk', m.rrFull == null ? '—' : `${fmt(m.rrFull)}${m.rrTop != null && m.rrTop !== m.rrFull ? ` · first only ${fmt(m.rrTop)}` : ''}`],
+    ['Order value', usd(m.notional)],
+    ['Size', `${fmt(m.totalSize, 6)} ${pair}`],
+    ['Average entry', px(m.avgEntry)],
+    ['Of today’s room', share(m.dayUsedPct)],
+    ['Of the room to the floor', share(m.ddUsedPct)],
+  ]
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-      <StatCell label="Total size">
-        {fmt(m.totalSize, 6)} {pair}
-      </StatCell>
-      <StatCell label="Notional, all filled">{usd(m.notional)}</StatCell>
-      <StatCell label="Average entry, all filled">{px(m.avgEntry)}</StatCell>
-      <StatCell label="Loss at the stop">{m.lossUsd != null ? `${usd(m.lossUsd)} · ${fmt(m.lossPct)}%` : '—'}</StatCell>
-      <StatCell label="R:R, all filled">{fmt(m.rrFull)}</StatCell>
-      <StatCell label={`R:R, top rung only (${px(m.top.price)})`}>{fmt(m.rrTop)}</StatCell>
-      <StatCell label="Of today’s loss room">{share(m.dayUsedPct)}</StatCell>
-      <StatCell label="Of max drawdown">{share(m.ddUsedPct)}</StatCell>
-    </div>
+    <dl className="kv text-sm tabular">
+      {rows.map(([k, v]) => (
+        <div key={k}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
+    </dl>
   )
 }
 
@@ -109,9 +123,44 @@ async function shrink(file: File): Promise<File> {
   return blob ? new File([blob], 'shot.' + (blob.type === 'image/png' ? 'png' : 'jpg'), { type: blob.type }) : file
 }
 
-export function PlanForm({ state, now }: { state: DeskState; now: number }) {
-  const { setState, refresh, refreshCount, handoff, researchPlan } = useDesk()
-  const [f, setF] = useState<Form>(BLANK)
+/** The handoff already in the ticket, so coming back to Trade doesn't fill it again. */
+let handledHandoff = 0
+
+export function PlanForm({
+  state,
+  now,
+  coin,
+  mark,
+  onCoin,
+  onLines,
+  onClose,
+  open,
+}: {
+  state: DeskState
+  now: number
+  coin: string
+  /** The coin's price, for the Mark button and the distances beside the fields. */
+  mark: number | null
+  /** A line or a screenshot named another coin. */
+  onCoin: (coin: string) => void
+  /** What is typed so far, to draw on the chart. */
+  onLines: (lines: PriceLevel[]) => void
+  onClose: () => void
+  /** On a phone the ticket is a screen of its own, and this says it is up. */
+  open: boolean
+}) {
+  const { setState, refresh, refreshCount, handoff, researchPlan, account, setAccount } = useDesk()
+  const [f, setFRaw] = useState<Form>(() => readDraft(coin, isForm)?.data ?? BLANK)
+  const coinRef = useRef(coin)
+  coinRef.current = coin
+  const accountRef = useRef(account)
+  accountRef.current = account
+  const setF = useCallback((next: Form, forCoin = coinRef.current) => {
+    setFRaw(next)
+    saveDraft(forCoin, isBlank(next) ? null : next)
+  }, [])
+  /** The rungs put away while the ticket is on Limit. */
+  const away = useRef<RungF[]>([])
   const [line, setLine] = useState('')
   const [source, setSource] = useState<'manual' | 'screenshot'>('manual')
   const [checks, setChecks] = useState<PlanChecks | null>(null)
@@ -134,7 +183,7 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
   const fRef = useRef(f)
   fRef.current = f
   const fileRef = useRef<HTMLInputElement>(null)
-  const panelRef = useRef<HTMLDivElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
 
   useEffect(
     () => () => {
@@ -146,7 +195,7 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
 
   const runCheck = useCallback(async (next: Form) => {
     const n = ++seq.current
-    const b = bodyOf(next)
+    const b = bodyOf(next, accountRef.current, coinRef.current)
     if (!b.pair || !b.ladder.length) {
       setChecks(null)
       setCheckErr(null)
@@ -185,32 +234,68 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
 
   // The journal changed (a refresh, a close, a sync): re-check the plan on screen against it.
   useEffect(() => {
-    if (bodyOf(fRef.current).ladder.length) void runCheck(fRef.current)
+    if (bodyOf(fRef.current, account, coin).ladder.length) void runCheck(fRef.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshCount, state.rows.length])
+  }, [refreshCount, state.rows.length, account])
 
-  // "Write a plan" from Today: the idea's ladder, stop and target go into the form.
-  const handled = useRef(0)
+  // Another coin on the chart: its own draft, or an empty ticket.
+  const shownCoin = useRef(coin)
   useEffect(() => {
-    if (!handoff || handoff.n === handled.current) return
-    handled.current = handoff.n
+    if (shownCoin.current === coin) return
+    shownCoin.current = coin
+    const next = readDraft(coin, isForm)?.data ?? { ...BLANK, side: fRef.current.side }
+    away.current = []
+    setLine('')
+    setSource('manual')
+    setShot(null)
+    setArmed(false)
+    press.clear()
+    setFRaw(next)
+    seq.current++
+    setChecks(null)
+    void runCheck(next)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [coin, runCheck])
+
+  // "Write a plan" from another page: the idea's ladder, stop and target go into the ticket.
+  useEffect(() => {
+    if (!handoff || handoff.n === handledHandoff || handoff.pair.toUpperCase() !== coin.toUpperCase()) return
+    handledHandoff = handoff.n
     const next: Form = {
-      account: handoff.account,
-      pair: handoff.pair,
       side: handoff.side,
       ladder: handoff.ladder.length ? handoff.ladder.map((r) => ({ price: str(r.price), size: r.size != null ? sizeStr(r.size) : '' })) : [EMPTY_RUNG],
       stop: str(handoff.stop),
       target: str(handoff.target),
       note: handoff.note ?? '',
     }
+    setAccount(handoff.account)
+    accountRef.current = handoff.account
     setLine('')
     setSource('manual')
     setShot(null)
     press.clear()
     setF(next)
     void runCheck(next)
-    panelRef.current?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' })
-  }, [handoff, runCheck])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handoff, coin, runCheck])
+
+  // A line or a screenshot can name another coin and account: the ticket follows it.
+  const take = (next: Form, pair: string, acct: unknown) => {
+    if (acct === 'breakout' || acct === 'propr') {
+      setAccount(acct)
+      accountRef.current = acct
+    }
+    const to = pair.trim().toUpperCase()
+    if (to && to !== coinRef.current.toUpperCase()) {
+      saveDraft(to, next)
+      onCoin(to)
+    } else {
+      setF(next)
+      schedule(next)
+    }
+  }
+  const takeRef = useRef(take)
+  takeRef.current = take
 
   // The one-line parser fills a single-rung plan; the size stays as it was.
   const onLine = (v: string) => {
@@ -225,16 +310,13 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
         const prev = fRef.current
         const next: Form = {
           ...prev,
-          account: d.account === 'breakout' || d.account === 'propr' ? d.account : prev.account,
-          pair: str(d.pair) || prev.pair,
           side: d.side === 'long' || d.side === 'short' ? d.side : prev.side,
           ladder: [{ price: str(d.entry), size: prev.ladder[0]?.size ?? '' }],
           stop: str(d.stop),
           target: str(d.target),
         }
-        setF(next)
         setSource('manual')
-        schedule(next)
+        takeRef.current(next, str(d.pair), d.account)
       } catch {
         // The fields stay as they are.
         setLineLost(true)
@@ -253,14 +335,12 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
         const prev = fRef.current
         const next: Form = {
           ...prev,
-          account: x.firm === 'breakout' || x.firm === 'propr' ? x.firm : prev.account,
-          pair: str(x.pair) || prev.pair,
           side: x.side === 'long' || x.side === 'short' ? x.side : prev.side,
           ladder: [{ price: str(x.entry), size: prev.ladder[0]?.size ?? '' }],
           stop: str(x.stop),
           target: str(x.target),
         }
-        setF(next)
+        takeRef.current(next, str(x.pair), x.firm)
         setLine('')
         setSource('screenshot')
         const missing = ['entry', 'stop', 'target'].filter((k) => x[k] == null)
@@ -271,12 +351,11 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
             (x.status === 'closed' ? ' It looks closed: record it, then close it with its exit.' : '') +
             (typeof x.notes === 'string' && x.notes ? ' ' + x.notes : ''),
         })
-        void runCheck(next)
       } catch (e) {
         setShot({ text: `Couldn’t read the screenshot: ${errText(e)}. Type the fields instead.`, error: true })
       }
     },
-    [runCheck],
+    [],
   )
 
   useEffect(() => {
@@ -289,8 +368,8 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
     return () => document.removeEventListener('paste', onPaste)
   }, [state.vision, readShot])
 
-  const body = useMemo(() => bodyOf(f), [f])
-  const ctx = mathCtx(state, f.account)
+  const body = useMemo(() => bodyOf(f, account, coin), [f, account, coin])
+  const ctx = mathCtx(state, account)
   const local = useMemo(() => planMath(body, ctx), [body, ctx.account, ctx.dayRoomUsd, ctx.ddRoomUsd]) // eslint-disable-line react-hooks/exhaustive-deps
   const m = !checking && checks?.math ? withShares(checks.math, local) : local
   const hasRung = body.ladder.length > 0
@@ -302,16 +381,18 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
   const canPlace = canSave && hasStop && !checking && !!checks?.ok && !checkErr && !lock
   const setLev = checks?.gate?.per[body.account]?.setLev
 
-  const resized = sizeLadderToRisk(
+  const resizedTo = (pctOfAccount: number) => sizeLadderToRisk(
     body.side,
     f.ladder.flatMap((r) => {
       const price = num(r.price)
       return price != null && price > 0 ? [{ price, size: num(r.size) }] : []
     }),
     body.stop,
-    (riskPct / 100) * ctx.account,
+    (pctOfAccount / 100) * ctx.account,
   )
-  const sizeToRisk = () => {
+  const canSize = resizedTo(riskPct) != null
+  const sizeToRisk = (pctOfAccount: number) => {
+    const resized = resizedTo(pctOfAccount)
     if (!resized) return
     let k = 0
     update({ ladder: f.ladder.map((r) => (num(r.price) != null && (num(r.price) as number) > 0 ? { ...r, size: sizeStr(resized[k++] ?? 0) } : r)) })
@@ -320,7 +401,8 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
   const reset = () => {
     seq.current++
     if (timer.current) clearTimeout(timer.current)
-    setF((prev) => ({ ...BLANK, account: prev.account, side: prev.side }))
+    setF({ ...BLANK, side: fRef.current.side })
+    away.current = []
     setLine('')
     setSource('manual')
     setShot(null)
@@ -381,128 +463,122 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
   }
 
   const blocks = checks?.blocks ?? []
-  const hint = !body.pair
-    ? 'Write the coin and at least one rung to see the plan’s numbers.'
-    : !hasRung
-      ? 'Add a rung: a price and a size in coin units.'
-      : !hasStop
-        ? `Add a stop on the losing side of every rung. A plan can’t be placed without one.`
-        : null
+  const hint = !hasRung
+    ? 'Set a price and a size to see what the plan risks.'
+    : !hasStop
+      ? `Add a stop ${body.side === 'long' ? 'below' : 'above'} every entry. A plan can’t be placed without one.`
+      : null
+
+  // What is typed, on the chart.
+  const typed = useMemo<PriceLevel[]>(
+    () => [
+      ...f.ladder.flatMap((r) => (num(r.price) ? [{ price: num(r.price)!, label: 'Entry · your ticket', kind: 'entry' as const }] : [])),
+      ...(num(f.stop) ? [{ price: num(f.stop)!, label: 'Stop · your ticket', kind: 'stop' as const }] : []),
+      ...(num(f.target) ? [{ price: num(f.target)!, label: 'Target · your ticket', kind: 'target' as const }] : []),
+    ],
+    [f.ladder, f.stop, f.target],
+  )
+  useEffect(() => onLines(typed), [typed, onLines])
+
+  // On a phone the ticket covers the page: the keyboard starts at its close button, and Escape closes it.
+  useEffect(() => {
+    if (!open) return
+    closeRef.current?.focus()
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+
+  const ladder = f.ladder.length > 1
+  const toLimit = () => {
+    if (!ladder) return
+    away.current = f.ladder.slice(1)
+    update({ ladder: f.ladder.slice(0, 1) })
+  }
+  const toLadder = () => {
+    if (ladder) return
+    update({ ladder: [...f.ladder, ...(away.current.length ? away.current : [EMPTY_RUNG])] })
+  }
+  const far = (v: string) => {
+    const n = num(v)
+    return n && mark ? pct((n / mark - 1) * 100, 1) : null
+  }
 
   return (
-    <Panel>
-      <div ref={panelRef} style={{ scrollMarginTop: 'calc(var(--topbar-h) + 8px)' }} />
-      <PanelHeader title="Write a plan">
-        <span className="text-xs text-text-secondary">Per-trade cap {fmt(riskPct)}% of the account</span>
-      </PanelHeader>
-      <PanelBody className="p-[var(--panel-pad)] flex flex-col gap-3">
-        <label className="field">
-          <span className="label">Fill from one line</span>
-          <input
-            aria-describedby="line-hint"
-            value={line}
-            onChange={(e) => onLine(e.target.value)}
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="propr eth long 1850 sl 1810 tp 1940"
-          />
-          <span id="line-hint" role="status" className="text-sm text-text-muted">
-            {lineLost ? 'That line couldn’t be read, so nothing below changed. Fill in the fields instead.' : 'Fills one rung, the stop and the target. Spanish numbers are fine: 91.200 is 91200. The size stays yours to set.'}
-          </span>
-        </label>
-
-        <div className="field-grid">
-          <label className="field">
-            <span className="label">Account</span>
-            <select value={f.account} onChange={(e) => update({ account: e.target.value as AcctId })}>
-              <option value="propr">Propr</option>
-              <option value="breakout">Breakout</option>
-            </select>
-          </label>
-          <label className="field">
-            <span className="label">Coin</span>
-            <input value={f.pair} onChange={(e) => update({ pair: e.target.value })} autoComplete="off" placeholder="BTC" />
-          </label>
-          <label className="field">
-            <span className="label">Side</span>
-            <select value={f.side} onChange={(e) => update({ side: e.target.value as Side })}>
-              <option value="long">Long</option>
-              <option value="short">Short</option>
-            </select>
-          </label>
-          <label className="field">
-            <span className="label">Stop</span>
-            <input value={f.stop} onChange={(e) => update({ stop: e.target.value })} inputMode="decimal" />
-          </label>
-          <label className="field">
-            <span className="label">Target</span>
-            <input value={f.target} onChange={(e) => update({ target: e.target.value })} inputMode="decimal" />
-          </label>
+    <Panel className="trade-ticket" open={open} label="Ticket">
+      <div className="tabs items-center">
+        <button type="button" aria-pressed={!ladder} onClick={toLimit}>
+          Limit
+        </button>
+        <button type="button" aria-pressed={ladder} onClick={toLadder}>
+          Ladder
+        </button>
+        <span className="ml-auto pr-2 text-sm font-semibold">{coin}</span>
+        <button ref={closeRef} type="button" className="ticket-close" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      <PanelBody className="p-[var(--panel-pad)] flex flex-col gap-2 overflow-y-auto">
+        <div role="group" aria-label="Side" className="sides">
+          <button type="button" data-tone="green" aria-pressed={f.side === 'long'} onClick={() => update({ side: 'long' })}>
+            Long
+          </button>
+          <button type="button" data-tone="red" aria-pressed={f.side === 'short'} onClick={() => update({ side: 'short' })}>
+            Short
+          </button>
         </div>
 
-        <fieldset className="m-0 p-0 border-0 flex flex-col gap-2">
-          <legend className="label mb-1">Ladder: entry price and size per rung</legend>
-          {f.ladder.map((r, i) => (
-            <div key={i} className="flex flex-wrap items-end gap-2">
-              <label className="field" style={{ width: 150 }}>
-                <span className="label">Rung {i + 1} price</span>
-                <input value={r.price} onChange={(e) => setRung(i, { price: e.target.value })} inputMode="decimal" />
-              </label>
-              <label className="field" style={{ width: 150 }}>
-                <span className="label">Size{body.pair ? `, ${body.pair}` : ', coin units'}</span>
-                <input value={r.size} onChange={(e) => setRung(i, { size: e.target.value })} inputMode="decimal" />
-              </label>
-              <Button tier="plain" disabled={f.ladder.length < 2} onClick={() => update({ ladder: f.ladder.filter((_, k) => k !== i) })} aria-label={`Remove rung ${i + 1}`}>
-                Remove
+        {f.ladder.map((r, i) => (
+          <div key={i} className={ladder ? 'rung' : 'flex flex-col gap-2'}>
+            <label className="field-in">
+              <span>{ladder ? `${i + 1}. Price` : 'Price'}</span>
+              <input value={r.price} onChange={(e) => setRung(i, { price: e.target.value })} inputMode="decimal" autoComplete="off" placeholder={mark ? px(mark) : ''} />
+              {!ladder && mark != null && (
+                <button type="button" className="field-btn" onClick={() => setRung(i, { price: String(mark) })}>
+                  Mark
+                </button>
+              )}
+            </label>
+            <label className="field-in">
+              <span>{ladder ? 'Size' : `Size, ${coin}`}</span>
+              <input value={r.size} onChange={(e) => setRung(i, { size: e.target.value })} inputMode="decimal" autoComplete="off" placeholder="0" />
+            </label>
+            {ladder && (
+              <Button tier="quiet" onClick={() => update({ ladder: f.ladder.filter((_, k) => k !== i) })} aria-label={`Remove entry ${i + 1}`}>
+                <span aria-hidden="true">✕</span>
               </Button>
-            </div>
-          ))}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button tier="plain" disabled={f.ladder.length >= 10} onClick={() => update({ ladder: [...f.ladder, EMPTY_RUNG] })}>
-              Add a rung
-            </Button>
-            <Button tier="plain" disabled={!resized} onClick={sizeToRisk} title="Scales the sizes, keeping their proportions, so the stop loses the per-trade cap at full fill.">
-              Size to {fmt(riskPct)}% risk
-            </Button>
+            )}
           </div>
-        </fieldset>
+        ))}
+        {ladder && (
+          <Button disabled={f.ladder.length >= 10} onClick={() => update({ ladder: [...f.ladder, EMPTY_RUNG] })}>
+            Add an entry
+          </Button>
+        )}
 
-        <label className="field">
-          <span className="label">Note: why this plan</span>
-          <input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} maxLength={500} autoComplete="off" />
+        <label className="field-in">
+          <span>Stop</span>
+          <input value={f.stop} onChange={(e) => update({ stop: e.target.value })} inputMode="decimal" autoComplete="off" placeholder="Required" />
+          {far(f.stop) && <i className="field-far">{far(f.stop)}</i>}
+        </label>
+        <label className="field-in">
+          <span>Target</span>
+          <input value={f.target} onChange={(e) => update({ target: e.target.value })} inputMode="decimal" autoComplete="off" placeholder="Optional" />
+          {far(f.target) && <i className="field-far">{far(f.target)}</i>}
         </label>
 
-        {state.vision && (
-          <div
-            className={`drop text-base ${over ? 'drop--over' : ''}`}
-            onDragOver={(e) => {
-              e.preventDefault()
-              setOver(true)
-            }}
-            onDragLeave={() => setOver(false)}
-            onDrop={(e) => {
-              e.preventDefault()
-              setOver(false)
-              void readShot(e.dataTransfer.files[0])
-            }}
-          >
-            Fill from a screenshot of the position: drop it here, paste it, or{' '}
-            <button type="button" className="link-btn" onClick={() => fileRef.current?.click()}>
-              pick a file
-            </button>
-            .
-            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={(e) => (void readShot(e.target.files?.[0]), (e.target.value = ''))} />
-          </div>
-        )}
-        {shot && (
-          <p role={shot.error ? 'alert' : 'status'} className={`m-0 text-sm ${shot.error ? 'text-red-text' : 'text-text-muted'}`}>
-            {shot.text}
-          </p>
-        )}
+        <div role="group" aria-label="Size by risk" className="flex items-center gap-1">
+          <span className="label mr-auto">Risk</span>
+          {[0.25, 0.5, 0.75, 1].map((k) => (
+            <Button key={k} disabled={!canSize} className="!px-2" onClick={() => sizeToRisk(k * riskPct)} title={canSize ? 'Sizes the entries, keeping their proportions, so the stop loses this much of the account.' : 'Set a price and a stop first.'}>
+              {fmt(k * riskPct)}%
+            </Button>
+          ))}
+        </div>
 
-        <div className="flex flex-col gap-3 border-t border-border-subtle pt-3" role="status" aria-live="polite">
-          {m ? <PlanNumbers m={m} pair={body.pair || 'coin'} /> : <p className="m-0 text-sm text-text-secondary">{hint}</p>}
-          {m && hint && <p className="m-0 text-sm text-text-secondary">{hint}</p>}
+        <div className="flex flex-col gap-2 border-t border-border-subtle pt-2" role="status" aria-live="polite">
+          <PlanNumbers m={m} pair={coin} />
+          {hint && <p className="m-0 text-sm text-text-secondary">{hint}</p>}
           <ThesisFitLine state={state} pair={body.pair} side={body.side} server={checking ? null : checks?.thesis} now={now} />
           {lock && (
             <p className="m-0 text-sm text-text-primary">
@@ -511,50 +587,94 @@ export function PlanForm({ state, now }: { state: DeskState; now: number }) {
             </p>
           )}
           {checkErr && <p className="m-0 text-sm text-text-secondary">{checkErr}</p>}
-          {checks && !checking && (
-            <>
-              {checks.ok ? (
-                <p className="m-0 text-sm text-text-primary">
-                  <Tag tone="gray">Within the limits</Tag> The plan passes every check{setLev && body.account === 'propr' ? `. Set Propr to ${fmt(setLev, 1)}x.` : '.'}
-                </p>
-              ) : (
-                <div className="flex flex-col gap-1">
-                  <span className="text-sm text-text-secondary">Not placeable as written:</span>
-                  <ul className="m-0 pl-5 list-disc text-sm text-text-primary">
-                    {blocks.map((b) => (
-                      <li key={b}>{b}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </>
-          )}
-          {checking && hasRung && !!body.pair && <p className="m-0 text-xs text-text-secondary">Checking the plan…</p>}
+          {checking && hasRung ? (
+            <p className="m-0 text-sm text-text-secondary">Checking the plan…</p>
+          ) : checks?.ok ? (
+            <p className="m-0 text-sm text-text-muted">
+              <Tag>Within the limits</Tag>
+              {setLev && account === 'propr' ? ` Set Propr to ${fmt(setLev, 1)}x.` : ''}
+            </p>
+          ) : checks && !hint ? (
+            <ul className="m-0 pl-4 list-disc text-sm text-text-primary" aria-label="Not placeable as written">
+              {blocks.map((b) => (
+                <li key={b}>{b}</li>
+              ))}
+            </ul>
+          ) : null}
         </div>
         {saved && <SavedPlanResearch saved={saved} state={state} />}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button tier="primary" disabled={!canPlace} onClick={() => save('place')}>
-            {busy && doing === 'place' ? 'Placing…' : 'Place plan'}
+        <label className="field-in">
+          <span>Why</span>
+          <input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} maxLength={500} autoComplete="off" placeholder="A note for the journal" />
+        </label>
+
+        <Button tier="primary" className="w-full" disabled={!canPlace} onClick={() => save('place')}>
+          {busy && doing === 'place' ? 'Placing…' : 'Place plan'}
+        </Button>
+        <div className="flex flex-wrap gap-2 [&>*]:flex-1 [&>*]:whitespace-nowrap">
+          <Button disabled={!canSave} onClick={() => save('draft')}>
+            {busy && doing === 'draft' ? 'Saving…' : 'Save draft'}
           </Button>
-          <Button tier="plain" disabled={!canSave} onClick={() => save('draft')}>
-            {busy && doing === 'draft' ? 'Saving…' : 'Save plan'}
-          </Button>
-          <Button tier="plain" disabled={!canPlace} onClick={() => save('filled')} title="Places the plan and logs it as open: it has already filled.">
+          <Button disabled={!canPlace} onClick={() => save('filled')} title="Places the plan and logs it as open: it has already filled.">
             {busy && doing === 'filled' ? 'Saving…' : 'Already filled'}
           </Button>
-          {checks && !checks.ok && !checking && hasStop && !lock && (
-            <Button tier="plain" disabled={busy} onClick={() => (armed ? recordEntered() : setArmed(true))}>
-              {busy && doing === 'record' ? 'Recording…' : armed ? 'Tap again to record it: a record, not an order' : 'I already entered it'}
+        </div>
+        {checks && !checks.ok && !checking && hasStop && !lock && (
+            <Button className="w-full" disabled={busy} onClick={() => (armed ? recordEntered() : setArmed(true))}>
+              {busy && doing === 'record' ? 'Recording…' : armed ? 'Press again to record it. It’s a record, not an order.' : 'I already entered it'}
             </Button>
           )}
-        </div>
         <p role="status" className={`m-0 text-sm empty:hidden ${press.state.phase === 'failed' ? 'text-red-text' : 'text-text-muted'}`}>
           {press.state.message}
         </p>
-        <p className="m-0 text-xs text-text-secondary">
-          Every plan is saved to the journal, placed or not. Placing logs it as a planned trade; no order is placed, changed or cancelled from this page.
-        </p>
+        <p className="m-0 text-xs text-text-secondary">Placing logs the plan in your journal. It sends no order.</p>
+
+        <details className="fill-from">
+          <summary>Fill from a line{state.vision ? ' or a screenshot' : ''}</summary>
+          <div className="flex flex-col gap-2 pt-2">
+            <input
+              aria-label="Fill from one line"
+              aria-describedby="line-hint"
+              value={line}
+              onChange={(e) => onLine(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="propr eth long 1850 sl 1810 tp 1940"
+              className="w-full"
+            />
+            <span id="line-hint" role="status" className="text-xs text-text-secondary">
+              {lineLost ? 'That line couldn’t be read, so nothing changed.' : 'Fills the price, the stop and the target. 91.200 is read as 91200.'}
+            </span>
+            {state.vision && (
+              <div
+                className={`drop text-sm ${over ? 'drop--over' : ''}`}
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setOver(true)
+                }}
+                onDragLeave={() => setOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  setOver(false)
+                  void readShot(e.dataTransfer.files[0])
+                }}
+              >
+                Drop or paste a screenshot of the position, or{' '}
+                <button type="button" className="link-btn" onClick={() => fileRef.current?.click()}>
+                  pick a file
+                </button>
+                .
+                <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={(e) => (void readShot(e.target.files?.[0]), (e.target.value = ''))} />
+              </div>
+            )}
+          </div>
+        </details>
+        {shot && (
+          <p role={shot.error ? 'alert' : 'status'} className={`m-0 text-sm ${shot.error ? 'text-red-text' : 'text-text-muted'}`}>
+            {shot.text}
+          </p>
+        )}
       </PanelBody>
     </Panel>
   )

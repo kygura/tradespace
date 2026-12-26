@@ -8,6 +8,7 @@ import {
   LineStyle,
   PriceScaleMode,
   createChart,
+  type AutoscaleInfo,
   type IChartApi,
   type ISeriesApi,
   type MouseEventParams,
@@ -23,6 +24,7 @@ import { bp, compact, pct, px as fmtPrice } from '../../../lib/num'
 import { useScheme } from '../../../lib/look'
 import { HowToRead, type Term } from '../HowToRead'
 import { Segmented } from '../Segmented'
+import { Sheet } from '../Sheet'
 import { AsyncBody, SkeletonRows } from '../state'
 import { alpha, css } from './theme'
 
@@ -152,6 +154,7 @@ export function MarketChart({
   title,
   header,
   guide = true,
+  fill = false,
 }: {
   coin: string
   tf: Timeframe
@@ -170,12 +173,17 @@ export function MarketChart({
   header?: ReactNode
   /** false hides the reading guide (the caller prints one for several charts). */
   guide?: boolean
+  /** The chart takes the height its tile gives it (.trade-canvas), with its bar line over the candles; the tile's header names the coin, and
+   * the levels are listed beside it. */
+  fill?: boolean
 }) {
   const [prefs, setOverlays] = useState(loadPrefs)
   const overlays = useMemo(() => ({ ...prefs, funding: funding && prefs.funding, premium: funding && prefs.premium, levels: !!context?.length && prefs.levels }), [prefs, funding, context?.length])
   const data = useCandles(coin, tf, overlays.funding || overlays.premium)
   const scheme = useScheme()
   const [logScale, setLogScale] = useState(false)
+  const [viewOpen, setViewOpen] = useState(false)
+  const viewRef = useRef<HTMLButtonElement>(null)
   const [hover, setHover] = useState<number | null>(null)
 
   const containerRef = useRef<HTMLDivElement>(null)
@@ -257,7 +265,7 @@ export function MarketChart({
     }
 
     let pane = 1 // the funding strip, when on
-    const paneFactors: number[] = [3]
+    const paneFactors: number[] = [fill ? 5 : 3]
     if (overlays.funding) {
       series.funding = chart.addSeries(
         HistogramSeries,
@@ -337,11 +345,25 @@ export function MarketChart({
     const made = drawn.map((l) => {
       const onAxis = l.kind !== 'liq' && l.kind !== 'stops' && !labelled.has(l.kind)
       if (onAxis) labelled.add(l.kind)
-      return s.candle.createPriceLine({ price: l.price, color: color[l.kind], lineWidth: 1, lineStyle: style[l.kind], axisLabelVisible: onAxis, title: '' })
+      return s.candle.createPriceLine({ price: l.price, color: color[l.kind], lineWidth: 1, lineStyle: style[l.kind], axisLabelVisible: onAxis, title: fill && onAxis ? AXIS[l.kind] : '' })
+    })
+    // The trade's own prices stay on the scale, unless one is so far off that the candles would go flat.
+    const trade = drawn.filter((l) => l.kind === 'entry' || l.kind === 'stop' || l.kind === 'target').map((l) => l.price)
+    s.candle.applyOptions({
+      autoscaleInfoProvider: (base: () => AutoscaleInfo | null) => {
+        const info = base()
+        if (!info?.priceRange) return info
+        const { minValue, maxValue } = info.priceRange
+        const span = maxValue - minValue
+        const near = trade.filter((p) => p > minValue - span && p < maxValue + span)
+        return { ...info, priceRange: { minValue: Math.min(minValue, ...near), maxValue: Math.max(maxValue, ...near) } }
+      },
     })
     return () => {
       // The series is gone when the chart was rebuilt; its lines went with it.
-      if (seriesRef.current === s) made.forEach((pl) => s.candle.removePriceLine(pl))
+      if (seriesRef.current !== s) return
+      made.forEach((pl) => s.candle.removePriceLine(pl))
+      s.candle.applyOptions({ autoscaleInfoProvider: null })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linesKey, chartVersion])
@@ -425,18 +447,7 @@ export function MarketChart({
     savePrefs(next)
   }
 
-  return (
-    <div className="flex flex-col">
-      <div className="panel-header flex-shrink-0">
-        <h2 className="panel-title">
-          {coin}
-          {title ? ` · ${title}` : ''}
-        </h2>
-      </div>
-      {header}
-      {/* Timeframes on the left, panes on the right; on a phone the panes go under the timeframes. */}
-      <div className="chart-toolbar flex-shrink-0 flex flex-wrap items-center justify-between gap-2 px-2 py-2 border-b border-border">
-        <Segmented className="seg--wrap" label="timeframe" options={TF_OPTIONS} value={tf} onChange={onTfChange} />
+  const toggles = (
         <div role="group" aria-label="chart panes" className="toggles">
           {OVERLAYS.filter((o) => (funding || !FUNDED.includes(o.id)) && (o.id !== 'levels' || !!context?.length)).map((o) => (
             <button key={o.id} type="button" role="checkbox" aria-checked={overlays[o.id]} title={o.title} onClick={() => toggle(o.id)}>
@@ -447,10 +458,39 @@ export function MarketChart({
             Log
           </button>
         </div>
+  )
+
+  return (
+    <div className={fill ? 'flex flex-col flex-1 min-h-0' : 'flex flex-col'}>
+      {!fill && (
+        <div className="panel-header flex-shrink-0">
+          <h2 className="panel-title">
+            {coin}
+            {title ? ` · ${title}` : ''}
+          </h2>
+        </div>
+      )}
+      {header}
+      {/* Timeframes on the left, panes on the right; on a phone the panes go under the timeframes. */}
+      <div className="chart-toolbar flex-shrink-0 flex flex-wrap items-center justify-between gap-x-2 px-1 py-px border-b border-border">
+        <Segmented className="seg--wrap" label="timeframe" options={TF_OPTIONS} value={tf} onChange={onTfChange} />
+        {fill && (
+          <>
+            <div className="sm:hidden">
+              <button ref={viewRef} type="button" className="app-nav-link" aria-haspopup="dialog" aria-expanded={viewOpen} onClick={() => setViewOpen(true)}>
+                Show <span aria-hidden="true">▾</span>
+              </button>
+            </div>
+            <Sheet open={viewOpen} onClose={() => setViewOpen(false)} anchor={viewRef} label="Show on the chart" width={240}>
+              <div className="p-4">{toggles}</div>
+            </Sheet>
+          </>
+        )}
+        {!fill ? toggles : <div className="max-sm:hidden">{toggles}</div>}
       </div>
 
       {/* The body keeps the chart's height while candles load, so switching coin or timeframe moves nothing below it. */}
-      <div style={{ minHeight: chartHeight(overlays, height) }}>
+      <div className={fill ? 'relative trade-canvas flex flex-col' : undefined} style={fill ? undefined : { minHeight: chartHeight(overlays, height) }}>
         <AsyncBody
           loading={data.loading}
           data={hasBars ? data : null}
@@ -467,12 +507,12 @@ export function MarketChart({
         >
           {() => (
             <>
-              {legendBar && <Legend tf={tf} {...legendBar} overlays={overlays} />}
-              <div className="relative">
+              {legendBar && (fill ? <BarLine {...legendBar} /> : <Legend tf={tf} {...legendBar} overlays={overlays} />)}
+              <div className={fill ? 'relative flex-1 min-h-0' : 'relative'}>
                 <div
                   ref={containerRef}
-                  className="w-full"
-                  style={{ height: chartHeight(overlays, height) }}
+                  className={fill ? 'absolute inset-0' : 'w-full'}
+                  style={fill ? undefined : { height: chartHeight(overlays, height) }}
                   role="img"
                   aria-label={`${coin} ${tf} price chart with ${OVERLAYS.filter((o) => overlays[o.id]).map((o) => o.title).join(', ')}`}
                 />
@@ -482,8 +522,8 @@ export function MarketChart({
           )}
         </AsyncBody>
       </div>
-      <LevelList levels={drawn} last={lastPrice} />
-      <Footnote first={data.bars[0]?.t ?? null} hasMore={data.hasMore} fundingFrom={data.fundingFrom} overlays={overlays} />
+      {!fill && <LevelList levels={drawn} last={lastPrice} />}
+      {!fill && <Footnote first={data.bars[0]?.t ?? null} hasMore={data.hasMore} fundingFrom={data.fundingFrom} overlays={overlays} />}
       {guide && (
         <HowToRead className="px-[var(--panel-pad)] py-2 border-t border-border" terms={[...TERMS, ...(lines?.length ? LEVEL_TERMS : []), ...(context?.length ? CONTEXT_TERMS : [])]}>
           Price candles from Hyperliquid with volume{funding ? ' and a funding strip on the same time axis' : ''}.
@@ -492,6 +532,32 @@ export function MarketChart({
         </HowToRead>
       )}
     </div>
+  )
+}
+
+/** What an axis label says beside its price. */
+const AXIS: Record<PriceLevel['kind'], string> = { entry: 'Entry', exit: 'Exit', stop: 'Stop', target: 'Target', tp: 'Target', liq: '', stops: '' }
+
+/** The bar under the cursor in one line over the candles. The chart keeps its top free for it. */
+function BarLine({ bar, prev }: { bar: ChartBar; prev: ChartBar | null }) {
+  const change = prev && prev.c > 0 ? (bar.c / prev.c - 1) * 100 : 0
+  const tone = change > 0 ? 'text-green-text' : change < 0 ? 'text-red-text' : 'text-text-secondary'
+  const cell = (label: string, title: string, value: string) => (
+    <div className="flex gap-1">
+      <dt className="text-text-secondary" title={title}>
+        {label}
+      </dt>
+      <dd className={`m-0 ${tone}`}>{value}</dd>
+    </div>
+  )
+  return (
+    <dl className="chart-legend m-0 absolute top-1 left-2 right-16 z-10 pointer-events-none flex flex-wrap gap-x-2 text-xs tabular">
+      <div className="max-sm:hidden">{cell('O', 'Open', fmtPrice(bar.o))}</div>
+      {cell('H', 'High', fmtPrice(bar.h))}
+      {cell('L', 'Low', fmtPrice(bar.l))}
+      {cell('C', 'Close', fmtPrice(bar.c))}
+      <dd className={`m-0 ${tone}`}>{pct(change)}</dd>
+    </dl>
   )
 }
 

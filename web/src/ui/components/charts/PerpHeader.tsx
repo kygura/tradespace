@@ -1,72 +1,71 @@
+import type { ReactNode } from 'react'
 import { fundingAprPct, hlOiCapped, hlPredicted, predictedAprPct, type Market } from '../../../lib/hl'
 import { useVisiblePoll } from '../../../lib/hooks'
 import { bp, pct, px, usdCompact } from '../../../lib/num'
+import { EasedNumber } from '../EasedNumber'
 import { Tag } from '../Tag'
 import { HowToRead, type Term } from '../HowToRead'
-import { StatCell } from '../StatCell'
 
-// Ported from hypertrade (src/ui/components/market/PerpPanels.tsx PerpHeader and FundingPanel), trimmed to one row:
-// mark, oracle and premium, funding as a yearly rate, open interest, and the next funding Hyperliquid predicts on each
-// venue it tracks. Straight from Hyperliquid in the browser: the markets row Today already reads every 30 s
-// (metaAndAssetCtxs), predictedFundings and perpsAtOpenInterestCap each at most once a minute.
+// The strip over the chart: the coin (its picker is `children`), its price, and a row of small figures. Straight from
+// Hyperliquid in the browser: the markets row read every 30 s (metaAndAssetCtxs), predictedFundings and
+// perpsAtOpenInterestCap each at most once a minute.
 
-const VENUE: Record<string, string> = { HlPerp: 'Hyperliquid', BinPerp: 'Binance', BybitPerp: 'Bybit' }
+const VENUE: Record<string, string> = { BinPerp: 'Binance', BybitPerp: 'Bybit' }
 
 const TERMS: readonly Term[] = [
-  ['Mark', 'The price Hyperliquid uses for margin and liquidations, with its change over 24 hours.'],
-  ['Oracle · premium', 'Oracle is Hyperliquid’s reference spot price. Premium is how far the perp trades from it, in basis points (1 bp = 0.01%); above zero the perp is rich to spot.'],
+  ['Price', 'Hyperliquid’s mark: the price it uses for margin and liquidations. The change is over 24 hours.'],
+  ['Volume, open interest', 'Dollars traded on Hyperliquid in the last 24 hours, and the dollar value of all open contracts there.'],
   ['Funding', 'The current hourly rate held for a year (× 8,760). Positive means longs pay shorts.'],
-  ['Open interest', 'Dollar value of all open contracts on Hyperliquid.'],
-  ['Predicted', 'The next funding Hyperliquid predicts for each venue it tracks, scaled to a year by that venue’s settlement interval so they compare. Venues that disagree on the sign show where the crowd differs.'],
+  ['Premium', 'How far the perp trades from Hyperliquid’s reference spot price, in basis points (1 bp = 0.01%). Above zero the perp is rich to spot.'],
+  ['Binance, Bybit', 'The next funding Hyperliquid predicts there, scaled to a year by that venue’s settlement interval so they compare.'],
   ['At OI cap', 'Hyperliquid reports the perp at its open-interest cap: new positions can only reduce.'],
 ]
 
-export function PerpHeader({ coin, market }: { coin: string; market: Market | null }) {
+function Stat({ label, tone, children, wide = false }: { label: string; tone?: string; children: ReactNode; wide?: boolean }) {
+  return (
+    <div className={wide ? 'stat stat--wide' : 'stat'}>
+      <dt>{label}</dt>
+      <dd className={tone}>{children}</dd>
+    </div>
+  )
+}
+
+export function PerpHeader({ coin, market, children }: { coin: string; market: Market | null; children?: ReactNode }) {
   const predicted = useVisiblePoll(() => hlPredicted(coin), 60_000, [coin])
   const capped = useVisiblePoll(() => hlOiCapped(), 60_000)
-  const atCap = capped.data?.includes(coin) ?? false
-  const venues = (predicted.data ?? []).slice().sort((a, b) => (a.venue === 'HlPerp' ? -1 : b.venue === 'HlPerp' ? 1 : a.venue.localeCompare(b.venue)))
+  const sign = (x: number) => (x < 0 ? 'text-red-text' : 'text-green-text')
   return (
-    <div className="border-b border-border">
-      <div className="flex flex-wrap items-start gap-x-6 gap-y-2 px-[var(--panel-pad)] py-2 text-sm">
-        <StatCell label="Mark">
-          {market ? (
-            <>
-              {px(market.mark)} <span className={market.changePct >= 0 ? 'text-green-text' : 'text-red-text'}>{pct(market.changePct)}</span>
-            </>
-          ) : (
-            '—'
-          )}
-        </StatCell>
-        <StatCell label="Oracle · premium">{market ? `${px(market.oracle)} · ${bp(market.premium)}` : '—'}</StatCell>
-        <StatCell label="Funding" className={market && market.funding < 0 ? 'text-red-text' : 'text-text-primary'}>
-          {market ? `${pct(fundingAprPct(market.funding), 1)} APR` : '—'}
-        </StatCell>
-        <StatCell label="Open interest">{market ? usdCompact(market.oiUsd) : '—'}</StatCell>
-        <StatCell label="Predicted funding">
-          {venues.length ? (
-            <span className="inline-flex flex-wrap gap-x-3">
-              {venues.map((v) => (
-                <span key={v.venue} className="whitespace-nowrap">
-                  <span className="text-text-secondary">{VENUE[v.venue] ?? v.venue} </span>
-                  <span className={v.rate < 0 ? 'text-red-text' : undefined}>{pct(predictedAprPct(v), 1)}</span>
-                  <span className="text-text-secondary">/{v.intervalHours}h</span>
-                </span>
-              ))}
-            </span>
-          ) : predicted.loading ? (
-            '…'
-          ) : (
-            '—'
-          )}
-        </StatCell>
-        <span className="ml-auto flex items-center gap-2 self-center">
-          {atCap && <Tag tone="amber">At OI cap</Tag>}
-          <HowToRead inline terms={TERMS}>
-            {coin} on Hyperliquid: how far the perp trades from spot, who pays to hold, how much is open, and what each venue will charge next.
-          </HowToRead>
+    <div className="stats tabular">
+      <div className="stats-head">
+        {children}
+        <span className="text-lg font-semibold">
+          <EasedNumber value={market?.mark} />
         </span>
+        {market && <span className={`text-sm ${sign(market.changePct)}`}>{pct(market.changePct)}</span>}
+        {capped.data?.includes(coin) && <Tag tone="amber">At OI cap</Tag>}
       </div>
+      <dl className="stats-row">
+        <Stat label="24h volume">{market ? usdCompact(market.volumeUsd) : '—'}</Stat>
+        <Stat label="Open interest">{market ? usdCompact(market.oiUsd) : '—'}</Stat>
+        <Stat label="Funding, yearly" tone={market ? sign(market.funding) : undefined}>
+          {market ? pct(fundingAprPct(market.funding), 1) : '—'}
+        </Stat>
+        <Stat label="Premium" wide>
+          {market ? bp(market.premium) : '—'}
+        </Stat>
+        {(predicted.data ?? [])
+          .filter((v) => VENUE[v.venue])
+          .map((v) => (
+            <Stat key={v.venue} label={`${VENUE[v.venue]} next`} wide tone={sign(v.rate)}>
+              {pct(predictedAprPct(v), 1)}
+            </Stat>
+          ))}
+      </dl>
+      <span className="stats-help">
+        <HowToRead inline icon terms={TERMS}>
+          {market ? px(market.oracle) : '—'} is {coin}’s reference spot price right now.
+        </HowToRead>
+      </span>
     </div>
   )
 }

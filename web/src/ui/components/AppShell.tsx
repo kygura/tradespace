@@ -1,33 +1,50 @@
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router'
-import { EasedNumber } from './EasedNumber'
 import { StatusDot, type DotStatus } from './Tag'
+import { AccountStrip } from './AccountStrip'
 import { AppMenu } from './AppMenu'
 import { Said } from './Said'
-import { api, errText } from '../../lib/api'
+import { Sheet } from './Sheet'
+import { api, errText, proprApi } from '../../lib/api'
 import { reasonText } from '../../lib/errors'
 import { useDesk } from '../../lib/desk'
-import { useMids } from '../../lib/hooks'
+import { useVisiblePoll } from '../../lib/hooks'
+import { ProposalsCtx } from '../../lib/proposals'
 import { ago } from '../../lib/num'
 import type { DeskState } from '../../lib/types'
 
-// Ported from hypertrade (src/ui/components/AppShell.tsx).
-// AppShell — docs/design/README.md §5. TopBar (>=1200) / TopStrip + bottom tab bar
-// (<1200: the eight links need that much beside the Propr button and the menu) via CSS breakpoints only, no JS matchMedia. NAV is one cell per screen;
-// every cell shows in the tab bar. Trimmed for the desk: no ASK drawer and no
-// collector heartbeat; the freshness cluster is the Propr read (state, age and
-// a Sync button), with a short mids ticker beside it on wide screens.
+// AppShell: the menu, the account strip under it, and on a phone a tab bar at the bottom. Four pages have a place of
+// their own; the ones read now and then are under More.
+
+const ICON = {
+  trade: 'M4 3v3m0 5v2M4 6h0a1 1 0 0 1 1 1v3a1 1 0 0 1-2 0V7a1 1 0 0 1 1-1M12 2v2m0 6v3M12 4h0a1 1 0 0 1 1 1v4a1 1 0 0 1-2 0V5a1 1 0 0 1 1-1',
+  today: 'M8 1.5v1M8 13.5v1M1.5 8h1M13.5 8h1M3.4 3.4l.7.7M11.9 11.9l.7.7M12.6 3.4l-.7.7M4.1 11.9l-.7.7M11 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+  journal: 'M4 2h8a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1M6 5h4M6 8h4M6 11h2',
+  accounts: 'M2 5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zM11 8.5h1M2 6.5h12',
+  more: 'M3.5 8h.01M8 8h.01M12.5 8h.01',
+}
 
 export const NAV = [
-  { to: '/today', label: 'Today', tab: 'Today', glyph: '≋' },
-  { to: '/regime', label: 'Regime', tab: 'Regime', glyph: '◐' },
-  { to: '/goals', label: 'Goals', tab: 'Goals', glyph: '⌁' },
-  { to: '/theses', label: 'Theses', tab: 'Theses', glyph: '¶' },
-  { to: '/journal', label: 'Journal', tab: 'Journal', glyph: '✎' },
-  { to: '/performance', label: 'Performance', tab: 'Perf', glyph: '◢' },
-  { to: '/simulate', label: 'Simulate', tab: 'Sim', glyph: '⑂' },
-  { to: '/accounts', label: 'Accounts', tab: 'Accts', glyph: '◉' },
+  { to: '/trade', label: 'Trade', icon: ICON.trade },
+  { to: '/today', label: 'Today', icon: ICON.today },
+  { to: '/journal', label: 'Journal', icon: ICON.journal },
+  { to: '/accounts', label: 'Accounts', icon: ICON.accounts },
 ]
+export const MORE = [
+  { to: '/regime', label: 'Regime' },
+  { to: '/theses', label: 'Theses' },
+  { to: '/goals', label: 'Goals' },
+  { to: '/performance', label: 'Performance' },
+  { to: '/simulate', label: 'Simulate' },
+]
+
+function Icon({ d, bold = false }: { d: string; bold?: boolean }) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={bold ? 2.4 : 1.3} strokeLinecap="round" strokeLinejoin="round">
+      <path d={d} />
+    </svg>
+  )
+}
 
 export function isActive(pathname: string, to: string): boolean {
   return pathname === to || pathname.startsWith(`${to}/`)
@@ -52,12 +69,10 @@ export function proprStatus(p: DeskState['propr'] | undefined, now = Date.now())
   return { status: stale ? 'degraded' : 'ok', label: `Propr read ${ago(p.readAt, now)}`, short: ago(p.readAt, now) }
 }
 
-const TICKER = ['BTC', 'ETH', 'HYPE']
-
 export function AppShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation()
   const { state, setState, signOut, passwordRequired } = useDesk()
-  const mids = useMids()
+  const proposals = useVisiblePoll(() => proprApi.proposals(), 60_000)
   const [syncing, setSyncing] = useState(false)
   const [syncError, setSyncError] = useState<string | null>(null)
   const propr = proprStatus(state?.propr)
@@ -79,87 +94,81 @@ export function AppShell({ children }: { children: ReactNode }) {
   const canSync = !!state?.propr.enabled
 
   return (
-    <div className="min-h-dvh flex flex-col">
-      <header className="app-topbar sticky top-0 z-40 h-[var(--topbar-h)] flex items-center gap-3 px-[var(--gutter)] border-b border-border bg-panel">
-        <Link to="/today" className="app-wordmark flex-shrink-0 text-base font-semibold text-text-primary no-underline">
-          Tradespace
-        </Link>
+    <ProposalsCtx.Provider value={proposals}>
+      <div className="min-h-dvh flex flex-col">
+        <header className="app-topbar sticky top-0 z-40 h-[var(--topbar-h)] flex items-center gap-4 px-3 border-b border-border bg-panel">
+          <Link to="/trade" className="app-wordmark flex-shrink-0 text-base font-semibold text-text-primary no-underline">
+            Tradespace
+          </Link>
 
-        <nav aria-label="Main" className="app-nav hidden min-[1200px]:flex items-center self-stretch gap-4 min-w-0">
-          {NAV.map((item) => (
-            <Link
-              key={item.to}
-              to={item.to}
-              aria-current={isActive(pathname, item.to) ? 'page' : undefined}
-              className={`app-nav-link whitespace-nowrap text-sm font-medium no-underline h-full inline-flex items-center border-y-2 border-transparent ${
-                isActive(pathname, item.to) ? 'border-b-text-primary text-text-primary' : 'text-text-muted hover:text-text-primary'
-              }`}
+          <nav aria-label="Main" className="hidden lg:flex items-center gap-1 min-w-0">
+            {NAV.map((item) => (
+              <Link key={item.to} to={item.to} aria-current={isActive(pathname, item.to) ? 'page' : undefined} className="app-nav-link">
+                {item.label}
+              </Link>
+            ))}
+            <More pathname={pathname} className="app-nav-link">
+              More <span aria-hidden="true">▾</span>
+            </More>
+          </nav>
+
+          <div className="ml-auto flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={canSync && !syncing ? sync : undefined}
+              aria-disabled={!canSync || syncing}
+              aria-label={canSync ? `Propr: ${propr.label}. Sync now` : propr.label}
+              title={[syncError ?? propr.title, canSync ? 'Sync now.' : null].filter(Boolean).join(' ')}
+              className={`btn btn--quiet whitespace-nowrap ${canSync ? '' : '!cursor-default'}`}
             >
+              <StatusDot status={tone} />
+              <span className={tone === 'down' ? 'text-red-text' : 'text-text-secondary'}>Propr {chipLabel}</span>
+            </button>
+            <AppMenu passwordRequired={passwordRequired} onSignOut={() => void signOut()} />
+          </div>
+        </header>
+
+        <AccountStrip />
+
+        <main className="flex-1 min-w-0 pb-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))] lg:pb-0">{children}</main>
+
+        <nav aria-label="Main" className="app-tabbar lg:hidden">
+          {NAV.map((item) => (
+            <Link key={item.to} to={item.to} aria-current={isActive(pathname, item.to) ? 'page' : undefined}>
+              <Icon d={item.icon} />
               {item.label}
             </Link>
           ))}
+          <More pathname={pathname}>
+            <Icon d={ICON.more} bold />
+            More
+          </More>
         </nav>
+        <Said />
+      </div>
+    </ProposalsCtx.Provider>
+  )
+}
 
-        <div className="app-topbar-right ml-auto flex items-center gap-2 min-w-0">
-          {mids && (
-            <span className="app-ticker hidden 2xl:flex items-center text-xs tabular" title="Hyperliquid mid prices, refreshed every 15 seconds">
-              {TICKER.map((c) => (
-                <span key={c} className="app-ticker-cell whitespace-nowrap px-3 first:pl-0 border-l border-border-subtle first:border-l-0">
-                  <span className="text-text-secondary">{c}</span> <EasedNumber className="text-text-primary" value={mids[c]} />
-                </span>
-              ))}
-            </span>
-          )}
-
-          <button
-            type="button"
-            onClick={canSync && !syncing ? sync : undefined}
-            aria-disabled={!canSync || syncing}
-            aria-label={canSync ? `Propr: ${propr.label}. Sync now` : propr.label}
-            title={[syncError ?? propr.title, canSync ? 'Sync now.' : null].filter(Boolean).join(' ')}
-            className={`app-propr group inline-flex items-center gap-2 h-[var(--control)] px-3 rounded-control border text-sm whitespace-nowrap transition-colors duration-300 ${
-              tone === 'down' ? 'border-red/40 bg-red-bg' : 'border-border'
-            } ${canSync ? 'cursor-pointer hover:bg-hover' : 'cursor-default'}`}
-          >
-            <StatusDot status={tone} />
-            <span className="font-medium text-text-primary">Propr</span>
-            <span className={`hidden lg:inline ${tone === 'down' ? 'text-red-text' : 'text-text-secondary'}`}>{chipLabel}</span>
-            {canSync && (
-              <span aria-hidden className={`text-text-secondary group-hover:text-text-primary leading-none ${syncing ? 'opacity-40' : ''}`}>
-                ↻
-              </span>
-            )}
-          </button>
-
-          <AppMenu passwordRequired={passwordRequired} onSignOut={() => void signOut()} />
-        </div>
-      </header>
-
-      <main className="flex-1 pb-[calc(56px+env(safe-area-inset-bottom))] min-[1200px]:pb-0">{children}</main>
-
-      <nav
-        aria-label="Main"
-        className="app-tabbar min-[1200px]:hidden fixed bottom-0 left-0 right-0 z-40 flex bg-panel border-t border-border"
-        style={{ height: 'calc(56px + env(safe-area-inset-bottom))', paddingBottom: 'env(safe-area-inset-bottom)' }}
-      >
-        {NAV.map((item) => {
-          const active = isActive(pathname, item.to)
-          return (
-            <Link
-              key={item.to}
-              to={item.to}
-              aria-current={active ? 'page' : undefined}
-              className={`app-tab flex-1 basis-0 min-w-0 flex flex-col items-center justify-center gap-1 no-underline ${
-                active ? 'text-accent' : 'text-text-muted'
-              }`}
-            >
-              <span aria-hidden="true" className="text-base leading-none">{item.glyph}</span>
-              <span className="text-xs whitespace-nowrap">{item.tab}</span>
+/** The pages under More, in a sheet beside its button. */
+function More({ pathname, className = '', children }: { pathname: string; className?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
+  const here = MORE.some((m) => isActive(pathname, m.to))
+  return (
+    <>
+      <button ref={button} type="button" className={className} aria-haspopup="dialog" aria-expanded={open} aria-current={here ? 'true' : undefined} onClick={() => setOpen(true)}>
+        {children}
+      </button>
+      <Sheet open={open} onClose={() => setOpen(false)} anchor={button} label="More pages" width={200}>
+        <nav aria-label="More pages" className="p-2 grid">
+          {MORE.map((m) => (
+            <Link key={m.to} to={m.to} onClick={() => setOpen(false)} aria-current={isActive(pathname, m.to) ? 'page' : undefined} className="app-nav-link">
+              {m.label}
             </Link>
-          )
-        })}
-      </nav>
-      <Said />
-    </div>
+          ))}
+        </nav>
+      </Sheet>
+    </>
   )
 }

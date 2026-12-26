@@ -20,7 +20,7 @@ export function MetricStat({
   const zWarn = z30 != null && Math.abs(z30) >= 2
 
   return (
-    <div className="metric flex flex-col gap-1 p-[var(--panel-pad)] min-w-0">
+    <div className="metric flex flex-col gap-0.5 px-[var(--panel-pad)] py-2 min-w-0">
       <span className="label">{label}</span>
       <span className="text-base font-semibold tabular text-text-primary min-w-0 break-words">{value}</span>
       {delta != null && (

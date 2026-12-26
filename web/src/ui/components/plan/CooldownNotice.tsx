@@ -30,18 +30,18 @@ export function CooldownNotice({ cooldown, rows, now }: { cooldown: Cooldown | n
   return (
     <Panel>
       <PanelHeader title="Resting after a loss" />
-      <PanelBody className="p-[var(--panel-pad)] flex flex-col gap-3">
+      <PanelBody className="px-[var(--panel-pad)] py-2 flex flex-col gap-1">
       {dayLeft && cooldown.day && (
-        <div className="flex flex-col gap-2">
-          <p className="m-0 text-base text-text-primary">Two stop-outs today. New entries rest on every coin until the daily reset, {dayLeft} from now.</p>
+        <div className="flex flex-col gap-1">
+          <p className="m-0 text-sm font-medium text-text-primary">Two stop-outs today. New entries rest on every coin until the daily reset, {dayLeft} from now.</p>
           {cooldown.day.tradeIds.map((id) => (
             <LossEntry key={id} id={id} row={byId(id)} />
           ))}
         </div>
       )}
       {coins.map((c) => (
-        <div key={c.pair} className="flex flex-col gap-2">
-          <p className="m-0 text-base text-text-primary">
+        <div key={c.pair} className="flex flex-col gap-1">
+          <p className="m-0 text-sm font-medium text-text-primary">
             New entries on {c.pair} rest for {c.left}.
           </p>
           <LossEntry id={c.tradeId} row={byId(c.tradeId)} />

@@ -6,12 +6,12 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from 're
 const HelpSlot = createContext<{ slot: HTMLElement | null; setSlot: (el: HTMLElement | null) => void } | null>(null)
 export const useHelpSlot = () => useContext(HelpSlot)?.slot ?? null
 
-export function Panel({ children, className = '', id }: { children: ReactNode; className?: string; id?: string }) {
+export function Panel({ children, className = '', id, open, label }: { children: ReactNode; className?: string; id?: string; /** For a tile that covers the page on a phone: whether it does now. */ open?: boolean; label?: string }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   const help = useMemo(() => ({ slot, setSlot }), [slot])
   return (
     <HelpSlot.Provider value={help}>
-      <div id={id} className={`panel ${className}`}>
+      <div id={id} className={`panel ${className}`} data-open={open || undefined} role={open ? 'dialog' : label ? 'region' : undefined} aria-modal={open || undefined} aria-label={label}>
         {children}
       </div>
     </HelpSlot.Provider>

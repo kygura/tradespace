@@ -59,7 +59,7 @@ export function MarkdownLite({ text }: { text: string }) {
 
 function Frame({ f }: { f: FrameView }) {
   return (
-    <Panel className="xl:col-span-6">
+    <Panel>
       <PanelHeader title={`Thesis · ${f.label}`}>
         {f.due && <Tag tone="amber">{f.doc ? 'Rewrite due' : 'Not written yet'}</Tag>}
         <span className="text-xs text-text-secondary">every {f.every}</span>
@@ -83,7 +83,7 @@ export function DeskThesis() {
   const r = useVisiblePoll(() => framesApi.read(), 300_000)
   if (!r.data?.frames.length) return null
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-[var(--gutter)] items-start">
+    <div className="grid gap-[var(--gutter)]">
       {r.data.frames.map((f) => <Frame key={f.frame} f={f} />)}
     </div>
   )

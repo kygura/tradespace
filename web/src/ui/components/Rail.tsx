@@ -12,7 +12,7 @@ export function Rail({ coin, now, levels }: { coin: string; now: number; levels:
         <div key={r.price} className={`rail-lv ${r.big ? 'rail-lv--big' : ''}`} style={{ top: `${r.y * 100}%` }}>
           <span>{px(r.price)}</span>
           <span className="rail-bar">
-            <i style={{ width: `${r.share * 64}%` }} />
+            <i style={{ width: `${r.share * 48}%` }} />
             {usdCompact(r.usd)}
           </span>
         </div>

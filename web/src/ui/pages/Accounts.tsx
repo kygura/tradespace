@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Tag, Button, DataTable, EmptyBlock, FoldPanel, HowToRead, LeanBar, Meter, MetricStat, PageContainer, Panel, PanelBody, PanelHeader, PressButton, Reveal, SetupsLog, type Column, type Term } from '../components'
+import { Tag, Button, DataTable, EmptyBlock, FoldPanel, HowToRead, LeanBar, Meter, MetricStat, PageContainer, Panel, PanelBody, PanelHeader, PressButton, Reveal, type Column, type Term } from '../components'
 import { api, errText } from '../../lib/api'
 import { reasonText } from '../../lib/errors'
 import { useDesk } from '../../lib/desk'
@@ -36,30 +36,26 @@ export function Accounts({ state }: { state: DeskState }) {
   const p = state.propr
 
   return (
-    <PageContainer title="Accounts" className="py-3 flex flex-col gap-[var(--gutter)]">
+    <PageContainer title="Accounts" className="flex flex-col gap-[var(--gutter)] pb-1">
       {/* Propr sync status */}
       <Panel>
-        <div className="p-[var(--panel-pad)] flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <div className="px-[var(--panel-pad)] py-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
           <span className="label">Propr sync</span>
           {!p.enabled ? (
-            <span className="text-base text-text-primary">Propr isn’t connected, so its numbers below come from the journal.</span>
+            <span className="text-text-primary">Propr isn’t connected, so its numbers below come from the journal.</span>
           ) : p.error ? (
-            <span role="alert" className="text-base text-red-text">
+            <span role="alert" className="text-red-text">
               The last read of Propr failed. {reasonText(p.error, '')} {p.readAt ? `Showing the read from ${ago(p.readAt)}.` : 'Showing the journal’s own numbers.'} Use Sync in the top bar to try again.
             </span>
           ) : p.readAt ? (
-            <span className="text-base text-text-primary">
+            <span className="text-text-muted">
               Read {ago(p.readAt)} ({when(p.readAt)}). Balance, equity, positions and stops are Propr’s own; the desk only reads them.
             </span>
           ) : (
-            <span className="text-base text-text-secondary">Reading Propr…</span>
+            <span className="text-text-secondary">Reading Propr…</span>
           )}
         </div>
       </Panel>
-
-      <DeskBalances desk={state.desk} />
-
-      <ProprAccounts accounts={p.accounts} />
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-[var(--gutter)] items-start">
         {IDS.map((id) => (
@@ -67,18 +63,16 @@ export function Accounts({ state }: { state: DeskState }) {
         ))}
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-[var(--gutter)] items-start">
-        {IDS.map((id) => (
-          <SetupsLog key={id} account={id} title={`${FIRM[id]} setups`} limit={15} />
-        ))}
-      </div>
-      <HowToRead terms={ACCT_TERMS}>Each account against the firm’s rules and your own stops. The gate uses these same numbers to say go or block.</HowToRead>
+      <DeskBalances desk={state.desk} />
+
+      <ProprAccounts accounts={p.accounts} />
+
+      <HowToRead className="px-[var(--panel-pad)]" terms={ACCT_TERMS}>Each account against the firm’s rules and your own stops. The gate uses these same numbers to say go or block.</HowToRead>
 
       <RolesPanel />
 
       {/* Where you are + plan */}
-      <Panel>
-        <PanelHeader title="$10K to $100K on both firms" />
+      <FoldPanel title="$10K to $100K on both firms">
         <PanelBody>
           <p className="m-0 px-[var(--panel-pad)] pt-3 text-base text-text-primary">
             {passed.length
@@ -115,7 +109,7 @@ export function Accounts({ state }: { state: DeskState }) {
             </ul>
           </div>
         </PanelBody>
-      </Panel>
+      </FoldPanel>
 
       {/* Budget route */}
       <FoldPanel title="Budget route">
@@ -194,7 +188,7 @@ function DeskBalances({ desk }: { desk: DeskState['desk'] }) {
         {desk.accounts.length === 0 && !desk.error ? (
           <EmptyBlock label="No desk accounts." />
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3">
+          <div className="grid grid-cols-2 md:grid-cols-3">
             {desk.accounts.map((b) => (
               <div key={b.id} className="flex flex-col min-w-0">
                 <MetricStat
@@ -212,7 +206,7 @@ function DeskBalances({ desk }: { desk: DeskState['desk'] }) {
           </div>
         )}
         <p className="m-0 px-[var(--panel-pad)] pb-2 text-sm text-text-muted max-w-[100ch]">
-          The desk ledger is the one home for balances; the firm cards below are the journal’s own estimate from logged trades.
+          The desk ledger is the one home for balances; the firm cards above are the journal’s own estimate from logged trades.
         </p>
       </PanelBody>
     </Panel>
@@ -250,8 +244,7 @@ const ROLE_COLS: Column<(typeof ROLES)[number]>[] = [
 
 function RolesPanel() {
   return (
-    <Panel>
-      <PanelHeader title="What each account is for" />
+    <FoldPanel title="What each account is for">
       <PanelBody>
         <DataTable columns={ROLE_COLS} rows={ROLES} rowKey={([id]) => id} />
         <div className="p-[var(--panel-pad)] flex flex-col gap-2 text-sm">
@@ -269,7 +262,7 @@ function RolesPanel() {
           </ul>
         </div>
       </PanelBody>
-    </Panel>
+    </FoldPanel>
   )
 }
 
@@ -303,7 +296,7 @@ function AccountCard({ id, s, acct, limits }: { id: AcctId; s: AcctState; acct: 
         </Button>
       </PanelHeader>
       <PanelBody>
-        <div className="grid grid-cols-2 md:grid-cols-3">
+        <div className="grid grid-cols-3">
           <MetricStat label="Balance (journal)" value={usd(s.balance_usd)} delta={pct(s.bal_pct)} deltaPositive={s.bal_pct === 0 ? null : s.bal_pct > 0} />
           <MetricStat label={`Target ${s.tgt}%`} value={usd(s.progress_usd)} delta={`of ${usd(s.target_usd)} · ${fmt(prog * 100, 0)}% of the way`} />
           <MetricStat label="Plan" value={usd(s.size)} delta={`${cap(s.plan)} · ${acct.split}% split · ${s.dd}% floor`} />
@@ -311,11 +304,11 @@ function AccountCard({ id, s, acct, limits }: { id: AcctId; s: AcctState; acct: 
         <div className="px-[var(--panel-pad)] pb-3">
           <Meter value={prog} label={`Progress to the ${s.tgt}% target`} />
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 border-t border-border">
+        <div className="grid grid-cols-2 border-t border-border">
           <StopMeter label={`Day P&L against your −${limits.dayLossPct}% stop`} pnl={dayPnl} stop={limits.dayLossPct} note={`${fmt(s.own_day_room)}% room · ${s.today_losses} of ${limits.dayLosses} losses today`} />
           <StopMeter label={`Week P&L against your −${limits.weekLossPct}% stop`} pnl={weekPnl} stop={limits.weekLossPct} note={`${fmt(s.week_room)}% room`} />
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 border-t border-border">
+        <div className="grid grid-cols-3 border-t border-border">
           <MetricStat label="Open risk" value={`${fmt(s.open_risk)}%`} delta={`cap ${limits.openRisk}%`} deltaPositive={s.open_risk > limits.openRisk ? false : null} />
           {/* From Propr these rooms are equity-based, so they move with open trades' unrealized P&L: shown on tap only (calm desk §1). */}
           <MetricStat label="Room to daily limit" value={s.source === 'propr' ? <Reveal label="Room to daily limit">{usd(s.daily_room_usd)}</Reveal> : usd(s.daily_room_usd)} delta={`firm’s ${fmt(s.daily)}% a day`} />

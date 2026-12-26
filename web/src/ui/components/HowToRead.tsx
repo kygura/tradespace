@@ -11,7 +11,7 @@ export type Term = readonly [term: string, meaning: ReactNode]
  * `children` says what the panel shows; `terms` what its labels mean. Facts only: what a number measures, its unit, what
  * high or low means. Never a verdict or an instruction to trade.
  */
-export function HowToRead({ children, terms = [], className = '', inline = false }: { children: ReactNode; terms?: readonly Term[]; className?: string; /** Stays where it stands, for a second guide in the same panel. */ inline?: boolean }) {
+export function HowToRead({ children, terms = [], className = '', inline = false, icon = false }: { /** Where it stands, but as the small “?”. */ icon?: boolean; children: ReactNode; terms?: readonly Term[]; className?: string; /** Stays where it stands, for a second guide in the same panel. */ inline?: boolean }) {
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   const header = useHelpSlot()
@@ -23,11 +23,11 @@ export function HowToRead({ children, terms = [], className = '', inline = false
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={slot ? 'How to read this' : undefined}
+        aria-label={slot || icon ? 'How to read this' : undefined}
         onClick={() => setOpen(true)}
-        className={slot ? 'help-btn' : 'link-btn'}
+        className={slot || icon ? 'help-btn' : 'link-btn'}
       >
-        {slot ? <span aria-hidden="true">?</span> : 'How to read this'}
+        {slot || icon ? <span aria-hidden="true">?</span> : 'How to read this'}
       </button>
       <Sheet open={open} onClose={() => setOpen(false)} anchor={button} label="How to read this" width={440}>
         <div className="p-4 flex flex-col gap-3 text-sm text-text-muted">

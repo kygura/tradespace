@@ -1,6 +1,7 @@
 import { Link } from 'react-router'
 import { Tag } from '../Tag'
-import { Panel, PanelBody, PanelHeader } from '../Panel'
+import { FoldPanel, PanelBody } from '../Panel'
+import { ago } from '../../../lib/num'
 import type { Term } from '../HowToRead'
 import { allSources, coinOf, fitLabel, isStale, nextNoteLine, noNoteYet, noteSources, thesisFor, thesisSummary, todayUtc, type NumberedSource } from '../../../lib/research'
 import type { CoinNote, DeskNote, Thesis } from '../../../lib/types'
@@ -23,8 +24,7 @@ const NOTE_TERMS: readonly Term[] = [
 export function DeskNotePanel({ r, theses }: { r: Research; theses: Thesis[] | undefined }) {
   const note = r.feed?.note ?? null
   return (
-    <Panel>
-      <PanelHeader title="Desk note" />
+    <FoldPanel title="Desk note" aside={note && <span className="text-xs text-text-secondary">{ago(note.created)}</span>}>
       <PanelBody>
         <GenerateStatus r={r} kind="note" />
         <ResearchGate r={r} empty={noNoteYet()}>
@@ -35,7 +35,7 @@ export function DeskNotePanel({ r, theses }: { r: Research; theses: Thesis[] | u
           open interest and moves, the scan’s ideas, your open trades and theses) and a web search for news and catalysts.
         </ResearchGuide>
       </PanelBody>
-    </Panel>
+    </FoldPanel>
   )
 }
 

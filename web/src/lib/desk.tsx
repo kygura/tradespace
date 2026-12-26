@@ -5,11 +5,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, ApiError, errText, plans as plansApi, setSignedOutHandler } from './api'
 import { anyResearchRunning, planResearchError, RESEARCH_POLL_MS, shouldPollResearch } from './research'
+import { oneOf, useSaved } from './saved'
 import type { AcctId, DeskState, Side, TodayFeed } from './types'
 
 export type Session = 'checking' | 'in' | 'out' | 'unreachable'
 
-/** A plan handed to the Journal's plan form from another screen ("Write a plan"). Sizes may be blank. */
+/** A plan handed to the ticket on Trade from another screen ("Write a plan"). Sizes may be blank. */
 export interface PlanHandoff {
   account: AcctId
   pair: string
@@ -41,6 +42,9 @@ interface Desk {
   todayLoading: boolean
   loadToday: (force?: boolean) => void
   setTodaySettings: (s: TodayFeed['settings']) => void
+  /** The account the strip shows and the ticket opens on. */
+  account: AcctId
+  setAccount: (a: AcctId) => void
   handoff: PlanHandoff | null
   writePlan: (d: Omit<PlanHandoff, 'n'>) => void
   signedIn: () => void
@@ -79,6 +83,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [today, setToday] = useState<TodayFeed | null>(null)
   const [todayError, setTodayError] = useState<string | null>(null)
   const [todayLoading, setTodayLoading] = useState(false)
+  const [account, setAccount] = useSaved<AcctId>('account', 'propr', oneOf(['propr', 'breakout']))
   const [handoff, setHandoff] = useState<PlanHandoff | null>(null)
   const [researchPending, setResearchPending] = useState<Record<string, true>>({})
   const [researchMessage, setResearchMessage] = useState<Record<string, string>>({})
@@ -257,6 +262,8 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       todayLoading,
       loadToday,
       setTodaySettings: (settings) => setToday((t) => ({ runs: t?.runs ?? [], source: t?.source ?? 'none', settings })),
+      account,
+      setAccount,
       handoff,
       writePlan: (d) => setHandoff((h) => ({ ...d, n: (h?.n ?? 0) + 1 })),
       signedIn: () => setSession('in'),
@@ -288,6 +295,8 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       todayError,
       todayLoading,
       loadToday,
+      account,
+      setAccount,
       handoff,
       checkSession,
       researchPlan,
