@@ -225,7 +225,7 @@ export function cached<T>(load: () => Promise<T>, initial: T, now: () => number 
 
 /** Read the Propr accounts from its API (GETs only) into the desk's account list. Without PROPR_API_KEY, or with the
  * "propr" block off, nothing changes. A failed read keeps the accounts already known. */
-export async function syncPropr(d: Pick<Desk, "env" | "accounts" | "propr" | "ctx"> & Partial<Pick<Desk, "kv">>, reader: ProprReader | null = proprReader(d.env, fetch, d.kv)): Promise<string[]> {
+export async function syncPropr(d: Pick<Desk, "env" | "accounts" | "propr" | "ctx"> & Partial<Pick<Desk, "kv" | "alerts">>, reader: ProprReader | null = proprReader(d.env, fetch, d.kv)): Promise<string[]> {
   // No key: expected (dry mode, Breakout only). The startup line says so once; the journal keeps what the desk did.
   if (!d.propr.fromApi || !reader) return [];
   // The hourly re-read journals only what changed: the same note every hour is noise.
@@ -238,6 +238,7 @@ export async function syncPropr(d: Pick<Desk, "env" | "accounts" | "propr" | "ct
   try {
     const r = await discoverPropr(reader, { env: d.env, policy: d.propr.policy, own: d.propr.own, now: d.ctx.now(), kv: d.kv });
     const m = mergePropr(d.accounts, r.accounts);
+    if (d.alerts) d.alerts.only = r.exitOnly;
     const lines = [...r.notes];
     if (m.added.length) lines.push(`Propr accounts added from the API: ${m.added.join(", ")}`);
     if (m.dropped.length) lines.push(`Propr accounts no longer listed by the API, disabled: ${m.dropped.join(", ")}`);
@@ -253,7 +254,7 @@ const proprNoted = new WeakMap<object, string>();
 
 /** The Propr read, then the live account list (active only) to the store for the watch's `profiles`
  * (src/desk/roster.ts). Not written by a one-off inspect tick. */
-export async function syncAccounts(d: Pick<Desk, "env" | "accounts" | "propr" | "ctx" | "kv" | "inspect">, reader?: ProprReader | null): Promise<void> {
+export async function syncAccounts(d: Pick<Desk, "env" | "accounts" | "propr" | "ctx" | "kv" | "inspect"> & Partial<Pick<Desk, "alerts">>, reader?: ProprReader | null): Promise<void> {
   await syncPropr(d, reader === undefined ? proprReader(d.env, fetch, d.kv) : reader);
   if (d.kv && !d.inspect) await writeRoster(d.kv, d.accounts, d.ctx.now()).catch((e) => d.ctx.journal(`account roster not saved (${String((e as Error).message).slice(0, 200)})`));
 }

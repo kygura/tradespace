@@ -103,7 +103,9 @@ After any refusal, fix the named field once. Never loop, and never change an ide
 
 ## Summary
 
-Write no text while you work. The last message is the only one, it is the phone push, and it is the owner's only notice. At most 10 lines, holding only what changed or what needs the owner:
+Write no text while you work. The last message is the only one, and it is the phone push. At most 10 lines, holding only what changed or what needs the owner.
+
+An item with `rang` is one the server already sent to the owner's phone, at that time. Read it, check it and ack it like any other, but don't announce it again: say something about it only when you found what the owner can't know from the alert (its cause, or that it is over). An item without `rang` reached nobody yet, so it goes in the summary.
 
 1. First line: what the owner has to do, or "Nothing to act on.", then the window now and the next one with its UTC time.
 2. What needs the owner, in this order, one line each: limit breach; position without a stop; manual order ticket, verbatim; thesis break; order awaiting approval, with its expiry and "approve on the Today page"; failed order, halt or server problem; fills, stops and guard changes; gate change.

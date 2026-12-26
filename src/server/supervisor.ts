@@ -128,6 +128,7 @@ export class Supervisor {
   readonly host: string;
   #slots = new Map<string, Slot>();
   #stopping = false;
+  #started = false;
   #stop = new AbortController();
   #o: Required<Omit<SupervisorOptions, "kv" | "owner" | "host" | "onAlert">> & { kv: Kv | null; onAlert: SupervisorOptions["onAlert"] | null };
   readonly startedAt: number;
@@ -151,10 +152,23 @@ export class Supervisor {
       log: o.log ?? ((m) => console.log(`[${new Date().toISOString()}] ${m}`)),
     };
     this.startedAt = this.#o.now();
-    for (const spec of specs) {
-      if (this.#slots.has(spec.name)) throw new Error(`supervisor: two loops named ${spec.name}`);
-      this.#slots.set(spec.name, { spec, state: "starting", lastBeat: null, lastOk: null, note: null, lastError: null, errors: 0, failed: 0, restarts: 0, crashes: 0, runSince: null, told: false, lease: null, leaseVersion: null, holder: null, ac: null, done: null });
-    }
+    for (const spec of specs) this.#slot(spec);
+  }
+
+  #slot(spec: LoopSpec): Slot {
+    if (this.#slots.has(spec.name)) throw new Error(`supervisor: two loops named ${spec.name}`);
+    const s: Slot = { spec, state: "starting", lastBeat: null, lastOk: null, note: null, lastError: null, errors: 0, failed: 0, restarts: 0, crashes: 0, runSince: null, told: false, lease: null, leaseVersion: null, holder: null, ac: null, done: null };
+    this.#slots.set(spec.name, s);
+    return s;
+  }
+
+  /** One more loop, while the others run. Nothing when there is one of that name, or when the server is stopping. */
+  add(spec: LoopSpec): void {
+    if (this.#slots.has(spec.name) || this.#stopping) return;
+    const s = this.#slot(spec);
+    // Its age counts from now, not from the server's start.
+    s.lastBeat = this.#o.now();
+    if (this.#started) s.done = this.#supervise(s);
   }
 
   get names(): string[] {
@@ -162,6 +176,7 @@ export class Supervisor {
   }
 
   start(): void {
+    this.#started = true;
     for (const s of this.#slots.values()) s.done ??= this.#supervise(s);
     if (this.#o.onAlert && !this.#watch) {
       let looking = false;

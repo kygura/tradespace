@@ -3,8 +3,8 @@
 The scan runs on a clock and decides by fixed rules. A Claude routine reads, searches and writes. They meet at the
 signal queue (`signals:queue` in the desk's store, `src/watch/queue.ts`): after a run, `src/routine.ts` (`scanItems`)
 writes what the owner should hear as queue items, and the radar watch (`src/watch/wake.ts`) wakes the routine with the
-whole unreviewed batch, by the same policy as its own signals (docs/radar-watch.md). One wake path, one channel: the
-routine's summary is the phone push. A quiet market queues nothing and costs no runs.
+whole unreviewed batch, by the same policy as its own signals (docs/radar-watch.md). One wake path, and the
+routine's summary is a phone push. A quiet market queues nothing and costs no runs.
 
 ## What the scan queues
 

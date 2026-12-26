@@ -98,6 +98,7 @@ import { applyPlanUpdates } from "../goals/updates.ts";
 import { liveHolder } from "../server/lease.ts";
 import { appPassword } from "../app-password.ts";
 import { providerKeys, type ProviderKeysDeps } from "../providers/keys.ts";
+import { phoneRoutes, type PhoneDeps } from "../push/routes.ts";
 
 type Env = Record<string, string | undefined>;
 export type AppDeps = {
@@ -145,6 +146,8 @@ export type AppDeps = {
     ownerRoutes?: { prefix: string; handle: (req: Request, path: string) => Promise<Response | null> };
     /** The keys Tradespace reaches trading providers with (src/providers/keys.ts): only where the secrets file is read. */
     exchangeKeys?: Pick<ProviderKeysDeps, "hostSet" | "onChange" | "log" | "fetch" | "providers">;
+    /** Phone alerts (src/push/routes.ts): only where the secrets file and the loop that rings them are. */
+    phones?: Omit<PhoneDeps, "env" | "kv">;
     runs?: (loop: string) => boolean;
     /** The stop map's SQLite history (src/stops/loop.ts historyOf), when this process runs the stops loop. */
     stopsHistory?: (coin: string, limit: number) => unknown[];
@@ -241,6 +244,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   const research = new ResearchStore(journal.kv);
   const deskAccounts = deps.deskAccounts ?? accountsSource(env, { kv: journal.kv });
   const exchangeKeys = deps.server?.exchangeKeys ? providerKeys({ env, kv: journal.kv, accounts: async () => deskAccounts(), ...deps.server.exchangeKeys }) : null;
+  const phones = deps.server?.phones ? phoneRoutes({ env, kv: journal.kv, ...deps.server.phones }) : null;
   const intel = new IntelStore(journal.kv);
   const evalStore = new EvalStore(journal.kv);
   const ledger = thesisService(journal.kv);
@@ -529,6 +533,9 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
   }
 
+  const newDevice = () => randomBytes(12).toString("base64url");
+  const setDevice = (req: Request, id: string) => setSession(req, `${id}.${mac("desk-device:" + id)}`, 365 * 86400, DEVICE_COOKIE);
+
   /** The page's session cookie, or Basic auth for scripts and curl. */
   function authed(req: Request): boolean {
     if (!PASSWORD) return true;
@@ -559,8 +566,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         return bad("Wrong password", 401);
       }
       const exp = Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400;
-      const id = device ?? randomBytes(12).toString("base64url");
-      return noContent(setSession(req, `${exp}.${sign(exp)}`, SESSION_DAYS * 86400), setSession(req, `${id}.${mac("desk-device:" + id)}`, 365 * 86400, DEVICE_COOKIE));
+      return noContent(setSession(req, `${exp}.${sign(exp)}`, SESSION_DAYS * 86400), setDevice(req, device ?? newDevice()));
     }
     if (path === "/api/logout" && req.method === "POST") return noContent(setSession(req, "", 0));
     return null;
@@ -729,6 +735,17 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       if (!owner(req)) return bad("Only your signed-in session can manage exchange keys (set APP_PASSWORD).", 403);
       if (!exchangeKeys) return bad("Exchange keys are kept by the server (bun run server), not by this process.", 503);
       return exchangeKeys(req, path);
+    }
+
+    // ---------- Alerts on this phone (src/push/routes.ts) ----------
+    if (phones && (path === "/api/phone" || path.startsWith("/api/phone/"))) {
+      if (!PASSWORD || !sessionOk(req)) return bad("Only your signed-in session can turn alerts on (set APP_PASSWORD).", 403);
+      const known = deviceOf(req);
+      const id = known ?? newDevice();
+      const res = await phones(req, path, id);
+      // A sign-in from before browsers had an id gets one now.
+      if (!known) res.headers.append("set-cookie", setDevice(req, id));
+      return res;
     }
 
     if (method === "GET" && path === "/api/today") {
