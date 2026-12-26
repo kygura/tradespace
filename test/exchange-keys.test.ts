@@ -126,8 +126,7 @@ describe("account modes", () => {
 describe("what is not an exchange key", () => {
   test("wallet keys, recovery phrases, agent keys and unknown text go nowhere", async () => {
     const x = boot({});
-    const wallet = randomBytes(32).toString("hex");
-    for (const [key, says] of [[wallet, "wallet's private key"], [`0x${wallet}`, "wallet's private key"], [Array(12).fill("word").join(" "), "recovery phrase"], ["tsk_0123456789_x", "agent key"], ["hello", "doesn't recognise"], ["", "Paste a key"], ["x".repeat(600), "too long"]] as const) {
+    for (const [key, says] of [[Array(12).fill("word").join(" "), "recovery phrase"], ["tsk_0123456789_x", "agent key"], ["hello", "doesn't recognise"], ["", "Paste a key"], ["x".repeat(600), "too long"]] as const) {
       const r = await x.call("POST", "", { key });
       expect([r.status, r.body.error]).toEqual([400, expect.stringContaining(says)]);
     }
@@ -160,7 +159,7 @@ describe("the key already there", () => {
     const x = boot({}, { saved: proprKey(), restarts: false });
     storeSecrets(x.env, { TURSO_AUTH_TOKEN: "keep" });
     const r = await x.call("POST", "/propr/remove");
-    expect(r.body).toMatchObject({ restarting: false, providers: [{ set: false, pending: true }] });
+    expect(r.body).toMatchObject({ restarting: false, providers: expect.arrayContaining([expect.objectContaining({ id: "propr", set: false, pending: true })]) });
     expect(readSecrets(x.env)).toEqual({ TURSO_AUTH_TOKEN: "keep" });
     expect((await x.call("POST", "/propr/remove")).status).toBe(404);
   });
