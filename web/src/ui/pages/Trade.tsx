@@ -7,12 +7,13 @@ import { ChartPanel } from '../components/charts/ChartPanel'
 import type { Hands } from '../components/charts/PlanLines'
 import type { Fill } from '../components/charts/tradeLayer'
 import { PerpHeader } from '../components/charts/PerpHeader'
-import { PlanForm } from '../components/plan/PlanForm'
+import { PlanForm, draftWords } from '../components/plan/PlanForm'
 import { ClosedTable, OpenTable, PlansTable, SideTag, closedRows, liveRows, openRows, positionOf, rowLines } from '../components/plan/TradeTables'
 import { MovePanel, type Moved } from '../components/trade/Manage'
 import { RestingList, RunningList, useRunning } from '../components/trade/Running'
 import { useEdges } from '../components/trade/Edges'
 import { useMinuteNow } from '../components/plan/useMinuteNow'
+import { WhileDown, useDown } from '../components/Down'
 import { LevelsBook, OrderBook, TradesList } from '../components/trade/LevelsBook'
 import { CoinPicker } from '../components/trade/Markets'
 import { oldRead } from '../../lib/accountLine'
@@ -21,7 +22,7 @@ import { contextLines, entryLines, pickSetup, setupLines, type PriceLevel } from
 import { noteCoin, useCoins } from '../../lib/coins'
 import { INTERVALS } from '../../lib/hl'
 import { useDesk } from '../../lib/desk'
-import { useStoredTf, useVisiblePoll } from '../../lib/hooks'
+import { useMedia, useStoredTf, useVisiblePoll } from '../../lib/hooks'
 import { readLevels } from '../../lib/levels'
 import { live, useMarkets } from '../../lib/live'
 import { findMarket, nameOf, notOn, pairOf } from '../../lib/markets'
@@ -44,7 +45,7 @@ const isCoin = (v: unknown): v is string => typeof v === 'string' && /^[\w:.-]{1
 const DOCK = ['open', 'running', 'setups', 'resting', 'plans', 'closed'] as const
 const isDock = oneOf(DOCK)
 const isTf = oneOf(INTERVALS)
-const SIDE = ['levels', 'trades', 'setups'] as const
+const SIDE = ['levels', 'book', 'trades', 'setups'] as const
 const UNIT = ['coin', 'usd'] as const
 const NONE: PriceLevel[] = []
 const ms = (iso: string | null) => (iso ? Date.parse(iso) : NaN)
@@ -229,6 +230,9 @@ export function Trade() {
     }
   }, [full])
   const edges = useEdges()
+  // Under about 900 px the levels leave the book a row or two, so it gets a tab of its own.
+  const low = useMedia('(min-width: 1024px) and (max-height: 899px)')
+  const book = <OrderBook coin={coin} price={market?.px ?? null} unit={unit} onUnit={setUnit} onPrice={(price) => ask({ price })} />
   const planButton = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const closeTicket = useCallback(() => {
@@ -237,6 +241,8 @@ export function Trade() {
   }, [])
 
   const problem = stateError && (stateRetrying ? 'The desk didn’t answer. Trying again in a few seconds.' : stateError)
+  const down = useDown()
+  const words = down ? draftWords(coin) : null
   const missing = <>{problem ? <ErrorBlock message={problem} onRetry={() => void refresh()} /> : <SkeletonRows rows={4} />}</>
 
   return (
@@ -244,6 +250,7 @@ export function Trade() {
       <h1 className="sr-only">Trade {nameOf(coin)}</h1>
       {state && problem && <ErrorBlock since={stateAt} message={problem} onRetry={() => void refresh()} />}
       {!problem && markets.data && markets.error && <ErrorBlock since={markets.readAt} message={markets.error} onRetry={markets.refetch} />}
+      <WhileDown>
       <div className="trade" style={edges.style} data-pane={pane} data-ticket={ticket || undefined} data-full={full || undefined}>
         <Panel className="trade-chart" label="Chart">
           <PerpHeader coin={coin} market={market} account={account} now={now}>
@@ -274,7 +281,7 @@ export function Trade() {
           <Tabs
             label="Levels and setups"
             end={<CopyButton text={() => marketText({ coin, market, view, draft: typed, now: Date.now() })} />}
-            value={side}
+            value={side === 'book' && !low ? 'levels' : side}
             onChange={setSide}
             tabs={[
               {
@@ -283,10 +290,11 @@ export function Trade() {
                 body: () => (
                   <div className="levels">
                     <LevelsBook coin={coin} view={levels} mark={market?.px ?? null} change={market?.changePct ?? null} onPrice={(price) => ask({ price })} />
-                    <OrderBook coin={coin} price={market?.px ?? null} unit={unit} onUnit={setUnit} onPrice={(price) => ask({ price })} />
+                    {!low && book}
                   </div>
                 ),
               },
+              ...(low ? [{ id: 'book' as const, label: 'Book', body: () => book }] : []),
               { id: 'trades', label: 'Trades', body: () => <TradesList coin={coin} unit={unit} onUnit={setUnit} /> },
               { id: 'setups', label: 'Setups', count: view?.setups.length, body: () => <CoinSetups coin={coin} view={view} shown={pick?.key ?? null} onShow={(id) => draw(coin, { key: id, title: '', lines: setupLines(view, id) })} /> },
             ]}
@@ -296,8 +304,13 @@ export function Trade() {
         {state ? (
           <PlanForm state={state} now={now} coin={pair} market={coin} mark={market?.px ?? null} onCoin={pickCoin} onLines={setTyped} want={want} hands={hands} onBox={setAsking} open={ticket} onClose={closeTicket} />
         ) : (
-          <Panel className="trade-ticket" label="Ticket">
-            {missing}
+          <Panel className="trade-ticket" label="Ticket" open={ticket}>
+            {words ? <p className="m-0 p-[var(--panel-pad)] tabular">Your draft is kept: {words}. It opens again when the desk answers.</p> : missing}
+            <div className="p-[var(--panel-pad)]">
+              <button type="button" className="btn ticket-close" onClick={closeTicket}>
+                Close
+              </button>
+            </div>
           </Panel>
         )}
 
@@ -318,6 +331,7 @@ export function Trade() {
           />
         </Panel>
       </div>
+      </WhileDown>
       <div ref={planButton} className="trade-bar">
         <button type="button" className="go" onClick={(e) => ((opener.current = e.currentTarget), ask({ side: 'long' }))}>
           Plan a long

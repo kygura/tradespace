@@ -1,6 +1,6 @@
 // React hooks over the Hyperliquid client: candles with funding (the markets are in lib/live.ts). Polling runs only while the tab is
 // visible, and never asks for more than the charts on screen need.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { errText } from './errors'
 import { oneOf, useSaved } from './saved'
 import { hlCandles, INTERVAL_MS, INTERVALS, type Bar, type Interval } from './hl'
@@ -17,6 +17,20 @@ export interface Loaded<T> {
   readAt: number | null
   refetch: () => void
 }
+
+/** Whether a media query holds now. */
+export function useMedia(query: string): boolean {
+  const listen = useCallback((cb: () => void) => {
+    const m = window.matchMedia(query)
+    m.addEventListener('change', cb)
+    return () => m.removeEventListener('change', cb)
+  }, [query])
+  return useSyncExternalStore(listen, () => window.matchMedia(query).matches)
+}
+
+const AGAIN = 'desk-read-again'
+/** Reads again whatever is on the page, for the one button a page has when nothing answered. */
+export const readAgain = () => window.dispatchEvent(new Event(AGAIN))
 
 /** Runs `load` now and every `intervalMs` while the tab is visible; keeps the last data through a failed refresh. */
 export function useVisiblePoll<T>(load: () => Promise<T>, intervalMs: number | null, deps: unknown[] = []): Loaded<T> {
@@ -44,7 +58,9 @@ export function useVisiblePoll<T>(load: () => Promise<T>, intervalMs: number | n
   useEffect(() => {
     setState({ data: null, loading: true, error: null, status: null })
     run()
-    if (intervalMs == null) return
+    window.addEventListener(AGAIN, run)
+    const off = () => window.removeEventListener(AGAIN, run)
+    if (intervalMs == null) return off
     let timer: ReturnType<typeof setInterval> | null = null
     const start = () => {
       if (timer == null) timer = setInterval(run, intervalMs)
@@ -62,6 +78,7 @@ export function useVisiblePoll<T>(load: () => Promise<T>, intervalMs: number | n
     document.addEventListener('visibilitychange', onVis)
     return () => {
       seq.current++
+      off()
       stop()
       document.removeEventListener('visibilitychange', onVis)
     }
@@ -127,6 +144,8 @@ export function useCandles(coin: string, interval: Interval) {
 
   useEffect(() => {
     loadLatest()
+    window.addEventListener(AGAIN, loadLatest)
+    return () => window.removeEventListener(AGAIN, loadLatest)
   }, [loadLatest])
 
   const loadOlder = useCallback(() => {

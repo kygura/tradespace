@@ -103,6 +103,8 @@ export function install() {
   if (look) store.setItem('tradespace.theme', look)
   const theme = setting('theme')
   if (theme) store.setItem('tradespace.style', theme)
+  // With nothing answering, a draft from before is still there.
+  if (s === 'failed') store.setItem('tradespace.draft.BTC', JSON.stringify({ at: new Date().toISOString(), data: { side: 'long', stop: '62900', note: '', ladder: [{ price: '63980', size: '' }], target: '66200' } }))
   Object.defineProperty(window, 'localStorage', { value: store, configurable: true })
   FakeSocket.quiet = s === 'silent' || s === 'failed'
   // No service worker either: it would outlive the page.

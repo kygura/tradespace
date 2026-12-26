@@ -4,6 +4,7 @@ import { ErrorBlock, PageContainer, Panel, PanelHeader, SetupsLog } from '../com
 import { api, levelsApi, type ProprProposal } from '../../lib/api'
 import { Approvals } from '../components/Approvals'
 import { Briefing } from '../components/Briefing'
+import { WhileDown } from '../components/Down'
 import { LevelsBook } from '../components/trade/LevelsBook'
 import { useMinuteNow } from '../components/plan/useMinuteNow'
 import { resetAt } from '../../lib/accountLine'
@@ -25,6 +26,8 @@ function CoinLevels({ coin, market }: { coin: string; market: Market | null }) {
   const navigate = useNavigate()
   const q = useVisiblePoll(() => levelsApi.get(coin), 300_000, [coin])
   const at = q.data?.liq?.at
+  // Read, and nothing measured: no panel for that.
+  if (q.data && !q.data.levels.some((l) => l.kind === 'liq' || l.kind === 'stops')) return null
   return (
     <Panel>
       <PanelHeader title={`${coin} liquidations`}>
@@ -54,6 +57,7 @@ export function Today() {
   return (
     <PageContainer title="Today" quiet>
       {state && stateError && <ErrorBlock since={stateAt} message={stateRetrying ? 'The desk didn’t answer. Trying again in a few seconds.' : stateError} onRetry={() => void refresh()} />}
+      <WhileDown>
       <div className="today">
         <Briefing />
         <div className="today-levels">
@@ -62,10 +66,11 @@ export function Today() {
         </div>
         <SetupsLog title="Live setups" take />
         <div id="waiting" className={waits ? 'today-wait' : undefined}>
-          <Approvals data={proposals.data} error={proposals.error} onChange={proposals.refetch} />
+          <Approvals data={proposals.data} error={proposals.error} onChange={proposals.refetch} hideEmpty />
         </div>
         <ComingUp pending={pending} />
       </div>
+      </WhileDown>
     </PageContainer>
   )
 }

@@ -172,7 +172,7 @@ export function CoinPicker(props: Props) {
           {name} <span className="chev" aria-hidden="true" />
         </b>
         <small>
-          {opens != null ? opensText(opens, props.now) : `${name !== ticker ? `${ticker} up` : 'Up'} to ${market?.maxLeverage ?? '—'}x`}
+          {opens != null ? opensText(opens, props.now) : market ? `${name !== ticker ? `${ticker} up` : 'Up'} to ${market.maxLeverage}x` : ''}
         </small>
       </button>
       <Sheet open={open} onClose={() => setOpen(false)} anchor={button} label="Markets" width={640}>
