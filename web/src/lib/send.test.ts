@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { TYPE_INFO, orderBody, sendAccounts, startAlgo, whyNotSend } from './send'
+import { TYPE_INFO, orderBody, postOnlyFills, sendAccounts, startAlgo, whyNotSend } from './send'
 import { BLANK, bodyOf, type Form } from './ticket'
 import type { DeskState } from './types'
 
@@ -29,6 +29,14 @@ describe('the ticket as an order', () => {
     expect(no(form({ algo: { minutes: '2' } }), 'twap')).toBe('Over: from 5 to 1440.')
     expect(no(form({ algo: { minutes: '60', limit: '94' } }), 'twap')).toContain('wrong side')
     expect(no(form({ maxSlip: '' }), 'market')).toContain('slippage')
+  })
+  test('post-only goes with a limit or a ladder, and is said to be impossible past the price', () => {
+    expect(['limit', 'ladder', 'market', 'twap', 'iceberg'].map((t) => make(form({ postOnly: true }), t).post_only)).toEqual([true, true, undefined, undefined, undefined])
+    expect(make(form(), 'limit').post_only).toBeUndefined()
+    const at = (price: number, side: 'long' | 'short' = 'long') => postOnlyFills({ side }, [{ price, size: 1 }, { price: side === 'long' ? 90 : 110, size: 1 }], 100)
+    expect([at(99), at(100), at(101, 'short'), postOnlyFills({ side: 'long' }, [{ price: 101, size: 1 }], null)]).toEqual([null, null, null, null])
+    expect(at(101)).toBe('Post-only has to rest, and this would fill right away. Put the entry under 100, or turn post-only off.')
+    expect(at(99, 'short')).toContain('over 100')
   })
   test('half a ladder is never an order', () => {
     expect(no(form({ range: { first: '100', last: '', count: 3, weight: '1', size: '' }, ladder: [{ price: '100', size: '2' }, { price: '', size: '' }] }), 'ladder')).toBe('Set the end price of the ladder.')

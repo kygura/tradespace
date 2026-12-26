@@ -66,5 +66,5 @@ export function ticketOf(p: ProprProposal): { pair: string; side: 'long' | 'shor
       : p.source === 'engine'
         ? [p.sized.legs.map((l) => [l.price, l.qty] as const), p.sized.stop, p.sized.targets[0], p.intent.reason]
         : [(p.plan.rungs ?? []).map((r) => [r.px, r.qty] as const), p.plan.stop, p.plan.target, p.setup.replace(/_/g, ' ')]
-  return { pair: p.coin, side: p.side as 'long' | 'short', ladder: legs.map(([price, size]) => ({ price: Number(price), size: Number(size) || null })), stop: Number(stop), target: target == null ? null : Number(target), note: (why ?? '').slice(0, 200) }
+  return { pair: p.coin, side: p.side as 'long' | 'short', ladder: legs.map(([price, size]) => ({ price: Number(price), size: Number(size) || null })), stop: Number(stop), target: target == null ? null : Number(target), note: (why ?? '').slice(0, 200), ...(p.source === 'engine' && p.intent.postOnly ? { postOnly: true } : {}) }
 }

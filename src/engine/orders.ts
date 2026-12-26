@@ -51,7 +51,7 @@ export function slices(qty: number, k: number, szDecimals: number): number[] {
   return out;
 }
 
-export function engineRequests(d: AcceptedDecision, intent: Pick<Intent, "orderType" | "market" | "idSalt" | "clip">, proprAccountId: string, now: number): EngineRequest[] {
+export function engineRequests(d: AcceptedDecision, intent: Pick<Intent, "orderType" | "postOnly" | "market" | "idSalt" | "clip">, proprAccountId: string, now: number): EngineRequest[] {
   const long = d.side === "long";
   const exit = long ? "sell" : "buy";
   const sz = decimalsOf(d, intent);
@@ -76,7 +76,7 @@ export function engineRequests(d: AcceptedDecision, intent: Pick<Intent, "orderT
     const common = { accountId: proprAccountId, exchange: "hyperliquid" as const, positionSide: d.side, productType: "perp" as const, asset: d.coin, base: d.coin, quote: "USDC" as const, closePosition: false };
     const entry: ProprOrderRequest = market
       ? { ...common, intentId: engineId(t, seed, i, "entry"), type: "market", side: long ? "buy" : "sell", timeInForce: "IOC", quantity: String(leg.qty), reduceOnly: false }
-      : { ...common, intentId: engineId(t, seed, i, "entry"), type: "limit", side: long ? "buy" : "sell", timeInForce: "GTC", price: String(leg.price), quantity: String(leg.qty), reduceOnly: false };
+      : { ...common, intentId: engineId(t, seed, i, "entry"), type: "limit", side: long ? "buy" : "sell", timeInForce: intent.postOnly ? "GTX" : "GTC", price: String(leg.price), quantity: String(leg.qty), reduceOnly: false };
     const orders: ProprOrderRequest[] = [entry, { ...common, intentId: engineId(t, seed, i, "stop"), type: "stop_market", side: exit, timeInForce: "GTC", triggerPrice: String(d.stop), quantity: String(leg.qty), reduceOnly: true }];
     slices(leg.qty, d.targets.length, sz).forEach((q, j) => {
       if (!(q > 0)) return;

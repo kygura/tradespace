@@ -144,6 +144,7 @@ export function ProposalRow({ p, first, account, onChange }: { p: ProprProposal;
       <div>
         <p className="m-0 text-lg font-semibold">
           {p.coin} {p.side}, {o.legs.length > 1 ? `${o.legs.length} limits from ${px(o.legs[0]?.px)} to ${px(o.legs[o.legs.length - 1]?.px)}` : `limit ${px(o.legs[0]?.px ?? o.avg)}`}
+          {p.source === 'engine' && p.intent.postOnly && ', post-only'}
         </p>
         {meta(o.from)}
       </div>

@@ -20,6 +20,8 @@ export interface PlanHandoff {
   ladder: { price: number | null; size: number | null }[]
   stop: number | null
   target: number | null
+  /** It was asked for as post-only. */
+  postOnly?: boolean
   note?: string
   n: number
 }

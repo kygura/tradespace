@@ -19,6 +19,7 @@ const PLAIN: Record<string, string> = {
   stop_vs_day_range: "The stop is too close for how much the coin moves in a day.",
   entry_order_type: "That kind of order isn’t allowed for an entry on this account.",
   entry_distance: "The entry is too far from the price.",
+  post_only_rests: "A post-only order has to rest, and at this price it would fill right away.",
   entry_drift: "The price has moved too far since this was written.",
   min_rr: "The reward is too small for the risk after fees.",
   max_open_positions: "The account already has as many positions as it may.",

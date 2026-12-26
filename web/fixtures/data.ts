@@ -523,7 +523,7 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     case '/api/calibration': return empty ? calibrationReport([], { noP: 0, open: 0, none: 0, ungraded: 0 }, NOW) : calibration()
     case '/api/propr/proposals': return { modes: { [ONE]: empty ? 'dry' : 'approve', [id('Two')]: 'dry' }, items: empty ? [] : proposals() }
     case '/api/orders/running': return running(empty)
-    case '/api/orders/types': return { types: ['Limit', 'Ladder', 'Market', 'Stop entry', 'TWAP', 'VWAP', 'POV', 'Chase', 'Iceberg', 'Swarm', 'Trailing stop'].map((label, i) => ({ id: label === 'Trailing stop' ? 'trail' : label === 'Stop entry' ? 'stop' : label.toLowerCase(), label, available: i < 3 || !old, ...(i > 2 && old ? { why: 'Not switched on yet' } : {}) })) }
+    case '/api/orders/types': return { types: ['Limit', 'Ladder', 'Market', 'Stop entry', 'TWAP', 'VWAP', 'POV', 'Chase', 'Iceberg', 'Swarm', 'Trailing stop'].map((label, i) => ({ id: label === 'Trailing stop' ? 'trail' : label === 'Stop entry' ? 'stop' : label.toLowerCase(), label, available: i < 3 || !old, ...(i < 2 && !old ? { post_only: true } : {}), ...(i > 2 && old ? { why: 'Not switched on yet' } : {}) })) }
     case `/api/positions/${encodeURIComponent(id('position-btc'))}/close`: return closePreview(body as { share?: number })
     case `/api/positions/${encodeURIComponent(id('position-btc'))}/exits`: return exitsPreview(body as { stop?: number; take_profit?: number })
     case `/api/positions/${encodeURIComponent(id('position-btc'))}/trail`: return trailPreview(body as { percent?: number; usd?: number })

@@ -197,6 +197,43 @@ describe("what is refused", () => {
   });
 });
 
+describe("post-only", () => {
+  const LADDER = { ...LIMIT, type: "ladder", rungs: [{ price: 89_000, weight: 1 }, { price: 88_500, weight: 2 }] };
+  test("is listed for a limit and a ladder, and refused for the rest", async () => {
+    const d = await desk("approve", venue(), true);
+    expect(((await d.call("/api/orders/types")).body.types as Row[]).filter((t) => t.post_only).map((t) => t.id)).toEqual(["limit", "ladder"]);
+    for (const x of [{ type: "market", price: undefined, max_slippage_pct: 0.2 }, { type: "twap", price: undefined, minutes: 60 }, { post_only: "maybe" }])
+      expect((await d.call("/api/orders", { ...LIMIT, post_only: true, ...x, request_id: id() })).status).toBe(400);
+    expect(await d.proposals()).toHaveLength(0);
+  });
+  for (const [what, body] of [["a limit", LIMIT], ["a ladder", LADDER]] as const)
+    test(`${what} waits for the owner and then goes out as GTX`, async () => {
+      const d = await desk("approve", venue());
+      const r = await d.call("/api/orders", { ...body, post_only: true, request_id: id() });
+      expect([r.status, r.body.status]).toEqual([202, "proposed"]);
+      expect(d.net.writes).toEqual([]);
+      const [p] = await d.proposals();
+      expect(p!.intent.postOnly).toBe(true);
+      expect((await d.call(`/api/propr/proposals/${p!.id}/approve`, {})).body.proposal.status).toBe("placed");
+      const sent = d.net.writes.filter((w) => w.path.endsWith("/orders")).flatMap((w) => w.body.orders as Row[]);
+      expect(sent.map((o) => `${o.type} ${o.timeInForce}`)).toEqual(Array(body === LIMIT ? 1 : 2).fill(["limit GTX", "stop_market GTC", "take_profit_market GTC"]).flat());
+    });
+  test("past the price it is refused, where a plain limit passes", async () => {
+    const d = await desk("approve", venue());
+    const at = { ...LIMIT, price: 90_010 };
+    const r = await d.call("/api/orders", { ...at, post_only: true, request_id: id() });
+    expect(JSON.stringify(r.body)).toContain("post_only_rests");
+    expect(await d.proposals()).toHaveLength(0);
+    expect((await d.call("/api/orders", { ...at, request_id: id() })).status).toBe(202);
+  });
+  test("the same trade without it is another order to approve", async () => {
+    const d = await desk("approve", venue());
+    await d.call("/api/orders", { ...LIMIT, request_id: id() });
+    await d.call("/api/orders", { ...LIMIT, post_only: true, request_id: id() });
+    expect((await d.proposals()).map((p) => [p.status, p.intent.postOnly === true])).toEqual([["pending", true], ["superseded", false]]);
+  });
+});
+
 describe("the ones the server works over time", () => {
   test("off: listed as not switched on, and refused", async () => {
     const d = await desk("auto", venue());

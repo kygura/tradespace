@@ -85,7 +85,7 @@ function fakeClient(o: FakeOpts = {}) {
       }
       const refuse = o.stopOnCall ? calls.create.length - calls.closes.length === o.stopOnCall : o.stop === "rejected";
       const rows = body.orders.map((x) => ({
-        orderId: `o${++seq}`, intentId: x.intentId, type: x.type, reduceOnly: x.reduceOnly, base: x.base, quantity: x.quantity, status: x.type === "stop_market" ? (refuse ? "rejected" : (o.stop ?? "open")) : x.type === "limit" || x.type === "market" ? (o.entry ?? (x.type === "market" ? "filled" : "open")) : "open",
+        orderGroupId: body.orderGroupId, orderId: `o${++seq}`, intentId: x.intentId, type: x.type, reduceOnly: x.reduceOnly, base: x.base, quantity: x.quantity, status: x.type === "stop_market" ? (refuse ? "rejected" : (o.stop ?? "open")) : x.type === "limit" || x.type === "market" ? (o.entry ?? (x.type === "market" ? "filled" : "open")) : "open",
       }));
       carried.push(...rows);
       return rows;
@@ -225,6 +225,32 @@ describe("auto on a Propr account", () => {
     expect(r.orderIds).toHaveLength(2 * 4);
     const items = (await readQueue(c.kv)).queue.items;
     expect(items.map((x) => x.kind)).toEqual(["order_placed"]);
+  });
+  test("a post-only entry goes out as GTX, its stop and target as before", async () => {
+    const { c, f } = await ctx("auto", { intent: intent({ postOnly: true }) });
+    expect((await executeDecision(decide(c.intent), c)).status).toBe("placed");
+    expect(f.calls.create[0]!.body.orders.map((o) => [o.type, o.timeInForce])).toEqual([["limit", "GTX"], ["stop_market", "GTC"], ["take_profit_market", "GTC"]]);
+    expect(f.calls.cancelled).toEqual([]);
+  });
+  test("a post-only entry the venue refuses, or drops at once, takes its stop and target with it", async () => {
+    for (const entry of ["rejected", "cancelled"]) {
+      const i = intent({ postOnly: true, entry: undefined, ladder: [{ price: 100_000, weight: 1 }, { price: 99_500, weight: 1 }] });
+      const f = fakeClient({ entry });
+      const { c } = await ctx("auto", { intent: i, client: f.client });
+      const r = await executeDecision(decide(i), c);
+      expect(r.status).toBe("failed");
+      expect(r.reasons[0]).toBe("order 1 of 2 was refused: a post-only order may not fill right away, and the price was there");
+      expect(f.calls.create).toHaveLength(1);
+      expect(f.calls.closes).toEqual([]);
+      expect(f.calls.cancelled).toEqual(["o1", "o2", "o3"]);
+    }
+  });
+  test("a post-only entry that filled before it was dropped keeps its stop", async () => {
+    const i = intent({ postOnly: true });
+    const f = fakeClient({ entry: "cancelled", filled: 0.001 });
+    const { c } = await ctx("auto", { intent: i, client: f.client });
+    await executeDecision(decide(i), c);
+    expect(f.calls.cancelled).toEqual(["o1"]);
   });
   test("a market intent sends a market entry", async () => {
     const { c, f } = await ctx("auto", { intent: intent({ orderType: "market", entry: undefined, market: { mid: 100_000, atr1h: 600, szDecimals: 5 } }) });

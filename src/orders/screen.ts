@@ -31,7 +31,7 @@ const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const OFF = "Not switched on yet";
 /** What the ticket can ask for. The ones the server works over time need its algo loop. */
 const TYPES = [
-  { id: "limit", label: "Limit" }, { id: "ladder", label: "Ladder" }, { id: "market", label: "Market" },
+  { id: "limit", label: "Limit", postOnly: true }, { id: "ladder", label: "Ladder", postOnly: true }, { id: "market", label: "Market" },
   { id: "stop", label: "Stop entry", algo: true }, { id: "twap", label: "TWAP", algo: true }, { id: "vwap", label: "VWAP", algo: true }, { id: "pov", label: "POV", algo: true },
   { id: "chase", label: "Chase", algo: true }, { id: "iceberg", label: "Iceberg", algo: true }, { id: "swarm", label: "Swarm", algo: true },
 ] as const;
@@ -40,7 +40,7 @@ const TRAIL = { id: "trail", label: "Trailing stop", algo: true } as const;
 
 export async function orderTypes(ctx: TradeCtx) {
   const on = await runnerAlive(ctx);
-  return { types: [...TYPES, TRAIL].map((t) => ({ id: t.id, label: t.label, available: !("algo" in t) || on, ...("algo" in t && !on ? { why: OFF } : {}) })) };
+  return { types: [...TYPES, TRAIL].map((t) => ({ id: t.id, label: t.label, available: !("algo" in t) || on, ...("postOnly" in t ? { post_only: true } : {}), ...("algo" in t && !on ? { why: OFF } : {}) })) };
 }
 
 /** The one desk account a press is for: its desk id, or its full Propr id. */
@@ -80,12 +80,14 @@ export async function placeFromScreen(ctx0: TradeCtx, raw: Raw, preview: boolean
   const kind = TYPES.find((t) => t.id === type);
   if (!kind) throw new InputError(`type: one of ${TYPES.map((t) => t.id).join(", ")}`);
   if ("algo" in kind && !(await runnerAlive(ctx0))) throw new Refused(`${kind.label}: ${OFF.toLowerCase()}.`);
+  const post = !none(raw.post_only) && raw.post_only !== false;
+  if (post && !("postOnly" in kind)) throw new InputError("post_only: only for a limit or a ladder");
   const slip = Number(raw.max_slippage_pct);
   if (type === "market" && !(slip > 0 && slip <= 5)) throw new InputError("max_slippage_pct: above 0, up to 5");
   const ctx: TradeCtx = { ...ctx0, screen: type === "market" ? { maxSlipPct: slip } : {} };
   const args: Raw = {
     symbol: text(raw.coin).toUpperCase(), side: raw.side, total_risk_usd: raw.risk_usd, stop: raw.stop, targets: targetsOf(raw), leverage: raw.leverage, accounts: [account],
-    reason: text(raw.reason) || "From the ticket", ...(none(raw.timeframe) ? {} : { timeframe: raw.timeframe }), dry_run: preview,
+    reason: text(raw.reason) || "From the ticket", ...(none(raw.timeframe) ? {} : { timeframe: raw.timeframe }), dry_run: preview, ...(post ? { post_only: raw.post_only } : {}),
   };
   if (type === "limit" || type === "market") return proprOrder(ctx, { ...args, type, ...(type === "limit" ? { price: raw.price } : {}) });
   if (type === "ladder") return proprLadder(ctx, { ...args, rungs: rungsOf(raw) });

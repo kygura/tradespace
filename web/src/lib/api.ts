@@ -197,7 +197,7 @@ export interface ProprAgentProposal extends ProprProposalBase {
 export interface ProprEngineProposal extends ProprProposalBase {
   source: 'engine'
   label?: string
-  intent: { coin: string; side: 'long' | 'short'; reason: string; setup?: string }
+  intent: { coin: string; side: 'long' | 'short'; reason: string; setup?: string; postOnly?: true }
   sized: { legs: Array<{ price: number; qty: number }>; stop: number; targets: number[]; qty: number; avgEntry: number; notionalUsd: number; riskUsd: number; riskPct: number; rr: number; leverage: number; setLeverage: number; warnings: string[] }
 }
 
