@@ -341,6 +341,33 @@ export interface AgentKeyView {
   last_used_at?: string | null
   /** The one desk account the key acts on; absent: every account. */
   account?: string
+  paused_at?: string | null
+  limits?: KeyLimits
+}
+
+/** What a key may do inside its account's rules (src/agent/key-limits.ts). */
+export interface KeyLimits {
+  coins?: string[]
+  maxRiskPct?: number
+  entriesPerDay?: number
+}
+
+/** `paused` and `routine` are missing on a server from before the pause. */
+export interface AgentKeysView {
+  keys: AgentKeyView[]
+  scopes: AgentScope[]
+  paused?: { all: string | null; routine: string | null }
+  routine?: boolean
+}
+
+export interface AgentActivity {
+  id: string
+  at: string
+  agent_id: string | null
+  agent: string
+  text: string
+  ok: boolean
+  why: string | null
 }
 
 export interface ExchangeProvider {
@@ -374,7 +401,12 @@ export const exchangeKeys = {
 }
 
 export const agentKeys = {
-  list: () => api<{ keys: AgentKeyView[]; scopes: AgentScope[] }>('/api/agent-keys'),
+  list: () => api<AgentKeysView>('/api/agent-keys'),
+  /** One key by its id, every agent ('all') or the server's research routine ('routine'); `on` pauses. */
+  pause: (id: string, on: boolean) => api<Pick<AgentKeysView, 'keys' | 'paused'>>(`/api/agent-keys/${encodeURIComponent(id)}/${on ? 'pause' : 'resume'}`, { method: 'POST', body: {} }),
+  setLimits: (id: string, limits: KeyLimits) => api<Pick<AgentKeysView, 'keys' | 'paused'>>(`/api/agent-keys/${encodeURIComponent(id)}/limits`, { body: { limits } }),
+  activity: (q: { agent: string | null; refused: boolean; cursor: string | null }) =>
+    api<{ items: AgentActivity[]; next: string | null }>(`/api/agent-activity?${new URLSearchParams({ ...(q.agent ? { agent: q.agent } : {}), ...(q.refused ? { refused: '1' } : {}), ...(q.cursor ? { cursor: q.cursor } : {}) })}`),
   /** The plain key comes back here once and is never readable again. */
   create: (b: { name: string; scopes: AgentScope[]; account?: string; confirm_execute?: boolean }) => api<{ key: string; record: AgentKeyView }>('/api/agent-keys', { body: b }),
   /** Ties a key that has no account to one, for good. */

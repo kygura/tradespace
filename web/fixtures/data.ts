@@ -7,7 +7,7 @@ import type { BriefingFeed } from '../src/lib/coming'
 import type { Account, AcctId } from '../../src/journal/firms.ts'
 import { LIMITS_DEFAULT } from '../../src/journal/limits.ts'
 import { checkPlan } from '../../src/journal/plan.ts'
-import type { AgentKeyView, CasesView, CaseView, ChartLevelsView, EvalFeed, FrameView, GoalChatTurn, GoalIndexRow, GoalView, IntelFeed, ProprProposal, RadarSignal, RadarSignalsView, SetupEntry, VerdictsView } from '../src/lib/api'
+import type { AgentActivity, AgentKeyView, CasesView, CaseView, ChartLevelsView, EvalFeed, FrameView, GoalChatTurn, GoalIndexRow, GoalView, IntelFeed, ProprProposal, RadarSignal, RadarSignalsView, SetupEntry, VerdictsView } from '../src/lib/api'
 import type { SetupRow, SetupState } from '../src/lib/setups'
 import type { CalendarOption, CalendarRun } from '../src/lib/calendar'
 import type { Pt, SimResult, SimRun } from '../src/lib/sim'
@@ -422,10 +422,26 @@ const cases = (): CasesView => {
 }
 
 const keys = (): AgentKeyView[] => [
-  { id: id('key-1'), name: 'Demo agent', scopes: ['journal:read', 'trade:read', 'trade:execute'], created_at: ago(30 * D), revoked_at: null, last_used_at: ago(14 * 60_000) },
-  { id: id('key-3'), name: 'Paper bot', scopes: ['trade:read', 'trade:execute'], created_at: ago(3 * D), revoked_at: null, last_used_at: null, account: 'propr-paper' },
+  { id: id('key-1'), name: 'Demo agent', scopes: ['journal:read', 'trade:read', 'trade:execute'], created_at: ago(30 * D), revoked_at: null, last_used_at: ago(14 * 60_000), limits: { coins: ['BTC', 'ETH'], maxRiskPct: 0.25, entriesPerDay: 3 } },
+  { id: id('key-3'), name: 'Paper bot', scopes: ['trade:read', 'trade:execute'], created_at: ago(3 * D), revoked_at: null, last_used_at: null, account: 'propr-paper', paused_at: ago(2 * H) },
   { id: id('key-2'), name: 'Old laptop', scopes: ['journal:read'], created_at: ago(90 * D), revoked_at: ago(40 * D), last_used_at: null },
 ]
+
+const DID: [who: number, text: string, why?: string][] = [
+  [0, 'Asked you to approve: send a ladder to go long on BTC.'], [0, 'Read the levels on BTC.'], [2, 'Rewrote a time frame view.'], [1, 'Tried to send an order to go long on ETH.', 'The reward is too small for the risk after fees.'], [2, 'Read the signals.'],
+  [0, 'Tried to close the position on SOL.', 'This key may only trade BTC, ETH, not SOL.'], [0, 'Read the positions.'], [2, 'Handed in an idea to go short on ETH.'], [1, 'Wrote down, nothing sent: move the stop or target on BTC.'], [0, 'Tried to send a ladder to go long on ETH.', 'This key has used its 3 entries for today (UTC).'],
+]
+/** 200 calls, 50 a page, as the server pages them. */
+function activity(empty: boolean, q: URLSearchParams): { items: AgentActivity[]; next: string | null } {
+  const who = [[id('key-1'), 'Demo agent'], [id('key-3'), 'Paper bot'], ['routine', 'Research routine']] as const
+  const all = Array.from({ length: empty ? 0 : 200 }, (_, i): AgentActivity => {
+    const [w, text, why] = DID[i % DID.length]!
+    return { id: `did-${i}`, at: ago((6 + i * 23) * 60_000), agent_id: who[w]![0], agent: who[w]![1], text, ok: !why, why: why ?? null }
+  }).filter((x) => (!q.get('agent') || x.agent_id === q.get('agent')) && (q.get('refused') !== '1' || !x.ok))
+  const from = q.get('cursor') ? all.findIndex((x) => x.id === q.get('cursor')) + 1 : 0
+  const items = all.slice(from, from + 50)
+  return { items, next: from + 50 < all.length ? items.at(-1)!.id : null }
+}
 
 // ---------- very long data ----------
 
@@ -509,7 +525,8 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     case '/api/eval': return empty ? ({ view: null, refreshedAt: null } satisfies EvalFeed) : evalFeed()
     case '/api/goals': return { chat: !empty, goals: empty ? [] : ([{ id: id('goal'), title: 'Pass the demo evaluation', status: 'active', updatedAt: ago(2 * D) }] satisfies GoalIndexRow[]) }
     case '/api/cases': return empty ? { at: null, total: 0, counts: { real: ZERO, paper: ZERO, passed: ZERO }, items: [] } : cases()
-    case '/api/agent-keys': return { keys: empty ? [] : keys(), scopes: ['journal:read', 'journal:write', 'trade:read', 'trade:execute'] }
+    case '/api/agent-keys': return { keys: empty ? [] : keys(), scopes: ['journal:read', 'journal:write', 'trade:read', 'trade:execute'], ...(old ? {} : { paused: { all: null, routine: null }, routine: !empty }) }
+    case '/api/agent-activity': return old ? undefined : activity(empty, url.searchParams)
     case '/api/branches/calendar': return body ? calendarRun() : empty ? [] : calendarOptions
     case '/api/branches/chat': return { reply: 'Here are both paths.', runs: [simRun()] }
     case '/api/branches/liquidity': return cashOut()
