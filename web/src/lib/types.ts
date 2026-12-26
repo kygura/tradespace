@@ -113,7 +113,7 @@ export interface DeskState {
 export interface DeskBalance {
   id: string
   label: string
-  platform: 'breakout' | 'propr'
+  platform: 'breakout' | 'propr' | 'hyperliquid'
   plan: string
   stage: 'eval' | 'funded'
   size: number

@@ -69,7 +69,7 @@ export function mergeSettings(env: Env, page: Record<string, string>): Env {
   const merged: Env = { ...env, ...page };
   if (env.PROPR_KILL?.trim()) merged.PROPR_KILL = env.PROPR_KILL;
   if (page.PROPR_KILL === "true") merged.PROPR_KILL = "true";
-  for (const k of ["TRADING_ENABLED", "PROPR_API_KEY", "PROPR_API_URL"]) merged[k] = env[k];
+  for (const k of ["TRADING_ENABLED", "PROPR_API_KEY", "PROPR_API_URL", "HYPERLIQUID_AGENT_KEY", "HYPERLIQUID_API_URL"]) merged[k] = env[k];
   return merged;
 }
 

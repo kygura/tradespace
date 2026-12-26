@@ -1,4 +1,4 @@
-// Exchange keys: the keys Tradespace uses to reach a trading provider (Propr now). Not agent keys (src/core/auth.ts),
+// Exchange keys: the keys Tradespace uses to reach a trading provider (Propr, Hyperliquid). Not agent keys (src/core/auth.ts),
 // which Tradespace hands out so an agent can reach Tradespace.
 //
 //   GET  /api/exchange-keys                 the providers and whether each has a key. Never the key.
@@ -16,10 +16,11 @@ import type { AccountMode } from "../engine/types.ts";
 import type { Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import { LOCKED_HELP, readSecrets, removeSecret, secretsLocked, storeSecret } from "../server/secrets.ts";
+import { hyperliquid } from "./hyperliquid.ts";
 import { propr } from "./propr.ts";
 import { CheckError, type Env, type Found, type Provider } from "./types.ts";
 
-export const PROVIDERS: Provider[] = [propr];
+export const PROVIDERS: Provider[] = [propr, hyperliquid];
 const KEY_MAX = 512;
 
 export interface ProviderKeysDeps {
@@ -40,7 +41,6 @@ export interface ProviderKeysDeps {
 /** Things people paste by mistake. Said before any provider is tried, so they are never sent anywhere. */
 function notAnExchangeKey(key: string): string | null {
   if (/^tsk_/.test(key)) return "This is a Tradespace agent key. It goes into your agent, not here.";
-  if (/^(0x)?[0-9a-f]{64}$/i.test(key)) return "This looks like a wallet's private key. Tradespace can't use one yet. It was not saved or sent anywhere.";
   if (/^[a-z]+(\s+[a-z]+){11,23}$/i.test(key)) return "This looks like a wallet's recovery phrase. Never paste it into any site: it can move all your funds. It was not saved or sent anywhere.";
   return null;
 }

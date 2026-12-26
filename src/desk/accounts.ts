@@ -5,7 +5,7 @@
 //           breached by hand when the owner says so.
 // The journal's /api/state and GET /api/public/accounts (balances only with a key) read this; the desk loop builds the same list
 // (setupDesk + syncAccounts) and publishes it as desk:roster for the watch. Breached accounts are named but never sized.
-import { floorUsdOf } from "../exec/propr-limits.ts";
+import { floorUsdOf, NO_LIMIT } from "../exec/propr-limits.ts";
 import type { Kv } from "../journal/store.ts";
 import { balanceOf, ledgerKey } from "./balances.ts";
 import { discoverPropr, proprReader, type ProprReader } from "./propr-accounts.ts";
@@ -41,7 +41,7 @@ export interface AccountsRead {
 export function accountsSource(env: Env, o: { reader?: ProprReader | null; now?: () => number; ttlMs?: number; kv?: Kv | null } = {}): () => Promise<AccountsRead> {
   const now = o.now ?? Date.now;
   const ttl = o.ttlMs ?? 5 * 60_000;
-  const reader = o.reader !== undefined ? o.reader : proprReader(env);
+  const reader = o.reader !== undefined ? o.reader : proprReader(env, fetch, o.kv);
   let cached: { at: number; read: AccountsRead } | null = null;
   let lastPropr: DeskAccount[] = [];
   let lastExitOnly: DeskAccount[] = [];
@@ -125,8 +125,8 @@ export function publicRow(a: DeskAccount, ledger: unknown) {
     balanceAt: b.at,
     balanceFrom: b.from,
     targetEquity: R.targetPct == null ? null : r2(a.size * (1 + R.targetPct / 100)),
-    floorEquity: r2(floorUsdOf({ ddPct: R.maxDdPct, trailing: R.ddType === "trailing" }, a.size, a.lastRead?.highWater ?? 0)),
-    dailyLossEquity: r2(b.dayStartBalance * (1 - R.dailyLossPct / 100)),
+    floorEquity: R.maxDdPct >= NO_LIMIT ? null : r2(floorUsdOf({ ddPct: R.maxDdPct, trailing: R.ddType === "trailing" }, a.size, a.lastRead?.highWater ?? 0)),
+    dailyLossEquity: R.dailyLossPct >= NO_LIMIT ? null : r2(b.dayStartBalance * (1 - R.dailyLossPct / 100)),
     leverage: R.leverage.mode,
     riskPctPerTrade: a.policy.riskPctPerTrade,
     riskUsdPerTrade: r2((b.balance * a.policy.riskPctPerTrade) / 100),

@@ -205,6 +205,7 @@ function Confirm({ found, onSave, onCancel }: { found: ExchangeKeyFound; onSave:
 
 function ProviderRow({ p, onRemoved }: { p: ExchangeProvider; onRemoved: (what: string, r: { providers: ExchangeProvider[]; restarting: boolean }) => void }) {
   const remove = async () => onRemoved(`${p.name} key removed.`, await exchangeKeys.remove(p.id))
+  const warning = `Tradespace stops watching and trading your ${p.name} accounts. Orders and positions already open stay open there. The key itself keeps working until you replace it at ${p.name}.${p.id === 'hyperliquid' ? ' Cancel resting entries first: Tradespace places the stop when one fills only in part.' : ''}`
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-border-subtle last:border-b-0">
       <div className="flex flex-wrap items-center gap-2">
@@ -214,14 +215,7 @@ function ProviderRow({ p, onRemoved }: { p: ExchangeProvider; onRemoved: (what: 
         {p.by_host && <span className="text-xs text-text-secondary">Set on the host. Change it there.</span>}
       </div>
       {p.set && !p.by_host && (
-        <PressButton
-          tier="danger"
-          waiting="Removing…"
-          failed="Not removed"
-          confirm={{ ask: `Tradespace stops watching, guarding and trading your ${p.name} accounts. Orders and positions already open stay open there. The key itself keeps working until you replace it at ${p.name}.`, go: 'Remove key' }}
-          aria-label={`Remove the ${p.name} key`}
-          onPress={remove}
-        >
+        <PressButton tier="danger" waiting="Removing…" failed="Not removed" confirm={{ ask: warning, go: 'Remove key' }} aria-label={`Remove the ${p.name} key`} onPress={remove}>
           Remove
         </PressButton>
       )}

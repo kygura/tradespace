@@ -13,6 +13,7 @@ import type { ProviderKeysDeps } from "../src/providers/keys.ts";
 import { propr } from "../src/providers/propr.ts";
 import { CheckError } from "../src/providers/types.ts";
 import { applySecrets, readSecrets, SECRET_NAMES, secretsFile, storeSecret, storeSecrets } from "../src/server/secrets.ts";
+import { fakeHl, HL_ID } from "./hyperliquid.fixture.ts";
 
 const PW = randomUUID();
 const proprKey = () => `pk_live_${randomBytes(16).toString("hex")}`;
@@ -126,8 +127,7 @@ describe("account modes", () => {
 describe("what is not an exchange key", () => {
   test("wallet keys, recovery phrases, agent keys and unknown text go nowhere", async () => {
     const x = boot({});
-    const wallet = randomBytes(32).toString("hex");
-    for (const [key, says] of [[wallet, "wallet's private key"], [`0x${wallet}`, "wallet's private key"], [Array(12).fill("word").join(" "), "recovery phrase"], ["tsk_0123456789_x", "agent key"], ["hello", "doesn't recognise"], ["", "Paste a key"], ["x".repeat(600), "too long"]] as const) {
+    for (const [key, says] of [[Array(12).fill("word").join(" "), "recovery phrase"], ["tsk_0123456789_x", "agent key"], ["hello", "doesn't recognise"], ["", "Paste a key"], ["x".repeat(600), "too long"]] as const) {
       const r = await x.call("POST", "", { key });
       expect([r.status, r.body.error]).toEqual([400, expect.stringContaining(says)]);
     }
@@ -160,7 +160,7 @@ describe("the key already there", () => {
     const x = boot({}, { saved: proprKey(), restarts: false });
     storeSecrets(x.env, { TURSO_AUTH_TOKEN: "keep" });
     const r = await x.call("POST", "/propr/remove");
-    expect(r.body).toMatchObject({ restarting: false, providers: [{ set: false, pending: true }] });
+    expect(r.body).toMatchObject({ restarting: false, providers: expect.arrayContaining([expect.objectContaining({ id: "propr", set: false, pending: true })]) });
     expect(readSecrets(x.env)).toEqual({ TURSO_AUTH_TOKEN: "keep" });
     expect((await x.call("POST", "/propr/remove")).status).toBe(404);
   });
@@ -183,4 +183,36 @@ test("only the owner's session: no agent key, no stranger, no other site", async
     for (const [m, p] of [["GET", ""], ["POST", ""], ["POST", "/check"], ["POST", "/propr/remove"]] as const) expect([401, 403]).toContain((await x.call(m, p, m === "POST" ? { key: k } : undefined, headers)).status);
   expect((await x.call("POST", "", { key: k }, { authorization: basic, origin: "https://evil.example" })).status).toBe(403);
   expect([x.calls, x.changes()]).toEqual([[], 0]);
+});
+
+describe("a Hyperliquid key", () => {
+  const start = async () => {
+    const x = fakeHl({ now: Date.now(), cash: 10_000 });
+    const env: Record<string, string | undefined> = { APP_PASSWORD: PW, SERVER_SECRETS_FILE: join(mkdtempSync(join(tmpdir(), "xk-")), "secrets.enc"), TRADING_ENABLED: "true" };
+    const kv = new MemoryKv();
+    const app = createApp({ env, journal: new Journal(kv), readRegimeFn: async (_e, at) => ({ at, m: null, error: null }), deskAccounts: async () => ({ accounts: [], error: null }), server: { exchangeKeys: { hostSet: new Set(), fetch: x.f, onChange: () => true } } });
+    const call = async (path: string, body?: unknown, auth = basic) => {
+      const r = await app(new Request(`https://desk.example/api/exchange-keys${path}`, { method: body ? "POST" : "GET", headers: { "content-type": "application/json", authorization: auth }, ...(body ? { body: JSON.stringify(body) } : {}) }));
+      return { status: r.status, body: (await r.json()) as Record<string, any> };
+    };
+    const mine = (r: { body: Record<string, any> }) => r.body.providers.find((p: any) => p.id === "hyperliquid");
+    return { ...x, kv, call, mine, key: randomBytes(32).toString("hex") };
+  };
+
+  test("saved: dry whatever TRADING_ENABLED says", async () => {
+    const x = await start();
+    expect((await x.call("/check", { key: x.key })).body).toMatchObject({ provider: { id: "hyperliquid" }, accounts: [{ id: HL_ID, balance: 10_000, mode: "dry" }] });
+    await setMode(x.kv, 0, HL_ID, "auto");
+    const r = await x.call("", { key: x.key });
+    expect([r.status, (await readModes(x.kv))[HL_ID] ?? "dry"]).toEqual([201, "dry"]);
+    expect(x.mine(r)).toMatchObject({ set: true });
+    expect(x.st.actions).toEqual([]);
+  });
+  test("an account in portfolio margin is not saved", async () => {
+    const x = await start();
+    x.st.mode = "portfolioMargin";
+    const r = await x.call("", { key: x.key });
+    expect([r.status, r.body.error]).toEqual([400, expect.stringContaining("not supported")]);
+    expect(x.mine(await x.call("")).set).toBe(false);
+  });
 });

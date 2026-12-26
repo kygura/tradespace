@@ -9,6 +9,7 @@
 import { AgentJournal } from "../core/journal.ts";
 import { proprAccount, proprCancel, proprClose, type TradeCtx } from "../core/propr.ts";
 import { liveTradingEnabled } from "../orders/state.ts";
+import { hasTradeKey } from "../exec/client.ts";
 import { scrub } from "../exec/propr.ts";
 import { kvFromEnv } from "../journal/store.ts";
 import type { Broker, BrokerDeps, BrokerResult } from "./broker.ts";
@@ -37,7 +38,7 @@ export function proprBroker(d: BrokerDeps): Broker {
     ctxs.set(key, c);
     return c;
   };
-  const dryReduce = (a?: DeskAccount) => d.dry() || !liveTradingEnabled(d.env) || !d.env.PROPR_API_KEY?.trim() || !a?.proprAccountId;
+  const dryReduce = (a?: DeskAccount) => d.dry() || !liveTradingEnabled(d.env) || !hasTradeKey(d.env) || !a?.proprAccountId;
   const byHand = manualBroker(d);
 
   return {
@@ -85,7 +86,7 @@ export function proprBroker(d: BrokerDeps): Broker {
       return { ok: true, note: notes.join("; ") };
     },
     async refresh(a) {
-      if (!d.env.PROPR_API_KEY?.trim()) return null;
+      if (!hasTradeKey(d.env)) return null;
       const r = await ops.proprAccount(tradeCtx(a), a.proprAccountId);
       if (r.source !== "propr" || r.balance == null || r.equity == null) return null;
       return {

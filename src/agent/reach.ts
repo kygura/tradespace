@@ -8,6 +8,7 @@ import { readInbox } from "../desk/inbox.ts";
 import { deskIdOf } from "../desk/propr-accounts.ts";
 import { GUARD_KEY, cleanGuard } from "../guard/propr-guard.ts";
 import { activeAlgos } from "../algo/store.ts";
+import { isHlAccount } from "../hyperliquid/ids.ts";
 import type { Kv } from "../journal/store.ts";
 import { PAPER_ID, isPaperName } from "../paper/index.ts";
 import type { Tool } from "./tools.ts";
@@ -57,7 +58,7 @@ export async function reach(kv: Kv, key: Pick<KeyView, "account">, tool: Tool, a
     if (typeof v !== "string" || !v.trim()) throw new InputError("account: a desk account id such as propr-nung1btt");
     const w = v.trim();
     if (trades && isPaperName(w)) return PAPER_ID;
-    return w.toLowerCase() === own || (w.startsWith("urn:prp-account:") && deskIdOf(w) === own) ? own : null;
+    return w.toLowerCase() === own || ((w.startsWith("urn:prp-account:") || isHlAccount(w.toLowerCase())) && deskIdOf(w) === own) ? own : null;
   };
   // Whatever the call names, in either field, must be reachable. What the tool then makes of the field is its own check.
   const out = { ...args };
