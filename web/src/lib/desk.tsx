@@ -5,6 +5,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, ApiError, errText, plans as plansApi, setSignedOutHandler } from './api'
 import { anyResearchRunning, planResearchError, RESEARCH_POLL_MS, shouldPollResearch } from './research'
+import { openAccounts } from './accountLine'
 import { SLOW_MS } from './connection'
 import { oneOf, useSaved } from './saved'
 import type { AcctId, DeskState, Side, TodayFeed } from './types'
@@ -88,7 +89,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [today, setToday] = useState<TodayFeed | null>(null)
   const [todayError, setTodayError] = useState<string | null>(null)
   const [todayLoading, setTodayLoading] = useState(false)
-  const [account, setAccount] = useSaved<AcctId>('account', 'propr', oneOf(['propr', 'breakout']))
+  const [picked, setAccount] = useSaved<AcctId>('account', 'propr', oneOf(['propr', 'breakout']))
   const [handoff, setHandoff] = useState<PlanHandoff | null>(null)
   const [researchPending, setResearchPending] = useState<Record<string, true>>({})
   const [researchMessage, setResearchMessage] = useState<Record<string, string>>({})
@@ -254,6 +255,9 @@ export function DeskProvider({ children }: { children: ReactNode }) {
         setTodayLoading(false)
       })
   }, [])
+
+  // The one last chosen may have closed since.
+  const account = state && !openAccounts(state).includes(picked) ? openAccounts(state)[0]! : picked
 
   const value = useMemo<Desk>(
     () => ({

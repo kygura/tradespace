@@ -7,6 +7,7 @@ import { frameGlance } from '../../lib/frames'
 import { fundingAprPct, hlCandles, type Market } from '../../lib/hl'
 import { useMarkets, useVisiblePoll } from '../../lib/hooks'
 import { ago, fmt, pct, px, signClass, usdCompact } from '../../lib/num'
+import { leanOf, plainWords, sizeWords, wrongWords } from '../../lib/words'
 import { STANCE_TEXT, openMarks } from '../../lib/thesis'
 import { tradePath } from '../../lib/trade'
 import { Button } from './Button'
@@ -21,6 +22,8 @@ import { Spark } from './charts/Spark'
 // Briefing: the read of the market in one sentence, the higher and the lower time frame kept apart, and his coins.
 
 const NAMES = { htf: 'Higher time frame', ltf: 'Lower time frame' } as const
+/** The scan rewrites the read every 4 hours at most (vercel.json, schedules.scan), with an hour to finish. */
+const DUE_MS = 5 * 3_600_000
 /** Coins in the table; the chart's list has them all. */
 const COINS = 8
 
@@ -34,10 +37,11 @@ export function Briefing() {
   const headline = regime?.stance?.text ?? regime?.headline ?? state?.regime?.headline
   const risk = regime?.changeRisk
   const written = (frames.data ?? []).filter((f) => f.doc)
+  const late = !!asOf && Date.now() - Date.parse(asOf) > DUE_MS
   return (
     <Panel>
       <PanelHeader title="Briefing">
-        {asOf && <span className="text-text-secondary">Read {ago(asOf)}</span>}
+        {asOf && (late ? <Tag tone="amber">Read {ago(asOf)}, due again</Tag> : <span className="text-text-secondary">Read {ago(asOf)}</span>)}
         {written.length > 0 && (
           <button ref={button} type="button" className="btn" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
             Full note
@@ -45,8 +49,8 @@ export function Briefing() {
         )}
       </PanelHeader>
       <div className="p-[var(--panel-pad)] grid gap-3">
-        <p className="headline">
-          {headline ?? (state ? 'The regime hasn’t been read yet, so its caps aren’t applied.' : stateError ? `The regime couldn’t be read. ${stateRetrying ? 'Trying again in a few seconds.' : stateError}` : 'Reading the regime…')}
+        <p className={`headline ${late ? 'headline--old' : ''}`}>
+          {(headline && plainWords(headline)) ?? (state ? 'The regime hasn’t been read yet, so its caps aren’t applied.' : stateError ? `The regime couldn’t be read. ${stateRetrying ? 'Trying again in a few seconds.' : stateError}` : 'Reading the regime…')}
         </p>
         {!state && stateError && (
           <div>
@@ -55,7 +59,7 @@ export function Briefing() {
         )}
         {regime && (
           <div className="flex flex-wrap gap-1.5">
-            {regime.stance?.riskScale != null && <Tag>Risk ×{fmt(regime.stance.riskScale)}</Tag>}
+            {regime.stance?.riskScale != null && <Tag>{sizeWords(regime.stance.riskScale)}</Tag>}
             {regime.stance?.maxLeverage != null && <Tag>Up to {fmt(regime.stance.maxLeverage, 0)}x</Tag>}
             {risk?.band && (
               <Tag tone={risk.band === 'high' ? 'amber' : 'gray'}>
@@ -69,18 +73,19 @@ export function Briefing() {
           <div className="frames">
             {frames.data.map((f) => {
               const g = f.doc ? frameGlance(f.doc.markdown) : null
+              const lean = f.doc ? leanOf(f.doc.markdown) : null
               return (
                 <section key={f.frame} className="frame">
                   <div>
                     <h3>{NAMES[f.frame]}</h3>
                     {f.due ? <Tag tone="amber">{f.doc ? `Written ${ago(f.doc.at)}, due again` : 'Not written yet'}</Tag> : <Tag>Written {ago(f.doc?.at)}</Tag>}
                   </div>
-                  <p>{g?.read || 'The next routine run writes it.'}</p>
+                  <p>{(g?.read && plainWords(g.read, lean)) || 'The next routine run writes it.'}</p>
                   {!!g?.levels.length && (
                     <div className="!justify-start">
                       {g.levels.map((l) => (
                         <Tag key={l.name}>
-                          {l.name} {l.price}
+                          {/^invalid/i.test(l.name) ? (/below|above/i.test(l.name) ? plainWords(l.name, lean) : wrongWords(lean)) : plainWords(l.name, lean)} {l.price}
                         </Tag>
                       ))}
                     </div>

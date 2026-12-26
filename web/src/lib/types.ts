@@ -105,7 +105,7 @@ export interface DeskState {
   research?: ResearchStatus | null
   /** Each desk account's balance, from the desk ledger (src/desk/balances.ts): the one home for balances. Absent on an
    * older server. */
-  desk?: { accounts: DeskBalance[]; error: string | null }
+  desk?: { accounts: DeskBalance[]; error: string | null; /** Firms whose list was read and holds no active account. Absent on an older server. */ closed?: AcctId[] }
 }
 
 /** One desk account's balance and where it came from: the desk ledger, the owner's dashboard read it starts from (seed),

@@ -10,7 +10,7 @@
 import { LoginLimit } from "./login-limit.ts";
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { readDeskBalances } from "../desk/balances.ts";
-import { accountsSource, publicAccounts, withoutFigures, type AccountsRead } from "../desk/accounts.ts";
+import { accountsSource, closedFirms, publicAccounts, withoutFigures, type AccountsRead } from "../desk/accounts.ts";
 import { KeyStore, SCOPES, accountFor, auditKeyChange, checkAccount } from "../core/auth.ts";
 import { PAPER_ID } from "../paper/index.ts";
 import { ACCOUNT_DEFAULT, DD, type Account, type AcctId } from "./firms.ts";
@@ -77,6 +77,7 @@ import { buildId, nextAfter, notModified, queryPart, withEtag } from "./etag.ts"
 import { readdir } from "node:fs/promises";
 import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
 import { readSetups } from "../desk/setups.ts";
+import { liveOnly, SETUP_STATES, setupsByState, type SetupState } from "../desk/live-setups.ts";
 import { parseTimeframe, tfEnv } from "../timeframe.ts";
 import { readLevels } from "../desk/chart-levels.ts";
 import { listCases, readCases } from "../desk/cases.ts";
@@ -342,8 +343,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
   /** Each desk account's balance from the desk ledger (src/desk/balances.ts): the one home for balances. `stats` keeps the
    * journal's own per-firm estimate from logged trades, which is legacy. */
   async function deskBalances() {
-    const { accounts, error } = await deskAccounts();
-    return { accounts: await readDeskBalances(journal.kv, accounts), error };
+    const read = await deskAccounts();
+    return { accounts: await readDeskBalances(journal.kv, read.accounts), error: read.error, closed: closedFirms(read) };
   }
   /** The page's whole state. `pre`: journal:meta and the journal as freshen() just read or wrote them, so a poll reads
    * each once; whatever is missing is read here. */
@@ -1243,8 +1244,14 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       const q = new URL(req.url).searchParams;
       return json(listCases(await readCases(journal.kv), { coin: q.get("coin") ?? undefined, taken: q.get("taken") ?? undefined, outcome: q.get("outcome") ?? undefined, limit: Number(q.get("limit")) || undefined }));
     }
+    // ?state=live|ended|refused: whether each is still alive, one row per setup (src/desk/live-setups.ts).
     if (path === "/api/setups" && method === "GET") {
       const q = new URL(req.url).searchParams;
+      const state = q.get("state");
+      if (state != null) {
+        if (!SETUP_STATES.includes(state as SetupState)) return bad("state is live, ended or refused");
+        return json(await setupsByState(journal.kv, { state: state as SetupState, account: q.get("account") ?? undefined, limit: q.get("limit") ?? undefined }, { accounts: await deskAccounts(), now: deps.agent?.now?.(), fetch: deps.agent?.fetch, candles: deps.verdictCandles, cache: deps.server?.setupGrades }));
+      }
       return json(await readSetups(journal.kv, { account: q.get("account") ?? undefined, status: q.get("status") ?? undefined, limit: q.get("limit") ?? undefined }));
     }
     // The desk loop's liveness (src/desk/main.ts writes it each minute): stale after 10 minutes without a beat.
@@ -1327,7 +1334,9 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     if (path === "/api/levels" && method === "GET") {
       const q = new URL(req.url).searchParams;
       try {
-        return json(await readLevels(journal.kv, { coin: q.get("coin") ?? "", window: q.get("window") ?? undefined }));
+        // The chart draws the setups the Live filter lists, so a stopped or replaced one leaves both at once.
+        const live = async (coin: string) => liveOnly(journal.kv, coin, { accounts: await deskAccounts(), now: deps.agent?.now?.(), fetch: deps.agent?.fetch, candles: deps.verdictCandles, cache: deps.server?.setupGrades });
+        return json(await readLevels(journal.kv, { coin: q.get("coin") ?? "", window: q.get("window") ?? undefined }, deps.agent?.now?.(), live));
       } catch (e) {
         if (e instanceof InputError) return bad(e.message);
         throw e;

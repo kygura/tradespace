@@ -3,12 +3,36 @@ import { Link, useLocation } from 'react-router'
 import { Meter } from './Meter'
 import { accountLine, nextReset } from '../../lib/accountLine'
 import { useDesk } from '../../lib/desk'
-import { fmt, usd } from '../../lib/num'
+import { ago, fmt, usd } from '../../lib/num'
 import { ACCOUNTS } from '../../lib/places'
 import { useMinuteNow } from './plan/useMinuteNow'
 
 // LimitsLine: the account and what it can still lose, in one line under the menu. It counts every open stop as if it had
 // filled, so nothing on it moves with the price: see lib/accountLine.ts.
+
+/** An account that hasn't been read for over an hour: what it held then, and nothing that sounds like today. */
+function OldLine({ button, balance, at, now }: { button: ReactNode; balance: number; at: string; now: number }) {
+  return (
+    <div className="app-strip app-strip--old">
+      {button}
+      <dl aria-label="Limits">
+        <div>
+          <dt>Balance then</dt>
+          <dd>{usd(balance)}</dd>
+        </div>
+        <div>
+          <dt>Read {ago(at, now)}</dt>
+        </div>
+        <div>
+          <dt>What is left today isn’t known until it is read again.</dt>
+        </div>
+      </dl>
+      <Link to={ACCOUNTS} className="app-nav-link">
+        Accounts
+      </Link>
+    </div>
+  )
+}
 
 export function LimitsLine({ account: button }: { account: ReactNode }) {
   const { pathname } = useLocation()
@@ -17,7 +41,8 @@ export function LimitsLine({ account: button }: { account: ReactNode }) {
   const here = pathname === ACCOUNTS
   // Accounts shows every figure in full, so there the line is only the account.
   if (!state || here) return <div className="app-strip">{button}</div>
-  const a = accountLine(state, account)
+  const a = accountLine(state, account, now)
+  if (a.old) return <OldLine button={button} balance={a.balance} at={a.old} now={now} />
   const bare = a.noStop.length > 0
   const of = (x: number, max: number) => (max > 0 ? x / max : 0)
   return (

@@ -558,8 +558,8 @@ export function PlanForm({
           ...(gain != null ? [['At the target', usdSigned(gain), 'text-green-text'] as [string, string, string]] : []),
           ['Reward to risk', m?.rrFull == null ? 'No target' : fmt(m.rrFull, 1)],
           ...(ladder ? [['Average entry', px(m?.avgEntry)] as [string, string]] : []),
-          ['Left today after it', line0.noStop.length ? '—' : usd(line0.leftToday - loss)],
-          ['Above the floor after it', line0.noStop.length ? '—' : usd(line0.aboveFloor - loss)],
+          ['Left today after it', !line0.known ? '—' : usd(line0.leftToday - loss)],
+          ['Above the floor after it', !line0.known ? '—' : usd(line0.aboveFloor - loss)],
         ]
 
   return (

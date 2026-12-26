@@ -1,15 +1,14 @@
 import { useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { accountLine, accountName, modeWord, nextReset } from '../../lib/accountLine'
+import { accountLine, accountName, modeWord, nextReset, oldRead, openAccounts } from '../../lib/accountLine'
 import { api, errText } from '../../lib/api'
 import { connection } from '../../lib/connection'
 import { useDesk } from '../../lib/desk'
-import { reasonText } from '../../lib/errors'
 import { LOOKS, THEMES, useLook, useTheme } from '../../lib/look'
 import { ago, fmt, usd } from '../../lib/num'
 import { ACCOUNTS } from '../../lib/places'
 import { useProposals } from '../../lib/proposals'
-import type { AcctId, DeskState } from '../../lib/types'
+import type { DeskState } from '../../lib/types'
 import { Button } from './Button'
 import { Segmented } from './Segmented'
 import { Sheet } from './Sheet'
@@ -17,12 +16,11 @@ import { Tag } from './Tag'
 
 // AccountMenu: which account the desk works on, its limits on a phone, reading Propr again, the theme, dark or light, and signing out.
 
-const IDS: AcctId[] = ['propr', 'breakout']
-
 /** One sentence on Propr's own numbers: when they were read, or why they weren't. */
 export function proprLine(p: DeskState['propr'], now = Date.now()): { text: string; failed?: boolean } {
   if (!p.enabled) return { text: 'Propr isn’t connected. The accounts use the journal’s own numbers.' }
-  if (p.error) return { text: `The last read of Propr failed. ${reasonText(p.error, '')}`.trim(), failed: true }
+  // The firm's own answer is a request line and a code; what matters is that it isn't showing the account.
+  if (p.error) return { text: `Propr isn’t showing this account right now.${p.readAt ? ` Last read ${ago(p.readAt, now)}.` : ''}`, failed: true }
   if (!p.readAt) return { text: 'Reading Propr…' }
   return { text: `Propr read ${ago(p.readAt, now)}.` }
 }
@@ -56,6 +54,8 @@ export function AccountMenu({ className = '' }: { className?: string }) {
   }
   const propr = state && proprLine(state.propr)
   const trouble = !!syncError || !!propr?.failed
+  const old = state && oldRead(state, account)
+  const room = !line ? null : line.old ? `Read ${ago(line.old)}` : line.noStop.length ? 'A trade has no stop' : `${usd(line.leftToday)} left today`
 
   return (
     <>
@@ -65,10 +65,10 @@ export function AccountMenu({ className = '' }: { className?: string }) {
           {answers.tone === 'down' ? (
             <span className="who-left who-left--down">{answers.text}</span>
           ) : (
-            line && <span className="who-left">{line.noStop.length ? 'A trade has no stop' : `${usd(line.leftToday)} left today`}</span>
+            room && <span className="who-left">{room}</span>
           )}
         </span>
-        {trouble ? <Tag tone="amber">Not synced</Tag> : mode && <Tag tone="amber">{mode}</Tag>}
+        {old ? <Tag>Not read lately</Tag> : trouble ? <Tag tone="amber">Not synced</Tag> : mode && <Tag tone="amber">{mode}</Tag>}
         <span className="chev" aria-hidden="true" />
       </button>
       <Sheet open={open} onClose={close} anchor={button} label="Account" width={320}>
@@ -76,7 +76,7 @@ export function AccountMenu({ className = '' }: { className?: string }) {
           {state && line && (
             <>
               <div role="radiogroup" aria-label="Account" className="menu-list">
-                {IDS.map((id) => (
+                {openAccounts(state).map((id) => (
                   <button key={id} type="button" role="radio" aria-checked={id === account} className="menu-row" onClick={() => setAccount(id)}>
                     {accountName(state, id)}
                     <span className="text-text-muted">{usd(accountLine(state, id).balance)}</span>
@@ -86,9 +86,9 @@ export function AccountMenu({ className = '' }: { className?: string }) {
               <dl className="kv lg:hidden">
                 {(
                   [
-                    ['Left today', line.noStop.length ? '—' : `${usd(line.leftToday)} of ${usd(line.dayLimit)}`],
-                    ['Above the floor', line.noStop.length ? '—' : usd(line.aboveFloor)],
-                    ['At risk now', line.noStop.length ? `No stop: ${line.noStop.join(', ')}` : `${fmt(line.riskPct)}% of ${fmt(state.limits.openRisk)}%`],
+                    ['Left today', line.known ? `${usd(line.leftToday)} of ${usd(line.dayLimit)}` : '—'],
+                    ['Above the floor', line.known ? usd(line.aboveFloor) : '—'],
+                    ['At risk now', line.old ? '—' : line.noStop.length ? `No stop: ${line.noStop.join(', ')}` : `${fmt(line.riskPct)}% of ${fmt(state.limits.openRisk)}%`],
                     ...(line.target != null ? [['To target', `${usd(line.toTarget)} of ${usd(line.targetUsd)}`]] : []),
                     ['Day starts again', nextReset(account, Date.now())],
                   ] as [string, string][]
@@ -100,7 +100,7 @@ export function AccountMenu({ className = '' }: { className?: string }) {
                 ))}
               </dl>
               <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
-                <span role="status" className={trouble ? 'text-amber' : 'text-text-muted'}>
+                <span role="status" className={`min-w-0 break-words ${trouble && !old ? 'text-amber' : 'text-text-muted'}`}>
                   {syncError ?? propr!.text}
                 </span>
                 {state.propr.enabled && (

@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router'
-import { accountName } from '../../lib/accountLine'
+import { accountName, openAccounts } from '../../lib/accountLine'
 import { framesApi, levelsApi, type ChartLevelsView } from '../../lib/api'
 import { recentCoins, useCoins } from '../../lib/coins'
 import { useDesk } from '../../lib/desk'
@@ -40,7 +40,7 @@ export function Find({ onClose, onPlan, onKeys }: { onClose: () => void; onPlan:
   const other: AcctId = account === 'propr' ? 'breakout' : 'propr'
   const commands: (FindItem & { run: () => void })[] = [
     { id: 'plan', label: 'New plan', note: 'Opens the ticket', also: 'order trade long short', run: onPlan },
-    ...(state ? [{ id: 'account', label: `Switch to ${accountName(state, other)}`, also: 'account', run: () => setAccount(other) }] : []),
+    ...(state && openAccounts(state).includes(other) ? [{ id: 'account', label: `Switch to ${accountName(state, other)}`, also: 'account', run: () => setAccount(other) }] : []),
     ...LOOKS.map((l) => ({ id: `look-${l.value}`, label: l.value === 'device' ? 'Follow the device' : l.label, note: 'Brightness', also: 'theme mode', run: () => setLook(l.value) })),
     ...(wide ? [{ id: 'keys', label: 'Keyboard', also: 'help shortcuts keys', run: onKeys }] : []),
   ]

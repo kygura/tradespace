@@ -167,6 +167,11 @@ Today and per firm on Accounts, copies a ticket as text (for the order form or a
 Journal's plan form, and places what he wants by hand. The routine reads it with `GET /api/v1/setups`
 (`account`, `status`, `limit`) to talk a setup over. `GET /api/setups` is the web app's read.
 
+`GET /api/setups?state=live|ended|refused` (`src/desk/live-setups.ts`) sorts the log at read time and stores nothing. Live:
+its time isn't up, the 1h candles since it was built touched neither the stop nor the first target, it wasn't replaced, and
+its account is still active. Ended rows carry why: `stopped`, `target`, `replaced`, `account_closed` or `lapsed`. One setup
+for several accounts is one row with `sizes`. When the candles can't be read a setup stays live with `unchecked`.
+
 ### Graded setups
 
 `GET /api/setups?graded=1` (also `/api/setups/graded`, and `graded` on the agent's `setups_list` / `GET /api/v1/setups`)
@@ -227,7 +232,8 @@ Today's chart draws the setups as price lines, CoinGlass style, each label endin
 - the live setups' entry, stop and take-profits (`entry`, `stop`, `tp`): inbox setups that are logged, armed, held or
   open (an open one draws its fill), and setups-log entries that are `ready` or `dry` and not lapsed (`expiresAt`, or
   `window` after they were built when they carry none, default `1d`). The same levels sized for several accounts are one
-  setup; a log entry that came from an inbox setup still listed is left to the inbox one.
+  setup; a log entry that came from an inbox setup still listed is left to the inbox one. The web app's route draws only
+  log entries that are live by `state=live` above; the agent's read goes by time alone.
 - liquidation clusters (`liq`): the measured map in `stops:latest` (`liq`, crawled positions, with coverage) when it has
   the coin, else the watch's estimate from `watch:forced`, tagged `estimated`.
 - stop clusters (`stops`) from the stop map in `stops:latest` (`docs/stops.md`).

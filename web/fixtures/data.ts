@@ -6,6 +6,7 @@ import type { Account, AcctId } from '../../src/journal/firms.ts'
 import { LIMITS_DEFAULT } from '../../src/journal/limits.ts'
 import { checkPlan } from '../../src/journal/plan.ts'
 import type { AgentKeyView, CasesView, CaseView, ChartLevelsView, EvalFeed, FrameView, GoalChatTurn, GoalIndexRow, GoalView, IntelFeed, ProprProposal, RadarSignal, RadarSignalsView, SetupEntry, VerdictsView } from '../src/lib/api'
+import type { SetupRow, SetupState } from '../src/lib/setups'
 import type { CalendarOption, CalendarRun } from '../src/lib/calendar'
 import type { Pt, SimResult, SimRun } from '../src/lib/sim'
 import type { LiquidityResult, LiquidityRun } from '../src/lib/liquidity'
@@ -18,6 +19,8 @@ import type { Scenario } from './scenario'
 const NOW = Date.now()
 const H = 3_600_000
 const D = 24 * H
+/** What the firm answers for an account it won't show: a request line and codes. None of it may reach a page. */
+const RAW_ACCOUNT = 'GET /accounts/urn:demo-account:0000/positions 403 10010 forbidden'
 const ago = (ms: number) => new Date(NOW - ms).toISOString()
 const ahead = (ms: number) => new Date(NOW + ms).toISOString()
 const day = (ms: number) => ago(ms).slice(0, 10)
@@ -66,11 +69,12 @@ function trades(): Trade[] {
   return out
 }
 
-function deskState(empty: boolean): DeskState {
+function deskState(empty: boolean, old = false): DeskState {
+  const readAt = old ? ago(5 * D) : ago(4 * 60_000)
   const j = { accounts, trades: empty ? [] : trades(), payouts: empty ? [] : [{ id: id('payout-1'), date: day(20 * D), account: 'breakout' as const, net_usd: 120, note: 'First payout' }] }
   const rows = computeRows(j, LIMITS_DEFAULT)
-  const live = empty ? null : { readAt: ago(4 * 60_000), accountId: id('propr'), startingBalance: 10_000, balance: 10_180, equity: 10_195, dayStartBalance: 10_160, openRiskUsd: 40, unprotected: [], firmLeverage: null }
-  const stats = computeStats(j, rows, LIMITS_DEFAULT, NOW, live)
+  const live = empty ? null : { readAt, accountId: id('propr'), startingBalance: 10_000, balance: 10_180, equity: 10_195, dayStartBalance: 10_160, openRiskUsd: 40, unprotected: [], firmLeverage: null }
+  const stats = computeStats(j, rows, LIMITS_DEFAULT, NOW, old ? null : live)
   const plans: Plan[] = []
   if (!empty) {
     const body: PlanBody = { account: 'propr', pair: 'SOL', side: 'long', ladder: [{ price: at('SOL', -2), size: 3 }, { price: at('SOL', -3), size: 3 }], stop: at('SOL', -5), target: at('SOL', 5) }
@@ -90,14 +94,14 @@ function deskState(empty: boolean): DeskState {
     now: ago(0), accounts, limits: LIMITS_DEFAULT, pending: null,
     rules: ['Risk per trade: 0.75% on Propr, 0.5% on Breakout, less on smaller coins.', 'Open risk on one account: 1% at most.', 'Two losing trades end the day.', 'A coin that stops out rests for 4 hours.'],
     rows: [...rows].reverse(), stats, payouts: j.payouts,
-    propr: { enabled: true, readAt: empty ? null : ago(4 * 60_000), error: null, last: null, live, accounts: live ? [{ accountId: live.accountId, primary: true, error: null, live }, { accountId: id('propr-second'), primary: false, error: 'HTTP 502 from gateway: PROPR_API_KEY rejected', live: null }] : [] },
-    regime: empty ? null : { headline: 'Bitcoin is in the lower half of its range. No trend to follow yet.', label: 'range', asOf: ago(5 * H) },
+    propr: { enabled: true, readAt: empty ? null : readAt, error: old ? RAW_ACCOUNT : null, last: null, live, accounts: live ? [{ accountId: live.accountId, primary: true, error: null, live }, { accountId: id('propr-second'), primary: false, error: 'HTTP 502 from gateway: PROPR_API_KEY rejected', live: null }] : [] },
+    regime: empty ? null : { headline: 'Bitcoin is in the lower half of its range. No trend to follow yet.', label: 'range', asOf: ago(old ? 2 * D : 3 * H) },
     regimeError: empty ? 'HTTP 404: set REGIME_URL and run: bun run intel' : null,
     vision: true, storage: 'memory', plans,
     cooldown: empty ? null : { coins: [{ pair: 'LINK', until: ahead(2 * H), tradeId: rows.find((r) => r.pair === 'LINK' && (r.realized_r ?? 0) < 0)?.id ?? id('trade-4') }], day: null },
     theses: empty ? [] : [{ coin: 'BTC', bias: 'long', text: 'The range low holds while spot buyers absorb the selling.', invalidation: at('BTC', -6), review_by: ahead(5 * D).slice(0, 10), updated: ago(3 * D) }],
     research: { enabled: true, note: null, review: null },
-    desk: { accounts: empty ? [] : [bal('One', 'propr', 10_000, 1.8), bal('Two', 'breakout', 10_000, -0.6)], error: null },
+    desk: { accounts: empty ? [] : [bal('One', 'propr', 10_000, 1.8), bal('Two', 'breakout', 10_000, -0.6)], error: null, closed: [] },
   }
 }
 
@@ -107,7 +111,7 @@ const check = (p: PlanBody, rows: ReturnType<typeof computeRows>, stats: ReturnT
 
 // ---------- Today ----------
 
-const today = (): TodayFeed => {
+const today = (old = false): TodayFeed => {
   const idea = (coin: string, side: 'long' | 'short', setup: string, k = 1) => {
     const s = side === 'long' ? 1 : -1
     const entry = at(coin, -s * k)
@@ -123,7 +127,7 @@ const today = (): TodayFeed => {
         generated_at: ago(2 * H), mode: 'dry_run',
         report: {
           ideas: [a, b, c],
-          regime: { asOf: ago(5 * H), label: 'range', zone: 'lower', headline: 'Bitcoin is in the lower half of its range.', prop: 'Take the edges, skip the middle.', stance: { text: 'Bitcoin is in the lower half of its range. No trend to follow yet.', riskScale: 0.5, maxLeverage: 5 }, changeRisk: { band: 'medium', lean: 'down' } },
+          regime: { asOf: ago(old ? 2 * D : 3 * H), label: 'range', zone: 'lower', headline: 'Bitcoin is in the lower half of its range.', prop: 'Take the edges, skip the middle.', stance: { text: 'Bitcoin is in the lower half of its range. No trend to follow yet.', riskScale: 0.5, maxLeverage: 5 }, changeRisk: { band: 'medium', lean: 'down' } },
           dayVol: { BTC: 'a quiet day, about 1.8% from high to low', ETH: 'an average day, about 3% from high to low' },
           execution: {
             mode: 'dry_run',
@@ -153,10 +157,14 @@ const HTF = `**Read.** Bitcoin has spent three weeks between ${at('BTC', -5)} an
 | Middle | ${at('BTC', 0.5)} | Most volume |
 | Range low | ${at('BTC', -5)} | Three bounces |
 `
-const LTF = `**Read.** The last day made higher lows. Longs are paying a little more than usual.
+const LTF = `**Read.** BIAS flat, size down. The last day made higher lows. Longs are paying a little more than usual.
 
 - Long from ${at('BTC', -1)} with the stop under ${at('BTC', -2.4)}.
 - Nothing to short until ${at('BTC', 3)}.
+
+| Level | Price |
+| --- | --- |
+| Invalidation below | ${at('BTC', -2.4)} |
 `
 const frames = (empty: boolean): FrameView[] => [
   { frame: 'htf', label: 'HTF (1d / 4h)', every: '4h', due: empty, ageMin: empty ? null : 95, doc: empty ? null : { frame: 'htf', markdown: HTF, reason: 'The weekly close held the range low.', at: ago(95 * 60_000), by: 'routine' } },
@@ -176,6 +184,15 @@ const setups = (): SetupEntry[] =>
       checks: ['Stop is 1.5% away.', 'Under the open-risk limit.'], warnings: i === 1 ? ['Funding resets in 20 minutes.'] : [], ...(i > 1 && { refusal: 'It would take the open risk past 1%.' }), ...(i < 2 && { expiresAt: ahead(9 * H) }),
     }
   })
+
+/** One live setup sized for two accounts, one of each ending, and two that were refused. */
+function setupRows(state: SetupState): SetupRow[] {
+  const [btc, eth, ...refused] = setups() as [SetupEntry, SetupEntry, ...SetupEntry[]]
+  const row = (e: SetupEntry, over: Partial<SetupRow>): SetupRow => ({ ...e, state, sizes: [e], ...over })
+  if (state === 'refused') return refused.map((e) => row(e, {}))
+  if (state === 'live') return [row(btc, { sizes: [btc, { ...btc, accountId: id('Two'), accountLabel: 'Demo Two', platform: 'breakout', qty: sig((btc.qty ?? 1) * 0.6), riskUsd: 13.5, riskOfDailyPct: 5.2 }] })]
+  return (['stopped', 'target', 'lapsed', 'account_closed'] as const).map((ended, i) => row(eth, { id: id(`ended-${i}`), coin: ['ETH', 'SOL', 'LINK', 'BTC'][i]!, ended, at: ago((6 + i * 40) * H) }))
+}
 
 const signals = (): RadarSignalsView => {
   const mk = (n: number, coin: string, kind: string, severity: RadarSignal['severity'], text: string, reviewed = false): RadarSignal => ({ id: id(`signal-${n}`), ts: ago((n + 1) * 2 * H), severity, coin, kind, text, blocked: n === 2, reviewedAt: reviewed ? ago(n * H) : null, ...(reviewed && { verdict: 'watch' as const }) })
@@ -400,12 +417,12 @@ function stretch(x: unknown, key = '', stage = false): unknown {
 /** The answer to one read; undefined is a 404. */
 export function answer(url: URL, s: Scenario, body?: unknown): unknown {
   const empty = s === 'empty'
-  const out = route(url, empty, body)
+  const out = route(url, empty, body, s === 'old')
   // The words that pick a branch in the page keep their value: only free text grows.
   return s === 'long' && url.pathname !== '/api/levels' ? stretch(out) : out
 }
 
-function route(url: URL, empty: boolean, body: unknown): unknown {
+function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
   const p = url.pathname
   if (p.startsWith('/api/thesis/')) {
     const [, , , kind, key] = p.split('/').map(decodeURIComponent)
@@ -414,17 +431,16 @@ function route(url: URL, empty: boolean, body: unknown): unknown {
   }
   if (p.startsWith('/api/goals/')) return empty ? undefined : { goal: goalView(), chatEnabled: true, chat: [{ role: 'user', text: 'What is due?', at: ago(D) }, { role: 'assistant', text: 'One review: “Trade only the edges of the range”.', at: ago(D), changes: [] }] satisfies GoalChatTurn[] }
   switch (p) {
-    case '/api/state': return deskState(empty)
+    case '/api/state': return deskState(empty, old)
     case '/api/plans/check': {
       const st = deskState(empty)
       return { checks: check(body as PlanBody, st.rows, st.stats) }
     }
-    case '/api/today': return empty ? ({ source: 'redis', runs: [], settings: null } satisfies TodayFeed) : today()
+    case '/api/today': return empty ? ({ source: 'redis', runs: [], settings: null } satisfies TodayFeed) : today(old)
     case '/api/frames': return { frames: frames(empty) }
     case '/api/setups': {
-      const want = url.searchParams.get('status')?.split(',')
-      const items = empty ? [] : setups().filter((x) => !want || want.includes(x.status))
-      return { items, total: items.length }
+      const items = empty ? [] : setupRows((url.searchParams.get('state') ?? 'live') as SetupState)
+      return { items, live: 1, more: false }
     }
     case '/api/signals': return empty ? ({ items: [], unreviewed: 0, total: 0, stale: null } satisfies RadarSignalsView) : signals()
     case '/api/levels': {

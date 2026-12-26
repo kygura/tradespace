@@ -30,6 +30,8 @@ export interface AccountsRead {
   exitOnly?: DeskAccount[];
   /** Every hand-listed account with its status (breached ones included). */
   manual: ManualEntry[];
+  /** Firms whose list was read in full just now, so an account missing from it is closed. Never a firm that failed to read. */
+  listed?: Array<"propr" | "breakout">;
   notes: string[];
   /** A source that failed (config unreadable, Propr unreachable); the other source still answers. */
   error: string | null;
@@ -52,6 +54,7 @@ export function accountsSource(env: Env, o: { reader?: ProprReader | null; now?:
     let manual: DeskAccount[] = [];
     let entries: ManualEntry[] = [];
     let fromApi = true;
+    const listed: Array<"propr" | "breakout"> = [];
     let policy = {};
     let own: Record<string, OwnLimits> | undefined;
     try {
@@ -61,6 +64,7 @@ export function accountsSource(env: Env, o: { reader?: ProprReader | null; now?:
       fromApi = c.propr.fromApi;
       policy = c.propr.policy;
       own = c.propr.own;
+      listed.push("breakout");
     } catch (e) {
       errors.push(e instanceof Error ? e.message : String(e));
     }
@@ -74,6 +78,7 @@ export function accountsSource(env: Env, o: { reader?: ProprReader | null; now?:
         propr = lastPropr = r.accounts;
         exitOnly = lastExitOnly = r.exitOnly;
         notes.push(...r.notes);
+        listed.push("propr");
         if (!propr.length) notes.push("Propr accounts: the API lists no active challenge or funded account");
       } catch (e) {
         propr = lastPropr;
@@ -81,7 +86,7 @@ export function accountsSource(env: Env, o: { reader?: ProprReader | null; now?:
         errors.push(`Propr read failed${lastPropr.length ? ", showing the last good read" : ""}: ${String(e instanceof Error ? e.message : e).slice(0, 200)}`);
       }
     }
-    return { accounts: [...propr, ...manual], exitOnly, manual: entries, notes, error: errors.length ? errors.join("; ") : null, at: new Date(now()).toISOString() };
+    return { accounts: [...propr, ...manual], exitOnly, manual: entries, listed, notes, error: errors.length ? errors.join("; ") : null, at: new Date(now()).toISOString() };
   };
   return () => {
     if (cached && now() - cached.at < ttl) return Promise.resolve(cached.read);
@@ -97,6 +102,10 @@ export function accountsSource(env: Env, o: { reader?: ProprReader | null; now?:
     return inflight;
   };
 }
+
+/** The firms that list no active account any more. A firm that could not be read is never one of them. Pure. */
+export const closedFirms = (r: Pick<AccountsRead, "accounts"> & Partial<AccountsRead>): Array<"propr" | "breakout"> =>
+  (r.listed ?? []).filter((f) => ![...r.accounts, ...(r.exitOnly ?? [])].some((a) => a.platform === f));
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 

@@ -13,6 +13,10 @@ const TECHNICAL: readonly RegExp[] = [
   /\bfetch failed|failed to fetch|load failed|socket hang up|upstream|operation was aborted|unexpected (?:token|end of)|is not a function|cannot read propert|\bundefined\b|\[object /i,
   /\b(?:redis|upstash|sqlite|postgres|supabase)\b/i,
   /\b\d{1,3}(?:\.\d{1,3}){3}\b/,
+  /\b(?:GET|POST|PUT|PATCH|DELETE)\s+\//, // a request line
+  /\burn:[\w-]+:/i,
+  /(?:^|\s)\/(?:[\w:.-]+\/)+[\w:.-]*/, // a path
+  /\b[45]\d{2}\b[^.]*\b(?:forbidden|unauthorized|not found|error|denied)\b/i,
   /[{[]\s*"|<\/?[a-z]+[\s>]/i,
   /^\s*(?:internal server error|bad gateway|service unavailable|gateway time-?out|bad request|request failed(?: \(\d+\))?)\.?\s*$/i,
 ]
