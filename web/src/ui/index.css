@@ -336,6 +336,9 @@ input[type='checkbox'] {
   textarea {
     font-size: 16px;
   }
+  select {
+    min-height: 44px;
+  }
 }
 
 code {
@@ -1975,6 +1978,11 @@ kbd {
   .field-in > :is(input, select) {
     font-size: 16px;
   }
+  /* The press has to land on the list itself, so it covers the frame around it. */
+  .field-in > select {
+    min-height: 44px;
+    margin-block: -1px;
+  }
   .field-btn {
     min-width: 36px;
   }
@@ -2427,12 +2435,23 @@ kbd {
   }
 }
 @media (min-width: 1024px) {
+  /* What stands above the panels, such as the line that the server is down, comes out of their height. */
+  .app-main:has(> .trade) {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - var(--topbar-h) - var(--strip-h) - var(--foot-h) - var(--gutter));
+    min-height: 600px;
+  }
+  .app-main:has(> .trade) > :not(.trade) {
+    flex: none;
+  }
   .trade {
+    flex: 1;
+    min-height: 0;
     display: grid;
     gap: var(--gutter);
     padding: 0 var(--edge);
-    height: calc(100dvh - var(--topbar-h) - var(--strip-h) - var(--foot-h) - var(--gutter));
-    min-height: 600px;
     grid-template: 'chart ticket' minmax(0, 1fr) 'dock ticket' var(--dock-h) / minmax(0, 1fr) var(--ticket-w);
   }
   .trade > .panel {
@@ -3019,7 +3038,7 @@ button.book-row:focus-visible {
 }
 /* Clear of the bars that stay over a phone's page. */
 @media (max-width: 1023px) {
-  .row-open {
+  :is(.row-open, .row-on) {
     scroll-margin-block: calc(var(--topbar-h) + 100px) calc(var(--tabbar-h) + 76px);
   }
 }

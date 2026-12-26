@@ -150,7 +150,7 @@ function ThesisView({ t }: { t: RegimeThesis }) {
         <ul className="m-0 pl-0 list-none flex flex-col gap-1">
           {t.scenarios.map((x, i) => (
             <li key={i}>
-              <span className="tabular-nums text-text-primary">{Math.round(x.probability * 100)}%</span> <span className="font-medium text-text-primary">{x.name}:</span> <span className="text-text-secondary">{x.path}</span>
+              <span className="tabular-nums text-text-primary">{Math.round(x.probability * 100)}%</span> <span className="font-medium text-text-primary">{x.name}:</span> <span className="text-text-secondary">{spaced(x.path)}</span>
             </li>
           ))}
         </ul>
@@ -161,7 +161,7 @@ function ThesisView({ t }: { t: RegimeThesis }) {
             .filter((x) => x.status === 'upcoming')
             .map((x, i) => (
               <li key={i}>
-                <span className="tabular-nums text-text-secondary">{x.date ? dayText(x.date) : 'No date yet'}</span> <span className="text-text-primary">{x.event}</span> <span className="text-text-secondary">{x.why}</span>
+                <span className="tabular-nums text-text-secondary">{x.date ? dayText(x.date) : 'No date yet'}</span> <span className="text-text-primary">{x.event}</span> <span className="text-text-secondary">{spaced(x.why)}</span>
               </li>
             ))}
         </ul>

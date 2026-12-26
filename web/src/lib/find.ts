@@ -1,6 +1,9 @@
 // Find (Ctrl K): what it lists for what is typed. It only ever opens something; nothing here reaches the server. Pure.
 import type { ChartLevelsView } from './api'
+import { parseLine } from '../../../src/journal/util'
 import { alsoOf, nameOf, tickerOf } from './markets'
+import { px } from './num'
+import type { AcctId, Side } from './types'
 
 export interface FindItem {
   id: string
@@ -81,6 +84,25 @@ export function findGroups(query: string, s: FindSources): FindGroup[] {
   const top = (g: FindGroup) => rank({ ...g.items[0]!, note: g.title === 'Coins' ? undefined : g.items[0]!.note }, want) ?? 9
   return groups.map((g, i) => ({ g, i })).sort((a, b) => top(a.g) - top(b.g) || a.i - b.i).map((x) => x.g)
 }
+
+export interface TypedOrder {
+  account: AcctId | null
+  pair: string
+  side: Side
+  entry: number
+  stop: number | null
+  target: number | null
+}
+/** "long btc 48900 stop 47900" as the ticket's own line reads it; null unless it names a side, a coin and an entry. A
+ * stop order isn't a plan's entry, so it isn't read as one. */
+export function typedOrder(query: string): TypedOrder | null {
+  const p = parseLine(query)
+  if (!/\d/.test(query) || !p.side || !p.pair || !((p.entry ?? 0) > 0) || p.order === 'stop' || p.order === 'market') return null
+  return { account: p.account ?? null, pair: p.pair, side: p.side, entry: p.entry!, stop: p.stop ?? null, target: p.tp ?? null }
+}
+/** "Long BTC at 48,900, stop 47,900". */
+export const orderWords = (o: TypedOrder, coin: string) =>
+  [`${o.side === 'long' ? 'Long' : 'Short'} ${coin} at ${px(o.entry)}`, o.stop != null && `stop ${px(o.stop)}`, o.target != null && `target ${px(o.target)}`].filter(Boolean).join(', ')
 
 type Level = ChartLevelsView['levels'][number]
 

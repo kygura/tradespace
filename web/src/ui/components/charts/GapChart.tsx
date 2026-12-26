@@ -1,5 +1,5 @@
 import { ComposedChart, Line, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { usd, usdCompact } from '../../../lib/num'
+import { dayText, usd, usdCompact } from '../../../lib/num'
 import { gapRows, type LiquidityRun } from '../../../lib/liquidity'
 import { fmtChartDate } from './theme'
 
@@ -32,7 +32,7 @@ export function GapChart({ run, height = 240 }: { run: LiquidityRun; height?: nu
           />
           <YAxis domain={['auto', 'auto']} tickFormatter={usdCompact} tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }} stroke="var(--color-border)" width={64} />
           <Tooltip
-            labelFormatter={(ts) => new Date(Number(ts)).toISOString().slice(0, 10)}
+            labelFormatter={(ts) => dayText(new Date(Number(ts)).toISOString())}
             formatter={(v: number, name: string) => [usd(v), name === 'paper' ? 'On paper' : 'Through real volume']}
             contentStyle={{ background: 'var(--color-panel)', border: '1px solid var(--color-border)', fontSize: 12 }}
           />

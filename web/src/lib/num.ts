@@ -28,9 +28,10 @@ export function compact(x: number | null | undefined): string {
   if (!ok(x)) return DASH
   const a = Math.abs(x)
   const sign = x < 0 ? MINUS : ''
-  if (a >= 1e9) return `${sign}${(a / 1e9).toFixed(2)}B`
-  if (a >= 1e6) return `${sign}${(a / 1e6).toFixed(1)}M`
-  if (a >= 1e3) return `${sign}${(a / 1e3).toFixed(1)}K`
+  // From where it would round up to a thousand of the smaller unit: 999.96M is 1.00B, not 1000.0M.
+  if (a >= 999.95e6) return `${sign}${(a / 1e9).toFixed(2)}B`
+  if (a >= 999.95e3) return `${sign}${(a / 1e6).toFixed(1)}M`
+  if (a >= 999.5) return `${sign}${(a / 1e3).toFixed(1)}K`
   return `${sign}${a.toFixed(0)}`
 }
 
@@ -117,6 +118,9 @@ export function dayText(iso: string | null | undefined, now = Date.now()): strin
   const year = d.getUTCFullYear() === new Date(now).getUTCFullYear() ? undefined : 'numeric'
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year, timeZone: 'UTC' })
 }
+
+/** "Dec 25, 10:00" in UTC, for a chart whose axis is; with the year when it isn't this one. */
+export const stampText = (ms: number, now = Date.now()) => `${dayText(new Date(ms).toISOString(), now)}, ${new Date(ms).toISOString().slice(11, 16)}`
 
 /** Written levels with their thousands apart: "~66560" is "~66,560". Four digits stay as they are, so a year isn't touched. */
 export const spaced = (text: string) => text.replace(/(?<![\d.,])\d{5,}(?!,?\d)/g, (n) => Number(n).toLocaleString('en-US'))

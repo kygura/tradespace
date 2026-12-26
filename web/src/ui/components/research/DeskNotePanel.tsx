@@ -1,7 +1,7 @@
 import { Link } from 'react-router'
 import { Tag } from '../Tag'
 import { FoldPanel, PanelBody } from '../Panel'
-import { ago } from '../../../lib/num'
+import { ago, spaced } from '../../../lib/num'
 import type { Term } from '../HowToRead'
 import { allSources, coinOf, fitLabel, isStale, nextNoteLine, noNoteYet, noteSources, thesisFor, thesisSummary, todayUtc, type NumberedSource } from '../../../lib/research'
 import { subjectPath } from '../../../lib/thesis'
@@ -46,7 +46,7 @@ function NoteBody({ note, theses }: { note: DeskNote; theses: Thesis[] | undefin
   return (
     <div className="flex flex-col gap-3 p-[var(--panel-pad)]">
       {older && <p className="m-0 text-sm text-text-secondary">This note is from an earlier day. {nextNoteLine()}</p>}
-      {note.summary && <p className="m-0 text-base text-text-primary max-w-[110ch]">{note.summary}</p>}
+      {note.summary && <p className="m-0 text-base text-text-primary max-w-[110ch]">{spaced(note.summary)}</p>}
       {note.coins?.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-[var(--gutter)]">
           {note.coins.map((c) => (
@@ -59,7 +59,7 @@ function NoteBody({ note, theses }: { note: DeskNote; theses: Thesis[] | undefin
           <span className="label">Watch</span>
           <ul className="m-0 pl-5 list-disc text-sm text-text-primary">
             {note.watch.map((w, i) => (
-              <li key={i}>{w}</li>
+              <li key={i}>{spaced(w)}</li>
             ))}
           </ul>
         </div>
@@ -101,7 +101,7 @@ function CoinCard({ c, sources, thesis, thesesKnown }: { c: CoinNote; sources: N
           )}
         </p>
       )}
-      <p className="m-0 text-sm text-text-primary">{c.read}</p>
+      <p className="m-0 text-sm text-text-primary">{spaced(c.read)}</p>
       <Bullets label="Catalysts" items={c.catalysts} />
       <Bullets label="Risks" items={c.risks} />
       {sources.length > 0 && <SourceList sources={sources} />}
@@ -116,7 +116,7 @@ function Bullets({ label, items }: { label: string; items: string[] | undefined 
       <span className="label">{label}</span>
       <ul className="m-0 pl-5 list-disc text-sm text-text-muted">
         {items.map((x, i) => (
-          <li key={i}>{x}</li>
+          <li key={i}>{spaced(x)}</li>
         ))}
       </ul>
     </div>

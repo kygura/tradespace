@@ -21,9 +21,9 @@ import type { PriceLevel } from '../../../lib/chart-levels'
 import { PRICE_CADENCE_MS } from '../../../lib/ease'
 import { useHlReconnect, useHlSubscription, type WsCandle } from '../../../lib/hlWs'
 import { closedRuns } from '../../../lib/hours'
-import { INDICATORS, average, hasVwap, isIndicators, rsi, vwap, type Indicator } from '../../../lib/indicators'
+import { INDICATORS, average, endsDay, hasVwap, isIndicators, rsi, vwap, type Indicator } from '../../../lib/indicators'
 import { nameOf } from '../../../lib/markets'
-import { compact, fmt, pct, px as fmtPrice } from '../../../lib/num'
+import { compact, dayText, fmt, pct, px as fmtPrice, stampText } from '../../../lib/num'
 import { usePainted } from '../../../lib/look'
 import { useSaved } from '../../../lib/saved'
 import { onTick } from '../../../lib/ticket'
@@ -97,9 +97,7 @@ function precisionFor(price: number): number {
 }
 
 function fmtBarTime(ms: number, tf: Timeframe): string {
-  const iso = new Date(ms).toISOString()
-  if (tf === '1d' || tf === '1w') return iso.slice(0, 10)
-  return `${iso.slice(0, 10)} ${iso.slice(11, 16)}`
+  return tf === '1d' || tf === '1w' ? dayText(new Date(ms).toISOString()) : stampText(ms)
 }
 
 /** Index of the bar opening at `ms` (bars ascending), or -1. */
@@ -494,8 +492,10 @@ export function MarketChart({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawnKey, chartVersion])
+  // VWAP starts again at 00:00 UTC, so the piece between two days isn't drawn. The library joins across missing points;
+  // a point's colour is the colour of the piece after it.
   useEffect(() => {
-    for (const d of drawn) made.current.get(d.name)?.setData(data.bars.flatMap((b, i) => (d.values[i] == null ? [] : [{ time: sec(b.t), value: d.values[i] }])))
+    for (const d of drawn) made.current.get(d.name)?.setData(data.bars.flatMap((b, i) => (d.values[i] == null ? [] : [{ time: sec(b.t), value: d.values[i], ...(d.name === 'VWAP' && endsDay(data.bars, i) && { color: 'rgba(0,0,0,0)' }) }])))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawn, chartVersion])
 

@@ -1,5 +1,5 @@
 import { Area, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { usd, usdCompact } from '../../../lib/num'
+import { dayText, usd, usdCompact } from '../../../lib/num'
 import { fanRows, type SimResult } from '../../../lib/sim'
 import { fmtChartDate } from './theme'
 
@@ -22,7 +22,7 @@ export function ProjectionChart({ mc, height = 200 }: { mc: NonNullable<SimResul
         />
         <YAxis domain={['auto', 'auto']} tickFormatter={usdCompact} tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }} stroke="var(--color-border)" width={64} />
         <Tooltip
-          labelFormatter={(ts) => new Date(Number(ts)).toISOString().slice(0, 10)}
+          labelFormatter={(ts) => dayText(new Date(Number(ts)).toISOString())}
           formatter={(v: number | [number, number], name: string) =>
             Array.isArray(v) ? [`${usd(v[0])} – ${usd(v[1])}`, name === 'outer' ? 'p10–p90' : 'p25–p75'] : [usd(v), 'Median']
           }

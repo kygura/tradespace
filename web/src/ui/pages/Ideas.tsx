@@ -9,7 +9,7 @@ import { useDesk } from '../../lib/desk'
 import { reasonText } from '../../lib/errors'
 import { useVisiblePoll } from '../../lib/hooks'
 import { ladderRungs, narrativeBadge, narrativeLine, todayIdeas, type IdeaRow } from '../../lib/ideas'
-import { ago, fmt, px, usd } from '../../lib/num'
+import { ago, fmt, px, spaced, usd } from '../../lib/num'
 import { signalRows as signalRowsOf, type SignalRow } from '../../lib/signals'
 import { tradePath, type Pick } from '../../lib/trade'
 
@@ -205,8 +205,8 @@ function IdeaDetail({ x, onPlan, onChart }: { x: IdeaRow; onPlan: () => void; on
   const rungs = p?.rungs ?? []
   return (
     <div className="flex flex-col gap-2 text-sm">
-      {i.thesis && <p className="m-0 text-text-muted max-w-[110ch]">{i.thesis}</p>}
-      {i.regime?.note && <p className="m-0 text-text-secondary max-w-[110ch]">{i.regime.note}</p>}
+      {i.thesis && <p className="m-0 text-text-muted max-w-[110ch]">{spaced(i.thesis)}</p>}
+      {i.regime?.note && <p className="m-0 text-text-secondary max-w-[110ch]">{spaced(i.regime.note)}</p>}
       {(i.narratives?.tags ?? []).map((t) => (
         <p key={t.slug} className="m-0 text-text-secondary max-w-[110ch]">
           {narrativeLine(t)}

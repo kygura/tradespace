@@ -134,7 +134,7 @@ function AddKey({ providers, onSaved, onStart }: { providers: ExchangeProvider[]
             )}
             {providers.map((p) => (
               <details key={p.id} open={!p.set} className="text-base">
-                <summary className="cursor-pointer">How to get a {p.name} key</summary>
+                <summary className="cursor-pointer min-h-[44px] content-center">How to get a {p.name} key</summary>
                 <ol className="mt-2 mb-2 pl-5 flex flex-col gap-1 list-decimal text-text-secondary">
                   {p.steps.map((s) => (
                     <li key={s}>{s}</li>

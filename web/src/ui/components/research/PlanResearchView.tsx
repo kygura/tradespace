@@ -1,4 +1,5 @@
 import { useDesk } from '../../../lib/desk'
+import { spaced } from '../../../lib/num'
 import { allSources, planResearchView, stanceLabel } from '../../../lib/research'
 import type { Plan, PlanResearch } from '../../../lib/types'
 import { SourceList } from './DeskNotePanel'
@@ -59,11 +60,11 @@ function ResearchBody({ r, className = '' }: { r: PlanResearch; className?: stri
   const sources = allSources(r.sources)
   return (
     <div className={`flex flex-col gap-2 max-w-[110ch] ${className}`}>
-      {r.summary && <p className="m-0 text-sm text-text-primary">{r.summary}</p>}
+      {r.summary && <p className="m-0 text-sm text-text-primary">{spaced(r.summary)}</p>}
       {r.since_thesis && (
         <div className="flex flex-col gap-1">
           <span className="label">Since your thesis</span>
-          <p className="m-0 text-sm text-text-muted">{r.since_thesis}</p>
+          <p className="m-0 text-sm text-text-muted">{spaced(r.since_thesis)}</p>
         </div>
       )}
       {r.against?.length > 0 && (
@@ -71,7 +72,7 @@ function ResearchBody({ r, className = '' }: { r: PlanResearch; className?: stri
           <span className="label">What would prove it wrong</span>
           <ul className="m-0 pl-5 list-disc text-sm text-text-muted">
             {r.against.map((x, i) => (
-              <li key={i}>{x}</li>
+              <li key={i}>{spaced(x)}</li>
             ))}
           </ul>
         </div>
@@ -79,7 +80,7 @@ function ResearchBody({ r, className = '' }: { r: PlanResearch; className?: stri
       {r.positioning && (
         <div className="flex flex-col gap-1">
           <span className="label">Positioning</span>
-          <p className="m-0 text-sm text-text-muted">{r.positioning}</p>
+          <p className="m-0 text-sm text-text-muted">{spaced(r.positioning)}</p>
         </div>
       )}
       {sources.length > 0 && <SourceList sources={sources} />}

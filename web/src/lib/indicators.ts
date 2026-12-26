@@ -24,10 +24,13 @@ export function average(bars: readonly Bar[], n: number): Values {
   })
 }
 
+const day = (t: number) => Math.floor(t / 86_400_000)
+/** The last bar of a UTC day that another day follows. */
+export const endsDay = (bars: readonly Bar[], i: number) => i + 1 < bars.length && day(bars[i]!.t) !== day(bars[i + 1]!.t)
+
 /** The average price paid since 00:00 UTC, each bar at the mean of its high, low and close. The first day is left out
  * when its start isn't loaded: it would be another number than the day's. */
 export function vwap(bars: readonly Bar[]): Values {
-  const day = (t: number) => Math.floor(t / 86_400_000)
   let [money, amount, on, whole] = [0, 0, NaN, false]
   return bars.map((b) => {
     if (day(b.t) !== on) [money, amount, on, whole] = [0, 0, day(b.t), !Number.isNaN(on) || b.t % 86_400_000 === 0]

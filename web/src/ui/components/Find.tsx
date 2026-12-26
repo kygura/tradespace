@@ -4,13 +4,13 @@ import { accountName, openAccounts } from '../../lib/accountLine'
 import { framesApi, type ChartLevelsView } from '../../lib/api'
 import { recentCoins, useCoins } from '../../lib/coins'
 import { useDesk } from '../../lib/desk'
-import { bigLevels, findGroups, type FindItem } from '../../lib/find'
+import { bigLevels, findGroups, orderWords, typedOrder, type FindItem } from '../../lib/find'
 import { frameGlance } from '../../lib/frames'
 import type { Market } from '../../lib/hl'
 import { useVisiblePoll } from '../../lib/hooks'
 import { useMarkets } from '../../lib/live'
 import { readLevels } from '../../lib/levels'
-import { findMarket, nameOf } from '../../lib/markets'
+import { findMarket, nameOf, pairOf } from '../../lib/markets'
 import { LOOKS, useLook } from '../../lib/look'
 import { pct, px, signClass, usdCompact } from '../../lib/num'
 import { ALL_PAGES } from '../../lib/places'
@@ -18,10 +18,11 @@ import { tradePath } from '../../lib/trade'
 import type { AcctId } from '../../lib/types'
 import { leanOf, plainWords } from '../../lib/words'
 import { Dialog } from './Dialog'
+import { draftWords } from './plan/PlanForm'
 import { SideTag, openRows } from './plan/TradeTables'
 
-// Find: coins, pages and a few commands from one box. It opens things and changes what this browser shows; it never
-// writes to the server.
+// Find: coins, pages, a few commands and a typed order from one box. It opens things and changes what this browser shows; it never
+// writes to the server: an order only goes in the ticket.
 
 /** Rest on a coin this long and its levels are read. */
 const REST_MS = 300
@@ -29,7 +30,7 @@ const REST_MS = 300
 const FRAME = { htf: 'The market, higher time frame', ltf: 'The market, lower time frame' } as const
 
 export function Find({ onClose, onPlan, onKeys }: { onClose: () => void; onPlan: () => void; onKeys: () => void }) {
-  const { state, account, setAccount } = useDesk()
+  const { state, account, setAccount, writePlan } = useDesk()
   const navigate = useNavigate()
   const markets = useMarkets()
   const { coins: mine } = useCoins()
@@ -51,20 +52,29 @@ export function Find({ onClose, onPlan, onKeys }: { onClose: () => void; onPlan:
   ]
   const by = useMemo(() => new Map((markets.data ?? []).map((m) => [m.coin, m])), [markets.data])
   const everyCoin = useMemo(() => [...mine, ...[...(markets.data ?? [])].sort((a, b) => b.volumeUsd - a.volumeUsd).map((m) => m.coin)], [mine, markets.data])
-  const groups = findGroups(query, {
+  const typed = typedOrder(query)
+  const typedOn = typed && findMarket(markets.data, typed.pair)?.coin
+  const order: FindItem | null = typedOn
+    ? { id: 'order', label: orderWords(typed, nameOf(typedOn)), note: draftWords(pairOf(typedOn, markets.data)) ? 'Replaces your draft in the ticket' : 'Fills the ticket' }
+    : null
+  const found = findGroups(query, {
     open: state ? openRows(state).map((r) => findMarket(markets.data, r.pair)?.coin ?? r.pair) : [],
     recent,
     coins: everyCoin,
     pages: ALL_PAGES.map((p) => ({ id: `page:${p.to}`, label: p.label, note: p.section })),
     commands,
   })
+  const groups = order ? [{ title: 'Order', items: [order] }, ...found] : found
   const items = groups.flatMap((g) => g.items)
   const on = items[Math.min(at, items.length - 1)]
 
   const pick = (item: FindItem | undefined) => {
     if (!item) return
     onClose()
-    if (item.coin) navigate(tradePath(item.coin))
+    if (item === order) {
+      writePlan({ account: typed!.account ?? account, pair: pairOf(typedOn!, markets.data), side: typed!.side, ladder: [{ price: typed!.entry, size: null }], stop: typed!.stop, target: typed!.target })
+      navigate(tradePath(typedOn!), { state: { ticket: true } })
+    } else if (item.coin) navigate(tradePath(item.coin))
     else if (item.id.startsWith('page:')) navigate(item.id.slice(5))
     else commands.find((c) => c.id === item.id)?.run()
   }
@@ -93,8 +103,8 @@ export function Find({ onClose, onPlan, onKeys }: { onClose: () => void; onPlan:
             aria-expanded="true"
             aria-controls={`${id}-list`}
             aria-activedescendant={on ? `${id}-${on.id}` : undefined}
-            aria-label="Find a coin, a page or a command"
-            placeholder="Coin, page or command"
+            aria-label="Find a coin, a page or a command, or type an order"
+            placeholder="Coin, page, command or order"
             autoComplete="off"
             autoCapitalize="off"
             spellCheck={false}
