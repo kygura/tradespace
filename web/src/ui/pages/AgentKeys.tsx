@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Tag, Button, EmptyBlock, ErrorBlock, PageContainer, Panel, PanelBody, PanelHeader, PressButton, SkeletonRows } from '../components'
 import { agentKeys, errText, proprApi, type AgentKeyView, type AgentScope } from '../../lib/api'
+import { makeKey } from '../../lib/agentKey'
 import { ago, fmtUtcStamp } from '../../lib/num'
 import { copyText, say } from '../../lib/said'
 
@@ -100,7 +101,7 @@ function CreateKey({ onMade, accounts }: { onMade: () => void; accounts: Account
     setError(null)
     setCopied(false)
     try {
-      const r = await agentKeys.create({ name, scopes: chosen, ...(account ? { account } : {}), ...(execute ? { confirm_execute: confirmExecute } : {}) })
+      const r = await makeKey(agentKeys, { name, scopes: chosen, ...(account ? { account } : {}), ...(execute ? { confirm_execute: confirmExecute } : {}) })
       setMade({ key: r.key, name: r.record.name })
       setName('')
       setAccount('')
@@ -109,6 +110,7 @@ function CreateKey({ onMade, accounts }: { onMade: () => void; accounts: Account
       onMade()
     } catch (err) {
       setError(errText(err))
+      onMade() // a key that couldn't be tied is in the list: revoked, or still to revoke
     } finally {
       setBusy(false)
     }
