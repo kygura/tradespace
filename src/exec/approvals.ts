@@ -59,6 +59,7 @@ export type EngineProposal = ProposalBase & {
 export type Change =
   | { kind: "close"; positionId: string; percent: number }
   | { kind: "exits"; positionId: string; stop?: number; takeProfit?: number }
+  | { kind: "trail"; positionId: string; percent?: number; usd?: number }
   | { kind: "cancel"; orderId: string }
   | { kind: "resume"; algoId: string };
 export type ChangeProposal = ProposalBase & { source: "change"; change: Change; /** In words, for the page. */ text: string; label?: string };

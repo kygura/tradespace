@@ -24,6 +24,7 @@ import { useVisiblePoll } from '../../../lib/hooks'
 import { useProposals } from '../../../lib/proposals'
 import { TYPE_INFO, orderBody, sendAccounts, startAlgo, whyNotSend } from '../../../lib/send'
 import { Advanced, AlsoOn, RightAway, type Other } from './TicketParts'
+import { TrailHere } from '../trade/Manage'
 import { ThesisFitLine } from '../research/ThesisFitLine'
 import { PlanResearchView } from '../research/PlanResearchView'
 import { planMath, stopValid } from '../../../../../src/journal/plan-math.ts'
@@ -532,6 +533,9 @@ export function PlanForm({
   // Where it goes: an account that may send gets an order for his OK, any other keeps the plan as before.
   const types = account === 'propr' ? (listed.data ?? []) : []
   const more = types.filter((t) => t.id !== 'limit' && t.id !== 'ladder')
+  // A trailing stop is for an open position, so it is never part of the draft.
+  const [trailing, setTrailing] = useState(false)
+  const trail = trailing && more.some((t) => t.id === 'trail')
   const advanced = f.type && more.length ? f.type : null
   const type = advanced ?? (f.ladder.length > 1 ? 'ladder' : 'limit')
   const homes = types.length ? sendAccounts(state, proposals.data?.modes) : []
@@ -688,16 +692,20 @@ export function PlanForm({
   const ladder = f.ladder.length > 1
   /** Another type from the list, one price and its own boxes. */
   const toType = (id: string) => {
+    setTrailing(id === 'trail')
+    if (id === 'trail' || id === f.type) return
     // One that starts now is worked out from the price now.
     const one = (TYPE_INFO[id]?.entry !== 'At about' && f.ladder[0]!.price) || (mark != null ? String(mark) : '')
     change({ ...f, type: id, algo: { ...startAlgo(id), ...(f.algo?.limit ? { limit: f.algo.limit } : {}) }, range: null, ladder: [{ price: one, size: f.risk === null ? sizeStr(m?.totalSize ?? 0) : '' }] })
   }
   const toLimit = () => {
+    setTrailing(false)
     if (!ladder) return f.type && update({ type: undefined })
     away.current = f.range ?? null
     update({ type: undefined, range: null, ladder: [{ price: f.ladder[0]!.price, size: f.risk === null ? sizeStr(m?.totalSize ?? 0) : '' }] })
   }
   const toLadder = () => {
+    setTrailing(false)
     if (ladder) return
     const next = asRange({ ...f, type: undefined })
     change({ ...next, range: { ...next.range!, ...(away.current ? { last: away.current.last, count: away.current.count, weight: away.current.weight } : {}) } })
@@ -741,14 +749,14 @@ export function PlanForm({
   return (
     <Panel className="trade-ticket" open={open} label="Ticket">
       <div className="tabs">
-        <button type="button" aria-pressed={!ladder && !advanced} onClick={toLimit}>
+        <button type="button" aria-pressed={!ladder && !advanced && !trail} onClick={toLimit}>
           Limit
         </button>
-        <button type="button" aria-pressed={ladder} onClick={toLadder}>
+        <button type="button" aria-pressed={ladder && !trail} onClick={toLadder}>
           Ladder
         </button>
         {more.length > 0 && (
-          <button type="button" aria-pressed={!!advanced} onClick={() => !advanced && toType(more.find((t) => t.available)?.id ?? more[0]!.id)}>
+          <button type="button" aria-pressed={!!advanced || trail} onClick={() => !advanced && !trail && toType(more.find((t) => t.available)?.id ?? more[0]!.id)}>
             Advanced
           </button>
         )}
@@ -758,7 +766,15 @@ export function PlanForm({
           </button>
         </span>
       </div>
-      <PanelBody className="tk overflow-y-auto">
+      {trail && (
+        <PanelBody className="tk overflow-y-auto">
+          <div className="tk-part">
+            <Advanced types={more} type="trail" algo={{}} pick={toType} set={() => {}} />
+            <TrailHere state={state} coin={coin} market={market} />
+          </div>
+        </PanelBody>
+      )}
+      <PanelBody className={`tk overflow-y-auto ${trail ? 'tk--away' : ''}`}>
         <div className="tk-part">
         <div role="group" aria-label="Side" className="sides">
           <button type="button" data-tone="green" aria-pressed={f.side === 'long'} onClick={() => update({ side: 'long' })}>

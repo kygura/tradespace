@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { algoState, askedText, heldAt, isOnlyStop, orderWord, widens, type RestingOrder } from './orders'
+import { algoState, askedText, fixedFirst, heldAt, isOnlyStop, orderWord, widens, type RestingOrder } from './orders'
 import type { DeskState, Row } from './types'
 
 const row = (x: Partial<Row>) => ({ account: 'propr', status: 'open', propr_key: 'P1', propr_account: 'urn:a', ...x }) as Row
@@ -14,6 +14,9 @@ describe('orders from the page', () => {
   })
   test('a stop only gets tighter, on both sides', () => {
     expect([widens('long', 100, 99), widens('long', 100, 101), widens('short', 100, 101), widens('short', 100, 99), widens('long', null, 5), widens('long', 100, 100)]).toEqual([true, false, true, false, false, false])
+  })
+  test('which stop comes first, on both sides', () => {
+    expect([fixedFirst('long', 95, 94), fixedFirst('long', 95, 98), fixedFirst('short', 105, 106), fixedFirst('short', 105, 102), fixedFirst('long', null, 98)]).toEqual([true, false, true, false, false])
   })
   test('a press says where it went, never that it was sent', () => {
     expect(askedText({ status: 'proposed', text: '' })).toContain('Nothing is sent before you approve it')

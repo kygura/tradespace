@@ -18,7 +18,7 @@ import { planMath } from '../../../../../src/journal/plan-math.ts'
 import { PlanResearchView } from '../research/PlanResearchView'
 import { PlanNumbers, mathCtx, withShares } from './PlanForm'
 import { PositionBar } from './PositionBar'
-import { ManageButton, type HeldPosition } from '../trade/Manage'
+import { ManageButton, useTrailType, type HeldPosition } from '../trade/Manage'
 import { RevealPnl } from './RevealPnl'
 
 export const SideTag = ({ side }: { side: 'long' | 'short' }) => <Tag tone={side === 'long' ? 'green' : 'red'}>{side === 'long' ? 'Long' : 'Short'}</Tag>
@@ -95,6 +95,7 @@ export function rowWords(r: Row, state: DeskState, mid: number | null): string {
 
 function TradeDetail({ r, state, old, mid, held: p, onChart }: { r: Row; state: DeskState; old: boolean; mid: number | null; held: HeldPosition | null; onChart: () => void }) {
   const { setState } = useDesk()
+  const trail = !!useTrailType()
   const [exit, setExit] = useState('')
   const [resultUsd, setResultUsd] = useState('')
   const [note, setNote] = useState(r.note)
@@ -132,7 +133,7 @@ function TradeDetail({ r, state, old, mid, held: p, onChart }: { r: Row; state: 
       {r.note && !noting && <p className="m-0 text-text-primary max-w-[90ch]">{r.note}</p>}
       {r.flags.length > 0 && <p className="m-0 text-red-text">Rules broken: {r.flags.join(' · ')}</p>}
       <div className="flex flex-wrap items-end gap-2">
-        {p && (['close', 'stop', 'target'] as const).map((k) => <ManageButton key={k} p={p} what={k} />)}
+        {p && (['close', 'stop', 'target', ...(trail ? (['trail'] as const) : [])] as const).map((k) => <ManageButton key={k} p={p} what={k} />)}
         <Button onClick={onChart}>Show on chart</Button>
         {r.status === 'planned' ? (
           <>

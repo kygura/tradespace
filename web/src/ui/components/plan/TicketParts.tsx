@@ -56,14 +56,14 @@ export function Advanced({ types, type, algo, pick, set }: { types: OrderType[];
         <span>Order</span>
         <select value={type} onChange={(e) => pick(e.target.value)}>
           {types.map((t) => (
-            <option key={t.id} value={t.id} disabled={!t.available}>
+            <option key={t.id} value={t.id} disabled={!t.available && t.id !== 'trail'}>
               {t.label}
               {t.available ? '' : `, ${(t.why ?? 'Not available yet').toLowerCase()}`}
             </option>
           ))}
         </select>
       </label>
-      <p className="m-0 text-text-secondary">{off ? `${off.label}: ${(off.why ?? 'Not available yet').toLowerCase()}.` : info?.does}</p>
+      {type !== 'trail' && <p className="m-0 text-text-secondary">{off ? `${off.label}: ${(off.why ?? 'Not available yet').toLowerCase()}.` : info?.does}</p>}
       {!!info?.fields.length && (
         <div className="pair pair--even">
           {info.fields.map((x) => (

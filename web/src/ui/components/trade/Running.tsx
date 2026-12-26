@@ -90,7 +90,7 @@ function Algo({ a, on, account, refetch }: { a: RunningOrder; on: boolean; accou
     // The server's loop acts within seconds.
     setTimeout(refetch, 4_000)
   }
-  const stays = a.filled > 0 ? `${fmt(a.filled, 6)} ${a.symbol} has filled and stays open${a.stop ? ` under the stop at ${px(a.stop)}` : ''}.` : 'Nothing has filled, so nothing stays open.'
+  const stays = a.reduce_only ? 'What is still open stays open.' : a.filled > 0 ? `${fmt(a.filled, 6)} ${a.symbol} has filled and stays open${a.stop ? ` under the stop at ${px(a.stop)}` : ''}.` : 'Nothing has filled, so nothing stays open.'
   const paused = a.status === 'paused'
   const left = Math.max(0, a.quantity - a.filled)
   const steer = (act: 'pause' | 'resume' | 'stop') => async (request: string) => {
@@ -105,7 +105,7 @@ function Algo({ a, on, account, refetch }: { a: RunningOrder; on: boolean; accou
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <b className="font-semibold">{a.symbol}</b>
           <Side side={a.side} />
-          <b className="font-semibold">{algoWord(a.type)}</b>
+          <b className="font-semibold">{a.trail ? `Trailing stop${a.triggers_at != null ? ` at ${px(a.triggers_at)}` : ''}` : algoWord(a.type)}</b>
           <span className="text-text-secondary">{account}</span>
         </div>
         <span className="row-end tabular">
@@ -114,7 +114,7 @@ function Algo({ a, on, account, refetch }: { a: RunningOrder; on: boolean; accou
       </div>
       <Meter className="my-1.5" value={a.filled} max={a.quantity} tone="act" label="Filled" />
       <p className="m-0 text-text-secondary tabular">
-        {[algoState(a, on, (iso) => clock(Date.parse(iso))), a.average_price != null ? `average ${px(a.average_price)}` : null, a.ends_at ? `ends ${clock(Date.parse(a.ends_at))}` : null, a.reduce_only ? 'only closes' : null].filter(Boolean).join(' · ')}
+        {[a.trail && on && a.status === 'waiting' && !a.asked_to ? 'Following the price' : algoState(a, on, (iso) => clock(Date.parse(iso))), a.average_price != null ? `average ${px(a.average_price)}` : null, a.ends_at ? `ends ${clock(Date.parse(a.ends_at))}` : null, a.reduce_only ? 'only closes' : null].filter(Boolean).join(' · ')}
       </p>
       {a.words && <p className="m-0 text-text-secondary">{a.words}</p>}
       {a.note && <p className="m-0 text-text-muted">{a.note}</p>}
