@@ -2104,7 +2104,20 @@ kbd {
   font-weight: 600;
 }
 .stats-help {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-left: auto;
+}
+.stats-more {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 0;
+  padding: 8px var(--panel-pad);
+  border-bottom: 1px solid var(--color-head-rule);
+  white-space: nowrap;
 }
 @media (max-width: 1023px) {
   .stats {
@@ -2135,9 +2148,11 @@ kbd {
   .stats-row > .stat dd {
     margin: 0;
   }
-  .stat--wide,
-  .stats-help {
+  .stat--wide {
     display: none;
+  }
+  .stats-help {
+    margin-left: 0;
   }
 }
 /* Timeframes and what is drawn, in one row over the candles. */
@@ -2224,6 +2239,25 @@ kbd {
   text-transform: var(--label-case);
   color: var(--color-text-secondary);
 }
+/* A column's name that can be pressed. */
+.head-btn {
+  width: auto;
+  min-width: 0;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  text-transform: inherit;
+}
+.head-btn:hover {
+  color: var(--color-text-primary);
+}
+.trades > li > .book-row:not(.book-row--big) {
+  color: var(--color-text-secondary);
+}
 .book--four .book-row,
 .book--four.book-head {
   grid-template-columns: 1.05fr 1.2fr 0.9fr 0.8fr;
@@ -2290,6 +2324,26 @@ button.book-row:focus-visible {
 .book-now b {
   font-size: var(--text-lg);
   font-weight: 600;
+}
+/* The share of bids along the foot of the price row, the rest is asks. */
+.book-now--share {
+  position: relative;
+  background: linear-gradient(var(--color-red-wash), var(--color-red-wash)) bottom / 100% 3px no-repeat var(--color-mid);
+}
+.book-now--share > i {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--color-green);
+}
+/* What sits on the way to the level pointed at, where the split stands otherwise. */
+.book-way {
+  margin: 8px var(--panel-pad);
+  padding: 2px 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-text-primary);
 }
 .split {
   flex: none;
@@ -2358,10 +2412,25 @@ button.book-row:focus-visible {
 .depth-asks > li {
   flex: none;
 }
-.depth--full {
-  display: none;
+@media (pointer: coarse) {
+  .head-btn {
+    min-height: 44px;
+  }
+  .ladder .book-row {
+    touch-action: pan-y;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
 }
 @media (max-width: 1023px) {
+  /* The page scrolls here, so the book takes its own height: seven rows a side. */
+  .levels,
+  .depth {
+    height: auto;
+  }
+  .levels > .depth {
+    flex: none;
+  }
   .depth > ul > li:nth-child(n + 8) {
     display: none;
   }

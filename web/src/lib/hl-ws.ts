@@ -1,6 +1,6 @@
 import { HL_WS } from './hl'
 
-// Ported from hypertrade (src/shared/hl-ws.ts), trimmed to the candle and allMids feeds, with suspend/resume added
+// Ported from hypertrade (src/shared/hl-ws.ts), with the feeds Trade shows, with suspend/resume added
 // so the socket closes while the tab is hidden.
 // Hyperliquid public websocket client, isomorphic (global WebSocket: browser
 // and Bun). One connection; subscriptions are ref-counted so any number of
@@ -13,6 +13,10 @@ import { HL_WS } from './hl'
 export type HlSub =
   | { type: 'candle'; coin: string; interval: string }
   | { type: 'allMids' }
+  | { type: 'activeAssetCtx'; coin: string }
+  | { type: 'bbo'; coin: string }
+  | { type: 'l2Book'; coin: string; nSigFigs?: number }
+  | { type: 'trades'; coin: string }
 
 /** WS candle: HL sends numbers as strings. */
 export interface WsCandle {
@@ -36,14 +40,22 @@ const MAX_BACKOFF_MS = 30_000
 const REPLAY_BATCH = 50
 const REPLAY_GAP_MS = 100
 
-export const keyOf = (s: HlSub) => (s.type === 'candle' ? `candle|${s.coin}|${s.interval}` : 'allMids')
+export const keyOf = (s: HlSub) =>
+  s.type === 'candle' ? `candle|${s.coin}|${s.interval}` : s.type === 'allMids' ? 'allMids' : `${s.type}|${s.coin}${s.type === 'l2Book' && s.nSigFigs ? `|${s.nSigFigs}` : ''}`
 
 /** Routing key of an incoming message, or null when it carries no routable subscription. */
 function msgKey(msg: { channel?: string; data?: unknown }): string | null {
-  const d = msg.data as { s?: unknown; i?: unknown } | null | undefined
+  const d = msg.data as { s?: unknown; i?: unknown; coin?: unknown } | null | undefined
   switch (msg.channel) {
     case 'candle': return typeof d?.s === 'string' ? `candle|${d.s}|${d.i}` : null
     case 'allMids': return 'allMids'
+    case 'activeAssetCtx':
+    case 'bbo':
+    case 'l2Book': return typeof d?.coin === 'string' ? `${msg.channel}|${d.coin}` : null
+    case 'trades': {
+      const first = Array.isArray(msg.data) ? (msg.data[0] as { coin?: unknown } | undefined) : undefined
+      return typeof first?.coin === 'string' ? `trades|${first.coin}` : null
+    }
     default: return null
   }
 }
@@ -199,7 +211,10 @@ export class HlSocket {
         return
       }
       const key = msgKey(msg)
-      if (key) this.subs.get(key)?.handlers.forEach((h) => h(msg.data))
+      if (!key) return
+      // A book message doesn't say how its prices are grouped, and only one grouping of a coin is asked for at a time.
+      const hits = key.startsWith('l2Book|') ? [...this.subs].filter(([k]) => k === key || k.startsWith(`${key}|`)).map(([, e]) => e) : [this.subs.get(key)]
+      for (const e of hits) e?.handlers.forEach((h) => h(msg.data))
     }
     ws.onclose = () => {
       if (this.ws === ws) this.dropped()

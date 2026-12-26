@@ -36,31 +36,78 @@ function price(coin: string, t: number, now: number, step: number): number {
   return mark * (1 + (wave(k) - wave(0)) * Math.sqrt(step / 36e5 > 1 ? 1.8 : 1) + (rnd(s + Math.floor(t / step)) - 0.5) * 0.004 * Math.min(1, k))
 }
 
+/** The price right now: a slow drift of a few hundredths of a percent, the same for REST and the stream. */
+export function nowPx(coin: string, t = Date.now()): number {
+  const m = MARK[coin] ?? 10
+  const s = seedOf(coin)
+  return Number((m * (1 + 0.0003 * Math.sin(t / 9_000 + s) + 0.0002 * Math.sin(t / 3_700 + s * 2))).toPrecision(5))
+}
+const row = (name: string, i: number) => {
+  const px = MARK[name]!
+  const mid = nowPx(name)
+  return {
+    markPx: String(Number((mid * 1.0001).toPrecision(5))),
+    midPx: String(mid),
+    oraclePx: String(px * (1 + (rnd(i) - 0.5) * 0.0006)),
+    funding: String((rnd(i + 40) - 0.35) * 0.00003),
+    openInterest: String(2e9 / (i + 1) / px),
+    dayNtlVlm: String(4e9 / (i + 1) ** 1.4),
+    prevDayPx: String(px / (1 + (rnd(i + 9) - 0.5) * 0.06)),
+    premium: String((rnd(i + 3) - 0.5) * 0.0008),
+  }
+}
+function book(coin: string, figures = 5) {
+  const m = nowPx(coin)
+  const step = 10 ** (Math.floor(Math.log10(m)) - Math.min(figures, 5) + 1)
+  const beat = Math.floor(Date.now() / 1000)
+  const side = (d: number) => Array.from({ length: 20 }, (_, i) => ({ px: String(Number(((Math.floor(m / step) + (d > 0 ? 1 : 0)) * step + d * i * step).toPrecision(5))), sz: String(Math.round((1e5 / m) * (1 + rnd(i + beat)) * 100) / 1000), n: 3 }))
+  return { coin, time: Date.now(), levels: [side(-1), side(1)] }
+}
+let tid = 1
+const trade = (coin: string, t: number) => {
+  const r = rnd(t % 9973)
+  return { coin, side: r > 0.5 ? 'B' : 'A', px: String(nowPx(coin, t)), sz: String(Number((((r > 0.94 ? 4e5 : 9e3) * (0.2 + r)) / (MARK[coin] ?? 10)).toPrecision(3))), time: t, tid: tid++, users: [] }
+}
+
+/** What the stream says for one subscription at this moment; null when there is nothing to say. */
+export function streamed(sub: { type?: string; coin?: string; interval?: string; nSigFigs?: number }, first: boolean): { channel: string; data: unknown } | null {
+  const coin = sub.coin ?? ''
+  const i = COINS.findIndex(([c]) => c === coin)
+  if (i < 0) return null
+  const now = Date.now()
+  switch (sub.type) {
+    case 'activeAssetCtx':
+      return { channel: 'activeAssetCtx', data: { coin, ctx: row(coin, i) } }
+    case 'bbo': {
+      const [b, a] = book(coin).levels
+      return { channel: 'bbo', data: { coin, time: now, bbo: [b![0], a![0]] } }
+    }
+    case 'l2Book':
+      return { channel: 'l2Book', data: book(coin, sub.nSigFigs) }
+    case 'trades':
+      return { channel: 'trades', data: first ? Array.from({ length: 50 }, (_, k) => trade(coin, now - k * 1_700)) : [trade(coin, now)] }
+    default:
+      return null
+  }
+}
+
 export function hyperliquid(b: Record<string, unknown>): unknown {
   const now = Date.now()
   switch (b.type) {
     case 'metaAndAssetCtxs':
       return [
         { universe: COINS.map(([name, , maxLeverage]) => ({ name, maxLeverage })) },
-        COINS.map(([name, px], i) => ({
-          markPx: String(px),
-          oraclePx: String(px * (1 + (rnd(i) - 0.5) * 0.0006)),
-          funding: String((rnd(i + 40) - 0.35) * 0.00003),
-          openInterest: String((2e9 / (i + 1)) / px),
-          dayNtlVlm: String(4e9 / (i + 1) ** 1.4),
-          prevDayPx: String(px / (1 + (rnd(i + 9) - 0.5) * 0.06)),
-          premium: String((rnd(i + 3) - 0.5) * 0.0008),
-        })),
+        COINS.map(([name], i) => row(name, i)),
       ]
     case 'allMids':
-      return Object.fromEntries(COINS.map(([c, p]) => [c, String(p)]))
+      return Object.fromEntries(COINS.map(([c]) => [c, String(nowPx(c))]))
     case 'candleSnapshot': {
       const r = b.req as { coin: string; interval: string; startTime: number; endTime: number }
       const step = STEP[r.interval] ?? 36e5
       const out = []
       for (let t = Math.ceil(r.startTime / step) * step; t < Math.min(r.endTime, now); t += step) {
         const o = price(r.coin, t, now, step)
-        const c = t + step > now ? (MARK[r.coin] ?? 10) : price(r.coin, t + step, now, step)
+        const c = t + step > now ? nowPx(r.coin) : price(r.coin, t + step, now, step)
         const w = Math.abs(o - c) * 0.6 + o * 0.002 * rnd(t / step)
         out.push({ t, T: t + step - 1, s: r.coin, i: r.interval, o: String(o), h: String(Math.max(o, c) + w), l: String(Math.min(o, c) - w), c: String(c), v: String(200 + 900 * rnd(t / step + 5)) })
       }
@@ -71,11 +118,10 @@ export function hyperliquid(b: Record<string, unknown>): unknown {
       for (let t = Math.ceil(Number(b.startTime) / 36e5) * 36e5; t < now && out.length < 500; t += 36e5) out.push({ coin: b.coin, fundingRate: String((rnd(t / 36e5) - 0.35) * 0.00003), premium: String((rnd(t / 36e5 + 1) - 0.5) * 0.0008), time: t })
       return out
     }
-    case 'l2Book': {
-      const m = MARK[String(b.coin)] ?? 10
-      const side = (d: number) => Array.from({ length: 20 }, (_, i) => ({ px: String(m * (1 + d * (i + 1) * 0.0001)), sz: String(Math.round((1e5 / m) * (1 + rnd(i))) / 10), n: 3 }))
-      return { coin: b.coin, time: now, levels: [side(-1), side(1)] }
-    }
+    case 'l2Book':
+      return book(String(b.coin), b.nSigFigs as number | undefined)
+    case 'recentTrades':
+      return Array.from({ length: 50 }, (_, k) => trade(String(b.coin), now - k * 1_700))
     case 'predictedFundings':
       return COINS.map(([c]) => [c, [['HlPerp', { fundingRate: '0.0000125', nextFundingTime: now + 18e5 }], ['BinPerp', { fundingRate: '0.0001', nextFundingTime: now + 72e5, fundingIntervalHours: 8 }], ['BybitPerp', { fundingRate: '0.00008', nextFundingTime: now + 72e5, fundingIntervalHours: 8 }]]])
     default:

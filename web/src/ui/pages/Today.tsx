@@ -10,7 +10,8 @@ import type { Market } from '../../lib/hl'
 import { TrappedSidePanel } from '../components/TimingPanels'
 import { reasonText } from '../../lib/errors'
 import { useDesk } from '../../lib/desk'
-import { useMarkets, useVisiblePoll } from '../../lib/hooks'
+import { useVisiblePoll } from '../../lib/hooks'
+import { useMarkets } from '../../lib/live'
 import { useProposals } from '../../lib/proposals'
 import { ladderRungs, narrativeBadge, narrativeLine, todayIdeas, type IdeaRow } from '../../lib/ideas'
 import { foldLine, signalRows as signalRowsOf, type SignalRow } from '../../lib/signals'
@@ -48,7 +49,7 @@ function CoinLevels({ coin, market }: { coin: string; market: Market | null }) {
       <PanelHeader title={`${coin} liquidations`}>
         {at && <span className={Date.now() - Date.parse(at) > 60 * 60_000 ? 'text-amber' : 'text-text-secondary'}>{ago(at)}</span>}
       </PanelHeader>
-      <LevelsBook coin={coin} view={q} mark={market?.mark ?? null} change={market?.changePct ?? null} />
+      <LevelsBook coin={coin} view={q} mark={market?.px ?? null} change={market?.changePct ?? null} />
     </Panel>
   )
 }

@@ -1,13 +1,13 @@
-// Calm price motion (docs/calm-desk-spec.md §1, §4). Prices on the desk change every few seconds, never per tick, and
+// Calm price motion (docs/calm-desk-spec.md §1, §4). Prices on the desk change every couple of seconds, never per tick, and
 // ease into place instead of jumping or flashing. The pure parts (the tween and the cadence gate) are tested in
 // ease.test.ts; useEased is the React hook over the tween.
 import { useEffect, useRef, useState } from 'react'
 
 /** How often a streamed price may reach the screen: one UI update per window, whatever the feed's tick rate. */
-export const PRICE_CADENCE_MS = 4_000
+export const PRICE_CADENCE_MS = 2_000
 
 /** Default length of a price easing into its new value. */
-export const EASE_MS = 600
+export const EASE_MS = 300
 
 /** Ease-out cubic: fast start, soft landing. t is clamped to [0, 1]. */
 export function easeOutCubic(t: number): number {

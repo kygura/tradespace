@@ -17,7 +17,8 @@ describe("parseMarkets", () => {
     const c = raw[1][i];
     expect(btc.mark).toBe(Number(c.markPx));
     expect(btc.oiUsd).toBeCloseTo(Number(c.openInterest) * Number(c.markPx), 6);
-    expect(btc.changePct).toBeCloseTo((Number(c.markPx) / Number(c.prevDayPx) - 1) * 100, 9);
+    expect(btc.px).toBe(Number(c.midPx));
+    expect(btc.changePct).toBeCloseTo((Number(c.midPx) / Number(c.prevDayPx) - 1) * 100, 9);
     expect(btc.volumeUsd).toBe(Number(c.dayNtlVlm));
     expect(btc.premium).toBe(Number(c.premium));
   });

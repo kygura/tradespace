@@ -1,6 +1,6 @@
 // Hyperliquid's public info API, straight from the browser (it answers cross-origin requests with
 // access-control-allow-origin: *; no key). Modelled on src/sources/hyperliquid.ts and hypertrade's hl-client.ts.
-// Read-only request types only: metaAndAssetCtxs, allMids, candleSnapshot, fundingHistory, l2Book, predictedFundings,
+// Read-only request types only: metaAndAssetCtxs, allMids, candleSnapshot, fundingHistory, l2Book, recentTrades, predictedFundings,
 // perpsAtOpenInterestCap.
 //
 // Every answer is cached in memory for a short time and identical requests in flight are shared, so two charts of
@@ -25,6 +25,9 @@ export interface Bar {
 
 export interface Market {
   coin: string
+  /** The one price every screen shows: halfway between the best bid and ask, or the mark when there is no book. */
+  px: number
+  /** What Hyperliquid works out margin and liquidations with. */
   mark: number
   oracle: number
   prevDayPx: number
@@ -70,11 +73,12 @@ type InfoBody =
   | { type: 'allMids' }
   | { type: 'candleSnapshot'; req: { coin: string; interval: Interval; startTime: number; endTime: number } }
   | { type: 'fundingHistory'; coin: string; startTime: number; endTime?: number }
-  | { type: 'l2Book'; coin: string }
+  | { type: 'l2Book'; coin: string; nSigFigs?: number }
+  | { type: 'recentTrades'; coin: string }
   | { type: 'predictedFundings' }
   | { type: 'perpsAtOpenInterestCap' }
 
-const TTL_MS: Record<InfoBody['type'], number> = { metaAndAssetCtxs: 15_000, allMids: 10_000, candleSnapshot: 30_000, fundingHistory: 5 * 60_000, l2Book: 5_000, predictedFundings: 60_000, perpsAtOpenInterestCap: 60_000 }
+const TTL_MS: Record<InfoBody['type'], number> = { metaAndAssetCtxs: 4_000, allMids: 10_000, candleSnapshot: 30_000, fundingHistory: 5 * 60_000, l2Book: 2_000, recentTrades: 4_000, predictedFundings: 60_000, perpsAtOpenInterestCap: 60_000 }
 const TIMEOUT_MS = 20_000
 const CACHE_MAX = 200
 
@@ -129,33 +133,47 @@ export async function hlInfo<T>(body: InfoBody, opts: { fetchFn?: FetchFn; now?:
 
 type RawMeta = [
   { universe: { name: string; maxLeverage: number; isDelisted?: boolean }[] },
-  { markPx: string; oraclePx: string; funding: string; openInterest: string; dayNtlVlm: string; prevDayPx: string; premium?: string | null }[],
+  RawCtx[],
 ]
+
+/** One market's figures, the same over REST and the websocket (activeAssetCtx sends numbers or strings). */
+export interface RawCtx {
+  markPx: string | number
+  midPx?: string | number | null
+  oraclePx: string | number
+  funding: string | number
+  openInterest: string | number
+  dayNtlVlm: string | number
+  prevDayPx: string | number
+  premium?: string | number | null
+}
+
+/** A market's row from its figures; null when it has no price. Pure. */
+export function marketOf(coin: string, maxLeverage: number, c: RawCtx): Market | null {
+  const mark = Number(c.markPx)
+  if (!(mark > 0)) return null
+  const mid = Number(c.midPx)
+  const px = mid > 0 ? mid : mark
+  const prev = Number(c.prevDayPx)
+  return {
+    coin,
+    px,
+    mark,
+    oracle: Number(c.oraclePx),
+    prevDayPx: prev,
+    changePct: prev > 0 ? (px / prev - 1) * 100 : 0,
+    funding: Number(c.funding),
+    oiUsd: Number(c.openInterest) * mark,
+    volumeUsd: Number(c.dayNtlVlm),
+    maxLeverage,
+    premium: c.premium == null || c.premium === '' || !Number.isFinite(Number(c.premium)) ? null : Number(c.premium),
+  }
+}
 
 /** Rows of the markets table from one metaAndAssetCtxs answer. Pure. */
 export function parseMarkets(raw: RawMeta): Market[] {
   const [meta, ctxs] = raw
-  const out: Market[] = []
-  meta.universe.forEach((u, i) => {
-    const c = ctxs[i]
-    if (!c || u.isDelisted) return
-    const mark = Number(c.markPx)
-    if (!(mark > 0)) return
-    const prev = Number(c.prevDayPx)
-    out.push({
-      coin: u.name,
-      mark,
-      oracle: Number(c.oraclePx),
-      prevDayPx: prev,
-      changePct: prev > 0 ? (mark / prev - 1) * 100 : 0,
-      funding: Number(c.funding),
-      oiUsd: Number(c.openInterest) * mark,
-      volumeUsd: Number(c.dayNtlVlm),
-      maxLeverage: u.maxLeverage,
-      premium: c.premium == null || c.premium === '' || !Number.isFinite(Number(c.premium)) ? null : Number(c.premium),
-    })
-  })
-  return out
+  return meta.universe.flatMap((u, i) => (ctxs[i] && !u.isDelisted ? (marketOf(u.name, u.maxLeverage, ctxs[i]!) ?? []) : []))
 }
 
 /** Hourly funding as a yearly percent: rate × 24 × 365 × 100. */
@@ -243,10 +261,41 @@ function meanPerBar(bars: readonly Bar[], funding: readonly FundingPoint[], inte
   })
 }
 
-export async function hlBook(coin: string, opts?: { fetchFn?: FetchFn }): Promise<Book> {
-  const raw = await hlInfo<{ time: number; levels: [{ px: string; sz: string }[], { px: string; sz: string }[]] }>({ type: 'l2Book', coin }, opts)
+export interface RawBook {
+  coin?: string
+  time: number
+  levels: [{ px: string; sz: string }[], { px: string; sz: string }[]]
+}
+export function parseBook(raw: RawBook): Book {
   const side = (l: { px: string; sz: string }[]) => l.map((x) => ({ px: Number(x.px), sz: Number(x.sz) }))
   return { bids: side(raw.levels[0]), asks: side(raw.levels[1]), time: raw.time }
+}
+
+/** The order book, 20 rows a side. `figures` (2 to 5) groups the prices to that many significant figures. */
+export async function hlBook(coin: string, figures?: number, opts?: { fetchFn?: FetchFn }): Promise<Book> {
+  return parseBook(await hlInfo<RawBook>({ type: 'l2Book', coin, ...(figures ? { nSigFigs: figures } : {}) }, opts))
+}
+
+export interface Trade {
+  id: number
+  t: number
+  /** Whether the buyer took the price, which is what moved it up. */
+  buy: boolean
+  px: number
+  sz: number
+}
+export interface RawTrade {
+  coin: string
+  side: string
+  px: string
+  sz: string
+  time: number
+  tid: number
+}
+export const parseTrades = (raw: readonly RawTrade[]): Trade[] => raw.map((r) => ({ id: r.tid, t: r.time, buy: r.side === 'B', px: Number(r.px), sz: Number(r.sz) }))
+
+export async function hlTrades(coin: string, opts?: { fetchFn?: FetchFn }): Promise<Trade[]> {
+  return parseTrades(await hlInfo<RawTrade[]>({ type: 'recentTrades', coin }, opts))
 }
 
 /** A venue's predicted rate scaled to a yearly percent: rate × (8,760 ÷ interval hours) × 100. */
