@@ -3,6 +3,7 @@
 // (trade:execute) holds trade scopes only, so it is always a separate key handed out on purpose.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Kv } from "../journal/store.ts";
+import type { KeyLimits } from "../agent/key-limits.ts";
 import { withLease } from "../exec/lock.ts";
 import { formatTimeframe, tfEnv } from "../timeframe.ts";
 
@@ -11,18 +12,25 @@ export type Scope = (typeof SCOPES)[number];
 
 export type ApiKey = { id: string; name: string; hash: string; scopes: Scope[]; created_at: string; revoked_at: string | null; last_used_at?: string | null;
   /** The one desk account this key acts on (src/agent/reach.ts). Absent: not limited. */
-  account?: string };
+  account?: string;
+  /** Set while the owner has it paused: every call is refused until it is resumed. */
+  paused_at?: string | null;
+  /** What it may do inside what its account may do (src/agent/key-limits.ts). */
+  limits?: KeyLimits };
+/** What the owner paused for every agent, and for the routine's env key (AGENT_KEY), which has no record of its own. */
+export type Paused = { all: string | null; routine: string | null };
 export type KeyView = Omit<ApiKey, "hash">;
 
 const KEYS = "agent:keys";
+const PAUSED = "agent:paused";
 const AUDIT = "agent:audit";
 /** When each key last opened the agent API: one small entry per key, so a call never rewrites the key list (a stale
  * rewrite could undo a revoke made at the same moment). */
 const USED = "agent:key-used:";
-export const AUDIT_MAX = 5000;
-/** How long an audit row is kept: AUDIT_KEEP, a timeframe (7d by default, 1d to 90d). Rows are read only when someone
- * looks into what a key did, so a week covers that; AUDIT_MAX still caps the count. */
-export const AUDIT_KEEP_DEFAULT_MIN = 7 * 1440;
+export const AUDIT_MAX = 20_000;
+/** How long an audit row is kept: AUDIT_KEEP, a timeframe (30d by default, 1d to 90d). The Agents page
+ * shows a month of it; AUDIT_MAX still caps the count. */
+export const AUDIT_KEEP_DEFAULT_MIN = 30 * 1440;
 export const auditKeepMs = (env: Record<string, string | undefined> = process.env) => tfEnv(env, ["AUDIT_KEEP"], AUDIT_KEEP_DEFAULT_MIN, 1440, 90 * 1440) * 60_000;
 /** The time window is applied at most once a day: the first audit() after this marker lapses trims the old end. */
 const AUDIT_PRUNED = "agent:audit:pruned";
@@ -101,6 +109,43 @@ export class KeyStore {
       return view(k);
     });
   }
+  /** Change one live key's record. */
+  #edit(id: string, reduce: boolean, fn: (k: ApiKey) => void): Promise<KeyView> {
+    return this.#change(reduce, async () => {
+      const all = await this.all();
+      const k = all.find((x) => x.id === id);
+      if (!k || k.revoked_at) throw new Error("no such live key");
+      fn(k);
+      await this.kv.set(KEYS, all);
+      return view(k);
+    });
+  }
+  /** Pause a live key, or let it go on. A pause does not wait for ever on the lock. */
+  pause(id: string, on: boolean, now = Date.now()): Promise<KeyView> {
+    return this.#edit(id, on, (k) => void (k.paused_at = on ? (k.paused_at ?? new Date(now).toISOString()) : null));
+  }
+  setLimits(id: string, limits: KeyLimits | undefined): Promise<KeyView> {
+    return this.#edit(id, false, (k) => void (limits ? (k.limits = limits) : delete k.limits));
+  }
+  async paused(): Promise<Paused> {
+    const v = ((await this.kv.get(PAUSED)) ?? {}) as Partial<Paused>;
+    return { all: v.all ?? null, routine: v.routine ?? null };
+  }
+  /** Pause every agent at once, or only the routine. A key paused on its own stays paused when all go on again. */
+  pauseMany(what: keyof Paused, on: boolean, now = Date.now()): Promise<Paused> {
+    return this.#change(on, async () => {
+      const p = await this.paused();
+      p[what] = on ? (p[what] ?? new Date(now).toISOString()) : null;
+      await this.kv.set(PAUSED, p);
+      return p;
+    });
+  }
+  /** Why this key's calls are refused now, or null. */
+  async heldBack(key: Pick<KeyView, "id" | "paused_at">, routine = false): Promise<string | null> {
+    const p = await this.paused();
+    if (p.all) return "Every agent is paused. The owner starts them again on the Agents page.";
+    return key.paused_at || (routine && p.routine) ? "This key is paused. The owner starts it again on the Agents page." : null;
+  }
   /** One change to the key list at a time, so a key made at the same moment never writes a revoked one back. A revoke does
    * not wait for ever on the lock. */
   #change<T>(revoke: boolean, fn: () => Promise<T>): Promise<T> {
@@ -140,7 +185,7 @@ export async function audit(kv: Kv, row: AuditRow): Promise<void> {
   if (JSON.stringify(result ?? null).length > 8000) {
     // A long answer is cut, but never what says which orders exist at the venue.
     const r = (result && typeof result === "object" && !Array.isArray(result) ? result : {}) as Record<string, unknown>;
-    const keep = Object.fromEntries(["status", "order_ids", "order_id", "journal_error"].flatMap((k) => (r[k] === undefined ? [] : [[k, r[k]]])));
+    const keep = Object.fromEntries(["status", "reasons", "error", "order_ids", "order_id", "journal_error"].flatMap((k) => (r[k] === undefined ? [] : [[k, r[k]]])));
     result = { truncated: true, ...keep, preview: JSON.stringify(result).slice(0, 8000) };
   }
   try {
@@ -170,6 +215,6 @@ export const readAudit = (kv: Kv, n = 100) => kv.list(AUDIT, n);
 
 /** A key made or revoked by hand (the desk's Agent keys page, or `bun run agent key`), in the same audit log. Never the
  * plain key: the row holds the id, the name and the scopes. */
-export async function auditKeyChange(kv: Kv, via: "web" | "cli", action: "key_create" | "key_revoke" | "key_account", rec: { id: string; name: string | null; scopes?: Scope[]; account?: string }, ok = true): Promise<void> {
+export async function auditKeyChange(kv: Kv, via: "web" | "cli", action: "key_create" | "key_revoke" | "key_account" | "key_pause" | "key_resume" | "key_limits" | "keys_pause" | "keys_resume", rec: { id: string; name: string | null; scopes?: Scope[]; account?: string }, ok = true): Promise<void> {
   await audit(kv, { at: new Date().toISOString(), key_id: rec.id, key_name: rec.name, via, tool: action, args: { name: rec.name, ...(rec.scopes ? { scopes: rec.scopes } : {}), ...(rec.account ? { account: rec.account } : {}) }, ok, status: ok ? 200 : 404, result: { id: rec.id }, ms: 0 });
 }

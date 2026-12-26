@@ -60,7 +60,9 @@ import { askedEvent, fireRoutine, routineEnabled } from "../routine.ts";
 import type { Fetch } from "../http.ts";
 import type { Idea } from "../types.ts";
 import { planView, researchPlan } from "../research/plan.ts";
-import { createAgentApi, readsPrivate, type AgentDeps } from "../agent/api.ts";
+import { createAgentApi, readsPrivate, routineOn, type AgentDeps } from "../agent/api.ts";
+import { readActivity } from "../agent/activity.ts";
+import { cleanLimits } from "../agent/key-limits.ts";
 import { briefingText, getBriefing } from "../news/briefing.ts";
 import { getTape, tapeCoins } from "../sources/hl-tape.ts";
 import { cachedDeskSnapshot } from "../sources/desk-snapshot.ts";
@@ -654,7 +656,10 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         const ids = [...r.accounts, ...(r.exitOnly ?? [])].map((a) => a.id);
         if (!ids.includes(account)) throw new Error(ids.length || !r.error ? `account ${account} is not one the desk lists (${[...ids, "paper"].join(", ")})` : `the accounts can't be read now, so the key was not tied: ${r.error}`);
       };
-      if (method === "GET" && path === "/api/agent-keys") return json({ keys: (await keys.list()).reverse(), scopes: SCOPES });
+      if (method === "GET" && path === "/api/agent-keys") {
+        const [list, paused] = await Promise.all([keys.list(), keys.paused()]);
+        return json({ keys: list.reverse(), scopes: SCOPES, paused, routine: routineOn(env) });
+      }
       if (method === "POST" && path === "/api/agent-keys") {
         const b = ((await req.json().catch(() => null)) ?? {}) as { name?: unknown; scopes?: unknown; confirm_execute?: unknown; account?: unknown };
         const scopes = Array.isArray(b.scopes) ? b.scopes.map(String) : [];
@@ -682,6 +687,27 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         }
         return json({ keys: (await keys.list()).reverse() });
       }
+      // A pause and the limits act on the key's next call (src/agent/api.ts); orders already out are not touched.
+      const many = /^\/api\/agent-keys\/(all|routine)\/(pause|resume)$/.exec(path);
+      if (method === "POST" && many) {
+        const what = many[1] as "all" | "routine";
+        const on = many[2] === "pause";
+        const paused = await keys.pauseMany(what, on);
+        const who = { id: what, name: what === "all" ? null : "the research routine" };
+        await auditKeyChange(journal.kv, "web", what === "all" ? (on ? "keys_pause" : "keys_resume") : on ? "key_pause" : "key_resume", who);
+        return json({ keys: (await keys.list()).reverse(), paused });
+      }
+      const one = /^\/api\/agent-keys\/([0-9a-f]{10})\/(pause|resume|limits)$/.exec(path);
+      if (method === "POST" && one) {
+        const act = one[2]!;
+        try {
+          const rec = act === "limits" ? await keys.setLimits(one[1]!, cleanLimits(((await req.json().catch(() => null)) as { limits?: unknown } | null)?.limits)) : await keys.pause(one[1]!, act === "pause");
+          await auditKeyChange(journal.kv, "web", act === "limits" ? "key_limits" : act === "pause" ? "key_pause" : "key_resume", rec);
+        } catch (e) {
+          return bad(e instanceof Error ? e.message : String(e));
+        }
+        return json({ keys: (await keys.list()).reverse(), paused: await keys.paused() });
+      }
       const m = /^\/api\/agent-keys\/([0-9a-f]{10})\/revoke$/.exec(path);
       if (method === "POST" && m) {
         const rec = (await keys.list()).find((k) => k.id === m[1]);
@@ -690,6 +716,13 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
         return json({ keys: (await keys.list()).reverse() });
       }
       return bad("Not found", 404);
+    }
+
+    if (path === "/api/agent-activity") {
+      if (!owner(req)) return bad("Only your signed-in session can read what the agents did (set APP_PASSWORD).", 403);
+      if (method !== "GET") return bad("Not found", 404);
+      const q = new URL(req.url).searchParams;
+      return json(await readActivity(journal.kv, { agent: q.get("agent"), refused: q.get("refused") === "1", cursor: q.get("cursor") }));
     }
 
     if (path === "/api/exchange-keys" || path.startsWith("/api/exchange-keys/")) {

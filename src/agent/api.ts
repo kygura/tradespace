@@ -15,6 +15,7 @@ import { GoalConflictError } from "../goals/store.ts";
 import type { Candles } from "../verdicts/read.ts";
 import type { GradeCache } from "../desk/grade.ts";
 import { handleMcp } from "./mcp.ts";
+import { narrow, withinDay } from "./key-limits.ts";
 import { once, overRate } from "./limits.ts";
 import { reach, type Reached } from "./reach.ts";
 import { ROUTINE_KEY_ID } from "./setup-tools.ts";
@@ -56,6 +57,8 @@ const safeEqual = (x: string, y: string) => {
 export const AGENT_KEY_MIN = 32;
 /** The key's value: AGENT_KEY, else THESIS_AGENT_KEY, its name until Dec 2026, still read where only that one is set. */
 export const agentKey = (env: Record<string, string | undefined>): string | undefined => env.AGENT_KEY?.trim() || env.THESIS_AGENT_KEY?.trim();
+/** Is the routine's env key switched on at all? */
+export const routineOn = (env: Record<string, string | undefined>): boolean => (agentKey(env)?.length ?? 0) >= AGENT_KEY_MIN;
 const AGENT_KEY_TOOLS = new Set(["thesis_list", "thesis_read", "thesis_revise", "signals_list", "signals_ack", "setups_list", "desk_frames_read", "desk_frame_write", "desk_source_write", "macro_read", "windows_read", "goals_list", "goal_read", "goal_create", "goal_revise", "setups_inbox", "setup_get", "setup_submit", "setup_annotate", "setup_read", "setup_hold", "forced_flow", "sectors_read", "levels_read", "tape_read", "guard_upkeep_verdict", "conjecture_catalog", "conjecture_submit", "conjecture_request", "conjecture_different", "cases_list", "case_review", "relay_save"]);
 /** The /api/v1 prefixes AGENT_KEY may reach before its route is parsed; the tool check after parsing is the
  * real gate. Every REST route of an AGENT_KEY_TOOLS tool must sit under one (test/thesis.test.ts checks it). */
@@ -84,8 +87,14 @@ export function inboxFeedToken(key: string, at: number): string {
  * hour's feed token (for the reader that cannot send headers)? */
 export async function readsPrivate(env: Record<string, string | undefined>, kv: Kv, req: Request, now: number): Promise<boolean> {
   const auth = req.headers.get("authorization");
-  if (auth) return isAgentEnvKey(env, auth) || !!(await new KeyStore(kv).verify(auth))?.scopes.includes("journal:read");
+  const keys = new KeyStore(kv);
+  if (auth) {
+    const routine = isAgentEnvKey(env, auth);
+    const key = routine ? AGENT_KEY_VIEW : await keys.verify(auth);
+    return !!key?.scopes.includes("journal:read") && !(await keys.heldBack(key, routine));
+  }
   const want = agentKey(env), got = new URL(req.url).searchParams.get(INBOX_FEED_PARAM);
+  if (got && (await keys.heldBack(AGENT_KEY_VIEW, true))) return false;
   return !!want && want.length >= AGENT_KEY_MIN && !!got && [now, now - FEED_HOUR_MS].some((t) => safeEqual(got, inboxFeedToken(want, t)));
 }
 
@@ -251,8 +260,12 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     };
     let status: number;
     let out: unknown;
-    const over = key && key.scopes.includes(tool.scope) ? await overRate(kv, key, tool, args, (deps.now ?? Date.now)()) : null;
-    if (key && !key.scopes.includes(tool.scope)) {
+    const held = key ? await keys.heldBack(key, key.id === ROUTINE_KEY_ID) : null;
+    const over = !held && key && key.scopes.includes(tool.scope) ? await overRate(kv, key, tool, args, (deps.now ?? Date.now)()) : null;
+    if (held) {
+      status = 403;
+      out = { error: held };
+    } else if (key && !key.scopes.includes(tool.scope)) {
       status = 403;
       out = { error: `this key lacks ${tool.scope}` };
     } else if (over) {
@@ -265,7 +278,14 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
         out = { error: to.error };
       } else {
         args = to.args;
-        ({ status, out } = await once(kv, key ?? { id: "system" }, tool, args, run));
+        const may = key ? await narrow(kv, key, tool, args) : { args };
+        if ("error" in may) {
+          status = 403;
+          out = { error: may.error };
+        } else {
+          args = may.args;
+          ({ status, out } = await once(kv, key ?? { id: "system" }, tool, args, (input) => withinDay(kv, key, tool.name, input, (deps.now ?? Date.now)(), () => run(input))));
+        }
       }
     }
     await audit(kv, { at: new Date(deps.now?.() ?? Date.now()).toISOString(), key_id: key?.id ?? null, key_name: key?.name ?? null, via, tool: tool.name, args, ok: status < 400, status, result: out, ms: Date.now() - t0 });
@@ -314,7 +334,7 @@ export function createAgentApi(deps: AgentDeps): (req: Request, path: string) =>
     // Closing a thesis is the operator's alone: the desk's session (POST /api/thesis/:id/close), never a key.
     if (/^\/api\/v1\/thesis\/[^/]+\/close\/?$/.test(path)) return json({ error: "Closing a thesis is operator-only: close it on the desk (POST /api/thesis/:id/close with the desk's session).", code: "operator_only" }, 403);
     if (req.method === "GET" && (path === "/api/v1" || path === "/api/v1/" || path === "/api/v1/tools")) {
-      return json({ key: { id: key.id, name: key.name, scopes: key.scopes, account: key.account ?? null }, tools: TOOLS.map((t) => ({ name: t.name, scope: t.scope, allowed: key.scopes.includes(t.scope), description: t.description, input: t.inputSchema })) });
+      return json({ key: { id: key.id, name: key.name, scopes: key.scopes, account: key.account ?? null, paused: !!(await keys.heldBack(key, envKey)), limits: key.limits ?? null }, tools: TOOLS.map((t) => ({ name: t.name, scope: t.scope, allowed: key.scopes.includes(t.scope), description: t.description, input: t.inputSchema })) });
     }
     let parsed: { tool: string; args: Record<string, unknown> } | null;
     try {
