@@ -5,7 +5,7 @@
   "horizon": "short",
   "outcome": "LIT trades under 1.80 (the 4h range low) at any point before Dec 31 2026 as the one-year team and investor lockup ends",
   "expectedBy": "2026-12-31",
-  "odds": 0.05,
+  "odds": 0.04,
   "assets": [
     {
       "symbol": "LIT",
@@ -194,6 +194,11 @@
       "at": "2026-12-25T00:40:00Z",
       "note": "00:35Z radar wake (move_2sigma, range_break): LIT closed the Dec 24 23Z bar at 2.5862 over the 24h high 2.5475; mark 2.624 (HL), 46% over the 1.80 line with 6 days left. Funding +11% APR at baseline and HL OI -2.5% over 24h: no unlock hedging. HL 24h volume about $15M. No new Lighter unlock schedule or buyback news found. Odds 0.06 to 0.05.",
       "odds": 0.05
+    },
+    {
+      "at": "2026-12-26T00:03:00Z",
+      "note": "00:00Z radar wake (level_sweep, narrative_crowded): LIT 2.64 (HL), 47% over the 1.80 line with 5 days left; the Dec 25 daily bar dipped to 2.4183 and closed 2.6394. Funding +11% APR on HL, Binance, Bybit and OKX, HL OI +1.6% over 24h: no unlock hedging. Dates conflict, read through search only: Coinglass and CryptoRank list about 13.5M LIT on Dec 30, DefiLlama a linear unlock from Jan 28 2027. CoinCentral (search) counts $5.78M of buybacks in the 30 days to Dec 21. No Lighter primary source found. Odds 0.05 to 0.04.",
+      "odds": 0.04
     }
   ]
 }
