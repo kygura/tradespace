@@ -218,14 +218,12 @@
   --radius-go: 4px;
   --radius-flat: 8px;
 
-  /* Room between the ticket and the account, how the ticket's kinds share its width, where the coins' prices stand. */
+  /* Room between the ticket and the account, how the ticket's kinds share its width. */
   --card-gap: 0px;
   --kind-grow: 0;
   --kind-pad: 0px;
   --kind-radius: 0px;
   --kind-gap: 18px;
-  --menu-prices: none;
-  --foot-prices: flex;
 }
 :root[data-look='light'] {
   color-scheme: light;
@@ -238,7 +236,7 @@
   /* As strong as a theme, so a theme never makes a target smaller. */
   :is(:root, :root[data-theme]) {
     --topbar-h: 54px;
-    --control: 40px;
+    --control: 44px;
     --field: 44px;
     --row-h: 44px;
     --tap-min: 44px;
@@ -1174,6 +1172,21 @@ input[aria-invalid='true'] {
   }
 }
 
+/* A link in the text is a line high, so a finger gets the space around it. */
+@media (pointer: coarse) {
+  a.underline {
+    position: relative;
+  }
+  a.underline::before {
+    content: '';
+    position: absolute;
+    inset: -14px 0;
+  }
+  .notice--fold > summary {
+    min-height: 44px;
+  }
+}
+
 /* ── The frame: menu, limits line, page, bottom line ───────────────── */
 
 .app {
@@ -1270,26 +1283,9 @@ input[aria-invalid='true'] {
   border-bottom: 1px solid var(--color-border);
 }
 
-/* The coins' prices: in the menu bar or along the bottom, as the theme says. They stand still. */
+/* The coins' prices: along the bottom. They stand still. */
 .prices {
-  display: var(--foot-prices);
-}
-.app-topbar > .prices {
-  display: var(--menu-prices);
-  flex: 1 1 0;
-  /* What doesn't fit drops out whole. */
-  flex-wrap: wrap;
-  height: 16px;
-  gap: 8px 20px;
-  min-width: 0;
-  overflow: hidden;
-  font-family: var(--book-font);
-  font-size: var(--text-xs);
-  line-height: 16px;
-  white-space: nowrap;
-}
-.app-topbar > .prices b {
-  display: none;
+  display: flex;
 }
 .prices > a {
   display: flex;
@@ -1325,6 +1321,9 @@ input[aria-invalid='true'] {
   font-weight: 600;
   text-align: left;
   white-space: nowrap;
+}
+.who .truncate {
+  max-width: 200px;
 }
 .who:hover {
   background: color-mix(in srgb, var(--color-btn) 94%, var(--color-text-primary));
@@ -1621,11 +1620,11 @@ kbd {
   }
   .who--bar {
     display: flex;
-    height: 40px;
+    height: 44px;
   }
   .find-btn {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
     justify-content: center;
     padding: 0;
   }
@@ -1639,7 +1638,7 @@ kbd {
     white-space: nowrap;
   }
   .waiting {
-    height: 40px;
+    height: 44px;
   }
   .app-subnav {
     padding: 8px 8px 0;
@@ -1765,6 +1764,9 @@ kbd {
   gap: 8px 16px;
   padding: 10px var(--panel-pad);
   border-bottom: 1px solid var(--color-border);
+}
+.agents > div:empty {
+  display: none;
 }
 .agent:last-child {
   border-bottom: 0;
@@ -1892,7 +1894,11 @@ kbd {
 }
 @media (min-width: 1024px) {
   .agents {
-    grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
+    grid-template: auto 1fr / minmax(0, 1fr) minmax(320px, 400px);
+  }
+  .agents > :nth-child(2) {
+    grid-row: 1 / span 2;
+    grid-column: 2;
   }
 }
 .coming {
@@ -2042,13 +2048,16 @@ kbd {
 @media (pointer: coarse) {
   .tabs button[role='tab'],
 .tabs > button {
-    min-height: 40px;
-    min-width: 32px;
+    min-height: 44px;
+    min-width: 44px;
     justify-content: center;
     font-size: var(--text-base);
   }
 }
 
+.trade-side > .tabs {
+  gap: 12px;
+}
 /* ── Trade: chart, levels and ticket, with what is on docked below ──── */
 
 .trade {
@@ -2098,7 +2107,7 @@ kbd {
 
 .go {
   width: 100%;
-  min-height: 40px;
+  min-height: max(40px, var(--control));
   border: 0;
   border-radius: var(--radius-go);
   background: var(--color-place-long);
@@ -2689,7 +2698,7 @@ kbd {
 }
 @media (max-width: 1023px) {
   .chart-toolbar {
-    height: 40px;
+    height: 44px;
   }
   .chart-toolbar :is(.seg-item, .toggles > button) {
     min-height: 36px;
@@ -2698,7 +2707,8 @@ kbd {
 }
 @media (pointer: coarse) {
   .chart-toolbar :is(.seg-item, .toggles > button) {
-    min-height: 40px;
+    min-height: 44px;
+    min-width: 44px;
     background-clip: content-box;
   }
 }
@@ -2959,10 +2969,15 @@ button.book-row:focus-visible {
   transform: rotate(-135deg) translate(-1px, -1px);
 }
 @media (pointer: coarse) {
+  .seg-item,
+  .app-nav-link {
+    min-width: 44px;
+    justify-content: center;
+  }
   .open-btn {
-    width: 32px;
+    width: 44px;
     height: var(--tap-min);
-    margin-block: -10px;
+    margin: -10px -8px;
   }
 }
 .row-open {
@@ -3378,13 +3393,13 @@ button.book-row:focus-visible {
     gap: 8px;
   }
   .sides > button {
-    min-height: 38px;
+    min-height: 44px;
   }
   .quarters > button {
-    min-height: 40px;
+    min-height: 44px;
   }
   .slider {
-    height: 40px;
+    height: 44px;
   }
   .pair {
     grid-template-columns: minmax(0, 1fr) 96px;
@@ -3578,6 +3593,35 @@ button.book-row:focus-visible {
 .today-levels > .panel {
   display: flex;
   flex-direction: column;
+}
+.today-levels:empty,
+.today > #waiting:empty {
+  display: none;
+}
+.coins-head {
+  display: none;
+}
+/* As a list the coins have no table head, so one line says what the figures are. */
+.coins:has(> div > .row-list) > .coins-head {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  padding: 6px var(--panel-pad) 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+@media (pointer: coarse) {
+  .news a {
+    min-height: 44px;
+    align-content: center;
+  }
+  .news li:nth-child(n + 3) {
+    display: none;
+  }
+  /* What was answered lately is on Agents. */
+  #waiting .fill-from {
+    display: none;
+  }
 }
 /* The ladder spreads over the height the briefing beside it needs, within reason. */
 .today-levels .ladder {

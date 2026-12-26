@@ -15,11 +15,16 @@ const SHOW = [
   { value: 'refused', label: 'Refused' },
 ] as const
 
+/** Rows shown before he asks for more, so the list doesn't push the rest of the page away. */
+const FIRST = 10
+const MORE = 25
+
 export function Activity({ keys, round }: { keys: AgentKeyView[]; /** Goes up when something was done on the page, to read again. */ round: number }) {
   const [show, setShow] = useState<'all' | 'refused'>('all')
   const [agent, setAgent] = useState('')
   const [items, setItems] = useState<AgentActivity[] | null>(null)
   const [next, setNext] = useState<string | null>(null)
+  const [shown, setShown] = useState(FIRST)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<{ text: string; status: number | null } | null>(null)
   const seq = useRef(0)
@@ -42,6 +47,7 @@ export function Activity({ keys, round }: { keys: AgentKeyView[]; /** Goes up wh
   useEffect(() => {
     setItems(null)
     setNext(null)
+    setShown(FIRST)
     load(null)
     return () => void seq.current++
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -69,7 +75,7 @@ export function Activity({ keys, round }: { keys: AgentKeyView[]; /** Goes up wh
       {items?.length === 0 && <EmptyBlock label={show === 'refused' ? 'Nothing was refused in the last 30 days.' : 'No agent has done anything in the last 30 days.'} />}
       {items && items.length > 0 && (
         <ul className="did">
-          {items.map((x, i) => (
+          {items.slice(0, shown).map((x, i) => (
             <Fragment key={x.id}>
               {(i === 0 || dayOf(items[i - 1]!.at) !== dayOf(x.at)) && <li className="did-day">{dayOf(x.at)}</li>}
               <li className="did-row">
@@ -84,9 +90,12 @@ export function Activity({ keys, round }: { keys: AgentKeyView[]; /** Goes up wh
           ))}
         </ul>
       )}
-      {items && next && (
+      {items && (next || items.length > shown) && (
         <div className="did-more">
-          <Button disabled={busy} onClick={() => load(next)}>
+          <Button disabled={busy} onClick={() => {
+              setShown(shown + MORE)
+              if (next && items.length < shown + MORE) load(next)
+            }}>
             {busy ? 'Reading…' : 'Show older'}
           </Button>
         </div>

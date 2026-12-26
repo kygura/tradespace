@@ -141,6 +141,7 @@ function SetupDetail({ x, onChart, charted }: { x: SetupRow; onChart?: (x: Setup
 export function SetupsLog({ account, title = 'Setups', limit = 30, onChart, chartedId = null, bare = false, take = false }: { account?: string; title?: string; limit?: number; onChart?: (x: SetupRow) => void; chartedId?: string | null; bare?: boolean; take?: boolean }) {
   const toTicket = useTake()
   const [filter, setFilter] = useState<SetupState>('live')
+  const [looked, setLooked] = useState(false)
   const q = useVisiblePoll(() => setupsApi.byState({ state: filter, account, limit }), 120_000, [account, limit, filter])
   if (q.error && !q.data) {
     const failed = <ErrorBlock message={q.error} onRetry={q.refetch} />
@@ -154,10 +155,12 @@ export function SetupsLog({ account, title = 'Setups', limit = 30, onChart, char
     )
   }
   const rows = (q.data ?? []).slice(0, limit)
+  // On Today an empty list has no panel. Trade's Setups tab has the ended and the refused ones.
+  if (take && !looked && q.data && !rows.length) return null
   const picker = (
     <Segmented<SetupState>
       value={filter}
-      onChange={setFilter}
+      onChange={(v) => (setLooked(true), setFilter(v))}
       label="Which setups"
       options={[
         { value: 'live', label: 'Live' },

@@ -3,7 +3,7 @@
 // changes the draft and nothing else. Pure.
 import { MAX_TARGETS, cleanLadder, cleanTargets, stopValid, targetBlocks } from '../../../src/journal/plan-math.ts'
 import type { PriceLevel } from './chart-levels'
-import { fmt, parseNum, usdSigned } from './num'
+import { fmt, grouped, parseNum, usdSigned } from './num'
 import { sizeLadderToRisk } from './position'
 import type { AlgoF } from './send'
 import type { AcctId, PlanBody, Side } from './types'
@@ -76,6 +76,18 @@ export const fromSaved = (f: Form): Form => {
 }
 
 export const isBlank = (f: Form) => !f.stop && !f.note && f.targets.every((t) => !t.price) && f.ladder.every((r) => !r.price && !r.size) && !f.range?.first && !f.range?.last
+
+/** "long BTC from 63,980, stop 62,900": a draft in a few words; null when it says no price yet. */
+export function formWords(f: Form, coin: string): string | null {
+  const list = (prices: string[]) => prices.filter(Boolean).map(grouped).join(' and ')
+  const says = [
+    ['from', list(f.range ? [f.range.first, f.range.last] : f.ladder.map((r) => r.price))],
+    ['stop', list([f.stop])],
+    ['target', list(f.targets.map((t) => t.price))],
+  ]
+  const known = says.flatMap(([what, at]) => (at ? [`${what} ${at}`] : []))
+  return known.length ? `${f.side} ${coin} ${known.join(', ')}` : null
+}
 
 // ---------- Ladder and size ----------
 

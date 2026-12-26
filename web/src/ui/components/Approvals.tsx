@@ -28,10 +28,11 @@ const PROPOSAL_STATUS: Record<ProprProposal['status'], { label: string; tone: 'g
 }
 
 /** The orders waiting for his answer, and the last few answered. */
-export function Approvals({ data, error, onChange }: { data: { modes: Record<string, AccountMode>; items: ProprProposal[] } | null; error: string | null; onChange: () => void }) {
+export function Approvals({ data, error, onChange, hideEmpty = false }: { data: { modes: Record<string, AccountMode>; items: ProprProposal[] } | null; error: string | null; onChange: () => void; /** No panel when nothing waits and nothing was answered lately. */ hideEmpty?: boolean }) {
   const pending = (data?.items ?? []).filter((p) => p.status === 'pending')
   const names = useVisiblePoll(() => proprApi.accounts().then((r) => r.accounts), 300_000)
   const recent = (data?.items ?? []).filter((p) => p.status !== 'pending').slice(0, 5)
+  if (hideEmpty && data && !pending.length && !recent.length) return null
   return (
     <Panel>
       <PanelHeader title="Waiting for your OK">{pending.length > 0 && <Tag tone="amber">{pending.length} waiting</Tag>}</PanelHeader>

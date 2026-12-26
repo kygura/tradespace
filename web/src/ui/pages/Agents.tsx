@@ -36,12 +36,14 @@ export function Agents() {
   // Nobody connected and nothing waiting: only the steps matter, so the empty lists stay away.
   const idle = data?.keys.length === 0 && !data.routine && !proposals.error && !proposals.data?.items.length
 
+  const connect = <Connect accounts={accounts} accountsError={accountsError} onMade={load} none={idle} />
+
   return (
     <PageContainer title="Agents" quiet>
       <div className="agents">
         <div>
           {!idle && <Approvals data={proposals.data} error={proposals.error} onChange={proposals.refetch} />}
-          <Connected
+          {!idle && <Connected
             data={data}
             error={error}
             onRetry={load}
@@ -50,13 +52,18 @@ export function Agents() {
               setData((d) => d && { ...d, ...v })
               setRound((n) => n + 1)
             }}
-          />
-          {!idle && <Activity round={round} keys={data?.keys ?? []} />}
+          />}
+          {idle && connect}
         </div>
         <div>
-          <Connect accounts={accounts} accountsError={accountsError} onMade={load} />
-          <DeskSettingsPanels />
+          {!idle && connect}
+          <DeskSettingsPanels open={!idle} />
         </div>
+        {!idle && (
+          <div>
+            <Activity round={round} keys={data?.keys ?? []} />
+          </div>
+        )}
       </div>
     </PageContainer>
   )

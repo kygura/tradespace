@@ -14,7 +14,7 @@ import { readDraft, saveDraft } from '../../../lib/saved'
 import { ago, fmt, px, usd, usdSigned } from '../../../lib/num'
 import { lockFor, timeLeft } from '../../../lib/position'
 import { planResearchView } from '../../../lib/research'
-import { BLANK, EMPTY_RUNG, EMPTY_TARGET, MAX_RUNGS, MAX_TARGETS, addTarget, asRange, bodyOf, boxName, boxValue, dropTarget, entryOf, formLines, fromSaved, isBlank, isForm, ladderGap, multipleOf, nudge, num, setBox, sized as sizedTo, sizeStr, stopAt, str, targetAt, wrongWay, type Box, type Form, type RangeF, type RungF } from '../../../lib/ticket'
+import { BLANK, EMPTY_RUNG, EMPTY_TARGET, MAX_RUNGS, MAX_TARGETS, addTarget, asRange, bodyOf, boxName, boxValue, dropTarget, entryOf, formLines, formWords, fromSaved, isBlank, isForm, ladderGap, multipleOf, nudge, num, setBox, sized as sizedTo, sizeStr, stopAt, str, targetAt, wrongWay, type Box, type Form, type RangeF, type RungF } from '../../../lib/ticket'
 import { PriceInput } from '../PriceInput'
 import type { Hands } from '../charts/PlanLines'
 import type { AcctId, DeskState, GateResponse, PlanChecks, PlanMath, Side } from '../../../lib/types'
@@ -108,6 +108,12 @@ async function shrink(file: File): Promise<File> {
 const draftOf = (coin: string): Form | null => {
   const d = readDraft(coin, isForm)?.data
   return d ? fromSaved(d) : null
+}
+
+/** The draft kept for a coin in a few words, for when the ticket itself can't be shown. */
+export function draftWords(coin: string): string | null {
+  const f = draftOf(coin)
+  return f && formWords(f, tickerOf(coin))
 }
 
 /** "0.004 to 0.012 BTC, average entry 63,424": what a ladder said by its ends comes to. */

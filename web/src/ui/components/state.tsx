@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { createContext, useContext, type ReactNode } from 'react'
 import { Button } from './Button'
 import { reasonText } from '../../lib/errors'
 import { when } from '../../lib/num'
@@ -76,10 +76,15 @@ export function OfflineBlock({
   )
 }
 
+/** The page already says at its top that nothing answers: its panels then stay quiet, without a message or button each. */
+export const Quiet = createContext(false)
+
 /** A read or a write that failed, in plain words, with one way to try again. With `since` there are still numbers under
  * it from an earlier read, so it warns and says their age. The words come through lib/errors.ts; anything technical that
  * slips past it is caught here. */
 export function ErrorBlock({ message, onRetry, since }: { message: string; onRetry?: () => void; since?: number | null }) {
+  const quiet = useContext(Quiet)
+  if (quiet && since == null) return <EmptyBlock label="Not read yet." />
   const why = reasonText(message, 'Something went wrong. Try again in a minute.')
   return (
     <Notice tone={since == null ? 'failed' : 'warn'} action={onRetry && { label: 'Try again', onClick: onRetry }}>
