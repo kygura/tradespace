@@ -27,12 +27,13 @@ import { applyStops, cooldownView, emptyCooldown, readCooldown, recordStopOuts, 
 import { cleanDeskSettings, executorSettings } from "../feed.ts";
 import { PROPOSALS_KEY, ProposalStore, backToPending, claimProposal, finishProposal, type Proposal } from "../exec/approvals.ts";
 import { readModes } from "../engine/modes.ts";
+import { approveChange, screenOrders } from "../orders/screen.ts";
 import { approveEngineProposal, orderClientOf, queueManualSend } from "../engine/approve.ts";
 import { agentResponse } from "../engine/index.ts";
 import { writeLadderDraft } from "../core/ladder.ts";
 import { liveDeps, type StateDeps } from "../engine/readers/accounts.ts";
 import type { OrderPort } from "../engine/executor.ts";
-import { hlMids } from "../sources/hyperliquid.ts";
+import { hlBook, hlMids } from "../sources/hyperliquid.ts";
 import { readRuns, type FeedRow } from "./today.ts";
 import { LlmCapError } from "../llm-guard.ts";
 import { MAX_IMAGE_BYTES, readScreenshot } from "./vision.ts";
@@ -84,7 +85,7 @@ import { listCases, readCases } from "../desk/cases.ts";
 import { gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { SETUP_TOOLS } from "../agent/setup-tools.ts";
 import { NotFound } from "../core/journal.ts";
-import { Refused } from "../core/propr.ts";
+import { Refused, type TradeCtx } from "../core/propr.ts";
 import { recordGate } from "../goals/gate-log.ts";
 import { getMacro, type MacroGate } from "../macro.ts";
 import { goalErrorResponse, goalService } from "../goals/service.ts";
@@ -624,6 +625,13 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
     return url.pathname.replace(/^\/api\/server(?=\/|$)/, "") || "/";
   }
 
+  /** What the screen's orders run on: the server's env with the desk's saved settings (its pause among them) on top. */
+  async function screenCtx(): Promise<TradeCtx> {
+    const s = await executorSettings(env, journal.kv);
+    if (!s.env) throw new Refused(`${s.note}: nothing sent`);
+    return { env: s.env, kv: journal.kv, journal: new AgentJournal(journal.kv), caller: { keyId: "screen", name: "You" }, ...(deps.agent?.fetch ? { fetch: deps.agent.fetch } : {}), ...(deps.agent?.now ? { now: deps.agent.now } : {}) };
+  }
+
   async function route(req: Request): Promise<Response> {
     const path = pathOf(new URL(req.url));
     const method = req.method;
@@ -724,6 +732,14 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       return withEtag(json({ modes, items }), tag, until);
     }
 
+    // ---------- Orders and positions from the screen (src/orders/screen.ts): nothing here sends, it records or proposes ----------
+
+    if (/^\/api\/(orders|positions)(\/|$)/.test(path)) {
+      if (!owner(req)) return bad("Sign in first: only your own session can do this.", 401);
+      const r = await screenOrders(req, path, screenCtx);
+      if (r) return r;
+    }
+
     const prm = /^\/api\/propr\/proposals\/([A-Za-z0-9-]+)\/(approve|reject)$/.exec(path);
     if (prm && method === "POST") {
       const [, id, act] = prm as unknown as [string, string, "approve" | "reject"];
@@ -757,6 +773,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
               manual: queueManualSend(journal.kv, now),
               now,
               mid: deps.engine?.mid ?? (async (coin) => (await hlMids(f))[coin] ?? null),
+              book: (coin) => hlBook(coin, f),
             });
             execution = a.execution;
             out = { status: a.status, reasons: a.reasons, ...(a.result ? { result: a.result } : {}) };
@@ -772,6 +789,8 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
               }
             }
           }
+        } else if (p.source === "change") {
+          out = await approveChange(p, await screenCtx());
         } else {
           // Queued by the scan's executor or the agent's ladder before the execution engine took over: its sizing and
           // checks are not the engine's, so it is never sent as it stands.

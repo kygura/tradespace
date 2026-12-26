@@ -15,7 +15,7 @@ import { agentResponse, runIntent, type AgentAccount, type AgentResponse, type R
 import { orderClientOf, queueManualSend } from "../engine/approve.ts";
 import { liveDeps } from "../engine/readers/accounts.ts";
 import type { Intent } from "../engine/types.ts";
-import { AGENT_SETUP } from "../exec/approvals.ts";
+import { AGENT_SETUP, SCREEN_SETUP } from "../exec/approvals.ts";
 import { StopAtClusterSchema, type StopAtCluster } from "../gates.ts";
 import { scrub } from "../exec/propr.ts";
 import { settle } from "../http.ts";
@@ -125,12 +125,13 @@ async function enter(ctx: TradeCtx, raw: Record<string, unknown>, x: LadderInput
   const gate = entryGate(now, calendar(), { coin: x.symbol });
   const limit = ladderIntent(x, { mid: m.mid, szDecimals: m.szDecimals, atr1h: atr(bars) ?? null, atrTf: atr(tfBars) ?? null, atr1d: atr(days), blackout: gate.blackout }, accounts, claim);
   const { entry: _none, ...unpriced } = limit;
-  const intent: Intent = { ...(market ? { ...unpriced, orderType: "market" as const } : limit), ...(algo ? { algo } : {}) };
+  const intent: Intent = { ...(market ? { ...unpriced, orderType: "market" as const } : limit), ...(algo ? { algo } : {}), ...(ctx.screen ? { setup: SCREEN_SETUP } : {}), ...(ctx.screen?.maxSlipPct != null && market ? { maxSlipPct: ctx.screen.maxSlipPct } : {}) };
 
-  const outcomes = await runIntent(intent, { ...engineDeps(ctx), origin: { agent: ctx.caller.name, keyId: ctx.caller.keyId } }, { preview: x.dry_run });
+  // From the screen an account on auto is held to a proposal, as one that asks first is.
+  const outcomes = await runIntent(intent, { ...engineDeps(ctx), ...(ctx.screen ? {} : { origin: { agent: ctx.caller.name, keyId: ctx.caller.keyId } }) }, { preview: x.dry_run, ...(ctx.screen ? { maxMode: "approve" as const } : {}) });
   const answer: LadderAnswer = agentResponse(intent, outcomes, { preview: x.dry_run });
   // The paper account keeps its own record (its fills): the journal is for real trades.
-  if (x.dry_run || ctx.paper || algo) return answer;
+  if (x.dry_run || ctx.paper || algo || ctx.screen) return answer;
 
   // One trade_review draft for each account that actually placed orders. The orders are already at the venue: a journal
   // failure must not turn the answer into an error the caller retries (a second ladder on top of the first).
