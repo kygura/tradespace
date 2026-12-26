@@ -13,7 +13,7 @@ import { AccountSelect, type Account } from './Connected'
 
 const OPTIONS = (Object.keys(KINDS) as Kind[]).map((value) => ({ value, label: KINDS[value].label }))
 
-export function Connect({ accounts, accountsError, onMade }: { accounts: Account[]; accountsError: string | null; onMade: () => void }) {
+export function Connect({ accounts, accountsError, onMade, none }: { accounts: Account[]; accountsError: string | null; onMade: () => void; /** Nobody is connected yet. */ none: boolean }) {
   const [name, setName] = useState('')
   const [kind, setKind] = useState<Kind>('read')
   const [account, setAccount] = useState('')
@@ -45,7 +45,7 @@ export function Connect({ accounts, accountsError, onMade }: { accounts: Account
 
   return (
     <Panel>
-      <PanelHeader title="Connect an agent" />
+      <PanelHeader title="Connect an agent">{none && <span className="text-text-secondary">No agent yet</span>}</PanelHeader>
       <ol className="steps">
         <li>
           <h3>Make a key</h3>

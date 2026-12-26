@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ago, bp, compact, fixed, fmt, level, parseNum, pct, px, rMult, signClass, usd, usdCompact, usdSigned } from "./num";
+import { ago, bp, compact, fixed, fmt, grouped, level, parseNum, pct, px, rMult, signClass, usd, usdCompact, usdSigned } from "./num";
 
 describe("parseNum", () => {
   test("Spanish thousands dot: 91.200 is 91200", () => {
@@ -79,3 +79,13 @@ describe('one formatter for the rest', () => {
     expect([level(48960.4), level(61.52), level(0.8431)]).toEqual(['48,960', '61.5', '0.843'])
   })
 })
+
+test("a typed price gets its commas, and anything else stays as typed", () => {
+  expect(grouped("63981")).toBe("63,981");
+  expect(grouped("63981.50")).toBe("63,981.50");
+  expect(grouped("999")).toBe("999");
+  expect(grouped("63.981")).toBe("63.981");
+  expect(grouped("63,981")).toBe("63,981");
+  expect(grouped("-120")).toBe("-120");
+  expect(grouped("")).toBe("");
+});

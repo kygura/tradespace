@@ -11,10 +11,11 @@ import { usePress } from '../../../lib/press'
 import { useDesk } from '../../../lib/desk'
 import type { PriceLevel } from '../../../lib/chart-levels'
 import { readDraft, saveDraft } from '../../../lib/saved'
-import { fmt, px, usd, usdSigned } from '../../../lib/num'
+import { ago, fmt, px, usd, usdSigned } from '../../../lib/num'
 import { lockFor, timeLeft } from '../../../lib/position'
 import { planResearchView } from '../../../lib/research'
-import { BLANK, EMPTY_RUNG, EMPTY_TARGET, MAX_RUNGS, MAX_TARGETS, addTarget, asRange, bodyOf, boxName, boxValue, dropTarget, entryOf, formLines, fromSaved, isBlank, isForm, ladderGap, multipleOf, nudge, num, setBox, sized as sizedTo, sizeStr, stopAt, str, targetAt, wrongWay, type Box, type Form, type RangeF, type RungF } from '../../../lib/ticket'
+import { BLANK, EMPTY_RUNG, EMPTY_TARGET, MAX_RUNGS, MAX_TARGETS, addTarget, asRange, bodyOf, boxName, boxValue, dropTarget, entryOf, formLines, formWords, fromSaved, isBlank, isForm, ladderGap, multipleOf, nudge, num, setBox, sized as sizedTo, sizeStr, stopAt, str, targetAt, wrongWay, type Box, type Form, type RangeF, type RungF } from '../../../lib/ticket'
+import { PriceInput } from '../PriceInput'
 import type { Hands } from '../charts/PlanLines'
 import type { AcctId, DeskState, GateResponse, PlanChecks, PlanMath, Side } from '../../../lib/types'
 import { crossing } from '../../../lib/slippage'
@@ -23,6 +24,7 @@ import { useVisiblePoll } from '../../../lib/hooks'
 import { useProposals } from '../../../lib/proposals'
 import { TYPE_INFO, orderBody, sendAccounts, startAlgo, whyNotSend } from '../../../lib/send'
 import { Advanced, AlsoOn, RightAway, type Other } from './TicketParts'
+import { TrailHere } from '../trade/Manage'
 import { ThesisFitLine } from '../research/ThesisFitLine'
 import { PlanResearchView } from '../research/PlanResearchView'
 import { planMath, stopValid } from '../../../../../src/journal/plan-math.ts'
@@ -57,6 +59,8 @@ export function withShares(server: PlanMath, local?: PlanMath | null): PlanMath 
 }
 
 const LIMIT = { today: 'today’s room', floor: 'the floor', liquidation: 'liquidation' }
+/** The price where the account runs into its limit, by which one comes first. */
+const HITS = { today: 'Hits today’s limit at', floor: 'Hits the floor at', liquidation: 'Liquidated at about' }
 
 const share = (x: number | null) => (x == null ? '—' : x === Infinity ? 'all of it' : `${fmt(x, 0)}%`)
 
@@ -107,6 +111,12 @@ const draftOf = (coin: string): Form | null => {
   return d ? fromSaved(d) : null
 }
 
+/** The draft kept for a coin in a few words, for when the ticket itself can't be shown. */
+export function draftWords(coin: string): string | null {
+  const f = draftOf(coin)
+  return f && formWords(f, tickerOf(coin))
+}
+
 /** "0.004 to 0.012 BTC, average entry 63,424": what a ladder said by its ends comes to. */
 function rangeText(ladder: RungF[], coin: string): string | null {
   const sizes = ladder.map((r) => num(r.size) ?? 0)
@@ -118,17 +128,17 @@ function rangeText(ladder: RungF[], coin: string): string | null {
 }
 
 /** The ladder by its two ends, how many orders, and how much bigger the last one is than the first. */
-function RangeFields({ range: r, set, boxed, first, mark, text }: { range: RangeF; set: (p: Partial<RangeF>) => void; boxed: (box: Box) => object; first: Ref<HTMLInputElement>; mark: number | null; text: string | null }) {
+function RangeFields({ range: r, set, boxed, first, text }: { range: RangeF; set: (p: Partial<RangeF>) => void; boxed: (box: Box) => object; first: Ref<HTMLInputElement>; text: string | null }) {
   return (
     <>
       <div className="two">
         <label className="field-in">
           <span>Start</span>
-          <input ref={first} value={r.first} {...boxed('first')} onChange={(e) => set({ first: e.target.value })} placeholder={mark ? px(mark) : ''} />
+          <PriceInput ref={first} value={r.first} {...boxed('first')} onChange={(e) => set({ first: e.target.value })} placeholder="Required" />
         </label>
         <label className="field-in">
           <span>End</span>
-          <input value={r.last} {...boxed('last')} onChange={(e) => set({ last: e.target.value })} placeholder="Required" />
+          <PriceInput value={r.last} {...boxed('last')} onChange={(e) => set({ last: e.target.value })} placeholder="Required" />
         </label>
         <label className="field-in">
           <span>Orders</span>
@@ -523,6 +533,9 @@ export function PlanForm({
   // Where it goes: an account that may send gets an order for his OK, any other keeps the plan as before.
   const types = account === 'propr' ? (listed.data ?? []) : []
   const more = types.filter((t) => t.id !== 'limit' && t.id !== 'ladder')
+  // A trailing stop is for an open position, so it is never part of the draft.
+  const [trailing, setTrailing] = useState(false)
+  const trail = trailing && more.some((t) => t.id === 'trail')
   const advanced = f.type && more.length ? f.type : null
   const type = advanced ?? (f.ladder.length > 1 ? 'ladder' : 'limit')
   const homes = types.length ? sendAccounts(state, proposals.data?.modes) : []
@@ -679,16 +692,20 @@ export function PlanForm({
   const ladder = f.ladder.length > 1
   /** Another type from the list, one price and its own boxes. */
   const toType = (id: string) => {
+    setTrailing(id === 'trail')
+    if (id === 'trail' || id === f.type) return
     // One that starts now is worked out from the price now.
     const one = (TYPE_INFO[id]?.entry !== 'At about' && f.ladder[0]!.price) || (mark != null ? String(mark) : '')
     change({ ...f, type: id, algo: { ...startAlgo(id), ...(f.algo?.limit ? { limit: f.algo.limit } : {}) }, range: null, ladder: [{ price: one, size: f.risk === null ? sizeStr(m?.totalSize ?? 0) : '' }] })
   }
   const toLimit = () => {
+    setTrailing(false)
     if (!ladder) return f.type && update({ type: undefined })
     away.current = f.range ?? null
     update({ type: undefined, range: null, ladder: [{ price: f.ladder[0]!.price, size: f.risk === null ? sizeStr(m?.totalSize ?? 0) : '' }] })
   }
   const toLadder = () => {
+    setTrailing(false)
     if (ladder) return
     const next = asRange({ ...f, type: undefined })
     change({ ...next, range: { ...next.range!, ...(away.current ? { last: away.current.last, count: away.current.count, weight: away.current.weight } : {}) } })
@@ -723,7 +740,7 @@ export function PlanForm({
           ...(gain != null ? [[f.targets.length > 1 ? 'At the targets' : 'At the target', usdSigned(gain), 'text-green-text'] as [string, string, string]] : []),
           ['Reward to risk', m?.rrFull == null ? 'No target' : fmt(m.rrFull, 1)],
           ...(ladder ? [['Average entry', px(m?.avgEntry)] as [string, string]] : []),
-          ...(checks?.limit && !checking ? [[`Limit price, ${LIMIT[checks.limit.by]}`, px(checks.limit.price), past ? 'text-red-text' : undefined] as [string, string, string?]] : []),
+          ...(checks?.limit && !checking ? [[HITS[checks.limit.by], px(checks.limit.price), past ? 'text-red-text' : undefined] as [string, string, string?]] : []),
           ...(checks?.fees && !checking ? [[`Fees, in and out at ${fmt(checks.fees.pct, 3)}%`, `$${checks.fees.entryUsd.toFixed(2)} + $${checks.fees.exitUsd.toFixed(2)}`] as [string, string]] : []),
           ['Left today after it', !line0.known ? '—' : usd(line0.leftToday - loss)],
           ['Above the floor after it', !line0.known ? '—' : usd(line0.aboveFloor - loss)],
@@ -732,14 +749,14 @@ export function PlanForm({
   return (
     <Panel className="trade-ticket" open={open} label="Ticket">
       <div className="tabs">
-        <button type="button" aria-pressed={!ladder && !advanced} onClick={toLimit}>
+        <button type="button" aria-pressed={!ladder && !advanced && !trail} onClick={toLimit}>
           Limit
         </button>
-        <button type="button" aria-pressed={ladder} onClick={toLadder}>
+        <button type="button" aria-pressed={ladder && !trail} onClick={toLadder}>
           Ladder
         </button>
         {more.length > 0 && (
-          <button type="button" aria-pressed={!!advanced} onClick={() => !advanced && toType(more.find((t) => t.available)?.id ?? more[0]!.id)}>
+          <button type="button" aria-pressed={!!advanced || trail} onClick={() => !advanced && !trail && toType(more.find((t) => t.available)?.id ?? more[0]!.id)}>
             Advanced
           </button>
         )}
@@ -749,7 +766,15 @@ export function PlanForm({
           </button>
         </span>
       </div>
-      <PanelBody className="tk overflow-y-auto">
+      {trail && (
+        <PanelBody className="tk overflow-y-auto">
+          <div className="tk-part">
+            <Advanced types={more} type="trail" algo={{}} pick={toType} set={() => {}} />
+            <TrailHere state={state} coin={coin} market={market} />
+          </div>
+        </PanelBody>
+      )}
+      <PanelBody className={`tk overflow-y-auto ${trail ? 'tk--away' : ''}`}>
         <div className="tk-part">
         <div role="group" aria-label="Side" className="sides">
           <button type="button" data-tone="green" aria-pressed={f.side === 'long'} onClick={() => update({ side: 'long' })}>
@@ -762,13 +787,13 @@ export function PlanForm({
 
         {advanced && <Advanced types={more} type={advanced} algo={f.algo ?? {}} pick={toType} set={(algo) => setF({ ...f, algo })} />}
         {f.range ? (
-          <RangeFields range={f.range} set={setRange} boxed={boxed} first={entryRef} mark={mark} text={rangeText(f.ladder, coin)} />
+          <RangeFields range={f.range} set={setRange} boxed={boxed} first={entryRef} text={rangeText(f.ladder, coin)} />
         ) : (
           f.ladder.map((r, i) => {
             const price = (
               <label key={i} className="field-in">
                 <span>{advanced ? TYPE_INFO[advanced]?.entry ?? 'Entry' : `Entry${ladder ? ` ${i + 1}` : ''}`}</span>
-                <input ref={i === 0 ? entryRef : undefined} value={r.price} {...boxed(`entry${i}`)} onChange={(e) => setPrice(`entry${i}`, e.target.value)} placeholder={mark ? px(mark) : ''} />
+                <PriceInput ref={i === 0 ? entryRef : undefined} value={r.price} {...boxed(`entry${i}`)} onChange={(e) => setPrice(`entry${i}`, e.target.value)} placeholder="Required" />
                 {!ladder && mark != null && (
                   <button type="button" className="field-btn" onClick={() => setPrice('entry0', String(mark))} title="Use the price now">
                     Last
@@ -797,7 +822,7 @@ export function PlanForm({
         <div className="pair">
           <label className="field-in">
             <span>Stop</span>
-            <input ref={stopRef} value={f.stop} {...boxed('stop')} onChange={(e) => setPrice('stop', e.target.value)} placeholder="Required" />
+            <PriceInput ref={stopRef} value={f.stop} {...boxed('stop')} onChange={(e) => setPrice('stop', e.target.value)} placeholder="Required" />
           </label>
           <Twin label="Stop, percent from the entry" unit="%" value={stopAway} disabled={!entry} onType={(n) => entry && n > 0 && n < 100 && setPrice('stop', stopAt(f.side, entry, n))} />
         </div>
@@ -808,7 +833,7 @@ export function PlanForm({
             <div key={i} className={several ? 'pair pair--share' : 'pair'}>
               <label className="field-in">
                 <span>{name}</span>
-                <input value={t.price} {...boxed(`target${i}`)} onChange={(e) => setPrice(`target${i}`, e.target.value)} placeholder="Optional" />
+                <PriceInput value={t.price} {...boxed(`target${i}`)} onChange={(e) => setPrice(`target${i}`, e.target.value)} placeholder="Optional" />
               </label>
               <Twin label={`${name}, times the risk`} unit="R" value={r == null ? '' : String(Number(r.toFixed(several ? 1 : 2)))} disabled={multipleOf(f.side, entry, stop, entry) == null} onType={(n) => entry && stop && n > 0 && setPrice(`target${i}`, targetAt(f.side, entry, stop, n))} />
               {several && (
@@ -901,9 +926,16 @@ export function PlanForm({
             </select>
           </label>
         )}
-        <button type="button" className={`go ${f.side === 'short' ? 'go--short' : ''}`} disabled={busy || !!wrong || !!gap || (hasRung && hasStop && !(also.length ? canPlaceAny : canPlace))} onClick={go}>
+        <div className="tk-go">
+        {line0.old && <p className="note note--warn">{accountName(state, account)} was last read {ago(line0.old)}, so the size and what is left are from then.</p>}
+        <div className="tk-send">
+        {loss != null && <span className="tk-loss tabular">
+          <b className="text-red-text">{usdSigned(-loss)}</b> at the stop
+        </span>}
+        <button type="button" className={`go ${f.side === 'short' ? 'go--short' : ''}`} data-waits={!busy && !(hasRung && hasStop) || undefined} disabled={busy || !!wrong || !!gap || (hasRung && hasStop && !(also.length ? canPlaceAny : canPlace))} onClick={go}>
           {busy && doing === 'place' ? (sends ? 'Asking…' : 'Saving…') : checking && hasRung && hasStop ? 'Checking…' : also.length ? (sends ? `Send ${word} here, save it on ${also.length === 1 ? accountName(state, also[0]!) : `${also.length} more`}` : `Save ${word} plan on ${Number(canPlace) + alsoReady.length || also.length + 1} ${Number(canPlace) + alsoReady.length === 1 ? 'account' : 'accounts'}`) : !sends ? `Save ${word} plan` : home.mode === 'dry' ? `Write down ${word} ${more.find((t) => t.id === advanced)?.label ?? 'order'}` : `Send ${word} for approval`}
         </button>
+        </div>
         <div role="status" aria-live="polite" className="contents">
           {wrong && <p className="note note--warn">{wrong}</p>}
           {!wrong && gap && <p className="note note--warn">{gap}</p>}
@@ -926,6 +958,7 @@ export function PlanForm({
             </ul>
           )}
           {press.state.message && <p className={`note ${press.state.phase === 'failed' ? 'note--failed' : ''}`}>{press.state.message}</p>}
+        </div>
         </div>
 
         {results.length > 0 && (
@@ -1015,7 +1048,10 @@ export function PlanForm({
         <div className="tk-part">
         <div className="kv">
           <div>
-            <span className="text-text-secondary">{accountName(state, account)}</span>
+            <span className="text-text-secondary">
+              {accountName(state, account)}
+              {line0.old && `, read ${ago(line0.old)}`}
+            </span>
             <b className="font-semibold">{usd(line0.balance)}</b>
           </div>
         </div>

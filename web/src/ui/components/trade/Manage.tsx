@@ -3,13 +3,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { ago, fmt, px } from '../../../lib/num'
 import { useVisiblePoll } from '../../../lib/hooks'
-import { askedText, ordersApi, widens, type Exits, type ExitsPreview } from '../../../lib/orders'
+import { askedText, fixedFirst, heldAt, ordersApi, widens, type Exits, type ExitsPreview, type Trail, type TrailPreview } from '../../../lib/orders'
+import { oldRead } from '../../../lib/accountLine'
+import type { OrderType } from '../../../lib/send'
 import { useBook } from '../../../lib/depth'
 import { useProposals } from '../../../lib/proposals'
 import { errText, type AccountMode } from '../../../lib/api'
 import { take } from '../../../lib/slippage'
 import { nudge, num } from '../../../lib/ticket'
-import type { Side } from '../../../lib/types'
+import type { DeskState, Side } from '../../../lib/types'
 import { Button, PressButton } from '..'
 import { Sheet } from '../Sheet'
 
@@ -35,15 +37,15 @@ function Where({ mode, first = '\u00a0' }: { mode: AccountMode | undefined; /** 
   return <p className="note m-0">{mode === 'dry' ? 'Test account: this is written down and nothing is sent.' : mode === 'approve' ? 'This account can’t close or move a stop from here yet. It is written down and nothing is sent: do it at the exchange.' : 'It waits for your OK first. Nothing is sent before you approve it.'}</p>
 }
 
-/** Close, Move stop or Move target. Its panel stands over the page beside the button, since the table it is in is only a
+/** Close, Move stop, Move target or Trail stop. Its panel stands over the page beside the button, since the table it is in is only a
  * few rows high on a laptop. */
-export function ManageButton({ p, what }: { p: HeldPosition; what: 'close' | 'stop' | 'target' }) {
+export function ManageButton({ p, what }: { p: HeldPosition; what: 'close' | 'stop' | 'target' | 'trail' }) {
   const [open, setOpen] = useState(false)
   const [moved, setMoved] = useState<Moved>({})
   const button = useRef<HTMLButtonElement>(null)
   const close = () => setOpen(false)
-  const name = what === 'close' ? 'Close' : `Move ${what}`
-  const whole = what === 'close' ? `Close the ${p.coin} ${p.side}` : `Move the ${p.coin} ${p.side}’s ${what}`
+  const name = what === 'close' ? 'Close' : what === 'trail' ? 'Trail stop' : `Move ${what}`
+  const whole = what === 'close' ? `Close the ${p.coin} ${p.side}` : what === 'trail' ? `Trail a stop behind the ${p.coin} ${p.side}` : `Move the ${p.coin} ${p.side}’s ${what}`
   // The row under it opens and closes on a press: one in here isn't for the row.
   return (
     <span onClick={(e) => e.stopPropagation()}>
@@ -53,11 +55,120 @@ export function ManageButton({ p, what }: { p: HeldPosition; what: 'close' | 'st
       <Sheet open={open} onClose={close} anchor={button} label={whole} width={440}>
         <div className="manage-sheet">
           <h2 className="panel-title">{whole}</h2>
-          {what === 'close' ? <ClosePanel p={p} onClose={close} /> : <MovePanel p={p} value={moved} onChange={setMoved} only={what} onClose={close} />}
+          {what === 'close' ? <ClosePanel p={p} onClose={close} /> : what === 'trail' ? <TrailPanel p={p} onClose={close} /> : <MovePanel p={p} value={moved} onChange={setMoved} only={what} onClose={close} />}
         </div>
       </Sheet>
     </span>
   )
+}
+
+/** The server's word on trailing stops; undefined from a server that doesn't know them yet. */
+export const useTrailType = (): OrderType | undefined => useVisiblePoll(() => ordersApi.types().then((r) => r.types), 300_000).data?.find((t) => t.id === 'trail')
+
+const TRAIL_OFF = 'Can’t be used yet. The server would have to watch the price for this, and its order loop is off. A fixed stop works without it.'
+
+/** A stop that follows the best price from when it starts. The server watches the price, so nothing of it rests at the
+ * exchange and the fixed stop there stays. */
+export function TrailPanel({ p, onClose }: { p: HeldPosition; onClose?: () => void }) {
+  const { refetch } = useProposals()
+  const type = useTrailType()
+  const [text, setText] = useState('')
+  const [unit, setUnit] = useState<'percent' | 'usd'>('percent')
+  const n = num(text)
+  const key = n != null && n > 0 ? JSON.stringify({ [unit]: n }) : ''
+  const [seen, setSeen] = useState<{ key: string; view: TrailPreview | null; error: string | null } | null>(null)
+  const seq = useRef(0)
+  useEffect(() => {
+    const k = ++seq.current
+    if (!key) return
+    const t = setTimeout(async () => {
+      const [view, error] = await ordersApi.trailPreview(p.id, p.account, JSON.parse(key) as Trail).then((v) => [v, null] as const, (e: unknown) => [null, errText(e)] as const)
+      if (k === seq.current) setSeen({ key, view, error })
+    }, 300)
+    return () => clearTimeout(t)
+  }, [key, p.id, p.account])
+  const now = key && seen?.key === key ? seen : null
+  const v = now?.view
+  const blocked = type && !type.available ? TRAIL_OFF : v?.blocked
+  const facts: [string, string, string?][] = [
+    ['Price now', px(v?.price)],
+    ['It would start at', px(v?.trail.price)],
+    ['Result there, after fees', signed(v?.trail.result), tone(v?.trail.result)],
+    ['Fixed stop, stays', p.stop == null ? 'None' : px(p.stop), p.stop == null ? 'text-red-text' : undefined],
+  ]
+  return (
+    <div role="group" aria-label={`Trailing stop for the ${p.coin} ${p.side}`} className="manage">
+      <p className="m-0 text-text-secondary">It follows the best price at the distance you set and never moves back. When the price turns back that far, the whole position closes at market.</p>
+      <div className="pair pair--even">
+        <label className="field-in">
+          <span>Distance</span>
+          <input value={text} onChange={(e) => setText(e.target.value)} inputMode="decimal" autoComplete="off" placeholder="Required" />
+        </label>
+        <label className="field-in">
+          <span>In</span>
+          <select value={unit} onChange={(e) => setUnit(e.target.value as 'percent' | 'usd')}>
+            <option value="percent">Percent</option>
+            <option value="usd">Dollars</option>
+          </select>
+        </label>
+      </div>
+      <dl className="kv">
+        {facts.map(([k, x, t]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd className={t}>{x}</dd>
+          </div>
+        ))}
+      </dl>
+      {v && fixedFirst(p.side, v.stop, v.trail.price) && <p className="note m-0">Your fixed stop at {px(v.stop)} is closer, so it comes first until the price has moved your way.</p>}
+      {now?.error && <p role="alert" className="note note--warn m-0">{now.error}</p>}
+      {blocked ? <p className="note note--warn m-0">{blocked}</p> : <Where mode={v?.mode} first="Type a distance to see where it would start." />}
+      <div className="flex flex-wrap items-center gap-2">
+        <PressButton
+          key={key}
+          tier="primary"
+          waiting="Asking…"
+          failed="Not asked for"
+          recheck={refetch}
+          disabled={!v || !!blocked}
+          onPress={async (request) => {
+            const r = await ordersApi.trail(p.id, p.account, JSON.parse(key) as Trail, request)
+            refetch()
+            return askedText(r)
+          }}
+        >
+          Trail the stop
+        </PressButton>
+        {onClose && <Button onClick={onClose}>Not now</Button>}
+      </div>
+    </div>
+  )
+}
+
+/** The same in the ticket: it is for a position that is open in this coin. */
+export function TrailHere({ state, coin, market }: { state: DeskState; coin: string; market: string }) {
+  const type = useTrailType()
+  let unread = false
+  const list = state.rows.flatMap((r) => {
+    const at = r.pair === coin ? heldAt(r, state) : null
+    const old = !!at && !!oldRead(state, r.account, Date.now(), r.propr_account)
+    unread ||= old
+    const on = old ? null : at
+    return on ? [{ ...on, coin: r.pair, market, side: r.side, stop: r.stop, target: r.target }] : []
+  })
+  if (!list.length)
+    return (
+      <>
+        <p className="m-0 text-text-secondary">{unread ? `The account with your ${coin} position hasn’t been read lately, so nobody knows if it is still open.` : `A trailing stop goes on a position that is open, and there is none in ${coin} here. Open one with its fixed stop first.`}</p>
+        {type && !type.available && <p className="note note--warn m-0">{TRAIL_OFF}</p>}
+      </>
+    )
+  return list.map((p) => (
+    <div key={p.id} className="grid gap-2">
+      <h3 className="m-0 font-semibold">For the open {p.coin} {p.side}</h3>
+      <TrailPanel p={p} />
+    </div>
+  ))
 }
 
 const SHARES = [25, 50, 75, 100] as const

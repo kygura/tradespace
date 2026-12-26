@@ -120,3 +120,6 @@ export function dayText(iso: string | null | undefined, now = Date.now()): strin
 
 /** Written levels with their thousands apart: "~66560" is "~66,560". Four digits stay as they are, so a year isn't touched. */
 export const spaced = (text: string) => text.replace(/(?<![\d.,])\d{5,}(?!,?\d)/g, (n) => Number(n).toLocaleString('en-US'))
+
+/** A typed price with its thousands apart: "63981" is "63,981". Anything that isn't a plain number stays as it was typed. */
+export const grouped = (typed: string) => (/^\d{4,}(\.\d*)?$/.test(typed) ? typed.replace(/^\d+/, (n) => Number(n).toLocaleString('en-US')) : typed)

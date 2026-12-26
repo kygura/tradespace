@@ -10,7 +10,7 @@ import { Button } from './Button'
 import { FoldPanel } from './Panel'
 
 /** Both, read and saved with the rest of the desk. */
-export function DeskSettingsPanels() {
+export function DeskSettingsPanels({ open = true }: { /** The account modes start open. */ open?: boolean }) {
   const { today, loadToday, setTodaySettings } = useDesk()
   const proposals = useProposals()
   useEffect(() => {
@@ -18,7 +18,7 @@ export function DeskSettingsPanels() {
   }, [loadToday])
   return (
     <>
-      {proposals.data && <AccountModes modes={proposals.data.modes} onChanged={proposals.refetch} />}
+      {proposals.data && <AccountModes key={String(open)} open={open} modes={proposals.data.modes} onChanged={proposals.refetch} />}
       <AutoSettings
         doc={today?.settings ?? null}
         onSaved={(s) => {
@@ -34,7 +34,7 @@ const MODE_LABEL: Record<AccountMode, string> = { dry: 'Dry run', approve: 'Ask 
 
 /** One select per desk account: dry run (nothing sent), ask me first (queued on Today), automatic (sent). Automatic is the
  * owner's signed-in session only; the server refuses it otherwise. */
-function AccountModes({ modes, onChanged }: { modes: Record<string, AccountMode>; onChanged: () => void }) {
+function AccountModes({ open, modes, onChanged }: { open: boolean; modes: Record<string, AccountMode>; onChanged: () => void }) {
   const accounts = useVisiblePoll(() => proprApi.accounts().then((r) => r.accounts), 300_000)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -52,7 +52,7 @@ function AccountModes({ modes, onChanged }: { modes: Record<string, AccountMode>
   }
   const rows = accounts.data ?? []
   return (
-    <FoldPanel title="Account modes" defaultOpen>
+    <FoldPanel title="Account modes" defaultOpen={open}>
       <div className="p-[var(--panel-pad)] flex flex-col gap-3">
         <p className="m-0 text-sm text-text-muted max-w-[90ch]">
           Each account has its own mode. Dry run sends nothing (the default). Ask me first queues each order on Today under Waiting for your OK. Automatic sends it; only your signed-in session can switch an account to it, and orders still need live trading to be switched on for the desk.

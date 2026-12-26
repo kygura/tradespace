@@ -72,7 +72,7 @@ export function PerpHeader({ coin, market, account, now, children }: { coin: str
           </Stat>
           <Stat label={<>Funding<span className="max-lg:hidden"> in {fundingIn(now)} min</span></>} tone={market ? sign(market.funding) : undefined}>
             {market ? pct(fundingAprPct(market.funding), 1) : '—'}
-            <span className="max-lg:hidden"> a year</span>
+            {market && <span className="max-lg:hidden"> a year</span>}
           </Stat>
         </dl>
         <span className="stats-help">

@@ -5,7 +5,9 @@
   "installCommand": "bun install",
   "buildCommand": "bun run build:web",
   "outputDirectory": "vercel-static",
-  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ':(exclude)signals' ':(exclude)radar'",
+  "git": {
+    "deploymentEnabled": false
+  },
   "regions": [
     "fra1"
   ],

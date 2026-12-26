@@ -1,6 +1,6 @@
 // The made-up desk. Every name, price, balance and trade here is invented. Typed against the server's own shapes, so a
 // change there fails the typecheck here; the journal's figures come from its real engine.
-import type { ClosePreview, ExitsPreview, RunningView } from '../src/lib/orders'
+import type { ClosePreview, ExitsPreview, RunningView, TrailPreview } from '../src/lib/orders'
 import { calibrationReport } from '../../src/verdicts/calibration.ts'
 import { computeRows, computeStats, type Trade } from '../../src/journal/engine.ts'
 import type { BriefingFeed } from '../src/lib/coming'
@@ -276,6 +276,10 @@ const exitsPreview = (x: { stop?: number; take_profit?: number }): ExitsPreview 
   status: 'preview', coin: 'BTC', side: 'long', size: HELD.size, mode: 'auto',
   ...(x.stop ? { stop: { was: HELD.stop, ...atPrice(x.stop, HELD.size) } } : {}), ...(x.take_profit ? { take_profit: { was: HELD.target, ...atPrice(x.take_profit, HELD.size) } } : {}),
 })
+const trailPreview = (x: { percent?: number; usd?: number }): TrailPreview & { status: string } => {
+  const now = MARK.BTC!
+  return { status: 'preview', coin: 'BTC', side: 'long', size: HELD.size, mode: 'auto', price: now, stop: HELD.stop, trail: atPrice(x.percent != null ? now * (1 - x.percent / 100) : now - (x.usd ?? 0), HELD.size) }
+}
 const running = (empty: boolean): RunningView => ({
   on: true, unread: [], positions: [],
   algos: empty ? [] : [{ id: id('algo-1'), account: ONE, symbol: 'ETH', side: 'long', type: 'twap', reduce_only: false, status: 'running', note: null, quantity: 1.2, filled: 0.45, filled_pct: 37.5, average_price: at('ETH', -0.2), limit: at('ETH', 0.5), stop: at('ETH', -3), targets: [at('ETH', 4)], words: 'equal parts over 2 hours, never over the worst price', next_at: ahead(7 * 60_000), ends_at: ahead(75 * 60_000) }],
@@ -519,9 +523,10 @@ function route(url: URL, empty: boolean, body: unknown, old = false): unknown {
     case '/api/calibration': return empty ? calibrationReport([], { noP: 0, open: 0, none: 0, ungraded: 0 }, NOW) : calibration()
     case '/api/propr/proposals': return { modes: { [ONE]: empty ? 'dry' : 'approve', [id('Two')]: 'dry' }, items: empty ? [] : proposals() }
     case '/api/orders/running': return running(empty)
-    case '/api/orders/types': return { types: ['Limit', 'Ladder', 'Market', 'Stop entry', 'TWAP', 'VWAP', 'POV', 'Chase', 'Iceberg', 'Swarm'].map((label, i) => ({ id: label === 'Stop entry' ? 'stop' : label.toLowerCase(), label, available: i < 3 || !old, ...(i > 2 && old ? { why: 'Not switched on yet' } : {}) })) }
+    case '/api/orders/types': return { types: ['Limit', 'Ladder', 'Market', 'Stop entry', 'TWAP', 'VWAP', 'POV', 'Chase', 'Iceberg', 'Swarm', 'Trailing stop'].map((label, i) => ({ id: label === 'Trailing stop' ? 'trail' : label === 'Stop entry' ? 'stop' : label.toLowerCase(), label, available: i < 3 || !old, ...(i > 2 && old ? { why: 'Not switched on yet' } : {}) })) }
     case `/api/positions/${encodeURIComponent(id('position-btc'))}/close`: return closePreview(body as { share?: number })
     case `/api/positions/${encodeURIComponent(id('position-btc'))}/exits`: return exitsPreview(body as { stop?: number; take_profit?: number })
+    case `/api/positions/${encodeURIComponent(id('position-btc'))}/trail`: return trailPreview(body as { percent?: number; usd?: number })
     case '/api/public/briefing': return publicNews(empty)
     case '/api/public/accounts': return { accounts: empty ? [] : [{ id: ONE, label: 'Demo One', platform: 'propr' }, { id: id('Two'), label: 'Demo Two', platform: 'breakout' }] }
     case '/api/routine': return { enabled: true }

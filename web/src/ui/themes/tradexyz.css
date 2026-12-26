@@ -129,9 +129,3 @@
   --menu-size: var(--text-sm);
   --book-font: 'IBM Plex Sans', 'Inter', system-ui, sans-serif;
 }
-@media (min-width: 1360px) {
-  :root[data-theme='tradexyz'] {
-    --menu-prices: flex;
-    --foot-prices: none;
-  }
-}

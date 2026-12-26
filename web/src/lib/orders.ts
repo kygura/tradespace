@@ -31,6 +31,19 @@ export interface ExitsPreview {
   stop?: ResultAt & { was: number | null }
   take_profit?: ResultAt & { was: number | null }
 }
+/** A trailing stop as it would stand if it started now. */
+export interface TrailPreview {
+  coin: string
+  side: Side
+  size: number
+  mode: AccountMode
+  price: number
+  /** The fixed stop at the exchange, which stays. */
+  stop: number | null
+  trail: ResultAt
+  blocked?: string
+}
+export type Trail = { percent: number } | { usd: number }
 /** What came of a press. */
 export interface Asked {
   status: 'proposed' | 'recorded'
@@ -71,6 +84,9 @@ export interface RunningOrder {
   stop?: number
   targets?: number[]
   words?: string | null
+  /** A trailing stop: how far behind, and where it stands now. */
+  trail?: { pct?: number; usd?: number }
+  triggers_at?: number
   next_at?: string | null
   ends_at?: string | null
   ended_at?: string
@@ -97,6 +113,8 @@ export const ordersApi = {
   close: (id: string, account: string, share: number, request: string) => api<Asked>(at('positions', id, 'close'), { body: { account, share, request_id: request } }),
   exitsPreview: (id: string, account: string, x: Exits) => api<ExitsPreview>(at('positions', id, 'exits', true), { body: { account, ...x } }),
   exits: (id: string, account: string, x: Exits, request: string) => api<Asked>(at('positions', id, 'exits'), { body: { account, ...x, request_id: request } }),
+  trailPreview: (id: string, account: string, x: Trail) => api<TrailPreview>(at('positions', id, 'trail', true), { body: { account, ...x } }),
+  trail: (id: string, account: string, x: Trail, request: string) => api<Asked>(at('positions', id, 'trail'), { body: { account, ...x, request_id: request } }),
   cancel: (id: string, account: string, request: string) => api<Asked>(at('orders', id, 'cancel'), { body: { account, request_id: request } }),
   steer: (id: string, act: 'pause' | 'resume' | 'stop', request: string) => api<{ status: string } & Partial<Omit<Asked, 'status'>>>(at('orders/running', id, act), { body: { request_id: request } }),
 }
@@ -126,6 +144,9 @@ export const orderWord = (type: string) => (type.startsWith('stop') ? 'Stop' : t
 const ALGO: Record<string, string> = { twap: 'TWAP', vwap: 'VWAP', pov: 'POV', chase: 'Chase', iceberg: 'Iceberg', swarm: 'Swarm', market: 'Market', limit: 'Limit', ladder: 'Ladder' }
 export const algoWord = (type: string) => ALGO[type] ?? type.replace(/_/g, ' ')
 
+/** Which stop the price would meet first as it turns back: the trailing one, or the fixed one at the exchange. */
+export const fixedFirst = (side: Side, fixed: number | null, trail: number) => fixed != null && (side === 'long' ? fixed >= trail : fixed <= trail)
+
 /** What a running order is doing now, from its state and what it was asked to do. */
 export function algoState(a: Pick<RunningOrder, 'status' | 'asked_to' | 'next_at' | 'filled'>, on: boolean, clock: (iso: string) => string): string {
   if (a.asked_to === 'cancel') return 'Stopping'
@@ -134,4 +155,11 @@ export function algoState(a: Pick<RunningOrder, 'status' | 'asked_to' | 'next_at
   if (!on) return 'Waiting for the server’s order loop'
   if (a.next_at) return `Next part at ${clock(a.next_at)}`
   return a.filled > 0 ? 'Running' : 'Waiting for its first part'
+}
+
+/** The one stop a position has: the server refuses to cancel it. A stop whose entry still rests guards nothing yet. */
+export function isOnlyStop(o: RestingOrder, all: readonly RestingOrder[]): boolean {
+  const stop = (x: RestingOrder) => x.reduce_only && x.type.startsWith('stop')
+  const beside = all.filter((x) => x.order_id !== o.order_id && x.account === o.account && x.symbol === o.symbol && x.position_side === o.position_side)
+  return stop(o) && !beside.some(stop) && !beside.some((x) => !x.reduce_only && !!o.group_id && x.group_id === o.group_id)
 }

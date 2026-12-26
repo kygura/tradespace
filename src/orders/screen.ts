@@ -8,7 +8,7 @@
 //              proposal too; the account's mode never sends anything from here.
 // A proposal goes out through the existing Approve press alone: an entry through src/engine/approve.ts, a change through
 // approveChange below, which runs the live call then, under the account's lock and its mode at that moment.
-import { inWords, listAlgos, placeAlgo, setExits, steerAlgo } from "../algo/api.ts";
+import { inWords, listAlgos, placeAlgo, setExits, steerAlgo, trailingStop } from "../algo/api.ts";
 import { activeAlgos, runnerAlive, wish } from "../algo/store.ts";
 import { once, overRate } from "../agent/limits.ts";
 import type { Tool } from "../agent/tools.ts";
@@ -35,10 +35,12 @@ const TYPES = [
   { id: "stop", label: "Stop entry", algo: true }, { id: "twap", label: "TWAP", algo: true }, { id: "vwap", label: "VWAP", algo: true }, { id: "pov", label: "POV", algo: true },
   { id: "chase", label: "Chase", algo: true }, { id: "iceberg", label: "Iceberg", algo: true }, { id: "swarm", label: "Swarm", algo: true },
 ] as const;
+/** Listed with them, but it follows a position that is open: POST /api/positions/<id>/trail. */
+const TRAIL = { id: "trail", label: "Trailing stop", algo: true } as const;
 
 export async function orderTypes(ctx: TradeCtx) {
   const on = await runnerAlive(ctx);
-  return { types: TYPES.map((t) => ({ id: t.id, label: t.label, available: !("algo" in t) || on, ...("algo" in t && !on ? { why: OFF } : {}) })) };
+  return { types: [...TYPES, TRAIL].map((t) => ({ id: t.id, label: t.label, available: !("algo" in t) || on, ...("algo" in t && !on ? { why: OFF } : {}) })) };
 }
 
 /** The one desk account a press is for: its desk id, or its full Propr id. */
@@ -169,6 +171,26 @@ export async function exitsFromScreen(ctx: TradeCtx, id: string, raw: Raw, previ
   return { ...(await ask(ctx, { accountId, coin: p.symbol, side: p.side, change: { kind: "exits", positionId: id, ...(stop != null ? { stop } : {}), ...(takeProfit != null ? { takeProfit } : {}) }, text: `Move the ${p.symbol} ${p.side}'s ${words}` })), preview: view };
 }
 
+/** A stop that follows the best price from now on. The server watches it, so without its loop there is none to set, on any
+ * account. The stops at the exchange stay where they are. */
+export async function trailFromScreen(ctx: TradeCtx, id: string, raw: Raw, preview: boolean) {
+  const accountId = accountOf(raw);
+  const p = await heldOf(ctx, accountId, id);
+  const [percent, away] = [raw.percent, raw.usd].map((v) => (none(v) ? undefined : Number(v)));
+  // The dry call is the whole check: one distance, within its bounds.
+  const r = (await trailingStop(ctx, { symbol: p.symbol, side: p.side, account: accountId, trail_percent: percent, trail_usd: away, dry_run: true })) as { algo: { triggers_at: number; best_price: number } };
+  const at = r.algo.triggers_at;
+  if (!(at > 0)) throw new InputError("That is further away than the price itself.");
+  const mode = await modeNow(ctx, accountId);
+  const [on, there] = [await runnerAlive(ctx), (await activeAlgos(ctx.kv)).some((a) => a.accountId === accountId && a.coin === p.symbol && a.spec.trail && a.want !== "cancel")];
+  const blocked = !on ? "A trailing stop can't be used yet: the server's order loop, which would watch the price, is off." : there ? `A trailing stop already follows ${p.symbol} on this account. Stop it under Running first.` : null;
+  const view = { status: "preview", coin: p.symbol, side: p.side, size: p.qty, mode, price: r.algo.best_price, stop: p.stop, trail: resultAt(p, p.qty, at, accountId), ...(blocked ? { blocked } : {}) };
+  if (preview) return view;
+  if (blocked) throw new Refused(blocked);
+  const text = `Trail the ${p.symbol} ${p.side} by ${percent != null ? `${percent}%` : `$${away}`} and close all of it at market when the price turns back that far`;
+  return { ...(await ask(ctx, { accountId, coin: p.symbol, side: p.side, change: { kind: "trail", positionId: id, ...(percent != null ? { percent } : { usd: away }) }, text })), preview: view };
+}
+
 export async function cancelFromScreen(ctx: TradeCtx, id: string, raw: Raw, preview: boolean) {
   const accountId = accountOf(raw);
   const r = (await proprOrders(ctx, null, accountId)) as { orders?: Array<{ order_id: string; symbol: string; position_side?: string; price: number | null; trigger: number | null }> };
@@ -236,6 +258,7 @@ export async function approveChange(p: ChangeProposal, ctx: TradeCtx): Promise<P
       const held = await heldOf(ctx, p.accountId, c.positionId);
       const on = { symbol: held.symbol, side: held.side, account: p.accountId, dry_run: false };
       if (c.kind === "exits") r = (await setExits(ctx, { ...on, stop: c.stop, take_profit: c.takeProfit })) as Raw;
+      else if (c.kind === "trail") r = (await trailingStop(ctx, { ...on, trail_percent: c.percent, trail_usd: c.usd })) as Raw;
       else r = (await (c.percent === 100 ? proprClose(ctx, on) : placeAlgo(ctx, { ...on, type: "market", reduce_only: true, percent: c.percent }))) as Raw;
     }
     const st = String(r.status);
@@ -259,7 +282,7 @@ const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { sta
  * session. `ctx` throws a Refused when the desk's settings can't be read. */
 export async function screenOrders(req: Request, path: string, makeCtx: () => Promise<TradeCtx>): Promise<Response | null> {
   if (!/^\/api\/(orders|positions)(\/|$)/.test(path)) return null;
-  const m = /^\/api\/(?:orders(?:\/running\/([^/]+)\/(pause|resume|stop)|\/([^/]+)\/cancel)?|positions\/([^/]+)\/(close|exits))$/.exec(path);
+  const m = /^\/api\/(?:orders(?:\/running\/([^/]+)\/(pause|resume|stop)|\/([^/]+)\/cancel)?|positions\/([^/]+)\/(close|exits|trail))$/.exec(path);
   const preview = new URL(req.url).searchParams.get("preview") === "1";
   const attempt = async (run: () => Promise<unknown>): Promise<Answer> => {
     try {
@@ -292,7 +315,9 @@ export async function screenOrders(req: Request, path: string, makeCtx: () => Pr
         ? ["propr_close", (c, b) => closeFromScreen(c, id, b, preview)]
         : what === "exits"
           ? ["propr_set_exits", (c, b) => exitsFromScreen(c, id, b, preview)]
-          : ["propr_place_order", (c, b) => placeFromScreen(c, b, preview)];
+          : what === "trail"
+            ? ["propr_trailing_stop", (c, b) => trailFromScreen(c, id, b, preview)]
+            : ["propr_place_order", (c, b) => placeFromScreen(c, b, preview)];
 
   const t0 = Date.now();
   let ctx: TradeCtx;

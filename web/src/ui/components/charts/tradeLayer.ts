@@ -220,9 +220,11 @@ export class TradeLayer implements ISeriesPrimitive<Time> {
       const color = l.kind === 'stop' ? c.downText : l.kind === 'target' || l.kind === 'tp' ? c.upText : l.kind === 'exit' ? c.muted : c.act
       const word = l.tag ?? WORD[l.kind]
       const top = Math.max(1, Math.min(h - TAG - 1, ys[i]! - TAG / 2))
-      pill(x, 12, top, x.measureText(word).width + 16, TAG, c.panel, color)
+      // Beside the names of the draft's own lines, which are in the page and would cover it.
+      const left = data.plan.some((q) => q.box) ? (w > 420 ? 144 : 68) : 12
+      pill(x, left, top, x.measureText(word).width + 16, TAG, c.panel, color)
       x.fillStyle = c.text
-      x.fillText(word, 20, top + TAG / 2 + 0.5)
+      x.fillText(word, left + 8, top + TAG / 2 + 0.5)
     })
   }
 }

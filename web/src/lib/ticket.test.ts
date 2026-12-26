@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { BLANK, addTarget, asRange, bodyOf, dropTarget, entryOf, formLines, fromSaved, isForm, ladderGap, multipleOf, nudge, onTick, rangeRungs, setBox, sized, stopAt, targetAt, tickOf, wrongWay, type Form } from './ticket'
+import { BLANK, addTarget, asRange, bodyOf, dropTarget, entryOf, formLines, formWords, fromSaved, isForm, ladderGap, multipleOf, nudge, onTick, rangeRungs, setBox, sized, stopAt, targetAt, tickOf, wrongWay, type Form } from './ticket'
 
 const form = (p: Partial<Form>): Form => ({ ...BLANK, ...p })
 const at = (price: string, share = '100') => ({ price, share })
@@ -142,4 +142,10 @@ test('each line on the chart names the box it moves', () => {
   expect(lines.map((l) => l.box)).toEqual(['first', 'last', 'stop', 'target0', 'target1'])
   expect(lines.find((l) => l.box === 'stop')!.tag).toBe('Stop −$50')
   expect(lines.find((l) => l.box === 'target0')!.tag).toBe('Target 1 50%, 1.5R')
+})
+
+test('a kept draft in a few words', () => {
+  const f = { ...BLANK, side: 'long' as const, stop: '62900', ladder: [{ price: '63980', size: '' }], targets: [{ price: '66200', share: '100' }] }
+  expect(formWords(f, 'BTC')).toBe('long BTC from 63,980, stop 62,900, target 66,200')
+  expect(formWords(BLANK, 'BTC')).toBeNull()
 })

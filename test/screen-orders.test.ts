@@ -143,7 +143,7 @@ describe("no press sends an order", () => {
 });
 
 describe("who may ask", () => {
-  const paths = [...ASKS.map(([, p]) => p), "/api/orders/running/al_1/pause"];
+  const paths = [...ASKS.map(([, p]) => p), "/api/orders/running/al_1/pause", "/api/positions/P1/trail"];
   test("no session: 401; another site: 403; no request_id: 400", async () => {
     const d = await desk("auto");
     for (const p of paths) {
@@ -228,6 +228,50 @@ describe("the ones the server works over time", () => {
     expect((await d.call("/api/positions/P1/close", { account: DESK, share: 50, request_id: id() })).status).toBe(409);
     expect((await d.call("/api/positions/P1/close?preview=1", { account: DESK, share: 50 })).body).toMatchObject({ size: 0.5, stays_open: 0.5, blocked: expect.stringContaining("not switched on yet") });
     expect((await (await desk("dry")).call("/api/positions/P1/close", { account: DESK, share: 50, request_id: id() })).body.status).toBe("recorded");
+  });
+});
+
+describe("a trailing stop on a position", () => {
+  const path = "/api/positions/P1/trail";
+  test("the server's loop off: it says so on every account, shows what it would be, and starts nothing", async () => {
+    for (const mode of ["dry", "approve", "auto"] as const) {
+      const d = await desk(mode);
+      expect(((await d.call("/api/orders/types")).body.types as Row[]).find((t) => t.id === "trail")).toMatchObject({ available: false, why: "Not switched on yet" });
+      expect((await d.call(`${path}?preview=1`, { account: DESK, percent: 2 })).body).toMatchObject({ price: 3_000, stop: 2_950, trail: { price: 2_940 }, blocked: expect.stringContaining("can't be used yet") });
+      const r = await d.call(path, { account: DESK, percent: 2, request_id: id() });
+      expect([r.status, String(r.body.error)]).toEqual([409, expect.stringContaining("can't be used yet")]);
+      expect(await d.proposals()).toHaveLength(0);
+      expect(d.net.writes).toEqual([]);
+    }
+  });
+  test("one distance, within the price", async () => {
+    const d = await desk("auto", undefined, true);
+    const ask = (x: Row) => d.call(path, { account: DESK, ...x, request_id: id() }).then((r) => r.status);
+    expect([await ask({}), await ask({ percent: 2, usd: 50 }), await ask({ percent: 100 }), await ask({ usd: 3_000 }), await ask({ percent: -1 })]).toEqual([400, 400, 400, 400, 400]);
+    expect(await d.proposals()).toHaveLength(0);
+  });
+  test("on: written down on a test account and on one that asks first, one proposal on auto", async () => {
+    for (const mode of ["dry", "approve", "auto"] as const) {
+      const d = await desk(mode, undefined, true);
+      const r = await d.call(path, { account: DESK, usd: 60, request_id: id() });
+      expect(r.body.status).toBe(mode === "auto" ? "proposed" : "recorded");
+      expect((await d.call("/api/orders/running")).body.algos).toEqual([]);
+      expect(d.net.writes).toEqual([]);
+    }
+  });
+  test("Approve starts it, a second one is refused, and one approved with the loop gone does nothing", async () => {
+    const d = await desk("auto", undefined, true);
+    const approve = async () => (await d.call(`/api/propr/proposals/${(await d.proposals())[0]!.id}/approve`, {})).body.proposal as Row;
+    await d.call(path, { account: DESK, percent: 2, request_id: id() });
+    await d.kv.set("algo:beat", 1);
+    expect((await approve()).status).toBe("refused");
+    await d.kv.set("algo:beat", Date.now());
+    await d.call(path, { account: DESK, percent: 2, request_id: id() });
+    expect((await approve()).status).toBe("placed");
+    expect((await d.call("/api/orders/running")).body.algos).toMatchObject([{ symbol: "ETH", reduce_only: true, triggers_at: 2_940, words: "market, 2% behind the best price since it was set" }]);
+    expect((await d.call(path, { account: DESK, percent: 3, request_id: id() })).status).toBe(409);
+    // It waits on the server: the exchange heard nothing, and the stop there stays.
+    expect(d.net.writes).toEqual([]);
   });
 });
 

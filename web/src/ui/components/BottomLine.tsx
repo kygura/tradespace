@@ -8,8 +8,8 @@ import { pct, signClass } from '../../lib/num'
 import { tradePath } from '../../lib/trade'
 import { EasedNumber } from './EasedNumber'
 
-/** Every coin's price. The theme shows it in the menu bar or in the bottom line, never both, and it doesn't scroll by itself. */
-export function Prices() {
+/** Every coin's price. It doesn't scroll by itself. */
+function Prices() {
   const { coins } = useCoins()
   const markets = useMarkets(coins)
   const by = new Map((markets.data ?? []).map((m) => [m.coin, m]))

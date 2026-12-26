@@ -4,6 +4,7 @@ import {
   ColorType,
   CrosshairMode,
   HistogramSeries,
+  LineSeries,
   LineStyle,
   PriceScaleMode,
   createChart,
@@ -20,6 +21,7 @@ import type { PriceLevel } from '../../../lib/chart-levels'
 import { PRICE_CADENCE_MS } from '../../../lib/ease'
 import { useHlReconnect, useHlSubscription, type WsCandle } from '../../../lib/hlWs'
 import { closedRuns } from '../../../lib/hours'
+import { INDICATORS, average, hasVwap, isIndicators, rsi, vwap, type Indicator } from '../../../lib/indicators'
 import { nameOf } from '../../../lib/markets'
 import { compact, fmt, pct, px as fmtPrice } from '../../../lib/num'
 import { usePainted } from '../../../lib/look'
@@ -121,6 +123,20 @@ interface Series {
   colors: { up: string; down: string; upText: string; downText: string; act: string; muted: string }
 }
 
+/** Each line drawn over the candles or under them, and its colour. */
+const DRAWN: Record<Indicator, readonly { name: string; of: (bars: Bar[]) => (number | null)[]; color: string }[]> = {
+  ma: [
+    { name: 'MA 20', of: (b) => average(b, 20), color: '--color-bench-btc' },
+    { name: 'MA 50', of: (b) => average(b, 50), color: '--color-amber' },
+    { name: 'MA 200', of: (b) => average(b, 200), color: '--color-bench-usdc' },
+  ],
+  vwap: [{ name: 'VWAP', of: vwap, color: '--color-equity' }],
+  rsi: [{ name: 'RSI', of: rsi, color: '--color-equity' }],
+}
+/** RSI's own scale, and how much of the chart's height it gets. */
+const RSI_SCALE = () => ({ priceRange: { minValue: 0, maxValue: 100 } })
+const RSI_SHARE = 0.28
+
 /** How often the newest candles are read while the stream is silent. */
 const FALLBACK_MS = 15_000
 
@@ -174,6 +190,11 @@ export function MarketChart({
   const data = { ...candles, bars }
   const painted = usePainted()
   const [logScale, setLogScale] = useSaved('chart.log', false, isBool)
+  const [picked, setPicked] = useSaved<Indicator[]>('chart.indicators', [], isIndicators)
+  const drawn = useMemo(
+    () => INDICATORS.filter((i) => picked.includes(i.id) && (i.id !== 'vwap' || hasVwap(tf))).flatMap((i) => DRAWN[i.id].map((d) => ({ ...d, under: i.id === 'rsi', values: d.of(bars) }))),
+    [picked, tf, bars],
+  )
   const [viewOpen, setViewOpen] = useState(false)
   const viewRef = useRef<HTMLButtonElement>(null)
   const [tip, setTip] = useState<Fill | null>(null)
@@ -283,15 +304,18 @@ export function MarketChart({
 
     const onCrosshair = (param: MouseEventParams) => {
       setHover(param.time == null ? null : (param.time as number) * 1000)
-      setTip(param.point ? layer.fillAt(param.point.x, param.point.y) : null)
+      setTip(param.point && !param.paneIndex ? layer.fillAt(param.point.x, param.point.y) : null)
       // The + stays where the cursor last was, so it can be reached.
       const plus = plusRef.current
       if (!plus || !param.point) return
+      if (param.paneIndex) return void (plus.hidden = true)
       plusAt.current = param.point.y
-      plus.hidden = param.point.y > chart.paneSize().height
+      plus.hidden = !!param.paneIndex || param.point.y > chart.paneSize().height
       plus.style.transform = `translate(${chart.paneSize().width}px, ${param.point.y}px)`
     }
     const onClick = (param: MouseEventParams) => {
+      // Under the candles there are no prices to pick.
+      if (param.paneIndex) return
       if (param.point) setTip(layer.fillAt(param.point.x, param.point.y))
       if (!askingRef.current || !param.point) return
       const price = candle.coordinateToPrice(param.point.y)
@@ -444,6 +468,37 @@ export function MarketChart({
     pushed.current = { version: chartVersion, generation: data.generation, first, last, len: bars.length }
   }, [data.bars, data.generation, data.hasMore, chartVersion])
 
+  // ── moving averages, VWAP and RSI: drawn, and read by nothing ──
+  const made = useRef(new Map<string, ISeriesApi<'Line'>>())
+  const drawnKey = drawn.map((d) => d.name).join()
+  useEffect(() => {
+    const chart = chartRef.current
+    if (!chart || !drawn.length) return
+    const map = made.current
+    for (const d of drawn) {
+      const s = chart.addSeries(LineSeries, { color: css(d.color, '#7f8590'), lineWidth: d.under || d.name === 'VWAP' ? 2 : 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: d.under ? RSI_SCALE : () => null }, d.under ? 1 : 0)
+      if (d.under) {
+        s.applyOptions({ title: d.name, lastValueVisible: true, priceFormat: { type: 'custom', formatter: (v: number) => String(Math.min(100, Math.max(0, Math.round(v)))), minMove: 1 } })
+        s.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: 0.08 } })
+        for (const price of [70, 30]) s.createPriceLine({ price, color: css('--color-border-strong', '#7f8590'), lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: false, title: '' })
+        const [main, own] = chart.panes()
+        main?.setStretchFactor(1 - RSI_SHARE)
+        own?.setStretchFactor(RSI_SHARE)
+      }
+      map.set(d.name, s)
+    }
+    return () => {
+      // The pane goes with its last series.
+      if (chartRef.current === chart) map.forEach((s) => chart.removeSeries(s))
+      map.clear()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawnKey, chartVersion])
+  useEffect(() => {
+    for (const d of drawn) made.current.get(d.name)?.setData(data.bars.flatMap((b, i) => (d.values[i] == null ? [] : [{ time: sec(b.t), value: d.values[i] }])))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawn, chartVersion])
+
   // ── live: newest bar over the websocket, one batch per PRICE_CADENCE_MS (the latest value of each bar, so a bar
   // that closes inside a window keeps its close); refetch the head after a drop ──
   useHlSubscription<WsCandle>(
@@ -466,8 +521,8 @@ export function MarketChart({
     if (bars.length === 0) return null
     const i = hover != null ? findBar(bars, hover) : -1
     const idx = i >= 0 ? i : bars.length - 1
-    return { bar: bars[idx]!, prev: idx > 0 ? bars[idx - 1]! : null }
-  }, [data.bars, hover])
+    return { bar: bars[idx]!, prev: idx > 0 ? bars[idx - 1]! : null, own: drawn.map((d) => ({ name: d.name, under: d.under, color: d.color, text: d.values[idx] == null ? '—' : d.under ? fmt(d.values[idx], 0) : d.values[idx]!.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: precision }) })) }
+  }, [data.bars, hover, drawn, precision])
 
   const toggle = (id: Overlay) => {
     const next = { ...overlays, [id]: !overlays[id] }
@@ -494,6 +549,14 @@ export function MarketChart({
       {label}
     </button>
   )
+  const indicators = INDICATORS.map((i) => {
+    const none = i.id === 'vwap' && !hasVwap(tf)
+    return (
+      <button key={i.id} type="button" role="checkbox" aria-checked={picked.includes(i.id) && !none} disabled={none} title={i.title} onClick={() => setPicked(picked.includes(i.id) ? picked.filter((x) => x !== i.id) : [...picked, i.id])}>
+        {i.label}
+      </button>
+    )
+  })
   const toggles = OVERLAYS.map((o) => check(overlays[o.id], o.label, o.title, () => toggle(o.id)))
 
   return (
@@ -523,6 +586,10 @@ export function MarketChart({
             </div>
             <div role="group" aria-label="More on the chart" className="toggles">
               {check(logScale, 'Log scale', 'Equal distances are equal percent moves', () => setLogScale(!logScale))}
+            </div>
+            <h3>Indicators</h3>
+            <div role="group" aria-label="Indicators" className="toggles">
+              {indicators}
             </div>
             <button type="button" className="btn" onClick={() => (setViewOpen(false), onFull(!full))}>
               {full ? 'Leave full screen' : 'Full screen'}
@@ -576,7 +643,7 @@ export function MarketChart({
 }
 
 /** The bar under the cursor in one line over the candles. The chart keeps its top free for it. */
-function BarLine({ bar, prev }: { bar: Bar; prev: Bar | null }) {
+function BarLine({ bar, prev, own }: { bar: Bar; prev: Bar | null; own: { name: string; under: boolean; color: string; text: string }[] }) {
   const change = prev && prev.c > 0 ? (bar.c / prev.c - 1) * 100 : 0
   const tone = change > 0 ? 'text-green-text' : change < 0 ? 'text-red-text' : 'text-text-secondary'
   const cell = (label: string, title: string, value: string) => (
@@ -594,6 +661,16 @@ function BarLine({ bar, prev }: { bar: Bar; prev: Bar | null }) {
       {cell('L', 'Low', fmtPrice(bar.l))}
       {cell('C', 'Close', fmtPrice(bar.c))}
       <dd className={`m-0 ${tone}`}>{pct(change)}</dd>
+      {own.length > 0 && (
+        <div className="own">
+          {own.map((x) => (
+            <div key={x.name} data-under={x.under || undefined} style={{ color: `var(${x.color})` }}>
+              <dt>{x.name}</dt>
+              <dd>{x.text}</dd>
+            </div>
+          ))}
+        </div>
+      )}
     </dl>
   )
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { AccountMenu } from './AccountMenu'
-import { BottomLine, Prices } from './BottomLine'
+import { BottomLine } from './BottomLine'
 import { Find } from './Find'
 import { KeysHelp } from './KeysHelp'
 import { LimitsLine } from './LimitsLine'
@@ -65,7 +65,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           <nav aria-label="Main" className="app-nav">
             {menu}
           </nav>
-          <Prices />
           <div className="app-right">
             <Waiting />
             <button type="button" className="find-btn" aria-label="Find" aria-haspopup="dialog" aria-keyshortcuts="Control+K" onClick={() => setOver('find')}>
