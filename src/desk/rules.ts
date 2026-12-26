@@ -52,7 +52,7 @@ export function proprRules(plan: string = "classic", stage: Stage = "eval"): Eva
 export function rulesFor(platform: Platform, plan: string, stage: Stage): EvalRules {
   if (platform === "breakout") return breakoutProRules(stage);
   if (platform === "propr") return proprRules(plan, stage);
-  // Your own account: no target and no firm limit. The journal's own day and week stops still apply.
+  // Your own account: no target and no firm limit. The journal's day and week stops are off for it too (src/engine/readers/profile.ts).
   return { ...proprRules(plan, stage), targetPct: null, maxDdPct: NO_LIMIT, dailyLossPct: NO_LIMIT, source: "The owner's own account: no firm limits. Leverage and position caps are the ones set for Propr." };
 }
 

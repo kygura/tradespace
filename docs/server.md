@@ -214,7 +214,8 @@ key's address is and takes only an agent's. The key signs on the server and is n
 `src/hyperliquid/venue.ts` answers Propr's calls for the account `hl:0x...` (desk id `hl-...`), so the same engine, modes,
 checks, algos and audit log work on it. A new account starts in dry, and with `TRADING_ENABLED` off nothing is sent.
 
-- **No loss floor and no firm's daily limit.** The desk's risk per trade and the journal's own day and week stops still apply.
+- **No loss floor, no firm's daily limit, no day or week stop.** Nothing halts trading after a run of losses: only you do, with
+  the account's mode or the kill switch. The desk's risk per trade and the journal's caps on open risk still apply.
 - **One position per coin.** Hyperliquid nets, so an entry against an open position or a resting entry is refused.
 - **Part fills need the server running.** Hyperliquid places the stop sent with an entry only when the entry has filled
   whole. For a part fill the server's `hyperliquid` loop places one, looking every 5 seconds while an entry works. It also

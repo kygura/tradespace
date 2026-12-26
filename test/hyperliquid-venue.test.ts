@@ -239,13 +239,21 @@ describe("through the agent API", () => {
     const r = await x.call("POST", "/api/v1/propr/ladder", LADDER);
     expect([r.body.status, r.body.reasons]).toEqual(["placed", expect.any(Array)]);
   });
-  test("the journal's own day stop still refuses an entry", async () => {
+  test("no day or week stop: down 9% today, an entry still goes out", async () => {
     const x = await desk("auto");
-    x.st.pos.ETH = { szi: 1, entry: 3_900 };
-    x.st.orders.push({ oid: 1, coin: "ETH", side: "A", px: 2_900, sz: 1, orig: 1, r: true, status: "open", at: x.st.now, end: 0, cloid: null, tif: "Gtc", trig: { px: 2_900, tpsl: "sl" } });
+    x.st.cash = 9_100;
+    x.st.fills.push({ coin: "ETH", px: "2900", sz: "1", side: "A", time: x.st.now - 1_000, closedPnl: "-900", fee: "0", oid: 1, tid: 1, startPosition: "1" });
+    const r = await x.call("POST", "/api/v1/propr/ladder", LADDER);
+    expect([r.body.status, r.body.reasons]).toEqual(["placed", expect.any(Array)]);
+    expect(orders(x)).toHaveLength(2);
+  });
+  test("total open risk is still capped", async () => {
+    const x = await desk("auto");
+    x.st.pos.ETH = { szi: 1, entry: 3_000 };
+    x.st.orders.push({ oid: 1, coin: "ETH", side: "A", px: 2_800, sz: 1, orig: 1, r: true, status: "open", at: x.st.now, end: 0, cloid: null, tif: "Gtc", trig: { px: 2_800, tpsl: "sl" } });
     const r = await x.call("POST", "/api/v1/propr/ladder", LADDER);
     expect(r.body.status).toBe("refused");
-    expect(JSON.stringify(r.body)).toContain("own day stop");
+    expect(JSON.stringify(r.body)).toContain("same-direction cap $75");
     expect(x.st.actions).toEqual([]);
   });
   test("beside Propr: both are listed, a tied key stays on its own, and paper never sees it", async () => {

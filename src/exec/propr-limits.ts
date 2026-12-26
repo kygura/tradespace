@@ -41,7 +41,7 @@ function phaseOf(attempt: Row): Row | null {
 
 /** `plan`: the 1-Step plan the attempt names (classic, pro, turbo), or null. */
 export function limitsOf(attempt: Row, plan: string | null): ProprLimits {
-  // Your own Hyperliquid account has no firm and no floor. The day and week stops are the journal's own.
+  // Your own Hyperliquid account has no firm limits and no floor.
   if (attempt.venue === "hyperliquid") return { dailyPct: NO_LIMIT, ddPct: NO_LIMIT, trailing: false, targetPct: null };
   const challenge = (attempt.challenge ?? {}) as Row;
   const phase = phaseOf(attempt);
