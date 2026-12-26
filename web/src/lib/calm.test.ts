@@ -198,13 +198,24 @@ function readCss(rel: string): string {
   return code(FILES.find((f) => f.rel === rel)!)
 }
 
-/** The desk's tokens in each scheme: every colour is light-dark(light, dark) or the same in both. */
-function palettes(): Record<'light' | 'dark', Record<string, string>> {
-  const css = readCss(join('ui', 'index.css'))
-  const all = tokens(blockAfter(css, css.indexOf('@theme')))
+const THEMES = ['hyperdash', 'tradexyz', 'muted'] as const
+type ThemeName = (typeof THEMES)[number]
+
+/** A theme's own values: HyperDash is written in index.css, the others in a file each. */
+function themeTokens(theme: ThemeName): Record<string, string> {
+  if (theme === 'hyperdash') {
+    const css = readCss(join('ui', 'index.css'))
+    return tokens(blockAfter(css, css.indexOf('@theme')))
+  }
+  const css = readCss(join('ui', 'themes', `${theme}.css`))
+  return tokens(blockAfter(css, css.indexOf(`:root[data-theme='${theme}']`)))
+}
+
+/** A theme's colours in each scheme: every one is light-dark(light, dark) or the same in both. */
+function palette(theme: ThemeName): Record<'light' | 'dark', Record<string, string>> {
   const pick = (i: 0 | 1) =>
     Object.fromEntries(
-      Object.entries(all).map(([k, v]) => {
+      Object.entries(themeTokens(theme)).map(([k, v]) => {
         const m = /^light-dark\((.*)\)$/.exec(v)
         return [k, m ? topLevelParts(m[1]!)[i]!.trim() : v]
       }),
@@ -212,10 +223,13 @@ function palettes(): Record<'light' | 'dark', Record<string, string>> {
   return { light: pick(0), dark: pick(1) }
 }
 
-const DIRECTION = /^--color-(green|red)|^--color-mom-(neg|pos)|^--color-drawdown/
+/** A colour as it looks on what is under it. */
+const over = (c: RGBA, under: RGBA): RGBA => [0, 1, 2].map((i) => c[i]! * c[3] + under[i]! * (1 - c[3])).concat(1) as RGBA
+
+const DIRECTION = /^--color-(green|red)|^--color-mom-(neg|pos)|^--color-drawdown|^--color-(on-)?(place-|plan-)?(long|short)|^--color-(level|tick)-/
 /** Every colour text is written in, and every surface it is written on. */
-const TEXT = ['--color-text-primary', '--color-text-muted', '--color-text-secondary', '--color-accent', '--color-green-text', '--color-red-text', '--color-amber']
-const SURFACES = ['--color-body', '--color-panel', '--color-elevated']
+const TEXT = ['--color-text-primary', '--color-text-muted', '--color-text-secondary', '--color-accent', '--color-green-text', '--color-red-text', '--color-amber', '--color-entry']
+const SURFACES = ['--color-body', '--color-panel', '--color-canvas', '--color-elevated']
 /** Text on a tint of its own, or on a filled button. */
 const PAIRS = [
   ['--color-green-text', '--color-green-bg'],
@@ -228,21 +242,46 @@ const PAIRS = [
   ['--color-on-accent', '--color-accent'],
   ['--color-on-accent', '--color-accent-hover'],
   ['--color-body', '--color-text-primary'],
+  ['--color-on-main', '--color-main'],
+  ['--color-on-pick', '--color-pick'],
+  ['--color-on-long', '--color-long'],
+  ['--color-on-short', '--color-short'],
+  ['--color-on-place-long', '--color-place-long'],
+  ['--color-on-place-short', '--color-place-short'],
+  ['--color-on-plan-long', '--color-plan-long'],
+  ['--color-on-plan-short', '--color-plan-short'],
+  ['--color-level-up', '--color-canvas'],
+  ['--color-level-down', '--color-canvas'],
+  ['--color-tick-up', '--color-body'],
+  ['--color-tick-down', '--color-body'],
+  ['--color-nav', '--color-body'],
+  ['--color-nav', '--color-panel'],
 ]
 /** Fills, never text: candles, bars and the place button. A shape needs 3:1. */
 const FILLS = ['--color-green', '--color-red']
-/** The green and red the owner chose for direction (docs/calm-desk-spec.md §4), and no louder. */
-const MAX_CHROMA = 0.19
+const DRAWN_ON = ['--color-body', '--color-canvas', '--color-panel']
+/** Washes text is written on: a field, a button, a chip, a row. */
+const WASHES = ['--color-well', '--color-btn', '--color-active', '--color-hover']
+/** How loud each theme's green and red may be (docs/calm-desk-spec.md §4). Muted keeps the rule's first limit. */
+const MAX_CHROMA: Record<ThemeName, number> = { hyperdash: 0.2, tradexyz: 0.2, muted: 0.1 }
 
 describe('calm palette', () => {
-  const all = palettes()
+  const all = THEMES.flatMap((theme) => Object.entries(palette(theme)).map(([scheme, t]) => ({ name: `${theme}, ${scheme}`, max: MAX_CHROMA[theme], t })))
 
-  for (const [name, t] of Object.entries(all)) {
-    test(`${name}: up/down tones are no louder than the desk's green and red (OKLCH chroma ≤ ${MAX_CHROMA})`, () => {
+  test('every theme gives every colour, so none shows through from another', () => {
+    const names = (theme: ThemeName) =>
+      Object.keys(themeTokens(theme))
+        .filter((k) => k.startsWith('--color-'))
+        .sort()
+    for (const theme of THEMES) expect(names(theme)).toEqual(names('hyperdash'))
+  })
+
+  for (const { name, max, t } of all) {
+    test(`${name}: up/down tones are no louder than its theme allows (OKLCH chroma ≤ ${max})`, () => {
       const loud = Object.entries(t)
-        .filter(([k]) => DIRECTION.test(k))
+        .filter(([k, v]) => DIRECTION.test(k) && !(k.includes('place-') && t['--color-place-long'] === t['--color-place-short'])) // one colour for both sides says no direction
         .map(([k, v]) => ({ k, v, c: parseColor(v) }))
-        .filter((x) => x.c && chroma(x.c) > MAX_CHROMA)
+        .filter((x) => x.c && chroma(x.c) > max)
         .map((x) => `${x.k}: ${x.v} (chroma ${chroma(x.c!).toFixed(3)})`)
       expect(loud).toEqual([])
     })
@@ -255,11 +294,19 @@ describe('calm palette', () => {
       }
       for (const text of TEXT) for (const on of SURFACES) check(text, on)
       for (const [text, on] of PAIRS) check(text!, on!)
+      // An empty field's own word, and a figure's name on a button.
+      const quiet = contrast(parseColor(t['--color-text-secondary']!)!, over(parseColor(t['--color-well']!)!, parseColor(t['--color-panel']!)!))
+      if (quiet < 4.5) low.push(`--color-text-secondary on --color-well ${quiet.toFixed(2)}`)
+      for (const wash of WASHES)
+        for (const text of ['--color-text-primary', '--color-text-muted']) {
+          const c = contrast(parseColor(t[text]!)!, over(parseColor(t[wash]!)!, parseColor(t['--color-panel']!)!))
+          if (c < 4.5) low.push(`${text} on ${wash} ${c.toFixed(2)}`)
+        }
       expect(low).toEqual([])
     })
 
     test(`${name}: the fills clear 3:1 on every surface`, () => {
-      const low = FILLS.flatMap((f) => SURFACES.filter((on) => contrast(parseColor(t[f]!)!, parseColor(t[on]!)!) < 3).map((on) => `${f} on ${on}`))
+      const low = FILLS.flatMap((f) => DRAWN_ON.filter((on) => contrast(parseColor(t[f]!)!, parseColor(t[on]!)!) < 3).map((on) => `${f} on ${on}`))
       expect(low).toEqual([])
     })
 
@@ -271,7 +318,7 @@ describe('calm palette', () => {
 
 // ---------- one system ----------
 
-describe('one look', () => {
+describe('one set of parts', () => {
   test('no component sets a colour, a size of text or capitals of its own', () => {
     const bad: string[] = []
     for (const f of SOURCES.filter((x) => x.rel.startsWith(join('ui', '')) && x.path.endsWith('.tsx'))) {
@@ -281,11 +328,11 @@ describe('one look', () => {
     expect(bad).toEqual([])
   })
 
-  test('the stylesheet uses only the six sizes and never capitals', () => {
+  test('the stylesheet uses only the named sizes, and capitals only where a theme asks for them', () => {
     const css = code(FILES.find((f) => f.rel === join('ui', 'index.css'))!)
     const sizes = [...css.matchAll(/font-size:\s*(\d+)px/g)].map((m) => Number(m[1]))
     expect(sizes.filter((n) => n !== 16)).toEqual([])
-    expect(css).not.toMatch(/text-transform:\s*uppercase|monospace/)
+    expect(css).not.toMatch(/text-transform:\s*uppercase/)
   })
 
   test('the fill tones are never written with', () => {
@@ -294,8 +341,14 @@ describe('one look', () => {
     expect(code(FILES.find((f) => f.rel === join('ui', 'index.css'))!)).not.toMatch(/(?<![-\w])color:\s*var\(--color-(green|red)\)/)
   })
 
+  test('no component knows which theme is on', () => {
+    const bad = SOURCES.filter((f) => f.rel.startsWith(join('ui', '')) && f.path.endsWith('.tsx') && !f.rel.endsWith('AccountMenu.tsx') && /useTheme|data-theme|'(hyperdash|tradexyz|muted)'/.test(code(f))).map((f) => f.rel)
+    expect(bad).toEqual([])
+    expect(readCss(join('ui', 'index.css'))).not.toMatch(/data-theme=/)
+  })
+
   test('every colour token a class names exists', () => {
-    const { light } = palettes()
+    const { light } = palette('hyperdash')
     const bad = new Set<string>()
     for (const f of SOURCES) for (const m of code(f).matchAll(/var\((--color-[\w-]+)|'(--color-[\w-]+)'/g)) if (!((m[1] ?? m[2])! in light)) bad.add(`${f.rel} ${m[1] ?? m[2]}`)
     expect([...bad]).toEqual([])

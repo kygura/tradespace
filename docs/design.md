@@ -1,27 +1,43 @@
 # The desk's look and shared parts
 
-One system, dark and light. `web/src/ui/index.css` holds every value, `web/src/ui/components` every part.
-[calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; this file says what to build with.
+One set of parts, three themes, each dark and light. `web/src/ui/index.css` holds the parts, `web/src/ui/components` the
+components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; this file says what to build with.
+
+## Themes
+
+| Theme | Where | What it is like |
+| --- | --- | --- |
+| HyperDash (default) | `@theme` and `:root` in `index.css` | Warm black, panels 4 px apart, column names and the menu in monospace capitals, striped levels, an orange place button. |
+| trade.xyz | `themes/tradexyz.css` | Slate, or white in light. On Trade everything lies flat on the page but the ticket and the account, which are cards. Inter, numbers in IBM Plex Sans, gold for the open page, prices in the menu bar. |
+| Muted | `themes/muted.css` | Grey, a low sage and clay. No lines round panels, a bar only behind the largest level on each side, up candles hollow, prices without colour. |
+
+- The account menu switches theme and brightness. Both are saved in the browser: `tradespace.style` and `tradespace.theme`
+  (Device, Dark or Light). `lib/look.ts` puts them on `<html>` as `data-theme` and `data-look`. A theme saved before the two
+  were split still counts, and the old Desk opens as Muted.
+- A theme is only values: every colour, and the measures that differ (gaps, corners, row heights, Trade's columns, fonts,
+  capitals). Three of them are choices: `--bar-rest` (bars behind every level or only the largest), `--candles-up` (filled or
+  hollow) and `--menu-prices` with `--foot-prices` (where the prices stand). No component may know which theme is on, and
+  words, limits and checks are the same in all of them.
+- A new theme is one file, imported in `index.css`, and its name in `lib/look.ts`, `web/index.html` and `calm.test.ts`.
+- The values come from measuring both sites in December 2026. No logos, art or code were taken. HyperDash has no light side, so
+  that one is ours. Where a tone was too faint to read, ours is a step stronger.
 
 ## Look
 
-- It follows the device. The menu can fix it to Dark or Light. The choice is saved under `tradespace.theme`; a name saved
-  by an older version (Hyperdash, Trade.xyz, Desk) reads as Device.
-- Every colour is one token: `light-dark(light, dark)`. Add a colour there, never in a component. Charts drawn on canvas
-  read tokens with `paint()` from `lib/look.ts` and redraw when the scheme changes.
-- Colour means direction (green, red), a warning (amber) or something to press (blue). Nothing else is coloured.
-- Green and red come in two tones: `green-text` and `red-text` to write with, `green` and `red` for candles, bars and the
-  place button.
-- Dense: a page is panels 8 px apart with a 1 px border and a corner of 8, 12 px inside, and never a card in a card. Text
-  sizes: 11 for names of columns, 12 for almost everything, 13 for titles, 15 and 22 for the few big numbers, 30 for an
-  account's balance. Weights 500 and 600. Sentence case, no capitals. Geist only, with tabular figures.
-- Numbers first: the figure is white, its name is grey. Explanations sit behind the small "?".
+- Every colour is one token: `light-dark(light, dark)`, given in all three themes. Add a colour there, never in a component.
+  Charts drawn on canvas read tokens with `paint()` from `lib/look.ts` and are drawn again when the theme or brightness changes.
+- Colour means direction (green, red), a warning (amber), something to press, or a plan's entry. Nothing else is coloured.
+- Green and red come in two tones: `green-text` and `red-text` to write with, `green` and `red` for candles and bars.
+  `long`, `short`, `place-long` and `place-short` are for the ticket's side and its button.
+- Dense, and never a card in a card. Text goes by name: `xs` for small notes, `sm` for almost everything, `base` for titles,
+  `lg` and `xl` for the few big numbers, `2xl` for an account's balance. Capitals only where a theme asks for them.
+- Numbers first: the figure is bright, its name is grey. Explanations sit behind the small "?".
 - Words, not symbols: tabs, menu items, sides and states are written out. Icons are for closing and opening a list.
-- Controls are 28 px high, fields 34, rows 34; on touch 40 and 44. Fields use 16 px text on touch so the phone doesn't zoom.
+- On touch every theme has controls of 40 px and fields and rows of 44, and fields use 16 px text so the phone doesn't zoom.
 
 ## Layout
 
-- **Frame.** A 52 px bar with Trade, Today, Journal, Accounts, Research and Agents, any order waiting, and the account.
+- **Frame.** A bar with Trade, Today, Journal, Accounts, Research and Agents, any order waiting, and the account.
   Under it the limits line: balance, left today, above the floor, at risk, to target. It counts every open stop as if it had
   filled (`lib/accountLine.ts`), so it never moves with the price. A line of prices closes the page. Under 1,024 px the
   menu is five words at the bottom and the limits are behind the account button.
@@ -34,8 +50,8 @@ One system, dark and light. `web/src/ui/index.css` holds every value, `web/src/u
   its balance between floor and target, the curve, and how much of each limit is used.
 - A row opens in place to its reasons and buttons. A setup, idea or trade opens on Trade with its levels on the chart.
 
-`lib/calm.test.ts` checks the contrast of every text colour on every surface in both schemes, that up and down get no louder,
-and that no component brings its own colour, size or capitals.
+`lib/calm.test.ts` checks the contrast of every text colour on every surface in every theme, dark and light, that up and down
+get no louder than the theme allows, and that no component brings its own colour, size or capitals.
 
 ## Parts
 

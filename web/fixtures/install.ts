@@ -70,6 +70,8 @@ export function install() {
   const look = new URLSearchParams(location.search).get('look')
   const store = memoryStorage()
   if (look) store.setItem('tradespace.theme', look)
+  const theme = new URLSearchParams(location.search).get('theme')
+  if (theme) store.setItem('tradespace.style', theme)
   Object.defineProperty(window, 'localStorage', { value: store, configurable: true })
   window.WebSocket = SilentSocket as unknown as typeof WebSocket
 

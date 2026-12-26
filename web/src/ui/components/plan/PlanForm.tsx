@@ -577,6 +577,7 @@ export function PlanForm({
         </span>
       </div>
       <PanelBody className="tk overflow-y-auto">
+        <div className="tk-part">
         <div role="group" aria-label="Side" className="sides">
           <button type="button" data-tone="green" aria-pressed={f.side === 'long'} onClick={() => update({ side: 'long' })}>
             Long
@@ -778,7 +779,8 @@ export function PlanForm({
           </p>
         )}
 
-        <hr className="tk-rule" />
+        </div>
+        <div className="tk-part">
         <div className="kv">
           <div>
             <span className="text-text-secondary">{accountName(state, account)}</span>
@@ -787,6 +789,7 @@ export function PlanForm({
         </div>
         <Gauge floor={line0.size - line0.floorRoom} start={line0.size} target={line0.target != null ? line0.size + line0.targetUsd : null} now={line0.balance} />
         <p className="m-0 text-xs text-text-secondary">Placing writes the plan in your journal. It sends no order.</p>
+        </div>
       </PanelBody>
     </Panel>
   )

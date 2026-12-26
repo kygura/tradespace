@@ -1,8 +1,25 @@
 import { useCallback, useSyncExternalStore } from 'react'
 
-// The desk has one look in two schemes. It follows the device unless this browser was told to stay dark or light.
-// index.css holds the colours; here is only which scheme is on: data-look on <html>, absent while following the device.
-// web/index.html sets the attribute before the first paint, with the same key and values.
+// Two choices this browser remembers: the theme (HyperDash, trade.xyz, Muted) and the look (the device's, dark, light).
+// The stylesheets hold every value; here is only which are on: data-theme and data-look on <html>. Look is absent while
+// following the device. web/index.html sets both before the first paint, with the same keys and values.
+
+export type Theme = 'hyperdash' | 'tradexyz' | 'muted'
+
+export const THEMES: readonly { value: Theme; label: string }[] = [
+  { value: 'hyperdash', label: 'HyperDash' },
+  { value: 'tradexyz', label: 'trade.xyz' },
+  { value: 'muted', label: 'Muted' },
+]
+
+export const THEME_KEY = 'tradespace.style'
+
+/** What is saved, as a theme. Before this key there was one for both choices, so a theme saved there still counts; Desk is
+ * Muted now. Anything else is the first one. */
+export function themeOf(saved: unknown, before?: unknown): Theme {
+  const is = (v: unknown) => THEMES.find((t) => t.value === (v === 'desk' ? 'muted' : v))?.value
+  return is(saved) ?? is(before) ?? 'hyperdash'
+}
 
 export type Look = 'device' | 'dark' | 'light'
 
@@ -37,11 +54,12 @@ export function paint(token: string, fallback: string): string {
 const device = typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null
 const listeners = new Set<() => void>()
 let current: Look = 'device'
+let theme: Theme = 'hyperdash'
 
 /** The browser's own bar on a phone takes the page's colour. */
 function syncBar() {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
-  if (meta) meta.content = paint('--color-body', '#121415')
+  if (meta) meta.content = paint('--color-body', '#141210')
 }
 
 function apply(look: Look) {
@@ -53,15 +71,33 @@ function apply(look: Look) {
   listeners.forEach((l) => l())
 }
 
+function applyTheme(next: Theme) {
+  theme = next
+  document.documentElement.setAttribute('data-theme', next)
+  syncBar()
+  listeners.forEach((l) => l())
+}
+
+/** A saved choice, or null where storage is blocked. */
+function read(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+function save(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // blocked storage: the choice lasts for this visit
+  }
+}
+
 /** Call once before the first render. */
 export function initLook() {
-  let saved: string | null = null
-  try {
-    saved = localStorage.getItem(LOOK_KEY)
-  } catch {
-    // blocked storage: follow the device
-  }
-  apply(lookOf(saved))
+  applyTheme(themeOf(read(THEME_KEY), read(LOOK_KEY)))
+  apply(lookOf(read(LOOK_KEY)))
   device?.addEventListener('change', () => current === 'device' && apply('device'))
 }
 
@@ -70,20 +106,25 @@ const subscribe = (cb: () => void) => {
   return () => listeners.delete(cb)
 }
 
-/** 'dark' or 'light' as painted now. Canvas charts key their rebuild on it, since they read colours once. */
-export function useScheme(): 'dark' | 'light' {
-  return useSyncExternalStore(subscribe, () => schemeOf(current, device?.matches ?? false), () => 'dark')
+/** What is painted now, as one word. Canvas charts key their rebuild on it, since they read colours once. */
+export function usePainted(): string {
+  return useSyncExternalStore(subscribe, () => `${theme}-${schemeOf(current, device?.matches ?? false)}`, () => 'hyperdash-dark')
 }
 
 export function useLook(): [Look, (look: Look) => void] {
   const look = useSyncExternalStore(subscribe, () => current, () => 'device' as const)
   const set = useCallback((next: Look) => {
-    try {
-      localStorage.setItem(LOOK_KEY, next)
-    } catch {
-      // blocked storage: the choice lasts for this visit
-    }
+    save(LOOK_KEY, next)
     apply(next)
   }, [])
   return [look, set]
+}
+
+export function useTheme(): [Theme, (theme: Theme) => void] {
+  const on = useSyncExternalStore(subscribe, () => theme, () => 'hyperdash' as const)
+  const set = useCallback((next: Theme) => {
+    save(THEME_KEY, next)
+    applyTheme(next)
+  }, [])
+  return [on, set]
 }

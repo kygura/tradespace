@@ -18,6 +18,7 @@ export interface LayerColors {
   downText: string
   act: string
   panel: string
+  font: string
   text: string
   muted: string
 }
@@ -131,7 +132,7 @@ export class TradeLayer implements ISeriesPrimitive<Time> {
     const reach = Math.min(120, w * 0.22)
     const biggest = (side: PriceLevel['side']) => rows.filter((r) => r.l.side === side && r.l.kind === 'liq').sort((a, b) => b.l.usd! - a.l.usd!)[0]
     const big = [biggest('long'), biggest('short')]
-    x.font = '600 11px Geist, system-ui, sans-serif'
+    x.font = `600 11px ${c.font}`
     x.textAlign = 'right'
     x.textBaseline = 'middle'
     for (const r of rows) {
@@ -149,7 +150,7 @@ export class TradeLayer implements ISeriesPrimitive<Time> {
 
   private over(x: CanvasRenderingContext2D, w: number, h: number) {
     const { c, data } = this
-    x.font = '600 11px Geist, system-ui, sans-serif'
+    x.font = `600 11px ${c.font}`
     x.textBaseline = 'middle'
     const scale = this.on?.chart.timeScale()
     x.textAlign = 'center'
@@ -161,6 +162,7 @@ export class TradeLayer implements ISeriesPrimitive<Time> {
       const word = f.buy ? 'Bought' : 'Sold'
       const wide = x.measureText(word).width + 10
       const top = f.buy ? y + 8 : y - 26
+      if (top < 0 || top + 18 > h) continue
       x.fillStyle = f.buy ? c.up : c.down
       x.fillRect(at - 4, y - 1, 8, 2)
       pill(x, at - wide / 2, top, wide, 18, c.panel, f.buy ? c.up : c.down)

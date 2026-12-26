@@ -21,11 +21,11 @@ import type { PriceLevel } from '../../../lib/chart-levels'
 import { PRICE_CADENCE_MS } from '../../../lib/ease'
 import { useHlReconnect, useHlSubscription, type WsCandle } from '../../../lib/hlWs'
 import { bp, compact, pct, px as fmtPrice } from '../../../lib/num'
-import { useScheme } from '../../../lib/look'
+import { usePainted } from '../../../lib/look'
 import { Segmented } from '../Segmented'
 import { Sheet } from '../Sheet'
 import { AsyncBody, SkeletonRows } from '../state'
-import { alpha, css } from './theme'
+import { alpha, css, inkOn } from './theme'
 import { TradeLayer, type Fill } from './tradeLayer'
 
 // MarketChart: the chart on Trade, on TradingView's lightweight-charts (canvas): it holds thousands of bars, pans and
@@ -140,7 +140,7 @@ export function MarketChart({
   const [prefs, setOverlays] = useState(loadPrefs)
   const overlays = prefs
   const data = useCandles(coin, tf, overlays.funding || overlays.premium)
-  const scheme = useScheme()
+  const painted = usePainted()
   const [logScale, setLogScale] = useState(false)
   const [viewOpen, setViewOpen] = useState(false)
   const viewRef = useRef<HTMLButtonElement>(null)
@@ -168,7 +168,7 @@ export function MarketChart({
   const lastPrice = data.bars[data.bars.length - 1]?.c ?? 0
   const precision = precisionFor(lastPrice)
 
-  // ── chart lifecycle: rebuilt when the scheme or the pane set changes ──
+  // ── chart lifecycle: rebuilt when the theme, dark or light, or the pane set changes ──
   useEffect(() => {
     const el = containerRef.current
     if (!el || !hasBars) return
@@ -181,10 +181,11 @@ export function MarketChart({
       down,
       upText: css('--color-green-text', '#3fcf8e'),
       downText: css('--color-red-text', '#f56a76'),
-      act: css('--color-accent', '#5b8cff'),
+      act: css('--color-entry', '#5897d7'),
       muted: text,
     }
-    const font = 'Geist, system-ui, sans-serif'
+    const font = getComputedStyle(document.body).fontFamily
+    const hollow = getComputedStyle(document.documentElement).getPropertyValue('--candles-up').trim() === 'hollow'
 
     const chart = createChart(el, {
       autoSize: true,
@@ -211,13 +212,17 @@ export function MarketChart({
     })
 
     const candle = chart.addSeries(CandlestickSeries, {
-      upColor: up,
+      upColor: hollow ? css('--color-canvas', '#191613') : up,
       downColor: down,
       wickUpColor: up,
       wickDownColor: down,
-      borderVisible: false,
+      borderVisible: hollow,
+      borderUpColor: up,
+      borderDownColor: down,
+      lastValueVisible: false,
+      priceLineVisible: false,
     })
-    const layer = new TradeLayer({ ...colors, panel: css('--color-panel', '#131519'), text: css('--color-text-primary', '#f4f5f7') })
+    const layer = new TradeLayer({ ...colors, font, panel: css('--color-canvas', '#191613'), text: css('--color-text-primary', '#f4f5f7') })
     candle.attachPrimitive(layer)
     const series: Series = { candle, layer, colors }
 
@@ -273,6 +278,10 @@ export function MarketChart({
       setHover(param.time == null ? null : (param.time as number) * 1000)
     }
     chart.subscribeCrosshairMove(onCrosshair)
+    // A canvas doesn't redraw when its font arrives. The library measures its text again only when the font's name changes.
+    let odd = false
+    const onFont = () => chart.applyOptions({ layout: { fontFamily: (odd = !odd) ? `${font}, sans-serif` : font } })
+    document.fonts.addEventListener('loadingdone', onFont)
 
     // Page in older history as the left edge approaches.
     const onRange = (range: { from: number; to: number } | null) => {
@@ -284,13 +293,14 @@ export function MarketChart({
 
     return () => {
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange)
+      document.fonts.removeEventListener('loadingdone', onFont)
       chart.unsubscribeCrosshairMove(onCrosshair)
       chart.remove()
       chartRef.current = null
       seriesRef.current = null
     }
     // tf is read for axis formatting; a tf change also swaps the data generation.
-  }, [scheme, overlayKey, hasBars, tf]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [painted, overlayKey, hasBars, tf]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     chartRef.current?.priceScale('right').applyOptions({ mode: logScale ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal })
@@ -309,7 +319,7 @@ export function MarketChart({
     if (!s || !plan.length) return
     const { act, muted, downText, upText } = s.colors
     const color: Record<PriceLevel['kind'], string> = { entry: act, exit: muted, stop: downText, target: upText, tp: upText, liq: muted, stops: muted }
-    const made = plan.map((l) => s.candle.createPriceLine({ price: l.price, color: color[l.kind], lineWidth: 1, lineStyle: LineStyle.LargeDashed, axisLabelVisible: true, title: '' }))
+    const made = plan.map((l) => s.candle.createPriceLine({ price: l.price, color: color[l.kind], lineWidth: 1, lineStyle: LineStyle.LargeDashed, axisLabelVisible: true, axisLabelTextColor: inkOn(color[l.kind]), title: '' }))
     // The trade's own prices stay on the scale, unless one is so far off that the candles would go flat.
     const trade = plan.map((l) => l.price)
     s.candle.applyOptions({
@@ -331,6 +341,19 @@ export function MarketChart({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [planKey, chartVersion])
+
+  // The price now, drawn here because the library's own label can't be told the colour of its text.
+  const last = data.bars[data.bars.length - 1]
+  const lastUp = !!last && last.c >= last.o
+  useEffect(() => {
+    const s = seriesRef.current
+    if (!s || !lastPrice) return
+    const color = lastUp ? s.colors.up : s.colors.down
+    const line = s.candle.createPriceLine({ price: lastPrice, color, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, axisLabelTextColor: inkOn(color), title: '' })
+    return () => {
+      if (seriesRef.current === s) s.candle.removePriceLine(line)
+    }
+  }, [lastPrice, lastUp, chartVersion])
 
   useEffect(() => {
     seriesRef.current?.layer.set({ clusters, plan, fills: overlays.fills ? (fills ?? []) : [], times: data.bars.map((b) => b.t) })

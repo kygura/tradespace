@@ -1,0 +1,137 @@
+/* trade.xyz: slate, or white in light. The chart, the levels and the tables lie flat on the page; the ticket and the account
+   are cards. Inter, with IBM Plex Sans for numbers. Gold for the open page, a light fill for what is chosen, a cream button. Prices
+   stand in the menu bar. */
+:root[data-theme='tradexyz'] {
+  /* Surfaces and lines. canvas is what the chart, the levels and the dock lie on; a well is a field, a chip or what is pressed. */
+  --color-body: light-dark(#ffffff, #0e141b);
+  --color-panel: light-dark(#f7f7f7, #161d25);
+  --color-canvas: light-dark(#ffffff, #0e141b);
+  --color-elevated: light-dark(#ffffff, #222a33);
+  --color-well: light-dark(#eceff3, #1e252e);
+  --color-btn: light-dark(#eceff3, #1e252e);
+  --color-active: light-dark(#dfe3e9, #283039);
+  --color-hover: light-dark(rgba(236, 239, 243, 0.6), rgba(30, 37, 46, 0.6));
+  --color-border: light-dark(#e6e9ed, #1e252e);
+  --color-border-subtle: light-dark(#e6e9ed, #1e252e);
+  --color-border-strong: light-dark(#d1d5db, #2b3541);
+  --color-panel-edge: rgba(0, 0, 0, 0);
+  --color-head-rule: rgba(0, 0, 0, 0);
+  --color-zebra: rgba(0, 0, 0, 0);
+  --color-mid: rgba(0, 0, 0, 0);
+  --color-scrim: rgba(0, 0, 0, 0.6);
+
+  /* Text: figures and names, running text, labels. */
+  --color-text-primary: light-dark(#24344b, #efece7);
+  --color-text-muted: light-dark(#445268, #cccfd3);
+  --color-text-secondary: light-dark(#5c6878, #98a1ad);
+  --color-text-disabled: light-dark(#5c6878, #98a1ad);
+
+  /* What can be pressed or moved, what is selected, focus. */
+  --color-accent: light-dark(#b4411d, #ffce55);
+  --color-on-accent: light-dark(#ffffff, #0a0d11);
+  --color-accent-hover: light-dark(#9e391a, #ffd469);
+  --color-selected: light-dark(#f2e7e4, #2b2d29);
+  --color-focus: light-dark(#b4411d, #ffce55);
+
+  /* The menu’s open page, a chosen value, the rule under a tab, the ticket’s tab, the main button. */
+  --color-nav: light-dark(#b4411d, #ffce55);
+  --color-nav-bg: rgba(0, 0, 0, 0);
+  --color-rule: light-dark(#24344b, #efece7);
+  --color-pick: light-dark(#c94a24, #cccfd3);
+  --color-on-pick: light-dark(#ffffff, #0a0d11);
+  --color-kind-bg: light-dark(#eceff3, #1e252e);
+  --color-kind: light-dark(#c94a24, #cccfd3);
+  --color-on-kind: light-dark(#ffffff, #0a0d11);
+  --color-kind-rule: rgba(0, 0, 0, 0);
+  --color-main: light-dark(#24344b, #efece7);
+  --color-on-main: light-dark(#ffffff, #0a0d11);
+
+  /* Direction, profit and loss (docs/calm-desk-spec.md §4). The plain pair fills candles and bars; the text pair is for
+     figures; the soft pair is a wash behind them. */
+  --color-green: light-dark(#00a26e, #00d492);
+  --color-green-text: light-dark(#007449, #00bc7d);
+  --color-green-bg: light-dark(#d2ebe3, #133835);
+  --color-green-wash: light-dark(rgba(0, 168, 114, 0.15), rgba(0, 212, 146, 0.15));
+  --color-red: light-dark(#e0506c, #ff637e);
+  --color-red-text: light-dark(#bc2547, #ff637e);
+  --color-red-bg: light-dark(#f4dee2, #392832);
+  --color-red-wash: light-dark(rgba(224, 80, 108, 0.15), rgba(255, 99, 126, 0.15));
+  --color-level-up: light-dark(#007449, #00bc7d);
+  --color-level-down: light-dark(#bc2547, #ff637e);
+  --color-tick-up: light-dark(#007449, #00bc7d);
+  --color-tick-down: light-dark(#bc2547, #ff637e);
+
+  /* The chosen side in the ticket, the button that places the plan, and the phone’s two buttons that open it. */
+  --color-long: light-dark(#00c98a, #00d492);
+  --color-on-long: #0a0d11;
+  --color-short: light-dark(#e0506c, #ff637e);
+  --color-on-short: #0a0d11;
+  --color-place-long: light-dark(#24344b, #efece7);
+  --color-on-place-long: light-dark(#ffffff, #0a0d11);
+  --color-place-short: light-dark(#24344b, #efece7);
+  --color-on-place-short: light-dark(#ffffff, #0a0d11);
+  --color-plan-long: light-dark(#00c98a, #00d492);
+  --color-on-plan-long: #0a0d11;
+  --color-plan-short: light-dark(#e0506c, #ff637e);
+  --color-on-plan-short: #0a0d11;
+
+  /* Warnings. */
+  --color-amber: light-dark(#885c00, #f99c00);
+  --color-amber-bg: light-dark(#eae4d7, #342e20);
+
+  /* Chart lines: the account’s own in ink, what it is compared with beside it. entry is a plan’s own line. */
+  --color-entry: light-dark(#b4411d, #ffce55);
+  --color-equity: light-dark(#24344b, #efece7);
+  --color-bench-btc: light-dark(#326c96, #76a3cb);
+  --color-bench-usdc: light-dark(#5c6878, #98a1ad);
+  --color-drawdown-line: light-dark(#bc2547, #ff637e);
+  --color-drawdown-fill: light-dark(#f4dee2, #392832);
+
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 15px;
+
+  --radius-panel: 14px;
+  --radius-control: 10px;
+  --radius-badge: 4px;
+  --radius-flat: 0px;
+  --radius-inner: 8px;
+  --radius-go: 10px;
+
+  --gutter: 8px;
+  --edge: 8px;
+  --card-gap: 8px;
+  --field: 36px;
+  --row-h: 36px;
+  --th-h: 29px;
+  --head-h: 40px;
+  --topbar-h: 44px;
+  --strip-h: 32px;
+  --stats-h: 52px;
+  --foot-h: 26px;
+  --side-w: 320px;
+  --ticket-w: 326px;
+  --dock-h: clamp(190px, 26dvh, 236px);
+  --bar-radius: 2px;
+  --name-size: 17px;
+  --price-size: 17px;
+  --size-size: 17px;
+  --kind-grow: 1;
+  --kind-pad: 8px;
+  --kind-radius: 8px;
+  --kind-gap: 4px;
+  --label-font: inherit;
+  --label-case: none;
+  --label-size: var(--text-xs);
+  --menu-font: inherit;
+  --menu-case: none;
+  --menu-size: var(--text-sm);
+  --book-font: 'IBM Plex Sans', 'Inter', system-ui, sans-serif;
+}
+@media (min-width: 1360px) {
+  :root[data-theme='tradexyz'] {
+    --menu-prices: flex;
+    --foot-prices: none;
+  }
+}

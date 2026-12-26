@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router'
 import { AccountMenu } from './AccountMenu'
-import { BottomLine } from './BottomLine'
+import { BottomLine, Prices } from './BottomLine'
 import { LimitsLine } from './LimitsLine'
 import { Said } from './Said'
 import { Sheet } from './Sheet'
@@ -61,6 +61,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Link>
             ))}
           </nav>
+          <Prices />
           <div className="app-right">
             <Waiting />
             <AccountMenu />

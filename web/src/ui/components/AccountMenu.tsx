@@ -4,7 +4,7 @@ import { accountLine, accountName, modeWord } from '../../lib/accountLine'
 import { api, errText } from '../../lib/api'
 import { useDesk } from '../../lib/desk'
 import { reasonText } from '../../lib/errors'
-import { LOOKS, useLook } from '../../lib/look'
+import { LOOKS, THEMES, useLook, useTheme } from '../../lib/look'
 import { ago, fmt, usd } from '../../lib/num'
 import { useProposals } from '../../lib/proposals'
 import type { AcctId, DeskState } from '../../lib/types'
@@ -13,7 +13,7 @@ import { Segmented } from './Segmented'
 import { Sheet } from './Sheet'
 import { Tag } from './Tag'
 
-// AccountMenu: which account the desk works on, its limits on a phone, reading Propr again, the look, and signing out.
+// AccountMenu: which account the desk works on, its limits on a phone, reading Propr again, the theme, dark or light, and signing out.
 
 const IDS: AcctId[] = ['propr', 'breakout']
 
@@ -30,6 +30,7 @@ export function AccountMenu() {
   const proposals = useProposals()
   const [open, setOpen] = useState(false)
   const [look, setLook] = useLook()
+  const [theme, setTheme] = useTheme()
   const [syncing, setSyncing] = useState(false)
   const [syncError, setSyncError] = useState<string | null>(null)
   const button = useRef<HTMLButtonElement>(null)
@@ -61,7 +62,7 @@ export function AccountMenu() {
         {trouble ? <Tag tone="amber">Not synced</Tag> : mode && <Tag tone="amber">{mode}</Tag>}
         <span className="chev" aria-hidden="true" />
       </button>
-      <Sheet open={open} onClose={close} anchor={button} label="Account" width={300}>
+      <Sheet open={open} onClose={close} anchor={button} label="Account" width={320}>
         <div className="p-3 flex flex-col gap-3">
           {state && line && (
             <>
@@ -101,8 +102,12 @@ export function AccountMenu() {
             </>
           )}
           <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
-            <span className="text-text-muted">Look</span>
-            <Segmented label="Look" options={LOOKS} value={look} onChange={setLook} />
+            <span className="text-text-muted">Theme</span>
+            <Segmented label="Theme" options={THEMES} value={theme} onChange={setTheme} />
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-text-muted">Brightness</span>
+            <Segmented label="Brightness" options={LOOKS} value={look} onChange={setLook} />
           </div>
           <div className="menu-list border-t border-border pt-2 -mb-1">
             <Link to="/accounts" className="menu-row" onClick={close}>

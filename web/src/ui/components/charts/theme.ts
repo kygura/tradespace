@@ -14,3 +14,11 @@ export function alpha(color: string, a: number): string {
   }
   return color
 }
+
+/** Black or white, whichever reads better on a painted colour. */
+export function inkOn(color: string): string {
+  const hex = /^#([0-9a-f]{6})$/i.exec(color)
+  const rgb = hex ? [0, 2, 4].map((i) => parseInt(hex[1]!.slice(i, i + 2), 16)) : (/rgba?\(([^)]+)\)/.exec(color)?.[1] ?? '0,0,0').split(',').map(Number)
+  const [r, g, b] = rgb.map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! > 0.179 ? 'black' : 'white'
+}

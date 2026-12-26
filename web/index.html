@@ -5,13 +5,16 @@
   <link rel="icon" href="data:," />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="robots" content="noindex, nofollow" />
-  <meta name="theme-color" content="#121415" />
-  <!-- Hold a saved Dark or Light before the bundle loads (same key and values as web/src/lib/look.ts). Without one the
-       page follows the device. -->
+  <meta name="theme-color" content="#141210" />
+  <!-- Put the saved theme, and a saved Dark or Light, on before the bundle loads (same key and values as web/src/lib/look.ts). Without a look
+       the page follows the device; without a theme it is HyperDash. -->
   <script>
     try {
       var t = localStorage.getItem('tradespace.theme')
       if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-look', t)
+      var s = localStorage.getItem('tradespace.style')
+      if (!s) s = t === 'desk' ? 'muted' : t
+      if (s === 'tradexyz' || s === 'muted') document.documentElement.setAttribute('data-theme', s)
     } catch (e) {}
   </script>
   <title>Tradespace</title>
