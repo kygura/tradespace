@@ -4,7 +4,7 @@
   "status": "open",
   "horizon": "short",
   "outcome": "Coinbase's BTC custody wallet rotations (from Dec 16, target done around Jan 19) produce large on-chain transfers that the market reads as selling, and BTC trades lower into Dec 30.",
-  "odds": 0.05,
+  "odds": 0.03,
   "expectedBy": "2026-12-30",
   "assets": [
     {
@@ -519,6 +519,11 @@
       "at": "2026-12-25T15:03:00Z",
       "odds": 0.05,
       "note": "14:55Z radar wake (wire_shock): Coinbase confirmed a deposit bug let attackers take corporate cash (first dated reports 13:02Z, Dec 25); analysts count $80-86M out, mostly USDC. This is an exploit, not a custody rotation transfer, so it is not this story's tell. BTC fell 1.6% over 13Z and 14Z to 49,457 (HL) with it as the likely cause. No report found of rotation transfers read as selling. Odds unchanged."
+    },
+    {
+      "at": "2026-12-26T12:06:00Z",
+      "odds": 0.03,
+      "note": "11:55Z wire_shock wake: the bloomingbit headline (11:44Z) says BTC supply with exposed public keys fell from 35.94% to 27.12% in 30 days (Onchain Lens, Dec 26). Read through search only: Glassnode had 27.7% on Dec 22, and CryptoQuant ties about 1.8M BTC of moves mostly to exchange wallet migration. So the rotation is large, mostly visible and was not read as selling: BTC 49,269 (HL), -0.2% since the headline's hour opened and 9.7% over its Dec 15 level. Four days left. Odds 0.05 to 0.03."
     }
   ]
 }
