@@ -135,3 +135,10 @@ export function algoState(a: Pick<RunningOrder, 'status' | 'asked_to' | 'next_at
   if (a.next_at) return `Next part at ${clock(a.next_at)}`
   return a.filled > 0 ? 'Running' : 'Waiting for its first part'
 }
+
+/** The one stop a position has: the server refuses to cancel it. A stop whose entry still rests guards nothing yet. */
+export function isOnlyStop(o: RestingOrder, all: readonly RestingOrder[]): boolean {
+  const stop = (x: RestingOrder) => x.reduce_only && x.type.startsWith('stop')
+  const beside = all.filter((x) => x.order_id !== o.order_id && x.account === o.account && x.symbol === o.symbol && x.position_side === o.position_side)
+  return stop(o) && !beside.some(stop) && !beside.some((x) => !x.reduce_only && !!o.group_id && x.group_id === o.group_id)
+}

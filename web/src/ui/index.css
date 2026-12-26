@@ -3062,6 +3062,45 @@ button.book-row:focus-visible {
   border-top: 1px solid var(--color-head-rule);
   border-radius: var(--radius-panel);
 }
+/* The send button and what it would lose. On a phone it stays at the bottom of the ticket. */
+.tk-go {
+  display: grid;
+  gap: 8px;
+}
+.tk-loss {
+  display: none;
+}
+.go[data-waits] {
+  background: var(--color-well);
+  color: var(--color-text-secondary);
+}
+@media (max-width: 1023px) {
+  .tk-go {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    max-height: 45dvh;
+    overflow-y: auto;
+    margin-inline: calc(-1 * var(--panel-pad));
+    padding: 8px var(--panel-pad) calc(8px + env(safe-area-inset-bottom));
+    background: var(--color-panel);
+    border-top: 1px solid var(--color-border);
+  }
+  .tk-send {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .tk-loss {
+    display: grid;
+    flex: none;
+    font-size: var(--text-xs);
+    color: var(--color-text-secondary);
+  }
+  .tk-loss > b {
+    font-size: var(--text-base);
+  }
+}
 /* Limit or ladder: tabs, or a choice in a row. */
 .trade-ticket > .tabs {
   gap: var(--kind-gap);

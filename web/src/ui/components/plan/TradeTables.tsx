@@ -140,7 +140,7 @@ function TradeDetail({ r, state, old, mid, held: p, onChart }: { r: Row; state: 
               Filled
             </Button>
             <Button disabled={busy} onClick={() => void act(`/api/trades/${r.id}/cancel`, {})}>
-              Cancel
+              Take out of the journal
             </Button>
           </>
         ) : r.source === 'propr' ? null : (
@@ -165,6 +165,7 @@ function TradeDetail({ r, state, old, mid, held: p, onChart }: { r: Row; state: 
           {noting ? 'Close note' : r.note ? 'Edit note' : 'Add note'}
         </Button>
       </div>
+      {r.status === 'planned' && <p className="m-0 text-text-secondary">This is the journal's plan. Taking it out leaves any order at the exchange as it is: those are under Resting.</p>}
       {r.status === 'open' && r.source === 'propr' && <p className="m-0 text-text-secondary">It closes here by itself when the position is gone on Propr.</p>}
       {noting && (
         <div className="flex flex-wrap items-end gap-2">

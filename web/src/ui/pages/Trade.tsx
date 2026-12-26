@@ -179,7 +179,13 @@ export function Trade() {
     [held?.id, row?.entry, at.stop, at.target],
   )
   const changed = !!held && !!mine?.dropped && (at.stop !== held.stop || at.target !== held.target)
-  const lines = typed.length ? typed : (heldLines ?? pick?.lines ?? NONE)
+  // While he types a new trade, the one that is on stays on the chart in grey.
+  const under = useMemo<PriceLevel[]>(() => {
+    const on = typed.length ? state?.rows.find((r) => r.status === 'open' && isHere(r.pair)) : null
+    return on ? rowLines(on).map((l) => ({ price: l.price, kind: 'exit' as const, label: `${l.label} of the open position`, tag: `Open ${l.label.toLowerCase()}` })) : NONE
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!typed.length, state?.rows, coin, settled])
+  const lines = useMemo(() => (typed.length ? [...typed, ...under] : (heldLines ?? pick?.lines ?? NONE)), [typed, under, heldLines, pick?.lines])
   const context = useMemo(() => contextLines(view), [view])
 
   const pickCoin = (c: string) => {
