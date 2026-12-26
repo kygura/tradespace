@@ -2962,6 +2962,9 @@ button.book-row:focus-visible {
   font-size: var(--text-base);
   font-weight: 600;
 }
+.pair.pair--even {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+}
 .pair--share {
   grid-template-columns: minmax(0, 1fr) 64px 60px;
 }

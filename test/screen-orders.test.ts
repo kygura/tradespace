@@ -1,5 +1,7 @@
 // Orders and positions from the desk's own screen (src/orders/screen.ts). Propr and Hyperliquid are faked: what matters is
 // what reaches the venue, and before the owner's Approve press that is nothing, whatever the account's mode.
+import { orderBody, startAlgo } from "../web/src/lib/send.ts";
+import { BLANK, bodyOf } from "../web/src/lib/ticket.ts";
 import { describe, expect, test } from "bun:test";
 import { readAudit } from "../src/core/auth.ts";
 import { slipOf } from "../src/engine/approve.ts";
@@ -196,6 +198,17 @@ describe("the ones the server works over time", () => {
     expect((await d.call("/api/orders/running")).body.algos).toEqual([]);
     expect(d.net.writes).toEqual([]);
   });
+  for (const type of ["limit", "ladder", "market", "stop", "twap", "vwap", "pov", "chase", "iceberg", "swarm"])
+    test(`the page's own ${type} is one the server takes`, async () => {
+      const d = await desk("approve", venue(), true);
+      const rungs = type === "ladder" ? [{ price: "89000", size: "0.01" }, { price: "88500", size: "0.02" }] : [{ price: type === "stop" ? "91000" : "89000", size: "0.03" }];
+      const f = { ...BLANK, ladder: rungs, stop: "87000", targets: [{ price: "105000", share: "100" }], algo: startAlgo(type) };
+      const r = await d.call("/api/orders", { ...orderBody(f, bodyOf(f, "propr", "BTC"), { type, account: DESK, riskUsd: 60, leverage: 1.4 }), request_id: id() });
+      // The stub has no week of volume, which is asked for once the order itself was read.
+      if (type === "vwap") expect(r.body.error).toContain("half-hour volume");
+      else expect([r.status, r.body.status]).toEqual([202, "proposed"]);
+      expect(d.net.writes).toEqual([]);
+    });
   test("part of a position waits for the loop on auto, and is written down on a test account", async () => {
     const d = await desk("auto");
     expect((await d.call("/api/positions/P1/close", { account: DESK, share: 50, request_id: id() })).status).toBe(409);

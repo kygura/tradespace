@@ -77,6 +77,8 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
   full screen. Funding is a view of its own beside Price.
 - **Journal** is six figures, the result in R, the month by day, then the trades. **Accounts** is one account at a time:
   its balance between floor and target, the curve, and how much of each limit is used.
+- **The ticket's types.** Limit, Ladder and Advanced; the list comes from the server, and one it can't work is named with why.
+  The button says what happens: "Send long for approval" where the account may send, else "Save long plan" (`lib/send.ts`).
 - **Changing what is there.** Close, Move stop and Move target open in the position's row, show the result first and never send:
   the press asks for approval or, on an account that can't yet, is written down (`lib/orders.ts`). The open position's stop
   and target are lines on the chart too; a stop only gets tighter. Running lists what the server works over time and what

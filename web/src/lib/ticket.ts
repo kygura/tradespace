@@ -5,6 +5,7 @@ import { MAX_TARGETS, cleanLadder, cleanTargets, stopValid, targetBlocks } from 
 import type { PriceLevel } from './chart-levels'
 import { fmt, parseNum, usdSigned } from './num'
 import { sizeLadderToRisk } from './position'
+import type { AlgoF } from './send'
 import type { AcctId, PlanBody, Side } from './types'
 
 export { MAX_TARGETS }
@@ -16,7 +17,7 @@ export type TargetF = { price: string; share: string }
  * `size` is the whole of it when the size was typed. */
 export type RangeF = { first: string; last: string; count: number; weight: string; size: string }
 /** `risk` is the share of the account the stop may cost, in percent; null when the size was typed. */
-export type Form = { side: Side; ladder: RungF[]; range?: RangeF | null; stop: string; targets: TargetF[]; byHand: boolean; note: string; risk?: number | null; /** The most slippage he takes on what fills right away, percent. */ maxSlip?: string; /** The other accounts the same plan goes to. */ also?: AcctId[] }
+export type Form = { side: Side; ladder: RungF[]; range?: RangeF | null; stop: string; targets: TargetF[]; byHand: boolean; note: string; risk?: number | null; /** The most slippage he takes on what fills right away, percent. */ maxSlip?: string; /** The other accounts the same plan goes to. */ also?: AcctId[]; /** An order type from "Advanced"; a limit or a ladder without it. */ type?: string; algo?: AlgoF; /** Which of the firm's accounts it is sent to. */ on?: string }
 
 /** One price in the ticket: a box he can be typing in, and a line on the chart. */
 export type Box = 'stop' | 'first' | 'last' | `entry${number}` | `target${number}`
@@ -204,6 +205,7 @@ export function formLines(f: Form, coin: string, x: { lossUsd: number | null; en
   return [
     ...entries,
     ...line('stop', f.stop, 'stop', x.lossUsd != null ? usdSigned(-x.lossUsd) : ''),
+    ...(price(f.algo?.limit ?? '') != null && f.type ? [{ price: num(f.algo!.limit!)!, label: 'Worst price in your ticket', kind: 'exit' as const, tag: 'Worst price' }] : []),
     ...f.targets.flatMap((t, i) => {
       const r = multipleOf(f.side, x.entry, num(f.stop), num(t.price))
       return line(`target${i}`, t.price, 'target', [f.targets.length > 1 || f.byHand ? `${t.share || 0}%` : '', r != null && r > 0 ? `${fmt(r, 1)}R` : ''].filter(Boolean).join(', '))
