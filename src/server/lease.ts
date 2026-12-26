@@ -11,7 +11,7 @@
 // the version, so the blind write fails exactly when someone else touched it; only then does it read and decide.
 import type { Kv } from "../journal/store.ts";
 
-export const LOOPS = ["watch", "scan", "desk", "session-end", "goals", "chain", "stops", "guard"] as const;
+export const LOOPS = ["watch", "scan", "desk", "session-end", "goals", "chain", "stops", "guard", "algos"] as const;
 /** Loops "all" leaves out: they must be named in SERVER_LOOPS (stops opens a Hyperliquid websocket and spends REST weight). */
 export const OPT_IN_LOOPS: readonly LoopName[] = ["stops"];
 export type LoopName = (typeof LOOPS)[number];

@@ -104,6 +104,8 @@ export type AgentAccount = {
   requests?: EngineRequest[];
   order_ids?: string[];
   result?: NonNullable<LadderResult["result"]>;
+  /** The algo started for this account (propr_algos follows it). */
+  algo_id?: string;
   proposalId?: string;
   ticketId?: string;
   undo?: Undo;
@@ -168,6 +170,7 @@ export function agentResponse(intent: Intent, outcomes: AccountOutcome[], o: { p
     return {
       accountId: x.accountId, ...(x.label ? { label: x.label } : {}), status: statusOf(x), mode: o.preview || x.result?.status === "dry_run" ? "dry_run" : "live", reasons,
       plan: d ? planOf(d) : null, ...(x.decision ? { decision: x.decision } : {}), ...(x.requests ? { requests: x.requests } : {}), ...(ids?.length ? { order_ids: ids } : {}), ...(rows ? { result: rows } : {}),
+      ...(x.result?.algoId ? { algo_id: x.result.algoId } : {}),
       ...(x.result?.proposalId ? { proposalId: x.result.proposalId } : {}), ...(x.result?.ticketId ? { ticketId: x.result.ticketId } : {}), ...(x.result?.undo ? { undo: x.result.undo } : {}),
       ...(x.result && x.result.staleSnapshotAgeMs != null ? { staleSnapshotAgeMs: x.result.staleSnapshotAgeMs } : {}),
     };

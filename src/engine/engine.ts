@@ -9,7 +9,10 @@ const line = (c: CheckResult) => `${c.name}: ${c.detail}`;
 
 /** Size `intent` for one account under its profile and run every check. Accepted only when no check fails.
  * `peers` are the desk's other accounts (hedge ban, one alt at a time, coin cooldown across accounts). */
-export function evaluate(intent: Intent, account: AccountSnapshot, profile: RiskProfile, now: number, peers: AccountSnapshot[] = []): Decision {
+export function evaluate(asked: Intent, account: AccountSnapshot, profile: RiskProfile, now: number, peers: AccountSnapshot[] = []): Decision {
+  // An algo that waits for a price is judged at that price: it is checked again, at the market, when it gets there.
+  const at = asked.algo?.trigger?.px;
+  const intent: Intent = at == null ? asked : { ...asked, market: { ...asked.market, mid: at } };
   const sizing: Sizing = sizeIntent(intent, account, profile);
   const checks = runChecks({ intent, account, profile, now, sizing, peers: peers.filter((x) => x.id !== account.id) });
   const failed = checks.filter((c) => !c.ok);

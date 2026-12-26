@@ -84,7 +84,7 @@ export function withExpiry(list: Proposal[], now: number): Proposal[] {
 
 /** The parts of an intent that make it a different trade to approve: where it enters, where it stops, what it targets and
  * how much it may risk. The words (reason, trigger) and the market read do not. */
-const ideaOf = (i: Intent) => JSON.stringify([i.orderType ?? "limit", i.entry ?? null, (i.ladder ?? []).map((l) => [l.price, l.weight]), i.stop, i.targets, i.riskCap ?? null, i.riskScale ?? null, i.maxLeverage ?? null, i.regimeMaxLeverage ?? null]);
+const ideaOf = (i: Intent) => JSON.stringify([i.orderType ?? "limit", i.entry ?? null, (i.ladder ?? []).map((l) => [l.price, l.weight]), i.stop, i.targets, i.riskCap ?? null, i.riskScale ?? null, i.maxLeverage ?? null, i.regimeMaxLeverage ?? null, ...(i.algo ? [{ ...i.algo, weights: null }] : [])]);
 
 /** Adds a pending proposal. The same trade (account, coin, side, setup) already pending: an identical idea is that one;
  * a different idea replaces it (the old one is marked superseded), so the owner never approves old numbers. One that is

@@ -13,6 +13,8 @@ the repo is public.
   That key submits, annotates and tracks; it cannot send an order or switch a mode.
 - `trade:execute` goes on its own key (`bun run agent key create <name> trade:read,trade:execute`): it can set an
   account to `dry` or `approve`. `auto` is switched on only from the desk page signed in (`APP_PASSWORD`).
+- With that key, `account: "paper"` (or `accounts: ["paper"]`) on any `propr_*` tool trades the paper account at live
+  prices and sends nothing: `docs/algos.md`.
 - `AGENT_KEY` (the routine) reaches REST only, never MCP: it reads the inbox, submits setups (logged, not armed,
   unless `SETUP_ROUTINE_ARMS=1`), annotates, writes reads and holds. It cannot arm, cancel, fill or change modes.
 

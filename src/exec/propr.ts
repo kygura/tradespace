@@ -195,6 +195,15 @@ export class ProprClient {
     for (const r of working) byId.set(r.orderId, r);
     return [...byId.values()];
   }
+  /** The latest hundred orders, in one request: what an algo asks every few seconds. */
+  async recentOrders(accountId: string) {
+    return rows(await this.req<Rows<Record<string, unknown>>>("GET", `/accounts/${encodeURIComponent(accountId)}/orders`, { params: { limit: PAGE, offset: 0 } }));
+  }
+  /** Every order still working, however old. */
+  async workingOrders(accountId: string) {
+    const path = `/accounts/${encodeURIComponent(accountId)}/orders`;
+    return (await Promise.all(WORKING.map((status) => this.whole<Record<string, unknown>>(path, ["orderId"], { status })))).flat();
+  }
   /** Trades, newest first; with `since`, only back to that time (the day's realized P&L). */
   async trades(accountId: string, since?: number) {
     const path = `/accounts/${encodeURIComponent(accountId)}/trades`;

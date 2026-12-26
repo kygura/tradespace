@@ -123,7 +123,8 @@ describe("one gateway", () => {
     }
     expect(entry).toEqual(["src/engine/executor.ts"]);
     // Closes and protective stops: the engine, the guard and the agent's close; none of them can open exposure.
-    expect(reduce.sort()).toEqual(["src/core/propr.ts", "src/desk/conjecture-run.ts", "src/engine/executor.ts", "src/guard/propr-guard.ts"]);
+    // The algo runner sends its exits, and the stop and targets of what it opened, down the same lane.
+    expect(reduce.sort()).toEqual(["src/algo/api.ts", "src/algo/run.ts", "src/core/propr.ts", "src/desk/conjecture-run.ts", "src/engine/executor.ts", "src/guard/propr-guard.ts"]);
   });
   test("no old entry path or per-server account id is left in src/ or web/src/", async () => {
     const hits: string[] = [];

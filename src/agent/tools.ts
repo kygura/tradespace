@@ -5,7 +5,8 @@ import type { Fetch } from "../http.ts";
 import type { Kv } from "../journal/store.ts";
 import type { Scope } from "../core/auth.ts";
 import { KINDS, NotFound, parseAddInput, parseSearch, type AgentJournal } from "../core/journal.ts";
-import { proprLadder } from "../core/ladder.ts";
+import { proprLadder, proprOrder } from "../core/ladder.ts";
+import { onNamedAccount, paperReset } from "../paper/index.ts";
 import { Refused, proprAccount, proprCancel, proprClose, proprOrders, proprPositions, type Caller, type TradeCtx } from "../core/propr.ts";
 import { InputError } from "../core/risk.ts";
 import { CHECK_KINDS, CMP_OPS, METRICS, THESIS_LIMITS } from "../thesis/contract.ts";
@@ -27,6 +28,9 @@ import { SETUPS_MAX, readSetups } from "../desk/setups.ts";
 import { GRADE_DAYS, gradedSetups, type GradeCache } from "../desk/grade.ts";
 import { FRAMES, FRAME_MAX_CHARS, frameCadence, readFrames, readSources, writeFrame, writeSource } from "../desk/frames.ts";
 import { newerSource, readReportDir, reportView, REPORTS_DIR } from "../desk/reports.ts";
+import type { RateClass } from "./limits.ts";
+import { listAlgos, placeAlgo, setExits, steerAlgo, trailingStop } from "../algo/api.ts";
+import { ALGO_TYPES } from "../algo/plan.ts";
 import { SETUP_TOOLS } from "./setup-tools.ts";
 import { PRINCIPLE } from "../principle.ts";
 import { TIMEFRAMES } from "../timeframe.ts";
@@ -50,6 +54,10 @@ export type Tool = {
   run: (args: Record<string, unknown>, ctx: ToolCtx) => Promise<unknown>;
   /** The HTTP status of a successful answer when it is not 200 (a revision that opened a thesis is 201). */
   statusOf?: (out: unknown) => number;
+  /** Takes a request_id: a resend within 24 hours answers with the first result (src/agent/limits.ts). */
+  once?: true;
+  /** What a call counts as for the key's rate; default read or order, by readOnly. */
+  rate?: RateClass | ((args: Record<string, unknown>) => RateClass);
 };
 
 const str = (description: string) => ({ type: "string", description });
@@ -57,7 +65,13 @@ const num = (description: string) => ({ type: "number", description });
 const strs = (description: string) => ({ type: "array", items: { type: "string" }, description });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
 const trade = (c: ToolCtx): TradeCtx => c;
-const ACCOUNT = { account: str("The Propr account: a desk account id such as propr-nung1btt (or its full Propr id). Reads without it return every active Propr account; with exactly one active it is that one. A cancel or close without it is refused unless exactly one Propr account is active.") };
+const ACCOUNT = { account: str("The Propr account: a desk account id such as propr-nung1btt (or its full Propr id). Reads without it return every active Propr account; with exactly one active it is that one. A cancel or close without it is refused unless exactly one Propr account is active. `paper` is the paper account: live prices, no real order, never included unless named.") };
+
+const REQUEST_ID = str("Any text of up to 64 characters that names this one request. Sending the same call again with it within 24 hours returns the first result (repeated: true) instead of doing it twice.");
+const DRY = { type: "boolean", description: "Default true: a preview, nothing sent." };
+const SIDE = { type: "string", enum: ["long", "short"], description: "Needed only if both sides are open." };
+const CLUSTER = { type: "object", properties: { at: num("A price inside that cluster."), why: str("Why the stop belongs there: one line, 10 to 300 characters.") }, required: ["at", "why"], additionalProperties: false, description: "Only when the stop sits at a liquidation or stop cluster on purpose (the preview names it)." };
+const ACCOUNTS = strs('Desk account ids to run on, such as propr-nung1btt. Leave out for every active account. ["paper"] runs it on the paper account instead (on its own, never with real ones).');
 
 const ENTRY_FIELDS = {
   kind: { type: "string", enum: [...KINDS], description: "lesson, market_note, trade_review or thesis" },
@@ -459,7 +473,7 @@ const BARE_TOOLS: Tool[] = [
     scope: "trade:read",
     readOnly: true,
     inputSchema: obj({ ...ACCOUNT }),
-    run: (a, c) => proprAccount(trade(c), a.account as never),
+    run: (a, c) => onNamedAccount(trade(c), a, (t, x) => proprAccount(t, x.account as never)),
   },
   {
     name: "propr_positions",
@@ -468,7 +482,7 @@ const BARE_TOOLS: Tool[] = [
     scope: "trade:read",
     readOnly: true,
     inputSchema: obj({ ...ACCOUNT }),
-    run: (a, c) => proprPositions(trade(c), a.account as never),
+    run: (a, c) => onNamedAccount(trade(c), a, (t, x) => proprPositions(t, x.account as never)),
   },
   {
     name: "propr_orders",
@@ -477,7 +491,7 @@ const BARE_TOOLS: Tool[] = [
     scope: "trade:read",
     readOnly: true,
     inputSchema: obj({ symbol: str("e.g. BTC"), ...ACCOUNT }),
-    run: (a, c) => proprOrders(trade(c), typeof a.symbol === "string" ? a.symbol : null, a.account as never),
+    run: (a, c) => onNamedAccount(trade(c), a, (t, x) => proprOrders(t, typeof x.symbol === "string" ? x.symbol : null, x.account as never)),
   },
   {
     name: "propr_place_ladder",
@@ -493,39 +507,169 @@ const BARE_TOOLS: Tool[] = [
         range_low: num("Low edge of the entry zone."),
         range_high: num("High edge of the entry zone."),
         orders: { type: "integer", minimum: 1, maximum: 20, description: "How many limit orders across the zone." },
+        skew: num("How much bigger the order at range_low is than the one at range_high, 0.1 to 10 (1, the default, is even; 3 puts three times the weight at the low end; 0.33 the reverse)."),
         total_risk_usd: num("Most each account may lose at the stop if every order fills, in USD (a cap per account). Give this or risk_pct."),
         risk_pct: num("Most each account may lose at the stop if every order fills, % of its equity (a cap per account). Give this or total_risk_usd."),
         stop: num("Stop loss: under range_low for a long, over range_high for a short. Required."),
         timeframe: { type: "string", enum: [...TIMEFRAMES], description: "The chart the ladder is read and its stop drawn on: the stop must clear that chart's ATR. Left out: the 1h ATR, and the answer says so." },
         targets: { type: "array", items: { type: "number" }, maxItems: 4, description: "Take-profit prices; each rung's size is split across them." },
         leverage: num("Most leverage the ladder may use if every order fills (and the setting on Propr)."),
-        accounts: strs("Desk account ids to run on, such as propr-nung1btt. Leave out for every active account."),
+        request_id: REQUEST_ID,
+        accounts: ACCOUNTS,
         dry_run: { type: "boolean", description: "Default true: a preview, nothing sent. False runs each account's stored mode." },
         stop_at_cluster: { type: "object", properties: { at: num("A price inside that cluster."), why: str("Why the stop belongs there: one line, 10 to 300 characters.") }, required: ["at", "why"], additionalProperties: false, description: "Only when the stop sits at a liquidation or stop cluster on purpose (the preview names it). Without it an account on auto refuses the ladder." },
         reason: str("The thesis: why this zone, why now. Required; it goes into the journal's trade review."),
       },
       ["symbol", "side", "range_low", "range_high", "orders", "stop", "leverage", "reason"],
     ),
-    run: (a, c) => proprLadder(trade(c), a),
+    once: true,
+    run: (a, c) => onNamedAccount(trade(c), a, proprLadder),
     statusOf: (out) => ((out as { status?: unknown }).status === "proposed" ? 202 : 200),
+  },
+  {
+    name: "propr_place_order",
+    title: "Place one market or limit order on Propr",
+    description:
+      "One entry, market or limit, with its own reduce-only stop and optional targets. Everything else is propr_place_ladder's: it goes to EVERY active account (or only those in `accounts`), total_risk_usd or risk_pct is a cap per account and the engine sizes under it, and each account's checks and mode decide what happens. A limit is a plain GTC order; one more than 0.05% through the current price is refused. A market order is sized at the mid and fills at the book. Dry run by default (a preview, nothing sent). dry_run false runs each account's stored mode: dry (evaluated, not sent), approve (status `proposed`, HTTP 202, it waits for the owner) or auto (sent). Try it on accounts [\"paper\"] first.",
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj(
+      {
+        symbol: str("Hyperliquid perp, e.g. BTC"),
+        side: { type: "string", enum: ["long", "short"] },
+        type: { type: "string", enum: ["market", "limit"] },
+        price: num("The limit price. Required for a limit, refused for a market order."),
+        total_risk_usd: num("Most each account may lose at the stop, in USD (a cap per account). Give this or risk_pct."),
+        risk_pct: num("Most each account may lose at the stop, % of its equity (a cap per account). Give this or total_risk_usd."),
+        stop: num("Stop loss. Required."),
+        timeframe: { type: "string", enum: [...TIMEFRAMES], description: "The chart the stop is drawn on: it must clear that chart's ATR. Left out: the 1h ATR." },
+        targets: { type: "array", items: { type: "number" }, maxItems: 4, description: "Take-profit prices; the size is split across them." },
+        leverage: num("Most leverage the order may use (and the setting on Propr)."),
+        request_id: REQUEST_ID,
+        accounts: ACCOUNTS,
+        dry_run: { type: "boolean", description: "Default true: a preview, nothing sent. False runs each account's stored mode." },
+        stop_at_cluster: { type: "object", properties: { at: num("A price inside that cluster."), why: str("Why the stop belongs there: one line, 10 to 300 characters.") }, required: ["at", "why"], additionalProperties: false, description: "Only when the stop sits at a liquidation or stop cluster on purpose (the preview names it)." },
+        reason: str("The thesis: why here, why now. Required; it goes into the journal's trade review."),
+      },
+      ["symbol", "side", "type", "stop", "leverage", "reason"],
+    ),
+    once: true,
+    run: (a, c) => onNamedAccount(trade(c), a, proprOrder),
+    statusOf: (out) => ((out as { status?: unknown }).status === "proposed" ? 202 : 200),
+  },
+  {
+    name: "propr_place_algo",
+    title: "Work an order over time on Propr",
+    description:
+      "Start an order the server works for you. type: twap (equal market clips over `minutes`), chase_twap (each clip rests post-only at the touch, what is missed is swept at market, so it ends on time), vwap (the same, paced by the coin's usual volume by time of day; 3h or more), pov (`rate` % of the volume that trades; no final sweep), chase (the whole size rests post-only one tick ahead of the touch and follows the market, never past `limit`), iceberg (one of `clips` shows at `limit` at a time), swarm (`clips` small immediate orders, a few per step, none retried). market, limit, twap and chase_twap can wait for a trigger_price, above or below the price now. " +
+      "An entry goes to EVERY active account (or `accounts`), sized under total_risk_usd or risk_pct with a required stop, and the WHOLE size passes every check before the first clip; each clip is checked again and carries its own stop. Each account's mode decides: dry (evaluated only), approve (one proposal for the whole algo, HTTP 202) or auto (started: algo_id in `accounts`). reduce_only true works out of an open position instead (one `account`, percent or quantity, no stop or risk) and never flips it. Follow with propr_algos; pause, resume or cancel with propr_algo_action. Dry run by default. Try it on accounts [\"paper\"] first: paper runs at live prices.",
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj(
+      {
+        symbol: str("Hyperliquid perp, e.g. BTC"),
+        side: { type: "string", enum: ["long", "short"], description: "The side to open. With reduce_only: the position's side, needed only if both are open." },
+        type: { type: "string", enum: [...ALGO_TYPES] },
+        minutes: num("How long it runs, 5 to 1440. Required for twap and chase_twap; vwap 180 to 1440 (default 720); for the others, when it gives up (default 1440)."),
+        limit: num("The worst price any order may trade at. Required for limit and iceberg. Past it the algo waits (a chase ends)."),
+        randomize: { type: "boolean", description: "Vary clip size and timing by up to 20%. Default false." },
+        rate: num("pov: % of the market's volume, 1 to 30. Default 5."),
+        clips: { type: "integer", minimum: 2, maximum: 200, description: "iceberg (10 to 200) and swarm (2 to 200): how many parts. A part under the minimum order is raised to it." },
+        aggression: { type: "integer", minimum: 1, maximum: 5, description: "swarm: 1, 2, 5, 10 or 20 clips a step. Default 3." },
+        trigger_price: num("Start only once the price gets here."),
+        total_risk_usd: num("Entry: most each account may lose at the stop, in USD. Give this or risk_pct."),
+        risk_pct: num("Entry: most each account may lose at the stop, % of its equity. Give this or total_risk_usd."),
+        stop: num("Entry: stop loss. Required."),
+        timeframe: { type: "string", enum: [...TIMEFRAMES], description: "Entry: the chart the stop is drawn on. Left out: the 1h ATR." },
+        targets: { type: "array", items: { type: "number" }, maxItems: 4, description: "Entry: take-profit prices, placed for what filled when the algo ends." },
+        leverage: num("Entry: most leverage it may use."),
+        accounts: ACCOUNTS,
+        stop_at_cluster: CLUSTER,
+        reason: str("Entry: the thesis. Required."),
+        reduce_only: { type: "boolean", description: "Work out of an open position instead of into one." },
+        ...ACCOUNT,
+        percent: num("reduce_only: how much of the position, %. Default 100."),
+        quantity: num("reduce_only: how much of the position, in coins."),
+        request_id: REQUEST_ID,
+        dry_run: { type: "boolean", description: "Default true: a preview, nothing started. False runs each account's stored mode." },
+      },
+      ["symbol", "type"],
+    ),
+    once: true,
+    rate: (a) => (a.reduce_only === true ? "exit" : "order"),
+    run: (a, c) => onNamedAccount(trade(c), a, placeAlgo),
+    statusOf: (out) => ((out as { status?: unknown }).status === "proposed" ? 202 : 200),
+  },
+  {
+    name: "propr_algos",
+    title: "Follow the algos",
+    description: "The algos running, with what filled, the average price, the resting clip and why one is waiting, and the last 20 that ended with how. `id` for one. The paper account's are listed with account \"paper\".",
+    scope: "trade:read",
+    readOnly: true,
+    inputSchema: obj({ id: str("al_..."), symbol: str("e.g. BTC"), ...ACCOUNT }),
+    run: (a, c) => onNamedAccount(trade(c), a, listAlgos),
+  },
+  {
+    name: "propr_algo_action",
+    title: "Pause, resume or cancel an algo",
+    description: "Pause (its resting clip is taken off and its clock stops), resume, or cancel one algo. What it filled stays, with its stop; a cancel also places its targets. Works on real and paper algos alike.",
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj({ id: str("al_..."), action: { type: "string", enum: ["pause", "resume", "cancel"] } }, ["id", "action"]),
+    rate: (a) => (a.action === "resume" ? "order" : "exit"),
+    run: (a, c) => steerAlgo(trade(c), a),
+  },
+  {
+    name: "propr_set_exits",
+    title: "Set or move a position's stop and take profit",
+    description: "Place stop and/or take_profit on an open position, at Propr, as reduce-only market triggers. For the whole position (the default) they replace what is there; with percent or quantity they are added for that part. The new order is placed before an old one is cancelled, and a stop is refused when the position could lose more at it than at the stops there now. To exit at a price by limit, TWAP or chase, use propr_place_algo with reduce_only and trigger_price. Dry run by default; live only on an account in auto mode.",
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj({ symbol: str("e.g. BTC"), ...ACCOUNT, side: SIDE, stop: num("The new stop price."), take_profit: num("The new take-profit price."), percent: num("How much of the position, %. Default 100."), quantity: num("How much of the position, in coins."), request_id: REQUEST_ID, dry_run: DRY }, ["symbol"]),
+    once: true,
+    rate: "exit",
+    run: (a, c) => onNamedAccount(trade(c), a, setExits),
+  },
+  {
+    name: "propr_trailing_stop",
+    title: "Trail a stop behind the price",
+    description: "Close the whole position once the price turns back by trail_percent or trail_usd from its best since now. It only tightens. exit: market (default) or chase. The server watches it, nothing rests at Propr, so the position's own stop stays as the backstop. One per position; stop it with propr_algo_action. Dry run by default; live only on an account in auto mode.",
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj({ symbol: str("e.g. BTC"), ...ACCOUNT, side: SIDE, trail_percent: num("Distance, % of the best price."), trail_usd: num("Distance in USD of price."), exit: { type: "string", enum: ["market", "chase"] }, request_id: REQUEST_ID, dry_run: DRY }, ["symbol"]),
+    once: true,
+    rate: "exit",
+    run: (a, c) => onNamedAccount(trade(c), a, trailingStop),
+  },
+  {
+    name: "propr_paper_reset",
+    title: "Reset the paper account",
+    description: "Start the paper account over with a new balance (default 10,000 USD): its positions, orders and fills are cleared, and the run it ends is kept with its result and fills (the last 20). Touches the paper account only.",
+    scope: "trade:execute",
+    readOnly: false,
+    inputSchema: obj({ balance: num("Starting balance in USD, 1,000 to 1,000,000. Default 10,000.") }),
+    run: (a, c) => paperReset(trade(c), a),
   },
   {
     name: "propr_cancel",
     title: "Cancel Propr orders",
-    description: "Cancel one order (order_id) or every open order on a symbol, on one Propr account. Name it with `account`; without it the call is refused unless exactly one Propr account is active (the refusal lists them). An inactive or breached account is refused. Stops and targets of an open position are kept. Dry run by default; live is refused on an account in dry mode.",
+    description: "Cancel one order (order_id) or every open order on a symbol, on one Propr account. Name it with `account`; without it the call is refused unless exactly one Propr account is active (the refusal lists them). An inactive or breached account is refused. Stops and targets of an open position are kept, and running algos keep their orders and go on unless algos is true. Dry run by default; live is refused on an account in dry mode.",
     scope: "trade:execute",
     readOnly: false,
-    inputSchema: obj({ symbol: str("e.g. BTC"), ...ACCOUNT, order_id: str("One order to cancel; omit to cancel all on the symbol."), dry_run: { type: "boolean", description: "Default true." } }, ["symbol"]),
-    run: (a, c) => proprCancel(trade(c), a),
+    inputSchema: obj({ symbol: str("e.g. BTC"), ...ACCOUNT, order_id: str("One order to cancel; omit to cancel all on the symbol."), algos: { type: "boolean", description: "Also stop the algos running on the symbol. Default false." }, dry_run: { type: "boolean", description: "Default true." } }, ["symbol"]),
+    rate: "exit",
+    run: (a, c) => onNamedAccount(trade(c), a, proprCancel),
   },
   {
     name: "propr_close",
     title: "Close a Propr position",
-    description: "Close a position at market, reduce-only, then cancel its leftover stops and targets, on one Propr account. Name it with `account`; without it the call is refused unless exactly one Propr account is active (the refusal lists them). An inactive or breached account is refused. Dry run by default; live only on an account in auto mode.",
+    description: "Close a position at market, reduce-only, then cancel its leftover stops and targets, on one Propr account. Name it with `account`; without it the call is refused unless exactly one Propr account is active (the refusal lists them). An inactive or breached account is refused. Algos running on the position are stopped first. Dry run by default; live only on an account in auto mode.",
     scope: "trade:execute",
     readOnly: false,
-    inputSchema: obj({ symbol: str("e.g. BTC"), ...ACCOUNT, side: { type: "string", enum: ["long", "short"], description: "Needed only if both sides are open." }, dry_run: { type: "boolean", description: "Default true." } }, ["symbol"]),
-    run: (a, c) => proprClose(trade(c), a),
+    inputSchema: obj({ symbol: str("e.g. BTC"), ...ACCOUNT, side: { type: "string", enum: ["long", "short"], description: "Needed only if both sides are open." }, request_id: REQUEST_ID, dry_run: { type: "boolean", description: "Default true." } }, ["symbol"]),
+    once: true,
+    rate: "exit",
+    run: (a, c) => onNamedAccount(trade(c), a, proprClose),
   },
   {
     name: "guard_upkeep_verdict",

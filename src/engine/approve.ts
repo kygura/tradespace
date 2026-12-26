@@ -98,7 +98,7 @@ async function approveInner(p: EngineProposal, deps: ApproveDeps, held: Held): P
   if (!d.accepted) return refused([`checks now failing: ${d.failed.map((c) => c.name).join(", ") || "none named"}`, ...d.reasons, ...note]);
 
   const redecide = redecider({ state: deps.state, kv: deps.kv, now: clock }, { accountId: p.accountId, intent: async () => fresh(), mode: () => "auto" });
-  const ex = await executeDecision(d, { env: deps.env, kv: deps.kv, now: () => now, intent, account: r.account, client: deps.client, manual: deps.manual, staleSnapshotAgeMs: r.staleSnapshotAgeMs, approved: true, redecide, held });
+  const ex = await executeDecision(d, { env: deps.env, kv: deps.kv, now: () => now, intent, account: r.account, client: deps.client, manual: deps.manual, staleSnapshotAgeMs: r.staleSnapshotAgeMs, approved: true, redecide, held, ...(p.origin ? { origin: p.origin } : {}) });
   const result = (ex.rows ?? []).map((x) => ({ type: x.type, orderId: x.orderId, status: x.status }));
   const stale = note;
   if (ex.status === "placed" || ex.status === "ticketed") return { status: "placed", reasons: [...ex.reasons, ...stale], ...(result.length ? { result } : {}), execution: ex };

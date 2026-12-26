@@ -46,6 +46,13 @@ export async function hlCandles(coin: string, interval: string, hours: number, f
   return rows.map((r) => ({ t: r.t, o: +r.o, h: +r.h, l: +r.l, c: +r.c, v: +r.v })).sort((a, b) => a.t - b.t);
 }
 
+/** The visible book, best price first on each side (Hyperliquid shows 20 levels). */
+export async function hlBook(coin: string, fetchFn?: Fetch): Promise<{ bids: Array<{ px: number; sz: number }>; asks: Array<{ px: number; sz: number }> }> {
+  const r = await postJson<{ levels?: Array<Array<{ px: string; sz: string }>> } | null>(hlUrl(), { type: "l2Book", coin }, fetchFn);
+  const side = (i: number) => (r?.levels?.[i] ?? []).map((l) => ({ px: Number(l.px), sz: Number(l.sz) })).filter((l) => l.px > 0 && l.sz > 0);
+  return { bids: side(0), asks: side(1) };
+}
+
 /** Hourly funding settlements over the last `hours`, oldest first: the rate and the premium it settled on. */
 export async function hlFundingRows(coin: string, hours: number, fetchFn?: Fetch, now = Date.now()): Promise<Array<{ rate: number; premium: number }>> {
   const rows = await postJson<Array<{ fundingRate: string; premium?: string; time: number }>>(hlUrl(), { type: "fundingHistory", coin, startTime: now - hours * 3_600_000 }, fetchFn);

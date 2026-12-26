@@ -25,6 +25,8 @@
 //   guard        the Propr guardian (src/guard/propr-guard.ts): his limits made binding on Propr, every PROPR_GUARD_EVERY
 //                (default 1m). Dry by default (records what it would close); PROPR_GUARD=live closes, =off stops it.
 //                It runs whenever the desk loop does and PROPR_API_KEY is set, like chain.
+//   algos        works the running algos (src/algo, docs/algos.md): every 5s while one runs, on paper and on accounts in
+//                auto mode. It starts nothing on its own; an agent does, with propr_place_algo.
 //   stops        the stop map (docs/stops.md): hypertrade's crawler on BTC and ETH, snapshots in SQLite at STOPS_DB.
 //                Opt-in: "all" leaves it out, list it by name.
 //
@@ -61,6 +63,8 @@ import { configureHistory } from "../history/turso.ts";
 import { makeUpkeep } from "./upkeep.ts";
 import { chainEveryMin, chainOn, chainTick } from "../chain/index.ts";
 import { guardClient, guardConfig, guardMemo, guardOn, guardTick } from "../guard/propr-guard.ts";
+import { algoPass } from "../algo/pass.ts";
+import { AgentJournal } from "../core/journal.ts";
 import { LOOPS, OPT_IN_LOOPS, type LoopName } from "./lease.ts";
 import { createStops, historyOf, liqHistoryOf, stopsConfig, type LiqLatestCoin } from "../stops/loop.ts";
 import { StopStore } from "../stops/store.ts";
@@ -80,6 +84,9 @@ export const DEFAULT_SESSION_END_TIMES = Array.from({ length: 24 }, (_, h) => `$
 export const DEFAULT_GOALS_TIMES = "12:10";
 /** Final setup grades older than this go when the store opens (calibration reads 90 days). */
 const GRADES_KEEP_DAYS = 180;
+
+/** How often running algos are looked at. Propr has no order stream, so this is also how fast a resting order follows the price. */
+const ALGO_TICK_MS = 5_000;
 
 /** SERVER_LOOPS → the loops to run. "all" (or unset) is every loop, "none" is HTTP only. Throws on an unknown name. */
 export function parseLoops(spec: string | undefined): Set<LoopName> {
@@ -324,6 +331,24 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
             ctx.fail(e);
           }
           if (!(await ctx.sleep(cfg.everyMin * 60_000))) return;
+        }
+      },
+    });
+  }
+  if (loops.has("algos")) {
+    const journal = new AgentJournal(kv, null);
+    specs.push({
+      name: "algos",
+      staleMs: 5 * 60_000,
+      async run(ctx) {
+        for (;;) {
+          try {
+            const r = await algoPass({ env, kv, journal, caller: { keyId: "system", name: "algos" } }, (m) => ctx.log(m));
+            ctx.ok(r.real + r.paper ? `${r.real} running, ${r.paper} on paper` : "none running");
+          } catch (e) {
+            ctx.fail(e);
+          }
+          if (!(await ctx.sleep(ALGO_TICK_MS))) return;
         }
       },
     });

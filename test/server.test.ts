@@ -338,7 +338,7 @@ describe("leases", () => {
 
 describe("SERVER_LOOPS", () => {
   test("all, none, a list, and a typo", () => {
-    expect([...parseLoops(undefined)].sort()).toEqual(["chain", "desk", "goals", "guard", "scan", "session-end", "watch"]);
+    expect([...parseLoops(undefined)].sort()).toEqual(["algos", "chain", "desk", "goals", "guard", "scan", "session-end", "watch"]);
     expect(parseLoops("none").size).toBe(0);
     expect([...parseLoops("watch, desk")]).toEqual(["watch", "desk"]);
     // stops is opt-in: "all" leaves it out, naming it turns it on.
