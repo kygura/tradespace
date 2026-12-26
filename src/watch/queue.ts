@@ -565,6 +565,19 @@ export class WatchQueue {
 
 // ---------- The API's two calls (src/agent/tools.ts for keys, src/journal/app.ts for the desk's session) ----------
 
+/** The alerts the server sent to a phone (src/push/loop.ts): item id, then device id, then when. */
+export const PUSH_SENT_KEY = "push:sent";
+
+/** Item id → when a phone first rang for it, for these items. Such an item goes out with `rang`, so the routine reads it
+ * without announcing it again. */
+async function rangAt(kv: Kv, items: QueuedSignal[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!items.some((x) => isDeskKind(x.kind) && x.severity !== "low")) return out;
+  const sent = ((await kv.getVersioned(PUSH_SENT_KEY).catch(() => null))?.value ?? {}) as Record<string, Record<string, string>>;
+  for (const [id, by] of Object.entries(sent)) out.set(id, Object.values(by).sort()[0]!);
+  return out;
+}
+
 /** A queue item for the API: `brief` leaves out the payload (the desk's list). */
 const view = (x: QueuedSignal, brief: boolean) => (brief ? { ...x, payload: undefined } : x);
 
@@ -584,7 +597,8 @@ export async function listSignals(kv: Kv, args: Record<string, unknown>, opts: {
   const fold = flag(args.byCoin) ? foldByCoin(queue.items, Number.isFinite(capArg) && capArg >= 0 ? Math.min(capArg, QUEUE_MAX) : (opts.cap ?? ATTENTION_CAP)) : null;
   const shown = fold ? [...chosen, ...fold.own, ...fold.rows.flatMap((r) => r.parts)] : chosen;
   const full = new Map((brief ? shown : await hydrate(kv, [...new Map(shown.map((x) => [x.id, x])).values()])).map((x) => [x.id, x]));
-  const out = (x: QueuedSignal) => view(full.get(x.id) ?? x, brief);
+  const rang = await rangAt(kv, shown);
+  const out = (x: QueuedSignal) => ({ ...view(full.get(x.id) ?? x, brief), ...(rang.has(x.id) ? { rang: rang.get(x.id) } : {}) });
   const folded = fold && {
     header: foldHeader(fold),
     cap: fold.cap,

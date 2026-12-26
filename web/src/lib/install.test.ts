@@ -53,6 +53,52 @@ describe('service worker', () => {
   })
 })
 
+describe('alerts', () => {
+  const START = Date.now()
+  /** The push and click handlers, with the notifications shown and the pages opened. */
+  function phone(pages: { visibilityState: string; focus: () => Promise<void>; navigate: (u: string) => Promise<void> }[] = []) {
+    const on: Record<string, (e: unknown) => void> = {}
+    const shown: [string, NotificationOptions][] = []
+    const opened: string[] = []
+    const self = {
+      addEventListener: (n: string, f: (e: unknown) => void) => (on[n] = f), skipWaiting() {}, location: { origin: ORIGIN },
+      registration: { showNotification: async (t: string, o: NotificationOptions) => void shown.push([t, o]) },
+      clients: { claim: async () => {}, matchAll: async () => pages, openWindow: async (u: string) => void opened.push(u) },
+    }
+    new Function('self', readFileSync(at('public/sw.js'), 'utf8'))(self)
+    const fire = async (name: string, e: object) => {
+      let done: unknown
+      on[name]!({ ...e, waitUntil: (p: unknown) => (done = p) })
+      await done
+    }
+    return { shown, opened, push: (note: unknown) => fire('push', { data: { json: () => note } }), tap: () => fire('notificationclick', { notification: { close() {} } }) }
+  }
+
+  test('it shows the words and the time left, with no button on it', async () => {
+    const p = phone()
+    await p.push({ title: 'BTC long needs your OK.', tag: 'a', until: START + (3 * 60 + 40) * 60_000 + 30_000 })
+    await p.push({ title: 'ETH is close to its stop.', tag: 'b' })
+    await p.push({ title: 'BTC long needs your OK.', tag: 'c', until: START + 2 * 3_600_000 + 30_000 })
+    await p.push({ title: 'BTC long needs your OK.', tag: 'd', until: START - 1 })
+    expect(p.shown.map(([t, o]) => [t, o.body, o.tag])).toEqual([
+      ['BTC long needs your OK.', '3 h 40 min left.', 'a'],
+      ['ETH is close to its stop.', undefined, 'b'],
+      ['BTC long needs your OK.', '2 h left.', 'c'],
+      ['BTC long needs your OK.', 'Its time is up.', 'd'],
+    ])
+    for (const [, o] of p.shown) expect(o).not.toHaveProperty('actions')
+  })
+  test('a tap goes to what waits, in the page that is open or a new one', async () => {
+    const closed = phone()
+    await closed.tap()
+    expect(closed.opened).toEqual([`${ORIGIN}/today#waiting`])
+    const went: string[] = []
+    const open = phone([{ visibilityState: 'hidden', focus: async () => {}, navigate: async (u) => void went.push(u) }])
+    await open.tap()
+    expect([went, open.opened]).toEqual([[`${ORIGIN}/today#waiting`], []])
+  })
+})
+
 describe('installing', () => {
   test('the manifest is linked and its icons are the sizes it says', () => {
     expect(readFileSync(at('index.html'), 'utf8')).toContain('<link rel="manifest" href="/manifest.webmanifest" />')

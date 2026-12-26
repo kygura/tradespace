@@ -27,6 +27,8 @@
 //                It runs whenever the desk loop does and PROPR_API_KEY is set, like chain.
 //   hyperliquid  keeps a stop under every filled part of an entry on Hyperliquid and places its targets (src/hyperliquid).
 //                It runs whenever HYPERLIQUID_AGENT_KEY is set.
+//   push         rings the owner's phones for the urgent queue items, looking every 5s (src/push/loop.ts). It runs once a
+//                phone has turned alerts on, from that moment on.
 //   algos        works the running algos (src/algo, docs/algos.md): every 5s while one runs, on paper and on accounts in
 //                auto mode. It starts nothing on its own; an agent does, with propr_place_algo.
 //   stops        the stop map (docs/stops.md): hypertrade's crawler on BTC and ETH, snapshots in SQLite at STOPS_DB.
@@ -79,6 +81,8 @@ import { LEASE_TTL_DEFAULT_MS, LEASE_TTL_LOCAL_MS, slotLoop, staleLine, Supervis
 import { appPassword } from "../app-password.ts";
 import { scrub } from "../exec/propr.ts";
 import { appendItems, deskItem } from "../watch/queue.ts";
+import { pushLoop } from "../push/loop.ts";
+import { readPhones } from "../push/phones.ts";
 import { postRoutine, routineTarget, routineWent } from "../watch/wake.ts";
 import { liveTradingEnabled } from "../orders/state.ts";
 
@@ -434,6 +438,9 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
   const leaseTtlMs = tfEnv(env, ["SERVER_LEASE_TTL"], (kv.kind === "sqlite" ? LEASE_TTL_LOCAL_MS : LEASE_TTL_DEFAULT_MS) / 60_000, 3, 30) * 60_000;
   const sup = new Supervisor(specs, { kv: leases ? kv : null, host, log: say, leaseTtlMs, onAlert: loopAlerts({ kv, env, watchHere: loops.has("watch") }) });
 
+  // The loop that rings the phones starts with the first phone, now or at boot (start(), below): not in SERVER_LOOPS.
+  const ringPhones = () => sup.add(pushLoop({ kv, env }));
+
   const ownerHandle = async (req: Request, path: string): Promise<Response | null> => {
     // Before the desk check: it says why the desk is not there.
     if (path === `${DESK_PREFIX}health` && req.method === "GET") return healthDetail(sup, { desk: desk ? deskMode(desk) : deskProblem ? `not set up: ${deskProblem}` : "off" });
@@ -456,7 +463,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
     return gradeStore;
   };
   const setupGrades: GradeCache = { get: (id) => grades()?.get(id) ?? null, put: (g) => grades()?.put(g), finals: (since) => grades()?.finals(since) ?? [] };
-  app = createApp({ env, journal, logins, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, exchangeKeys: { hostSet, log: say, onChange: () => (o.onSecret?.(), !!o.onSecret && !!env.INVOCATION_ID) }, runs: (l) => sup.runs(l), stopsHistory: stopsCfg ? (coin, limit) => historyOf(openStops(), coin, limit) : undefined, liqHistory: stopsCfg ? (coin, limit) => liqHistoryOf(openStops(), coin, limit) : undefined, setupGrades, sectors: sectorCfg ? () => sectorsRead(openSectors(), Date.now(), sectorsFallback()) : undefined, stale: () => staleLine(sup.health().loops) } });
+  app = createApp({ env, journal, logins, server: { ownerRoutes: { prefix: DESK_PREFIX, handle: ownerHandle }, exchangeKeys: { hostSet, log: say, onChange: () => (o.onSecret?.(), !!o.onSecret && !!env.INVOCATION_ID) }, phones: { onPhone: ringPhones, log: say }, runs: (l) => sup.runs(l), stopsHistory: stopsCfg ? (coin, limit) => historyOf(openStops(), coin, limit) : undefined, liqHistory: stopsCfg ? (coin, limit) => liqHistoryOf(openStops(), coin, limit) : undefined, setupGrades, sectors: sectorCfg ? () => sectorsRead(openSectors(), Date.now(), sectorsFallback()) : undefined, stale: () => staleLine(sup.health().loops) } });
 
   const staticDir = env.SERVER_STATIC_DIR?.trim() || "vercel-static";
   const fileAt = (p: string): string | null => {
@@ -517,6 +524,7 @@ export function buildServer(env0: Env, o: { log?: (m: string) => void; mirror?: 
           say(`desk: not set up (${deskProblem})`);
         }
       }
+      if (Object.keys(await readPhones(kv).catch((e) => (say(`phone alerts: the list of phones was not read (${why(e)})`), {}))).length) ringPhones();
       sup.start();
       // Hourly upkeep (src/server/upkeep.ts): the daily orphan payload prune on every server; with Turso, the first
       // fill, the daily document snapshot and the daily prune.

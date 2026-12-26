@@ -28,7 +28,7 @@ journal's JSON file locally), the only store. Thresholds are starting values tha
 | Fallback | `.github/workflows/watch.yml` | every 5 minutes; ticks only when the Fly app's `/healthz` doesn't answer 200 |
 | Signals | the queue `signals:queue` in the desk's store; with `RADAR_PUBLISH_GIT=1` also `signals/<YYYY-MM-DD>/<HHMMSS>-<COIN>-<kind>.json` on `main` | at most one write per tick |
 | Settings | `radar/zones.json`, `config.json`, `desk-accounts.json` on `main` | read each tick |
-| Wake | the tradespace events routine's API trigger, the one channel to the owner (no fallback push) | the wake policy below |
+| Wake | the tradespace events routine's API trigger (the server rings for the urgent kinds itself: "One push per event") | the wake policy below |
 | Cooldowns | read from the desk's store (Upstash), never written | on a tick that fired a signal, when `KV_REST_API_URL` is set |
 
 A fired signal is an event at or above `wake.minSeverity` (`RADAR_WAKE_SEVERITY`, default `medium`), plus the breadth
@@ -592,8 +592,9 @@ From `docs/calm-desk-spec.md`:
 - **Cooldown** (§3): with the desk's store set (`KV_REST_API_URL`, `KV_REST_API_TOKEN`), each tick reads the desk's
   stop-out locks (`journal:cooldown`). Events on a locked coin, or on any coin after two stop-outs in a day, stay in
   the queue with `blockedBy` (the desk's wording, with the time left) and never wake. No override.
-- **One soft notice** (§4): one wake per gap at most. The routine's summary is the phone push, and the only one: a
-  wake that did not go leaves its items unreviewed for the next tick, with no second channel. In quiet hours only a new
+- **One soft notice** (§4): one wake per gap at most, and one push from it, the routine's summary: a wake that did not
+  go leaves its items unreviewed for the next tick. The server itself rings only for the urgent kinds ("One push per
+  event"). In quiet hours only a new
   high item wakes the routine, flagged `quiet`.
 - **Facts, not urgency** (§5): event texts state what was measured. No countdowns, no "act now".
 
@@ -751,9 +752,20 @@ nothing.
 
 ## One push per event
 
-Every event that should reach the owner, and how. The rule: one channel. Every event becomes an item on the signal
-queue (`signals:queue`, `src/watch/queue.ts`), the watch's wake policy above wakes the tradespace events routine with
-the unreviewed batch, and the routine's final summary is the phone push. Writers outside the watch
+Every event that should reach the owner, and how. The rule: one list, and each event is announced once. Every event
+becomes an item on the signal queue (`signals:queue`, `src/watch/queue.ts`). From there it reaches the phone one of two
+ways:
+
+- **The server rings** for what can't wait: `order_proposed` (until the order expires, 4h at most), `manual_order` (15m),
+  `limit_breach`, `order_failed`, `guard_upkeep` and `server_loop` (1h). Its `push` loop (`src/push/`, docs/server.md,
+  "Phone alerts") sends a short line to every phone with alerts on, within seconds. The words are written for a lock
+  screen: never the item's own text, no size, price, balance or account.
+- **The routine's summary** carries everything else. The watch's wake policy above wakes the tradespace events routine
+  with the unreviewed batch, and its final summary is a phone push. It still reads and acks the items the server rang
+  for. `GET /api/v1/signals` marks each with `rang` (when it went), and the routine doesn't announce those again. An
+  item without `rang` (no phone has alerts on, or the send failed) it announces as before, so nothing is lost.
+
+Writers outside the watch
 (the Vercel scan, the agent API, the server scan's `--routine`) append with the queue's own compare-and-set
 (`appendItems`); the watch's per-tick version check sees their write, so a high item wakes the routine on the next tick
 (at most 5 minutes) once `RADAR_WAKE_MIN_GAP_MIN` has passed since the last wake, quiet hours included. The urgent
@@ -761,7 +773,7 @@ kinds (`thesis_break`, `order_proposed`, `order_failed`, `executor_halted`, `man
 bypass that gap: they wake on the next tick once 10 minutes have passed since the last wake (`URGENT_FLOOR_MS`, a floor
 against loops); once carried and left unacked they back off like any item. A wake that
 did not go (no token, refused) leaves its items unreviewed and uncarried: the next tick wakes again by the same
-policy. There is no second channel.
+policy.
 
 | Event | Queue item (`kind`, severity) | Written by |
 |---|---|---|

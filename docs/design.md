@@ -101,6 +101,9 @@ Today, without the browser's bar. `web/public/manifest.webmanifest` names it, an
 second app. `web/public/sw.js` is written by hand and stores nothing: no page, nothing from `/api` and no press. With no
 connection a page or a press says "Can't reach Tradespace. Nothing was sent." and nothing is kept to send later.
 
+It also shows the server's alerts (docs/server.md, "Phone alerts"): the words come from the server, the time left is worked
+out on the phone, and a tap opens `/today#waiting`. An alert has no button on it, so nothing is approved from a lock screen.
+
 ## Parts
 
 | Part | Use it for |

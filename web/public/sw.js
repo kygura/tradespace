@@ -1,4 +1,5 @@
-// What Chrome needs to install the site, and what the installed app shows with no connection (docs/design.md, "As an app").
+// What Chrome needs to install the site, what the installed app shows with no connection, and its alerts (docs/design.md,
+// "As an app").
 // It stores nothing: no page, no answer from /api and no press. A press with no connection is answered here and forgotten,
 // so nothing goes out later. Written by hand and served as it is; the build never touches it.
 
@@ -42,4 +43,40 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).catch(() => new Response(PAGE, { status: 503, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })))
   }
+})
+
+// ---- Alerts (src/push on the server) ----
+// The words are the server's, short and fit for a lock screen. The time left is worked out here, when it is shown.
+
+const left = (ms) => {
+  const min = Math.max(1, Math.floor(ms / 60_000))
+  const h = Math.floor(min / 60)
+  return [h ? `${h} h` : '', min % 60 ? `${min % 60} min` : ''].filter(Boolean).join(' ') + ' left.'
+}
+
+self.addEventListener('push', (event) => {
+  let note = {}
+  try {
+    note = event.data.json()
+  } catch {}
+  const body = typeof note.until !== 'number' ? undefined : note.until > Date.now() ? left(note.until - Date.now()) : 'Its time is up.'
+  // The same alert sent twice is one: it takes the place of the first.
+  event.waitUntil(self.registration.showNotification(note.title || 'Something needs a look.', { body, tag: note.tag, icon: '/icons/icon-192.png' }))
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const url = new URL('/today#waiting', self.location.origin).href
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (pages) => {
+      const page = pages.find((p) => p.visibilityState === 'visible') ?? pages[0]
+      if (!page) return self.clients.openWindow(url)
+      try {
+        await page.focus()
+        await page.navigate(url)
+      } catch {
+        await self.clients.openWindow(url)
+      }
+    }),
+  )
 })
