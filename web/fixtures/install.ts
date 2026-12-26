@@ -2,15 +2,22 @@
 // place, cancel or close an order. Reads answer from data.ts; every write is refused.
 import { hyperliquid, streamed } from './hyperliquid'
 import { answer } from './data'
+import { readPlainNames, setting } from './address'
 import { SCENARIOS, type Scenario } from './scenario'
 
 const SLOW_MS = 3_000
 
 export function scenario(): Scenario {
-  const q = new URLSearchParams(location.search).get('data')
-  const kept = sessionStorage.getItem('fixtures.data')
+  const q = setting('data')
+  // A sandboxed viewer has no storage at all.
+  let kept: string | null = null
+  try {
+    kept = sessionStorage.getItem('fixtures.data')
+  } catch {}
   const s = SCENARIOS.find((x) => x === (q ?? kept)) ?? 'ordinary'
-  sessionStorage.setItem('fixtures.data', s)
+  try {
+    sessionStorage.setItem('fixtures.data', s)
+  } catch {}
   return s
 }
 
@@ -85,12 +92,16 @@ class FakeSocket extends EventTarget {
   }
 }
 
+/** What addresses are read against: opened from a disk there is no server in the address, so a made-up one stands in. */
+const BASE = location.protocol.startsWith('http') ? location.href : 'http://tradespace.invalid/'
+
 export function install() {
+  readPlainNames()
   const s = scenario()
-  const look = new URLSearchParams(location.search).get('look')
+  const look = setting('look')
   const store = memoryStorage()
   if (look) store.setItem('tradespace.theme', look)
-  const theme = new URLSearchParams(location.search).get('theme')
+  const theme = setting('theme')
   if (theme) store.setItem('tradespace.style', theme)
   Object.defineProperty(window, 'localStorage', { value: store, configurable: true })
   FakeSocket.quiet = s === 'silent' || s === 'failed'
@@ -99,7 +110,7 @@ export function install() {
   let n = 0
   let stateReads = 0
   window.fetch = async (input, init) => {
-    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href)
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, BASE)
     const method = (init?.method ?? 'GET').toUpperCase()
     if (s === 'slow') await wait(SLOW_MS)
     if (url.hostname === 'api.hyperliquid.xyz') {
@@ -107,7 +118,7 @@ export function install() {
       if (s === 'failed') return new Response('upstream connect error', { status: 500 })
       return json(hyperliquid(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>))
     }
-    if (url.origin !== location.origin) return Promise.reject(new TypeError('fixtures: no network'))
+    if (url.origin !== new URL(BASE).origin) return Promise.reject(new TypeError('fixtures: no network'))
     if (url.pathname === '/api/session') return json({ authed: true, passwordRequired: true })
     // Some posts only work something out and save nothing.
     const reads = method === 'GET' || (method === 'POST' && (url.pathname === '/api/plans/check' || url.pathname === '/api/branches/calendar' || url.pathname === '/api/branches/chat' || url.pathname === '/api/branches/liquidity' || url.searchParams.get('preview') === '1'))

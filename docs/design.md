@@ -126,3 +126,7 @@ get no louder than the theme allows, and that no component brings its own colour
 - **Numbers.** `lib/num.ts` writes all of them.
 
 To see the parts with made-up numbers: `bun run dev:fixtures`, then open `/?parts`. That page isn't in the production build.
+
+For looking at the whole desk where the project can't be installed: `bun run build:copy` writes the made-up version into one file,
+`dist/copy/index.html`, that opens in any browser and reaches nothing outside itself. Pages and settings are after the `#`:
+`index.html#/research/ideas?data=empty&theme=muted&look=dark`, or as a plain name, `#research-ideas--empty--muted--dark`.
