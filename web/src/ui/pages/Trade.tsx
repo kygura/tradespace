@@ -1,0 +1,228 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate, useParams } from 'react-router'
+import { Button, EmptyBlock, ErrorBlock, Panel, SetupsLog, SkeletonRows } from '../components'
+import { usePageTitle } from '../components/PageContainer'
+import { Tabs } from '../components/Tabs'
+import { MarketChart } from '../components/charts/MarketChart'
+import type { Fill } from '../components/charts/tradeLayer'
+import { PerpHeader } from '../components/charts/PerpHeader'
+import { PlanForm } from '../components/plan/PlanForm'
+import { ClosedTable, OpenTable, PlansTable, SideTag, closedRows, liveRows, rowLines } from '../components/plan/TradeTables'
+import { useMinuteNow } from '../components/plan/useMinuteNow'
+import { LevelsBook, OrderBook } from '../components/trade/LevelsBook'
+import { CoinPicker } from '../components/trade/Markets'
+import { levelsApi, type ChartLevelsView } from '../../lib/api'
+import { contextLines, entryLines, pickSetup, setupLines, type PriceLevel } from '../../lib/chart-levels'
+import { useCoins } from '../../lib/coins'
+import { useDesk } from '../../lib/desk'
+import { useMarkets, useStoredTf, useVisiblePoll } from '../../lib/hooks'
+import { px } from '../../lib/num'
+import { oneOf, readSaved, save, useSaved } from '../../lib/saved'
+import { tradePath, type Pick, type TradeLink } from '../../lib/trade'
+import type { Row, Side } from '../../lib/types'
+
+// Trade: the page the desk opens on. The chart takes what room there is, with the liquidation levels and the order book
+// beside it, the ticket on the right and everything that is on docked below. On a wide screen it all fits one window and
+// each tile scrolls by itself; on a phone the chart and the levels share the first screen and the ticket slides up under
+// the chart. Nothing here sends an order: the ticket writes plans to the journal.
+
+const isCoin = (v: unknown): v is string => typeof v === 'string' && /^[\w:.-]{1,24}$/.test(v)
+const DOCK = ['open', 'plans', 'setups', 'closed'] as const
+const SIDE = ['levels', 'setups'] as const
+const NONE: PriceLevel[] = []
+const ms = (iso: string | null) => (iso ? Date.parse(iso) : NaN)
+
+export function Trade() {
+  const { coin: param } = useParams()
+  const navigate = useNavigate()
+  const link = useLocation().state as TradeLink | null
+  const { state, stateAt, stateError, stateRetrying, refresh } = useDesk()
+  const now = useMinuteNow()
+  const markets = useMarkets()
+  const coins = useCoins()
+  const [tf, setTf] = useStoredTf()
+  const [dock, setDock] = useSaved<(typeof DOCK)[number]>('trade.dock', 'open', oneOf(DOCK))
+  const [side, setSide] = useSaved<(typeof SIDE)[number]>('trade.side', 'levels', oneOf(SIDE))
+  const [ticket, setTicket] = useState(!!link?.ticket)
+  const [typed, setTyped] = useState<PriceLevel[]>(NONE)
+  const [pane, setPane] = useState<'chart' | 'levels'>('chart')
+  const [want, setWant] = useState<{ n: number; side?: Side; price?: number } | null>(null)
+  const [picked, setPicked] = useState<(Pick & { coin: string }) | null>(null)
+
+  const asked = isCoin(param) ? param : (readSaved('trade.coin', isCoin) ?? 'BTC')
+  const market = useMemo(() => markets.data?.find((m) => m.coin.toLowerCase() === asked.toLowerCase()) ?? null, [markets.data, asked])
+  const coin = market?.coin ?? asked
+  usePageTitle(market ? `${coin} ${px(market.mark)}` : coin)
+  useEffect(() => save('trade.coin', coin), [coin])
+
+  // Every 5 minutes: the stop map changes every 15, and each read costs the store.
+  const levels = useVisiblePoll(() => levelsApi.get(coin), 300_000, [coin])
+  const view = levels.data?.coin === coin.toUpperCase() ? levels.data : null
+
+  const go = useCallback((c: string, more?: TradeLink) => navigate(tradePath(c), { state: more ?? null, replace: true }), [navigate])
+  const draw = (c: string, p: Pick) => {
+    setPicked({ ...p, coin: c })
+    if (c !== coin) go(c)
+  }
+
+  // One trade's levels at a time: what was picked, else the trade that is on, else the first live setup. What is typed in
+  // the ticket goes on top.
+  const pick: Pick | null =
+    picked?.coin.toUpperCase() === coin.toUpperCase()
+      ? picked
+      : link?.pick
+        ? link.pick
+        : (() => {
+            const on = state && liveRows(state).find((r) => r.pair === coin)
+            if (on) return { key: on.id, title: '', lines: rowLines(on) }
+            const id = pickSetup(view, null)
+            return id ? { key: id, title: '', lines: setupLines(view, id) } : null
+          })()
+  const lines = typed.length ? typed : (pick?.lines ?? NONE)
+  const context = useMemo(() => contextLines(view), [view])
+
+  const pickCoin = (c: string) => {
+    setPicked(null)
+    go(c)
+  }
+  const chartRow = (r: Row) => draw(r.pair, { key: r.id, title: `${r.pair} ${r.side}`, lines: rowLines(r) })
+  // Where his own trades on this coin opened and closed.
+  const fills = useMemo<Fill[]>(
+    () =>
+      (state?.rows ?? []).flatMap((r) => {
+        if (r.pair !== coin || r.status === 'planned' || r.status === 'blocked') return []
+        const at = (iso: string | null, price: number | null, buy: boolean) => (price != null && ms(iso) > 0 ? [{ t: ms(iso), price, buy }] : [])
+        return [...at(r.opened, r.entry, r.side === 'long'), ...at(r.closed, r.exit, r.side === 'short')]
+      }),
+    [state?.rows, coin],
+  )
+  // Under 1024 px the ticket is a sheet, so a side or a price pressed on the page brings it up.
+  const ask = (w: { side?: Side; price?: number }) => {
+    setWant((old) => ({ ...w, n: (old?.n ?? 0) + 1 }))
+    setPane('chart')
+    setTicket(true)
+  }
+  const planButton = useRef<HTMLDivElement>(null)
+  const opener = useRef<HTMLButtonElement>(null)
+  const closeTicket = useCallback(() => {
+    setTicket(false)
+    ;(opener.current ?? planButton.current?.querySelector('button'))?.focus()
+  }, [])
+
+  const problem = stateError && (stateRetrying ? 'The desk didn’t answer. Trying again in a few seconds.' : stateError)
+  const missing = <>{problem ? <ErrorBlock message={problem} onRetry={() => void refresh()} /> : <SkeletonRows rows={4} />}</>
+
+  return (
+    <>
+      <h1 className="sr-only">Trade {coin}</h1>
+      {state && problem && <ErrorBlock since={stateAt} message={problem} onRetry={() => void refresh()} />}
+      {!problem && markets.data && markets.error && <ErrorBlock since={markets.readAt} message={markets.error} onRetry={markets.refetch} />}
+      <div className="trade" data-pane={pane} data-ticket={ticket || undefined}>
+        <Panel className="trade-chart" label="Chart">
+          <PerpHeader coin={coin} market={market}>
+            <CoinPicker markets={markets} coins={coins} coin={coin} onPick={pickCoin} />
+          </PerpHeader>
+          <div className="tabs pane-tabs">
+            <button type="button" aria-pressed={pane === 'chart'} onClick={() => setPane('chart')}>
+              Chart
+            </button>
+            <button type="button" aria-pressed={pane === 'levels'} onClick={() => setPane('levels')}>
+              Levels
+            </button>
+          </div>
+          <MarketChart coin={coin} tf={tf} onTfChange={setTf} lines={lines} context={context} fills={fills} />
+        </Panel>
+
+        <Panel className="trade-side" label="Levels and setups">
+          <Tabs
+            label="Levels and setups"
+            value={side}
+            onChange={setSide}
+            tabs={[
+              {
+                id: 'levels',
+                label: 'Levels',
+                body: () => (
+                  <div className="levels">
+                    <LevelsBook coin={coin} view={levels} mark={market?.mark ?? null} change={market?.changePct ?? null} onPrice={(price) => ask({ price })} />
+                    <OrderBook coin={coin} onPrice={(price) => ask({ price })} />
+                  </div>
+                ),
+              },
+              { id: 'setups', label: 'Setups', count: view?.setups.length, body: () => <CoinSetups coin={coin} view={view} shown={pick?.key ?? null} onShow={(id) => draw(coin, { key: id, title: '', lines: setupLines(view, id) })} /> },
+            ]}
+          />
+        </Panel>
+
+        {state ? (
+          <PlanForm state={state} now={now} coin={coin} mark={market?.mark ?? null} onCoin={pickCoin} onLines={setTyped} want={want} open={ticket} onClose={closeTicket} />
+        ) : (
+          <Panel className="trade-ticket" label="Ticket">
+            {missing}
+          </Panel>
+        )}
+
+        <Panel className="trade-dock" label="Running">
+          <Tabs
+            label="Running"
+            value={dock}
+            onChange={setDock}
+            tabs={[
+              { id: 'open', label: 'Positions', count: state ? liveRows(state).length : undefined, body: () => (state ? <OpenTable state={state} onChart={chartRow} /> : missing) },
+              { id: 'plans', label: 'Plans', count: state?.plans?.filter((p) => p.status !== 'placed').length, body: () => (state ? <PlansTable state={state} now={now} /> : missing) },
+              { id: 'setups', label: 'Setups', body: () => <SetupsLog bare chartedId={pick?.key ?? null} onChart={(x) => draw(x.coin, { key: x.id, title: '', lines: entryLines(x) })} /> },
+              { id: 'closed', label: 'History', count: state ? closedRows(state).length : undefined, body: () => (state ? <ClosedTable state={state} /> : missing) },
+            ]}
+          />
+        </Panel>
+      </div>
+      <div ref={planButton} className="trade-bar">
+        <button type="button" className="go" onClick={(e) => ((opener.current = e.currentTarget), ask({ side: 'long' }))}>
+          Plan a long
+        </button>
+        <button type="button" className="go go--short" onClick={(e) => ((opener.current = e.currentTarget), ask({ side: 'short' }))}>
+          Plan a short
+        </button>
+      </div>
+    </>
+  )
+}
+
+/** The live setups on this coin, each with its prices; pressing one draws it on the chart. */
+function CoinSetups({ coin, view, shown, onShow }: { coin: string; view: ChartLevelsView | null; shown: string | null; onShow: (id: string) => void }) {
+  if (!view?.setups.length) return <EmptyBlock label={`No live setup on ${coin}.`} />
+  return (
+    <ul className="row-list">
+      {view.setups.map((s) => {
+        const at = (kind: 'entry' | 'stop' | 'tp') => view.levels.filter((l) => l.setupId === s.id && l.kind === kind).map((l) => px(l.price)).join(' / ') || '—'
+        return (
+          <li key={s.id} aria-current={s.id === shown || undefined}>
+            <div className="row-line">
+              <div>
+                <SideTag side={s.side} />
+              </div>
+              <Button disabled={s.id === shown} onClick={() => onShow(s.id)}>
+                {s.id === shown ? 'On the chart' : 'Show'}
+              </Button>
+            </div>
+            <dl className="kv my-2">
+              {(
+                [
+                  ['Entry', at('entry')],
+                  ['Stop', at('stop')],
+                  ['Targets', at('tp')],
+                ] as const
+              ).map(([k, v]) => (
+                <div key={k}>
+                  <dt>{k}</dt>
+                  <dd>{v}</dd>
+                </div>
+              ))}
+            </dl>
+            {s.why && <p className="m-0 text-text-muted">{s.why}</p>}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}

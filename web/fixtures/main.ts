@@ -2,4 +2,4 @@
 import { install } from './install'
 
 install()
-void import('../src/main')
+void (new URLSearchParams(location.search).has('parts') ? import('./parts') : import('../src/main'))

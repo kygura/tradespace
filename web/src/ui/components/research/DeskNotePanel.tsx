@@ -1,6 +1,7 @@
 import { Link } from 'react-router'
-import { Badge } from '../Badge'
-import { Panel, PanelBody, PanelHeader } from '../Panel'
+import { Tag } from '../Tag'
+import { FoldPanel, PanelBody } from '../Panel'
+import { ago } from '../../../lib/num'
 import type { Term } from '../HowToRead'
 import { allSources, coinOf, fitLabel, isStale, nextNoteLine, noNoteYet, noteSources, thesisFor, thesisSummary, todayUtc, type NumberedSource } from '../../../lib/research'
 import type { CoinNote, DeskNote, Thesis } from '../../../lib/types'
@@ -23,8 +24,7 @@ const NOTE_TERMS: readonly Term[] = [
 export function DeskNotePanel({ r, theses }: { r: Research; theses: Thesis[] | undefined }) {
   const note = r.feed?.note ?? null
   return (
-    <Panel>
-      <PanelHeader title="Desk note" />
+    <FoldPanel title="Desk note" aside={note && <span className="text-xs text-text-secondary">{ago(note.created)}</span>}>
       <PanelBody>
         <GenerateStatus r={r} kind="note" />
         <ResearchGate r={r} empty={noNoteYet()}>
@@ -35,7 +35,7 @@ export function DeskNotePanel({ r, theses }: { r: Research; theses: Thesis[] | u
           open interest and moves, the scan’s ideas, your open trades and theses) and a web search for news and catalysts.
         </ResearchGuide>
       </PanelBody>
-    </Panel>
+    </FoldPanel>
   )
 }
 
@@ -45,7 +45,7 @@ function NoteBody({ note, theses }: { note: DeskNote; theses: Thesis[] | undefin
   return (
     <div className="flex flex-col gap-3 p-[var(--panel-pad)]">
       {older && <p className="m-0 text-sm text-text-secondary">This note is from an earlier day. {nextNoteLine()}</p>}
-      {note.summary && <p className="m-0 text-md text-text-primary max-w-[110ch]">{note.summary}</p>}
+      {note.summary && <p className="m-0 text-base text-text-primary max-w-[110ch]">{note.summary}</p>}
       {note.coins?.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-[var(--gutter)]">
           {note.coins.map((c) => (
@@ -78,10 +78,10 @@ function CoinCard({ c, sources, thesis, thesesKnown }: { c: CoinNote; sources: N
   const fit = fitLabel(c.thesis_fit)
   const to = `/theses/asset/${encodeURIComponent(coinOf(c.coin))}`
   return (
-    <article className="flex flex-col gap-2 p-[var(--panel-pad)] border border-border-subtle rounded-control min-w-0">
+    <article className="flex flex-col gap-2 py-3 border-t border-border min-w-0">
       <header className="flex flex-wrap items-center gap-2">
         <span className="text-base font-medium text-text-primary">{c.coin}</span>
-        <Badge tone={fit.tone}>{fit.text}</Badge>
+        <Tag tone={fit.tone}>{fit.text}</Tag>
       </header>
       {thesesKnown && (
         <p className="m-0 text-xs text-text-secondary">
@@ -111,7 +111,7 @@ function CoinCard({ c, sources, thesis, thesesKnown }: { c: CoinNote; sources: N
 function Bullets({ label, items }: { label: string; items: string[] | undefined }) {
   if (!items?.length) return null
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className="flex flex-col gap-1">
       <span className="label">{label}</span>
       <ul className="m-0 pl-5 list-disc text-sm text-text-muted">
         {items.map((x, i) => (
@@ -124,9 +124,9 @@ function Bullets({ label, items }: { label: string; items: string[] | undefined 
 
 export function SourceList({ sources, className = '' }: { sources: NumberedSource[]; className?: string }) {
   return (
-    <ul className={`m-0 p-0 list-none flex flex-col gap-0.5 text-xs ${className}`} aria-label="Sources">
+    <ul className={`m-0 p-0 list-none flex flex-col gap-1 text-xs ${className}`} aria-label="Sources">
       {sources.map((s) => (
-        <li key={s.n} className="flex gap-1.5 min-w-0">
+        <li key={s.n} className="flex gap-2 min-w-0">
           <span className="text-text-secondary tabular flex-shrink-0">[{s.n}]</span>
           <a href={s.url} target="_blank" rel="noopener noreferrer" className="link-btn min-w-0 text-left" title={s.url}>
             {s.title}

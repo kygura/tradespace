@@ -28,14 +28,10 @@ const groupCols = (first: string): Column<ReviewGroup>[] => [
   { key: 'r', label: 'Total R', priority: 1, align: 'right', render: (g) => <span className={signClass(g.total_r)}>{rMult(g.total_r)}</span> },
 ]
 
-export function WeeklyReviewPanel({ r }: { r: Research }) {
+export function WeeklyReviewPanel({ r, bare = false }: { r: Research; /** Inside a tab: no panel or heading of its own. */ bare?: boolean }) {
   const review = r.feed?.review ?? null
-  return (
-    <Panel>
-      <PanelHeader title="Weekly review">
-        <GenerateButton r={r} kind="review" />
-      </PanelHeader>
-      <PanelBody>
+  const body = (
+    <>
         <GenerateStatus r={r} kind="review" />
         <ResearchGate r={r} empty="No review yet. The first one is written on a Monday, or when you run it.">
           {review ? <ReviewBody review={review} /> : null}
@@ -44,7 +40,23 @@ export function WeeklyReviewPanel({ r }: { r: Research }) {
           Every Monday (or when you run it) the week’s numbers are worked out from the journal by plain code, for both accounts. Claude then reads
           those numbers with the week’s trades and notes and writes the findings, with the evidence for each; this part uses no web search.
         </ResearchGuide>
-      </PanelBody>
+    </>
+  )
+  if (bare)
+    return (
+      <>
+        <div className="flex justify-end px-[var(--panel-pad)] pt-2">
+          <GenerateButton r={r} kind="review" />
+        </div>
+        {body}
+      </>
+    )
+  return (
+    <Panel>
+      <PanelHeader title="Weekly review">
+        <GenerateButton r={r} kind="review" />
+      </PanelHeader>
+      <PanelBody>{body}</PanelBody>
     </Panel>
   )
 }
@@ -94,10 +106,10 @@ function ReviewBody({ review }: { review: WeeklyReview }) {
         {review.findings?.length ? (
           review.findings.map((f, i) => (
             <section key={i} className="flex flex-col gap-1 max-w-[110ch]">
-              <h3 className="m-0 text-md font-medium text-text-primary">{f.title}</h3>
+              <h3 className="m-0 text-base font-medium text-text-primary">{f.title}</h3>
               <p className="m-0 text-sm text-text-primary">{f.detail}</p>
               {f.evidence?.length > 0 && (
-                <div className="flex flex-col gap-0.5">
+                <div className="flex flex-col gap-1">
                   <span className="text-xs text-text-secondary">Evidence</span>
                   <ul className="m-0 pl-5 list-disc text-sm text-text-muted">
                     {f.evidence.map((e, k) => (

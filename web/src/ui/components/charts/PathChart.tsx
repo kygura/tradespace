@@ -10,7 +10,7 @@ export function PathChart({ result, height = 240 }: { result: SimResult; height?
   const rows = curveRows(result)
   return (
     <div>
-      <div className="flex items-center gap-4 text-xs text-text-secondary mb-1.5">
+      <div className="flex items-center gap-4 text-xs text-text-secondary mb-2">
         <span className="flex items-center gap-1">
           <span style={{ color: 'var(--color-equity)' }}>—</span> Path
         </span>
@@ -29,17 +29,17 @@ export function PathChart({ result, height = 240 }: { result: SimResult; height?
             domain={['dataMin', 'dataMax']}
             scale="time"
             tickFormatter={fmtChartDate}
-            tick={{ fontSize: 13, fill: 'var(--color-text-secondary)' }}
+            tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }}
             stroke="var(--color-border)"
           />
-          <YAxis domain={['auto', 'auto']} tickFormatter={usdCompact} tick={{ fontSize: 13, fill: 'var(--color-text-secondary)' }} stroke="var(--color-border)" width={64} />
+          <YAxis domain={['auto', 'auto']} tickFormatter={usdCompact} tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }} stroke="var(--color-border)" width={64} />
           <Tooltip
             labelFormatter={(ts) => new Date(Number(ts)).toISOString().slice(0, 10)}
             formatter={(v: number, name: string) => [usd(v), name === 'value' ? 'Path' : name === 'btc' ? 'Hold BTC' : 'Hold USDC']}
-            contentStyle={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', fontSize: 12 }}
+            contentStyle={{ background: 'var(--color-panel)', border: '1px solid var(--color-border)', fontSize: 12 }}
           />
           {(result.moves ?? []).map((m) => (
-            <ReferenceLine key={m.step} x={Date.parse(m.date)} stroke="var(--color-border-strong, var(--color-border))" strokeDasharray="2 3" />
+            <ReferenceLine key={m.step} x={Date.parse(m.date)} stroke="var(--color-text-secondary, var(--color-border))" strokeDasharray="2 3" />
           ))}
           <Line dataKey="usdc" stroke="var(--color-bench-usdc)" strokeDasharray="4 3" strokeWidth={1} dot={false} isAnimationActive={false} />
           <Line dataKey="btc" stroke="var(--color-bench-btc)" strokeWidth={1} dot={false} isAnimationActive={false} />

@@ -10,7 +10,7 @@ export function GapChart({ run, height = 240 }: { run: LiquidityRun; height?: nu
   const spans = [run.real?.entry, run.real?.exit].filter((s) => !!s)
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-x-4 text-xs text-text-secondary mb-1.5">
+      <div className="flex flex-wrap items-center gap-x-4 text-xs text-text-secondary mb-2">
         <span className="flex items-center gap-1">
           <span style={{ color: 'var(--color-bench-btc)' }}>┄</span> On paper
         </span>
@@ -27,14 +27,14 @@ export function GapChart({ run, height = 240 }: { run: LiquidityRun; height?: nu
             domain={['dataMin', 'dataMax']}
             scale="time"
             tickFormatter={fmtChartDate}
-            tick={{ fontSize: 13, fill: 'var(--color-text-secondary)' }}
+            tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }}
             stroke="var(--color-border)"
           />
-          <YAxis domain={['auto', 'auto']} tickFormatter={usdCompact} tick={{ fontSize: 13, fill: 'var(--color-text-secondary)' }} stroke="var(--color-border)" width={64} />
+          <YAxis domain={['auto', 'auto']} tickFormatter={usdCompact} tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }} stroke="var(--color-border)" width={64} />
           <Tooltip
             labelFormatter={(ts) => new Date(Number(ts)).toISOString().slice(0, 10)}
             formatter={(v: number, name: string) => [usd(v), name === 'paper' ? 'On paper' : 'Through real volume']}
-            contentStyle={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', fontSize: 12 }}
+            contentStyle={{ background: 'var(--color-panel)', border: '1px solid var(--color-border)', fontSize: 12 }}
           />
           {spans.map((s) => (
             <ReferenceArea key={s.from} x1={Date.parse(s.from)} x2={Date.parse(s.to)} fill="var(--color-text-secondary)" fillOpacity={0.12} />

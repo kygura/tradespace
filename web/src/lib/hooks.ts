@@ -2,6 +2,7 @@
 // visible, and never asks for more than the charts on screen need.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { errText } from './errors'
+import { oneOf, useSaved } from './saved'
 import { fundingPerBar, premiumPerBar, hlCandles, hlFunding, hlMarkets, hlMids, INTERVAL_MS, INTERVALS, type Bar, type Interval, type Market } from './hl'
 
 const statusOf = (e: unknown) => (typeof (e as { status?: unknown } | null)?.status === 'number' ? (e as { status: number }).status : null)
@@ -12,6 +13,8 @@ export interface Loaded<T> {
   error: string | null
   /** The failed request's status, when it had one: 404 means there is nothing there. */
   status: number | null
+  /** When `data` was read; null before the first good read. */
+  readAt: number | null
   refetch: () => void
 }
 
@@ -65,7 +68,7 @@ export function useVisiblePoll<T>(load: () => Promise<T>, intervalMs: number | n
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run, intervalMs, ...deps])
 
-  return { ...state, refetch: run }
+  return { ...state, readAt: state.data == null ? null : lastOk.current, refetch: run }
 }
 
 /** Every Hyperliquid perp with its mark, funding, open interest and volume; refreshed every 30 s. */
@@ -198,25 +201,7 @@ export function useCandles(coin: string, interval: Interval, withFunding: boolea
   return { ...state, reload: loadLatest, loadOlder, refreshHead, applyLive }
 }
 
-const TF_KEY = 'tradespace.chart.tf'
-
-/** The chart timeframe, remembered per browser so every chart opens on the one he last picked. */
+/** The chart timeframe, remembered per browser so every chart opens on the one last picked. */
 export function useStoredTf(): [Interval, (tf: Interval) => void] {
-  const [tf, setTf] = useState<Interval>(() => {
-    try {
-      const v = localStorage.getItem(TF_KEY)
-      return (INTERVALS as readonly string[]).includes(v ?? '') ? (v as Interval) : '1h'
-    } catch {
-      return '1h'
-    }
-  })
-  const set = useCallback((next: Interval) => {
-    setTf(next)
-    try {
-      localStorage.setItem(TF_KEY, next)
-    } catch {
-      // blocked storage: the choice lasts for this visit
-    }
-  }, [])
-  return [tf, set]
+  return useSaved<Interval>('chart.tf', '1h', oneOf(INTERVALS))
 }

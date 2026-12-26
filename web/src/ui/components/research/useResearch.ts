@@ -14,6 +14,8 @@ export interface Research {
   feed: ResearchFeed | null
   avail: ResearchAvail
   error: string | null
+  /** When `feed` was read. */
+  readAt: number | null
   reload: () => Promise<void>
   /** A review this tab asked for is running. */
   busy: Record<ResearchKind, boolean>
@@ -24,6 +26,7 @@ export interface Research {
 
 export function useResearch(): Research {
   const [feed, setFeed] = useState<ResearchFeed | null>(null)
+  const [readAt, setReadAt] = useState<number | null>(null)
   const [avail, setAvail] = useState<ResearchAvail>('loading')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<Record<ResearchKind, boolean>>({ note: false, review: false })
@@ -46,6 +49,7 @@ export function useResearch(): Research {
         return
       }
       setFeed({ enabled: r.enabled, note: r.note ?? null, review: r.review ?? null, running: r.running ?? { note: false, review: false } })
+      setReadAt(Date.now())
       setAvail('ok')
       setError(null)
     } catch (e) {
@@ -87,5 +91,5 @@ export function useResearch(): Research {
     [reload],
   )
 
-  return { feed, avail, error, reload, busy, message, generate }
+  return { feed, avail, error, readAt, reload, busy, message, generate }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ago, fmt, parseNum, pct, px, rMult, signClass, usd, usdCompact, usdSigned } from "./num";
+import { ago, bp, compact, fixed, fmt, level, parseNum, pct, px, rMult, signClass, usd, usdCompact, usdSigned } from "./num";
 
 describe("parseNum", () => {
   test("Spanish thousands dot: 91.200 is 91200", () => {
@@ -70,3 +70,12 @@ describe("printing", () => {
     expect(ago(null, now)).toBe("");
   });
 });
+
+describe('one formatter for the rest', () => {
+  test('sizes, basis points, columns and levels', () => {
+    expect([compact(1.45e9), compact(-2800), usdCompact(-2800), compact(null)]).toEqual(['1.45B', '−2.8K', '−$2.8K', '—'])
+    expect([bp(0.00032), bp(-0.0001), bp(0), bp(undefined)]).toEqual(['+3.2 bp', '−1.0 bp', '0.0 bp', '—'])
+    expect([fixed(1.2), fixed(-0.5), fixed(NaN)]).toEqual(['1.20', '−0.50', '—'])
+    expect([level(48960.4), level(61.52), level(0.8431)]).toEqual(['48,960', '61.5', '0.843'])
+  })
+})

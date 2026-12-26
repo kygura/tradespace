@@ -80,7 +80,7 @@ export function checkText(c: ThesisCheck): string {
 
 // ---- Lists and rows ----
 
-export const STANCE_TEXT: Record<ThesisStance, string> = { long: '▲ Long', short: '▼ Short', neutral: '■ Neutral' }
+export const STANCE_TEXT: Record<ThesisStance, string> = { long: 'Long', short: 'Short', neutral: 'Neutral' }
 export const STATUS_TEXT: Record<LedgerThesisStatus, string> = { open: 'Open', invalidated: 'Invalidated', closed: 'Closed' }
 
 export const subjectLabel = (s: ThesisSubject) => s.key

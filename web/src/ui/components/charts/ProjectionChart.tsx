@@ -17,16 +17,16 @@ export function ProjectionChart({ mc, height = 200 }: { mc: NonNullable<SimResul
           domain={['dataMin', 'dataMax']}
           scale="time"
           tickFormatter={fmtChartDate}
-          tick={{ fontSize: 13, fill: 'var(--color-text-secondary)' }}
+          tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }}
           stroke="var(--color-border)"
         />
-        <YAxis domain={['auto', 'auto']} tickFormatter={usdCompact} tick={{ fontSize: 13, fill: 'var(--color-text-secondary)' }} stroke="var(--color-border)" width={64} />
+        <YAxis domain={['auto', 'auto']} tickFormatter={usdCompact} tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }} stroke="var(--color-border)" width={64} />
         <Tooltip
           labelFormatter={(ts) => new Date(Number(ts)).toISOString().slice(0, 10)}
           formatter={(v: number | [number, number], name: string) =>
             Array.isArray(v) ? [`${usd(v[0])} – ${usd(v[1])}`, name === 'outer' ? 'p10–p90' : 'p25–p75'] : [usd(v), 'Median']
           }
-          contentStyle={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', fontSize: 12 }}
+          contentStyle={{ background: 'var(--color-panel)', border: '1px solid var(--color-border)', fontSize: 12 }}
         />
         {mc.summary && <ReferenceLine y={mc.summary.investedUsd} stroke="var(--color-bench-usdc)" strokeDasharray="4 3" />}
         <Area dataKey="outer" stroke="none" fill="var(--color-equity)" fillOpacity={0.08} isAnimationActive={false} />

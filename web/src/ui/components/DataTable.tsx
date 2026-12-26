@@ -1,5 +1,5 @@
 // Ported from hypertrade (src/ui/components/DataTable.tsx).
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 
 // DataTable — docs/design/README.md §4.4/§11. A real table while its columns fit the panel; when they don't (a phone, a
 // half-width panel, very long values) the same rows show as a list: the row's name and main figures on the first line,
@@ -21,6 +21,8 @@ export interface Column<T> {
    * (the default for the rest). `hide` leaves it out.
    */
   list?: 'head' | 'end' | 'fact' | 'line' | 'hide'
+  /** Shown only when the rows are a list. */
+  listOnly?: boolean
 }
 
 type Sort = { key: string; dir: 'asc' | 'desc' }
@@ -35,7 +37,7 @@ function priorityClass(priority: 1 | 2 | 3 | 4): string {
 const NARROW = 560
 
 /** Whether the rows show as a list: measured before the browser paints, so the table never shows cut off first. */
-function useListMode(columns: number, wordy: boolean, content: unknown) {
+function useListMode(columns: number, wordy: boolean) {
   const box = useRef<HTMLDivElement>(null)
   // The width the table last needed; a list goes back to a table once the panel has that much room.
   const need = useRef(0)
@@ -56,7 +58,9 @@ function useListMode(columns: number, wordy: boolean, content: unknown) {
   const measureRef = useRef(measure)
   measureRef.current = measure
   // New values can need more room than the last ones did.
-  useLayoutEffect(() => measureRef.current(), [content, columns, list])
+  // Cells also change without the rows changing (a price arriving), so this runs after every render; it only sets state
+  // when the answer changes.
+  useLayoutEffect(() => measureRef.current())
   useEffect(() => {
     const el = box.current
     if (!el) return
@@ -68,7 +72,7 @@ function useListMode(columns: number, wordy: boolean, content: unknown) {
 }
 
 export function DataTable<T>({
-  columns,
+  columns: all,
   rows,
   rowKey,
   onRowClick,
@@ -76,6 +80,8 @@ export function DataTable<T>({
   emptyLabel,
   sortable,
   defaultSort,
+  renderOpen,
+  openLabel,
 }: {
   columns: Column<T>[]
   rows: T[]
@@ -86,7 +92,13 @@ export function DataTable<T>({
   emptyLabel?: ReactNode
   sortable?: boolean
   defaultSort?: Sort
+  /** What a row opens to, in place under it. One row is open at a time. */
+  renderOpen?: (row: T) => ReactNode
+  /** Names a row for its open button, e.g. "BTC long". */
+  openLabel?: (row: T) => string
 }) {
+  const columns = useMemo(() => all.filter((c) => !c.listOnly), [all])
+  const [openKey, setOpenKey] = useState<string | null>(null)
   const [sort, setSort] = useState<Sort | null>(defaultSort ?? null)
 
   const sortedRows = useMemo(() => {
@@ -103,15 +115,32 @@ export function DataTable<T>({
     })
   }, [rows, sort, columns])
 
-  const { box, list, narrow } = useListMode(columns.length, columns.some((c) => c.list === 'line'), rows)
+  const { box, list, narrow } = useListMode(columns.length, all.some((c) => c.list === 'line' && !c.listOnly))
 
   if (rows.length === 0 && emptyLabel) return <>{emptyLabel}</>
 
   const toggleSort = (key: string) =>
     setSort((s) => (s?.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'desc' }))
 
+  const toggleOpen = (row: T) => {
+    const key = rowKey(row)
+    if (openKey !== key) onRowClick?.(row)
+    setOpenKey(openKey === key ? null : key)
+  }
+  // The button carries the keyboard and the name; a press anywhere on the row does the same.
+  const opener = (row: T) => {
+    const open = openKey === rowKey(row)
+    return (
+      <button type="button" className="open-btn" aria-expanded={open} aria-label={`${openLabel?.(row) ?? 'Row'}: ${open ? 'close' : 'open'}`} onClick={(e) => (e.stopPropagation(), toggleOpen(row))}>
+        <span aria-hidden="true" />
+      </button>
+    )
+  }
+
   const rowProps = (row: T) =>
-    onRowClick
+    renderOpen
+      ? { onClick: () => toggleOpen(row) }
+      : onRowClick
       ? {
           tabIndex: 0,
           onClick: () => onRowClick(row),
@@ -123,24 +152,29 @@ export function DataTable<T>({
           },
         }
       : {}
-  const rowClass = (row: T) => `${onRowClick ? 'cursor-pointer hover:bg-hover' : ''} ${isSelected?.(row) ? 'bg-selected' : ''}`
+  const rowClass = (row: T) => `${onRowClick || renderOpen ? 'cursor-pointer hover:bg-hover' : ''} ${isSelected?.(row) ? 'bg-selected' : ''}`
 
   return (
     <div ref={box} className="min-w-0">
       {list ? (
         <>
-          {sortable && rows.length > 1 && <SortBar columns={columns} sort={sort} onSort={setSort} />}
+          {sortable && rows.length > 5 && <SortBar columns={columns} sort={sort} onSort={setSort} />}
           <ul className="row-list tabular">
             {sortedRows.map((row) => (
               <li key={rowKey(row)} className={rowClass(row)} aria-current={isSelected?.(row) || undefined} {...rowProps(row)}>
-                <ListRow columns={columns} row={row} narrow={narrow} />
+                <ListRow columns={all} row={row} narrow={narrow} opener={renderOpen && opener(row)} />
+                {renderOpen && openKey === rowKey(row) && (
+                  <div className="row-open" onClick={(e) => e.stopPropagation()}>
+                    {renderOpen(row)}
+                  </div>
+                )}
               </li>
             ))}
           </ul>
         </>
       ) : (
         <div className="table-scroll">
-          <table className="dt w-full text-sm tabular border-collapse">
+          <table className="dt w-full tabular border-collapse">
             <thead>
               <tr className="border-b border-border">
                 {columns.map((col) => {
@@ -151,12 +185,12 @@ export function DataTable<T>({
                       key={col.key}
                       scope="col"
                       aria-sort={canSort ? (active ? (sort!.dir === 'asc' ? 'ascending' : 'descending') : 'none') : undefined}
-                      className={`px-2 py-1.5 label ${col.align === 'right' ? 'text-right' : 'text-left'} ${priorityClass(col.priority)} ${active ? 'text-text-primary' : ''}`}
+                      className={`${col.align === 'right' ? 'text-right' : 'text-left'} ${priorityClass(col.priority)} ${active ? 'text-text-primary' : ''}`}
                     >
                       {canSort ? (
                         <button type="button" className="sort-btn" onClick={() => toggleSort(col.key)}>
                           {col.label}
-                          <span aria-hidden="true">{active ? (sort!.dir === 'desc' ? ' ▾' : ' ▴') : ''}</span>
+                          {active && <span aria-hidden="true" className={`sort-mark ${sort!.dir === 'asc' ? 'sort-mark--up' : ''}`} />}
                         </button>
                       ) : (
                         col.label
@@ -164,17 +198,32 @@ export function DataTable<T>({
                     </th>
                   )
                 })}
+                {renderOpen && (
+                  <th scope="col" className="w-8">
+                    <span className="sr-only">Open</span>
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
               {sortedRows.map((row) => (
-                <tr key={rowKey(row)} className={`border-b border-border-subtle ${rowClass(row)}`} aria-current={isSelected?.(row) || undefined} style={{ height: 'var(--row-h)' }} {...rowProps(row)}>
+                <Fragment key={rowKey(row)}>
+                <tr className={`border-b border-border-subtle ${rowClass(row)}`} aria-current={isSelected?.(row) || undefined} style={{ height: 'var(--row-h)' }} {...rowProps(row)}>
                   {columns.map((col) => (
-                    <td key={col.key} className={`px-2 ${col.align === 'right' ? 'text-right' : 'text-left'} ${priorityClass(col.priority)}`}>
+                    <td key={col.key} className={`${col.align === 'right' ? 'text-right' : 'text-left'} ${priorityClass(col.priority)}`}>
                       {col.render(row)}
                     </td>
                   ))}
+                  {renderOpen && <td className="text-right">{opener(row)}</td>}
                 </tr>
+                {renderOpen && openKey === rowKey(row) && (
+                  <tr className="border-b border-border-subtle">
+                    <td colSpan={columns.length + 1} className="!p-0">
+                      <div className="row-open">{renderOpen(row)}</div>
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -187,7 +236,7 @@ export function DataTable<T>({
 const blank = (x: ReactNode) => x == null || x === '' || x === false
 
 /** One row as a list item. The least important columns stay out on a phone, as they do in the table. */
-function ListRow<T>({ columns, row, narrow }: { columns: Column<T>[]; row: T; narrow: boolean }) {
+function ListRow<T>({ columns, row, narrow, opener }: { columns: Column<T>[]; row: T; narrow: boolean; opener?: ReactNode }) {
   const place = (c: Column<T>, i: number) => c.list ?? (i === 0 ? 'head' : 'fact')
   const cells = columns
     .map((c, i) => ({ c, at: place(c, i), value: c.render(row) }))
@@ -202,7 +251,7 @@ function ListRow<T>({ columns, row, narrow }: { columns: Column<T>[]; row: T; na
             <span key={x.c.key}>{x.value}</span>
           ))}
         </div>
-        {at('end').length > 0 && (
+        {(at('end').length > 0 || opener) && (
           <div className="row-end">
             {at('end').map((x) => (
               <span key={x.c.key}>
@@ -210,6 +259,7 @@ function ListRow<T>({ columns, row, narrow }: { columns: Column<T>[]; row: T; na
                 {x.value}
               </span>
             ))}
+            {opener}
           </div>
         )}
       </div>

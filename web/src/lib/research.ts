@@ -66,10 +66,10 @@ export const PLAN_FIT_LABEL: Record<PlanThesisFit, string> = {
 }
 
 /** The desk note's thesis fit, in words (the badge never relies on colour alone). */
-export function fitLabel(fit: NoteFit | string | null | undefined): { text: string; tone: 'gray' | 'info' | 'amber' } {
+export function fitLabel(fit: NoteFit | string | null | undefined): { text: string; tone: 'gray' | 'amber' } {
   switch (fit) {
     case 'agrees':
-      return { text: 'Agrees with your thesis', tone: 'info' }
+      return { text: 'Agrees with your thesis', tone: 'gray' }
     case 'disagrees':
       return { text: 'Disagrees with your thesis', tone: 'amber' }
     case 'mixed':

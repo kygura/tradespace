@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Badge, DataTable, EmptyBlock, ErrorBlock, HowToRead, SkeletonRows, LeanBar, PageContainer, Panel, PanelBody, PanelHeader, type Column, type Term, type Tone } from '../components'
+import { Tag, DataTable, EmptyBlock, ErrorBlock, HowToRead, SkeletonRows, LeanBar, PageContainer, Panel, PanelBody, PanelHeader, type Column, type Term, type Tone } from '../components'
 import { errText, intel, type IntelFeed } from '../../lib/api'
-import { ago } from '../../lib/num'
+import { ago, fixed } from '../../lib/num'
 import type { RegimeThesis, Stance } from '../../../../src/intel/core/types.ts'
 import { EvalSection } from './Eval'
 
@@ -13,7 +13,7 @@ const STANCE: Record<Stance, { text: string; tone: Tone }> = {
   risk_off: { text: 'Risk-off', tone: 'red' },
   defensive: { text: 'Defensive', tone: 'amber' },
   neutral: { text: 'Neutral', tone: 'gray' },
-  constructive: { text: 'Constructive', tone: 'info' },
+  constructive: { text: 'Constructive', tone: 'gray' },
   risk_on: { text: 'Risk-on', tone: 'green' },
 }
 
@@ -97,8 +97,8 @@ function ThesisBadges({ t }: { t: RegimeThesis }) {
   const s = STANCE[t.stance]
   return (
     <>
-      <Badge tone={s.tone}>{s.text}</Badge>
-      <Badge tone="gray">{t.conviction} conviction</Badge>
+      <Tag tone={s.tone}>{s.text}</Tag>
+      <Tag tone="gray">{t.conviction} conviction</Tag>
     </>
   )
 }
@@ -185,9 +185,9 @@ function Sources({ t }: { t: RegimeThesis }) {
   return (
     <Panel>
       <PanelHeader title="How the sources lean">
-        <Badge tone={c.score <= -0.4 ? 'red' : c.score >= 0.4 ? 'green' : 'gray'}>
+        <Tag tone={c.score <= -0.4 ? 'red' : c.score >= 0.4 ? 'green' : 'gray'}>
           Field {signed(c.score)} · {c.agreement}
-        </Badge>
+        </Tag>
       </PanelHeader>
       <PanelBody>
         <div className="p-[var(--panel-pad)] flex flex-col gap-3 text-sm">
@@ -214,7 +214,7 @@ function Sources({ t }: { t: RegimeThesis }) {
                     <span className="text-text-primary">{r.name}</span>
                   )}
                   <span className="text-xs text-text-secondary">
-                    {r.kind.replace('_', ' ')} · {(r.weight * r.confidence).toFixed(2)}
+                    {r.kind.replace('_', ' ')} · {fixed(r.weight * r.confidence)}
                   </span>
                 </div>
                 <p className="m-0 text-text-secondary">{r.claim}</p>

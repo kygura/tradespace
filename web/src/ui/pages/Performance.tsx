@@ -59,7 +59,7 @@ export function Performance({ state }: { state: DeskState }) {
   const s = calc.stats
 
   return (
-    <PageContainer title="Performance" className="pb-3 flex flex-col gap-[var(--gutter)]">
+    <PageContainer title="Performance" className="py-3 flex flex-col gap-[var(--gutter)]">
       <SectionTabs label="account" tabs={TABS} />
       {s.closed === 0 ? (
         <Panel>

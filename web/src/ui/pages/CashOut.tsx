@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Badge, Button, DataTable, EmptyBlock, ErrorBlock, Panel, PanelBody, PanelHeader, Segmented, SkeletonRows, StatCell, type Column } from '../components'
+import { Tag, Button, DataTable, EmptyBlock, ErrorBlock, Panel, PanelBody, PanelHeader, Segmented, SkeletonRows, StatCell, type Column } from '../components'
 import { GapChart } from '../components/charts/GapChart'
 import { SaveButton } from './SaveButton'
 import { errText } from '../../lib/api'
@@ -69,7 +69,7 @@ function RunDetail({ run, account }: { run: LiquidityRun; account: number }) {
         {run.name} on {run.venue} · {usd(run.marginUsd)} margin ({fmt((run.marginUsd / account) * 100, 2)}% of the account), {usd(run.notionalUsd)} position
       </div>
       {(run.warnings ?? []).length > 0 && (
-        <ul className="flex flex-col gap-0.5 text-sm text-text-primary list-disc pl-4">
+        <ul className="flex flex-col gap-1 text-sm text-text-primary list-disc pl-4">
           {run.warnings!.map((w) => (
             <li key={w}>{w}</li>
           ))}
@@ -171,9 +171,9 @@ function Results({ res }: { res: LiquidityResult }) {
   return (
     <Panel>
       <PanelHeader title={`${res.coin} from ${res.input.startDate} to ${res.input.endDate ?? 'today'}`}>
-        <Badge tone="gray">Historical simulation</Badge>
+        <Tag tone="gray">Historical simulation</Tag>
       </PanelHeader>
-      <PanelBody className="p-3 flex flex-col gap-3">
+      <PanelBody className="p-[var(--panel-pad)] flex flex-col gap-3">
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {res.venues.map((v) => (
             <StatCell key={v.name} label={`${v.name}, start day`}>
@@ -190,7 +190,7 @@ function Results({ res }: { res: LiquidityResult }) {
         <DataTable columns={COLUMNS} rows={res.runs} rowKey={(r) => r.name} onRowClick={(r) => setPick(r.name)} isSelected={(r) => r.name === run.name} />
         <RunDetail run={run} account={res.input.accountUsd} />
         {levels && (
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             <div className="text-sm text-text-primary">
               {usd(levels.positionUsd)} {res.input.sizeIs === 'margin' ? 'of margin' : 'position'} at each leverage
             </div>
@@ -200,7 +200,7 @@ function Results({ res }: { res: LiquidityResult }) {
             </div>
           </div>
         )}
-        <ul className="flex flex-col gap-0.5 text-xs text-text-secondary list-disc pl-4">
+        <ul className="flex flex-col gap-1 text-xs text-text-secondary list-disc pl-4">
           {low && low.date !== res.input.startDate && (
             <li>
               The lowest close of that month was ${px(low.px)} on {low.date}, not on the start date.
@@ -257,7 +257,7 @@ export function CashOut() {
     <>
       <Panel>
         <PanelHeader title="Cash out" />
-        <PanelBody className="p-3">
+        <PanelBody className="p-[var(--panel-pad)]">
           <form
             className="flex flex-col gap-3"
             onSubmit={(e) => {
@@ -292,7 +292,7 @@ export function CashOut() {
                   { value: 'notional', label: 'Size is the position', title: '$100k at 3x holds $100k on $33k of margin' },
                 ]}
               />
-              <Button tier="neutral" type="submit" disabled={busy}>
+              <Button tier="primary" type="submit" disabled={busy}>
                 {busy ? 'Running…' : 'Run'}
               </Button>
             </div>
@@ -302,7 +302,7 @@ export function CashOut() {
       {error && <ErrorBlock message={error} />}
       {busy && (
         <Panel>
-          <PanelBody className="p-3">
+          <PanelBody className="p-[var(--panel-pad)]">
             <SkeletonRows rows={5} />
           </PanelBody>
         </Panel>

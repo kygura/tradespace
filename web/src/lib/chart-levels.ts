@@ -12,6 +12,11 @@ export interface PriceLevel {
   price: number
   label: string
   kind: 'entry' | 'stop' | 'target' | 'exit' | 'tp' | 'liq' | 'stops'
+  /** What the line says on the chart when its kind isn't enough: "Stop −$125". */
+  tag?: string
+  /** A cluster's size and whose positions they are. */
+  usd?: number
+  side?: 'long' | 'short'
 }
 
 const TAG: Record<ChartLevel['tag'], string> = { inbox: 'inbox', 'setups log': 'setups log', measured: 'measured', estimated: 'estimated', 'stop map': 'stop map' }
@@ -29,7 +34,7 @@ export function levelTitle(l: ChartLevel): string {
   return `${what} · ${src}`
 }
 
-const asLine = (l: ChartLevel): PriceLevel => ({ price: l.price, label: levelTitle(l), kind: l.kind })
+const asLine = (l: ChartLevel): PriceLevel => ({ price: l.price, label: levelTitle(l), kind: l.kind, ...(l.sizeUsd != null ? { usd: l.sizeUsd, side: l.side } : {}) })
 
 /** Liquidation and stop clusters: the context drawn under any setup. */
 export function contextLines(v: ChartLevelsView | null | undefined): PriceLevel[] {

@@ -1,0 +1,87 @@
+# The desk's look and shared parts
+
+One set of parts, three themes, each dark and light. `web/src/ui/index.css` holds the parts, `web/src/ui/components` the
+components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; this file says what to build with.
+
+## Themes
+
+| Theme | Where | What it is like |
+| --- | --- | --- |
+| HyperDash (default) | `@theme` and `:root` in `index.css` | Warm black, panels 4 px apart, column names and the menu in monospace capitals, striped levels, an orange place button. |
+| trade.xyz | `themes/tradexyz.css` | Slate, or white in light. On Trade everything lies flat on the page but the ticket and the account, which are cards. Inter, numbers in IBM Plex Sans, gold for the open page, prices in the menu bar. |
+| Muted | `themes/muted.css` | Grey, a low sage and clay. No lines round panels, a bar only behind the largest level on each side, up candles hollow, prices without colour. |
+
+- The account menu switches theme and brightness. Both are saved in the browser: `tradespace.style` and `tradespace.theme`
+  (Device, Dark or Light). `lib/look.ts` puts them on `<html>` as `data-theme` and `data-look`. A theme saved before the two
+  were split still counts, and the old Desk opens as Muted.
+- A theme is only values: every colour, and the measures that differ (gaps, corners, row heights, Trade's columns, fonts,
+  capitals). Three of them are choices: `--bar-rest` (bars behind every level or only the largest), `--candles-up` (filled or
+  hollow) and `--menu-prices` with `--foot-prices` (where the prices stand). No component may know which theme is on, and
+  words, limits and checks are the same in all of them.
+- A new theme is one file, imported in `index.css`, and its name in `lib/look.ts`, `web/index.html` and `calm.test.ts`.
+- The values come from measuring both sites in December 2026. No logos, art or code were taken. HyperDash has no light side, so
+  that one is ours. Where a tone was too faint to read, ours is a step stronger.
+
+## Look
+
+- Every colour is one token: `light-dark(light, dark)`, given in all three themes. Add a colour there, never in a component.
+  Charts drawn on canvas read tokens with `paint()` from `lib/look.ts` and are drawn again when the theme or brightness changes.
+- Colour means direction (green, red), a warning (amber), something to press, or a plan's entry. Nothing else is coloured.
+- Green and red come in two tones: `green-text` and `red-text` to write with, `green` and `red` for candles and bars.
+  `long`, `short`, `place-long` and `place-short` are for the ticket's side and its button.
+- Dense, and never a card in a card. Text goes by name: `xs` for small notes, `sm` for almost everything, `base` for titles,
+  `lg` and `xl` for the few big numbers, `2xl` for an account's balance. Capitals only where a theme asks for them.
+- Numbers first: the figure is bright, its name is grey. Explanations sit behind the small "?".
+- Words, not symbols: tabs, menu items, sides and states are written out. Icons are for closing and opening a list.
+- On touch every theme has controls of 40 px and fields and rows of 44, and fields use 16 px text so the phone doesn't zoom.
+
+## Layout
+
+- **Frame.** A bar with Trade, Today, Journal, Accounts, Research and Agents, any order waiting, and the account.
+  Under it the limits line: balance, left today, above the floor, at risk, to target. It counts every open stop as if it had
+  filled (`lib/accountLine.ts`), so it never moves with the price. A line of prices closes the page. Under 1,024 px the
+  menu is five words at the bottom and the limits are behind the account button.
+- **Trade** (`/trade/:coin`) is where the app opens. From 1,024 px it fits one window and each panel scrolls by itself: the
+  chart, levels and order book, the ticket, and a dock with positions, plans, setups and history. On a phone the chart
+  comes first with the positions under it, and "Plan a long" or "Plan a short" slides the ticket up under a shorter chart.
+- **Today** puts the briefing beside the BTC and ETH levels, then setups, orders waiting and what comes next. On a phone
+  an order waiting comes first.
+- **Journal** is six figures, the result in R, the month by day, then the trades. **Accounts** is one account at a time:
+  its balance between floor and target, the curve, and how much of each limit is used.
+- A row opens in place to its reasons and buttons. A setup, idea or trade opens on Trade with its levels on the chart.
+
+`lib/calm.test.ts` checks the contrast of every text colour on every surface in every theme, dark and light, that up and down
+get no louder than the theme allows, and that no component brings its own colour, size or capitals.
+
+## Parts
+
+| Part | Use it for |
+| --- | --- |
+| `Panel`, `PanelHeader`, `PanelBody`, `FoldPanel` | One subject with a title. `HowToRead` inside it becomes the "?" beside the title. |
+| `DataTable` | Rows of figures. A table where it fits, two-line rows where it doesn't. `renderOpen` makes a row open in place. |
+| `Button` | `primary` once per view, `plain` for the rest, `quiet` for minor ones, `danger` for what can't be undone. |
+| `PressButton` | Anything the server answers. It locks, says what it is doing, and says what came back beside it. |
+| `Segmented` | One of a few views or values. |
+| `Field` | A label, its input, and a note or what is wrong with it. |
+| `Tag` | A short state. Gray unless it is a direction or a warning. |
+| `Meter` | How much of a limit or a target. |
+| `Gauge` | An account between its floor and its target. |
+| `Curve` | One line over time, green above its base and red below, with marks such as a limit. |
+| `Tabs` | A tile with several views, each with its count. |
+| `OpenRow` | One line that opens in place, instead of a page or a dialog. |
+| `Notice`, `ErrorBlock` | Something old, failed, or simply said, across a panel. |
+| `Sheet` | A short task over the page: from the bottom on a phone, beside its button on a desktop. |
+| `say()` | One quiet notice for something finished ("Copied"). A new one replaces the last. |
+
+## How it answers
+
+- **Presses.** A press locks its button at once. With no answer after 10 seconds it says so and re-reads; it never sends
+  again by itself. A refusal is said in the desk's own words. Deleting, removing and revoking ask once, in place, and the
+  second button names what it does.
+- **Loading.** Grey rows, only after 200 ms.
+- **Failures.** A failed re-read keeps the last numbers and says when they are from, with "Try again". Server errors go through
+  `lib/errors.ts`, so nothing technical reaches a page.
+- **Choices.** Filters and timeframes come back on the next visit: `useSaved` in `lib/saved.ts`.
+- **Numbers.** `lib/num.ts` writes all of them.
+
+To see the parts with made-up numbers: `bun run dev:fixtures`, then open `/?parts`. That page isn't in the production build.

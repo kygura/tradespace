@@ -23,21 +23,45 @@ export function usdSigned(x: number | null | undefined): string {
   return (r > 0 ? '+' : r < 0 ? MINUS : '') + '$' + Math.abs(r).toLocaleString('en-US')
 }
 
-/** $1.45B, $13.2M, $2.8K. */
-export function usdCompact(x: number | null | undefined): string {
+/** 1.45B, 13.2M, 2.8K: a size where the exact figure doesn't matter. */
+export function compact(x: number | null | undefined): string {
   if (!ok(x)) return DASH
   const a = Math.abs(x)
   const sign = x < 0 ? MINUS : ''
-  if (a >= 1e9) return `${sign}$${(a / 1e9).toFixed(2)}B`
-  if (a >= 1e6) return `${sign}$${(a / 1e6).toFixed(1)}M`
-  if (a >= 1e3) return `${sign}$${(a / 1e3).toFixed(1)}K`
-  return `${sign}$${a.toFixed(0)}`
+  if (a >= 1e9) return `${sign}${(a / 1e9).toFixed(2)}B`
+  if (a >= 1e6) return `${sign}${(a / 1e6).toFixed(1)}M`
+  if (a >= 1e3) return `${sign}${(a / 1e3).toFixed(1)}K`
+  return `${sign}${a.toFixed(0)}`
+}
+
+/** The same in dollars: $1.45B, −$2.8K. */
+export function usdCompact(x: number | null | undefined): string {
+  if (!ok(x)) return DASH
+  return (x < 0 ? MINUS : '') + '$' + compact(Math.abs(x))
+}
+
+/** Always `d` decimals, for figures compared down a column: 1.20. */
+export function fixed(x: number | null | undefined, d = 2): string {
+  return ok(x) ? (x < 0 ? MINUS : '') + Math.abs(x).toFixed(d) : DASH
+}
+
+/** A fraction in basis points, signed: +3.2 bp. */
+export function bp(frac: number | null | undefined): string {
+  if (!ok(frac)) return DASH
+  return (frac > 0 ? '+' : frac < 0 ? MINUS : '') + Math.abs(frac * 1e4).toFixed(1) + ' bp'
+}
+
+/** A level or a model's figure at a sensible precision for its size: 48,960, 61.5, 0.843. */
+export function level(x: number | null | undefined): string {
+  return !ok(x) ? DASH : Math.abs(x) >= 1000 ? fmt(x, 0) : fixed(x, Math.abs(x) >= 10 ? 1 : 3)
 }
 
 /** A percent that is already in percent units, signed: +1.2%, −0.4%. */
 export function pct(x: number | null | undefined, d = 2): string {
   if (!ok(x)) return DASH
-  return (x > 0 ? '+' : x < 0 ? MINUS : '') + fmt(Math.abs(x), d) + '%'
+  // Sign from the rounded value, so −0.001% reads 0%, not −0%.
+  const shown = fmt(Math.abs(x), d)
+  return (shown === '0' ? '' : x > 0 ? '+' : MINUS) + shown + '%'
 }
 
 /** R multiples, signed: +1.8R, −1R. */
