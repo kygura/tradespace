@@ -1,6 +1,6 @@
 name: ci
 
-# Typecheck and the whole test suite on every pull request. main runs the same two before it deploys (ample-deploy.yml).
+# Typecheck and the whole test suite on every pull request. A deploy runs the same two on main first (ample-deploy.yml).
 on:
   pull_request:
   workflow_dispatch:
