@@ -1570,6 +1570,12 @@ kbd {
   font-weight: 600;
   color: var(--color-text-primary);
 }
+@media (max-width: 1023px) {
+  /* What gets the focus isn’t left under the bars at the top and the bottom. */
+  html {
+    scroll-padding: 64px 0 136px;
+  }
+}
 .app-tabbar {
   position: fixed;
   inset: auto 0 0;
