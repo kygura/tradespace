@@ -24,7 +24,7 @@ const plain = (n: number) => `${fmt(n, 1)}%`
 const COLUMNS: Column<SimBranch & { letter: string }>[] = [
   { key: 'name', label: 'Path', priority: 1, render: (b) => `${b.letter} · ${b.name}` },
   { key: 'final', label: 'Final', priority: 3, align: 'right', render: (b) => (b.result ? usd(b.result.stats.finalValue) : '—') },
-  { key: 'ret', label: 'Return', priority: 1, align: 'right', render: (b) => (b.result ? <span className={signClass(returnPct(b))}>{pct1(returnPct(b))}</span> : '—') },
+  { key: 'ret', label: 'Return', priority: 1, align: 'right', render: (b) => (b.result ? <span className={signClass(returnPct(b))}>{pct1(returnPct(b))}</span> : '—'), list: 'end' },
   { key: 'dd', label: 'Max DD', priority: 1, align: 'right', render: (b) => (b.result ? pct1(-b.result.stats.maxDrawdownPct) : '—') },
   { key: 'vol', label: 'Vol', priority: 3, align: 'right', render: (b) => (b.result ? plain(b.result.stats.volPct) : '—') },
   { key: 'sharpe', label: 'Sharpe', priority: 3, align: 'right', render: (b) => (b.result ? b.result.stats.sharpe.toFixed(2) : '—') },
@@ -186,7 +186,7 @@ function RunCard({ run }: { run: SimRun }) {
           <DataTable columns={COLUMNS} rows={rows} rowKey={(b) => b.letter} onRowClick={(b) => setPick(LETTERS.indexOf(b.letter))} isSelected={(b) => b.letter === LETTERS[pick]} />
         )}
         {rows.length > 1 && (
-          <Segmented label="path" size="sm" value={pick} onChange={setPick} options={rows.map((b, i) => ({ value: i, label: b.letter, title: b.name }))} />
+          <Segmented className="seg--wrap" label="path" size="sm" value={pick} onChange={setPick} options={rows.map((b, i) => ({ value: i, label: b.letter, title: b.name }))} />
         )}
         {rows.length === 1 && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -214,7 +214,7 @@ export function Simulate() {
   const { tab } = useParams()
   if (tab === 'calendar') {
     return (
-      <PageContainer className="pb-3 flex flex-col gap-[var(--gutter)]">
+      <PageContainer title="Simulate" className="pb-3 flex flex-col gap-[var(--gutter)]">
         <SectionTabs label="simulate" tabs={TABS} />
         <BranchCalendar />
       </PageContainer>
@@ -222,7 +222,7 @@ export function Simulate() {
   }
   if (tab === 'cashout') {
     return (
-      <PageContainer className="pb-3 flex flex-col gap-[var(--gutter)]">
+      <PageContainer title="Simulate" className="pb-3 flex flex-col gap-[var(--gutter)]">
         <SectionTabs label="simulate" tabs={TABS} />
         <CashOut />
       </PageContainer>
@@ -272,10 +272,10 @@ function SimulateChat() {
   const pending = !busy && turns.at(-1)?.role === 'user'
 
   return (
-    <PageContainer className="pb-3 flex flex-col gap-[var(--gutter)]">
+    <PageContainer title="Simulate" className="pb-3 flex flex-col gap-[var(--gutter)]">
       <SectionTabs label="simulate" tabs={TABS} />
       <Panel>
-        <PanelHeader title="Simulate">
+        <PanelHeader title="Describe a portfolio">
           {turns.length > 0 && (
             <Button tier="ghost" disabled={busy} onClick={() => (setTurns([]), setError(null))}>
               New thread
@@ -290,7 +290,7 @@ function SimulateChat() {
           {turns.length === 0 && (
             <div className="flex flex-col gap-1.5">
               {EXAMPLES.map((e) => (
-                <button key={e} type="button" className="text-left text-text-primary hover:underline" onClick={() => send(e)} disabled={busy}>
+                <button key={e} type="button" className="tap text-left text-text-primary hover:underline" onClick={() => send(e)} disabled={busy}>
                   {e}
                 </button>
               ))}

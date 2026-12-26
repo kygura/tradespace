@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Badge, Button, EmptyBlock, FoldPanel, HowToRead, LeanBar, MetricStat, PageContainer, Panel, PanelBody, PanelHeader, Reveal, SetupsLog, type Term } from '../components'
+import { Badge, Button, DataTable, EmptyBlock, FoldPanel, HowToRead, LeanBar, MetricStat, PageContainer, Panel, PanelBody, PanelHeader, Reveal, SetupsLog, type Column, type Term } from '../components'
 import { api, errText } from '../../lib/api'
+import { reasonText } from '../../lib/errors'
 import { useDesk } from '../../lib/desk'
 import { PLAN, planStage, pnlFromRoom, stopLean } from '../../lib/ideas'
 import { shortPropr } from '../../lib/accounts'
@@ -35,16 +36,16 @@ export function Accounts({ state }: { state: DeskState }) {
   const p = state.propr
 
   return (
-    <PageContainer className="py-3 flex flex-col gap-[var(--gutter)]">
+    <PageContainer title="Accounts" className="py-3 flex flex-col gap-[var(--gutter)]">
       {/* Propr sync status */}
       <Panel>
         <div className="p-[var(--panel-pad)] flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <span className="label">Propr sync</span>
           {!p.enabled ? (
-            <span className="text-md text-text-primary">Propr isn’t connected, so its numbers below come from the journal. To connect it, set PROPR_API_KEY on the server.</span>
+            <span className="text-md text-text-primary">Propr isn’t connected, so its numbers below come from the journal.</span>
           ) : p.error ? (
             <span role="alert" className="text-md text-red-text">
-              The last read failed: {p.error}. {p.readAt ? `Showing the read from ${ago(p.readAt)}.` : 'Showing the journal’s own numbers.'} Use Sync in the top bar to try again.
+              The last read of Propr failed. {reasonText(p.error, '')} {p.readAt ? `Showing the read from ${ago(p.readAt)}.` : 'Showing the journal’s own numbers.'} Use Sync in the top bar to try again.
             </span>
           ) : p.readAt ? (
             <span className="text-md text-text-primary">
@@ -101,37 +102,7 @@ export function Accounts({ state }: { state: DeskState }) {
             Each rung after the first is paid from payouts, never savings. Funded accounts keep running, so capital stacks. The long run: max out both
             firms, about $400K funded.
           </p>
-          <div className="table-scroll">
-            <table className="dt w-full text-sm tabular border-collapse">
-              <thead>
-                <tr className="border-b border-border">
-                  <th className="px-2 py-1.5 label text-left">Stage</th>
-                  <th className="px-2 py-1.5 label text-left">Buy</th>
-                  <th className="px-2 py-1.5 label text-right">Fee</th>
-                  <th className="px-2 py-1.5 label text-right">Funded total</th>
-                  <th className="px-2 py-1.5 label text-right">Net a month at 1.6%</th>
-                </tr>
-              </thead>
-              <tbody>
-                {PLAN.map((row, i) => {
-                  const here = i + 1 === stage
-                  const done = i + 1 < stage
-                  return (
-                    <tr key={row.buy} className={`border-b border-border-subtle ${here ? 'bg-green-bg' : ''}`} style={{ height: 'var(--row-h)' }} aria-current={here ? 'step' : undefined}>
-                      <td className={`px-2 text-left ${done ? 'text-text-secondary' : ''}`}>
-                        {i + 1}
-                        {here ? ' · now' : done ? ' · done' : ''}
-                      </td>
-                      <td className={`px-2 text-left ${done ? 'text-text-secondary' : ''}`}>{row.buy}</td>
-                      <td className={`px-2 text-right ${done ? 'text-text-secondary' : ''}`}>{usd(row.fee)}</td>
-                      <td className={`px-2 text-right ${done ? 'text-text-secondary' : ''}`}>${row.funded}K</td>
-                      <td className={`px-2 text-right ${done ? 'text-text-secondary' : ''}`}>{usd(row.net)}</td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+          <DataTable columns={PLAN_COLS} rows={PLAN.map((row, i) => ({ ...row, n: i + 1, stage }))} rowKey={(x) => x.buy} isSelected={(x) => x.n === stage} />
           <div className="p-[var(--panel-pad)] flex flex-col gap-2 text-sm">
             <p className="m-0 text-text-primary">
               {next
@@ -152,32 +123,7 @@ export function Accounts({ state }: { state: DeskState }) {
 
       {/* Budget route */}
       <FoldPanel title="Budget route">
-        <div className="table-scroll">
-          <table className="dt w-full text-sm tabular border-collapse" style={{ minWidth: 640 }}>
-            <thead>
-              <tr className="border-b border-border">
-                <th className="px-2 py-1.5 label text-left">Pair</th>
-                <th className="px-2 py-1.5 label text-right">Fee</th>
-                <th className="px-2 py-1.5 label text-right">Funded</th>
-                <th className="px-2 py-1.5 label text-left">Why</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[
-                ['Breakout Pro $10K + Propr Pro $10K', '$150', '$20K', 'The pick: same rules on both (12% target, 5% floor)', true],
-                ['Breakout Pro $25K + Propr Pro $5K', '$195', '$30K', 'Best value per dollar at $200', false],
-                ['Breakout Pro $10K + Propr Turbo $10K', '$115', '$20K', 'Cheapest; Propr side fragile (3% floor)', false],
-              ].map(([pair, fee, funded, why, pick]) => (
-                <tr key={String(pair)} className={`border-b border-border-subtle ${pick ? 'bg-green-bg' : ''}`} style={{ height: 'var(--row-h)' }}>
-                  <td className="px-2 text-left">{pair}</td>
-                  <td className="px-2 text-right">{fee}</td>
-                  <td className="px-2 text-right">{funded}</td>
-                  <td className="px-2 text-left">{why}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable columns={ROUTE_COLS} rows={ROUTES} rowKey={(x) => x.pair} isSelected={(x) => x.pick} />
         <div className="p-[var(--panel-pad)] flex flex-col gap-2 text-sm">
           <span className="label">Cheaper routes</span>
           <ul className="m-0 pl-5 list-disc text-text-muted">
@@ -196,6 +142,43 @@ export function Accounts({ state }: { state: DeskState }) {
   )
 }
 
+// ---------- the tables' columns ----------
+
+const PLAN_COLS: Column<(typeof PLAN)[number] & { n: number; stage: number }>[] = [
+  { key: 'n', label: 'Stage', priority: 1, render: (x) => `${x.n}${x.n === x.stage ? ' · now' : x.n < x.stage ? ' · done' : ''}` },
+  { key: 'buy', label: 'Buy', priority: 1, render: (x) => <span className="text-text-primary">{x.buy}</span>, list: 'head' },
+  { key: 'fee', label: 'Fee', priority: 1, align: 'right', render: (x) => usd(x.fee) },
+  { key: 'funded', label: 'Funded total', priority: 1, align: 'right', render: (x) => `$${x.funded}K` },
+  { key: 'net', label: 'Net a month at 1.6%', priority: 1, align: 'right', render: (x) => usd(x.net) },
+]
+
+interface Route {
+  pair: string
+  fee: string
+  funded: string
+  why: string
+  pick: boolean
+}
+const ROUTES: Route[] = [
+  { pair: 'Breakout Pro $10K + Propr Pro $10K', fee: '$150', funded: '$20K', why: 'The pick: same rules on both (12% target, 5% floor)', pick: true },
+  { pair: 'Breakout Pro $25K + Propr Pro $5K', fee: '$195', funded: '$30K', why: 'Best value per dollar at $200', pick: false },
+  { pair: 'Breakout Pro $10K + Propr Turbo $10K', fee: '$115', funded: '$20K', why: 'Cheapest; Propr side fragile (3% floor)', pick: false },
+]
+const ROUTE_COLS: Column<Route>[] = [
+  { key: 'pair', label: 'Pair', priority: 1, render: (x) => x.pair },
+  { key: 'fee', label: 'Fee', priority: 1, align: 'right', render: (x) => x.fee },
+  { key: 'funded', label: 'Funded', priority: 1, align: 'right', render: (x) => x.funded },
+  { key: 'why', label: 'Why', priority: 1, render: (x) => x.why, list: 'line' },
+]
+
+const PROPR_COLS: Column<NonNullable<DeskState['propr']['accounts']>[number]>[] = [
+  { key: 'id', label: 'Account', priority: 1, render: (x) => `${shortPropr(x.accountId)}${x.primary ? ' · firm card' : ''}` },
+  { key: 'size', label: 'Size', priority: 1, align: 'right', render: (x) => (x.live ? usd(x.live.startingBalance) : '—') },
+  { key: 'balance', label: 'Balance', priority: 1, align: 'right', render: (x) => (x.live ? usd(x.live.balance) : '—') },
+  { key: 'risk', label: 'Open risk', priority: 1, align: 'right', render: (x) => (!x.live ? '—' : x.live.openRiskUsd == null ? `no stop: ${x.live.unprotected.join(', ')}` : usd(x.live.openRiskUsd)) },
+  { key: 'read', label: 'Read', priority: 1, render: (x) => (x.error ? <span className="text-red-text">The last read failed. {reasonText(x.error, '')}</span> : x.live ? ago(x.live.readAt) : '—') },
+]
+
 // ---------- desk balances ----------
 
 const SOURCE: Record<DeskBalance['source'], string> = { ledger: 'Desk ledger', seed: 'Dashboard read', size: 'Starting size' }
@@ -209,7 +192,7 @@ function DeskBalances({ desk }: { desk: DeskState['desk'] }) {
       <PanelBody>
         {desk.error && (
           <p role="alert" className="m-0 px-[var(--panel-pad)] pt-2 text-sm text-red-text">
-            The desk’s account list wasn’t read: {desk.error}
+            The desk’s account list couldn’t be read. {reasonText(desk.error, '')}
           </p>
         )}
         {desk.accounts.length === 0 && !desk.error ? (
@@ -224,7 +207,7 @@ function DeskBalances({ desk }: { desk: DeskState['desk'] }) {
                   delta={`${pct(((b.balance - b.size) / b.size) * 100)} on ${usd(b.size)}${b.openPositions ? ` · equity ${usd(b.equity)} · ${b.openPositions} open` : ''}`}
                   deltaPositive={b.balance === b.size ? null : b.balance > b.size}
                 />
-                <span className="px-3 pb-3 text-xs text-text-secondary" title={b.from}>
+                <span className="px-3 pb-3 text-xs text-text-secondary" >
                   {SOURCE[b.source]}
                   {b.at ? `, ${ago(b.at)}` : ''}
                 </span>
@@ -233,7 +216,7 @@ function DeskBalances({ desk }: { desk: DeskState['desk'] }) {
           </div>
         )}
         <p className="m-0 px-[var(--panel-pad)] pb-2 text-sm text-text-muted max-w-[100ch]">
-          The desk ledger is the one home for balances. Set a new figure with the desk’s balance command; the firm cards below are the journal’s own estimate from logged trades.
+          The desk ledger is the one home for balances; the firm cards below are the journal’s own estimate from logged trades.
         </p>
       </PanelBody>
     </Panel>
@@ -247,33 +230,7 @@ function ProprAccounts({ accounts }: { accounts: DeskState['propr']['accounts'] 
     <Panel>
       <PanelHeader title="Propr accounts" />
       <PanelBody>
-        <div className="table-scroll">
-          <table className="dt w-full text-sm tabular border-collapse" style={{ minWidth: 560 }}>
-            <thead>
-              <tr className="border-b border-border">
-                <th className="px-2 py-1.5 label text-left">Account</th>
-                <th className="px-2 py-1.5 label text-right">Size</th>
-                <th className="px-2 py-1.5 label text-right">Balance</th>
-                <th className="px-2 py-1.5 label text-right">Open risk</th>
-                <th className="px-2 py-1.5 label text-left">Read</th>
-              </tr>
-            </thead>
-            <tbody>
-              {accounts.map((x) => (
-                <tr key={x.accountId} className="border-b border-border-subtle" style={{ height: 'var(--row-h)' }}>
-                  <td className="px-2 text-left">
-                    {shortPropr(x.accountId)}
-                    {x.primary ? ' · firm card' : ''}
-                  </td>
-                  <td className="px-2 text-right">{x.live ? usd(x.live.startingBalance) : '—'}</td>
-                  <td className="px-2 text-right">{x.live ? usd(x.live.balance) : '—'}</td>
-                  <td className="px-2 text-right">{!x.live ? '—' : x.live.openRiskUsd == null ? `no stop: ${x.live.unprotected.join(', ')}` : usd(x.live.openRiskUsd)}</td>
-                  <td className={`px-2 text-left ${x.error ? 'text-red-text' : ''}`}>{x.error ? `failed: ${x.error}` : x.live ? ago(x.live.readAt) : '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable columns={PROPR_COLS} rows={accounts} rowKey={(x) => x.accountId} />
         <p className="m-0 p-[var(--panel-pad)] text-sm text-text-muted max-w-[100ch]">The Propr firm card and the plan form’s gate stand on the account marked “firm card”.</p>
       </PanelBody>
     </Panel>
@@ -289,31 +246,18 @@ const ROLES: Array<[AcctId, string, string]> = [
   ['propr', 'Control trades: leverage chosen per position, laddered entries at dislocations.', 'Taken early and often, never left to build. Each one needs every position closed.'],
 ]
 
+const ROLE_COLS: Column<(typeof ROLES)[number]>[] = [
+  { key: 'id', label: 'Account', priority: 1, render: ([id]) => <span className="font-medium text-text-primary">{FIRM[id]}</span> },
+  { key: 'role', label: 'Role', priority: 1, render: ([, role]) => role, list: 'line' },
+  { key: 'payouts', label: 'Payouts', priority: 1, render: ([, , payouts]) => payouts },
+]
+
 function RolesPanel() {
   return (
     <Panel>
       <PanelHeader title="What each account is for" />
       <PanelBody>
-        <div className="table-scroll">
-          <table className="dt w-full text-sm border-collapse" style={{ minWidth: 560 }}>
-            <thead>
-              <tr className="border-b border-border">
-                <th className="px-2 py-1.5 label text-left">Account</th>
-                <th className="px-2 py-1.5 label text-left">Role</th>
-                <th className="px-2 py-1.5 label text-left">Payouts</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ROLES.map(([id, role, payouts]) => (
-                <tr key={id} className="border-b border-border-subtle" style={{ height: 'var(--row-h)' }}>
-                  <td className="px-2 text-left">{FIRM[id]}</td>
-                  <td className="px-2 text-left">{role}</td>
-                  <td className="px-2 text-left">{payouts}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable columns={ROLE_COLS} rows={ROLES} rowKey={([id]) => id} />
         <div className="p-[var(--panel-pad)] flex flex-col gap-2 text-sm">
           <p className="m-0 text-text-primary max-w-[100ch]">
             “It’s a double bind really, but it’s what we have, so we’ll have to run with it.” Propr lets you pick the leverage, but its reserve is
@@ -357,7 +301,7 @@ function AccountCard({ id, s, acct, limits }: { id: AcctId; s: AcctState; acct: 
     <Panel>
       <PanelHeader title={s.firm}>
         <Badge tone={acct.stage === 'funded' ? 'green' : acct.stage === 'passed' ? 'info' : 'gray'}>{STAGE[acct.stage]}</Badge>
-        <Badge tone="gray">{s.source === 'propr' ? 'From Propr' : 'Journal estimate (legacy)'}</Badge>
+        <Badge tone="gray">{s.source === 'propr' ? 'From Propr' : 'Journal estimate'}</Badge>
         <Button tier="ghost" aria-expanded={editing} onClick={() => setEditing((v) => !v)}>
           {editing ? 'Done' : 'Edit'}
         </Button>
@@ -366,7 +310,7 @@ function AccountCard({ id, s, acct, limits }: { id: AcctId; s: AcctState; acct: 
         <div className="grid grid-cols-2 md:grid-cols-3">
           <MetricStat label="Balance (journal)" value={usd(s.balance_usd)} delta={pct(s.bal_pct)} deltaPositive={s.bal_pct === 0 ? null : s.bal_pct > 0} />
           <MetricStat label={`Target ${s.tgt}%`} value={usd(s.progress_usd)} delta={`of ${usd(s.target_usd)} · ${fmt(prog * 100, 0)}% of the way`} />
-          <MetricStat label="Plan" value={`${usd(s.size)} ${cap(s.plan)}`} delta={`${acct.split}% split · ${s.dd}% floor`} />
+          <MetricStat label="Plan" value={usd(s.size)} delta={`${cap(s.plan)} · ${acct.split}% split · ${s.dd}% floor`} />
         </div>
         <div className="px-3 pb-3">
           <div className="progress" role="progressbar" aria-label={`Progress to the ${s.tgt}% target`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(prog * 100)}>
@@ -420,6 +364,22 @@ function Payouts({ state }: { state: DeskState }) {
       setBusy(false)
     }
   }
+  const cols: Column<DeskState['payouts'][number]>[] = [
+    { key: 'date', label: 'Date', priority: 1, render: (p) => p.date.slice(0, 10) },
+    { key: 'firm', label: 'Account', priority: 1, render: (p) => FIRM[p.account], list: 'head' },
+    { key: 'net', label: 'Received', priority: 1, align: 'right', render: (p) => usd(p.net_usd), list: 'end' },
+    {
+      key: 'remove',
+      label: '',
+      priority: 1,
+      align: 'right',
+      render: (p) => (
+        <button type="button" className="link-btn" disabled={busy} aria-label={`Remove the ${usd(p.net_usd)} payout of ${p.date.slice(0, 10)}`} onClick={() => void run(() => api(`/api/payouts/${p.id}`, { method: 'DELETE' }))}>
+          Remove
+        </button>
+      ),
+    },
+  ]
   return (
     <Panel>
       <PanelHeader title="Payouts" />
@@ -462,24 +422,7 @@ function Payouts({ state }: { state: DeskState }) {
         {state.payouts.length === 0 ? (
           <EmptyBlock label="No payouts yet. Add one when a firm pays you; the plan above counts them." />
         ) : (
-          <div className="table-scroll">
-            <table className="dt w-full text-sm tabular border-collapse">
-              <tbody>
-                {state.payouts.map((p) => (
-                  <tr key={p.id} className="border-t border-border-subtle" style={{ height: 'var(--row-h)' }}>
-                    <td className="px-2 text-left">{p.date.slice(0, 10)}</td>
-                    <td className="px-2 text-left">{FIRM[p.account]}</td>
-                    <td className="px-2 text-right">{usd(p.net_usd)}</td>
-                    <td className="px-2 text-right">
-                      <button type="button" className="link-btn" disabled={busy} onClick={() => void run(() => api(`/api/payouts/${p.id}`, { method: 'DELETE' }))}>
-                        Remove
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable columns={cols} rows={state.payouts} rowKey={(p) => String(p.id)} />
         )}
       </PanelBody>
     </Panel>

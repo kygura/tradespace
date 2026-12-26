@@ -106,7 +106,7 @@ describe('generation errors', () => {
   test('fallbacks', () => {
     expect(generationError('note', 409, '')).toContain('already being written')
     expect(generationError('review', 429, null)).toContain('under 30 minutes old')
-    expect(generationError('note', 503, undefined)).toContain('ANTHROPIC_API_KEY')
+    expect(generationError('note', 503, undefined)).toBe('Research is switched off on the desk.')
     expect(generationError('note', 404, 'Not found')).toBe('This server doesn’t write research yet.')
     expect(generationError('review', 500, 'boom')).toBe('The review wasn’t written: boom')
   })
@@ -194,7 +194,7 @@ describe('plan research', () => {
   })
   test('calm words when the ask doesn’t start', () => {
     expect(planResearchError(404, 'Not Found')).toMatch(/isn’t available on this server/)
-    expect(planResearchError(503, null)).toMatch(/ANTHROPIC_API_KEY/)
+    expect(planResearchError(503, null)).toMatch(/switched off on the desk/)
     expect(planResearchError(409, 'running')).toBeNull()
     expect(planResearchError(502, 'failed')).toBeNull()
     expect(planResearchError(0, 'Can’t reach the desk’s API.')).toBe('Research didn’t start: Can’t reach the desk’s API.')

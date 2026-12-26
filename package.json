@@ -20,6 +20,7 @@
     "sessions": "bun run src/intel/sessions-cli.ts",
     "eval": "bun run src/eval/cli.ts",
     "dev:web": "vite",
+    "dev:fixtures": "vite --config vite.fixtures.config.ts",
     "build:web": "tsc -p tsconfig.web.json && vite build",
     "agent": "bun run src/agent/cli.ts",
     "thesis": "bun run src/thesis/cli.ts",

@@ -20,7 +20,7 @@ export function ResearchGate({ r, empty, children }: { r: Research; empty: strin
   if (r.avail === 'loading') return <SkeletonRows rows={4} />
   if (r.avail === 'unavailable') return <EmptyBlock label="Research isn’t available on this server yet. The rest of the desk works without it." />
   if (r.avail === 'error' && !r.feed) return <ErrorBlock message={r.error ?? 'Couldn’t read the research.'} onRetry={() => void r.reload()} />
-  if (r.feed && !r.feed.enabled) return <EmptyBlock label="Research is off: ANTHROPIC_API_KEY isn’t set on the server. The rest of the desk works without it." />
+  if (r.feed && !r.feed.enabled) return <EmptyBlock label="Research is switched off. The rest of the desk works without it." />
   return (
     <>
       {r.error && r.avail === 'ok' && <ErrorBlock message={`Showing the last read. ${r.error}`} onRetry={() => void r.reload()} />}

@@ -2,6 +2,7 @@
 // server's own contract; nothing here talks to the network.
 import type { CmpOp, EvidencePolarity, LedgerClaim, LedgerEvidence, LedgerThesis, LedgerThesisStatus, NewClaim, ThesisCheck, ThesisListItem, ThesisMemory, ThesisRevision, ThesisStance, ThesisSubject } from '../../../src/thesis/contract.ts'
 import { ApiError } from './api'
+import { errText } from './errors'
 import { ago, MINUS, parseNum, px, usdCompact } from './num'
 
 export type { EvidencePolarity, LedgerClaim, LedgerEvidence, LedgerThesis, LedgerThesisStatus, NewClaim, ThesisCheck, ThesisListItem, ThesisMemory, ThesisRevision, ThesisStance, ThesisSubject }
@@ -238,7 +239,7 @@ export function thesisErrorText(e: unknown): string {
     if (e.code && CODE_TEXT[e.code]) return CODE_TEXT[e.code]!
     return e.message
   }
-  return e instanceof Error && e.message ? e.message : 'Request failed'
+  return errText(e)
 }
 
 // ---- Today's marks ----

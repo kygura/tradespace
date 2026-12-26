@@ -183,7 +183,7 @@ export function EvalSection() {
                 onKeyDown={(e) => e.key === 'Enter' && setLevels(draft.trim())}
               />
             </div>
-            {error ? <ErrorBlock message={error} onRetry={load} /> : !feed ? <SkeletonRows /> : !view ? <EmptyBlock label="No eval data yet. It fills after the next scheduled scan, or run bun run eval backfill." /> : null}
+            {error ? <ErrorBlock message={error} onRetry={load} /> : !feed ? <SkeletonRows /> : !view ? <EmptyBlock label="No path odds yet. They fill in after the next scheduled scan." /> : null}
           </div>
         </PanelBody>
       </Panel>

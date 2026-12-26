@@ -22,7 +22,7 @@ export function MetricStat({
   return (
     <div className="metric flex flex-col gap-1 p-3 min-w-0">
       <span className="metric-label text-xs text-text-secondary [text-transform:var(--label-case)] tracking-[var(--label-tracking)] font-[number:var(--label-weight)]">{label}</span>
-      <span className="metric-value text-lg tabular text-text-primary truncate">{value}</span>
+      <span className="metric-value text-lg tabular text-text-primary min-w-0 break-words">{value}</span>
       {delta != null && (
         <span
           className={`text-xs tabular ${

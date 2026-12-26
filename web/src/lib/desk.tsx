@@ -23,11 +23,13 @@ export interface PlanHandoff {
 
 interface Desk {
   session: Session
-  /** Why the API couldn't be reached, in the server's words when it answered. */
+  /** Why the desk couldn't be reached, when it answered at all. */
   sessionError: string | null
   passwordRequired: boolean
   state: DeskState | null
   stateError: string | null
+  /** The last read of the state failed and another one is due in a few seconds. */
+  stateRetrying: boolean
   setState: (s: DeskState) => void
   refresh: () => Promise<void>
   /** Bumps on every state refresh from the server, so the plan form can re-check what's on screen. */
@@ -59,6 +61,8 @@ export function useDesk(): Desk {
 }
 
 const STATE_POLL_MS = 60_000
+/** After a failed read of the state, how long until the next tries; after those the minute poll carries on alone. */
+export const STATE_RETRY_MS = [2_000, 5_000, 15_000] as const
 const TODAY_MAX_AGE_MS = 5 * 60_000
 
 export function DeskProvider({ children }: { children: ReactNode }) {
@@ -67,6 +71,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [passwordRequired, setPasswordRequired] = useState(true)
   const [state, setStateRaw] = useState<DeskState | null>(null)
   const [stateError, setStateError] = useState<string | null>(null)
+  const [stateRetrying, setStateRetrying] = useState(false)
   const [refreshCount, setRefreshCount] = useState(0)
   const [today, setToday] = useState<TodayFeed | null>(null)
   const [todayError, setTodayError] = useState<string | null>(null)
@@ -77,10 +82,13 @@ export function DeskProvider({ children }: { children: ReactNode }) {
   const [pollEpoch, setPollEpoch] = useState(0)
   const pollSince = useRef<number | null>(null)
   const todayAt = useRef(0)
+  const retries = useRef(0)
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const todayBusy = useRef(false)
 
   const checkSession = useCallback(() => {
     setSession('checking')
+    setSessionError(null)
     api<{ authed: boolean; passwordRequired: boolean }>('/api/session').then(
       (s) => {
         setPasswordRequired(s.passwordRequired)
@@ -102,19 +110,45 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     return () => setSignedOutHandler(null)
   }, [checkSession])
 
-  const setState = useCallback((s: DeskState) => {
-    setStateRaw(s)
-    setStateError(null)
+  const stopRetry = useCallback(() => {
+    if (retryTimer.current) clearTimeout(retryTimer.current)
+    retryTimer.current = null
   }, [])
 
+  const setState = useCallback(
+    (s: DeskState) => {
+      retries.current = 0
+      stopRetry()
+      setStateRetrying(false)
+      setStateRaw(s)
+      setStateError(null)
+    },
+    [stopRetry],
+  )
+
+  // One failed read is usually a server waking up, so it tries again by itself a few times. The last good state stays
+  // on screen meanwhile (in memory only).
   const refresh = useCallback(async () => {
+    stopRetry()
     try {
       setState(await api<DeskState>('/api/state'))
       setRefreshCount((n) => n + 1)
     } catch (e) {
-      if (!(e instanceof ApiError && e.status === 401)) setStateError(errText(e))
+      if (e instanceof ApiError && e.status === 401) return
+      setStateError(errText(e))
+      const wait = STATE_RETRY_MS[retries.current]
+      if (wait == null) return setStateRetrying(false)
+      if (retryTimer.current) return
+      retries.current++
+      setStateRetrying(true)
+      retryTimer.current = setTimeout(() => {
+        retryTimer.current = null
+        void refreshRef.current()
+      }, wait)
     }
-  }, [setState])
+  }, [setState, stopRetry])
+  const refreshRef = useRef(refresh)
+  refreshRef.current = refresh
 
   // Once a minute while the page is in front; at once when it comes back.
   useEffect(() => {
@@ -124,10 +158,12 @@ export function DeskProvider({ children }: { children: ReactNode }) {
     const onVis = () => document.visibilityState === 'visible' && void refresh()
     document.addEventListener('visibilitychange', onVis)
     return () => {
+      retries.current = 0
+      stopRetry()
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVis)
     }
-  }, [session, refresh])
+  }, [session, refresh, stopRetry])
 
   // Plan research: while a plan's research runs (here or in another tab), read the state every 15 s so the result
   // lands, and stop after 4 minutes or when none is running. No polling otherwise.
@@ -188,7 +224,11 @@ export function DeskProvider({ children }: { children: ReactNode }) {
           setToday(t)
           setTodayError(null)
         },
-        (e: unknown) => setTodayError(errText(e)),
+        (e: unknown) => {
+          // A failed read doesn't count: opening Today again asks again.
+          todayAt.current = 0
+          setTodayError(errText(e))
+        },
       )
       .finally(() => {
         todayBusy.current = false
@@ -203,6 +243,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       passwordRequired,
       state,
       stateError,
+      stateRetrying,
       setState,
       refresh,
       refreshCount,
@@ -233,6 +274,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       passwordRequired,
       state,
       stateError,
+      stateRetrying,
       setState,
       refresh,
       refreshCount,

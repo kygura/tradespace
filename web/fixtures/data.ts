@@ -1,0 +1,446 @@
+// The made-up desk. Every name, price, balance and trade here is invented. Typed against the server's own shapes, so a
+// change there fails the typecheck here; the journal's figures come from its real engine.
+import { calibrationReport } from '../../src/verdicts/calibration.ts'
+import { computeRows, computeStats, type Trade } from '../../src/journal/engine.ts'
+import type { Account, AcctId } from '../../src/journal/firms.ts'
+import { LIMITS_DEFAULT } from '../../src/journal/limits.ts'
+import { checkPlan } from '../../src/journal/plan.ts'
+import type { AgentKeyView, CasesView, CaseView, ChartLevelsView, EvalFeed, FrameView, GoalChatTurn, GoalIndexRow, GoalView, IntelFeed, ProprProposal, RadarSignal, RadarSignalsView, SetupEntry, VerdictsView } from '../src/lib/api'
+import type { CalendarOption, CalendarRun } from '../src/lib/calendar'
+import type { Pt, SimResult, SimRun } from '../src/lib/sim'
+import type { LiquidityResult, LiquidityRun } from '../src/lib/liquidity'
+import type { LedgerClaim, ThesisListItem, ThesisMemory } from '../src/lib/thesis'
+import type { ForcedView, ManualSetup, VerdictRow } from '../src/lib/timing'
+import type { DeskState, Plan, PlanBody, ResearchFeed, TodayFeed } from '../src/lib/types'
+import { MARK } from './hyperliquid'
+import type { Scenario } from './scenario'
+
+const NOW = Date.now()
+const H = 3_600_000
+const D = 24 * H
+const ago = (ms: number) => new Date(NOW - ms).toISOString()
+const ahead = (ms: number) => new Date(NOW + ms).toISOString()
+const day = (ms: number) => ago(ms).slice(0, 10)
+const id = (s: string) => `demo-${s}`
+const sig = (n: number) => Number(n.toPrecision(5))
+const at = (coin: string, pct: number) => sig((MARK[coin] ?? 10) * (1 + pct / 100))
+const src = (raw: number | string | null = 1) => ({ source: 'made-up reading', venue: 'hyperliquid', at: ago(10 * 60_000), raw })
+
+// ---------- the journal ----------
+
+const accounts: Record<AcctId, Account> = {
+  propr: { size: 10_000, plan: 'classic', split: 80, stage: 'eval', since: null },
+  breakout: { size: 10_000, plan: 'pro', split: 80, stage: 'eval', since: null },
+}
+
+const trade = (n: number, t: Partial<Trade> & Pick<Trade, 'pair' | 'side' | 'entry' | 'stop'>): Trade => ({
+  id: id(`trade-${n}`), account: 'propr', order: 'limit', target: null, risk_pct: 0.5, leverage: 5, status: 'closed', exit: null, result_pct: null,
+  opened: null, closed: null, source: 'manual', propr_key: null, line: '', note: '', gate: null, ...t,
+})
+
+function trades(): Trade[] {
+  const coins = ['BTC', 'ETH', 'SOL', 'HYPE', 'LINK']
+  const out: Trade[] = Array.from({ length: 22 }, (_, i) => {
+    const pair = coins[i % coins.length]!
+    const side = i % 3 === 0 ? 'short' : 'long'
+    const s = side === 'long' ? 1 : -1
+    const entry = at(pair, (i % 7) - 4)
+    const stop = sig(entry * (1 - s * 0.012))
+    const target = sig(entry * (1 + s * 0.03))
+    const win = [0, 1, 4, 6, 9, 11, 12, 15, 18, 20].includes(i)
+    const opened = NOW - (3 + i * 2.4) * D
+    return trade(i, {
+      pair, side, entry, stop, target, account: i % 4 === 0 ? 'breakout' : 'propr', risk_pct: 0.25 + (i % 3) * 0.1,
+      exit: win ? (i % 2 ? target : sig(entry * (1 + s * 0.018))) : stop,
+      opened: new Date(opened).toISOString(), closed: new Date(opened + (3 + (i % 5) * 6) * H).toISOString(),
+      note: i % 4 === 0 ? 'Took the retest after the sweep of the range low.' : '',
+      gate: i === 5 ? { verdict: 'block', reasons: ['Reward to risk is under 2.'], override: true, by: 'app', checked_at: new Date(opened).toISOString(), regime: null } : null,
+    })
+  })
+  out.push(
+    trade(30, { pair: 'BTC', side: 'long', entry: at('BTC', -1), stop: at('BTC', -2.4), target: at('BTC', 3), status: 'open', risk_pct: 0.4, opened: ago(9 * H), note: 'Range low held twice.' }),
+    trade(31, { pair: 'ETH', side: 'short', entry: at('ETH', 1.5), stop: at('ETH', 3), target: at('ETH', -3), status: 'open', risk_pct: 0.3, opened: ago(28 * H), account: 'breakout' }),
+    trade(32, { pair: 'SOL', side: 'long', entry: at('SOL', -3), stop: at('SOL', -5), target: at('SOL', 4), status: 'planned', risk_pct: 0.35, opened: ago(3 * H) }),
+    trade(33, { pair: 'HYPE', side: 'long', entry: at('HYPE', 0), stop: at('HYPE', -1), target: at('HYPE', 1), status: 'blocked', opened: ago(30 * H), gate: { verdict: 'block', reasons: ['Its stop would take your day past −1.5%.'], override: false, by: 'app', checked_at: ago(30 * H), regime: null } }),
+  )
+  return out
+}
+
+function deskState(empty: boolean): DeskState {
+  const j = { accounts, trades: empty ? [] : trades(), payouts: empty ? [] : [{ id: id('payout-1'), date: day(20 * D), account: 'breakout' as const, net_usd: 120, note: 'First payout' }] }
+  const rows = computeRows(j, LIMITS_DEFAULT)
+  const live = empty ? null : { readAt: ago(4 * 60_000), accountId: id('propr'), startingBalance: 10_000, balance: 10_180, equity: 10_195, dayStartBalance: 10_160, openRiskUsd: 40, unprotected: [], firmLeverage: null }
+  const stats = computeStats(j, rows, LIMITS_DEFAULT, NOW, live)
+  const plans: Plan[] = []
+  if (!empty) {
+    const body: PlanBody = { account: 'propr', pair: 'SOL', side: 'long', ladder: [{ price: at('SOL', -2), size: 3 }, { price: at('SOL', -3), size: 3 }], stop: at('SOL', -5), target: at('SOL', 5) }
+    plans.push(
+      {
+        ...body, id: id('plan-1'), status: 'draft', created: ago(2 * H), note: 'Wait for the sweep of the weekly low.', trade_id: null, checks: check(body, rows, stats), research_status: 'done', research_attempts: 1, research_error: null,
+        research: {
+          created: ago(2 * H), model: 'made-up', summary: 'The range low has held three times and funding is flat. The next leg depends on Bitcoin holding its own low.', since_thesis: 'Nothing that changes your thesis.',
+          against: ['A daily close under the range low.', 'Funding turning sharply positive before the entry fills.'], positioning: 'Funding is flat and open interest is unchanged on the day.', stance: 'supports', sources: [{ title: 'A made-up market note', url: 'https://example.com/note' }], usage: { input_tokens: 0, output_tokens: 0, web_searches: 0 },
+        },
+      },
+      { ...body, id: id('plan-2'), pair: 'LINK', ladder: [{ price: at('LINK', -1), size: 20 }], stop: at('LINK', -3), target: at('LINK', 2), status: 'refused', created: ago(26 * H), trade_id: null, research_status: 'failed', research_attempts: 1, research_error: 'TimeoutError: ANTHROPIC_API_KEY request aborted at client.ts:88' },
+    )
+  }
+  const bal = (n: string, platform: 'breakout' | 'propr', size: number, pct: number) => ({ id: id(n), label: `Demo ${n}`, platform, plan: 'Classic', stage: 'eval' as const, size, enabled: true, balance: size * (1 + pct / 100), equity: size * (1 + pct / 100), dayStartBalance: size, openPositions: 1, at: ago(6 * 60_000), source: 'ledger' as const, from: 'the desk ledger' })
+  return {
+    now: ago(0), accounts, limits: LIMITS_DEFAULT, pending: null,
+    rules: ['Risk per trade: 0.75% on Propr, 0.5% on Breakout, less on smaller coins.', 'Open risk on one account: 1% at most.', 'Two losing trades end the day.', 'A coin that stops out rests for 4 hours.'],
+    rows: [...rows].reverse(), stats, payouts: j.payouts,
+    propr: { enabled: true, readAt: empty ? null : ago(4 * 60_000), error: null, last: null, live, accounts: live ? [{ accountId: live.accountId, primary: true, error: null, live }, { accountId: id('propr-second'), primary: false, error: 'HTTP 502 from gateway: PROPR_API_KEY rejected', live: null }] : [] },
+    regime: empty ? null : { headline: 'Bitcoin is in the lower half of its range. No trend to follow yet.', label: 'range', asOf: ago(5 * H) },
+    regimeError: empty ? 'HTTP 404: set REGIME_URL and run: bun run intel' : null,
+    vision: true, storage: 'memory', plans,
+    cooldown: empty ? null : { coins: [{ pair: 'LINK', until: ahead(2 * H), tradeId: id('trade-4') }], day: null },
+    theses: empty ? [] : [{ coin: 'BTC', bias: 'long', text: 'The range low holds while spot buyers absorb the selling.', invalidation: at('BTC', -6), review_by: ahead(5 * D).slice(0, 10), updated: ago(3 * D) }],
+    research: { enabled: true, note: null, review: null },
+    desk: { accounts: empty ? [] : [bal('One', 'propr', 10_000, 1.8), bal('Two', 'breakout', 10_000, -0.6)], error: null },
+  }
+}
+
+const check = (p: PlanBody, rows: ReturnType<typeof computeRows>, stats: ReturnType<typeof computeStats>) =>
+  checkPlan(p, { rows, stats, G: LIMITS_DEFAULT, now: NOW, regime: null, propr: null, cooldown: { coins: [], day: null } })
+
+// ---------- Today ----------
+
+const today = (): TodayFeed => {
+  const idea = (coin: string, side: 'long' | 'short', setup: string, k = 1) => {
+    const s = side === 'long' ? 1 : -1
+    const entry = at(coin, -s * k)
+    return { coin, side, setup, entry, stop: sig(entry * (1 - s * 0.018)), target: sig(entry * (1 + s * 0.045)), rr: 2.5, thesis: 'Price is back at the edge of the range with funding flat. The idea is wrong on a close past the stop.', regime: { note: 'In a range, half size.' } }
+  }
+  const a = { ...idea('BTC', 'long', 'range_low_retest'), narratives: { alignment: 'with' as const, tags: [{ slug: 'demo', title: 'Rate cut in the spring', odds: 0.62, expected: 'up' as const, expectedBy: day(-40 * D), alignment: 'with' as const, crowd: 'against' as const }] } }
+  const b = idea('ETH', 'short', 'failed_breakout', 2)
+  const c = idea('SOL', 'long', 'liquidation_flush', 3)
+  return {
+    source: 'redis', settings: { settings: { riskPct: 0.5, rungs: 3, firstAtMarket: true, paused: false }, updatedAt: ago(4 * D) },
+    runs: [
+      {
+        generated_at: ago(2 * H), mode: 'dry_run',
+        report: {
+          ideas: [a, b, c],
+          regime: { asOf: ago(5 * H), label: 'range', zone: 'lower', headline: 'Bitcoin is in the lower half of its range.', prop: 'Take the edges, skip the middle.', stance: { text: 'Bitcoin is in the lower half of its range. No trend to follow yet.', riskScale: 0.5, maxLeverage: 5 }, changeRisk: { band: 'medium', lean: 'down' } },
+          dayVol: { BTC: 'a quiet day, about 1.8% from high to low', ETH: 'an average day, about 3% from high to low' },
+          execution: {
+            mode: 'dry_run',
+            previews: [
+              { coin: 'BTC', side: 'long', setup: a.setup, auto: true, plan: { rungs: [0, 0.6, 1.2].map((k) => ({ px: sig(a.entry * (1 - k / 100)), qty: 0.01 })), avgEntry: sig(a.entry * 0.994), rrAvg: 3.1, riskUsd: 28, riskPct: 0.28, notionalUsd: 1890, qty: 0.03, proprLeverage: 3 } },
+              { coin: 'ETH', side: 'short', setup: b.setup, auto: false, reasons: ['It goes against the open position.'] },
+            ],
+            decisions: [{ coin: 'BTC', side: 'long', setup: a.setup, status: 'would_place' }],
+          },
+        },
+      },
+    ],
+  }
+}
+
+const HTF = `**Read.** Bitcoin has spent three weeks between ${at('BTC', -5)} and ${at('BTC', 6)}. The lower half is where buyers have shown up.
+
+**Up**
+- A daily close over ${at('BTC', 6)} opens the next range.
+
+**Down**
+- A daily close under ${at('BTC', -5)} ends the idea.
+
+| Level | Price | Why |
+| --- | --- | --- |
+| Range high | ${at('BTC', 6)} | Three rejections |
+| Middle | ${at('BTC', 0.5)} | Most volume |
+| Range low | ${at('BTC', -5)} | Three bounces |
+`
+const LTF = `**Read.** The last day made higher lows. Longs are paying a little more than usual.
+
+- Long from ${at('BTC', -1)} with the stop under ${at('BTC', -2.4)}.
+- Nothing to short until ${at('BTC', 3)}.
+`
+const frames = (empty: boolean): FrameView[] => [
+  { frame: 'htf', label: 'HTF (1d / 4h)', every: '4h', due: empty, ageMin: empty ? null : 95, doc: empty ? null : { frame: 'htf', markdown: HTF, reason: 'The weekly close held the range low.', at: ago(95 * 60_000), by: 'routine' } },
+  { frame: 'ltf', label: 'LTF (1h / 15m)', every: '1h', due: true, ageMin: empty ? null : 130, doc: empty ? null : { frame: 'ltf', markdown: LTF, reason: 'Higher low on the 1h.', at: ago(130 * 60_000), by: 'routine' } },
+]
+
+const setups = (): SetupEntry[] =>
+  (['BTC', 'ETH', 'SOL', 'HYPE'] as const).map((coin, i) => {
+    const side = i % 2 ? 'short' : 'long'
+    const s = side === 'long' ? 1 : -1
+    const entry = at(coin, -s)
+    return {
+      id: id(`setup-${i}`), at: ago((1 + i * 3) * H), source: (['routine', 'rules', 'agent', 'manual'] as const)[i]!, status: (['ready', 'dry', 'refused', 'skipped'] as const)[i]!,
+      accountId: id('One'), accountLabel: 'Demo One', platform: 'propr', coin, side, orderType: 'limit', timeframe: '4h', entry, stop: sig(entry * (1 - s * 0.015)), targets: [sig(entry * (1 + s * 0.02)), sig(entry * (1 + s * 0.04))],
+      ...(i < 2 && { qty: sig(1500 / entry), notionalUsd: 1500, leverage: 3, riskUsd: 22.5, riskPct: 0.23, rr: 2, room: { dailyUsd: 260, floorUsd: 600, toTargetUsd: 820, binding: 'daily' as const }, riskOfDailyPct: 8.7, riskOfFloorPct: 3.8 }),
+      setup: 'range_retest', trigger: 'A made-up signal: price came back to the range low.', reason: 'The low has held three times and funding is flat, so the crowd is not in it yet.', invalidation: `A 4h close past ${sig(entry * (1 - s * 0.015))}.`,
+      checks: ['Stop is 1.5% away.', 'Under the open-risk limit.'], warnings: i === 1 ? ['Funding resets in 20 minutes.'] : [], ...(i > 1 && { refusal: 'It would take the open risk past 1%.' }), ...(i < 2 && { expiresAt: ahead(9 * H) }),
+    }
+  })
+
+const signals = (): RadarSignalsView => {
+  const mk = (n: number, coin: string, kind: string, severity: RadarSignal['severity'], text: string, reviewed = false): RadarSignal => ({ id: id(`signal-${n}`), ts: ago((n + 1) * 2 * H), severity, coin, kind, text, blocked: n === 2, reviewedAt: reviewed ? ago(n * H) : null, ...(reviewed && { verdict: 'watch' as const }) })
+  const a = mk(1, 'ETH', 'liquidation_cascade', 'high', '$18M of longs closed out in 15 minutes, price back at the range low.')
+  const b = mk(2, 'SOL', 'funding_extreme', 'medium', 'Longs pay 34% a year, the most in 30 days.')
+  const c = mk(4, 'BTC', 'price_move', 'low', 'Up 1.9% in an hour, twice its usual hour.', true)
+  return {
+    items: [a, b, c], unreviewed: 2, total: 3, stale: null,
+    folded: { header: '2 listed', cap: 8, overCap: 0, own: [], over: [], rows: [a, b].map((x) => ({ key: `${x.coin}-row`, day: day(0), coin: x.coin, severity: x.severity, kinds: [x.kind], parts: [x], firstAt: x.ts, lastAt: x.ts, blocked: x.blocked })) },
+  }
+}
+
+const levels = (coin: string): ChartLevelsView => {
+  const L = (kind: ChartLevelsView['levels'][number]['kind'], pct: number, side: 'long' | 'short', label: string, tag: ChartLevelsView['levels'][number]['tag'], more: object = {}) => ({ kind, price: at(coin, pct), side, label, tag, src: src(at(coin, pct)), ...more })
+  const sid = id(`${coin}-idea`)
+  return {
+    coin, at: ago(12 * 60_000), notes: [],
+    setups: [{ id: sid, origin: 'inbox', side: 'long', state: 'armed', accounts: [], at: ago(5 * H), expiresAt: ahead(20 * H), why: 'The low has held three times.' }],
+    levels: [
+      L('entry', -0.6, 'long', 'entry 1', 'inbox', { setupId: sid }), L('entry', -1.2, 'long', 'entry 2', 'inbox', { setupId: sid }), L('stop', -2.2, 'long', 'stop', 'inbox', { setupId: sid }),
+      L('tp', 1.6, 'long', 'take-profit 1', 'inbox', { setupId: sid }), L('tp', 3.2, 'long', 'take-profit 2', 'inbox', { setupId: sid }),
+      L('liq', -2.5, 'long', 'nearest long liquidations', 'measured', { sizeUsd: 31e6 }), L('liq', 2.4, 'short', 'nearest short liquidations', 'measured', { sizeUsd: 24e6 }),
+      L('stops', -2.3, 'long', 'biggest long stops', 'stop map', { sizeUsd: 42e6 }), L('stops', 2.1, 'short', 'biggest short stops', 'stop map', { sizeUsd: 18e6 }),
+    ],
+    liq: { use: 'measured', at: ago(12 * 60_000), coverage: 0.4 }, stops: { at: ago(12 * 60_000), coverage: 0.4, wallets: 900 },
+  }
+}
+
+const forced = (): ForcedView => ({
+  at: ago(9 * 60_000),
+  coins: Object.fromEntries(
+    (['BTC', 'ETH', 'SOL'] as const).map((coin, i) => [coin, {
+      coin, trappedSide: (['long', 'short', 'none'] as const)[i]!, crowding: [0.71, 0.55, 0.2][i]!, breaking: i === 0, evidence: i === 0 ? ['Open interest fell 3% while price dropped.'] : [], window: '1h', at: ago(9 * 60_000), crowdingSrc: [src(0.7)], proof: [],
+      pressure: [{ kind: 'liq_cluster' as const, side: 'long' as const, level: at(coin, -2.5), distanceAtr: 1.8, sizeUsd: 31e6, note: 'A made-up cluster.', src: [src()] }, { kind: 'stop_pool' as const, side: 'short' as const, level: at(coin, 2.1), distanceAtr: 1.4, note: 'A made-up pool.', src: [src()] }, { kind: 'funding_cost' as const, side: 'long' as const, note: 'Longs pay 18% a year.', src: [src()] }],
+    }]),
+  ),
+})
+
+const inbox = (): { items: ManualSetup[]; total: number } => ({
+  total: 1,
+  items: [{
+    id: id('inbox-1'), createdAt: ago(6 * H), updatedAt: ago(H), by: 'Demo agent', state: 'armed', accounts: [], coin: 'BTC', side: 'long', orderType: 'limit', entries: [at('BTC', -0.6), at('BTC', -1.2)], stop: at('BTC', -2.2), targets: [at('BTC', 1.6), at('BTC', 3.2)], timeframe: '4h', trigger: { op: 'below', level: at('BTC', -0.5) }, expiresAt: ahead(20 * H), maxRiskPct: null, minRR: null,
+    rationale: 'The low has held three times.', invalidation: 'A 4h close under the range low.', tags: ['range'], annotations: [], read: null, hold: null, preview: null, needsPreview: false, nearWakeAt: null, decision: null, fired: null, fill: null, close: null, events: [],
+    thesisId: id('thesis-btc'), timing: { checks: [{ kind: 'price_vs_level', asset: 'BTC', op: '>', level: at('BTC', -5) }], forced: true },
+    timingState: { state: 'armed', at: ago(9 * 60_000), since: ago(5 * H), reason: 'Waiting for the shorts to start closing.', thesis: { id: id('thesis-btc'), status: 'open', stance: 'long', invalidationTriggered: false }, checks: [{ check: { kind: 'price_vs_level', asset: 'BTC', op: '>', level: at('BTC', -5) }, status: 'supported', value: MARK.BTC!, away: null }], forced: { need: 'short', trappedSide: 'long', breaking: false, evidence: [], met: false } },
+  }],
+})
+
+const cluster = (n: number, hit: number, mean: number) => ({ n, clusters: Math.min(n, 12), hitRate: hit, mean, ci95: n > 8 ? ([mean - 0.01, mean + 0.01] as [number, number]) : null })
+const group = (name: string, n: number, hit: number, touch = true) => ({ group: name, n, graded: n - 1, horizons: (['4h', '24h', '72h'] as const).map((horizon) => ({ horizon: horizon as '24h', abs: cluster(n, hit, 0.004), vsBtc: cluster(n, hit, 0.002) })), touch: touch ? { kill: 4, target: 5, none: 2, open: 1 } : null })
+const verdicts = (): VerdictsView => ({
+  since: ago(30 * D), days: 30, counts: { verdicts: 24, signals: 61 },
+  summary: { byVerdict: [group('take', 9, 0.56), group('watch', 11, 0.45), group('pass', 4, 0.5)], byKind: [group('liquidation_cascade', 14, 0.57, false), group('funding_extreme', 22, 0.48, false), group('price_move', 25, 0.5, false)] },
+  verdicts: (['BTC', 'ETH', 'SOL', 'LINK'] as const).map((coin, i): VerdictRow => ({ id: id(`verdict-${i}`), coin, kind: 'price_move' as VerdictRow['kind'], severity: 'medium', ts: ago((i + 1) * D), px: at(coin, 0), signalSide: 'long', verdict: i % 2 ? 'watch' : 'take', side: i % 2 ? 'short' : 'long', kill: at(coin, i % 2 ? 3 : -3), target: at(coin, i % 2 ? -5 : 5), reason: 'The low held and the crowd is short.', at: ago((i + 1) * D), mark: at(coin, 0), pTarget: 0.45, againstConsensus: true, grade: { entry: at(coin, 0), horizons: [{ horizon: '24h', ret: 0.012, vsBtc: 0.004 }], touch: { first: (['target', 'kill', 'open', 'none'] as const)[i]!, px: null, at: null, ambiguous: false } } })),
+})
+
+const calibration = () =>
+  calibrationReport(
+    Array.from({ length: 40 }, (_, i) => ({ atMs: NOW - i * 1.8 * D, setup: i % 2 ? 'range_retest' : 'liquidation_flush', side: i % 3 ? ('long' as const) : ('short' as const), coin: i % 4 ? 'BTC' : 'LINK', p: 0.35 + (i % 5) * 0.08, y: i % 5 < 2 ? (1 as const) : (0 as const), against: i % 2 === 0, forced: i % 7 === 0, id: id(`cal-${i}`), src: [] })),
+    { noP: 3, open: 2, none: 4, ungraded: 1 },
+    NOW,
+  )
+
+const proposals = (): ProprProposal[] => [
+  {
+    id: id('order-1'), created: ago(14 * 60_000), expires: ahead(46 * 60_000), accountId: id('One'), coin: 'BTC', side: 'long', setup: 'agent', status: 'pending', decidedAt: null, reasons: [], source: 'agent', caller: { keyId: id('key-1'), name: 'Demo agent' },
+    input: { symbol: 'BTC', side: 'long', range_low: at('BTC', -1.2), range_high: at('BTC', -0.6), orders: 3, stop: at('BTC', -2.2), targets: [at('BTC', 1.6), at('BTC', 3.2)], leverage: 3, reason: 'The low has held three times and funding is flat.' },
+    ladder: { qty: 0.03, avgEntry: at('BTC', -0.9), stop: at('BTC', -2.2), targets: [at('BTC', 1.6), at('BTC', 3.2)], rungs: [-0.6, -0.9, -1.2].map((k) => ({ px: at('BTC', k), qty: 0.01 })), riskUsd: 25, riskPct: 0.25, leverage: 0.2, setLeverage: 3, rr: [{ target: at('BTC', 1.6), fromAvg: 1.9, fromWorst: 1.4 }] },
+  },
+  {
+    id: id('order-2'), created: ago(3 * H), expires: ago(2 * H), accountId: id('One'), coin: 'ETH', side: 'short', setup: 'failed_breakout', status: 'refused', decidedAt: ago(2.5 * H), reasons: ['The live price moved past the entry.'], source: 'executor',
+    plan: { qty: 0.4, avgEntry: at('ETH', 2), stop: at('ETH', 3.6), target: at('ETH', -2.5), rr: 2.5, rrAvg: 2.8, riskUsd: 21, riskPct: 0.21, notionalUsd: 1300, proprLeverage: 3, rungs: [{ px: at('ETH', 2), qty: 0.4, market: false }] },
+  },
+]
+
+// ---------- research ----------
+
+const research = (): ResearchFeed => ({
+  enabled: true, running: { note: false, review: false },
+  note: {
+    id: id('note'), created: ago(7 * H), model: 'made-up', summary: 'A quiet day. Bitcoin is holding the low of its range and nothing on the calendar should move it before Thursday.', watch: [`A close under ${at('BTC', -5)}.`, 'Funding on SOL.'], sources: [{ title: 'A made-up market note', url: 'https://example.com/note' }], usage: { input_tokens: 0, output_tokens: 0, web_searches: 0 },
+    coins: (['BTC', 'ETH', 'SOL'] as const).map((coin, i) => ({ coin, read: 'Holding the low of the range with flat funding. Volume is light.', thesis_fit: (['agrees', 'mixed', 'no_thesis'] as const)[i]!, catalysts: ['Inflation data on Thursday'], risks: ['A thin holiday book'], sources: [0] })),
+  },
+  review: {
+    id: id('review'), created: ago(3 * D), model: 'made-up', usage: { input_tokens: 0, output_tokens: 0 }, keep_doing: ['Waiting for the retest before entering.'], change: ['Skip trades in the middle of the range.'], findings: [{ title: 'The middle of the range costs you', detail: 'Three of four losses were opened there.', evidence: [id('trade-2'), id('trade-3')] }],
+    numbers: { week_start: day(7 * D), trades: 7, wins: 3, win_rate: 43, total_r: 1.4, avg_r: 0.2, by_coin: [{ key: 'BTC', trades: 4, total_r: 2.1 }, { key: 'ETH', trades: 3, total_r: -0.7 }], by_weekday: [{ key: 'Mon', trades: 3, total_r: 1.2 }, { key: 'Thu', trades: 4, total_r: 0.2 }], against_thesis: { trades: 1, total_r: -1 }, plans: { saved: 9, placed: 7, refused: 2 }, stop_outs: 4, overrides: 1 },
+  },
+})
+
+const thesisItem = (kind: 'asset' | 'theme', key: string, i: number): ThesisListItem => {
+  const tid = id(`thesis-${key.toLowerCase()}`)
+  const stance = (['long', 'neutral', 'short'] as const)[i % 3]!
+  const claims: LedgerClaim[] = [
+    { id: `${tid}-c1`, thesisId: tid, kind: 'claim', status: 'supported', text: 'The range low holds on a closing basis.', check: { kind: 'price_vs_level', asset: 'BTC', op: '>', level: at('BTC', -5) }, addedRev: 1, retiredRev: null, checkedAt: ago(H), lastValue: MARK.BTC! },
+    { id: `${tid}-c2`, thesisId: tid, kind: 'claim', status: 'unknown', text: 'Funding stays flat while price rises.', check: { kind: 'metric_threshold', series: 'funding_apr:BTC', op: '<', value: 20 }, addedRev: 2, retiredRev: null, checkedAt: null, lastValue: null },
+    { id: `${tid}-k`, thesisId: tid, kind: 'invalidation', status: 'clear', text: 'A daily close under the range low.', check: { kind: 'price_held', asset: 'BTC', op: '<', level: at('BTC', -5), window_h: 24 }, addedRev: 1, retiredRev: null, checkedAt: ago(H), lastValue: MARK.BTC! },
+  ]
+  return {
+    thesis: { id: tid, subject: { kind, key }, status: 'open', stance, headRev: 2, createdAt: ago(12 * D), updatedAt: ago((i + 1) * 9 * H) },
+    head: { thesisId: tid, rev: 2, at: ago((i + 1) * 9 * H), author: 'agent', runId: null, stance, summary: 'Buyers keep showing up at the low of the range, and the crowd is not in the trade yet.', reason: 'The weekly close held.' },
+    claims,
+  }
+}
+const theses = () => [thesisItem('asset', 'BTC', 0), thesisItem('asset', 'ETH', 1), thesisItem('theme', 'rate-cuts', 2)]
+const thesisMemory = (x: ThesisListItem): ThesisMemory => ({
+  ...x,
+  revisions: [x.head, { ...x.head, rev: 1, at: ago(12 * D), reason: 'First version.', author: 'operator' }],
+  evidence: [
+    { id: `${x.thesis.id}-e1`, thesisId: x.thesis.id, claimId: x.claims[0]!.id, polarity: 'confirms', at: ago(9 * H), runId: null, note: 'Third bounce from the same price.', dedupeKey: 'a', kind: 'web', source: { url: 'https://example.com/note', ts: ago(10 * H), title: 'A made-up market note', observed: false } },
+  ],
+})
+
+const intel = (): IntelFeed => ({
+  enabled: true,
+  history: [2, 1].map((version) => ({ id: id(`regime-${version}`), version, created: ago((3 - version) * 2 * D), phase: 'Holding the low of the range', stance: 'neutral', conviction: 'medium', consensus: 0.3, changelog: 'Flows turned positive for the first time in two weeks.' })),
+  thesis: {
+    id: id('regime-2'), version: 2, created: ago(8 * H), model: 'made-up', phase: 'Holding the low of the range', stance: 'neutral', conviction: 'medium', tldr: 'Bitcoin is holding the low of its range. Flows have turned, but slowly. Nothing says trend yet.', macro: 'Rates are the main constraint. The next meeting is in three weeks.', alts: 'Alts follow Bitcoin and fall harder on the way down.',
+    key_levels: [{ metric: 'Short-term holder cost', level: `~${at('BTC', 4)}`, price: at('BTC', 4), meaning: 'Recent buyers are back in profit above it.', status: 'below it', sources: ['demo'], as_of: day(D) }, { metric: 'Range low', level: String(at('BTC', -5)), price: at('BTC', -5), meaning: 'Three bounces.', status: 'holding', sources: ['demo'], as_of: day(D) }],
+    lines: [{ kind: 'bull_confirm', text: `A weekly close over ${at('BTC', 6)}`, price: at('BTC', 6) }, { kind: 'bear_trigger', text: `A daily close under ${at('BTC', -5)}`, price: at('BTC', -5) }],
+    scenarios: [{ name: 'Range holds', probability: 0.55, path: 'Back to the middle, then the high.', trigger: 'Flows stay positive.' }, { name: 'Range breaks', probability: 0.45, path: 'Down to the next shelf.', trigger: 'A daily close under the low.' }],
+    source_reads: [{ source: 'demo', name: 'Made-up research', kind: 'onchain_research', lean: 1, confidence: 0.6, claim: 'Coins are moving to long-term holders.', url: 'https://example.com/note', as_of: day(D), weight: 1 }, { source: 'demo-2', name: 'Made-up desk', kind: 'analyst', lean: -1, confidence: 0.4, claim: 'Expects one more low first.', url: null, as_of: day(2 * D), weight: 0.5 }],
+    consensus: { score: 0.3, label: 'mixed', dispersion: 0.9, agreement: 'split', n: 2, by_kind: { onchain_research: 1, analyst: -1 }, reference: { source: 'demo', lean: 1 }, reference_vs_field: 'differs' }, agreement_notes: 'They agree on the range and part on what comes next.',
+    catalysts: [{ date: day(-6 * D), event: 'Inflation data', why: 'It moves rate expectations.', status: 'upcoming' }], narratives: [{ name: 'Rate cuts', read: 'Priced for the spring.' }], changes: [{ what: 'Stance', from: 'defensive', to: 'neutral', because: 'Flows turned positive.', sources: ['demo'] }],
+    changelog: 'Flows turned positive for the first time in two weeks.', sources: [{ title: 'A made-up market note', url: 'https://example.com/note' }], evidence: [], usage: { input_tokens: 0, output_tokens: 0, web_searches: 0 },
+  },
+})
+
+const evalFeed = (): EvalFeed => ({
+  refreshedAt: ago(9 * H),
+  view: {
+    generatedAt: ago(9 * H), horizon: 60, notes: [],
+    assets: (['BTC', 'ETH', 'HYPE'] as const).map((asset) => {
+      const spot = MARK[asset]!
+      const bands = Array.from({ length: 61 }, (_, d) => { const w = 0.035 * Math.sqrt(d); return { day: d, p5: spot * (1 - 1.5 * w * 0.8), p25: spot * (1 - 0.6 * w), p50: spot * (1 + d * 0.0004), p75: spot * (1 + 0.65 * w), p95: spot * (1 + 1.8 * w) } })
+      return {
+        asset, asOf: day(D), spot, regime: 'range' as const, ivSource: 'realized' as never, sthSource: 'none' as never, sthRp: at(asset, 4),
+        paths: { asset, asOf: day(D), spot, regime: 'range' as const, horizon: 60, n: 5000, vol0: 52, iv: 55, rv: 48, bands, levels: [-20, -10, 10, 20].map((k) => ({ level: at(asset, k), touch: k === -20 || k === 20 ? 0.24 : 0.58, close: 0.2, medianDay: 22 })), races: [{ lo: at(asset, -10), hi: at(asset, 10), loFirst: 0.44, hiFirst: 0.46, neither: 0.1 }], regimeMix: [{ regime: 'range' as const, share: 0.7 }, { regime: 'bear' as const, share: 0.3 }], paths: [] },
+        champions: [{ name: 'Trend 20/100', why: 'The least fitted of the ones that held up.', key: 'demo', spec: { family: 'trend' as const, params: { fast: 20, slow: 100 } }, now: 0, lastYear: { sharpe: 0.8, maxDD: -0.21, totalReturn: 0.24, exposure: 0.55, ivCarry: 0 } }],
+      }
+    }),
+  },
+})
+
+const goalView = (): GoalView => {
+  const node = (n: string, parent: string | null, kind: GoalView['nodes'][number]['kind'], horizon: GoalView['nodes'][number]['horizon'], title: string, more: Partial<GoalView['nodes'][number]> = {}): GoalView['nodes'][number] => ({ id: n, parent, kind, horizon, title, body: 'A made-up step towards the goal.', cadence: 'weekly', status: 'active', due: null, checks: [], options: [], proposal: null, thesisRef: null, lastReviewedAt: ago(2 * D), lastReviewNote: 'On track.', createdAt: ago(20 * D), updatedAt: ago(2 * D), ...more })
+  return {
+    goal: { id: id('goal'), title: 'Pass the demo evaluation', statement: 'Reach the profit target without touching the floor.', status: 'active', createdAt: ago(20 * D), updatedAt: ago(2 * D), headRev: 2 },
+    nodes: [
+      node('root', null, 'objective', 'long', 'Reach the target'),
+      node('low', 'root', 'milestone', 'mid', 'Trade only the edges of the range', { checks: [{ id: 'c1', text: 'Bitcoin is over the range low', check: { kind: 'price_vs_level', asset: 'BTC', op: '>', level: at('BTC', -5) }, state: 'true', value: MARK.BTC!, source: 'Hyperliquid', checkedAt: ago(H), changedAt: ago(9 * D) }] }),
+      node('buy', 'low', 'proposal', 'short', 'Buy the next retest', { proposal: { asset: 'BTC', side: 'long', timeframe: '4h', entry: `${at('BTC', -1.2)} to ${at('BTC', -0.6)}`, stop: at('BTC', -2.2), targets: [at('BTC', 1.6)], size: 'Quarter of a percent at risk', expires: day(-3 * D) } }),
+    ],
+    revisions: [{ rev: 2, at: ago(2 * D), author: 'agent', reason: 'Weekly review.', changes: ['Added “Buy the next retest”'] }, { rev: 1, at: ago(20 * D), author: 'operator', reason: 'Goal created.', changes: ['Goal created'] }],
+    due: ['low'], nextReview: { root: day(-5 * D), low: day(0), buy: day(-1 * D) },
+  }
+}
+
+// ---------- simulate ----------
+
+const curve = (days: number, start: number, drift: number, w: number): Pt[] => Array.from({ length: days }, (_, i) => ({ ts: NOW - (days - i) * D, value: start * (1 + drift * (i / days) + w * Math.sin(i / 17) + (w / 2) * Math.sin(i / 5)) }))
+const months = () => Array.from({ length: 14 }, (_, i) => { const d = new Date(NOW); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - 13 + i); return { month: d.toISOString().slice(0, 7), returnPct: sig(6 * Math.sin(i * 1.3) + 1) } })
+const stats = { finalValue: 128_400, cagrPct: 26, maxDrawdownPct: -14, vsBtcPct: 6, vsUsdcPct: 22, volPct: 31, sharpe: 0.9, sortino: 1.3, calmar: 1.8, longestDrawdownDays: 61, feesUsd: 420, fundingUsd: 310 }
+const config = { startDate: day(420 * D), initialCapitalUsd: 100_000, allocations: [{ coin: 'BTC', weightPct: 60 }, { coin: 'USDC', weightPct: 40 }], rebalance: 'monthly' as const }
+const simResult = (): SimResult => ({ equity: curve(420, 100_000, 0.28, 0.05), benchmarks: { btc: curve(420, 100_000, 0.2, 0.12), usdc: curve(420, 100_000, 0.05, 0) }, stats, monthly: months(), warnings: [] })
+const simRun = (): SimRun => ({ id: id('run'), title: '60/40 against Bitcoin', assumptions: ['Rebalanced on the first of the month.'], branches: [{ name: '60/40', config, result: simResult(), warnings: [] }, { name: 'All Bitcoin', config: { ...config, allocations: [{ coin: 'BTC', weightPct: 100 }] }, result: simResult(), warnings: [] }] })
+const fills = (from: number, to: number, pct: number) => ({ from: day(from * D), to: day(to * D), days: from - to + 1, avgPx: at('SOL', pct), slipPct: 1.4, peakSharePct: 5, usd: 300_000 })
+const cashRun = (positionUsd: number, leverage: number): LiquidityRun => ({
+  name: `Demo ${leverage}x`, positionUsd, leverage, marginUsd: positionUsd, notionalUsd: positionUsd * leverage, venue: 'Hyperliquid', config,
+  paper: { equity: curve(240, 1_000_000, 0.5, 0.1), pnlUsd: 512_300, finalUsd: 1_512_300, positionUsd },
+  real: { equity: curve(240, 1_000_000, 0.38, 0.1), entry: fills(240, 232, -40), exit: fills(9, 1, 0), feesUsd: 2_700, fundingUsd: 14_800, pnlUsd: 384_100, leftoverUsd: 0, unfilledUsd: 0, liquidatedOn: null, finalUsd: 1_384_100 },
+  gap: { timingUsd: -61_200, slippageUsd: -49_500, uncashedUsd: 0, feesUsd: -2_700, fundingUsd: -14_800 },
+  size: { entryDayPct: 41, exitDayPct: 37, oiPct: 6.2 }, drawdown: { usd: 118_000, pct: 11.2, from: day(120 * D), to: day(96 * D) },
+  falls: [{ from: day(120 * D), to: day(96 * D), pricePct: 27, lostUsd: 118_000, ofProfitPct: 44 }], liquidationDropPct: leverage > 1 ? 100 / leverage : 100, survivalPct: 82, ghost: leverage > 4,
+  warnings: ['Made-up volume: this trade is larger than a normal day.'],
+})
+const cashOut = (): LiquidityResult => {
+  const [runs, positionUsd] = [[1, 3, 5].map((l) => cashRun(100_000, l)), 100_000]
+  return {
+    coin: 'SOL', input: { coin: 'SOL', accountUsd: 1_000_000, positionsUsd: [positionUsd], leverages: [1, 3, 5], sizeIs: 'margin', startDate: day(240 * D), sharePct: 5, slippageX: 1 }, computed_at: ago(0), runs,
+    levels: [{ positionUsd, runs: runs.map(({ paper, real, config: _config, ...r }) => ({ ...r, paperUsd: paper?.pnlUsd, realUsd: real?.pnlUsd, liquidatedOn: undefined })) }],
+    venues: [{ name: 'Hyperliquid', maxLeverage: 20, tiers: [{ toUsd: null, leverage: 20 }], feeBps: 4.5, startPx: at('SOL', -40), startVolumeUsd: 42_000_000, oiUsd: 96_000_000 }], monthLow: { date: day(236 * D), px: at('SOL', -44) }, notes: [],
+  }
+}
+const calendarOptions: CalendarOption[] = [{ id: id('branch'), name: '60/40 Bitcoin and dollars', source: 'backtest', startDate: day(420 * D), endDate: null }]
+const calendarRun = (): CalendarRun => ({ id: id('branch'), name: '60/40 Bitcoin and dollars', source: 'backtest', from: day(420 * D), to: day(D), computed_at: ago(0), config, equity: curve(420, 100_000, 0.28, 0.05), btc: curve(420, 100_000, 0.2, 0.12), monthly: months(), moves: [], stats, notes: [] })
+
+// ---------- cases ----------
+
+const cases = (): CasesView => {
+  const part = (state: 'held' | 'broke' | 'never came', note: string) => ({ state, note })
+  const items = (['BTC', 'ETH', 'SOL'] as const).map((coin, i): CaseView => ({
+    id: id(`case-${i}`), at: ago((i + 2) * D), source: 'routine', coin, inputs: { side: i === 1 ? 'short' : 'long', timeframe: '4h', setup: 'range_retest', evidence: null, crowd: 'against' }, horizonH: 72, entry: at(coin, -1), stop: at(coin, i === 1 ? 1.5 : -2.5), target: at(coin, i === 1 ? -4 : 3), idea: 'The low has held three times and the crowd is not in it.', taken: (['real', 'paper', 'passed'] as const)[i]!, passedWhy: i === 2 ? 'It would take the open risk past 1%.' : null, ideas: [], written: null, real: [], paper: null,
+    result: { outcome: (['made_money', 'lost', 'not_filled'] as const)[i]!, basis: i === 2 ? null : 'paper', r: [1.8, -1, null][i]!, how: (['target', 'stop', null] as const)[i]!, note: 'Closed inside two days.' }, parts: { pricedIn: part('held', 'Funding stayed flat.'), notPricedIn: part('held', 'The bounce came.'), confirmation: part(i ? 'never came' : 'held', 'A higher low on the 1h.'), kill: part(i === 1 ? 'broke' : 'held', 'The low.') }, after: null, past: null, review: null, done: true, settled: true, line: `${coin} from the low of the range`, review_due: i === 1,
+  }))
+  const tally = (n: number) => ({ ideas: n, made_money: 1, lost: 1, stopped_out: 1, not_filled: 1, running: 0 })
+  return { at: ago(H), total: 3, counts: { real: tally(1), paper: tally(1), passed: tally(1) }, items }
+}
+
+const keys = (): AgentKeyView[] => [
+  { id: id('key-1'), name: 'Demo agent', scopes: ['journal:read', 'trade:read', 'trade:execute'], created_at: ago(30 * D), revoked_at: null, last_used_at: ago(14 * 60_000) },
+  { id: id('key-2'), name: 'Old laptop', scopes: ['journal:read'], created_at: ago(90 * D), revoked_at: ago(40 * D), last_used_at: null },
+]
+
+// ---------- very long data ----------
+
+const WORDS = 'text', TEXT = new Set(['note', 'reason', 'why', WORDS, 'title', 'summary', 'headline', 'thesis', 'trigger', 'invalidation', 'idea', 'read', 'name', 'label', 'accountLabel', 'phase', 'tldr', 'statement', 'body', 'detail', 'claim', 'line', 'refusal', 'meaning', 'event', 'from', 'prop', 'accountId', 'group', 'setup'])
+const LONG = ' and it goes on well past what the box was drawn for, with averyveryverylongwordthatneverbreaksbecausesomebodypastedalinkhere1234567890 in the middle'
+/** The ordinary desk with text far longer than its boxes and money ten thousand times larger. */
+function stretch(x: unknown, key = '', stage = false): unknown {
+  if (typeof x === 'string') return TEXT.has(key) && !stage && !/^(\d{4}-|#|https?:)/.test(x) ? x + LONG : x
+  if (typeof x === 'number') return /usd$|balance|equity|^size$/i.test(key) ? x * 9_999 : x
+  if (Array.isArray(x)) return x.map((y) => stretch(y, key))
+  if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k === 'regime' && v && typeof v === 'object' && 'label' in v ? { ...(stretch(v) as object), label: (v as { label: string }).label } : stretch(v, k)]))
+  return x
+}
+
+// ---------- the routes ----------
+
+/** The answer to one read; undefined is a 404. */
+export function answer(url: URL, s: Scenario, body?: unknown): unknown {
+  const empty = s === 'empty'
+  const out = route(url, empty, body)
+  // The words that pick a branch in the page keep their value: only free text grows.
+  return s === 'long' && url.pathname !== '/api/levels' ? stretch(out) : out
+}
+
+function route(url: URL, empty: boolean, body: unknown): unknown {
+  const p = url.pathname
+  if (p.startsWith('/api/thesis/')) {
+    const [, , , kind, key] = p.split('/').map(decodeURIComponent)
+    const hit = empty ? undefined : theses().find((x) => x.thesis.subject.kind === kind && x.thesis.subject.key === key)
+    return hit && thesisMemory(hit)
+  }
+  if (p.startsWith('/api/goals/')) return empty ? undefined : { goal: goalView(), chatEnabled: true, chat: [{ role: 'user', text: 'What is due?', at: ago(D) }, { role: 'assistant', text: 'One review: “Trade only the edges of the range”.', at: ago(D), changes: [] }] satisfies GoalChatTurn[] }
+  switch (p) {
+    case '/api/state': return deskState(empty)
+    case '/api/plans/check': {
+      const st = deskState(empty)
+      return { checks: check(body as PlanBody, st.rows, st.stats) }
+    }
+    case '/api/today': return empty ? ({ source: 'redis', runs: [], settings: null } satisfies TodayFeed) : today()
+    case '/api/frames': return { frames: frames(empty) }
+    case '/api/setups': return { items: empty ? [] : setups(), total: empty ? 0 : 4 }
+    case '/api/signals': return empty ? ({ items: [], unreviewed: 0, total: 0, stale: null } satisfies RadarSignalsView) : signals()
+    case '/api/levels': {
+      const v = levels(url.searchParams.get('coin') ?? 'BTC')
+      return empty ? { ...v, setups: [], levels: [], liq: null, stops: null } : v
+    }
+    case '/api/forced': return empty ? { at: null, coins: {} } : forced()
+    case '/api/inbox': return empty ? { items: [], total: 0 } : inbox()
+    case '/api/verdicts': return empty ? { since: ago(30 * D), days: 30, counts: { verdicts: 0, signals: 0 }, verdicts: [] } : verdicts()
+    case '/api/calibration': return empty ? calibrationReport([], { noP: 0, open: 0, none: 0, ungraded: 0 }, NOW) : calibration()
+    case '/api/propr/proposals': return { modes: { [id('One')]: empty ? 'dry' : 'approve', [id('Two')]: 'dry' }, items: empty ? [] : proposals() }
+    case '/api/public/accounts': return { accounts: empty ? [] : [{ id: id('One'), label: 'Demo One', platform: 'propr' }, { id: id('Two'), label: 'Demo Two', platform: 'breakout' }] }
+    case '/api/routine': return { enabled: true }
+    case '/api/research': return empty ? ({ enabled: false, note: null, review: null } satisfies ResearchFeed) : research()
+    case '/api/thesis': return { items: empty ? [] : theses() }
+    case '/api/intel': return empty ? ({ enabled: false, thesis: null, history: [] } satisfies IntelFeed) : intel()
+    case '/api/eval': return empty ? ({ view: null, refreshedAt: null } satisfies EvalFeed) : evalFeed()
+    case '/api/goals': return { chat: !empty, goals: empty ? [] : ([{ id: id('goal'), title: 'Pass the demo evaluation', status: 'active', updatedAt: ago(2 * D) }] satisfies GoalIndexRow[]) }
+    case '/api/cases': return empty ? { at: null, total: 0, counts: { real: ZERO, paper: ZERO, passed: ZERO }, items: [] } : cases()
+    case '/api/agent-keys': return { keys: empty ? [] : keys(), scopes: ['journal:read', 'journal:write', 'trade:read', 'trade:execute'] }
+    case '/api/branches/calendar': return body ? calendarRun() : empty ? [] : calendarOptions
+    case '/api/branches/chat': return { reply: 'Here are both paths.', runs: [simRun()] }
+    case '/api/branches/liquidity': return cashOut()
+    default: return undefined
+  }
+}
+const ZERO = { ideas: 0, made_money: 0, lost: 0, stopped_out: 0, not_filled: 0, running: 0 }

@@ -2,6 +2,7 @@
 // the desk note's thesis-fit labels, its numbered source lists and when the next one arrives, the calm words for a
 // generation that can't start, and plan research (stance words, what to show, when to poll). No React, no fetch:
 // tested in research.test.ts.
+import { reasonText } from './errors'
 import { px } from './num'
 import type { NoteFit, Plan, PlanResearchStatus, PlanThesisFit, ResearchStance, Side, Source, Thesis, ThesisCheck } from './types'
 
@@ -135,7 +136,7 @@ export function generationError(kind: 'note' | 'review', status: number, message
   const own = message?.trim()
   if (status === 409) return own || `A ${thing} is already being written. It shows here when it’s done.`
   if (status === 429) return own || `The last ${thing} is under 30 minutes old. A fresh one can be written a little later.`
-  if (status === 503) return own || 'Research is off on this server: ANTHROPIC_API_KEY isn’t set.'
+  if (status === 503) return own || 'Research is switched off on the desk.'
   if (status === 404) return 'This server doesn’t write research yet.'
   if (status === 504 || status === 502) return `The ${thing} took longer than the server waits. It may still arrive; check again in a minute.`
   return own ? `The ${thing} wasn’t written: ${own}` : `The ${thing} wasn’t written.`
@@ -237,7 +238,7 @@ export function planResearchView(
   if (pending || status === 'running') return { kind: 'running' }
   if (p?.research) return { kind: 'done' }
   if (message) return { kind: 'message', text: message }
-  if (status === 'failed') return { kind: 'failed', error: p?.research_error?.trim() || 'the research call failed.', retry: canRetryResearch(p) }
+  if (status === 'failed') return { kind: 'failed', error: reasonText(p?.research_error, 'the research call failed.'), retry: canRetryResearch(p) }
   return { kind: 'hidden' }
 }
 
@@ -248,7 +249,7 @@ export function planResearchView(
 export function planResearchError(status: number, message: string | null | undefined): string | null {
   if (status === 409 || status === 502) return null
   if (status === 404 || status === 405) return 'Plan research isn’t available on this server yet. The plan is saved as it is.'
-  if (status === 503) return 'Research is off: ANTHROPIC_API_KEY isn’t set on the server. The plan is saved as it is.'
+  if (status === 503) return 'Research is switched off on the desk. The plan is saved as it is.'
   const own = message?.trim()
   return own ? `Research didn’t start: ${own}` : 'Research didn’t start.'
 }

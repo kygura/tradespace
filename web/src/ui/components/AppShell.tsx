@@ -4,14 +4,15 @@ import { EasedNumber } from './EasedNumber'
 import { StatusDot, type DotStatus } from './Badge'
 import { AppMenu } from './AppMenu'
 import { api, errText } from '../../lib/api'
+import { reasonText } from '../../lib/errors'
 import { useDesk } from '../../lib/desk'
 import { useMids } from '../../lib/hooks'
 import { ago } from '../../lib/num'
 import type { DeskState } from '../../lib/types'
 
 // Ported from hypertrade (src/ui/components/AppShell.tsx).
-// AppShell — docs/design/README.md §5. TopBar (>=768) / TopStrip + bottom tab bar
-// (<768) via CSS breakpoints only, no JS matchMedia. NAV is one cell per screen;
+// AppShell — docs/design/README.md §5. TopBar (>=1200) / TopStrip + bottom tab bar
+// (<1200: the eight links need that much beside the Propr button and the menu) via CSS breakpoints only, no JS matchMedia. NAV is one cell per screen;
 // every cell shows in the tab bar. Trimmed for the desk: no ASK drawer and no
 // collector heartbeat; the freshness cluster is the Propr read (state, age and
 // a Sync button), with a short mids ticker beside it on wide screens.
@@ -36,15 +37,15 @@ export interface ProprStatus {
   label: string
   /** The chip's short form, beside the word Propr. */
   short: string
-  /** The full error, for the tooltip. */
+  /** What went wrong, for the tooltip. */
   title?: string
 }
 
 /** The Propr dot: quiet when sync is off, red with the error when the last read failed, green with its age otherwise. */
 export function proprStatus(p: DeskState['propr'] | undefined, now = Date.now()): ProprStatus {
   if (!p) return { status: 'unknown', label: 'Propr —', short: '—' }
-  if (!p.enabled) return { status: 'unknown', label: 'Propr not connected', short: 'off', title: 'PROPR_API_KEY is not set on the server; the accounts use the journal’s own numbers.' }
-  if (p.error) return { status: 'down', label: 'Propr error', short: 'error', title: p.error }
+  if (!p.enabled) return { status: 'unknown', label: 'Propr not connected', short: 'off', title: 'The accounts use the journal’s own numbers.' }
+  if (p.error) return { status: 'down', label: 'Propr error', short: 'error', title: reasonText(p.error, 'The last read of Propr failed.') }
   if (!p.readAt) return { status: 'unknown', label: 'Reading Propr…', short: 'reading…' }
   const stale = now - Date.parse(p.readAt) > 10 * 60_000
   return { status: stale ? 'degraded' : 'ok', label: `Propr read ${ago(p.readAt, now)}`, short: ago(p.readAt, now) }
@@ -84,7 +85,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <span className="app-wordmark-dot inline-block w-1.5 h-1.5 bg-accent" />
         </Link>
 
-        <nav className="app-nav hidden md:flex items-center gap-3 min-w-0">
+        <nav aria-label="Main" className="app-nav hidden min-[1200px]:flex items-center gap-3 min-w-0">
           {NAV.map((item) => (
             <Link
               key={item.to}
@@ -115,7 +116,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             onClick={canSync && !syncing ? sync : undefined}
             aria-disabled={!canSync || syncing}
             aria-label={canSync ? `Propr: ${propr.label}. Sync now` : propr.label}
-            title={[syncError ?? propr.title, canSync ? 'Click to sync now.' : null].filter(Boolean).join(' ')}
+            title={[syncError ?? propr.title, canSync ? 'Sync now.' : null].filter(Boolean).join(' ')}
             className={`app-propr group inline-flex items-center gap-1.5 h-[var(--control-md)] px-2.5 rounded-control border text-xs whitespace-nowrap transition-colors duration-300 ${
               tone === 'down' ? 'border-red/40 bg-red-bg' : 'border-border'
             } ${canSync ? 'cursor-pointer hover:bg-hover' : 'cursor-default'}`}
@@ -134,11 +135,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <main className="flex-1 pb-[calc(56px+env(safe-area-inset-bottom))] md:pb-0">{children}</main>
+      <main className="flex-1 pb-[calc(56px+env(safe-area-inset-bottom))] min-[1200px]:pb-0">{children}</main>
 
       <nav
-        aria-label="primary"
-        className="app-tabbar md:hidden fixed bottom-0 left-0 right-0 z-40 flex bg-topbar border-t border-border"
+        aria-label="Main"
+        className="app-tabbar min-[1200px]:hidden fixed bottom-0 left-0 right-0 z-40 flex bg-topbar border-t border-border"
         style={{ height: 'calc(56px + env(safe-area-inset-bottom))', paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
         {NAV.map((item) => {
@@ -148,12 +149,12 @@ export function AppShell({ children }: { children: ReactNode }) {
               key={item.to}
               to={item.to}
               aria-current={active ? 'page' : undefined}
-              className={`app-tab flex-1 flex flex-col items-center justify-center gap-0.5 border-t-2 ${
+              className={`app-tab flex-1 basis-0 min-w-0 flex flex-col items-center justify-center gap-0.5 border-t-2 ${
                 active ? 'border-accent text-text-primary' : 'border-transparent text-text-secondary'
               }`}
             >
-              <span className="text-md leading-none">{item.glyph}</span>
-              <span className="text-2xs font-control [text-transform:var(--control-case)] tracking-[min(var(--control-tracking),0.02em)] font-[number:var(--control-weight)]">{item.tab}</span>
+              <span aria-hidden="true" className="text-md leading-none">{item.glyph}</span>
+              <span className="text-2xs font-control [text-transform:var(--control-case)] whitespace-nowrap tracking-normal font-[number:var(--control-weight)]">{item.tab}</span>
             </Link>
           )
         })}

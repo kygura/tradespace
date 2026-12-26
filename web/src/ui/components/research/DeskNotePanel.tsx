@@ -127,11 +127,11 @@ export function SourceList({ sources, className = '' }: { sources: NumberedSourc
     <ul className={`m-0 p-0 list-none flex flex-col gap-0.5 text-xs ${className}`} aria-label="Sources">
       {sources.map((s) => (
         <li key={s.n} className="flex gap-1.5 min-w-0">
-          <span className="text-text-secondary tabular">[{s.n}]</span>
-          <a href={s.url} target="_blank" rel="noopener noreferrer" className="link-btn truncate" title={s.url}>
+          <span className="text-text-secondary tabular flex-shrink-0">[{s.n}]</span>
+          <a href={s.url} target="_blank" rel="noopener noreferrer" className="link-btn min-w-0 text-left" title={s.url}>
             {s.title}
           </a>
-          <span className="text-text-secondary whitespace-nowrap">{s.host}</span>
+          <span className="text-text-secondary">{s.host}</span>
         </li>
       ))}
     </ul>

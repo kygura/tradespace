@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Button } from './Button'
 import { StatusDot } from './Badge'
+import { reasonText } from '../../lib/errors'
 import { fmtUtcStamp } from '../../lib/num'
 
 // Ported from hypertrade (src/ui/components/state.tsx). Calm desk (docs/calm-desk-spec.md §4, §5): skeletons are still
@@ -81,15 +82,15 @@ export function OfflineBlock({
   )
 }
 
-// ErrorBlock (request failed with a message) — the verbatim server string,
-// never paraphrased, in the soft down tint; one quiet retry beside it.
+// ErrorBlock (request failed with a message) — what happened in plain words, in the soft down tint; one quiet retry
+// beside it. The words come through lib/errors.ts; anything technical that slips past it is caught here.
 export function ErrorBlock({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <div
       role="alert"
-      className="flex items-center justify-between gap-3 px-3 py-2 text-md text-red-text bg-red-bg"
+      className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 text-md text-red-text bg-red-bg"
     >
-      <span className="text-left">{message}</span>
+      <span className="text-left min-w-0 break-words">{reasonText(message, 'Something went wrong. Try again in a minute.')}</span>
       {onRetry && (
         <Button tier="ghost" onClick={onRetry} className="flex-shrink-0">
           Try again
@@ -100,8 +101,8 @@ export function ErrorBlock({ message, onRetry }: { message: string; onRetry?: ()
 }
 
 // AsyncBody — the §6 ladder as one component. With data, children(data) renders (or the
-// EmptyBlock when `empty` is given and the data is empty) and a failed refetch adds a
-// verbatim ErrorBlock above it instead of dropping the data; without data it is
+// EmptyBlock when `empty` is given and the data is empty) and a failed refetch adds an
+// ErrorBlock above it instead of dropping the data; without data it is
 // SkeletonRows while loading, then OfflineBlock, then ErrorBlock, else the EmptyBlock
 // (or nothing when no `empty` is given).
 // `offline` takes useApi's boolean or usePoll's reason string (used as the message).
