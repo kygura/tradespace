@@ -9,6 +9,7 @@ import type { CasesView, CaseView } from '../../../src/desk/cases.ts'
 import type { ChartLevelsView } from '../../../src/desk/chart-levels.ts'
 import type { DeskState, Plan, PlanBody, PlanChecks, ResearchFeed, WeeklyReview } from './types'
 import { serverText } from './errors'
+import { OLD_STATUS, setupRows, type SetupRow, type SetupState } from './setups'
 import type { LedgerThesis, ReviseBody, ThesisListItem, ThesisMemory, ThesisRevision, ThesisSubject } from './thesis'
 
 export class ApiError extends Error {
@@ -228,12 +229,11 @@ export const timingApi = {
 /** The desk's setups log (src/desk/setups.ts), newest first. `account`: a desk account id or a platform. */
 export type { SetupEntry }
 export const setupsApi = {
-  list: (q: { account?: string; status?: string; limit?: number } = {}) => {
-    const p = new URLSearchParams()
+  /** One state's setups. `status` is for a server from before `state`, whose rows setupRows sorts. */
+  byState: async (q: { state: SetupState; account?: string; limit?: number }): Promise<SetupRow[]> => {
+    const p = new URLSearchParams({ state: q.state, status: OLD_STATUS[q.state], limit: String(q.limit ?? 30) })
     if (q.account) p.set('account', q.account)
-    if (q.status) p.set('status', q.status)
-    p.set('limit', String(q.limit ?? 50))
-    return api<{ items: SetupEntry[]; total: number; more?: boolean }>(`/api/setups?${p}`)
+    return setupRows((await api<{ items: (SetupEntry | SetupRow)[] }>(`/api/setups?${p}`)).items, q.state)
   },
 }
 

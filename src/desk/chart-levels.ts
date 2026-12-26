@@ -90,6 +90,10 @@ export interface LevelsInput {
 }
 
 const LOG_WINDOW_DEFAULT = "1d";
+const windowMsOf = (w?: string) => (parseTimeframe(w ?? LOG_WINDOW_DEFAULT) ?? parseTimeframe(LOG_WINDOW_DEFAULT)!) * 60_000;
+/** Whether a log entry's time is up: its own expiry, else the log window (a timeframe, default 1d) from when it was built. Pure. */
+export const lapsedEntry = (e: Pick<SetupEntry, "at" | "expiresAt">, now: number, logWindow?: string): boolean =>
+  e.expiresAt ? Date.parse(e.expiresAt) <= now : now - Date.parse(e.at) > windowMsOf(logWindow);
 /** How far back the chart reads the log at least (a log entry with an expiry may outlive the window): two days. */
 const LIVE_LOG_MIN = parseTimeframe("2d")!;
 const pct = (x: number | null) => (x == null ? "unknown" : `${Math.round(x * 1000) / 10}%`);
@@ -134,13 +138,11 @@ export function assembleLevels(i: LevelsInput): ChartLevelsView {
     setups.push(x.setup);
     levels.push(...x.levels);
   }
-  const windowMs = (parseTimeframe(i.logWindow ?? LOG_WINDOW_DEFAULT) ?? parseTimeframe(LOG_WINDOW_DEFAULT)!) * 60_000;
   const byKey = new Map<string, LevelSetup>();
   for (const e of i.log) {
     if (e.coin.toUpperCase() !== coin || (e.status !== "ready" && e.status !== "dry")) continue;
     if (e.setup?.startsWith("inbox_") && inboxIds.has(e.setup.slice(6))) continue;
-    const lapsed = e.expiresAt ? Date.parse(e.expiresAt) <= i.now : i.now - Date.parse(e.at) > windowMs;
-    if (lapsed) continue;
+    if (lapsedEntry(e, i.now, i.logWindow)) continue;
     const key = `${e.side}|${e.entry}|${e.stop}|${e.targets.join(",")}`;
     const seen = byKey.get(key);
     if (seen) {
@@ -218,8 +220,9 @@ export function assembleLevels(i: LevelsInput): ChartLevelsView {
   return { coin, at: new Date(i.now).toISOString(), setups, levels, liq, stops, notes };
 }
 
-/** Reads the four keys and assembles. `window`: how long a log entry with no expiry stays on the chart (a timeframe). */
-export async function readLevels(kv: Kv, args: Record<string, unknown>, now = Date.now()): Promise<ChartLevelsView> {
+/** Reads the four keys and assembles. `window`: how long a log entry with no expiry stays on the chart (a timeframe).
+ * `live`: asked for the coin, says which log entries are still alive (src/desk/live-setups.ts); without it only time ends one. */
+export async function readLevels(kv: Kv, args: Record<string, unknown>, now = Date.now(), live?: (coin: string) => Promise<(e: SetupEntry) => boolean>): Promise<ChartLevelsView> {
   const coin = typeof args.coin === "string" ? args.coin.trim().toUpperCase() : "";
   if (!/^[A-Z0-9:._-]{1,24}$/i.test(coin)) throw new InputError("coin: a coin symbol, e.g. BTC");
   const window = typeof args.window === "string" && args.window.trim() ? args.window.trim() : undefined;
@@ -227,11 +230,12 @@ export async function readLevels(kv: Kv, args: Record<string, unknown>, now = Da
   // Only the live log entries matter, and they lapse within a day or two (the log is newest first): read the newest 50,
   // and up to 100 only when all 50 are newer than the window or two days, whichever is longer.
   const windowMin = Math.max(parseTimeframe(window ?? LOG_WINDOW_DEFAULT) ?? 0, LIVE_LOG_MIN);
-  const [doc, entries, stops, forced] = await Promise.all([
+  const [doc, entries, stops, forced, keep] = await Promise.all([
     readInbox(kv),
     readSetupsSince(kv, now - windowMin * 60_000, { first: 50, cap: 100 }),
     kv.get("stops:latest") as Promise<StopsDoc | null>,
     readForcedMap(kv),
+    live?.(coin),
   ]);
-  return assembleLevels({ coin, now, inbox: doc.items, log: entries, stops, forced, logWindow: window });
+  return assembleLevels({ coin, now, inbox: doc.items, log: keep ? entries.filter(keep) : entries, stops, forced, logWindow: window });
 }

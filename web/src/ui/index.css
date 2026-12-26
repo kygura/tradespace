@@ -1502,6 +1502,9 @@ kbd {
   gap: 8px;
   font-weight: 600;
 }
+.app-strip--old dd {
+  color: var(--color-text-secondary);
+}
 .app-strip dd > small {
   margin-left: -4px;
   font-size: inherit;
@@ -2836,6 +2839,12 @@ button.book-row:focus-visible {
   font-weight: 600;
   letter-spacing: -0.02em;
   text-wrap: balance;
+}
+.headline--old {
+  color: var(--color-text-secondary);
+  font-size: var(--text-lg);
+  line-height: 24px;
+  font-weight: 500;
 }
 .frames {
   display: grid;

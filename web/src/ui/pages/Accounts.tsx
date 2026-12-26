@@ -6,7 +6,7 @@ import { Curve, type Mark } from '../components/charts/Curve'
 import { RANGE_OPTIONS, daysOf, useRange } from '../components/plan/Results'
 import { OpenTable, closedRows, heldFor, liveRows, rowLines } from '../components/plan/TradeTables'
 import { useMinuteNow } from '../components/plan/useMinuteNow'
-import { accountLine, accountName, modeWord, nextReset } from '../../lib/accountLine'
+import { accountLine, accountName, modeWord, nextReset, openAccounts } from '../../lib/accountLine'
 import { api, errText } from '../../lib/api'
 import { reasonText } from '../../lib/errors'
 import { useDesk } from '../../lib/desk'
@@ -50,13 +50,13 @@ export function Accounts({ state }: { state: DeskState }) {
   const mine = useMemo(() => ({ ...state, rows: state.rows.filter((r) => r.account === id), payouts: state.payouts.filter((p) => p.account === id) }), [state, id])
   const mode = modeWord(state, id, modes)
   const p = state.propr
-  const known = line.noStop.length === 0
+  const known = line.known
 
   return (
     <PageContainer title="Accounts" quiet className="grid gap-[var(--gutter)] grid-cols-[minmax(0,1fr)]">
       {p.enabled && p.error && (
-        <div role="alert" className="notice text-red-text">
-          {proprLine(p, now).text} {p.readAt ? `Showing the read from ${ago(p.readAt)}.` : 'Showing the journal’s own numbers.'}
+        <div role="status" className="notice">
+          {proprLine(p, now).text} {p.readAt ? 'The figures are from then.' : 'Showing the journal’s own numbers.'}
         </div>
       )}
       <div className="accounts">
@@ -81,7 +81,8 @@ export function Accounts({ state }: { state: DeskState }) {
               </div>
             </div>
             <Gauge big floor={line.size - line.floorRoom} start={line.size} target={line.targetUsd > 0 ? line.size + line.targetUsd : null} now={line.balance} notes={{ floor: `, ${fmt(s.dd)}% down`, target: `, ${fmt(s.tgt)}% up` }} />
-            {(!known || s.halved) && (
+            {line.old && <p className="m-0 mt-3 text-text-secondary">Read {ago(line.old, now)}. What is left today isn’t known until it is read again.</p>}
+            {!line.old && (!known || s.halved) && (
               <div role="alert" className="mt-3 text-red-text">
                 {!known && `No stop on ${line.noStop.join(', ')}, so what is left today can’t be worked out. `}
                 {s.halved && 'Down 4% or more: risk caps are halved.'}
@@ -127,12 +128,14 @@ function AccountPick({ state, id, mode, on, onPick }: { state: DeskState; id: Ac
       <span>
         <b className="font-semibold">{accountName(state, id)}</b>
         {mode && <Tag tone="amber">{mode}</Tag>}
+        {!openAccounts(state).includes(id) && <Tag>Closed</Tag>}
         {state.accounts[id].stage !== 'eval' && <Tag tone="gray">{state.accounts[id].stage === 'funded' ? 'Funded' : 'Passed'}</Tag>}
       </span>
       <span className="justify-between">
         <b className="text-lg font-semibold">{usd(l.balance)}</b>
-        <span className={`font-semibold ${signClass(change)}`}>{pct(change)}</span>
+        <span className={`font-semibold ${l.old ? 'text-text-secondary' : signClass(change)}`}>{pct(change)}</span>
       </span>
+      {l.old && <span className="text-text-secondary">Read {ago(l.old)}</span>}
       {l.target != null && (
         <>
           <Meter tone="act" value={l.target} label="Way to its target" />
@@ -184,7 +187,7 @@ function ValueCurve({ state, id, now }: { state: DeskState; id: AcctId; now: num
     return equityCurve(state.rows, l.balance - total, id)
   }, [state.rows, id, l.balance])
   const shown = lastDays(what === 'value' ? all : drawdown(all), daysOf(range), now)
-  const known = l.noStop.length === 0 && l.leftToday > 0
+  const known = l.known && l.leftToday > 0
   const marks: Mark[] = [
     ...(known ? [{ value: l.balance - l.leftToday - l.atRisk, label: `Today’s limit ${usd(l.balance - l.leftToday - l.atRisk)}`, tone: 'warn' as const }] : []),
     { value: l.size - l.floorRoom, label: `Floor ${usd(l.size - l.floorRoom)}`, tone: 'down' },
@@ -212,7 +215,7 @@ function ValueCurve({ state, id, now }: { state: DeskState; id: AcctId; now: num
   )
 }
 
-function Rule({ name, value, of, share, tone, note }: { name: string; value: string; of: string; share: number; tone: 'up' | 'down' | 'warn' | 'act'; note: string }) {
+function Rule({ name, value, of, share, tone, note }: { name: string; value: string; of: string; share: number; tone: 'ink' | 'up' | 'down' | 'warn' | 'act'; note: string }) {
   return (
     <div className="rule">
       <div>
@@ -250,10 +253,10 @@ function LimitsNow({ state, id, now, mode }: { state: DeskState; id: AcctId; now
         <span className="text-text-secondary">Day starts again {nextReset(id, now)}</span>
         <HowToRead terms={ACCT_TERMS}>The account against the firm’s rules and your own stops. The gate uses these same numbers to say go or block.</HowToRead>
       </PanelHeader>
-      <Rule name="Loss today" value={usd((day / 100) * l.size)} of={usd(l.dayLimit)} share={day / lim.dayLossPct} tone="up" note={l.noStop.length ? 'A trade has no stop' : `${usd(l.leftToday)} left`} />
+      <Rule name="Loss today" value={l.old ? 'Not known' : usd((day / 100) * l.size)} of={usd(l.dayLimit)} share={l.old ? 0 : day / lim.dayLossPct} tone="up" note={l.old ? `Read ${ago(l.old, now)}` : l.noStop.length ? 'A trade has no stop' : `${usd(l.leftToday)} left`} />
       <Rule name="Total loss" value={usd(total)} of={usd(l.floorRoom)} share={total / l.floorRoom} tone="up" note={`Floor ${usd(l.size - l.floorRoom)}`} />
-      <Rule name="At risk now" value={`${fmt(s.open_risk)}%`} of={`${fmt(lim.openRisk)}%`} share={s.open_risk / lim.openRisk} tone="warn" note={open === 1 ? '1 open position' : `${open} open positions`} />
-      <Rule name="Losing trades today" value={String(s.today_losses)} of={String(lim.dayLosses)} share={s.today_losses / lim.dayLosses} tone="act" note={`${Math.max(0, lim.dayLosses - s.today_losses)} left`} />
+      <Rule name="At risk now" value={`${fmt(s.open_risk)}%`} of={`${fmt(lim.openRisk)}%`} share={s.open_risk / lim.openRisk} tone={l.old ? 'ink' : 'warn'} note={open === 1 ? '1 open position' : `${open} open positions`} />
+      <Rule name="Losing trades today" value={l.old ? 'Not known' : String(s.today_losses)} of={String(lim.dayLosses)} share={l.old ? 0 : s.today_losses / lim.dayLosses} tone="act" note={l.old ? `Read ${ago(l.old, now)}` : `${Math.max(0, lim.dayLosses - s.today_losses)} left`} />
       <Rule name="Loss this week" value={`${fmt(week)}%`} of={`${fmt(lim.weekLossPct)}%`} share={week / lim.weekLossPct} tone="up" note="Starts again Monday" />
       <dl className="kv p-[var(--panel-pad)]">
         {rest.map(([k, v]) => (
@@ -398,7 +401,7 @@ const PROPR_COLS: Column<NonNullable<DeskState['propr']['accounts']>[number]>[] 
   { key: 'size', label: 'Size', priority: 1, align: 'right', render: (x) => (x.live ? usd(x.live.startingBalance) : '—') },
   { key: 'balance', label: 'Balance', priority: 1, align: 'right', render: (x) => (x.live ? usd(x.live.balance) : '—') },
   { key: 'risk', label: 'Open risk', priority: 1, align: 'right', render: (x) => (!x.live ? '—' : x.live.openRiskUsd == null ? `no stop: ${x.live.unprotected.join(', ')}` : usd(x.live.openRiskUsd)) },
-  { key: 'read', label: 'Read', priority: 1, render: (x) => (x.error ? <span className="text-red-text">The last read failed. {reasonText(x.error, '')}</span> : x.live ? ago(x.live.readAt) : '—') },
+  { key: 'read', label: 'Read', priority: 1, render: (x) => (x.error ? <span className="text-text-secondary">Propr isn’t showing this account right now.{x.live ? ` Last read ${ago(x.live.readAt)}.` : ''}</span> : x.live ? ago(x.live.readAt) : '—') },
 ]
 
 // ---------- desk balances ----------

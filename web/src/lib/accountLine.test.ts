@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { accountLine, modeWord } from './accountLine'
+import { accountLine, accountName, modeWord, oldRead, openAccounts } from './accountLine'
 import type { DeskState } from './types'
 
 const state = (over: { propr?: object; live?: object | null; accounts?: object[] } = {}) =>
@@ -38,5 +38,20 @@ describe('the account strip', () => {
     expect(modeWord(s, 'propr', { a: 'approve', b: 'approve', c: 'auto' })).toBe('Asks first')
     expect(modeWord(s, 'propr', { a: 'approve' })).toBe('Mixed modes')
     expect(modeWord(s, 'propr', undefined)).toBeNull()
+  })
+  test('a read over an hour old keeps the balance and its age, and gives no room', () => {
+    const now = Date.parse('2026-01-06T12:00:00Z')
+    const live = { balance: 10_120, startingBalance: 10_000, dayStartBalance: 10_120, dailyPct: 3, floorUsd: 9_400 }
+    const s = (readAt: string) => ({ ...state({ propr: { source: 'propr', dd: 6, tgt: 10 }, live }), propr: { enabled: true, readAt, live } }) as unknown as DeskState
+    expect(oldRead(s('2026-01-06T11:30:00Z'), 'propr', now)).toBeNull()
+    expect(oldRead(s('2026-01-01T12:00:00Z'), 'breakout', now)).toBeNull()
+    expect(accountLine(s('2026-01-01T12:00:00Z'), 'propr', now)).toMatchObject({ old: '2026-01-01T12:00:00Z', known: false, balance: 10_120, leftToday: 0, atRisk: 0 })
+  })
+  test('is named by the server’s list, without its id, and a closed firm leaves the menu', () => {
+    const s = state({ accounts: [{ id: 'x-1', platform: 'propr', enabled: true, label: 'Demo One (x-1)' }] })
+    expect(accountName(s, 'propr')).toBe('Demo One')
+    expect(accountName(s, 'breakout')).toBe('Breakout')
+    expect(openAccounts({ desk: { closed: ['breakout'] } } as never)).toEqual(['propr'])
+    expect(openAccounts({ desk: { closed: ['breakout', 'propr'] } } as never)).toHaveLength(2)
   })
 })

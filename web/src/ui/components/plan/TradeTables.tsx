@@ -2,12 +2,13 @@
 // stacks them. A row opens in place to what can be done with it; nothing here places an order on an exchange.
 import { useMemo, useState } from 'react'
 import { Tag, Button, DataTable, EmptyBlock, PressButton, type Column } from '..'
+import { oldRead } from '../../../lib/accountLine'
 import { acctName } from '../../../lib/accounts'
 import { api, errText, plans as plansApi } from '../../../lib/api'
 import type { PriceLevel } from '../../../lib/chart-levels'
 import { useDesk } from '../../../lib/desk'
 import { useMids } from '../../../lib/hooks'
-import { fmt, pct, px, rMult, signClass, usd, usdSigned, when } from '../../../lib/num'
+import { ago, fmt, pct, px, rMult, signClass, usd, usdSigned, when } from '../../../lib/num'
 import { lockFor, openPnlUsd, rSoFar, timeLeft } from '../../../lib/position'
 import { needsResearch } from '../../../lib/research'
 import { say } from '../../../lib/said'
@@ -34,6 +35,9 @@ export function rowLines(r: Pick<Row, 'entry' | 'stop' | 'target'>): PriceLevel[
 /** Sizes from thousandths of a bitcoin to millions of a small coin. */
 const sizeOf = (n: number) => fmt(n, n < 1 ? 4 : n < 100 ? 2 : 0)
 
+/** Since when a firm's account hasn't been read, for a trade on it: then nobody knows if it is still on. */
+const unseen = (state: DeskState, r: Row) => (r.status === 'open' ? oldRead(state, r.account, Date.now(), r.propr_account) : null)
+
 function RSoFar({ r, mid }: { r: Row; mid: number | null }) {
   const x = rSoFar(r.side, r.entry, r.stop, mid)
   return <span className={`font-semibold ${signClass(x)}`}>{rMult(x, 1)}</span>
@@ -54,17 +58,17 @@ export function OpenTable({ state, onChart }: { state: DeskState; onChart: (r: R
     { key: 'now', label: 'Price', priority: 2, align: 'right', render: (r) => px(mid(r)), list: 'hide' },
     { key: 'stop', label: 'Stop', priority: 1, align: 'right', render: (r) => (r.stop == null ? <span className="text-red-text">None</span> : <span className="text-red-text">{px(r.stop)}</span>), list: 'hide' },
     { key: 'target', label: 'Target', priority: 2, align: 'right', render: (r) => <span className="text-green-text">{px(r.target)}</span>, list: 'hide' },
-    { key: 'where', label: 'Stop to target', priority: 1, render: (r) => <PositionBar waiting={r.status === 'planned'} side={r.side} entry={r.entry} stop={r.stop} target={r.target} mid={mid(r)} />, list: 'hide' },
-    { key: 'r', label: 'Result', priority: 1, align: 'right', render: (r) => (r.status === 'planned' ? <span className="text-text-secondary">Not filled</span> : <RSoFar r={r} mid={mid(r)} />), list: 'end' },
-    { key: 'line', label: '', priority: 1, listOnly: true, render: (r) => <PositionBar wide waiting={r.status === 'planned'} side={r.side} entry={r.entry} stop={r.stop} target={r.target} mid={mid(r)} />, list: 'line' },
+    { key: 'where', label: 'Stop to target', priority: 1, render: (r) => (unseen(state, r) ? <span className="text-text-secondary">Last seen on this account {ago(unseen(state, r))}</span> : <PositionBar waiting={r.status === 'planned'} side={r.side} entry={r.entry} stop={r.stop} target={r.target} mid={mid(r)} />), list: 'hide' },
+    { key: 'r', label: 'Result', priority: 1, align: 'right', render: (r) => (r.status === 'planned' ? <span className="text-text-secondary">Not filled</span> : unseen(state, r) ? <span className="text-text-secondary">Not known</span> : <RSoFar r={r} mid={mid(r)} />), list: 'end' },
+    { key: 'line', label: '', priority: 1, listOnly: true, render: (r) => unseen(state, r) ? <span className="text-text-secondary">Last seen on this account {ago(unseen(state, r))}</span> : <PositionBar wide waiting={r.status === 'planned'} side={r.side} entry={r.entry} stop={r.stop} target={r.target} mid={mid(r)} />, list: 'line' },
     { key: 'risk', label: 'Risk', priority: 2, align: 'right', sortValue: (r) => r.risk_pct ?? 0, render: (r) => `${fmt(r.risk_pct)}%`, list: 'hide' },
     { key: 'rules', label: 'Rules', priority: 3, render: (r) => (r.gate?.override || r.flags.length ? <Tag tone="amber">Against the rules</Tag> : <span className="text-text-muted">Kept</span>), list: 'hide' },
     { key: 'acct', label: 'Account', priority: 3, sortValue: (r) => acctName(r, state), render: (r) => acctName(r, state), list: 'hide' },
   ]
-  return <DataTable columns={cols} rows={list} rowKey={(r) => r.id} sortable openLabel={(r) => `${r.pair} ${r.side}`} renderOpen={(r) => <TradeDetail r={r} mid={mid(r)} onChart={() => onChart(r)} />} />
+  return <DataTable columns={cols} rows={list} rowKey={(r) => r.id} sortable openLabel={(r) => `${r.pair} ${r.side}`} renderOpen={(r) => <TradeDetail r={r} old={!!unseen(state, r)} mid={mid(r)} onChart={() => onChart(r)} />} />
 }
 
-function TradeDetail({ r, mid, onChart }: { r: Row; mid: number | null; onChart: () => void }) {
+function TradeDetail({ r, old, mid, onChart }: { r: Row; old: boolean; mid: number | null; onChart: () => void }) {
   const { setState } = useDesk()
   const [exit, setExit] = useState('')
   const [resultUsd, setResultUsd] = useState('')
@@ -97,7 +101,7 @@ function TradeDetail({ r, mid, onChart }: { r: Row; mid: number | null; onChart:
         </span>
         <span>{r.planned_rr != null ? `Reward to risk ${fmt(r.planned_rr)}` : 'No target set'}</span>
         {r.leverage ? <span>{fmt(r.leverage, 1)}x</span> : null}
-        {r.status === 'open' && <RevealPnl usd={openPnlUsd(r.side, r.entry, r.size_usd, mid)} />}
+        {r.status === 'open' && !old && <RevealPnl usd={openPnlUsd(r.side, r.entry, r.size_usd, mid)} />}
       </div>
       {r.note && !noting && <p className="m-0 text-text-primary max-w-[90ch]">{r.note}</p>}
       {r.flags.length > 0 && <p className="m-0 text-red-text">Rules broken: {r.flags.join(' · ')}</p>}

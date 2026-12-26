@@ -42,6 +42,8 @@ components. [calm-desk-spec.md](calm-desk-spec.md) says why the desk is quiet; t
   Accounts. It counts every open stop as if it had filled (`lib/accountLine.ts`), so it never moves with the price. The last
   line says whether the desk answers, with the prices. Under 1,024 px the same five words are at the bottom, and the account
   button is at the top with what is left today, or since when there has been no answer.
+- **Old figures** go gray and say their age. A firm not read for over an hour shows the balance it had then and nothing
+  worked out from it; a position on it says when it was last seen. An error is one plain sentence, never what the server sent.
 - **Addresses** are in `lib/places.ts`, with where each old one goes now. A page's address starts with its section:
   `/research/theses/asset/BTC`. Trade's holds the coin, the timeframe and the dock's tab, so a copied one opens the same view.
 - **Find** (Ctrl K) lists open positions, recent coins, pages and a few commands. **Keys** are in `lib/keys.ts` and "?" shows
