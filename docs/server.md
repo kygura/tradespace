@@ -162,9 +162,10 @@ setups to anyone, with no account, size or balance in them (docs/routine.md, "Th
 
 The server is one Ample app (`tradespace`, service `desk`, deployed from `ample.toml`).
 
-1. **Deploy**: on approval. A merge to `main` that changes server code runs `.github/workflows/ample-deploy.yml`:
-   typecheck, tests, then it waits for the owner's click (Review deployments on the run), deploys and checks `/healthz`. By hand: Actions > ample deploy > Run workflow. `ample.toml` is part of it, so
-   a merged change to `TRADING_ENABLED` or `PROPR_GUARD` goes live too. It stops before the tests unless the
+1. **Deploy**: by hand. A merge to `main` deploys nothing. Actions > ample deploy > Run workflow
+   (`.github/workflows/ample-deploy.yml`) runs the typecheck and the tests, waits for the owner's click (Review deployments
+   on the run), deploys and checks `/healthz`. `ample.toml` is part of it, so a merged change to `TRADING_ENABLED` or
+   `PROPR_GUARD` goes live with the next deploy. It stops before the tests unless the
    environment `production` (Settings > Environments) has a required reviewer; limit its deployment branches to `main`. The
    secrets go in that environment, not in the repo's own secrets, so only an approved run reads them:
    - `AMPLE_CLIENT_ID`, `AMPLE_CLIENT_SECRET`: from `ample auth agent create --name github-deploy --scope

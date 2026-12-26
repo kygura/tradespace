@@ -110,6 +110,9 @@ short stop clusters, about 6,000 writes a month, well inside the 500K free budge
 **Update (24 Dec 2026):** option B is in the workflow: a deploy waits for the owner's approval, and stops when the
 `production` environment has no required reviewer. The secrets below go in that environment (docs/server.md, Ample runbook).
 
+**Update (26 Dec 2026):** option C as well: the `push` trigger is gone, so a merge starts no deploy. The owner starts each
+one, and the approval click stays.
+
 **Status:** the workflow is merged (`.github/workflows/ample-deploy.yml`, `deploy/ample-deploy.sh`, PR #169) but off in
 practice: four of its five secrets are not set. Its first run passed the typecheck and tests, then stopped before
 reaching Ample. The live server is still on #167. The entry fix (#168) goes live with the first deploy that works.
@@ -117,14 +120,13 @@ reaching Ample. The live server is still on #167. The entry fix (#168) goes live
 ### Why
 
 Nothing goes live on a merge. The web page is published from `main` once a day through Vercel's API, or when asked.
-The server is separate: Ample runs an uploaded copy of the code, so each server change waits for a hand deploy. That deploy must also pass every secret again, because Ample unsets any it isn't
-given.
+The server is separate: Ample runs an uploaded copy of the code, so each server change waits for a hand deploy. That
+deploy must also pass every secret again, because Ample unsets any it isn't given.
 
 ### How it works
 
-A push to `main` that touches server code, `ample.toml` or the `radar/` files shipped with a release runs the typecheck
-and tests, deploys the `tradespace` app and waits for `/healthz`. Docs, prompts, narratives and web changes don't trigger
-it. It deploys nothing when a secret is missing or the Ample account has no `tradespace` app. Ample rolls back a release
+Someone starts it: Actions > ample deploy > Run workflow, on `main`. It runs the typecheck and tests, waits for the owner's
+approval, deploys the `tradespace` app and waits for `/healthz`. A merge starts nothing. It deploys nothing when a secret is missing or the Ample account has no `tradespace` app. Ample rolls back a release
 that fails to start.
 
 ### What it needs from the owner
@@ -146,16 +148,16 @@ reaches the routine.
 
 | Option | What you get | Catch |
 |---|---|---|
-| A. Deploy on every server merge (as merged) | Nothing to remember. | A merge is a production deploy, after tests but with no second look. |
+| A. Deploy on every server merge (as first merged) | Nothing to remember. | A merge is a production deploy, after tests but with no second look. |
 | B. Same, with an approval click (a GitHub environment with a required reviewer) | A pause before anything goes live. | One more step per merge. |
-| C. Run it by hand only (drop the `push` trigger) | Several merges in one deploy. | Easy to forget, which is today's problem. |
+| C. Run it by hand only (drop the `push` trigger) | Several merges in one deploy. | Easy to forget. |
 
-**Recommended:** A while `TRADING_ENABLED` is `"false"`. Move to B before turning trading on: `ample.toml` holds
-`TRADING_ENABLED` and `PROPR_GUARD`, so under A a merged change to either is live minutes later.
+**Chosen:** C with B's approval click. `ample.toml` holds `TRADING_ENABLED` and `PROPR_GUARD`, so a merged change to either
+goes live with the next deploy.
 
 ### Until the secrets are set
 
-Every merge that touches server code shows a failed `ample deploy` run and changes nothing on the server.
+A run started by hand stops before it reaches Ample and changes nothing on the server.
 
 ### Not proven yet
 

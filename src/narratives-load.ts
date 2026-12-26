@@ -3,8 +3,8 @@
 // With RADAR_GITHUB_TOKEN (the watch's read-write token) they are read from GitHub at scan time, so a narrative committed
 // a minute ago is in the next scan. Without it, RADAR_PUBLIC_READ=1 reads the public repo with no token (within
 // RADAR_PUBLIC_READ_CACHE, default 5m, of the last commit; src/watch/publish.ts). Otherwise, or when GitHub fails, they
-// come from the narratives/ folder next to the code: on Vercel that is the deployed copy, which a commit to narratives/
-// redeploys (vercel.json). Never throws: the note says what was read.
+// come from the narratives/ folder next to the code: on Vercel that is the deployed copy, as old as
+// the last deploy. Never throws: the note says what was read.
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Fetch } from "./http.ts";
