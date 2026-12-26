@@ -104,7 +104,7 @@ export interface ExpiryDeps {
 
 /** Cancel these entries and the bracket of each that never filled. Returns how many went unfilled, and those that had
  * filled, even in part (they keep their stop and targets). Throws when one is still working after its cancel. */
-async function pull(client: Client, proprId: string, entries: Order[]): Promise<{ pulled: number; filled: number }> {
+export async function pull(client: Client, proprId: string, entries: Order[]): Promise<{ pulled: number; filled: number }> {
   for (const o of entries) await client.cancelOrder(proprId, String(o.orderId));
   const after = await client.orders(proprId);
   let pulled = 0, filled = 0;

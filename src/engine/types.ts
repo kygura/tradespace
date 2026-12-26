@@ -42,6 +42,8 @@ export interface Intent {
   ladder?: EntryLeg[];
   /** "limit" (default): rungs rest. "market": the entry fills at the mid. */
   orderType?: "limit" | "market";
+  /** Limit entries only: they go out post-only (GTX), so the venue refuses one that would fill at once. */
+  postOnly?: true;
   stop: number;
   targets: number[];
   /** "owner": no take-profit on purpose, the owner decides when to sell (a daily or weekly bottom or top catch). The

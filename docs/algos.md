@@ -101,7 +101,7 @@ order left resting is not looked after until the loop is back. Starting one is r
 1. Limits per key: accounts, markets and IP addresses.
 2. Browser sign-in (OAuth) for the MCP server.
 3. On a real account: see what Propr does with a post-only order that would cross (a rejection and an instant cancel are both
-   handled), whether a chase saves any fee, and whether many small orders draw the frequency clause. Start small, and leave
+   handled), for a chase and for a post-only limit alike, whether a chase saves any fee, and whether many small orders draw the frequency clause. Start small, and leave
    swarm for last.
 
 ## The paper account

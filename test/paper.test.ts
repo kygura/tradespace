@@ -236,6 +236,14 @@ describe("propr_place_order, on the paper account through the whole path", () =>
     expect((await x.call("GET", "account?account=paper")).body).toMatchObject({ equity: 25_000, starting_balance: 25_000 });
     expect(((await x.kv.list("paper:runs", 5)) as Array<{ trades: unknown[] }>)[0]!.trades).toHaveLength(2);
   });
+  test("a post-only limit rests; past the price it never goes out", async () => {
+    const x = await api();
+    const po = { ...BUY, type: "limit", post_only: true, dry_run: false };
+    expect((await x.call("POST", "order", { ...po, price: 90_020 })).body.reasons.join()).toMatch(/post_only_rests/);
+    expect((await x.call("POST", "order", { ...po, type: "market", price: undefined })).status).toBe(400);
+    expect((await x.call("POST", "order", { ...po, price: 89_500 })).body.status).toBe("placed");
+    expect((await x.call("GET", "orders?account=paper")).body.orders).toHaveLength(3);
+  });
   test("the kill switch stops paper entries too; paper and real accounts do not share a call", async () => {
     const x = await api({ PROPR_KILL: "true" });
     expect((await x.call("POST", "order", { ...BUY, type: "market", dry_run: false })).body.status).toBe("refused");

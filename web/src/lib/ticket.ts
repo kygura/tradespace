@@ -17,7 +17,7 @@ export type TargetF = { price: string; share: string }
  * `size` is the whole of it when the size was typed. */
 export type RangeF = { first: string; last: string; count: number; weight: string; size: string }
 /** `risk` is the share of the account the stop may cost, in percent; null when the size was typed. */
-export type Form = { side: Side; ladder: RungF[]; range?: RangeF | null; stop: string; targets: TargetF[]; byHand: boolean; note: string; risk?: number | null; /** The most slippage he takes on what fills right away, percent. */ maxSlip?: string; /** The other accounts the same plan goes to. */ also?: AcctId[]; /** An order type from "Advanced"; a limit or a ladder without it. */ type?: string; algo?: AlgoF; /** Which of the firm's accounts it is sent to. */ on?: string }
+export type Form = { side: Side; ladder: RungF[]; range?: RangeF | null; stop: string; targets: TargetF[]; byHand: boolean; note: string; risk?: number | null; /** The most slippage he takes on what fills right away, percent. */ maxSlip?: string; /** The other accounts the same plan goes to. */ also?: AcctId[]; /** An order type from "Advanced"; a limit or a ladder without it. */ type?: string; algo?: AlgoF; /** A limit or a ladder that may only rest. */ postOnly?: boolean; /** Which of the firm's accounts it is sent to. */ on?: string }
 
 /** One price in the ticket: a box he can be typing in, and a line on the chart. */
 export type Box = 'stop' | 'first' | 'last' | `entry${number}` | `target${number}`

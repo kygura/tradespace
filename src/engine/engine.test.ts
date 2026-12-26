@@ -338,6 +338,18 @@ describe("each check, pass and fail", () => {
     expect(fails(run(xrp), "entry_distance")).toBe(true);
     expect(fails(run({ ...xrp, entry: 1.00052 }), "entry_distance")).toBe(false);
   });
+  test("post_only_rests: a post-only entry may not be through the mid at all, and nothing else asks for it", () => {
+    const po = { postOnly: true as const };
+    expect(fails(run({ ...po, entry: 100_200 }), "post_only_rests")).toBe(false); // the mid itself is inside the spread
+    expect(fails(run({ ...po, entry: 100_210 }), "post_only_rests")).toBe(true);
+    expect(fails(run({ entry: 100_210 }), "post_only_rests")).toBe(false);
+    expect(fails(run({ ...po, side: "short", entry: 100_190, stop: 101_700, targets: [95_000] }), "post_only_rests")).toBe(true);
+    expect(fails(run({ ...po, side: "short", entry: 100_300, stop: 101_700, targets: [95_000] }), "post_only_rests")).toBe(false);
+    expect(fails(run({ ...po, entry: undefined, ladder: [{ price: 100_000, weight: 1 }, { price: 100_210, weight: 1 }] }), "post_only_rests")).toBe(true);
+    expect(fails(run({ ...po, entry: undefined, orderType: "market" }), "post_only_rests")).toBe(true);
+    // It is on top of entry_distance, which refuses what it did.
+    expect(fails(run({ ...po, entry: 100_300 }), "entry_distance")).toBe(true);
+  });
   test("entry_drift: the price has run from the scan (limit entries only)", () => {
     expect(fails(run({ scanEntry: 99_000 }), "entry_drift")).toBe(true); // 1200 / 600 = 2 ATR over 0.3
     expect(fails(run({ scanEntry: 100_100 }), "entry_drift")).toBe(false);

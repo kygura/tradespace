@@ -17,7 +17,8 @@
 // The decision that is sent is that one (the result carries it); when it now fails, nothing is sent and the result is
 // refused with the failing checks. A caller without `redecide` sends the decision it passes.
 //
-// It cancels and closes in exactly one case, and only what this call itself placed: a leg whose entry Propr accepted but
+// It cancels the bracket of a post-only entry that the venue refused, once a read shows that nothing of it filled.
+// Beyond that it cancels and closes in exactly one case, and only what this call itself placed: a leg whose entry Propr accepted but
 // whose stop it refused. That one entry is undone (a resting limit: the order id just placed is cancelled; any quantity
 // that filled, including a cancel that lost the race and a market entry: exactly that quantity is closed with a
 // reduce-only order on that account) and a high order_failed signal item says so (detail kind engine_stop_refused). It
@@ -42,7 +43,7 @@ import type { AccountMode, AcceptedDecision, Decision, Intent } from "./types.ts
 import { idBucket } from "../exec/ulid.ts";
 import type { Redecide } from "./redecide.ts";
 import { noteSent } from "./sent.ts";
-import { noteResting, restUntilOf, UNSURE_WATCH_MS } from "./expiry.ts";
+import { noteResting, pull, restUntilOf, UNSURE_WATCH_MS } from "./expiry.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -181,7 +182,7 @@ export function ticketOf(d: AcceptedDecision, intent: Intent, now: number): Tick
     riskPct: d.riskPct,
     rr: d.rr,
     checks: d.checks.filter((c) => c.ok).map((c) => `${c.name}: ${c.detail}`),
-    warnings: intent.quality?.rung != null ? [...d.warnings, `rung R${intent.quality.rung}`] : d.warnings,
+    warnings: [...d.warnings, ...(intent.quality?.rung != null ? [`rung R${intent.quality.rung}`] : []), ...(intent.postOnly ? ["send it as post-only"] : [])],
     createdAt: iso(now),
     expiresAt: iso(now + (intent.expiryMin != null && intent.expiryMin > 0 ? intent.expiryMin : 60) * 60_000),
     status: "sent",
@@ -398,7 +399,15 @@ async function placeOnPropr(cur: Cur, ctx: ExecCtx, mode: AccountMode, now: numb
           rows.push(...got);
           const [entry, stop, ...tps] = got;
           if (!entry?.status || BAD.includes(entry.status)) {
-            reasons.push(`leg ${i + 1} entry ${entry?.status ?? "not answered"}`);
+            if (cur.intent.postOnly && entry?.status) {
+              reasons.push(`order ${i + 1} of ${reqs.length} was refused: a post-only order may not fill right away, and the price was there`);
+              // Refusals are the ordinary way for these to end, so the bracket of one that never filled goes with it.
+              try {
+                if (entry.orderId) await pull(client, pid, [byIntent.get(req.orders[0]!.intentId)!]);
+              } catch (e) {
+                reasons.push(`its stop may still be listed (${msg(e)}): check ${d.coin} at the exchange`);
+              }
+            } else reasons.push(`leg ${i + 1} entry ${entry?.status ?? "not answered"}`);
             if (i === 0) break;
             continue;
           }

@@ -22,7 +22,7 @@ import { crossing } from '../../../lib/slippage'
 import { ordersApi, placedText } from '../../../lib/orders'
 import { useVisiblePoll } from '../../../lib/hooks'
 import { useProposals } from '../../../lib/proposals'
-import { TYPE_INFO, orderBody, sendAccounts, startAlgo, whyNotSend } from '../../../lib/send'
+import { TYPE_INFO, orderBody, postOnlyFills, sendAccounts, startAlgo, whyNotSend } from '../../../lib/send'
 import { Advanced, AlsoOn, RightAway, type Other } from './TicketParts'
 import { TrailHere } from '../trade/Manage'
 import { ThesisFitLine } from '../research/ThesisFitLine'
@@ -408,6 +408,7 @@ export function PlanForm({
       targets: [{ price: str(handoff.target), share: '100' }],
       byHand: false,
       note: handoff.note ?? '',
+      postOnly: handoff.postOnly,
       risk: handoff.ladder.some((r) => r.size != null) ? null : undefined,
     }
     setAccount(handoff.account)
@@ -543,6 +544,10 @@ export function PlanForm({
   const cant = home && !gap ? whyNotSend(f, body, type) : null
   const off = advanced ? more.find((t) => t.id === advanced && !t.available) : null
   const sends = !!home && (advanced != null || (home.mode !== 'dry' && !cant))
+  // Post-only is for an order at the exchange, so a plan that is only kept doesn't ask for it.
+  const canRest = !advanced && home?.mode !== 'dry' && !!types.find((t) => t.id === type)?.post_only
+  const postOnly = canRest && !!f.postOnly
+  const fills = postOnly && sends ? postOnlyFills(f, body.ladder, mark) : null
   // Another account the plan goes to as well: ready once its own check passed.
   const others = useMemo<AcctId[]>(() => (['propr', 'breakout'] as const).filter((a) => a !== account), [account])
   const [ready, setReady] = useState<Partial<Record<AcctId, Other | null>>>({})
@@ -550,7 +555,7 @@ export function PlanForm({
   const also = others.filter((a) => f.also?.includes(a))
   const alsoReady = also.flatMap((a) => (ready[a]?.ok ? [ready[a]!.body] : []))
   const placeable = canSave && hasStop && !wrong && !gap && !tooMuch && !checking
-  const canPlace = placeable && !!checks?.ok && !checkErr && !lock && !(advanced && (cant || off))
+  const canPlace = placeable && !!checks?.ok && !checkErr && !lock && !fills && !(advanced && (cant || off))
   /** One account refused doesn't stop the other. */
   const canPlaceAny = canPlace || (placeable && alsoReady.length > 0)
   const setLev = checks?.gate?.per[body.account]?.setLev
@@ -570,7 +575,7 @@ export function PlanForm({
     setArmed(false)
   }
 
-  const order = () => orderBody(f, body, { type, account: home!.id, riskUsd: m?.lossUsd ?? 0, leverage: setLev ?? null })
+  const order = () => orderBody({ ...f, postOnly }, body, { type, account: home!.id, riskUsd: m?.lossUsd ?? 0, leverage: setLev ?? null })
   /** Asks for the order. The server makes it a proposal, or writes it down on a test account. */
   const send = () => {
     if (press.locked) return
@@ -903,7 +908,15 @@ export function PlanForm({
           <small>{m?.notional ? `${usd(m.notional)}, ${risk != null ? 'worked out from the stop' : 'typed by you'}` : 'Worked out from the stop'}</small>
         </label>
 
-        {!wrong && (advanced ? advanced === 'market' && hasRung : crossing(f.side, body.ladder, mark).length > 0) && <RightAway market={advanced === 'market'} coin={market} form={f} ladder={advanced ? body.ladder.map((r) => ({ ...r, price: f.side === 'long' ? Number.MAX_SAFE_INTEGER : Number.MIN_VALUE })) : body.ladder} set={(maxSlip) => setF({ ...fRef.current, maxSlip })} onTooMuch={setTooMuch} />}
+        {canRest && (
+          <div className="also-on">
+            <label title="The exchange refuses it if it would fill right away">
+              <input type="checkbox" checked={!!f.postOnly} onChange={(e) => update({ postOnly: e.target.checked || undefined })} />
+              Post-only, never fills right away
+            </label>
+          </div>
+        )}
+        {!wrong && !postOnly && (advanced ? advanced === 'market' && hasRung : crossing(f.side, body.ladder, mark).length > 0) && <RightAway market={advanced === 'market'} coin={market} form={f} ladder={advanced ? body.ladder.map((r) => ({ ...r, price: f.side === 'long' ? Number.MAX_SAFE_INTEGER : Number.MIN_VALUE })) : body.ladder} set={(maxSlip) => setF({ ...fRef.current, maxSlip })} onTooMuch={setTooMuch} />}
         {others.map((id) => (
           <div key={id} className="also-on">
             <label>
@@ -938,6 +951,7 @@ export function PlanForm({
         </div>
         <div role="status" aria-live="polite" className="contents">
           {wrong && <p className="note note--warn">{wrong}</p>}
+          {!wrong && fills && <p className="note note--warn">{fills}</p>}
           {!wrong && gap && <p className="note note--warn">{gap}</p>}
           {!wrong && past && <p className="note note--warn">The stop is past the limit price: {LIMIT[past.by]} ends at {px(past.price)}, before it.</p>}
           {cant && (advanced || home?.mode !== 'dry') && hasRung && hasStop && <p className="note note--warn">{cant}{advanced ? '' : ' Until then it’s kept as a plan.'}</p>}

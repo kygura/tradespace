@@ -230,6 +230,18 @@ export const entryDistance: Check = ({ intent: i, profile: p }) => {
   return res("entry_distance", !bad.length, bad.join("; ") || `nearest rung ${away.toFixed(2)}% from the mid, none more than ${ENTRY_THROUGH_MID_PCT}% through it`, lim ?? null, +away.toFixed(4), lim != null ? "desk" : undefined);
 };
 
+/** On top of entry_distance: a post-only entry gets none of its 0.05%, since past the mid the venue would refuse it. */
+export const postOnlyRests: Check = ({ intent: i }) => {
+  if (!i.postOnly) return na("post_only_rests", "not a post-only order");
+  if (i.orderType === "market" || i.algo) return res("post_only_rests", false, "only a limit order can be post-only");
+  const mid = i.market?.mid;
+  const raw = rawLegs(i);
+  if (!(mid != null && mid > 0) || !raw) return res("post_only_rests", false, "needs the mid price to see whether it rests");
+  const sz = i.market?.szDecimals ?? qtyDecimals(i.coin, raw.reduce((t, l) => t + l.price, 0) / raw.length);
+  const through = raw.map((l) => roundPx(l.price, sz)).filter((px) => throughMidPct(i.side, px, mid) > 1e-9);
+  return res("post_only_rests", !through.length, through.length ? `${through.join(", ")} ${through.length === 1 ? "is" : "are"} through the mid ${num(mid)}: it would fill at once, so the venue would refuse it` : "every order rests at or behind the mid");
+};
+
 export const entryDrift: Check = ({ intent: i, profile: p }) => {
   const atr = i.market?.atr1h;
   const mid = i.market?.mid;
@@ -450,7 +462,7 @@ export const CHECKS: ReadonlyArray<readonly [string, Check]> = [
   ["account_active", accountActive], ["profile_ready", profileReady], ["trading_state", tradingState], ["session_window", sessionWindow], ["event_blackout", eventBlackout],
   ["account_figures", accountFigures], ["market_price", marketPrice],
   ["stop_present", stopPresent], ["stop_geometry", stopGeometry], ["targets_present", targetsPresent], ["stop_distance_min_pct", stopDistanceMin], ["stop_distance_max_pct", stopDistanceMax],
-  ["stop_distance_min_atr", stopDistanceAtr], [STOP_VS_DAY, stopVsDayRange], ["stop_and_entry_vs_clusters", clusterCheck], ["entry_order_type", entryOrderType], ["entry_distance", entryDistance], ["entry_drift", entryDrift], ["min_rr", minRR],
+  ["stop_distance_min_atr", stopDistanceAtr], [STOP_VS_DAY, stopVsDayRange], ["stop_and_entry_vs_clusters", clusterCheck], ["entry_order_type", entryOrderType], ["entry_distance", entryDistance], ["post_only_rests", postOnlyRests], ["entry_drift", entryDrift], ["min_rr", minRR],
   ["max_open_positions", maxOpenPositions], ["max_entries_per_day", maxEntriesPerDay], ["same_coin", sameCoin], ["hedge_ban", hedgeBan], ["one_alt", oneAlt],
   ["unprotected_positions", unprotectedPositions], ["daily_halt", dailyHalt], ["profit_target", profitTarget],
   ["journal_day_stop", journalDayStop], ["journal_day_losses", journalDayLosses], ["journal_week_stop", journalWeekStop], ["journal_cooldown", journalCooldown],

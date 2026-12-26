@@ -1,6 +1,7 @@
 // The ticket's draft as an order for the exchange (POST /api/orders). It never goes out by itself: the server makes it a
 // proposal, or only writes it down on a test account. Pure.
 import type { AccountMode } from './api'
+import { px } from './num'
 import { ladderGap, num, type Form } from './ticket'
 import type { DeskState, PlanBody } from './types'
 
@@ -10,6 +11,8 @@ export interface OrderType {
   available: boolean
   /** Why it can't be chosen now. */
   why?: string
+  /** This server can send it post-only. */
+  post_only?: boolean
 }
 
 /** What a type asks for beside the price, the stop, the targets and the risk. */
@@ -67,6 +70,12 @@ export function whyNotSend(f: Form, body: PlanBody, type: string): string | null
   return null
 }
 
+/** What is wrong with a post-only order whose price is past the market: the exchange would refuse it. */
+export function postOnlyFills(f: Pick<Form, 'side'>, rungs: PlanBody['ladder'], mark: number | null): string | null {
+  if (mark == null || !rungs.some((r) => (f.side === 'long' ? r.price > mark : r.price < mark))) return null
+  return `Post-only has to rest, and this would fill right away. Put the entry ${f.side === 'long' ? 'under' : 'over'} ${px(mark)}, or turn post-only off.`
+}
+
 /** The body for POST /api/orders, without its request id. */
 export function orderBody(f: Form, body: PlanBody, x: { type: string; account: string; riskUsd: number; leverage: number | null }): Record<string, unknown> {
   const rungs = body.ladder
@@ -83,6 +92,7 @@ export function orderBody(f: Form, body: PlanBody, x: { type: string; account: s
     account: x.account, coin: body.pair, side: f.side, type: x.type, stop: body.stop, targets: body.targets ?? [], risk_usd: Math.round(x.riskUsd * 100) / 100, leverage: Math.max(1, Math.ceil(x.leverage ?? 1)),
     ...(f.note.trim() ? { reason: f.note.trim() } : {}),
     ...(x.type === 'ladder' ? { orders: f.ladder.length, rungs: rungs.map((r) => ({ price: r.price, weight: total > 0 ? r.size / total : 1 })) } : x.type === 'limit' || x.type === 'stop' ? { price } : {}),
+    ...(f.postOnly && (x.type === 'limit' || x.type === 'ladder') ? { post_only: true } : {}),
     ...(x.type === 'iceberg' ? { limit: price } : {}),
     ...(x.type === 'market' ? { max_slippage_pct: num(f.maxSlip ?? '') } : {}),
     ...algo,
