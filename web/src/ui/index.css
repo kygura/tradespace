@@ -1997,6 +1997,121 @@ kbd {
     animation: calm-fade-in 300ms var(--ease-calm) both;
   }
 }
+/* The draft's lines over the chart: a strip to take hold of along each, and its name at the left. */
+.plan-lines {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 11;
+  overflow: hidden;
+  pointer-events: none;
+}
+.plan-lines > div {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 0;
+  --line: var(--color-entry);
+}
+.plan-lines > [data-kind='stop'] {
+  --line: var(--color-red-text);
+}
+.plan-lines > [data-kind='target'] {
+  --line: var(--color-green-text);
+}
+.plan-grip {
+  position: absolute;
+  inset: -5px 0 auto;
+  height: 10px;
+  cursor: ns-resize;
+  pointer-events: auto;
+}
+.plan-lines button {
+  position: absolute;
+  left: 12px;
+  top: var(--name, 0);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 0 8px;
+  transform: translateY(-50%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--color-canvas);
+  color: var(--color-text-primary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+  pointer-events: auto;
+}
+.plan-lines button::before {
+  content: '';
+  position: absolute;
+  inset: calc((22px - var(--tap-min, 22px)) / 2) -8px;
+}
+.plan-lines button > span {
+  color: var(--color-text-secondary);
+}
+.plan-lines [data-held] {
+  z-index: 1;
+}
+.plan-lines [data-held] button {
+  background: var(--line);
+  color: var(--color-canvas);
+}
+.plan-lines [data-held] button > span {
+  color: inherit;
+}
+.plan-lines [data-off='up'] button::after {
+  content: '↑';
+}
+.plan-lines [data-off='down'] button::after {
+  content: '↓';
+}
+.chart-plus {
+  position: absolute;
+  top: -11px;
+  left: -26px;
+  z-index: 12;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-canvas);
+  color: var(--color-text-primary);
+  line-height: 1;
+}
+.chart-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 34px;
+  z-index: 12;
+  margin: 0;
+  padding: 4px 10px;
+  transform: translateX(-50%);
+  border-radius: var(--radius-control);
+  background: var(--color-text-primary);
+  color: var(--color-canvas);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.chart-hint > .coarse {
+  display: none;
+}
+@media (hover: none) {
+  .plan-grip,
+  .chart-plus,
+  .chart-hint > .fine {
+    display: none;
+  }
+  .chart-hint > .coarse {
+    display: inline;
+  }
+}
 /* On a phone the ticket comes up under the chart, which keeps the lines being typed in sight. */
 @media (max-width: 639px) {
   .trade-ticket[data-open] {
@@ -2021,7 +2136,13 @@ kbd {
     /* A finger lifting off the button that opened the ticket would leave a crosshair here. */
     pointer-events: none;
   }
+  .trade[data-ticket] .trade-canvas[data-asking] {
+    pointer-events: auto;
+  }
   .trade[data-ticket] .chart-legend {
+    display: none;
+  }
+  .plan-lines button > span {
     display: none;
   }
 }
@@ -2741,6 +2862,44 @@ button.book-row:focus-visible {
   color: var(--color-text-muted);
   font-size: var(--text-base);
   font-weight: 600;
+}
+.pair--share {
+  grid-template-columns: minmax(0, 1fr) 64px 60px;
+}
+.pair--share:has(.row-x) {
+  grid-template-columns: minmax(0, 1fr) 58px 54px 24px;
+}
+.pair--share .twin {
+  padding: 0 7px;
+}
+.pair--share .row-x {
+  padding: 0;
+  font-size: var(--text-lg);
+}
+@media (pointer: coarse) {
+  .pair--share:has(.row-x) {
+    grid-template-columns: minmax(0, 1fr) 60px 60px 44px;
+  }
+  .pair--share .row-x {
+    min-height: 44px;
+  }
+}
+.twin {
+  gap: 4px;
+}
+.target-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  color: var(--color-text-secondary);
+}
+.target-more > label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap-min, 24px);
 }
 .rung {
   display: grid;

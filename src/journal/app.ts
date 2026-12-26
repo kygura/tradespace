@@ -22,7 +22,7 @@ import { readRegimeNow, regimeFit, regimeStale } from "./regime.ts";
 import type { Journal, JournalData, Meta, RegimeCache } from "./store.ts";
 import { newId, parseLine, parseNum } from "./util.ts";
 import { NO_RESEARCH, checkPlan, parsePlanInput, type Plan, type PlanChecks, type PlanInput } from "./plan.ts";
-import { stopValid } from "./plan-math.ts";
+import { blendedTarget, stopValid } from "./plan-math.ts";
 import { applyStops, cooldownView, emptyCooldown, readCooldown, recordStopOuts, type CooldownDoc } from "./cooldown.ts";
 import { cleanDeskSettings, executorSettings } from "../feed.ts";
 import { PROPOSALS_KEY, ProposalStore, backToPending, claimProposal, finishProposal, type Proposal } from "../exec/approvals.ts";
@@ -305,6 +305,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
       note: plan.note,
       gate: { verdict: "go", reasons: [], override: false, by: "app", checked_at: new Date(now).toISOString(), regime: g.regime?.note ?? null },
       ladder: plan.ladder,
+      ...(plan.targets ? { targets: plan.targets } : {}),
       plan_id: plan.id,
     };
   }
@@ -393,7 +394,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
             const one = mergePositions(
               d.trades, positions, fills, size, now,
               (t) => {
-                const g = gateFor(d, meta, { account: "propr", pair: t.pair, side: t.side, entry: t.entry!, stop: t.stop, target: t.target, risk_pct: t.risk_pct, leverage: t.leverage }, now, id);
+                const g = gateFor(d, meta, { account: "propr", pair: t.pair, side: t.side, entry: t.entry!, stop: t.stop, target: blendedTarget(t.entry!, t.targets, t.target), risk_pct: t.risk_pct, leverage: t.leverage }, now, id);
                 const s = stamp(g, "propr", false, "propr-sync", now);
                 return { ...s, override: s.verdict === "block" };
               },
@@ -818,6 +819,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
           ladder: p.ladder,
           stop: p.stop,
           target: p.target,
+          ...(p.targets ? { targets: p.targets, restByHand: p.restByHand } : {}),
           note: typeof b.note === "string" ? b.note.slice(0, 500) : "",
           status: b.place === true ? (checks.ok ? "placed" : "refused") : "draft",
           trade_id: null,
@@ -873,7 +875,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
           const x = d.plans.find((y) => y.id === id);
           if (!x) return missing;
           if (x.status === "placed") return "This plan is already placed.";
-          const checks = planChecks(d, meta, cd, { account: x.account, pair: x.pair, side: x.side, ladder: x.ladder, stop: x.stop, target: x.target }, now, theses);
+          const checks = planChecks(d, meta, cd, { account: x.account, pair: x.pair, side: x.side, ladder: x.ladder, stop: x.stop, target: x.target, targets: x.targets, restByHand: x.restByHand }, now, theses);
           x.checks = checks;
           if (!checks.ok) {
             x.status = "refused";
@@ -965,7 +967,7 @@ export function createApp(deps: AppDeps): (req: Request) => Promise<Response> {
           const x = find(d);
           if (!x) return missing;
           if (x.status !== "planned") return "Only a planned trade can be filled";
-          const g = gateFor(d, meta, { account: x.account, pair: x.pair, side: x.side, entry: x.entry!, stop: x.stop, target: x.target, risk_pct: x.risk_pct, leverage: x.leverage }, now);
+          const g = gateFor(d, meta, { account: x.account, pair: x.pair, side: x.side, entry: x.entry!, stop: x.stop, target: blendedTarget(x.entry!, x.targets, x.target), risk_pct: x.risk_pct, leverage: x.leverage }, now);
           const s = stamp(g, x.account, !g.per[x.account].go, "app", now);
           x.status = "open";
           x.opened = new Date(now).toISOString();

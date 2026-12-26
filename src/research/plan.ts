@@ -84,6 +84,8 @@ export type PlanContext = {
     avg_entry: number | null;
     stop: number | null;
     target: number | null;
+    /** Share of the position closed at each target, when there are several. */
+    targets?: Plan["targets"];
     rr: number | null;
     risk_pct: number | null;
     note: string;
@@ -129,6 +131,7 @@ export async function gatherPlanContext(plan: Plan, deps: Pick<ResearchDeps, "en
       avg_entry: math?.avgEntry ?? null,
       stop: plan.stop,
       target: plan.target,
+      ...(plan.targets ? { targets: plan.targets } : {}),
       rr: math?.rrFull ?? null,
       risk_pct: math?.lossPct != null ? Math.round(math.lossPct * 1000) / 1000 : null,
       note: plan.note,

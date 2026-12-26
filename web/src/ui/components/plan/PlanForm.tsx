@@ -2,7 +2,7 @@
 // and how much of the account to risk; the size is worked out from the stop, or typed. What is typed is kept per coin in
 // this browser and drawn on the chart. The numbers come from the same maths the server checks with (src/journal/plan-math.ts), then from
 // the server's own check. Placing logs a journal trade; nothing here talks to an exchange.
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react'
 import { Button, Gauge, Panel, PanelBody } from '..'
 import { accountLine, accountName } from '../../../lib/accountLine'
 import { tickerOf } from '../../../lib/markets'
@@ -11,50 +11,17 @@ import { usePress } from '../../../lib/press'
 import { useDesk } from '../../../lib/desk'
 import type { PriceLevel } from '../../../lib/chart-levels'
 import { readDraft, saveDraft } from '../../../lib/saved'
-import { fmt, parseNum, px, usd, usdSigned } from '../../../lib/num'
-import { lockFor, sizeLadderToRisk, timeLeft } from '../../../lib/position'
+import { fmt, px, usd, usdSigned } from '../../../lib/num'
+import { lockFor, timeLeft } from '../../../lib/position'
 import { planResearchView } from '../../../lib/research'
-import type { AcctId, DeskState, GateResponse, PlanBody, PlanChecks, PlanMath, Side } from '../../../lib/types'
+import { BLANK, EMPTY_RUNG, EMPTY_TARGET, MAX_RUNGS, MAX_TARGETS, addTarget, asRange, bodyOf, boxName, boxValue, dropTarget, entryOf, formLines, fromSaved, isBlank, isForm, multipleOf, nudge, num, setBox, sized as sizedTo, sizeStr, stopAt, str, targetAt, wrongWay, type Box, type Form, type RangeF, type RungF } from '../../../lib/ticket'
+import type { Hands } from '../charts/PlanLines'
+import type { AcctId, DeskState, GateResponse, PlanChecks, PlanMath, Side } from '../../../lib/types'
 import { ThesisFitLine } from '../research/ThesisFitLine'
 import { PlanResearchView } from '../research/PlanResearchView'
-import { cleanLadder, planMath, stopValid } from '../../../../../src/journal/plan-math.ts'
+import { planMath, stopValid } from '../../../../../src/journal/plan-math.ts'
 
 export const FIRM: Record<AcctId, string> = { breakout: 'Breakout', propr: 'Propr' }
-
-type RungF = { price: string; size: string }
-/** `risk` is the share of the account the stop may cost, in percent; null when the sizes were typed. */
-type Form = { side: Side; ladder: RungF[]; stop: string; target: string; note: string; risk?: number | null }
-const EMPTY_RUNG: RungF = { price: '', size: '' }
-const BLANK: Form = { side: 'long', ladder: [EMPTY_RUNG], stop: '', target: '', note: '' }
-
-const str = (v: unknown) => (v == null || v === '' || (typeof v === 'number' && !Number.isFinite(v)) ? '' : String(v))
-const num = (s: string): number | null => {
-  const n = parseNum(s)
-  return Number.isFinite(n) ? n : null
-}
-/** A size rounded down to 4 significant digits, so sizing to the cap never lands a hair over it. */
-const sizeStr = (x: number) => {
-  if (!(x > 0)) return ''
-  const step = 10 ** (Math.floor(Math.log10(x)) - 3)
-  return String(Number((Math.floor(x / step) * step).toPrecision(4)))
-}
-
-const isForm = (v: unknown): v is Form => {
-  const f = v as Form | null
-  return typeof f === 'object' && f != null && (f.side === 'long' || f.side === 'short') && [f.stop, f.target, f.note].every((x) => typeof x === 'string') && Array.isArray(f.ladder) && f.ladder.length > 0 && f.ladder.every((r) => typeof r?.price === 'string' && typeof r.size === 'string')
-}
-const isBlank = (f: Form) => !f.stop && !f.target && !f.note && f.ladder.every((r) => !r.price && !r.size)
-
-function bodyOf(f: Form, account: AcctId, pair: string): PlanBody {
-  return {
-    account,
-    pair: pair.toUpperCase(),
-    side: f.side,
-    ladder: cleanLadder(f.ladder.map((r) => ({ price: num(r.price), size: num(r.size) }))),
-    stop: num(f.stop),
-    target: num(f.target),
-  }
-}
 
 /** The account numbers planMath needs, from the journal's stats. The server's answer replaces these when it lands. */
 export function mathCtx(state: DeskState, account: AcctId) {
@@ -76,6 +43,8 @@ export const planRiskPct = (state: DeskState) => {
  * stop, a null share means "all of it", unless the local maths has a figure.
  */
 export function withShares(server: PlanMath, local?: PlanMath | null): PlanMath {
+  // A server from before several targets counts the first one alone.
+  if (server.gainUsd === undefined && local) server = { ...server, gainUsd: local.gainUsd, rrFull: local.rrFull }
   if (server.lossUsd == null) return server
   const fix = (x: number | null, l: number | null | undefined) => (x != null ? x : l != null ? l : Infinity)
   return { ...server, dayUsedPct: fix(server.dayUsedPct, local?.dayUsedPct), ddUsedPct: fix(server.ddUsedPct, local?.ddUsedPct) }
@@ -125,6 +94,77 @@ async function shrink(file: File): Promise<File> {
   return blob ? new File([blob], 'shot.' + (blob.type === 'image/png' ? 'png' : 'jpg'), { type: blob.type }) : file
 }
 
+const draftOf = (coin: string): Form | null => {
+  const d = readDraft(coin, isForm)?.data
+  return d ? fromSaved(d) : null
+}
+
+/** "0.004 to 0.012 BTC, average entry 63,424": what a ladder said by its ends comes to. */
+function rangeText(ladder: RungF[], coin: string): string | null {
+  const sizes = ladder.map((r) => num(r.size) ?? 0)
+  const sum = sizes.reduce((a, b) => a + b, 0)
+  if (!(sum > 0)) return null
+  const [a, b] = [sizes[0]!, sizes[sizes.length - 1]!]
+  const avg = ladder.reduce((t, r, i) => t + (num(r.price) ?? 0) * sizes[i]!, 0) / sum
+  return `${a === b ? `${fmt(a, 5)} ${coin} each` : `${fmt(a, 5)} ${coin} first, ${fmt(b, 5)} last`}. Average entry ${px(avg)}.`
+}
+
+/** The ladder by its two ends, how many orders, and how much bigger the last one is than the first. */
+function RangeFields({ range: r, set, boxed, first, mark, text }: { range: RangeF; set: (p: Partial<RangeF>) => void; boxed: (box: Box) => object; first: Ref<HTMLInputElement>; mark: number | null; text: string | null }) {
+  return (
+    <>
+      <div className="two">
+        <label className="field-in">
+          <span>First</span>
+          <input ref={first} value={r.first} {...boxed('first')} onChange={(e) => set({ first: e.target.value })} placeholder={mark ? px(mark) : ''} />
+        </label>
+        <label className="field-in">
+          <span>Last</span>
+          <input value={r.last} {...boxed('last')} onChange={(e) => set({ last: e.target.value })} />
+        </label>
+        <label className="field-in">
+          <span>Orders</span>
+          <select value={r.count} onChange={(e) => set({ count: Number(e.target.value) })}>
+            {Array.from({ length: MAX_RUNGS - 1 }, (_, i) => i + 2).map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field-in" title="How many times the first order’s size the last one has">
+          <span>Last is</span>
+          <input value={r.weight} onChange={(e) => set({ weight: e.target.value })} inputMode="decimal" autoComplete="off" aria-label="Last order’s size, times the first" />
+          <span>x first</span>
+        </label>
+      </div>
+      {text && <p className="m-0 text-xs text-text-secondary tabular">{text}</p>}
+    </>
+  )
+}
+
+/** The same price said another way. While he types in it, it keeps what he typed. */
+function Twin({ label, unit, value, disabled, onType }: { label: string; unit: string; value: string; disabled: boolean; onType: (n: number) => void }) {
+  const [typing, setTyping] = useState<string | null>(null)
+  return (
+    <label className="field-in twin">
+      <input
+        aria-label={label}
+        value={typing ?? value}
+        disabled={disabled}
+        onFocus={() => setTyping(value)}
+        onBlur={() => setTyping(null)}
+        onChange={(e) => {
+          setTyping(e.target.value)
+          const n = num(e.target.value)
+          if (n != null) onType(n)
+        }}
+        inputMode="decimal"
+        autoComplete="off"
+      />
+      <span>{unit}</span>
+    </label>
+  )
+}
+
 /** The handoff already in the ticket, so coming back to Trade doesn't fill it again. */
 let handledHandoff = 0
 
@@ -138,6 +178,8 @@ export function PlanForm({
   onClose,
   open,
   want,
+  hands,
+  onBox,
 }: {
   state: DeskState
   now: number
@@ -152,10 +194,14 @@ export function PlanForm({
   /** On a phone the ticket is a screen of its own, and this says it is up. */
   open: boolean
   /** A side or a price pressed somewhere else on the page. `n` tells one press from the next. */
-  want: { n: number; side?: Side; price?: number; /** Put the keyboard on the entry, where the ticket stands beside the chart. */ focus?: boolean } | null
+  want: { n: number; side?: Side; price?: number | string; /** Which box the price is for; the one he was last in without it. */ box?: Box; /** Put the keyboard on the entry, where the ticket stands beside the chart. */ focus?: boolean } | null
+  /** For the chart: the draft's lines are moved through this. */
+  hands: Ref<Hands>
+  /** The price box the keyboard is in, or null. */
+  onBox: (box: { box: Box; name: string } | null) => void
 }) {
   const { setState, refresh, refreshCount, handoff, researchPlan, account, setAccount } = useDesk()
-  const [f, setFRaw] = useState<Form>(() => readDraft(coin, isForm)?.data ?? BLANK)
+  const [f, setFRaw] = useState<Form>(() => draftOf(coin) ?? BLANK)
   const coinRef = useRef(coin)
   coinRef.current = coin
   const accountRef = useRef(account)
@@ -164,8 +210,8 @@ export function PlanForm({
     setFRaw(next)
     saveDraft(forCoin, isBlank(next) ? null : next)
   }, [])
-  /** The rungs put away while the ticket is on Limit. */
-  const away = useRef<RungF[]>([])
+  /** The ladder put away while the ticket is on Limit. */
+  const away = useRef<RangeF | null>(null)
   const [line, setLine] = useState('')
   const [source, setSource] = useState<'manual' | 'screenshot'>('manual')
   const [checks, setChecks] = useState<PlanChecks | null>(null)
@@ -188,7 +234,7 @@ export function PlanForm({
   const fRef = useRef(f)
   fRef.current = f
   /** The price box he was last in: where a price pressed on a level goes. */
-  const lastBox = useRef<'entry' | 'stop' | 'target'>('entry')
+  const lastBox = useRef<Box>('entry0')
   const stopRef = useRef<HTMLInputElement>(null)
   const entryRef = useRef<HTMLInputElement>(null)
   const [missing, setMissing] = useState<string | null>(null)
@@ -236,27 +282,51 @@ export function PlanForm({
 
   const maxRisk = planRiskPct(state)
   const startRisk = Math.min(0.5, maxRisk)
-  /** With a share of the account picked, the sizes follow the prices and the stop. */
-  const sized = (x: Form): Form => {
-    const risk = x.risk === undefined && x.ladder.every((q) => !q.size) ? startRisk : (x.risk ?? null)
-    if (risk == null) return { ...x, risk }
-    const ok = x.ladder.map((q) => num(q.price)).map((p) => p != null && p > 0)
-    const rungs = x.ladder.flatMap((q, i) => (ok[i] ? [{ price: num(q.price)!, size: null }] : []))
-    const sizes = sizeLadderToRisk(x.side, rungs, num(x.stop), (risk / 100) * state.stats[accountRef.current].size)
-    let k = 0
-    return { ...x, risk, ladder: x.ladder.map((q, i) => ({ ...q, size: sizes && ok[i] ? sizeStr(sizes[k++]!) : '' })) }
-  }
+  const sized = (x: Form): Form => sizedTo(x, state.stats[accountRef.current].size, startRisk)
 
-  const update = (patch: Partial<Form>) => {
-    const next = sized({ ...fRef.current, ...patch })
+  const change = (to: Form) => {
+    const next = sized(to)
+    fRef.current = next
     setMissing(null)
     setF(next)
     press.clear()
     schedule(next)
   }
+  const update = (patch: Partial<Form>) => change({ ...fRef.current, ...patch })
+  const setPrice = (box: Box, to: string) => change(setBox(fRef.current, box, to))
   /** A size typed by hand stands: the risk follows it instead. */
   const setRungSize = (i: number, size: string) => update({ risk: null, ladder: fRef.current.ladder.map((r, k) => (k === i ? { ...r, size } : r)) })
-  const setRung = (i: number, patch: Partial<RungF>) => update({ ladder: fRef.current.ladder.map((r, k) => (k === i ? { ...r, ...patch } : r)) })
+  const setRange = (patch: Partial<RangeF>) => update({ range: { ...fRef.current.range!, ...patch } })
+
+  // The chart moves a line, or fills the box he is in. Escape puts the whole draft back as it was picked up.
+  const held = useRef<Form | null>(null)
+  const changeRef = useRef(change)
+  changeRef.current = change
+  useImperativeHandle(
+    hands,
+    () => ({
+      grab: () => void (held.current = fRef.current),
+      move: (box, to) => changeRef.current(setBox(fRef.current, box, to)),
+      step: (box, steps) => {
+        const from = num(boxValue(fRef.current, box))
+        if (from != null) changeRef.current(setBox(fRef.current, box, nudge(from, steps)))
+      },
+      back: () => held.current && changeRef.current(held.current),
+    }),
+    [],
+  )
+  /** For every box that takes a price: which one it is, for the chart and for a price pressed on a level. */
+  const boxed = (box: Box) => ({
+    onFocus: () => {
+      lastBox.current = box
+      onBox({ box, name: boxName(box, fRef.current) })
+    },
+    // Pressing the chart takes the focus and gives it back, so the box is only left when nothing has it a moment later.
+    onBlur: () => setTimeout(() => !document.activeElement?.hasAttribute('data-box') && onBox(null)),
+    'data-box': box,
+    inputMode: 'decimal' as const,
+    autoComplete: 'off',
+  })
 
   // Another account: the same share of it is another size.
   const sizedFor = useRef(account)
@@ -274,9 +344,7 @@ export function PlanForm({
     if (want.side) update({ side: want.side })
     if (want.focus && matchMedia('(min-width: 1024px)').matches) entryRef.current?.focus()
     if (want.price != null) {
-      const p = String(want.price)
-      if (lastBox.current === 'entry') setRung(0, { price: p })
-      else update({ [lastBox.current]: p })
+      setPrice(want.box ?? lastBox.current, String(want.price))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [want])
@@ -292,8 +360,8 @@ export function PlanForm({
   useEffect(() => {
     if (shownCoin.current === coin) return
     shownCoin.current = coin
-    const next = readDraft(coin, isForm)?.data ?? { ...BLANK, side: fRef.current.side }
-    away.current = []
+    const next = draftOf(coin) ?? { ...BLANK, side: fRef.current.side }
+    away.current = null
     setLine('')
     setSource('manual')
     setShot(null)
@@ -314,7 +382,8 @@ export function PlanForm({
       side: handoff.side,
       ladder: handoff.ladder.length ? handoff.ladder.map((r) => ({ price: str(r.price), size: r.size != null ? sizeStr(r.size) : '' })) : [EMPTY_RUNG],
       stop: str(handoff.stop),
-      target: str(handoff.target),
+      targets: [{ price: str(handoff.target), share: '100' }],
+      byHand: false,
       note: handoff.note ?? '',
       risk: handoff.ladder.some((r) => r.size != null) ? null : undefined,
     }
@@ -324,8 +393,9 @@ export function PlanForm({
     setSource('manual')
     setShot(null)
     press.clear()
-    setF(next)
-    void runCheck(next)
+    const whole = sized(next)
+    setF(whole)
+    void runCheck(whole)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handoff, coin, runCheck])
 
@@ -365,7 +435,9 @@ export function PlanForm({
           side: d.side === 'long' || d.side === 'short' ? d.side : prev.side,
           ladder: [{ price: str(d.entry), size: prev.ladder[0]?.size ?? '' }],
           stop: str(d.stop),
-          target: str(d.target),
+          range: null,
+          targets: [{ price: str(d.target), share: '100' }],
+          byHand: false,
         }
         setSource('manual')
         takeRef.current(sized(next), str(d.pair), d.account)
@@ -390,7 +462,9 @@ export function PlanForm({
           side: x.side === 'long' || x.side === 'short' ? x.side : prev.side,
           ladder: [{ price: str(x.entry), size: prev.ladder[0]?.size ?? '' }],
           stop: str(x.stop),
-          target: str(x.target),
+          range: null,
+          targets: [{ price: str(x.target), share: '100' }],
+          byHand: false,
         }
         takeRef.current(sizedRef.current(next), str(x.pair), x.firm)
         setLine('')
@@ -429,15 +503,16 @@ export function PlanForm({
   const lock = lockFor(state.cooldown, body.pair, now)
   const lockLeft = lock ? timeLeft(lock.until, now) : null
   const canSave = hasRung && !!body.pair && !busy
-  const canPlace = canSave && hasStop && !checking && !!checks?.ok && !checkErr && !lock
+  const wrong = wrongWay(f)
+  const canPlace = canSave && hasStop && !wrong && !checking && !!checks?.ok && !checkErr && !lock
   const setLev = checks?.gate?.per[body.account]?.setLev
 
   const reset = () => {
     seq.current++
     if (timer.current) clearTimeout(timer.current)
-    setF({ ...BLANK, side: fRef.current.side, risk: fRef.current.risk ?? startRisk })
+    setF({ ...BLANK, range: fRef.current.range ? { ...fRef.current.range, first: '', last: '', size: '' } : null, ladder: fRef.current.range ? [EMPTY_RUNG, EMPTY_RUNG] : [EMPTY_RUNG], side: fRef.current.side, risk: fRef.current.risk ?? startRisk })
     setMissing(null)
-    away.current = []
+    away.current = null
     setLine('')
     setSource('manual')
     setShot(null)
@@ -499,17 +574,12 @@ export function PlanForm({
 
   const blocks = checks?.blocks ?? []
   const loss = m?.lossUsd ?? null
-  const gain = loss != null && m?.rrFull != null ? loss * m.rrFull : null
+  const gain = loss != null ? (m?.gainUsd ?? null) : null
+  /** This server reads one target, so the others would be lost. */
+  const oneTarget = !checking && checks?.math != null && checks.math.gainUsd === undefined && ((body.targets?.length ?? 0) > 1 || !!body.restByHand)
 
   // What is typed, on the chart, each line saying what it is.
-  const typed = useMemo<PriceLevel[]>(() => {
-    const entries = f.ladder.filter((r) => num(r.price))
-    return [
-      ...entries.map((r) => ({ price: num(r.price)!, label: 'Entry · your ticket', kind: 'entry' as const, tag: r.size ? `Entry ${fmt(num(r.size), 4)} ${coin}` : 'Entry' })),
-      ...(num(f.stop) ? [{ price: num(f.stop)!, label: 'Stop · your ticket', kind: 'stop' as const, tag: loss != null ? `Stop ${usdSigned(-loss)}` : 'Stop' }] : []),
-      ...(num(f.target) ? [{ price: num(f.target)!, label: 'Target · your ticket', kind: 'target' as const, tag: m?.rrFull != null ? `Target ${fmt(m.rrFull, 1)}R` : 'Target' }] : []),
-    ]
-  }, [f.ladder, f.stop, f.target, coin, loss, m?.rrFull])
+  const typed = useMemo<PriceLevel[]>(() => formLines(f, coin, { lossUsd: loss, entry: entryOf(f) }), [f, coin, loss])
   useEffect(() => onLines(typed), [typed, onLines])
 
   // On a phone the ticket covers the page: the keyboard starts at its close button, and Escape closes it.
@@ -524,16 +594,19 @@ export function PlanForm({
   const ladder = f.ladder.length > 1
   const toLimit = () => {
     if (!ladder) return
-    away.current = f.ladder.slice(1)
-    update({ ladder: f.ladder.slice(0, 1) })
+    away.current = f.range ?? null
+    update({ range: null, ladder: [{ price: f.ladder[0]!.price, size: f.risk === null ? sizeStr(m?.totalSize ?? 0) : '' }] })
   }
   const toLadder = () => {
     if (ladder) return
-    update({ ladder: [...f.ladder, ...(away.current.length ? away.current : [EMPTY_RUNG])] })
+    const next = asRange(f)
+    change({ ...next, range: { ...next.range!, ...(away.current ? { last: away.current.last, count: away.current.count, weight: away.current.weight } : {}) } })
   }
-  const entry = m?.avgEntry ?? null
-  const stopAt = num(f.stop)
-  const stopAway = entry && stopAt ? `${fmt(Math.abs(stopAt / entry - 1) * 100)}%` : '—'
+  const entry = entryOf(f)
+  const stop = num(f.stop)
+  const stopAway = entry && stop ? String(Number((Math.abs(stop / entry - 1) * 100).toFixed(2))) : ''
+  const several = f.targets.length > 1 || f.byHand
+  const total = f.ladder.reduce((t, r) => t + (num(r.size) ?? 0), 0)
   const risk = f.risk === undefined ? (f.ladder.every((r) => !r.size) ? startRisk : null) : f.risk
   const riskShown = risk ?? m?.lossPct ?? null
   const line0 = accountLine(state, account)
@@ -542,7 +615,7 @@ export function PlanForm({
   // The button always answers: what is still missing, or it places.
   const go = () => {
     if (busy) return
-    if (!num(f.ladder[0]?.price ?? '')) {
+    if (!f.ladder.some((r) => num(r.price))) {
       setMissing('Set an entry price first.')
       entryRef.current?.focus()
     } else if (!hasStop) {
@@ -556,7 +629,7 @@ export function PlanForm({
       ? []
       : [
           ['If the stop is hit', usdSigned(-loss), 'text-red-text'],
-          ...(gain != null ? [['At the target', usdSigned(gain), 'text-green-text'] as [string, string, string]] : []),
+          ...(gain != null ? [[f.targets.length > 1 ? 'At the targets' : 'At the target', usdSigned(gain), 'text-green-text'] as [string, string, string]] : []),
           ['Reward to risk', m?.rrFull == null ? 'No target' : fmt(m.rrFull, 1)],
           ...(ladder ? [['Average entry', px(m?.avgEntry)] as [string, string]] : []),
           ['Left today after it', !line0.known ? '—' : usd(line0.leftToday - loss)],
@@ -589,57 +662,83 @@ export function PlanForm({
           </button>
         </div>
 
-        {f.ladder.map((r, i) => {
-          const price = (
-            <label key={i} className="field-in">
-              <span>Entry{ladder ? ` ${i + 1}` : ''}</span>
-              <input ref={i === 0 ? entryRef : undefined} value={r.price} onFocus={() => (lastBox.current = 'entry')} onChange={(e) => setRung(i, { price: e.target.value })} inputMode="decimal" autoComplete="off" placeholder={mark ? px(mark) : ''} />
-              {!ladder && mark != null && (
-                <button type="button" className="field-btn" onClick={() => setRung(i, { price: String(mark) })} title="Use the price now">
-                  Last
-                </button>
-              )}
-            </label>
-          )
-          return ladder ? (
-            <div key={i} className="rung">
-              {price}
-              <label className="field-in">
-                <span>Size</span>
-                <input value={r.size} onChange={(e) => setRungSize(i, e.target.value)} inputMode="decimal" autoComplete="off" placeholder="0" />
+        {f.range ? (
+          <RangeFields range={f.range} set={setRange} boxed={boxed} first={entryRef} mark={mark} text={rangeText(f.ladder, coin)} />
+        ) : (
+          f.ladder.map((r, i) => {
+            const price = (
+              <label key={i} className="field-in">
+                <span>Entry{ladder ? ` ${i + 1}` : ''}</span>
+                <input ref={i === 0 ? entryRef : undefined} value={r.price} {...boxed(`entry${i}`)} onChange={(e) => setPrice(`entry${i}`, e.target.value)} placeholder={mark ? px(mark) : ''} />
+                {!ladder && mark != null && (
+                  <button type="button" className="field-btn" onClick={() => setPrice('entry0', String(mark))} title="Use the price now">
+                    Last
+                  </button>
+                )}
               </label>
-              <button type="button" className="row-x" onClick={() => update({ ladder: f.ladder.filter((_, k) => k !== i) })} aria-label={`Remove entry ${i + 1}`}>
-                Remove
-              </button>
-            </div>
-          ) : (
-            price
-          )
-        })}
-        {ladder && (
-          <Button disabled={f.ladder.length >= 10} onClick={() => update({ ladder: [...f.ladder, EMPTY_RUNG] })}>
-            Add an entry
-          </Button>
+            )
+            return ladder ? (
+              <div key={i} className="rung">
+                {price}
+                <label className="field-in">
+                  <span>Size</span>
+                  <input value={r.size} onChange={(e) => setRungSize(i, e.target.value)} inputMode="decimal" autoComplete="off" placeholder="0" />
+                </label>
+                <button type="button" className="row-x" onClick={() => update({ ladder: f.ladder.filter((_, k) => k !== i) })} aria-label={`Remove entry ${i + 1}`}>
+                  Remove
+                </button>
+              </div>
+            ) : (
+              price
+            )
+          })
         )}
+        {ladder && !f.range && <Button onClick={() => change(asRange(f))}>Set by first and last price</Button>}
 
         <div className="pair">
           <label className="field-in">
             <span>Stop</span>
-            <input ref={stopRef} value={f.stop} onFocus={() => (lastBox.current = 'stop')} onChange={(e) => update({ stop: e.target.value })} inputMode="decimal" autoComplete="off" placeholder="Required" />
+            <input ref={stopRef} value={f.stop} {...boxed('stop')} onChange={(e) => setPrice('stop', e.target.value)} placeholder="Required" />
           </label>
-          <output className="field-out" aria-label="From the entry to the stop">
-            {stopAway}
-          </output>
+          <Twin label="Stop, percent from the entry" unit="%" value={stopAway} disabled={!entry} onType={(n) => entry && n > 0 && n < 100 && setPrice('stop', stopAt(f.side, entry, n))} />
         </div>
-        <div className="pair">
-          <label className="field-in">
-            <span>Target</span>
-            <input value={f.target} onFocus={() => (lastBox.current = 'target')} onChange={(e) => update({ target: e.target.value })} inputMode="decimal" autoComplete="off" placeholder="Optional" />
-          </label>
-          <output className="field-out" aria-label="Reward to risk">
-            {m?.rrFull != null ? `${fmt(m.rrFull, 1)}R` : '—'}
-          </output>
-        </div>
+        {f.targets.map((t, i) => {
+          const name = f.targets.length > 1 ? `Target ${i + 1}` : 'Target'
+          const r = multipleOf(f.side, entry, stop, num(t.price))
+          return (
+            <div key={i} className={several ? 'pair pair--share' : 'pair'}>
+              <label className="field-in">
+                <span>{name}</span>
+                <input value={t.price} {...boxed(`target${i}`)} onChange={(e) => setPrice(`target${i}`, e.target.value)} placeholder="Optional" />
+              </label>
+              <Twin label={`${name}, times the risk`} unit="R" value={r == null ? '' : String(Number(r.toFixed(several ? 1 : 2)))} disabled={multipleOf(f.side, entry, stop, entry) == null} onType={(n) => entry && stop && n > 0 && setPrice(`target${i}`, targetAt(f.side, entry, stop, n))} />
+              {several && (
+                <label className="field-in twin">
+                  <input value={t.share} onChange={(e) => update({ targets: f.targets.map((x, k) => (k === i ? { ...x, share: e.target.value } : x)) })} inputMode="decimal" autoComplete="off" aria-label={`${name}, share of the position`} />
+                  <span>%</span>
+                </label>
+              )}
+              {f.targets.length > 1 && (
+                <button type="button" className="row-x" onClick={() => change(dropTarget(f, i))} aria-label={`Remove ${name.toLowerCase()}`} title="Remove">
+                  ×
+                </button>
+              )}
+            </div>
+          )
+        })}
+        {f.targets.some((t) => t.price) && (
+          <div className="target-more">
+            {f.targets.length < MAX_TARGETS && (
+              <button type="button" className="link-btn" onClick={() => change(addTarget(f))}>
+                Add a target
+              </button>
+            )}
+            <label>
+              <input type="checkbox" checked={f.byHand} onChange={(e) => update({ byHand: e.target.checked, targets: f.targets.length === 1 && !e.target.checked ? [{ ...f.targets[0]!, share: EMPTY_TARGET.share }] : f.targets })} />
+              I’ll close the rest by hand
+            </label>
+          </div>
+        )}
 
         <div className="risk">
           <label htmlFor="ticket-risk">Risk</label>
@@ -668,7 +767,11 @@ export function PlanForm({
         <label className="size">
           <span>Size</span>
           {ladder ? (
-            <output>{m ? fmt(m.totalSize, 4) : '0'}</output>
+            f.range ? (
+              <input value={f.risk === null ? f.range.size : total ? String(Number(total.toPrecision(4))) : ''} onChange={(e) => update({ risk: null, range: { ...f.range!, size: e.target.value } })} inputMode="decimal" autoComplete="off" placeholder="0" aria-label={`Size of the whole ladder, ${coin}`} />
+            ) : (
+              <output>{m ? fmt(m.totalSize, 4) : '0'}</output>
+            )
           ) : (
             <input value={f.ladder[0]!.size} onChange={(e) => setRungSize(0, e.target.value)} inputMode="decimal" autoComplete="off" placeholder="0" aria-label={`Size, ${coin}`} />
           )}
@@ -676,10 +779,12 @@ export function PlanForm({
           <small>{m?.notional ? `${usd(m.notional)}, ${risk != null ? 'worked out from the stop' : 'typed by you'}` : 'Worked out from the stop'}</small>
         </label>
 
-        <button type="button" className={`go ${f.side === 'short' ? 'go--short' : ''}`} disabled={busy || (hasRung && hasStop && !canPlace)} onClick={go}>
+        <button type="button" className={`go ${f.side === 'short' ? 'go--short' : ''}`} disabled={busy || !!wrong || (hasRung && hasStop && !canPlace)} onClick={go}>
           {busy && doing === 'place' ? 'Placing…' : checking && hasRung && hasStop ? 'Checking…' : `Place ${word} plan`}
         </button>
         <div role="status" aria-live="polite" className="contents">
+          {wrong && <p className="note note--warn">{wrong}</p>}
+          {oneTarget && <p className="note note--warn">This server keeps only the first target until it’s updated.</p>}
           {missing && <p className="note note--warn">{missing}</p>}
           {lock && (
             <p className="note note--warn">
@@ -688,7 +793,7 @@ export function PlanForm({
             </p>
           )}
           {checkErr && <p className="note note--warn">{checkErr}</p>}
-          {!checking && checks && !checks.ok && hasRung && hasStop && blocks.length > 0 && (
+          {!wrong && !checking && checks && !checks.ok && hasRung && hasStop && blocks.length > 0 && (
             <ul className="note note--warn" aria-label="Not placeable as written">
               {blocks.map((b) => (
                 <li key={b}>{b}</li>
